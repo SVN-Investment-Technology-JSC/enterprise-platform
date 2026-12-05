@@ -12,6 +12,7 @@ use erp_assistant::geometry::{scaled, Rect};
 use erp_assistant::log;
 use erp_assistant::model::link_url;
 use erp_assistant::panel::{Tab, TAB_BAR_LOGICAL};
+use erp_assistant::winctl::{mode_change, page_visible, zoom_action, ModeChange, WindowMode, ZoomAction};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -50,6 +51,10 @@ pub struct PaneWindow {
     pub deadline: Option<Instant>,
     /// "Luôn nằm trên" do người dùng bật (nút ghim hoặc menu chuột phải của thanh tiêu đề).
     pinned: std::cell::Cell<bool>,
+    /// Đã báo cho trang chat là cửa sổ đang được nhìn thấy (hiện và không thu nhỏ) hay không: chỉ báo khi đổi.
+    page_visible: std::cell::Cell<bool>,
+    /// Trạng thái cửa sổ ở lần hỏi `mode_changed` gần nhất.
+    seen_mode: std::cell::Cell<WindowMode>,
     base: String,
 }
 
@@ -68,6 +73,7 @@ impl PaneWindow {
             .with_undecorated_shadow(true)
             .with_resizable(true)
             .with_visible(false)
+            .with_window_icon(super::tray::window_icon())
             .with_min_inner_size(LogicalSize::new(PANE_MIN.0, PANE_MIN.1))
             .build(target)
             .map_err(|error| format!("không tạo được cửa sổ tách: {error}"))?;
@@ -85,7 +91,7 @@ impl PaneWindow {
             }
             _ => None,
         };
-        Ok(PaneWindow { tab, window, chrome, content, content_ready: false, pending: None, needs_reload: false, deadline: None, pinned: std::cell::Cell::new(false), base: base.to_owned() })
+        Ok(PaneWindow { tab, window, chrome, content, content_ready: false, pending: None, needs_reload: false, deadline: None, pinned: std::cell::Cell::new(false), page_visible: std::cell::Cell::new(false), seen_mode: std::cell::Cell::new(WindowMode::Normal), base: base.to_owned() })
     }
 
     pub fn id(&self) -> WindowId {
@@ -119,8 +125,43 @@ impl PaneWindow {
         self.window.is_maximized()
     }
 
+    /// Trạng thái cửa sổ theo hệ điều hành (thường / phóng to / thu nhỏ xuống thanh tác vụ).
+    pub fn mode(&self) -> WindowMode {
+        WindowMode::of(self.window.is_minimized(), self.window.is_maximized())
+    }
+
+    /// Trạng thái cửa sổ đã đổi kể từ lần hỏi trước chưa (thu nhỏ, phóng to, khôi phục, kể cả do người dùng bấm thanh tác vụ / Win+↑).
+    pub fn mode_changed(&self) -> Option<ModeChange> {
+        let now = self.mode();
+        mode_change(self.seen_mode.replace(now), now)
+    }
+
+    /// Phóng to ngay (mở lại app ở trạng thái đã nhớ). Cửa sổ phải đang hiện.
+    pub fn maximize(&self) {
+        self.window.set_maximized(true);
+    }
+
+    /// Trang chat có đang được nhìn thấy không (hiện và không thu nhỏ xuống thanh tác vụ).
+    pub fn page_visible(&self) -> bool {
+        page_visible(self.window.is_visible(), self.mode())
+    }
+
+    /// Báo cho trang chat khi "đang được nhìn thấy" đổi (hiện/ẩn, thu nhỏ/mở lại).
+    pub fn sync_page_visibility(&self) {
+        let now = self.page_visible();
+        if self.page_visible.replace(now) != now && self.content_ready {
+            if let Some(view) = &self.content {
+                webview::post_json(view, &visibility_message(now));
+            }
+        }
+    }
+
     /// Đặt lại vùng của trang nội bộ và trang chat theo cỡ cửa sổ.
     pub fn relayout(&self) {
+        // Đang thu nhỏ xuống thanh tác vụ: vùng khách cỡ 0, mở lại sẽ dàn lại theo cỡ thật.
+        if self.window.is_minimized() {
+            return;
+        }
         let (chrome, body) = regions(&self.window, self.tab);
         let _ = self.chrome.set_bounds(webview::bounds(chrome));
         if let (Some(view), Some(body)) = (&self.content, body) {
@@ -136,21 +177,18 @@ impl PaneWindow {
         if let Some(view) = &self.content {
             webview::set_hidden(view, false);
             let _ = view.set_visible(true);
-            if self.content_ready {
-                webview::post_json(view, &visibility_message(true));
-            }
         }
+        self.sync_page_visibility();
     }
 
+    /// Ẩn cửa sổ (nút Đóng): khỏi thanh tác vụ, app vẫn chạy.
     pub fn hide(&self) {
+        self.window.set_visible(false);
+        self.sync_page_visibility();
         if let Some(view) = &self.content {
-            if self.content_ready {
-                webview::post_json(view, &visibility_message(false));
-            }
             webview::set_hidden(view, true);
         }
         webview::set_hidden(&self.chrome, true);
-        self.window.set_visible(false);
     }
 
     /// Nạp trang chat của khu (đi thẳng tới địa chỉ: cookie phiên dùng chung với khung). Trang chưa đăng nhập thì báo `session-expired`.
@@ -179,7 +217,9 @@ impl PaneWindow {
             if let Some(target) = self.pending.take() {
                 webview::post_json(view, &open_message(&target));
             }
-            webview::post_json(view, &visibility_message(self.window.is_visible()));
+            let now = self.page_visible();
+            self.page_visible.set(now);
+            webview::post_json(view, &visibility_message(now));
         }
     }
 
@@ -220,8 +260,16 @@ impl PaneWindow {
         self.window.set_minimized(true);
     }
 
-    pub fn toggle_maximized(&self) {
-        self.window.set_maximized(!self.window.is_maximized());
+    /// Nút giữa của bộ ba / nhấp đúp thanh tiêu đề: phóng to kín vùng làm việc, hoặc khôi phục về đúng chỗ + cỡ trước đó; đang thu nhỏ
+    /// thì mở lại. Trả việc đã làm (cho nhật ký).
+    pub fn toggle_maximized(&self) -> ZoomAction {
+        let action = zoom_action(self.mode());
+        match action {
+            ZoomAction::Maximize => self.window.set_maximized(true),
+            ZoomAction::Restore if self.window.is_minimized() => self.window.set_minimized(false),
+            ZoomAction::Restore => self.window.set_maximized(false),
+        }
+        action
     }
 
     pub fn set_pinned(&self, pinned: bool) {
@@ -251,7 +299,7 @@ fn regions(window: &Window, tab: Tab) -> (Rect, Option<Rect>) {
     let size = window.inner_size();
     let (w, h) = (size.width.max(1) as i32, size.height.max(1) as i32);
     let scale = window.scale_factor();
-    let top = top_inset(scale).min(h - 1);
+    let top = if window.is_maximized() { 0 } else { top_inset(scale) }.min(h - 1);
     if tab.chat().is_none() {
         return (Rect::new(0, top, w, h - top), None);
     }

@@ -23,6 +23,7 @@ import {
   isChatAllowedType,
   isChatImageType,
   isChatReaction,
+  type ChatAttachmentPreview,
   type ChatAttachmentUrl,
   type ChatConversationList,
   type ChatConversationView,
@@ -48,7 +49,15 @@ import {
   type UpdateChatConversationRequest,
   type UpdateChatMessageRequest,
 } from '@enterprise-platform/contracts-chat';
-import { isBrowserViewable, viewableContentType } from '@enterprise-platform/adapter-storage';
+import {
+  OfficePreviewError,
+  isBrowserViewable,
+  isOfficePreviewable,
+  officePreviewError,
+  officePreviewKey,
+  viewableContentType,
+  type OfficePreviewConverter,
+} from '@enterprise-platform/adapter-storage';
 import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
@@ -66,6 +75,7 @@ import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import * as store from './chat.store.js';
 import type { ChatDb, ConversationRecord, MembershipRecord, SharedCursor } from './chat.store.js';
 
+const toHttp = (error: OfficePreviewError) => new HttpException(error.message, error.httpStatus);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOWNLOAD_URL_TTL_SECONDS = 300;
 /** Mục "Liên kết": mỗi lô đọc chừng này tin; một lần gọi đọc tối đa `LINK_SCAN_MAX_MESSAGES` tin rồi trả trang dở. */
@@ -226,6 +236,8 @@ export class ChatService {
     private readonly storage: ChatStorage,
     private readonly now: () => Date = () => new Date(),
     private readonly newId: () => string = randomUUID,
+    /** Chuyển .doc/.xls/.ppt… sang PDF để xem trước; vắng hoặc tắt (không đặt OFFICE_PREVIEW_URL) thì tệp chỉ tải về. */
+    private readonly officePreview?: OfficePreviewConverter,
   ) {}
 
   /* ----------------------------- Cuộc trò chuyện ----------------------------- */
@@ -930,7 +942,8 @@ export class ChatService {
       );
       return removed;
     });
-    if (keys.length > 0) await this.storage.deleteObjects(keys).catch(() => undefined);
+    // Kèm bản PDF xem trước (nếu đã từng chuyển) của tệp bị thu hồi; khoá không có thì kho coi như đã xoá.
+    if (keys.length > 0) await this.storage.deleteObjects([...keys, ...keys.map(officePreviewKey)]).catch(() => undefined);
     return this.loadMessage(principal, id);
   }
 
@@ -1021,13 +1034,7 @@ export class ChatService {
    * `download` = bấm tải về: luôn `attachment`, kể cả ảnh và PDF, để tệp xuống máy chứ không mở trang kho.
    */
   async attachmentUrl(principal: TenantUserPrincipal, attachmentId: string, download = false): Promise<ChatAttachmentUrl> {
-    const id = uuid(attachmentId, 'Mã tệp');
-    const pool = await this.databases.pool(principal.tenantId);
-    const attachment = await store.findAttachment(pool, id);
-    if (!attachment || !attachment.completed || attachment.messageDeleted) throw new NotFoundException('Không tìm thấy tệp.');
-    const own = attachment.uploadedBy.toLowerCase() === principal.userId.toLowerCase();
-    if (!attachment.messageId && !own) throw new NotFoundException('Không tìm thấy tệp.');
-    await this.requireAccess(pool, principal, attachment.conversationId);
+    const attachment = await this.readableAttachment(principal, attachmentId);
     // Tệp lưu nhãn chung chung (octet-stream: kéo thả từ Windows, app mobile...) mà đuôi là PDF/ảnh/video: suy loại từ đuôi, để xem
     // trước hiện được thay vì tải về (giao diện quyết định xem trước theo đuôi tệp).
     const contentType = viewableContentType(attachment.fileName, attachment.contentType);
@@ -1037,6 +1044,45 @@ export class ChatService {
       fileName: attachment.fileName,
     });
     return { url, expiresAt: new Date(this.now().getTime() + DOWNLOAD_URL_TTL_SECONDS * 1000).toISOString() };
+  }
+
+  /**
+   * Bản xem trước PDF của tệp Office đời cũ (.doc, .xls, .ppt, .pptx, .odt, .ods, .odp, .rtf): cùng kiểm quyền với `attachmentUrl`, rồi
+   * chuyển sang PDF ở máy chủ (lưu lại, lần sau dùng lại) và cấp URL ký `inline`. Chưa bật chuyển đổi hoặc chuyển lỗi thì trả lỗi
+   * tiếng Việt để giao diện hiện lời báo kèm nút Tải về.
+   */
+  async attachmentPreview(principal: TenantUserPrincipal, attachmentId: string): Promise<ChatAttachmentPreview> {
+    const attachment = await this.readableAttachment(principal, attachmentId);
+    if (!isOfficePreviewable(attachment.fileName)) throw toHttp(officePreviewError('unsupported'));
+    if (!this.officePreview) throw toHttp(officePreviewError('disabled'));
+    try {
+      const ticket = await this.officePreview.preview({
+        key: attachment.storageKey,
+        fileName: attachment.fileName,
+        ttlSeconds: DOWNLOAD_URL_TTL_SECONDS,
+      });
+      return {
+        url: ticket.url,
+        expiresAt: new Date(this.now().getTime() + ticket.expiresInSeconds * 1000).toISOString(),
+        contentType: ticket.contentType,
+        fileName: ticket.fileName,
+      };
+    } catch (error) {
+      if (error instanceof OfficePreviewError) throw toHttp(error);
+      throw error;
+    }
+  }
+
+  /** Tệp đã gửi mà người này được đọc: đã tải lên xong, tin chưa bị xoá, và người xem là thành viên cuộc trò chuyện. */
+  private async readableAttachment(principal: TenantUserPrincipal, attachmentId: string) {
+    const id = uuid(attachmentId, 'Mã tệp');
+    const pool = await this.databases.pool(principal.tenantId);
+    const attachment = await store.findAttachment(pool, id);
+    if (!attachment || !attachment.completed || attachment.messageDeleted) throw new NotFoundException('Không tìm thấy tệp.');
+    const own = attachment.uploadedBy.toLowerCase() === principal.userId.toLowerCase();
+    if (!attachment.messageId && !own) throw new NotFoundException('Không tìm thấy tệp.');
+    await this.requireAccess(pool, principal, attachment.conversationId);
+    return attachment;
   }
 
   /* --------------------------------- Nội bộ --------------------------------- */

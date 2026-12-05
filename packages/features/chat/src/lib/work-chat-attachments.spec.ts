@@ -135,4 +135,20 @@ describe('thông tin và URL của tài liệu đính kèm', () => {
     await workAttachmentUrl('docU', 'preview');
     expect(authFetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('bản PDF của tệp Office đời cũ xin bằng mode=pdf (khoá nhớ riêng, không lẫn với xem trước thường); lỗi không được nhớ', async () => {
+    authFetchMock.mockImplementation(async (path) =>
+      reply({ downloadUrl: `https://kho.test${String(path)}`, expiresInSeconds: 300, fileName: 'a.pdf', contentType: 'application/pdf' }),
+    );
+    expect(await workAttachmentUrl('docP', 'pdf')).toContain('/documents/docP/download?mode=pdf');
+    expect(await workAttachmentUrl('docP', 'preview')).toContain('mode=preview');
+    await workAttachmentUrl('docP', 'pdf');
+    expect(authFetchMock).toHaveBeenCalledTimes(2);
+
+    authFetchMock.mockReset();
+    authFetchMock.mockResolvedValueOnce(reply({ message: 'Không chuyển được tệp để xem trước, hãy tải về.' }, 502));
+    await expect(workAttachmentUrl('docQ', 'pdf')).rejects.toThrow('hãy tải về');
+    authFetchMock.mockResolvedValueOnce(reply({ downloadUrl: 'https://kho.test/ok', expiresInSeconds: 300 }));
+    await expect(workAttachmentUrl('docQ', 'pdf')).resolves.toBe('https://kho.test/ok');
+  });
 });

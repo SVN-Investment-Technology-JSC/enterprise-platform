@@ -230,16 +230,17 @@ const urls = new Map<string, CachedUrl>();
 const urlInFlight = new Map<string, Promise<string>>();
 
 /**
- * URL ký sẵn có hạn ngắn. `preview` mở ngay trong trình duyệt (nhật ký ghi là "xem"), `download` tải về. Nhớ tới gần
+ * URL ký sẵn có hạn ngắn. `preview` mở ngay trong trình duyệt (nhật ký ghi là "xem"), `download` tải về, `pdf` là bản PDF do máy chủ
+ * chuyển từ tệp Office đời cũ (.doc, .xls, .ppt...; lỗi tiếng Việt của máy chủ được ném ra khi chưa bật hoặc không chuyển được). Nhớ tới gần
  * lúc hết hạn để ảnh trong luồng không xin lại ở mỗi lần cuộn.
  */
-export function workAttachmentUrl(id: string, mode: 'preview' | 'download'): Promise<string> {
+export function workAttachmentUrl(id: string, mode: 'preview' | 'download' | 'pdf'): Promise<string> {
   const key = `${id}:${mode}`;
   const cached = urls.get(key);
   if (cached && cached.expiresAt - 30_000 > Date.now()) return Promise.resolve(cached.url);
   const pending = urlInFlight.get(key);
   if (pending) return pending;
-  const query = mode === 'preview' ? '?mode=preview' : '';
+  const query = mode === 'preview' ? '?mode=preview' : mode === 'pdf' ? '?mode=pdf' : '';
   const next = request<DownloadTicketLike>(`${ROOT}/documents/${encodeURIComponent(id)}/download${query}`)
     .then((ticket) => {
       urls.set(key, { url: ticket.downloadUrl, expiresAt: Date.now() + ticket.expiresInSeconds * 1000 });

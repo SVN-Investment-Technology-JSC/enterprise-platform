@@ -161,6 +161,10 @@
     {
       "id": "livekit",
       "dockerfile": "infrastructure/livekit/Dockerfile"
+    },
+    {
+      "id": "office-preview",
+      "dockerfile": "infrastructure/office-preview/Dockerfile"
     }
   ]
 }

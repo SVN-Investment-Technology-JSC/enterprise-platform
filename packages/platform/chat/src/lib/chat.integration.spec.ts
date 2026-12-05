@@ -5,6 +5,7 @@ import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlemen
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { Pool, type PoolClient } from 'pg';
 import { CHAT_GROUP_AVATAR_MAX_BYTES, CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-chat';
+import { OfficePreviewError, officePreviewKey, type OfficePreviewConverter } from '@enterprise-platform/adapter-storage';
 import { ChatService, type ChatDatabases, type ChatStorage } from './chat.service.js';
 import { resolveVapid } from './push-config.js';
 import { ChatPushDispatcher, type PushSender } from './push-dispatcher.js';
@@ -343,6 +344,52 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     await rejects(chat.completeAttachment(binh, upload.attachment.id), 409);
     await rejects(chat.send(binh, direct.id, { body: 'kèm ảnh', attachmentIds: [upload.attachment.id] }), 400);
     await rejects(chat.completeAttachment(chi, upload.attachment.id), 404);
+  });
+
+  it('xem trước Office đời cũ: kiểm quyền như URL tải, chỉ nhận loại chuyển được, lỗi/tắt báo tiếng Việt', async () => {
+    const direct = await chat.openDirect(an, ids.dung);
+    const send = async (fileName: string, contentType: string) => {
+      const upload = await chat.initiateAttachment(an, { conversationId: direct.id, fileName, contentType, sizeBytes: 10 });
+      storage.objects.set(upload.uploadUrl.replace('https://storage.test/upload/', ''), { sizeBytes: 10, contentType });
+      await chat.completeAttachment(an, upload.attachment.id);
+      const sent = await chat.send(an, direct.id, { body: '', attachmentIds: [upload.attachment.id] });
+      return { ...upload, messageId: sent.message.id, key: upload.uploadUrl.replace('https://storage.test/upload/', '') };
+    };
+    const doc = await send('Báo cáo.doc', 'application/msword');
+    const pdf = await send('b.pdf', 'application/pdf');
+
+    const calls: Array<{ key: string; fileName: string }> = [];
+    const failure: { error?: OfficePreviewError } = {};
+    const converter = {
+      preview: async (input: { key: string; fileName: string }) => {
+        calls.push(input);
+        if (failure.error) throw failure.error;
+        return { url: `https://storage.test/pdf/${input.key}`, expiresInSeconds: 300, contentType: 'application/pdf', fileName: 'Báo cáo.pdf' };
+      },
+    } as unknown as OfficePreviewConverter;
+    const withOffice = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, storage, () => clock, undefined, converter);
+
+    const preview = await withOffice.attachmentPreview(dung, doc.attachment.id);
+    expect(preview).toMatchObject({ contentType: 'application/pdf', fileName: 'Báo cáo.pdf' });
+    expect(preview.url).toContain('/pdf/');
+    expect(Date.parse(preview.expiresAt)).toBe(clock.getTime() + 300_000);
+    expect(calls).toEqual([expect.objectContaining({ fileName: 'Báo cáo.doc' })]);
+
+    // Người ngoài cuộc trò chuyện, tệp không có thật: 404 và không đụng tới bộ chuyển đổi.
+    await rejects(withOffice.attachmentPreview(chi, doc.attachment.id), 404);
+    await rejects(withOffice.attachmentPreview(an, randomUUID()), 404);
+    // Loại không chuyển được (PDF đã xem thẳng được): 400.
+    await rejects(withOffice.attachmentPreview(dung, pdf.attachment.id), 400, /không có bản xem trước PDF/);
+    expect(calls).toHaveLength(1);
+
+    // Chuyển lỗi: tiếng Việt kèm mã tương ứng; chưa bật: 503.
+    failure.error = new OfficePreviewError('failed', 'Không chuyển được tệp để xem trước, hãy tải về.', 502);
+    await rejects(withOffice.attachmentPreview(dung, doc.attachment.id), 502, /hãy tải về/);
+    await rejects(chat.attachmentPreview(dung, doc.attachment.id), 503, /chưa bật xem trước/);
+
+    // Thu hồi tin thì xoá cả bản PDF xem trước đã lưu.
+    await withOffice.recall(an, doc.messageId);
+    expect(storage.deleted).toEqual(expect.arrayContaining([doc.key, officePreviewKey(doc.key)]));
   });
 
   it('cảm xúc: thả, đổi, bỏ; mỗi người một cảm xúc mỗi tin', async () => {

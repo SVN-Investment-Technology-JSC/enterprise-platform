@@ -51,6 +51,10 @@ impl Rect {
         let y = inner.y.clamp(self.y, self.bottom() - h);
         Rect { x, y, w, h }
     }
+    /// Gần như trùng `other` (mỗi cạnh lệch không quá `tolerance` điểm ảnh): Windows có thể làm tròn chỗ/cỡ vài điểm ảnh khi đặt.
+    pub fn near(&self, other: Rect, tolerance: i32) -> bool {
+        (self.x - other.x).abs() <= tolerance && (self.y - other.y).abs() <= tolerance && (self.w - other.w).abs() <= tolerance && (self.h - other.h).abs() <= tolerance
+    }
     fn distance2(&self, x: i32, y: i32) -> i64 {
         let dx = if x < self.x { self.x - x } else if x >= self.right() { x - self.right() + 1 } else { 0 } as i64;
         let dy = if y < self.y { self.y - y } else if y >= self.bottom() { y - self.bottom() + 1 } else { 0 } as i64;
@@ -188,25 +192,30 @@ pub fn panel_at_corner(size: (i32, i32), monitor: &Monitor) -> Rect {
     work.clamp(Rect::new(work.right() - w - margin, work.bottom() - h - margin, w, h))
 }
 
-/// Cỡ khung mặc định, tối thiểu, và cỡ "phóng to" ưu tiên (điểm ảnh logic).
+/// Cỡ khung mặc định, tối thiểu, và cỡ cửa sổ làm việc (điểm ảnh logic). Phóng to / khôi phục là của hệ điều hành (kín vùng làm việc, về
+/// đúng cỡ + chỗ trước đó); `PANEL_WORK` chỉ là cỡ tối thiểu để mở trang xử lý ở dạng danh sách | nội dung (mục 4c), không phải nút.
 pub const PANEL_DEFAULT: (f64, f64) = (420.0, 640.0);
 pub const PANEL_MIN: (f64, f64) = (360.0, 480.0);
-pub const PANEL_LARGE: (f64, f64) = (960.0, 720.0);
-/// Phóng to chiếm khoảng chừng này của vùng làm việc.
-pub const PANEL_LARGE_FRACTION: f64 = 0.7;
+pub const PANEL_WORK: (f64, f64) = (960.0, 720.0);
+/// Cửa sổ làm việc chiếm khoảng chừng này của vùng làm việc (nếu lớn hơn `PANEL_WORK`).
+pub const PANEL_WORK_FRACTION: f64 = 0.7;
 
-/// Cỡ khung đã nhớ cho một màn hình ở một mức DPI (điểm ảnh logic). `maximized`: đang ở cỡ lớn; `normal` là cỡ để quay về.
+/// Cỡ + chỗ ĐÃ NHỚ của khung ở trạng thái thường, theo một màn hình ở một mức DPI (điểm ảnh logic). `w`/`h`: cỡ khung chat (không tính khung
+/// chi tiết) khi KHÔNG phóng to; `x`/`y`: góc trên trái so với góc trên trái vùng làm việc của màn hình đó (chưa có: sổ khung cạnh biểu tượng
+/// nổi); `zoomed`: lần trước khung đang phóng to (mở lại thì phóng to, "Khôi phục" vẫn về đúng `w`×`h` tại `x`,`y`).
+///
+/// Tệp cài đặt cũ có thêm `maximized`, `normalW`, `normalH` (cơ chế hai cỡ cố định đã bỏ): đọc được, bỏ qua các trường đó.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelSize {
     pub w: f64,
     pub h: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
     #[serde(default)]
-    pub maximized: bool,
-    #[serde(default)]
-    pub normal_w: f64,
-    #[serde(default)]
-    pub normal_h: f64,
+    pub zoomed: bool,
 }
 
 /// Khoá nhớ cỡ khung: màn hình + DPI (vd `\\.\DISPLAY1@150`).
@@ -218,7 +227,7 @@ fn margin(monitor: &Monitor) -> i32 {
     scaled(8.0, monitor.scale)
 }
 
-/// Cỡ lớn nhất: vùng làm việc trừ lề.
+/// Cỡ lớn nhất của cửa sổ thường: vùng làm việc trừ lề.
 pub fn panel_max(monitor: &Monitor) -> (i32, i32) {
     let m = margin(monitor);
     ((monitor.work.w - 2 * m).max(1), (monitor.work.h - 2 * m).max(1))
@@ -231,11 +240,11 @@ pub fn clamp_panel_size(size: (i32, i32), monitor: &Monitor) -> (i32, i32) {
     (size.0.clamp(min_w, max_w), size.1.clamp(min_h, max_h))
 }
 
-/// Cỡ "phóng to": ~70% vùng làm việc, ưu tiên ít nhất 960×720 nếu vừa.
-pub fn panel_large(monitor: &Monitor) -> (i32, i32) {
-    let w = (monitor.work.w as f64 * PANEL_LARGE_FRACTION).round() as i32;
-    let h = (monitor.work.h as f64 * PANEL_LARGE_FRACTION).round() as i32;
-    clamp_panel_size((w.max(scaled(PANEL_LARGE.0, monitor.scale)), h.max(scaled(PANEL_LARGE.1, monitor.scale))), monitor)
+/// Cỡ cửa sổ làm việc (vật lý): ~70% vùng làm việc, ít nhất 960×720 logic nếu vừa. Chỉ dùng khi mở trang xử lý trong khung nhỏ (mục 4c).
+pub fn work_size(monitor: &Monitor) -> (i32, i32) {
+    let w = (monitor.work.w as f64 * PANEL_WORK_FRACTION).round() as i32;
+    let h = (monitor.work.h as f64 * PANEL_WORK_FRACTION).round() as i32;
+    clamp_panel_size((w.max(scaled(PANEL_WORK.0, monitor.scale)), h.max(scaled(PANEL_WORK.1, monitor.scale))), monitor)
 }
 
 /// Cỡ khung (vật lý) khi sổ ra trên `monitor`, theo cỡ đã nhớ (nếu có).
@@ -246,34 +255,78 @@ pub fn panel_size(saved: Option<&PanelSize>, monitor: &Monitor) -> (i32, i32) {
     }
 }
 
-/// Cỡ "thu nhỏ" cố định (vật lý): luôn là cỡ mặc định, bất kể người dùng đã kéo thành cỡ nào.
-pub fn panel_compact(monitor: &Monitor) -> (i32, i32) {
-    clamp_panel_size((scaled(PANEL_DEFAULT.0, monitor.scale), scaled(PANEL_DEFAULT.1, monitor.scale)), monitor)
-}
-
-/// Cỡ (vật lý) đang gần cỡ "phóng to" hơn cỡ "thu nhỏ" (qua điểm giữa của cả hai chiều): nút Phóng to/Thu nhỏ coi khung đang ở dạng lớn.
-/// Người dùng kéo tuỳ ý thì dạng nào gần hơn tính dạng đó; bấm nút luôn nhảy sang cỡ cố định của dạng còn lại.
-pub fn looks_large(size: (i32, i32), monitor: &Monitor) -> bool {
-    let (small, large) = (panel_compact(monitor), panel_large(monitor));
-    size.0 >= (small.0 + large.0) / 2 && size.1 >= (small.1 + large.1) / 2
-}
-
-/// Người dùng kéo đổi cỡ: nhớ cỡ mới (logic); `maximized` theo việc cỡ đó gần dạng lớn hay nhỏ.
-pub fn resized(size: (i32, i32), monitor: &Monitor) -> PanelSize {
-    let (w, h) = clamp_panel_size(size, monitor);
+/// Ghi nhớ khung ở trạng thái thường: `chat` là cỡ khung chat (vật lý), `window` chỗ + cỡ cửa sổ (vật lý). Chỉ gọi khi cửa sổ KHÔNG phóng to
+/// và không thu nhỏ (khi đó chỗ/cỡ đọc được là của trạng thái khác, nhớ vào sẽ làm hỏng cỡ "Khôi phục").
+pub fn remember_panel(chat: (i32, i32), window: Rect, monitor: &Monitor, zoomed: bool) -> PanelSize {
+    let (w, h) = clamp_panel_size(chat, monitor);
     let scale = monitor.scale.clamp(0.5, 8.0);
-    let maximized = looks_large((w, h), monitor);
-    let (w, h) = ((w as f64 / scale).round(), (h as f64 / scale).round());
-    PanelSize { w, h, maximized, normal_w: w, normal_h: h }
+    PanelSize {
+        w: (w as f64 / scale).round(),
+        h: (h as f64 / scale).round(),
+        x: Some(((window.x - monitor.work.x) as f64 / scale).round()),
+        y: Some(((window.y - monitor.work.y) as f64 / scale).round()),
+        zoomed,
+    }
 }
 
-/// Bấm "Phóng to / Thu nhỏ": luôn nhảy về cỡ CỐ ĐỊNH của dạng kia (đang lớn → cỡ mặc định thu nhỏ; đang nhỏ → cỡ phóng to), không quay
-/// về cỡ người dùng đã kéo. Trả trạng thái mới (để nhớ) và cỡ (vật lý) cần đặt. `large_now`: khung đang ở dạng lớn.
-pub fn toggle_large(large_now: bool, monitor: &Monitor) -> (PanelSize, (i32, i32)) {
-    let scale = monitor.scale.clamp(0.5, 8.0);
-    let size = if large_now { panel_compact(monitor) } else { panel_large(monitor) };
-    let (w, h) = ((size.0 as f64 / scale).round(), (size.1 as f64 / scale).round());
-    (PanelSize { w, h, maximized: !large_now, normal_w: w, normal_h: h }, size)
+/// Phóng to / khôi phục: chỉ đổi cờ `zoomed`, giữ cỡ + chỗ đã nhớ (đang phóng to thì không đọc được cỡ thường từ cửa sổ). Chưa nhớ gì thì
+/// dùng cỡ mặc định (mở lại sẽ cạnh biểu tượng nổi).
+pub fn with_zoomed(saved: Option<&PanelSize>, zoomed: bool) -> PanelSize {
+    match saved {
+        Some(saved) => PanelSize { zoomed, ..*saved },
+        None => PanelSize { w: PANEL_DEFAULT.0, h: PANEL_DEFAULT.1, x: None, y: None, zoomed },
+    }
+}
+
+/// Các mục cần ghi khi khung vừa phóng to / khôi phục trên màn hình `key`: mục của màn hình đó đổi cờ `zoomed`; mọi mục khác đang còn cờ
+/// `zoomed` bị xoá (một cửa sổ chỉ phóng to ở một nơi, kéo cửa sổ phóng to sang màn hình khác rồi khôi phục không để sót cờ ở màn hình cũ,
+/// nếu không lần mở sau sẽ tự phóng to nhầm).
+pub fn zoom_updates(saved: &std::collections::BTreeMap<String, PanelSize>, key: &str, zoomed: bool) -> Vec<(String, PanelSize)> {
+    let mut updates = Vec::new();
+    let current = saved.get(key);
+    if current.map(|s| s.zoomed) != Some(zoomed) && !(current.is_none() && !zoomed) {
+        updates.push((key.to_owned(), with_zoomed(current, zoomed)));
+    }
+    for (other, size) in saved {
+        if other != key && size.zoomed {
+            updates.push((other.clone(), with_zoomed(Some(size), false)));
+        }
+    }
+    updates
+}
+
+/// Chỗ + cỡ của khung khi sổ ra LẦN ĐẦU sau khi chạy app: chỗ đã nhớ (kẹp trong vùng làm việc, kể cả khi độ phân giải đổi) nếu có; chưa thì
+/// cạnh biểu tượng nổi (lật bên khi sát mép) hoặc góc dưới phải khi không có biểu tượng. Các lần sổ lại sau đó giữ chỗ hiện tại của cửa sổ.
+pub fn panel_open_rect(saved: Option<&PanelSize>, bubble: Option<Rect>, monitor: &Monitor) -> Rect {
+    let size = panel_size(saved, monitor);
+    let place = saved.and_then(|s| match (s.x, s.y) {
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() && x.abs() < 1e5 && y.abs() < 1e5 => Some((x, y)),
+        _ => None,
+    });
+    match (place, bubble) {
+        (Some((x, y)), _) => monitor.work.clamp(Rect::new(monitor.work.x + scaled(x, monitor.scale), monitor.work.y + scaled(y, monitor.scale), size.0, size.1)),
+        (None, Some(bubble)) => panel_beside(bubble, size, monitor),
+        (None, None) => panel_at_corner(size, monitor),
+    }
+}
+
+/// Mở trang xử lý (danh sách | nội dung, mục 4c) khi khung đang ở trạng thái thường mà nhỏ hơn `work_size`: nới ra đủ chỗ (quanh tâm cũ,
+/// trong vùng làm việc). `None` nếu đã đủ lớn.
+pub fn grow_for_work(current: Rect, monitor: &Monitor) -> Option<Rect> {
+    let (want_w, want_h) = work_size(monitor);
+    if current.w >= want_w && current.h >= want_h {
+        return None;
+    }
+    let (w, h) = (current.w.max(want_w), current.h.max(want_h));
+    let (cx, cy) = current.center();
+    let target = monitor.work.clamp(Rect::new(cx - w / 2, cy - h / 2, w, h));
+    (target != current).then_some(target)
+}
+
+/// Đóng trang xử lý sau khi khung tự nới (`grow_for_work`): về cỡ + chỗ cũ, NHƯNG chỉ khi người dùng chưa đụng vào cửa sổ (đúng chỗ + cỡ đã
+/// nới, sai số vài điểm ảnh); đã kéo/đổi cỡ thì giữ nguyên ý người dùng.
+pub fn shrink_after_work(previous: Rect, grown: Rect, current: Rect) -> Option<Rect> {
+    (current.near(grown, 2) && !previous.near(grown, 2)).then_some(previous)
 }
 
 /// Khung bị kéo ra ngoài vùng nhìn thấy (hoặc màn hình đổi): kéo vào vùng làm việc của màn hình gần nhất, kẹp cỡ.
@@ -471,54 +524,122 @@ mod tests {
     fn co_khung_mac_dinh_toi_thieu_toi_da() {
         let m = screen("A", 0, 1920, 1080, 1.5, true);
         assert_eq!(panel_size(None, &m), (630, 960));
-        let tiny = PanelSize { w: 100.0, h: 100.0, maximized: false, normal_w: 0.0, normal_h: 0.0 };
+        let tiny = PanelSize { w: 100.0, h: 100.0, x: None, y: None, zoomed: false };
         assert_eq!(panel_size(Some(&tiny), &m), (540, 720), "không nhỏ hơn 360x480 logic");
-        let huge = PanelSize { w: 5000.0, h: 5000.0, maximized: false, normal_w: 0.0, normal_h: 0.0 };
+        let huge = PanelSize { w: 5000.0, h: 5000.0, x: None, y: None, zoomed: false };
         let (w, h) = panel_size(Some(&huge), &m);
         assert_eq!((w, h), (1920 - 24, 1080 - 72 - 24), "không lớn hơn vùng làm việc");
-        let broken = PanelSize { w: f64::NAN, h: 1.0, maximized: false, normal_w: 0.0, normal_h: 0.0 };
+        let broken = PanelSize { w: f64::NAN, h: 1.0, x: None, y: None, zoomed: false };
         assert_eq!(panel_size(Some(&broken), &m), (630, 960));
     }
 
     #[test]
-    fn nho_co_khi_keo_va_khoi_phuc_dung_co() {
+    fn nho_co_cho_va_phong_to_khi_dong_mo_lai() {
         let m = screen("A", 0, 2560, 1440, 1.25, true);
-        let saved = resized((1000, 800), &m);
-        assert_eq!((saved.w, saved.h, saved.maximized), (800.0, 640.0, false));
+        // Người dùng kéo khung chat thành 1000x800 vật lý, đặt ở (300, 200): nhớ theo logic, mở lại đúng cỡ + chỗ.
+        let saved = remember_panel((1000, 800), Rect::new(300, 200, 1000, 800), &m, false);
+        assert_eq!((saved.w, saved.h, saved.x, saved.y, saved.zoomed), (800.0, 640.0, Some(240.0), Some(160.0), false));
         assert_eq!(panel_size(Some(&saved), &m), (1000, 800));
+        assert_eq!(panel_open_rect(Some(&saved), None, &m), Rect::new(300, 200, 1000, 800));
         // Lưu ra JSON rồi đọc lại (settings.json) vẫn y nguyên.
         let back: PanelSize = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(back, saved);
         assert_eq!(panel_key(&m), "A@125");
+        // Phóng to: chỉ đổi cờ, cỡ + chỗ thường giữ nguyên (khôi phục về đúng chỗ cũ, kể cả sau khi mở lại app).
+        let zoomed = with_zoomed(Some(&saved), true);
+        assert!(zoomed.zoomed);
+        assert_eq!((zoomed.w, zoomed.h, zoomed.x, zoomed.y), (800.0, 640.0, Some(240.0), Some(160.0)));
+        assert_eq!(panel_open_rect(Some(&zoomed), None, &m), Rect::new(300, 200, 1000, 800));
+        assert!(!with_zoomed(Some(&zoomed), false).zoomed);
+        // Chưa nhớ gì mà phóng to: cỡ mặc định, chưa có chỗ (mở lại cạnh biểu tượng).
+        let fresh = with_zoomed(None, true);
+        assert_eq!((fresh.w, fresh.h, fresh.x, fresh.y, fresh.zoomed), (420.0, 640.0, None, None, true));
     }
 
     #[test]
-    fn phong_to_thu_nho_luon_ve_co_co_dinh() {
+    fn co_phong_to_chi_o_mot_man_hinh() {
+        use std::collections::BTreeMap;
+        let normal = PanelSize { w: 420.0, h: 640.0, x: Some(10.0), y: Some(20.0), zoomed: false };
+        let zoomed = PanelSize { zoomed: true, ..normal };
+        let mut saved = BTreeMap::new();
+        saved.insert("A@100".to_owned(), zoomed);
+        saved.insert("B@100".to_owned(), normal);
+        // Phóng to trên B: B bật cờ, A (còn cờ từ trước) bị xoá.
+        let updates = zoom_updates(&saved, "B@100", true);
+        assert_eq!(updates, vec![("B@100".to_owned(), zoomed), ("A@100".to_owned(), normal)]);
+        // Khôi phục trên B (kéo cửa sổ phóng to từ A sang B rồi thả): A vẫn bị xoá cờ, B không đổi.
+        assert_eq!(zoom_updates(&saved, "B@100", false), vec![("A@100".to_owned(), normal)]);
+        // Không có gì đổi: không ghi.
+        saved.insert("A@100".to_owned(), normal);
+        assert!(zoom_updates(&saved, "B@100", false).is_empty());
+        // Chưa nhớ gì mà phóng to: tạo mục mới; chưa nhớ gì mà khôi phục: không tạo (chỗ/cỡ thường sẽ được ghi sau).
+        let fresh = zoom_updates(&BTreeMap::new(), "C@100", true);
+        assert_eq!(fresh.len(), 1);
+        assert!(fresh[0].1.zoomed);
+        assert!(zoom_updates(&BTreeMap::new(), "C@100", false).is_empty());
+    }
+
+    #[test]
+    fn mo_lan_dau_canh_bieu_tuong_chua_nho_cho_thi_theo_bieu_tuong() {
         let m = screen("A", 0, 1920, 1080, 1.0, true);
-        // Đang nhỏ (dù người dùng kéo thành cỡ nào gần dạng nhỏ) → bấm là nhảy sang cỡ phóng to cố định.
-        let dragged = resized((500, 700), &m);
-        assert!(!dragged.maximized);
-        let (large, size) = toggle_large(dragged.maximized, &m);
-        assert!(large.maximized);
-        assert_eq!(size, (1344, 722), "70% vùng làm việc (lớn hơn 960x720)");
-        assert_eq!(panel_size(Some(&large), &m), size, "mở lại vẫn ở cỡ lớn");
-        // Đang lớn → bấm là về cỡ MẶC ĐỊNH thu nhỏ, không phải cỡ 500x700 người dùng đã kéo trước đó.
-        let (compact, size) = toggle_large(large.maximized, &m);
-        assert!(!compact.maximized);
-        assert_eq!(size, (420, 640));
-        assert_eq!(panel_size(Some(&compact), &m), size);
-        // Người dùng kéo gần cỡ lớn → coi là lớn, bấm là về cỡ nhỏ cố định; kéo gần cỡ nhỏ → bấm là phóng to cố định.
-        assert!(resized((1200, 700), &m).maximized);
-        assert_eq!(toggle_large(resized((1200, 700), &m).maximized, &m).1, (420, 640));
-        assert!(!resized((600, 650), &m).maximized);
-        assert_eq!(toggle_large(resized((600, 650), &m).maximized, &m).1, (1344, 722));
-        // Màn hình nhỏ: phóng to không tràn ra ngoài.
+        let bubble = Rect::new(1920 - 70, 500, 64, 64);
+        let beside = panel_open_rect(None, Some(bubble), &m);
+        assert_eq!(beside, panel_beside(bubble, (420, 640), &m));
+        // Có cỡ mà chưa có chỗ (tệp cài đặt cũ): cỡ theo đã nhớ, chỗ cạnh biểu tượng.
+        let only_size = PanelSize { w: 500.0, h: 600.0, x: None, y: None, zoomed: false };
+        let r = panel_open_rect(Some(&only_size), Some(bubble), &m);
+        assert_eq!((r.w, r.h), (500, 600));
+        assert_eq!(r.right(), bubble.x - 8);
+        // Không có biểu tượng: góc dưới phải.
+        let r = panel_open_rect(None, None, &m);
+        assert_eq!((r.right(), r.bottom()), (1920 - 12, 1080 - 48 - 12));
+        // Chỗ đã nhớ nằm ngoài vùng làm việc (đổi độ phân giải): kéo vào, không tràn.
+        let off = PanelSize { w: 420.0, h: 640.0, x: Some(5000.0), y: Some(-300.0), zoomed: false };
+        let r = panel_open_rect(Some(&off), Some(bubble), &m);
+        assert!(m.work.clamp(r) == r);
+        // Dữ liệu hỏng (NaN, quá lớn): về cạnh biểu tượng.
+        let bad = PanelSize { w: 420.0, h: 640.0, x: Some(f64::NAN), y: Some(1.0), zoomed: false };
+        assert_eq!(panel_open_rect(Some(&bad), Some(bubble), &m), beside);
+        let huge = PanelSize { w: 420.0, h: 640.0, x: Some(1e12), y: Some(1.0), zoomed: false };
+        assert_eq!(panel_open_rect(Some(&huge), Some(bubble), &m), beside);
+    }
+
+    #[test]
+    fn doc_duoc_tep_cai_dat_cu_co_hai_co_co_dinh() {
+        // Bản cũ lưu `maximized`, `normalW`, `normalH`: đọc được, bỏ qua; cỡ cũ vẫn dùng làm cỡ thường, không phóng to khi mở.
+        let old: PanelSize = serde_json::from_str(r#"{"w":1344,"h":722,"maximized":true,"normalW":420,"normalH":640}"#).unwrap();
+        assert_eq!((old.w, old.h, old.x, old.y, old.zoomed), (1344.0, 722.0, None, None, false));
+        let older: PanelSize = serde_json::from_str(r#"{"w":420,"h":640}"#).unwrap();
+        assert!(!older.zoomed);
+        // Ghi ra không còn các trường cũ và không ghi chỗ khi chưa có.
+        let json = serde_json::to_string(&older).unwrap();
+        assert!(!json.contains("maximized") && !json.contains("normalW") && !json.contains("\"x\""), "{json}");
+    }
+
+    #[test]
+    fn cua_so_lam_viec_chi_noi_khi_nho_hon_va_thu_ve_khi_chua_dung_vao() {
+        let m = screen("A", 0, 1920, 1080, 1.0, true);
+        assert_eq!(work_size(&m), (1344, 722), "70% vùng làm việc (lớn hơn 960x720)");
         let small = screen("S", 0, 1366, 768, 1.0, true);
-        let (_, size) = toggle_large(false, &small);
-        assert_eq!(size, (960, 768 - 48 - 16), "960 vừa thì giữ 960; cao thì theo vùng làm việc");
-        // DPI cao: cỡ nhỏ cố định vẫn là 420x640 logic.
+        assert_eq!(work_size(&small), (960, 768 - 48 - 16), "960 vừa thì giữ 960; cao thì theo vùng làm việc");
         let hi = screen("H", 0, 2560, 1440, 1.5, true);
-        assert_eq!(toggle_large(true, &hi).1, (630, 960));
+        assert_eq!(work_size(&hi), (1792, 1080), "tối thiểu 960x720 logic ở DPI 150%");
+        // Khung nhỏ: nới quanh tâm cũ, nằm trọn trong vùng làm việc.
+        let previous = Rect::new(1400, 300, 420, 640);
+        let grown = grow_for_work(previous, &m).unwrap();
+        assert_eq!((grown.w, grown.h), (1344, 722));
+        assert!(m.work.clamp(grown) == grown);
+        // Đã đủ lớn (kể cả sau khi người dùng tự kéo): không đụng vào.
+        assert_eq!(grow_for_work(Rect::new(100, 100, 1400, 800), &m), None);
+        // Cao đủ mà hẹp: chỉ nới bề ngang.
+        let tall = grow_for_work(Rect::new(100, 50, 500, 900), &m).unwrap();
+        assert_eq!((tall.w, tall.h), (1344, 900));
+        // Đóng trang xử lý: về chỗ + cỡ cũ nếu người dùng chưa đụng vào; đã đổi thì giữ.
+        assert_eq!(shrink_after_work(previous, grown, grown), Some(previous));
+        assert_eq!(shrink_after_work(previous, grown, Rect::new(grown.x + 1, grown.y, grown.w - 1, grown.h + 2)), Some(previous), "làm tròn vài điểm ảnh");
+        assert_eq!(shrink_after_work(previous, grown, Rect::new(grown.x + 40, grown.y, grown.w, grown.h)), None);
+        assert_eq!(shrink_after_work(previous, grown, Rect::new(0, 0, 1920 - 16, 1080 - 64)), None, "đã phóng to/đổi cỡ: giữ");
+        assert_eq!(shrink_after_work(grown, grown, grown), None, "không nới thì không có gì để thu");
     }
 
     #[test]

@@ -64,11 +64,16 @@ describe('isPreviewable', () => {
     expect(isPreviewable('text/plain', 'nhat-ky.log')).toBe(true);
     expect(isPreviewable('video/mp4', 'a.mp4')).toBe(true);
     expect(isPreviewable('application/vnd.ms-excel', 'xuat-tu-windows.csv')).toBe(true);
-    expect(isPreviewable('application/vnd.ms-excel', 'cu.xls')).toBe(false);
-    expect(isPreviewable('application/vnd.openxmlformats-officedocument.presentationml.presentation', 'a.pptx')).toBe(
-      false,
-    );
     expect(isPreviewable('application/octet-stream', 'a.xlsx')).toBe(false);
+    expect(isPreviewable('application/zip', 'goi.zip')).toBe(false);
+  });
+
+  it('Word/Excel/PowerPoint đời cũ xem được qua bản PDF máy chủ chuyển, theo đuôi tệp', () => {
+    expect(isPreviewable('application/vnd.ms-excel', 'cu.xls')).toBe(true);
+    expect(isPreviewable('application/msword', 'cu.doc')).toBe(true);
+    expect(isPreviewable('application/vnd.ms-powerpoint', 'cu.ppt')).toBe(true);
+    expect(isPreviewable('application/vnd.openxmlformats-officedocument.presentationml.presentation', 'a.PPTX')).toBe(true);
+    for (const name of ['a.odt', 'a.ods', 'a.odp', 'a.rtf']) expect(isPreviewable('application/octet-stream', name)).toBe(true);
   });
 });
 
@@ -137,6 +142,32 @@ describe('DocumentPreview', () => {
     renderPreview({ ...TARGET, contentType: XLSX, fileName: 'lon.xlsx', sizeBytes: 16 * 1024 * 1024 });
     expect((await screen.findByRole('alert')).textContent).toContain('lớn hơn 15 MB');
     expect(mocked.getDownloadTicket).not.toHaveBeenCalled();
+  });
+
+  it('.doc: xin bản PDF (mode=pdf), hiện "Đang chuẩn bị bản xem trước…" rồi nhúng PDF; không tải bytes về trình duyệt', async () => {
+    let resolve: (value: Awaited<ReturnType<typeof api.getDownloadTicket>>) => void = () => undefined;
+    mocked.getDownloadTicket.mockImplementation(() => new Promise((done) => (resolve = done)));
+    const fetchSpy = jest.fn();
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    renderPreview({ ...TARGET, versionId: 'v3', title: 'Báo cáo', fileName: 'Báo cáo.doc', contentType: 'application/msword', sizeBytes: 5 * 1024 * 1024 });
+    expect(screen.getByRole('status').textContent).toBe('Đang chuẩn bị bản xem trước…');
+    expect(mocked.getDownloadTicket).toHaveBeenCalledWith('doc-1', 'v3', 'pdf');
+    resolve({ downloadUrl: 'https://s3.test/pdf', expiresInSeconds: 300, fileName: 'Báo cáo.pdf', contentType: 'application/pdf' });
+    await waitFor(() => expect(document.querySelector('iframe')?.getAttribute('src')).toBe('https://s3.test/pdf'));
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('Office đời cũ lớn hơn 20 MB: báo ngay, không xin bản PDF; máy chủ chưa bật thì hiện đúng lời báo', async () => {
+    renderPreview({ ...TARGET, fileName: 'nang.xls', contentType: 'application/vnd.ms-excel', sizeBytes: 21 * 1024 * 1024 });
+    expect((await screen.findByRole('alert')).textContent).toContain('lớn hơn 20 MB');
+    expect(mocked.getDownloadTicket).not.toHaveBeenCalled();
+    cleanup();
+
+    mocked.getDownloadTicket.mockRejectedValue(new Error('Máy chủ chưa bật xem trước tệp Office. Hãy tải tệp về để mở.'));
+    const { onDownload } = renderPreview({ ...TARGET, fileName: 'cu.ppt', contentType: 'application/vnd.ms-powerpoint' });
+    expect((await screen.findByRole('alert')).textContent).toContain('chưa bật xem trước');
+    fireEvent.click(screen.getByRole('button', { name: /Tải xuống/ }));
+    expect(onDownload).toHaveBeenCalledWith('doc-1', undefined);
   });
 
   it('tệp nhãn Excel nhưng là .xls nhị phân thì báo tải xuống', async () => {

@@ -1271,6 +1271,28 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 }
 
+// Phần bấm được của thẻ tệp có nút xem/tải nhỏ đi kèm (tin công việc): bấm vào biểu tượng/tên là xem trước hoặc tải.
+.fileMain {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-primary-500, #ffc90a);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
 .fileIcon {
   display: grid;
   flex-shrink: 0;

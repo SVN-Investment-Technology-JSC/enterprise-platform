@@ -29,3 +29,4 @@ pub mod split;
 pub mod store;
 pub mod system;
 pub mod update;
+pub mod winctl;

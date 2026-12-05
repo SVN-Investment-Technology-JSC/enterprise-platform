@@ -826,15 +826,18 @@ export const completeUpload = (id: string, versionId: string, body: CompleteUplo
     body: JSON.stringify(body),
   });
 
-/** `preview`: URL mở ngay trong trình duyệt, nhật ký ghi là "xem". */
+/**
+ * `preview`: URL mở ngay trong trình duyệt, nhật ký ghi là "xem". `pdf`: bản PDF do máy chủ chuyển từ tệp Office đời cũ (.doc, .xls,
+ * .ppt...); chưa bật chuyển đổi hoặc chuyển lỗi thì ném lỗi tiếng Việt của máy chủ.
+ */
 export const getDownloadTicket = (
   id: string,
   versionId?: string,
-  mode: 'download' | 'preview' = 'download',
+  mode: 'download' | 'preview' | 'pdf' = 'download',
 ) => {
   const query = new URLSearchParams();
   if (versionId) query.set('versionId', versionId);
-  if (mode === 'preview') query.set('mode', 'preview');
+  if (mode === 'preview' || mode === 'pdf') query.set('mode', mode);
   const suffix = query.toString() ? `?${query}` : '';
   return request<DownloadTicket>(`/documents/${id}/download${suffix}`, { cache: 'no-store' });
 };

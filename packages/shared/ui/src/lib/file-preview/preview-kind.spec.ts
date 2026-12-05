@@ -1,4 +1,7 @@
 import {
+  isOfficeConvertible,
+  OFFICE_PREVIEW_EXTENSIONS,
+  OFFICE_PREVIEW_MAX_BYTES,
   mediaTypeOf,
   PREVIEW_MAX_BYTES,
   previewBlocker,
@@ -118,5 +121,37 @@ describe('previewKindOf khi máy chủ báo loại chung chung', () => {
       expect(previewKindOf(name, '')).toBe(kind);
       expect(previewKindOf(name, 'binary/octet-stream')).toBe(kind);
     }
+  });
+});
+
+describe('xem trước Office đời cũ qua bản PDF (convertOffice)', () => {
+  const convert = { convertOffice: true };
+
+  it('chỉ các đuôi chuyển được, và chỉ khi nơi dùng bật convertOffice', () => {
+    expect(OFFICE_PREVIEW_EXTENSIONS).toEqual(['doc', 'xls', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf']);
+    for (const name of ['a.doc', 'b.XLS', 'c.ppt', 'd.pptx', 'e.odt', 'f.ods', 'g.odp', 'h.rtf']) {
+      expect(isOfficeConvertible(name)).toBe(true);
+      expect(previewKindOf(name, 'application/octet-stream', convert)).toBe('pdf');
+      expect(previewKindOf(name, 'application/octet-stream')).toBeUndefined();
+      expect(previewBlocker({ fileName: name }, convert)).toBeUndefined();
+      expect(previewBlocker({ fileName: name })).toBeTruthy();
+    }
+  });
+
+  it('không đụng docx/xlsx/csv/pdf và không bao giờ nhận tệp nén', () => {
+    expect(previewKindOf('a.docx', DOCX, convert)).toBe('docx');
+    expect(previewKindOf('a.xlsx', XLSX, convert)).toBe('spreadsheet');
+    expect(previewKindOf('a.pdf', 'application/pdf', convert)).toBe('pdf');
+    for (const name of ['a.zip', 'a.rar', 'a.7z', 'a.exe', 'doc', '']) {
+      expect(isOfficeConvertible(name)).toBe(false);
+      expect(previewKindOf(name, undefined, convert)).toBeUndefined();
+    }
+    expect(previewBlocker({ fileName: 'a.zip' }, convert)).toContain('.zip');
+  });
+
+  it('tệp nguồn lớn hơn 20 MB bị chặn trước khi xin bản PDF', () => {
+    expect(OFFICE_PREVIEW_MAX_BYTES).toBe(20 * MB);
+    expect(previewBlocker({ fileName: 'a.doc', sizeBytes: 20 * MB }, convert)).toBeUndefined();
+    expect(previewBlocker({ fileName: 'a.doc', sizeBytes: 20 * MB + 1 }, convert)).toContain('20 MB');
   });
 });

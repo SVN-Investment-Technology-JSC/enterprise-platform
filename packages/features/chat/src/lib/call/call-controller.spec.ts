@@ -35,7 +35,8 @@ class FakeRoom implements CallRoom {
   connected: { url: string; token: string; media: unknown } | null = null;
   disconnected = false;
   sent: unknown[] = [];
-  hand = false;
+  files: { messageId: string; file: File }[] = [];
+  failFile = false;
   failMic = false;
   constructor(readonly handlers: CallRoomHandlers) {}
   async connect(url: string, token: string, media: { micOn: boolean; cameraOn: boolean }) {
@@ -63,11 +64,13 @@ class FakeRoom implements CallRoom {
   async sendChat(message: unknown) {
     this.sent.push(message);
   }
-  async setHand(up: boolean) {
-    this.hand = up;
+  async sendFile(transfer: { messageId: string; file: File }, onProgress: (progress: number) => void) {
+    if (this.failFile) throw new Error('đứt');
+    onProgress(0.5);
+    this.files.push(transfer);
   }
   participants(): CallParticipantView[] {
-    return [{ identity: ME, name: 'Tôi', isLocal: true, speaking: false, micOn: this.micEnabled, cameraOn: this.cameraEnabled, screenOn: false, hand: this.hand }];
+    return [{ identity: ME, name: 'Tôi', isLocal: true, speaking: false, micOn: this.micEnabled, cameraOn: this.cameraEnabled, screenOn: false }];
   }
   activeSpeakers() {
     return [];
@@ -76,7 +79,6 @@ class FakeRoom implements CallRoom {
 
 function setup(overrides: Partial<CallApi> = {}) {
   const rooms: FakeRoom[] = [];
-  const history: [string, string][] = [];
   const calls: string[] = [];
   const base: CallApi = {
     invite: async () => ({ ok: true, call: state() }),
@@ -99,11 +101,10 @@ function setup(overrides: Partial<CallApi> = {}) {
       return room;
     },
     nameOf: (id) => (id === PEER ? 'Bình' : id === THIRD ? 'Chi' : 'Tôi'),
-    postHistory: async (conversationId, text) => void history.push([conversationId, text]),
     listDevices: async () => NO_DEVICES,
   });
   controller.setConfig({ enabled: true, maxParticipants: 50 });
-  return { controller, rooms, history, calls };
+  return { controller, rooms, calls };
 }
 
 beforeEach(() => window.localStorage.clear());
@@ -287,7 +288,7 @@ describe('CallController: trong cuộc gọi', () => {
     return ctx;
   }
 
-  it('tắt/bật mic, camera, chia sẻ màn hình, giơ tay: đi qua phòng và phản ánh vào trạng thái; nhớ mic/camera cho lần sau', async () => {
+  it('tắt/bật mic, camera, chia sẻ màn hình: đi qua phòng và phản ánh vào trạng thái; nhớ mic/camera cho lần sau', async () => {
     const { controller, rooms } = await inCall();
     await controller.toggleMic();
     expect(rooms[0]!.micEnabled).toBe(false);
@@ -297,9 +298,6 @@ describe('CallController: trong cuộc gọi', () => {
     expect(JSON.parse(window.localStorage.getItem('ep-call-devices')!)).toMatchObject({ micOn: false, cameraOn: false });
     await controller.toggleScreen();
     expect(controller.getSnapshot().screenOn).toBe(true);
-    await controller.toggleHand();
-    expect(controller.getSnapshot().handUp).toBe(true);
-    expect(rooms[0]!.hand).toBe(true);
   });
 
   it('mic bị app khác chiếm: báo lỗi tiếng Việt, không sập', async () => {
@@ -322,6 +320,181 @@ describe('CallController: trong cuộc gọi', () => {
     expect(controller.getSnapshot().unreadChat).toBe(0);
     await controller.sendChat('   ');
     expect(controller.getSnapshot().chat).toHaveLength(3);
+  });
+
+  describe('chat tệp trong cuộc gọi', () => {
+    const MB = 1024 * 1024;
+    const joinedBoth = () => state({ status: 'active', participants: [{ userId: ME, status: 'joined' }, { userId: PEER, status: 'joined' }] });
+    const fileOf = (name: string, size = 10, type = '') => {
+      const file = new File(['x'.repeat(Math.min(size, 10))], name, { type });
+      Object.defineProperty(file, 'size', { value: size });
+      return file;
+    };
+    let urlCount = 0;
+    const revoke = jest.fn();
+    beforeEach(() => {
+      urlCount = 0;
+      revoke.mockClear();
+      Object.assign(URL, { createObjectURL: jest.fn(() => `blob:test/${(urlCount += 1)}`), revokeObjectURL: revoke });
+    });
+    async function ready() {
+      const ctx = await inCall();
+      ctx.controller.onState(joinedBoth());
+      return ctx;
+    }
+
+    it('gửi tệp: đi qua phòng (byte stream), tin có thẻ tệp, hiện ngay cho người gửi, có tiến độ rồi "ready"; không tạo gì khác', async () => {
+      const { controller, rooms } = await ready();
+      const pdf = fileOf('Báo giá.pdf', 2 * MB, 'application/pdf');
+      await controller.sendFiles([pdf]);
+      const s = controller.getSnapshot();
+      expect(rooms[0]!.files).toHaveLength(1);
+      expect(rooms[0]!.files[0]!.file).toBe(pdf);
+      const message = s.chat[0]!;
+      expect(message.from).toBe(ME);
+      expect(message.text).toBe('');
+      expect(message.file).toEqual({ id: message.id, name: 'Báo giá.pdf', size: 2 * MB, type: 'application/pdf' });
+      expect(message.id).toBe(`${ME}:${rooms[0]!.files[0]!.messageId}`);
+      expect(s.chatFiles[message.id]).toEqual({ status: 'ready', progress: 1, available: true });
+      expect(controller.fileUrl(message.id)).toBe('blob:test/1');
+      expect(controller.fileUrl(message.id)).toBe('blob:test/1');
+      expect(urlCount).toBe(1);
+    });
+
+    it('gửi tệp bị đứt giữa chừng: thẻ báo lỗi và báo bằng tiếng Việt, nhưng người gửi vẫn xem lại được tệp của mình', async () => {
+      const { controller, rooms } = await ready();
+      rooms[0]!.failFile = true;
+      await controller.sendFiles([fileOf('a.pdf')]);
+      const id = controller.getSnapshot().chat[0]!.id;
+      expect(controller.getSnapshot().chatFiles[id]).toMatchObject({ status: 'failed', available: true });
+      expect(controller.getSnapshot().error).toBe('Chưa gửi được tệp a.pdf.');
+    });
+
+    it('từ chối tệp quá 20 MB, tệp rỗng, loại chạy được; báo lỗi tiếng Việt, tệp hợp lệ cùng lượt vẫn gửi', async () => {
+      const { controller, rooms } = await ready();
+      await controller.sendFiles([fileOf('lớn.pdf', 20 * MB + 1), fileOf('rỗng.txt', 0), fileOf('virus.exe', 5, 'application/x-msdownload'), fileOf('trang.html', 5), fileOf('ok.png', 5, 'image/png')]);
+      expect(rooms[0]!.files.map((f) => f.file.name)).toEqual(['ok.png']);
+      const error = controller.getSnapshot().error!;
+      expect(error).toContain('lớn.pdf: vượt quá 20 MB');
+      expect(error).toContain('rỗng.txt: tệp rỗng');
+      expect(error).toContain('virus.exe: loại tệp này không gửi được');
+      expect(error).toContain('trang.html: loại tệp này không gửi được');
+      expect(controller.getSnapshot().chat).toHaveLength(1);
+      // Đúng 20 MB thì được.
+      await controller.sendFiles([fileOf('vừa.zip', 20 * MB)]);
+      expect(rooms[0]!.files).toHaveLength(2);
+    });
+
+    it('quá 5 tệp một lượt: không gửi tệp nào; chưa vào cuộc thì không gửi', async () => {
+      const { controller, rooms } = await ready();
+      await controller.sendFiles(Array.from({ length: 6 }, (_, i) => fileOf(`f${i}.txt`)));
+      expect(rooms[0]!.files).toHaveLength(0);
+      expect(controller.getSnapshot().error).toBe('Mỗi lượt chỉ gửi tối đa 5 tệp.');
+      const idle = setup();
+      await idle.controller.sendFiles([fileOf('a.txt')]);
+      expect(idle.controller.getSnapshot().chat).toHaveLength(0);
+    });
+
+    it('bộ nhớ chứa tệp của cuộc gọi có trần: vượt thì từ chối tệp mới', async () => {
+      const { controller, rooms } = await ready();
+      for (let i = 0; i < 10; i += 1) await controller.sendFiles([fileOf(`f${i}.zip`, 20 * MB)]);
+      expect(rooms[0]!.files).toHaveLength(10);
+      await controller.sendFiles([fileOf('them.zip', 20 * MB)]);
+      expect(rooms[0]!.files).toHaveLength(10);
+      expect(controller.getSnapshot().error).toContain('Bộ nhớ chứa tệp');
+    });
+
+    it('nhận tệp: tin có thẻ "đang nhận", tính chưa đọc, tiến độ, xong thì có nội dung để xem trước; tên được làm sạch', async () => {
+      const { controller, rooms } = await ready();
+      const h = rooms[0]!.handlers;
+      const id = `${PEER}:m1`;
+      expect(h.onFileStart({ id, from: PEER, name: '..\\..\\thư mục/Hợp đồng.pdf', size: 1000, type: 'application/pdf' })).toBe(true);
+      let s = controller.getSnapshot();
+      expect(s.chat[0]).toMatchObject({ id, from: PEER, text: '', file: { name: 'Hợp đồng.pdf', size: 1000, type: 'application/pdf' } });
+      expect(s.chatFiles[id]).toEqual({ status: 'receiving', progress: 0, available: false });
+      expect(s.unreadChat).toBe(1);
+      expect(controller.fileUrl(id)).toBeNull();
+      h.onFileProgress(id, 0.4);
+      expect(controller.getSnapshot().chatFiles[id]!.progress).toBe(0.4);
+      h.onFileDone(id, new Blob([new Uint8Array(1000)], { type: 'application/pdf' }));
+      s = controller.getSnapshot();
+      expect(s.chatFiles[id]).toEqual({ status: 'ready', progress: 1, available: true });
+      expect(controller.fileUrl(id)).toBe('blob:test/1');
+    });
+
+    it('nhận tệp: bỏ qua tệp từ người không thuộc cuộc, quá cỡ, loại cấm, của chính mình, trùng id; tệp nhận thiếu byte bị báo lỗi', async () => {
+      const { controller, rooms } = await ready();
+      const h = rooms[0]!.handlers;
+      const base = { from: PEER, name: 'a.pdf', size: 100, type: 'application/pdf' };
+      expect(h.onFileStart({ ...base, id: `${THIRD}:x`, from: THIRD })).toBe(false);
+      expect(h.onFileStart({ ...base, id: `${ME}:x`, from: ME })).toBe(false);
+      expect(h.onFileStart({ ...base, id: `${PEER}:big`, size: 20 * MB + 1 })).toBe(false);
+      expect(h.onFileStart({ ...base, id: `${PEER}:zero`, size: 0 })).toBe(false);
+      expect(h.onFileStart({ ...base, id: `${PEER}:exe`, name: 'x.exe', type: 'application/x-msdownload' })).toBe(false);
+      expect(controller.getSnapshot().chat).toHaveLength(0);
+      expect(h.onFileStart({ ...base, id: `${PEER}:ok` })).toBe(true);
+      expect(h.onFileStart({ ...base, id: `${PEER}:ok` })).toBe(false);
+      h.onFileDone(`${PEER}:ok`, new Blob([new Uint8Array(50)]));
+      expect(controller.getSnapshot().chatFiles[`${PEER}:ok`]!.status).toBe('failed');
+      expect(controller.fileUrl(`${PEER}:ok`)).toBeNull();
+    });
+
+    it('tin chữ trên kênh chat không được tự khai có tệp', async () => {
+      const { controller, rooms } = await ready();
+      rooms[0]!.handlers.onChat({ id: 'm', from: PEER, text: 'Chào', at: 'now', file: { id: 'm', name: 'a.pdf', size: 1, type: 'application/pdf' } });
+      expect(controller.getSnapshot().chat[0]!.file).toBeUndefined();
+    });
+
+    it('mất phòng giữa chừng: tệp đang gửi/nhận dở bị đánh dấu lỗi, tệp đã nhận xong giữ nguyên', async () => {
+      const { controller, rooms } = await ready();
+      const h = rooms[0]!.handlers;
+      h.onFileStart({ id: `${PEER}:a`, from: PEER, name: 'a.pdf', size: 10, type: 'application/pdf' });
+      h.onFileDone(`${PEER}:a`, new Blob([new Uint8Array(10)]));
+      h.onFileStart({ id: `${PEER}:b`, from: PEER, name: 'b.pdf', size: 10, type: 'application/pdf' });
+      h.onDisconnected('lost');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const files = controller.getSnapshot().chatFiles;
+      expect(files[`${PEER}:a`]!.status).toBe('ready');
+      expect(files[`${PEER}:b`]!.status).toBe('failed');
+    });
+
+    it('cuộc gọi kết thúc: chat (tin, tệp) bị xoá sạch, URL blob được thu hồi, cuộc gọi sau bắt đầu trống', async () => {
+      const { controller, rooms } = await ready();
+      await controller.sendChat('Xin chào');
+      await controller.sendFiles([fileOf('a.pdf', 10, 'application/pdf')]);
+      const id = `${PEER}:z`;
+      rooms[0]!.handlers.onFileStart({ id, from: PEER, name: 'b.png', size: 10, type: 'image/png' });
+      rooms[0]!.handlers.onFileDone(id, new Blob([new Uint8Array(10)]));
+      const urls = [controller.fileUrl(controller.getSnapshot().chat[1]!.id), controller.fileUrl(id)];
+      expect(urls).toEqual(['blob:test/1', 'blob:test/2']);
+      expect(controller.getSnapshot().chat).toHaveLength(3);
+      controller.onState(state({ status: 'ended', endReason: 'hangup', participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'left' }] }));
+      const s = controller.getSnapshot();
+      expect(s.phase).toBe('ended');
+      expect(s.chat).toEqual([]);
+      expect(s.chatFiles).toEqual({});
+      expect(s.unreadChat).toBe(0);
+      expect(revoke.mock.calls.map((call) => call[0]).sort()).toEqual(['blob:test/1', 'blob:test/2']);
+      expect(controller.fileUrl(id)).toBeNull();
+      controller.dismissEnded();
+      controller.beginStart(CONV, 'video', 'Bình');
+      await controller.confirmPreview({ micOn: true, cameraOn: true });
+      expect(controller.getSnapshot().chat).toEqual([]);
+    });
+
+    it('rời cuộc gọi do bị mời ra cũng xoá chat; chat quá 300 tin thì bỏ tin cũ kèm tệp của chúng', async () => {
+      const { controller, rooms } = await ready();
+      await controller.sendFiles([fileOf('a.pdf')]);
+      const first = controller.getSnapshot().chat[0]!.id;
+      controller.fileUrl(first);
+      for (let i = 0; i < 300; i += 1) rooms[0]!.handlers.onChat({ id: `t${i}`, from: PEER, text: String(i), at: 'now' });
+      const s = controller.getSnapshot();
+      expect(s.chat).toHaveLength(300);
+      expect(s.chatFiles[first]).toBeUndefined();
+      expect(revoke).toHaveBeenCalledWith('blob:test/1');
+      controller.onState(state({ status: 'active', hostId: PEER, participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'joined' }] }));
+      expect(controller.getSnapshot().chat).toEqual([]);
+    });
   });
 
   it('chủ phòng: mời thêm, tắt mic, mời ra, kết thúc cho tất cả đều đi qua máy chủ; lỗi của máy chủ hiện cho người dùng', async () => {
@@ -351,8 +524,8 @@ describe('CallController: trong cuộc gọi', () => {
     expect(rooms[0]!.disconnected).toBe(true);
   });
 
-  it('cuộc gọi kết thúc: tóm tắt thời lượng, dọn phòng; người gọi ghi một dòng lịch sử vào hội thoại', async () => {
-    const { controller, rooms, history } = await inCall();
+  it('cuộc gọi kết thúc: tóm tắt thời lượng, dọn phòng', async () => {
+    const { controller, rooms } = await inCall();
     controller.onState(
       state({ status: 'ended', endReason: 'hangup', answeredAt: '2026-12-05T03:00:05.000Z', endedAt: '2026-12-05T03:05:17.000Z', participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'left' }] }),
     );
@@ -360,27 +533,21 @@ describe('CallController: trong cuộc gọi', () => {
     expect(s.phase).toBe('ended');
     expect(s.ended?.text).toBe('Cuộc gọi đã kết thúc · 05:12');
     expect(rooms[0]!.disconnected).toBe(true);
-    expect(history).toEqual([[CONV, 'Cuộc gọi video · 05:12']]);
     controller.dismissEnded();
     expect(controller.getSnapshot().phase).toBe('idle');
   });
 
-  it('cuộc gọi nhỡ, bị từ chối, bị huỷ: ghi lịch sử đúng câu; người nhận không ghi lịch sử', async () => {
+  it('cuộc gọi nhỡ, bị từ chối, bị huỷ: người gọi thấy đúng lời báo, KHÔNG có gì ghi vào hội thoại (bộ điều khiển không còn phụ thuộc ghi lịch sử)', async () => {
     for (const [reason, text] of [
-      ['timeout', 'Cuộc gọi video nhỡ'],
-      ['declined', 'Cuộc gọi video bị từ chối'],
-      ['cancelled', 'Cuộc gọi video đã huỷ'],
+      ['timeout', 'Không ai bắt máy.'],
+      ['declined', 'Người nhận đã từ chối cuộc gọi.'],
+      ['cancelled', 'Cuộc gọi đã huỷ.'],
     ] as const) {
-      const { controller, history } = await inCall();
+      const { controller } = await inCall();
+      expect(Object.keys((controller as unknown as { deps: object }).deps)).not.toContain('postHistory');
       controller.onState(state({ status: 'ended', endReason: reason, participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'missed' }] }));
-      expect(history).toEqual([[CONV, text]]);
+      expect(controller.getSnapshot().ended?.text).toBe(text);
     }
-    const callee = setup();
-    callee.controller.onIncoming({ call: state({ initiatorId: PEER, hostId: PEER, participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'invited' }] }), ringTimeoutMs: 45_000 });
-    callee.controller.beginAccept(false);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    callee.controller.onState(state({ status: 'ended', endReason: 'hangup', initiatorId: PEER, hostId: PEER, answeredAt: '2026-12-05T03:00:05.000Z', endedAt: '2026-12-05T03:01:05.000Z', participants: [{ userId: PEER, status: 'left' }, { userId: ME, status: 'left' }] }));
-    expect(callee.history).toHaveLength(0);
   });
 
   it('thiết bị bị rút khi đang gọi: quay về thiết bị mặc định và báo', async () => {

@@ -10,6 +10,7 @@ use erp_assistant::engine::Command;
 use erp_assistant::ipc::UiCommand;
 use erp_assistant::log;
 use erp_assistant::panel::{PanelEvent, Tab};
+use erp_assistant::winctl::{zoom_to_remember, ModeChange, WindowMode, ZoomAction};
 use tao::event::WindowEvent;
 use tao::event_loop::{ControlFlow, EventLoopWindowTarget};
 use tao::window::WindowId;
@@ -32,7 +33,8 @@ impl App {
         if tab == Tab::Assistant && !self.panel.assistant {
             return false;
         }
-        if self.pane_index(tab).is_none() {
+        let created = self.pane_index(tab).is_none();
+        if created {
             // Dùng chung hồ sơ đăng nhập WebView với khung: khung phải có trước (tạo ẩn nếu chưa sổ lần nào).
             if !self.ensure_panel(target) {
                 return false;
@@ -57,8 +59,12 @@ impl App {
             pane.load(None);
         }
         pane.show();
+        // Mở lại cửa sổ vừa tạo (mở lại app): phóng to nếu lần trước đang phóng to; "Khôi phục" về đúng chỗ + cỡ đã nhớ.
+        if created && self.pane_layout.is_maximized(tab) {
+            pane.maximize();
+        }
         pane.focus_content();
-        self.lower_panel_below_pane(tab);
+        log::info(&format!("cửa sổ tách {tab:?}: hiện ({})", self.panes[index].mode().label()));
         self.pane_layout.set_open(tab, true);
         self.refresh();
         true
@@ -89,7 +95,10 @@ impl App {
         self.end_doc_drag(Some(DragPeer::Pane(tab)));
         if let Some(index) = self.pane_index(tab) {
             let pane = self.panes.remove(index);
-            self.pane_layout.remember(tab, pane.rect(), &self.monitors());
+            // Chỗ/cỡ chỉ nhớ khi cửa sổ ở trạng thái thường (phóng to: là cả vùng làm việc; thu nhỏ: toạ độ -32000).
+            if pane.mode().is_normal() {
+                self.pane_layout.remember(tab, pane.rect(), &self.monitors());
+            }
             pane.hide();
             drop(pane);
         }
@@ -103,8 +112,12 @@ impl App {
         // Cửa sổ đang là nguồn của lượt kéo tài liệu: báo các trang khác thôi chỉ báo "Thả để đính kèm".
         self.end_doc_drag(Some(DragPeer::Pane(tab)));
         if let Some(index) = self.pane_index(tab) {
+            let mode = self.panes[index].mode();
             let rect = self.panes[index].rect();
-            self.pane_layout.remember(tab, rect, &self.monitors());
+            if mode.is_normal() {
+                self.pane_layout.remember(tab, rect, &self.monitors());
+            }
+            log::info(&format!("cửa sổ tách {tab:?}: đóng (ẩn, khu vẫn tách; đang {}, vùng {})", mode.label(), super::rect_label(rect)));
             self.panes[index].hide();
         }
         self.pane_layout.set_open(tab, false);
@@ -217,8 +230,8 @@ impl App {
         match command {
             UiCommand::DragStart => self.panes[index].drag(),
             UiCommand::Collapse => self.close_pane(tab),
-            UiCommand::Minimize => self.panes[index].minimize(),
-            UiCommand::ToggleLarge => self.panes[index].toggle_maximized(),
+            UiCommand::Minimize => self.minimize_pane(index),
+            UiCommand::ToggleMaximize => self.toggle_maximize_pane(index),
             UiCommand::Pin(pinned) => {
                 self.panes[index].set_pinned(pinned);
                 self.refresh();
@@ -262,10 +275,7 @@ impl App {
                     BridgeMessage::WorkDetail { work_item_id: Some(id) } => self.panel_event(target, PanelEvent::OpenCase(detail_path(&id))),
                     BridgeMessage::SessionExpired => self.pane_session_expired(index),
                     // Cuộc gọi đến khi khu Chat đã tách: đưa cửa sổ tách lên (bỏ thu nhỏ, lấy focus) để người dùng thấy hộp Nhận/Từ chối.
-                    BridgeMessage::Call { state: CallBridgeState::Incoming, .. } => {
-                        self.panes[index].show();
-                        self.lower_panel_below_pane(tab);
-                    }
+                    BridgeMessage::Call { state: CallBridgeState::Incoming, .. } => self.panes[index].show(),
                     // Kéo một tài liệu từ trang chat của cửa sổ tách: chuyển cho mọi trang khác (khung, cửa sổ tách khác).
                     BridgeMessage::DocDrag { payload } => self.relay_doc_drag(Remote::Pane(tab), payload),
                     BridgeMessage::Log { level, message } => self.page_log(Remote::Pane(tab), level, &message),
@@ -306,13 +316,13 @@ impl App {
             WindowEvent::CloseRequested => self.close_pane(tab),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.panes[index].relayout();
+                self.pane_mode_changed(index);
                 self.remember_pane(index);
             }
             WindowEvent::Moved(_) => self.remember_pane(index),
             WindowEvent::Focused(focused) => {
                 self.update_chat_focus();
-                // Cửa sổ tách được chọn: khung không được đè nó (mục 5l).
-                self.sync_z_order();
+                self.lift_foreign_when_pinned();
                 if focused {
                     self.hide_settled_menu();
                 }
@@ -321,8 +331,42 @@ impl App {
         }
     }
 
+    /// Nút Thu nhỏ: thu cửa sổ tách xuống thanh tác vụ (app vẫn chạy).
+    pub(super) fn minimize_pane(&mut self, index: usize) {
+        let tab = self.panes[index].tab;
+        log::info(&format!("cửa sổ tách {tab:?}: thu nhỏ xuống thanh tác vụ (đang {}, vùng {})", self.panes[index].mode().label(), super::rect_label(self.panes[index].rect())));
+        self.panes[index].minimize();
+    }
+
+    /// Nút giữa / nhấp đúp thanh tiêu đề: phóng to kín vùng làm việc, hoặc khôi phục về đúng chỗ + cỡ trước đó.
+    pub(super) fn toggle_maximize_pane(&mut self, index: usize) {
+        let tab = self.panes[index].tab;
+        let before = self.panes[index].mode();
+        let action = self.panes[index].toggle_maximized();
+        let what = if action == ZoomAction::Maximize { "phóng to" } else { "khôi phục" };
+        log::info(&format!("cửa sổ tách {tab:?}: yêu cầu {what} (đang {}, vùng {})", before.label(), super::rect_label(self.panes[index].rect())));
+    }
+
+    /// Trạng thái cửa sổ tách đổi (do nút của app hoặc do Windows: thanh tác vụ, Win+↑, kéo thanh tiêu đề khi đang phóng to): ghi nhật ký,
+    /// nhớ cờ phóng to, báo trang chat có đang được nhìn thấy không, đẩy trạng thái cho nút giữa (biểu tượng Phóng to / Khôi phục).
+    fn pane_mode_changed(&mut self, index: usize) {
+        let Some(change) = self.panes[index].mode_changed() else { return };
+        let (tab, mode) = (self.panes[index].tab, self.panes[index].mode());
+        let work = winsys::monitor_of_window(self.panes[index].hwnd()).map(|m| super::rect_label(m.work)).unwrap_or_default();
+        log::info(&format!("cửa sổ tách {tab:?}: {} (vùng {}, vùng làm việc {work})", change.label(), super::rect_label(self.panes[index].rect())));
+        self.panes[index].sync_page_visibility();
+        if let Some(zoomed) = zoom_to_remember(change) {
+            self.pane_layout.set_maximized(tab, zoomed);
+            self.panes_save_at = Some(Instant::now() + Duration::from_millis(800));
+        }
+        if matches!(change, ModeChange::Maximized | ModeChange::Restored) || mode == WindowMode::Minimized {
+            self.refresh();
+        }
+    }
+
     fn remember_pane(&mut self, index: usize) {
-        if self.panes[index].is_maximized() {
+        // Chỗ/cỡ chỉ nhớ ở trạng thái thường: phóng to là cả vùng làm việc (nhớ vào thì "Khôi phục" mất đúng cỡ cũ), thu nhỏ là toạ độ -32000.
+        if !self.panes[index].mode().is_normal() {
             return;
         }
         let (tab, rect) = (self.panes[index].tab, self.panes[index].rect());

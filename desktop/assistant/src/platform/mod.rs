@@ -85,7 +85,7 @@ pub enum UserEvent {
     /// Lệnh từ trang của cửa sổ menu chuột phải (`ready`, chọn mục, đóng).
     MenuUi(UiCommand),
     Bubble(bubble::BubbleEvent),
-    /// Cửa sổ được chọn của Windows đổi (bấm ra ngoài khung?).
+    /// Cửa sổ được chọn của Windows đổi (giữ biểu tượng nổi ở trên cùng, đóng menu chuột phải; KHÔNG thu khung).
     Foreground,
     /// Địa chỉ mạng của máy đổi (có mạng lại): nối lại realtime nếu đang mất kết nối.
     NetworkChanged,

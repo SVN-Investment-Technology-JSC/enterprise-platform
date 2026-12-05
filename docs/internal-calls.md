@@ -65,10 +65,34 @@ nên đang gọi vẫn chuyển phân hệ (tải lại trang) bình thường m
   **"Vào mà không dùng mic/camera"** (chỉ nghe/xem). Thiết bị đã chọn và trạng thái mic/camera được nhớ cho lần sau.
 - **Cuộc gọi đến**: hộp thoại có chuông, ba lối: Nhận (ngay, với mic/camera theo lần trước; cuộc thoại không bao giờ tự bật camera), Từ chối, "Xem trước micro/camera rồi nhận".
 - **Trong cuộc gọi**: lưới / diễn giả (ghim một người; người chia sẻ màn hình tự thành khung chính), người đang nói viền xanh, tắt/bật mic và camera, **chia sẻ màn hình** (kèm âm thanh hệ thống nếu
-  trình duyệt cho), **giơ tay**, danh sách người tham gia, **chat trong cuộc gọi** (kênh dữ liệu LiveKit, không lưu), đổi thiết bị giữa chừng (rút/cắm thiết bị thì tự về mặc định và báo), tự nối
+  trình duyệt cho), danh sách người tham gia, **chat trong cuộc gọi** (xem mục "Chat trong cuộc gọi" bên dưới), đổi thiết bị giữa chừng (rút/cắm thiết bị thì tự về mặc định và báo), tự nối
   lại khi mất mạng; trong trợ lý thu nhỏ được thành thanh nhỏ để dùng tiếp khung chat. **Chủ phòng**: mời thêm người, tắt mic người khác, mời ra khỏi phòng, chuyển quyền chủ phòng, kết thúc cho tất cả.
-- **Lịch sử**: người gọi ghi một dòng vào hội thoại khi cuộc gọi kết thúc ("Cuộc gọi video · 05:12", "Cuộc gọi thoại nhỡ", "...bị từ chối", "...đã huỷ"). Đây là tin thường do trang của người gọi gửi,
-  nên nếu người gọi đóng trình duyệt đột ngột thì dòng này có thể không có.
+- **Không có lịch sử trong hội thoại**: cuộc gọi không ghi gì vào chat thường (không còn dòng "Cuộc gọi video · 05:12", "nhỡ", "bị từ chối"...). Khi cuộc gọi kết thúc người dùng chỉ thấy thẻ
+  "đã kết thúc" ngay lúc đó. Không có tính năng giơ tay.
+
+### Chat trong cuộc gọi
+
+Khung chat bên phải cửa sổ cuộc gọi (`call-chat.tsx`): tin chữ, **biểu tượng cảm xúc**, **gửi tệp** và **xem trước tệp**. Mọi thứ chỉ nằm trong bộ nhớ trình duyệt của những người đang
+trong cuộc: **kết thúc cuộc gọi là xoá sạch** (tin, tệp, URL `blob:` được thu hồi) và cuộc gọi sau bắt đầu với chat trống. Không tạo bản ghi nào trong chat thường, không lưu ở máy chủ.
+
+- **Biểu tượng cảm xúc**: nút mặt cười (tooltip "Chèn biểu tượng cảm xúc") mở bảng `EmojiPicker` của chat thường, nổi trên ô nhập; chèn tại vị trí con trỏ (thay vùng đang chọn). Đóng
+  khi bấm ra ngoài, bấm lại nút hoặc nhấn Esc (Esc dừng ở bảng, không lan ra làm đóng cuộc gọi/cửa sổ). Biểu tượng khai bằng mã điểm Unicode ở `emoji-palette.ts` (luật `check-ui-rules`).
+- **Gửi tệp**: nút kẹp giấy, kéo thả hoặc dán (Ctrl+V) tệp vào khung chat. Tệp đi **trực tiếp qua phòng LiveKit** bằng byte stream (`localParticipant.streamBytes`, topic
+  `ep.call.file`, thuộc tính `mid` = id tin) tới mọi người trong phòng; không qua kho lưu trữ, không qua API của ta. Người gửi thấy thẻ tệp ngay ("Đang gửi... 40%" rồi dung lượng); người nhận
+  thấy thẻ "Đang nhận... 40%" và chỉ bấm xem được khi nhận đủ. Mất phòng giữa chừng thì thẻ dở dang báo lỗi.
+- **Giới hạn** (`CALL_FILE_MAX_BYTES`, `CALL_FILE_MAX_COUNT` trong `contracts-realtime`, luật ở `call-files.ts`): tối đa **20 MB/tệp**, tối đa **5 tệp một lượt**, tổng tệp một trình duyệt giữ
+  cho một cuộc gọi tối đa 200 MB (quá thì không gửi/nhận thêm). Tệp rỗng, quá 20 MB, quá 5 tệp, hoặc loại chạy được/kịch bản (`.exe .bat .js .ps1 .msi .html .svg ...`) bị từ chối với lời báo tiếng
+  Việt và không được gửi.
+- **An toàn khi nhận** (`call-room-livekit.ts` + `CallController`): chỉ đăng ký đúng topic `ep.call.file`; bỏ qua stream từ người không có trong phòng LiveKit hoặc không ở trạng thái `joined`
+  của cuộc gọi, stream không khai dung lượng hoặc quá 20 MB (đóng ngay, không đọc), tệp bị đọc thừa/thiếu byte so với khai báo, id trùng, tệp của chính mình. Người gửi lấy từ danh tính LiveKit
+  (không tin trường tự khai); id tin = `<người gửi>:<mid>` để không ai đè tin của người khác. Tên tệp làm sạch (bỏ đường dẫn, ký tự điều khiển/đảo chiều, tối đa 120 ký tự, giữ đuôi); loại nội
+  dung theo đuôi tệp rồi mới theo loại khai báo (loại kịch bản/lạ thành `application/octet-stream`). **Không bao giờ tự mở tệp nhận được.**
+- **Xem trước / tải về**: bấm thẻ tệp mở `FilePreviewDialog` dùng chung (ảnh, PDF, video, âm thanh, Word, Excel, CSV, văn bản; loại khác hiện lời giải thích + nút Tải về), `resolveTicket` trả
+  URL `blob:` của tệp trong bộ nhớ; nút Tải về lưu blob xuống máy (`downloadFromUrl`); tệp nén (zip/rar/7z) bấm là tải luôn. URL `blob:` tạo khi cần và thu hồi khi kết thúc cuộc gọi.
+- **Hợp đồng**: `CallChatMessage` có thêm trường tuỳ chọn `file` (`CallChatFile`: `id`, `name`, `size`, `type`) và `text` để trống với tin tệp; tin chữ cũ không đổi. Tin trên kênh chat
+  (`ep.call.chat`) không được tự khai `file`: thẻ tệp chỉ sinh ra từ byte stream.
+- **Chưa thử trên cuộc gọi thật** (chỉ có thử nghiệm đơn vị với phòng giả): tốc độ truyền 20 MB giữa hai trình duyệt qua LiveKit, hành vi khi người nhận vào phòng giữa lúc đang gửi
+  (tệp chỉ tới những người đang ở trong phòng lúc bắt đầu gửi), và mạng chập chờn giữa chừng.
 
 ## Biến môi trường
 
@@ -160,7 +184,7 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
   đang chạy ở máy A thì web ở máy B cũng chỉ hiện dải im (bấm "Nhận ở đây" để nhận ở B).
 - Replica realtime giữ socket của trợ lý chết đột ngột (không kịp báo ngắt) thì mục trực tuyến của trợ lý còn tới 90 giây: trong lúc đó cuộc gọi mới vẫn chỉ hiện
   dải im ở web (vẫn bấm "Nhận ở đây" được).
-- Chat trong cuộc gọi không lưu lịch sử (chỉ người đang ở trong cuộc thấy), chia sẻ tệp trong cuộc gọi chưa có.
+- Chat trong cuộc gọi không lưu lịch sử (chỉ người đang ở trong cuộc thấy); tệp gửi trong cuộc gọi chỉ tới những người đang ở trong phòng lúc gửi, không gửi lại cho người vào sau.
 - Trình duyệt Firefox/Safari không chọn được loa ra (chỉ Chrome/Edge); ô chọn loa tự ẩn.
 
 ### Chỉ thiết kế (không làm)

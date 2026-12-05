@@ -114,31 +114,40 @@ export function CallWindowRunner({ request }: { readonly request: CallWindowRequ
     if (snapshot?.error) setLastError(snapshot.error);
   }, [snapshot?.error]);
 
-  // Báo các tab ERP: cửa sổ cuộc gọi đang mở (và ở cuộc nào); nghe lệnh "đưa lên trước".
+  // Báo các tab ERP: cửa sổ cuộc gọi đang mở (và ở cuộc nào); nghe lệnh "đưa lên trước". CHỈ báo khi cửa sổ thật sự đang có cuộc gọi
+  // (xem trước, đang vào, đang gọi) hoặc đang khởi động. Cửa sổ chỉ còn hiện lời báo "đã kết thúc"/lỗi thì phải báo "đã đóng", nếu không các
+  // tab khác cứ hiện dải "Đang trong cuộc gọi" mãi.
   const callId = snapshot?.call?.callId ?? null;
+  const phase = snapshot?.phase;
+  const live = phase === 'preview' || phase === 'joining' || phase === 'in-call' || (phase === 'idle' && !started.current);
   useEffect(() => {
     const channel = createCallChannel();
-    const beat = () => {
-      writeWindowAlive(callId);
-      channel.post({ type: 'alive', callId });
-    };
-    beat();
-    const timer = setInterval(beat, ALIVE_INTERVAL_MS);
-    const off = channel.subscribe((message) => {
-      if (message.type === 'focus') window.focus();
-    });
     const gone = () => {
       clearWindowAlive();
       channel.post({ type: 'gone' });
     };
+    let timer: ReturnType<typeof setInterval> | undefined;
+    if (live) {
+      const beat = () => {
+        writeWindowAlive(callId);
+        channel.post({ type: 'alive', callId });
+      };
+      beat();
+      timer = setInterval(beat, ALIVE_INTERVAL_MS);
+    } else {
+      gone();
+    }
+    const off = channel.subscribe((message) => {
+      if (message.type === 'focus') window.focus();
+    });
     window.addEventListener('pagehide', gone);
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       off();
       window.removeEventListener('pagehide', gone);
       channel.close();
     };
-  }, [callId]);
+  }, [callId, live]);
 
   // Huỷ ở màn xem trước (chưa gọi ai / không nhận): đóng cửa sổ luôn. Gọi không thành (bận...) thì để lại lời báo.
   const previous = useRef(snapshot?.phase);

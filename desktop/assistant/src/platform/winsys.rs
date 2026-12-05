@@ -16,7 +16,7 @@ use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
-use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, GA_ROOT};
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT};
 use winreg::enums::HKEY_LOCAL_MACHINE;
 use winreg::RegKey;
 
@@ -110,7 +110,7 @@ fn process_name(pid: u32) -> Option<String> {
 }
 
 /// Cửa sổ đang được chọn có thuộc app không: tiến trình này (khung, hộp Lưu, hộp thoại...) hoặc cửa sổ xem tệp của WebView2
-/// (`msedgewebview2.exe`, mở từ khung chat). Bấm sang ứng dụng khác thì `false` → thu khung.
+/// (`msedgewebview2.exe`, mở từ khung chat). Dùng để biết cửa sổ vừa được chọn là cửa sổ phụ của app (khi khung đang ghim).
 pub fn foreground_is_ours() -> bool {
     unsafe {
         let window = GetForegroundWindow();
@@ -191,17 +191,41 @@ pub fn is_topmost(hwnd: HWND) -> bool {
     unsafe { (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32) & WS_EX_TOPMOST.0 != 0 }
 }
 
-/// Đặt `hwnd` (đã bỏ topmost) nằm NGAY DƯỚI cửa sổ `above` trong thứ tự chồng, không lấy focus, không đổi chỗ/cỡ. Bỏ topmost bằng
-/// `HWND_NOTOPMOST` sẽ đưa cửa sổ lên trên mọi cửa sổ thường (kể cả cửa sổ người dùng vừa bấm), nên phải đặt lại dưới cửa sổ đó. Nếu
-/// `above` là topmost thì không cần (nó vốn đã nằm trên) và cũng KHÔNG được làm (đặt sau một cửa sổ topmost sẽ biến `hwnd` thành topmost).
-pub fn place_below(hwnd: HWND, above: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
-    if above.0.is_null() || above == hwnd || is_topmost(above) {
+/// Đưa `hwnd` lên tầng "luôn nằm trên" (không lấy focus, không đổi chỗ/cỡ). Dùng cho cửa sổ xem tệp/hộp Lưu của WebView2 khi khung (hoặc
+/// cửa sổ tách) đang ghim: nếu không, cửa sổ đó nằm dưới khung ghim và người dùng không thấy.
+pub fn lift_topmost(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
+    if hwnd.0.is_null() || is_topmost(hwnd) {
         return;
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
+}
+
+/// Trong các điểm (toạ độ màn hình, vật lý), bao nhiêu điểm có cửa sổ gốc ở trên cùng là `hwnd` (cả các cửa sổ con như WebView2 của nó).
+/// Hệ điều hành trả cửa sổ trên cùng tại điểm (đã tính thứ tự chồng, cửa sổ khác che); biểu tượng nổi trong suốt từng điểm ảnh cũng tính là
+/// cửa sổ khác nên các điểm lấy mẫu nằm xa mép (`winctl::sample_points`).
+pub fn hits_at(hwnd: HWND, points: &[(i32, i32)]) -> usize {
+    points
+        .iter()
+        .filter(|(x, y)| unsafe {
+            let window = WindowFromPoint(POINT { x: *x, y: *y });
+            if window.0.is_null() {
+                return false;
+            }
+            let root = GetAncestor(window, GA_ROOT);
+            (if root.0.is_null() { window } else { root }) == hwnd
+        })
+        .count()
+}
+
+/// Đăng ký AppUserModelID cho cả tiến trình: nút trên thanh tác vụ của khung và các cửa sổ tách gộp thành MỘT nhóm, khớp với shortcut
+/// Start Menu / ghim thanh tác vụ (cùng ID, cùng biểu tượng). Lỗi thì bỏ qua (Windows tự gộp theo tệp chạy).
+pub fn set_app_id(id: &str) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(id)) };
 }
 
 /// Bo góc tròn của Windows 11 cho cửa sổ không viền. Windows 10 không có thuộc tính này: lỗi thì bỏ qua (góc vuông, vẫn có bóng).

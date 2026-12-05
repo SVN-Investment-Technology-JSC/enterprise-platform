@@ -27,14 +27,15 @@ pub enum UiCommand {
     CancelLink,
     Unlink,
     OpenWeb,
-    /// Nút X / Esc: thu khung về biểu tượng nổi (đóng và thu là một).
+    /// Nút Đóng (X) của bộ ba nút cửa sổ: ẩn cửa sổ vào khay, app vẫn chạy (Esc không còn gửi lệnh này). Với cửa sổ tách: ẩn cửa sổ, khu
+    /// vẫn tách.
     Collapse,
     /// Chọn tab trên thanh tab: Thông báo / Chat nội bộ / Chat công việc.
     Tab(Tab),
-    /// Ghim khung (bấm ra ngoài không thu).
+    /// Ghim: cửa sổ luôn nằm trên các cửa sổ khác.
     Pin(bool),
-    /// Phóng to / thu nhỏ khung.
-    ToggleLarge,
+    /// Nút giữa của bộ ba (hoặc nhấp đúp thanh tiêu đề): phóng to kín vùng làm việc, hoặc khôi phục về đúng chỗ + cỡ trước đó.
+    ToggleMaximize,
     /// Giữ chuột trên chỗ trống của thanh tab: kéo khung đi.
     DragStart,
     /// Mở/đóng phần cài đặt (trang nội bộ chiếm cả khung khi mở).
@@ -66,7 +67,7 @@ pub enum UiCommand {
     Detach { tab: Tab, at: Option<(i32, i32)> },
     /// Gộp cửa sổ tách của khu này vào lại khung.
     Attach(Tab),
-    /// Thu nhỏ cửa sổ xuống thanh tác vụ (cửa sổ tách riêng).
+    /// Nút Thu nhỏ: thu cửa sổ xuống thanh tác vụ (khung chính và cửa sổ tách riêng); app vẫn chạy.
     Minimize,
     /// Bấm phải một mục ở thanh điều hướng: `{cmd:'navMenu', tab, x, y}` (toạ độ màn hình vật lý của chỗ bấm) → app mở menu chuột phải.
     NavMenu { tab: Tab, at: (i32, i32) },
@@ -107,7 +108,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "close" | "collapse" => UiCommand::Collapse,
         "tab" => UiCommand::Tab(Tab::parse(value.get("tab")?.as_str()?)?),
         "pin" => UiCommand::Pin(value.get("pinned")?.as_bool()?),
-        "toggleLarge" => UiCommand::ToggleLarge,
+        "toggleMaximize" | "toggleLarge" => UiCommand::ToggleMaximize,
         "dragStart" => UiCommand::DragStart,
         "settings" => UiCommand::Settings(value.get("open")?.as_bool()?),
         "chatRetry" => UiCommand::ChatRetry,
@@ -173,7 +174,7 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"confirmSwitch"}"#), None, "thiếu accept: không mặc định là Chuyển");
         assert_eq!(parse_ui_command(r#"{"cmd":"settings","open":false}"#), Some(UiCommand::Settings(false)));
         for (text, command) in [
-            ("toggleLarge", UiCommand::ToggleLarge), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
+            ("toggleMaximize", UiCommand::ToggleMaximize), ("toggleLarge", UiCommand::ToggleMaximize), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
             ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser),
             ("createShortcut", UiCommand::CreateShortcut), ("quit", UiCommand::Quit), ("collapse", UiCommand::Collapse),
             ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated), ("closeCase", UiCommand::CloseCase),
