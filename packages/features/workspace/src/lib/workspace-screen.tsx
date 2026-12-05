@@ -39,10 +39,11 @@ import { applyLabelSettings } from './workspace-labels';
 import { DocumentPanel } from './components/document-panel';
 import { MyWorkView } from './components/my-work-view';
 import { QuickSearch, type QuickSearchTarget } from './components/quick-search';
-import { ReportsView } from './components/reports-view';
+import { ReportsHub } from './components/reports-hub';
 import { ProjectGroupSettings } from './components/project-group-settings';
 import { ProjectReportGroupSettings } from './components/project-report-group-settings';
 import { ProjectCodeSettings } from './components/project-code-settings';
+import { CustomReportSettings } from './components/custom-report-settings';
 import { LabelSettings } from './components/label-settings';
 import { GeneralSettings } from './components/general-settings';
 import { ProjectRoleSettings } from './components/project-role-settings';
@@ -149,6 +150,11 @@ const SETTINGS_SECTIONS = [
     id: 'tags',
     label: 'Nhãn',
     render: () => <TagSettings />,
+  },
+  {
+    id: 'custom-reports',
+    label: 'Báo cáo riêng',
+    render: () => <CustomReportSettings />,
   },
 ] as const;
 
@@ -457,7 +463,6 @@ export function WorkspaceScreen() {
         <MyWorkView onOpen={openInProject} onOpenTask={openTask} target={sub} />
       ) : view === 'tasks' && !provisioning ? (
         <StandaloneTasksView
-          canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
           focusTaskId={sub}
           onFocusChange={openTask}
           createRequest={createTaskRequest}
@@ -498,7 +503,6 @@ export function WorkspaceScreen() {
               }
               canDelete={canDelete}
               canCancelProjects={status?.capabilities?.canCancelProjects}
-              canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
               canReverseWorkItems={status?.capabilities?.canReverseWorkItems}
               canWriteDocuments={canSeeDocuments}
               notificationTarget={sub}
@@ -520,7 +524,7 @@ export function WorkspaceScreen() {
           )}
         </>
       ) : view === 'reports' && !provisioning ? (
-        <ReportsView onOpenItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)} />
+        <ReportsHub onOpenItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)} />
       ) : view === 'settings' && !provisioning ? (
         <ModuleSettingsView
           sections={SETTINGS_SECTIONS}

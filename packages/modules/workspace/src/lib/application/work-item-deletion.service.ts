@@ -18,8 +18,9 @@ import type { WorkspaceStore } from './workspace-store.port.js';
  *
  * "Xoá" khác hẳn "Huỷ": Huỷ chuyển trạng thái sang `cancelled` và mở lại được,
  * còn Xoá gỡ bỏ công việc cùng toàn bộ nhánh con khỏi cơ sở dữ liệu. Vì không
- * hoàn tác được nên **chỉ chủ nhiệm dự án** mới xoá — ngay cả quản trị tenant
- * cũng phải là chủ nhiệm mới xoá được. Server là nơi quyết định quyền, giao
+ * hoàn tác được nên chỉ **thành viên có vai được quyền xoá** (mặc định chủ nhiệm,
+ * tenant bật thêm cho vai khác như Quản lý) mới xoá — ngay cả quản trị tenant
+ * cũng phải giữ vai đó trong dự án. Server là nơi quyết định quyền, giao
  * diện chỉ ẩn hiện cho gọn. Dù xoá hẳn, một dòng "đã xoá" vẫn được ghi vào nhật
  * ký hoạt động của dự án để giữ vết.
  */
@@ -31,15 +32,13 @@ export class WorkItemDeletionService {
   ) {}
 
   async delete(actor: WorkspaceActor, workItemId: string): Promise<void> {
-    if (!actor.isTenantAdmin && actor.canDeleteWorkItems !== true) {
-      throw new ProjectPermissionForbiddenError(PROJECT_PERMISSION_LABELS['work_item.delete']);
-    }
     const item = await this.store.workItem.findById(actor.tenantId, workItemId);
     if (!item) throw new WorkItemNotFoundError(workItemId);
 
-    // Chỉ thành viên mà vai trò có quyền "Có thể xoá công việc" (mặc định chỉ
-    // chủ nhiệm). KHÔNG dùng `hasProjectPermission` vì nó cho quản trị tenant
-    // đi tắt — yêu cầu nghiệp vụ là phải giữ vai trò có quyền xoá trong dự án.
+    // Quyền do VAI trong dự án quyết định: thành viên mà vai có "Có thể xoá công việc" (mặc định chủ nhiệm; tenant bật
+    // thêm cho vai khác, ví dụ Quản lý) xoá được, không cần cờ riêng ở cấp tenant. KHÔNG dùng `hasProjectPermission`
+    // vì nó cho quản trị tenant đi tắt — vẫn phải giữ vai có quyền xoá trong dự án. (Công việc lẻ ngoài dự án cũng chỉ
+    // xét vai, ở `StandaloneTaskService`: người giao việc.)
     const access = await this.projects.access(actor, item.projectId);
     assertProjectWritable(access.project);
     if (!permissionsOf(access).has('work_item.delete')) {

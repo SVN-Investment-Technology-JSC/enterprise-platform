@@ -91,6 +91,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'procedure.instance.override',
   // Dự án & Công việc
   'workspace.project.delete',
+  'workspace.report.all',
   'workspace.work_item.reverse',
   'workspace.work_item.delete',
   'workspace.document.delete',

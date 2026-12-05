@@ -170,7 +170,6 @@ export interface ProjectsViewProps {
   /** Được xoá tài liệu và thư mục; mặc định tắt, chỉ quản trị tenant có. */
   readonly canDelete?: boolean;
   readonly canCancelProjects?: boolean;
-  readonly canDeleteWorkItems?: boolean;
   readonly canReverseWorkItems?: boolean;
   /**
    * Được ghi tài liệu (quyền tenant `workspace.document.write`). Tắt thì tab Tài liệu và phần tài liệu của công việc
@@ -222,7 +221,6 @@ export interface ProjectsViewProps {
 export function ProjectsView({
   canDelete = false,
   canCancelProjects = false,
-  canDeleteWorkItems = false,
   canReverseWorkItems = false,
   canWriteDocuments = true,
   notificationTarget,
@@ -811,13 +809,13 @@ export function ProjectsView({
     canWrite,
     canManage,
     canCancelItem,
-    canDeleteItem: roleCanDeleteItem,
+    canDeleteItem,
     canChangeStatus: canChangeProjectStatus,
     canManageMembers,
     canOwn,
   } = projectAccess(detail?.project, grantedPermissions);
-  // Xoá hẳn cần cả cờ của tenant (`canDeleteWorkItems`) lẫn vai có quyền xoá trong dự án — quản trị tenant không đi tắt.
-  const canDeleteItem = canDeleteWorkItems && roleCanDeleteItem;
+  // Xoá hẳn công việc trong dự án do VAI trong dự án quyết định (`work_item.delete`: mặc định chủ nhiệm, tenant bật thêm cho
+  // vai khác như Quản lý) — không cần cờ riêng ở cấp tenant, và quản trị tenant không đi tắt nếu không giữ vai đó.
   // Nhóm báo cáo: mọi thành viên (vai nào cũng được), người tạo và quản trị đều đổi được, kể cả dự án đã lưu trữ. Ai mở
   // được chi tiết dự án đều thuộc một trong các diện đó (người ngoài đã nhận 403), server vẫn kiểm lại.
   const canChangeReportGroup = Boolean(detail);

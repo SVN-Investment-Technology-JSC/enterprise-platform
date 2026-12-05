@@ -109,7 +109,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 |---|---|
 | `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete` | Tách theo loại phiếu chưa ghi sổ. Quyền lập hoặc duyệt, quyền theo hồ sơ nguồn và điều kiện trạng thái vẫn áp dụng. |
 | `workspace.project.delete` | Huỷ dự án theo vai trò dự án hiện hành và điều kiện dự án ghi được. |
-| `workspace.work_item.delete` | Xoá hẳn công việc. Giữ quyền vai trò trong dự án hoặc điều kiện người giao việc ngoài dự án. |
+| `workspace.work_item.delete` | **Không còn tác dụng.** Xoá hẳn công việc chỉ xét vai: trong dự án là `work_item.delete` của vai, công việc lẻ là người giao việc. |
 
 | Action đợt xử lý phiếu và hủy hiệu lực | Ranh giới kiểm tra |
 |---|---|
@@ -1042,7 +1042,7 @@ Trong `apps/workspace-web`, chỉ có 2 route Next.js App Router: `/modules/work
     - Tạo/báo tiến độ/sửa cơ bản: `member` (`manager` hoặc `isOwnItem`). Giao việc cho người khác / đặt điều kiện hoàn thành / sửa tỷ trọng / đổi phụ thuộc / di chuyển: `manager` (`project.update_all`).
     - Huỷ công việc (`status = 'cancelled'`): `requireProjectPermission(access, 'work_item.cancel')`.
     - Huỷ hiệu lực việc đã xong (`reverse`): `hasProjectRole(access, 'owner')` (bao gồm `isTenantAdmin`, `canAdminProjects`).
-    - **Xoá hẳn công việc (`DELETE /v1/work-items/:id`)**: `WorkItemDeletionService` cố ý kiểm `!permissionsOf(access).has('work_item.delete')` — tức **kể cả `isTenantAdmin` và `workspace.project.admin` không phải thành viên có `work_item.delete` cũng bị từ chối**, và hiện chưa có action tenant riêng.
+    - **Xoá hẳn công việc (`DELETE /v1/work-items/:id`)**: `WorkItemDeletionService` chỉ kiểm `!permissionsOf(access).has('work_item.delete')` của VAI trong dự án (mặc định chủ nhiệm; tenant bật thêm cho vai khác như Quản lý) — tức **kể cả `isTenantAdmin` và `workspace.project.admin` không phải thành viên có `work_item.delete` cũng bị từ chối**; không còn đòi cờ tenant `workspace.work_item.delete` (công việc lẻ ngoài dự án cũng chỉ xét người giao việc).
 - Tab **Tài chính** (`TabFinance` — sửa **`Giá trị hợp đồng`**, sửa **`Doanh thu dự kiến` / `Chi phí dự kiến`**, nút **`Ghi chi phí thực tế`** / thêm bút toán chi phí):
   - API: `PATCH /v1/projects/:id/finance`, `PATCH /v1/work-items/:id/costs`, `POST /v1/work-items/:id/cost-entries`.
   - Hiện tại: Guard `workspace.task.write`; `FinanceService` chỉ kiểm `hasProjectRole(access, 'manager')` (`project.update_all`, `isTenantAdmin`, `canAdminProjects`). **Chưa có action tenant riêng cho xem/ghi tài chính dự án**.

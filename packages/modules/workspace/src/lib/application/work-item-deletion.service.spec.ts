@@ -68,8 +68,13 @@ const service = (store: WorkspaceStore) =>
 describe('WorkItemDeletionService.delete (WS-U5)', () => {
   it('chủ nhiệm dự án xoá được công việc', async () => {
     const { store, removed } = makeStore([item({ id: 'w1' })], { 'u-owner': 'owner' });
-    await expect(service(store).delete({ ...actorOf('u-owner'), canDeleteWorkItems: false }, 'w1')).rejects.toMatchObject({ code: 'PROJECT_PERMISSION_FORBIDDEN' });
     await service(store).delete(actorOf('u-owner'), 'w1');
+    expect(removed).toEqual(['w1']);
+  });
+
+  it('quyền do vai trong dự án quyết định: không cần cờ xoá riêng ở cấp tenant', async () => {
+    const { store, removed } = makeStore([item({ id: 'w1' })], { 'u-owner': 'owner' });
+    await service(store).delete({ ...actorOf('u-owner'), canDeleteWorkItems: false }, 'w1');
     expect(removed).toEqual(['w1']);
   });
 
