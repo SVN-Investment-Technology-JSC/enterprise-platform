@@ -46,9 +46,31 @@ pub fn bounds(rect: Rect) -> wry::Rect {
     wry::Rect { position: PhysicalPosition::new(rect.x, rect.y).into(), size: PhysicalSize::new(rect.w.max(1) as u32, rect.h.max(1) as u32).into() }
 }
 
-/// Trang nội bộ: HTML nhúng, chỉ nói lệnh `{cmd:...}`; không bao giờ điều hướng ra ngoài.
-pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: EventLoopProxy<UserEvent>) -> Result<WebView, String> {
+/// Trang nội bộ vẽ phần nào: thanh tiêu đề + phần thân của khung (`Main`), thanh điều hướng trái của khung (`Rail`), hay một cửa sổ tách
+/// riêng (`Pane`: thanh tiêu đề của cửa sổ đó, và danh sách nếu là cửa sổ Thông báo). Cùng một tệp HTML, chọn bằng script khởi tạo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InternalMode {
+    Main,
+    Rail,
+    Pane(erp_assistant::panel::Tab),
+}
+
+impl InternalMode {
+    fn script(self) -> String {
+        let (mode, pane) = match self {
+            InternalMode::Main => ("main", String::new()),
+            InternalMode::Rail => ("rail", String::new()),
+            InternalMode::Pane(tab) => ("pane", serde_json::to_value(tab).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
+        };
+        format!("window.__ASSISTANT_MODE='{mode}';window.__ASSISTANT_PANE='{pane}';")
+    }
+}
+
+/// Trang nội bộ: HTML nhúng, chỉ nói lệnh `{cmd:...}`; không bao giờ điều hướng ra ngoài. Lệnh của cửa sổ tách riêng mang theo tab của
+/// cửa sổ đó (`UserEvent::PaneUi`).
+pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: EventLoopProxy<UserEvent>, mode: InternalMode) -> Result<WebView, String> {
     WebViewBuilder::new_with_web_context(context)
+        .with_initialization_script(&mode.script())
         .with_html(HTML)
         .with_bounds(bounds(rect))
         .with_theme(Theme::Light)
@@ -58,7 +80,11 @@ pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: Ev
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_ipc_handler(move |request| {
             if let Some(command) = parse_ui_command(request.body()) {
-                let _ = proxy.send_event(UserEvent::Ui(command));
+                let event = match mode {
+                    InternalMode::Pane(tab) => UserEvent::PaneUi(tab, command),
+                    _ => UserEvent::Ui(command),
+                };
+                let _ = proxy.send_event(event);
             }
         })
         .build_as_child(window)

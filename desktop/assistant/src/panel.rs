@@ -10,10 +10,25 @@ use crate::chat::{ChatTab, ChatTarget};
 use crate::geometry::{scaled, Rect};
 use crate::split::split_gap;
 
-/// Chiều cao thanh tab do app vẽ (điểm ảnh logic). Trang nội bộ vẽ thanh tab đúng chiều cao này ở trên cùng.
+/// Chiều cao thanh tiêu đề do app vẽ (điểm ảnh logic). Trang nội bộ vẽ thanh tiêu đề đúng chiều cao này ở trên cùng.
 pub const TAB_BAR_LOGICAL: f64 = 44.0;
+/// Bề rộng thanh điều hướng trái (biểu tượng + nhãn: Thông báo / Chat nội bộ / Công việc / Trợ lý AI), luôn cao trọn cửa sổ.
+pub const RAIL_LOGICAL: f64 = 72.0;
+/// Cột danh sách thông báo bên trái trang xử lý ở cửa sổ làm việc lớn (danh sách | nội dung).
+pub const SIDE_LIST_LOGICAL: f64 = 340.0;
+/// Cửa sổ rộng từ chừng này (logic) thì trang xử lý hiện cạnh cột danh sách; hẹp hơn thì trang phủ phần thân như trước.
+pub const WORK_MIN_LOGICAL: f64 = 900.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+/// Bề rộng cột danh sách (vật lý) bên trái trang xử lý: chỉ khi trang xử lý đang hiện và cửa sổ đủ rộng (`WORK_MIN_LOGICAL`).
+pub fn side_width(client_w: i32, scale: f64, case_shown: bool) -> i32 {
+    if case_shown && client_w >= scaled(WORK_MIN_LOGICAL, scale) {
+        scaled(SIDE_LIST_LOGICAL, scale)
+    } else {
+        0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tab {
     Notification,
@@ -282,9 +297,12 @@ impl Panel {
     }
 }
 
-/// Vùng của hai WebView trong vùng khách của khung (vật lý). `top_inset`: dải trên cùng để chừa cho viền kéo đổi cỡ.
+/// Vùng của các WebView trong vùng khách của khung (vật lý). `top_inset`: dải trên cùng để chừa cho viền kéo đổi cỡ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
+    /// Thanh điều hướng trái (trang nội bộ thứ hai), cao trọn cửa sổ; ở cửa sổ làm việc lớn gồm cả cột danh sách (`side_w`).
+    pub rail: Rect,
+    /// Trang nội bộ chính: thanh tiêu đề (và phần thân Thông báo/Cài đặt/thẻ khi không có trang từ xa).
     pub internal: Rect,
     /// `None`: ẩn WebView chat.
     pub chat: Option<Rect>,
@@ -297,26 +315,34 @@ pub struct Layout {
 /// `body_shown`: một trang từ xa chiếm phần thân (thanh tab 44px ở trên, trải suốt chiều ngang); `detail_w` > 0: cửa sổ đang ở dạng hai
 /// khung: bên trái là khung chi tiết CAO TRỌN cửa sổ (`detail_w`), rồi thanh chia cũng cao trọn, bên phải là cột chat gồm thanh tab (trang
 /// nội bộ chỉ còn rộng bằng cột này) và trang chat bên dưới. Thanh tab không nằm trên khung chi tiết.
-pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, detail_w: i32) -> Layout {
+///
+/// Thanh điều hướng (`rail`, rộng `RAIL_LOGICAL` + `side_w`) luôn ở mép trái, cao trọn cửa sổ; mọi thứ còn lại nằm bên phải nó.
+/// `side_w` > 0: cửa sổ làm việc lớn, cột danh sách thông báo nằm ngay sau thanh điều hướng (trong cùng trang nội bộ đó).
+pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, detail_w: i32, side_w: i32) -> Layout {
     let (w, h) = (client.0.max(1), client.1.max(1));
     let top = top_inset.clamp(0, h - 1);
-    let bar = scaled(TAB_BAR_LOGICAL, scale).min(h - top);
+    let full_h = h - top;
+    // Thanh điều hướng không bao giờ chiếm quá nửa cửa sổ (cửa sổ bé bất thường vẫn còn chỗ cho phần chính).
+    let rail_w = (scaled(RAIL_LOGICAL, scale) + side_w.max(0)).min(w / 2);
+    let rail = Rect::new(0, top, rail_w, full_h);
+    let (x0, rest) = (rail_w, (w - rail_w).max(1));
+    let bar = scaled(TAB_BAR_LOGICAL, scale).min(full_h);
     if !body_shown {
-        return Layout { internal: Rect::new(0, top, w, h - top), chat: None, detail: None, splitter: None };
+        return Layout { rail, internal: Rect::new(x0, top, rest, full_h), chat: None, detail: None, splitter: None };
     }
-    let body_h = (h - top - bar).max(1);
+    let body_h = (full_h - bar).max(1);
     let gap = split_gap(scale);
-    if detail_w > 0 && detail_w + gap < w {
-        let full_h = h - top;
-        let (x, cw) = (detail_w + gap, w - detail_w - gap);
+    if detail_w > 0 && detail_w + gap < rest {
+        let (x, cw) = (x0 + detail_w + gap, rest - detail_w - gap);
         Layout {
+            rail,
             internal: Rect::new(x, top, cw, bar),
             chat: Some(Rect::new(x, top + bar, cw, body_h)),
-            detail: Some(Rect::new(0, top, detail_w, full_h)),
-            splitter: Some(Rect::new(detail_w, top, gap, full_h)),
+            detail: Some(Rect::new(x0, top, detail_w, full_h)),
+            splitter: Some(Rect::new(x0 + detail_w, top, gap, full_h)),
         }
     } else {
-        Layout { internal: Rect::new(0, top, w, bar), chat: Some(Rect::new(0, top + bar, w, body_h)), detail: None, splitter: None }
+        Layout { rail, internal: Rect::new(x0, top, rest, bar), chat: Some(Rect::new(x0, top + bar, rest, body_h)), detail: None, splitter: None }
     }
 }
 
@@ -532,45 +558,64 @@ mod tests {
 
     #[test]
     fn bo_cuc_hai_khung_chi_tiet_trai_chat_phai() {
-        let l = layout((900, 700), 1.0, 5, true, 420);
-        assert_eq!(l.detail, Some(Rect::new(0, 5, 420, 695)), "chi tiết cao trọn cửa sổ");
-        assert_eq!(l.splitter, Some(Rect::new(420, 5, 6, 695)), "thanh chia cao trọn");
-        assert_eq!(l.internal, Rect::new(426, 5, 474, 44), "thanh tab chỉ nằm trên cột chat");
-        assert_eq!(l.chat, Some(Rect::new(426, 49, 474, 651)));
-        // Chi tiết | thanh chia | (thanh tab / chat): không chồng, phủ kín.
-        let (d, g, c, t) = (l.detail.unwrap(), l.splitter.unwrap(), l.chat.unwrap(), l.internal);
+        let l = layout((972, 700), 1.0, 5, true, 420, 0);
+        assert_eq!(l.rail, Rect::new(0, 5, 72, 695), "thanh điều hướng trái cao trọn cửa sổ");
+        assert_eq!(l.detail, Some(Rect::new(72, 5, 420, 695)), "chi tiết cao trọn cửa sổ, ngay sau thanh điều hướng");
+        assert_eq!(l.splitter, Some(Rect::new(492, 5, 6, 695)), "thanh chia cao trọn");
+        assert_eq!(l.internal, Rect::new(498, 5, 474, 44), "thanh tiêu đề chỉ nằm trên cột chat");
+        assert_eq!(l.chat, Some(Rect::new(498, 49, 474, 651)));
+        // Điều hướng | chi tiết | thanh chia | (tiêu đề / chat): không chồng, phủ kín.
+        let (r, d, g, c, t) = (l.rail, l.detail.unwrap(), l.splitter.unwrap(), l.chat.unwrap(), l.internal);
+        assert_eq!(r.right(), d.x);
         assert_eq!(d.right(), g.x);
         assert_eq!(g.right(), c.x);
         assert_eq!((t.x, t.right(), t.bottom()), (c.x, c.right(), c.y));
-        assert_eq!(c.right(), 900);
+        assert_eq!(c.right(), 972);
         assert_eq!(c.bottom(), d.bottom());
-        // Cài đặt/hộp xác nhận (không có trang từ xa chiếm phần thân): trang nội bộ phủ cả cửa sổ, chi tiết ẩn.
-        let l = layout((900, 700), 1.0, 5, false, 420);
+        // Cài đặt/hộp xác nhận (không có trang từ xa chiếm phần thân): trang nội bộ phủ phần bên phải thanh điều hướng, chi tiết ẩn.
+        let l = layout((972, 700), 1.0, 5, false, 420, 0);
         assert_eq!((l.detail, l.chat, l.splitter), (None, None, None));
-        assert_eq!(l.internal, Rect::new(0, 5, 900, 695));
+        assert_eq!(l.internal, Rect::new(72, 5, 900, 695));
         // detail_w vô lý (≥ bề rộng): bỏ chi tiết, không panic.
-        let l = layout((300, 700), 1.0, 5, true, 420);
+        let l = layout((372, 700), 1.0, 5, true, 420, 0);
         assert_eq!((l.detail, l.splitter), (None, None));
-        assert_eq!(l.internal, Rect::new(0, 5, 300, 44));
+        assert_eq!(l.internal, Rect::new(72, 5, 300, 44));
         // DPI 150%.
-        let l = layout((1260, 960), 1.5, 8, true, 630);
+        let l = layout((1368, 960), 1.5, 8, true, 630, 0);
+        assert_eq!(l.rail.w, 108);
         assert_eq!(l.internal.h, 66);
-        assert_eq!(l.internal.x, 639);
-        assert_eq!(l.detail.unwrap(), Rect::new(0, 8, 630, 952));
+        assert_eq!(l.internal.x, 108 + 639);
+        assert_eq!(l.detail.unwrap(), Rect::new(108, 8, 630, 952));
         assert_eq!(l.splitter.unwrap().w, 9);
     }
 
     #[test]
-    fn bo_cuc_hai_webview() {
-        let l = layout((630, 960), 1.5, 6, true, 0);
-        assert_eq!(l.internal, Rect::new(0, 6, 630, 66));
-        assert_eq!(l.chat, Some(Rect::new(0, 72, 630, 888)));
-        let l = layout((420, 640), 1.0, 4, false, 0);
-        assert_eq!(l.internal, Rect::new(0, 4, 420, 636));
+    fn bo_cuc_thanh_dieu_huong_va_phan_chinh() {
+        let l = layout((630, 960), 1.5, 6, true, 0, 0);
+        assert_eq!(l.rail, Rect::new(0, 6, 108, 954));
+        assert_eq!(l.internal, Rect::new(108, 6, 522, 66));
+        assert_eq!(l.chat, Some(Rect::new(108, 72, 522, 888)));
+        let l = layout((420, 640), 1.0, 4, false, 0, 0);
+        assert_eq!(l.internal, Rect::new(72, 4, 348, 636));
         assert_eq!(l.chat, None);
-        // Khung bé bất thường: không âm, không panic.
-        let l = layout((0, 0), 1.0, 10, true, 0);
+        // Khung bé bất thường: không âm, không panic; điều hướng không quá nửa cửa sổ.
+        let l = layout((0, 0), 1.0, 10, true, 0, 0);
         assert!(l.internal.w >= 1 && l.internal.h >= 0);
+        let l = layout((100, 300), 1.0, 0, true, 0, 340);
+        assert_eq!(l.rail.w, 50);
+    }
+
+    #[test]
+    fn cua_so_lam_viec_lon_danh_sach_noi_dung() {
+        // Đủ rộng và đang mở trang xử lý: cột danh sách 340 logic bên trái trang.
+        assert_eq!(side_width(1200, 1.0, true), 340);
+        assert_eq!(side_width(1200, 1.0, false), 0, "không mở trang xử lý: không có cột danh sách");
+        assert_eq!(side_width(899, 1.0, true), 0, "cửa sổ hẹp: trang phủ phần thân như trước");
+        assert_eq!(side_width(1350, 1.5, true), 510);
+        let l = layout((1200, 800), 1.0, 5, true, 0, 340);
+        assert_eq!(l.rail, Rect::new(0, 5, 412, 795), "điều hướng + cột danh sách cao trọn cửa sổ");
+        assert_eq!(l.internal, Rect::new(412, 5, 788, 44), "thanh tiêu đề trên trang xử lý");
+        assert_eq!(l.chat, Some(Rect::new(412, 49, 788, 751)), "trang xử lý");
     }
 
     #[test]

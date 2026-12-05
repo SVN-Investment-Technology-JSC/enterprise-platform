@@ -51,6 +51,8 @@ pub struct Settings {
     pub last_run_version: Option<String>,
     /// Bản mới nhất đã thử cài (chống vòng lặp: bộ cài tải về không cài được/không mới hơn thì không thử lại bản đó tự động).
     pub update_attempted: Option<String>,
+    /// Khu nào đang tách ra cửa sổ riêng và chỗ/cỡ từng cửa sổ theo màn hình (mục 5l).
+    pub panes: crate::detach::PaneLayout,
 }
 
 /// Số cỡ khung nhớ tối đa (đổi màn hình nhiều lần không làm tệp phình mãi).
@@ -71,6 +73,7 @@ impl Default for Settings {
             detail_ratio: None,
             last_run_version: None,
             update_attempted: None,
+            panes: crate::detach::PaneLayout::default(),
         }
     }
 }

@@ -32,9 +32,14 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS};
 use zeroize::Zeroize;
 
+// Cửa sổ tách riêng (mục 5l) nằm ở tệp riêng để dễ ghép với các nhánh khác cùng sửa tệp này.
+#[path = "tray_panes.rs"]
+mod panes;
+
 use super::bubble::{Bubble, BubbleEvent};
 use super::credential::CredentialStore;
 use super::instance::{self, Role};
+use super::detached::PaneWindow;
 use super::panel::PanelWindow;
 use super::toast::{self, WinPlatform, WinUi};
 use super::{autostart, dialogs, installer, runtime, webview, winsys, Remote, RemoteRequest, UserEvent};
@@ -158,6 +163,12 @@ struct App {
     /// Lượt kéo tài liệu Workspace đang diễn ra giữa hai trang (chat | chi tiết công việc); app chỉ chuyển tin, trang tự nhận.
     doc_drag: DocDrag,
     hook: HWINEVENTHOOK,
+    /// Cửa sổ tách riêng đang có (mục 5l) và bố trí đã nhớ; ghi xuống cài đặt sau khi kéo/đổi cỡ một lúc.
+    panes: Vec<PaneWindow>,
+    pane_layout: erp_assistant::detach::PaneLayout,
+    panes_save_at: Option<Instant>,
+    /// Khung tự phóng to khi mở trang xử lý (cửa sổ làm việc lớn, mục 4c): đóng trang thì thu về như cũ.
+    grew_for_case: bool,
 }
 
 /// Hiệu ứng mở/đóng khung chi tiết: cửa sổ đi từ `from` tới `to` (cạnh phải đứng yên), trang chi tiết bề rộng `full` trượt vào/ra.
@@ -260,8 +271,13 @@ impl App {
         if let Some(window) = &self.panel_window {
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
-                let payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), window.detail_started(), APP_VERSION);
-                window.push(&payload.to_string());
+                let mut payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), window.detail_started(), APP_VERSION);
+                // Khu đang tách ra cửa sổ riêng: thanh điều hướng đánh dấu, bấm thì đưa cửa sổ đó lên (mục 5l).
+                let detached: Vec<Tab> = self.pane_layout.detached.iter().map(|entry| entry.tab).collect();
+                payload["panel"]["detached"] = serde_json::json!(detached);
+                let json = payload.to_string();
+                window.push(&json);
+                self.push_panes(&json);
             }
         }
         self.update_chat_focus();
@@ -274,7 +290,7 @@ impl App {
         let focused = match &self.panel_window {
             Some(window) => window.is_visible() && self.panel.chat_shown(&view) && winsys::foreground_root() == window.hwnd(),
             None => false,
-        };
+        } || self.pane_focused();
         if focused != self.chat_focused {
             self.chat_focused = focused;
             self.core.send(Command::ChatFocus(focused));
@@ -296,7 +312,7 @@ impl App {
         self.pointer = (x, y);
         if let Some(grab) = self.split_drag {
             let Some(window) = &mut self.panel_window else { return };
-            let Some(detail_w) = drag_detail(x - grab, window.size().0, window.scale()) else { return };
+            let Some(detail_w) = drag_detail(x - grab - window.rail_w(), window.body_w(), window.scale()) else { return };
             if detail_w != window.detail_w() {
                 window.set_detail_w(detail_w);
                 let view = self.chat_view(&self.snapshot());
@@ -322,7 +338,7 @@ impl App {
             return;
         }
         let Some(window) = &self.panel_window else { return };
-        self.split_drag = Some(self.pointer.0 - window.detail_w());
+        self.split_drag = Some(self.pointer.0 - window.rail_w() - window.detail_w());
     }
 
     /// Thả chuột sau khi kéo: nhớ tỉ lệ cho lần mở sau.
@@ -331,7 +347,7 @@ impl App {
             return;
         }
         if let Some(window) = &mut self.panel_window {
-            let ratio = ratio_of(window.size().0, window.detail_w(), window.scale());
+            let ratio = ratio_of(window.body_w(), window.detail_w(), window.scale());
             window.set_ratio(ratio);
             self.core.send(Command::SaveDetailRatio(ratio));
         }
@@ -642,6 +658,19 @@ impl App {
                 window.end_split();
             }
         }
+        // Cửa sổ làm việc lớn (mục 4c): mở trang xử lý khi khung đang nhỏ thì tự phóng to (danh sách | nội dung); đóng trang thì thu về.
+        if effect.open_case.is_some() && self.panel.case.is_some() && !self.grew_for_case && !self.is_large() {
+            if self.panel_window.as_ref().is_some_and(|w| w.is_visible() && w.detail_w() == 0) {
+                self.grew_for_case = true;
+                self.toggle_large();
+            }
+        }
+        if effect.close_case && self.grew_for_case {
+            self.grew_for_case = false;
+            if self.is_large() {
+                self.toggle_large();
+            }
+        }
         self.refresh();
         if effect.show || effect.relayout {
             let view = self.chat_view(&self.snapshot());
@@ -712,7 +741,7 @@ impl App {
         let mut detail_to = detail_w;
         if detail_w > 0 {
             // Chia lại theo tỉ lệ đang dùng (sự kiện Resized sắp tới là do app đặt nên không tự chia lại).
-            detail_to = fit_detail(rect.w, ratio, scale).unwrap_or(detail_w);
+            detail_to = fit_detail(rect.w - self.panel_window.as_ref().map_or(0, |w| w.rail_w()), ratio, scale).unwrap_or(detail_w);
             if let Some(window) = &mut self.panel_window {
                 window.retarget_split(rect.w, (rect.w - detail_to - split_gap(scale)).max(1));
             }
@@ -909,7 +938,12 @@ impl App {
                 }
             }
             UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
+            // Khu đã tách: đưa cửa sổ riêng lên thay vì đổi tab của khung.
+            UiCommand::Tab(tab) if self.focus_pane_if_detached(target, tab) => {}
             UiCommand::Tab(tab) => self.panel_event(target, PanelEvent::SelectTab(tab)),
+            UiCommand::Detach { tab, at } => self.detach(target, tab, at),
+            UiCommand::Attach(tab) => self.attach(target, tab),
+            UiCommand::Minimize => self.panel_event(target, PanelEvent::Collapse),
             UiCommand::Pin(pinned) => {
                 self.panel_event(target, PanelEvent::Pin(pinned));
                 if let Some(window) = &self.panel_window {
@@ -946,6 +980,7 @@ impl App {
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
+            UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
         }
     }
 
@@ -1052,6 +1087,10 @@ impl App {
     }
 
     fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
+        if let Remote::Pane(tab) = kind {
+            self.on_pane_remote(target, tab, request);
+            return;
+        }
         if kind == Remote::Case {
             self.on_case(target, request);
             return;
@@ -1078,6 +1117,10 @@ impl App {
                                 just_ready = true;
                             }
                         }
+                        // Khung vừa đăng nhập lại: các cửa sổ tách đang chờ phiên (chung cookie) nạp lại.
+                        if just_ready {
+                            self.reload_waiting_panes();
+                        }
                         // Chat đăng nhập lại (hết phiên): nạp lại chi tiết công việc đang chọn nếu chưa sẵn sàng.
                         if just_ready && self.panel.detail_wanted() && self.panel_window.as_ref().is_some_and(|w| !w.detail_started()) {
                             if let Some(id) = self.panel.detail.clone() {
@@ -1092,6 +1135,7 @@ impl App {
                         if !available && self.panel.tab == Tab::Assistant {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
+                        self.on_assistant_available(target, available);
                         self.refresh();
                         return;
                     }
@@ -1196,11 +1240,12 @@ impl App {
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
         let detail = self.panel_window.as_ref().and_then(|w| w.detail_deadline);
-        [self.save_size_at, self.keep_visible_at, chat, case, detail].into_iter().flatten().min()
+        [self.save_size_at, self.keep_visible_at, chat, case, detail, self.pane_deadline()].into_iter().flatten().min()
     }
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         self.step_anim();
+        self.pane_timers();
         let now = Instant::now();
         if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
             self.case_failed(target);
@@ -1370,6 +1415,7 @@ pub fn run() {
     // Giữ khoá tự chạy khớp với cài đặt của người dùng.
     let _ = autostart::set(core.snapshot().autostart);
     let pinned = core.settings().pinned;
+    let core_panes = core.settings().panes;
 
     let tray_menu = Menu::new();
     let tray_menus = TrayMenus {
@@ -1444,6 +1490,10 @@ pub fn run() {
         anim: None,
         doc_drag: DocDrag::default(),
         hook: HWINEVENTHOOK::default(),
+        panes: Vec::new(),
+        pane_layout: core_panes,
+        panes_save_at: None,
+        grew_for_case: false,
     };
     let _primary = primary; // giữ mutex tới khi thoát
     let mut app = Some(app);
@@ -1485,12 +1535,19 @@ pub fn run() {
                     state.core.send(Command::Link);
                     state.panel_event(target, PanelEvent::Show(Some(Tab::Notification)));
                 }
+                // Mở lại các cửa sổ tách đang mở ở lần chạy trước (nhớ cách bố trí, mục 5l).
+                if matches!(state.runtime, RuntimeState::Ready(_)) && state.core.is_linked() {
+                    state.restore_panes(target);
+                }
                 state.refresh();
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => state.on_timers(target),
             Event::WindowEvent { window_id, event, .. } => {
                 let is_panel = state.panel_window.as_ref().is_some_and(|w| w.id() == window_id);
                 if !is_panel {
+                    if let Some(index) = state.pane_of_window(window_id) {
+                        state.on_pane_window(index, event);
+                    }
                     return;
                 }
                 match event {
@@ -1513,7 +1570,7 @@ pub fn run() {
                         if !ours {
                             let adjust = state.panel_window.as_ref().and_then(|w| {
                                 let monitor = winsys::monitor_of_window(w.hwnd())?;
-                                (w.detail_w() > 0).then(|| fit_detail(w.size().0, w.ratio(), monitor.scale))
+                                (w.detail_w() > 0).then(|| fit_detail(w.body_w(), w.ratio(), monitor.scale))
                             });
                             match adjust {
                                 Some(Some(detail_w)) => {
@@ -1557,8 +1614,12 @@ pub fn run() {
             }
             Event::UserEvent(user) => match user {
                 UserEvent::Changed => state.refresh(),
+                UserEvent::ShowPanel(Some(tab)) if state.focus_pane_if_detached(target, tab) => {}
                 UserEvent::ShowPanel(tab) => state.panel_event(target, PanelEvent::Show(tab)),
+                // Khu chat đã tách: mở đúng đoạn ở cửa sổ riêng (mục 5l).
+                UserEvent::OpenChat(chat_target) if state.open_chat_in_pane(target, &chat_target) => {}
                 UserEvent::OpenChat(chat_target) => state.panel_event(target, PanelEvent::OpenChat(chat_target)),
+                UserEvent::PaneUi(tab, command) => state.on_pane_ui(target, tab, command, control_flow),
                 UserEvent::Forwarded(forwarded) => match forwarded {
                     StartupAction::Link { code } => state.core.send(Command::LinkWithCode { code: Secret::new(code), quiet: false }),
                     // Chạy lại shortcut/tệp khi đang chạy: đưa biểu tượng về chỗ nhìn thấy và sổ khung.
@@ -1620,6 +1681,7 @@ pub fn run() {
                     }
                     // Tài khoản đổi/gỡ: bỏ chi tiết công việc của tài khoản cũ (cửa sổ thu về một khung ở `refresh`).
                     state.panel.handle(PanelEvent::SetDetail(None));
+                    state.reset_panes();
                     state.chat_error = None;
                     state.refresh();
                 }
@@ -1662,6 +1724,10 @@ pub fn run() {
         if *control_flow == ControlFlow::Exit {
             if let Some(mut state) = app.take() {
                 state.flush_size();
+                if state.panes_save_at.is_some() {
+                    state.save_panes();
+                }
+                state.panes.clear();
                 if !state.hook.is_invalid() {
                     unsafe {
                         let _ = UnhookWinEvent(state.hook);

@@ -4,6 +4,7 @@
 mod autostart;
 mod bubble;
 mod credential;
+mod detached;
 mod dialogs;
 mod installer;
 mod instance;
@@ -38,6 +39,8 @@ pub enum Remote {
     Case,
     /// Chi tiết công việc ở khung bên trái của tab Chat công việc.
     Detail,
+    /// Trang chat (`/desktop/chat?tab=…`) của một cửa sổ tách riêng (Chat nội bộ, Công việc, Trợ lý AI).
+    Pane(Tab),
 }
 
 /// Việc trang từ xa xin mà app phải làm (đã qua luật trong `erp_assistant::chat`).
@@ -76,6 +79,8 @@ pub enum UserEvent {
     Forwarded(StartupAction),
     /// Lệnh từ trang nội bộ (thanh tab + Thông báo).
     Ui(UiCommand),
+    /// Lệnh từ thanh tiêu đề/danh sách của một cửa sổ tách riêng (tab của cửa sổ đó).
+    PaneUi(Tab, UiCommand),
     Bubble(bubble::BubbleEvent),
     /// Cửa sổ được chọn của Windows đổi (bấm ra ngoài khung?).
     Foreground,

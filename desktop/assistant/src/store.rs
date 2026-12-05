@@ -109,6 +109,12 @@ impl NoticeStore {
         self.items.iter().any(|item| item.notice.id == id)
     }
 
+    /// Chỉ dùng trong kiểm thử: bỏ một mục để chèn lại với nội dung khác.
+    #[cfg(test)]
+    pub fn clear_id_for_test(&mut self, id: &str) {
+        self.items.retain(|item| item.notice.id != id);
+    }
+
     pub fn get(&self, id: &str) -> Option<&StoredNotice> {
         self.items.iter().find(|item| item.notice.id == id)
     }
