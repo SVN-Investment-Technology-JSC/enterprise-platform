@@ -12,12 +12,14 @@ import { formatDate } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Download, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { columnChoices, readHiddenColumns, withVisibleColumns, writeHiddenColumns } from '../custom-report-columns';
 import { customReportFileName, customReportSheets, formatCustomCell } from '../custom-report-export';
 import { REPORT_PERIOD_LABELS, presetRange, type ReportPeriodPreset } from '../report-period';
 import { downloadReportXlsx } from '../report-xlsx';
 import { PROJECT_STATUS_LABELS } from '../workspace-labels';
 import * as api from '../workspace-api';
 import { Choice } from './choice';
+import { ReportColumnPicker } from './report-column-picker';
 import styles from './custom-report.module.scss';
 import { useDirectory } from './use-directory';
 
@@ -223,6 +225,8 @@ export function CustomReportView({
   const [projectPreset, setProjectPreset] = useState<ProjectPeriodPreset>('all');
   const [projectCustom, setProjectCustom] = useState(() => presetRange('year'));
   const [doc, setDoc] = useState<CustomReportDocument>();
+  // Cột người dùng đã tắt (nhớ theo trình duyệt, riêng từng báo cáo). Áp cho cả bảng trên màn hình lẫn tệp Excel.
+  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(() => readHiddenColumns(reportKey));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [projectId, setProjectId] = useState('');
@@ -244,6 +248,19 @@ export function CustomReportView({
   useEffect(() => {
     if (needGroups) api.listProjectGroups().then((list) => setGroups(list.items)).catch(() => setGroups([]));
   }, [needGroups]);
+
+  useEffect(() => {
+    setHiddenColumns(readHiddenColumns(reportKey));
+  }, [reportKey]);
+  const changeColumns = useCallback(
+    (next: Set<string>) => {
+      setHiddenColumns(next);
+      writeHiddenColumns(reportKey, next);
+    },
+    [reportKey],
+  );
+  const choices = useMemo(() => columnChoices(doc), [doc]);
+  const shown = useMemo(() => (doc ? withVisibleColumns(doc, hiddenColumns) : undefined), [doc, hiddenColumns]);
 
   const range = preset === 'custom' ? custom : presetRange(preset);
   const projectRange =
@@ -301,11 +318,12 @@ export function CustomReportView({
         <button type="button" className={styles.stripButton} aria-label="Tải lại" onClick={() => void reload()}>
           <RefreshCw size={14} />
         </button>
+        {choices.length > 1 ? <ReportColumnPicker choices={choices} hidden={hiddenColumns} onChange={changeColumns} /> : null}
         <button
           type="button"
           className={styles.stripButton}
-          disabled={!doc}
-          onClick={() => doc && downloadReportXlsx(customReportFileName(doc), customReportSheets(doc))}
+          disabled={!shown}
+          onClick={() => shown && downloadReportXlsx(customReportFileName(shown), customReportSheets(shown))}
         >
           <Download size={14} /> Xuất Excel
         </button>
@@ -389,13 +407,13 @@ export function CustomReportView({
         </p>
       ) : null}
 
-      {doc ? (
+      {doc && shown ? (
         <div className={styles.doc}>
           <div>
             <h2 className={styles.heading}>{doc.title}</h2>
             {doc.subtitle ? <p className={styles.sub}>{doc.subtitle}</p> : null}
           </div>
-          {doc.blocks.map((block, index) => (
+          {shown.blocks.map((block, index) => (
             <CustomReportBlockView key={index} block={block} />
           ))}
         </div>

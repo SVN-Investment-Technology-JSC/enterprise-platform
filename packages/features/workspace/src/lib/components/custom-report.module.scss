@@ -288,3 +288,59 @@
 .barSecond {
   margin-top: 8px;
 }
+
+/* Hộp chọn cột hiển thị: nút trên thanh công cụ, danh sách tick nổi ngay dưới nút, bấm ra ngoài thì đóng. */
+.columnPicker {
+  position: relative;
+}
+
+.columnMenu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 260px;
+  max-width: 340px;
+  padding: 10px 12px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+  background: var(--ep-surface, #fff);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.columnList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.columnActions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ept-neutral-200, #e2e8f0);
+
+  button {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--ept-neutral-200, #e2e8f0);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ept-neutral-700, #334155);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: var(--ept-neutral-100, #f1f5f9);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+  }
+}

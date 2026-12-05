@@ -71,6 +71,36 @@ describe('CustomReportView', () => {
     expect(sheets[0].tables.map((table: { title: string }) => table.title)).toEqual(['Số liệu chính', 'Danh sách dự án', 'Theo tháng']);
   });
 
+  it('chọn cột hiển thị: tắt cột thì mất khỏi bảng và khỏi tệp Excel, nhớ lại lần sau, luôn còn ít nhất một cột', async () => {
+    window.localStorage.clear();
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    const first = render(<CustomReportView reportKey="savina-du-an" />);
+    await screen.findByText('Báo cáo Savina');
+    fireEvent.click(screen.getByRole('button', { name: /Cột hiển thị \(2\/2\)/ }));
+    const menu = screen.getByRole('dialog', { name: 'Chọn cột hiển thị' });
+    fireEvent.click(within(menu).getByRole('checkbox', { name: 'Tiến độ' }));
+    expect(screen.queryByRole('columnheader', { name: 'Tiến độ' })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Mã dự án' })).toBeTruthy();
+    // Cột còn lại cuối cùng bị khoá, không tắt được.
+    expect((within(menu).getByRole('checkbox', { name: 'Mã dự án' }) as HTMLInputElement).disabled).toBe(true);
+    // Bấm ra ngoài thì đóng.
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('dialog', { name: 'Chọn cột hiển thị' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
+    const table = (downloadReportXlsx as jest.Mock).mock.calls[0][1][0].tables.find((entry: { title: string }) => entry.title === 'Danh sách dự án');
+    expect(table.headers).toEqual(['Mã dự án']);
+    expect(table.rows).toEqual([['DA-1']]);
+    // Mở lại ở một lần khác: cột vẫn tắt.
+    first.unmount();
+    render(<CustomReportView reportKey="savina-du-an" />);
+    await screen.findByText('Báo cáo Savina');
+    expect(screen.queryByRole('columnheader', { name: 'Tiến độ' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Cột hiển thị \(1\/2\)/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hiện tất cả' }));
+    expect(screen.getByRole('columnheader', { name: 'Tiến độ' })).toBeTruthy();
+    window.localStorage.clear();
+  });
+
   it('lỗi từ server hiện một dòng báo, không vỡ trang và không cho xuất Excel', async () => {
     mocked.loadCustomReport.mockRejectedValue(new Error('Báo cáo này không có hoặc chưa được bật cho công ty của bạn.'));
     render(<CustomReportView reportKey="x" />);
