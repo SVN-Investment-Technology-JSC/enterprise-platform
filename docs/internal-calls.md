@@ -1,0 +1,133 @@
+# Cuộc gọi nội bộ (thoại, video, họp nhóm)
+
+Gọi thoại/video 1-1 và nhóm trong chat nội bộ, họp nhiều người, chia sẻ màn hình. Chạy trên **web** và trong **trợ lý máy tính** (trợ lý nhúng đúng trang chat của web nên có
+sẵn). Hình và tiếng đi qua máy chủ **LiveKit** (SFU, mã nguồn mở Apache 2) tự dựng ngay trong stack của ERP; mọi cuộc gọi, kể cả 1-1, đi một đường duy nhất.
+
+## Kiến trúc
+
+```text
+trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuông, từ chối, hết giờ, người tham gia, chủ phòng (Valkey, không ghi DB)
+        │                              │  ▲ kiểm thành viên cuộc trò chuyện / danh bạ bằng cookie của người gọi (core API)
+        │  POST /api/realtime/v1/calls/:id/token  ◀── cấp thẻ vào phòng (ngắn hạn, chỉ cho người đã "joined")
+        └──wss://<miền ERP>/livekit──▶ gateway ──▶ livekit:7880      (tín hiệu WebRTC)
+        └──UDP 7882 / TCP 7881 / TURN 3478──────▶ livekit             (hình và tiếng)
+                                       realtime-api ──http://livekit:7880──▶ tắt mic, mời ra, đóng phòng (khoá của máy chủ)
+```
+
+- **Mã** nằm trong monorepo, đúng chỗ của từng việc: hợp đồng `packages/contracts/realtime/src/lib/call-signal.ts`; mời/chuông/chủ phòng `apps/realtime-api/src/app/realtime-calls*.ts`;
+  thẻ và quản trị phòng `realtime-livekit.ts`, `realtime-calls.controller.ts`; giao diện `packages/features/chat/src/lib/call/`; máy chủ LiveKit `infrastructure/livekit/`.
+- **Phòng** đặt tên `ep-<tenantId>-<callId>` nên không bao giờ trùng giữa hai công ty. Người trong phòng định danh bằng `userId`.
+- **Quyền** do máy chủ quyết, không tin client: gọi được người nào do core API (thành viên cuộc trò chuyện, không gọi cuộc chung toàn công ty); mời thêm giữa cuộc phải là **chủ phòng** và
+  người được mời phải là người dùng của công ty; thẻ vào phòng chỉ cấp cho người đang `joined` và chỉ vào đúng một phòng; thẻ không có quyền quản trị phòng (tắt mic, mời ra, đóng
+  phòng đều đi qua API của ta, nơi kiểm chủ phòng). Một người một lúc chỉ ở một cuộc ("dấu bận" trong Valkey, tự hết hạn nếu máy ngừng gửi nhịp tim). Giới hạn tần suất: 6 lần gọi/mời
+  mỗi phút mỗi người.
+- **Trạng thái cuộc gọi** (`call.incoming`, `call.state`): máy chủ là nguồn sự thật; mọi thiết bị của một người (web, trợ lý) cùng nhận, nhận ở nơi nào thì nơi kia tắt chuông.
+- **Chuông** 45 giây rồi tự nhỡ. Người gọi bấm huỷ khi chưa ai nhận là huỷ cả cuộc. Cuộc 1-1/nhóm vừa gọi kết thúc khi hết người nghe; cuộc đã mời thêm người giữa chừng thành "phòng họp",
+  chủ phòng ở lại một mình vẫn giữ phòng. Chủ phòng rời mà còn người thì quyền chủ phòng chuyển cho người đang nghe đầu tiên.
+
+### Giao diện (người dùng thấy gì)
+
+- Nút **Gọi thoại / Gọi video** ở đầu hội thoại 1-1 và nhóm (ẩn ở cuộc chung toàn công ty và khi máy chủ chưa bật gọi; khoá khi nhóm vượt số người tối đa).
+- **Màn "Xem trước"** trước khi vào (cả gọi đi lẫn nhận): giải thích bằng tiếng Việt vì sao cần quyền rồi mới xin, xem camera, thanh đo mic, chọn micro/camera/loa (có nút thử loa), bật/tắt
+  mic và camera trước khi vào; quyền bị từ chối / không có thiết bị / thiết bị bị ứng dụng khác chiếm đều có hướng dẫn riêng (trình duyệt hoặc Cài đặt Windows trong trợ lý); luôn có lối
+  **"Vào mà không dùng mic/camera"** (chỉ nghe/xem). Thiết bị đã chọn và trạng thái mic/camera được nhớ cho lần sau.
+- **Cuộc gọi đến**: hộp thoại có chuông, ba lối: Nhận (ngay, với mic/camera theo lần trước; cuộc thoại không bao giờ tự bật camera), Từ chối, "Xem trước micro/camera rồi nhận".
+- **Trong cuộc gọi**: lưới / diễn giả (ghim một người; người chia sẻ màn hình tự thành khung chính), người đang nói viền xanh, tắt/bật mic và camera, **chia sẻ màn hình** (kèm âm thanh hệ thống nếu
+  trình duyệt cho), **giơ tay**, danh sách người tham gia, **chat trong cuộc gọi** (kênh dữ liệu LiveKit, không lưu), đổi thiết bị giữa chừng (rút/cắm thiết bị thì tự về mặc định và báo), tự nối
+  lại khi mất mạng, thu nhỏ thành thanh nhỏ để dùng tiếp trang. **Chủ phòng**: mời thêm người, tắt mic người khác, mời ra khỏi phòng, chuyển quyền chủ phòng, kết thúc cho tất cả.
+- **Lịch sử**: người gọi ghi một dòng vào hội thoại khi cuộc gọi kết thúc ("Cuộc gọi video · 05:12", "Cuộc gọi thoại nhỡ", "...bị từ chối", "...đã huỷ"). Đây là tin thường do trang của người gọi gửi,
+  nên nếu người gọi đóng trình duyệt đột ngột thì dòng này có thể không có.
+
+## Biến môi trường
+
+| Biến | Nơi đặt | Ý nghĩa |
+| --- | --- | --- |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Coolify (bí mật) | Cặp khoá dùng chung cho `livekit` và `realtime-api`. Tạo: `openssl rand -hex 8` / `openssl rand -hex 32`. **Không đưa vào Git.** |
+| `LIVEKIT_PUBLIC_URL` | Coolify | Địa chỉ trình duyệt nối tới, qua gateway: `wss://<miền ERP>/livekit`. |
+| `LIVEKIT_NODE_IP` | Coolify | IP công khai của VPS (WebRTC báo cho trình duyệt). Chưa đặt thì `livekit` ở chế độ nghỉ. |
+| `LIVEKIT_TURN_DOMAIN` | Coolify | Tên miền/IP của TURN; mặc định bằng `LIVEKIT_NODE_IP`. |
+| `CALL_ROOM_MAX_PARTICIPANTS` | Coolify | Trần số người một cuộc/phòng (mặc định 25 trên VPS dùng chung). |
+| `LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO` | Coolify | Mỗi người nhận tối đa chừng này luồng hình cùng lúc (mặc định 16). |
+| `CALL_ENABLED` | Coolify | `false` để tắt hẳn tính năng gọi. |
+| `CALL_TOKEN_TTL_SECONDS` | tuỳ chọn | Tuổi thọ thẻ vào phòng (mặc định 900 giây, chỉ dùng lúc nối). |
+| `LIVEKIT_TURN_RELAY_START` / `_END`, `LIVEKIT_LOG_LEVEL` | tuỳ chọn | Dải UDP của TURN (mặc định 50000-50100), mức log. |
+
+**Không đặt `LIVEKIT_API_KEY`** thì không có gì thay đổi với phần còn lại của hệ thống: `livekit` ở chế độ nghỉ, `realtime-api` không có cấu hình nên nút gọi tự ẩn. Có thể deploy trước, bật gọi sau.
+
+## Triển khai trên VPS hiện tại (Coolify)
+
+Chạy **ngay trên VPS đang dùng** (103.146.22.214), cùng stack với ERP:
+
+1. **Image**: `infrastructure/livekit/Dockerfile` bọc `livekit/livekit-server` (ghim phiên bản); cấu hình sinh từ biến môi trường lúc khởi động (`entrypoint.sh` + `livekit.yaml.tmpl`), không có bí mật nào
+   trong image. Dịch vụ `livekit` đã nằm trong `tools/deployment/services.json` nên CI tự build và đẩy `livekit-production` lên GHCR như các dịch vụ khác; `infrastructure/docker/compose.coolify.yml`
+   kéo image đó.
+2. **Tín hiệu qua gateway**: `infrastructure/nginx/nginx.docker.conf` có `location /livekit/` (WebSocket, cắt tiền tố) tới `livekit:7880`; không cần tên miền hay chứng chỉ riêng, dùng chứng chỉ của miền ERP.
+3. **Hình và tiếng không qua gateway**: các cổng sau phải **mở ở tường lửa của nhà cung cấp VPS** (tường lửa của chính VPS đang tắt):
+
+   | Cổng | Giao thức | Việc |
+   | --- | --- | --- |
+   | 7881 | TCP | WebRTC qua TCP (khi mạng công ty chặn UDP) |
+   | 7882 | UDP | WebRTC qua UDP (một cổng cho mọi kết nối) |
+   | 3478 | UDP | TURN nhúng của LiveKit |
+   | 50000-50100 | UDP | Dải relay của TURN |
+
+   UDP 443 do `coolify-proxy` giữ (HTTP/3) nên LiveKit không dùng 443.
+4. **Biến môi trường** trong Coolify theo bảng trên, rồi bấm Deploy (việc của người phụ trách, không tự động).
+5. **Kiểm tra sau deploy**: mở chat bằng hai tài khoản ở hai trình duyệt, gọi nhau; trong cuộc gọi có hình/tiếng hai chiều. Nếu nối được tín hiệu mà không có hình/tiếng: gần như chắc chắn là cổng UDP/TCP ở
+   trên chưa mở hoặc `LIVEKIT_NODE_IP` sai.
+
+### Mức tải và giới hạn (đã tính cho VPS này)
+
+Đo ngày 2026-12-05: 10 vCPU, 18 GB RAM, **CPU đang dùng ~70%** (còn ~3 vCPU rảnh), 1 IP công khai, đường lên ≥ 200 Mb/s. LiveKit chỉ chuyển tiếp (không giải/mã hoá hình) nên nhẹ CPU; thứ hạn chế
+là **băng thông ra** của VPS và 3 vCPU rảnh.
+
+- Mỗi người gửi camera 720p tối đa ~1,2 Mb/s (trần đặt ở client, simulcast 3 lớp, `dynacast` bỏ lớp không ai xem), chia sẻ màn hình ~2,5 Mb/s, tiếng ~30 kb/s. Mỗi người nhận tối đa 16 luồng hình
+  (`subscription_limit_video`), mỗi ô lưới nhận lớp vừa cỡ ô (`adaptiveStream`), thường 150-400 kb/s.
+- Băng thông ra của máy chủ ≈ `N × min(N-1, 16) × ~0,3 Mb/s` nếu mọi người bật camera: N = 10 → ~27 Mb/s; N = 25 → ~120 Mb/s; N = 50 → ~240 Mb/s (vượt đường lên). Họp chỉ có tiếng thì N = 50 chỉ vài Mb/s.
+- **Khuyến nghị cho VPS này**: `CALL_ROOM_MAX_PARTICIPANTS=25` (mặc định), tổng khoảng **một cuộc họp 25 người bật camera, hoặc vài cuộc nhỏ cùng lúc**. Giờ cao điểm của ERP nên theo dõi CPU/băng thông khi
+  họp lớn. Họp đông hơn (hàng trăm người) hoặc muốn không ảnh hưởng ERP thì chuyển `livekit` sang **máy riêng 4 vCPU/8 GB** hoặc **LiveKit Cloud**: chỉ đổi `LIVEKIT_PUBLIC_URL`, `LIVEKIT_API_URL`, khoá
+  và bỏ service `livekit` khỏi compose; mã không đổi.
+
+## Chạy thử trên máy phát triển
+
+```bash
+# 1. Máy chủ LiveKit (khoá thử nghiệm, chỉ dùng cục bộ)
+docker build -f infrastructure/livekit/Dockerfile -t erp-livekit .
+docker run --rm -p 7880:7880 -p 7881:7881 -p 7882:7882/udp \
+  -e LIVEKIT_API_KEY=devkey -e LIVEKIT_API_SECRET=dev-secret-phai-dai-it-nhat-32-ky-tu-ok \
+  -e LIVEKIT_NODE_IP=127.0.0.1 -e LIVEKIT_TURN_ENABLED=false erp-livekit
+
+# 2. realtime-api trỏ tới nó
+export LIVEKIT_URL=ws://localhost:7880 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=dev-secret-phai-dai-it-nhat-32-ky-tu-ok
+```
+
+Mở ERP bằng hai tài khoản ở hai trình duyệt (hoặc một cửa sổ ẩn danh) tại **`http://localhost`** hoặc HTTPS: trình duyệt chỉ cho dùng micro/camera ở `localhost` và `https://`, **không** ở `http://<địa-chỉ-IP-LAN>`.
+Cổng nginx cục bộ cần có `/livekit/` (đã thêm vào `nginx.conf`) hoặc đặt `LIVEKIT_URL=ws://localhost:7880` để trình duyệt nối thẳng.
+
+Kiểm tích hợp với máy chủ thật: `LIVEKIT_TEST_URL=ws://127.0.0.1:7880 LIVEKIT_TEST_KEY=devkey LIVEKIT_TEST_SECRET=... pnpm --filter @enterprise-platform/realtime-api exec jest livekit.integration`.
+
+## Trợ lý máy tính
+
+Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước và cửa sổ cuộc gọi như web. Phần riêng của trợ lý (Rust, `desktop/assistant`):
+
+- **Quyền thiết bị** (`platform/webview.rs`): micro và camera được cấp thẳng cho gốc ERP (không hiện hộp hỏi của WebView2 mỗi lần; công tắc quyền riêng tư của Windows vẫn có hiệu lực), mọi quyền của gốc khác
+  bị từ chối. Tắt quyền ở Windows thì màn xem trước hướng dẫn mở **Cài đặt Windows > Quyền riêng tư và bảo mật > Micrô/Camera**.
+- **Cuộc gọi đến khi cửa sổ chat đang ẩn**: trang chat báo `{type:'call', state:'incoming', from}` qua cầu nối; app hiện khung chat lên (nổi trên cùng) để người dùng thấy hộp Nhận/Từ chối. Khi
+  `state: 'active'` khung chat **không tự thu khi bấm ra ngoài** (X/Esc vẫn thu được và cuộc gọi tiếp tục); `idle` trở lại bình thường.
+- **Chia sẻ màn hình** dùng `getDisplayMedia` của WebView2 (hộp chọn màn hình của Chromium).
+
+## Việc chưa làm và giới hạn đã biết
+
+- **Ghi hình cuộc họp: không làm theo yêu cầu.**
+- Phòng họp tức thời có đường dẫn mời, phòng chờ/duyệt vào, làm mờ nền, cửa sổ nổi thu nhỏ (PiP) khi chuyển sang trang khác, âm báo tiếng khi có người vào: chưa làm.
+- **Chuyển sang module khác** (mỗi module web là một ứng dụng riêng, chuyển là tải lại trang) sẽ **ngắt cuộc gọi**; trình duyệt có nhắc trước khi rời. Giải pháp về sau: mở cuộc gọi trong cửa sổ/tab riêng.
+- Gọi từ một thiết bị: nếu cùng tài khoản mở trên hai thiết bị, cả hai cùng đổ chuông, nhận ở nơi nào thì nơi kia tắt chuông.
+- Chat trong cuộc gọi không lưu lịch sử (chỉ người đang ở trong cuộc thấy), chia sẻ tệp trong cuộc gọi chưa có.
+- Trình duyệt Firefox/Safari không chọn được loa ra (chỉ Chrome/Edge); ô chọn loa tự ẩn.
+
+### Chỉ thiết kế (không làm)
+
+- **Phòng thảo luận nhỏ (breakout)**: mỗi nhóm nhỏ là một phòng LiveKit con tên `ep-<tenant>-<callId>-b<n>`; chủ phòng chia người bằng lệnh mới `call.breakout` (máy chủ tạo phòng con, cấp thẻ cho từng người), gọi
+  lại về phòng chính khi hết giờ; hợp đồng `CallState` thêm `breakouts`.
+- **Lịch họp tích hợp Lịch biểu**: sự kiện của module Lịch biểu có nút "Họp trực tuyến" tạo một phòng cố định (tên phòng theo id sự kiện), người được mời nhận chuông/đường dẫn đúng giờ; dùng lại
+  `call.add` (mời thêm) và thẻ vào phòng, thêm bảng lưu phòng đã lên lịch trong DB của tenant.

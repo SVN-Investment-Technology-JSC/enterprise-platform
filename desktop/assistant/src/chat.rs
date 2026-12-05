@@ -188,6 +188,15 @@ pub enum BridgeMessage {
     Back,
     /// Trang chat công việc: đang chọn cuộc chat của công việc `work_item_id` (`None`: bỏ chọn) → app mở/đóng khung chi tiết bên trái.
     WorkDetail { work_item_id: Option<String> },
+    /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi (không tự thu khi bấm ra ngoài), hay đã hết.
+    Call { state: CallBridgeState, from: Option<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallBridgeState {
+    Incoming,
+    Active,
+    Idle,
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -244,6 +253,16 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
                 Some(Value::String(text)) if valid_thread_id(text) => Some(text.clone()),
                 _ => return None,
             },
+        },
+        "call" => BridgeMessage::Call {
+            state: match object.get("state")?.as_str()? {
+                "incoming" => CallBridgeState::Incoming,
+                "active" => CallBridgeState::Active,
+                "idle" => CallBridgeState::Idle,
+                _ => return None,
+            },
+            // Tên người gọi chỉ để hiện: bỏ ký tự điều khiển, cắt ngắn.
+            from: object.get("from").and_then(Value::as_str).map(|name| name.chars().filter(|c| !c.is_control()).take(80).collect()),
         },
         _ => return None,
     })
@@ -607,6 +626,18 @@ mod tests {
         for none in [r#"{"type":"work-detail","workItemId":null}"#, r#"{"type":"work-detail"}"#, r#"{"type":"work-detail","workItemId":""}"#] {
             assert_eq!(parse_bridge(none), Some(BridgeMessage::WorkDetail { work_item_id: None }), "{none}");
         }
+        // Cuộc gọi: ba trạng thái hợp lệ; tên người gọi bỏ ký tự điều khiển và cắt ngắn; trạng thái lạ bị bỏ.
+        assert_eq!(
+            parse_bridge(r#"{"type":"call","state":"incoming","from":"Nguyễn\nAn"}"#),
+            Some(BridgeMessage::Call { state: CallBridgeState::Incoming, from: Some("NguyễnAn".into()) })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"call","state":"active"}"#), Some(BridgeMessage::Call { state: CallBridgeState::Active, from: None }));
+        assert_eq!(parse_bridge(r#"{"type":"call","state":"idle"}"#), Some(BridgeMessage::Call { state: CallBridgeState::Idle, from: None }));
+        for bad in [r#"{"type":"call"}"#, r#"{"type":"call","state":"ringing"}"#, r#"{"type":"call","state":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+        let long = format!(r#"{{"type":"call","state":"incoming","from":"{}"}}"#, "x".repeat(500));
+        assert!(matches!(parse_bridge(&long), Some(BridgeMessage::Call { from: Some(name), .. }) if name.chars().count() == 80));
         for bad in [r#"{"type":"work-detail","workItemId":"a b"}"#, r#"{"type":"work-detail","workItemId":5}"#, r#"{"type":"work-detail","workItemId":"../x"}"#] {
             assert_eq!(parse_bridge(bad), None, "{bad}");
         }
