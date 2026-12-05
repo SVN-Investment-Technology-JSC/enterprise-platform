@@ -22,6 +22,7 @@ import { Loader2, MessageCircle, RefreshCw } from 'lucide-react';
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChatApiError, chatApi } from './chat-api';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
+import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './desktop-chat.module.scss';
 
@@ -193,6 +194,7 @@ function DesktopChatReady({
       >
         <SessionKeepAlive />
         <ChatProvider me={me} surface="page" visible={visible} quiet={Boolean(host)} workDetail={workDetail}>
+          <ChatContextMenuBridge />
           <DesktopChatSync
             host={host}
             embed={location.embed}

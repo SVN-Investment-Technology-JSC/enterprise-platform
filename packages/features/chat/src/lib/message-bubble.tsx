@@ -8,7 +8,7 @@ import {
   type ChatMessageView,
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
-import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { addContextMenuSection, isContextMenuRootActive, Popconfirm } from '@enterprise-platform/shared-ui';
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';
@@ -185,6 +185,11 @@ function BubbleImpl(props: BubbleProps) {
   }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     if (!hasMenu || recalled || pending) return;
+    // Có menu chung của ứng dụng: góp mục của tin vào đó; chữ đang bôi đen thì menu chung tự có "Sao chép" đứng đầu.
+    if (event.type === 'contextmenu' && isContextMenuRootActive()) {
+      addContextMenuSection(event, () => ({ id: 'message', title: 'Tin nhắn', items: menuItems }));
+      return;
+    }
     // Đang bôi đen chữ thì để trình duyệt hiện menu sao chép của nó.
     if (event.type === 'contextmenu' && window.getSelection()?.toString()) return;
     event.preventDefault();

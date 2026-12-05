@@ -6,6 +6,7 @@ import { MessageCircle, X } from 'lucide-react';
 import { Component, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { chatApi } from './chat-api';
 import { ChatProvider, useChat } from './chat-context';
+import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './chat.module.scss';
 import {
@@ -199,6 +200,7 @@ export function ChatLauncher() {
   return (
     <ChatBoundary>
       <ChatProvider me={me}>
+        <ChatContextMenuBridge />
         <LauncherButton />
       </ChatProvider>
     </ChatBoundary>

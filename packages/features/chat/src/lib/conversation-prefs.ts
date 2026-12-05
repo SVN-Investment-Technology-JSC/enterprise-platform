@@ -1,3 +1,5 @@
+import type { ContextMenuItem } from '@enterprise-platform/shared-ui';
+
 /**
  * Tuỳ chọn riêng của người dùng cho một cuộc trò chuyện (ghim, tắt thông báo có hạn, đánh dấu chưa đọc) và các hàm thuần dùng
  * chung cho chat nội bộ lẫn trao đổi công việc: sắp xếp ghim, tắt thông báo còn hiệu lực hay không, số chưa đọc tính vào tổng.
@@ -79,17 +81,8 @@ export function showsUnread(input: { readonly unread: number; readonly markedUnr
 
 /* ------------------------------ Mục của menu ------------------------------ */
 
-export interface MenuItemSpec {
-  readonly id: string;
-  readonly label: string;
-  /** Chú thích nhỏ bên phải (ví dụ hạn tắt thông báo). */
-  readonly note?: string;
-  readonly danger?: boolean;
-  readonly separatorBefore?: boolean;
-  /** Có thì mục mở menu con. */
-  readonly children?: readonly MenuItemSpec[];
-  readonly onSelect?: () => void;
-}
+/** Mục menu của chat: chính là mục của menu chuột phải dùng chung toàn ERP. */
+export type MenuItemSpec = ContextMenuItem;
 
 export interface ConversationMenuInput {
   readonly pinned: boolean;

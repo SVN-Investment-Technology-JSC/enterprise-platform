@@ -20,6 +20,8 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   NotificationProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   SearchableSelect: () => null,
   SessionKeepAlive: () => null,
+  registerContextMenuCapability: () => () => undefined,
+  useGlobalContextMenu: () => undefined,
 }));
 jest.mock('./assistant-launcher', () => ({ AssistantLauncher: () => null }));
 jest.mock('./module-switcher', () => ({ ModuleSwitcher: () => null }));

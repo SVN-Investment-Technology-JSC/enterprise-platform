@@ -36,6 +36,10 @@ export function ForwardDialog({
   attachmentsForwarded,
   forward,
   onClose,
+  title = 'Chuyển tiếp tin nhắn',
+  actionLabel = 'Chuyển tiếp',
+  busyLabel = 'Đang chuyển…',
+  doneMessage = (count: number) => `Đã chuyển tiếp tới ${count} cuộc trò chuyện.`,
 }: {
   /** Nội dung chữ của tin, để xem lại trước khi chuyển. */
   body: string;
@@ -44,6 +48,11 @@ export function ForwardDialog({
   attachmentsForwarded: boolean;
   forward: (conversationIds: string[]) => Promise<void>;
   onClose: () => void;
+  /** Dùng lại hộp này cho "Gửi vào chat" (menu chuột phải): đổi tiêu đề, nhãn nút và câu báo xong. */
+  title?: string;
+  actionLabel?: string;
+  busyLabel?: string;
+  doneMessage?: (count: number) => string;
 }) {
   const { conversations, me } = useChat();
   const { people, byId } = usePeople();
@@ -95,7 +104,7 @@ export function ForwardDialog({
         ids.push(target.conversationId ?? (await chatApi.direct(target.userId as string)).id);
       }
       await forward([...new Set(ids)]);
-      toast.success(`Đã chuyển tiếp tới ${ids.length} cuộc trò chuyện.`);
+      toast.success(doneMessage(ids.length));
       onClose();
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : 'Không chuyển tiếp được tin nhắn.');
@@ -107,7 +116,7 @@ export function ForwardDialog({
   return (
     <Shell
       labelId="chat-forward"
-      title="Chuyển tiếp tin nhắn"
+      title={title}
       description="Chọn nơi nhận (tối đa 5)."
       onClose={onClose}
       foot={
@@ -116,7 +125,7 @@ export function ForwardDialog({
             Huỷ
           </button>
           <button type="button" className={styles.primary} disabled={busy || picked.length === 0} onClick={() => void submit()}>
-            {busy ? 'Đang chuyển…' : picked.length > 0 ? `Chuyển tiếp (${picked.length})` : 'Chuyển tiếp'}
+            {busy ? busyLabel : picked.length > 0 ? `${actionLabel} (${picked.length})` : actionLabel}
           </button>
         </div>
       }
