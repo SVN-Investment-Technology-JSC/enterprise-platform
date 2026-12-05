@@ -7,6 +7,7 @@ import {
   formatFinanceMoney,
   type FinanceVoucherKind,
 } from '@enterprise-platform/contracts-finance';
+import { withoutBalances } from '../domain/finance.access.js';
 import { FINANCE_SYSTEM_ACTOR_ID } from '../domain/procedure-attributes.js';
 import { num, optStr, type Db } from './finance.database.js';
 
@@ -157,9 +158,15 @@ export async function notifyOutcome(
   });
 }
 
-/** Quy trình đã duyệt mà chưa ghi sổ được: báo người lập (kèm lý do) và những người có quyền duyệt để xử lý rồi "Áp lại". */
+/**
+ * Quy trình đã duyệt mà chưa ghi sổ được: báo người lập (kèm lý do) và những người có quyền duyệt để xử lý rồi "Áp lại".
+ * Người lập có thể không được xem số dư nên lý do gửi họ không có con số.
+ */
 export async function notifyNeedsAttention(db: Db, facts: VoucherNotificationFacts, reason: string): Promise<void> {
-  const summary = `${subjectOf(facts)} đã được quy trình duyệt nhưng chưa ghi sổ được: ${reason}`.slice(0, 500);
-  await emitter(db, facts, 'finance.voucher.needs-attention', { recipientUserIds: facts.requesterUserId ? [facts.requesterUserId] : [], summary });
-  await emitter(db, facts, 'finance.voucher.needs-attention-approvers', { approvalPermissions: approverPermissionsFor(facts.kind), summary });
+  const summary = (text: string) => `${subjectOf(facts)} đã được quy trình duyệt nhưng chưa ghi sổ được: ${text}`.slice(0, 500);
+  await emitter(db, facts, 'finance.voucher.needs-attention', {
+    recipientUserIds: facts.requesterUserId ? [facts.requesterUserId] : [],
+    summary: summary(withoutBalances(reason)),
+  });
+  await emitter(db, facts, 'finance.voucher.needs-attention-approvers', { approvalPermissions: approverPermissionsFor(facts.kind), summary: summary(reason) });
 }

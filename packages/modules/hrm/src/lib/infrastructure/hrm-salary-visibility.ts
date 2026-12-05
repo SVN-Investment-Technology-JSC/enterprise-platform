@@ -1,6 +1,8 @@
 import type {
   HrmEmployeeProfile,
   HrmEmploymentContract,
+  HrmPersonnelDecision,
+  UpdateHrmPersonnelDecisionPayload,
 } from '@enterprise-platform/contracts-hrm';
 
 /**
@@ -33,5 +35,35 @@ export function redactProfileSalary(
     ...profile,
     salaryGrade: null,
     contracts: profile.contracts?.map(redactContractSalary),
+  };
+}
+
+/** Bỏ lương, ngạch, bậc trước và sau; vẫn cho biết quyết định có đổi lương. */
+export function redactDecisionSalary(
+  decision: HrmPersonnelDecision,
+): HrmPersonnelDecision {
+  return {
+    ...decision,
+    fromSalaryGradeId: null,
+    fromSalaryStepId: null,
+    fromBaseSalary: null,
+    toSalaryGradeId: null,
+    toSalaryStepId: null,
+    toSalaryType: null,
+    toBaseSalary: null,
+  };
+}
+
+/** Người không xem được lương vẫn sửa được phần khác của quyết định: phần lương đã lưu giữ nguyên. */
+export function keepDecisionSalary(
+  body: UpdateHrmPersonnelDecisionPayload,
+): UpdateHrmPersonnelDecisionPayload {
+  return {
+    ...body,
+    salaryChanged: undefined,
+    toSalaryGradeId: undefined,
+    toSalaryStepId: undefined,
+    toSalaryType: undefined,
+    toBaseSalary: undefined,
   };
 }

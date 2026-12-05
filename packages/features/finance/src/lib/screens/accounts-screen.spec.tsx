@@ -87,10 +87,10 @@ describe('Danh sách tài khoản', () => {
 
   it('người không được xem số dư thấy dấu "-" thay vì số liệu; người không quản lý tài khoản không có nút thêm/sửa', async () => {
     mockCapabilities = { canManageAccounts: false };
-    fetchMock.mockImplementation(async () => [account({ balance: null, pendingOut: null, receiptCount: null, paymentCount: null, transferCount: null, totalReceipts: null, totalPayments: null })] as never);
+    fetchMock.mockImplementation(async () => [account({ openingBalance: null, balance: null, pendingOut: null, receiptCount: null, paymentCount: null, transferCount: null, totalReceipts: null, totalPayments: null })] as never);
     render(<AccountsScreen />);
     const row = (await screen.findByText('SAVINA - VCB')).closest('tr') as HTMLElement;
-    expect(within(row).getAllByText('-').length).toBeGreaterThanOrEqual(5);
+    expect(within(row).getAllByText('-').length).toBeGreaterThanOrEqual(7);
     expect(screen.queryByRole('button', { name: /Thêm tài khoản/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Sửa SAVINA - VCB/ })).toBeNull();
   });
@@ -133,5 +133,16 @@ describe('Danh sách tài khoản', () => {
     expect(path).toBe('/accounts/a1');
     expect(body).not.toHaveProperty('openingBalance');
     expect(body).not.toHaveProperty('openingDate');
+  });
+
+  it('vừa được cấp quyền quản lý mà danh sách chưa có số dư: lưu không ghi đè số dư đầu kỳ', async () => {
+    const { financePut } = jest.requireMock('../finance-api') as { financePut: jest.Mock };
+    financePut.mockResolvedValue({});
+    fetchMock.mockImplementation(async () => [account({ openingBalance: null, balance: null, totalReceipts: null, totalPayments: null })] as never);
+    render(<AccountsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa SAVINA - VCB' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cập nhật' }));
+    await waitFor(() => expect(financePut).toHaveBeenCalledTimes(1));
+    expect(financePut.mock.calls[0][1].openingBalance).toBeUndefined();
   });
 });

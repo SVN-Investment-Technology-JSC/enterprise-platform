@@ -610,7 +610,7 @@ export default function PersonnelDecisionsScreen() {
                         label="Lương cơ bản"
                         before={formatMoney(detail.fromBaseSalary)}
                         after={
-                          detail.salaryChanged
+                          detail.salaryChanged && detail.toBaseSalary != null
                             ? `${formatMoney(detail.toBaseSalary)} (${detail.toSalaryType ?? ''})`
                             : formatMoney(detail.fromBaseSalary)
                         }

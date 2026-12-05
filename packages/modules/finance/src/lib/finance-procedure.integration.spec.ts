@@ -304,7 +304,9 @@ integration('Tài chính: duyệt phiếu qua quy trình (PostgreSQL, Procedure 
     expect(await receiveFinanceProcedureEvent(pool, tenantId, completed(link, 'completed', chief.userId))).toBe('conflict');
     const stuck = await app.voucher(chief, voucher.id);
     expect(stuck).toMatchObject({ status: 'PENDING', posted: false });
-    expect(stuck.procedure).toMatchObject({ syncStatus: 'CONFLICT', lastError: expect.stringContaining('không đủ') });
+    expect(stuck.procedure).toMatchObject({ syncStatus: 'CONFLICT', lastError: expect.stringContaining('không đủ: hiện có') });
+    // Người lập không xem được số dư: cùng lý do, không có con số.
+    expect((await app.voucher(accountant, voucher.id)).procedure?.lastError).toMatch(/không đủ\.$/);
     expect(stuck.permissions.canRetryProcedure).toBe(true);
     // Số dư không đổi và không có dòng sổ cái dở dang.
     expect((await pool.query(`SELECT count(*)::int AS n FROM finance_schema.ledger_entries WHERE voucher_id=$1`, [voucher.id])).rows[0].n).toBe(0);
@@ -418,6 +420,8 @@ integration('Tài chính: duyệt phiếu qua quy trình (PostgreSQL, Procedure 
     const toApprovers = all.find((e) => e.event_type === 'finance.voucher.needs-attention-approvers') as (typeof all)[number];
     expect(toRequester.p).toMatchObject({ recipientUserIds: [accountant.userId], deepLink: `/modules/finance/payments/${voucher.id}` });
     expect(String(toRequester.p['summary'])).toContain('chưa ghi sổ được');
+    expect(String(toRequester.p['summary'])).not.toContain('hiện có');
+    expect(String(toApprovers.p['summary'])).toContain('hiện có');
     expect(toApprovers.p['approvalPermissions']).toEqual(['finance.payment.approve', 'finance.manage']);
 
     // Áp lại vẫn kẹt: không báo lặp.

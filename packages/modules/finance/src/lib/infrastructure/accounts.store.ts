@@ -59,7 +59,7 @@ function mapAccount(row: Row, withBalances: boolean): FinanceAccount {
     accountHolder: optStr(row.account_holder),
     branch: optStr(row.branch),
     currency: String(row.currency).trim(),
-    openingBalance: num(row.opening_balance),
+    openingBalance: withBalances ? num(row.opening_balance) : null,
     openingDate: dateOnly(row.opening_date),
     allowNegative: Boolean(row.allow_negative),
     isActive: Boolean(row.is_active),
