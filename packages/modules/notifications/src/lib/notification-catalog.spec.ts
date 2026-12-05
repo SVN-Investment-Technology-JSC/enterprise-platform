@@ -518,6 +518,30 @@ describe('nhắc người duyệt đơn HRM', () => {
   });
 });
 
+describe('nhắc nhân viên sửa công tháng trước', () => {
+  it('báo đúng người, mỗi tháng một thông báo, mở Công của tôi', async () => {
+    const resolved = await registry.resolve(
+      event('hrm.timesheet.fix-due', {
+        recipientUserIds: ['staff'],
+        month: '2026-11',
+        title: 'Công tháng 11 cần sửa',
+        summary: 'Tháng 11 còn 2 ngày công của bạn thiếu chấm ra: 12/11 và 19/11.',
+        actorUserId: null,
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['staff']);
+    expect(resolved?.policy).toMatchObject({ module: 'hrm', category: 'deadline', priority: 'actionable' });
+    expect(resolved?.template).toEqual({
+      title: 'Công tháng 11 cần sửa',
+      body: 'Tháng 11 còn 2 ngày công của bạn thiếu chấm ra: 12/11 và 19/11.',
+      deepLink: '/modules/hrm/my-work',
+      sourceType: 'hrm_timesheet_fix_due',
+      sourceId: '2026-11',
+    });
+  });
+});
+
 describe('finance notifications', () => {
   const approvalPermissions = ['finance.payment.approve', 'finance.manage'];
 

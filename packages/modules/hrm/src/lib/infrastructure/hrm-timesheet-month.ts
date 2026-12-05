@@ -187,7 +187,7 @@ export async function employedEmployeeIds(
 const MAX_BLOCKER_ITEMS = 200;
 
 /** Loại ngày bất thường trong câu cảnh báo: mỗi ngày tính một loại, theo thứ tự này. */
-const ABNORMAL_LABELS: readonly [string, string][] = [
+export const ABNORMAL_LABELS: readonly [string, string][] = [
   ['MISSING_CHECK_OUT', 'thiếu chấm ra'],
   ['MISSING_CHECK_IN', 'thiếu chấm vào'],
   ['NO_ATTENDANCE', 'không có dữ liệu chấm'],
