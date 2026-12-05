@@ -42,8 +42,10 @@ interface FormTarget {
 export interface CalendarScreenProps {
   /** Mở ngay chi tiết lịch này (liên kết thông báo `/calendar?event=<id>`). */
   readonly initialEventId?: string | null;
-  /** Lần lặp (ISO) của lịch lặp, từ `&at=`. */
+  /** Lần lặp (ISO) của lịch lặp, từ `&at=`; với `dispatch` là giờ bắt đầu của lịch điều xe. */
   readonly initialOccurrence?: string | null;
+  /** Mở ngay lịch điều xe này (liên kết thông báo điều xe `/calendar?dispatch=<id>&at=<giờ bắt đầu>`). */
+  readonly initialDispatchId?: string | null;
   /** Dùng cho test; mặc định gọi API thật của core. */
   readonly api?: CalendarApi;
 }
@@ -52,7 +54,7 @@ export interface CalendarScreenProps {
  * Trang Lịch biểu: tab "Lịch" (tháng, tuần, ngày, danh sách) và tab "Phòng họp" (lưới tuần theo phòng); tạo, sửa, xem chi
  * tiết lịch; Cài đặt cho người có quyền quản trị lịch. Quyền xem và che thông tin do máy chủ quyết định.
  */
-export function CalendarScreen({ initialEventId = null, initialOccurrence = null, api = calendarApi }: CalendarScreenProps) {
+export function CalendarScreen({ initialEventId = null, initialOccurrence = null, initialDispatchId = null, api = calendarApi }: CalendarScreenProps) {
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
@@ -69,6 +71,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [notice, setNotice] = useState('');
   const narrow = useIsNarrow();
   const handledLink = useRef<string | null>(null);
+  const handledDispatch = useRef<string | null>(null);
 
   useEffect(() => {
     setPrefs(loadPrefs());
@@ -100,6 +103,33 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   useEffect(() => {
     if (initialEventId) setDetail({ eventId: initialEventId, occurrenceStart: initialOccurrence });
   }, [initialEventId, initialOccurrence]);
+
+  // Mở lịch điều xe từ liên kết thông báo, một lần cho mỗi liên kết: sang tab Điều xe ở tuần/tháng của lịch, tìm lịch
+  // trong khoảng tháng quanh `at` (API điều xe chỉ đọc theo khoảng; lịch đã đổi giờ trong tháng vẫn tìm thấy) rồi mở
+  // hộp thoại của nó. Không thấy (đã huỷ, đã dời xa) thì báo một dòng, trang vẫn dùng được.
+  useEffect(() => {
+    if (!initialDispatchId || !scope || !settings || !prefsReady) return;
+    const key = `${initialDispatchId}@${initialOccurrence ?? ''}`;
+    if (handledDispatch.current === key) return;
+    handledDispatch.current = key;
+    const at = initialOccurrence ? new Date(initialOccurrence) : new Date();
+    const day = startOfDay(Number.isNaN(at.getTime()) ? new Date() : at);
+    setAnchor(day);
+    setPrefs((current) => ({ ...current, tab: 'fleet' }));
+    const span = viewRange('month', day);
+    api
+      .dispatches(span.from, span.to)
+      .then(({ dispatches: found }) => {
+        const dispatch = found.find((entry) => entry.id === initialDispatchId);
+        if (!dispatch) {
+          setNotice('Lịch điều xe này không còn (đã huỷ hoặc đã đổi).');
+          return;
+        }
+        setAnchor(startOfDay(new Date(dispatch.startAt)));
+        setDispatchForm({ dispatch, defaults: { startDate: toYmd(new Date(dispatch.startAt)), startTime: settings.dayStart, endTime: settings.dayEnd } });
+      })
+      .catch((cause: unknown) => setNotice(cause instanceof Error ? cause.message : 'Không mở được lịch điều xe.'));
+  }, [api, initialDispatchId, initialOccurrence, prefsReady, scope, settings]);
 
   useEffect(() => {
     if (!notice) return undefined;

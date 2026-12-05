@@ -121,6 +121,54 @@ describe('Lịch tháng', () => {
   });
 });
 
+describe('Lịch điều xe từ liên kết thông báo', () => {
+  const dispatch = {
+    id: 'd7',
+    vehicleId: 'v1',
+    plateNo: '51A-123.45',
+    vehicleName: 'Innova',
+    vehicleColor: '#0ea5e9',
+    driverId: null,
+    driverName: null,
+    startAt: at(2027, 1, 14, 8),
+    endAt: at(2027, 1, 14, 17),
+    destination: 'Nhà máy Tây Ninh',
+    purpose: null,
+    passengers: 3,
+    requesterUserId: null,
+    requesterName: null,
+    projects: [],
+    note: null,
+    status: 'ACTIVE' as const,
+    createdBy: 'u',
+    createdByName: 'HCNS',
+  };
+  const fleet = jest.fn(async () => ({
+    vehicles: [{ id: 'v1', plateNo: '51A-123.45', name: 'Innova', seats: 7, color: '#0ea5e9', active: true, sortOrder: 1, note: null }],
+    drivers: [],
+  }));
+
+  it('?dispatch=<id>&at=<giờ> sang tab Điều xe đúng tháng và mở hộp thoại của lịch đó', async () => {
+    const fake = fakeApi({ dispatches: jest.fn(async () => ({ dispatches: [dispatch] })), fleet });
+    await setup(fake, { initialDispatchId: 'd7', initialOccurrence: dispatch.startAt });
+    const dialog = await screen.findByRole('dialog', { name: /lịch điều xe|Điều xe/i });
+    expect(within(dialog).getByDisplayValue('Nhà máy Tây Ninh')).toBeTruthy();
+    // Tìm trong khoảng tháng chứa giờ bắt đầu (không phải tháng hiện tại).
+    const [from, to] = fake.dispatches.mock.calls[0] as unknown as [string, string];
+    expect(new Date(from).getTime()).toBeLessThanOrEqual(new Date(dispatch.startAt).getTime());
+    expect(new Date(to).getTime()).toBeGreaterThan(new Date(dispatch.endAt).getTime());
+    expect(new Date(from).getTime()).toBeGreaterThan(NOW.getTime());
+    expect(screen.getByRole('button', { name: 'Điều xe', hidden: true }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('lịch không còn: báo một dòng, không mở hộp thoại, trang vẫn dùng được', async () => {
+    const fake = fakeApi({ dispatches: jest.fn(async () => ({ dispatches: [] })), fleet });
+    await setup(fake, { initialDispatchId: 'd-da-huy', initialOccurrence: dispatch.startAt });
+    expect(await screen.findByText('Lịch điều xe này không còn (đã huỷ hoặc đã đổi).')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('Bộ lọc người', () => {
   it('nhân viên thường chỉ có mình: không có nút chọn người, không có Cài đặt', async () => {
     await setup(fakeApi());
