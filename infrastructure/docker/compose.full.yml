@@ -423,6 +423,23 @@ services:
     init: true
     restart: unless-stopped
 
+  livekit:
+    build:
+      context: ../..
+      dockerfile: infrastructure/livekit/Dockerfile
+    environment:
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
+      LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
+    ports:
+      - '7881:7881/tcp'
+      - '7882:7882/udp'
+      - '3478:3478/udp'
+      - '50000-50100:50000-50100/udp'
+    init: true
+    restart: unless-stopped
+
   realtime-api:
     build:
       context: ../..
@@ -443,6 +460,12 @@ services:
       REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:-http://localhost:8080}
       REALTIME_DELIVERY_ENABLED: ${REALTIME_DELIVERY_ENABLED:-true}
       REALTIME_MUTATIONS_ENABLED: ${REALTIME_MUTATIONS_ENABLED:-true}
+      # Cuộc gọi: bật khi đặt LIVEKIT_API_KEY/SECRET (và chạy service `livekit`); không đặt thì nút gọi ẩn.
+      LIVEKIT_URL: ${LIVEKIT_PUBLIC_URL:-}
+      LIVEKIT_API_URL: http://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      CALL_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-50}
       PORT: '3338'
     depends_on:
       api:

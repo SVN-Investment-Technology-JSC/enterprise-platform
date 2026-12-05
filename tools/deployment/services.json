@@ -157,6 +157,10 @@
     {
       "id": "gateway",
       "dockerfile": "infrastructure/nginx/Dockerfile"
+    },
+    {
+      "id": "livekit",
+      "dockerfile": "infrastructure/livekit/Dockerfile"
     }
   ]
 }

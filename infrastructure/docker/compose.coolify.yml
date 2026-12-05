@@ -399,6 +399,13 @@ services:
       REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:?}
       REALTIME_DELIVERY_ENABLED: ${REALTIME_DELIVERY_ENABLED:-false}
       REALTIME_MUTATIONS_ENABLED: ${REALTIME_MUTATIONS_ENABLED:-true}
+      # Cuộc gọi thoại/video (docs/internal-calls.md): mời/chuông ở đây, hình và tiếng qua máy chủ `livekit`. Không đặt LIVEKIT_API_KEY thì nút gọi tự ẩn.
+      LIVEKIT_URL: ${LIVEKIT_PUBLIC_URL:-}
+      LIVEKIT_API_URL: http://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      CALL_ENABLED: ${CALL_ENABLED:-true}
+      CALL_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-50}
       PORT: '3338'
     depends_on:
       api:
@@ -409,6 +416,27 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
+    init: true
+    restart: unless-stopped
+
+  # Máy chủ cuộc gọi (SFU LiveKit). Tín hiệu (HTTP/WebSocket) đi qua gateway ở /livekit/; hình và tiếng đi thẳng tới VPS qua các cổng dưới đây, nên các cổng này
+  # phải mở ở tường lửa của nhà cung cấp VPS. Chưa đặt LIVEKIT_API_KEY/SECRET/NODE_IP thì container ở chế độ nghỉ (xem infrastructure/livekit/entrypoint.sh).
+  livekit:
+    <<: *production-image
+    image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:livekit-${IMAGE_TAG:-production}
+    environment:
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      # IP công khai của VPS (WebRTC báo địa chỉ này cho trình duyệt).
+      LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
+      LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
+      CALL_ROOM_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-50}
+      LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO: ${LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO:-16}
+    ports:
+      - '7881:7881/tcp'
+      - '7882:7882/udp'
+      - '3478:3478/udp'
+      - '50000-50100:50000-50100/udp'
     init: true
     restart: unless-stopped
 
