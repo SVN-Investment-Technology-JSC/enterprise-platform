@@ -292,19 +292,21 @@ export function pageSection(target: Element): AutoSection | null {
     items.push(...proxyControls(container, { limit: MAX_PAGE_CONTROLS - items.length, idPrefix: 'page' }));
   }
   // Nút của màn nằm ngoài dòng bảng: tạo mới (khi màn không có vùng nút đầu trang), tải lại dữ liệu, xuất tệp.
-  const loose = Array.from(scope.querySelectorAll('button')).filter(
-    (button) =>
-      sameScope(button) &&
-      !button.closest(`${ROW_SELECTOR}, nav, [role="menu"], [data-context-menu], [role="tablist"], [data-ctx-page-actions]`) &&
-      !isDisabled(button) &&
-      !isHidden(button),
-  );
+  // Lọc theo nhãn trước (rẻ), rồi mới xét vị trí, khoá, ẩn (đắt): trang có hàng trăm nút vẫn mở menu ngay.
+  const buttons = Array.from(scope.querySelectorAll('button')).map((button) => ({ button, text: controlLabel(button) }));
   const pick = (pattern: RegExp, limit: number, label?: string) => {
     let count = 0;
-    for (const button of loose) {
+    for (const { button, text } of buttons) {
       if (count >= limit) break;
-      const text = controlLabel(button);
       if (!pattern.test(foldForSearch(text))) continue;
+      if (
+        !sameScope(button) ||
+        button.closest(`${ROW_SELECTOR}, nav, [role="menu"], [data-context-menu], [role="tablist"], [data-ctx-page-actions]`) ||
+        isDisabled(button) ||
+        isHidden(button)
+      ) {
+        continue;
+      }
       count += 1;
       items.push({ id: `page-loose-${items.length}`, label: label ?? truncate(text.replace(/^\+\s*/, '')), onSelect: () => button.click() });
     }
