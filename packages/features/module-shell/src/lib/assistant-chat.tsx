@@ -9,7 +9,7 @@ import { AssistantSummary } from './assistant-summary';
 const UNREAD_SUMMARY = { key: 'chat.unread.summary', title: 'Tóm tắt tin chưa đọc', minChars: 800 } as const;
 
 const renderUnread = ({ subject, notes, onOpenNote }: ChatUnreadProps) => (
-  <AssistantSummary summary={UNREAD_SUMMARY} subject={subject} notes={notes} onOpenNote={onOpenNote} />
+  <AssistantSummary summary={UNREAD_SUMMARY} subject={subject} notes={notes} onOpenNote={onOpenNote} onlyWhenReady />
 );
 
 /** Tóm tắt tin chưa đọc của cuộc nhóm trong chat nội bộ; vắng khi công ty chưa bật Trợ lý (chat khỏi tải thêm tin). */

@@ -19,7 +19,7 @@ it('công ty chưa bật Trợ lý: chat không có tóm tắt', async () => {
   expect(result.current).toBeUndefined();
 });
 
-it('đã bật Trợ lý: tóm tắt theo khoá chat.unread.summary', async () => {
+it('đã bật Trợ lý: tóm tắt theo khoá chat.unread.summary, chỉ hiện khi đã có kết quả', async () => {
   mockEnabled = true;
   const { result } = renderHook(() => useUnreadSummary());
   await waitFor(() => expect(result.current).toBeDefined());
@@ -31,5 +31,6 @@ it('đã bật Trợ lý: tóm tắt theo khoá chat.unread.summary', async () =
     subject: 'Phòng Kế toán',
     notes,
     onOpenNote,
+    onlyWhenReady: true,
   });
 });

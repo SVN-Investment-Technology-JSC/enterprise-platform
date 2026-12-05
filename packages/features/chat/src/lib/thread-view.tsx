@@ -154,8 +154,10 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const narrow = useNarrow(area, INFO_SIDE_MIN_PX);
   const [unseenBelow, setUnseenBelow] = useState(false);
-  /** Tin chưa đọc lúc mở cuộc (hoặc mở lại khung chat), để Trợ lý tóm tắt; không đổi theo tin mới, rời cuộc thì bỏ. */
+  /** Tin chưa đọc lúc mở cuộc (hoặc mở lại khung chat), để Trợ lý tóm tắt; không đổi theo tin mới, bớt tin bị thu hồi, rời cuộc thì bỏ. */
   const [unread, setUnread] = useState<readonly ChatMessageView[]>([]);
+  /** Tăng khi bắt đầu lấy lại phần chưa đọc, khi thôi lấy và khi xoá lịch sử: lượt tải cũ đang chạy thì bỏ kết quả. */
+  const unreadRun = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const atBottom = useRef(true);
@@ -225,13 +227,15 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   useEffect(() => {
     const count = live.current.unreadCount;
     if (!open || !renderUnread || (kind !== 'group' && kind !== 'company') || count < UNREAD_SUMMARY_MIN) return undefined;
-    let active = true;
+    // Đợt chưa đọc lần trước đã đọc rồi: bỏ ngay, không để bản tóm tắt của nó đứng thay cho đợt tin mới.
+    setUnread([]);
+    const run = ++unreadRun.current;
     void loadUnread(id, count, myId).then(
-      (list) => active && setUnread(list),
+      (list) => run === unreadRun.current && setUnread(list),
       () => undefined,
     );
     return () => {
-      active = false;
+      unreadRun.current += 1;
     };
   }, [id, kind, myId, open, renderUnread]);
 
@@ -261,6 +265,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       if (signal.change === 'message.created' || signal.change === 'message.edited' || signal.change === 'message.deleted') {
         setSharedVersion((value) => value + 1);
       }
+      if (signal.change === 'message.deleted') setUnread((current) => current.filter((message) => message.id !== signal.messageId));
       if (signal.change === 'message.created') {
         setTypers((current) => {
           if (!current.has(signal.actorUserId.toLowerCase())) return current;
@@ -536,6 +541,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   // Đã xoá lịch sử phía mình: dải tin trống, danh sách bên trái không còn tin cuối, vẫn ở lại cuộc này.
   const onCleared = useCallback(() => {
     sequence.current += 1;
+    unreadRun.current += 1;
     setMessages([]);
     setPending([]);
     setReplyTo(null);
@@ -673,7 +679,10 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           }}
         />
         {renderUnread && unreadNotes.length > 0 ? (
-          <div className={styles.unreadSummary}>{renderUnread({ subject: title, notes: unreadNotes, onOpenNote: openUnread })}</div>
+          // Đợt tin khác (kể cả khi bớt tin bị thu hồi) là bản tóm tắt khác: dựng lại, không mang kết quả cũ.
+          <div key={unread.map((message) => message.id).join()} className={styles.unreadSummary}>
+            {renderUnread({ subject: title, notes: unreadNotes, onOpenNote: openUnread })}
+          </div>
         ) : null}
 
         <div className={styles.messages} ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
