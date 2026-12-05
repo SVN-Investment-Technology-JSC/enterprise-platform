@@ -44,6 +44,46 @@ export function useRingtone(active: boolean): void {
   }, [active]);
 }
 
+/**
+ * Nhạc chờ cho NGƯỜI GỌI (như Zalo): "tút... tút" (hai âm 425 Hz và 475 Hz, 1 giây có tiếng rồi 3 giây im) trong lúc chờ người kia bắt máy; tắt khi có
+ * người nhận, từ chối hay hết giờ. Không có AudioContext (thử nghiệm) thì im lặng.
+ */
+export function useRingback(active: boolean): void {
+  useEffect(() => {
+    if (!active || typeof window === 'undefined') return undefined;
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return undefined;
+    let context: AudioContext;
+    try {
+      context = new Ctor();
+    } catch {
+      return undefined;
+    }
+    const tone = () => {
+      void context.resume().catch(() => undefined);
+      const at = context.currentTime;
+      for (const frequency of [425, 475]) {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.frequency.value = frequency;
+        gain.gain.value = 0.0001;
+        oscillator.connect(gain).connect(context.destination);
+        gain.gain.exponentialRampToValueAtTime(0.07, at + 0.05);
+        gain.gain.setValueAtTime(0.07, at + 0.9);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 1.0);
+        oscillator.start(at);
+        oscillator.stop(at + 1.05);
+      }
+    };
+    tone();
+    const timer = setInterval(tone, 4_000);
+    return () => {
+      clearInterval(timer);
+      void context.close().catch(() => undefined);
+    };
+  }, [active]);
+}
+
 /** Hộp thoại cuộc gọi đến: ai gọi, thoại hay video, nhóm bao nhiêu người; Nhận / Từ chối / Xem trước thiết bị rồi nhận. */
 export function IncomingCallDialog({
   incoming,
