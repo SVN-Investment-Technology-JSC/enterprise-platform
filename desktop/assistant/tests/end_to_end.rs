@@ -1244,7 +1244,7 @@ fn ghim_vi_tri_bieu_tuong_co_khung_duoc_luu() {
     let server = Server::start(|_| {});
     let mut harness = Harness::new(&server, "panel-settings");
     let place = erp_assistant::geometry::BubblePlace { monitor: "DISPLAY1".into(), fx: 1.0, fy: 0.3 };
-    let size = erp_assistant::geometry::PanelSize { w: 900.0, h: 700.0, maximized: true, normal_w: 420.0, normal_h: 640.0 };
+    let size = erp_assistant::geometry::PanelSize { w: 900.0, h: 700.0, x: Some(40.0), y: Some(60.0), zoomed: true };
     harness.core().send(Command::SetPinned(true));
     harness.core().send(Command::SaveBubble(place.clone()));
     harness.core().send(Command::SavePanelSize { key: "DISPLAY1@150".into(), size });

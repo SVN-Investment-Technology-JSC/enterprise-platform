@@ -13,7 +13,7 @@ use erp_assistant::chat::{
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
-    ensure_visible, keep_panel_visible, looks_large, panel_at_corner, panel_beside, panel_key, panel_size, place_of, resized, restore, toggle_large, Monitor, Rect,
+    ensure_visible, grow_for_work, keep_panel_visible, panel_key, panel_open_rect, place_of, remember_panel, restore, shrink_after_work, zoom_updates, Monitor, Rect,
 };
 use erp_assistant::install::{self, InstallError};
 use erp_assistant::ipc::UiCommand;
@@ -22,9 +22,10 @@ use erp_assistant::model::{link_url, APP_VERSION, DEFAULT_BASE_URL};
 use erp_assistant::panel::{ui_payload, ChatView, Panel, PanelEffect, PanelEvent, Tab};
 use erp_assistant::secret::Secret;
 use erp_assistant::shake::{Context as ShakeContext, Counts, ShakeGate};
-use erp_assistant::split::{collapse_rect, detail_ratio, drag_detail, ease_out, fit_detail, plan_expand, ratio_of, slide_width, split_gap, tween_rect, SPLIT_ANIM_MS};
+use erp_assistant::split::{collapse_rect, detail_ratio, drag_detail, ease_out, fit_detail, plan_expand, ratio_of, slide_width, tween_rect, SPLIT_ANIM_MS};
 use erp_assistant::system::{RuntimeState, EXIT_UNSUPPORTED_WINDOWS, EXIT_WEBVIEW2_MISSING};
 use erp_assistant::update::{installer_args, UpdateTiming};
+use erp_assistant::winctl::{icon_click, is_on_top, sample_points, zoom_to_remember, IconClick, WindowMode, ZoomAction};
 use tao::event::{ElementState, Event, MouseButton as PointerButton, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tray_icon::menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
@@ -47,7 +48,7 @@ use super::instance::{self, Role};
 use super::detached::PaneWindow;
 use super::panel::PanelWindow;
 use super::toast::{self, WinPlatform, WinUi};
-use super::{autostart, dialogs, installer, runtime, webview, winsys, Remote, RemoteRequest, UserEvent};
+use super::{autostart, dialogs, installer, runtime, webview, winsys, Remote, RemoteRequest, UserEvent, APP_ID};
 
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -63,6 +64,17 @@ fn decode_icon() -> (Vec<u8>, u32, u32) {
         other => panic!("biểu tượng phải là RGB hoặc RGBA, không phải {other:?}"),
     };
     (rgba, info.width, info.height)
+}
+
+/// Biểu tượng của cửa sổ (nút trên thanh tác vụ, Alt+Tab): cùng logo với khay.
+pub(super) fn window_icon() -> Option<tao::window::Icon> {
+    let (rgba, w, h) = decode_icon();
+    tao::window::Icon::from_rgba(rgba, w, h).ok()
+}
+
+/// Chỗ + cỡ ngắn gọn cho nhật ký: `420×640 tại (1200, 300)`.
+pub(super) fn rect_label(rect: Rect) -> String {
+    format!("{}×{} tại ({}, {})", rect.w, rect.h, rect.x, rect.y)
 }
 
 fn tray_icon_image(unread: bool) -> Icon {
@@ -91,7 +103,7 @@ fn code_in_own_file_name() -> Option<String> {
     deeplink::code_from_exe_name(&exe.file_name()?.to_string_lossy())
 }
 
-// ---------------------------------------------------------------- cửa sổ được chọn đổi (bấm ra ngoài khung)
+// ---------------------------------------------------------------- cửa sổ được chọn đổi (đóng menu chuột phải, giữ cửa sổ phụ nổi khi ghim)
 
 static FOREGROUND_PROXY: OnceLock<Mutex<EventLoopProxy<UserEvent>>> = OnceLock::new();
 
@@ -132,8 +144,6 @@ enum FallbackAction {
 
 struct App {
     core: Core,
-    /// Trang chat báo đang có cuộc gọi (đang gọi hoặc đổ chuông): khung chat không tự thu khi bấm ra ngoài.
-    call_active: bool,
     base_url: String,
     proxy: EventLoopProxy<UserEvent>,
     icon_path: Option<std::path::PathBuf>,
@@ -174,8 +184,11 @@ struct App {
     panes: Vec<PaneWindow>,
     pane_layout: erp_assistant::detach::PaneLayout,
     panes_save_at: Option<Instant>,
-    /// Khung tự phóng to khi mở trang xử lý (cửa sổ làm việc lớn, mục 4c): đóng trang thì thu về như cũ.
-    grew_for_case: bool,
+    /// Khung tự nới ra khi mở trang xử lý lúc đang nhỏ (cửa sổ làm việc lớn, mục 4c): (chỗ + cỡ cũ, chỗ + cỡ đã nới). Đóng trang thì về như
+    /// cũ nếu người dùng chưa đụng vào cửa sổ. Trong lúc nới không ghi nhớ chỗ/cỡ.
+    grew_for_case: Option<(Rect, Rect)>,
+    /// Đã đặt chỗ cho khung ở lần sổ đầu tiên của lần chạy này (chỗ đã nhớ hoặc cạnh biểu tượng); các lần sổ lại giữ chỗ hiện tại như cửa sổ thường.
+    panel_placed: bool,
     /// Cửa sổ menu chuột phải (tạo khi bấm phải lần đầu).
     menu: Option<super::menu::MenuWindow>,
 }
@@ -291,13 +304,17 @@ impl App {
         if let Some(window) = &self.panel_window {
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
-                let mut payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), window.detail_started(), APP_VERSION);
+                let maximized = window.mode() == WindowMode::Maximized;
+                let mut payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), window.detail_started(), APP_VERSION);
                 // Khu đang tách ra cửa sổ riêng: thanh điều hướng đánh dấu, bấm thì đưa cửa sổ đó lên (mục 5l).
                 let detached: Vec<Tab> = self.pane_layout.detached.iter().map(|entry| entry.tab).collect();
                 payload["panel"]["detached"] = serde_json::json!(detached);
                 // Cửa sổ tách nào đang "Luôn nằm trên" (nút ghim của thanh tiêu đề đúng trạng thái kể cả khi đổi bằng menu chuột phải).
                 let pinned: Vec<Tab> = self.panes.iter().filter(|pane| pane.is_pinned()).map(|pane| pane.tab).collect();
                 payload["panel"]["panesPinned"] = serde_json::json!(pinned);
+                // Cửa sổ tách nào đang phóng to (nút giữa của bộ ba hiện "Khôi phục").
+                let zoomed: Vec<Tab> = self.panes.iter().filter(|pane| pane.mode() == WindowMode::Maximized).map(|pane| pane.tab).collect();
+                payload["panel"]["panesMaximized"] = serde_json::json!(zoomed);
                 let json = payload.to_string();
                 window.push(&json);
                 self.push_panes(&json);
@@ -323,6 +340,10 @@ impl App {
     /// Tự đặt chỗ/cỡ khung và nhớ cỡ vừa đặt để bỏ qua sự kiện Resized do chính mình gây ra.
     fn place_panel(&mut self, rect: Rect) {
         let Some(window) = &self.panel_window else { return };
+        // Phóng to / thu nhỏ là việc của hệ điều hành: đặt chỗ + cỡ lúc đó làm hỏng chỗ "Khôi phục" (và cỡ vùng khách đang bằng 0).
+        if !window.mode().is_normal() {
+            return;
+        }
         self.expected_size = Some(((rect.w.max(1), rect.h.max(1)), Instant::now() + Duration::from_secs(2)));
         self.placing = true;
         window.place(rect);
@@ -389,7 +410,20 @@ impl App {
     /// Cửa sổ nới sang trái / thu về bằng hiệu ứng ngắn (`SPLIT_ANIM_MS`), trang chi tiết trượt vào/ra; Windows tắt hiệu ứng thì đặt thẳng.
     fn sync_detail(&mut self) {
         let Some(window) = &self.panel_window else { return };
+        let mode = window.mode();
+        // Đang thu nhỏ xuống thanh tác vụ: vùng khách cỡ 0, chưa dàn gì; mở lại thì Resized gọi lại hàm này.
+        if mode == WindowMode::Minimized {
+            return;
+        }
         let want = self.panel.detail_open(window.detail_started()) && window.is_visible();
+        // Đang phóng to: cửa sổ đã kín vùng làm việc nên KHÔNG nới/thu cửa sổ; khung chi tiết chỉ chia lại bề ngang đang có (không hiệu ứng).
+        if mode == WindowMode::Maximized {
+            if self.anim.is_some() {
+                self.cancel_anim();
+            }
+            self.sync_detail_in_place(want);
+            return;
+        }
         if let Some(anim) = self.anim {
             if !anim.resize && anim.opening == want {
                 return;
@@ -436,6 +470,25 @@ impl App {
                 }
                 self.place_panel(target);
             }
+        }
+    }
+
+    /// Mở/đóng khung chi tiết khi cửa sổ đang phóng to: chia bề ngang đang có theo tỉ lệ (hoặc về một khung), không đổi cỡ cửa sổ. Khôi phục
+    /// về cỡ thường thì `Resized` chia lại (hoặc mở rộng cửa sổ bằng đường thường nếu cỡ thường quá hẹp cho hai khung).
+    fn sync_detail_in_place(&mut self, want: bool) {
+        let ratio = detail_ratio(self.core.settings().detail_ratio);
+        let Some(window) = &mut self.panel_window else { return };
+        let is_open = window.detail_w() > 0;
+        if want == is_open {
+            return;
+        }
+        if want {
+            let Some(detail_w) = fit_detail(window.body_w(), ratio, window.scale()) else { return };
+            let width = window.size().0;
+            window.begin_split(detail_w, width, width, ratio);
+            window.lock_split_min();
+        } else {
+            window.end_split();
         }
     }
 
@@ -522,6 +575,11 @@ impl App {
     /// Một khung hình: đặt chỗ + cỡ cửa sổ trong một lần gọi, rồi đặt lại vùng các WebView (trang chi tiết giữ bề rộng, chỉ trượt).
     fn step_anim(&mut self) {
         let Some(anim) = self.anim else { return };
+        // Windows vừa thu nhỏ/phóng to cửa sổ giữa chừng (thanh tác vụ, Win+↑): bỏ hiệu ứng, không đặt cỡ lên cửa sổ đó.
+        if self.panel_window.as_ref().is_some_and(|w| !w.mode().is_normal()) {
+            self.cancel_anim();
+            return;
+        }
         let t = anim.start.elapsed().as_secs_f64() * 1000.0 / SPLIT_ANIM_MS as f64;
         if t >= 1.0 {
             self.finish_anim();
@@ -546,6 +604,10 @@ impl App {
 
     /// Hiệu ứng xong (hoặc bị cắt ngang): đặt đúng trạng thái cuối.
     fn finish_anim(&mut self) {
+        if self.panel_window.as_ref().is_some_and(|w| !w.mode().is_normal()) {
+            self.cancel_anim();
+            return;
+        }
         let Some(anim) = self.anim.take() else { return };
         let view = self.chat_view(&self.snapshot());
         self.expected_size = Some(((anim.to.w.max(1), anim.to.h.max(1)), Instant::now() + Duration::from_secs(2)));
@@ -586,12 +648,6 @@ impl App {
                 window.detail_load(&url);
             }
         }
-    }
-
-    fn is_large(&self) -> bool {
-        let Some(window) = &self.panel_window else { return false };
-        let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return false };
-        self.core.settings().panel_sizes.get(&panel_key(&monitor)).is_some_and(|s| s.maximized)
     }
 
     // ------------------------------------------------------------ biểu tượng nổi
@@ -643,18 +699,38 @@ impl App {
         }
     }
 
-    /// Chỗ và cỡ khung khi sổ ra: cạnh biểu tượng (lật bên khi sát mép), cỡ đã nhớ theo màn hình + DPI.
-    fn panel_rect(&self) -> Option<Rect> {
-        let saved = self.core.settings();
+    /// Chỗ + cỡ khung ở lần sổ đầu tiên của lần chạy này, và lần trước có đang phóng to không: chỗ + cỡ đã nhớ theo màn hình + DPI của màn hình
+    /// chứa biểu tượng nổi; chưa nhớ thì cạnh biểu tượng (lật bên khi sát mép).
+    fn panel_open(&self) -> Option<(Rect, bool)> {
+        let settings = self.core.settings();
         let (anchor, monitor) = match &self.bubble {
             Some(bubble) => (Some(bubble.rect()), winsys::monitor_of_window(bubble.hwnd())?),
             None => (None, winsys::monitor_at_cursor()?),
         };
-        let size = panel_size(saved.panel_sizes.get(&panel_key(&monitor)), &monitor);
-        Some(match anchor {
-            Some(bubble) => panel_beside(bubble, size, &monitor),
-            None => panel_at_corner(size, &monitor),
-        })
+        let saved = settings.panel_sizes.get(&panel_key(&monitor)).copied();
+        Some((panel_open_rect(saved.as_ref(), anchor, &monitor), saved.is_some_and(|s| s.zoomed)))
+    }
+
+    /// Chuẩn bị chỗ cho khung sắp sổ ra từ trạng thái ẩn. Lần đầu: chỗ đã nhớ hoặc cạnh biểu tượng. Các lần sau: GIỮ chỗ + cỡ hiện tại như cửa
+    /// sổ thường (đóng bằng X rồi mở lại không nhảy chỗ), chỉ kéo vào màn hình nếu đang nằm ngoài (rút màn hình). Trả `true` nếu lần
+    /// trước đang phóng to (phóng to lại sau khi hiện).
+    fn place_for_show(&mut self) -> bool {
+        let Some(window) = &self.panel_window else { return false };
+        let monitors = self.monitors();
+        if self.panel_placed {
+            if window.mode().is_normal() {
+                let rect = window.rect();
+                if let Some(fix) = keep_panel_visible(rect, &monitors).filter(|fix| *fix != rect) {
+                    self.place_panel(fix);
+                }
+            }
+            return false;
+        }
+        let Some((rect, zoomed)) = self.panel_open() else { return false };
+        self.panel_placed = true;
+        self.place_panel(rect);
+        log::info(&format!("khung: sổ lần đầu tại {}{}", rect_label(rect), if zoomed { ", sẽ phóng to (lần trước đang phóng to)" } else { "" }));
+        zoomed
     }
 
     fn apply(&mut self, effect: PanelEffect) {
@@ -701,48 +777,47 @@ impl App {
             }
         }
         if effect.show {
-            let rect = self.panel_rect();
-            if let Some(window) = &self.panel_window {
-                if !window.is_visible() {
-                    if let Some(rect) = rect {
-                        // Mở lại luôn bắt đầu ở dạng một khung; cần khung chi tiết thì `sync_detail` mở rộng ngay sau đó.
-                        if self.anim.is_some() || window.detail_w() > 0 {
-                            self.cancel_anim();
-                            if let Some(window) = &mut self.panel_window {
-                                window.end_split();
-                            }
-                        }
-                        self.place_panel(rect);
+            let hidden = self.panel_window.as_ref().is_some_and(|w| !w.is_visible());
+            let mut zoom = false;
+            if hidden {
+                // Mở lại luôn bắt đầu ở dạng một khung; cần khung chi tiết thì `sync_detail` mở rộng ngay sau đó.
+                if self.anim.is_some() || self.panel_window.as_ref().is_some_and(|w| w.detail_w() > 0) {
+                    self.cancel_anim();
+                    if let Some(window) = &mut self.panel_window {
+                        window.end_split();
                     }
                 }
+                zoom = self.place_for_show();
             }
             if let Some(window) = &self.panel_window {
+                let before = window.mode();
                 window.show(self.panel.pinned);
+                if zoom {
+                    window.maximize();
+                }
+                log::info(&format!("khung: hiện (trước đó {}{}, ghim {})", if hidden { "ẩn vào khay" } else { before.label() }, if zoom { ", phóng to như lần trước" } else { "" }, self.panel.pinned));
             }
         }
         if effect.hide {
-            // Ghi cỡ (phần khung chat) rồi về dạng một khung; lần mở sau đặt lại cạnh biểu tượng.
+            // Ẩn vào khay (nút Đóng, Alt+F4): app vẫn chạy. Ghi chỗ + cỡ (phần khung chat) rồi về dạng một khung: cửa sổ giữ chỗ cho lần sổ sau.
             self.cancel_anim();
+            self.collapse_before_hide();
             self.flush_size();
             // Khung ẩn giữa lúc đang kéo tài liệu: báo hết kéo cho cả hai trang, không để chỉ báo "Thả để đính kèm" treo.
             self.end_doc_drag(None);
             if let Some(window) = &mut self.panel_window {
+                log::info(&format!("khung: đóng, ẩn vào khay, app vẫn chạy (đang {}, vùng {})", window.mode().label(), rect_label(window.rect())));
                 window.hide();
                 window.end_split();
             }
         }
-        // Cửa sổ làm việc lớn (mục 4c): mở trang xử lý khi khung đang nhỏ thì tự phóng to (danh sách | nội dung); đóng trang thì thu về.
-        if effect.open_case.is_some() && self.panel.case.is_some() && !self.grew_for_case && !self.is_large() {
-            if self.panel_window.as_ref().is_some_and(|w| w.is_visible() && w.detail_w() == 0) {
-                self.grew_for_case = true;
-                self.toggle_large();
-            }
+        // Cửa sổ làm việc lớn (mục 4c): mở trang xử lý khi khung đang nhỏ thì tự nới ra (danh sách | nội dung); đóng trang thì thu về như cũ
+        // nếu người dùng chưa đụng vào cửa sổ. Đang phóng to hoặc đã đủ lớn thì không đổi gì.
+        if effect.open_case.is_some() && self.panel.case.is_some() && self.grew_for_case.is_none() {
+            self.grow_for_case();
         }
-        if effect.close_case && self.grew_for_case {
-            self.grew_for_case = false;
-            if self.is_large() {
-                self.toggle_large();
-            }
+        if effect.close_case {
+            self.shrink_after_case();
         }
         self.refresh();
         if effect.show || effect.relayout {
@@ -754,11 +829,7 @@ impl App {
     }
 
     fn panel_event(&mut self, target: &EventLoopWindowTarget<UserEvent>, event: PanelEvent) {
-        // Đang trong cuộc gọi (hoặc đang đổ chuông): bấm sang cửa sổ khác không thu khung chat (thu bằng nút X / Esc vẫn được, cuộc gọi tiếp tục).
-        if self.call_active && matches!(event, PanelEvent::ClickOutside) {
-            return;
-        }
-        let opening = matches!(event, PanelEvent::Show(_) | PanelEvent::OpenChat(_) | PanelEvent::BubbleClick);
+        let opening = matches!(event, PanelEvent::Show(_) | PanelEvent::OpenChat(_));
         if opening && !self.ensure_panel(target) {
             // Chưa có WebView2: hỏi chuyển tài khoản bằng hộp thoại của Windows (nếu đang chờ), còn lại menu rút gọn ở biểu tượng.
             if let Some(request) = self.snapshot().switch_request {
@@ -776,61 +847,143 @@ impl App {
         self.apply(effect);
     }
 
-    /// Ghi cỡ khung (logic) cho màn hình/DPI hiện tại.
+    /// Ghi chỗ + cỡ khung (logic) cho màn hình/DPI hiện tại. CHỈ khi cửa sổ đang hiện ở trạng thái thường: phóng to là cả vùng làm việc, thu
+    /// nhỏ là toạ độ -32000 cỡ 0 (nhớ vào thì "Khôi phục" và lần mở sau mất đúng cỡ cũ); đang tự nới cho trang xử lý cũng không nhớ.
     fn flush_size(&mut self) {
         if self.save_size_at.take().is_none() {
             return;
         }
         let Some(window) = &self.panel_window else { return };
+        if !window.is_visible() || !window.mode().is_normal() || self.anim.is_some() || self.grew_for_case.is_some() {
+            return;
+        }
         let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
-        let size = resized(window.chat_size(), &monitor);
-        self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size });
+        let key = panel_key(&monitor);
+        let size = remember_panel(window.chat_size(), window.rect(), &monitor, false);
+        if self.core.settings().panel_sizes.get(&key) != Some(&size) {
+            self.core.send(Command::SavePanelSize { key, size });
+        }
     }
 
-    /// Phóng to / Thu nhỏ: LUÔN nhảy về cỡ cố định của dạng kia (thu nhỏ = cỡ mặc định, phóng to = cỡ lớn), không về cỡ người dùng đã kéo;
-    /// cửa sổ đi tới cỡ đó bằng hiệu ứng ngắn (một `SetWindowPos` mỗi khung hình), Windows tắt hiệu ứng thì đặt thẳng.
-    fn toggle_large(&mut self) {
+    /// Trước khi ẩn vào khay khi đang hai khung (không phóng to): thu cửa sổ về bề rộng một khung, cạnh phải giữ nguyên, để chỗ + cỡ được giữ/nhớ
+    /// là của khung chat chứ không phải của cả hai khung.
+    fn collapse_before_hide(&mut self) {
+        let Some(window) = &self.panel_window else { return };
+        if window.detail_w() == 0 || !window.mode().is_normal() {
+            return;
+        }
+        let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
+        let target = collapse_rect(window.rect(), window.detail_w(), window.expanded_total(), window.chat_before(), &monitor);
+        self.place_panel(target);
+        if let Some(window) = &mut self.panel_window {
+            window.set_detail_w(0);
+        }
+        self.save_size_at = Some(Instant::now());
+    }
+
+    /// Đi tới `to` bằng hiệu ứng ngắn (một `SetWindowPos` mỗi khung hình); Windows tắt hiệu ứng thì đặt thẳng. Chỉ ở trạng thái thường.
+    fn animate_to(&mut self, from: Rect, to: Rect) {
+        self.save_size_at = None;
+        if winsys::animations_enabled() && from != to {
+            let detail_w = self.panel_window.as_ref().map_or(0, |w| w.detail_w());
+            self.start_anim(SplitAnim { from, to, full: detail_w, opening: false, start: Instant::now(), resize: true, detail_from: detail_w, detail_to: detail_w });
+        } else {
+            self.place_panel(to);
+        }
+    }
+
+    /// Mở trang xử lý khi khung đang nhỏ: nới ra đủ chỗ cho danh sách | nội dung (mục 4c). Không đụng vào khung đang phóng to, đang thu nhỏ,
+    /// đang hai khung, hoặc đã đủ lớn.
+    fn grow_for_case(&mut self) {
         self.finish_anim();
         let Some(window) = &self.panel_window else { return };
+        if !window.is_visible() || !window.mode().is_normal() || window.detail_w() > 0 {
+            return;
+        }
         let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
-        let saved = self.core.settings().panel_sizes.get(&panel_key(&monitor)).copied();
-        let detail_w = window.detail_w();
-        let (ratio, scale) = (window.ratio(), window.scale());
-        // Đang hai khung: khung chat nhỏ hơn cả cửa sổ nên không đo theo cỡ được, lấy theo dạng đã nhớ; một khung thì đo theo cỡ hiện tại
-        // (người dùng kéo tuỳ ý: gần dạng nào tính dạng đó).
-        let large_now = if detail_w > 0 { saved.is_some_and(|s| s.maximized) } else { looks_large(window.chat_size(), &monitor) };
-        let (state, size) = toggle_large(large_now, &monitor);
-        self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size: state });
-        // Đang hai khung: cỡ lớn là TỔNG cả hai khung; cỡ nhỏ là khung chat cỡ mặc định + thanh chia + khung chi tiết theo tỉ lệ đang dùng.
-        let max_w = erp_assistant::geometry::panel_max(&monitor).0;
-        let total_w = if detail_w > 0 && !state.maximized {
-            ((size.0 as f64 / (1.0 - detail_ratio(Some(ratio)))).round() as i32 + split_gap(scale)).min(max_w)
-        } else {
-            size.0
-        };
-        let size = (total_w.min(max_w), size.1);
-        // Neo về phía có chỗ cạnh biểu tượng, không tràn ra ngoài màn hình.
         let from = window.rect();
-        let rect = match &self.bubble {
-            Some(bubble) => panel_beside(bubble.rect(), size, &monitor),
-            None => monitor.work.clamp(Rect::new(from.x, from.y, size.0, size.1)),
-        };
-        let mut detail_to = detail_w;
-        if detail_w > 0 {
-            // Chia lại theo tỉ lệ đang dùng (sự kiện Resized sắp tới là do app đặt nên không tự chia lại).
-            detail_to = fit_detail(rect.w - self.panel_window.as_ref().map_or(0, |w| w.rail_w()), ratio, scale).unwrap_or(detail_w);
-            if let Some(window) = &mut self.panel_window {
-                window.retarget_split(rect.w, (rect.w - detail_to - split_gap(scale)).max(1));
+        let Some(to) = grow_for_work(from, &monitor) else { return };
+        self.flush_size();
+        log::info(&format!("khung: tự nới cho trang xử lý {} → {}", rect_label(from), rect_label(to)));
+        self.grew_for_case = Some((from, to));
+        self.animate_to(from, to);
+    }
+
+    /// Đóng trang xử lý: về chỗ + cỡ trước khi nới, trừ khi người dùng đã đụng vào cửa sổ (kéo, đổi cỡ, phóng to, thu nhỏ).
+    fn shrink_after_case(&mut self) {
+        self.finish_anim();
+        let Some((previous, grown)) = self.grew_for_case.take() else { return };
+        let Some(window) = &self.panel_window else { return };
+        if !window.is_visible() || !window.mode().is_normal() || window.detail_w() > 0 {
+            return;
+        }
+        let current = window.rect();
+        if let Some(to) = shrink_after_work(previous, grown, current) {
+            log::info(&format!("khung: đóng trang xử lý, về cỡ cũ {} → {}", rect_label(current), rect_label(to)));
+            self.animate_to(current, to);
+        }
+    }
+
+    /// Nút Thu nhỏ: thu khung xuống thanh tác vụ (app vẫn chạy: khay, biểu tượng nổi, thông báo, cuộc gọi). Mở lại bằng thanh tác vụ, biểu
+    /// tượng khay/nổi, thông báo.
+    fn minimize_panel(&mut self) {
+        self.finish_anim();
+        self.flush_size();
+        let Some(window) = &self.panel_window else { return };
+        log::info(&format!("khung: yêu cầu thu nhỏ xuống thanh tác vụ (đang {}, vùng {})", window.mode().label(), rect_label(window.rect())));
+        window.minimize();
+    }
+
+    /// Nút giữa của bộ ba / nhấp đúp thanh tiêu đề: Phóng to (kín vùng làm việc của màn hình chứa cửa sổ, do Windows làm) hoặc Khôi phục
+    /// (đúng chỗ + cỡ trước khi phóng to). Bố cục hai khung tự dàn lại theo cỡ mới ở sự kiện `Resized`.
+    fn toggle_maximize(&mut self) {
+        self.finish_anim();
+        // Ghi nốt chỗ + cỡ thường đang chờ ghi trước khi phóng to (sau đó chỉ còn nhớ cờ phóng to).
+        self.flush_size();
+        let Some(window) = &self.panel_window else { return };
+        let before = window.mode();
+        let rect = window.rect();
+        let work = winsys::monitor_of_window(window.hwnd()).map(|m| rect_label(m.work)).unwrap_or_default();
+        let action = window.toggle_maximize();
+        log::info(&format!("khung: yêu cầu {} (đang {}, vùng {}, vùng làm việc {work})", if action == ZoomAction::Maximize { "phóng to" } else { "khôi phục" }, before.label(), rect_label(rect)));
+    }
+
+    /// Trạng thái cửa sổ vừa đổi (nút của app, hoặc Windows: thanh tác vụ, Win+↑, kéo thanh tiêu đề khi đang phóng to): nhật ký, nhớ cờ phóng
+    /// to, báo trang chat có đang được nhìn thấy không.
+    fn panel_mode_changed(&mut self) {
+        let Some(window) = &self.panel_window else { return };
+        let Some(change) = window.mode_changed() else { return };
+        let monitor = winsys::monitor_of_window(window.hwnd());
+        let (area, key) = monitor.as_ref().map(|m| (rect_label(m.work), panel_key(m))).unwrap_or_default();
+        log::info(&format!("khung: {} (vùng {}, vùng làm việc {area}, màn hình {key})", change.label(), rect_label(window.rect())));
+        window.sync_page_visibility();
+        if let (Some(zoomed), Some(_)) = (zoom_to_remember(change), monitor.as_ref()) {
+            let saved = self.core.settings().panel_sizes;
+            for (key, size) in zoom_updates(&saved, &key, zoomed) {
+                self.core.send(Command::SavePanelSize { key, size });
             }
         }
-        self.save_size_at = None;
-        if winsys::animations_enabled() && from != rect {
-            self.start_anim(SplitAnim { from, to: rect, full: detail_to, opening: false, start: Instant::now(), resize: true, detail_from: detail_w, detail_to });
-        } else {
-            if let Some(window) = &mut self.panel_window {
-                window.set_detail_w(detail_to);
+    }
+
+    /// Bấm biểu tượng nổi hoặc biểu tượng khay: như ứng dụng thường. Khung ẩn vào khay → sổ ra; đang thu nhỏ → mở lại; đang hiện mà bị cửa sổ
+    /// khác che → đưa lên; đang hiện và nằm trên → ẩn vào khay.
+    fn icon_clicked(&mut self, target: &EventLoopWindowTarget<UserEvent>, source: &str) {
+        let (visible, mode, on_top) = match &self.panel_window {
+            Some(window) if self.panel.visible && window.is_visible() => {
+                let mode = window.mode();
+                let on_top = mode != WindowMode::Minimized && {
+                    let points = sample_points(window.rect());
+                    is_on_top(winsys::hits_at(window.hwnd(), &points), points.len())
+                };
+                (true, mode, on_top)
             }
-            self.place_panel(rect);
+            _ => (false, WindowMode::Normal, false),
+        };
+        let action = icon_click(visible, mode, on_top);
+        log::info(&format!("bấm {source}: {} (khung {}, {})", action.label(), if visible { "đang hiện" } else { "ẩn vào khay" }, if on_top { "nằm trên" } else { "không nằm trên" }));
+        match action {
+            IconClick::Hide => self.panel_event(target, PanelEvent::Collapse),
+            IconClick::Open | IconClick::Restore | IconClick::Raise => self.panel_event(target, PanelEvent::Show(None)),
         }
     }
 
@@ -962,12 +1115,12 @@ impl App {
     }
 
     fn quit_confirmed(&self) -> bool {
-        let owner = self.panel_window.as_ref().filter(|w| w.is_visible()).map(|w| w.hwnd());
+        let owner = self.panel_window.as_ref().filter(|w| w.is_visible() && w.mode() != WindowMode::Minimized).map(|w| w.hwnd());
         dialogs::confirm(owner, "Thoát trợ lý?\n\nBạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại (trợ lý tự chạy khi bật máy).")
     }
 
     fn create_shortcut(&self) {
-        let owner = self.panel_window.as_ref().filter(|w| w.is_visible()).map(|w| w.hwnd());
+        let owner = self.panel_window.as_ref().filter(|w| w.is_visible() && w.mode() != WindowMode::Minimized).map(|w| w.hwnd());
         match installer::desktop_shortcut(false, true) {
             Ok(_) => dialogs::info(owner, "Đã tạo shortcut \"SVN ERP\" ngoài Desktop."),
             Err(error) => {
@@ -1014,13 +1167,14 @@ impl App {
                     toast::open_url(&url);
                 }
             }
+            // Nút Đóng (X): ẩn khung vào khay, app vẫn chạy (thoát hẳn chỉ ở menu "Thoát trợ lý").
             UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
             // Khu đã tách: đưa cửa sổ riêng lên thay vì đổi tab của khung.
             UiCommand::Tab(tab) if self.focus_pane_if_detached(target, tab) => {}
             UiCommand::Tab(tab) => self.panel_event(target, PanelEvent::SelectTab(tab)),
             UiCommand::Detach { tab, at } => self.detach(target, tab, at),
             UiCommand::Attach(tab) => self.attach(target, tab),
-            UiCommand::Minimize => self.panel_event(target, PanelEvent::Collapse),
+            UiCommand::Minimize => self.minimize_panel(),
             UiCommand::Pin(pinned) => {
                 self.panel_event(target, PanelEvent::Pin(pinned));
                 if let Some(window) = &self.panel_window {
@@ -1028,10 +1182,7 @@ impl App {
                 }
                 self.core.send(Command::SetPinned(pinned));
             }
-            UiCommand::ToggleLarge => {
-                self.toggle_large();
-                self.refresh();
-            }
+            UiCommand::ToggleMaximize => self.toggle_maximize(),
             UiCommand::DragStart => {
                 if let Some(window) = &self.panel_window {
                     window.drag();
@@ -1228,9 +1379,9 @@ impl App {
                         self.refresh();
                         return;
                     }
-                    // Cuộc gọi trong trang chat: đổ chuông thì hiện khung chat lên (trang tự vẽ hộp thoại Nhận/Từ chối); đang gọi thì khung không tự thu.
+                    // Cuộc gọi trong trang chat: đổ chuông thì hiện khung chat lên, kể cả khi đang thu nhỏ hay ẩn vào khay (trang tự vẽ hộp thoại
+                    // Nhận/Từ chối). Khung là cửa sổ thường nên đang gọi cũng không tự thu khi bấm sang ứng dụng khác.
                     BridgeMessage::Call { state, .. } => {
-                        self.call_active = !matches!(state, CallBridgeState::Idle);
                         if matches!(state, CallBridgeState::Incoming) {
                             self.panel_event(target, PanelEvent::Show(None));
                         }
@@ -1360,7 +1511,8 @@ impl App {
         }
         if self.keep_visible_at.is_some_and(|at| at <= now) {
             self.keep_visible_at = None;
-            if let Some(window) = &self.panel_window {
+            // Chỉ ở trạng thái thường: phóng to là kín vùng làm việc, thu nhỏ có toạ độ -32000 (kéo "vào màn hình" sẽ làm hỏng cả hai).
+            if let Some(window) = self.panel_window.as_ref().filter(|w| w.is_visible() && w.mode().is_normal() && self.anim.is_none()) {
                 let rect = window.rect();
                 if let Some(target) = keep_panel_visible(rect, &self.monitors()) {
                     if target != rect {
@@ -1383,12 +1535,70 @@ impl App {
     }
 }
 
+impl App {
+    /// Cỡ vùng khách của khung đổi (người dùng kéo cạnh, nút/Windows phóng to - khôi phục - thu nhỏ, đổi DPI, hiệu ứng của app).
+    fn on_panel_resized(&mut self) {
+        // Trạng thái cửa sổ có thể vừa đổi: nhật ký, nhớ cờ phóng to, báo trang chat.
+        self.panel_mode_changed();
+        let Some(mode) = self.panel_window.as_ref().map(|w| w.mode()) else { return };
+        // Thu nhỏ xuống thanh tác vụ: vùng khách cỡ 0, không dàn lại gì (dàn lại sẽ đóng nhầm khung chi tiết vì "quá hẹp"); mở lại thì có lần
+        // Resized nữa với cỡ thật. Hiệu ứng đang chạy mà hệ điều hành đổi trạng thái giữa chừng thì bỏ hiệu ứng (không đặt cỡ lên cửa sổ đó).
+        if !mode.is_normal() && self.anim.is_some() {
+            self.cancel_anim();
+        }
+        if mode == WindowMode::Minimized {
+            return;
+        }
+        // Khung hình của hiệu ứng mở/đóng chi tiết: app tự đặt vùng các WebView ở từng khung hình.
+        if self.anim.is_some() {
+            return;
+        }
+        // Cỡ do chính app vừa đặt (mở rộng/thu khung chi tiết, nới cho trang xử lý...) thì không phải người dùng kéo: không ghi nhớ. Giữ
+        // mốc tới khi hết hạn (một lần đặt có thể sinh vài sự kiện Resized cùng cỡ); cỡ khác là người dùng kéo → bỏ mốc.
+        let current = self.panel_window.as_ref().map(|w| w.size());
+        let ours = match (self.expected_size, current) {
+            (Some((expected, until)), Some(now_size)) => expected == now_size && Instant::now() <= until,
+            _ => false,
+        };
+        if !ours {
+            self.expected_size = None;
+        }
+        // Người dùng kéo đổi cỡ cửa sổ (hoặc phóng to/khôi phục) khi đang hai khung: giữ tỉ lệ hai khung (chi tiết vẫn nhận phần lớn).
+        if !ours {
+            let adjust = self.panel_window.as_ref().and_then(|w| {
+                let monitor = winsys::monitor_of_window(w.hwnd())?;
+                (w.detail_w() > 0).then(|| fit_detail(w.body_w(), w.ratio(), monitor.scale))
+            });
+            match adjust {
+                Some(Some(detail_w)) => {
+                    if let Some(w) = &mut self.panel_window {
+                        w.set_detail_w(detail_w);
+                    }
+                }
+                // Quá hẹp cho hai khung: đóng khung chi tiết (`refresh` → `sync_detail` mở lại nếu còn cần và đủ chỗ).
+                Some(None) => {
+                    if let Some(w) = &mut self.panel_window {
+                        w.end_split();
+                    }
+                }
+                None => {}
+            }
+        }
+        self.refresh();
+        if !ours && mode.is_normal() {
+            self.save_size_at = Some(Instant::now() + Duration::from_millis(600));
+        }
+    }
+}
+
 pub fn run() {
     let mut args: Vec<String> = std::env::args().collect();
     let mut startup = deeplink::parse_startup(&args);
     let dir = toast::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     log::init(dir.join("assistant.log"));
+    // Một nhóm trên thanh tác vụ cho khung và các cửa sổ tách (cùng ID với shortcut Start Menu).
+    winsys::set_app_id(APP_ID);
     let version = winsys::windows_version();
     log::info(&format!("khởi động {APP_VERSION} trên {}", version.label()));
 
@@ -1559,7 +1769,6 @@ pub fn run() {
     panel.pinned = pinned;
     let app = App {
         core,
-        call_active: false,
         base_url,
         proxy: proxy.clone(),
         icon_path,
@@ -1591,7 +1800,8 @@ pub fn run() {
         panes: Vec::new(),
         pane_layout: core_panes,
         panes_save_at: None,
-        grew_for_case: false,
+        grew_for_case: None,
+        panel_placed: false,
         menu: None,
     };
     let _primary = primary; // giữ mutex tới khi thoát
@@ -1657,55 +1867,20 @@ pub fn run() {
                     return;
                 }
                 match event {
-                    // Alt+F4: thu khung (đóng và thu là một).
+                    // Nút X của thanh tác vụ / Alt+F4: như nút Đóng, ẩn khung vào khay (app vẫn chạy, không thoát).
                     WindowEvent::CloseRequested => state.panel_event(target, PanelEvent::Collapse),
-                    // Khung hình của hiệu ứng mở/đóng chi tiết: app tự đặt vùng các WebView ở từng khung hình.
-                    WindowEvent::Resized(_) if state.anim.is_some() => {}
-                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                        // Cỡ do chính app vừa đặt (mở rộng/thu khung chi tiết, phóng to...) thì không phải người dùng kéo: không ghi nhớ. Giữ
-                        // mốc tới khi hết hạn (một lần đặt có thể sinh vài sự kiện Resized cùng cỡ); cỡ khác là người dùng kéo → bỏ mốc.
-                        let current = state.panel_window.as_ref().map(|w| w.size());
-                        let ours = match (state.expected_size, current) {
-                            (Some((expected, until)), Some(now_size)) => expected == now_size && Instant::now() <= until,
-                            _ => false,
-                        };
-                        if !ours {
-                            state.expected_size = None;
-                        }
-                        // Người dùng kéo đổi cỡ cửa sổ khi đang hai khung: giữ tỉ lệ hai khung (chi tiết vẫn nhận phần lớn).
-                        if !ours {
-                            let adjust = state.panel_window.as_ref().and_then(|w| {
-                                let monitor = winsys::monitor_of_window(w.hwnd())?;
-                                (w.detail_w() > 0).then(|| fit_detail(w.body_w(), w.ratio(), monitor.scale))
-                            });
-                            match adjust {
-                                Some(Some(detail_w)) => {
-                                    if let Some(w) = &mut state.panel_window {
-                                        w.set_detail_w(detail_w);
-                                    }
-                                }
-                                // Quá hẹp cho hai khung: đóng khung chi tiết (người dùng bật lại bằng nút ẩn/hiện).
-                                Some(None) => {
-                                    if let Some(w) = &mut state.panel_window {
-                                        w.end_split();
-                                    }
-                                }
-                                None => {}
-                            }
-                        }
-                        state.refresh();
-                        if !ours {
-                            state.save_size_at = Some(Instant::now() + Duration::from_millis(600));
-                        }
-                    }
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => state.on_panel_resized(),
                     WindowEvent::Moved(_) => {
-                        if !state.placing {
+                        // Chỉ ở trạng thái thường: thu nhỏ báo toạ độ -32000, phóng to là góc vùng làm việc.
+                        let normal = state.panel_window.as_ref().is_some_and(|w| w.mode().is_normal());
+                        if !state.placing && normal {
                             state.keep_visible_at = Some(Instant::now() + Duration::from_millis(400));
+                            state.save_size_at = Some(Instant::now() + Duration::from_millis(600));
                         }
                     }
                     WindowEvent::Focused(focused) => {
                         state.update_chat_focus();
-                        state.sync_z_order();
+                        state.lift_foreign_when_pinned();
                         if focused {
                             state.hide_settled_menu();
                         }
@@ -1742,14 +1917,8 @@ pub fn run() {
                     }
                 },
                 UserEvent::Ui(command) => state.on_ui(target, command, control_flow),
-                UserEvent::Bubble(BubbleEvent::Click) => {
-                    // Khung đang mở nhưng nằm dưới một cửa sổ tách: bấm biểu tượng là đưa khung lên, không thu khung.
-                    let raise = state
-                        .panel_window
-                        .as_ref()
-                        .is_some_and(|w| erp_assistant::detach::bubble_raises(w.is_visible(), w.is_topmost(), state.panel.pinned));
-                    state.panel_event(target, if raise { PanelEvent::Show(None) } else { PanelEvent::BubbleClick });
-                }
+                // Bấm biểu tượng nổi: như ứng dụng thường (sổ ra / mở lại / đưa lên / ẩn vào khay), xem `icon_clicked`.
+                UserEvent::Bubble(BubbleEvent::Click) => state.icon_clicked(target, "biểu tượng nổi"),
                 UserEvent::Bubble(BubbleEvent::Menu) => state.show_bubble_menu(),
                 UserEvent::Bubble(BubbleEvent::Dropped) => {
                     if let Some(bubble) = &state.bubble {
@@ -1764,19 +1933,16 @@ pub fn run() {
                     state.keep_bubble_visible(false);
                     state.keep_visible_at = Some(Instant::now() + Duration::from_millis(400));
                 }
+                // Cửa sổ được chọn của Windows đổi. Khung là cửa sổ thường nên bấm sang ứng dụng khác KHÔNG thu khung; chỉ giữ biểu tượng nổi ở
+                // trên cùng, đóng menu chuột phải, và (khi đang ghim) kéo cửa sổ phụ của WebView2 lên cùng tầng.
                 UserEvent::Foreground => {
                     if let Some(bubble) = &state.bubble {
                         bubble.raise();
                     }
-                    let outside = state.panel_window.as_ref().is_some_and(|w| w.is_visible()) && !winsys::foreground_is_ours();
-                    if outside {
-                        state.panel_event(target, PanelEvent::ClickOutside);
-                    }
-                    // Bấm sang ứng dụng khác: đóng menu chuột phải; cửa sổ xem tệp của WebView2 lên trên thì khung không được đè nó.
                     if let Some(menu) = &mut state.menu {
                         menu.hide();
                     }
-                    state.sync_z_order();
+                    state.lift_foreign_when_pinned();
                     state.update_chat_focus();
                 }
                 UserEvent::Remote(kind, request) => state.on_remote(target, kind, request),
@@ -1838,7 +2004,7 @@ pub fn run() {
                     }
                 }
                 UserEvent::Tray(TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) => {
-                    state.panel_event(target, PanelEvent::Show(None));
+                    state.icon_clicked(target, "biểu tượng khay");
                 }
                 UserEvent::Tray(_) => {}
                 UserEvent::Menu(menu_event) => state.on_menu(target, menu_event.id, control_flow),

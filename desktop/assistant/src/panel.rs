@@ -1,8 +1,9 @@
 //! Khung trợ lý (sổ ra từ biểu tượng nổi): trạng thái thu/mở, tab đang chọn, và bố cục hai WebView con (thanh tab + Thông báo là
 //! trang nội bộ; hai tab chat là trang `/desktop/chat` từ xa). Thuần, kiểm thử được.
 //!
-//! "Đóng khung và thu khung là một": nút X, Esc, bấm ra ngoài (khi không ghim), bấm lại biểu tượng đều THU khung về biểu tượng nổi.
-//! Biểu tượng nổi luôn hiện; không có trạng thái "ẩn xuống khay".
+//! Khung là cửa sổ ứng dụng bình thường: nút Đóng (X, Alt+F4) ẩn khung vào khay (app vẫn chạy), bấm sang ứng dụng khác KHÔNG làm gì,
+//! Esc không thu khung. Thu nhỏ/phóng to/khôi phục là việc của hệ điều hành (`crate::winctl`), không phải của trạng thái này (khung đang
+//! thu nhỏ xuống thanh tác vụ vẫn là `visible`). Biểu tượng nổi luôn hiện.
 
 use serde::Serialize;
 
@@ -86,11 +87,7 @@ pub enum ChatView {
 /// Việc người dùng/hệ thống làm với khung.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelEvent {
-    /// Bấm (không kéo) biểu tượng nổi.
-    BubbleClick,
-    /// Cửa sổ khác của hệ thống được chọn (bấm ra ngoài khung).
-    ClickOutside,
-    /// Nút X / Esc / lệnh "collapse" của trang nội bộ.
+    /// Nút Đóng (X), Alt+F4, lệnh "collapse" của trang nội bộ, hoặc bấm biểu tượng khi khung đang nằm trên: ẩn khung vào khay.
     Collapse,
     /// Mở khung ở một tab (menu "Mở trợ lý", khay, chạy lại shortcut...). `None`: giữ tab đang chọn.
     Show(Option<Tab>),
@@ -112,7 +109,7 @@ pub enum PanelEvent {
 pub struct PanelEffect {
     /// Hiện khung (đặt cạnh biểu tượng nếu vừa từ trạng thái thu).
     pub show: bool,
-    /// Thu khung.
+    /// Ẩn khung vào khay.
     pub hide: bool,
     /// Gửi `{type:'open', ...}` cho trang chat.
     pub open_chat: Option<ChatTarget>,
@@ -132,7 +129,9 @@ pub struct PanelEffect {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panel {
+    /// Khung đang hiện (kể cả đang thu nhỏ xuống thanh tác vụ); `false` = đã ẩn vào khay.
     pub visible: bool,
+    /// Ghim: khung luôn nằm trên các cửa sổ khác.
     pub pinned: bool,
     pub tab: Tab,
     pub settings_open: bool,
@@ -165,24 +164,6 @@ impl Panel {
     pub fn handle(&mut self, event: PanelEvent) -> PanelEffect {
         let mut effect = PanelEffect::default();
         match event {
-            PanelEvent::BubbleClick => {
-                if self.visible {
-                    self.visible = false;
-                    effect.hide = true;
-                    self.drop_detail(&mut effect);
-                } else {
-                    self.visible = true;
-                    effect.show = true;
-                    effect.need_chat = self.tab.chat().is_some();
-                }
-            }
-            PanelEvent::ClickOutside => {
-                if self.visible && !self.pinned {
-                    self.visible = false;
-                    effect.hide = true;
-                    self.drop_detail(&mut effect);
-                }
-            }
             PanelEvent::Collapse => {
                 if self.visible {
                     self.visible = false;
@@ -346,15 +327,16 @@ pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, 
     }
 }
 
-/// Phần thêm vào ảnh chụp trạng thái gửi trang nội bộ: `panel = {tab, pinned, large, settingsOpen, chatShown, chat, version}`.
-pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, chat: &ChatView, case_ready: bool, detail_started: bool, version: &str) -> serde_json::Value {
+/// Phần thêm vào ảnh chụp trạng thái gửi trang nội bộ: `panel = {tab, pinned, maximized, settingsOpen, chatShown, chat, version}`.
+/// `maximized`: cửa sổ đang phóng to (nút giữa của bộ ba hiện "Khôi phục").
+pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: bool, chat: &ChatView, case_ready: bool, detail_started: bool, version: &str) -> serde_json::Value {
     if let Some(object) = snapshot.as_object_mut() {
         object.insert(
             "panel".into(),
             serde_json::json!({
                 "tab": panel.tab,
                 "pinned": panel.pinned,
-                "large": large,
+                "maximized": maximized,
                 "settingsOpen": panel.settings_open,
                 "chatShown": panel.chat_shown(chat),
                 "chat": chat,
@@ -383,28 +365,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bam_bieu_tuong_bat_tat_khung() {
+    fn dong_an_khung_vao_khay_va_mo_lai() {
         let mut panel = Panel::default();
-        let e = panel.handle(PanelEvent::BubbleClick);
+        let e = panel.handle(PanelEvent::Show(None));
         assert!(e.show && panel.visible && !e.need_chat, "tab Thông báo không cần WebView chat");
-        let e = panel.handle(PanelEvent::BubbleClick);
+        let e = panel.handle(PanelEvent::Collapse);
         assert!(e.hide && !panel.visible);
-    }
-
-    #[test]
-    fn dong_va_thu_la_mot_bam_ra_ngoai_thu_tru_khi_ghim() {
-        let mut panel = Panel::default();
-        panel.handle(PanelEvent::Show(None));
-        assert!(panel.handle(PanelEvent::ClickOutside).hide);
+        // Đã ẩn rồi thì đóng lần nữa không làm gì.
+        assert_eq!(panel.handle(PanelEvent::Collapse), PanelEffect::default());
+        // Ghim (luôn nằm trên) không đổi chuyện đóng: X vẫn ẩn vào khay.
         panel.handle(PanelEvent::Show(None));
         panel.handle(PanelEvent::Pin(true));
-        assert!(!panel.handle(PanelEvent::ClickOutside).hide && panel.visible, "đang ghim: bấm ra ngoài không thu");
-        assert!(panel.handle(PanelEvent::Collapse).hide && !panel.visible, "X/Esc vẫn thu khi ghim");
-        panel.handle(PanelEvent::Show(None));
-        assert!(panel.handle(PanelEvent::BubbleClick).hide, "bấm lại biểu tượng thu cả khi ghim");
-        // Đã thu rồi thì bấm ra ngoài/Esc không làm gì.
-        assert_eq!(panel.handle(PanelEvent::ClickOutside), PanelEffect::default());
-        assert_eq!(panel.handle(PanelEvent::Collapse), PanelEffect::default());
+        assert!(panel.handle(PanelEvent::Collapse).hide && !panel.visible && panel.pinned);
     }
 
     #[test]
@@ -434,7 +406,7 @@ mod tests {
         // Mở lại từ thu: giữ tab đang chọn.
         panel.handle(PanelEvent::SelectTab(Tab::Work));
         panel.handle(PanelEvent::Collapse);
-        let e = panel.handle(PanelEvent::BubbleClick);
+        let e = panel.handle(PanelEvent::Show(None));
         assert!(e.show && e.need_chat && panel.tab == Tab::Work);
     }
 
@@ -506,9 +478,7 @@ mod tests {
             PanelEvent::Show(Some(Tab::Internal)),
             PanelEvent::OpenChat(ChatTarget::tab(ChatTab::Internal)),
             PanelEvent::OpenCase("PI-1".into()),
-            PanelEvent::BubbleClick,
             PanelEvent::Collapse,
-            PanelEvent::ClickOutside,
         ] {
             let mut panel = Panel::default();
             panel.handle(PanelEvent::Show(Some(Tab::Work)));
@@ -527,7 +497,7 @@ mod tests {
         assert!(!panel.detail_wanted());
         panel.handle(PanelEvent::SetDetail(Some("WI-1".into())));
         panel.handle(PanelEvent::Collapse);
-        panel.handle(PanelEvent::BubbleClick);
+        panel.handle(PanelEvent::Show(None));
         assert!(!panel.detail_wanted() && panel.tab == Tab::Work);
         // Tin work-detail đến muộn sau khi đổi tab hoặc thu khung: bỏ.
         panel.handle(PanelEvent::SelectTab(Tab::Internal));
@@ -627,7 +597,8 @@ mod tests {
         assert_eq!(v["linked"], true);
         assert_eq!(v["panel"]["tab"], "internal");
         assert_eq!(v["panel"]["chatShown"], true);
-        assert_eq!(v["panel"]["large"], true);
+        assert_eq!(v["panel"]["maximized"], true);
+        assert!(v["panel"]["large"].is_null());
         assert_eq!(v["panel"]["chat"]["state"], "ready");
         assert_eq!(v["panel"]["version"], "0.3.7");
     }

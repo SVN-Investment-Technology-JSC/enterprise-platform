@@ -242,7 +242,7 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
 
 ### 4b. Ô tìm và bộ lọc của danh sách
 
-- Đầu danh sách có ô tìm (Ctrl+K hoặc Ctrl+F đưa con trỏ vào, Esc xoá chữ; Esc lần nữa thì thu khung), nút đoạn **Tất cả | Chưa đọc | Đã
+- Đầu danh sách có ô tìm (Ctrl+K hoặc Ctrl+F đưa con trỏ vào, Esc xoá chữ; Esc không còn thu khung), nút đoạn **Tất cả | Chưa đọc | Đã
   đọc**, nút **Mọi loại** mở hộp chọn loại (chỉ các loại đang có trong danh sách, kèm số lượng; đóng khi bấm ra ngoài hoặc Esc).
 - Tìm **cục bộ trong kho của máy** (`src/search.rs`, có test): không dấu, không phân biệt hoa thường (`đ` = `d`, chữ tổ hợp NFD cũng được), MỌI
   từ phải có trong tiêu đề / nội dung / người gửi (nằm trong tiêu đề) / tên loại. Vì sao không tìm phía máy chủ: khoá thiết bị chỉ được nhận
@@ -257,12 +257,13 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
 
 ### 4c. Cửa sổ làm việc lớn (danh sách | nội dung | chi tiết)
 
-- Khung có hai cỡ: **xem nhanh** (cỡ mặc định 420×640 cạnh biểu tượng nổi) và **cửa sổ làm việc lớn** (≈70% vùng làm việc, tối thiểu 960×720
-  nếu vừa). Nút Phóng to/Thu nhỏ như mục 5d.
-- Bấm một thông báo để xử lý (mục 6) khi khung đang ở cỡ xem nhanh: khung TỰ phóng to; đóng trang xử lý (Quay lại, `back`, `case-done`) thì
-  thu về cỡ cũ. Khung rộng từ 900 logic: bên trái là **cột danh sách thông báo 340 logic** (cùng ô tìm, bấm dòng khác là mở ngay), bên phải
-  là trang xử lý; phần "chi tiết" là chính màn chi tiết/duyệt của trang web (hộp chi tiết, ngăn bên phải). Hẹp hơn thì trang phủ phần thân như
-  trước. (`panel::side_width`, `panel::layout`, có test.)
+- Khung là cửa sổ ứng dụng bình thường (mục 5d): cỡ tuỳ ý, **Phóng to** là kín vùng làm việc của màn hình. Mở trang xử lý (mục 6) khi khung đang
+  nhỏ hơn cỡ làm việc (≈70% vùng làm việc, tối thiểu 960×720 nếu vừa: `geometry::work_size`): khung TỰ nới ra đủ chỗ quanh tâm cũ
+  (`geometry::grow_for_work`); đóng trang xử lý (Quay lại, `back`, `case-done`) thì về đúng chỗ + cỡ cũ NẾU người dùng chưa đụng vào cửa sổ
+  (`geometry::shrink_after_work`; đã kéo/đổi cỡ/phóng to/thu nhỏ thì giữ). Khung đã phóng to hoặc đã đủ lớn thì không đổi gì; trong lúc tự nới
+  không ghi nhớ chỗ/cỡ. Khung rộng từ 900 logic: bên trái là **cột danh sách thông báo 340 logic** (cùng ô tìm, bấm dòng khác là mở ngay), bên
+  phải là trang xử lý; phần "chi tiết" là chính màn chi tiết/duyệt của trang web (hộp chi tiết, ngăn bên phải). Hẹp hơn thì trang phủ phần
+  thân như trước. (`panel::side_width`, `panel::layout`, có test.)
 - Tab Công việc giữ bố cục danh sách chat | cuộc chat | chi tiết công việc (mục 5k).
 - Cài đặt: bật/tắt **hiện thông báo Windows** theo từng mục; tạm dừng báo 1 giờ / tới ngày mai; tự chạy khi bật máy; gỡ liên kết.
 - Giao diện là trang HTML nhúng trong app (WebView2), tạo khi sổ khung lần đầu; khung thu lại thì giảm bộ nhớ của WebView.
@@ -317,35 +318,51 @@ dải im (xem `docs/internal-calls.md`, mục "Đổ chuông ở đâu").
 
 ### 5d. App: MỘT biểu tượng nổi + MỘT khung (thiết kế đã chốt)
 
-"Một trợ lý, một icon trên màn hình Windows, luôn nổi trên cùng, bấm vào thì sổ ra để chat hoặc xem thông báo." Đóng khung và thu
-khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biến mất xuống khay/thanh tác vụ.
+"Một trợ lý, một icon trên màn hình Windows, luôn nổi trên cùng, bấm vào thì sổ ra để chat hoặc xem thông báo." Khung là **cửa sổ ứng dụng
+desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phóng to-Khôi phục / Đóng như mọi ứng dụng): bấm sang ứng dụng khác thì khung
+ở lại, không tự thu. Biểu tượng nổi luôn hiện trên màn hình.
 
 - **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn 64px (theo DPI), rung ngắn khi có tin mới (tắt được; theo cài đặt hiệu ứng của Windows), không viền, nền trong suốt, luôn trên
   cùng, không có ô ở thanh tác vụ, không lấy focus khi bấm. Logo SVN ERP + huy hiệu = tổng chưa đọc của **Thông báo + Chat nội bộ +
   Chat công việc** (`99+`; 0 thì ẩn). Kéo thả tự do (phân biệt kéo với bấm), thả gần mép thì hít mép, nhớ vị trí theo màn hình.
   Mặc định lần đầu: mép phải, giữa chiều cao màn hình chính. Màn hình/DPI/đa màn hình đổi hoặc rút màn hình phụ: tâm còn trong vùng
-  nhìn thấy thì giữ chỗ, không thì về mép phải giữa màn hình chính. Bấm → sổ/thu khung. Chuột phải → menu: Mở trợ lý, Mở SVN ERP trên
+  nhìn thấy thì giữ chỗ, không thì về mép phải giữa màn hình chính. Bấm → như biểu tượng khay, theo trạng thái khung (`winctl::icon_click`): đang ẩn vào khay thì sổ ra; đang thu nhỏ thì
+  mở lại; đang hiện mà bị cửa sổ khác che thì đưa lên; đang hiện và nằm trên thì ẩn vào khay. Chuột phải → menu: Mở trợ lý, Mở SVN ERP trên
   trình duyệt, Cài đặt, Thoát trợ lý (hỏi xác nhận "Thoát trợ lý? Bạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại").
   Thoát là cách duy nhất để tắt; tự chạy cùng Windows nên lần đăng nhập sau tự hiện lại.
-- **Khung** (một cửa sổ, sổ ra cạnh biểu tượng, lật bên khi sát mép, cỡ lớn thì neo về phía có chỗ, không tràn màn hình):
+- **Khung** (một cửa sổ ứng dụng; lần đầu sổ ra ở chỗ đã nhớ hoặc cạnh biểu tượng (lật bên khi sát mép), các lần sau giữ chỗ cuối cùng; không tràn màn hình):
   - **Thanh điều hướng trái** (WebView nội bộ thứ hai, chế độ `rail`, rộng 72 logic, cao trọn cửa sổ): logo (giữ để kéo khung), các khu
     **Thông báo | Chat nội bộ | Công việc | Trợ lý AI** dạng biểu tượng + nhãn, số chưa đọc, dấu "đang ở cửa sổ riêng"; Cài đặt ở dưới cùng.
     Mũi tên lên/xuống đi giữa các khu; Alt+1…4 chọn khu.
   - **Thanh tiêu đề** (WebView nội bộ chính, chế độ `main`, cao 44px, bên phải thanh điều hướng): biểu tượng + tên khu (đang xử lý thì nút
-    **Quay lại** + loại, ví dụ "Nhân sự · Đang xử lý ngay trong trợ lý"), nút Tách ra cửa sổ riêng, Mở trên trình duyệt, Ghim, Phóng to/Thu
-    nhỏ, Thu (X). Giữ chuột ở chỗ trống để kéo khung, bấm đúp để phóng to/thu nhỏ.
+    **Quay lại** + loại, ví dụ "Nhân sự · Đang xử lý ngay trong trợ lý"), nút Tách ra cửa sổ riêng, Mở trên trình duyệt, Ghim
+    (luôn nằm trên), rồi **bộ ba nút cửa sổ chuẩn** ở góc trên phải (nút tròn xám nhạt như Chrome/Windows): **Thu nhỏ**, **Phóng to / Khôi phục**
+    (hình vuông, đổi biểu tượng theo trạng thái), **Đóng** (rê chuột thì đỏ nhạt); tooltip "Thu nhỏ", "Phóng to"/"Khôi phục", "Đóng". Giữ chuột
+    ở chỗ trống để kéo khung (đang phóng to thì kéo là tự khôi phục, như Windows), bấm đúp để phóng to/khôi phục. Cửa sổ tách riêng có cùng bộ ba
+    nút. Hộp xác nhận chuyển tài khoản chỉ khoá các nút khác, bộ ba nút cửa sổ vẫn dùng được.
   - Cả hai là CÙNG một tệp `ui/index.html`, chọn chế độ bằng script khởi tạo (`window.__ASSISTANT_MODE`), cùng nhận ảnh chụp trạng thái.
     Không dùng một WebView phủ chồng lên WebView khác (tránh nháy và lỗi vẽ của cửa sổ con chồng nhau).
   - Khu Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở trang xử lý trong khung (mục 6).
   - Hai khu chat và Trợ lý AI = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
     `{type:'open', tab: 'internal'|'work'|'assistant', ...}`. WebView chat tạo khi cần (mở khu chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
-  - Thu khung: nút X, Esc, bấm lại biểu tượng, và bấm ra ngoài (trừ khi đang **ghim**). Ghim: khung ở lại khi bấm ra ngoài.
-  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc), kéo tuỳ ý. Nút **Phóng to / Thu nhỏ** thì LUÔN nhảy
-    về cỡ CỐ ĐỊNH, không về cỡ người dùng đã kéo: Thu nhỏ = cỡ mặc định 420×640 logic; Phóng to ≈ 70% vùng làm việc (ít nhất 960×720
-    nếu vừa). Đang ở dạng nào do cỡ hiện tại gần dạng nào hơn (qua điểm giữa của cả hai chiều: `geometry::looks_large`); đang hai
-    khung thì theo dạng đã nhớ. Cửa sổ đi tới cỡ đó bằng hiệu ứng ngắn như mở/đóng khung chi tiết (một `SetWindowPos` mỗi khung hình).
-    Nhớ cỡ theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên
-    trong trang chat do web quyết định theo độ rộng.
+  - **Ba nút cửa sổ** (làm bằng chính Windows, `winctl`, mọi ca đều có nhật ký, mục 6d):
+    - **Thu nhỏ** = thu xuống thanh tác vụ; trợ lý VẪN CHẠY (khay, biểu tượng nổi, thông báo, cuộc gọi). Mở lại bằng nút trên thanh tác vụ,
+      biểu tượng khay hoặc biểu tượng nổi, bấm thông báo, hoặc cuộc gọi đến. Trang chat được báo "không thấy" khi thu nhỏ (không đánh dấu đã
+      đọc oan) và "thấy" lại khi mở lại.
+    - **Phóng to** = phóng kín vùng làm việc (không che thanh tác vụ) của màn hình đang chứa cửa sổ; **Khôi phục** = về ĐÚNG chỗ + cỡ trước khi
+      phóng to (Windows nhớ). Nhớ vào `settings.json` (`panelSizes[<màn hình>@<DPI>]`: `w`,`h` cỡ khung chat lúc thường, `x`,`y` chỗ so với góc
+      vùng làm việc, `zoomed` lần trước đang phóng to) nên mở lại trợ lý vẫn đúng; chỗ/cỡ chỉ ghi khi cửa sổ ở trạng thái thường (không ghi
+      lúc phóng to hay thu nhỏ). Tệp cũ có `maximized`/`normalW`/`normalH` (hai cỡ cố định) vẫn đọc được, các trường đó bị bỏ qua.
+    - **Đóng** (X, Alt+F4, "Đóng cửa sổ" của thanh tác vụ) = ẩn vào khay, trợ lý VẪN CHẠY; thoát hẳn chỉ ở menu "Thoát trợ lý". Sổ lại thì khung
+      giữ chỗ + cỡ (và phóng to nếu lúc đóng đang phóng to).
+  - **Không tự thu**: bấm sang ứng dụng khác hay mất focus thì khung ở lại như mọi cửa sổ ứng dụng; Esc không thu khung (Esc vẫn xoá ô tìm,
+    đóng hộp chọn/cài đặt). **Ghim** = luôn nằm trên các cửa sổ khác (tên `pinned` trong cài đặt giữ nguyên; trước đây nghĩa là "không thu khi bấm ra
+    ngoài"); khi đang ghim, hộp Lưu/cửa sổ xem tệp của WebView2 được kéo lên cùng tầng để không nằm dưới khung.
+  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc), kéo tuỳ ý. Đang hai khung (chi tiết công việc): phóng to/khôi phục/kéo
+    đổi cỡ thì chia lại hai khung theo tỉ lệ đang dùng (`split::fit_detail`); khi đang phóng to thì mở/đóng khung chi tiết chỉ chia lại bề ngang đang
+    có (không nới/thu cửa sổ, không hiệu ứng). Hiệu ứng nới/thu của `SplitAnim` chỉ chạy ở trạng thái thường và bị bỏ ngay nếu Windows đổi
+    trạng thái cửa sổ giữa chừng. Nhớ cỡ theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên trong trang chat do web
+    quyết định theo độ rộng.
   - Trang chat: kéo thả tệp từ Windows tới được trang (ô soạn chat, tab Tài liệu của công việc; chỉ báo "Thả để đính kèm"; cả ở cửa sổ tách),
     kéo dòng tài liệu / nhãn tệp đính kèm trong trang chi tiết công việc sang ô soạn chat (xem mục `doc-drag`), dán ảnh, tải tệp (hộp Lưu của
     Windows, mặc định Downloads; xong có toast bấm để mở tệp), xem trước tệp ngay trong trang (hộp xem trước của web, xem "Xem trước tệp trong
@@ -402,7 +419,7 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   (`@container work-item-page`): từ 900px hai cột như web (lịch sử hoạt động bên phải); hẹp hơn thì một cột, lịch sử hoạt động là ngăn
   trượt bên phải mở bằng nút "Lịch sử" ở dải đầu.
 - KHÔNG nhớ gì giữa các lần mở: chi tiết luôn bắt đầu đóng. Nhận `workItemId: null`, đổi sang tab Chat nội bộ/Thông báo (hoặc mở hồ sơ),
-  thu khung, gỡ liên kết/chuyển tài khoản: khung chi tiết đóng và panel thu về đúng bề rộng cũ; quay lại tab Chat công việc hay mở lại
+  đóng (ẩn vào khay) khung, gỡ liên kết/chuyển tài khoản: khung chi tiết đóng và panel thu về đúng bề rộng cũ; quay lại tab Chat công việc hay mở lại
   khung thì vẫn đóng. Trang chat phải tự đặt lại trạng thái "đang xem chi tiết" khi nhận `{type:'visibility', visible:false}` hoặc
   `{type:'open', tab}` sang tab khác (app không gửi tin nào để đóng).
 
@@ -547,7 +564,8 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - Mỗi khu (Thông báo, Chat nội bộ, Công việc, Trợ lý AI) tách được thành **cửa sổ Windows riêng**: nút **Tách ra cửa sổ riêng** ở thanh tiêu
   đề, hoặc **kéo mục ở thanh điều hướng ra ngoài khung** (cửa sổ mới mở quanh chỗ thả; thả vẫn trong khung thì không tách). Cửa sổ tách có ô
   trên thanh tác vụ, kéo đổi cỡ, phóng to (Windows), thanh tiêu đề tự vẽ: tên khu, **Gộp vào trợ lý**, Mở trên trình duyệt, Luôn nằm trên,
-  Thu nhỏ xuống thanh tác vụ, Phóng to/Khôi phục, Đóng.
+  rồi bộ ba nút cửa sổ chuẩn Thu nhỏ / Phóng to-Khôi phục / Đóng (như khung). Các cửa sổ cùng một nhóm trên thanh tác vụ (AppUserModelID
+  `vn.svndts.erp.assistant`, cùng biểu tượng với shortcut). Phóng to được nhớ theo từng cửa sổ (`panes[].maximized`).
 - Đóng (X, Alt+F4) chỉ ẩn: khu vẫn tách, bấm khu đó ở thanh điều hướng (hoặc toast/dòng thông báo của khu) là cửa sổ riêng hiện lại. **Gộp vào
   trợ lý** thì bỏ cửa sổ, khu về lại khung. Tách đúng khu đang xem thì khung sang khu còn lại (`detach::panel_tab_after`).
 - **Nhớ bố trí**: khu nào đang tách, cửa sổ nào đang mở, và chỗ + cỡ của từng cửa sổ theo màn hình + DPI (`settings.json` → `panes`, tối đa
@@ -558,11 +576,10 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   tách mở đúng đoạn ở cửa sổ đó; không bắn toast trùng khi cửa sổ tách đang được chọn và đang mở đúng đoạn (như khung, mục 5d). Khu Thông báo
   tách: cửa sổ có danh sách + ô tìm như trong khung; bấm thông báo vẫn mở trang xử lý ở khung (cửa sổ làm việc lớn). Trong cửa sổ tách khu
   Công việc không có khung chi tiết bên trái: "Xem chi tiết công việc" mở trang công việc ở cửa sổ làm việc của khung.
-- **Cửa sổ nào được bấm thì nằm trên.** Khung bật ra từ biểu tượng nổi/khay nổi trên cùng (topmost) khi chưa ghim, như một hộp bật. Khi người
-  dùng chọn một cửa sổ tách (hoặc hộp Lưu, cửa sổ xem tệp của WebView2), khung BỎ topmost và nằm ngay dưới cửa sổ đó; bấm lại vào khung thì khung
-  nổi lên lại (`detach::panel_topmost`, có test; gọi khi focus của khung/cửa sổ tách đổi và khi Windows đổi cửa sổ được chọn). Đưa một cửa sổ tách
-  lên (bấm mục đã tách, toast, menu, cuộc gọi đến) thì khung hạ xuống dưới nó ngay. "Luôn nằm trên" của cửa sổ tách giữ nguyên; khung đã ghim là
-  cửa sổ thường; bấm sang ứng dụng khác thì khung vẫn tự thu như cũ (không ghim). Nhật ký: "thứ tự cửa sổ: khung nằm dưới cửa sổ đang chọn…".
+- **Thứ tự chồng như ứng dụng thường.** Khung và các cửa sổ tách đều là cửa sổ thường: Windows tự xếp theo cửa sổ được bấm, app không tự nâng/hạ
+  gì (không còn "khung nổi trên cùng khi chưa ghim", không còn `detach::panel_topmost`). "Luôn nằm trên" (nút Ghim) là của từng cửa sổ; khi có cửa
+  sổ đang ghim thì hộp Lưu/cửa sổ xem tệp của WebView2 vừa được chọn được kéo lên cùng tầng (`winctl::lift_foreign_window`). Bấm biểu tượng nổi
+  hoặc khay khi khung đang hiện mà bị cửa sổ tách/ứng dụng khác che: đưa khung lên (không ẩn). Nhật ký: "bấm biểu tượng …: …".
 - **Menu chuột phải** (vẽ bằng trang nội bộ, chế độ `menu`, trong một cửa sổ bật nhỏ riêng không viền, không có ô thanh tác vụ, nổi trên cùng,
   vì thanh điều hướng chỉ rộng 72 và thanh tiêu đề chỉ cao 44 nên menu vẽ tại chỗ sẽ bị cắt). Thước và mục: `src/menu.rs` (thuần, có test).
   - Mục ở thanh điều hướng trái (và thanh tiêu đề của khung, cho khu đang xem): **Mở <khu>** / **Tách ra cửa sổ riêng** (mờ khi chưa liên kết);
@@ -687,7 +704,10 @@ Không bao giờ ghi khoá thiết bị, mã đổi phiên, chữ ký của URL 
 - Trang gửi một dòng vào nhật ký: `{type:'log', level:'info'|'warn', message}` (`logToHost` của shared-ui; app bỏ ký tự điều khiển, cắt 300 ký
   tự, che truy vấn của URL). Hộp xem trước ghi khi không tải được nội dung / không dựng được (chỉ ghi đuôi tệp, không ghi tên tệp).
 - Kéo tài liệu: trang nguồn, các trang nhận, hoặc không có trang nhận.
-- Cửa sổ: menu chuột phải chọn gì; khung nổi/hạ dưới cửa sổ đang chọn.
+- Cửa sổ: menu chuột phải chọn gì; mọi thao tác của bộ ba nút/Windows với khung và cửa sổ tách: `khung: yêu cầu thu nhỏ / phóng to / khôi phục (đang
+  <trạng thái>, vùng <cỡ> tại (<x>, <y>), vùng làm việc …)`, `khung: đã phóng to / đã khôi phục / đã thu nhỏ xuống thanh tác vụ / đã mở lại từ thanh tác vụ
+  (vùng …, màn hình <tên>@<DPI>)` (cả khi do thanh tác vụ, Win+↑/↓), `khung: hiện (trước đó …)`, `khung: đóng, ẩn vào khay, app vẫn chạy`, `khung: sổ lần đầu tại …`,
+  `khung: tự nới cho trang xử lý …`, `bấm biểu tượng nổi/khay: <việc>`, và `cửa sổ tách <khu>: …` tương tự.
 
 ## 7. Ngôn ngữ thiết kế (trợ lý và các trang nhúng `/desktop/*`)
 
@@ -699,7 +719,8 @@ Một ngôn ngữ cho `ui/index.src.html` của app và các trang nhúng của 
   thân chữ 14px.
 - **Thang**: khoảng cách 4/8/12/16/24px; cỡ chữ 11/12/13/14/16/18px; bo góc 6/8/12px; bóng nhẹ cho thẻ, bóng nổi cho hộp bật lên.
 - **Khung cửa sổ**: thanh điều hướng trái 72 logic (biểu tượng 20px + nhãn 10,5px, mục đang chọn nền trắng + vạch xanh bên trái), thanh tiêu
-  đề 44px (tên khu 14px/600, nút biểu tượng 32×32 bo 8px, nút đóng đỏ khi rê), không viền hệ thống (bóng + bo góc của DWM).
+  đề 44px (tên khu 14px/600, nút biểu tượng 32×32 bo 8px; bộ ba nút cửa sổ Thu nhỏ / Phóng to-Khôi phục / Đóng ở góc phải: nút tròn 28px nền xám
+  nhạt `--ctl-bg`, icon 14px, rê thì đậm hơn, Đóng rê thì đỏ nhạt), không viền hệ thống (bóng + bo góc của DWM).
 - **Biểu tượng**: MỘT bộ lucide, nét 1,75, 16–20px; mỗi loại thông báo một biểu tượng + màu nền nhạt riêng (Quy trình, Dự án & Công việc,
   Nhân sự, Tài chính, Kho, Bảo trì, Khách hàng, Công văn, Lịch, Mạng nội bộ, Chat). Không emoji.
 - **Danh sách**: dòng kiểu hộp thư trong khối bo 12px, mật độ vừa (đệm 10×12px), chưa đọc = chữ đậm + vạch xanh trái + chấm xanh; nhóm theo
@@ -707,10 +728,10 @@ Một ngôn ngữ cho `ui/index.src.html` của app và các trang nhúng của 
 - **Trạng thái**: rỗng / đang tải / lỗi luôn có hình tròn 56px với biểu tượng + một câu đậm + một câu giải thích + nút hành động (Thử lại,
   Mở bằng trình duyệt, Xoá bộ lọc).
 - **Tương tác**: vòng focus 2px màu thương hiệu cách 2px trên mọi thứ bấm được; chú thích (`title`) cho mọi nút biểu tượng kèm phím tắt;
-  hộp bật lên đóng khi bấm ra ngoài hoặc Esc; không dùng `<select>` gốc. Phím tắt: Ctrl+K/Ctrl+F tìm, Esc (xoá ô tìm → đóng hộp/cài đặt →
-  thu khung), Alt+1…4 chọn khu, Ctrl+, cài đặt, Alt+← quay lại khi đang xử lý, ↑/↓ + Enter trong danh sách. Bảng phím tắt nằm trong Cài đặt.
-- **Chuyển động**: ngắn (120–220ms, chậm dần), không chớp: đổi khu thì phần thân hiện mờ dần; mở/đóng khung chi tiết và phóng to/thu nhỏ
-  theo luật mục 5d; tôn trọng `prefers-reduced-motion` và cài đặt hiệu ứng của Windows.
+  hộp bật lên đóng khi bấm ra ngoài hoặc Esc; không dùng `<select>` gốc. Phím tắt: Ctrl+K/Ctrl+F tìm, Esc (xoá ô tìm → đóng hộp/cài đặt; KHÔNG
+  thu/đóng cửa sổ), Alt+1…4 chọn khu, Ctrl+, cài đặt, Alt+← quay lại khi đang xử lý, ↑/↓ + Enter trong danh sách, nhấp đúp thanh tiêu đề =
+  phóng to/khôi phục, Win+↑/↓ (Windows) phóng to/khôi phục/thu nhỏ, Alt+F4 đóng (ẩn vào khay). Bảng phím tắt nằm trong Cài đặt.
+- **Chuyển động**: ngắn (120–220ms, chậm dần), không chớp: đổi khu thì phần thân hiện mờ dần; mở/đóng khung chi tiết theo luật mục 5d (phóng to/khôi phục do Windows làm); tôn trọng `prefers-reduced-motion` và cài đặt hiệu ứng của Windows.
 - **Trang nhúng của web**: dùng cùng màu/thước ở các thanh của trang (ví dụ thanh mã hồ sơ của trang xử lý: 44px, nền trắng, nút quay lại nền
   xanh nhạt); trong trợ lý không lặp nút/tiêu đề mà thanh tiêu đề của app đã có; trang phân hệ ở chế độ nhúng bỏ thanh bên và nút nổi (mục 6b).
 
@@ -724,6 +745,6 @@ Một ngôn ngữ cho `ui/index.src.html` của app và các trang nhúng của 
 ## 5m. Cuộc gọi trong cửa sổ chat
 
 Trang chat có gọi thoại/video (xem [internal-calls.md](internal-calls.md)). Cầu nối thêm một tin trang → app: `{type:'call', state:'incoming'|'active'|'idle', from?}`. `incoming`: có cuộc gọi đến
-đang đổ chuông, app hiện khung chat lên (như bấm biểu tượng) để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi, khung chat không tự thu khi bấm ra ngoài (X/Esc vẫn thu được, cuộc
-gọi tiếp tục); `idle`: không còn cuộc gọi. App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
+đang đổ chuông, app hiện khung chat lên (bỏ thu nhỏ/ẩn vào khay, lấy focus) để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi (khung là cửa sổ thường nên không
+tự thu khi bấm sang ứng dụng khác; Thu nhỏ/Đóng cửa sổ thì cuộc gọi vẫn tiếp tục); `idle`: không còn cuộc gọi. App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
 

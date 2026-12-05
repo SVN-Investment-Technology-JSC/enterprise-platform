@@ -1,6 +1,6 @@
 //! Tách các khu của trợ lý (Thông báo, Chat nội bộ, Công việc, Trợ lý AI) ra cửa sổ riêng và gộp lại (mục 5l). Thuần, có test: bố trí
-//! (khu nào đang tách, cửa sổ nào đang mở), nhớ chỗ + cỡ từng cửa sổ theo màn hình/DPI, chọn tab còn lại của khung khi tách tab đang xem,
-//! và nơi mở một đoạn chat/thông báo (khung hay cửa sổ tách).
+//! (khu nào đang tách, cửa sổ nào đang mở/phóng to), nhớ chỗ + cỡ từng cửa sổ theo màn hình/DPI, chọn tab còn lại của khung khi tách tab
+//! đang xem, và nơi mở một đoạn chat/thông báo (khung hay cửa sổ tách).
 
 use std::collections::BTreeMap;
 
@@ -33,6 +33,9 @@ pub struct PaneEntry {
     pub tab: Tab,
     /// Cửa sổ đang mở (đóng bằng X thì khu vẫn tách, lần mở sau hiện lại cửa sổ riêng).
     pub open: bool,
+    /// Lần trước cửa sổ đang phóng to: mở lại thì phóng to, "Khôi phục" về đúng chỗ + cỡ đã nhớ (`PaneLayout::rects`). Tệp cũ: không có.
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// Chỗ + cỡ (logic) tính từ góc trên-trái vùng làm việc của màn hình.
@@ -80,7 +83,7 @@ impl PaneLayout {
                 true
             }
             None => {
-                self.detached.push(PaneEntry { tab, open: true });
+                self.detached.push(PaneEntry { tab, open: true, maximized: false });
                 true
             }
         }
@@ -98,6 +101,17 @@ impl PaneLayout {
         if let Some(entry) = self.detached.iter_mut().find(|entry| entry.tab == tab) {
             entry.open = open;
         }
+    }
+
+    /// Cửa sổ `tab` đang/đã phóng to (nhớ để mở lại đúng trạng thái). Khu không tách thì bỏ qua.
+    pub fn set_maximized(&mut self, tab: Tab, maximized: bool) {
+        if let Some(entry) = self.detached.iter_mut().find(|entry| entry.tab == tab) {
+            entry.maximized = maximized;
+        }
+    }
+
+    pub fn is_maximized(&self, tab: Tab) -> bool {
+        self.detached.iter().any(|entry| entry.tab == tab && entry.maximized)
     }
 
     /// Các cửa sổ cần mở lại khi trợ lý khởi động (nhớ cách bố trí).
@@ -178,63 +192,9 @@ pub fn panel_tab_after(current: Tab, layout: &PaneLayout, assistant_available: b
 }
 
 
-/// Cửa sổ Windows đang được chọn, nhìn từ khung trợ lý (để quyết định khung có nằm trên cùng hay không).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Front {
-    /// Chính khung trợ lý.
-    Panel,
-    /// Cửa sổ khác của app: cửa sổ tách riêng, hộp Lưu/hộp thoại, cửa sổ xem tệp của WebView2.
-    OtherOurs,
-    /// Không đổi gì: biểu tượng nổi, menu chuột phải của app (mở ra từ khung hay cửa sổ tách), hoặc không xác định.
-    Neutral,
-    /// Ứng dụng khác (khung tự thu nếu không ghim; nếu ở lại thì giữ như cũ).
-    Outside,
-}
-
-/// Khung trợ lý có nên "luôn nằm trên" (topmost) không, `None` = giữ nguyên.
-///
-/// Khung bật ra từ biểu tượng nổi/khay nổi trên cùng như một hộp bật (bấm ra ngoài là thu) khi chưa ghim. Nhưng cửa sổ nào được bấm thì
-/// cửa sổ đó phải lên trên: khi người dùng chọn một cửa sổ tách riêng (hoặc hộp Lưu, cửa sổ xem tệp), khung BỎ topmost và nằm ngay dưới
-/// cửa sổ đó; bấm lại vào khung thì khung lại nổi lên trên (trừ khi đã ghim: ghim là cửa sổ thường). Cửa sổ tách đã bật "Luôn nằm trên"
-/// thì vẫn tự là topmost của nó.
-pub fn panel_topmost(pinned: bool, front: Front) -> Option<bool> {
-    match front {
-        Front::Panel => Some(!pinned),
-        Front::OtherOurs => Some(false),
-        Front::Neutral | Front::Outside => None,
-    }
-}
-
-/// Bấm biểu tượng nổi khi khung đang mở nhưng đã hạ xuống dưới một cửa sổ tách (không còn topmost, chưa ghim): đưa khung LÊN lại thay vì
-/// thu khung (người dùng không thấy khung nên bấm biểu tượng là muốn xem nó). Còn lại bấm biểu tượng vẫn bật/tắt khung như cũ.
-pub fn bubble_raises(panel_visible: bool, panel_topmost: bool, pinned: bool) -> bool {
-    panel_visible && !panel_topmost && !pinned
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cua_so_duoc_chon_nam_tren_khung_khong_de_cua_so_tach() {
-        // Bấm vào cửa sổ tách / hộp Lưu / cửa sổ xem tệp: khung bỏ topmost để cửa sổ đó lên trên.
-        assert_eq!(panel_topmost(false, Front::OtherOurs), Some(false));
-        assert_eq!(panel_topmost(true, Front::OtherOurs), Some(false));
-        // Bấm lại vào khung: nổi lại như hộp bật (chưa ghim); đã ghim thì là cửa sổ thường.
-        assert_eq!(panel_topmost(false, Front::Panel), Some(true));
-        assert_eq!(panel_topmost(true, Front::Panel), Some(false));
-        // Menu chuột phải, biểu tượng nổi, ứng dụng khác: giữ nguyên (ứng dụng khác thì khung tự thu nếu không ghim).
-        assert_eq!(panel_topmost(false, Front::Neutral), None);
-        assert_eq!(panel_topmost(false, Front::Outside), None);
-    }
-
-    #[test]
-    fn bam_bieu_tuong_khi_khung_bi_cua_so_tach_de_thi_dua_khung_len() {
-        assert!(bubble_raises(true, false, false), "khung đang nằm dưới cửa sổ tách: đưa lên");
-        assert!(!bubble_raises(true, true, false), "khung đang nổi: bấm là thu như cũ");
-        assert!(!bubble_raises(false, false, false), "khung đang thu: bấm là mở như cũ");
-        assert!(!bubble_raises(true, false, true), "khung đã ghim (cửa sổ thường): bấm là thu như cũ");
-    }
 
     fn screen(key: &str, x: i32, w: i32, h: i32, scale: f64, primary: bool) -> Monitor {
         Monitor { key: key.into(), bounds: Rect::new(x, 0, w, h), work: Rect::new(x, 0, w, h - 40), scale, primary }
@@ -258,6 +218,23 @@ mod tests {
         let json = serde_json::to_string(&layout).unwrap();
         assert_eq!(serde_json::from_str::<PaneLayout>(&json).unwrap(), layout);
         assert_eq!(serde_json::from_str::<PaneLayout>("{}").unwrap(), PaneLayout::default(), "tệp cũ không có mục này");
+    }
+
+    #[test]
+    fn nho_cua_so_tach_dang_phong_to_va_doc_duoc_tep_cu() {
+        let mut layout = PaneLayout::default();
+        layout.detach(Tab::Work);
+        assert!(!layout.is_maximized(Tab::Work));
+        layout.set_maximized(Tab::Work, true);
+        layout.set_maximized(Tab::Internal, true);
+        assert!(layout.is_maximized(Tab::Work) && !layout.is_maximized(Tab::Internal), "khu không tách: bỏ qua");
+        let json = serde_json::to_string(&layout).unwrap();
+        assert!(serde_json::from_str::<PaneLayout>(&json).unwrap().is_maximized(Tab::Work));
+        layout.set_maximized(Tab::Work, false);
+        assert!(!layout.is_maximized(Tab::Work), "khôi phục");
+        // Tệp của bản trước chưa có `maximized`: đọc được, không phóng to.
+        let old: PaneLayout = serde_json::from_str(r#"{"detached":[{"tab":"work","open":true}],"rects":{}}"#).unwrap();
+        assert!(old.is_open(Tab::Work) && !old.is_maximized(Tab::Work));
     }
 
     #[test]

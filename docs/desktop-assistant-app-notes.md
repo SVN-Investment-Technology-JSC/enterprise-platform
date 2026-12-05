@@ -49,12 +49,16 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
   (28px) hít vào mép (chừa 6px); nhớ `{monitor, fx, fy}` trong `settings.json`; đổi màn hình → giữ chỗ nếu còn nhìn thấy, không thì mép
   phải giữa màn hình chính. Rê chuột: viền xanh. Chuột phải: Mở trợ lý / Mở SVN ERP trên trình duyệt / Cài đặt / Thoát trợ lý (hỏi).
   Không dùng được cửa sổ trong suốt → nền trắng cắt tròn (vẫn kéo thả, luôn trên).
-- **Khung**: tao không viền + bóng DWM (`with_undecorated_shadow`), bo góc Win11 gọi động (Win10 góc vuông, vẫn có bóng), không ô thanh
-  tác vụ; chưa ghim thì nổi trên cùng như khung bật ra, ghim thì là cửa sổ thường. Đổi cỡ từ mọi cạnh (dải 5px trên cùng chừa cho viền
-  trên), nhớ cỡ theo `màn hình@DPI` (tối đa 16 mục), phóng to ≈70% vùng làm việc (≥960×720 nếu vừa). Thu: X, Esc, Alt+F4, bấm lại biểu
-  tượng, bấm ra ngoài (hook `EVENT_SYSTEM_FOREGROUND`; hộp Lưu, hộp thoại của app và cửa sổ xem tệp `msedgewebview2.exe` không tính là "ra
-  ngoài"). Kéo khung: giữ chuột ở chỗ trống thanh tab. Khung chưa từng mở thì chưa có WebView nào (RAM thấp); thu lại thì đặt
-  `MemoryUsageLevel::Low` cho các WebView.
+- **Khung**: cửa sổ ứng dụng chuẩn của Windows (tao không viền + bóng DWM `with_undecorated_shadow`, bo góc Win11 gọi động, Win10 góc vuông vẫn có
+  bóng) CÓ ô trên thanh tác vụ + Alt+Tab (biểu tượng cửa sổ + `SetCurrentProcessExplicitAppUserModelID` để gom nhóm với các cửa sổ tách). Thanh tiêu
+  đề do trang nội bộ vẽ, có bộ ba nút Thu nhỏ / Phóng to-Khôi phục / Đóng; thu nhỏ, phóng to, khôi phục do Windows làm (`ShowWindow` qua tao:
+  phóng to kín vùng làm việc, Khôi phục về đúng chỗ + cỡ cũ; kéo thanh tiêu đề khi đang phóng to là khôi phục). Đóng (X, Alt+F4) = ẩn vào khay,
+  app vẫn chạy. KHÔNG tự thu khi bấm sang ứng dụng khác (đã bỏ hook "bấm ra ngoài"; hook `EVENT_SYSTEM_FOREGROUND` chỉ còn giữ biểu tượng nổi ở
+  trên cùng, đóng menu chuột phải, kéo cửa sổ phụ của WebView2 lên khi khung ghim); Esc không thu khung. Ghim = luôn nằm trên. Đổi cỡ từ mọi cạnh
+  (dải 5px trên cùng chừa cho viền trên, bỏ khi phóng to), nhớ chỗ + cỡ + cờ phóng to theo `màn hình@DPI` (tối đa 16 mục; chỉ ghi ở trạng thái
+  thường). Bấm biểu tượng nổi/khay: ẩn vào khay → sổ ra, thu nhỏ → mở lại, bị che → đưa lên, đang nằm trên → ẩn (`winctl::icon_click`; "nằm trên"
+  = đa số 5 điểm lấy mẫu `WindowFromPoint` thuộc khung). Kéo khung: giữ chuột ở chỗ trống thanh tiêu đề. Khung chưa từng mở thì chưa có WebView nào
+  (RAM thấp); ẩn vào khay thì đặt `MemoryUsageLevel::Low` cho các WebView.
 - **Chat**: WebView chat tạo khi mở tab chat lần đầu; số chưa đọc chat lấy từ tin `unread` (trước đó đếm theo thông báo chat trên máy);
   huy hiệu = Thông báo + nội bộ + công việc. Toast chat → sổ khung đúng đoạn; không toast cho đoạn đang đọc khi khung hiện **và** được
   chọn **và** trang báo `active` trùng đoạn **và** `visible`. Trang chưa sẵn sàng sau 25 giây → thẻ "Không tải được trang chat · Thử lại ·
@@ -171,8 +175,12 @@ không thấy tệp đó; thời gian chờ mặc định 900 giây.
 1. **Biểu tượng**: hiện đúng, nét ở 100/125/150/175%, kéo qua hai màn hình khác DPI vẫn nét và đúng chỗ; hít mép; rút màn hình phụ/đổi
    độ phân giải/đổi chỗ thanh tác vụ → về chỗ nhìn thấy; bấm không lấy focus của ứng dụng đang dùng; chuột phải ra menu và menu tự đóng
    khi bấm ra ngoài; luôn trên cả khi có cửa sổ "luôn trên" khác; RDP/VM (nền đặc khi không trong suốt được).
-2. **Khung**: sổ cạnh biểu tượng/lật bên; bấm ra ngoài thu (trừ khi ghim); Esc/X/Alt+F4 thu; đổi cỡ từ 4 cạnh + 4 góc (đặc biệt cạnh
-   trên với dải 5px), phóng to/thu nhỏ, nhớ cỡ theo màn hình/DPI; không nhấp nháy khi đổi cỡ; kéo khung bằng thanh tab; bo góc Win11.
+2. **Khung**: lần đầu sổ cạnh biểu tượng/lật bên, sau đó giữ chỗ; KHÔNG tự thu khi bấm ra ngoài hay mất focus, Esc không thu; X/Alt+F4 ẩn vào khay
+   (app vẫn chạy); Thu nhỏ xuống thanh tác vụ rồi mở lại bằng thanh tác vụ / khay / biểu tượng nổi / toast / cuộc gọi đến (vẫn đúng chỗ + cỡ, trang
+   chat không bị đóng nhầm khung chi tiết); Phóng to kín vùng làm việc (không che thanh tác vụ, kể cả thanh tác vụ ở cạnh trên/trái/tự ẩn, hai
+   màn hình khác DPI) và Khôi phục đúng chỗ + cỡ cũ, nhớ cả khi mở lại app; kéo thanh tiêu đề khi đang phóng to; nhấp đúp thanh tiêu đề; đang hai khung
+   (chi tiết công việc) rồi phóng to/khôi phục/thu nhỏ không nháy, không nới cửa sổ chồng lên; đổi cỡ từ 4 cạnh + 4 góc (đặc biệt cạnh trên với
+   dải 5px); không nhấp nháy khi đổi cỡ; bo góc Win11; nút trên thanh tác vụ có đúng biểu tượng, gom cùng nhóm với cửa sổ tách; Ghim = luôn nằm trên.
 3. **Chat**: đăng nhập tự động qua web-session; đổi tab nội bộ/công việc tức thì; kéo thả tệp từ Explorer vào trang; dán ảnh (Ctrl+V);
    tải tệp → hộp Lưu ở Downloads → toast mở tệp; xem ảnh/PDF trong cửa sổ xem (thanh công cụ PDF); `window.open`/`target=_blank` tới tệp
    ERP và tới trang ngoài; menu chuột phải không có "Inspect", F12 không mở DevTools (bản release); phiên hết hạn → tự đăng nhập lại.
