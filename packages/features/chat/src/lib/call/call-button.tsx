@@ -45,3 +45,19 @@ export function CallButtons({ conversation, title }: { readonly conversation: Ch
     </>
   );
 }
+
+/**
+ * Bắt đầu một cuộc gọi tới một cuộc trò chuyện từ nơi khác ngoài đầu hội thoại (nút "Gọi lại" trong lịch sử cuộc gọi): cùng luồng với {@link CallButtons}
+ * (mở cửa sổ cuộc gọi riêng ở trang phân hệ, màn xem trước ngay trong khung ở trợ lý). `null` khi trang không có cuộc gọi hoặc tính năng chưa bật.
+ */
+export function useCallStarter(): { readonly busy: boolean; readonly start: (conversationId: string, media: 'audio' | 'video', title: string) => void } | null {
+  const call = useCall();
+  if (!call?.snapshot.enabled) return null;
+  const launcher = call.launcher;
+  const busy = call.snapshot.phase !== 'idle' || call.snapshot.incoming !== null || Boolean(launcher?.activeWindow);
+  return {
+    busy,
+    start: (conversationId, media, title) =>
+      launcher ? launcher.requestWindow({ kind: 'start', conversationId, media, title }) : call.controller.beginStart(conversationId, media, title),
+  };
+}

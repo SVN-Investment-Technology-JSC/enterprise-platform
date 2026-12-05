@@ -8,6 +8,7 @@ import { usePeople } from '../people-directory';
 import { callApi } from './call-api';
 import { CallController, type CallSnapshot } from './call-controller';
 import { createLiveKitCallRoom } from './call-room';
+import { useRingingPickup } from './call-ringing';
 import {
   ALIVE_INTERVAL_MS,
   claimRing,
@@ -190,6 +191,9 @@ export function CallProvider({ me, mode = 'embedded', children }: { readonly me:
       active = false;
     };
   }, [controller, connected]);
+
+  // Lỡ tín hiệu `call.incoming` (tab ngủ, mất socket, vừa mở trang): hỏi máy chủ cuộc nào đang đổ chuông. Cửa sổ cuộc gọi riêng không đổ chuông.
+  useRingingPickup(controller, mode !== 'window', connected);
 
   useRealtimeEvent('call.incoming', (event) => {
     // Cửa sổ cuộc gọi không đổ chuông (người dùng đang ở trong cuộc gọi; máy chủ đã báo bận cho người gọi khác).

@@ -9,6 +9,7 @@ import {
   type ChatPerson,
   type ChatSystemEvent,
 } from '@enterprise-platform/contracts-chat';
+import { callPreviewText, readCallCard, type CallCard } from './call-card';
 
 /* -------------------------------- Chữ và tên -------------------------------- */
 
@@ -166,6 +167,7 @@ function messageSignature(message: ChatMessageView): string {
     message.attachments.map((file) => file.id),
     message.replyTo,
     message.systemEvent,
+    (message as { call?: unknown }).call,
   ]);
 }
 
@@ -185,6 +187,8 @@ const RUN_GAP_MS = 5 * 60_000;
 export type ThreadItem =
   | { readonly kind: 'date'; readonly key: string; readonly label: string }
   | { readonly kind: 'system'; readonly key: string; readonly message: ChatMessageView }
+  /** Thẻ cuộc gọi (tin `kind: 'call'` có dữ liệu `call` hợp lệ). */
+  | { readonly kind: 'call'; readonly key: string; readonly message: ChatMessageView; readonly card: CallCard }
   | {
       readonly kind: 'message';
       readonly key: string;
@@ -222,6 +226,11 @@ export function threadItems(messages: readonly ChatMessageView[], now: Date = ne
     }
     if (message.kind === 'system') {
       items.push({ kind: 'system', key: message.id, message });
+      return;
+    }
+    const card = readCallCard(message as ChatMessageView & { call?: unknown });
+    if (card) {
+      items.push({ kind: 'call', key: message.id, message, card });
       return;
     }
     const before = messages[index - 1];
@@ -295,6 +304,11 @@ export function previewText(
   if (!preview) return 'Chưa có tin nhắn';
   const mine = preview.senderId.toLowerCase() === options.me.toLowerCase();
   const sender = mine ? 'Bạn' : options.nameOf(preview.senderId);
+  if ((preview.kind as string) === 'call') {
+    const card = readCallCard(preview as ChatMessagePreview & { call?: unknown });
+    if (card) return callPreviewText(card, options.me);
+    return preview.excerpt || 'Cuộc gọi';
+  }
   if (preview.kind === 'system' && preview.systemEvent) return systemText(preview.systemEvent, sender, options.nameOf, options.kind);
   if (preview.isDeleted) return `${sender} đã thu hồi một tin nhắn`;
   const content =

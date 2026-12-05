@@ -24,6 +24,7 @@ import { directDisplayName, useContactAlias } from './contact-aliases';
 import { ChatReminders, type ReminderDraft } from './chat-reminders';
 import { coreReminderAdapter } from './chat-reminders-api';
 import { CallButtons } from './call/call-button';
+import { CallCardView } from './call/call-card';
 import { ConversationAvatar } from './conversation-avatar';
 import { ConversationInfoPanel } from './conversation-info';
 import { ForwardDialog } from './forward-dialog';
@@ -628,6 +629,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                   {event ? systemText(event, nameOf(item.message.senderId), nameOf, conversation.kind) : null}
                 </div>
               );
+            }
+            if (item.kind === 'call') {
+              return <CallCardView key={item.key} message={item.message} card={item.card} me={myId} conversation={conversation} title={title} />;
             }
             const message = item.message;
             const mine = message.senderId.toLowerCase() === myId.toLowerCase();

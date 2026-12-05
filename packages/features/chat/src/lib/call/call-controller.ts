@@ -122,6 +122,10 @@ export function formatDuration(ms: number): string {
  * thì tự dọn phòng. Một trang chỉ ở một cuộc gọi một lúc.
  */
 /** Chờ socket realtime nối khi cửa sổ cuộc gọi vừa mở (nhận cuộc gọi). */
+/** Cuộc đang chuông còn dưới ngần này thì không nhặt nữa (hộp vừa hiện đã tắt). */
+const MIN_PICKUP_RING_MS = 2_000;
+/** Cuộc đã nhận/từ chối/tắt ở trang này thì trong ngần này không nhặt lại (máy chủ có thể chưa kịp ghi nhận). */
+const HANDLED_MEMORY_MS = 60_000;
 const CONNECT_RETRY_MS = 400;
 const CONNECT_RETRIES = 30;
 
@@ -136,6 +140,7 @@ export class CallController {
   /** Nội dung tệp của chat cuộc gọi, chỉ nằm trong bộ nhớ (id tin → tệp); mất khi cuộc gọi kết thúc. */
   private readonly fileBlobs = new Map<string, Blob>();
   private readonly fileUrls = new Map<string, string>();
+  private readonly handledCalls = new Map<string, number>();
   private joinChoice: JoinMedia | null = null;
   private rejoining = false;
   private disposed = false;
@@ -216,6 +221,7 @@ export class CallController {
   beginAccept(withPreview: boolean): void {
     const incoming = this.snapshotValue.incoming;
     if (!incoming || this.snapshotValue.phase !== 'idle') return;
+    this.markHandled(incoming.call.callId);
     this.clearIncomingTimer();
     this.set({ incoming: null });
     if (withPreview) {
@@ -271,6 +277,8 @@ export class CallController {
   /** Tắt chuông ở trang này mà không báo máy chủ (cuộc gọi đã được nhận/từ chối ở tab hay cửa sổ khác của trình duyệt). */
   dismissIncoming(callId?: string): void {
     const incoming = this.snapshotValue.incoming;
+    // Tab khác đã nhận/từ chối cuộc này: nhớ lại để lần nhặt chuông sau không hiện lại nó.
+    if (callId ?? incoming?.call.callId) this.markHandled((callId ?? incoming?.call.callId) as string);
     if (!incoming || (callId && incoming.call.callId !== callId)) return;
     this.clearIncomingTimer();
     this.set({ incoming: null });
@@ -362,6 +370,36 @@ export class CallController {
     }, message.ringTimeoutMs + 3_000);
   }
 
+  private markHandled(callId: string): void {
+    const now = this.now();
+    for (const [id, at] of this.handledCalls) if (now - at > HANDLED_MEMORY_MS) this.handledCalls.delete(id);
+    this.handledCalls.set(callId, now);
+  }
+
+  /**
+   * Nhặt cuộc gọi đang đổ chuông cho mình mà tín hiệu `call.incoming` đã không tới (tab ngủ, mất socket, vừa mở trang). Hỏi máy chủ rồi đưa
+   * vào {@link onIncoming}, nên theo đúng luật hiện có: chỉ khi đang rảnh, không trùng cuộc đang hiện, `ringOn` quyết nơi đổ chuông. Lỗi/404 thì bỏ qua lặng lẽ.
+   */
+  async pickupRinging(): Promise<void> {
+    if (this.disposed || this.snapshotValue.phase !== 'idle') return;
+    let items: readonly CallIncoming[];
+    try {
+      items = await this.deps.api.ringing();
+    } catch {
+      return;
+    }
+    // Trong lúc chờ, trạng thái có thể đã đổi (đã vào cuộc gọi khác, đã có cuộc đang hiện): onIncoming tự kiểm lại.
+    if (this.disposed) return;
+    const now = this.now();
+    for (const item of items) {
+      const mine = item.call.participants.find((p) => p.userId === this.deps.me)?.status;
+      const handledAt = this.handledCalls.get(item.call.callId);
+      if (mine !== 'invited' || item.ringTimeoutMs < MIN_PICKUP_RING_MS) continue;
+      if (handledAt !== undefined && now - handledAt <= HANDLED_MEMORY_MS) continue;
+      this.onIncoming(item);
+    }
+  }
+
   onState(call: CallState): void {
     const s = this.snapshotValue;
     const mine = call.participants.find((p) => p.userId === this.deps.me)?.status;
@@ -446,6 +484,7 @@ export class CallController {
   async decline(): Promise<void> {
     const incoming = this.snapshotValue.incoming;
     if (!incoming) return;
+    this.markHandled(incoming.call.callId);
     this.clearIncomingTimer();
     this.set({ incoming: null });
     await this.deps.api.decline(incoming.call.callId);
