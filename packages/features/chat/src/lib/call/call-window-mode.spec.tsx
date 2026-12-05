@@ -222,6 +222,8 @@ describe('cửa sổ cuộc gọi (window)', () => {
     render(<Window request={{ kind: 'accept', callId: CALL, preview: false }} />);
     expect(await screen.findByText('Cuộc gọi đã kết thúc hoặc đã được nhận ở nơi khác.')).toBeTruthy();
     expect(mockApi.accept).not.toHaveBeenCalled();
+    // Cửa sổ chỉ còn hiện lời báo: không được báo "còn sống", nếu không các tab khác giữ mãi dải "Đang trong cuộc gọi".
+    await waitFor(() => expect(window.localStorage.getItem('ep-call-window')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Đóng cửa sổ' }));
     expect(closeSpy).toHaveBeenCalled();
   });
