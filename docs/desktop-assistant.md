@@ -609,10 +609,10 @@ bản ghi theo `?`/`#` như khi bấm chuông trên web.
 | `hrm.request.status-changed/.reversal_failed/.created-on-behalf/.revised/.reopened`, `hrm.request.comment.*` (người gửi) | `/modules/hrm/requests?request=<id>` | Trang Đơn từ nhúng, tự mở đơn | `RequestsScreen` |
 | `hrm.request.adjustment_requested` | `/modules/hrm/requests?adjust=…` | Trang Đơn từ nhúng, mở form điều chỉnh | `RequestsScreen` |
 | `hrm.secondment.updated` | `/modules/hrm/secondments?order=<id>` (hoặc `/modules/hrm/requests`) | Trang Biệt phái nhúng, tự mở lệnh | `SecondmentsScreen` |
-| `hrm.payslip.published` | `/modules/hrm/payslips?selected=<id>` | Trang Phiếu lương nhúng (*) | `PayslipsScreen` |
+| `hrm.payslip.published` | `/modules/hrm/profile?view=payslips&selected=<id>` (link cũ `/modules/hrm/payslips?selected=` chuyển hướng giữ tham số) | Trang Phiếu lương nhúng, tự mở phiếu | `PayslipsScreen` |
 | `finance.approval.requested`, `finance.voucher.*` | `/modules/finance/{receipts,payments,transfers}/<id>` | Trang phiếu thu/chi/chuyển nhúng (duyệt/từ chối) | `VoucherDetailScreen` |
 | `inventory.issue-request.created`, `.return-request.created`, `.document.pending-approval` | `/modules/inventory#stock/movements/<id>` | Trang Kho nhúng, tự mở phiếu | `StockDocumentDetail` |
-| `inventory.stocktake.pending`, `inventory.stock.low`, `inventory.reservation.expiring` | `/modules/inventory#stock/…` | Trang Kho nhúng (*) | `InventoryScreen` |
+| `inventory.stocktake.pending`, `inventory.stock.low`, `inventory.reservation.expiring` | `/modules/inventory#stock/…` | Trang Kho nhúng; tồn kho thấp (`#stock/<materialId>`) tự mở vật tư | `InventoryScreen` |
 | `maintenance.occurrence.*`, `maintenance.dispatch.failed` | `/modules/maintenance#history/<id>` | Trang Bảo trì nhúng, tự mở phiếu | `OccurrenceDetail` |
 | `correspondence.letter.*` | `/modules/correspondence#letters/<id>` | Trang Công văn nhúng, tự mở công văn | `LetterDrawer` |
 | `crm.quote.*` | `/modules/crm#quotes/<id>` | Trang CRM nhúng, tự mở báo giá (duyệt) | `QuoteEditor` |
@@ -620,18 +620,17 @@ bản ghi theo `?`/`#` như khi bấm chuông trên web.
 | `crm.contract.*` | `/modules/crm#contracts/<id>` | Trang CRM nhúng | `ContractDetail` |
 | `crm.delivery.*`, `crm.order.*` | `/modules/crm#orders/<id>` | Trang CRM nhúng | `OrderDetail` |
 | `crm.receivable.*`, `crm.customer.credit-exceeded`, `crm.receipt.*`, `crm.receivable-adjustment.approved/.cancelled` | `/modules/crm#receivables/<id>[?receipt=…]` | Trang CRM nhúng | `CustomerLedger` |
-| `crm.receivable-adjustment.approval-requested` | `/modules/crm#tasks` | Trang CRM nhúng, danh sách việc (*) | `TasksPage` |
+| `crm.receivable-adjustment.approval-requested` | `/modules/crm#tasks/<id>` | Trang CRM nhúng, danh sách việc, tô và cuộn tới việc | `TasksPage` |
 | `crm.activity.due-soon/.overdue` | `/modules/crm#activities/<id>` | Trang CRM nhúng | `ActivityPanel` |
 | `social.mention/.reaction/.comment.created`, `social.post.published`, `social.wall.post.published`, `social.post.moderated` | `/modules/social/posts/<id>[/comments/<id>]` | Trang Mạng nội bộ nhúng, tự mở bài | `PostCard` |
-| `social.group.*`, `social.report.created`, `social.post.pending` | `/modules/social/groups/<id>…`, `/modules/social/pending` | Trang Mạng nội bộ nhúng (*) | `GroupDetailView`, `PendingView` |
+| `social.group.*`, `social.report.created`, `social.post.pending` | `/modules/social/groups/<id>…`, `/modules/social/pending[?tab=reports&report=<id>]` | Trang Mạng nội bộ nhúng, tự mở đúng thẻ và báo cáo | `GroupDetailView`, `PendingView` |
 | `core.calendar-event.*`, `core.calendar-fleet.dispatched` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
 | `platform.entitlement.changed` | `/applications` | Trang Ứng dụng nhúng | trang `/applications` |
 | (đường dẫn `/account/security`, hiện không loại nào phát) | `/login` | **Trình duyệt** | đăng nhập không làm trong khung (phiên của trợ lý do app tự xin, mục 5b) |
 
-(*) Trang web hiện chưa tự mở đúng bản ghi với đường dẫn này (lỗi sẵn có phía web, trợ lý mở đúng trang như web):
-`/modules/hrm/payslips` chuyển hướng làm mất `selected`; `#stock/<materialId>` của tồn kho thấp không mở vật tư; `#tasks` của duyệt điều
-chỉnh công nợ không có id; `/modules/social/pending?tab=reports` không có tab báo cáo; `/calendar` (điều xe) không có id. Sửa ở web thì
-trợ lý tự hưởng, không cần đổi app.
+Bài bị từ chối (`social.post.moderated`, từ chối) dẫn tới `/modules/social/pending?tab=rejected`; điều xe (`core.calendar-fleet.dispatched`) dẫn tới
+`/calendar?dispatch=<id>&at=…` và trang Lịch tự mở lịch điều xe đó. Năm loại trước đây chỉ mở đúng trang (phiếu lương, tồn kho thấp, duyệt điều
+chỉnh công nợ, báo cáo vi phạm, điều xe) đã được sửa phía web (nhánh `fix/thong-bao-mo-dung-ban-ghi`); app không phải đổi.
 
 **Không loại nào phải mở web vì không nhúng được**, trừ đăng nhập. Lý do giữ `/login` ở trình duyệt: phiên web của khung do app tự xin bằng
 khoá thiết bị (5b); trang đăng nhập trong khung bị luật điều hướng coi là "phiên hết" và app xin phiên mới.
