@@ -318,4 +318,52 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     open.mockRestore();
     click.mockRestore();
   });
+
+  describe('kéo tài liệu từ tab Tài liệu / chi tiết công việc thả vào ô soạn', () => {
+    const PROJECT = '11111111-1111-4111-8111-111111111111';
+    const OTHER = '33333333-3333-4333-8333-333333333333';
+    const DOC = '22222222-2222-4222-8222-222222222222';
+    const inProject = { ...item, projectId: PROJECT } as WorkInboxItem;
+    const dropped = (projectId: string) => ({
+      types: ['text/plain', 'application/x-ep-document'],
+      files: [] as File[],
+      dropEffect: 'none',
+      getData: (type: string) => (type === 'text/plain' ? `ep-doc:${projectId}:${DOC}` : ''),
+    });
+    const docInfo = { id: DOC, fileName: 'bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false, unavailable: false };
+
+    it('cùng dự án: đính kèm theo THAM CHIẾU (không tải lại tệp), gửi tin kèm id tài liệu gốc', async () => {
+      info.mockResolvedValue(docInfo);
+      api.send.mockResolvedValue({ message: message({ id: 'a2', body: '', createdBy: ME, attachmentDocumentIds: [DOC] }), droppedMentions: [] });
+      render(<WorkThreadView workItemId="w1" item={inProject} onBack={jest.fn()} />);
+      await screen.findByText('Ai gửi chứng từ chưa?');
+      fireEvent.drop(screen.getByLabelText('Nhập tin nhắn trao đổi công việc'), { dataTransfer: dropped(PROJECT) });
+      expect(await screen.findByText('bao-gia.pdf')).toBeTruthy();
+      await waitFor(() => expect((screen.getByLabelText('Gửi') as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(screen.getByLabelText('Gửi'));
+      await waitFor(() => expect(api.send).toHaveBeenCalled());
+      expect(api.send.mock.calls[0]?.[3]).toEqual([DOC]);
+      expect(upload).not.toHaveBeenCalled();
+      // Bỏ tệp tham chiếu không được xoá tài liệu gốc.
+      expect(discard).not.toHaveBeenCalled();
+    });
+
+    it('khác dự án: tải tệp về rồi tải lên kho dự án của kênh này như tệp thường, giữ nguyên tên', async () => {
+      info.mockResolvedValue(docInfo);
+      urlOf.mockResolvedValue('https://kho.test/bao-gia');
+      const realFetch = global.fetch;
+      global.fetch = jest.fn(async () => ({ ok: true, blob: async () => new Blob(['pdf'], { type: 'application/pdf' }) })) as unknown as typeof fetch;
+      upload.mockResolvedValue({ id: 'moi1', fileName: 'bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 3, isImage: false, unavailable: false });
+      try {
+        render(<WorkThreadView workItemId="w1" item={inProject} onBack={jest.fn()} />);
+        await screen.findByText('Ai gửi chứng từ chưa?');
+        fireEvent.drop(screen.getByLabelText('Nhập tin nhắn trao đổi công việc'), { dataTransfer: dropped(OTHER) });
+        await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+        expect(upload.mock.calls[0]?.[0]).toEqual({ projectId: PROJECT, workItemId: 'w1' });
+        expect(upload.mock.calls[0]?.[1].name).toBe('bao-gia.pdf');
+      } finally {
+        global.fetch = realFetch;
+      }
+    });
+  });
 });

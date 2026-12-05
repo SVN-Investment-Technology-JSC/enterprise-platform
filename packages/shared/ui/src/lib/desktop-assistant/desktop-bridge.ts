@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { SESSION_EXPIRED_EVENT } from '../auth-fetch';
+import { parseDocumentDrag } from '../document-drag-payload';
 
 /**
  * Cầu nối giữa các trang của trợ lý máy tính (`/desktop/chat`, `/modules/procedure/desktop/xu-ly/<id>`) và app (WebView2), hợp đồng
@@ -41,7 +42,12 @@ export type DesktopBridgeOutbound =
    * Trang chat (5k): cuộc chat công việc đang chọn ứng với MỘT công việc (id công việc, không phải id kênh/dự án) thì app hiện khung
    * chi tiết công việc bên trái; `null` khi bỏ chọn, đổi sang chat nội bộ hoặc chọn chat chung của dự án (không có công việc).
    */
-  | { readonly type: 'work-detail'; readonly workItemId: string | null };
+  | { readonly type: 'work-detail'; readonly workItemId: string | null }
+  /**
+   * Đang kéo (hoặc thôi kéo: `payload: null`) một tài liệu `ep-doc:<dự án>:<tài liệu>` từ trang này; app chuyển cho trang bên kia để ô soạn
+   * của nó nhận được cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
+   */
+  | { readonly type: 'doc-drag'; readonly payload: string | null };
 
 /** App → trang. */
 export type DesktopBridgeInbound =
@@ -51,7 +57,9 @@ export type DesktopBridgeInbound =
    * Đồng bộ ngược khung chi tiết công việc (5k): app đã đóng khung bên trái (người dùng bấm X ở đó) thì gửi `workItemId: null` để nút
    * "Xem chi tiết công việc" ở dòng của trang trở lại trạng thái đóng; id thì trang coi khung đang hiện chi tiết công việc đó.
    */
-  | { readonly type: 'work-detail'; readonly workItemId: string | null };
+  | { readonly type: 'work-detail'; readonly workItemId: string | null }
+  /** Trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`null`); xem `document-drag.ts`. */
+  | { readonly type: 'doc-drag'; readonly payload: string | null };
 
 /** Phần của WebView2 mà trang dùng (`window.chrome.webview`). */
 export interface DesktopHost {
@@ -135,6 +143,11 @@ export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
   const record = value as Record<string, unknown>;
   if (record['type'] === 'visibility') {
     return typeof record['visible'] === 'boolean' ? { type: 'visibility', visible: record['visible'] } : null;
+  }
+  if (record['type'] === 'doc-drag') {
+    const raw = record['payload'];
+    if (raw === null || raw === undefined || raw === '') return { type: 'doc-drag', payload: null };
+    return typeof raw === 'string' && parseDocumentDrag(raw) ? { type: 'doc-drag', payload: raw } : null;
   }
   if (record['type'] === 'work-detail') {
     const raw = record['workItemId'];

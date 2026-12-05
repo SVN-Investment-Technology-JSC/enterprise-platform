@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
-use erp_assistant::chat::{case_path, case_web_link, chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, ChatTab, ChatTarget};
+use erp_assistant::chat::{case_path, case_web_link, chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, ChatTab, ChatTarget, DocDrag};
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
@@ -155,6 +155,8 @@ struct App {
     split_drag: Option<i32>,
     /// Hiệu ứng nới/thu cửa sổ khi mở/đóng khung chi tiết đang chạy.
     anim: Option<SplitAnim>,
+    /// Lượt kéo tài liệu Workspace đang diễn ra giữa hai trang (chat | chi tiết công việc); app chỉ chuyển tin, trang tự nhận.
+    doc_drag: DocDrag,
     hook: HWINEVENTHOOK,
 }
 
@@ -398,6 +400,25 @@ impl App {
         }
     }
 
+    /// Gửi một tin cho cả trang chat lẫn trang chi tiết (nếu đã tạo).
+    fn post_to_pages(&self, json: &str) {
+        let Some(window) = &self.panel_window else { return };
+        for view in [window.chat_webview(), window.detail_webview()].into_iter().flatten() {
+            webview::post_json(view, json);
+        }
+    }
+
+    /// Một trang báo đang kéo/thôi kéo tài liệu Workspace: chuyển cho trang BÊN KIA (trang nguồn tự có dữ liệu kéo của chính nó). Cần khi
+    /// WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView riêng; nếu nó đưa qua được thì tin này chỉ thừa, vô hại.
+    fn relay_doc_drag(&mut self, from: Remote, payload: Option<String>) {
+        let Some(message) = self.doc_drag.update(payload) else { return };
+        let Some(window) = &self.panel_window else { return };
+        let target = if from == Remote::Detail { window.chat_webview() } else { window.detail_webview() };
+        if let Some(view) = target {
+            webview::post_json(view, &message);
+        }
+    }
+
     fn start_anim(&mut self, anim: SplitAnim) {
         if let Some(window) = &mut self.panel_window {
             // Chỉ trang chi tiết mở/đóng mới trượt; phóng to/thu nhỏ dàn lại hai khung theo từng khung hình.
@@ -612,6 +633,10 @@ impl App {
             // Ghi cỡ (phần khung chat) rồi về dạng một khung; lần mở sau đặt lại cạnh biểu tượng.
             self.cancel_anim();
             self.flush_size();
+            // Khung ẩn giữa lúc đang kéo tài liệu: báo hết kéo cho cả hai trang, không để chỉ báo "Thả để đính kèm" treo.
+            if let Some(message) = self.doc_drag.clear() {
+                self.post_to_pages(&message);
+            }
             if let Some(window) = &mut self.panel_window {
                 window.hide();
                 window.end_split();
@@ -973,6 +998,8 @@ impl App {
                 }
                 Some(BridgeMessage::SessionExpired) => self.detail_session_expired(),
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat.
+                Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Detail, payload),
                 // Nút X trên dải xanh của trang chi tiết: thu khung chi tiết như bấm lại biểu tượng ở dòng công việc, và báo trang chat để
                 // biểu tượng đó tắt sáng (trang chat không gửi lại).
                 Some(BridgeMessage::Back) => {
@@ -1024,6 +1051,11 @@ impl App {
         match request {
             RemoteRequest::Message(json) => {
                 let Some(message) = parse_bridge(&json) else { return };
+                // Kéo một tập tin/tài liệu từ trang chat sang trang chi tiết: chỉ chuyển tin, không đưa vào lõi.
+                if let BridgeMessage::DocDrag { payload } = message {
+                    self.relay_doc_drag(Remote::Chat, payload);
+                    return;
+                }
                 match &message {
                     BridgeMessage::Ready | BridgeMessage::Unread { .. } => {
                         self.chat_error = None;
@@ -1388,6 +1420,7 @@ pub fn run() {
         split_hover: false,
         split_drag: None,
         anim: None,
+        doc_drag: DocDrag::default(),
         hook: HWINEVENTHOOK::default(),
     };
     let _primary = primary; // giữ mutex tới khi thoát

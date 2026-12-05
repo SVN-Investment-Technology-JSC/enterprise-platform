@@ -9,8 +9,9 @@ import {
   type ChatMessageView,
   type ChatPerson,
 } from '@enterprise-platform/contracts-chat';
+import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shared-ui';
 import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { chatApi } from './chat-api';
 import {
   applyMention,
@@ -27,6 +28,7 @@ import {
 import styles from './chat.module.scss';
 import { EmojiPicker } from './emoji-picker';
 import { UserAvatar } from './user-avatar';
+import { fetchWorkDocumentFile } from './work-forward';
 
 /** Mục đầu danh sách gợi ý khi gõ `@`: nhắc tất cả mọi người trong nhóm. */
 const ALL_OPTION = { all: true } as const;
@@ -46,6 +48,10 @@ interface PendingFile {
   readonly state: 'uploading' | 'done' | 'error';
   readonly attachment?: ChatAttachmentView;
   readonly error?: string;
+  /** Đính kèm theo THAM CHIẾU một tài liệu đã có (kéo từ tab Tài liệu): không phải tệp mình tải lên nên không được dọn khi bỏ. */
+  readonly referenced?: boolean;
+  /** Tên và dung lượng hiển thị khi `file` chỉ là chỗ giữ chỗ (tài liệu tham chiếu). */
+  readonly label?: { readonly name: string; readonly size?: number };
 }
 
 export interface ComposerHandle {
@@ -92,6 +98,12 @@ export interface ComposerProps {
   /** Có tệp tải lỗi thì chưa gửi được cho tới khi bỏ tệp đó (để không lặng lẽ mất tệp); mặc định vẫn gửi phần còn lại. */
   readonly blockSendOnFileError?: boolean;
   readonly onDiscardUpload?: (attachment: ChatAttachmentView) => void;
+  /**
+   * Thả một TÀI LIỆU của Workspace (kéo từ tab Tài liệu, chi tiết công việc...) vào ô soạn: trả về đính kèm theo tham chiếu (không tải
+   * lại tệp) hoặc `null` nếu không tham chiếu được (khác dự án, chat nội bộ...). `null` thì ô soạn tải tệp về rồi gửi như tệp kéo từ
+   * Windows, giữ nguyên tên gốc. Vắng prop này là luôn tải về.
+   */
+  readonly attachDocument?: (document: DraggedDocument) => Promise<ChatAttachmentView | null>;
 }
 
 let keySeed = 0;
@@ -118,7 +130,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [emoji, setEmoji] = useState(false);
   const [files, setFiles] = useState<readonly PendingFile[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [dropping, setDropping] = useState(false);
   const [sending, setSending] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -133,7 +144,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const discardFiles = useCallback((entries: readonly PendingFile[]) => {
     for (const entry of entries) {
       if (entry.preview) URL.revokeObjectURL(entry.preview);
-      if (entry.state === 'done' && entry.attachment) discardUpload.current?.(entry.attachment);
+      if (entry.state === 'done' && entry.attachment && !entry.referenced) discardUpload.current?.(entry.attachment);
       else if (entry.state === 'uploading') droppedKeys.current.add(entry.key);
     }
   }, []);
@@ -234,6 +245,62 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `uploadFile`/`validateFile` do nơi dùng truyền vào, đổi theo mỗi lần vẽ
     [conversationId, editing, files.length, attachDisabledReason, maxFiles],
   );
+
+  /**
+   * Thả một tài liệu Workspace: đính kèm theo tham chiếu nếu nơi dùng cho phép, không thì tải về rồi đưa vào đường tải tệp thường (giữ
+   * nguyên tên). Có chỗ giữ chỗ "Đang tải lên…" ngay để người dùng thấy đã nhận.
+   */
+  const dropDocument = useCallback(
+    (doc: DraggedDocument) => {
+      if (editing) return;
+      if (attachDisabledReason) {
+        setError(attachDisabledReason);
+        return;
+      }
+      if (files.length >= maxFiles) {
+        setError(`Mỗi tin gửi kèm tối đa ${maxFiles} tệp.`);
+        return;
+      }
+      const name = doc.name || 'Tài liệu';
+      const key = `f${(keySeed += 1)}`;
+      setError(null);
+      setFiles((current) => [
+        ...current,
+        { key, file: new File([], name, { type: doc.contentType ?? '' }), preview: null, state: 'uploading', label: { name, size: doc.sizeBytes } },
+      ]);
+      const fail = (message: string) =>
+        setFiles((current) => current.map((entry) => (entry.key === key ? { ...entry, state: 'error', error: message } : entry)));
+      void (async () => {
+        try {
+          const attachment = (await props.attachDocument?.(doc)) ?? null;
+          if (attachment) {
+            if (droppedKeys.current.delete(key)) return;
+            setFiles((current) =>
+              current.map((entry) =>
+                entry.key === key ? { ...entry, state: 'done', attachment, referenced: true, label: { name: attachment.fileName, size: attachment.sizeBytes } } : entry,
+              ),
+            );
+            return;
+          }
+          const fetched = await fetchWorkDocumentFile(doc.documentId);
+          if (!fetched.file) {
+            fail(`${fetched.name}: không lấy được tệp (đã xoá, không còn quyền xem hoặc quá lớn).`);
+            return;
+          }
+          // Có tệp thật rồi: bỏ chỗ giữ chỗ, đưa vào đường tải lên như tệp kéo từ Windows (kiểm loại và dung lượng như mọi tệp).
+          if (droppedKeys.current.delete(key)) return;
+          setFiles((current) => current.filter((entry) => entry.key !== key));
+          upload([fetched.file]);
+        } catch (cause) {
+          fail(cause instanceof Error ? cause.message : 'Không đính kèm được tài liệu.');
+        }
+      })();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `attachDocument` do nơi dùng truyền vào, đổi theo mỗi lần vẽ
+    [editing, attachDisabledReason, maxFiles, files.length, upload],
+  );
+
+  const drop = useDocumentDrop({ disabled: attachBlocked, onFiles: (dropped) => upload(filesOf(dropped)), onDocument: dropDocument });
 
   useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload }), [upload]);
 
@@ -357,23 +424,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     upload(pasted);
   };
 
-  const onDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setDropping(false);
-    upload(filesOf(event.dataTransfer?.files));
-  };
-
   return (
-    <div
-      className={styles.composer}
-      onDragOver={(event) => {
-        if (attachBlocked || !event.dataTransfer?.types.includes('Files')) return;
-        event.preventDefault();
-        setDropping(true);
-      }}
-      onDragLeave={() => setDropping(false)}
-      onDrop={onDrop}
-    >
+    <div className={styles.composer} {...drop.handlers}>
       {editing || replyTo ? (
         <div className={styles.contextBar}>
           <span>
@@ -407,16 +459,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <div key={item.key} className={styles.pendingItem}>
               {item.preview ? <img src={item.preview} alt="" /> : <FileIcon aria-hidden="true" />}
               <span style={{ minWidth: 0 }}>
-                <span className={styles.pendingName}>{item.file.name}</span>
+                <span className={styles.pendingName}>{item.label?.name ?? item.file.name}</span>
                 <br />
                 <span className={item.state === 'error' ? `${styles.pendingState} ${styles.pendingError}` : styles.pendingState}>
-                  {item.state === 'uploading' ? 'Đang tải lên…' : item.state === 'error' ? (item.error ?? 'Tải lên lỗi') : formatBytes(item.file.size)}
+                  {item.state === 'uploading' ? 'Đang tải lên…' : item.state === 'error' ? (item.error ?? 'Tải lên lỗi') : item.label ? (item.label.size != null ? formatBytes(item.label.size) : 'Tài liệu của dự án') : formatBytes(item.file.size)}
                 </span>
               </span>
               <button
                 type="button"
                 className={`${styles.iconButton} ${styles.pendingRemove}`}
-                aria-label={`Bỏ ${item.file.name}`}
+                aria-label={`Bỏ ${item.label?.name ?? item.file.name}`}
                 onClick={() => {
                   discardFiles([item]);
                   setFiles((current) => current.filter((entry) => entry.key !== item.key));
@@ -516,7 +568,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             event.target.value = '';
           }}
         />
-        <div className={dropping ? `${styles.inputBox} ${styles.dropping}` : styles.inputBox}>
+        <div className={drop.over ? `${styles.inputBox} ${styles.dropping}` : styles.inputBox}>
+          {drop.over ? <div className={styles.dropHint}>Thả để đính kèm</div> : null}
           <textarea
             ref={textarea}
             rows={2}

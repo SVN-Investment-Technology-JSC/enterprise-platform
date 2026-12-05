@@ -310,7 +310,8 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
     khung thì theo dạng đã nhớ. Cửa sổ đi tới cỡ đó bằng hiệu ứng ngắn như mở/đóng khung chi tiết (một `SetWindowPos` mỗi khung hình).
     Nhớ cỡ theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên
     trong trang chat do web quyết định theo độ rộng.
-  - Trang chat: kéo thả tệp từ Windows tới được trang, dán ảnh, tải tệp (hộp Lưu của Windows, mặc định Downloads; xong có toast bấm
+  - Trang chat: kéo thả tệp từ Windows tới được trang (ô soạn chat, tab Tài liệu của công việc; chỉ báo "Thả để đính kèm"), kéo dòng tài liệu
+    trong trang chi tiết công việc sang ô soạn chat (xem mục `doc-drag`), dán ảnh, tải tệp (hộp Lưu của Windows, mặc định Downloads; xong có toast bấm
     để mở tệp), xem trước ảnh/PDF/tệp cùng gốc ERP ngay trong app (cửa sổ xem của WebView2, có trình xem PDF), liên kết ngoài và trang
     ERP khác (`/modules/...`, `/dashboard`) mở bằng trình duyệt mặc định. Tắt "Inspect"/F12 trong bản phát hành.
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
@@ -471,6 +472,17 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - **Đồng bộ ngược (tuỳ chọn, app → trang)**: cùng shape `{ "type": "work-detail", "workItemId": "<uuid>" | null }`. Khi người dùng đóng khung
   bên trái ngay trong app (bấm X ở đó) thì app gửi `workItemId: null` để nút "Chi tiết" của trang về trạng thái đóng; trang KHÔNG gửi lại
   (tránh dội qua lại). Thiếu `workItemId` hoặc id sai dạng thì trang bỏ qua (không hiểu là đóng).
+- **Kéo thả tài liệu giữa các trang (`doc-drag`, hai chiều, tin cùng dạng).**
+  - Trang nguồn (tab Tài liệu trong trang chi tiết công việc; hoặc trang chat) gửi `{ "type": "doc-drag", "payload": "ep-doc:<uuid dự án hoặc rỗng>:<uuid tài liệu>" }`
+    khi bắt đầu kéo một dòng tài liệu, và `payload: null` khi kết thúc (`dragend`). App kiểm chuỗi đúng dạng (`chat::valid_doc_drag`; sai thì bỏ
+    cả tin), bỏ tin trùng (`chat::DocDrag`) và chuyển NGUYÊN tin cho trang BÊN KIA (chi tiết → chat, chat → chi tiết). Khung ẩn giữa lúc
+    đang kéo thì app báo `payload: null` cho cả hai trang.
+  - Vì sao có cầu nối: lượt kéo gắn `text/plain = ep-doc:...` (chữ đi qua được giữa hai WebView2) và MIME `application/x-ep-document` (tên, loại,
+    dung lượng để hiển thị). Nếu WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView riêng thì trang nhận vẫn biết nhờ tin này: ô soạn hiện
+    "Thả để đính kèm" và nhận tài liệu khi thả. Nếu nó đưa qua được thì tin chỉ thừa, vô hại.
+  - Trang nhận (`shared-ui/document-drag.ts`, hook `useDocumentDrop`): ô soạn chat công việc đính kèm theo THAM CHIẾU (`attachmentDocumentIds`, không tải lại
+    tệp) khi tài liệu cùng dự án hoặc thuộc kho dùng chung; khác dự án thì tải tệp về (phiên đăng nhập hiện tại) rồi tải lên như tệp thường. Ô soạn chat
+    nội bộ luôn tải về rồi tải lên, GIỮ NGUYÊN tên tệp gốc. Tab Tài liệu nhận tệp kéo từ Windows (mở hộp "Tải tài liệu lên" với tệp chọn sẵn).
 - Lỗi hiện một câu tiếng Việt gọn, không trắng trang: "Không tìm thấy công việc này. Có thể đã bị xoá." (404), "Bạn không có quyền xem
   công việc này." (403), lỗi khác theo câu của máy chủ hoặc "Không mở được công việc này."; có nút "Thử lại"; vẫn gửi `ready`.
 

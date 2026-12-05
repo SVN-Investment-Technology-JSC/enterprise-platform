@@ -1479,6 +1479,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .inputBox {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -1511,6 +1512,23 @@ $danger: var(--ept-danger-500, #dc2626);
 .dropping {
   border-color: $accent-strong;
   background: var(--ept-primary-50, #fffbea);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-accent, #ffc90a) 35%, transparent);
+}
+
+/* Chỉ báo "Thả để đính kèm" phủ ô soạn khi đang kéo tệp/tài liệu qua; không bắt chuột để sự kiện thả vẫn tới ô soạn. */
+.dropHint {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ept-primary-50, #fffbea) 88%, transparent);
+  color: $text;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .sendButton {

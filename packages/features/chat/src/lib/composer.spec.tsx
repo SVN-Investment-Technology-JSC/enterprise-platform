@@ -3,9 +3,12 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { CHAT_MENTION_ALL_ID, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { chatApi } from './chat-api';
 import { Composer } from './composer';
+import { fetchWorkDocumentFile } from './work-forward';
 
 jest.mock('./chat-api', () => ({ chatApi: { upload: jest.fn(), people: jest.fn(async () => ({ people: [] })) } }));
+jest.mock('./work-forward', () => ({ fetchWorkDocumentFile: jest.fn() }));
 const upload = chatApi.upload as jest.MockedFunction<typeof chatApi.upload>;
+const fetchDocumentFile = fetchWorkDocumentFile as jest.MockedFunction<typeof fetchWorkDocumentFile>;
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
 const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
@@ -141,5 +144,114 @@ describe('Composer', () => {
     expect(cells.length).toBeGreaterThan(20);
     fireEvent.click(cells[0]);
     expect(input.value).toBe(String.fromCodePoint(0x1f600));
+  });
+
+  describe('kéo thả tài liệu Workspace vào ô soạn', () => {
+    const PROJECT = '11111111-1111-4111-8111-111111111111';
+    const DOC = '22222222-2222-4222-8222-222222222222';
+    const PAYLOAD = `ep-doc:${PROJECT}:${DOC}`;
+    const META = JSON.stringify({ name: 'Báo cáo Q1.pdf', contentType: 'application/pdf', sizeBytes: 2048 });
+    const documentTransfer = () => ({
+      types: ['text/plain', 'application/x-ep-document'],
+      files: [] as File[],
+      dropEffect: 'none',
+      getData: (type: string) => (type === 'text/plain' ? PAYLOAD : type === 'application/x-ep-document' ? META : ''),
+    });
+    const referenced = { id: DOC, fileName: 'Báo cáo Q1.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false };
+
+    it('đính kèm theo THAM CHIẾU khi nơi dùng cho phép: không tải lại, gửi kèm id tài liệu, bỏ đi không xoá tài liệu gốc', async () => {
+      const onDiscardUpload = jest.fn();
+      const attachDocument = jest.fn(async () => referenced);
+      const { input, onSubmit } = setup({ attachDocument, onDiscardUpload });
+      await act(async () => {
+        fireEvent.drop(input, { dataTransfer: documentTransfer() });
+      });
+      expect(attachDocument).toHaveBeenCalledWith({ projectId: PROJECT, documentId: DOC, name: 'Báo cáo Q1.pdf', contentType: 'application/pdf', sizeBytes: 2048 });
+      expect(fetchDocumentFile).not.toHaveBeenCalled();
+      expect(upload).not.toHaveBeenCalled();
+      expect(await screen.findByText('Báo cáo Q1.pdf')).toBeTruthy();
+      expect(screen.getByText('2 KB')).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Gửi'));
+      });
+      expect(onSubmit).toHaveBeenCalledWith({ body: '', mentions: [], attachments: [referenced], replyTo: null });
+    });
+
+    it('tài liệu tham chiếu bị bỏ khỏi ô soạn thì KHÔNG báo dọn tệp (đó là tài liệu có sẵn của dự án, không phải tệp vừa tải lên)', async () => {
+      const onDiscardUpload = jest.fn();
+      setup({ attachDocument: async () => referenced, onDiscardUpload });
+      await act(async () => {
+        fireEvent.drop(screen.getByLabelText('Nội dung tin nhắn'), { dataTransfer: documentTransfer() });
+      });
+      await screen.findByText('Báo cáo Q1.pdf');
+      fireEvent.click(screen.getByLabelText('Bỏ Báo cáo Q1.pdf'));
+      expect(onDiscardUpload).not.toHaveBeenCalled();
+      expect(screen.queryByText('Báo cáo Q1.pdf')).toBeNull();
+    });
+
+    it('không tham chiếu được (nơi dùng trả null, hoặc chat nội bộ): tải tệp về rồi tải lên như tệp từ Windows, GIỮ NGUYÊN tên gốc', async () => {
+      const file = new File(['pdf'], 'Báo cáo Q1.pdf', { type: 'application/pdf' });
+      fetchDocumentFile.mockResolvedValue({ file, name: 'Báo cáo Q1.pdf' });
+      upload.mockResolvedValue({ id: 'u1', fileName: 'Báo cáo Q1.pdf', contentType: 'application/pdf', sizeBytes: 3, isImage: false });
+      const { onSubmit } = setup({ attachDocument: async () => null });
+      await act(async () => {
+        fireEvent.drop(screen.getByLabelText('Nội dung tin nhắn'), { dataTransfer: documentTransfer() });
+      });
+      await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+      expect(fetchDocumentFile).toHaveBeenCalledWith(DOC);
+      expect(upload.mock.calls[0]?.[1].name).toBe('Báo cáo Q1.pdf');
+      await waitFor(() => expect((screen.getByLabelText('Gửi') as HTMLButtonElement).disabled).toBe(false));
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Gửi'));
+      });
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ id: 'u1' })] }));
+    });
+
+    it('chat nội bộ (không có attachDocument): luôn tải về rồi tải lên', async () => {
+      fetchDocumentFile.mockResolvedValue({ file: new File(['pdf'], 'Báo cáo Q1.pdf', { type: 'application/pdf' }), name: 'Báo cáo Q1.pdf' });
+      upload.mockResolvedValue({ id: 'u2', fileName: 'Báo cáo Q1.pdf', contentType: 'application/pdf', sizeBytes: 3, isImage: false });
+      setup();
+      await act(async () => {
+        fireEvent.drop(screen.getByLabelText('Nội dung tin nhắn'), { dataTransfer: documentTransfer() });
+      });
+      await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+      expect(upload.mock.calls[0]?.[0]).toBe('c1');
+    });
+
+    it('tệp không lấy được (đã xoá, mất quyền, quá lớn): hiện lỗi ngay trên thẻ tệp, không gửi được cho tới khi bỏ', async () => {
+      fetchDocumentFile.mockResolvedValue({ file: null, name: 'Báo cáo Q1.pdf' });
+      setup();
+      await act(async () => {
+        fireEvent.drop(screen.getByLabelText('Nội dung tin nhắn'), { dataTransfer: documentTransfer() });
+      });
+      expect(await screen.findByText(/không lấy được tệp/)).toBeTruthy();
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it('chỉ báo "Thả để đính kèm" hiện khi kéo tài liệu hoặc tệp qua, tắt sau khi thả', async () => {
+      setup({ attachDocument: async () => referenced });
+      const input = screen.getByLabelText('Nội dung tin nhắn');
+      expect(screen.queryByText('Thả để đính kèm')).toBeNull();
+      fireEvent.dragOver(input, { dataTransfer: documentTransfer() });
+      expect(screen.getByText('Thả để đính kèm')).toBeTruthy();
+      await act(async () => {
+        fireEvent.drop(input, { dataTransfer: documentTransfer() });
+      });
+      expect(screen.queryByText('Thả để đính kèm')).toBeNull();
+      fireEvent.dragOver(input, { dataTransfer: { types: ['Files'], files: [], dropEffect: 'none', getData: () => '' } });
+      expect(screen.getByText('Thả để đính kèm')).toBeTruthy();
+    });
+
+    it('có lý do chặn đính kèm: không nhận, không hiện chỉ báo', async () => {
+      const attachDocument = jest.fn(async () => referenced);
+      setup({ attachDocument, attachDisabledReason: 'Chưa có dự án' });
+      const input = screen.getByLabelText('Nội dung tin nhắn');
+      fireEvent.dragOver(input, { dataTransfer: documentTransfer() });
+      expect(screen.queryByText('Thả để đính kèm')).toBeNull();
+      await act(async () => {
+        fireEvent.drop(input, { dataTransfer: documentTransfer() });
+      });
+      expect(attachDocument).not.toHaveBeenCalled();
+    });
   });
 });
