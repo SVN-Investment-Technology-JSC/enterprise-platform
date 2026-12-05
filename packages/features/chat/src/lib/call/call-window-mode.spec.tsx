@@ -222,6 +222,8 @@ describe('cửa sổ cuộc gọi (window)', () => {
     render(<Window request={{ kind: 'accept', callId: CALL, preview: false }} />);
     expect(await screen.findByText('Cuộc gọi đã kết thúc hoặc đã được nhận ở nơi khác.')).toBeTruthy();
     expect(mockApi.accept).not.toHaveBeenCalled();
+    // Cửa sổ chỉ còn hiện lời báo: không được báo "còn sống", nếu không các tab khác giữ mãi dải "Đang trong cuộc gọi".
+    await waitFor(() => expect(window.localStorage.getItem('ep-call-window')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Đóng cửa sổ' }));
     expect(closeSpy).toHaveBeenCalled();
   });
@@ -239,6 +241,18 @@ describe('cửa sổ cuộc gọi (window)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Vào' }));
     expect(await screen.findByText(/Người này đang trong một cuộc gọi khác/)).toBeTruthy();
     expect(closeSpy).not.toHaveBeenCalled();
+  });
+
+  it('người gọi: cuộc gọi kết thúc (kể cả nhỡ/từ chối) KHÔNG ghi dòng lịch sử nào vào hội thoại', async () => {
+    const mine = state({ initiatorId: ME, hostId: ME, participants: [{ userId: ME, status: 'joined' }, { userId: PEER, status: 'invited' }] });
+    mockApi.invite.mockResolvedValue({ ok: true, call: mine });
+    render(<Window request={{ kind: 'start', conversationId: CONV, media: 'audio', title: 'Bình' }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Vào' }));
+    expect(await screen.findByText('cửa sổ cuộc gọi đang chạy')).toBeTruthy();
+    act(() => mockHandlers['call.state']!({ data: { ...mine, status: 'ended', endReason: 'timeout', endedAt: '2026-12-05T03:00:50.000Z', participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'missed' }] } }));
+    expect(await screen.findByText('Không ai bắt máy.')).toBeTruthy();
+    const send = jest.requireMock('../chat-api').chatApi.send as jest.Mock;
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('cửa sổ cuộc gọi không đổ chuông cuộc gọi khác', async () => {

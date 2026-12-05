@@ -5,7 +5,8 @@ import styles from './chat.module.scss';
 import { EMOJI_CATEGORIES, emojiOf, recentEmoji, rememberEmoji } from './emoji-palette';
 
 /** Bảng chọn biểu tượng cảm xúc để chèn vào tin; nhớ các biểu tượng vừa dùng. */
-export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onClose: () => void }) {
+/** `className`: lớp thêm để nơi dùng đặt lại vị trí/kích thước (chat cuộc gọi dùng khung hẹp). */
+export function EmojiPicker({ onPick, onClose, className }: { onPick: (emoji: string) => void; onClose: () => void; className?: string }) {
   const recent = recentEmoji();
   const [tab, setTab] = useState(recent.length > 0 ? 'recent' : EMOJI_CATEGORIES[0].id);
   const ref = useRef<HTMLDivElement>(null);
@@ -30,7 +31,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
   }, [onClose]);
 
   return (
-    <div ref={ref} className={`${styles.popover} ${styles.emojiPanel}`} role="dialog" aria-label="Chọn biểu tượng cảm xúc">
+    <div ref={ref} className={`${styles.popover} ${styles.emojiPanel}${className ? ` ${className}` : ''}`} role="dialog" aria-label="Chọn biểu tượng cảm xúc">
       <div className={styles.emojiTabs} role="tablist">
         {recent.length > 0 ? (
           <button

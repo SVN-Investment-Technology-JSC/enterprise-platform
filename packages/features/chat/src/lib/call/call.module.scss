@@ -482,34 +482,6 @@ $ok: #22c55e;
   }
 }
 
-.tileIcons {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  gap: 6px;
-}
-
-.tileBadge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-
-  svg {
-    width: 14px;
-    height: 14px;
-  }
-}
-
-.tileHand {
-  background: #f59e0b;
-  color: #111827;
-}
-
 .tilePin {
   position: absolute;
   top: 8px;
@@ -597,6 +569,7 @@ $ok: #22c55e;
 }
 
 .side {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 320px;
@@ -709,7 +682,8 @@ $ok: #22c55e;
 
 .chatForm {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   padding: 10px;
   border-top: 1px solid $line;
 
@@ -723,6 +697,134 @@ $ok: #22c55e;
     background: $panel-soft;
     color: $text-light;
     font: inherit;
+  }
+}
+
+.sideDrop {
+  outline: 2px dashed $accent;
+  outline-offset: -4px;
+}
+
+.dropHint {
+  position: absolute;
+  z-index: 3;
+  inset: 48px 8px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: rgba(17, 24, 39, 0.88);
+  color: $text-light;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Ô nhập của chat cuộc gọi: bảng biểu tượng nổi lên trên ô nhập, vừa bề ngang của khung hẹp bên phải. */
+.chatCompose {
+  position: relative;
+
+  .emojiPop {
+    right: 8px;
+    bottom: calc(100% - 2px);
+    left: 8px;
+    width: auto;
+    height: 280px;
+  }
+}
+
+.miniOn {
+  background: rgba(255, 255, 255, 0.14);
+  color: $text-light;
+}
+
+/* Thẻ tệp trong tin chat cuộc gọi. */
+.fileCard {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 260px;
+  max-width: 100%;
+}
+
+.fileOpen {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.fileIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+
+  svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.fileText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fileName {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileNote {
+  color: $muted-light;
+  font-size: 12px;
+}
+
+.chatMine .fileNote {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.fileCardFailed .fileNote {
+  color: #fca5a5;
+}
+
+.fileBar {
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  left: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+
+  &::after {
+    content: '';
+    display: block;
+    width: var(--p, 0%);
+    height: 100%;
+    border-radius: 2px;
+    background: $ok;
+    transition: width 0.15s;
   }
 }
 

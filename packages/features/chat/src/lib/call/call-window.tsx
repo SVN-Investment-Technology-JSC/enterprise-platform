@@ -3,7 +3,6 @@
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import {
   Crown,
-  Hand,
   LayoutGrid,
   MessageSquare,
   Mic,
@@ -23,11 +22,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MemberPicker } from '../member-picker';
 import { usePeople } from '../people-directory';
 import { UserAvatar } from '../user-avatar';
 import styles from './call.module.scss';
+import { ChatPanel } from './call-chat';
 import { ParticipantTile } from './call-tile';
 import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
 import { canChooseSpeaker, deviceLabel } from './call-media';
@@ -77,61 +77,6 @@ function DeviceMenu({ snapshot, controller }: { snapshot: CallSnapshot; controll
   );
 }
 
-function ChatPanel({ snapshot, controller }: { snapshot: CallSnapshot; controller: CallController }) {
-  const [text, setText] = useState('');
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' });
-  }, [snapshot.chat.length]);
-  const send = () => {
-    if (!text.trim()) return;
-    void controller.sendChat(text);
-    setText('');
-  };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    send();
-  };
-  return (
-    <aside className={styles.side} aria-label="Chat trong cuộc gọi">
-      <h3>Chat trong cuộc gọi</h3>
-      <div className={styles.chatList}>
-        {snapshot.chat.length === 0 ? <p style={{ color: '#94a3b8', textAlign: 'center' }}>Chưa có tin nhắn. Tin trong cuộc gọi chỉ hiện với người đang ở trong cuộc.</p> : null}
-        {snapshot.chat.map((message) => (
-          <div key={message.id} className={`${styles.chatLine} ${message.from === snapshot.me ? styles.chatMine : ''}`}>
-            <small>{message.from === snapshot.me ? 'Bạn' : snapshot.nameOf(message.from)}</small>
-            <span>{message.text}</span>
-          </div>
-        ))}
-        <div ref={end} />
-      </div>
-      <form className={styles.chatForm} onSubmit={submit}>
-        <input
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          // Enter chỉ để gửi tin: xử lý tại đây và không cho phím lan lên các thành phần bên ngoài (khung chat, phím tắt của trang), để không
-          // vô tình kích hoạt thao tác khác (như nút "Rời cuộc gọi" đang giữ focus). Đang gõ tiếng Việt (bộ gõ chưa chốt chữ) thì để bộ gõ xử lý.
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            send();
-          }}
-          placeholder="Nhập tin nhắn..."
-          aria-label="Tin nhắn trong cuộc gọi"
-          title="Gõ tin rồi nhấn Enter để gửi"
-          maxLength={2000}
-          autoFocus
-        />
-        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!text.trim()} title="Gửi tin nhắn (hoặc nhấn Enter)">
-          Gửi
-        </button>
-      </form>
-    </aside>
-  );
-}
-
 function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; controller: CallController; onAdd: () => void }) {
   const call = snapshot.call;
   if (!call) return null;
@@ -155,7 +100,6 @@ function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; 
                 </span>
                 <small>{STATUS_TEXT[participant.status] ?? participant.status}</small>
               </span>
-              {joined && view?.hand ? <Hand aria-label="Đang giơ tay" size={16} /> : null}
               {joined && view && !view.micOn ? <MicOff aria-label="Đã tắt micro" size={16} /> : null}
               {snapshot.isHost && joined && !isMe ? (
                 <span className={styles.personActions}>
@@ -342,13 +286,10 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
             {snapshot.screenOn ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
           </button>
         ) : null}
-        <button type="button" className={`${styles.ctl} ${snapshot.handUp ? styles.ctlOn : ''}`} aria-pressed={snapshot.handUp} aria-label={snapshot.handUp ? 'Hạ tay' : 'Giơ tay'} title={snapshot.handUp ? 'Hạ tay xuống' : 'Giơ tay để xin phát biểu'} onClick={() => void controller.toggleHand()}>
-          <Hand aria-hidden="true" />
-        </button>
         <button type="button" className={`${styles.ctl} ${panel === 'people' ? styles.ctlOn : ''}`} aria-pressed={panel === 'people'} aria-label="Người tham gia" title="Xem danh sách người tham gia" onClick={() => setPanel(panel === 'people' ? null : 'people')}>
           <Users aria-hidden="true" />
         </button>
-        <button type="button" className={`${styles.ctl} ${panel === 'chat' ? styles.ctlOn : ''}`} aria-pressed={panel === 'chat'} aria-label="Chat trong cuộc gọi" title="Chat trong cuộc gọi (chỉ người đang ở trong cuộc thấy)" onClick={() => setPanel(panel === 'chat' ? null : 'chat')}>
+        <button type="button" className={`${styles.ctl} ${panel === 'chat' ? styles.ctlOn : ''}`} aria-pressed={panel === 'chat'} aria-label="Chat trong cuộc gọi" title="Chat trong cuộc gọi: tin, biểu tượng, tệp (chỉ người đang ở trong cuộc thấy, không lưu lại)" onClick={() => setPanel(panel === 'chat' ? null : 'chat')}>
           <MessageSquare aria-hidden="true" />
           {snapshot.unreadChat > 0 ? <span className={styles.ctlDot} aria-label={`${snapshot.unreadChat} tin chưa đọc`} /> : null}
         </button>

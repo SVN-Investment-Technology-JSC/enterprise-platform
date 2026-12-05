@@ -17,7 +17,6 @@ export interface CallParticipantView {
   readonly micOn: boolean;
   readonly cameraOn: boolean;
   readonly screenOn: boolean;
-  readonly hand: boolean;
   /** Luồng hình camera / màn hình chia sẻ để gắn vào thẻ video (`track.attach(element)`). */
   readonly cameraTrack?: AttachableTrack;
   readonly screenTrack?: AttachableTrack;
@@ -29,10 +28,28 @@ export interface AttachableTrack {
   detach(element?: HTMLMediaElement): HTMLMediaElement | HTMLMediaElement[];
 }
 
+/** Thông tin một tệp đang tới, lấy từ tiêu đề stream (chưa tin được: giao diện/bộ điều khiển kiểm lại). */
+export interface CallIncomingFile {
+  /** `<người gửi>:<id tin>`: gắn danh tính người gửi để người khác không giả id đè tin của nhau. */
+  readonly id: string;
+  readonly from: string;
+  readonly name: string;
+  readonly size: number;
+  readonly type: string;
+}
+
 export interface CallRoomHandlers {
   /** Danh sách người, người đang nói, trạng thái mic/camera... đổi. */
   readonly onChange: () => void;
   readonly onChat: (message: CallChatMessage) => void;
+  /**
+   * Có một tệp đang tới (stream byte của chat tệp) từ `from` (danh tính do LiveKit xác định, không phải do người gửi khai). Trả `false` để
+   * bỏ qua tệp (không thuộc cuộc, quá lớn, loại cấm, hết bộ nhớ...): phòng không đọc stream đó.
+   */
+  readonly onFileStart: (file: CallIncomingFile) => boolean;
+  readonly onFileProgress: (id: string, progress: number) => void;
+  readonly onFileDone: (id: string, blob: Blob) => void;
+  readonly onFileFailed: (id: string) => void;
   readonly onConnection: (state: CallConnection) => void;
   /** Bị đưa ra khỏi phòng (mời ra, đóng phòng, mất kết nối hẳn). */
   readonly onDisconnected: (reason: 'removed' | 'closed' | 'lost') => void;
@@ -56,7 +73,11 @@ export interface CallRoom {
   setScreenShare(on: boolean): Promise<boolean>;
   switchDevice(kind: CallDeviceKind, deviceId: string): Promise<void>;
   sendChat(message: CallChatMessage): Promise<void>;
-  setHand(up: boolean): Promise<void>;
+  /**
+   * Gửi tệp tới mọi người trong phòng qua byte stream (không qua máy chủ lưu trữ). `messageId` là id tin do người gửi đặt (người nhận ghép thành `<người gửi>:<messageId>`). Ném lỗi nếu gửi dở;
+   * `onProgress` nhận 0..1.
+   */
+  sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void>;
   participants(): CallParticipantView[];
   /** Danh tính những người đang nói, to nhất trước. */
   activeSpeakers(): string[];
@@ -108,8 +129,8 @@ class LazyCallRoom implements CallRoom {
     return this.need().sendChat(message);
   }
 
-  setHand(up: boolean): Promise<void> {
-    return this.need().setHand(up);
+  sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void> {
+    return this.need().sendFile(transfer, onProgress);
   }
 
   participants(): CallParticipantView[] {
