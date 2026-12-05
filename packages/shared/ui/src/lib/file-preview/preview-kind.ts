@@ -21,6 +21,59 @@ export const PREVIEW_MAX_BYTES: Partial<Record<PreviewKind, number>> = {
   text: 5 * MB,
 };
 
+/**
+ * PDF, ảnh, video, âm thanh được tải bytes về rồi hiện bằng URL `blob:` đúng loại (xem `file-preview-dialog.tsx`) khi không lớn hơn chừng
+ * này; lớn hơn thì trình duyệt mở thẳng URL của kho (mở dần, không giữ cả tệp trong bộ nhớ).
+ */
+export const MEDIA_BLOB_MAX_BYTES: Readonly<Record<'pdf' | 'image' | 'video' | 'audio', number>> = {
+  pdf: 60 * MB,
+  image: 30 * MB,
+  video: 120 * MB,
+  audio: 60 * MB,
+};
+
+const MEDIA_TYPES_BY_EXTENSION: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  ogv: 'video/ogg',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  aac: 'audio/aac',
+};
+
+const MEDIA_FALLBACK: Readonly<Record<'pdf' | 'image' | 'video' | 'audio', string>> = {
+  pdf: 'application/pdf',
+  image: 'image/png',
+  video: 'video/mp4',
+  audio: 'audio/mpeg',
+};
+
+/**
+ * Loại nội dung cho URL `blob:` của bản xem trước: PDF luôn `application/pdf`; loại khác lấy theo đuôi tệp, rồi theo loại máy chủ báo
+ * nếu đúng nhóm (`image/…`, `video/…`, `audio/…`). Loại chung chung (`application/octet-stream`, rỗng) không bao giờ được dùng: nó làm
+ * trình duyệt tải tệp xuống thay vì xem.
+ */
+export function mediaTypeOf(kind: 'pdf' | 'image' | 'video' | 'audio', fileName: string | undefined, contentType?: string): string {
+  if (kind === 'pdf') return 'application/pdf';
+  const byExtension = MEDIA_TYPES_BY_EXTENSION[extensionOf(fileName)];
+  if (byExtension && byExtension.startsWith(`${kind}/`)) return byExtension;
+  const declared = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  if (declared.startsWith(`${kind}/`)) return declared;
+  return MEDIA_FALLBACK[kind];
+}
+
 /** Văn bản thuần chỉ hiện chừng này byte đầu. */
 export const TEXT_PREVIEW_BYTES = 1 * MB;
 

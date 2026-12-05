@@ -54,7 +54,12 @@ export type DesktopBridgeOutbound =
    * Cuộc gọi (5m): `incoming` có cuộc gọi đến đang đổ chuông (app hiện cửa sổ chat lên trước và báo), `active` đang trong cuộc gọi (app
    * không tự thu cửa sổ khi bấm ra ngoài), `idle` không còn cuộc gọi nào. Kèm tên người gọi để app hiện trong thông báo.
    */
-  | { readonly type: 'call'; readonly state: 'incoming' | 'active' | 'idle'; readonly from?: string };
+  | { readonly type: 'call'; readonly state: 'incoming' | 'active' | 'idle'; readonly from?: string }
+  /**
+   * Một dòng chẩn đoán cho nhật ký của app (`%LOCALAPPDATA%\SVN ERP Assistant\assistant.log`): xem trước tệp lỗi, kéo thả… Không gửi URL ký,
+   * tên người, nội dung tệp; app vẫn che truy vấn của URL và cắt 300 ký tự.
+   */
+  | { readonly type: 'log'; readonly level: 'info' | 'warn'; readonly message: string };
 
 /** App → trang. */
 export type DesktopBridgeInbound =
@@ -133,6 +138,11 @@ export function postToHost(host: DesktopHost | undefined, message: DesktopBridge
   } catch {
     // App đóng cầu nối giữa chừng: bỏ qua.
   }
+}
+
+/** Ghi một dòng vào nhật ký của trợ lý máy tính (chỉ khi trang chạy trong app; trình duyệt thường thì không làm gì). */
+export function logToHost(level: 'info' | 'warn', message: string, host: DesktopHost | undefined = getDesktopHost()): void {
+  postToHost(host, { type: 'log', level, message: message.slice(0, 300) });
 }
 
 /** Kiểm tin app gửi; sai dạng thì `null` (bỏ qua). */

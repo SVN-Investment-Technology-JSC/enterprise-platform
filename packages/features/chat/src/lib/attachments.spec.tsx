@@ -2,7 +2,7 @@
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { chatApi } from './chat-api';
-import { MessageAttachments } from './attachments';
+import { MessageAttachments, opensPreview } from './attachments';
 
 jest.mock('./chat-api', () => ({ chatApi: { attachmentUrl: jest.fn() } }));
 jest.mock('./chat.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
@@ -66,5 +66,30 @@ describe('MessageAttachments: tệp đính kèm trong tin nhắn', () => {
     await waitFor(() => expect(saved).toEqual(['https://kho.test/z1?download=1']));
     expect(screen.queryByRole('dialog')).toBeNull();
     click.mockRestore();
+  });
+
+  it('Word/Excel đời cũ (.doc, .xls): mở khung báo chưa xem được kèm nút Tải về, KHÔNG tự tải xuống (trợ lý sẽ bật hộp Lưu)', async () => {
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const XLS = file('l1', 'bang-luong.xls', 'application/vnd.ms-excel');
+    render(<MessageAttachments attachments={[XLS]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bang-luong.xls' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước bang-luong.xls' });
+    expect(within(dialog).getByRole('alert').textContent).toContain('tải về');
+    expect(within(dialog).getAllByRole('button', { name: /Tải/ }).length).toBeGreaterThan(0);
+    expect(click).not.toHaveBeenCalled();
+    expect(urlOf).not.toHaveBeenCalled();
+    click.mockRestore();
+  });
+
+  it('bấm tệp nào mở khung: mọi loại trừ tệp nén; loại máy chủ báo chung chung vẫn theo đuôi tệp', () => {
+    for (const [name, type] of [
+      ['a.pdf', 'application/pdf'], ['a.pdf', 'application/octet-stream'], ['b.docx', ''], ['c.xlsx', 'application/octet-stream'],
+      ['d.png', 'image/png'], ['e.doc', 'application/msword'], ['f.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+    ]) {
+      expect(opensPreview({ fileName: name, contentType: type })).toBe(true);
+    }
+    for (const [name, type] of [['g.zip', 'application/zip'], ['h.rar', 'application/vnd.rar'], ['i.7z', 'application/x-7z-compressed'], ['khong-duoi', 'application/x-zip-compressed']]) {
+      expect(opensPreview({ fileName: name, contentType: type })).toBe(false);
+    }
   });
 });

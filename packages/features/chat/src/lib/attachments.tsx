@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { Popconfirm, downloadFromUrl, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
+import { Popconfirm, downloadFromUrl, extensionOf, logToHost, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, Minus, Plus, X } from 'lucide-react';
 import {
   useCallback,
@@ -112,9 +112,20 @@ const downloadChatFile = async (file: PreviewFile) => {
   downloadFromUrl(await attachmentUrl(file.id, true), file.fileName);
 };
 
+/** Tệp nén: không có gì để xem, bấm là tải thẳng về máy. */
+const ARCHIVE_EXTENSIONS = new Set(['zip', 'rar', '7z']);
+
+/** Bấm vào tệp có mở khung xem trước không: mọi tệp trừ tệp nén (khung tự báo loại chưa xem được, kèm nút Tải về). */
+export function opensPreview(attachment: Pick<ChatAttachmentView, 'fileName' | 'contentType'>): boolean {
+  if (previewKindOf(attachment.fileName, attachment.contentType)) return true;
+  return !ARCHIVE_EXTENSIONS.has(extensionOf(attachment.fileName)) && !/zip|rar|7z/i.test(attachment.contentType);
+}
+
 /**
- * Bấm vào tệp trong chat: loại xem được (PDF, Word, Excel, CSV, văn bản, video, âm thanh) mở khung xem trước ngay trong
- * trang, có nút Tải về; loại khác (zip, rar…) tải thẳng về máy. `siblings` là các tệp cùng tin để bấm mũi tên chuyển tệp.
+ * Bấm vào tệp trong chat: mở khung xem trước ngay trong trang, có nút Tải về. Loại xem được (PDF, Word, Excel, CSV, văn bản, ảnh, video,
+ * âm thanh) hiện nội dung; loại chưa xem được (Word/Excel/PowerPoint đời cũ…) hiện lời giải thích + nút Tải về chứ KHÔNG tự tải xuống
+ * (trong trợ lý máy tính, tự tải xuống là bật hộp Lưu ngay khi bấm). Riêng tệp nén (zip, rar, 7z) tải thẳng về máy. `siblings` là các tệp
+ * cùng tin để bấm mũi tên chuyển tệp.
  */
 export function useChatFilePreview(): {
   readonly preview: ReactNode;
@@ -123,11 +134,12 @@ export function useChatFilePreview(): {
   const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile);
   const open = useCallback(
     (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment]) => {
-      if (!previewKindOf(attachment.fileName, attachment.contentType)) {
+      if (!opensPreview(attachment)) {
+        logToHost('info', `Bấm tệp nén .${extensionOf(attachment.fileName) || '?'} trong chat: tải thẳng về máy`);
         void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined);
         return;
       }
-      const list = siblings.filter((item) => item.id === attachment.id || previewKindOf(item.fileName, item.contentType));
+      const list = siblings.filter((item) => item.id === attachment.id || opensPreview(item));
       openPreview(list.map(toPreviewFile), attachment.id);
     },
     [openPreview],
