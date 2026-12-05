@@ -10,6 +10,7 @@ import {
   NotificationProvider,
   SessionKeepAlive,
 } from '@enterprise-platform/shared-ui';
+import { useUnreadSummary } from './assistant-chat';
 import { AssistantLauncher, useCreateTask } from './assistant-launcher';
 import { AssistantReport } from './assistant-report';
 import { BrandLogo } from './brand-logo';
@@ -109,6 +110,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
 
   const collapsed = Boolean(props.collapsible && props.collapsed);
   const createTask = useCreateTask();
+  const renderUnread = useUnreadSummary();
 
   return (
     <NotificationProvider>
@@ -365,7 +367,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
       </main>
       </div>
       {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
-      <ChatLauncher onCreateTask={createTask} />
+      <ChatLauncher onCreateTask={createTask} renderUnread={renderUnread} />
       <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
         {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
         <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />

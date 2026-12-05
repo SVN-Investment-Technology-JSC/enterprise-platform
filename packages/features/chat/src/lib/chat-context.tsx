@@ -88,6 +88,17 @@ export interface ChatContextValue {
   readonly workDetail?: WorkDetailControl;
   /** Mở Trợ lý để tạo việc từ một tin nhắn. */
   readonly createTask?: (prompt: string) => void;
+  /** Tóm tắt tin chưa đọc của cuộc nhóm (Trợ lý). */
+  readonly renderUnread?: (props: ChatUnreadProps) => ReactNode;
+}
+
+/** Tin chữ chưa đọc lúc mở một cuộc nhóm, cũ trước; số tài khoản, giấy tờ đã che. */
+export interface ChatUnreadProps {
+  /** Tên cuộc trò chuyện. */
+  readonly subject: string;
+  readonly notes: readonly { readonly at: string; readonly by: string; readonly text: string }[];
+  /** Cuộn tới tin ở vị trí `index` trong `notes`. */
+  readonly onOpenNote: (index: number) => void;
 }
 
 export type ChatTab = 'messages' | 'work';
@@ -119,6 +130,8 @@ export interface ChatProviderOptions {
   readonly workDetail?: WorkDetailControl;
   /** Có thì tin nhắn có mục "Tạo việc"; khung chat tự thu lại để không che ngăn Trợ lý. */
   readonly onCreateTask?: (prompt: string) => void;
+  /** Có thì cuộc nhóm mở ra với từ 15 tin chưa đọc hiện bản tóm tắt phần chưa đọc dưới thanh tin ghim. */
+  readonly renderUnread?: (props: ChatUnreadProps) => ReactNode;
 }
 
 export type ConversationPrefsChange = PrefsPatch & { readonly hidden?: boolean };
@@ -136,7 +149,7 @@ export function useChat(): ChatContextValue {
  * `core.chat.changed` để làm mới (gộp các tín hiệu liền nhau), báo tin mới bằng thông báo Windows khi người dùng
  * không đang xem đúng cuộc đó. Mất kết nối realtime thì hỏi lại định kỳ.
  */
-export function ChatProvider({ me, children, surface = 'floating', visible = true, quiet = false, workDetail, onCreateTask }: { me: MyProfile; children: ReactNode } & ChatProviderOptions) {
+export function ChatProvider({ me, children, surface = 'floating', visible = true, quiet = false, workDetail, onCreateTask, renderUnread }: { me: MyProfile; children: ReactNode } & ChatProviderOptions) {
   // Đặt ngay trong lần dựng (trước các effect con) để không có thông báo nào lọt ra trước khi chế độ im lặng có hiệu lực.
   if (quiet) setChatHostQuiet(true);
   useEffect(() => {
@@ -554,8 +567,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   }, [open, tab, activeId, activeWorkId]);
 
   const value = useMemo<ChatContextValue>(
-    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail, createTask }),
-    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail, createTask],
+    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail, createTask, renderUnread }),
+    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail, createTask, renderUnread],
   );
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
