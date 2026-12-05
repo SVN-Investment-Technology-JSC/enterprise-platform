@@ -42,7 +42,14 @@ export function UserAvatar({ userId, name, avatarVersion, size = 32, presence, c
     ...(showImage ? null : pastelAvatarStyle(userId || label || 'user')),
   } as CSSProperties;
   return (
-    <span className={[styles.avatar, className].filter(Boolean).join(' ')} style={style} title={title ?? (label || undefined)}>
+    <span
+      className={[styles.avatar, className].filter(Boolean).join(' ')}
+      style={style}
+      title={title ?? (label || undefined)}
+      // Menu chuột phải dùng chung nhận ra người dùng: "Nhắn tin", "Sao chép tên".
+      data-ctx-user-id={userId || undefined}
+      data-ctx-user-name={label || undefined}
+    >
       {showImage ? (
         <img
           className={styles.image}

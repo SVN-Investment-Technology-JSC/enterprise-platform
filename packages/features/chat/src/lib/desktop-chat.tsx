@@ -24,6 +24,7 @@ import { ChatApiError, chatApi } from './chat-api';
 import { CallProvider } from './call/call-context';
 import { CallLayer } from './call/call-layer';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
+import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './desktop-chat.module.scss';
 
@@ -195,6 +196,7 @@ function DesktopChatReady({
       >
         <SessionKeepAlive />
         <ChatProvider me={me} surface="page" visible={visible} quiet={Boolean(host)} workDetail={workDetail}>
+          <ChatContextMenuBridge />
           <DesktopChatSync
             host={host}
             embed={location.embed}

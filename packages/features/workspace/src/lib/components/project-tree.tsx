@@ -10,12 +10,12 @@ import {
   Workflow,
 } from 'lucide-react';
 import {
-  useEffect,
   useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { ContextMenuPopup } from '@enterprise-platform/shared-ui/context-menu';
 import { buildWorkItemTree, matchWorkItems } from '../project-tree.model';
 import { isOverdue, workItemStatusLabel } from '../workspace-labels';
 import styles from '../workspace.module.scss';
@@ -198,10 +198,8 @@ export function ProjectTree({
 }
 
 /**
- * Menu chuột phải.
- *
- * Định vị tuyệt đối theo toạ độ con trỏ và kẹp vào trong khung nhìn — mở ở
- * mép dưới màn hình mà không kẹp thì nửa menu nằm ngoài, không bấm tới.
+ * Menu chuột phải của Dự án & Công việc: vẽ bằng hộp menu chung của ERP (`ContextMenuPopup`) nên cùng kiểu, cùng phím
+ * (↑↓ Home End, Enter chạy, Esc đóng) và tự kẹp trong khung nhìn như mọi menu khác của hệ thống.
  */
 export function ContextMenu({
   x,
@@ -216,64 +214,24 @@ export function ContextMenu({
   onClose: () => void;
   onPick: (actionId: string) => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: x, top: y });
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const box = element.getBoundingClientRect();
-    setPosition({
-      left: Math.min(x, window.innerWidth - box.width - 8),
-      top: Math.min(y, window.innerHeight - box.height - 8),
-    });
-  }, [x, y]);
-
-  useEffect(() => {
-    const dismiss = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    // `capture` để menu đóng trước khi cú bấm rơi vào phần tử bên dưới.
-    document.addEventListener('mousedown', dismiss, true);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('mousedown', dismiss, true);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose]);
-
-  if (actions.length === 0) return null;
-
-  return (
-    <div
-      ref={ref}
-      role="menu"
-      className={styles.contextMenu}
-      style={{ left: position.left, top: position.top }}
-    >
-      {actions.map((action) => (
-        <button
-          key={action.id}
-          type="button"
-          role="menuitem"
-          disabled={action.disabled}
-          className={[
-            styles.contextItem,
-            action.danger ? styles.contextItemDanger : '',
-            action.separatorBefore ? styles.contextItemSeparated : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-          onClick={() => onPick(action.id)}
-        >
-          {action.label}
-        </button>
-      ))}
-    </div>
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+  const anchor = useMemo(() => ({ x, y }), [x, y]);
+  const sections = useMemo(
+    () => [
+      {
+        id: 'workspace',
+        items: actions.map((action) => ({
+          id: action.id,
+          label: action.label,
+          danger: action.danger,
+          disabled: action.disabled,
+          separatorBefore: action.separatorBefore,
+          onSelect: () => onPickRef.current(action.id),
+        })),
+      },
+    ],
+    [actions],
   );
+  return <ContextMenuPopup anchor={anchor} sections={sections} label="Thao tác" onClose={onClose} />;
 }

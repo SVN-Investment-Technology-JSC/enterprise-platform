@@ -6,6 +6,8 @@ import {
   type WorkItemStatus,
 } from '@enterprise-platform/contracts-workspace';
 import { useMemo, useState, type DragEvent } from 'react';
+import { contextMenuHandler, copyItem, linkItems } from '@enterprise-platform/shared-ui/context-menu';
+import { workspaceHref } from '../assistant-drafts';
 import { boardScopeOf, branchOf } from '../project-tree.model';
 import {
   PRIORITY_LABELS,
@@ -87,15 +89,9 @@ export function TabKanban({
     return byStatus;
   }, [cards, pending]);
 
-  const drop = async (event: DragEvent, next: WorkItemStatus) => {
-    event.preventDefault();
-    setDropTarget(undefined);
-    const id = event.dataTransfer.getData('text/plain') || dragging;
-    setDragging(undefined);
-    if (!id) return;
-
-    const card = cards.find((item) => item.id === id);
-    if (!card || card.status === next) return;
+  /** Chuyển một thẻ sang cột `next`: dùng chung cho kéo thả và mục "Chuyển sang" của menu chuột phải. */
+  const move = async (card: WorkItem, next: WorkItemStatus) => {
+    if (card.status === next) return;
     if (!canTransitionWorkItem(card.status, next)) {
       setError(
         `Không chuyển thẳng "${workItemStatusLabel(card)}" sang "${WORK_ITEM_STATUS_LABELS[next]}".`,
@@ -106,7 +102,7 @@ export function TabKanban({
 
     // Chuyển thẻ ngay để thao tác kéo thả không có độ trễ, rồi nhả ra khi
     // server trả lời. Thất bại thì thẻ tự về cột cũ — chỉ cần xoá mục tạm.
-    setPending((current) => ({ ...current, [id]: next }));
+    setPending((current) => ({ ...current, [card.id]: next }));
     try {
       await onChangeStatus(card, next);
     } catch (cause) {
@@ -116,11 +112,53 @@ export function TabKanban({
     } finally {
       setPending((current) => {
         const rest = { ...current };
-        delete rest[id];
+        delete rest[card.id];
         return rest;
       });
     }
   };
+
+  const drop = async (event: DragEvent, next: WorkItemStatus) => {
+    event.preventDefault();
+    setDropTarget(undefined);
+    const id = event.dataTransfer.getData('text/plain') || dragging;
+    setDragging(undefined);
+    if (!id) return;
+
+    const card = cards.find((item) => item.id === id);
+    if (!card) return;
+    await move(card, next);
+  };
+
+  /** Menu chuột phải của thẻ: mở, chuyển trạng thái (chỉ cột chuyển tới được, khi có quyền ghi), sao chép, đường dẫn. */
+  const cardMenu = (card: WorkItem) =>
+    contextMenuHandler(() => {
+      const current = pending[card.id] ?? card.status;
+      const targets = canWrite
+        ? workItemStatusKeys().filter((status) => status !== current && canTransitionWorkItem(current, status))
+        : [];
+      return {
+        id: 'kanban-card',
+        title: `${card.code} · ${card.title}`,
+        items: [
+          { id: 'open', label: 'Mở công việc', onSelect: () => onOpen(card) },
+          targets.length
+            ? {
+                id: 'move',
+                label: 'Chuyển sang',
+                children: targets.map((status) => ({
+                  id: `move-${status}`,
+                  label: WORK_ITEM_STATUS_LABELS[status],
+                  onSelect: () => move({ ...card, status: current }, status),
+                })),
+              }
+            : null,
+          copyItem('copy-code', 'Sao chép mã', card.code),
+          copyItem('copy-title', 'Sao chép tên công việc', card.title),
+          ...linkItems(workspaceHref.workItem(card.id, card.projectId), `${card.code} · ${card.title}`),
+        ],
+      };
+    });
 
   return (
     <div className={styles.tabBody}>
@@ -187,6 +225,7 @@ export function TabKanban({
                     onDragEnd={() => setDragging(undefined)}
                     style={{ borderLeftColor: tone.fg }}
                     onClick={() => onOpen(card)}
+                    onContextMenu={cardMenu(card)}
                   >
                     <p className={styles.kanbanCardTitle}>
                       <span className={styles.treeCode}>{card.code}</span> {card.title}

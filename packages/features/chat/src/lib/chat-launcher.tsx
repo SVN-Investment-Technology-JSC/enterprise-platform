@@ -8,6 +8,7 @@ import { chatApi } from './chat-api';
 import { CallLayer } from './call/call-layer';
 import { CallProvider } from './call/call-context';
 import { ChatProvider, useChat } from './chat-context';
+import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './chat.module.scss';
 import {
@@ -201,6 +202,7 @@ export function ChatLauncher() {
   return (
     <ChatBoundary>
       <ChatProvider me={me}>
+        <ChatContextMenuBridge />
         {/* Trang phân hệ: cuộc gọi mở trong cửa sổ riêng để chuyển phân hệ không rớt cuộc gọi. */}
         <CallProvider me={me.userId} mode="launcher">
           <LauncherButton />
