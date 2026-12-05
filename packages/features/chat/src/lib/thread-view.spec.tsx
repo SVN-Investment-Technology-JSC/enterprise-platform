@@ -11,14 +11,16 @@ const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
 const mockUpsert = jest.fn();
 const mockRemove = jest.fn();
 const mockRenderUnread = jest.fn<null, [ChatUnreadProps]>(() => null);
+let mockOpen = true;
+let mockUnreadOn = true;
 
 jest.mock('./chat-context', () => ({
   useChat: () => ({
     me: { userId: 'aaaaaaaa-0000-4000-8000-000000000001', fullName: 'Hồ Thọ', email: 'tho@test.local', avatarVersion: null },
-    open: true,
+    open: mockOpen,
     upsert: mockUpsert,
     remove: mockRemove,
-    renderUnread: mockRenderUnread,
+    renderUnread: mockUnreadOn ? mockRenderUnread : undefined,
   }),
 }));
 
@@ -81,6 +83,8 @@ function messagePage(messages: ChatMessageView[], view = conversation()): ChatMe
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockOpen = true;
+  mockUnreadOn = true;
   window.localStorage.clear();
   api.messages.mockResolvedValue(messagePage([imageMessage]));
   api.markRead.mockImplementation(async () => conversation());
@@ -231,6 +235,30 @@ describe('ThreadView: tóm tắt tin chưa đọc', () => {
     expect(await screen.findByText('Tin số 39')).toBeTruthy();
     await settle();
     expect(mockRenderUnread).not.toHaveBeenCalled();
+    expect(api.messages).toHaveBeenCalledTimes(1);
+  });
+
+  it('khung chat đang đóng: chưa tải gì; mở lại khung thì tóm tắt', async () => {
+    mockOpen = false;
+    const view = conversation({ unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(view));
+    const { rerender } = render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    expect(await screen.findByText('Tin số 39')).toBeTruthy();
+    await settle();
+    expect(mockRenderUnread).not.toHaveBeenCalled();
+    expect(api.messages).toHaveBeenCalledTimes(1);
+    mockOpen = true;
+    rerender(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await waitFor(() => expect(lastProps()?.notes).toHaveLength(20));
+  });
+
+  it('công ty chưa bật Trợ lý: không tải thêm tin', async () => {
+    mockUnreadOn = false;
+    const view = conversation({ unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(view));
+    render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    expect(await screen.findByText('Tin số 39')).toBeTruthy();
+    await settle();
     expect(api.messages).toHaveBeenCalledTimes(1);
   });
 
