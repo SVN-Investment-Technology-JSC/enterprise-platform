@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use erp_assistant::chat::{detail_path, parse_bridge, BridgeMessage, ChatTarget};
+use erp_assistant::chat::{detail_path, parse_bridge, BridgeMessage, CallBridgeState, ChatTarget};
 use erp_assistant::detach::panel_tab_after;
 use erp_assistant::engine::Command;
 use erp_assistant::ipc::UiCommand;
@@ -258,6 +258,8 @@ impl App {
                     // Cửa sổ tách không có khung chi tiết bên trái: "Xem chi tiết công việc" mở trang công việc ở cửa sổ làm việc của khung.
                     BridgeMessage::WorkDetail { work_item_id: Some(id) } => self.panel_event(target, PanelEvent::OpenCase(detail_path(&id))),
                     BridgeMessage::SessionExpired => self.pane_session_expired(index),
+                    // Cuộc gọi đến khi khu Chat đã tách: đưa cửa sổ tách lên (bỏ thu nhỏ, lấy focus) để người dùng thấy hộp Nhận/Từ chối.
+                    BridgeMessage::Call { state: CallBridgeState::Incoming, .. } => self.panes[index].show(),
                     _ => {}
                 }
             }
