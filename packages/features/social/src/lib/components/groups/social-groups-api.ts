@@ -120,3 +120,10 @@ export const listGroupReports = (id: string, query: SocialReportListQuery = {}) 
 
 export const resolveGroupReport = (id: string, reportId: string, body: ResolveSocialReportRequest) =>
   request<SocialReport>(`/groups/${enc(id)}/reports/${enc(reportId)}/resolve`, json('POST', body));
+
+/** Hàng đợi báo cáo của kiểm duyệt viên: báo cáo ngoài nhóm (Tường công ty) và của nhóm công khai. */
+export const listModerationReports = (query: SocialReportListQuery = {}) =>
+  request<SocialReportPage>(`/moderation/reports${qs({ ...query })}`, { cache: 'no-store' });
+
+export const resolveModerationReport = (reportId: string, body: ResolveSocialReportRequest) =>
+  request<SocialReport>(`/moderation/reports/${enc(reportId)}/resolve`, json('POST', body));

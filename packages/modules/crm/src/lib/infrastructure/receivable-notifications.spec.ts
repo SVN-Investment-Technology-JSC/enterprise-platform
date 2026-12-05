@@ -125,13 +125,13 @@ describe('điều chỉnh công nợ', () => {
     return fake as unknown as CrmSqlClient & { calls: Call[] };
   }
 
-  it('chờ duyệt: báo theo quyền duyệt (quản lý bán hàng), người lập là người thao tác; mở Việc cần xử lý', async () => {
+  it('chờ duyệt: báo theo quyền duyệt (quản lý bán hàng), người lập là người thao tác; mở Việc cần xử lý, chỉ sẵn đúng điều chỉnh', async () => {
     const fake = client();
     await writeAdjustmentEvent(fake, TENANT, 'crm.receivable-adjustment.approval-requested', ADJUSTMENT, { actorUserId: COLLECTOR, actorName: 'An' });
     const [event] = outboxOf(fake.calls);
     expect(event).toMatchObject({
       type: 'crm.receivable-adjustment.approval-requested',
-      payload: { adjustmentId: ADJUSTMENT, approvalPermissions: ['crm.manage', 'crm.read.all'], actorUserId: COLLECTOR, deepLink: '/modules/crm#tasks' },
+      payload: { adjustmentId: ADJUSTMENT, approvalPermissions: ['crm.manage', 'crm.read.all'], actorUserId: COLLECTOR, deepLink: `/modules/crm#tasks/${ADJUSTMENT}` },
     });
     expect((event.payload as Record<string, unknown>).recipientUserIds).toBeUndefined();
     expect(String((event.payload as Record<string, unknown>).summary)).toBe(

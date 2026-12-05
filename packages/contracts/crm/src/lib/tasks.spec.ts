@@ -1,4 +1,4 @@
-import { CRM_TASK_KINDS, CRM_TASK_KIND_LABELS, CRM_TASK_KIND_SUBJECT, CRM_TASK_SUBJECTS, CRM_TASK_SUBJECT_LABELS, crmTaskSubject } from './tasks.js';
+import { CRM_TASK_KINDS, CRM_TASK_KIND_LABELS, CRM_TASK_KIND_SUBJECT, CRM_TASK_SUBJECTS, CRM_TASK_SUBJECT_LABELS, crmTaskDeepLink, crmTaskSubject } from './tasks.js';
 
 describe('Việc cần xử lý: loại việc và đối tượng', () => {
   it('mọi loại việc có nhãn tiếng Việt và đối tượng; mọi đối tượng có nhãn', () => {
@@ -15,5 +15,10 @@ describe('Việc cần xử lý: loại việc và đối tượng', () => {
     expect(crmTaskSubject({ kind: 'ADJUSTMENT_APPROVAL' })).toBe('ADJUSTMENT');
     expect(crmTaskSubject({ kind: 'TENDER_PLAN_PENDING', subjectType: 'TENDER_PLAN' })).toBe('TENDER_PLAN');
     expect(crmTaskSubject({ kind: 'RECEIPT_RETURNED' })).toBe('RECEIPT');
+  });
+
+  it('liên kết việc chờ duyệt chỉ sẵn đúng việc trong Việc cần xử lý', () => {
+    expect(crmTaskDeepLink('adj-1')).toBe('/modules/crm#tasks/adj-1');
+    expect(crmTaskDeepLink('a/b c')).toBe('/modules/crm#tasks/a%2Fb%20c');
   });
 });

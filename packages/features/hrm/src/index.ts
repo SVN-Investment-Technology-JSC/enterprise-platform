@@ -69,3 +69,5 @@ export {
   ReportsHub,
   SettingsHub,
 } from './lib/screens/hrm-hubs';
+export { hubRedirectPath } from './lib/hrm-hub-tabs';
+

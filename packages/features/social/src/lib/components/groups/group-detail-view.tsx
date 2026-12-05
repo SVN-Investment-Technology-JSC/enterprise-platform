@@ -410,7 +410,13 @@ export function GroupDetailView({ groupId }: { readonly groupId: string }) {
               <GroupMembersPanel group={group} refreshKey={membersKey} onChanged={refresh} />
             ) : null}
             {activeTab === 'requests' && canManage ? <GroupJoinRequests groupId={group.id} onDecided={refresh} /> : null}
-            {activeTab === 'reports' && canManage ? <GroupReports groupId={group.id} onChanged={refresh} /> : null}
+            {activeTab === 'reports' && canManage ? (
+              <GroupReports
+                groupId={group.id}
+                onChanged={refresh}
+                focusReportId={route.name === 'group' ? route.reportId : undefined}
+              />
+            ) : null}
           </div>
 
           <GroupSide group={group} admins={admins} onAddMembers={() => setAdding(true)} />
