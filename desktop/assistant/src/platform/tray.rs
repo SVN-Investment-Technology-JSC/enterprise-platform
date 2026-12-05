@@ -228,6 +228,7 @@ impl App {
                 let next = chat_path(&ChatTarget::tab(self.panel.tab.chat().unwrap_or(ChatTab::Internal)));
                 self.core.send(Command::ChatSession { next });
             }
+            self.load_all_panes();
         }
         self.was_linked = snapshot.linked;
         let total = snapshot.badge_total;

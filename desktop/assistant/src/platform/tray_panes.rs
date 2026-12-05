@@ -65,6 +65,12 @@ impl App {
 
     /// Tách `tab` ra cửa sổ riêng; khung đang xem đúng tab đó thì sang tab còn lại.
     pub(super) fn detach(&mut self, target: &EventLoopWindowTarget<UserEvent>, tab: Tab, at: Option<(i32, i32)>) {
+        // Kéo mục ra nhưng thả vẫn trong khung (trên trang chat, danh sách...): không tách.
+        if let (Some((x, y)), Some(panel)) = (at, &self.panel_window) {
+            if panel.is_visible() && panel.rect().contains(x, y) {
+                return;
+            }
+        }
         self.pane_layout.detach(tab);
         if !self.show_pane(target, tab, at) {
             self.pane_layout.attach(tab);
@@ -110,15 +116,17 @@ impl App {
     /// Mở lại các cửa sổ tách đang mở ở lần chạy trước (gọi khi đã có WebView2 và đã liên kết).
     pub(super) fn restore_panes(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         for tab in self.pane_layout.open_panes() {
-            // Trợ lý AI: chờ trang chat báo tenant có phân hệ (tin `assistant`), mở ở `on_assistant_available`.
-            if tab != Tab::Assistant {
-                self.show_pane(target, tab, None);
+            // Trợ lý AI: mở luôn (lần trước tenant có phân hệ); trang trong cửa sổ báo `assistant: false` thì cửa sổ tự đóng.
+            if tab == Tab::Assistant {
+                self.panel.assistant = true;
             }
+            self.show_pane(target, tab, None);
         }
     }
 
     /// Trang chat báo có/không phân hệ Trợ lý: mở lại cửa sổ Trợ lý AI đã nhớ, hoặc đóng nó khi mất quyền.
     pub(super) fn on_assistant_available(&mut self, target: &EventLoopWindowTarget<UserEvent>, available: bool) {
+        self.panel.assistant = available;
         if available && self.pane_layout.is_open(Tab::Assistant) && self.pane_index(Tab::Assistant).is_none() {
             self.show_pane(target, Tab::Assistant, None);
         }
@@ -165,6 +173,13 @@ impl App {
             if pane.needs_reload {
                 pane.load(None);
             }
+        }
+    }
+
+    /// Vừa liên kết xong: nạp trang chat của các cửa sổ tách (trước đó chưa có tài khoản).
+    pub(super) fn load_all_panes(&mut self) {
+        for pane in &mut self.panes {
+            pane.load(None);
         }
     }
 
