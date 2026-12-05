@@ -75,6 +75,7 @@ jobs:
               - 'tools/deployment/publish-plan.mjs'
               - 'infrastructure/nginx/**'
               - 'infrastructure/livekit/**'
+              - 'infrastructure/office-preview/**'
 
   validate:
     name: Validate affected projects

@@ -67,6 +67,7 @@ import type {
   UpdateWorkdayRulesRequest,
   UpdateWorkItemRequest,
 } from '@enterprise-platform/contracts-workspace';
+import { OfficePreviewError } from '@enterprise-platform/adapter-storage';
 import { CHAT_FEED_PAGE_SIZE } from '@enterprise-platform/contracts-workspace';
 import { WorkspaceApplication, type WorkspaceActor } from '../application/workspace.application.js';
 import { createProjectWithInitialTasks } from '../application/project-initial-tasks.js';
@@ -791,7 +792,7 @@ export class WorkspaceController {
 
   /**
    * `versionId` rỗng nghĩa là phiên bản hiện hành. `mode=preview` cấp URL mở
-   * ngay trong trình duyệt để xem trước.
+   * ngay trong trình duyệt để xem trước; `mode=pdf` là bản PDF chuyển từ tệp Office đời cũ (.doc, .xls, .ppt...).
    */
   @Get('documents/:id/download')
   downloadDocument(
@@ -805,7 +806,7 @@ export class WorkspaceController {
         this.actor(request),
         id,
         versionId,
-        mode === 'preview' ? 'preview' : 'download',
+        mode === 'preview' || mode === 'pdf' ? mode : 'download',
       ),
     );
   }
@@ -1921,6 +1922,12 @@ export class WorkspaceController {
         throw new HttpException(
           { statusCode: 404, code: 'NOT_FOUND', message: 'Không tìm thấy mục được yêu cầu.' },
           404,
+        );
+      }
+      if (error instanceof OfficePreviewError) {
+        throw new HttpException(
+          { statusCode: error.httpStatus, code: `OFFICE_PREVIEW_${error.code.toUpperCase()}`, message: error.message },
+          error.httpStatus,
         );
       }
       if (!(error instanceof WorkspaceError)) throw error;

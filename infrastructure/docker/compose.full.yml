@@ -179,6 +179,8 @@ services:
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
       WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
       FIREBASE_SERVICE_ACCOUNT: ${FIREBASE_SERVICE_ACCOUNT:-}
+      # Xem trước tệp Office đời cũ bằng cách chuyển sang PDF ở service `office-preview` (docs/office-preview.md); đặt rỗng để tắt.
+      OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
     depends_on:
       migrator:
         condition: service_completed_successfully
@@ -278,6 +280,8 @@ services:
       <<: [*database-environment, *platform-access-environment, *s3-environment]
       PORT: '3339'
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
+      # Xem trước tệp Office đời cũ của tab Tài liệu và trao đổi công việc qua bản PDF (docs/office-preview.md); rỗng = tắt.
+      OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
     depends_on:
       api:
         condition: service_healthy
@@ -439,6 +443,26 @@ services:
       - '50000-50100:50000-50100/udp'
     init: true
     restart: unless-stopped
+
+  # Chuyển tệp Office đời cũ sang PDF để xem trước (Gotenberg/LibreOffice, docs/office-preview.md). Chỉ trong mạng nội bộ: không `ports`.
+  office-preview:
+    build:
+      context: ../..
+      dockerfile: infrastructure/office-preview/Dockerfile
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=512m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
 
   realtime-api:
     build:

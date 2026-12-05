@@ -173,6 +173,9 @@ services:
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
       WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
       FIREBASE_SERVICE_ACCOUNT: ${FIREBASE_SERVICE_ACCOUNT:-}
+      # Xem trước tệp Office đời cũ (.doc, .xls, .ppt...) bằng cách chuyển sang PDF ở service `office-preview` (docs/office-preview.md).
+      # Đặt OFFICE_PREVIEW_URL rỗng trên Coolify để TẮT (tệp vẫn tải về như cũ); không đặt thì dùng service nội bộ dưới đây.
+      OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
     depends_on:
       migrator:
         condition: service_completed_successfully
@@ -291,6 +294,8 @@ services:
       INVENTORY_API_URL: http://inventory-api:3336/api/inventory
       MAINTENANCE_API_URL: http://maintenance-api:3335/api/maintenance
       CORRESPONDENCE_API_URL: http://correspondence-api:3345/api/correspondence
+      # Xem trước tệp Office đời cũ của tab Tài liệu và trao đổi công việc qua bản PDF (docs/office-preview.md); rỗng = tắt.
+      OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
     depends_on:
       api:
         condition: service_healthy
@@ -439,6 +444,29 @@ services:
       - '50000-50100:50000-50100/udp'
     init: true
     restart: unless-stopped
+
+  # Chuyển tệp Office đời cũ sang PDF để xem trước (Gotenberg/LibreOffice, docs/office-preview.md). CHỈ trong mạng nội bộ của stack:
+  # không `ports`, không qua gateway; api và workspace-api gọi http://office-preview:3000. Không service nào `depends_on` nó: tắt hay
+  # lỗi chỉ làm xem trước Office báo "hãy tải về", phần còn lại của ERP không đổi. Có trần tài nguyên để VPS dùng chung không bị nghẹt
+  # (LibreOffice chỉ khởi động khi có tệp cần chuyển và tự tắt sau 2 phút rảnh).
+  office-preview:
+    <<: *production-image
+    image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:office-preview-${IMAGE_TAG:-production}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=512m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    cpu_shares: 256
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
 
   notification-worker:
     <<: *production-image
