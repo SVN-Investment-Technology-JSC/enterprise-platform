@@ -1,4 +1,4 @@
-import type { CallAck, CallErrorCode, CallState, CallTokenResponse } from '@enterprise-platform/contracts-realtime';
+import { CALL_MEETING_JOIN_CLIENT_EVENT, type CallAck, type CallErrorCode, type CallState, type CallTokenResponse } from '@enterprise-platform/contracts-realtime';
 import { authFetch, requestRealtime } from '@enterprise-platform/shared-ui';
 
 /**
@@ -10,7 +10,7 @@ import { authFetch, requestRealtime } from '@enterprise-platform/shared-ui';
 /** Core API (có DB công ty): tạo / liệt kê / tra theo mã / thu hồi cuộc họp (`docs/meeting-link-api.md` mục 1). */
 export const MEETINGS_API_ROOT = '/api/platform/v1/meetings';
 /** Sự kiện socket vào phòng họp (`docs/meeting-link-api.md` mục 2; hằng `CALL_MEETING_JOIN_CLIENT_EVENT` của máy chủ). Trả `CallAck`; thẻ LiveKit xin ở `POST calls/:id/token` như cuộc gọi. */
-export const MEETING_JOIN_EVENT = 'meeting.join';
+export const MEETING_JOIN_EVENT = CALL_MEETING_JOIN_CLIENT_EVENT;
 /** Cửa sổ họp là trang mới nên socket realtime thường chưa nối lúc bấm Tham gia: thử lại ngần này lần (mỗi 400 ms) trước khi báo mất mạng. */
 const JOIN_RETRIES = 30;
 const JOIN_RETRY_MS = 400;
