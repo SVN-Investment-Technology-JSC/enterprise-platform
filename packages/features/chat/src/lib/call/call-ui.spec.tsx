@@ -395,3 +395,38 @@ describe('CallErrorBoundary', () => {
     spy.mockRestore();
   });
 });
+
+describe('useRingback (nhạc chờ cho người gọi)', () => {
+  it('chỉ phát khi đang chờ người kia bắt máy: tạo AudioContext, đóng khi tắt', () => {
+    const closes = jest.fn(async () => undefined);
+    const oscillators: unknown[] = [];
+    class FakeContext {
+      currentTime = 0;
+      destination = {};
+      resume = async () => undefined;
+      close = closes;
+      createGain() {
+        return { gain: { value: 0, exponentialRampToValueAtTime: jest.fn(), setValueAtTime: jest.fn() }, connect: () => ({ connect: jest.fn() }) };
+      }
+      createOscillator() {
+        const node = { frequency: { value: 0 }, connect: () => ({ connect: jest.fn() }), start: jest.fn(), stop: jest.fn() };
+        oscillators.push(node);
+        return node;
+      }
+    }
+    (window as unknown as { AudioContext: unknown }).AudioContext = FakeContext;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { useRingback } = require('./call-incoming') as typeof import('./call-incoming');
+    const Probe = ({ active }: { active: boolean }) => {
+      useRingback(active);
+      return null;
+    };
+    const { rerender } = render(<Probe active={false} />);
+    expect(oscillators).toHaveLength(0);
+    rerender(<Probe active />);
+    expect(oscillators).toHaveLength(2);
+    rerender(<Probe active={false} />);
+    expect(closes).toHaveBeenCalled();
+    delete (window as unknown as { AudioContext?: unknown }).AudioContext;
+  });
+});
