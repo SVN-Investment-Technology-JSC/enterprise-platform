@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { CalendarDays, Check, ChevronDown, ChevronUp, ChevronsUpDown, Eye, MoreHorizontal } from 'lucide-react';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { contextMenuHandler, copyItem } from '@enterprise-platform/shared-ui/context-menu';
 import { Button } from '../button';
 import { OnBehalfName } from '../on-behalf-name';
 import { KindIcon, StatusIcon } from './approval-kind';
@@ -266,11 +267,37 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
     }
   };
 
+  const approveLabel = `Duyệt đơn của ${r.employeeName}`;
+  // Menu chuột phải của dòng: cùng thao tác và cùng điều kiện quyền như nút trên dòng và menu "...". "Duyệt" bấm hộ đúng nút
+  // Duyệt để vẫn qua hộp xác nhận như bấm tay.
+  const copyName = copyItem('copy-name', 'Sao chép tên nhân viên', r.employeeName);
+  const onContextMenu = contextMenuHandler((request) => ({
+    id: 'approval',
+    title: `Đơn của ${r.employeeName}`,
+    items: [
+      { id: 'open', label: 'Xem chi tiết', onSelect: () => props.onOpen(r) },
+      act
+        ? {
+            id: 'approve',
+            label: 'Duyệt',
+            disabled: props.busy,
+            onSelect: () =>
+              Array.from(request.target.closest('tr')?.querySelectorAll('button') ?? [])
+                .find((button) => button.getAttribute('aria-label') === approveLabel)
+                ?.click(),
+          }
+        : null,
+      ...menuItems.map((item) => ({ id: item.key, label: item.label, danger: item.key === 'reject', disabled: props.busy, onSelect: item.run })),
+      copyName ? { ...copyName, separatorBefore: true } : null,
+    ],
+  }));
+
   return (
     <tr
       data-testid={`approval-row-${r.id}`}
       tabIndex={0}
       onClick={() => props.onOpen(r)}
+      onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}
       className="cursor-pointer border-b border-slate-100 align-middle outline-none transition-colors hover:bg-slate-50 focus-visible:bg-blue-50/60"
     >
@@ -367,7 +394,7 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
             >
               <Button
                 disabled={props.busy}
-                aria-label={`Duyệt đơn của ${r.employeeName}`}
+                aria-label={approveLabel}
                 className="h-9 shrink-0 gap-1.5 border-0 bg-blue-50 px-3 text-[14px] font-semibold text-blue-700 hover:bg-blue-100"
               >
                 <Check className="size-4" />

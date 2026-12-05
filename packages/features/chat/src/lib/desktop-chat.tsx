@@ -22,7 +22,10 @@ import { Loader2, MessageCircle, RefreshCw } from 'lucide-react';
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAssistantAvailable } from './assistant-pane';
 import { ChatApiError, chatApi } from './chat-api';
+import { CallProvider } from './call/call-context';
+import { CallLayer } from './call/call-layer';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
+import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './desktop-chat.module.scss';
 
@@ -195,6 +198,7 @@ function DesktopChatReady({
       >
         <SessionKeepAlive />
         <ChatProvider me={me} surface="page" visible={visible} quiet={Boolean(host)} workDetail={workDetail}>
+          <ChatContextMenuBridge />
           <DesktopChatSync
             host={host}
             embed={location.embed}
@@ -205,7 +209,10 @@ function DesktopChatReady({
             setDetailId={setDetailId}
             detailAck={detailAck}
           />
-          <ChatPanel variant="page" tabs={!location.embed} />
+          <CallProvider me={me.userId}>
+            <ChatPanel variant="page" tabs={!location.embed} />
+            <CallLayer />
+          </CallProvider>
         </ChatProvider>
       </NotificationProvider>
     </ChatErrorBoundary>

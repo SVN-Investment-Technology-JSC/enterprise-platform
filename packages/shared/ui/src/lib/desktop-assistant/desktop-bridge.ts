@@ -49,7 +49,12 @@ export type DesktopBridgeOutbound =
    */
   | { readonly type: 'doc-drag'; readonly payload: string | null }
   /** Trang chat: tenant có phân hệ Trợ lý hay không (gửi sau `ready`, khi biết); app hiện/ẩn tab Trợ lý AI. */
-  | { readonly type: 'assistant'; readonly available: boolean };
+  | { readonly type: 'assistant'; readonly available: boolean }
+  /**
+   * Cuộc gọi (5m): `incoming` có cuộc gọi đến đang đổ chuông (app hiện cửa sổ chat lên trước và báo), `active` đang trong cuộc gọi (app
+   * không tự thu cửa sổ khi bấm ra ngoài), `idle` không còn cuộc gọi nào. Kèm tên người gọi để app hiện trong thông báo.
+   */
+  | { readonly type: 'call'; readonly state: 'incoming' | 'active' | 'idle'; readonly from?: string };
 
 /** App → trang. */
 export type DesktopBridgeInbound =

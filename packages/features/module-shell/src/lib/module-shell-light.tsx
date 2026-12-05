@@ -37,6 +37,7 @@ import {
   SearchFallback,
   SettingsFallback,
 } from './shell-icons';
+import { useShellContextMenu } from './shell-context-menu';
 import { goBack, useCanGoBack } from './use-can-go-back';
 import { initialsOfName, useShellSession } from './use-shell-session';
 import styles from './module-shell-light.module.scss';
@@ -91,6 +92,7 @@ export function ModuleShellLight<TViewId extends string = string>(
     ...(props.crumbs ?? []).map((label) => ({ label })),
   ];
   const { onQuickSearch } = props;
+  useShellContextMenu({ nav: props.nav, view: props.view, onViewChange: props.onViewChange, onQuickSearch });
 
   /**
    * Độ rộng thanh bên do người dùng kéo. `undefined` nghĩa là chưa đụng tới,
@@ -448,7 +450,7 @@ export function ModuleShellLight<TViewId extends string = string>(
               ))}
             </nav>
             )}
-            {props.actions ? <div className={styles.actions}>{props.actions}</div> : null}
+            {props.actions ? <div className={styles.actions} data-ctx-page-actions="">{props.actions}</div> : null}
           </div>
           )}
 

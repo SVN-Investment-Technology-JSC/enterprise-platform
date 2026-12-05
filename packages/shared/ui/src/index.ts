@@ -44,3 +44,4 @@ export * from './lib/desktop-assistant/desktop-embed';
 export * from './lib/desktop-assistant/desktop-switch-account';
 export * from './lib/open-in-app/open-in-app';
 export * from './lib/open-in-app/open-in-app-prompt';
+export * from './lib/context-menu';

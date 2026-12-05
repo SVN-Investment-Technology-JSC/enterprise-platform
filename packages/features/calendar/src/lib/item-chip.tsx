@@ -1,5 +1,6 @@
 'use client';
 
+import { contextMenuHandler, copyItem } from '@enterprise-platform/shared-ui/context-menu';
 import type { MouseEvent } from 'react';
 import type { DisplayItem } from './calendar-layout';
 import { itemStartLabel, itemTarget, itemTimeLabel, itemTitle, readableTextColor, safeColor, subjectLabel } from './item-view';
@@ -32,6 +33,16 @@ export function ItemChip({
     event.stopPropagation();
     if (interactive) onOpen(item);
   };
+  // Menu chuột phải của mục lịch: xem chi tiết (như bấm), sao chép tiêu đề và dòng đầy đủ (giờ - tiêu đề - người - phòng).
+  const onContextMenu = contextMenuHandler(() => ({
+    id: 'calendar-item',
+    title,
+    items: [
+      interactive ? { id: 'open', label: 'Xem chi tiết', onSelect: () => onOpen(item) } : null,
+      copyItem('copy-title', 'Sao chép tiêu đề', title),
+      copyItem('copy-full', 'Sao chép thời gian và nội dung', full),
+    ],
+  }));
   return variant === 'bar' ? (
     <button
       type="button"
@@ -40,12 +51,13 @@ export function ItemChip({
       title={full}
       aria-disabled={!interactive}
       onClick={click}
+      onContextMenu={onContextMenu}
     >
       {subject ? <span className={styles.chipSubject}>{subject}</span> : null}
       <span className={styles.chipText}>{text}</span>
     </button>
   ) : (
-    <button type="button" className={`${styles.line} ${item.masked ? styles.masked : ''}`} title={full} aria-disabled={!interactive} onClick={click}>
+    <button type="button" className={`${styles.line} ${item.masked ? styles.masked : ''}`} title={full} aria-disabled={!interactive} onClick={click} onContextMenu={onContextMenu}>
       <span className={styles.lineDot} style={{ background: color }} aria-hidden />
       {subject ? <span className={styles.chipSubject}>{subject}</span> : null}
       <span className={styles.chipText}>{text}</span>

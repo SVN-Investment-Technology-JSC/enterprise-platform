@@ -1,0 +1,313 @@
+import type { ChatConversationView } from '@enterprise-platform/contracts-chat';
+import type { CallState } from '@enterprise-platform/contracts-realtime';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { CallButtons } from './call-button';
+import { CallPreJoin } from './call-prejoin';
+import { IncomingCallDialog } from './call-incoming';
+import { CallWindow } from './call-window';
+import type { CallController, CallSnapshot } from './call-controller';
+import { NO_DEVICES } from './call-media';
+
+const stops: string[] = [];
+const fakeTrack = (kind: string) => ({ kind, stop: () => void stops.push(kind), enabled: true });
+class FakeStream {
+  constructor(private readonly tracks: ReturnType<typeof fakeTrack>[]) {}
+  getTracks() {
+    return this.tracks;
+  }
+  getAudioTracks() {
+    return this.tracks.filter((track) => track.kind === 'audio');
+  }
+  getVideoTracks() {
+    return this.tracks.filter((track) => track.kind === 'video');
+  }
+}
+(globalThis as unknown as { MediaStream: unknown }).MediaStream = FakeStream;
+
+const mockOpen = jest.fn();
+jest.mock('./call-media', () => ({
+  ...jest.requireActual('./call-media'),
+  openPreviewStream: (options: unknown) => mockOpen(options),
+  mediaSupported: () => true,
+  listDevices: async () => ({ mics: [{ deviceId: 'm1', kind: 'audioinput', label: 'Micro tai nghe' }], cameras: [{ deviceId: 'c1', kind: 'videoinput', label: 'Camera HD' }], speakers: [] }),
+  watchLevel: () => () => undefined,
+  playTestTone: jest.fn(async () => undefined),
+}));
+jest.mock('../user-avatar', () => ({ UserAvatar: ({ name }: { name?: string }) => <span>{name}</span> }));
+jest.mock('../people-directory', () => ({ usePeople: () => ({ people: [], byId: new Map() }) }));
+jest.mock('../member-picker', () => ({ MemberPicker: () => <div>Chọn người</div> }));
+
+const mockUseCall = jest.fn();
+jest.mock('./call-context', () => ({ useCall: () => mockUseCall() }));
+
+const nameOf = (id: string) => ({ me: 'Tôi', peer: 'Bình', third: 'Chi' })[id] ?? 'Người dùng';
+
+beforeEach(() => {
+  stops.length = 0;
+  mockOpen.mockReset();
+  Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query: jest.fn(async () => ({ state: 'granted' })) } });
+});
+afterEach(() => cleanup());
+
+const deny = () => Object.assign(new Error('denied'), { name: 'NotAllowedError' });
+
+describe('CallPreJoin: xem trước thiết bị', () => {
+  const intent = { kind: 'start', conversationId: 'c', media: 'video', title: 'Bình' } as const;
+  const base = { intent, prefs: { micOn: true, cameraOn: true }, devices: NO_DEVICES, nameOf, onConfirm: jest.fn(), onCancel: jest.fn() };
+
+  it('quyền đã có: xem trước ngay; vào thì tắt luồng xem trước trước và gửi đúng lựa chọn', async () => {
+    mockOpen.mockImplementation(async (options: { mic?: unknown }) => new FakeStream([fakeTrack(options.mic ? 'audio' : 'video')]));
+    const onConfirm = jest.fn();
+    render(<CallPreJoin {...base} onConfirm={onConfirm} />);
+    await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Gọi video' }));
+    expect(onConfirm).toHaveBeenCalledWith({ micOn: true, cameraOn: true });
+    expect(stops.sort()).toEqual(['audio', 'video']);
+  });
+
+  it('quyền chưa cấp: giải thích bằng tiếng Việt trước, chỉ xin khi người dùng bấm', async () => {
+    (navigator.permissions.query as jest.Mock).mockResolvedValue({ state: 'prompt' });
+    mockOpen.mockImplementation(async () => new FakeStream([fakeTrack('audio')]));
+    render(<CallPreJoin {...base} prefs={{ micOn: true, cameraOn: false }} />);
+    expect(await screen.findByText(/ứng dụng cần dùng micro và camera/)).toBeTruthy();
+    expect(mockOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Bật micro và camera' }));
+    await waitFor(() => expect(mockOpen).toHaveBeenCalled());
+  });
+
+  it('bị từ chối quyền: hướng dẫn mở lại quyền trên trình duyệt; vào được mà không dùng mic/camera', async () => {
+    mockOpen.mockRejectedValue(deny());
+    const onConfirm = jest.fn();
+    render(<CallPreJoin {...base} onConfirm={onConfirm} />);
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts[0]!.textContent).toContain('Chưa có quyền dùng micro');
+    expect(alerts[0]!.textContent).toContain('biểu tượng ổ khoá');
+    fireEvent.click(screen.getByRole('button', { name: 'Vào mà không dùng mic/camera' }));
+    expect(onConfirm).toHaveBeenCalledWith({ micOn: false, cameraOn: false });
+  });
+
+  it('trong trợ lý: hướng dẫn theo Cài đặt Windows, không nói tới thanh địa chỉ trình duyệt', async () => {
+    mockOpen.mockRejectedValue(deny());
+    render(<CallPreJoin {...base} inAssistant />);
+    const alert = (await screen.findAllByRole('alert'))[0]!;
+    expect(alert.textContent).toContain('Cài đặt Windows');
+    expect(alert.textContent).not.toContain('thanh địa chỉ');
+  });
+
+  it('thiếu camera nhưng có micro: vẫn vào với micro, camera bị tắt; báo rõ không tìm thấy camera', async () => {
+    mockOpen.mockImplementation(async (options: { mic?: unknown }) => {
+      if (options.mic) return new FakeStream([fakeTrack('audio')]);
+      throw Object.assign(new Error('x'), { name: 'NotFoundError' });
+    });
+    const onConfirm = jest.fn();
+    render(<CallPreJoin {...base} onConfirm={onConfirm} />);
+    expect((await screen.findAllByRole('alert'))[0]!.textContent).toContain('Không tìm thấy camera');
+    fireEvent.click(screen.getByRole('button', { name: 'Gọi video' }));
+    expect(onConfirm).toHaveBeenCalledWith({ micOn: true, cameraOn: false });
+  });
+
+  it('thiết bị bị ứng dụng khác chiếm: nói rõ và có nút Thử lại', async () => {
+    mockOpen.mockRejectedValue(Object.assign(new Error('x'), { name: 'NotReadableError' }));
+    render(<CallPreJoin {...base} prefs={{ micOn: true, cameraOn: false }} />);
+    expect((await screen.findAllByRole('alert'))[0]!.textContent).toContain('đang được ứng dụng khác sử dụng');
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  });
+
+  it('tắt/bật micro và camera trước khi vào, có thanh đo mic và nút thử loa', async () => {
+    mockOpen.mockImplementation(async () => new FakeStream([fakeTrack('audio')]));
+    const onConfirm = jest.fn();
+    render(<CallPreJoin {...base} prefs={{ micOn: true, cameraOn: false }} intent={{ kind: 'start', conversationId: 'c', media: 'audio', title: 'Bình' }} onConfirm={onConfirm} />);
+    await waitFor(() => expect(mockOpen).toHaveBeenCalled());
+    expect(screen.getByRole('meter', { name: 'Mức âm thanh micro' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thử loa' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt micro' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gọi thoại' }));
+    expect(onConfirm).toHaveBeenCalledWith({ micOn: false, cameraOn: false });
+  });
+
+  it('cuộc gọi đến: nút là "Tham gia", tiêu đề nêu người gọi; Huỷ gọi onCancel', async () => {
+    mockOpen.mockImplementation(async () => new FakeStream([fakeTrack('audio')]));
+    const call = { callId: 'k', initiatorId: 'peer', media: 'audio' } as CallState;
+    const onCancel = jest.fn();
+    render(<CallPreJoin {...base} intent={{ kind: 'accept', call }} onCancel={onCancel} />);
+    expect(screen.getByText('Bình đang gọi bạn')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tham gia' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }));
+    expect(onCancel).toHaveBeenCalled();
+  });
+});
+
+describe('IncomingCallDialog', () => {
+  const incoming = {
+    call: { callId: 'k', initiatorId: 'peer', media: 'video', participants: [{ userId: 'peer' }, { userId: 'me' }, { userId: 'third' }] } as unknown as CallState,
+    ringTimeoutMs: 45_000,
+    receivedAt: 0,
+  };
+  it('hiện người gọi, loại cuộc gọi và số người; ba lối: nhận, từ chối, xem trước rồi nhận', () => {
+    const onAccept = jest.fn();
+    const onDecline = jest.fn();
+    const onPreview = jest.fn();
+    render(<IncomingCallDialog incoming={incoming} nameOf={nameOf} onAccept={onAccept} onDecline={onDecline} onPreview={onPreview} />);
+    const dialog = screen.getByRole('alertdialog', { name: 'Cuộc gọi video đến từ Bình' });
+    expect(dialog.textContent).toContain('nhóm (và 1 người khác)');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Nhận/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /Từ chối/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /Xem trước/ }));
+    expect([onAccept, onDecline, onPreview].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+  });
+});
+
+describe('CallButtons', () => {
+  const conversation = (over: Partial<ChatConversationView> = {}) => ({ id: 'conv', kind: 'direct', memberCount: 2, ...over }) as ChatConversationView;
+  it('không hiện ở cuộc chung toàn công ty, và khi tính năng chưa bật', () => {
+    mockUseCall.mockReturnValue({ snapshot: { enabled: true, phase: 'idle', incoming: null, maxParticipants: 50 }, controller: {} });
+    const { container, rerender } = render(<CallButtons conversation={conversation({ kind: 'company' })} title="Công ty" />);
+    expect(container.textContent).toBe('');
+    mockUseCall.mockReturnValue({ snapshot: { enabled: false, phase: 'idle', incoming: null, maxParticipants: 50 }, controller: {} });
+    rerender(<CallButtons conversation={conversation()} title="Bình" />);
+    expect(screen.queryByRole('button', { name: 'Gọi thoại' })).toBeNull();
+  });
+
+  it('bấm gọi chỉ mở màn xem trước đúng loại; nhóm quá đông hoặc đang trong cuộc gọi thì khoá', () => {
+    const beginStart = jest.fn();
+    mockUseCall.mockReturnValue({ snapshot: { enabled: true, phase: 'idle', incoming: null, maxParticipants: 5 }, controller: { beginStart } });
+    const { rerender } = render(<CallButtons conversation={conversation()} title="Bình" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Gọi video' }));
+    expect(beginStart).toHaveBeenCalledWith('conv', 'video', 'Bình');
+    rerender(<CallButtons conversation={conversation({ kind: 'group', memberCount: 9 })} title="Nhóm" />);
+    expect((screen.getByRole('button', { name: 'Gọi thoại' }) as HTMLButtonElement).disabled).toBe(true);
+    mockUseCall.mockReturnValue({ snapshot: { enabled: true, phase: 'in-call', incoming: null, maxParticipants: 50 }, controller: { beginStart } });
+    rerender(<CallButtons conversation={conversation()} title="Bình" />);
+    expect((screen.getByRole('button', { name: 'Gọi video' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('CallWindow', () => {
+  const call: CallState = {
+    callId: 'k',
+    conversationId: 'conv',
+    media: 'video',
+    initiatorId: 'me',
+    hostId: 'me',
+    mode: 'room',
+    status: 'active',
+    participants: [
+      { userId: 'me', status: 'joined' },
+      { userId: 'peer', status: 'joined' },
+      { userId: 'third', status: 'invited' },
+    ],
+    maxParticipants: 50,
+    startedAt: '2026-12-05T03:00:00.000Z',
+    answeredAt: '2026-12-05T03:00:05.000Z',
+  };
+  const view = (identity: string, over = {}) => ({ identity, name: identity, isLocal: identity === 'me', speaking: false, micOn: true, cameraOn: false, screenOn: false, hand: false, ...over });
+  const snapshot = (over: Partial<CallSnapshot> = {}): CallSnapshot =>
+    ({
+      enabled: true,
+      maxParticipants: 50,
+      me: 'me',
+      phase: 'in-call',
+      call,
+      incoming: null,
+      preview: null,
+      prefs: { micOn: true, cameraOn: false },
+      devices: NO_DEVICES,
+      error: null,
+      notice: null,
+      ended: null,
+      connection: 'connected',
+      participants: [view('me'), view('peer', { micOn: false, hand: true })],
+      activeSpeakers: [],
+      micOn: true,
+      cameraOn: false,
+      screenOn: false,
+      handUp: false,
+      layout: 'grid',
+      pinned: null,
+      chat: [],
+      unreadChat: 0,
+      isHost: true,
+      nameOf,
+      ...over,
+    }) as CallSnapshot;
+  const controller = () =>
+    ({
+      toggleMic: jest.fn(),
+      toggleCamera: jest.fn(),
+      toggleScreen: jest.fn(),
+      toggleHand: jest.fn(),
+      hangup: jest.fn(),
+      endForAll: jest.fn(),
+      moderate: jest.fn(),
+      setLayout: jest.fn(),
+      pin: jest.fn(),
+      setChatOpen: jest.fn(),
+      sendChat: jest.fn(),
+      addPeople: jest.fn(),
+      switchDevice: jest.fn(),
+    }) as unknown as CallController & Record<string, jest.Mock>;
+
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: jest.fn(), getUserMedia: jest.fn(), enumerateDevices: jest.fn(async () => []) } });
+  });
+
+  it('vẽ mọi người kể cả người đang được gọi; các nút điều khiển gọi đúng thao tác', () => {
+    const c = controller();
+    render(<CallWindow snapshot={snapshot()} controller={c} />);
+    expect(screen.getByTestId('tile-me')).toBeTruthy();
+    expect(screen.getByTestId('tile-peer')).toBeTruthy();
+    expect(screen.getByText(/Chi · Đang gọi/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt micro' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bật camera' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chia sẻ màn hình' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Giơ tay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rời cuộc gọi' }));
+    expect(['toggleMic', 'toggleCamera', 'toggleScreen', 'toggleHand', 'hangup'].map((name) => c[name]!.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
+  });
+
+  it('chủ phòng thấy lệnh quản trị (tắt mic, chuyển quyền, mời ra, kết thúc cho tất cả); người thường thì không', () => {
+    const c = controller();
+    const { rerender } = render(<CallWindow snapshot={snapshot()} controller={c} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Người tham gia' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt micro của Bình' }));
+    expect(c['moderate']).toHaveBeenCalledWith('peer', 'mute');
+    fireEvent.click(screen.getByRole('button', { name: /Mời .* ra khỏi phòng/ }));
+    expect(c['moderate']).toHaveBeenCalledWith('peer', 'kick');
+    fireEvent.click(screen.getByRole('button', { name: 'Kết thúc cho tất cả' }));
+    expect(c['endForAll']).toHaveBeenCalled();
+    rerender(<CallWindow snapshot={snapshot({ isHost: false })} controller={c} />);
+    expect(screen.queryByRole('button', { name: /Mời .* ra khỏi phòng/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Kết thúc cho tất cả' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mời thêm người' })).toBeNull();
+  });
+
+  it('chia sẻ màn hình của người khác thành khung chính; chế độ diễn giả và ghim', () => {
+    const c = controller();
+    render(<CallWindow snapshot={snapshot({ participants: [view('me'), view('peer', { screenOn: true, screenTrack: { attach: jest.fn(() => document.createElement('video')), detach: jest.fn() } })] })} controller={c} />);
+    expect(screen.getByTestId('tile-peer-screen')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Chuyển sang chế độ diễn giả' }));
+    expect(c['setLayout']).toHaveBeenCalledWith('speaker');
+  });
+
+  it('chat trong cuộc gọi: gửi tin, hiện tin; báo số tin chưa đọc khi khung đóng', () => {
+    const c = controller();
+    render(<CallWindow snapshot={snapshot({ unreadChat: 2, chat: [{ id: '1', from: 'peer', text: 'Chào mọi người', at: 'now' }] })} controller={c} />);
+    expect(screen.getByLabelText('2 tin chưa đọc')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat trong cuộc gọi' }));
+    expect(screen.getByText('Chào mọi người')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tin nhắn trong cuộc gọi'), { target: { value: 'Xin chào' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+    expect(c['sendChat']).toHaveBeenCalledWith('Xin chào');
+  });
+
+  it('mất kết nối: hiện cảnh báo đang nối lại; thu nhỏ thành thanh nhỏ vẫn tắt mic/rời được', () => {
+    const c = controller();
+    render(<CallWindow snapshot={snapshot({ connection: 'reconnecting' })} controller={c} />);
+    expect(screen.getByText('Mất kết nối, đang nối lại...')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thu nhỏ cuộc gọi' }));
+    expect(screen.getByRole('region', { name: 'Cuộc gọi đang diễn ra' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Rời cuộc gọi' }));
+    expect(c['hangup']).toHaveBeenCalled();
+    act(() => undefined);
+  });
+});

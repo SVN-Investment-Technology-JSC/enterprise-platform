@@ -4,6 +4,8 @@
 //! - Cầu nối 5a: trang gửi `window.chrome.webview.postMessage(obj)` → đọc bằng `WebMessageAsJson` (wry chỉ đọc chuỗi nên tự gắn),
 //!   chỉ nhận tin từ đúng gốc ERP. App → trang: `PostWebMessageAsJson` (trang nhận `e.data` là đối tượng).
 //! - Kéo thả tệp: KHÔNG gắn drag-drop handler của wry (nó thay IDropTarget của WebView2 và chặn kéo thả HTML), để tệp tới được trang.
+//! - Cuộc gọi: micro/camera cấp thẳng cho trang ERP (không hiện hộp hỏi của WebView2 mỗi lần), mọi quyền khác của gốc lạ bị từ chối; chia sẻ màn hình
+//!   dùng hộp chọn của WebView2 (`getDisplayMedia`), xem docs/internal-calls.md.
 //! - Tải tệp: hộp "Lưu thành" của Windows (mặc định Downloads), xong thì toast "Mở".
 //! - Bản phát hành: tắt DevTools (F12, menu "Inspect").
 
@@ -16,8 +18,11 @@ use erp_assistant::log;
 use erp_assistant::route::page_navigation;
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
-use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2WebMessageReceivedEventArgs};
-use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2WebMessageReceivedEventArgs, COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+};
+use webview2_com::{take_pwstr, PermissionRequestedEventHandler, WebMessageReceivedEventHandler};
 use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::HWND;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -149,6 +154,7 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .build_as_child(window)
         .map_err(|error| format!("không tạo được WebView của trang từ xa: {error}"))?;
     attach_bridge(&webview, base, kind, proxy);
+    attach_permissions(&webview, base);
     Ok(webview)
 }
 
@@ -174,6 +180,33 @@ fn attach_bridge(webview: &WebView, base: &str, kind: Remote, proxy: EventLoopPr
     let mut token = 0i64;
     if let Err(error) = unsafe { core.add_WebMessageReceived(&handler, &mut token) } {
         log::warn(&format!("không gắn được cầu nối của trang: {error}"));
+    }
+}
+
+/// Quyền thiết bị cho cuộc gọi: gốc ERP được dùng micro và camera ngay (người dùng đã bấm Gọi/Nhận và xem màn xem trước của trang; Windows vẫn có công
+/// tắt quyền riêng tư của micro/camera); mọi yêu cầu quyền từ gốc KHÁC bị từ chối. Quyền khác của gốc ERP (clipboard...) giữ nguyên cách xử lý
+/// sẵn có của wry (không đặt lại ở đây).
+fn attach_permissions(webview: &WebView, base: &str) {
+    let core: ICoreWebView2 = webview.webview();
+    let origin = origin_of(base);
+    let handler = PermissionRequestedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2PermissionRequestedEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut uri = PWSTR::null();
+        unsafe { args.Uri(&mut uri)? };
+        let uri = take_pwstr(uri);
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+        unsafe { args.PermissionKind(&mut kind)? };
+        let ours = origin.is_some() && origin_of(&uri) == origin;
+        if !ours {
+            unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)? };
+        } else if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+            unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)? };
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(error) = unsafe { core.add_PermissionRequested(&handler, &mut token) } {
+        log::warn(&format!("không gắn được xử lý quyền thiết bị: {error}"));
     }
 }
 

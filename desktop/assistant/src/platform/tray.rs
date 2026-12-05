@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
-use erp_assistant::chat::{chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, ChatTab, ChatTarget, DocDrag};
+use erp_assistant::chat::{chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, CallBridgeState, ChatTab, ChatTarget, DocDrag};
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
@@ -127,6 +127,8 @@ enum FallbackAction {
 
 struct App {
     core: Core,
+    /// Trang chat báo đang có cuộc gọi (đang gọi hoặc đổ chuông): khung chat không tự thu khi bấm ra ngoài.
+    call_active: bool,
     base_url: String,
     proxy: EventLoopProxy<UserEvent>,
     icon_path: Option<std::path::PathBuf>,
@@ -682,6 +684,10 @@ impl App {
     }
 
     fn panel_event(&mut self, target: &EventLoopWindowTarget<UserEvent>, event: PanelEvent) {
+        // Đang trong cuộc gọi (hoặc đang đổ chuông): bấm sang cửa sổ khác không thu khung chat (thu bằng nút X / Esc vẫn được, cuộc gọi tiếp tục).
+        if self.call_active && matches!(event, PanelEvent::ClickOutside) {
+            return;
+        }
         let opening = matches!(event, PanelEvent::Show(_) | PanelEvent::OpenChat(_) | PanelEvent::BubbleClick);
         if opening && !self.ensure_panel(target) {
             // Chưa có WebView2: hỏi chuyển tài khoản bằng hộp thoại của Windows (nếu đang chờ), còn lại menu rút gọn ở biểu tượng.
@@ -1140,6 +1146,14 @@ impl App {
                         self.refresh();
                         return;
                     }
+                    // Cuộc gọi trong trang chat: đổ chuông thì hiện khung chat lên (trang tự vẽ hộp thoại Nhận/Từ chối); đang gọi thì khung không tự thu.
+                    BridgeMessage::Call { state, .. } => {
+                        self.call_active = !matches!(state, CallBridgeState::Idle);
+                        if matches!(state, CallBridgeState::Incoming) {
+                            self.panel_event(target, PanelEvent::Show(None));
+                        }
+                        return;
+                    }
                     // Chat công việc đang chọn công việc nào: mở/đóng khung chi tiết bên trái.
                     BridgeMessage::WorkDetail { work_item_id } => {
                         let id = work_item_id.clone();
@@ -1463,6 +1477,7 @@ pub fn run() {
     panel.pinned = pinned;
     let app = App {
         core,
+        call_active: false,
         base_url,
         proxy: proxy.clone(),
         icon_path,

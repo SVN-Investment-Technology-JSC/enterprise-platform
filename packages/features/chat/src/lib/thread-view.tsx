@@ -23,6 +23,7 @@ import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
 import { directDisplayName, useContactAlias } from './contact-aliases';
 import { ChatReminders, type ReminderDraft } from './chat-reminders';
 import { coreReminderAdapter } from './chat-reminders-api';
+import { CallButtons } from './call/call-button';
 import { ConversationAvatar } from './conversation-avatar';
 import { ConversationInfoPanel } from './conversation-info';
 import { ForwardDialog } from './forward-dialog';
@@ -552,6 +553,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               {subtitle}
             </span>
           </div>
+          <CallButtons conversation={conversation} title={title} />
           <ChatReminders
             adapter={reminderAdapter}
             open={remindersOpen}

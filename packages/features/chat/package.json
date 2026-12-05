@@ -23,6 +23,7 @@
     "@enterprise-platform/contracts-chat": "workspace:*",
     "@enterprise-platform/contracts-realtime": "workspace:*",
     "@enterprise-platform/shared-ui": "workspace:*",
+    "livekit-client": "^2.26.2",
     "lucide-react": "^1.31.0",
     "react": "^19.2.8"
   }
