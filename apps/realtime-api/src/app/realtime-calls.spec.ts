@@ -22,7 +22,24 @@ function setup(options: { maxParticipants?: number; enabled?: boolean } = {}) {
   const timers: { fn: () => void; at: number; cancelled: boolean }[] = [];
   const conversations = new Map<string, ChatTypingRecipients | null>();
   const requests: string[] = [];
+  const mediaCalls: string[] = [];
+  const mediaFailure = { next: false };
+  const tenantPeople = new Set<string>(Object.values(U));
   const store = new InMemoryCallStore(() => clock);
+  const media = {
+    muteParticipant: async (room: string, identity: string) => {
+      if (mediaFailure.next) throw new Error('livekit down');
+      mediaCalls.push(`mute:${room}:${identity}`);
+    },
+    removeParticipant: async (room: string, identity: string) => {
+      if (mediaFailure.next) throw new Error('livekit down');
+      mediaCalls.push(`kick:${room}:${identity}`);
+    },
+    deleteRoom: async (room: string) => void mediaCalls.push(`delete:${room}`),
+  };
+  const directory = {
+    existing: async (_cookie: string | undefined, ids: readonly string[]) => new Set(ids.filter((id) => tenantPeople.has(id))),
+  };
   const calls = new RealtimeCalls(
     store,
     {
@@ -31,6 +48,8 @@ function setup(options: { maxParticipants?: number; enabled?: boolean } = {}) {
         return conversations.get(conversationId) ?? null;
       },
     },
+    media,
+    directory,
     { ringTimeoutMs: 45_000, ...options },
     () => clock,
     (fn, ms) => {
@@ -52,7 +71,7 @@ function setup(options: { maxParticipants?: number; enabled?: boolean } = {}) {
   };
   const to = (userId: string, event: string) => events.filter((e) => e.userId === userId && e.event === event);
   const lastState = (userId: string) => to(userId, 'call.state').at(-1)?.data as CallState | undefined;
-  return { calls, emit, events, conversations, requests, store, advance, to, lastState, timers };
+  return { calls, emit, events, conversations, requests, store, advance, to, lastState, timers, mediaCalls, mediaFailure, tenantPeople };
 }
 
 const ok = (ack: CallAck) => {
@@ -91,8 +110,10 @@ describe('RealtimeCalls: bắt đầu cuộc gọi', () => {
     expect(ack.call.initiatorId).toBe(U.an);
     expect(ack.call.participants).toEqual([
       { userId: U.an, status: 'joined' },
-      { userId: U.binh, status: 'invited' },
+      { userId: U.binh, status: 'invited', invitedAt: expect.any(String) },
     ]);
+    expect(ack.call.hostId).toBe(U.an);
+    expect(ack.call.mode).toBe('pair');
     const incoming = s.to(U.binh, 'call.incoming');
     expect(incoming).toHaveLength(1);
     expect((incoming[0]!.data as { ringTimeoutMs: number }).ringTimeoutMs).toBe(45_000);
@@ -147,12 +168,11 @@ describe('RealtimeCalls: nhận, từ chối, kết thúc, hết giờ chuông',
     return ack.call.callId;
   }
 
-  it('nhận máy: cuộc thành "đang diễn ra", danh sách người đang nghe để người mới gửi offer, mọi người nhận trạng thái mới', async () => {
+  it('nhận máy: cuộc thành "đang diễn ra", mọi người nhận trạng thái mới', async () => {
     const s = setup();
     const callId = await started(s);
     const ack = ok(await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit));
     expect(ack.call.status).toBe('active');
-    expect(ack.peers).toEqual([U.an]);
     expect(s.lastState(U.an)?.participants.find((p) => p.userId === U.binh)?.status).toBe('joined');
     expect(s.lastState(U.binh)?.status).toBe('active');
   });
@@ -233,12 +253,12 @@ describe('RealtimeCalls: nhận, từ chối, kết thúc, hết giờ chuông',
     expect(s.lastState(U.an)?.status).toBe('ended');
   });
 
-  it('nhóm: người vào giữa chừng (đang được mời) vẫn nhận được khi cuộc đang diễn ra', async () => {
+  it('nhóm: người được mời vẫn nhận được khi cuộc đã diễn ra (vào giữa chừng)', async () => {
     const s = setup({ maxParticipants: 4 });
     const callId = await started(s, [U.binh, U.chi]);
     await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit);
     const ack = ok(await s.calls.accept(principal(U.chi), 'sock-chi', { callId }, s.emit));
-    expect(ack.peers?.sort()).toEqual([U.an, U.binh].sort());
+    expect(ack.call.participants.filter((p) => p.status === 'joined').map((p) => p.userId).sort()).toEqual([U.an, U.binh, U.chi].sort());
   });
 
   it('socket ngắt (đóng tab, mất mạng) thì người đó rời cuộc gọi', async () => {
@@ -266,66 +286,162 @@ describe('RealtimeCalls: nhận, từ chối, kết thúc, hết giờ chuông',
   });
 });
 
-describe('RealtimeCalls: chuyển tín hiệu WebRTC', () => {
-  async function active(s: ReturnType<typeof setup>) {
-    s.conversations.set(CONV, { audience: 'members', userIds: [U.binh] });
-    const callId = ok(await s.calls.invite(principal(U.an), 'sock-an', 'c', { conversationId: CONV, media: 'audio' }, s.emit)).call.callId;
-    await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit);
+
+describe('RealtimeCalls: phòng họp (mời thêm, chủ phòng)', () => {
+  async function active(s: ReturnType<typeof setup>, userIds = [U.binh]) {
+    s.conversations.set(CONV, { audience: 'members', userIds });
+    const callId = ok(await s.calls.invite(principal(U.an), 'sock-an', 'c', { conversationId: CONV, media: 'video' }, s.emit)).call.callId;
+    for (const userId of userIds) await s.calls.accept(principal(userId), `sock-${userId}`, { callId }, s.emit);
     return callId;
   }
-  const offer = (callId: string, to: string) => ({ callId, to, kind: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\n' });
+  const room = (callId: string) => `ep-${T}-${callId}`;
 
-  it('offer/answer/candidate chỉ chuyển giữa hai người đang tham gia; người gửi do máy chủ gắn, không lấy từ client', async () => {
+  it('chủ phòng mời thêm người cùng công ty: họ nhận call.incoming, cuộc thành "phòng họp", mọi người thấy trạng thái mới', async () => {
     const s = setup();
     const callId = await active(s);
-    ok(await s.calls.signal(principal(U.binh), 'sock-binh', { ...offer(callId, U.an), from: U.chi }, s.emit));
-    const received = s.to(U.an, 'call.signal');
-    expect(received).toHaveLength(1);
-    expect(received[0]!.data).toMatchObject({ callId, from: U.binh, kind: 'offer' });
-    ok(
-      await s.calls.signal(
-        principal(U.an),
-        'sock-an',
-        { callId, to: U.binh, kind: 'candidate', candidate: { candidate: 'candidate:1 1 udp 1 1.2.3.4 5 typ host', sdpMid: '0', sdpMLineIndex: 0 } },
-        s.emit,
-      ),
-    );
-    expect(s.to(U.binh, 'call.signal')[0]!.data).toMatchObject({ from: U.an, kind: 'candidate' });
+    const ack = ok(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.chi, U.dung] }, s.emit));
+    expect(ack.call.mode).toBe('room');
+    expect(ack.call.participants.filter((p) => p.status === 'invited').map((p) => p.userId).sort()).toEqual([U.chi, U.dung].sort());
+    expect(s.to(U.chi, 'call.incoming')).toHaveLength(1);
+    expect(s.lastState(U.binh)?.participants.find((p) => p.userId === U.chi)?.status).toBe('invited');
   });
 
-  it('người ngoài cuộc, hoặc gửi tới người chưa vào cuộc, hoặc tự gửi cho mình đều bị từ chối', async () => {
+  it('chỉ chủ phòng mới mời thêm; người ngoài công ty, id sai dạng, danh sách rỗng hoặc quá dài bị từ chối', async () => {
+    const s = setup();
+    const callId = await active(s);
+    expect(err(await s.calls.add(principal(U.binh), 'c', { callId, userIds: [U.chi] }, s.emit))).toBe('forbidden');
+    s.tenantPeople.delete(U.chi);
+    expect(err(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.chi] }, s.emit))).toBe('forbidden');
+    expect(err(await s.calls.add(principal(U.an), 'c', { callId, userIds: [] }, s.emit))).toBe('invalid');
+    expect(err(await s.calls.add(principal(U.an), 'c', { callId, userIds: ['khong-phai-uuid'] }, s.emit))).toBe('invalid');
+    expect(err(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.an] }, s.emit))).toBe('invalid');
+    expect(s.to(U.chi, 'call.incoming')).toHaveLength(0);
+  });
+
+  it('không mời được người đang bận ở cuộc khác, và vượt số người tối đa thì từ chối (không để lại dấu bận)', async () => {
+    const s = setup({ maxParticipants: 3 });
+    const callId = await active(s);
+    await s.store.claimUser(T, U.chi, 'other', 60_000);
+    expect(err(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.chi] }, s.emit))).toBe('busy');
+    ok(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.dung] }, s.emit));
+    s.tenantPeople.add(U.em);
+    expect(err(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.em] }, s.emit))).toBe('too_many');
+    expect(await s.store.claimUser(T, U.em, 'new', 1000)).toBeNull();
+  });
+
+  it('người được mời thêm có chuông riêng: nhỡ máy sau 45 giây tính từ lúc được mời, cuộc đang diễn ra không bị kết thúc', async () => {
+    const s = setup();
+    const callId = await active(s);
+    await s.advance(30_000);
+    ok(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.chi] }, s.emit));
+    await s.advance(20_000);
+    expect(s.lastState(U.an)?.participants.find((p) => p.userId === U.chi)?.status).toBe('invited');
+    await s.advance(30_000);
+    const state = s.lastState(U.an)!;
+    expect(state.participants.find((p) => p.userId === U.chi)?.status).toBe('missed');
+    expect(state.status).toBe('active');
+    expect(await s.store.claimUser(T, U.chi, 'new', 1000)).toBeNull();
+  });
+
+  it('phòng họp: chủ phòng ở lại một mình vẫn giữ phòng; cuộc 1-1 thì kết thúc khi còn một người', async () => {
+    const pair = setup();
+    const pairId = await active(pair);
+    await pair.calls.end(principal(U.binh), { callId: pairId }, pair.emit);
+    expect(pair.lastState(U.an)?.status).toBe('ended');
+
+    const s = setup();
+    const callId = await active(s);
+    ok(await s.calls.add(principal(U.an), 'c', { callId, userIds: [U.chi] }, s.emit));
+    await s.calls.accept(principal(U.chi), 'sock-chi', { callId }, s.emit);
+    await s.calls.end(principal(U.binh), { callId }, s.emit);
+    await s.calls.end(principal(U.chi), { callId }, s.emit);
+    expect(s.lastState(U.an)?.status).toBe('active');
+    await s.calls.end(principal(U.an), { callId }, s.emit);
+    expect(s.lastState(U.an)?.status).toBe('ended');
+  });
+
+  it('chủ phòng rời mà còn người khác: quyền chủ phòng chuyển cho người đang nghe đầu tiên', async () => {
+    const s = setup();
+    const callId = await active(s, [U.binh, U.chi]);
+    await s.calls.end(principal(U.an), { callId }, s.emit);
+    const state = s.lastState(U.binh)!;
+    expect(state.status).toBe('active');
+    expect(state.hostId).toBe(U.binh);
+  });
+
+  it('chủ phòng chuyển quyền cho người đang nghe; người khác không chuyển được', async () => {
+    const s = setup();
+    const callId = await active(s, [U.binh, U.chi]);
+    expect(err(await s.calls.moderate(principal(U.binh), { callId, userId: U.chi, action: 'make-host' }, s.emit))).toBe('forbidden');
+    ok(await s.calls.moderate(principal(U.an), { callId, userId: U.chi, action: 'make-host' }, s.emit));
+    expect(s.lastState(U.binh)?.hostId).toBe(U.chi);
+    expect(err(await s.calls.moderate(principal(U.an), { callId, userId: U.binh, action: 'mute' }, s.emit))).toBe('forbidden');
+  });
+
+  it('tắt mic: chỉ chủ phòng, chỉ với người đang tham gia, thi hành qua máy chủ LiveKit đúng phòng và đúng người', async () => {
+    const s = setup();
+    const callId = await active(s, [U.binh, U.chi]);
+    expect(err(await s.calls.moderate(principal(U.binh), { callId, userId: U.chi, action: 'mute' }, s.emit))).toBe('forbidden');
+    expect(err(await s.calls.moderate(principal(U.an), { callId, userId: U.an, action: 'mute' }, s.emit))).toBe('forbidden');
+    expect(err(await s.calls.moderate(principal(U.an), { callId, userId: U.dung, action: 'mute' }, s.emit))).toBe('forbidden');
+    expect(err(await s.calls.moderate(principal(U.an), { callId, userId: U.chi, action: 'bay' }, s.emit))).toBe('invalid');
+    ok(await s.calls.moderate(principal(U.an), { callId, userId: U.chi, action: 'mute' }, s.emit));
+    expect(s.mediaCalls).toContain(`mute:${room(callId)}:${U.chi}`);
+    s.mediaFailure.next = true;
+    expect(err(await s.calls.moderate(principal(U.an), { callId, userId: U.chi, action: 'mute' }, s.emit))).toBe('unavailable');
+  });
+
+  it('mời ra khỏi phòng: người đó bị đưa ra khỏi LiveKit, thành "đã rời", được giải phóng và mọi người thấy trạng thái mới', async () => {
+    const s = setup();
+    const callId = await active(s, [U.binh, U.chi]);
+    ok(await s.calls.moderate(principal(U.an), { callId, userId: U.chi, action: 'kick' }, s.emit));
+    expect(s.mediaCalls).toContain(`kick:${room(callId)}:${U.chi}`);
+    expect(s.lastState(U.chi)?.participants.find((p) => p.userId === U.chi)?.status).toBe('left');
+    expect(s.lastState(U.an)?.status).toBe('active');
+    expect(await s.store.claimUser(T, U.chi, 'new', 1000)).toBeNull();
+    // Bị mời ra thì không vào lại bằng thẻ cũ.
+    expect((await s.calls.authorizeToken(principal(U.chi), callId)).ok).toBe(false);
+  });
+
+  it('kết thúc cho tất cả: chỉ chủ phòng; mọi người ra, phòng LiveKit bị đóng, lý do "host_ended"', async () => {
+    const s = setup();
+    const callId = await active(s, [U.binh, U.chi]);
+    expect(err(await s.calls.end(principal(U.binh), { callId, all: true }, s.emit))).toBe('forbidden');
+    ok(await s.calls.end(principal(U.an), { callId, all: true }, s.emit));
+    const state = s.lastState(U.chi)!;
+    expect(state.status).toBe('ended');
+    expect(state.endReason).toBe('host_ended');
+    expect(s.mediaCalls).toContain(`delete:${room(callId)}`);
+    expect(await s.store.claimUser(T, U.binh, 'new', 1000)).toBeNull();
+  });
+
+  it('mọi cuộc gọi kết thúc đều đóng phòng LiveKit', async () => {
+    const s = setup();
+    const callId = await active(s);
+    await s.calls.end(principal(U.binh), { callId }, s.emit);
+    expect(s.mediaCalls).toContain(`delete:${room(callId)}`);
+  });
+});
+
+describe('RealtimeCalls: cấp quyền vào phòng LiveKit', () => {
+  it('chỉ người đang tham gia (đã nhận máy, hoặc là người gọi) mới có quyền lấy thẻ; chủ phòng được đánh dấu', async () => {
     const s = setup();
     s.conversations.set(CONV, { audience: 'members', userIds: [U.binh] });
     const callId = ok(await s.calls.invite(principal(U.an), 'sock-an', 'c', { conversationId: CONV, media: 'audio' }, s.emit)).call.callId;
-    // Bình mới được mời, chưa nhận: chưa nhận được tín hiệu.
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', offer(callId, U.binh), s.emit))).toBe('forbidden');
+    const host = await s.calls.authorizeToken(principal(U.an), callId);
+    expect(host).toMatchObject({ ok: true, isHost: true, roomName: `ep-${T}-${callId}` });
+    // Mới được mời, chưa nhận: chưa vào phòng được.
+    expect(await s.calls.authorizeToken(principal(U.binh), callId)).toMatchObject({ ok: false, error: 'forbidden' });
     await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit);
-    expect(err(await s.calls.signal(principal(U.chi), 'sock-chi', offer(callId, U.an), s.emit))).toBe('forbidden');
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', offer(callId, U.an), s.emit))).toBe('forbidden');
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', offer(callId, U.chi), s.emit))).toBe('forbidden');
-    expect(s.to(U.chi, 'call.signal')).toHaveLength(0);
-  });
-
-  it('kiểm tra dữ liệu: SDP phải bắt đầu bằng v=0 và không quá dài, candidate đúng dạng, cuộc đã kết thúc thì không chuyển', async () => {
-    const s = setup();
-    const callId = await active(s);
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', { callId, to: U.binh, kind: 'offer', sdp: 'rác' }, s.emit))).toBe('invalid');
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', { callId, to: U.binh, kind: 'offer', sdp: `v=0${'a'.repeat(70_000)}` }, s.emit))).toBe('invalid');
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', { callId, to: U.binh, kind: 'candidate', candidate: { candidate: 5 } }, s.emit))).toBe('invalid');
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', { callId, to: U.binh, kind: 'x' }, s.emit))).toBe('invalid');
+    expect(await s.calls.authorizeToken(principal(U.binh), callId)).toMatchObject({ ok: true, isHost: false });
+    expect(await s.calls.authorizeToken(principal(U.chi), callId)).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(await s.calls.authorizeToken(principal(U.an), 'sai')).toMatchObject({ ok: false, error: 'invalid' });
     await s.calls.end(principal(U.an), { callId }, s.emit);
-    expect(err(await s.calls.signal(principal(U.an), 'sock-an', offer(callId, U.binh), s.emit))).toBe('ended');
+    expect(await s.calls.authorizeToken(principal(U.an), callId)).toMatchObject({ ok: false, error: 'ended' });
   });
 
-  it('giới hạn tần suất tín hiệu theo socket', async () => {
-    const s = setup();
-    const callId = await active(s);
-    const send = () =>
-      s.calls.signal(principal(U.an), 'sock-an', { callId, to: U.binh, kind: 'candidate', candidate: { candidate: 'candidate:1' } }, s.emit);
-    let limited = 0;
-    for (let i = 0; i < 450; i += 1) if (!(await send()).ok) limited += 1;
-    expect(limited).toBe(50);
-    await s.advance(11_000);
-    expect((await send()).ok).toBe(true);
+  it('tắt tính năng (chưa cấu hình LiveKit) thì không cấp thẻ', async () => {
+    const s = setup({ enabled: false });
+    expect(await s.calls.authorizeToken(principal(U.an), '99999999-9999-4999-8999-999999999999')).toMatchObject({ ok: false, error: 'not_supported' });
   });
 });

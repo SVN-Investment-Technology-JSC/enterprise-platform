@@ -7,7 +7,8 @@ import { Module } from '@nestjs/common';
 import { createClient } from 'redis';
 import { HttpTypingRecipientsClient, RealtimeChatTyping } from './realtime-chat-typing';
 import { RedisCallStore } from './realtime-call-store';
-import { callEnabled, callMaxParticipants } from './realtime-call-ice';
+import { HttpCallDirectoryClient } from './realtime-call-directory';
+import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, NoopMediaAdmin } from './realtime-livekit';
 import { RealtimeCalls } from './realtime-calls';
 import { RealtimeCallsController } from './realtime-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
@@ -135,6 +136,12 @@ function allowedOrigins(): readonly string[] {
         new RealtimeCalls(
           new RedisCallStore(redis),
           new HttpCoreChatTypingClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+          // Quản trị phòng (tắt mic, mời ra, đóng phòng) qua API của LiveKit; chưa cấu hình thì tính năng gọi tắt.
+          (() => {
+            const config = liveKitConfig(process.env);
+            return config ? new LiveKitMediaAdmin(config) : new NoopMediaAdmin();
+          })(),
+          new HttpCallDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
           { enabled: callEnabled(process.env), maxParticipants: callMaxParticipants(process.env) },
         ),
     },

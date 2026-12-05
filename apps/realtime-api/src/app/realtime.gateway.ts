@@ -1,11 +1,12 @@
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import {
   CALL_ACCEPT_CLIENT_EVENT,
+  CALL_ADD_CLIENT_EVENT,
   CALL_DECLINE_CLIENT_EVENT,
   CALL_END_CLIENT_EVENT,
   CALL_HEARTBEAT_CLIENT_EVENT,
   CALL_INVITE_CLIENT_EVENT,
-  CALL_SIGNAL_CLIENT_EVENT,
+  CALL_MODERATE_CLIENT_EVENT,
   type CallAck,
   type RealtimeEventEnvelope,
 } from '@enterprise-platform/contracts-realtime';
@@ -355,9 +356,16 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return this.callAction(client, (calls, principal) => calls.end(principal, body, this.callEmitter()));
   }
 
-  @SubscribeMessage(CALL_SIGNAL_CLIENT_EVENT)
-  async handleCallSignal(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
-    return this.callAction(client, (calls, principal) => calls.signal(principal, client.id, body, this.callEmitter()));
+  @SubscribeMessage(CALL_ADD_CLIENT_EVENT)
+  async handleCallAdd(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) =>
+      calls.add(principal, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
+    );
+  }
+
+  @SubscribeMessage(CALL_MODERATE_CLIENT_EVENT)
+  async handleCallModerate(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) => calls.moderate(principal, body, this.callEmitter()));
   }
 
   @SubscribeMessage(CALL_HEARTBEAT_CLIENT_EVENT)

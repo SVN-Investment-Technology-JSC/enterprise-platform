@@ -20,7 +20,6 @@ export const REALTIME_SERVER_EVENTS = [
   // Cuộc gọi thoại/video (tín hiệu tạm, xem call-signal.ts).
   'call.incoming',
   'call.state',
-  'call.signal',
 ] as const;
 
 export type RealtimeServerEvent = (typeof REALTIME_SERVER_EVENTS)[number];
