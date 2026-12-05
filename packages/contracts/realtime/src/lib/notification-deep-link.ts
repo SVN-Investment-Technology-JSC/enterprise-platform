@@ -13,7 +13,8 @@ export function notificationDeepLink(value: string | undefined): string | undefi
     [/^\/workspace\/documents\/([^/]+)$/, (id) => `/modules/workspace#documents/${id}`],
     [/^\/workspace\/chat\/([^/]+)$/, (id) => `/modules/workspace#my-work/mention/${encodeURIComponent(url.searchParams.get('message') ?? id)}`],
     [/^\/hrm\/requests\/([^/]+)$/, (id) => `/modules/hrm/requests?request=${id}`],
-    [/^\/hrm\/payslips\/([^/]+)$/, (id) => `/modules/hrm/payslips?selected=${id}`],
+    // Phiếu lương là tab của trang Hồ sơ; `/modules/hrm/payslips?selected=` (thông báo cũ) vẫn chuyển hướng giữ `selected`.
+    [/^\/hrm\/payslips\/([^/]+)$/, (id) => `/modules/hrm/profile?view=payslips&selected=${id}`],
     [/^\/maintenance\/occurrences\/([^/]+)$/, (id) => `/modules/maintenance#history/${id}`],
     [/^\/inventory\/materials\/([^/]+)$/, (id) => `/modules/inventory#stock/${id}`],
     // Chat nội bộ của core: mở bảng điều khiển (luôn có, không phụ thuộc phân hệ) kèm khung chat đúng cuộc trò chuyện.
