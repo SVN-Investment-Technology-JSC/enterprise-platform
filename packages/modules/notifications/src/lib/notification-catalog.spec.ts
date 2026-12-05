@@ -779,7 +779,7 @@ describe('social P2 notifications', () => {
     });
     expect(rejected?.template.title).toBe('Bài viết bị từ chối');
     expect(rejected?.template.body).toBe('Bài viết của bạn bị từ chối: Thiếu số liệu');
-    expect(rejected?.template.deepLink).toBe('/modules/social/pending');
+    expect(rejected?.template.deepLink).toBe('/modules/social/pending?tab=rejected');
   });
 
   it('notifies a user added to a group but leaves approved requests to the decision notification', async () => {

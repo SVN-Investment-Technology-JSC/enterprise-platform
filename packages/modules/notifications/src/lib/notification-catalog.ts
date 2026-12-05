@@ -878,7 +878,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
           ? `${subject} bị từ chối${reason ? `: ${reason}` : '.'}`
           : `${subject} đã được duyệt và hiển thị trên Tường công ty.`,
         deepLink: rejected
-          ? '/modules/social/pending'
+          ? '/modules/social/pending?tab=rejected'
           : `/modules/social/posts/${encodeURIComponent(id(payload, 'postId'))}`,
         sourceType: 'social_post_moderated',
         sourceId: `${id(payload, 'postId')}:${event.id}`,
