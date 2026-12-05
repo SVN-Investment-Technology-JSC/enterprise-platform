@@ -167,13 +167,35 @@ export function callRoomName(tenantId: string, callId: string): string {
   return `ep-${tenantId}-${callId}`;
 }
 
-/** Dữ liệu trao đổi qua kênh dữ liệu LiveKit (chat trong cuộc gọi). */
+/** Dữ liệu trao đổi qua kênh dữ liệu LiveKit (chat trong cuộc gọi). Không lưu ở đâu: chỉ người đang trong cuộc thấy, cuộc gọi hết là mất. */
 export const CALL_CHAT_TOPIC = 'ep.call.chat';
+/**
+ * Kênh byte stream LiveKit chở tệp gửi trong chat cuộc gọi (trực tiếp giữa các trình duyệt trong phòng, KHÔNG qua kho lưu trữ của máy chủ
+ * và không tạo bản ghi nào). Thuộc tính của stream: {@link CALL_FILE_ATTR_ID} là id tin do người gửi đặt.
+ */
+export const CALL_FILE_TOPIC = 'ep.call.file';
+export const CALL_FILE_ATTR_ID = 'mid';
+/** Dung lượng tối đa một tệp trong chat cuộc gọi (người nhận bỏ qua stream lớn hơn), và số tệp tối đa gửi một lượt. */
+export const CALL_FILE_MAX_BYTES = 20 * 1024 * 1024;
+export const CALL_FILE_MAX_COUNT = 5;
+
+/** Mô tả tệp gắn vào tin chat cuộc gọi (nội dung tệp đi riêng qua {@link CALL_FILE_TOPIC}, chỉ nằm trong bộ nhớ trình duyệt). */
+export interface CallChatFile {
+  /** Trùng `id` của tin chứa nó. */
+  readonly id: string;
+  /** Tên đã làm sạch (không có đường dẫn). */
+  readonly name: string;
+  readonly size: number;
+  /** Loại nội dung (MIME) theo đuôi tệp / `File.type`. */
+  readonly type: string;
+}
+
 export interface CallChatMessage {
   readonly id: string;
   readonly from: string;
+  /** Tin có tệp thì `text` để trống. */
   readonly text: string;
   readonly at: string;
+  /** Tuỳ chọn (tin chữ cũ không có): tin này là một tệp. */
+  readonly file?: CallChatFile;
 }
-/** Thuộc tính người tham gia (LiveKit participant attributes): giơ tay. */
-export const CALL_ATTR_HAND = 'ep.hand';

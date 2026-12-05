@@ -5,10 +5,18 @@ import {
   RoomEvent,
   Track,
   VideoPresets,
+  type ByteStreamReader,
   type Participant,
   type RemoteTrack,
 } from 'livekit-client';
-import { CALL_ATTR_HAND, CALL_CHAT_TOPIC, type CallChatMessage } from '@enterprise-platform/contracts-realtime';
+import {
+  CALL_CHAT_TOPIC,
+  CALL_FILE_ATTR_ID,
+  CALL_FILE_MAX_BYTES,
+  CALL_FILE_TOPIC,
+  type CallChatMessage,
+} from '@enterprise-platform/contracts-realtime';
+import { fileTypeOf, sanitizeFileName } from './call-files';
 import {
   CALL_SCREEN_MAX_BITRATE,
   CALL_VIDEO_MAX_BITRATE,
@@ -26,6 +34,12 @@ import {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** Mẩu tệp gửi một lần (nhỏ hơn thì nhiều gói, lớn hơn thì LiveKit tự cắt tiếp theo MTU). Đọc dần từ tệp nên không giữ cả tệp trong bộ nhớ. */
+const SEND_SLICE_BYTES = 64 * 1024;
+/** Chỉ báo tiến độ khi tăng thêm chừng này (tránh vẽ lại giao diện theo từng gói). */
+const PROGRESS_STEP = 0.02;
+const SAFE_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
 function viewOf(participant: Participant, speaking: Set<string>): CallParticipantView {
   const camera = participant.getTrackPublication(Track.Source.Camera);
   const screen = participant.getTrackPublication(Track.Source.ScreenShare);
@@ -39,7 +53,6 @@ function viewOf(participant: Participant, speaking: Set<string>): CallParticipan
     micOn: participant.isMicrophoneEnabled,
     cameraOn: Boolean(cameraTrack),
     screenOn: Boolean(screenTrack),
-    hand: participant.attributes?.[CALL_ATTR_HAND] === '1',
     ...(cameraTrack ? { cameraTrack } : {}),
     ...(screenTrack ? { screenTrack } : {}),
   };
@@ -83,7 +96,6 @@ export class LiveKitCallRoom implements CallRoom {
       RoomEvent.TrackUnmuted,
       RoomEvent.LocalTrackPublished,
       RoomEvent.LocalTrackUnpublished,
-      RoomEvent.ParticipantAttributesChanged,
       RoomEvent.ParticipantNameChanged,
     ] as const) {
       this.room.on(event, change);
@@ -111,17 +123,19 @@ export class LiveKitCallRoom implements CallRoom {
       this.speakers = speakers.map((speaker) => speaker.identity);
       handlers.onChange();
     });
-    this.room.on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
+    this.room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
       if (topic !== CALL_CHAT_TOPIC) return;
       try {
         const parsed = JSON.parse(decoder.decode(payload)) as Partial<CallChatMessage>;
         if (typeof parsed.id === 'string' && typeof parsed.from === 'string' && typeof parsed.text === 'string') {
-          handlers.onChat({ id: parsed.id, from: parsed.from, text: parsed.text.slice(0, 2_000), at: typeof parsed.at === 'string' ? parsed.at : new Date().toISOString() });
+          // Người gửi lấy từ danh tính LiveKit (không tin trường `from` do người gửi khai); tin chữ không mang tệp.
+          handlers.onChat({ id: parsed.id, from: participant?.identity ?? parsed.from, text: parsed.text.slice(0, 2_000), at: typeof parsed.at === 'string' ? parsed.at : new Date().toISOString() });
         }
       } catch {
         // Tin lạ trên kênh dữ liệu: bỏ qua.
       }
     });
+    this.room.registerByteStreamHandler(CALL_FILE_TOPIC, (reader, sender) => void this.receiveFile(reader, sender.identity));
     this.room.on(RoomEvent.ConnectionStateChanged, (state) => handlers.onConnection(connectionOf(state)));
     this.room.on(RoomEvent.MediaDevicesError, (error) => handlers.onDeviceError(error, undefined));
     this.room.on(RoomEvent.Disconnected, (reason) => {
@@ -177,9 +191,83 @@ export class LiveKitCallRoom implements CallRoom {
     await this.room.localParticipant.publishData(encoder.encode(JSON.stringify(message)), { reliable: true, topic: CALL_CHAT_TOPIC });
   }
 
-  async setHand(up: boolean): Promise<void> {
-    await this.room.localParticipant.setAttributes({ [CALL_ATTR_HAND]: up ? '1' : '' });
-    this.handlers.onChange();
+  async sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void> {
+    const { messageId, file } = transfer;
+    // `streamBytes` (không phải `sendFile` của LiveKit) vì cần gắn id tin vào thuộc tính của stream để người nhận ghép tệp với tin.
+    const writer = await this.room.localParticipant.streamBytes({
+      topic: CALL_FILE_TOPIC,
+      name: sanitizeFileName(file.name),
+      mimeType: fileTypeOf(file.name, file.type),
+      totalSize: file.size,
+      attributes: { [CALL_FILE_ATTR_ID]: messageId },
+    });
+    try {
+      let sent = 0;
+      let reported = 0;
+      for (let offset = 0; offset < file.size; offset += SEND_SLICE_BYTES) {
+        const slice = new Uint8Array(await file.slice(offset, offset + SEND_SLICE_BYTES).arrayBuffer());
+        await writer.write(slice);
+        sent += slice.byteLength;
+        const progress = sent / file.size;
+        if (progress - reported >= PROGRESS_STEP) {
+          reported = progress;
+          onProgress(progress);
+        }
+      }
+      await writer.close();
+      onProgress(1);
+    } catch (error) {
+      await writer.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Nhận một tệp từ stream của người khác: kiểm người gửi và dung lượng TRƯỚC khi đọc, đọc dần có đếm byte, tự dựng `Blob` (không mở gì). */
+  private async receiveFile(reader: ByteStreamReader, identity: string): Promise<void> {
+    const info = reader.info;
+    const size = info.size;
+    // Chỉ nhận từ người đang ở trong phòng này; tệp phải khai dung lượng và không quá trần.
+    if (!this.room.remoteParticipants.has(identity) || typeof size !== 'number' || !Number.isFinite(size) || size <= 0 || size > CALL_FILE_MAX_BYTES) {
+      await this.discard(reader);
+      return;
+    }
+    const rawId = info.attributes?.[CALL_FILE_ATTR_ID];
+    const messageId = rawId && SAFE_MESSAGE_ID.test(rawId) ? rawId : info.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'file';
+    const name = sanitizeFileName(info.name);
+    const type = fileTypeOf(name, info.mimeType);
+    const id = `${identity}:${messageId}`;
+    if (!this.handlers.onFileStart({ id, from: identity, name, size, type })) {
+      await this.discard(reader);
+      return;
+    }
+    try {
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      let reported = 0;
+      for await (const chunk of reader) {
+        received += chunk.byteLength;
+        if (received > size || received > CALL_FILE_MAX_BYTES) throw new Error('Tệp lớn hơn đã khai.');
+        chunks.push(chunk);
+        const progress = received / size;
+        if (progress - reported >= PROGRESS_STEP) {
+          reported = progress;
+          this.handlers.onFileProgress(id, Math.min(progress, 1));
+        }
+      }
+      if (received !== size) throw new Error('Tệp nhận không đủ.');
+      this.handlers.onFileDone(id, new Blob(chunks as BlobPart[], { type }));
+    } catch {
+      this.handlers.onFileFailed(id);
+    }
+  }
+
+  private async discard(reader: ByteStreamReader): Promise<void> {
+    // Đóng vòng đọc ngay để không giữ dữ liệu của stream bị từ chối.
+    try {
+      await reader[Symbol.asyncIterator]().return();
+    } catch {
+      // đã đóng
+    }
   }
 
   participants(): CallParticipantView[] {

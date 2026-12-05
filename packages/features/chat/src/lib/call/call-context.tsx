@@ -3,7 +3,6 @@
 import type { CallIncoming, CallState } from '@enterprise-platform/contracts-realtime';
 import { getDesktopHost, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { chatApi } from '../chat-api';
 import { isChatHostQuiet } from '../desktop-notify';
 import { usePeople } from '../people-directory';
 import { callApi } from './call-api';
@@ -154,7 +153,7 @@ function useLauncher(enabled: boolean, controller: CallController, snapshot: Cal
 
 /**
  * Nhà cung cấp cuộc gọi của một trang: giữ một {@link CallController}, nối với tín hiệu realtime (`call.incoming`, `call.state`), hỏi máy chủ
- * có bật tính năng gọi không, và ghi lịch sử cuộc gọi vào hội thoại. Đặt trong `ChatProvider` (cần người dùng hiện tại).
+ * có bật tính năng gọi không. Cuộc gọi KHÔNG ghi gì vào hội thoại (chat trong cuộc gọi cũng không lưu). Đặt trong `ChatProvider` (cần người dùng hiện tại).
  */
 export function CallProvider({ me, mode = 'embedded', children }: { readonly me: string; readonly mode?: CallMode; readonly children: ReactNode }) {
   const { byId } = usePeople();
@@ -170,9 +169,6 @@ export function CallProvider({ me, mode = 'embedded', children }: { readonly me:
         createRoom: createLiveKitCallRoom,
         nameOf,
         inAssistant: isChatHostQuiet() || Boolean(getDesktopHost()),
-        postHistory: async (conversationId, text) => {
-          await chatApi.send(conversationId, { body: text });
-        },
       }),
     [me, nameOf],
   );

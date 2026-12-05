@@ -201,7 +201,7 @@ describe('CallWindow', () => {
     startedAt: '2026-12-05T03:00:00.000Z',
     answeredAt: '2026-12-05T03:00:05.000Z',
   };
-  const view = (identity: string, over = {}) => ({ identity, name: identity, isLocal: identity === 'me', speaking: false, micOn: true, cameraOn: false, screenOn: false, hand: false, ...over });
+  const view = (identity: string, over = {}) => ({ identity, name: identity, isLocal: identity === 'me', speaking: false, micOn: true, cameraOn: false, screenOn: false, ...over });
   const snapshot = (over: Partial<CallSnapshot> = {}): CallSnapshot =>
     ({
       enabled: true,
@@ -217,15 +217,15 @@ describe('CallWindow', () => {
       notice: null,
       ended: null,
       connection: 'connected',
-      participants: [view('me'), view('peer', { micOn: false, hand: true })],
+      participants: [view('me'), view('peer', { micOn: false })],
       activeSpeakers: [],
       micOn: true,
       cameraOn: false,
       screenOn: false,
-      handUp: false,
       layout: 'grid',
       pinned: null,
       chat: [],
+      chatFiles: {},
       unreadChat: 0,
       isHost: true,
       nameOf,
@@ -236,7 +236,6 @@ describe('CallWindow', () => {
       toggleMic: jest.fn(),
       toggleCamera: jest.fn(),
       toggleScreen: jest.fn(),
-      toggleHand: jest.fn(),
       hangup: jest.fn(),
       endForAll: jest.fn(),
       moderate: jest.fn(),
@@ -244,6 +243,8 @@ describe('CallWindow', () => {
       pin: jest.fn(),
       setChatOpen: jest.fn(),
       sendChat: jest.fn(),
+      sendFiles: jest.fn(),
+      fileUrl: jest.fn((id: string) => `blob:test/${id}`),
       addPeople: jest.fn(),
       switchDevice: jest.fn(),
     }) as unknown as CallController & Record<string, jest.Mock>;
@@ -261,9 +262,20 @@ describe('CallWindow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tắt micro' }));
     fireEvent.click(screen.getByRole('button', { name: 'Bật camera' }));
     fireEvent.click(screen.getByRole('button', { name: 'Chia sẻ màn hình' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Giơ tay' }));
     fireEvent.click(screen.getByRole('button', { name: 'Rời cuộc gọi' }));
-    expect(['toggleMic', 'toggleCamera', 'toggleScreen', 'toggleHand', 'hangup'].map((name) => c[name]!.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
+    expect(['toggleMic', 'toggleCamera', 'toggleScreen', 'hangup'].map((name) => c[name]!.mock.calls.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('không còn tính năng giơ tay: không có nút Giơ tay/Hạ tay, không có biểu tượng bàn tay ở khung hình hay danh sách người tham gia', () => {
+    const c = controller();
+    render(<CallWindow snapshot={snapshot()} controller={c} />);
+    expect(screen.queryByRole('button', { name: /giơ tay|hạ tay/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Người tham gia' }));
+    expect(screen.queryByLabelText(/giơ tay/i)).toBeNull();
+    expect(screen.queryByRole('img', { name: /giơ tay/i })).toBeNull();
+    // Thanh thu nhỏ cũng không có.
+    fireEvent.click(screen.getByRole('button', { name: 'Thu nhỏ cuộc gọi' }));
+    expect(screen.queryByRole('button', { name: /giơ tay|hạ tay/i })).toBeNull();
   });
 
   it('chủ phòng thấy lệnh quản trị (tắt mic, chuyển quyền, mời ra, kết thúc cho tất cả); người thường thì không', () => {

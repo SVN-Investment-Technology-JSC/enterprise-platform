@@ -1,6 +1,6 @@
 'use client';
 
-import { Hand, Mic, MicOff, Pin, PinOff } from 'lucide-react';
+import { Mic, MicOff, Pin, PinOff } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { UserAvatar } from '../user-avatar';
 import styles from './call.module.scss';
@@ -21,7 +21,7 @@ export function TrackVideo({ track }: { readonly track: AttachableTrack }) {
 }
 
 /**
- * Một ô người tham gia: hình camera (hoặc ảnh đại diện khi tắt camera), tên, mic tắt, giơ tay, viền xanh khi đang nói. `screen`: vẽ luồng
+ * Một ô người tham gia: hình camera (hoặc ảnh đại diện khi tắt camera), tên, mic tắt, viền xanh khi đang nói. `screen`: vẽ luồng
  * chia sẻ màn hình của người đó (tỉ lệ giữ nguyên, không cắt).
  */
 export function ParticipantTile({
@@ -58,13 +58,6 @@ export function ParticipantTile({
       <span className={styles.tileName}>
         {!screen && !participant.micOn ? <MicOff aria-label="Đã tắt micro" /> : !screen ? <Mic aria-hidden="true" /> : null}
         {screen ? `Màn hình của ${name}` : participant.isLocal ? `${name} (Bạn)` : name}
-      </span>
-      <span className={styles.tileIcons}>
-        {participant.hand && !screen ? (
-          <span className={`${styles.tileBadge} ${styles.tileHand}`} role="img" aria-label="Đang giơ tay">
-            <Hand aria-hidden="true" />
-          </span>
-        ) : null}
       </span>
       {onPin ? (
         <button type="button" className={`${styles.round} ${styles.tilePin}`} aria-label={pinned ? `Bỏ ghim ${name}` : `Ghim ${name}`} title={pinned ? `Bỏ ghim ${name}` : `Ghim ${name} làm khung chính`} onClick={onPin}>

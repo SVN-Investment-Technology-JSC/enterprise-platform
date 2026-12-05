@@ -1,6 +1,8 @@
 import {
+  CALL_FILE_MAX_COUNT,
   CALL_HEARTBEAT_INTERVAL_MS,
   type CallAck,
+  type CallChatFile,
   type CallChatMessage,
   type CallConfig,
   type CallIncoming,
@@ -10,6 +12,7 @@ import {
   type CallState,
 } from '@enterprise-platform/contracts-realtime';
 import type { CallApi } from './call-api';
+import { CALL_FILE_MEMORY_FULL, CALL_FILE_TOO_MANY, CALL_FILE_TOTAL_MAX_BYTES, fileTypeOf, problemOfCallFile, sanitizeFileName } from './call-files';
 import {
   DEFAULT_PREFS,
   NO_DEVICES,
@@ -20,7 +23,7 @@ import {
   type DeviceLists,
   type DevicePrefs,
 } from './call-media';
-import type { CallConnection, CallDeviceKind, CallParticipantView, CallRoom, CallRoomHandlers, JoinMedia } from './call-room';
+import type { CallConnection, CallDeviceKind, CallIncomingFile, CallParticipantView, CallRoom, CallRoomHandlers, JoinMedia } from './call-room';
 
 /** Các giai đoạn người dùng thấy: không gọi gì; màn xem trước thiết bị; đang vào phòng; trong cuộc gọi; vừa kết thúc (hiện tóm tắt). */
 export type CallPhase = 'idle' | 'preview' | 'joining' | 'in-call' | 'ended';
@@ -47,6 +50,17 @@ export interface CallEndedView {
 
 export type CallLayout = 'grid' | 'speaker';
 
+/** Tình trạng một tệp trong chat cuộc gọi (nội dung nằm trong bộ nhớ của {@link CallController}, lấy URL bằng `fileUrl`). */
+export interface CallChatFileState {
+  readonly status: 'sending' | 'receiving' | 'ready' | 'failed';
+  /** 0..1 */
+  readonly progress: number;
+  /** Đã có nội dung tệp trong bộ nhớ để xem trước / tải về (tệp mình gửi có ngay; tệp nhận có khi nhận xong). */
+  readonly available: boolean;
+}
+
+const CHAT_KEEP = 300;
+
 export interface CallSnapshot {
   readonly enabled: boolean;
   readonly maxParticipants: number;
@@ -68,10 +82,11 @@ export interface CallSnapshot {
   readonly micOn: boolean;
   readonly cameraOn: boolean;
   readonly screenOn: boolean;
-  readonly handUp: boolean;
   readonly layout: CallLayout;
   readonly pinned: string | null;
   readonly chat: readonly CallChatMessage[];
+  /** Tình trạng các tệp của `chat`, theo id tin. */
+  readonly chatFiles: Readonly<Record<string, CallChatFileState>>;
   readonly unreadChat: number;
   readonly isHost: boolean;
   /** Tên người trong cuộc (do giao diện cung cấp từ danh bạ). */
@@ -83,8 +98,6 @@ export interface CallDeps {
   readonly api: CallApi;
   readonly createRoom: (handlers: CallRoomHandlers) => CallRoom;
   readonly nameOf: (userId: string) => string;
-  /** Ghi một dòng lịch sử cuộc gọi vào hội thoại (người gọi làm). Lỗi thì bỏ qua. */
-  readonly postHistory?: (conversationId: string, text: string) => Promise<void>;
   readonly inAssistant?: boolean;
   readonly now?: () => number;
   readonly listDevices?: () => Promise<DeviceLists>;
@@ -119,8 +132,10 @@ export class CallController {
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private incomingTimer: ReturnType<typeof setTimeout> | undefined;
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  private startedHere = false;
   private chatOpen = false;
+  /** Nội dung tệp của chat cuộc gọi, chỉ nằm trong bộ nhớ (id tin → tệp); mất khi cuộc gọi kết thúc. */
+  private readonly fileBlobs = new Map<string, Blob>();
+  private readonly fileUrls = new Map<string, string>();
   private joinChoice: JoinMedia | null = null;
   private rejoining = false;
   private disposed = false;
@@ -147,10 +162,10 @@ export class CallController {
       micOn: false,
       cameraOn: false,
       screenOn: false,
-      handUp: false,
       layout: 'grid',
       pinned: null,
       chat: [],
+      chatFiles: {},
       unreadChat: 0,
       isHost: false,
       nameOf: deps.nameOf,
@@ -294,8 +309,8 @@ export class CallController {
       this.set({ phase: 'idle' });
       return this.fail(ack.message);
     }
-    this.startedHere = intent.kind === 'start';
-    this.set({ call: ack.call, isHost: ack.call.hostId === this.deps.me, chat: [], unreadChat: 0, pinned: null });
+    this.clearChat();
+    this.set({ call: ack.call, isHost: ack.call.hostId === this.deps.me, pinned: null });
     await this.joinRoom(ack.call, choice);
   }
 
@@ -392,7 +407,6 @@ export class CallController {
   /** Cuộc gọi kết thúc theo máy chủ. */
   private finish(call: CallState): void {
     const duration = call.answeredAt && call.endedAt ? Date.parse(call.endedAt) - Date.parse(call.answeredAt) : 0;
-    const label = kindLabel(call.media);
     let text: string;
     switch (call.endReason) {
       case 'declined':
@@ -412,19 +426,6 @@ export class CallController {
         break;
       default:
         text = duration > 0 ? `Cuộc gọi đã kết thúc · ${formatDuration(duration)}` : 'Cuộc gọi đã kết thúc.';
-    }
-    if (this.startedHere && this.deps.postHistory) {
-      const history =
-        call.endReason === 'timeout'
-          ? `Cuộc gọi ${label} nhỡ`
-          : call.endReason === 'declined'
-            ? `Cuộc gọi ${label} bị từ chối`
-            : call.endReason === 'cancelled'
-              ? `Cuộc gọi ${label} đã huỷ`
-              : call.endReason === 'busy'
-                ? `Cuộc gọi ${label}: người nhận đang bận`
-                : `Cuộc gọi ${label} · ${formatDuration(duration)}`;
-      void this.deps.postHistory(call.conversationId, history).catch(() => undefined);
     }
     this.endLocal({ text, reason: call.endReason }, call);
   }
@@ -521,15 +522,6 @@ export class CallController {
     this.syncRoom();
   }
 
-  async toggleHand(): Promise<void> {
-    const room = this.room;
-    if (!room) return;
-    const next = !this.snapshotValue.handUp;
-    await room.setHand(next).catch(() => undefined);
-    this.set({ handUp: next });
-    this.syncRoom();
-  }
-
   /** Đổi thiết bị đang dùng (và nhớ cho lần sau). */
   async switchDevice(kind: CallDeviceKind, deviceId: string): Promise<void> {
     const key = kind === 'audioinput' ? 'micId' : kind === 'videoinput' ? 'cameraId' : 'speakerId';
@@ -557,12 +549,152 @@ export class CallController {
     if (open) this.set({ unreadChat: 0 });
   }
 
+  private newId(): string {
+    return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${this.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  /** Thêm tin vào chat; tin cũ quá 300 thì bỏ (kèm tệp của chúng). */
+  private pushChat(message: CallChatMessage, fileState?: CallChatFileState, unread = false): void {
+    const s = this.snapshotValue;
+    const all = [...s.chat, message];
+    const dropped = all.length > CHAT_KEEP ? all.slice(0, all.length - CHAT_KEEP) : [];
+    const chatFiles: Record<string, CallChatFileState> = { ...s.chatFiles };
+    if (fileState) chatFiles[message.id] = fileState;
+    for (const old of dropped) this.forgetFile(old.id, chatFiles);
+    this.set({
+      chat: dropped.length > 0 ? all.slice(-CHAT_KEEP) : all,
+      chatFiles,
+      ...(unread ? { unreadChat: this.chatOpen ? 0 : s.unreadChat + 1 } : {}),
+    });
+  }
+
+  private forgetFile(id: string, chatFiles?: Record<string, CallChatFileState>): void {
+    const url = this.fileUrls.get(id);
+    if (url) URL.revokeObjectURL(url);
+    this.fileUrls.delete(id);
+    this.fileBlobs.delete(id);
+    if (chatFiles) delete chatFiles[id];
+  }
+
+  /** Xoá sạch chat của cuộc gọi: tin, tệp, URL blob (thu hồi). Chat cuộc gọi không lưu lịch sử. */
+  private clearChat(): void {
+    for (const url of this.fileUrls.values()) URL.revokeObjectURL(url);
+    this.fileUrls.clear();
+    this.fileBlobs.clear();
+    this.set({ chat: [], chatFiles: {}, unreadChat: 0 });
+  }
+
+  private updateFile(id: string, patch: Partial<CallChatFileState>): void {
+    const current = this.snapshotValue.chatFiles[id];
+    if (!current) return;
+    this.set({ chatFiles: { ...this.snapshotValue.chatFiles, [id]: { ...current, ...patch } } });
+  }
+
+  /** Tệp đang đợi/đang truyền/đã có nằm trong bộ nhớ (tính cả tệp đang nhận) để chặn tràn bộ nhớ. */
+  private heldFileBytes(): number {
+    const { chat, chatFiles } = this.snapshotValue;
+    let total = 0;
+    for (const message of chat) {
+      const state = message.file ? chatFiles[message.id] : undefined;
+      if (message.file && state && (state.status !== 'failed' || state.available)) total += message.file.size;
+    }
+    return total;
+  }
+
   async sendChat(text: string): Promise<void> {
     const body = text.trim().slice(0, 2_000);
     if (!body || !this.room) return;
-    const message: CallChatMessage = { id: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${this.now()}-${Math.random()}`, from: this.deps.me, text: body, at: new Date(this.now()).toISOString() };
-    this.set({ chat: [...this.snapshotValue.chat, message].slice(-300) });
+    const message: CallChatMessage = { id: this.newId(), from: this.deps.me, text: body, at: new Date(this.now()).toISOString() };
+    this.pushChat(message);
     await this.room.sendChat(message).catch(() => this.fail('Chưa gửi được tin trong cuộc gọi.'));
+  }
+
+  /**
+   * Gửi tệp vào chat cuộc gọi: truyền thẳng tới mọi người trong phòng qua LiveKit (byte stream), KHÔNG tải lên máy chủ lưu trữ, không tạo bản
+   * ghi nào. Tệp sai (rỗng, quá 20 MB, loại cấm) hoặc quá số lượng thì báo lỗi tiếng Việt và không gửi tệp đó. Trả khi tất cả đã gửi xong.
+   */
+  async sendFiles(files: readonly File[]): Promise<void> {
+    const room = this.room;
+    if (!room || this.snapshotValue.phase !== 'in-call' || files.length === 0) return;
+    if (files.length > CALL_FILE_MAX_COUNT) return this.fail(CALL_FILE_TOO_MANY);
+    const problems: string[] = [];
+    const queue: { id: string; messageId: string; file: File }[] = [];
+    let held = this.heldFileBytes();
+    for (const file of files) {
+      const name = sanitizeFileName(file.name);
+      const problem = problemOfCallFile({ name, size: file.size });
+      if (problem) {
+        problems.push(problem);
+        continue;
+      }
+      if (held + file.size > CALL_FILE_TOTAL_MAX_BYTES) {
+        problems.push(`${name}: ${CALL_FILE_MEMORY_FULL}`);
+        continue;
+      }
+      held += file.size;
+      const messageId = this.newId();
+      const id = `${this.deps.me}:${messageId}`;
+      this.fileBlobs.set(id, file);
+      const info: CallChatFile = { id, name, size: file.size, type: fileTypeOf(name, file.type) };
+      this.pushChat({ id, from: this.deps.me, text: '', at: new Date(this.now()).toISOString(), file: info }, { status: 'sending', progress: 0, available: true });
+      queue.push({ id, messageId, file });
+    }
+    if (problems.length > 0) this.fail(problems.join(' '));
+    for (const item of queue) {
+      try {
+        await room.sendFile({ messageId: item.messageId, file: item.file }, (progress) => this.updateFile(item.id, { progress }));
+        this.updateFile(item.id, { status: 'ready', progress: 1 });
+      } catch {
+        this.updateFile(item.id, { status: 'failed' });
+        this.fail(`Chưa gửi được tệp ${sanitizeFileName(item.file.name)}.`);
+      }
+    }
+  }
+
+  /** URL `blob:` để xem trước / tải về một tệp trong chat (tạo khi cần, thu hồi khi cuộc gọi kết thúc). `null` nếu chưa có nội dung. */
+  fileUrl(id: string): string | null {
+    const cached = this.fileUrls.get(id);
+    if (cached) return cached;
+    const blob = this.fileBlobs.get(id);
+    if (!blob || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    const url = URL.createObjectURL(blob);
+    this.fileUrls.set(id, url);
+    return url;
+  }
+
+  /** Phòng báo có tệp tới: chỉ nhận từ người đang trong cuộc, đúng giới hạn, chưa trùng, còn chỗ trong bộ nhớ. */
+  private acceptIncomingFile(incoming: CallIncomingFile): boolean {
+    const s = this.snapshotValue;
+    if (s.phase !== 'in-call' || !s.call || incoming.from === this.deps.me) return false;
+    if (s.call.participants.find((p) => p.userId === incoming.from)?.status !== 'joined') return false;
+    const name = sanitizeFileName(incoming.name);
+    if (problemOfCallFile({ name, size: incoming.size }) || s.chatFiles[incoming.id] || s.chat.some((m) => m.id === incoming.id)) return false;
+    if (this.heldFileBytes() + incoming.size > CALL_FILE_TOTAL_MAX_BYTES) {
+      this.fail(`${s.nameOf(incoming.from)} gửi tệp ${name} nhưng bộ nhớ chứa tệp của cuộc gọi đã đầy, bạn không nhận được tệp này.`);
+      return false;
+    }
+    const file: CallChatFile = { id: incoming.id, name, size: incoming.size, type: fileTypeOf(name, incoming.type) };
+    this.pushChat({ id: incoming.id, from: incoming.from, text: '', at: new Date(this.now()).toISOString(), file }, { status: 'receiving', progress: 0, available: false }, true);
+    return true;
+  }
+
+  private finishIncomingFile(id: string, blob: Blob): void {
+    const message = this.snapshotValue.chat.find((m) => m.id === id);
+    const state = this.snapshotValue.chatFiles[id];
+    if (!message?.file || state?.status !== 'receiving') return;
+    if (blob.size !== message.file.size) return this.updateFile(id, { status: 'failed' });
+    this.fileBlobs.set(id, blob);
+    this.updateFile(id, { status: 'ready', progress: 1, available: true });
+  }
+
+  /** Mất phòng giữa chừng: các tệp đang truyền/nhận dở coi là lỗi (tệp đã có thì giữ). */
+  private failFilesInFlight(): void {
+    const chatFiles = this.snapshotValue.chatFiles;
+    const stuck = Object.keys(chatFiles).filter((id) => chatFiles[id]!.status === 'sending' || chatFiles[id]!.status === 'receiving');
+    if (stuck.length === 0) return;
+    const next = { ...chatFiles };
+    for (const id of stuck) next[id] = { ...chatFiles[id]!, status: 'failed' };
+    this.set({ chatFiles: next });
   }
 
   dismissError(): void {
@@ -606,10 +738,16 @@ export class CallController {
       onChange: () => this.syncRoom(),
       onChat: (message) => {
         if (message.from === this.deps.me) return;
-        this.set({
-          chat: [...this.snapshotValue.chat, message].slice(-300),
-          unreadChat: this.chatOpen ? 0 : this.snapshotValue.unreadChat + 1,
-        });
+        // Tin chữ thôi: tệp chỉ đi qua byte stream (onFile*), tin trên kênh chat không được tự khai có tệp.
+        this.pushChat({ id: message.id, from: message.from, text: message.text, at: message.at }, undefined, true);
+      },
+      onFileStart: (file) => this.acceptIncomingFile(file),
+      onFileProgress: (id, progress) => {
+        if (this.snapshotValue.chatFiles[id]?.status === 'receiving') this.updateFile(id, { progress });
+      },
+      onFileDone: (id, blob) => this.finishIncomingFile(id, blob),
+      onFileFailed: (id) => {
+        if (this.snapshotValue.chatFiles[id]?.status === 'receiving') this.updateFile(id, { status: 'failed' });
       },
       onConnection: (connection) => this.set({ connection }),
       onDisconnected: (reason) => void this.onRoomDisconnected(reason),
@@ -644,6 +782,8 @@ export class CallController {
     }
     if (this.rejoining) return;
     this.rejoining = true;
+    // Phòng đã đứt: tệp đang truyền/nhận dở không thể tiếp tục (vào lại phòng là phòng mới).
+    this.failFilesInFlight();
     this.set({ connection: 'reconnecting' });
     try {
       for (const delay of [1_500, 4_000, 9_000]) {
@@ -688,13 +828,15 @@ export class CallController {
     const room = this.room;
     this.room = null;
     room?.disconnect();
+    this.failFilesInFlight();
   }
 
   private cleanup(): void {
     this.cleanupRoom();
-    this.startedHere = false;
     this.chatOpen = false;
-    this.set({ handUp: false, screenOn: false, micOn: false, cameraOn: false, activeSpeakers: [] });
+    // Chat trong cuộc gọi không lưu lịch sử: hết cuộc là mất hết (tin, tệp, URL blob), cuộc sau bắt đầu trống.
+    this.clearChat();
+    this.set({ screenOn: false, micOn: false, cameraOn: false, activeSpeakers: [] });
   }
 
   private rememberToggle(patch: Partial<DevicePrefs>): void {
