@@ -24,6 +24,13 @@ pub fn default_size(tab: Tab) -> (f64, f64) {
 /// Cỡ tối thiểu (logic) của cửa sổ tách.
 pub const PANE_MIN: (f64, f64) = (360.0, 420.0);
 
+/// Khoá nhớ chỗ + cỡ của cửa sổ họp riêng (mục 5n) trong `PaneLayout::rects` (cùng cách theo màn hình/DPI với cửa sổ tách).
+pub const MEETING_KEY: &str = "meeting";
+/// Cỡ mặc định (logic) của cửa sổ họp: đủ rộng cho lưới video + khung chat/người tham gia.
+pub const MEETING_SIZE: (f64, f64) = (1120.0, 740.0);
+/// Cỡ tối thiểu (logic) của cửa sổ họp.
+pub const MEETING_MIN: (f64, f64) = (640.0, 480.0);
+
 /// Số chỗ nhớ tối đa (khu × màn hình) để tệp cài đặt không phình mãi khi đổi màn hình nhiều lần.
 pub const MAX_RECTS: usize = 32;
 
@@ -54,6 +61,8 @@ pub struct PaneLayout {
     pub detached: Vec<PaneEntry>,
     /// Khoá `"<tab>|<màn hình>@<DPI>"` (`geometry::panel_key`).
     pub rects: BTreeMap<String, SavedRect>,
+    /// Lần trước cửa sổ họp đang phóng to (mở họp lần sau phóng to; "Khôi phục" về chỗ + cỡ đã nhớ). Tệp cũ: không có.
+    pub meeting_maximized: bool,
 }
 
 fn tab_key(tab: Tab) -> &'static str {
@@ -121,10 +130,19 @@ impl PaneLayout {
 
     /// Nhớ chỗ + cỡ của cửa sổ `tab` (vật lý) trên màn hình chứa tâm của nó.
     pub fn remember(&mut self, tab: Tab, rect: Rect, monitors: &[Monitor]) {
+        self.remember_key(tab_key(tab), rect, monitors);
+    }
+
+    /// Nhớ chỗ + cỡ của cửa sổ họp riêng.
+    pub fn remember_meeting(&mut self, rect: Rect, monitors: &[Monitor]) {
+        self.remember_key(MEETING_KEY, rect, monitors);
+    }
+
+    fn remember_key(&mut self, name: &str, rect: Rect, monitors: &[Monitor]) {
         let (cx, cy) = rect.center();
         let Some(monitor) = monitors.iter().find(|m| m.work.contains(cx, cy)).or_else(|| monitor_at(monitors, cx, cy)) else { return };
         let scale = monitor.scale.clamp(0.5, 8.0);
-        let key = format!("{}|{}", tab_key(tab), panel_key(monitor));
+        let key = format!("{name}|{}", panel_key(monitor));
         let saved = SavedRect {
             x: ((rect.x - monitor.work.x) as f64 / scale).round(),
             y: ((rect.y - monitor.work.y) as f64 / scale).round(),
@@ -141,23 +159,32 @@ impl PaneLayout {
     /// Chỗ + cỡ (vật lý) để mở cửa sổ `tab`: chỗ đã nhớ trên một màn hình đang cắm (ưu tiên màn hình chứa `near`), luôn kẹp vào vùng làm
     /// việc; chưa nhớ thì cỡ mặc định, đặt quanh `near` (chỗ thả khi kéo tab ra ngoài) hoặc giữa màn hình chính.
     pub fn rect_for(&self, tab: Tab, monitors: &[Monitor], near: Option<(i32, i32)>) -> Option<Rect> {
+        self.rect_for_key(tab_key(tab), default_size(tab), PANE_MIN, monitors, near)
+    }
+
+    /// Chỗ + cỡ (vật lý) để mở cửa sổ họp riêng (chỗ đã nhớ nếu màn hình còn cắm, không thì giữa màn hình chính), luôn kẹp vào vùng làm việc.
+    pub fn meeting_rect(&self, monitors: &[Monitor]) -> Option<Rect> {
+        self.rect_for_key(MEETING_KEY, MEETING_SIZE, MEETING_MIN, monitors, None)
+    }
+
+    fn rect_for_key(&self, name: &str, default: (f64, f64), min: (f64, f64), monitors: &[Monitor], near: Option<(i32, i32)>) -> Option<Rect> {
         let near_monitor = near.and_then(|(x, y)| monitor_at(monitors, x, y));
         let candidates = near_monitor.into_iter().chain(monitors.iter().filter(|m| m.primary)).chain(monitors.iter());
         if near.is_none() {
             for monitor in candidates.clone() {
-                if let Some(saved) = self.rects.get(&format!("{}|{}", tab_key(tab), panel_key(monitor))) {
-                    return Some(fit(monitor, saved.x, saved.y, saved.w, saved.h));
+                if let Some(saved) = self.rects.get(&format!("{name}|{}", panel_key(monitor))) {
+                    return Some(fit(monitor, saved.x, saved.y, saved.w, saved.h, min));
                 }
             }
         }
         let monitor = candidates.into_iter().next()?;
         let (w, h) = self
             .rects
-            .get(&format!("{}|{}", tab_key(tab), panel_key(monitor)))
+            .get(&format!("{name}|{}", panel_key(monitor)))
             .map(|saved| (saved.w, saved.h))
-            .unwrap_or_else(|| default_size(tab));
+            .unwrap_or(default);
         let scale = monitor.scale;
-        let (pw, ph) = clamp_pane((scaled(w, scale), scaled(h, scale)), monitor);
+        let (pw, ph) = clamp_pane((scaled(w, scale), scaled(h, scale)), monitor, min);
         let (x, y) = match near {
             // Thả tab ra ngoài: cửa sổ mới có thanh tiêu đề ngay dưới con trỏ.
             Some((x, y)) => (x - pw / 2, y - scaled(16.0, scale)),
@@ -167,15 +194,15 @@ impl PaneLayout {
     }
 }
 
-fn clamp_pane(size: (i32, i32), monitor: &Monitor) -> (i32, i32) {
-    let (min_w, min_h) = (scaled(PANE_MIN.0, monitor.scale), scaled(PANE_MIN.1, monitor.scale));
+fn clamp_pane(size: (i32, i32), monitor: &Monitor, min: (f64, f64)) -> (i32, i32) {
+    let (min_w, min_h) = (scaled(min.0, monitor.scale), scaled(min.1, monitor.scale));
     let (w, h) = clamp_panel_size(size, monitor);
     (w.max(min_w.min(monitor.work.w)), h.max(min_h.min(monitor.work.h)))
 }
 
-fn fit(monitor: &Monitor, x: f64, y: f64, w: f64, h: f64) -> Rect {
+fn fit(monitor: &Monitor, x: f64, y: f64, w: f64, h: f64, min: (f64, f64)) -> Rect {
     let scale = monitor.scale;
-    let (pw, ph) = clamp_pane((scaled(w, scale), scaled(h, scale)), monitor);
+    let (pw, ph) = clamp_pane((scaled(w, scale), scaled(h, scale)), monitor, min);
     monitor.work.clamp(Rect::new(monitor.work.x + scaled(x, scale), monitor.work.y + scaled(y, scale), pw, ph))
 }
 
@@ -281,5 +308,34 @@ mod tests {
         layout.detach(Tab::Work);
         assert_eq!(panel_tab_after(Tab::Work, &layout, false), Tab::Notification, "không có Trợ lý AI: về Thông báo");
         assert_eq!(panel_tab_after(Tab::Work, &layout, true), Tab::Assistant);
+    }
+
+    #[test]
+    fn cua_so_hop_nho_cho_co_va_phong_to_rieng() {
+        let monitors = vec![screen("D1", 0, 1920, 1080, 1.0, true), screen("D2", 1920, 2560, 1440, 1.5, false)];
+        let mut layout = PaneLayout::default();
+        // Chưa nhớ: cỡ mặc định giữa màn hình chính.
+        let rect = layout.meeting_rect(&monitors).unwrap();
+        assert_eq!((rect.w, rect.h), (1120, 740));
+        assert!(monitors[0].work.contains(rect.center().0, rect.center().1));
+        // Nhớ trên màn hình phụ: mở lại đúng chỗ đó; không lẫn với cửa sổ tách cùng màn hình.
+        layout.remember_meeting(Rect::new(2100, 100, 1500, 1000), &monitors);
+        layout.remember(Tab::Internal, Rect::new(2000, 100, 1200, 900), &monitors);
+        assert!(layout.rects.contains_key("meeting|D2@150") && layout.rects.contains_key("internal|D2@150"));
+        let rect = layout.meeting_rect(&monitors).unwrap();
+        assert!(rect.w == 1500 && (rect.h - 1000).abs() <= 1, "{rect:?}");
+        // Cắm lại một màn hình: về cỡ mặc định hoặc cỡ đã nhớ giữa màn hình chính, luôn nằm trong vùng làm việc.
+        let only = vec![monitors[0].clone()];
+        let rect = layout.meeting_rect(&only).unwrap();
+        assert!(only[0].work.contains(rect.center().0, rect.center().1) && rect.right() <= 1920 && rect.bottom() <= 1040);
+        // Màn hình nhỏ hơn cỡ mặc định: kẹp vào vùng làm việc nhưng không dưới cỡ tối thiểu.
+        let small = vec![screen("S", 0, 800, 600, 1.0, true)];
+        let rect = PaneLayout::default().meeting_rect(&small).unwrap();
+        assert!(rect.w <= 800 && rect.h <= 560 && rect.w >= 640.min(800) && rect.h >= 480.min(560));
+        // Cờ phóng to: lưu và đọc lại; tệp cũ không có thì false.
+        layout.meeting_maximized = true;
+        let json = serde_json::to_string(&layout).unwrap();
+        assert!(serde_json::from_str::<PaneLayout>(&json).unwrap().meeting_maximized);
+        assert!(!serde_json::from_str::<PaneLayout>(r#"{"detached":[],"rects":{}}"#).unwrap().meeting_maximized);
     }
 }

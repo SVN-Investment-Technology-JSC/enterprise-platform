@@ -38,6 +38,9 @@ use zeroize::Zeroize;
 // Cửa sổ tách riêng (mục 5l) nằm ở tệp riêng để dễ ghép với các nhánh khác cùng sửa tệp này.
 #[path = "tray_panes.rs"]
 mod panes;
+// Cửa sổ họp riêng (mục 5n): mở/đưa lên/đóng có xác nhận.
+#[path = "tray_meeting.rs"]
+mod meeting_glue;
 // Menu chuột phải của thanh điều hướng / thanh tiêu đề cửa sổ tách, và thứ tự chồng giữa khung với cửa sổ tách.
 #[path = "tray_menu.rs"]
 mod context_menu;
@@ -46,6 +49,7 @@ use super::bubble::{Bubble, BubbleEvent};
 use super::credential::CredentialStore;
 use super::instance::{self, Role};
 use super::detached::PaneWindow;
+use super::meeting::MeetingWindow;
 use super::panel::PanelWindow;
 use super::toast::{self, WinPlatform, WinUi};
 use super::{autostart, dialogs, installer, runtime, webview, winsys, Remote, RemoteRequest, UserEvent, APP_ID};
@@ -191,6 +195,13 @@ struct App {
     panel_placed: bool,
     /// Cửa sổ menu chuột phải (tạo khi bấm phải lần đầu).
     menu: Option<super::menu::MenuWindow>,
+    /// Cửa sổ họp riêng (mục 5n, tối đa một), các cửa sổ vừa đóng còn giữ ẩn cho trang rời họp êm, lượt hỏi "đang họp không?" và giờ hết chờ.
+    meeting: Option<MeetingWindow>,
+    meeting_dying: Vec<(MeetingWindow, Instant)>,
+    meeting_probe: erp_assistant::meeting::Probe,
+    meeting_probe_deadline: Option<Instant>,
+    /// Trang chat (khung / cửa sổ tách) đang báo có cuộc gọi hoặc họp diễn ra (`call: active`): link họp từ ngoài không mở cửa sổ họp thứ hai.
+    chat_calls: Vec<Remote>,
 }
 
 /// Trang từ xa → vai trò trong lượt kéo tài liệu.
@@ -200,6 +211,8 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Detail => DragPeer::Detail,
         Remote::Case => DragPeer::Case,
         Remote::Pane(tab) => DragPeer::Pane(tab),
+        // Trang họp không bao giờ là nguồn/đích kéo tài liệu (`on_meeting_remote` bỏ tin `doc-drag`); giá trị này không dùng tới.
+        Remote::Meeting => DragPeer::Chat,
     }
 }
 
@@ -1242,6 +1255,7 @@ impl App {
                     }
                 }
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
                 // Trang chi tiết công việc mở ở cửa sổ làm việc lớn (từ thông báo) kéo một tài liệu: chuyển cho cửa sổ tách/chat.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Case, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Case, level, &message),
@@ -1259,6 +1273,7 @@ impl App {
                 }
             }
             RemoteRequest::External(url) => self.open_external(url),
+            RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
             RemoteRequest::SessionExpired => {
                 if let Some(instance_id) = self.panel.case.clone() {
                     self.core.send(Command::ChatSession { next: instance_id.clone() });
@@ -1280,6 +1295,7 @@ impl App {
                 }
                 Some(BridgeMessage::SessionExpired) => self.detail_session_expired(),
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
                 // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Detail, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Detail, level, &message),
@@ -1307,6 +1323,7 @@ impl App {
                 }
             }
             RemoteRequest::External(url) => self.open_external(url),
+            RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
             RemoteRequest::SessionExpired => self.detail_session_expired(),
         }
     }
@@ -1325,6 +1342,10 @@ impl App {
     fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
         if let Remote::Pane(tab) = kind {
             self.on_pane_remote(target, tab, request);
+            return;
+        }
+        if kind == Remote::Meeting {
+            self.on_meeting_remote(target, request);
             return;
         }
         if kind == Remote::Case {
@@ -1357,9 +1378,10 @@ impl App {
                                 just_ready = true;
                             }
                         }
-                        // Khung vừa đăng nhập lại: các cửa sổ tách đang chờ phiên (chung cookie) nạp lại.
+                        // Khung vừa đăng nhập lại: các cửa sổ tách và cửa sổ họp đang chờ phiên (chung cookie) nạp lại.
                         if just_ready {
                             self.reload_waiting_panes();
+                            self.reload_waiting_meeting();
                         }
                         // Chat đăng nhập lại (hết phiên): nạp lại chi tiết công việc đang chọn nếu chưa sẵn sàng.
                         if just_ready && self.panel.detail_wanted() && self.panel_window.as_ref().is_some_and(|w| !w.detail_started()) {
@@ -1382,9 +1404,16 @@ impl App {
                     // Cuộc gọi trong trang chat: đổ chuông thì hiện khung chat lên, kể cả khi đang thu nhỏ hay ẩn vào khay (trang tự vẽ hộp thoại
                     // Nhận/Từ chối). Khung là cửa sổ thường nên đang gọi cũng không tự thu khi bấm sang ứng dụng khác.
                     BridgeMessage::Call { state, .. } => {
+                        self.note_call(Remote::Chat, *state);
                         if matches!(state, CallBridgeState::Incoming) {
                             self.panel_event(target, PanelEvent::Show(None));
                         }
+                        return;
+                    }
+                    // Trang xin mở cuộc họp trong CỬA SỔ HỌP RIÊNG (lựa chọn "Mở cửa sổ riêng"; mặc định web vào họp ngay trong khung).
+                    BridgeMessage::Meeting { code } => {
+                        let code = code.clone();
+                        self.open_meeting(target, &code);
                         return;
                     }
                     // Chat công việc đang chọn công việc nào: mở/đóng khung chi tiết bên trái.
@@ -1414,6 +1443,8 @@ impl App {
                 }
             }
             RemoteRequest::External(url) => self.open_external(url),
+            // Link họp bấm trong khung chat mà trang không tự xử lý: cửa sổ họp riêng (không trình duyệt, không thay trang chat).
+            RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
             RemoteRequest::SessionExpired => {
                 if let Some(window) = &mut self.panel_window {
                     window.mark_chat_loading();
@@ -1488,12 +1519,13 @@ impl App {
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
         let detail = self.panel_window.as_ref().and_then(|w| w.detail_deadline);
-        [self.save_size_at, self.keep_visible_at, chat, case, detail, self.pane_deadline()].into_iter().flatten().min()
+        [self.save_size_at, self.keep_visible_at, chat, case, detail, self.pane_deadline(), self.meeting_deadline()].into_iter().flatten().min()
     }
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         self.step_anim();
         self.pane_timers();
+        self.meeting_timers();
         let now = Instant::now();
         if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
             self.case_failed(target);
@@ -1803,6 +1835,11 @@ pub fn run() {
         grew_for_case: None,
         panel_placed: false,
         menu: None,
+        meeting: None,
+        meeting_dying: Vec::new(),
+        meeting_probe: erp_assistant::meeting::Probe::default(),
+        meeting_probe_deadline: None,
+        chat_calls: Vec::new(),
     };
     let _primary = primary; // giữ mutex tới khi thoát
     let mut app = Some(app);
@@ -1848,6 +1885,10 @@ pub fn run() {
                 if matches!(state.runtime, RuntimeState::Ready(_)) && state.core.is_linked() {
                     state.restore_panes(target);
                 }
+                // Mở bằng `svnerp-assistant://meet?code=<mã>` (nút "Mở trong trợ lý" của trang họp): cửa sổ họp riêng.
+                if let (StartupAction::Meeting { code }, false) = (&action, silent) {
+                    state.open_meeting(target, code);
+                }
                 state.refresh();
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => state.on_timers(target),
@@ -1858,6 +1899,10 @@ pub fn run() {
                     if matches!(event, WindowEvent::CloseRequested) {
                         state.on_menu_ui(target, UiCommand::MenuClose, control_flow);
                     }
+                    return;
+                }
+                if state.meeting_of_window(window_id) {
+                    state.on_meeting_window(event);
                     return;
                 }
                 if !is_panel {
@@ -1908,8 +1953,13 @@ pub fn run() {
                 UserEvent::OpenChat(chat_target) => state.panel_event(target, PanelEvent::OpenChat(chat_target)),
                 UserEvent::PaneUi(tab, command) => state.on_pane_ui(target, tab, command, control_flow),
                 UserEvent::MenuUi(command) => state.on_menu_ui(target, command, control_flow),
+                UserEvent::MeetingUi(command) => state.on_meeting_ui(command),
+                UserEvent::MeetingBusy { token, busy } => state.on_meeting_busy(token, busy),
+                UserEvent::OpenMeeting(code) => state.open_meeting(target, &code),
                 UserEvent::Forwarded(forwarded) => match forwarded {
                     StartupAction::Link { code } => state.core.send(Command::LinkWithCode { code: Secret::new(code), quiet: false }),
+                    // Bản chạy sau mang link họp (`svnerp-assistant://meet?...`): cửa sổ họp riêng.
+                    StartupAction::Meeting { code } => state.open_meeting(target, &code),
                     // Chạy lại shortcut/tệp khi đang chạy: đưa biểu tượng về chỗ nhìn thấy và sổ khung.
                     _ => {
                         state.keep_bubble_visible(false);
@@ -1973,6 +2023,7 @@ pub fn run() {
                     // Tài khoản đổi/gỡ: bỏ chi tiết công việc của tài khoản cũ (cửa sổ thu về một khung ở `refresh`).
                     state.panel.handle(PanelEvent::SetDetail(None));
                     state.reset_panes();
+                    state.reset_meeting();
                     state.chat_error = None;
                     state.refresh();
                 }
@@ -2019,6 +2070,8 @@ pub fn run() {
                     state.save_panes();
                 }
                 state.panes.clear();
+                state.meeting = None;
+                state.meeting_dying.clear();
                 state.menu = None;
                 if !state.hook.is_invalid() {
                     unsafe {

@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use erp_assistant::chat::{is_signed_file_url, navigation, new_window, origin_of, redact_url, Navigation, NewWindow};
+use erp_assistant::chat::{is_signed_file_url, meeting_navigation, navigation, new_window, origin_of, redact_url, Navigation, NewWindow};
 use erp_assistant::geometry::Rect;
 use erp_assistant::ipc::parse_ui_command;
 use erp_assistant::log;
@@ -66,6 +66,8 @@ pub enum InternalMode {
     Pane(erp_assistant::panel::Tab),
     /// Cửa sổ menu chuột phải (`platform/menu.rs`).
     Menu,
+    /// Thanh tiêu đề của cửa sổ họp riêng (`platform/meeting.rs`).
+    Meeting,
 }
 
 impl InternalMode {
@@ -74,6 +76,7 @@ impl InternalMode {
             InternalMode::Main => ("main", String::new()),
             InternalMode::Rail => ("rail", String::new()),
             InternalMode::Menu => ("menu", String::new()),
+            InternalMode::Meeting => ("meeting", String::new()),
             InternalMode::Pane(tab) => ("pane", serde_json::to_value(tab).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
         };
         format!("window.__ASSISTANT_MODE='{mode}';window.__ASSISTANT_PANE='{pane}';")
@@ -97,6 +100,7 @@ pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: Ev
                 let event = match mode {
                     InternalMode::Pane(tab) => UserEvent::PaneUi(tab, command),
                     InternalMode::Menu => UserEvent::MenuUi(command),
+                    InternalMode::Meeting => UserEvent::MeetingUi(command),
                     _ => UserEvent::Ui(command),
                 };
                 let _ = proxy.send_event(event);
@@ -124,7 +128,12 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_initialization_script(if kind == Remote::Case { EMBED_MARK } else { "" })
         .with_navigation_handler(move |url| {
             // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
-            let decision = if kind == Remote::Case { page_navigation(&nav_base, &url) } else { navigation(&nav_base, &url) };
+            let decision = match kind {
+                Remote::Case => page_navigation(&nav_base, &url),
+                // Cửa sổ họp: ở lại trang `/meet/<mã>`; trang ERP khác / địa chỉ ngoài đi qua luật chung (trình duyệt), không nạp vào cửa sổ họp.
+                Remote::Meeting => meeting_navigation(&nav_base, &url),
+                _ => navigation(&nav_base, &url),
+            };
             // Chẩn đoán xem/tải tệp: ghi mọi quyết định với địa chỉ tệp (URL ký của kho, `/api/...`) và mọi lần chặn/đẩy ra ngoài.
             let file_like = is_signed_file_url(&url) || url.contains("/api/");
             match &decision {
@@ -137,6 +146,7 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
                 Navigation::Popup(url) => RemoteRequest::Popup(url),
                 Navigation::External(url) => RemoteRequest::External(url),
                 Navigation::SessionExpired => RemoteRequest::SessionExpired,
+                Navigation::Meeting(code) => RemoteRequest::Meeting(code),
                 Navigation::Block => return false,
             };
             let _ = nav_proxy.send_event(UserEvent::Remote(kind, request));
@@ -156,6 +166,11 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
             NewWindow::External(url) => {
                 log::info(&format!("cửa sổ mới ({kind:?}): {} → trình duyệt", redact_url(&url)));
                 let _ = win_proxy.send_event(UserEvent::Remote(kind, RemoteRequest::External(url)));
+                NewWindowResponse::Deny
+            }
+            NewWindow::Meeting(code) => {
+                log::info(&format!("cửa sổ mới ({kind:?}): {} → cửa sổ họp riêng", redact_url(&url)));
+                let _ = win_proxy.send_event(UserEvent::Remote(kind, RemoteRequest::Meeting(code)));
                 NewWindowResponse::Deny
             }
             NewWindow::Deny => {
@@ -201,6 +216,7 @@ fn navigation_label(decision: &Navigation) -> &'static str {
         Navigation::Popup(_) => "cửa sổ xem trong app",
         Navigation::External(_) => "trình duyệt",
         Navigation::SessionExpired => "phiên hết hạn",
+        Navigation::Meeting(_) => "cửa sổ họp riêng",
         Navigation::Block => "chặn",
     }
 }

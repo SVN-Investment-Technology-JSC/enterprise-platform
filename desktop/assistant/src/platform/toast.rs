@@ -109,6 +109,12 @@ impl Platform for WinPlatform {
                             let _ = proxy.send_event(UserEvent::OpenChat(chat.clone()));
                         }
                     }
+                    // Cuộc họp: cửa sổ họp riêng của trợ lý (mục 5n).
+                    ToastTarget::Meeting(code) => {
+                        if let Some(proxy) = &proxy {
+                            let _ = proxy.send_event(UserEvent::OpenMeeting(code.clone()));
+                        }
+                    }
                     // Hồ sơ quy trình: sổ khung ra ở trang xử lý (giai đoạn 2).
                     ToastTarget::Case(instance_id) => {
                         if let Some(proxy) = &proxy {
@@ -156,6 +162,10 @@ impl Platform for WinPlatform {
 
     fn open_case(&self, instance_id: &str) {
         self.send(UserEvent::OpenCase(instance_id.to_owned()));
+    }
+
+    fn open_meeting(&self, code: &str) {
+        self.send(UserEvent::OpenMeeting(code.to_owned()));
     }
 
     fn case_load(&self, url: &str) {
