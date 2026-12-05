@@ -9,6 +9,7 @@ import { HttpTypingRecipientsClient, RealtimeChatTyping } from './realtime-chat-
 import { RedisCallStore } from './realtime-call-store';
 import { RabbitMqPublisher } from '@enterprise-platform/adapter-events';
 import { HttpCallDirectoryClient } from './realtime-call-directory';
+import { HttpMeetingDirectoryClient } from './realtime-meeting-directory';
 import { callPushEnabled, RabbitCallPush } from './realtime-call-push';
 import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, NoopMediaAdmin } from './realtime-livekit';
 import { RealtimeCalls } from './realtime-calls';
@@ -157,6 +158,8 @@ function allowedOrigins(): readonly string[] {
             maxParticipants: callMaxParticipants(process.env),
             // Người nhận đang có trợ lý máy tính mở trang chat thì chỉ trợ lý đổ chuông (trạng thái trực tuyến trong Valkey).
             ringDevices: { desktopOnline: (tenantId, userId) => presence.hasDesktopCalls(tenantId, userId) },
+            // Họp bằng link: cuộc họp bền nằm ở core API (DB công ty); mỗi lần vào đều hỏi lại bằng cookie của người vào.
+            meetings: new HttpMeetingDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
             // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`
             // (worker tạo thẻ cuộc gọi trong hội thoại + báo cuộc gọi nhỡ; luôn bật). Bất đồng bộ, lỗi không ảnh hưởng cuộc gọi.
             ...callEvents(process.env),

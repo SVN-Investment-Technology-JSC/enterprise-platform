@@ -194,6 +194,14 @@ describe('LoginForm', () => {
     });
   });
 
+  it('safeNextPath nhận trang họp bằng link /meet/<mã>, từ chối mã sai dạng và đường dẫn ngoài', () => {
+    expect(safeNextPath('/meet/k7m2x9qp4t')).toBe('/meet/k7m2x9qp4t');
+    expect(safeNextPath('/meet/k7m2-x9qp_4t')).toBe('/meet/k7m2-x9qp_4t');
+    for (const bad of ['/meet', '/meet/', '/meet/abc', '/meet/k7m2x9qp4t/extra', '//meet/k7m2x9qp4t', '/meet/k7m2x9qp4t?x=1', '/meet/../dashboard']) {
+      expect(safeNextPath(bad)).toBeUndefined();
+    }
+  });
+
   it('safeNextPath nhận trang chat và trang xử lý hồ sơ của trợ lý, từ chối biến thể lạ', () => {
     expect(safeNextPath('/desktop/chat')).toBe('/desktop/chat');
     expect(safeNextPath('/desktop/chat?tab=work&embed=1')).toBe('/desktop/chat?tab=work&embed=1');

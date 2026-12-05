@@ -1,9 +1,10 @@
 'use client';
 
-import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import {
   Crown,
   LayoutGrid,
+  Link2,
   MessageSquare,
   Mic,
   MicOff,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { copyText } from '../clipboard';
 import { MemberPicker } from '../member-picker';
 import { usePeople } from '../people-directory';
 import { UserAvatar } from '../user-avatar';
@@ -118,7 +120,7 @@ function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; 
           );
         })}
       </div>
-      {snapshot.isHost ? (
+      {snapshot.isHost || snapshot.meeting ? (
         <div className={styles.chatForm}>
           <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} style={{ width: '100%' }} onClick={onAdd}>
             <UserPlus aria-hidden="true" /> Mời thêm người
@@ -192,7 +194,13 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   const waiting = (call?.participants ?? []).filter((p) => p.status === 'invited' && !participants.some((view) => view.identity === p.userId));
   const mainId = sharer ? `${sharer.identity}:screen` : pinned ?? activeSpeakers.find((id) => id !== snapshot.me) ?? participants.find((p) => !p.isLocal)?.identity ?? snapshot.me;
   const nameOf = snapshot.nameOf;
-  const title = call ? (call.participants.length > 2 ? 'Cuộc gọi nhóm' : `Cuộc gọi với ${nameOf(call.participants.find((p) => p.userId !== snapshot.me)?.userId ?? snapshot.me)}`) : 'Cuộc gọi';
+  const meeting = snapshot.meeting;
+  const copyLink = async () => {
+    if (!meeting) return;
+    if (await copyText(meeting.url)) toast.success('Đã sao chép link cuộc họp.');
+    else toast.error('Không sao chép được, hãy chọn và chép link thủ công.');
+  };
+  const title = meeting ? meeting.title : call ? (call.participants.length > 2 ? 'Cuộc gọi nhóm' : `Cuộc gọi với ${nameOf(call.participants.find((p) => p.userId !== snapshot.me)?.userId ?? snapshot.me)}`) : 'Cuộc gọi';
 
   const tiles = participants.map((participant) => (
     <ParticipantTile
@@ -241,11 +249,16 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
     <div className={styles.callWindow} role="dialog" aria-modal="true" aria-label={title}>
       <div className={styles.callTop}>
         <strong>{title}</strong>
-        <span className={styles.callBadge}>{call?.media === 'video' ? 'Video' : 'Thoại'}</span>
-        {elapsed ? <span className={styles.callBadge}>{elapsed}</span> : <span className={styles.callBadge}>Đang đổ chuông</span>}
+        <span className={styles.callBadge}>{meeting ? 'Họp' : call?.media === 'video' ? 'Video' : 'Thoại'}</span>
+        {elapsed ? <span className={styles.callBadge}>{elapsed}</span> : meeting ? null : <span className={styles.callBadge}>Đang đổ chuông</span>}
         {snapshot.isHost ? <span className={styles.callBadge}>Chủ phòng</span> : null}
         {snapshot.connection !== 'connected' ? <span className={`${styles.callBadge} ${styles.callBadgeWarn}`}>{snapshot.connection === 'reconnecting' ? 'Đang nối lại...' : 'Đang kết nối...'}</span> : null}
         <span className={styles.spacer} />
+        {meeting ? (
+          <button type="button" className={styles.ctl} aria-label="Sao chép link cuộc họp" title="Sao chép link cuộc họp để mời người khác" onClick={() => void copyLink()}>
+            <Link2 aria-hidden="true" />
+          </button>
+        ) : null}
         <button type="button" className={styles.ctl} aria-label={layout === 'grid' ? 'Chuyển sang chế độ diễn giả' : 'Chuyển sang chế độ lưới'} title={layout === 'grid' ? 'Chế độ diễn giả' : 'Chế độ lưới'} onClick={() => controller.setLayout(layout === 'grid' ? 'speaker' : 'grid')}>
           {layout === 'grid' ? <Presentation aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
         </button>
@@ -289,12 +302,12 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
         <button type="button" className={`${styles.ctl} ${panel === 'people' ? styles.ctlOn : ''}`} aria-pressed={panel === 'people'} aria-label="Người tham gia" title="Xem danh sách người tham gia" onClick={() => setPanel(panel === 'people' ? null : 'people')}>
           <Users aria-hidden="true" />
         </button>
-        <button type="button" className={`${styles.ctl} ${panel === 'chat' ? styles.ctlOn : ''}`} aria-pressed={panel === 'chat'} aria-label="Chat trong cuộc gọi" title="Chat trong cuộc gọi: tin, biểu tượng, tệp (chỉ người đang ở trong cuộc thấy, không lưu lại)" onClick={() => setPanel(panel === 'chat' ? null : 'chat')}>
+        <button type="button" className={`${styles.ctl} ${panel === 'chat' ? styles.ctlOn : ''}`} aria-pressed={panel === 'chat'} aria-label={meeting ? 'Chat trong cuộc họp' : 'Chat trong cuộc gọi'} title="Chat trong cuộc họp/cuộc gọi: tin, biểu tượng, tệp (chỉ người đang ở trong cuộc thấy, không lưu lại)" onClick={() => setPanel(panel === 'chat' ? null : 'chat')}>
           <MessageSquare aria-hidden="true" />
           {snapshot.unreadChat > 0 ? <span className={styles.ctlDot} aria-label={`${snapshot.unreadChat} tin chưa đọc`} /> : null}
         </button>
-        {snapshot.isHost ? (
-          <button type="button" className={styles.ctl} aria-label="Mời thêm người" title="Mời thêm người vào cuộc gọi" onClick={() => setAdding(true)}>
+        {snapshot.isHost || meeting ? (
+          <button type="button" className={styles.ctl} aria-label="Mời thêm người" title={meeting ? 'Mời thêm người vào cuộc họp' : 'Mời thêm người vào cuộc gọi'} onClick={() => setAdding(true)}>
             <UserPlus aria-hidden="true" />
           </button>
         ) : null}
@@ -304,11 +317,11 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
           </button>
           {menu ? <DeviceMenu snapshot={snapshot} controller={controller} /> : null}
         </div>
-        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Rời cuộc gọi" title="Rời cuộc gọi" onClick={() => void controller.hangup()}>
+        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label={meeting ? 'Rời cuộc họp' : 'Rời cuộc gọi'} title={meeting ? 'Rời cuộc họp (cuộc họp vẫn tiếp tục với người còn lại)' : 'Rời cuộc gọi'} onClick={() => void controller.hangup()}>
           <PhoneOff aria-hidden="true" /> Rời
         </button>
         {snapshot.isHost && call && call.participants.filter((p) => p.status === 'joined').length > 1 ? (
-          <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Kết thúc cho tất cả" title="Kết thúc cuộc gọi cho tất cả mọi người" onClick={() => void controller.endForAll()}>
+          <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Kết thúc cho tất cả" title={meeting ? 'Kết thúc cuộc họp cho tất cả mọi người' : 'Kết thúc cuộc gọi cho tất cả mọi người'} onClick={() => void controller.endForAll()}>
             <X aria-hidden="true" /> Kết thúc cho tất cả
           </button>
         ) : null}

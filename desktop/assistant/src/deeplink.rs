@@ -13,6 +13,8 @@ pub enum StartupAction {
     Link { code: String },
     /// Mở cửa sổ danh sách (người dùng chạy lại app).
     ShowWindow,
+    /// Mở cuộc họp bằng link trong cửa sổ họp riêng (`svnerp-assistant://meet?code=<mã họp>`, mục 5n): nút "Mở trong trợ lý" của trang `/meet/<mã>`.
+    Meeting { code: String },
     /// Đường dẫn `svnerp-assistant://` không hợp lệ: bỏ qua, không làm gì.
     Rejected,
 }
@@ -44,6 +46,31 @@ pub fn parse_link_url(text: &str) -> Option<String> {
         return None;
     }
     valid_code(value).then(|| value.to_owned())
+}
+
+/// `Some(mã họp chuẩn)` nếu đúng là `svnerp-assistant://meet?code=<mã>` hoặc `svnerp-assistant://meet/<mã>` (cho phép `/` cuối). Mã là mã họp
+/// của web (`meeting::valid_code`); thêm tham số, `#`, `%`, khoảng trắng... thì từ chối.
+pub fn parse_meeting_url(text: &str) -> Option<String> {
+    let text = text.trim().trim_matches('"');
+    if text.len() > 128 || text.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let (scheme, rest) = text.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case(SCHEME) {
+        return None;
+    }
+    let value = if let Some((host, query)) = rest.split_once('?') {
+        if host.trim_end_matches('/') != "meet" || host.matches('/').count() > 1 {
+            return None;
+        }
+        query.strip_prefix("code=")?
+    } else {
+        rest.strip_prefix("meet/")?.trim_end_matches('/')
+    };
+    if value.contains(['&', '#', '=', '%', '/', '?']) {
+        return None;
+    }
+    crate::meeting::normalize(value)
 }
 
 const INSTALLER_PREFIX: &str = "SVN-ERP-Assistant-";
@@ -107,9 +134,10 @@ pub fn parse_startup(args: &[String]) -> Startup {
     while let Some(arg) = iter.next() {
         let lowered = arg.trim_matches('"').to_ascii_lowercase();
         if lowered.starts_with(&format!("{SCHEME}:")) {
-            startup.action = match parse_link_url(arg) {
-                Some(code) => StartupAction::Link { code },
-                None => StartupAction::Rejected,
+            startup.action = match (parse_link_url(arg), parse_meeting_url(arg)) {
+                (Some(code), _) => StartupAction::Link { code },
+                (None, Some(code)) => StartupAction::Meeting { code },
+                (None, None) => StartupAction::Rejected,
             };
             continue;
         }
@@ -148,6 +176,12 @@ pub fn parse_forward(text: &str) -> StartupAction {
     if line == "show" {
         return StartupAction::ShowWindow;
     }
+    if let Some(code) = line.strip_prefix("meet ") {
+        return match parse_meeting_url(&format!("{SCHEME}://meet?code={code}")) {
+            Some(code) => StartupAction::Meeting { code },
+            None => StartupAction::Rejected,
+        };
+    }
     match line.strip_prefix("link ") {
         Some(code) if parse_link_url(&format!("{SCHEME}://link?code={code}")).is_some() => StartupAction::Link { code: code.to_owned() },
         _ => StartupAction::Rejected,
@@ -158,6 +192,7 @@ pub fn parse_forward(text: &str) -> StartupAction {
 pub fn encode_forward(action: &StartupAction) -> Option<String> {
     match action {
         StartupAction::Link { code } => Some(format!("link {code}\n")),
+        StartupAction::Meeting { code } => Some(format!("meet {code}\n")),
         StartupAction::ShowWindow | StartupAction::Normal => Some("show\n".to_owned()),
         StartupAction::Rejected => None,
     }
@@ -309,5 +344,42 @@ mod tests {
         assert_eq!(parse_forward(&encode_forward(&action).unwrap()), action);
         assert_eq!(encode_forward(&StartupAction::Rejected), None);
         assert_eq!(parse_forward(&encode_forward(&StartupAction::Normal).unwrap()), StartupAction::ShowWindow, "chạy lại app thì đưa cửa sổ lên");
+    }
+
+    #[test]
+    fn duong_dan_mo_cuoc_hop() {
+        for url in ["svnerp-assistant://meet?code=K3M9X2TQ7D4H", "svnerp-assistant://meet/?code=k3m9x2tq7d4h", "svnerp-assistant://meet/k3m9x2tq7d4h", "SVNERP-Assistant://meet/k3m9x2tq7d4h/", "\"svnerp-assistant://meet?code=k3m9x2tq7d4h\""] {
+            assert_eq!(parse_meeting_url(url).as_deref(), Some("k3m9x2tq7d4h"), "{url}");
+            assert_eq!(parse_args(&["x.exe".into(), url.into()]), StartupAction::Meeting { code: "k3m9x2tq7d4h".into() }, "{url}");
+        }
+        for bad in [
+            "svnerp-assistant://meet?code=ngan",
+            "svnerp-assistant://meet?code=k3m9x2tq7d4h&x=1",
+            "svnerp-assistant://meet?code=k3m9x2tq7d4h#x",
+            "svnerp-assistant://meet?code=k3m9x2tq7d4h%2F",
+            "svnerp-assistant://meet/k3m9x2tq7d4h/extra",
+            "svnerp-assistant://meet/",
+            "svnerp-assistant://meets?code=k3m9x2tq7d4h",
+            "svnerp-assistant://user@meet?code=k3m9x2tq7d4h",
+            "svnerp-assistant://meet?code=k3m9 x2tq7d4h",
+            "https://meet?code=k3m9x2tq7d4h",
+            "svnerp-assistant://link?code=k3m9x2tq7d4h",
+        ] {
+            assert_eq!(parse_meeting_url(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_args(&["x.exe".into(), "svnerp-assistant://meet?code=ngan".into()]), StartupAction::Rejected);
+        // Đường dẫn liên kết tài khoản vẫn nhận như cũ.
+        assert_eq!(parse_args(&["x.exe".into(), format!("svnerp-assistant://link?code={CODE}")]), StartupAction::Link { code: CODE.into() });
+    }
+
+    #[test]
+    fn chuyen_tiep_cuoc_hop_cho_ban_dang_chay() {
+        let action = StartupAction::Meeting { code: "k3m9x2tq7d4h".into() };
+        let text = encode_forward(&action).expect("có việc để chuyển");
+        assert_eq!(text, "meet k3m9x2tq7d4h\n");
+        assert_eq!(parse_forward(&text), action);
+        for bad in ["meet ", "meet ngan", "meet k3m9x2tq7d4h/x", "meet k3m9x2tq7d4h&a=1"] {
+            assert_eq!(parse_forward(bad), StartupAction::Rejected, "{bad:?}");
+        }
     }
 }

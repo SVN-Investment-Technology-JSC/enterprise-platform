@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { isChatHostQuiet } from '../desktop-notify';
 import { usePeople } from '../people-directory';
 import { callApi } from './call-api';
+import { meetingApi } from './meeting-api';
 import { CallController, type CallSnapshot } from './call-controller';
 import { createLiveKitCallRoom } from './call-room';
 import { useRingingPickup } from './call-ringing';
@@ -114,8 +115,8 @@ function useLauncher(enabled: boolean, controller: CallController, snapshot: Cal
   const requestWindow = useCallback(
     (request: CallWindowRequest) => {
       const alive = readWindowAlive();
-      if (alive && request.kind === 'start') {
-        // Đã có cửa sổ cuộc gọi: đưa nó lên, không mở cửa sổ thứ hai.
+      if (alive && request.kind !== 'accept') {
+        // Đã có cửa sổ cuộc gọi / họp: đưa nó lên, không mở cửa sổ thứ hai.
         channel.current?.post({ type: 'focus' });
         return;
       }
@@ -167,6 +168,7 @@ export function CallProvider({ me, mode = 'embedded', children }: { readonly me:
       new CallController({
         me,
         api: callApi,
+        meetingApi,
         createRoom: createLiveKitCallRoom,
         nameOf,
         inAssistant: isChatHostQuiet() || Boolean(getDesktopHost()),

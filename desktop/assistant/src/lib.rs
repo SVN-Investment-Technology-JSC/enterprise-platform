@@ -14,6 +14,7 @@ pub mod geometry;
 pub mod install;
 pub mod ipc;
 pub mod log;
+pub mod meeting;
 pub mod menu;
 pub mod model;
 pub mod panel;

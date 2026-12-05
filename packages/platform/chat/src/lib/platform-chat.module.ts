@@ -7,6 +7,8 @@ import { ChatReminderController } from './chat-reminder.controller.js';
 import { ChatReminderService } from './chat-reminder.service.js';
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
+import { MeetingController } from './meeting.controller.js';
+import { MeetingService } from './meeting.service.js';
 import { PushController } from './push.controller.js';
 
 /**
@@ -15,12 +17,17 @@ import { PushController } from './push.controller.js';
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ChatController, ChatAliasController, ChatReminderController, PushController],
+  controllers: [ChatController, ChatAliasController, ChatReminderController, MeetingController, PushController],
   providers: [
     {
       provide: ChatAliasService,
       inject: [TenantCoreAccess],
       useFactory: (access: TenantCoreAccess) => new ChatAliasService(access),
+    },
+    {
+      provide: MeetingService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new MeetingService(access),
     },
     {
       provide: ChatReminderService,

@@ -19,6 +19,15 @@ export interface CallStore {
   releaseUser(tenantId: string, userId: string, callId: string): Promise<void>;
   /** Cuộc gọi người này đang bị giữ bận (đang đổ chuông hoặc đang nghe); không có thì `null`. */
   userCall(tenantId: string, userId: string): Promise<string | null>;
+  /**
+   * Phòng đang diễn ra của một cuộc họp bằng link (mỗi cuộc họp tối đa một phòng một lúc). Đặt con trỏ `meetingId -> callId` nếu chưa có;
+   * trả `null` nếu vừa đặt được (người này là người mở phòng), hoặc id phòng đã có.
+   */
+  claimMeetingRoom(tenantId: string, meetingId: string, callId: string, ttlMs: number): Promise<string | null>;
+  /** Phòng đang diễn ra của cuộc họp (con trỏ), không có thì `null`. */
+  meetingRoom(tenantId: string, meetingId: string): Promise<string | null>;
+  /** Xoá con trỏ (chỉ khi còn trỏ đúng phòng này): phòng đã đóng hoặc không còn. */
+  releaseMeetingRoom(tenantId: string, meetingId: string, callId: string): Promise<void>;
   create(tenantId: string, call: CallState, ttlMs: number): Promise<void>;
   /** Đọc không khoá (chuyển tín hiệu WebRTC rất dày, không được xếp hàng chờ khoá). */
   get(tenantId: string, callId: string): Promise<CallState | null>;
@@ -38,8 +47,29 @@ export class InMemoryCallStore implements CallStore {
   private readonly users = new Map<string, { callId: string; expiresAt: number }>();
   private readonly calls = new Map<string, { call: CallState; expiresAt: number }>();
   private readonly chains = new Map<string, Promise<unknown>>();
+  private readonly meetingRooms = new Map<string, { callId: string; expiresAt: number }>();
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  async claimMeetingRoom(tenantId: string, meetingId: string, callId: string, ttlMs: number): Promise<string | null> {
+    const key = `${tenantId}:${meetingId}`;
+    const current = this.meetingRooms.get(key);
+    if (current && current.expiresAt > this.now()) {
+      if (current.callId !== callId) return current.callId;
+    }
+    this.meetingRooms.set(key, { callId, expiresAt: this.now() + ttlMs });
+    return null;
+  }
+
+  async meetingRoom(tenantId: string, meetingId: string): Promise<string | null> {
+    const current = this.meetingRooms.get(`${tenantId}:${meetingId}`);
+    return current && current.expiresAt > this.now() ? current.callId : null;
+  }
+
+  async releaseMeetingRoom(tenantId: string, meetingId: string, callId: string): Promise<void> {
+    const key = `${tenantId}:${meetingId}`;
+    if (this.meetingRooms.get(key)?.callId === callId) this.meetingRooms.delete(key);
+  }
 
   async claimUser(tenantId: string, userId: string, callId: string, ttlMs: number): Promise<string | null> {
     const key = `${tenantId}:${userId}`;
@@ -98,6 +128,7 @@ const keys = {
   user: (tenantId: string, userId: string) => `enterprise:call:${tenantId}:user:${userId}`,
   call: (tenantId: string, callId: string) => `enterprise:call:${tenantId}:call:${callId}`,
   lock: (tenantId: string, callId: string) => `enterprise:call:${tenantId}:lock:${callId}`,
+  meeting: (tenantId: string, meetingId: string) => `enterprise:call:${tenantId}:meeting:${meetingId}`,
 };
 
 /** Kho trong Valkey, dùng chung giữa các replica. */
@@ -131,6 +162,24 @@ export class RedisCallStore implements CallStore {
 
   async userCall(tenantId: string, userId: string): Promise<string | null> {
     return (await this.redis.get(keys.user(tenantId, userId))) ?? null;
+  }
+
+  async claimMeetingRoom(tenantId: string, meetingId: string, callId: string, ttlMs: number): Promise<string | null> {
+    const key = keys.meeting(tenantId, meetingId);
+    const set = await this.redis.set(key, callId, { NX: true, PX: ttlMs });
+    if (set === 'OK') return null;
+    const current = await this.redis.get(key);
+    if (current === callId) return null;
+    return current ?? (await this.claimMeetingRoom(tenantId, meetingId, callId, ttlMs));
+  }
+
+  async meetingRoom(tenantId: string, meetingId: string): Promise<string | null> {
+    return (await this.redis.get(keys.meeting(tenantId, meetingId))) ?? null;
+  }
+
+  async releaseMeetingRoom(tenantId: string, meetingId: string, callId: string): Promise<void> {
+    const key = keys.meeting(tenantId, meetingId);
+    if ((await this.redis.get(key)) === callId) await this.redis.del(key);
   }
 
   async create(tenantId: string, call: CallState, ttlMs: number): Promise<void> {

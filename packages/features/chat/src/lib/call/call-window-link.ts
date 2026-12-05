@@ -18,9 +18,12 @@ export const ALIVE_TTL_MS = 6_000;
 
 export type CallWindowRequest =
   | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string }
-  | { readonly kind: 'accept'; readonly callId: string; readonly preview: boolean };
+  | { readonly kind: 'accept'; readonly callId: string; readonly preview: boolean }
+  /** Vào họp bằng link: cửa sổ riêng là trang `/meet/<mã>` (không phải `/call`). */
+  | { readonly kind: 'meeting'; readonly code: string };
 
 export function callWindowUrl(request: CallWindowRequest): string {
+  if (request.kind === 'meeting') return `/meet/${encodeURIComponent(request.code)}`;
   const params = new URLSearchParams();
   if (request.kind === 'start') {
     params.set('start', request.conversationId);

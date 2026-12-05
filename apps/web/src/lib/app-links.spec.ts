@@ -10,8 +10,8 @@ describe('Universal Links / App Links', () => {
     const [detail] = file.applinks.details;
     expect(detail.appID).toBe('W689RPSPTX.com.savina.enterprise.platform');
     expect(detail.appIDs).toEqual([detail.appID]);
-    expect(detail.paths).toEqual(['/modules/*', '/chat/*', '/calendar*', '/dashboard*']);
-    expect(detail.components).toEqual([{ '/': '/modules/*' }, { '/': '/chat/*' }, { '/': '/calendar*' }, { '/': '/dashboard*' }]);
+    expect(detail.paths).toEqual(['/modules/*', '/chat/*', '/calendar*', '/dashboard*', '/meet/*']);
+    expect(detail.components).toEqual([{ '/': '/modules/*' }, { '/': '/chat/*' }, { '/': '/calendar*' }, { '/': '/dashboard*' }, { '/': '/meet/*' }]);
   });
 
   it('Android: mặc định phát đúng 4 vân tay do đội mobile cung cấp (khớp tài liệu), đúng khuôn của Google', () => {

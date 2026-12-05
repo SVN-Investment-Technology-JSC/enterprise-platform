@@ -383,6 +383,7 @@ struct Recorder {
     panel_requests: AtomicUsize,
     case_loads: Mutex<Vec<String>>,
     case_errors: Mutex<Vec<String>>,
+    meetings: Mutex<Vec<String>>,
 }
 
 impl Platform for Recorder {
@@ -412,6 +413,9 @@ impl Platform for Recorder {
     }
     fn open_case(&self, instance_id: &str) {
         self.cases.lock().unwrap().push(instance_id.to_owned());
+    }
+    fn open_meeting(&self, code: &str) {
+        self.meetings.lock().unwrap().push(code.to_owned());
     }
     fn case_load(&self, url: &str) {
         self.case_loads.lock().unwrap().push(url.to_owned());
@@ -1409,6 +1413,30 @@ fn thong_bao_ho_so_quy_trinh_mo_trang_xu_ly_trong_khung() {
     // Xử lý xong: mọi thông báo của hồ sơ đó thành đã đọc, thông báo khác giữ nguyên.
     harness.core().send(Command::Bridge(BridgeMessage::CaseDone { instance_id: "PI-77".into(), action: Some("approve".into()) }));
     wait_until("đánh dấu đã đọc", 3, || harness.core().unread_total() == 0);
+}
+
+#[test]
+fn link_hop_trong_thong_bao_va_tu_trang_chat_mo_cua_so_hop_rieng() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "meeting-open");
+    link_and_connect(&harness);
+    harness.rec.opened.lock().unwrap().clear();
+    let invite = json!({"id": "m-1", "category": "notification", "title": "Mời họp giao ban", "link": "/meet/K3M9X2TQ7D4H", "occurredAt": "2026-12-06T01:00:00.000Z", "alert": true});
+    server.send_event("assistant.notice", invite);
+    wait_until("thông báo họp", 5, || harness.core().unread_total() == 1);
+    wait_until("toast họp", 3, || harness.toasts().iter().any(|t| t.title == "Mời họp giao ban"));
+    let toast = harness.toasts().into_iter().find(|t| t.title == "Mời họp giao ban").unwrap();
+    assert_eq!(toast.target, ToastTarget::Meeting("k3m9x2tq7d4h".into()), "bấm toast: cửa sổ họp riêng, mã chuẩn hoá");
+    // Bấm dòng trong danh sách.
+    harness.core().send(Command::OpenNotice("m-1".into()));
+    wait_until("mở cửa sổ họp", 3, || harness.rec.meetings.lock().unwrap().len() == 1);
+    assert_eq!(harness.rec.meetings.lock().unwrap()[0], "k3m9x2tq7d4h");
+    // Liên kết tuyệt đối từ trang chat (`open-external`).
+    harness.core().send(Command::Bridge(BridgeMessage::OpenExternal(format!("{}/meet/z9y8x7w6v5u4", server.base()))));
+    wait_until("mở họp từ liên kết trang", 3, || harness.rec.meetings.lock().unwrap().len() == 2);
+    assert_eq!(harness.rec.meetings.lock().unwrap()[1], "z9y8x7w6v5u4");
+    assert!(harness.rec.opened.lock().unwrap().is_empty(), "không mở trình duyệt");
+    assert!(harness.rec.cases.lock().unwrap().is_empty(), "không mở trang xử lý");
 }
 
 #[test]

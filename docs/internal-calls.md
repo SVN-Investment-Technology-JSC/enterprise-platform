@@ -133,6 +133,46 @@ realtime-api (cuộc gọi thực sự kết thúc, MỌI endReason)
 - Mã: `packages/contracts/realtime/src/lib/call-ended.ts` (`CORE_CALL_ENDED_EVENT`), `packages/platform/chat/src/lib/call-message.ts` (đọc sự kiện, `callMetaOf`, chữ dự phòng, xem trước), `call-message.store.ts`
   (`recordCallMessage`), `chat.store.ts` (đọc tin, chưa đọc, xem trước), `apps/worker/src/main.ts` (hàng đợi `core.call.ended.v1`), `apps/realtime-api/src/app/realtime-calls.ts` (`logEnded`).
 
+### Họp bằng link
+
+Tạo cuộc họp có link `https://erp.svndts.com/meet/<mã>`, gửi vào chat hay chia sẻ nơi khác; **ai đăng nhập cùng công ty mở link là vào** (xem trước mic/camera rồi Tham gia), không đổ chuông,
+không cần ai mời. Hợp đồng API cho web và mobile: **`docs/meeting-link-api.md`**.
+
+```text
+web / mobile ──POST /api/platform/v1/meetings (tạo), GET .../mine, GET .../by-code/:code, DELETE .../:id ──▶ core API (chat_schema.meetings, DB công ty)
+     │
+     └─socket `meeting.join {code}` ──▶ realtime-api ──GET by-code (cookie của chính người vào)──▶ core API   (cuộc họp thuộc công ty này, còn hạn?)
+                                          └─ Valkey: phòng họp (con trỏ meetingId -> callId) + CallState có `meeting`, không `conversationId`
+        thẻ LiveKit: POST /api/realtime/v1/calls/:callId/token (như cuộc gọi); heartbeat, call.moderate, call.add, call.end dùng nguyên
+```
+
+- **Hai nửa**: cuộc họp BỀN (tên, mã, người tạo, giờ dự kiến, thu hồi) nằm ở DB công ty qua core API, bảng `chat_schema.meetings` (migration core **0037-chat-meetings**, bảng mới, tương thích ngược);
+  PHÒNG họp (ai đang trong phòng) là trạng thái tạm trong Valkey, tái dùng nguyên máy trạng thái cuộc gọi (`mode: 'room'`, LiveKit, chủ phòng, mute/kick, giới hạn `CALL_MAX_PARTICIPANTS` = 25 trên VPS).
+  realtime-api vẫn KHÔNG chạm DB công ty: mỗi lần `meeting.join` nó hỏi core bằng cookie của người vào (nên thu hồi/hết hạn có hiệu lực ngay cho người vào sau).
+- **Không phải cuộc gọi trong hội thoại**: `CallState.conversationId` vắng, `CallState.meeting = { id, code, title, ownerId }`; KHÔNG sinh thẻ cuộc gọi trong chat (`core.call.ended` không phát), KHÔNG push
+  "đang gọi"/"cuộc gọi nhỡ". Người đang trong họp là "bận" với cuộc gọi khác như thường.
+- **Mã link**: 12 ký tự viết thường từ 32 ký tự (Crockford, không i/l/o/u) = **60 bit** từ CSPRNG; duy nhất trong công ty (chỉ mục duy nhất, trùng thì sinh lại); so khớp không phân biệt hoa/thường.
+  Mã là bí mật chia sẻ, nên tra mã giới hạn **60 lần/phút/người** (core) và vào họp **20 lần/phút/người** (realtime), tạo **10/phút/người**.
+- **Bảo mật**: mọi đường đều theo công ty của phiên (mỗi công ty một DB nên người công ty khác không có cách nào tra ra); không tồn tại / hết hạn / thu hồi / khác công ty / mã sai dạng đều trả CÙNG một câu
+  404 "Cuộc họp không tồn tại hoặc bạn không có quyền." (không lộ tên cuộc họp cho người ngoài). Chỉ người tạo thu hồi (người khác nhận 404 như không có). Thẻ LiveKit chỉ cấp cho người đang `joined`,
+  không có quyền quản trị phòng (như cuộc gọi).
+- **Chủ phòng** = người tạo cuộc họp khi họ ở trong phòng (họ vào sau thì lấy lại quyền); chưa vào thì người đầu tiên tạm giữ, rời thì chuyển cho người đang nghe đầu tiên, `make-host` chuyển tay.
+  Chủ phòng tắt mic (`mute`), mời ra (`kick`), kết thúc cho tất cả (`call.end {all:true}`), mời thêm (`call.add`).
+- **Mời ra không vào lại**: `CallState.kicked` ghi người bị mời ra; họ không tự vào lại bằng link (`forbidden`) tới khi phòng đóng (hết người / kết thúc cho tất cả) hoặc chủ phòng chủ động mời lại. Người đó vẫn
+  mở được link từ tài khoản khác.
+- **Vòng đời phòng**: người đầu tiên mở phòng, hết người thì phòng đóng NGAY (không chờ 2-5 phút) và con trỏ được xoá; link vẫn dùng được, người vào sau mở phòng mới. Cuộc họp bền hết hạn sau **30 ngày kể từ
+  lần dùng cuối** (mở trang hoặc vào họp; ghi tối đa mỗi giờ một lần) hoặc khi người tạo thu hồi; hàng cũ (thu hồi > 30 ngày, không dùng > 90 ngày) được dọn khi có người tạo cuộc họp mới. Thu hồi khi phòng đang họp thì
+  phòng đó chạy tới khi hết người, người mới không vào được.
+- **Mời thêm đổ chuông**: chủ phòng bấm "mời thêm" = `call.add` hiện có (kiểm danh bạ công ty, tối đa 50 người/lần): người được mời nhận `call.incoming` qua socket với `call.meeting` (tiêu đề cuộc họp) và nhận/từ chối
+  bằng `call.accept`/`call.decline`; chuông 45 giây. **Chưa đẩy FCM** cho lời mời họp (app mobile tắt hẳn thì không đổ chuông, mở link vẫn vào được).
+- **Triển khai**: chạy migrator (core 0037) TRƯỚC khi đưa `api` mới lên (nếu `api` chạy trước migration thì tạo họp trả 503, danh sách rỗng, đọc 404, không hỏng chỗ khác); sau đó `api`, rồi `realtime-api`
+  (cần `PLATFORM_INTERNAL_URL` đã có), rồi `web`. Không có biến môi trường bắt buộc mới; tuỳ chọn `MEETING_PUBLIC_BASE_URL` (ở `api`, mặc định `https://erp.svndts.com`) cho trường `url`. `worker` không đổi. Nginx không đổi
+  (`location /` đã chuyển `/meet/*` sang `apps/web`).
+- **Chưa làm**: ghi hình, phòng chờ, khách ngoài công ty, push FCM cho lời mời họp, thời gian chờ khi phòng trống (tải lại trang khi là người duy nhất sẽ mở phòng mới), danh sách cuộc họp tôi được mời (chỉ có "do tôi tạo").
+- Mã: hợp đồng `packages/contracts/chat/src/lib/contracts-chat-meetings.ts`, `packages/contracts/realtime/src/lib/{call-signal,meeting-join}.ts`; core `packages/platform/chat/src/lib/meeting.{store,service,controller}.ts`;
+  realtime `apps/realtime-api/src/app/realtime-calls.ts` (`joinMeeting`), `realtime-meeting-directory.ts`, `realtime-call-store.ts` (con trỏ phòng), `realtime.gateway.ts` (`meeting.join`).
+- **Cách kiểm**: `pnpm nx test realtime-api` (`realtime-meetings.spec.ts`), `pnpm nx test platform-chat`; với PostgreSQL thật: `CORE_CHAT_TEST_ADMIN_URL=postgresql://<user>:<mk>@127.0.0.1:<cổng>/postgres pnpm --filter @enterprise-platform/platform-chat exec jest meeting`.
+
 ### Nhặt cuộc gọi đang đổ chuông (chống lỡ chuông)
 
 Client (mobile khi app trở lại phía trước hoặc socket nối lại; web khi tab hiện lại hoặc socket nối lại) có thể lỡ `call.incoming`. `GET /api/realtime/v1/calls/ringing` (đăng nhập thường như `calls/config`, `Cache-Control: no-store`):
@@ -171,7 +211,7 @@ nên đang gọi vẫn chuyển phân hệ (tải lại trang) bình thường m
 - **Trình duyệt chặn popup**: hiện hộp "Trình duyệt đã chặn cửa sổ cuộc gọi" có nút **Mở cửa sổ cuộc gọi** (người dùng bấm thì trình duyệt cho mở).
 - **Đóng cửa sổ = rời cuộc gọi**: trình duyệt hỏi xác nhận khi đang gọi; máy chủ thấy kết nối của cửa sổ đóng thì cho người đó rời. Huỷ ở màn xem trước thì cửa sổ tự đóng.
 - **Trợ lý máy tính** không mở popup trình duyệt: cuộc gọi chạy ngay trong khung chat như trước (chế độ `embedded`). Cầu nối `{type:'call', state, from}` (mục "Trợ lý máy tính") đủ để app mở
-  cửa sổ riêng của nó sau này.
+  cửa sổ riêng của nó sau này. Link họp (`/meet/<mã>`) cũng vào ngay trong khung (xem "Giao diện họp bằng link").
 - Mã: `packages/features/chat/src/lib/call/call-window-link.ts` (điều phối thuần, có test), `call-window-app.tsx` (trang cửa sổ), `apps/web/src/app/call/page.tsx`; ba chế độ của
   `CallProvider`: `launcher` (trang phân hệ), `window` (cửa sổ cuộc gọi), `embedded` (trợ lý).
 
@@ -251,6 +291,31 @@ trong cuộc: **kết thúc cuộc gọi là xoá sạch** (tin, tệp, URL `blo
   (`ep.call.chat`) không được tự khai `file`: thẻ tệp chỉ sinh ra từ byte stream.
 - **Chưa thử trên cuộc gọi thật** (chỉ có thử nghiệm đơn vị với phòng giả): tốc độ truyền 20 MB giữa hai trình duyệt qua LiveKit, hành vi khi người nhận vào phòng giữa lúc đang gửi
   (tệp chỉ tới những người đang ở trong phòng lúc bắt đầu gửi), và mạng chập chờn giữa chừng.
+
+### Giao diện họp bằng link (web)
+
+Phần web của "Họp bằng link" (hợp đồng máy chủ: `docs/meeting-link-api.md`; kiến trúc/bảo mật phía máy chủ ở mục "Họp bằng link"). Không ghi hình, không phòng chờ, không khách ngoài công ty (chưa làm).
+
+- **Nút "Họp"** (biểu tượng camera, tooltip "Họp bằng link...") ở đầu cột danh sách hội thoại của khung chat web và trang `/desktop/chat` của trợ lý. Mở hộp **Họp bằng link** có hai thẻ:
+  - **Tạo cuộc họp**: tên (bắt buộc, tối đa 120), giờ dự kiến (tuỳ chọn, chỉ để hiển thị), mô tả (tuỳ chọn). Xong hiện link và ba nút: **Sao chép link**, **Gửi vào chat** (chọn tối đa 5 hội thoại, đăng
+    tên cuộc họp và link thành tin; dùng lại hộp "Chuyển tiếp"), **Vào họp ngay**.
+  - **Cuộc họp của tôi**: danh sách (sắp diễn ra lên đầu) với **Sao chép**, **Gửi vào chat**, **Vào họp**, và **Thu hồi** (chỉ người tạo, có bước xác nhận; thu hồi thì link hết dùng được).
+- **Trang `/meet/<mã>`** (`apps/web/src/app/meet/[code]/page.tsx`, `call/meeting-app.tsx`): trang ĐỘC LẬP như cửa sổ cuộc gọi riêng (`CallProvider` chế độ `window`, kết nối realtime riêng, báo "còn sống" cho các tab ERP nên
+  có thanh "Quay lại cuộc gọi"; chuyển phân hệ ở tab khác không rớt cuộc họp). Luồng: chưa đăng nhập thì `proxy.ts` chuyển tới `/login?next=/meet/<mã>` (đăng nhập xong quay lại đúng link, `safeNextPath` cho phép
+  `/meet/<mã>`); đã đăng nhập thì hỏi `by-code` rồi hiện **màn xem trước mic/camera** (`CallPreJoin`) và **Tham gia**. Cuộc họp không có / hết hạn / thu hồi / khác công ty đều hiện một câu chung "Cuộc họp không
+  tồn tại hoặc bạn không có quyền." (máy chủ không phân biệt). Huỷ xem trước hoặc họp xong thì trang hiện "Vào lại cuộc họp" và lối về ERP (không `window.close()` vì có thể là tab thường).
+- **Trong họp** dùng nguyên `CallWindow` (lưới/diễn giả, ghim, mic/camera, chia sẻ màn hình, người tham gia, chat + biểu tượng + gửi tệp không lưu, mời thêm người, Rời / Kết thúc cho tất cả) cộng: tên cuộc họp ở
+  đầu, nút **Sao chép link cuộc họp**, mọi người (không chỉ chủ phòng) đều mời thêm người được. Chủ phòng có tắt mic / chuyển quyền / mời ra / kết thúc cho tất cả. Chạy trên `CallController` (không có controller thứ hai):
+  `beginMeeting(code)` -> xem trước (`PreviewIntent` loại `meeting`) -> `confirmPreview` gọi `meetingApi.join(code)`: socket `meeting.join` (thử lại tới ~12 giây nếu socket chưa nối), rồi xin thẻ
+  LiveKit `POST calls/:id/token`, heartbeat/moderate/add/end như cuộc gọi. Lời mời vào họp (`call.add`) tới như cuộc gọi đến; nhận máy thì giao diện hiện như cuộc họp (đọc `call.meeting`).
+- **Lớp dữ liệu mỏng** `call/meeting-api.ts` (mọi tên đường dẫn/sự kiện ở một chỗ): `POST/GET mine/GET by-code/:code/DELETE :id` ở `/api/platform/v1/meetings`, vào họp bằng socket `meeting.join`. Mã lỗi đổi sang mã kiểu
+  HTTP (404 không có, 403 bị mời ra, 409 đủ người/đang bận, 429 quá nhanh, 0 mất mạng).
+- **Link họp dán trong chat** hiện bấm được (`message-bubble.tsx`, `meetingCodeFromHref`: chỉ link cùng gốc trang hoặc `https://erp.svndts.com`): trang phân hệ web mở cửa sổ họp riêng (`launcher.requestWindow({kind:'meeting'})`,
+  cùng cửa sổ/tên `ep-call-window`, đã có cửa sổ cuộc gọi/họp thì đưa lên trước; popup bị chặn thì hiện hộp "Mở cửa sổ cuộc gọi"); tin có link thường thì giữ như cũ.
+- **Trợ lý máy tính (WebView2)**: vào họp NGAY TRONG khung chat (chế độ `embedded`, `controller.beginMeeting`), cùng cách cuộc gọi đang chạy ở đó. Lý do: không có popup, quyền mic/camera đã cấp cho gốc ERP, cầu nối
+  `{type:'call', state:'active'}` đã giữ khung chat không tự thu, và KHÔNG phải sửa Rust. Hạn chế: họp gắn với cửa sổ chat của trợ lý (đóng/tải lại khung là rời họp); muốn họp ở cửa sổ riêng thì mở link bằng trình duyệt.
+- **Mobile**: `/meet/*` đã thêm vào `APP_LINK_PATHS` (`apps/web/src/lib/app-links.ts`) để iPhone mở link bằng app (`docs/mobile-universal-links.md`).
+- **Chưa làm**: ghi hình, phòng chờ, khách ngoài công ty, push FCM cho lời mời họp (máy chủ), hiện lịch sử họp.
 
 ## Biến môi trường
 
@@ -334,6 +399,15 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
 - **Khu Chat đã tách ra cửa sổ riêng**: tin `incoming` từ trang chat của cửa sổ tách đưa chính cửa sổ đó lên (bỏ thu nhỏ, lấy focus) và khung trợ lý hạ xuống dưới nó
   (khung không còn đè cửa sổ tách đang được dùng, `docs/desktop-assistant.md` mục 5l); micro/camera của cửa sổ tách được cấp như khung chính (cùng `webview::remote`).
 - **Chia sẻ màn hình** dùng `getDisplayMedia` của WebView2 (hộp chọn màn hình của Chromium).
+
+### Họp bằng link trong trợ lý máy tính
+
+Chi tiết app: `docs/desktop-assistant.md` mục 5n. Tóm tắt:
+
+- **Trong khung chat (mặc định, do web)**: nút "Họp" và link họp trong tin nhắn vào họp ngay trong trang `/desktop/chat` (chế độ `embedded`), như cuộc gọi.
+- **Cửa sổ họp riêng của trợ lý (app Rust)**: link `/meet/<mã>` đến từ ngoài khung chat (dòng/toast thông báo, liên kết ERP mà trang chat chuyển cho app, `svnerp-assistant://meet?code=<mã>`, tin cầu nối `{type:'meeting', code}`) mở MỘT cửa sổ
+  họp riêng nạp `/meet/<mã>` bằng cùng phiên WebView2; đóng cửa sổ là rời họp (hỏi xác nhận khi đang họp); luật điều hướng cho `/meet/<mã>` cùng gốc đi tới cửa sổ này thay vì trình duyệt.
+- Cầu nối thêm một tin trang → app: `{type:'meeting', code}` (mã họp; app kiểm dạng, mở cửa sổ họp riêng). Web có thể dùng làm nút "Mở cửa sổ riêng"; chưa dùng thì họp vẫn chạy trong khung.
 
 ## Việc chưa làm và giới hạn đã biết
 

@@ -90,36 +90,12 @@ export function CallWindowApp({ search }: { readonly search: string }) {
   );
 }
 
-/** Khởi động đúng việc của cửa sổ (gọi đi / nhận), báo "còn sống" cho các tab, tự đóng khi người dùng huỷ ở màn xem trước. */
-export function CallWindowRunner({ request }: { readonly request: CallWindowRequest }) {
-  const call = useCall();
-  const snapshot = call?.snapshot;
-  const controller = call?.controller;
-  const started = useRef(false);
-  const [lastError, setLastError] = useState<string | null>(null);
-  const [waitedTooLong, setWaitedTooLong] = useState(false);
-
-  // Bắt đầu khi máy chủ đã xác nhận tính năng gọi đang bật.
-  useEffect(() => {
-    if (!snapshot?.enabled || !controller || started.current) return;
-    started.current = true;
-    if (request.kind === 'start') controller.beginStart(request.conversationId, request.media, request.title || 'cuộc trò chuyện');
-    else void controller.beginAcceptRemote(request.callId, request.preview);
-  }, [controller, request, snapshot?.enabled]);
-  useEffect(() => {
-    const timer = setTimeout(() => setWaitedTooLong(true), 8_000);
-    return () => clearTimeout(timer);
-  }, []);
-  useEffect(() => {
-    if (snapshot?.error) setLastError(snapshot.error);
-  }, [snapshot?.error]);
-
-  // Báo các tab ERP: cửa sổ cuộc gọi đang mở (và ở cuộc nào); nghe lệnh "đưa lên trước". CHỈ báo khi cửa sổ thật sự đang có cuộc gọi
-  // (xem trước, đang vào, đang gọi) hoặc đang khởi động. Cửa sổ chỉ còn hiện lời báo "đã kết thúc"/lỗi thì phải báo "đã đóng", nếu không các
-  // tab khác cứ hiện dải "Đang trong cuộc gọi" mãi.
-  const callId = snapshot?.call?.callId ?? null;
-  const phase = snapshot?.phase;
-  const live = phase === 'preview' || phase === 'joining' || phase === 'in-call' || (phase === 'idle' && !started.current);
+/**
+ * Báo các tab ERP: cửa sổ cuộc gọi / họp đang mở (và ở cuộc nào); nghe lệnh "đưa lên trước". CHỈ báo khi cửa sổ thật sự đang có cuộc gọi
+ * (xem trước, đang vào, đang gọi) hoặc đang khởi động. Cửa sổ chỉ còn hiện lời báo "đã kết thúc"/lỗi thì phải báo "đã đóng", nếu không các
+ * tab khác cứ hiện dải "Đang trong cuộc gọi" mãi. Dùng chung cho cửa sổ cuộc gọi (`/call`) và trang họp (`/meet/<mã>`).
+ */
+export function useCallWindowAlive(live: boolean, callId: string | null): void {
   useEffect(() => {
     const channel = createCallChannel();
     const gone = () => {
@@ -148,6 +124,36 @@ export function CallWindowRunner({ request }: { readonly request: CallWindowRequ
       channel.close();
     };
   }, [callId, live]);
+}
+
+/** Khởi động đúng việc của cửa sổ (gọi đi / nhận), báo "còn sống" cho các tab, tự đóng khi người dùng huỷ ở màn xem trước. */
+export function CallWindowRunner({ request }: { readonly request: CallWindowRequest }) {
+  const call = useCall();
+  const snapshot = call?.snapshot;
+  const controller = call?.controller;
+  const started = useRef(false);
+  const [lastError, setLastError] = useState<string | null>(null);
+  const [waitedTooLong, setWaitedTooLong] = useState(false);
+
+  // Bắt đầu khi máy chủ đã xác nhận tính năng gọi đang bật.
+  useEffect(() => {
+    if (!snapshot?.enabled || !controller || started.current) return;
+    started.current = true;
+    if (request.kind === 'start') controller.beginStart(request.conversationId, request.media, request.title || 'cuộc trò chuyện');
+    else if (request.kind === 'accept') void controller.beginAcceptRemote(request.callId, request.preview);
+  }, [controller, request, snapshot?.enabled]);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedTooLong(true), 8_000);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (snapshot?.error) setLastError(snapshot.error);
+  }, [snapshot?.error]);
+
+  const callId = snapshot?.call?.callId ?? null;
+  const phase = snapshot?.phase;
+  const live = phase === 'preview' || phase === 'joining' || phase === 'in-call' || (phase === 'idle' && !started.current);
+  useCallWindowAlive(live, callId);
 
   // Huỷ ở màn xem trước (chưa gọi ai / không nhận): đóng cửa sổ luôn. Gọi không thành (bận...) thì để lại lời báo.
   const previous = useRef(snapshot?.phase);

@@ -324,6 +324,9 @@ pub enum BridgeMessage {
     /// Trang ghi một dòng chẩn đoán vào nhật ký của app (xem trước tệp lỗi, kéo thả...): đã bỏ ký tự điều khiển, cắt 300 ký tự. Trang
     /// không được (và không có lý do) gửi URL ký hay dữ liệu nhạy cảm; app vẫn che phần truy vấn của mọi URL trong chữ.
     Log { level: PageLogLevel, message: String },
+    /// Trang xin mở cuộc họp bằng link `/meet/<code>` trong CỬA SỔ HỌP RIÊNG của trợ lý (`{type:'meeting', code}`; mã đã chuẩn hoá, mục 5n).
+    /// Mặc định trang chat vào họp ngay trong khung (chế độ `embedded`); tin này là lựa chọn "Mở cửa sổ riêng".
+    Meeting { code: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,6 +411,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             // Tên người gọi chỉ để hiện: bỏ ký tự điều khiển, cắt ngắn.
             from: object.get("from").and_then(Value::as_str).map(|name| name.chars().filter(|c| !c.is_control()).take(80).collect()),
         },
+        "meeting" => BridgeMessage::Meeting { code: crate::meeting::normalize(object.get("code")?.as_str()?)? },
         "log" => BridgeMessage::Log {
             level: match object.get("level").and_then(Value::as_str) {
                 Some("warn") | Some("error") => PageLogLevel::Warn,
@@ -548,6 +552,8 @@ pub enum Navigation {
     External(String),
     /// Trang đăng nhập của web: phiên hết hạn → app xin phiên mới (5b) thay vì để người dùng gõ mật khẩu trong khung.
     SessionExpired,
+    /// Link họp `/meet/<mã>` cùng gốc ERP: KHÔNG ra trình duyệt, KHÔNG thay trang chat; app mở cửa sổ họp riêng (mục 5n).
+    Meeting(String),
     /// Chặn (tệp kéo thả không ai bắt, `javascript:`, `data:`...).
     Block,
 }
@@ -576,6 +582,9 @@ pub fn navigation(base: &str, url: &str) -> Navigation {
         if is_assistant_page(path) || bare == "/api/auth/v1/desktop/web-session/redeem" {
             return Navigation::Allow;
         }
+        if let Some(code) = crate::meeting::code_from_path(path) {
+            return Navigation::Meeting(code);
+        }
         if bare == "/login" || bare.starts_with("/login/") || bare.starts_with("/auth/") || bare == "/sign-in" {
             return Navigation::SessionExpired;
         }
@@ -593,6 +602,18 @@ pub fn navigation(base: &str, url: &str) -> Navigation {
     }
 }
 
+/// Luật điều hướng của CỬA SỔ HỌP riêng: trang họp `/meet/<mã>` cùng gốc ở lại cửa sổ (kể cả đi sang cuộc họp khác: app giữ chỉ MỘT cuộc họp
+/// nên trang tự quyết); đăng nhập hết phiên, tệp, trang ERP khác, địa chỉ ngoài: như `navigation` (không trang ERP nào khác nạp trong
+/// cửa sổ họp, link họp ở đây không mở cửa sổ thứ hai).
+pub fn meeting_navigation(base: &str, url: &str) -> Navigation {
+    if let (Some(origin), Some(base_origin)) = (origin_of(url), origin_of(base)) {
+        if origin == base_origin && crate::meeting::code_from_path(path_of(url)).is_some() {
+            return Navigation::Allow;
+        }
+    }
+    navigation(base, url)
+}
+
 /// Trang xin mở cửa sổ mới (`target=_blank`, `window.open`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewWindow {
@@ -602,6 +623,8 @@ pub enum NewWindow {
     Download(String),
     /// Mở bằng trình duyệt mặc định.
     External(String),
+    /// Link họp `/meet/<mã>` cùng gốc ERP: cửa sổ họp riêng của trợ lý (mục 5n), không trình duyệt.
+    Meeting(String),
     Deny,
 }
 
@@ -617,6 +640,9 @@ pub fn new_window(base: &str, url: &str) -> NewWindow {
     if origin_of(base).is_some_and(|b| b == origin) {
         let path = path_of(url);
         let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+        if let Some(code) = crate::meeting::code_from_path(path) {
+            return NewWindow::Meeting(code);
+        }
         if is_file_path(&bare) {
             return if looks_like_download(path) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
         }
@@ -1046,5 +1072,59 @@ mod tests {
         assert_eq!(navigation(BASE, "https://example.com/a.pdf?response-content-disposition=attachment"), Navigation::External("https://example.com/a.pdf?response-content-disposition=attachment".into()));
         assert_eq!(new_window(BASE, "https://example.com/a.pdf?X-Amz-Signature=abc"), NewWindow::External("https://example.com/a.pdf?X-Amz-Signature=abc".into()));
         assert_eq!(navigation(BASE, "https://user@example.com/a?X-Amz-Signature=abc&X-Amz-Credential=k"), Navigation::Block);
+    }
+
+    const MEET: &str = "https://erp.svndts.com/meet/k3m9x2tq7d4h";
+
+    #[test]
+    fn link_hop_cung_goc_khong_ra_trinh_duyet_va_khong_bi_chan() {
+        let expected = "k3m9x2tq7d4h".to_owned();
+        assert_eq!(navigation(BASE, MEET), Navigation::Meeting(expected.clone()));
+        assert_eq!(navigation(BASE, "https://ERP.svndts.com/meet/K3M9X2TQ7D4H/?x=1#y"), Navigation::Meeting(expected.clone()));
+        assert_eq!(new_window(BASE, MEET), NewWindow::Meeting(expected.clone()));
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/meet/K3M9X2TQ7D4H"), NewWindow::Meeting(expected));
+    }
+
+    #[test]
+    fn link_hop_cua_goc_khac_hoac_sai_dang_di_theo_luat_cu() {
+        // Gốc khác: như mọi địa chỉ ngoài (trình duyệt), KHÔNG thành cửa sổ họp.
+        assert_eq!(navigation(BASE, "https://evil.test/meet/k3m9x2tq7d4h"), Navigation::External("https://evil.test/meet/k3m9x2tq7d4h".into()));
+        assert_eq!(new_window(BASE, "https://evil.test/meet/k3m9x2tq7d4h"), NewWindow::External("https://evil.test/meet/k3m9x2tq7d4h".into()));
+        assert_eq!(navigation(BASE, "https://erp.svndts.com.evil.test/meet/k3m9x2tq7d4h"), Navigation::External("https://erp.svndts.com.evil.test/meet/k3m9x2tq7d4h".into()));
+        // Cùng gốc nhưng mã sai/đường dẫn thừa: trang ERP thường (trình duyệt), không cửa sổ họp.
+        for url in ["https://erp.svndts.com/meet/ngan", "https://erp.svndts.com/meet/k3m9x2tq7d4h/extra", "https://erp.svndts.com/meet/"] {
+            assert_eq!(navigation(BASE, url), Navigation::External(url.into()), "{url}");
+            assert_eq!(new_window(BASE, url), NewWindow::External(url.into()), "{url}");
+        }
+        assert_eq!(navigation(BASE, "javascript:alert(1)"), Navigation::Block);
+    }
+
+    #[test]
+    fn cua_so_hop_chi_o_lai_trang_hop() {
+        assert_eq!(meeting_navigation(BASE, MEET), Navigation::Allow);
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/meet/z9y8x7w6v5u4?x=1"), Navigation::Allow);
+        // Hết phiên: app xin phiên mới; trang ERP khác / địa chỉ ngoài: trình duyệt; không bao giờ nạp trang ERP khác trong cửa sổ họp.
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/login?next=%2Fmeet%2Fk3m9x2tq7d4h"), Navigation::SessionExpired);
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/"), Navigation::External("https://erp.svndts.com/".into()));
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/dashboard#chat"), Navigation::External("https://erp.svndts.com/dashboard#chat".into()));
+        assert_eq!(meeting_navigation(BASE, "https://evil.test/meet/k3m9x2tq7d4h"), Navigation::External("https://evil.test/meet/k3m9x2tq7d4h".into()));
+        assert_eq!(meeting_navigation(BASE, "about:blank"), Navigation::Allow);
+        assert_eq!(meeting_navigation(BASE, "file:///c:/x"), Navigation::Block);
+    }
+
+    #[test]
+    fn tin_cau_noi_hop_duoc_kiem_dang() {
+        assert_eq!(parse_bridge(r#"{"type":"meeting","code":"K3M9X2TQ7D4H"}"#), Some(BridgeMessage::Meeting { code: "k3m9x2tq7d4h".into() }));
+        for bad in [
+            r#"{"type":"meeting"}"#,
+            r#"{"type":"meeting","code":""}"#,
+            r#"{"type":"meeting","code":"ngan"}"#,
+            r#"{"type":"meeting","code":"k3m9x2tq7d4h/../x"}"#,
+            r#"{"type":"meeting","code":"https://evil.test/meet/k3m9x2tq7d4h"}"#,
+            r#"{"type":"meeting","code":5}"#,
+            r#"{"type":"meeting","code":null}"#,
+        ] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
     }
 }

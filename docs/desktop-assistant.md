@@ -607,6 +607,44 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   về Chat nội bộ). Tách cửa sổ riêng được như 5l.
 - Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
 
+### 5n. Họp bằng link `/meet/<mã>` trong trợ lý
+
+Hợp đồng và máy chủ: `docs/internal-calls.md` (mục "Họp bằng link" và "Giao diện họp bằng link (web)"), `docs/meeting-link-api.md`. Trợ lý hỗ trợ link họp theo HAI chế độ, không đè nhau:
+
+1. **Mặc định: ngay trong khung chat** (do web làm, không cần Rust). Nút "Họp" của `/desktop/chat` và link họp bấm trong tin nhắn vào họp bằng `CallProvider` chế độ `embedded`, cùng cách cuộc gọi: quyền micro/camera đã
+   cấp cho gốc ERP, `{type:'call', state:'active'}` giữ khung không tự thu khi bấm sang ứng dụng khác. Hạn chế: họp gắn với trang chat (đóng/tải lại khung, hoặc tách rồi gộp khu Chat là rời họp).
+2. **Cửa sổ họp riêng của trợ lý** (app làm, `platform/meeting.rs`, `platform/tray_meeting.rs`, phần thuần `src/meeting.rs`): dùng cho link họp từ NGOÀI khung chat và khi trang chủ động xin "Mở cửa sổ riêng".
+
+**Link họp đi tới cửa sổ riêng từ đâu** (mọi nơi đều chỉ nhận đúng `https://<gốc ERP>/meet/<mã>` hoặc `/meet/<mã>`):
+
+| Nguồn | Xử lý |
+|---|---|
+| Dòng thông báo / toast có `link` = `/meet/<mã>` (`route::route` → `NoticeRoute::Meeting`, `ToastTarget::Meeting`) | cửa sổ họp riêng |
+| `open-external` của trang chat/xử lý/cửa sổ tách với link họp (`route_link`) | cửa sổ họp riêng |
+| Điều hướng/`window.open`/`target=_blank` tới `/meet/<mã>` CÙNG GỐC trong mọi WebView của app (`chat::navigation`, `new_window`, `route::page_navigation` → `Navigation::Meeting`/`NewWindow::Meeting`) | chặn điều hướng tại chỗ (chat giữ nguyên), mở cửa sổ họp riêng; KHÔNG ra trình duyệt, không bị chặn |
+| Link họp của gốc khác (`https://evil.test/meet/...`), mã sai dạng, đoạn thừa (`/meet/<mã>/x`) | như luật cũ (trình duyệt / chặn), không thành cửa sổ họp |
+| Tin cầu nối `{type:'meeting', code}` (trang → app, `BridgeMessage::Meeting`) | cửa sổ họp riêng (lựa chọn "Mở cửa sổ riêng"; web chưa dùng, mặc định vào họp trong khung) |
+| Bấm link ngoài trình duyệt/Zalo (`https://...`) | KHÔNG bắt được (không có app link của Windows cho app không đóng gói); thay bằng `svnerp-assistant://meet?code=<mã>` (hoặc `svnerp-assistant://meet/<mã>`) → bản đang chạy mở cửa sổ họp (`StartupAction::Meeting`, chuyển cho bản đang chạy qua `forward.txt`: `meet <mã>`). Cần nút "Mở trong trợ lý" ở trang `/meet/<mã>` phía web để dùng |
+
+**Mã hợp lệ** (`meeting::valid_code`, khớp `normalizeMeetingCode` của web): 6-40 ký tự, chữ-số (kèm `_`/`-` từ ký tự thứ hai); đổi sang chữ thường (hoa/thường là một cuộc họp). Nhật ký ghi mã, không ghi tên cuộc họp.
+
+**Cửa sổ họp**: cửa sổ Windows thường (ô trên thanh tác vụ, kéo đổi cỡ, phóng to), không viền hệ thống, thanh tiêu đề 44px do trang nội bộ vẽ (chế độ `meeting` của `ui/index.src.html`: biểu tượng, "Cuộc họp", "Họp bằng link", Luôn nằm trên,
+bộ ba nút Thu nhỏ / Phóng to-Khôi phục / Đóng như mục 7), phần thân là trang `/meet/<mã>` trong WebView2 dùng CHUNG hồ sơ với khung chat (cùng cookie đăng nhập, micro/camera cấp như các WebView khác, `getDisplayMedia` của WebView2).
+Nhớ chỗ + cỡ theo màn hình/DPI (khoá `meeting|...` trong `settings.json` → `panes.rects`) và cờ phóng to (`panes.meetingMaximized`); KHÔNG tự mở lại khi khởi động.
+
+- **Chỉ MỘT cuộc họp** (`meeting::plan_open`): chưa có cửa sổ → tạo; đã đúng cuộc họp này → đưa lên (bỏ thu nhỏ, lấy focus); cuộc họp KHÁC → hỏi trang xem có đang họp không rồi: đang họp thì giữ nguyên và báo "Bạn đang trong một cuộc họp...", chưa họp
+  (xem trước, đã kết thúc, lỗi) thì nạp cuộc họp mới vào chính cửa sổ đó. Khung chat (hoặc cửa sổ tách) đang có cuộc gọi/họp (`call: active`) thì KHÔNG mở cửa sổ họp thứ hai: đưa khung chat lên và báo như trên.
+- **Đóng cửa sổ = rời họp** (nút Đóng, Alt+F4, thanh tác vụ): app hỏi trang "đang họp không?" bằng cách phát một sự kiện `beforeunload` giả (cửa sổ họp của web chỉ gắn trình nghe này khi đang trong họp, `call-window.tsx`);
+  đang họp thì hộp "Rời cuộc họp?" (Có/Không), không thì đóng luôn. Trang không trả lời sau 1,5 giây coi như không họp (không kẹt người dùng). Đóng xong cửa sổ ẩn ngay, trang về trống và được giữ thêm 1,5 giây cho kết nối realtime/LiveKit rời êm rồi
+  huỷ hẳn. Máy chủ vẫn tự cho người dùng rời khi kết nối ngắt.
+- **Chuyển qua lại các khu của trợ lý không làm rớt họp**: cửa sổ họp độc lập với khung (không bị ẩn/thu khi khung thu về khay, tách/gộp khu chat, đổi tab). Cuộc gọi đến trong lúc họp vẫn đổ chuông ở khung chat như cũ (máy chủ trả "bận" nếu đang họp).
+- **Hết phiên đăng nhập**: trang họp bị chuyển tới `/login` thì app xin phiên mới qua khung chat (như cửa sổ tách) rồi nạp lại cuộc họp. Tài khoản đổi/gỡ thì đóng cửa sổ họp.
+- **Luật điều hướng của cửa sổ họp** (`chat::meeting_navigation`): ở lại các trang `/meet/<mã>` cùng gốc; trang ERP khác, địa chỉ ngoài, tệp đi theo luật chung (trình duyệt, xem tệp trong app, tải về); không trang ERP nào khác nạp được trong cửa sổ họp.
+- **Nhật ký** (mục 6d): `cuộc họp <mã>: mở cửa sổ họp (vùng ...)`, `đã mở sẵn: đưa cửa sổ họp lên`, `thu nhỏ / yêu cầu phóng to / đã phóng to / đã khôi phục`, `đóng cửa sổ (đang ..., vùng ...)`, `rời cuộc họp và đóng cửa sổ`, `người dùng chọn ở lại cuộc họp`,
+  `đang họp: giữ cuộc họp hiện tại`, `hết phiên: xin phiên mới rồi nạp lại`; không bao giờ ghi tên cuộc họp.
+- **Chưa làm / chưa thử**: chưa thử trên Windows thật (chỉ `cargo check --target x86_64-pc-windows-msvc` và test thuần); web chưa dùng tin `meeting` (mặc định họp trong khung); realtime của cửa sổ họp tính là "đang mở web" (không gửi nhãn `desktop-chat`), nên toast chat Windows có thể
+  bị máy chủ tắt trong lúc họp ở cửa sổ riêng; trạng thái "đang họp" chưa hiện lên biểu tượng nổi.
+
 ## 6. Mọi thông báo xử lý ngay trong trợ lý (khung xử lý chung)
 
 Mục tiêu: trợ lý là một ERP desktop; bấm thông báo nào cũng xử lý được tại chỗ. KHÔNG viết lại nghiệp vụ: trợ lý mở ĐÚNG trang của web
@@ -622,6 +660,7 @@ Mục tiêu: trợ lý là một ERP desktop; bấm thông báo nào cũng xử 
 | `/modules/procedure#workspace/<id>` (`/procedures/instances/<id>`) | trang riêng `/modules/procedure/desktop/xu-ly/<id>?embed=1` (5f) |
 | `/modules/workspace…#projects/work-item/<id>`, `#my-work/work-item/<id>` | trang riêng `/modules/workspace/desktop/cong-viec/<id>?embed=1` (5k), mở được cả khi thông báo không mang dự án |
 | mọi trang khác của phân hệ `/modules/<m>…`, lịch `/calendar…`, `/applications` | ĐÚNG trang đó + `desktop=1` trong truy vấn (trước `#`), ví dụ `/modules/hrm/approvals?request=<id>&desktop=1`, `/modules/correspondence?desktop=1#letters/<id>` |
+| `/meet/<mã>` (link họp, thông báo mời họp) | cửa sổ họp riêng của trợ lý (mục 5n), không trình duyệt |
 | còn lại (`/login`, trang lạ, đường dẫn > 300 ký tự, có `//`, `\`, `..`) | trình duyệt như cũ |
 
 - Bấm dòng ở tab Thông báo, bấm toast, và liên kết ERP mà trang chat/trang xử lý gửi qua `open-external` đều đi qua bảng này

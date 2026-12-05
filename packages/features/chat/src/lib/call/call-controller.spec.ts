@@ -1,5 +1,6 @@
 import type { CallState } from '@enterprise-platform/contracts-realtime';
 import type { CallApi } from './call-api';
+import { MeetingApiError, type Meeting, type MeetingApi } from './meeting-api';
 import { CallController, formatDuration } from './call-controller';
 import { NO_DEVICES } from './call-media';
 import type { CallParticipantView, CallRoom, CallRoomHandlers } from './call-room';
@@ -77,7 +78,7 @@ class FakeRoom implements CallRoom {
   }
 }
 
-function setup(overrides: Partial<CallApi> = {}) {
+function setup(overrides: Partial<CallApi> = {}, meetingApi?: MeetingApi) {
   const rooms: FakeRoom[] = [];
   const calls: string[] = [];
   const base: CallApi = {
@@ -96,6 +97,7 @@ function setup(overrides: Partial<CallApi> = {}) {
   const controller = new CallController({
     me: ME,
     api,
+    ...(meetingApi ? { meetingApi } : {}),
     createRoom: (handlers) => {
       const room = new FakeRoom(handlers);
       rooms.push(room);
@@ -710,5 +712,128 @@ describe('CallController: nhặt cuộc gọi đang đổ chuông', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('CallController: họp bằng link', () => {
+  const meeting: Meeting = { id: 'm1', code: 'k7m2x9qp4t', url: 'https://erp.svndts.com/meet/k7m2x9qp4t', title: 'Giao ban tuần', createdBy: PEER };
+  const room = (over: Partial<CallState> = {}) =>
+    state({ mode: 'room', status: 'active', initiatorId: PEER, hostId: PEER, participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'joined' }], ...over });
+  const fakeMeetings = (over: Partial<MeetingApi> = {}): MeetingApi & { joined: string[] } => {
+    const joined: string[] = [];
+    return {
+      joined,
+      create: async () => meeting,
+      mine: async () => [meeting],
+      byCode: async () => meeting,
+      remove: async () => undefined,
+      join: async (code) => (joined.push(code), { call: room() }),
+      ...over,
+    };
+  };
+
+  it('mở cuộc họp: hỏi máy chủ theo mã rồi vào màn xem trước, CHƯA vào phòng', async () => {
+    const api = fakeMeetings();
+    const { controller, rooms } = setup({}, api);
+    await expect(controller.beginMeeting(meeting.code)).resolves.toEqual({ ok: true });
+    const snap = controller.getSnapshot();
+    expect(snap.phase).toBe('preview');
+    expect(snap.preview).toEqual({ kind: 'meeting', meeting });
+    expect(snap.meeting).toEqual(meeting);
+    expect(api.joined).toEqual([]);
+    expect(rooms).toHaveLength(0);
+  });
+
+  it('Tham gia: vào phòng bằng `join` của cuộc họp, dùng luôn thẻ máy chủ trả kèm, người vào sau không phải chủ phòng', async () => {
+    const tokenCalls: string[] = [];
+    const api = fakeMeetings({
+      join: async () => ({ call: room(), token: { url: 'wss://lk-meet', token: 'jwt-meet', roomName: 'meet', identity: ME, isHost: false } }),
+    });
+    const { controller, rooms } = setup({ token: async (id) => (tokenCalls.push(id), { url: 'wss://x', token: 'x', roomName: 'r', identity: ME, isHost: true }) }, api);
+    await controller.beginMeeting(meeting.code);
+    await controller.confirmPreview({ micOn: true, cameraOn: false });
+    const snap = controller.getSnapshot();
+    expect(snap.phase).toBe('in-call');
+    expect(snap.isHost).toBe(false);
+    expect(snap.meeting?.title).toBe('Giao ban tuần');
+    expect(rooms[0]!.connected).toMatchObject({ url: 'wss://lk-meet', token: 'jwt-meet' });
+    expect(tokenCalls).toEqual([]);
+  });
+
+  it('máy chủ không trả thẻ kèm: xin thẻ như cuộc gọi; người tạo vào đầu tiên là chủ phòng và có quyền điều khiển', async () => {
+    const calls: string[] = [];
+    const api = fakeMeetings({ join: async () => ({ call: room({ hostId: ME, initiatorId: ME }) }) });
+    const { controller } = setup(
+      {
+        token: async (id) => (calls.push(`token:${id}`), { url: 'wss://lk', token: 'jwt', roomName: 'r', identity: ME, isHost: true }),
+        moderate: async (id, user, action) => (calls.push(`moderate:${id}:${user}:${action}`), { ok: true, call: room() }),
+        end: async (id, all) => (calls.push(`end:${id}:${all ? 'all' : ''}`), { ok: true, call: room() }),
+      },
+      api,
+    );
+    await controller.beginMeeting(meeting.code);
+    await controller.confirmPreview({ micOn: false, cameraOn: false });
+    expect(controller.getSnapshot().isHost).toBe(true);
+    await controller.moderate(PEER, 'mute');
+    await controller.moderate(PEER, 'kick');
+    await controller.endForAll();
+    expect(calls).toEqual(['token:call-1', 'moderate:call-1:user-peer:mute', 'moderate:call-1:user-peer:kick', 'end:call-1:all']);
+  });
+
+  it('cuộc họp không có / không quyền: trả mã lỗi, không mở màn xem trước', async () => {
+    const api = fakeMeetings({ byCode: async () => { throw new MeetingApiError('x', 404); } });
+    const { controller } = setup({}, api);
+    await expect(controller.beginMeeting('khongco123')).resolves.toMatchObject({ ok: false, status: 404, message: 'Cuộc họp không tồn tại hoặc bạn không có quyền.' });
+    expect(controller.getSnapshot().phase).toBe('idle');
+    expect(controller.getSnapshot().meeting).toBeNull();
+  });
+
+  it('chưa đăng nhập (401) trả đúng mã để trang chuyển tới đăng nhập', async () => {
+    const api = fakeMeetings({ byCode: async () => { throw new MeetingApiError('hết hạn', 401); } });
+    const { controller } = setup({}, api);
+    await expect(controller.beginMeeting(meeting.code)).resolves.toMatchObject({ ok: false, status: 401 });
+  });
+
+  it('đang trong cuộc gọi khác hoặc tính năng tắt: không mở họp', async () => {
+    const api = fakeMeetings();
+    const { controller } = setup({}, api);
+    controller.beginStart(CONV, 'audio', 'Bình');
+    await expect(controller.beginMeeting(meeting.code)).resolves.toMatchObject({ ok: false, message: 'Bạn đang trong một cuộc gọi khác.' });
+    const off = setup({}, api).controller;
+    off.setConfig({ enabled: false, maxParticipants: 50 });
+    await expect(off.beginMeeting(meeting.code)).resolves.toMatchObject({ ok: false });
+  });
+
+  it('vào phòng bị từ chối (đầy người...): báo lỗi của máy chủ, về trạng thái rảnh', async () => {
+    const api = fakeMeetings({ join: async () => { throw new MeetingApiError('Phòng họp đã đủ người.', 409); } });
+    const { controller } = setup({}, api);
+    await controller.beginMeeting(meeting.code);
+    await controller.confirmPreview({ micOn: false, cameraOn: false });
+    expect(controller.getSnapshot().phase).toBe('idle');
+    expect(controller.getSnapshot().error).toBe('Phòng họp đã đủ người.');
+    expect(controller.getSnapshot().meeting).toBeNull();
+  });
+
+  it('huỷ xem trước thì quên cuộc họp; chủ phòng kết thúc thì lời báo nói "cuộc họp"', async () => {
+    const api = fakeMeetings();
+    const { controller } = setup({}, api);
+    await controller.beginMeeting(meeting.code);
+    controller.cancelPreview();
+    expect(controller.getSnapshot().meeting).toBeNull();
+    await controller.beginMeeting(meeting.code);
+    await controller.confirmPreview({ micOn: false, cameraOn: false });
+    controller.onState(room({ status: 'ended', endReason: 'host_ended' }));
+    expect(controller.getSnapshot().ended?.text).toBe('Chủ phòng đã kết thúc cuộc họp.');
+    controller.dismissEnded();
+    expect(controller.getSnapshot().meeting).toBeNull();
+  });
+
+  it('nhận lời mời vào họp (call.add của chủ phòng): cửa sổ hiện như cuộc họp', async () => {
+    const invited = { ...room(), meeting: { id: 'm1', code: 'k7m2x9qp4t', title: 'Giao ban tuần', ownerId: PEER } } as CallState;
+    const { controller } = setup({ accept: async () => ({ ok: true, call: invited }) });
+    controller.onIncoming({ call: state({ initiatorId: PEER, hostId: PEER, participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'invited' }] }), ringTimeoutMs: 45_000 });
+    controller.beginAccept(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(controller.getSnapshot().meeting).toMatchObject({ code: 'k7m2x9qp4t', title: 'Giao ban tuần', createdBy: PEER });
   });
 });

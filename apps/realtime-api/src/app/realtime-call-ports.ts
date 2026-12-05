@@ -39,3 +39,22 @@ export interface CallPushPort {
 export interface CallEndedPort {
   ended(tenantId: string, payload: CallEndedPayload): void;
 }
+
+/** Cuộc họp bằng link, như core API trả cho người xin (cùng công ty). */
+export interface MeetingInfo {
+  readonly id: string;
+  readonly code: string;
+  readonly title: string;
+  /** Người tạo cuộc họp (chủ phòng mặc định). */
+  readonly createdBy: string;
+}
+
+/** Kết quả tra cuộc họp theo mã; `not_found` gộp mọi lý do (không có, hết hạn, thu hồi, khác công ty). */
+export type MeetingLookup =
+  | { readonly ok: true; readonly meeting: MeetingInfo }
+  | { readonly ok: false; readonly reason: 'not_found' | 'rate_limited' | 'unavailable' };
+
+/** Hỏi core API (bằng cookie của người vào) xem mã link có phải cuộc họp còn hiệu lực của công ty người đó không; realtime-api không chạm DB công ty. */
+export interface MeetingDirectoryClient {
+  lookup(cookieHeader: string | undefined, code: string): Promise<MeetingLookup>;
+}
