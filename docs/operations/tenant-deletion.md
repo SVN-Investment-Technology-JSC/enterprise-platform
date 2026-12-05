@@ -44,6 +44,14 @@ URL upload có TTL tối đa 300 giây, dùng chung hằng số ở adapter và 
 - Kiểm chứng dùng queue totals trực tiếp qua `disable_stats=true&enable_queue_totals=true`, không coi chỉ số cache hoặc trường bị thiếu là số 0. Tham khảo [RabbitMQ HTTP API](https://www.rabbitmq.com/docs/http-api-reference).
 - Tắt feature flag ngăn yêu cầu mới; worker vẫn hoàn tất các job đã chấp nhận. Không rollback migration hoặc chạy binary worker cũ trong lúc còn job.
 
+## Dữ liệu Trợ lý
+
+Trợ lý (savina-agent) giữ hội thoại, tệp tải lên và nhật ký gọi AI trong database riêng, nên job xoá tenant không xoá được. Sau khi job xong, chạy trên máy chủ của agent. Lần đầu chỉ đếm, thêm `--delete` thì xoá hẳn:
+
+```bash
+docker compose exec agent /app/.venv/bin/python scripts/purge_tenant.py <tenant_id> --delete
+```
+
 ## Kiểm thử
 
 Kiểm thử tích hợp chỉ chạy khi đặt `TENANT_DELETION_TEST_DATABASE_URL`, và từ chối database không phải `ep_deletion_platform` trên localhost. Dùng PostgreSQL 17, MinIO `RELEASE.2023-10-25T06-33-25Z` và RabbitMQ 4 Management trong container tạm riêng. Test xóa schema và database fixture nên không trỏ vào dữ liệu phát triển/sản xuất.
