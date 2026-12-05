@@ -71,7 +71,11 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   openRef.current = open;
   const staleWhileHidden = useRef(false);
   // Kênh trao đổi chung của dự án dùng cùng khung này (entityType 'project', id là id dự án).
-  const entityType = workEntityType(item);
+  // Chưa biết loại kênh (mở từ đường dẫn/thông báo chỉ có id, kênh chưa nằm trong hộp thư đã tải) thì thử là công việc trước; máy chủ báo
+  // không có công việc đó (404) thì thử lại là dự án, vì id dự án và id công việc không bao giờ trùng nhau.
+  const [asProject, setAsProject] = useState(false);
+  const hasItem = item !== undefined;
+  const entityType = hasItem ? workEntityType(item) : asProject ? 'project' : 'work_item';
   const { people, byId } = usePeople();
   const myId = me.userId.toLowerCase();
   const [messages, setMessages] = useState<readonly WorkChatMessage[]>([]);
@@ -123,11 +127,15 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       // Mở luồng là đã đọc: máy chủ đã ghi mốc đọc, đặt số chưa đọc của dòng về 0 ngay.
       markRead(workItemId);
     } catch (cause) {
+      if (!hasItem && entityType === 'work_item' && cause instanceof ChatApiError && cause.status === 404) {
+        setAsProject(true);
+        return;
+      }
       setError(cause instanceof ChatApiError ? cause.message : 'Không tải được trao đổi.');
     } finally {
       setLoading(false);
     }
-  }, [entityType, markRead, workItemId]);
+  }, [entityType, hasItem, markRead, workItemId]);
 
   // Đổi công việc: bắt đầu lại.
   useEffect(() => {

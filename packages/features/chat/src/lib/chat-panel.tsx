@@ -131,7 +131,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const workTab = work.available && tab === 'work';
   // Trang riêng mà app chọn tab "Chat công việc" khi tài khoản không có chat công việc: báo rõ thay vì lặng lẽ hiện chat nội bộ.
   const workUnavailable = page && tab === 'work' && !work.available;
-  const activeWork = activeWorkId ? work.items.find((item) => item.workItemId === activeWorkId) : undefined;
+  const activeWork = activeWorkId ? work.find(activeWorkId) : undefined;
   // Số chưa đọc riêng của từng tab (huy hiệu trên tab); chấm đỏ của biểu tượng chat là tổng của cả hai (cùng một nguồn, xem ChatProvider).
   const messagesUnread = unreadMessages;
   const workUnread = unreadWork;

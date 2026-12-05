@@ -297,7 +297,7 @@ function DesktopChatSync({
   // Khung chi tiết công việc (`work-detail`) KHÔNG tự mở khi chọn cuộc chat: chỉ mở khi người dùng bấm nút "Xem chi tiết công việc" ở dòng
   // chat hoặc "Chi tiết" ở đầu khung chat (hoặc app báo lại). Khi đang mở mà đổi cuộc chat: theo công việc của cuộc mới; sang chat nội bộ
   // hay chat chung của dự án (không có công việc) thì đóng. Cửa sổ chat ẩn đi (đổi sang tab Thông báo hay thu về biểu tượng) cũng đóng.
-  const channel = activeWorkId ? inbox.items.find((entry) => entry.workItemId === activeWorkId) : undefined;
+  const channel = activeWorkId ? inbox.find(activeWorkId) : undefined;
   const followed = workDetailFor({
     tab: desktopTab,
     activeWorkId,

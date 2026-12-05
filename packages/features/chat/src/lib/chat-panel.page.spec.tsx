@@ -55,7 +55,7 @@ function chat(over: Record<string, unknown> = {}) {
     upsert: jest.fn(),
     tab: 'messages',
     setTab: jest.fn(),
-    work: { available: true, loaded: true, items: [], unread: { total: 0 } },
+    work: { available: true, loaded: true, items: [], find: () => undefined, remember: () => undefined, unread: { total: 0 } },
     activeWorkId: null,
     setActiveWorkId: jest.fn(),
     unreadMessages: 0,
@@ -110,7 +110,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
   });
 
   it('tab Chat công việc khi tài khoản không có chat công việc: báo rõ, không lặng lẽ hiện chat nội bộ', () => {
-    mockChat.value = chat({ tab: 'work', work: { available: false, loaded: true, items: [], unread: { total: 0 } } });
+    mockChat.value = chat({ tab: 'work', work: { available: false, loaded: true, items: [], find: () => undefined, remember: () => undefined, unread: { total: 0 } } });
     render(<ChatPanel variant="page" tabs={false} />);
     expect(screen.getByRole('status').textContent).toMatch(/Chưa có chat công việc/);
     expect(screen.queryByTestId('conversation-list')).toBeNull();
@@ -170,7 +170,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
   });
 
   it('chọn một công việc ở tab công việc thì mở luồng của nó', () => {
-    mockChat.value = chat({ tab: 'work', activeWorkId: W1, work: { available: true, loaded: true, items: [{ workItemId: W1 }], unread: { total: 0 } } });
+    mockChat.value = chat({ tab: 'work', activeWorkId: W1, work: { available: true, loaded: true, items: [{ workItemId: W1 }], find: (id: string) => (id === W1 ? { workItemId: W1 } : undefined), remember: () => undefined, unread: { total: 0 } } });
     render(<ChatPanel variant="page" tabs={false} />);
     expect(screen.getByTestId('work-thread').dataset['id']).toBe(W1);
   });
