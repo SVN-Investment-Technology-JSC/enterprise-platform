@@ -9,6 +9,8 @@ import {
   SOCIAL_REPORT_TARGET_LABELS,
   type ResolveSocialReportRequest,
   type SocialReport,
+  type SocialReportListQuery,
+  type SocialReportPage,
   type SocialReportStatus,
 } from '@enterprise-platform/contracts-social';
 import { Check, X } from 'lucide-react';
@@ -23,7 +25,13 @@ import { Dialog, Field, userSubtitle } from '../ui';
 import { UserAvatar } from '../user-avatar';
 import { ALERT, BADGE, CONFIRM_TEXT, EMPTY_LINE, PANEL, REASON, ROW, ROW_LIST, ROW_META, ROW_TEXT, ROW_TITLE, SKELETON } from './group-ui';
 import { appendUnique, reportReasonError } from './groups.model';
-import { createReport, listGroupReports, resolveGroupReport } from './social-groups-api';
+import {
+  createReport,
+  listGroupReports,
+  listModerationReports,
+  resolveGroupReport,
+  resolveModerationReport,
+} from './social-groups-api';
 
 /** Hộp báo cáo vi phạm một nhóm: chọn lý do gợi ý hoặc tự viết. */
 export function GroupReportDialog({
@@ -109,16 +117,18 @@ export function GroupReportDialog({
   );
 }
 
+type ResolveReport = (reportId: string, body: ResolveSocialReportRequest) => Promise<SocialReport>;
+
 function ResolveDialog({
   report,
   decision,
-  groupId,
+  resolve,
   onClose,
   onResolved,
 }: {
   readonly report?: SocialReport;
   readonly decision: ResolveSocialReportRequest['status'];
-  readonly groupId: string;
+  readonly resolve: ResolveReport;
   readonly onClose: () => void;
   readonly onResolved: (report: SocialReport) => void;
 }) {
@@ -137,7 +147,7 @@ function ResolveDialog({
     setBusy(true);
     setError(undefined);
     try {
-      onResolved(await resolveGroupReport(groupId, report.id, { status: decision, note: note.trim() || undefined }));
+      onResolved(await resolve(report.id, { status: decision, note: note.trim() || undefined }));
     } catch (cause) {
       setError(errorMessage(cause, 'Không xử lý được báo cáo.'));
       setBusy(false);
@@ -172,9 +182,54 @@ function ResolveDialog({
 export function GroupReports({
   groupId,
   onChanged,
+  focusReportId,
 }: {
   readonly groupId: string;
   readonly onChanged: () => void;
+  /** Báo cáo từ liên kết thông báo (`?report=<id>`): tô và cuộn tới. */
+  readonly focusReportId?: string;
+}) {
+  const load = useCallback((query: SocialReportListQuery) => listGroupReports(groupId, query), [groupId]);
+  const resolve = useCallback<ResolveReport>((reportId, body) => resolveGroupReport(groupId, reportId, body), [groupId]);
+  return <ReportQueue label="Báo cáo của nhóm" load={load} resolve={resolve} onChanged={onChanged} focusReportId={focusReportId} />;
+}
+
+/**
+ * Thẻ "Báo cáo vi phạm" của trang Chờ duyệt (kiểm duyệt viên): báo cáo bài, bình luận trên Tường công ty và trong nhóm
+ * công khai. Báo cáo của nhóm riêng tư chỉ ở mục Báo cáo của nhóm đó.
+ */
+export function ModerationReports({
+  onChanged,
+  focusReportId,
+}: {
+  readonly onChanged?: () => void;
+  /** Báo cáo từ liên kết thông báo (`?report=<id>`): tô và cuộn tới. */
+  readonly focusReportId?: string;
+}) {
+  return (
+    <ReportQueue
+      label="Báo cáo vi phạm"
+      load={listModerationReports}
+      resolve={resolveModerationReport}
+      onChanged={onChanged}
+      focusReportId={focusReportId}
+    />
+  );
+}
+
+/** Hàng đợi báo cáo theo trạng thái (dùng chung cho nhóm và kiểm duyệt viên): xem, đánh dấu đã xử lý hoặc bỏ qua. */
+function ReportQueue({
+  label,
+  load: fetchPage,
+  resolve,
+  onChanged,
+  focusReportId,
+}: {
+  readonly label: string;
+  readonly load: (query: SocialReportListQuery) => Promise<SocialReportPage>;
+  readonly resolve: ResolveReport;
+  readonly onChanged?: () => void;
+  readonly focusReportId?: string;
 }) {
   const [status, setStatus] = useState<SocialReportStatus>('open');
   const [items, setItems] = useState<readonly SocialReport[]>([]);
@@ -191,7 +246,7 @@ export function GroupReports({
     setLoading(true);
     setError(undefined);
     try {
-      const page = await listGroupReports(groupId, { status });
+      const page = await fetchPage({ status });
       if (mine !== generation.current) return;
       setItems(page.items);
       setCursor(page.nextCursor);
@@ -201,7 +256,7 @@ export function GroupReports({
     } finally {
       if (mine === generation.current) setLoading(false);
     }
-  }, [groupId, status]);
+  }, [fetchPage, status]);
 
   useEffect(() => {
     void load();
@@ -211,7 +266,7 @@ export function GroupReports({
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await listGroupReports(groupId, { status, cursor });
+      const page = await fetchPage({ status, cursor });
       setItems((current) => appendUnique(current, page.items));
       setCursor(page.nextCursor);
     } catch (cause) {
@@ -221,8 +276,15 @@ export function GroupReports({
     }
   };
 
+  // Báo cáo từ liên kết: cuộn tới khi đã có trong danh sách; không thấy (đã xử lý, ở trang sau) thì báo một dòng.
+  const focusRef = useRef<HTMLLIElement>(null);
+  const focusFound = Boolean(focusReportId && items.some((report) => report.id === focusReportId));
+  useEffect(() => {
+    if (focusFound) focusRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [focusFound, focusReportId]);
+
   return (
-    <section className={PANEL} aria-label="Báo cáo của nhóm">
+    <section className={PANEL} aria-label={label}>
       <Tabs value={status} onValueChange={(value) => setStatus(value as SocialReportStatus)}>
         <TabsList aria-label="Trạng thái báo cáo">
           {SOCIAL_REPORT_STATUSES.map((key) => (
@@ -243,6 +305,12 @@ export function GroupReports({
         </p>
       ) : null}
 
+      {focusReportId && !loading && !error && !focusFound ? (
+        <p role="status" className={EMPTY_LINE}>
+          Báo cáo trong thông báo không có ở danh sách này; có thể đã được xử lý.
+        </p>
+      ) : null}
+
       {loading ? (
         <ul className={`${ROW_LIST} gap-1.5`} aria-busy="true">
           {[0, 1, 2].map((key) => (
@@ -256,7 +324,12 @@ export function GroupReports({
       ) : (
         <ul className={ROW_LIST}>
           {items.map((report) => (
-            <li key={report.id} className={`${ROW} items-start`}>
+            <li
+              key={report.id}
+              ref={report.id === focusReportId ? focusRef : undefined}
+              aria-current={report.id === focusReportId ? 'true' : undefined}
+              className={`${ROW} items-start${report.id === focusReportId ? ' rounded-lg px-2 ring-2 ring-inset ring-blue-500' : ''}`}
+            >
               <UserAvatar user={report.reporter} size={32} />
               <div className={ROW_TEXT}>
                 <span className={ROW_TITLE}>
@@ -332,13 +405,13 @@ export function GroupReports({
       <ResolveDialog
         report={target?.report}
         decision={target?.decision ?? 'resolved'}
-        groupId={groupId}
+        resolve={resolve}
         onClose={() => setTarget(undefined)}
         onResolved={(report) => {
           setTarget(undefined);
           setItems((current) => current.filter((item) => item.id !== report.id));
           setOpenCount((count) => Math.max(0, count - 1));
-          onChanged();
+          onChanged?.();
         }}
       />
     </section>

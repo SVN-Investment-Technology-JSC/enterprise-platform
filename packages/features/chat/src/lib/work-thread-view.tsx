@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChatAttachmentView, ChatMessageView, ChatReaction } from '@enterprise-platform/contracts-chat';
-import { sendRealtime, toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { sendRealtime, toast, useRealtimeEvent, type DraggedDocument } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowLeft, ExternalLink, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChatApiError } from './chat-api';
@@ -22,7 +22,7 @@ import { ThreadSearch, type SearchPage } from './thread-search';
 import { WorkMessageAttachments } from './work-attachments';
 import { attachmentIdsOf, mergeWork, toThreadMessage, withReader, workDeliveryStatus } from './work-chat-adapter';
 import { workChatApi } from './work-chat-api';
-import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile } from './work-chat-attachments';
+import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile, workAttachmentInfo } from './work-chat-attachments';
 import { workReminderAdapter } from './work-chat-reminders-api';
 import { forwardWorkMessage } from './work-forward';
 import {
@@ -71,7 +71,11 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   openRef.current = open;
   const staleWhileHidden = useRef(false);
   // Kênh trao đổi chung của dự án dùng cùng khung này (entityType 'project', id là id dự án).
-  const entityType = workEntityType(item);
+  // Chưa biết loại kênh (mở từ đường dẫn/thông báo chỉ có id, kênh chưa nằm trong hộp thư đã tải) thì thử là công việc trước; máy chủ báo
+  // không có công việc đó (404) thì thử lại là dự án, vì id dự án và id công việc không bao giờ trùng nhau.
+  const [asProject, setAsProject] = useState(false);
+  const hasItem = item !== undefined;
+  const entityType = hasItem ? workEntityType(item) : asProject ? 'project' : 'work_item';
   const { people, byId } = usePeople();
   const myId = me.userId.toLowerCase();
   const [messages, setMessages] = useState<readonly WorkChatMessage[]>([]);
@@ -123,11 +127,15 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       // Mở luồng là đã đọc: máy chủ đã ghi mốc đọc, đặt số chưa đọc của dòng về 0 ngay.
       markRead(workItemId);
     } catch (cause) {
+      if (!hasItem && entityType === 'work_item' && cause instanceof ChatApiError && cause.status === 404) {
+        setAsProject(true);
+        return;
+      }
       setError(cause instanceof ChatApiError ? cause.message : 'Không tải được trao đổi.');
     } finally {
       setLoading(false);
     }
-  }, [entityType, markRead, workItemId]);
+  }, [entityType, hasItem, markRead, workItemId]);
 
   // Đổi công việc: bắt đầu lại.
   useEffect(() => {
@@ -412,6 +420,21 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     [entityType, item, workItemId],
   );
 
+  /**
+   * Tài liệu kéo từ tab Tài liệu / chi tiết công việc thả vào ô soạn: cùng dự án (hoặc kho dùng chung) thì đính kèm THEO THAM CHIẾU, không
+   * tải lại tệp; khác dự án thì `null` để ô soạn tải về rồi gửi như tệp thường. Máy chủ vẫn kiểm lại quyền khi gửi tin.
+   */
+  const attachDocument = useCallback(
+    async (doc: DraggedDocument): Promise<ChatAttachmentView | null> => {
+      if (!item) return null;
+      if (doc.projectId && doc.projectId.toLowerCase() !== item.projectId.toLowerCase()) return null;
+      const info = await workAttachmentInfo(doc.documentId);
+      if (info.unavailable) return null;
+      return { id: info.id, fileName: info.fileName, contentType: info.contentType, sizeBytes: info.sizeBytes ?? doc.sizeBytes ?? 0, isImage: info.isImage };
+    },
+    [item],
+  );
+
   const onTyping = useCallback(
     (typing: boolean) => {
       sendRealtime('chat.typing', { entityType, entityId: workItemId, typing });
@@ -616,6 +639,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           onSaveEdit={saveEdit}
           onTyping={onTyping}
           uploadFile={uploadFile}
+          attachDocument={attachDocument}
           validateFile={problemOfWorkFile}
           maxFiles={WORK_CHAT_MAX_ATTACHMENTS}
           attachDisabledReason={item ? null : NO_PROJECT_REASON}

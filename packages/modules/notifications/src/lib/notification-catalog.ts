@@ -826,12 +826,15 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     template: ({ payload }) => {
       const groupId = typeof payload.groupId === 'string' && payload.groupId.trim() ? payload.groupId : undefined;
       const groupName = typeof payload.groupName === 'string' && payload.groupName.trim() ? payload.groupName.trim() : '';
+      // `report=<id>`: trang đích tô và cuộn tới đúng báo cáo (liên kết cũ không có tham số này vẫn mở hàng đợi).
+      const reportId = text(payload, 'reportId', '');
+      const report = reportId ? `report=${encodeURIComponent(reportId)}` : '';
       return {
         title: 'Có báo cáo vi phạm mới',
         body: `${text(payload, 'reporterName', 'Một đồng nghiệp')} đã gửi báo cáo${groupName ? ` trong nhóm "${groupName}"` : ''}.`,
         deepLink: groupId
-          ? `/modules/social/groups/${encodeURIComponent(groupId)}/reports`
-          : '/modules/social/pending?tab=reports',
+          ? `/modules/social/groups/${encodeURIComponent(groupId)}/reports${report ? `?${report}` : ''}`
+          : `/modules/social/pending?tab=reports${report ? `&${report}` : ''}`,
         sourceType: 'social_report',
         sourceId: id(payload, 'reportId'),
       };
@@ -875,7 +878,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
           ? `${subject} bị từ chối${reason ? `: ${reason}` : '.'}`
           : `${subject} đã được duyệt và hiển thị trên Tường công ty.`,
         deepLink: rejected
-          ? '/modules/social/pending'
+          ? '/modules/social/pending?tab=rejected'
           : `/modules/social/posts/${encodeURIComponent(id(payload, 'postId'))}`,
         sourceType: 'social_post_moderated',
         sourceId: `${id(payload, 'postId')}:${event.id}`,

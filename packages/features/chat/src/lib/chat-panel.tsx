@@ -1,8 +1,9 @@
 'use client';
 
 import { AppIcon, useBrandSlot, useRealtimeStatus } from '@enterprise-platform/shared-ui';
-import { BellRing, Briefcase, CheckCircle2, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
+import { BellRing, Bot, Briefcase, CheckCircle2, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { AssistantPane, useAssistantAvailable } from './assistant-pane';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
 import { ConversationList } from './conversation-list';
@@ -128,10 +129,17 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const [creating, setCreating] = useState(false);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
   const [listWidth, setListWidth] = useListWidth();
+  const assistantAvailable = useAssistantAvailable();
+  const assistantTab = assistantAvailable && tab === 'assistant';
+  // Khung Trợ lý dựng khi mở tab lần đầu rồi giữ (đổi tab chỉ ẩn) để không mất cuộc trò chuyện với Trợ lý.
+  const [assistantMounted, setAssistantMounted] = useState(false);
+  useEffect(() => {
+    if (assistantTab && shown) setAssistantMounted(true);
+  }, [assistantTab, shown]);
   const workTab = work.available && tab === 'work';
   // Trang riêng mà app chọn tab "Chat công việc" khi tài khoản không có chat công việc: báo rõ thay vì lặng lẽ hiện chat nội bộ.
   const workUnavailable = page && tab === 'work' && !work.available;
-  const activeWork = activeWorkId ? work.items.find((item) => item.workItemId === activeWorkId) : undefined;
+  const activeWork = activeWorkId ? work.find(activeWorkId) : undefined;
   // Số chưa đọc riêng của từng tab (huy hiệu trên tab); chấm đỏ của biểu tượng chat là tổng của cả hai (cùng một nguồn, xem ChatProvider).
   const messagesUnread = unreadMessages;
   const workUnread = unreadWork;
@@ -144,11 +152,11 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
 
   // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng).
   useEffect(() => {
-    if (!shown || activeId || conversations.length === 0 || workTab || workUnavailable) return;
+    if (!shown || activeId || conversations.length === 0 || workTab || workUnavailable || assistantTab) return;
     // Màn hẹp (một cột) thì để danh sách hiện trước. Ngưỡng một cột: khung nổi 720px, trang riêng 560px (xem chat.module.scss).
     if (typeof window !== 'undefined' && window.matchMedia?.(page ? '(max-width: 559px)' : '(max-width: 720px)').matches) return;
     setActiveId(conversations[0].id);
-  }, [activeId, conversations, page, shown, setActiveId, workTab, workUnavailable]);
+  }, [activeId, assistantTab, conversations, page, shown, setActiveId, workTab, workUnavailable]);
 
   // Esc đóng khung (bảng nổi bên trong tự chặn Esc trước khi tới đây).
   useEffect(() => {
@@ -160,13 +168,14 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
     return () => window.removeEventListener('keydown', onKey);
   }, [hidden, page, setOpen]);
 
-  const tabBar = work.available || page ? (
+  const messagesTab = !workTab && !workUnavailable && !assistantTab;
+  const tabBar = work.available || page || assistantAvailable ? (
     <div className={styles.tabs} role="tablist" aria-label="Loại trò chuyện">
       <button
         type="button"
         role="tab"
-        aria-selected={!workTab && !workUnavailable}
-        className={!workTab && !workUnavailable ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+        aria-selected={messagesTab}
+        className={messagesTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
         onClick={() => setTab('messages')}
       >
         <MessageCircle size={15} aria-hidden="true" />
@@ -184,6 +193,18 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         {page ? 'Chat công việc' : 'Dự án & Công việc'}
         {workUnread > 0 ? <span className={styles.tabBadge}>{workUnread > 99 ? '99+' : workUnread}</span> : null}
       </button>
+      {assistantAvailable ? (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={assistantTab}
+          className={assistantTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+          onClick={() => setTab('assistant')}
+        >
+          <Bot size={15} aria-hidden="true" />
+          Trợ lý AI
+        </button>
+      ) : null}
     </div>
   ) : null;
 
@@ -192,7 +213,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       className={[styles.panel, expanded && !page ? styles.panelExpanded : '', page ? styles.panelPage : '', page && !showTabs ? styles.panelEmbed : ''].filter(Boolean).join(' ')}
       hidden={page ? undefined : hidden}
       role={page ? 'main' : 'dialog'}
-      aria-label={page ? (tab === 'work' ? 'Chat công việc' : 'Chat nội bộ') : 'Cổng chat nội bộ'}
+      aria-label={page ? (assistantTab ? 'Trợ lý AI' : tab === 'work' ? 'Chat công việc' : 'Chat nội bộ') : 'Cổng chat nội bộ'}
     >
       {page ? null : (
       <header className={styles.header}>
@@ -235,7 +256,8 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       )}
       {page ? null : <NotificationBar />}
       {page && !showTabs ? null : tabBar}
-      {workUnavailable ? (
+      {assistantMounted ? <AssistantPane hidden={!assistantTab} onClose={page ? undefined : () => setOpen(false)} /> : null}
+      {assistantTab ? null : workUnavailable ? (
         <div className={`${styles.body} ${styles.bodySingle}`}>
           <section className={styles.thread}>
             <div className={styles.empty} role="status">

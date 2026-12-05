@@ -129,6 +129,7 @@ export class WorkspaceAccessGuard implements CanActivate {
       canReadDocuments,
       canReadFinance,
       canAdminProjects: tenantActionHeld(held, 'workspace.project.admin'),
+      canViewAllReports: tenantActionHeld(held, 'workspace.report.all'),
     };
     return true;
   }

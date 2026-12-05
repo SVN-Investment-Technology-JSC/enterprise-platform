@@ -54,6 +54,7 @@ import {
 import {
   publishRealtimeEvent,
   publishRealtimeStatus,
+  registerRealtimeRequester,
   registerRealtimeSender,
 } from './realtime-bus';
 import { SearchableSelect, type SearchableSelectOption } from './searchable-select';
@@ -299,7 +300,9 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
               event.event === 'authorization.changed' ||
               event.event === 'core.chat.changed' ||
               event.event === 'core.chat.typing' ||
-              event.event === 'core.presence.changed'
+              event.event === 'core.presence.changed' ||
+              event.event === 'call.incoming' ||
+              event.event === 'call.state'
             ) {
               publishRealtimeEvent(event);
               return;
@@ -309,6 +312,7 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
           onSessionRevoked: (reason) => {
             if (!active) return;
             registerRealtimeSender(undefined);
+            registerRealtimeRequester(undefined);
             commit((current) => ({ ...current, connected: false }));
             // Người dùng tự đăng xuất thì không cần giải thích; chỉ báo khi phiên bị thu hồi từ phía quản trị.
             if (reason !== 'logout') {
@@ -319,6 +323,7 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
         });
         // Cho các màn hình khác gửi tín hiệu tạm (ví dụ "đang nhập") qua socket này.
         registerRealtimeSender(connection.emit?.bind(connection));
+        registerRealtimeRequester(connection.request?.bind(connection));
       } catch (error) {
         if (!active) return;
         commit((current) => ({
@@ -337,6 +342,7 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
       // báo ở đây để chỉ báo trạng thái không kẹt ở "đang nối".
       if (connection) {
         registerRealtimeSender(undefined);
+        registerRealtimeRequester(undefined);
         publishRealtimeStatus(false);
       }
     };

@@ -241,42 +241,39 @@ pub fn panel_large(monitor: &Monitor) -> (i32, i32) {
 /// Cỡ khung (vật lý) khi sổ ra trên `monitor`, theo cỡ đã nhớ (nếu có).
 pub fn panel_size(saved: Option<&PanelSize>, monitor: &Monitor) -> (i32, i32) {
     match saved.filter(|s| s.w.is_finite() && s.h.is_finite() && s.w > 0.0 && s.h > 0.0) {
-        Some(saved) if saved.maximized => panel_large(monitor),
         Some(saved) => clamp_panel_size((scaled(saved.w, monitor.scale), scaled(saved.h, monitor.scale)), monitor),
         None => clamp_panel_size((scaled(PANEL_DEFAULT.0, monitor.scale), scaled(PANEL_DEFAULT.1, monitor.scale)), monitor),
     }
 }
 
-/// Người dùng kéo đổi cỡ: nhớ cỡ mới (logic), thôi trạng thái phóng to.
+/// Cỡ "thu nhỏ" cố định (vật lý): luôn là cỡ mặc định, bất kể người dùng đã kéo thành cỡ nào.
+pub fn panel_compact(monitor: &Monitor) -> (i32, i32) {
+    clamp_panel_size((scaled(PANEL_DEFAULT.0, monitor.scale), scaled(PANEL_DEFAULT.1, monitor.scale)), monitor)
+}
+
+/// Cỡ (vật lý) đang gần cỡ "phóng to" hơn cỡ "thu nhỏ" (qua điểm giữa của cả hai chiều): nút Phóng to/Thu nhỏ coi khung đang ở dạng lớn.
+/// Người dùng kéo tuỳ ý thì dạng nào gần hơn tính dạng đó; bấm nút luôn nhảy sang cỡ cố định của dạng còn lại.
+pub fn looks_large(size: (i32, i32), monitor: &Monitor) -> bool {
+    let (small, large) = (panel_compact(monitor), panel_large(monitor));
+    size.0 >= (small.0 + large.0) / 2 && size.1 >= (small.1 + large.1) / 2
+}
+
+/// Người dùng kéo đổi cỡ: nhớ cỡ mới (logic); `maximized` theo việc cỡ đó gần dạng lớn hay nhỏ.
 pub fn resized(size: (i32, i32), monitor: &Monitor) -> PanelSize {
     let (w, h) = clamp_panel_size(size, monitor);
     let scale = monitor.scale.clamp(0.5, 8.0);
+    let maximized = looks_large((w, h), monitor);
     let (w, h) = ((w as f64 / scale).round(), (h as f64 / scale).round());
-    PanelSize { w, h, maximized: false, normal_w: w, normal_h: h }
+    PanelSize { w, h, maximized, normal_w: w, normal_h: h }
 }
 
-/// Bấm "Phóng to / Thu nhỏ": trả trạng thái mới và cỡ (vật lý) cần đặt.
-pub fn toggle_large(saved: Option<&PanelSize>, current: (i32, i32), monitor: &Monitor) -> (PanelSize, (i32, i32)) {
+/// Bấm "Phóng to / Thu nhỏ": luôn nhảy về cỡ CỐ ĐỊNH của dạng kia (đang lớn → cỡ mặc định thu nhỏ; đang nhỏ → cỡ phóng to), không quay
+/// về cỡ người dùng đã kéo. Trả trạng thái mới (để nhớ) và cỡ (vật lý) cần đặt. `large_now`: khung đang ở dạng lớn.
+pub fn toggle_large(large_now: bool, monitor: &Monitor) -> (PanelSize, (i32, i32)) {
     let scale = monitor.scale.clamp(0.5, 8.0);
-    match saved {
-        Some(saved) if saved.maximized => {
-            let normal = if saved.normal_w > 0.0 && saved.normal_h > 0.0 { (saved.normal_w, saved.normal_h) } else { PANEL_DEFAULT };
-            let size = clamp_panel_size((scaled(normal.0, scale), scaled(normal.1, scale)), monitor);
-            (PanelSize { w: normal.0, h: normal.1, maximized: false, normal_w: normal.0, normal_h: normal.1 }, size)
-        }
-        _ => {
-            let normal = resized(current, monitor);
-            let large = panel_large(monitor);
-            let state = PanelSize {
-                w: (large.0 as f64 / scale).round(),
-                h: (large.1 as f64 / scale).round(),
-                maximized: true,
-                normal_w: normal.w,
-                normal_h: normal.h,
-            };
-            (state, large)
-        }
-    }
+    let size = if large_now { panel_compact(monitor) } else { panel_large(monitor) };
+    let (w, h) = ((size.0 as f64 / scale).round(), (size.1 as f64 / scale).round());
+    (PanelSize { w, h, maximized: !large_now, normal_w: w, normal_h: h }, size)
 }
 
 /// Khung bị kéo ra ngoài vùng nhìn thấy (hoặc màn hình đổi): kéo vào vùng làm việc của màn hình gần nhất, kẹp cỡ.
@@ -496,20 +493,32 @@ mod tests {
     }
 
     #[test]
-    fn phong_to_roi_thu_nho_ve_co_truoc() {
+    fn phong_to_thu_nho_luon_ve_co_co_dinh() {
         let m = screen("A", 0, 1920, 1080, 1.0, true);
-        let before = resized((500, 700), &m);
-        let (large, size) = toggle_large(Some(&before), (500, 700), &m);
+        // Đang nhỏ (dù người dùng kéo thành cỡ nào gần dạng nhỏ) → bấm là nhảy sang cỡ phóng to cố định.
+        let dragged = resized((500, 700), &m);
+        assert!(!dragged.maximized);
+        let (large, size) = toggle_large(dragged.maximized, &m);
         assert!(large.maximized);
         assert_eq!(size, (1344, 722), "70% vùng làm việc (lớn hơn 960x720)");
         assert_eq!(panel_size(Some(&large), &m), size, "mở lại vẫn ở cỡ lớn");
-        let (normal, size) = toggle_large(Some(&large), size, &m);
-        assert!(!normal.maximized);
-        assert_eq!(size, (500, 700));
+        // Đang lớn → bấm là về cỡ MẶC ĐỊNH thu nhỏ, không phải cỡ 500x700 người dùng đã kéo trước đó.
+        let (compact, size) = toggle_large(large.maximized, &m);
+        assert!(!compact.maximized);
+        assert_eq!(size, (420, 640));
+        assert_eq!(panel_size(Some(&compact), &m), size);
+        // Người dùng kéo gần cỡ lớn → coi là lớn, bấm là về cỡ nhỏ cố định; kéo gần cỡ nhỏ → bấm là phóng to cố định.
+        assert!(resized((1200, 700), &m).maximized);
+        assert_eq!(toggle_large(resized((1200, 700), &m).maximized, &m).1, (420, 640));
+        assert!(!resized((600, 650), &m).maximized);
+        assert_eq!(toggle_large(resized((600, 650), &m).maximized, &m).1, (1344, 722));
         // Màn hình nhỏ: phóng to không tràn ra ngoài.
         let small = screen("S", 0, 1366, 768, 1.0, true);
-        let (_, size) = toggle_large(None, (420, 640), &small);
+        let (_, size) = toggle_large(false, &small);
         assert_eq!(size, (960, 768 - 48 - 16), "960 vừa thì giữ 960; cao thì theo vùng làm việc");
+        // DPI cao: cỡ nhỏ cố định vẫn là 420x640 logic.
+        let hi = screen("H", 0, 2560, 1440, 1.5, true);
+        assert_eq!(toggle_large(true, &hi).1, (630, 960));
     }
 
     #[test]

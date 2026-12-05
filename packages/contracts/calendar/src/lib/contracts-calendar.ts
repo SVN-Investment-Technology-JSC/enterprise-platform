@@ -400,6 +400,7 @@ export interface CoreCalendarFleetDispatchPayload {
   readonly actorName: string;
   /** Người giữ BẤT KỲ quyền nào trong danh sách này (và quản trị tenant) nhận thông báo. */
   readonly recipientPermissions: readonly string[];
+  /** `fleetDispatchLink(eventId, startAt)`; thông báo cũ là `/calendar` (chỉ mở trang). */
   readonly deepLink: string;
 }
 
@@ -417,6 +418,14 @@ export interface CoreCalendarEventPayload {
   readonly deepLink: string;
   /** Chỉ cho `responded`: câu trả lời. */
   readonly response?: CalendarResponse;
+}
+
+/**
+ * Đường dẫn mở một lịch điều xe từ thông báo: tab Điều xe tới tuần/tháng của `startAt` và mở hộp thoại của lịch đó.
+ * `at` là giờ bắt đầu lúc xếp, để trang tìm lịch trong đúng khoảng ngày (API điều xe chỉ đọc theo khoảng).
+ */
+export function fleetDispatchLink(dispatchId: string, startAt: string): string {
+  return `/calendar?dispatch=${encodeURIComponent(dispatchId)}&at=${encodeURIComponent(startAt)}`;
 }
 
 /** Đường dẫn mở một lịch từ thông báo. */

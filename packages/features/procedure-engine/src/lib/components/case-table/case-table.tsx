@@ -10,6 +10,7 @@ import {
   type ProcedureInstance,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
+import { contextMenuHandler, copyItem, linkItems, proxyControls } from '@enterprise-platform/shared-ui/context-menu';
 import {
   ArrowDown,
   ArrowUp,
@@ -1053,7 +1054,7 @@ function CaseTableRow({
         );
       case 'action':
         return (
-          <td key={key} className={styles.actionCell}>
+          <td key={key} className={styles.actionCell} data-ctx-actions="">
             <RowActions instance={instance} href={href} pending={pending} onRun={onRun} openLink={openLink} />
           </td>
         );
@@ -1067,9 +1068,26 @@ function CaseTableRow({
         return null;
     }
   };
+  // Menu chuột phải của dòng: mở hồ sơ (như bấm tên), các thao tác đang hiện ở cột Hành động (bấm hộ đúng nút nên vẫn qua
+  // ô xác nhận và đúng quyền), sao chép mã, mở tab mới, sao chép đường dẫn, gửi vào chat.
+  const onContextMenu = contextMenuHandler((request) => {
+    const tr = request.target.closest('tr');
+    const actionCell = tr?.querySelector('[data-ctx-actions]');
+    return {
+      id: 'case',
+      title: `${instance.code} · ${row.stepName}`,
+      items: [
+        { id: 'open-case', label: 'Mở hồ sơ', onSelect: () => tr?.querySelector<HTMLAnchorElement>('a')?.click() },
+        ...(actionCell ? proxyControls(actionCell, { limit: 6, idPrefix: 'case-action', keepLabels: true }) : []),
+        copyItem('copy-code', 'Sao chép mã hồ sơ', instance.code),
+        ...linkItems(`/modules/procedure${href}`, `${instance.code} · ${instance.title}`),
+      ],
+    };
+  });
   return (
     <tr
       data-case-id={instance.id}
+      onContextMenu={onContextMenu}
       className={cx(selected && styles.rowSelected, onOpen && styles.rowOpenable, open && styles.rowOpen)}
       onClick={
         onOpen

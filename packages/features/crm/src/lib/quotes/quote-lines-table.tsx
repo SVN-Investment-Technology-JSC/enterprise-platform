@@ -11,7 +11,6 @@
 import { PRICE_SOURCE_LABELS, type QuoteLine } from '@enterprise-platform/contracts-crm';
 import { Eye, ListPlus, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -21,7 +20,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { ContextMenuPopup } from '@enterprise-platform/shared-ui/context-menu';
 import { CrmDialog, StatusPill } from '../components/crm-ui';
 import { formatPercent } from '../pricing/pricing.model';
 import salesStyles from '../sales.module.scss';
@@ -225,7 +224,7 @@ interface MenuState {
   readonly y: number;
 }
 
-/** Menu chuột phải: portal vào `body`, đóng bằng Esc hoặc bấm ra ngoài; mũi tên lên xuống đổi mục. */
+/** Menu chuột phải của dòng báo giá: hộp menu chung của ERP (kẹp trong khung nhìn, ↑↓ chọn, Esc hoặc bấm ra ngoài đóng). */
 function LineContextMenu({
   menu,
   items,
@@ -237,63 +236,26 @@ function LineContextMenu({
   onPick: (command: QuoteLineCommand) => void;
   onClose: () => void;
 }) {
-  const ref = useRef<HTMLUListElement | null>(null);
-  // Màn cha dựng lại (xem trước cập nhật) không được gắn lại sự kiện hay kéo focus về mục đầu.
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    const close = () => closeRef.current();
-    const onPointer = (event: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) close();
-    };
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-    };
-    document.addEventListener('mousedown', onPointer);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', close);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', close);
-    };
-  }, []);
-
-  const moveFocus = (event: KeyboardEvent<HTMLUListElement>) => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
-    const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
-    buttons[next]?.focus();
-  };
-
-  return createPortal(
-    <ul
-      ref={ref}
-      role="menu"
-      aria-label={`Dòng ${menu.line.lineNo}`}
-      className={styles.contextMenu}
-      style={{ left: menu.x, top: menu.y }}
-      onKeyDown={moveFocus}
-      onContextMenu={(event) => event.preventDefault()}
-    >
-      {items.map((command) => (
-        <li key={command} role="none">
-          <button
-            type="button"
-            role="menuitem"
-            className={command === 'remove' ? `${styles.contextItem} ${styles.contextItemDanger}` : styles.contextItem}
-            onClick={() => onPick(command)}
-          >
-            {MENU_ICONS[command]} {MENU_LABELS[command]}
-          </button>
-        </li>
-      ))}
-    </ul>,
-    document.body,
+  // Màn cha dựng lại (xem trước cập nhật) không được dựng lại menu hay kéo focus về mục đầu.
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  const anchor = useMemo(() => ({ x: menu.x, y: menu.y }), [menu.x, menu.y]);
+  const sections = useMemo(
+    () => [
+      {
+        id: 'quote-line',
+        items: items.map((command) => ({
+          id: command,
+          label: MENU_LABELS[command],
+          icon: MENU_ICONS[command],
+          danger: command === 'remove',
+          onSelect: () => pickRef.current(command),
+        })),
+      },
+    ],
+    [items],
   );
+  return <ContextMenuPopup anchor={anchor} sections={sections} label={`Dòng ${menu.line.lineNo}`} onClose={onClose} />;
 }
 
 const ROW_SELECTOR = 'tr[data-row-key]';

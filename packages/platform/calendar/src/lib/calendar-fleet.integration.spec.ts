@@ -175,6 +175,8 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       expect(await count()).toBe(before + 2);
       const row = (await pool.query(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.dispatched' ORDER BY occurred_at DESC LIMIT 1`)).rows[0].payload;
       expect(row.payload).toMatchObject({ periodCount: 2, actorUserId: ids.dispatcher, recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'] });
+      // Liên kết mở thẳng lịch điều xe đầu tiên của lượt, kèm giờ bắt đầu để trang tìm đúng khoảng ngày.
+      expect(row.payload.deepLink).toBe(`/calendar?dispatch=${row.payload.eventId}&at=${encodeURIComponent(row.payload.startAt)}`);
       // Xếp thất bại (trùng giờ) thì không để lại sự kiện nào.
       await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-20', '09:00', '11:00') }), 409);
       expect(await count()).toBe(before + 2);

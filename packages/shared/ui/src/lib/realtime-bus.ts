@@ -73,6 +73,23 @@ export function sendRealtime(event: string, payload: unknown): boolean {
   }
 }
 
+type Requester = (event: string, payload: unknown, timeoutMs: number) => Promise<unknown>;
+let requester: Requester | undefined;
+
+/** Trung tâm thông báo đăng ký hàm "gửi và chờ trả lời" của socket đang mở (và gỡ khi đóng). */
+export function registerRealtimeRequester(next: Requester | undefined): void {
+  requester = next;
+}
+
+/**
+ * Gửi một sự kiện lên máy chủ và chờ trả lời (acknowledgement). Khác `sendRealtime` (gửi và quên): dùng cho thao tác cần biết kết quả,
+ * như cuộc gọi. Từ chối khi trang không có socket, socket chưa nối hoặc máy chủ không trả lời trong `timeoutMs`.
+ */
+export function requestRealtime<T = unknown>(event: string, payload: unknown, timeoutMs = 8_000): Promise<T> {
+  if (!requester) return Promise.reject(new Error('Chưa kết nối máy chủ.'));
+  return requester(event, payload, timeoutMs) as Promise<T>;
+}
+
 // `undefined` = chưa có kết nối nào được thử (hoặc trang không có trung tâm thông báo).
 let currentStatus: boolean | undefined;
 

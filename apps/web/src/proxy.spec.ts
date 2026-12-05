@@ -40,6 +40,13 @@ describe('proxy route guard', () => {
     expect(run('/dashboard', 'ep_refresh=r').headers.get('location')).toBe('http://localhost/login');
   });
 
+  it('cửa sổ cuộc gọi (/call): chưa đăng nhập thì về /login nhớ đúng cuộc gọi; còn refresh token thì cho vào', () => {
+    const call = new URL(run('/call?accept=11111111-2222-4333-8444-555555555555').headers.get('location') as string);
+    expect(call.pathname).toBe('/login');
+    expect(call.searchParams.get('next')).toBe('/call?accept=11111111-2222-4333-8444-555555555555');
+    expect(run('/call?start=x', 'ep_refresh=r').headers.get('location')).toBeNull();
+  });
+
   it('cho qua khi có cookie phiên', () => {
     expect(run('/platform/brand-studio', 'ep_access=token').headers.get('location')).toBeNull();
   });

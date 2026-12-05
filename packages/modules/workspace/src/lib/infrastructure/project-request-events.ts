@@ -150,7 +150,6 @@ function canSubmit(member: { role: string; permissions?: unknown } | undefined):
     (member.permissions as unknown[]).includes(permission),
   );
 }
-const CLOSED_PROJECT_STATUSES = new Set(['completed', 'cancelled']);
 
 function asStatus(value: unknown): ProjectRequestStatus | undefined {
   return PROJECT_REQUEST_STATUSES.find((status) => status === value);
@@ -242,7 +241,8 @@ async function registerRequest(
     )
   ).rows[0];
   if (!project) return reject('Dự án không tồn tại.');
-  if (CLOSED_PROJECT_STATUSES.has(project.status) || project.archived_at) return reject('Dự án đã đóng hoặc đã lưu trữ.');
+  // Không xét trạng thái dự án (lập kế hoạch, tạm dừng, đã xong... đều nhận đơn); chỉ dự án đã lưu trữ là chỉ xem.
+  if (project.archived_at) return reject(`Dự án ${project.code} đã lưu trữ, không gắn đơn được.`);
   const member = (
     await client.query(
       `SELECT m.role, d.permissions

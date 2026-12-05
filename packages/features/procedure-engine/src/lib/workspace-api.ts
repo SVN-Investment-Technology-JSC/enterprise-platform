@@ -23,6 +23,20 @@ const WRITER_ROLES = new Set(['owner', 'manager', 'member']);
 /** Giao việc cho người khác cần `manager` trở lên, khớp quy tắc ở Workspace. */
 const ASSIGNER_ROLES = new Set(['owner', 'manager']);
 
+/** Tên trạng thái dự án để hiện cạnh dự án trong ô chọn; trạng thái lạ thì hiện nguyên mã. Chỉ để hiển thị, không chặn. */
+export const PROJECT_STATUS_LABEL: Readonly<Record<string, string>> = {
+  planning: 'Đang lập kế hoạch',
+  active: 'Đang thực hiện',
+  on_hold: 'Tạm dừng',
+  completed: 'Hoàn thành',
+  cancelled: 'Đã huỷ',
+};
+
+/** Nhãn trạng thái của dự án; không có trạng thái thì trả `undefined`. */
+export function projectStatusLabel(status?: string): string | undefined {
+  return status ? (PROJECT_STATUS_LABEL[status] ?? status) : undefined;
+}
+
 /** Dự án đã đóng thì không nhận việc mới. */
 const CLOSED_STATUSES = new Set(['completed', 'cancelled']);
 
@@ -50,6 +64,8 @@ export interface RelatedProject {
   readonly id: string;
   readonly code: string;
   readonly name: string;
+  /** Trạng thái dự án bên Workspace, chỉ để hiện cạnh tên dự án. */
+  readonly status?: string;
   /** Được giao việc cho người khác, không chỉ cho chính mình. */
   readonly canAssignOthers: boolean;
   /** Được thêm thành viên vào dự án (vd người submit của đơn tạo hộ chưa thuộc dự án). */
@@ -119,34 +135,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /**
- * Dự án mà người này **tham gia** và còn tạo được việc.
+ * Dự án mà người này **tham gia** và tạo được việc, không xét trạng thái dự án
+ * (dự án đã lưu trữ thì `project-options` không trả, Workspace cũng từ chối).
  *
  * Quản trị tenant thấy mọi dự án ở Workspace, nhưng danh sách này chỉ lấy dự
  * án có `myRole` — tức đúng các dự án họ là thành viên. Workspace chưa bật
  * hoặc lỗi mạng thì trả mảng rỗng: vẫn tạo được đơn, chỉ là không gắn dự án.
+ *
+ * Không nhớ kết quả: form tạo đơn và hộp đổi dự án gọi lại mỗi lần mở, để dự án
+ * vừa đổi trạng thái bên Workspace hiện đúng ngay mà không phải tải lại trang.
  */
-export function loadRelatedProjects(): Promise<RelatedProject[]> {
-  const now = Date.now();
-  if (relatedProjectsCache && relatedProjectsCache.expiresAt > now) return relatedProjectsCache.value;
-  const value = fetchRelatedProjects();
-  relatedProjectsCache = { value, expiresAt: now + RELATED_PROJECTS_TTL_MS };
-  // Lỗi (mảng rỗng) thì không nhớ, lần mở sau thử lại.
-  void value.then((rows) => {
-    if (rows.length === 0 && relatedProjectsCache?.value === value) relatedProjectsCache = null;
-  });
-  return value;
-}
-
-/** Nhớ danh sách dự án trong một phút: form tạo đơn và hộp đổi dự án mở liên tiếp không phải tải lại. */
-const RELATED_PROJECTS_TTL_MS = 60_000;
-let relatedProjectsCache: { value: Promise<RelatedProject[]>; expiresAt: number } | null = null;
-
-/** Chỉ cho test: quên danh sách dự án đã nhớ. */
-export function resetRelatedProjectsCache(): void {
-  relatedProjectsCache = null;
-}
-
-async function fetchRelatedProjects(): Promise<RelatedProject[]> {
+export async function loadRelatedProjects(): Promise<RelatedProject[]> {
   let rows: ProjectRow[];
   try {
     // Một lượt `project-options` (mã, tên, vai, quyền; không thống kê) thay cho lật từng trang danh sách dự án đầy đủ.
@@ -156,11 +155,11 @@ async function fetchRelatedProjects(): Promise<RelatedProject[]> {
   }
   return rows
     .filter((row) => row.myRole && canWrite(row))
-    .filter((row) => !row.status || !CLOSED_STATUSES.has(row.status))
     .map((row) => ({
       id: row.id,
       code: row.code,
       name: row.name,
+      ...(row.status ? { status: row.status } : {}),
       canAssignOthers: row.myPermissions
         ? row.myPermissions.includes('project.update_all')
         : ASSIGNER_ROLES.has(row.myRole ?? ''),

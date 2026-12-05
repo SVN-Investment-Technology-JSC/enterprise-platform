@@ -19,7 +19,8 @@ function occurrence(value: Param): string | null {
 
 /**
  * Lịch biểu: chức năng chung của hệ thống (chạy trong core, không phải phân hệ riêng). Liên kết thông báo có dạng
- * `/calendar?event=<id>[&at=<lần lặp>]` và tự mở chi tiết lịch đó.
+ * `/calendar?event=<id>[&at=<lần lặp>]` (mở chi tiết lịch) hoặc `/calendar?dispatch=<id>&at=<giờ bắt đầu>` (mở lịch điều
+ * xe ở tab Điều xe).
  */
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<Record<string, Param>> }) {
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
@@ -35,5 +36,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     expandTenantActions(principal.permissions).includes('core.calendar.read');
   if (!canRead) return <p role="alert" className="p-6">Bạn không có quyền xem Lịch biểu.</p>;
   const query = await searchParams;
-  return <CalendarScreen initialEventId={single(query.event, 100)} initialOccurrence={occurrence(query.at)} />;
+  return (
+    <CalendarScreen
+      initialEventId={single(query.event, 100)}
+      initialOccurrence={occurrence(query.at)}
+      initialDispatchId={single(query.dispatch, 100)}
+    />
+  );
 }

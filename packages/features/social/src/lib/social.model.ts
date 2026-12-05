@@ -2,9 +2,11 @@ import {
   SOCIAL_ALLOWED_CONTENT_TYPES,
   SOCIAL_ATTACHMENT_MAX_BYTES,
   SOCIAL_MAX_ATTACHMENTS_PER_POST,
+  SOCIAL_PENDING_TABS,
   type SocialFeedQuery,
   type SocialFeedSource,
   type SocialInboxCounts,
+  type SocialPendingTab,
   type SocialPermission,
   type SocialPost,
   type SocialUserRef,
@@ -111,9 +113,11 @@ export type SocialRoute =
   | { readonly name: 'feed'; readonly topicId?: string }
   | { readonly name: 'wall'; readonly topicId?: string; readonly announcementsOnly: boolean }
   | { readonly name: 'groups' }
-  | { readonly name: 'group'; readonly groupId: string; readonly section?: string }
+  /** `reportId` (`?report=`): báo cáo cần chỉ tới ở mục Báo cáo của nhóm (liên kết thông báo báo cáo vi phạm). */
+  | { readonly name: 'group'; readonly groupId: string; readonly section?: string; readonly reportId?: string }
   | { readonly name: 'saved' }
-  | { readonly name: 'pending' }
+  /** `tab` (`?tab=`): thẻ mở sẵn; `reportId` (`?report=`): báo cáo cần chỉ tới ở thẻ Báo cáo vi phạm. */
+  | { readonly name: 'pending'; readonly tab?: SocialPendingTab; readonly reportId?: string }
   | { readonly name: 'scheduled' }
   | { readonly name: 'profile'; readonly userId: string }
   | { readonly name: 'search'; readonly query: string }
@@ -149,6 +153,12 @@ function decodePart(value: string | undefined): string | undefined {
   }
 }
 
+/** Trường tuỳ chọn lấy từ tham số truy vấn: rỗng thì không có khoá. */
+function optional<K extends string>(key: K, value: string | null): { readonly [P in K]?: string } {
+  const text = value?.trim();
+  return (text ? { [key]: text } : {}) as { readonly [P in K]?: string };
+}
+
 /** Lõi chung: các đoạn đường dẫn (không có tiền tố) và tham số truy vấn thành tuyến. Lạ hoặc thiếu id thì về `feed`. */
 function routeFromSegments(segments: readonly string[], params: URLSearchParams): SocialRoute {
   const [head = '', first, second, third] = segments;
@@ -162,10 +172,19 @@ function routeFromSegments(segments: readonly string[], params: URLSearchParams)
         ? { name: 'wall', announcementsOnly: true }
         : { name: 'wall', topicId: arg, announcementsOnly: false };
     case 'groups':
-      return arg ? { name: 'group', groupId: arg, section: decodePart(second) } : { name: 'groups' };
+      return arg
+        ? { name: 'group', groupId: arg, section: decodePart(second), ...optional('reportId', params.get('report')) }
+        : { name: 'groups' };
     case 'saved':
       return { name: 'saved' };
-    case 'pending':
+    case 'pending': {
+      const tab = params.get('tab');
+      return {
+        name: 'pending',
+        ...(SOCIAL_PENDING_TABS.includes(tab as SocialPendingTab) ? { tab: tab as SocialPendingTab } : {}),
+        ...optional('reportId', params.get('report')),
+      };
+    }
     case 'moderation':
       return { name: 'pending' };
     case 'scheduled':
@@ -242,7 +261,14 @@ export function buildSocialPath(route: SocialRoute): string {
       if (route.announcementsOnly) return `/wall/${WALL_ANNOUNCEMENTS_SEGMENT}`;
       return route.topicId ? `/wall/${enc(route.topicId)}` : '/wall';
     case 'group':
-      return `/groups/${enc(route.groupId)}${route.section ? `/${enc(route.section)}` : ''}`;
+      return `/groups/${enc(route.groupId)}${route.section ? `/${enc(route.section)}` : ''}${route.reportId ? `?report=${enc(route.reportId)}` : ''}`;
+    case 'pending': {
+      const query = [
+        route.tab && route.tab !== 'mine' ? `tab=${enc(route.tab)}` : '',
+        route.reportId ? `report=${enc(route.reportId)}` : '',
+      ].filter(Boolean);
+      return query.length ? `/pending?${query.join('&')}` : '/pending';
+    }
     case 'profile':
       return `/profile/${enc(route.userId)}`;
     case 'search':

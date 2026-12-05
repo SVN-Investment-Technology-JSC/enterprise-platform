@@ -78,7 +78,7 @@ const DOCUMENT = {
   ],
 };
 
-function mockFetch(capabilities: Record<string, boolean>, movementsFail = false) {
+function mockFetch(capabilities: Record<string, boolean>, movementsFail = false, withMaterial = false) {
   const calls: string[] = [];
   global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url);
@@ -94,6 +94,17 @@ function mockFetch(capabilities: Record<string, boolean>, movementsFail = false)
           ? DOCUMENT
           : path.includes('/stock-documents')
             ? { items: [DOCUMENT], total: 1, limit: 100, offset: 0 }
+            : withMaterial && path.includes('/materials?all=true')
+              ? [{ id: 'm1', code: 'QA-KHO-MUC', name: 'QA Mực in', unit: 'Hộp', category: 'CONSUMABLE', kind: 'STOCK', minStock: 10, maxStock: 0, isSerialized: false, isActive: true }]
+              : withMaterial && path.includes('/stock-levels')
+                ? {
+                    rows: [{ materialId: 'm1', code: 'QA-KHO-MUC', name: 'QA Mực in', unit: 'Hộp', onHand: 2, reserved: 0, blocked: 0, available: 2, minStock: 10, maxStock: 0, shortage: 8, suggestedOrder: 8, status: 'BELOW_MIN' }],
+                    total: 1,
+                    summary: { OK: 0, NEAR_MIN: 0, BELOW_MIN: 1, OUT: 0, NO_NORM: 0 },
+                    limit: 20,
+                    offset: 0,
+                    asOf: '2026-12-05T00:00:00Z',
+                  }
             : path.endsWith('/warehouses')
               ? [{ id: 'w1', code: 'QA-KHO-HN', name: 'Kho chính', type: 'PHYSICAL', isActive: true }]
               : path.includes('/procedure/')
@@ -240,6 +251,16 @@ describe('Tab Xuất/nhập kho', () => {
     for (const name of ['Duyệt', 'Từ chối', 'Ghi sổ', 'Huỷ', 'Sửa']) {
       expect(within(drawer).queryByRole('button', { name })).toBeNull();
     }
+  });
+
+  it('link mặt hàng #stock/<id> (thông báo tồn kho dưới ngưỡng) mở Nhà kho, tìm theo mã và mở drawer của mặt hàng', async () => {
+    window.history.replaceState(null, '', '/#stock/m1');
+    const calls = mockFetch({ canManage: false, canWriteTransactions: false }, false, true);
+    render(<Page />);
+    const drawer = await screen.findByRole('dialog', { name: 'Tồn QA-KHO-MUC' });
+    expect(within(drawer).getByRole('heading', { name: 'QA Mực in' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Nhà kho', hidden: true }).className).toContain('bg-primary');
+    expect(calls.some((call) => call.includes('/stock-levels?') && call.includes('search=QA-KHO-MUC'))).toBe(true);
   });
 
   it('link #vouchers/<id> mở thẳng chi tiết chứng từ; nút duyệt theo quyền', async () => {

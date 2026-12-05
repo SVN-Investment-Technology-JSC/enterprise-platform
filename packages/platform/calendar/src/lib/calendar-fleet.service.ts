@@ -3,18 +3,19 @@ import {
   tenantActionHeld,
   type TenantUserPrincipal,
 } from '@enterprise-platform/contracts-identity';
-import type {
-  CalendarDispatch,
-  CalendarDispatchProject,
-  CalendarDispatchesResponse,
-  CalendarDriver,
-  CalendarFleet,
-  CalendarFleetConflict,
-  CalendarVehicle,
-  SaveCalendarDispatchBatchRequest,
-  SaveCalendarDispatchRequest,
-  SaveCalendarDriverRequest,
-  SaveCalendarVehicleRequest,
+import {
+  fleetDispatchLink,
+  type CalendarDispatch,
+  type CalendarDispatchProject,
+  type CalendarDispatchesResponse,
+  type CalendarDriver,
+  type CalendarFleet,
+  type CalendarFleetConflict,
+  type CalendarVehicle,
+  type SaveCalendarDispatchBatchRequest,
+  type SaveCalendarDispatchRequest,
+  type SaveCalendarDriverRequest,
+  type SaveCalendarVehicleRequest,
 } from '@enterprise-platform/contracts-calendar';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { CalendarDatabases } from './calendar.service.js';
@@ -208,7 +209,7 @@ export class CalendarFleetService {
       actorUserId: principal.userId,
       actorName: principal.displayName,
       recipientPermissions: DISPATCH_RECIPIENT_PERMISSIONS,
-      deepLink: '/calendar',
+      deepLink: fleetDispatchLink(first.id, first.startAt),
     });
   }
 

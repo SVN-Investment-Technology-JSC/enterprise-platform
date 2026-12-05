@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import {
   loadProjectWorkItems,
   loadRelatedProjects,
+  projectStatusLabel,
   type ProjectWorkItemOption,
   type RelatedProject,
 } from '../workspace-api';
@@ -199,6 +200,7 @@ export function RelinkWorkspaceDialog({
             options={(projects ?? []).map((entry) => ({
               value: entry.id,
               label: `${entry.code} · ${entry.name}`,
+              description: projectStatusLabel(entry.status),
             }))}
             value={projectId}
             placeholder={projects === undefined ? 'Đang tải dự án…' : 'Chọn dự án…'}

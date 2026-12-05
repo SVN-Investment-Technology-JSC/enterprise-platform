@@ -59,6 +59,12 @@ describe('luật manage bao hàm quyền hẹp', () => {
     }
   });
 
+  it('workspace.report.all chỉ kéo theo xem; workspace.manage không tự có nó', () => {
+    expect([...expandTenantActions(['workspace.report.all'])].sort()).toEqual(['workspace.read', 'workspace.report.all']);
+    expect(tenantActionHeld(['workspace.report.all'], 'workspace.task.write')).toBe(false);
+    expect(tenantActionHeld(['workspace.manage'], 'workspace.report.all')).toBe(false);
+  });
+
   it.each([
     ['crm.manage', 'crm.order.credit.approve'],
     ['crm.read.all', 'crm.receivable.adjustment.approve'],

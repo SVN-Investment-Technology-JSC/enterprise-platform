@@ -9,42 +9,47 @@
   font-size: var(--fs-body, 14px);
 }
 
+/* Cùng ngôn ngữ thiết kế với trợ lý máy tính (docs/desktop-assistant.md, "Ngôn ngữ thiết kế"): thanh 44px nền trắng, đường kẻ #eef0f3,
+   nút quay lại nền xanh nhạt, vòng focus 2px màu thương hiệu. */
 .bar {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
+  min-height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid #eef0f3;
   background: var(--ep-surface, #ffffff);
 }
 
 .barEmbed {
-  padding: 6px 10px;
+  min-height: 40px;
+  padding: 0 12px;
 }
 
 .back {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 10px 0 6px;
+  border: 0;
   border-radius: 8px;
-  background: var(--ep-surface, #ffffff);
-  color: var(--ept-neutral-700, #374151);
+  background: #e8f1fd;
+  color: #0167d9;
   font: inherit;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 
   &:hover {
-    background: var(--ept-neutral-100, #f1f5f9);
+    filter: brightness(0.96);
   }
 
   &:focus-visible {
-    outline: 2px solid var(--ept-info-300, #86aef7);
+    outline: 2px solid #0167d9;
     outline-offset: 2px;
   }
 

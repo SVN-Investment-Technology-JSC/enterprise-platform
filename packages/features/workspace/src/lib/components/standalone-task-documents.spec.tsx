@@ -79,6 +79,22 @@ describe('Tài liệu của Công việc khác', () => {
     click.mockRestore();
   });
 
+  it('tài liệu của việc độc lập kéo được sang chat (kho dùng chung: id dự án rỗng); tệp chưa tải xong thì không kéo', async () => {
+    const DOC = '22222222-2222-4222-8222-222222222222';
+    const PENDING = '44444444-4444-4444-8444-444444444444';
+    mocked.listStandaloneTaskDocuments.mockResolvedValue({
+      items: [document(DOC, 'Du toan.xlsx'), document(PENDING, 'Dang tai.pdf', { sizeBytes: null as unknown as number })],
+    });
+    render(<StandaloneTaskDocuments taskId="t-1" directory={directory} />);
+    await screen.findByText('Du toan.xlsx');
+    const row = screen.getByText('Du toan.xlsx').closest('li') as HTMLElement;
+    const data: Record<string, string> = {};
+    fireEvent.dragStart(row, { dataTransfer: { effectAllowed: 'all', setData: (type: string, value: string) => (data[type] = value) } });
+    expect(row.getAttribute('draggable')).toBe('true');
+    expect(data['text/plain']).toBe(`ep-doc::${DOC}`);
+    expect((screen.getByText('Dang tai.pdf').closest('li') as HTMLElement).getAttribute('draggable')).toBeNull();
+  });
+
   it('việc chưa có tài liệu nào thì không vẽ khối', async () => {
     mocked.listStandaloneTaskDocuments.mockResolvedValue({ items: [] });
     const { container } = render(<StandaloneTaskDocuments taskId="t-2" directory={directory} />);

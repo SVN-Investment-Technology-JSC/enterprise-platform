@@ -13,7 +13,7 @@ describe('RequestProjectInfo', () => {
     render(<RequestProjectInfo details={{ projectId: 'p1' }} projects={PROJECTS} />);
     expect(screen.getByText('EVN - Điện lực Miền Trung')).toBeTruthy();
     expect(screen.getByText('Mã dự án:')).toBeTruthy();
-    expect(screen.getByText('Đang triển khai')).toBeTruthy();
+    expect(screen.getByText('Đang thực hiện')).toBeTruthy();
   });
 
   it('đơn làm thêm giờ: đọc tên dự án trong attributes', () => {

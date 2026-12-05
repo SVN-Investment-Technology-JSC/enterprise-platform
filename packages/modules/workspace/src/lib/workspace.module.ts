@@ -43,6 +43,7 @@ import {
   type OrganizationDirectory,
 } from './application/organization-directory.port.js';
 import { ProjectService } from './application/project.service.js';
+import { CustomReportService } from './application/custom-report.service.js';
 import { ReportService } from './application/report.service.js';
 import { StandaloneTaskService } from './application/standalone-task.service.js';
 import { WorkItemService } from './application/work-item.service.js';
@@ -267,6 +268,13 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
       inject: [WORKSPACE_STORE],
     },
     {
+      // Báo cáo riêng theo tenant: bật/tắt theo cài đặt, dữ liệu qua cùng hàng rào phạm vi với `ReportService`.
+      provide: CustomReportService,
+      useFactory: (store: WorkspaceStore, reports: ReportService, directory: DirectoryService, labels: WorkspaceLabelService) =>
+        new CustomReportService(store, reports, directory, labels),
+      inject: [WORKSPACE_STORE, ReportService, DirectoryService, WorkspaceLabelService],
+    },
+    {
       // Tra cứu cho module khác qua `/v1/internal/*`; chỉ đọc nhãn, không tài chính.
       provide: InternalLookupService,
       useFactory: (store: WorkspaceStore) => new InternalLookupService(store),
@@ -363,6 +371,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     DocumentService,
     MyWorkService,
     ReportService,
+    CustomReportService,
     ExternalReferenceService,
     FinanceService,
     ProjectRequestService,

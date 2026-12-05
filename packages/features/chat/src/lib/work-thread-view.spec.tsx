@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { WorkThreadView } from './work-thread-view';
+import { ChatApiError } from './chat-api';
 import { workChatApi } from './work-chat-api';
 import type { WorkChatMessage, WorkInboxItem } from './work-chat-types';
 
@@ -88,6 +89,24 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     expect(screen.getByText('Trao đổi chung · Tư vấn đàm phán PPA')).toBeTruthy();
     expect(api.thread).toHaveBeenCalledWith('p1', null, null, 'project');
     expect(screen.getByRole('link', { name: /Mở công việc trong dự án/ }).getAttribute('href')).toBe('/modules/workspace?project=p1');
+  });
+
+  it('chưa biết loại kênh (id dự án mở từ đường dẫn): gọi công việc bị 404 thì tự thử lại là dự án, không hiện lỗi', async () => {
+    api.thread.mockImplementation(async (_id, _before, _until, entityType) => {
+      if (entityType === 'project') return { messages: [message({ id: 'a1', body: 'Báo cáo ngày 04/12' })], hasMore: false };
+      throw new ChatApiError('Công việc p1 không tồn tại hoặc đã bị huỷ.', 404);
+    });
+    render(<WorkThreadView workItemId="p1" item={undefined} onBack={jest.fn()} />);
+    expect(await screen.findByText('Báo cáo ngày 04/12')).toBeTruthy();
+    expect(api.thread.mock.calls.map((call) => call[3])).toEqual(['work_item', 'project']);
+    expect(screen.queryByText(/không tồn tại/)).toBeNull();
+  });
+
+  it('công việc thật sự không còn: chỉ thử lại một lần rồi hiện lỗi, không lặp mãi', async () => {
+    api.thread.mockRejectedValue(new ChatApiError('Không tìm thấy.', 404));
+    render(<WorkThreadView workItemId="x1" item={undefined} onBack={jest.fn()} />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(api.thread).toHaveBeenCalledTimes(2);
   });
 
   it('hiện đủ công việc và dự án, tải luồng, đánh dấu đã đọc và có lối vào trang công việc', async () => {

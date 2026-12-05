@@ -8,11 +8,13 @@ use serde_json::{json, Value};
 
 use crate::model::{link_url, Category};
 
-/// Hai tab chat của trang `/desktop/chat` (`?tab=internal|work`).
+/// Các tab của trang `/desktop/chat` (`?tab=internal|work|assistant`). `Assistant`: tab Trợ lý AI (khung chat của Trợ lý nhúng trong
+/// trang chat, chỉ có khi tenant có phân hệ Trợ lý — trang báo bằng tin `assistant`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatTab {
     Internal,
     Work,
+    Assistant,
 }
 
 impl ChatTab {
@@ -20,6 +22,7 @@ impl ChatTab {
         match self {
             ChatTab::Internal => "internal",
             ChatTab::Work => "work",
+            ChatTab::Assistant => "assistant",
         }
     }
 
@@ -27,15 +30,17 @@ impl ChatTab {
         match text {
             "internal" => Some(ChatTab::Internal),
             "work" => Some(ChatTab::Work),
+            "assistant" => Some(ChatTab::Assistant),
             _ => None,
         }
     }
 
-    /// Mục thông báo tương ứng (để đếm chưa đọc dự phòng khi trang chat chưa báo).
-    pub fn category(self) -> Category {
+    /// Mục thông báo tương ứng (để đếm chưa đọc dự phòng khi trang chat chưa báo). Trợ lý AI không có mục thông báo.
+    pub fn category(self) -> Option<Category> {
         match self {
-            ChatTab::Internal => Category::Chat,
-            ChatTab::Work => Category::WorkChat,
+            ChatTab::Internal => Some(Category::Chat),
+            ChatTab::Work => Some(Category::WorkChat),
+            ChatTab::Assistant => None,
         }
     }
 
@@ -68,6 +73,7 @@ impl ChatTarget {
         match self.tab {
             ChatTab::Internal => self.conversation.as_deref(),
             ChatTab::Work => self.work.as_deref(),
+            ChatTab::Assistant => None,
         }
     }
 }
@@ -174,6 +180,44 @@ pub fn work_detail_message(work_item_id: Option<&str>) -> String {
     json!({ "type": "work-detail", "workItemId": work_item_id }).to_string()
 }
 
+/// Chuỗi kéo thả của một tài liệu Workspace (`ep-doc:<id dự án, có thể rỗng>:<id tài liệu>`, cùng dạng với `shared-ui/document-drag-payload.ts`).
+/// Chỉ nhận đúng dạng này: trang là nơi không tin cậy, app không chuyển chữ lạ cho trang kia.
+pub fn valid_doc_drag(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("ep-doc:") else { return false };
+    let Some((project, document)) = rest.split_once(':') else { return false };
+    let uuid = |part: &str| part.len() == 36 && part.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    uuid(document) && (project.is_empty() || uuid(project))
+}
+
+/// App → trang: trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`None`). Trang nhận dùng nó để hiện chỉ báo "Thả để đính kèm"
+/// và nhận tài liệu ngay cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
+pub fn doc_drag_message(payload: Option<&str>) -> String {
+    json!({ "type": "doc-drag", "payload": payload }).to_string()
+}
+
+/// Lượt kéo tài liệu đang diễn ra giữa hai trang (chat | chi tiết công việc). Trang nguồn báo `doc-drag` bắt đầu/kết thúc; app chuyển tin cho
+/// trang đích, bỏ tin trùng, và có thể báo kết thúc khi khung bị ẩn giữa chừng (không để chỉ báo treo).
+#[derive(Debug, Default)]
+pub struct DocDrag {
+    current: Option<String>,
+}
+
+impl DocDrag {
+    /// Trang nguồn báo trạng thái mới. Trả tin cần chuyển cho trang đích, hoặc `None` khi không có gì đổi.
+    pub fn update(&mut self, payload: Option<String>) -> Option<String> {
+        if self.current == payload {
+            return None;
+        }
+        self.current = payload;
+        Some(doc_drag_message(self.current.as_deref()))
+    }
+
+    /// Khung ẩn/đổi trang: báo hết kéo nếu đang kéo dở.
+    pub fn clear(&mut self) -> Option<String> {
+        self.update(None)
+    }
+}
+
 /// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeMessage {
@@ -188,6 +232,19 @@ pub enum BridgeMessage {
     Back,
     /// Trang chat công việc: đang chọn cuộc chat của công việc `work_item_id` (`None`: bỏ chọn) → app mở/đóng khung chi tiết bên trái.
     WorkDetail { work_item_id: Option<String> },
+    /// Trang đang kéo (`Some`) hoặc thôi kéo (`None`) một tài liệu Workspace: app chuyển cho trang bên kia (xem `DocDrag`).
+    DocDrag { payload: Option<String> },
+    /// Trang chat báo tenant có phân hệ Trợ lý hay không (`{type:'assistant', available}`): app hiện/ẩn tab Trợ lý AI.
+    Assistant { available: bool },
+    /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi (không tự thu khi bấm ra ngoài), hay đã hết.
+    Call { state: CallBridgeState, from: Option<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallBridgeState {
+    Incoming,
+    Active,
+    Idle,
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -222,6 +279,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             let target = match tab {
                 ChatTab::Internal => ChatTarget { tab, conversation, work: None },
                 ChatTab::Work => ChatTarget { tab, conversation: None, work },
+                ChatTab::Assistant => ChatTarget::tab(ChatTab::Assistant),
             };
             BridgeMessage::Active { target, visible: object.get("visible").and_then(Value::as_bool).unwrap_or(false) }
         }
@@ -237,6 +295,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
         },
         "back" => BridgeMessage::Back,
+        "assistant" => BridgeMessage::Assistant { available: object.get("available")?.as_bool()? },
         "work-detail" => BridgeMessage::WorkDetail {
             work_item_id: match object.get("workItemId") {
                 None | Some(Value::Null) => None,
@@ -244,6 +303,24 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
                 Some(Value::String(text)) if valid_thread_id(text) => Some(text.clone()),
                 _ => return None,
             },
+        },
+        "doc-drag" => BridgeMessage::DocDrag {
+            payload: match object.get("payload") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) if text.is_empty() => None,
+                Some(Value::String(text)) if valid_doc_drag(text) => Some(text.clone()),
+                _ => return None,
+            },
+        },
+        "call" => BridgeMessage::Call {
+            state: match object.get("state")?.as_str()? {
+                "incoming" => CallBridgeState::Incoming,
+                "active" => CallBridgeState::Active,
+                "idle" => CallBridgeState::Idle,
+                _ => return None,
+            },
+            // Tên người gọi chỉ để hiện: bỏ ký tự điều khiển, cắt ngắn.
+            from: object.get("from").and_then(Value::as_str).map(|name| name.chars().filter(|c| !c.is_control()).take(80).collect()),
         },
         _ => return None,
     })
@@ -488,6 +565,49 @@ mod tests {
 
     use super::*;
 
+    const P: &str = "11111111-1111-4111-8111-111111111111";
+    const D: &str = "22222222-2222-4222-8222-222222222222";
+
+    #[test]
+    fn chuoi_keo_tha_tai_lieu_chi_nhan_dung_dang() {
+        assert!(valid_doc_drag(&format!("ep-doc:{P}:{D}")));
+        assert!(valid_doc_drag(&format!("ep-doc::{D}")), "kho dùng chung: id dự án rỗng");
+        for bad in ["", "xin chao", "ep-doc:", "ep-doc:x:y", &format!("ep-doc:{P}"), &format!("ep-doc:{P}:{D}:thua"), &format!("http://x/ep-doc:{P}:{D}"), &format!("ep-doc:{P}:{}", "z".repeat(36))] {
+            assert!(!valid_doc_drag(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tin_doc_drag_tu_trang_duoc_kiem_dang() {
+        let payload = format!("ep-doc:{P}:{D}");
+        let ok = format!(r#"{{"type":"doc-drag","payload":"{payload}"}}"#);
+        assert_eq!(parse_bridge(&ok), Some(BridgeMessage::DocDrag { payload: Some(payload) }));
+        for none in [r#"{"type":"doc-drag","payload":null}"#, r#"{"type":"doc-drag"}"#, r#"{"type":"doc-drag","payload":""}"#] {
+            assert_eq!(parse_bridge(none), Some(BridgeMessage::DocDrag { payload: None }), "{none}");
+        }
+        // Chuỗi lạ hoặc sai kiểu: bỏ cả tin (không chuyển rác sang trang kia).
+        for bad in [r#"{"type":"doc-drag","payload":"javascript:alert(1)"}"#, r#"{"type":"doc-drag","payload":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn app_chuyen_tin_keo_tha_va_bo_tin_trung() {
+        let mut drag = DocDrag::default();
+        assert_eq!(drag.update(None), None, "chưa kéo gì thì không có gì để báo");
+        let payload = format!("ep-doc:{P}:{D}");
+        let started = drag.update(Some(payload.clone())).expect("bắt đầu kéo");
+        let v: Value = serde_json::from_str(&started).unwrap();
+        assert_eq!(v, json!({"type": "doc-drag", "payload": payload}));
+        assert_eq!(drag.update(Some(payload.clone())), None, "tin trùng bị bỏ");
+        let ended: Value = serde_json::from_str(&drag.update(None).expect("hết kéo")).unwrap();
+        assert_eq!(ended, json!({"type": "doc-drag", "payload": null}));
+        // Khung ẩn giữa chừng: báo hết kéo đúng một lần.
+        drag.update(Some(payload));
+        assert!(drag.clear().is_some());
+        assert!(drag.clear().is_none());
+    }
+
     const BASE: &str = "https://erp.svndts.com";
 
     fn internal(id: &str) -> ChatTarget {
@@ -607,6 +727,18 @@ mod tests {
         for none in [r#"{"type":"work-detail","workItemId":null}"#, r#"{"type":"work-detail"}"#, r#"{"type":"work-detail","workItemId":""}"#] {
             assert_eq!(parse_bridge(none), Some(BridgeMessage::WorkDetail { work_item_id: None }), "{none}");
         }
+        // Cuộc gọi: ba trạng thái hợp lệ; tên người gọi bỏ ký tự điều khiển và cắt ngắn; trạng thái lạ bị bỏ.
+        assert_eq!(
+            parse_bridge(r#"{"type":"call","state":"incoming","from":"Nguyễn\nAn"}"#),
+            Some(BridgeMessage::Call { state: CallBridgeState::Incoming, from: Some("NguyễnAn".into()) })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"call","state":"active"}"#), Some(BridgeMessage::Call { state: CallBridgeState::Active, from: None }));
+        assert_eq!(parse_bridge(r#"{"type":"call","state":"idle"}"#), Some(BridgeMessage::Call { state: CallBridgeState::Idle, from: None }));
+        for bad in [r#"{"type":"call"}"#, r#"{"type":"call","state":"ringing"}"#, r#"{"type":"call","state":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+        let long = format!(r#"{{"type":"call","state":"incoming","from":"{}"}}"#, "x".repeat(500));
+        assert!(matches!(parse_bridge(&long), Some(BridgeMessage::Call { from: Some(name), .. }) if name.chars().count() == 80));
         for bad in [r#"{"type":"work-detail","workItemId":"a b"}"#, r#"{"type":"work-detail","workItemId":5}"#, r#"{"type":"work-detail","workItemId":"../x"}"#] {
             assert_eq!(parse_bridge(bad), None, "{bad}");
         }
@@ -688,6 +820,21 @@ mod tests {
         assert!(!reading_now(None, true, true, "/dashboard#chat/c-1"));
         assert!(!reading_now(Some(&ChatTarget::tab(ChatTab::Internal)), true, true, "/dashboard#chat"), "không có đoạn cụ thể");
         assert!(reading_now(Some(&work("w")), true, true, "/dashboard#chat/work/w"));
+    }
+
+    #[test]
+    fn tab_tro_ly_ai() {
+        assert_eq!(ChatTab::parse("assistant"), Some(ChatTab::Assistant));
+        assert_eq!(chat_path(&ChatTarget::tab(ChatTab::Assistant)), "/desktop/chat?embed=1&tab=assistant");
+        assert_eq!(ChatTab::Assistant.category(), None);
+        assert_eq!(parse_bridge(r#"{"type":"assistant","available":true}"#), Some(BridgeMessage::Assistant { available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"assistant"}"#), None);
+        assert_eq!(
+            parse_bridge(r#"{"type":"active","tab":"assistant","conversation":"c-1","visible":true}"#),
+            Some(BridgeMessage::Active { target: ChatTarget::tab(ChatTab::Assistant), visible: true })
+        );
+        // Không bỏ toast chat vì đang ở tab Trợ lý.
+        assert!(!reading_now(Some(&ChatTarget::tab(ChatTab::Assistant)), true, true, "/dashboard#chat/c-1"));
     }
 
     #[test]

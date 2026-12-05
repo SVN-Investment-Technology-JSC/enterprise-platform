@@ -63,7 +63,7 @@ import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 
-import { downloadFromUrl } from '@enterprise-platform/shared-ui';
+import { documentDragProps, downloadFromUrl, useDocumentDrop } from '@enterprise-platform/shared-ui';
 /** Cột có thể đổi chỗ của bảng tài liệu, theo thứ tự mặc định; cột Thao tác luôn đứng cuối. */
 const DOC_COLUMNS = ['name', 'location', 'version', 'links', 'updated'] as const;
 const DOC_COLUMN_DEFAULTS: readonly string[] = DOC_COLUMNS;
@@ -149,6 +149,8 @@ export function DocumentPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [uploadOpen, setUploadOpen] = useState(false);
+  /** Tệp kéo từ Windows thả vào bảng tài liệu: mở hộp tải lên với các tệp này đã chọn sẵn. */
+  const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
   const [folderOpen, setFolderOpen] = useState(false);
   /** Cha mặc định của "Thư mục mới": thư mục bấm "+" trên cây, hay thư mục đang mở. */
   const [folderParent, setFolderParent] = useState<string>();
@@ -1050,8 +1052,25 @@ export function DocumentPanel({
   useFillViewportHeight(listRef, 320, fillKey);
   useFillViewportHeight(treeRef, 320, fillKey);
 
+  // Thả tệp từ Windows thẳng vào tab Tài liệu: mở hộp tải lên với tệp đã chọn (không nhận tài liệu kéo từ nơi khác ở đây).
+  const dropZone = useDocumentDrop({
+    // Hộp tải lên và hộp phiên bản mới có ô thả riêng (sự kiện thả nổi lên qua cổng portal): khi chúng mở, vùng này nhường.
+    disabled: !canWrite || uploadOpen || Boolean(newVersionFor),
+    documents: false,
+    onFiles: (dropped) => {
+      if (!projectId && visibleFolders.length === 0) {
+        setError('Cần có ít nhất một thư mục trước khi tải tài liệu lên.');
+        return;
+      }
+      setDroppedFiles(dropped);
+      setUploadOpen(true);
+    },
+    onDocument: () => undefined,
+  });
+
   const body = (
     <>
+      {dropZone.over ? <div className={styles.docDropOverlay}>Thả để đính kèm</div> : null}
       {/* Thẻ lọc, thông báo và danh sách chung một cột; khung chi tiết đứng
           riêng cột bên phải từ trên xuống, để bảng giữ đủ bề ngang. */}
       <div className={selected ? styles.documentSplit : undefined}>
@@ -1447,6 +1466,18 @@ export function DocumentPanel({
                 <tr
                   key={document.id}
                   className={selected?.id === document.id ? styles.rowSelected : undefined}
+                  // Kéo dòng tài liệu sang ô soạn chat để đính kèm (chat công việc theo tham chiếu, chat nội bộ tải về rồi gửi). Chưa tải lên xong thì không kéo.
+                  {...documentDragProps(
+                    pending
+                      ? null
+                      : {
+                          projectId: document.projectId ?? '',
+                          documentId: document.id,
+                          name: document.currentVersion?.fileName ?? document.name,
+                          contentType: document.currentVersion?.contentType,
+                          sizeBytes: document.currentVersion?.sizeBytes ?? undefined,
+                        },
+                  )}
                   onContextMenu={
                     canWrite
                       ? (event) => {
@@ -1632,7 +1663,11 @@ export function DocumentPanel({
               }
             : undefined
         }
-        onClose={() => setUploadOpen(false)}
+        initialFiles={droppedFiles}
+        onClose={() => {
+          setUploadOpen(false);
+          setDroppedFiles([]);
+        }}
         onDone={() => void reload()}
       />
 
@@ -1738,13 +1773,20 @@ export function DocumentPanel({
 
   // Tab Tài liệu trong trang Dự án không có cây thư mục: cây dự án đã chiếm
   // cột trái, thư mục chọn bằng ô lọc ngay trên danh sách.
-  if (compact) return <div className={styles.tabBody}>{body}</div>;
+  if (compact) {
+    return (
+      <div className={`${styles.tabBody} ${styles.docDropZone}`} {...dropZone.handlers}>
+        {body}
+      </div>
+    );
+  }
 
   return (
     <div
       ref={explorerRef}
-      className={styles.explorer}
+      className={`${styles.explorer} ${styles.docDropZone}`}
       style={{ '--doc-tree-width': `${treeWidth}px` } as CSSProperties}
+      {...dropZone.handlers}
     >
       <aside ref={treeRef} className={styles.explorerTree} aria-label="Cây thư mục">
         <FolderTree
@@ -1820,6 +1862,7 @@ export function UploadDialog({
   defaultFolderId,
   linkedTo,
   autoPath,
+  initialFiles,
   onClose,
   onDone,
 }: {
@@ -1835,6 +1878,8 @@ export function UploadDialog({
    * thì tệp nằm thẳng trong thư mục đã chọn, như trước.
    */
   autoPath?: { projectId: string; workItemId?: string };
+  /** Tệp chọn sẵn khi mở (kéo từ Windows thả vào bảng tài liệu); tệp sai loại hoặc quá lớn bị bỏ và báo lỗi. */
+  initialFiles?: readonly File[];
   onClose: () => void;
   /**
    * Gọi sau khi có tài liệu tải xong, với id của các tài liệu vừa tạo (theo thứ tự chọn). Tải được một phần rồi lỗi
@@ -1873,11 +1918,15 @@ export function UploadDialog({
       ? defaultFolderId
       : undefined;
     setFolderId(preset ?? targets[0]?.id ?? '');
-    setFiles([]);
+    const wanted = initialFiles ?? [];
+    const accepted = wanted
+      .filter((file) => (!file.type || ALLOWED_DOCUMENT_CONTENT_TYPES.includes(file.type)) && file.size <= DOCUMENT_MAX_BYTES)
+      .slice(0, UPLOAD_BATCH_MAX);
+    setFiles(accepted);
     setProgress(undefined);
-    setError(undefined);
+    setError(accepted.length < wanted.length ? 'Một số tệp bị bỏ: loại chưa được hỗ trợ, quá lớn hoặc vượt số tệp tối đa mỗi lượt.' : undefined);
     setSubmitting(false);
-  }, [open, defaultFolderId, targets]);
+  }, [open, defaultFolderId, targets, initialFiles]);
 
   const submit = async () => {
     if (files.length === 0) {
