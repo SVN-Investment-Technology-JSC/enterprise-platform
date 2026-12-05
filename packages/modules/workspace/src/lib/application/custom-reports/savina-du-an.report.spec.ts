@@ -106,14 +106,14 @@ describe('Báo cáo Savina (theo form mẫu)', () => {
       latestOnly: true,
     });
     expect(doc.subtitle).toBe(
-      'Ngày nhắn tin báo cáo: 01/11/2026 – 04/12/2026 · Dự án thực hiện trong kỳ: 01/01/2026 – 31/12/2026 · Phân loại: Dịch vụ Thí nghiệm · Trạng thái dự án: Đang thực hiện, Hủy · Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ',
+      'Phạm vi: toàn bộ dự án · Ngày nhắn tin báo cáo: 01/11/2026 – 04/12/2026 · Dự án thực hiện trong kỳ: 01/01/2026 – 31/12/2026 · Phân loại: Dịch vụ Thí nghiệm · Trạng thái dự án: Đang thực hiện, Hủy · Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ',
     );
     // Không có điều kiện thì không có dòng điều kiện thừa; không gửi người nhắn khi không lọc.
     const none = setup([]);
     await savinaProjectReport.run(none.context, {});
     expect(none.projectChatMessages).toHaveBeenCalledWith('t1', expect.not.objectContaining({ senderUserId: expect.anything() }));
     expect(none.projectChatMessages.mock.calls[0]).toBeDefined();
-    expect((await savinaProjectReport.run(none.context, {})).subtitle).toBe('Ngày nhắn tin báo cáo: 01/11/2026 – 04/12/2026');
+    expect((await savinaProjectReport.run(none.context, {})).subtitle).toBe('Phạm vi: toàn bộ dự án · Ngày nhắn tin báo cáo: 01/11/2026 – 04/12/2026');
     // Ngày kỳ dự án sai định dạng thì bỏ qua (không gửi xuống truy vấn).
     await savinaProjectReport.run(none.context, { projectFrom: 'hôm qua', projectTo: '31/12/2026' });
     expect((none.projectChatMessages.mock.calls.at(-1) as unknown[] | undefined)?.[1]).not.toHaveProperty('projectFromDay');

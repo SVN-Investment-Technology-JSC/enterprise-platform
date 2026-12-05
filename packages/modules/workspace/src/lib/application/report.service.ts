@@ -68,7 +68,11 @@ export class ReportService {
    * riêng không bao giờ thấy dự án người gọi không được xem. `projectIds` đã lọc theo vai, lọc dự án đích danh, nhóm, nhãn.
    */
   async customScope(actor: WorkspaceActor, query: ReportQuery, options: { readonly includeCancelled?: boolean } = {}) {
-    const { timezone, from, to, today, projectIds, scope } = await this.prepare(actor, query, options);
+    // Người giữ `workspace.report.all` thấy mọi dự án trong báo cáo riêng (chỉ ở đây, không đổi báo cáo chuẩn).
+    const { timezone, from, to, today, projectIds, scope } = await this.prepare(actor, query, {
+      ...options,
+      allProjects: actor.canViewAllReports === true,
+    });
     const userId = scope.level === 'self' ? actor.userId : query.userId?.trim() || undefined;
     return {
       timezone,
@@ -185,7 +189,11 @@ export class ReportService {
   /**
    * Phần chung của báo cáo và danh sách chi tiết: kỳ, phạm vi theo vai trò, các bộ lọc dự án / nhóm / nhãn / người.
    */
-  private async prepare(actor: WorkspaceActor, query: ReportQuery, options: { readonly includeCancelled?: boolean } = {}) {
+  private async prepare(
+    actor: WorkspaceActor,
+    query: ReportQuery,
+    options: { readonly includeCancelled?: boolean; readonly allProjects?: boolean } = {},
+  ) {
     const timezone = timezoneOf(actor.tenantId);
     const { from, to } = this.parseRange(query, timezone);
     const today = todayKey(timezone);
@@ -194,7 +202,7 @@ export class ReportService {
 
     const requested = parseIdList(query.projectIds);
     const scope = {
-      ...(await this.resolveScope(actor, requested)),
+      ...(await this.resolveScope(actor, requested, options.allProjects === true)),
       ...(options.includeCancelled ? { includeCancelled: true } : {}),
     };
     let projectIds = await this.store.report.scopedProjectIds(actor.tenantId, scope);
@@ -246,8 +254,9 @@ export class ReportService {
   private async resolveScope(
     actor: WorkspaceActor,
     requested: readonly string[],
+    allProjects = false,
   ): Promise<ReportScopeFilter> {
-    if (seesAllProjects(actor)) {
+    if (allProjects || seesAllProjects(actor)) {
       return { level: 'tenant', userId: actor.userId, projectIds: requested };
     }
 

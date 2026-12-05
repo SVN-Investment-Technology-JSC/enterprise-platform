@@ -37,6 +37,13 @@ export function formatReportDateTime(iso: string, timezone: string): string {
   return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`;
 }
 
+/** Người xem thấy phần nào của công ty: ghi vào dòng điều kiện để tệp Excel cho biết nó là báo cáo toàn bộ hay một phần. */
+const SCOPE_TEXT: Readonly<Record<CustomReportContext['level'], string>> = {
+  tenant: 'Phạm vi: toàn bộ dự án',
+  managed: 'Phạm vi: dự án do người xuất quản lý',
+  self: 'Phạm vi: dự án người xuất tham gia, chỉ tin của chính họ',
+};
+
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const validDay = (value: string | undefined) => (value && DAY.test(value) ? value : undefined);
 
@@ -100,6 +107,7 @@ export const savinaProjectReport: CustomReportProvider = {
     const groups = csv(params.groups).map((group) => (group === REPORT_NO_GROUP ? 'Chưa phân loại' : group));
 
     const conditions = [
+      SCOPE_TEXT[context.level],
       `Ngày nhắn tin báo cáo: ${dayText(context.fromDay)} – ${dayText(context.toDay)}`,
       ...(projectFromDay || projectToDay
         ? [`Dự án thực hiện trong kỳ: ${projectFromDay ? dayText(projectFromDay) : '…'} – ${projectToDay ? dayText(projectToDay) : '…'}`]
