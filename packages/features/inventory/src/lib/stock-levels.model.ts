@@ -19,6 +19,23 @@ export const STOCK_LEVEL_FILTERS: readonly { id: StockLevelFilterId; label: stri
   { id: 'NO_NORM', label: STOCK_LEVEL_STATUS_LABEL.NO_NORM },
 ];
 
+/** Đoạn sau `#stock/` đã có nghĩa riêng: tab con của trang Kho hàng và hash cũ `reorder`. */
+const STOCK_HASH_RESERVED: ReadonlySet<string> = new Set(['goods', 'warehouse', 'serials', 'movements', 'history', 'stocktakes', 'reorder']);
+
+/**
+ * Mặt hàng cần mở từ hash `#stock/<id mặt hàng>` (thông báo "Tồn kho dưới ngưỡng", `/inventory/materials/<id>`): trang
+ * Kho mở tab Nhà kho, tìm sẵn mặt hàng và mở drawer tồn của nó. Hash khác (tab con, chứng từ...) trả `undefined`.
+ */
+export function stockMaterialHashTarget(hash: string): string | undefined {
+  const [head, second, ...rest] = hash.replace(/^#/, '').split('/');
+  if (head !== 'stock' || !second || rest.length > 0 || STOCK_HASH_RESERVED.has(second)) return undefined;
+  try {
+    return decodeURIComponent(second).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Số mặt hàng của từng bộ lọc nhanh, từ phần đếm theo trạng thái của máy chủ. */
 export function filterCounts(summary: StockLevelSummary): Record<StockLevelFilterId, number> {
   const all = summary.OK + summary.NEAR_MIN + summary.BELOW_MIN + summary.OUT + summary.NO_NORM;
