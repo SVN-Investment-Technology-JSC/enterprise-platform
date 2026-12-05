@@ -90,6 +90,7 @@ function setup(overrides: Partial<CallApi> = {}) {
     heartbeat: async () => ({ ok: true, call: state() }),
     token: async () => ({ url: 'wss://lk', token: 'jwt', roomName: 'r', identity: ME, isHost: true }),
     config: async () => ({ enabled: true, maxParticipants: 50 }),
+    ringing: async () => [],
   };
   const api = { ...base, ...overrides };
   const controller = new CallController({
@@ -607,5 +608,107 @@ describe('CallController: nhận cuộc gọi ở cửa sổ riêng (socket chư
     await controller.beginAcceptRemote('call-1', false);
     expect(heartbeat).toHaveBeenCalledTimes(1);
     expect(controller.getSnapshot().ended?.text).toContain('đã kết thúc hoặc đã được nhận ở nơi khác');
+  });
+});
+
+describe('CallController: nhặt cuộc gọi đang đổ chuông', () => {
+  const ringingItem = (over: Partial<CallState> = {}, ringTimeoutMs = 30_000, ringOn?: 'all' | 'desktop') => ({
+    call: state({ initiatorId: PEER, hostId: PEER, participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'invited' }], ...over }),
+    ringTimeoutMs,
+    ...(ringOn ? { ringOn } : {}),
+  });
+
+  it('có cuộc đang chuông: hiện hộp Nhận/Từ chối với thời gian chuông còn lại', async () => {
+    const { controller } = setup({ ringing: async () => [ringingItem()] });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming).toMatchObject({ ringTimeoutMs: 30_000, ringOn: 'all' });
+    expect(controller.getSnapshot().incoming?.call.callId).toBe('call-1');
+  });
+
+  it('theo ringOn của máy chủ: "desktop" thì chỉ là chỉ báo im', async () => {
+    const { controller } = setup({ ringing: async () => [ringingItem({}, 30_000, 'desktop')] });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming?.ringOn).toBe('desktop');
+  });
+
+  it('không có cuộc nào thì không hiện gì', async () => {
+    const { controller } = setup({ ringing: async () => [] });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming).toBeNull();
+  });
+
+  it('API lỗi hoặc 404 (trả rỗng) thì bỏ qua lặng lẽ, không báo lỗi', async () => {
+    const { controller } = setup({
+      ringing: async () => {
+        throw new Error('mạng');
+      },
+    });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming).toBeNull();
+    expect(controller.getSnapshot().error).toBeNull();
+  });
+
+  it('trùng cuộc đã hiện (tín hiệu realtime tới trước) thì không đổi gì, chuông không bị đặt lại', async () => {
+    const { controller } = setup({ ringing: async () => [ringingItem({}, 10_000)] });
+    controller.onIncoming({ call: ringingItem().call, ringTimeoutMs: 45_000 });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming?.ringTimeoutMs).toBe(45_000);
+  });
+
+  it('cuộc đang chuông ở trợ lý (desktop) mà máy chủ nay báo "all" thì chuyển sang đổ chuông', async () => {
+    const { controller } = setup({ ringing: async () => [ringingItem({}, 20_000, 'all')] });
+    controller.onIncoming({ ...ringingItem(), ringOn: 'desktop' });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming).toMatchObject({ ringOn: 'all', ringTimeoutMs: 20_000 });
+  });
+
+  it('đang trong cuộc gọi / xem trước thì không nhặt (không gọi máy chủ)', async () => {
+    const ringing = jest.fn(async () => [ringingItem()]);
+    const { controller } = setup({ ringing });
+    controller.beginStart(CONV, 'audio', 'Bình');
+    await controller.pickupRinging();
+    expect(ringing).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().incoming).toBeNull();
+  });
+
+  it('bỏ qua cuộc của chính mình, cuộc mình không còn ở trạng thái được mời và cuộc chuông còn dưới 2 giây', async () => {
+    const mine = ringingItem({ initiatorId: ME, hostId: ME, participants: [{ userId: ME, status: 'joined' }, { userId: PEER, status: 'invited' }] });
+    const answered = ringingItem({ callId: 'call-2', participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'joined' }] });
+    const almostOver = ringingItem({ callId: 'call-3' }, 1_500);
+    const { controller } = setup({ ringing: async () => [mine, answered, almostOver] });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming).toBeNull();
+  });
+
+  it('cuộc vừa từ chối / vừa nhận ở trang này không bị nhặt lại dù máy chủ chưa kịp cập nhật', async () => {
+    const { controller } = setup({ ringing: async () => [ringingItem()] });
+    await controller.pickupRinging();
+    await controller.decline();
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming).toBeNull();
+    // Tab khác báo đã xử lý cuộc khác (kể cả khi tab này chưa kịp có hộp chuông): cũng nhớ.
+    const other = setup({ ringing: async () => [ringingItem({ callId: 'call-9' })] });
+    other.controller.dismissIncoming('call-9');
+    await other.controller.pickupRinging();
+    expect(other.controller.getSnapshot().incoming).toBeNull();
+  });
+
+  it('nhiều cuộc cùng chuông: hiện cuộc đầu, cuộc sau không đè', async () => {
+    const { controller } = setup({ ringing: async () => [ringingItem(), ringingItem({ callId: 'call-2' })] });
+    await controller.pickupRinging();
+    expect(controller.getSnapshot().incoming?.call.callId).toBe('call-1');
+  });
+
+  it('chuông tự tắt theo thời gian còn lại (cộng 3 giây dự phòng)', async () => {
+    jest.useFakeTimers();
+    try {
+      const { controller } = setup({ ringing: async () => [ringingItem({}, 5_000)] });
+      await controller.pickupRinging();
+      expect(controller.getSnapshot().incoming).not.toBeNull();
+      jest.advanceTimersByTime(8_100);
+      expect(controller.getSnapshot().incoming).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

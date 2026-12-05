@@ -545,7 +545,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           ) : null}
           {items.map((entry) => {
             if (entry.kind === 'date') return <div key={entry.key} className={styles.dateDivider}>{entry.label}</div>;
-            if (entry.kind === 'system') return null;
+            if (entry.kind === 'system' || entry.kind === 'call') return null;
             const message = entry.message;
             const mine = message.senderId.toLowerCase() === myId;
             const failed = pending.find((candidate) => candidate.view.id === message.id && candidate.state === 'failed');

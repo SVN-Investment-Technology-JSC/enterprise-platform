@@ -7,10 +7,13 @@ import {
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import type { ChatDb } from './chat.store.js';
+import { missedCallRecipients, parseCallEndedPayload } from './call-message.js';
 import {
   callCancelledMessage,
   callIncomingMessage,
+  callMissedMessage,
   callRingRemainingMs,
+  MISSED_CALL_PUSH_MAX_AGE_MS,
   parseCallCancelledPayload,
   parseCallIncomingPayload,
   type FcmCallMessagePayload,
@@ -332,6 +335,35 @@ export class FcmPushDispatcher {
       return await this.dispatchCall(db, devices, callCancelledMessage(payload));
     } catch {
       return { sent: 0, removed: 0, failed: payload.recipientUserIds.length };
+    }
+  }
+
+  /**
+   * Cuộc gọi đã kết thúc (`core.call.ended`) và thẻ cuộc gọi ĐÃ được tạo lần đầu: báo "Cuộc gọi nhỡ" bằng thông báo hiển thị cho những người được mời mà không
+   * nhận và không tự từ chối (trạng thái cuối `missed`); người đã nhận, đã từ chối hay người gọi không nhận. Nơi gọi chỉ gọi khi tin mới
+   * được tạo, nên sự kiện giao lại không báo hai lần. Không ném lỗi.
+   */
+  async handleCallMissed(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender || !this.callPushEnabled()) return none;
+    const call = parseCallEndedPayload(raw);
+    if (!call) return none;
+    const recipients = missedCallRecipients(call);
+    if (recipients.length === 0) return none;
+    if (this.now() - Date.parse(call.endedAt) > MISSED_CALL_PUSH_MAX_AGE_MS) return none;
+    try {
+      if (!(await fcmTableReady(db))) return none;
+      const devices = await fcmTokensOf(db, recipients);
+      if (devices.length === 0) return none;
+      const [fromName, groupName] = await Promise.all([callerDisplayName(db, call.initiatorId), callGroupName(db, call.conversationId)]);
+      const sent: string[] = [];
+      const removed: string[] = [];
+      const failed: string[] = [];
+      await this.dispatchBatch(devices, callMissedMessage(call, { fromName, groupName }), sent, removed, failed);
+      await Promise.allSettled([markFcmSent(db, sent), removeFcmTokens(db, removed), markFcmFailed(db, failed)]);
+      return { sent: sent.length, removed: removed.length, failed: failed.length };
+    } catch {
+      return { sent: 0, removed: 0, failed: recipients.length };
     }
   }
 

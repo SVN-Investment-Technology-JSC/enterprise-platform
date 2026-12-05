@@ -15,7 +15,7 @@ trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuô
 ```
 
 - **Mã** nằm trong monorepo, đúng chỗ của từng việc: hợp đồng `packages/contracts/realtime/src/lib/call-signal.ts`; mời/chuông/chủ phòng `apps/realtime-api/src/app/realtime-calls*.ts`;
-  thẻ và quản trị phòng `realtime-livekit.ts`, `realtime-calls.controller.ts`; giao diện `packages/features/chat/src/lib/call/`; máy chủ LiveKit `infrastructure/livekit/`.
+  thẻ và quản trị phòng `realtime-livekit.ts`, `realtime-calls.controller.ts`; giao diện `packages/features/chat/src/lib/call/` (thẻ cuộc gọi: `call-card.ts`, `call/call-card.tsx`); máy chủ LiveKit `infrastructure/livekit/`.
 - **Phòng** đặt tên `ep-<tenantId>-<callId>` nên không bao giờ trùng giữa hai công ty. Người trong phòng định danh bằng `userId`.
 - **Quyền** do máy chủ quyết, không tin client: gọi được người nào do core API (thành viên cuộc trò chuyện, không gọi cuộc chung toàn công ty); mời thêm giữa cuộc phải là **chủ phòng** và
   người được mời phải là người dùng của công ty; thẻ vào phòng chỉ cấp cho người đang `joined` và chỉ vào đúng một phòng; thẻ không có quyền quản trị phòng (tắt mic, mời ra, đóng
@@ -94,6 +94,69 @@ realtime-api (quyết ai được mời / ai bận)
 - Mã: hợp đồng `packages/contracts/realtime/src/lib/call-push.ts`; phát sự kiện `apps/realtime-api/src/app/realtime-call-push.ts` + `realtime-calls.ts` (`pushIncoming`, `pushCancels`); gửi
   `packages/platform/chat/src/lib/call-push-payload.ts`, `fcm-dispatcher.ts`; hàng đợi `core.call.push.v1` ở `apps/worker/src/main.ts`.
 
+### Thẻ cuộc gọi trong hội thoại
+
+Trước đây client từng gửi dòng tóm tắt dạng chữ ("Cuộc gọi video · 05:12") vào chat rồi được gỡ (`postHistory`). Nay thay bằng **tin `call` có cấu trúc do máy chủ tạo**: không còn client nào tự ghi tóm tắt.
+
+```text
+realtime-api (cuộc gọi thực sự kết thúc, MỌI endReason)
+   └─ RabbitMQ  core.call.ended   (đúng một sự kiện cho mỗi cuộc, bất đồng bộ, lỗi chỉ ghi log; realtime-api không chạm DB công ty)
+        └─ worker (hàng đợi core.call.ended.v1) ── recordCallMessage: INSERT tin kind='call' (idempotent theo callId) + tín hiệu realtime message.created
+             └─ nếu tin vừa được tạo lần đầu: FcmPushDispatcher.handleCallMissed ── thông báo "Cuộc gọi nhỡ" (mục dưới)
+```
+
+- **Tin**: bảng `chat_schema.messages`, `kind = 'call'` (migration core `0036-chat-call-messages`, thêm cột `call_meta jsonb`, cho phép `kind = 'call'`, chỉ mục duy nhất theo `call_meta->>'callId'`). `sender_id` = người gọi
+  (coi như đã đọc), `body` = chữ dự phòng cho bản app cũ chưa biết `call` ("Cuộc gọi video · 05:12", "Cuộc gọi thoại nhỡ", "Cuộc gọi thoại bị từ chối", "Cuộc gọi thoại · máy bận"). Tin nằm ở thời điểm GHI (không phải lúc
+  kết thúc) để không rơi trước mốc đã đọc của ai. Hội thoại đã mất hoặc cuộc chung toàn công ty (không gọi được) thì không tạo tin.
+- **Hợp đồng `ChatMessageView`** (`packages/contracts/chat`): `kind: 'text' | 'system' | 'call'`, thêm `call?: ChatCallMeta | null` (chỉ tin `call`). Client đọc `call`:
+
+  | Trường | Ý nghĩa |
+  | --- | --- |
+  | `callId`, `media` (`audio`\|`video`), `mode` (`pair`\|`room`), `initiatorId` | định danh, loại, người gọi |
+  | `startedAt`, `answeredAt` (hoặc `null` nếu không ai nhận), `endedAt` | ISO UTC |
+  | `durationSeconds` | thời lượng đàm thoại (từ lúc có người nhận); 0 nếu không ai nhận |
+  | `endReason` | `hangup`, `cancelled` (người gọi huỷ khi chưa ai nhận), `declined` (mọi người từ chối), `timeout` (hết chuông), `busy`, `host_ended` |
+  | `participants[]` | `{ userId, status }`, trạng thái CUỐI: `left` (đã vào cuộc, kể cả người gọi), `declined` (từ chối, hoặc bấm kết thúc khi đang đổ chuông), `missed` (hết chuông / người gọi huỷ), `busy`, `invited`, `joined` |
+
+  **Hiển thị theo góc nhìn từng người do client tự suy** từ `participants` + id người xem: người gọi (`initiatorId` = mình): có `answeredAt` thì "đã gọi + thời lượng", không thì theo `endReason`
+  (`cancelled` đã huỷ, `declined` bị từ chối, `busy` máy bận, còn lại không trả lời). Người được mời: trạng thái của mình `left` = đã nghe máy, `declined` = đã từ chối, còn lại (`missed`/`busy`/`invited`) = cuộc gọi nhỡ.
+  Nút "GỌI LẠI" là việc của client (gọi `call.invite` vào đúng hội thoại).
+- **Trong danh sách hội thoại**: `lastMessage.kind = 'call'`, `lastMessage.excerpt` đã theo góc nhìn người xem ("Cuộc gọi nhỡ", "Cuộc gọi video", "Cuộc gọi thoại", "Cuộc gọi đã huỷ", "Cuộc gọi không trả lời",
+  "Cuộc gọi bị từ chối", "Đã từ chối cuộc gọi", "Người nhận đang bận") và `lastMessage.call`.
+- **Chưa đọc**: tính như tin thường cho người KHÔNG phải người gọi và chưa nghe máy (trạng thái cuối `missed`); người đã nhận, đã từ chối, người gọi thì không tăng số chưa đọc. "Đánh dấu đã đọc tất cả" tính cả thẻ này.
+- **Không làm được với thẻ**: sửa, thu hồi, ghim, thả cảm xúc, chuyển tiếp, trả lời (`kind !== 'text'` bị từ chối như tin hệ thống); không xuất hiện ở tìm kiếm tin hay mục tệp/liên kết. Xoá lịch sử/ẩn cuộc trò chuyện phía mình như mọi tin.
+  Thẻ mới hiện lại cuộc đã bị người dùng ẩn (như tin mới).
+- **Realtime**: tín hiệu `core.chat.changed` `message.created` tới các thành viên còn lại (không gồm người gọi: máy người gọi tự làm mới khi cuộc gọi kết thúc). KHÔNG ghi `core.chat.message` nên KHÔNG có thông báo đẩy chat (đã có
+  thông báo "Cuộc gọi nhỡ" riêng, tránh trùng). Client không nên hiện toast/thông báo máy tính cho tin `kind: 'call'` nhận qua tín hiệu này.
+- **Giới hạn**: cuộc gọi kết thúc nhưng replica giữ hẹn giờ chuông chết đột ngột (không ai gọi `expire`) thì không có sự kiện nào nên không có thẻ (hiếm; bản ghi cuộc gọi tự hết hạn).
+- **Triển khai**: chạy migrator (migration core 0036) TRƯỚC khi đưa API/worker mới lên (truy vấn tin dùng cột `call_meta`); bản app cũ chạy bình thường với schema mới.
+- Mã: `packages/contracts/realtime/src/lib/call-ended.ts` (`CORE_CALL_ENDED_EVENT`), `packages/platform/chat/src/lib/call-message.ts` (đọc sự kiện, `callMetaOf`, chữ dự phòng, xem trước), `call-message.store.ts`
+  (`recordCallMessage`), `chat.store.ts` (đọc tin, chưa đọc, xem trước), `apps/worker/src/main.ts` (hàng đợi `core.call.ended.v1`), `apps/realtime-api/src/app/realtime-calls.ts` (`logEnded`).
+
+### Nhặt cuộc gọi đang đổ chuông (chống lỡ chuông)
+
+Client (mobile khi app trở lại phía trước hoặc socket nối lại; web khi tab hiện lại hoặc socket nối lại) có thể lỡ `call.incoming`. `GET /api/realtime/v1/calls/ringing` (đăng nhập thường như `calls/config`, `Cache-Control: no-store`):
+
+```json
+{ "items": [ { "call": { "...CallState": "..." }, "ringTimeoutMs": 31200, "ringOn": "all" } ] }
+```
+
+- Chỉ cuộc mà **người gọi API** đang ở trạng thái `invited`, chưa kết thúc, còn chuông (≥ 1 giây). `ringTimeoutMs` là thời gian chuông CÒN LẠI (tính từ `invitedAt` của riêng người đó, nên người được mời thêm giữa cuộc tính giờ riêng);
+  `ringOn` quyết như `call.incoming` (`desktop` nếu người đó có trợ lý máy tính đang mở trang chat). Mỗi người một lúc chỉ ở một cuộc nên tối đa một mục. Tắt tính năng gọi hoặc kho Valkey lỗi thì `items: []`. Người ngoài cuộc, người gọi,
+  người đã nhận/từ chối không bao giờ thấy.
+- Client nhận được `items` thì hiện hộp Nhận/Từ chối như khi nhận `call.incoming` (chống trùng theo `callId`).
+- Mã: `RealtimeCalls.ringing` và `RealtimeCallsController.ringing` (`apps/realtime-api/src/app/realtime-calls*.ts`).
+
+### Thông báo "Cuộc gọi nhỡ" (FCM)
+
+Cùng lúc tạo thẻ, worker gửi **thông báo đẩy HIỂN THỊ** (alert, kênh/âm thông báo thường của app, KHÔNG phải chuông cuộc gọi) cho những người được mời mà **không nhận và không tự từ chối** (hết chuông hoặc người gọi huỷ; trạng thái cuối `missed`).
+Không gửi cho người gọi, người đã nhận (kể cả đã rời), người đã từ chối, người đang bận ở cuộc khác (`busy`). Chỉ gửi khi thẻ vừa được tạo lần đầu (sự kiện giao lại không báo hai lần) và sự kiện không quá 15 phút tuổi.
+
+- Tiêu đề **"Cuộc gọi nhỡ"**; nội dung `<tên người gọi> · Thoại|Video` (nhóm: `<tên> · Thoại|Video · <tên nhóm>`).
+- Data (toàn chuỗi): `type: 'call.missed'`, `callId`, `conversationId`, `fromUserId`, `fromName`, `groupName` (rỗng nếu 1-1), `media`, `deepLink` = `/chat/<conversationId>`, `webLink` = `/dashboard#chat/<conversationId>`, thêm `module: 'chat'`, `targetId`
+  = conversationId (cùng quy ước gói chat). Thẻ thay thế `tag = call:<callId>:missed` (Android `notification.tag`, iOS `apns-collapse-id`).
+- Tôn trọng `CALL_PUSH_ENABLED=false` ở worker (tắt gửi; thẻ trong hội thoại vẫn được tạo). Dùng đường FCM đã có (`FcmPushDispatcher.handleCallMissed`). Web: người nhận đang mở tab nhận trạng thái kết thúc qua `call.state` như trước.
+
 ### Cửa sổ cuộc gọi riêng (web)
 
 Trên web, cuộc gọi là một thứ **độc lập**: chạy trong cửa sổ riêng `/call` (trang của app web chính, qua gateway như các trang khác, có kết nối realtime riêng),
@@ -122,8 +185,48 @@ nên đang gọi vẫn chuyển phân hệ (tải lại trang) bình thường m
 - **Trong cuộc gọi**: lưới / diễn giả (ghim một người; người chia sẻ màn hình tự thành khung chính), người đang nói viền xanh, tắt/bật mic và camera, **chia sẻ màn hình** (kèm âm thanh hệ thống nếu
   trình duyệt cho), danh sách người tham gia, **chat trong cuộc gọi** (xem mục "Chat trong cuộc gọi" bên dưới), đổi thiết bị giữa chừng (rút/cắm thiết bị thì tự về mặc định và báo), tự nối
   lại khi mất mạng; trong trợ lý thu nhỏ được thành thanh nhỏ để dùng tiếp khung chat. **Chủ phòng**: mời thêm người, tắt mic người khác, mời ra khỏi phòng, chuyển quyền chủ phòng, kết thúc cho tất cả.
-- **Không có lịch sử trong hội thoại**: cuộc gọi không ghi gì vào chat thường (không còn dòng "Cuộc gọi video · 05:12", "nhỡ", "bị từ chối"...). Khi cuộc gọi kết thúc người dùng chỉ thấy thẻ
-  "đã kết thúc" ngay lúc đó. Không có tính năng giơ tay.
+- **Thẻ cuộc gọi trong hội thoại** (mục "Thẻ cuộc gọi trong hội thoại"): khi cuộc gọi kết thúc, máy chủ tạo một tin dạng thẻ trong hội thoại (đã gọi, cuộc gọi đến, nhỡ, đã huỷ, bị từ chối) như Zalo.
+  Chat trong cuộc gọi và tệp gửi trong cuộc gọi vẫn KHÔNG lưu. Không có tính năng giơ tay.
+
+### Nhặt cuộc gọi đang đổ chuông
+
+Tín hiệu `call.incoming` có thể không tới (tab ngủ, mất socket, vừa mở trang). Web hỏi thêm `GET /api/realtime/v1/calls/ringing` (`callApi.ringing`) và đưa từng mục
+`{ call, ringTimeoutMs, ringOn }` vào `controller.onIncoming`, nên theo đúng luật đổ chuông sẵn có (`ringOn` quyết nơi chuông, một tab giành chuông, trợ lý).
+
+- **Khi nào hỏi** (`call-ringing.ts`, hook `useRingingPickup` trong `CallProvider`): lúc trang khởi động, mỗi khi realtime nối lại, và khi tab hiện lại (`visibilitychange`). Hai lần hỏi cách nhau dưới 1,5 giây thì bỏ lần sau.
+  Cửa sổ cuộc gọi riêng (`mode: 'window'`) không hỏi.
+- **Lọc** (`CallController.pickupRinging`): chỉ khi đang rảnh; bỏ cuộc mình không còn ở trạng thái `invited`, cuộc chuông còn dưới 2 giây, cuộc vừa nhận/từ chối/báo xử lý ở tab khác trong 60 giây
+  (máy chủ có thể chưa kịp ghi nhận); trùng cuộc đang hiện thì không đổi gì; chuông tự tắt theo thời gian còn lại (+3 giây dự phòng).
+- **404 / lỗi / mạng**: coi như không có cuộc nào, lặng lẽ (máy chủ cũ chưa có đường dẫn này vẫn chạy bình thường).
+
+### Thẻ cuộc gọi trong khung tin nhắn
+
+Cuộc gọi kết thúc thì máy chủ ghi MỘT tin loại `call` vào hội thoại; web vẽ thành **thẻ** (ô bo góc nền xanh nhạt, tiêu đề đậm, dòng phụ có biểu tượng, đường kẻ, nút chữ xanh **GỌI LẠI**) ở chat web
+và trang `/desktop/chat` của trợ lý (cùng `ThreadView`). Chat công việc không có cuộc gọi nên không vẽ thẻ. Chat trong cuộc gọi và tệp vẫn KHÔNG lưu.
+
+- **Dữ liệu** (`call-card.ts`, phía web khai báo dung sai): tin `kind: 'call'` kèm `call: { callId, media: 'audio'|'video', mode: 'pair'|'room', initiatorId, startedAt, answeredAt|null, endedAt,
+  durationSeconds, endReason, participants: [{ userId, status }] }`, `body` là chữ dự phòng. Thiếu trường tuỳ chọn thì suy ra (thời lượng từ mốc nhận và kết thúc, người gọi từ người gửi tin); thiếu `media` hoặc thiếu hẳn
+  `call` thì tin hiện như tin chữ bằng `body`. Dải tin (`threadItems`) cho mục riêng `kind: 'call'` và cắt chuỗi tin liền nhau của cùng người.
+- **Chữ theo góc nhìn người xem** (`callCardText`, hàm thuần có test):
+
+  | Người xem | Kết quả | Tiêu đề | Dòng phụ |
+  | --- | --- | --- | --- |
+  | Người gọi | có người nhận | Cuộc gọi video/thoại đi | thời lượng (X phút Y giây) |
+  | Người gọi | tự huỷ khi chưa ai nhận | Bạn đã hủy | Cuộc gọi video/thoại |
+  | Người gọi | hết chuông không ai nghe | Không trả lời | Cuộc gọi video/thoại |
+  | Người gọi | mọi người từ chối / bận | Người nhận đã từ chối / Người nhận đang bận | Cuộc gọi video/thoại |
+  | Người nhận | đã nhận | Cuộc gọi video/thoại đến | thời lượng |
+  | Người nhận | nhỡ (hết chuông hoặc người gọi huỷ) | Cuộc gọi nhỡ (tiêu đề đỏ nhẹ) | Cuộc gọi video/thoại |
+  | Người nhận | tự từ chối | Bạn đã từ chối | Cuộc gọi video/thoại |
+
+  Cuộc gọi nhóm (hội thoại nhóm hoặc `mode: 'room'`) thêm chữ "nhóm" ("Cuộc gọi video nhóm đến"). Kết quả của người nhận lấy từ trạng thái của CHÍNH họ trong `participants` (`joined`/`left` = đã nhận,
+  `declined` = từ chối, còn lại = nhỡ); của người gọi: có `answeredAt` hoặc ai đó đã vào = có người nhận, rồi `endReason`/trạng thái những người được mời.
+- **GỌI LẠI** (`call/call-card.tsx`): bắt đầu cuộc gọi cùng loại (thoại/video) tới chính hội thoại này bằng luồng sẵn có (`useCallStarter`: ở trang phân hệ mở cửa sổ cuộc gọi riêng, ở trợ lý mở màn xem trước trong khung);
+  khoá khi đang trong cuộc gọi/đang đổ chuông; ẩn khi trang không có cuộc gọi, tính năng chưa bật hoặc ở cuộc chung toàn công ty.
+- **Thẻ không có menu** sửa/thu hồi/trả lời/chuyển tiếp/ghim/nhắc. Dòng cuối ở danh sách hội thoại: "Cuộc gọi video" / "Cuộc gọi thoại", cuộc nhỡ của người nhận là "Cuộc gọi nhỡ" (`callPreviewText`;
+  không có dữ liệu `call` trong bản xem trước thì dùng `excerpt`).
+- **Chưa làm / ghi chú**: tìm kiếm trong hội thoại, "Ảnh/tệp/liên kết đã chia sẻ" và thông báo hệ điều hành của tin cuộc gọi do máy chủ quyết (web chưa xử lý riêng); không có khung/danh sách "Lịch sử cuộc gọi" riêng
+  (bỏ theo yêu cầu: lịch sử nằm ngay trong hội thoại).
 
 ### Chat trong cuộc gọi
 
@@ -160,7 +263,7 @@ trong cuộc: **kết thúc cuộc gọi là xoá sạch** (tin, tệp, URL `blo
 | `CALL_ROOM_MAX_PARTICIPANTS` | Coolify | Trần số người một cuộc/phòng (mặc định 25 trên VPS dùng chung). |
 | `LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO` | Coolify | Mỗi người nhận tối đa chừng này luồng hình cùng lúc (mặc định 16). |
 | `CALL_ENABLED` | Coolify | `false` để tắt hẳn tính năng gọi. |
-| `CALL_PUSH_ENABLED` | Coolify | `false` để tắt đẩy FCM cho cuộc gọi đến khi app mobile tắt (đặt cho cả `realtime-api` và `worker`; mặc định bật, cần `FIREBASE_SERVICE_ACCOUNT` ở worker). |
+| `CALL_PUSH_ENABLED` | Coolify | `false` để tắt đẩy FCM cho cuộc gọi đến khi app mobile tắt (đặt cho cả `realtime-api` và `worker`; mặc định bật, cần `FIREBASE_SERVICE_ACCOUNT` ở worker). Cũng tắt thông báo "Cuộc gọi nhỡ" (ở worker); thẻ cuộc gọi trong hội thoại không phụ thuộc cờ này. |
 | `CALL_TOKEN_TTL_SECONDS` | tuỳ chọn | Tuổi thọ thẻ vào phòng (mặc định 900 giây, chỉ dùng lúc nối). |
 | `LIVEKIT_TURN_RELAY_START` / `_END`, `LIVEKIT_LOG_LEVEL` | tuỳ chọn | Dải UDP của TURN (mặc định 50000-50100), mức log. |
 
@@ -240,7 +343,7 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
   đang chạy ở máy A thì web ở máy B cũng chỉ hiện dải im (bấm "Nhận ở đây" để nhận ở B).
 - Replica realtime giữ socket của trợ lý chết đột ngột (không kịp báo ngắt) thì mục trực tuyến của trợ lý còn tới 90 giây: trong lúc đó cuộc gọi mới vẫn chỉ hiện
   dải im ở web (vẫn bấm "Nhận ở đây" được).
-- Chat trong cuộc gọi không lưu lịch sử (chỉ người đang ở trong cuộc thấy); tệp gửi trong cuộc gọi chỉ tới những người đang ở trong phòng lúc gửi, không gửi lại cho người vào sau.
+- Thẻ cuộc gọi không có "nhật ký riêng" ngoài hội thoại (quyết định sản phẩm: như Zalo). Chat trong cuộc gọi không lưu lịch sử (chỉ người đang ở trong cuộc thấy); tệp gửi trong cuộc gọi chỉ tới những người đang ở trong phòng lúc gửi, không gửi lại cho người vào sau.
 - Trình duyệt Firefox/Safari không chọn được loa ra (chỉ Chrome/Edge); ô chọn loa tự ẩn.
 
 ### Chỉ thiết kế (không làm)

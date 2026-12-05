@@ -1,4 +1,4 @@
-import { callRoomName, type CallConfig, type CallTokenResponse } from '@enterprise-platform/contracts-realtime';
+import { callRoomName, type CallConfig, type CallRingingResponse, type CallTokenResponse } from '@enterprise-platform/contracts-realtime';
 import { Controller, ForbiddenException, Get, Header, HttpCode, Inject, NotFoundException, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { RealtimeCalls } from './realtime-calls';
@@ -23,6 +23,16 @@ export class RealtimeCallsController {
   async config(@Req() request: Request): Promise<CallConfig> {
     await this.principal(request);
     return this.calls.settings;
+  }
+
+  /**
+   * Cuộc gọi đang đổ chuông cho người gọi API (nhặt chuông đã lỡ `call.incoming`: app mobile trở lại phía trước / socket nối lại, web hiện lại tab).
+   * Chỉ trả cuộc của chính người này; không có thì `items: []`.
+   */
+  @Get('calls/ringing')
+  @Header('Cache-Control', 'no-store')
+  async ringing(@Req() request: Request): Promise<CallRingingResponse> {
+    return this.calls.ringing(await this.principal(request));
   }
 
   @Post('calls/:callId/token')
