@@ -64,7 +64,13 @@ function proxyLabel(element: Element, label: string): string {
  */
 export function proxyControls(
   container: Element,
-  options: { readonly limit: number; readonly idPrefix: string; readonly exclude?: (element: Element) => boolean },
+  options: {
+    readonly limit: number;
+    readonly idPrefix: string;
+    readonly exclude?: (element: Element) => boolean;
+    /** Bỏ nút mở menu/hộp chọn khác (`aria-haspopup`), dùng cho dòng bảng. */
+    readonly skipPopups?: boolean;
+  },
 ): ContextMenuItem[] {
   const items: ContextMenuItem[] = [];
   const seen = new Set<string>();
@@ -78,8 +84,9 @@ export function proxyControls(
     const label = controlLabel(control);
     if (!label || label.length > 80) continue;
     const folded = foldForSearch(label);
-    if (folded === '...' || folded === '…' || /^(thao tac|them thao tac|tuy chon|menu)$/.test(folded)) continue;
-    if (control.getAttribute('aria-haspopup') === 'menu' && /^(…|\.\.\.)?$/.test(squash(control.textContent))) continue;
+    // Nút "…" / "Thêm thao tác" chỉ mở một menu khác: không mượn (dòng có menu riêng thì nên khai báo bằng `contextMenuHandler`).
+    if (/^(\.\.\.|…|thao tac|them thao tac|tuy chon|menu)( |$)/.test(folded)) continue;
+    if (options.skipPopups && control.hasAttribute('aria-haspopup') && control.getAttribute('aria-haspopup') !== 'false') continue;
     const text = proxyLabel(control, label);
     if (seen.has(foldForSearch(text))) continue;
     seen.add(foldForSearch(text));
@@ -251,7 +258,7 @@ export function rowSection(target: Element, row: Element): AutoSection | null {
   if (isClickableRow(row)) {
     items.push({ id: 'row-open', label: 'Mở', onSelect: () => (row as HTMLElement).click() });
   }
-  items.push(...proxyControls(row, { limit: MAX_ROW_CONTROLS, idPrefix: 'row' }));
+  items.push(...proxyControls(row, { limit: MAX_ROW_CONTROLS, idPrefix: 'row', skipPopups: true }));
   if (cells.length > 0) {
     const cell = target.closest('td, th, [role="cell"], [role="gridcell"]');
     const value = cell && row.contains(cell) ? cellText(cell) : '';
