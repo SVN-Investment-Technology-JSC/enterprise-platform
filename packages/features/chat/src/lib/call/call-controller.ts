@@ -108,6 +108,10 @@ export function formatDuration(ms: number): string {
  * Máy chủ là nguồn sự thật về ai đang ở trong cuộc: mỗi `call.state` thay thế trạng thái cuộc gọi hiện tại; bị mời ra / cuộc kết thúc
  * thì tự dọn phòng. Một trang chỉ ở một cuộc gọi một lúc.
  */
+/** Chờ socket realtime nối khi cửa sổ cuộc gọi vừa mở (nhận cuộc gọi). */
+const CONNECT_RETRY_MS = 400;
+const CONNECT_RETRIES = 30;
+
 export class CallController {
   private snapshotValue: CallSnapshot;
   private readonly listeners = new Set<() => void>();
@@ -215,7 +219,13 @@ export class CallController {
   async beginAcceptRemote(callId: string, withPreview: boolean): Promise<void> {
     const s = this.snapshotValue;
     if (s.phase !== 'idle') return;
-    const ack = await this.deps.api.heartbeat(callId);
+    const ack = await this.heartbeatWhenConnected(callId);
+    if (this.disposed) return;
+    // Máy chủ không trả lời được (mạng/socket chưa nối): KHÔNG phải "cuộc gọi đã kết thúc", báo đúng để người dùng thử lại.
+    if (!ack.ok && ack.error === 'unavailable') {
+      this.set({ phase: 'ended', ended: { text: ack.message, reason: 'hangup' } });
+      return;
+    }
     const call = ack.ok ? ack.call : null;
     const mine = call?.participants.find((p) => p.userId === this.deps.me)?.status;
     if (!call || call.status === 'ended' || mine !== 'invited') {
@@ -228,6 +238,19 @@ export class CallController {
     }
     const prefs = this.snapshotValue.prefs;
     await this.confirmPreview({ ...prefs, cameraOn: call.media === 'video' && prefs.cameraOn }, { kind: 'accept', call });
+  }
+
+  /**
+   * Cửa sổ cuộc gọi là trang mới: lúc nó bắt đầu, socket realtime thường CHƯA nối nên nhịp tim trả "chưa kết nối" ngay. Chờ socket nối (thử lại
+   * khoảng 12 giây) thay vì coi đó là cuộc gọi đã hết. Lỗi khác (không còn, không thuộc cuộc gọi) trả ngay.
+   */
+  private async heartbeatWhenConnected(callId: string): Promise<CallAck> {
+    let ack = await this.deps.api.heartbeat(callId);
+    for (let attempt = 0; attempt < CONNECT_RETRIES && !ack.ok && ack.error === 'unavailable' && !this.disposed; attempt += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, CONNECT_RETRY_MS));
+      ack = await this.deps.api.heartbeat(callId);
+    }
+    return ack;
   }
 
   /** Tắt chuông ở trang này mà không báo máy chủ (cuộc gọi đã được nhận/từ chối ở tab hay cửa sổ khác của trình duyệt). */

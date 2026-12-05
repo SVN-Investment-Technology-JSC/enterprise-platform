@@ -405,3 +405,40 @@ describe('CallController: trong cuộc gọi', () => {
     expect(formatDuration(3_723_000)).toBe('1:02:03');
   });
 });
+
+describe('CallController: nhận cuộc gọi ở cửa sổ riêng (socket chưa nối ngay)', () => {
+  const offline = { ok: false, error: 'unavailable', message: 'Chưa kết nối máy chủ, vui lòng kiểm tra mạng rồi thử lại.' } as const;
+  const invitedCall = () => state({ initiatorId: PEER, hostId: PEER, status: 'ringing', participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'invited' }] });
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('socket chưa nối lúc mở cửa sổ: chờ rồi nhận được, KHÔNG báo "đã kết thúc"', async () => {
+    const heartbeat = jest.fn().mockResolvedValueOnce(offline).mockResolvedValueOnce(offline).mockResolvedValue({ ok: true, call: invitedCall() });
+    const { controller } = setup({ heartbeat });
+    const done = controller.beginAcceptRemote('call-1', true);
+    await jest.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(heartbeat).toHaveBeenCalledTimes(3);
+    expect(controller.getSnapshot().phase).toBe('preview');
+    expect(controller.getSnapshot().ended).toBeNull();
+  });
+
+  it('chờ hết hạn mà vẫn chưa nối: báo lỗi kết nối đúng nghĩa, không nói cuộc gọi đã kết thúc', async () => {
+    const heartbeat = jest.fn().mockResolvedValue(offline);
+    const { controller } = setup({ heartbeat });
+    const done = controller.beginAcceptRemote('call-1', false);
+    await jest.advanceTimersByTimeAsync(20_000);
+    await done;
+    expect(controller.getSnapshot().phase).toBe('ended');
+    expect(controller.getSnapshot().ended?.text).toContain('Chưa kết nối máy chủ');
+  });
+
+  it('cuộc gọi thật sự đã hết / đã nhận nơi khác: báo ngay, không chờ', async () => {
+    const heartbeat = jest.fn().mockResolvedValue({ ok: false, error: 'not_found', message: 'Cuộc gọi không còn.' });
+    const { controller } = setup({ heartbeat });
+    await controller.beginAcceptRemote('call-1', false);
+    expect(heartbeat).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().ended?.text).toContain('đã kết thúc hoặc đã được nhận ở nơi khác');
+  });
+});
