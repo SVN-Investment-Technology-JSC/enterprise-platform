@@ -7,7 +7,9 @@ import { Module } from '@nestjs/common';
 import { createClient } from 'redis';
 import { HttpTypingRecipientsClient, RealtimeChatTyping } from './realtime-chat-typing';
 import { RedisCallStore } from './realtime-call-store';
+import { RabbitMqPublisher } from '@enterprise-platform/adapter-events';
 import { HttpCallDirectoryClient } from './realtime-call-directory';
+import { callPushEnabled, RabbitCallPush } from './realtime-call-push';
 import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, NoopMediaAdmin } from './realtime-livekit';
 import { RealtimeCalls } from './realtime-calls';
 import { RealtimeCallsController } from './realtime-calls.controller';
@@ -147,6 +149,10 @@ function allowedOrigins(): readonly string[] {
             maxParticipants: callMaxParticipants(process.env),
             // Người nhận đang có trợ lý máy tính mở trang chat thì chỉ trợ lý đổ chuông (trạng thái trực tuyến trong Valkey).
             ringDevices: { desktopOnline: (tenantId, userId) => presence.hasDesktopCalls(tenantId, userId) },
+            // Điện thoại đổ chuông cả khi app mobile tắt: báo worker gửi FCM (bất đồng bộ, lỗi không ảnh hưởng cuộc gọi). Tắt bằng CALL_PUSH_ENABLED=false.
+            push: callPushEnabled(process.env)
+              ? new RabbitCallPush(new RabbitMqPublisher(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672'))
+              : undefined,
           },
         ),
     },
