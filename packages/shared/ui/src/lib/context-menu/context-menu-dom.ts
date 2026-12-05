@@ -50,7 +50,7 @@ export function controlLabel(element: Element): string {
 const DANGER = /^(xoa|huy|tu choi|go\b|thu hoi|vo hieu|khoa\b|rut lai|bo duyet|loai bo)/;
 /** Nhãn mở đầu bằng động từ thao tác thì giữ nguyên; nhãn là dữ liệu (tên, mã bấm được) thì thành "Mở …". */
 const ACTION_VERB =
-  /^(\+|xem|sua|xoa|duyet|tu choi|huy|gui|tai|in |in$|mo |mo$|them|tao|lap|chep|sao chep|luu|khoa|go|chuyen|tra |nhan|giao|dong|hoan|ghi|danh dau|bat dau|dung|tiep tuc|phan|cap |thu hoi|kich hoat|vo hieu|dat |doi |nhan ban|lich su|chi tiet|bao tri|xac nhan|tu choi|phe duyet|ket thuc|nop|ky |trinh|bo |chon|cai dat|cau hinh|xuat|nhap|dong bo|lam moi|tai lai|ghim|an |hien |sap xep|loc|tim|danh gia|binh luan|tra loi|chia se|nhac|hen|len lich|ap dung|cong|tru|doi chieu|thanh toan|thu |chi |quyet toan|tam ung|bao cao|kiem|dieu chinh)/;
+  /^(\+|khong |xem|sua|xoa|duyet|tu choi|huy|gui|tai|in |in$|mo |mo$|them|tao|lap|chep|sao chep|luu|khoa|go|chuyen|tra |nhan|giao|dong|hoan|ghi|danh dau|bat dau|dung|tiep tuc|phan|cap |thu hoi|kich hoat|vo hieu|dat |doi |nhan ban|lich su|chi tiet|bao tri|xac nhan|tu choi|phe duyet|ket thuc|nop|ky |trinh|bo |chon|cai dat|cau hinh|xuat|nhap|dong bo|lam moi|tai lai|ghim|an |hien |sap xep|loc|tim|danh gia|binh luan|tra loi|chia se|nhac|hen|len lich|ap dung|cong|tru|doi chieu|thanh toan|thu |chi |quyet toan|tam ung|bao cao|kiem|dieu chinh)/;
 
 function proxyLabel(element: Element, label: string): string {
   if (element.tagName === 'A' && !ACTION_VERB.test(foldForSearch(label))) return `Mở ${truncate(label, 36)}`;
@@ -70,6 +70,8 @@ export function proxyControls(
     readonly exclude?: (element: Element) => boolean;
     /** Bỏ nút mở menu/hộp chọn khác (`aria-haspopup`), dùng cho dòng bảng. */
     readonly skipPopups?: boolean;
+    /** Giữ nguyên nhãn nút (vùng chỉ chứa nút thao tác, không đoán "Mở …"). */
+    readonly keepLabels?: boolean;
   },
 ): ContextMenuItem[] {
   const items: ContextMenuItem[] = [];
@@ -87,7 +89,7 @@ export function proxyControls(
     // Nút "…" / "Thêm thao tác" chỉ mở một menu khác: không mượn (dòng có menu riêng thì nên khai báo bằng `contextMenuHandler`).
     if (/^(\.\.\.|…|thao tac|them thao tac|tuy chon|menu)( |$)/.test(folded)) continue;
     if (options.skipPopups && control.hasAttribute('aria-haspopup') && control.getAttribute('aria-haspopup') !== 'false') continue;
-    const text = proxyLabel(control, label);
+    const text = options.keepLabels ? truncate(label) : proxyLabel(control, label);
     if (seen.has(foldForSearch(text))) continue;
     seen.add(foldForSearch(text));
     items.push({
