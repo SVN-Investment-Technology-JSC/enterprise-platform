@@ -312,6 +312,8 @@ Socket của trang `/desktop/chat` mang phiên có `desktop_device_id`. Realtime
 Cách làm (không đụng token/phiên): ở chế độ trợ lý, trang `/desktop/chat` (và `/modules/procedure/desktop/xu-ly/<id>`, mục 5f) nối socket.io realtime
 kèm `auth: { client: 'desktop-chat' }` trong handshake (tuỳ chọn `realtimeClient` của `NotificationProvider`, `RealtimeClientKind` ở
 shared-ui). Web thường không gửi gì, giữ nguyên như cũ. Máy chủ dùng nhãn này để không tính kết nối là "đang mở web".
+Riêng trang `/desktop/chat` gửi thêm `calls: true` (nhãn `desktop-chat-calls`): khi có kết nối này, cuộc gọi đến chỉ đổ chuông ở trợ lý, web chỉ hiện
+dải im (xem `docs/internal-calls.md`, mục "Đổ chuông ở đâu").
 
 ### 5d. App: MỘT biểu tượng nổi + MỘT khung (thiết kế đã chốt)
 

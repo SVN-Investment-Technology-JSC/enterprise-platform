@@ -101,9 +101,15 @@ const NOTIFICATION_EVENTS = [
 /**
  * Loại máy khách báo cho máy chủ realtime trong handshake (`auth.client`). Vắng = trang web thường (giữ nguyên như cũ).
  * `desktop-chat`: cửa sổ chat của trợ lý máy tính; máy chủ không tính kết nối này là "người dùng đang mở web" (hợp đồng 5c).
+ * `desktop-chat-calls`: như `desktop-chat` và trang này đổ chuông cuộc gọi (`auth.calls = true`): khi có kết nối này, máy chủ chỉ cho
+ * trợ lý đổ chuông cuộc gọi đến, web chỉ hiện chỉ báo im (docs/internal-calls.md).
  * Chỉ là nhãn, không phải thông tin xác thực: đăng nhập vẫn bằng cookie phiên như mọi trang.
  */
-export type RealtimeClientKind = 'desktop-chat';
+export type RealtimeClientKind = 'desktop-chat' | 'desktop-chat-calls';
+
+function handshakeAuth(kind: RealtimeClientKind): { readonly client: 'desktop-chat'; readonly calls?: true } {
+  return kind === 'desktop-chat-calls' ? { client: 'desktop-chat', calls: true } : { client: 'desktop-chat' };
+}
 
 export class BrowserNotificationClient implements NotificationClient {
   constructor(
@@ -169,7 +175,7 @@ export class BrowserNotificationClient implements NotificationClient {
       reconnectionDelay: 2_000,
       reconnectionDelayMax: 30_000,
       randomizationFactor: 1,
-      ...(this.clientKind ? { auth: { client: this.clientKind } } : {}),
+      ...(this.clientKind ? { auth: handshakeAuth(this.clientKind) } : {}),
     });
 
     socket.on('connect', () => {

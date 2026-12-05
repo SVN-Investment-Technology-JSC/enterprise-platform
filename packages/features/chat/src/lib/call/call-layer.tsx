@@ -5,7 +5,7 @@ import { PhoneCall } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { isChatHostQuiet, notifyChat } from '../desktop-notify';
 import { CallPreJoin } from './call-prejoin';
-import { IncomingCallDialog } from './call-incoming';
+import { IncomingCallDialog, IncomingOnAssistantBar } from './call-incoming';
 import { CallWindow } from './call-window';
 import { useCall } from './call-context';
 import styles from './call.module.scss';
@@ -38,15 +38,18 @@ export function CallLayer() {
   const incomingId = snapshot?.incoming?.call.callId;
   const incomingName = snapshot?.incoming ? snapshot.nameOf(snapshot.incoming.call.initiatorId) : '';
   const ringsHere = mode === 'embedded' || Boolean(launcher?.ringingHere);
+  // Máy chủ bảo cuộc gọi này đang đổ chuông ở Trợ lý máy tính của mình: trang web im (chỉ một dải nhỏ), trừ chính trang chat trong trợ lý.
+  const inAssistant = isChatHostQuiet() || Boolean(getDesktopHost());
+  const onAssistant = snapshot?.incoming?.ringOn === 'desktop' && !(mode === 'embedded' && inAssistant);
   useEffect(() => {
-    if (!incomingId || !ringsHere) return;
+    if (!incomingId || !ringsHere || onAssistant) return;
     void notifyChat({
       id: `call:${incomingId}`,
       title: `${incomingName} đang gọi`,
       body: 'Bấm để trả lời cuộc gọi.',
       onClick: () => window.focus(),
     });
-  }, [incomingId, incomingName, ringsHere]);
+  }, [incomingId, incomingName, ringsHere, onAssistant]);
 
   // Báo trạng thái cuộc gọi cho app trợ lý (hiện cửa sổ chat lên khi có cuộc gọi đến, không tự thu khi đang gọi).
   const lastBridge = useRef('');
@@ -66,7 +69,14 @@ export function CallLayer() {
     // Trang phân hệ: cuộc gọi chạy trong cửa sổ riêng; ở đây chỉ chuông, chặn popup và "Quay lại cuộc gọi".
     return (
       <>
-        {snapshot.incoming && launcher.ringingHere ? (
+        {snapshot.incoming && launcher.ringingHere && onAssistant ? (
+          <IncomingOnAssistantBar
+            incoming={snapshot.incoming}
+            nameOf={snapshot.nameOf}
+            onAcceptHere={() => launcher.requestWindow({ kind: 'accept', callId: snapshot.incoming!.call.callId, preview: false })}
+          />
+        ) : null}
+        {snapshot.incoming && launcher.ringingHere && !onAssistant ? (
           <IncomingCallDialog
             incoming={snapshot.incoming}
             nameOf={snapshot.nameOf}
@@ -107,7 +117,10 @@ export function CallLayer() {
   const standalone = mode === 'window';
   return (
     <>
-      {snapshot.incoming && !standalone ? (
+      {snapshot.incoming && !standalone && onAssistant ? (
+        <IncomingOnAssistantBar incoming={snapshot.incoming} nameOf={snapshot.nameOf} onAcceptHere={() => controller.beginAccept(false)} />
+      ) : null}
+      {snapshot.incoming && !standalone && !onAssistant ? (
         <IncomingCallDialog
           incoming={snapshot.incoming}
           nameOf={snapshot.nameOf}

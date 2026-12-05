@@ -119,6 +119,32 @@ describe('trang phân hệ (launcher): cuộc gọi chạy trong cửa sổ riê
     await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /Cuộc gọi thoại đến/ })).toBeNull());
   });
 
+  it('trợ lý máy tính đang đổ chuông (ringOn "desktop"): tab không bật hộp Nhận/Từ chối, chỉ hiện dải im; "Nhận ở đây" mở cửa sổ cuộc gọi', async () => {
+    render(<Launcher />);
+    await waitFor(() => expect(mockApi.config).toHaveBeenCalled());
+    act(() => mockHandlers['call.incoming']!({ data: { call: state(), ringTimeoutMs: 45_000, ringOn: 'desktop' } }));
+    const bar = await screen.findByRole('status', { name: 'Cuộc gọi đến đang hiện ở Trợ lý máy tính' });
+    expect(bar.textContent).toContain('Bình đang gọi');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const notify = jest.requireMock('../desktop-notify').notifyChat as jest.Mock;
+    expect(notify).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Nhận ở đây' }));
+    expect(openSpy).toHaveBeenCalledWith(`/call?accept=${CALL}`, 'ep-call-window', expect.stringContaining('popup=yes'));
+    await waitFor(() => expect(screen.queryByRole('status', { name: /Trợ lý máy tính/ })).toBeNull());
+  });
+
+  it('trợ lý rớt giữa lúc đổ chuông: máy chủ gửi lại "all" thì tab chuyển sang đổ chuông (hộp Nhận/Từ chối)', async () => {
+    render(<Launcher />);
+    await waitFor(() => expect(mockApi.config).toHaveBeenCalled());
+    act(() => mockHandlers['call.incoming']!({ data: { call: state(), ringTimeoutMs: 45_000, ringOn: 'desktop' } }));
+    await screen.findByRole('status', { name: 'Cuộc gọi đến đang hiện ở Trợ lý máy tính' });
+    act(() => mockHandlers['call.incoming']!({ data: { call: state(), ringTimeoutMs: 30_000, ringOn: 'all' } }));
+    expect(await screen.findByRole('alertdialog', { name: /Cuộc gọi thoại đến từ Bình/ })).toBeTruthy();
+    expect(screen.queryByRole('status', { name: /Trợ lý máy tính/ })).toBeNull();
+    const notify = jest.requireMock('../desktop-notify').notifyChat as jest.Mock;
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ id: `call:${CALL}` }));
+  });
+
   it('tab khác đã giành chuông thì tab này im lặng (một trình duyệt chỉ một nơi đổ chuông)', async () => {
     window.localStorage.setItem(`ep-call-ring:${CALL}`, 'tab-khac');
     render(<Launcher />);

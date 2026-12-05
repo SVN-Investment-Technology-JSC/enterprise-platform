@@ -81,6 +81,12 @@ describe('BrowserNotificationClient: nhãn loại máy khách trong handshake re
   it('cửa sổ chat của trợ lý: gửi auth.client = desktop-chat, vẫn dùng cookie phiên', () => {
     new BrowserNotificationClient(undefined, 'desktop-chat').connect({ onConnected: jest.fn(), onEvent: jest.fn() } as never);
     expect(ioMock.mock.calls[0]?.[0]).toMatchObject({ auth: { client: 'desktop-chat' }, withCredentials: true, path: '/realtime/socket.io' });
+    expect((ioMock.mock.calls[0]?.[0] as { auth: Record<string, unknown> }).auth).not.toHaveProperty('calls');
+  });
+
+  it('trang chat của trợ lý có đổ chuông cuộc gọi: vẫn là desktop-chat, thêm auth.calls = true', () => {
+    new BrowserNotificationClient(undefined, 'desktop-chat-calls').connect({ onConnected: jest.fn(), onEvent: jest.fn() } as never);
+    expect(ioMock.mock.calls[0]?.[0]).toMatchObject({ auth: { client: 'desktop-chat', calls: true }, withCredentials: true });
   });
 });
 

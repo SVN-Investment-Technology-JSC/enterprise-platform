@@ -17,6 +17,8 @@ export interface CallStore {
   refreshUser(tenantId: string, userId: string, callId: string, ttlMs: number): Promise<void>;
   /** Bỏ dấu bận (chỉ khi dấu là của đúng cuộc này). */
   releaseUser(tenantId: string, userId: string, callId: string): Promise<void>;
+  /** Cuộc gọi người này đang bị giữ bận (đang đổ chuông hoặc đang nghe); không có thì `null`. */
+  userCall(tenantId: string, userId: string): Promise<string | null>;
   create(tenantId: string, call: CallState, ttlMs: number): Promise<void>;
   /** Đọc không khoá (chuyển tín hiệu WebRTC rất dày, không được xếp hàng chờ khoá). */
   get(tenantId: string, callId: string): Promise<CallState | null>;
@@ -56,6 +58,11 @@ export class InMemoryCallStore implements CallStore {
   async releaseUser(tenantId: string, userId: string, callId: string): Promise<void> {
     const key = `${tenantId}:${userId}`;
     if (this.users.get(key)?.callId === callId) this.users.delete(key);
+  }
+
+  async userCall(tenantId: string, userId: string): Promise<string | null> {
+    const current = this.users.get(`${tenantId}:${userId}`);
+    return current && current.expiresAt > this.now() ? current.callId : null;
   }
 
   async create(tenantId: string, call: CallState, ttlMs: number): Promise<void> {
@@ -120,6 +127,10 @@ export class RedisCallStore implements CallStore {
   async releaseUser(tenantId: string, userId: string, callId: string): Promise<void> {
     const key = keys.user(tenantId, userId);
     if ((await this.redis.get(key)) === callId) await this.redis.del(key);
+  }
+
+  async userCall(tenantId: string, userId: string): Promise<string | null> {
+    return (await this.redis.get(keys.user(tenantId, userId))) ?? null;
   }
 
   async create(tenantId: string, call: CallState, ttlMs: number): Promise<void> {

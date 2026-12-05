@@ -1,6 +1,6 @@
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { PresenceSnapshot, RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
-import { RealtimePresence, type PresenceEntry, type PresenceStore } from './realtime-presence';
+import { DESKTOP_CALL_SOCKET_PREFIX, RealtimePresence, type PresenceEntry, type PresenceStore } from './realtime-presence';
 
 /** Kho giả trong bộ nhớ, cùng ngữ nghĩa "mục có hạn" như Valkey. */
 class MemoryPresenceStore implements PresenceStore {
@@ -32,6 +32,9 @@ class MemoryPresenceStore implements PresenceStore {
   }
   async liveWebSockets(tenantId: string, userId: string, now: number) {
     return [...this.live(tenantId, userId, now).keys()].filter((socket) => !socket.startsWith('desktop-chat:')).length;
+  }
+  async liveDesktopCallSockets(tenantId: string, userId: string, now: number) {
+    return [...this.live(tenantId, userId, now).keys()].filter((socket) => socket.startsWith(DESKTOP_CALL_SOCKET_PREFIX)).length;
   }
   async refresh(entries: readonly PresenceEntry[], expiresAt: number) {
     for (const entry of entries) {
@@ -137,6 +140,34 @@ describe('RealtimePresence', () => {
     await presence.disconnected('socket-desk');
     await advance(10_000);
     expect(emitted.at(-1)?.event.data).toMatchObject({ userId: 'user-a', online: false });
+  });
+
+  it('trang chat của trợ lý có đổ chuông cuộc gọi: là "có trợ lý nhận cuộc gọi", vẫn không tính "đang mở web"', async () => {
+    const { presence, store, advance } = setup();
+    expect(await presence.hasDesktopCalls('tenant-a', 'user-a')).toBe(false);
+    // Trang khác của trợ lý (hồ sơ, công việc) không đổ chuông: không tính.
+    await presence.connected(user('user-a'), 'socket-case', { desktopChat: true });
+    await presence.connected(user('user-a'), 'socket-web');
+    expect(await presence.hasDesktopCalls('tenant-a', 'user-a')).toBe(false);
+    await presence.connected(user('user-a'), 'socket-chat', { desktopChat: true, desktopCalls: true });
+    expect(await presence.hasDesktopCalls('tenant-a', 'user-a')).toBe(true);
+    expect(await presence.hasDesktopCalls('tenant-a', 'user-b')).toBe(false);
+    await presence.disconnected('socket-web');
+    expect(await presence.isOnline('tenant-a', 'user-a')).toBe(false);
+    // `desktopCalls` mà không phải cửa sổ của trợ lý thì bỏ qua (chỉ là nhãn đi kèm desktop-chat).
+    await presence.connected(user('user-c'), 'socket-x', { desktopCalls: true });
+    expect(await presence.hasDesktopCalls('tenant-a', 'user-c')).toBe(false);
+    // Gia hạn giữ nguyên nhãn; trợ lý đóng thì hết.
+    expect([...(store.sockets.get('tenant-a:user-a')?.keys() ?? [])]).toContain(`${DESKTOP_CALL_SOCKET_PREFIX}socket-chat`);
+    await presence.disconnected('socket-chat');
+    expect(await presence.hasDesktopCalls('tenant-a', 'user-a')).toBe(false);
+    await advance(1_000);
+  });
+
+  it('tắt trạng thái trực tuyến thì không bao giờ coi là có trợ lý (web đổ chuông như cũ)', async () => {
+    const off = new RealtimePresence(new MemoryPresenceStore(), false);
+    await off.connected(user('user-a'), 'socket-chat', { desktopChat: true, desktopCalls: true });
+    expect(await off.hasDesktopCalls('tenant-a', 'user-a')).toBe(false);
   });
 
   it('ảnh chụp trạng thái chỉ thuộc đúng công ty', async () => {

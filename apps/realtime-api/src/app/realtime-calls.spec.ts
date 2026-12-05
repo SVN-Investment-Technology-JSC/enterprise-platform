@@ -2,7 +2,7 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import type { CallAck, CallState, RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { ChatTypingRecipients } from '@enterprise-platform/contracts-chat';
 import { InMemoryCallStore } from './realtime-call-store';
-import { RealtimeCalls } from './realtime-calls';
+import { RealtimeCalls, type RealtimeCallsOptions } from './realtime-calls';
 
 const T = 'tenant-1';
 const CONV = '11111111-1111-4111-8111-111111111111';
@@ -16,7 +16,7 @@ const U = {
 const principal = (userId: string): TenantUserPrincipal =>
   ({ tenantId: T, userId, sessionId: `s-${userId}`, displayName: userId } as unknown as TenantUserPrincipal);
 
-function setup(options: { maxParticipants?: number; enabled?: boolean } = {}) {
+function setup(options: RealtimeCallsOptions = {}) {
   let clock = 1_000_000;
   const events: RealtimeEventEnvelope[] = [];
   const timers: { fn: () => void; at: number; cancelled: boolean }[] = [];
@@ -25,6 +25,9 @@ function setup(options: { maxParticipants?: number; enabled?: boolean } = {}) {
   const mediaCalls: string[] = [];
   const mediaFailure = { next: false };
   const tenantPeople = new Set<string>(Object.values(U));
+  /** Người đang có trợ lý máy tính mở trang chat (máy chủ thật hỏi trạng thái trực tuyến trong Valkey). */
+  const desktop = new Set<string>();
+  const desktopFailure = { next: false };
   const store = new InMemoryCallStore(() => clock);
   const media = {
     muteParticipant: async (room: string, identity: string) => {
@@ -50,7 +53,16 @@ function setup(options: { maxParticipants?: number; enabled?: boolean } = {}) {
     },
     media,
     directory,
-    { ringTimeoutMs: 45_000, ...options },
+    {
+      ringTimeoutMs: 45_000,
+      ringDevices: {
+        desktopOnline: async (_tenantId, userId) => {
+          if (desktopFailure.next) throw new Error('valkey down');
+          return desktop.has(userId);
+        },
+      },
+      ...options,
+    },
     () => clock,
     (fn, ms) => {
       const timer = { fn, at: clock + ms, cancelled: false };
@@ -71,7 +83,7 @@ function setup(options: { maxParticipants?: number; enabled?: boolean } = {}) {
   };
   const to = (userId: string, event: string) => events.filter((e) => e.userId === userId && e.event === event);
   const lastState = (userId: string) => to(userId, 'call.state').at(-1)?.data as CallState | undefined;
-  return { calls, emit, events, conversations, requests, store, advance, to, lastState, timers, mediaCalls, mediaFailure, tenantPeople };
+  return { calls, emit, events, conversations, requests, store, advance, to, lastState, timers, mediaCalls, mediaFailure, tenantPeople, desktop, desktopFailure };
 }
 
 const ok = (ack: CallAck) => {
@@ -443,5 +455,98 @@ describe('RealtimeCalls: cấp quyền vào phòng LiveKit', () => {
   it('tắt tính năng (chưa cấu hình LiveKit) thì không cấp thẻ', async () => {
     const s = setup({ enabled: false });
     expect(await s.calls.authorizeToken(principal(U.an), '99999999-9999-4999-8999-999999999999')).toMatchObject({ ok: false, error: 'not_supported' });
+  });
+});
+
+describe('RealtimeCalls: có trợ lý máy tính thì chỉ trợ lý đổ chuông', () => {
+  const incomingOf = (s: ReturnType<typeof setup>, userId: string) =>
+    s.to(userId, 'call.incoming').map((e) => e.data as { call: CallState; ringTimeoutMs: number; ringOn?: string });
+
+  async function ringBinh(s: ReturnType<typeof setup>, userIds = [U.binh]) {
+    s.conversations.set(CONV, { audience: 'members', userIds });
+    return ok(await s.calls.invite(principal(U.an), 's1', 'c', { conversationId: CONV, media: 'audio' }, s.emit)).call;
+  }
+
+  it('người nhận có trợ lý đang mở trang chat: call.incoming mang ringOn "desktop"; không có trợ lý: "all" (web đổ chuông)', async () => {
+    const s = setup();
+    s.desktop.add(U.binh);
+    await ringBinh(s, [U.binh, U.chi]);
+    expect(incomingOf(s, U.binh).map((d) => d.ringOn)).toEqual(['desktop']);
+    expect(incomingOf(s, U.chi).map((d) => d.ringOn)).toEqual(['all']);
+  });
+
+  it('không biết được (Valkey lỗi) hoặc không cấu hình: đổ chuông mọi nơi', async () => {
+    const s = setup();
+    s.desktop.add(U.binh);
+    s.desktopFailure.next = true;
+    await ringBinh(s);
+    expect(incomingOf(s, U.binh)[0]?.ringOn).toBe('all');
+    const plain = setup({ ringDevices: undefined });
+    plain.desktop.add(U.binh);
+    await ringBinh(plain);
+    expect(incomingOf(plain, U.binh)[0]?.ringOn).toBe('all');
+  });
+
+  it('mời thêm giữa cuộc cũng theo luật này', async () => {
+    const s = setup();
+    const call = await ringBinh(s);
+    ok(await s.calls.accept(principal(U.binh), 's2', { callId: call.callId }, s.emit));
+    s.desktop.add(U.chi);
+    ok(await s.calls.add(principal(U.an), 'c', { callId: call.callId, userIds: [U.chi] }, s.emit));
+    expect(incomingOf(s, U.chi).map((d) => d.ringOn)).toEqual(['desktop']);
+  });
+
+  it('trợ lý rớt giữa lúc đổ chuông: sau một nhịp chờ, gửi lại call.incoming "all" với thời gian chuông còn lại để web đổ chuông', async () => {
+    const s = setup();
+    s.desktop.add(U.binh);
+    const call = await ringBinh(s);
+    await s.advance(10_000);
+    s.desktop.delete(U.binh);
+    s.calls.desktopLeft(T, U.binh, s.emit);
+    await s.advance(1_000);
+    expect(incomingOf(s, U.binh)).toHaveLength(1);
+    await s.advance(2_000);
+    const again = incomingOf(s, U.binh);
+    expect(again).toHaveLength(2);
+    expect(again[1]).toMatchObject({ ringOn: 'all', ringTimeoutMs: 45_000 - 13_000 });
+    expect(again[1]!.call.callId).toBe(call.callId);
+    // Người gọi không nhận gì thêm.
+    expect(s.to(U.an, 'call.incoming')).toHaveLength(0);
+  });
+
+  it('trợ lý nối lại ngay (tải lại trang) thì không chuyển sang web', async () => {
+    const s = setup();
+    s.desktop.add(U.binh);
+    await ringBinh(s);
+    s.calls.desktopLeft(T, U.binh, s.emit);
+    await s.advance(5_000);
+    expect(incomingOf(s, U.binh)).toHaveLength(1);
+  });
+
+  it('không gửi lại khi cuộc gọi đã được nhận/từ chối/kết thúc, hoặc không có cuộc gọi nào đang đổ chuông', async () => {
+    const s = setup();
+    s.desktop.add(U.binh);
+    const call = await ringBinh(s);
+    ok(await s.calls.accept(principal(U.binh), 'desk', { callId: call.callId }, s.emit));
+    s.desktop.delete(U.binh);
+    s.calls.desktopLeft(T, U.binh, s.emit);
+    await s.advance(5_000);
+    expect(incomingOf(s, U.binh)).toHaveLength(1);
+
+    const idle = setup();
+    idle.calls.desktopLeft(T, U.binh, idle.emit);
+    await idle.advance(5_000);
+    expect(idle.events).toHaveLength(0);
+  });
+
+  it('chuông sắp hết giờ thì thôi không chuyển', async () => {
+    const s = setup();
+    s.desktop.add(U.binh);
+    await ringBinh(s);
+    await s.advance(41_000);
+    s.desktop.delete(U.binh);
+    s.calls.desktopLeft(T, U.binh, s.emit);
+    await s.advance(3_000);
+    expect(incomingOf(s, U.binh)).toHaveLength(1);
   });
 });

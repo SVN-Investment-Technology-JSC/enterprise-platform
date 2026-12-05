@@ -12,3 +12,11 @@ export interface CallMediaAdmin {
 export interface CallDirectoryClient {
   existing(cookieHeader: string | undefined, userIds: readonly string[]): Promise<ReadonlySet<string> | null>;
 }
+
+/**
+ * Người nhận có trợ lý máy tính đang mở trang chat (kết nối realtime của trang đó còn sống ở bất kỳ replica nào) không: có thì cuộc gọi
+ * đến chỉ đổ chuông ở trợ lý (`ringOn: 'desktop'`). Lỗi thì coi như không có (đổ chuông mọi nơi, thà trùng còn hơn không ai thấy).
+ */
+export interface CallRingDevices {
+  desktopOnline(tenantId: string, userId: string): Promise<boolean>;
+}

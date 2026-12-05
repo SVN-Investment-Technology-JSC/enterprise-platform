@@ -193,7 +193,8 @@ function DesktopChatReady({
     <ChatErrorBoundary>
       <NotificationProvider
         toasts={false}
-        realtimeClient={host ? 'desktop-chat' : undefined}
+        // Trang này có CallProvider: báo máy chủ để cuộc gọi đến chỉ đổ chuông ở trợ lý, không ở các tab web (docs/internal-calls.md).
+        realtimeClient={host ? 'desktop-chat-calls' : undefined}
         onSessionRevoked={host ? onExpired : undefined}
       >
         <SessionKeepAlive />

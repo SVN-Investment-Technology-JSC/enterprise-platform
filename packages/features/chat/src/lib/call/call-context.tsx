@@ -32,7 +32,10 @@ import {
 export type CallMode = 'launcher' | 'window' | 'embedded';
 
 export interface CallLauncherState {
-  /** Tab này đang đổ chuông cuộc gọi đến (các tab khác của trình duyệt thì không). */
+  /**
+   * Tab này giữ cuộc gọi đến (các tab khác của trình duyệt thì không): đổ chuông và hiện hộp Nhận/Từ chối, hoặc chỉ hiện dải im khi máy chủ
+   * báo cuộc gọi đang đổ chuông ở Trợ lý máy tính (`ringOn: 'desktop'`).
+   */
   readonly ringingHere: boolean;
   /** Trình duyệt chặn cửa sổ cuộc gọi: giao diện hiện nút để người dùng tự bấm mở. */
   readonly blocked: CallWindowRequest | null;
