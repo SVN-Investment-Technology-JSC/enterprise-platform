@@ -25,6 +25,24 @@ trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuô
 - **Chuông** 45 giây rồi tự nhỡ. Người gọi bấm huỷ khi chưa ai nhận là huỷ cả cuộc. Cuộc 1-1/nhóm vừa gọi kết thúc khi hết người nghe; cuộc đã mời thêm người giữa chừng thành "phòng họp",
   chủ phòng ở lại một mình vẫn giữ phòng. Chủ phòng rời mà còn người thì quyền chủ phòng chuyển cho người đang nghe đầu tiên.
 
+### Cửa sổ cuộc gọi riêng (web)
+
+Trên web, cuộc gọi là một thứ **độc lập**: chạy trong cửa sổ riêng `/call` (trang của app web chính, qua gateway như các trang khác, có kết nối realtime riêng),
+nên đang gọi vẫn chuyển phân hệ (tải lại trang) bình thường mà không rớt cuộc gọi.
+
+- Bấm **Gọi** hoặc **Nhận** ở bất kỳ trang phân hệ nào sẽ mở cửa sổ `/call?start=<cuộc trò chuyện>&media=...` hoặc `/call?accept=<callId>` bằng `window.open` (tên cửa sổ cố định `ep-call-window`
+  nên mở lại thì dùng lại, không thành hai cửa sổ). Màn xem trước và toàn bộ giao diện cuộc gọi chạy trong cửa sổ đó.
+- Trang phân hệ chỉ còn **chuông** (hộp Nhận/Từ chối), **nút gọi** và thanh **"Quay lại cuộc gọi"** khi cửa sổ cuộc gọi đang mở (bấm thì cửa sổ được đưa lên trước). Đang có cửa sổ cuộc gọi thì nút
+  gọi bị khoá.
+- **Nhiều tab ERP cùng mở**: chỉ MỘT tab đổ chuông và hiện hộp Nhận/Từ chối. Tab người dùng đang nhìn được ưu tiên, giành quyền qua localStorage; nhận hay từ chối ở một tab thì các tab khác
+  tắt chuông (BroadcastChannel, không có thì sự kiện `storage`). Cửa sổ cuộc gọi báo "còn mở" mỗi 2 giây; quá 6 giây không báo thì các tab coi như đã đóng.
+- **Trình duyệt chặn popup**: hiện hộp "Trình duyệt đã chặn cửa sổ cuộc gọi" có nút **Mở cửa sổ cuộc gọi** (người dùng bấm thì trình duyệt cho mở).
+- **Đóng cửa sổ = rời cuộc gọi**: trình duyệt hỏi xác nhận khi đang gọi; máy chủ thấy kết nối của cửa sổ đóng thì cho người đó rời. Huỷ ở màn xem trước thì cửa sổ tự đóng.
+- **Trợ lý máy tính** không mở popup trình duyệt: cuộc gọi chạy ngay trong khung chat như trước (chế độ `embedded`). Cầu nối `{type:'call', state, from}` (mục "Trợ lý máy tính") đủ để app mở
+  cửa sổ riêng của nó sau này.
+- Mã: `packages/features/chat/src/lib/call/call-window-link.ts` (điều phối thuần, có test), `call-window-app.tsx` (trang cửa sổ), `apps/web/src/app/call/page.tsx`; ba chế độ của
+  `CallProvider`: `launcher` (trang phân hệ), `window` (cửa sổ cuộc gọi), `embedded` (trợ lý).
+
 ### Giao diện (người dùng thấy gì)
 
 - Nút **Gọi thoại / Gọi video** ở đầu hội thoại 1-1 và nhóm (ẩn ở cuộc chung toàn công ty và khi máy chủ chưa bật gọi; khoá khi nhóm vượt số người tối đa).
@@ -34,7 +52,7 @@ trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuô
 - **Cuộc gọi đến**: hộp thoại có chuông, ba lối: Nhận (ngay, với mic/camera theo lần trước; cuộc thoại không bao giờ tự bật camera), Từ chối, "Xem trước micro/camera rồi nhận".
 - **Trong cuộc gọi**: lưới / diễn giả (ghim một người; người chia sẻ màn hình tự thành khung chính), người đang nói viền xanh, tắt/bật mic và camera, **chia sẻ màn hình** (kèm âm thanh hệ thống nếu
   trình duyệt cho), **giơ tay**, danh sách người tham gia, **chat trong cuộc gọi** (kênh dữ liệu LiveKit, không lưu), đổi thiết bị giữa chừng (rút/cắm thiết bị thì tự về mặc định và báo), tự nối
-  lại khi mất mạng, thu nhỏ thành thanh nhỏ để dùng tiếp trang. **Chủ phòng**: mời thêm người, tắt mic người khác, mời ra khỏi phòng, chuyển quyền chủ phòng, kết thúc cho tất cả.
+  lại khi mất mạng; trong trợ lý thu nhỏ được thành thanh nhỏ để dùng tiếp khung chat. **Chủ phòng**: mời thêm người, tắt mic người khác, mời ra khỏi phòng, chuyển quyền chủ phòng, kết thúc cho tất cả.
 - **Lịch sử**: người gọi ghi một dòng vào hội thoại khi cuộc gọi kết thúc ("Cuộc gọi video · 05:12", "Cuộc gọi thoại nhỡ", "...bị từ chối", "...đã huỷ"). Đây là tin thường do trang của người gọi gửi,
   nên nếu người gọi đóng trình duyệt đột ngột thì dòng này có thể không có.
 
@@ -120,7 +138,6 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
 
 - **Ghi hình cuộc họp: không làm theo yêu cầu.**
 - Phòng họp tức thời có đường dẫn mời, phòng chờ/duyệt vào, làm mờ nền, cửa sổ nổi thu nhỏ (PiP) khi chuyển sang trang khác, âm báo tiếng khi có người vào: chưa làm.
-- **Chuyển sang module khác** (mỗi module web là một ứng dụng riêng, chuyển là tải lại trang) sẽ **ngắt cuộc gọi**; trình duyệt có nhắc trước khi rời. Giải pháp về sau: mở cuộc gọi trong cửa sổ/tab riêng.
 - Gọi từ một thiết bị: nếu cùng tài khoản mở trên hai thiết bị, cả hai cùng đổ chuông, nhận ở nơi nào thì nơi kia tắt chuông.
 - Chat trong cuộc gọi không lưu lịch sử (chỉ người đang ở trong cuộc thấy), chia sẻ tệp trong cuộc gọi chưa có.
 - Trình duyệt Firefox/Safari không chọn được loa ra (chỉ Chrome/Edge); ô chọn loa tự ẩn.

@@ -202,6 +202,36 @@ export class CallController {
     void this.confirmPreview({ ...prefs, cameraOn: incoming.call.media === 'video' && prefs.cameraOn }, { kind: 'accept', call: incoming.call });
   }
 
+  /**
+   * Cửa sổ cuộc gọi riêng mở ra để NHẬN một cuộc gọi (người dùng bấm Nhận ở tab khác): hỏi máy chủ trạng thái cuộc gọi (nhịp tim trả cả cho người
+   * đang được mời), rồi xem trước hoặc vào ngay. Cuộc gọi đã hết / đã nhận ở nơi khác thì báo rồi thôi.
+   */
+  async beginAcceptRemote(callId: string, withPreview: boolean): Promise<void> {
+    const s = this.snapshotValue;
+    if (s.phase !== 'idle') return;
+    const ack = await this.deps.api.heartbeat(callId);
+    const call = ack.ok ? ack.call : null;
+    const mine = call?.participants.find((p) => p.userId === this.deps.me)?.status;
+    if (!call || call.status === 'ended' || mine !== 'invited') {
+      this.set({ phase: 'ended', ended: { text: 'Cuộc gọi đã kết thúc hoặc đã được nhận ở nơi khác.', reason: 'hangup' } });
+      return;
+    }
+    if (withPreview) {
+      this.openPreview({ kind: 'accept', call }, call.media === 'video' ? {} : { cameraOn: false });
+      return;
+    }
+    const prefs = this.snapshotValue.prefs;
+    await this.confirmPreview({ ...prefs, cameraOn: call.media === 'video' && prefs.cameraOn }, { kind: 'accept', call });
+  }
+
+  /** Tắt chuông ở trang này mà không báo máy chủ (cuộc gọi đã được nhận/từ chối ở tab hay cửa sổ khác của trình duyệt). */
+  dismissIncoming(callId?: string): void {
+    const incoming = this.snapshotValue.incoming;
+    if (!incoming || (callId && incoming.call.callId !== callId)) return;
+    this.clearIncomingTimer();
+    this.set({ incoming: null });
+  }
+
   private openPreview(intent: PreviewIntent, override: Partial<DevicePrefs>): void {
     this.set({
       phase: 'preview',

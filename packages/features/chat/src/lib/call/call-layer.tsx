@@ -1,6 +1,7 @@
 'use client';
 
 import { getDesktopHost, postToHost, toast } from '@enterprise-platform/shared-ui';
+import { PhoneCall } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { isChatHostQuiet, notifyChat } from '../desktop-notify';
 import { CallPreJoin } from './call-prejoin';
@@ -17,6 +18,8 @@ export function CallLayer() {
   const call = useCall();
   const snapshot = call?.snapshot;
   const controller = call?.controller;
+  const mode = call?.mode ?? 'embedded';
+  const launcher = call?.launcher ?? null;
 
   // Lỗi và thông báo ngắn hiện bằng toast rồi xoá khỏi trạng thái.
   useEffect(() => {
@@ -25,21 +28,25 @@ export function CallLayer() {
     controller?.dismissError();
   }, [controller, snapshot?.error]);
   useEffect(() => {
-    if (snapshot?.notice) toast(snapshot.notice);
-  }, [snapshot?.notice]);
+    // Trang phân hệ: nhiều tab cùng nhận tín hiệu, chỉ tab người dùng đang nhìn báo.
+    if (!snapshot?.notice) return;
+    if (mode === 'launcher' && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    toast(snapshot.notice);
+  }, [mode, snapshot?.notice]);
 
   // Cuộc gọi đến khi người dùng không nhìn trang: thông báo hệ điều hành (cùng cơ chế tin nhắn mới). Trợ lý máy tính tự hiện cửa sổ qua cầu nối.
   const incomingId = snapshot?.incoming?.call.callId;
   const incomingName = snapshot?.incoming ? snapshot.nameOf(snapshot.incoming.call.initiatorId) : '';
+  const ringsHere = mode === 'embedded' || Boolean(launcher?.ringingHere);
   useEffect(() => {
-    if (!incomingId) return;
+    if (!incomingId || !ringsHere) return;
     void notifyChat({
       id: `call:${incomingId}`,
       title: `${incomingName} đang gọi`,
       body: 'Bấm để trả lời cuộc gọi.',
       onClick: () => window.focus(),
     });
-  }, [incomingId, incomingName]);
+  }, [incomingId, incomingName, ringsHere]);
 
   // Báo trạng thái cuộc gọi cho app trợ lý (hiện cửa sổ chat lên khi có cuộc gọi đến, không tự thu khi đang gọi).
   const lastBridge = useRef('');
@@ -54,9 +61,53 @@ export function CallLayer() {
   }, [bridgeState, incomingName]);
 
   if (!snapshot || !controller || !snapshot.enabled) return null;
+
+  if (mode === 'launcher' && launcher) {
+    // Trang phân hệ: cuộc gọi chạy trong cửa sổ riêng; ở đây chỉ chuông, chặn popup và "Quay lại cuộc gọi".
+    return (
+      <>
+        {snapshot.incoming && launcher.ringingHere ? (
+          <IncomingCallDialog
+            incoming={snapshot.incoming}
+            nameOf={snapshot.nameOf}
+            onAccept={() => launcher.requestWindow({ kind: 'accept', callId: snapshot.incoming!.call.callId, preview: false })}
+            onPreview={() => launcher.requestWindow({ kind: 'accept', callId: snapshot.incoming!.call.callId, preview: true })}
+            onDecline={launcher.decline}
+          />
+        ) : null}
+        {launcher.blocked ? (
+          <div className={styles.incoming} role="alertdialog" aria-label="Trình duyệt đã chặn cửa sổ cuộc gọi">
+            <div className={styles.incomingText}>
+              <strong>Trình duyệt đã chặn cửa sổ cuộc gọi</strong>
+              <span>Bấm nút dưới để mở. Có thể cho phép cửa sổ bật lên cho ERP ở biểu tượng bên phải thanh địa chỉ để lần sau tự mở.</span>
+            </div>
+            <div className={styles.incomingActions}>
+              <button type="button" className={styles.btn} onClick={launcher.dismissBlocked}>
+                Huỷ
+              </button>
+              <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={launcher.retryBlocked} autoFocus>
+                Mở cửa sổ cuộc gọi
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {launcher.activeWindow && !launcher.blocked && !(snapshot.incoming && launcher.ringingHere) ? (
+          <div className={styles.returnBar} role="status">
+            <PhoneCall aria-hidden="true" />
+            <span>Đang trong cuộc gọi</span>
+            <button type="button" className={`${styles.btn} ${styles.btnOk}`} onClick={launcher.focusWindow}>
+              Quay lại cuộc gọi
+            </button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+
+  const standalone = mode === 'window';
   return (
     <>
-      {snapshot.incoming ? (
+      {snapshot.incoming && !standalone ? (
         <IncomingCallDialog
           incoming={snapshot.incoming}
           nameOf={snapshot.nameOf}
@@ -84,13 +135,18 @@ export function CallLayer() {
           </div>
         </div>
       ) : null}
-      {snapshot.phase === 'in-call' ? <CallWindow snapshot={snapshot} controller={controller} /> : null}
+      {snapshot.phase === 'in-call' ? <CallWindow snapshot={snapshot} controller={controller} standalone={standalone} /> : null}
       {snapshot.phase === 'ended' && snapshot.ended ? (
         <div className={styles.backdrop} role="alertdialog" aria-label="Cuộc gọi đã kết thúc">
           <div className={styles.endedCard}>
             <strong>{snapshot.ended.text}</strong>
-            <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => controller.dismissEnded()} autoFocus>
-              Đóng
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              onClick={() => (standalone ? window.close() : controller.dismissEnded())}
+              autoFocus
+            >
+              {standalone ? 'Đóng cửa sổ' : 'Đóng'}
             </button>
           </div>
         </div>

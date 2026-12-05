@@ -198,7 +198,8 @@ function AddPeopleDialog({ snapshot, controller, onClose }: { snapshot: CallSnap
 }
 
 /** Cửa sổ cuộc gọi toàn màn hình (thu nhỏ được thành thanh nhỏ để dùng tiếp trang). */
-export function CallWindow({ snapshot, controller }: { snapshot: CallSnapshot; controller: CallController }) {
+/** `standalone`: chạy trong cửa sổ cuộc gọi riêng (không thu nhỏ; đóng cửa sổ là rời cuộc gọi, trình duyệt hỏi xác nhận). */
+export function CallWindow({ snapshot, controller, standalone = false }: { snapshot: CallSnapshot; controller: CallController; standalone?: boolean }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -281,9 +282,11 @@ export function CallWindow({ snapshot, controller }: { snapshot: CallSnapshot; c
         <button type="button" className={styles.ctl} aria-label={layout === 'grid' ? 'Chuyển sang chế độ diễn giả' : 'Chuyển sang chế độ lưới'} title={layout === 'grid' ? 'Chế độ diễn giả' : 'Chế độ lưới'} onClick={() => controller.setLayout(layout === 'grid' ? 'speaker' : 'grid')}>
           {layout === 'grid' ? <Presentation aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
         </button>
-        <button type="button" className={styles.ctl} aria-label="Thu nhỏ cuộc gọi" title="Thu nhỏ để dùng tiếp trang" onClick={() => setMinimized(true)}>
-          <Minimize2 aria-hidden="true" />
-        </button>
+        {standalone ? null : (
+          <button type="button" className={styles.ctl} aria-label="Thu nhỏ cuộc gọi" title="Thu nhỏ để dùng tiếp trang" onClick={() => setMinimized(true)}>
+            <Minimize2 aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       <div className={styles.callBody}>

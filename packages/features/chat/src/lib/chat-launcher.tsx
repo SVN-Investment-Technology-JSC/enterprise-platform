@@ -201,7 +201,8 @@ export function ChatLauncher() {
   return (
     <ChatBoundary>
       <ChatProvider me={me}>
-        <CallProvider me={me.userId}>
+        {/* Trang phân hệ: cuộc gọi mở trong cửa sổ riêng để chuyển phân hệ không rớt cuộc gọi. */}
+        <CallProvider me={me.userId} mode="launcher">
           <LauncherButton />
           <CallLayer />
         </CallProvider>

@@ -831,3 +831,38 @@ $ok: #22c55e;
   flex-direction: column;
   min-height: 0;
 }
+
+/* Trang phân hệ đang có cuộc gọi ở cửa sổ riêng: thanh nhỏ "Quay lại cuộc gọi". */
+.returnBar {
+  position: fixed;
+  z-index: 1250;
+  bottom: 20px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 999px;
+  background: $panel;
+  color: $text-light;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.35);
+  transform: translateX(-50%);
+
+  > svg {
+    width: 18px;
+    height: 18px;
+    color: $ok;
+  }
+}
+
+/* Trang cửa sổ cuộc gọi: nền tối toàn trang khi chưa vào phòng. */
+.windowPage {
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: $ink;
+  color: $text-light;
+  text-align: center;
+}

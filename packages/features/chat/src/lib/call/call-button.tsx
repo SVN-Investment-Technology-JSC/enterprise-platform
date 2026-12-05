@@ -12,9 +12,13 @@ import { useCall } from './call-context';
 export function CallButtons({ conversation, title }: { readonly conversation: ChatConversationView; readonly title: string }) {
   const call = useCall();
   if (!call?.snapshot.enabled || conversation.kind === 'company') return null;
-  const busy = call.snapshot.phase !== 'idle' || call.snapshot.incoming !== null;
+  const launcher = call.launcher;
+  const busy = call.snapshot.phase !== 'idle' || call.snapshot.incoming !== null || Boolean(launcher?.activeWindow);
   const limit = call.snapshot.maxParticipants;
   const tooMany = conversation.memberCount > limit;
+  // Trang phân hệ web: cuộc gọi mở trong cửa sổ riêng (chuyển phân hệ không rớt); trợ lý máy tính: ngay trong khung chat.
+  const start = (media: 'audio' | 'video') =>
+    launcher ? launcher.requestWindow({ kind: 'start', conversationId: conversation.id, media, title }) : call.controller.beginStart(conversation.id, media, title);
   const reason = busy ? 'Bạn đang trong một cuộc gọi' : tooMany ? `Nhóm quá đông để gọi (tối đa ${limit} người)` : null;
   return (
     <>
@@ -24,7 +28,7 @@ export function CallButtons({ conversation, title }: { readonly conversation: Ch
         aria-label="Gọi thoại"
         title={reason ?? 'Gọi thoại'}
         disabled={busy || tooMany}
-        onClick={() => call.controller.beginStart(conversation.id, 'audio', title)}
+        onClick={() => start('audio')}
       >
         <Phone aria-hidden="true" />
       </button>
@@ -34,7 +38,7 @@ export function CallButtons({ conversation, title }: { readonly conversation: Ch
         aria-label="Gọi video"
         title={reason ?? 'Gọi video'}
         disabled={busy || tooMany}
-        onClick={() => call.controller.beginStart(conversation.id, 'video', title)}
+        onClick={() => start('video')}
       >
         <Video aria-hidden="true" />
       </button>
