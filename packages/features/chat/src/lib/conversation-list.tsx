@@ -133,9 +133,22 @@ export function ConversationList({
   return (
     <aside className={styles.sidebar} aria-label="Cuộc trò chuyện">
       <div className={styles.sidebarTools}>
-        <label className={styles.search}>
+        <label className={styles.search} data-chat-search="">
           <Search aria-hidden="true" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm người hoặc nhóm..." aria-label="Tìm người hoặc nhóm" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc xoá ô tìm (cùng quy ước với ô tìm của trợ lý máy tính); ô trống thì để Esc đi tiếp.
+              if (event.key === 'Escape' && query) {
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery('');
+              }
+            }}
+            placeholder="Tìm người hoặc nhóm..."
+            aria-label="Tìm người hoặc nhóm"
+          />
         </label>
         <button
           type="button"

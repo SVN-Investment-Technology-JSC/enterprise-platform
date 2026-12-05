@@ -139,10 +139,13 @@ export function DesktopCasePage({ instanceId, search }: { readonly instanceId: s
 
   const bar = (
     <header className={embed ? `${styles.bar} ${styles.barEmbed}` : styles.bar}>
-      <button type="button" className={styles.back} onClick={back}>
-        <ArrowLeft aria-hidden="true" />
-        Quay lại
-      </button>
+      {/* Trong trợ lý (nhúng), thanh tiêu đề của app đã có nút "Quay lại": không lặp lại trong trang. */}
+      {embed && host ? null : (
+        <button type="button" className={styles.back} onClick={back}>
+          <ArrowLeft aria-hidden="true" />
+          Quay lại
+        </button>
+      )}
       {instance ? (
         <p className={styles.heading} title={`${instance.code} · ${instance.title}`}>
           <strong>{instance.code}</strong>

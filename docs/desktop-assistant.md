@@ -233,11 +233,37 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
   app nới cửa sổ thêm 30 mục. Hết mục trên máy mà server còn thì app lấy trang cũ hơn (`before`), hợp vào kho (phần vượt 200 mục chỉ giữ
   trong bộ nhớ, không ghi đĩa), rồi gửi lại trạng thái. Ảnh chụp trạng thái cho mỗi mục gồm `items` (chỉ phần cửa sổ, mới → cũ),
   `hasMore` (còn mục chưa hiện, trên máy hoặc trên server), `loadingMore` (đang lấy từ server). Số chưa đọc luôn tính trên TOÀN BỘ kho.
-- Là tab **Thông báo** của khung trợ lý (mục 5d): mở bằng bấm biểu tượng nổi, menu "Mở trợ lý", hoặc khay (dự phòng).
-- Ba tab: **Thông báo**, **Chat nội bộ**, **Chat công việc**, mỗi tab có số chưa đọc. Mới nhất ở trên, nhóm theo ngày.
+- Là khu **Thông báo** của khung trợ lý (mục 5d): mở bằng bấm biểu tượng nổi, menu "Mở trợ lý", hoặc khay (dự phòng).
+- Các khu trên thanh điều hướng trái: **Thông báo**, **Chat nội bộ**, **Công việc** (chat công việc), **Trợ lý AI** (khi tenant có phân hệ
+  Trợ lý), mỗi khu có số chưa đọc. Mới nhất ở trên, nhóm theo ngày; mỗi dòng có biểu tượng + nhãn loại (phân hệ) và giờ.
 - Bấm một mục: đánh dấu đã đọc và mở nơi xử lý theo mục 6 (tab chat / trang xử lý trong khung; chỉ loại không nhúng được mới ra trình
   duyệt). Có "Đánh dấu đã đọc tất cả" theo tab.
 - Lưu cục bộ (tối đa 200 mục mỗi tab, tệp JSON ở `%LOCALAPPDATA%\SVN ERP Assistant`), còn sau khi tắt máy.
+
+### 4b. Ô tìm và bộ lọc của danh sách
+
+- Đầu danh sách có ô tìm (Ctrl+K hoặc Ctrl+F đưa con trỏ vào, Esc xoá chữ; Esc lần nữa thì thu khung), nút đoạn **Tất cả | Chưa đọc | Đã
+  đọc**, nút **Mọi loại** mở hộp chọn loại (chỉ các loại đang có trong danh sách, kèm số lượng; đóng khi bấm ra ngoài hoặc Esc).
+- Tìm **cục bộ trong kho của máy** (`src/search.rs`, có test): không dấu, không phân biệt hoa thường (`đ` = `d`, chữ tổ hợp NFD cũng được), MỌI
+  từ phải có trong tiêu đề / nội dung / người gửi (nằm trong tiêu đề) / tên loại. Vì sao không tìm phía máy chủ: khoá thiết bị chỉ được nhận
+  thông báo của chính người dùng (mục "Bảo mật"), không gọi được API tìm của web; kho trên máy đã giữ toàn bộ thông báo người dùng xem được
+  (tối đa 200/mục trên đĩa, phần tải thêm trong bộ nhớ; máy chủ giữ 14 ngày/500 mục). Không thêm bảng mới.
+- Giao thức: trang gửi `{cmd:'search', category, text, kind?, read?: 'all'|'unread'|'read'}` (gõ thì gửi sau 160ms). Ảnh chụp của mục có thêm
+  `search: { query, matches }` khi đang lọc (lúc đó `items`/`hasMore` là của kết quả, cuộn gần cuối thì nới cửa sổ trên kết quả, không hỏi máy
+  chủ), `kinds: [{id, label, count}]`, và mỗi mục có `kind`, `kindLabel` (`route::kind_of`). Số chưa đọc vẫn tính trên toàn kho.
+- Kết quả tô các từ khớp; không có kết quả thì trạng thái rỗng "Không tìm thấy thông báo phù hợp" + nút **Xoá bộ lọc**.
+- Khu chat (trang `/desktop/chat`) dùng ô tìm sẵn có của danh sách chat (người/nhóm, công việc/dự án) với cùng quy ước phím: Ctrl+K/Ctrl+F
+  đưa con trỏ vào ô tìm của danh sách đang hiện (`focusChatSearch`), Esc trong ô thì xoá chữ. Trợ lý AI không có danh sách nên không có ô tìm.
+
+### 4c. Cửa sổ làm việc lớn (danh sách | nội dung | chi tiết)
+
+- Khung có hai cỡ: **xem nhanh** (cỡ mặc định 420×640 cạnh biểu tượng nổi) và **cửa sổ làm việc lớn** (≈70% vùng làm việc, tối thiểu 960×720
+  nếu vừa). Nút Phóng to/Thu nhỏ như mục 5d.
+- Bấm một thông báo để xử lý (mục 6) khi khung đang ở cỡ xem nhanh: khung TỰ phóng to; đóng trang xử lý (Quay lại, `back`, `case-done`) thì
+  thu về cỡ cũ. Khung rộng từ 900 logic: bên trái là **cột danh sách thông báo 340 logic** (cùng ô tìm, bấm dòng khác là mở ngay), bên phải
+  là trang xử lý; phần "chi tiết" là chính màn chi tiết/duyệt của trang web (hộp chi tiết, ngăn bên phải). Hẹp hơn thì trang phủ phần thân như
+  trước. (`panel::side_width`, `panel::layout`, có test.)
+- Tab Công việc giữ bố cục danh sách chat | cuộc chat | chi tiết công việc (mục 5k).
 - Cài đặt: bật/tắt **hiện thông báo Windows** theo từng mục; tạm dừng báo 1 giờ / tới ngày mai; tự chạy khi bật máy; gỡ liên kết.
 - Giao diện là trang HTML nhúng trong app (WebView2), tạo khi sổ khung lần đầu; khung thu lại thì giảm bộ nhớ của WebView.
   Máy chưa có WebView2 thì menu rút gọn ở biểu tượng nổi (mục 5g).
@@ -299,12 +325,18 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   nhìn thấy thì giữ chỗ, không thì về mép phải giữa màn hình chính. Bấm → sổ/thu khung. Chuột phải → menu: Mở trợ lý, Mở SVN ERP trên
   trình duyệt, Cài đặt, Thoát trợ lý (hỏi xác nhận "Thoát trợ lý? Bạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại").
   Thoát là cách duy nhất để tắt; tự chạy cùng Windows nên lần đăng nhập sau tự hiện lại.
-- **Khung** (một cửa sổ, sổ ra cạnh biểu tượng, lật bên khi sát mép, cỡ lớn thì neo về phía có chỗ, không tràn màn hình): thanh tab
-  trên cùng do app vẽ (trang nội bộ, cao 44px): **Thông báo | Chat nội bộ | Chat công việc**, mỗi tab có số chưa đọc; nút Mở SVN ERP
-  trên trình duyệt, Ghim, Phóng to/Thu nhỏ, Cài đặt, Thu (X).
-  - Tab Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở trang xử lý trong khung (mục 6).
-  - Hai tab chat = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
-    `{type:'open', tab, ...}`. WebView chat tạo khi cần (mở tab chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
+- **Khung** (một cửa sổ, sổ ra cạnh biểu tượng, lật bên khi sát mép, cỡ lớn thì neo về phía có chỗ, không tràn màn hình):
+  - **Thanh điều hướng trái** (WebView nội bộ thứ hai, chế độ `rail`, rộng 72 logic, cao trọn cửa sổ): logo (giữ để kéo khung), các khu
+    **Thông báo | Chat nội bộ | Công việc | Trợ lý AI** dạng biểu tượng + nhãn, số chưa đọc, dấu "đang ở cửa sổ riêng"; Cài đặt ở dưới cùng.
+    Mũi tên lên/xuống đi giữa các khu; Alt+1…4 chọn khu.
+  - **Thanh tiêu đề** (WebView nội bộ chính, chế độ `main`, cao 44px, bên phải thanh điều hướng): biểu tượng + tên khu (đang xử lý thì nút
+    **Quay lại** + loại, ví dụ "Nhân sự · Đang xử lý ngay trong trợ lý"), nút Tách ra cửa sổ riêng, Mở trên trình duyệt, Ghim, Phóng to/Thu
+    nhỏ, Thu (X). Giữ chuột ở chỗ trống để kéo khung, bấm đúp để phóng to/thu nhỏ.
+  - Cả hai là CÙNG một tệp `ui/index.html`, chọn chế độ bằng script khởi tạo (`window.__ASSISTANT_MODE`), cùng nhận ảnh chụp trạng thái.
+    Không dùng một WebView phủ chồng lên WebView khác (tránh nháy và lỗi vẽ của cửa sổ con chồng nhau).
+  - Khu Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở trang xử lý trong khung (mục 6).
+  - Hai khu chat và Trợ lý AI = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
+    `{type:'open', tab: 'internal'|'work'|'assistant', ...}`. WebView chat tạo khi cần (mở khu chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
   - Thu khung: nút X, Esc, bấm lại biểu tượng, và bấm ra ngoài (trừ khi đang **ghim**). Ghim: khung ở lại khi bấm ra ngoài.
   - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc), kéo tuỳ ý. Nút **Phóng to / Thu nhỏ** thì LUÔN nhảy
     về cỡ CỐ ĐỊNH, không về cỡ người dùng đã kéo: Thu nhỏ = cỡ mặc định 420×640 logic; Phóng to ≈ 70% vùng làm việc (ít nhất 960×720
@@ -403,7 +435,8 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - Web có trang **`/modules/procedure/desktop/xu-ly/<instanceId>`** (thuộc app `procedure-web` của module Quy trình, basePath `/modules/procedure`; app Portal `web` không được phụ thuộc package module): chỉ xử lý MỘT hồ sơ, dùng lại đúng khung xử lý hồ sơ của web
   (`ProcedureInstanceDrawer` → `WorkspaceBoard` + case-layout-a, biến thể trang): duyệt, từ chối, trả về, hoàn tất, trao đổi, xem và
   tải tệp đính kèm, xem trước như web. Quyền theo phiên web hiện có (máy chủ kiểm), không đổi logic xác thực.
-- `?embed=1` (app luôn dùng): chỉ còn thanh "Quay lại" gọn và mã hồ sơ, không tiêu đề thừa. Co giãn theo bề ngang thật của cửa sổ.
+- `?embed=1` (app luôn dùng): chỉ còn thanh gọn với mã hồ sơ, không tiêu đề thừa; trong trợ lý KHÔNG có nút "Quay lại" trong trang vì thanh
+  tiêu đề của app đã có (mở bằng trình duyệt hoặc không `embed` thì vẫn có). Co giãn theo bề ngang thật của cửa sổ.
 - Hồ sơ không còn ở bước của người dùng (đã xử lý xong phần mình, người khác đã xử lý, chưa tới lượt, hồ sơ đã kết thúc): hiện câu báo
   thân thiện trên đầu, vẫn xem được nội dung. Không mở được (404/403): "Không mở được hồ sơ này…", không trắng trang.
 - Cầu nối trang → app (cùng cách 5a): `{type:'ready'}` khi hồ sơ đã mở hoặc đã báo lỗi (một lần);
@@ -487,6 +520,36 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
     nội bộ luôn tải về rồi tải lên, GIỮ NGUYÊN tên tệp gốc. Tab Tài liệu nhận tệp kéo từ Windows (mở hộp "Tải tài liệu lên" với tệp chọn sẵn).
 - Lỗi hiện một câu tiếng Việt gọn, không trắng trang: "Không tìm thấy công việc này. Có thể đã bị xoá." (404), "Bạn không có quyền xem
   công việc này." (403), lỗi khác theo câu của máy chủ hoặc "Không mở được công việc này."; có nút "Thử lại"; vẫn gửi `ready`.
+
+### 5l. Tách khu ra cửa sổ riêng (và gộp lại)
+
+- Mỗi khu (Thông báo, Chat nội bộ, Công việc, Trợ lý AI) tách được thành **cửa sổ Windows riêng**: nút **Tách ra cửa sổ riêng** ở thanh tiêu
+  đề, hoặc **kéo mục ở thanh điều hướng ra ngoài khung** (cửa sổ mới mở quanh chỗ thả; thả vẫn trong khung thì không tách). Cửa sổ tách có ô
+  trên thanh tác vụ, kéo đổi cỡ, phóng to (Windows), thanh tiêu đề tự vẽ: tên khu, **Gộp vào trợ lý**, Mở trên trình duyệt, Luôn nằm trên,
+  Thu nhỏ xuống thanh tác vụ, Phóng to/Khôi phục, Đóng.
+- Đóng (X, Alt+F4) chỉ ẩn: khu vẫn tách, bấm khu đó ở thanh điều hướng (hoặc toast/dòng thông báo của khu) là cửa sổ riêng hiện lại. **Gộp vào
+  trợ lý** thì bỏ cửa sổ, khu về lại khung. Tách đúng khu đang xem thì khung sang khu còn lại (`detach::panel_tab_after`).
+- **Nhớ bố trí**: khu nào đang tách, cửa sổ nào đang mở, và chỗ + cỡ của từng cửa sổ theo màn hình + DPI (`settings.json` → `panes`, tối đa
+  32 chỗ). Lần chạy sau (đã liên kết, có WebView2) các cửa sổ đang mở tự mở lại đúng chỗ; màn hình cũ không còn thì cỡ mặc định giữa màn
+  hình chính; chỗ đã nhớ tràn vùng làm việc thì kéo vào (`detach::PaneLayout::rect_for`, có test).
+- **Realtime và thông báo**: cửa sổ tách của khu chat là một trang `/desktop/chat?tab=…&embed=1` riêng (socket realtime riêng, cùng hồ sơ
+  đăng nhập WebView với khung nên không xin phiên riêng; hết phiên thì khung đăng nhập lại rồi cửa sổ nạp lại). Toast/dòng chat của khu đã
+  tách mở đúng đoạn ở cửa sổ đó; không bắn toast trùng khi cửa sổ tách đang được chọn và đang mở đúng đoạn (như khung, mục 5d). Khu Thông báo
+  tách: cửa sổ có danh sách + ô tìm như trong khung; bấm thông báo vẫn mở trang xử lý ở khung (cửa sổ làm việc lớn). Trong cửa sổ tách khu
+  Công việc không có khung chi tiết bên trái: "Xem chi tiết công việc" mở trang công việc ở cửa sổ làm việc của khung.
+- Mã: `src/detach.rs` (thuần), `src/platform/detached.rs` (cửa sổ), `src/platform/tray_panes.rs` (nối vào vòng lặp, tách khỏi `tray.rs`).
+
+### 5m. Trợ lý AI trong icon chat (web) và trong trợ lý máy tính
+
+- Web: nút chat nổi (`ChatLauncher`, `feature-chat`) có thêm tab **Trợ lý AI** cạnh Tin nhắn / Dự án & Công việc, CHỈ khi danh mục phân hệ
+  (`/api/platform/v1/modules/catalog`) có `assistant` đang `active` (cùng cách kiểm với `loadAssistantEnabled` của module-shell; máy chủ kiểm
+  lại quyền ở mọi lệnh). Tab nhúng đúng khung chat của Trợ lý `/modules/assistant/?embed=1&page=<trang đang mở>` và dùng NGUYÊN giao thức
+  `@enterprise-platform/contracts-assistant` (`page` khi mở và khi trang đổi, `refresh` khi quyền đổi, nhận `close`); khung giữ khi đổi tab.
+  Nút Trợ lý ở thanh đầu trang (`AssistantLauncher`) giữ nguyên.
+- Trợ lý máy tính: khu **Trợ lý AI** là tab `assistant` của trang `/desktop/chat` (cùng khung nhúng như web, không thêm `next` hay luật điều
+  hướng mới). Trang gửi `{type:'assistant', available:boolean}` sau `ready`; app hiện/ẩn khu theo tin này (mất quyền khi đang ở khu đó thì
+  về Chat nội bộ). Tách cửa sổ riêng được như 5l.
+- Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
 
 ## 6. Mọi thông báo xử lý ngay trong trợ lý (khung xử lý chung)
 
@@ -572,6 +635,31 @@ trợ lý tự hưởng, không cần đổi app.
 
 **Không loại nào phải mở web vì không nhúng được**, trừ đăng nhập. Lý do giữ `/login` ở trình duyệt: phiên web của khung do app tự xin bằng
 khoá thiết bị (5b); trang đăng nhập trong khung bị luật điều hướng coi là "phiên hết" và app xin phiên mới.
+
+## 7. Ngôn ngữ thiết kế (trợ lý và các trang nhúng `/desktop/*`)
+
+Một ngôn ngữ cho `ui/index.src.html` của app và các trang nhúng của web (trang chat, trang xử lý hồ sơ, chi tiết công việc, trang phân hệ ở chế
+độ nhúng), cảm giác như Outlook/Teams/Slack bản desktop:
+
+- **Luôn tông sáng** (không theo chế độ tối của Windows). Nền `#f6f7f9`, bề mặt `#ffffff`, đường kẻ `#eef0f3` / `#e1e4ea`, chữ `#18181b` /
+  `#4b5563` / `#6b7280`, thương hiệu `#0167d9` (nền nhạt `#e8f1fd`), đỏ huy hiệu `#dc2626`. Font Be Vietnam Pro (nhúng, đủ dấu tiếng Việt),
+  thân chữ 14px.
+- **Thang**: khoảng cách 4/8/12/16/24px; cỡ chữ 11/12/13/14/16/18px; bo góc 6/8/12px; bóng nhẹ cho thẻ, bóng nổi cho hộp bật lên.
+- **Khung cửa sổ**: thanh điều hướng trái 72 logic (biểu tượng 20px + nhãn 10,5px, mục đang chọn nền trắng + vạch xanh bên trái), thanh tiêu
+  đề 44px (tên khu 14px/600, nút biểu tượng 32×32 bo 8px, nút đóng đỏ khi rê), không viền hệ thống (bóng + bo góc của DWM).
+- **Biểu tượng**: MỘT bộ lucide, nét 1,75, 16–20px; mỗi loại thông báo một biểu tượng + màu nền nhạt riêng (Quy trình, Dự án & Công việc,
+  Nhân sự, Tài chính, Kho, Bảo trì, Khách hàng, Công văn, Lịch, Mạng nội bộ, Chat). Không emoji.
+- **Danh sách**: dòng kiểu hộp thư trong khối bo 12px, mật độ vừa (đệm 10×12px), chưa đọc = chữ đậm + vạch xanh trái + chấm xanh; nhóm theo
+  ngày với nhãn dính đầu khi cuộn; tô vàng nhạt chữ khớp khi tìm.
+- **Trạng thái**: rỗng / đang tải / lỗi luôn có hình tròn 56px với biểu tượng + một câu đậm + một câu giải thích + nút hành động (Thử lại,
+  Mở bằng trình duyệt, Xoá bộ lọc).
+- **Tương tác**: vòng focus 2px màu thương hiệu cách 2px trên mọi thứ bấm được; chú thích (`title`) cho mọi nút biểu tượng kèm phím tắt;
+  hộp bật lên đóng khi bấm ra ngoài hoặc Esc; không dùng `<select>` gốc. Phím tắt: Ctrl+K/Ctrl+F tìm, Esc (xoá ô tìm → đóng hộp/cài đặt →
+  thu khung), Alt+1…4 chọn khu, Ctrl+, cài đặt, Alt+← quay lại khi đang xử lý, ↑/↓ + Enter trong danh sách. Bảng phím tắt nằm trong Cài đặt.
+- **Chuyển động**: ngắn (120–220ms, chậm dần), không chớp: đổi khu thì phần thân hiện mờ dần; mở/đóng khung chi tiết và phóng to/thu nhỏ
+  theo luật mục 5d; tôn trọng `prefers-reduced-motion` và cài đặt hiệu ứng của Windows.
+- **Trang nhúng của web**: dùng cùng màu/thước ở các thanh của trang (ví dụ thanh mã hồ sơ của trang xử lý: 44px, nền trắng, nút quay lại nền
+  xanh nhạt); trong trợ lý không lặp nút/tiêu đề mà thanh tiêu đề của app đã có; trang phân hệ ở chế độ nhúng bỏ thanh bên và nút nổi (mục 6b).
 
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 

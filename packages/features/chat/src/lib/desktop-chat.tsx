@@ -347,7 +347,29 @@ function DesktopChatSync({
   // mở ngay tại chỗ.
   useDesktopLinkGuard(host, openTarget);
 
+  // Ô tìm thống nhất với trợ lý máy tính: Ctrl+K / Ctrl+F đưa con trỏ vào ô tìm của danh sách đang hiện (Esc trong ô thì xoá).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !['k', 'f'].includes(event.key.toLowerCase())) return;
+      const input = focusChatSearch(document);
+      if (input) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   return null;
+}
+
+/** Đưa con trỏ vào ô tìm của danh sách chat đang hiện (nội bộ hoặc công việc); không có thì `null`. */
+export function focusChatSearch(root: ParentNode): HTMLInputElement | null {
+  const inputs = Array.from(root.querySelectorAll<HTMLInputElement>('[data-chat-search] input'));
+  const input = inputs.find((candidate) => !candidate.closest('[hidden]')) ?? null;
+  if (input) {
+    input.focus();
+    input.select();
+  }
+  return input;
 }
 
 /** Chat gặp lỗi bất ngờ: hiện lời báo và nút tải lại thay vì trang trắng. */

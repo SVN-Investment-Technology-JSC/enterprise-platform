@@ -128,11 +128,19 @@ export function WorkInboxList() {
   return (
     <aside className={styles.sidebar} aria-label="Trao đổi dự án và công việc">
       <div className={styles.sidebarTools}>
-        <label className={styles.search}>
+        <label className={styles.search} data-chat-search="">
           <Search aria-hidden="true" />
           <input
             value={pager.query}
             onChange={(event) => pager.setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc xoá ô tìm (cùng quy ước với ô tìm của trợ lý máy tính); ô trống thì để Esc đi tiếp.
+              if (event.key === 'Escape' && pager.query) {
+                event.preventDefault();
+                event.stopPropagation();
+                pager.setQuery('');
+              }
+            }}
             placeholder="Tìm công việc hoặc dự án..."
             aria-label="Tìm công việc hoặc dự án"
           />
