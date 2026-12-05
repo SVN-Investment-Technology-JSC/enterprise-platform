@@ -477,3 +477,10 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - Token lưu băm SHA-256 ở server; gỡ máy là vô hiệu ngay và ngắt socket đang mở.
 - Không sửa hành vi của web, mobile, Web Push, FCM đang chạy: mọi thứ của trợ lý là phòng, bảng, route riêng.
 - Kết nối kiểu trợ lý không đi qua kiểm tra Origin của trình duyệt (không có Origin); xác thực chỉ bằng `deviceToken`.
+
+## 5m. Cuộc gọi trong cửa sổ chat
+
+Trang chat có gọi thoại/video (xem [internal-calls.md](internal-calls.md)). Cầu nối thêm một tin trang → app: `{type:'call', state:'incoming'|'active'|'idle', from?}`. `incoming`: có cuộc gọi đến
+đang đổ chuông, app hiện khung chat lên (như bấm biểu tượng) để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi, khung chat không tự thu khi bấm ra ngoài (X/Esc vẫn thu được, cuộc
+gọi tiếp tục); `idle`: không còn cuộc gọi. App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
+
