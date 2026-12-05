@@ -30,6 +30,10 @@ export interface CallParticipant {
   readonly status: CallParticipantStatus;
   /** Lúc được mời (để chuông của người mời thêm tính giờ riêng). */
   readonly invitedAt?: string;
+  /** Lúc vào cuộc (người gọi: lúc gọi; người được mời: lúc nhận máy). Dùng cho thẻ cuộc gọi; vắng ở bản ghi cũ. */
+  readonly joinedAt?: string;
+  /** Lúc rời cuộc (hết cuộc cũng tính). Vắng ở bản ghi cũ hoặc khi người đó chưa rời. */
+  readonly leftAt?: string;
 }
 
 /** Ảnh chụp trạng thái cuộc gọi (sự kiện `call.state`, và phần thân của `call.incoming`). Máy chủ là nguồn sự thật. */
@@ -72,6 +76,15 @@ export interface CallIncoming {
   readonly ringTimeoutMs: number;
   /** Vắng = `all` (máy chủ cũ). */
   readonly ringOn?: CallRingTarget;
+}
+
+/**
+ * Cuộc gọi đang đổ chuông cho người gọi API (`GET realtime/v1/calls/ringing`): để client vừa trở lại phía trước / nối lại socket nhặt
+ * lại chuông đã lỡ nhận `call.incoming`. Mỗi mục có cùng dạng với {@link CallIncoming} (`ringTimeoutMs` là thời gian chuông CÒN LẠI).
+ * Chỉ gồm cuộc chưa kết thúc mà người gọi API đang ở trạng thái `invited`.
+ */
+export interface CallRingingResponse {
+  readonly items: readonly CallIncoming[];
 }
 
 /** Tên sự kiện client → máy chủ. Mỗi sự kiện có `ack` trả {@link CallAck}. */

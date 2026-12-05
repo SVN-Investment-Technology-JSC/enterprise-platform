@@ -177,11 +177,35 @@ export interface ChatReplyPreview {
   readonly hasAttachments: boolean;
 }
 
+/**
+ * Dữ liệu của tin `call` (thẻ cuộc gọi trong hội thoại, như Zalo). Máy chủ tạo MỘT tin khi cuộc gọi kết thúc (mọi `endReason`), người gửi là
+ * người gọi; mỗi người thấy thẻ theo góc nhìn của mình, client tự suy từ `participants` + id người xem:
+ * - người gọi (`initiatorId` = mình): có `answeredAt` thì "đã gọi, <thời lượng>"; không thì `endReason` `cancelled` = "đã huỷ", `declined` = "bị từ chối",
+ *   `busy` = "máy bận", còn lại (`timeout`) = "không trả lời";
+ * - người được mời: trạng thái của mình `left` (đã nghe máy) = "cuộc gọi, <thời lượng>", `declined` = "đã từ chối", `missed`/`busy`/`invited` = "cuộc gọi nhỡ".
+ * `participants[].status` là trạng thái CUỐI: `left` (đã vào cuộc; người gọi cũng `left`), `declined` (từ chối, hoặc bấm kết thúc khi đang đổ chuông),
+ * `missed` (hết chuông/người gọi huỷ), `busy`, `invited`, `joined`.
+ */
+export interface ChatCallMeta {
+  readonly callId: string;
+  readonly media: 'audio' | 'video';
+  readonly mode: 'pair' | 'room';
+  readonly initiatorId: string;
+  readonly startedAt: string;
+  readonly answeredAt: string | null;
+  readonly endedAt: string;
+  /** Thời lượng đàm thoại (giây, từ lúc có người nhận); 0 khi không ai nhận. */
+  readonly durationSeconds: number;
+  readonly endReason: 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended';
+  readonly participants: readonly { readonly userId: string; readonly status: 'invited' | 'joined' | 'declined' | 'missed' | 'left' | 'busy' }[];
+}
+
 export interface ChatMessageView {
   readonly id: string;
   readonly conversationId: string;
   readonly senderId: string;
-  readonly kind: 'text' | 'system';
+  /** `call`: thẻ cuộc gọi do máy chủ tạo khi cuộc gọi kết thúc (xem {@link ChatCallMeta}); `body` là chữ dự phòng cho bản cũ. */
+  readonly kind: 'text' | 'system' | 'call';
   /** Rỗng khi tin đã thu hồi. */
   readonly body: string;
   readonly mentions: readonly string[];
@@ -189,6 +213,8 @@ export interface ChatMessageView {
   readonly attachments: readonly ChatAttachmentView[];
   readonly reactions: readonly ChatReactionSummary[];
   readonly systemEvent: ChatSystemEvent | null;
+  /** Chỉ có ở tin `kind: 'call'`; vắng ở máy chủ cũ. */
+  readonly call?: ChatCallMeta | null;
   readonly clientId: string | null;
   readonly isEdited: boolean;
   readonly isDeleted: boolean;
@@ -199,12 +225,14 @@ export interface ChatMessageView {
 export interface ChatMessagePreview {
   readonly id: string;
   readonly senderId: string;
-  readonly kind: 'text' | 'system';
+  readonly kind: 'text' | 'system' | 'call';
+  /** Tin `call`: câu ngắn theo góc nhìn của người xem ("Cuộc gọi nhỡ", "Cuộc gọi video"...). */
   readonly excerpt: string;
   readonly attachmentCount: number;
   readonly hasImage: boolean;
   readonly isDeleted: boolean;
   readonly systemEvent: ChatSystemEvent | null;
+  readonly call?: ChatCallMeta | null;
   readonly createdAt: string;
   /** Tin có nhắc người xem (`@tên` hoặc `@all`): người đã tắt thông báo cuộc này vẫn được báo. Thiếu là false (máy chủ cũ). */
   readonly mentionsMe?: boolean;

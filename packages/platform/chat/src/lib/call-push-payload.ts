@@ -1,9 +1,11 @@
 import { chatNotificationLink } from '@enterprise-platform/contracts-chat';
 import {
+  CALL_PUSH_DATA_MISSED,
   CALL_PUSH_CANCEL_REASONS,
   CALL_PUSH_DATA_CANCELLED,
   CALL_PUSH_DATA_INCOMING,
   notificationDeepLink,
+  type CallEndedPayload,
   type CallPushCancelledPayload,
   type CallPushCancelReason,
   type CallPushIncomingPayload,
@@ -126,5 +128,43 @@ export function callCancelledMessage(payload: CallPushCancelledPayload): FcmCall
     title: '',
     body: '',
     ttlMs: CALL_CANCEL_TTL_MS,
+  };
+}
+
+/** Sự kiện "đã kết thúc" quá cũ (worker kẹt lâu) thì không báo "Cuộc gọi nhỡ" nữa: tin báo muộn hàng giờ chỉ gây nhiễu. */
+export const MISSED_CALL_PUSH_MAX_AGE_MS = 15 * 60 * 1000;
+
+/**
+ * Gói thông báo "Cuộc gọi nhỡ": gói alert THƯỜNG (có hiển thị, kênh/âm thông báo thường), khác gói data-only đổ chuông. `tag` theo cuộc gọi để
+ * các thiết bị/gói trùng thay nhau chứ không chồng thông báo.
+ */
+export function callMissedMessage(
+  call: CallEndedPayload,
+  names: { readonly fromName: string; readonly groupName: string },
+): {
+  readonly notification: { readonly title: string; readonly body: string };
+  readonly data: Readonly<Record<string, string>>;
+  readonly tag: string;
+} {
+  const fromName = clip(names.fromName, MAX_CALL_PUSH_NAME_LENGTH) || 'Đồng nghiệp';
+  const groupName = clip(names.groupName, MAX_CALL_PUSH_NAME_LENGTH);
+  const deepLink = chatNotificationLink(call.conversationId).slice(0, MAX_CALL_PUSH_DEEPLINK_LENGTH);
+  const kind = call.media === 'video' ? 'Video' : 'Thoại';
+  return {
+    notification: { title: 'Cuộc gọi nhỡ', body: groupName ? `${fromName} · ${kind} · ${groupName}` : `${fromName} · ${kind}` },
+    data: {
+      type: CALL_PUSH_DATA_MISSED,
+      module: 'chat',
+      targetId: call.conversationId,
+      callId: call.callId,
+      conversationId: call.conversationId,
+      fromUserId: call.initiatorId,
+      fromName,
+      groupName,
+      media: call.media,
+      deepLink,
+      webLink: (notificationDeepLink(deepLink) ?? '').slice(0, MAX_CALL_PUSH_DEEPLINK_LENGTH),
+    },
+    tag: `call:${call.callId}:missed`,
   };
 }

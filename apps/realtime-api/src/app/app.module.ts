@@ -42,6 +42,14 @@ import {
   REALTIME_TENANT_POOLS,
 } from './realtime-tokens';
 
+/** Bộ phát sự kiện cuộc gọi lên RabbitMQ dùng chung cho push (có thể tắt) và thẻ cuộc gọi. */
+function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: RabbitCallPush } {
+  const events = new RabbitCallPush(new RabbitMqPublisher(env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672'), {
+    pushEnabled: callPushEnabled(env),
+  });
+  return { push: events, ended: events };
+}
+
 function allowedOrigins(): readonly string[] {
   const configured = process.env.REALTIME_ALLOWED_ORIGINS;
   if (configured) {
@@ -149,10 +157,9 @@ function allowedOrigins(): readonly string[] {
             maxParticipants: callMaxParticipants(process.env),
             // Người nhận đang có trợ lý máy tính mở trang chat thì chỉ trợ lý đổ chuông (trạng thái trực tuyến trong Valkey).
             ringDevices: { desktopOnline: (tenantId, userId) => presence.hasDesktopCalls(tenantId, userId) },
-            // Điện thoại đổ chuông cả khi app mobile tắt: báo worker gửi FCM (bất đồng bộ, lỗi không ảnh hưởng cuộc gọi). Tắt bằng CALL_PUSH_ENABLED=false.
-            push: callPushEnabled(process.env)
-              ? new RabbitCallPush(new RabbitMqPublisher(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672'))
-              : undefined,
+            // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`
+            // (worker tạo thẻ cuộc gọi trong hội thoại + báo cuộc gọi nhỡ; luôn bật). Bất đồng bộ, lỗi không ảnh hưởng cuộc gọi.
+            ...callEvents(process.env),
           },
         ),
     },

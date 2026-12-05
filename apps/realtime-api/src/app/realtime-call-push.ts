@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { createIntegrationEvent, type IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import {
+  CORE_CALL_ENDED_EVENT,
   CORE_CALL_PUSH_CANCELLED_EVENT,
   CORE_CALL_PUSH_INCOMING_EVENT,
+  type CallEndedPayload,
   type CallPushCancelledPayload,
   type CallPushIncomingPayload,
 } from '@enterprise-platform/contracts-realtime';
-import type { CallPushPort } from './realtime-call-ports';
+import type { CallEndedPort, CallPushPort } from './realtime-call-ports';
 
 /** Phần của `RabbitMqPublisher` mà bộ báo push cần (tách ra để thử nghiệm không cần RabbitMQ). */
 export interface CallPushPublisher {
@@ -19,20 +21,23 @@ export interface RabbitCallPushOptions {
   /** Một lần phát quá chừng này thì bỏ cuộc (không treo hàng chờ). */
   readonly timeoutMs?: number;
   readonly log?: (message: string, error?: unknown) => void;
+  /** `false` (CALL_PUSH_ENABLED=false) thì không phát `core.call.push.*`; thẻ cuộc gọi (`core.call.ended`) không phụ thuộc cờ này. Mặc định bật. */
+  readonly pushEnabled?: boolean;
 }
 
 const DEFAULT_MAX_PENDING = 200;
 const DEFAULT_TIMEOUT_MS = 4_000;
 
 /**
- * Phát `core.call.push.*` lên RabbitMQ cho worker gửi FCM. Phát bất đồng bộ, tuần tự (một kết nối, không tạo nhiều kết nối song song khi
+ * Phát `core.call.push.*` (đổ chuông/tắt chuông FCM) và `core.call.ended` (tạo thẻ cuộc gọi + báo cuộc gọi nhỡ) lên RabbitMQ cho worker. Phát bất đồng bộ, tuần tự (một kết nối, không tạo nhiều kết nối song song khi
  * broker vừa sập), thử lại đúng một lần, lỗi chỉ ghi log. Người gọi `incoming`/`cancelled` quay lại ngay.
  */
-export class RabbitCallPush implements CallPushPort {
+export class RabbitCallPush implements CallPushPort, CallEndedPort {
   private tail: Promise<void> = Promise.resolve();
   private pending = 0;
   private readonly maxPending: number;
   private readonly timeoutMs: number;
+  private readonly pushEnabled: boolean;
   private readonly log: (message: string, error?: unknown) => void;
 
   constructor(
@@ -41,17 +46,22 @@ export class RabbitCallPush implements CallPushPort {
   ) {
     this.maxPending = options.maxPending ?? DEFAULT_MAX_PENDING;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.pushEnabled = options.pushEnabled ?? true;
     this.log = options.log ?? ((message, error) => console.warn(`[call-push] ${message}: ${error instanceof Error ? error.message : String(error ?? '')}`));
   }
 
   incoming(tenantId: string, payload: CallPushIncomingPayload): void {
-    if (payload.recipientUserIds.length === 0) return;
+    if (!this.pushEnabled || payload.recipientUserIds.length === 0) return;
     this.enqueue(tenantId, CORE_CALL_PUSH_INCOMING_EVENT, payload.callId, payload);
   }
 
   cancelled(tenantId: string, payload: CallPushCancelledPayload): void {
-    if (payload.recipientUserIds.length === 0) return;
+    if (!this.pushEnabled || payload.recipientUserIds.length === 0) return;
     this.enqueue(tenantId, CORE_CALL_PUSH_CANCELLED_EVENT, payload.callId, payload);
+  }
+
+  ended(tenantId: string, payload: CallEndedPayload): void {
+    this.enqueue(tenantId, CORE_CALL_ENDED_EVENT, payload.callId, payload);
   }
 
   private enqueue(tenantId: string, type: string, callId: string, payload: unknown): void {
