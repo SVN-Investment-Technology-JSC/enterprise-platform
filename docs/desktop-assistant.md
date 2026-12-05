@@ -281,7 +281,7 @@ trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuôn
 - Trang biết mình chạy trong trợ lý khi có `window.chrome.webview` (WebView2). Khi đó: KHÔNG xin quyền Notification, KHÔNG đăng ký
   service worker / Web Push, KHÔNG hiện thẻ mời cài trợ lý; liên kết ra ngoài chat (mở hồ sơ, công việc, trang ERP khác, URL ngoài)
   gửi cho app mở bằng trình duyệt mặc định thay vì điều hướng trong cửa sổ.
-- Cầu nối trang → app: `window.chrome.webview.postMessage(obj)`:
+- Cầu nối trang → app: `window.chrome.webview.postMessage(obj)` (thêm `{type:'log', level, message}` cho nhật ký chẩn đoán, mục 6d):
   - `{type:'unread', internal:number, work:number}`: gửi khi số chưa đọc đổi (cùng nguồn số với web), và một lần khi trang sẵn sàng;
   - `{type:'active', tab:'internal'|'work', conversation?:string, work?:string, visible:boolean}`: đoạn chat đang mở và cửa sổ có
     đang hiện hay không (app dùng để không bắn toast trùng cho đúng đoạn đang đọc);
@@ -344,10 +344,20 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
     khung thì theo dạng đã nhớ. Cửa sổ đi tới cỡ đó bằng hiệu ứng ngắn như mở/đóng khung chi tiết (một `SetWindowPos` mỗi khung hình).
     Nhớ cỡ theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên
     trong trang chat do web quyết định theo độ rộng.
-  - Trang chat: kéo thả tệp từ Windows tới được trang (ô soạn chat, tab Tài liệu của công việc; chỉ báo "Thả để đính kèm"), kéo dòng tài liệu
-    trong trang chi tiết công việc sang ô soạn chat (xem mục `doc-drag`), dán ảnh, tải tệp (hộp Lưu của Windows, mặc định Downloads; xong có toast bấm
-    để mở tệp), xem trước ảnh/PDF/tệp cùng gốc ERP ngay trong app (cửa sổ xem của WebView2, có trình xem PDF), liên kết ngoài và trang
-    ERP khác (`/modules/...`, `/dashboard`) mở bằng trình duyệt mặc định. Tắt "Inspect"/F12 trong bản phát hành.
+  - Trang chat: kéo thả tệp từ Windows tới được trang (ô soạn chat, tab Tài liệu của công việc; chỉ báo "Thả để đính kèm"; cả ở cửa sổ tách),
+    kéo dòng tài liệu / nhãn tệp đính kèm trong trang chi tiết công việc sang ô soạn chat (xem mục `doc-drag`), dán ảnh, tải tệp (hộp Lưu của
+    Windows, mặc định Downloads; xong có toast bấm để mở tệp), xem trước tệp ngay trong trang (hộp xem trước của web, xem "Xem trước tệp trong
+    trợ lý" dưới đây), liên kết ngoài và trang ERP khác (`/modules/...`, `/dashboard`) mở bằng trình duyệt mặc định. Tắt "Inspect"/F12 trong
+    bản phát hành.
+  - **Xem trước tệp trong trợ lý** (chat nội bộ, trao đổi công việc, trang chi tiết; khung, cửa sổ làm việc lớn và cửa sổ tách): bấm tệp mở hộp
+    xem trước của web (`FilePreviewDialog`, shared-ui). PDF, ảnh, video, âm thanh KHÔNG nạp thẳng URL ký của kho vào `<iframe>`/`<img>`/`<video>`:
+    trang tải bytes (CORS, như Word/Excel) rồi hiện bằng URL `blob:` mang đúng loại (`mediaTypeOf`: PDF luôn `application/pdf`, loại khác theo
+    đuôi tệp). Lý do: tệp trong kho có thể mang `application/octet-stream` hoặc `Content-Disposition: attachment`; `<iframe>` nạp thẳng URL đó
+    thì WebView2 coi là TẢI XUỐNG, app bắt `DownloadStarting` và bật hộp Lưu ngay khi bấm tệp (lỗi đã gặp: "bấm file thì hiện tải về luôn").
+    Tệp lớn hơn `MEDIA_BLOB_MAX_BYTES` (PDF 60 MB, ảnh 30 MB, video 120 MB, âm thanh 60 MB) dùng thẳng URL như trước. Không tải được bytes: ngoài
+    trợ lý dùng thẳng URL; trong trợ lý PDF báo "Không mở được bản xem trước… Hãy tải về để xem" kèm nút **Tải về** (hộp Lưu), không tự tải.
+    Bấm tệp loại chưa xem được (Word/Excel/PowerPoint đời cũ…) mở hộp với lời giải thích + nút Tải về, không tự tải xuống; chỉ tệp nén (zip, rar,
+    7z) bấm là tải thẳng.
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
   Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
 - **Toast**: toast chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → sổ khung ở tab chat đúng đoạn, không
@@ -507,11 +517,20 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - **Đồng bộ ngược (tuỳ chọn, app → trang)**: cùng shape `{ "type": "work-detail", "workItemId": "<uuid>" | null }`. Khi người dùng đóng khung
   bên trái ngay trong app (bấm X ở đó) thì app gửi `workItemId: null` để nút "Chi tiết" của trang về trạng thái đóng; trang KHÔNG gửi lại
   (tránh dội qua lại). Thiếu `workItemId` hoặc id sai dạng thì trang bỏ qua (không hiểu là đóng).
-- **Kéo thả tài liệu giữa các trang (`doc-drag`, hai chiều, tin cùng dạng).**
-  - Trang nguồn (tab Tài liệu trong trang chi tiết công việc; hoặc trang chat) gửi `{ "type": "doc-drag", "payload": "ep-doc:<uuid dự án hoặc rỗng>:<uuid tài liệu>" }`
-    khi bắt đầu kéo một dòng tài liệu, và `payload: null` khi kết thúc (`dragend`). App kiểm chuỗi đúng dạng (`chat::valid_doc_drag`; sai thì bỏ
-    cả tin), bỏ tin trùng (`chat::DocDrag`) và chuyển NGUYÊN tin cho trang BÊN KIA (chi tiết → chat, chat → chi tiết). Khung ẩn giữa lúc
-    đang kéo thì app báo `payload: null` cho cả hai trang.
+- **Kéo thả tài liệu giữa các trang (`doc-drag`, mọi chiều, tin cùng dạng).**
+  - Nguồn kéo được: dòng tài liệu ở tab Tài liệu, và **nhãn tệp đính kèm của tin trong tab Trao đổi** (`ChatAttachments` của Workspace: tệp đính
+    kèm của trao đổi công việc là tài liệu của dự án, có id + dự án; tab Trao đổi mở trước nên đây là chỗ người dùng thấy tệp nhất). Nhãn kéo được
+    có con trỏ "nắm" và chú thích "kéo sang ô chat để đính kèm"; tài liệu không còn thì chỉ là nhãn.
+  - Trang nguồn gửi `{ "type": "doc-drag", "payload": "ep-doc:<uuid dự án hoặc rỗng>:<uuid tài liệu>" }` khi bắt đầu kéo, và `payload: null` khi
+    kết thúc (`dragend`). App kiểm chuỗi đúng dạng (`chat::valid_doc_drag`; sai thì bỏ cả tin), bỏ tin trùng (`chat::DocDrag`, nhớ trang nguồn) và
+    chuyển NGUYÊN tin cho **MỌI trang từ xa đang có trừ trang nguồn** (`chat::doc_drag_targets`): chat của khung, khung chi tiết công việc, trang
+    xử lý ở cửa sổ làm việc lớn (trang chi tiết công việc mở từ thông báo nằm ở đây) và trang chat của MỌI cửa sổ tách (mục 5l). Nhờ vậy kéo được
+    từ chi tiết công việc (khung hoặc cửa sổ làm việc lớn) sang ô chat ở cửa sổ tách, giữa hai cửa sổ tách, và ngược lại. Khung ẩn giữa lúc đang
+    kéo thì app báo `payload: null` cho tất cả; một cửa sổ tách đóng/gộp giữa lúc kéo thì chỉ báo khi chính nó là nguồn.
+  - Tin tới trong handler `WebMessageReceived` trên luồng giao diện của app rồi qua `EventLoopProxy`: vòng lặp kéo thả OLE (`DoDragDrop`) chạy
+    trong tiến trình trình duyệt của WebView2 nên không chặn vòng lặp của app. Mỗi bước có nhật ký: "kéo tài liệu: bắt đầu từ Detail → chuyển cho
+    [Chat, Pane(Internal)]", hoặc cảnh báo "KHÔNG có trang nào khác để nhận".
+  - Kéo TỆP từ Windows Explorer vào ô chat của cửa sổ tách: như khung (WebView2 nhận thả tệp, app không gắn drag-drop handler của wry).
   - Vì sao có cầu nối: lượt kéo gắn `text/plain = ep-doc:...` (chữ đi qua được giữa hai WebView2) và MIME `application/x-ep-document` (tên, loại,
     dung lượng để hiển thị). Nếu WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView riêng thì trang nhận vẫn biết nhờ tin này: ô soạn hiện
     "Thả để đính kèm" và nhận tài liệu khi thả. Nếu nó đưa qua được thì tin chỉ thừa, vô hại.
@@ -537,7 +556,25 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   tách mở đúng đoạn ở cửa sổ đó; không bắn toast trùng khi cửa sổ tách đang được chọn và đang mở đúng đoạn (như khung, mục 5d). Khu Thông báo
   tách: cửa sổ có danh sách + ô tìm như trong khung; bấm thông báo vẫn mở trang xử lý ở khung (cửa sổ làm việc lớn). Trong cửa sổ tách khu
   Công việc không có khung chi tiết bên trái: "Xem chi tiết công việc" mở trang công việc ở cửa sổ làm việc của khung.
-- Mã: `src/detach.rs` (thuần), `src/platform/detached.rs` (cửa sổ), `src/platform/tray_panes.rs` (nối vào vòng lặp, tách khỏi `tray.rs`).
+- **Cửa sổ nào được bấm thì nằm trên.** Khung bật ra từ biểu tượng nổi/khay nổi trên cùng (topmost) khi chưa ghim, như một hộp bật. Khi người
+  dùng chọn một cửa sổ tách (hoặc hộp Lưu, cửa sổ xem tệp của WebView2), khung BỎ topmost và nằm ngay dưới cửa sổ đó; bấm lại vào khung thì khung
+  nổi lên lại (`detach::panel_topmost`, có test; gọi khi focus của khung/cửa sổ tách đổi và khi Windows đổi cửa sổ được chọn). Đưa một cửa sổ tách
+  lên (bấm mục đã tách, toast, menu, cuộc gọi đến) thì khung hạ xuống dưới nó ngay. "Luôn nằm trên" của cửa sổ tách giữ nguyên; khung đã ghim là
+  cửa sổ thường; bấm sang ứng dụng khác thì khung vẫn tự thu như cũ (không ghim). Nhật ký: "thứ tự cửa sổ: khung nằm dưới cửa sổ đang chọn…".
+- **Menu chuột phải** (vẽ bằng trang nội bộ, chế độ `menu`, trong một cửa sổ bật nhỏ riêng không viền, không có ô thanh tác vụ, nổi trên cùng,
+  vì thanh điều hướng chỉ rộng 72 và thanh tiêu đề chỉ cao 44 nên menu vẽ tại chỗ sẽ bị cắt). Thước và mục: `src/menu.rs` (thuần, có test).
+  - Mục ở thanh điều hướng trái (và thanh tiêu đề của khung, cho khu đang xem): **Mở <khu>** / **Tách ra cửa sổ riêng** (mờ khi chưa liên kết);
+    khu đã tách: **Đưa cửa sổ riêng lên** / **Gộp vào trợ lý**; **Mở trên trình duyệt**; Thông báo thêm **Đánh dấu tất cả đã đọc** (mờ khi không
+    còn chưa đọc).
+  - Thanh tiêu đề cửa sổ tách: **Gộp vào trợ lý**, **Mở trên trình duyệt**, **Luôn nằm trên các cửa sổ khác** (có dấu chọn), **Thu nhỏ xuống thanh
+    tác vụ**, **Phóng to** / **Khôi phục cỡ cửa sổ**, (Thông báo: **Đánh dấu tất cả đã đọc**), **Đóng cửa sổ** (đỏ khi rê).
+  - Lệnh trang → app: `{cmd:'navMenu', tab, x, y}`, `{cmd:'paneMenu', x, y}` (toạ độ màn hình vật lý chỗ bấm); trang menu: `{cmd:'menuPick',
+    index}`, `{cmd:'menuClose'}`, `{cmd:'ready'}`. Trang menu chỉ trả lại vị trí mục; app giữ danh sách hành động. Mở sang phải/xuống dưới chỗ
+    bấm, sát mép thì lật, luôn trong vùng làm việc. Mũi tên lên/xuống, Home/End, Enter/Space chọn; Esc, bấm ra ngoài (mất focus) đóng. Trang nội
+    bộ chặn menu mặc định của WebView2 (trừ ô nhập: vẫn Cắt/Chép/Dán). Trạng thái "Luôn nằm trên" của từng cửa sổ tách gửi kèm ảnh chụp trạng
+    thái (`panel.panesPinned`) để nút ghim đúng khi đổi bằng menu.
+- Mã: `src/detach.rs` (thuần), `src/menu.rs` (thuần), `src/platform/detached.rs` (cửa sổ), `src/platform/menu.rs` (cửa sổ menu),
+  `src/platform/tray_panes.rs`, `src/platform/tray_menu.rs` (nối vào vòng lặp, tách khỏi `tray.rs`).
 
 ### 5m. Trợ lý AI trong icon chat (web) và trong trợ lý máy tính
 
@@ -634,6 +671,21 @@ chỉnh công nợ, báo cáo vi phạm, điều xe) đã được sửa phía w
 
 **Không loại nào phải mở web vì không nhúng được**, trừ đăng nhập. Lý do giữ `/login` ở trình duyệt: phiên web của khung do app tự xin bằng
 khoá thiết bị (5b); trang đăng nhập trong khung bị luật điều hướng coi là "phiên hết" và app xin phiên mới.
+
+### 6d. Nhật ký chẩn đoán (máy Windows của người dùng)
+
+Tệp `%LOCALAPPDATA%\SVN ERP Assistant\assistant.log` (xoay vòng ~1 MB, giữ một tệp `.1`). Mở nhanh: Win+R → `%LOCALAPPDATA%\SVN ERP Assistant`.
+Không bao giờ ghi khoá thiết bị, mã đổi phiên, chữ ký của URL (mọi URL chỉ ghi gốc + đường dẫn, truy vấn thành `?…`: `chat::redact_url`).
+
+- Xem/tải tệp (`platform/webview.rs`): quyết định điều hướng với địa chỉ tệp (`điều hướng (Chat): cho phép tệp …`), cửa sổ mới (`cửa sổ mới (Pane(Work)):
+  … → cửa sổ xem của WebView2 / tải về trong trang / trình duyệt / chặn`), mỗi lượt tải (`tải tệp (Chat): … → đã chọn nơi lưu / người dùng huỷ`,
+  `tải tệp xong`), CẢNH BÁO khi một lượt tải đến từ URL xem trước (dấu hiệu khung xem trước nạp thẳng URL kho), khung con (`iframe`) mở đâu và mã
+  lỗi WebView2 khi không nạp được, phản hồi của kho tệp cho yêu cầu không phải ảnh (mã HTTP, loại nội dung, `Content-Disposition`,
+  `X-Frame-Options`, có CORS hay không).
+- Trang gửi một dòng vào nhật ký: `{type:'log', level:'info'|'warn', message}` (`logToHost` của shared-ui; app bỏ ký tự điều khiển, cắt 300 ký
+  tự, che truy vấn của URL). Hộp xem trước ghi khi không tải được nội dung / không dựng được (chỉ ghi đuôi tệp, không ghi tên tệp).
+- Kéo tài liệu: trang nguồn, các trang nhận, hoặc không có trang nhận.
+- Cửa sổ: menu chuột phải chọn gì; khung nổi/hạ dưới cửa sổ đang chọn.
 
 ## 7. Ngôn ngữ thiết kế (trợ lý và các trang nhúng `/desktop/*`)
 

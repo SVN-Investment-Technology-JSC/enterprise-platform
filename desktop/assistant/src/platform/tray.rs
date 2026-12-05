@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
-use erp_assistant::chat::{chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, CallBridgeState, ChatTab, ChatTarget, DocDrag};
+use erp_assistant::chat::{
+    chat_path, detail_path, doc_drag_targets, parse_bridge, work_detail_message, BridgeMessage, CallBridgeState, ChatTab, ChatTarget, DocDrag, DragPeer, PageLogLevel,
+};
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
@@ -35,6 +37,9 @@ use zeroize::Zeroize;
 // Cửa sổ tách riêng (mục 5l) nằm ở tệp riêng để dễ ghép với các nhánh khác cùng sửa tệp này.
 #[path = "tray_panes.rs"]
 mod panes;
+// Menu chuột phải của thanh điều hướng / thanh tiêu đề cửa sổ tách, và thứ tự chồng giữa khung với cửa sổ tách.
+#[path = "tray_menu.rs"]
+mod context_menu;
 
 use super::bubble::{Bubble, BubbleEvent};
 use super::credential::CredentialStore;
@@ -171,6 +176,18 @@ struct App {
     panes_save_at: Option<Instant>,
     /// Khung tự phóng to khi mở trang xử lý (cửa sổ làm việc lớn, mục 4c): đóng trang thì thu về như cũ.
     grew_for_case: bool,
+    /// Cửa sổ menu chuột phải (tạo khi bấm phải lần đầu).
+    menu: Option<super::menu::MenuWindow>,
+}
+
+/// Trang từ xa → vai trò trong lượt kéo tài liệu.
+fn drag_peer_of(remote: Remote) -> DragPeer {
+    match remote {
+        Remote::Chat => DragPeer::Chat,
+        Remote::Detail => DragPeer::Detail,
+        Remote::Case => DragPeer::Case,
+        Remote::Pane(tab) => DragPeer::Pane(tab),
+    }
 }
 
 /// Hiệu ứng mở/đóng khung chi tiết: cửa sổ đi từ `from` tới `to` (cạnh phải đứng yên), trang chi tiết bề rộng `full` trượt vào/ra.
@@ -278,6 +295,9 @@ impl App {
                 // Khu đang tách ra cửa sổ riêng: thanh điều hướng đánh dấu, bấm thì đưa cửa sổ đó lên (mục 5l).
                 let detached: Vec<Tab> = self.pane_layout.detached.iter().map(|entry| entry.tab).collect();
                 payload["panel"]["detached"] = serde_json::json!(detached);
+                // Cửa sổ tách nào đang "Luôn nằm trên" (nút ghim của thanh tiêu đề đúng trạng thái kể cả khi đổi bằng menu chuột phải).
+                let pinned: Vec<Tab> = self.panes.iter().filter(|pane| pane.is_pinned()).map(|pane| pane.tab).collect();
+                payload["panel"]["panesPinned"] = serde_json::json!(pinned);
                 let json = payload.to_string();
                 window.push(&json);
                 self.push_panes(&json);
@@ -419,22 +439,74 @@ impl App {
         }
     }
 
-    /// Gửi một tin cho cả trang chat lẫn trang chi tiết (nếu đã tạo).
-    fn post_to_pages(&self, json: &str) {
-        let Some(window) = &self.panel_window else { return };
-        for view in [window.chat_webview(), window.detail_webview()].into_iter().flatten() {
-            webview::post_json(view, json);
+    /// Các trang từ xa đang có (đã tạo) có thể nhận tin `doc-drag`: chat, chi tiết công việc, trang xử lý của khung, và trang chat của
+    /// mọi cửa sổ tách đang mở.
+    fn drag_peers(&self) -> Vec<(DragPeer, &wry::WebView)> {
+        let mut peers = Vec::new();
+        if let Some(window) = &self.panel_window {
+            if let Some(view) = window.chat_webview() {
+                peers.push((DragPeer::Chat, view));
+            }
+            if let Some(view) = window.detail_webview().filter(|_| window.detail_started()) {
+                peers.push((DragPeer::Detail, view));
+            }
+            if let Some(view) = window.case_webview().filter(|_| window.case_ready()) {
+                peers.push((DragPeer::Case, view));
+            }
+        }
+        for pane in &self.panes {
+            if let Some(view) = pane.content().filter(|_| pane.is_ready()) {
+                peers.push((DragPeer::Pane(pane.tab), view));
+            }
+        }
+        peers
+    }
+
+    /// Gửi tin `doc-drag` cho mọi trang trừ `from` (`None`: cho tất cả) và ghi nhật ký đích.
+    fn post_doc_drag(&self, from: Option<DragPeer>, message: &str) {
+        let peers = self.drag_peers();
+        let kinds: Vec<DragPeer> = peers.iter().map(|(peer, _)| *peer).collect();
+        let targets = doc_drag_targets(from, &kinds);
+        for (peer, view) in &peers {
+            if targets.contains(peer) {
+                webview::post_json(view, message);
+            }
+        }
+        let what = if message.contains("\"payload\":null") { "kết thúc" } else { "bắt đầu" };
+        match (from, targets.is_empty()) {
+            (_, true) => log::warn(&format!("kéo tài liệu: {what} từ {from:?} nhưng KHÔNG có trang nào khác để nhận (đang có: {kinds:?})")),
+            (Some(source), false) => log::info(&format!("kéo tài liệu: {what} từ {source:?} → chuyển cho {targets:?}")),
+            (None, false) => log::info(&format!("kéo tài liệu: app báo kết thúc cho {targets:?}")),
         }
     }
 
-    /// Một trang báo đang kéo/thôi kéo tài liệu Workspace: chuyển cho trang BÊN KIA (trang nguồn tự có dữ liệu kéo của chính nó). Cần khi
-    /// WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView riêng; nếu nó đưa qua được thì tin này chỉ thừa, vô hại.
+    /// Một trang báo đang kéo/thôi kéo tài liệu Workspace: chuyển cho MỌI trang khác (chat, chi tiết, trang xử lý, cửa sổ tách; trang nguồn
+    /// tự có dữ liệu kéo của chính nó). Cần khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView riêng (hai trang, hai cửa sổ); nếu
+    /// nó đưa qua được thì tin này chỉ thừa, vô hại. Tin tới trong handler `WebMessageReceived` trên luồng giao diện của app rồi đi qua
+    /// `EventLoopProxy`: vòng lặp kéo thả (OLE `DoDragDrop`) chạy trong tiến trình trình duyệt của WebView2, không chặn vòng lặp của app.
     fn relay_doc_drag(&mut self, from: Remote, payload: Option<String>) {
-        let Some(message) = self.doc_drag.update(payload) else { return };
-        let Some(window) = &self.panel_window else { return };
-        let target = if from == Remote::Detail { window.chat_webview() } else { window.detail_webview() };
-        if let Some(view) = target {
-            webview::post_json(view, &message);
+        let peer = drag_peer_of(from);
+        let Some(message) = self.doc_drag.update(peer, payload) else { return };
+        self.post_doc_drag(Some(peer), &message);
+    }
+
+    /// Một trang/cửa sổ bị ẩn giữa lượt kéo: báo kết thúc cho mọi trang (khung ẩn: luôn; một cửa sổ tách ẩn: chỉ khi nó là nguồn).
+    fn end_doc_drag(&mut self, hidden: Option<DragPeer>) {
+        let message = match hidden {
+            None => self.doc_drag.clear(),
+            Some(peer) => self.doc_drag.clear_from(peer),
+        };
+        if let Some(message) = message {
+            self.post_doc_drag(None, &message);
+        }
+    }
+
+    /// Tin nhật ký của trang (`{type:'log'}`): ghi vào nhật ký của app, kèm trang nào gửi.
+    fn page_log(&self, from: Remote, level: PageLogLevel, message: &str) {
+        let line = format!("trang ({from:?}): {message}");
+        match level {
+            PageLogLevel::Warn => log::warn(&line),
+            PageLogLevel::Info => log::info(&line),
         }
     }
 
@@ -653,9 +725,7 @@ impl App {
             self.cancel_anim();
             self.flush_size();
             // Khung ẩn giữa lúc đang kéo tài liệu: báo hết kéo cho cả hai trang, không để chỉ báo "Thả để đính kèm" treo.
-            if let Some(message) = self.doc_drag.clear() {
-                self.post_to_pages(&message);
-            }
+            self.end_doc_drag(None);
             if let Some(window) = &mut self.panel_window {
                 window.hide();
                 window.end_split();
@@ -988,6 +1058,10 @@ impl App {
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
+            // Bấm phải một mục ở thanh điều hướng: menu chuột phải (Mở, Tách/Gộp, Mở trên trình duyệt, Đánh dấu đã đọc…).
+            UiCommand::NavMenu { tab, at } => self.open_nav_menu(target, tab, at),
+            // Chỉ có nghĩa với cửa sổ tách / trang menu (đi qua `on_pane_ui`, `on_menu_ui`).
+            UiCommand::PaneMenu { .. } | UiCommand::MenuPick(_) | UiCommand::MenuClose => {}
         }
     }
 
@@ -1017,6 +1091,9 @@ impl App {
                     }
                 }
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                // Trang chi tiết công việc mở ở cửa sổ làm việc lớn (từ thông báo) kéo một tài liệu: chuyển cho cửa sổ tách/chat.
+                Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Case, payload),
+                Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Case, level, &message),
                 // `unread`/`active` chỉ có nghĩa với trang chat.
                 _ => {}
             },
@@ -1054,6 +1131,7 @@ impl App {
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
                 // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Detail, payload),
+                Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Detail, level, &message),
                 // Nút X trên dải xanh của trang chi tiết: thu khung chi tiết như bấm lại biểu tượng ở dòng công việc, và báo trang chat để
                 // biểu tượng đó tắt sáng (trang chat không gửi lại).
                 Some(BridgeMessage::Back) => {
@@ -1112,6 +1190,10 @@ impl App {
                 // Kéo một tập tin/tài liệu từ trang chat sang trang chi tiết: chỉ chuyển tin, không đưa vào lõi.
                 if let BridgeMessage::DocDrag { payload } = message {
                     self.relay_doc_drag(Remote::Chat, payload);
+                    return;
+                }
+                if let BridgeMessage::Log { level, message } = &message {
+                    self.page_log(Remote::Chat, *level, message);
                     return;
                 }
                 match &message {
@@ -1510,6 +1592,7 @@ pub fn run() {
         pane_layout: core_panes,
         panes_save_at: None,
         grew_for_case: false,
+        menu: None,
     };
     let _primary = primary; // giữ mutex tới khi thoát
     let mut app = Some(app);
@@ -1560,6 +1643,13 @@ pub fn run() {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => state.on_timers(target),
             Event::WindowEvent { window_id, event, .. } => {
                 let is_panel = state.panel_window.as_ref().is_some_and(|w| w.id() == window_id);
+                // Cửa sổ menu chuột phải: trang tự đóng khi mất focus / Esc; Alt+F4 thì đóng như Esc.
+                if state.menu.as_ref().is_some_and(|m| m.id() == window_id) {
+                    if matches!(event, WindowEvent::CloseRequested) {
+                        state.on_menu_ui(target, UiCommand::MenuClose, control_flow);
+                    }
+                    return;
+                }
                 if !is_panel {
                     if let Some(index) = state.pane_of_window(window_id) {
                         state.on_pane_window(index, event);
@@ -1613,7 +1703,13 @@ pub fn run() {
                             state.keep_visible_at = Some(Instant::now() + Duration::from_millis(400));
                         }
                     }
-                    WindowEvent::Focused(_) => state.update_chat_focus(),
+                    WindowEvent::Focused(focused) => {
+                        state.update_chat_focus();
+                        state.sync_z_order();
+                        if focused {
+                            state.hide_settled_menu();
+                        }
+                    }
                     WindowEvent::CursorMoved { position, .. } => state.split_pointer(position.x as i32, position.y as i32),
                     WindowEvent::CursorLeft { .. } => {
                         if state.split_drag.is_none() && state.split_hover {
@@ -1636,6 +1732,7 @@ pub fn run() {
                 UserEvent::OpenChat(chat_target) if state.open_chat_in_pane(target, &chat_target) => {}
                 UserEvent::OpenChat(chat_target) => state.panel_event(target, PanelEvent::OpenChat(chat_target)),
                 UserEvent::PaneUi(tab, command) => state.on_pane_ui(target, tab, command, control_flow),
+                UserEvent::MenuUi(command) => state.on_menu_ui(target, command, control_flow),
                 UserEvent::Forwarded(forwarded) => match forwarded {
                     StartupAction::Link { code } => state.core.send(Command::LinkWithCode { code: Secret::new(code), quiet: false }),
                     // Chạy lại shortcut/tệp khi đang chạy: đưa biểu tượng về chỗ nhìn thấy và sổ khung.
@@ -1645,7 +1742,14 @@ pub fn run() {
                     }
                 },
                 UserEvent::Ui(command) => state.on_ui(target, command, control_flow),
-                UserEvent::Bubble(BubbleEvent::Click) => state.panel_event(target, PanelEvent::BubbleClick),
+                UserEvent::Bubble(BubbleEvent::Click) => {
+                    // Khung đang mở nhưng nằm dưới một cửa sổ tách: bấm biểu tượng là đưa khung lên, không thu khung.
+                    let raise = state
+                        .panel_window
+                        .as_ref()
+                        .is_some_and(|w| erp_assistant::detach::bubble_raises(w.is_visible(), w.is_topmost(), state.panel.pinned));
+                    state.panel_event(target, if raise { PanelEvent::Show(None) } else { PanelEvent::BubbleClick });
+                }
                 UserEvent::Bubble(BubbleEvent::Menu) => state.show_bubble_menu(),
                 UserEvent::Bubble(BubbleEvent::Dropped) => {
                     if let Some(bubble) = &state.bubble {
@@ -1668,6 +1772,11 @@ pub fn run() {
                     if outside {
                         state.panel_event(target, PanelEvent::ClickOutside);
                     }
+                    // Bấm sang ứng dụng khác: đóng menu chuột phải; cửa sổ xem tệp của WebView2 lên trên thì khung không được đè nó.
+                    if let Some(menu) = &mut state.menu {
+                        menu.hide();
+                    }
+                    state.sync_z_order();
                     state.update_chat_focus();
                 }
                 UserEvent::Remote(kind, request) => state.on_remote(target, kind, request),
@@ -1744,6 +1853,7 @@ pub fn run() {
                     state.save_panes();
                 }
                 state.panes.clear();
+                state.menu = None;
                 if !state.hook.is_invalid() {
                     unsafe {
                         let _ = UnhookWinEvent(state.hook);

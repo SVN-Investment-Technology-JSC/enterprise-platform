@@ -393,6 +393,97 @@ describe('FilePreviewDialog: thu phóng và toàn màn hình', () => {
   });
 });
 
+describe('PDF/ảnh/video xem bằng URL blob đúng loại (không để iframe nạp thẳng URL kho rồi thành tải xuống)', () => {
+  const created: Blob[] = [];
+  const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  let revoke: jest.Mock;
+
+  beforeEach(() => {
+    created.length = 0;
+    revoke = jest.fn();
+    URL.createObjectURL = jest.fn((blob: Blob) => {
+      created.push(blob);
+      return `blob:http://localhost/${created.length}`;
+    }) as unknown as typeof URL.createObjectURL;
+    URL.revokeObjectURL = revoke as unknown as typeof URL.revokeObjectURL;
+  });
+
+  afterEach(() => {
+    URL.createObjectURL = original.create;
+    URL.revokeObjectURL = original.revoke;
+    delete (window as unknown as { chrome?: unknown }).chrome;
+  });
+
+  async function frameSrc(): Promise<string | null> {
+    return waitFor(() => {
+      const found = document.querySelector('iframe');
+      expect(found).toBeTruthy();
+      return (found as HTMLIFrameElement).getAttribute('src');
+    });
+  }
+
+  it('PDF lưu với loại application/octet-stream: tải bytes rồi xem bằng blob application/pdf; đóng thì thu hồi URL', async () => {
+    serveTickets();
+    const fetchMock = serveBytes(new TextEncoder().encode('%PDF-1.7 ...'));
+    open([file({ id: 'p-1', fileName: 'Bao-gia.pdf', contentType: 'application/octet-stream', sizeBytes: 1200 })]);
+    expect(await frameSrc()).toBe('blob:http://localhost/1');
+    expect(fetchMock).toHaveBeenCalledWith('https://kho.test/preview/p-1', expect.anything());
+    expect(created[0].type).toBe('application/pdf');
+    cleanup();
+    expect(revoke).toHaveBeenCalledWith('blob:http://localhost/1');
+  });
+
+  it('ảnh và video: blob mang loại theo đuôi tệp, không bao giờ octet-stream', async () => {
+    serveTickets();
+    serveBytes(new Uint8Array([1, 2, 3]));
+    open([
+      file({ id: 'i-9', fileName: 'anh.JPG', contentType: 'application/octet-stream' }),
+      file({ id: 'v-9', fileName: 'clip.webm', contentType: '' }),
+    ]);
+    expect((await screen.findByAltText('anh.JPG')).getAttribute('src')).toBe('blob:http://localhost/1');
+    expect(created[0].type).toBe('image/jpeg');
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.querySelector('video')?.getAttribute('src')).toBe('blob:http://localhost/2'));
+    expect(created[1].type).toBe('video/webm');
+    // Chuyển tệp thì URL của tệp trước được thu hồi.
+    expect(revoke).toHaveBeenCalledWith('blob:http://localhost/1');
+  });
+
+  it('tệp lớn hơn trần: dùng thẳng URL kho như trước, không tải cả tệp về bộ nhớ', async () => {
+    serveTickets();
+    const fetchMock = serveBytes(new Uint8Array([1]));
+    open([file({ id: 'p-2', fileName: 'ban-ve.pdf', contentType: 'application/pdf', sizeBytes: 500 * MB })]);
+    expect(await frameSrc()).toBe('https://kho.test/preview/p-2');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('không tải được bytes: ngoài trợ lý thì dùng thẳng URL kho như trước', async () => {
+    serveTickets();
+    globalThis.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    open([file({ id: 'p-3', fileName: 'a.pdf', contentType: 'application/pdf' })]);
+    expect(await frameSrc()).toBe('https://kho.test/preview/p-3');
+  });
+
+  it('trong trợ lý máy tính: PDF không tải được thì báo lỗi + nút Tải về (không nạp thẳng gây hộp Lưu), và ghi nhật ký của app', async () => {
+    const postMessage = jest.fn();
+    (window as unknown as { chrome: unknown }).chrome = { webview: { postMessage, addEventListener: jest.fn(), removeEventListener: jest.fn() } };
+    serveTickets();
+    globalThis.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    open([file({ id: 'p-4', fileName: 'Hop-dong-mat.pdf', contentType: 'application/pdf' })]);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('tải về');
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(screen.getAllByRole('link', { name: /Tải/ }).length).toBeGreaterThan(0);
+    const log = postMessage.mock.calls.map(([message]) => message).find((message) => message.type === 'log');
+    expect(log).toMatchObject({ type: 'log', level: 'warn' });
+    expect(log.message).toContain('.pdf');
+    expect(log.message).toContain('Failed to fetch');
+    // Không lộ tên tệp hay URL ký vào nhật ký.
+    expect(log.message).not.toContain('Hop-dong-mat');
+    expect(log.message).not.toContain('kho.test');
+  });
+});
+
 describe('useFilePreview', () => {
   it('mở đúng tệp được chọn trong danh sách và đóng được', async () => {
     serveTickets();

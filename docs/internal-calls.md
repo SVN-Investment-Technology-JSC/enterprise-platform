@@ -132,7 +132,8 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
   bị từ chối. Tắt quyền ở Windows thì màn xem trước hướng dẫn mở **Cài đặt Windows > Quyền riêng tư và bảo mật > Micrô/Camera**.
 - **Cuộc gọi đến khi cửa sổ chat đang ẩn**: trang chat báo `{type:'call', state:'incoming', from}` qua cầu nối; app hiện khung chat lên (nổi trên cùng) để người dùng thấy hộp Nhận/Từ chối. Khi
   `state: 'active'` khung chat **không tự thu khi bấm ra ngoài** (X/Esc vẫn thu được và cuộc gọi tiếp tục); `idle` trở lại bình thường.
-- **Khu Chat đã tách ra cửa sổ riêng**: tin `incoming` từ trang chat của cửa sổ tách đưa chính cửa sổ đó lên (bỏ thu nhỏ, lấy focus); micro/camera của cửa sổ tách được cấp như khung chính (cùng `webview::remote`).
+- **Khu Chat đã tách ra cửa sổ riêng**: tin `incoming` từ trang chat của cửa sổ tách đưa chính cửa sổ đó lên (bỏ thu nhỏ, lấy focus) và khung trợ lý hạ xuống dưới nó
+  (khung không còn đè cửa sổ tách đang được dùng, `docs/desktop-assistant.md` mục 5l); micro/camera của cửa sổ tách được cấp như khung chính (cùng `webview::remote`).
 - **Chia sẻ màn hình** dùng `getDisplayMedia` của WebView2 (hộp chọn màn hình của Chromium).
 
 ## Việc chưa làm và giới hạn đã biết

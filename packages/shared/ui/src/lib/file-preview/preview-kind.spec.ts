@@ -1,4 +1,5 @@
 import {
+  mediaTypeOf,
   PREVIEW_MAX_BYTES,
   previewBlocker,
   previewKindOf,
@@ -89,5 +90,33 @@ describe('stepIndex', () => {
     expect(stepIndex(0, 4, -1)).toBe(0);
     expect(stepIndex(3, 4, 1)).toBe(3);
     expect(stepIndex(0, 0, 1)).toBe(0);
+  });
+});
+
+describe('mediaTypeOf (loại của URL blob xem trước)', () => {
+  it('PDF luôn application/pdf, kể cả khi máy chủ báo octet-stream', () => {
+    expect(mediaTypeOf('pdf', 'a.pdf', 'application/octet-stream')).toBe('application/pdf');
+    expect(mediaTypeOf('pdf', 'khong-duoi', '')).toBe('application/pdf');
+  });
+
+  it('ảnh/video/âm thanh theo đuôi tệp, rồi theo loại máy chủ nếu đúng nhóm, không bao giờ octet-stream', () => {
+    expect(mediaTypeOf('image', 'a.JPG', 'binary/octet-stream')).toBe('image/jpeg');
+    expect(mediaTypeOf('image', 'anh', 'image/webp')).toBe('image/webp');
+    expect(mediaTypeOf('image', 'anh', 'application/octet-stream')).toBe('image/png');
+    expect(mediaTypeOf('video', 'clip.mov', '')).toBe('video/quicktime');
+    expect(mediaTypeOf('video', 'clip', 'video/webm; codecs=vp9')).toBe('video/webm');
+    expect(mediaTypeOf('audio', 'ghi-am.m4a', 'application/octet-stream')).toBe('audio/mp4');
+    // Đuôi lệch nhóm (tệp .mp4 mà khung coi là âm thanh) thì không dùng đuôi.
+    expect(mediaTypeOf('audio', 'a.mp4', 'audio/mp4')).toBe('audio/mp4');
+  });
+});
+
+describe('previewKindOf khi máy chủ báo loại chung chung', () => {
+  it('các loại hay gửi vẫn xem trước được theo đuôi tệp', () => {
+    for (const [name, kind] of [['a.pdf', 'pdf'], ['b.docx', 'docx'], ['c.xlsx', 'spreadsheet'], ['d.png', 'image'], ['e.jpg', 'image'], ['f.csv', 'csv'], ['g.txt', 'text']] as const) {
+      expect(previewKindOf(name, 'application/octet-stream')).toBe(kind);
+      expect(previewKindOf(name, '')).toBe(kind);
+      expect(previewKindOf(name, 'binary/octet-stream')).toBe(kind);
+    }
   });
 });

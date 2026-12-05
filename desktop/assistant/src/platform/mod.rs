@@ -8,6 +8,7 @@ mod detached;
 mod dialogs;
 mod installer;
 mod instance;
+mod menu;
 mod panel;
 mod runtime;
 mod shortcut;
@@ -81,6 +82,8 @@ pub enum UserEvent {
     Ui(UiCommand),
     /// Lệnh từ thanh tiêu đề/danh sách của một cửa sổ tách riêng (tab của cửa sổ đó).
     PaneUi(Tab, UiCommand),
+    /// Lệnh từ trang của cửa sổ menu chuột phải (`ready`, chọn mục, đóng).
+    MenuUi(UiCommand),
     Bubble(bubble::BubbleEvent),
     /// Cửa sổ được chọn của Windows đổi (bấm ra ngoài khung?).
     Foreground,

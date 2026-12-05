@@ -80,6 +80,19 @@ describe('nguồn kéo: documentDragProps', () => {
       { type: 'doc-drag', payload: null },
     ]);
   });
+
+  it('sự kiện React mất currentTarget sau khi xử lý: dragend vẫn báo kết thúc đúng MỘT lần và gỡ trình nghe', () => {
+    const host = fakeHost();
+    (window as unknown as { chrome: unknown }).chrome = { webview: host };
+    const target = document.createElement('div');
+    const event = { dataTransfer: transfer(), currentTarget: target as HTMLElement | null };
+    documentDragProps({ projectId: P, documentId: D })?.onDragStart?.(event as never);
+    // React đặt lại `currentTarget = null` sau khi gọi xong trình xử lý.
+    event.currentTarget = null;
+    expect(() => target.dispatchEvent(new Event('dragend'))).not.toThrow();
+    target.dispatchEvent(new Event('dragend'));
+    expect(host.sent.filter((message) => (message as { payload: unknown }).payload === null)).toHaveLength(1);
+  });
 });
 
 describe('vùng nhận: useDocumentDrop', () => {

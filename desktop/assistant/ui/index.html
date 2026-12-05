@@ -259,6 +259,24 @@
   .modal .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
   .modal .buttons button[disabled] { opacity: .6; cursor: default; filter: none; }
   body.modal-open .titlebar, body.modal-open .rail { opacity: .55; }
+  /* ---- menu chuột phải (chế độ `menu`: một cửa sổ bật nhỏ riêng của app; thước khớp `src/menu.rs`) ---- */
+  .ctx { display: none; }
+  body[data-mode="menu"] { background: var(--surface); }
+  body[data-mode="menu"] .rail, body[data-mode="menu"] .main { display: none !important; }
+  body[data-mode="menu"] .ctx { display: flex; flex-direction: column; width: 100%; padding: 6px; user-select: none; -webkit-user-select: none; }
+  .ctx-title { height: 26px; flex: none; display: flex; align-items: center; padding: 0 10px; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctx-item { height: 34px; flex: none; display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; border-radius: var(--r-sm); padding: 0 10px; font-size: var(--fs-md); color: var(--text); text-align: left; transition: background .1s, color .1s; }
+  .ctx-item svg.i { width: 16px; height: 16px; color: var(--text-muted); }
+  .ctx-item .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctx-item .tick { width: 16px; height: 16px; display: grid; place-items: center; color: var(--brand); }
+  .ctx-item .tick svg.i { color: var(--brand); }
+  .ctx-item:hover, .ctx-item.active { background: var(--hover); }
+  .ctx-item:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+  .ctx-item.danger:hover, .ctx-item.danger.active { background: var(--danger-soft); color: var(--danger-text); }
+  .ctx-item.danger:hover svg.i, .ctx-item.danger.active svg.i { color: var(--danger-text); }
+  .ctx-item[disabled], .ctx-item[disabled]:hover { color: var(--text-off); background: transparent; cursor: default; }
+  .ctx-item[disabled] svg.i { color: var(--text-off); }
+  .ctx-sep { height: 1px; flex: none; background: var(--line); margin: 4px 6px; }
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
   .view.enter { animation: view-in .16s ease-out; }
   @keyframes view-in { from { opacity: 0; transform: translateY(3px); } }
@@ -272,6 +290,7 @@
   <div class="rail-spacer" id="railSpacer"></div>
   <button class="nav" id="railSettings" title="Cài đặt (Ctrl+,)" aria-label="Cài đặt" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="lbl">Cài đặt</span></button>
 </nav>
+<div class="ctx" id="ctx" role="menu" aria-label="Menu"><div class="ctx-title" id="ctxTitle"></div><div id="ctxItems"></div></div>
 <div class="main" id="main">
   <header class="titlebar" id="bar">
     <button class="back-btn" id="caseBack" title="Quay lại danh sách (Alt+←)" aria-label="Quay lại danh sách thông báo" hidden><svg class="i sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span class="lbl">Quay lại</span></button>
@@ -360,6 +379,7 @@
   var panePinned = false;
 
   function post(command) {
+    if (isMock && MODE === 'menu') { if (window.console) console.info('[mock] lệnh menu', JSON.stringify(command)); return; }
     if (isMock) { mockHandle(command); return; }
     window.ipc.postMessage(JSON.stringify(command));
   }
@@ -492,6 +512,78 @@
     return 'chat';
   }
 
+  // ---- menu chuột phải ----
+  // Toạ độ màn hình vật lý của chỗ bấm (cùng cách tính với kéo mục ra ngoài để tách cửa sổ).
+  function openMenuAt(event, command) {
+    var ratio = window.devicePixelRatio || 1;
+    command.x = Math.round(event.screenX * ratio);
+    command.y = Math.round(event.screenY * ratio);
+    post(command);
+  }
+  // Không hiện menu mặc định của WebView2 (Tải lại, In, Kiểm tra…) ở trang nội bộ; ô nhập vẫn có menu Cắt/Chép/Dán.
+  document.addEventListener('contextmenu', function (event) {
+    var target = event.target;
+    if (target && target.closest && target.closest('input, textarea, [contenteditable="true"]')) return;
+    event.preventDefault();
+  });
+
+  // Chế độ `menu`: app gửi `{title, items:[{label, icon, separator, checked, disabled, danger}]}`; trang chỉ trả lại vị trí mục được chọn.
+  var menuItems = [];
+  var menuIndex = -1;
+  function menuPick(index) {
+    var button = menuItems[index];
+    if (!button || button.disabled) return;
+    post({ cmd: 'menuPick', index: index });
+  }
+  function menuFocus(index, dir) {
+    var count = menuItems.length;
+    if (!count) return;
+    for (var step = 0; step < count; step++) {
+      var i = ((index % count) + count) % count;
+      if (!menuItems[i].disabled) {
+        menuIndex = i;
+        menuItems.forEach(function (button, n) { button.classList.toggle('active', n === i); });
+        menuItems[i].focus();
+        return;
+      }
+      index += dir || 1;
+    }
+  }
+  function renderMenu(data) {
+    var box = $('ctxItems');
+    box.textContent = '';
+    menuItems = [];
+    menuIndex = -1;
+    $('ctxTitle').textContent = String((data && data.title) || '');
+    ((data && Array.isArray(data.items)) ? data.items : []).forEach(function (item, index) {
+      if (item.separator && index > 0) box.appendChild(el('div', { class: 'ctx-sep', role: 'separator' }));
+      var icon = item.checked === true ? '<span class="tick">' + ICONS.check + '</span>' : (ICONS[item.icon] || '');
+      var button = el('button', {
+        class: 'ctx-item' + (item.danger ? ' danger' : ''), role: item.checked === true || item.checked === false ? 'menuitemcheckbox' : 'menuitem',
+        'aria-checked': item.checked === true || item.checked === false ? String(item.checked) : null,
+        disabled: item.disabled === true, tabindex: '-1',
+        onclick: function () { menuPick(index); },
+        onmouseenter: function () { if (!button.disabled) { menuIndex = index; menuItems.forEach(function (b, i) { b.classList.toggle('active', i === index); }); } }
+      }, [el('span', { html: icon, style: 'display:contents' }), el('span', { class: 'lbl', text: String(item.label || '') })]);
+      menuItems.push(button);
+      box.appendChild(button);
+    });
+    menuFocus(0, 1);
+  }
+  if (MODE === 'menu') {
+    document.documentElement.style.background = '#ffffff';
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') { event.preventDefault(); post({ cmd: 'menuClose' }); return; }
+      if (event.key === 'ArrowDown') { event.preventDefault(); menuFocus(menuIndex + 1, 1); return; }
+      if (event.key === 'ArrowUp') { event.preventDefault(); menuFocus(menuIndex - 1, -1); return; }
+      if (event.key === 'Home') { event.preventDefault(); menuFocus(0, 1); return; }
+      if (event.key === 'End') { event.preventDefault(); menuFocus(menuItems.length - 1, -1); return; }
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); menuPick(menuIndex); }
+    }, true);
+    // Bấm ra ngoài menu (cửa sổ khác, ứng dụng khác): đóng.
+    window.addEventListener('blur', function () { if (menuItems.length) post({ cmd: 'menuClose' }); });
+  }
+
   // ---- thanh điều hướng trái (chế độ rail) ----
   var navButtons = {};
   function buildRail() {
@@ -517,6 +609,12 @@
         if (!outside || (event.dataTransfer && event.dataTransfer.dropEffect !== 'none')) return;
         var ratio = window.devicePixelRatio || 1;
         post({ cmd: 'detach', tab: t.id, x: Math.round(event.screenX * ratio), y: Math.round(event.screenY * ratio) });
+      });
+      // Bấm phải: menu của khu (Mở, Tách ra cửa sổ riêng / Gộp vào trợ lý, Mở trên trình duyệt, Đánh dấu tất cả đã đọc). App vẽ menu ở
+      // cửa sổ bật riêng (thanh điều hướng chỉ rộng 72 nên menu vẽ ở đây sẽ bị cắt).
+      button.addEventListener('contextmenu', function (event) {
+        event.preventDefault();
+        openMenuAt(event, { cmd: 'navMenu', tab: t.id });
       });
       navButtons[t.id] = { button: button, count: count, mark: mark, index: index };
       box.appendChild(button);
@@ -605,6 +703,7 @@
     }
     setButton('openWeb', 'external', inCase ? 'Mở trang này trên trình duyệt' : 'Mở trên trình duyệt');
     var pin = $('pinBtn');
+    if (MODE === 'pane' && p && Array.isArray(p.panesPinned)) panePinned = p.panesPinned.indexOf(PANE) >= 0;
     var pinned = MODE === 'pane' ? panePinned : !!(p && p.pinned === true);
     pin.hidden = MODE !== 'pane' && !p;
     pin.setAttribute('aria-pressed', String(pinned));
@@ -1146,6 +1245,13 @@
     if (event.detail === 2) { post({ cmd: 'toggleLarge' }); return; }
     post({ cmd: 'dragStart' });
   });
+  // Bấm phải thanh tiêu đề: cửa sổ tách → menu của cửa sổ (Gộp, Luôn nằm trên, Thu nhỏ, Phóng to, Đóng…); khung → menu của khu đang xem.
+  $('bar').addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+    if (!state) return;
+    if (MODE === 'pane') openMenuAt(event, { cmd: 'paneMenu' });
+    else if (MODE === 'main' && !openCase()) openMenuAt(event, { cmd: 'navMenu', tab: tab });
+  });
   window.addEventListener('resize', function () { closePopover(); if (MODE === 'rail') render(); });
 
   function switchRequest() { var r = state && state.switchRequest; return r && typeof r === 'object' ? r : null; }
@@ -1199,6 +1305,7 @@
 
   function listVisible() { return !$('notif').hidden && !$('listHead').hidden && (MODE !== 'rail' || document.body.classList.contains('with-side')); }
   document.addEventListener('keydown', function (event) {
+    if (MODE === 'menu') return;
     var key = event.key;
     var ctrl = event.ctrlKey || event.metaKey;
     if (switchRequest() && MODE !== 'pane') { if (key === 'Escape') event.preventDefault(); return; }
@@ -1221,12 +1328,15 @@
     post({ cmd: 'collapse' });
   });
 
-  window.assistant = { update: function (snapshot) {
-    if (!snapshot || typeof snapshot !== 'object') return;
-    state = normalize(snapshot);
-    adoptPanel();
-    render();
-  } };
+  window.assistant = {
+    update: function (snapshot) {
+      if (!snapshot || typeof snapshot !== 'object' || MODE === 'menu') return;
+      state = normalize(snapshot);
+      adoptPanel();
+      render();
+    },
+    menu: function (data) { if (MODE === 'menu') renderMenu(data); }
+  };
 
   // ---- dữ liệu giả để xem giao diện trong trình duyệt (?mock=1) ----
   function mockPush() {
@@ -1260,6 +1370,7 @@
     if (window.console) console.info('[mock] lệnh', JSON.stringify(command));
     function each(fn) { m.categories.forEach(function (c) { (c.all || c.items).forEach(function (i) { fn(c, i); }); }); }
     if (command.cmd === 'search') m.query = command;
+    if (command.cmd === 'navMenu' || command.cmd === 'paneMenu') console.info('[mock] app mở menu chuột phải tại', command.x, command.y);
     if (command.cmd === 'markAll') each(function (c, i) { if (c.id === command.category) i.read = true; });
     if (command.cmd === 'open') {
       each(function (c, i) { if (i.id === command.id) i.read = true; });
@@ -1323,7 +1434,15 @@
     };
   }
 
-  if (isMock) {
+  if (isMock && MODE === 'menu') {
+    renderMenu({ title: 'Chat nội bộ', items: [
+      { label: 'Mở chat nội bộ', icon: 'chat' }, { label: 'Tách ra cửa sổ riêng', icon: 'detach' },
+      { label: 'Mở trên trình duyệt', icon: 'external', separator: true },
+      { label: 'Luôn nằm trên các cửa sổ khác', icon: 'pin', checked: true, separator: true },
+      { label: 'Đánh dấu tất cả đã đọc', icon: 'check', disabled: true, separator: true },
+      { label: 'Đóng cửa sổ', icon: 'close', danger: true, separator: true }
+    ] });
+  } else if (isMock) {
     var m = window.__mock = mockData();
     var scenario = params.get('scenario') || '';
     if (scenario === 'unlinked') m.linked = false;
