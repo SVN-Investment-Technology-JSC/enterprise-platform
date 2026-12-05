@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ChatMessageView } from '@enterprise-platform/contracts-chat';
-import { closeContextMenu, ContextMenuRoot, contextMenuHandler } from '@enterprise-platform/shared-ui';
+import { closeContextMenu, ContextMenuRoot, contextMenuHandler } from '@enterprise-platform/shared-ui/context-menu';
 import { ChatContextMenuBridge, shareMessageBody } from './chat-context-menu-bridge';
 import { OPEN_CHAT_EVENT } from './chat-context';
 import { ConversationRow } from './conversation-row';

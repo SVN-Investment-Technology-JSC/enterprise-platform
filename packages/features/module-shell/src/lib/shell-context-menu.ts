@@ -1,6 +1,6 @@
 'use client';
 
-import { registerContextMenuCapability, useGlobalContextMenu, type ContextMenuItem } from '@enterprise-platform/shared-ui';
+import { registerContextMenuCapability, useGlobalContextMenu, type ContextMenuItem } from '@enterprise-platform/shared-ui/context-menu';
 import { useEffect } from 'react';
 import type { ModuleNavItem } from './module-shell.types';
 

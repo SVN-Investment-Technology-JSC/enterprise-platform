@@ -1,6 +1,6 @@
 'use client';
 
-import { ContextMenuPopup } from '@enterprise-platform/shared-ui';
+import { ContextMenuPopup } from '@enterprise-platform/shared-ui/context-menu';
 import { useMemo } from 'react';
 import type { MenuItemSpec } from './conversation-prefs';
 

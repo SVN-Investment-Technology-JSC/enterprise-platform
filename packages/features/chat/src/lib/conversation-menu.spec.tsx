@@ -97,14 +97,14 @@ describe('ConversationMenu', () => {
   });
 
   it('dịch vào trong khi toạ độ sát mép màn hình', () => {
-    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, value: 232 });
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 200 });
+    const spy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 232, height: 200, top: 0, left: 0, right: 232, bottom: 200, x: 0, y: 0, toJSON: () => ({}),
+    });
     const { items } = make();
     render(<ConversationMenu x={window.innerWidth - 5} y={window.innerHeight - 5} items={items} label="Tuỳ chọn" onClose={jest.fn()} />);
-    const box = screen.getByRole('menu').parentElement as HTMLElement;
+    const box = screen.getByRole('menu');
     expect(parseFloat(box.style.left)).toBeLessThanOrEqual(window.innerWidth - 232);
     expect(parseFloat(box.style.top)).toBeLessThanOrEqual(window.innerHeight - 200);
-    delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetWidth'];
-    delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetHeight'];
+    spy.mockRestore();
   });
 });

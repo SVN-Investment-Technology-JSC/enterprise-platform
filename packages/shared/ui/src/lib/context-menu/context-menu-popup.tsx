@@ -110,7 +110,7 @@ function Panel({ sections, label, anchor, onPick, onBack, onTab }: PanelProps) {
     if (position) itemRefs.current[active]?.focus({ preventScroll: true });
   }, [active, position]);
 
-  const move = (step: number) => setActive((index) => (index + step + items.length) % items.length);
+  const move = (from: number, step: number) => setActive((from + step + items.length) % items.length);
 
   const openSub = (index: number) => {
     setActive(index);
@@ -120,15 +120,18 @@ function Panel({ sections, label, anchor, onPick, onBack, onTab }: PanelProps) {
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     // Phím trong menu con do chính menu con xử lý.
     if (!ref.current?.contains(event.target as Node)) return;
-    const item = items[active];
+    // Mục đang giữ focus (có thể khác `active` nếu focus được đặt từ ngoài), không thì mục đang chọn.
+    const focused = itemRefs.current.indexOf(event.target as HTMLButtonElement);
+    const current = focused >= 0 ? focused : active;
+    const item = items[current];
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        move(1);
+        move(current, 1);
         return;
       case 'ArrowUp':
         event.preventDefault();
-        move(-1);
+        move(current, -1);
         return;
       case 'Home':
         event.preventDefault();
@@ -141,7 +144,7 @@ function Panel({ sections, label, anchor, onPick, onBack, onTab }: PanelProps) {
       case 'ArrowRight':
         if (item?.children?.length && !item.disabled) {
           event.preventDefault();
-          openSub(active);
+          openSub(current);
         }
         return;
       case 'ArrowLeft':
@@ -167,7 +170,7 @@ function Panel({ sections, label, anchor, onPick, onBack, onTab }: PanelProps) {
     if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const now = Date.now();
       typed.current = { text: (now - typed.current.at < 700 ? typed.current.text : '') + foldForSearch(event.key), at: now };
-      const start = typed.current.text.length > 1 ? active : active + 1;
+      const start = typed.current.text.length > 1 ? current : current + 1;
       for (let step = 0; step < items.length; step += 1) {
         const index = (start + step) % items.length;
         if (foldForSearch(items[index].label).startsWith(typed.current.text)) {

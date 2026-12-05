@@ -1,7 +1,8 @@
 'use client';
 
 import { ASSISTANT_MESSAGE, isAssistantFrameMessage } from '@enterprise-platform/contracts-assistant';
-import { AppIcon, authFetch, useGlobalContextMenu, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { AppIcon, authFetch, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { useGlobalContextMenu } from '@enterprise-platform/shared-ui/context-menu';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './assistant-launcher.module.scss';
 import { ASSISTANT_MODULE_KEY } from './launcher-only-modules';

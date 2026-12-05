@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from '@enterprise-platform/shared-ui';
+import type { ContextMenuItem } from '@enterprise-platform/shared-ui/context-menu';
 
 /**
  * Tuỳ chọn riêng của người dùng cho một cuộc trò chuyện (ghim, tắt thông báo có hạn, đánh dấu chưa đọc) và các hàm thuần dùng

@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { closeContextMenu, ContextMenuRoot } from '@enterprise-platform/shared-ui';
+import { closeContextMenu, ContextMenuRoot } from '@enterprise-platform/shared-ui/context-menu';
 import { useShellContextMenu } from './shell-context-menu';
 
 function Shell({ onViewChange, onQuickSearch }: { onViewChange: (id: 'a' | 'b' | 'c') => void; onQuickSearch?: () => void }) {

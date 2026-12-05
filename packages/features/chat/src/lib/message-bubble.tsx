@@ -8,7 +8,8 @@ import {
   type ChatMessageView,
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
-import { addContextMenuSection, isContextMenuRootActive, Popconfirm } from '@enterprise-platform/shared-ui';
+import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';

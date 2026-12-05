@@ -1,6 +1,6 @@
 'use client';
 
-import { registerContextMenuCapability } from '@enterprise-platform/shared-ui';
+import { registerContextMenuCapability } from '@enterprise-platform/shared-ui/context-menu';
 import { useEffect, useState } from 'react';
 import { chatApi } from './chat-api';
 import { openChat } from './chat-context';

@@ -67,6 +67,11 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+/** Ứng dụng đã gắn `ContextMenuRoot` chưa: thành phần cũ dùng để chọn góp vào menu chung hay tự mở hộp menu của mình. */
+export function isContextMenuRootActive(): boolean {
+  return activeRoots > 0;
+}
+
 export function closeContextMenu(): void {
   if (state) setState(null);
 }

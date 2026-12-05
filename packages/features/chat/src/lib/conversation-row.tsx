@@ -1,6 +1,6 @@
 'use client';
 
-import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui';
+import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { MoreHorizontal } from 'lucide-react';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import styles from './chat.module.scss';
