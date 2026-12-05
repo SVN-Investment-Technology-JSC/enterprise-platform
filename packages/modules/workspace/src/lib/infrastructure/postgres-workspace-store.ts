@@ -163,6 +163,8 @@ import type {
   StandaloneProcedureOutcomeRules,
   ReportAnalyticsQuery,
   ReportItemsQuery,
+  ProjectChatReportQuery,
+  ProjectChatReportRow,
   ReportScopeFilter,
   StandaloneTaskCreateModel,
   StandaloneTaskProcedureOutcome,
@@ -5018,7 +5020,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       scope: ReportScopeFilter,
     ): Promise<string[]> => {
       const pool = await this.poolFor(tenantId);
-      const where: string[] = [`p.status <> 'cancelled'`];
+      const where: string[] = scope.includeCancelled ? ['TRUE'] : [`p.status <> 'cancelled'`];
       const values: unknown[] = [];
 
       if (scope.level !== 'tenant') {
@@ -5055,6 +5057,66 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         values,
       );
       return result.rows.map((row) => row.id);
+    },
+
+    projectChatMessages: async (tenantId: string, query: ProjectChatReportQuery): Promise<ProjectChatReportRow[]> => {
+      if (query.projectIds.length === 0) return [];
+      const pool = await this.poolFor(tenantId);
+      const values: unknown[] = [query.projectIds, query.timezone, query.fromDay, query.toDay];
+      const bind = (value: unknown) => {
+        values.push(value);
+        return '$' + values.length;
+      };
+      // Gốc là TẬP DỰ ÁN (đã qua hàng rào phạm vi). Trạng thái và kỳ thực hiện chọn DỰ ÁN; kỳ nhắn tin chỉ chọn TIN.
+      const projectWhere = ['p.id = ANY($1::uuid[])'];
+      if (query.statuses.length > 0) projectWhere.push(`p.status = ANY(${bind(query.statuses)}::text[])`);
+      // Thời gian thực hiện giao với kỳ; thiếu ngày bắt đầu/kết thúc là mở về phía đó.
+      if (query.projectToDay) projectWhere.push(`(p.start_date IS NULL OR p.start_date <= ${bind(query.projectToDay)}::date)`);
+      if (query.projectFromDay) projectWhere.push(`(p.end_date IS NULL OR p.end_date >= ${bind(query.projectFromDay)}::date)`);
+      // Điều kiện của TIN: chưa xoá, nhắn trong kỳ (theo ngày ở múi giờ tenant), đúng người nhắn nếu có lọc.
+      const messageWhere = ['NOT m.is_deleted', '(m.created_at AT TIME ZONE $2)::date BETWEEN $3::date AND $4::date'];
+      if (query.senderUserId) messageWhere.push(`m.created_by = ${bind(query.senderUserId)}::uuid`);
+      const limit = bind(Math.max(1, Math.floor(query.limit)));
+      const hasAttachment = `(m.attachment_document_id IS NOT NULL OR COALESCE(cardinality(m.attachment_document_ids), 0) > 0)`;
+      const projectColumns = `p.id AS project_id, p.code, p.name, COALESCE(trim(p.project_type), '') AS project_type, p.status,
+             p.contract_value, p.created_by AS project_created_by, p.org_unit_id`;
+      // Lọc theo người nhắn thì chỉ giữ dự án CÓ tin của họ (không còn dòng trống); không lọc thì dự án không có tin vẫn hiện.
+      const onlyWithMessage = query.senderUserId ? ' AND m.id IS NOT NULL' : '';
+      // Kênh "Chung của dự án" là kênh `project` của chính dự án đó (kênh công việc là `work_item`, không lấy).
+      const sql = query.latestOnly
+        ? `SELECT ${projectColumns}, m.id, m.created_at, m.created_by, m.body, m.has_attachment
+             FROM workspace_schema.projects p
+             LEFT JOIN LATERAL (
+               SELECT m.id, m.created_at, m.created_by, m.body, ${hasAttachment} AS has_attachment
+                 FROM workspace_schema.chat_channels c
+                 JOIN workspace_schema.chat_messages m ON m.channel_id = c.id
+                WHERE c.entity_type = 'project' AND c.entity_id = p.id AND ${messageWhere.join(' AND ')}
+                ORDER BY m.created_at DESC, m.id DESC
+                LIMIT 1) m ON true
+            WHERE ${projectWhere.join(' AND ')}${onlyWithMessage}
+            ORDER BY p.code LIMIT ${limit}`
+        : `SELECT ${projectColumns}, m.id, m.created_at, m.created_by, m.body, ${hasAttachment} AS has_attachment
+             FROM workspace_schema.projects p
+             LEFT JOIN workspace_schema.chat_channels c ON c.entity_type = 'project' AND c.entity_id = p.id
+             LEFT JOIN workspace_schema.chat_messages m ON m.channel_id = c.id AND ${messageWhere.join(' AND ')}
+            WHERE ${projectWhere.join(' AND ')}${onlyWithMessage}
+            ORDER BY p.code, m.created_at, m.id LIMIT ${limit}`;
+      const result = await pool.query<Row>(sql, values);
+      return result.rows.map((row) => ({
+        messageId: row.id ? str(row.id) : null,
+        createdAt: row.created_at ? new Date(row.created_at as string | Date).toISOString() : null,
+        projectId: str(row.project_id),
+        projectCode: str(row.code),
+        projectName: str(row.name),
+        projectType: str(row.project_type),
+        projectStatus: str(row.status),
+        contractValue: row.contract_value === null || row.contract_value === undefined ? null : Number(row.contract_value),
+        projectCreatedBy: row.project_created_by ? str(row.project_created_by) : null,
+        projectOrgUnitId: row.org_unit_id ? str(row.org_unit_id) : null,
+        senderUserId: row.created_by ? str(row.created_by) : null,
+        body: row.body ? str(row.body) : '',
+        hasAttachment: row.has_attachment === true,
+      }));
     },
 
     myBlock: async (tenantId: string, userId: string, from: Date, to: Date, today: string) => {

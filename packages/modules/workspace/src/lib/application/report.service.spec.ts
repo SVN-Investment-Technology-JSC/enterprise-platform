@@ -142,6 +142,32 @@ describe('ReportService — phạm vi theo vai trò', () => {
   });
 });
 
+describe('ReportService — quyền workspace.report.all cho báo cáo riêng', () => {
+  const holder = { ...actor('u-holder'), canViewAllReports: true };
+
+  it('báo cáo riêng của người giữ quyền lấy toàn tenant, không bị ép về chính họ', async () => {
+    const { store, seen } = makeStore({ managedProjects: [] });
+    const scope = await new ReportService(store).customScope(holder, { userId: 'u-other' });
+    expect(scope.level).toBe('tenant');
+    expect(seen.scopeCalls[0]?.level).toBe('tenant');
+    // Không còn bị ép về chính mình: chọn nhân viên nào thì lọc theo người đó.
+    expect(scope.userId).toBe('u-other');
+  });
+
+  it('người không giữ quyền vẫn bị thu hẹp như cũ (self ép về chính họ)', async () => {
+    const { store } = makeStore({ managedProjects: [] });
+    const scope = await new ReportService(store).customScope(actor('u-member'), { userId: 'u-other' });
+    expect(scope.level).toBe('self');
+    expect(scope.userId).toBe('u-member');
+  });
+
+  it('quyền này không đổi báo cáo chuẩn: bundle vẫn theo vai trong dự án', async () => {
+    const { store } = makeStore({ managedProjects: [] });
+    const bundle = await new ReportService(store).bundle(holder, {});
+    expect(bundle.scope.level).toBe('self');
+  });
+});
+
 describe('ReportService — số liệu người khác', () => {
   it('mức self kẹp hai bảng chi tiết về chính người gọi', async () => {
     const { store, seen } = makeStore({ managedProjects: [] });

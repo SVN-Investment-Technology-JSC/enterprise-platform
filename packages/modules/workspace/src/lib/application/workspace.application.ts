@@ -42,6 +42,11 @@ export interface WorkspaceActor {
    * dùng chung hay xoá tài liệu. Vắng thì coi là không có.
    */
   readonly canAdminProjects?: boolean;
+  /**
+   * Báo cáo riêng của tenant lấy mọi dự án thay vì chỉ dự án người này quản lý hoặc tham gia (`workspace.report.all`).
+   * Chỉ mở rộng phạm vi ĐỌC của báo cáo riêng: không cho xem hay sửa dự án ở nơi khác.
+   */
+  readonly canViewAllReports?: boolean;
 }
 
 /** Trạng thái cài đặt module cho tenant đang đăng nhập. */
@@ -69,6 +74,7 @@ export interface WorkspaceStatus {
     readonly canReadFinance?: boolean;
     readonly canReadDocuments?: boolean;
     readonly canAdminProjects: boolean;
+    readonly canViewAllReports?: boolean;
     /**
      * Tenant bật Bán hàng (D1): khách hàng do Bán hàng quản lý, màn khách hàng
      * Workspace chỉ đọc và form dự án tra khách ở Bán hàng.
@@ -110,6 +116,7 @@ export class WorkspaceApplication {
         canReadFinance: actor.isTenantAdmin || actor.canReadFinance === true,
         canReadDocuments: actor.isTenantAdmin || actor.canReadDocuments === true,
         canAdminProjects: actor.canAdminProjects === true,
+        canViewAllReports: actor.isTenantAdmin || actor.canAdminProjects === true || actor.canViewAllReports === true,
         customersManagedByCrm: (await this.crmSource?.enabled(actor.tenantId)) === true,
       },
     };

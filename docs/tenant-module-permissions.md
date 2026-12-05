@@ -70,6 +70,7 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 |---|---|
 | `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete` | Cấp theo loại phiếu. Áp dụng cho Xóa hoặc Hủy trước khi ghi sổ, gồm phiếu có nguồn nếu đủ điều kiện nghiệp vụ. Người lập hoặc người duyệt vẫn phải đủ quyền theo luồng hiện hành. Phiếu đã ghi sổ dùng quyền đảo. |
 | `workspace.project.delete` | Chuyển dự án sang trạng thái Đã hủy. Cần quyền ghi và thẩm quyền hủy dự án như trước. |
+| `workspace.report.all` | Xem và xuất báo cáo riêng của tenant (ví dụ Báo cáo Savina) cho toàn bộ dự án, không bị thu hẹp theo vai trò trong dự án. Chỉ đọc; không đổi báo cáo chuẩn. Cấp đích danh, `workspace.manage` không kéo theo. |
 | `workspace.work_item.delete` | **Không còn tác dụng** (giữ trong danh mục để không vỡ phân quyền đã lưu). Xoá hẳn công việc chỉ xét VAI: trong dự án là `work_item.delete` của vai (mặc định Chủ nhiệm; tenant bật thêm cho vai khác như Quản lý), công việc lẻ ngoài dự án là người giao việc. |
 
 ## Quyền xử lý phiếu có nguồn và hủy hiệu lực

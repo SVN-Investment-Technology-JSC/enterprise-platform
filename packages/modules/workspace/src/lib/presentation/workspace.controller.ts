@@ -48,6 +48,7 @@ import type {
   RespondToEventRequest,
   SaveProjectArchiveSettingsRequest,
   SaveProjectCodeRuleRequest,
+  SaveCustomReportSettingsRequest,
   SaveWorkspaceLabelSettingsRequest,
   SaveProjectGroupRequest,
   SaveProjectRoleRequest,
@@ -91,6 +92,7 @@ import { ProjectRequestService } from '../application/project-request.service.js
 import { WorkdayRuleService } from '../application/workday-rule.service.js';
 import { InternalLookupService } from '../application/internal-lookup.service.js';
 import { MyWorkService } from '../application/my-work.service.js';
+import { CustomReportService } from '../application/custom-report.service.js';
 import { ReportService } from '../application/report.service.js';
 import { StandaloneTaskService } from '../application/standalone-task.service.js';
 import { WorkspaceError } from '../domain/workspace.error.js';
@@ -138,6 +140,7 @@ export class WorkspaceController {
     private readonly documents: DocumentService,
     private readonly myWorkService: MyWorkService,
     private readonly reportService: ReportService,
+    private readonly customReports: CustomReportService,
     private readonly externalRefs: ExternalReferenceService,
     private readonly finance: FinanceService,
     private readonly directory: DirectoryService,
@@ -1537,6 +1540,52 @@ export class WorkspaceController {
   ) {
     return this.execute(() =>
       this.reportService.bundle(this.actor(request), { from, to, projectIds, groups, tagIds, userId }),
+    );
+  }
+
+  /** Báo cáo riêng của công ty (đã bật cho tenant và người gọi được xem). Nội dung từng báo cáo là code ở server. */
+  @Get('custom-reports')
+  customReportList(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.customReports.list(this.actor(request)).then((items) => ({ items })));
+  }
+
+  /** Cài đặt bật/tắt báo cáo riêng: ai cũng đọc được danh mục, quản trị sửa. Đặt TRƯỚC `custom-reports/:key` để không bị nuốt. */
+  @Get('custom-report-settings')
+  customReportSettings(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.customReports.settings(this.actor(request)));
+  }
+
+  @Put('custom-report-settings')
+  saveCustomReportSettings(@Req() request: WorkspaceRequest, @Body() body: SaveCustomReportSettingsRequest) {
+    return this.execute(() => this.customReports.save(this.actor(request), body));
+  }
+
+  @Get('custom-reports/:key')
+  customReport(
+    @Req() request: WorkspaceRequest,
+    @Param('key') key: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('projectIds') projectIds?: string,
+    @Query('groups') groups?: string,
+    @Query('statuses') statuses?: string,
+    @Query('latest') latest?: string,
+    @Query('projectFrom') projectFrom?: string,
+    @Query('projectTo') projectTo?: string,
+    @Query('userId') userId?: string,
+  ) {
+    return this.execute(() =>
+      this.customReports.run(this.actor(request), key, {
+        from,
+        to,
+        projectIds,
+        groups,
+        statuses,
+        latest,
+        projectFrom,
+        projectTo,
+        userId,
+      }),
     );
   }
 
