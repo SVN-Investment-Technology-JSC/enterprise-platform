@@ -22,6 +22,14 @@ export interface WorkInboxState {
   readonly available: boolean;
   readonly loaded: boolean;
   readonly items: readonly WorkInboxItem[];
+  /**
+   * Tra một kênh theo id, KỂ CẢ kênh không nằm trong trang đầu của hộp thư (danh sách bên trái phân trang và lọc riêng nên có thể đang
+   * hiện kênh mà `items` chưa có). Khung chat cần loại kênh (`project` hay `work_item`) để gọi đúng đường dẫn: tra hụt là coi kênh
+   * chung của dự án như công việc và máy chủ báo "Công việc … không tồn tại".
+   */
+  readonly find: (workItemId: string) => WorkInboxItem | undefined;
+  /** Ghi nhớ các kênh đang hiện trong danh sách (đã phân trang/lọc) để `find` tra được. */
+  readonly remember: (items: readonly WorkInboxItem[]) => void;
   /** Tăng mỗi lần hộp thư tải lại xong (tín hiệu realtime, đổi tuỳ chọn...): danh sách phân trang nghe để tải lại đúng trang đang xem. */
   readonly refreshTick: number;
   readonly unread: WorkInboxUnread;
@@ -68,6 +76,10 @@ export function useWorkInbox(options: {
   const [available, setAvailable] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [items, setItems] = useState<readonly WorkInboxItem[]>([]);
+  const known = useRef(new Map<string, WorkInboxItem>());
+  const remember = useCallback((list: readonly WorkInboxItem[]) => {
+    for (const item of list) known.current.set(item.workItemId, item);
+  }, []);
   const [unread, setUnread] = useState<WorkInboxUnread>(NO_UNREAD);
   const [hasMore, setHasMore] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -88,6 +100,7 @@ export function useWorkInbox(options: {
       const [page, counts] = await Promise.all([workChatApi.inbox(), workChatApi.unread()]);
       if (!Array.isArray(page?.items)) throw new Error('Không tải được trao đổi công việc.');
       setItems(page.items);
+      remember(page.items);
       setHasMore(page.hasMore);
       nextBefore.current = page.nextBefore;
       setUnread(counts ?? NO_UNREAD);
@@ -281,5 +294,7 @@ export function useWorkInbox(options: {
     [removeLocal, schedule],
   );
 
-  return { available, loaded, items, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, markAsRead, markAllAsRead, deleteConversation };
+  const find = useCallback((workItemId: string) => items.find((item) => item.workItemId === workItemId) ?? known.current.get(workItemId), [items]);
+
+  return { available, loaded, items, find, remember, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, markAsRead, markAllAsRead, deleteConversation };
 }

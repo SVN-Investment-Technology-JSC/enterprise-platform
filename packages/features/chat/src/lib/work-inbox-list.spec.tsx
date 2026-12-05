@@ -75,6 +75,8 @@ jest.mock('./chat-context', () => ({
     me: { userId: 'aaaaaaaa-0000-4000-8000-000000000001' },
     work: {
       items: mockItems,
+      find: (id: string) => (mockItems as readonly { workItemId: string }[]).find((item) => item.workItemId === id),
+      remember: jest.fn(),
       loaded: true,
       refreshTick: 0,
       hasMore: false,
