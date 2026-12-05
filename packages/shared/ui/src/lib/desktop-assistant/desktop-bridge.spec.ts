@@ -62,6 +62,18 @@ describe('cầu nối trợ lý: tin từ app', () => {
   });
 });
 
+describe('cầu nối trợ lý: tin doc-drag (kéo tài liệu giữa hai trang)', () => {
+  const P = '11111111-1111-4111-8111-111111111111';
+  const D = '22222222-2222-4222-8222-222222222222';
+  it('nhận chuỗi ep-doc hợp lệ, null/rỗng là hết kéo, chuỗi lạ bị bỏ', () => {
+    expect(parseHostMessage({ type: 'doc-drag', payload: `ep-doc:${P}:${D}` })).toEqual({ type: 'doc-drag', payload: `ep-doc:${P}:${D}` });
+    expect(parseHostMessage({ type: 'doc-drag', payload: null })).toEqual({ type: 'doc-drag', payload: null });
+    expect(parseHostMessage({ type: 'doc-drag' })).toEqual({ type: 'doc-drag', payload: null });
+    expect(parseHostMessage({ type: 'doc-drag', payload: 'javascript:alert(1)' })).toBeNull();
+    expect(parseHostMessage({ type: 'doc-drag', payload: 5 })).toBeNull();
+  });
+});
+
 describe('cầu nối trợ lý: tham số trang', () => {
   it('đọc tab, id, embed, expired; id sai dạng bị bỏ', () => {
     expect(parseChatLocation(`?tab=internal&conversation=${C}&embed=1`)).toEqual({ target: { tab: 'internal', conversation: C }, embed: true, expired: false });
@@ -149,3 +161,12 @@ describe('cầu nối trợ lý: công việc để hiện chi tiết (work-deta
   });
 });
 
+
+describe('tab Trợ lý AI của trang chat trợ lý', () => {
+  it('đọc tab=assistant từ địa chỉ và tin open của app; ghi lại vào địa chỉ', () => {
+    const { parseChatLocation, parseHostMessage, chatSearch } = jest.requireActual('./desktop-bridge') as typeof import('./desktop-bridge');
+    expect(parseChatLocation('?tab=assistant&embed=1').target).toEqual({ tab: 'assistant' });
+    expect(parseHostMessage({ type: 'open', tab: 'assistant', conversation: 'x' })).toEqual({ type: 'open', tab: 'assistant' });
+    expect(chatSearch({ tab: 'assistant' }, true)).toBe('?tab=assistant&embed=1');
+  });
+});

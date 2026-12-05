@@ -5,6 +5,8 @@ use serde_json::Value;
 
 use crate::model::Category;
 use crate::panel::Tab;
+use crate::route::KINDS;
+use crate::search::{Query, ReadFilter, MAX_QUERY};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiCommand {
@@ -57,6 +59,15 @@ pub enum UiCommand {
     SetShake(bool),
     /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
     ConfirmSwitch(bool),
+    /// Ô tìm / bộ lọc của danh sách: `{cmd:'search', category, text, kind?, read?: 'all'|'unread'|'read'}`.
+    Search(Category, Query),
+    /// Tách một khu ra cửa sổ riêng (nút "Tách ra cửa sổ riêng" hoặc kéo mục ở thanh điều hướng ra ngoài: `at` = chỗ thả, toạ độ màn
+    /// hình vật lý).
+    Detach { tab: Tab, at: Option<(i32, i32)> },
+    /// Gộp cửa sổ tách của khu này vào lại khung.
+    Attach(Tab),
+    /// Thu nhỏ cửa sổ xuống thanh tác vụ (cửa sổ tách riêng).
+    Minimize,
 }
 
 pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
@@ -98,6 +109,27 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "closeCase" => UiCommand::CloseCase,
         "setShake" => UiCommand::SetShake(value.get("enabled")?.as_bool()?),
         "confirmSwitch" => UiCommand::ConfirmSwitch(value.get("accept")?.as_bool()?),
+        "detach" => {
+            let tab = Tab::parse(value.get("tab")?.as_str()?)?;
+            let coordinate = |key: &str| value.get(key).and_then(Value::as_f64).filter(|v| v.is_finite() && v.abs() < 1e6).map(|v| v.round() as i32);
+            let at = match (coordinate("x"), coordinate("y")) {
+                (Some(x), Some(y)) => Some((x, y)),
+                _ => None,
+            };
+            UiCommand::Detach { tab, at }
+        }
+        "attach" => UiCommand::Attach(Tab::parse(value.get("tab")?.as_str()?)?),
+        "minimize" => UiCommand::Minimize,
+        "search" => {
+            let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+            let text: String = text.chars().filter(|c| !c.is_control()).take(MAX_QUERY).collect();
+            let kind = match value.get("kind").and_then(Value::as_str) {
+                None | Some("") | Some("all") => None,
+                Some(kind) => Some(KINDS.iter().find(|(id, _)| *id == kind)?.0.to_owned()),
+            };
+            let read = ReadFilter::parse(value.get("read").and_then(Value::as_str).unwrap_or("all"))?;
+            UiCommand::Search(category()?, Query { text, kind, read })
+        }
         _ => return None,
     })
 }
@@ -130,6 +162,33 @@ mod tests {
         ] {
             assert_eq!(parse_ui_command(&format!(r#"{{"cmd":"{text}"}}"#)), Some(command));
         }
+    }
+
+    #[test]
+    fn lenh_tach_gop_cua_so() {
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"internal"}"#), Some(UiCommand::Detach { tab: Tab::Internal, at: None }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"assistant","x":1200.4,"y":-30}"#), Some(UiCommand::Detach { tab: Tab::Assistant, at: Some((1200, -30)) }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"work","x":1e9,"y":1}"#), Some(UiCommand::Detach { tab: Tab::Work, at: None }), "toạ độ vô lý: bỏ chỗ thả");
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"x"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"notification"}"#), Some(UiCommand::Attach(Tab::Notification)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"minimize"}"#), Some(UiCommand::Minimize));
+    }
+
+    #[test]
+    fn lenh_tim_kiem() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"search","category":"notification","text":"phiếu chi","kind":"finance","read":"unread"}"#),
+            Some(UiCommand::Search(Category::Notification, Query { text: "phiếu chi".into(), kind: Some("finance".into()), read: ReadFilter::Unread }))
+        );
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"search","category":"notification","text":""}"#),
+            Some(UiCommand::Search(Category::Notification, Query::default()))
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"search","category":"notification","kind":"khong-co"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"search","category":"notification","read":"x"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"search","text":"a"}"#), None);
+        let Some(UiCommand::Search(_, query)) = parse_ui_command(&format!(r#"{{"cmd":"search","category":"chat","text":"{}"}}"#, "a".repeat(500))) else { panic!() };
+        assert_eq!(query.text.len(), MAX_QUERY);
     }
 
     #[test]

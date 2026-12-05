@@ -74,6 +74,7 @@ jobs:
               - 'tools/deployment/ci-matrix.mjs'
               - 'tools/deployment/publish-plan.mjs'
               - 'infrastructure/nginx/**'
+              - 'infrastructure/livekit/**'
 
   validate:
     name: Validate affected projects

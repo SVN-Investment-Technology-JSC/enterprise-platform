@@ -121,11 +121,20 @@ describe('trang /modules/procedure/desktop/xu-ly/<id>', () => {
 
   it('trợ lý: nút Quay lại gửi back (không điều hướng); đóng từ khung xử lý cũng vậy', async () => {
     const host = installHost();
-    render(<DesktopCasePage instanceId={ID} search="?embed=1" />);
+    render(<DesktopCasePage instanceId={ID} search="" />);
     await screen.findByTestId('drawer');
     fireEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
     act(() => mockDrawer.props?.onClose());
     expect(host.ofType('back')).toHaveLength(2);
+  });
+
+  it('trợ lý nhúng (embed=1): thanh tiêu đề của app đã có Quay lại nên trang không lặp nút; đóng từ khung xử lý vẫn gửi back', async () => {
+    const host = installHost();
+    render(<DesktopCasePage instanceId={ID} search="?embed=1" />);
+    await screen.findByTestId('drawer');
+    expect(screen.queryByRole('button', { name: 'Quay lại' })).toBeNull();
+    act(() => mockDrawer.props?.onClose());
+    expect(host.ofType('back')).toHaveLength(1);
   });
 
   it('trợ lý: liên kết ra ngoài gửi open-external; liên kết chat đưa app dạng /dashboard#chat/<id>', async () => {

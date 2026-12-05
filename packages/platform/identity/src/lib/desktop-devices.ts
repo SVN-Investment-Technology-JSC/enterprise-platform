@@ -24,8 +24,9 @@ export const MAX_PREPARED_CODES = 5;
 export const WEB_HANDOFF_TTL_SECONDS = 60;
 export const DESKTOP_CHAT_PATH = '/desktop/chat';
 /**
- * Chỉ cho về trang của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat, /modules/procedure/desktop/xu-ly/<mã> hoặc
- * /modules/workspace/desktop/cong-viec/<mã công việc>, không `//`, không ký tự điều khiển.
+ * Chỉ cho về trang của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat, /modules/procedure/desktop/xu-ly/<mã>,
+ * /modules/workspace/desktop/cong-viec/<mã công việc>, hoặc trang phân hệ/lịch/ứng dụng có `desktop=1` (khung xử lý chung),
+ * không `//`, không ký tự điều khiển.
  */
 export function safeDesktopNext(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300) return DESKTOP_CHAT_PATH;
@@ -38,7 +39,17 @@ export function safeDesktopNext(value: unknown): string {
   if (/^\/modules\/procedure\/desktop\/xu-ly\/[A-Za-z0-9-]{8,64}(?:[?#].*)?$/.test(value)) return value;
   // Trang chi tiết công việc (khung bên trái của cửa sổ chat) nằm ở app của module Dự án & Công việc (basePath /modules/workspace).
   if (/^\/modules\/workspace\/desktop\/cong-viec\/[A-Za-z0-9-]{8,64}(?:[?#].*)?$/.test(value)) return value;
+  // Trang xử lý chung của khung trợ lý (mục 6): đúng trang của web (phân hệ, lịch, ứng dụng) mở ở chế độ nhúng, đánh dấu bằng `desktop=1`.
+  if (isDesktopEmbedPage(value)) return value;
   return DESKTOP_CHAT_PATH;
+}
+
+const DESKTOP_EMBED_PAGE = /^\/(?:modules\/[a-z][a-z0-9-]*(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?|calendar|applications)\?([^#]*)(?:#.*)?$/;
+
+/** Trang của web mở nhúng trong khung xử lý của trợ lý: đường dẫn phân hệ/lịch/ứng dụng (không `..`), truy vấn có `desktop=1`. */
+function isDesktopEmbedPage(value: string): boolean {
+  const match = DESKTOP_EMBED_PAGE.exec(value);
+  return !!match && match[1].split('&').includes('desktop=1');
 }
 /** Tên tạm của yêu cầu tạo sẵn; app điền tên máy thật khi đổi. */
 const PREPARED_DEVICE_NAME = 'Máy chưa đặt tên';

@@ -77,6 +77,17 @@ describe('useWorkInbox', () => {
     expect(result.current.available).toBe(true);
   });
 
+  it('find tra được cả kênh danh sách đang hiện nhưng chưa nằm trong trang đầu của hộp thư (kênh chung của dự án không bị coi là công việc)', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    const general = item({ kind: 'project', workItemId: 'p9', workItemCode: '', workItemTitle: 'Trao đổi chung' });
+    expect(result.current.find('p9')).toBeUndefined();
+    expect(result.current.find('w1')?.workItemCode).toBe('CV045');
+    // Danh sách bên trái (phân trang, lọc riêng) báo cho hộp thư biết kênh đang hiện.
+    act(() => result.current.remember([general]));
+    expect(result.current.find('p9')?.kind).toBe('project');
+  });
+
   it('tin mới của người khác ở công việc có liên quan: báo Windows với đủ công việc và dự án', async () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.loaded).toBe(true));

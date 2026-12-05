@@ -46,6 +46,9 @@ export function WorkInboxList() {
   const box = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const pager = useWorkInboxPager({ refreshTick: work.refreshTick });
+  // Danh sách này phân trang/lọc riêng: báo cho hộp thư biết kênh nào đang hiện để khung chat tra đúng loại kênh khi bấm mở.
+  const { remember } = work;
+  useEffect(() => remember(pager.items), [pager.items, remember]);
   const nameOf = (userId: string) => byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng';
 
   // Dự án có trao đổi (ô lọc): tải một lần khi mở tab, và tải lại khi chưa có dự án nào mà hộp thư vừa có dữ liệu.
@@ -125,11 +128,19 @@ export function WorkInboxList() {
   return (
     <aside className={styles.sidebar} aria-label="Trao đổi dự án và công việc">
       <div className={styles.sidebarTools}>
-        <label className={styles.search}>
+        <label className={styles.search} data-chat-search="">
           <Search aria-hidden="true" />
           <input
             value={pager.query}
             onChange={(event) => pager.setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc xoá ô tìm (cùng quy ước với ô tìm của trợ lý máy tính); ô trống thì để Esc đi tiếp.
+              if (event.key === 'Escape' && pager.query) {
+                event.preventDefault();
+                event.stopPropagation();
+                pager.setQuery('');
+              }
+            }}
             placeholder="Tìm công việc hoặc dự án..."
             aria-label="Tìm công việc hoặc dự án"
           />

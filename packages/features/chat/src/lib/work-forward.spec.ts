@@ -1,6 +1,6 @@
 import { chatApi } from './chat-api';
 import { workAttachmentInfo, workAttachmentUrl } from './work-chat-attachments';
-import { forwardWorkMessage } from './work-forward';
+import { fetchWorkDocumentFile, forwardWorkMessage } from './work-forward';
 
 jest.mock('./chat-api', () => ({ chatApi: { upload: jest.fn(), send: jest.fn() } }));
 jest.mock('./work-chat-attachments', () => ({ workAttachmentInfo: jest.fn(), workAttachmentUrl: jest.fn() }));
@@ -63,5 +63,33 @@ describe('forwardWorkMessage (chuyển tiếp chat công việc sang chat nội 
     const result = await forwardWorkMessage({ body: 'Chữ', documentIds: ['a'], fallbackBody: 'fb', conversationIds: ['c1'] });
     expect(result.skipped).toEqual(['a.pdf']);
     expect(send).toHaveBeenLastCalledWith('c1', { body: 'Chữ' });
+  });
+});
+
+describe('fetchWorkDocumentFile (tài liệu kéo thả vào ô soạn chat nội bộ)', () => {
+  beforeEach(() => {
+    jest.resetAllMocks();
+    (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ ok: true, blob: async () => new Blob(['noi dung'], { type: 'application/pdf' }) });
+    urlOf.mockResolvedValue('https://kho/tep');
+  });
+
+  it('trả về File giữ NGUYÊN tên gốc và loại tệp của tài liệu', async () => {
+    info.mockResolvedValue(doc('d1', { fileName: 'Báo cáo Q1.pdf' }));
+    const result = await fetchWorkDocumentFile('d1');
+    expect(result.file?.name).toBe('Báo cáo Q1.pdf');
+    expect(result.file?.type).toBe('application/pdf');
+    expect(result.name).toBe('Báo cáo Q1.pdf');
+  });
+
+  it('đã xoá, mất quyền, quá 25 MB hoặc tải lỗi: không có tệp nhưng vẫn trả tên để báo', async () => {
+    info.mockResolvedValue(doc('x', { unavailable: true, fileName: 'Đã xoá.pdf' }));
+    expect(await fetchWorkDocumentFile('x')).toEqual({ file: null, name: 'Đã xoá.pdf' });
+    info.mockResolvedValue(doc('big', { sizeBytes: 26 * 1024 * 1024, fileName: 'Lớn.zip' }));
+    expect(await fetchWorkDocumentFile('big')).toEqual({ file: null, name: 'Lớn.zip' });
+    info.mockResolvedValue(doc('err', { fileName: 'Lỗi.pdf' }));
+    fetchMock.mockRejectedValue(new Error('mất mạng'));
+    expect(await fetchWorkDocumentFile('err')).toEqual({ file: null, name: 'Lỗi.pdf' });
   });
 });

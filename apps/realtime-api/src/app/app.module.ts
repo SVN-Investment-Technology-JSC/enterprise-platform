@@ -6,6 +6,11 @@ import {
 import { Module } from '@nestjs/common';
 import { createClient } from 'redis';
 import { HttpTypingRecipientsClient, RealtimeChatTyping } from './realtime-chat-typing';
+import { RedisCallStore } from './realtime-call-store';
+import { HttpCallDirectoryClient } from './realtime-call-directory';
+import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, NoopMediaAdmin } from './realtime-livekit';
+import { RealtimeCalls } from './realtime-calls';
+import { RealtimeCallsController } from './realtime-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
@@ -48,7 +53,7 @@ function allowedOrigins(): readonly string[] {
 
 @Module({
   imports: [],
-  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController],
+  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController],
   providers: [
     {
       provide: REALTIME_PLATFORM_POOL,
@@ -121,6 +126,23 @@ function allowedOrigins(): readonly string[] {
         new RealtimeCoreChatTyping(
           new HttpCoreChatTypingClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
           featureFlag(process.env.REALTIME_TYPING_ENABLED, true),
+        ),
+    },
+    {
+      // Cuộc gọi thoại/video: tín hiệu WebRTC; thành viên cuộc trò chuyện do core API quyết định, trạng thái giữ trong Valkey (không ghi DB).
+      provide: RealtimeCalls,
+      inject: [REALTIME_REDIS_CLIENT],
+      useFactory: (redis: ReturnType<typeof createClient>) =>
+        new RealtimeCalls(
+          new RedisCallStore(redis),
+          new HttpCoreChatTypingClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+          // Quản trị phòng (tắt mic, mời ra, đóng phòng) qua API của LiveKit; chưa cấu hình thì tính năng gọi tắt.
+          (() => {
+            const config = liveKitConfig(process.env);
+            return config ? new LiveKitMediaAdmin(config) : new NoopMediaAdmin();
+          })(),
+          new HttpCallDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+          { enabled: callEnabled(process.env), maxParticipants: callMaxParticipants(process.env) },
         ),
     },
     {

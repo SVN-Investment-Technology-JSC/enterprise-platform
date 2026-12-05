@@ -48,6 +48,7 @@ async function main() {
     await migrate(platform, 'platform-core', '0015-desktop-assistant', 'platform/0015-desktop-assistant.sql', platformApplied);
     await migrate(platform, 'platform-core', '0016-desktop-web-sessions', 'platform/0016-desktop-web-sessions.sql', platformApplied);
     await migrate(platform, 'platform-core', '0017-desktop-web-handoff-work-item', 'platform/0017-desktop-web-handoff-work-item.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0018-desktop-web-handoff-embed-pages', 'platform/0018-desktop-web-handoff-embed-pages.sql', platformApplied);
     await migrateTenantCoreSchemas(platform);
     await processProvisioningJobs(platform);
     await upgradeActiveEntitlements(platform);

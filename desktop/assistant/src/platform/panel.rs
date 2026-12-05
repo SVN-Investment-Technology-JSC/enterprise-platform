@@ -9,7 +9,7 @@ use erp_assistant::chat::{open_message, visibility_message, ChatTarget};
 use erp_assistant::geometry::{scaled, Rect};
 use erp_assistant::split::{split_gap, window_min_logical, DETAIL_RATIO_DEFAULT};
 use erp_assistant::log;
-use erp_assistant::panel::{layout, ChatView, Panel};
+use erp_assistant::panel::{layout, side_width, ChatView, Panel, RAIL_LOGICAL};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -29,6 +29,10 @@ const SPLITTER_COLOR: (u8, u8, u8, u8) = (0xe1, 0xe4, 0xea, 255);
 pub struct PanelWindow {
     window: Window,
     internal: WebView,
+    /// Thanh điều hướng trái (cùng trang nội bộ, chế độ `rail`); ở cửa sổ làm việc lớn gồm cả cột danh sách thông báo.
+    rail: WebView,
+    /// Bề rộng cột danh sách cạnh trang xử lý (vật lý), 0 khi không ở cửa sổ làm việc lớn. Tính lại ở mỗi lần `relayout`.
+    side_w: std::cell::Cell<i32>,
     chat: Option<WebView>,
     /// Trang xử lý hồ sơ (giai đoạn 2), tạo khi mở hồ sơ lần đầu.
     case: Option<WebView>,
@@ -78,11 +82,14 @@ impl PanelWindow {
         window.set_background_color(Some(SPLITTER_COLOR));
         let mut context = WebContext::new(Some(data_dir.join("webview")));
         let size = window.inner_size();
-        let rect = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false, 0).internal;
-        let internal = webview::internal(&window, &mut context, rect, proxy.clone())?;
+        let l = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false, 0, 0);
+        let internal = webview::internal(&window, &mut context, l.internal, proxy.clone(), webview::InternalMode::Main)?;
+        let rail = webview::internal(&window, &mut context, l.rail, proxy.clone(), webview::InternalMode::Rail)?;
         Ok(PanelWindow {
             window,
             internal,
+            rail,
+            side_w: std::cell::Cell::new(0),
             chat: None,
             case: None,
             case_ready: false,
@@ -130,6 +137,16 @@ impl PanelWindow {
         (size.width as i32, size.height as i32)
     }
 
+    /// Bề rộng thanh điều hướng trái (+ cột danh sách khi đang ở cửa sổ làm việc lớn), vật lý.
+    pub fn rail_w(&self) -> i32 {
+        scaled(RAIL_LOGICAL, self.window.scale_factor()) + self.side_w.get()
+    }
+
+    /// Bề rộng phần bên phải thanh điều hướng (chi tiết + chat): các phép chia khung chi tiết | chat tính trên phần này.
+    pub fn body_w(&self) -> i32 {
+        (self.size().0 - self.rail_w()).max(1)
+    }
+
     /// Cỡ phần khung chat (không tính khung chi tiết và thanh chia): thứ được nhớ theo màn hình/DPI.
     pub fn chat_size(&self) -> (i32, i32) {
         let (w, h) = self.size();
@@ -155,7 +172,7 @@ impl PanelWindow {
             return None;
         }
         let scale = self.window.scale_factor();
-        layout(self.size(), scale, top_inset(scale), true, self.detail_w).splitter
+        layout(self.size(), scale, top_inset(scale), true, self.detail_w, self.side_w.get()).splitter
     }
 
     /// Con trỏ chuột: mũi tên hai chiều khi nằm trên thanh chia (hoặc đang kéo).
@@ -258,6 +275,7 @@ impl PanelWindow {
         self.window.set_minimized(false);
         self.window.set_focus();
         webview::set_hidden(&self.internal, false);
+        webview::set_hidden(&self.rail, false);
         if let Some(case) = &self.case {
             webview::set_hidden(case, false);
         }
@@ -273,6 +291,7 @@ impl PanelWindow {
     pub fn hide(&self) {
         self.window.set_visible(false);
         webview::set_hidden(&self.internal, true);
+        webview::set_hidden(&self.rail, true);
         if let Some(case) = &self.case {
             webview::set_hidden(case, true);
         }
@@ -290,7 +309,10 @@ impl PanelWindow {
         let chat_shown = panel.chat_shown(chat) && self.chat.is_some();
         let case_shown = panel.case_shown(self.case_ready) && self.case.is_some();
         let scale = self.window.scale_factor();
-        let l = layout(self.size(), scale, top_inset(scale), chat_shown || case_shown, self.detail_w);
+        // Cửa sổ làm việc lớn: trang xử lý đang hiện và cửa sổ đủ rộng → cột danh sách cạnh trang (mục 4c).
+        self.side_w.set(side_width(self.size().0, scale, case_shown && self.detail_w == 0));
+        let l = layout(self.size(), scale, top_inset(scale), chat_shown || case_shown, self.detail_w, self.side_w.get());
+        let _ = self.rail.set_bounds(webview::bounds(l.rail));
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
         // Khung chi tiết bên trái: chỉ hiện khi trang chat chiếm phần thân, cửa sổ đang ở dạng hai khung và trang đã sẵn sàng.
         if let Some(detail) = &self.detail {
@@ -331,7 +353,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true, size.0 / 2).detail.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, top_inset(scale), true, size.0 / 2, 0).detail.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Detail, self.proxy.clone()) {
             Ok(view) => {
@@ -397,7 +419,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, top_inset(scale), true, 0, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Case, self.proxy.clone()) {
             Ok(view) => {
@@ -466,7 +488,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true, self.detail_w).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, top_inset(scale), true, self.detail_w, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Chat, self.proxy.clone()) {
             Ok(view) => {
@@ -537,6 +559,12 @@ impl PanelWindow {
 
     pub fn push(&self, json: &str) {
         webview::push_state(&self.internal, json);
+        webview::push_state(&self.rail, json);
+    }
+
+    /// Hồ sơ đăng nhập WebView dùng chung (cửa sổ tách riêng dùng chung cookie phiên với khung).
+    pub fn context_mut(&mut self) -> &mut WebContext {
+        &mut self.context
     }
 
     pub fn set_pinned(&self, pinned: bool) {

@@ -39,6 +39,11 @@ const mockApi = {
   update: jest.fn(),
   markRead: jest.fn(),
 };
+const mockAssistant = { available: false };
+jest.mock('./assistant-pane', () => ({ useAssistantAvailable: () => mockAssistant.available }));
+// Cuộc gọi có spec riêng; ở đây chỉ cần khung chat đứng được khi có/không có nhà cung cấp cuộc gọi.
+jest.mock('./call/call-context', () => ({ CallProvider: ({ children }: { children: unknown }) => children }));
+jest.mock('./call/call-layer', () => ({ CallLayer: () => null }));
 jest.mock('./chat-api', () => {
   class ChatApiError extends Error {
     status: number;
@@ -131,6 +136,22 @@ describe('trang /desktop/chat', () => {
     jest.spyOn(document, 'hasFocus').mockReturnValue(false);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('trợ lý: báo app tenant có tab Trợ lý AI (sau ready); app mở tab assistant thì khung chat chuyển sang tab đó', async () => {
+    mockAssistant.available = true;
+    try {
+      const host = installHost();
+      render(<DesktopChat search="?embed=1" />);
+      await waitFor(() => expect(host.ofType('assistant')).toEqual([{ type: 'assistant', available: true }]));
+      expect(host.posted.findIndex((m) => m['type'] === 'ready')).toBeLessThan(host.posted.findIndex((m) => m['type'] === 'assistant'));
+      host.send({ type: 'open', tab: 'assistant' });
+      await waitFor(() => expect(state().tab).toBe('assistant'));
+      await waitFor(() => expect(host.ofType('active').at(-1)).toMatchObject({ type: 'active', tab: 'assistant' }));
+      expect(window.location.search).toContain('tab=assistant');
+    } finally {
+      mockAssistant.available = false;
+    }
+  });
 
   it('mở bằng trình duyệt: dùng khung chat dạng trang có thanh tab, không nhãn realtime của trợ lý, không gửi gì cho app', async () => {
     render(<DesktopChat search="" />);

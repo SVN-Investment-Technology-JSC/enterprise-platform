@@ -12,7 +12,7 @@ import { FileTile, formatBytes } from './document-panel';
 import { Tooltip } from './tooltip';
 import type { DirectoryView } from './use-directory';
 
-import { downloadFromUrl } from '@enterprise-platform/shared-ui';
+import { documentDragProps, downloadFromUrl } from '@enterprise-platform/shared-ui';
 /**
  * Tài liệu đã gắn vào một Công việc khác: tên, dung lượng, người tải, thời điểm; xem trước và tải xuống như tài liệu
  * của công việc trong dự án. Chỉ đọc: việc ngoài dự án chưa có chỗ tải tệp lên. Việc chưa có tài liệu nào thì không vẽ.
@@ -89,7 +89,20 @@ export function StandaloneTaskDocuments({
                 sizeBytes: version?.sizeBytes,
               });
             return (
-              <li key={document.id}>
+              <li
+                key={document.id}
+                {...documentDragProps(
+                  pending
+                    ? null
+                    : {
+                        projectId: document.projectId ?? '',
+                        documentId: document.id,
+                        name: fileName,
+                        contentType: version?.contentType,
+                        sizeBytes: version?.sizeBytes ?? undefined,
+                      },
+                )}
+              >
                 <div className="min-w-0 flex-1">
                   <Tooltip content={fileName}>
                     <button
