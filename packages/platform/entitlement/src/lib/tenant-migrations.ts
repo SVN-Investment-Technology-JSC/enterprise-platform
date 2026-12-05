@@ -147,6 +147,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Hộp thông báo của trợ lý máy tính (bù thông báo bỏ lỡ khi máy tắt).
   { version: '0034-desktop-notices', path: 'tenant/core/0034-desktop-notices.sql' },
   { version: '0035-desktop-notices-read', path: 'tenant/core/0035-desktop-notices-read.sql' },
+  // Thẻ cuộc gọi trong hội thoại (tin kind = 'call' do worker tạo khi cuộc gọi kết thúc).
+  { version: '0036-chat-call-messages', path: 'tenant/core/0036-chat-call-messages.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

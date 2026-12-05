@@ -1,4 +1,4 @@
-import type { CallPushCancelledPayload, CallPushIncomingPayload } from '@enterprise-platform/contracts-realtime';
+import type { CallEndedPayload, CallPushCancelledPayload, CallPushIncomingPayload } from '@enterprise-platform/contracts-realtime';
 
 /** Việc quản trị phòng trên máy chủ LiveKit mà realtime-api cần làm (tách ra để thử nghiệm không cần máy chủ thật). */
 export interface CallMediaAdmin {
@@ -30,4 +30,12 @@ export interface CallRingDevices {
 export interface CallPushPort {
   incoming(tenantId: string, payload: CallPushIncomingPayload): void;
   cancelled(tenantId: string, payload: CallPushCancelledPayload): void;
+}
+
+/**
+ * Báo worker tạo thẻ cuộc gọi (tin nhắn trong hội thoại) khi cuộc gọi đã kết thúc (`core.call.ended`; realtime-api không chạm DB công ty). KHÔNG đợi và KHÔNG ném lỗi: ghi
+ * nhật ký hỏng không được làm chậm hay làm hỏng đường tín hiệu cuộc gọi.
+ */
+export interface CallEndedPort {
+  ended(tenantId: string, payload: CallEndedPayload): void;
 }

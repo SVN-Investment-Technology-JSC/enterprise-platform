@@ -5,3 +5,4 @@ export * from './lib/social-feed-signal.js';
 export * from './lib/core-chat-signal.js';
 export * from './lib/call-signal.js';
 export * from './lib/call-push.js';
+export * from './lib/call-ended.js';

@@ -10,18 +10,20 @@ import {
   callRoomName,
   type CallAck,
   type CallEndReason,
+  type CallEndedPayload,
   type CallErrorCode,
   type CallIncoming,
   type CallModerateAction,
   type CallParticipant,
   type CallParticipantStatus,
   type CallPushCancelReason,
+  type CallRingingResponse,
   type CallRingTarget,
   type CallState,
   type RealtimeEventEnvelope,
   type RealtimeServerEvent,
 } from '@enterprise-platform/contracts-realtime';
-import type { CallDirectoryClient, CallMediaAdmin, CallPushPort, CallRingDevices } from './realtime-call-ports';
+import type { CallDirectoryClient, CallEndedPort, CallMediaAdmin, CallPushPort, CallRingDevices } from './realtime-call-ports';
 import type { CoreChatTypingRecipientsClient } from './realtime-core-chat-typing';
 import type { CallStore } from './realtime-call-store';
 
@@ -39,6 +41,8 @@ const MAX_ADD_PER_REQUEST = 50;
 export const DESKTOP_RECONNECT_GRACE_MS = 3_000;
 /** Chuông còn ít hơn chừng này thì thôi không chuyển sang web nữa (sắp tự nhỡ). */
 const MIN_REROUTE_RING_MS = 2_000;
+/** Nhặt cuộc đang đổ chuông (`GET calls/ringing`): còn ít hơn chừng này thì không báo nữa (tới nơi đã tự nhỡ). */
+const MIN_PICKUP_RING_MS = 1_000;
 
 export interface CallEmitter {
   /** Gửi vào phòng cá nhân của một người (mọi thiết bị của họ). */
@@ -55,6 +59,8 @@ export interface RealtimeCallsOptions {
   readonly ringDevices?: CallRingDevices;
   /** Đẩy FCM cho điện thoại (đổ chuông cả khi app mobile tắt). Vắng thì không đẩy; lỗi đẩy không bao giờ ảnh hưởng cuộc gọi. */
   readonly push?: CallPushPort;
+  /** Báo cuộc gọi ĐÃ KẾT THÚC cho worker tạo thẻ cuộc gọi trong hội thoại (RabbitMQ; realtime-api không chạm DB công ty). Vắng thì không tạo; lỗi không ảnh hưởng cuộc gọi. */
+  readonly ended?: CallEndedPort;
 }
 
 const fail = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
@@ -63,10 +69,20 @@ const countOf = (call: CallState, status: CallParticipantStatus) => call.partici
 const statusOf = (call: CallState, userId: string): CallParticipantStatus | undefined =>
   call.participants.find((p) => p.userId === userId)?.status;
 
-function withStatus(call: CallState, userId: string, status: CallParticipantStatus): CallState {
+/** Đổi trạng thái một người, ghi dấu thời gian vào/rời (cho nhật ký cuộc gọi); giữ `joinedAt` đã có. */
+function withStatus(call: CallState, userId: string, status: CallParticipantStatus, at?: string): CallState {
   return {
     ...call,
-    participants: call.participants.map((p): CallParticipant => (p.userId === userId ? { userId, status } : p)),
+    participants: call.participants.map((p): CallParticipant => {
+      if (p.userId !== userId) return p;
+      const joinedAt = status === 'joined' ? (at ?? p.joinedAt) : p.joinedAt;
+      return {
+        userId,
+        status,
+        ...(joinedAt ? { joinedAt } : {}),
+        ...(status === 'left' && at ? { leftAt: at } : {}),
+      };
+    }),
   };
 }
 
@@ -79,7 +95,7 @@ function finish(call: CallState, reason: CallEndReason, at: string): CallState {
     endReason: reason,
     participants: call.participants.map((p): CallParticipant => {
       if (p.status === 'invited') return { userId: p.userId, status: 'missed' };
-      if (p.status === 'joined') return { userId: p.userId, status: 'left' };
+      if (p.status === 'joined') return { userId: p.userId, status: 'left', ...(p.joinedAt ? { joinedAt: p.joinedAt } : {}), leftAt: at };
       return p;
     }),
   };
@@ -152,6 +168,7 @@ export class RealtimeCalls {
   private readonly ringTimeoutMs: number;
   private readonly ringDevices: CallRingDevices | undefined;
   private readonly push: CallPushPort | undefined;
+  private readonly endedPort: CallEndedPort | undefined;
   /** Hẹn giờ chuông (chỉ replica nhận lệnh giữ; replica chết thì dấu bận hết hạn và người nhận tự thấy chuông tắt). */
   private readonly ringTimers = new Map<string, Set<() => void>>();
   /** Cuộc gọi mà từng socket đã tham gia (để dọn khi socket ngắt). */
@@ -176,6 +193,7 @@ export class RealtimeCalls {
     this.ringTimeoutMs = options.ringTimeoutMs ?? CALL_RING_TIMEOUT_MS;
     this.ringDevices = options.ringDevices;
     this.push = options.push;
+    this.endedPort = options.ended;
   }
 
   get settings() {
@@ -219,7 +237,7 @@ export class RealtimeCalls {
       return fail('busy', 'Bạn đang trong một cuộc gọi khác.');
     }
     const startedAt = new Date(this.now()).toISOString();
-    const participants: CallParticipant[] = [{ userId: principal.userId, status: 'joined' }];
+    const participants: CallParticipant[] = [{ userId: principal.userId, status: 'joined', joinedAt: startedAt }];
     const ringing: string[] = [];
     for (const userId of invitees) {
       const other = await this.store.claimUser(tenantId, userId, callId, holdMs);
@@ -267,7 +285,7 @@ export class RealtimeCalls {
       if (status === undefined) return { result: fail('forbidden', 'Bạn không được mời vào cuộc gọi này.') };
       if (status !== 'invited' && status !== 'joined') return { result: fail('ended', 'Bạn đã rời cuộc gọi này.') };
       const next: CallState =
-        status === 'joined' ? call : { ...withStatus(call, userId, 'joined'), status: 'active', answeredAt: call.answeredAt ?? at };
+        status === 'joined' ? call : { ...withStatus(call, userId, 'joined', at), status: 'active', answeredAt: call.answeredAt ?? at };
       return { next, result: { ok: true, call: next } as CallAck };
     });
     if (!outcome.ok) {
@@ -293,7 +311,7 @@ export class RealtimeCalls {
       const status = statusOf(call, userId);
       if (status === undefined) return { result: fail('forbidden', 'Bạn không được mời vào cuộc gọi này.') };
       if (call.status === 'ended' || status !== 'invited') return { result: { ok: true, call } as CallAck };
-      const next = settle(withStatus(call, userId, 'declined'), at);
+      const next = settle(withStatus(call, userId, 'declined', at), at);
       return { next, result: { ok: true, call: next } as CallAck };
     });
     if (!outcome.ok) return outcome;
@@ -425,6 +443,29 @@ export class RealtimeCalls {
   }
 
   /**
+   * Cuộc gọi đang đổ chuông cho người này (chống lỡ chuông: client vừa trở lại phía trước / nối lại socket nhặt lại chuông đã lỡ `call.incoming`).
+   * Chỉ cuộc chưa kết thúc mà người này đang `invited` và còn chuông; mỗi người một lúc chỉ ở một cuộc nên tối đa một mục. Chỉ đọc kho cuộc gọi,
+   * lỗi kho thì trả rỗng (client sẽ thử lại ở lần trở lại sau).
+   */
+  async ringing(principal: TenantUserPrincipal): Promise<CallRingingResponse> {
+    if (!this.enabled) return { items: [] };
+    const { tenantId, userId } = principal;
+    try {
+      const callId = await this.store.userCall(tenantId, userId);
+      if (!callId) return { items: [] };
+      const call = await this.store.get(tenantId, callId);
+      const me = call?.participants.find((p) => p.userId === userId);
+      if (!call || call.status === 'ended' || me?.status !== 'invited') return { items: [] };
+      const invitedAt = Date.parse(me.invitedAt ?? call.startedAt);
+      const left = this.ringTimeoutMs - (this.now() - (Number.isFinite(invitedAt) ? invitedAt : this.now()));
+      if (left < MIN_PICKUP_RING_MS) return { items: [] };
+      return { items: [{ call, ringTimeoutMs: Math.min(left, this.ringTimeoutMs), ringOn: await this.ringTarget(tenantId, userId) }] };
+    } catch {
+      return { items: [] };
+    }
+  }
+
+  /**
    * Trang chat của trợ lý máy tính (nơi đang đổ chuông thay cho web) vừa ngắt. Sau {@link DESKTOP_RECONNECT_GRACE_MS}, nếu người đó không
    * còn trợ lý nào nối và vẫn đang được mời vào một cuộc chưa kết thúc, gửi lại `call.incoming` với `ringOn: 'all'` (thời gian chuông còn
    * lại) để các trang web đổ chuông: cuộc gọi không bao giờ bị "không ai thấy".
@@ -505,7 +546,7 @@ export class RealtimeCalls {
       const next =
         call.status === 'ringing' && call.initiatorId === userId
           ? finish(call, 'cancelled', at)
-          : settle(withStatus(call, userId, 'left'), at);
+          : settle(withStatus(call, userId, 'left', at), at);
       return { next, result: { ok: true, call: next } as CallAck };
     });
     if (!outcome.ok) return outcome;
@@ -555,6 +596,8 @@ export class RealtimeCalls {
     // Đẩy huỷ chuông trước mọi việc dọn dẹp (không đợi): điện thoại của người còn đang đổ chuông tắt càng sớm càng tốt.
     if (cause) this.pushCancels(tenantId, cause.before, call, cause.actorId);
     if (call.status === 'ended') {
+      // Chỉ lần chuyển sang "đã kết thúc" mới báo worker (gọi lại trên cuộc đã kết thúc thì bỏ; worker cũng idempotent theo callId).
+      if (!cause?.before || cause.before.status !== 'ended') this.logEnded(tenantId, call);
       for (const cancel of this.ringTimers.get(call.callId) ?? []) cancel();
       this.ringTimers.delete(call.callId);
       await Promise.allSettled(call.participants.map((p) => this.store.releaseUser(tenantId, p.userId, call.callId)));
@@ -586,6 +629,34 @@ export class RealtimeCalls {
     );
     // Những người vừa được mời đã nhận `call.incoming` (có kèm trạng thái); còn lại nhận trạng thái mới.
     await this.broadcastState(tenantId, call, emit, userIds);
+  }
+
+  /** Báo worker tạo thẻ cuộc gọi vừa kết thúc. Không đợi, không ném lỗi: báo hỏng không được làm hỏng cuộc gọi. */
+  private logEnded(tenantId: string, call: CallState): void {
+    if (!this.endedPort) return;
+    try {
+      const endedAt = call.endedAt ?? new Date(this.now()).toISOString();
+      const payload: CallEndedPayload = {
+        callId: call.callId,
+        conversationId: call.conversationId,
+        initiatorId: call.initiatorId,
+        media: call.media,
+        mode: call.mode,
+        startedAt: call.startedAt,
+        ...(call.answeredAt ? { answeredAt: call.answeredAt } : {}),
+        endedAt,
+        endReason: call.endReason ?? 'hangup',
+        participants: call.participants.map((p) => ({
+          userId: p.userId,
+          status: p.status,
+          ...(p.joinedAt ? { joinedAt: p.joinedAt } : {}),
+          ...(p.leftAt ? { leftAt: p.leftAt } : {}),
+        })),
+      };
+      this.endedPort.ended(tenantId, payload);
+    } catch {
+      // Báo hỏng không được làm hỏng cuộc gọi.
+    }
   }
 
   private pushIncoming(tenantId: string, call: CallState, userIds: readonly string[], fromUserId: string): void {

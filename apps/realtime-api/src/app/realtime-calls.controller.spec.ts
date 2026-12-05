@@ -21,6 +21,15 @@ describe('RealtimeCallsController', () => {
     await expect(c.token(request, CALL)).rejects.toMatchObject({ status: 401 });
   });
 
+  it('calls/ringing: phiên hết hạn thì 401; có phiên thì trả cuộc đang đổ chuông của chính người gọi API (không nhận id từ client)', async () => {
+    const out = { items: [{ call: { callId: CALL }, ringTimeoutMs: 30_000, ringOn: 'all' }] };
+    const ringing = jest.fn().mockResolvedValue(out);
+    await expect(controller({ ringing }, jest.fn().mockRejectedValue(new Error('x'))).ringing(request)).rejects.toMatchObject({ status: 401 });
+    expect(ringing).not.toHaveBeenCalled();
+    expect(await controller({ ringing }).ringing(request)).toBe(out);
+    expect(ringing).toHaveBeenCalledWith(principal);
+  });
+
   it('chưa cấu hình LiveKit thì 503; chưa tham gia cuộc gọi thì 403; cuộc đã hết thì 404', async () => {
     const authorize = jest.fn();
     const c = controller({ authorizeToken: authorize });

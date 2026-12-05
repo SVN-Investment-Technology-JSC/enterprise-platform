@@ -2,6 +2,7 @@ import {
   CHAT_COMPANY_TITLE,
   isChatReaction,
   type ChatAttachmentView,
+  type ChatCallMeta,
   type ChatConversationKind,
   type ChatConversationView,
   type ChatMemberView,
@@ -14,6 +15,7 @@ import {
   type ChatSystemEvent,
 } from '@enterprise-platform/contracts-chat';
 import type { PoolClient } from 'pg';
+import { callPreviewExcerpt } from './call-message.js';
 
 /** Phần của `pg` mà kho cần: chạy được cả trên pool lẫn client trong giao dịch. */
 export type ChatDb = Pick<PoolClient, 'query'>;
@@ -23,6 +25,14 @@ const UNREAD_COUNT_CAP = 100;
 const EXCERPT_LENGTH = 160;
 
 const ACTIVE_USER = `u.status = 'active' AND u.is_active`;
+
+/**
+ * Tin tính vào "chưa đọc" của người dùng tham số `userParam` (đã loại tin của chính họ ở nơi gọi): tin chữ, và thẻ cuộc gọi mà người này
+ * KHÔNG nghe máy (nhỡ). Thẻ cuộc gọi đã nhận, đã từ chối hay do chính mình gọi không làm tăng số chưa đọc.
+ */
+const unreadKind = (alias: string, userParam: string) =>
+  `(${alias}.kind = 'text' OR (${alias}.kind = 'call' AND ${alias}.call_meta -> 'participants' @> ` +
+  `jsonb_build_array(jsonb_build_object('userId', ${userParam}::uuid::text, 'status', 'missed'))))`;
 
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
@@ -530,7 +540,7 @@ export async function markAllRead(db: ChatDb, userId: string, withPrefs: boolean
                SELECT 1 FROM chat_schema.messages x
                 WHERE x.conversation_id = c.id
                   AND x.created_at > GREATEST(COALESCE(m.last_read_at, m.joined_at), m.cleared_at)
-                  AND x.sender_id <> $1 AND x.kind = 'text' AND NOT x.is_deleted))
+                  AND x.sender_id <> $1 AND ${unreadKind('x', '$1')} AND NOT x.is_deleted))
       RETURNING c.id AS conversation_id, c.kind,
                 ${withPrefs ? '(m.hidden_at IS NULL OR c.last_message_at > m.hidden_at)' : 'true'} AS visible`,
     [userId],
@@ -550,7 +560,7 @@ export async function markAllRead(db: ChatDb, userId: string, withPrefs: boolean
                   AND x.created_at > GREATEST(
                         COALESCE(m.last_read_at, (SELECT u.created_at FROM core_schema.users u WHERE u.id = $1), c.created_at),
                         m.cleared_at)
-                  AND x.sender_id <> $1 AND x.kind = 'text' AND NOT x.is_deleted))
+                  AND x.sender_id <> $1 AND ${unreadKind('x', '$1')} AND NOT x.is_deleted))
      ON CONFLICT (conversation_id, user_id) DO UPDATE
         SET last_read_at = GREATEST(COALESCE(chat_schema.members.last_read_at, EXCLUDED.last_read_at), EXCLUDED.last_read_at),
             last_delivered_at = GREATEST(COALESCE(chat_schema.members.last_delivered_at, EXCLUDED.last_delivered_at), EXCLUDED.last_delivered_at)
@@ -650,7 +660,8 @@ interface ListRow extends ConversationRow {
   unread_mentions: string;
   m_id: string | null;
   m_sender_id: string | null;
-  m_kind: 'text' | 'system' | null;
+  m_kind: 'text' | 'system' | 'call' | null;
+  m_call_meta: ChatCallMeta | null;
   m_body: string | null;
   m_is_deleted: boolean | null;
   m_system_event: ChatSystemEvent | null;
@@ -701,7 +712,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
             (SELECT count(*) FROM (
                SELECT 1 FROM chat_schema.messages x
                 WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> $1
-                  AND x.kind = 'text' AND NOT x.is_deleted
+                  AND ${unreadKind('x', '$1')} AND NOT x.is_deleted
                 LIMIT ${UNREAD_COUNT_CAP}) unread) AS unread_count,
             (SELECT count(*) FROM (
                SELECT 1 FROM chat_schema.messages x
@@ -711,7 +722,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
                        OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])
                 LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS unread_mentions,
             last.id AS m_id, last.sender_id AS m_sender_id, last.kind AS m_kind, last.body AS m_body,
-            last.is_deleted AS m_is_deleted, last.system_event AS m_system_event, last.created_at AS m_created_at,
+            last.is_deleted AS m_is_deleted, last.system_event AS m_system_event, last.call_meta AS m_call_meta, last.created_at AS m_created_at,
             (SELECT count(*) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_attachments,
             (SELECT bool_or(a.is_image) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_has_image,
             (last.mentions @> ARRAY[$1]::uuid[] OR last.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]) AS m_mentions_me
@@ -722,7 +733,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
           WHERE mm.conversation_id = mine.id AND mm.left_at IS NULL AND mine.kind <> 'company'
        ) members ON true
        LEFT JOIN LATERAL (
-         SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.created_at, x.mentions
+         SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.call_meta, x.created_at, x.mentions
            FROM chat_schema.messages x
           WHERE x.conversation_id = mine.id AND (mine.cleared_at IS NULL OR x.created_at > mine.cleared_at)
           ORDER BY x.created_at DESC, x.id DESC
@@ -744,11 +755,12 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
         id: row.m_id,
         senderId: row.m_sender_id as string,
         kind: row.m_kind ?? 'text',
-        excerpt: row.m_is_deleted ? '' : excerptOf(row.m_body ?? ''),
+        excerpt: row.m_is_deleted ? '' : row.m_kind === 'call' && row.m_call_meta ? callPreviewExcerpt(row.m_call_meta, userId) : excerptOf(row.m_body ?? ''),
         attachmentCount: row.m_is_deleted ? 0 : Number(row.m_attachments ?? 0),
         hasImage: !row.m_is_deleted && Boolean(row.m_has_image),
         isDeleted: Boolean(row.m_is_deleted),
         systemEvent: row.m_system_event ?? null,
+        ...(row.m_call_meta ? { call: row.m_call_meta } : {}),
         createdAt: iso(row.m_created_at),
         mentionsMe: !row.m_is_deleted && Boolean(row.m_mentions_me),
       }
@@ -780,12 +792,13 @@ interface MessageRow {
   id: string;
   conversation_id: string;
   sender_id: string;
-  kind: 'text' | 'system';
+  kind: 'text' | 'system' | 'call';
   body: string;
   mentions: string[];
   reply_to_id: string | null;
   client_id: string | null;
   system_event: ChatSystemEvent | null;
+  call_meta: ChatCallMeta | null;
   is_edited: boolean;
   is_deleted: boolean;
   created_at: Date;
@@ -799,7 +812,7 @@ interface MessageRow {
 
 const MESSAGE_SELECT = `
   SELECT m.id, m.conversation_id, m.sender_id, m.kind, m.body, m.mentions, m.reply_to_id, m.client_id,
-         m.system_event, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
+         m.system_event, m.call_meta, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
          r.id AS r_id, r.sender_id AS r_sender_id, r.body AS r_body, r.is_deleted AS r_is_deleted,
          (SELECT count(*) FROM chat_schema.attachments ra WHERE ra.message_id = r.id) AS r_attachments
     FROM chat_schema.messages m
@@ -809,7 +822,7 @@ export interface MessageRecord {
   readonly id: string;
   readonly conversationId: string;
   readonly senderId: string;
-  readonly kind: 'text' | 'system';
+  readonly kind: 'text' | 'system' | 'call';
   readonly body: string;
   readonly mentions: readonly string[];
   readonly isDeleted: boolean;
@@ -1007,6 +1020,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     attachments: row.is_deleted ? [] : (filesOf.get(row.id) ?? []),
     reactions: row.is_deleted ? [] : (reactionsOf.get(row.id) ?? []),
     systemEvent: row.system_event ?? null,
+    ...(row.call_meta ? { call: row.call_meta } : {}),
     clientId: row.client_id,
     isEdited: row.is_edited,
     isDeleted: row.is_deleted,
