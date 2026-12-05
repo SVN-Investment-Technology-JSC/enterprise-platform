@@ -380,15 +380,15 @@ export function focusChatSearch(root: ParentNode): HTMLInputElement | null {
 }
 
 /** Chat gặp lỗi bất ngờ: hiện lời báo và nút tải lại thay vì trang trắng. */
-class ChatErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
+class ChatErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean; reason: string }> {
+  override state = { failed: false, reason: '' };
 
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown): { failed: boolean; reason: string } {
+    return { failed: true, reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) };
   }
 
   override componentDidCatch(error: unknown): void {
-    console.warn('Trang chat gặp lỗi:', error);
+    console.error('Trang chat gặp lỗi:', error);
   }
 
   override render(): ReactNode {
@@ -397,6 +397,7 @@ class ChatErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
       <div className={styles.state} role="alert">
         <MessageCircle aria-hidden="true" />
         <strong>Chat gặp lỗi</strong>
+        {this.state.reason ? <small style={{ color: '#64748b', wordBreak: 'break-word', maxWidth: 320 }}>{this.state.reason}</small> : null}
         <button type="button" className={styles.action} onClick={() => window.location.reload()}>
           <RefreshCw aria-hidden="true" />
           Tải lại

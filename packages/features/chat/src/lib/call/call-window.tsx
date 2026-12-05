@@ -80,11 +80,18 @@ function DeviceMenu({ snapshot, controller }: { snapshot: CallSnapshot; controll
 function ChatPanel({ snapshot, controller }: { snapshot: CallSnapshot; controller: CallController }) {
   const [text, setText] = useState('');
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView?.({ block: 'end' }), [snapshot.chat.length]);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' });
+  }, [snapshot.chat.length]);
+  const send = () => {
+    if (!text.trim()) return;
     void controller.sendChat(text);
     setText('');
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    send();
   };
   return (
     <aside className={styles.side} aria-label="Chat trong cuộc gọi">
@@ -100,8 +107,24 @@ function ChatPanel({ snapshot, controller }: { snapshot: CallSnapshot; controlle
         <div ref={end} />
       </div>
       <form className={styles.chatForm} onSubmit={submit}>
-        <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Nhập tin nhắn..." aria-label="Tin nhắn trong cuộc gọi" maxLength={2000} />
-        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!text.trim()}>
+        <input
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          // Enter chỉ để gửi tin: xử lý tại đây và không cho phím lan lên các thành phần bên ngoài (khung chat, phím tắt của trang), để không
+          // vô tình kích hoạt thao tác khác (như nút "Rời cuộc gọi" đang giữ focus). Đang gõ tiếng Việt (bộ gõ chưa chốt chữ) thì để bộ gõ xử lý.
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            send();
+          }}
+          placeholder="Nhập tin nhắn..."
+          aria-label="Tin nhắn trong cuộc gọi"
+          title="Gõ tin rồi nhấn Enter để gửi"
+          maxLength={2000}
+          autoFocus
+        />
+        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!text.trim()} title="Gửi tin nhắn (hoặc nhấn Enter)">
           Gửi
         </button>
       </form>
@@ -257,13 +280,13 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
     return (
       <div className={styles.callMini} role="region" aria-label="Cuộc gọi đang diễn ra">
         <strong>{elapsed || 'Đang gọi...'}</strong>
-        <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
+        <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} title={snapshot.micOn ? 'Tắt micro (mọi người sẽ không nghe thấy bạn)' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
           {snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
         </button>
-        <button type="button" className={styles.ctl} aria-label="Mở lại cuộc gọi" onClick={() => setMinimized(false)}>
+        <button type="button" className={styles.ctl} aria-label="Mở lại cuộc gọi" title="Mở lại cửa sổ cuộc gọi" onClick={() => setMinimized(false)}>
           <Maximize2 aria-hidden="true" />
         </button>
-        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Rời cuộc gọi" onClick={() => void controller.hangup()}>
+        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Rời cuộc gọi" title="Rời cuộc gọi" onClick={() => void controller.hangup()}>
           <PhoneOff aria-hidden="true" />
         </button>
       </div>
@@ -283,7 +306,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
           {layout === 'grid' ? <Presentation aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
         </button>
         {standalone ? null : (
-          <button type="button" className={styles.ctl} aria-label="Thu nhỏ cuộc gọi" title="Thu nhỏ để dùng tiếp trang" onClick={() => setMinimized(true)}>
+          <button type="button" className={styles.ctl} aria-label="Thu nhỏ cuộc gọi" title="Thu nhỏ cuộc gọi để dùng tiếp trang" onClick={() => setMinimized(true)}>
             <Minimize2 aria-hidden="true" />
           </button>
         )}
@@ -308,43 +331,43 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
       </div>
 
       <div className={styles.controls} role="toolbar" aria-label="Điều khiển cuộc gọi">
-        <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-pressed={snapshot.micOn} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
+        <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-pressed={snapshot.micOn} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} title={snapshot.micOn ? 'Tắt micro (mọi người sẽ không nghe thấy bạn)' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
           {snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
         </button>
-        <button type="button" className={`${styles.ctl} ${!snapshot.cameraOn ? styles.ctlOff : ''}`} aria-pressed={snapshot.cameraOn} aria-label={snapshot.cameraOn ? 'Tắt camera' : 'Bật camera'} onClick={() => void controller.toggleCamera()}>
+        <button type="button" className={`${styles.ctl} ${!snapshot.cameraOn ? styles.ctlOff : ''}`} aria-pressed={snapshot.cameraOn} aria-label={snapshot.cameraOn ? 'Tắt camera' : 'Bật camera'} title={snapshot.cameraOn ? 'Tắt camera (mọi người sẽ không thấy hình của bạn)' : 'Bật camera'} onClick={() => void controller.toggleCamera()}>
           {snapshot.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}
         </button>
         {canShare ? (
-          <button type="button" className={`${styles.ctl} ${snapshot.screenOn ? styles.ctlOn : ''}`} aria-pressed={snapshot.screenOn} aria-label={snapshot.screenOn ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình'} onClick={() => void controller.toggleScreen()}>
+          <button type="button" className={`${styles.ctl} ${snapshot.screenOn ? styles.ctlOn : ''}`} aria-pressed={snapshot.screenOn} aria-label={snapshot.screenOn ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình'} title={snapshot.screenOn ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình, cửa sổ hoặc thẻ trình duyệt cho mọi người xem'} onClick={() => void controller.toggleScreen()}>
             {snapshot.screenOn ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
           </button>
         ) : null}
-        <button type="button" className={`${styles.ctl} ${snapshot.handUp ? styles.ctlOn : ''}`} aria-pressed={snapshot.handUp} aria-label={snapshot.handUp ? 'Hạ tay' : 'Giơ tay'} onClick={() => void controller.toggleHand()}>
+        <button type="button" className={`${styles.ctl} ${snapshot.handUp ? styles.ctlOn : ''}`} aria-pressed={snapshot.handUp} aria-label={snapshot.handUp ? 'Hạ tay' : 'Giơ tay'} title={snapshot.handUp ? 'Hạ tay xuống' : 'Giơ tay để xin phát biểu'} onClick={() => void controller.toggleHand()}>
           <Hand aria-hidden="true" />
         </button>
-        <button type="button" className={`${styles.ctl} ${panel === 'people' ? styles.ctlOn : ''}`} aria-pressed={panel === 'people'} aria-label="Người tham gia" onClick={() => setPanel(panel === 'people' ? null : 'people')}>
+        <button type="button" className={`${styles.ctl} ${panel === 'people' ? styles.ctlOn : ''}`} aria-pressed={panel === 'people'} aria-label="Người tham gia" title="Xem danh sách người tham gia" onClick={() => setPanel(panel === 'people' ? null : 'people')}>
           <Users aria-hidden="true" />
         </button>
-        <button type="button" className={`${styles.ctl} ${panel === 'chat' ? styles.ctlOn : ''}`} aria-pressed={panel === 'chat'} aria-label="Chat trong cuộc gọi" onClick={() => setPanel(panel === 'chat' ? null : 'chat')}>
+        <button type="button" className={`${styles.ctl} ${panel === 'chat' ? styles.ctlOn : ''}`} aria-pressed={panel === 'chat'} aria-label="Chat trong cuộc gọi" title="Chat trong cuộc gọi (chỉ người đang ở trong cuộc thấy)" onClick={() => setPanel(panel === 'chat' ? null : 'chat')}>
           <MessageSquare aria-hidden="true" />
           {snapshot.unreadChat > 0 ? <span className={styles.ctlDot} aria-label={`${snapshot.unreadChat} tin chưa đọc`} /> : null}
         </button>
         {snapshot.isHost ? (
-          <button type="button" className={styles.ctl} aria-label="Mời thêm người" onClick={() => setAdding(true)}>
+          <button type="button" className={styles.ctl} aria-label="Mời thêm người" title="Mời thêm người vào cuộc gọi" onClick={() => setAdding(true)}>
             <UserPlus aria-hidden="true" />
           </button>
         ) : null}
         <div style={{ position: 'relative' }}>
-          <button type="button" className={`${styles.ctl} ${menu ? styles.ctlOn : ''}`} aria-haspopup="dialog" aria-expanded={menu} aria-label="Thiết bị" onClick={() => setMenu((open) => !open)}>
+          <button type="button" className={`${styles.ctl} ${menu ? styles.ctlOn : ''}`} aria-haspopup="dialog" aria-expanded={menu} aria-label="Thiết bị" title="Chọn micro, camera và loa" onClick={() => setMenu((open) => !open)}>
             <Settings aria-hidden="true" />
           </button>
           {menu ? <DeviceMenu snapshot={snapshot} controller={controller} /> : null}
         </div>
-        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Rời cuộc gọi" onClick={() => void controller.hangup()}>
+        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Rời cuộc gọi" title="Rời cuộc gọi" onClick={() => void controller.hangup()}>
           <PhoneOff aria-hidden="true" /> Rời
         </button>
         {snapshot.isHost && call && call.participants.filter((p) => p.status === 'joined').length > 1 ? (
-          <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Kết thúc cho tất cả" onClick={() => void controller.endForAll()}>
+          <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Kết thúc cho tất cả" title="Kết thúc cuộc gọi cho tất cả mọi người" onClick={() => void controller.endForAll()}>
             <X aria-hidden="true" /> Kết thúc cho tất cả
           </button>
         ) : null}

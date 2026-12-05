@@ -4,6 +4,7 @@ import { getDesktopHost, postToHost, toast } from '@enterprise-platform/shared-u
 import { PhoneCall } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { isChatHostQuiet, notifyChat } from '../desktop-notify';
+import { CallErrorBoundary } from './call-error-boundary';
 import { CallPreJoin } from './call-prejoin';
 import { IncomingCallDialog } from './call-incoming';
 import { CallWindow } from './call-window';
@@ -135,7 +136,11 @@ export function CallLayer() {
           </div>
         </div>
       ) : null}
-      {snapshot.phase === 'in-call' ? <CallWindow snapshot={snapshot} controller={controller} standalone={standalone} /> : null}
+      {snapshot.phase === 'in-call' ? (
+        <CallErrorBoundary onLeave={() => void controller.hangup()}>
+          <CallWindow snapshot={snapshot} controller={controller} standalone={standalone} />
+        </CallErrorBoundary>
+      ) : null}
       {snapshot.phase === 'ended' && snapshot.ended ? (
         <div className={styles.backdrop} role="alertdialog" aria-label="Cuộc gọi đã kết thúc">
           <div className={styles.endedCard}>
