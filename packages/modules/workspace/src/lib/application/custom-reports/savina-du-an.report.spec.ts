@@ -21,11 +21,12 @@ const row = (over: Partial<ProjectChatReportRow> = {}): ProjectChatReportRow => 
   ...over,
 });
 
-function setup(rows: readonly ProjectChatReportRow[], over: Partial<CustomReportContext> = {}) {
+function setup(rows: readonly ProjectChatReportRow[], over: Partial<CustomReportContext> = {}, managed: readonly string[] = []) {
   const projectChatMessages = jest.fn(async () => rows);
+  const scopedProjectIds = jest.fn(async () => managed);
   const context: CustomReportContext = {
-    actor: { tenantId: 't1', userId: 'me' } as WorkspaceActor,
-    store: { report: { projectChatMessages } } as unknown as WorkspaceStore,
+    actor: { tenantId: 't1', userId: 'me', isTenantAdmin: true } as WorkspaceActor,
+    store: { report: { projectChatMessages, scopedProjectIds } } as unknown as WorkspaceStore,
     timezone: 'Asia/Ho_Chi_Minh',
     today: '2026-12-04',
     fromDay: '2026-11-01',
@@ -37,7 +38,7 @@ function setup(rows: readonly ProjectChatReportRow[], over: Partial<CustomReport
     projectStatusLabels: new Map([['active', 'Đang thực hiện'], ['cancelled', 'Hủy']]),
     ...over,
   };
-  return { context, projectChatMessages };
+  return { context, projectChatMessages, scopedProjectIds };
 }
 
 const table = (doc: CustomReportDocument) => doc.blocks.find((block) => block.type === 'table') as Extract<CustomReportDocument['blocks'][number], { type: 'table' }>;
@@ -164,5 +165,39 @@ describe('Báo cáo Savina (theo form mẫu)', () => {
   it('ô quá dài được cắt để không vượt giới hạn của Excel', async () => {
     const [only] = table(await savinaProjectReport.run(setup([row({ body: 'x'.repeat(40_000) })]).context, {})).rows;
     expect(String(only['content']).length).toBeLessThanOrEqual(32_001);
+  });
+
+  describe('Giá trị hợp đồng theo quyền tài chính', () => {
+    const member = { tenantId: 't1', userId: 'me', isTenantAdmin: false } as WorkspaceActor;
+    const twoProjects = [row(), row({ messageId: 'm2', projectId: 'p2', projectCode: 'DA-2', contractValue: 1_000_000 })];
+
+    it('quản trị tenant thấy giá trị mọi dự án', async () => {
+      const { context, scopedProjectIds } = setup(twoProjects);
+      const t = table(await savinaProjectReport.run(context, {}));
+      expect(t.columns.some((column) => column.key === 'value')).toBe(true);
+      expect(t.rows.map((r) => r['value'])).toEqual([693503400, 1_000_000]);
+      expect(scopedProjectIds).not.toHaveBeenCalled();
+    });
+
+    it('người xem toàn bộ báo cáo nhưng chỉ quản lý một dự án: chỉ thấy giá trị dự án đó', async () => {
+      const { context, scopedProjectIds } = setup(twoProjects, { actor: { ...member, canViewAllReports: true } }, ['p2']);
+      const t = table(await savinaProjectReport.run(context, {}));
+      expect(t.rows.map((r) => r['value'])).toEqual([null, 1_000_000]);
+      expect(scopedProjectIds).toHaveBeenCalledWith('t1', { level: 'managed', userId: 'me' });
+    });
+
+    it('không quản lý dự án nào trong bảng: bỏ hẳn cột Giá trị hợp đồng', async () => {
+      const { context } = setup(twoProjects, { actor: { ...member, canViewAllReports: true } }, ['p9']);
+      const t = table(await savinaProjectReport.run(context, {}));
+      expect(t.columns.some((column) => column.key === 'value')).toBe(false);
+      expect(t.rows.every((r) => r['value'] === null)).toBe(true);
+    });
+
+    it('tenant chặn quyền xem tài chính: không thấy giá trị kể cả dự án mình quản lý', async () => {
+      const { context, scopedProjectIds } = setup(twoProjects, { actor: { ...member, canReadFinance: false } }, ['p1', 'p2']);
+      const t = table(await savinaProjectReport.run(context, {}));
+      expect(t.columns.some((column) => column.key === 'value')).toBe(false);
+      expect(scopedProjectIds).not.toHaveBeenCalled();
+    });
   });
 });

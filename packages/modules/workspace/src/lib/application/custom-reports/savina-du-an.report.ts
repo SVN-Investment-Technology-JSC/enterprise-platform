@@ -1,4 +1,5 @@
 import { REPORT_NO_GROUP, type CustomReportDocument } from '@enterprise-platform/contracts-workspace';
+import { seesAllProjects } from '../project.service.js';
 import type { ProjectChatReportRow } from '../workspace-store.port.js';
 import type { CustomReportContext, CustomReportProvider } from './custom-report.provider.js';
 
@@ -101,6 +102,8 @@ export const savinaProjectReport: CustomReportProvider = {
     });
     const truncated = found.length > SAVINA_REPORT_MAX_ROWS;
     const rows = truncated ? found.slice(0, SAVINA_REPORT_MAX_ROWS) : found;
+    const valueVisible = await contractValueVisibility(context);
+    const showValue = valueVisible === 'all' || rows.some((row) => valueVisible.has(row.projectId));
 
     const statusLabel = (status: string) => context.projectStatusLabels.get(status) ?? FALLBACK_STATUS[status] ?? status;
     const personName = (userId: string | null) => (userId ? (context.people.get(userId) ?? '') : '');
@@ -154,13 +157,14 @@ export const savinaProjectReport: CustomReportProvider = {
             { key: 'status', label: 'Trạng thái', width: 16 },
             { key: 'creator', label: 'Người tạo', width: 22 },
             { key: 'group', label: 'Phân loại dự án', width: 24, wrap: true },
-            { key: 'value', label: 'Giá trị hợp đồng', format: 'money', align: 'right', width: 18 },
+            // Người không được xem tài chính của dự án nào trong bảng thì không có cột này (cả trên màn lẫn Excel).
+            ...(showValue ? [{ key: 'value', label: 'Giá trị hợp đồng', format: 'money', align: 'right', width: 18 } as const] : []),
             { key: 'reporter', label: 'Nhân viên báo cáo', width: 22 },
             { key: 'reportedAt', label: 'Ngày báo cáo', width: 17 },
             { key: 'content', label: 'Nội dung báo cáo', width: 70, wrap: true },
             { key: 'unit', label: 'Phòng ban phụ trách', width: 26, wrap: true },
           ],
-          rows: rows.map((row) => rowOf(row, context, { statusLabel, personName })),
+          rows: rows.map((row) => rowOf(row, context, { statusLabel, personName }, valueVisible)),
         },
       ],
     };
@@ -171,6 +175,7 @@ function rowOf(
   row: ProjectChatReportRow,
   context: CustomReportContext,
   names: { statusLabel: (status: string) => string; personName: (userId: string | null) => string },
+  valueVisible: 'all' | ReadonlySet<string>,
 ) {
   return {
     name: row.projectName,
@@ -178,10 +183,23 @@ function rowOf(
     status: names.statusLabel(row.projectStatus),
     creator: names.personName(row.projectCreatedBy),
     group: row.projectType,
-    value: row.contractValue,
+    value: valueVisible === 'all' || valueVisible.has(row.projectId) ? row.contractValue : null,
     reporter: names.personName(row.senderUserId),
     reportedAt: row.createdAt ? formatReportDateTime(row.createdAt, context.timezone) : '',
     content: contentOf(row),
     unit: row.projectOrgUnitId ? (context.orgUnits.get(row.projectOrgUnitId) ?? '') : '',
   };
+}
+
+/**
+ * Giá trị hợp đồng là số tài chính, theo đúng luật của danh sách dự án (`FinanceService.listWithContractValue`): tenant chặn
+ * `workspace.finance.read` thì không thấy gì; quản trị tenant / quản trị dự án thấy mọi dự án; còn lại chỉ dự án mình là chủ nhiệm
+ * hoặc quản lý. Quyền xem báo cáo toàn bộ dự án (`workspace.report.all`) KHÔNG kéo theo quyền xem tiền.
+ */
+async function contractValueVisibility(context: CustomReportContext): Promise<'all' | ReadonlySet<string>> {
+  const { actor } = context;
+  if (!actor.isTenantAdmin && actor.canReadFinance === false) return new Set();
+  if (seesAllProjects(actor)) return 'all';
+  const managed = await context.store.report.scopedProjectIds(actor.tenantId, { level: 'managed', userId: actor.userId });
+  return new Set(managed);
 }
