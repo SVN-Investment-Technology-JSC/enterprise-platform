@@ -13,9 +13,9 @@ import { CalendarDays, Check, ChevronDown, ChevronUp, ChevronsUpDown, Eye, MoreH
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { Button } from '../button';
 import { OnBehalfName } from '../on-behalf-name';
-import { KindIcon, StatusIcon } from './approval-kind';
+import { StatusIcon } from './approval-kind';
 import { rowContent, rowStatusChip, rowSummary, type ApprovalSortKey, type ApprovalSortState } from './approval-list-model';
-import { initialsOf, isUnpaidOt, kindChip, rowKindLabel, type Row } from './approvals-model';
+import { initialsOf, isUnpaidOt, rowKindLabel, type Row } from './approvals-model';
 
 interface Column {
   key: string;
@@ -300,10 +300,8 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
         </div>
       </td>
       <td className="px-3 py-2.5">
-        <span className={`inline-flex max-w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-semibold ${kindChip(r.source.kind)}`}>
-          <KindIcon kind={r.source.kind} />
-          <span className="min-w-0 break-words">{rowKindLabel(r)}</span>
-        </span>
+        {/* Chỉ tên loại đơn: không biểu tượng, không chip màu (bảng đã đủ rối với trạng thái và nút thao tác). */}
+        <span className="break-words text-[14px] font-medium leading-snug text-slate-800">{rowKindLabel(r)}</span>
       </td>
       <td className="px-3 py-2.5">
         {summary.text ? (
