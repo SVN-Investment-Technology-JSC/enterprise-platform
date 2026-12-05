@@ -285,6 +285,10 @@ describe('buildSocialPath và socialHref', () => {
       '/groups/g1/requests',
       '/saved',
       '/pending',
+      '/pending?tab=reports',
+      '/pending?tab=reports&report=r%201',
+      '/pending?tab=rejected',
+      '/groups/g1/reports?report=r1',
       '/scheduled',
       '/profile/u1',
       '/search?q=h%E1%BB%8Dp',
@@ -296,6 +300,14 @@ describe('buildSocialPath và socialHref', () => {
       const [pathname, query = ''] = path.split('?');
       expect(buildSocialPath(parseSocialPath(pathname ?? '', query))).toBe(path);
     }
+  });
+
+  it('trang Chờ duyệt đọc thẻ và báo cáo từ liên kết thông báo; thẻ lạ và tham số rỗng bỏ qua', () => {
+    expect(parseSocialPath('/modules/social/pending', '?tab=reports&report=r1')).toEqual({ name: 'pending', tab: 'reports', reportId: 'r1' });
+    expect(parseSocialPath('/pending', 'tab=la&report=')).toEqual({ name: 'pending' });
+    expect(parseSocialPath('/groups/g1/reports', 'report=r9')).toEqual({ name: 'group', groupId: 'g1', section: 'reports', reportId: 'r9' });
+    expect(socialHref({ name: 'pending', tab: 'mine' })).toBe('/modules/social/pending');
+    expect(socialHref({ name: 'pending', tab: 'reports', reportId: 'r1' })).toBe('/modules/social/pending?tab=reports&report=r1');
   });
 
   it('socialHref có basePath; gốc không có dấu / thừa', () => {

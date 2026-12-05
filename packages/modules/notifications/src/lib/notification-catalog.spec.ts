@@ -847,7 +847,7 @@ describe('social P2 visibility and report notifications', () => {
     );
     expect(usersWithPermission).toHaveBeenCalledWith('social.post.moderate');
     expect([...(resolved?.recipients ?? [])].sort()).toEqual(['user-g', 'user-m']);
-    expect(resolved?.template.deepLink).toBe('/modules/social/groups/g1/reports');
+    expect(resolved?.template.deepLink).toBe('/modules/social/groups/g1/reports?report=r1');
   });
 
   it('keeps a report of a private group away from moderators', async () => {
@@ -871,7 +871,7 @@ describe('social P2 visibility and report notifications', () => {
       { usersWithPermission: jest.fn(async () => ['user-m', 'user-r']) },
     );
     expect(resolved?.recipients).toEqual(['user-m']);
-    expect(resolved?.template.deepLink).toBe('/modules/social/pending?tab=reports');
+    expect(resolved?.template.deepLink).toBe('/modules/social/pending?tab=reports&report=r3');
   });
 });
 
