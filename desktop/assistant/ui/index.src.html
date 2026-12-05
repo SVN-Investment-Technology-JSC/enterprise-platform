@@ -20,6 +20,7 @@
     --danger: #dc2626; --danger-soft: #fee2e2; --danger-text: #b91c1c; --danger-line: #f5c2c2;
     --ok: #16a34a; --warn: #d97706; --warn-soft: #fef3c7; --warn-text: #92400e;
     --switch-off: #cdd2db; --scroll: #d6dae1;
+    --ctl-bg: #eceff3; --ctl-hover: #dde1e8; --ctl-pressed: #cfd4dd;
     --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
     --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-base: 14px; --fs-lg: 16px; --fs-xl: 18px;
     --r-sm: 6px; --r-md: 8px; --r-lg: 12px;
@@ -69,7 +70,7 @@
   .count { background: var(--danger); color: #fff; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--rail-bg); }
 
   /* ---- thanh tiêu đề: ĐÚNG 44px (app đặt trang chat/xử lý ngay dưới) ---- */
-  .titlebar { height: var(--bar-h); flex: none; display: flex; align-items: center; gap: var(--s2); padding: 0 6px 0 var(--s3); background: var(--surface); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; min-width: 0; }
+  .titlebar { height: var(--bar-h); flex: none; display: flex; align-items: center; gap: var(--s2); padding: 0 10px 0 var(--s3); background: var(--surface); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; min-width: 0; }
   .tb-icon { color: var(--brand); display: grid; place-items: center; flex: none; }
   .tb-text { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; flex: 0 1 auto; }
   .tb-title { font-size: var(--fs-base); font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -81,10 +82,19 @@
   .icon-btn:active { background: var(--pressed); }
   .icon-btn[aria-pressed="true"], .icon-btn[aria-expanded="true"] { background: var(--brand-soft); color: var(--brand); }
   .icon-btn.close:hover { background: var(--danger-soft); color: var(--danger-text); }
+  /* Bộ ba nút cửa sổ chuẩn (Thu nhỏ, Phóng to/Khôi phục, Đóng): nút tròn xám nhạt ở góc trên phải, như nút cửa sổ của Chrome/Windows. */
+  .win-ctl { display: flex; align-items: center; gap: 6px; flex: none; margin-left: 2px; }
+  .wbtn { border: 0; background: var(--ctl-bg); color: var(--text-sub); border-radius: 50%; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; transition: background .12s, color .12s; }
+  .wbtn svg.i { width: 14px; height: 14px; stroke-width: 2; }
+  .wbtn:hover { background: var(--ctl-hover); color: var(--text); }
+  .wbtn:active { background: var(--ctl-pressed); }
+  .wbtn.close:hover { background: var(--danger-soft); color: var(--danger-text); }
+  .wbtn.close:active { background: var(--danger-line); }
+  .wbtn:focus-visible { outline-offset: 1px; }
   .tb-sep { width: 1px; height: 20px; background: var(--line-strong); margin: 0 4px; }
   .back-btn { border: 0; background: var(--brand-soft); color: var(--brand); border-radius: var(--r-md); height: 30px; padding: 0 10px 0 6px; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; flex: none; transition: filter .12s; }
   .back-btn:hover { filter: brightness(.96); }
-  @media (max-width: 459px) { .back-btn .lbl, .tb-sub { display: none; } .back-btn { width: 30px; padding: 0; justify-content: center; } .icon-btn { width: 28px; } }
+  @media (max-width: 459px) { .back-btn .lbl, .tb-sub { display: none; } .back-btn { width: 30px; padding: 0; justify-content: center; } .icon-btn { width: 28px; } .win-ctl { gap: 4px; } }
 
   /* ---- phần thân ---- */
   .content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -291,9 +301,12 @@
       <button class="icon-btn" id="openWeb" title="Mở trên trình duyệt" aria-label="Mở trên trình duyệt"></button>
       <span class="tb-sep" aria-hidden="true"></span>
       <button class="icon-btn" id="pinBtn" aria-pressed="false" hidden></button>
-      <button class="icon-btn" id="minBtn" title="Thu nhỏ xuống thanh tác vụ" aria-label="Thu nhỏ xuống thanh tác vụ" hidden></button>
-      <button class="icon-btn" id="largeBtn" hidden></button>
-      <button class="icon-btn close" id="collapseBtn"></button>
+    </div>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <div class="win-ctl" id="winCtl" role="group" aria-label="Điều khiển cửa sổ">
+      <button class="wbtn" id="minBtn" type="button"></button>
+      <button class="wbtn" id="zoomBtn" type="button"></button>
+      <button class="wbtn close" id="closeBtn" type="button"></button>
     </div>
   </header>
   <div class="modal" id="switchModal" role="dialog" aria-modal="true" aria-labelledby="switchTitle" aria-describedby="switchText" hidden>
@@ -696,14 +709,12 @@
     var pinned = MODE === 'pane' ? panePinned : !!(p && p.pinned === true);
     pin.hidden = MODE !== 'pane' && !p;
     pin.setAttribute('aria-pressed', String(pinned));
-    setButton('pinBtn', 'pin', MODE === 'pane' ? (pinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác') : (pinned ? 'Bỏ ghim khung' : 'Ghim khung (không tự thu khi bấm ra ngoài)'));
-    $('minBtn').hidden = MODE !== 'pane';
-    setButton('minBtn', 'minimize', 'Thu nhỏ xuống thanh tác vụ');
-    var large = $('largeBtn');
-    large.hidden = MODE !== 'pane' && !p;
-    var isLarge = MODE === 'pane' ? false : !!(p && p.large === true);
-    setButton('largeBtn', isLarge ? 'restore' : 'maximize', MODE === 'pane' ? 'Phóng to / Khôi phục' : isLarge ? 'Thu nhỏ khung' : 'Phóng to thành cửa sổ làm việc lớn');
-    setButton('collapseBtn', 'close', MODE === 'pane' ? 'Đóng cửa sổ (vẫn tách, mở lại từ thanh điều hướng)' : 'Thu về biểu tượng (Esc)');
+    setButton('pinBtn', 'pin', pinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác');
+    // Bộ ba nút cửa sổ chuẩn: luôn có ở khung chính và cửa sổ tách. Nút giữa đổi biểu tượng theo trạng thái (app báo `maximized`).
+    var maxed = MODE === 'pane' ? !!(p && Array.isArray(p.panesMaximized) && p.panesMaximized.indexOf(PANE) >= 0) : !!(p && p.maximized === true);
+    setButton('minBtn', 'minimize', 'Thu nhỏ');
+    setButton('zoomBtn', maxed ? 'restore' : 'maximize', maxed ? 'Khôi phục' : 'Phóng to');
+    setButton('closeBtn', 'close', 'Đóng');
   }
 
   // ---- vẽ ----
@@ -1115,7 +1126,7 @@
     box.appendChild(general);
     var keys = el('div', { class: 'group' }, [el('h2', { text: 'Phím tắt' })]);
     var grid = el('div', { class: 'shortcuts' });
-    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm / quay lại / thu khung'], ['Alt 1…4', 'Thông báo, Chat nội bộ, Công việc, Trợ lý AI'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở']].forEach(function (row) {
+    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…4', 'Thông báo, Chat nội bộ, Công việc, Trợ lý AI'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
       grid.appendChild(el('kbd', { text: row[0] }));
       grid.appendChild(el('span', { text: row[1] }));
     });
@@ -1221,9 +1232,9 @@
     var p = panelOf(); post({ cmd: 'pin', pinned: !(p && p.pinned === true) });
   });
   $('minBtn').addEventListener('click', function () { post({ cmd: 'minimize' }); });
-  $('largeBtn').addEventListener('click', function () { post({ cmd: 'toggleLarge' }); });
+  $('zoomBtn').addEventListener('click', function () { post({ cmd: 'toggleMaximize' }); });
   $('caseBack').addEventListener('click', function () { post({ cmd: 'closeCase' }); });
-  $('collapseBtn').addEventListener('click', function () { post({ cmd: 'collapse' }); });
+  $('closeBtn').addEventListener('click', function () { post({ cmd: 'collapse' }); });
   $('markAll').addEventListener('click', function () { post({ cmd: 'markAll', category: $('list').getAttribute('data-category') || 'notification' }); });
   // Giữ chuột vào chỗ trống của thanh tiêu đề: kéo cửa sổ; bấm đúp: phóng to / thu nhỏ.
   $('bar').addEventListener('mousedown', function (event) {
@@ -1231,7 +1242,7 @@
     var target = event.target;
     if (target && target.closest && target.closest('button, input, a')) return;
     event.preventDefault();
-    if (event.detail === 2) { post({ cmd: 'toggleLarge' }); return; }
+    if (event.detail === 2) { post({ cmd: 'toggleMaximize' }); return; }
     post({ cmd: 'dragStart' });
   });
   // Bấm phải thanh tiêu đề: cửa sổ tách → menu của cửa sổ (Gộp, Luôn nằm trên, Thu nhỏ, Phóng to, Đóng…); khung → menu của khu đang xem.
@@ -1252,7 +1263,9 @@
     // Khung: hộp chỉ hiện ở trang chính; thanh điều hướng chỉ mờ đi và không bấm được.
     modal.hidden = !open || MODE === 'rail';
     document.body.classList.toggle('modal-open', open);
-    $('bar').inert = open;
+    // Hộp xác nhận chuyển tài khoản: các nút của thanh tiêu đề tạm khoá, riêng bộ ba nút cửa sổ vẫn dùng được (thu nhỏ/đóng khi hộp đang hiện).
+    $('tbActions').inert = open;
+    $('caseBack').inert = open;
     $('content').inert = open;
     $('rail').inert = open;
     if (!open || MODE === 'rail') { if (!open) { switchSentAt = 0; switchAccepted = false; } return; }
@@ -1284,7 +1297,7 @@
   ['click', 'mousedown', 'dblclick'].forEach(function (type) {
     document.addEventListener(type, function (event) {
       if (!switchRequest() || MODE === 'pane') return;
-      if (event.target && event.target.closest && event.target.closest('#switchModal')) return;
+      if (event.target && event.target.closest && event.target.closest('#switchModal, #winCtl')) return;
       event.stopPropagation();
       event.preventDefault();
     }, true);
@@ -1314,7 +1327,7 @@
     if (popover) { closePopover(); return; }
     if (showSettings && MODE !== 'pane') { setSettings(false); return; }
     if (filtered() && listVisible()) { clearFilters(); return; }
-    post({ cmd: 'collapse' });
+    // Esc không còn thu/đóng cửa sổ (cửa sổ ở lại tới khi người dùng thu nhỏ hoặc đóng bằng nút).
   });
 
   window.assistant = {
@@ -1388,7 +1401,7 @@
       if (command.cmd === 'detach' && p.detached.indexOf(command.tab) < 0) { p.detached.push(command.tab); if (p.tab === command.tab) p.tab = 'notification'; }
       if (command.cmd === 'closeCase') p['case'] = null;
       if (command.cmd === 'pin') p.pinned = command.pinned;
-      if (command.cmd === 'toggleLarge') p.large = !p.large;
+      if (command.cmd === 'toggleMaximize') p.maximized = !p.maximized;
       if (command.cmd === 'settings') p.settingsOpen = command.open;
       if (command.cmd === 'chatRetry') { p.chat = { state: 'loading' }; setTimeout(function () { p.chat = { state: 'ready' }; mockPush(); }, 900); }
     }
@@ -1414,7 +1427,7 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, large: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, detached: [] },
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, detached: [] },
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },
@@ -1443,7 +1456,7 @@
     if (scenario === 'case-loading' || scenario === 'case-shown') { m.panel['case'] = { instanceId: '/modules/hrm/approvals?request=1&desktop=1', shown: scenario === 'case-shown', kind: 'Nhân sự' }; }
     if (scenario === 'chat-failed') { m.panel.chat = { state: 'failed', message: 'Không tải được trang chat (mã lỗi 502).' }; m.panel.tab = 'internal'; }
     if (params.get('settings') === '1') m.panel.settingsOpen = true;
-    if (params.get('large') === '1') m.panel.large = true;
+    if (params.get('maximized') === '1' || params.get('large') === '1') m.panel.maximized = true;
     if (params.get('detached')) m.panel.detached = params.get('detached').split(',');
     if (params.get('tab')) m.panel.tab = params.get('tab');
     mockPush();

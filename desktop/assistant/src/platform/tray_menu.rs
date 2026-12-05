@@ -1,7 +1,8 @@
-//! Nối vào vòng lặp chính: menu chuột phải (thanh điều hướng trái, thanh tiêu đề cửa sổ tách) và thứ tự chồng giữa khung trợ lý với các
-//! cửa sổ tách riêng (cửa sổ nào được bấm thì nằm trên). Quyết định thuần: `erp_assistant::menu`, `erp_assistant::detach::panel_topmost`.
+//! Nối vào vòng lặp chính: menu chuột phải (thanh điều hướng trái, thanh tiêu đề cửa sổ tách) và việc kéo cửa sổ phụ của WebView2 (hộp
+//! Lưu, cửa sổ xem tệp) lên trên khi khung/cửa sổ tách đang ghim. Quyết định thuần: `erp_assistant::menu`, `erp_assistant::winctl`.
+//! Khung và cửa sổ tách là cửa sổ thường: Windows tự xếp theo cửa sổ được chọn, app không tự nâng/hạ gì (trừ khi ghim = luôn nằm trên).
 
-use erp_assistant::detach::{panel_topmost, Front};
+use erp_assistant::winctl::{lift_foreign_window, Front};
 use erp_assistant::engine::Command;
 use erp_assistant::ipc::UiCommand;
 use erp_assistant::log;
@@ -84,7 +85,7 @@ impl App {
                 let picked = menu.items.get(index).filter(|item| !item.disabled).map(|item| item.action);
                 let opener = menu.opener;
                 // Trả focus cho cửa sổ mở menu TRƯỚC khi ẩn menu: ẩn cửa sổ đang được chọn thì Windows có thể chọn một ứng dụng khác,
-                // làm khung tưởng người dùng bấm ra ngoài mà tự thu.
+                // làm cửa sổ mở menu mất focus.
                 self.focus_opener(opener);
                 if let Some(menu) = &mut self.menu {
                     menu.hide();
@@ -157,49 +158,39 @@ impl App {
             }
             MenuAction::PaneMinimize(tab) => {
                 if let Some(index) = self.pane_index(tab) {
-                    self.panes[index].minimize();
+                    self.minimize_pane(index);
                 }
             }
             MenuAction::PaneToggleMaximize(tab) => {
                 if let Some(index) = self.pane_index(tab) {
-                    self.panes[index].toggle_maximized();
+                    self.toggle_maximize_pane(index);
                 }
             }
             MenuAction::PaneClose(tab) => self.close_pane(tab),
         }
     }
 
-    /// Cửa sổ nào được chọn thì nằm trên: khung (topmost khi bật ra từ biểu tượng nổi) bỏ topmost khi người dùng chọn một cửa sổ tách
-    /// riêng, hộp Lưu hay cửa sổ xem tệp của WebView2, và nổi lại khi người dùng bấm vào khung. Gọi khi focus/foreground đổi.
-    pub(super) fn sync_z_order(&mut self) {
-        let Some(panel) = &self.panel_window else { return };
-        if !panel.is_visible() {
+    /// Khung (hoặc một cửa sổ tách) đang ghim = luôn nằm trên: cửa sổ xem tệp / hộp Lưu của WebView2 vừa được chọn sẽ nằm dưới nó nếu không
+    /// được kéo lên cùng tầng, nên đưa nó lên tầng "luôn nằm trên" (một lần, không lấy focus). Chưa ghim: không làm gì, Windows tự xếp.
+    /// Gọi khi cửa sổ được chọn đổi.
+    pub(super) fn lift_foreign_when_pinned(&mut self) {
+        let any_pinned = self.panel.pinned || self.panes.iter().any(|pane| pane.is_pinned());
+        if !any_pinned {
             return;
         }
         let foreground = winsys::foreground_root();
-        let front = if foreground == panel.hwnd() {
-            Front::Panel
+        let front = if self.panel_window.as_ref().is_some_and(|w| w.hwnd() == foreground) || self.panes.iter().any(|p| p.hwnd() == foreground) {
+            Front::Ours
         } else if self.menu.as_ref().is_some_and(|m| m.hwnd() == foreground) || self.bubble.as_ref().is_some_and(|b| b.hwnd() == foreground) {
             Front::Neutral
-        } else if self.panes.iter().any(|p| p.hwnd() == foreground) || winsys::foreground_is_ours() {
-            Front::OtherOurs
+        } else if winsys::foreground_is_ours() {
+            Front::Foreign
         } else {
             Front::Outside
         };
-        let Some(topmost) = panel_topmost(self.panel.pinned, front) else { return };
-        if topmost != panel.is_topmost() {
-            let pane = self.panes.iter().find(|p| p.hwnd() == foreground).map(|p| p.tab);
-            log::info(&format!("thứ tự cửa sổ: khung {} (đang chọn: {front:?}{})", if topmost { "nổi trên cùng" } else { "nằm dưới cửa sổ đang chọn" }, pane.map(|t| format!(", cửa sổ tách {t:?}")).unwrap_or_default()));
-        }
-        panel.set_topmost(topmost, foreground);
-    }
-
-    /// Vừa đưa một cửa sổ tách lên (bấm mục đã tách, toast, menu): khung không được đè nó, kể cả khi Windows chưa kịp đổi foreground.
-    pub(super) fn lower_panel_below_pane(&self, tab: Tab) {
-        let (Some(panel), Some(index)) = (&self.panel_window, self.pane_index(tab)) else { return };
-        if panel.is_visible() && panel.is_topmost() {
-            log::info(&format!("thứ tự cửa sổ: khung nằm dưới cửa sổ tách {tab:?} vừa đưa lên"));
-            panel.set_topmost(false, self.panes[index].hwnd());
+        if lift_foreign_window(any_pinned, front) && !winsys::is_topmost(foreground) {
+            log::info("thứ tự cửa sổ: khung đang ghim, đưa cửa sổ phụ (hộp Lưu / cửa sổ xem tệp) lên tầng luôn-nằm-trên");
+            winsys::lift_topmost(foreground);
         }
     }
 }

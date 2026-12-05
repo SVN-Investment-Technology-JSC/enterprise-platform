@@ -319,7 +319,7 @@ pub enum BridgeMessage {
     DocDrag { payload: Option<String> },
     /// Trang chat báo tenant có phân hệ Trợ lý hay không (`{type:'assistant', available}`): app hiện/ẩn tab Trợ lý AI.
     Assistant { available: bool },
-    /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi (không tự thu khi bấm ra ngoài), hay đã hết.
+    /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
     Call { state: CallBridgeState, from: Option<String> },
     /// Trang ghi một dòng chẩn đoán vào nhật ký của app (xem trước tệp lỗi, kéo thả...): đã bỏ ký tự điều khiển, cắt 300 ký tự. Trang
     /// không được (và không có lý do) gửi URL ký hay dữ liệu nhạy cảm; app vẫn che phần truy vấn của mọi URL trong chữ.
