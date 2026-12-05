@@ -175,3 +175,21 @@ describe('ThreadView: thẻ @all', () => {
     expect((await typeAt(direct)).join('|')).not.toContain('@all');
   });
 });
+
+describe('ThreadView: thẻ cuộc gọi', () => {
+  it('tin kind "call" hiện thẻ theo góc nhìn người xem, không có nút thu hồi/trả lời; thiếu dữ liệu thì hiện chữ dự phòng', async () => {
+    const call = (id: string, body: string, data?: unknown) =>
+      ({ ...imageMessage, id, kind: 'call', body, attachments: [], call: data }) as unknown as ChatMessageView;
+    api.messages.mockResolvedValue(
+      messagePage([
+        call('k1', 'Cuộc gọi nhỡ', { callId: 'x', media: 'video', mode: 'pair', initiatorId: AN, endedAt: new Date().toISOString(), endReason: 'timeout', participants: [{ userId: AN, status: 'left' }, { userId: ME, status: 'missed' }] }),
+        call('k2', 'Văn bản dự phòng'),
+      ]),
+    );
+    render(<ThreadView conversation={conversation({ kind: 'direct', title: null, peerUserId: AN })} onBack={jest.fn()} />);
+    expect(await screen.findByText('Cuộc gọi nhỡ')).toBeTruthy();
+    expect(screen.getByText('Cuộc gọi video')).toBeTruthy();
+    expect(screen.getByText('Văn bản dự phòng')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Thu hồi/ })).toBeNull();
+  });
+});

@@ -15,7 +15,7 @@ trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuô
 ```
 
 - **Mã** nằm trong monorepo, đúng chỗ của từng việc: hợp đồng `packages/contracts/realtime/src/lib/call-signal.ts`; mời/chuông/chủ phòng `apps/realtime-api/src/app/realtime-calls*.ts`;
-  thẻ và quản trị phòng `realtime-livekit.ts`, `realtime-calls.controller.ts`; giao diện `packages/features/chat/src/lib/call/`; máy chủ LiveKit `infrastructure/livekit/`.
+  thẻ và quản trị phòng `realtime-livekit.ts`, `realtime-calls.controller.ts`; giao diện `packages/features/chat/src/lib/call/` (thẻ cuộc gọi: `call-card.ts`, `call/call-card.tsx`); máy chủ LiveKit `infrastructure/livekit/`.
 - **Phòng** đặt tên `ep-<tenantId>-<callId>` nên không bao giờ trùng giữa hai công ty. Người trong phòng định danh bằng `userId`.
 - **Quyền** do máy chủ quyết, không tin client: gọi được người nào do core API (thành viên cuộc trò chuyện, không gọi cuộc chung toàn công ty); mời thêm giữa cuộc phải là **chủ phòng** và
   người được mời phải là người dùng của công ty; thẻ vào phòng chỉ cấp cho người đang `joined` và chỉ vào đúng một phòng; thẻ không có quyền quản trị phòng (tắt mic, mời ra, đóng
@@ -67,8 +67,47 @@ nên đang gọi vẫn chuyển phân hệ (tải lại trang) bình thường m
 - **Trong cuộc gọi**: lưới / diễn giả (ghim một người; người chia sẻ màn hình tự thành khung chính), người đang nói viền xanh, tắt/bật mic và camera, **chia sẻ màn hình** (kèm âm thanh hệ thống nếu
   trình duyệt cho), danh sách người tham gia, **chat trong cuộc gọi** (xem mục "Chat trong cuộc gọi" bên dưới), đổi thiết bị giữa chừng (rút/cắm thiết bị thì tự về mặc định và báo), tự nối
   lại khi mất mạng; trong trợ lý thu nhỏ được thành thanh nhỏ để dùng tiếp khung chat. **Chủ phòng**: mời thêm người, tắt mic người khác, mời ra khỏi phòng, chuyển quyền chủ phòng, kết thúc cho tất cả.
-- **Không có lịch sử trong hội thoại**: cuộc gọi không ghi gì vào chat thường (không còn dòng "Cuộc gọi video · 05:12", "nhỡ", "bị từ chối"...). Khi cuộc gọi kết thúc người dùng chỉ thấy thẻ
-  "đã kết thúc" ngay lúc đó. Không có tính năng giơ tay.
+- **Thẻ cuộc gọi trong khung tin nhắn** (như Zalo): xem mục "Thẻ cuộc gọi" bên dưới. Khi cuộc gọi kết thúc người dùng cũng thấy thẻ "đã kết thúc" ngay lúc đó. Không có tính năng giơ tay.
+
+### Nhặt cuộc gọi đang đổ chuông
+
+Tín hiệu `call.incoming` có thể không tới (tab ngủ, mất socket, vừa mở trang). Web hỏi thêm `GET /api/realtime/v1/calls/ringing` (`callApi.ringing`) và đưa từng mục
+`{ call, ringTimeoutMs, ringOn }` vào `controller.onIncoming`, nên theo đúng luật đổ chuông sẵn có (`ringOn` quyết nơi chuông, một tab giành chuông, trợ lý).
+
+- **Khi nào hỏi** (`call-ringing.ts`, hook `useRingingPickup` trong `CallProvider`): lúc trang khởi động, mỗi khi realtime nối lại, và khi tab hiện lại (`visibilitychange`). Hai lần hỏi cách nhau dưới 1,5 giây thì bỏ lần sau.
+  Cửa sổ cuộc gọi riêng (`mode: 'window'`) không hỏi.
+- **Lọc** (`CallController.pickupRinging`): chỉ khi đang rảnh; bỏ cuộc mình không còn ở trạng thái `invited`, cuộc chuông còn dưới 2 giây, cuộc vừa nhận/từ chối/báo xử lý ở tab khác trong 60 giây
+  (máy chủ có thể chưa kịp ghi nhận); trùng cuộc đang hiện thì không đổi gì; chuông tự tắt theo thời gian còn lại (+3 giây dự phòng).
+- **404 / lỗi / mạng**: coi như không có cuộc nào, lặng lẽ (máy chủ cũ chưa có đường dẫn này vẫn chạy bình thường).
+
+### Thẻ cuộc gọi trong khung tin nhắn
+
+Cuộc gọi kết thúc thì máy chủ ghi MỘT tin loại `call` vào hội thoại; web vẽ thành **thẻ** (ô bo góc nền xanh nhạt, tiêu đề đậm, dòng phụ có biểu tượng, đường kẻ, nút chữ xanh **GỌI LẠI**) ở chat web
+và trang `/desktop/chat` của trợ lý (cùng `ThreadView`). Chat công việc không có cuộc gọi nên không vẽ thẻ. Chat trong cuộc gọi và tệp vẫn KHÔNG lưu.
+
+- **Dữ liệu** (`call-card.ts`, phía web khai báo dung sai): tin `kind: 'call'` kèm `call: { callId, media: 'audio'|'video', mode: 'pair'|'room', initiatorId, startedAt, answeredAt|null, endedAt,
+  durationSeconds, endReason, participants: [{ userId, status }] }`, `body` là chữ dự phòng. Thiếu trường tuỳ chọn thì suy ra (thời lượng từ mốc nhận và kết thúc, người gọi từ người gửi tin); thiếu `media` hoặc thiếu hẳn
+  `call` thì tin hiện như tin chữ bằng `body`. Dải tin (`threadItems`) cho mục riêng `kind: 'call'` và cắt chuỗi tin liền nhau của cùng người.
+- **Chữ theo góc nhìn người xem** (`callCardText`, hàm thuần có test):
+
+  | Người xem | Kết quả | Tiêu đề | Dòng phụ |
+  | --- | --- | --- | --- |
+  | Người gọi | có người nhận | Cuộc gọi video/thoại đi | thời lượng (X phút Y giây) |
+  | Người gọi | tự huỷ khi chưa ai nhận | Bạn đã hủy | Cuộc gọi video/thoại |
+  | Người gọi | hết chuông không ai nghe | Không trả lời | Cuộc gọi video/thoại |
+  | Người gọi | mọi người từ chối / bận | Người nhận đã từ chối / Người nhận đang bận | Cuộc gọi video/thoại |
+  | Người nhận | đã nhận | Cuộc gọi video/thoại đến | thời lượng |
+  | Người nhận | nhỡ (hết chuông hoặc người gọi huỷ) | Cuộc gọi nhỡ (tiêu đề đỏ nhẹ) | Cuộc gọi video/thoại |
+  | Người nhận | tự từ chối | Bạn đã từ chối | Cuộc gọi video/thoại |
+
+  Cuộc gọi nhóm (hội thoại nhóm hoặc `mode: 'room'`) thêm chữ "nhóm" ("Cuộc gọi video nhóm đến"). Kết quả của người nhận lấy từ trạng thái của CHÍNH họ trong `participants` (`joined`/`left` = đã nhận,
+  `declined` = từ chối, còn lại = nhỡ); của người gọi: có `answeredAt` hoặc ai đó đã vào = có người nhận, rồi `endReason`/trạng thái những người được mời.
+- **GỌI LẠI** (`call/call-card.tsx`): bắt đầu cuộc gọi cùng loại (thoại/video) tới chính hội thoại này bằng luồng sẵn có (`useCallStarter`: ở trang phân hệ mở cửa sổ cuộc gọi riêng, ở trợ lý mở màn xem trước trong khung);
+  khoá khi đang trong cuộc gọi/đang đổ chuông; ẩn khi trang không có cuộc gọi, tính năng chưa bật hoặc ở cuộc chung toàn công ty.
+- **Thẻ không có menu** sửa/thu hồi/trả lời/chuyển tiếp/ghim/nhắc. Dòng cuối ở danh sách hội thoại: "Cuộc gọi video" / "Cuộc gọi thoại", cuộc nhỡ của người nhận là "Cuộc gọi nhỡ" (`callPreviewText`;
+  không có dữ liệu `call` trong bản xem trước thì dùng `excerpt`).
+- **Chưa làm / ghi chú**: tìm kiếm trong hội thoại, "Ảnh/tệp/liên kết đã chia sẻ" và thông báo hệ điều hành của tin cuộc gọi do máy chủ quyết (web chưa xử lý riêng); không có khung/danh sách "Lịch sử cuộc gọi" riêng
+  (bỏ theo yêu cầu: lịch sử nằm ngay trong hội thoại).
 
 ### Chat trong cuộc gọi
 
