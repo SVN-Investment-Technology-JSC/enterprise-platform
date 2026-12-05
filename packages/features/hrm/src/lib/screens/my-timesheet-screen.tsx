@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import type { HrmTimesheetBoard } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from '../hrm-api';
@@ -16,9 +17,15 @@ import { monthStateLabel, monthStateTimestamp } from '../ui/timesheet-board-form
  * Công của tôi: một bảng công tháng duy nhất của chính mình, gồm sáu thẻ chỉ số của tháng, lịch từng ngày
  * (ngày chưa tới hiện mã ca, ngày đã qua hiện số công, đi trễ về sớm tô đỏ, ký tự đơn từ) và panel bên phải
  * có chi tiết ngày đang chọn (kèm đơn từ, sự kiện của ngày) và danh sách đơn từ trong tháng. Chấm công thực hiện trên ứng dụng di động, không chấm trên web.
+ * Liên kết `?month=YYYY-MM` (thông báo nhắc sửa công) mở đúng tháng đó; nằm trong `HrmTabHub` nên đã có ranh giới Suspense.
  */
 export default function MyTimesheetScreen() {
-  const [month, setMonth] = useState(() => currentMonthVn());
+  const linked = useSearchParams()?.get('month') ?? '';
+  const [month, setMonth] = useState(() => (isMonthKey(linked) ? linked : currentMonthVn()));
+  // Đang mở màn này mà bấm liên kết tháng khác: màn không dựng lại nên đổi tháng theo liên kết.
+  useEffect(() => {
+    if (isMonthKey(linked)) setMonth(linked);
+  }, [linked]);
   const [board, setBoard] = useState<HrmTimesheetBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

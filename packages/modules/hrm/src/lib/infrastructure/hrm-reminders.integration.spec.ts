@@ -126,7 +126,7 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
   }, 60_000);
 
   beforeEach(async () => {
-    await pool.query(`TRUNCATE hrm_schema.ot_requests, hrm_schema.business_trip_requests CASCADE`);
+    await pool.query(`TRUNCATE hrm_schema.ot_requests, hrm_schema.business_trip_requests, hrm_schema.custom_requests CASCADE`);
     for (const table of ['procedure_links', 'request_procedure_bindings', 'direct_approval_decisions', 'request_reversals'])
       await pool.query(`DELETE FROM hrm_schema.${table}`);
     await pool.query(`DELETE FROM core_schema.acting_managers`);
@@ -257,6 +257,19 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
     expect(await sent()).toEqual(new Map());
   });
 
+  it('đơn tuỳ chỉnh không có thời gian không thuộc tháng chờ chốt: chờ đủ 2 ngày mới nhắc, không đếm vào tháng 11', async () => {
+    // Gửi 30/11, loại đơn không có thời gian (from_at NULL); tháng 11 chưa chốt đơn từ.
+    await pool.query(
+      `INSERT INTO hrm_schema.custom_requests (tenant_id, type_id, type_code, type_name, employee_id, reason, submitted_by, created_at)
+       VALUES ($1, gen_random_uuid(), 'DN', 'Đề nghị', $2, 'Việc', $3, '2026-11-30T03:00:00Z')`,
+      [tenantId, staff.employeeId, staff.userId],
+    );
+    await remindApprovers(pool, tenantId, DEC_1);
+    expect(await sent()).toEqual(new Map());
+    await remindApprovers(pool, tenantId, new Date('2026-12-02T02:00:00Z'));
+    expect(await sent()).toEqual(new Map([[lead.userId, 'Bạn còn 1 đơn chờ duyệt: 1 đề nghị. Đơn cũ nhất gửi từ 2 ngày trước.']]));
+  });
+
   it('nhắc nhân viên sửa công tháng trước: bỏ ngày có đơn chờ duyệt, chạy lại không gửi trùng; tháng đã chốt đơn từ thì thôi', async () => {
     const shift = (
       await pool.query(
@@ -302,12 +315,29 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
         actorUserId: null,
       },
     ]);
+    // 13/11 có đơn làm việc từ xa đã duyệt: bảng công ghi ON, không còn phải sửa.
+    const remote = (
+      await pool.query(
+        `INSERT INTO hrm_schema.request_reason_categories (tenant_id, code, name, engine, time_mode, is_remote)
+         VALUES ($1,'REMOTE','Làm việc từ xa','GENERIC','RANGE_DATETIME',true) RETURNING id`,
+        [tenantId],
+      )
+    ).rows[0].id as string;
+    await pool.query(
+      `INSERT INTO hrm_schema.custom_requests (tenant_id, type_id, type_code, type_name, employee_id, from_at, to_at, reason, status, submitted_by)
+       VALUES ($1,$2,'REMOTE','Làm việc từ xa',$3,'2026-11-13T08:00:00+07:00','2026-11-13T17:00:00+07:00','Việc','APPROVED',$4)`,
+      [tenantId, remote, staff.employeeId, staff.userId],
+    );
+    await pool.query(`DELETE FROM integration_schema.outbox_events`);
+    await remindTimesheetFixes(pool, tenantId, DEC_1);
+    expect((await fixes()).map((p) => p.summary)).toEqual(['Tháng 11 còn 1 ngày công của bạn thiếu chấm ra: 11/11.']);
     await pool.query(`DELETE FROM integration_schema.outbox_events`);
     await closeNovemberRequests();
     await remindTimesheetFixes(pool, tenantId, DEC_1);
     expect(await fixes()).toEqual([]);
     await pool.query(`TRUNCATE hrm_schema.employee_work_days, hrm_schema.attendance_events, hrm_schema.attendance_corrections CASCADE`);
     await pool.query(`DELETE FROM hrm_schema.shift_definitions WHERE tenant_id=$1`, [tenantId]);
+    await pool.query(`DELETE FROM hrm_schema.request_reason_categories WHERE id=$1`, [remote]);
   });
 
   it('đang điều động: nhắc quản lý tạm thời theo ngày của đơn', async () => {

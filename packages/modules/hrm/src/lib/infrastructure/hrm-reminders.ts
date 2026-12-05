@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { HrmBoardEmployee, HrmRequestKind } from '@enterprise-platform/contracts-hrm';
+import type { HrmBoardEmployee, HrmDayRequest, HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import { createIntegrationEvent, type IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import type { Pool } from 'pg';
 import { HRM_APPROVAL_PERMISSIONS } from './hrm-approval-notification.js';
@@ -50,7 +50,17 @@ export async function runHrmReminders(pool: Pool, tenantId: string, now = new Da
   lastRun.set(tenantId, now.getTime());
   if (new Date(`${today}T00:00:00Z`).getUTCDay() === 0) return;
   if (['OFF', 'HOLIDAY'].includes((await dayKindOf(pool, tenantId, today)) ?? '')) return;
-  await remindApprovers(pool, tenantId, now);
+  // Nhắc người duyệt lỗi không được chặn nhắc sửa công (chỉ có một buổi sáng): lỗi vẫn ném lên sau khi nhắc sửa công chạy xong.
+  try {
+    await remindApprovers(pool, tenantId, now);
+  } finally {
+    await remindFixesOnFirstWorkday(pool, tenantId, now);
+  }
+}
+
+/** Nhắc sửa công tháng trước nếu hôm nay là ngày làm việc đầu tiên của tháng; mỗi tháng chỉ xét một lần. */
+async function remindFixesOnFirstWorkday(pool: Pool, tenantId: string, now: Date): Promise<void> {
+  const today = vietnamToday(now);
   // Hôm nay không phải ngày làm việc đầu tiên thì các ngày sau của tháng cũng không phải: đánh dấu luôn. Lỗi thì lần quét sau làm lại.
   const month = today.slice(0, 7);
   if (fixesChecked.get(tenantId) === month) return;
@@ -87,7 +97,7 @@ export interface WaitingRequest {
   readonly kind: HrmRequestKind;
   /** Ngày đơn bắt đầu chờ, giờ Việt Nam: ngày gửi, hoặc ngày hủy phê duyệt gần nhất. */
   readonly sentOn: string;
-  /** Ngày của đơn (ngày bắt đầu, giờ Việt Nam): đơn thuộc tháng nào. */
+  /** Ngày của đơn (ngày bắt đầu, giờ Việt Nam): đơn thuộc tháng nào. null: đơn không có thời gian, không thuộc tháng nào. */
   readonly requestDate: string | null;
   /** Người này là cấp trên gián tiếp: chỉ duyệt được khi giữ quyền duyệt. */
   readonly needsPermission?: boolean;
@@ -115,7 +125,9 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
                        AND d.request_version = COALESCE(to_jsonb(r)->>'updated_at', to_jsonb(r)->>'created_at', '')) AS decided,
               CASE WHEN to_jsonb(r)->>'created_on_behalf' = 'true' THEN to_jsonb(r)->>'submitted_by' END AS creator,
               (SELECT max(v.created_at) FROM hrm_schema.request_reversals v
-                WHERE v.tenant_id = r.tenant_id AND v.request_kind = $3 AND v.request_id = r.id) AS reopened_at
+                WHERE v.tenant_id = r.tenant_id AND v.request_kind = $3 AND v.request_id = r.id) AS reopened_at,
+              -- Đơn không có ngày (loại đơn tuỳ chỉnh không có thời gian): không thuộc tháng nào, không chặn chốt công.
+              COALESCE(to_jsonb(r)->>'from_date', to_jsonb(r)->>'work_date', to_jsonb(r)->>'request_date', to_jsonb(r)->>'from_at') IS NULL AS undated
          FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} r
         WHERE r.tenant_id = $1 AND r.id = ANY($2::uuid[])
           AND COALESCE(to_jsonb(r)->>'group_id', r.id::text) = r.id::text
@@ -125,7 +137,10 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
       [tenantId, candidates.map((row) => row.id), kind],
     );
     const details = new Map(
-      kept.rows.map((row: { id: string; decided: string[]; creator: string | null; reopened_at: Date | null }) => [row.id, row]),
+      kept.rows.map((row: { id: string; decided: string[]; creator: string | null; reopened_at: Date | null; undated: boolean }) => [
+        row.id,
+        row,
+      ]),
     );
     for (const row of candidates) {
       const detail = details.get(row.id);
@@ -152,7 +167,8 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
       for (const userId of recipients) {
         const queue = queues.get(userId) ?? [];
         const sentOn = vietnamToday(detail.reopened_at ?? new Date(row.created_at));
-        queue.push({ id: row.id, kind, sentOn, requestDate: row.request_date ?? null, ...(needsPermission ? { needsPermission } : {}) });
+        const requestDate = detail.undated ? null : (row.request_date ?? null);
+        queue.push({ id: row.id, kind, sentOn, requestDate, ...(needsPermission ? { needsPermission } : {}) });
         queues.set(userId, queue);
       }
     }
@@ -219,18 +235,22 @@ export interface DayToFix {
   readonly type: string;
 }
 
+/** Đơn chờ duyệt mà duyệt xong thì công của ngày đổi: giải trình, nghỉ, công tác, đổi ca, làm việc từ xa. */
+const FIXING_REQUESTS: readonly HrmDayRequest['kind'][] = ['CORRECTION', 'LEAVE', 'TRIP', 'SHIFT_CHANGE'];
+const fixesDay = (request: HrmDayRequest) =>
+  request.status === 'PENDING' && (FIXING_REQUESTS.includes(request.kind) || request.remote === true);
+
 /**
- * Ngày nhân viên cần tự sửa: thiếu chấm vào hoặc ra (kể cả ngày vẫn có một phần công), hoặc vắng không có dữ liệu chấm mà tính
- * 0 công (vắng đã được Nhân sự điều chỉnh công thì thôi). Bỏ ngày đã có đơn chờ duyệt. Ngày vắng chỉ tính khi trong tháng người
- * này có chấm công, để không nhắc người không chấm công trên ERP.
+ * Ngày nhân viên cần tự sửa: thiếu chấm vào hoặc ra (kể cả ngày vẫn có một phần công), hoặc vắng không có dữ liệu chấm. Bỏ ngày
+ * Nhân sự đã điều chỉnh công, ngày làm việc từ xa đã duyệt (bảng công ghi ON) và ngày đã có đơn chờ duyệt sửa được công. Ngày vắng
+ * chỉ tính khi trong tháng người này có chấm công, để không nhắc người không chấm công trên ERP.
  */
 export function daysToFix(employee: HrmBoardEmployee): DayToFix[] {
   const days = Object.values(employee.days).sort((a, b) => a.date.localeCompare(b.date));
   const checkedIn = days.some((day) => day.checkIn);
   return days.flatMap((day) => {
-    if (day.requests?.some((r) => r.status === 'PENDING')) return [];
-    const absent = day.status === 'ABSENT' && checkedIn && day.workdayUnits === 0;
-    const codes = absent ? ['NO_ATTENDANCE'] : day.status === 'ABNORMAL' ? day.anomalies : [];
+    if (day.adjusted || day.remote || day.requests?.some(fixesDay)) return [];
+    const codes = day.status === 'ABNORMAL' ? day.anomalies : day.status === 'ABSENT' && checkedIn ? ['NO_ATTENDANCE'] : [];
     const type = ABNORMAL_LABELS.find(([code]) => codes.includes(code))?.[1];
     return type ? [{ date: day.date, type }] : [];
   });

@@ -1383,7 +1383,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     }),
   }),
   directPolicy({
-    // Nhắc nhân viên sửa công tháng trước (thiếu chấm, vắng không có dữ liệu chấm) khi tháng đó chưa chốt đơn từ; mỗi tháng một tin.
+    // Nhắc nhân viên sửa công tháng trước (thiếu chấm, vắng không có dữ liệu chấm) khi tháng đó chưa chốt đơn từ; mỗi tháng một tin,
+    // mở Công của tôi ở đúng tháng được nhắc.
     eventType: 'hrm.timesheet.fix-due',
     module: 'hrm',
     category: 'deadline',
@@ -1392,7 +1393,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     template: ({ payload }) => ({
       title: text(payload, 'title', 'Công tháng trước cần sửa'),
       body: text(payload, 'summary', 'Bảng công tháng trước của bạn còn ngày cần sửa.'),
-      deepLink: '/modules/hrm/my-work',
+      deepLink: `/modules/hrm/my-work?month=${encodeURIComponent(id(payload, 'month'))}`,
       sourceType: 'hrm_timesheet_fix_due',
       sourceId: id(payload, 'month'),
     }),

@@ -1,18 +1,23 @@
 jest.mock('./hrm-timesheet-board', () => ({ ...jest.requireActual('./hrm-timesheet-board'), loadBoard: jest.fn() }));
+jest.mock('./hrm-chief-fallback', () => ({ ...jest.requireActual('./hrm-chief-fallback'), loadOrgFacts: jest.fn() }));
 
-import type { HrmBoardDay, HrmBoardEmployee } from '@enterprise-platform/contracts-hrm';
+import type { HrmBoardDay, HrmBoardEmployee, HrmDayRequest } from '@enterprise-platform/contracts-hrm';
 import type { Pool } from 'pg';
+import { loadOrgFacts, type OrgFacts } from './hrm-chief-fallback';
 import {
   approvalReminderSummary,
   daysToFix,
   fixDueSummary,
   isFirstWorkday,
+  remindApprovers,
   remindTimesheetFixes,
+  runHrmReminders,
   type WaitingRequest,
 } from './hrm-reminders';
 import { loadBoard } from './hrm-timesheet-board';
 
 const loadBoardMock = loadBoard as jest.MockedFunction<typeof loadBoard>;
+const loadOrgFactsMock = loadOrgFacts as jest.MockedFunction<typeof loadOrgFacts>;
 const TENANT = '10000000-0000-4000-8000-000000000001';
 /** 09:00 thứ Ba 01/12/2026 giờ Việt Nam. */
 const NOW = new Date('2026-12-01T02:00:00Z');
@@ -24,14 +29,24 @@ const present = (date: string) => day(date, 'PRESENT', { checkIn: '08:00', check
 const employee = (employeeId: string, days: HrmBoardDay[]): HrmBoardEmployee =>
   ({ employeeId, days: Object.fromEntries(days.map((d) => [d.date, d])) }) as unknown as HrmBoardEmployee;
 
-/** Cơ sở dữ liệu giả: kỳ công tháng 11, nhân viên đang làm, tài khoản của nhân viên; hàng đợi sự kiện bỏ trùng theo mã như ON CONFLICT. */
+/**
+ * Cơ sở dữ liệu giả: kỳ công tháng 11, nhân viên đang làm, tài khoản của nhân viên, đơn tuỳ chỉnh chờ duyệt trực tiếp
+ * (`customs`: dòng đơn, `kept`: chi tiết của đơn); hàng đợi sự kiện bỏ trùng theo mã như ON CONFLICT.
+ */
 function fakePool({
   period = null as Record<string, unknown> | null,
   ids = ['e1'],
   users = {} as Record<string, string>,
+  customs = [] as Record<string, unknown>[],
+  kept = [] as Record<string, unknown>[],
 } = {}) {
   const outbox = new Map<string, { type: string; payload: Record<string, unknown> }>();
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('work_calendar')) return { rows: [] };
+    if (sql.includes('request_time_rules')) return { rows: [{ ok: false }] };
+    if (sql.includes('request_procedure_bindings')) return { rows: [] };
+    if (sql.includes('direct_approval_decisions')) return { rows: kept };
+    if (sql.includes('LIMIT 500')) return { rows: params[1] === 'custom' ? customs : [] };
     if (sql.includes('timesheet_periods')) return { rows: period ? [period] : [] };
     if (sql.includes('core_schema.employees'))
       return { rows: (params[1] as string[]).filter((id) => users[id]).map((id) => ({ employee_id: id, user_id: users[id] })) };
@@ -141,6 +156,55 @@ describe('nhắc nhân viên sửa công tháng trước', () => {
     ]);
   });
 
+  it('bỏ ngày làm việc từ xa đã duyệt (ON), kể cả ngày không chấm hoặc chỉ chấm một lượt', () => {
+    expect(
+      daysToFix(
+        employee('e1', [
+          present('2026-11-02'),
+          day('2026-11-03', 'ABSENT', { remote: true, remoteShare: 1 }),
+          day('2026-11-04', 'ABNORMAL', { anomalies: ['MISSING_CHECK_OUT'], checkIn: '08:00', remote: true, remoteShare: 1 }),
+          day('2026-11-05', 'ABSENT'),
+        ]),
+      ),
+    ).toEqual([{ date: '2026-11-05', type: 'không có dữ liệu chấm' }]);
+  });
+
+  it('bỏ ngày vắng Nhân sự đã điều chỉnh công, kể cả điều chỉnh về 0 công', () => {
+    expect(daysToFix(employee('e1', [present('2026-11-02'), day('2026-11-04', 'ABSENT', { adjusted: true })]))).toEqual([]);
+  });
+
+  it('chỉ bỏ ngày có đơn chờ duyệt sửa được công: giải trình, nghỉ, công tác, đổi ca, làm việc từ xa', () => {
+    const pending = (kind: HrmDayRequest['kind'], extra: Partial<HrmDayRequest> = {}): HrmDayRequest => ({
+      kind,
+      id: kind,
+      status: 'PENDING',
+      label: null,
+      minutes: null,
+      ...extra,
+    });
+    const missingOut = (date: string, request: HrmDayRequest) =>
+      day(date, 'ABNORMAL', { anomalies: ['MISSING_CHECK_OUT'], checkIn: '08:00', requests: [request] });
+    expect(
+      daysToFix(
+        employee('e1', [
+          missingOut('2026-11-02', pending('CORRECTION')),
+          missingOut('2026-11-03', pending('LEAVE')),
+          missingOut('2026-11-04', pending('TRIP')),
+          missingOut('2026-11-05', pending('SHIFT_CHANGE')),
+          missingOut('2026-11-06', pending('CUSTOM', { remote: true })),
+          // Đơn tuỳ chỉnh không có thời gian hiện ở ngày gửi đơn; đơn làm thêm giờ không bù được lượt chấm thiếu.
+          missingOut('2026-11-09', pending('CUSTOM')),
+          missingOut('2026-11-10', pending('OT')),
+          missingOut('2026-11-11', pending('CORRECTION', { status: 'REJECTED' })),
+        ]),
+      ),
+    ).toEqual([
+      { date: '2026-11-09', type: 'thiếu chấm ra' },
+      { date: '2026-11-10', type: 'thiếu chấm ra' },
+      { date: '2026-11-11', type: 'thiếu chấm ra' },
+    ]);
+  });
+
   it('ghi tối đa 5 ngày; nhiều loại lỗi thì ghi chung "cần sửa"; không ghi hạn', () => {
     expect(fixDueSummary('2027-01', [{ date: '2027-01-05', type: 'thiếu chấm vào' }])).toBe(
       'Tháng 1 còn 1 ngày công của bạn thiếu chấm vào: 05/01.',
@@ -202,5 +266,62 @@ describe('câu nhắc người duyệt', () => {
     expect(approvalReminderSummary([req('a', '2026-11-25', '2026-11-20', 'leave')], '2026-12-03', '2026-11')).toBe(
       'Bạn còn 1 đơn chờ duyệt: 1 nghỉ phép. Đơn cũ nhất gửi từ 8 ngày trước. 1 đơn của tháng 11 cần duyệt trước khi chốt công.',
     );
+  });
+});
+
+const holder = (positionId: string, employeeId: string, userId: string) => ({
+  positionId,
+  isPrimary: true,
+  overrideId: null,
+  employeeId,
+  userId,
+  name: '',
+  email: null,
+  code: null,
+  inactive: false,
+});
+/** Sơ đồ: e1 (u1) báo cáo cho e2 (u2). */
+const FACTS: OrgFacts = {
+  positions: [
+    { id: 'p-staff', name: 'NV', reportsToId: 'p-lead' },
+    { id: 'p-lead', name: 'TP', reportsToId: null },
+  ],
+  holders: [holder('p-staff', 'e1', 'u1'), holder('p-lead', 'e2', 'u2')],
+  employees: [
+    { employeeId: 'e1', userId: 'u1', inactive: false },
+    { employeeId: 'e2', userId: 'u2', inactive: false },
+  ],
+};
+
+describe('nhắc người duyệt đơn tuỳ chỉnh', () => {
+  beforeEach(() => loadOrgFactsMock.mockResolvedValue(FACTS));
+
+  it('đơn không có thời gian không thuộc tháng chờ chốt: chờ đủ 2 ngày mới nhắc, không đếm vào tháng 11', async () => {
+    // Gửi 30/11; ngày của đơn lấy theo ngày gửi chỉ để chọn người duyệt.
+    const { pool, outbox } = fakePool({
+      period: NOVEMBER,
+      customs: [{ id: 'q1', employee_id: 'e1', created_at: '2026-11-30T03:00:00Z', request_date: '2026-11-30', sub_type_code: 'DN' }],
+      kept: [{ id: 'q1', decided: [], creator: null, reopened_at: null, undated: true }],
+    });
+    await remindApprovers(pool, TENANT, NOW);
+    expect(outbox.size).toBe(0);
+    await remindApprovers(pool, TENANT, new Date('2026-12-02T02:00:00Z'));
+    expect([...outbox.values()].map((e) => [e.payload.recipientUserIds, e.payload.summary])).toEqual([
+      [['u2'], 'Bạn còn 1 đơn chờ duyệt: 1 đề nghị. Đơn cũ nhất gửi từ 2 ngày trước.'],
+    ]);
+  });
+});
+
+describe('việc nhắc buổi sáng', () => {
+  it('nhắc người duyệt lỗi thì vẫn nhắc sửa công ngày làm việc đầu tiên, rồi mới báo lỗi', async () => {
+    loadOrgFactsMock.mockRejectedValue(new Error('ràng buộc duyệt hỏng'));
+    loadBoardMock.mockResolvedValue({
+      calendar: [],
+      employees: [employee('e1', [present('2026-11-02'), day('2026-11-03', 'ABSENT')])],
+    });
+    const { pool, outbox } = fakePool({ users: { e1: 'u1' } });
+    // Công ty riêng: mốc lần chạy trước giữ theo công ty trong tiến trình.
+    await expect(runHrmReminders(pool, '10000000-0000-4000-8000-000000000002', NOW)).rejects.toThrow('ràng buộc duyệt hỏng');
+    expect([...outbox.values()].map((e) => e.type)).toEqual(['hrm.timesheet.fix-due']);
   });
 });

@@ -519,7 +519,7 @@ describe('nhắc người duyệt đơn HRM', () => {
 });
 
 describe('nhắc nhân viên sửa công tháng trước', () => {
-  it('báo đúng người, mỗi tháng một thông báo, mở Công của tôi', async () => {
+  it('báo đúng người, mỗi tháng một thông báo, mở Công của tôi ở tháng được nhắc', async () => {
     const resolved = await registry.resolve(
       event('hrm.timesheet.fix-due', {
         recipientUserIds: ['staff'],
@@ -535,7 +535,7 @@ describe('nhắc nhân viên sửa công tháng trước', () => {
     expect(resolved?.template).toEqual({
       title: 'Công tháng 11 cần sửa',
       body: 'Tháng 11 còn 2 ngày công của bạn thiếu chấm ra: 12/11 và 19/11.',
-      deepLink: '/modules/hrm/my-work',
+      deepLink: '/modules/hrm/my-work?month=2026-11',
       sourceType: 'hrm_timesheet_fix_due',
       sourceId: '2026-11',
     });
