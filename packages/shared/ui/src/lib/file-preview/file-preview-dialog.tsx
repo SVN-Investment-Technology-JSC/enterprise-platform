@@ -10,13 +10,16 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { getDesktopHost, logToHost } from '../desktop-assistant/desktop-bridge';
 import { SheetPreview } from '../sheet/sheet-preview';
 import { parseCsvGrid, readWorkbookPreview, type SheetSource } from '../sheet/spreadsheet-preview';
 import styles from './file-preview.module.css';
 import {
+  MEDIA_BLOB_MAX_BYTES,
   PREVIEW_MAX_BYTES,
   TEXT_PREVIEW_BYTES,
   extensionOf,
+  mediaTypeOf,
   previewBlocker,
   previewKindOf,
   stepIndex,
@@ -53,7 +56,8 @@ async function obtainTicket(file: PreviewFile, resolve: ResolvePreviewTicket): P
 }
 
 type Loaded =
-  | { readonly kind: 'pdf' | 'image' | 'video' | 'audio'; readonly url: string }
+  /** `objectUrl`: `url` là URL `blob:` do trang tự tạo từ bytes đã tải (phải thu hồi khi bỏ). */
+  | { readonly kind: 'pdf' | 'image' | 'video' | 'audio'; readonly url: string; readonly objectUrl?: boolean }
   | { readonly kind: 'docx'; readonly blob: Blob }
   | { readonly kind: 'sheet'; readonly sheets: readonly SheetSource[] }
   | { readonly kind: 'text'; readonly text: string; readonly truncated: boolean }
@@ -158,7 +162,7 @@ async function loadPreview(
   const limit = PREVIEW_MAX_BYTES[kind] ?? Infinity;
 
   if (kind === 'pdf' || kind === 'image' || kind === 'video' || kind === 'audio') {
-    return { kind, url: ticket.downloadUrl };
+    return loadMedia(kind, file, ticket, signal);
   }
   if (kind === 'docx') {
     const { bytes } = await fetchBytes(ticket.downloadUrl, limit, signal);
@@ -184,6 +188,54 @@ async function loadPreview(
   }
   const { bytes, truncated } = await fetchBytes(ticket.downloadUrl, limit, signal, TEXT_PREVIEW_BYTES);
   return { kind: 'text', text: prettyText(decodeText(bytes, truncated), file.fileName, truncated), truncated };
+}
+
+/** Đuôi tệp để ghi nhật ký chẩn đoán (không ghi tên tệp). */
+function extensionLabel(file: PreviewFile, ticket?: PreviewTicket): string {
+  const extension = extensionOf(ticket?.fileName || file.fileName);
+  return extension ? `.${extension}` : '(không đuôi)';
+}
+
+/**
+ * PDF, ảnh, video, âm thanh: tải bytes về (CORS, như Word/Excel) rồi hiện bằng URL `blob:` mang ĐÚNG loại nội dung, thay vì cho
+ * `<iframe>`/`<img>`/`<video>` nạp thẳng URL ký của kho. Lý do: kho có thể trả tệp với `Content-Type: application/octet-stream` hoặc
+ * `Content-Disposition: attachment` (tệp tải lên thiếu loại, tài liệu cũ, URL tải về); `<iframe>` nạp thẳng URL đó thì trình duyệt TẢI
+ * tệp xuống thay vì xem — trong trợ lý máy tính (WebView2) là bật hộp "Lưu thành" ngay khi bấm tệp. URL `blob:` cùng gốc trang, đúng loại,
+ * không có `Content-Disposition`, nên luôn xem được.
+ *
+ * Tệp lớn hơn `MEDIA_BLOB_MAX_BYTES` (video dài…) hoặc môi trường không có `URL.createObjectURL`: dùng thẳng URL như trước (trình duyệt tự
+ * mở dần). Không tải được bytes (mạng, CORS): ngoài trợ lý thì dùng thẳng URL như trước; trong trợ lý, PDF báo lỗi + nút Tải về (nạp thẳng
+ * sẽ thành tải xuống ngoài ý muốn), ảnh/video/âm thanh vẫn thử URL thẳng (thẻ này không bao giờ gây tải xuống).
+ */
+async function loadMedia(
+  kind: 'pdf' | 'image' | 'video' | 'audio',
+  file: PreviewFile,
+  ticket: PreviewTicket,
+  signal: AbortSignal,
+): Promise<Loaded> {
+  const direct: Loaded = { kind, url: ticket.downloadUrl };
+  const limit = MEDIA_BLOB_MAX_BYTES[kind];
+  const canBlob = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof fetch === 'function';
+  if (!canBlob || (file.sizeBytes != null && file.sizeBytes > limit)) return direct;
+  try {
+    const { bytes } = await fetchBytes(ticket.downloadUrl, limit, signal);
+    if (signal.aborted) return { kind: 'error', message: '' };
+    const type = mediaTypeOf(kind, ticket.fileName || file.fileName, ticket.contentType || file.contentType);
+    return { kind, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type })), objectUrl: true };
+  } catch (cause) {
+    if (signal.aborted) return { kind: 'error', message: '' };
+    if (cause instanceof PreviewTooLargeError) return direct;
+    const host = getDesktopHost();
+    logToHost('warn', `Xem trước tệp ${extensionLabel(file, ticket)} (${kind}): không tải được nội dung (${messageOf(cause, 'lỗi không rõ')})${host && kind === 'pdf' ? ', báo lỗi kèm nút Tải về' : ', dùng thẳng URL kho'}`, host);
+    if (host && kind === 'pdf') {
+      return { kind: 'error', message: 'Không mở được bản xem trước của tệp PDF này. Hãy tải về để xem.' };
+    }
+    return direct;
+  }
+}
+
+function revokeBlob(url: string): void {
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
 }
 
 /** Các mức thu phóng của khung xem trước (1 = 100%). */
@@ -483,18 +535,32 @@ function PreviewBody({
       return undefined;
     }
     const controller = new AbortController();
+    let blobUrl: string | undefined;
     setLoaded(undefined);
     setFrameReady(false);
     void (async () => {
       try {
         const result = await loadPreview(fileRef.current, (target) => resolveRef.current(target), controller.signal);
+        if ('objectUrl' in result && result.objectUrl) {
+          // Đã đổi tệp / đóng khung trong lúc tải: thu hồi ngay, không giữ bytes trong bộ nhớ.
+          if (controller.signal.aborted) {
+            revokeBlob(result.url);
+            return;
+          }
+          blobUrl = result.url;
+        }
         if (!controller.signal.aborted) setLoaded(result);
       } catch (cause) {
         if (controller.signal.aborted) return;
-        setLoaded({ kind: 'error', message: messageOf(cause, 'Không mở được bản xem trước.') });
+        const message = messageOf(cause, 'Không mở được bản xem trước.');
+        logToHost('warn', `Xem trước tệp ${extensionLabel(fileRef.current)}: ${message}`);
+        setLoaded({ kind: 'error', message });
       }
     })();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (blobUrl) revokeBlob(blobUrl);
+    };
   }, [file.id]);
 
   // Dựng tệp Word sau khi khung của nó đã gắn vào trang.
@@ -525,7 +591,10 @@ function PreviewBody({
     };
   }, [loaded]);
 
-  const fail = (message: string) => setLoaded({ kind: 'error', message });
+  const fail = (message: string) => {
+    logToHost('warn', `Xem trước tệp ${extensionLabel(file)} (${loaded?.kind ?? '?'}): trình duyệt không hiện được`);
+    setLoaded({ kind: 'error', message });
+  };
   const loadedKind = loaded?.kind;
   useEffect(() => {
     onKind(loadedKind);

@@ -671,6 +671,8 @@ export function ChatDrawer({
     chatAttachmentIds(message)
       .map((id) => documentName.get(id) ?? UNKNOWN_ATTACHMENT_NAME)
       .join('\n');
+  // Id tài liệu (cùng thứ tự) để nhãn tệp kéo được sang ô soạn chat.
+  const attachmentIdsOf = (message: ChatMessage) => chatAttachmentIds(message).join('\n');
   // Tin đã xoá không hiện (không có dòng "đã thu hồi"); trả lời của tin gốc đã xoá vẫn ở lại, xếp như tin gốc.
   const visibleMessages = withoutDeletedMessages(shownMessages, deletedIds);
   const { roots, repliesOf } = groupThread(visibleMessages);
@@ -780,6 +782,8 @@ export function ChatDrawer({
                 renderText={renderText}
                 canWrite={canWrite}
                 attachmentNames={attachmentNamesOf(message)}
+                attachmentIds={attachmentIdsOf(message)}
+                projectId={projectId}
                 minute={minute}
                 // Trả lời của trả lời bị chặn (tối đa hai cấp).
                 onReply={message.parentId ? undefined : startReply}
@@ -796,6 +800,8 @@ export function ChatDrawer({
                   renderText={renderText}
                   canWrite={canWrite}
                   attachmentNames={attachmentNamesOf(reply)}
+                  attachmentIds={attachmentIdsOf(reply)}
+                  projectId={projectId}
                   minute={minute}
                   onEdit={startEdit}
                   onDelete={remove}
@@ -1017,6 +1023,8 @@ function BubbleImpl({
   renderText,
   canWrite,
   attachmentNames,
+  attachmentIds,
+  projectId,
   onReply,
   onEdit,
   onDelete,
@@ -1028,6 +1036,10 @@ function BubbleImpl({
   canWrite: boolean;
   /** Tên các tệp đính kèm, ngăn nhau bằng xuống dòng; rỗng là không có. */
   attachmentNames: string;
+  /** Id tài liệu của các tệp đính kèm (cùng thứ tự, ngăn bằng xuống dòng): nhãn kéo được sang ô soạn chat. */
+  attachmentIds?: string;
+  /** Dự án chứa tài liệu (vắng thì nhãn không kéo được). */
+  projectId?: string;
   /** Chỉ để so sánh `memo`: đổi mỗi phút để vẽ lại nút "Sửa" khi hết hạn. */
   minute: number;
   onReply?: (message: ChatMessage) => void;
@@ -1048,7 +1060,11 @@ function BubbleImpl({
         {message.isEdited ? <em>đã sửa</em> : null}
       </p>
       <p className={styles.chatBody}>{renderText(message.body)}</p>
-      <ChatAttachments names={attachmentNames ? attachmentNames.split('\n') : []} />
+      <ChatAttachments
+        names={attachmentNames ? attachmentNames.split('\n') : []}
+        documentIds={attachmentIds ? attachmentIds.split('\n') : undefined}
+        projectId={projectId}
+      />
       {canWrite ? (
         <p className={styles.chatActions}>
           {onReply ? (

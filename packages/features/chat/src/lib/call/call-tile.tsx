@@ -67,7 +67,7 @@ export function ParticipantTile({
         ) : null}
       </span>
       {onPin ? (
-        <button type="button" className={`${styles.round} ${styles.tilePin}`} aria-label={pinned ? `Bỏ ghim ${name}` : `Ghim ${name}`} onClick={onPin}>
+        <button type="button" className={`${styles.round} ${styles.tilePin}`} aria-label={pinned ? `Bỏ ghim ${name}` : `Ghim ${name}`} title={pinned ? `Bỏ ghim ${name}` : `Ghim ${name} làm khung chính`} onClick={onPin}>
           {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
         </button>
       ) : null}

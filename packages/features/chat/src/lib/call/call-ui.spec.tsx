@@ -142,6 +142,7 @@ describe('IncomingCallDialog', () => {
     call: { callId: 'k', initiatorId: 'peer', media: 'video', participants: [{ userId: 'peer' }, { userId: 'me' }, { userId: 'third' }] } as unknown as CallState,
     ringTimeoutMs: 45_000,
     receivedAt: 0,
+    ringOn: 'all' as const,
   };
   it('hiện người gọi, loại cuộc gọi và số người; ba lối: nhận, từ chối, xem trước rồi nhận', () => {
     const onAccept = jest.fn();
@@ -289,6 +290,44 @@ describe('CallWindow', () => {
     expect(c['setLayout']).toHaveBeenCalledWith('speaker');
   });
 
+  it('chat trong cuộc gọi: nhấn Enter gửi đúng một tin, không lan phím ra ngoài và không rời cuộc gọi', () => {
+    const c = controller();
+    const outside = jest.fn();
+    render(
+      <div onKeyDown={outside}>
+        <CallWindow snapshot={snapshot()} controller={c} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Chat trong cuộc gọi' }));
+    const input = screen.getByLabelText('Tin nhắn trong cuộc gọi') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: 'Xin chào' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(c['sendChat']).toHaveBeenCalledTimes(1);
+    expect(c['sendChat']).toHaveBeenCalledWith('Xin chào');
+    expect(c['hangup']).not.toHaveBeenCalled();
+    expect(outside).not.toHaveBeenCalled();
+    expect(input.value).toBe('');
+    // Ô trống hoặc đang gõ dở bộ gõ tiếng Việt thì Enter không gửi.
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.change(input, { target: { value: 'nguy' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(c['sendChat']).toHaveBeenCalledTimes(1);
+  });
+
+  it('mọi nút điều khiển trong cuộc gọi có tooltip (title) nói rõ chức năng', () => {
+    const c = controller();
+    render(<CallWindow snapshot={snapshot()} controller={c} />);
+    const bar = screen.getByRole('toolbar', { name: 'Điều khiển cuộc gọi' });
+    const missing = within(bar)
+      .getAllByRole('button')
+      .filter((button) => !button.getAttribute('title'))
+      .map((button) => button.getAttribute('aria-label'));
+    expect(missing).toEqual([]);
+    expect(within(bar).getByRole('button', { name: 'Rời cuộc gọi' }).getAttribute('title')).toBe('Rời cuộc gọi');
+    expect(within(bar).getByRole('button', { name: 'Tắt micro' }).getAttribute('title')).toContain('Tắt micro');
+  });
+
   it('chat trong cuộc gọi: gửi tin, hiện tin; báo số tin chưa đọc khi khung đóng', () => {
     const c = controller();
     render(<CallWindow snapshot={snapshot({ unreadChat: 2, chat: [{ id: '1', from: 'peer', text: 'Chào mọi người', at: 'now' }] })} controller={c} />);
@@ -309,5 +348,38 @@ describe('CallWindow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rời cuộc gọi' }));
     expect(c['hangup']).toHaveBeenCalled();
     act(() => undefined);
+  });
+});
+
+describe('CallErrorBoundary', () => {
+  it('giao diện cuộc gọi vẽ lỗi: hiện lý do + Thử lại/Rời, không ném lỗi ra ngoài', () => {
+    const { CallErrorBoundary } = jest.requireActual('./call-error-boundary') as typeof import('./call-error-boundary');
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    let broken = true;
+    const Bomb = () => {
+      if (broken) throw new Error('hỏng khi vẽ');
+      return <div>cửa sổ cuộc gọi</div>;
+    };
+    const onLeave = jest.fn();
+    render(
+      <CallErrorBoundary onLeave={onLeave}>
+        <Bomb />
+      </CallErrorBoundary>,
+    );
+    expect(screen.getByText('Giao diện cuộc gọi gặp lỗi')).toBeTruthy();
+    expect(screen.getByText('hỏng khi vẽ')).toBeTruthy();
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(screen.getByText('cửa sổ cuộc gọi')).toBeTruthy();
+    broken = true;
+    cleanup();
+    render(
+      <CallErrorBoundary onLeave={onLeave}>
+        <Bomb />
+      </CallErrorBoundary>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Rời cuộc gọi' }));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
   });
 });

@@ -185,6 +185,25 @@ pub fn set_window_rect(hwnd: HWND, rect: Rect) {
     }
 }
 
+/// Cửa sổ có đang "luôn nằm trên" (WS_EX_TOPMOST) không.
+pub fn is_topmost(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_EXSTYLE, WS_EX_TOPMOST};
+    unsafe { (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32) & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Đặt `hwnd` (đã bỏ topmost) nằm NGAY DƯỚI cửa sổ `above` trong thứ tự chồng, không lấy focus, không đổi chỗ/cỡ. Bỏ topmost bằng
+/// `HWND_NOTOPMOST` sẽ đưa cửa sổ lên trên mọi cửa sổ thường (kể cả cửa sổ người dùng vừa bấm), nên phải đặt lại dưới cửa sổ đó. Nếu
+/// `above` là topmost thì không cần (nó vốn đã nằm trên) và cũng KHÔNG được làm (đặt sau một cửa sổ topmost sẽ biến `hwnd` thành topmost).
+pub fn place_below(hwnd: HWND, above: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
+    if above.0.is_null() || above == hwnd || is_topmost(above) {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(above), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
 /// Bo góc tròn của Windows 11 cho cửa sổ không viền. Windows 10 không có thuộc tính này: lỗi thì bỏ qua (góc vuông, vẫn có bóng).
 pub fn round_corners(hwnd: HWND) {
     const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;

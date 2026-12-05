@@ -315,6 +315,8 @@ export function ChatTimelinePane({
       attachmentNames={chatAttachmentIds(row.entry.message).map(
         (id) => documentName.get(id) ?? UNKNOWN_ATTACHMENT_NAME,
       )}
+      attachmentIds={chatAttachmentIds(row.entry.message)}
+      projectId={projectId}
       renderText={renderText}
       canReply={canReply}
       currentUserId={currentUserId}
@@ -520,6 +522,8 @@ function TimelineMessage({
   authorName,
   parentAuthorName,
   attachmentNames,
+  attachmentIds,
+  projectId,
   renderText,
   canReply,
   currentUserId,
@@ -542,6 +546,9 @@ function TimelineMessage({
   authorName: string;
   parentAuthorName?: string;
   attachmentNames: readonly string[];
+  /** Id tài liệu (cùng thứ tự với tên): nhãn tệp kéo được sang ô soạn chat. */
+  attachmentIds?: readonly string[];
+  projectId?: string;
   renderText: (text: string) => ReactNode;
   canReply: boolean;
   currentUserId?: string;
@@ -673,7 +680,7 @@ function TimelineMessage({
       ) : (
         <>
           <p className={styles.chatBody}>{renderText(message.body)}</p>
-          <ChatAttachments names={attachmentNames} />
+          <ChatAttachments names={attachmentNames} documentIds={attachmentIds} projectId={projectId} />
         </>
       )}
       <ConfirmBox

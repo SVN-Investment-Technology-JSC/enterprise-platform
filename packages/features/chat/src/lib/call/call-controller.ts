@@ -6,6 +6,7 @@ import {
   type CallIncoming,
   type CallMedia,
   type CallModerateAction,
+  type CallRingTarget,
   type CallState,
 } from '@enterprise-platform/contracts-realtime';
 import type { CallApi } from './call-api';
@@ -32,6 +33,11 @@ export interface IncomingView {
   readonly call: CallState;
   readonly ringTimeoutMs: number;
   readonly receivedAt: number;
+  /**
+   * Máy chủ bảo nơi đổ chuông: `desktop` = trợ lý máy tính của mình đang đổ chuông, trang web chỉ hiện chỉ báo im (trừ chính trang chat
+   * trong trợ lý); `all` = đổ chuông như thường.
+   */
+  readonly ringOn: CallRingTarget;
 }
 
 export interface CallEndedView {
@@ -102,6 +108,10 @@ export function formatDuration(ms: number): string {
  * Máy chủ là nguồn sự thật về ai đang ở trong cuộc: mỗi `call.state` thay thế trạng thái cuộc gọi hiện tại; bị mời ra / cuộc kết thúc
  * thì tự dọn phòng. Một trang chỉ ở một cuộc gọi một lúc.
  */
+/** Chờ socket realtime nối khi cửa sổ cuộc gọi vừa mở (nhận cuộc gọi). */
+const CONNECT_RETRY_MS = 400;
+const CONNECT_RETRIES = 30;
+
 export class CallController {
   private snapshotValue: CallSnapshot;
   private readonly listeners = new Set<() => void>();
@@ -209,7 +219,13 @@ export class CallController {
   async beginAcceptRemote(callId: string, withPreview: boolean): Promise<void> {
     const s = this.snapshotValue;
     if (s.phase !== 'idle') return;
-    const ack = await this.deps.api.heartbeat(callId);
+    const ack = await this.heartbeatWhenConnected(callId);
+    if (this.disposed) return;
+    // Máy chủ không trả lời được (mạng/socket chưa nối): KHÔNG phải "cuộc gọi đã kết thúc", báo đúng để người dùng thử lại.
+    if (!ack.ok && ack.error === 'unavailable') {
+      this.set({ phase: 'ended', ended: { text: ack.message, reason: 'hangup' } });
+      return;
+    }
     const call = ack.ok ? ack.call : null;
     const mine = call?.participants.find((p) => p.userId === this.deps.me)?.status;
     if (!call || call.status === 'ended' || mine !== 'invited') {
@@ -222,6 +238,19 @@ export class CallController {
     }
     const prefs = this.snapshotValue.prefs;
     await this.confirmPreview({ ...prefs, cameraOn: call.media === 'video' && prefs.cameraOn }, { kind: 'accept', call });
+  }
+
+  /**
+   * Cửa sổ cuộc gọi là trang mới: lúc nó bắt đầu, socket realtime thường CHƯA nối nên nhịp tim trả "chưa kết nối" ngay. Chờ socket nối (thử lại
+   * khoảng 12 giây) thay vì coi đó là cuộc gọi đã hết. Lỗi khác (không còn, không thuộc cuộc gọi) trả ngay.
+   */
+  private async heartbeatWhenConnected(callId: string): Promise<CallAck> {
+    let ack = await this.deps.api.heartbeat(callId);
+    for (let attempt = 0; attempt < CONNECT_RETRIES && !ack.ok && ack.error === 'unavailable' && !this.disposed; attempt += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, CONNECT_RETRY_MS));
+      ack = await this.deps.api.heartbeat(callId);
+    }
+    return ack;
   }
 
   /** Tắt chuông ở trang này mà không báo máy chủ (cuộc gọi đã được nhận/từ chối ở tab hay cửa sổ khác của trình duyệt). */
@@ -305,8 +334,11 @@ export class CallController {
   onIncoming(message: CallIncoming): void {
     const s = this.snapshotValue;
     const call = message.call;
-    if (s.phase !== 'idle' || s.incoming || call.initiatorId === this.deps.me || call.status === 'ended') return;
-    this.set({ incoming: { call, ringTimeoutMs: message.ringTimeoutMs, receivedAt: this.now() }, notice: null });
+    const ringOn: CallRingTarget = message.ringOn === 'desktop' ? 'desktop' : 'all';
+    // Trợ lý (đang đổ chuông thay web) mất kết nối: máy chủ gửi lại cuộc gọi này với `all`, trang web chuyển từ chỉ báo im sang đổ chuông.
+    const upgrade = s.incoming?.call.callId === call.callId && s.incoming.ringOn === 'desktop' && ringOn === 'all';
+    if (s.phase !== 'idle' || (s.incoming && !upgrade) || call.initiatorId === this.deps.me || call.status === 'ended') return;
+    this.set({ incoming: { call, ringTimeoutMs: message.ringTimeoutMs, receivedAt: this.now(), ringOn }, notice: null });
     this.clearIncomingTimer();
     // Chuông tự tắt khi máy chủ đã coi là nhỡ (máy chủ cũng gửi `call.state` kết thúc; đây là lưới an toàn nếu mất tín hiệu).
     this.incomingTimer = setTimeout(() => {

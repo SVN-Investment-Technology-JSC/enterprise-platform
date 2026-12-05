@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use erp_assistant::chat::{detail_path, parse_bridge, BridgeMessage, CallBridgeState, ChatTarget};
+use erp_assistant::chat::{detail_path, parse_bridge, BridgeMessage, CallBridgeState, ChatTarget, DragPeer};
 use erp_assistant::detach::panel_tab_after;
 use erp_assistant::engine::Command;
 use erp_assistant::ipc::UiCommand;
@@ -16,7 +16,7 @@ use tao::window::WindowId;
 
 use super::App;
 use crate::platform::detached::PaneWindow;
-use crate::platform::{webview, winsys, RemoteRequest, UserEvent};
+use crate::platform::{webview, winsys, Remote, RemoteRequest, UserEvent};
 
 impl App {
     pub(super) fn pane_index(&self, tab: Tab) -> Option<usize> {
@@ -58,6 +58,7 @@ impl App {
         }
         pane.show();
         pane.focus_content();
+        self.lower_panel_below_pane(tab);
         self.pane_layout.set_open(tab, true);
         self.refresh();
         true
@@ -85,6 +86,7 @@ impl App {
 
     /// Gộp cửa sổ tách của `tab` vào lại khung và mở khung ở tab đó.
     pub(super) fn attach(&mut self, target: &EventLoopWindowTarget<UserEvent>, tab: Tab) {
+        self.end_doc_drag(Some(DragPeer::Pane(tab)));
         if let Some(index) = self.pane_index(tab) {
             let pane = self.panes.remove(index);
             self.pane_layout.remember(tab, pane.rect(), &self.monitors());
@@ -98,6 +100,8 @@ impl App {
 
     /// Nút X / Alt+F4 của cửa sổ tách: ẩn (khu vẫn tách; lần mở sau hiện lại cửa sổ riêng).
     pub(super) fn close_pane(&mut self, tab: Tab) {
+        // Cửa sổ đang là nguồn của lượt kéo tài liệu: báo các trang khác thôi chỉ báo "Thả để đính kèm".
+        self.end_doc_drag(Some(DragPeer::Pane(tab)));
         if let Some(index) = self.pane_index(tab) {
             let rect = self.panes[index].rect();
             self.pane_layout.remember(tab, rect, &self.monitors());
@@ -215,19 +219,18 @@ impl App {
             UiCommand::Collapse => self.close_pane(tab),
             UiCommand::Minimize => self.panes[index].minimize(),
             UiCommand::ToggleLarge => self.panes[index].toggle_maximized(),
-            UiCommand::Pin(pinned) => self.panes[index].set_pinned(pinned),
+            UiCommand::Pin(pinned) => {
+                self.panes[index].set_pinned(pinned);
+                self.refresh();
+            }
             UiCommand::Attach(_) => self.attach(target, tab),
             UiCommand::OpenInBrowser => {
-                let path = match tab {
-                    Tab::Notification => "/dashboard",
-                    Tab::Internal => "/dashboard#chat",
-                    Tab::Work => "/dashboard#chat/work",
-                    Tab::Assistant => "/modules/assistant/",
-                };
-                if let Some(url) = self.web(path) {
+                if let Some(url) = self.web(erp_assistant::menu::browser_path(tab)) {
                     crate::platform::toast::open_url(&url);
                 }
             }
+            // Bấm phải thanh tiêu đề: menu chuột phải của cửa sổ (Gộp vào trợ lý, Luôn nằm trên, Thu nhỏ, Phóng to, Đóng…).
+            UiCommand::PaneMenu { at } => self.open_pane_menu(target, tab, at),
             // Thanh tiêu đề không có tab; mọi lệnh khác (mở thông báo, tìm, đánh dấu đã đọc, tải thêm...) như của khung.
             UiCommand::Tab(_) | UiCommand::Settings(_) => {}
             other => self.on_ui(target, other, control_flow),
@@ -259,7 +262,13 @@ impl App {
                     BridgeMessage::WorkDetail { work_item_id: Some(id) } => self.panel_event(target, PanelEvent::OpenCase(detail_path(&id))),
                     BridgeMessage::SessionExpired => self.pane_session_expired(index),
                     // Cuộc gọi đến khi khu Chat đã tách: đưa cửa sổ tách lên (bỏ thu nhỏ, lấy focus) để người dùng thấy hộp Nhận/Từ chối.
-                    BridgeMessage::Call { state: CallBridgeState::Incoming, .. } => self.panes[index].show(),
+                    BridgeMessage::Call { state: CallBridgeState::Incoming, .. } => {
+                        self.panes[index].show();
+                        self.lower_panel_below_pane(tab);
+                    }
+                    // Kéo một tài liệu từ trang chat của cửa sổ tách: chuyển cho mọi trang khác (khung, cửa sổ tách khác).
+                    BridgeMessage::DocDrag { payload } => self.relay_doc_drag(Remote::Pane(tab), payload),
+                    BridgeMessage::Log { level, message } => self.page_log(Remote::Pane(tab), level, &message),
                     _ => {}
                 }
             }
@@ -300,7 +309,14 @@ impl App {
                 self.remember_pane(index);
             }
             WindowEvent::Moved(_) => self.remember_pane(index),
-            WindowEvent::Focused(_) => self.update_chat_focus(),
+            WindowEvent::Focused(focused) => {
+                self.update_chat_focus();
+                // Cửa sổ tách được chọn: khung không được đè nó (mục 5l).
+                self.sync_z_order();
+                if focused {
+                    self.hide_settled_menu();
+                }
+            }
             _ => {}
         }
     }

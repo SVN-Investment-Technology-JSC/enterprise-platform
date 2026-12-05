@@ -1,9 +1,11 @@
 import { CopyObjectCommand, DeleteObjectsCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   contentDispositionHeader,
+  isBrowserViewable,
   ObjectNotFoundError,
   ObjectTooLargeError,
   S3ObjectStorage,
+  viewableContentType,
   type ObjectStoragePort,
 } from './adapter-storage.js';
 
@@ -171,5 +173,33 @@ describe('S3ObjectStorage – URL tải về', () => {
     expect(preview.get('response-content-disposition')).toBe(`inline; filename="a.pdf"; filename*=UTF-8''a.pdf`);
     expect(preview.get('response-content-type')).toBe('application/pdf');
     expect((await signed({ fileName: 'a.pdf' })).has('response-content-disposition')).toBe(false);
+  });
+});
+
+describe('loại tệp cho URL xem trước', () => {
+  it('nhãn chung chung (octet-stream, rỗng) mà đuôi xem được thì suy từ đuôi', () => {
+    expect(viewableContentType('Hợp đồng (1).PDF', 'application/octet-stream')).toBe('application/pdf');
+    expect(viewableContentType('anh.jpg', '')).toBe('image/jpeg');
+    expect(viewableContentType('ghi-am.m4a', 'binary/octet-stream')).toBe('audio/mp4');
+    expect(viewableContentType('clip.mov', undefined)).toBe('video/quicktime');
+    expect(viewableContentType('bang.csv', 'application/octet-stream; charset=binary')).toBe('text/csv; charset=utf-8');
+  });
+
+  it('nhãn cụ thể đã lưu thì giữ nguyên; đuôi lạ thì giữ octet-stream', () => {
+    expect(viewableContentType('bao-cao.pdf', 'application/pdf')).toBe('application/pdf');
+    expect(viewableContentType('bao-cao.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    expect(viewableContentType('nen.zip', 'application/octet-stream')).toBe('application/octet-stream');
+    expect(viewableContentType('khong-duoi', '')).toBe('application/octet-stream');
+  });
+
+  it('PDF, ảnh, video, âm thanh thì trình duyệt tự hiện; Word/Excel/zip thì không', () => {
+    expect(isBrowserViewable('application/pdf')).toBe(true);
+    expect(isBrowserViewable('image/png')).toBe(true);
+    expect(isBrowserViewable('video/mp4')).toBe(true);
+    expect(isBrowserViewable('audio/mpeg')).toBe(true);
+    expect(isBrowserViewable('application/octet-stream')).toBe(false);
+    expect(isBrowserViewable('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe(false);
   });
 });

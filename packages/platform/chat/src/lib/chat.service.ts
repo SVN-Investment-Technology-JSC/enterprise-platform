@@ -48,6 +48,7 @@ import {
   type UpdateChatConversationRequest,
   type UpdateChatMessageRequest,
 } from '@enterprise-platform/contracts-chat';
+import { isBrowserViewable, viewableContentType } from '@enterprise-platform/adapter-storage';
 import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
@@ -1027,11 +1028,12 @@ export class ChatService {
     const own = attachment.uploadedBy.toLowerCase() === principal.userId.toLowerCase();
     if (!attachment.messageId && !own) throw new NotFoundException('Không tìm thấy tệp.');
     await this.requireAccess(pool, principal, attachment.conversationId);
+    // Tệp lưu nhãn chung chung (octet-stream: kéo thả từ Windows, app mobile...) mà đuôi là PDF/ảnh/video: suy loại từ đuôi, để xem
+    // trước hiện được thay vì tải về (giao diện quyết định xem trước theo đuôi tệp).
+    const contentType = viewableContentType(attachment.fileName, attachment.contentType);
     const url = await this.storage.createDownloadUrl(attachment.storageKey, DOWNLOAD_URL_TTL_SECONDS, {
-      ...(download || !(attachment.isImage || attachment.contentType === 'application/pdf' || /^(video|audio)\//.test(attachment.contentType))
-        ? { attachment: true }
-        : { inline: true }),
-      contentType: attachment.contentType,
+      ...(download || !(attachment.isImage || isBrowserViewable(contentType)) ? { attachment: true } : { inline: true }),
+      contentType,
       fileName: attachment.fileName,
     });
     return { url, expiresAt: new Date(this.now().getTime() + DOWNLOAD_URL_TTL_SECONDS * 1000).toISOString() };

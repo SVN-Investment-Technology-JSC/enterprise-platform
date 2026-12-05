@@ -195,27 +195,110 @@ pub fn doc_drag_message(payload: Option<&str>) -> String {
     json!({ "type": "doc-drag", "payload": payload }).to_string()
 }
 
-/// Lượt kéo tài liệu đang diễn ra giữa hai trang (chat | chi tiết công việc). Trang nguồn báo `doc-drag` bắt đầu/kết thúc; app chuyển tin cho
-/// trang đích, bỏ tin trùng, và có thể báo kết thúc khi khung bị ẩn giữa chừng (không để chỉ báo treo).
+/// Một trang từ xa của app có thể là NGUỒN hoặc ĐÍCH của lượt kéo tài liệu: trang chat của khung, khung chi tiết công việc (bên trái tab
+/// Chat công việc), trang xử lý ở cửa sổ làm việc lớn (có thể là chính trang chi tiết công việc mở từ thông báo), và trang chat của từng cửa
+/// sổ tách riêng (mục 5l).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DragPeer {
+    Chat,
+    Detail,
+    Case,
+    Pane(crate::panel::Tab),
+}
+
+/// Trang nào nhận tin `doc-drag`: MỌI trang đang có (đã tạo, đang chạy) trừ trang nguồn (trang nguồn tự có dữ liệu kéo của chính nó).
+/// `from = None` (app tự báo kết thúc vì khung/cửa sổ đóng giữa chừng): gửi cho tất cả. Giữ thứ tự của `peers`, bỏ trùng.
+pub fn doc_drag_targets(from: Option<DragPeer>, peers: &[DragPeer]) -> Vec<DragPeer> {
+    let mut targets: Vec<DragPeer> = Vec::with_capacity(peers.len());
+    for peer in peers {
+        if Some(*peer) != from && !targets.contains(peer) {
+            targets.push(*peer);
+        }
+    }
+    targets
+}
+
+/// Lượt kéo tài liệu đang diễn ra giữa các trang (chat, chi tiết công việc, trang xử lý, cửa sổ tách). Trang nguồn báo `doc-drag` bắt
+/// đầu/kết thúc; app chuyển tin cho mọi trang còn lại (`doc_drag_targets`), bỏ tin trùng, và báo kết thúc khi khung/cửa sổ nguồn bị ẩn giữa
+/// chừng (không để chỉ báo "Thả để đính kèm" treo).
 #[derive(Debug, Default)]
 pub struct DocDrag {
     current: Option<String>,
+    source: Option<DragPeer>,
 }
 
 impl DocDrag {
-    /// Trang nguồn báo trạng thái mới. Trả tin cần chuyển cho trang đích, hoặc `None` khi không có gì đổi.
-    pub fn update(&mut self, payload: Option<String>) -> Option<String> {
+    /// Trang `from` báo trạng thái mới. Trả tin cần chuyển cho các trang đích, hoặc `None` khi không có gì đổi.
+    pub fn update(&mut self, from: DragPeer, payload: Option<String>) -> Option<String> {
         if self.current == payload {
             return None;
         }
+        self.source = payload.as_ref().map(|_| from);
         self.current = payload;
         Some(doc_drag_message(self.current.as_deref()))
     }
 
-    /// Khung ẩn/đổi trang: báo hết kéo nếu đang kéo dở.
-    pub fn clear(&mut self) -> Option<String> {
-        self.update(None)
+    /// Trang đang là nguồn của lượt kéo dở (nếu có).
+    pub fn source(&self) -> Option<DragPeer> {
+        self.source
     }
+
+    pub fn active(&self) -> bool {
+        self.current.is_some()
+    }
+
+    /// Khung ẩn/đổi trang: báo hết kéo nếu đang kéo dở (gửi cho mọi trang).
+    pub fn clear(&mut self) -> Option<String> {
+        if self.current.is_none() {
+            return None;
+        }
+        self.current = None;
+        self.source = None;
+        Some(doc_drag_message(None))
+    }
+
+    /// Một cửa sổ/trang bị ẩn: chỉ báo hết kéo nếu chính nó đang là nguồn (lượt kéo của trang khác vẫn tiếp tục).
+    pub fn clear_from(&mut self, peer: DragPeer) -> Option<String> {
+        if self.source == Some(peer) {
+            self.clear()
+        } else {
+            None
+        }
+    }
+}
+
+/// Địa chỉ rút gọn để ghi nhật ký: chỉ gốc + đường dẫn (tối đa 120 ký tự), BỎ truy vấn và `#` vì URL ký sẵn của kho tệp mang chữ ký
+/// và mã phiên đổi một lần nằm trong truy vấn. Không phải http(s) thì chỉ ghi loại (`blob:`, `about:`...).
+pub fn redact_url(url: &str) -> String {
+    let url = url.trim();
+    let bare = url.split(['?', '#']).next().unwrap_or("");
+    let mut out = match origin_of(url) {
+        Some(_) => bare.to_owned(),
+        None => match url.split_once(':') {
+            Some((scheme, _)) if !scheme.is_empty() && scheme.len() <= 16 && scheme.chars().all(|c| c.is_ascii_alphanumeric()) => format!("{scheme}:…"),
+            _ => "(không rõ)".to_owned(),
+        },
+    };
+    if out.chars().count() > 120 {
+        out = out.chars().take(119).collect::<String>() + "…";
+    }
+    let tail = if url.contains('?') { " ?…" } else { "" };
+    format!("{out}{tail}")
+}
+
+/// Che phần truy vấn của mọi địa chỉ http(s) trong một câu (tin nhật ký của trang): `https://kho/a.pdf?X-Amz-...` → `https://kho/a.pdf ?…`.
+pub fn mask_queries(text: &str) -> String {
+    text.split(' ')
+        .map(|word| if word.starts_with("http://") || word.starts_with("https://") { redact_url(word) } else { word.to_owned() })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Mức của tin nhật ký trang gửi (`{type:'log', level, message}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageLogLevel {
+    Info,
+    Warn,
 }
 
 /// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
@@ -238,6 +321,9 @@ pub enum BridgeMessage {
     Assistant { available: bool },
     /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi (không tự thu khi bấm ra ngoài), hay đã hết.
     Call { state: CallBridgeState, from: Option<String> },
+    /// Trang ghi một dòng chẩn đoán vào nhật ký của app (xem trước tệp lỗi, kéo thả...): đã bỏ ký tự điều khiển, cắt 300 ký tự. Trang
+    /// không được (và không có lý do) gửi URL ký hay dữ liệu nhạy cảm; app vẫn che phần truy vấn của mọi URL trong chữ.
+    Log { level: PageLogLevel, message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,6 +407,18 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             },
             // Tên người gọi chỉ để hiện: bỏ ký tự điều khiển, cắt ngắn.
             from: object.get("from").and_then(Value::as_str).map(|name| name.chars().filter(|c| !c.is_control()).take(80).collect()),
+        },
+        "log" => BridgeMessage::Log {
+            level: match object.get("level").and_then(Value::as_str) {
+                Some("warn") | Some("error") => PageLogLevel::Warn,
+                _ => PageLogLevel::Info,
+            },
+            message: {
+                let raw = object.get("message")?.as_str()?;
+                let clean: String = raw.chars().filter(|c| !c.is_control()).take(300).collect();
+                let clean = mask_queries(clean.trim());
+                (!clean.is_empty()).then_some(clean)?
+            },
         },
         _ => return None,
     })
@@ -594,18 +692,86 @@ mod tests {
     #[test]
     fn app_chuyen_tin_keo_tha_va_bo_tin_trung() {
         let mut drag = DocDrag::default();
-        assert_eq!(drag.update(None), None, "chưa kéo gì thì không có gì để báo");
+        assert_eq!(drag.update(DragPeer::Detail, None), None, "chưa kéo gì thì không có gì để báo");
         let payload = format!("ep-doc:{P}:{D}");
-        let started = drag.update(Some(payload.clone())).expect("bắt đầu kéo");
+        let started = drag.update(DragPeer::Detail, Some(payload.clone())).expect("bắt đầu kéo");
         let v: Value = serde_json::from_str(&started).unwrap();
         assert_eq!(v, json!({"type": "doc-drag", "payload": payload}));
-        assert_eq!(drag.update(Some(payload.clone())), None, "tin trùng bị bỏ");
-        let ended: Value = serde_json::from_str(&drag.update(None).expect("hết kéo")).unwrap();
+        assert_eq!(drag.source(), Some(DragPeer::Detail));
+        assert_eq!(drag.update(DragPeer::Detail, Some(payload.clone())), None, "tin trùng bị bỏ");
+        let ended: Value = serde_json::from_str(&drag.update(DragPeer::Detail, None).expect("hết kéo")).unwrap();
         assert_eq!(ended, json!({"type": "doc-drag", "payload": null}));
+        assert_eq!(drag.source(), None);
         // Khung ẩn giữa chừng: báo hết kéo đúng một lần.
-        drag.update(Some(payload));
+        drag.update(DragPeer::Chat, Some(payload));
+        assert!(drag.active());
         assert!(drag.clear().is_some());
         assert!(drag.clear().is_none());
+    }
+
+    #[test]
+    fn cua_so_tach_dong_giua_luot_keo_chi_bao_het_khi_no_la_nguon() {
+        use crate::panel::Tab;
+        let payload = format!("ep-doc:{P}:{D}");
+        let mut drag = DocDrag::default();
+        drag.update(DragPeer::Case, Some(payload.clone()));
+        assert_eq!(drag.clear_from(DragPeer::Pane(Tab::Internal)), None, "cửa sổ khác đóng: lượt kéo vẫn tiếp tục");
+        assert!(drag.active());
+        let ended: Value = serde_json::from_str(&drag.clear_from(DragPeer::Case).expect("nguồn đóng")).unwrap();
+        assert_eq!(ended["payload"], Value::Null);
+        assert!(!drag.active());
+    }
+
+    #[test]
+    fn tin_keo_tha_chuyen_cho_moi_trang_tru_nguon() {
+        use crate::panel::Tab;
+        let all = [DragPeer::Chat, DragPeer::Detail, DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)];
+        // Chi tiết công việc (khung) → chat của khung + trang xử lý + MỌI cửa sổ tách.
+        assert_eq!(
+            doc_drag_targets(Some(DragPeer::Detail), &all),
+            vec![DragPeer::Chat, DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)]
+        );
+        // Trang công việc mở ở cửa sổ làm việc lớn (trang xử lý) → cửa sổ tách Chat nội bộ (chat của khung chưa tạo).
+        assert_eq!(
+            doc_drag_targets(Some(DragPeer::Case), &[DragPeer::Case, DragPeer::Pane(Tab::Internal)]),
+            vec![DragPeer::Pane(Tab::Internal)]
+        );
+        // Giữa hai cửa sổ tách, và ngược về khung.
+        assert_eq!(
+            doc_drag_targets(Some(DragPeer::Pane(Tab::Work)), &all),
+            vec![DragPeer::Chat, DragPeer::Detail, DragPeer::Case, DragPeer::Pane(Tab::Internal)]
+        );
+        // App tự báo kết thúc: gửi cho tất cả, bỏ trùng.
+        assert_eq!(doc_drag_targets(None, &[DragPeer::Chat, DragPeer::Chat, DragPeer::Detail]), vec![DragPeer::Chat, DragPeer::Detail]);
+        assert!(doc_drag_targets(Some(DragPeer::Chat), &[DragPeer::Chat]).is_empty(), "không có trang nhận");
+    }
+
+    #[test]
+    fn nhat_ky_khong_lo_chu_ky_cua_url() {
+        assert_eq!(redact_url(SIGNED), "https://minio-erp.savinatestinghub.com/erp-documents/a/bao-cao.pdf ?…");
+        assert_eq!(redact_url("https://erp.svndts.com/api/auth/v1/desktop/web-session/redeem?code=bimat"), "https://erp.svndts.com/api/auth/v1/desktop/web-session/redeem ?…");
+        assert_eq!(redact_url("blob:https://erp.svndts.com/8c1d"), "blob:…");
+        assert_eq!(redact_url("about:blank"), "about:…");
+        assert_eq!(redact_url("javascript alert"), "(không rõ)");
+        assert!(redact_url(&format!("https://a.vn/{}", "x".repeat(300))).chars().count() <= 121);
+        assert_eq!(
+            mask_queries(&format!("Xem trước lỗi: {SIGNED} (HTTP 403)")),
+            "Xem trước lỗi: https://minio-erp.savinatestinghub.com/erp-documents/a/bao-cao.pdf ?… (HTTP 403)"
+        );
+    }
+
+    #[test]
+    fn tin_nhat_ky_tu_trang() {
+        assert_eq!(
+            parse_bridge(r#"{"type":"log","level":"warn","message":"Xem trước PDF lỗi\n: Failed to fetch"}"#),
+            Some(BridgeMessage::Log { level: PageLogLevel::Warn, message: "Xem trước PDF lỗi: Failed to fetch".into() })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"log","message":"ok"}"#), Some(BridgeMessage::Log { level: PageLogLevel::Info, message: "ok".into() }));
+        let long = format!(r#"{{"type":"log","message":"{}"}}"#, "x".repeat(900));
+        assert!(matches!(parse_bridge(&long), Some(BridgeMessage::Log { message, .. }) if message.chars().count() == 300));
+        for bad in [r#"{"type":"log"}"#, r#"{"type":"log","message":"   "}"#, r#"{"type":"log","message":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
     }
 
     const BASE: &str = "https://erp.svndts.com";

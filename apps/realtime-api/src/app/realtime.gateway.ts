@@ -207,8 +207,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       this.revalidator.watch(client, cookieHeader, principal);
       // Trạng thái trực tuyến là phụ: Valkey chậm hay lỗi không được làm hỏng kết nối.
       // Cửa sổ chat của trợ lý máy tính tự báo (auth.client); chỉ đổi việc có tính là "đang mở web" không (mục 5c), không đổi quyền.
-      const desktopChat = (client.handshake.auth as { client?: unknown } | undefined)?.client === 'desktop-chat';
-      void this.presence?.connected(principal, client.id, { desktopChat }).catch(() => undefined);
+      // `auth.calls`: trang đó đổ chuông cuộc gọi; có thì cuộc gọi đến của người này chỉ đổ chuông ở trợ lý (docs/internal-calls.md).
+      const handshake = client.handshake.auth as { client?: unknown; calls?: unknown } | undefined;
+      const desktopChat = handshake?.client === 'desktop-chat';
+      const desktopCalls = desktopChat && handshake?.calls === true;
+      client.data.desktopCalls = desktopCalls;
+      void this.presence?.connected(principal, client.id, { desktopChat, desktopCalls }).catch(() => undefined);
     } catch {
       this.metrics.authFailed('session');
       client.disconnect(true);
@@ -512,6 +516,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.typing?.forget(client.id);
     this.coreChatTyping?.forget(client.id);
     void this.calls?.forgetSocket(client.id, this.callEmitter()).catch(() => undefined);
+    // Trợ lý (nơi đang đổ chuông thay web) mất kết nối: nếu không nối lại ngay thì web phải đổ chuông.
+    const principal = client.data?.principal as TenantUserPrincipal | undefined;
+    if (client.data?.desktopCalls === true && principal) this.calls?.desktopLeft(principal.tenantId, principal.userId, this.callEmitter());
     void this.presence?.disconnected(client.id).catch(() => undefined);
     this.revalidator.unwatch(client);
     if (this.authenticatedSockets.delete(client.id)) {

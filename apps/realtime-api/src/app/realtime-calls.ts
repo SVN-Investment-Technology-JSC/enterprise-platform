@@ -15,11 +15,12 @@ import {
   type CallModerateAction,
   type CallParticipant,
   type CallParticipantStatus,
+  type CallRingTarget,
   type CallState,
   type RealtimeEventEnvelope,
   type RealtimeServerEvent,
 } from '@enterprise-platform/contracts-realtime';
-import type { CallDirectoryClient, CallMediaAdmin } from './realtime-call-ports';
+import type { CallDirectoryClient, CallMediaAdmin, CallRingDevices } from './realtime-call-ports';
 import type { CoreChatTypingRecipientsClient } from './realtime-core-chat-typing';
 import type { CallStore } from './realtime-call-store';
 
@@ -30,6 +31,13 @@ const CALL_RECORD_TTL_MS = 12 * 60 * 60 * 1000;
 const ENDED_RECORD_TTL_MS = 2 * 60 * 1000;
 /** Số người mời thêm tối đa mỗi lần bấm. */
 const MAX_ADD_PER_REQUEST = 50;
+/**
+ * Trang chat của trợ lý vừa ngắt: chờ chừng này rồi mới coi là trợ lý đã mất (trang tải lại / nối lại ngay thì không làm web đổ chuông
+ * thừa). Sau đó còn đang đổ chuông thì gửi lại cuộc gọi đến cho web.
+ */
+export const DESKTOP_RECONNECT_GRACE_MS = 3_000;
+/** Chuông còn ít hơn chừng này thì thôi không chuyển sang web nữa (sắp tự nhỡ). */
+const MIN_REROUTE_RING_MS = 2_000;
 
 export interface CallEmitter {
   /** Gửi vào phòng cá nhân của một người (mọi thiết bị của họ). */
@@ -42,6 +50,8 @@ export interface RealtimeCallsOptions {
   /** Số người tối đa một cuộc (đang tham gia + đang được mời); `CALL_MAX_PARTICIPANTS`. */
   readonly maxParticipants?: number;
   readonly ringTimeoutMs?: number;
+  /** Biết người nhận có trợ lý máy tính đang mở trang chat không (để chỉ trợ lý đổ chuông). Vắng thì mọi nơi đổ chuông. */
+  readonly ringDevices?: CallRingDevices;
 }
 
 const fail = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
@@ -121,6 +131,7 @@ export class RealtimeCalls {
   private readonly enabled: boolean;
   private readonly maxParticipants: number;
   private readonly ringTimeoutMs: number;
+  private readonly ringDevices: CallRingDevices | undefined;
   /** Hẹn giờ chuông (chỉ replica nhận lệnh giữ; replica chết thì dấu bận hết hạn và người nhận tự thấy chuông tắt). */
   private readonly ringTimers = new Map<string, Set<() => void>>();
   /** Cuộc gọi mà từng socket đã tham gia (để dọn khi socket ngắt). */
@@ -143,6 +154,7 @@ export class RealtimeCalls {
     this.enabled = options.enabled ?? true;
     this.maxParticipants = Math.max(2, Math.floor(options.maxParticipants ?? CALL_DEFAULT_MAX_PARTICIPANTS));
     this.ringTimeoutMs = options.ringTimeoutMs ?? CALL_RING_TIMEOUT_MS;
+    this.ringDevices = options.ringDevices;
   }
 
   get settings() {
@@ -385,6 +397,18 @@ export class RealtimeCalls {
     return { ok: true, call, roomName: callRoomName(principal.tenantId, id), isHost: call.hostId === principal.userId };
   }
 
+  /**
+   * Trang chat của trợ lý máy tính (nơi đang đổ chuông thay cho web) vừa ngắt. Sau {@link DESKTOP_RECONNECT_GRACE_MS}, nếu người đó không
+   * còn trợ lý nào nối và vẫn đang được mời vào một cuộc chưa kết thúc, gửi lại `call.incoming` với `ringOn: 'all'` (thời gian chuông còn
+   * lại) để các trang web đổ chuông: cuộc gọi không bao giờ bị "không ai thấy".
+   */
+  desktopLeft(tenantId: string, userId: string, emit: CallEmitter): void {
+    if (!this.enabled) return;
+    this.schedule(() => {
+      void this.rerouteRing(tenantId, userId, emit).catch(() => undefined);
+    }, DESKTOP_RECONNECT_GRACE_MS);
+  }
+
   /** Socket ngắt: mọi cuộc gọi socket này đang tham gia coi như đã rời (đóng tab, mất mạng). */
   async forgetSocket(socketId: string, emit: CallEmitter): Promise<void> {
     const tracked = this.sockets.get(socketId);
@@ -506,10 +530,38 @@ export class RealtimeCalls {
   }
 
   private async ring(tenantId: string, call: CallState, userIds: readonly string[], emit: CallEmitter): Promise<void> {
-    const incoming: CallIncoming = { call, ringTimeoutMs: this.ringTimeoutMs };
-    await Promise.allSettled(userIds.map((userId) => emit.user(this.envelope(tenantId, userId, CALL_INCOMING_EVENT, incoming))));
+    await Promise.allSettled(
+      userIds.map(async (userId) => {
+        const incoming: CallIncoming = { call, ringTimeoutMs: this.ringTimeoutMs, ringOn: await this.ringTarget(tenantId, userId) };
+        await emit.user(this.envelope(tenantId, userId, CALL_INCOMING_EVENT, incoming));
+      }),
+    );
     // Những người vừa được mời đã nhận `call.incoming` (có kèm trạng thái); còn lại nhận trạng thái mới.
     await this.broadcastState(tenantId, call, emit, userIds);
+  }
+
+  /** Người nhận có trợ lý đang mở trang chat thì chỉ trợ lý đổ chuông; không biết (lỗi Valkey) thì đổ chuông mọi nơi. */
+  private async ringTarget(tenantId: string, userId: string): Promise<CallRingTarget> {
+    if (!this.ringDevices) return 'all';
+    try {
+      return (await this.ringDevices.desktopOnline(tenantId, userId)) ? 'desktop' : 'all';
+    } catch {
+      return 'all';
+    }
+  }
+
+  private async rerouteRing(tenantId: string, userId: string, emit: CallEmitter): Promise<void> {
+    if ((await this.ringTarget(tenantId, userId)) === 'desktop') return;
+    const callId = await this.store.userCall(tenantId, userId);
+    if (!callId) return;
+    const call = await this.store.get(tenantId, callId);
+    const me = call?.participants.find((p) => p.userId === userId);
+    if (!call || call.status === 'ended' || me?.status !== 'invited') return;
+    const invitedAt = me.invitedAt ? Date.parse(me.invitedAt) : Date.parse(call.startedAt);
+    const left = this.ringTimeoutMs - (this.now() - (Number.isFinite(invitedAt) ? invitedAt : this.now()));
+    if (left < MIN_REROUTE_RING_MS) return;
+    const incoming: CallIncoming = { call, ringTimeoutMs: left, ringOn: 'all' };
+    await emit.user(this.envelope(tenantId, userId, CALL_INCOMING_EVENT, incoming));
   }
 
   private scheduleRing(tenantId: string, callId: string, emit: CallEmitter): void {

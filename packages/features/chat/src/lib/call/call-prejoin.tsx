@@ -255,10 +255,10 @@ export function CallPreJoin({ intent, prefs, devices, nameOf, inAssistant = fals
               <p className={styles.previewNote}>{cameraOn ? 'Chưa có hình từ camera.' : 'Camera đang tắt. Người khác sẽ không thấy hình của bạn.'}</p>
             )}
             <div className={styles.previewToggles}>
-              <button type="button" className={`${styles.round} ${!micOn ? styles.roundOff : ''}`} aria-pressed={micOn} aria-label={micOn ? 'Tắt micro' : 'Bật micro'} onClick={toggleMic}>
+              <button type="button" className={`${styles.round} ${!micOn ? styles.roundOff : ''}`} aria-pressed={micOn} aria-label={micOn ? 'Tắt micro' : 'Bật micro'} title={micOn ? 'Tắt micro khi vào cuộc gọi' : 'Bật micro khi vào cuộc gọi'} onClick={toggleMic}>
                 {micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
               </button>
-              <button type="button" className={`${styles.round} ${!cameraOn ? styles.roundOff : ''}`} aria-pressed={cameraOn} aria-label={cameraOn ? 'Tắt camera' : 'Bật camera'} onClick={toggleCamera}>
+              <button type="button" className={`${styles.round} ${!cameraOn ? styles.roundOff : ''}`} aria-pressed={cameraOn} aria-label={cameraOn ? 'Tắt camera' : 'Bật camera'} title={cameraOn ? 'Tắt camera khi vào cuộc gọi' : 'Bật camera khi vào cuộc gọi'} onClick={toggleCamera}>
                 {cameraOn ? <Camera aria-hidden="true" /> : <CameraOff aria-hidden="true" />}
               </button>
             </div>

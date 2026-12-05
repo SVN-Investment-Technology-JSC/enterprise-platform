@@ -73,11 +73,13 @@ export function documentDragProps(document: DraggedDocument | null): {
       const host = getDesktopHost();
       if (host) {
         postToHost(host, { type: 'doc-drag', payload });
+        // Giữ phần tử ngay bây giờ: `currentTarget` của sự kiện React thành `null` sau khi xử lý xong, lúc `dragend` tới thì không còn.
+        const element = event.currentTarget;
         const end = () => {
           postToHost(host, { type: 'doc-drag', payload: null });
-          event.currentTarget.removeEventListener('dragend', end);
+          element.removeEventListener('dragend', end);
         };
-        event.currentTarget.addEventListener('dragend', end);
+        element.addEventListener('dragend', end);
       }
     },
   };

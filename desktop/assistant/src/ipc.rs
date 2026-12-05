@@ -68,7 +68,18 @@ pub enum UiCommand {
     Attach(Tab),
     /// Thu nhỏ cửa sổ xuống thanh tác vụ (cửa sổ tách riêng).
     Minimize,
+    /// Bấm phải một mục ở thanh điều hướng: `{cmd:'navMenu', tab, x, y}` (toạ độ màn hình vật lý của chỗ bấm) → app mở menu chuột phải.
+    NavMenu { tab: Tab, at: (i32, i32) },
+    /// Bấm phải thanh tiêu đề của cửa sổ tách riêng: `{cmd:'paneMenu', x, y}` (tab là tab của cửa sổ gửi lệnh).
+    PaneMenu { at: (i32, i32) },
+    /// Trang menu: người dùng chọn mục thứ `index` (`{cmd:'menuPick', index}`).
+    MenuPick(usize),
+    /// Trang menu: đóng menu (Esc, bấm ra ngoài).
+    MenuClose,
 }
+
+/// Số mục tối đa của menu chuột phải (chỉ số lớn hơn là rác).
+pub const MAX_MENU_ITEMS: u64 = 32;
 
 pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
     if text.len() > 4096 {
@@ -120,6 +131,13 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         }
         "attach" => UiCommand::Attach(Tab::parse(value.get("tab")?.as_str()?)?),
         "minimize" => UiCommand::Minimize,
+        "navMenu" => {
+            let tab = Tab::parse(value.get("tab")?.as_str()?)?;
+            UiCommand::NavMenu { tab, at: crate::menu::valid_point(value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)? }
+        }
+        "paneMenu" => UiCommand::PaneMenu { at: crate::menu::valid_point(value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)? },
+        "menuPick" => UiCommand::MenuPick(value.get("index")?.as_u64().filter(|i| *i < MAX_MENU_ITEMS)? as usize),
+        "menuClose" => UiCommand::MenuClose,
         "search" => {
             let text = value.get("text").and_then(Value::as_str).unwrap_or("");
             let text: String = text.chars().filter(|c| !c.is_control()).take(MAX_QUERY).collect();
@@ -172,6 +190,23 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"x"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"notification"}"#), Some(UiCommand::Attach(Tab::Notification)));
         assert_eq!(parse_ui_command(r#"{"cmd":"minimize"}"#), Some(UiCommand::Minimize));
+    }
+
+    #[test]
+    fn lenh_menu_chuot_phai() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"navMenu","tab":"work","x":120.4,"y":300}"#),
+            Some(UiCommand::NavMenu { tab: Tab::Work, at: (120, 300) })
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"paneMenu","x":-5,"y":10}"#), Some(UiCommand::PaneMenu { at: (-5, 10) }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"menuPick","index":2}"#), Some(UiCommand::MenuPick(2)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"menuClose"}"#), Some(UiCommand::MenuClose));
+        for bad in [
+            r#"{"cmd":"navMenu","tab":"work"}"#, r#"{"cmd":"navMenu","tab":"x","x":1,"y":1}"#, r#"{"cmd":"navMenu","tab":"work","x":1e9,"y":1}"#,
+            r#"{"cmd":"paneMenu","x":"a","y":1}"#, r#"{"cmd":"menuPick","index":99}"#, r#"{"cmd":"menuPick","index":-1}"#, r#"{"cmd":"menuPick"}"#,
+        ] {
+            assert_eq!(parse_ui_command(bad), None, "{bad}");
+        }
     }
 
     #[test]
