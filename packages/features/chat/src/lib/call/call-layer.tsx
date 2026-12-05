@@ -144,7 +144,7 @@ export function CallLayer() {
       ) : null}
       {snapshot.phase === 'preview' && snapshot.preview ? (
         <CallPreJoin
-          key={snapshot.preview.kind === 'start' ? snapshot.preview.conversationId : snapshot.preview.call.callId}
+          key={snapshot.preview.kind === 'start' ? snapshot.preview.conversationId : snapshot.preview.kind === 'meeting' ? snapshot.preview.meeting.code : snapshot.preview.call.callId}
           intent={snapshot.preview}
           prefs={snapshot.prefs}
           devices={snapshot.devices}
@@ -157,7 +157,7 @@ export function CallLayer() {
       {snapshot.phase === 'joining' ? (
         <div className={styles.backdrop} role="status" aria-live="polite">
           <div className={styles.endedCard}>
-            <strong>Đang vào cuộc gọi...</strong>
+            <strong>{snapshot.meeting ? 'Đang vào cuộc họp...' : 'Đang vào cuộc gọi...'}</strong>
           </div>
         </div>
       ) : null}
@@ -167,16 +167,17 @@ export function CallLayer() {
         </CallErrorBoundary>
       ) : null}
       {snapshot.phase === 'ended' && snapshot.ended ? (
-        <div className={styles.backdrop} role="alertdialog" aria-label="Cuộc gọi đã kết thúc">
+        <div className={styles.backdrop} role="alertdialog" aria-label={snapshot.meeting ? 'Cuộc họp đã kết thúc' : 'Cuộc gọi đã kết thúc'}>
           <div className={styles.endedCard}>
             <strong>{snapshot.ended.text}</strong>
             <button
               type="button"
               className={`${styles.btn} ${styles.btnPrimary}`}
-              onClick={() => (standalone ? window.close() : controller.dismissEnded())}
+              // Cửa sổ họp là một trang (có thể là tab thường, không đóng bằng `window.close`): đóng thẻ rồi trang `/meet` hiện lối vào lại / về ERP.
+              onClick={() => (standalone && !snapshot.meeting ? window.close() : controller.dismissEnded())}
               autoFocus
             >
-              {standalone ? 'Đóng cửa sổ' : 'Đóng'}
+              {standalone && !snapshot.meeting ? 'Đóng cửa sổ' : 'Đóng'}
             </button>
           </div>
         </div>

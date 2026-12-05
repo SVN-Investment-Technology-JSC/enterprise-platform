@@ -18,7 +18,7 @@ Nội dung dựng ở `apps/web/src/lib/app-links.ts` (Team ID `W689RPSPTX`, bun
 
 ## Đường dẫn mở bằng app
 
-`/modules/*`, `/chat/*`, `/calendar*`, `/dashboard*` (sửa ở `APP_LINK_PATHS`; khai báo cả dạng cũ `paths` lẫn dạng mới
+`/modules/*`, `/chat/*`, `/calendar*`, `/dashboard*`, `/meet/*` (link họp bằng link `https://erp.svndts.com/meet/<mã>`: cài app thì mở thẳng màn xem trước cuộc họp, chưa cài thì mở trang web `/meet/<mã>`; Android `assetlinks.json` không đổi) (sửa ở `APP_LINK_PATHS`; khai báo cả dạng cũ `paths` lẫn dạng mới
 `components` cho iOS).
 
 ## Vân tay Android
