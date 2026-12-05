@@ -4569,6 +4569,15 @@
   }
 }
 
+/* Nhãn tệp kéo được sang ô soạn chat (tài liệu của dự án). */
+.chatAttachmentDraggable {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
 .chatAttachmentRemove {
   display: grid;
   place-items: center;
