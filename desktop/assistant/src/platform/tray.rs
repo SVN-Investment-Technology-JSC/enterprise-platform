@@ -824,6 +824,16 @@ impl App {
         self.panel_event(target, PanelEvent::CloseCase);
     }
 
+    /// Trang từ xa điều hướng/mở cửa sổ ra ngoài: liên kết ERP đi qua định tuyến của bộ điều phối (mở ngay trong trợ lý nếu được, mục 6),
+    /// địa chỉ ngoài ERP mở bằng trình duyệt.
+    fn open_external(&self, url: String) {
+        if erp_assistant::route::relative_to(&self.base_url, &url).is_some() {
+            self.core.send(Command::Bridge(BridgeMessage::OpenExternal(url)));
+        } else {
+            toast::open_external(&url);
+        }
+    }
+
     fn web(&self, path: &str) -> Option<String> {
         link_url(&self.base_url, path)
     }
@@ -838,6 +848,7 @@ impl App {
             Tab::Notification => "/dashboard".to_owned(),
             Tab::Internal => "/dashboard#chat".to_owned(),
             Tab::Work => "/dashboard#chat/work".to_owned(),
+            Tab::Assistant => "/modules/assistant/".to_owned(),
         };
         if let Some(url) = self.web(&path) {
             toast::open_url(&url);
@@ -977,7 +988,7 @@ impl App {
                     webview::download_in_page(view, &url);
                 }
             }
-            RemoteRequest::External(url) => toast::open_external(&url),
+            RemoteRequest::External(url) => self.open_external(url),
             RemoteRequest::SessionExpired => {
                 if let Some(instance_id) = self.panel.case.clone() {
                     self.core.send(Command::ChatSession { next: instance_id.clone() });
@@ -1024,7 +1035,7 @@ impl App {
                     webview::download_in_page(view, &url);
                 }
             }
-            RemoteRequest::External(url) => toast::open_external(&url),
+            RemoteRequest::External(url) => self.open_external(url),
             RemoteRequest::SessionExpired => self.detail_session_expired(),
         }
     }
@@ -1074,6 +1085,16 @@ impl App {
                             }
                         }
                     }
+                    // Trang chat báo tenant có phân hệ Trợ lý hay không: hiện/ẩn tab Trợ lý AI (mất quyền khi đang ở tab đó thì về Chat nội bộ).
+                    BridgeMessage::Assistant { available } => {
+                        let available = *available;
+                        self.panel.assistant = available;
+                        if !available && self.panel.tab == Tab::Assistant {
+                            self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                        }
+                        self.refresh();
+                        return;
+                    }
                     // Chat công việc đang chọn công việc nào: mở/đóng khung chi tiết bên trái.
                     BridgeMessage::WorkDetail { work_item_id } => {
                         let id = work_item_id.clone();
@@ -1100,7 +1121,7 @@ impl App {
                     webview::download_in_page(view, &url);
                 }
             }
-            RemoteRequest::External(url) => toast::open_external(&url),
+            RemoteRequest::External(url) => self.open_external(url),
             RemoteRequest::SessionExpired => {
                 if let Some(window) = &mut self.panel_window {
                     window.mark_chat_loading();

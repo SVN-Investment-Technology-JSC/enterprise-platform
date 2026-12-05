@@ -88,7 +88,8 @@ export interface ChatContextValue {
   readonly workDetail?: WorkDetailControl;
 }
 
-export type ChatTab = 'messages' | 'work';
+/** `assistant`: tab Trợ lý AI (khung chat của savina-agent), chỉ có khi tenant có phân hệ Trợ lý (xem `assistant-pane.tsx`). */
+export type ChatTab = 'messages' | 'work' | 'assistant';
 
 /**
  * Khung "chi tiết công việc" bên trái của cửa sổ chat trợ lý (chỉ có khi nhúng trong trợ lý; vắng thì chat web thường không có nút nào).

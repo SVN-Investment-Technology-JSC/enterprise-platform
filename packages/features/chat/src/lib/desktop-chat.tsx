@@ -20,13 +20,14 @@ import {
 } from '@enterprise-platform/shared-ui';
 import { Loader2, MessageCircle, RefreshCw } from 'lucide-react';
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useAssistantAvailable } from './assistant-pane';
 import { ChatApiError, chatApi } from './chat-api';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
 import { ChatPanel } from './chat-panel';
 import styles from './desktop-chat.module.scss';
 
-const toChatTab = (tab: DesktopChatTab): ChatTab => (tab === 'work' ? 'work' : 'messages');
-const toDesktopTab = (tab: ChatTab): DesktopChatTab => (tab === 'work' ? 'work' : 'internal');
+const toChatTab = (tab: DesktopChatTab): ChatTab => (tab === 'work' ? 'work' : tab === 'assistant' ? 'assistant' : 'messages');
+const toDesktopTab = (tab: ChatTab): DesktopChatTab => (tab === 'work' ? 'work' : tab === 'assistant' ? 'assistant' : 'internal');
 
 type Phase =
   | { readonly kind: 'loading' }
@@ -277,6 +278,15 @@ function DesktopChatSync({
     lastUnread.current = key;
     postToHost(host, { type: 'unread', internal: unreadMessages, work: unreadWork });
   }, [host, loaded, unreadMessages, unreadWork]);
+
+  // Tab Trợ lý AI: báo app tenant có phân hệ Trợ lý hay không (sau `ready`, mỗi khi đổi) để app hiện/ẩn tab của nó.
+  const assistantAvailable = useAssistantAvailable();
+  const lastAssistant = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!host || !loaded || lastAssistant.current === assistantAvailable) return;
+    lastAssistant.current = assistantAvailable;
+    postToHost(host, { type: 'assistant', available: assistantAvailable });
+  }, [assistantAvailable, host, loaded]);
 
   // `active` chỉ gửi sau `ready` (app biết trang đã sẵn sàng rồi mới nhận trạng thái đoạn đang mở).
   const lastActive = useRef<string | null>(null);

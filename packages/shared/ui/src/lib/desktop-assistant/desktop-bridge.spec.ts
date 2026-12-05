@@ -161,3 +161,12 @@ describe('cầu nối trợ lý: công việc để hiện chi tiết (work-deta
   });
 });
 
+
+describe('tab Trợ lý AI của trang chat trợ lý', () => {
+  it('đọc tab=assistant từ địa chỉ và tin open của app; ghi lại vào địa chỉ', () => {
+    const { parseChatLocation, parseHostMessage, chatSearch } = jest.requireActual('./desktop-bridge') as typeof import('./desktop-bridge');
+    expect(parseChatLocation('?tab=assistant&embed=1').target).toEqual({ tab: 'assistant' });
+    expect(parseHostMessage({ type: 'open', tab: 'assistant', conversation: 'x' })).toEqual({ type: 'open', tab: 'assistant' });
+    expect(chatSearch({ tab: 'assistant' }, true)).toBe('?tab=assistant&embed=1');
+  });
+});

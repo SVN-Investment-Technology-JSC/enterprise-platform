@@ -3614,3 +3614,22 @@ div.sharedRow {
   color: $text;
 }
 
+
+// Tab "Trợ lý AI": khung chat của Trợ lý (savina-agent) lấp phần thân dưới thanh tab, giữ khi đổi tab (chỉ ẩn).
+.assistantPane {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #fff;
+}
+
+.assistantPane[hidden] {
+  display: none;
+}
+
+.assistantFrame {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}

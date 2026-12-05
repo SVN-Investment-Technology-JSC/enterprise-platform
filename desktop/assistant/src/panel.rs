@@ -19,6 +19,8 @@ pub enum Tab {
     Notification,
     Internal,
     Work,
+    /// Trợ lý AI (trang chat ở tab `assistant`), chỉ hiện khi trang chat báo tenant có phân hệ Trợ lý.
+    Assistant,
 }
 
 impl Tab {
@@ -27,6 +29,7 @@ impl Tab {
             "notification" => Some(Tab::Notification),
             "internal" => Some(Tab::Internal),
             "work" => Some(Tab::Work),
+            "assistant" => Some(Tab::Assistant),
             _ => None,
         }
     }
@@ -36,6 +39,7 @@ impl Tab {
             Tab::Notification => None,
             Tab::Internal => Some(ChatTab::Internal),
             Tab::Work => Some(ChatTab::Work),
+            Tab::Assistant => Some(ChatTab::Assistant),
         }
     }
 
@@ -43,6 +47,7 @@ impl Tab {
         match tab {
             ChatTab::Internal => Tab::Internal,
             ChatTab::Work => Tab::Work,
+            ChatTab::Assistant => Tab::Assistant,
         }
     }
 }
@@ -123,11 +128,13 @@ pub struct Panel {
     pub detail: Option<String>,
     /// Đang có hộp xác nhận (chuyển tài khoản) trên trang nội bộ: các trang từ xa (chat, hồ sơ) phải nhường chỗ để hộp hiện được.
     pub modal: bool,
+    /// Tenant có phân hệ Trợ lý (trang chat báo): hiện tab Trợ lý AI.
+    pub assistant: bool,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, detail: None, modal: false }
+        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, detail: None, modal: false, assistant: false }
     }
 }
 
@@ -337,6 +344,7 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, c
                     "workItemId": panel.detail,
                     "open": panel.detail_open(detail_started),
                 })),
+                "assistant": panel.assistant,
                 "version": version,
             }),
         );

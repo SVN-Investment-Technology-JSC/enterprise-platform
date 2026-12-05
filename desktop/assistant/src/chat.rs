@@ -8,11 +8,13 @@ use serde_json::{json, Value};
 
 use crate::model::{link_url, Category};
 
-/// Hai tab chat của trang `/desktop/chat` (`?tab=internal|work`).
+/// Các tab của trang `/desktop/chat` (`?tab=internal|work|assistant`). `Assistant`: tab Trợ lý AI (khung chat của Trợ lý nhúng trong
+/// trang chat, chỉ có khi tenant có phân hệ Trợ lý — trang báo bằng tin `assistant`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatTab {
     Internal,
     Work,
+    Assistant,
 }
 
 impl ChatTab {
@@ -20,6 +22,7 @@ impl ChatTab {
         match self {
             ChatTab::Internal => "internal",
             ChatTab::Work => "work",
+            ChatTab::Assistant => "assistant",
         }
     }
 
@@ -27,15 +30,17 @@ impl ChatTab {
         match text {
             "internal" => Some(ChatTab::Internal),
             "work" => Some(ChatTab::Work),
+            "assistant" => Some(ChatTab::Assistant),
             _ => None,
         }
     }
 
-    /// Mục thông báo tương ứng (để đếm chưa đọc dự phòng khi trang chat chưa báo).
-    pub fn category(self) -> Category {
+    /// Mục thông báo tương ứng (để đếm chưa đọc dự phòng khi trang chat chưa báo). Trợ lý AI không có mục thông báo.
+    pub fn category(self) -> Option<Category> {
         match self {
-            ChatTab::Internal => Category::Chat,
-            ChatTab::Work => Category::WorkChat,
+            ChatTab::Internal => Some(Category::Chat),
+            ChatTab::Work => Some(Category::WorkChat),
+            ChatTab::Assistant => None,
         }
     }
 
@@ -68,6 +73,7 @@ impl ChatTarget {
         match self.tab {
             ChatTab::Internal => self.conversation.as_deref(),
             ChatTab::Work => self.work.as_deref(),
+            ChatTab::Assistant => None,
         }
     }
 }
@@ -228,6 +234,8 @@ pub enum BridgeMessage {
     WorkDetail { work_item_id: Option<String> },
     /// Trang đang kéo (`Some`) hoặc thôi kéo (`None`) một tài liệu Workspace: app chuyển cho trang bên kia (xem `DocDrag`).
     DocDrag { payload: Option<String> },
+    /// Trang chat báo tenant có phân hệ Trợ lý hay không (`{type:'assistant', available}`): app hiện/ẩn tab Trợ lý AI.
+    Assistant { available: bool },
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -262,6 +270,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             let target = match tab {
                 ChatTab::Internal => ChatTarget { tab, conversation, work: None },
                 ChatTab::Work => ChatTarget { tab, conversation: None, work },
+                ChatTab::Assistant => ChatTarget::tab(ChatTab::Assistant),
             };
             BridgeMessage::Active { target, visible: object.get("visible").and_then(Value::as_bool).unwrap_or(false) }
         }
@@ -277,6 +286,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
         },
         "back" => BridgeMessage::Back,
+        "assistant" => BridgeMessage::Assistant { available: object.get("available")?.as_bool()? },
         "work-detail" => BridgeMessage::WorkDetail {
             work_item_id: match object.get("workItemId") {
                 None | Some(Value::Null) => None,
@@ -779,6 +789,21 @@ mod tests {
         assert!(!reading_now(None, true, true, "/dashboard#chat/c-1"));
         assert!(!reading_now(Some(&ChatTarget::tab(ChatTab::Internal)), true, true, "/dashboard#chat"), "không có đoạn cụ thể");
         assert!(reading_now(Some(&work("w")), true, true, "/dashboard#chat/work/w"));
+    }
+
+    #[test]
+    fn tab_tro_ly_ai() {
+        assert_eq!(ChatTab::parse("assistant"), Some(ChatTab::Assistant));
+        assert_eq!(chat_path(&ChatTarget::tab(ChatTab::Assistant)), "/desktop/chat?embed=1&tab=assistant");
+        assert_eq!(ChatTab::Assistant.category(), None);
+        assert_eq!(parse_bridge(r#"{"type":"assistant","available":true}"#), Some(BridgeMessage::Assistant { available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"assistant"}"#), None);
+        assert_eq!(
+            parse_bridge(r#"{"type":"active","tab":"assistant","conversation":"c-1","visible":true}"#),
+            Some(BridgeMessage::Active { target: ChatTarget::tab(ChatTab::Assistant), visible: true })
+        );
+        // Không bỏ toast chat vì đang ở tab Trợ lý.
+        assert!(!reading_now(Some(&ChatTarget::tab(ChatTab::Assistant)), true, true, "/dashboard#chat/c-1"));
     }
 
     #[test]

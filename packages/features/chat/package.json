@@ -19,6 +19,7 @@
     ]
   },
   "dependencies": {
+    "@enterprise-platform/contracts-assistant": "workspace:*",
     "@enterprise-platform/contracts-chat": "workspace:*",
     "@enterprise-platform/contracts-realtime": "workspace:*",
     "@enterprise-platform/shared-ui": "workspace:*",

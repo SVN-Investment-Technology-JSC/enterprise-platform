@@ -42,6 +42,11 @@ jest.mock('./thread-view', () => {
     },
   };
 });
+let mockAssistantAvailable = false;
+jest.mock('./assistant-pane', () => ({
+  useAssistantAvailable: () => mockAssistantAvailable,
+  AssistantPane: ({ hidden }: { hidden: boolean }) => <section data-testid="assistant-pane" hidden={hidden} />,
+}));
 jest.mock('./work-thread-view', () => ({ WorkThreadView: ({ workItemId }: { workItemId: string }) => <section data-testid="work-thread" data-id={workItemId} /> }));
 
 function chat(over: Record<string, unknown> = {}) {
@@ -173,5 +178,47 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
     mockChat.value = chat({ tab: 'work', activeWorkId: W1, work: { available: true, loaded: true, items: [{ workItemId: W1 }], find: (id: string) => (id === W1 ? { workItemId: W1 } : undefined), remember: () => undefined, unread: { total: 0 } } });
     render(<ChatPanel variant="page" tabs={false} />);
     expect(screen.getByTestId('work-thread').dataset['id']).toBe(W1);
+  });
+
+  describe('tab Trợ lý AI', () => {
+    afterEach(() => {
+      mockAssistantAvailable = false;
+    });
+
+    it('tenant không có phân hệ Trợ lý: không có tab', () => {
+      mockChat.value = chat();
+      render(<ChatPanel variant="page" />);
+      expect(screen.queryByRole('tab', { name: /Trợ lý AI/ })).toBeNull();
+    });
+
+    it('có phân hệ: tab cạnh Chat nội bộ/Công việc, bấm thì chọn tab assistant', () => {
+      mockAssistantAvailable = true;
+      const setTab = jest.fn();
+      mockChat.value = chat({ setTab });
+      render(<ChatPanel variant="page" />);
+      fireEvent.click(screen.getByRole('tab', { name: /Trợ lý AI/ }));
+      expect(setTab).toHaveBeenCalledWith('assistant');
+      expect(screen.queryByTestId('assistant-pane')).toBeNull();
+    });
+
+    it('đang ở tab Trợ lý: hiện khung Trợ lý thay danh sách; đổi tab chỉ ẩn khung (giữ cuộc trò chuyện)', () => {
+      mockAssistantAvailable = true;
+      mockChat.value = chat({ tab: 'assistant' });
+      const { rerender } = render(<ChatPanel variant="page" />);
+      expect(screen.getByTestId('assistant-pane').hidden).toBe(false);
+      expect(screen.queryByTestId('conversation-list')).toBeNull();
+      expect(screen.getByRole('tab', { name: /Trợ lý AI/ }).getAttribute('aria-selected')).toBe('true');
+      mockChat.value = chat({ tab: 'messages' });
+      rerender(<ChatPanel variant="page" />);
+      expect(screen.getByTestId('assistant-pane').hidden).toBe(true);
+      expect(screen.getByTestId('conversation-list')).toBeTruthy();
+    });
+
+    it('khung nổi cũng có tab Trợ lý khi tài khoản không có chat công việc', () => {
+      mockAssistantAvailable = true;
+      mockChat.value = chat({ work: { available: false, loaded: true, items: [], find: () => undefined, remember: () => undefined, unread: { total: 0 } } });
+      render(<ChatPanel />);
+      expect(screen.getByRole('tab', { name: /Trợ lý AI/ })).toBeTruthy();
+    });
   });
 });

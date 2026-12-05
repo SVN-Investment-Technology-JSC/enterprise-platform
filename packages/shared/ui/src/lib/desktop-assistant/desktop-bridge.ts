@@ -10,8 +10,8 @@ import { parseDocumentDrag } from '../document-drag-payload';
  * và hai hook dùng chung (chặn liên kết ra ngoài, báo phiên hết hạn).
  */
 
-/** Hai tab của cửa sổ chat theo hợp đồng (khác tên nội bộ `messages`/`work` của khung chat web). */
-export type DesktopChatTab = 'internal' | 'work';
+/** Các tab của cửa sổ chat theo hợp đồng (khác tên nội bộ `messages`/`work` của khung chat web); `assistant` = Trợ lý AI. */
+export type DesktopChatTab = 'internal' | 'work' | 'assistant';
 
 export interface DesktopChatTarget {
   readonly tab: DesktopChatTab;
@@ -47,7 +47,9 @@ export type DesktopBridgeOutbound =
    * Đang kéo (hoặc thôi kéo: `payload: null`) một tài liệu `ep-doc:<dự án>:<tài liệu>` từ trang này; app chuyển cho trang bên kia để ô soạn
    * của nó nhận được cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
    */
-  | { readonly type: 'doc-drag'; readonly payload: string | null };
+  | { readonly type: 'doc-drag'; readonly payload: string | null }
+  /** Trang chat: tenant có phân hệ Trợ lý hay không (gửi sau `ready`, khi biết); app hiện/ẩn tab Trợ lý AI. */
+  | { readonly type: 'assistant'; readonly available: boolean };
 
 /** App → trang. */
 export type DesktopBridgeInbound =
@@ -156,7 +158,8 @@ export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
     return id ? { type: 'work-detail', workItemId: id } : null;
   }
   if (record['type'] === 'open') {
-    const tab = record['tab'] === 'work' ? 'work' : record['tab'] === 'internal' ? 'internal' : null;
+    const tab: DesktopChatTab | null =
+      record['tab'] === 'work' ? 'work' : record['tab'] === 'internal' ? 'internal' : record['tab'] === 'assistant' ? 'assistant' : null;
     const conversation = cleanId(record['conversation']);
     const work = cleanId(record['work']);
     // Thiếu tab thì suy từ id kèm theo.
@@ -180,13 +183,14 @@ export interface DesktopChatLocation {
   readonly expired: boolean;
 }
 
-/** Đọc `?tab=internal|work&conversation=<id>&work=<id>&embed=1&expired=1`. Tham số lạ hay id sai dạng thì bỏ. */
+/** Đọc `?tab=internal|work|assistant&conversation=<id>&work=<id>&embed=1&expired=1`. Tham số lạ hay id sai dạng thì bỏ. */
 export function parseChatLocation(search: string): DesktopChatLocation {
   const params = new URLSearchParams(search);
   const conversation = cleanId(params.get('conversation'));
   const work = cleanId(params.get('work'));
   const rawTab = params.get('tab');
-  const tab: DesktopChatTab = rawTab === 'work' ? 'work' : rawTab === 'internal' ? 'internal' : work && !conversation ? 'work' : 'internal';
+  const tab: DesktopChatTab =
+    rawTab === 'work' ? 'work' : rawTab === 'internal' ? 'internal' : rawTab === 'assistant' ? 'assistant' : work && !conversation ? 'work' : 'internal';
   return {
     target: { tab, ...(tab === 'internal' && conversation ? { conversation } : {}), ...(tab === 'work' && work ? { work } : {}) },
     embed: params.get('embed') === '1',

@@ -1859,6 +1859,9 @@ importers:
 
   packages/features/chat:
     dependencies:
+      '@enterprise-platform/contracts-assistant':
+        specifier: workspace:*
+        version: link:../../contracts/assistant
       '@enterprise-platform/contracts-chat':
         specifier: workspace:*
         version: link:../../contracts/chat
