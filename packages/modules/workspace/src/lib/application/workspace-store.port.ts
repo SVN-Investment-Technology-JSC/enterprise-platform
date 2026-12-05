@@ -498,15 +498,21 @@ export interface WorkspaceStore {
      * Dùng để module khác (Quy trình) hiện tên dự án của hồ sơ; id không có thì bỏ qua.
      */
     /**
-     * Dự án còn mở (chưa xong, chưa huỷ, chưa lưu trữ) để chọn, kèm vai của `userId` trong từng dự án, trong MỘT câu SQL, không
-     * tính thống kê. `memberOnly` thì chỉ dự án người đó là thành viên.
+     * Dự án chưa lưu trữ để chọn (mọi trạng thái), kèm trạng thái và vai của `userId` trong từng dự án, trong MỘT câu SQL,
+     * không tính thống kê. `memberOnly` thì chỉ dự án người đó là thành viên.
      */
     openOptions(
       tenantId: string,
       userId: string,
       memberOnly: boolean,
     ): Promise<
-      ReadonlyArray<{ readonly id: string; readonly code: string; readonly name: string; readonly role?: ProjectRole }>
+      ReadonlyArray<{
+        readonly id: string;
+        readonly code: string;
+        readonly name: string;
+        readonly status: ProjectStatus;
+        readonly role?: ProjectRole;
+      }>
     >;
     refs(
       tenantId: string,

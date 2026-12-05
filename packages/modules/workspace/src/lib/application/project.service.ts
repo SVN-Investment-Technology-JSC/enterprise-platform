@@ -850,7 +850,8 @@ export class ProjectService {
   }
 
   /**
-   * Danh sách dự án còn mở để CHỌN (vd ô "Dự án" khi mở hay đổi dự án cho hồ sơ Quy trình): mã, tên, vai và quyền của người gọi.
+   * Danh sách dự án để CHỌN (vd ô "Dự án" khi mở hay đổi dự án cho hồ sơ Quy trình): mọi dự án chưa lưu trữ, không xét trạng
+   * thái; kèm mã, tên, trạng thái, vai và quyền của người gọi.
    * Cùng phạm vi thấy như danh sách dự án (quản trị thấy mọi dự án, người khác chỉ dự án mình là thành viên) nhưng chỉ một câu
    * SQL, không tính thống kê, và quyền tính theo từng loại vai thay vì từng dự án, nên nhanh hơn nhiều so với lật từng trang.
    */
@@ -859,6 +860,7 @@ export class ProjectService {
       readonly id: string;
       readonly code: string;
       readonly name: string;
+      readonly status: ProjectStatus;
       readonly myRole?: ProjectRole;
       readonly myPermissions: ProjectPermission[];
     }>
@@ -886,6 +888,7 @@ export class ProjectService {
         id: row.id,
         code: row.code,
         name: row.name,
+        status: row.status,
         ...(row.role ? { myRole: row.role } : {}),
         myPermissions: await permissionsFor(row.role),
       });
