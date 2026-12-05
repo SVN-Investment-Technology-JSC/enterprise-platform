@@ -55,7 +55,7 @@ import { timeModeLabel } from './request-type-dialog';
 import { toast } from './toast';
 import { hrmApiUrl, hrmFetch } from '../hrm-api';
 import { ProjectLinkField } from './project-link-field';
-import type { LinkableProject } from '../workspace-projects';
+import { PROJECT_STATUS_LABEL, type LinkableProject } from '../workspace-projects';
 import {
   DynamicAttributeForm,
   type ProcedureAttributeItem,
@@ -1956,12 +1956,7 @@ export function CreateRequestForm({
       value: p.id,
       label: `${p.name} (${p.code})`,
       badge: p.code,
-      description:
-        p.status === 'active'
-          ? 'Đang triển khai'
-          : p.status === 'planning'
-            ? 'Đang lập kế hoạch'
-            : p.status,
+      description: PROJECT_STATUS_LABEL[p.status] ?? p.status,
     }));
   }, [projects]);
 

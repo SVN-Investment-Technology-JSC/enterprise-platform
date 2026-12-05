@@ -13,7 +13,6 @@ const MAX_PAGES = 20;
 
 /** Vai trò được gửi đơn cho dự án — cùng luật Workspace kiểm khi nhận đơn. */
 const SUBMITTER_ROLES = new Set(['owner', 'manager', 'member']);
-const CLOSED_STATUSES = new Set(['completed', 'cancelled']);
 
 export interface LinkableProject {
   readonly id: string;
@@ -38,9 +37,11 @@ function canSubmit(row: ProjectRow): boolean {
 }
 
 /**
- * Dự án người dùng **tham gia** và còn mở — cùng logic ô "Dự án liên quan"
- * bên Quy trình. Workspace chưa bật hoặc lỗi mạng thì trả mảng rỗng: đơn vẫn
- * gửi được, chỉ là không gắn dự án.
+ * Dự án người dùng **tham gia** (gửi đơn được), không xét trạng thái dự án —
+ * cùng logic ô "Dự án liên quan" bên Quy trình. Dự án đã lưu trữ thì Workspace
+ * từ chối khi nhận đơn. Form gọi lại hàm này mỗi lần mở để thấy dự án mới nhất.
+ * Workspace chưa bật hoặc lỗi mạng thì trả mảng rỗng: đơn vẫn gửi được, chỉ là
+ * không gắn dự án.
  */
 export async function loadLinkableProjects(): Promise<LinkableProject[]> {
   const rows: ProjectRow[] = [];
@@ -64,7 +65,6 @@ export async function loadLinkableProjects(): Promise<LinkableProject[]> {
   }
   return rows
     .filter(canSubmit)
-    .filter((row) => !CLOSED_STATUSES.has(row.status))
     .map(({ id, code, name, status }) => ({ id, code, name, status }))
     .sort((left, right) => left.code.localeCompare(right.code));
 }
@@ -77,10 +77,13 @@ export function projectLabel(project: {
   return [project.code, project.name].filter(Boolean).join(' - ');
 }
 
+/** Tên trạng thái dự án để hiện cạnh dự án; trạng thái lạ thì hiện nguyên mã. Chỉ để hiển thị, không dùng để chặn. */
 export const PROJECT_STATUS_LABEL: Readonly<Record<string, string>> = {
   planning: 'Đang lập kế hoạch',
-  active: 'Đang triển khai',
+  active: 'Đang thực hiện',
   on_hold: 'Tạm dừng',
+  completed: 'Hoàn thành',
+  cancelled: 'Đã huỷ',
 };
 
 /** Trạng thái đăng ký đơn sang Workspace, cho ô chi tiết đơn. */

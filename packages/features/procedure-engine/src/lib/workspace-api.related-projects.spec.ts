@@ -1,4 +1,4 @@
-import { loadRelatedProjects, resetRelatedProjectsCache } from './workspace-api';
+import { loadRelatedProjects, projectStatusLabel } from './workspace-api';
 
 const mockAuthFetch = jest.fn();
 jest.mock('@enterprise-platform/shared-ui', () => ({ authFetch: (...args: unknown[]) => mockAuthFetch(...args) }));
@@ -7,7 +7,6 @@ const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }
 
 beforeEach(() => {
   mockAuthFetch.mockReset();
-  resetRelatedProjectsCache();
 });
 
 describe('danh sách dự án để chọn (mở / đổi dự án cho hồ sơ)', () => {
@@ -29,11 +28,32 @@ describe('danh sách dự án để chọn (mở / đổi dự án cho hồ sơ)
     expect(mockAuthFetch.mock.calls[0][0]).toBe('/api/workspace/v1/project-options');
   });
 
-  it('mở lại trong một phút dùng danh sách đã nhớ, không gọi lại', async () => {
-    mockAuthFetch.mockResolvedValue(ok({ items: [{ id: 'p1', code: 'DA-001', name: 'A', myRole: 'owner' }] }));
-    await loadRelatedProjects();
-    await loadRelatedProjects();
-    expect(mockAuthFetch).toHaveBeenCalledTimes(1);
+  it('mỗi lần mở form đều nạp lại: dự án vừa đổi trạng thái bên Workspace hiện đúng ngay', async () => {
+    mockAuthFetch
+      .mockResolvedValueOnce(ok({ items: [{ id: 'p1', code: 'DA-001', name: 'A', status: 'active', myRole: 'owner' }] }))
+      .mockResolvedValueOnce(ok({ items: [] }));
+    expect((await loadRelatedProjects()).map((project) => project.id)).toEqual(['p1']);
+    expect(await loadRelatedProjects()).toEqual([]);
+    expect(mockAuthFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('không xét trạng thái dự án; trạng thái đi kèm để hiện cạnh tên dự án', async () => {
+    mockAuthFetch.mockResolvedValue(
+      ok({
+        items: ['active', 'planning', 'on_hold', 'completed', 'cancelled'].map((status, index) => ({
+          id: `p${index}`,
+          code: `DA-00${index}`,
+          name: status,
+          status,
+          myRole: 'member',
+        })),
+      }),
+    );
+    const projects = await loadRelatedProjects();
+    expect(projects.map((project) => project.status)).toEqual(['active', 'planning', 'on_hold', 'completed', 'cancelled']);
+    expect(projectStatusLabel(projects[0]?.status)).toBe('Đang thực hiện');
+    expect(projectStatusLabel(projects[2]?.status)).toBe('Tạm dừng');
+    expect(projectStatusLabel(undefined)).toBeUndefined();
   });
 
   it('Workspace cũ chưa có project-options: quay về lật trang danh sách dự án', async () => {

@@ -35,7 +35,8 @@ export class ProjectRefsController {
   ) {}
 
   /**
-   * `GET v1/project-options`: dự án còn mở để chọn, kèm vai và quyền của người gọi, một lượt (không phân trang, không thống kê).
+   * `GET v1/project-options`: dự án chưa lưu trữ để chọn (không xét trạng thái), kèm trạng thái, vai và quyền của người gọi, một
+   * lượt (không phân trang, không thống kê).
    * Cùng phạm vi thấy như `GET v1/projects`.
    */
   @Get('project-options')

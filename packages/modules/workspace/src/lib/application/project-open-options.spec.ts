@@ -12,9 +12,9 @@ describe('dự án còn mở để chọn (GET v1/project-options)', () => {
   beforeEach(() => {
     openOptions.mockReset();
     openOptions.mockResolvedValue([
-      { id: 'p1', code: 'DA-001', name: 'A', role: 'owner' },
-      { id: 'p2', code: 'DA-002', name: 'B', role: 'member' },
-      { id: 'p3', code: 'DA-003', name: 'C', role: 'member' },
+      { id: 'p1', code: 'DA-001', name: 'A', status: 'active', role: 'owner' },
+      { id: 'p2', code: 'DA-002', name: 'B', status: 'on_hold', role: 'member' },
+      { id: 'p3', code: 'DA-003', name: 'C', status: 'completed', role: 'member' },
     ]);
   });
 
@@ -26,6 +26,8 @@ describe('dự án còn mở để chọn (GET v1/project-options)', () => {
       ['p2', 'member'],
       ['p3', 'member'],
     ]);
+    // Không lọc theo trạng thái dự án; trạng thái đi kèm để ô chọn hiện cho người dùng biết.
+    expect(items.map((item) => item.status)).toEqual(['active', 'on_hold', 'completed']);
     expect(items[0]?.myPermissions).toContain('project.update_all');
     expect(items[1]?.myPermissions).toContain('project.update_related');
   });
