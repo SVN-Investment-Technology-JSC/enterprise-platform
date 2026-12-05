@@ -303,6 +303,21 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     return () => clearTimeout(timer.current);
   }, [refresh]);
 
+  // Cuộc gọi kết thúc: danh sách hội thoại làm mới để dòng cuối hiện "Cuộc gọi nhỡ"/"Cuộc gọi video" (thẻ do máy chủ ghi chậm một nhịp).
+  const callEndTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(
+    () => () => {
+      for (const timer of callEndTimers.current) clearTimeout(timer);
+    },
+    [],
+  );
+  useRealtimeEvent('call.state', (event) => {
+    const state = event.data as { status?: string };
+    if (state.status !== 'ended') return;
+    for (const timer of callEndTimers.current) clearTimeout(timer);
+    callEndTimers.current = [1_500, 4_000].map((delay) => setTimeout(() => void refresh(), delay));
+  });
+
   useRealtimeEvent(
     'core.chat.changed',
     (event) => {

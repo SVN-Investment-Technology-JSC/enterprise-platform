@@ -199,6 +199,21 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
 
   // Tín hiệu của chính cuộc này: tải lại trang mới nhất (gộp các tín hiệu liền nhau).
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Cuộc gọi của hội thoại này kết thúc: máy chủ ghi thẻ cuộc gọi chậm hơn một nhịp và người gọi KHÔNG nhận `core.chat.changed` cho tin đó,
+  // nên tải lại hai lần (sau 1,5 s và 4 s) để thẻ hiện ra mà không phải thoát ra vào lại.
+  const callTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(
+    () => () => {
+      for (const timer of callTimers.current) clearTimeout(timer);
+    },
+    [],
+  );
+  useRealtimeEvent('call.state', (event) => {
+    const state = event.data as { conversationId?: string; status?: string };
+    if (state.status !== 'ended' || state.conversationId !== id) return;
+    for (const timer of callTimers.current) clearTimeout(timer);
+    callTimers.current = [1_500, 4_000].map((delay) => setTimeout(() => void loadLatest(), delay));
+  });
   useRealtimeEvent(
     'core.chat.changed',
     (event) => {

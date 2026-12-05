@@ -6,7 +6,7 @@ import { useEffect, useRef } from 'react';
 import { isChatHostQuiet, notifyChat } from '../desktop-notify';
 import { CallErrorBoundary } from './call-error-boundary';
 import { CallPreJoin } from './call-prejoin';
-import { IncomingCallDialog, IncomingOnAssistantBar } from './call-incoming';
+import { IncomingCallDialog, IncomingOnAssistantBar, useRingback } from './call-incoming';
 import { CallWindow } from './call-window';
 import { useCall } from './call-context';
 import styles from './call.module.scss';
@@ -39,6 +39,18 @@ export function CallLayer() {
   const incomingId = snapshot?.incoming?.call.callId;
   const incomingName = snapshot?.incoming ? snapshot.nameOf(snapshot.incoming.call.initiatorId) : '';
   const ringsHere = mode === 'embedded' || Boolean(launcher?.ringingHere);
+  // Người gọi nghe "tút... tút" NGAY từ lúc bấm gọi (kể cả lúc đang vào phòng) cho tới khi có người nhận / từ chối / hết giờ. Ở trang phân hệ
+  // (mode launcher) cuộc gọi chạy trong cửa sổ riêng nên chỉ cửa sổ đó phát, tránh hai nơi cùng kêu.
+  const waitingForAnswer = Boolean(
+    snapshot &&
+      mode !== 'launcher' &&
+      (snapshot.phase === 'joining' || snapshot.phase === 'in-call') &&
+      snapshot.call &&
+      !snapshot.call.answeredAt &&
+      snapshot.call.initiatorId === snapshot.me &&
+      snapshot.call.status !== 'ended',
+  );
+  useRingback(waitingForAnswer);
   // Máy chủ bảo cuộc gọi này đang đổ chuông ở Trợ lý máy tính của mình: trang web im (chỉ một dải nhỏ), trừ chính trang chat trong trợ lý.
   const inAssistant = isChatHostQuiet() || Boolean(getDesktopHost());
   const onAssistant = snapshot?.incoming?.ringOn === 'desktop' && !(mode === 'embedded' && inAssistant);
