@@ -1380,15 +1380,23 @@ fn thong_bao_ho_so_quy_trinh_mo_trang_xu_ly_trong_khung() {
     wait_until("ba thông báo", 5, || harness.core().unread_total() == 3);
     wait_until("toast hồ sơ", 3, || harness.toasts().iter().any(|t| t.title == "Hồ sơ chờ bạn duyệt"));
     let toast = harness.toasts().into_iter().find(|t| t.title == "Hồ sơ chờ bạn duyệt").unwrap();
-    assert_eq!(toast.target, ToastTarget::Case("PI-77".into()), "bấm toast: sổ khung ở trang xử lý");
+    // Đích của toast/thông báo là TRANG nhúng (mục 6 của docs/desktop-assistant.md), không còn là mã hồ sơ trơn.
+    let case_page = erp_assistant::chat::case_path("PI-77");
+    assert_eq!(toast.target, ToastTarget::Case(case_page.clone()), "bấm toast: sổ khung ở trang xử lý");
 
     harness.core().send(Command::OpenNotice("p-1".into()));
     wait_until("mở hồ sơ trong khung", 3, || harness.rec.cases.lock().unwrap().len() == 1);
-    assert_eq!(harness.rec.cases.lock().unwrap()[0], "PI-77");
+    assert_eq!(harness.rec.cases.lock().unwrap()[0], case_page);
     assert!(harness.rec.opened.lock().unwrap().is_empty(), "không mở trình duyệt");
-    // Loại khác: vẫn mở trình duyệt.
+    // Loại khác (trang phân hệ): cũng mở trang nhúng trong khung, không mở trình duyệt.
     harness.core().send(Command::OpenNotice("p-2".into()));
-    wait_until("mở web", 3, || harness.rec.opened.lock().unwrap().len() == 1);
+    wait_until("mở trang phân hệ trong khung", 3, || harness.rec.cases.lock().unwrap().len() == 2);
+    let fleet_page = match erp_assistant::route::route_link("/modules/fleet#trip/9") {
+        erp_assistant::route::NoticeRoute::Page(page) => page,
+        other => panic!("điều xe phải mở trang nhúng: {other:?}"),
+    };
+    assert_eq!(harness.rec.cases.lock().unwrap()[1], fleet_page);
+    assert!(harness.rec.opened.lock().unwrap().is_empty(), "không mở trình duyệt");
 
     // Trang xử lý xin phiên riêng (không chặn khung chat), `next` là trang hồ sơ.
     harness.core().send(Command::ChatSession { next: erp_assistant::chat::case_path("PI-77") });
