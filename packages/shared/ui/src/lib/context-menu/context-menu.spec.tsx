@@ -385,4 +385,46 @@ describe('ContextMenuRoot', () => {
     fireEvent.click(screen.getByText('…'));
     expect(labels()).toEqual(['Từ nút ba chấm']);
   });
+
+  it('màn không có vùng nút đầu trang: lấy nút Thêm/Tạo và nút Làm mới (thành "Tải lại dữ liệu") ngoài dòng bảng', () => {
+    const reload = jest.fn();
+    render(
+      <>
+        <ContextMenuRoot />
+        <section>
+          <button type="button">+ Thêm khách hàng</button>
+          <button type="button" onClick={reload}>
+            Làm mới
+          </button>
+          <p>Vùng trống</p>
+        </section>
+      </>,
+    );
+    rightClick(screen.getByText('Vùng trống'));
+    expect(labels().slice(0, 2)).toEqual(['Thêm khách hàng', 'Tải lại dữ liệu']);
+    fireEvent.click(within(menu() as HTMLElement).getByText('Tải lại dữ liệu'));
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('khối lớn (article chứa bảng) không bị coi là một dòng để mượn nút', () => {
+    render(
+      <>
+        <ContextMenuRoot />
+        <article>
+          <p>Bài dài</p>
+          <table>
+            <tbody>
+              <tr>
+                <td>
+                  <button type="button">Sửa ô</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </article>
+      </>,
+    );
+    rightClick(screen.getByText('Bài dài'));
+    expect(labels()).not.toContain('Sửa ô');
+  });
 });

@@ -241,8 +241,12 @@ function cellText(cell: Element): string {
 /** Dòng bảng hay thẻ chứa con trỏ. Dòng tiêu đề không tính. */
 export function rowOf(target: Element): Element | null {
   const row = target.closest(ROW_SELECTOR);
-  if (!row || row.closest('thead, [role="menu"], [role="listbox"], [data-context-menu]')) return null;
-  if (row.tagName === 'TR' && !target.closest('td')) return null;
+  if (!row || row.closest('thead, [role="menu"], [role="listbox"], [role="tablist"], nav, [data-context-menu]')) return null;
+  if (row.tagName === 'TR') return target.closest('td') ? row : null;
+  // `li`, `article`... chỉ tính là một "dòng" khi đủ nhỏ: khối lớn (cả bài viết dài, cả cột) chứa bảng hay quá nhiều nút
+  // thì không mượn nút của nó, tránh menu đầy nút không liên quan.
+  if (row.querySelector('table, [role="table"], [role="grid"], [role="row"], li, article')) return null;
+  if (row.querySelectorAll(CONTROL_SELECTOR).length > MAX_ROW_CONTROLS * 2) return null;
   return row;
 }
 
@@ -287,17 +291,27 @@ export function pageSection(target: Element): AutoSection | null {
   for (const container of containers) {
     items.push(...proxyControls(container, { limit: MAX_PAGE_CONTROLS - items.length, idPrefix: 'page' }));
   }
-  if (containers.length === 0) {
-    const creators = Array.from(scope.querySelectorAll('button')).filter((button) => {
-      if (!sameScope(button) || button.closest(`${ROW_SELECTOR}, nav, [role="menu"], [data-context-menu], [role="tablist"]`)) return false;
-      return /^\+?\s*(them|tao|lap|soan|dang ky)\b/.test(foldForSearch(controlLabel(button)));
-    });
-    for (const button of creators.slice(0, 3)) {
-      if (isDisabled(button) || isHidden(button)) continue;
-      const label = controlLabel(button).replace(/^\+\s*/, '');
-      items.push({ id: `page-create-${items.length}`, label: truncate(label), onSelect: () => button.click() });
+  // Nút của màn nằm ngoài dòng bảng: tạo mới (khi màn không có vùng nút đầu trang), tải lại dữ liệu, xuất tệp.
+  const loose = Array.from(scope.querySelectorAll('button')).filter(
+    (button) =>
+      sameScope(button) &&
+      !button.closest(`${ROW_SELECTOR}, nav, [role="menu"], [data-context-menu], [role="tablist"], [data-ctx-page-actions]`) &&
+      !isDisabled(button) &&
+      !isHidden(button),
+  );
+  const pick = (pattern: RegExp, limit: number, label?: string) => {
+    let count = 0;
+    for (const button of loose) {
+      if (count >= limit) break;
+      const text = controlLabel(button);
+      if (!pattern.test(foldForSearch(text))) continue;
+      count += 1;
+      items.push({ id: `page-loose-${items.length}`, label: label ?? truncate(text.replace(/^\+\s*/, '')), onSelect: () => button.click() });
     }
-  }
+  };
+  if (containers.length === 0) pick(/^\+?\s*(them|tao|lap|soan|dang ky)\b/, 3);
+  pick(/^(lam moi|tai lai)\b/, 1, 'Tải lại dữ liệu');
+  if (containers.length === 0) pick(/^xuat\b/, 1);
   const search = findSearchInput(scope);
   if (search && !search.contains(target)) {
     items.push({
