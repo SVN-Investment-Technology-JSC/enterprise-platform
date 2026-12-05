@@ -48,6 +48,8 @@ pub struct PaneWindow {
     /// Trang chat báo hết phiên: chờ khung đăng nhập lại (chung cookie) rồi nạp lại.
     pub needs_reload: bool,
     pub deadline: Option<Instant>,
+    /// "Luôn nằm trên" do người dùng bật (nút ghim hoặc menu chuột phải của thanh tiêu đề).
+    pinned: std::cell::Cell<bool>,
     base: String,
 }
 
@@ -83,7 +85,7 @@ impl PaneWindow {
             }
             _ => None,
         };
-        Ok(PaneWindow { tab, window, chrome, content, content_ready: false, pending: None, needs_reload: false, deadline: None, base: base.to_owned() })
+        Ok(PaneWindow { tab, window, chrome, content, content_ready: false, pending: None, needs_reload: false, deadline: None, pinned: std::cell::Cell::new(false), base: base.to_owned() })
     }
 
     pub fn id(&self) -> WindowId {
@@ -223,7 +225,19 @@ impl PaneWindow {
     }
 
     pub fn set_pinned(&self, pinned: bool) {
+        self.pinned.set(pinned);
         self.window.set_always_on_top(pinned);
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pinned.get()
+    }
+
+    /// Đưa cửa sổ lên và chọn nó (không đổi trạng thái thu nhỏ/hiện).
+    pub fn focus_window(&self) {
+        if self.window.is_visible() {
+            self.window.set_focus();
+        }
     }
 
     pub fn focus_content(&self) {

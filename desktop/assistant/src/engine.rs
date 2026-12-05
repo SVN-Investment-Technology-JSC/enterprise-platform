@@ -1299,7 +1299,14 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 // `work-detail` do app (khung) xử lý, không đổi dữ liệu của bộ điều phối.
                 // `doc-drag` chỉ được app (khung) chuyển giữa hai trang, không bao giờ vào bộ điều phối.
                 // `assistant` (tab Trợ lý AI có hay không) chỉ đổi giao diện của khung.
-                BridgeMessage::Ready | BridgeMessage::Back | BridgeMessage::WorkDetail { .. } | BridgeMessage::DocDrag { .. } | BridgeMessage::Assistant { .. } | BridgeMessage::Call { .. } => {}
+                // `log` do app ghi thẳng vào nhật ký.
+                BridgeMessage::Ready
+                | BridgeMessage::Back
+                | BridgeMessage::WorkDetail { .. }
+                | BridgeMessage::DocDrag { .. }
+                | BridgeMessage::Assistant { .. }
+                | BridgeMessage::Call { .. }
+                | BridgeMessage::Log { .. } => {}
                 // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
                 BridgeMessage::CaseDone { instance_id, action } => {
                     let ids: Vec<String> = state

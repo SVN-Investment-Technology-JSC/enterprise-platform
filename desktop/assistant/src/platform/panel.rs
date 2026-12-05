@@ -59,6 +59,8 @@ pub struct PanelWindow {
     /// Đoạn cần mở khi trang chat sẵn sàng.
     pending_open: Option<ChatTarget>,
     pub chat_deadline: Option<Instant>,
+    /// Khung đang "luôn nằm trên" (topmost): bật khi sổ ra chưa ghim, tắt khi người dùng chọn một cửa sổ tách (`detach::panel_topmost`).
+    topmost: std::cell::Cell<bool>,
     base: String,
     proxy: EventLoopProxy<UserEvent>,
     // WebContext phải sống lâu hơn các WebView.
@@ -105,6 +107,7 @@ impl PanelWindow {
             detail_closing: false,
             chat_ready: false, pending_open: None,
             chat_deadline: None,
+            topmost: std::cell::Cell::new(false),
             base: base.to_owned(),
             proxy,
             context,
@@ -271,6 +274,7 @@ impl PanelWindow {
     /// Sổ khung. Chưa ghim: nổi trên cùng như một khung bật ra (bấm ra ngoài là thu); đã ghim: cửa sổ thường.
     pub fn show(&self, pinned: bool) {
         self.window.set_always_on_top(!pinned);
+        self.topmost.set(!pinned);
         self.window.set_visible(true);
         self.window.set_minimized(false);
         self.window.set_focus();
@@ -569,10 +573,32 @@ impl PanelWindow {
 
     pub fn set_pinned(&self, pinned: bool) {
         self.window.set_always_on_top(!pinned);
+        self.topmost.set(!pinned);
+    }
+
+    pub fn is_topmost(&self) -> bool {
+        self.topmost.get()
+    }
+
+    /// Bật/tắt "luôn nằm trên" theo cửa sổ người dùng đang dùng (`detach::panel_topmost`). Tắt thì khung nằm ngay dưới cửa sổ `below_of`
+    /// (cửa sổ vừa được chọn), không nhảy lên trên nó.
+    pub fn set_topmost(&self, topmost: bool, below_of: HWND) {
+        if self.topmost.get() == topmost {
+            return;
+        }
+        self.topmost.set(topmost);
+        self.window.set_always_on_top(topmost);
+        if !topmost {
+            winsys::place_below(self.hwnd(), below_of);
+        }
     }
 
     pub fn drag(&self) {
         let _ = self.window.drag_window();
+    }
+
+    pub fn focus(&self) {
+        self.window.set_focus();
     }
 }
 

@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use erp_assistant::chat::{navigation, new_window, origin_of, Navigation, NewWindow};
+use erp_assistant::chat::{is_signed_file_url, navigation, new_window, origin_of, redact_url, Navigation, NewWindow};
 use erp_assistant::geometry::Rect;
 use erp_assistant::ipc::parse_ui_command;
 use erp_assistant::log;
@@ -19,10 +19,16 @@ use erp_assistant::route::page_navigation;
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2WebMessageReceivedEventArgs, COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
-    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+    ICoreWebView2, ICoreWebView2HttpResponseHeaders, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationStartingEventArgs,
+    ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceResponseReceivedEventArgs, ICoreWebView2_2,
+    COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_ERROR_STATUS,
 };
-use webview2_com::{take_pwstr, PermissionRequestedEventHandler, WebMessageReceivedEventHandler};
+use webview2_com::{
+    take_pwstr, NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
+    WebResourceResponseReceivedEventHandler,
+};
+use windows::core::Interface;
 use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::HWND;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -58,6 +64,8 @@ pub enum InternalMode {
     Main,
     Rail,
     Pane(erp_assistant::panel::Tab),
+    /// Cửa sổ menu chuột phải (`platform/menu.rs`).
+    Menu,
 }
 
 impl InternalMode {
@@ -65,6 +73,7 @@ impl InternalMode {
         let (mode, pane) = match self {
             InternalMode::Main => ("main", String::new()),
             InternalMode::Rail => ("rail", String::new()),
+            InternalMode::Menu => ("menu", String::new()),
             InternalMode::Pane(tab) => ("pane", serde_json::to_value(tab).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
         };
         format!("window.__ASSISTANT_MODE='{mode}';window.__ASSISTANT_PANE='{pane}';")
@@ -87,6 +96,7 @@ pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: Ev
             if let Some(command) = parse_ui_command(request.body()) {
                 let event = match mode {
                     InternalMode::Pane(tab) => UserEvent::PaneUi(tab, command),
+                    InternalMode::Menu => UserEvent::MenuUi(command),
                     _ => UserEvent::Ui(command),
                 };
                 let _ = proxy.send_event(event);
@@ -115,6 +125,13 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_navigation_handler(move |url| {
             // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
             let decision = if kind == Remote::Case { page_navigation(&nav_base, &url) } else { navigation(&nav_base, &url) };
+            // Chẩn đoán xem/tải tệp: ghi mọi quyết định với địa chỉ tệp (URL ký của kho, `/api/...`) và mọi lần chặn/đẩy ra ngoài.
+            let file_like = is_signed_file_url(&url) || url.contains("/api/");
+            match &decision {
+                Navigation::Allow if file_like => log::info(&format!("điều hướng ({kind:?}): cho phép tệp {}", redact_url(&url))),
+                Navigation::Allow => {}
+                other => log::info(&format!("điều hướng ({kind:?}): {} → {}", redact_url(&url), navigation_label(other))),
+            }
             let request = match decision {
                 Navigation::Allow => return true,
                 Navigation::Popup(url) => RemoteRequest::Popup(url),
@@ -127,35 +144,148 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         })
         .with_new_window_req_handler(move |url, _features| match new_window(&win_base, &url) {
             // Cửa sổ xem của WebView2 (cùng phiên đăng nhập, có trình xem PDF, xem được `blob:` của trang).
-            NewWindow::Popup => NewWindowResponse::Allow,
+            NewWindow::Popup => {
+                log::info(&format!("cửa sổ mới ({kind:?}): {} → cửa sổ xem của WebView2", redact_url(&url)));
+                NewWindowResponse::Allow
+            }
             NewWindow::Download(url) => {
+                log::info(&format!("cửa sổ mới ({kind:?}): {} → tải về trong trang", redact_url(&url)));
                 let _ = win_proxy.send_event(UserEvent::Remote(kind, RemoteRequest::Download(url)));
                 NewWindowResponse::Deny
             }
             NewWindow::External(url) => {
+                log::info(&format!("cửa sổ mới ({kind:?}): {} → trình duyệt", redact_url(&url)));
                 let _ = win_proxy.send_event(UserEvent::Remote(kind, RemoteRequest::External(url)));
                 NewWindowResponse::Deny
             }
-            NewWindow::Deny => NewWindowResponse::Deny,
+            NewWindow::Deny => {
+                log::info(&format!("cửa sổ mới ({kind:?}): {} → chặn", redact_url(&url)));
+                NewWindowResponse::Deny
+            }
         })
-        .with_download_started_handler(move |_url, path: &mut PathBuf| {
+        // Mọi lượt tải của WebView này (kể cả do khung con `iframe` sinh ra) đi qua đây: hộp "Lưu thành" của Windows. Lượt tải từ một URL
+        // ký KHÔNG buộc tải về (URL xem trước) là dấu hiệu khung xem trước đã nạp một tệp trình duyệt không hiện được → ghi cảnh báo.
+        .with_download_started_handler(move |url, path: &mut PathBuf| {
+            let meant_for_view = is_signed_file_url(&url) && !url.to_ascii_lowercase().contains("response-content-disposition=attachment");
+            if meant_for_view {
+                log::warn(&format!("tải tệp ({kind:?}) từ URL XEM TRƯỚC (không phải nút Tải về): {} — có thể khung xem trước nạp thẳng URL kho", redact_url(&url)));
+            }
             let owner = HWND(owner_raw as *mut _);
             match dialogs::save_as(Some(owner), path) {
                 Some(chosen) => {
+                    log::info(&format!("tải tệp ({kind:?}): {} → đã chọn nơi lưu", redact_url(&url)));
                     *path = chosen;
                     true
                 }
-                None => false,
+                None => {
+                    log::info(&format!("tải tệp ({kind:?}): {} → người dùng huỷ hộp Lưu", redact_url(&url)));
+                    false
+                }
             }
         })
-        .with_download_completed_handler(move |_url, path, ok| {
+        .with_download_completed_handler(move |url, path, ok| {
+            log::info(&format!("tải tệp xong ({kind:?}): {} → {}", redact_url(&url), if ok { "thành công" } else { "không thành công" }));
             let _ = done_proxy.send_event(UserEvent::Downloaded(path, ok));
         })
         .build_as_child(window)
         .map_err(|error| format!("không tạo được WebView của trang từ xa: {error}"))?;
     attach_bridge(&webview, base, kind, proxy);
     attach_permissions(&webview, base);
+    attach_diagnostics(&webview, kind);
     Ok(webview)
+}
+
+fn navigation_label(decision: &Navigation) -> &'static str {
+    match decision {
+        Navigation::Allow => "cho phép",
+        Navigation::Popup(_) => "cửa sổ xem trong app",
+        Navigation::External(_) => "trình duyệt",
+        Navigation::SessionExpired => "phiên hết hạn",
+        Navigation::Block => "chặn",
+    }
+}
+
+/// Nhật ký chẩn đoán xem/tải tệp (mục 5d, `%LOCALAPPDATA%\SVN ERP Assistant\assistant.log`): khung con (`iframe` của hộp xem trước) điều
+/// hướng tới đâu và có nạp được không (mã lỗi WebView2), và phản hồi của kho tệp (URL ký) cho mọi yêu cầu KHÔNG phải ảnh: mã HTTP, loại
+/// nội dung, `Content-Disposition`, có `X-Frame-Options`, có CORS. Không ghi truy vấn của URL (chữ ký) và không ghi nội dung.
+fn attach_diagnostics(webview: &WebView, kind: Remote) {
+    let core: ICoreWebView2 = webview.webview();
+    let starting = NavigationStartingEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut uri = PWSTR::null();
+        unsafe { args.Uri(&mut uri)? };
+        let uri = take_pwstr(uri);
+        if uri != "about:blank" && !uri.is_empty() {
+            log::info(&format!("khung con ({kind:?}) mở {}", redact_url(&uri)));
+        }
+        Ok(())
+    }));
+    let completed = NavigationCompletedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2NavigationCompletedEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut ok = windows::core::BOOL::default();
+        unsafe { args.IsSuccess(&mut ok)? };
+        if !ok.as_bool() {
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            unsafe { args.WebErrorStatus(&mut status)? };
+            log::warn(&format!("khung con ({kind:?}) KHÔNG nạp được (mã lỗi WebView2 {})", status.0));
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        if let Err(error) = core.add_FrameNavigationStarting(&starting, &mut token) {
+            log::warn(&format!("không gắn được nhật ký khung con: {error}"));
+        }
+        let _ = core.add_FrameNavigationCompleted(&completed, &mut token);
+    }
+    let Ok(core2) = core.cast::<ICoreWebView2_2>() else { return };
+    let responses = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2WebResourceResponseReceivedEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut uri = PWSTR::null();
+        unsafe { args.Request()?.Uri(&mut uri)? };
+        let uri = take_pwstr(uri);
+        if !is_signed_file_url(&uri) {
+            return Ok(());
+        }
+        let response = unsafe { args.Response()? };
+        let mut status = 0i32;
+        unsafe { response.StatusCode(&mut status)? };
+        let headers = unsafe { response.Headers()? };
+        let content_type = header(&headers, "Content-Type");
+        // Ảnh (ô xem nhanh trong tin) thành công thì không ghi, đỡ dày nhật ký.
+        if (200..300).contains(&status) && content_type.to_ascii_lowercase().starts_with("image/") {
+            return Ok(());
+        }
+        let disposition = header(&headers, "Content-Disposition");
+        let disposition = disposition.split(';').next().unwrap_or("").trim().to_owned();
+        let frame_options = header(&headers, "X-Frame-Options");
+        let cors = !header(&headers, "Access-Control-Allow-Origin").is_empty();
+        log::info(&format!(
+            "kho tệp trả ({kind:?}) {} HTTP {status}, loại '{}', disposition '{}', x-frame-options '{}', cors {}",
+            redact_url(&uri),
+            content_type.chars().take(60).collect::<String>(),
+            disposition.chars().take(20).collect::<String>(),
+            frame_options.chars().take(20).collect::<String>(),
+            if cors { "có" } else { "không" },
+        ));
+        Ok(())
+    }));
+    if let Err(error) = unsafe { core2.add_WebResourceResponseReceived(&responses, &mut token) } {
+        log::warn(&format!("không gắn được nhật ký phản hồi kho tệp: {error}"));
+    }
+}
+
+fn header(headers: &ICoreWebView2HttpResponseHeaders, name: &str) -> String {
+    let name = HSTRING::from(name);
+    let mut present = windows::core::BOOL::default();
+    if unsafe { headers.Contains(&name, &mut present) }.is_err() || !present.as_bool() {
+        return String::new();
+    }
+    let mut value = PWSTR::null();
+    if unsafe { headers.GetHeader(&name, &mut value) }.is_err() {
+        return String::new();
+    }
+    take_pwstr(value)
 }
 
 /// Cầu nối trang → app (`chrome.webview.postMessage(obj)`), chỉ nhận tin từ gốc ERP.
