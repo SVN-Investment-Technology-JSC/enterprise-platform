@@ -304,8 +304,11 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   - Hai tab chat = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
     `{type:'open', tab, ...}`. WebView chat tạo khi cần (mở tab chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
   - Thu khung: nút X, Esc, bấm lại biểu tượng, và bấm ra ngoài (trừ khi đang **ghim**). Ghim: khung ở lại khi bấm ra ngoài.
-  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc); "Phóng to" ≈ 70% vùng làm việc (ít nhất 960×720 nếu vừa),
-    bấm lại về cỡ trước. Nhớ cỡ và trạng thái phóng to theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên
+  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc), kéo tuỳ ý. Nút **Phóng to / Thu nhỏ** thì LUÔN nhảy
+    về cỡ CỐ ĐỊNH, không về cỡ người dùng đã kéo: Thu nhỏ = cỡ mặc định 420×640 logic; Phóng to ≈ 70% vùng làm việc (ít nhất 960×720
+    nếu vừa). Đang ở dạng nào do cỡ hiện tại gần dạng nào hơn (qua điểm giữa của cả hai chiều: `geometry::looks_large`); đang hai
+    khung thì theo dạng đã nhớ. Cửa sổ đi tới cỡ đó bằng hiệu ứng ngắn như mở/đóng khung chi tiết (một `SetWindowPos` mỗi khung hình).
+    Nhớ cỡ theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên
     trong trang chat do web quyết định theo độ rộng.
   - Trang chat: kéo thả tệp từ Windows tới được trang, dán ảnh, tải tệp (hộp Lưu của Windows, mặc định Downloads; xong có toast bấm
     để mở tệp), xem trước ảnh/PDF/tệp cùng gốc ERP ngay trong app (cửa sổ xem của WebView2, có trình xem PDF), liên kết ngoài và trang

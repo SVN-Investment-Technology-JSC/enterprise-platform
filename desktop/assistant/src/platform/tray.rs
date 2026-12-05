@@ -11,7 +11,7 @@ use erp_assistant::chat::{case_path, case_web_link, chat_path, detail_path, pars
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
-    ensure_visible, keep_panel_visible, panel_at_corner, panel_beside, panel_key, panel_size, place_of, resized, restore, toggle_large, Monitor, Rect,
+    ensure_visible, keep_panel_visible, looks_large, panel_at_corner, panel_beside, panel_key, panel_size, place_of, resized, restore, toggle_large, Monitor, Rect,
 };
 use erp_assistant::install::{self, InstallError};
 use erp_assistant::ipc::UiCommand;
@@ -166,6 +166,10 @@ struct SplitAnim {
     full: i32,
     opening: bool,
     start: Instant,
+    /// Hiệu ứng phóng to / thu nhỏ khung (không mở/đóng chi tiết): bề rộng khung chi tiết đi từ `detail_from` tới `detail_to`.
+    resize: bool,
+    detail_from: i32,
+    detail_to: i32,
 }
 
 /// Khoảng giữa hai khung hình của hiệu ứng (~60 hình/giây; bộ hẹn giờ của Windows có thể thưa hơn, hiệu ứng tính theo thời gian thật).
@@ -346,7 +350,7 @@ impl App {
         let Some(window) = &self.panel_window else { return };
         let want = self.panel.detail_open(window.detail_started()) && window.is_visible();
         if let Some(anim) = self.anim {
-            if anim.opening == want {
+            if !anim.resize && anim.opening == want {
                 return;
             }
             // Đổi ý giữa chừng (bấm X ngay khi đang mở...): về cuối hiệu ứng đang chạy rồi làm chiều ngược lại.
@@ -369,7 +373,7 @@ impl App {
                 window.begin_split(plan.detail_w, plan.window.w, rect.w, ratio);
             }
             if animate {
-                self.start_anim(SplitAnim { from: rect, to: plan.window, full: plan.detail_w, opening: true, start: Instant::now() });
+                self.start_anim(SplitAnim { from: rect, to: plan.window, full: plan.detail_w, opening: true, start: Instant::now(), resize: false, detail_from: 0, detail_to: 0 });
             } else {
                 self.place_panel(plan.window);
                 if let Some(window) = &self.panel_window {
@@ -384,7 +388,7 @@ impl App {
                 if let Some(window) = &self.panel_window {
                     window.unlock_split_min();
                 }
-                self.start_anim(SplitAnim { from: rect, to: target, full: detail_w, opening: false, start: Instant::now() });
+                self.start_anim(SplitAnim { from: rect, to: target, full: detail_w, opening: false, start: Instant::now(), resize: false, detail_from: 0, detail_to: 0 });
             } else {
                 if let Some(window) = &mut self.panel_window {
                     window.end_split();
@@ -396,7 +400,8 @@ impl App {
 
     fn start_anim(&mut self, anim: SplitAnim) {
         if let Some(window) = &mut self.panel_window {
-            window.set_slide(Some(anim.full));
+            // Chỉ trang chi tiết mở/đóng mới trượt; phóng to/thu nhỏ dàn lại hai khung theo từng khung hình.
+            window.set_slide((!anim.resize).then_some(anim.full));
         }
         self.anim = Some(anim);
         self.step_anim();
@@ -415,7 +420,12 @@ impl App {
         let view = self.chat_view(&self.snapshot());
         self.placing = true;
         if let Some(window) = &mut self.panel_window {
-            window.set_detail_w(slide_width(anim.full, e, anim.opening));
+            let detail_w = if anim.resize {
+                anim.detail_from + ((anim.detail_to - anim.detail_from) as f64 * e).round() as i32
+            } else {
+                slide_width(anim.full, e, anim.opening)
+            };
+            window.set_detail_w(detail_w);
             window.place_frame(rect);
             window.relayout(&self.panel, &view);
         }
@@ -430,13 +440,15 @@ impl App {
         self.placing = true;
         if let Some(window) = &mut self.panel_window {
             window.set_slide(None);
-            if anim.opening {
+            if anim.resize {
+                window.set_detail_w(anim.detail_to);
+            } else if anim.opening {
                 window.set_detail_w(anim.full);
             } else {
                 window.end_split();
             }
             window.place_frame(anim.to);
-            if anim.opening {
+            if anim.opening && !anim.resize {
                 window.lock_split_min();
             }
             window.relayout(&self.panel, &view);
@@ -644,33 +656,51 @@ impl App {
         self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size });
     }
 
+    /// Phóng to / Thu nhỏ: LUÔN nhảy về cỡ cố định của dạng kia (thu nhỏ = cỡ mặc định, phóng to = cỡ lớn), không về cỡ người dùng đã kéo;
+    /// cửa sổ đi tới cỡ đó bằng hiệu ứng ngắn (một `SetWindowPos` mỗi khung hình), Windows tắt hiệu ứng thì đặt thẳng.
     fn toggle_large(&mut self) {
         self.finish_anim();
         let Some(window) = &self.panel_window else { return };
         let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
         let saved = self.core.settings().panel_sizes.get(&panel_key(&monitor)).copied();
-        let (state, size) = toggle_large(saved.as_ref(), window.chat_size(), &monitor);
-        self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size: state });
-        // Đang hai khung: cửa sổ = khung chat + thanh chia + khung chi tiết (cỡ lớn là tổng cả hai).
         let detail_w = window.detail_w();
         let (ratio, scale) = (window.ratio(), window.scale());
-        let total_w = if detail_w > 0 && !state.maximized { size.0 + detail_w + split_gap(scale) } else { size.0 };
-        let size = (total_w.min(erp_assistant::geometry::panel_max(&monitor).0), size.1);
-        // Cỡ lớn: neo về phía có chỗ cạnh biểu tượng, không tràn ra ngoài màn hình.
+        // Đang hai khung: khung chat nhỏ hơn cả cửa sổ nên không đo theo cỡ được, lấy theo dạng đã nhớ; một khung thì đo theo cỡ hiện tại
+        // (người dùng kéo tuỳ ý: gần dạng nào tính dạng đó).
+        let large_now = if detail_w > 0 { saved.is_some_and(|s| s.maximized) } else { looks_large(window.chat_size(), &monitor) };
+        let (state, size) = toggle_large(large_now, &monitor);
+        self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size: state });
+        // Đang hai khung: cỡ lớn là TỔNG cả hai khung; cỡ nhỏ là khung chat cỡ mặc định + thanh chia + khung chi tiết theo tỉ lệ đang dùng.
+        let max_w = erp_assistant::geometry::panel_max(&monitor).0;
+        let total_w = if detail_w > 0 && !state.maximized {
+            ((size.0 as f64 / (1.0 - detail_ratio(Some(ratio)))).round() as i32 + split_gap(scale)).min(max_w)
+        } else {
+            size.0
+        };
+        let size = (total_w.min(max_w), size.1);
+        // Neo về phía có chỗ cạnh biểu tượng, không tràn ra ngoài màn hình.
+        let from = window.rect();
         let rect = match &self.bubble {
             Some(bubble) => panel_beside(bubble.rect(), size, &monitor),
-            None => monitor.work.clamp(Rect::new(window.rect().x, window.rect().y, size.0, size.1)),
+            None => monitor.work.clamp(Rect::new(from.x, from.y, size.0, size.1)),
         };
+        let mut detail_to = detail_w;
         if detail_w > 0 {
             // Chia lại theo tỉ lệ đang dùng (sự kiện Resized sắp tới là do app đặt nên không tự chia lại).
-            let detail_w = fit_detail(rect.w, ratio, scale).unwrap_or(detail_w);
+            detail_to = fit_detail(rect.w, ratio, scale).unwrap_or(detail_w);
             if let Some(window) = &mut self.panel_window {
-                window.set_detail_w(detail_w);
-                window.retarget_split(rect.w, (rect.w - detail_w - split_gap(scale)).max(1));
+                window.retarget_split(rect.w, (rect.w - detail_to - split_gap(scale)).max(1));
             }
         }
-        self.place_panel(rect);
         self.save_size_at = None;
+        if winsys::animations_enabled() && from != rect {
+            self.start_anim(SplitAnim { from, to: rect, full: detail_to, opening: false, start: Instant::now(), resize: true, detail_from: detail_w, detail_to });
+        } else {
+            if let Some(window) = &mut self.panel_window {
+                window.set_detail_w(detail_to);
+            }
+            self.place_panel(rect);
+        }
     }
 
     // ------------------------------------------------------------ menu
