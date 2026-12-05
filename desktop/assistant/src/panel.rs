@@ -326,7 +326,12 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, c
                 "chatShown": panel.chat_shown(chat),
                 "chat": chat,
                 // Hồ sơ đang mở trong khung: trang nội bộ hiện nút "Quay lại" trên thanh tab và thẻ "Đang mở hồ sơ…" khi chưa sẵn sàng.
-                "case": panel.case.as_ref().map(|id| serde_json::json!({"instanceId": id, "shown": panel.case_shown(case_ready)})),
+                // `instanceId` giữ tên cũ cho trang nội bộ nhưng là đường dẫn trang xử lý (`route`); `kind` là nhãn loại để hiện tiêu đề.
+                "case": panel.case.as_ref().map(|id| serde_json::json!({
+                    "instanceId": id,
+                    "shown": panel.case_shown(case_ready),
+                    "kind": crate::route::kind_of(&crate::route::browser_link(id)).1,
+                })),
                 // Khung chi tiết công việc (do trang chat điều khiển): `null` khi đóng; `open` = đang hiện bên trái.
                 "detail": (panel.tab == Tab::Work && panel.detail.is_some()).then(|| serde_json::json!({
                     "workItemId": panel.detail,
@@ -421,7 +426,7 @@ mod tests {
         assert!(e.close_case && e.relayout && panel.case.is_none());
         assert_eq!(panel.handle(PanelEvent::CloseCase), PanelEffect::default());
         let v = ui_payload(serde_json::json!({}), &{ let mut p = Panel::default(); p.case = Some("PI-3".into()); p }, false, &ChatView::Loading, false, false, "1");
-        assert_eq!(v["panel"]["case"], serde_json::json!({"instanceId": "PI-3", "shown": false}));
+        assert_eq!(v["panel"]["case"], serde_json::json!({"instanceId": "PI-3", "shown": false, "kind": "Khác"}));
     }
 
     #[test]

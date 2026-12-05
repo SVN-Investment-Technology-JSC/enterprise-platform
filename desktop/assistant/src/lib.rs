@@ -18,6 +18,7 @@ pub mod panel;
 pub mod policy;
 pub mod protocol;
 pub mod realtime;
+pub mod route;
 pub mod secret;
 pub mod settings;
 pub mod shake;

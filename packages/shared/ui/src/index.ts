@@ -40,6 +40,7 @@ export * from './lib/desktop-assistant/desktop-install-steps';
 export * from './lib/desktop-assistant/desktop-assistant-invite';
 export * from './lib/desktop-assistant/desktop-assistant-login-invite';
 export * from './lib/desktop-assistant/desktop-bridge';
+export * from './lib/desktop-assistant/desktop-embed';
 export * from './lib/desktop-assistant/desktop-switch-account';
 export * from './lib/open-in-app/open-in-app';
 export * from './lib/open-in-app/open-in-app-prompt';

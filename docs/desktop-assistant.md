@@ -6,8 +6,9 @@ danh sách của Windows), tách rõ ba mục. Khi người dùng đang mở web
 
 Mã nguồn app: `desktop/assistant` (Rust). Server: `packages/platform/identity` (thiết bị), `apps/realtime-api` (giao thông báo).
 
-**Chỉ báo, không trả lời tại chỗ.** Trợ lý không có ô nhập hay nút gửi: mỗi thông báo có một đường dẫn, bấm vào là mở đúng sự kiện
-trên web (đúng hồ sơ, công việc, lịch hay cuộc trò chuyện), việc trả lời làm trên web.
+**Một ERP desktop, không cần mở web.** Mỗi thông báo có một đường dẫn; bấm vào là xử lý NGAY TRONG TRỢ LÝ: chat mở đúng đoạn ở tab
+chat, mọi loại chuông (duyệt đơn, phiếu, công văn, công việc, lịch…) mở trang xử lý nhúng trong cửa sổ làm việc của trợ lý (mục 6).
+Chỉ vài loại thật sự không nhúng được mới mở trình duyệt (bảng phủ sóng ở mục 6).
 
 ## Ba mục thông báo
 
@@ -234,7 +235,8 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
   `hasMore` (còn mục chưa hiện, trên máy hoặc trên server), `loadingMore` (đang lấy từ server). Số chưa đọc luôn tính trên TOÀN BỘ kho.
 - Là tab **Thông báo** của khung trợ lý (mục 5d): mở bằng bấm biểu tượng nổi, menu "Mở trợ lý", hoặc khay (dự phòng).
 - Ba tab: **Thông báo**, **Chat nội bộ**, **Chat công việc**, mỗi tab có số chưa đọc. Mới nhất ở trên, nhóm theo ngày.
-- Bấm một mục: mở `link` trong trình duyệt, đánh dấu đã đọc. Có "Đánh dấu đã đọc tất cả" theo tab.
+- Bấm một mục: đánh dấu đã đọc và mở nơi xử lý theo mục 6 (tab chat / trang xử lý trong khung; chỉ loại không nhúng được mới ra trình
+  duyệt). Có "Đánh dấu đã đọc tất cả" theo tab.
 - Lưu cục bộ (tối đa 200 mục mỗi tab, tệp JSON ở `%LOCALAPPDATA%\SVN ERP Assistant`), còn sau khi tắt máy.
 - Cài đặt: bật/tắt **hiện thông báo Windows** theo từng mục; tạm dừng báo 1 giờ / tới ngày mai; tự chạy khi bật máy; gỡ liên kết.
 - Giao diện là trang HTML nhúng trong app (WebView2), tạo khi sổ khung lần đầu; khung thu lại thì giảm bộ nhớ của WebView.
@@ -243,7 +245,7 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
 ## 5. Chat ngay trong trợ lý (thay Zalo)
 
 Mục tiêu: không mở trình duyệt vẫn chat nội bộ và chat công việc đầy đủ như web (gửi tin, ảnh, tệp, kéo thả tệp, dán ảnh, nhắc tên,
-trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuông) giữ như cũ: xem trong trợ lý, bấm thì mở web đúng việc.
+trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuông) xử lý trong trợ lý theo mục 6.
 
 ### 5a. Không viết lại chat: nhúng trang chat của web
 
@@ -300,7 +302,7 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - **Khung** (một cửa sổ, sổ ra cạnh biểu tượng, lật bên khi sát mép, cỡ lớn thì neo về phía có chỗ, không tràn màn hình): thanh tab
   trên cùng do app vẽ (trang nội bộ, cao 44px): **Thông báo | Chat nội bộ | Chat công việc**, mỗi tab có số chưa đọc; nút Mở SVN ERP
   trên trình duyệt, Ghim, Phóng to/Thu nhỏ, Cài đặt, Thu (X).
-  - Tab Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở web đúng việc như cũ (hồ sơ quy trình: mục 5f).
+  - Tab Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở trang xử lý trong khung (mục 6).
   - Hai tab chat = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
     `{type:'open', tab, ...}`. WebView chat tạo khi cần (mở tab chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
   - Thu khung: nút X, Esc, bấm lại biểu tượng, và bấm ra ngoài (trừ khi đang **ghim**). Ghim: khung ở lại khi bấm ra ngoài.
@@ -317,7 +319,7 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
   Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
 - **Toast**: toast chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → sổ khung ở tab chat đúng đoạn, không
-  mở trình duyệt; toast hồ sơ quy trình → mục 5f; chuông khác → mở web như cũ. Không bắn toast cho tin thuộc đoạn chat đang mở khi
+  mở trình duyệt; toast chuông → trang xử lý trong khung (mục 6), chỉ loại không nhúng được mới mở web. Không bắn toast cho tin thuộc đoạn chat đang mở khi
   khung đang hiện và đang được chọn (tin `active`). Toast không hiện được (Focus Assist...) thì số trên biểu tượng vẫn tăng.
 - **Shortcut "SVN ERP" ngoài Desktop** (thư mục Desktop thật, kể cả khi OneDrive chuyển hướng), cùng Start Menu: tạo khi cài lần đầu
   và khi cài ngầm; tự cập nhật không tạo lại nếu người dùng đã xoá; chạy shortcut khi trợ lý đang chạy → bản đang chạy đưa biểu tượng
@@ -485,6 +487,91 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
     nội bộ luôn tải về rồi tải lên, GIỮ NGUYÊN tên tệp gốc. Tab Tài liệu nhận tệp kéo từ Windows (mở hộp "Tải tài liệu lên" với tệp chọn sẵn).
 - Lỗi hiện một câu tiếng Việt gọn, không trắng trang: "Không tìm thấy công việc này. Có thể đã bị xoá." (404), "Bạn không có quyền xem
   công việc này." (403), lỗi khác theo câu của máy chủ hoặc "Không mở được công việc này."; có nút "Thử lại"; vẫn gửi `ready`.
+
+## 6. Mọi thông báo xử lý ngay trong trợ lý (khung xử lý chung)
+
+Mục tiêu: trợ lý là một ERP desktop; bấm thông báo nào cũng xử lý được tại chỗ. KHÔNG viết lại nghiệp vụ: trợ lý mở ĐÚNG trang của web
+(màn chi tiết/duyệt sẵn có) ở **chế độ nhúng**, trong WebView "trang xử lý" (WebView thứ ba của khung, trước đây chỉ dùng cho hồ sơ quy trình).
+
+### 6a. Định tuyến (app, `desktop/assistant/src/route.rs`, có test)
+
+Đường dẫn của thông báo đã được máy chủ chuẩn hoá (`notificationDeepLink`, `packages/contracts/realtime`). App chia ba:
+
+| Đường dẫn | Nơi xử lý |
+|---|---|
+| `/dashboard#chat/<id>`, `/dashboard#chat/work/<id>` (cả chuông nhắc việc chat) | tab Chat nội bộ / Chat công việc, đúng đoạn |
+| `/modules/procedure#workspace/<id>` (`/procedures/instances/<id>`) | trang riêng `/modules/procedure/desktop/xu-ly/<id>?embed=1` (5f) |
+| `/modules/workspace…#projects/work-item/<id>`, `#my-work/work-item/<id>` | trang riêng `/modules/workspace/desktop/cong-viec/<id>?embed=1` (5k), mở được cả khi thông báo không mang dự án |
+| mọi trang khác của phân hệ `/modules/<m>…`, lịch `/calendar…`, `/applications` | ĐÚNG trang đó + `desktop=1` trong truy vấn (trước `#`), ví dụ `/modules/hrm/approvals?request=<id>&desktop=1`, `/modules/correspondence?desktop=1#letters/<id>` |
+| còn lại (`/login`, trang lạ, đường dẫn > 300 ký tự, có `//`, `\`, `..`) | trình duyệt như cũ |
+
+- Bấm dòng ở tab Thông báo, bấm toast, và liên kết ERP mà trang chat/trang xử lý gửi qua `open-external` đều đi qua bảng này
+  (`open-external` dùng `route_link`: liên kết công việc mở trang dự án đầy đủ `/modules/workspace?project=…&desktop=1#projects/work-item/…`,
+  vì nút "Mở trong trang dự án" muốn thấy cả dự án). Liên kết ngoài ERP và trang ERP không nhúng được vẫn ra trình duyệt.
+- Trang mở bằng phiên web như 5b (`next` = đường dẫn ở bảng trên). Máy chủ (`safeDesktopNext`) nhận thêm trang phân hệ/lịch/ứng dụng khi
+  truy vấn có `desktop=1` (không `..`, không `//`, tối đa 300 ký tự); migration platform `0018` nới CHECK `next_path` tương ứng.
+- Không mở được (xin phiên lỗi, quá 25 giây chưa `ready`, chưa có WebView2, chưa liên kết) → mở `browser_link` (bỏ `desktop=1`; hồ sơ quy
+  trình về `/modules/procedure#workspace/<id>`) bằng trình duyệt như cũ.
+- `case-done` của trang hồ sơ vẫn đánh dấu đã đọc mọi thông báo của hồ sơ đó; trang phân hệ khác không gửi `case-done` (đã đánh dấu đọc khi bấm).
+
+### 6b. Chế độ nhúng của trang web (`desktop-embed.ts` ở shared-ui, `ModuleShellLight`)
+
+- App gắn `data-ep-desktop="1"` lên `<html>` bằng script khởi tạo của WebView trang xử lý (chạy TRƯỚC script của trang), cho MỌI trang nạp
+  trong WebView này. CSS của khung sáng ẩn thanh bên ngay từ lần vẽ đầu (không nháy). Mọi app phân hệ đều vẽ qua `ModuleShellLight`
+  (kể cả HRM/Tài chính ở layout, `TenantShell` của lịch/ứng dụng), nên một chỗ là phủ hết.
+- Khi JS xác nhận có dấu VÀ có `window.chrome.webview` (`useDesktopEmbed`): bỏ thanh bên, bỏ bậc "Trang chủ" ở breadcrumb, không gắn nút
+  chat nổi, lời mời cài trợ lý, gợi ý mở app điện thoại; `NotificationProvider` không bắn toast và nối realtime với `client: 'desktop-chat'`
+  (không tính là "đang mở web", mục 5c); gửi `ready` một lần; `session-expired` khi phiên hết (app xin phiên mới rồi nạp lại).
+- Liên kết trong trang (`classifyEmbedLink`): trang phân hệ/lịch cùng gốc và `#…` ở lại khung (Next tự chuyển trang; app cho phép điều hướng
+  tới `/modules/…`, `/calendar`, `/applications` trong WebView này — `route::page_navigation`); liên kết chat và trang ERP khác gửi
+  `open-external` (app định tuyến theo 6a); tệp `/api` để WebView xem/tải như 5h.
+- Mở bằng trình duyệt thường: không có dấu → trang như cũ (tham số `desktop=1` vô hại).
+
+### 6c. Bảng phủ sóng thông báo
+
+Nguồn: `packages/modules/notifications/src/lib/notification-catalog.ts` và nơi phát (đường dẫn sau chuẩn hoá). "Tự mở" = trang web tự mở đúng
+bản ghi theo `?`/`#` như khi bấm chuông trên web.
+
+| Loại thông báo (eventType) | Đường dẫn | Xử lý trong trợ lý | Màn web được dùng lại |
+|---|---|---|---|
+| `procedure.assignment.created`, `.subtask.assigned`, `.step.processed`, `.approval.not_required`, `.instance.completed/.relinked/.reversed/.reversal_failed`, `.sla.*`, `.mention.created` | `/modules/procedure#workspace/<id>` | Trang riêng hồ sơ (duyệt/từ chối/trả về/hoàn tất/trao đổi) | `ProcedureInstanceDrawer` (5h) |
+| `procedure.instance.adjustment_requested` | `/modules/procedure?adjustFrom=<id>#workspace` | Trang Quy trình nhúng, tự mở form điều chỉnh | `ProcedureEngineScreen` |
+| `workspace.work-item.*`, `workspace.work_item.reversed` | `/modules/workspace?project=…#projects/work-item/<id>` | Trang riêng chi tiết công việc | `QuickWorkItemDialog` inline (5k) |
+| `workspace.calendar-event.scheduled/.reminder` | `/modules/workspace?project=…#projects/calendar/<id>` | Trang Dự án nhúng, tự mở lịch | `ProjectsView` |
+| `workspace.project.completed/.status-changed` | `/modules/workspace?project=<id>#projects…` | Trang Dự án nhúng | `ProjectsView` |
+| `workspace.standalone-task.*` | `/modules/workspace#tasks/<id>` | Trang Việc nhúng, tự mở việc | `StandaloneTasksView` |
+| `workspace.mention.created`, `workspace.chat.message.created`, `workspace.chat.reminder.due` | `/dashboard#chat/work/<id>` | Tab Chat công việc đúng đoạn | trang `/desktop/chat` |
+| `core.chat.reminder.due` | `/dashboard#chat/<id>` | Tab Chat nội bộ đúng đoạn (máy chủ bỏ `?message=`) | trang `/desktop/chat` |
+| `hrm.approval.requested`, `hrm.request.comment.*` (người duyệt) | `/modules/hrm/approvals?request=<id>[&comment=…]` | Trang Duyệt đơn nhúng, tự mở đơn | `ApprovalsScreen` → `ApprovalDetailModal` |
+| `hrm.request.status-changed/.reversal_failed/.created-on-behalf/.revised/.reopened`, `hrm.request.comment.*` (người gửi) | `/modules/hrm/requests?request=<id>` | Trang Đơn từ nhúng, tự mở đơn | `RequestsScreen` |
+| `hrm.request.adjustment_requested` | `/modules/hrm/requests?adjust=…` | Trang Đơn từ nhúng, mở form điều chỉnh | `RequestsScreen` |
+| `hrm.secondment.updated` | `/modules/hrm/secondments?order=<id>` (hoặc `/modules/hrm/requests`) | Trang Biệt phái nhúng, tự mở lệnh | `SecondmentsScreen` |
+| `hrm.payslip.published` | `/modules/hrm/payslips?selected=<id>` | Trang Phiếu lương nhúng (*) | `PayslipsScreen` |
+| `finance.approval.requested`, `finance.voucher.*` | `/modules/finance/{receipts,payments,transfers}/<id>` | Trang phiếu thu/chi/chuyển nhúng (duyệt/từ chối) | `VoucherDetailScreen` |
+| `inventory.issue-request.created`, `.return-request.created`, `.document.pending-approval` | `/modules/inventory#stock/movements/<id>` | Trang Kho nhúng, tự mở phiếu | `StockDocumentDetail` |
+| `inventory.stocktake.pending`, `inventory.stock.low`, `inventory.reservation.expiring` | `/modules/inventory#stock/…` | Trang Kho nhúng (*) | `InventoryScreen` |
+| `maintenance.occurrence.*`, `maintenance.dispatch.failed` | `/modules/maintenance#history/<id>` | Trang Bảo trì nhúng, tự mở phiếu | `OccurrenceDetail` |
+| `correspondence.letter.*` | `/modules/correspondence#letters/<id>` | Trang Công văn nhúng, tự mở công văn | `LetterDrawer` |
+| `crm.quote.*` | `/modules/crm#quotes/<id>` | Trang CRM nhúng, tự mở báo giá (duyệt) | `QuoteEditor` |
+| `crm.tender-plan.*`, `crm.tender.deadline-*`, `crm.opportunity.stage-assigned` | `/modules/crm#opportunities/<id>` | Trang CRM nhúng | `OpportunitiesPage` |
+| `crm.contract.*` | `/modules/crm#contracts/<id>` | Trang CRM nhúng | `ContractDetail` |
+| `crm.delivery.*`, `crm.order.*` | `/modules/crm#orders/<id>` | Trang CRM nhúng | `OrderDetail` |
+| `crm.receivable.*`, `crm.customer.credit-exceeded`, `crm.receipt.*`, `crm.receivable-adjustment.approved/.cancelled` | `/modules/crm#receivables/<id>[?receipt=…]` | Trang CRM nhúng | `CustomerLedger` |
+| `crm.receivable-adjustment.approval-requested` | `/modules/crm#tasks` | Trang CRM nhúng, danh sách việc (*) | `TasksPage` |
+| `crm.activity.due-soon/.overdue` | `/modules/crm#activities/<id>` | Trang CRM nhúng | `ActivityPanel` |
+| `social.mention/.reaction/.comment.created`, `social.post.published`, `social.wall.post.published`, `social.post.moderated` | `/modules/social/posts/<id>[/comments/<id>]` | Trang Mạng nội bộ nhúng, tự mở bài | `PostCard` |
+| `social.group.*`, `social.report.created`, `social.post.pending` | `/modules/social/groups/<id>…`, `/modules/social/pending` | Trang Mạng nội bộ nhúng (*) | `GroupDetailView`, `PendingView` |
+| `core.calendar-event.*`, `core.calendar-fleet.dispatched` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
+| `platform.entitlement.changed` | `/applications` | Trang Ứng dụng nhúng | trang `/applications` |
+| (đường dẫn `/account/security`, hiện không loại nào phát) | `/login` | **Trình duyệt** | đăng nhập không làm trong khung (phiên của trợ lý do app tự xin, mục 5b) |
+
+(*) Trang web hiện chưa tự mở đúng bản ghi với đường dẫn này (lỗi sẵn có phía web, trợ lý mở đúng trang như web):
+`/modules/hrm/payslips` chuyển hướng làm mất `selected`; `#stock/<materialId>` của tồn kho thấp không mở vật tư; `#tasks` của duyệt điều
+chỉnh công nợ không có id; `/modules/social/pending?tab=reports` không có tab báo cáo; `/calendar` (điều xe) không có id. Sửa ở web thì
+trợ lý tự hưởng, không cần đổi app.
+
+**Không loại nào phải mở web vì không nhúng được**, trừ đăng nhập. Lý do giữ `/login` ở trình duyệt: phiên web của khung do app tự xin bằng
+khoá thiết bị (5b); trang đăng nhập trong khung bị luật điều hướng coi là "phiên hết" và app xin phiên mới.
 
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 

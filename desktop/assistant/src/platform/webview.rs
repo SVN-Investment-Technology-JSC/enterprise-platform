@@ -13,6 +13,7 @@ use erp_assistant::chat::{navigation, new_window, origin_of, Navigation, NewWind
 use erp_assistant::geometry::Rect;
 use erp_assistant::ipc::parse_ui_command;
 use erp_assistant::log;
+use erp_assistant::route::page_navigation;
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2WebMessageReceivedEventArgs};
@@ -25,6 +26,9 @@ use wry::{MemoryUsageLevel, NewWindowResponse, Theme, WebContext, WebView, WebVi
 use super::{dialogs, Remote, RemoteRequest, UserEvent};
 
 const HTML: &str = include_str!("../../ui/index.html");
+
+/// Dấu chế độ nhúng cho trang của khung xử lý (`DESKTOP_EMBED_ATTRIBUTE` của shared-ui): gắn trước khi trang chạy để không nháy thanh bên.
+const EMBED_MARK: &str = "(function(){function m(){var e=document.documentElement;if(!e)return false;e.setAttribute('data-ep-desktop','1');return true}if(!m()){var o=new MutationObserver(function(){if(m())o.disconnect()});o.observe(document,{childList:true})}})();";
 
 /// Màu nền của WebView trước khi trang vẽ xong (và lúc đổi trang): trùng nền của chính trang đó, để khung mới hiện/đổi trang không nháy
 /// trắng hay đen. Trợ lý LUÔN tông sáng như web ERP, không theo chế độ tối của Windows.
@@ -75,8 +79,12 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_visible(false)
         .with_devtools(cfg!(debug_assertions))
         .with_clipboard(true)
+        // Khung xử lý: mọi trang nạp trong đó vẽ ở chế độ nhúng ngay từ lần vẽ đầu (khung trang web đọc dấu này, mục 6).
+        .with_initialization_script(if kind == Remote::Case { EMBED_MARK } else { "" })
         .with_navigation_handler(move |url| {
-            let request = match navigation(&nav_base, &url) {
+            // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
+            let decision = if kind == Remote::Case { page_navigation(&nav_base, &url) } else { navigation(&nav_base, &url) };
+            let request = match decision {
                 Navigation::Allow => return true,
                 Navigation::Popup(url) => RemoteRequest::Popup(url),
                 Navigation::External(url) => RemoteRequest::External(url),

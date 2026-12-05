@@ -9,6 +9,7 @@ import {
   NotificationProvider,
   SearchableSelect,
   SessionKeepAlive,
+  useDesktopEmbed,
 } from '@enterprise-platform/shared-ui';
 import {
   Fragment,
@@ -62,6 +63,9 @@ export function ModuleShellLight<TViewId extends string = string>(
   const activeItem = props.nav.find((item) => item.id === props.view);
   const firstItem = visible[0];
   const { principal, loggingOut, logoutError, logout } = useShellSession();
+  // Trang mở trong khung xử lý của trợ lý máy tính: không thanh bên, không nút chat nổi/lời mời; app vẽ khung của nó (mục 6 hợp đồng).
+  const desktop = useDesktopEmbed();
+  const hideNavigation = props.hideNavigation || desktop;
   const canGoBack = useCanGoBack();
   const collapsed = Boolean(props.collapsible && props.collapsed);
   // Menu cha mặc định mở; người dùng thu lại thì nhớ trong phiên.
@@ -169,19 +173,20 @@ export function ModuleShellLight<TViewId extends string = string>(
   }, [onQuickSearch]);
 
   return (
-    <NotificationProvider>
+    <NotificationProvider toasts={!desktop} realtimeClient={desktop ? 'desktop-chat' : undefined}>
       <SessionKeepAlive />
       <div
         className={[
           styles.shell,
           collapsed ? styles.shellCollapsed : '',
           props.compact ? styles.shellCompact : '',
+          desktop ? styles.shellDesktop : '',
         ]
           .filter(Boolean)
           .join(' ')}
         style={shellStyle}
       >
-        {props.hideNavigation ? null : (
+        {hideNavigation ? null : (
         <nav
           className={resizing ? `${styles.sidebar} ${styles.sidebarResizing}` : styles.sidebar}
           aria-label={`Điều hướng ${props.title}`}
@@ -398,7 +403,7 @@ export function ModuleShellLight<TViewId extends string = string>(
             ) : null}
             {props.hideBreadcrumb ? null : (
             <nav className={styles.breadcrumb} aria-label="Đường dẫn" data-ep-role="breadcrumb">
-              {!props.hideHomeButton ? (
+              {!props.hideHomeButton && !desktop ? (
                 <>
                   {/* "Trang chủ" (Bảng điều khiển) luôn là bậc đầu, có cả chữ để người dùng biết quay về đâu. */}
                   <a className={styles.crumbHome} href={dashboardHref}>
@@ -451,14 +456,18 @@ export function ModuleShellLight<TViewId extends string = string>(
           <div className={styles.body}>{props.children}</div>
         </main>
       </div>
-      {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
-      <ChatLauncher />
-      <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
-        {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
-        <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
-      </AssistantReport>
-      {/* Điện thoại: hỏi mở bằng ứng dụng Savina (trình duyệt trong Zalo… chặn link mở app). Không hỏi ở trang quản trị nền tảng. */}
-      <OpenInAppPrompt enabled={principal?.kind !== 'platform-admin'} />
+      {desktop ? null : (
+        <>
+          {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
+          <ChatLauncher />
+          <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
+            {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
+            <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
+          </AssistantReport>
+          {/* Điện thoại: hỏi mở bằng ứng dụng Savina (trình duyệt trong Zalo… chặn link mở app). Không hỏi ở trang quản trị nền tảng. */}
+          <OpenInAppPrompt enabled={principal?.kind !== 'platform-admin'} />
+        </>
+      )}
     </NotificationProvider>
   );
 }

@@ -293,9 +293,16 @@ function isFileWindowOpen(href: string, origin: string): boolean {
  * code tạo thẻ `<a>` rồi bấm thì để WebView tự tải. Thả tệp ra ngoài vùng nhận thả bị chặn để WebView không mở tệp thay trang.
  * `host` vắng (trình duyệt thường) thì không làm gì.
  */
-export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChatTarget?: (target: DesktopChatTarget) => void): void {
+export function useDesktopLinkGuard(
+  host: DesktopHost | null | undefined,
+  onChatTarget?: (target: DesktopChatTarget) => void,
+  /** Cách phân loại liên kết (mặc định `classifyLink`); trang phân hệ nhúng (`desktop-embed.ts`) cho điều hướng trong khung. */
+  classify: (href: string, origin: string) => LinkAction = classifyLink,
+): void {
   const chatTarget = useRef(onChatTarget);
   chatTarget.current = onChatTarget;
+  const classifyRef = useRef(classify);
+  classifyRef.current = classify;
   useEffect(() => {
     if (!host) return undefined;
     const origin = window.location.origin;
@@ -310,7 +317,7 @@ export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChat
       const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!anchor || anchor.hasAttribute('download')) return;
       const href = anchor.getAttribute('href') ?? '';
-      if (handle(classifyLink(href, origin))) event.preventDefault();
+      if (handle(classifyRef.current(href, origin))) event.preventDefault();
     };
     const originalOpen = window.open;
     window.open = ((url?: string | URL, target?: string, features?: string) => {
@@ -318,7 +325,14 @@ export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChat
       const href = String(url);
       // Tệp xem/tải: để WebView mở thật, app quyết định (cửa sổ xem trong app hoặc hộp Lưu) thay vì đẩy ra trình duyệt.
       if (isFileWindowOpen(href, origin)) return originalOpen.call(window, href, target, features);
-      handle(classifyWindowOpen(href, origin));
+      const action = isSignedFileUrl(href) ? ({ kind: 'ignore' } as const) : classifyRef.current(href, origin);
+      // Trang trong khung (phân hệ nhúng): `window.open` tới trang ERP khác vẫn nhờ app mở (app định tuyến), không mở cửa sổ mới.
+      if (action.kind === 'ignore') {
+        const fallback = classifyWindowOpen(href, origin);
+        if (fallback.kind !== 'ignore') handle(fallback);
+        return null;
+      }
+      handle(action);
       return null;
     }) as typeof window.open;
     const onDragOver = (event: DragEvent) => {

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
-use erp_assistant::chat::{case_path, case_web_link, chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, ChatTab, ChatTarget, DocDrag};
+use erp_assistant::chat::{chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, ChatTab, ChatTarget, DocDrag};
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
@@ -602,7 +602,7 @@ impl App {
                 if let Some(window) = &mut self.panel_window {
                     window.close_case();
                 }
-                self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+                self.core.send(Command::ChatSession { next: instance_id.clone() });
             } else {
                 // Chưa liên kết hoặc không tạo được WebView: mở hồ sơ trên web như cũ, khung về danh sách.
                 self.case_in_browser(&instance_id);
@@ -807,9 +807,10 @@ impl App {
         self.refresh();
     }
 
-    /// Trang hồ sơ trong khung không dùng được: mở hồ sơ trên trình duyệt (hành vi cũ).
-    fn case_in_browser(&self, instance_id: &str) {
-        if let Some(url) = self.web(&case_web_link(instance_id)) {
+    /// Trang xử lý trong khung không dùng được: mở đúng trang đó trên trình duyệt (hành vi cũ). `page` là đường dẫn của trang xử lý
+    /// (hồ sơ quy trình, công việc, hoặc trang phân hệ nhúng — `erp_assistant::route`).
+    fn case_in_browser(&self, page: &str) {
+        if let Some(url) = self.web(&erp_assistant::route::browser_link(page)) {
             toast::open_url(&url);
         }
     }
@@ -959,7 +960,7 @@ impl App {
                 Some(BridgeMessage::Back) => self.panel_event(target, PanelEvent::CloseCase),
                 Some(BridgeMessage::SessionExpired) => {
                     if let Some(instance_id) = self.panel.case.clone() {
-                        self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+                        self.core.send(Command::ChatSession { next: instance_id.clone() });
                     }
                 }
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
@@ -979,7 +980,7 @@ impl App {
             RemoteRequest::External(url) => toast::open_external(&url),
             RemoteRequest::SessionExpired => {
                 if let Some(instance_id) = self.panel.case.clone() {
-                    self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+                    self.core.send(Command::ChatSession { next: instance_id.clone() });
                 }
             }
         }

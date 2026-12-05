@@ -20,6 +20,7 @@ use crate::log;
 use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
 use crate::policy::{self, Plan, ToastPlanner};
 use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
+use crate::route::{self, NoticeRoute};
 use crate::secret::Secret;
 use crate::settings::Settings;
 use crate::store::{NoticeStore, MAX_IN_MEMORY, MAX_PER_CATEGORY};
@@ -913,9 +914,9 @@ pub fn chat_session_delay(failures: u32) -> Duration {
     }
 }
 
-/// Phiên cho trang hồ sơ (ô 1) hay khung chat (ô 0).
+/// Phiên cho trang xử lý (ô 1: hồ sơ, công việc, trang phân hệ nhúng) hay khung chat (ô 0).
 fn session_slot(next: &str) -> usize {
-    usize::from(next.starts_with(chat::CASE_PREFIX))
+    usize::from(route::is_page(next))
 }
 
 /// Xin phiên web cho khung chat/trang hồ sơ (mục 5b), mỗi loại một lượt tại một thời điểm, chờ tăng dần khi thất bại liên tiếp.
@@ -935,7 +936,8 @@ fn request_chat_session(inner: &Arc<Inner>, next: String) {
         (token, chat_session_delay(state.session_failures[slot]))
     };
     // `next` từ ngoài: chỉ nhận trang của trợ lý (`/desktop/...`), còn lại về trang chat mặc định.
-    let next = if chat::is_assistant_page(&next) && crate::model::valid_link(&next) { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
+    let allowed = (chat::is_assistant_page(&next) || route::is_page(&next)) && crate::model::valid_link(&next);
+    let next = if allowed { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
     let api = inner.api.clone();
     let tx = inner.tx.clone();
     tokio::spawn(async move {
@@ -1066,13 +1068,12 @@ fn handle(inner: &Arc<Inner>, command: Command) {
         match command {
             Command::OpenNotice(id) => {
                 if let Some(item) = state.store.get(&id) {
-                    // Tin chat: sổ khung ra đúng đoạn chat thay vì mở trình duyệt (mục 5d).
-                    let case = (item.notice.category == Category::Notification).then(|| chat::case_from_link(&item.notice.link)).flatten();
-                    match ChatTab::of_category(item.notice.category).and_then(|_| chat::target_from_link(&item.notice.link)) {
-                        Some(target) => open_chat = Some(target),
-                        // Hồ sơ quy trình: xử lý ngay trong khung (giai đoạn 2).
-                        None if case.is_some() => open_case = case,
-                        None => open = link_url(&inner.cfg.base_url, &item.notice.link),
+                    // Mọi thông báo xử lý ngay trong trợ lý (mục 6): tab chat đúng đoạn, hoặc trang xử lý trong khung; chỉ loại không nhúng
+                    // được mới mở trình duyệt.
+                    match route::route(&item.notice.link) {
+                        NoticeRoute::Chat(target) => open_chat = Some(target),
+                        NoticeRoute::Page(page) => open_case = Some(page),
+                        NoticeRoute::Browser => open = link_url(&inner.cfg.base_url, &item.notice.link),
                     }
                 }
                 state.store.mark_read(&id);
@@ -1155,11 +1156,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 let reading = chat_target.is_some()
                     && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
                 if !reading && policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
-                    let case = (notice.category == Category::Notification).then(|| chat::case_from_link(&notice.link)).flatten();
-                    let target = match (chat_target, case) {
-                        (Some(target), _) => ToastTarget::Chat(target),
-                        (None, Some(instance_id)) => ToastTarget::Case(instance_id),
-                        (None, None) => ToastTarget::Link(notice.link.clone()),
+                    let target = match route::route(&notice.link) {
+                        NoticeRoute::Chat(target) => ToastTarget::Chat(target),
+                        NoticeRoute::Page(page) => ToastTarget::Case(page),
+                        NoticeRoute::Browser => ToastTarget::Link(notice.link.clone()),
                     };
                     toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target });
                 }
@@ -1209,9 +1209,15 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     state.chat_active = Some(target);
                     state.chat_page_visible = visible;
                 }
-                BridgeMessage::OpenExternal(url) => match chat::external_url(&inner.cfg.base_url, &url) {
-                    Some(url) => open = Some(url),
-                    None => log::warn("bỏ qua yêu cầu mở địa chỉ không hợp lệ từ trang chat"),
+                // Liên kết ERP từ trang (chat, trang xử lý): mở NGAY TRONG TRỢ LÝ nếu định tuyến được (đoạn chat, trang xử lý), còn lại
+                // trình duyệt.
+                BridgeMessage::OpenExternal(url) => match route::relative_to(&inner.cfg.base_url, &url).map(|link| route::route_link(&link)) {
+                    Some(NoticeRoute::Chat(target)) => open_chat = Some(target),
+                    Some(NoticeRoute::Page(page)) => open_case = Some(page),
+                    _ => match chat::external_url(&inner.cfg.base_url, &url) {
+                        Some(url) => open = Some(url),
+                        None => log::warn("bỏ qua yêu cầu mở địa chỉ không hợp lệ từ trang chat"),
+                    },
                 },
                 BridgeMessage::SessionExpired => {
                     let target = state.chat_active.clone().unwrap_or_else(|| ChatTarget::tab(ChatTab::Internal));
@@ -1229,7 +1235,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                         .store
                         .list_window(Category::Notification, usize::MAX)
                         .into_iter()
-                        .filter(|item| chat::case_from_link(&item.notice.link).as_deref() == Some(instance_id.as_str()))
+                        .filter(|item| match route::route(&item.notice.link) {
+                            NoticeRoute::Page(page) => route::case_of_page(&page).as_deref() == Some(instance_id.as_str()),
+                            _ => false,
+                        })
                         .map(|item| item.notice.id.clone())
                         .collect();
                     for id in ids {
