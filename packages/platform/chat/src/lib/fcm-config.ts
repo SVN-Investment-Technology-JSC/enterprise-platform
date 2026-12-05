@@ -59,3 +59,11 @@ export function logFcmBootStatus(
     return null;
   }
 }
+
+/**
+ * Bật/tắt thông báo đẩy cuộc gọi đến (`CALL_PUSH_ENABLED`): mặc định BẬT (có FCM thì đẩy, chưa cấu hình FCM thì tự không có gì để gửi);
+ * đặt `false` để tắt hẳn mà không ảnh hưởng chuông trong ứng dụng.
+ */
+export function isCallPushEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env['CALL_PUSH_ENABLED'] ?? '').trim().toLowerCase() !== 'false';
+}

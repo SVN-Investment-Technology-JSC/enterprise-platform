@@ -21,6 +21,7 @@ the services receive it in `VALKEY_URL`.
 | `REALTIME_ALLOWED_ORIGINS` | realtime-api | Comma-separated browser origins allowed to open a socket |
 | `REALTIME_DELIVERY_ENABLED` | realtime-api | Starts the RabbitMQ-to-Valkey delivery consumer |
 | `REALTIME_MUTATIONS_ENABLED` | realtime-api | Allows read-state and preference mutations; set `false` for REST read-only rollback |
+| `CALL_PUSH_ENABLED` | realtime-api, worker | Mobile FCM push for incoming calls (default `true`; `false` stops publishing/sending). Queue `core.call.push.v1` is consumed by `worker`, not `notification-worker`; see `docs/internal-calls.md` |
 | `NOTIFICATION_CONSUMER_ENABLED` | notification-worker | Starts domain-event consumption |
 | `NOTIFICATION_DEADLINE_TIMEZONE` | notification-worker | IANA timezone for date-only work-item deadlines; default `Asia/Ho_Chi_Minh` |
 | `INTERNAL_SERVICE_TOKEN` | notification-worker | Service token for reading the tenant organization context; required to notify users behind unit or position assignments |

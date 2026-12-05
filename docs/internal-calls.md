@@ -39,6 +39,61 @@ trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuô
 - **Chuông** 45 giây rồi tự nhỡ. Người gọi bấm huỷ khi chưa ai nhận là huỷ cả cuộc. Cuộc 1-1/nhóm vừa gọi kết thúc khi hết người nghe; cuộc đã mời thêm người giữa chừng thành "phòng họp",
   chủ phòng ở lại một mình vẫn giữ phòng. Chủ phòng rời mà còn người thì quyền chủ phòng chuyển cho người đang nghe đầu tiên.
 
+### Cuộc gọi đến khi app mobile tắt (thông báo đẩy FCM)
+
+Socket realtime chỉ sống khi app mobile (Flutter) còn mở; app tắt hẳn hoặc ở nền quá ~30 giây thì không nhận được `call.incoming`. Máy chủ vì vậy đẩy thêm **FCM** để điện thoại đổ chuông như Zalo.
+
+**Kiến trúc** (không làm chậm đường tín hiệu cuộc gọi, không thêm bí mật mới ngoài `FIREBASE_SERVICE_ACCOUNT` đã có ở worker):
+
+```text
+realtime-api (quyết ai được mời / ai bận)
+   └─ RabbitMQ  core.call.push.incoming | core.call.push.cancelled      (bất đồng bộ, lỗi chỉ ghi log)
+        └─ worker (hàng đợi riêng core.call.push.v1) ── tra token trong DB công ty (core_schema.fcm_device_tokens)
+             └─ FcmPushDispatcher.handleCallIncoming / handleCallCancelled ── FCM ──▶ Android / iOS
+```
+
+- **Khi nào đẩy "đổ chuông"** (`call.incoming`): gọi mới (`call.invite`) và mời thêm giữa cuộc (`call.add`), cho MỌI thiết bị mobile đã đăng ký token của người nhận,
+  **kể cả khi người đó đang có socket** (điện thoại vẫn đổ chuông; mobile tự chống trùng theo `callId`). Không gửi cho người gọi (hoặc chủ phòng đang mời). Người đang bận
+  (máy chủ đã đánh dấu `busy`) không được đẩy. Gói quá hạn chuông (`expiresAt`) bị worker bỏ, không đổ chuông muộn.
+- **Khi nào đẩy "huỷ chuông"** (`call.cancelled`): người đang ở trạng thái được mời mà không còn nữa. Gồm: người gọi huỷ (`cancelled`), hết giờ chuông (`timeout`), chủ phòng kết thúc /
+  hết người nghe (`ended`), và chính người đó **nhận / từ chối / rời** ở một nơi (`accepted`/`declined`/`left` kèm `handledBy: self`: gửi cho cả các thiết bị khác của họ để tắt chuông;
+  thiết bị đã xử lý tự biết nên bỏ qua gói này). Nhóm: người khác nhận máy thì người còn lại vẫn đang đổ chuông, không bị huỷ.
+- **Gói tin** (`firebaseCallMulticastMessage` trong `packages/platform/chat/src/lib/fcm-dispatcher.ts`):
+  - **Android: DATA-ONLY** (không có khối `notification`), `priority: high`, `ttl` = thời gian chuông còn lại (không quá `ringTimeoutMs`; huỷ chuông 60 giây), `collapseKey = call:<callId>`
+    (gói huỷ đè lên gói đổ chuông còn kẹt ở máy offline). App tắt hẳn vẫn chạy bộ xử lý nền FCM và tự dựng màn hình/thông báo cuộc gọi toàn màn hình.
+  - **iOS** (chưa có CallKit/PushKit): đổ chuông bằng gói **alert** (tiêu đề "<tên> đang gọi", nội dung "Cuộc gọi thoại|video" kèm " · <tên nhóm>" nếu là nhóm), `sound: default`,
+    `apns-priority: 10`, `apns-push-type: alert`, `apns-expiration` = hạn chuông, `apns-collapse-id = call:<callId>`, `thread-id = callId`, `interruption-level: time-sensitive`, kèm cùng khối data.
+    Huỷ chuông trên iOS là gói nền (`content-available`, `apns-priority: 5`) để app dọn thông báo theo `thread-id`.
+- **Hợp đồng data (mọi giá trị là chuỗi, theo FCM).** Đổ chuông:
+
+  | Khoá | Ý nghĩa |
+  | --- | --- |
+  | `type` | `call.incoming` |
+  | `callId`, `conversationId` | UUID |
+  | `media` | `audio` hoặc `video` |
+  | `fromUserId`, `fromName` | người gọi (chủ phòng nếu là mời thêm giữa cuộc) và tên hiển thị (không tra được thì "Đồng nghiệp") |
+  | `groupName` | tên nhóm nếu cuộc gọi bắt đầu từ chat nhóm; **rỗng nếu 1-1** |
+  | `participantCount` | số người đang tham gia + đang được mời lúc đổ chuông |
+  | `ringTimeoutMs` | thời gian chuông CÒN LẠI (ms) tại lúc worker gửi (không quá 45 000) |
+  | `expiresAt` | hạn chuông, ISO UTC; quá hạn thì app bỏ qua |
+  | `deepLink` | đường dẫn logic của hội thoại `/chat/<conversationId>` (cùng quy ước với gói chat) |
+  | `webLink` | `deepLink` đã dịch bằng `notificationDeepLink`: `/dashboard#chat/<conversationId>` |
+  | `ringOn` | luôn `all` |
+
+  Huỷ chuông: `type` = `call.cancelled`, `callId`, `reason` (`accepted`, `declined`, `cancelled`, `timeout`, `ended`, `left`), `handledBy` (`self` nếu chính người nhận đã xử lý ở thiết bị khác, còn lại là chuỗi rỗng).
+  App coi `callId` đang nghe/đang đổ chuông trên chính thiết bị mình là đã xử lý và bỏ qua gói `handledBy: self`; nhớ các `callId` đã huỷ (gói huỷ có thể tới trước gói đổ chuông khi mạng chập chờn).
+- **Token chết** xoá theo cơ chế sẵn có của FCM (`registration-token-not-registered` xoá ngay; lỗi tạm thời tăng `failure_count`, quá 20 lần thì xoá).
+- **Biến môi trường**: `CALL_PUSH_ENABLED` (mặc định `true`, `false` để tắt) đặt ở **cả `realtime-api` (ngừng phát sự kiện) lẫn `worker` (ngừng gửi)**; cần `FIREBASE_SERVICE_ACCOUNT` ở worker (đã có cho push chat). Chưa
+  có FCM thì worker không gửi gì và chuông trong ứng dụng không đổi. `WORKER_CALL_PUSH_PREFETCH` (mặc định 8) chỉnh số gói xử lý song song.
+- **Giới hạn**: iOS chưa có CallKit/PushKit nên chỉ là thông báo alert (không đổ chuông liên tục, không hiện màn hình gọi hệ thống; app đã tắt hẳn do người dùng vuốt thì iOS không đánh thức
+  được bằng gói data); Android phụ thuộc quyền "hiện toàn màn hình" và không bị hệ thống tối ưu pin hạn chế; thứ tự giữa gói đổ chuông và gói huỷ không đảm bảo tuyệt đối. Gửi push là cố gắng tốt nhất:
+  FCM/RabbitMQ lỗi thì cuộc gọi trong ứng dụng vẫn chạy bình thường.
+- **Cách kiểm** (không đụng dữ liệu thật): `pnpm nx test platform-chat` (gói tin, người nhận, huỷ chuông, lỗi FCM, cờ tắt) và `pnpm nx test realtime-api` (`realtime-call-push.spec.ts`);
+  kiểm với PostgreSQL thật: `CORE_CHAT_TEST_ADMIN_URL=postgresql://<user>:<mk>@127.0.0.1:<cổng>/postgres pnpm --filter @enterprise-platform/platform-chat exec jest call-push.integration`.
+  Kiểm trên máy thật: dùng hai tài khoản, một tài khoản đăng nhập app mobile rồi vuốt tắt hẳn app, tài khoản kia gọi; xem log worker (`Call push consumer`) và `docker logs` của realtime-api (`[call-push]`) khi không thấy chuông.
+- Mã: hợp đồng `packages/contracts/realtime/src/lib/call-push.ts`; phát sự kiện `apps/realtime-api/src/app/realtime-call-push.ts` + `realtime-calls.ts` (`pushIncoming`, `pushCancels`); gửi
+  `packages/platform/chat/src/lib/call-push-payload.ts`, `fcm-dispatcher.ts`; hàng đợi `core.call.push.v1` ở `apps/worker/src/main.ts`.
+
 ### Cửa sổ cuộc gọi riêng (web)
 
 Trên web, cuộc gọi là một thứ **độc lập**: chạy trong cửa sổ riêng `/call` (trang của app web chính, qua gateway như các trang khác, có kết nối realtime riêng),
@@ -105,6 +160,7 @@ trong cuộc: **kết thúc cuộc gọi là xoá sạch** (tin, tệp, URL `blo
 | `CALL_ROOM_MAX_PARTICIPANTS` | Coolify | Trần số người một cuộc/phòng (mặc định 25 trên VPS dùng chung). |
 | `LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO` | Coolify | Mỗi người nhận tối đa chừng này luồng hình cùng lúc (mặc định 16). |
 | `CALL_ENABLED` | Coolify | `false` để tắt hẳn tính năng gọi. |
+| `CALL_PUSH_ENABLED` | Coolify | `false` để tắt đẩy FCM cho cuộc gọi đến khi app mobile tắt (đặt cho cả `realtime-api` và `worker`; mặc định bật, cần `FIREBASE_SERVICE_ACCOUNT` ở worker). |
 | `CALL_TOKEN_TTL_SECONDS` | tuỳ chọn | Tuổi thọ thẻ vào phòng (mặc định 900 giây, chỉ dùng lúc nối). |
 | `LIVEKIT_TURN_RELAY_START` / `_END`, `LIVEKIT_LOG_LEVEL` | tuỳ chọn | Dải UDP của TURN (mặc định 50000-50100), mức log. |
 

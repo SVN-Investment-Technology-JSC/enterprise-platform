@@ -1,0 +1,102 @@
+import { randomUUID } from 'node:crypto';
+import { createIntegrationEvent, type IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
+import {
+  CORE_CALL_PUSH_CANCELLED_EVENT,
+  CORE_CALL_PUSH_INCOMING_EVENT,
+  type CallPushCancelledPayload,
+  type CallPushIncomingPayload,
+} from '@enterprise-platform/contracts-realtime';
+import type { CallPushPort } from './realtime-call-ports';
+
+/** Phần của `RabbitMqPublisher` mà bộ báo push cần (tách ra để thử nghiệm không cần RabbitMQ). */
+export interface CallPushPublisher {
+  publish(event: IntegrationEventEnvelope): Promise<void>;
+}
+
+export interface RabbitCallPushOptions {
+  /** Tối đa chừng này sự kiện chờ phát; quá thì bỏ sự kiện mới (RabbitMQ chết lâu không được làm đầy bộ nhớ). */
+  readonly maxPending?: number;
+  /** Một lần phát quá chừng này thì bỏ cuộc (không treo hàng chờ). */
+  readonly timeoutMs?: number;
+  readonly log?: (message: string, error?: unknown) => void;
+}
+
+const DEFAULT_MAX_PENDING = 200;
+const DEFAULT_TIMEOUT_MS = 4_000;
+
+/**
+ * Phát `core.call.push.*` lên RabbitMQ cho worker gửi FCM. Phát bất đồng bộ, tuần tự (một kết nối, không tạo nhiều kết nối song song khi
+ * broker vừa sập), thử lại đúng một lần, lỗi chỉ ghi log. Người gọi `incoming`/`cancelled` quay lại ngay.
+ */
+export class RabbitCallPush implements CallPushPort {
+  private tail: Promise<void> = Promise.resolve();
+  private pending = 0;
+  private readonly maxPending: number;
+  private readonly timeoutMs: number;
+  private readonly log: (message: string, error?: unknown) => void;
+
+  constructor(
+    private readonly publisher: CallPushPublisher,
+    options: RabbitCallPushOptions = {},
+  ) {
+    this.maxPending = options.maxPending ?? DEFAULT_MAX_PENDING;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.log = options.log ?? ((message, error) => console.warn(`[call-push] ${message}: ${error instanceof Error ? error.message : String(error ?? '')}`));
+  }
+
+  incoming(tenantId: string, payload: CallPushIncomingPayload): void {
+    if (payload.recipientUserIds.length === 0) return;
+    this.enqueue(tenantId, CORE_CALL_PUSH_INCOMING_EVENT, payload.callId, payload);
+  }
+
+  cancelled(tenantId: string, payload: CallPushCancelledPayload): void {
+    if (payload.recipientUserIds.length === 0) return;
+    this.enqueue(tenantId, CORE_CALL_PUSH_CANCELLED_EVENT, payload.callId, payload);
+  }
+
+  private enqueue(tenantId: string, type: string, callId: string, payload: unknown): void {
+    if (this.pending >= this.maxPending) {
+      this.log(`Hàng chờ đầy, bỏ ${type} của cuộc gọi ${callId}`);
+      return;
+    }
+    const event = createIntegrationEvent({ id: randomUUID(), type, tenantId, source: 'realtime-api', correlationId: callId, payload });
+    this.pending += 1;
+    this.tail = this.tail
+      .then(() => this.publishWithRetry(event))
+      .catch((error: unknown) => this.log(`Không phát được ${type} của cuộc gọi ${callId}`, error))
+      .finally(() => {
+        this.pending -= 1;
+      });
+  }
+
+  private async publishWithRetry(event: IntegrationEventEnvelope): Promise<void> {
+    try {
+      await this.withTimeout(this.publisher.publish(event));
+    } catch {
+      // Kết nối hỏng thì publisher tự bỏ kênh cũ; lần sau mở kết nối mới.
+      await this.withTimeout(this.publisher.publish(event));
+    }
+  }
+
+  private withTimeout(work: Promise<void>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Quá thời gian phát sự kiện')), this.timeoutMs);
+      timer.unref?.();
+      work.then(
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        (error: unknown) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+  }
+}
+
+/** Tắt/bật bằng `CALL_PUSH_ENABLED` (mặc định bật; `false` để tắt). */
+export function callPushEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env['CALL_PUSH_ENABLED'] ?? '').trim().toLowerCase() !== 'false';
+}

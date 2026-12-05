@@ -1,3 +1,5 @@
+import type { CallPushCancelledPayload, CallPushIncomingPayload } from '@enterprise-platform/contracts-realtime';
+
 /** Việc quản trị phòng trên máy chủ LiveKit mà realtime-api cần làm (tách ra để thử nghiệm không cần máy chủ thật). */
 export interface CallMediaAdmin {
   /** Tắt mic (mọi luồng âm thanh đang phát) của một người trong phòng. */
@@ -19,4 +21,13 @@ export interface CallDirectoryClient {
  */
 export interface CallRingDevices {
   desktopOnline(tenantId: string, userId: string): Promise<boolean>;
+}
+
+/**
+ * Báo máy chủ đẩy FCM (worker) để điện thoại đổ chuông / tắt chuông cả khi app mobile đã tắt. KHÔNG đợi và KHÔNG ném lỗi: gửi push hỏng
+ * không được làm chậm hay làm hỏng đường tín hiệu cuộc gọi (docs/internal-calls.md, "Cuộc gọi đến khi app mobile tắt").
+ */
+export interface CallPushPort {
+  incoming(tenantId: string, payload: CallPushIncomingPayload): void;
+  cancelled(tenantId: string, payload: CallPushCancelledPayload): void;
 }

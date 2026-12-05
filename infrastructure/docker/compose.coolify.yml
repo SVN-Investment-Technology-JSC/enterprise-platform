@@ -410,6 +410,8 @@ services:
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
       CALL_ENABLED: ${CALL_ENABLED:-true}
+      # Báo worker đẩy FCM khi có người được mời vào cuộc gọi (điện thoại đổ chuông cả khi app tắt); `false` để tắt.
+      CALL_PUSH_ENABLED: ${CALL_PUSH_ENABLED:-true}
       CALL_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-25}
       PORT: '3338'
     depends_on:
@@ -513,6 +515,8 @@ services:
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
       WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
       FIREBASE_SERVICE_ACCOUNT: ${FIREBASE_SERVICE_ACCOUNT:-}
+      # Đẩy FCM cho cuộc gọi đến khi app mobile tắt (core.call.push.v1); `false` để tắt (docs/internal-calls.md).
+      CALL_PUSH_ENABLED: ${CALL_PUSH_ENABLED:-true}
       WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
     depends_on:
       migrator:
