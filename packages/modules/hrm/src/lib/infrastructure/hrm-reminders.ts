@@ -220,15 +220,17 @@ export interface DayToFix {
 }
 
 /**
- * Ngày nhân viên cần tự sửa: thiếu chấm vào hoặc ra, hoặc vắng không có dữ liệu chấm, mà tính 0 công. Bỏ ngày đã có đơn chờ
- * duyệt. Ngày vắng chỉ tính khi trong tháng người này có chấm công, để không nhắc người không chấm công trên ERP.
+ * Ngày nhân viên cần tự sửa: thiếu chấm vào hoặc ra (kể cả ngày vẫn có một phần công), hoặc vắng không có dữ liệu chấm mà tính
+ * 0 công (vắng đã được Nhân sự điều chỉnh công thì thôi). Bỏ ngày đã có đơn chờ duyệt. Ngày vắng chỉ tính khi trong tháng người
+ * này có chấm công, để không nhắc người không chấm công trên ERP.
  */
 export function daysToFix(employee: HrmBoardEmployee): DayToFix[] {
   const days = Object.values(employee.days).sort((a, b) => a.date.localeCompare(b.date));
   const checkedIn = days.some((day) => day.checkIn);
   return days.flatMap((day) => {
-    if (day.workdayUnits !== 0 || day.requests?.some((r) => r.status === 'PENDING')) return [];
-    const codes = day.status === 'ABSENT' ? (checkedIn ? ['NO_ATTENDANCE'] : []) : day.status === 'ABNORMAL' ? day.anomalies : [];
+    if (day.requests?.some((r) => r.status === 'PENDING')) return [];
+    const absent = day.status === 'ABSENT' && checkedIn && day.workdayUnits === 0;
+    const codes = absent ? ['NO_ATTENDANCE'] : day.status === 'ABNORMAL' ? day.anomalies : [];
     const type = ABNORMAL_LABELS.find(([code]) => codes.includes(code))?.[1];
     return type ? [{ date: day.date, type }] : [];
   });

@@ -123,19 +123,22 @@ describe('nhắc nhân viên sửa công tháng trước', () => {
     expect(outbox.size).toBe(0);
   });
 
-  it('chỉ tính ngày 0 công thiếu chấm vào, ra hoặc vắng', () => {
+  it('chỉ tính ngày thiếu chấm vào, ra (kể cả còn một phần công) hoặc vắng 0 công chưa được điều chỉnh', () => {
     expect(
       daysToFix(
         employee('e1', [
           present('2026-11-02'),
           day('2026-11-03', 'ABSENT', { workdayUnits: 1, adjusted: true }),
-          day('2026-11-04', 'ABNORMAL', { anomalies: ['MISSING_CHECK_IN'], checkOut: '17:00', workdayUnits: 1 }),
+          day('2026-11-04', 'ABNORMAL', { anomalies: ['MISSING_CHECK_OUT'], checkIn: '08:00', workdayUnits: 0.5 }),
           day('2026-11-05', 'ABNORMAL', { anomalies: ['OTHER'], checkIn: '08:00' }),
           day('2026-11-06', 'LATE', { checkIn: '09:00', checkOut: '17:00', workdayUnits: 1 }),
           day('2026-11-09', 'ABNORMAL', { anomalies: ['MISSING_CHECK_IN'], checkOut: '17:00' }),
         ]),
       ),
-    ).toEqual([{ date: '2026-11-09', type: 'thiếu chấm vào' }]);
+    ).toEqual([
+      { date: '2026-11-04', type: 'thiếu chấm ra' },
+      { date: '2026-11-09', type: 'thiếu chấm vào' },
+    ]);
   });
 
   it('ghi tối đa 5 ngày; nhiều loại lỗi thì ghi chung "cần sửa"; không ghi hạn', () => {
