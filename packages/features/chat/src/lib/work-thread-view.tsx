@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChatAttachmentView, ChatMessageView, ChatReaction } from '@enterprise-platform/contracts-chat';
-import { sendRealtime, toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { sendRealtime, toast, useRealtimeEvent, type DraggedDocument } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowLeft, ExternalLink, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChatApiError } from './chat-api';
@@ -22,7 +22,7 @@ import { ThreadSearch, type SearchPage } from './thread-search';
 import { WorkMessageAttachments } from './work-attachments';
 import { attachmentIdsOf, mergeWork, toThreadMessage, withReader, workDeliveryStatus } from './work-chat-adapter';
 import { workChatApi } from './work-chat-api';
-import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile } from './work-chat-attachments';
+import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile, workAttachmentInfo } from './work-chat-attachments';
 import { workReminderAdapter } from './work-chat-reminders-api';
 import { forwardWorkMessage } from './work-forward';
 import {
@@ -412,6 +412,21 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     [entityType, item, workItemId],
   );
 
+  /**
+   * Tài liệu kéo từ tab Tài liệu / chi tiết công việc thả vào ô soạn: cùng dự án (hoặc kho dùng chung) thì đính kèm THEO THAM CHIẾU, không
+   * tải lại tệp; khác dự án thì `null` để ô soạn tải về rồi gửi như tệp thường. Máy chủ vẫn kiểm lại quyền khi gửi tin.
+   */
+  const attachDocument = useCallback(
+    async (doc: DraggedDocument): Promise<ChatAttachmentView | null> => {
+      if (!item) return null;
+      if (doc.projectId && doc.projectId.toLowerCase() !== item.projectId.toLowerCase()) return null;
+      const info = await workAttachmentInfo(doc.documentId);
+      if (info.unavailable) return null;
+      return { id: info.id, fileName: info.fileName, contentType: info.contentType, sizeBytes: info.sizeBytes ?? doc.sizeBytes ?? 0, isImage: info.isImage };
+    },
+    [item],
+  );
+
   const onTyping = useCallback(
     (typing: boolean) => {
       sendRealtime('chat.typing', { entityType, entityId: workItemId, typing });
@@ -616,6 +631,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           onSaveEdit={saveEdit}
           onTyping={onTyping}
           uploadFile={uploadFile}
+          attachDocument={attachDocument}
           validateFile={problemOfWorkFile}
           maxFiles={WORK_CHAT_MAX_ATTACHMENTS}
           attachDisabledReason={item ? null : NO_PROJECT_REASON}

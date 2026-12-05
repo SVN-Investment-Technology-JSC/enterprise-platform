@@ -23,7 +23,7 @@ interface FetchedFile {
 }
 
 /** Tải một tài liệu Workspace về trình duyệt (một lần dùng cho mọi cuộc đích); null nếu không chuyển được. */
-async function fetchDocument(documentId: string): Promise<{ file: FetchedFile | null; name: string }> {
+export async function fetchWorkDocument(documentId: string): Promise<{ file: FetchedFile | null; name: string }> {
   const info = await workAttachmentInfo(documentId).catch(() => null);
   const name = info?.fileName ?? 'Tài liệu đính kèm';
   if (!info || info.unavailable) return { file: null, name };
@@ -51,7 +51,7 @@ export async function forwardWorkMessage(input: WorkForwardInput): Promise<WorkF
   const skipped: string[] = input.documentIds.slice(CHAT_MAX_ATTACHMENTS_PER_MESSAGE).map(() => 'Tệp vượt số lượng cho phép');
   const fetched: FetchedFile[] = [];
   for (const documentId of wanted) {
-    const result = await fetchDocument(documentId);
+    const result = await fetchWorkDocument(documentId);
     if (result.file) fetched.push(result.file);
     else skipped.push(result.name);
   }
@@ -69,4 +69,10 @@ export async function forwardWorkMessage(input: WorkForwardInput): Promise<WorkF
     await chatApi.send(conversationId, { body, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) });
   }
   return { skipped };
+}
+
+/** Tải một tài liệu Workspace về thành `File` giữ NGUYÊN tên gốc (cho ô soạn nhận tài liệu kéo thả); không lấy được thì `file` là null. */
+export async function fetchWorkDocumentFile(documentId: string): Promise<{ file: File | null; name: string }> {
+  const result = await fetchWorkDocument(documentId);
+  return { file: result.file?.file ?? null, name: result.name };
 }

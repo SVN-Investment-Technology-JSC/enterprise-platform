@@ -1221,7 +1221,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     return;
                 }
                 // `work-detail` do app (khung) xử lý, không đổi dữ liệu của bộ điều phối.
-                BridgeMessage::Ready | BridgeMessage::Back | BridgeMessage::WorkDetail { .. } => {}
+                // `doc-drag` chỉ được app (khung) chuyển giữa hai trang, không bao giờ vào bộ điều phối.
+                BridgeMessage::Ready | BridgeMessage::Back | BridgeMessage::WorkDetail { .. } | BridgeMessage::DocDrag { .. } => {}
                 // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
                 BridgeMessage::CaseDone { instance_id, action } => {
                     let ids: Vec<String> = state

@@ -174,6 +174,44 @@ pub fn work_detail_message(work_item_id: Option<&str>) -> String {
     json!({ "type": "work-detail", "workItemId": work_item_id }).to_string()
 }
 
+/// Chuỗi kéo thả của một tài liệu Workspace (`ep-doc:<id dự án, có thể rỗng>:<id tài liệu>`, cùng dạng với `shared-ui/document-drag-payload.ts`).
+/// Chỉ nhận đúng dạng này: trang là nơi không tin cậy, app không chuyển chữ lạ cho trang kia.
+pub fn valid_doc_drag(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("ep-doc:") else { return false };
+    let Some((project, document)) = rest.split_once(':') else { return false };
+    let uuid = |part: &str| part.len() == 36 && part.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    uuid(document) && (project.is_empty() || uuid(project))
+}
+
+/// App → trang: trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`None`). Trang nhận dùng nó để hiện chỉ báo "Thả để đính kèm"
+/// và nhận tài liệu ngay cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
+pub fn doc_drag_message(payload: Option<&str>) -> String {
+    json!({ "type": "doc-drag", "payload": payload }).to_string()
+}
+
+/// Lượt kéo tài liệu đang diễn ra giữa hai trang (chat | chi tiết công việc). Trang nguồn báo `doc-drag` bắt đầu/kết thúc; app chuyển tin cho
+/// trang đích, bỏ tin trùng, và có thể báo kết thúc khi khung bị ẩn giữa chừng (không để chỉ báo treo).
+#[derive(Debug, Default)]
+pub struct DocDrag {
+    current: Option<String>,
+}
+
+impl DocDrag {
+    /// Trang nguồn báo trạng thái mới. Trả tin cần chuyển cho trang đích, hoặc `None` khi không có gì đổi.
+    pub fn update(&mut self, payload: Option<String>) -> Option<String> {
+        if self.current == payload {
+            return None;
+        }
+        self.current = payload;
+        Some(doc_drag_message(self.current.as_deref()))
+    }
+
+    /// Khung ẩn/đổi trang: báo hết kéo nếu đang kéo dở.
+    pub fn clear(&mut self) -> Option<String> {
+        self.update(None)
+    }
+}
+
 /// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeMessage {
@@ -188,6 +226,8 @@ pub enum BridgeMessage {
     Back,
     /// Trang chat công việc: đang chọn cuộc chat của công việc `work_item_id` (`None`: bỏ chọn) → app mở/đóng khung chi tiết bên trái.
     WorkDetail { work_item_id: Option<String> },
+    /// Trang đang kéo (`Some`) hoặc thôi kéo (`None`) một tài liệu Workspace: app chuyển cho trang bên kia (xem `DocDrag`).
+    DocDrag { payload: Option<String> },
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -242,6 +282,14 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
                 None | Some(Value::Null) => None,
                 Some(Value::String(text)) if text.is_empty() => None,
                 Some(Value::String(text)) if valid_thread_id(text) => Some(text.clone()),
+                _ => return None,
+            },
+        },
+        "doc-drag" => BridgeMessage::DocDrag {
+            payload: match object.get("payload") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) if text.is_empty() => None,
+                Some(Value::String(text)) if valid_doc_drag(text) => Some(text.clone()),
                 _ => return None,
             },
         },
@@ -487,6 +535,49 @@ mod tests {
     }
 
     use super::*;
+
+    const P: &str = "11111111-1111-4111-8111-111111111111";
+    const D: &str = "22222222-2222-4222-8222-222222222222";
+
+    #[test]
+    fn chuoi_keo_tha_tai_lieu_chi_nhan_dung_dang() {
+        assert!(valid_doc_drag(&format!("ep-doc:{P}:{D}")));
+        assert!(valid_doc_drag(&format!("ep-doc::{D}")), "kho dùng chung: id dự án rỗng");
+        for bad in ["", "xin chao", "ep-doc:", "ep-doc:x:y", &format!("ep-doc:{P}"), &format!("ep-doc:{P}:{D}:thua"), &format!("http://x/ep-doc:{P}:{D}"), &format!("ep-doc:{P}:{}", "z".repeat(36))] {
+            assert!(!valid_doc_drag(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tin_doc_drag_tu_trang_duoc_kiem_dang() {
+        let payload = format!("ep-doc:{P}:{D}");
+        let ok = format!(r#"{{"type":"doc-drag","payload":"{payload}"}}"#);
+        assert_eq!(parse_bridge(&ok), Some(BridgeMessage::DocDrag { payload: Some(payload) }));
+        for none in [r#"{"type":"doc-drag","payload":null}"#, r#"{"type":"doc-drag"}"#, r#"{"type":"doc-drag","payload":""}"#] {
+            assert_eq!(parse_bridge(none), Some(BridgeMessage::DocDrag { payload: None }), "{none}");
+        }
+        // Chuỗi lạ hoặc sai kiểu: bỏ cả tin (không chuyển rác sang trang kia).
+        for bad in [r#"{"type":"doc-drag","payload":"javascript:alert(1)"}"#, r#"{"type":"doc-drag","payload":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn app_chuyen_tin_keo_tha_va_bo_tin_trung() {
+        let mut drag = DocDrag::default();
+        assert_eq!(drag.update(None), None, "chưa kéo gì thì không có gì để báo");
+        let payload = format!("ep-doc:{P}:{D}");
+        let started = drag.update(Some(payload.clone())).expect("bắt đầu kéo");
+        let v: Value = serde_json::from_str(&started).unwrap();
+        assert_eq!(v, json!({"type": "doc-drag", "payload": payload}));
+        assert_eq!(drag.update(Some(payload.clone())), None, "tin trùng bị bỏ");
+        let ended: Value = serde_json::from_str(&drag.update(None).expect("hết kéo")).unwrap();
+        assert_eq!(ended, json!({"type": "doc-drag", "payload": null}));
+        // Khung ẩn giữa chừng: báo hết kéo đúng một lần.
+        drag.update(Some(payload));
+        assert!(drag.clear().is_some());
+        assert!(drag.clear().is_none());
+    }
 
     const BASE: &str = "https://erp.svndts.com";
 

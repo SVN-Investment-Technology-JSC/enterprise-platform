@@ -178,7 +178,8 @@ function DesktopChatReady({
         detailAck.current = message.workItemId;
         setDetailId(message.workItemId);
       }
-      else setPending({ tab: message.tab, ...(message.conversation ? { conversation: message.conversation } : {}), ...(message.work ? { work: message.work } : {}) });
+      // `doc-drag` do tầng kéo thả của shared-ui tự nghe (document-drag.ts); trang chat không cần xử lý thêm.
+      else if (message.type === 'open') setPending({ tab: message.tab, ...(message.conversation ? { conversation: message.conversation } : {}), ...(message.work ? { work: message.work } : {}) });
     };
     host.addEventListener('message', onMessage);
     return () => host.removeEventListener('message', onMessage);
