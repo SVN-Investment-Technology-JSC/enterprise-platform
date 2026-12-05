@@ -7,7 +7,7 @@ export const APP_BUNDLE_ID = 'com.savina.enterprise.platform';
 const APPLE_TEAM_ID = 'W689RPSPTX';
 
 /** Đường dẫn web mở được bằng app. Đổi ở đây thì cả bản cũ (`paths`) lẫn bản mới (`components`) đổi theo. */
-export const APP_LINK_PATHS = ['/modules/*', '/chat/*', '/calendar*', '/dashboard*'] as const;
+export const APP_LINK_PATHS = ['/modules/*', '/chat/*', '/calendar*', '/dashboard*', '/meet/*'] as const;
 
 export function appleAppSiteAssociation() {
   const appId = `${APPLE_TEAM_ID}.${APP_BUNDLE_ID}`;

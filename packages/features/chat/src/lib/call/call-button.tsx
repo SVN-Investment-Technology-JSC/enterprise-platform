@@ -61,3 +61,19 @@ export function useCallStarter(): { readonly busy: boolean; readonly start: (con
       launcher ? launcher.requestWindow({ kind: 'start', conversationId, media, title }) : call.controller.beginStart(conversationId, media, title),
   };
 }
+
+/**
+ * Vào một cuộc họp bằng link (`/meet/<mã>`) từ chat: trang phân hệ web mở trang họp trong cửa sổ riêng (chuyển phân hệ không rớt cuộc họp);
+ * trợ lý máy tính (WebView2, không có popup) vào ngay trong khung chat, cùng cách với cuộc gọi, nên không cần sửa app Rust. `null` khi trang
+ * không có tính năng gọi/họp.
+ */
+export function useMeetingOpener(): { readonly busy: boolean; readonly open: (code: string) => void } | null {
+  const call = useCall();
+  if (!call?.snapshot.enabled) return null;
+  const launcher = call.launcher;
+  const busy = call.snapshot.phase !== 'idle' || call.snapshot.incoming !== null;
+  return {
+    busy,
+    open: (code) => (launcher ? launcher.requestWindow({ kind: 'meeting', code }) : void call.controller.beginMeeting(code)),
+  };
+}

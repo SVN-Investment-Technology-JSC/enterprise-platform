@@ -61,11 +61,11 @@ const TESTIMONIALS = [
 /** Chỉ quay lại đúng trang liên kết trợ lý (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác). */
 /**
  * Trang được phép quay lại sau khi đăng nhập (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác): trang liên kết trợ lý,
- * trang chat của trợ lý (`/desktop/chat`), trang xử lý một hồ sơ của trợ lý ở app của module Quy trình
+ * trang chat của trợ lý (`/desktop/chat`), trang họp bằng link (`/meet/<mã>`), trang xử lý một hồ sơ của trợ lý ở app của module Quy trình
  * (`/modules/procedure/desktop/xu-ly/<id hồ sơ>`) và trang chi tiết một công việc ở app của module Dự án & Công việc
  * (`/modules/workspace/desktop/cong-viec/<id công việc>`).
  */
-const NEXT_PAGES: readonly RegExp[] = [/^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i, /^\/modules\/workspace\/desktop\/cong-viec\/[0-9a-f-]{36}(?:\?.*)?$/i];
+const NEXT_PAGES: readonly RegExp[] = [/^\/meet\/[A-Za-z0-9][A-Za-z0-9_-]{5,39}\/?$/, /^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i, /^\/modules\/workspace\/desktop\/cong-viec\/[0-9a-f-]{36}(?:\?.*)?$/i];
 
 export function safeNextPath(value: string | null): string | undefined {
   if (!value || value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;

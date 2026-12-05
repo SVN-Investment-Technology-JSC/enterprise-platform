@@ -70,8 +70,8 @@ export function CallPreJoin({ intent, prefs, devices, nameOf, inAssistant = fals
   const streamRef = useRef<MediaStream | null>(null);
   const alive = useRef(true);
 
-  const title = intent.kind === 'start' ? intent.title : nameOf(intent.call.initiatorId);
-  const media = intent.kind === 'start' ? intent.media : intent.call.media;
+  const title = intent.kind === 'start' ? intent.title : intent.kind === 'meeting' ? intent.meeting.title : nameOf(intent.call.initiatorId);
+  const media = intent.kind === 'start' ? intent.media : intent.kind === 'meeting' ? 'video' : intent.call.media;
 
   const refreshList = useCallback(async () => {
     const next = await listDevices();
@@ -245,7 +245,7 @@ export function CallPreJoin({ intent, prefs, devices, nameOf, inAssistant = fals
   const joinLabel = intent.kind === 'start' ? (media === 'video' ? 'Gọi video' : 'Gọi thoại') : 'Tham gia';
 
   return (
-    <div className={styles.backdrop} role="dialog" aria-modal="true" aria-label="Xem trước trước khi vào cuộc gọi">
+    <div className={styles.backdrop} role="dialog" aria-modal="true" aria-label={intent.kind === 'meeting' ? 'Xem trước trước khi vào cuộc họp' : 'Xem trước trước khi vào cuộc gọi'}>
       <div className={styles.prejoin}>
         <div>
           <div className={styles.previewBox}>
@@ -266,7 +266,7 @@ export function CallPreJoin({ intent, prefs, devices, nameOf, inAssistant = fals
         </div>
 
         <div>
-          <h2>{intent.kind === 'start' ? `Gọi ${title}` : `${title} đang gọi bạn`}</h2>
+          <h2>{intent.kind === 'start' ? `Gọi ${title}` : intent.kind === 'meeting' ? `Tham gia cuộc họp "${title}"` : `${title} đang gọi bạn`}</h2>
           <p className={styles.explain}>
             {permission === 'ask'
               ? 'Để người khác nghe và thấy bạn, ứng dụng cần dùng micro và camera. Bấm "Bật micro và camera", trình duyệt sẽ hỏi quyền. Bạn vẫn có thể vào mà chỉ nghe và xem.'

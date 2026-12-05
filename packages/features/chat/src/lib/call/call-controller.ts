@@ -10,8 +10,10 @@ import {
   type CallModerateAction,
   type CallRingTarget,
   type CallState,
+  type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
 import type { CallApi } from './call-api';
+import { MeetingApiError, type Meeting, type MeetingApi } from './meeting-api';
 import { CALL_FILE_MEMORY_FULL, CALL_FILE_TOO_MANY, CALL_FILE_TOTAL_MAX_BYTES, fileTypeOf, problemOfCallFile, sanitizeFileName } from './call-files';
 import {
   DEFAULT_PREFS,
@@ -30,7 +32,12 @@ export type CallPhase = 'idle' | 'preview' | 'joining' | 'in-call' | 'ended';
 
 export type PreviewIntent =
   | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string }
-  | { readonly kind: 'accept'; readonly call: CallState };
+  | { readonly kind: 'accept'; readonly call: CallState }
+  /** Vào họp bằng link (`/meet/<mã>`): không đổ chuông, ai cùng công ty có link đều vào được. */
+  | { readonly kind: 'meeting'; readonly meeting: Meeting };
+
+/** Kết quả mở cuộc họp: trang `/meet` dựa vào `status` để báo "không có / không quyền" hay chuyển tới đăng nhập. */
+export type MeetingOpenResult = { readonly ok: true } | { readonly ok: false; readonly status: number; readonly message: string };
 
 export interface IncomingView {
   readonly call: CallState;
@@ -89,6 +96,8 @@ export interface CallSnapshot {
   readonly chatFiles: Readonly<Record<string, CallChatFileState>>;
   readonly unreadChat: number;
   readonly isHost: boolean;
+  /** Cuộc họp đang xem trước / đang họp (họp bằng link); `null` với cuộc gọi thường. */
+  readonly meeting: Meeting | null;
   /** Tên người trong cuộc (do giao diện cung cấp từ danh bạ). */
   readonly nameOf: (userId: string) => string;
 }
@@ -96,11 +105,21 @@ export interface CallSnapshot {
 export interface CallDeps {
   readonly me: string;
   readonly api: CallApi;
+  /** Họp bằng link; vắng thì không mở được cuộc họp. */
+  readonly meetingApi?: MeetingApi;
   readonly createRoom: (handlers: CallRoomHandlers) => CallRoom;
   readonly nameOf: (userId: string) => string;
   readonly inAssistant?: boolean;
   readonly now?: () => number;
   readonly listDevices?: () => Promise<DeviceLists>;
+}
+
+/** Cuộc họp gắn trong trạng thái cuộc gọi (`call.meeting = { id, code, title, ownerId }`, docs/meeting-link-api.md) nếu có. */
+function invitedMeeting(call: CallState): Meeting | null {
+  const raw = (call as { meeting?: { id?: unknown; code?: unknown; title?: unknown; ownerId?: unknown } }).meeting;
+  if (!raw || typeof raw.id !== 'string' || typeof raw.code !== 'string' || typeof raw.title !== 'string') return null;
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  return { id: raw.id, code: raw.code, title: raw.title, url: `${origin}/meet/${encodeURIComponent(raw.code)}`, createdBy: typeof raw.ownerId === 'string' ? raw.ownerId : '' };
 }
 
 const kindLabel = (media: CallMedia) => (media === 'video' ? 'video' : 'thoại');
@@ -173,6 +192,7 @@ export class CallController {
       chatFiles: {},
       unreadChat: 0,
       isHost: false,
+      meeting: null,
       nameOf: deps.nameOf,
     };
   }
@@ -215,6 +235,35 @@ export class CallController {
     if (!s.enabled) return this.fail('Tính năng gọi chưa được bật cho công ty của bạn.');
     if (s.phase !== 'idle' || s.incoming) return this.fail('Bạn đang trong một cuộc gọi khác.');
     this.openPreview({ kind: 'start', conversationId, media, title }, media === 'video' ? { cameraOn: true } : { cameraOn: false });
+  }
+
+  /**
+   * Mở cuộc họp bằng mã (từ trang `/meet/<mã>` hoặc bấm link trong chat ở trợ lý máy tính): hỏi máy chủ cuộc họp (cùng công ty mới thấy), rồi vào màn
+   * xem trước mic/camera. KHÔNG vào phòng cho tới khi người dùng bấm "Tham gia". Không có / không quyền thì trả `ok: false` kèm mã HTTP.
+   */
+  async beginMeeting(code: string): Promise<MeetingOpenResult> {
+    const s = this.snapshotValue;
+    const api = this.deps.meetingApi;
+    if (!s.enabled) return this.meetingFail(0, 'Tính năng họp chưa được bật cho công ty của bạn.');
+    if (!api) return this.meetingFail(0, 'Chưa dùng được tính năng họp.');
+    if (s.phase !== 'idle' || s.incoming) return this.meetingFail(409, 'Bạn đang trong một cuộc gọi khác.');
+    let meeting: Meeting;
+    try {
+      meeting = await api.byCode(code);
+    } catch (error) {
+      const status = error instanceof MeetingApiError ? error.status : 0;
+      return { ok: false, status, message: status === 404 || status === 403 ? 'Cuộc họp không tồn tại hoặc bạn không có quyền.' : (error as Error).message || 'Không mở được cuộc họp.' };
+    }
+    if (this.disposed) return { ok: true };
+    if (this.snapshotValue.phase !== 'idle') return this.meetingFail(409, 'Bạn đang trong một cuộc gọi khác.');
+    this.set({ meeting });
+    this.openPreview({ kind: 'meeting', meeting }, { cameraOn: this.snapshotValue.prefs.cameraOn });
+    return { ok: true };
+  }
+
+  private meetingFail(status: number, message: string): MeetingOpenResult {
+    this.fail(message);
+    return { ok: false, status, message };
   }
 
   /** Nhận cuộc gọi đến. `withPreview`: qua màn xem trước thiết bị; không thì vào ngay với mic/camera theo lần trước. */
@@ -298,7 +347,7 @@ export class CallController {
   /** Huỷ màn xem trước (chưa gọi / chưa nhận). Cuộc gọi đến vẫn đang đổ chuông nếu còn. */
   cancelPreview(): void {
     const intent = this.snapshotValue.preview;
-    this.set({ phase: 'idle', preview: null });
+    this.set({ phase: 'idle', preview: null, ...(intent?.kind === 'meeting' ? { meeting: null } : {}) });
     if (intent?.kind === 'accept') void this.deps.api.decline(intent.call.callId);
   }
 
@@ -309,24 +358,35 @@ export class CallController {
     writeDevicePrefs(choice);
     this.set({ prefs: choice, preview: null, phase: 'joining', error: null, ended: null });
     this.joinChoice = choice;
-    const ack: CallAck =
-      intent.kind === 'start'
-        ? await this.deps.api.invite(intent.conversationId, intent.media)
-        : await this.deps.api.accept(intent.call.callId);
+    let ack: CallAck;
+    let readyToken: CallTokenResponse | undefined;
+    if (intent.kind === 'meeting') {
+      try {
+        const joined = await (this.deps.meetingApi as MeetingApi).join(intent.meeting.code);
+        ack = { ok: true, call: joined.call };
+        readyToken = joined.token;
+      } catch (error) {
+        ack = { ok: false, error: 'unavailable', message: (error as Error).message || 'Không vào được cuộc họp.' };
+      }
+    } else {
+      ack = intent.kind === 'start' ? await this.deps.api.invite(intent.conversationId, intent.media) : await this.deps.api.accept(intent.call.callId);
+    }
     if (!ack.ok) {
-      this.set({ phase: 'idle' });
+      this.set({ phase: 'idle', meeting: null });
       return this.fail(ack.message);
     }
     this.clearChat();
-    this.set({ call: ack.call, isHost: ack.call.hostId === this.deps.me, pinned: null });
-    await this.joinRoom(ack.call, choice);
+    // Lời mời vào họp (`call.add` của chủ phòng): máy chủ gắn `call.meeting`, nên nhận máy cũng hiện như cuộc họp.
+    const invited = intent.kind === 'accept' ? invitedMeeting(ack.call) : null;
+    this.set({ call: ack.call, isHost: ack.call.hostId === this.deps.me, pinned: null, ...(invited ? { meeting: invited } : {}) });
+    await this.joinRoom(ack.call, choice, readyToken);
   }
 
-  private async joinRoom(call: CallState, media: JoinMedia): Promise<void> {
+  private async joinRoom(call: CallState, media: JoinMedia, ready?: CallTokenResponse): Promise<void> {
     this.cleanupRoom();
     let tokenResponse;
     try {
-      tokenResponse = await this.deps.api.token(call.callId);
+      tokenResponse = ready ?? (await this.deps.api.token(call.callId));
     } catch (error) {
       await this.abortJoin(call, (error as Error)?.message || 'Không vào được phòng cuộc gọi.');
       return;
@@ -348,7 +408,7 @@ export class CallController {
   private async abortJoin(call: CallState, message: string): Promise<void> {
     this.cleanupRoom();
     void this.deps.api.end(call.callId);
-    this.set({ phase: 'idle', call: null, participants: [] });
+    this.set({ phase: 'idle', call: null, participants: [], meeting: null });
     this.fail(message);
   }
 
@@ -438,7 +498,7 @@ export class CallController {
     if (call.status === 'ended') return this.finish(call);
     if (mine === 'left' || mine === 'declined' || mine === 'missed') {
       // Bị chủ phòng mời ra (hoặc rời ở tab khác).
-      this.endLocal({ text: 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
+      this.endLocal({ text: this.snapshotValue.meeting ? 'Bạn đã rời cuộc họp.' : 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
     }
   }
 
@@ -460,10 +520,10 @@ export class CallController {
         text = 'Người nhận đang bận.';
         break;
       case 'host_ended':
-        text = 'Chủ phòng đã kết thúc cuộc gọi.';
+        text = this.snapshotValue.meeting ? 'Chủ phòng đã kết thúc cuộc họp.' : 'Chủ phòng đã kết thúc cuộc gọi.';
         break;
       default:
-        text = duration > 0 ? `Cuộc gọi đã kết thúc · ${formatDuration(duration)}` : 'Cuộc gọi đã kết thúc.';
+        text = `${this.snapshotValue.meeting ? 'Cuộc họp' : 'Cuộc gọi'} đã kết thúc${duration > 0 ? ` · ${formatDuration(duration)}` : '.'}`;
     }
     this.endLocal({ text, reason: call.endReason }, call);
   }
@@ -476,7 +536,7 @@ export class CallController {
 
   /** Đóng màn "Cuộc gọi đã kết thúc". */
   dismissEnded(): void {
-    if (this.snapshotValue.phase === 'ended') this.set({ phase: 'idle', ended: null, call: null });
+    if (this.snapshotValue.phase === 'ended') this.set({ phase: 'idle', ended: null, call: null, meeting: null });
   }
 
   /* ------------------------------------------------------------ thao tác trong cuộc gọi */
@@ -816,7 +876,7 @@ export class CallController {
     if (!call || this.snapshotValue.phase === 'ended' || reason === 'closed') return;
     if (reason === 'removed') {
       // Chủ phòng mời ra hoặc cuộc gọi đã đóng: máy chủ cũng gửi `call.state`; dọn ngay nếu chưa.
-      if (this.snapshotValue.phase === 'in-call') this.endLocal({ text: 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
+      if (this.snapshotValue.phase === 'in-call') this.endLocal({ text: this.snapshotValue.meeting ? 'Bạn đã rời cuộc họp.' : 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
       return;
     }
     if (this.rejoining) return;

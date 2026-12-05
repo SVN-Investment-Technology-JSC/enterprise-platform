@@ -13,6 +13,7 @@ import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialo
 import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { AliasDialog } from './alias-dialog';
+import { MeetingButton } from './call/meeting-dialog';
 import { directDisplayName, matchesAlias, saveAlias, useContactAliases } from './contact-aliases';
 import { CreateGroupDialog } from './group-dialog';
 import { lastSeenLabel, usePresence } from './presence';
@@ -162,6 +163,7 @@ export function ConversationList({
         >
           <CheckCheck aria-hidden="true" />
         </button>
+        <MeetingButton className={styles.iconButton} style={{ width: 36, height: 36 }} />
         <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
           <UsersRound aria-hidden="true" />
         </button>
