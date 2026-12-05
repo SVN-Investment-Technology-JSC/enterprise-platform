@@ -512,3 +512,81 @@ describe('useFilePreview', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
+
+describe('FilePreviewDialog: tệp Office đời cũ xem qua bản PDF do máy chủ chuyển (convertOffice)', () => {
+  const resolvePdf = jest.fn();
+
+  function openOffice(files: readonly PreviewFile[], options: { convertOffice?: boolean } = { convertOffice: true }, onDownload?: (file: PreviewFile) => void) {
+    function Host() {
+      const { preview, openPreview } = useFilePreview((target) => resolvePdf(target.id), onDownload, options);
+      return (
+        <>
+          <button type="button" onClick={() => openPreview(files, files[0].id)}>
+            Mở
+          </button>
+          {preview}
+        </>
+      );
+    }
+    render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mở' }));
+  }
+
+  beforeEach(() => resolvePdf.mockReset());
+
+  it('.doc: hiện "Đang chuẩn bị bản xem trước…", xin phiếu PDF rồi dựng như PDF thường (kể cả khi phiếu mang tên gốc)', async () => {
+    let resolve: (value: unknown) => void = () => undefined;
+    resolvePdf.mockImplementation(() => new Promise((done) => (resolve = done)));
+    serveBytes(new TextEncoder().encode('%PDF-1.7'));
+    openOffice([file({ id: 'd-1', fileName: 'Báo cáo.doc', contentType: 'application/msword', sizeBytes: 3 * MB })]);
+
+    expect(screen.getByRole('status').textContent).toBe('Đang chuẩn bị bản xem trước…');
+    expect(resolvePdf).toHaveBeenCalledWith('d-1');
+    await act(async () => resolve({ downloadUrl: 'https://kho.test/pdf/d-1', fileName: 'Báo cáo.doc', contentType: 'application/pdf' }));
+    const dialog = screen.getByRole('dialog', { name: 'Xem trước Báo cáo.doc' });
+    const frame = await waitFor(() => {
+      const found = dialog.querySelector('iframe');
+      expect(found).toBeTruthy();
+      return found as HTMLIFrameElement;
+    });
+    expect(frame.getAttribute('src')).toBe('https://kho.test/pdf/d-1');
+  });
+
+  it('mọi đuôi chuyển được (.xls .ppt .pptx .odt .ods .odp .rtf) đều mở được, không báo "tải về"', async () => {
+    for (const ext of ['xls', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf']) {
+      resolvePdf.mockResolvedValue({ downloadUrl: `https://kho.test/pdf/${ext}`, fileName: `a.pdf`, contentType: 'application/pdf' });
+      openOffice([file({ id: `f-${ext}`, fileName: `a.${ext}`, contentType: 'application/octet-stream' })]);
+      await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
+      expect(screen.queryByRole('alert')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('máy chủ báo chưa bật/không chuyển được: hiện lời báo kèm nút Tải về, KHÔNG tự tải', async () => {
+    const onDownload = jest.fn();
+    resolvePdf.mockRejectedValue(new Error('Máy chủ chưa bật xem trước tệp Office. Hãy tải tệp về để mở.'));
+    openOffice([file({ id: 'd-2', fileName: 'cu.ppt', contentType: 'application/vnd.ms-powerpoint' })], { convertOffice: true }, onDownload);
+    expect((await screen.findByRole('alert')).textContent).toContain('chưa bật xem trước');
+    expect(onDownload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Tải tệp về' }));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('tệp lớn hơn 20 MB: báo ngay, không xin phiếu', () => {
+    openOffice([file({ id: 'd-3', fileName: 'nang.xls', contentType: 'application/vnd.ms-excel', sizeBytes: 21 * MB })]);
+    expect(screen.getByRole('alert').textContent).toContain('20 MB');
+    expect(resolvePdf).not.toHaveBeenCalled();
+  });
+
+  it('không bật convertOffice thì .doc vẫn báo tải về như cũ; docx/xlsx không bị đổi', () => {
+    openOffice([file({ id: 'd-4', fileName: 'cu.doc', contentType: 'application/msword' })], {});
+    expect(screen.getByRole('alert').textContent).toContain('.doc');
+    expect(resolvePdf).not.toHaveBeenCalled();
+  });
+
+  it('tệp nén vẫn không xem trước kể cả khi bật convertOffice', () => {
+    openOffice([file({ id: 'd-5', fileName: 'goi.zip', contentType: 'application/zip' })]);
+    expect(screen.getByRole('alert').textContent).toContain('.zip');
+    expect(resolvePdf).not.toHaveBeenCalled();
+  });
+});

@@ -286,6 +286,12 @@ export class ChatController {
     return this.chat.attachmentUrl(await this.access.principal(request), id, download === '1' || download === 'true');
   }
 
+  /** Bản xem trước PDF của tệp Office đời cũ (.doc, .xls, .ppt...): cùng kiểm quyền với `url`. */
+  @Get('attachments/:id/preview')
+  async attachmentPreview(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.attachmentPreview(await this.access.principal(request), id);
+  }
+
   private async writer(request: Request) {
     const principal = await this.access.principal(request);
     this.access.requireCsrf(request);

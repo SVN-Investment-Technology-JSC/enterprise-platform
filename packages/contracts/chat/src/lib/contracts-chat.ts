@@ -438,6 +438,15 @@ export interface ChatAttachmentUrl {
   readonly expiresAt: string;
 }
 
+/**
+ * Bản xem trước PDF của tệp Office đời cũ (.doc, .xls, .ppt, .pptx, .odt, .ods, .odp, .rtf): máy chủ chuyển sang PDF rồi cấp URL
+ * ký `inline`. `fileName` là tên gốc đổi đuôi `.pdf`.
+ */
+export interface ChatAttachmentPreview extends ChatAttachmentUrl {
+  readonly contentType: 'application/pdf';
+  readonly fileName: string;
+}
+
 /** Ai nhận tín hiệu "đang nhập" (realtime-api hỏi bằng cookie của người gõ). */
 export type ChatTypingRecipients =
   | { readonly audience: 'members'; readonly userIds: readonly string[] }

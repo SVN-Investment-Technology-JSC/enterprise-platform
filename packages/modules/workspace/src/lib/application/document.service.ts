@@ -1,4 +1,11 @@
-import { S3ObjectStorage, viewableContentType, type ObjectStoragePort } from '@enterprise-platform/adapter-storage';
+import {
+  OfficePreviewConverter,
+  S3ObjectStorage,
+  isOfficePreviewable,
+  officePreviewError,
+  viewableContentType,
+  type ObjectStoragePort,
+} from '@enterprise-platform/adapter-storage';
 import {
   ALLOWED_DOCUMENT_CONTENT_TYPES,
   DOCUMENT_AUDIENCES,
@@ -91,6 +98,13 @@ export class DocumentService {
       accessKeyId: process.env.S3_ACCESS_KEY_ID ?? 'platform',
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? 'platform-development-secret',
     }),
+    /**
+     * Chuyển .doc/.xls/.ppt… sang PDF để xem trước (docs/office-preview.md). Mặc định dựng từ `OFFICE_PREVIEW_URL` khi kho là
+     * `S3ObjectStorage`; không đặt biến đó thì tắt và tệp chỉ tải về.
+     */
+    private readonly officePreview: OfficePreviewConverter | undefined = storage instanceof S3ObjectStorage
+      ? OfficePreviewConverter.fromEnv(storage)
+      : undefined,
   ) {}
 
   /* ------------------------------------------------------------ thư mục */
@@ -599,6 +613,15 @@ export class DocumentService {
 
     const key = await this.store.document.storageKeyOf(actor.tenantId, version.id);
     if (!key) throw new DocumentNotFoundError(version.id);
+
+    if (mode === 'pdf') {
+      // Tệp Office đời cũ: chuyển sang PDF ở máy chủ (lỗi/tắt thì ném `OfficePreviewError` tiếng Việt, tầng HTTP trả đúng mã).
+      if (!isOfficePreviewable(version.fileName)) throw officePreviewError('unsupported');
+      if (!this.officePreview) throw officePreviewError('disabled');
+      const pdf = await this.officePreview.preview({ key, fileName: version.fileName, ttlSeconds: PRESIGNED_URL_TTL_SECONDS });
+      await this.store.document.log(actor.tenantId, actor.userId, { documentId, versionId: version.id, action: 'view' });
+      return { downloadUrl: pdf.url, expiresInSeconds: pdf.expiresInSeconds, fileName: pdf.fileName, contentType: pdf.contentType };
+    }
 
     await this.store.document.log(actor.tenantId, actor.userId, {
       documentId,

@@ -1,7 +1,14 @@
 'use client';
 
 import { PREVIEWABLE_DOCUMENT_CONTENT_TYPES } from '@enterprise-platform/contracts-workspace';
-import { parseCsvGrid, readWorkbookPreview, SheetPreview, type SheetSource } from '@enterprise-platform/shared-ui';
+import {
+  isOfficeConvertible,
+  OFFICE_PREVIEW_MAX_BYTES,
+  parseCsvGrid,
+  readWorkbookPreview,
+  SheetPreview,
+  type SheetSource,
+} from '@enterprise-platform/shared-ui';
 import { Download, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -51,6 +58,13 @@ function extensionOf(fileName: string | undefined): string {
  * xuống).
  */
 export function previewKindOf(contentType: string | undefined, fileName?: string): PreviewKind | undefined {
+  // Word/Excel/PowerPoint đời cũ (.doc, .xls, .ppt, .pptx, .odt, .ods, .odp, .rtf): máy chủ chuyển sang PDF nên là `pdf` (xem `isOfficePdf`).
+  if (isOfficeConvertible(fileName)) return 'pdf';
+  return servedKindOf(contentType, fileName);
+}
+
+/** Cách dựng tệp MÀ MÁY CHỦ TRẢ VỀ (phiếu URL): chưa tính bước chuyển Office sang PDF, vì phiếu của bản chuyển đã là PDF thật. */
+function servedKindOf(contentType: string | undefined, fileName?: string): PreviewKind | undefined {
   if (!contentType || !PREVIEWABLE_DOCUMENT_CONTENT_TYPES.includes(contentType)) return undefined;
   const extension = extensionOf(fileName);
   if (contentType === 'application/pdf') return 'pdf';
@@ -64,6 +78,9 @@ export function previewKindOf(contentType: string | undefined, fileName?: string
   if (contentType.startsWith('audio/')) return 'audio';
   return undefined;
 }
+
+/** Tệp xem qua bản PDF do máy chủ chuyển (Office đời cũ), không phải PDF gốc. */
+export const isOfficePdf = (fileName: string | undefined): boolean => isOfficeConvertible(fileName);
 
 /** Tệp mở được trong khung xem trước. Nên truyền tên tệp để phân biệt .csv/.xls. */
 export function isPreviewable(contentType: string | undefined, fileName?: string): boolean {
@@ -187,7 +204,9 @@ function isZip(bytes: Uint8Array): boolean {
  * - Văn bản thuần: chữ mono, 1 MB đầu.
  *
  * Tệp không đi qua dịch vụ xem trước bên ngoài nào. PowerPoint, Word/Excel đời
- * cũ không có thư viện đọc tin cậy trong trình duyệt nên vẫn phải tải xuống.
+ * cũ (.doc, .xls, .ppt, .pptx, .odt, .ods, .odp, .rtf) được máy chủ chuyển sang
+ * PDF (Gotenberg nội bộ, `mode=pdf`) rồi hiện như PDF thường; chưa bật chuyển
+ * đổi hoặc chuyển lỗi thì báo kèm gợi ý tải xuống.
  *
  * URL lấy theo chế độ `preview`, nên nhật ký truy cập ghi là "xem" chứ không
  * phải "tải xuống".
@@ -205,15 +224,21 @@ export function DocumentPreview({ target, onClose, onDownload }: DocumentPreview
       try {
         // Biết trước loại và cỡ tệp thì chặn tệp quá lớn trước khi xin URL.
         const expected = previewKindOf(target.contentType, target.fileName);
-        const expectedLimit = expected ? PREVIEW_MAX_BYTES[expected] : undefined;
+        const office = isOfficePdf(target.fileName);
+        const expectedLimit = office ? OFFICE_PREVIEW_MAX_BYTES : expected ? PREVIEW_MAX_BYTES[expected] : undefined;
         if (expectedLimit && target.sizeBytes != null && target.sizeBytes > expectedLimit) {
-          setLoaded({ kind: 'error', message: tooLargeMessage(expectedLimit) });
+          setLoaded({
+            kind: 'error',
+            message: office
+              ? `Tệp lớn hơn ${Math.round(expectedLimit / MB)} MB, quá nặng để chuyển thành bản xem trước. Hãy tải xuống để mở.`
+              : tooLargeMessage(expectedLimit),
+          });
           return;
         }
 
-        const ticket = await api.getDownloadTicket(target.documentId, target.versionId, 'preview');
+        const ticket = await api.getDownloadTicket(target.documentId, target.versionId, office ? 'pdf' : 'preview');
         if (!alive) return;
-        const kind = previewKindOf(ticket.contentType, ticket.fileName);
+        const kind = servedKindOf(ticket.contentType, ticket.fileName);
         const limit = kind ? PREVIEW_MAX_BYTES[kind] ?? Infinity : Infinity;
         if (kind === 'pdf' || kind === 'image' || kind === 'video' || kind === 'audio') {
           setLoaded({ kind, url: ticket.downloadUrl });
@@ -341,7 +366,11 @@ export function DocumentPreview({ target, onClose, onDownload }: DocumentPreview
         </div>
 
         <div className={styles.previewBody}>
-          {!loaded ? <p className={styles.previewNote}>Đang mở…</p> : null}
+          {!loaded ? (
+            <p className={styles.previewNote} role="status">
+              {isOfficePdf(target.fileName) ? 'Đang chuẩn bị bản xem trước…' : 'Đang mở…'}
+            </p>
+          ) : null}
           {loaded?.kind === 'error' ? (
             <p role="alert" className={styles.previewNote}>
               {loaded.message}

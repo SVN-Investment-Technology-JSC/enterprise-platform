@@ -3,6 +3,7 @@ import {
   PEOPLE_API_ROOT,
   PEOPLE_ORGANIZATION_API_PATH,
   PROFILE_API_ROOT,
+  type ChatAttachmentPreview,
   type ChatAttachmentUrl,
   type ChatAttachmentView,
   type ChatConversationList,
@@ -113,6 +114,9 @@ export const chatApi = {
   /** `download` = bấm tải về: máy chủ ký URL buộc tải xuống (không mở trang kho). */
   attachmentUrl: (id: string, download = false) =>
     request<ChatAttachmentUrl>(`${CHAT_API_ROOT}/attachments/${encodeURIComponent(id)}/url${download ? '?download=1' : ''}`),
+  /** Bản PDF do máy chủ chuyển từ tệp Office đời cũ (.doc, .xls, .ppt...) để xem trước; chưa bật/chuyển lỗi thì máy chủ trả lỗi tiếng Việt. */
+  attachmentPreview: (id: string) =>
+    request<ChatAttachmentPreview>(`${CHAT_API_ROOT}/attachments/${encodeURIComponent(id)}/preview`),
 
   /** Tải một tệp lên: xin URL ký sẵn, gửi thẳng tới kho đối tượng, rồi xác nhận để máy chủ đối chiếu dung lượng. */
   async upload(conversationId: string, file: File, signal?: AbortSignal): Promise<ChatAttachmentView> {

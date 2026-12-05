@@ -1,9 +1,9 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { downloadFromUrl, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
+import { downloadFromUrl, isOfficeConvertible, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { Download, Eye } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { fileIcon, ImageLightbox } from './attachments';
 import { formatBytes } from './chat-model';
 import styles from './chat.module.scss';
@@ -81,22 +81,31 @@ const previewFileOf = (info: WorkAttachmentInfo): PreviewFile => ({
   sizeBytes: info.sizeBytes ?? undefined,
 });
 
-/** PDF, văn bản, ảnh có URL xem trước (inline); Word, Excel, CSV, video, âm thanh lấy URL tải về để trình duyệt dựng. */
-const resolveWorkPreview = async (file: PreviewFile) => ({
-  downloadUrl: await workAttachmentUrl(file.id, canPreviewInBrowser(file.contentType) ? 'preview' : 'download'),
-  fileName: file.fileName,
-  contentType: file.contentType,
-});
+/**
+ * PDF, văn bản, ảnh có URL xem trước (inline); Word, Excel, CSV, video, âm thanh lấy URL tải về để trình duyệt dựng; Word/Excel/
+ * PowerPoint đời cũ (.doc, .xls, .ppt...) xem qua bản PDF do máy chủ chuyển.
+ */
+const resolveWorkPreview = async (file: PreviewFile) => {
+  if (isOfficeConvertible(file.fileName)) {
+    return { downloadUrl: await workAttachmentUrl(file.id, 'pdf'), fileName: file.fileName, contentType: 'application/pdf' };
+  }
+  return {
+    downloadUrl: await workAttachmentUrl(file.id, canPreviewInBrowser(file.contentType) ? 'preview' : 'download'),
+    fileName: file.fileName,
+    contentType: file.contentType,
+  };
+};
 
 const downloadWorkFile = async (file: PreviewFile) => {
   downloadFromUrl(await workAttachmentUrl(file.id, 'download'), file.fileName);
 };
 
-async function openIn(info: WorkAttachmentInfo, mode: 'preview' | 'download'): Promise<void> {
-  const url = await workAttachmentUrl(info.id, mode);
-  if (mode === 'download') downloadFromUrl(url, info.fileName);
-  else window.open(url, '_blank', 'noopener,noreferrer');
+async function downloadIn(info: WorkAttachmentInfo): Promise<void> {
+  downloadFromUrl(await workAttachmentUrl(info.id, 'download'), info.fileName);
 }
+
+/** Tệp xem trước được trong khung (kể cả Office đời cũ qua bản PDF); loại khác (tệp nén...) bấm là tải thẳng về máy. */
+const canView = (info: WorkAttachmentInfo): boolean => Boolean(previewKindOf(info.fileName, info.contentType, { convertOffice: true }));
 
 function ImageThumb({ info, onOpen }: { info: WorkAttachmentInfo; onOpen: (url: string) => void }) {
   const url = useImageUrl(info);
@@ -110,9 +119,9 @@ function ImageThumb({ info, onOpen }: { info: WorkAttachmentInfo; onOpen: (url: 
 function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: WorkAttachmentInfo) => void }) {
   const [failed, setFailed] = useState(false);
   const Icon = fileIcon(info.contentType);
-  const open = (mode: 'preview' | 'download') => {
+  const download = () => {
     setFailed(false);
-    openIn(info, mode).catch(() => setFailed(true));
+    downloadIn(info).catch(() => setFailed(true));
   };
   if (info.unavailable) {
     return (
@@ -125,24 +134,42 @@ function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: W
       </div>
     );
   }
-  const previewable = Boolean(previewKindOf(info.fileName, info.contentType));
+  const previewable = canView(info);
+  // Bấm vào cả thẻ (biểu tượng, tên, vùng trống): xem trước nếu xem được, không thì (tệp nén...) tải thẳng về máy.
+  // Nút xem và nút tải nhỏ giữ nguyên và không kích hoạt lần bấm của thẻ.
+  const primary = () => (previewable ? onView(info) : download());
+  const keepOut = (action: () => void) => (event: ReactMouseEvent) => {
+    event.stopPropagation();
+    action();
+  };
   return (
-    <div className={styles.fileChip} style={{ cursor: 'default' }}>
-      <Icon aria-hidden="true" />
-      <span className={styles.fileText}>
-        <span className={styles.fileName} title={info.fileName}>
-          {info.fileName}
+    <div className={styles.fileChip} data-testid="work-file-card" onClick={primary}>
+      <button
+        type="button"
+        className={styles.fileMain}
+        aria-label={`Mở ${info.fileName}`}
+        title={previewable ? `Xem trước ${info.fileName}` : `Tải ${info.fileName} về máy`}
+        onClick={(event) => {
+          event.stopPropagation();
+          primary();
+        }}
+      >
+        <span className={styles.fileIcon} aria-hidden="true">
+          <Icon />
         </span>
-        <span className={failed ? `${styles.fileSize} ${styles.pendingError}` : styles.fileSize} role={failed ? 'alert' : undefined}>
-          {failed ? 'Không mở được tệp, thử lại.' : info.sizeBytes ? formatBytes(info.sizeBytes) : ''}
+        <span className={styles.fileText}>
+          <span className={styles.fileName}>{info.fileName}</span>
+          <span className={failed ? `${styles.fileSize} ${styles.pendingError}` : styles.fileSize} role={failed ? 'alert' : undefined}>
+            {failed ? 'Không mở được tệp, thử lại.' : info.sizeBytes ? formatBytes(info.sizeBytes) : ''}
+          </span>
         </span>
-      </span>
+      </button>
       {previewable ? (
-        <button type="button" className={styles.iconButton} aria-label={`Xem ${info.fileName}`} title="Xem trước" onClick={() => onView(info)}>
+        <button type="button" className={styles.iconButton} aria-label={`Xem ${info.fileName}`} title="Xem trước" onClick={keepOut(() => onView(info))}>
           <Eye aria-hidden="true" />
         </button>
       ) : null}
-      <button type="button" className={styles.iconButton} aria-label={`Tải ${info.fileName}`} title="Tải về" onClick={() => open('download')}>
+      <button type="button" className={styles.iconButton} aria-label={`Tải ${info.fileName}`} title="Tải về" onClick={keepOut(download)}>
         <Download aria-hidden="true" />
       </button>
     </div>
@@ -151,13 +178,14 @@ function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: W
 
 /**
  * Tệp đính kèm của một tin công việc, bố cục giống chat nội bộ: ảnh gom thành lưới xem nhanh (bấm để phóng to; một ảnh thì hiện
- * lớn), tệp khác là thẻ có tên, dung lượng, nút xem (PDF, văn bản, ảnh mở ngay trong trình duyệt; Word, Excel, PowerPoint mở
- * bản xem trước của trang Tài liệu) và nút tải về. Tài liệu đã bị xoá hiện nhãn mờ thay vì lỗi.
+ * lớn), tệp khác là thẻ có tên, dung lượng, nút xem và nút tải về. Bấm vào cả thẻ (biểu tượng, tên) là xem trước ngay trong trang
+ * (PDF, ảnh, Word, Excel, văn bản, và Word/Excel/PowerPoint đời cũ qua bản PDF do máy chủ chuyển) hoặc tải thẳng về máy nếu không xem
+ * trước được (tệp nén). Tài liệu đã bị xoá hiện nhãn mờ thay vì lỗi.
  */
 export function WorkMessageAttachments({ documentIds }: { documentIds: readonly string[] }) {
   const infos = useWorkAttachments(documentIds);
   const [preview, setPreview] = useState<{ url: string; info: WorkAttachmentInfo } | null>(null);
-  const { preview: filePreview, openPreview } = useFilePreview(resolveWorkPreview, downloadWorkFile);
+  const { preview: filePreview, openPreview } = useFilePreview(resolveWorkPreview, downloadWorkFile, { convertOffice: true });
   if (documentIds.length === 0) return null;
   const images = infos.filter((info): info is WorkAttachmentInfo => Boolean(info && info.isImage && !info.unavailable));
   const files = infos.filter((info): info is WorkAttachmentInfo => Boolean(info && !(info.isImage && !info.unavailable)));
@@ -174,7 +202,7 @@ export function WorkMessageAttachments({ documentIds }: { documentIds: readonly 
       {files.length > 0 || loading > 0 ? (
         <div className={styles.files}>
           {files.map((info) => (
-            <FileCard key={info.id} info={info} onView={(target) => openPreview(files.map(previewFileOf), target.id)} />
+            <FileCard key={info.id} info={info} onView={(target) => openPreview(files.filter(canView).map(previewFileOf), target.id)} />
           ))}
           {Array.from({ length: loading }, (_, index) => (
             <div key={`loading-${index}`} className={styles.fileChip} aria-busy="true">

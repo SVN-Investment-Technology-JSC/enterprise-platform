@@ -1,4 +1,4 @@
-import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
+import { OfficePreviewConverter, S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
 import { ChatAliasController } from './chat-alias.controller.js';
@@ -30,7 +30,11 @@ import { PushController } from './push.controller.js';
     {
       provide: ChatService,
       inject: [TenantCoreAccess],
-      useFactory: (access: TenantCoreAccess) => new ChatService(access, new S3ObjectStorage(tenantStorageOptions())),
+      useFactory: (access: TenantCoreAccess) => {
+        const storage = new S3ObjectStorage(tenantStorageOptions());
+        // Xem trước .doc/.xls/.ppt… bằng cách chuyển sang PDF (docs/office-preview.md); không đặt OFFICE_PREVIEW_URL thì tự tắt.
+        return new ChatService(access, storage, undefined, undefined, OfficePreviewConverter.fromEnv(storage));
+      },
     },
   ],
   exports: [ChatService],

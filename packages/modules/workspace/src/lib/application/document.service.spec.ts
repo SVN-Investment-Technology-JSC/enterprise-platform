@@ -1,4 +1,4 @@
-import type { ObjectStoragePort } from '@enterprise-platform/adapter-storage';
+import type { ObjectStoragePort, OfficePreviewConverter } from '@enterprise-platform/adapter-storage';
 import type {
   DocumentFolder,
   DocumentFolderRef,
@@ -322,12 +322,13 @@ describe('DocumentService — tham chiếu tài liệu vào thư mục', () => {
 
 describe('DocumentService — tải xuống và xem trước', () => {
   /** Store giả có một tài liệu `doc1` (dự án p1) với hai bản: PDF và ZIP. */
-  function setup() {
+  function setup(officePreview?: OfficePreviewConverter) {
     const logged: string[] = [];
     const signed: { key: string; options?: unknown }[] = [];
     const versions: Record<string, object> = {
       vpdf: { id: 'vpdf', documentId: 'doc1', fileName: 'Bien-ban.pdf', contentType: 'application/pdf', sizeBytes: 10 },
       vzip: { id: 'vzip', documentId: 'doc1', fileName: 'Goi.zip', contentType: 'application/zip', sizeBytes: 10 },
+      vdoc: { id: 'vdoc', documentId: 'doc1', fileName: 'Báo cáo.doc', contentType: 'application/msword', sizeBytes: 10 },
     };
     const store = {
       project: { findById: async () => ({ id: 'p1' }) },
@@ -348,9 +349,41 @@ describe('DocumentService — tải xuống và xem trước', () => {
         return `https://s3.test/${key}`;
       },
     } as unknown as ObjectStoragePort;
-    const service = new DocumentService(store, new ProjectService(store), storage);
+    const service = new DocumentService(store, new ProjectService(store), storage, officePreview);
     return { service, logged, signed };
   }
+
+  const converter = (preview: jest.Mock) => ({ preview }) as unknown as OfficePreviewConverter;
+
+  it('mode=pdf: chuyển tệp Word đời cũ sang PDF, trả URL của bản PDF và ghi nhật ký "view"', async () => {
+    const preview = jest.fn(async () => ({ url: 'https://s3.test/pdf', expiresInSeconds: 300, contentType: 'application/pdf', fileName: 'Báo cáo.pdf' }));
+    const { service, logged, signed } = setup(converter(preview));
+    const ticket = await service.download(me, 'doc1', 'vdoc', 'pdf');
+    expect(preview).toHaveBeenCalledWith({ key: 'key/vdoc', fileName: 'Báo cáo.doc', ttlSeconds: 300 });
+    expect(ticket).toEqual({ downloadUrl: 'https://s3.test/pdf', expiresInSeconds: 300, fileName: 'Báo cáo.pdf', contentType: 'application/pdf' });
+    expect(logged).toEqual(['view']);
+    expect(signed).toHaveLength(0);
+  });
+
+  it('mode=pdf: loại không chuyển được thì 400, chưa bật thì 503; không chuyển, không ghi nhật ký', async () => {
+    const preview = jest.fn();
+    const enabled = setup(converter(preview));
+    await expect(enabled.service.download(me, 'doc1', 'vpdf', 'pdf')).rejects.toMatchObject({ code: 'unsupported', httpStatus: 400 });
+    await expect(enabled.service.download(me, 'doc1', 'vzip', 'pdf')).rejects.toMatchObject({ code: 'unsupported' });
+    const off = setup();
+    await expect(off.service.download(me, 'doc1', 'vdoc', 'pdf')).rejects.toMatchObject({ code: 'disabled', httpStatus: 503 });
+    expect(preview).not.toHaveBeenCalled();
+    expect(enabled.logged).toHaveLength(0);
+    expect(off.logged).toHaveLength(0);
+  });
+
+  it('mode=pdf: lỗi chuyển đổi được chuyển tiếp nguyên văn (tiếng Việt)', async () => {
+    const { OfficePreviewError } = jest.requireActual('@enterprise-platform/adapter-storage') as typeof import('@enterprise-platform/adapter-storage');
+    const preview = jest.fn().mockRejectedValue(new OfficePreviewError('failed', 'Không chuyển được tệp để xem trước, hãy tải về.', 502));
+    const { service, logged } = setup(converter(preview));
+    await expect(service.download(me, 'doc1', 'vdoc', 'pdf')).rejects.toMatchObject({ httpStatus: 502, message: expect.stringContaining('hãy tải về') });
+    expect(logged).toHaveLength(0);
+  });
 
   it('tải xuống buộc tải về (attachment) và ghi nhật ký "download"', async () => {
     const { service, logged, signed } = setup();
