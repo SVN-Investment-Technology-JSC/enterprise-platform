@@ -186,7 +186,7 @@ class ChatBoundary extends Component<{ children: ReactNode }, { failed: boolean 
  * Chat nội bộ của toàn hệ thống: nút tròn ở góc phải dưới, bấm để mở khung chat. Gắn trong khung chung (ModuleShell)
  * nên có ở mọi trang của mọi phân hệ; không phụ thuộc phân hệ nào được bật. Chỉ hiện cho người dùng doanh nghiệp.
  */
-export function ChatLauncher({ onCreateTask }: Pick<ChatProviderOptions, 'onCreateTask'>) {
+export function ChatLauncher({ onCreateTask, renderUnread }: Pick<ChatProviderOptions, 'onCreateTask' | 'renderUnread'>) {
   const [me, setMe] = useState<MyProfile | null>(null);
   useEffect(() => {
     let active = true;
@@ -198,7 +198,7 @@ export function ChatLauncher({ onCreateTask }: Pick<ChatProviderOptions, 'onCrea
   if (!me) return null;
   return (
     <ChatBoundary>
-      <ChatProvider me={me} onCreateTask={onCreateTask}>
+      <ChatProvider me={me} onCreateTask={onCreateTask} renderUnread={renderUnread}>
         <LauncherButton />
       </ChatProvider>
     </ChatBoundary>

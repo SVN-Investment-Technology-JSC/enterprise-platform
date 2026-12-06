@@ -31,7 +31,7 @@ import { flashMessage } from './jump-to-message';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
-import { reminderTitleFromMessage, taskPromptFromMessage } from './reminder-format';
+import { maskLongNumbers, reminderTitleFromMessage, taskPromptFromMessage } from './reminder-format';
 import { lastSeenLabel, usePresence } from './presence';
 import { ThreadSearch, type SearchPage } from './thread-search';
 
@@ -43,6 +43,41 @@ const INFO_SIDE_MIN_PX = 760;
 const INFO_STORAGE_KEY = 'ep-chat:info-panel';
 /** Nhảy tới tin cũ chưa được tải: tải lùi tối đa chừng này trang (30 tin/trang) rồi mới bỏ cuộc. */
 const MAX_JUMP_PAGES = 40;
+/** Cuộc nhóm mở ra có từ chừng này tin chưa đọc thì Trợ lý tóm tắt phần chưa đọc. */
+const UNREAD_SUMMARY_MIN = 15;
+/** Đọc lùi tối đa chừng này tin để lấy phần chưa đọc (một lần gửi Trợ lý nhận tối đa 200 dòng). */
+const UNREAD_SUMMARY_MAX = 200;
+
+/** Vị trí tin chưa đọc đầu tiên: đếm lùi tin chữ chưa thu hồi của người khác, như số chưa đọc của máy chủ; -1 là chưa đủ tin. */
+function firstUnreadIndex(messages: readonly ChatMessageView[], count: number, me: string): number {
+  let seen = 0;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.kind !== 'text' || message.isDeleted || message.senderId.toLowerCase() === me.toLowerCase()) continue;
+    seen += 1;
+    if (seen === count) return index;
+  }
+  return -1;
+}
+
+/** Tin chữ chưa đọc của một cuộc, cũ trước. Tải riêng, không đưa lên dải tin; thiếu thì tải lùi, đọc tối đa `UNREAD_SUMMARY_MAX` tin. */
+async function loadUnread(conversationId: string, count: number, me: string): Promise<ChatMessageView[]> {
+  const page = await chatApi.messages(conversationId);
+  let all = mergeMessages([], page.messages);
+  let more = page.hasMore;
+  let start = firstUnreadIndex(all, count, me);
+  while (start < 0 && more && all.length > 0 && all.length < UNREAD_SUMMARY_MAX) {
+    const older = await chatApi.messages(conversationId, all[0].id);
+    const merged = mergeMessages(all, older.messages);
+    more = older.hasMore && merged.length > all.length;
+    all = merged;
+    start = firstUnreadIndex(all, count, me);
+  }
+  return all
+    .slice(Math.max(start, 0))
+    .filter((message) => message.kind === 'text' && !message.isDeleted && message.body.trim())
+    .slice(-UNREAD_SUMMARY_MAX);
+}
 
 function readInfoOpen(): boolean {
   try {
@@ -94,7 +129,7 @@ function newClientId(): string {
 
 /** Cuộc trò chuyện đang mở: tiêu đề, dải tin (tải thêm khi cuộn lên), "đang nhập", ô soạn tin. */
 export function ThreadView({ conversation, onBack }: { conversation: ChatConversationView; onBack: () => void }) {
-  const { me, open, upsert, remove, openDirect, createTask } = useChat();
+  const { me, open, upsert, remove, openDirect, createTask, renderUnread } = useChat();
   const { people, byId } = usePeople();
   const presence = usePresence();
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
@@ -119,6 +154,10 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const narrow = useNarrow(area, INFO_SIDE_MIN_PX);
   const [unseenBelow, setUnseenBelow] = useState(false);
+  /** Tin chưa đọc lúc mở cuộc (hoặc mở lại khung chat), để Trợ lý tóm tắt; không đổi theo tin mới, bớt tin bị thu hồi, rời cuộc thì bỏ. */
+  const [unread, setUnread] = useState<readonly ChatMessageView[]>([]);
+  /** Tăng khi bắt đầu lấy lại phần chưa đọc, khi thôi lấy và khi xoá lịch sử: lượt tải cũ đang chạy thì bỏ kết quả. */
+  const unreadRun = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const atBottom = useRef(true);
@@ -128,10 +167,14 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   /** Lúc bắt đầu lần tải trang mới nhất gần nhất (bỏ qua tải lại thừa khi vừa có lại kết nối). */
   const lastLoadAt = useRef(0);
   const firstLoad = useRef(true);
-  /** Bản mới nhất của danh sách tin và cờ còn tin cũ, cho việc nhảy tới tin cũ (chạy qua nhiều lần chờ). */
-  const live = useRef({ messages, hasMore });
-  live.current = { messages, hasMore };
+  /**
+   * Bản mới nhất của danh sách tin và cờ còn tin cũ, cho việc nhảy tới tin cũ (chạy qua nhiều lần chờ); số chưa đọc đọc lúc mở
+   * cuộc, trước khi "đã xem" đặt nó về 0.
+   */
+  const live = useRef({ messages, hasMore, unreadCount: conversation.unreadCount });
+  live.current = { messages, hasMore, unreadCount: conversation.unreadCount };
   const id = conversation.id;
+  const kind = conversation.kind;
   const myId = me.userId;
 
   const nameOf = useCallback(
@@ -171,6 +214,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     setPins([]);
     setSearching(false);
     setForwarding(null);
+    setUnread([]);
     setLoading(true);
     setHasMore(false);
     firstLoad.current = true;
@@ -178,6 +222,22 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     atBottom.current = true;
     void loadLatest();
   }, [id, loadLatest]);
+
+  // Mở cuộc nhóm (hoặc mở lại khung chat) có nhiều tin chưa đọc: lấy phần chưa đọc cho Trợ lý tóm tắt.
+  useEffect(() => {
+    const count = live.current.unreadCount;
+    if (!open || !renderUnread || (kind !== 'group' && kind !== 'company') || count < UNREAD_SUMMARY_MIN) return undefined;
+    // Đợt chưa đọc lần trước đã đọc rồi: bỏ ngay, không để bản tóm tắt của nó đứng thay cho đợt tin mới.
+    setUnread([]);
+    const run = ++unreadRun.current;
+    void loadUnread(id, count, myId).then(
+      (list) => run === unreadRun.current && setUnread(list),
+      () => undefined,
+    );
+    return () => {
+      unreadRun.current += 1;
+    };
+  }, [id, kind, myId, open, renderUnread]);
 
   const loadOlder = useCallback(async () => {
     if (loadingOlder || !hasMore || messages.length === 0) return;
@@ -205,6 +265,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       if (signal.change === 'message.created' || signal.change === 'message.edited' || signal.change === 'message.deleted') {
         setSharedVersion((value) => value + 1);
       }
+      if (signal.change === 'message.deleted') setUnread((current) => current.filter((message) => message.id !== signal.messageId));
       if (signal.change === 'message.created') {
         setTypers((current) => {
           if (!current.has(signal.actorUserId.toLowerCase())) return current;
@@ -480,6 +541,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   // Đã xoá lịch sử phía mình: dải tin trống, danh sách bên trái không còn tin cuối, vẫn ở lại cuộc này.
   const onCleared = useCallback(() => {
     sequence.current += 1;
+    unreadRun.current += 1;
     setMessages([]);
     setPending([]);
     setReplyTo(null);
@@ -487,6 +549,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     setHasMore(false);
     setLoading(false);
     setUnseenBelow(false);
+    setUnread([]);
     firstLoad.current = true;
     lastMarked.current = null;
     atBottom.current = true;
@@ -534,6 +597,14 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           ? 'Đang trực tuyến'
           : lastSeenLabel(peer ? presence.lastSeen.get(peer.toLowerCase()) : undefined);
   const typingNames = [...typers.keys()].map(nameOf);
+  const unreadNotes = useMemo(
+    () => unread.map((message) => ({ at: message.createdAt, by: nameOf(message.senderId), text: maskLongNumbers(message.body) })),
+    [nameOf, unread],
+  );
+  const openUnread = (index: number) => {
+    const target = unread[index];
+    if (target) void jumpTo(target.id).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
+  };
 
   return (
     <div
@@ -607,6 +678,12 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
             if (target) void pinMessage(target, false);
           }}
         />
+        {renderUnread && unreadNotes.length > 0 ? (
+          // Đợt tin khác (kể cả khi bớt tin bị thu hồi) là bản tóm tắt khác: dựng lại, không mang kết quả cũ.
+          <div key={unread.map((message) => message.id).join()} className={styles.unreadSummary}>
+            {renderUnread({ subject: title, notes: unreadNotes, onOpenNote: openUnread })}
+          </div>
+        ) : null}
 
         <div className={styles.messages} ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
           {loadingOlder ? <div className={styles.loadingOlder}>Đang tải tin cũ hơn…</div> : null}

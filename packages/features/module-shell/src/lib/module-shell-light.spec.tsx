@@ -22,6 +22,7 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   SessionKeepAlive: () => null,
 }));
 jest.mock('./assistant-launcher', () => ({ AssistantLauncher: () => null, useCreateTask: () => undefined }));
+jest.mock('./assistant-chat', () => ({ useUnreadSummary: () => undefined }));
 jest.mock('./module-switcher', () => ({ ModuleSwitcher: () => null }));
 jest.mock('./use-shell-session', () => ({
   initialsOfName: () => 'TV',

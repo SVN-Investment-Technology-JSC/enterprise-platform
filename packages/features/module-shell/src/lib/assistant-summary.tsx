@@ -26,6 +26,8 @@ export interface AssistantSummaryProps {
   readonly loadOlder?: (count: number, show: boolean) => Promise<readonly AssistantSummaryNote[]>;
   /** Cuộn tới dòng trao đổi (vị trí trong `notes`) làm căn cứ của một việc còn chờ. */
   readonly onOpenNote?: (index: number) => void;
+  /** Nút nằm ở dòng riêng: chỉ hiện khi đã có bản tóm tắt, để Trợ lý lỗi hay chưa xong thì màn hình như cũ. */
+  readonly onlyWhenReady?: boolean;
 }
 
 interface Answer {
@@ -47,7 +49,7 @@ export function AssistantSummary(props: AssistantSummaryProps) {
   return <Summary key={`${props.summary.key}|${props.subject}`} {...props} />;
 }
 
-function Summary({ summary, subject, notes, loadOlder, onOpenNote }: AssistantSummaryProps) {
+function Summary({ summary, subject, notes, loadOlder, onOpenNote, onlyWhenReady = false }: AssistantSummaryProps) {
   const [open, setOpen] = useState(false);
   const [answer, setAnswer] = useState<Answer>();
   const [notice, setNotice] = useState('');
@@ -109,7 +111,7 @@ function Summary({ summary, subject, notes, loadOlder, onOpenNote }: AssistantSu
       title={summary.title}
       compact
       report={answer && { text: answer.text, more: points.length ? `Còn chờ ${points.length}` : undefined }}
-      available={available}
+      available={onlyWhenReady ? Boolean(answer) : available}
       open={open}
       onOpenChange={(next) => {
         setOpen(next);

@@ -1,7 +1,10 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ChatConversationView, ChatMessagePage, ChatMessageView } from '@enterprise-platform/contracts-chat';
+import { publishRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { useState, type ReactNode } from 'react';
 import { chatApi } from './chat-api';
+import type { ChatUnreadProps } from './chat-context';
 import { ThreadView } from './thread-view';
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -9,13 +12,17 @@ const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
 
 const mockUpsert = jest.fn();
 const mockRemove = jest.fn();
+const mockRenderUnread = jest.fn<ReactNode, [ChatUnreadProps]>(() => null);
+let mockOpen = true;
+let mockUnreadOn = true;
 
 jest.mock('./chat-context', () => ({
   useChat: () => ({
     me: { userId: 'aaaaaaaa-0000-4000-8000-000000000001', fullName: 'Hồ Thọ', email: 'tho@test.local', avatarVersion: null },
-    open: true,
+    open: mockOpen,
     upsert: mockUpsert,
     remove: mockRemove,
+    renderUnread: mockUnreadOn ? mockRenderUnread : undefined,
   }),
 }));
 
@@ -78,6 +85,9 @@ function messagePage(messages: ChatMessageView[], view = conversation()): ChatMe
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockOpen = true;
+  mockUnreadOn = true;
+  mockRenderUnread.mockImplementation(() => null);
   window.localStorage.clear();
   api.messages.mockResolvedValue(messagePage([imageMessage]));
   api.markRead.mockImplementation(async () => conversation());
@@ -173,5 +183,191 @@ describe('ThreadView: thẻ @all', () => {
   it('chat 1-1: không có @all', async () => {
     const direct = conversation({ kind: 'direct', title: null, peerUserId: AN, memberCount: 2 });
     expect((await typeAt(direct)).join('|')).not.toContain('@all');
+  });
+});
+
+describe('ThreadView: tóm tắt tin chưa đọc', () => {
+  const text = (id: string, n: number, senderId: string, body: string): ChatMessageView => {
+    const createdAt = new Date(Date.UTC(2026, 11, 1, 1, 0) + n * 60_000).toISOString();
+    return { ...imageMessage, id, conversationId: 'c1', senderId, body, attachments: [], createdAt, updatedAt: createdAt };
+  };
+  /** 40 tin: 20 tin cuối của người khác là chưa đọc (tin 20 có số tài khoản). */
+  const history = Array.from({ length: 40 }, (_, n) =>
+    text(`m${n}`, n, n < 20 && n % 2 === 0 ? ME : AN, n === 20 ? 'Chuyển vào STK 0011223344 trước thứ Sáu' : `Tin số ${n}`),
+  );
+  /** Trang mới nhất chỉ có 10 tin, phần còn lại ở trang trước. */
+  const pageOf = (view: ChatConversationView) => async (_id: string, before?: string): Promise<ChatMessagePage> =>
+    before ? messagePage(history.slice(0, 30), view) : { ...messagePage(history.slice(30), view), hasMore: true };
+  const lastProps = () => mockRenderUnread.mock.calls.at(-1)?.[0];
+  const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  /** Như bản tóm tắt thật: giữ điều đã đọc được tới khi bị dựng lại. */
+  function Remembered({ notes }: ChatUnreadProps) {
+    const [said] = useState(() => notes.map((note) => note.text).join(' / '));
+    return <p>{`Tóm tắt: ${said}`}</p>;
+  }
+  const summaryText = () => screen.queryByText(/^Tóm tắt:/)?.textContent ?? '';
+
+  it('20 tin chưa đọc: đủ 20 tin, số tài khoản đã che, vẫn giữ sau khi đã xem; bấm thì nhảy tới tin', async () => {
+    const view = conversation({ unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(view));
+    const { rerender } = render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await waitFor(() => expect(lastProps()?.notes).toHaveLength(20));
+    // Trang trước chỉ để Trợ lý đọc, không lên dải tin.
+    expect(api.messages).toHaveBeenCalledWith('c1', 'm30');
+    expect(screen.queryByText('Tin số 25')).toBeNull();
+    rerender(<ThreadView conversation={conversation({ unreadCount: 0 })} onBack={jest.fn()} />);
+    await settle();
+    const props = lastProps();
+    expect(props?.subject).toBe('Phòng Kế toán');
+    expect(props?.notes[0]).toEqual({ at: history[20].createdAt, by: 'Người dùng', text: 'Chuyển vào STK [số] trước thứ Sáu' });
+    expect(props?.notes.at(-1)?.text).toBe('Tin số 39');
+    await act(async () => {
+      props?.onOpenNote(5);
+    });
+    expect(await screen.findByText('Tin số 25')).toBeTruthy();
+  });
+
+  it('5 tin chưa đọc: không tóm tắt, không tải thêm', async () => {
+    const view = conversation({ unreadCount: 5 });
+    api.messages.mockImplementation(pageOf(view));
+    render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    expect(await screen.findByText('Tin số 39')).toBeTruthy();
+    await settle();
+    expect(mockRenderUnread).not.toHaveBeenCalled();
+    expect(api.messages).toHaveBeenCalledTimes(1);
+  });
+
+  it('chat 1-1: không tóm tắt', async () => {
+    const direct = conversation({ kind: 'direct', title: null, peerUserId: AN, unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(direct));
+    render(<ThreadView conversation={direct} onBack={jest.fn()} />);
+    expect(await screen.findByText('Tin số 39')).toBeTruthy();
+    await settle();
+    expect(mockRenderUnread).not.toHaveBeenCalled();
+    expect(api.messages).toHaveBeenCalledTimes(1);
+  });
+
+  it('khung chat đang đóng: chưa tải gì; mở lại khung thì tóm tắt', async () => {
+    mockOpen = false;
+    const view = conversation({ unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(view));
+    const { rerender } = render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    expect(await screen.findByText('Tin số 39')).toBeTruthy();
+    await settle();
+    expect(mockRenderUnread).not.toHaveBeenCalled();
+    expect(api.messages).toHaveBeenCalledTimes(1);
+    mockOpen = true;
+    rerender(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await waitFor(() => expect(lastProps()?.notes).toHaveLength(20));
+  });
+
+  it('công ty chưa bật Trợ lý: không tải thêm tin', async () => {
+    mockUnreadOn = false;
+    const view = conversation({ unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(view));
+    render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    expect(await screen.findByText('Tin số 39')).toBeTruthy();
+    await settle();
+    expect(api.messages).toHaveBeenCalledTimes(1);
+  });
+
+  it('chuyển cuộc khi đang tải: không lẫn tin của cuộc trước', async () => {
+    const first = conversation({ unreadCount: 20 });
+    const second = conversation({ id: 'c2', title: 'Tổ Vận hành', unreadCount: 16 });
+    const secondHistory = Array.from({ length: 16 }, (_, n) => ({ ...text(`n${n}`, n, AN, `Nhóm hai số ${n}`), conversationId: 'c2' }));
+    let release: (page: ChatMessagePage) => void = () => undefined;
+    let firstCalls = 0;
+    api.messages.mockImplementation(async (conversationId: string) => {
+      if (conversationId === 'c2') return messagePage(secondHistory, second);
+      firstCalls += 1;
+      if (firstCalls === 1) return messagePage(history, first);
+      return new Promise<ChatMessagePage>((resolve) => {
+        release = resolve;
+      });
+    });
+    const { rerender } = render(<ThreadView conversation={first} onBack={jest.fn()} />);
+    expect(await screen.findByText('Tin số 39')).toBeTruthy();
+    rerender(<ThreadView conversation={second} onBack={jest.fn()} />);
+    await waitFor(() => expect(lastProps()?.notes).toHaveLength(16));
+    await act(async () => release(messagePage(history, first)));
+    await settle();
+    expect(mockRenderUnread.mock.calls.every(([props]) => props.notes.every((note) => note.text.startsWith('Nhóm hai')))).toBe(true);
+    expect(lastProps()?.subject).toBe('Tổ Vận hành');
+  });
+
+  it('mở lại khung chat với đợt tin chưa đọc mới: bỏ ngay bản tóm tắt đợt trước, tóm tắt lại từ đầu', async () => {
+    mockRenderUnread.mockImplementation((props) => <Remembered {...props} />);
+    const view = conversation({ unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(view));
+    const { rerender } = render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await waitFor(() => expect(summaryText()).toContain('Chuyển vào STK [số]'));
+    // Đóng khung chat (khung chỉ bị ẩn, cuộc vẫn mở); trong lúc đóng có thêm 25 tin.
+    mockOpen = false;
+    rerender(<ThreadView conversation={conversation({ unreadCount: 0 })} onBack={jest.fn()} />);
+    await settle();
+    const later = [...history, ...Array.from({ length: 25 }, (_, n) => text(`m${40 + n}`, 40 + n, AN, `Tin mới ${n}`))];
+    const reopened = conversation({ unreadCount: 25 });
+    let release: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.messages.mockImplementation(async () => {
+      await loaded;
+      return messagePage(later.slice(-30), reopened);
+    });
+    mockOpen = true;
+    rerender(<ThreadView conversation={reopened} onBack={jest.fn()} />);
+    await settle();
+    expect(summaryText()).toBe('');
+    await act(async () => release());
+    await waitFor(() => expect(summaryText()).toMatch(/^Tóm tắt: Tin mới 0 \/ /));
+    expect(summaryText()).not.toContain('Chuyển vào');
+  });
+
+  it('xoá lịch sử khi đang tải phần chưa đọc: không tóm tắt phần đã xoá', async () => {
+    window.localStorage.setItem('ep-chat:info-panel', '1');
+    const view = conversation({ unreadCount: 20 });
+    let cleared = false;
+    let release: () => void = () => undefined;
+    const older = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.messages.mockImplementation(async (_id: string, before?: string) => {
+      if (before) {
+        await older;
+        return messagePage(history.slice(0, 30), view);
+      }
+      return cleared ? messagePage([], conversation()) : { ...messagePage(history.slice(30), view), hasMore: true };
+    });
+    api.clearHistory.mockImplementation(async () => {
+      cleared = true;
+    });
+    render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await waitFor(() => expect(api.messages).toHaveBeenCalledWith('c1', 'm30'));
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá lịch sử trò chuyện' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Xoá lịch sử' }));
+    });
+    expect(await screen.findByText('Chưa có tin nhắn')).toBeTruthy();
+    await act(async () => release());
+    await settle();
+    expect(mockRenderUnread).not.toHaveBeenCalled();
+  });
+
+  it('tin trong phần chưa đọc bị thu hồi: bỏ khỏi phần chưa đọc, tóm tắt lại phần còn lại', async () => {
+    mockRenderUnread.mockImplementation((props) => <Remembered {...props} />);
+    const view = conversation({ unreadCount: 20 });
+    api.messages.mockImplementation(pageOf(view));
+    render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await waitFor(() => expect(summaryText()).toContain('Tin số 25'));
+    act(() => {
+      publishRealtimeEvent({
+        event: 'core.chat.changed',
+        data: { conversationId: 'c1', messageId: 'm25', change: 'message.deleted', actorUserId: AN },
+      } as never);
+    });
+    expect(lastProps()?.notes).toHaveLength(19);
+    expect(lastProps()?.notes.map((note) => note.text)).not.toContain('Tin số 25');
+    expect(summaryText()).not.toContain('Tin số 25');
   });
 });

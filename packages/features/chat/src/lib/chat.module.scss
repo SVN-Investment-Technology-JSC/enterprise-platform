@@ -3230,6 +3230,16 @@ div.sharedRow {
   padding: 4px 10px;
   background: color-mix(in srgb, var(--ept-accent, #ffc90a) 10%, transparent);
 }
+/* Tóm tắt tin chưa đọc của Trợ lý, dưới thanh tin ghim; Trợ lý không hiện gì thì không chiếm chỗ. */
+.unreadSummary {
+  display: flex;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  padding: 4px 10px;
+
+  &:empty {
+    display: none;
+  }
+}
 .pinnedList {
   list-style: none;
   margin: 0;

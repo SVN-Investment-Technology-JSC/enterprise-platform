@@ -108,6 +108,24 @@ describe('AssistantSummary: nút', () => {
   });
 });
 
+describe('AssistantSummary: nằm ở dòng riêng (onlyWhenReady)', () => {
+  it('Trợ lý lỗi hay chưa có đường tóm tắt (404): không hiện gì', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 404 } as Response);
+    const { container } = await mount({ onlyWhenReady: true });
+    expect(container.innerHTML).toBe('');
+    await pass(1500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('có kết quả thì hiện ngay trên màn hình', async () => {
+    const { container } = await mount({ onlyWhenReady: true });
+    expect(container.innerHTML).toBe('');
+    await pass(1500);
+    expect(trigger().textContent).toMatch(/^Tóm tắt Đã chốt bản vẽ\.\s+Còn chờ vật tư\. Còn chờ 1$/);
+  });
+});
+
 describe('AssistantSummary: tự chạy', () => {
   it('có trao đổi mới thì chờ ngớt rồi tự tóm tắt lại, trong lúc chờ vẫn giữ bản cũ', async () => {
     const { rerender } = await mount();
