@@ -1,4 +1,4 @@
-import type { FinanceVoucherSummary } from '@enterprise-platform/contracts-finance';
+import type { FinanceVoucherDuplicate, FinanceVoucherSummary } from '@enterprise-platform/contracts-finance';
 import { FINANCE_VOUCHER_STATUS_LABELS, FINANCE_VOUCHER_KIND_LABELS, formatFinanceMoney } from '@enterprise-platform/contracts-finance';
 
 export const money = (value: number | null | undefined): string => (value === null || value === undefined ? '-' : formatFinanceMoney(value));
@@ -22,6 +22,10 @@ export function dateTimeVn(value: string | null | undefined): string {
   const local = new Date(date.getTime() + 7 * 3_600_000).toISOString();
   return `${dateVn(local.slice(0, 10))} ${local.slice(11, 16)}`;
 }
+
+/** Phần sau mã phiếu của câu "Có thể trùng với PC-2610-0031: cùng hoá đơn 0001234." */
+export const duplicateReason = (duplicate: FinanceVoucherDuplicate): string =>
+  duplicate.invoiceNo ? `: cùng hoá đơn ${duplicate.invoiceNo}.` : ` ngày ${dateVn(duplicate.voucherDate)}: cùng người nhận và số tiền.`;
 
 export function initialsOf(name: string | null | undefined): string {
   const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);

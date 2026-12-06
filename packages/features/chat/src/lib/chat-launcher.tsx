@@ -7,7 +7,7 @@ import { Component, useCallback, useEffect, useRef, useState, type CSSProperties
 import { chatApi } from './chat-api';
 import { CallLayer } from './call/call-layer';
 import { CallProvider } from './call/call-context';
-import { ChatProvider, useChat } from './chat-context';
+import { ChatProvider, useChat, type ChatProviderOptions } from './chat-context';
 import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './chat.module.scss';
@@ -189,7 +189,7 @@ class ChatBoundary extends Component<{ children: ReactNode }, { failed: boolean 
  * Chat nội bộ của toàn hệ thống: nút tròn ở góc phải dưới, bấm để mở khung chat. Gắn trong khung chung (ModuleShell)
  * nên có ở mọi trang của mọi phân hệ; không phụ thuộc phân hệ nào được bật. Chỉ hiện cho người dùng doanh nghiệp.
  */
-export function ChatLauncher() {
+export function ChatLauncher({ onCreateTask, renderUnread }: Pick<ChatProviderOptions, 'onCreateTask' | 'renderUnread'>) {
   const [me, setMe] = useState<MyProfile | null>(null);
   useEffect(() => {
     let active = true;
@@ -201,7 +201,7 @@ export function ChatLauncher() {
   if (!me) return null;
   return (
     <ChatBoundary>
-      <ChatProvider me={me}>
+      <ChatProvider me={me} onCreateTask={onCreateTask} renderUnread={renderUnread}>
         <ChatContextMenuBridge />
         {/* Trang phân hệ: cuộc gọi mở trong cửa sổ riêng để chuyển phân hệ không rớt cuộc gọi. */}
         <CallProvider me={me.userId} mode="launcher">

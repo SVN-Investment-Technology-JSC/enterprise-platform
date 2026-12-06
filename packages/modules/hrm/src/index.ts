@@ -4,6 +4,7 @@ export { receiveHrmProcedureResult, processHrmProcedureSync, syncEmployeeProcedu
 export { receiveHrmProcedureStep } from './lib/infrastructure/hrm-procedure-progress.js';
 export { runAutoAttendance } from './lib/infrastructure/hrm-auto-attendance.js';
 export { runHrmAutomation } from './lib/infrastructure/hrm-automation.js';
+export { runHrmReminders } from './lib/infrastructure/hrm-reminders.js';
 export {
   processHrmWorkflows,
   receiveHrmWorkflowResult,

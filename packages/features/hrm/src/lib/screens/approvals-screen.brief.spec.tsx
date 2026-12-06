@@ -114,6 +114,35 @@ describe('ApprovalsScreen: nhóm đơn từ Trợ lý', () => {
     expect(screen.getByText('Đã chọn 9 đơn')).toBeTruthy();
   });
 
+  it('không có đơn làm thêm giờ nhưng đủ đơn công tác: gom đơn công tác, chọn nhóm thì lọc sang Công tác', async () => {
+    const trips = overtime.slice(0, 8).map(({ id, employeeId, status, createdAt }) => ({
+      id: id.replace('o', 't'),
+      employeeId,
+      status,
+      createdAt,
+      fromDate: '2026-03-05',
+      toDate: '2026-03-06',
+      destination: 'Trạm A',
+    }));
+    (hrmFetch as jest.Mock).mockImplementation(async (path: string) => ({
+      data: path.startsWith('/business-trip-requests?') ? trips : path === '/approval-scope' ? { noReportingLine: false } : [],
+    }));
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.includes('/catalog')
+          ? { modules: [{ key: 'assistant', entitlementStatus: 'active' }] }
+          : { status: 'ready', title: 'Đơn công tác chờ duyệt', groups: [{ label: 'Trạm A', ids: ['t1', 't2'] }], flags: [] },
+    }));
+    render(<ApprovalsScreen />);
+    await pickGroup('Trạm A 2 đơn');
+    expect((global.fetch as jest.Mock).mock.calls.some(([url]) => String(url).includes('briefs/hrm.trip-queue.brief'))).toBe(true);
+    expect((within(await screen.findByTestId('approval-row-t1')).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText('Đã chọn 2 đơn')).toBeTruthy();
+    expect(screen.getByTestId('stat-card-BUSINESS_TRIP').getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('bấm đơn có cảnh báo thì mở chi tiết đơn đó', async () => {
     render(<ApprovalsScreen />);
     fireEvent.click(await screen.findByRole('button', { name: /^Trợ lý/ }));

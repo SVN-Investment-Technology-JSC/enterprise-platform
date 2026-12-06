@@ -22,6 +22,8 @@ export const ASSISTANT_MESSAGE = {
   result: 'savina-assistant:result',
   /** Khung ERP báo quyền trong công ty vừa đổi: khung chat lấy lại danh sách phím tắt. */
   refresh: 'savina-assistant:refresh',
+  /** Khung ERP đẩy một câu hỏi vào khung chat, ví dụ "Tạo việc" từ một tin nhắn. */
+  ask: 'savina-assistant:ask',
   /** Trang form nhúng trong card đã sẵn sàng nhận bản nháp (`action`). */
   formReady: 'savina-assistant:form-ready',
   /** Trang form nhúng báo chiều cao nội dung để card co giãn theo. */
@@ -68,11 +70,18 @@ export interface AssistantActionResult {
   readonly message?: string;
 }
 
+export interface AssistantAsk {
+  readonly text: string;
+  /** Phạm vi của câu hỏi, thay cho trang đang mở: đứng ở phân hệ khác vẫn mở được form của trang này. */
+  readonly page: string;
+}
+
 export type AssistantFrameMessage =
   | { readonly type: typeof ASSISTANT_MESSAGE.page; readonly page: string }
   | { readonly type: typeof ASSISTANT_MESSAGE.ready }
   | { readonly type: typeof ASSISTANT_MESSAGE.close }
   | { readonly type: typeof ASSISTANT_MESSAGE.refresh }
+  | ({ readonly type: typeof ASSISTANT_MESSAGE.ask } & AssistantAsk)
   | { readonly type: typeof ASSISTANT_MESSAGE.formReady; readonly requestId: string }
   | { readonly type: typeof ASSISTANT_MESSAGE.formSize; readonly requestId: string; readonly height: number }
   | ({ readonly type: typeof ASSISTANT_MESSAGE.action } & AssistantActionRequest)
@@ -98,6 +107,8 @@ export function isAssistantFrameMessage(value: unknown): value is AssistantFrame
     case ASSISTANT_MESSAGE.close:
     case ASSISTANT_MESSAGE.refresh:
       return true;
+    case ASSISTANT_MESSAGE.ask:
+      return typeof value['text'] === 'string' && typeof value['page'] === 'string';
     case ASSISTANT_MESSAGE.formReady:
       return typeof value['requestId'] === 'string';
     case ASSISTANT_MESSAGE.formSize:

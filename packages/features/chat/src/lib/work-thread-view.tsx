@@ -9,7 +9,7 @@ import { useChat } from './chat-context';
 import { ChatReminders, type ReminderDraft } from './chat-reminders';
 import { threadItems, type DeliveryStatus } from './chat-model';
 import { reconnectDelay } from './chat-refresh-plan';
-import { reminderTitleFromMessage } from './reminder-format';
+import { reminderTitleFromMessage, taskPromptFromMessage } from './reminder-format';
 import styles from './chat.module.scss';
 import { copyMessageBody } from './clipboard';
 import { Composer, type ComposerSubmit } from './composer';
@@ -62,7 +62,7 @@ function newClientId(): string {
  * trang công việc. Mở luồng là đã đọc.
  */
 export function WorkThreadView({ workItemId, item, onBack }: { workItemId: string; item: WorkInboxItem | undefined; onBack: () => void }) {
-  const { me, work, openDirect, open } = useChat();
+  const { me, work, openDirect, open, createTask } = useChat();
   /**
    * Khung đang ẩn (cửa sổ chat của trợ lý máy tính chạy nền): tải luồng là máy chủ ghi "đã đọc", nên có tin mới thì CHỈ ghi nhớ, đợi
    * hiện lại mới tải. Khung nổi trên web luôn bị gỡ khỏi màn hình khi đóng nên không vướng chuyện này.
@@ -579,6 +579,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                 onOpenDirect={openDirect ? (userId) => void openDirect(userId) : undefined}
                 onForward={setForwarding}
                 onPin={(target, pin) => void pinMessage(target, pin)}
+                onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId ? 'tôi' : nameOf(target.senderId), subtitle)))}
                 pinned={pins.some((pin) => pin.message.id === message.id)}
                 extraMenuItems={(target) =>
                   target.kind === 'text' && !target.isDeleted && !target.id.startsWith('pending:')

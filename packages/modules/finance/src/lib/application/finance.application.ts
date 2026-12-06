@@ -154,6 +154,7 @@ import {
   mapRelatedProject,
   mapSummary,
   peekNextCode,
+  possibleDuplicates,
   taxAmountOf,
   updateVoucher,
   voucherMissingFields,
@@ -419,7 +420,11 @@ export class FinanceApplication {
     const kind = row.kind as FinanceVoucherKind;
     if (!canViewVoucher(actor, row)) throw notFound('phiếu');
     const settings = await loadSettings(db, actor.tenantId);
-    const summary = { ...mapSummary(row), missingFields: voucherMissingFields(row, settings.requireAllocation) };
+    const summary = {
+      ...mapSummary(row),
+      missingFields: voucherMissingFields(row, settings.requireAllocation),
+      duplicates: (await possibleDuplicates(db, actor.tenantId, actor, [row])).get(String(row.id)),
+    };
     const message = (text: string | null) => text && balanceMessageFor(actor, text);
     const progress = summary.approvalMode === 'PROCEDURE' ? await procedureView(db, actor.tenantId, id, actor.userId) : null;
     const procedure = progress && { ...progress, lastError: message(progress.lastError) };

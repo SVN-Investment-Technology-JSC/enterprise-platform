@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ProjectSummary, WorkItem } from '@enterprise-platform/contracts-workspace';
+import type { AssistantSummaryProps } from '@enterprise-platform/feature-module-shell';
 import * as api from '../workspace-api';
 import { ProjectsListView } from './projects-list-view';
 import { QUICK_PANEL_WIDTH_KEY } from './use-quick-project';
@@ -31,7 +32,22 @@ jest.mock('../workspace-api', () => ({
   listDocuments: jest.fn().mockResolvedValue({ items: [] }),
   listFolders: jest.fn().mockResolvedValue({ items: [] }),
   loadChatThread: jest.fn().mockResolvedValue({ messages: [], hasMore: false }),
+  loadProjectChatTimeline: jest.fn(),
   sendChatMessage: jest.fn(),
+}));
+let mockAssistant = false;
+jest.mock('@enterprise-platform/feature-module-shell', () => ({
+  ...jest.requireActual('@enterprise-platform/feature-module-shell'),
+  loadAssistantEnabled: () => Promise.resolve(mockAssistant),
+  AssistantSummary: ({ subject, notes, onOpenNote }: AssistantSummaryProps) => (
+    <section aria-label={`Tóm tắt ${subject}`}>
+      {notes.map((note, index) => (
+        <button key={index} type="button" onClick={() => onOpenNote?.(index)}>
+          {note.text}
+        </button>
+      ))}
+    </section>
+  ),
 }));
 
 // Các form và khối nặng của khung không thuộc phạm vi các ca này (và kéo theo nhiều API khác).
@@ -160,6 +176,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   tabChatsProps.length = 0;
+  mockAssistant = false;
   mocked.loadUnread.mockResolvedValue({ byNode: { 'p-1': 1, 'w-1': 2 }, rolledUp: { 'w-1': 2 }, total: 3 });
   mocked.sendChatMessage.mockResolvedValue({ droppedMentions: [] } as never);
   window.localStorage.clear();
@@ -190,6 +207,54 @@ describe('khung xem nhanh dự án (Split Workspace)', () => {
     await within(aside).findByRole('list', { name: 'Công việc của dự án' });
     expect(within(aside).getByText('Đang thực hiện')).toBeTruthy();
     expect(within(aside).getByText('Khảo sát hiện trường')).toBeTruthy();
+  });
+
+  it('công ty chưa bật Trợ lý thì không đọc trao đổi của dự án', async () => {
+    await renderList();
+    fireEvent.click(plainCellOf('Dự án Alpha'));
+    const aside = await screen.findByRole('complementary', { name: /Dự án Alpha/ });
+    await within(aside).findByRole('list', { name: 'Công việc của dự án' });
+    expect(within(aside).queryByRole('region', { name: /Tóm tắt/ })).toBeNull();
+    expect(mocked.loadProjectChatTimeline).not.toHaveBeenCalled();
+  });
+
+  it('Trợ lý đọc tin trao đổi và lý do vướng theo thứ tự thời gian; bấm căn cứ mở đúng trao đổi', async () => {
+    mockAssistant = true;
+    mocked.getProject.mockResolvedValue(project({ finance: { contractValue: 987_654 } as never }));
+    mocked.listWorkItems.mockResolvedValue({
+      items: [
+        workItem({ status: 'done', actualEnd: '2026-01-05' }),
+        workItem({ id: 'w-2', code: 'CV-2', title: 'Nghiệm thu', status: 'blocked', blockedReason: 'chờ bản vẽ', statusChangedAt: '2026-10-25T02:00:00.000Z' }),
+        workItem({ id: 'w-3', code: 'CV-3', title: 'Bàn giao', status: 'done', actualEnd: new Date().toLocaleDateString('sv-SE') }),
+      ],
+      procedureRequests: [],
+    } as never);
+    const message = (body: string, createdAt: string) => ({ body, createdAt, createdBy: 'u-1' });
+    mocked.loadProjectChatTimeline.mockResolvedValue({
+      items: [
+        { entityType: 'work_item', entityId: 'w-1', message: message('đã đo xong', '2026-10-24T02:00:00.000Z') },
+        { entityType: 'work_item', entityId: 'w-1', message: message(' ', '2026-10-24T03:00:00.000Z') },
+        { entityType: 'project', entityId: 'p-1', message: message('Họp chốt tiến độ', '2026-10-26T02:00:00.000Z') },
+      ],
+      hasMore: false,
+    } as never);
+    await renderList();
+    fireEvent.click(plainCellOf('Dự án Alpha'));
+    const summary = await screen.findByRole('region', { name: 'Tóm tắt Dự án Alpha' });
+    expect(within(summary).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Khảo sát hiện trường: đã đo xong',
+      'Nghiệm thu: đang vướng, chờ bản vẽ',
+      'Họp chốt tiến độ',
+    ]);
+    const aside = screen.getByRole('complementary', { name: /Dự án Alpha/ });
+    expect(within(aside).getByText('Đã hoàn thành 2 · tuần này 1')).toBeTruthy();
+
+    fireEvent.click(within(summary).getByText('Nghiệm thu: đang vướng, chờ bản vẽ'));
+    expect(await screen.findByText('Chi tiết và lịch sử tiến độ của CV-2')).toBeTruthy();
+    expect(screen.getByText(/Mở thẳng tab/)).toBeTruthy();
+
+    fireEvent.click(within(summary).getByText('Họp chốt tiến độ'));
+    expect(within(aside).getByRole('tab', { name: /Trao đổi/ }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('chọn dự án khác thì khung đổi theo; mũi tên lên / xuống chuyển dự án', async () => {

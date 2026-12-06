@@ -101,6 +101,69 @@ describe('NotificationPolicyRegistry', () => {
       'PR-1: Nga đã hoàn duyệt, quay lại “Kế toán kiểm tra”.',
     );
   });
+  it('hồ sơ bị trả lại, bị từ chối: nêu người, bước và lý do', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (type: string, payload: Record<string, unknown>, id = event({}).id) => {
+      const base = { instanceId: 'i1', title: 'Mua máy đo Sông Xanh', actorName: 'Bình', ...payload };
+      const resolved = await registry.resolve({ ...event(base), type, id }, directory);
+      return resolved?.template;
+    };
+    const returned = { kind: 'return', caseTitle: 'Mua máy đo Sông Xanh', currentStepName: 'Lập đề nghị', assigneeUserIds: ['u1'], recipientUserIds: ['u1'] };
+    const text = 'Mua máy đo Sông Xanh: Bình đã trả hồ sơ về “Lập đề nghị”.';
+    for (const type of ['procedure.assignment.created', 'procedure.step.processed']) {
+      expect(await resolve(type, { ...returned, notifyReason: 'Thiếu báo giá thứ ba' })).toMatchObject({
+        title: 'Hồ sơ bị trả lại',
+        body: `${text} Lý do: Thiếu báo giá thứ ba.`,
+      });
+      expect((await resolve(type, returned))?.body).toBe(text);
+    }
+    const rejected = { status: 'rejected', finalStepName: 'Giám đốc duyệt', requesterUserId: 'u1' };
+    const first = await resolve('procedure.instance.completed', { ...rejected, notifyReason: 'Sai STK 0123456789012, sửa lại.' });
+    expect(first?.body).toBe('Mua máy đo Sông Xanh: Bình đã từ chối ở bước “Giám đốc duyệt”. Lý do: Sai STK [số], sửa lại.');
+    const again = await resolve('procedure.instance.completed', { ...rejected, status: 'completed' }, '10000000-0000-4000-8000-000000000099');
+    expect(again?.body).toBe('Mua máy đo Sông Xanh.');
+    expect(again?.sourceId).not.toBe(first?.sourceId);
+  });
+  it('nhắc hạn hồ sơ: nêu bước và giờ hết hạn; hạn mới của cùng bước là thông báo mới', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (type: string, payload: Record<string, unknown>) => {
+      const base = { instanceId: 'i1', stepInstanceId: 's1', title: 'Mua máy đo', assigneeUserId: 'u1', ...payload };
+      return (await registry.resolve({ ...event(base), type }, directory))?.template;
+    };
+    const step = { stepName: 'Giám đốc duyệt', dueAt: '2026-12-05T08:30:00.000Z' };
+    const warning = await resolve('procedure.sla.warning', step);
+    expect(warning?.body).toBe('Mua máy đo: bước “Giám đốc duyệt” hết hạn lúc 15:30 ngày 05/12.');
+    expect((await resolve('procedure.sla.breached', step))?.body).toBe('Mua máy đo: bước “Giám đốc duyệt” đã hết hạn lúc 15:30 ngày 05/12.');
+    const next = await resolve('procedure.sla.warning', { ...step, dueAt: '2026-12-08T08:30:00.000Z' });
+    expect(next?.sourceId).not.toBe(warning?.sourceId);
+    expect((await resolve('procedure.sla.warning', { dueAt: step.dueAt }))?.body).toBe('Mua máy đo');
+  });
+  it('công việc mỗi sáng: một tin gồm số việc đến hạn, số việc quá hạn và ba tên việc đầu', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (dueToday: number, overdue: number, titles: string[], day = '2026-12-07') =>
+      (await registry.resolve({ ...event({ assigneeUserId: 'u1', day, dueToday, overdue, titles }), type: 'workspace.work-item.daily' }, directory))?.template;
+    const full = await resolve(2, 1, ['Lắp tủ RMU', 'Nghiệm thu cáp', 'Gửi báo giá']);
+    expect(full).toMatchObject({
+      title: 'Công việc hôm nay',
+      body: 'Hôm nay 2 việc đến hạn, 1 việc quá hạn: Lắp tủ RMU, Nghiệm thu cáp, Gửi báo giá.',
+      deepLink: '/modules/workspace#my-work',
+    });
+    expect((await resolve(0, 1, ['Gửi báo giá']))?.body).toBe('1 việc quá hạn: Gửi báo giá.');
+    expect((await resolve(2, 0, ['A', 'B']))?.body).toBe('Hôm nay 2 việc đến hạn: A, B.');
+    expect((await resolve(3, 4, ['A', 'B', 'C']))?.body).toBe('Hôm nay 3 việc đến hạn, 4 việc quá hạn: A, B, C và 4 việc khác.');
+    expect((await resolve(1, 0, ['A'], '2026-12-08'))?.sourceId).not.toBe(full?.sourceId);
+  });
+  it('dự án bán hàng tới giai đoạn của bạn: tiêu đề riêng, tới lượt lại là thông báo mới', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (cause: string, id = event({}).id) => {
+      const payload = { opportunityId: 'o1', stageId: 's1', assigneeUserId: 'u1', recipientUserIds: ['u1'], cause };
+      return (await registry.resolve({ ...event(payload), type: 'crm.opportunity.stage-assigned', id }, directory))?.template;
+    };
+    const first = await resolve('ACTIVATED');
+    expect(first?.title).toBe('Đến lượt bạn ở dự án bán hàng');
+    expect((await resolve('ACTIVATED', '10000000-0000-4000-8000-000000000099'))?.sourceId).not.toBe(first?.sourceId);
+    expect((await resolve('OVERRIDE'))?.title).toBe('Giai đoạn dự án bán hàng thay đổi người đảm nhận');
+  });
   it('báo người được giao đầu việc: một việc nêu tên việc, nhiều việc nêu số lượng; không báo chính người giao', async () => {
     const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
     const resolve = (payload: Record<string, unknown>) =>

@@ -26,7 +26,8 @@ import type {
   ModuleShellProps,
   ModuleSidebarSection,
 } from './module-shell.types';
-import { AssistantLauncher } from './assistant-launcher';
+import { useUnreadSummary } from './assistant-chat';
+import { AssistantLauncher, useCreateTask } from './assistant-launcher';
 import { AssistantReport } from './assistant-report';
 import { BrandLogo } from './brand-logo';
 import { ModuleSwitcher } from './module-switcher';
@@ -69,6 +70,8 @@ export function ModuleShellLight<TViewId extends string = string>(
   const hideNavigation = props.hideNavigation || desktop;
   const canGoBack = useCanGoBack();
   const collapsed = Boolean(props.collapsible && props.collapsed);
+  const createTask = useCreateTask();
+  const renderUnread = useUnreadSummary();
   // Menu cha mặc định mở; người dùng thu lại thì nhớ trong phiên.
   const [closedParents, setClosedParents] = useState<ReadonlySet<string>>(new Set());
   const homeHref = props.homeHref || '/applications';
@@ -461,7 +464,8 @@ export function ModuleShellLight<TViewId extends string = string>(
       {desktop ? null : (
         <>
           {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
-          <ChatLauncher />
+          {/* Ngăn Trợ lý nằm trong thanh bên: thanh bên thu gọn hay ẩn thì không có chỗ mở. */}
+          <ChatLauncher onCreateTask={collapsed || hideNavigation ? undefined : createTask} renderUnread={renderUnread} />
           <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
             {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
             <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />

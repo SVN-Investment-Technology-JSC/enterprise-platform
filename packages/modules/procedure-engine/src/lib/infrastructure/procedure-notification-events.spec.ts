@@ -244,6 +244,71 @@ describe('procedureNotificationEvents', () => {
       );
     });
 
+    describe('lý do trả lại, từ chối trong thông báo', () => {
+      const CHILD = { id: 'child', sourceType: 'auto_from_parent', sourceId: 'parent' } as const;
+      const returned = (over: Partial<ProcedureInstance> = {}, comment = 'Thiếu báo giá thứ ba') => {
+        const before = instance({ currentStepId: 'step-2', steps: [step({ status: 'completed' }), second({ status: 'active' })], ...over });
+        const after = {
+          ...before,
+          currentStepId: 'step-1',
+          steps: [step({ status: 'active' }), second({ status: 'returned' })],
+          activity: [entry({ action: 'return', actorId: 'boss', actorName: 'Giám đốc', stepInstanceId: 'step-2', comment })],
+        };
+        const rejected = {
+          ...before,
+          status: 'rejected' as const,
+          activity: [entry({ action: 'reject', actorId: 'boss', actorName: 'Giám đốc', stepInstanceId: 'step-2', comment })],
+        };
+        return { before, after, rejected };
+      };
+      const payloads = ({ before, after, rejected }: ReturnType<typeof returned>, others: ProcedureInstance[] = []) =>
+        [after, rejected]
+          .flatMap((next) => procedureNotificationEvents([before, ...others], [next]))
+          .map((event) => [event.type, event.payload['notifyReason']]);
+
+      it('hồ sơ thường: cả người giữ bước được trả về, người tạo và thông báo từ chối đều có lý do', () => {
+        const data = returned();
+        expect(payloads(data)).toEqual([
+          [PROCESSED, 'Thiếu báo giá thứ ba'],
+          ['procedure.assignment.created', 'Thiếu báo giá thứ ba'],
+          ['procedure.instance.completed', 'Thiếu báo giá thứ ba'],
+        ]);
+        expect(procedureNotificationEvents([data.before], [data.after])[1].payload).toEqual(
+          expect.objectContaining({
+            kind: 'return',
+            caseTitle: 'Đề nghị mua sắm',
+            currentStepName: 'Kế toán kiểm tra',
+            actorName: 'Giám đốc',
+            assigneeUserIds: ['checker'],
+          }),
+        );
+      });
+
+      it('đơn nhân sự và hồ sơ con của nó, hồ sơ mất gốc, nội dung lương: không có lý do', () => {
+        const parent = instance({ id: 'parent', sourceType: 'hrm_request' });
+        const hidden = [
+          payloads(returned({ sourceType: 'hrm_request' })),
+          payloads(returned({ sourceType: 'hrm_secondment' })),
+          payloads(returned(CHILD), [parent]),
+          payloads(returned(CHILD)),
+          ...[
+            'CHI LƯƠNG tháng 11', 'Phiếu chi PC-2611-0031 - Lương khối văn phòng', 'Đề Nghị Tăng Lương', 'Thanh Toán Lương Tháng 11',
+            'Duyệt Bảng Lương', 'Chi Lương Phòng Kỹ Thuật', 'Quyết toán: Lương khoán', 'Lương BGĐ tháng 11', 'Lương Văn phòng',
+          ].map((title) => payloads(returned({ sourceType: 'finance_voucher', title }))),
+          payloads(returned({}, 'Lương tháng 11 chưa khớp')),
+          payloads(returned({}, 'Lương Giám đốc đang ghi 45 triệu, sửa lại')),
+        ].flat();
+        expect(hidden).toHaveLength(45);
+        expect(hidden.filter(([, reason]) => reason !== undefined)).toEqual([]);
+        expect(payloads(returned(CHILD), [instance({ id: 'parent' })])[0]).toEqual([PROCESSED, 'Thiếu báo giá thứ ba']);
+        // Tạm ứng chi phí là hồ sơ công việc bình thường.
+        expect(payloads(returned({ title: 'Kiểm tra chất lượng máy đo' }, 'Chưa trừ tạm ứng đợt 1'))[0]).toEqual([
+          PROCESSED,
+          'Chưa trừ tạm ứng đợt 1',
+        ]);
+      });
+    });
+
     it('hoàn duyệt: báo người tạo bước được mở lại', () => {
       const before = instance({ currentStepId: 'step-2', steps: [step({ status: 'completed' }), second({ status: 'active' })] });
       const after = instance({

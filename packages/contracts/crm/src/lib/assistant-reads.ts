@@ -89,6 +89,15 @@ export const CRM_ASSISTANT_READS = defineAssistantReads('crm', {
       status: { describe: 'Trạng thái; việc cần làm là đang mở.', type: 'choice', values: ACTIVITY_STATUS_LABELS },
       dueTo: { describe: 'Hạn tới hết ngày này.', type: 'date' },
     },
+    report: {
+      label: 'Việc bán hàng đến hạn',
+      unit: 'việc',
+      params: { assigneeUserId: 'me', status: 'OPEN', dueTo: 'today' },
+      id: 'id',
+      name: 'subject',
+      due: 'dueAt',
+      link: '/modules/crm#activities/{id}',
+    },
   },
   prices: {
     key: 'crm.price',

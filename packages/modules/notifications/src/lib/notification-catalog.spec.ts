@@ -496,6 +496,52 @@ describe('hrm request status changes', () => {
   });
 });
 
+describe('nhắc người duyệt đơn HRM', () => {
+  it('báo đúng người trong sự kiện, mỗi ngày một thông báo, mở màn Duyệt đơn', async () => {
+    const resolved = await registry.resolve(
+      event('hrm.approval.reminder', {
+        recipientUserIds: ['manager'],
+        date: '2026-12-09',
+        summary: 'Bạn còn 3 đơn chờ duyệt: 2 làm thêm giờ, 1 công tác. Đơn cũ nhất gửi từ 3 ngày trước.',
+        actorUserId: null,
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['manager']);
+    expect(resolved?.template).toEqual({
+      title: 'Đơn chờ bạn duyệt',
+      body: 'Bạn còn 3 đơn chờ duyệt: 2 làm thêm giờ, 1 công tác. Đơn cũ nhất gửi từ 3 ngày trước.',
+      deepLink: '/modules/hrm/approvals',
+      sourceType: 'hrm_approval_reminder',
+      sourceId: '2026-12-09',
+    });
+  });
+});
+
+describe('nhắc nhân viên sửa công tháng trước', () => {
+  it('báo đúng người, mỗi tháng một thông báo, mở Công của tôi ở tháng được nhắc', async () => {
+    const resolved = await registry.resolve(
+      event('hrm.timesheet.fix-due', {
+        recipientUserIds: ['staff'],
+        month: '2026-11',
+        title: 'Công tháng 11 cần sửa',
+        summary: 'Tháng 11 còn 2 ngày công của bạn thiếu chấm ra: 12/11 và 19/11.',
+        actorUserId: null,
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['staff']);
+    expect(resolved?.policy).toMatchObject({ module: 'hrm', category: 'deadline', priority: 'actionable' });
+    expect(resolved?.template).toEqual({
+      title: 'Công tháng 11 cần sửa',
+      body: 'Tháng 11 còn 2 ngày công của bạn thiếu chấm ra: 12/11 và 19/11.',
+      deepLink: '/modules/hrm/my-work?month=2026-11',
+      sourceType: 'hrm_timesheet_fix_due',
+      sourceId: '2026-11',
+    });
+  });
+});
+
 describe('finance notifications', () => {
   const approvalPermissions = ['finance.payment.approve', 'finance.manage'];
 

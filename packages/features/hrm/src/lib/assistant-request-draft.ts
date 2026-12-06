@@ -8,8 +8,9 @@ import type {
   HrmRequestType,
   HrmRequestTypeField,
 } from '@enterprise-platform/contracts-hrm';
+import type { CorrectionPunchKind } from './hrm-correction-sessions';
 
-export type AssistantRequestKind = 'leave' | 'ot' | 'business_trip' | 'custom';
+export type AssistantRequestKind = 'leave' | 'ot' | 'business_trip' | 'correction' | 'custom';
 
 /** Các ô form được điền; ô vắng mặt giữ nguyên giá trị đang có. */
 export interface RequestFormPatch {
@@ -24,6 +25,9 @@ export interface RequestFormPatch {
   tripType?: HrmBusinessTripType;
   allowOt?: boolean;
   project?: { id: string; code: string; name: string };
+  /** Giải trình công: giờ vào hay giờ ra, và 'HH:mm' người dùng đã nói; không nói giờ thì form lấy theo ca. */
+  correctionKind?: CorrectionPunchKind;
+  correctionTime?: string;
   customFromAt?: string;
   customToAt?: string;
   /** Trường động đã đổi của loại đơn tuỳ chỉnh; gộp vào giá trị đang có. */
@@ -130,6 +134,20 @@ function timeRangePatch(
   return patch;
 }
 
+/** Mỗi đơn giải trình chỉ một mốc: có cả giờ vào và giờ ra thì lấy giờ ra. */
+function correctionPatch(draft: Record<string, unknown>): RequestFormPatch {
+  const patch: RequestFormPatch = {};
+  const field = dayOf(draft['newCheckOutAt']) ? 'newCheckOutAt' : 'newCheckInAt';
+  const punchDay = dayOf(draft[field]);
+  if (punchDay) {
+    patch.correctionKind = field === 'newCheckOutAt' ? 'OUT' : 'IN';
+    patch.correctionTime = draftDateTime(draft[field])?.time;
+  }
+  const fromDate = draftDate(draft['requestDate']) ?? punchDay;
+  if (fromDate) patch.fromDate = fromDate;
+  return patch;
+}
+
 /** Giá trị của một trường động theo kiểu khai báo trong loại đơn; null khi không hợp lệ. */
 export function customFieldValue(field: HrmRequestTypeField, value: unknown): unknown {
   switch (field.type) {
@@ -211,7 +229,9 @@ export function assistantRequestPatch(
       ? context.customType
         ? customPatch(draft, context.customType, context.current)
         : {}
-      : timeRangePatch(draft, context.current, kind !== 'ot');
+      : kind === 'correction'
+        ? correctionPatch(draft)
+        : timeRangePatch(draft, context.current, kind !== 'ot');
 
   if (kind === 'leave') {
     const leaveTypeId = draftId(draft['leaveTypeId']);

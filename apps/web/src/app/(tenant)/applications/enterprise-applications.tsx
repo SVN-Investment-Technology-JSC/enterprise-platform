@@ -471,7 +471,7 @@ function ModuleAction({
     return (
       <button
         className={cn('flex cursor-pointer items-center gap-1.5 bg-[#18181b] font-semibold text-white hover:bg-[#2a2a2f]', box)}
-        onClick={openAssistant}
+        onClick={() => openAssistant()}
         type="button"
       >
         {size === 'row' ? 'Truy cập' : 'Mở Trợ lý'}

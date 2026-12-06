@@ -160,6 +160,32 @@ describe('assistantRequestPatch: công tác', () => {
   });
 });
 
+describe('assistantRequestPatch: giải trình công', () => {
+  it('quên chấm ra: giờ ra của ngày giải trình, kèm mô tả', () => {
+    expect(
+      assistantRequestPatch(
+        'correction',
+        { requestDate: '2026-10-20', newCheckOutAt: '2026-10-20T17:30', description: 'Quên chấm ra' },
+        fresh,
+      ),
+    ).toEqual({ fromDate: '2026-10-20', correctionKind: 'OUT', correctionTime: '17:30', description: 'Quên chấm ra' });
+  });
+
+  it('không nói giờ thì chỉ đặt giờ vào hay giờ ra, form lấy giờ theo ca', () => {
+    expect(assistantRequestPatch('correction', { newCheckInAt: '2026-10-20' }, fresh)).toEqual({
+      fromDate: '2026-10-20',
+      correctionKind: 'IN',
+    });
+  });
+
+  it('có cả hai thì lấy giờ ra; ngày giờ sai định dạng thì bỏ', () => {
+    expect(
+      assistantRequestPatch('correction', { newCheckInAt: '2026-10-20T08:00', newCheckOutAt: '2026-10-20T17:00' }, fresh),
+    ).toMatchObject({ correctionKind: 'OUT', correctionTime: '17:00' });
+    expect(assistantRequestPatch('correction', { requestDate: '20/10/2026', newCheckOutAt: '17:30' }, fresh)).toEqual({});
+  });
+});
+
 describe('assistantRequestPatch: đơn tuỳ chỉnh', () => {
   const fields: HrmRequestTypeField[] = [
     { key: 'so_luong', label: 'Số lượng', type: 'number' },

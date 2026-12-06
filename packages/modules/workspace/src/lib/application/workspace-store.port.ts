@@ -39,6 +39,7 @@ import type {
   ExternalModuleKey,
   ExternalReference,
   WorkItemProcedureRequest,
+  MyWorkDoneRow,
   MyWorkEvent,
   MyWorkExternalCard,
   MyWorkMention,
@@ -1322,6 +1323,11 @@ export interface WorkspaceStore {
       from: Date,
       to: Date,
     ): Promise<readonly MyWorkAssignedRow[]>;
+    /**
+     * Việc tôi làm đã xong trong khoảng, trong và ngoài dự án. Khác `completedItems`: tính theo người làm chứ không theo
+     * người bấm hoàn thành, nên có việc do quản lý duyệt.
+     */
+    doneItems(tenantId: string, userId: string, from: Date, to: Date): Promise<readonly MyWorkDoneRow[]>;
     /**
      * Sự kiện **gốc** tôi có mặt mà có thể có buổi rơi vào khoảng, bỏ những
      * lời mời đã từ chối.

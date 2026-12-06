@@ -131,4 +131,24 @@ export const WORKSPACE_ASSISTANT_READS = defineAssistantReads('workspace', {
     },
     params: DAYS,
   },
+  myDone: {
+    key: 'workspace.my-done',
+    title: 'Việc tôi đã xong',
+    describe: 'Việc người hỏi đã hoàn thành trong kỳ, gồm cả việc ngoài dự án; dùng để soạn báo cáo tuần, tháng.',
+    permission: 'workspace.read',
+    path: '/api/workspace/v1/my-work/done',
+    rows: 'items',
+    page: `${WORKSPACE_LAUNCH_URL}#my-work`,
+    columns: {
+      code: 'Mã việc',
+      title: 'Công việc',
+      projectName: 'Dự án',
+      dueDate: { label: 'Hạn', type: 'date' },
+      doneAt: { label: 'Ngày xong', type: 'date' },
+    },
+    params: {
+      from: { describe: 'Ngày đầu của kỳ. Bỏ trống cả hai ngày là tuần này.', type: 'date' },
+      to: { describe: 'Ngày cuối của kỳ, tính cả ngày đó; cách ngày đầu tối đa 3 tháng.', type: 'date' },
+    },
+  },
 });

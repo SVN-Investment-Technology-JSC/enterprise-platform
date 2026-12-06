@@ -20,6 +20,9 @@
       "path": "../../contracts/shared/tsconfig.lib.json"
     },
     {
+      "path": "../../contracts/realtime/tsconfig.lib.json"
+    },
+    {
       "path": "../../adapters/database/tsconfig.lib.json"
     },
     {

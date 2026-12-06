@@ -20,6 +20,7 @@ import { useDirectory } from './use-directory';
 export function ProgressHistoryPanel({
   item,
   subject = '',
+  request,
   load = (id) => api.listWorkItemProgressReports(id),
   bare = false,
   onCount,
@@ -27,6 +28,8 @@ export function ProgressHistoryPanel({
   item: Pick<WorkItem, 'id' | 'progressPercent' | 'status' | 'updatedAt'>;
   /** Tên công việc, cho nút tóm tắt cạnh tiêu đề. */
   subject?: string;
+  /** Yêu cầu khi giao việc, đưa vào lúc duyệt: Trợ lý đối chiếu các báo cáo với yêu cầu này. */
+  request?: { readonly at: string; readonly by: string; readonly text: string };
   /** Cách nạp lịch sử; mặc định là việc trong dự án, Công việc khác truyền hàm riêng. */
   load?: (id: string) => Promise<{ items: (WorkItemProgressReport | StandaloneTaskProgressReport)[] }>;
   /** Không vẽ thẻ và tiêu đề: dùng khi nằm trong một tab đã có tên. */
@@ -60,11 +63,13 @@ export function ProgressHistoryPanel({
   }, [item.id, item.progressPercent, item.status, item.updatedAt]);
 
   // Danh sách hiện mới nhất trước; Trợ lý đọc theo thứ tự thời gian.
-  const notes = [...(reports ?? [])].reverse().map((report) => ({
+  const reported = [...(reports ?? [])].reverse().map((report) => ({
     at: report.reportedOn,
     by: directory.nameOf(report.reportedBy),
     text: report.description ?? '',
   }));
+  const comparing = request && reported.some((note) => note.text.trim());
+  const notes = comparing ? [request, ...reported] : reported;
 
   const Wrapper = bare ? 'div' : 'section';
   return (
@@ -74,10 +79,16 @@ export function ProgressHistoryPanel({
           <h3>Lịch sử tiến độ</h3>
           <div className={styles.progressSummary}>
             <AssistantSummary
-              summary={WORKSPACE_ASSISTANT_SUMMARIES.task}
+              summary={comparing ? WORKSPACE_ASSISTANT_SUMMARIES.result : WORKSPACE_ASSISTANT_SUMMARIES.task}
               subject={subject}
               notes={notes}
-              onOpenNote={(index) => listRef.current?.children[notes.length - 1 - index]?.scrollIntoView({ block: 'center' })}
+              onOpenNote={(index) => {
+                const row =
+                  notes[index] === request
+                    ? document.querySelector('[aria-label="Mô tả công việc"]')
+                    : listRef.current?.children[notes.length - 1 - index];
+                row?.scrollIntoView({ block: 'center' });
+              }}
             />
           </div>
         </>

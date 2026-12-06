@@ -25,6 +25,7 @@ import type {
   SharedTrashItem,
   StorageModuleUsage,
 } from '@enterprise-platform/contracts-shared';
+import { SEARCH_TRANSLATE_FROM, SEARCH_TRANSLATE_TO, normalizeSearchText } from '@enterprise-platform/contracts-realtime';
 import type { Pool, PoolClient } from 'pg';
 import type { AccessFolder, ShareRecord } from '../application/folder-access.js';
 import type { NasAccountRecord, NasRuleRecord } from '../application/nas-rules.js';
@@ -617,12 +618,18 @@ export class PostgresSharedStore implements SharedStore {
           values.push(query.kind);
           where.push(`d.doc_kind = $${values.length}`);
         }
+        let phraseFirst = '';
         if (query.search) {
-          values.push(`%${query.search}%`);
-          const p = `$${values.length}`;
-          where.push(`(d.name ILIKE ${p} OR d.doc_number ILIKE ${p} OR d.partner ILIKE ${p}
-                       OR d.description ILIKE ${p} OR cv.file_name ILIKE ${p}
-                       OR EXISTS (SELECT 1 FROM unnest(d.tags) tag WHERE tag ILIKE ${p}))`);
+          // Đủ mọi từ, theo thứ tự bất kỳ, không cần dấu.
+          const terms = normalizeSearchText(query.search).split(/\s+/);
+          const like = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+          const plain = (text: string) => `lower(translate(${text}, '${SEARCH_TRANSLATE_FROM}', '${SEARCH_TRANSLATE_TO}'))`;
+          const own = `concat_ws(' ', d.name, d.doc_number, d.partner, d.description, cv.file_name, array_to_string(d.tags, ' '))`;
+          values.push(terms.map(like), like(terms.join(' ')));
+          where.push(`${plain(`concat_ws(' ', ${own}, (SELECT f.name FROM shared_schema.folders f WHERE f.id = d.folder_id))`)}
+                        LIKE ALL ($${values.length - 1}::text[])`);
+          // Từ rời khớp rất nhiều tài liệu: tài liệu có đúng cả cụm đứng trước để không bị cắt khỏi trang kết quả.
+          phraseFirst = `(${plain(own)} LIKE $${values.length}) DESC, `;
         }
         if (query.expiringWithinDays !== undefined) {
           values.push(query.expiringWithinDays);
@@ -630,8 +637,7 @@ export class PostgresSharedStore implements SharedStore {
                       AND d.effective_to <= current_date + ($${values.length}::int * interval '1 day')`);
         }
         values.push(query.limit);
-        const order =
-          query.expiringWithinDays !== undefined ? 'd.effective_to ASC' : 'd.updated_at DESC';
+        const order = phraseFirst + (query.expiringWithinDays !== undefined ? 'd.effective_to ASC' : 'd.updated_at DESC');
         const result = await pool.query<DocumentRecord>(
           `${DOCUMENT_SELECT}
             WHERE ${where.join(' AND ')}
