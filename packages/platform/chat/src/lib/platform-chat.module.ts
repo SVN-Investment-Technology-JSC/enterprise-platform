@@ -1,4 +1,4 @@
-import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
+import { OfficePreviewConverter, S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
 import { ChatAliasController } from './chat-alias.controller.js';
@@ -7,6 +7,8 @@ import { ChatReminderController } from './chat-reminder.controller.js';
 import { ChatReminderService } from './chat-reminder.service.js';
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
+import { MeetingController } from './meeting.controller.js';
+import { MeetingService } from './meeting.service.js';
 import { PushController } from './push.controller.js';
 
 /**
@@ -15,12 +17,17 @@ import { PushController } from './push.controller.js';
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ChatController, ChatAliasController, ChatReminderController, PushController],
+  controllers: [ChatController, ChatAliasController, ChatReminderController, MeetingController, PushController],
   providers: [
     {
       provide: ChatAliasService,
       inject: [TenantCoreAccess],
       useFactory: (access: TenantCoreAccess) => new ChatAliasService(access),
+    },
+    {
+      provide: MeetingService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new MeetingService(access),
     },
     {
       provide: ChatReminderService,
@@ -30,7 +37,11 @@ import { PushController } from './push.controller.js';
     {
       provide: ChatService,
       inject: [TenantCoreAccess],
-      useFactory: (access: TenantCoreAccess) => new ChatService(access, new S3ObjectStorage(tenantStorageOptions())),
+      useFactory: (access: TenantCoreAccess) => {
+        const storage = new S3ObjectStorage(tenantStorageOptions());
+        // Xem trước .doc/.xls/.ppt… bằng cách chuyển sang PDF (docs/office-preview.md); không đặt OFFICE_PREVIEW_URL thì tự tắt.
+        return new ChatService(access, storage, undefined, undefined, OfficePreviewConverter.fromEnv(storage));
+      },
     },
   ],
   exports: [ChatService],

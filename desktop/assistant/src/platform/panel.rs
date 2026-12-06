@@ -1,5 +1,5 @@
-//! Khung trợ lý: một cửa sổ không viền (có bóng của DWM, bo góc trên Windows 11), không có ô trên thanh tác vụ, kéo đổi cỡ từ mọi
-//! cạnh. Bên trong là hai WebView con: trang nội bộ (thanh tab + Thông báo + Cài đặt) và trang chat từ xa (tạo khi cần). Trạng thái
+//! Khung trợ lý: một cửa sổ ứng dụng không viền (có bóng của DWM, bo góc trên Windows 11) có ô trên thanh tác vụ và trong Alt+Tab, kéo
+//! đổi cỡ từ mọi cạnh, thu nhỏ / phóng to / khôi phục do Windows làm (thanh tiêu đề do trang nội bộ vẽ). Bên trong là hai WebView con: trang nội bộ (thanh tab + Thông báo + Cài đặt) và trang chat từ xa (tạo khi cần). Trạng thái
 //! thu/mở, tab, bố cục: `erp_assistant::panel` (có test); cỡ/chỗ: `erp_assistant::geometry` (có test).
 
 use std::path::Path;
@@ -9,7 +9,8 @@ use erp_assistant::chat::{open_message, visibility_message, ChatTarget};
 use erp_assistant::geometry::{scaled, Rect};
 use erp_assistant::split::{split_gap, window_min_logical, DETAIL_RATIO_DEFAULT};
 use erp_assistant::log;
-use erp_assistant::panel::{layout, ChatView, Panel};
+use erp_assistant::panel::{layout, side_width, ChatView, Panel, RAIL_LOGICAL};
+use erp_assistant::winctl::{mode_change, page_visible, zoom_action, ModeChange, WindowMode, ZoomAction};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -29,6 +30,10 @@ const SPLITTER_COLOR: (u8, u8, u8, u8) = (0xe1, 0xe4, 0xea, 255);
 pub struct PanelWindow {
     window: Window,
     internal: WebView,
+    /// Thanh điều hướng trái (cùng trang nội bộ, chế độ `rail`); ở cửa sổ làm việc lớn gồm cả cột danh sách thông báo.
+    rail: WebView,
+    /// Bề rộng cột danh sách cạnh trang xử lý (vật lý), 0 khi không ở cửa sổ làm việc lớn. Tính lại ở mỗi lần `relayout`.
+    side_w: std::cell::Cell<i32>,
     chat: Option<WebView>,
     /// Trang xử lý hồ sơ (giai đoạn 2), tạo khi mở hồ sơ lần đầu.
     case: Option<WebView>,
@@ -55,6 +60,10 @@ pub struct PanelWindow {
     /// Đoạn cần mở khi trang chat sẵn sàng.
     pending_open: Option<ChatTarget>,
     pub chat_deadline: Option<Instant>,
+    /// Đã báo cho trang chat là khung đang được nhìn thấy (hiện và không thu nhỏ) hay không: chỉ báo khi đổi.
+    page_visible: std::cell::Cell<bool>,
+    /// Trạng thái cửa sổ ở lần hỏi `mode_changed` gần nhất.
+    seen_mode: std::cell::Cell<WindowMode>,
     base: String,
     proxy: EventLoopProxy<UserEvent>,
     // WebContext phải sống lâu hơn các WebView.
@@ -69,7 +78,7 @@ impl PanelWindow {
             .with_undecorated_shadow(true)
             .with_resizable(true)
             .with_visible(false)
-            .with_skip_taskbar(true)
+            .with_window_icon(super::tray::window_icon())
             .with_inner_size(LogicalSize::new(420.0, 640.0))
             .with_min_inner_size(LogicalSize::new(360.0, 480.0))
             .build(target)
@@ -78,11 +87,14 @@ impl PanelWindow {
         window.set_background_color(Some(SPLITTER_COLOR));
         let mut context = WebContext::new(Some(data_dir.join("webview")));
         let size = window.inner_size();
-        let rect = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false, 0).internal;
-        let internal = webview::internal(&window, &mut context, rect, proxy.clone())?;
+        let l = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false, 0, 0);
+        let internal = webview::internal(&window, &mut context, l.internal, proxy.clone(), webview::InternalMode::Main)?;
+        let rail = webview::internal(&window, &mut context, l.rail, proxy.clone(), webview::InternalMode::Rail)?;
         Ok(PanelWindow {
             window,
             internal,
+            rail,
+            side_w: std::cell::Cell::new(0),
             chat: None,
             case: None,
             case_ready: false,
@@ -98,6 +110,8 @@ impl PanelWindow {
             detail_closing: false,
             chat_ready: false, pending_open: None,
             chat_deadline: None,
+            page_visible: std::cell::Cell::new(false),
+            seen_mode: std::cell::Cell::new(WindowMode::Normal),
             base: base.to_owned(),
             proxy,
             context,
@@ -130,6 +144,16 @@ impl PanelWindow {
         (size.width as i32, size.height as i32)
     }
 
+    /// Bề rộng thanh điều hướng trái (+ cột danh sách khi đang ở cửa sổ làm việc lớn), vật lý.
+    pub fn rail_w(&self) -> i32 {
+        scaled(RAIL_LOGICAL, self.window.scale_factor()) + self.side_w.get()
+    }
+
+    /// Bề rộng phần bên phải thanh điều hướng (chi tiết + chat): các phép chia khung chi tiết | chat tính trên phần này.
+    pub fn body_w(&self) -> i32 {
+        (self.size().0 - self.rail_w()).max(1)
+    }
+
     /// Cỡ phần khung chat (không tính khung chi tiết và thanh chia): thứ được nhớ theo màn hình/DPI.
     pub fn chat_size(&self) -> (i32, i32) {
         let (w, h) = self.size();
@@ -155,7 +179,7 @@ impl PanelWindow {
             return None;
         }
         let scale = self.window.scale_factor();
-        layout(self.size(), scale, top_inset(scale), true, self.detail_w).splitter
+        layout(self.size(), scale, self.inset(), true, self.detail_w, self.side_w.get()).splitter
     }
 
     /// Con trỏ chuột: mũi tên hai chiều khi nằm trên thanh chia (hoặc đang kéo).
@@ -227,12 +251,6 @@ impl PanelWindow {
         self.detail_w = detail_w;
     }
 
-    /// Sau khi đặt cỡ lớn/nhỏ khi đang hai khung: ghi nhận tổng và phần chat để thu về đúng.
-    pub fn retarget_split(&mut self, total: i32, chat_before: i32) {
-        self.expanded_total = total;
-        self.chat_before = chat_before;
-    }
-
     fn set_min_size(&self, split: bool) {
         let (w, h) = window_min_logical(split);
         self.window.set_min_inner_size(Some(LogicalSize::new(w, h)));
@@ -251,13 +269,57 @@ impl PanelWindow {
         self.window.set_outer_position(PhysicalPosition::new(rect.x, rect.y));
     }
 
-    /// Sổ khung. Chưa ghim: nổi trên cùng như một khung bật ra (bấm ra ngoài là thu); đã ghim: cửa sổ thường.
+    /// Dải trên cùng chừa cho viền kéo đổi cỡ: không cần khi phóng to (không kéo đổi cỡ được; chừa thì lộ một dải nền xám trên thanh tiêu đề).
+    fn inset(&self) -> i32 {
+        if self.window.is_maximized() {
+            0
+        } else {
+            top_inset(self.window.scale_factor())
+        }
+    }
+
+    /// Trạng thái cửa sổ theo hệ điều hành (thường / phóng to / thu nhỏ xuống thanh tác vụ).
+    pub fn mode(&self) -> WindowMode {
+        WindowMode::of(self.window.is_minimized(), self.window.is_maximized())
+    }
+
+    /// Trạng thái cửa sổ đã đổi kể từ lần hỏi trước chưa (thu nhỏ, phóng to, khôi phục, kể cả do người dùng bấm thanh tác vụ / Win+↑).
+    pub fn mode_changed(&self) -> Option<ModeChange> {
+        let now = self.mode();
+        mode_change(self.seen_mode.replace(now), now)
+    }
+
+    /// Thu nhỏ xuống thanh tác vụ (app vẫn chạy).
+    pub fn minimize(&self) {
+        self.window.set_minimized(true);
+    }
+
+    /// Nút giữa của bộ ba / nhấp đúp thanh tiêu đề: phóng to kín vùng làm việc của màn hình chứa cửa sổ, hoặc khôi phục về đúng chỗ + cỡ
+    /// trước đó (Windows nhớ). Đang thu nhỏ thì mở lại. Trả việc đã làm (cho nhật ký).
+    pub fn toggle_maximize(&self) -> ZoomAction {
+        let action = zoom_action(self.mode());
+        match action {
+            ZoomAction::Maximize => self.window.set_maximized(true),
+            ZoomAction::Restore if self.window.is_minimized() => self.window.set_minimized(false),
+            ZoomAction::Restore => self.window.set_maximized(false),
+        }
+        action
+    }
+
+    /// Phóng to ngay (mở lại app ở trạng thái đã nhớ). Cửa sổ phải đang hiện.
+    pub fn maximize(&self) {
+        self.window.set_maximized(true);
+    }
+
+    /// Sổ khung: hiện, bỏ thu nhỏ (về đúng trạng thái trước khi thu nhỏ: thường hoặc phóng to), đưa lên và chọn. Ghim = luôn nằm trên;
+    /// không ghim là cửa sổ thường (không tự nổi lên trên, không tự thu khi bấm sang ứng dụng khác).
     pub fn show(&self, pinned: bool) {
-        self.window.set_always_on_top(!pinned);
+        self.window.set_always_on_top(pinned);
         self.window.set_visible(true);
         self.window.set_minimized(false);
         self.window.set_focus();
         webview::set_hidden(&self.internal, false);
+        webview::set_hidden(&self.rail, false);
         if let Some(case) = &self.case {
             webview::set_hidden(case, false);
         }
@@ -266,31 +328,55 @@ impl PanelWindow {
         }
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, false);
-            webview::post_json(chat, &visibility_message(true));
         }
+        self.sync_page_visibility();
     }
 
+    /// Ẩn vào khay (nút Đóng, Alt+F4): cửa sổ biến mất khỏi thanh tác vụ, app vẫn chạy.
     pub fn hide(&self) {
         self.window.set_visible(false);
         webview::set_hidden(&self.internal, true);
+        webview::set_hidden(&self.rail, true);
         if let Some(case) = &self.case {
             webview::set_hidden(case, true);
         }
         if let Some(detail) = &self.detail {
             webview::set_hidden(detail, true);
         }
+        self.sync_page_visibility();
         if let Some(chat) = &self.chat {
-            webview::post_json(chat, &visibility_message(false));
             webview::set_hidden(chat, true);
+        }
+    }
+
+    /// Trang chat có đang được nhìn thấy không (hiện và không thu nhỏ xuống thanh tác vụ).
+    pub fn page_visible(&self) -> bool {
+        page_visible(self.window.is_visible(), self.mode())
+    }
+
+    /// Báo cho trang chat khi "đang được nhìn thấy" đổi (hiện/ẩn, thu nhỏ/mở lại): trang dùng để đánh dấu đã đọc và để hiện tin mới.
+    pub fn sync_page_visibility(&self) {
+        let now = self.page_visible();
+        if self.page_visible.replace(now) != now {
+            if let Some(chat) = &self.chat {
+                webview::post_json(chat, &visibility_message(now));
+            }
         }
     }
 
     /// Đặt lại vùng của các WebView theo cỡ khung và việc trang từ xa nào (chat / hồ sơ) đang chiếm phần thân.
     pub fn relayout(&self, panel: &Panel, chat: &ChatView) {
+        // Đang thu nhỏ xuống thanh tác vụ: vùng khách cỡ 0, không đặt vùng cho các WebView (mở lại sẽ dàn lại theo cỡ thật).
+        if self.window.is_minimized() {
+            return;
+        }
         let chat_shown = panel.chat_shown(chat) && self.chat.is_some();
         let case_shown = panel.case_shown(self.case_ready) && self.case.is_some();
         let scale = self.window.scale_factor();
-        let l = layout(self.size(), scale, top_inset(scale), chat_shown || case_shown, self.detail_w);
+        // Cửa sổ làm việc lớn: trang xử lý đang hiện và cửa sổ đủ rộng → cột danh sách cạnh trang (mục 4c).
+        self.side_w.set(side_width(self.size().0, scale, case_shown && self.detail_w == 0));
+        let l = layout(self.size(), scale, self.inset(), chat_shown || case_shown, self.detail_w, self.side_w.get());
+        let _ = self.rail.set_bounds(webview::bounds(l.rail));
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
         // Khung chi tiết bên trái: chỉ hiện khi trang chat chiếm phần thân, cửa sổ đang ở dạng hai khung và trang đã sẵn sàng.
         if let Some(detail) = &self.detail {
@@ -331,7 +417,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true, size.0 / 2).detail.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, self.inset(), true, size.0 / 2, 0).detail.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Detail, self.proxy.clone()) {
             Ok(view) => {
@@ -397,7 +483,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, self.inset(), true, 0, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Case, self.proxy.clone()) {
             Ok(view) => {
@@ -466,7 +552,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true, self.detail_w).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, self.inset(), true, self.detail_w, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Chat, self.proxy.clone()) {
             Ok(view) => {
@@ -515,7 +601,9 @@ impl PanelWindow {
             webview::post_json(chat, &open_message(&target));
         }
         if let Some(chat) = &self.chat {
-            webview::post_json(chat, &visibility_message(self.window.is_visible()));
+            let now = self.page_visible();
+            self.page_visible.set(now);
+            webview::post_json(chat, &visibility_message(now));
         }
     }
 
@@ -537,18 +625,29 @@ impl PanelWindow {
 
     pub fn push(&self, json: &str) {
         webview::push_state(&self.internal, json);
+        webview::push_state(&self.rail, json);
     }
 
+    /// Hồ sơ đăng nhập WebView dùng chung (cửa sổ tách riêng dùng chung cookie phiên với khung).
+    pub fn context_mut(&mut self) -> &mut WebContext {
+        &mut self.context
+    }
+
+    /// Ghim = luôn nằm trên các cửa sổ khác; bỏ ghim = cửa sổ thường.
     pub fn set_pinned(&self, pinned: bool) {
-        self.window.set_always_on_top(!pinned);
+        self.window.set_always_on_top(pinned);
     }
 
     pub fn drag(&self) {
         let _ = self.window.drag_window();
     }
+
+    pub fn focus(&self) {
+        self.window.set_focus();
+    }
 }
 
-/// Dải trên cùng chừa cho viền kéo đổi cỡ phía trên (tao bắt `WM_NCHITTEST` ở đó; các cạnh khác nằm ngoài vùng khách).
+/// Dải trên cùng chừa cho viền kéo đổi cỡ phía trên (tao bắt `WM_NCHITTEST` ở đó; các cạnh khác nằm ngoài vùng khách). Cửa sổ phóng to: 0.
 pub fn top_inset(scale: f64) -> i32 {
     scaled(5.0, scale)
 }

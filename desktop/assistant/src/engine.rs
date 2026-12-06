@@ -20,6 +20,8 @@ use crate::log;
 use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
 use crate::policy::{self, Plan, ToastPlanner};
 use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
+use crate::route::{self, NoticeRoute};
+use crate::search;
 use crate::secret::Secret;
 use crate::settings::Settings;
 use crate::store::{NoticeStore, MAX_IN_MEMORY, MAX_PER_CATEGORY};
@@ -62,6 +64,8 @@ pub enum ToastTarget {
     Chat(ChatTarget),
     /// Sổ khung ra ở trang xử lý hồ sơ quy trình (giai đoạn 2).
     Case(String),
+    /// Mở cửa sổ họp riêng của trợ lý (link `/meet/<mã>`, mục 5n); mã đã chuẩn hoá.
+    Meeting(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +92,8 @@ pub trait Platform: Send + Sync {
     fn request_panel(&self) {}
     /// Sổ khung ra ở trang xử lý hồ sơ quy trình `instance_id` (bấm dòng chuông/toast của hồ sơ).
     fn open_case(&self, _instance_id: &str) {}
+    /// Mở cửa sổ họp riêng của trợ lý cho link `/meet/<mã>` (bấm dòng thông báo họp, liên kết ERP từ trang chat); `code` đã chuẩn hoá.
+    fn open_meeting(&self, _code: &str) {}
     /// Địa chỉ đổi phiên cho WebView xử lý hồ sơ (chứa mã dùng một lần: KHÔNG ghi nhật ký).
     fn case_load(&self, _url: &str) {}
     /// Không mở được trang xử lý hồ sơ (`next` là trang đã xin): app mở hồ sơ bằng trình duyệt như cũ.
@@ -156,6 +162,10 @@ pub enum Command {
     CatchUpDone { ok: bool },
     /// Cuộn gần cuối danh sách của một mục: nới cửa sổ thêm `PAGE` mục, và lấy trang cũ hơn từ server nếu máy hết mục.
     More(Category),
+    /// Ô tìm/bộ lọc của danh sách một mục (mục 4b): tìm cục bộ trong kho của máy; điều kiện rỗng = bỏ lọc.
+    Search(Category, search::Query),
+    /// Bố trí cửa sổ tách riêng (khu nào tách, chỗ/cỡ theo màn hình) để nhớ sang lần chạy sau (mục 5l).
+    SavePanes(crate::detach::PaneLayout),
     /// Đóng cửa sổ danh sách: lần mở sau về 30 mục.
     ResetWindows,
     /// Kết quả lấy trang cũ hơn (nội bộ).
@@ -202,6 +212,26 @@ pub struct ItemView {
     pub body: String,
     pub occurred_at: String,
     pub read: bool,
+    /// Loại theo phân hệ (`route::kind_of`): mã và nhãn, để hiện nhãn loại và lọc.
+    pub kind: &'static str,
+    pub kind_label: &'static str,
+}
+
+/// Một loại có trong danh sách (để giao diện dựng bộ lọc loại chỉ với loại đang có).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KindView {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub count: usize,
+}
+
+/// Điều kiện tìm đang áp cho một mục và số kết quả (trên toàn bộ kho của máy).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchView {
+    pub query: search::Query,
+    pub matches: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -217,6 +247,10 @@ pub struct CategoryView {
     pub has_more: bool,
     /// Đang lấy trang cũ hơn từ server.
     pub loading_more: bool,
+    /// Đang tìm/lọc (vắng: danh sách thường). Khi có, `items`/`hasMore` là của KẾT QUẢ tìm.
+    pub search: Option<SearchView>,
+    /// Các loại có trong kho của mục này (bộ lọc loại).
+    pub kinds: Vec<KindView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -302,6 +336,8 @@ struct State {
     quiet_seq: u64,
     /// Cửa sổ hiển thị của từng mục (mặc định `PAGE`).
     windows: HashMap<Category, usize>,
+    /// Điều kiện tìm đang áp cho từng mục (vắng = danh sách thường).
+    searches: HashMap<Category, search::Query>,
     /// Server đã báo còn mục cũ hơn hay không, ở lần hỏi gần nhất (chưa hỏi lần nào thì không có).
     server_more: HashMap<Category, bool>,
     /// Các mục đang lấy trang cũ hơn (chống gọi trùng).
@@ -354,6 +390,7 @@ impl State {
             first_sync: false,
             quiet_seq: 0,
             windows: HashMap::new(),
+            searches: HashMap::new(),
             server_more: HashMap::new(),
             loading_more: HashSet::new(),
             chat_unread: None,
@@ -547,31 +584,56 @@ impl Core {
     }
 }
 
+fn item_view(item: &crate::store::StoredNotice) -> ItemView {
+    let (kind, kind_label) = route::kind_of(&item.notice.link);
+    ItemView {
+        id: item.notice.id.clone(),
+        title: item.notice.title.clone(),
+        body: item.notice.body.clone(),
+        occurred_at: item.notice.occurred_at.clone(),
+        read: item.read,
+        kind,
+        kind_label,
+    }
+}
+
+/// Ảnh chụp một mục: danh sách thường (cửa sổ tải dần, có thể hỏi server thêm) hoặc kết quả tìm cục bộ.
+fn category_view(state: &State, category: Category) -> CategoryView {
+    let all = state.store.list(category);
+    let mut kinds: Vec<KindView> = Vec::new();
+    for item in &all {
+        let (id, label) = route::kind_of(&item.notice.link);
+        match kinds.iter_mut().find(|k| k.id == id) {
+            Some(kind) => kind.count += 1,
+            None => kinds.push(KindView { id, label, count: 1 }),
+        }
+    }
+    kinds.sort_by_key(|k| route::KINDS.iter().position(|(id, _)| *id == k.id).unwrap_or(usize::MAX));
+    let window = state.window(category);
+    let (items, has_more, search) = match state.searches.get(&category) {
+        Some(query) => {
+            let matched: Vec<_> = all.into_iter().filter(|item| query.matches(&item.notice.title, &item.notice.body, &item.notice.link, item.read)).collect();
+            let total = matched.len();
+            (matched.into_iter().take(window).map(item_view).collect(), total > window, Some(SearchView { query: query.clone(), matches: total }))
+        }
+        None => (all.into_iter().take(window).map(item_view).collect(), state.has_more(category), None),
+    };
+    CategoryView {
+        id: category.as_str(),
+        label: category.label(),
+        unread: state.store.unread(category),
+        alert: state.settings.alert_enabled(category),
+        has_more,
+        loading_more: search.is_none() && state.loading_more.contains(&category),
+        items,
+        search,
+        kinds,
+    }
+}
+
 fn snapshot(state: &State) -> Snapshot {
     let now = clock::now_secs();
-    let categories = Category::ALL
-        .iter()
-        .map(|category| CategoryView {
-            id: category.as_str(),
-            label: category.label(),
-            unread: state.store.unread(*category),
-            alert: state.settings.alert_enabled(*category),
-            has_more: state.has_more(*category),
-            loading_more: state.loading_more.contains(category),
-            items: state
-                .store
-                .list_window(*category, state.window(*category))
-                .into_iter()
-                .map(|item| ItemView {
-                    id: item.notice.id.clone(),
-                    title: item.notice.title.clone(),
-                    body: item.notice.body.clone(),
-                    occurred_at: item.notice.occurred_at.clone(),
-                    read: item.read,
-                })
-                .collect(),
-        })
-        .collect();
+    let categories = Category::ALL.iter().map(|category| category_view(state, *category)).collect();
     Snapshot {
         linked: state.linked,
         connected: state.connected,
@@ -913,9 +975,9 @@ pub fn chat_session_delay(failures: u32) -> Duration {
     }
 }
 
-/// Phiên cho trang hồ sơ (ô 1) hay khung chat (ô 0).
+/// Phiên cho trang xử lý (ô 1: hồ sơ, công việc, trang phân hệ nhúng) hay khung chat (ô 0).
 fn session_slot(next: &str) -> usize {
-    usize::from(next.starts_with(chat::CASE_PREFIX))
+    usize::from(route::is_page(next))
 }
 
 /// Xin phiên web cho khung chat/trang hồ sơ (mục 5b), mỗi loại một lượt tại một thời điểm, chờ tăng dần khi thất bại liên tiếp.
@@ -935,7 +997,8 @@ fn request_chat_session(inner: &Arc<Inner>, next: String) {
         (token, chat_session_delay(state.session_failures[slot]))
     };
     // `next` từ ngoài: chỉ nhận trang của trợ lý (`/desktop/...`), còn lại về trang chat mặc định.
-    let next = if chat::is_assistant_page(&next) && crate::model::valid_link(&next) { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
+    let allowed = (chat::is_assistant_page(&next) || route::is_page(&next)) && crate::model::valid_link(&next);
+    let next = if allowed { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
     let api = inner.api.clone();
     let tx = inner.tx.clone();
     tokio::spawn(async move {
@@ -1059,6 +1122,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let mut case_load: Option<Secret> = None;
     let mut case_error: Option<String> = None;
     let mut open_case: Option<String> = None;
+    let mut open_meeting: Option<String> = None;
     let mut autostart: Option<bool> = None;
     let mut revoke = false;
     {
@@ -1066,13 +1130,13 @@ fn handle(inner: &Arc<Inner>, command: Command) {
         match command {
             Command::OpenNotice(id) => {
                 if let Some(item) = state.store.get(&id) {
-                    // Tin chat: sổ khung ra đúng đoạn chat thay vì mở trình duyệt (mục 5d).
-                    let case = (item.notice.category == Category::Notification).then(|| chat::case_from_link(&item.notice.link)).flatten();
-                    match ChatTab::of_category(item.notice.category).and_then(|_| chat::target_from_link(&item.notice.link)) {
-                        Some(target) => open_chat = Some(target),
-                        // Hồ sơ quy trình: xử lý ngay trong khung (giai đoạn 2).
-                        None if case.is_some() => open_case = case,
-                        None => open = link_url(&inner.cfg.base_url, &item.notice.link),
+                    // Mọi thông báo xử lý ngay trong trợ lý (mục 6): tab chat đúng đoạn, hoặc trang xử lý trong khung; chỉ loại không nhúng
+                    // được mới mở trình duyệt.
+                    match route::route(&item.notice.link) {
+                        NoticeRoute::Chat(target) => open_chat = Some(target),
+                        NoticeRoute::Page(page) => open_case = Some(page),
+                        NoticeRoute::Meeting(code) => open_meeting = Some(code),
+                        NoticeRoute::Browser => open = link_url(&inner.cfg.base_url, &item.notice.link),
                     }
                 }
                 state.store.mark_read(&id);
@@ -1097,6 +1161,19 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             }
             Command::Connection(connected) => state.connected = connected,
             Command::ResetWindows => state.windows.clear(),
+            Command::Search(category, query) => {
+                if query.is_empty() {
+                    state.searches.remove(&category);
+                } else {
+                    state.searches.insert(category, query);
+                }
+                state.windows.insert(category, PAGE);
+            }
+            // Đang tìm: chỉ nới cửa sổ trên kết quả cục bộ (không hỏi server trang cũ hơn).
+            Command::More(category) if state.searches.contains_key(&category) => {
+                let widened = state.window(category) + PAGE;
+                state.windows.insert(category, widened);
+            }
             Command::More(category) => {
                 let count = state.store.count(category);
                 let widened = (state.window(category) + PAGE).min(count + PAGE);
@@ -1155,11 +1232,11 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 let reading = chat_target.is_some()
                     && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
                 if !reading && policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
-                    let case = (notice.category == Category::Notification).then(|| chat::case_from_link(&notice.link)).flatten();
-                    let target = match (chat_target, case) {
-                        (Some(target), _) => ToastTarget::Chat(target),
-                        (None, Some(instance_id)) => ToastTarget::Case(instance_id),
-                        (None, None) => ToastTarget::Link(notice.link.clone()),
+                    let target = match route::route(&notice.link) {
+                        NoticeRoute::Chat(target) => ToastTarget::Chat(target),
+                        NoticeRoute::Page(page) => ToastTarget::Case(page),
+                        NoticeRoute::Meeting(code) => ToastTarget::Meeting(code),
+                        NoticeRoute::Browser => ToastTarget::Link(notice.link.clone()),
                     };
                     toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target });
                 }
@@ -1209,9 +1286,16 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     state.chat_active = Some(target);
                     state.chat_page_visible = visible;
                 }
-                BridgeMessage::OpenExternal(url) => match chat::external_url(&inner.cfg.base_url, &url) {
-                    Some(url) => open = Some(url),
-                    None => log::warn("bỏ qua yêu cầu mở địa chỉ không hợp lệ từ trang chat"),
+                // Liên kết ERP từ trang (chat, trang xử lý): mở NGAY TRONG TRỢ LÝ nếu định tuyến được (đoạn chat, trang xử lý), còn lại
+                // trình duyệt.
+                BridgeMessage::OpenExternal(url) => match route::relative_to(&inner.cfg.base_url, &url).map(|link| route::route_link(&link)) {
+                    Some(NoticeRoute::Chat(target)) => open_chat = Some(target),
+                    Some(NoticeRoute::Page(page)) => open_case = Some(page),
+                    Some(NoticeRoute::Meeting(code)) => open_meeting = Some(code),
+                    _ => match chat::external_url(&inner.cfg.base_url, &url) {
+                        Some(url) => open = Some(url),
+                        None => log::warn("bỏ qua yêu cầu mở địa chỉ không hợp lệ từ trang chat"),
+                    },
                 },
                 BridgeMessage::SessionExpired => {
                     let target = state.chat_active.clone().unwrap_or_else(|| ChatTarget::tab(ChatTab::Internal));
@@ -1221,14 +1305,28 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     return;
                 }
                 // `work-detail` do app (khung) xử lý, không đổi dữ liệu của bộ điều phối.
-                BridgeMessage::Ready | BridgeMessage::Back | BridgeMessage::WorkDetail { .. } => {}
+                // `doc-drag` chỉ được app (khung) chuyển giữa hai trang, không bao giờ vào bộ điều phối.
+                // `assistant` (tab Trợ lý AI có hay không) chỉ đổi giao diện của khung.
+                // `log` do app ghi thẳng vào nhật ký.
+                BridgeMessage::Ready
+                | BridgeMessage::Back
+                | BridgeMessage::WorkDetail { .. }
+                | BridgeMessage::DocDrag { .. }
+                | BridgeMessage::Assistant { .. }
+                | BridgeMessage::Call { .. }
+                // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
+                | BridgeMessage::Meeting { .. }
+                | BridgeMessage::Log { .. } => {}
                 // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
                 BridgeMessage::CaseDone { instance_id, action } => {
                     let ids: Vec<String> = state
                         .store
                         .list_window(Category::Notification, usize::MAX)
                         .into_iter()
-                        .filter(|item| chat::case_from_link(&item.notice.link).as_deref() == Some(instance_id.as_str()))
+                        .filter(|item| match route::route(&item.notice.link) {
+                            NoticeRoute::Page(page) => route::case_of_page(&page).as_deref() == Some(instance_id.as_str()),
+                            _ => false,
+                        })
                         .map(|item| item.notice.id.clone())
                         .collect();
                     for id in ids {
@@ -1296,6 +1394,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::SetShake(enabled) => state.settings.shake = enabled,
             Command::SaveBubble(place) => state.settings.bubble = Some(place),
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
+            Command::SavePanes(layout) => state.settings.panes = layout,
             Command::SaveDetailRatio(ratio) => state.settings.detail_ratio = Some(crate::split::detail_ratio(Some(ratio))),
             Command::CheckUpdate => {
                 if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
@@ -1336,6 +1435,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     }
     if let Some(instance_id) = open_case {
         inner.deps.platform.open_case(&instance_id);
+    }
+    if let Some(code) = open_meeting {
+        inner.deps.platform.open_meeting(&code);
     }
     for toast in toasts {
         inner.deps.platform.toast(toast);
@@ -1612,6 +1714,40 @@ mod tests {
             }
         }
         State::new(store, Settings::default(), true)
+    }
+
+    #[test]
+    fn tim_kiem_cuc_bo_tren_toan_kho_va_loc_loai_trang_thai() {
+        let mut state = seeded(&[(Category::Notification, 70)]);
+        // Đổi vài mục thành đơn nhân sự có tên riêng; mục cũ nhất (ngoài cửa sổ 30) cũng phải tìm được.
+        for (i, title) in [(0u64, "Đơn nghỉ phép của Nguyễn Văn Đức"), (65, "Phiếu chi tạm ứng của Đức"), (69, "Hợp đồng sắp hết hạn")] {
+            let id = format!("notification-{i}");
+            let link = if i == 65 { "/modules/finance/payments/1" } else { "/modules/hrm/requests?request=1" };
+            let notice = Notice { id: id.clone(), category: Category::Notification, title: title.into(), body: String::new(), link: link.into(), occurred_at: clock::iso_from_secs(1_790_000_000 + i), alert: false, read: false };
+            state.store.clear_id_for_test(&id);
+            state.store.insert(notice, 1);
+        }
+        state.store.mark_read("notification-0");
+        let query = |text: &str, kind: Option<&str>, read: search::ReadFilter| search::Query { text: text.into(), kind: kind.map(str::to_owned), read };
+        state.searches.insert(Category::Notification, query("duc", None, search::ReadFilter::All));
+        let view = category_view(&state, Category::Notification);
+        assert_eq!(view.items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), vec!["Phiếu chi tạm ứng của Đức", "Đơn nghỉ phép của Nguyễn Văn Đức"]);
+        assert_eq!(view.search.as_ref().map(|s| s.matches), Some(2));
+        assert!(!view.has_more);
+        assert_eq!(view.unread, 69, "số chưa đọc vẫn tính trên toàn kho");
+        state.searches.insert(Category::Notification, query("duc", Some("hrm"), search::ReadFilter::All));
+        assert_eq!(category_view(&state, Category::Notification).items.len(), 1);
+        state.searches.insert(Category::Notification, query("duc", None, search::ReadFilter::Unread));
+        assert_eq!(category_view(&state, Category::Notification).items[0].kind, "finance");
+        // Bộ lọc loại chỉ có loại đang có trong kho.
+        let kinds: Vec<_> = category_view(&state, Category::Notification).kinds.iter().map(|k| (k.id, k.count)).collect();
+        assert_eq!(kinds, vec![("hrm", 2), ("finance", 1), ("other", 67)]);
+        // Kết quả nhiều: cửa sổ 30, nới thêm khi cuộn; bỏ lọc thì về danh sách thường.
+        state.searches.insert(Category::Notification, query("", Some("other"), search::ReadFilter::All));
+        let view = category_view(&state, Category::Notification);
+        assert_eq!((view.items.len(), view.has_more), (30, true));
+        state.searches.clear();
+        assert!(category_view(&state, Category::Notification).search.is_none());
     }
 
     #[test]

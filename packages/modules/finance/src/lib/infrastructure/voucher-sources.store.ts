@@ -22,7 +22,7 @@ import {
   type FinanceVoucherSource,
   type FinanceVoucherSourceStatus,
 } from '@enterprise-platform/contracts-finance';
-import { can, canApprove, canDeleteVoucher, type FinanceActor } from '../domain/finance.access.js';
+import { can, canApprove, canDeleteVoucher, withoutBalances, type FinanceActor } from '../domain/finance.access.js';
 import { FinanceError, conflict, forbidden, invalid, invalidMany, notFound } from '../domain/finance.error.js';
 import { FINANCE_SYSTEM_ACTOR_ID } from '../domain/procedure-attributes.js';
 import { isValidDate, type NormalizedVoucher } from '../domain/voucher.rules.js';
@@ -947,5 +947,6 @@ export async function sourceReversalCheck(db: Db, tenantId: string, instanceId: 
     | undefined;
   if (!voucher || voucher.status !== 'APPROVED') return { allowed: true };
   const blocker = await reversalBlocker(db, tenantId, voucher);
-  return blocker ? { allowed: false, reason: `${blocker} Mở khoá sổ hoặc bổ sung số dư rồi huỷ hiệu lực lại.` } : { allowed: true };
+  // Quy trình hiện lý do cho người huỷ hồ sơ, chưa chắc được xem số dư.
+  return blocker ? { allowed: false, reason: `${withoutBalances(blocker)} Mở khoá sổ hoặc bổ sung số dư rồi huỷ hiệu lực lại.` } : { allowed: true };
 }

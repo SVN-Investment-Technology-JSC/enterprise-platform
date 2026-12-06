@@ -2,6 +2,7 @@
 
 import { ASSISTANT_MESSAGE, isAssistantFrameMessage, type AssistantAsk } from '@enterprise-platform/contracts-assistant';
 import { AppIcon, authFetch, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { useGlobalContextMenu } from '@enterprise-platform/shared-ui/context-menu';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './assistant-launcher.module.scss';
 import { ASSISTANT_MODULE_KEY } from './launcher-only-modules';
@@ -102,6 +103,9 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
     );
   });
   useEffect(() => () => clearTimeout(refreshTimer.current), []);
+
+  // Menu chuột phải ở mọi trang: mở Trợ lý (chỉ khi tenant bật phân hệ Trợ lý).
+  useGlobalContextMenu(() => (enabled ? [{ id: 'assistant-open', label: 'Hỏi Trợ lý', shortcut: 'Ctrl+/', onSelect: openAssistant }] : null));
 
   useEffect(() => {
     let active = true;

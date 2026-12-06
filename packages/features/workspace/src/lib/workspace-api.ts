@@ -86,6 +86,11 @@ import type {
   ProjectCodePreview,
   ProjectCodeSettings,
   SaveWorkspaceLabelSettingsRequest,
+  CustomReportDocument,
+  CustomReportListItem,
+  CustomReportParams,
+  CustomReportSettingsView,
+  SaveCustomReportSettingsRequest,
   WorkspaceLabelSettingsView,
   ProjectTypeOption,
   RecurrenceScope,
@@ -821,15 +826,18 @@ export const completeUpload = (id: string, versionId: string, body: CompleteUplo
     body: JSON.stringify(body),
   });
 
-/** `preview`: URL mở ngay trong trình duyệt, nhật ký ghi là "xem". */
+/**
+ * `preview`: URL mở ngay trong trình duyệt, nhật ký ghi là "xem". `pdf`: bản PDF do máy chủ chuyển từ tệp Office đời cũ (.doc, .xls,
+ * .ppt...); chưa bật chuyển đổi hoặc chuyển lỗi thì ném lỗi tiếng Việt của máy chủ.
+ */
 export const getDownloadTicket = (
   id: string,
   versionId?: string,
-  mode: 'download' | 'preview' = 'download',
+  mode: 'download' | 'preview' | 'pdf' = 'download',
 ) => {
   const query = new URLSearchParams();
   if (versionId) query.set('versionId', versionId);
-  if (mode === 'preview') query.set('mode', 'preview');
+  if (mode === 'preview' || mode === 'pdf') query.set('mode', mode);
   const suffix = query.toString() ? `?${query}` : '';
   return request<DownloadTicket>(`/documents/${id}/download${suffix}`, { cache: 'no-store' });
 };
@@ -1271,6 +1279,31 @@ export const loadLabelSettings = () =>
 
 export const saveLabelSettings = (body: SaveWorkspaceLabelSettingsRequest) =>
   request<WorkspaceLabelSettingsView>('/label-settings', { method: 'PUT', body: JSON.stringify(body) });
+
+/** Báo cáo riêng của công ty (đã bật cho tenant và người dùng được xem); nội dung từng báo cáo do server dựng. */
+export const loadCustomReports = async () =>
+  (await request<{ items: readonly CustomReportListItem[] }>('/custom-reports', { cache: 'no-store' })).items;
+
+export const loadCustomReport = (key: string, params: CustomReportParams = {}) => {
+  const query = new URLSearchParams();
+  if (params.from) query.set('from', params.from);
+  if (params.to) query.set('to', params.to);
+  if (params.projectIds) query.set('projectIds', params.projectIds);
+  if (params.groups) query.set('groups', params.groups);
+  if (params.statuses) query.set('statuses', params.statuses);
+  if (params.latest) query.set('latest', params.latest);
+  if (params.projectFrom) query.set('projectFrom', params.projectFrom);
+  if (params.projectTo) query.set('projectTo', params.projectTo);
+  if (params.userId) query.set('userId', params.userId);
+  const suffix = query.toString() ? `?${query}` : '';
+  return request<CustomReportDocument>(`/custom-reports/${encodeURIComponent(key)}${suffix}`, { cache: 'no-store' });
+};
+
+export const loadCustomReportSettings = () =>
+  request<CustomReportSettingsView>('/custom-report-settings', { cache: 'no-store' });
+
+export const saveCustomReportSettings = (body: SaveCustomReportSettingsRequest) =>
+  request<CustomReportSettingsView>('/custom-report-settings', { method: 'PUT', body: JSON.stringify(body) });
 
 /** Mã dự kiến của dự án sắp tạo trong nhóm `projectType`; số thật được cấp khi lưu. */
 export const previewProjectCode = (projectType?: string) =>

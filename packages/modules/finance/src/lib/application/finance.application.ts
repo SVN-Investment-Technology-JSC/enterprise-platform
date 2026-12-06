@@ -42,6 +42,7 @@ import {
   type SaveFinanceVoucherRequest,
 } from '@enterprise-platform/contracts-finance';
 import {
+  balanceMessageFor,
   can,
   canApprove,
   canDeleteVoucher,
@@ -424,7 +425,9 @@ export class FinanceApplication {
       missingFields: voucherMissingFields(row, settings.requireAllocation),
       duplicates: (await possibleDuplicates(db, actor.tenantId, actor, [row])).get(String(row.id)),
     };
-    const procedure = summary.approvalMode === 'PROCEDURE' ? await procedureView(db, actor.tenantId, id, actor.userId) : null;
+    const message = (text: string | null) => text && balanceMessageFor(actor, text);
+    const progress = summary.approvalMode === 'PROCEDURE' ? await procedureView(db, actor.tenantId, id, actor.userId) : null;
+    const procedure = progress && { ...progress, lastError: message(progress.lastError) };
     const approver = canApprove(actor, kind);
     const unposted = summary.status === 'DRAFT' || summary.status === 'PENDING' || summary.status === 'REJECTED';
     const bindingMode =
@@ -478,6 +481,7 @@ export class FinanceApplication {
             selfBlocked && decision.canAct ? false : decision.canAct,
             selfBlocked && decision.canAct ? 'Không được tự ghi sổ phiếu do mình đề nghị.' : decision.reason,
           ),
+          reversalError: message(optStr(sourceRow.reversal_error)),
           requestedBy: requester?.userId ?? null,
           requestedByName: requester?.name ?? null,
         };
@@ -539,7 +543,7 @@ export class FinanceApplication {
       invoices: record.invoices.map(mapInvoice),
       relatedProjects: record.related.map(mapRelatedProject),
       attachments: record.attachments.map(mapAttachment),
-      events: record.events.map(mapEvent),
+      events: record.events.map(mapEvent).map((event) => ({ ...event, note: message(event.note) })),
       posted: Boolean(row.posted_at),
       procedure,
       source,

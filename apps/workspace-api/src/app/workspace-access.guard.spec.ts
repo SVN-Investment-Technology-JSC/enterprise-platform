@@ -79,6 +79,23 @@ describe('workspace module capabilities', () => {
     expect(plain.request.workspaceActor).toMatchObject({ canAdminProjects: false });
   });
 
+  it('workspace.report.all chỉ mở rộng phạm vi đọc báo cáo riêng, không thành quản trị dự án hay ghi', async () => {
+    const read = setup(['workspace.report.all'], '/custom-reports/savina-du-an', 'GET');
+    await expect(read.guard.canActivate(read.context)).resolves.toBe(true);
+    expect(read.request.workspaceActor).toMatchObject({
+      canViewAllReports: true,
+      canAdminProjects: false,
+      canManage: false,
+      canWriteTasks: false,
+      isTenantAdmin: false,
+    });
+    const write = setup(['workspace.report.all'], '/projects');
+    await expect(write.guard.canActivate(write.context)).rejects.toMatchObject({ status: 403 });
+    const plain = setup(['workspace.read', 'workspace.manage'], '/custom-reports/savina-du-an', 'GET');
+    await plain.guard.canActivate(plain.context);
+    expect(plain.request.workspaceActor).toMatchObject({ canViewAllReports: false });
+  });
+
   it('xóa tài liệu được phép khi cấp đích danh hoặc là quản trị tenant', async () => {
     const granted = setup(['workspace.read', 'workspace.document.delete'], '/documents/1', 'DELETE');
     await expect(granted.guard.canActivate(granted.context)).resolves.toBe(true);

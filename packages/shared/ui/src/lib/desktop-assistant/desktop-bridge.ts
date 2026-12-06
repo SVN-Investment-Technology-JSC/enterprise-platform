@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { SESSION_EXPIRED_EVENT } from '../auth-fetch';
+import { parseDocumentDrag } from '../document-drag-payload';
 
 /**
  * Cầu nối giữa các trang của trợ lý máy tính (`/desktop/chat`, `/modules/procedure/desktop/xu-ly/<id>`) và app (WebView2), hợp đồng
@@ -9,8 +10,8 @@ import { SESSION_EXPIRED_EVENT } from '../auth-fetch';
  * và hai hook dùng chung (chặn liên kết ra ngoài, báo phiên hết hạn).
  */
 
-/** Hai tab của cửa sổ chat theo hợp đồng (khác tên nội bộ `messages`/`work` của khung chat web). */
-export type DesktopChatTab = 'internal' | 'work';
+/** Các tab của cửa sổ chat theo hợp đồng (khác tên nội bộ `messages`/`work` của khung chat web); `assistant` = Trợ lý AI. */
+export type DesktopChatTab = 'internal' | 'work' | 'assistant';
 
 export interface DesktopChatTarget {
   readonly tab: DesktopChatTab;
@@ -41,7 +42,24 @@ export type DesktopBridgeOutbound =
    * Trang chat (5k): cuộc chat công việc đang chọn ứng với MỘT công việc (id công việc, không phải id kênh/dự án) thì app hiện khung
    * chi tiết công việc bên trái; `null` khi bỏ chọn, đổi sang chat nội bộ hoặc chọn chat chung của dự án (không có công việc).
    */
-  | { readonly type: 'work-detail'; readonly workItemId: string | null };
+  | { readonly type: 'work-detail'; readonly workItemId: string | null }
+  /**
+   * Đang kéo (hoặc thôi kéo: `payload: null`) một tài liệu `ep-doc:<dự án>:<tài liệu>` từ trang này; app chuyển cho trang bên kia để ô soạn
+   * của nó nhận được cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
+   */
+  | { readonly type: 'doc-drag'; readonly payload: string | null }
+  /** Trang chat: tenant có phân hệ Trợ lý hay không (gửi sau `ready`, khi biết); app hiện/ẩn tab Trợ lý AI. */
+  | { readonly type: 'assistant'; readonly available: boolean }
+  /**
+   * Cuộc gọi (5m): `incoming` có cuộc gọi đến đang đổ chuông (app hiện cửa sổ chat lên trước và báo), `active` đang trong cuộc gọi (app
+   * không tự thu cửa sổ khi bấm ra ngoài), `idle` không còn cuộc gọi nào. Kèm tên người gọi để app hiện trong thông báo.
+   */
+  | { readonly type: 'call'; readonly state: 'incoming' | 'active' | 'idle'; readonly from?: string }
+  /**
+   * Một dòng chẩn đoán cho nhật ký của app (`%LOCALAPPDATA%\SVN ERP Assistant\assistant.log`): xem trước tệp lỗi, kéo thả… Không gửi URL ký,
+   * tên người, nội dung tệp; app vẫn che truy vấn của URL và cắt 300 ký tự.
+   */
+  | { readonly type: 'log'; readonly level: 'info' | 'warn'; readonly message: string };
 
 /** App → trang. */
 export type DesktopBridgeInbound =
@@ -51,7 +69,9 @@ export type DesktopBridgeInbound =
    * Đồng bộ ngược khung chi tiết công việc (5k): app đã đóng khung bên trái (người dùng bấm X ở đó) thì gửi `workItemId: null` để nút
    * "Xem chi tiết công việc" ở dòng của trang trở lại trạng thái đóng; id thì trang coi khung đang hiện chi tiết công việc đó.
    */
-  | { readonly type: 'work-detail'; readonly workItemId: string | null };
+  | { readonly type: 'work-detail'; readonly workItemId: string | null }
+  /** Trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`null`); xem `document-drag.ts`. */
+  | { readonly type: 'doc-drag'; readonly payload: string | null };
 
 /** Phần của WebView2 mà trang dùng (`window.chrome.webview`). */
 export interface DesktopHost {
@@ -120,6 +140,11 @@ export function postToHost(host: DesktopHost | undefined, message: DesktopBridge
   }
 }
 
+/** Ghi một dòng vào nhật ký của trợ lý máy tính (chỉ khi trang chạy trong app; trình duyệt thường thì không làm gì). */
+export function logToHost(level: 'info' | 'warn', message: string, host: DesktopHost | undefined = getDesktopHost()): void {
+  postToHost(host, { type: 'log', level, message: message.slice(0, 300) });
+}
+
 /** Kiểm tin app gửi; sai dạng thì `null` (bỏ qua). */
 export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
   let value = data;
@@ -136,6 +161,11 @@ export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
   if (record['type'] === 'visibility') {
     return typeof record['visible'] === 'boolean' ? { type: 'visibility', visible: record['visible'] } : null;
   }
+  if (record['type'] === 'doc-drag') {
+    const raw = record['payload'];
+    if (raw === null || raw === undefined || raw === '') return { type: 'doc-drag', payload: null };
+    return typeof raw === 'string' && parseDocumentDrag(raw) ? { type: 'doc-drag', payload: raw } : null;
+  }
   if (record['type'] === 'work-detail') {
     const raw = record['workItemId'];
     if (raw === null || raw === '') return { type: 'work-detail', workItemId: null };
@@ -143,7 +173,8 @@ export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
     return id ? { type: 'work-detail', workItemId: id } : null;
   }
   if (record['type'] === 'open') {
-    const tab = record['tab'] === 'work' ? 'work' : record['tab'] === 'internal' ? 'internal' : null;
+    const tab: DesktopChatTab | null =
+      record['tab'] === 'work' ? 'work' : record['tab'] === 'internal' ? 'internal' : record['tab'] === 'assistant' ? 'assistant' : null;
     const conversation = cleanId(record['conversation']);
     const work = cleanId(record['work']);
     // Thiếu tab thì suy từ id kèm theo.
@@ -167,13 +198,14 @@ export interface DesktopChatLocation {
   readonly expired: boolean;
 }
 
-/** Đọc `?tab=internal|work&conversation=<id>&work=<id>&embed=1&expired=1`. Tham số lạ hay id sai dạng thì bỏ. */
+/** Đọc `?tab=internal|work|assistant&conversation=<id>&work=<id>&embed=1&expired=1`. Tham số lạ hay id sai dạng thì bỏ. */
 export function parseChatLocation(search: string): DesktopChatLocation {
   const params = new URLSearchParams(search);
   const conversation = cleanId(params.get('conversation'));
   const work = cleanId(params.get('work'));
   const rawTab = params.get('tab');
-  const tab: DesktopChatTab = rawTab === 'work' ? 'work' : rawTab === 'internal' ? 'internal' : work && !conversation ? 'work' : 'internal';
+  const tab: DesktopChatTab =
+    rawTab === 'work' ? 'work' : rawTab === 'internal' ? 'internal' : rawTab === 'assistant' ? 'assistant' : work && !conversation ? 'work' : 'internal';
   return {
     target: { tab, ...(tab === 'internal' && conversation ? { conversation } : {}), ...(tab === 'work' && work ? { work } : {}) },
     embed: params.get('embed') === '1',
@@ -280,9 +312,16 @@ function isFileWindowOpen(href: string, origin: string): boolean {
  * code tạo thẻ `<a>` rồi bấm thì để WebView tự tải. Thả tệp ra ngoài vùng nhận thả bị chặn để WebView không mở tệp thay trang.
  * `host` vắng (trình duyệt thường) thì không làm gì.
  */
-export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChatTarget?: (target: DesktopChatTarget) => void): void {
+export function useDesktopLinkGuard(
+  host: DesktopHost | null | undefined,
+  onChatTarget?: (target: DesktopChatTarget) => void,
+  /** Cách phân loại liên kết (mặc định `classifyLink`); trang phân hệ nhúng (`desktop-embed.ts`) cho điều hướng trong khung. */
+  classify: (href: string, origin: string) => LinkAction = classifyLink,
+): void {
   const chatTarget = useRef(onChatTarget);
   chatTarget.current = onChatTarget;
+  const classifyRef = useRef(classify);
+  classifyRef.current = classify;
   useEffect(() => {
     if (!host) return undefined;
     const origin = window.location.origin;
@@ -297,7 +336,7 @@ export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChat
       const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!anchor || anchor.hasAttribute('download')) return;
       const href = anchor.getAttribute('href') ?? '';
-      if (handle(classifyLink(href, origin))) event.preventDefault();
+      if (handle(classifyRef.current(href, origin))) event.preventDefault();
     };
     const originalOpen = window.open;
     window.open = ((url?: string | URL, target?: string, features?: string) => {
@@ -305,7 +344,14 @@ export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChat
       const href = String(url);
       // Tệp xem/tải: để WebView mở thật, app quyết định (cửa sổ xem trong app hoặc hộp Lưu) thay vì đẩy ra trình duyệt.
       if (isFileWindowOpen(href, origin)) return originalOpen.call(window, href, target, features);
-      handle(classifyWindowOpen(href, origin));
+      const action = isSignedFileUrl(href) ? ({ kind: 'ignore' } as const) : classifyRef.current(href, origin);
+      // Trang trong khung (phân hệ nhúng): `window.open` tới trang ERP khác vẫn nhờ app mở (app định tuyến), không mở cửa sổ mới.
+      if (action.kind === 'ignore') {
+        const fallback = classifyWindowOpen(href, origin);
+        if (fallback.kind !== 'ignore') handle(fallback);
+        return null;
+      }
+      handle(action);
       return null;
     }) as typeof window.open;
     const onDragOver = (event: DragEvent) => {

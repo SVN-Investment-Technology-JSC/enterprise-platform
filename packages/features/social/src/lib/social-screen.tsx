@@ -206,7 +206,7 @@ export function SocialScreen() {
       case 'saved':
         return <SavedView />;
       case 'pending':
-        return <PendingView />;
+        return <PendingView tab={route.tab} reportId={route.reportId} />;
       case 'scheduled':
         return <ScheduledView />;
       case 'profile':

@@ -23,6 +23,8 @@ import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
 import { directDisplayName, useContactAlias } from './contact-aliases';
 import { ChatReminders, type ReminderDraft } from './chat-reminders';
 import { coreReminderAdapter } from './chat-reminders-api';
+import { CallButtons } from './call/call-button';
+import { CallCardView } from './call/call-card';
 import { ConversationAvatar } from './conversation-avatar';
 import { ConversationInfoPanel } from './conversation-info';
 import { ForwardDialog } from './forward-dialog';
@@ -257,6 +259,21 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
 
   // Tín hiệu của chính cuộc này: tải lại trang mới nhất (gộp các tín hiệu liền nhau).
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Cuộc gọi của hội thoại này kết thúc: máy chủ ghi thẻ cuộc gọi chậm hơn một nhịp và người gọi KHÔNG nhận `core.chat.changed` cho tin đó,
+  // nên tải lại hai lần (sau 1,5 s và 4 s) để thẻ hiện ra mà không phải thoát ra vào lại.
+  const callTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(
+    () => () => {
+      for (const timer of callTimers.current) clearTimeout(timer);
+    },
+    [],
+  );
+  useRealtimeEvent('call.state', (event) => {
+    const state = event.data as { conversationId?: string; status?: string };
+    if (state.status !== 'ended' || state.conversationId !== id) return;
+    for (const timer of callTimers.current) clearTimeout(timer);
+    callTimers.current = [1_500, 4_000].map((delay) => setTimeout(() => void loadLatest(), delay));
+  });
   useRealtimeEvent(
     'core.chat.changed',
     (event) => {
@@ -623,6 +640,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               {subtitle}
             </span>
           </div>
+          <CallButtons conversation={conversation} title={title} />
           <ChatReminders
             adapter={reminderAdapter}
             open={remindersOpen}
@@ -703,6 +721,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                   {event ? systemText(event, nameOf(item.message.senderId), nameOf, conversation.kind) : null}
                 </div>
               );
+            }
+            if (item.kind === 'call') {
+              return <CallCardView key={item.key} message={item.message} card={item.card} me={myId} conversation={conversation} title={title} />;
             }
             const message = item.message;
             const mine = message.senderId.toLowerCase() === myId.toLowerCase();

@@ -1,5 +1,6 @@
 import type {
   CreateHrmPersonnelDecisionPayload,
+  HrmPersonnelDecision,
   UpdateHrmPersonnelDecisionPayload,
 } from '@enterprise-platform/contracts-hrm';
 import {
@@ -35,9 +36,22 @@ import {
   rejectDecision,
   updateDraft,
 } from '../infrastructure/hrm-personnel-decisions.js';
+import {
+  canSeeSalaryFields,
+  keepDecisionSalary,
+  redactDecisionSalary,
+} from '../infrastructure/hrm-salary-visibility.js';
 import { requireUuid } from '../infrastructure/hrm-validation.js';
 
+type HrmContext = Awaited<ReturnType<HrmContextService['getContext']>>;
+
 const meta = (req: Request) => ({ requestId: req.headers['x-request-id'] as string });
+
+/** Cùng luật với hồ sơ nhân viên; lương của chính mình xem ở hồ sơ cá nhân, không ở màn quản lý này. */
+const seesSalary = ({ principal }: HrmContext) => canSeeSalaryFields(principal.permissions, false);
+
+const visible = (context: HrmContext, decision: HrmPersonnelDecision) =>
+  seesSalary(context) ? decision : redactDecisionSalary(decision);
 
 /**
  * Quyết định nhân sự: bổ nhiệm, thăng chức, điều chuyển, kiêm nhiệm, miễn nhiệm.
@@ -59,9 +73,10 @@ export class HrmPersonnelDecisionController {
     @Query('type') type?: string,
     @Query('employeeId') employeeId?: string,
   ) {
-    const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.appointment.read');
+    const context = await this.ctx.getContext(req, 'hrm.appointment.read');
+    const rows = await listDecisions(context.pool, context.tenantId, { status, type, employeeId });
     return {
-      data: await listDecisions(pool, tenantId, { status, type, employeeId }),
+      data: rows.map((row) => visible(context, row)),
       meta: meta(req),
     };
   }
@@ -69,17 +84,19 @@ export class HrmPersonnelDecisionController {
   @Get('personnel-decisions/:id')
   @RequirePermission('hrm.appointment.read')
   async get(@Req() req: Request, @Param('id') id: string) {
-    const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.appointment.read');
-    return { data: mapDecision(await loadDecision(pool, tenantId, id)), meta: meta(req) };
+    const context = await this.ctx.getContext(req, 'hrm.appointment.read');
+    const decision = mapDecision(await loadDecision(context.pool, context.tenantId, id));
+    return { data: visible(context, decision), meta: meta(req) };
   }
 
   @Post('personnel-decisions')
   @RequirePermission('hrm.appointment.manage')
   async create(@Req() req: Request, @Body() body: CreateHrmPersonnelDecisionPayload) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.appointment.manage');
+    const context = await this.ctx.getContext(req, 'hrm.appointment.manage');
+    const { pool, tenantId, principal } = context;
     return {
       // Chỉ ghi lịch sử công tác; không duyệt, không áp dụng sang chức danh, quản lý hay lương.
-      data: await createDecision(pool, tenantId, principal.userId, body, true),
+      data: visible(context, await createDecision(pool, tenantId, principal.userId, body, true)),
       meta: meta(req),
     };
   }
@@ -91,9 +108,11 @@ export class HrmPersonnelDecisionController {
     @Param('id') id: string,
     @Body() body: UpdateHrmPersonnelDecisionPayload,
   ) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.appointment.manage');
+    const context = await this.ctx.getContext(req, 'hrm.appointment.manage');
+    const { pool, tenantId, principal } = context;
+    const changes = seesSalary(context) ? body : keepDecisionSalary(body);
     return {
-      data: await updateDraft(pool, tenantId, principal.userId, id, body),
+      data: visible(context, await updateDraft(pool, tenantId, principal.userId, id, changes)),
       meta: meta(req),
     };
   }
@@ -101,9 +120,13 @@ export class HrmPersonnelDecisionController {
   @Post('personnel-decisions/:id/approve')
   @RequirePermission('hrm.appointment.approve')
   async approve(@Req() req: Request, @Param('id') id: string) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.appointment.approve');
+    const context = await this.ctx.getContext(req, 'hrm.appointment.approve');
+    const { pool, tenantId, principal } = context;
     return {
-      data: await approveDecision(pool, tenantId, principal.userId, id, { org: this.org }),
+      data: visible(
+        context,
+        await approveDecision(pool, tenantId, principal.userId, id, { org: this.org }),
+      ),
       meta: meta(req),
     };
   }
@@ -115,9 +138,13 @@ export class HrmPersonnelDecisionController {
     @Param('id') id: string,
     @Body() body: { reason?: string },
   ) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.appointment.approve');
+    const context = await this.ctx.getContext(req, 'hrm.appointment.approve');
+    const { pool, tenantId, principal } = context;
     return {
-      data: await rejectDecision(pool, tenantId, principal.userId, id, body?.reason),
+      data: visible(
+        context,
+        await rejectDecision(pool, tenantId, principal.userId, id, body?.reason),
+      ),
       meta: meta(req),
     };
   }
@@ -132,7 +159,10 @@ export class HrmPersonnelDecisionController {
     )
       throw new ForbiddenException('Không có quyền hủy quyết định nhân sự');
     return {
-      data: await cancelDecision(context.pool, context.tenantId, context.principal.userId, id),
+      data: visible(
+        context,
+        await cancelDecision(context.pool, context.tenantId, context.principal.userId, id),
+      ),
       meta: meta(req),
     };
   }
@@ -140,9 +170,12 @@ export class HrmPersonnelDecisionController {
   @Post('personnel-decisions/:id/retry-apply')
   @RequirePermission('hrm.appointment.approve')
   async retryApply(@Req() req: Request, @Param('id') id: string) {
-    const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.appointment.approve');
+    const context = await this.ctx.getContext(req, 'hrm.appointment.approve');
     return {
-      data: await applyDecision(pool, tenantId, id, { org: this.org }),
+      data: visible(
+        context,
+        await applyDecision(context.pool, context.tenantId, id, { org: this.org }),
+      ),
       meta: meta(req),
     };
   }
@@ -182,8 +215,12 @@ export class HrmPersonnelDecisionController {
   @RequirePermission('hrm.appointment.read')
   async appointmentContext(@Req() req: Request, @Param('employeeId') employeeId: string) {
     requireUuid(employeeId, 'Nhân viên');
-    const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.appointment.read');
-    return { data: await loadAppointmentContext(pool, tenantId, employeeId), meta: meta(req) };
+    const context = await this.ctx.getContext(req, 'hrm.appointment.read');
+    const current = await loadAppointmentContext(context.pool, context.tenantId, employeeId);
+    return {
+      data: seesSalary(context) ? current : { ...current, salary: null },
+      meta: meta(req),
+    };
   }
 
   /**
@@ -203,21 +240,19 @@ export class HrmPersonnelDecisionController {
     const context = await this.ctx.getContext(req, 'hrm.appointment.manage');
     if (!this.ctx.has(context, 'hrm.appointment.approve'))
       throw new ForbiddenException('Cần quyền duyệt bổ nhiệm để gán chức danh trực tiếp');
-    return {
-      data: await quickAssignPosition(
-        context.pool,
-        context.tenantId,
-        context.principal.userId,
-        {
-          employeeId,
-          toPositionNodeId: String(body?.toPositionNodeId ?? ''),
-          reason: String(body?.reason ?? ''),
-          effectiveDate: body?.effectiveDate,
-          mode: body?.mode === 'CONCURRENT' ? 'CONCURRENT' : 'REPLACE',
-        },
-        { org: this.org },
-      ),
-      meta: meta(req),
-    };
+    const decision = await quickAssignPosition(
+      context.pool,
+      context.tenantId,
+      context.principal.userId,
+      {
+        employeeId,
+        toPositionNodeId: String(body?.toPositionNodeId ?? ''),
+        reason: String(body?.reason ?? ''),
+        effectiveDate: body?.effectiveDate,
+        mode: body?.mode === 'CONCURRENT' ? 'CONCURRENT' : 'REPLACE',
+      },
+      { org: this.org },
+    );
+    return { data: visible(context, decision), meta: meta(req) };
   }
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { Popconfirm, downloadFromUrl, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
+import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, Minus, Plus, X } from 'lucide-react';
 import {
   useCallback,
@@ -27,6 +27,29 @@ interface CachedUrl {
 /** URL ký sẵn của tệp có hạn ngắn: nhớ trong trang tới gần lúc hết hạn để cuộn qua lại không xin lại mỗi lần. */
 const urls = new Map<string, CachedUrl>();
 const inFlight = new Map<string, Promise<string>>();
+/** Bản PDF xem trước của tệp Office đời cũ: cùng cách nhớ, kèm tên `.pdf`. Lỗi không được nhớ (thử lại ở lần bấm sau). */
+const pdfUrls = new Map<string, CachedUrl & { readonly fileName: string }>();
+const pdfInFlight = new Map<string, Promise<{ url: string; fileName: string }>>();
+
+/**
+ * Bản PDF xem trước của tệp Office đời cũ. Máy chủ chuyển ở lần đầu (có thể mất vài giây) rồi lưu lại; hàm này ném lỗi tiếng Việt của
+ * máy chủ khi chưa bật chuyển đổi hoặc chuyển không được.
+ */
+export function attachmentPdfPreview(id: string): Promise<{ url: string; fileName: string }> {
+  const cached = pdfUrls.get(id);
+  if (cached && cached.expiresAt - 30_000 > Date.now()) return Promise.resolve({ url: cached.url, fileName: cached.fileName });
+  const pending = pdfInFlight.get(id);
+  if (pending) return pending;
+  const request = chatApi
+    .attachmentPreview(id)
+    .then((result) => {
+      pdfUrls.set(id, { url: result.url, fileName: result.fileName, expiresAt: Date.parse(result.expiresAt) });
+      return { url: result.url, fileName: result.fileName };
+    })
+    .finally(() => pdfInFlight.delete(id));
+  pdfInFlight.set(id, request);
+  return request;
+}
 
 export function attachmentUrl(id: string, download = false): Promise<string> {
   const key = download ? `${id}:download` : id;
@@ -100,34 +123,51 @@ const toPreviewFile = (attachment: ChatAttachmentView): PreviewFile => ({
   sizeBytes: attachment.sizeBytes,
 });
 
-/** Bản xem trước tươi của tệp chat: ảnh, PDF, video, âm thanh mở inline; Word, Excel, văn bản được tải về trình duyệt để dựng. */
-const resolveChatPreview = async (file: PreviewFile) => ({
-  downloadUrl: await attachmentUrl(file.id),
-  fileName: file.fileName,
-  contentType: file.contentType,
-});
+/**
+ * Bản xem trước tươi của tệp chat: ảnh, PDF, video, âm thanh mở inline; Word, Excel, văn bản được tải về trình duyệt để dựng; Word/Excel/
+ * PowerPoint đời cũ (.doc, .xls, .ppt...) xem qua bản PDF do máy chủ chuyển.
+ */
+const resolveChatPreview = async (file: PreviewFile) => {
+  if (isOfficeConvertible(file.fileName)) {
+    const pdf = await attachmentPdfPreview(file.id);
+    return { downloadUrl: pdf.url, fileName: pdf.fileName, contentType: 'application/pdf' };
+  }
+  return { downloadUrl: await attachmentUrl(file.id), fileName: file.fileName, contentType: file.contentType };
+};
 
 /** Nút "Tải về" trong khung xem trước: xin URL buộc tải xuống rồi lưu thẳng về máy. */
 const downloadChatFile = async (file: PreviewFile) => {
   downloadFromUrl(await attachmentUrl(file.id, true), file.fileName);
 };
 
+/** Tệp nén: không có gì để xem, bấm là tải thẳng về máy. */
+const ARCHIVE_EXTENSIONS = new Set(['zip', 'rar', '7z']);
+
+/** Bấm vào tệp có mở khung xem trước không: mọi tệp trừ tệp nén (khung tự báo loại chưa xem được, kèm nút Tải về). */
+export function opensPreview(attachment: Pick<ChatAttachmentView, 'fileName' | 'contentType'>): boolean {
+  if (previewKindOf(attachment.fileName, attachment.contentType, { convertOffice: true })) return true;
+  return !ARCHIVE_EXTENSIONS.has(extensionOf(attachment.fileName)) && !/zip|rar|7z/i.test(attachment.contentType);
+}
+
 /**
- * Bấm vào tệp trong chat: loại xem được (PDF, Word, Excel, CSV, văn bản, video, âm thanh) mở khung xem trước ngay trong
- * trang, có nút Tải về; loại khác (zip, rar…) tải thẳng về máy. `siblings` là các tệp cùng tin để bấm mũi tên chuyển tệp.
+ * Bấm vào tệp trong chat: mở khung xem trước ngay trong trang, có nút Tải về. Loại xem được (PDF, Word, Excel, CSV, văn bản, ảnh, video,
+ * âm thanh, và Word/Excel/PowerPoint đời cũ qua bản PDF máy chủ chuyển) hiện nội dung; loại chưa xem được hoặc máy chủ chưa bật/chuyển
+ * lỗi hiện lời giải thích + nút Tải về chứ KHÔNG tự tải xuống (trong trợ lý máy tính, tự tải xuống là bật hộp Lưu ngay khi bấm). Riêng tệp nén (zip, rar, 7z) tải thẳng về máy. `siblings` là các tệp
+ * cùng tin để bấm mũi tên chuyển tệp.
  */
 export function useChatFilePreview(): {
   readonly preview: ReactNode;
   readonly open: (attachment: ChatAttachmentView, siblings?: readonly ChatAttachmentView[]) => void;
 } {
-  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile);
+  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile, { convertOffice: true });
   const open = useCallback(
     (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment]) => {
-      if (!previewKindOf(attachment.fileName, attachment.contentType)) {
+      if (!opensPreview(attachment)) {
+        logToHost('info', `Bấm tệp nén .${extensionOf(attachment.fileName) || '?'} trong chat: tải thẳng về máy`);
         void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined);
         return;
       }
-      const list = siblings.filter((item) => item.id === attachment.id || previewKindOf(item.fileName, item.contentType));
+      const list = siblings.filter((item) => item.id === attachment.id || opensPreview(item));
       openPreview(list.map(toPreviewFile), attachment.id);
     },
     [openPreview],

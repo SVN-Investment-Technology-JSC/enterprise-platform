@@ -1,5 +1,16 @@
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
-import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import {
+  CALL_ACCEPT_CLIENT_EVENT,
+  CALL_ADD_CLIENT_EVENT,
+  CALL_DECLINE_CLIENT_EVENT,
+  CALL_END_CLIENT_EVENT,
+  CALL_HEARTBEAT_CLIENT_EVENT,
+  CALL_INVITE_CLIENT_EVENT,
+  CALL_MEETING_JOIN_CLIENT_EVENT,
+  CALL_MODERATE_CLIENT_EVENT,
+  type CallAck,
+  type RealtimeEventEnvelope,
+} from '@enterprise-platform/contracts-realtime';
 import { randomUUID } from 'node:crypto';
 import { Inject, Optional, UnauthorizedException } from '@nestjs/common';
 import {
@@ -20,6 +31,7 @@ import {
   type AssistantNotice,
 } from './realtime-assistant';
 import { RealtimeChatTyping } from './realtime-chat-typing';
+import { RealtimeCalls } from './realtime-calls';
 import { RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence } from './realtime-presence';
 import { RealtimeProcedureRooms } from './realtime-procedure-rooms';
@@ -157,6 +169,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @Optional() private readonly socialRooms?: RealtimeSocialRooms,
     @Optional() private readonly coreChatTyping?: RealtimeCoreChatTyping,
     @Optional() private readonly presence?: RealtimePresence,
+    @Optional() private readonly calls?: RealtimeCalls,
   ) {
     this.presence?.attach((tenantId, event) => this.emitRoomEvent(tenantRoom(tenantId), event));
   }
@@ -195,8 +208,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       this.revalidator.watch(client, cookieHeader, principal);
       // Trạng thái trực tuyến là phụ: Valkey chậm hay lỗi không được làm hỏng kết nối.
       // Cửa sổ chat của trợ lý máy tính tự báo (auth.client); chỉ đổi việc có tính là "đang mở web" không (mục 5c), không đổi quyền.
-      const desktopChat = (client.handshake.auth as { client?: unknown } | undefined)?.client === 'desktop-chat';
-      void this.presence?.connected(principal, client.id, { desktopChat }).catch(() => undefined);
+      // `auth.calls`: trang đó đổ chuông cuộc gọi; có thì cuộc gọi đến của người này chỉ đổ chuông ở trợ lý (docs/internal-calls.md).
+      const handshake = client.handshake.auth as { client?: unknown; calls?: unknown } | undefined;
+      const desktopChat = handshake?.client === 'desktop-chat';
+      const desktopCalls = desktopChat && handshake?.calls === true;
+      client.data.desktopCalls = desktopCalls;
+      void this.presence?.connected(principal, client.id, { desktopChat, desktopCalls }).catch(() => undefined);
     } catch {
       this.metrics.authFailed('session');
       client.disconnect(true);
@@ -317,6 +334,78 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
+
+  /**
+   * Cuộc gọi thoại/video của chat nội bộ (xem `realtime-calls.ts`). Chỉ socket web đã xác thực; người gọi/người gửi lấy từ phiên.
+   * Mỗi thao tác trả `CallAck` qua acknowledgement của socket (lỗi thành `{ ok: false, error, message }`, không ném).
+   */
+  @SubscribeMessage(CALL_INVITE_CLIENT_EVENT)
+  async handleCallInvite(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) =>
+      calls.invite(principal, client.id, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
+    );
+  }
+
+  /** Vào họp bằng link (xem `RealtimeCalls.joinMeeting`): ack là trạng thái phòng; thẻ LiveKit xin ở `POST calls/:callId/token`. */
+  @SubscribeMessage(CALL_MEETING_JOIN_CLIENT_EVENT)
+  async handleMeetingJoin(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) =>
+      calls.joinMeeting(principal, client.id, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
+    );
+  }
+
+  @SubscribeMessage(CALL_ACCEPT_CLIENT_EVENT)
+  async handleCallAccept(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) => calls.accept(principal, client.id, body, this.callEmitter()));
+  }
+
+  @SubscribeMessage(CALL_DECLINE_CLIENT_EVENT)
+  async handleCallDecline(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) => calls.decline(principal, body, this.callEmitter()));
+  }
+
+  @SubscribeMessage(CALL_END_CLIENT_EVENT)
+  async handleCallEnd(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) => calls.end(principal, body, this.callEmitter()));
+  }
+
+  @SubscribeMessage(CALL_ADD_CLIENT_EVENT)
+  async handleCallAdd(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) =>
+      calls.add(principal, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
+    );
+  }
+
+  @SubscribeMessage(CALL_MODERATE_CLIENT_EVENT)
+  async handleCallModerate(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) => calls.moderate(principal, body, this.callEmitter()));
+  }
+
+  @SubscribeMessage(CALL_HEARTBEAT_CLIENT_EVENT)
+  async handleCallHeartbeat(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) => calls.heartbeat(principal, body));
+  }
+
+  private async callAction(
+    client: Socket,
+    run: (calls: RealtimeCalls, principal: TenantUserPrincipal) => Promise<CallAck>,
+  ): Promise<CallAck> {
+    const principal = client.data.principal as TenantUserPrincipal | undefined;
+    if (!principal || !this.authenticatedSockets.has(client.id)) {
+      return { ok: false, error: 'forbidden', message: 'Phiên đăng nhập không hợp lệ.' };
+    }
+    if (!this.calls) return { ok: false, error: 'not_supported', message: 'Tính năng gọi chưa bật.' };
+    try {
+      return await run(this.calls, principal);
+    } catch {
+      return { ok: false, error: 'unavailable', message: 'Chưa xử lý được cuộc gọi, vui lòng thử lại.' };
+    }
+  }
+
+  private callEmitter() {
+    return { user: (event: RealtimeEventEnvelope) => this.emitUserEvent(event) };
+  }
+
   /**
    * Xin vào phòng của một hồ sơ quy trình (khi người dùng mở hồ sơ).
    *
@@ -435,6 +524,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.socialRooms?.forget(client.id);
     this.typing?.forget(client.id);
     this.coreChatTyping?.forget(client.id);
+    void this.calls?.forgetSocket(client.id, this.callEmitter()).catch(() => undefined);
+    // Trợ lý (nơi đang đổ chuông thay web) mất kết nối: nếu không nối lại ngay thì web phải đổ chuông.
+    const principal = client.data?.principal as TenantUserPrincipal | undefined;
+    if (client.data?.desktopCalls === true && principal) this.calls?.desktopLeft(principal.tenantId, principal.userId, this.callEmitter());
     void this.presence?.disconnected(client.id).catch(() => undefined);
     this.revalidator.unwatch(client);
     if (this.authenticatedSockets.delete(client.id)) {

@@ -2250,8 +2250,11 @@ export interface DownloadTicket {
   readonly contentType: string;
 }
 
-/** `download` tải tệp về; `preview` mở ngay trong trình duyệt để xem trước. */
-export type DownloadMode = 'download' | 'preview';
+/**
+ * `download` tải tệp về; `preview` mở ngay trong trình duyệt để xem trước; `pdf` là bản PDF do máy chủ chuyển từ tệp Office đời cũ
+ * (.doc, .xls, .ppt, .pptx, .odt, .ods, .odp, .rtf) để xem trước, kèm `fileName` đổi đuôi `.pdf` và `contentType` `application/pdf`.
+ */
+export type DownloadMode = 'download' | 'preview' | 'pdf';
 
 /* =========================================================================
    CÔNG VIỆC CỦA TÔI (P6)

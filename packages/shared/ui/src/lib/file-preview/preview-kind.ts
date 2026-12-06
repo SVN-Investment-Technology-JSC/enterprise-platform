@@ -21,6 +21,59 @@ export const PREVIEW_MAX_BYTES: Partial<Record<PreviewKind, number>> = {
   text: 5 * MB,
 };
 
+/**
+ * PDF, ảnh, video, âm thanh được tải bytes về rồi hiện bằng URL `blob:` đúng loại (xem `file-preview-dialog.tsx`) khi không lớn hơn chừng
+ * này; lớn hơn thì trình duyệt mở thẳng URL của kho (mở dần, không giữ cả tệp trong bộ nhớ).
+ */
+export const MEDIA_BLOB_MAX_BYTES: Readonly<Record<'pdf' | 'image' | 'video' | 'audio', number>> = {
+  pdf: 60 * MB,
+  image: 30 * MB,
+  video: 120 * MB,
+  audio: 60 * MB,
+};
+
+const MEDIA_TYPES_BY_EXTENSION: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  ogv: 'video/ogg',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  aac: 'audio/aac',
+};
+
+const MEDIA_FALLBACK: Readonly<Record<'pdf' | 'image' | 'video' | 'audio', string>> = {
+  pdf: 'application/pdf',
+  image: 'image/png',
+  video: 'video/mp4',
+  audio: 'audio/mpeg',
+};
+
+/**
+ * Loại nội dung cho URL `blob:` của bản xem trước: PDF luôn `application/pdf`; loại khác lấy theo đuôi tệp, rồi theo loại máy chủ báo
+ * nếu đúng nhóm (`image/…`, `video/…`, `audio/…`). Loại chung chung (`application/octet-stream`, rỗng) không bao giờ được dùng: nó làm
+ * trình duyệt tải tệp xuống thay vì xem.
+ */
+export function mediaTypeOf(kind: 'pdf' | 'image' | 'video' | 'audio', fileName: string | undefined, contentType?: string): string {
+  if (kind === 'pdf') return 'application/pdf';
+  const byExtension = MEDIA_TYPES_BY_EXTENSION[extensionOf(fileName)];
+  if (byExtension && byExtension.startsWith(`${kind}/`)) return byExtension;
+  const declared = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  if (declared.startsWith(`${kind}/`)) return declared;
+  return MEDIA_FALLBACK[kind];
+}
+
 /** Văn bản thuần chỉ hiện chừng này byte đầu. */
 export const TEXT_PREVIEW_BYTES = 1 * MB;
 
@@ -55,6 +108,25 @@ const EXTENSION_KINDS: Readonly<Record<string, PreviewKind>> = {
   ogg: 'audio',
   aac: 'audio',
 };
+
+/**
+ * Tệp Office đời cũ mà MÁY CHỦ chuyển được sang PDF để xem trước (Gotenberg/LibreOffice, docs/office-preview.md). Khớp
+ * `OFFICE_PREVIEW_EXTENSIONS` của `adapter-storage`; không có docx/xlsx (trình duyệt tự dựng) và tệp nén. Chỉ nơi dùng có đường cấp
+ * bản PDF mới bật (`convertOffice`), nơi khác vẫn coi là tải về.
+ */
+export const OFFICE_PREVIEW_EXTENSIONS: readonly string[] = ['doc', 'xls', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf'];
+/** Tệp nguồn lớn hơn mức này máy chủ không chuyển (khớp `OFFICE_PREVIEW_MAX_BYTES` của `adapter-storage`). */
+export const OFFICE_PREVIEW_MAX_BYTES = 20 * MB;
+
+/** Có thể xem trước bằng cách để máy chủ chuyển sang PDF (theo đuôi tệp). */
+export function isOfficeConvertible(fileName: string | undefined): boolean {
+  return OFFICE_PREVIEW_EXTENSIONS.includes(extensionOf(fileName));
+}
+
+/** Tuỳ chọn nơi dùng: `convertOffice` = nơi này cấp được bản PDF của tệp Office đời cũ (khung hiện "đang chuẩn bị" rồi dựng PDF). */
+export interface PreviewOptions {
+  readonly convertOffice?: boolean;
+}
 
 /** Đuôi tệp mà ta biết rõ là chưa dựng được trong trình duyệt, kèm lời giải thích riêng. */
 const KNOWN_UNSUPPORTED: Readonly<Record<string, string>> = {
@@ -93,9 +165,13 @@ function kindOfContentType(contentType: string | undefined, extension: string): 
   return undefined;
 }
 
-/** Cách xem trước một tệp; rỗng là phải tải về. */
-export function previewKindOf(fileName: string | undefined, contentType?: string): PreviewKind | undefined {
+/**
+ * Cách xem trước một tệp; rỗng là phải tải về. Với `convertOffice`, tệp Office đời cũ (.doc, .xls, .ppt...) cũng xem được: máy chủ
+ * chuyển sang PDF nên loại là `pdf`.
+ */
+export function previewKindOf(fileName: string | undefined, contentType?: string, options?: PreviewOptions): PreviewKind | undefined {
   const extension = extensionOf(fileName);
+  if (options?.convertOffice && isOfficeConvertible(fileName)) return 'pdf';
   if (extension in KNOWN_UNSUPPORTED) return undefined;
   return EXTENSION_KINDS[extension] ?? kindOfContentType(contentType, extension);
 }
@@ -103,6 +179,10 @@ export function previewKindOf(fileName: string | undefined, contentType?: string
 /** Lời báo cho tệp không xem trước được. */
 export function unsupportedMessage(fileName: string | undefined): string {
   return KNOWN_UNSUPPORTED[extensionOf(fileName)] ?? UNSUPPORTED_MESSAGE;
+}
+
+export function officeTooLargeMessage(): string {
+  return `Tệp lớn hơn ${OFFICE_PREVIEW_MAX_BYTES / MB} MB, quá nặng để chuyển thành bản xem trước. Hãy tải về để mở.`;
 }
 
 export function tooLargeMessage(limit: number): string {
@@ -113,11 +193,17 @@ export function tooLargeMessage(limit: number): string {
  * Trả về lời báo nếu tệp đã biết trước là không xem trước được (loại lạ, hoặc dung lượng khai báo quá trần), để khỏi xin
  * URL cho một lần xem không thành. Không có lỗi thì trả `undefined`.
  */
-export function previewBlocker(file: {
-  readonly fileName: string;
-  readonly contentType?: string;
-  readonly sizeBytes?: number;
-}): string | undefined {
+export function previewBlocker(
+  file: {
+    readonly fileName: string;
+    readonly contentType?: string;
+    readonly sizeBytes?: number;
+  },
+  options?: PreviewOptions,
+): string | undefined {
+  if (options?.convertOffice && isOfficeConvertible(file.fileName)) {
+    return file.sizeBytes != null && file.sizeBytes > OFFICE_PREVIEW_MAX_BYTES ? officeTooLargeMessage() : undefined;
+  }
   const kind = previewKindOf(file.fileName, file.contentType);
   if (!kind) return unsupportedMessage(file.fileName);
   const limit = PREVIEW_MAX_BYTES[kind];

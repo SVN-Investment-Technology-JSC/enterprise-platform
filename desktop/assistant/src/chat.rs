@@ -8,11 +8,13 @@ use serde_json::{json, Value};
 
 use crate::model::{link_url, Category};
 
-/// Hai tab chat của trang `/desktop/chat` (`?tab=internal|work`).
+/// Các tab của trang `/desktop/chat` (`?tab=internal|work|assistant`). `Assistant`: tab Trợ lý AI (khung chat của Trợ lý nhúng trong
+/// trang chat, chỉ có khi tenant có phân hệ Trợ lý — trang báo bằng tin `assistant`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatTab {
     Internal,
     Work,
+    Assistant,
 }
 
 impl ChatTab {
@@ -20,6 +22,7 @@ impl ChatTab {
         match self {
             ChatTab::Internal => "internal",
             ChatTab::Work => "work",
+            ChatTab::Assistant => "assistant",
         }
     }
 
@@ -27,15 +30,17 @@ impl ChatTab {
         match text {
             "internal" => Some(ChatTab::Internal),
             "work" => Some(ChatTab::Work),
+            "assistant" => Some(ChatTab::Assistant),
             _ => None,
         }
     }
 
-    /// Mục thông báo tương ứng (để đếm chưa đọc dự phòng khi trang chat chưa báo).
-    pub fn category(self) -> Category {
+    /// Mục thông báo tương ứng (để đếm chưa đọc dự phòng khi trang chat chưa báo). Trợ lý AI không có mục thông báo.
+    pub fn category(self) -> Option<Category> {
         match self {
-            ChatTab::Internal => Category::Chat,
-            ChatTab::Work => Category::WorkChat,
+            ChatTab::Internal => Some(Category::Chat),
+            ChatTab::Work => Some(Category::WorkChat),
+            ChatTab::Assistant => None,
         }
     }
 
@@ -68,6 +73,7 @@ impl ChatTarget {
         match self.tab {
             ChatTab::Internal => self.conversation.as_deref(),
             ChatTab::Work => self.work.as_deref(),
+            ChatTab::Assistant => None,
         }
     }
 }
@@ -174,6 +180,127 @@ pub fn work_detail_message(work_item_id: Option<&str>) -> String {
     json!({ "type": "work-detail", "workItemId": work_item_id }).to_string()
 }
 
+/// Chuỗi kéo thả của một tài liệu Workspace (`ep-doc:<id dự án, có thể rỗng>:<id tài liệu>`, cùng dạng với `shared-ui/document-drag-payload.ts`).
+/// Chỉ nhận đúng dạng này: trang là nơi không tin cậy, app không chuyển chữ lạ cho trang kia.
+pub fn valid_doc_drag(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("ep-doc:") else { return false };
+    let Some((project, document)) = rest.split_once(':') else { return false };
+    let uuid = |part: &str| part.len() == 36 && part.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    uuid(document) && (project.is_empty() || uuid(project))
+}
+
+/// App → trang: trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`None`). Trang nhận dùng nó để hiện chỉ báo "Thả để đính kèm"
+/// và nhận tài liệu ngay cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
+pub fn doc_drag_message(payload: Option<&str>) -> String {
+    json!({ "type": "doc-drag", "payload": payload }).to_string()
+}
+
+/// Một trang từ xa của app có thể là NGUỒN hoặc ĐÍCH của lượt kéo tài liệu: trang chat của khung, khung chi tiết công việc (bên trái tab
+/// Chat công việc), trang xử lý ở cửa sổ làm việc lớn (có thể là chính trang chi tiết công việc mở từ thông báo), và trang chat của từng cửa
+/// sổ tách riêng (mục 5l).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DragPeer {
+    Chat,
+    Detail,
+    Case,
+    Pane(crate::panel::Tab),
+}
+
+/// Trang nào nhận tin `doc-drag`: MỌI trang đang có (đã tạo, đang chạy) trừ trang nguồn (trang nguồn tự có dữ liệu kéo của chính nó).
+/// `from = None` (app tự báo kết thúc vì khung/cửa sổ đóng giữa chừng): gửi cho tất cả. Giữ thứ tự của `peers`, bỏ trùng.
+pub fn doc_drag_targets(from: Option<DragPeer>, peers: &[DragPeer]) -> Vec<DragPeer> {
+    let mut targets: Vec<DragPeer> = Vec::with_capacity(peers.len());
+    for peer in peers {
+        if Some(*peer) != from && !targets.contains(peer) {
+            targets.push(*peer);
+        }
+    }
+    targets
+}
+
+/// Lượt kéo tài liệu đang diễn ra giữa các trang (chat, chi tiết công việc, trang xử lý, cửa sổ tách). Trang nguồn báo `doc-drag` bắt
+/// đầu/kết thúc; app chuyển tin cho mọi trang còn lại (`doc_drag_targets`), bỏ tin trùng, và báo kết thúc khi khung/cửa sổ nguồn bị ẩn giữa
+/// chừng (không để chỉ báo "Thả để đính kèm" treo).
+#[derive(Debug, Default)]
+pub struct DocDrag {
+    current: Option<String>,
+    source: Option<DragPeer>,
+}
+
+impl DocDrag {
+    /// Trang `from` báo trạng thái mới. Trả tin cần chuyển cho các trang đích, hoặc `None` khi không có gì đổi.
+    pub fn update(&mut self, from: DragPeer, payload: Option<String>) -> Option<String> {
+        if self.current == payload {
+            return None;
+        }
+        self.source = payload.as_ref().map(|_| from);
+        self.current = payload;
+        Some(doc_drag_message(self.current.as_deref()))
+    }
+
+    /// Trang đang là nguồn của lượt kéo dở (nếu có).
+    pub fn source(&self) -> Option<DragPeer> {
+        self.source
+    }
+
+    pub fn active(&self) -> bool {
+        self.current.is_some()
+    }
+
+    /// Khung ẩn/đổi trang: báo hết kéo nếu đang kéo dở (gửi cho mọi trang).
+    pub fn clear(&mut self) -> Option<String> {
+        if self.current.is_none() {
+            return None;
+        }
+        self.current = None;
+        self.source = None;
+        Some(doc_drag_message(None))
+    }
+
+    /// Một cửa sổ/trang bị ẩn: chỉ báo hết kéo nếu chính nó đang là nguồn (lượt kéo của trang khác vẫn tiếp tục).
+    pub fn clear_from(&mut self, peer: DragPeer) -> Option<String> {
+        if self.source == Some(peer) {
+            self.clear()
+        } else {
+            None
+        }
+    }
+}
+
+/// Địa chỉ rút gọn để ghi nhật ký: chỉ gốc + đường dẫn (tối đa 120 ký tự), BỎ truy vấn và `#` vì URL ký sẵn của kho tệp mang chữ ký
+/// và mã phiên đổi một lần nằm trong truy vấn. Không phải http(s) thì chỉ ghi loại (`blob:`, `about:`...).
+pub fn redact_url(url: &str) -> String {
+    let url = url.trim();
+    let bare = url.split(['?', '#']).next().unwrap_or("");
+    let mut out = match origin_of(url) {
+        Some(_) => bare.to_owned(),
+        None => match url.split_once(':') {
+            Some((scheme, _)) if !scheme.is_empty() && scheme.len() <= 16 && scheme.chars().all(|c| c.is_ascii_alphanumeric()) => format!("{scheme}:…"),
+            _ => "(không rõ)".to_owned(),
+        },
+    };
+    if out.chars().count() > 120 {
+        out = out.chars().take(119).collect::<String>() + "…";
+    }
+    let tail = if url.contains('?') { " ?…" } else { "" };
+    format!("{out}{tail}")
+}
+
+/// Che phần truy vấn của mọi địa chỉ http(s) trong một câu (tin nhật ký của trang): `https://kho/a.pdf?X-Amz-...` → `https://kho/a.pdf ?…`.
+pub fn mask_queries(text: &str) -> String {
+    text.split(' ')
+        .map(|word| if word.starts_with("http://") || word.starts_with("https://") { redact_url(word) } else { word.to_owned() })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Mức của tin nhật ký trang gửi (`{type:'log', level, message}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageLogLevel {
+    Info,
+    Warn,
+}
+
 /// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeMessage {
@@ -188,6 +315,25 @@ pub enum BridgeMessage {
     Back,
     /// Trang chat công việc: đang chọn cuộc chat của công việc `work_item_id` (`None`: bỏ chọn) → app mở/đóng khung chi tiết bên trái.
     WorkDetail { work_item_id: Option<String> },
+    /// Trang đang kéo (`Some`) hoặc thôi kéo (`None`) một tài liệu Workspace: app chuyển cho trang bên kia (xem `DocDrag`).
+    DocDrag { payload: Option<String> },
+    /// Trang chat báo tenant có phân hệ Trợ lý hay không (`{type:'assistant', available}`): app hiện/ẩn tab Trợ lý AI.
+    Assistant { available: bool },
+    /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
+    Call { state: CallBridgeState, from: Option<String> },
+    /// Trang ghi một dòng chẩn đoán vào nhật ký của app (xem trước tệp lỗi, kéo thả...): đã bỏ ký tự điều khiển, cắt 300 ký tự. Trang
+    /// không được (và không có lý do) gửi URL ký hay dữ liệu nhạy cảm; app vẫn che phần truy vấn của mọi URL trong chữ.
+    Log { level: PageLogLevel, message: String },
+    /// Trang xin mở cuộc họp bằng link `/meet/<code>` trong CỬA SỔ HỌP RIÊNG của trợ lý (`{type:'meeting', code}`; mã đã chuẩn hoá, mục 5n).
+    /// Mặc định trang chat vào họp ngay trong khung (chế độ `embedded`); tin này là lựa chọn "Mở cửa sổ riêng".
+    Meeting { code: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallBridgeState {
+    Incoming,
+    Active,
+    Idle,
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -222,6 +368,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             let target = match tab {
                 ChatTab::Internal => ChatTarget { tab, conversation, work: None },
                 ChatTab::Work => ChatTarget { tab, conversation: None, work },
+                ChatTab::Assistant => ChatTarget::tab(ChatTab::Assistant),
             };
             BridgeMessage::Active { target, visible: object.get("visible").and_then(Value::as_bool).unwrap_or(false) }
         }
@@ -237,12 +384,44 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
         },
         "back" => BridgeMessage::Back,
+        "assistant" => BridgeMessage::Assistant { available: object.get("available")?.as_bool()? },
         "work-detail" => BridgeMessage::WorkDetail {
             work_item_id: match object.get("workItemId") {
                 None | Some(Value::Null) => None,
                 Some(Value::String(text)) if text.is_empty() => None,
                 Some(Value::String(text)) if valid_thread_id(text) => Some(text.clone()),
                 _ => return None,
+            },
+        },
+        "doc-drag" => BridgeMessage::DocDrag {
+            payload: match object.get("payload") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) if text.is_empty() => None,
+                Some(Value::String(text)) if valid_doc_drag(text) => Some(text.clone()),
+                _ => return None,
+            },
+        },
+        "call" => BridgeMessage::Call {
+            state: match object.get("state")?.as_str()? {
+                "incoming" => CallBridgeState::Incoming,
+                "active" => CallBridgeState::Active,
+                "idle" => CallBridgeState::Idle,
+                _ => return None,
+            },
+            // Tên người gọi chỉ để hiện: bỏ ký tự điều khiển, cắt ngắn.
+            from: object.get("from").and_then(Value::as_str).map(|name| name.chars().filter(|c| !c.is_control()).take(80).collect()),
+        },
+        "meeting" => BridgeMessage::Meeting { code: crate::meeting::normalize(object.get("code")?.as_str()?)? },
+        "log" => BridgeMessage::Log {
+            level: match object.get("level").and_then(Value::as_str) {
+                Some("warn") | Some("error") => PageLogLevel::Warn,
+                _ => PageLogLevel::Info,
+            },
+            message: {
+                let raw = object.get("message")?.as_str()?;
+                let clean: String = raw.chars().filter(|c| !c.is_control()).take(300).collect();
+                let clean = mask_queries(clean.trim());
+                (!clean.is_empty()).then_some(clean)?
             },
         },
         _ => return None,
@@ -373,6 +552,8 @@ pub enum Navigation {
     External(String),
     /// Trang đăng nhập của web: phiên hết hạn → app xin phiên mới (5b) thay vì để người dùng gõ mật khẩu trong khung.
     SessionExpired,
+    /// Link họp `/meet/<mã>` cùng gốc ERP: KHÔNG ra trình duyệt, KHÔNG thay trang chat; app mở cửa sổ họp riêng (mục 5n).
+    Meeting(String),
     /// Chặn (tệp kéo thả không ai bắt, `javascript:`, `data:`...).
     Block,
 }
@@ -401,6 +582,9 @@ pub fn navigation(base: &str, url: &str) -> Navigation {
         if is_assistant_page(path) || bare == "/api/auth/v1/desktop/web-session/redeem" {
             return Navigation::Allow;
         }
+        if let Some(code) = crate::meeting::code_from_path(path) {
+            return Navigation::Meeting(code);
+        }
         if bare == "/login" || bare.starts_with("/login/") || bare.starts_with("/auth/") || bare == "/sign-in" {
             return Navigation::SessionExpired;
         }
@@ -418,6 +602,18 @@ pub fn navigation(base: &str, url: &str) -> Navigation {
     }
 }
 
+/// Luật điều hướng của CỬA SỔ HỌP riêng: trang họp `/meet/<mã>` cùng gốc ở lại cửa sổ (kể cả đi sang cuộc họp khác: app giữ chỉ MỘT cuộc họp
+/// nên trang tự quyết); đăng nhập hết phiên, tệp, trang ERP khác, địa chỉ ngoài: như `navigation` (không trang ERP nào khác nạp trong
+/// cửa sổ họp, link họp ở đây không mở cửa sổ thứ hai).
+pub fn meeting_navigation(base: &str, url: &str) -> Navigation {
+    if let (Some(origin), Some(base_origin)) = (origin_of(url), origin_of(base)) {
+        if origin == base_origin && crate::meeting::code_from_path(path_of(url)).is_some() {
+            return Navigation::Allow;
+        }
+    }
+    navigation(base, url)
+}
+
 /// Trang xin mở cửa sổ mới (`target=_blank`, `window.open`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewWindow {
@@ -427,6 +623,8 @@ pub enum NewWindow {
     Download(String),
     /// Mở bằng trình duyệt mặc định.
     External(String),
+    /// Link họp `/meet/<mã>` cùng gốc ERP: cửa sổ họp riêng của trợ lý (mục 5n), không trình duyệt.
+    Meeting(String),
     Deny,
 }
 
@@ -442,6 +640,9 @@ pub fn new_window(base: &str, url: &str) -> NewWindow {
     if origin_of(base).is_some_and(|b| b == origin) {
         let path = path_of(url);
         let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+        if let Some(code) = crate::meeting::code_from_path(path) {
+            return NewWindow::Meeting(code);
+        }
         if is_file_path(&bare) {
             return if looks_like_download(path) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
         }
@@ -487,6 +688,117 @@ mod tests {
     }
 
     use super::*;
+
+    const P: &str = "11111111-1111-4111-8111-111111111111";
+    const D: &str = "22222222-2222-4222-8222-222222222222";
+
+    #[test]
+    fn chuoi_keo_tha_tai_lieu_chi_nhan_dung_dang() {
+        assert!(valid_doc_drag(&format!("ep-doc:{P}:{D}")));
+        assert!(valid_doc_drag(&format!("ep-doc::{D}")), "kho dùng chung: id dự án rỗng");
+        for bad in ["", "xin chao", "ep-doc:", "ep-doc:x:y", &format!("ep-doc:{P}"), &format!("ep-doc:{P}:{D}:thua"), &format!("http://x/ep-doc:{P}:{D}"), &format!("ep-doc:{P}:{}", "z".repeat(36))] {
+            assert!(!valid_doc_drag(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tin_doc_drag_tu_trang_duoc_kiem_dang() {
+        let payload = format!("ep-doc:{P}:{D}");
+        let ok = format!(r#"{{"type":"doc-drag","payload":"{payload}"}}"#);
+        assert_eq!(parse_bridge(&ok), Some(BridgeMessage::DocDrag { payload: Some(payload) }));
+        for none in [r#"{"type":"doc-drag","payload":null}"#, r#"{"type":"doc-drag"}"#, r#"{"type":"doc-drag","payload":""}"#] {
+            assert_eq!(parse_bridge(none), Some(BridgeMessage::DocDrag { payload: None }), "{none}");
+        }
+        // Chuỗi lạ hoặc sai kiểu: bỏ cả tin (không chuyển rác sang trang kia).
+        for bad in [r#"{"type":"doc-drag","payload":"javascript:alert(1)"}"#, r#"{"type":"doc-drag","payload":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn app_chuyen_tin_keo_tha_va_bo_tin_trung() {
+        let mut drag = DocDrag::default();
+        assert_eq!(drag.update(DragPeer::Detail, None), None, "chưa kéo gì thì không có gì để báo");
+        let payload = format!("ep-doc:{P}:{D}");
+        let started = drag.update(DragPeer::Detail, Some(payload.clone())).expect("bắt đầu kéo");
+        let v: Value = serde_json::from_str(&started).unwrap();
+        assert_eq!(v, json!({"type": "doc-drag", "payload": payload}));
+        assert_eq!(drag.source(), Some(DragPeer::Detail));
+        assert_eq!(drag.update(DragPeer::Detail, Some(payload.clone())), None, "tin trùng bị bỏ");
+        let ended: Value = serde_json::from_str(&drag.update(DragPeer::Detail, None).expect("hết kéo")).unwrap();
+        assert_eq!(ended, json!({"type": "doc-drag", "payload": null}));
+        assert_eq!(drag.source(), None);
+        // Khung ẩn giữa chừng: báo hết kéo đúng một lần.
+        drag.update(DragPeer::Chat, Some(payload));
+        assert!(drag.active());
+        assert!(drag.clear().is_some());
+        assert!(drag.clear().is_none());
+    }
+
+    #[test]
+    fn cua_so_tach_dong_giua_luot_keo_chi_bao_het_khi_no_la_nguon() {
+        use crate::panel::Tab;
+        let payload = format!("ep-doc:{P}:{D}");
+        let mut drag = DocDrag::default();
+        drag.update(DragPeer::Case, Some(payload.clone()));
+        assert_eq!(drag.clear_from(DragPeer::Pane(Tab::Internal)), None, "cửa sổ khác đóng: lượt kéo vẫn tiếp tục");
+        assert!(drag.active());
+        let ended: Value = serde_json::from_str(&drag.clear_from(DragPeer::Case).expect("nguồn đóng")).unwrap();
+        assert_eq!(ended["payload"], Value::Null);
+        assert!(!drag.active());
+    }
+
+    #[test]
+    fn tin_keo_tha_chuyen_cho_moi_trang_tru_nguon() {
+        use crate::panel::Tab;
+        let all = [DragPeer::Chat, DragPeer::Detail, DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)];
+        // Chi tiết công việc (khung) → chat của khung + trang xử lý + MỌI cửa sổ tách.
+        assert_eq!(
+            doc_drag_targets(Some(DragPeer::Detail), &all),
+            vec![DragPeer::Chat, DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)]
+        );
+        // Trang công việc mở ở cửa sổ làm việc lớn (trang xử lý) → cửa sổ tách Chat nội bộ (chat của khung chưa tạo).
+        assert_eq!(
+            doc_drag_targets(Some(DragPeer::Case), &[DragPeer::Case, DragPeer::Pane(Tab::Internal)]),
+            vec![DragPeer::Pane(Tab::Internal)]
+        );
+        // Giữa hai cửa sổ tách, và ngược về khung.
+        assert_eq!(
+            doc_drag_targets(Some(DragPeer::Pane(Tab::Work)), &all),
+            vec![DragPeer::Chat, DragPeer::Detail, DragPeer::Case, DragPeer::Pane(Tab::Internal)]
+        );
+        // App tự báo kết thúc: gửi cho tất cả, bỏ trùng.
+        assert_eq!(doc_drag_targets(None, &[DragPeer::Chat, DragPeer::Chat, DragPeer::Detail]), vec![DragPeer::Chat, DragPeer::Detail]);
+        assert!(doc_drag_targets(Some(DragPeer::Chat), &[DragPeer::Chat]).is_empty(), "không có trang nhận");
+    }
+
+    #[test]
+    fn nhat_ky_khong_lo_chu_ky_cua_url() {
+        assert_eq!(redact_url(SIGNED), "https://minio-erp.savinatestinghub.com/erp-documents/a/bao-cao.pdf ?…");
+        assert_eq!(redact_url("https://erp.svndts.com/api/auth/v1/desktop/web-session/redeem?code=bimat"), "https://erp.svndts.com/api/auth/v1/desktop/web-session/redeem ?…");
+        assert_eq!(redact_url("blob:https://erp.svndts.com/8c1d"), "blob:…");
+        assert_eq!(redact_url("about:blank"), "about:…");
+        assert_eq!(redact_url("javascript alert"), "(không rõ)");
+        assert!(redact_url(&format!("https://a.vn/{}", "x".repeat(300))).chars().count() <= 121);
+        assert_eq!(
+            mask_queries(&format!("Xem trước lỗi: {SIGNED} (HTTP 403)")),
+            "Xem trước lỗi: https://minio-erp.savinatestinghub.com/erp-documents/a/bao-cao.pdf ?… (HTTP 403)"
+        );
+    }
+
+    #[test]
+    fn tin_nhat_ky_tu_trang() {
+        assert_eq!(
+            parse_bridge(r#"{"type":"log","level":"warn","message":"Xem trước PDF lỗi\n: Failed to fetch"}"#),
+            Some(BridgeMessage::Log { level: PageLogLevel::Warn, message: "Xem trước PDF lỗi: Failed to fetch".into() })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"log","message":"ok"}"#), Some(BridgeMessage::Log { level: PageLogLevel::Info, message: "ok".into() }));
+        let long = format!(r#"{{"type":"log","message":"{}"}}"#, "x".repeat(900));
+        assert!(matches!(parse_bridge(&long), Some(BridgeMessage::Log { message, .. }) if message.chars().count() == 300));
+        for bad in [r#"{"type":"log"}"#, r#"{"type":"log","message":"   "}"#, r#"{"type":"log","message":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+    }
 
     const BASE: &str = "https://erp.svndts.com";
 
@@ -607,6 +919,18 @@ mod tests {
         for none in [r#"{"type":"work-detail","workItemId":null}"#, r#"{"type":"work-detail"}"#, r#"{"type":"work-detail","workItemId":""}"#] {
             assert_eq!(parse_bridge(none), Some(BridgeMessage::WorkDetail { work_item_id: None }), "{none}");
         }
+        // Cuộc gọi: ba trạng thái hợp lệ; tên người gọi bỏ ký tự điều khiển và cắt ngắn; trạng thái lạ bị bỏ.
+        assert_eq!(
+            parse_bridge(r#"{"type":"call","state":"incoming","from":"Nguyễn\nAn"}"#),
+            Some(BridgeMessage::Call { state: CallBridgeState::Incoming, from: Some("NguyễnAn".into()) })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"call","state":"active"}"#), Some(BridgeMessage::Call { state: CallBridgeState::Active, from: None }));
+        assert_eq!(parse_bridge(r#"{"type":"call","state":"idle"}"#), Some(BridgeMessage::Call { state: CallBridgeState::Idle, from: None }));
+        for bad in [r#"{"type":"call"}"#, r#"{"type":"call","state":"ringing"}"#, r#"{"type":"call","state":5}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+        let long = format!(r#"{{"type":"call","state":"incoming","from":"{}"}}"#, "x".repeat(500));
+        assert!(matches!(parse_bridge(&long), Some(BridgeMessage::Call { from: Some(name), .. }) if name.chars().count() == 80));
         for bad in [r#"{"type":"work-detail","workItemId":"a b"}"#, r#"{"type":"work-detail","workItemId":5}"#, r#"{"type":"work-detail","workItemId":"../x"}"#] {
             assert_eq!(parse_bridge(bad), None, "{bad}");
         }
@@ -691,6 +1015,21 @@ mod tests {
     }
 
     #[test]
+    fn tab_tro_ly_ai() {
+        assert_eq!(ChatTab::parse("assistant"), Some(ChatTab::Assistant));
+        assert_eq!(chat_path(&ChatTarget::tab(ChatTab::Assistant)), "/desktop/chat?embed=1&tab=assistant");
+        assert_eq!(ChatTab::Assistant.category(), None);
+        assert_eq!(parse_bridge(r#"{"type":"assistant","available":true}"#), Some(BridgeMessage::Assistant { available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"assistant"}"#), None);
+        assert_eq!(
+            parse_bridge(r#"{"type":"active","tab":"assistant","conversation":"c-1","visible":true}"#),
+            Some(BridgeMessage::Active { target: ChatTarget::tab(ChatTab::Assistant), visible: true })
+        );
+        // Không bỏ toast chat vì đang ở tab Trợ lý.
+        assert!(!reading_now(Some(&ChatTarget::tab(ChatTab::Assistant)), true, true, "/dashboard#chat/c-1"));
+    }
+
+    #[test]
     fn chu_huy_hieu() {
         assert_eq!(badge_text(0), None);
         assert_eq!(badge_text(7).as_deref(), Some("7"));
@@ -733,5 +1072,59 @@ mod tests {
         assert_eq!(navigation(BASE, "https://example.com/a.pdf?response-content-disposition=attachment"), Navigation::External("https://example.com/a.pdf?response-content-disposition=attachment".into()));
         assert_eq!(new_window(BASE, "https://example.com/a.pdf?X-Amz-Signature=abc"), NewWindow::External("https://example.com/a.pdf?X-Amz-Signature=abc".into()));
         assert_eq!(navigation(BASE, "https://user@example.com/a?X-Amz-Signature=abc&X-Amz-Credential=k"), Navigation::Block);
+    }
+
+    const MEET: &str = "https://erp.svndts.com/meet/k3m9x2tq7d4h";
+
+    #[test]
+    fn link_hop_cung_goc_khong_ra_trinh_duyet_va_khong_bi_chan() {
+        let expected = "k3m9x2tq7d4h".to_owned();
+        assert_eq!(navigation(BASE, MEET), Navigation::Meeting(expected.clone()));
+        assert_eq!(navigation(BASE, "https://ERP.svndts.com/meet/K3M9X2TQ7D4H/?x=1#y"), Navigation::Meeting(expected.clone()));
+        assert_eq!(new_window(BASE, MEET), NewWindow::Meeting(expected.clone()));
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/meet/K3M9X2TQ7D4H"), NewWindow::Meeting(expected));
+    }
+
+    #[test]
+    fn link_hop_cua_goc_khac_hoac_sai_dang_di_theo_luat_cu() {
+        // Gốc khác: như mọi địa chỉ ngoài (trình duyệt), KHÔNG thành cửa sổ họp.
+        assert_eq!(navigation(BASE, "https://evil.test/meet/k3m9x2tq7d4h"), Navigation::External("https://evil.test/meet/k3m9x2tq7d4h".into()));
+        assert_eq!(new_window(BASE, "https://evil.test/meet/k3m9x2tq7d4h"), NewWindow::External("https://evil.test/meet/k3m9x2tq7d4h".into()));
+        assert_eq!(navigation(BASE, "https://erp.svndts.com.evil.test/meet/k3m9x2tq7d4h"), Navigation::External("https://erp.svndts.com.evil.test/meet/k3m9x2tq7d4h".into()));
+        // Cùng gốc nhưng mã sai/đường dẫn thừa: trang ERP thường (trình duyệt), không cửa sổ họp.
+        for url in ["https://erp.svndts.com/meet/ngan", "https://erp.svndts.com/meet/k3m9x2tq7d4h/extra", "https://erp.svndts.com/meet/"] {
+            assert_eq!(navigation(BASE, url), Navigation::External(url.into()), "{url}");
+            assert_eq!(new_window(BASE, url), NewWindow::External(url.into()), "{url}");
+        }
+        assert_eq!(navigation(BASE, "javascript:alert(1)"), Navigation::Block);
+    }
+
+    #[test]
+    fn cua_so_hop_chi_o_lai_trang_hop() {
+        assert_eq!(meeting_navigation(BASE, MEET), Navigation::Allow);
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/meet/z9y8x7w6v5u4?x=1"), Navigation::Allow);
+        // Hết phiên: app xin phiên mới; trang ERP khác / địa chỉ ngoài: trình duyệt; không bao giờ nạp trang ERP khác trong cửa sổ họp.
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/login?next=%2Fmeet%2Fk3m9x2tq7d4h"), Navigation::SessionExpired);
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/"), Navigation::External("https://erp.svndts.com/".into()));
+        assert_eq!(meeting_navigation(BASE, "https://erp.svndts.com/dashboard#chat"), Navigation::External("https://erp.svndts.com/dashboard#chat".into()));
+        assert_eq!(meeting_navigation(BASE, "https://evil.test/meet/k3m9x2tq7d4h"), Navigation::External("https://evil.test/meet/k3m9x2tq7d4h".into()));
+        assert_eq!(meeting_navigation(BASE, "about:blank"), Navigation::Allow);
+        assert_eq!(meeting_navigation(BASE, "file:///c:/x"), Navigation::Block);
+    }
+
+    #[test]
+    fn tin_cau_noi_hop_duoc_kiem_dang() {
+        assert_eq!(parse_bridge(r#"{"type":"meeting","code":"K3M9X2TQ7D4H"}"#), Some(BridgeMessage::Meeting { code: "k3m9x2tq7d4h".into() }));
+        for bad in [
+            r#"{"type":"meeting"}"#,
+            r#"{"type":"meeting","code":""}"#,
+            r#"{"type":"meeting","code":"ngan"}"#,
+            r#"{"type":"meeting","code":"k3m9x2tq7d4h/../x"}"#,
+            r#"{"type":"meeting","code":"https://evil.test/meet/k3m9x2tq7d4h"}"#,
+            r#"{"type":"meeting","code":5}"#,
+            r#"{"type":"meeting","code":null}"#,
+        ] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
     }
 }

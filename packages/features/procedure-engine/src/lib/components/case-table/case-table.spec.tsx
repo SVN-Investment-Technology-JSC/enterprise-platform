@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
-import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { closeContextMenu, ContextMenuRoot } from '@enterprise-platform/shared-ui/context-menu';
 import { useMemo } from 'react';
 import type {
   ProcedureDefinition,
@@ -494,5 +495,33 @@ describe('CasePager có số trang', () => {
     render(<CasePager page={2} pageCount={5} onPage={jest.fn()} />);
     expect(screen.getByText('Trang 2 / 5')).toBeTruthy();
     expect(screen.queryByLabelText('Đến trang')).toBeNull();
+  });
+});
+
+describe('CaseTable — menu chuột phải của dòng hồ sơ', () => {
+  it('có Mở hồ sơ, đúng các thao tác đang hiện ở cột Hành động (Duyệt chạy như bấm nút), sao chép mã', async () => {
+    render(<ContextMenuRoot />);
+    const { onChanged } = setup([instance('1')]);
+    // Bấm vào ô trạng thái (không phải liên kết tên hồ sơ, nơi menu liên kết đứng đầu).
+    const row = document.querySelector('tr[data-case-id="1"]') as HTMLElement;
+    fireEvent.contextMenu(within(row).getAllByText('Nguyễn Văn A')[0], { button: 2, clientX: 5, clientY: 5 });
+    const menu = screen.getByRole('menu', { name: 'Menu thao tác' });
+    const labels = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
+    expect(labels.slice(0, 3)).toEqual(['Mở hồ sơ', 'Không duyệt, cần chỉnh sửa', 'Duyệt']);
+    expect(labels).toContain('Sao chép mã hồ sơ');
+    expect(labels).toContain('Sao chép đường dẫn');
+    fireEvent.click(within(menu).getByText('Duyệt'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(mocked.applyProcedureAction).toHaveBeenCalledWith('1', 'approve', undefined);
+    act(() => closeContextMenu());
+  });
+
+  it('dòng không tới lượt mình thì không có Duyệt trong menu', () => {
+    render(<ContextMenuRoot />);
+    setup([instance('2', { authorization: notMine })]);
+    fireEvent.contextMenu(screen.getByText('Quy trình: Hồ sơ 2'), { button: 2, clientX: 5, clientY: 5 });
+    const labels = within(screen.getByRole('menu', { name: 'Menu thao tác' })).getAllByRole('menuitem').map((item) => item.textContent);
+    expect(labels).not.toContain('Duyệt');
+    act(() => closeContextMenu());
   });
 });

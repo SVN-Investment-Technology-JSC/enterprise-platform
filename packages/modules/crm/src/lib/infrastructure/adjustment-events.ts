@@ -4,6 +4,7 @@ import {
   CRM_RECEIVABLE_ADJUSTMENT_APPROVAL_REQUESTED,
   CRM_RECEIVABLE_ADJUSTMENT_APPROVED,
   CRM_RECEIVABLE_ADJUSTMENT_CANCELLED,
+  crmTaskDeepLink,
   receivableDeepLink,
   type AdjustmentDirection,
   type CrmReceivableAdjustmentEventPayload,
@@ -16,9 +17,6 @@ export type AdjustmentEventType =
   | typeof CRM_RECEIVABLE_ADJUSTMENT_APPROVAL_REQUESTED
   | typeof CRM_RECEIVABLE_ADJUSTMENT_APPROVED
   | typeof CRM_RECEIVABLE_ADJUSTMENT_CANCELLED;
-
-/** Việc chờ duyệt mở ở "Việc cần xử lý" (hộp Chờ duyệt, duyệt ngay tại đó). */
-const TASKS_DEEP_LINK = '/modules/crm#tasks';
 
 const clean = (value: string | null | undefined): string | null => (value?.trim() ? value.trim() : null);
 
@@ -83,7 +81,8 @@ export async function writeAdjustmentEvent(
     actorName: actor,
     ...(recipients ? { recipientUserIds: recipients } : { approvalPermissions: [...CRM_ADJUSTMENT_APPROVER_PERMISSIONS] }),
     summary: summary.slice(0, 500),
-    deepLink: type === CRM_RECEIVABLE_ADJUSTMENT_APPROVAL_REQUESTED ? TASKS_DEEP_LINK : receivableDeepLink(row.customer_id),
+    // Chờ duyệt mở "Việc cần xử lý" và chỉ sẵn đúng điều chỉnh này (duyệt ngay tại đó); đã duyệt/huỷ mở sổ công nợ.
+    deepLink: type === CRM_RECEIVABLE_ADJUSTMENT_APPROVAL_REQUESTED ? crmTaskDeepLink(row.id) : receivableDeepLink(row.customer_id),
   };
   await writeCrmOutbox(client, tenantId, { type, aggregateType: 'crm-receivable-adjustment', aggregateId: row.id, payload });
 }

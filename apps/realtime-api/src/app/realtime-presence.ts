@@ -19,6 +19,11 @@ export interface PresenceStore {
    * không. Kho không có hàm này thì dùng `liveSockets`.
    */
   liveWebSockets?(tenantId: string, userId: string, now: number): Promise<number>;
+  /**
+   * Số socket còn hạn của trang chat trong trợ lý máy tính có đổ chuông cuộc gọi (tiền tố {@link DESKTOP_CALL_SOCKET_PREFIX}): có thì cuộc
+   * gọi đến chỉ đổ chuông ở trợ lý. Kho không có hàm này thì coi như không có trợ lý (web đổ chuông như cũ).
+   */
+  liveDesktopCallSockets?(tenantId: string, userId: string, now: number): Promise<number>;
   /** Gia hạn các socket đang mở trên replica này. */
   refresh(entries: readonly PresenceEntry[], expiresAt: number): Promise<void>;
   /** Người dùng không còn socket nào: bỏ khỏi danh sách trực tuyến, ghi lần cuối còn kết nối. */
@@ -36,6 +41,11 @@ type RedisClient = ReturnType<typeof createClient>;
 
 /** Socket của cửa sổ chat trong trợ lý máy tính được ghi với tiền tố này: vẫn tính là trực tuyến, nhưng không tính là "đang mở web". */
 export const DESKTOP_CHAT_SOCKET_PREFIX = 'desktop-chat:';
+/**
+ * Trang chat của trợ lý có đổ chuông cuộc gọi (`auth.calls === true`): vẫn mang tiền tố {@link DESKTOP_CHAT_SOCKET_PREFIX} (không tính
+ * "đang mở web"), thêm phần `calls:` để biết người dùng đang có trợ lý nhận cuộc gọi.
+ */
+export const DESKTOP_CALL_SOCKET_PREFIX = `${DESKTOP_CHAT_SOCKET_PREFIX}calls:`;
 
 const keys = {
   online: (tenantId: string) => `enterprise:presence:${tenantId}:online`,
@@ -82,6 +92,11 @@ export class RedisPresenceStore implements PresenceStore {
   async liveWebSockets(tenantId: string, userId: string, now: number): Promise<number> {
     const members = await this.redis.zRangeByScore(keys.sockets(tenantId, userId), now, '+inf');
     return members.filter((member) => !member.startsWith(DESKTOP_CHAT_SOCKET_PREFIX)).length;
+  }
+
+  async liveDesktopCallSockets(tenantId: string, userId: string, now: number): Promise<number> {
+    const members = await this.redis.zRangeByScore(keys.sockets(tenantId, userId), now, '+inf');
+    return members.filter((member) => member.startsWith(DESKTOP_CALL_SOCKET_PREFIX)).length;
   }
 
   async refresh(entries: readonly PresenceEntry[], expiresAt: number): Promise<void> {
@@ -164,10 +179,19 @@ export class RealtimePresence {
     this.heartbeat = undefined;
   }
 
-  /** `desktopChat`: socket của cửa sổ chat trong trợ lý máy tính (vẫn là trực tuyến với đồng nghiệp, nhưng không tính "đang mở web"). */
-  async connected(principal: TenantUserPrincipal, socketId: string, options: { readonly desktopChat?: boolean } = {}): Promise<void> {
+  /**
+   * `desktopChat`: socket của cửa sổ chat trong trợ lý máy tính (vẫn là trực tuyến với đồng nghiệp, nhưng không tính "đang mở web").
+   * `desktopCalls`: trang đó có đổ chuông cuộc gọi (chỉ có nghĩa cùng `desktopChat`).
+   */
+  async connected(
+    principal: TenantUserPrincipal,
+    socketId: string,
+    options: { readonly desktopChat?: boolean; readonly desktopCalls?: boolean } = {},
+  ): Promise<void> {
     if (!this.enabled) return;
-    const member = options.desktopChat ? `${DESKTOP_CHAT_SOCKET_PREFIX}${socketId}` : socketId;
+    const member = options.desktopChat
+      ? `${options.desktopCalls ? DESKTOP_CALL_SOCKET_PREFIX : DESKTOP_CHAT_SOCKET_PREFIX}${socketId}`
+      : socketId;
     const entry: PresenceEntry = { tenantId: principal.tenantId, userId: principal.userId, socketId: member };
     this.local.set(socketId, entry);
     const now = this.now();
@@ -195,6 +219,15 @@ export class RealtimePresence {
       ? await this.store.liveWebSockets(tenantId, userId, now)
       : await this.store.liveSockets(tenantId, userId, now);
     return live > 0;
+  }
+
+  /**
+   * Người dùng có trợ lý máy tính đang mở trang chat (đổ chuông được cuộc gọi) ở bất kỳ replica nào không. Tắt trạng thái trực tuyến hoặc kho
+   * không hỗ trợ thì `false` (web đổ chuông như cũ).
+   */
+  async hasDesktopCalls(tenantId: string, userId: string): Promise<boolean> {
+    if (!this.enabled || !this.store.liveDesktopCallSockets) return false;
+    return (await this.store.liveDesktopCallSockets(tenantId, userId, this.now())) > 0;
   }
 
   snapshot(tenantId: string): Promise<PresenceSnapshot> {

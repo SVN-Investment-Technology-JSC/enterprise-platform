@@ -81,3 +81,23 @@ export function resolveHubTab<T extends { id: string }>(
 ): T | undefined {
   return tabs.find((tab) => tab.id === view) ?? tabs[0];
 }
+
+/**
+ * Đích chuyển hướng của trang cũ đã gộp thành tab: giữ tham số truy vấn của liên kết cũ (ví dụ `selected` trong
+ * liên kết thông báo `/payslips?selected=<id>`), tham số đã có trong đích (`view`) được ưu tiên.
+ */
+export function hubRedirectPath(
+  target: string,
+  query: Readonly<Record<string, string | readonly string[] | undefined>>,
+): string {
+  const at = target.indexOf('?');
+  const path = at < 0 ? target : target.slice(0, at);
+  const params = new URLSearchParams(at < 0 ? '' : target.slice(at + 1));
+  const fixed = new Set(params.keys());
+  for (const [key, value] of Object.entries(query)) {
+    if (fixed.has(key) || value === undefined) continue;
+    for (const item of typeof value === 'string' ? [value] : value) params.append(key, item);
+  }
+  const search = params.toString();
+  return search ? `${path}?${search}` : path;
+}

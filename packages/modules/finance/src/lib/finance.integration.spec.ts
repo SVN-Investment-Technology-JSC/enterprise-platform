@@ -393,6 +393,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
 
   it('tài khoản đã có bút toán vẫn đổi được số dư đầu kỳ (đồng bộ tay từ MISA); không đổi được ngày bắt đầu sử dụng hay loại tài khoản; không ngừng dùng khi còn phiếu chờ duyệt', async () => {
     const before = await app.account(admin2, accountA);
+    const opening = before.openingBalance as number;
     // Số dư đầu kỳ đổi được dù đã có bút toán: số dư hiện tại dịch chuyển đúng bằng phần chênh lệch.
     const changed = await app.saveAccount(admin2, accountA, {
       code: 'VCB-01',
@@ -400,12 +401,12 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
       accountType: 'BANK',
       bankName: 'Vietcombank (VCB)',
       accountNumber: '0011000123456',
-      openingBalance: before.openingBalance + 500_000,
+      openingBalance: opening + 500_000,
     });
-    expect(changed.openingBalance).toBe(before.openingBalance + 500_000);
+    expect(changed.openingBalance).toBe(opening + 500_000);
     expect(await balance(accountA)).toBe((before.balance as number) + 500_000);
     // Trả lại đúng số cũ để không ảnh hưởng các kiểm tra khác dùng accountA về sau.
-    await app.saveAccount(admin2, accountA, { code: 'VCB-01', name: 'Vietcombank chính', accountType: 'BANK', bankName: 'Vietcombank (VCB)', accountNumber: '0011000123456', openingBalance: before.openingBalance });
+    await app.saveAccount(admin2, accountA, { code: 'VCB-01', name: 'Vietcombank chính', accountType: 'BANK', bankName: 'Vietcombank (VCB)', accountNumber: '0011000123456', openingBalance: opening });
     expect(await balance(accountA)).toBe(before.balance);
 
     await rejects(
@@ -480,7 +481,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     const accounts = await app.accounts(approver, false);
     for (const account of accounts) {
       // Tổng tiền = số dư đầu kỳ + tiền thu - tiền chi, và là đúng số dư ghi sổ.
-      expect(account.openingBalance + (account.totalReceipts ?? 0) - (account.totalPayments ?? 0)).toBe(account.balance);
+      expect((account.openingBalance as number) + (account.totalReceipts ?? 0) - (account.totalPayments ?? 0)).toBe(account.balance);
       // Số phiếu theo loại bằng số phiếu đã duyệt của đúng tài khoản đó trong danh sách phiếu.
       for (const [kind, count] of [
         ['RECEIPT', account.receiptCount],

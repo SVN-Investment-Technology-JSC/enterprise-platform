@@ -11,6 +11,7 @@ import {
   loadProjectPeople,
   loadProjectWorkItems,
   loadRelatedProjects,
+  projectStatusLabel,
   WORK_ITEM_PRIORITY_OPTIONS,
   WORK_ITEM_TYPE_OPTIONS,
   type ProjectPerson,
@@ -180,10 +181,18 @@ export function StartInstanceForm({
   const [itemType, setItemType] = useState<WorkItemType>('task');
   const project = relatedProjects?.find((item) => item.id === projectId);
 
+  // Mỗi lần mở form nạp lại dự án: dự án vừa đổi trạng thái bên Workspace hiện đúng ngay, không phải tải lại trang.
   useEffect(() => {
-    if (!open || relatedProjects) return;
-    void loadRelatedProjects().then(setRelatedProjects);
-  }, [open, relatedProjects]);
+    if (!open) return;
+    let alive = true;
+    setRelatedProjects(undefined);
+    void loadRelatedProjects().then((projects) => {
+      if (alive) setRelatedProjects(projects);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     setItemAssignee('');
@@ -501,6 +510,7 @@ export function StartInstanceForm({
                 options={(relatedProjects ?? []).map((item) => ({
                   value: item.id,
                   label: `${item.code} - ${item.name}`,
+                  description: projectStatusLabel(item.status),
                 }))}
                 value={projectId}
                 placeholder={

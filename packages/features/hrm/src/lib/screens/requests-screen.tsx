@@ -311,6 +311,18 @@ export default function RequestsPage() {
     LinkableProject[]
   >([]);
 
+  /**
+   * Nạp (lại) dự án Workspace. Gọi lúc vào trang và MỖI LẦN mở form tạo / sửa đơn, tạo đơn hộ: dự án vừa đổi trạng thái bên
+   * Workspace hiện đúng ngay, không phải tải lại trang. Lượt nạp cũ về muộn thì bỏ.
+   */
+  const projectsLoadSeq = useRef(0);
+  const reloadWorkspaceProjects = () => {
+    const seq = ++projectsLoadSeq.current;
+    void loadLinkableProjects().then((items) => {
+      if (projectsLoadSeq.current === seq) setWorkspaceProjects(items);
+    });
+  };
+
   /** Mã nhân viên của người đang đăng nhập, để lần tải lại danh sách không phải hỏi lại hồ sơ. */
   const empIdRef = useRef('');
   const [loading, setLoading] = useState(true);
@@ -494,7 +506,7 @@ export default function RequestsPage() {
       // không chặn việc hiện danh sách.
       const loadMaster = async () => {
       // Dự án đọc qua API của Workspace, không qua HRM.
-      void loadLinkableProjects().then(setWorkspaceProjects);
+      reloadWorkspaceProjects();
       const [ltRes, shiftRes] = await Promise.all([
         fetch('/api/hrm/v1/leave-types?active=true', {
           credentials: 'same-origin',
@@ -1252,6 +1264,7 @@ export default function RequestsPage() {
       initial,
       replaces,
     }));
+    reloadWorkspaceProjects();
     setIsCreateModalOpen(true);
   };
 
@@ -1725,7 +1738,15 @@ export default function RequestsPage() {
             Tất cả tháng
           </Button>
           {canCreateBehalf && (
-            <Button variant="outline" size="sm" className="h-9 text-xs" onClick={() => setIsProxyOpen(true)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 text-xs"
+              onClick={() => {
+                reloadWorkspaceProjects();
+                setIsProxyOpen(true);
+              }}
+            >
               <UserRoundPlus className="mr-1 size-3.5" />
               Tạo đơn hộ
             </Button>

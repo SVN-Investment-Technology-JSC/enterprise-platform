@@ -1,0 +1,298 @@
+import {
+  ConnectionState,
+  DisconnectReason,
+  Room,
+  RoomEvent,
+  Track,
+  VideoPresets,
+  type ByteStreamReader,
+  type Participant,
+  type RemoteTrack,
+} from 'livekit-client';
+import {
+  CALL_CHAT_TOPIC,
+  CALL_FILE_ATTR_ID,
+  CALL_FILE_MAX_BYTES,
+  CALL_FILE_TOPIC,
+  type CallChatMessage,
+} from '@enterprise-platform/contracts-realtime';
+import { fileTypeOf, sanitizeFileName } from './call-files';
+import {
+  CALL_SCREEN_MAX_BITRATE,
+  CALL_VIDEO_MAX_BITRATE,
+  type AttachableTrack,
+  type CallConnection,
+  type CallDeviceKind,
+  type CallParticipantView,
+  type CallRoom,
+  type CallRoomHandlers,
+  type JoinMedia,
+} from './call-room';
+
+/** Cài đặt thật của {@link CallRoom} bằng `livekit-client` (nạp lười từ `call-room.ts`). */
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** Mẩu tệp gửi một lần (nhỏ hơn thì nhiều gói, lớn hơn thì LiveKit tự cắt tiếp theo MTU). Đọc dần từ tệp nên không giữ cả tệp trong bộ nhớ. */
+const SEND_SLICE_BYTES = 64 * 1024;
+/** Chỉ báo tiến độ khi tăng thêm chừng này (tránh vẽ lại giao diện theo từng gói). */
+const PROGRESS_STEP = 0.02;
+const SAFE_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+function viewOf(participant: Participant, speaking: Set<string>): CallParticipantView {
+  const camera = participant.getTrackPublication(Track.Source.Camera);
+  const screen = participant.getTrackPublication(Track.Source.ScreenShare);
+  const cameraTrack = camera?.track && !camera.isMuted ? (camera.track as AttachableTrack) : undefined;
+  const screenTrack = screen?.track && !screen.isMuted ? (screen.track as AttachableTrack) : undefined;
+  return {
+    identity: participant.identity,
+    name: participant.name || participant.identity,
+    isLocal: participant.isLocal,
+    speaking: speaking.has(participant.identity) || participant.isSpeaking,
+    micOn: participant.isMicrophoneEnabled,
+    cameraOn: Boolean(cameraTrack),
+    screenOn: Boolean(screenTrack),
+    ...(cameraTrack ? { cameraTrack } : {}),
+    ...(screenTrack ? { screenTrack } : {}),
+  };
+}
+
+function connectionOf(state: ConnectionState): CallConnection {
+  if (state === ConnectionState.Connected) return 'connected';
+  if (state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting) return 'reconnecting';
+  if (state === ConnectionState.Disconnected) return 'disconnected';
+  return 'connecting';
+}
+
+/** Cài đặt thật bằng `livekit-client`. */
+export class LiveKitCallRoom implements CallRoom {
+  private readonly room: Room;
+  private speakers: string[] = [];
+  /** Phần tử <audio> của người khác (gắn vào trang để nghe; gỡ khi họ ngừng phát). */
+  private readonly audioElements = new Map<string, HTMLMediaElement>();
+
+  constructor(private readonly handlers: CallRoomHandlers) {
+    this.room = new Room({
+      // Chỉ nhận hình ở cỡ vừa ô hiển thị và chỉ gửi những lớp có người xem: tiết kiệm CPU/băng thông của máy chủ.
+      adaptiveStream: true,
+      dynacast: true,
+      audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      videoCaptureDefaults: { resolution: VideoPresets.h540.resolution },
+      publishDefaults: {
+        simulcast: true,
+        videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
+        videoEncoding: { maxBitrate: CALL_VIDEO_MAX_BITRATE, maxFramerate: 24 },
+        screenShareEncoding: { maxBitrate: CALL_SCREEN_MAX_BITRATE, maxFramerate: 15 },
+        dtx: true,
+        red: true,
+      },
+    });
+    const change = () => handlers.onChange();
+    for (const event of [
+      RoomEvent.ParticipantConnected,
+      RoomEvent.ParticipantDisconnected,
+      RoomEvent.TrackMuted,
+      RoomEvent.TrackUnmuted,
+      RoomEvent.LocalTrackPublished,
+      RoomEvent.LocalTrackUnpublished,
+      RoomEvent.ParticipantNameChanged,
+    ] as const) {
+      this.room.on(event, change);
+    }
+    this.room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _publication, participant) => {
+      if (track.kind === Track.Kind.Audio) {
+        const element = track.attach();
+        element.style.display = 'none';
+        document.body.appendChild(element);
+        this.audioElements.set(`${participant.identity}:${track.sid}`, element);
+      }
+      handlers.onChange();
+    });
+    this.room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, _publication, participant) => {
+      if (track.kind === Track.Kind.Audio) {
+        const key = `${participant.identity}:${track.sid}`;
+        const element = this.audioElements.get(key);
+        if (element) track.detach(element);
+        element?.remove();
+        this.audioElements.delete(key);
+      }
+      handlers.onChange();
+    });
+    this.room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      this.speakers = speakers.map((speaker) => speaker.identity);
+      handlers.onChange();
+    });
+    this.room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      if (topic !== CALL_CHAT_TOPIC) return;
+      try {
+        const parsed = JSON.parse(decoder.decode(payload)) as Partial<CallChatMessage>;
+        if (typeof parsed.id === 'string' && typeof parsed.from === 'string' && typeof parsed.text === 'string') {
+          // Người gửi lấy từ danh tính LiveKit (không tin trường `from` do người gửi khai); tin chữ không mang tệp.
+          handlers.onChat({ id: parsed.id, from: participant?.identity ?? parsed.from, text: parsed.text.slice(0, 2_000), at: typeof parsed.at === 'string' ? parsed.at : new Date().toISOString() });
+        }
+      } catch {
+        // Tin lạ trên kênh dữ liệu: bỏ qua.
+      }
+    });
+    this.room.registerByteStreamHandler(CALL_FILE_TOPIC, (reader, sender) => void this.receiveFile(reader, sender.identity));
+    this.room.on(RoomEvent.ConnectionStateChanged, (state) => handlers.onConnection(connectionOf(state)));
+    this.room.on(RoomEvent.MediaDevicesError, (error) => handlers.onDeviceError(error, undefined));
+    this.room.on(RoomEvent.Disconnected, (reason) => {
+      for (const element of this.audioElements.values()) element.remove();
+      this.audioElements.clear();
+      const removed = reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED;
+      const closed = reason === DisconnectReason.CLIENT_INITIATED;
+      handlers.onDisconnected(removed ? 'removed' : closed ? 'closed' : 'lost');
+    });
+  }
+
+  async connect(url: string, token: string, media: JoinMedia): Promise<void> {
+    await this.room.connect(url, token, { autoSubscribe: true });
+    if (media.speakerId) await this.room.switchActiveDevice('audiooutput', media.speakerId).catch(() => undefined);
+    // Mic/camera có thể thất bại (bị chiếm, rút thiết bị): vào phòng vẫn được, giao diện báo lý do.
+    if (media.micOn) await this.setMic(true, media.micId).catch((error) => this.handlers.onDeviceError(error, 'audioinput'));
+    if (media.cameraOn) await this.setCamera(true, media.cameraId).catch((error) => this.handlers.onDeviceError(error, 'videoinput'));
+    this.handlers.onChange();
+  }
+
+  disconnect(): void {
+    void this.room.disconnect();
+  }
+
+  async setMic(on: boolean, deviceId?: string): Promise<void> {
+    await this.room.localParticipant.setMicrophoneEnabled(on, on && deviceId ? { deviceId } : undefined);
+    this.handlers.onChange();
+  }
+
+  async setCamera(on: boolean, deviceId?: string): Promise<void> {
+    await this.room.localParticipant.setCameraEnabled(on, on && deviceId ? { deviceId } : undefined);
+    this.handlers.onChange();
+  }
+
+  async setScreenShare(on: boolean): Promise<boolean> {
+    try {
+      // Kèm âm thanh hệ thống nếu trình duyệt cho (hộp chọn có ô "Chia sẻ âm thanh").
+      const publication = await this.room.localParticipant.setScreenShareEnabled(on, on ? { audio: true, contentHint: 'detail' } : undefined);
+      this.handlers.onChange();
+      return on ? Boolean(publication) : true;
+    } catch {
+      // Người dùng bấm Huỷ ở hộp chọn màn hình, hoặc trình duyệt không cho.
+      this.handlers.onChange();
+      return false;
+    }
+  }
+
+  async switchDevice(kind: CallDeviceKind, deviceId: string): Promise<void> {
+    await this.room.switchActiveDevice(kind, deviceId);
+  }
+
+  async sendChat(message: CallChatMessage): Promise<void> {
+    await this.room.localParticipant.publishData(encoder.encode(JSON.stringify(message)), { reliable: true, topic: CALL_CHAT_TOPIC });
+  }
+
+  async sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void> {
+    const { messageId, file } = transfer;
+    // `streamBytes` (không phải `sendFile` của LiveKit) vì cần gắn id tin vào thuộc tính của stream để người nhận ghép tệp với tin.
+    const writer = await this.room.localParticipant.streamBytes({
+      topic: CALL_FILE_TOPIC,
+      name: sanitizeFileName(file.name),
+      mimeType: fileTypeOf(file.name, file.type),
+      totalSize: file.size,
+      attributes: { [CALL_FILE_ATTR_ID]: messageId },
+    });
+    try {
+      let sent = 0;
+      let reported = 0;
+      for (let offset = 0; offset < file.size; offset += SEND_SLICE_BYTES) {
+        const slice = new Uint8Array(await file.slice(offset, offset + SEND_SLICE_BYTES).arrayBuffer());
+        await writer.write(slice);
+        sent += slice.byteLength;
+        const progress = sent / file.size;
+        if (progress - reported >= PROGRESS_STEP) {
+          reported = progress;
+          onProgress(progress);
+        }
+      }
+      await writer.close();
+      onProgress(1);
+    } catch (error) {
+      await writer.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Nhận một tệp từ stream của người khác: kiểm người gửi và dung lượng TRƯỚC khi đọc, đọc dần có đếm byte, tự dựng `Blob` (không mở gì). */
+  private async receiveFile(reader: ByteStreamReader, identity: string): Promise<void> {
+    const info = reader.info;
+    const size = info.size;
+    // Chỉ nhận từ người đang ở trong phòng này; tệp phải khai dung lượng và không quá trần.
+    if (!this.room.remoteParticipants.has(identity) || typeof size !== 'number' || !Number.isFinite(size) || size <= 0 || size > CALL_FILE_MAX_BYTES) {
+      await this.discard(reader);
+      return;
+    }
+    const rawId = info.attributes?.[CALL_FILE_ATTR_ID];
+    const messageId = rawId && SAFE_MESSAGE_ID.test(rawId) ? rawId : info.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'file';
+    const name = sanitizeFileName(info.name);
+    const type = fileTypeOf(name, info.mimeType);
+    const id = `${identity}:${messageId}`;
+    if (!this.handlers.onFileStart({ id, from: identity, name, size, type })) {
+      await this.discard(reader);
+      return;
+    }
+    try {
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      let reported = 0;
+      for await (const chunk of reader) {
+        received += chunk.byteLength;
+        if (received > size || received > CALL_FILE_MAX_BYTES) throw new Error('Tệp lớn hơn đã khai.');
+        chunks.push(chunk);
+        const progress = received / size;
+        if (progress - reported >= PROGRESS_STEP) {
+          reported = progress;
+          this.handlers.onFileProgress(id, Math.min(progress, 1));
+        }
+      }
+      if (received !== size) throw new Error('Tệp nhận không đủ.');
+      this.handlers.onFileDone(id, new Blob(chunks as BlobPart[], { type }));
+    } catch {
+      this.handlers.onFileFailed(id);
+    }
+  }
+
+  private async discard(reader: ByteStreamReader): Promise<void> {
+    // Đóng vòng đọc ngay để không giữ dữ liệu của stream bị từ chối.
+    try {
+      await reader[Symbol.asyncIterator]().return();
+    } catch {
+      // đã đóng
+    }
+  }
+
+  participants(): CallParticipantView[] {
+    const speaking = new Set(this.speakers);
+    const all = [this.room.localParticipant, ...this.room.remoteParticipants.values()];
+    return all.map((participant) => viewOf(participant, speaking));
+  }
+
+  activeSpeakers(): string[] {
+    return [...this.speakers];
+  }
+
+  get micEnabled(): boolean {
+    return this.room.localParticipant.isMicrophoneEnabled;
+  }
+
+  get cameraEnabled(): boolean {
+    return this.room.localParticipant.isCameraEnabled;
+  }
+
+  get screenEnabled(): boolean {
+    return this.room.localParticipant.isScreenShareEnabled;
+  }
+}
+
+export function createRealLiveKitRoom(handlers: CallRoomHandlers): CallRoom {
+  return new LiveKitCallRoom(handlers);
+}

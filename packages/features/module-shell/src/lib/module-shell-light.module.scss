@@ -917,3 +917,14 @@
   background: var(--ep-accent-soft);
   color: var(--ep-text);
 }
+
+// Trang mở trong khung xử lý của trợ lý máy tính (app gắn `data-ep-desktop="1"` lên <html> TRƯỚC khi trang chạy): ẩn thanh bên ngay từ
+// lần vẽ đầu để không nháy; khi JS xác nhận có WebView2 thì khung bỏ hẳn thanh bên (`.shellDesktop`). Nút chat nổi và lời mời cài trợ
+// lý không gắn trong chế độ này.
+:global(html[data-ep-desktop='1']) .sidebar {
+  display: none;
+}
+
+.shellDesktop {
+  --ep-sidebar-w: 0px;
+}

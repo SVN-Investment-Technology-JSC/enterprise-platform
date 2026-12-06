@@ -51,6 +51,17 @@ export function canSeeBalances(actor: FinanceActor): boolean {
   );
 }
 
+/** Phần con số trong câu báo tài khoản không đủ tiền; `withoutBalances` bỏ đúng phần này. */
+export const balanceFigures = (balance: number, needed: number): string =>
+  `: hiện có ${balance.toLocaleString('vi-VN')}, cần ${needed.toLocaleString('vi-VN')}`;
+
+export const withoutBalances = (message: string): string =>
+  message.replace(/: hiện có \S+, cần \S+?(?=\.?(?:\s|$))/g, '');
+
+/** Câu báo lỗi ghi sổ hoặc đảo phiếu cho một người: không được xem số dư thì chỉ nhận lý do. */
+export const balanceMessageFor = (actor: FinanceActor, message: string): string =>
+  canSeeBalances(actor) ? message : withoutBalances(message);
+
 /** Có ít nhất một quyền Tài chính (điều kiện tối thiểu để dùng API). */
 export function hasAnyFinanceAccess(actor: FinanceActor): boolean {
   return (

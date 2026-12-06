@@ -48,6 +48,7 @@ import type {
   RespondToEventRequest,
   SaveProjectArchiveSettingsRequest,
   SaveProjectCodeRuleRequest,
+  SaveCustomReportSettingsRequest,
   SaveWorkspaceLabelSettingsRequest,
   SaveProjectGroupRequest,
   SaveProjectRoleRequest,
@@ -66,6 +67,7 @@ import type {
   UpdateWorkdayRulesRequest,
   UpdateWorkItemRequest,
 } from '@enterprise-platform/contracts-workspace';
+import { OfficePreviewError } from '@enterprise-platform/adapter-storage';
 import { CHAT_FEED_PAGE_SIZE } from '@enterprise-platform/contracts-workspace';
 import { WorkspaceApplication, type WorkspaceActor } from '../application/workspace.application.js';
 import { createProjectWithInitialTasks } from '../application/project-initial-tasks.js';
@@ -91,6 +93,7 @@ import { ProjectRequestService } from '../application/project-request.service.js
 import { WorkdayRuleService } from '../application/workday-rule.service.js';
 import { InternalLookupService } from '../application/internal-lookup.service.js';
 import { MyWorkService } from '../application/my-work.service.js';
+import { CustomReportService } from '../application/custom-report.service.js';
 import { ReportService } from '../application/report.service.js';
 import { StandaloneTaskService } from '../application/standalone-task.service.js';
 import { WorkspaceError } from '../domain/workspace.error.js';
@@ -138,6 +141,7 @@ export class WorkspaceController {
     private readonly documents: DocumentService,
     private readonly myWorkService: MyWorkService,
     private readonly reportService: ReportService,
+    private readonly customReports: CustomReportService,
     private readonly externalRefs: ExternalReferenceService,
     private readonly finance: FinanceService,
     private readonly directory: DirectoryService,
@@ -788,7 +792,7 @@ export class WorkspaceController {
 
   /**
    * `versionId` rỗng nghĩa là phiên bản hiện hành. `mode=preview` cấp URL mở
-   * ngay trong trình duyệt để xem trước.
+   * ngay trong trình duyệt để xem trước; `mode=pdf` là bản PDF chuyển từ tệp Office đời cũ (.doc, .xls, .ppt...).
    */
   @Get('documents/:id/download')
   downloadDocument(
@@ -802,7 +806,7 @@ export class WorkspaceController {
         this.actor(request),
         id,
         versionId,
-        mode === 'preview' ? 'preview' : 'download',
+        mode === 'preview' || mode === 'pdf' ? mode : 'download',
       ),
     );
   }
@@ -1565,6 +1569,52 @@ export class WorkspaceController {
     );
   }
 
+  /** Báo cáo riêng của công ty (đã bật cho tenant và người gọi được xem). Nội dung từng báo cáo là code ở server. */
+  @Get('custom-reports')
+  customReportList(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.customReports.list(this.actor(request)).then((items) => ({ items })));
+  }
+
+  /** Cài đặt bật/tắt báo cáo riêng: ai cũng đọc được danh mục, quản trị sửa. Đặt TRƯỚC `custom-reports/:key` để không bị nuốt. */
+  @Get('custom-report-settings')
+  customReportSettings(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.customReports.settings(this.actor(request)));
+  }
+
+  @Put('custom-report-settings')
+  saveCustomReportSettings(@Req() request: WorkspaceRequest, @Body() body: SaveCustomReportSettingsRequest) {
+    return this.execute(() => this.customReports.save(this.actor(request), body));
+  }
+
+  @Get('custom-reports/:key')
+  customReport(
+    @Req() request: WorkspaceRequest,
+    @Param('key') key: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('projectIds') projectIds?: string,
+    @Query('groups') groups?: string,
+    @Query('statuses') statuses?: string,
+    @Query('latest') latest?: string,
+    @Query('projectFrom') projectFrom?: string,
+    @Query('projectTo') projectTo?: string,
+    @Query('userId') userId?: string,
+  ) {
+    return this.execute(() =>
+      this.customReports.run(this.actor(request), key, {
+        from,
+        to,
+        projectIds,
+        groups,
+        statuses,
+        latest,
+        projectFrom,
+        projectTo,
+        userId,
+      }),
+    );
+  }
+
   /**
    * Danh sách việc đứng sau một con số trên báo cáo. Cùng phạm vi và bộ lọc với `GET reports`; `kind` chọn loại
    * danh sách, `assigneeUserId` / `status` / `priority` là điều kiện của ô được bấm.
@@ -1878,6 +1928,12 @@ export class WorkspaceController {
         throw new HttpException(
           { statusCode: 404, code: 'NOT_FOUND', message: 'Không tìm thấy mục được yêu cầu.' },
           404,
+        );
+      }
+      if (error instanceof OfficePreviewError) {
+        throw new HttpException(
+          { statusCode: error.httpStatus, code: `OFFICE_PREVIEW_${error.code.toUpperCase()}`, message: error.message },
+          error.httpStatus,
         );
       }
       if (!(error instanceof WorkspaceError)) throw error;

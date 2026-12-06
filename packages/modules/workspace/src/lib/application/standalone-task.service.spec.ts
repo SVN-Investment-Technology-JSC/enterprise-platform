@@ -500,8 +500,8 @@ describe('StandaloneTaskService.remove', () => {
     await expect(todo.service.remove(actor(DOER), todo.id)).rejects.toMatchObject({
       statusCode: 403,
     });
-    await expect(todo.service.remove({ ...actor(BOSS), canDeleteWorkItems: false }, todo.id)).rejects.toMatchObject({ statusCode: 403 });
-    await todo.service.remove(actor(BOSS), todo.id);
+    // Chỉ xét vai: người giao xoá được dù không có cờ xoá riêng ở cấp tenant.
+    await todo.service.remove({ ...actor(BOSS), canDeleteWorkItems: false }, todo.id);
     expect(todo.removed()).toBe(todo.id);
 
     const running = await seeded('in_progress');

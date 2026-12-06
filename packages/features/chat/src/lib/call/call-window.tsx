@@ -1,0 +1,332 @@
+'use client';
+
+import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import {
+  Crown,
+  LayoutGrid,
+  Link2,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Minimize2,
+  Maximize2,
+  MonitorUp,
+  MonitorOff,
+  PhoneOff,
+  Presentation,
+  Settings,
+  UserMinus,
+  UserPlus,
+  Users,
+  Video,
+  VideoOff,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { copyText } from '../clipboard';
+import { MemberPicker } from '../member-picker';
+import { usePeople } from '../people-directory';
+import { UserAvatar } from '../user-avatar';
+import styles from './call.module.scss';
+import { ChatPanel } from './call-chat';
+import { ParticipantTile } from './call-tile';
+import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
+import { canChooseSpeaker, deviceLabel } from './call-media';
+
+type Panel = 'people' | 'chat' | null;
+
+const STATUS_TEXT: Record<string, string> = {
+  invited: 'Đang gọi...',
+  joined: 'Trong cuộc gọi',
+  declined: 'Đã từ chối',
+  missed: 'Không bắt máy',
+  left: 'Đã rời',
+  busy: 'Đang bận',
+};
+
+function useElapsed(since: string | undefined): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [since]);
+  return since ? formatDuration(now - Date.parse(since)) : '';
+}
+
+const columnsFor = (count: number) => (count <= 1 ? 1 : count <= 4 ? 2 : count <= 9 ? 3 : 4);
+
+function DeviceMenu({ snapshot, controller }: { snapshot: CallSnapshot; controller: CallController }) {
+  const { devices, prefs } = snapshot;
+  const withDefault = (items: readonly MediaDeviceInfo[], kind: 'mic' | 'camera' | 'speaker') => [
+    { value: '', label: 'Mặc định của hệ thống' },
+    ...items.map((device, index) => ({ value: device.deviceId, label: deviceLabel(device, index, kind) })),
+  ];
+  return (
+    <div className={styles.menu} role="dialog" aria-label="Thiết bị">
+      <label>Micro</label>
+      <SearchableSelect options={withDefault(devices.mics, 'mic')} value={prefs.micId ?? ''} onChange={(id) => void controller.switchDevice('audioinput', id)} searchInDropdown hideDropdownSearch height={34} />
+      <label>Camera</label>
+      <SearchableSelect options={withDefault(devices.cameras, 'camera')} value={prefs.cameraId ?? ''} onChange={(id) => void controller.switchDevice('videoinput', id)} searchInDropdown hideDropdownSearch height={34} />
+      {canChooseSpeaker() ? (
+        <>
+          <label>Loa</label>
+          <SearchableSelect options={withDefault(devices.speakers, 'speaker')} value={prefs.speakerId ?? ''} onChange={(id) => void controller.switchDevice('audiooutput', id)} searchInDropdown hideDropdownSearch height={34} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; controller: CallController; onAdd: () => void }) {
+  const call = snapshot.call;
+  if (!call) return null;
+  const live = new Map(snapshot.participants.map((participant) => [participant.identity, participant]));
+  return (
+    <aside className={styles.side} aria-label="Người tham gia">
+      <h3>Người tham gia ({call.participants.filter((p) => p.status === 'joined').length})</h3>
+      <div className={styles.sideList}>
+        {call.participants.map((participant) => {
+          const view = live.get(participant.userId);
+          const isMe = participant.userId === snapshot.me;
+          const name = snapshot.nameOf(participant.userId);
+          const joined = participant.status === 'joined';
+          return (
+            <div key={participant.userId} className={styles.person}>
+              <UserAvatar userId={participant.userId} name={name} size={32} />
+              <span>
+                <span>
+                  {isMe ? `${name} (Bạn)` : name}
+                  {call.hostId === participant.userId ? ' · Chủ phòng' : ''}
+                </span>
+                <small>{STATUS_TEXT[participant.status] ?? participant.status}</small>
+              </span>
+              {joined && view && !view.micOn ? <MicOff aria-label="Đã tắt micro" size={16} /> : null}
+              {snapshot.isHost && joined && !isMe ? (
+                <span className={styles.personActions}>
+                  <button type="button" className={styles.mini} aria-label={`Tắt micro của ${name}`} title="Tắt micro" onClick={() => void controller.moderate(participant.userId, 'mute')}>
+                    <VolumeX aria-hidden="true" />
+                  </button>
+                  <button type="button" className={styles.mini} aria-label={`Chuyển quyền chủ phòng cho ${name}`} title="Chuyển quyền chủ phòng" onClick={() => void controller.moderate(participant.userId, 'make-host')}>
+                    <Crown aria-hidden="true" />
+                  </button>
+                  <button type="button" className={styles.mini} aria-label={`Mời ${name} ra khỏi phòng`} title="Mời ra khỏi phòng" onClick={() => void controller.moderate(participant.userId, 'kick')}>
+                    <UserMinus aria-hidden="true" />
+                  </button>
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      {snapshot.isHost || snapshot.meeting ? (
+        <div className={styles.chatForm}>
+          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} style={{ width: '100%' }} onClick={onAdd}>
+            <UserPlus aria-hidden="true" /> Mời thêm người
+          </button>
+        </div>
+      ) : null}
+    </aside>
+  );
+}
+
+function AddPeopleDialog({ snapshot, controller, onClose }: { snapshot: CallSnapshot; controller: CallController; onClose: () => void }) {
+  const { people } = usePeople();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const locked = useMemo(
+    () => new Set((snapshot.call?.participants ?? []).filter((p) => p.status === 'joined' || p.status === 'invited').map((p) => p.userId.toLowerCase())),
+    [snapshot.call],
+  );
+  const room = Math.max(0, snapshot.maxParticipants - locked.size);
+  const submit = async () => {
+    setBusy(true);
+    const ok = await controller.addPeople(selected);
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <div className={styles.backdrop} role="dialog" aria-modal="true" aria-label="Mời thêm người vào cuộc gọi">
+      <div className={styles.pickerBody}>
+        <h2>Mời thêm người vào cuộc gọi</h2>
+        <div className={styles.pickerMain}>
+          <MemberPicker people={people} me={snapshot.me} locked={locked} lockedLabel="Đã trong cuộc gọi" selected={selected} onChange={setSelected} maxSelected={room} />
+        </div>
+        <div className={styles.rowEnd}>
+          <button type="button" className={styles.btn} onClick={onClose}>
+            Huỷ
+          </button>
+          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={selected.length === 0 || busy} onClick={() => void submit()}>
+            Mời {selected.length > 0 ? `(${selected.length})` : ''}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Cửa sổ cuộc gọi toàn màn hình (thu nhỏ được thành thanh nhỏ để dùng tiếp trang). */
+/** `standalone`: chạy trong cửa sổ cuộc gọi riêng (không thu nhỏ; đóng cửa sổ là rời cuộc gọi, trình duyệt hỏi xác nhận). */
+export function CallWindow({ snapshot, controller, standalone = false }: { snapshot: CallSnapshot; controller: CallController; standalone?: boolean }) {
+  const [panel, setPanel] = useState<Panel>(null);
+  const [menu, setMenu] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const call = snapshot.call;
+  const elapsed = useElapsed(call?.answeredAt);
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+
+  // Rời trang khi đang gọi sẽ ngắt cuộc gọi: nhắc trước.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+
+  useEffect(() => controller.setChatOpen(panel === 'chat' && !minimized), [controller, panel, minimized]);
+
+  const { participants, activeSpeakers, pinned, layout } = snapshot;
+  const sharer = participants.find((participant) => participant.screenOn);
+  const waiting = (call?.participants ?? []).filter((p) => p.status === 'invited' && !participants.some((view) => view.identity === p.userId));
+  const mainId = sharer ? `${sharer.identity}:screen` : pinned ?? activeSpeakers.find((id) => id !== snapshot.me) ?? participants.find((p) => !p.isLocal)?.identity ?? snapshot.me;
+  const nameOf = snapshot.nameOf;
+  const meeting = snapshot.meeting;
+  const copyLink = async () => {
+    if (!meeting) return;
+    if (await copyText(meeting.url)) toast.success('Đã sao chép link cuộc họp.');
+    else toast.error('Không sao chép được, hãy chọn và chép link thủ công.');
+  };
+  const title = meeting ? meeting.title : call ? (call.participants.length > 2 ? 'Cuộc gọi nhóm' : `Cuộc gọi với ${nameOf(call.participants.find((p) => p.userId !== snapshot.me)?.userId ?? snapshot.me)}`) : 'Cuộc gọi';
+
+  const tiles = participants.map((participant) => (
+    <ParticipantTile
+      key={participant.identity}
+      participant={participant}
+      name={nameOf(participant.identity)}
+      pinned={pinned === participant.identity}
+      onPin={() => controller.pin(pinned === participant.identity ? null : participant.identity)}
+    />
+  ));
+  const screenTiles = participants.filter((p) => p.screenOn).map((p) => <ParticipantTile key={`${p.identity}:screen`} participant={p} name={nameOf(p.identity)} screen />);
+  const waitingTiles = waiting.map((p) => (
+    <div key={p.userId} className={styles.tile}>
+      <span className={styles.tileAvatar}>
+        <UserAvatar userId={p.userId} name={nameOf(p.userId)} size={72} />
+      </span>
+      <span className={styles.tileName}>{nameOf(p.userId)} · Đang gọi...</span>
+    </div>
+  ));
+
+  const mainTile = (() => {
+    if (mainId.endsWith(':screen')) return screenTiles.find((tile) => tile.key === mainId);
+    return tiles.find((tile) => tile.key === mainId) ?? tiles[0];
+  })();
+  const strip = [...screenTiles, ...tiles, ...waitingTiles].filter((tile) => tile !== mainTile && tile.key !== mainId);
+  const all = [...screenTiles, ...tiles, ...waitingTiles];
+
+  if (minimized) {
+    return (
+      <div className={styles.callMini} role="region" aria-label="Cuộc gọi đang diễn ra">
+        <strong>{elapsed || 'Đang gọi...'}</strong>
+        <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} title={snapshot.micOn ? 'Tắt micro (mọi người sẽ không nghe thấy bạn)' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
+          {snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
+        </button>
+        <button type="button" className={styles.ctl} aria-label="Mở lại cuộc gọi" title="Mở lại cửa sổ cuộc gọi" onClick={() => setMinimized(false)}>
+          <Maximize2 aria-hidden="true" />
+        </button>
+        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Rời cuộc gọi" title="Rời cuộc gọi" onClick={() => void controller.hangup()}>
+          <PhoneOff aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.callWindow} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={styles.callTop}>
+        <strong>{title}</strong>
+        <span className={styles.callBadge}>{meeting ? 'Họp' : call?.media === 'video' ? 'Video' : 'Thoại'}</span>
+        {elapsed ? <span className={styles.callBadge}>{elapsed}</span> : meeting ? null : <span className={styles.callBadge}>Đang đổ chuông</span>}
+        {snapshot.isHost ? <span className={styles.callBadge}>Chủ phòng</span> : null}
+        {snapshot.connection !== 'connected' ? <span className={`${styles.callBadge} ${styles.callBadgeWarn}`}>{snapshot.connection === 'reconnecting' ? 'Đang nối lại...' : 'Đang kết nối...'}</span> : null}
+        <span className={styles.spacer} />
+        {meeting ? (
+          <button type="button" className={styles.ctl} aria-label="Sao chép link cuộc họp" title="Sao chép link cuộc họp để mời người khác" onClick={() => void copyLink()}>
+            <Link2 aria-hidden="true" />
+          </button>
+        ) : null}
+        <button type="button" className={styles.ctl} aria-label={layout === 'grid' ? 'Chuyển sang chế độ diễn giả' : 'Chuyển sang chế độ lưới'} title={layout === 'grid' ? 'Chế độ diễn giả' : 'Chế độ lưới'} onClick={() => controller.setLayout(layout === 'grid' ? 'speaker' : 'grid')}>
+          {layout === 'grid' ? <Presentation aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
+        </button>
+        {standalone ? null : (
+          <button type="button" className={styles.ctl} aria-label="Thu nhỏ cuộc gọi" title="Thu nhỏ cuộc gọi để dùng tiếp trang" onClick={() => setMinimized(true)}>
+            <Minimize2 aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      <div className={styles.callBody}>
+        {snapshot.connection === 'reconnecting' ? <div className={styles.banner}>Mất kết nối, đang nối lại...</div> : null}
+        <div className={styles.stage}>
+          {layout === 'grid' && !sharer ? (
+            <div className={styles.grid} style={{ gridTemplateColumns: `repeat(${columnsFor(all.length)}, minmax(0, 1fr))` }}>
+              {all}
+            </div>
+          ) : (
+            <>
+              <div className={styles.speakerMain}>{mainTile}</div>
+              <div className={styles.strip}>{strip}</div>
+            </>
+          )}
+        </div>
+        {panel === 'chat' ? <ChatPanel snapshot={snapshot} controller={controller} /> : null}
+        {panel === 'people' ? <PeoplePanel snapshot={snapshot} controller={controller} onAdd={() => setAdding(true)} /> : null}
+      </div>
+
+      <div className={styles.controls} role="toolbar" aria-label="Điều khiển cuộc gọi">
+        <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-pressed={snapshot.micOn} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} title={snapshot.micOn ? 'Tắt micro (mọi người sẽ không nghe thấy bạn)' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
+          {snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
+        </button>
+        <button type="button" className={`${styles.ctl} ${!snapshot.cameraOn ? styles.ctlOff : ''}`} aria-pressed={snapshot.cameraOn} aria-label={snapshot.cameraOn ? 'Tắt camera' : 'Bật camera'} title={snapshot.cameraOn ? 'Tắt camera (mọi người sẽ không thấy hình của bạn)' : 'Bật camera'} onClick={() => void controller.toggleCamera()}>
+          {snapshot.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}
+        </button>
+        {canShare ? (
+          <button type="button" className={`${styles.ctl} ${snapshot.screenOn ? styles.ctlOn : ''}`} aria-pressed={snapshot.screenOn} aria-label={snapshot.screenOn ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình'} title={snapshot.screenOn ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình, cửa sổ hoặc thẻ trình duyệt cho mọi người xem'} onClick={() => void controller.toggleScreen()}>
+            {snapshot.screenOn ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
+          </button>
+        ) : null}
+        <button type="button" className={`${styles.ctl} ${panel === 'people' ? styles.ctlOn : ''}`} aria-pressed={panel === 'people'} aria-label="Người tham gia" title="Xem danh sách người tham gia" onClick={() => setPanel(panel === 'people' ? null : 'people')}>
+          <Users aria-hidden="true" />
+        </button>
+        <button type="button" className={`${styles.ctl} ${panel === 'chat' ? styles.ctlOn : ''}`} aria-pressed={panel === 'chat'} aria-label={meeting ? 'Chat trong cuộc họp' : 'Chat trong cuộc gọi'} title="Chat trong cuộc họp/cuộc gọi: tin, biểu tượng, tệp (chỉ người đang ở trong cuộc thấy, không lưu lại)" onClick={() => setPanel(panel === 'chat' ? null : 'chat')}>
+          <MessageSquare aria-hidden="true" />
+          {snapshot.unreadChat > 0 ? <span className={styles.ctlDot} aria-label={`${snapshot.unreadChat} tin chưa đọc`} /> : null}
+        </button>
+        {snapshot.isHost || meeting ? (
+          <button type="button" className={styles.ctl} aria-label="Mời thêm người" title={meeting ? 'Mời thêm người vào cuộc họp' : 'Mời thêm người vào cuộc gọi'} onClick={() => setAdding(true)}>
+            <UserPlus aria-hidden="true" />
+          </button>
+        ) : null}
+        <div style={{ position: 'relative' }}>
+          <button type="button" className={`${styles.ctl} ${menu ? styles.ctlOn : ''}`} aria-haspopup="dialog" aria-expanded={menu} aria-label="Thiết bị" title="Chọn micro, camera và loa" onClick={() => setMenu((open) => !open)}>
+            <Settings aria-hidden="true" />
+          </button>
+          {menu ? <DeviceMenu snapshot={snapshot} controller={controller} /> : null}
+        </div>
+        <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label={meeting ? 'Rời cuộc họp' : 'Rời cuộc gọi'} title={meeting ? 'Rời cuộc họp (cuộc họp vẫn tiếp tục với người còn lại)' : 'Rời cuộc gọi'} onClick={() => void controller.hangup()}>
+          <PhoneOff aria-hidden="true" /> Rời
+        </button>
+        {snapshot.isHost && call && call.participants.filter((p) => p.status === 'joined').length > 1 ? (
+          <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label="Kết thúc cho tất cả" title={meeting ? 'Kết thúc cuộc họp cho tất cả mọi người' : 'Kết thúc cuộc gọi cho tất cả mọi người'} onClick={() => void controller.endForAll()}>
+            <X aria-hidden="true" /> Kết thúc cho tất cả
+          </button>
+        ) : null}
+      </div>
+      {adding ? <AddPeopleDialog snapshot={snapshot} controller={controller} onClose={() => setAdding(false)} /> : null}
+    </div>
+  );
+}

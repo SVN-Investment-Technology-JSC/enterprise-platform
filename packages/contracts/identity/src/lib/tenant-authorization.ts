@@ -638,6 +638,11 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Xem và thao tác toàn bộ dự án',
   },
   { key: 'workspace.project.delete', group: 'Dự án & Công việc', label: 'Huỷ dự án' },
+  {
+    key: 'workspace.report.all',
+    group: 'Dự án & Công việc',
+    label: 'Xem và xuất báo cáo riêng của toàn bộ dự án',
+  },
   { key: 'workspace.work_item.reverse', group: 'Dự án & Công việc', label: 'Huỷ hiệu lực công việc và đơn từ' },
   { key: 'workspace.work_item.delete', group: 'Dự án & Công việc', label: 'Xoá hẳn công việc' },
   { key: 'workspace.finance.read', group: 'Dự án & Công việc', label: 'Xem tài chính và giá trị hợp đồng dự án' },
@@ -844,6 +849,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // Xem và thao tác mọi dự án (kể cả dự án mình không là thành viên): cần xem được module và ghi
   // công việc. Cố ý không gồm quyền tài liệu, `workspace.project.create` hay `workspace.manage`.
   'workspace.project.delete': ['workspace.read'],
+  // Báo cáo riêng của tenant (Báo cáo Savina...) lấy mọi dự án, không bị thu hẹp theo vai trong dự án. Chỉ đọc: không cho sửa dự án.
+  'workspace.report.all': ['workspace.read'],
   'workspace.work_item.reverse': ['workspace.read'],
   'workspace.work_item.delete': ['workspace.read'],
   'workspace.finance.read': ['workspace.read'],

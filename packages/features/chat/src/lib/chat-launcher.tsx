@@ -5,7 +5,10 @@ import { AppIcon } from '@enterprise-platform/shared-ui';
 import { MessageCircle, X } from 'lucide-react';
 import { Component, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { chatApi } from './chat-api';
+import { CallLayer } from './call/call-layer';
+import { CallProvider } from './call/call-context';
 import { ChatProvider, useChat, type ChatProviderOptions } from './chat-context';
+import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './chat.module.scss';
 import {
@@ -199,7 +202,12 @@ export function ChatLauncher({ onCreateTask, renderUnread }: Pick<ChatProviderOp
   return (
     <ChatBoundary>
       <ChatProvider me={me} onCreateTask={onCreateTask} renderUnread={renderUnread}>
-        <LauncherButton />
+        <ChatContextMenuBridge />
+        {/* Trang phân hệ: cuộc gọi mở trong cửa sổ riêng để chuyển phân hệ không rớt cuộc gọi. */}
+        <CallProvider me={me.userId} mode="launcher">
+          <LauncherButton />
+          <CallLayer />
+        </CallProvider>
       </ChatProvider>
     </ChatBoundary>
   );

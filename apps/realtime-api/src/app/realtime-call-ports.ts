@@ -1,0 +1,60 @@
+import type { CallEndedPayload, CallPushCancelledPayload, CallPushIncomingPayload } from '@enterprise-platform/contracts-realtime';
+
+/** Việc quản trị phòng trên máy chủ LiveKit mà realtime-api cần làm (tách ra để thử nghiệm không cần máy chủ thật). */
+export interface CallMediaAdmin {
+  /** Tắt mic (mọi luồng âm thanh đang phát) của một người trong phòng. */
+  muteParticipant(roomName: string, identity: string): Promise<void>;
+  /** Mời một người ra khỏi phòng. */
+  removeParticipant(roomName: string, identity: string): Promise<void>;
+  /** Đóng phòng, đưa mọi người ra. Phòng không còn thì thôi, không lỗi. */
+  deleteRoom(roomName: string): Promise<void>;
+}
+
+/** Hỏi danh bạ công ty bằng cookie của người mời: những id nào thật sự là người dùng của công ty. */
+export interface CallDirectoryClient {
+  existing(cookieHeader: string | undefined, userIds: readonly string[]): Promise<ReadonlySet<string> | null>;
+}
+
+/**
+ * Người nhận có trợ lý máy tính đang mở trang chat (kết nối realtime của trang đó còn sống ở bất kỳ replica nào) không: có thì cuộc gọi
+ * đến chỉ đổ chuông ở trợ lý (`ringOn: 'desktop'`). Lỗi thì coi như không có (đổ chuông mọi nơi, thà trùng còn hơn không ai thấy).
+ */
+export interface CallRingDevices {
+  desktopOnline(tenantId: string, userId: string): Promise<boolean>;
+}
+
+/**
+ * Báo máy chủ đẩy FCM (worker) để điện thoại đổ chuông / tắt chuông cả khi app mobile đã tắt. KHÔNG đợi và KHÔNG ném lỗi: gửi push hỏng
+ * không được làm chậm hay làm hỏng đường tín hiệu cuộc gọi (docs/internal-calls.md, "Cuộc gọi đến khi app mobile tắt").
+ */
+export interface CallPushPort {
+  incoming(tenantId: string, payload: CallPushIncomingPayload): void;
+  cancelled(tenantId: string, payload: CallPushCancelledPayload): void;
+}
+
+/**
+ * Báo worker tạo thẻ cuộc gọi (tin nhắn trong hội thoại) khi cuộc gọi đã kết thúc (`core.call.ended`; realtime-api không chạm DB công ty). KHÔNG đợi và KHÔNG ném lỗi: ghi
+ * nhật ký hỏng không được làm chậm hay làm hỏng đường tín hiệu cuộc gọi.
+ */
+export interface CallEndedPort {
+  ended(tenantId: string, payload: CallEndedPayload): void;
+}
+
+/** Cuộc họp bằng link, như core API trả cho người xin (cùng công ty). */
+export interface MeetingInfo {
+  readonly id: string;
+  readonly code: string;
+  readonly title: string;
+  /** Người tạo cuộc họp (chủ phòng mặc định). */
+  readonly createdBy: string;
+}
+
+/** Kết quả tra cuộc họp theo mã; `not_found` gộp mọi lý do (không có, hết hạn, thu hồi, khác công ty). */
+export type MeetingLookup =
+  | { readonly ok: true; readonly meeting: MeetingInfo }
+  | { readonly ok: false; readonly reason: 'not_found' | 'rate_limited' | 'unavailable' };
+
+/** Hỏi core API (bằng cookie của người vào) xem mã link có phải cuộc họp còn hiệu lực của công ty người đó không; realtime-api không chạm DB công ty. */
+export interface MeetingDirectoryClient {
+  lookup(cookieHeader: string | undefined, code: string): Promise<MeetingLookup>;
+}

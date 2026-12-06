@@ -101,7 +101,8 @@ export interface ChatUnreadProps {
   readonly onOpenNote: (index: number) => void;
 }
 
-export type ChatTab = 'messages' | 'work';
+/** `assistant`: tab Trợ lý AI (khung chat của savina-agent), chỉ có khi tenant có phân hệ Trợ lý (xem `assistant-pane.tsx`). */
+export type ChatTab = 'messages' | 'work' | 'assistant';
 
 /**
  * Khung "chi tiết công việc" bên trái của cửa sổ chat trợ lý (chỉ có khi nhúng trong trợ lý; vắng thì chat web thường không có nút nào).
@@ -327,6 +328,21 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     void refresh();
     return () => clearTimeout(timer.current);
   }, [refresh]);
+
+  // Cuộc gọi kết thúc: danh sách hội thoại làm mới để dòng cuối hiện "Cuộc gọi nhỡ"/"Cuộc gọi video" (thẻ do máy chủ ghi chậm một nhịp).
+  const callEndTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(
+    () => () => {
+      for (const timer of callEndTimers.current) clearTimeout(timer);
+    },
+    [],
+  );
+  useRealtimeEvent('call.state', (event) => {
+    const state = event.data as { status?: string };
+    if (state.status !== 'ended') return;
+    for (const timer of callEndTimers.current) clearTimeout(timer);
+    callEndTimers.current = [1_500, 4_000].map((delay) => setTimeout(() => void refresh(), delay));
+  });
 
   useRealtimeEvent(
     'core.chat.changed',

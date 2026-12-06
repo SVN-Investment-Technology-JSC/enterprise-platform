@@ -25,6 +25,7 @@ import {
   ClassicSearchFallback,
   ClassicSettingsFallback,
 } from './shell-icons';
+import { useShellContextMenu } from './shell-context-menu';
 import { initialsOfName, useShellSession } from './use-shell-session';
 import styles from './module-shell.module.scss';
 
@@ -52,6 +53,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
   /** Trang đầu của module — đích của mục tên module trên breadcrumb. */
   const firstItem = visible[0];
   const { principal, loggingOut, logoutError, logout: handleLogout } = useShellSession();
+  useShellContextMenu({ nav: props.nav, view: props.view, onViewChange: props.onViewChange });
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -240,7 +242,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
 
           <div className={styles.headRight}>
             {props.actions ? (
-              <div className={styles.headActions}>{props.actions}</div>
+              <div className={styles.headActions} data-ctx-page-actions="">{props.actions}</div>
             ) : null}
 
             {/* 1. Search Bar */}

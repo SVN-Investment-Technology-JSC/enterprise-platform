@@ -1271,6 +1271,28 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 }
 
+// Phần bấm được của thẻ tệp có nút xem/tải nhỏ đi kèm (tin công việc): bấm vào biểu tượng/tên là xem trước hoặc tải.
+.fileMain {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-primary-500, #ffc90a);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
 .fileIcon {
   display: grid;
   flex-shrink: 0;
@@ -1479,6 +1501,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .inputBox {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -1511,6 +1534,23 @@ $danger: var(--ept-danger-500, #dc2626);
 .dropping {
   border-color: $accent-strong;
   background: var(--ept-primary-50, #fffbea);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-accent, #ffc90a) 35%, transparent);
+}
+
+/* Chỉ báo "Thả để đính kèm" phủ ô soạn khi đang kéo tệp/tài liệu qua; không bắt chuột để sự kiện thả vẫn tới ô soạn. */
+.dropHint {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ept-primary-50, #fffbea) 88%, transparent);
+  color: $text;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .sendButton {
@@ -1992,7 +2032,8 @@ $danger: var(--ept-danger-500, #dc2626);
     font-weight: 600;
   }
 
-  input {
+  input,
+  textarea {
     height: 38px;
     padding: 0 12px;
     border: 1px solid var(--ept-neutral-300, #cbd5e1);
@@ -3606,3 +3647,189 @@ div.sharedRow {
   color: $text;
 }
 
+
+// Tab "Trợ lý AI": khung chat của Trợ lý (savina-agent) lấp phần thân dưới thanh tab, giữ khi đổi tab (chỉ ẩn).
+.assistantPane {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #fff;
+}
+
+.assistantPane[hidden] {
+  display: none;
+}
+
+.assistantFrame {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* ---------- Thẻ cuộc gọi trong khung tin nhắn (như Zalo) ---------- */
+
+.callCardRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 8px 0 2px 38px;
+}
+
+.callCardRowMine {
+  flex-direction: row-reverse;
+  margin: 8px 0 2px;
+}
+
+.callCard {
+  display: flex;
+  width: min(260px, 72%);
+  flex-direction: column;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ept-info-500, #3b82f6) 12%, #ffffff);
+  color: $text;
+  overflow: hidden;
+}
+
+.callCardHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px 9px;
+}
+
+.callCardTitle {
+  font-size: calc(var(--fs-small, 13px) + 1px);
+  font-weight: 700;
+}
+
+.callCardMissed .callCardTitle {
+  color: $danger;
+}
+
+.callCardSub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ept-neutral-600, #475569);
+  font-size: var(--fs-small, 13px);
+
+  svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+}
+
+.callCardMissed .callCardSub svg {
+  color: $danger;
+}
+
+.callCardRule {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--ept-info-500, #3b82f6) 22%, transparent);
+}
+
+.callCardAction {
+  padding: 9px 14px;
+  border: 0;
+  background: transparent;
+  color: $link;
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ept-info-500, #3b82f6) 10%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+.callCardTime {
+  color: $muted;
+  font-size: var(--fs-caption, 12px);
+}
+
+/* ------------------------------ Họp bằng link ------------------------------ */
+
+.field textarea {
+  height: auto;
+  min-height: 68px;
+  padding: 8px 12px;
+  resize: vertical;
+}
+
+.meetingTabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 20px;
+  padding: 3px;
+  border-radius: 10px;
+  background: $subtle;
+}
+
+.meetingLink {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meetingLink input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
+  border-radius: 8px;
+  background: var(--ept-neutral-50, #fafbfc);
+  color: $text;
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+}
+
+.meetingActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.meetingList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meetingRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+
+  strong {
+    overflow-wrap: anywhere;
+  }
+
+  small {
+    color: var(--ept-neutral-500, #64748b);
+    overflow-wrap: anywhere;
+  }
+}

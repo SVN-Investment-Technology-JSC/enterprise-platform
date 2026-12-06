@@ -6,8 +6,9 @@ import type { ComponentType, ReactNode } from 'react';
 import { ModuleShell } from './module-shell';
 import type { ModuleNavItem } from './module-shell.types';
 
+let mockDesktop = false;
 jest.mock('@enterprise-platform/feature-chat', () => ({
-  ChatLauncher: () => null,
+  ChatLauncher: () => <div data-testid="chat-launcher" />,
   UserAvatar: () => null,
 }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -20,6 +21,7 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   NotificationProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   SearchableSelect: () => null,
   SessionKeepAlive: () => null,
+  useDesktopEmbed: () => mockDesktop,
 }));
 jest.mock('./assistant-launcher', () => ({ AssistantLauncher: () => null, useCreateTask: () => undefined }));
 jest.mock('./assistant-chat', () => ({ useUnreadSummary: () => undefined }));
@@ -115,5 +117,27 @@ describe('ModuleShell light: dòng ở mục riêng của thanh bên không có 
   it('nơi gọi tự truyền title thì vẫn dùng', () => {
     shell({ sidebarSections: [section('Đang dùng 3 kho')] });
     expect(screen.getByRole('button', { name: 'Kho vật tư' }).getAttribute('title')).toBe('Đang dùng 3 kho');
+  });
+});
+
+describe('ModuleShell light: chế độ nhúng trong khung xử lý của trợ lý máy tính', () => {
+  afterEach(() => {
+    mockDesktop = false;
+  });
+
+  it('web thường: có thanh bên, nút chat nổi và bậc Trang chủ', () => {
+    shell({ crumbs: ['Chi tiết'] });
+    expect(screen.getByRole('navigation', { name: 'Điều hướng Thử' })).toBeTruthy();
+    expect(screen.getByTestId('chat-launcher')).toBeTruthy();
+  });
+
+  it('trong trợ lý: không thanh bên, không nút chat nổi, breadcrumb không có Trang chủ (về /dashboard là ra trình duyệt)', () => {
+    mockDesktop = true;
+    shell({ crumbs: ['Chi tiết'] });
+    expect(screen.queryByRole('navigation', { name: 'Điều hướng Thử' })).toBeNull();
+    expect(screen.queryByTestId('chat-launcher')).toBeNull();
+    const breadcrumb = screen.getByRole('navigation', { name: 'Đường dẫn' });
+    expect(within(breadcrumb).queryByRole('link', { name: 'Trang chủ' })).toBeNull();
+    expect(screen.getByText('nội dung')).toBeTruthy();
   });
 });

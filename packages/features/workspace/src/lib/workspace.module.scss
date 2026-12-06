@@ -4569,6 +4569,15 @@
   }
 }
 
+/* Nhãn tệp kéo được sang ô soạn chat (tài liệu của dự án). */
+.chatAttachmentDraggable {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
 .chatAttachmentRemove {
   display: grid;
   place-items: center;
@@ -13991,4 +14000,25 @@ span:has(> .moveOptionRow) {
   .itemDialogInline .itemDialogBody {
     padding: 8px;
   }
+}
+
+/* Thả tệp từ Windows vào bảng tài liệu: viền sáng + chữ chỉ báo phủ vùng, không bắt chuột để sự kiện thả vẫn tới vùng nhận. */
+.docDropZone {
+  position: relative;
+}
+
+.docDropOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--ept-accent, #ffc90a);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ept-primary-50, #fffbea) 85%, transparent);
+  color: var(--ep-text, #1f2937);
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: none;
 }

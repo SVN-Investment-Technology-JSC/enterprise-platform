@@ -7,7 +7,18 @@ import {
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import type { ChatDb } from './chat.store.js';
-import { logFcmBootStatus } from './fcm-config.js';
+import { missedCallRecipients, parseCallEndedPayload } from './call-message.js';
+import {
+  callCancelledMessage,
+  callIncomingMessage,
+  callMissedMessage,
+  callRingRemainingMs,
+  MISSED_CALL_PUSH_MAX_AGE_MS,
+  parseCallCancelledPayload,
+  parseCallIncomingPayload,
+  type FcmCallMessagePayload,
+} from './call-push-payload.js';
+import { isCallPushEnabled, logFcmBootStatus } from './fcm-config.js';
 import {
   fcmTableReady,
   fcmTokensOf,
@@ -105,6 +116,47 @@ export function firebaseMulticastMessage(tokens: readonly string[], message: Fcm
   };
 }
 
+/**
+ * Gói FCM của cuộc gọi (docs/internal-calls.md, "Cuộc gọi đến khi app mobile tắt").
+ * - Android: DATA-ONLY (không có khối `notification`), `priority: high`, `ttl` = thời gian chuông còn lại, `collapseKey` theo cuộc gọi
+ *   (gói huỷ chuông đè lên gói đổ chuông còn kẹt ở máy offline) để app tắt hẳn vẫn chạy được bộ xử lý nền và tự dựng màn hình cuộc gọi.
+ * - iOS (chưa có CallKit/PushKit): đổ chuông bằng gói alert ưu tiên 10, hết hạn sớm, `time-sensitive`, cùng khối data; huỷ chuông là gói
+ *   nền (`content-available`, ưu tiên 5) để app dọn thông báo.
+ */
+export function firebaseCallMulticastMessage(tokens: readonly string[], message: FcmCallMessagePayload, nowMs: number = Date.now()) {
+  const collapseKey = `call:${message.callId}`;
+  const apnsCollapseId = Buffer.byteLength(collapseKey, 'utf8') <= MAX_APNS_COLLAPSE_ID_BYTES ? collapseKey : undefined;
+  const apnsExpiration = String(Math.ceil((nowMs + message.ttlMs) / 1000));
+  const incoming = message.kind === 'incoming';
+  return {
+    tokens: [...tokens],
+    data: { ...message.data },
+    android: {
+      priority: 'high' as const,
+      ttl: Math.max(1_000, Math.trunc(message.ttlMs)),
+      collapseKey,
+    },
+    apns: {
+      headers: {
+        'apns-push-type': incoming ? 'alert' : 'background',
+        'apns-priority': incoming ? '10' : '5',
+        'apns-expiration': apnsExpiration,
+        ...(apnsCollapseId ? { 'apns-collapse-id': apnsCollapseId } : {}),
+      },
+      payload: {
+        aps: incoming
+          ? {
+              alert: { title: message.title, body: message.body },
+              sound: 'default',
+              threadId: message.callId,
+              'interruption-level': 'time-sensitive',
+            }
+          : { contentAvailable: true, threadId: message.callId },
+      },
+    },
+  };
+}
+
 export interface FcmSendItemResult {
   readonly success: boolean;
   readonly errorCode?: string;
@@ -114,6 +166,11 @@ export interface FcmMulticastSender {
   sendEachForMulticast(
     tokens: readonly string[],
     message: FcmMessagePayload,
+  ): Promise<readonly FcmSendItemResult[]>;
+  /** Gói cuộc gọi (data-only cho Android). Bộ gửi không có hàm này thì không đẩy được cuộc gọi. */
+  sendCallEachForMulticast?(
+    tokens: readonly string[],
+    message: FcmCallMessagePayload,
   ): Promise<readonly FcmSendItemResult[]>;
 }
 
@@ -142,23 +199,57 @@ export function firebaseAdminSender(env: NodeJS.ProcessEnv = process.env): FcmMu
   const app = getOrCreateFirebaseApp(env);
   if (!app) return null;
   const messaging = getMessaging(app);
+  const collect = (responses: readonly { success: boolean; error?: { code?: string } }[], results: FcmSendItemResult[]) => {
+    for (const item of responses) {
+      results.push(
+        item.success ? { success: true } : { success: false, ...(item.error?.code ? { errorCode: item.error.code } : {}) },
+      );
+    }
+  };
   return {
     async sendEachForMulticast(tokens, message) {
       const results: FcmSendItemResult[] = [];
       for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_LIMIT) {
         const chunk = tokens.slice(offset, offset + FCM_MULTICAST_LIMIT);
         const batch = await messaging.sendEachForMulticast(firebaseMulticastMessage(chunk, message));
-        for (const item of batch.responses) {
-          results.push(
-            item.success
-              ? { success: true }
-              : { success: false, ...(item.error?.code ? { errorCode: item.error.code } : {}) },
-          );
-        }
+        collect(batch.responses, results);
+      }
+      return results;
+    },
+    async sendCallEachForMulticast(tokens, message) {
+      const results: FcmSendItemResult[] = [];
+      for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_LIMIT) {
+        const chunk = tokens.slice(offset, offset + FCM_MULTICAST_LIMIT);
+        const batch = await messaging.sendEachForMulticast(firebaseCallMulticastMessage(chunk, message));
+        collect(batch.responses, results);
       }
       return results;
     },
   };
+}
+
+/** Tên hiển thị của người gọi; không tra được thì "Đồng nghiệp". */
+async function callerDisplayName(db: ChatDb, userId: string): Promise<string> {
+  try {
+    const result = await db.query<{ full_name: string | null }>(`SELECT full_name FROM core_schema.users WHERE id = $1::uuid`, [userId]);
+    return result.rows[0]?.full_name?.trim() || 'Đồng nghiệp';
+  } catch {
+    return 'Đồng nghiệp';
+  }
+}
+
+/** Tên nhóm nếu cuộc gọi bắt đầu từ cuộc trò chuyện nhóm; 1-1 (hoặc không tra được) thì rỗng. */
+async function callGroupName(db: ChatDb, conversationId: string): Promise<string> {
+  try {
+    const result = await db.query<{ kind: string; title: string | null }>(
+      `SELECT kind, title FROM chat_schema.conversations WHERE id = $1::uuid`,
+      [conversationId],
+    );
+    const row = result.rows[0];
+    return row?.kind === 'group' ? (row.title?.trim() ?? '') : '';
+  } catch {
+    return '';
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -196,7 +287,103 @@ function parseNotificationRecord(value: unknown): {
  * 3. Dọn token khi phiên đăng nhập bị thu hồi (`identity.session.revoked`).
  */
 export class FcmPushDispatcher {
-  constructor(private readonly sender: FcmMulticastSender | null) {}
+  constructor(
+    private readonly sender: FcmMulticastSender | null,
+    private readonly options: { readonly callPushEnabled?: boolean; readonly now?: () => number } = {},
+  ) {}
+
+  /**
+   * Có người được mời vào cuộc gọi (`core.call.push.incoming`): đổ chuông MỌI điện thoại đã đăng ký token của người nhận bằng gói data-only
+   * ưu tiên cao. Người nhận đã được realtime-api lọc (không người gọi, không người bận). Quá hạn chuông thì bỏ. Không ném lỗi.
+   */
+  async handleCallIncoming(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    const sender = this.sender;
+    if (!sender?.sendCallEachForMulticast || !this.callPushEnabled()) return none;
+    const payload = parseCallIncomingPayload(raw);
+    if (!payload) return none;
+    const remainingMs = callRingRemainingMs(payload, this.now());
+    if (remainingMs <= 0) return none;
+    try {
+      if (!(await fcmTableReady(db))) return none;
+      const devices = await fcmTokensOf(db, payload.recipientUserIds);
+      if (devices.length === 0) return none;
+      const [fromName, groupName] = await Promise.all([
+        callerDisplayName(db, payload.fromUserId),
+        callGroupName(db, payload.conversationId),
+      ]);
+      // Tra tên mất thời gian: tính lại thời gian chuông còn lại để gói không sống quá hạn.
+      const left = callRingRemainingMs(payload, this.now());
+      if (left <= 0) return none;
+      return await this.dispatchCall(db, devices, callIncomingMessage(payload, { fromName, groupName }, left));
+    } catch {
+      return { sent: 0, removed: 0, failed: payload.recipientUserIds.length };
+    }
+  }
+
+  /** Chuông đã tắt (`core.call.push.cancelled`): gói data-only huỷ chuông cho các thiết bị của những người còn đang bị đổ chuông. Không ném lỗi. */
+  async handleCallCancelled(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    const sender = this.sender;
+    if (!sender?.sendCallEachForMulticast || !this.callPushEnabled()) return none;
+    const payload = parseCallCancelledPayload(raw);
+    if (!payload) return none;
+    try {
+      if (!(await fcmTableReady(db))) return none;
+      const devices = await fcmTokensOf(db, payload.recipientUserIds);
+      if (devices.length === 0) return none;
+      return await this.dispatchCall(db, devices, callCancelledMessage(payload));
+    } catch {
+      return { sent: 0, removed: 0, failed: payload.recipientUserIds.length };
+    }
+  }
+
+  /**
+   * Cuộc gọi đã kết thúc (`core.call.ended`) và thẻ cuộc gọi ĐÃ được tạo lần đầu: báo "Cuộc gọi nhỡ" bằng thông báo hiển thị cho những người được mời mà không
+   * nhận và không tự từ chối (trạng thái cuối `missed`); người đã nhận, đã từ chối hay người gọi không nhận. Nơi gọi chỉ gọi khi tin mới
+   * được tạo, nên sự kiện giao lại không báo hai lần. Không ném lỗi.
+   */
+  async handleCallMissed(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender || !this.callPushEnabled()) return none;
+    const call = parseCallEndedPayload(raw);
+    if (!call) return none;
+    const recipients = missedCallRecipients(call);
+    if (recipients.length === 0) return none;
+    if (this.now() - Date.parse(call.endedAt) > MISSED_CALL_PUSH_MAX_AGE_MS) return none;
+    try {
+      if (!(await fcmTableReady(db))) return none;
+      const devices = await fcmTokensOf(db, recipients);
+      if (devices.length === 0) return none;
+      const [fromName, groupName] = await Promise.all([callerDisplayName(db, call.initiatorId), callGroupName(db, call.conversationId)]);
+      const sent: string[] = [];
+      const removed: string[] = [];
+      const failed: string[] = [];
+      await this.dispatchBatch(devices, callMissedMessage(call, { fromName, groupName }), sent, removed, failed);
+      await Promise.allSettled([markFcmSent(db, sent), removeFcmTokens(db, removed), markFcmFailed(db, failed)]);
+      return { sent: sent.length, removed: removed.length, failed: failed.length };
+    } catch {
+      return { sent: 0, removed: 0, failed: recipients.length };
+    }
+  }
+
+  private callPushEnabled(): boolean {
+    return this.options.callPushEnabled ?? isCallPushEnabled();
+  }
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
+  private async dispatchCall(db: ChatDb, devices: readonly FcmDeviceTokenRecord[], message: FcmCallMessagePayload): Promise<DispatchOutcome> {
+    const sent: string[] = [];
+    const removed: string[] = [];
+    const failed: string[] = [];
+    await this.dispatchBatch(devices, message, sent, removed, failed);
+    // Ghi trạng thái token là việc phụ: lỗi DB không được làm hỏng kết quả gửi.
+    await Promise.allSettled([markFcmSent(db, sent), removeFcmTokens(db, removed), markFcmFailed(db, failed)]);
+    return { sent: sent.length, removed: removed.length, failed: failed.length };
+  }
 
   async handleChatMessage(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
@@ -352,17 +539,18 @@ export class FcmPushDispatcher {
 
   private async dispatchBatch(
     records: readonly FcmDeviceTokenRecord[],
-    message: FcmMessagePayload,
+    message: FcmMessagePayload | FcmCallMessagePayload,
     sent: string[],
     removed: string[],
     failed: string[],
   ): Promise<void> {
     if (!this.sender || records.length === 0) return;
     try {
-      const results = await this.sender.sendEachForMulticast(
-        records.map((item) => item.token),
-        message,
-      );
+      const tokens = records.map((item) => item.token);
+      const results =
+        'kind' in message
+          ? await (this.sender.sendCallEachForMulticast?.(tokens, message) ?? Promise.resolve([]))
+          : await this.sender.sendEachForMulticast(tokens, message);
       records.forEach((record, index) => {
         const outcome = results[index];
         if (outcome?.success) {

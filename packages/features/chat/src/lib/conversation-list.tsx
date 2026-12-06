@@ -13,6 +13,7 @@ import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialo
 import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { AliasDialog } from './alias-dialog';
+import { MeetingButton } from './call/meeting-dialog';
 import { directDisplayName, matchesAlias, saveAlias, useContactAliases } from './contact-aliases';
 import { CreateGroupDialog } from './group-dialog';
 import { lastSeenLabel, usePresence } from './presence';
@@ -133,9 +134,22 @@ export function ConversationList({
   return (
     <aside className={styles.sidebar} aria-label="Cuộc trò chuyện">
       <div className={styles.sidebarTools}>
-        <label className={styles.search}>
+        <label className={styles.search} data-chat-search="">
           <Search aria-hidden="true" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm người hoặc nhóm..." aria-label="Tìm người hoặc nhóm" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc xoá ô tìm (cùng quy ước với ô tìm của trợ lý máy tính); ô trống thì để Esc đi tiếp.
+              if (event.key === 'Escape' && query) {
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery('');
+              }
+            }}
+            placeholder="Tìm người hoặc nhóm..."
+            aria-label="Tìm người hoặc nhóm"
+          />
         </label>
         <button
           type="button"
@@ -149,6 +163,7 @@ export function ConversationList({
         >
           <CheckCheck aria-hidden="true" />
         </button>
+        <MeetingButton className={styles.iconButton} style={{ width: 36, height: 36 }} />
         <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
           <UsersRound aria-hidden="true" />
         </button>

@@ -56,6 +56,11 @@ export interface NotificationSocketConnection {
    * Im lặng bỏ qua nếu socket chưa nối: đây là tín hiệu tạm, không có hàng đợi.
    */
   emit?(event: string, payload: unknown): void;
+  /**
+   * Gửi một sự kiện và chờ máy chủ trả lời (acknowledgement của socket), ví dụ cuộc gọi. Từ chối ngay khi socket chưa nối và khi quá
+   * `timeoutMs` mà máy chủ chưa trả lời.
+   */
+  request?(event: string, payload: unknown, timeoutMs: number): Promise<unknown>;
 }
 
 export interface NotificationClient {
@@ -88,14 +93,23 @@ const NOTIFICATION_EVENTS = [
   'core.chat.changed',
   'core.chat.typing',
   'core.presence.changed',
+  // Cuộc gọi thoại/video (tín hiệu mời/chuông; hình và tiếng đi qua LiveKit).
+  'call.incoming',
+  'call.state',
 ] as const;
 
 /**
  * Loại máy khách báo cho máy chủ realtime trong handshake (`auth.client`). Vắng = trang web thường (giữ nguyên như cũ).
  * `desktop-chat`: cửa sổ chat của trợ lý máy tính; máy chủ không tính kết nối này là "người dùng đang mở web" (hợp đồng 5c).
+ * `desktop-chat-calls`: như `desktop-chat` và trang này đổ chuông cuộc gọi (`auth.calls = true`): khi có kết nối này, máy chủ chỉ cho
+ * trợ lý đổ chuông cuộc gọi đến, web chỉ hiện chỉ báo im (docs/internal-calls.md).
  * Chỉ là nhãn, không phải thông tin xác thực: đăng nhập vẫn bằng cookie phiên như mọi trang.
  */
-export type RealtimeClientKind = 'desktop-chat';
+export type RealtimeClientKind = 'desktop-chat' | 'desktop-chat-calls';
+
+function handshakeAuth(kind: RealtimeClientKind): { readonly client: 'desktop-chat'; readonly calls?: true } {
+  return kind === 'desktop-chat-calls' ? { client: 'desktop-chat', calls: true } : { client: 'desktop-chat' };
+}
 
 export class BrowserNotificationClient implements NotificationClient {
   constructor(
@@ -161,7 +175,7 @@ export class BrowserNotificationClient implements NotificationClient {
       reconnectionDelay: 2_000,
       reconnectionDelayMax: 30_000,
       randomizationFactor: 1,
-      ...(this.clientKind ? { auth: { client: this.clientKind } } : {}),
+      ...(this.clientKind ? { auth: handshakeAuth(this.clientKind) } : {}),
     });
 
     socket.on('connect', () => {
@@ -190,6 +204,17 @@ export class BrowserNotificationClient implements NotificationClient {
       emit: (event, payload) => {
         if (socket.connected) socket.emit(event, payload);
       },
+      request: (event, payload, timeoutMs) =>
+        new Promise<unknown>((resolve, reject) => {
+          if (!socket.connected) {
+            reject(new Error('Chưa kết nối máy chủ.'));
+            return;
+          }
+          socket.timeout(timeoutMs).emit(event, payload, (error: unknown, response: unknown) => {
+            if (error) reject(new Error('Máy chủ không phản hồi.'));
+            else resolve(response);
+          });
+        }),
     };
   }
 

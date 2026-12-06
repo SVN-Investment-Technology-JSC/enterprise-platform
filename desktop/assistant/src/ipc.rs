@@ -5,6 +5,8 @@ use serde_json::Value;
 
 use crate::model::Category;
 use crate::panel::Tab;
+use crate::route::KINDS;
+use crate::search::{Query, ReadFilter, MAX_QUERY};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiCommand {
@@ -25,14 +27,15 @@ pub enum UiCommand {
     CancelLink,
     Unlink,
     OpenWeb,
-    /// Nút X / Esc: thu khung về biểu tượng nổi (đóng và thu là một).
+    /// Nút Đóng (X) của bộ ba nút cửa sổ: ẩn cửa sổ vào khay, app vẫn chạy (Esc không còn gửi lệnh này). Với cửa sổ tách: ẩn cửa sổ, khu
+    /// vẫn tách.
     Collapse,
     /// Chọn tab trên thanh tab: Thông báo / Chat nội bộ / Chat công việc.
     Tab(Tab),
-    /// Ghim khung (bấm ra ngoài không thu).
+    /// Ghim: cửa sổ luôn nằm trên các cửa sổ khác.
     Pin(bool),
-    /// Phóng to / thu nhỏ khung.
-    ToggleLarge,
+    /// Nút giữa của bộ ba (hoặc nhấp đúp thanh tiêu đề): phóng to kín vùng làm việc, hoặc khôi phục về đúng chỗ + cỡ trước đó.
+    ToggleMaximize,
     /// Giữ chuột trên chỗ trống của thanh tab: kéo khung đi.
     DragStart,
     /// Mở/đóng phần cài đặt (trang nội bộ chiếm cả khung khi mở).
@@ -57,7 +60,27 @@ pub enum UiCommand {
     SetShake(bool),
     /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
     ConfirmSwitch(bool),
+    /// Ô tìm / bộ lọc của danh sách: `{cmd:'search', category, text, kind?, read?: 'all'|'unread'|'read'}`.
+    Search(Category, Query),
+    /// Tách một khu ra cửa sổ riêng (nút "Tách ra cửa sổ riêng" hoặc kéo mục ở thanh điều hướng ra ngoài: `at` = chỗ thả, toạ độ màn
+    /// hình vật lý).
+    Detach { tab: Tab, at: Option<(i32, i32)> },
+    /// Gộp cửa sổ tách của khu này vào lại khung.
+    Attach(Tab),
+    /// Nút Thu nhỏ: thu cửa sổ xuống thanh tác vụ (khung chính và cửa sổ tách riêng); app vẫn chạy.
+    Minimize,
+    /// Bấm phải một mục ở thanh điều hướng: `{cmd:'navMenu', tab, x, y}` (toạ độ màn hình vật lý của chỗ bấm) → app mở menu chuột phải.
+    NavMenu { tab: Tab, at: (i32, i32) },
+    /// Bấm phải thanh tiêu đề của cửa sổ tách riêng: `{cmd:'paneMenu', x, y}` (tab là tab của cửa sổ gửi lệnh).
+    PaneMenu { at: (i32, i32) },
+    /// Trang menu: người dùng chọn mục thứ `index` (`{cmd:'menuPick', index}`).
+    MenuPick(usize),
+    /// Trang menu: đóng menu (Esc, bấm ra ngoài).
+    MenuClose,
 }
+
+/// Số mục tối đa của menu chuột phải (chỉ số lớn hơn là rác).
+pub const MAX_MENU_ITEMS: u64 = 32;
 
 pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
     if text.len() > 4096 {
@@ -85,7 +108,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "close" | "collapse" => UiCommand::Collapse,
         "tab" => UiCommand::Tab(Tab::parse(value.get("tab")?.as_str()?)?),
         "pin" => UiCommand::Pin(value.get("pinned")?.as_bool()?),
-        "toggleLarge" => UiCommand::ToggleLarge,
+        "toggleMaximize" | "toggleLarge" => UiCommand::ToggleMaximize,
         "dragStart" => UiCommand::DragStart,
         "settings" => UiCommand::Settings(value.get("open")?.as_bool()?),
         "chatRetry" => UiCommand::ChatRetry,
@@ -98,6 +121,34 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "closeCase" => UiCommand::CloseCase,
         "setShake" => UiCommand::SetShake(value.get("enabled")?.as_bool()?),
         "confirmSwitch" => UiCommand::ConfirmSwitch(value.get("accept")?.as_bool()?),
+        "detach" => {
+            let tab = Tab::parse(value.get("tab")?.as_str()?)?;
+            let coordinate = |key: &str| value.get(key).and_then(Value::as_f64).filter(|v| v.is_finite() && v.abs() < 1e6).map(|v| v.round() as i32);
+            let at = match (coordinate("x"), coordinate("y")) {
+                (Some(x), Some(y)) => Some((x, y)),
+                _ => None,
+            };
+            UiCommand::Detach { tab, at }
+        }
+        "attach" => UiCommand::Attach(Tab::parse(value.get("tab")?.as_str()?)?),
+        "minimize" => UiCommand::Minimize,
+        "navMenu" => {
+            let tab = Tab::parse(value.get("tab")?.as_str()?)?;
+            UiCommand::NavMenu { tab, at: crate::menu::valid_point(value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)? }
+        }
+        "paneMenu" => UiCommand::PaneMenu { at: crate::menu::valid_point(value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)? },
+        "menuPick" => UiCommand::MenuPick(value.get("index")?.as_u64().filter(|i| *i < MAX_MENU_ITEMS)? as usize),
+        "menuClose" => UiCommand::MenuClose,
+        "search" => {
+            let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+            let text: String = text.chars().filter(|c| !c.is_control()).take(MAX_QUERY).collect();
+            let kind = match value.get("kind").and_then(Value::as_str) {
+                None | Some("") | Some("all") => None,
+                Some(kind) => Some(KINDS.iter().find(|(id, _)| *id == kind)?.0.to_owned()),
+            };
+            let read = ReadFilter::parse(value.get("read").and_then(Value::as_str).unwrap_or("all"))?;
+            UiCommand::Search(category()?, Query { text, kind, read })
+        }
         _ => return None,
     })
 }
@@ -123,13 +174,57 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"confirmSwitch"}"#), None, "thiếu accept: không mặc định là Chuyển");
         assert_eq!(parse_ui_command(r#"{"cmd":"settings","open":false}"#), Some(UiCommand::Settings(false)));
         for (text, command) in [
-            ("toggleLarge", UiCommand::ToggleLarge), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
+            ("toggleMaximize", UiCommand::ToggleMaximize), ("toggleLarge", UiCommand::ToggleMaximize), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
             ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser),
             ("createShortcut", UiCommand::CreateShortcut), ("quit", UiCommand::Quit), ("collapse", UiCommand::Collapse),
             ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated), ("closeCase", UiCommand::CloseCase),
         ] {
             assert_eq!(parse_ui_command(&format!(r#"{{"cmd":"{text}"}}"#)), Some(command));
         }
+    }
+
+    #[test]
+    fn lenh_tach_gop_cua_so() {
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"internal"}"#), Some(UiCommand::Detach { tab: Tab::Internal, at: None }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"assistant","x":1200.4,"y":-30}"#), Some(UiCommand::Detach { tab: Tab::Assistant, at: Some((1200, -30)) }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"work","x":1e9,"y":1}"#), Some(UiCommand::Detach { tab: Tab::Work, at: None }), "toạ độ vô lý: bỏ chỗ thả");
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"x"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"notification"}"#), Some(UiCommand::Attach(Tab::Notification)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"minimize"}"#), Some(UiCommand::Minimize));
+    }
+
+    #[test]
+    fn lenh_menu_chuot_phai() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"navMenu","tab":"work","x":120.4,"y":300}"#),
+            Some(UiCommand::NavMenu { tab: Tab::Work, at: (120, 300) })
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"paneMenu","x":-5,"y":10}"#), Some(UiCommand::PaneMenu { at: (-5, 10) }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"menuPick","index":2}"#), Some(UiCommand::MenuPick(2)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"menuClose"}"#), Some(UiCommand::MenuClose));
+        for bad in [
+            r#"{"cmd":"navMenu","tab":"work"}"#, r#"{"cmd":"navMenu","tab":"x","x":1,"y":1}"#, r#"{"cmd":"navMenu","tab":"work","x":1e9,"y":1}"#,
+            r#"{"cmd":"paneMenu","x":"a","y":1}"#, r#"{"cmd":"menuPick","index":99}"#, r#"{"cmd":"menuPick","index":-1}"#, r#"{"cmd":"menuPick"}"#,
+        ] {
+            assert_eq!(parse_ui_command(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn lenh_tim_kiem() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"search","category":"notification","text":"phiếu chi","kind":"finance","read":"unread"}"#),
+            Some(UiCommand::Search(Category::Notification, Query { text: "phiếu chi".into(), kind: Some("finance".into()), read: ReadFilter::Unread }))
+        );
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"search","category":"notification","text":""}"#),
+            Some(UiCommand::Search(Category::Notification, Query::default()))
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"search","category":"notification","kind":"khong-co"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"search","category":"notification","read":"x"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"search","text":"a"}"#), None);
+        let Some(UiCommand::Search(_, query)) = parse_ui_command(&format!(r#"{{"cmd":"search","category":"chat","text":"{}"}}"#, "a".repeat(500))) else { panic!() };
+        assert_eq!(query.text.len(), MAX_QUERY);
     }
 
     #[test]

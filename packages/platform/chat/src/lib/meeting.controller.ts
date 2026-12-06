@@ -1,0 +1,48 @@
+import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { MeetingService } from './meeting.service.js';
+
+/**
+ * Họp bằng link (docs/meeting-link-api.md). Mọi người dùng doanh nghiệp đều dùng được, không cần quyền phân hệ nào; ghi (tạo, thu hồi) cần mã CSRF.
+ * Đọc theo mã (`by-code`) là đường realtime-api dùng để kiểm cuộc họp thuộc công ty của người vào.
+ */
+@Controller('platform/v1/meetings')
+export class MeetingController {
+  constructor(
+    private readonly access: TenantCoreAccess,
+    @Inject(MeetingService) private readonly meetings: MeetingService,
+  ) {}
+
+  @Post()
+  @HttpCode(201)
+  @Header('Cache-Control', 'no-store')
+  async create(@Req() request: Request, @Body() body: unknown) {
+    return this.meetings.create(await this.writer(request), body);
+  }
+
+  /** Route tĩnh, đặt trước `by-code/:code`. */
+  @Get('mine')
+  @Header('Cache-Control', 'no-store')
+  async mine(@Req() request: Request) {
+    return this.meetings.mine(await this.access.principal(request));
+  }
+
+  @Get('by-code/:code')
+  @Header('Cache-Control', 'no-store')
+  async byCode(@Req() request: Request, @Param('code') code: string) {
+    return this.meetings.byCode(await this.access.principal(request), code);
+  }
+
+  @Delete(':id')
+  @Header('Cache-Control', 'no-store')
+  async revoke(@Req() request: Request, @Param('id') id: string) {
+    return this.meetings.revoke(await this.writer(request), id);
+  }
+
+  private async writer(request: Request) {
+    const principal = await this.access.principal(request);
+    this.access.requireCsrf(request);
+    return principal;
+  }
+}

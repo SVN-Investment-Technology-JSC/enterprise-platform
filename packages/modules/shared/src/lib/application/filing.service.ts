@@ -1,3 +1,4 @@
+import { viewableContentType } from '@enterprise-platform/adapter-storage';
 import {
   SHARED_CONFIDENTIALITY_LEVELS,
   SHARED_FILING_MODULES,
@@ -196,7 +197,7 @@ export class FilingService {
         stored.key,
         SHARED_PRESIGNED_URL_TTL_SECONDS,
         preview
-          ? { inline: true, contentType: version.contentType, fileName: version.fileName }
+          ? { inline: true, contentType: viewableContentType(version.fileName, version.contentType), fileName: version.fileName }
           : { attachment: true, fileName: version.fileName },
       ),
       expiresInSeconds: SHARED_PRESIGNED_URL_TTL_SECONDS,

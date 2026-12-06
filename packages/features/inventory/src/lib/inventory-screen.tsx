@@ -97,6 +97,7 @@ import { Button } from './ui/button';
 import { cn } from './ui/cn';
 import { InventoryPermissionsContext } from './inventory-permissions';
 import { movementHashTarget, movementOutcomeMessage, type MovementHashTarget } from './stock-movement.model';
+import { stockMaterialHashTarget } from './stock-levels.model';
 import { isPendingStockMovement } from '@enterprise-platform/contracts-inventory';
 
 type Tab =
@@ -189,6 +190,8 @@ function setStoredStockSubTab(subTab: StockSubTab): void {
 function initialStockSubTab(): StockSubTab {
   if (typeof window === 'undefined') return 'goods';
   if (movementHashTarget(window.location.hash)) return 'movements';
+  // Liên kết mặt hàng `#stock/<id>` (thông báo tồn kho dưới ngưỡng) mở ở Nhà kho.
+  if (stockMaterialHashTarget(window.location.hash)) return 'warehouse';
 
   const parts = window.location.hash.replace(/^#/, '').split('/');
   const head = parts[0];
@@ -263,6 +266,10 @@ export function InventoryScreen() {
         setStockSubTab(subKey);
         lastStockSubTabRef.current = subKey;
         setStoredStockSubTab(subKey);
+      } else if (stockMaterialHashTarget(window.location.hash)) {
+        setStockSubTab('warehouse');
+        lastStockSubTabRef.current = 'warehouse';
+        setStoredStockSubTab('warehouse');
       }
     } else if (typeof window !== 'undefined' && (window.location.hash === '#stock' || window.location.hash === '#stock/')) {
       // Khi URL hash chỉ là #stock (không có subtab)
@@ -273,6 +280,10 @@ export function InventoryScreen() {
       }
     }
   }, [tab, hashAsset, navigate]);
+
+  // Mặt hàng mở từ liên kết `#stock/<id>`; đọc hash thật vì hash cũ dạng `#vouchers/<id>` cũng cho tab `stock` kèm đoạn sau.
+  // `hashAsset` đổi theo hash nên mỗi lần hash đổi đều tính lại.
+  const focusMaterialId = tab === 'stock' && hashAsset && typeof window !== 'undefined' ? stockMaterialHashTarget(window.location.hash) : undefined;
 
   const [movementTarget, setMovementTarget] = useState<MovementHashTarget | undefined>(() =>
     typeof window === 'undefined' ? undefined : movementHashTarget(window.location.hash),
@@ -1579,6 +1590,7 @@ export function InventoryScreen() {
                   canManage={canManage}
                   categories={settings?.['catalog.trade']?.value.goodsCategories}
                   needOrderRequested={hashAsset === NEED_ORDER_HASH}
+                  focusMaterialId={focusMaterialId}
                   onLevelsChanged={() => void reload()}
                   statuses={settings?.['catalog.asset']?.value.enabledStatuses ?? []}
                   usageStates={settings?.['catalog.asset']?.value.usageStates ?? []}

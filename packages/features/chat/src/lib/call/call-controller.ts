@@ -1,0 +1,961 @@
+import {
+  CALL_FILE_MAX_COUNT,
+  CALL_HEARTBEAT_INTERVAL_MS,
+  type CallAck,
+  type CallChatFile,
+  type CallChatMessage,
+  type CallConfig,
+  type CallIncoming,
+  type CallMedia,
+  type CallModerateAction,
+  type CallRingTarget,
+  type CallState,
+  type CallTokenResponse,
+} from '@enterprise-platform/contracts-realtime';
+import type { CallApi } from './call-api';
+import { MeetingApiError, type Meeting, type MeetingApi } from './meeting-api';
+import { CALL_FILE_MEMORY_FULL, CALL_FILE_TOO_MANY, CALL_FILE_TOTAL_MAX_BYTES, fileTypeOf, problemOfCallFile, sanitizeFileName } from './call-files';
+import {
+  DEFAULT_PREFS,
+  NO_DEVICES,
+  describeMediaProblem,
+  listDevices,
+  readDevicePrefs,
+  writeDevicePrefs,
+  type DeviceLists,
+  type DevicePrefs,
+} from './call-media';
+import type { CallConnection, CallDeviceKind, CallIncomingFile, CallParticipantView, CallRoom, CallRoomHandlers, JoinMedia } from './call-room';
+
+/** Các giai đoạn người dùng thấy: không gọi gì; màn xem trước thiết bị; đang vào phòng; trong cuộc gọi; vừa kết thúc (hiện tóm tắt). */
+export type CallPhase = 'idle' | 'preview' | 'joining' | 'in-call' | 'ended';
+
+export type PreviewIntent =
+  | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string }
+  | { readonly kind: 'accept'; readonly call: CallState }
+  /** Vào họp bằng link (`/meet/<mã>`): không đổ chuông, ai cùng công ty có link đều vào được. */
+  | { readonly kind: 'meeting'; readonly meeting: Meeting };
+
+/** Kết quả mở cuộc họp: trang `/meet` dựa vào `status` để báo "không có / không quyền" hay chuyển tới đăng nhập. */
+export type MeetingOpenResult = { readonly ok: true } | { readonly ok: false; readonly status: number; readonly message: string };
+
+export interface IncomingView {
+  readonly call: CallState;
+  readonly ringTimeoutMs: number;
+  readonly receivedAt: number;
+  /**
+   * Máy chủ bảo nơi đổ chuông: `desktop` = trợ lý máy tính của mình đang đổ chuông, trang web chỉ hiện chỉ báo im (trừ chính trang chat
+   * trong trợ lý); `all` = đổ chuông như thường.
+   */
+  readonly ringOn: CallRingTarget;
+}
+
+export interface CallEndedView {
+  readonly text: string;
+  readonly reason: CallState['endReason'] | 'removed' | 'lost';
+}
+
+export type CallLayout = 'grid' | 'speaker';
+
+/** Tình trạng một tệp trong chat cuộc gọi (nội dung nằm trong bộ nhớ của {@link CallController}, lấy URL bằng `fileUrl`). */
+export interface CallChatFileState {
+  readonly status: 'sending' | 'receiving' | 'ready' | 'failed';
+  /** 0..1 */
+  readonly progress: number;
+  /** Đã có nội dung tệp trong bộ nhớ để xem trước / tải về (tệp mình gửi có ngay; tệp nhận có khi nhận xong). */
+  readonly available: boolean;
+}
+
+const CHAT_KEEP = 300;
+
+export interface CallSnapshot {
+  readonly enabled: boolean;
+  readonly maxParticipants: number;
+  readonly me: string;
+  readonly phase: CallPhase;
+  readonly call: CallState | null;
+  readonly incoming: IncomingView | null;
+  readonly preview: PreviewIntent | null;
+  readonly prefs: DevicePrefs;
+  readonly devices: DeviceLists;
+  /** Lỗi cần nói với người dùng (tắt bằng `dismissError`). */
+  readonly error: string | null;
+  /** Thông báo ngắn không phải lỗi (cuộc gọi nhỡ, đã nhận ở thiết bị khác...). */
+  readonly notice: string | null;
+  readonly ended: CallEndedView | null;
+  readonly connection: CallConnection;
+  readonly participants: readonly CallParticipantView[];
+  readonly activeSpeakers: readonly string[];
+  readonly micOn: boolean;
+  readonly cameraOn: boolean;
+  readonly screenOn: boolean;
+  readonly layout: CallLayout;
+  readonly pinned: string | null;
+  readonly chat: readonly CallChatMessage[];
+  /** Tình trạng các tệp của `chat`, theo id tin. */
+  readonly chatFiles: Readonly<Record<string, CallChatFileState>>;
+  readonly unreadChat: number;
+  readonly isHost: boolean;
+  /** Cuộc họp đang xem trước / đang họp (họp bằng link); `null` với cuộc gọi thường. */
+  readonly meeting: Meeting | null;
+  /** Tên người trong cuộc (do giao diện cung cấp từ danh bạ). */
+  readonly nameOf: (userId: string) => string;
+}
+
+export interface CallDeps {
+  readonly me: string;
+  readonly api: CallApi;
+  /** Họp bằng link; vắng thì không mở được cuộc họp. */
+  readonly meetingApi?: MeetingApi;
+  readonly createRoom: (handlers: CallRoomHandlers) => CallRoom;
+  readonly nameOf: (userId: string) => string;
+  readonly inAssistant?: boolean;
+  readonly now?: () => number;
+  readonly listDevices?: () => Promise<DeviceLists>;
+}
+
+/** Cuộc họp gắn trong trạng thái cuộc gọi (`call.meeting = { id, code, title, ownerId }`, docs/meeting-link-api.md) nếu có. */
+function invitedMeeting(call: CallState): Meeting | null {
+  const raw = (call as { meeting?: { id?: unknown; code?: unknown; title?: unknown; ownerId?: unknown } }).meeting;
+  if (!raw || typeof raw.id !== 'string' || typeof raw.code !== 'string' || typeof raw.title !== 'string') return null;
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  return { id: raw.id, code: raw.code, title: raw.title, url: `${origin}/meet/${encodeURIComponent(raw.code)}`, createdBy: typeof raw.ownerId === 'string' ? raw.ownerId : '' };
+}
+
+const kindLabel = (media: CallMedia) => (media === 'video' ? 'video' : 'thoại');
+
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  const hours = Math.floor(minutes / 60);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes % 60)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+/**
+ * Bộ điều khiển cuộc gọi của MỘT trang: gom trạng thái mời/chuông (từ máy chủ qua realtime) và phòng LiveKit (qua {@link CallRoom}) thành
+ * một ảnh chụp duy nhất cho giao diện. Không phụ thuộc React (dùng `subscribe` + `getSnapshot`), nên thử nghiệm được bằng phòng giả.
+ *
+ * Máy chủ là nguồn sự thật về ai đang ở trong cuộc: mỗi `call.state` thay thế trạng thái cuộc gọi hiện tại; bị mời ra / cuộc kết thúc
+ * thì tự dọn phòng. Một trang chỉ ở một cuộc gọi một lúc.
+ */
+/** Chờ socket realtime nối khi cửa sổ cuộc gọi vừa mở (nhận cuộc gọi). */
+/** Cuộc đang chuông còn dưới ngần này thì không nhặt nữa (hộp vừa hiện đã tắt). */
+const MIN_PICKUP_RING_MS = 2_000;
+/** Cuộc đã nhận/từ chối/tắt ở trang này thì trong ngần này không nhặt lại (máy chủ có thể chưa kịp ghi nhận). */
+const HANDLED_MEMORY_MS = 60_000;
+const CONNECT_RETRY_MS = 400;
+const CONNECT_RETRIES = 30;
+
+export class CallController {
+  private snapshotValue: CallSnapshot;
+  private readonly listeners = new Set<() => void>();
+  private room: CallRoom | null = null;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private incomingTimer: ReturnType<typeof setTimeout> | undefined;
+  private noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  private chatOpen = false;
+  /** Nội dung tệp của chat cuộc gọi, chỉ nằm trong bộ nhớ (id tin → tệp); mất khi cuộc gọi kết thúc. */
+  private readonly fileBlobs = new Map<string, Blob>();
+  private readonly fileUrls = new Map<string, string>();
+  private readonly handledCalls = new Map<string, number>();
+  private joinChoice: JoinMedia | null = null;
+  private rejoining = false;
+  private disposed = false;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: CallDeps) {
+    this.now = deps.now ?? Date.now;
+    this.snapshotValue = {
+      enabled: false,
+      maxParticipants: 50,
+      me: deps.me,
+      phase: 'idle',
+      call: null,
+      incoming: null,
+      preview: null,
+      prefs: typeof window === 'undefined' ? DEFAULT_PREFS : readDevicePrefs(),
+      devices: NO_DEVICES,
+      error: null,
+      notice: null,
+      ended: null,
+      connection: 'connecting',
+      participants: [],
+      activeSpeakers: [],
+      micOn: false,
+      cameraOn: false,
+      screenOn: false,
+      layout: 'grid',
+      pinned: null,
+      chat: [],
+      chatFiles: {},
+      unreadChat: 0,
+      isHost: false,
+      meeting: null,
+      nameOf: deps.nameOf,
+    };
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): CallSnapshot => this.snapshotValue;
+
+  private set(patch: Partial<CallSnapshot>): void {
+    if (this.disposed) return;
+    this.snapshotValue = { ...this.snapshotValue, ...patch };
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  /** Cấu hình của máy chủ (bật/tắt tính năng, số người tối đa). */
+  setConfig(config: CallConfig | null): void {
+    this.set({ enabled: Boolean(config?.enabled), maxParticipants: config?.maxParticipants ?? this.snapshotValue.maxParticipants });
+  }
+
+  setNameResolver(nameOf: (userId: string) => string): void {
+    this.set({ nameOf });
+  }
+
+  dispose(): void {
+    this.cleanup();
+    this.clearIncomingTimer();
+    clearTimeout(this.noticeTimer);
+    this.disposed = true;
+    this.listeners.clear();
+  }
+
+  /* ------------------------------------------------------------ bắt đầu và nhận */
+
+  /** Bấm nút gọi: mở màn xem trước thiết bị (chưa gọi ai). */
+  beginStart(conversationId: string, media: CallMedia, title: string): void {
+    const s = this.snapshotValue;
+    if (!s.enabled) return this.fail('Tính năng gọi chưa được bật cho công ty của bạn.');
+    if (s.phase !== 'idle' || s.incoming) return this.fail('Bạn đang trong một cuộc gọi khác.');
+    this.openPreview({ kind: 'start', conversationId, media, title }, media === 'video' ? { cameraOn: true } : { cameraOn: false });
+  }
+
+  /**
+   * Mở cuộc họp bằng mã (từ trang `/meet/<mã>` hoặc bấm link trong chat ở trợ lý máy tính): hỏi máy chủ cuộc họp (cùng công ty mới thấy), rồi vào màn
+   * xem trước mic/camera. KHÔNG vào phòng cho tới khi người dùng bấm "Tham gia". Không có / không quyền thì trả `ok: false` kèm mã HTTP.
+   */
+  async beginMeeting(code: string): Promise<MeetingOpenResult> {
+    const s = this.snapshotValue;
+    const api = this.deps.meetingApi;
+    if (!s.enabled) return this.meetingFail(0, 'Tính năng họp chưa được bật cho công ty của bạn.');
+    if (!api) return this.meetingFail(0, 'Chưa dùng được tính năng họp.');
+    if (s.phase !== 'idle' || s.incoming) return this.meetingFail(409, 'Bạn đang trong một cuộc gọi khác.');
+    let meeting: Meeting;
+    try {
+      meeting = await api.byCode(code);
+    } catch (error) {
+      const status = error instanceof MeetingApiError ? error.status : 0;
+      return { ok: false, status, message: status === 404 || status === 403 ? 'Cuộc họp không tồn tại hoặc bạn không có quyền.' : (error as Error).message || 'Không mở được cuộc họp.' };
+    }
+    if (this.disposed) return { ok: true };
+    if (this.snapshotValue.phase !== 'idle') return this.meetingFail(409, 'Bạn đang trong một cuộc gọi khác.');
+    this.set({ meeting });
+    this.openPreview({ kind: 'meeting', meeting }, { cameraOn: this.snapshotValue.prefs.cameraOn });
+    return { ok: true };
+  }
+
+  private meetingFail(status: number, message: string): MeetingOpenResult {
+    this.fail(message);
+    return { ok: false, status, message };
+  }
+
+  /** Nhận cuộc gọi đến. `withPreview`: qua màn xem trước thiết bị; không thì vào ngay với mic/camera theo lần trước. */
+  beginAccept(withPreview: boolean): void {
+    const incoming = this.snapshotValue.incoming;
+    if (!incoming || this.snapshotValue.phase !== 'idle') return;
+    this.markHandled(incoming.call.callId);
+    this.clearIncomingTimer();
+    this.set({ incoming: null });
+    if (withPreview) {
+      this.openPreview({ kind: 'accept', call: incoming.call }, incoming.call.media === 'video' ? {} : { cameraOn: false });
+      return;
+    }
+    // Nhận ngay: camera chỉ bật khi là cuộc gọi video VÀ lần trước đang bật.
+    const prefs = this.snapshotValue.prefs;
+    void this.confirmPreview({ ...prefs, cameraOn: incoming.call.media === 'video' && prefs.cameraOn }, { kind: 'accept', call: incoming.call });
+  }
+
+  /**
+   * Cửa sổ cuộc gọi riêng mở ra để NHẬN một cuộc gọi (người dùng bấm Nhận ở tab khác): hỏi máy chủ trạng thái cuộc gọi (nhịp tim trả cả cho người
+   * đang được mời), rồi xem trước hoặc vào ngay. Cuộc gọi đã hết / đã nhận ở nơi khác thì báo rồi thôi.
+   */
+  async beginAcceptRemote(callId: string, withPreview: boolean): Promise<void> {
+    const s = this.snapshotValue;
+    if (s.phase !== 'idle') return;
+    const ack = await this.heartbeatWhenConnected(callId);
+    if (this.disposed) return;
+    // Máy chủ không trả lời được (mạng/socket chưa nối): KHÔNG phải "cuộc gọi đã kết thúc", báo đúng để người dùng thử lại.
+    if (!ack.ok && ack.error === 'unavailable') {
+      this.set({ phase: 'ended', ended: { text: ack.message, reason: 'hangup' } });
+      return;
+    }
+    const call = ack.ok ? ack.call : null;
+    const mine = call?.participants.find((p) => p.userId === this.deps.me)?.status;
+    if (!call || call.status === 'ended' || mine !== 'invited') {
+      this.set({ phase: 'ended', ended: { text: 'Cuộc gọi đã kết thúc hoặc đã được nhận ở nơi khác.', reason: 'hangup' } });
+      return;
+    }
+    if (withPreview) {
+      this.openPreview({ kind: 'accept', call }, call.media === 'video' ? {} : { cameraOn: false });
+      return;
+    }
+    const prefs = this.snapshotValue.prefs;
+    await this.confirmPreview({ ...prefs, cameraOn: call.media === 'video' && prefs.cameraOn }, { kind: 'accept', call });
+  }
+
+  /**
+   * Cửa sổ cuộc gọi là trang mới: lúc nó bắt đầu, socket realtime thường CHƯA nối nên nhịp tim trả "chưa kết nối" ngay. Chờ socket nối (thử lại
+   * khoảng 12 giây) thay vì coi đó là cuộc gọi đã hết. Lỗi khác (không còn, không thuộc cuộc gọi) trả ngay.
+   */
+  private async heartbeatWhenConnected(callId: string): Promise<CallAck> {
+    let ack = await this.deps.api.heartbeat(callId);
+    for (let attempt = 0; attempt < CONNECT_RETRIES && !ack.ok && ack.error === 'unavailable' && !this.disposed; attempt += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, CONNECT_RETRY_MS));
+      ack = await this.deps.api.heartbeat(callId);
+    }
+    return ack;
+  }
+
+  /** Tắt chuông ở trang này mà không báo máy chủ (cuộc gọi đã được nhận/từ chối ở tab hay cửa sổ khác của trình duyệt). */
+  dismissIncoming(callId?: string): void {
+    const incoming = this.snapshotValue.incoming;
+    // Tab khác đã nhận/từ chối cuộc này: nhớ lại để lần nhặt chuông sau không hiện lại nó.
+    if (callId ?? incoming?.call.callId) this.markHandled((callId ?? incoming?.call.callId) as string);
+    if (!incoming || (callId && incoming.call.callId !== callId)) return;
+    this.clearIncomingTimer();
+    this.set({ incoming: null });
+  }
+
+  private openPreview(intent: PreviewIntent, override: Partial<DevicePrefs>): void {
+    this.set({
+      phase: 'preview',
+      preview: intent,
+      error: null,
+      ended: null,
+      prefs: { ...this.snapshotValue.prefs, ...override },
+    });
+    void this.refreshDevices();
+  }
+
+  /** Huỷ màn xem trước (chưa gọi / chưa nhận). Cuộc gọi đến vẫn đang đổ chuông nếu còn. */
+  cancelPreview(): void {
+    const intent = this.snapshotValue.preview;
+    this.set({ phase: 'idle', preview: null, ...(intent?.kind === 'meeting' ? { meeting: null } : {}) });
+    if (intent?.kind === 'accept') void this.deps.api.decline(intent.call.callId);
+  }
+
+  /** Bấm "Gọi" / "Tham gia" ở màn xem trước (hoặc nhận ngay): lưu lựa chọn thiết bị rồi vào cuộc. */
+  async confirmPreview(choice: DevicePrefs, forced?: PreviewIntent): Promise<void> {
+    const intent = forced ?? this.snapshotValue.preview;
+    if (!intent) return;
+    writeDevicePrefs(choice);
+    this.set({ prefs: choice, preview: null, phase: 'joining', error: null, ended: null });
+    this.joinChoice = choice;
+    let ack: CallAck;
+    let readyToken: CallTokenResponse | undefined;
+    if (intent.kind === 'meeting') {
+      try {
+        const joined = await (this.deps.meetingApi as MeetingApi).join(intent.meeting.code);
+        ack = { ok: true, call: joined.call };
+        readyToken = joined.token;
+      } catch (error) {
+        ack = { ok: false, error: 'unavailable', message: (error as Error).message || 'Không vào được cuộc họp.' };
+      }
+    } else {
+      ack = intent.kind === 'start' ? await this.deps.api.invite(intent.conversationId, intent.media) : await this.deps.api.accept(intent.call.callId);
+    }
+    if (!ack.ok) {
+      this.set({ phase: 'idle', meeting: null });
+      return this.fail(ack.message);
+    }
+    this.clearChat();
+    // Lời mời vào họp (`call.add` của chủ phòng): máy chủ gắn `call.meeting`, nên nhận máy cũng hiện như cuộc họp.
+    const invited = intent.kind === 'accept' ? invitedMeeting(ack.call) : null;
+    this.set({ call: ack.call, isHost: ack.call.hostId === this.deps.me, pinned: null, ...(invited ? { meeting: invited } : {}) });
+    await this.joinRoom(ack.call, choice, readyToken);
+  }
+
+  private async joinRoom(call: CallState, media: JoinMedia, ready?: CallTokenResponse): Promise<void> {
+    this.cleanupRoom();
+    let tokenResponse;
+    try {
+      tokenResponse = ready ?? (await this.deps.api.token(call.callId));
+    } catch (error) {
+      await this.abortJoin(call, (error as Error)?.message || 'Không vào được phòng cuộc gọi.');
+      return;
+    }
+    const room = this.deps.createRoom(this.roomHandlers());
+    this.room = room;
+    try {
+      await room.connect(tokenResponse.url, tokenResponse.token, media);
+    } catch {
+      await this.abortJoin(call, 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi thử lại.');
+      return;
+    }
+    if (this.disposed || this.room !== room) return;
+    this.set({ phase: 'in-call', connection: 'connected' });
+    this.syncRoom();
+    this.startHeartbeat(call.callId);
+  }
+
+  private async abortJoin(call: CallState, message: string): Promise<void> {
+    this.cleanupRoom();
+    void this.deps.api.end(call.callId);
+    this.set({ phase: 'idle', call: null, participants: [], meeting: null });
+    this.fail(message);
+  }
+
+  /* ------------------------------------------------------------ sự kiện từ máy chủ */
+
+  onIncoming(message: CallIncoming): void {
+    const s = this.snapshotValue;
+    const call = message.call;
+    const ringOn: CallRingTarget = message.ringOn === 'desktop' ? 'desktop' : 'all';
+    // Trợ lý (đang đổ chuông thay web) mất kết nối: máy chủ gửi lại cuộc gọi này với `all`, trang web chuyển từ chỉ báo im sang đổ chuông.
+    const upgrade = s.incoming?.call.callId === call.callId && s.incoming.ringOn === 'desktop' && ringOn === 'all';
+    if (s.phase !== 'idle' || (s.incoming && !upgrade) || call.initiatorId === this.deps.me || call.status === 'ended') return;
+    this.set({ incoming: { call, ringTimeoutMs: message.ringTimeoutMs, receivedAt: this.now(), ringOn }, notice: null });
+    this.clearIncomingTimer();
+    // Chuông tự tắt khi máy chủ đã coi là nhỡ (máy chủ cũng gửi `call.state` kết thúc; đây là lưới an toàn nếu mất tín hiệu).
+    this.incomingTimer = setTimeout(() => {
+      const current = this.snapshotValue.incoming;
+      if (current?.call.callId === call.callId) this.set({ incoming: null });
+    }, message.ringTimeoutMs + 3_000);
+  }
+
+  private markHandled(callId: string): void {
+    const now = this.now();
+    for (const [id, at] of this.handledCalls) if (now - at > HANDLED_MEMORY_MS) this.handledCalls.delete(id);
+    this.handledCalls.set(callId, now);
+  }
+
+  /**
+   * Nhặt cuộc gọi đang đổ chuông cho mình mà tín hiệu `call.incoming` đã không tới (tab ngủ, mất socket, vừa mở trang). Hỏi máy chủ rồi đưa
+   * vào {@link onIncoming}, nên theo đúng luật hiện có: chỉ khi đang rảnh, không trùng cuộc đang hiện, `ringOn` quyết nơi đổ chuông. Lỗi/404 thì bỏ qua lặng lẽ.
+   */
+  async pickupRinging(): Promise<void> {
+    if (this.disposed || this.snapshotValue.phase !== 'idle') return;
+    let items: readonly CallIncoming[];
+    try {
+      items = await this.deps.api.ringing();
+    } catch {
+      return;
+    }
+    // Trong lúc chờ, trạng thái có thể đã đổi (đã vào cuộc gọi khác, đã có cuộc đang hiện): onIncoming tự kiểm lại.
+    if (this.disposed) return;
+    const now = this.now();
+    for (const item of items) {
+      const mine = item.call.participants.find((p) => p.userId === this.deps.me)?.status;
+      const handledAt = this.handledCalls.get(item.call.callId);
+      if (mine !== 'invited' || item.ringTimeoutMs < MIN_PICKUP_RING_MS) continue;
+      if (handledAt !== undefined && now - handledAt <= HANDLED_MEMORY_MS) continue;
+      this.onIncoming(item);
+    }
+  }
+
+  onState(call: CallState): void {
+    const s = this.snapshotValue;
+    const mine = call.participants.find((p) => p.userId === this.deps.me)?.status;
+    // Cuộc đang đổ chuông cho mình thay đổi.
+    if (s.incoming?.call.callId === call.callId) {
+      if (call.status === 'ended') {
+        this.clearIncomingTimer();
+        this.set({ incoming: null });
+        this.showNotice(
+          call.endReason === 'cancelled' || call.endReason === 'timeout'
+            ? `Cuộc gọi ${kindLabel(call.media)} nhỡ từ ${s.nameOf(call.initiatorId)}.`
+            : null,
+        );
+      } else if (mine !== 'invited') {
+        // Đã nhận hoặc từ chối ở thiết bị/tab khác của mình.
+        this.clearIncomingTimer();
+        this.set({ incoming: null });
+        if (mine === 'joined') this.showNotice('Bạn đã nhận cuộc gọi này ở một thiết bị khác.');
+      } else {
+        this.set({ incoming: { ...s.incoming, call } });
+      }
+      return;
+    }
+    const currentId = s.call?.callId ?? (s.preview?.kind === 'accept' ? s.preview.call.callId : undefined);
+    if (currentId !== call.callId) return;
+    // Xem trước một cuộc đến mà người gọi đã huỷ / hết giờ: đóng màn xem trước.
+    if (s.phase === 'preview' && !s.call) {
+      if (call.status === 'ended' || mine !== 'invited') {
+        this.set({ phase: 'idle', preview: null });
+        this.showNotice(call.status === 'ended' ? `Cuộc gọi ${kindLabel(call.media)} nhỡ từ ${s.nameOf(call.initiatorId)}.` : null);
+      }
+      return;
+    }
+    if (!s.call) return;
+    this.set({ call, isHost: call.hostId === this.deps.me });
+    if (call.status === 'ended') return this.finish(call);
+    if (mine === 'left' || mine === 'declined' || mine === 'missed') {
+      // Bị chủ phòng mời ra (hoặc rời ở tab khác).
+      this.endLocal({ text: this.snapshotValue.meeting ? 'Bạn đã rời cuộc họp.' : 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
+    }
+  }
+
+  /** Cuộc gọi kết thúc theo máy chủ. */
+  private finish(call: CallState): void {
+    const duration = call.answeredAt && call.endedAt ? Date.parse(call.endedAt) - Date.parse(call.answeredAt) : 0;
+    let text: string;
+    switch (call.endReason) {
+      case 'declined':
+        text = 'Người nhận đã từ chối cuộc gọi.';
+        break;
+      case 'timeout':
+        text = 'Không ai bắt máy.';
+        break;
+      case 'cancelled':
+        text = 'Cuộc gọi đã huỷ.';
+        break;
+      case 'busy':
+        text = 'Người nhận đang bận.';
+        break;
+      case 'host_ended':
+        text = this.snapshotValue.meeting ? 'Chủ phòng đã kết thúc cuộc họp.' : 'Chủ phòng đã kết thúc cuộc gọi.';
+        break;
+      default:
+        text = `${this.snapshotValue.meeting ? 'Cuộc họp' : 'Cuộc gọi'} đã kết thúc${duration > 0 ? ` · ${formatDuration(duration)}` : '.'}`;
+    }
+    this.endLocal({ text, reason: call.endReason }, call);
+  }
+
+  private endLocal(ended: CallEndedView, call: CallState): void {
+    this.cleanup();
+    this.set({ phase: 'ended', ended, call, participants: [], connection: 'disconnected' });
+    this.showNotice(null);
+  }
+
+  /** Đóng màn "Cuộc gọi đã kết thúc". */
+  dismissEnded(): void {
+    if (this.snapshotValue.phase === 'ended') this.set({ phase: 'idle', ended: null, call: null, meeting: null });
+  }
+
+  /* ------------------------------------------------------------ thao tác trong cuộc gọi */
+
+  async decline(): Promise<void> {
+    const incoming = this.snapshotValue.incoming;
+    if (!incoming) return;
+    this.markHandled(incoming.call.callId);
+    this.clearIncomingTimer();
+    this.set({ incoming: null });
+    await this.deps.api.decline(incoming.call.callId);
+  }
+
+  /** Rời cuộc gọi (khi người gọi còn đang đổ chuông thì là "huỷ"). */
+  async hangup(): Promise<void> {
+    const call = this.snapshotValue.call;
+    if (!call) return;
+    const ack = await this.deps.api.end(call.callId);
+    if (!ack.ok && this.snapshotValue.call?.callId === call.callId) {
+      // Máy chủ không còn cuộc này: dọn phía mình.
+      this.endLocal({ text: 'Cuộc gọi đã kết thúc.', reason: 'hangup' }, call);
+    }
+  }
+
+  async endForAll(): Promise<void> {
+    const call = this.snapshotValue.call;
+    if (!call) return;
+    const ack = await this.deps.api.end(call.callId, true);
+    if (!ack.ok) this.fail(ack.message);
+  }
+
+  async addPeople(userIds: readonly string[]): Promise<boolean> {
+    const call = this.snapshotValue.call;
+    if (!call) return false;
+    const ack = await this.deps.api.add(call.callId, userIds);
+    if (!ack.ok) {
+      this.fail(ack.message);
+      return false;
+    }
+    this.set({ call: ack.call });
+    return true;
+  }
+
+  async moderate(userId: string, action: CallModerateAction): Promise<void> {
+    const call = this.snapshotValue.call;
+    if (!call) return;
+    const ack = await this.deps.api.moderate(call.callId, userId, action);
+    if (!ack.ok) this.fail(ack.message);
+    else if (action === 'mute') this.showNotice(`Đã tắt micro của ${this.snapshotValue.nameOf(userId)}.`);
+  }
+
+  async toggleMic(): Promise<void> {
+    const room = this.room;
+    if (!room) return;
+    try {
+      await room.setMic(!room.micEnabled, this.snapshotValue.prefs.micId);
+      this.rememberToggle({ micOn: room.micEnabled });
+    } catch (error) {
+      this.fail(describeMediaProblem(error, 'mic', this.deps.inAssistant).message);
+    }
+    this.syncRoom();
+  }
+
+  async toggleCamera(): Promise<void> {
+    const room = this.room;
+    if (!room) return;
+    try {
+      await room.setCamera(!room.cameraEnabled, this.snapshotValue.prefs.cameraId);
+      this.rememberToggle({ cameraOn: room.cameraEnabled });
+    } catch (error) {
+      this.fail(describeMediaProblem(error, 'camera', this.deps.inAssistant).message);
+    }
+    this.syncRoom();
+  }
+
+  async toggleScreen(): Promise<void> {
+    const room = this.room;
+    if (!room) return;
+    const sharing = room.screenEnabled;
+    const done = await room.setScreenShare(!sharing);
+    if (!done && !sharing) this.showNotice('Chưa chia sẻ được màn hình (bạn có thể đã bấm Huỷ).');
+    this.syncRoom();
+  }
+
+  /** Đổi thiết bị đang dùng (và nhớ cho lần sau). */
+  async switchDevice(kind: CallDeviceKind, deviceId: string): Promise<void> {
+    const key = kind === 'audioinput' ? 'micId' : kind === 'videoinput' ? 'cameraId' : 'speakerId';
+    const prefs = { ...this.snapshotValue.prefs, [key]: deviceId || undefined } as DevicePrefs;
+    writeDevicePrefs(prefs);
+    this.set({ prefs });
+    if (!this.room || !deviceId) return;
+    try {
+      await this.room.switchDevice(kind, deviceId);
+    } catch (error) {
+      this.fail(describeMediaProblem(error, kind === 'videoinput' ? 'camera' : 'mic', this.deps.inAssistant).message);
+    }
+  }
+
+  setLayout(layout: CallLayout): void {
+    this.set({ layout });
+  }
+
+  pin(identity: string | null): void {
+    this.set({ pinned: identity, layout: identity ? 'speaker' : this.snapshotValue.layout });
+  }
+
+  setChatOpen(open: boolean): void {
+    this.chatOpen = open;
+    if (open) this.set({ unreadChat: 0 });
+  }
+
+  private newId(): string {
+    return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${this.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  /** Thêm tin vào chat; tin cũ quá 300 thì bỏ (kèm tệp của chúng). */
+  private pushChat(message: CallChatMessage, fileState?: CallChatFileState, unread = false): void {
+    const s = this.snapshotValue;
+    const all = [...s.chat, message];
+    const dropped = all.length > CHAT_KEEP ? all.slice(0, all.length - CHAT_KEEP) : [];
+    const chatFiles: Record<string, CallChatFileState> = { ...s.chatFiles };
+    if (fileState) chatFiles[message.id] = fileState;
+    for (const old of dropped) this.forgetFile(old.id, chatFiles);
+    this.set({
+      chat: dropped.length > 0 ? all.slice(-CHAT_KEEP) : all,
+      chatFiles,
+      ...(unread ? { unreadChat: this.chatOpen ? 0 : s.unreadChat + 1 } : {}),
+    });
+  }
+
+  private forgetFile(id: string, chatFiles?: Record<string, CallChatFileState>): void {
+    const url = this.fileUrls.get(id);
+    if (url) URL.revokeObjectURL(url);
+    this.fileUrls.delete(id);
+    this.fileBlobs.delete(id);
+    if (chatFiles) delete chatFiles[id];
+  }
+
+  /** Xoá sạch chat của cuộc gọi: tin, tệp, URL blob (thu hồi). Chat cuộc gọi không lưu lịch sử. */
+  private clearChat(): void {
+    for (const url of this.fileUrls.values()) URL.revokeObjectURL(url);
+    this.fileUrls.clear();
+    this.fileBlobs.clear();
+    this.set({ chat: [], chatFiles: {}, unreadChat: 0 });
+  }
+
+  private updateFile(id: string, patch: Partial<CallChatFileState>): void {
+    const current = this.snapshotValue.chatFiles[id];
+    if (!current) return;
+    this.set({ chatFiles: { ...this.snapshotValue.chatFiles, [id]: { ...current, ...patch } } });
+  }
+
+  /** Tệp đang đợi/đang truyền/đã có nằm trong bộ nhớ (tính cả tệp đang nhận) để chặn tràn bộ nhớ. */
+  private heldFileBytes(): number {
+    const { chat, chatFiles } = this.snapshotValue;
+    let total = 0;
+    for (const message of chat) {
+      const state = message.file ? chatFiles[message.id] : undefined;
+      if (message.file && state && (state.status !== 'failed' || state.available)) total += message.file.size;
+    }
+    return total;
+  }
+
+  async sendChat(text: string): Promise<void> {
+    const body = text.trim().slice(0, 2_000);
+    if (!body || !this.room) return;
+    const message: CallChatMessage = { id: this.newId(), from: this.deps.me, text: body, at: new Date(this.now()).toISOString() };
+    this.pushChat(message);
+    await this.room.sendChat(message).catch(() => this.fail('Chưa gửi được tin trong cuộc gọi.'));
+  }
+
+  /**
+   * Gửi tệp vào chat cuộc gọi: truyền thẳng tới mọi người trong phòng qua LiveKit (byte stream), KHÔNG tải lên máy chủ lưu trữ, không tạo bản
+   * ghi nào. Tệp sai (rỗng, quá 20 MB, loại cấm) hoặc quá số lượng thì báo lỗi tiếng Việt và không gửi tệp đó. Trả khi tất cả đã gửi xong.
+   */
+  async sendFiles(files: readonly File[]): Promise<void> {
+    const room = this.room;
+    if (!room || this.snapshotValue.phase !== 'in-call' || files.length === 0) return;
+    if (files.length > CALL_FILE_MAX_COUNT) return this.fail(CALL_FILE_TOO_MANY);
+    const problems: string[] = [];
+    const queue: { id: string; messageId: string; file: File }[] = [];
+    let held = this.heldFileBytes();
+    for (const file of files) {
+      const name = sanitizeFileName(file.name);
+      const problem = problemOfCallFile({ name, size: file.size });
+      if (problem) {
+        problems.push(problem);
+        continue;
+      }
+      if (held + file.size > CALL_FILE_TOTAL_MAX_BYTES) {
+        problems.push(`${name}: ${CALL_FILE_MEMORY_FULL}`);
+        continue;
+      }
+      held += file.size;
+      const messageId = this.newId();
+      const id = `${this.deps.me}:${messageId}`;
+      this.fileBlobs.set(id, file);
+      const info: CallChatFile = { id, name, size: file.size, type: fileTypeOf(name, file.type) };
+      this.pushChat({ id, from: this.deps.me, text: '', at: new Date(this.now()).toISOString(), file: info }, { status: 'sending', progress: 0, available: true });
+      queue.push({ id, messageId, file });
+    }
+    if (problems.length > 0) this.fail(problems.join(' '));
+    for (const item of queue) {
+      try {
+        await room.sendFile({ messageId: item.messageId, file: item.file }, (progress) => this.updateFile(item.id, { progress }));
+        this.updateFile(item.id, { status: 'ready', progress: 1 });
+      } catch {
+        this.updateFile(item.id, { status: 'failed' });
+        this.fail(`Chưa gửi được tệp ${sanitizeFileName(item.file.name)}.`);
+      }
+    }
+  }
+
+  /** URL `blob:` để xem trước / tải về một tệp trong chat (tạo khi cần, thu hồi khi cuộc gọi kết thúc). `null` nếu chưa có nội dung. */
+  fileUrl(id: string): string | null {
+    const cached = this.fileUrls.get(id);
+    if (cached) return cached;
+    const blob = this.fileBlobs.get(id);
+    if (!blob || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    const url = URL.createObjectURL(blob);
+    this.fileUrls.set(id, url);
+    return url;
+  }
+
+  /** Phòng báo có tệp tới: chỉ nhận từ người đang trong cuộc, đúng giới hạn, chưa trùng, còn chỗ trong bộ nhớ. */
+  private acceptIncomingFile(incoming: CallIncomingFile): boolean {
+    const s = this.snapshotValue;
+    if (s.phase !== 'in-call' || !s.call || incoming.from === this.deps.me) return false;
+    if (s.call.participants.find((p) => p.userId === incoming.from)?.status !== 'joined') return false;
+    const name = sanitizeFileName(incoming.name);
+    if (problemOfCallFile({ name, size: incoming.size }) || s.chatFiles[incoming.id] || s.chat.some((m) => m.id === incoming.id)) return false;
+    if (this.heldFileBytes() + incoming.size > CALL_FILE_TOTAL_MAX_BYTES) {
+      this.fail(`${s.nameOf(incoming.from)} gửi tệp ${name} nhưng bộ nhớ chứa tệp của cuộc gọi đã đầy, bạn không nhận được tệp này.`);
+      return false;
+    }
+    const file: CallChatFile = { id: incoming.id, name, size: incoming.size, type: fileTypeOf(name, incoming.type) };
+    this.pushChat({ id: incoming.id, from: incoming.from, text: '', at: new Date(this.now()).toISOString(), file }, { status: 'receiving', progress: 0, available: false }, true);
+    return true;
+  }
+
+  private finishIncomingFile(id: string, blob: Blob): void {
+    const message = this.snapshotValue.chat.find((m) => m.id === id);
+    const state = this.snapshotValue.chatFiles[id];
+    if (!message?.file || state?.status !== 'receiving') return;
+    if (blob.size !== message.file.size) return this.updateFile(id, { status: 'failed' });
+    this.fileBlobs.set(id, blob);
+    this.updateFile(id, { status: 'ready', progress: 1, available: true });
+  }
+
+  /** Mất phòng giữa chừng: các tệp đang truyền/nhận dở coi là lỗi (tệp đã có thì giữ). */
+  private failFilesInFlight(): void {
+    const chatFiles = this.snapshotValue.chatFiles;
+    const stuck = Object.keys(chatFiles).filter((id) => chatFiles[id]!.status === 'sending' || chatFiles[id]!.status === 'receiving');
+    if (stuck.length === 0) return;
+    const next = { ...chatFiles };
+    for (const id of stuck) next[id] = { ...chatFiles[id]!, status: 'failed' };
+    this.set({ chatFiles: next });
+  }
+
+  dismissError(): void {
+    this.set({ error: null });
+  }
+
+  /** Cập nhật danh sách thiết bị (cắm/rút thiết bị): thiết bị đã chọn mà biến mất thì quay về "mặc định" và báo. */
+  async refreshDevices(): Promise<void> {
+    const devices = await (this.deps.listDevices ?? listDevices)();
+    const prefs = this.snapshotValue.prefs;
+    const missing = (id: string | undefined, list: readonly MediaDeviceInfo[]) => Boolean(id) && devices !== NO_DEVICES && list.length > 0 && !list.some((device) => device.deviceId === id);
+    const next: { -readonly [K in keyof DevicePrefs]: DevicePrefs[K] } = { ...prefs };
+    let changed = false;
+    if (missing(prefs.micId, devices.mics)) {
+      delete next.micId;
+      changed = true;
+    }
+    if (missing(prefs.cameraId, devices.cameras)) {
+      delete next.cameraId;
+      changed = true;
+    }
+    if (missing(prefs.speakerId, devices.speakers)) {
+      delete next.speakerId;
+      changed = true;
+    }
+    this.set({ devices, ...(changed ? { prefs: next } : {}) });
+    if (changed) {
+      this.showNotice('Thiết bị đã chọn vừa bị rút ra, đã chuyển sang thiết bị mặc định.');
+      if (this.room && this.snapshotValue.phase === 'in-call') {
+        // Phòng LiveKit tự chuyển sang thiết bị mặc định khi đang dùng thiết bị bị rút; ép lại nếu mic/camera đang bật.
+        if (prefs.micId && !next.micId && this.room.micEnabled) await this.room.setMic(true).catch(() => undefined);
+        if (prefs.cameraId && !next.cameraId && this.room.cameraEnabled) await this.room.setCamera(true).catch(() => undefined);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------ phòng LiveKit */
+
+  private roomHandlers(): CallRoomHandlers {
+    return {
+      onChange: () => this.syncRoom(),
+      onChat: (message) => {
+        if (message.from === this.deps.me) return;
+        // Tin chữ thôi: tệp chỉ đi qua byte stream (onFile*), tin trên kênh chat không được tự khai có tệp.
+        this.pushChat({ id: message.id, from: message.from, text: message.text, at: message.at }, undefined, true);
+      },
+      onFileStart: (file) => this.acceptIncomingFile(file),
+      onFileProgress: (id, progress) => {
+        if (this.snapshotValue.chatFiles[id]?.status === 'receiving') this.updateFile(id, { progress });
+      },
+      onFileDone: (id, blob) => this.finishIncomingFile(id, blob),
+      onFileFailed: (id) => {
+        if (this.snapshotValue.chatFiles[id]?.status === 'receiving') this.updateFile(id, { status: 'failed' });
+      },
+      onConnection: (connection) => this.set({ connection }),
+      onDisconnected: (reason) => void this.onRoomDisconnected(reason),
+      onDeviceError: (error, kind) => {
+        const wanted = kind === 'videoinput' ? 'camera' : kind === 'audioinput' ? 'mic' : 'both';
+        this.fail(describeMediaProblem(error, wanted, this.deps.inAssistant).message);
+        this.syncRoom();
+      },
+    };
+  }
+
+  private syncRoom(): void {
+    const room = this.room;
+    if (!room) return;
+    this.set({
+      participants: room.participants(),
+      activeSpeakers: room.activeSpeakers(),
+      micOn: room.micEnabled,
+      cameraOn: room.cameraEnabled,
+      screenOn: room.screenEnabled,
+    });
+  }
+
+  /** Mất kết nối hẳn với LiveKit: thử vào lại vài lần nếu cuộc gọi còn; bị mời ra / phòng đã đóng thì dừng. */
+  private async onRoomDisconnected(reason: 'removed' | 'closed' | 'lost'): Promise<void> {
+    const call = this.snapshotValue.call;
+    if (!call || this.snapshotValue.phase === 'ended' || reason === 'closed') return;
+    if (reason === 'removed') {
+      // Chủ phòng mời ra hoặc cuộc gọi đã đóng: máy chủ cũng gửi `call.state`; dọn ngay nếu chưa.
+      if (this.snapshotValue.phase === 'in-call') this.endLocal({ text: this.snapshotValue.meeting ? 'Bạn đã rời cuộc họp.' : 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
+      return;
+    }
+    if (this.rejoining) return;
+    this.rejoining = true;
+    // Phòng đã đứt: tệp đang truyền/nhận dở không thể tiếp tục (vào lại phòng là phòng mới).
+    this.failFilesInFlight();
+    this.set({ connection: 'reconnecting' });
+    try {
+      for (const delay of [1_500, 4_000, 9_000]) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (this.disposed || this.snapshotValue.call?.callId !== call.callId || this.currentPhase() === 'ended') return;
+        const heartbeat = await this.deps.api.heartbeat(call.callId);
+        if (!heartbeat.ok || heartbeat.call.status === 'ended') break;
+        try {
+          await this.joinRoom(call, this.joinChoice ?? { micOn: false, cameraOn: false });
+          if (this.currentPhase() === 'in-call') return;
+        } catch {
+          // thử lại ở lần sau
+        }
+      }
+      this.fail('Mất kết nối cuộc gọi.');
+      void this.deps.api.end(call.callId);
+      this.endLocal({ text: 'Mất kết nối cuộc gọi.', reason: 'lost' }, call);
+    } finally {
+      this.rejoining = false;
+    }
+  }
+
+  /** Giai đoạn hiện tại (đọc lại sau mỗi lần chờ, vì trong lúc chờ nó có thể đã đổi). */
+  private currentPhase(): CallPhase {
+    return this.snapshotValue.phase;
+  }
+
+  private startHeartbeat(callId: string): void {
+    clearInterval(this.heartbeat);
+    this.heartbeat = setInterval(async () => {
+      const ack = await this.deps.api.heartbeat(callId);
+      const call = this.snapshotValue.call;
+      if (!ack.ok && ack.error !== 'unavailable' && call?.callId === callId && this.snapshotValue.phase === 'in-call') {
+        this.endLocal({ text: 'Cuộc gọi đã kết thúc.', reason: 'hangup' }, call);
+      }
+    }, CALL_HEARTBEAT_INTERVAL_MS);
+  }
+
+  private cleanupRoom(): void {
+    clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    const room = this.room;
+    this.room = null;
+    room?.disconnect();
+    this.failFilesInFlight();
+  }
+
+  private cleanup(): void {
+    this.cleanupRoom();
+    this.chatOpen = false;
+    // Chat trong cuộc gọi không lưu lịch sử: hết cuộc là mất hết (tin, tệp, URL blob), cuộc sau bắt đầu trống.
+    this.clearChat();
+    this.set({ screenOn: false, micOn: false, cameraOn: false, activeSpeakers: [] });
+  }
+
+  private rememberToggle(patch: Partial<DevicePrefs>): void {
+    const prefs = { ...this.snapshotValue.prefs, ...patch };
+    writeDevicePrefs(prefs);
+    this.set({ prefs });
+  }
+
+  private clearIncomingTimer(): void {
+    clearTimeout(this.incomingTimer);
+    this.incomingTimer = undefined;
+  }
+
+  private fail(message: string): void {
+    this.set({ error: message });
+  }
+
+  private showNotice(message: string | null): void {
+    clearTimeout(this.noticeTimer);
+    this.set({ notice: message });
+    if (message) this.noticeTimer = setTimeout(() => this.set({ notice: null }), 8_000);
+  }
+}

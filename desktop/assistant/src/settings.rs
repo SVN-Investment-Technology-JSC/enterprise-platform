@@ -36,7 +36,7 @@ pub struct Settings {
     pub account_name: Option<String>,
     /// Mã người dùng của tài khoản đã liên kết (để biết mã liên kết mới có cùng tài khoản không; không phải bí mật).
     pub account_id: Option<String>,
-    /// Khung đang ghim (bấm ra ngoài không thu).
+    /// Khung đang ghim: luôn nằm trên các cửa sổ khác (tên cũ `pinned` giữ nguyên để đọc được tệp đã lưu).
     pub pinned: bool,
     /// Rung biểu tượng nổi khi có tin mới.
     pub shake: bool,
@@ -51,6 +51,8 @@ pub struct Settings {
     pub last_run_version: Option<String>,
     /// Bản mới nhất đã thử cài (chống vòng lặp: bộ cài tải về không cài được/không mới hơn thì không thử lại bản đó tự động).
     pub update_attempted: Option<String>,
+    /// Khu nào đang tách ra cửa sổ riêng và chỗ/cỡ từng cửa sổ theo màn hình (mục 5l).
+    pub panes: crate::detach::PaneLayout,
 }
 
 /// Số cỡ khung nhớ tối đa (đổi màn hình nhiều lần không làm tệp phình mãi).
@@ -71,6 +73,7 @@ impl Default for Settings {
             detail_ratio: None,
             last_run_version: None,
             update_attempted: None,
+            panes: crate::detach::PaneLayout::default(),
         }
     }
 }
@@ -164,11 +167,11 @@ mod tests {
         let mut settings = Settings::default();
         settings.pinned = true;
         settings.bubble = Some(BubblePlace { monitor: r"\\.\DISPLAY2".into(), fx: 1.0, fy: 0.25 });
-        settings.remember_panel_size("A@150", PanelSize { w: 800.0, h: 640.0, maximized: false, normal_w: 800.0, normal_h: 640.0 });
+        settings.remember_panel_size("A@150", PanelSize { w: 800.0, h: 640.0, x: Some(120.0), y: Some(80.0), zoomed: true });
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
         for i in 0..40 {
-            settings.remember_panel_size(&format!("M{i}@100"), PanelSize { w: 500.0, h: 600.0, maximized: false, normal_w: 0.0, normal_h: 0.0 });
+            settings.remember_panel_size(&format!("M{i}@100"), PanelSize { w: 500.0, h: 600.0, x: None, y: None, zoomed: false });
         }
         assert_eq!(settings.panel_sizes.len(), MAX_PANEL_SIZES);
         assert!(settings.panel_sizes.contains_key("M39@100"));
@@ -176,6 +179,11 @@ mod tests {
         std::fs::write(&path, br#"{"autostart": true, "alerts": {"notification": true, "chat": false, "work_chat": true}}"#).unwrap();
         let old = Settings::load(&path);
         assert!(!old.pinned && old.bubble.is_none() && old.panel_sizes.is_empty() && !old.alert_enabled(Category::Chat));
+        // Tệp của bản có hai cỡ cố định (`maximized`, `normalW`, `normalH`) vẫn đọc được: cỡ giữ, không phóng to khi mở.
+        std::fs::write(&path, br#"{"pinned": true, "panelSizes": {"A@150": {"w": 1344, "h": 722, "maximized": true, "normalW": 420, "normalH": 640}}}"#).unwrap();
+        let legacy = Settings::load(&path);
+        assert!(legacy.pinned);
+        assert_eq!(legacy.panel_sizes.get("A@150"), Some(&PanelSize { w: 1344.0, h: 722.0, x: None, y: None, zoomed: false }));
     }
 
     #[test]

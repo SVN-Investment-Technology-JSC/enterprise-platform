@@ -4,9 +4,12 @@
 mod autostart;
 mod bubble;
 mod credential;
+mod detached;
 mod dialogs;
 mod installer;
 mod instance;
+mod meeting;
+mod menu;
 mod panel;
 mod runtime;
 mod shortcut;
@@ -38,6 +41,10 @@ pub enum Remote {
     Case,
     /// Chi tiết công việc ở khung bên trái của tab Chat công việc.
     Detail,
+    /// Trang chat (`/desktop/chat?tab=…`) của một cửa sổ tách riêng (Chat nội bộ, Công việc, Trợ lý AI).
+    Pane(Tab),
+    /// Trang họp `/meet/<mã>` của cửa sổ họp riêng (mục 5n).
+    Meeting,
 }
 
 /// Việc trang từ xa xin mà app phải làm (đã qua luật trong `erp_assistant::chat`).
@@ -53,6 +60,8 @@ pub enum RemoteRequest {
     SessionExpired,
     /// Tin cầu nối (JSON thô, chưa kiểm dạng).
     Message(String),
+    /// Link họp `/meet/<mã>` cùng gốc ERP (mã chuẩn): mở cửa sổ họp riêng của trợ lý thay vì trình duyệt/thay trang.
+    Meeting(String),
 }
 
 /// Sự kiện chuyển vào vòng lặp của cửa sổ/khay từ các luồng khác.
@@ -76,8 +85,18 @@ pub enum UserEvent {
     Forwarded(StartupAction),
     /// Lệnh từ trang nội bộ (thanh tab + Thông báo).
     Ui(UiCommand),
+    /// Lệnh từ thanh tiêu đề/danh sách của một cửa sổ tách riêng (tab của cửa sổ đó).
+    PaneUi(Tab, UiCommand),
+    /// Lệnh từ thanh tiêu đề của cửa sổ họp riêng.
+    MeetingUi(UiCommand),
+    /// Trang họp trả lời "đang họp không?" (`meeting::BUSY_PROBE_JS`) cho lượt hỏi số `token`.
+    MeetingBusy { token: u64, busy: bool },
+    /// Mở cửa sổ họp riêng cho mã họp (toast họp, thông báo, liên kết ERP).
+    OpenMeeting(String),
+    /// Lệnh từ trang của cửa sổ menu chuột phải (`ready`, chọn mục, đóng).
+    MenuUi(UiCommand),
     Bubble(bubble::BubbleEvent),
-    /// Cửa sổ được chọn của Windows đổi (bấm ra ngoài khung?).
+    /// Cửa sổ được chọn của Windows đổi (giữ biểu tượng nổi ở trên cùng, đóng menu chuột phải; KHÔNG thu khung).
     Foreground,
     /// Địa chỉ mạng của máy đổi (có mạng lại): nối lại realtime nếu đang mất kết nối.
     NetworkChanged,

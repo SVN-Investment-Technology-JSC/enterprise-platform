@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { WorkMessageAttachments, isOfficeDocument, workDocumentHref } from './work-attachments';
 import { workAttachmentInfo, workAttachmentUrl } from './work-chat-attachments';
 
@@ -48,6 +48,59 @@ describe('WorkMessageAttachments (tệp đính kèm trong chat công việc)', (
     expect(await screen.findByRole('button', { name: 'Xem Hợp đồng.docx' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: /Hợp đồng\.docx/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Xem Bảng giá.pdf' })).toBeTruthy();
+  });
+
+  it('bấm vào tên/thẻ tệp mở xem trước (không cần bấm con mắt); hai nút nhỏ giữ nguyên và không kích hoạt lần bấm của thẻ', async () => {
+    info.mockResolvedValue(file('p', 'application/pdf', 'Bảng giá.pdf'));
+    render(<WorkMessageAttachments documentIds={['p']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở Bảng giá.pdf' }));
+    expect(await screen.findByRole('dialog', { name: 'Xem trước Bảng giá.pdf' })).toBeTruthy();
+    expect(urlOf).toHaveBeenCalledWith('p', 'preview');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Bấm vào vùng thẻ (không phải nút con) cũng mở; nút Xem chỉ mở MỘT khung.
+    fireEvent.click(screen.getByTestId('work-file-card'));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Xem Bảng giá.pdf' }));
+    expect(await screen.findAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Xem Bảng giá.pdf' }).getAttribute('title')).toBe('Xem trước');
+    expect(screen.getByRole('button', { name: 'Tải Bảng giá.pdf' }).getAttribute('title')).toBe('Tải về');
+  });
+
+  it('tệp nén: bấm vào thẻ tải thẳng về máy, không mở khung và không có nút Xem', async () => {
+    const saved: string[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(`${this.href}|${this.download}`);
+    });
+    info.mockResolvedValue(file('z', 'application/zip', 'Ho-so.zip'));
+    render(<WorkMessageAttachments documentIds={['z']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở Ho-so.zip' }));
+    await waitFor(() => expect(saved).toEqual(['https://kho/anh|Ho-so.zip']));
+    expect(urlOf).toHaveBeenCalledWith('z', 'download');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xem Ho-so.zip' })).toBeNull();
+    click.mockRestore();
+  });
+
+  it('Word đời cũ (.doc): bấm tên tệp xin bản PDF do máy chủ chuyển và dựng trong khung; lỗi thì báo kèm nút Tải về', async () => {
+    info.mockResolvedValue(file('d', 'application/msword', 'Báo cáo.doc'));
+    render(<WorkMessageAttachments documentIds={['d']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở Báo cáo.doc' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước Báo cáo.doc' });
+    await waitFor(() => expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe('https://kho/anh'));
+    expect(urlOf).toHaveBeenCalledWith('d', 'pdf');
+    expect(urlOf).not.toHaveBeenCalledWith('d', 'download');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    urlOf.mockRejectedValue(new Error('Máy chủ chưa bật xem trước tệp Office. Hãy tải tệp về để mở.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Xem Báo cáo.doc' }));
+    const failed = await screen.findByRole('dialog');
+    expect((await within(failed).findByRole('alert')).textContent).toContain('chưa bật xem trước');
+    expect(within(failed).getByRole('button', { name: 'Tải tệp về' })).toBeTruthy();
   });
 
   it('tài liệu đã xoá hiện nhãn mờ; trong lúc tải hiện "Đang tải tệp…"', async () => {

@@ -173,6 +173,9 @@ services:
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
       WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
       FIREBASE_SERVICE_ACCOUNT: ${FIREBASE_SERVICE_ACCOUNT:-}
+      # Xem trước tệp Office đời cũ (.doc, .xls, .ppt...) bằng cách chuyển sang PDF ở service `office-preview` (docs/office-preview.md).
+      # Đặt OFFICE_PREVIEW_URL rỗng trên Coolify để TẮT (tệp vẫn tải về như cũ); không đặt thì dùng service nội bộ dưới đây.
+      OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
     depends_on:
       migrator:
         condition: service_completed_successfully
@@ -291,6 +294,8 @@ services:
       INVENTORY_API_URL: http://inventory-api:3336/api/inventory
       MAINTENANCE_API_URL: http://maintenance-api:3335/api/maintenance
       CORRESPONDENCE_API_URL: http://correspondence-api:3345/api/correspondence
+      # Xem trước tệp Office đời cũ của tab Tài liệu và trao đổi công việc qua bản PDF (docs/office-preview.md); rỗng = tắt.
+      OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
     depends_on:
       api:
         condition: service_healthy
@@ -399,6 +404,15 @@ services:
       REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:?}
       REALTIME_DELIVERY_ENABLED: ${REALTIME_DELIVERY_ENABLED:-false}
       REALTIME_MUTATIONS_ENABLED: ${REALTIME_MUTATIONS_ENABLED:-true}
+      # Cuộc gọi thoại/video (docs/internal-calls.md): mời/chuông ở đây, hình và tiếng qua máy chủ `livekit`. Không đặt LIVEKIT_API_KEY thì nút gọi tự ẩn.
+      LIVEKIT_URL: ${LIVEKIT_PUBLIC_URL:-}
+      LIVEKIT_API_URL: http://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      CALL_ENABLED: ${CALL_ENABLED:-true}
+      # Báo worker đẩy FCM khi có người được mời vào cuộc gọi (điện thoại đổ chuông cả khi app tắt); `false` để tắt.
+      CALL_PUSH_ENABLED: ${CALL_PUSH_ENABLED:-true}
+      CALL_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-25}
       PORT: '3338'
     depends_on:
       api:
@@ -411,6 +425,50 @@ services:
         condition: service_healthy
     init: true
     restart: unless-stopped
+
+  # Máy chủ cuộc gọi (SFU LiveKit). Tín hiệu (HTTP/WebSocket) đi qua gateway ở /livekit/; hình và tiếng đi thẳng tới VPS qua các cổng dưới đây, nên các cổng này
+  # phải mở ở tường lửa của nhà cung cấp VPS. Chưa đặt LIVEKIT_API_KEY/SECRET/NODE_IP thì container ở chế độ nghỉ (xem infrastructure/livekit/entrypoint.sh).
+  livekit:
+    <<: *production-image
+    image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:livekit-${IMAGE_TAG:-production}
+    environment:
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      # IP công khai của VPS (WebRTC báo địa chỉ này cho trình duyệt).
+      LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
+      LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
+      CALL_ROOM_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-25}
+      LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO: ${LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO:-16}
+    ports:
+      - '7881:7881/tcp'
+      - '7882:7882/udp'
+      - '3478:3478/udp'
+      - '50000-50100:50000-50100/udp'
+    init: true
+    restart: unless-stopped
+
+  # Chuyển tệp Office đời cũ sang PDF để xem trước (Gotenberg/LibreOffice, docs/office-preview.md). CHỈ trong mạng nội bộ của stack:
+  # không `ports`, không qua gateway; api và workspace-api gọi http://office-preview:3000. Không service nào `depends_on` nó: tắt hay
+  # lỗi chỉ làm xem trước Office báo "hãy tải về", phần còn lại của ERP không đổi. Có trần tài nguyên để VPS dùng chung không bị nghẹt
+  # (LibreOffice chỉ khởi động khi có tệp cần chuyển và tự tắt sau 2 phút rảnh).
+  office-preview:
+    <<: *production-image
+    image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:office-preview-${IMAGE_TAG:-production}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=512m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    cpu_shares: 256
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
 
   notification-worker:
     <<: *production-image
@@ -457,6 +515,8 @@ services:
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
       WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
       FIREBASE_SERVICE_ACCOUNT: ${FIREBASE_SERVICE_ACCOUNT:-}
+      # Đẩy FCM cho cuộc gọi đến khi app mobile tắt (core.call.push.v1); `false` để tắt (docs/internal-calls.md).
+      CALL_PUSH_ENABLED: ${CALL_PUSH_ENABLED:-true}
       WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
     depends_on:
       migrator:

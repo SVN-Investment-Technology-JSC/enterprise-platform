@@ -260,3 +260,44 @@ describe('trạng thái trực tuyến', () => {
     expect(lastSeenLabel('2026-10-22T09:00:00.000Z', now)).toBe('Hoạt động hôm qua');
   });
 });
+
+describe('thẻ cuộc gọi trong dải tin', () => {
+  const callData = { callId: 'k1', media: 'video', mode: 'pair', initiatorId: AN, answeredAt: null, endedAt: '2026-10-23T08:01:00.000Z', durationSeconds: 0, endReason: 'timeout', participants: [{ userId: AN, status: 'left' }, { userId: ME, status: 'missed' }] };
+  const callMessage = (over: Record<string, unknown> = {}) => message({ id: 'k', kind: 'call', body: 'Cuộc gọi nhỡ', ...over } as unknown as Partial<ChatMessageView>);
+
+  it('tin kind "call" có dữ liệu thành mục "call", cắt chuỗi tin liền nhau của cùng người', () => {
+    const items = threadItems([
+      message({ id: 'a', createdAt: '2026-10-23T08:00:00.000Z' }),
+      callMessage({ call: callData, createdAt: '2026-10-23T08:00:30.000Z' }),
+      message({ id: 'b', createdAt: '2026-10-23T08:01:00.000Z' }),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual(['date', 'message', 'call', 'message']);
+    const [, first, , last] = items;
+    expect(first).toMatchObject({ first: true, last: true });
+    expect(last).toMatchObject({ first: true, last: true });
+  });
+
+  it('thiếu dữ liệu call: hiện như tin chữ bằng body', () => {
+    const items = threadItems([callMessage({ call: undefined })]);
+    expect(items.map((item) => item.kind)).toEqual(['date', 'message']);
+  });
+
+  it('dòng xem trước: "Cuộc gọi video", nhỡ là "Cuộc gọi nhỡ" (không kèm tên người gửi); thiếu dữ liệu thì dùng excerpt', () => {
+    const nameOf = () => 'An';
+    const base = { id: 'm', senderId: AN, kind: 'call', excerpt: 'Cuộc gọi dự phòng', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: null, createdAt: '' };
+    const preview = (over: Record<string, unknown>) => previewText({ ...base, ...over } as never, { me: ME, kind: 'group', nameOf });
+    expect(preview({ call: callData })).toBe('Cuộc gọi nhỡ');
+    expect(preview({ call: { ...callData, answeredAt: '2026-10-23T08:00:10.000Z', participants: [{ userId: AN, status: 'left' }, { userId: ME, status: 'left' }] } })).toBe('Cuộc gọi video');
+    expect(preview({ senderId: ME, call: { ...callData, initiatorId: ME } })).toBe('Cuộc gọi video');
+    expect(preview({})).toBe('Cuộc gọi dự phòng');
+    expect(preview({ excerpt: '' })).toBe('Cuộc gọi');
+  });
+
+  it('tải lại trang: dữ liệu call đổi thì lấy bản mới', () => {
+    const a = callMessage({ call: callData });
+    const same = JSON.parse(JSON.stringify(a)) as ChatMessageView;
+    expect(mergeMessages([a], [same])[0]).toBe(a);
+    const changed = callMessage({ call: { ...callData, durationSeconds: 9, answeredAt: 'x' } });
+    expect(mergeMessages([a], [changed])[0]).toBe(changed);
+  });
+});

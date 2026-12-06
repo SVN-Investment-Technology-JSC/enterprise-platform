@@ -6,6 +6,14 @@ import {
 import { Module } from '@nestjs/common';
 import { createClient } from 'redis';
 import { HttpTypingRecipientsClient, RealtimeChatTyping } from './realtime-chat-typing';
+import { RedisCallStore } from './realtime-call-store';
+import { RabbitMqPublisher } from '@enterprise-platform/adapter-events';
+import { HttpCallDirectoryClient } from './realtime-call-directory';
+import { HttpMeetingDirectoryClient } from './realtime-meeting-directory';
+import { callPushEnabled, RabbitCallPush } from './realtime-call-push';
+import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, NoopMediaAdmin } from './realtime-livekit';
+import { RealtimeCalls } from './realtime-calls';
+import { RealtimeCallsController } from './realtime-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
@@ -35,6 +43,14 @@ import {
   REALTIME_TENANT_POOLS,
 } from './realtime-tokens';
 
+/** Bộ phát sự kiện cuộc gọi lên RabbitMQ dùng chung cho push (có thể tắt) và thẻ cuộc gọi. */
+function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: RabbitCallPush } {
+  const events = new RabbitCallPush(new RabbitMqPublisher(env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672'), {
+    pushEnabled: callPushEnabled(env),
+  });
+  return { push: events, ended: events };
+}
+
 function allowedOrigins(): readonly string[] {
   const configured = process.env.REALTIME_ALLOWED_ORIGINS;
   if (configured) {
@@ -48,7 +64,7 @@ function allowedOrigins(): readonly string[] {
 
 @Module({
   imports: [],
-  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController],
+  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController],
   providers: [
     {
       provide: REALTIME_PLATFORM_POOL,
@@ -121,6 +137,33 @@ function allowedOrigins(): readonly string[] {
         new RealtimeCoreChatTyping(
           new HttpCoreChatTypingClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
           featureFlag(process.env.REALTIME_TYPING_ENABLED, true),
+        ),
+    },
+    {
+      // Cuộc gọi thoại/video: tín hiệu WebRTC; thành viên cuộc trò chuyện do core API quyết định, trạng thái giữ trong Valkey (không ghi DB).
+      provide: RealtimeCalls,
+      inject: [REALTIME_REDIS_CLIENT, RealtimePresence],
+      useFactory: (redis: ReturnType<typeof createClient>, presence: RealtimePresence) =>
+        new RealtimeCalls(
+          new RedisCallStore(redis),
+          new HttpCoreChatTypingClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+          // Quản trị phòng (tắt mic, mời ra, đóng phòng) qua API của LiveKit; chưa cấu hình thì tính năng gọi tắt.
+          (() => {
+            const config = liveKitConfig(process.env);
+            return config ? new LiveKitMediaAdmin(config) : new NoopMediaAdmin();
+          })(),
+          new HttpCallDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+          {
+            enabled: callEnabled(process.env),
+            maxParticipants: callMaxParticipants(process.env),
+            // Người nhận đang có trợ lý máy tính mở trang chat thì chỉ trợ lý đổ chuông (trạng thái trực tuyến trong Valkey).
+            ringDevices: { desktopOnline: (tenantId, userId) => presence.hasDesktopCalls(tenantId, userId) },
+            // Họp bằng link: cuộc họp bền nằm ở core API (DB công ty); mỗi lần vào đều hỏi lại bằng cookie của người vào.
+            meetings: new HttpMeetingDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+            // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`
+            // (worker tạo thẻ cuộc gọi trong hội thoại + báo cuộc gọi nhỡ; luôn bật). Bất đồng bộ, lỗi không ảnh hưởng cuộc gọi.
+            ...callEvents(process.env),
+          },
         ),
     },
     {

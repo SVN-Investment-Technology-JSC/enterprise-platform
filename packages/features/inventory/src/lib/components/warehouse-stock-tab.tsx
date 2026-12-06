@@ -10,7 +10,7 @@ import {
 } from '@enterprise-platform/contracts-inventory';
 import { toast } from '@enterprise-platform/shared-ui';
 import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Download, Upload } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadStockLevels, updateMaterial } from '../inventory-api';
 import { formatNumber } from '../inventory-labels';
 import {
@@ -72,6 +72,7 @@ export function WarehouseStockTab({
   canManage = false,
   categories = [],
   needOrderRequested = false,
+  focusMaterialId,
   onLevelsChanged,
   onOpenMovement,
   onOpenStocktake,
@@ -88,6 +89,11 @@ export function WarehouseStockTab({
   categories?: readonly string[];
   /** Liên kết `#stock/warehouse/need-order` (từ Tổng quan): bật sẵn bộ lọc "Cần nhập". */
   needOrderRequested?: boolean;
+  /**
+   * Liên kết `#stock/<id mặt hàng>` (thông báo tồn kho dưới ngưỡng): tìm sẵn theo mã mặt hàng (bỏ các lọc khác) để dòng
+   * của nó có trên trang, rồi mở drawer của nó. Mỗi id chỉ áp một lần; id lạ (đã xoá, không thấy) thì không làm gì.
+   */
+  focusMaterialId?: string;
   /** Sau khi đổi định mức: để màn Kho nạp lại danh mục và tổng quan. */
   onLevelsChanged?: () => void;
   /** Có quyền ghi giao dịch kho mới truyền; mở form nhập/xuất sẵn mã vật tư. */
@@ -98,8 +104,11 @@ export function WarehouseStockTab({
   statuses?: readonly string[];
   usageStates?: readonly string[];
 }) {
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  // Mở thẳng từ liên kết mặt hàng: dựng sẵn ô tìm và dòng chọn ngay lần vẽ đầu để lượt tải đầu đã đúng mặt hàng.
+  const focusCode = focusMaterialId ? materials.find((item) => item.id === focusMaterialId)?.code : undefined;
+  const focusedRef = useRef(focusCode ? focusMaterialId : undefined);
+  const [search, setSearch] = useState(focusCode ?? '');
+  const [debouncedSearch, setDebouncedSearch] = useState(focusCode ?? '');
   const [filter, setFilter] = useState<StockLevelFilterId>(needOrderRequested ? 'NEED_ORDER' : 'ALL');
   const [category, setCategory] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
@@ -111,7 +120,7 @@ export function WarehouseStockTab({
   const [loadError, setLoadError] = useState<string>();
   const [exporting, setExporting] = useState(false);
   const [savingCode, setSavingCode] = useState<string>();
-  const [selectedCode, setSelectedCode] = useState<string>();
+  const [selectedCode, setSelectedCode] = useState<string | undefined>(focusCode);
   const warehouseCodeById = useMemo(() => new Map(warehouses.map((w) => [w.id, w.code])), [warehouses]);
   const warehouse = warehouses.find((item) => item.id === warehouseId);
 
@@ -122,6 +131,21 @@ export function WarehouseStockTab({
       setPage(1);
     }
   }, [needOrderRequested]);
+
+  // Bấm liên kết mặt hàng khác khi đang ở sẵn tab này (chỉ đổi hash): tìm và mở mặt hàng mới.
+  useEffect(() => {
+    if (!focusMaterialId || focusedRef.current === focusMaterialId) return;
+    const material = materials.find((item) => item.id === focusMaterialId);
+    if (!material) return;
+    focusedRef.current = focusMaterialId;
+    setSearch(material.code);
+    setDebouncedSearch(material.code);
+    setFilter('ALL');
+    setCategory('');
+    setWarehouseId('');
+    setPage(1);
+    setSelectedCode(material.code);
+  }, [focusMaterialId, materials]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DELAY_MS);
@@ -138,7 +162,10 @@ export function WarehouseStockTab({
     [debouncedSearch, category, warehouse?.code, filter],
   );
 
+  // Chỉ nhận kết quả của lượt tải mới nhất: đổi lọc liên tiếp (gõ tìm, mở từ liên kết) không bị lượt cũ về sau ghi đè.
+  const generation = useRef(0);
   const reload = useCallback(async () => {
+    const mine = ++generation.current;
     try {
       const result = await loadStockLevels({
         ...query,
@@ -147,12 +174,13 @@ export function WarehouseStockTab({
         limit: pageSize,
         offset: (page - 1) * pageSize,
       });
+      if (mine !== generation.current) return;
       setData(result);
       setLoadError(undefined);
     } catch (error) {
-      setLoadError(errorMessage(error, 'Không tải được tồn kho.'));
+      if (mine === generation.current) setLoadError(errorMessage(error, 'Không tải được tồn kho.'));
     } finally {
-      setLoading(false);
+      if (mine === generation.current) setLoading(false);
     }
   }, [query, sort, page, pageSize]);
 

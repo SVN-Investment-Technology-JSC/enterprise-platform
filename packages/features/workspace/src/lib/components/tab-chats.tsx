@@ -456,6 +456,8 @@ function ThreadPane({
       authorName={directory.nameOf(entry.createdBy)}
       renderText={renderText}
       attachmentNames={chatAttachmentIds(entry).map((id) => documentName.get(id) ?? UNKNOWN_ATTACHMENT_NAME)}
+      attachmentIds={chatAttachmentIds(entry)}
+      projectId={projectId}
       canWrite={canWrite}
       currentUserId={currentUserId}
       members={members}
@@ -552,6 +554,8 @@ function FeedMessage({
   authorName,
   renderText,
   attachmentNames,
+  attachmentIds,
+  projectId,
   canWrite,
   currentUserId,
   members,
@@ -564,6 +568,9 @@ function FeedMessage({
   authorName: string;
   renderText: (text: string) => ReactNode;
   attachmentNames: readonly string[];
+  /** Id tài liệu (cùng thứ tự với tên): nhãn tệp kéo được sang ô soạn chat. */
+  attachmentIds?: readonly string[];
+  projectId?: string;
   canWrite: boolean;
   currentUserId?: string;
   members: readonly ProjectMember[];
@@ -611,7 +618,7 @@ function FeedMessage({
       ) : (
         <>
           <p className={styles.chatBody}>{renderText(message.body)}</p>
-          <ChatAttachments names={attachmentNames} />
+          <ChatAttachments names={attachmentNames} documentIds={attachmentIds} projectId={projectId} />
           {canEdit || mineActive ? (
             <p className={styles.chatActions}>
               {canEdit ? (

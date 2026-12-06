@@ -20,13 +20,17 @@ import {
 } from '@enterprise-platform/shared-ui';
 import { Loader2, MessageCircle, RefreshCw } from 'lucide-react';
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useAssistantAvailable } from './assistant-pane';
 import { ChatApiError, chatApi } from './chat-api';
+import { CallProvider } from './call/call-context';
+import { CallLayer } from './call/call-layer';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
+import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
 import styles from './desktop-chat.module.scss';
 
-const toChatTab = (tab: DesktopChatTab): ChatTab => (tab === 'work' ? 'work' : 'messages');
-const toDesktopTab = (tab: ChatTab): DesktopChatTab => (tab === 'work' ? 'work' : 'internal');
+const toChatTab = (tab: DesktopChatTab): ChatTab => (tab === 'work' ? 'work' : tab === 'assistant' ? 'assistant' : 'messages');
+const toDesktopTab = (tab: ChatTab): DesktopChatTab => (tab === 'work' ? 'work' : tab === 'assistant' ? 'assistant' : 'internal');
 
 type Phase =
   | { readonly kind: 'loading' }
@@ -178,7 +182,8 @@ function DesktopChatReady({
         detailAck.current = message.workItemId;
         setDetailId(message.workItemId);
       }
-      else setPending({ tab: message.tab, ...(message.conversation ? { conversation: message.conversation } : {}), ...(message.work ? { work: message.work } : {}) });
+      // `doc-drag` do tầng kéo thả của shared-ui tự nghe (document-drag.ts); trang chat không cần xử lý thêm.
+      else if (message.type === 'open') setPending({ tab: message.tab, ...(message.conversation ? { conversation: message.conversation } : {}), ...(message.work ? { work: message.work } : {}) });
     };
     host.addEventListener('message', onMessage);
     return () => host.removeEventListener('message', onMessage);
@@ -188,11 +193,13 @@ function DesktopChatReady({
     <ChatErrorBoundary>
       <NotificationProvider
         toasts={false}
-        realtimeClient={host ? 'desktop-chat' : undefined}
+        // Trang này có CallProvider: báo máy chủ để cuộc gọi đến chỉ đổ chuông ở trợ lý, không ở các tab web (docs/internal-calls.md).
+        realtimeClient={host ? 'desktop-chat-calls' : undefined}
         onSessionRevoked={host ? onExpired : undefined}
       >
         <SessionKeepAlive />
         <ChatProvider me={me} surface="page" visible={visible} quiet={Boolean(host)} workDetail={workDetail}>
+          <ChatContextMenuBridge />
           <DesktopChatSync
             host={host}
             embed={location.embed}
@@ -203,7 +210,10 @@ function DesktopChatReady({
             setDetailId={setDetailId}
             detailAck={detailAck}
           />
-          <ChatPanel variant="page" tabs={!location.embed} />
+          <CallProvider me={me.userId}>
+            <ChatPanel variant="page" tabs={!location.embed} />
+            <CallLayer />
+          </CallProvider>
         </ChatProvider>
       </NotificationProvider>
     </ChatErrorBoundary>
@@ -277,6 +287,15 @@ function DesktopChatSync({
     postToHost(host, { type: 'unread', internal: unreadMessages, work: unreadWork });
   }, [host, loaded, unreadMessages, unreadWork]);
 
+  // Tab Trợ lý AI: báo app tenant có phân hệ Trợ lý hay không (sau `ready`, mỗi khi đổi) để app hiện/ẩn tab của nó.
+  const assistantAvailable = useAssistantAvailable();
+  const lastAssistant = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!host || !loaded || lastAssistant.current === assistantAvailable) return;
+    lastAssistant.current = assistantAvailable;
+    postToHost(host, { type: 'assistant', available: assistantAvailable });
+  }, [assistantAvailable, host, loaded]);
+
   // `active` chỉ gửi sau `ready` (app biết trang đã sẵn sàng rồi mới nhận trạng thái đoạn đang mở).
   const lastActive = useRef<string | null>(null);
   useEffect(() => {
@@ -297,7 +316,7 @@ function DesktopChatSync({
   // Khung chi tiết công việc (`work-detail`) KHÔNG tự mở khi chọn cuộc chat: chỉ mở khi người dùng bấm nút "Xem chi tiết công việc" ở dòng
   // chat hoặc "Chi tiết" ở đầu khung chat (hoặc app báo lại). Khi đang mở mà đổi cuộc chat: theo công việc của cuộc mới; sang chat nội bộ
   // hay chat chung của dự án (không có công việc) thì đóng. Cửa sổ chat ẩn đi (đổi sang tab Thông báo hay thu về biểu tượng) cũng đóng.
-  const channel = activeWorkId ? inbox.items.find((entry) => entry.workItemId === activeWorkId) : undefined;
+  const channel = activeWorkId ? inbox.find(activeWorkId) : undefined;
   const followed = workDetailFor({
     tab: desktopTab,
     activeWorkId,
@@ -336,19 +355,41 @@ function DesktopChatSync({
   // mở ngay tại chỗ.
   useDesktopLinkGuard(host, openTarget);
 
+  // Ô tìm thống nhất với trợ lý máy tính: Ctrl+K / Ctrl+F đưa con trỏ vào ô tìm của danh sách đang hiện (Esc trong ô thì xoá).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !['k', 'f'].includes(event.key.toLowerCase())) return;
+      const input = focusChatSearch(document);
+      if (input) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   return null;
 }
 
-/** Chat gặp lỗi bất ngờ: hiện lời báo và nút tải lại thay vì trang trắng. */
-class ChatErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
+/** Đưa con trỏ vào ô tìm của danh sách chat đang hiện (nội bộ hoặc công việc); không có thì `null`. */
+export function focusChatSearch(root: ParentNode): HTMLInputElement | null {
+  const inputs = Array.from(root.querySelectorAll<HTMLInputElement>('[data-chat-search] input'));
+  const input = inputs.find((candidate) => !candidate.closest('[hidden]')) ?? null;
+  if (input) {
+    input.focus();
+    input.select();
+  }
+  return input;
+}
 
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
+/** Chat gặp lỗi bất ngờ: hiện lời báo và nút tải lại thay vì trang trắng. */
+class ChatErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean; reason: string }> {
+  override state = { failed: false, reason: '' };
+
+  static getDerivedStateFromError(error: unknown): { failed: boolean; reason: string } {
+    return { failed: true, reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) };
   }
 
   override componentDidCatch(error: unknown): void {
-    console.warn('Trang chat gặp lỗi:', error);
+    console.error('Trang chat gặp lỗi:', error);
   }
 
   override render(): ReactNode {
@@ -357,6 +398,7 @@ class ChatErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
       <div className={styles.state} role="alert">
         <MessageCircle aria-hidden="true" />
         <strong>Chat gặp lỗi</strong>
+        {this.state.reason ? <small style={{ color: '#64748b', wordBreak: 'break-word', maxWidth: 320 }}>{this.state.reason}</small> : null}
         <button type="button" className={styles.action} onClick={() => window.location.reload()}>
           <RefreshCw aria-hidden="true" />
           Tải lại

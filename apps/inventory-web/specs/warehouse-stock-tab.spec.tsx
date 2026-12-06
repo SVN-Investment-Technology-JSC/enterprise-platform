@@ -7,6 +7,7 @@ import {
   needOrderSheetRows,
   parseLevel,
   statusQuery,
+  stockMaterialHashTarget,
   validateLevels,
 } from '../../../packages/features/inventory/src/lib/stock-levels.model';
 
@@ -142,6 +143,14 @@ describe('mô hình định mức tồn', () => {
     expect(statusQuery('ALL')).toEqual({});
     expect(parseLevel('')).toBe(0);
     expect(parseLevel('12.5')).toBe(12.5);
+  });
+  it('liên kết mặt hàng #stock/<id> (thông báo tồn kho dưới ngưỡng) chỉ nhận id, không nhận tab con hay chứng từ', () => {
+    expect(stockMaterialHashTarget('#stock/mat-1')).toBe('mat-1');
+    expect(stockMaterialHashTarget('stock/m%C3%A3%201')).toBe('mã 1');
+    for (const hash of ['#stock', '#stock/', '#stock/goods', '#stock/warehouse', '#stock/warehouse/need-order', '#stock/serials',
+      '#stock/movements', '#stock/movements/PK-1', '#stock/history', '#stock/stocktakes', '#stock/reorder', '#items/mat-1', '#stock/%E0%A4%A']) {
+      expect(stockMaterialHashTarget(hash)).toBeUndefined();
+    }
   });
   it('dòng Excel cần nhập có đủ cột', () => {
     const [first] = needOrderSheetRows([level({ code: 'VT-1' }) as never]);
@@ -301,6 +310,39 @@ describe('WarehouseStockTab', () => {
     await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ warehouseCode: 'K2' })));
     fireEvent.click(screen.getByRole('button', { name: /Xuất Excel cần nhập/ }));
     await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ needOrder: true, warehouseCode: 'K2', limit: 5000 })));
+  });
+
+  it('mở từ liên kết mặt hàng: lượt tải đầu đã tìm theo mã và mở drawer của mặt hàng', async () => {
+    setup({ focusMaterialId: 'VT-001' });
+    expect((screen.getByLabelText('Tìm trong kho') as HTMLInputElement).value).toBe('VT-001');
+    await waitFor(() => expect(mockLevels).toHaveBeenCalledWith(expect.objectContaining({ search: 'VT-001', offset: 0 })));
+    expect(mockLevels).not.toHaveBeenCalledWith(expect.objectContaining({ search: undefined }));
+    expect(await screen.findByRole('dialog', { name: 'Tồn VT-001' })).toBeTruthy();
+  });
+
+  it('đang ở tab mà bấm liên kết mặt hàng khác: tìm và mở mặt hàng mới; id lạ thì giữ nguyên', async () => {
+    const view = setup();
+    await screen.findByText('Cáp điện');
+    view.rerender(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canManage focusMaterialId="khong-co" />);
+    expect((screen.getByLabelText('Tìm trong kho') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    view.rerender(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canManage focusMaterialId="VT-002" />);
+    await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'VT-002' })));
+    expect(await screen.findByRole('dialog', { name: 'Tồn VT-002' })).toBeTruthy();
+  });
+
+  it('kết quả tải cũ về sau không ghi đè kết quả mới', async () => {
+    let resolveFirst: (value: unknown) => void = () => undefined;
+    mockLevels.mockReset();
+    mockLevels.mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)));
+    mockLevels.mockResolvedValue(levelPage([level({ code: 'VT-002', name: 'Găng tay' })]));
+    render(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} />);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc theo trạng thái tồn' })).getByRole('button', { name: /Hết hàng/ }));
+    await screen.findByText('Găng tay');
+    resolveFirst(levelPage([level({ code: 'VT-001', name: 'Cáp điện' })]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByText('Cáp điện')).toBeNull();
+    expect(screen.getByText('Găng tay')).toBeTruthy();
   });
 
   it('bấm một dòng mở drawer: chi tiết tồn, lịch sử, tồn theo kho', async () => {

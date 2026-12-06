@@ -6,3 +6,5 @@ export { usePresence, lastSeenLabel } from './lib/presence';
 export { chatApi, ChatApiError } from './lib/chat-api';
 export { prepareAvatarImage, avatarSourceProblem } from './lib/avatar-image';
 export { DesktopChat } from './lib/desktop-chat';
+export { CallWindowApp } from './lib/call/call-window-app';
+export { MeetingApp } from './lib/call/meeting-app';

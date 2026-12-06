@@ -104,6 +104,11 @@ import {
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
   WORKSPACE_CHAT_MESSAGE_DELETED,
   WORKSPACE_PUSH_EVENTS,
+  CORE_CALL_ENDED_EVENT,
+  CORE_CALL_PUSH_CANCELLED_EVENT,
+  CORE_CALL_PUSH_INCOMING_EVENT,
+  parseCallEndedPayload,
+  recordCallMessage,
   FcmPushDispatcher,
   firebaseAdminSender,
   webPushSender,
@@ -221,6 +226,22 @@ const CHAT_PUSH_QUEUE = 'core.chat.push.v1';
 const FCM_PUSH_QUEUE = 'core.fcm.push.v1';
 const chatPush = new ChatPushDispatcher(webPushSender());
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender());
+// Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
+// không qua IdempotentInbox (gói trùng vô hại vì app chống trùng theo callId; không giữ giao dịch DB trong lúc gọi FCM).
+const CALL_PUSH_QUEUE = 'core.call.push.v1';
+const callPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CALL_PUSH_QUEUE,
+  bindings: [CORE_CALL_PUSH_INCOMING_EVENT, CORE_CALL_PUSH_CANCELLED_EVENT],
+  prefetch: Number(process.env.WORKER_CALL_PUSH_PREFETCH ?? 8),
+});
+// Cuộc gọi kết thúc: tạo thẻ cuộc gọi trong hội thoại (tin `call`, idempotent theo callId) rồi báo "Cuộc gọi nhỡ". Hàng đợi riêng; lỗi DB thì thử lại
+// theo lịch retry của RabbitMqConsumer (khác với chuông: thẻ cuộc gọi là dữ liệu bền nên không bỏ).
+const CALL_ENDED_QUEUE = 'core.call.ended.v1';
+const callEndedConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CALL_ENDED_QUEUE,
+  bindings: [CORE_CALL_ENDED_EVENT],
+  prefetch: Number(process.env.WORKER_CALL_ENDED_PREFETCH ?? 8),
+});
 const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
@@ -415,6 +436,55 @@ void fcmPushConsumer
   .catch((error) =>
     console.error(
       'FCM push consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void callPushConsumer
+  .start(async (event) => {
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    // Tenant đang bận (khoá exclusive) thì bỏ: chuông chỉ có ý nghĩa trong vài chục giây, thử lại muộn là vô ích.
+    await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        if (event.type === CORE_CALL_PUSH_CANCELLED_EVENT) await fcmPush.handleCallCancelled(pool, event.payload);
+        else await fcmPush.handleCallIncoming(pool, event.payload);
+      },
+      { mode: 'shared' },
+    );
+  })
+  .catch((error) =>
+    console.error(
+      'Call push consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void callEndedConsumer
+  .start(async (event) => {
+    const call = parseCallEndedPayload(event.payload);
+    // Gói sai dạng thì thử lại cũng vô ích: bỏ.
+    if (!call) return;
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    const outcome = await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        const result = await recordCallMessage(pool, event.tenantId, call);
+        // Chỉ báo nhỡ khi tin vừa được tạo lần đầu (giao lại không báo hai lần). `handleCallMissed` không ném lỗi.
+        if (result === 'created') await fcmPush.handleCallMissed(pool, call);
+      },
+      { mode: 'shared' },
+    );
+    if (!outcome.executed && outcome.reason === 'busy')
+      throw new TransientConsumerError(`Tenant ${event.tenantId} đang bận (khóa exclusive)`);
+  })
+  .catch((error) =>
+    console.error(
+      'Call ended consumer requires restart:',
       error instanceof Error ? error.message : 'Connection failed',
     ),
   );

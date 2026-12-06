@@ -40,6 +40,21 @@ describe('proxy route guard', () => {
     expect(run('/dashboard', 'ep_refresh=r').headers.get('location')).toBe('http://localhost/login');
   });
 
+  it('cửa sổ cuộc gọi (/call): chưa đăng nhập thì về /login nhớ đúng cuộc gọi; còn refresh token thì cho vào', () => {
+    const call = new URL(run('/call?accept=11111111-2222-4333-8444-555555555555').headers.get('location') as string);
+    expect(call.pathname).toBe('/login');
+    expect(call.searchParams.get('next')).toBe('/call?accept=11111111-2222-4333-8444-555555555555');
+    expect(run('/call?start=x', 'ep_refresh=r').headers.get('location')).toBeNull();
+  });
+
+  it('trang họp bằng link (/meet/<mã>): chưa đăng nhập thì về /login nhớ đúng link; còn refresh token hoặc có phiên thì cho vào', () => {
+    const meet = new URL(run('/meet/k7m2x9qp4t').headers.get('location') as string);
+    expect(meet.pathname).toBe('/login');
+    expect(meet.searchParams.get('next')).toBe('/meet/k7m2x9qp4t');
+    expect(run('/meet/k7m2x9qp4t', 'ep_refresh=r').headers.get('location')).toBeNull();
+    expect(run('/meet/k7m2x9qp4t', 'ep_access=token').headers.get('location')).toBeNull();
+  });
+
   it('cho qua khi có cookie phiên', () => {
     expect(run('/platform/brand-studio', 'ep_access=token').headers.get('location')).toBeNull();
   });

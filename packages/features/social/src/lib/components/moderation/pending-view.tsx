@@ -4,6 +4,7 @@ import {
   SOCIAL_REJECT_REASON_MAX,
   type SocialInboxCounts,
   type SocialMe,
+  type SocialPendingTab,
   type SocialPost,
 } from '@enterprise-platform/contracts-social';
 import { Check, X } from 'lucide-react';
@@ -20,20 +21,46 @@ import {
   updateSettings,
 } from '../../social-posts-api';
 import styles from '../../social.module.scss';
+import { ModerationReports } from '../groups/group-reports';
 import { PostList, type PostListActions } from '../post-list';
 import { Dialog } from '../ui';
 
-type Tab = 'review' | 'pending' | 'rejected';
+type Tab = 'review' | 'reports' | 'pending' | 'rejected';
+
+/** Thẻ của đường dẫn (`?tab=`) sang thẻ của trang. */
+const TAB_OF_ROUTE: Readonly<Record<SocialPendingTab, Tab>> = {
+  moderation: 'review',
+  reports: 'reports',
+  mine: 'pending',
+  rejected: 'rejected',
+};
+
+/**
+ * Thẻ mở sẵn: thẻ của đường dẫn nếu người xem được mở (Cần duyệt, Báo cáo vi phạm chỉ cho kiểm duyệt viên), nếu không
+ * thì Cần duyệt với kiểm duyệt viên, Bài của tôi đang chờ với người khác.
+ */
+export function pendingInitialTab(requested: SocialPendingTab | undefined, canModerate: boolean): Tab {
+  const tab = requested ? TAB_OF_ROUTE[requested] : undefined;
+  if (tab && (canModerate || (tab !== 'review' && tab !== 'reports'))) return tab;
+  return canModerate ? 'review' : 'pending';
+}
 
 const isPending = (post: SocialPost) => post.status === 'pending';
 const isRejected = (post: SocialPost) => post.status === 'rejected';
 const isAwaiting = (post: SocialPost) => post.status === 'pending';
 
 /**
- * Chờ duyệt. Moderator thấy hàng chờ duyệt (duyệt/từ chối) và công tắc cài đặt cho `social.manage`;
- * mọi người thấy bài của mình đang chờ hoặc bị từ chối.
+ * Chờ duyệt. Moderator thấy hàng chờ duyệt (duyệt/từ chối), hàng đợi báo cáo vi phạm và công tắc cài đặt cho
+ * `social.manage`; mọi người thấy bài của mình đang chờ hoặc bị từ chối. `tab` (`?tab=`) mở sẵn một thẻ; `reportId`
+ * (`?report=`, liên kết thông báo báo cáo vi phạm) chỉ tới báo cáo đó ở thẻ Báo cáo vi phạm.
  */
-export function PendingView() {
+export function PendingView({
+  tab: requestedTab,
+  reportId,
+}: {
+  readonly tab?: SocialPendingTab;
+  readonly reportId?: string;
+} = {}) {
   const [me, setMe] = useState<SocialMe>();
   const [counts, setCounts] = useState<SocialInboxCounts>();
   const [tab, setTab] = useState<Tab>();
@@ -46,11 +73,6 @@ export function PendingView() {
         if (!alive) return;
         setMe(value);
         setCounts(inbox);
-        setTab(
-          value.permissions.includes('social.post.moderate')
-            ? 'review'
-            : 'pending',
-        );
       })
       .catch(
         (cause) =>
@@ -60,6 +82,13 @@ export function PendingView() {
       alive = false;
     };
   }, []);
+
+  // Thẻ theo đường dẫn: lần đầu khi biết quyền, và mỗi khi liên kết đổi `?tab=` / `?report=` lúc đang ở trang.
+  const canModerateNow = me?.permissions.includes('social.post.moderate');
+  useEffect(() => {
+    if (canModerateNow === undefined) return;
+    setTab(pendingInitialTab(requestedTab, canModerateNow));
+  }, [canModerateNow, requestedTab, reportId]);
 
   const refreshCounts = useCallback(() => {
     loadInbox()
@@ -91,6 +120,7 @@ export function PendingView() {
             label: 'Cần duyệt',
             count: counts?.toModerate,
           },
+          { value: 'reports' as const, label: 'Báo cáo vi phạm' },
         ]
       : []),
     {
@@ -128,6 +158,8 @@ export function PendingView() {
 
       {tab === 'review' ? (
         <ReviewList onDecided={refreshCounts} />
+      ) : tab === 'reports' ? (
+        <ModerationReports focusReportId={reportId} />
       ) : tab === 'pending' ? (
         <MineList status="pending" onChanged={refreshCounts} />
       ) : (

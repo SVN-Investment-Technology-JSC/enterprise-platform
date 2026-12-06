@@ -31,6 +31,8 @@ function harness(options: {
   existingKeys?: string[];
   clashNames?: string[];
   members?: Record<string, string[]>;
+  /** Trạng thái / lưu trữ của dự án theo id; mặc định đang thực hiện, chưa lưu trữ. */
+  projects?: Record<string, { status?: string; archivedAt?: string }>;
   items?: Record<string, { id: string; projectId: string; code: string; title: string; assigneeUserId?: string; participantUserIds?: string[] }>;
 } = {}) {
   const refs = [...(options.refs ?? [])];
@@ -67,7 +69,13 @@ function harness(options: {
       deactivateFolder: async () => undefined,
     },
     project: {
-      findById: async (_t: string, id: string) => ({ id, code: id === 'p-new' ? 'HN' : 'EVN', name: 'Dự án', status: 'active' }),
+      findById: async (_t: string, id: string) => ({
+        id,
+        code: id === 'p-new' ? 'HN' : 'EVN',
+        name: 'Dự án',
+        status: 'active',
+        ...options.projects?.[id],
+      }),
     },
     member: {
       roleOf: async (_t: string, projectId: string, userId: string) =>
@@ -235,6 +243,39 @@ describe('Đổi công việc liên kết', () => {
     expect(removed).toEqual([]);
     expect(emitted).toEqual([
       expect.objectContaining({ type: WORK_ITEM_PROCEDURE_LINK_REJECTED }),
+    ]);
+  });
+
+  it.each(['planning', 'on_hold', 'completed', 'cancelled'])(
+    'không xét trạng thái dự án mới (%s): vẫn đổi được',
+    async (status) => {
+      const h = harness({
+        refs: [linkedRef],
+        items: { 'wi-old': oldItem },
+        members: { 'p-new': ['user-a'] },
+        projects: { 'p-new': { status } },
+      });
+      await h.events.handle(T, PROCEDURE_WORKSPACE_RELINK_REQUESTED, request);
+      expect(h.createdItems).toHaveLength(1);
+      expect(h.emitted.map((event) => event.type)).toEqual([WORK_ITEM_PROCEDURE_LINKED]);
+    },
+  );
+
+  it('dự án mới đã lưu trữ thì từ chối, không đụng gì', async () => {
+    const h = harness({
+      refs: [linkedRef],
+      items: { 'wi-old': oldItem },
+      members: { 'p-new': ['user-a'] },
+      projects: { 'p-new': { archivedAt: '2026-12-01T00:00:00Z' } },
+    });
+    await h.events.handle(T, PROCEDURE_WORKSPACE_RELINK_REQUESTED, request);
+    expect(h.createdItems).toEqual([]);
+    expect(h.removed).toEqual([]);
+    expect(h.emitted).toEqual([
+      expect.objectContaining({
+        type: WORK_ITEM_PROCEDURE_LINK_REJECTED,
+        payload: expect.objectContaining({ reason: 'Dự án HN đã lưu trữ, không gắn đơn được.' }),
+      }),
     ]);
   });
 

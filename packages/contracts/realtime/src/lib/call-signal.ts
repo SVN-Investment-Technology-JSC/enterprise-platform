@@ -1,0 +1,229 @@
+/**
+ * Hợp đồng cuộc gọi thoại/video trong chat nội bộ.
+ *
+ * Phân vai: realtime-api lo MỜI / CHUÔNG / TỪ CHỐI / HẾT GIỜ / danh sách người tham gia / chủ phòng (tín hiệu tạm, không ghi DB), còn
+ * ÂM THANH, HÌNH ẢNH, CHIA SẺ MÀN HÌNH đi qua máy chủ LiveKit (SFU) tự dựng: mọi cuộc gọi (kể cả 1-1) vào một "phòng" LiveKit. Client xin
+ * thẻ vào phòng ở API của ta (`POST realtime/v1/calls/:callId/token`) rồi nối thẳng tới LiveKit. Thêm người giữa cuộc gọi là một lời
+ * mời mới (`call.add`). Chạy trên LiveKit Cloud hay máy riêng chỉ khác biến môi trường LIVEKIT_URL (docs/internal-calls.md).
+ */
+
+export type CallMedia = 'audio' | 'video';
+
+/** Trạng thái của MỘT người trong cuộc gọi. */
+export const CALL_PARTICIPANT_STATUSES = ['invited', 'joined', 'declined', 'missed', 'left', 'busy'] as const;
+export type CallParticipantStatus = (typeof CALL_PARTICIPANT_STATUSES)[number];
+
+/** Trạng thái của cả cuộc gọi: đang đổ chuông (chưa ai nhận), đang diễn ra, đã kết thúc. */
+export type CallStatus = 'ringing' | 'active' | 'ended';
+
+/** Lý do cuộc gọi kết thúc, cho giao diện chọn câu chữ ("Cuộc gọi nhỡ", "Người gọi đã huỷ"...). */
+export type CallEndReason = 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended';
+
+/**
+ * `pair`: cuộc 1-1 hoặc nhóm vừa bắt đầu, hết người nghe là kết thúc. `room`: đã có người được mời thêm giữa chừng, thành phòng họp:
+ * chủ phòng ở lại một mình vẫn giữ phòng, chỉ kết thúc khi không còn ai.
+ */
+export type CallMode = 'pair' | 'room';
+
+export interface CallParticipant {
+  readonly userId: string;
+  readonly status: CallParticipantStatus;
+  /** Lúc được mời (để chuông của người mời thêm tính giờ riêng). */
+  readonly invitedAt?: string;
+  /** Lúc vào cuộc (người gọi: lúc gọi; người được mời: lúc nhận máy). Dùng cho thẻ cuộc gọi; vắng ở bản ghi cũ. */
+  readonly joinedAt?: string;
+  /** Lúc rời cuộc (hết cuộc cũng tính). Vắng ở bản ghi cũ hoặc khi người đó chưa rời. */
+  readonly leftAt?: string;
+}
+
+/** Cuộc họp bằng link mà phòng này thuộc về (`GET/POST platform/v1/meetings`, docs/meeting-link-api.md). */
+export interface CallMeetingRef {
+  readonly id: string;
+  /** Mã link 12 ký tự. */
+  readonly code: string;
+  readonly title: string;
+  /** Người tạo cuộc họp (chủ phòng mặc định; ở trong phòng thì giữ quyền chủ phòng khi vào lại). */
+  readonly ownerId: string;
+}
+
+/** Ảnh chụp trạng thái cuộc gọi (sự kiện `call.state`, và phần thân của `call.incoming`). Máy chủ là nguồn sự thật. */
+export interface CallState {
+  readonly callId: string;
+  /** Hội thoại của cuộc gọi. VẮNG ở cuộc họp bằng link (có `meeting`): cuộc họp không gắn hội thoại, không sinh thẻ cuộc gọi, không có push "đang gọi". */
+  readonly conversationId?: string;
+  /** Có = đây là phòng của một cuộc họp bằng link ({@link CallMeetingRef}); `mode` luôn là `room`, ai cùng công ty có link đều vào được. */
+  readonly meeting?: CallMeetingRef;
+  /** Người bị chủ phòng mời ra: không tự vào lại bằng link trong phiên họp này (phòng đóng khi hết người thì xoá danh sách). Chỉ ở cuộc họp. */
+  readonly kicked?: readonly string[];
+  readonly media: CallMedia;
+  /** Người bấm gọi. */
+  readonly initiatorId: string;
+  /** Chủ phòng: mời thêm, tắt mic, mời ra, kết thúc cho tất cả, chuyển chủ phòng. Mặc định là người gọi. */
+  readonly hostId: string;
+  readonly mode: CallMode;
+  readonly status: CallStatus;
+  readonly participants: readonly CallParticipant[];
+  /** Số người tối đa trong cuộc (đang tham gia + đang được mời). */
+  readonly maxParticipants: number;
+  readonly startedAt: string;
+  /** Lúc có người nhận đầu tiên. */
+  readonly answeredAt?: string;
+  readonly endedAt?: string;
+  readonly endReason?: CallEndReason;
+}
+
+/** Sự kiện máy chủ → client (tên sự kiện socket, đồng thời là `event` của bao thư). */
+export const CALL_INCOMING_EVENT = 'call.incoming';
+export const CALL_STATE_EVENT = 'call.state';
+
+/**
+ * Nơi đổ chuông cuộc gọi đến, do máy chủ quyết cho TỪNG người nhận:
+ * - `desktop`: người nhận đang có trợ lý máy tính mở trang chat (kết nối realtime còn sống): CHỈ trợ lý đổ chuông và hiện hộp Nhận/Từ
+ *   chối; các trang web của người đó chỉ hiện một dải nhỏ không kêu ("đang hiện ở Trợ lý máy tính", có nút "Nhận ở đây").
+ * - `all`: không có trợ lý: mọi trang đổ chuông như thường. Trợ lý mất kết nối giữa lúc đang đổ chuông thì máy chủ gửi lại
+ *   `call.incoming` với `all` để web đổ chuông.
+ */
+export type CallRingTarget = 'desktop' | 'all';
+
+/** Cuộc gọi đến: chỉ gửi cho người được mời; kèm thời gian chuông còn lại để giao diện tự tắt. */
+export interface CallIncoming {
+  readonly call: CallState;
+  readonly ringTimeoutMs: number;
+  /** Vắng = `all` (máy chủ cũ). */
+  readonly ringOn?: CallRingTarget;
+}
+
+/**
+ * Cuộc gọi đang đổ chuông cho người gọi API (`GET realtime/v1/calls/ringing`): để client vừa trở lại phía trước / nối lại socket nhặt
+ * lại chuông đã lỡ nhận `call.incoming`. Mỗi mục có cùng dạng với {@link CallIncoming} (`ringTimeoutMs` là thời gian chuông CÒN LẠI).
+ * Chỉ gồm cuộc chưa kết thúc mà người gọi API đang ở trạng thái `invited`.
+ */
+export interface CallRingingResponse {
+  readonly items: readonly CallIncoming[];
+}
+
+/** Tên sự kiện client → máy chủ. Mỗi sự kiện có `ack` trả {@link CallAck}. */
+export const CALL_INVITE_CLIENT_EVENT = 'call.invite';
+export const CALL_ACCEPT_CLIENT_EVENT = 'call.accept';
+export const CALL_DECLINE_CLIENT_EVENT = 'call.decline';
+export const CALL_END_CLIENT_EVENT = 'call.end';
+export const CALL_ADD_CLIENT_EVENT = 'call.add';
+export const CALL_MODERATE_CLIENT_EVENT = 'call.moderate';
+export const CALL_HEARTBEAT_CLIENT_EVENT = 'call.heartbeat';
+
+export interface CallInviteMessage {
+  readonly conversationId: string;
+  readonly media: CallMedia;
+}
+
+/** Nhận / từ chối / nhịp tim: chỉ cần id cuộc gọi. */
+export interface CallRefMessage {
+  readonly callId: string;
+}
+
+/** Rời cuộc gọi; chủ phòng gửi `all: true` để kết thúc cho tất cả mọi người. */
+export interface CallEndMessage {
+  readonly callId: string;
+  readonly all?: boolean;
+}
+
+/** Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra. */
+export interface CallAddMessage {
+  readonly callId: string;
+  readonly userIds: readonly string[];
+}
+
+export const CALL_MODERATE_ACTIONS = ['mute', 'kick', 'make-host'] as const;
+export type CallModerateAction = (typeof CALL_MODERATE_ACTIONS)[number];
+
+/** Chủ phòng: tắt mic, mời ra khỏi phòng, hoặc chuyển quyền chủ phòng cho một người đang tham gia. */
+export interface CallModerateMessage {
+  readonly callId: string;
+  readonly userId: string;
+  readonly action: CallModerateAction;
+}
+
+/** Mã lỗi khi một thao tác gọi bị từ chối (client dịch ra câu tiếng Việt). */
+export const CALL_ERROR_CODES = [
+  'invalid',
+  'forbidden',
+  'not_found',
+  'busy',
+  'too_many',
+  'not_supported',
+  'rate_limited',
+  'ended',
+  'unavailable',
+] as const;
+export type CallErrorCode = (typeof CALL_ERROR_CODES)[number];
+
+/** Kết quả trả về qua `ack` của socket. */
+export type CallAck =
+  | { readonly ok: true; readonly call: CallState }
+  | { readonly ok: false; readonly error: CallErrorCode; readonly message: string };
+
+/** Giới hạn chung (máy chủ và client dùng cùng số). */
+export const CALL_RING_TIMEOUT_MS = 45_000;
+export const CALL_HEARTBEAT_INTERVAL_MS = 20_000;
+/** Quá hạn này không có nhịp tim thì người đó coi như đã rời (máy sập, mất mạng). */
+export const CALL_HEARTBEAT_TTL_MS = 75_000;
+export const CALL_DEFAULT_MAX_PARTICIPANTS = 50;
+
+/** Cấu hình tính năng gọi cho giao diện (`GET realtime/v1/calls/config`). */
+export interface CallConfig {
+  /** `false` khi tắt bằng biến môi trường hoặc chưa cấu hình máy chủ LiveKit: giao diện ẩn nút gọi. */
+  readonly enabled: boolean;
+  readonly maxParticipants: number;
+}
+
+/** Thẻ vào phòng LiveKit (`POST realtime/v1/calls/:callId/token`): ngắn hạn, riêng từng người, chỉ cấp cho người đang `joined`. */
+export interface CallTokenResponse {
+  /** Địa chỉ WebSocket của LiveKit (`wss://...`). */
+  readonly url: string;
+  readonly token: string;
+  readonly roomName: string;
+  /** Định danh trong phòng = userId. */
+  readonly identity: string;
+  readonly isHost: boolean;
+}
+
+/**
+ * Tên phòng LiveKit của một cuộc gọi: gắn công ty để hai công ty không bao giờ trùng phòng. Dùng chung cho máy chủ cấp thẻ và các thao
+ * tác quản trị phòng.
+ */
+export function callRoomName(tenantId: string, callId: string): string {
+  return `ep-${tenantId}-${callId}`;
+}
+
+/** Dữ liệu trao đổi qua kênh dữ liệu LiveKit (chat trong cuộc gọi). Không lưu ở đâu: chỉ người đang trong cuộc thấy, cuộc gọi hết là mất. */
+export const CALL_CHAT_TOPIC = 'ep.call.chat';
+/**
+ * Kênh byte stream LiveKit chở tệp gửi trong chat cuộc gọi (trực tiếp giữa các trình duyệt trong phòng, KHÔNG qua kho lưu trữ của máy chủ
+ * và không tạo bản ghi nào). Thuộc tính của stream: {@link CALL_FILE_ATTR_ID} là id tin do người gửi đặt.
+ */
+export const CALL_FILE_TOPIC = 'ep.call.file';
+export const CALL_FILE_ATTR_ID = 'mid';
+/** Dung lượng tối đa một tệp trong chat cuộc gọi (người nhận bỏ qua stream lớn hơn), và số tệp tối đa gửi một lượt. */
+export const CALL_FILE_MAX_BYTES = 20 * 1024 * 1024;
+export const CALL_FILE_MAX_COUNT = 5;
+
+/** Mô tả tệp gắn vào tin chat cuộc gọi (nội dung tệp đi riêng qua {@link CALL_FILE_TOPIC}, chỉ nằm trong bộ nhớ trình duyệt). */
+export interface CallChatFile {
+  /** Trùng `id` của tin chứa nó. */
+  readonly id: string;
+  /** Tên đã làm sạch (không có đường dẫn). */
+  readonly name: string;
+  readonly size: number;
+  /** Loại nội dung (MIME) theo đuôi tệp / `File.type`. */
+  readonly type: string;
+}
+
+export interface CallChatMessage {
+  readonly id: string;
+  readonly from: string;
+  /** Tin có tệp thì `text` để trống. */
+  readonly text: string;
+  readonly at: string;
+  /** Tuỳ chọn (tin chữ cũ không có): tin này là một tệp. */
+  readonly file?: CallChatFile;
+}

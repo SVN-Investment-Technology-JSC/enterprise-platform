@@ -2,12 +2,13 @@
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { chatApi } from './chat-api';
-import { MessageAttachments } from './attachments';
+import { MessageAttachments, opensPreview } from './attachments';
 
-jest.mock('./chat-api', () => ({ chatApi: { attachmentUrl: jest.fn() } }));
+jest.mock('./chat-api', () => ({ chatApi: { attachmentUrl: jest.fn(), attachmentPreview: jest.fn() } }));
 jest.mock('./chat.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 
 const urlOf = chatApi.attachmentUrl as jest.Mock;
+const previewOf = chatApi.attachmentPreview as jest.Mock;
 const file = (id: string, fileName: string, contentType: string, sizeBytes = 1_500_000): ChatAttachmentView => ({ id, fileName, contentType, sizeBytes, isImage: false });
 
 const PDF = file('p1', '2026.07.06_XT1_Số 0607.2026.CV_Hoàn thiện các thử nghiệm KT của NM Xuân Thọ1 .pdf', 'application/pdf');
@@ -66,5 +67,60 @@ describe('MessageAttachments: tệp đính kèm trong tin nhắn', () => {
     await waitFor(() => expect(saved).toEqual(['https://kho.test/z1?download=1']));
     expect(screen.queryByRole('dialog')).toBeNull();
     click.mockRestore();
+  });
+
+  it('Word/Excel/PowerPoint đời cũ: bấm là xin bản PDF do máy chủ chuyển rồi dựng trong khung, không tải xuống', async () => {
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    previewOf.mockImplementation(async (id: string) => ({
+      url: `https://kho.test/${id}.preview.pdf`,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      contentType: 'application/pdf',
+      fileName: 'Báo cáo tháng.pdf',
+    }));
+    const DOC = file('d1', 'Báo cáo tháng.doc', 'application/msword');
+    render(<MessageAttachments attachments={[DOC]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mở Báo cáo tháng.doc' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước Báo cáo tháng.doc' });
+    await waitFor(() => expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe('https://kho.test/d1.preview.pdf'));
+    expect(previewOf).toHaveBeenCalledWith('d1');
+    expect(urlOf).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    click.mockRestore();
+  });
+
+  it('máy chủ chưa bật/không chuyển được: lời báo tiếng Việt + nút Tải về, KHÔNG tự tải xuống (trợ lý sẽ bật hộp Lưu)', async () => {
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    previewOf.mockRejectedValue(new Error('Không chuyển được tệp để xem trước, hãy tải về.'));
+    const XLS = file('l1', 'bang-luong.xls', 'application/vnd.ms-excel');
+    render(<MessageAttachments attachments={[XLS]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bang-luong.xls' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước bang-luong.xls' });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Không chuyển được tệp để xem trước, hãy tải về.');
+    expect(within(dialog).getAllByRole('button', { name: /Tải/ }).length).toBeGreaterThan(0);
+    expect(click).not.toHaveBeenCalled();
+    expect(urlOf).not.toHaveBeenCalled();
+    click.mockRestore();
+  });
+
+  it('tệp Office đời cũ lớn hơn 20 MB: báo ngay, không xin bản PDF', async () => {
+    const BIG = file('b1', 'nang.ppt', 'application/vnd.ms-powerpoint', 21 * 1024 * 1024);
+    render(<MessageAttachments attachments={[BIG]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mở nang.ppt' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('20 MB');
+    expect(previewOf).not.toHaveBeenCalled();
+  });
+
+  it('bấm tệp nào mở khung: mọi loại trừ tệp nén; loại máy chủ báo chung chung vẫn theo đuôi tệp', () => {
+    for (const [name, type] of [
+      ['a.pdf', 'application/pdf'], ['a.pdf', 'application/octet-stream'], ['b.docx', ''], ['c.xlsx', 'application/octet-stream'],
+      ['d.png', 'image/png'], ['e.doc', 'application/msword'], ['f.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+      ['g.xls', 'application/vnd.ms-excel'], ['h.ppt', 'application/octet-stream'], ['i.odt', ''], ['j.rtf', 'text/rtf'],
+    ]) {
+      expect(opensPreview({ fileName: name, contentType: type })).toBe(true);
+    }
+    for (const [name, type] of [['g.zip', 'application/zip'], ['h.rar', 'application/vnd.rar'], ['i.7z', 'application/x-7z-compressed'], ['khong-duoi', 'application/x-zip-compressed']]) {
+      expect(opensPreview({ fileName: name, contentType: type })).toBe(false);
+    }
   });
 });

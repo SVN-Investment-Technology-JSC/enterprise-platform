@@ -25,9 +25,25 @@ import {
   mapContract,
   validateContract,
 } from '../infrastructure/hrm-contracts.js';
+import {
+  canSeeSalaryFields,
+  redactContractSalary,
+} from '../infrastructure/hrm-salary-visibility.js';
 import { isoDate } from '../infrastructure/hrm-time.js';
 import { requireDate, requireText } from '../infrastructure/hrm-validation.js';
 type Version = { expectedUpdatedAt: string };
+
+/** Cùng luật với danh sách hợp đồng: quản lý hợp đồng không kèm quyền xem lương. */
+function visible(
+  principal: { permissions?: readonly string[] },
+  row: Parameters<typeof mapContract>[0],
+) {
+  const contract = mapContract(row);
+  return canSeeSalaryFields(principal.permissions, false)
+    ? contract
+    : redactContractSalary(contract);
+}
+
 @Controller('v1')
 export class HrmContractController {
   constructor(private readonly ctx: HrmContextService) {}
@@ -78,7 +94,7 @@ export class HrmContractController {
           id,
           { fields: Object.keys(changes) },
         );
-        return { data: mapContract(row) };
+        return { data: visible(principal, row) };
       });
     } catch (error) {
       if ((error as { code?: string }).code === '23505')
@@ -220,7 +236,7 @@ export class HrmContractController {
         );
       }
 
-      return { data: mapContract(row) };
+      return { data: visible(principal, row) };
     });
   }
   @Post('contracts/:id/amendments')
@@ -271,7 +287,7 @@ export class HrmContractController {
         row.id,
         { parentContractId: id, reason: body.reason },
       );
-      return { data: mapContract(row) };
+      return { data: visible(principal, row) };
     });
   }
   @Post('contracts/:id/terminate')
@@ -342,7 +358,7 @@ export class HrmContractController {
           evidenceReference: body.evidenceReference,
         },
       );
-      return { data: mapContract(row) };
+      return { data: visible(principal, row) };
     });
   }
 }

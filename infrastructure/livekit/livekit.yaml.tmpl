@@ -1,0 +1,37 @@
+# Mẫu cấu hình LiveKit; entrypoint.sh điền các ${BIEN} từ môi trường. Khoá API KHÔNG ở đây: LiveKit đọc `LIVEKIT_KEYS` ("khoá: bí mật").
+port: 7880
+log_level: ${LIVEKIT_LOG_LEVEL}
+rtc:
+  tcp_port: 7881
+  # Mọi kết nối UDP dùng chung MỘT cổng: chỉ mở một cổng UDP trên VPS thay vì cả dải.
+  udp_port: 7882
+  # Địa chỉ công khai của máy chủ mà trình duyệt nối tới (IP của VPS). Bắt buộc khi chạy sau NAT/Docker.
+  use_external_ip: ${LIVEKIT_USE_EXTERNAL_IP}
+  node_ip: "${LIVEKIT_NODE_IP}"
+  # Cho phép nối qua TCP khi mạng công ty chặn UDP.
+  allow_tcp_fallback: true
+  congestion_control:
+    enabled: true
+    allow_pause: true
+turn:
+  enabled: ${LIVEKIT_TURN_ENABLED}
+  domain: "${LIVEKIT_TURN_DOMAIN}"
+  udp_port: 3478
+  # Dải UDP hẹp cho TURN relay (mở cùng cổng 3478 trên VPS).
+  relay_range_start: ${LIVEKIT_TURN_RELAY_START}
+  relay_range_end: ${LIVEKIT_TURN_RELAY_END}
+room:
+  auto_create: true
+  # Phòng trống thì đóng nhanh để không giữ tài nguyên.
+  empty_timeout: 60
+  departure_timeout: 20
+  # Trần số người một phòng: giữ cho VPS dùng chung (đang ~70% CPU) không bị nghẹt.
+  max_participants: ${CALL_ROOM_MAX_PARTICIPANTS}
+  enabled_codecs:
+    - mime: audio/opus
+    - mime: video/vp8
+    - mime: video/h264
+limit:
+  # Mỗi người chỉ nhận tối đa chừng này luồng hình cùng lúc (lưới hơn 16 ô thì phần còn lại tự tạm dừng): chặn băng thông ra tăng theo bình phương số người.
+  subscription_limit_video: ${LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO}
+  subscription_limit_audio: ${LIVEKIT_SUBSCRIPTION_LIMIT_AUDIO}

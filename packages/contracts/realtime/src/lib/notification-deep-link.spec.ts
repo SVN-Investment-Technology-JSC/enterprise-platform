@@ -10,8 +10,13 @@ describe('notification routes', () => {
     ['/modules/finance/payments/voucher-a', '/modules/finance/payments/voucher-a'],
     ['/modules/crm/quotes/quote-a', '/modules/crm/quotes/quote-a'],
     ['/modules/crm?tab=orders', '/modules/crm?tab=orders'],
-    ['/hrm/payslips/payslip-a', '/modules/hrm/payslips?selected=payslip-a'],
+    ['/hrm/payslips/payslip-a', '/modules/hrm/profile?view=payslips&selected=payslip-a'],
+    // Thông báo phiếu lương tạo trước khi đổi đường dẫn vẫn hợp lệ (trang cũ chuyển hướng, giữ `selected`).
+    ['/modules/hrm/payslips?selected=payslip-a', '/modules/hrm/payslips?selected=payslip-a'],
     ['/maintenance/occurrences/occurrence-a', '/modules/maintenance#history/occurrence-a'],
+    ['/inventory/materials/material-a', '/modules/inventory#stock/material-a'],
+    ['/modules/crm#tasks/adjustment-a', '/modules/crm#tasks/adjustment-a'],
+    ['/calendar?dispatch=d1&at=2026-12-02T01:00:00.000Z', '/calendar?dispatch=d1&at=2026-12-02T01:00:00.000Z'],
     ['/chat/conversation-a', '/dashboard#chat/conversation-a'],
     ['/calendar?event=e1&at=2026-12-02T01:00:00.000Z', '/calendar?event=e1&at=2026-12-02T01:00:00.000Z'],
   ])('resolves %s to the installed module route', (value, expected) => {
@@ -24,6 +29,8 @@ describe('notification routes', () => {
     '/modules/social/posts/p1',
     '/modules/social/posts/p1/comments/c1',
     '/modules/social/groups/g1/requests',
+    '/modules/social/groups/g1/reports?report=r1',
+    '/modules/social/pending?tab=reports&report=r1',
     // Thông báo tạo trước khi đổi sang đường dẫn vẫn mang liên kết hash cũ và vẫn phải hợp lệ.
     '/modules/social#posts/p1',
     '/modules/social#posts/p1/comment/c1',

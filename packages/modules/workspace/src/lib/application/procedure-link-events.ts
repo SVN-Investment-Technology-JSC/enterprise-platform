@@ -559,8 +559,9 @@ export class WorkspaceProcedureEvents {
   ): Promise<string> {
     const project = await this.store.project.findById(tenantId, request.projectId);
     if (!project) throw new WorkspaceValidationError('Không tìm thấy dự án mới.');
-    if (project.status === 'completed' || project.status === 'cancelled' || project.archivedAt) {
-      throw new WorkspaceValidationError(`Dự án ${project.code} đã đóng hoặc đã lưu trữ, không thêm công việc được.`);
+    // Không xét trạng thái dự án; chỉ dự án đã lưu trữ là chỉ xem.
+    if (project.archivedAt) {
+      throw new WorkspaceValidationError(`Dự án ${project.code} đã lưu trữ, không gắn đơn được.`);
     }
     if (!request.requestedByIsTenantAdmin) {
       const role = await this.store.member.roleOf(tenantId, project.id, request.requestedBy);

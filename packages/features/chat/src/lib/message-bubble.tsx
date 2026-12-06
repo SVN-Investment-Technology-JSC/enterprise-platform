@@ -9,9 +9,12 @@ import {
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';
+import { useMeetingOpener } from './call/call-button';
+import { meetingCodeFromHref } from './call/meeting-link';
 import { canEdit, clockTime, splitBody, type DeliveryStatus, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import { DeleteConversationDialog } from './conversation-dialogs';
@@ -60,6 +63,30 @@ export interface BubbleProps {
   readonly pinned?: boolean;
 }
 
+/**
+ * Link họp (`/meet/<mã>`) dán trong chat: bấm mở cuộc họp bằng cửa sổ riêng của web (hoặc ngay trong khung chat ở trợ lý máy tính, nơi không có
+ * popup; không đẩy ra trình duyệt). Trang không có tính năng họp thì là link thường, mở thẻ mới tới `/meet/<mã>`.
+ */
+function MeetingLink({ code, href, text }: { code: string; href: string; text: string }) {
+  const opener = useMeetingOpener();
+  return (
+    <a
+      className={styles.messageLink}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Vào cuộc họp"
+      onClick={(event) => {
+        if (!opener) return;
+        event.preventDefault();
+        opener.open(code);
+      }}
+    >
+      {text}
+    </a>
+  );
+}
+
 function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; nameOf: NameOf }): ReactNode {
   const segments = splitBody(
     message.body,
@@ -80,6 +107,8 @@ function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; n
       );
     }
     if (segment.kind === 'link') {
+      const meetingCode = typeof window === 'undefined' ? null : meetingCodeFromHref(segment.href, window.location.origin);
+      if (meetingCode) return <MeetingLink key={index} code={meetingCode} href={segment.href} text={segment.text} />;
       return (
         <a key={index} className={styles.messageLink} href={segment.href} target="_blank" rel="noopener noreferrer">
           {segment.text}
@@ -188,6 +217,11 @@ function BubbleImpl(props: BubbleProps) {
   }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     if (!hasMenu || recalled || pending) return;
+    // Có menu chung của ứng dụng: góp mục của tin vào đó; chữ đang bôi đen thì menu chung tự có "Sao chép" đứng đầu.
+    if (event.type === 'contextmenu' && isContextMenuRootActive()) {
+      addContextMenuSection(event, () => ({ id: 'message', title: 'Tin nhắn', items: menuItems }));
+      return;
+    }
     // Đang bôi đen chữ thì để trình duyệt hiện menu sao chép của nó.
     if (event.type === 'contextmenu' && window.getSelection()?.toString()) return;
     event.preventDefault();

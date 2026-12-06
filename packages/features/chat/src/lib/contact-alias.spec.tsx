@@ -47,6 +47,8 @@ jest.mock('./chat-context', () => ({
     deleteConversation: jest.fn(),
     work: {
       items: mockWorkItems,
+      find: (id: string) => (mockWorkItems as readonly { workItemId: string }[]).find((item) => item.workItemId === id),
+      remember: jest.fn(),
       loaded: true,
       refreshTick: 0,
       hasMore: false,
