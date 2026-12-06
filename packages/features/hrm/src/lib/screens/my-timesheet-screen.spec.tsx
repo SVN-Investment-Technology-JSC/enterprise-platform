@@ -25,6 +25,9 @@ jest.mock('../hrm-api', () => {
   return { ...actual, hrmFetch: jest.fn() };
 });
 
+let mockQuery = new URLSearchParams();
+jest.mock('next/navigation', () => ({ useSearchParams: () => mockQuery }));
+
 const fetchMock = hrmFetch as jest.MockedFunction<typeof hrmFetch>;
 // Cố định "hôm nay" là 15/9/2026 (giờ Việt Nam) để ngày đã qua và ngày chưa tới ổn định.
 const month = '2026-09';
@@ -139,7 +142,10 @@ beforeAll(() => {
   });
 });
 afterAll(() => jest.useRealTimers());
-beforeEach(() => fetchMock.mockReset());
+beforeEach(() => {
+  fetchMock.mockReset();
+  mockQuery = new URLSearchParams();
+});
 
 describe('MyTimesheetScreen (Công của tôi)', () => {
   it('chỉ một bảng công của chính mình: thống kê tháng, lịch từng ngày, không còn lưới nhiều nhân viên', async () => {
@@ -318,6 +324,31 @@ describe('MyTimesheetScreen (Công của tôi)', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     const query = new URLSearchParams((fetchMock.mock.calls[1][0] as string).split('?')[1]);
     expect(query.get('month')).toBe(shiftMonth(month, -1));
+  });
+
+  it('mở đúng tháng trong liên kết (?month=YYYY-MM); tháng sai thì mở tháng hiện tại', async () => {
+    fetchMock.mockResolvedValue({ data: { ...board(), employees: [] } } as never);
+    const monthOf = (call: number) => new URLSearchParams((fetchMock.mock.calls[call][0] as string).split('?')[1]).get('month');
+    mockQuery = new URLSearchParams({ month: '2026-08' });
+    const { unmount } = render(<MyTimesheetScreen />);
+    await screen.findByText(/Chưa có dữ liệu bảng công/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(monthOf(0)).toBe('2026-08');
+    unmount();
+    mockQuery = new URLSearchParams({ month: '2026-13' });
+    render(<MyTimesheetScreen />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(monthOf(1)).toBe(month);
+  });
+
+  it('đang mở Công của tôi mà mở liên kết tháng khác thì chuyển sang tháng đó', async () => {
+    fetchMock.mockResolvedValue({ data: { ...board(), employees: [] } } as never);
+    const { rerender } = render(<MyTimesheetScreen />);
+    await screen.findByText(/Chưa có dữ liệu bảng công/);
+    mockQuery = new URLSearchParams({ month: '2026-08' });
+    rerender(<MyTimesheetScreen />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(new URLSearchParams((fetchMock.mock.calls[1][0] as string).split('?')[1]).get('month')).toBe('2026-08');
   });
 
   it('hiển thị lỗi kèm nút tải lại', async () => {

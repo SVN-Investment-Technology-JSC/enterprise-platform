@@ -1382,6 +1382,22 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: id(payload, 'date'),
     }),
   }),
+  directPolicy({
+    // Nhắc nhân viên sửa công tháng trước (thiếu chấm, vắng không có dữ liệu chấm) khi tháng đó chưa chốt đơn từ; mỗi tháng một tin,
+    // mở Công của tôi ở đúng tháng được nhắc.
+    eventType: 'hrm.timesheet.fix-due',
+    module: 'hrm',
+    category: 'deadline',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    template: ({ payload }) => ({
+      title: text(payload, 'title', 'Công tháng trước cần sửa'),
+      body: text(payload, 'summary', 'Bảng công tháng trước của bạn còn ngày cần sửa.'),
+      deepLink: `/modules/hrm/my-work?month=${encodeURIComponent(id(payload, 'month'))}`,
+      sourceType: 'hrm_timesheet_fix_due',
+      sourceId: id(payload, 'month'),
+    }),
+  }),
   // Tài chính. Phiếu duyệt trực tiếp: báo người có quyền duyệt đúng loại phiếu (quyền đi cùng sự kiện, quản trị tenant luôn
   // được tính). Phiếu duyệt qua quy trình đã được báo bằng `procedure.assignment.created`, không phát sự kiện này. Phiếu thu
   // tự động từ lần thu của CRM (mới tạo hoặc gửi lại) cũng dùng sự kiện này, kèm tiêu đề riêng; người đề nghị không tự nhận.
