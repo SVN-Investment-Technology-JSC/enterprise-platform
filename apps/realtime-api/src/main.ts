@@ -1,4 +1,4 @@
-import { NestFactory } from '@nestjs/core';
+import { type AbstractHttpAdapter, NestFactory } from '@nestjs/core';
 import type { PostgresPoolRegistry } from '@enterprise-platform/adapter-database';
 import { createCaseSensitiveExpressAdapter } from '@enterprise-platform/platform-module-access';
 import type { Pool } from 'pg';
@@ -26,7 +26,11 @@ try {
 let shutdown: (() => Promise<void>) | undefined;
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, createCaseSensitiveExpressAdapter());
+  // App này có bản @nestjs/core riêng (peer @nestjs/websockets khác các app còn lại), nên kiểu AbstractHttpAdapter
+  // của NestFactory ở đây khác lớp mà ExpressAdapter kế thừa dù cùng mã. Lúc chạy Nest nhận adapter theo `patch`, và
+  // trước đây app cũng nạp đúng @nestjs/platform-express này qua adapter mặc định.
+  const httpAdapter = createCaseSensitiveExpressAdapter() as unknown as AbstractHttpAdapter;
+  const app = await NestFactory.create(AppModule, httpAdapter);
   const redis = app.get<RedisClientType>(REALTIME_REDIS_CLIENT);
   const platform = app.get<Pool>(REALTIME_PLATFORM_POOL);
   const tenantPools = app.get<PostgresPoolRegistry>(REALTIME_TENANT_POOLS);
