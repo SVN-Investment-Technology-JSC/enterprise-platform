@@ -596,7 +596,10 @@ export interface StorageModuleUsage {
 }
 
 export interface StorageUsage {
+  /** `0` khi không giới hạn (`mode: 'unlimited'`) hoặc bị chặn (`mode: 'blocked'`). */
   readonly quotaBytes: number;
+  /** Vắng mặt thì coi là `limited`. `blocked`: gói không bao gồm lưu trữ tệp, mọi lần tải lên bị chặn. */
+  readonly mode?: 'limited' | 'unlimited' | 'blocked';
   readonly usedBytes: number;
   /** Phần trăm đã dùng, làm tròn một chữ số. */
   readonly usedPercent: number;
