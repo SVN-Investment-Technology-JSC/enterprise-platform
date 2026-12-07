@@ -114,6 +114,16 @@ describe('invoiceDraft', () => {
     expect(marks.lines).toHaveLength(1);
   });
 
+  it('cùng số hoá đơn, một bản không đọc được mã số thuế: vẫn là một hoá đơn, không nhân đôi tổng tiền', () => {
+    const photo = doc({ ...INVOICE, invoiceNo: v('123', 1, 'image'), sellerTaxCode: v('01O1 23', 1, 'image') }, 'vat-invoice', 'f2', 'anh.jpg');
+    const { draft } = invoiceDraft([doc(INVOICE), photo]);
+    expect(draft.lines).toHaveLength(1);
+    expect(draft.invoices).toHaveLength(1);
+    // Hai bên bán khác mã số thuế, trùng số hoá đơn: hai hoá đơn khác nhau.
+    const other = doc({ ...INVOICE, sellerTaxCode: v('0309999999') }, 'vat-invoice', 'f3');
+    expect(invoiceDraft([doc(INVOICE), other]).draft.invoices).toHaveLength(2);
+  });
+
   it('thuế suất chỉ điền khi mọi chứng từ là hoá đơn cùng một mức > 0', () => {
     const second = { ...INVOICE, invoiceNo: v('456') };
     expect(invoiceDraft([doc(INVOICE), doc(second, 'vat-invoice', 'f2')]).draft.taxRate).toBe(8);

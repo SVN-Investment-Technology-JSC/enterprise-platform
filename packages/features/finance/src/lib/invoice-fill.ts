@@ -91,6 +91,17 @@ function sellerNameKey(name: string): string {
     .trim();
 }
 
+const taxKey = (taxCode: string) => normalizeTaxCode(taxCode) ?? taxCode.trim();
+/**
+ * Cùng một hoá đơn: cùng số đã chuẩn hoá và cùng mã số thuế; một bên chưa ghi (hay chưa đọc được) mã số thuế
+ * thì coi như cùng. Dùng chung khi bỏ trùng giữa các tệp và khi thêm vào form, để tổng tiền không bị nhân đôi.
+ */
+const sameInvoice = (a: { invoiceNo: string; taxCode: string }, b: { invoiceNo: string; taxCode: string }) => {
+  const number = normalizeInvoiceNo(a.invoiceNo);
+  const [taxA, taxB] = [taxKey(a.taxCode), taxKey(b.taxCode)];
+  return number !== '' && number === normalizeInvoiceNo(b.invoiceNo) && (taxA === '' || taxB === '' || taxA === taxB);
+};
+
 interface Seller {
   readonly name?: Usable;
   readonly taxCode: string | null;
@@ -101,21 +112,21 @@ const sameSeller = (a: Seller, b: Seller) =>
 
 /**
  * Bản nháp từ mọi chứng từ đã đọc ở form (nhiều tệp). Chỉ dùng ô mức medium trở lên; giấy tờ loại `other` bị bỏ; cùng một
- * hoá đơn (số hoá đơn và mã số thuế) đọc ở hai tệp chỉ tính một lần.
+ * hoá đơn (`sameInvoice`) đọc ở hai tệp chỉ tính một lần.
  * - `invoices`: mỗi hoá đơn có số một dòng; `lines`: mỗi hoá đơn hay biên lai có tổng thanh toán một dòng, quantity 1.
  * - `counterpartyName`: chỉ khi mọi chứng từ cùng một bên bán. `content`: tên hàng của chứng từ đầu.
  * - `taxRate`: chỉ khi mọi chứng từ là hoá đơn cùng một mức thuế > 0 (có biên lai thì tổng phiếu không chỉ gồm hàng chịu thuế).
  */
 export function invoiceDraft(documents: readonly InvoiceFillDocument[]): InvoiceDraft {
-  const seen: string[] = [];
+  const seen: { invoiceNo: string; taxCode: string }[] = [];
   const read = documents
     .filter((document) => typeof document?.kind === 'string' && (INVOICE_KINDS.has(document.kind) || document.kind === RECEIPT_KIND))
     .map((document) => ({ invoice: INVOICE_KINDS.has(document.kind), field: reader(document) }))
     .filter(({ invoice, field }) => {
       const number = invoice ? field('invoiceNo') : undefined;
       if (!number) return true;
-      const key = `${normalizeInvoiceNo(number.text)}|${normalizeTaxCode(field('sellerTaxCode')?.text ?? '') ?? ''}`;
-      if (seen.includes(key)) return false;
+      const key = { invoiceNo: number.text, taxCode: normalizeTaxCode(field('sellerTaxCode')?.text ?? '') ?? '' };
+      if (seen.some((other) => sameInvoice(key, other))) return false;
       seen.push(key);
       return true;
     });
@@ -257,14 +268,6 @@ export function dropFileMarks(owned: InvoiceFillOwned, fileKey: string): Invoice
 
 /** Dòng chi tiết còn nguyên như lúc mở form: đúng một dòng chưa có diễn giải và số tiền. */
 const pristineLines = (lines: readonly InvoiceFillLine[]) => lines.length === 1 && lines[0].description === '' && lines[0].unitAmount === 0;
-
-const taxKey = (taxCode: string) => normalizeTaxCode(taxCode) ?? taxCode.trim();
-/** Cùng một hoá đơn: cùng số đã chuẩn hoá và cùng mã số thuế; một bên chưa ghi mã số thuế thì coi như cùng. */
-const sameInvoice = (a: { invoiceNo: string; taxCode: string }, b: { invoiceNo: string; taxCode: string }) => {
-  const number = normalizeInvoiceNo(a.invoiceNo);
-  const [taxA, taxB] = [taxKey(a.taxCode), taxKey(b.taxCode)];
-  return number !== '' && number === normalizeInvoiceNo(b.invoiceNo) && (taxA === '' || taxB === '' || taxA === taxB);
-};
 
 /**
  * Gộp bản nháp (đã qua `assistantPatch`) vào form, chỉ điền ô trống:

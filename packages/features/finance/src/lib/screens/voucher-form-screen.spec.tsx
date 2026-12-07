@@ -797,6 +797,41 @@ describe('Form phiếu chi: đọc hoá đơn vừa đính kèm', () => {
     expect(screen.getByTestId('voucher-total').textContent).toBe('1.080.000');
   });
 
+  it('hai PDF, hai hoá đơn khác nhau: đọc lần lượt, dòng chi tiết thay bằng dòng của cả hai, tổng là tổng hai hoá đơn', async () => {
+    const second: FinanceExtractResponse = {
+      ...READY,
+      ref: 'c'.repeat(64),
+      documents: [
+        {
+          kind: 'vat-invoice',
+          fields: {
+            invoiceNo: text('0000456'),
+            invoiceDate: text('02/12/2026'),
+            sellerName: text('Công ty TNHH Vận tải An Phát'),
+            sellerTaxCode: text('0101234567'),
+            itemsSummary: text('Phí bốc xếp'),
+            vatRate: text('8%'),
+            totalPayment: text('540.000'),
+          },
+        },
+      ],
+    };
+    answer(READY, second);
+    await open();
+    attach(pdf('1.pdf'), pdf('2.pdf'));
+    await waitFor(() => expect(screen.getAllByText('Đã đọc')).toHaveLength(2));
+    expect(assistantFetch).toHaveBeenCalledTimes(2);
+    expect(assistantFetch.mock.calls.map(([, init]) => ((init?.body as FormData).get('file') as File).name)).toEqual(['1.pdf', '2.pdf']);
+    expect((screen.getByLabelText('Diễn giải dòng 1') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+    expect((screen.getByLabelText('Diễn giải dòng 2') as HTMLInputElement).value).toBe('Phí bốc xếp');
+    expect(screen.getByTestId('voucher-total').textContent).toBe('1.620.000');
+    expect((screen.getByLabelText('Số hoá đơn 1') as HTMLInputElement).value).toBe('0000123');
+    expect((screen.getByLabelText('Số hoá đơn 2') as HTMLInputElement).value).toBe('0000456');
+    expect(screen.queryByLabelText('Số hoá đơn 3')).toBeNull();
+    expect((screen.getByLabelText('Người nhận tiền') as HTMLInputElement).value).toBe('Công ty TNHH Vận tải An Phát');
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+  });
+
   it('Trợ lý tắt: không gửi tệp, không hiện gì', async () => {
     mockAssistantEnabled = false;
     await open();
