@@ -224,9 +224,12 @@ function drawKpis(layout: Layout, block: Extract<ReportBlock, { type: 'kpis' }>)
   const cardW = (layout.width - gap * (perRow - 1)) / perRow;
   for (let start = 0; start < block.items.length; start += perRow) {
     const slice = block.items.slice(start, start + perRow);
-    // Thẻ cao thêm khi chú thích dài hơn một dòng.
+    // Chiều cao thẻ theo nội dung dài nhất trong hàng: nhãn, giá trị, chú thích có thể mỗi thứ nhiều dòng.
+    const sizeOf = (value: string) => (value.length > 14 ? 11 : value.length > 10 ? 13 : 15);
+    const labelH = Math.max(...slice.map((item) => textHeight(doc, item.label, cardW - 16, true, 7.5)));
+    const valueH = Math.max(...slice.map((item) => textHeight(doc, kpiValueText(item), cardW - 16, true, sizeOf(kpiValueText(item)))));
     const hintH = Math.max(0, ...slice.map((item) => (item.hint ? textHeight(doc, item.hint, cardW - 16, false, 7) : 0)));
-    const cardH = Math.max(56, 42 + hintH);
+    const cardH = Math.max(56, 6 + labelH + 3 + valueH + (hintH > 0 ? 2 + hintH : 0) + 7);
     ensure(layout, cardH + gap);
     slice.forEach((item, index) => {
       const x = layout.left + index * (cardW + gap);
@@ -236,9 +239,9 @@ function drawKpis(layout: Layout, block: Extract<ReportBlock, { type: 'kpis' }>)
       doc.roundedRect(x, layout.y, 3.5, cardH, 1.5).fill(rgb(accent));
       drawText(doc, item.label, x + 10, layout.y + 6, cardW - 16, { size: 7.5, bold: true, color: BRAND.muted });
       const value = kpiValueText(item);
-      const size = value.length > 14 ? 11 : value.length > 10 ? 13 : 15;
-      drawText(doc, value, x + 10, layout.y + 20, cardW - 16, { size, bold: true, color: item.tone && item.tone !== 'default' ? tone.fg : BRAND.primary });
-      if (item.hint) drawText(doc, item.hint, x + 10, layout.y + 40, cardW - 16, { size: 7, color: BRAND.muted });
+      const valueY = layout.y + 6 + labelH + 3;
+      drawText(doc, value, x + 10, valueY, cardW - 16, { size: sizeOf(value), bold: true, color: item.tone && item.tone !== 'default' ? tone.fg : BRAND.primary });
+      if (item.hint) drawText(doc, item.hint, x + 10, valueY + valueH + 2, cardW - 16, { size: 7, color: BRAND.muted });
     });
     layout.y += cardH + gap;
   }
@@ -392,7 +395,7 @@ function drawTable(layout: Layout, block: Extract<ReportBlock, { type: 'table' }
         const max = barMax.get(column.key) ?? 100;
         const barX = x + padX + 34;
         const barW = width - padX * 2 - 34;
-        drawText(doc, text, x + padX, layout.y + padY, 32, { size, color, align: 'left', bold });
+        drawText(doc, text, x + padX, layout.y + Math.max(padY, (height - size * 1.25) / 2), 32, { size, color, align: 'left', bold });
         if (barW > 8) {
           const barH = 6;
           const barY = layout.y + (height - barH) / 2;
@@ -486,16 +489,20 @@ function truncate(doc: PdfDoc, text: string, width: number, bold = false, size =
   return `${value}…`;
 }
 
-function chartNeeds(block: Extract<ReportBlock, { type: 'chart' }>): number {
+/** Chiều cao cần giữ chỗ cho biểu đồ: biểu đồ vừa một trang thì giữ nguyên cả khối (không cắt đôi giữa hai trang). */
+function chartNeeds(block: Extract<ReportBlock, { type: 'chart' }>, pageSpace: number): number {
   if (block.kind === 'pie') return Math.max(140, block.labels.length * 16 + 12);
-  if (block.kind === 'hbar') return Math.min(200, block.labels.length * (block.series.length > 1 ? 11 * block.series.length + 6 : 17) + 22);
+  if (block.kind === 'hbar') {
+    const full = block.labels.length * (block.series.length > 1 ? 11 * block.series.length + 6 : 17) + 22;
+    return full <= pageSpace - 60 ? full : Math.min(200, full);
+  }
   return 150 + 40;
 }
 
 function drawChart(layout: Layout, block: Extract<ReportBlock, { type: 'chart' }>): void {
   const { doc } = layout;
   // Tiêu đề và biểu đồ luôn đi cùng nhau: không để tiêu đề một mình cuối trang.
-  heading(layout, block.title, chartNeeds(block) + 34);
+  heading(layout, block.title, chartNeeds(block, doc.page.height - PAGE_TOP - PAGE_BOTTOM) + 34);
   if (block.labels.length === 0 || block.series.length === 0) {
     ensure(layout, 30);
     drawText(doc, 'Không có dữ liệu.', layout.left, layout.y, layout.width, { size: 8.5, color: BRAND.muted });
@@ -553,8 +560,7 @@ function drawChart(layout: Layout, block: Extract<ReportBlock, { type: 'chart' }
 
   if (block.kind === 'hbar') {
     const rowH = block.series.length > 1 ? 11 * block.series.length + 6 : 17;
-    const height = block.labels.length * rowH + 22;
-    ensure(layout, Math.min(height, 200));
+    ensure(layout, chartNeeds(block, doc.page.height - PAGE_TOP - PAGE_BOTTOM));
     let y = layout.y;
     if (block.series.length > 1) y = drawLegend(layout, legendItems, y);
     const labelW = Math.min(150, layout.width * 0.3);
@@ -622,7 +628,10 @@ function drawChart(layout: Layout, block: Extract<ReportBlock, { type: 'chart' }
         const h = (value / scale.max) * plotH;
         const x = gx + seriesIndex * barW;
         if (h > 0) doc.rect(x + 0.5, plotY + plotH - h, Math.max(1, barW - 1), h).fill(rgb(pointColor(series, index, seriesIndex)));
-        if (barW >= 16 && value > 0) drawText(doc, axisLabel(value, block.format), x - 8, plotY + plotH - h - 9, barW + 16, { size: 6.5, color: BRAND.muted, align: 'center' });
+        const valueText = axisLabel(value, block.format);
+        setFont(doc, false, 6.5);
+        // Chỉ ghi số trên đầu cột khi chữ vừa bề ngang cột (nhiều chuỗi sát nhau thì thôi, đã có trục).
+        if (value > 0 && doc.widthOfString(valueText) <= barW + 4) drawText(doc, valueText, x - 4, plotY + plotH - h - 9, barW + 8, { size: 6.5, color: BRAND.muted, align: 'center' });
       });
     }
     drawText(doc, truncate(doc, label, groupW - 2, false, 7), plotX + index * groupW, plotY + plotH + 5, groupW, { size: 7, color: BRAND.text, align: 'center' });

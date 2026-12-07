@@ -392,8 +392,8 @@ export function buildMyWorkload(ctx: ReportContext): ReportDocument {
   const bucketRows: ReportRow[] = WEEK_BUCKETS.map((bucket) => {
     const list = buckets.get(bucket) ?? [];
     return {
-      bucket: { v: WEEK_BUCKET_LABELS[bucket], tone: bucket === 'overdue' && list.length > 0 ? ('bad' as const) : undefined },
-      count: list.length,
+      bucket: WEEK_BUCKET_LABELS[bucket],
+      count: bucket === 'overdue' && list.length > 0 ? { v: list.length, tone: 'bad' as const } : list.length,
       high: list.filter(high).length,
       hours: Math.round(list.reduce((sum, item) => sum + (item.hours ?? 0), 0) * 10) / 10,
     };

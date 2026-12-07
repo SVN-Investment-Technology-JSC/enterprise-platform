@@ -145,6 +145,29 @@ function linesNeeded(text: string, width: number): number {
   return lines;
 }
 
+/** Tổng độ rộng (số ký tự) của các cột từ `from` đến `to` thật sự đang đặt trên sheet. */
+function spanWidth(ws: ExcelJS.Worksheet, from: number, to: number): number {
+  let total = 0;
+  for (let col = from; col <= to; col++) total += ws.getColumn(col).width ?? 10;
+  return total;
+}
+
+/** Chia các cột 1..`columns` thành `groups` nhóm liền nhau có tổng độ rộng gần bằng nhau (để các thẻ chỉ số rộng đều dù cột không đều). */
+function columnGroups(ws: ExcelJS.Worksheet, columns: number, groups: number): [number, number][] {
+  const total = spanWidth(ws, 1, columns);
+  const result: [number, number][] = [];
+  let start = 1;
+  for (let group = 1; group <= groups; group++) {
+    let end = start;
+    const target = (total * group) / groups;
+    while (end < columns - (groups - group) && spanWidth(ws, 1, end) < target - 1) end += 1;
+    if (group === groups) end = columns;
+    result.push([start, end]);
+    start = end + 1;
+  }
+  return result;
+}
+
 function fillRange(ws: ExcelJS.Worksheet, row: number, from: number, to: number, style: (cell: ExcelJS.Cell) => void) {
   for (let col = from; col <= to; col++) style(ws.getCell(row, col));
 }
@@ -266,15 +289,14 @@ function writeKpis(plan: SheetPlan, block: Extract<ReportBlock, { type: 'kpis' }
   const maxPerRow = Math.min(4, Math.max(1, Math.floor(columns / 2)));
   const count = block.items.length || 1;
   const perRow = count <= maxPerRow ? count : Math.ceil(count / Math.ceil(count / maxPerRow));
-  const span = Math.max(1, Math.floor(columns / perRow));
+  const groups = columnGroups(ws, columns, perRow);
   for (let start = 0; start < block.items.length; start += perRow) {
     const slice = block.items.slice(start, start + perRow);
     const labelRow = plan.row;
     const valueRow = labelRow + 1;
     const hintRow = labelRow + 2;
     slice.forEach((item, index) => {
-      const from = index * span + 1;
-      const to = Math.min(columns, from + span - 1);
+      const [from, to] = groups[index] ?? [1, columns];
       const tone = TONES[item.tone ?? 'default'];
       const accent = item.tone && item.tone !== 'default' ? tone.solid : BRAND.accent;
       for (const rowNumber of [labelRow, valueRow, hintRow]) {
@@ -382,7 +404,7 @@ function writeTable(plan: SheetPlan, block: TableBlock, options: TableOptions): 
     cell.alignment = { vertical: 'middle', horizontal: alignOf(column) === 'left' ? 'left' : 'center', wrapText: true, indent: alignOf(column) === 'left' ? 1 : 0 };
     cell.border = allBorders(BRAND.primary);
   });
-  const headerLines = Math.max(...columns.map((column) => linesNeeded(column.label, Math.max(6, widthOf(column) - 1))));
+  const headerLines = Math.max(...columns.map((column, index) => linesNeeded(column.label, Math.max(6, (ws.getColumn(index + 1).width ?? widthOf(column)) - 1))));
   ws.getRow(headerRow).height = Math.max(26, 6 + 13 * headerLines);
 
   const formats = columns.map((column) => numberFormatOf(column, rows));
@@ -417,7 +439,7 @@ function writeTable(plan: SheetPlan, block: TableBlock, options: TableOptions): 
       cell.border = allBorders();
       if (tone && tone !== 'default') cell.fill = solid(TONES[tone].bg);
       else if (rowIndex % 2 === 1) cell.fill = solid(BRAND.zebra);
-      if (column.wrap && typeof raw === 'string') lines = Math.max(lines, linesNeeded(raw, widthOf(column)));
+      if (column.wrap && typeof raw === 'string') lines = Math.max(lines, linesNeeded(raw, ws.getColumn(index + 1).width ?? widthOf(column)));
     });
     if (lines > 1) ws.getRow(rowNumber).height = Math.min(MAX_ROW_HEIGHT, 4 + 13.5 * lines);
     else ws.getRow(rowNumber).height = 18;
@@ -494,7 +516,7 @@ function writeTable(plan: SheetPlan, block: TableBlock, options: TableOptions): 
     merge(ws, plan.row, 1, Math.max(columns.length, 2));
     ws.getCell(plan.row, 1).font = { name: FONT, size: 9, italic: true, color: { argb: argb(BRAND.muted) } };
     ws.getCell(plan.row, 1).alignment = { wrapText: true, vertical: 'top' };
-    ws.getRow(plan.row).height = Math.min(MAX_ROW_HEIGHT, 4 + 13 * linesNeeded(block.note, plan.columns * 13));
+    ws.getRow(plan.row).height = Math.min(MAX_ROW_HEIGHT, 4 + 13 * linesNeeded(block.note, spanWidth(ws, 1, Math.max(columns.length, 2))));
     plan.row += 1;
   }
   plan.row += 1;

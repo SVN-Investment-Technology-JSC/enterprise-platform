@@ -572,7 +572,7 @@ export function buildStaffing(ctx: ReportContext): ReportDocument {
   ];
   if (rows.length > 0) {
     const top = rows.slice(0, 15);
-    blocks.push({ type: 'chart', title: 'Khối lượng còn lại theo người (giờ ước tính, 15 người nhiều nhất)', kind: 'hbar', labels: top.map((row) => row.name), series: [{ name: 'Giờ ước tính', values: top.map((row) => row.hours) }] });
+    blocks.push({ type: 'chart', title: 'Khối lượng còn lại theo người (giờ ước tính, 15 người nhiều nhất)', kind: 'hbar', format: 'hours', labels: top.map((row) => row.name), series: [{ name: 'Giờ ước tính', values: top.map((row) => row.hours) }] });
     blocks.push({
       type: 'chart',
       title: 'Việc đang mở theo phòng ban',

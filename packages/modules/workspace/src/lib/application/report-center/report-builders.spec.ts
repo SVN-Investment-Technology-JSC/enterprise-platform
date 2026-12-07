@@ -207,7 +207,7 @@ describe('báo cáo cá nhân chỉ gồm việc của chính người xuất', 
     const doc = REPORT_BUILDERS['my-workload'](ctx);
     const weeks = table(doc, 'Theo tuần đến hạn');
     expect(weeks.totals?.['count']).toBe(kpi(doc, 'Việc đang mở').value);
-    expect(weeks.rows.reduce((sum, row) => sum + Number(row['count']), 0)).toBe(weeks.totals?.['count']);
+    expect(weeks.rows.reduce((sum, row) => sum + Number(valueOf(row['count'])), 0)).toBe(weeks.totals?.['count']);
   });
 
   it('Nhật ký báo cáo: đếm ngày làm việc chưa báo cáo (thứ Hai đến thứ Sáu)', () => {

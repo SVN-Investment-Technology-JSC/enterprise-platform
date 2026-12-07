@@ -15,7 +15,7 @@ import {
   type SaveReportCenterSettingsRequest,
 } from '@enterprise-platform/contracts-workspace';
 import type { FinanceInputs } from '../../domain/finance.rules.js';
-import { ProjectForbiddenError, ReportTimeoutError, WorkspaceValidationError } from '../../domain/workspace.error.js';
+import { ReportForbiddenError, ReportTimeoutError, WorkspaceValidationError } from '../../domain/workspace.error.js';
 import type { DirectoryService } from '../directory.service.js';
 import { seesAllProjects } from '../project.service.js';
 import type { ReportService } from '../report.service.js';
@@ -148,7 +148,7 @@ export class ReportCenterService {
   }
 
   async saveSettings(actor: WorkspaceActor, input: SaveReportCenterSettingsRequest): Promise<ReportCenterSettingsView> {
-    if (!canEditSettings(actor)) throw new ProjectForbiddenError();
+    if (!canEditSettings(actor)) throw new ReportForbiddenError('Chỉ quản trị mới đổi được cài đặt Trung tâm báo cáo.');
     const next: ReportCenterSetting[] = [];
     for (const raw of Array.isArray(input?.settings) ? input.settings : []) {
       const key = String(raw?.key ?? '');
@@ -206,7 +206,7 @@ export class ReportCenterService {
     const [access, settings] = await Promise.all([this.access(actor), this.savedSettings(actor.tenantId)]);
     if (!this.permitted(actor, item, access, settings.get(rawKey))) {
       // Không nói báo cáo có hay không: người không được xem coi như báo cáo không tồn tại với họ.
-      throw new ProjectForbiddenError();
+      throw new ReportForbiddenError();
     }
     return rawKey;
   }

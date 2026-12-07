@@ -91,6 +91,11 @@ const code = (n: number) => `DA-2026-${String(n).padStart(3, '0')}`;
 const pid = (n: number) => `p-${n}`;
 const dayMs = 86_400_000;
 const addDay = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * dayMs).toISOString().slice(0, 10);
+/** Lùi về ngày làm việc gần nhất (thứ Hai đến thứ Sáu). */
+const workday = (day: string): string => {
+  const weekday = (Math.floor(Date.parse(`${day}T00:00:00Z`) / dayMs) + 3) % 7;
+  return weekday === 5 ? addDay(day, -1) : weekday === 6 ? addDay(day, -2) : day;
+};
 const diff = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / dayMs);
 
 const PHASES = ['Chuẩn bị và khảo sát', 'Triển khai chính', 'Hoàn thiện và kiểm tra', 'Báo cáo, nghiệm thu'];
@@ -201,10 +206,10 @@ export function buildFixture(today: string = TODAY): Fixture {
             reportedOn: end, reportedBy: assignee, percent: 100, description: `Hoàn thành ${title.toLowerCase()}, đã bàn giao kết quả cho trưởng nhóm.`, createdAt: `${end}T09:00:00.000Z`,
           });
         }
-        if (!done && active && end >= addDay(today, -30)) {
+        if (!done && (status === 'in_progress' || status === 'review' || status === 'blocked')) {
           progress.push({
             id: `${taskId}-r2`, workItemId: taskId, workItemCode: `CV${pIndex + 1}.${tIndex + 1}`, workItemTitle: title, projectId: id, projectCode: code(seed.n), projectName: seed.name,
-            reportedOn: addDay(today, -((tIndex * 3 + seed.n) % 20) - 1), reportedBy: assignee, percent: 55, description: 'Đã xong phần lấy mẫu và đo đạc tại hiện trường, đang xử lý số liệu.', createdAt: `${today}T09:00:00.000Z`,
+            reportedOn: workday(addDay(today, -((tIndex * 3 + seed.n) % 20) - 1)), reportedBy: assignee, percent: 55, description: 'Đã xong phần lấy mẫu và đo đạc tại hiện trường, đang xử lý số liệu.', createdAt: `${today}T09:00:00.000Z`,
           });
         }
       });

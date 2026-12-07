@@ -1,5 +1,5 @@
 import type { ReportDocument } from '@enterprise-platform/contracts-workspace';
-import { ProjectForbiddenError, WorkspaceValidationError } from '../../domain/workspace.error.js';
+import { ReportForbiddenError, WorkspaceValidationError } from '../../domain/workspace.error.js';
 import type { WorkspaceActor } from '../workspace.application.js';
 import type { WorkspaceStore } from '../workspace-store.port.js';
 import { buildFixture, ALL_PEOPLE, COMPANY, ORG_UNITS, TODAY } from './report-center.fixtures.js';
@@ -102,8 +102,8 @@ describe('quyền xem theo nhóm đối tượng', () => {
 
   it('gọi thẳng báo cáo ngoài quyền: 403 ở server, không chỉ ẩn trên giao diện', async () => {
     const { service, data } = setup({ level: 'self' });
-    await expect(service.run(actor(), 'portfolio', {})).rejects.toBeInstanceOf(ProjectForbiddenError);
-    await expect(service.run(actor(), 'project-detail', { projectId: 'p-1' })).rejects.toBeInstanceOf(ProjectForbiddenError);
+    await expect(service.run(actor(), 'portfolio', {})).rejects.toBeInstanceOf(ReportForbiddenError);
+    await expect(service.run(actor(), 'project-detail', { projectId: 'p-1' })).rejects.toBeInstanceOf(ReportForbiddenError);
     expect(data.projects).not.toHaveBeenCalled();
   });
 
@@ -127,7 +127,7 @@ describe('cài đặt của tenant', () => {
   it('báo cáo bị tắt biến mất khỏi danh mục và không chạy được kể cả với quản trị', async () => {
     const { service } = setup({ saved: { reports: [{ key: 'portfolio', enabled: false, viewers: 'default' }] } });
     expect((await service.catalog(admin)).items.map((item) => item.key)).not.toContain('portfolio');
-    await expect(service.run(admin, 'portfolio', {})).rejects.toBeInstanceOf(ProjectForbiddenError);
+    await expect(service.run(admin, 'portfolio', {})).rejects.toBeInstanceOf(ReportForbiddenError);
   });
 
   it('"Chỉ quản trị": nhân viên thường mất báo cáo, quản trị vẫn thấy', async () => {
@@ -140,7 +140,7 @@ describe('cài đặt của tenant', () => {
 
   it('chỉ quản trị lưu được; lưu khoá lạ bị từ chối; dữ liệu lưu đúng khoá workspace_settings', async () => {
     const { service, settings } = setup();
-    await expect(service.saveSettings(actor(), { settings: [] })).rejects.toBeInstanceOf(ProjectForbiddenError);
+    await expect(service.saveSettings(actor(), { settings: [] })).rejects.toBeInstanceOf(ReportForbiddenError);
     await expect(service.saveSettings(admin, { settings: [{ key: 'bao-cao-la' as never, enabled: true, viewers: 'default' }] })).rejects.toBeInstanceOf(WorkspaceValidationError);
     await service.saveSettings(admin, { settings: [{ key: 'staffing', enabled: false, viewers: 'admins' }, { key: 'staffing', enabled: true, viewers: 'default' }] });
     expect(settings.set).toHaveBeenCalledWith('t1', REPORT_CENTER_SETTINGS_KEY, { reports: [{ key: 'staffing', enabled: false, viewers: 'admins' }] }, 'u-minh');
@@ -263,7 +263,7 @@ describe('xuất tệp', () => {
   it('định dạng lạ bị từ chối; xuất cũng đi qua kiểm quyền', async () => {
     const { service, renderers } = setup({ level: 'self' });
     await expect(service.export(actor(), 'my-tasks', {}, 'docx')).rejects.toBeInstanceOf(WorkspaceValidationError);
-    await expect(service.export(actor(), 'portfolio', {}, 'pdf')).rejects.toBeInstanceOf(ProjectForbiddenError);
+    await expect(service.export(actor(), 'portfolio', {}, 'pdf')).rejects.toBeInstanceOf(ReportForbiddenError);
     expect(renderers.pdf).not.toHaveBeenCalled();
   });
 
