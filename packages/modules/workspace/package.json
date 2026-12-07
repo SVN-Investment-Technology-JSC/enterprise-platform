@@ -29,10 +29,13 @@
     "@enterprise-platform/contracts-integration": "workspace:*",
     "@enterprise-platform/contracts-workspace": "workspace:*",
     "@nestjs/common": "^11.2.1",
+    "exceljs": "^4.4.0",
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.0",
     "tslib": "^2.3.0"
   },
   "devDependencies": {
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.21.0"
   }
 }

@@ -5,3 +5,4 @@ export * from './lib/assistant-reads.js';
 export * from './lib/assistant-summaries.js';
 export * from './lib/project-code.js';
 export * from './lib/custom-reports.js';
+export * from './lib/report-center.js';

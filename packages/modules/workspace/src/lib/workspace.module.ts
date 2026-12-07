@@ -45,6 +45,16 @@ import {
 import { ProjectService } from './application/project.service.js';
 import { CustomReportService } from './application/custom-report.service.js';
 import { ReportService } from './application/report.service.js';
+import { ReportCenterService } from './application/report-center/report-center.service.js';
+import {
+  PROJECT_EXTRAS_READER,
+  REPORT_CENTER_STORE,
+  type ProjectExtrasReader,
+  type ReportCenterStore,
+} from './application/report-center/report-center.port.js';
+import { HttpProjectExtrasReader } from './infrastructure/http-project-extras.js';
+import { PostgresReportCenterStore } from './infrastructure/postgres-report-center.store.js';
+import { ReportCenterController } from './presentation/report-center.controller.js';
 import { StandaloneTaskService } from './application/standalone-task.service.js';
 import { WorkItemService } from './application/work-item.service.js';
 import { WorkItemDeletionService } from './application/work-item-deletion.service.js';
@@ -95,6 +105,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     ProjectReportGroupsController,
     ProjectRefsController,
     WorkspaceChatRemindersController,
+    ReportCenterController,
   ],
   providers: [
     TenantDatabaseRegistry,
@@ -275,6 +286,32 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
       inject: [WORKSPACE_STORE, ReportService, DirectoryService, WorkspaceLabelService],
     },
     {
+      // Trung tâm báo cáo: kho đọc riêng (không đụng WorkspaceStore), thu chi và vật tư xuất kho đọc qua API Tài chính / Kho
+      // dưới danh nghĩa người xem, bộ xuất Excel / PDF / CSV nạp muộn (thư viện nặng chỉ tải khi có người xuất tệp).
+      provide: REPORT_CENTER_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
+        new PostgresReportCenterStore((tenantId) => pools.forTenant(references.require(tenantId))),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    { provide: PROJECT_EXTRAS_READER, useFactory: () => new HttpProjectExtrasReader() },
+    {
+      provide: ReportCenterService,
+      useFactory: (
+        store: WorkspaceStore,
+        data: ReportCenterStore,
+        reports: ReportService,
+        directory: DirectoryService,
+        labels: WorkspaceLabelService,
+        extras: ProjectExtrasReader,
+      ) =>
+        new ReportCenterService(store, data, reports, directory, labels, {
+          xlsx: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportXlsx(doc),
+          pdf: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportPdf(doc),
+          csv: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportCsv(doc),
+        }, extras),
+      inject: [WORKSPACE_STORE, REPORT_CENTER_STORE, ReportService, DirectoryService, WorkspaceLabelService, PROJECT_EXTRAS_READER],
+    },
+    {
       // Tra cứu cho module khác qua `/v1/internal/*`; chỉ đọc nhãn, không tài chính.
       provide: InternalLookupService,
       useFactory: (store: WorkspaceStore) => new InternalLookupService(store),
@@ -372,6 +409,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     MyWorkService,
     ReportService,
     CustomReportService,
+    ReportCenterService,
     ExternalReferenceService,
     FinanceService,
     ProjectRequestService,
