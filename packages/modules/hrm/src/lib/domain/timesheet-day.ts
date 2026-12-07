@@ -4,6 +4,7 @@
  * còn số phút, trạng thái bất thường và số công đều do đây quyết định nên bảng và số chốt khớp theo cấu trúc.
  */
 import { dayWorkUnits } from './standard-workdays.js';
+import { earlyMinutesBefore, lateMinutesAfter } from './attendance-calculation.js';
 
 /** Khoảng thời gian [startMs, endMs) mà đơn nghỉ hoặc công tác đã duyệt bao phủ (đơn có từ ngày giờ đến ngày giờ). */
 export interface CoveredInterval {
@@ -241,13 +242,13 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
       if (effEnd > shift.breakStartMs && effEnd <= shift.breakEndMs) effEnd = shift.breakStartMs;
     }
     if (effStart !== shift.startMs && input.firstInMs != null) {
-      const minutes = Math.max(0, Math.round((input.firstInMs - effStart) / MINUTE));
+      const minutes = lateMinutesAfter(input.firstInMs, effStart);
       late = minutes > shift.graceLateMinutes ? minutes : 0;
     } else if (effStart !== shift.startMs) {
       late = 0;
     }
     if (effEnd !== shift.endMs && input.lastOutMs != null) {
-      const minutes = Math.max(0, Math.round((effEnd - input.lastOutMs) / MINUTE));
+      const minutes = earlyMinutesBefore(input.lastOutMs, effEnd);
       early = minutes > shift.graceEarlyMinutes ? minutes : 0;
     } else if (effEnd !== shift.endMs) {
       early = 0;

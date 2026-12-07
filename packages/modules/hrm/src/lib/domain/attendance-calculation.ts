@@ -15,6 +15,22 @@ export interface ShiftWindow {
   graceEarlyMinutes: number;
 }
 
+const MINUTE_MS = 60000;
+/** Bỏ phần giây: 7:30:59 là 7:30. */
+const toMinute = (ms: number) => Math.floor(ms / MINUTE_MS) * MINUTE_MS;
+
+/**
+ * Số phút đi trễ, tính theo phút trên đồng hồ: vào ca 7:30 thì chấm 7:30 (kể cả 7:30:59) chưa trễ, 7:31 mới trễ 1 phút.
+ */
+export function lateMinutesAfter(firstInMs: number, startMs: number): number {
+  return Math.max(0, Math.round((toMinute(firstInMs) - startMs) / MINUTE_MS));
+}
+
+/** Số phút về sớm, tính theo phút trên đồng hồ: hết ca 17:00 thì chấm ra 17:00 không về sớm, 16:59 (kể cả 16:59:59) là sớm 1 phút. */
+export function earlyMinutesBefore(lastOutMs: number, endMs: number): number {
+  return Math.max(0, Math.round((endMs - toMinute(lastOutMs)) / MINUTE_MS));
+}
+
 /** Pure calculation: raw punches are never overwritten by a daily summary. */
 export function calculateAttendance(
   punches: readonly Punch[],
@@ -72,14 +88,8 @@ export function calculateAttendance(
     : 0;
   const firstIn = events.find((e) => e.kind === 'IN')?.at ?? null;
   const lastOut = events.filter((e) => e.kind === 'OUT').at(-1)?.at ?? null;
-  const late =
-    shift && firstIn
-      ? Math.max(0, Math.ceil((Date.parse(firstIn) - start) / 60000))
-      : 0;
-  const early =
-    shift && lastOut && !open
-      ? Math.max(0, Math.ceil((end - Date.parse(lastOut)) / 60000))
-      : 0;
+  const late = shift && firstIn ? lateMinutesAfter(Date.parse(firstIn), start) : 0;
+  const early = shift && lastOut && !open ? earlyMinutesBefore(Date.parse(lastOut), end) : 0;
   const lateMinutes = shift && late > shift.graceLateMinutes ? late : 0;
   const earlyMinutes = shift && early > shift.graceEarlyMinutes ? early : 0;
   return {

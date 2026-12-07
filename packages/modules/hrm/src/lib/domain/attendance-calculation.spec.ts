@@ -65,6 +65,24 @@ describe('attendance calculation', () => {
       earlyMinutes: 10,
     });
   });
+  it('đi trễ / về sớm tính theo phút trên đồng hồ: 7:30 chưa trễ, 7:31 mới trễ; 17:00 không sớm, 16:59 mới sớm', () => {
+    // Ca 7:30-17:00 giờ Việt Nam (00:30Z-10:00Z), không cho phép trễ/sớm.
+    const exact: ShiftWindow = { start: '2026-09-26T00:30:00Z', end: '2026-09-26T10:00:00Z', breakMinutes: 0, graceLateMinutes: 0, graceEarlyMinutes: 0 };
+    const day = (inAt: string, outAt: string) =>
+      calculateAttendance(
+        [
+          { id: '1', kind: 'IN', at: `2026-09-26T${inAt}Z` },
+          { id: '2', kind: 'OUT', at: `2026-09-26T${outAt}Z` },
+        ],
+        exact,
+      );
+    expect(day('00:30:00', '10:00:00')).toMatchObject({ lateMinutes: 0, earlyMinutes: 0, status: 'VALID' });
+    expect(day('00:30:59', '10:00:30')).toMatchObject({ lateMinutes: 0, earlyMinutes: 0, status: 'VALID' });
+    expect(day('00:31:00', '10:00:00')).toMatchObject({ lateMinutes: 1, earlyMinutes: 0, status: 'LATE' });
+    expect(day('00:30:00', '09:59:59')).toMatchObject({ lateMinutes: 0, earlyMinutes: 1, status: 'EARLY_LEAVE' });
+    expect(day('00:30:00', '09:59:00')).toMatchObject({ lateMinutes: 0, earlyMinutes: 1 });
+    expect(day('00:45:30', '09:50:10')).toMatchObject({ lateMinutes: 15, earlyMinutes: 10 });
+  });
   it('flags contradictory events instead of silently overwriting raw punches', () => {
     expect(
       calculateAttendance(
