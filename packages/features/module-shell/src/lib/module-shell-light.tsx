@@ -221,7 +221,7 @@ export function ModuleShellLight<TViewId extends string = string>(
                 <span className={styles.userText}>
                   <span className={styles.userName} data-ep-role="nav-user">{displayName}</span>
                   <span className={styles.userRole} data-ep-role="nav-user-sub">
-                    {isTenantAdmin ? 'Quản trị viên' : 'Thành viên'} · {tenantSlug.toUpperCase()}
+                    {principal?.kind === 'platform-admin' ? 'Quản trị nền tảng' : `${isTenantAdmin ? 'Quản trị viên' : 'Thành viên'} · ${tenantSlug.toUpperCase()}`}
                   </span>
                 </span>
               )}
