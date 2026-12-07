@@ -924,11 +924,15 @@ describe('ApprovalsScreen: không còn "Quá hạn", liên kết sâu, bộ lọ
     expect(screen.getByTestId('stat-card-ALL').getAttribute('aria-pressed')).toBe('false');
     // Số trên thẻ không đổi theo loại đang chọn.
     expect(screen.getByTestId('stat-card-LEAVE').textContent).toBe('2Nghỉ phép');
-    // Bấm thẻ tổng: bỏ lọc loại; bấm thẻ khi đang ở tab khác thì về tab Chờ tôi duyệt.
+    // Thẻ chỉ là bộ lọc loại đơn, không ép tab: sang tab Đã xử lý thì thẻ đếm đơn của tab đó (không có đơn nào), nhãn thẻ tổng
+    // đổi theo tên tab; bấm thẻ tổng bỏ lọc loại và vẫn ở tab Đã xử lý.
     fireEvent.click(screen.getByTestId('tab-DONE'));
+    expect(screen.getByTestId('stat-card-ALL').textContent).toBe('0Đã xử lý');
     fireEvent.click(screen.getByTestId('stat-card-ALL'));
+    expect(screen.getByTestId('tab-DONE').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('stat-card-OT').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('tab-MINE'));
     expect(await screen.findByTestId('approval-row-l1')).toBeTruthy();
-    expect(screen.getByTestId('tab-MINE').getAttribute('aria-pressed')).toBe('true');
   });
 
   it('hộp "Bộ lọc" gọn: lọc theo phòng ban; chip bộ lọc đang bật xoá nhanh; bấm ra ngoài thì đóng', async () => {

@@ -3,14 +3,14 @@
 import { KindIcon, kindVisual } from './approval-kind';
 
 export interface ApprovalStatCard {
-  /** `ALL` cho thẻ tổng "Chờ tôi duyệt", còn lại là khoá loại đơn (LEAVE, OT...). */
+  /** `ALL` cho thẻ tổng (nhãn là tên tab đang xem), còn lại là khoá loại đơn (LEAVE, OT...). */
   id: string;
   label: string;
   count: number;
 }
 
 /**
- * Hàng thẻ thống kê (bấm được): tổng đơn chờ tôi duyệt và số đơn chờ theo từng loại đơn hệ thống đang dùng. Bấm thẻ lọc
+ * Hàng thẻ thống kê (bấm được): tổng đơn của tab đang xem và số đơn của tab đó theo từng loại đơn hệ thống đang dùng. Bấm thẻ lọc
  * nhanh theo loại; thẻ đang chọn được tô nhạt. Mỗi thẻ có vòng tròn biểu tượng màu nhạt riêng.
  */
 export function ApprovalStatCards({
@@ -23,7 +23,7 @@ export function ApprovalStatCards({
   onSelect: (id: string) => void;
 }) {
   return (
-    <div role="group" aria-label="Thống kê đơn chờ tôi duyệt" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
+    <div role="group" aria-label="Thống kê đơn theo loại" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
       {cards.map((c) => {
         const visual = kindVisual(c.id);
         const on = c.id === activeId;

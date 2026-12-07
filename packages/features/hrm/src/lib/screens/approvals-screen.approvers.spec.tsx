@@ -222,10 +222,12 @@ describe('ApprovalsScreen: người duyệt chỉ hiện ở panel chi tiết, c
     expect(within(screen.getByLabelText('Chi tiết đơn')).queryByRole('button', { name: 'Duyệt' })).toBeNull();
   });
 
-  it('số lượng đơn của cả bốn tab lấy từ máy chủ (một lời gọi)', async () => {
+  it('số lượng đơn của cả bốn tab lấy từ máy chủ (một lời gọi) khi danh sách đầy đủ chưa tải xong', async () => {
     setup();
     const base = fetchMock.getMockImplementation() as (path: string, init?: RequestInit) => Promise<unknown>;
     fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
+      // Lịch sử (không lọc PENDING) chưa về: danh sách chưa đầy đủ nên số tab dùng số của máy chủ.
+      if (/-requests\?/.test(path) && !path.includes('status=PENDING')) return new Promise(() => undefined);
       if (path.startsWith('/request-approval-counts'))
         return { data: { all: 40, mine: 27, processing: 5, done: 8, byKind: { leave: { mine: 20 }, ot: { mine: 7 } } } };
       return base(path, init);

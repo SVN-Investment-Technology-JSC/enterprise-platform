@@ -23,6 +23,10 @@ export interface DirectApprovalsView {
   waitingFor: (kind: string, requestId: string) => string[];
   /** Đọc lại ngay (sau khi máy chủ báo tôi đã duyệt rồi, hoặc sau duyệt / rút lại duyệt). */
   refresh: () => void;
+  /** Đổi tham chiếu mỗi khi dữ liệu tiến độ duyệt được nạp lại: dùng làm khoá cho các giá trị suy ra từ `approvedByMe`. */
+  version: unknown;
+  /** Đã đọc xong lần đầu (thành công hoặc lỗi): trước đó `approvedByMe` chưa đáng tin để phân tab. */
+  loaded: boolean;
 }
 
 interface Entry extends ApprovalSummaryView {
@@ -39,6 +43,7 @@ interface Entry extends ApprovalSummaryView {
  */
 export function useDirectApprovals(refreshKey: unknown = 0, enabled = true): DirectApprovalsView {
   const [entries, setEntries] = useState<ReadonlyMap<string, Entry>>(new Map());
+  const [loaded, setLoaded] = useState(false);
   const [manual, setManual] = useState(0);
   const refresh = useCallback(() => setManual((n) => n + 1), []);
   useEffect(() => {
@@ -52,8 +57,11 @@ export function useDirectApprovals(refreshKey: unknown = 0, enabled = true): Dir
           if (item?.requestId && item.requestKind) next.set(directApprovalKey(item.requestKind, item.requestId), item);
         }
         setEntries(next);
+        setLoaded(true);
       },
-      () => undefined,
+      () => {
+        if (!cancelled) setLoaded(true);
+      },
     );
     return () => {
       cancelled = true;
@@ -67,5 +75,7 @@ export function useDirectApprovals(refreshKey: unknown = 0, enabled = true): Dir
     },
     waitingFor: (kind, requestId) => entries.get(directApprovalKey(kind, requestId))?.waitingFor ?? [],
     refresh,
+    version: entries,
+    loaded,
   };
 }
