@@ -223,7 +223,11 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
   },
 ] as const;
 
-/** Hạn mức hiệu lực khi không có ghi đè và không có gói: không giới hạn, trừ dung lượng. */
+/**
+ * Giá trị KHỞI TẠO của mặc định hệ thống (không giới hạn, trừ dung lượng): chỉ dùng khi bảng
+ * `subscription_schema.platform_limit_defaults` chưa có dòng cho tài nguyên đó. Super admin sửa được ở
+ * `PUT /api/platform/v1/limits/defaults`.
+ */
 export const LIMIT_CATALOG_DEFAULTS: Readonly<
   Record<string, { readonly mode: LimitMode; readonly limitValue: number | null; readonly enforcement: LimitEnforcementPolicy }>
 > = {
@@ -284,6 +288,7 @@ export interface TenantLimitUsage {
   readonly periodKey: string | null;
 }
 
+/** Ngưỡng cảnh báo khởi tạo; sửa được ở mặc định hệ thống và theo từng tenant. */
 export const LIMIT_WARN_PERCENT = 80;
 
 /** Kết quả hỏi "có được thêm N đơn vị tài nguyên này không". */
@@ -302,7 +307,7 @@ export interface LimitCheckResponse {
   /** Phần vượt nếu cho phép (chế độ `soft`); 0 nếu không vượt. */
   readonly overageAfter: number;
   /** Mã lỗi khi `allowed=false`. */
-  readonly code?: 'TENANT_LIMIT_EXCEEDED';
+  readonly code?: 'TENANT_LIMIT_EXCEEDED' | 'TENANT_TRIAL_EXPIRED';
   /** Tiếng Việt, hiển thị thẳng cho người dùng. */
   readonly message?: string;
 }
@@ -319,7 +324,8 @@ export interface FeatureCheckResponse {
 /** Thân lỗi HTTP chuẩn khi vượt hạn mức: status 402. Web và mobile hiển thị `message` và gợi ý liên hệ nâng gói. */
 export interface TenantLimitErrorBody {
   readonly statusCode: 402;
-  readonly code: 'TENANT_LIMIT_EXCEEDED';
+  /** `TENANT_TRIAL_EXPIRED`: hết dùng thử và tenant được cấu hình `block_create`. */
+  readonly code: 'TENANT_LIMIT_EXCEEDED' | 'TENANT_TRIAL_EXPIRED';
   readonly resourceKey: string;
   readonly limitValue: number | null;
   readonly used: number;
@@ -388,6 +394,18 @@ export interface TenantLimitsAdminView {
     readonly trialEndsAt: string | null;
     readonly subscriptionState: SubscriptionState;
   };
+  /** Ngưỡng cảnh báo (%) hiệu lực (ghi đè tenant > mặc định hệ thống > `LIMIT_WARN_PERCENT`). */
+  readonly warnPercent: number;
+  readonly onTrialExpired: TrialExpiredPolicy;
+  readonly fallbackPlanKey: string | null;
+  readonly customLimitMessage: string | null;
+  /** `true` khi đang áp hạn mức của gói dự phòng vì hết dùng thử (`fallback_plan`). */
+  readonly fallbackApplied: boolean;
+  /** Cấu hình riêng của tenant (`null` từng trường = theo mặc định hệ thống). */
+  readonly settingsOverride: TenantLimitSettingsOverride;
+  /** Liên hệ riêng của tenant (`null` khi chưa có) và bản đã gộp mà người dùng công ty thấy. */
+  readonly supportContactOverride: TenantSupportContactView['override'];
+  readonly supportContact: PlatformSupportContact;
   readonly resources: readonly TenantLimitRow[];
   readonly features: readonly TenantFeatureRow[];
   readonly addons: readonly TenantLimitAddon[];
@@ -459,10 +477,17 @@ export interface PlanDetail {
   }[];
   readonly features: readonly { readonly featureKey: string; readonly enabled: boolean }[];
   readonly tenantCount: number;
+  /**
+   * Tài nguyên/tính năng KHÔNG khai báo rõ trong gói đều không giới hạn / bật (thay vì rơi xuống mặc định hệ thống). Gói
+   * `full` của tenant đang chạy có cờ này; cờ của `full` không đổi được.
+   */
+  readonly unlimitedByDefault: boolean;
 }
 
 export interface SavePlanRequest {
   readonly key?: string;
+  /** Bỏ qua (giữ nguyên) khi không gửi; gói `full` không đổi được. */
+  readonly unlimitedByDefault?: boolean;
   readonly name: string;
   readonly description?: string | null;
   readonly status?: 'active' | 'archived';
@@ -501,6 +526,93 @@ export type SetPlatformSupportContactRequest = Partial<Omit<PlatformSupportConta
  */
 export type SubscriptionState = 'none' | 'active' | 'trial' | 'trial_expired';
 
+/**
+ * Việc làm khi hết hạn dùng thử (cấu hình mặc định hệ thống, ghi đè theo tenant):
+ *  - `warn` (mặc định): chỉ hiển thị cảnh báo;
+ *  - `block_create`: chặn mọi thao tác tạo mới đi qua `check` (402, code `TENANT_TRIAL_EXPIRED`);
+ *  - `fallback_plan`: dùng hạn mức/tính năng của gói `fallbackPlanKey` thay cho gói đang gắn.
+ */
+export type TrialExpiredPolicy = 'warn' | 'block_create' | 'fallback_plan';
+
+/** Cấu hình hành vi của tenant. Mỗi trường `null` = theo mặc định hệ thống. */
+export interface TenantLimitSettingsOverride {
+  readonly warnPercent: number | null;
+  readonly onTrialExpired: TrialExpiredPolicy | null;
+  readonly fallbackPlanKey: string | null;
+  /** Văn bản nối thêm vào thông báo 402/403 của tenant này (ví dụ "Liên hệ chị Lan: 09xx"). */
+  readonly customLimitMessage: string | null;
+}
+
+/** Thân `PUT /tenants/:tenantId/limit-settings`; mọi trường tuỳ chọn, `null` = theo mặc định hệ thống. */
+export type SetTenantLimitSettingsRequest = Partial<TenantLimitSettingsOverride>;
+
+/** Cấu hình hành vi mặc định toàn hệ thống. */
+export interface PlatformLimitSettings {
+  readonly warnPercent: number;
+  readonly onTrialExpired: TrialExpiredPolicy;
+  readonly fallbackPlanKey: string | null;
+  /** `false` khi chưa có dòng nào trong bảng (đang dùng giá trị khởi tạo). */
+  readonly isCustom: boolean;
+  readonly updatedAt: string | null;
+}
+
+/** Mặc định hệ thống sửa được: hạn mức, tính năng và hành vi. Thứ tự: ghi đè tenant > gói > cái này > hằng khởi tạo. */
+export interface PlatformLimitDefaults {
+  readonly resources: readonly {
+    readonly resourceKey: string;
+    readonly mode: LimitMode;
+    readonly limitValue: number | null;
+    readonly enforcement: LimitEnforcementPolicy;
+    readonly overageUnitPrice: number | null;
+    /** `false`: chưa có dòng, đang là hằng khởi tạo của danh mục. */
+    readonly isCustom: boolean;
+    readonly updatedAt: string | null;
+  }[];
+  readonly features: readonly {
+    readonly featureKey: string;
+    readonly enabled: boolean;
+    readonly isCustom: boolean;
+    readonly updatedAt: string | null;
+  }[];
+  readonly settings: PlatformLimitSettings;
+}
+
+/**
+ * Thân `PUT /api/platform/v1/limits/defaults`: sửa từng phần. Dòng `reset: true` xoá dòng tuỳ chỉnh (về hằng khởi tạo).
+ */
+export interface SetPlatformLimitDefaultsRequest {
+  readonly resources?: readonly (
+    | { readonly resourceKey: string; readonly reset: true }
+    | {
+        readonly resourceKey: string;
+        readonly mode: LimitMode;
+        readonly limitValue?: number | null;
+        readonly enforcement?: LimitEnforcementPolicy;
+        readonly overageUnitPrice?: number | null;
+      }
+  )[];
+  readonly features?: readonly (
+    | { readonly featureKey: string; readonly reset: true }
+    | { readonly featureKey: string; readonly enabled: boolean }
+  )[];
+  readonly settings?: {
+    readonly warnPercent?: number;
+    readonly onTrialExpired?: TrialExpiredPolicy;
+    readonly fallbackPlanKey?: string | null;
+  };
+}
+
+/** Liên hệ riêng của một tenant: trường `null` thì lấy của hệ thống. */
+export type TenantSupportContactOverride = Omit<PlatformSupportContact, 'updatedAt'>;
+
+/** `GET/PUT/DELETE /tenants/:tenantId/support-contact`. */
+export interface TenantSupportContactView {
+  /** Ghi đè riêng của tenant; `null` khi chưa có. */
+  readonly override: (TenantSupportContactOverride & { readonly updatedAt: string | null }) | null;
+  /** Bản đã gộp (trường của tenant, thiếu thì lấy của hệ thống) mà người dùng công ty nhìn thấy. */
+  readonly effective: PlatformSupportContact;
+}
+
 /** Tenant admin xem hạn mức và mức dùng của chính công ty mình (chỉ đọc). */
 export interface TenantOwnLimitsView {
   readonly planName: string | null;
@@ -508,8 +620,14 @@ export interface TenantOwnLimitsView {
   /** Số ngày còn lại của dùng thử (làm tròn lên, tối thiểu 0); `null` khi không dùng thử. */
   readonly daysLeft: number | null;
   readonly subscriptionState: SubscriptionState;
-  /** Thông tin liên hệ quản trị để hiện khi bị chặn hoặc hết dùng thử. */
+  /** Thông tin liên hệ quản trị (đã gộp ghi đè theo tenant) để hiện khi bị chặn hoặc hết dùng thử. */
   readonly contact: PlatformSupportContact;
+  /** Ngưỡng cảnh báo (%) của tenant này; giao diện tô vàng từ ngưỡng này (đã áp trong `state`). */
+  readonly warnPercent: number;
+  /** Việc làm khi hết dùng thử (đã gộp mặc định hệ thống). */
+  readonly onTrialExpired: TrialExpiredPolicy;
+  /** Văn bản super admin đặt riêng cho tenant này, đã nối vào thông báo 402/403. */
+  readonly customLimitMessage: string | null;
   readonly resources: readonly {
     readonly resourceKey: string;
     readonly label: string;
@@ -533,12 +651,17 @@ export function limitFeature(key: string): FeatureDefinition | undefined {
 }
 
 /** Trạng thái của mức dùng so với hạn mức hiệu lực. */
-export function limitState(used: number, limit: Pick<EffectiveLimit, 'mode' | 'limitValue'>): TenantLimitUsage['state'] {
+export function limitState(
+  used: number,
+  limit: Pick<EffectiveLimit, 'mode' | 'limitValue'>,
+  /** Ngưỡng cảnh báo (%) của tenant; mặc định `LIMIT_WARN_PERCENT` (cấu hình được ở super admin). */
+  warnPercent: number = LIMIT_WARN_PERCENT,
+): TenantLimitUsage['state'] {
   if (limit.mode === 'unlimited' || limit.limitValue === null) return 'unlimited';
   if (limit.limitValue <= 0) return used > 0 ? 'exceeded' : limit.mode === 'blocked' ? 'exceeded' : 'ok';
   const percent = (used / limit.limitValue) * 100;
   if (percent >= 100) return 'exceeded';
-  return percent >= LIMIT_WARN_PERCENT ? 'warning' : 'ok';
+  return percent >= warnPercent ? 'warning' : 'ok';
 }
 
 /** Tạo thông báo tiếng Việt khi vượt hạn mức. */
@@ -568,4 +691,97 @@ export function featureDisabledMessage(definition: Pick<FeatureDefinition, 'labe
     `Tính năng "${definition.label}" chưa được bật cho công ty. ` +
     'Hãy liên hệ quản trị hệ thống để nâng gói hoặc bật tính năng này.'
   );
+}
+
+/** Thông báo tiếng Việt khi hết hạn dùng thử và tenant được cấu hình chặn tạo mới (`block_create`). */
+export function trialExpiredMessage(): string {
+  return (
+    'Gói dùng thử của công ty đã hết hạn nên chưa thể tạo mới. ' +
+    'Hãy liên hệ quản trị hệ thống để chuyển sang gói chính thức.'
+  );
+}
+
+/** `GET /plans/:planId/tenants`: tenant đang dùng gói. */
+export interface PlanTenantRef {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly trialEndsAt: string | null;
+}
+
+/** Thân `POST /plans/:planId/preview` là `SavePlanRequest` (gói chưa lưu). */
+export interface PlanPreviewResult {
+  readonly planId: string;
+  readonly tenants: readonly {
+    readonly tenantId: string;
+    readonly slug: string;
+    readonly name: string;
+    /** Tài nguyên sẽ vượt hạn mức mới (mức dùng thật) nếu lưu. Tenant có ghi đè cho tài nguyên đó không bị tính. */
+    readonly exceeded: readonly {
+      readonly resourceKey: string;
+      readonly used: number;
+      readonly newLimitValue: number | null;
+      readonly newMode: LimitMode;
+      readonly newEnforcement: LimitEnforcementPolicy;
+    }[];
+    /** Tính năng sẽ bị tắt so với hiện tại. */
+    readonly featuresDisabled: readonly string[];
+  }[];
+}
+
+/** Thân `POST /plans/:planId/clone`. */
+export interface ClonePlanRequest {
+  readonly key: string;
+  readonly name?: string;
+}
+
+/** Thân `POST /plans/:planId/assign`. */
+export interface AssignPlanRequest {
+  readonly tenantIds: readonly string[];
+  readonly trialEndsAt?: string | null;
+}
+
+export interface AssignPlanResult {
+  readonly assigned: readonly string[];
+  readonly failed: readonly { readonly tenantId: string; readonly reason: string }[];
+}
+
+/** `DELETE /tenants/:tenantId/overrides`: đã xoá những ghi đè nào. */
+export interface ClearTenantOverridesResult {
+  readonly removedLimits: readonly string[];
+  readonly removedFeatures: readonly string[];
+  readonly view: TenantLimitsAdminView;
+}
+
+/** `GET /api/platform/v1/usage-overview?month=YYYY-MM` (chỉ super admin): mức dùng và ước tính phí mọi tenant đang hoạt động. */
+export interface UsageOverview {
+  /** Tháng (YYYY-MM, giờ Việt Nam) mà tài nguyên theo tháng và ước tính phí tính cho. */
+  readonly periodKey: string;
+  /** Tháng quá khứ: tài nguyên TỔNG (người dùng, dự án đang có...) vẫn đếm ở hiện tại; ghi chú để giao diện nói rõ. */
+  readonly note: string | null;
+  readonly generatedAt: string;
+  readonly tenants: readonly UsageOverviewTenant[];
+}
+
+export interface UsageOverviewTenant {
+  readonly tenantId: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly status: string;
+  readonly planKey: string | null;
+  readonly planName: string | null;
+  readonly subscriptionState: SubscriptionState;
+  readonly trialEndsAt: string | null;
+  readonly daysLeft: number | null;
+  readonly resources: readonly {
+    readonly resourceKey: string;
+    readonly used: number;
+    readonly overage: number;
+    readonly limitValue: number | null;
+    readonly mode: LimitMode;
+    readonly state: TenantLimitUsage['state'];
+  }[];
+  readonly estimate: TenantBillingEstimate;
+  /** Có khi không đếm được tenant này (quá 5 giây hoặc lỗi); khi đó `resources` rỗng. */
+  readonly error?: string;
 }

@@ -57,9 +57,13 @@ export class TenantUsageService {
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
-  /** Mức dùng của một tài nguyên. Tài nguyên Platform không đếm trả `used: 0`. */
-  usage(tenantId: string, resourceKey: string): Promise<UsageValue> {
-    const key = `${tenantId}\u0000${resourceKey}`;
+  /**
+   * Mức dùng của một tài nguyên. Tài nguyên Platform không đếm trả `used: 0`. `at` chọn tháng cho tài nguyên theo tháng
+   * (mặc định tháng hiện tại giờ Việt Nam); tài nguyên tổng luôn đếm ở hiện tại.
+   */
+  usage(tenantId: string, resourceKey: string, at?: Date): Promise<UsageValue> {
+    const month = vietnamMonth(at ?? this.clock());
+    const key = `${tenantId}\u0000${resourceKey}\u0000${month.key}`;
     const now = this.clock().getTime();
     const cached = this.cache.get(key);
     if (cached && now - cached.at < CACHE_TTL_MS) return cached.value;
@@ -67,7 +71,7 @@ export class TenantUsageService {
       for (const [entryKey, entry] of this.cache) if (now - entry.at >= CACHE_TTL_MS) this.cache.delete(entryKey);
       if (this.cache.size >= CACHE_MAX_ENTRIES) this.cache.clear();
     }
-    const value = this.measure(tenantId, resourceKey);
+    const value = this.measure(tenantId, resourceKey, month);
     this.cache.set(key, { at: now, value });
     // Lỗi không được giữ trong cache: lần sau đếm lại.
     value.catch(() => {
@@ -82,8 +86,7 @@ export class TenantUsageService {
     for (const key of this.cache.keys()) if (key.startsWith(`${tenantId}\u0000`)) this.cache.delete(key);
   }
 
-  private async measure(tenantId: string, resourceKey: string): Promise<UsageValue> {
-    const month = vietnamMonth(this.clock());
+  private async measure(tenantId: string, resourceKey: string, month: { key: string; start: Date; end: Date }): Promise<UsageValue> {
     const pool = await this.database.pool(tenantId);
     const count = async (text: string, values: unknown[] = []): Promise<number> => {
       const result = await pool.query(text, values);

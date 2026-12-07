@@ -5,6 +5,7 @@ import {
   limitBlockedMessage,
   limitExceededMessage,
   limitResource,
+  trialExpiredMessage,
 } from '@enterprise-platform/contracts-tenancy';
 import type { AddonDetailRow } from './tenant-limits.js';
 import { vietnamDate } from './tenant-limits.js';
@@ -17,34 +18,43 @@ import { vietnamMonth } from './tenant-usage.js';
  *  - `limited` + `hard`: chặn khi `used + adding` vượt hạn mức.
  *  - `limited` + `soft`: luôn cho, ghi nhận `overageAfter` (phần vượt sau khi thêm) để tính phí.
  */
-export function evaluateLimitCheck(limit: EffectiveLimit, used: number, adding: number): LimitCheckResponse {
+export function evaluateLimitCheck(
+  limit: EffectiveLimit,
+  used: number,
+  adding: number,
+  options: { readonly trialBlocked?: boolean; readonly customMessage?: string | null } = {},
+): LimitCheckResponse {
   const definition = limitResource(limit.resourceKey);
   const label = { label: definition?.label ?? limit.resourceKey, unit: definition?.unit ?? '', period: definition?.period ?? 'total' } as const;
   const base = { resourceKey: limit.resourceKey, limit, used, adding } as const;
+  const refuse = (code: 'TENANT_LIMIT_EXCEEDED' | 'TENANT_TRIAL_EXPIRED', message: string, overageAfter = 0): LimitCheckResponse => ({
+    ...base,
+    allowed: false,
+    overageAfter,
+    code,
+    message: withCustomMessage(message, options.customMessage),
+  });
+
+  // Hết dùng thử và tenant cấu hình `block_create`: chặn mọi lần tạo mới, kể cả tài nguyên không giới hạn.
+  if (options.trialBlocked && adding > 0) return refuse('TENANT_TRIAL_EXPIRED', trialExpiredMessage());
 
   if (limit.mode === 'unlimited' || limit.limitValue === null) return { ...base, allowed: true, overageAfter: 0 };
 
   if (limit.mode === 'blocked') {
     if (adding <= 0) return { ...base, allowed: true, overageAfter: 0 };
-    return {
-      ...base,
-      allowed: false,
-      overageAfter: 0,
-      code: 'TENANT_LIMIT_EXCEEDED',
-      message: limitBlockedMessage(label),
-    };
+    return refuse('TENANT_LIMIT_EXCEEDED', limitBlockedMessage(label));
   }
 
   const after = used + adding;
   const overageAfter = Math.max(0, after - limit.limitValue);
   if (overageAfter === 0 || limit.enforcement === 'soft') return { ...base, allowed: true, overageAfter };
-  return {
-    ...base,
-    allowed: false,
-    overageAfter,
-    code: 'TENANT_LIMIT_EXCEEDED',
-    message: limitExceededMessage(label, limit.limitValue, used),
-  };
+  return refuse('TENANT_LIMIT_EXCEEDED', limitExceededMessage(label, limit.limitValue, used), overageAfter);
+}
+
+/** Nối văn bản super admin đặt riêng cho tenant vào thông báo chặn. */
+export function withCustomMessage(message: string, custom: string | null | undefined): string {
+  const extra = custom?.trim();
+  return extra ? `${message} ${extra}` : message;
 }
 
 export interface BillingEstimateInput {

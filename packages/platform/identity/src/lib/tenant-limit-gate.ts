@@ -6,7 +6,7 @@ import {
   limitResource,
 } from '@enterprise-platform/contracts-tenancy';
 import { BadRequestException } from '@nestjs/common';
-import { evaluateLimitCheck } from './tenant-limit-check.js';
+import { evaluateLimitCheck, withCustomMessage } from './tenant-limit-check.js';
 import { resolveEffectiveFeatures, resolveEffectiveLimits, type TenantLimitsService } from './tenant-limits.js';
 import type { TenantUsageService } from './tenant-usage.js';
 
@@ -34,7 +34,10 @@ export class TenantLimitGate {
     if (!limit) return null;
     // Không giới hạn thì khỏi đếm: tạo hàng loạt không tốn thêm truy vấn.
     const used = limit.mode === 'unlimited' ? 0 : (await this.usage.usage(tenantId, limit.resourceKey)).used;
-    return evaluateLimitCheck(limit, used, adding);
+    return evaluateLimitCheck(limit, used, adding, {
+      trialBlocked: snapshot.policy.trialBlocked,
+      customMessage: snapshot.policy.customLimitMessage,
+    });
   }
 
   /** `null` khi tenant không tồn tại. */
@@ -50,7 +53,7 @@ export class TenantLimitGate {
       enabled: effective.enabled,
       source: effective.source,
       expiresAt: effective.expiresAt,
-      ...(effective.enabled ? {} : { code: 'TENANT_FEATURE_DISABLED' as const, message: featureDisabledMessage(definition) }),
+      ...(effective.enabled ? {} : { code: 'TENANT_FEATURE_DISABLED' as const, message: withCustomMessage(featureDisabledMessage(definition), snapshot.policy.customLimitMessage) }),
     };
   }
 }

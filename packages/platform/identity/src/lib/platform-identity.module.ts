@@ -10,10 +10,20 @@ import { TenantLimitsService } from './tenant-limits.js';
 import { TenantLimitGate } from './tenant-limit-gate.js';
 import { TenantLimitsAdminController } from './tenant-limits-admin.controller.js';
 import { TenantLimitsAdminService } from './tenant-limits-admin.js';
+import { PlatformLimitConfigService } from './tenant-limits-config.js';
+import { TenantPlansAdminService } from './tenant-plans-admin.js';
 import { TenantUsageService } from './tenant-usage.js';
+import { UsageOverviewService } from './tenant-usage-overview.js';
 import { TenantCoreAccess } from './tenant-core-access.js';
 import { DesktopDevicesController } from './desktop-devices.controller.js';
 import { DesktopDevicesService } from './desktop-devices.js';
+
+function platformPool(name: string, max: number) {
+  return createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
+    max,
+    application_name: `enterprise-platform:${name}`,
+  });
+}
 
 @Module({
   controllers: [
@@ -50,11 +60,24 @@ import { DesktopDevicesService } from './desktop-devices.js';
     inject: [TenantLimitsService, TenantUsageService],
     useFactory: (limits: TenantLimitsService, usage: TenantUsageService) => new TenantLimitGate(limits, usage),
   }, {
+    provide: PlatformLimitConfigService,
+    useFactory: () => new PlatformLimitConfigService(platformPool('tenant-limits-config-api', 2)),
+  }, {
     provide: TenantLimitsAdminService,
+    inject: [TenantLimitsService, TenantUsageService, PlatformLimitConfigService],
+    useFactory: (limits: TenantLimitsService, usage: TenantUsageService, config: PlatformLimitConfigService) =>
+      new TenantLimitsAdminService(platformPool('tenant-limits-admin-api', 3), limits, usage, config),
+  }, {
+    provide: TenantPlansAdminService,
     inject: [TenantLimitsService, TenantUsageService],
-    useFactory: (limits: TenantLimitsService, usage: TenantUsageService) => new TenantLimitsAdminService(createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
-      max: 3, application_name: 'enterprise-platform:tenant-limits-admin-api',
-    }), limits, usage),
+    useFactory: (limits: TenantLimitsService, usage: TenantUsageService) =>
+      new TenantPlansAdminService(platformPool('tenant-plans-admin-api', 2), limits, usage),
+  }, {
+    // Tổng hợp mức dùng mọi tenant: đếm 3 tenant cùng lúc, 5 giây mỗi tenant, cache 60 giây.
+    provide: UsageOverviewService,
+    inject: [TenantLimitsService, TenantUsageService],
+    useFactory: (limits: TenantLimitsService, usage: TenantUsageService) =>
+      new UsageOverviewService(platformPool('usage-overview-api', 2), limits, usage),
   }],
   exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService],
 })

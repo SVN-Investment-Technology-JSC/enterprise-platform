@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { type createPostgresPool, inTransaction, type PostgresClient } from '@enterprise-platform/adapter-database';
+import { type createPostgresPool, inTransaction } from '@enterprise-platform/adapter-database';
 import {
   type EffectiveLimit,
-  type PlanDetail,
-  type PlatformSupportContact,
+  type ClearTenantOverridesResult,
   type TenantFeatureRow,
   type TenantLimitAddon,
   type TenantLimitRow,
@@ -12,25 +11,24 @@ import {
   type TenantOwnLimitsView,
   LIMIT_FEATURES,
   LIMIT_RESOURCES,
-  limitFeature,
   limitResource,
   limitState,
 } from '@enterprise-platform/contracts-tenancy';
-import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { estimateBilling } from './tenant-limit-check.js';
 import {
   type AddonInput,
   type FeatureOverrideInput,
   type LimitOverrideInput,
-  type PlanInput,
-  type SupportContactInput,
   type SubscriptionInput,
+  type TenantSettingsInput,
 } from './tenant-limits-input.js';
+import { applySubscription, audit } from './tenant-limits-db.js';
+import type { PlatformLimitConfigService } from './tenant-limits-config.js';
 import {
   isUuid,
   resolveEffectiveFeatures,
   resolveEffectiveLimits,
-  subscriptionState,
   trialDaysLeft,
   toIso,
   toPrice,
@@ -55,6 +53,7 @@ export class TenantLimitsAdminService {
     private readonly pool: Pool,
     private readonly limits: TenantLimitsService,
     private readonly usage: TenantUsageService,
+    private readonly config: PlatformLimitConfigService,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -69,8 +68,9 @@ export class TenantLimitsAdminService {
   async adminView(tenantId: string): Promise<TenantLimitsAdminView> {
     const snapshot = await this.requireSnapshot(tenantId);
     const effective = resolveEffectiveLimits(snapshot);
-    const usages = await this.usages(tenantId, effective);
+    const usages = await this.usages(tenantId, effective, snapshot.policy.warnPercent);
     const features = resolveEffectiveFeatures(snapshot);
+    const [settingsOverride, contactView] = await Promise.all([this.config.tenantSettings(tenantId), this.config.tenantContactView(tenantId)]);
 
     const resources: TenantLimitRow[] = LIMIT_RESOURCES.map((definition) => {
       const limit = effective.find((item) => item.resourceKey === definition.key) as EffectiveLimit;
@@ -124,8 +124,16 @@ export class TenantLimitsAdminService {
         planName: snapshot.subscription.planName,
         status: snapshot.subscription.status,
         trialEndsAt: snapshot.subscription.trialEndsAt,
-        subscriptionState: subscriptionState(snapshot.subscription, snapshot.now),
+        subscriptionState: snapshot.policy.subscriptionState,
       },
+      warnPercent: snapshot.policy.warnPercent,
+      onTrialExpired: snapshot.policy.onTrialExpired,
+      fallbackPlanKey: snapshot.policy.fallbackPlanKey,
+      customLimitMessage: snapshot.policy.customLimitMessage,
+      fallbackApplied: snapshot.policy.fallbackApplied,
+      settingsOverride,
+      supportContactOverride: contactView.override,
+      supportContact: contactView.effective,
       resources,
       features: featureRows,
       addons: snapshot.allAddons.map(toAddon),
@@ -144,15 +152,18 @@ export class TenantLimitsAdminService {
     const effective = resolveEffectiveLimits(snapshot);
     const definitions = LIMIT_RESOURCES.filter((item) => item.enforced && visible(item.moduleKey));
     const usages = includeResources
-      ? await this.usages(tenantId, effective.filter((limit) => definitions.some((item) => item.key === limit.resourceKey)))
+      ? await this.usages(tenantId, effective.filter((limit) => definitions.some((item) => item.key === limit.resourceKey)), snapshot.policy.warnPercent)
       : new Map<string, TenantLimitUsage>();
     const features = resolveEffectiveFeatures(snapshot);
     return {
       planName: snapshot.subscription.planName,
       trialEndsAt: snapshot.subscription.trialEndsAt,
       daysLeft: trialDaysLeft(snapshot.subscription.trialEndsAt, snapshot.now),
-      subscriptionState: subscriptionState(snapshot.subscription, snapshot.now),
-      contact: await this.supportContact(),
+      subscriptionState: snapshot.policy.subscriptionState,
+      contact: await this.config.effectiveContact(tenantId),
+      warnPercent: snapshot.policy.warnPercent,
+      onTrialExpired: snapshot.policy.onTrialExpired,
+      customLimitMessage: snapshot.policy.customLimitMessage,
       resources: includeResources
         ? definitions.map((definition) => {
             const limit = effective.find((item) => item.resourceKey === definition.key) as EffectiveLimit;
@@ -300,197 +311,49 @@ export class TenantLimitsAdminService {
   /** Gắn gói cho tenant (hoặc bỏ gói khi `planKey = null`), kèm ngày hết dùng thử. */
   async setSubscription(tenantId: string, input: SubscriptionInput, actorId: string): Promise<TenantLimitsAdminView> {
     await this.requireTenant(tenantId);
-    await inTransaction(this.pool, async (client) => {
-      let planId: string | null = null;
-      if (input.planKey !== null) {
-        const plan = await client.query(`SELECT id FROM subscription_schema.plans WHERE key = $1 AND status = 'active'`, [input.planKey]);
-        if (!plan.rowCount) throw new BadRequestException({ code: 'PLAN_NOT_FOUND', message: 'Gói không tồn tại hoặc đã lưu trữ.' });
-        planId = (plan.rows[0] as { id: string }).id;
-      }
-      const before = await client.query(
-        `SELECT p.key AS plan_key, s.status, s.trial_ends_at FROM subscription_schema.subscriptions s
-           LEFT JOIN subscription_schema.plans p ON p.id = s.plan_id WHERE s.tenant_id = $1 FOR UPDATE OF s`,
-        [tenantId],
-      );
-      const status = input.trialEndsAt ? 'trial' : 'active';
-      await client.query(
-        `INSERT INTO subscription_schema.subscriptions (id, tenant_id, plan_id, status, starts_at, trial_ends_at)
-         VALUES ($1, $2, $3, $4, now(), $5)
-         ON CONFLICT (tenant_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, status = EXCLUDED.status, trial_ends_at = EXCLUDED.trial_ends_at`,
-        [randomUUID(), tenantId, planId, status, input.trialEndsAt],
-      );
-      const prior = before.rows[0] as { plan_key: string | null; status: string; trial_ends_at: Date | string | null } | undefined;
-      await audit(client, actorId, tenantId, 'tenant.subscription.set', {
-        before: prior ? { planKey: prior.plan_key, status: prior.status, trialEndsAt: toIso(prior.trial_ends_at) } : null,
-        after: { planKey: input.planKey, status, trialEndsAt: input.trialEndsAt },
-      });
-    });
+    await inTransaction(this.pool, (client) => applySubscription(client, tenantId, input, actorId));
     return this.adminView(tenantId);
   }
 
-  // --- Thông tin liên hệ quản trị ----------------------------------------------------------------------------------
-
-  /** Chưa cấu hình (hoặc DB chưa có bảng) thì mọi trường là `null`. */
-  async supportContact(): Promise<PlatformSupportContact> {
-    try {
-      const result = await this.pool.query(
-        `SELECT display_name, phone, email, zalo, website, working_hours, message, updated_at
-           FROM subscription_schema.platform_support_contact WHERE id = 1`,
-      );
-      return toContact(result.rows[0]);
-    } catch (error) {
-      if ((error as { code?: string }).code === '42P01') return toContact(undefined);
-      throw error;
-    }
+  /** Cấu hình riêng của tenant (ngưỡng cảnh báo, việc làm khi hết dùng thử, gói dự phòng, thông báo riêng). */
+  async setSettings(tenantId: string, input: TenantSettingsInput, actorId: string): Promise<TenantLimitsAdminView> {
+    await this.config.setTenantSettings(tenantId, input, actorId);
+    return this.adminView(tenantId);
   }
 
-  async setSupportContact(input: SupportContactInput, actorId: string): Promise<PlatformSupportContact> {
-    await inTransaction(this.pool, async (client) => {
-      const before = await client.query(
-        `SELECT display_name, phone, email, zalo, website, working_hours, message, updated_at
-           FROM subscription_schema.platform_support_contact WHERE id = 1 FOR UPDATE`,
+  async clearSettings(tenantId: string, actorId: string): Promise<TenantLimitsAdminView> {
+    await this.config.clearTenantSettings(tenantId, actorId);
+    return this.adminView(tenantId);
+  }
+
+  /** Xoá hết ghi đè hạn mức và tính năng của tenant (về hẳn theo gói); trả danh sách đã xoá. Gói mua thêm không bị xoá. */
+  async clearOverrides(tenantId: string, actorId: string): Promise<ClearTenantOverridesResult> {
+    await this.requireTenant(tenantId);
+    const removed = await inTransaction(this.pool, async (client) => {
+      const limits = await client.query(
+        `DELETE FROM subscription_schema.tenant_limit_overrides WHERE tenant_id = $1 RETURNING resource_key, mode, limit_value, enforcement, overage_unit_price, expires_at, note`,
+        [tenantId],
       );
-      await client.query(
-        `INSERT INTO subscription_schema.platform_support_contact
-           (id, display_name, phone, email, zalo, website, working_hours, message, updated_by, updated_at)
-         VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, now())
-         ON CONFLICT (id) DO UPDATE SET
-           display_name = EXCLUDED.display_name, phone = EXCLUDED.phone, email = EXCLUDED.email, zalo = EXCLUDED.zalo,
-           website = EXCLUDED.website, working_hours = EXCLUDED.working_hours, message = EXCLUDED.message,
-           updated_by = EXCLUDED.updated_by, updated_at = now()`,
-        [input.displayName, input.phone, input.email, input.zalo, input.website, input.workingHours, input.message, actorId],
+      const features = await client.query(
+        `DELETE FROM subscription_schema.tenant_feature_overrides WHERE tenant_id = $1 RETURNING feature_key, enabled, expires_at, note`,
+        [tenantId],
       );
-      const prior = before.rows[0] ? toContact(before.rows[0]) : null;
-      await audit(client, actorId, null, 'platform.support-contact.set', {
-        before: prior ? { ...prior, updatedAt: undefined } : null,
-        after: input,
+      await audit(client, actorId, tenantId, 'tenant.overrides.cleared', {
+        before: {
+          limits: limits.rows.map((row) => ({ resourceKey: (row as { resource_key: string }).resource_key, ...overrideAudit(row) })),
+          features: features.rows.map((row) => ({ featureKey: (row as { feature_key: string }).feature_key, ...featureAudit(row) })),
+        },
+        after: null,
       });
+      return {
+        removedLimits: limits.rows.map((row) => (row as { resource_key: string }).resource_key),
+        removedFeatures: features.rows.map((row) => (row as { feature_key: string }).feature_key),
+      };
     });
-    return this.supportContact();
-  }
-
-  // --- Gói dịch vụ -------------------------------------------------------------------------------------------------
-
-  async listPlans(): Promise<PlanDetail[]> {
-    return this.loadPlans();
-  }
-
-  async getPlan(planId: string): Promise<PlanDetail> {
-    const [plan] = await this.loadPlans(planId);
-    if (!plan) throw new NotFoundException({ code: 'PLAN_NOT_FOUND', message: 'Không tìm thấy gói.' });
-    return plan;
-  }
-
-  async createPlan(input: PlanInput, actorId: string): Promise<PlanDetail> {
-    if (!input.key) throw new BadRequestException({ code: 'INVALID_INPUT', message: 'Mã gói bắt buộc.' });
-    const id = randomUUID();
-    try {
-      await inTransaction(this.pool, async (client) => {
-        await client.query(
-          `INSERT INTO subscription_schema.plans (id, key, name, description, version, status) VALUES ($1, $2, $3, $4, 1, $5)`,
-          [id, input.key, input.name, input.description, input.status],
-        );
-        await writePlanChildren(client, id, input);
-        await audit(client, actorId, null, 'plan.created', { planId: id, key: input.key, before: null, after: planAudit(input) });
-      });
-    } catch (error) {
-      if ((error as { code?: string }).code === '23505') {
-        throw new ConflictException({ code: 'PLAN_KEY_EXISTS', message: 'Mã gói đã tồn tại.' });
-      }
-      throw error;
-    }
-    return this.getPlan(id);
-  }
-
-  async updatePlan(planId: string, input: PlanInput, actorId: string): Promise<PlanDetail> {
-    if (!isUuid(planId)) throw new NotFoundException({ code: 'PLAN_NOT_FOUND', message: 'Không tìm thấy gói.' });
-    const current = await this.getPlan(planId);
-    if (input.key && input.key !== current.key) {
-      throw new BadRequestException({ code: 'INVALID_INPUT', message: 'Không đổi được mã gói; tạo gói mới nếu cần.' });
-    }
-    await inTransaction(this.pool, async (client) => {
-      const locked = await client.query(`SELECT id FROM subscription_schema.plans WHERE id = $1 FOR UPDATE`, [planId]);
-      if (!locked.rowCount) throw new NotFoundException({ code: 'PLAN_NOT_FOUND', message: 'Không tìm thấy gói.' });
-      await client.query(
-        `UPDATE subscription_schema.plans SET name = $2, description = $3, status = $4, version = version + 1, updated_at = now()
-          WHERE id = $1`,
-        [planId, input.name, input.description, input.status],
-      );
-      await client.query(`DELETE FROM subscription_schema.plan_limits WHERE plan_id = $1`, [planId]);
-      await client.query(`DELETE FROM subscription_schema.plan_features WHERE plan_id = $1`, [planId]);
-      await writePlanChildren(client, planId, input);
-      await audit(client, actorId, null, 'plan.updated', {
-        planId,
-        key: current.key,
-        before: planAudit(current),
-        after: planAudit(input),
-      });
-    });
-    return this.getPlan(planId);
+    return { ...removed, view: await this.adminView(tenantId) };
   }
 
   // --- nội bộ -----------------------------------------------------------------------------------------------------
-
-  private async loadPlans(planId?: string): Promise<PlanDetail[]> {
-    const where = planId ? 'WHERE p.id = $1' : '';
-    const values = planId ? [planId] : [];
-    if (planId && !isUuid(planId)) return [];
-    const plans = await this.pool.query<{
-      id: string;
-      key: string;
-      name: string;
-      description: string | null;
-      version: number;
-      status: 'active' | 'archived';
-      tenant_count: number;
-    }>(
-      `SELECT p.id, p.key, p.name, p.description, p.version, p.status,
-              (SELECT count(*)::int FROM subscription_schema.subscriptions s WHERE s.plan_id = p.id) AS tenant_count
-         FROM subscription_schema.plans p ${where} ORDER BY p.key`,
-      values,
-    );
-    if (!plans.rowCount) return [];
-    const ids = plans.rows.map((row) => row.id);
-    const [limits, features] = await Promise.all([
-      this.pool.query<{
-        plan_id: string;
-        resource_key: string;
-        mode: 'limited' | 'unlimited' | 'blocked';
-        limit_value: number;
-        enforcement: 'hard' | 'soft';
-        overage_unit_price: string | null;
-      }>(
-        `SELECT plan_id, resource_key, mode, limit_value, enforcement, overage_unit_price
-           FROM subscription_schema.plan_limits WHERE plan_id = ANY($1::uuid[]) ORDER BY resource_key`,
-        [ids],
-      ),
-      this.pool.query<{ plan_id: string; feature_key: string; enabled: boolean }>(
-        `SELECT plan_id, feature_key, enabled FROM subscription_schema.plan_features WHERE plan_id = ANY($1::uuid[]) ORDER BY feature_key`,
-        [ids],
-      ),
-    ]);
-    return plans.rows.map((plan) => ({
-      id: plan.id,
-      key: plan.key,
-      name: plan.name,
-      description: plan.description,
-      version: Number(plan.version),
-      status: plan.status === 'archived' ? 'archived' : 'active',
-      limits: limits.rows
-        .filter((row) => row.plan_id === plan.id)
-        .map((row) => ({
-          resourceKey: row.resource_key,
-          mode: row.mode,
-          limitValue: row.mode === 'limited' ? Number(row.limit_value) : null,
-          enforcement: row.enforcement,
-          overageUnitPrice: toPrice(row.overage_unit_price),
-        })),
-      features: features.rows
-        .filter((row) => row.plan_id === plan.id)
-        .map((row) => ({ featureKey: row.feature_key, enabled: row.enabled })),
-      tenantCount: Number(plan.tenant_count),
-    }));
-  }
 
   private async requireSnapshot(tenantId: string): Promise<TenantLimitsSnapshot> {
     const snapshot = await this.limits.snapshot(tenantId);
@@ -519,7 +382,7 @@ export class TenantLimitsAdminService {
   }
 
   /** Mức dùng mọi tài nguyên đã giải quyết; một tài nguyên đếm lỗi thì ghi cảnh báo và coi là 0 (không làm hỏng cả màn). */
-  private async usages(tenantId: string, effective: readonly EffectiveLimit[]): Promise<Map<string, TenantLimitUsage>> {
+  private async usages(tenantId: string, effective: readonly EffectiveLimit[], warnPercent: number): Promise<Map<string, TenantLimitUsage>> {
     const entries = await Promise.all(
       effective
         .filter((limit) => limitResource(limit.resourceKey))
@@ -534,26 +397,11 @@ export class TenantLimitsAdminService {
             this.logger.warn(`Không đếm được mức dùng ${limit.resourceKey} của tenant ${tenantId}: ${(error as Error).message}`);
           }
           const overage = limit.mode === 'limited' && limit.limitValue !== null ? Math.max(0, used - limit.limitValue) : 0;
-          return [limit.resourceKey, { resourceKey: limit.resourceKey, used, overage, state: limitState(used, limit), periodKey }];
+          return [limit.resourceKey, { resourceKey: limit.resourceKey, used, overage, state: limitState(used, limit, warnPercent), periodKey }];
         }),
     );
     return new Map(entries);
   }
-}
-
-function toContact(row: unknown): PlatformSupportContact {
-  const value = (row ?? {}) as Record<string, string | Date | null | undefined>;
-  const text = (key: string) => (typeof value[key] === 'string' ? (value[key] as string) : null);
-  return {
-    displayName: text('display_name'),
-    phone: text('phone'),
-    email: text('email'),
-    zalo: text('zalo'),
-    website: text('website'),
-    workingHours: text('working_hours'),
-    message: text('message'),
-    updatedAt: toIso(value.updated_at as Date | string | null | undefined),
-  };
 }
 
 function toAddon(row: TenantLimitsSnapshot['allAddons'][number]): TenantLimitAddon {
@@ -585,46 +433,4 @@ function overrideAudit(row: unknown) {
 function featureAudit(row: unknown) {
   const value = row as { enabled: boolean; expires_at: Date | string | null; note: string | null };
   return { enabled: value.enabled, expiresAt: toIso(value.expires_at), note: value.note };
-}
-
-function planAudit(plan: Pick<PlanInput, 'name' | 'description' | 'status' | 'limits' | 'features'> | PlanDetail) {
-  return {
-    name: plan.name,
-    description: plan.description,
-    status: plan.status,
-    limits: plan.limits,
-    features: plan.features,
-  };
-}
-
-async function writePlanChildren(client: PostgresClient, planId: string, input: PlanInput): Promise<void> {
-  for (const limit of input.limits) {
-    await client.query(
-      `INSERT INTO subscription_schema.plan_limits (id, plan_id, resource_key, limit_value, enforcement, mode, overage_unit_price)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [randomUUID(), planId, limit.resourceKey, limit.limitValue, limit.enforcement, limit.mode, limit.overageUnitPrice],
-    );
-  }
-  for (const feature of input.features) {
-    if (!limitFeature(feature.featureKey)) continue;
-    await client.query(`INSERT INTO subscription_schema.plan_features (plan_id, feature_key, enabled) VALUES ($1, $2, $3)`, [
-      planId,
-      feature.featureKey,
-      feature.enabled,
-    ]);
-  }
-}
-
-/** Ghi nhật ký trong cùng transaction với thay đổi: ghi nhật ký lỗi thì thay đổi cũng bị huỷ. */
-async function audit(
-  client: PostgresClient,
-  actorId: string,
-  tenantId: string | null,
-  action: string,
-  metadata: Record<string, unknown>,
-): Promise<void> {
-  await client.query(
-    `INSERT INTO audit_schema.audit_logs (id, actor_id, tenant_id, action, metadata) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-    [randomUUID(), actorId, tenantId, action, JSON.stringify(metadata)],
-  );
 }

@@ -14,19 +14,27 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
+import { PlatformLimitConfigService } from './tenant-limits-config.js';
 import { TenantLimitsAdminService } from './tenant-limits-admin.js';
+import { TenantPlansAdminService } from './tenant-plans-admin.js';
+import { UsageOverviewService } from './tenant-usage-overview.js';
 import {
   parseAddon,
+  parseAssign,
+  parseClonePlan,
+  parseDefaults,
   parseFeatureOverride,
   parseLimitOverride,
   parsePlan,
   parseSubscription,
   parseSupportContact,
+  parseTenantSettings,
   requireFeatureKey,
   requireResourceKey,
 } from './tenant-limits-input.js';
@@ -40,6 +48,9 @@ export class TenantLimitsAdminController {
   constructor(
     @Inject(PlatformIdentityService) private readonly identity: PlatformIdentityService,
     @Inject(TenantLimitsAdminService) private readonly admin: TenantLimitsAdminService,
+    @Inject(TenantPlansAdminService) private readonly plansAdmin: TenantPlansAdminService,
+    @Inject(PlatformLimitConfigService) private readonly config: PlatformLimitConfigService,
+    @Inject(UsageOverviewService) private readonly overview: UsageOverviewService,
   ) {}
 
   // --- Super admin -------------------------------------------------------------------------------------------------
@@ -118,33 +129,33 @@ export class TenantLimitsAdminController {
   @Get('plans')
   async plans(@Req() request: Request) {
     await this.platformAdmin(request);
-    return { plans: await this.admin.listPlans() };
+    return { plans: await this.plansAdmin.listPlans() };
   }
 
   @Get('plans/:planId')
   async plan(@Req() request: Request, @Param('planId') planId: string) {
     await this.platformAdmin(request);
-    return { plan: await this.admin.getPlan(planId) };
+    return { plan: await this.plansAdmin.getPlan(planId) };
   }
 
   @Post('plans')
   async createPlan(@Req() request: Request, @Body() body: unknown) {
     const principal = await this.platformAdmin(request);
     this.requireCsrf(request);
-    return { plan: await this.admin.createPlan(parsePlan(body), principal.userId) };
+    return { plan: await this.plansAdmin.createPlan(parsePlan(body), principal.userId) };
   }
 
   @Put('plans/:planId')
   async updatePlan(@Req() request: Request, @Param('planId') planId: string, @Body() body: unknown) {
     const principal = await this.platformAdmin(request);
     this.requireCsrf(request);
-    return { plan: await this.admin.updatePlan(planId, parsePlan(body), principal.userId) };
+    return { plan: await this.plansAdmin.updatePlan(planId, parsePlan(body), principal.userId) };
   }
 
   @Get('platform-settings/support-contact')
   async supportContact(@Req() request: Request) {
     await this.platformAdmin(request);
-    return this.admin.supportContact();
+    return this.config.systemContact();
   }
 
   /** Thay toàn bộ thông tin liên hệ (trường vắng hoặc rỗng = xoá). */
@@ -152,7 +163,107 @@ export class TenantLimitsAdminController {
   async setSupportContact(@Req() request: Request, @Body() body: unknown) {
     const principal = await this.platformAdmin(request);
     this.requireCsrf(request);
-    return this.admin.setSupportContact(parseSupportContact(body), principal.userId);
+    return this.config.setSystemContact(parseSupportContact(body), principal.userId);
+  }
+
+  @Get('limits/defaults')
+  async defaults(@Req() request: Request) {
+    await this.platformAdmin(request);
+    return this.config.defaults();
+  }
+
+  /** Sửa mặc định hệ thống từng phần (hạn mức, tính năng, hành vi); `reset: true` xoá dòng tuỳ chỉnh. */
+  @Put('limits/defaults')
+  async setDefaults(@Req() request: Request, @Body() body: unknown) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.config.setDefaults(parseDefaults(body), principal.userId);
+  }
+
+  @Put('tenants/:tenantId/limit-settings')
+  async setSettings(@Req() request: Request, @Param('tenantId') tenantId: string, @Body() body: unknown) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.admin.setSettings(tenantId, parseTenantSettings(body), principal.userId);
+  }
+
+  @Delete('tenants/:tenantId/limit-settings')
+  async clearSettings(@Req() request: Request, @Param('tenantId') tenantId: string) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.admin.clearSettings(tenantId, principal.userId);
+  }
+
+  @Get('tenants/:tenantId/support-contact')
+  async tenantContact(@Req() request: Request, @Param('tenantId') tenantId: string) {
+    await this.platformAdmin(request);
+    return this.config.tenantContactView(tenantId);
+  }
+
+  /** Liên hệ riêng của tenant; trường `null`/rỗng lấy của hệ thống. */
+  @Put('tenants/:tenantId/support-contact')
+  async setTenantContact(@Req() request: Request, @Param('tenantId') tenantId: string, @Body() body: unknown) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.config.setTenantContact(tenantId, parseSupportContact(body), principal.userId);
+  }
+
+  @Delete('tenants/:tenantId/support-contact')
+  async clearTenantContact(@Req() request: Request, @Param('tenantId') tenantId: string) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.config.clearTenantContact(tenantId, principal.userId);
+  }
+
+  /** Xoá hết ghi đè hạn mức và tính năng của tenant, về hẳn theo gói. */
+  @Delete('tenants/:tenantId/overrides')
+  async clearOverrides(@Req() request: Request, @Param('tenantId') tenantId: string) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.admin.clearOverrides(tenantId, principal.userId);
+  }
+
+  @Delete('plans/:planId')
+  async deletePlan(@Req() request: Request, @Param('planId') planId: string) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.plansAdmin.deletePlan(planId, principal.userId);
+  }
+
+  @Get('plans/:planId/tenants')
+  async planTenants(@Req() request: Request, @Param('planId') planId: string) {
+    await this.platformAdmin(request);
+    return { tenants: await this.plansAdmin.planTenants(planId) };
+  }
+
+  /** Xem trước khi lưu gói: tenant nào sẽ vượt hạn mức mới. Không ghi gì. */
+  @Post('plans/:planId/preview')
+  async previewPlan(@Req() request: Request, @Param('planId') planId: string, @Body() body: unknown) {
+    await this.platformAdmin(request);
+    return this.plansAdmin.previewPlan(planId, parsePlan(body));
+  }
+
+  @Post('plans/:planId/clone')
+  async clonePlan(@Req() request: Request, @Param('planId') planId: string, @Body() body: unknown) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    const { key, name } = parseClonePlan(body);
+    return { plan: await this.plansAdmin.clonePlan(planId, key, name, principal.userId) };
+  }
+
+  @Post('plans/:planId/assign')
+  async assignPlan(@Req() request: Request, @Param('planId') planId: string, @Body() body: unknown) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    const { tenantIds, trialEndsAt } = parseAssign(body, new Date());
+    return this.plansAdmin.assignPlan(planId, tenantIds, trialEndsAt, principal.userId);
+  }
+
+  /** Tổng hợp mức dùng và ước tính phí mọi tenant đang hoạt động (`month=YYYY-MM`, mặc định tháng này). */
+  @Get('usage-overview')
+  async usageOverview(@Req() request: Request, @Query('month') month?: string) {
+    await this.platformAdmin(request);
+    return this.overview.overview(month);
   }
 
   // --- Tenant xem của mình -----------------------------------------------------------------------------------------
@@ -167,8 +278,8 @@ export class TenantLimitsAdminController {
   /** Mọi người dùng đăng nhập của tenant (không cần quyền quản trị) đọc được, để bảng "Liên hệ quản trị" hiện cả với người bị chặn. */
   @Get('tenant/support-contact')
   async ownSupportContact(@Req() request: Request) {
-    await this.tenantUser(request);
-    return this.admin.supportContact();
+    const principal = await this.tenantUser(request);
+    return this.config.effectiveContact(principal.tenantId);
   }
 
   private async principal(request: Request): Promise<AuthenticatedPrincipal> {

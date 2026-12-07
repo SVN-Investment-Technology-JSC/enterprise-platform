@@ -2,7 +2,12 @@ import {
   type CreateTenantLimitAddonRequest,
   type LimitEnforcementPolicy,
   type LimitMode,
+  type AssignPlanRequest,
+  type ClonePlanRequest,
   type SavePlanRequest,
+  type SetPlatformLimitDefaultsRequest,
+  type SetTenantLimitSettingsRequest,
+  type TrialExpiredPolicy,
   type SetTenantFeatureOverrideRequest,
   type SetTenantLimitOverrideRequest,
   type SetPlatformSupportContactRequest,
@@ -182,6 +187,8 @@ export function parseSubscription(body: unknown, now: Date): SubscriptionInput {
 
 export interface PlanInput {
   readonly key: string | null;
+  /** `undefined` = không gửi (giữ nguyên khi sửa; `false` khi tạo). */
+  readonly unlimitedByDefault?: boolean;
   readonly name: string;
   readonly description: string | null;
   readonly status: 'active' | 'archived';
@@ -241,8 +248,12 @@ export function parsePlan(body: unknown): PlanInput {
     if (typeof row.enabled !== 'boolean') bad('Trạng thái bật/tắt của tính năng phải là true hoặc false.');
     return { featureKey, enabled: row.enabled as boolean };
   });
+  if (input.unlimitedByDefault !== undefined && typeof input.unlimitedByDefault !== 'boolean') {
+    bad('Cờ không giới hạn mặc định phải là true hoặc false.');
+  }
   return {
     key,
+    ...(input.unlimitedByDefault === undefined ? {} : { unlimitedByDefault: input.unlimitedByDefault as boolean }),
     name: (input.name as string).trim(),
     description,
     status: status as 'active' | 'archived',
@@ -300,4 +311,128 @@ export function parseSupportContact(body: unknown): SupportContactInput {
     workingHours: optionalText(input.workingHours, 'Giờ làm việc', 200),
     message: optionalText(input.message, 'Lời nhắn', 1000),
   };
+}
+
+const POLICIES: readonly TrialExpiredPolicy[] = ['warn', 'block_create', 'fallback_plan'];
+
+function parseWarnPercent(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 100) {
+    bad('Ngưỡng cảnh báo phải là số nguyên từ 1 đến 100 (%).');
+  }
+  return value as number;
+}
+
+function parsePolicy(value: unknown): TrialExpiredPolicy {
+  if (typeof value !== 'string' || !POLICIES.includes(value as TrialExpiredPolicy)) {
+    bad('Việc làm khi hết dùng thử phải là warn, block_create hoặc fallback_plan.');
+  }
+  return value as TrialExpiredPolicy;
+}
+
+function parsePlanKeyValue(value: unknown): string {
+  if (typeof value !== 'string' || !PLAN_KEY.test(value)) bad('Mã gói không hợp lệ.');
+  return value as string;
+}
+
+/** Trường vắng = giữ nguyên (`undefined`); `null` = theo mặc định hệ thống. */
+export interface TenantSettingsInput {
+  readonly warnPercent?: number | null;
+  readonly onTrialExpired?: TrialExpiredPolicy | null;
+  readonly fallbackPlanKey?: string | null;
+  readonly customLimitMessage?: string | null;
+}
+
+export function parseTenantSettings(body: unknown): TenantSettingsInput {
+  const input = record(body, 'Yêu cầu') as Partial<Record<keyof SetTenantLimitSettingsRequest, unknown>>;
+  const out: { -readonly [K in keyof TenantSettingsInput]: TenantSettingsInput[K] } = {};
+  if (input.warnPercent !== undefined) out.warnPercent = input.warnPercent === null ? null : parseWarnPercent(input.warnPercent);
+  if (input.onTrialExpired !== undefined) out.onTrialExpired = input.onTrialExpired === null ? null : parsePolicy(input.onTrialExpired);
+  if (input.fallbackPlanKey !== undefined) out.fallbackPlanKey = input.fallbackPlanKey === null ? null : parsePlanKeyValue(input.fallbackPlanKey);
+  if (input.customLimitMessage !== undefined) out.customLimitMessage = optionalText(input.customLimitMessage, 'Thông báo riêng', 500);
+  return out;
+}
+
+export interface DefaultsInput {
+  readonly resources: readonly (
+    | { readonly resourceKey: string; readonly reset: true }
+    | {
+        readonly resourceKey: string;
+        readonly reset: false;
+        readonly mode: LimitMode;
+        readonly limitValue: number;
+        readonly enforcement: LimitEnforcementPolicy;
+        readonly overageUnitPrice: number | null;
+      }
+  )[];
+  readonly features: readonly (
+    | { readonly featureKey: string; readonly reset: true }
+    | { readonly featureKey: string; readonly reset: false; readonly enabled: boolean }
+  )[];
+  readonly settings: { readonly warnPercent?: number; readonly onTrialExpired?: TrialExpiredPolicy; readonly fallbackPlanKey?: string | null };
+}
+
+export function parseDefaults(body: unknown): DefaultsInput {
+  const input = record(body, 'Yêu cầu') as Partial<Record<keyof SetPlatformLimitDefaultsRequest, unknown>>;
+  const list = (value: unknown, what: string): unknown[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) bad(`${what} không hợp lệ.`);
+    return value as unknown[];
+  };
+  const seenResources = new Set<string>();
+  const resources = list(input.resources, 'Danh sách hạn mức').map((raw) => {
+    const row = record(raw, 'Hạn mức') as Record<string, unknown>;
+    const resourceKey = requireResourceKey(row.resourceKey);
+    if (seenResources.has(resourceKey)) bad(`Hạn mức "${resourceKey}" bị khai báo hai lần.`);
+    seenResources.add(resourceKey);
+    if (row.reset === true) return { resourceKey, reset: true as const };
+    const mode = parseMode(row.mode);
+    return {
+      resourceKey,
+      reset: false as const,
+      mode,
+      limitValue: parseLimitValue(mode, row.limitValue),
+      enforcement: parseEnforcement(row.enforcement),
+      overageUnitPrice: parsePrice(row.overageUnitPrice, 'Đơn giá phần vượt'),
+    };
+  });
+  const seenFeatures = new Set<string>();
+  const features = list(input.features, 'Danh sách tính năng').map((raw) => {
+    const row = record(raw, 'Tính năng') as Record<string, unknown>;
+    const featureKey = requireFeatureKey(row.featureKey);
+    if (seenFeatures.has(featureKey)) bad(`Tính năng "${featureKey}" bị khai báo hai lần.`);
+    seenFeatures.add(featureKey);
+    if (row.reset === true) return { featureKey, reset: true as const };
+    if (typeof row.enabled !== 'boolean') bad('Trạng thái bật/tắt của tính năng phải là true hoặc false.');
+    return { featureKey, reset: false as const, enabled: row.enabled as boolean };
+  });
+  const settingsRaw = input.settings === undefined ? {} : (record(input.settings, 'Cấu hình') as Record<string, unknown>);
+  const settings: { warnPercent?: number; onTrialExpired?: TrialExpiredPolicy; fallbackPlanKey?: string | null } = {};
+  if (settingsRaw.warnPercent !== undefined) settings.warnPercent = parseWarnPercent(settingsRaw.warnPercent);
+  if (settingsRaw.onTrialExpired !== undefined) settings.onTrialExpired = parsePolicy(settingsRaw.onTrialExpired);
+  if (settingsRaw.fallbackPlanKey !== undefined) {
+    settings.fallbackPlanKey = settingsRaw.fallbackPlanKey === null ? null : parsePlanKeyValue(settingsRaw.fallbackPlanKey);
+  }
+  return { resources, features, settings };
+}
+
+export function parseClonePlan(body: unknown): { key: string; name: string | null } {
+  const input = record(body, 'Yêu cầu') as Partial<Record<keyof ClonePlanRequest, unknown>>;
+  const key = parsePlanKeyValue(input.key);
+  let name: string | null = null;
+  if (input.name !== undefined && input.name !== null) {
+    if (typeof input.name !== 'string' || !(input.name as string).trim() || (input.name as string).trim().length > 180) bad('Tên gói bắt buộc, tối đa 180 ký tự.');
+    name = (input.name as string).trim();
+  }
+  return { key, name };
+}
+
+const MAX_ASSIGN = 200;
+
+export function parseAssign(body: unknown, now: Date): { tenantIds: string[]; trialEndsAt: string | null } {
+  const input = record(body, 'Yêu cầu') as Partial<Record<keyof AssignPlanRequest, unknown>>;
+  if (!Array.isArray(input.tenantIds) || input.tenantIds.length === 0) bad('Chọn ít nhất một công ty.');
+  const ids = [...new Set(input.tenantIds as unknown[])];
+  if (ids.length > MAX_ASSIGN) bad(`Gán tối đa ${MAX_ASSIGN} công ty một lần.`);
+  if (ids.some((id) => typeof id !== 'string')) bad('Mã công ty không hợp lệ.');
+  return { tenantIds: ids as string[], trialEndsAt: parseExpiry(input.trialEndsAt, now, 'Ngày hết dùng thử') };
 }
