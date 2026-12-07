@@ -47,9 +47,6 @@
     },
     {
       "path": "../../packages/platform/identity/tsconfig.lib.json"
-    },
-    {
-      "path": "../../packages/platform/entitlement/tsconfig.lib.json"
     }
   ]
 }

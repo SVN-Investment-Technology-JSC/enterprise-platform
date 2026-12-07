@@ -8,7 +8,6 @@ import {
   ProjectService,
   type WorkspaceActor,
 } from '@enterprise-platform/module-workspace';
-import { TENANT_CORE_MIGRATIONS, tenantModuleMigrations } from '@enterprise-platform/platform-entitlement/migrations';
 import { TenantLimitGate, TenantLimitsService, TenantUsageService } from '@enterprise-platform/platform-identity';
 
 // Platform dùng mã hoá/JWT (jose, ESM) mà test này không cần.
@@ -18,6 +17,24 @@ jest.mock('jose', () => ({}));
 // limits_wsi_*.
 const integration = process.env.LIMITS_TEST_ADMIN_URL ? describe : describe.skip;
 type Pool = ReturnType<typeof createPostgresPool>;
+
+/**
+ * Migration của tenant theo thứ tự đăng ký (core, integration, workspace), đọc từ `tenant-migrations.ts` như test tích hợp của
+ * module Workspace: app Workspace không được phụ thuộc package entitlement (ranh giới scope).
+ */
+async function registeredMigrations(): Promise<string[]> {
+  const source = await readFile(resolve(process.cwd(), '../../packages/platform/entitlement/src/lib/tenant-migrations.ts'), 'utf8');
+  const pathsBetween = (from: string, to: string) => {
+    const start = source.indexOf(from);
+    const end = source.indexOf(to, start + 1);
+    return [...source.slice(start, end === -1 ? undefined : end).matchAll(/path:\s*'([^']+)'/g)].map((match) => match[1]);
+  };
+  return [
+    ...pathsBetween('export const TENANT_CORE_MIGRATIONS', 'export const TENANT_MODULE_MIGRATIONS'),
+    'tenant/0001-integration.sql',
+    ...pathsBetween('  workspace: [', '  shared: ['),
+  ];
+}
 
 /**
  * Luồng thật từ đầu đến cuối: ProjectService (Workspace) -> HttpTenantLimitsGate -> "endpoint check" của Platform
@@ -76,12 +93,8 @@ integration('Chặn dự án theo hạn mức gói: luồng thật trên Postgre
     for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
       await platform.query(`BEGIN; ${await readFile(resolve(directory, file), 'utf8')}; COMMIT;`);
     }
-    const migrations = [
-      '0001-integration.sql',
-      ...TENANT_CORE_MIGRATIONS.map((item) => item.path.replace(/^tenant\//, '')),
-      ...tenantModuleMigrations('workspace').map((item) => item.path.replace(/^tenant\//, '')),
-    ];
-    for (const path of migrations) await tenant.query(await sql(`tenant/${path}`));
+    const migrations = await registeredMigrations();
+    for (const path of migrations) await tenant.query(await sql(path));
 
     await insertTenant(onFull, 'dang-chay');
     await insertTenant(noPlan, 'chua-goi');

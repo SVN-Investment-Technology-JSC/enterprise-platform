@@ -1602,9 +1602,6 @@ importers:
         specifier: ^2.3.0
         version: 2.8.1
     devDependencies:
-      '@enterprise-platform/platform-entitlement':
-        specifier: workspace:*
-        version: link:../../packages/platform/entitlement
       '@enterprise-platform/platform-identity':
         specifier: workspace:*
         version: link:../../packages/platform/identity
