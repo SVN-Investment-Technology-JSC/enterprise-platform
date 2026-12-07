@@ -2522,6 +2522,11 @@ export interface HrmRequestRevisionResult {
   readonly changes: readonly HrmRequestRevisionChange[];
   /** "Lưu và phê duyệt": đã phê duyệt (đơn trực tiếp) hoặc đã duyệt bước hiện tại (đơn qua quy trình). */
   readonly approved: boolean;
+  /**
+   * Đơn trực tiếp chế độ "tất cả phải duyệt" còn người chưa duyệt: đã lưu chỉnh sửa và ghi lượt duyệt của người này, đơn vẫn
+   * chờ người còn lại (`approved` = false).
+   */
+  readonly partial?: { readonly approvedCount: number; readonly requiredCount: number; readonly message: string };
 }
 
 export type HrmPersonnelDecisionType =
