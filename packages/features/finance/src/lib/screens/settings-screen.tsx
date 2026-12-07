@@ -5,10 +5,13 @@ import { Pencil, Plus } from 'lucide-react';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import {
+  EMPTY_PROCEDURE_VOUCHER_DEFAULTS,
   FINANCE_VOUCHER_KIND_LABELS,
   type FinanceApprovalBinding,
   type FinanceBindingMode,
+  type FinanceAccount,
   type FinanceCatalogs,
+  type FinanceProcedureVoucherDefaults,
   type FinanceSettings,
   type FinanceVoucherKind,
   type SaveFinanceApprovalBindingResponse,
@@ -22,13 +25,14 @@ import { Input } from '../ui/input';
 import { EmptyState, ErrorBanner, Field } from '../ui/form-parts';
 import { cn } from '../utils';
 
-type TabId = 'receipt-reasons' | 'payment-reasons' | 'groups' | 'approval' | 'books';
+type TabId = 'receipt-reasons' | 'payment-reasons' | 'groups' | 'approval' | 'procedure-defaults' | 'books';
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'receipt-reasons', label: 'Lý do thu' },
   { id: 'payment-reasons', label: 'Lý do chi' },
   { id: 'groups', label: 'Đối tượng thu chi' },
   { id: 'approval', label: 'Quy trình duyệt' },
+  { id: 'procedure-defaults', label: 'Mặc định phiếu từ quy trình' },
   { id: 'books', label: 'Khoá sổ và duyệt' },
 ];
 
@@ -295,6 +299,71 @@ function ApprovalPanel() {
   );
 }
 
+/**
+ * Mặc định điền sẵn ở form SỬA phiếu sinh từ quy trình khi lý do / tài khoản còn trống. Chọn từ danh mục của chính tenant;
+ * để trống là không điền. Không ghi vào phiếu lúc tạo.
+ */
+function ProcedureDefaultsPanel({ catalogs, settings, onSaved }: { catalogs: FinanceCatalogs; settings: FinanceSettings; onSaved: (next: FinanceSettings) => void }) {
+  const [values, setValues] = useState<FinanceProcedureVoucherDefaults>(settings.procedureVoucherDefaults ?? EMPTY_PROCEDURE_VOUCHER_DEFAULTS);
+  const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    financeFetch<FinanceAccount[]>('/accounts')
+      .then((rows) => active && setAccounts(rows))
+      .catch((e) => active && setError(financeErrorMessage(e, 'Không tải được danh sách tài khoản.')));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const reasonOptions = (kind: 'PAYMENT' | 'RECEIPT') => catalogs.reasons.filter((r) => r.kind === kind && r.isActive).map((r) => ({ value: r.id, label: r.name }));
+  const accountOptions = accounts.filter((a) => a.isActive).map((a) => ({ value: a.id, label: a.name }));
+  const set = (key: keyof FinanceProcedureVoucherDefaults) => (value: string) => setValues((current) => ({ ...current, [key]: value || null }));
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      const next = await financePut<FinanceSettings>('/settings', { procedureVoucherDefaults: values });
+      onSaved(next);
+      setValues(next.procedureVoucherDefaults ?? EMPTY_PROCEDURE_VOUCHER_DEFAULTS);
+      toast.success('Đã lưu cấu hình');
+    } catch (e) {
+      setError(financeErrorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const fields: { key: keyof FinanceProcedureVoucherDefaults; label: string; options: { value: string; label: string }[]; placeholder: string }[] = [
+    { key: 'expenseReasonId', label: 'Lý do chi mặc định', options: reasonOptions('PAYMENT'), placeholder: 'Không điền sẵn' },
+    { key: 'expenseAccountId', label: 'Tài khoản chi mặc định', options: accountOptions, placeholder: 'Không điền sẵn' },
+    { key: 'incomeReasonId', label: 'Lý do thu mặc định', options: reasonOptions('RECEIPT'), placeholder: 'Không điền sẵn' },
+    { key: 'incomeAccountId', label: 'Tài khoản thu mặc định', options: accountOptions, placeholder: 'Không điền sẵn' },
+  ];
+
+  return (
+    <section aria-label="Mặc định phiếu từ quy trình" className="max-w-2xl space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <p className="text-sm text-slate-600">
+        Khi mở sửa một phiếu thu/chi sinh từ hồ sơ quy trình, các ô lý do và tài khoản còn trống sẽ được điền sẵn theo các giá trị dưới đây
+        (người dùng vẫn đổi được trước khi lưu). Phiếu đã có giá trị thì giữ nguyên; để trống là không điền.
+      </p>
+      <ErrorBanner message={error} />
+      {fields.map((field) => (
+        <Field key={field.key} label={field.label}>
+          {(id) => (
+            <SearchableSelect name={id} options={field.options} value={values[field.key] ?? ''} onChange={set(field.key)} placeholder={field.placeholder} clearable height={32} />
+          )}
+        </Field>
+      ))}
+      <Button type="button" disabled={saving} onClick={() => void save()}>Lưu cấu hình</Button>
+    </section>
+  );
+}
+
 function BooksPanel({ settings, onSaved, canLock, canManage }: {
   settings: FinanceSettings;
   onSaved: (next: FinanceSettings) => void;
@@ -411,6 +480,7 @@ export default function SettingsScreen() {
             ) : null}
             {tab === 'groups' ? <CatalogPanel title="Đối tượng thu chi" rows={catalogs.counterpartyGroups} basePath="/catalogs/counterparty-groups" onChanged={() => void load()} /> : null}
             {tab === 'approval' ? <ApprovalPanel /> : null}
+            {tab === 'procedure-defaults' ? <ProcedureDefaultsPanel catalogs={catalogs} settings={settings} onSaved={setSettings} /> : null}
             {tab === 'books' ? <BooksPanel settings={settings} onSaved={setSettings} canLock={canLock} canManage={canManage} /> : null}
           </>
         ) : !error ? (

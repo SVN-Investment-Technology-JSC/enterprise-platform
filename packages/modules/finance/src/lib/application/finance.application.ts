@@ -351,7 +351,7 @@ export class FinanceApplication {
     if (input.booksLockedUntil !== undefined) {
       requirePermission(actor, 'finance.books.lock', 'Bạn không có quyền khoá hoặc mở sổ Tài chính.');
     }
-    if (input.booksLockedUntil === undefined || input.allowSelfApproval !== undefined || input.requireAllocation !== undefined) {
+    if (input.booksLockedUntil === undefined || input.allowSelfApproval !== undefined || input.requireAllocation !== undefined || input.procedureVoucherDefaults !== undefined) {
       requirePermission(actor, 'finance.settings.manage', 'Bạn không có quyền cấu hình Tài chính.');
     }
     return this.database.transaction(actor.tenantId, (db) => saveSettings(db, actor.tenantId, actor.userId, input));
