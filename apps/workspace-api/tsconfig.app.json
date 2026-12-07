@@ -44,9 +44,6 @@
     },
     {
       "path": "../../packages/adapters/database/tsconfig.lib.json"
-    },
-    {
-      "path": "../../packages/platform/identity/tsconfig.lib.json"
     }
   ]
 }
