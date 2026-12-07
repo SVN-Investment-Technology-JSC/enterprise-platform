@@ -110,7 +110,8 @@ function normalizeValue(token: LoginThemeToken, raw: unknown): string | null {
     case 'text': {
       // Chữ hiển thị: gộp khoảng trắng, không nhận ký tự điều khiển hay dấu < > (phòng nơi khác đưa vào HTML).
       const clean = text.replace(/\s+/g, ' ');
-      return clean.length >= 1 && clean.length <= (token.maxLength ?? 100) && !/[<>\u0000-\u001f\u007f]/.test(clean) ? clean : null;
+      const hasControl = [...clean].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+      return clean.length >= 1 && clean.length <= (token.maxLength ?? 100) && !hasControl && !/[<>]/.test(clean) ? clean : null;
     }
   }
 }
