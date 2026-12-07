@@ -54,6 +54,32 @@ describe('realtime deployment configuration', () => {
     expect(compose).toContain('redis://realtime:');
   });
 
+  it('gateway production không chuyển route nội bộ ra ngoài, viết hoa hay thường', async () => {
+    const nginx = await workspaceFile('infrastructure/nginx/nginx.docker.conf');
+    // Chặn ở cấp server (chạy trước khi chọn location ^~ của từng phân hệ), theo $uri đã giải mã.
+    const rule = nginx.match(/if \(\$uri ~\* "([^"]+)"\) \{\s*return 404;\s*\}/);
+    expect(rule).not.toBeNull();
+    const pattern = new RegExp((rule as RegExpMatchArray)[1], 'i');
+    for (const path of [
+      '/api/shared/v1/internal/assistant-index/documents',
+      '/api/shared/V1/INTERNAL/filings/documents/d1/download',
+      '/api/finance/v1/internal/vouchers',
+      '/api/platform/internal/v1/tenant-databases/t1',
+      '/api/platform/INTERNAL/V1/access-decisions',
+    ]) {
+      expect(pattern.test(path)).toBe(true);
+    }
+    for (const path of [
+      '/api/shared/v1/documents',
+      '/api/shared/v1/files/abc',
+      '/api/platform/v1/modules/catalog',
+      '/api/auth/v1/jwks',
+      '/api/workspace/v1/internal-notes',
+    ]) {
+      expect(pattern.test(path)).toBe(false);
+    }
+  });
+
   it.each([
     'infrastructure/nginx/nginx.conf',
     'infrastructure/nginx/nginx.docker.conf',
