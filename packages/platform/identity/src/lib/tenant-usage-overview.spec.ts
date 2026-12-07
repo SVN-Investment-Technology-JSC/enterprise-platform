@@ -69,7 +69,7 @@ describe('UsageOverviewService', () => {
     const past = await service.overview('2026-10');
     expect(past.periodKey).toBe('2026-10');
     expect(past.note).toContain('tài nguyên tổng');
-    expect(usage.mock.calls.every((call) => (call as unknown[])[2] instanceof Date && vietnamMonthKey(call[2] as Date) === '2026-10')).toBe(true);
+    expect(usage.mock.calls.every((call) => { const at = (call as unknown[])[2]; return at instanceof Date && vietnamMonthKey(at) === '2026-10'; })).toBe(true);
     expect(() => service.overview('2027-01')).toThrow(BadRequestException);
     expect(() => service.overview('12-2026')).toThrow(BadRequestException);
   });
