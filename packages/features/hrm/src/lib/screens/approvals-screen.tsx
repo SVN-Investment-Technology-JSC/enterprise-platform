@@ -35,6 +35,8 @@ import { ApprovalFooter } from '../ui/approvals/approval-footer';
 import { useIsNarrow, useTableFit } from '../ui/approvals/use-table-fit';
 import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
 import { useDirectApprovals } from '../ui/approvals/use-direct-approvals';
+import { useApprovalCounts } from '../ui/approvals/use-approval-counts';
+import { progressLabelOf, waitingNotice } from '../ui/approvals/approval-progress';
 import { briefItems, groupFirst } from '../ui/approvals/approval-brief';
 import { kindCounts, nextSort, sortApprovals, type ApprovalSortKey, type ApprovalSortState } from '../ui/approvals/approval-list-model';
 import {
@@ -60,6 +62,9 @@ import {
   isTerminalProcedureStatus,
   type ProcedureActionKind,
 } from '../procedure-progress-view';
+
+/** Mã lỗi 409 của máy chủ khi duyệt lại một đơn mà người dùng đã duyệt phần của mình. */
+const ALREADY_APPROVED_CODE = 'HRM_ALREADY_APPROVED_BY_ME';
 
 /** Hàng đơn Trợ lý gom được, theo thứ tự ưu tiên hiện. */
 const BRIEF_QUEUES = [
@@ -101,6 +106,7 @@ function ApprovalsContent() {
     [selected, setSelected] = useState<string[]>([]),
     [briefGroup, setBriefGroup] = useState<readonly string[]>([]),
     [threadRefresh, setThreadRefresh] = useState(0),
+    [countsVersion, setCountsVersion] = useState(0),
     [action, setAction] = useState<HrmAction | null>(null),
     [actingByRequest, setActingByRequest] = useState<ReadonlyMap<string, string>>(new Map());
   const healedCapabilities = useRef(false);
@@ -282,6 +288,7 @@ function ApprovalsContent() {
     setActingByRequest(directApprovers.acting);
     const first = await fetchLists(true);
     setRows(build(first));
+    setCountsVersion((n) => n + 1);
     // Máy chủ trả đơn chờ cho người CHƯA có quyền duyệt nghĩa là họ đang được giao riêng (quản lý trực tiếp, QLTT, chức danh duyệt
     // dự phòng...) mà năng lực chưa kịp có: hỏi lại ngay (một lần) để "Chờ tôi duyệt" và nút duyệt hiện đúng, khỏi đợi 2 phút.
     if (
@@ -298,6 +305,7 @@ function ApprovalsContent() {
     if (firstFailure && !firstFailure.ok) throw firstFailure.reason;
     const full = await fetchLists(false);
     setRows(build(full));
+    setCountsVersion((n) => n + 1);
     const fullFailure = failureOf(full);
     if (fullFailure && !fullFailure.ok) throw fullFailure.reason;
   }, [availableSources, currentStep]);
@@ -385,6 +393,12 @@ function ApprovalsContent() {
       }
     } catch (e) {
       const message = approvalErrorMessage(e, viaProcedure ? 'procedure' : undefined);
+      if (e instanceof HrmApiError && e.code === ALREADY_APPROVED_CODE) {
+        // Phần của tôi đã được ghi (trang cũ hoặc duyệt từ máy khác): đọc lại để ẩn nút Duyệt và hiện "đang chờ ...".
+        directApprovals.refresh();
+        void load().catch(() => undefined);
+        throw new Error(message);
+      }
       fail(r, message);
       // 403/409: tiến độ có thể đã đổi (đã có người xử lý), làm mới để phản ánh.
       if (viaProcedure && r.key === detailKey) void refreshDetailProgress(true);
@@ -455,14 +469,17 @@ function ApprovalsContent() {
       setBusy(false);
     }
   }
+  /** Khoá loại đơn của API (`/requests/:kind/:id/...`). */
+  const apiKindOf = (r: Row) => (r.source.kind === 'ATTENDANCE' ? 'correction' : r.source.kind.toLowerCase());
+  /** Hoàn duyệt: hoàn tác kết quả đã duyệt, đơn về chờ duyệt. Lý do bắt buộc; máy chủ chặn khi kỳ công / kỳ lương đã chốt. */
   function reverse(r: Row) {
-    const kind = r.source.kind === 'ATTENDANCE' ? 'correction' : r.source.kind.toLowerCase();
+    const kind = apiKindOf(r);
     setAction({
-      title: `Hủy phê duyệt ${r.source.label.toLowerCase()}`,
+      title: `Hoàn duyệt ${r.source.label.toLowerCase()} của ${r.employeeName}`,
       description:
-        'Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt (cùng mã, giữ lịch sử): công, phép, giờ làm thêm được trả lại như trước khi duyệt, người duyệt xử lý lại đơn. Kỳ lương đã chốt, tháng công đã khóa hoặc tạm ứng đã chi thì không hủy được.',
-      confirmTitle: 'Hủy phê duyệt và đưa đơn về chờ duyệt?',
-      fields: [{ key: 'reason', label: 'Lý do hủy phê duyệt' }],
+        'Hoàn duyệt hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt (cùng mã, giữ lịch sử): công được khôi phục, quỹ phép được trả lại, giờ làm thêm và ngày công tác về như trước khi duyệt; người nộp được báo kèm lý do và người duyệt xử lý lại đơn. Không hoàn duyệt được khi kỳ lương đã chốt, tháng công đã khóa hoặc tạm ứng đã chi.',
+      confirmTitle: 'Hoàn duyệt và đưa đơn về chờ duyệt?',
+      fields: [{ key: 'reason', label: 'Lý do hoàn duyệt' }],
       submit: async (v) => {
         await hrmFetch(`/requests/${kind}/${r.id}/reverse`, {
           method: 'POST',
@@ -473,12 +490,39 @@ function ApprovalsContent() {
       },
     });
   }
+  /** Rút lại lượt duyệt của tôi trên đơn còn chờ người duyệt còn lại (để duyệt lại hoặc từ chối). Lý do bắt buộc. */
+  function withdrawMine(r: Row) {
+    const kind = apiKindOf(r);
+    setAction({
+      title: `Rút lại duyệt của tôi: đơn của ${r.employeeName}`,
+      description:
+        'Lượt duyệt của bạn bị xóa, đơn quay về trạng thái bạn chưa duyệt (người duyệt còn lại giữ nguyên lượt của họ). Việc này được ghi vào lịch sử trao đổi của đơn.',
+      confirmTitle: 'Rút lại lượt duyệt của bạn?',
+      fields: [{ key: 'reason', label: 'Lý do rút lại duyệt' }],
+      submit: async (v) => {
+        await hrmFetch(`/requests/${kind}/${r.id}/withdraw-approval`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: v.reason }),
+        });
+        setThreadRefresh((n) => n + 1);
+        directApprovals.refresh();
+        await load();
+      },
+    });
+  }
 
   // Số trên tab "Chờ tôi duyệt" và trên thẻ thống kê không phụ thuộc bộ lọc Trạng thái, tab và loại đơn đang chọn (nếu không
   // con số đổi theo từng lựa chọn của người dùng); vẫn theo tìm kiếm, phòng ban, bước duyệt và Ngày công.
   const baseFilter = useMemo(() => filterApprovals(rows, { ...filter, tab: 'ALL', status: '', kind: '' }, ability), [rows, filter, permissionKey]);
-  const counts = useMemo(() => approvalCounts(baseFilter, ability), [baseFilter, permissionKey]);
-  const mineByKind = useMemo(() => kindCounts(baseFilter.filter((r) => isMine(r, ability))), [baseFilter, permissionKey]);
+  const localCounts = useMemo(() => approvalCounts(baseFilter, ability), [baseFilter, permissionKey]);
+  const localMineByKind = useMemo(() => kindCounts(baseFilter.filter((r) => isMine(r, ability))), [baseFilter, permissionKey]);
+  // Số ở bốn tab do máy chủ đếm (một lời gọi, đúng phạm vi và bộ lọc); chưa có thì tạm dùng số đếm từ danh sách đã tải.
+  const serverCounts = useApprovalCounts(
+    { search: filter.search, department: filter.department, from: filter.from, to: filter.to, currentStep },
+    countsVersion,
+  );
+  const counts = serverCounts?.counts ?? localCounts;
+  const mineByKind = serverCounts?.mineByKind ?? localMineByKind;
   // Người duyệt chỉ hiện ở chi tiết: tóm tắt ai đã duyệt / đang chờ theo lô 100 hồ sơ, không N+1.
   const approvalSummaries = useApprovalSummaries(
     useMemo(() => rows.map((r) => instanceIdOf(r)), [rows]),
@@ -525,6 +569,17 @@ function ApprovalsContent() {
   const canReverse = (r: Row) =>
     r.status === 'APPROVED' && ['LEAVE', 'OT', 'BUSINESS_TRIP', 'ATTENDANCE', 'ADVANCE'].includes(r.source.kind) && permissions.can(r.source.permission);
   const canAct = (r: Row) => eligible(r) || procedureActionable(r);
+  /** Tôi đã duyệt phần của mình, đơn còn chờ người khác (không còn Duyệt / Từ chối, chỉ còn rút lại duyệt). */
+  const myPartDone = (r: Row) => isPendingStatus(r.status) && directApprovals.approvedByMe(r.source.kind, r.id);
+  const canWithdraw = (r: Row) => myPartDone(r);
+  /** Tiến độ của dòng ở bảng: "1/2 đã duyệt" và, khi tôi đã duyệt, "Bạn đã duyệt, đang chờ <tên>". */
+  const progressOf = (r: Row) => {
+    if (!isPendingStatus(r.status)) return null;
+    const headline = progressLabelOf(summaryOf(r));
+    const mine = myPartDone(r);
+    if (!headline && !mine) return null;
+    return { headline, note: mine ? waitingNotice(directApprovals.waitingFor(r.source.kind, r.id)) : null };
+  };
   const openRow = (r: Row, revise = false) => {
     setDetailKey(r.key);
     setPanelError('');
@@ -700,6 +755,9 @@ function ApprovalsContent() {
             canAct={canAct}
             canRevise={(r) => revisionKindOf(r.source.kind) !== null}
             canReverse={canReverse}
+            canWithdraw={canWithdraw}
+            onWithdraw={withdrawMine}
+            progressOf={progressOf}
             canEditApproved={canEditApproved}
             onEditApproved={(r) => setEditingApproved(r)}
             onOpen={(r) => openRow(r)}
@@ -734,6 +792,9 @@ function ApprovalsContent() {
             canDecide={eligible(detail)}
             canProcedure={procedureActionable(detail) && !isTerminalProcedureStatus(detailProgress?.status)}
             canReverse={canReverse(detail)}
+            myPartDone={myPartDone(detail)}
+            waitingFor={directApprovals.waitingFor(detail.source.kind, detail.id)}
+            onWithdraw={() => withdrawMine(detail)}
             canEditApproved={canEditApproved(detail)}
             onEditApproved={() => setEditingApproved(detail)}
             onApprove={(note) => approveRow(detail, note)}

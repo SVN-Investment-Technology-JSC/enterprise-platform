@@ -50,6 +50,7 @@ export function ApproverList({
               <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${align === 'center' ? 'justify-center' : 'justify-between'}`}>
                 <span className="min-w-0 whitespace-normal break-words text-[14px] font-semibold text-slate-900">
                   {approverName(item)}
+                  {item.isMe ? <span className="ml-1.5 text-[12px] font-semibold text-blue-700">(bạn)</span> : null}
                 </span>
                 <span
                   className={`inline-flex shrink-0 rounded border px-1.5 text-[12px] font-semibold ${APPROVER_STATUS_TONE[item.status]}`}
@@ -59,6 +60,9 @@ export function ApproverList({
               </div>
               {detail ? (
                 <span className="block whitespace-normal break-words text-[12px] tabular-nums text-slate-500">{detail}</span>
+              ) : null}
+              {item.comment ? (
+                <span className="block whitespace-pre-line break-words text-[12.5px] text-slate-600">Ý kiến: {item.comment}</span>
               ) : null}
             </li>
           );

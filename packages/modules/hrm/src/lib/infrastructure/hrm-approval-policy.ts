@@ -22,6 +22,7 @@ import {
   type OrgFacts,
 } from './hrm-chief-fallback.js';
 import { requestOnDate } from './hrm-request-date.js';
+import { directApprovalSchemaReady } from './hrm-direct-approval-schema.js';
 
 /**
  * FIX-E-07 - Chính sách duyệt đơn ở chế độ DIRECT (ISS-BE-001).
@@ -756,6 +757,29 @@ export async function actingCoveredRequestIds(
     .map((row) => row.id);
 }
 
+/**
+ * Mã các đơn loại `kind` còn chờ mà `userId` ĐÃ duyệt phần của mình (lượt duyệt đúng phiên bản nội dung hiện tại): không
+ * còn việc của người này (không tính "Chờ tôi duyệt"), chỉ chờ người còn lại.
+ */
+export async function directApprovedByUserRequestIds(
+  db: Queryable,
+  tenantId: string,
+  kind: HrmRequestKind,
+  userId: string,
+): Promise<string[]> {
+  if (!(await directApprovalSchemaReady(db))) return [];
+  const result = await db.query(
+    `SELECT DISTINCT r.id::text AS id
+       FROM hrm_schema.direct_approval_decisions d
+       JOIN hrm_schema.${HRM_REQUEST_TABLES[kind]} r ON r.tenant_id = d.tenant_id AND r.id = d.request_id
+      WHERE d.tenant_id=$1 AND d.request_kind=$2 AND d.user_id=$3
+        AND r.status IN ('PENDING','PEER_CONFIRMED')
+        AND d.request_version = COALESCE(to_jsonb(r)->>'updated_at', to_jsonb(r)->>'created_at', '')`,
+    [tenantId, kind, userId],
+  );
+  return (result.rows as { id: string }[]).map((row) => row.id);
+}
+
 export async function directAssignedRequestIds(
   db: Queryable,
   tenantId: string,
@@ -1168,8 +1192,17 @@ export class HrmApprovalPolicyService {
     firstParam: number,
     options: { decidableOnly?: boolean; shared?: DirectScopeShared } = {},
   ) {
-    const filtered = await this.listFilterBase(ctx, kind, alias, firstParam, options.decidableOnly);
-    if (!options.decidableOnly || hasApproveAll(ctx.principal, kind)) return filtered;
+    const base = await this.listFilterBase(ctx, kind, alias, firstParam, options.decidableOnly);
+    if (!options.decidableOnly) return base;
+    // Đơn "tất cả phải duyệt" mà người này ĐÃ duyệt phần của mình: chỉ còn chờ người khác, không phải việc của người này.
+    let filtered = base;
+    const done = await directApprovedByUserRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId);
+    if (done.length)
+      filtered = {
+        sql: `(${filtered.sql}) AND NOT (${alias}.id = ANY($${firstParam + filtered.params.length}::uuid[]))`,
+        params: [...filtered.params, done] as unknown[],
+      };
+    if (hasApproveAll(ctx.principal, kind)) return filtered;
     // Chỉ đơn người này duyệt được: bỏ đơn thuộc QLTT khác (quản lý cũ chỉ xem).
     const covered = await actingCoveredRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId, options.shared);
     if (!covered.length) return filtered;

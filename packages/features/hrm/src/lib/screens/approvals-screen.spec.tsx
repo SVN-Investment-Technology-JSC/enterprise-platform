@@ -29,7 +29,7 @@ jest.mock('../hrm-api', () => {
 const fetchMock = hrmFetch as jest.MockedFunction<typeof hrmFetch>;
 const employeesMock = hrmEmployeeOptions as jest.MockedFunction<typeof hrmEmployeeOptions>;
 const paths = () => fetchMock.mock.calls.map((call) => call[0] as string);
-const NOISE = ['/approval-scope', '/request-workflows', '/request-reversals', '/request-direct-approvers', '/request-direct-approvals'];
+const NOISE = ['/approval-scope', '/request-workflows', '/request-reversals', '/request-direct-approvers', '/request-direct-approvals', '/request-approval-counts'];
 const listPaths = () => paths().filter((p) => !NOISE.includes(p) && !p.startsWith('/request-comments'));
 const posts = (prefix: string) =>
   fetchMock.mock.calls.filter((c) => (c[0] as string).startsWith(prefix) && (c[1] as RequestInit | undefined)?.method === 'POST');
@@ -110,7 +110,7 @@ const openFilters = () => {
   fireEvent.click(screen.getByRole('button', { name: /^Bộ lọc/ }));
   return screen.getByRole('dialog', { name: 'Bộ lọc nâng cao' });
 };
-/** Mở menu "..." của một dòng rồi chọn một mục (Từ chối, Chỉnh sửa, Hủy phê duyệt). */
+/** Mở menu "..." của một dòng rồi chọn một mục (Từ chối, Chỉnh sửa, Hoàn duyệt). */
 const chooseFromRowMenu = (id: string, name: string, item: string) => {
   fireEvent.click(within(screen.getByTestId(`approval-row-${id}`)).getByRole('button', { name: `Thêm thao tác cho đơn của ${name}` }));
   fireEvent.click(screen.getByRole('menuitem', { name: item }));
@@ -386,11 +386,11 @@ describe('ApprovalsScreen: danh sách', () => {
     expect(screen.queryByTestId('kpi-overdue')).toBeNull();
     expect(screen.queryByTestId('kpi-done')).toBeNull();
     // Số trên tab tính trên toàn bộ đơn, không phụ thuộc tab đang mở.
-    // Chỉ "Chờ tôi duyệt" có số; các tab khác không hiện số lớn gây nhiễu. "Tất cả" nằm cuối.
-    expect(screen.getByTestId('tab-ALL').textContent).toBe('Tất cả');
+    // Cả bốn tab đều có số đơn. "Tất cả" nằm cuối.
+    expect(screen.getByTestId('tab-ALL').textContent).toBe('Tất cả (4)');
     expect(screen.getByTestId('tab-MINE').textContent).toBe('Chờ tôi duyệt (1)');
-    expect(screen.getByTestId('tab-PROCESSING').textContent).toBe('Đang xử lý');
-    expect(screen.getByTestId('tab-DONE').textContent).toBe('Đã xử lý');
+    expect(screen.getByTestId('tab-PROCESSING').textContent).toBe('Đang xử lý (1)');
+    expect(screen.getByTestId('tab-DONE').textContent).toBe('Đã xử lý (2)');
     expect(screen.getAllByTestId(/^tab-/).map((t) => t.getAttribute('data-testid'))).toEqual(['tab-MINE', 'tab-PROCESSING', 'tab-DONE', 'tab-ALL']);
     // Sang tab Đã xử lý: đơn đã duyệt có chip "Đã duyệt", đơn từ chối có chip "Từ chối".
     fireEvent.click(screen.getByTestId('tab-DONE'));
@@ -762,7 +762,7 @@ describe('ApprovalsScreen: panel chi tiết và thanh hành động dính đáy'
     const bar = within(panel).getByTestId('detail-actions');
     expect(within(bar).getAllByRole('button').map((x) => x.textContent?.trim())).toEqual(['Thêm ý kiến', 'Từ chối', 'Chỉnh sửa', 'Duyệt']);
     expect(within(panel).queryByRole('button', { name: /Trả lại/ })).toBeNull();
-    expect(within(panel).queryByRole('button', { name: /Hủy phê duyệt/ })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: /Hoàn duyệt/ })).toBeNull();
     expect(within(panel).queryByLabelText('Ý kiến xử lý')).toBeNull();
     // Thanh đáy là khối cuối của panel (ngoài vùng cuộn), nên luôn thấy được.
     expect(panel.lastElementChild).toBe(bar);
@@ -814,7 +814,7 @@ describe('ApprovalsScreen: panel chi tiết và thanh hành động dính đáy'
     expect(JSON.parse(String((posts('/leave-requests/l1/reject')[0][1] as RequestInit).body))).toEqual({ reason: 'Trùng đợt cao điểm' });
   });
 
-  it('đơn đã duyệt: đáy panel chỉ có Hủy phê duyệt (lý do bắt buộc), không có Duyệt', async () => {
+  it('đơn đã duyệt: đáy panel chỉ có Hoàn duyệt (lý do bắt buộc), không có Duyệt', async () => {
     mockActions = ['hrm.request.approve'];
     setup({ lists: { 'leave-requests': [{ ...leave, status: 'APPROVED', updatedAt: '2026-11-01T00:00:00.000Z' }] } });
     render(<ApprovalsScreen />);
@@ -822,8 +822,18 @@ describe('ApprovalsScreen: panel chi tiết và thanh hành động dính đáy'
     const panel = await openRow('l1');
     expect(within(panel).queryByRole('button', { name: 'Duyệt' })).toBeNull();
     expect(within(panel).queryByRole('button', { name: 'Từ chối' })).toBeNull();
-    fireEvent.click(within(panel).getByRole('button', { name: 'Hủy phê duyệt' }));
-    expect(await screen.findByText(/Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt/)).toBeTruthy();
+    expect(within(panel).getByTestId('reverse-section').textContent).toContain('Không hoàn duyệt được khi kỳ lương đã chốt');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Hoàn duyệt' }));
+    const dialog = await screen.findByRole('dialog', { name: /Hoàn duyệt/ });
+    expect(dialog.textContent).toContain('quỹ phép được trả lại');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Duyệt nhầm' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Xác nhận' })).pop() as HTMLElement);
+    await waitFor(() => expect(posts('/requests/leave/l1/reverse')).toHaveLength(1));
+    expect(JSON.parse(String((posts('/requests/leave/l1/reverse')[0][1] as RequestInit).body))).toEqual({
+      reason: 'Duyệt nhầm',
+      expectedUpdatedAt: '2026-11-01T00:00:00.000Z',
+    });
   });
 
   it('người không có quyền duyệt đơn này không thấy nút duyệt và từ chối ở dòng lẫn panel; danh sách rỗng báo đúng', async () => {
