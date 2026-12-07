@@ -607,6 +607,11 @@ export interface SharedAssistantIndexDocument {
   readonly id: string;
   readonly name: string;
   readonly folderId: string;
+  /**
+   * Đường dẫn đầy đủ thư mục chứa tài liệu: tên từ gốc kho nối bằng " / ", cùng kiểu
+   * `SharedAssistantIndexFolder.path`. Trợ lý xét tên thư mục trước khi tải tệp.
+   */
+  readonly folderPath: string;
   readonly confidentiality: SharedConfidentiality;
   readonly updatedAt: string;
   readonly currentVersion: {

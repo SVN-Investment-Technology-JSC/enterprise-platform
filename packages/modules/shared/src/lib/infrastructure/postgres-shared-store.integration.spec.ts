@@ -854,10 +854,17 @@ integration('Kho tài liệu công ty: xoá, Thùng rác, khôi phục (PostgreS
       // Cả đường: cờ ở thư mục cha áp xuống thư mục con, dịch vụ hỏi kho bằng câu truy vấn thật.
       await store.folders.setAssistantReadable(TENANT, root.id, true);
       const service = new AssistantIndexService(store, singleStorage({} as ObjectStorageManagementPort));
+      const pathOf: Record<string, string> = {
+        [internal1.document.id]: 'Trợ lý đọc · tài liệu / Hồ sơ',
+        [internal2.document.id]: 'Trợ lý đọc · tài liệu',
+      };
       const first = await service.documents(TENANT, { limit: '1' });
-      expect(first).toMatchObject({ items: [{ id: expected[0] }], nextCursor: expected[0] });
+      expect(first).toMatchObject({
+        items: [{ id: expected[0], folderPath: pathOf[expected[0]] }],
+        nextCursor: expected[0],
+      });
       const second = await service.documents(TENANT, { limit: '1', cursor: first.nextCursor });
-      expect(second).toMatchObject({ items: [{ id: expected[1] }], nextCursor: null });
+      expect(second).toMatchObject({ items: [{ id: expected[1], folderPath: pathOf[expected[1]] }], nextCursor: null });
       await store.folders.setAssistantReadable(TENANT, root.id, false);
     });
 

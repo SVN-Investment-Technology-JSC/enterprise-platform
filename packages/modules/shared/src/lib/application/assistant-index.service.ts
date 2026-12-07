@@ -34,6 +34,8 @@ export interface AssistantScope {
   readonly readable: ReadonlySet<string>;
   /** Thư mục đặt cờ còn hiệu lực, kèm đường dẫn từ gốc. */
   readonly flagged: readonly SharedAssistantIndexFolder[];
+  /** Đường dẫn từ gốc ("A / B / C") của từng thư mục trong `readable`. */
+  readonly paths: ReadonlyMap<string, string>;
 }
 
 /**
@@ -67,16 +69,18 @@ export function assistantScope(folders: readonly AssistantScopeFolder[]): Assist
   };
 
   const readable = new Set<string>();
+  const paths = new Map<string, string>();
   const flagged: SharedAssistantIndexFolder[] = [];
   for (const folder of folders) {
     const state = resolve(folder.id, 0);
     if (!state?.readable) continue;
     readable.add(folder.id);
+    paths.set(folder.id, state.path);
     if (folder.assistantReadable) flagged.push({ id: folder.id, name: folder.name, path: state.path });
   }
   const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
   flagged.sort((left, right) => collator.compare(left.path, right.path));
-  return { readable, flagged };
+  return { readable, flagged, paths };
 }
 
 /**
@@ -136,7 +140,7 @@ export class AssistantIndexService {
   ): Promise<SharedAssistantIndexDocumentPage> {
     const limit = parseLimit(query?.limit);
     const after = parseCursor(query?.cursor);
-    const { readable } = assistantScope(await this.store.assistantIndex.folders(tenantId));
+    const { readable, paths } = assistantScope(await this.store.assistantIndex.folders(tenantId));
     if (readable.size === 0) return { items: [], nextCursor: null };
     // Hỏi thêm một dòng để biết còn trang sau mà không phải trả một trang rỗng cuối.
     const rows = await this.store.assistantIndex.documents(tenantId, {
@@ -148,7 +152,9 @@ export class AssistantIndexService {
     const nextCursor = rows.length > limit ? (page.at(-1)?.id ?? null) : null;
     return {
       // Câu truy vấn đã lọc; lọc lại bằng cùng quy tắc với route tải để hai bên không lệch nhau.
-      items: page.flatMap((row) => (isAssistantIndexable(row, readable) ? toIndexDocument(row) : [])),
+      items: page.flatMap((row) =>
+        isAssistantIndexable(row, readable) ? toIndexDocument(row, paths.get(row.folderId) ?? '') : [],
+      ),
       nextCursor,
     };
   }
@@ -208,13 +214,14 @@ function parseCursor(value: unknown): string | undefined {
 }
 
 /** Dòng đã qua `isAssistantIndexable` nên luôn có phiên bản hiện hành đã tải xong. */
-function toIndexDocument(row: DocumentRow): SharedAssistantIndexDocument[] {
+function toIndexDocument(row: DocumentRow, folderPath: string): SharedAssistantIndexDocument[] {
   const version = row.currentVersion;
   if (version?.sizeBytes === undefined) return [];
   return [{
     id: row.id,
     name: row.name,
     folderId: row.folderId,
+    folderPath,
     confidentiality: row.confidentiality,
     updatedAt: row.updatedAt,
     currentVersion: {

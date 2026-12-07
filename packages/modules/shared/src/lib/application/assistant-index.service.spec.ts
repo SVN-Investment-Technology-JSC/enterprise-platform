@@ -327,6 +327,19 @@ describe('AssistantIndexService.documents', () => {
     expect([...queries[0].folderIds].sort()).toEqual(['A', 'A1', 'A11', 'B1']);
   });
 
+  it('mỗi tài liệu mang đường dẫn đầy đủ thư mục chứa nó, tên từ gốc nối bằng " / "', async () => {
+    const { service } = setup({
+      documents: [document(uuid(1), 'A'), document(uuid(2), 'A1'), document(uuid(3), 'B1')],
+    });
+    const page = await service.documents(TENANT, {});
+    expect(page.items.map((item) => [item.id, item.folderPath])).toEqual([
+      [uuid(1), '1. HỢP ĐỒNG'],
+      [uuid(2), '1. HỢP ĐỒNG / HỒ SƠ 2026'],
+      // Thư mục cha không có cờ vẫn đứng trong đường dẫn: đường dẫn tính từ gốc kho.
+      [uuid(3), '2. NHÂN SỰ / Quy chế'],
+    ]);
+  });
+
   it('mỗi dòng mang đúng các trường của hợp đồng, phiên bản hiện hành có dung lượng', async () => {
     const { service } = setup({ documents: [document(uuid(1), 'A11')] });
     const page = await service.documents(TENANT, {});
@@ -334,6 +347,7 @@ describe('AssistantIndexService.documents', () => {
       id: uuid(1),
       name: `Tài liệu ${uuid(1)}`,
       folderId: 'A11',
+      folderPath: '1. HỢP ĐỒNG / HỒ SƠ 2026 / Phụ lục',
       confidentiality: 'internal',
       updatedAt: NOW,
       currentVersion: {
