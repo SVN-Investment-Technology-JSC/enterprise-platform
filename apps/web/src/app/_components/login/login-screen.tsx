@@ -89,7 +89,7 @@ export function LoginScreen({ theme, portal, children, previewHeight }: LoginScr
                 const Icon = STRENGTH_ICONS[index] ?? Zap;
                 return (
                   <li key={item.title} className={styles['strength']}>
-                    <Icon size={30} strokeWidth={1.6} aria-hidden />
+                    <Icon size={26} strokeWidth={1.6} aria-hidden />
                     <span>
                       <span className={styles['strengthTitle']}>{item.title}</span>
                       <span className={styles['strengthSub']}>{item.sub}</span>

@@ -373,9 +373,10 @@
 }
 
 .strengths {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 18px 28px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  justify-content: start;
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -384,11 +385,15 @@
 .strength {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  padding: 0 18px;
+}
+
+.strength:first-child {
+  padding-left: 0;
 }
 
 .strength + .strength {
-  padding-left: 28px;
   border-left: 1px solid color-mix(in srgb, var(--ept-login-muted) 30%, transparent);
 }
 
@@ -400,14 +405,14 @@
 .strengthTitle {
   display: block;
   color: var(--ept-login-title);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
 }
 
 .strengthSub {
   display: block;
   color: var(--ept-login-muted);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 @container login (min-width: 480px) {
@@ -469,7 +474,7 @@
   }
 }
 
-@container login (min-width: 1600px) {
+@container login (min-width: 1840px) {
   .tiles {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
