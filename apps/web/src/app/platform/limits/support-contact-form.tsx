@@ -51,7 +51,7 @@ export function SupportContactReminder() {
   );
 }
 
-const FIELD_LABELS: Readonly<Record<ContactField, string>> = {
+export const FIELD_LABELS: Readonly<Record<ContactField, string>> = {
   displayName: 'Tên người hoặc đơn vị liên hệ',
   phone: 'Số điện thoại',
   email: 'Email',
@@ -61,7 +61,7 @@ const FIELD_LABELS: Readonly<Record<ContactField, string>> = {
   message: 'Lời nhắn hiển thị trong bảng liên hệ',
 };
 
-const PLACEHOLDERS: Readonly<Record<ContactField, string>> = {
+export const PLACEHOLDERS: Readonly<Record<ContactField, string>> = {
   displayName: 'Ví dụ: Phòng Chăm sóc khách hàng SVN',
   phone: 'Ví dụ: 0901 234 567',
   email: 'ví dụ: hotro@svn.vn',
@@ -70,6 +70,61 @@ const PLACEHOLDERS: Readonly<Record<ContactField, string>> = {
   workingHours: 'Ví dụ: Thứ hai đến thứ sáu, 8:00 - 17:30',
   message: 'Ví dụ: Liên hệ để nâng gói hoặc mua thêm dung lượng, người dùng.',
 };
+
+/** Các ô nhập thông tin liên hệ; `placeholders` cho phép hiện giá trị kế thừa mờ khi ô để trống. */
+export function ContactFields({
+  draft,
+  errors,
+  touched,
+  placeholders = PLACEHOLDERS,
+  onChange,
+}: {
+  draft: SupportContactDraft;
+  errors: Partial<Record<ContactField, string>>;
+  touched: boolean;
+  placeholders?: Readonly<Record<ContactField, string>>;
+  onChange: (field: ContactField, value: string) => void;
+}) {
+  const text = (field: ContactField, type: 'text' | 'email' | 'tel' | 'url' = 'text') => (
+    <Field label={FIELD_LABELS[field]}>
+      <input
+        aria-invalid={touched && errors[field] ? true : undefined}
+        className={`${INPUT_CLASS} aria-[invalid=true]:border-red-500`}
+        maxLength={CONTACT_MAX_LENGTH[field] + 20}
+        onChange={(event) => onChange(field, event.target.value)}
+        placeholder={placeholders[field]}
+        type={type}
+        value={draft[field]}
+      />
+      {errors[field] && (touched || draft[field].trim() !== '') ? (
+        <span className="text-xs font-medium text-red-700" role="alert">
+          {errors[field]}
+        </span>
+      ) : null}
+    </Field>
+  );
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <div className="md:col-span-2">{text('displayName')}</div>
+      {text('phone', 'tel')}
+      {text('email', 'email')}
+      {text('zalo')}
+      {text('website', 'url')}
+      <div className="md:col-span-2">{text('workingHours')}</div>
+      <Field className="md:col-span-2" label={FIELD_LABELS.message}>
+        <Textarea
+          className="min-h-20 border-slate-300 text-sm"
+          maxLength={CONTACT_MAX_LENGTH.message + 20}
+          onChange={(event) => onChange('message', event.target.value)}
+          placeholder={placeholders.message}
+          rows={3}
+          value={draft.message}
+        />
+        {errors.message ? <span className="text-xs font-medium text-red-700">{errors.message}</span> : null}
+      </Field>
+    </div>
+  );
+}
 
 /** Trang "Thông tin liên hệ": form bên trái, xem trước bảng tenant sẽ thấy bên phải. */
 export function SupportContactForm() {
@@ -151,25 +206,6 @@ export function SupportContactForm() {
     );
   }
 
-  const textField = (field: ContactField, type: 'text' | 'email' | 'tel' | 'url' = 'text') => (
-    <Field label={FIELD_LABELS[field]}>
-      <input
-        aria-invalid={touched && errors[field] ? true : undefined}
-        className={`${INPUT_CLASS} aria-[invalid=true]:border-red-500`}
-        maxLength={CONTACT_MAX_LENGTH[field] + 20}
-        onChange={(event) => set(field, event.target.value)}
-        placeholder={PLACEHOLDERS[field]}
-        type={type}
-        value={draft[field]}
-      />
-      {errors[field] && (touched || draft[field].trim() !== '') ? (
-        <span className="text-xs font-medium text-red-700" role="alert">
-          {errors[field]}
-        </span>
-      ) : null}
-    </Field>
-  );
-
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <form
@@ -182,25 +218,7 @@ export function SupportContactForm() {
       >
         <NoticeNote message={notice} />
         <ErrorNote message={error} />
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="md:col-span-2">{textField('displayName')}</div>
-          {textField('phone', 'tel')}
-          {textField('email', 'email')}
-          {textField('zalo')}
-          {textField('website', 'url')}
-          <div className="md:col-span-2">{textField('workingHours')}</div>
-          <Field className="md:col-span-2" label={FIELD_LABELS.message}>
-            <Textarea
-              className="min-h-20 border-slate-300 text-sm"
-              maxLength={CONTACT_MAX_LENGTH.message + 20}
-              onChange={(event) => set('message', event.target.value)}
-              placeholder={PLACEHOLDERS.message}
-              rows={3}
-              value={draft.message}
-            />
-            {errors.message ? <span className="text-xs font-medium text-red-700">{errors.message}</span> : null}
-          </Field>
-        </div>
+        <ContactFields draft={draft} errors={errors} onChange={set} touched={touched} />
         <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
           <p className="text-xs text-slate-500">
             {saved?.updatedAt ? `Cập nhật lần cuối ${formatDay(saved.updatedAt)}.` : 'Chưa từng lưu.'}

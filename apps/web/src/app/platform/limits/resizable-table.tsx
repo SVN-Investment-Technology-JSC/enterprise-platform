@@ -40,6 +40,8 @@ export interface ResizableTableProps<T> {
   readonly rowKey: (row: T) => string;
   readonly sortValueOf: (row: T, key: string) => string | number | null | undefined;
   readonly emptyText: string;
+  /** Lớp CSS thêm cho dòng (đánh dấu dòng đặc biệt). */
+  readonly rowClassName?: (row: T) => string | undefined;
   readonly 'aria-label': string;
 }
 
@@ -71,6 +73,7 @@ export function ResizableTable<T>({
   rowKey,
   sortValueOf,
   emptyText,
+  rowClassName,
   'aria-label': ariaLabel,
 }: ResizableTableProps<T>) {
   const [sort, setSort] = useState<SortState>();
@@ -211,7 +214,7 @@ export function ResizableTable<T>({
             </tr>
           ) : (
             sortedGroups.map((group) => (
-              <GroupRows columns={columns} group={group} key={group.key} rowKey={rowKey} />
+              <GroupRows columns={columns} group={group} key={group.key} rowClassName={rowClassName} rowKey={rowKey} />
             ))
           )}
         </tbody>
@@ -224,10 +227,12 @@ function GroupRows<T>({
   columns,
   group,
   rowKey,
+  rowClassName,
 }: {
   columns: readonly GridColumn<T>[];
   group: Grouped<T>;
   rowKey: (row: T) => string;
+  rowClassName?: (row: T) => string | undefined;
 }) {
   if (group.items.length === 0) return null;
   return (
@@ -244,7 +249,7 @@ function GroupRows<T>({
         </tr>
       ) : null}
       {group.items.map((row) => (
-        <tr className="align-top transition-colors hover:bg-slate-50/80" key={rowKey(row)}>
+        <tr className={cn('align-top transition-colors hover:bg-slate-50/80', rowClassName?.(row))} key={rowKey(row)}>
           {columns.map((column) => (
             <td
               className={cn('px-4 py-3 break-words whitespace-normal', column.align === 'right' && 'text-right')}

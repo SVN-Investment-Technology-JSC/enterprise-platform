@@ -9,6 +9,13 @@ import type {
   TenantLimitsAdminView,
 } from '@enterprise-platform/contracts-tenancy';
 import type { PlatformSupportContact, SetPlatformSupportContactRequest } from './support-contact-model';
+import type {
+  SaveSystemLimitDefaultsRequest,
+  SystemLimitDefaults,
+  TenantContactView,
+  TenantPlanSettings,
+  TenantPlanSettingsView,
+} from './tenant-settings-model';
 
 /**
  * Gọi API super admin cho hạn mức, tính năng và gói dịch vụ (tiền tố `/api/platform/v1`). `authFetch` tự gắn CSRF
@@ -134,4 +141,34 @@ export function fetchSupportContact(): Promise<PlatformSupportContact> {
 
 export function saveSupportContact(body: SetPlatformSupportContactRequest): Promise<PlatformSupportContact> {
   return request('/platform-settings/support-contact', json('PUT', body), 'Không lưu được thông tin liên hệ.');
+}
+
+/* Giả định đường dẫn theo yêu cầu của chủ sản phẩm; đổi tại đây khi backend chốt. */
+
+export function fetchSystemDefaults(): Promise<SystemLimitDefaults> {
+  return request('/limits/defaults', undefined, 'Không tải được mặc định hệ thống.');
+}
+
+export function saveSystemDefaults(body: SaveSystemLimitDefaultsRequest): Promise<SystemLimitDefaults> {
+  return request('/limits/defaults', json('PUT', body), 'Không lưu được mặc định hệ thống.');
+}
+
+export function fetchTenantSettings(tenantId: string): Promise<TenantPlanSettingsView> {
+  return request(`${tenantPath(tenantId)}/plan-settings`, undefined, 'Không tải được cài đặt gói của tenant.');
+}
+
+export function saveTenantSettings(tenantId: string, body: TenantPlanSettings): Promise<TenantPlanSettingsView> {
+  return request(`${tenantPath(tenantId)}/plan-settings`, json('PUT', body), 'Không lưu được cài đặt gói.');
+}
+
+export function fetchTenantContact(tenantId: string): Promise<TenantContactView> {
+  return request(`${tenantPath(tenantId)}/support-contact`, undefined, 'Không tải được liên hệ riêng của tenant.');
+}
+
+export function saveTenantContact(tenantId: string, body: SetPlatformSupportContactRequest): Promise<TenantContactView> {
+  return request(`${tenantPath(tenantId)}/support-contact`, json('PUT', body), 'Không lưu được liên hệ riêng.');
+}
+
+export function deleteTenantContact(tenantId: string): Promise<unknown> {
+  return request(`${tenantPath(tenantId)}/support-contact`, { method: 'DELETE' }, 'Không bỏ được liên hệ riêng.');
 }

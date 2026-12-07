@@ -13,6 +13,7 @@ import type {
 import { Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { ResetToPlanDialog, TenantContactBlock, TenantSettingsBlock } from './tenant-settings-blocks';
 import { SupportContactReminder } from './support-contact-form';
 import {
   describeSubscriptionState,
@@ -51,6 +52,9 @@ import {
   usageRatio,
   validateSubscription,
   expiresAtToDay,
+  featureOverrideDiffers,
+  limitOverrideDiffers,
+  planValueText,
 } from './limits-model';
 import { ResizableTable, type GridColumn } from './resizable-table';
 import { cn } from '@/lib/utils';
@@ -105,6 +109,7 @@ export function TenantLimitsPanel({
   const [editFeature, setEditFeature] = useState<TenantFeatureRow>();
   const [addAddon, setAddAddon] = useState(false);
   const [showAllRows, setShowAllRows] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoadError(undefined);
@@ -129,6 +134,7 @@ export function TenantLimitsPanel({
     setEditLimit(undefined);
     setEditFeature(undefined);
     setAddAddon(false);
+    setResetOpen(false);
     setActionError(undefined);
     setNotice(message);
     void load();
@@ -184,7 +190,16 @@ export function TenantLimitsPanel({
       <NoticeNote message={notice} />
       <SupportContactReminder />
 
-      <SubscriptionBlock onSaved={afterSave} plans={plans} tenantId={tenantId} view={view} />
+      <SubscriptionBlock
+        onReset={() => setResetOpen(true)}
+        onSaved={afterSave}
+        overrideCount={view.resources.filter((row) => row.override).length + view.features.filter((row) => row.override).length}
+        plans={plans}
+        tenantId={tenantId}
+        view={view}
+      />
+
+      <TenantSettingsBlock plans={plans} tenantId={tenantId} />
 
       <SectionCard
         action={
@@ -224,6 +239,17 @@ export function TenantLimitsPanel({
         <EstimateBlock estimate={view.estimate} />
       </SectionCard>
 
+      <TenantContactBlock tenantId={tenantId} />
+
+      {resetOpen ? (
+        <ResetToPlanDialog
+          features={view.features}
+          onClose={() => setResetOpen(false)}
+          onDone={afterSave}
+          resources={view.resources}
+          tenantId={tenantId}
+        />
+      ) : null}
       {editLimit ? (
         <LimitOverrideDialog
           onClose={() => setEditLimit(undefined)}
@@ -258,8 +284,12 @@ function SubscriptionBlock({
   tenantId,
   view,
   plans,
+  overrideCount,
+  onReset,
   onSaved,
 }: {
+  overrideCount: number;
+  onReset: () => void;
   tenantId: string;
   view: TenantLimitsAdminView;
   plans: readonly PlanDetail[];
@@ -318,7 +348,12 @@ function SubscriptionBlock({
 
   return (
     <SectionCard
-      description="Gói quyết định hạn mức và tính năng khi tenant chưa có ghi đè riêng."
+      action={
+        <Button disabled={overrideCount === 0} onClick={onReset} size="sm" variant="outline">
+          Đặt lại theo gói{overrideCount > 0 ? ` (${overrideCount} ghi đè)` : ''}
+        </Button>
+      }
+      description="Chọn gói là cách chính để chỉnh hạn mức và tính năng; ghi đè riêng cho tenant chỉ là ngoại lệ."
       title="Gói dịch vụ"
     >
       <div className="grid gap-4 px-5 py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
@@ -430,6 +465,9 @@ function EffectiveCell({ row }: { row: TenantLimitRow }) {
         ) : null}
       </div>
       {addOn ? <p className="text-xs text-slate-500">{addOn}</p> : null}
+      {limitOverrideDiffers(row) ? (
+        <p className="text-xs font-semibold text-amber-800">Khác gói: {planValueText(row).toLocaleLowerCase('vi')}</p>
+      ) : null}
       {expiry ? <p className="text-xs text-slate-500">Ghi đè đến hết {formatDay(expiry)}</p> : null}
       {row.override?.note ? <p className="text-xs text-slate-500 italic">{row.override.note}</p> : null}
     </div>
@@ -477,6 +515,7 @@ function LimitsTable({ rows, onEdit }: { rows: readonly TenantLimitRow[]; onEdit
       columns={columns}
       emptyText="Chưa có tài nguyên nào để đặt hạn mức."
       groups={groups}
+      rowClassName={(row) => (limitOverrideDiffers(row) ? 'bg-amber-50/60 shadow-[inset_3px_0_0_0_#f59e0b]' : undefined)}
       rowKey={(row) => row.definition.key}
       sortValueOf={limitRowSortValue}
       tableId="platform.tenant-limits"
@@ -522,8 +561,11 @@ function FeaturesTable({ rows, onEdit }: { rows: readonly TenantFeatureRow[]; on
         render: (row) => (
           <div className="space-y-1">
             <Badge tone={SOURCE_TONE[row.source]}>{SOURCE_LABELS[row.source]}</Badge>
-            {row.source !== 'override' && row.planEnabled !== null ? (
-              <p className="text-xs text-slate-500">Gói {row.planEnabled ? 'bật' : 'tắt'}</p>
+            {row.planEnabled !== null ? (
+              <p className={cn('text-xs', featureOverrideDiffers(row) ? 'font-semibold text-amber-800' : 'text-slate-500')}>
+                {featureOverrideDiffers(row) ? 'Khác gói: gói ' : 'Gói '}
+                {row.planEnabled ? 'bật' : 'tắt'}
+              </p>
             ) : null}
           </div>
         ),
@@ -563,6 +605,7 @@ function FeaturesTable({ rows, onEdit }: { rows: readonly TenantFeatureRow[]; on
       columns={columns}
       emptyText="Chưa có tính năng nào để bật hoặc tắt."
       groups={groups}
+      rowClassName={(row) => (featureOverrideDiffers(row) ? 'bg-amber-50/60 shadow-[inset_3px_0_0_0_#f59e0b]' : undefined)}
       rowKey={(row) => row.definition.key}
       sortValueOf={featureRowSortValue}
       tableId="platform.tenant-features"

@@ -722,3 +722,48 @@ export function planLimitSummary(plan: PlanDetail, resourceKey: string): string 
 export function enabledFeatureCount(plan: PlanDetail): number {
   return plan.features.filter((item) => item.enabled).length;
 }
+
+/* ------------------------------------------------- ghi đè khác với gói */
+
+/** Ghi đè hạn mức có khác giá trị của gói không (không có ghi đè thì không khác). */
+export function limitOverrideDiffers(row: TenantLimitRow): boolean {
+  const override = row.override;
+  if (!override) return false;
+  const plan = row.planValue;
+  if (!plan) return true;
+  return (
+    override.mode !== plan.mode ||
+    (override.mode === 'limited' && (override.limitValue !== plan.limitValue || override.enforcement !== plan.enforcement))
+  );
+}
+
+export function featureOverrideDiffers(row: TenantFeatureRow): boolean {
+  return row.override !== null && row.override.enabled !== (row.planEnabled ?? true);
+}
+
+/** Câu mô tả giá trị của gói để đặt cạnh ghi đè: "Gói đặt 10 người dùng". */
+export function planValueText(row: TenantLimitRow): string {
+  return row.planValue ? `Gói đặt ${describeLimit(row.planValue, row.definition.unit)}` : 'Gói không khai báo mục này';
+}
+
+/** Danh sách ghi đè của tenant sẽ mất khi "Đặt lại theo gói". */
+export function listTenantOverrides(
+  resources: readonly TenantLimitRow[],
+  features: readonly TenantFeatureRow[],
+): { kind: 'limit' | 'feature'; key: string; text: string }[] {
+  const items: { kind: 'limit' | 'feature'; key: string; text: string }[] = [];
+  for (const row of resources) {
+    if (!row.override) continue;
+    const value = describeLimit({ mode: row.override.mode, limitValue: row.override.limitValue }, row.definition.unit);
+    items.push({ kind: 'limit', key: row.definition.key, text: `${row.definition.label}: ${value} (${planValueText(row).toLocaleLowerCase('vi')})` });
+  }
+  for (const row of features) {
+    if (!row.override) continue;
+    items.push({
+      kind: 'feature',
+      key: row.definition.key,
+      text: `${row.definition.label}: ${row.override.enabled ? 'Bật' : 'Tắt'} (gói ${row.planEnabled === null ? 'không khai báo' : row.planEnabled ? 'bật' : 'tắt'})`,
+    });
+  }
+  return items;
+}
