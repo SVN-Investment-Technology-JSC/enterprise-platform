@@ -366,6 +366,14 @@ export class DocumentUnlockForbiddenError extends WorkspaceError {
  * Trả lỗi rõ ràng còn hơn để request treo: người dùng sẽ bấm tải lại, và mỗi
  * lần bấm lại thêm một truy vấn nặng nữa vào cùng cơ sở dữ liệu.
  */
+/** Báo cáo không có, đang bị tắt, hoặc người gọi không thuộc đối tượng xem (Trung tâm báo cáo). */
+export class ReportForbiddenError extends WorkspaceError {
+  constructor(message = 'Bạn không có quyền xem báo cáo này, hoặc báo cáo đang bị tắt.') {
+    super('REPORT_FORBIDDEN', message, 403);
+    Object.setPrototypeOf(this, ReportForbiddenError.prototype);
+  }
+}
+
 export class ReportTimeoutError extends WorkspaceError {
   constructor(seconds: number) {
     super(

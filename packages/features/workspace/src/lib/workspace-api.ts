@@ -87,6 +87,12 @@ import type {
   ProjectCodeSettings,
   SaveWorkspaceLabelSettingsRequest,
   CustomReportDocument,
+  ReportCenterCatalog,
+  ReportCenterParams,
+  ReportCenterSettingsView,
+  ReportDocument,
+  ReportExportFormat,
+  SaveReportCenterSettingsRequest,
   CustomReportListItem,
   CustomReportParams,
   CustomReportSettingsView,
@@ -1304,6 +1310,52 @@ export const loadCustomReportSettings = () =>
 
 export const saveCustomReportSettings = (body: SaveCustomReportSettingsRequest) =>
   request<CustomReportSettingsView>('/custom-report-settings', { method: 'PUT', body: JSON.stringify(body) });
+
+/* =========================================================================
+   Trung tâm báo cáo (thư viện báo cáo dựng sẵn, xem và xuất Excel / PDF / CSV)
+   ========================================================================= */
+
+/** Chuỗi truy vấn của một báo cáo; bỏ tham số rỗng. Dùng chung cho xem và xuất để hai nơi luôn cùng điều kiện. */
+export function reportCenterQuery(params: ReportCenterParams, extra: Record<string, string> = {}): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries({ ...params, ...extra })) {
+    if (typeof value === 'string' && value !== '') query.set(name, value);
+  }
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
+
+export const loadReportCenterCatalog = () => request<ReportCenterCatalog>('/report-center/catalog', { cache: 'no-store' });
+
+export const loadReportCenterReport = (key: string, params: ReportCenterParams = {}) =>
+  request<ReportDocument>(`/report-center/reports/${encodeURIComponent(key)}${reportCenterQuery(params)}`, { cache: 'no-store' });
+
+export const loadReportCenterSettings = () => request<ReportCenterSettingsView>('/report-center/settings', { cache: 'no-store' });
+
+export const saveReportCenterSettings = (body: SaveReportCenterSettingsRequest) =>
+  request<ReportCenterSettingsView>('/report-center/settings', { method: 'PUT', body: JSON.stringify(body) });
+
+/** Tải tệp báo cáo (xlsx, pdf, csv) từ server: trả nội dung và tên tệp do server đặt (`Content-Disposition`). */
+export async function fetchReportCenterFile(
+  key: string,
+  params: ReportCenterParams,
+  format: ReportExportFormat,
+): Promise<{ readonly blob: Blob; readonly fileName: string }> {
+  const response = await authFetch(`${API}/report-center/reports/${encodeURIComponent(key)}/export${reportCenterQuery(params, { format })}`, {
+    cache: 'no-store',
+  });
+  if (response.status === 401) {
+    if (redirectOnUnauthenticated) window.location.assign('/');
+    throw new Error('unauthenticated');
+  }
+  if (!response.ok) {
+    // Lỗi nghiệp vụ vẫn là JSON tiếng Việt; ném nguyên để màn hình hiện thẳng.
+    throw await response.json().catch(() => ({ message: 'Không xuất được báo cáo.' }));
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  return { blob: await response.blob(), fileName: match?.[1] ?? `BaoCao.${format}` };
+}
 
 /** Mã dự kiến của dự án sắp tạo trong nhóm `projectType`; số thật được cấp khi lưu. */
 export const previewProjectCode = (projectType?: string) =>

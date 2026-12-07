@@ -5,17 +5,20 @@ import { useEffect, useState } from 'react';
 import * as api from '../workspace-api';
 import { CustomReportView } from './custom-report-view';
 import styles from './custom-report.module.scss';
+import { ReportCenter } from './report-center/report-center';
 import { ReportsView, type ReportsViewProps } from './reports-view';
 
 const STANDARD = '';
+/** Khoá của tab Trung tâm báo cáo (thư viện báo cáo dựng sẵn); mặc định mở tab này. */
+const CENTER = '__center__';
 
 /**
- * Màn Báo cáo: báo cáo chuẩn, cộng các báo cáo RIÊNG mà công ty đã bật (xem `contracts-workspace/custom-reports.ts`).
- * Công ty chưa bật báo cáo riêng nào (hoặc không tải được danh sách) thì thấy đúng màn Báo cáo chuẩn như trước, không có dải chọn.
+ * Màn Báo cáo: **Trung tâm báo cáo** (thư viện báo cáo dựng sẵn theo đối tượng, xem và xuất Excel / PDF), báo cáo chuẩn (màn tổng quan
+ * cũ, giữ nguyên) và các báo cáo RIÊNG mà công ty đã bật (xem `contracts-workspace/custom-reports.ts`).
  */
 export function ReportsHub(props: ReportsViewProps) {
   const [custom, setCustom] = useState<readonly CustomReportListItem[]>([]);
-  const [active, setActive] = useState(STANDARD);
+  const [active, setActive] = useState(CENTER);
 
   useEffect(() => {
     let alive = true;
@@ -28,14 +31,13 @@ export function ReportsHub(props: ReportsViewProps) {
     };
   }, []);
 
-  // Báo cáo đang xem bị tắt/ẩn (cài đặt đổi) thì về báo cáo chuẩn.
-  const current = custom.some((item) => item.key === active) ? active : STANDARD;
+  // Báo cáo riêng đang xem bị tắt/ẩn (cài đặt đổi) thì về Trung tâm báo cáo.
+  const current = active === CENTER || active === STANDARD || custom.some((item) => item.key === active) ? active : CENTER;
 
-  if (custom.length === 0) return <ReportsView {...props} />;
   return (
     <div>
       <div className={styles.strip} role="tablist" aria-label="Chọn báo cáo">
-        {[{ key: STANDARD, name: 'Báo cáo chuẩn' }, ...custom].map((item) => (
+        {[{ key: CENTER, name: 'Trung tâm báo cáo' }, { key: STANDARD, name: 'Báo cáo chuẩn' }, ...custom].map((item) => (
           <button
             key={item.key || 'standard'}
             type="button"
@@ -48,7 +50,9 @@ export function ReportsHub(props: ReportsViewProps) {
           </button>
         ))}
       </div>
-      {current === STANDARD ? (
+      {current === CENTER ? (
+        <ReportCenter />
+      ) : current === STANDARD ? (
         <ReportsView {...props} />
       ) : (
         <CustomReportView

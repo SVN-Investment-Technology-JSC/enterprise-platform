@@ -85,6 +85,11 @@ export class ReportService {
     };
   }
 
+  /** Mức phạm vi của người gọi, cùng luật với `customScope`; Trung tâm báo cáo dùng để biết người này dùng được nhóm báo cáo nào. */
+  async levelOf(actor: WorkspaceActor): Promise<'self' | 'managed' | 'tenant'> {
+    return (await this.resolveScope(actor, [], actor.canViewAllReports === true)).level;
+  }
+
   /**
    * Ba báo cáo cộng khối "Của tôi".
    *

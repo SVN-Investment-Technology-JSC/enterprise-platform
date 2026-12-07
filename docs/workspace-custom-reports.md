@@ -1,5 +1,7 @@
 # Báo cáo riêng theo tenant (Dự án & Công việc → Báo cáo)
 
+> Bộ báo cáo dựng sẵn dùng chung cho mọi tenant (12 báo cáo theo đối tượng, xuất Excel, PDF, CSV) nằm ở **Trung tâm báo cáo**: xem `docs/workspace-report-center.md`. Tài liệu này chỉ nói về báo cáo RIÊNG của từng công ty.
+
 Mỗi công ty có báo cáo dự án khác nhau. Thay vì cài cứng "nếu là công ty X", khung này tách ba việc, mỗi việc một người quyết:
 
 | Lớp | Ai quyết | Ở đâu |

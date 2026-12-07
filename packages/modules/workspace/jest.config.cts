@@ -16,5 +16,9 @@ module.exports = {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
+  // pdfkit (xuất PDF của Trung tâm báo cáo) kéo theo fontkit và vài gói chỉ có bản ESM: để swc đổi sang CommonJS cho Jest.
+  transformIgnorePatterns: [
+    '/node_modules/(?!(?:\\.pnpm/[^/]+/node_modules/)?(?:fontkit|restructure|unicode-properties|unicode-trie|dfa|tiny-inflate|linebreak|fflate|brotli|png-js|@noble|@swc/helpers)/)',
+  ],
   coverageDirectory: 'test-output/jest/coverage',
 };
