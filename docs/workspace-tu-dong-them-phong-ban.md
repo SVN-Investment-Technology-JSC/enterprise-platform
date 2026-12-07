@@ -29,3 +29,14 @@ Cùng transaction ghi một sự kiện outbox `workspace.project.members-added`
 ## Giao diện
 
 Web: khối "Tạo dự án" ở Cấu hình chung có danh sách phòng ban (chọn phòng ban, vai trò, công tắc "Gồm cả đơn vị con", thêm/bỏ), lưu bằng nút "Lưu cấu hình" của trang. Form "Dự án mới" hiện dòng "Sẽ tự thêm: ..." khi tenant có cấu hình. Mobile không có màn cài đặt này; tạo dự án qua cùng API nên tự hưởng.
+
+## Xem trước người trong từng phòng ban
+
+Dưới mỗi dòng phòng ban ở Cấu hình chung có "N người sẽ được tự thêm" (thu gọn/mở rộng; mở sẵn khi không quá 20 người) liệt kê tên, chức danh, đơn vị trực thuộc và vai sẽ được áp. Cuối danh sách là "Tổng: N người duy nhất sẽ được tự thêm" cùng cảnh báo. Xem trước tính theo cấu hình ĐANG SOẠN (đổi phòng ban, vai, "Gồm cả đơn vị con" thì tính lại sau khoảng 0,3 giây, không cần lưu).
+
+- API: `POST /project-auto-units/preview`, body `{ units: [{ unitId, projectRoleId, includeChildren }] }`, chỉ đọc (không ghi gì). Chỉ `workspace.manage` hoặc quản trị tenant; người thường nhận 403. Trả `{ units: [{ unitId, name, projectRoleId, includeChildren, usable, count, members[], listTruncated }], uniqueTotal, addedTotal, truncated, truncatedCount, cutMembers[], warnings[], degraded? }`. Mỗi phòng ban trả tối đa 300 người đầu theo tên (`AUTO_PROJECT_PREVIEW_LIST_MAX`) kèm `count` thật; chưa có phân trang.
+- Mỗi người: `userId, name, positionTitle, orgUnitName, alsoIn[]` (các phòng ban khác trong cấu hình mà người này cũng thuộc), `effectiveRoleId` và `effectiveFromUnitId` (vai thật sự được áp và phòng ban cho vai đó: vai nhiều quyền hơn thắng, hoà thì phòng ban đứng trước), `cut` (bị cắt vì vượt trần 300, sẽ không được thêm).
+- Cảnh báo: phòng ban rỗng; phòng ban không còn trên cây tổ chức; vai đã xoá (phòng ban bị bỏ qua, `usable: false`); vượt trần 300 (nêu tên tối đa 20 người bị cắt); danh bạ không đọc được (`degraded`).
+- Không lệch với thực thi: cả `applyAutoUnits` (`planAutoMembers`) lẫn xem trước (`previewAutoMembers`) gọi cùng hàm thuần `selectAutoMembers` trong `project-auto-units.ts`, cùng bước `resolveAutoUnitRoles` (bỏ vai đã xoá, chấm điểm vai) và cùng trần; test so khớp danh sách và vai của xem trước với kết quả `applyAutoUnits` thật.
+- Chỉ người đang hoạt động và có tài khoản mới có trong danh bạ nên mới được liệt kê. Người đã nghỉ và nhân sự chưa có tài khoản không có trong danh bạ tổ chức mà Workspace đọc được, nên không thể đếm riêng theo phòng ban; giao diện chỉ nêu quy tắc này bằng một dòng ghi chú.
+- Khác biệt duy nhất có thể có với lúc tạo thật: người tạo dự án (làm chủ nhiệm) bị loại khỏi danh sách thật, còn xem trước không biết ai sẽ tạo nên vẫn hiện người đó.

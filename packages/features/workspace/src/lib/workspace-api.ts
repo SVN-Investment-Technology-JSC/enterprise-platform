@@ -1,6 +1,8 @@
 import type {
   AddDependencyRequest,
   AddFolderRefRequest,
+  AutoProjectUnit,
+  AutoProjectUnitsPreview,
   CalendarEvent,
   CalendarRangeResponse,
   ChangeWorkItemStatusRequest,
@@ -360,6 +362,13 @@ export const loadProjectArchiveSettings = () =>
 
 export const saveProjectArchiveSettings = (body: SaveProjectArchiveSettingsRequest) =>
   request<ProjectArchiveSettings>('/project-archive-settings', { method: 'PUT', body: JSON.stringify(body) });
+
+/** Xem trước người sẽ được tự thêm theo cấu hình đang soạn (chưa lưu). Chỉ quản trị. */
+export const previewAutoProjectUnits = (units: readonly AutoProjectUnit[]) =>
+  request<AutoProjectUnitsPreview>('/project-auto-units/preview', {
+    method: 'POST',
+    body: JSON.stringify({ units }),
+  });
 
 /** Đóng hồ sơ thủ công: dự án vào Lưu trữ, giữ nguyên trạng thái. */
 export const archiveProject = (id: string) =>

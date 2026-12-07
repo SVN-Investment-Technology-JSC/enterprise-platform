@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import {
   AUTO_PROJECT_NOTIFY_MAX,
   type AutoProjectUnit,
+  type AutoProjectUnitsPreview,
   CLOSED_WORK_ITEM_STATUSES,
   DEFAULT_CHAT_ON_ARCHIVED_POLICY,
   DEFAULT_PROJECT_TASK_TITLES,
@@ -70,6 +71,7 @@ import {
   cleanAutoProjectUnits,
   loadAutoProjectUnits,
   planAutoMembers,
+  previewAutoMembers,
 } from './project-auto-units.js';
 import type { ProjectRoleService } from './project-role.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
@@ -702,6 +704,65 @@ export class ProjectService {
   }
 
   /**
+   * Phần dùng chung của thực thi và xem trước: bỏ phòng ban có vai đã xoá (hoặc là chủ nhiệm), chấm điểm vai theo số quyền.
+   * `skipped` là lý do bỏ qua theo phòng ban.
+   */
+  private async resolveAutoUnitRoles(
+    tenantId: string,
+    configured: readonly AutoProjectUnit[],
+  ): Promise<{ units: AutoProjectUnit[]; weights: Map<string, number>; skipped: Map<string, string> }> {
+    const units: AutoProjectUnit[] = [];
+    const weights = new Map<string, number>();
+    const skipped = new Map<string, string>();
+    for (const unit of configured) {
+      const roleOk = this.roles
+        ? await this.roles.exists(tenantId, unit.projectRoleId)
+        : (PROJECT_ROLES as readonly string[]).includes(unit.projectRoleId);
+      if (!roleOk || unit.projectRoleId === 'owner') {
+        logger.warn(`Bỏ qua phòng ban ${unit.unitId}: vai trò "${unit.projectRoleId}" không còn.`);
+        skipped.set(unit.unitId, `vai trò "${unit.projectRoleId}" không còn hoặc không được dùng.`);
+        continue;
+      }
+      units.push(unit);
+      weights.set(
+        unit.projectRoleId,
+        this.roles ? (await this.roles.permissionsOf(tenantId, unit.projectRoleId)).length : 0,
+      );
+    }
+    return { units, weights, skipped };
+  }
+
+  /**
+   * Xem trước CHỈ ĐỌC cấu hình đang soạn (chưa lưu): ai sẽ được tự thêm, với vai nào. Dùng đúng `resolveAutoUnitRoles` và
+   * `previewAutoMembers` (cùng `selectAutoMembers` với `applyAutoUnits`). Có danh sách người nên chỉ quản trị được xem.
+   */
+  async previewAutoUnits(actor: WorkspaceActor, input: unknown): Promise<AutoProjectUnitsPreview> {
+    if (!(actor.canManage || actor.isTenantAdmin)) throw new ProjectForbiddenError();
+    const configured = cleanAutoProjectUnits((input as { units?: unknown } | undefined)?.units);
+    if (configured.length === 0) {
+      return { units: [], uniqueTotal: 0, addedTotal: 0, truncated: false, truncatedCount: 0, cutMembers: [], warnings: [] };
+    }
+    const snapshot = this.directory ? await this.directory.list(actor) : undefined;
+    if (!snapshot || snapshot.degraded || !snapshot.orgNodes) {
+      return {
+        units: [],
+        uniqueTotal: 0,
+        addedTotal: 0,
+        truncated: false,
+        truncatedCount: 0,
+        cutMembers: [],
+        warnings: ['Không đọc được danh bạ tổ chức lúc này nên chưa xem trước được.'],
+        degraded: true,
+      };
+    }
+    const { weights, skipped } = await this.resolveAutoUnitRoles(actor.tenantId, configured);
+    return previewAutoMembers(snapshot, configured, {
+      rank: (role) => weights.get(role) ?? 0,
+      unusable: skipped,
+    });
+  }
+
+  /**
    * Dự án vừa tạo: thêm nhân sự đang hoạt động của các phòng ban đã cấu hình (ảnh chụp lúc này, không theo dõi thay đổi
    * phòng ban sau đó). Không thêm trùng và không đổi vai người đã có (chủ nhiệm giữ nguyên). Trần
    * `AUTO_PROJECT_MEMBERS_MAX` người; thông báo "được thêm vào dự án" chỉ gửi khi không vượt `AUTO_PROJECT_NOTIFY_MAX`.
@@ -719,22 +780,7 @@ export class ProjectService {
         logger.warn(`Không đọc được danh bạ tổ chức: bỏ qua tự thêm phòng ban cho dự án ${project.code}.`);
         return undefined;
       }
-      const units: AutoProjectUnit[] = [];
-      const weights = new Map<string, number>();
-      for (const unit of configured) {
-        const roleOk = this.roles
-          ? await this.roles.exists(actor.tenantId, unit.projectRoleId)
-          : (PROJECT_ROLES as readonly string[]).includes(unit.projectRoleId);
-        if (!roleOk || unit.projectRoleId === 'owner') {
-          logger.warn(`Bỏ qua phòng ban ${unit.unitId}: vai trò "${unit.projectRoleId}" không còn.`);
-          continue;
-        }
-        units.push(unit);
-        weights.set(
-          unit.projectRoleId,
-          this.roles ? (await this.roles.permissionsOf(actor.tenantId, unit.projectRoleId)).length : 0,
-        );
-      }
+      const { units, weights } = await this.resolveAutoUnitRoles(actor.tenantId, configured);
       const plan = planAutoMembers(snapshot, units, {
         skipUserIds: new Set([actor.userId]),
         rank: (role) => weights.get(role) ?? 0,
