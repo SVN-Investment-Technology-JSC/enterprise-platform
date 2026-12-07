@@ -41,6 +41,8 @@ export interface ChoiceProps {
   readonly extra?: SearchableSelectExtra;
   /** Danh sách ngắn, cố định: chỉ bấm chọn, không gõ và không có ô tìm trong danh sách. */
   readonly selectOnly?: boolean;
+  /** Tìm ở máy chủ: có thì ô không tự lọc `options`, báo chữ đang gõ để nơi dùng nạp lại danh sách (danh sách quá dài để tải hết). */
+  readonly onSearchChange?: (text: string) => void;
   /** Có thì cuối danh sách có ô thêm mục mới (tên, mã, nút Thêm); thêm xong ô chọn luôn mục vừa tạo. */
   readonly create?: CreateOption;
 }
@@ -61,6 +63,7 @@ export function Choice({
   extra,
   selectOnly,
   create,
+  onSearchChange,
 }: ChoiceProps) {
   const all = emptyOption === undefined ? options : [{ value: '', label: emptyOption }, ...options];
   const box = useRef<HTMLDivElement>(null);
@@ -85,6 +88,7 @@ export function Choice({
           className={className}
           height={height}
           extra={extra}
+          onSearchChange={onSearchChange}
           dropdownFooter={
             create
               ? ({ close }) => (

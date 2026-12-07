@@ -14022,3 +14022,72 @@ span:has(> .moveOptionRow) {
   font-weight: 600;
   pointer-events: none;
 }
+
+/* --- Trang Tài liệu: ô lọc cây và thanh phân trang cố định ở đáy bảng ---- */
+
+.treeFilter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ep-border);
+  background: var(--ep-surface);
+  color: var(--ep-text-muted);
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+  }
+}
+
+.treeFilterClear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ep-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ep-line);
+    color: var(--ep-text);
+  }
+}
+
+.documentPager {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--ep-border);
+  background: var(--ep-surface);
+  font-size: var(--fs-small, 13px);
+
+  > :first-child {
+    margin-right: auto;
+  }
+}
+
+.documentPagerSize {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+
+  [role='group'] {
+    width: 76px;
+  }
+}

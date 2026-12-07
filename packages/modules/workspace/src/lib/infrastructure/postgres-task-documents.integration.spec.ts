@@ -155,8 +155,15 @@ integration('Workspace: tài liệu của Công việc khác (PostgreSQL)', () =
     }
   }, 60_000);
 
-  const listedIds = async (taskViewerId?: string) =>
-    (await store.document.list(tenantId, { status: 'active', taskViewerId })).map((item) => item.id).sort();
+  const listedIds = async (viewerUserId?: string) =>
+    (
+      await store.document.list(tenantId, {
+        status: 'active',
+        scope: viewerUserId ? { viewerUserId, allProjects: true, allTaskDocuments: false } : undefined,
+      })
+    )
+      .map((item) => item.id)
+      .sort();
   const sorted = (...values: string[]) => [...values].sort();
 
   it('ràng buộc nhận standalone_task, vẫn chặn loại lạ, và migration chạy lại được', async () => {
@@ -186,8 +193,13 @@ integration('Workspace: tài liệu của Công việc khác (PostgreSQL)', () =
     expect(await hidden(owner)).toEqual([ids.folderX]);
 
     const names = (await documents.folders(actorOf(carol))).map((folder) => folder.name);
-    expect(names).toEqual(expect.arrayContaining(['Công việc khác', 'Chung', 'Thư mục rỗng']));
+    // Thư mục cha chỉ còn con bị ẩn thì ẩn luôn (không lộ tên qua cha); thư mục chung và thư mục rỗng thật vẫn hiện.
+    expect(names).toEqual(expect.arrayContaining(['Chung', 'Thư mục rỗng']));
+    expect(names).not.toContain('Công việc khác');
     expect(names.some((name) => name.startsWith('GV-'))).toBe(false);
+    const forBob = (await documents.folders(actorOf(bob))).map((folder) => folder.name);
+    expect(forBob).toEqual(expect.arrayContaining(['Công việc khác', 'GV-R · Việc R']));
+    expect(forBob).not.toContain('GV-O · Việc O');
   });
 
   it('dịch vụ: tài liệu của việc và tải xuống theo đúng luật xem việc; quản trị Workspace thấy hết', async () => {

@@ -11,7 +11,10 @@ import {
   DOCUMENT_AUDIENCES,
   DOCUMENT_LINK_ENTITY_TYPES,
   DOCUMENT_MAX_BYTES,
+  DOCUMENT_PAGE_SIZE_DEFAULT,
+  DOCUMENT_PAGE_SIZE_MAX,
   DOCUMENT_STATUSES,
+  FOLDER_TREE_PAGE_SIZE,
   MAX_FOLDER_DEPTH,
   PRESIGNED_URL_TTL_SECONDS,
   PREVIEWABLE_DOCUMENT_CONTENT_TYPES,
@@ -23,8 +26,12 @@ import {
   type CreateFolderRequest,
   type CreateVersionRequest,
   type DocumentDetail,
+  type DocumentBrowsePage,
   type DocumentFolder,
+  type DocumentFolderHit,
+  type DocumentFolderNodePage,
   type DocumentFolderRef,
+  type DocumentLocationStep,
   type DocumentLinkEntityType,
   type DocumentStatus,
   type DocumentSummary,
@@ -61,7 +68,7 @@ import {
   standaloneTaskRoleFor,
 } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
-import type { WorkspaceStore } from './workspace-store.port.js';
+import type { DocumentListQuery, DocumentScope, WorkspaceStore } from './workspace-store.port.js';
 
 /** Người tải lên chỉ tự bỏ được tệp chưa gửi trong khoảng này kể từ lúc tải lên (xem `discardUnsentChatUpload`). */
 const DISCARD_UPLOAD_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -109,17 +116,230 @@ export class DocumentService {
 
   /* ------------------------------------------------------------ thư mục */
 
+  /**
+   * Thư mục người gọi được thấy, một danh sách phẳng. Lọc ngay trong SQL theo phạm vi (xem `documentScope`): thư mục dự án
+   * chỉ cho thành viên, thư mục chỉ chứa tài liệu gắn Công việc khác chỉ cho người xem được việc.
+   *
+   * Có `projectId` thì chỉ trả thư mục của dự án đó và các thư mục cấp đơn vị dẫn tới chúng (không đổ nghìn thư mục việc).
+   * Màn Tài liệu đầy đủ không dùng danh sách này: nó nạp cây theo cấp (`folderTree`) để không đưa cả kho về trình duyệt.
+   */
   async folders(
     actor: WorkspaceActor,
     projectId?: string,
   ): Promise<readonly DocumentFolder[]> {
     if (projectId) await this.projects.access(actor, projectId);
-    const folders = await this.store.document.listFolders(actor.tenantId, projectId);
-    if (seesAllTaskDocuments(actor)) return folders;
-    // Thư mục cấp đơn vị chỉ chứa tệp của Công việc khác người xem không liên quan: tên thư mục mang mã và tên việc
-    // ("GV012 · …"), nên ẩn luôn thư mục, không chỉ tài liệu bên trong.
-    const hidden = new Set(await this.store.document.hiddenTaskFolderIds(actor.tenantId, actor.userId));
-    return hidden.size === 0 ? folders : folders.filter((folder) => !hidden.has(folder.id));
+    return this.store.document.listVisibleFolders(actor.tenantId, documentScope(actor), projectId);
+  }
+
+  /**
+   * Một cấp của cây thư mục: gốc (kho đơn vị rồi các nhóm theo dự án), con của một thư mục, hoặc thư mục cấp dự án của một
+   * dự án. Mỗi nút kèm số thư mục con và số tài liệu đã đếm gộp, chỉ tính phần người gọi được thấy.
+   *
+   * Thư mục/dự án ngoài phạm vi trả 404/403 như khi mở thẳng, không lộ tên.
+   */
+  async folderTree(
+    actor: WorkspaceActor,
+    query: { parentId?: string; projectId?: string; search?: string; offset?: unknown; limit?: unknown },
+  ): Promise<DocumentFolderNodePage> {
+    if (query.parentId) {
+      const parent = await this.store.document.findVisibleFolder(
+        actor.tenantId,
+        documentScope(actor),
+        query.parentId,
+      );
+      if (!parent) throw new FolderNotFoundError(query.parentId);
+    } else if (query.projectId) {
+      await this.projects.access(actor, query.projectId);
+    }
+    const offset = pageOffset(query.offset);
+    const limit = pageLimit(query.limit, FOLDER_TREE_PAGE_SIZE);
+    const page = await this.store.document.listFolderNodes(actor.tenantId, documentScope(actor), {
+      parentId: query.parentId || undefined,
+      projectId: query.parentId ? undefined : query.projectId || undefined,
+      search: query.search?.trim() || undefined,
+      offset,
+      limit,
+    });
+    return { items: page.items, total: page.total, offset, limit };
+  }
+
+  /**
+   * Tìm thư mục theo tên (hoặc mã/tên dự án) trong phạm vi người gọi thấy, kèm đường dẫn đọc được. Dùng cho ô lọc của cây
+   * và cho hộp chọn thư mục (tải lên, chuyển, thêm vào thư mục) thay vì nạp mọi thư mục vào một danh sách chọn.
+   */
+  async searchFolders(
+    actor: WorkspaceActor,
+    query: {
+      search?: string;
+      projectId?: string;
+      sharedOnly?: unknown;
+      maxDepth?: unknown;
+      excludeBranchOf?: string;
+      limit?: unknown;
+    },
+  ): Promise<readonly DocumentFolderHit[]> {
+    if (query.projectId) await this.projects.access(actor, query.projectId);
+    const maxDepth = Number(query.maxDepth);
+    const folders = await this.store.document.searchFolders(actor.tenantId, documentScope(actor), {
+      search: query.search?.trim() || undefined,
+      projectId: query.projectId || undefined,
+      sharedOnly: query.sharedOnly === true || query.sharedOnly === 'true' || query.sharedOnly === '1',
+      maxDepth: Number.isInteger(maxDepth) && query.maxDepth !== undefined && query.maxDepth !== '' ? maxDepth : undefined,
+      excludeBranchOf: query.excludeBranchOf || undefined,
+      limit: pageLimit(query.limit, 30, 100),
+    });
+    const chains = await this.store.document.folderChains(
+      actor.tenantId,
+      folders.map((folder) => folder.id),
+    );
+    return folders.map((folder) => ({
+      ...folder,
+      path: pathLabel(chains.get(folder.id) ?? [folder]),
+    }));
+  }
+
+  /**
+   * Một trang của vị trí đang mở trong màn Tài liệu (xem `DocumentBrowsePage`).
+   *
+   * Duyệt: thư mục con (đã đếm gộp) rồi tài liệu của thư mục, cắt trang trên dãy ghép. Tìm/lọc (từ khoá, loại tệp, "của
+   * tôi", công việc gắn, phân loại): chỉ tài liệu khớp ở mọi thư mục trong phạm vi, tuỳ chọn thu hẹp theo dự án. Mọi bước
+   * lọc phạm vi nằm trong SQL; trang trả về chỉ có dữ liệu người gọi được thấy.
+   */
+  async browse(
+    actor: WorkspaceActor,
+    query: {
+      parentId?: string;
+      projectId?: string;
+      search?: string;
+      kind?: string;
+      mine?: unknown;
+      audience?: string;
+      linkedType?: string;
+      linkedId?: string;
+      sort?: string;
+      dir?: string;
+      offset?: unknown;
+      limit?: unknown;
+    },
+  ): Promise<DocumentBrowsePage> {
+    const scope = documentScope(actor);
+    const offset = pageOffset(query.offset);
+    const limit = pageLimit(query.limit, DOCUMENT_PAGE_SIZE_DEFAULT);
+    const flat =
+      Boolean(query.search?.trim()) ||
+      Boolean(query.kind) ||
+      isTrue(query.mine) ||
+      Boolean(query.audience) ||
+      Boolean(query.linkedType && query.linkedId);
+
+    let folder: DocumentFolder | undefined;
+    if (query.parentId) {
+      folder = await this.store.document.findVisibleFolder(actor.tenantId, scope, query.parentId);
+      if (!folder) throw new FolderNotFoundError(query.parentId);
+    }
+    let project: { id: string; name: string } | undefined;
+    if (query.projectId && !query.parentId) {
+      const access = await this.projects.access(actor, query.projectId);
+      project = { id: access.project.id, name: `${access.project.code} · ${access.project.name}` };
+    }
+
+    const sort = query.sort === 'name' ? 'name' : 'updated';
+    const direction = query.dir === 'asc' ? 'asc' : query.dir === 'desc' ? 'desc' : sort === 'name' ? 'asc' : 'desc';
+    const documentFilter = {
+      status: 'active' as DocumentStatus,
+      audience: parseAudience(query.audience),
+      search: query.search?.trim() || undefined,
+      kind: query.kind || undefined,
+      mineUserId: isTrue(query.mine) ? actor.userId : undefined,
+      linkedTo:
+        query.linkedType && query.linkedId
+          ? { entityType: query.linkedType as DocumentLinkEntityType, entityId: query.linkedId }
+          : undefined,
+      sort,
+      direction,
+      scope,
+    } as const;
+
+    const path = folder
+      ? await this.locationPath(actor, folder)
+      : project
+        ? [{ kind: 'project' as const, id: project.id, name: project.name, projectId: project.id }]
+        : [];
+
+    if (flat) {
+      const result = await this.store.document.listPage(
+        actor.tenantId,
+        { ...documentFilter, projectId: query.projectId || undefined, folderId: query.parentId || undefined },
+        { offset, limit },
+      );
+      return {
+        folders: [],
+        documents: await this.present(actor, result.items),
+        foldersTotal: 0,
+        documentsTotal: result.total,
+        total: result.total,
+        offset,
+        limit,
+        path,
+      };
+    }
+
+    // Duyệt: thư mục con trước, tài liệu của thư mục sau.
+    const nodes = await this.store.document.listFolderNodes(actor.tenantId, scope, {
+      parentId: query.parentId || undefined,
+      projectId: query.parentId ? undefined : query.projectId || undefined,
+      offset,
+      limit,
+    });
+    let documents: readonly DocumentSummary[] = [];
+    let documentsTotal = 0;
+    if (query.parentId) {
+      const remaining = limit - nodes.items.length;
+      const result = await this.store.document.listPage(
+        actor.tenantId,
+        { ...documentFilter, folderId: query.parentId },
+        // Chưa tới phần tài liệu thì chỉ lấy tổng (một dòng); tới rồi thì cắt đúng chỗ tiếp theo.
+        remaining > 0
+          ? { offset: Math.max(0, offset - nodes.total), limit: remaining }
+          : { offset: 0, limit: 1 },
+      );
+      documentsTotal = result.total;
+      documents = remaining > 0 ? result.items : [];
+    }
+    return {
+      folders: nodes.items,
+      documents: await this.present(actor, documents),
+      foldersTotal: nodes.total,
+      documentsTotal,
+      total: nodes.total + documentsTotal,
+      offset,
+      limit,
+      path,
+    };
+  }
+
+  /** Đường dẫn tới một thư mục: các cấp đơn vị, nhóm dự án, rồi các cấp trong dự án (bỏ thư mục chỉ lặp tên dự án). */
+  private async locationPath(actor: WorkspaceActor, folder: DocumentFolder): Promise<DocumentLocationStep[]> {
+    const chain = (await this.store.document.folderChains(actor.tenantId, [folder.id])).get(folder.id) ?? [folder];
+    const steps: DocumentLocationStep[] = [];
+    let projectAdded = false;
+    for (const item of chain) {
+      if (item.projectId && !projectAdded) {
+        projectAdded = true;
+        const title = `${item.projectCode ?? ''} · ${item.projectName ?? ''}`;
+        steps.push({ kind: 'project', id: item.projectId, name: item.projectCode ? title : 'Dự án', projectId: item.projectId });
+        // Thư mục cấp dự án mang đúng "MÃ · Tên" thì đã hiện ở bước dự án, không lặp lại.
+        if (item.name === title) continue;
+      }
+      steps.push({ kind: 'folder', id: item.id, name: item.name, projectId: item.projectId });
+    }
+    return steps;
+  }
+
+  /** Thêm `launchUrl` và gỡ việc gắn của dự án người xem không tham gia khỏi từng dòng. */
+  private async present(actor: WorkspaceActor, items: readonly DocumentSummary[]): Promise<DocumentSummary[]> {
+    const visible = await this.filterVisible(actor, items);
+    return visible.map((item) => ({ ...item, launchUrl: `${WORKSPACE_LAUNCH_URL}#documents/${item.id}` }));
   }
 
   async createFolder(
@@ -349,44 +569,51 @@ export class DocumentService {
 
   /* ----------------------------------------------------------- tài liệu */
 
-  async list(
+  async list(actor: WorkspaceActor, query: DocumentListParams): Promise<readonly DocumentSummary[]> {
+    const filter = await this.listFilter(actor, query);
+    return this.present(actor, await this.store.document.list(actor.tenantId, filter));
+  }
+
+  /** Như `list` nhưng một trang (`offset`/`limit`, mặc định 50, tối đa 200) kèm tổng số khớp bộ lọc và phạm vi. */
+  async listPaged(
     actor: WorkspaceActor,
-    query: {
-      projectId?: string;
-      folderId?: string;
-      status?: string;
-      audience?: string;
-      search?: string;
-      linkedType?: string;
-      linkedId?: string;
-    },
-  ): Promise<readonly DocumentSummary[]> {
+    query: DocumentListParams,
+  ): Promise<{ items: readonly DocumentSummary[]; total: number; offset: number; limit: number }> {
+    const filter = await this.listFilter(actor, query);
+    const offset = pageOffset(query.offset);
+    const limit = pageLimit(query.limit, DOCUMENT_PAGE_SIZE_DEFAULT);
+    const result = await this.store.document.listPage(actor.tenantId, filter, { offset, limit });
+    return { items: await this.present(actor, result.items), total: result.total, offset, limit };
+  }
+
+  private async listFilter(actor: WorkspaceActor, query: DocumentListParams): Promise<DocumentListQuery> {
     if (query.projectId) await this.projects.access(actor, query.projectId);
-
-    const linkedTo =
-      query.linkedType && query.linkedId
-        ? {
-            entityType: query.linkedType as DocumentLinkEntityType,
-            entityId: query.linkedId,
-          }
-        : undefined;
-
-    const items = await this.store.document.list(actor.tenantId, {
+    if (query.folderId) {
+      const folder = await this.store.document.findVisibleFolder(
+        actor.tenantId,
+        documentScope(actor),
+        query.folderId,
+      );
+      if (!folder) throw new FolderNotFoundError(query.folderId);
+    }
+    const sort = query.sort === 'name' ? ('name' as const) : ('updated' as const);
+    return {
       projectId: query.projectId,
       folderId: query.folderId,
       status: parseStatus(query.status) ?? 'active',
       audience: parseAudience(query.audience),
       search: query.search?.trim() || undefined,
-      linkedTo,
-      // Tài liệu gắn Công việc khác nằm ở kho cấp đơn vị: lọc ngay trong SQL theo người xem được việc.
-      taskViewerId: seesAllTaskDocuments(actor) ? undefined : actor.userId,
-    });
-
-    // Danh sách có thể trộn nhiều dự án — kể cả khi lọc theo một dự án, vì
-    // tài liệu dự án khác có thể được **tham chiếu** vào thư mục của nó. Lọc
-    // lại theo quyền của dự án gốc để không ai thấy tài liệu mình không được xem.
-    const visible = await this.filterVisible(actor, items, query.projectId);
-    return visible.map((item) => ({ ...item, launchUrl: `${WORKSPACE_LAUNCH_URL}#documents/${item.id}` }));
+      linkedTo:
+        query.linkedType && query.linkedId
+          ? { entityType: query.linkedType as DocumentLinkEntityType, entityId: query.linkedId }
+          : undefined,
+      kind: query.kind || undefined,
+      mineUserId: isTrue(query.mine) ? actor.userId : undefined,
+      sort,
+      direction: query.dir === 'asc' ? 'asc' : query.dir === 'desc' ? 'desc' : sort === 'name' ? 'asc' : 'desc',
+      // Phạm vi xem (dự án người xem tham gia, tài liệu gắn việc xem được) lọc ngay trong SQL, nên tổng và trang đều đúng.
+      scope: documentScope(actor),
+    };
   }
 
   /**
@@ -410,13 +637,14 @@ export class DocumentService {
     const items = await this.store.document.list(actor.tenantId, {
       status: 'active',
       linkedTo: { entityType: 'standalone_task', entityId: task.id },
+      scope: documentScope(actor),
     });
     return this.filterVisible(actor, items);
   }
 
   async detail(actor: WorkspaceActor, documentId: string): Promise<DocumentDetail> {
     const document = await this.loadVisible(actor, documentId);
-    const [versions, links, folderRefs] = await Promise.all([
+    const [versions, links, refs] = await Promise.all([
       this.store.document.listVersions(actor.tenantId, documentId),
       this.store.document.listLinks(actor.tenantId, documentId),
       this.store.document.listFolderRefs(actor.tenantId, documentId),
@@ -425,7 +653,30 @@ export class DocumentService {
       documentId,
       action: 'view',
     });
-    return { ...document, versions, links, folderRefs };
+    // Đường dẫn đọc được của thư mục gốc và các thư mục tham chiếu; thư mục tham chiếu người xem không thấy thì không trả.
+    const scope = documentScope(actor);
+    const visibleRefs = (
+      await Promise.all(
+        refs.map(async (ref) =>
+          (await this.store.document.findVisibleFolder(actor.tenantId, scope, ref.folderId)) ? ref : undefined,
+        ),
+      )
+    ).filter((ref): ref is DocumentFolderRef => ref !== undefined);
+    const chains = await this.store.document.folderChains(actor.tenantId, [
+      document.folderId,
+      ...visibleRefs.map((ref) => ref.folderId),
+    ]);
+    const labelOf = (folderId: string) => {
+      const chain = chains.get(folderId);
+      return chain && chain.length > 0 ? pathLabel(chain) : undefined;
+    };
+    return {
+      ...document,
+      versions,
+      links,
+      folderRefs: visibleRefs.map((ref) => ({ ...ref, path: labelOf(ref.folderId) })),
+      folderPath: labelOf(document.folderId),
+    };
   }
 
   /**
@@ -946,12 +1197,9 @@ export class DocumentService {
         ]),
       ),
     ].filter((projectId): projectId is string => Boolean(projectId) && !allowed.has(projectId as string));
-    await Promise.all(
-      projectIds.map(async (projectId) => {
-        const role = await this.store.member.roleOf(actor.tenantId, projectId, actor.userId);
-        if (role) allowed.add(projectId);
-      }),
-    );
+    // Một truy vấn cho cả trang thay vì mỗi dự án một lượt.
+    const roles = await this.store.member.rolesIn(actor.tenantId, actor.userId, projectIds);
+    for (const projectId of projectIds) if (roles.has(projectId)) allowed.add(projectId);
     return items
       .filter((item) => !item.projectId || allowed.has(item.projectId))
       .map((item) =>
@@ -1011,6 +1259,62 @@ export class DocumentService {
     }
     return { fileName: name, contentType: type };
   }
+}
+
+/** Tham số của `GET /documents` (chuỗi từ query string). */
+export interface DocumentListParams {
+  projectId?: string;
+  folderId?: string;
+  status?: string;
+  audience?: string;
+  search?: string;
+  linkedType?: string;
+  linkedId?: string;
+  kind?: string;
+  mine?: unknown;
+  sort?: string;
+  dir?: string;
+  offset?: unknown;
+  limit?: unknown;
+}
+
+/** Phạm vi xem tài liệu của người gọi, để tầng lưu trữ lọc trong SQL. */
+export function documentScope(actor: WorkspaceActor): DocumentScope {
+  return {
+    viewerUserId: actor.userId,
+    allProjects: seesAllProjects(actor),
+    allTaskDocuments: seesAllTaskDocuments(actor),
+  };
+}
+
+function isTrue(value: unknown): boolean {
+  return value === true || value === 'true' || value === '1';
+}
+
+function pageOffset(value: unknown): number {
+  const offset = Math.trunc(Number(value));
+  return Number.isFinite(offset) && offset > 0 ? offset : 0;
+}
+
+function pageLimit(value: unknown, fallback: number, max = DOCUMENT_PAGE_SIZE_MAX): number {
+  const limit = Math.trunc(Number(value));
+  return Number.isFinite(limit) && limit > 0 ? Math.min(limit, max) : fallback;
+}
+
+/** "Kho / Thư mục / …"; thư mục dự án ghi theo "MÃ · Tên dự án" thay cho tên thư mục gốc lặp lại tên đó. */
+function pathLabel(chain: readonly DocumentFolder[]): string {
+  const names: string[] = [];
+  let projectAdded = false;
+  for (const item of chain) {
+    if (item.projectId && !projectAdded && item.projectCode) {
+      projectAdded = true;
+      const title = `${item.projectCode} · ${item.projectName ?? ''}`;
+      names.push(title);
+      if (item.name === title) continue;
+    }
+    names.push(item.name);
+  }
+  return names.join(' / ') || '—';
 }
 
 function parseStatus(value: unknown): DocumentStatus | undefined {

@@ -38,6 +38,7 @@ import type {
   DocumentAccessAction,
   DocumentAudience,
   DocumentFolder,
+  DocumentFolderNode,
   DocumentFolderRef,
   DocumentLink,
   DocumentLinkEntityType,
@@ -171,6 +172,9 @@ import type {
   StandaloneTaskProcedureOutcome,
   StandaloneTaskWriteModel,
   ChatChannelPrefsPatch,
+  DocumentListQuery,
+  DocumentScope,
+  FolderNodeQuery,
   ChatInboxNumberedPage,
   ChatInboxPageQuery,
   ChatInboxQuery,
@@ -599,6 +603,8 @@ function mapFolder(row: Row): DocumentFolder {
     isActive: Boolean(row.is_active),
     createdBy: str(row.created_by),
     createdAt: iso(row.created_at),
+    projectCode: opt(row.project_code),
+    projectName: opt(row.project_name),
   };
 }
 
@@ -3305,126 +3311,352 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       return mapFolder(result.rows[0] as Row);
     },
 
-    list: async (
+    listVisibleFolders: async (
       tenantId: string,
-      options: {
-        projectId?: string;
-        folderId?: string;
-        status?: DocumentStatus;
-        audience?: DocumentAudience;
-        search?: string;
-        linkedTo?: { entityType: DocumentLinkEntityType; entityId: string };
-        taskViewerId?: string;
-      },
-    ): Promise<DocumentSummary[]> => {
+      scope: DocumentScope,
+      projectId?: string,
+    ): Promise<DocumentFolder[]> => {
       const pool = await this.poolFor(tenantId);
-      const where: string[] = [];
       const values: unknown[] = [];
-
-      // Dự án và thư mục tính cả tài liệu **tham chiếu** tới thư mục của
-      // chúng. Tài liệu đó có thể thuộc dự án khác; tầng ứng dụng lọc lại theo
-      // quyền của dự án gốc.
-      if (options.projectId) {
-        values.push(options.projectId);
-        where.push(`(d.project_id = $${values.length}
-                     OR EXISTS (SELECT 1 FROM workspace_schema.document_folder_refs r
-                                  JOIN workspace_schema.document_folders rf ON rf.id = r.folder_id
-                                 WHERE r.document_id = d.id
-                                   AND rf.is_active
-                                   AND rf.project_id = $${values.length}))`);
+      const visible = documentScopeSql(scope, (value) => {
+        values.push(value);
+        return `$${values.length}::uuid`;
+      });
+      let where = `${visible.folder('f')} AND ${visible.container('f')}`;
+      if (projectId) {
+        values.push(projectId);
+        const p = `$${values.length}::uuid`;
+        // Thư mục của dự án, tổ tiên cấp đơn vị của chúng, và các thư mục gốc cấp đơn vị (chỗ chọn kho gốc khi tải lên).
+        where += ` AND (f.project_id = ${p}
+                    OR (f.project_id IS NULL AND (f.parent_id IS NULL
+                         OR f.id IN (WITH RECURSIVE up AS (
+                                       SELECT pf.parent_id AS id FROM workspace_schema.document_folders pf
+                                        WHERE pf.project_id = ${p} AND pf.is_active
+                                       UNION
+                                       SELECT g.parent_id FROM workspace_schema.document_folders g JOIN up ON g.id = up.id)
+                                     SELECT id FROM up WHERE id IS NOT NULL))))`;
       }
-      if (options.folderId) {
-        values.push(options.folderId);
-        where.push(`(d.folder_id = $${values.length}
-                     OR EXISTS (SELECT 1 FROM workspace_schema.document_folder_refs r
-                                 WHERE r.document_id = d.id AND r.folder_id = $${values.length}))`);
-      }
-      if (options.status) {
-        values.push(options.status);
-        where.push(`d.status = $${values.length}`);
-      }
-      if (options.audience) {
-        values.push(options.audience);
-        where.push(`d.audience = $${values.length}`);
-      }
-      if (options.search) {
-        values.push(`%${options.search.trim()}%`);
-        where.push(`d.name ILIKE $${values.length}`);
-      }
-      if (options.linkedTo) {
-        values.push(options.linkedTo.entityType, options.linkedTo.entityId);
-        where.push(`EXISTS (SELECT 1 FROM workspace_schema.document_links l
-                             WHERE l.document_id = d.id
-                               AND l.entity_type = $${values.length - 1}
-                               AND l.entity_id = $${values.length})`);
-      }
-      // Áp cho mọi tổ hợp lọc (kể cả tài liệu hiện qua tham chiếu thư mục), không riêng trang Tài liệu chung.
-      if (options.taskViewerId) {
-        values.push(options.taskViewerId);
-        where.push(taskDocumentVisibleSql('d', `$${values.length}::uuid`));
-      }
-      const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-
-      // Phiên bản hiện hành lấy kèm bằng LEFT JOIN, không phải N+1 lời gọi.
-      const result = await pool.query<Row>(
-        `SELECT ${qualified(DOCUMENT_COLUMNS, 'd')},
-                v.id AS v_id, v.document_id AS v_document_id, v.version_no AS v_version_no,
-                v.file_name AS v_file_name, v.content_type AS v_content_type,
-                v.size_bytes AS v_size_bytes, v.checksum AS v_checksum,
-                v.change_note AS v_change_note, v.uploaded_by AS v_uploaded_by,
-                v.created_at AS v_created_at,
-                (SELECT COUNT(*) FROM workspace_schema.document_versions vv
-                  WHERE vv.document_id = d.id)::text AS version_count,
-                ARRAY(SELECT r.folder_id::text FROM workspace_schema.document_folder_refs r
-                       WHERE r.document_id = d.id
-                       ORDER BY r.created_at) AS ref_folder_ids,
-                (SELECT COALESCE(json_agg(json_build_object(
-                          'id', w.id, 'code', w.code, 'title', w.title, 'projectId', w.project_id)
-                          ORDER BY l.created_at), '[]'::json)
-                   FROM workspace_schema.document_links l
-                   JOIN workspace_schema.work_items w ON w.id = l.entity_id
-                  WHERE l.document_id = d.id AND l.entity_type = 'work_item') AS linked_work_items,
-                (SELECT f.name FROM workspace_schema.document_folders f WHERE f.id = d.folder_id) AS folder_name,
-                (SELECT p.name FROM workspace_schema.projects p WHERE p.id = d.project_id) AS project_name
-           FROM workspace_schema.documents d
-           LEFT JOIN workspace_schema.document_versions v ON v.id = d.current_version_id
-           ${clause}
-          ORDER BY d.updated_at DESC`,
+      const result = await readQuery<Row>(pool, 
+        `${withSql(visible.ctes)}
+         SELECT ${qualified(FOLDER_COLUMNS, 'f')}, p.code AS project_code, p.name AS project_name
+           FROM workspace_schema.document_folders f
+           LEFT JOIN workspace_schema.projects p ON p.id = f.project_id
+          WHERE ${where}
+          ORDER BY f.depth, f.name`,
         values,
       );
-
-      return result.rows.map((row) => ({
-        ...mapDocument(row),
-        currentVersion: row.v_id
-          ? mapVersion({
-              id: row.v_id,
-              document_id: row.v_document_id,
-              version_no: row.v_version_no,
-              file_name: row.v_file_name,
-              content_type: row.v_content_type,
-              size_bytes: row.v_size_bytes,
-              checksum: row.v_checksum,
-              change_note: row.v_change_note,
-              uploaded_by: row.v_uploaded_by,
-              created_at: row.v_created_at,
-            } as Row)
-          : undefined,
-        versionCount: num(row.version_count),
-        folderName: opt(row.folder_name),
-        projectName: opt(row.project_name),
-        refFolderIds: Array.isArray(row.ref_folder_ids) ? row.ref_folder_ids.map(String) : [],
-        linkedWorkItems: Array.isArray(row.linked_work_items)
-          ? (row.linked_work_items as { id: string; code: string; title: string; projectId: string }[]).map(
-              (item) => ({
-                id: String(item.id),
-                code: String(item.code),
-                title: String(item.title),
-                projectId: String(item.projectId),
-              }),
-            )
-          : [],
-      }));
+      return result.rows.map(mapFolder);
     },
+
+    findVisibleFolder: async (tenantId: string, scope: DocumentScope, folderId: string) => {
+      const pool = await this.poolFor(tenantId);
+      const values: unknown[] = [folderId];
+      const visible = documentScopeSql(scope, (value) => {
+        values.push(value);
+        return `$${values.length}::uuid`;
+      });
+      const result = await readQuery<Row>(pool, 
+        `${withSql(visible.ctes)}
+         SELECT ${qualified(FOLDER_COLUMNS, 'f')}, p.code AS project_code, p.name AS project_name
+           FROM workspace_schema.document_folders f
+           LEFT JOIN workspace_schema.projects p ON p.id = f.project_id
+          WHERE f.id = $1 AND ${visible.folder('f')} AND ${visible.container('f')}`,
+        values,
+      );
+      const row = result.rows[0];
+      return row ? mapFolder(row) : undefined;
+    },
+
+    listFolderNodes: async (tenantId: string, scope: DocumentScope, query: FolderNodeQuery) => {
+      const pool = await this.poolFor(tenantId);
+      const search = likePattern(query.search);
+      const offset = Math.max(0, Math.trunc(query.offset));
+      const limit = Math.max(1, Math.trunc(query.limit));
+
+      // --- Thư mục thật (con của một thư mục, thư mục cấp dự án của một dự án, hoặc gốc kho đơn vị).
+      const folderPage = async (
+        mode: 'children' | 'tops' | 'roots',
+        skip: number,
+        take: number,
+        countOnly = false,
+      ): Promise<{ rows: Row[]; total: number }> => {
+        const values: unknown[] = [];
+        const bind = (value: unknown, cast = '') => {
+          values.push(value);
+          return `$${values.length}${cast}`;
+        };
+        const visible = documentScopeSql(scope, (value) => bind(value, '::uuid'));
+        let where = visible.folder('f');
+        if (mode === 'children') where += ` AND f.parent_id = ${bind(query.parentId, '::uuid')}`;
+        else if (mode === 'tops') where += ` AND f.project_id = ${bind(query.projectId, '::uuid')} AND ${PROJECT_LEVEL_SQL('f')}`;
+        else where += ` AND f.parent_id IS NULL AND f.project_id IS NULL`;
+        if (search) where += ` AND f.name ILIKE ${bind(search)}`;
+        // Thư mục cấp đơn vị chỉ còn con bị ẩn thì ẩn luôn (không lộ tên "GV…" qua cha); cha rỗng thật vẫn hiện.
+        if (!scope.allTaskDocuments) where += ` AND ${visible.container('f')}`;
+        const head = `${withSql(visible.ctes)}`;
+        const totalResult = await readQuery<{ count: string }>(pool, 
+          `${head} SELECT count(*)::text AS count FROM workspace_schema.document_folders f WHERE ${where}`,
+          values,
+        );
+        const total = Number(totalResult.rows[0]?.count ?? '0');
+        if (countOnly || take <= 0 || skip >= total) return { rows: [], total };
+        const skipParam = bind(skip);
+        const takeParam = bind(take);
+        const rows = await readQuery<Row>(pool, 
+          `${head}
+           SELECT ${qualified(FOLDER_COLUMNS, 'f')}, p.code AS project_code, p.name AS project_name
+             FROM workspace_schema.document_folders f
+             LEFT JOIN workspace_schema.projects p ON p.id = f.project_id
+            WHERE ${where}
+            ORDER BY f.name, f.id
+           OFFSET ${skipParam} LIMIT ${takeParam}`,
+          values,
+        );
+        return { rows: rows.rows, total };
+      };
+
+      // --- Nhóm dự án (chỉ ở gốc): mỗi dự án có thư mục cấp dự án người xem được thấy.
+      const projectGroups = async (skip: number, take: number, countOnly = false) => {
+        const values: unknown[] = [];
+        const bind = (value: unknown, cast = '') => {
+          values.push(value);
+          return `$${values.length}${cast}`;
+        };
+        const visible = documentScopeSql(scope, (value) => bind(value, '::uuid'));
+        let filter = '';
+        if (search) {
+          const pattern = bind(search);
+          filter = `WHERE p.code ILIKE ${pattern} OR p.name ILIKE ${pattern} OR (p.code || ' · ' || p.name) ILIKE ${pattern}`;
+        }
+        const groups = `${withSql([
+          ...visible.ctes,
+          `groups AS MATERIALIZED (
+             SELECT f.project_id, count(*) AS tops, (array_agg(f.id ORDER BY f.name))[1] AS first_id
+               FROM workspace_schema.document_folders f
+              WHERE f.project_id IS NOT NULL AND ${PROJECT_LEVEL_SQL('f')} AND ${visible.folder('f')}
+              GROUP BY f.project_id)`,
+        ])}`;
+        const from = `FROM groups g JOIN workspace_schema.projects p ON p.id = g.project_id ${filter}`;
+        const totalResult = await readQuery<{ count: string }>(pool, 
+          `${groups} SELECT count(*)::text AS count ${from}`,
+          values,
+        );
+        const total = Number(totalResult.rows[0]?.count ?? '0');
+        if (countOnly || take <= 0 || skip >= total) return { rows: [] as Row[], total };
+        const skipParam = bind(skip);
+        const takeParam = bind(take);
+        const rows = await readQuery<Row>(pool, 
+          `${groups}
+           SELECT g.project_id, g.tops, g.first_id, p.code AS project_code, p.name AS project_name
+             ${from}
+            ORDER BY p.code, p.id
+           OFFSET ${skipParam} LIMIT ${takeParam}`,
+          values,
+        );
+        return { rows: rows.rows, total };
+      };
+
+      let folderRows: Row[] = [];
+      let groupRows: Row[] = [];
+      let total = 0;
+      if (query.parentId) {
+        const result = await folderPage('children', offset, limit);
+        folderRows = result.rows;
+        total = result.total;
+      } else if (query.projectId) {
+        const result = await folderPage('tops', offset, limit);
+        folderRows = result.rows;
+        total = result.total;
+      } else {
+        // Gốc: thư mục gốc kho đơn vị trước, rồi các nhóm dự án; trang cắt trên dãy ghép.
+        const sharedCount = (await folderPage('roots', 0, 0, true)).total;
+        const shared = await folderPage('roots', Math.min(offset, sharedCount), Math.max(0, Math.min(limit, sharedCount - offset)));
+        folderRows = shared.rows;
+        const groupSkip = Math.max(0, offset - sharedCount);
+        const groupTake = limit - folderRows.length;
+        const groups = await projectGroups(groupSkip, groupTake);
+        groupRows = groups.rows;
+        total = sharedCount + groups.total;
+      }
+
+      // --- Đếm gộp cho cả trang: một truy vấn số thư mục con, một truy vấn số tài liệu (không đếm từng nút).
+      const folderIds = folderRows.map((row) => str(row.id));
+      const projectIds = groupRows.map((row) => str(row.project_id));
+      const [childCounts, docCounts, projectDocCounts] = await Promise.all([
+        folderIds.length === 0
+          ? new Map<string, number>()
+          : (async () => {
+              const values: unknown[] = [folderIds];
+              const visible = documentScopeSql(scope, (value) => {
+                values.push(value);
+                return `$${values.length}::uuid`;
+              });
+              const result = await readQuery<Row>(pool, 
+                `${withSql(visible.ctes)}
+                 SELECT c.parent_id, count(*)::int AS n FROM workspace_schema.document_folders c
+                  WHERE c.parent_id = ANY($1::uuid[]) AND ${visible.folder('c')}
+                  GROUP BY c.parent_id`,
+                values,
+              );
+              return new Map(result.rows.map((row) => [str(row.parent_id), num(row.n)]));
+            })(),
+        folderIds.length === 0
+          ? new Map<string, number>()
+          : (async () => {
+              const values: unknown[] = [folderIds];
+              const visible = documentScopeSql(scope, (value) => {
+                values.push(value);
+                return `$${values.length}::uuid`;
+              });
+              const result = await readQuery<Row>(pool, 
+                `${withSql(visible.ctes)}
+                 SELECT x.folder_id, count(*)::int AS n FROM (
+                   SELECT d.id, d.folder_id FROM workspace_schema.documents d
+                    WHERE d.folder_id = ANY($1::uuid[]) AND d.status = 'active' AND ${visible.document('d')}
+                   UNION ALL
+                   SELECT d.id, r.folder_id FROM workspace_schema.document_folder_refs r
+                     JOIN workspace_schema.documents d ON d.id = r.document_id
+                    WHERE r.folder_id = ANY($1::uuid[]) AND d.status = 'active' AND ${visible.document('d')}
+                 ) x GROUP BY x.folder_id`,
+                values,
+              );
+              return new Map(result.rows.map((row) => [str(row.folder_id), num(row.n)]));
+            })(),
+        projectIds.length === 0
+          ? new Map<string, number>()
+          : (async () => {
+              const result = await readQuery<Row>(pool, 
+                `SELECT d.project_id, count(*)::int AS n FROM workspace_schema.documents d
+                  WHERE d.project_id = ANY($1::uuid[]) AND d.status = 'active'
+                  GROUP BY d.project_id`,
+                [projectIds],
+              );
+              return new Map(result.rows.map((row) => [str(row.project_id), num(row.n)]));
+            })(),
+      ]);
+
+      const folders: DocumentFolderNode[] = folderRows.map((row) => {
+        const folder = mapFolder(row);
+        return {
+          kind: 'folder',
+          id: folder.id,
+          name: folder.name,
+          projectId: folder.projectId,
+          projectCode: folder.projectCode,
+          projectName: folder.projectName,
+          parentId: folder.parentId,
+          depth: folder.depth,
+          childCount: childCounts.get(folder.id) ?? 0,
+          documentCount: docCounts.get(folder.id) ?? 0,
+        };
+      });
+      const groups: DocumentFolderNode[] = groupRows.map((row) => {
+        const tops = num(row.tops);
+        const code = str(row.project_code);
+        const name = str(row.project_name);
+        return {
+          kind: 'project',
+          id: str(row.project_id),
+          name: `${code} · ${name}`,
+          projectId: str(row.project_id),
+          projectCode: code,
+          projectName: name,
+          depth: 0,
+          childCount: tops,
+          documentCount: projectDocCounts.get(str(row.project_id)) ?? 0,
+          onlyFolderId: tops === 1 ? str(row.first_id) : undefined,
+        };
+      });
+      return { items: [...folders, ...groups], total };
+    },
+
+    searchFolders: async (
+      tenantId: string,
+      scope: DocumentScope,
+      query: {
+        search?: string;
+        projectId?: string;
+        sharedOnly?: boolean;
+        maxDepth?: number;
+        excludeBranchOf?: string;
+        limit: number;
+      },
+    ): Promise<DocumentFolder[]> => {
+      const pool = await this.poolFor(tenantId);
+      const values: unknown[] = [];
+      const bind = (value: unknown, cast = '') => {
+        values.push(value);
+        return `$${values.length}${cast}`;
+      };
+      const visible = documentScopeSql(scope, (value) => bind(value, '::uuid'));
+      let where = `${visible.folder('f')} AND ${visible.container('f')}`;
+      const search = likePattern(query.search);
+      if (search) {
+        const pattern = bind(search);
+        where += ` AND (f.name ILIKE ${pattern} OR p.code ILIKE ${pattern} OR p.name ILIKE ${pattern})`;
+      }
+      if (query.sharedOnly) where += ` AND f.project_id IS NULL`;
+      if (query.projectId) {
+        const p = bind(query.projectId, '::uuid');
+        where += ` AND (f.project_id = ${p} OR f.project_id IS NULL)`;
+      }
+      if (query.maxDepth !== undefined) where += ` AND f.depth <= ${bind(query.maxDepth)}`;
+      if (query.excludeBranchOf) {
+        where += ` AND f.id NOT IN (WITH RECURSIVE branch AS (
+                      SELECT id FROM workspace_schema.document_folders WHERE id = ${bind(query.excludeBranchOf, '::uuid')}
+                      UNION SELECT c.id FROM workspace_schema.document_folders c JOIN branch b ON c.parent_id = b.id)
+                    SELECT id FROM branch)`;
+      }
+      const result = await readQuery<Row>(pool, 
+        `${withSql(visible.ctes)}
+         SELECT ${qualified(FOLDER_COLUMNS, 'f')}, p.code AS project_code, p.name AS project_name
+           FROM workspace_schema.document_folders f
+           LEFT JOIN workspace_schema.projects p ON p.id = f.project_id
+          WHERE ${where}
+          ORDER BY f.depth, f.name, f.id
+          LIMIT ${bind(Math.max(1, Math.trunc(query.limit)))}`,
+        values,
+      );
+      return result.rows.map(mapFolder);
+    },
+
+    folderChains: async (tenantId: string, folderIds: readonly string[]) => {
+      const chains = new Map<string, DocumentFolder[]>();
+      if (folderIds.length === 0) return chains;
+      const pool = await this.poolFor(tenantId);
+      // Đi ngược lên từ mọi thư mục cần tìm: cây tối đa 5 cấp nên tập tổ tiên rất nhỏ.
+      const result = await readQuery<Row>(pool, 
+        `WITH RECURSIVE up AS (
+           SELECT ${qualified(FOLDER_COLUMNS, 'f')} FROM workspace_schema.document_folders f WHERE f.id = ANY($1::uuid[])
+           UNION
+           SELECT ${qualified(FOLDER_COLUMNS, 'g')} FROM workspace_schema.document_folders g JOIN up ON g.id = up.parent_id
+         )
+         SELECT up.*, p.code AS project_code, p.name AS project_name
+           FROM up LEFT JOIN workspace_schema.projects p ON p.id = up.project_id`,
+        [folderIds],
+      );
+      const byId = new Map(result.rows.map((row) => [str(row.id), mapFolder(row)]));
+      for (const id of folderIds) {
+        const chain: DocumentFolder[] = [];
+        const seen = new Set<string>();
+        for (let cursor = byId.get(id); cursor && !seen.has(cursor.id); cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined) {
+          seen.add(cursor.id);
+          chain.unshift(cursor);
+        }
+        chains.set(id, chain);
+      }
+      return chains;
+    },
+
+    list: async (tenantId: string, options: DocumentListQuery): Promise<DocumentSummary[]> => {
+      return (await documentPage(this.poolFor(tenantId), options)).items;
+    },
+
+    listPage: async (
+      tenantId: string,
+      options: DocumentListQuery,
+      page: { offset: number; limit: number },
+    ) => documentPage(this.poolFor(tenantId), options, page),
 
     findById: async (tenantId: string, documentId: string) => {
       const pool = await this.poolFor(tenantId);
@@ -8017,6 +8249,286 @@ function taskDocumentVisibleSql(documentAlias: string, userParam: string): strin
                         JOIN workspace_schema.standalone_tasks st ON st.id = sl.entity_id
                        WHERE sl.document_id = ${documentAlias}.id AND sl.entity_type = 'standalone_task'
                          AND ${standaloneTaskVisibleSql('st', userParam)}))`;
+}
+
+/**
+ * Truy vấn đọc của màn Tài liệu, chạy trong một giao dịch chỉ đọc có `jit = off`.
+ *
+ * Các điều kiện phạm vi lồng nhau làm bộ lập kế hoạch ước lượng chi phí rất cao dù thực tế chạy vài mili giây, và máy chủ
+ * (mặc định `jit_above_cost = 100000`) sẽ biên dịch JIT: đo trên tenant savina mất thêm khoảng 180 ms mỗi truy vấn. Tắt JIT
+ * cho riêng giao dịch này, không đổi cấu hình của kết nối dùng chung.
+ */
+async function readQuery<T extends QueryResultRow>(
+  pool: Pool,
+  sql: string,
+  values: readonly unknown[] = [],
+): Promise<{ rows: T[] }> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN READ ONLY');
+    await client.query('SET LOCAL jit = off');
+    const result = await client.query<T>(sql, values as unknown[]);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** `WITH a AS (...), b AS (...)` hoặc rỗng khi không có CTE. */
+function withSql(ctes: readonly string[]): string {
+  return ctes.length === 0 ? '' : `WITH ${ctes.join(',\n')}`;
+}
+
+/** Mẫu `ILIKE '%từ%'` đã escape `%`, `_`, `\`; rỗng nếu không có từ khoá. */
+function likePattern(search: string | undefined): string | undefined {
+  const text = search?.trim();
+  return text ? `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%` : undefined;
+}
+
+/**
+ * Thư mục cấp dự án: thuộc một dự án mà cha không thuộc dự án nào (đứng trong kho đơn vị) hoặc là gốc kho riêng của dự án.
+ * Nhóm "theo dự án" của cây gom đúng các thư mục này.
+ */
+const PROJECT_LEVEL_SQL = (alias: string) =>
+  `(${alias}.parent_id IS NULL OR NOT EXISTS (SELECT 1 FROM workspace_schema.document_folders ${alias}_pp
+                                               WHERE ${alias}_pp.id = ${alias}.parent_id AND ${alias}_pp.project_id IS NOT NULL))`;
+
+/**
+ * Luật xem tài liệu/thư mục viết thành SQL, theo cờ trong `DocumentScope`. Mọi truy vấn của màn Tài liệu (cây, danh sách,
+ * đếm, tìm kiếm) đi qua đây, nên người ngoài phạm vi không bao giờ nhận dòng đó (kể cả để đếm).
+ *
+ * - `ctes`: tập dự án người xem tham gia và tập tài liệu gắn việc người xem thấy, tính MỘT lần theo chỉ mục
+ *   (thành viên, chủ/người phụ trách việc, cây việc) thay vì dò từng dòng.
+ * - `document(a)`: điều kiện cho `documents` có bí danh `a`. `folder(a)`: cho `document_folders`. `container(a)`: thư mục cấp
+ *   đơn vị chỉ có con bị ẩn thì ẩn luôn (không lộ tên "GV…" qua thư mục cha); thư mục rỗng thật vẫn hiện.
+ *
+ * Bản SQL của `canSeeTaskDocument` + `requireProjectMember`: sửa luật ở đâu thì sửa ở cả hai.
+ */
+function documentScopeSql(scope: DocumentScope, bind: (value: unknown) => string) {
+  const ctes: string[] = [];
+  let viewer: string | undefined;
+  const viewerParam = () => (viewer ??= bind(scope.viewerUserId));
+  if (!scope.allProjects) {
+    ctes.push(`my_projects AS MATERIALIZED (
+      SELECT project_id FROM workspace_schema.project_members WHERE user_id = ${viewerParam()})`);
+  }
+  if (!scope.allTaskDocuments) {
+    ctes.push(`my_task_docs AS MATERIALIZED (
+      SELECT l.document_id FROM workspace_schema.document_links l
+       WHERE l.entity_type = 'standalone_task'
+         AND l.entity_id IN (SELECT t.id FROM workspace_schema.standalone_tasks t
+                              WHERE t.root_id IN (
+                                SELECT root_id FROM workspace_schema.standalone_tasks
+                                 WHERE created_by = ${viewerParam()} OR assignee_user_id = ${viewerParam()}
+                                UNION
+                                SELECT t2.root_id FROM workspace_schema.standalone_task_members m
+                                  JOIN workspace_schema.standalone_tasks t2 ON t2.id = m.task_id
+                                 WHERE m.user_id = ${viewerParam()})))`);
+  }
+  const projectOk = (column: string) =>
+    scope.allProjects ? 'TRUE' : `(${column} IS NULL OR ${column} IN (SELECT project_id FROM my_projects))`;
+  const taskDocOk = (id: string, alias: string) =>
+    scope.allTaskDocuments
+      ? 'TRUE'
+      : `(NOT EXISTS (SELECT 1 FROM workspace_schema.document_links ${alias}l
+                       WHERE ${alias}l.document_id = ${id} AND ${alias}l.entity_type = 'standalone_task')
+          OR ${id} IN (SELECT document_id FROM my_task_docs))`;
+
+  const document = (alias: string) => `(${projectOk(`${alias}.project_id`)} AND ${taskDocOk(`${alias}.id`, `${alias}_`)})`;
+  const folder = (alias: string) => {
+    const parts = [`${alias}.is_active`, projectOk(`${alias}.project_id`)];
+    if (!scope.allTaskDocuments) {
+      // Thư mục cấp đơn vị có tài liệu mà người xem không thấy tài liệu nào (mọi tài liệu gắn việc của người khác) thì ẩn.
+      parts.push(`(${alias}.project_id IS NOT NULL
+        OR NOT EXISTS (SELECT 1 FROM workspace_schema.documents ${alias}_d WHERE ${alias}_d.folder_id = ${alias}.id)
+        OR EXISTS (SELECT 1 FROM workspace_schema.documents ${alias}_d
+                    WHERE ${alias}_d.folder_id = ${alias}.id AND ${taskDocOk(`${alias}_d.id`, `${alias}_x`)}))`);
+    }
+    return parts.join(' AND ');
+  };
+  const container = (alias: string) =>
+    scope.allTaskDocuments
+      ? 'TRUE'
+      : `(${alias}.project_id IS NOT NULL
+          OR NOT EXISTS (SELECT 1 FROM workspace_schema.document_folders ${alias}_k
+                          WHERE ${alias}_k.parent_id = ${alias}.id AND ${alias}_k.is_active)
+          OR EXISTS (SELECT 1 FROM workspace_schema.documents ${alias}_e WHERE ${alias}_e.folder_id = ${alias}.id)
+          OR EXISTS (SELECT 1 FROM workspace_schema.document_folders ${alias}_c
+                      WHERE ${alias}_c.parent_id = ${alias}.id AND ${folder(`${alias}_c`)}))`;
+  return { ctes, document, folder, container };
+}
+
+/** Nhóm loại tệp của bộ lọc "Loại tệp" (cùng cách chia với `kindOf` của giao diện), tính trên phiên bản hiện hành `cv`. */
+function documentKindSql(kind: string): string | undefined {
+  const type = `coalesce(cv.content_type, '')`;
+  const name = `coalesce(cv.file_name, '')`;
+  const pdf = `(${type} ILIKE '%pdf%' OR ${name} ILIKE '%.pdf')`;
+  const image = `(${type} LIKE 'image/%')`;
+  const office = `(${type} ~* 'word|excel|powerpoint|officedocument|opendocument|msword')`;
+  const archive = `(${type} ~* 'zip|compressed|csv|json|xml|text/plain')`;
+  switch (kind) {
+    case 'pdf':
+      return pdf;
+    case 'image':
+      return `(NOT ${pdf} AND ${image})`;
+    case 'office':
+      return `(NOT ${pdf} AND NOT ${image} AND ${office})`;
+    case 'archive':
+      return `(NOT ${pdf} AND NOT ${image} AND NOT ${office} AND ${archive})`;
+    case 'other':
+      return `(NOT ${pdf} AND NOT ${image} AND NOT ${office} AND NOT ${archive})`;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Danh sách tài liệu theo bộ lọc, có hoặc không phân trang.
+ *
+ * Trang được cắt TRƯỚC (CTE `page`), rồi mới nối phiên bản, đếm phiên bản, tham chiếu, công việc gắn — nên chi phí theo kích
+ * thước trang chứ không theo số tài liệu của tenant. Không `page` thì lấy hết (tab Tài liệu của dự án/công việc).
+ */
+async function documentPage(
+  poolSource: Promise<Pool> | Pool,
+  options: DocumentListQuery,
+  page?: { offset: number; limit: number },
+): Promise<{ items: DocumentSummary[]; total: number }> {
+  const pool = await poolSource;
+  const where: string[] = [];
+  const values: unknown[] = [];
+  const bind = (value: unknown, cast = '') => {
+    values.push(value);
+    return `$${values.length}${cast}`;
+  };
+  const scope = options.scope ? documentScopeSql(options.scope, (value) => bind(value, '::uuid')) : undefined;
+  if (scope) where.push(scope.document('d'));
+
+  // Dự án và thư mục tính cả tài liệu **tham chiếu** tới thư mục của chúng. Tài liệu đó có thể thuộc dự án khác; phạm vi
+  // người xem (ở trên) đã loại tài liệu của dự án họ không tham gia.
+  if (options.projectId) {
+    const p = bind(options.projectId, '::uuid');
+    where.push(`(d.project_id = ${p}
+                 OR EXISTS (SELECT 1 FROM workspace_schema.document_folder_refs r
+                              JOIN workspace_schema.document_folders rf ON rf.id = r.folder_id
+                             WHERE r.document_id = d.id AND rf.is_active AND rf.project_id = ${p}))`);
+  }
+  if (options.folderId) {
+    const f = bind(options.folderId, '::uuid');
+    where.push(`(d.folder_id = ${f}
+                 OR EXISTS (SELECT 1 FROM workspace_schema.document_folder_refs r
+                             WHERE r.document_id = d.id AND r.folder_id = ${f}))`);
+  }
+  if (options.status) where.push(`d.status = ${bind(options.status)}`);
+  if (options.audience) where.push(`d.audience = ${bind(options.audience)}`);
+  const search = likePattern(options.search);
+  if (search) where.push(`d.name ILIKE ${bind(search)}`);
+  if (options.linkedTo) {
+    const type = bind(options.linkedTo.entityType);
+    const id = bind(options.linkedTo.entityId);
+    where.push(`EXISTS (SELECT 1 FROM workspace_schema.document_links l
+                         WHERE l.document_id = d.id AND l.entity_type = ${type} AND l.entity_id = ${id})`);
+  }
+  const kindSql = options.kind ? documentKindSql(options.kind) : undefined;
+  if (kindSql) where.push(kindSql);
+  if (options.mineUserId) {
+    const u = bind(options.mineUserId, '::uuid');
+    where.push(`(d.created_by = ${u} OR d.locked_by_user_id = ${u})`);
+  }
+  const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const head = withSql(scope?.ctes ?? []);
+  const fromSql = `FROM workspace_schema.documents d
+                   ${kindSql ? 'LEFT JOIN workspace_schema.document_versions cv ON cv.id = d.current_version_id' : ''}`;
+
+  const direction = options.direction === 'asc' ? 'ASC' : 'DESC';
+  const orderBy =
+    options.sort === 'name'
+      ? `lower(d.name) ${options.direction === 'desc' ? 'DESC' : 'ASC'}, d.id`
+      : `d.updated_at ${options.direction === 'asc' ? 'ASC' : direction}, d.id`;
+
+  let total = 0;
+  let limitSql = '';
+  const countValues = [...values];
+  if (page) {
+    const offset = Math.max(0, Math.trunc(page.offset));
+    const limit = Math.max(1, Math.trunc(page.limit));
+    limitSql = `OFFSET ${bind(offset)} LIMIT ${bind(limit)}`;
+  }
+  const outerOrder =
+    options.sort === 'name'
+      ? `lower(d.name) ${options.direction === 'desc' ? 'DESC' : 'ASC'}, d.id`
+      : `d.updated_at ${options.direction === 'asc' ? 'ASC' : direction}, d.id`;
+
+  const countPromise = page
+    ? readQuery<{ count: string }>(pool, 
+        `${head} SELECT count(*)::text AS count ${fromSql} ${clause}`,
+        countValues,
+      )
+    : undefined;
+
+  // Phiên bản hiện hành lấy kèm bằng LEFT JOIN, không phải N+1 lời gọi.
+  const pageSql = `${head}${head ? ',' : 'WITH'} page AS (
+      SELECT d.* ${fromSql} ${clause} ORDER BY ${orderBy} ${limitSql})
+    SELECT ${qualified(DOCUMENT_COLUMNS, 'd')},
+           v.id AS v_id, v.document_id AS v_document_id, v.version_no AS v_version_no,
+           v.file_name AS v_file_name, v.content_type AS v_content_type,
+           v.size_bytes AS v_size_bytes, v.checksum AS v_checksum,
+           v.change_note AS v_change_note, v.uploaded_by AS v_uploaded_by,
+           v.created_at AS v_created_at,
+           (SELECT COUNT(*) FROM workspace_schema.document_versions vv
+             WHERE vv.document_id = d.id)::text AS version_count,
+           ARRAY(SELECT r.folder_id::text FROM workspace_schema.document_folder_refs r
+                  WHERE r.document_id = d.id
+                  ORDER BY r.created_at) AS ref_folder_ids,
+           (SELECT COALESCE(json_agg(json_build_object(
+                     'id', w.id, 'code', w.code, 'title', w.title, 'projectId', w.project_id)
+                     ORDER BY l.created_at), '[]'::json)
+              FROM workspace_schema.document_links l
+              JOIN workspace_schema.work_items w ON w.id = l.entity_id
+             WHERE l.document_id = d.id AND l.entity_type = 'work_item') AS linked_work_items,
+           (SELECT f.name FROM workspace_schema.document_folders f WHERE f.id = d.folder_id) AS folder_name,
+           (SELECT p.name FROM workspace_schema.projects p WHERE p.id = d.project_id) AS project_name
+      FROM page d
+      LEFT JOIN workspace_schema.document_versions v ON v.id = d.current_version_id
+     ORDER BY ${outerOrder}`;
+  const [countResult, result] = await Promise.all([countPromise, readQuery<Row>(pool, pageSql, values)]);
+  total = countResult ? Number(countResult.rows[0]?.count ?? '0') : result.rows.length;
+
+  const items = result.rows.map((row) => ({
+    ...mapDocument(row),
+    currentVersion: row.v_id
+      ? mapVersion({
+          id: row.v_id,
+          document_id: row.v_document_id,
+          version_no: row.v_version_no,
+          file_name: row.v_file_name,
+          content_type: row.v_content_type,
+          size_bytes: row.v_size_bytes,
+          checksum: row.v_checksum,
+          change_note: row.v_change_note,
+          uploaded_by: row.v_uploaded_by,
+          created_at: row.v_created_at,
+        } as Row)
+      : undefined,
+    versionCount: num(row.version_count),
+    folderName: opt(row.folder_name),
+    projectName: opt(row.project_name),
+    refFolderIds: Array.isArray(row.ref_folder_ids) ? row.ref_folder_ids.map(String) : [],
+    linkedWorkItems: Array.isArray(row.linked_work_items)
+      ? (row.linked_work_items as { id: string; code: string; title: string; projectId: string }[]).map(
+          (item) => ({
+            id: String(item.id),
+            code: String(item.code),
+            title: String(item.title),
+            projectId: String(item.projectId),
+          }),
+        )
+      : [],
+  }));
+  return { items, total };
 }
 
 const STANDALONE_TASK_SELECT = `t.id, t.code, t.title, t.description, t.status, t.priority,

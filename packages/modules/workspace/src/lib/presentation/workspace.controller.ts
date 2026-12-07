@@ -671,6 +671,47 @@ export class WorkspaceController {
     }));
   }
 
+  /**
+   * Cây thư mục nạp theo cấp. Không tham số: gốc (kho đơn vị rồi nhóm theo dự án). `parentId`: con của một thư mục.
+   * `projectId`: thư mục cấp dự án của một dự án. `offset`/`limit` (mặc định 100, tối đa 200), `search` lọc theo tên.
+   */
+  @Get('folders/tree')
+  folderTree(
+    @Req() request: WorkspaceRequest,
+    @Query('parentId') parentId?: string,
+    @Query('projectId') projectId?: string,
+    @Query('search') search?: string,
+    @Query('offset') offset?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.execute(() =>
+      this.documents.folderTree(this.actor(request), { parentId, projectId, search, offset, limit }),
+    );
+  }
+
+  /** Tìm thư mục theo tên kèm đường dẫn (ô lọc của cây, hộp chọn thư mục). */
+  @Get('folders/search')
+  searchFolders(
+    @Req() request: WorkspaceRequest,
+    @Query('search') search?: string,
+    @Query('projectId') projectId?: string,
+    @Query('sharedOnly') sharedOnly?: string,
+    @Query('maxDepth') maxDepth?: string,
+    @Query('excludeBranchOf') excludeBranchOf?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.execute(async () => ({
+      items: await this.documents.searchFolders(this.actor(request), {
+        search,
+        projectId,
+        sharedOnly,
+        maxDepth,
+        excludeBranchOf,
+        limit,
+      }),
+    }));
+  }
+
   @Post('folders')
   @HttpCode(201)
   createFolder(@Req() request: WorkspaceRequest, @Body() body: CreateFolderRequest) {
@@ -732,9 +773,15 @@ export class WorkspaceController {
     @Query('search') search?: string,
     @Query('linkedType') linkedType?: string,
     @Query('linkedId') linkedId?: string,
+    @Query('kind') kind?: string,
+    @Query('mine') mine?: string,
+    @Query('sort') sort?: string,
+    @Query('dir') dir?: string,
+    @Query('offset') offset?: string,
+    @Query('limit') limit?: string,
   ) {
-    return this.execute(async () => ({
-      items: await this.documents.list(this.actor(request), {
+    return this.execute(async () => {
+      const query = {
         projectId,
         folderId,
         status,
@@ -742,8 +789,57 @@ export class WorkspaceController {
         search,
         linkedType,
         linkedId,
+        kind,
+        mine,
+        sort,
+        dir,
+        offset,
+        limit,
+      };
+      // Có `limit`: một trang kèm `total`. Không có: toàn bộ danh sách trong phạm vi (tab Tài liệu của dự án/công việc).
+      if (limit !== undefined && limit !== '') return this.documents.listPaged(this.actor(request), query);
+      const items = await this.documents.list(this.actor(request), query);
+      return { items, total: items.length };
+    });
+  }
+
+  /**
+   * Một trang của vị trí đang mở trong màn Tài liệu: `parentId` (thư mục) hoặc `projectId` (nhóm dự án) hoặc gốc; có
+   * `search`/`kind`/`mine`/`audience`/`linkedType`+`linkedId` thì chuyển sang danh sách tài liệu phẳng. Cắt trang bằng
+   * `offset`/`limit` (mặc định 50, tối đa 200); `sort` = `updated` | `name`, `dir` = `asc` | `desc`.
+   */
+  @Get('documents/browse')
+  browseDocuments(
+    @Req() request: WorkspaceRequest,
+    @Query('parentId') parentId?: string,
+    @Query('projectId') projectId?: string,
+    @Query('search') search?: string,
+    @Query('kind') kind?: string,
+    @Query('mine') mine?: string,
+    @Query('audience') audience?: string,
+    @Query('linkedType') linkedType?: string,
+    @Query('linkedId') linkedId?: string,
+    @Query('sort') sort?: string,
+    @Query('dir') dir?: string,
+    @Query('offset') offset?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.execute(() =>
+      this.documents.browse(this.actor(request), {
+        parentId,
+        projectId,
+        search,
+        kind,
+        mine,
+        audience,
+        linkedType,
+        linkedId,
+        sort,
+        dir,
+        offset,
+        limit,
       }),
-    }));
+    );
   }
 
   /**
