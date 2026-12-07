@@ -15,6 +15,7 @@ import { actingManagerOf, HRM_REQUEST_DATE_SQL, loadOrgFacts, managerUserIdsOf, 
 import { directApprovalSchemaReady } from './hrm-direct-approval-schema.js';
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { hrmTransaction } from './hrm-transaction.js';
+import { appliedRangeFilter, type AppliedRange } from './hrm-applied-range.js';
 
 /**
  * Duyệt trực tiếp có từ 2 người duyệt (mode DIRECT): suất PRIMARY là chức danh chỉ định (nguồn POSITION) hoặc quản lý
@@ -33,6 +34,11 @@ import { hrmTransaction } from './hrm-transaction.js';
 export type DirectSlotKey = 'PRIMARY' | 'FALLBACK';
 
 const PENDING = ['PENDING', 'PEER_CONFIRMED'];
+
+/** Mã lỗi 409 khi người đã duyệt phần của mình bấm duyệt lại (đơn còn chờ người khác). Mobile hiện đúng `message`. */
+export const ALREADY_APPROVED_BY_ME = 'HRM_ALREADY_APPROVED_BY_ME';
+/** Mã lỗi 409 khi rút lại duyệt mà người gọi không có lượt duyệt nào đang hiệu lực trên đơn. */
+export const NO_MY_APPROVAL_TO_WITHDRAW = 'HRM_NO_MY_APPROVAL_TO_WITHDRAW';
 
 /** Cấu hình này cần TẤT CẢ người duyệt: chế độ ALL và có chức danh dự phòng (2 suất). */
 export function requiresAllDirectApprovers(binding: DirectBinding | null | undefined): binding is DirectBinding {
@@ -187,8 +193,11 @@ export async function recordDirectApproval(
           .filter((slot) => !before.has(slot))
           .map((slot) => directSlotLabel(facts, binding, slot, state.employee_id, state.request_date ?? undefined));
         throw new ConflictException({
-          code: 'HRM_DIRECT_APPROVAL_RECORDED',
+          code: ALREADY_APPROVED_BY_ME,
           message: `Bạn đã duyệt phần của mình; đơn đang chờ ${waiting.join(', ')} duyệt.`,
+          waitingFor: waiting,
+          approvedCount: slots.length - waiting.length,
+          requiredCount: slots.length,
         });
       }
     }
@@ -260,6 +269,10 @@ export interface DirectApprovalEntry {
   actorName?: string;
   at?: string;
   approvalMode: 'all';
+  /** Lượt duyệt này là của người đang gọi API ("bạn"). */
+  isMe: boolean;
+  /** Ý kiến người duyệt kèm khi duyệt (nếu có). */
+  comment?: string;
 }
 
 export interface DirectApprovalSummary {
@@ -270,9 +283,27 @@ export interface DirectApprovalSummary {
   approvers: DirectApprovalEntry[];
   /** Người gọi đã duyệt phần của mình (đơn vẫn chờ người khác): ẩn nút duyệt. */
   approvedByMe: boolean;
+  /** Cùng nghĩa `approvedByMe`, tên theo hợp đồng API duyệt đơn (đơn còn chờ và tôi đã duyệt phần của mình). */
+  myPartDone: boolean;
+  /** Nhãn những suất còn thiếu ("Chức danh (Tên)"); rỗng khi đã đủ hoặc đơn đã xử lý xong. */
+  waitingFor: string[];
 }
 
 const STEP_NAME = 'Duyệt trực tiếp';
+
+/** Phần dùng chung giữa các loại đơn trong một lần gọi (kiểm schema và sơ đồ tổ chức chỉ nạp một lần). */
+export interface DirectSummaryShared {
+  ready?: Promise<boolean>;
+  facts?: Promise<OrgFacts>;
+}
+
+export interface DirectSummaryOptions {
+  shared?: DirectSummaryShared;
+  /** Chỉ tính đơn đã xử lý có ngày áp dụng trong khoảng này (đơn đang chờ luôn được tính). */
+  range?: Pick<AppliedRange, 'from' | 'to'>;
+  /** Chỉ tính các đơn này (mã đơn), kể cả đơn đã xử lý. */
+  ids?: readonly string[];
+}
 
 /**
  * Tóm tắt ai đã duyệt / ai chờ của các đơn DIRECT chế độ ALL loại `kind`: đơn đang chờ (theo suất của cấu hình, phiên bản
@@ -283,24 +314,44 @@ export async function directApprovalSummaries(
   tenantId: string,
   kind: HrmRequestKind,
   actorUserId: string,
+  options: DirectSummaryOptions = {},
 ): Promise<DirectApprovalSummary[]> {
-  if (!(await directApprovalSchemaReady(db))) return [];
-  const decisions = (
-    await db.query(
-      `SELECT request_id::text AS request_id, slot, user_id::text AS user_id, user_name, override, created_at, request_version
-         FROM hrm_schema.direct_approval_decisions
-        WHERE tenant_id=$1 AND request_kind=$2
-        ORDER BY created_at DESC
-        LIMIT 5000`,
-      [tenantId, kind],
-    )
-  ).rows as DecisionRow[];
+  const shared = options.shared ?? {};
+  shared.ready ??= directApprovalSchemaReady(db);
+  if (!(await shared.ready)) return [];
   const rows = await loadBindingRows(db, tenantId, kind);
-  const candidates = (await loadDirectCandidates(db, tenantId, kind)).filter((row) =>
-    requiresAllDirectApprovers(directBindingOf(rows, row.sub_type_code)),
+  const idFilter = options.ids ? new Set(options.ids) : null;
+  const candidates = (await loadDirectCandidates(db, tenantId, kind)).filter(
+    (row) => (!idFilter || idFilter.has(row.id)) && requiresAllDirectApprovers(directBindingOf(rows, row.sub_type_code)),
   );
+  // Đơn đã xử lý chỉ cần lượt duyệt của các đơn người dùng đang xem (theo `ids` hoặc khoảng ngày áp dụng); đơn chờ luôn tính.
+  let scope: string[] | null = null;
+  if (options.ids) {
+    scope = [...new Set([...options.ids, ...candidates.map((row) => row.id)])];
+  } else if (options.range && (options.range.from || options.range.to)) {
+    const filter = appliedRangeFilter(kind, 'r', 2, { ...options.range, includePending: false });
+    const inRange = await db.query(
+      `SELECT r.id::text AS id FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} r WHERE r.tenant_id=$1 AND ${filter.sql}`,
+      [tenantId, ...filter.params],
+    );
+    scope = [...new Set([...(inRange.rows as { id: string }[]).map((row) => row.id), ...candidates.map((row) => row.id)])];
+  }
+  const decisions = scope && !scope.length
+    ? []
+    : ((
+        await db.query(
+          `SELECT request_id::text AS request_id, slot, user_id::text AS user_id, user_name, override, created_at, request_version
+             FROM hrm_schema.direct_approval_decisions
+            WHERE tenant_id=$1 AND request_kind=$2${scope ? ' AND request_id = ANY($3::uuid[])' : ''}
+            ORDER BY created_at DESC
+            LIMIT 5000`,
+          scope ? [tenantId, kind, scope] : [tenantId, kind],
+        )
+      ).rows as DecisionRow[]);
   if (!candidates.length && !decisions.length) return [];
-  const facts = await loadOrgFacts(db, tenantId);
+  const comments = await decisionComments(db, tenantId, kind, [...new Set(decisions.map((d) => d.request_id))]);
+  shared.facts ??= loadOrgFacts(db, tenantId);
+  const facts = await shared.facts;
   const versions = new Map<string, string>();
   if (candidates.length) {
     const result = await db.query(
@@ -321,18 +372,26 @@ export async function directApprovalSummaries(
     const approvers = directSlotKeys(binding).map((slot): DirectApprovalEntry => {
       const decision = mine.find((d) => d.slot === slot);
       const label = directSlotLabel(facts, binding, slot, candidate.employee_id, candidate.request_date ?? undefined);
+      const note = decision ? comments.get(`${candidate.id}:${decision.user_id}`) : undefined;
       return decision
-        ? { stepId: 'direct', stepName: STEP_NAME, slotId: slot, label, status: 'approved', actorName: decision.user_name ?? undefined, at: iso(decision.created_at), approvalMode: 'all' }
-        : { stepId: 'direct', stepName: STEP_NAME, slotId: slot, label, status: 'pending', approvalMode: 'all' };
+        ? {
+            stepId: 'direct', stepName: STEP_NAME, slotId: slot, label, status: 'approved',
+            actorName: decision.user_name ?? undefined, at: iso(decision.created_at), approvalMode: 'all',
+            isMe: decision.user_id === actorUserId, ...(note ? { comment: note } : {}),
+          }
+        : { stepId: 'direct', stepName: STEP_NAME, slotId: slot, label, status: 'pending', approvalMode: 'all', isMe: false };
     });
     seen.add(candidate.id);
+    const approvedByMe = mine.some((d) => d.user_id === actorUserId);
     out.push({
       requestKind: kind,
       requestId: candidate.id,
       approvedCount: approvers.filter((a) => a.status === 'approved').length,
       requiredCount: approvers.length,
       approvers,
-      approvedByMe: mine.some((d) => d.user_id === actorUserId),
+      approvedByMe,
+      myPartDone: approvedByMe,
+      waitingFor: approvers.filter((a) => a.status === 'pending').map((a) => a.label),
     });
   }
   // Đơn đã xử lý: các lượt duyệt của phiên bản mới nhất.
@@ -356,6 +415,8 @@ export async function directApprovalSummaries(
         actorName: d.user_name ?? undefined,
         at: iso(d.created_at),
         approvalMode: 'all',
+        isMe: d.user_id === actorUserId,
+        ...(comments.get(`${requestId}:${d.user_id}`) ? { comment: comments.get(`${requestId}:${d.user_id}`) } : {}),
       }));
     out.push({
       requestKind: kind,
@@ -364,7 +425,102 @@ export async function directApprovalSummaries(
       requiredCount: Math.max(2, approvers.length),
       approvers,
       approvedByMe: false,
+      myPartDone: false,
+      waitingFor: [],
     });
   }
   return out;
+}
+
+/** Ý kiến kèm lần duyệt gần nhất của từng người (khoá `requestId:userId`); lỗi đọc thì bỏ qua, không làm hỏng danh sách. */
+async function decisionComments(
+  db: Queryable,
+  tenantId: string,
+  kind: HrmRequestKind,
+  requestIds: readonly string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!requestIds.length) return out;
+  try {
+    const result = await db.query(
+      `SELECT DISTINCT ON (request_id, author_user_id) request_id::text AS request_id, author_user_id::text AS user_id, body
+         FROM hrm_schema.request_comments
+        WHERE tenant_id=$1 AND request_kind=$2 AND request_id = ANY($3::uuid[]) AND kind='DECISION' AND decision='APPROVE'
+        ORDER BY request_id, author_user_id, created_at DESC`,
+      [tenantId, kind, requestIds],
+    );
+    for (const row of result.rows as { request_id: string; user_id: string; body: string }[])
+      if (row.body?.trim()) out.set(`${row.request_id}:${row.user_id}`, row.body.trim());
+  } catch {
+    /* thiếu bảng trao đổi: chỉ không có ý kiến */
+  }
+  return out;
+}
+
+export interface WithdrawDirectApprovalResult {
+  requestKind: HrmRequestKind;
+  requestId: string;
+  withdrawnSlots: DirectSlotKey[];
+  approvedCount: number;
+  requiredCount: number;
+}
+
+/**
+ * "Rút lại duyệt của tôi": xoá lượt duyệt của người gọi trên đơn DIRECT chế độ ALL còn chờ người khác, để người này duyệt
+ * lại hoặc từ chối. Chỉ lượt của CHÍNH người gọi, đúng phiên bản nội dung hiện tại. Ghi nhật ký kiểm toán và một dòng vào
+ * Trao đổi của đơn; lý do bắt buộc (nơi gọi kiểm). Đơn đã đủ người duyệt thì không rút được (dùng Hoàn duyệt).
+ */
+export async function withdrawDirectApproval(
+  pool: Pool,
+  input: { tenantId: string; kind: HrmRequestKind; requestId: string; actorUserId: string; reason: string },
+): Promise<WithdrawDirectApprovalResult> {
+  const { tenantId, kind, requestId, actorUserId } = input;
+  const notFound = () =>
+    new ConflictException({ code: NO_MY_APPROVAL_TO_WITHDRAW, message: 'Bạn chưa duyệt phần nào của đơn này (hoặc đơn đã được sửa nên lượt duyệt cũ hết hiệu lực).' });
+  if (!(await directApprovalSchemaReady(pool))) throw notFound();
+  return hrmTransaction(pool, async (db) => {
+    const state = await requestState(db, tenantId, kind, requestId, true);
+    if (!state)
+      throw new ConflictException({ code: 'HRM_REQUEST_NOT_FOUND', message: 'Không tìm thấy đơn.' });
+    if (!PENDING.includes(state.status))
+      throw new ConflictException({
+        code: 'HRM_REQUEST_NOT_PENDING',
+        message: 'Đơn không còn chờ duyệt nên không rút lại lượt duyệt được; nếu đơn đã duyệt xong hãy dùng Hoàn duyệt.',
+      });
+    const removed = (
+      await db.query(
+        `DELETE FROM hrm_schema.direct_approval_decisions
+          WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 AND request_version=$4 AND user_id=$5
+          RETURNING slot`,
+        [tenantId, kind, requestId, state.version, actorUserId],
+      )
+    ).rows as { slot: DirectSlotKey }[];
+    if (!removed.length) throw notFound();
+    const remaining = (
+      await db.query(
+        `SELECT count(*)::int AS n FROM hrm_schema.direct_approval_decisions
+          WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 AND request_version=$4`,
+        [tenantId, kind, requestId, state.version],
+      )
+    ).rows[0] as { n: number };
+    const binding = await resolveDirectBinding(db, tenantId, kind, requestId);
+    const requiredCount = binding ? directSlotKeys(binding).length : Math.max(2, remaining.n + removed.length);
+    const name = (
+      await db.query(
+        `SELECT COALESCE((SELECT full_name FROM hrm_schema.employee_directory WHERE tenant_id=$1 AND user_id=$2 LIMIT 1),
+                         (SELECT full_name FROM core_schema.users WHERE id=$2)) AS full_name`,
+        [tenantId, actorUserId],
+      )
+    ).rows[0]?.full_name as string | undefined;
+    await db.query(
+      `INSERT INTO hrm_schema.audit_log(tenant_id,actor_id,action,entity_type,entity_id,detail) VALUES($1,$2,'REQUEST_APPROVAL_WITHDRAWN',$3,$4,$5)`,
+      [tenantId, actorUserId, kind, requestId, JSON.stringify({ reason: input.reason, slots: removed.map((r) => r.slot) })],
+    );
+    await db.query(
+      `INSERT INTO hrm_schema.request_comments (tenant_id,request_kind,request_id,author_user_id,author_name,kind,decision,body)
+       VALUES ($1,$2,$3,$4,$5,'DECISION','WITHDRAW_APPROVAL',$6)`,
+      [tenantId, kind, requestId, actorUserId, name?.trim() || 'Người duyệt', `Rút lại lượt duyệt của mình. Lý do: ${input.reason}`.slice(0, 4000)],
+    );
+    return { requestKind: kind, requestId, withdrawnSlots: removed.map((r) => r.slot), approvedCount: remaining.n, requiredCount };
+  });
 }

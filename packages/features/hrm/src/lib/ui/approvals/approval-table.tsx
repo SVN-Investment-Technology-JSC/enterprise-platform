@@ -34,7 +34,7 @@ const COLUMNS: readonly Column[] = [
   { key: 'kind', label: 'Loại đơn', width: 150, min: 110, sort: 'KIND' },
   { key: 'time', label: 'Thời gian / Thời lượng', width: 300, min: 180, sort: 'APPLIED' },
   { key: 'reason', label: 'Lý do', width: 240, min: 140, sort: 'REASON' },
-  { key: 'status', label: 'Trạng thái', width: 140, min: 110, sort: 'STATUS' },
+  { key: 'status', label: 'Trạng thái', width: 190, min: 120, sort: 'STATUS' },
   { key: 'actions', label: 'Thao tác', width: 190, min: 150, fixed: true },
 ];
 
@@ -78,6 +78,11 @@ export interface ApprovalTableProps {
   canAct: (r: Row) => boolean;
   canRevise: (r: Row) => boolean;
   canReverse: (r: Row) => boolean;
+  /** Rút lại lượt duyệt của tôi (đơn tôi đã duyệt phần mình, còn chờ người khác). */
+  canWithdraw?: (r: Row) => boolean;
+  onWithdraw?: (r: Row) => void;
+  /** Tiến độ duyệt của dòng: "1/2 đã duyệt" và dòng báo "Bạn đã duyệt, đang chờ ...". */
+  progressOf?: (r: Row) => { headline: string | null; note: string | null } | null;
   /** Chỉnh sửa đơn đã duyệt (không truyền thì ẩn mục menu). */
   canEditApproved?: (r: Row) => boolean;
   onEditApproved?: (r: Row) => void;
@@ -91,8 +96,8 @@ export interface ApprovalTableProps {
 /**
  * Bảng đơn cần xử lý theo chuẩn bảng: bấm tiêu đề để sắp xếp (Nhân viên, Loại đơn, Thời gian, Lý do, Trạng thái), kéo mép
  * tiêu đề để đổi độ rộng cột (cũng bằng phím mũi tên trái phải, bấm đúp để về mặc định), ô tự xuống dòng không cắt chữ.
- * Cuối dòng: nút mắt (chi tiết), Duyệt, và menu "..." (Từ chối, Chỉnh sửa, Hủy phê duyệt theo quyền). Không có mã nhân viên
- * và không có cột người duyệt (người duyệt xem ở chi tiết).
+ * Cuối dòng: nút mắt (chi tiết), Duyệt, và menu "..." (Từ chối, Chỉnh sửa, Rút lại duyệt của tôi, Hoàn duyệt theo quyền). Không có mã nhân viên
+ * và không có cột người duyệt riêng: tiến độ "1/2 đã duyệt" nằm dưới chip trạng thái, từng người duyệt xem ở chi tiết.
  */
 export function ApprovalTable(props: ApprovalTableProps) {
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -259,8 +264,10 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
     ...(props.canEditApproved?.(r) && props.onEditApproved
       ? [{ key: 'edit-approved', label: 'Chỉnh sửa sau duyệt', run: () => props.onEditApproved?.(r) }]
       : []),
-    ...(props.canReverse(r) ? [{ key: 'reverse', label: 'Hủy phê duyệt', run: () => props.onReverse(r) }] : []),
+    ...(props.canWithdraw?.(r) && props.onWithdraw ? [{ key: 'withdraw', label: 'Rút lại duyệt của tôi', run: () => props.onWithdraw?.(r) }] : []),
+    ...(props.canReverse(r) ? [{ key: 'reverse', label: 'Hoàn duyệt', run: () => props.onReverse(r) }] : []),
   ];
+  const progress = props.progressOf?.(r) ?? null;
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') {
@@ -374,6 +381,12 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
           <StatusIcon status={r.status} />
           <span className="break-words">{status.label}</span>
         </span>
+        {progress ? (
+          <div className="mt-1 space-y-0.5" data-testid={`approval-progress-${r.id}`}>
+            {progress.headline ? <p className="text-[12.5px] font-semibold tabular-nums leading-snug text-slate-700">{progress.headline}</p> : null}
+            {progress.note ? <p className="break-words text-[12.5px] leading-snug text-slate-500">{progress.note}</p> : null}
+          </div>
+        ) : null}
       </td>
       <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-end gap-1.5">
@@ -413,7 +426,7 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
   );
 }
 
-/** Menu "..." của một dòng: Từ chối, Chỉnh sửa, Hủy phê duyệt. Đặt `fixed` để không bị vùng cuộn của bảng cắt; đóng khi bấm ra ngoài, Esc hoặc cuộn. */
+/** Menu "..." của một dòng: Từ chối, Chỉnh sửa, Rút lại duyệt, Hoàn duyệt. Đặt `fixed` để không bị vùng cuộn của bảng cắt; đóng khi bấm ra ngoài, Esc hoặc cuộn. */
 function RowMenu({ label, items, disabled }: { label: string; items: { key: string; label: string; run: () => void }[]; disabled: boolean }) {
   const [pos, setPos] = useState<{ top: number; right: number; up: boolean } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);

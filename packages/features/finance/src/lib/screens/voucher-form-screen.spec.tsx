@@ -574,3 +574,101 @@ describe('buildRequest', () => {
     expect(buildRequest('RECEIPT', { ...base, taxIncluded: false })).toMatchObject({ taxIncluded: false, taxRate: 0 });
   });
 });
+
+describe('Điền sẵn mặc định khi sửa phiếu từ quy trình', () => {
+  const DEFAULTS = { expenseReasonId: 'rc', incomeReasonId: 'rt', expenseAccountId: 'a1', incomeAccountId: 'a1' };
+  const catalogs = {
+    reasons: [
+      { id: 'rt', kind: 'RECEIPT', code: 'THU_DA', name: 'Thu Dự Án', isActive: true, note: null },
+      { id: 'rc', kind: 'PAYMENT', code: 'CHI_DA', name: 'Chi Dự Án', isActive: true, note: null },
+    ],
+    counterpartyGroups: [],
+  };
+  const accounts = [{ id: 'a1', code: 'TM', name: 'SAVINA - Tiền mặt', accountType: 'CASH', isActive: true, balance: 1 }];
+  const voucher = (over: Record<string, unknown> = {}) =>
+    ({
+      id: 'v9',
+      kind: 'PAYMENT',
+      code: 'NHAP_PC_0009',
+      voucherDate: '2026-10-14',
+      postingDate: '2026-10-14',
+      content: 'Chi dự án',
+      reasonId: null,
+      accountId: null,
+      counterpartyGroupId: null,
+      allocation: null,
+      taxIncluded: false,
+      taxRate: 0,
+      note: null,
+      revision: 1,
+      approvalMode: 'INHERITED',
+      lines: [{ id: 'l1', lineNo: 1, description: 'Chi', quantity: 1, unitAmount: 1000, total: 1000 }],
+      invoices: [],
+      relatedProjects: [],
+      attachments: [],
+      source: { sourceModule: 'procedure-engine', instanceId: 'i9', instanceCode: 'PR-0009', lockedFields: [] },
+      permissions: { canEdit: false, sourced: { canEditSourced: true } },
+      ...over,
+    }) as unknown as FinanceVoucher;
+
+  function route(v: FinanceVoucher, defaults: unknown = DEFAULTS) {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/catalogs')) return catalogs as never;
+      if (path.startsWith('/accounts')) return accounts as never;
+      if (path === '/vouchers/v9') return v as never;
+      if (path.startsWith('/vouchers/next-code')) return { code: 'NHAP_PC_0010' } as never;
+      if (path === '/workspace/projects') return { items: PROJECTS, truncated: false } as never;
+      if (path === '/settings') return { requireAllocation: false, procedureVoucherDefaults: defaults } as never;
+      throw new Error(`route lạ ${path}`);
+    });
+    putMock.mockResolvedValue({ id: 'v9', code: 'NHAP_PC_0009', revision: 2, status: 'DRAFT' } as never);
+  }
+  async function saveAndBody(label = 'Lưu') {
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+    return putMock.mock.calls[0][1] as { reasonId: string | null; accountId: string | null };
+  }
+
+  it('phiếu chi từ quy trình còn trống: điền lý do chi và tài khoản chi mặc định, gửi khi lưu', async () => {
+    route(voucher());
+    render(<VoucherFormScreen kind="PAYMENT" id="v9" />);
+    await screen.findByRole('note');
+    expect(await saveAndBody()).toMatchObject({ reasonId: 'rc', accountId: 'a1' });
+  });
+
+  it('phiếu thu từ quy trình: dùng lý do thu mặc định', async () => {
+    route(voucher({ kind: 'RECEIPT' }));
+    render(<VoucherFormScreen kind="RECEIPT" id="v9" />);
+    await screen.findByRole('note');
+    expect(await saveAndBody()).toMatchObject({ reasonId: 'rt', accountId: 'a1' });
+  });
+
+  it('phiếu đã có lý do và tài khoản: không ghi đè', async () => {
+    route(voucher({ reasonId: 'rt', accountId: 'a9' }), { ...DEFAULTS, expenseReasonId: 'rc' });
+    render(<VoucherFormScreen kind="PAYMENT" id="v9" />);
+    await screen.findByRole('note');
+    expect(await saveAndBody()).toMatchObject({ reasonId: 'rt', accountId: 'a9' });
+  });
+
+  it('tenant chưa cấu hình: để trống như cũ', async () => {
+    route(voucher(), { expenseReasonId: null, incomeReasonId: null, expenseAccountId: null, incomeAccountId: null });
+    render(<VoucherFormScreen kind="PAYMENT" id="v9" />);
+    await screen.findByRole('note');
+    expect(await saveAndBody()).toMatchObject({ reasonId: null, accountId: null });
+  });
+
+  it('phiếu tạo tay (không có nguồn quy trình): không điền', async () => {
+    route(voucher({ approvalMode: 'DIRECT', source: null, permissions: { canEdit: true, sourced: { canEditSourced: false } } }));
+    render(<VoucherFormScreen kind="PAYMENT" id="v9" />);
+    await screen.findByDisplayValue('NHAP_PC_0009');
+    postMock.mockResolvedValue({ id: 'v9', code: 'NHAP_PC_0009', revision: 2, status: 'DRAFT' } as never);
+    expect(await saveAndBody('Gửi duyệt')).toMatchObject({ reasonId: null, accountId: null });
+  });
+
+  it('tạo mới thủ công: không điền', async () => {
+    route(voucher());
+    render(<VoucherFormScreen kind="PAYMENT" />);
+    await screen.findByDisplayValue('NHAP_PC_0010');
+    expect(fetchMock).not.toHaveBeenCalledWith('/vouchers/v9');
+  });
+});

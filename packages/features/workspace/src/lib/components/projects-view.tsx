@@ -37,13 +37,14 @@ import {
 import type { OverviewTab } from '../overview-tabs';
 import { procedureProgressToWrite } from '../procedure-progress-pull';
 import { branchOf, parentCandidateOptions, reopenChainForMove } from '../project-tree.model';
-import { grantedProjectPermissions, projectAccess } from '../project-access';
+import { grantedProjectPermissions, projectAccess, projectLifecycleActions } from '../project-access';
 import { createProjectWorkItem, saveProjectEdit, updateProjectWorkItem } from '../project-writes';
 import * as api from '../workspace-api';
 import { PROJECT_STATUS_LABELS } from '../workspace-labels';
 import styles from '../workspace.module.scss';
 import { ErrorToast } from './error-toast';
 import { CancelProjectDialog } from './cancel-project-dialog';
+import { DeleteProjectDialog } from './delete-project-dialog';
 import { BlockedReasonNotice } from './blocked-reason-dialog';
 import { Confirm } from './confirm-box';
 import { initialTasksWarning } from '../project-created';
@@ -171,6 +172,8 @@ export interface ProjectsViewProps {
   /** Được xoá tài liệu và thư mục; mặc định tắt, chỉ quản trị tenant có. */
   readonly canDelete?: boolean;
   readonly canCancelProjects?: boolean;
+  /** Dự án đang mở vừa bị xoá (ẩn khỏi hệ thống): trang cha đưa về danh sách dự án. */
+  readonly onProjectGone?: () => void;
   readonly canReverseWorkItems?: boolean;
   /**
    * Được ghi tài liệu (quyền tenant `workspace.document.write`). Tắt thì tab Tài liệu và phần tài liệu của công việc
@@ -234,6 +237,7 @@ export function ProjectsView({
   area = 'projects',
   areaContent,
   onProjectsChanged,
+  onProjectGone,
   focusProjectRequest = 0,
 }: ProjectsViewProps = {}) {
   const directory = useDirectory();
@@ -303,6 +307,7 @@ export function ProjectsView({
   const [procedureView, setProcedureView] = useState<ProcedureInstanceView>();
   const [retryFor, setRetryFor] = useState<WorkItem>();
   const [cancelling, setCancelling] = useState<ProjectSummary>();
+  const [deletingProject, setDeletingProject] = useState<ProjectSummary>();
   const [deletingItem, setDeletingItem] = useState<WorkItem>();
   const [reversingItem, setReversingItem] = useState<WorkItem>();
   const [membersOpen, setMembersOpen] = useState(false);
@@ -814,7 +819,10 @@ export function ProjectsView({
     canChangeStatus: canChangeProjectStatus,
     canManageMembers,
     canOwn,
+    canCancel: serverCanCancel,
   } = projectAccess(detail?.project, grantedPermissions);
+  // Huỷ / xoá dự án: cờ do server tính; server cũ chưa trả thì kết hợp thẩm quyền chủ nhiệm với quyền huỷ dự án của tenant.
+  const canCancelProject = serverCanCancel ?? (canOwn && canCancelProjects);
   // Xoá hẳn công việc trong dự án do VAI trong dự án quyết định (`work_item.delete`: mặc định chủ nhiệm, tenant bật thêm cho
   // vai khác như Quản lý) — không cần cờ riêng ở cấp tenant, và quản trị tenant không đi tắt nếu không giữ vai đó.
   // Nhóm báo cáo: mọi thành viên (vai nào cũng được), người tạo và quản trị đều đổi được, kể cả dự án đã lưu trữ. Ai mở
@@ -890,13 +898,7 @@ export function ProjectsView({
         { id: 'edit-project', label: 'Sửa thông tin dự án', disabled: !canManage },
         { id: 'open-chat', label: 'Mở trao đổi', separatorBefore: true },
         { id: 'refresh', label: 'Tải lại' },
-        {
-          id: 'cancel-project',
-          label: 'Huỷ dự án',
-          danger: true,
-          disabled: !canOwn || !canCancelProjects,
-          separatorBefore: true,
-        },
+        ...projectLifecycleActions(canCancelProject, detail?.project.status),
       ];
     }
 
@@ -1117,6 +1119,10 @@ export function ProjectsView({
       case 'cancel-project':
         // Hỏi lại trước khi huỷ — xem CancelProjectDialog.
         if (detail) setCancelling(detail.project);
+        return;
+      case 'delete-project':
+        // Lý do + gõ mã dự án + điều kiện chặn — xem DeleteProjectDialog.
+        if (detail) setDeletingProject(detail.project);
         return;
       default:
         return;
@@ -1875,6 +1881,21 @@ export function ProjectsView({
         onConfirm={async (project) => {
           setCancelling(undefined);
           await run(() => api.cancelProject(project.id), 'Không huỷ được dự án.');
+        }}
+      />
+
+      <DeleteProjectDialog
+        project={deletingProject}
+        loadCheck={api.getProjectDeleteCheck}
+        onClose={() => setDeletingProject(undefined)}
+        onConfirm={async (project, body) => {
+          await api.deleteProject(project.id, body);
+          setDeletingProject(undefined);
+          toast.success(`Đã xoá dự án ${project.code}. Quản trị có thể khôi phục từ Thùng rác dự án.`);
+          await refreshList();
+          onProjectsChanged?.();
+          // Dự án đã ẩn: không tải lại chi tiết (sẽ 404), về danh sách dự án.
+          onProjectGone?.();
         }}
       />
 

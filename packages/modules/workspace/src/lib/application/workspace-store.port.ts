@@ -15,6 +15,7 @@ import type {
   ChatReader,
   Contract,
   ContractStatus,
+  DeletedProjectSummary,
   CostEntry,
   Customer,
   CustomerSummary,
@@ -554,8 +555,38 @@ export interface WorkspaceStore {
     ): Promise<{ readonly items: readonly Project[]; readonly total: number }>;
     /** Mọi nhóm trong danh mục, kèm số dự án người gọi thấy được; `userId` rỗng = cả tenant. */
     types(tenantId: string, userId?: string): Promise<readonly ProjectTypeOption[]>;
+    /** Không trả dự án đã xoá mềm: mọi đường đọc dự án đi qua đây nên dự án đã xoá là 404. */
     findById(tenantId: string, projectId: string): Promise<Project | undefined>;
+    /** Như `findById` nhưng có cả dự án đã xoá mềm; chỉ dành cho xoá / khôi phục / Thùng rác. */
+    findByIdIncludingDeleted(tenantId: string, projectId: string): Promise<Project | undefined>;
     findByCode(tenantId: string, code: string): Promise<Project | undefined>;
+    /**
+     * Xoá mềm dự án ĐÃ HUỶ trong một transaction (khoá dòng, kiểm lại trạng thái, đặt cột xoá, ghi nhật ký, ghi sự
+     * kiện thông báo). Dòng và mọi dữ liệu con vẫn nằm trong DB; mã dự án vẫn bị giữ. Ném `ProjectNotFoundError` khi
+     * không có / đã xoá, `WorkspaceValidationError` khi chưa huỷ.
+     */
+    softDelete(
+      tenantId: string,
+      projectId: string,
+      input: { readonly actorUserId: string; readonly reason: string },
+    ): Promise<Project>;
+    /** Khôi phục dự án đã xoá mềm (giữ nguyên trạng thái "đã huỷ"); ghi nhật ký + sự kiện thông báo. */
+    restore(tenantId: string, projectId: string, actorUserId: string): Promise<Project>;
+    /** Thùng rác dự án: dự án đã xoá mềm, mới xoá trước. */
+    listDeleted(
+      tenantId: string,
+      options: { readonly search?: string; readonly page: number; readonly pageSize: number },
+    ): Promise<{ readonly items: readonly DeletedProjectSummary[]; readonly total: number }>;
+    /** Dữ kiện trong Workspace để kiểm điều kiện xoá và nêu hậu quả. */
+    deletionFacts(
+      tenantId: string,
+      projectId: string,
+    ): Promise<{
+      readonly activeContracts: ReadonlyArray<{ readonly code: string; readonly name: string }>;
+      readonly workItemCount: number;
+      readonly memberCount: number;
+      readonly documentCount: number;
+    }>;
     /** `today` là `YYYY-MM-DD` theo múi giờ tenant — mốc để đếm việc quá hạn. */
     rollup(
       tenantId: string,
@@ -644,6 +675,18 @@ export interface WorkspaceStore {
       actorUserId: string,
       members: readonly { readonly userId: string; readonly role: ProjectRole }[],
     ): Promise<readonly ProjectMember[]>;
+    /**
+     * Thêm thành viên mà KHÔNG đụng người đã có: ai đã ở trong dự án (bất kể vai) giữ nguyên vai, nên không bao giờ hạ
+     * hay đổi vai (ON CONFLICT DO NOTHING). Trả về những người THỰC SỰ được thêm. Nếu `notice` có mặt thì sự kiện
+     * `workspace.project.members-added` ghi cùng transaction (một sự kiện, người nhận là những người được thêm).
+     */
+    addMissing(
+      tenantId: string,
+      projectId: string,
+      actorUserId: string,
+      members: readonly { readonly userId: string; readonly role: ProjectRole }[],
+      notice?: { readonly code: string; readonly name: string },
+    ): Promise<readonly string[]>;
     /** Số việc chưa đóng mà những người này đang phụ trách trong dự án. */
     openItemCounts(
       tenantId: string,

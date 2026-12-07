@@ -1,4 +1,8 @@
+import { Logger } from '@nestjs/common';
 import {
+  AUTO_PROJECT_NOTIFY_MAX,
+  type AutoProjectUnit,
+  type AutoProjectUnitsPreview,
   CLOSED_WORK_ITEM_STATUSES,
   DEFAULT_CHAT_ON_ARCHIVED_POLICY,
   DEFAULT_PROJECT_TASK_TITLES,
@@ -62,10 +66,18 @@ import {
 } from './procedure-link-settings.js';
 import type { ProjectCodeService } from './project-code.service.js';
 import type { ProjectGroupService } from './project-group.service.js';
+import {
+  AUTO_PROJECT_UNITS_KEY,
+  cleanAutoProjectUnits,
+  loadAutoProjectUnits,
+  planAutoMembers,
+  previewAutoMembers,
+} from './project-auto-units.js';
 import type { ProjectRoleService } from './project-role.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
+const logger = new Logger('ProjectService');
 const DEFAULT_PAGE_SIZE = 30;
 /**
  * Trần số dòng mỗi trang của `GET /projects` (khớp `PROJECT_LIST_MAX_PAGE_SIZE` ở workspace-api.ts phía trình duyệt).
@@ -189,6 +201,20 @@ export function hasProjectRole(access: ProjectAccess, minimum: SystemProjectRole
   }
 }
 
+/**
+ * Năng lực cấp chủ nhiệm của người gọi, tính cùng luật với `requireProjectRole(access, 'owner')` và với điều kiện huỷ /
+ * xoá dự án, để giao diện không phải đoán từ vai trò (quản trị làm thành viên vai khác vẫn được).
+ * - `myCanOwn`: chủ nhiệm, hoặc quản trị tenant / quản trị dự án; mở "Chuyển chủ nhiệm" và huỷ hiệu lực việc.
+ * - `myCanCancel`: `myCanOwn` cộng quyền huỷ dự án; mở "Huỷ dự án" và "Xoá dự án".
+ */
+export function ownerCapabilities(
+  actor: { readonly isTenantAdmin: boolean; readonly canAdminProjects?: boolean; readonly canCancelProjects?: boolean },
+  role: ProjectRole | undefined,
+): { readonly myCanOwn: boolean; readonly myCanCancel: boolean } {
+  const myCanOwn = seesAllProjects(actor) || role === 'owner';
+  return { myCanOwn, myCanCancel: myCanOwn && (actor.isTenantAdmin || actor.canCancelProjects === true) };
+}
+
 /** Như `hasProjectRole` nhưng ném lỗi thay vì trả về boolean. */
 export function requireProjectRole(access: ProjectAccess, minimum: SystemProjectRole): void {
   if (!hasProjectRole(access, minimum)) throw new ProjectRoleForbiddenError(minimum);
@@ -283,6 +309,7 @@ export class ProjectService {
         overdueItems: byProject.get(project.id)?.overdueItems ?? 0,
         myRole: myRoles.get(project.id)?.role,
         myPermissions: myRoles.get(project.id)?.permissions,
+        ...ownerCapabilities(actor, myRoles.get(project.id)?.role),
         launchUrl: `${WORKSPACE_LAUNCH_URL}?project=${project.id}#projects`,
       })),
       total,
@@ -313,6 +340,7 @@ export class ProjectService {
       overdueItems: rollup?.overdueItems ?? 0,
       myRole: access.role,
       myPermissions: effectivePermissions(access),
+      ...ownerCapabilities(actor, access.role),
     };
   }
 
@@ -529,6 +557,7 @@ export class ProjectService {
       defaultProgressMethod: await this.defaultProgressMethod(actor.tenantId),
       ...progressReportSettingsView(await this.progressReportSettings(actor.tenantId)),
       procedureLink: await this.procedureLinkSettings(actor.tenantId),
+      autoProjectUnits: await loadAutoProjectUnits(this.store, actor.tenantId),
       canEdit: actor.canManage || actor.isTenantAdmin,
     };
   }
@@ -549,6 +578,7 @@ export class ProjectService {
       input?.progressReportCompleteStatus === undefined &&
       input?.progressReportRequireDescription === undefined &&
       input?.progressReportStartsWork === undefined &&
+      input?.autoProjectUnits === undefined &&
       input?.procedureLink === undefined
     ) {
       throw new WorkspaceValidationError('Không có cài đặt nào để lưu.');
@@ -642,6 +672,11 @@ export class ProjectService {
         actor.userId,
       );
     }
+    if (input.autoProjectUnits !== undefined) {
+      const units = cleanAutoProjectUnits(input.autoProjectUnits);
+      await this.assertAutoUnitsExist(actor.tenantId, units);
+      await this.store.settings.set(actor.tenantId, AUTO_PROJECT_UNITS_KEY, { units }, actor.userId);
+    }
     if (input.defaultProgressMethod !== undefined) {
       if (!(SELECTABLE_PROJECT_PROGRESS_METHODS as readonly string[]).includes(input.defaultProgressMethod)) {
         throw new WorkspaceValidationError('Chọn cách tính tiến độ mặc định cho dự án mới.');
@@ -670,6 +705,122 @@ export class ProjectService {
       );
     }
     return this.archiveSettings(actor);
+  }
+
+  /** Phòng ban phải có trong cây tổ chức (khi đọc được danh bạ) và vai phải có trong "Vai trò trong dự án" của tenant. */
+  private async assertAutoUnitsExist(tenantId: string, units: readonly AutoProjectUnit[]): Promise<void> {
+    for (const unit of units) {
+      const known = await this.directory?.isOrgUnit(tenantId, unit.unitId);
+      if (known === false) throw new WorkspaceValidationError('Có phòng ban không còn trong cây tổ chức.');
+      const roleOk = this.roles
+        ? await this.roles.exists(tenantId, unit.projectRoleId)
+        : (PROJECT_ROLES as readonly string[]).includes(unit.projectRoleId);
+      if (!roleOk) throw new WorkspaceValidationError(`Vai trò "${unit.projectRoleId}" không hợp lệ.`);
+    }
+  }
+
+  /**
+   * Phần dùng chung của thực thi và xem trước: bỏ phòng ban có vai đã xoá (hoặc là chủ nhiệm), chấm điểm vai theo số quyền.
+   * `skipped` là lý do bỏ qua theo phòng ban.
+   */
+  private async resolveAutoUnitRoles(
+    tenantId: string,
+    configured: readonly AutoProjectUnit[],
+  ): Promise<{ units: AutoProjectUnit[]; weights: Map<string, number>; skipped: Map<string, string> }> {
+    const units: AutoProjectUnit[] = [];
+    const weights = new Map<string, number>();
+    const skipped = new Map<string, string>();
+    for (const unit of configured) {
+      const roleOk = this.roles
+        ? await this.roles.exists(tenantId, unit.projectRoleId)
+        : (PROJECT_ROLES as readonly string[]).includes(unit.projectRoleId);
+      if (!roleOk || unit.projectRoleId === 'owner') {
+        logger.warn(`Bỏ qua phòng ban ${unit.unitId}: vai trò "${unit.projectRoleId}" không còn.`);
+        skipped.set(unit.unitId, `vai trò "${unit.projectRoleId}" không còn hoặc không được dùng.`);
+        continue;
+      }
+      units.push(unit);
+      weights.set(
+        unit.projectRoleId,
+        this.roles ? (await this.roles.permissionsOf(tenantId, unit.projectRoleId)).length : 0,
+      );
+    }
+    return { units, weights, skipped };
+  }
+
+  /**
+   * Xem trước CHỈ ĐỌC cấu hình đang soạn (chưa lưu): ai sẽ được tự thêm, với vai nào. Dùng đúng `resolveAutoUnitRoles` và
+   * `previewAutoMembers` (cùng `selectAutoMembers` với `applyAutoUnits`). Có danh sách người nên chỉ quản trị được xem.
+   */
+  async previewAutoUnits(actor: WorkspaceActor, input: unknown): Promise<AutoProjectUnitsPreview> {
+    if (!(actor.canManage || actor.isTenantAdmin)) throw new ProjectForbiddenError();
+    const configured = cleanAutoProjectUnits((input as { units?: unknown } | undefined)?.units);
+    if (configured.length === 0) {
+      return { units: [], uniqueTotal: 0, addedTotal: 0, truncated: false, truncatedCount: 0, cutMembers: [], warnings: [] };
+    }
+    const snapshot = this.directory ? await this.directory.list(actor) : undefined;
+    if (!snapshot || snapshot.degraded || !snapshot.orgNodes) {
+      return {
+        units: [],
+        uniqueTotal: 0,
+        addedTotal: 0,
+        truncated: false,
+        truncatedCount: 0,
+        cutMembers: [],
+        warnings: ['Không đọc được danh bạ tổ chức lúc này nên chưa xem trước được.'],
+        degraded: true,
+      };
+    }
+    const { weights, skipped } = await this.resolveAutoUnitRoles(actor.tenantId, configured);
+    return previewAutoMembers(snapshot, configured, {
+      rank: (role) => weights.get(role) ?? 0,
+      unusable: skipped,
+    });
+  }
+
+  /**
+   * Dự án vừa tạo: thêm nhân sự đang hoạt động của các phòng ban đã cấu hình (ảnh chụp lúc này, không theo dõi thay đổi
+   * phòng ban sau đó). Không thêm trùng và không đổi vai người đã có (chủ nhiệm giữ nguyên). Trần
+   * `AUTO_PROJECT_MEMBERS_MAX` người; thông báo "được thêm vào dự án" chỉ gửi khi không vượt `AUTO_PROJECT_NOTIFY_MAX`.
+   * Chưa cấu hình thì không làm gì. Lỗi (danh bạ, DB) được nuốt và ghi log: không bao giờ làm hỏng việc tạo dự án.
+   */
+  async applyAutoUnits(
+    actor: WorkspaceActor,
+    project: Pick<Project, 'id' | 'code' | 'name'>,
+  ): Promise<{ readonly added: number; readonly truncated: boolean } | undefined> {
+    try {
+      const configured = await loadAutoProjectUnits(this.store, actor.tenantId);
+      if (configured.length === 0 || !this.directory) return undefined;
+      const snapshot = await this.directory.list(actor);
+      if (snapshot.degraded || !snapshot.orgNodes) {
+        logger.warn(`Không đọc được danh bạ tổ chức: bỏ qua tự thêm phòng ban cho dự án ${project.code}.`);
+        return undefined;
+      }
+      const { units, weights } = await this.resolveAutoUnitRoles(actor.tenantId, configured);
+      const plan = planAutoMembers(snapshot, units, {
+        skipUserIds: new Set([actor.userId]),
+        rank: (role) => weights.get(role) ?? 0,
+      });
+      if (plan.truncated > 0) {
+        logger.warn(
+          `Dự án ${project.code}: phòng ban tự thêm có thêm ${plan.truncated} người vượt trần, đã cắt bớt.`,
+        );
+      }
+      if (plan.members.length === 0) return undefined;
+      const added = await this.store.member.addMissing(
+        actor.tenantId,
+        project.id,
+        actor.userId,
+        plan.members.map((member) => ({ userId: member.userId, role: member.role as ProjectRole })),
+        plan.members.length <= AUTO_PROJECT_NOTIFY_MAX ? { code: project.code, name: project.name } : undefined,
+      );
+      return added.length > 0 ? { added: added.length, truncated: plan.truncated > 0 } : undefined;
+    } catch (error) {
+      logger.error(
+        `Tự thêm phòng ban vào dự án ${project.code} lỗi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    }
   }
 
   /** Mẫu công việc tạo sẵn của tenant: tắt và mẫu gợi ý khi chưa cấu hình. */

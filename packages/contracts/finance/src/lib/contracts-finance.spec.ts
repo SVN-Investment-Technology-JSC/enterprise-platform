@@ -9,6 +9,7 @@ import {
   financeMissingFields,
   financeMissingFieldsMessage,
   financePeriodOf,
+  procedureVoucherPrefill,
   formatFinanceDraftCode,
   formatFinanceOfficialCode,
   roundMoney,
@@ -103,5 +104,39 @@ describe('trường bắt buộc trước khi duyệt ghi sổ', () => {
   it('bắt buộc hạch toán dự án thì thiếu dự án là thiếu trường', () => {
     expect(financeMissingFields({ ...complete, allocationRequired: true })).toEqual(['allocation']);
     expect(financeMissingFields({ ...complete, allocationRequired: true, hasAllocation: true })).toEqual([]);
+  });
+});
+
+describe('mặc định điền sẵn phiếu từ quy trình', () => {
+  const defaults = { expenseReasonId: 'rc', incomeReasonId: 'rt', expenseAccountId: 'a1', incomeAccountId: 'a2' };
+  const catalogs = {
+    reasons: [
+      { id: 'rc', kind: 'PAYMENT' as const, isActive: true },
+      { id: 'rt', kind: 'RECEIPT' as const, isActive: true },
+    ],
+  };
+  const accounts = [
+    { id: 'a1', isActive: true },
+    { id: 'a2', isActive: true },
+  ];
+
+  it('chưa cấu hình: không điền gì', () => {
+    expect(procedureVoucherPrefill('PAYMENT', {}, null, catalogs, accounts)).toEqual({});
+    expect(procedureVoucherPrefill('PAYMENT', {}, undefined, catalogs, accounts)).toEqual({});
+    expect(procedureVoucherPrefill('PAYMENT', {}, { ...defaults, expenseReasonId: null, expenseAccountId: null }, catalogs, accounts)).toEqual({});
+  });
+  it('phiếu chi lấy mặc định chi, phiếu thu lấy mặc định thu', () => {
+    expect(procedureVoucherPrefill('PAYMENT', {}, defaults, catalogs, accounts)).toEqual({ reasonId: 'rc', accountId: 'a1' });
+    expect(procedureVoucherPrefill('RECEIPT', { reasonId: null, accountId: '' }, defaults, catalogs, accounts)).toEqual({ reasonId: 'rt', accountId: 'a2' });
+  });
+  it('không ghi đè ô đã có giá trị, điền từng ô còn trống', () => {
+    expect(procedureVoucherPrefill('PAYMENT', { reasonId: 'khac', accountId: 'a9' }, defaults, catalogs, accounts)).toEqual({});
+    expect(procedureVoucherPrefill('PAYMENT', { reasonId: 'khac' }, defaults, catalogs, accounts)).toEqual({ accountId: 'a1' });
+  });
+  it('mặc định hết hiệu lực (ngừng dùng, không còn, sai loại) thì bỏ qua; chuyển tiền không điền', () => {
+    const stale = { reasons: [{ id: 'rc', kind: 'PAYMENT' as const, isActive: false }, { id: 'rt', kind: 'PAYMENT' as const, isActive: true }] };
+    expect(procedureVoucherPrefill('PAYMENT', {}, defaults, stale, [{ id: 'a1', isActive: false }])).toEqual({});
+    expect(procedureVoucherPrefill('RECEIPT', {}, defaults, stale, [])).toEqual({});
+    expect(procedureVoucherPrefill('TRANSFER', {}, defaults, catalogs, accounts)).toEqual({});
   });
 });

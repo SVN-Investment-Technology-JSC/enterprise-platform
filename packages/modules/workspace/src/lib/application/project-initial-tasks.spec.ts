@@ -24,6 +24,7 @@ function fakes(options: { settings?: unknown; failOn?: string[] } = {}) {
       projectInputs.push(input);
       return { id: 'p1', code: 'DA-1', name: 'Dự án' };
     },
+    applyAutoUnits: async () => undefined,
     defaultTaskSettings: async () => options.settings ?? { defaultTasksEnabled: false, defaultTaskTitles: ['Mẫu'] },
   } as unknown as ProjectService;
   const workItems = {

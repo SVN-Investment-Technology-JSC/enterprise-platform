@@ -10,11 +10,14 @@
 export class WorkspaceError extends Error {
   readonly code: string;
   readonly statusCode: number;
+  /** Dữ liệu máy đọc kèm theo (ví dụ danh sách lý do chặn); controller đưa vào `details` của phản hồi. */
+  readonly details?: unknown;
 
-  constructor(code: string, message: string, statusCode = 400) {
+  constructor(code: string, message: string, statusCode = 400, details?: unknown) {
     super(message);
     this.code = code;
     this.statusCode = statusCode;
+    this.details = details;
     Object.setPrototypeOf(this, WorkspaceError.prototype);
   }
 }
@@ -191,6 +194,19 @@ export class ProjectArchivedError extends WorkspaceError {
       409,
     );
     Object.setPrototypeOf(this, ProjectArchivedError.prototype);
+  }
+}
+
+/** Dự án đã huỷ nhưng còn dữ liệu liên kết đang hiệu lực nên chưa xoá được; `details.blockers` liệt kê từng lý do. */
+export class ProjectDeletionBlockedError extends WorkspaceError {
+  constructor(blockers: readonly { readonly message: string }[]) {
+    super(
+      'PROJECT_DELETE_BLOCKED',
+      `Chưa xoá được dự án: ${blockers.map((blocker) => blocker.message).join(' ')}`,
+      409,
+      { blockers },
+    );
+    Object.setPrototypeOf(this, ProjectDeletionBlockedError.prototype);
   }
 }
 

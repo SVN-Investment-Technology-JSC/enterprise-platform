@@ -1,6 +1,7 @@
 /** Kiểu dữ liệu và hàm thuần cho màn Đơn từ cần xử lý: phân loại tab, chỉ số, nhãn, lọc, phân trang. */
 import { formatDateTime } from '@enterprise-platform/shared-ui';
 import { isPendingStatus, type ApprovalSource } from '../../hrm-approval-kinds';
+import { isMonthKey, monthRange } from '../../hrm-timesheet-format';
 import { reasonCell, requestReasonView } from '../../request-reason-form';
 import { procedureFieldsOf } from '../../procedure-progress-view';
 import {
@@ -197,6 +198,14 @@ export const fold = (s: string) =>
 
 export type ApprovalTab = 'ALL' | 'MINE' | 'PROCESSING' | 'DONE';
 
+/** Tên hiển thị của từng tab (cũng là nhãn thẻ tổng ở hàng thẻ thống kê). */
+export const TAB_LABEL: Readonly<Record<ApprovalTab, string>> = {
+  MINE: 'Chờ tôi duyệt',
+  PROCESSING: 'Đang xử lý',
+  DONE: 'Đã xử lý',
+  ALL: 'Tất cả',
+};
+
 /**
  * Tab từ `?tab=`. Giá trị lạ hoặc đã bỏ (liên kết cũ `OVERDUE`) rơi về tab mặc định "Chờ tôi duyệt"; `DONE_MONTH` (thẻ
  * tổng quan cũ "Đã xử lý tháng này") nay là tab "Đã xử lý".
@@ -244,6 +253,12 @@ export function approvalCounts(rows: readonly Row[], a: ActionAbility): Approval
 
 export interface ApprovalFilter {
   tab: ApprovalTab;
+  /**
+   * Tháng đang xem (YYYY-MM) theo ngày áp dụng của đơn; rỗng hoặc không có = tất cả các tháng. Chỉ áp cho tab "Đã xử lý" và
+   * "Tất cả": hai tab chờ luôn hiện mọi đơn chờ để không sót đơn chờ ở tháng khác. Khoảng "Ngày công" nhập tay (`from`, `to`)
+   * thắng tháng và áp cho mọi tab.
+   */
+  month?: string;
   kind: string;
   department: string;
   status: string;
@@ -266,18 +281,57 @@ function dayOf(value: unknown): string {
  * Khoảng ngày đơn được áp dụng vào công: nghỉ phép và công tác theo từ ngày - đến ngày, làm thêm giờ theo ngày làm,
  * giải trình công theo ngày giải trình. Đơn không có ngày áp dụng (ví dụ tạm ứng, đính chính hồ sơ) dùng ngày gửi.
  */
-export function appliedDateRange(r: Pick<Row, 'fromDate' | 'toDate' | 'workDate' | 'requestDate' | 'created'>): { from: string; to: string } {
-  const from = dayOf(r.fromDate) || dayOf(r.workDate) || dayOf(r.requestDate);
+export function appliedDateRange(
+  r: Pick<Row, 'fromDate' | 'toDate' | 'workDate' | 'requestDate' | 'created'> & { fromAt?: unknown; toAt?: unknown },
+): { from: string; to: string } {
+  // Đơn tuỳ chỉnh không có ngày mà có thời điểm bắt đầu / kết thúc.
+  const from = dayOf(r.fromDate) || dayOf(r.workDate) || dayOf(r.requestDate) || dayOf(r.fromAt);
   if (!from) {
     const created = dayOf(r.created);
     return { from: created, to: created };
   }
-  const to = dayOf(r.toDate) || from;
+  const to = dayOf(r.toDate) || dayOf(r.toAt) || from;
   return { from, to: to < from ? from : to };
 }
 
+/** Số đơn tối đa mỗi loại khi xem "Tất cả các tháng" (đơn chờ xếp trước); quá thì máy chủ cắt và báo `meta.truncated`. */
+export const ALL_MONTHS_LIMIT = 5000;
+
+/**
+ * Khoảng ngày áp dụng cần NẠP từ máy chủ: khoảng "Ngày công" nhập tay thắng, không thì tháng đang chọn; rỗng cả hai = nạp tất
+ * cả các tháng (có giới hạn). Hai tab chờ luôn cần mọi đơn chờ nên truy vấn kèm `includePending=1` (xem `appliedListQuery`).
+ */
+export function loadRangeOf(f: Pick<ApprovalFilter, 'month' | 'from' | 'to'>): { from: string; to: string } {
+  if (f.from || f.to) return { from: f.from, to: f.to };
+  if (f.month && isMonthKey(f.month)) return monthRange(f.month);
+  return { from: '', to: '' };
+}
+
+/** Tham số query của danh sách đơn theo khoảng nạp: khoảng ngày áp dụng + mọi đơn chờ; không có khoảng thì giới hạn số đơn. */
+export function appliedListQuery(range: { from: string; to: string }): string[] {
+  if (!range.from && !range.to) return [`limit=${ALL_MONTHS_LIMIT}`];
+  return [
+    range.from ? `appliedFrom=${range.from}` : '',
+    range.to ? `appliedTo=${range.to}` : '',
+    'includePending=1',
+  ].filter(Boolean);
+}
+
+/** Khoảng ngày áp dụng của đơn có giao với tháng YYYY-MM không (đơn nhiều ngày / vắt tháng thuộc mọi tháng nó chạm tới). */
+export function inMonth(r: Row, month: string | undefined): boolean {
+  if (!month || !isMonthKey(month)) return true;
+  const range = monthRange(month);
+  const applied = appliedDateRange(r);
+  return applied.to >= range.from && applied.from <= range.to;
+}
+
+/** Tháng có áp cho tab này không: chỉ khi không nhập tay khoảng ngày công, và chỉ cho "Đã xử lý" / "Tất cả". */
+const monthAppliesTo = (f: Pick<ApprovalFilter, 'tab' | 'month' | 'from' | 'to'>) =>
+  Boolean(f.month) && !f.from && !f.to && (f.tab === 'DONE' || f.tab === 'ALL');
+
 export function filterApprovals(rows: readonly Row[], f: ApprovalFilter, a: ActionAbility): Row[] {
   const needle = fold(f.search);
+  const byMonth = monthAppliesTo(f);
   return rows.filter((r) => {
     if (f.tab === 'MINE' && !isMine(r, a)) return false;
     if (f.tab === 'PROCESSING' && !isProcessing(r, a)) return false;
@@ -290,9 +344,29 @@ export function filterApprovals(rows: readonly Row[], f: ApprovalFilter, a: Acti
     const applied = appliedDateRange(r);
     if (f.from && applied.to < f.from) return false;
     if (f.to && applied.from > f.to) return false;
+    if (byMonth && !inMonth(r, f.month)) return false;
     if (!needle) return true;
     return fold(`${r.employeeName} ${r.employeeCode} ${r.department} ${r.reasonLabel} ${r.descriptionText} ${r.id} ${rowKindLabel(r)}`).includes(needle);
   });
+}
+
+/** Số dòng của từng tab dưới bộ lọc đang bật (tháng chỉ tính cho "Đã xử lý" và "Tất cả"): số ở tab luôn bằng số dòng của tab. */
+export function tabCounts(rows: readonly Row[], f: ApprovalFilter, a: ActionAbility): ApprovalCounts {
+  const count = (tab: ApprovalTab) => filterApprovals(rows, { ...f, tab }, a).length;
+  return { all: count('ALL'), mine: count('MINE'), processing: count('PROCESSING'), done: count('DONE') };
+}
+
+/** Đơn đang chờ ở NGOÀI tháng đang xem (vẫn hiện ở hai tab chờ); dùng để báo nhẹ. Rỗng khi không lọc theo tháng. */
+export function pendingOutsideMonth(rows: readonly Row[], f: ApprovalFilter, a: ActionAbility): { total: number; mine: number } {
+  if (!f.month || f.from || f.to) return { total: 0, mine: 0 };
+  let total = 0;
+  let mine = 0;
+  for (const r of rows) {
+    if (!isPendingStatus(r.status) || inMonth(r, f.month)) continue;
+    total += 1;
+    if (isMine(r, a)) mine += 1;
+  }
+  return { total, mine };
 }
 
 export function pageOf<T>(items: readonly T[], page: number, size: number): { items: T[]; from: number; to: number; pages: number } {
@@ -482,6 +556,8 @@ export function flowSteps(
               actorName: item.actorName,
               at: item.at,
               resolvedByName: item.resolvedByName,
+              isMe: item.isMe,
+              comment: item.comment,
             })),
             modeLabel: approvalModeLabel('all', many.requiredCount) ?? undefined,
           }

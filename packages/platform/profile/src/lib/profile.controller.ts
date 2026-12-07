@@ -18,6 +18,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
+import { HomeHeroService } from './home-hero.service.js';
 import { ProfileService } from './profile.service.js';
 import { ThemeService } from './theme.service.js';
 
@@ -33,6 +34,7 @@ export class ProfileController {
     private readonly access: TenantCoreAccess,
     @Inject(ProfileService) private readonly profiles: ProfileService,
     @Inject(ThemeService) private readonly themes: ThemeService,
+    @Inject(HomeHeroService) private readonly homeHero: HomeHeroService,
   ) {}
 
   @Get('profile')
@@ -70,6 +72,28 @@ export class ProfileController {
     const principal = await this.access.authorizedPrincipal(request);
     this.access.requireCsrf(request);
     return this.themes.save(principal, body);
+  }
+
+  /** Khối chào Trang chủ của chính mình: phần đã chỉnh, mặc định công ty và giá trị cuối cùng để vẽ (web và mobile dùng chung). */
+  @Get('home-hero')
+  async getHomeHero(@Req() request: Request) {
+    return this.homeHero.get(await this.access.principal(request));
+  }
+
+  /** Lưu tuỳ chỉnh khối chào của chính mình. Thân `{ settings: {...} }`; `{}` là về mặc định. */
+  @Put('home-hero')
+  async saveHomeHero(@Req() request: Request, @Body() body: unknown) {
+    const principal = await this.access.principal(request);
+    this.access.requireCsrf(request);
+    return this.homeHero.saveMine(principal, body);
+  }
+
+  /** Mặc định khối chào cho cả công ty (quản trị tenant hoặc `core.appearance.manage`); người dùng ghi đè được. */
+  @Put('home-hero/company')
+  async saveHomeHeroCompany(@Req() request: Request, @Body() body: unknown) {
+    const principal = await this.access.authorizedPrincipal(request);
+    this.access.requireCsrf(request);
+    return this.homeHero.saveCompany(principal, body);
   }
 
   @Get('people')

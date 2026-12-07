@@ -1,6 +1,7 @@
 import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
+import { HomeHeroService } from './home-hero.service.js';
 import { ProfileController } from './profile.controller.js';
 import { ProfileService } from './profile.service.js';
 import { ThemeService } from './theme.service.js';
@@ -23,7 +24,12 @@ import { ThemeService } from './theme.service.js';
       inject: [TenantCoreAccess],
       useFactory: (access: TenantCoreAccess) => new ThemeService(access),
     },
+    {
+      provide: HomeHeroService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new HomeHeroService(access),
+    },
   ],
-  exports: [ProfileService, ThemeService],
+  exports: [ProfileService, ThemeService, HomeHeroService],
 })
 export class PlatformProfileModule {}

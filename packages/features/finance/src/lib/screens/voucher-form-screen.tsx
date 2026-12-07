@@ -13,6 +13,7 @@ import {
   financeLinesTotal,
   financeMissingFields,
   financeMissingFieldsMessage,
+  procedureVoucherPrefill,
   type FinanceAccount,
   type FinanceAllocationType,
   type FinanceCatalogs,
@@ -286,7 +287,25 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
         if (id) {
           const voucher = await financeFetch<FinanceVoucher>(`/vouchers/${id}`);
           if (!active) return;
-          setForm(fromVoucher(voucher));
+          // Phiếu sinh từ hồ sơ quy trình, đang được phép sửa: ô lý do / tài khoản còn trống thì điền sẵn mặc định của tenant (chỉ trên form, chưa lưu).
+          const fromProcedure =
+            voucher.approvalMode === 'INHERITED' &&
+            voucher.source !== null &&
+            (voucher.source.sourceModule ?? FINANCE_SOURCE_MODULE_PROCEDURE) === FINANCE_SOURCE_MODULE_PROCEDURE &&
+            (voucher.permissions.canEdit || voucher.permissions.sourced.canEditSourced);
+          const prefill = fromProcedure
+            ? procedureVoucherPrefill(
+                voucher.kind,
+                { reasonId: voucher.reasonId, accountId: voucher.accountId },
+                await financeFetch<FinanceSettings>('/settings')
+                  .then((loaded) => loaded.procedureVoucherDefaults)
+                  .catch(() => null),
+                loadedCatalogs,
+                loadedAccounts,
+              )
+            : {};
+          if (!active) return;
+          setForm({ ...fromVoucher(voucher), ...prefill });
           setCode(voucher.code);
           setRevision(voucher.revision);
           setLocked(!voucher.permissions.canEdit && !voucher.permissions.sourced.canEditSourced);

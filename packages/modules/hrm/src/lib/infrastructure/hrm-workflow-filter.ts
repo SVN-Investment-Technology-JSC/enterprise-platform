@@ -9,7 +9,7 @@ export interface WorkflowProgressQuery {
   currentStep?: string;
 }
 
-function escapeLike(value: string) {
+export function escapeLike(value: string) {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 

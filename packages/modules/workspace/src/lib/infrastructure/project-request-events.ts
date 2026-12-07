@@ -208,7 +208,7 @@ async function registerRequest(
   const existing = await client.query(
     `SELECT r.id, r.code, p.id AS project_id, p.code AS project_code, p.name AS project_name
        FROM workspace_schema.project_requests r
-       JOIN workspace_schema.projects p ON p.id = r.project_id
+       JOIN workspace_schema.projects p ON p.id = r.project_id AND p.deleted_at IS NULL
       WHERE r.source_module = $1 AND r.source_kind = $2 AND r.source_id = $3 AND r.project_id = $4`,
     [sourceModule, payload.requestKind, payload.requestId, payload.projectId],
   );
@@ -236,7 +236,7 @@ async function registerRequest(
   if (!status) return reject('Trạng thái đơn không hợp lệ.');
   const project = (
     await client.query(
-      `SELECT id, code, name, status, archived_at FROM workspace_schema.projects WHERE id = $1`,
+      `SELECT id, code, name, status, archived_at FROM workspace_schema.projects WHERE id = $1 AND deleted_at IS NULL`,
       [payload.projectId],
     )
   ).rows[0];

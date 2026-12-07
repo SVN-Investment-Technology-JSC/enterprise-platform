@@ -349,6 +349,13 @@ export interface Project {
    * đang chạy). Dự án lưu trữ không hiện ở danh sách dự án đang làm và thanh bên.
    */
   readonly archivedAt?: string;
+  /**
+   * Thời điểm dự án (đã huỷ) bị xoá mềm. Chỉ có mặt ở danh sách Thùng rác dự án và kết quả xoá/khôi phục: mọi API đọc khác
+   * không bao giờ trả dự án đã xoá (404).
+   */
+  readonly deletedAt?: string;
+  readonly deletedBy?: string;
+  readonly deleteReason?: string;
   readonly startDate?: string;
   readonly endDate?: string;
   /** Tiến độ thực tế: tự tính từ các công việc gốc theo `progressMethod`, không nhập tay được. */
@@ -371,6 +378,44 @@ export interface Project {
   readonly updatedAt: string;
 }
 
+/** Một lý do chặn (hoặc cảnh báo) khi xoá dự án đã huỷ. */
+export interface ProjectDeletionIssue {
+  /** `finance` | `crm` | `procedure` | `inventory` | `contract` | `status`. */
+  readonly key: string;
+  readonly message: string;
+  readonly count?: number;
+}
+
+/**
+ * Kết quả kiểm tra điều kiện xoá dự án đã huỷ. `blockers` chặn xoá; `warnings` là phần module khác không trả lời nên không
+ * kiểm được (không chặn).
+ */
+export interface ProjectDeletionCheck {
+  readonly projectId: string;
+  readonly code: string;
+  readonly canDelete: boolean;
+  readonly blockers: readonly ProjectDeletionIssue[];
+  readonly warnings: readonly ProjectDeletionIssue[];
+  /** Số công việc sẽ ẩn theo dự án (chỉ để nêu hậu quả trên hộp xác nhận). */
+  readonly workItemCount: number;
+  readonly memberCount: number;
+  readonly documentCount: number;
+}
+
+/** Xoá mềm dự án đã huỷ: lý do bắt buộc, gõ lại đúng mã dự án để xác nhận. */
+export interface DeleteProjectRequest {
+  readonly reason: string;
+  readonly confirmCode: string;
+}
+
+/** Dòng ở Thùng rác dự án (chỉ quản trị): dự án đã xoá mềm, kèm người xoá và lý do. */
+export interface DeletedProjectSummary extends Project {
+  readonly deletedAt: string;
+  readonly deletedBy: string;
+  readonly deleteReason: string;
+  readonly totalItems: number;
+}
+
 /** Dòng trong bảng danh sách: thêm vài số liệu tổng hợp để khỏi gọi thêm API. */
 export interface ProjectSummary extends Project {
   readonly totalItems: number;
@@ -383,6 +428,13 @@ export interface ProjectSummary extends Project {
    * Quản trị tenant không phải thành viên nhận đủ quyền.
    */
   readonly myPermissions?: readonly ProjectPermission[];
+  /**
+   * Người gọi có thẩm quyền chủ nhiệm: là chủ nhiệm, hoặc quản trị tenant / quản trị dự án (dù là thành viên với vai khác).
+   * Server tính; dùng để hiện "Chuyển chủ nhiệm" và huỷ hiệu lực việc. Vắng ở server cũ.
+   */
+  readonly myCanOwn?: boolean;
+  /** `myCanOwn` cộng quyền huỷ dự án: hiện "Huỷ dự án" và "Xoá dự án". Vắng ở server cũ. */
+  readonly myCanCancel?: boolean;
   /**
    * Chỉ có mặt khi người gọi được xem tài chính.
    *
@@ -442,7 +494,11 @@ export interface InitialTasksResult {
 }
 
 /** Trả về của `POST /projects`: dự án mới, kèm kết quả tạo sẵn công việc khi có. */
-export type ProjectCreatedResponse = Project & { readonly initialTasks?: InitialTasksResult };
+export type ProjectCreatedResponse = Project & {
+  readonly initialTasks?: InitialTasksResult;
+  /** Có khi tenant cấu hình tự thêm phòng ban và có người được thêm. */
+  readonly autoMembers?: { readonly added: number; readonly truncated: boolean };
+};
 
 /** Giới hạn danh sách công việc tạo sẵn (mẫu của tenant và danh sách lúc tạo dự án). */
 export const MAX_PROJECT_TEMPLATE_TASKS = 30;
@@ -536,6 +592,76 @@ export interface SetProjectReportGroupRequest {
   readonly reportGroupId: string | null;
 }
 
+/** Số phòng ban tối đa trong cấu hình "Tự động thêm phòng ban vào dự án mới". */
+export const AUTO_PROJECT_UNITS_MAX = 50;
+/** Trần số người được tự thêm vào MỘT dự án mới; vượt thì cắt và ghi log cảnh báo. */
+export const AUTO_PROJECT_MEMBERS_MAX = 300;
+/** Từ ngưỡng này trở lên (số người thật sự được thêm) thì không gửi thông báo "được thêm vào dự án". */
+export const AUTO_PROJECT_NOTIFY_MAX = 50;
+
+/**
+ * Một phòng ban tự động thêm vào dự án mới: mọi nhân sự đang hoạt động của phòng ban (kèm đơn vị con nếu
+ * `includeChildren`) vào dự án với vai trò `projectRoleId` (khoá trong "Vai trò trong dự án" của tenant, không phải
+ * `owner`).
+ */
+export interface AutoProjectUnit {
+  readonly unitId: string;
+  readonly projectRoleId: string;
+  readonly includeChildren: boolean;
+}
+
+/** Số người tối đa trả về cho MỘT phòng ban trong xem trước (kèm `count` thật). */
+export const AUTO_PROJECT_PREVIEW_LIST_MAX = 300;
+
+/** Xem trước cấu hình đang soạn (chưa lưu). Chỉ quản trị gọi được vì có danh sách người. */
+export interface AutoProjectUnitsPreviewRequest {
+  readonly units: readonly AutoProjectUnit[];
+}
+
+export interface AutoProjectPreviewMember {
+  readonly userId: string;
+  readonly name: string;
+  readonly positionTitle?: string;
+  /** Đơn vị trực thuộc của người này (tên, nối bằng dấu phẩy). */
+  readonly orgUnitName?: string;
+  /** Các phòng ban KHÁC trong cấu hình mà người này cũng thuộc. */
+  readonly alsoIn: readonly { readonly unitId: string; readonly name: string }[];
+  /** Vai sẽ được áp thật: vai nhiều quyền hơn trong các phòng ban người này thuộc, hoà thì phòng ban đứng trước. */
+  readonly effectiveRoleId: string;
+  /** Phòng ban cho vai đó. */
+  readonly effectiveFromUnitId: string;
+  /** Bị cắt vì vượt trần số người mỗi dự án: sẽ KHÔNG được thêm. */
+  readonly cut: boolean;
+}
+
+export interface AutoProjectPreviewUnit {
+  readonly unitId: string;
+  readonly name: string;
+  readonly projectRoleId: string;
+  readonly includeChildren: boolean;
+  /** false: bị bỏ qua khi thực thi (ví dụ vai đã bị xoá). */
+  readonly usable: boolean;
+  /** Số người thật của phòng ban (có thể nhiều hơn `members`). */
+  readonly count: number;
+  readonly members: readonly AutoProjectPreviewMember[];
+  readonly listTruncated: boolean;
+}
+
+export interface AutoProjectUnitsPreview {
+  readonly units: readonly AutoProjectPreviewUnit[];
+  /** Số người duy nhất (trước khi áp trần). */
+  readonly uniqueTotal: number;
+  /** Số người thật sự được thêm (sau trần). */
+  readonly addedTotal: number;
+  readonly truncated: boolean;
+  readonly truncatedCount: number;
+  /** Tên (tối đa 20) những người bị cắt. */
+  readonly cutMembers: readonly { readonly userId: string; readonly name: string }[];
+  readonly warnings: readonly string[];
+  /** Không đọc được danh bạ tổ chức nên chưa xem trước được. */
+  readonly degraded?: boolean;
+}
+
 /** Cài đặt đóng hồ sơ dự án (Cài đặt > Đóng hồ sơ dự án). */
 export interface ProjectArchiveSettings {
   /** Tự đóng hồ sơ (đưa vào Lưu trữ) khi mọi công việc của dự án đã hoàn thành hoặc đã huỷ. */
@@ -558,6 +684,8 @@ export interface ProjectArchiveSettings {
   readonly progressReportStartsWork: boolean;
   /** Cách công việc phản ứng với hồ sơ Quy trình gắn kèm (Cài đặt > Liên kết Quy trình). */
   readonly procedureLink: ProcedureLinkSettings;
+  /** Phòng ban tự thêm vào dự án mới (chụp lúc tạo, không theo dõi thay đổi sau này). Rỗng: không tự thêm. */
+  readonly autoProjectUnits: readonly AutoProjectUnit[];
   readonly canEdit: boolean;
 }
 
@@ -571,6 +699,8 @@ export interface SaveProjectArchiveSettingsRequest {
   readonly progressReportCompleteStatus?: ProgressReportCompleteStatus;
   readonly progressReportRequireDescription?: boolean;
   readonly progressReportStartsWork?: boolean;
+  /** Thay cả danh sách phòng ban tự thêm; gửi mảng rỗng để tắt. */
+  readonly autoProjectUnits?: readonly AutoProjectUnit[];
   /** Gửi từng phần: trường vắng giữ giá trị hiện tại. */
   readonly procedureLink?: Partial<ProcedureLinkSettings>;
 }

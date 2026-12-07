@@ -25,7 +25,11 @@ export async function createProjectWithInitialTasks(
   // Kiểm danh sách người dùng gửi TRƯỚC khi tạo dự án: danh sách hỏng thì không để lại dự án dở dang.
   const requested = initialTasks === undefined ? undefined : cleanTaskTitles(initialTasks);
 
-  const project = await projects.create(actor, projectInput);
+  const created = await projects.create(actor, projectInput);
+
+  // Tự thêm phòng ban đã cấu hình. Không bao giờ ném lỗi (applyAutoUnits tự nuốt): dự án đã tạo là kết quả chính.
+  const autoMembers = await projects.applyAutoUnits(actor, created).catch(() => undefined);
+  const project: ProjectCreatedResponse = autoMembers ? { ...created, autoMembers } : created;
 
   const titles =
     requested ??
@@ -35,15 +39,15 @@ export async function createProjectWithInitialTasks(
     })());
   if (titles.length === 0) return project;
 
-  let created = 0;
+  let createdCount = 0;
   let failed = 0;
   for (const title of titles) {
     try {
       await workItems.create(actor, { projectId: project.id, title, itemType: 'task' });
-      created += 1;
+      createdCount += 1;
     } catch {
       failed += 1;
     }
   }
-  return { ...project, initialTasks: { created, failed } };
+  return { ...project, initialTasks: { created: createdCount, failed } };
 }

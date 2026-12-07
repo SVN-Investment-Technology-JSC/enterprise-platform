@@ -5,7 +5,9 @@ import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import type { Request } from 'express';
 import { HrmApprovalRouteController } from './hrm-approval-route.controller';
 import { HrmApprovalPolicyService } from '../infrastructure/hrm-approval-policy';
-import { directApprovalSummaries, recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval';
+import { directApprovalSummaries, recordDirectApprovalFor, withdrawDirectApproval } from '../infrastructure/hrm-direct-approval';
+import { countApprovalTabsFor } from '../infrastructure/hrm-approval-counts';
+import { appliedRangeFilter, parseAppliedRange } from '../infrastructure/hrm-applied-range';
 import { fakeOrgScope } from '../infrastructure/hrm-test-support';
 
 jest.mock('../infrastructure/hrm-context.service.js', () => ({
@@ -169,12 +171,15 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
     expect(first?.data).toMatchObject({ partial: true, approvedCount: 1, requiredCount: 2 });
     expect(first?.data.message).toContain('Chức danh khác');
     const pending = await statusOf(leave);
-    expect(pending).toMatchObject({ approvedCount: 1, requiredCount: 2, approvedByMe: true });
+    expect(pending).toMatchObject({ approvedCount: 1, requiredCount: 2, approvedByMe: true, myPartDone: true });
+    expect(pending?.waitingFor).toHaveLength(1);
+    expect(pending?.waitingFor[0]).toContain('Chức danh khác');
+    expect(pending?.approvers.map((item) => item.isMe)).toEqual([true, false]);
     expect(pending?.approvers.map((item) => [item.slotId, item.status])).toEqual([
       ['PRIMARY', 'approved'],
       ['FALLBACK', 'pending'],
     ]);
-    await expect(approve(user.h, leave)).rejects.toMatchObject({ response: { code: 'HRM_DIRECT_APPROVAL_RECORDED' } });
+    await expect(approve(user.h, leave)).rejects.toMatchObject({ response: { code: 'HRM_ALREADY_APPROVED_BY_ME', waitingFor: [expect.stringContaining('Chức danh khác')] } });
     // Người giữ chức danh dự phòng là người duyệt ngang hàng: duyệt được ngay, không chờ số ngày chuyển dự phòng.
     expect(await approve(user.x, leave)).toBeNull();
     // Lần chuyển trạng thái trước lỗi thì gọi lại vẫn cho đi tiếp.
@@ -219,5 +224,170 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
     const leave = await mk();
     expect(await approve(user.h, leave)).toBeNull();
     expect(await q(`SELECT 1 FROM hrm_schema.direct_approval_decisions WHERE request_id=$1`, [leave])).toEqual([]);
+  });
+  describe('tab đếm, myPartDone, rút lại duyệt', () => {
+    const approvePerm = ['hrm.request.approve'];
+    const counts = (userId: string, filter: Record<string, string> = {}) =>
+      countApprovalTabsFor(policy, who(userId, userId === user.d ? [...approvePerm, 'hrm.request.approve.all'] : approvePerm), ['leave'], filter);
+    beforeEach(() => q(`DELETE FROM hrm_schema.leave_requests WHERE tenant_id=$1`, [tenantId]));
+
+    it('đếm đúng theo tab; đơn tôi đã duyệt phần mình chuyển sang Đang xử lý, người kia vẫn là Chờ tôi duyệt', async () => {
+      await allMode();
+      const leave = await mk();
+      const done = await mk();
+      await q(`UPDATE hrm_schema.leave_requests SET status='APPROVED' WHERE id=$1`, [done]);
+      // Người duyệt theo chức danh chỉ thấy đơn được giao (đang chờ); người duyệt toàn quyền thấy cả đơn đã xử lý.
+      expect(await counts(user.h)).toMatchObject({ all: 1, mine: 1, processing: 0, done: 0 });
+      expect(await counts(user.d, {})).toMatchObject({ all: 2, mine: 1, processing: 0, done: 1 });
+      await approve(user.h, leave, approvePerm);
+      expect(await counts(user.h)).toMatchObject({ all: 1, mine: 0, processing: 1, done: 0 });
+      expect(await counts(user.x)).toMatchObject({ all: 1, mine: 1, processing: 0, done: 0 });
+      // Số của tab khớp số dòng danh sách: cùng phạm vi, bộ lọc ngày công và tìm kiếm không dấu.
+      expect(await counts(user.x, { from: '2026-10-05', to: '2026-10-05' })).toMatchObject({ all: 1 });
+      expect(await counts(user.x, { from: '2026-11-01' })).toMatchObject({ all: 0, mine: 0 });
+      expect(await counts(user.x, { search: 'viec rieng' })).toMatchObject({ all: 1 });
+      expect(await counts(user.x, { search: 'khong co that' })).toMatchObject({ all: 0 });
+      // Người ngoài phạm vi (nhân viên thường) không thấy đơn của người khác.
+      expect(await counts(user.a)).toMatchObject({ mine: 0 });
+    });
+
+    it('đơn nhiều khoản chỉ đếm một lần theo khoản chính; đơn rút khi đang chờ bị ẩn', async () => {
+      await allMode();
+      const lead = await mk();
+      const follower = await mk();
+      await q(`UPDATE hrm_schema.leave_requests SET group_id=$1 WHERE id = ANY($2::uuid[])`, [lead, [lead, follower]]);
+      const withdrawn = await mk();
+      await q(`UPDATE hrm_schema.leave_requests SET status='CANCELLED' WHERE id=$1`, [withdrawn]);
+      expect(await counts(user.h)).toMatchObject({ all: 1, mine: 1 });
+    });
+
+    it('rút lại duyệt của tôi: xoá lượt của chính mình, ghi lịch sử; người khác hoặc đơn xong thì 409', async () => {
+      await allMode();
+      const leave = await mk();
+      await approve(user.h, leave, approvePerm);
+      const reason = { reason: 'Nhầm đơn' };
+      await expect(
+        withdrawDirectApproval(pool, { tenantId, kind: 'leave', requestId: leave, actorUserId: user.x, ...reason }),
+      ).rejects.toMatchObject({ response: { code: 'HRM_NO_MY_APPROVAL_TO_WITHDRAW' } });
+      const result = await withdrawDirectApproval(pool, { tenantId, kind: 'leave', requestId: leave, actorUserId: user.h, ...reason });
+      expect(result).toMatchObject({ withdrawnSlots: ['PRIMARY'], approvedCount: 0, requiredCount: 2 });
+      expect((await statusOf(leave))?.myPartDone).toBe(false);
+      expect(await counts(user.h)).toMatchObject({ mine: 1, processing: 0 });
+      const history = await q(`SELECT body FROM hrm_schema.request_comments WHERE request_id=$1`, [leave]);
+      expect(history[0].body).toContain('Nhầm đơn');
+      expect(await q(`SELECT 1 FROM hrm_schema.audit_log WHERE entity_id=$1 AND action='REQUEST_APPROVAL_WITHDRAWN'`, [leave])).toHaveLength(1);
+      // Duyệt lại được sau khi rút.
+      expect((await approve(user.h, leave, approvePerm))?.data.partial).toBe(true);
+      await q(`UPDATE hrm_schema.leave_requests SET status='APPROVED' WHERE id=$1`, [leave]);
+      await expect(
+        withdrawDirectApproval(pool, { tenantId, kind: 'leave', requestId: leave, actorUserId: user.h, ...reason }),
+      ).rejects.toMatchObject({ response: { code: 'HRM_REQUEST_NOT_PENDING' } });
+    });
+  });
+  describe('lọc theo ngày áp dụng (tháng) ở máy chủ', () => {
+    const TABLES = {
+      leave: 'leave_requests',
+      ot: 'ot_requests',
+      business_trip: 'business_trip_requests',
+      correction: 'attendance_corrections',
+      custom: 'custom_requests',
+    } as const;
+    const ids: Record<string, Record<string, string>> = {};
+    const idsIn = async (kind: keyof typeof TABLES, query: Record<string, string>) => {
+      const range = appliedRangeFilter(kind, 'r', 2, parseAppliedRange(query));
+      const rows = await q(`SELECT id::text AS id FROM hrm_schema.${TABLES[kind]} r WHERE r.tenant_id=$1 AND ${range.sql}`, [tenantId, ...range.params]);
+      const names = Object.fromEntries(Object.entries(ids[kind]).map(([name, id]) => [id, name]));
+      return rows.map((row) => names[row.id]).sort();
+    };
+    const OCT = { appliedFrom: '2026-10-01', appliedTo: '2026-10-31' };
+    const NOV = { appliedFrom: '2026-11-01', appliedTo: '2026-11-30' };
+
+    beforeAll(async () => {
+      await q(`DELETE FROM hrm_schema.leave_requests WHERE tenant_id=$1`, [tenantId]);
+      await q(`DELETE FROM hrm_schema.direct_approval_decisions WHERE tenant_id=$1`, [tenantId]);
+      const put = async (kind: string, name: string, sql: string, params: unknown[]) => {
+        (ids[kind] ??= {})[name] = (await q(sql + ' RETURNING id::text AS id', params))[0].id;
+      };
+      const leave = (name: string, from: string, to: string, status: string) =>
+        put('leave', name, `INSERT INTO hrm_schema.leave_requests (tenant_id,employee_id,leave_type_id,from_date,to_date,duration,reason,status) VALUES ($1,$2,$3,$4,$5,1,'x',$6)`, [tenantId, emp.a, leaveTypes.AL, from, to, status]);
+      await leave('oct', '2026-10-10', '2026-10-10', 'APPROVED');
+      await leave('sep-oct', '2026-09-29', '2026-10-02', 'APPROVED');
+      await leave('oct-nov', '2026-10-30', '2026-11-02', 'APPROVED');
+      await leave('sep', '2026-09-10', '2026-09-10', 'APPROVED');
+      await leave('sep-pending', '2026-09-11', '2026-09-11', 'PENDING');
+      const ot = (name: string, date: string, status: string) =>
+        put('ot', name, `INSERT INTO hrm_schema.ot_requests (tenant_id,employee_id,work_date,start_time,end_time,planned_minutes,reason,status) VALUES ($1,$2,$3,'18:00','20:00',120,'x',$4)`, [tenantId, emp.a, date, status]);
+      await ot('oct', '2026-10-31', 'APPROVED');
+      await ot('nov', '2026-11-01', 'APPROVED');
+      await ot('sep-pending', '2026-09-30', 'PENDING');
+      const trip = (name: string, from: string, to: string, status: string) =>
+        put('business_trip', name, `INSERT INTO hrm_schema.business_trip_requests (tenant_id,employee_id,destination,from_date,to_date,days_count,reason,status) VALUES ($1,$2,'HN',$3,$4,1,'x',$5)`, [tenantId, emp.a, from, to, status]);
+      await trip('oct-nov', '2026-10-28', '2026-11-03', 'APPROVED');
+      await trip('dec', '2026-12-01', '2026-12-02', 'APPROVED');
+      const correction = (name: string, date: string, status: string) =>
+        put('correction', name, `INSERT INTO hrm_schema.attendance_corrections (tenant_id,employee_id,request_date,reason,submitted_by,status) VALUES ($1,$2,$3,'x',$4,$5)`, [tenantId, emp.a, date, user.a, status]);
+      await correction('oct', '2026-10-15', 'REJECTED');
+      await correction('nov-pending', '2026-11-15', 'PENDING');
+      const typeId = randomUUID();
+      const custom = (name: string, from: string | null, to: string | null, created: string, status: string) =>
+        put('custom', name, `INSERT INTO hrm_schema.custom_requests (tenant_id,type_id,type_code,type_name,employee_id,from_at,to_at,reason,submitted_by,status,created_at) VALUES ($1,$2,'T','Loại',$3,$4,$5,'x',$6,$7,$8)`, [tenantId, typeId, emp.a, from, to, user.a, status, created]);
+      // 31/10 17:30 UTC = 01/11 00:30 giờ Việt Nam: đã sang tháng 11.
+      await custom('nov-by-vn-day', '2026-10-31T17:30:00Z', '2026-10-31T18:30:00Z', '2026-10-01T00:00:00Z', 'APPROVED');
+      await custom('oct', '2026-10-10T02:00:00Z', '2026-10-10T04:00:00Z', '2026-10-09T00:00:00Z', 'APPROVED');
+      await custom('no-time-created-oct', null, null, '2026-10-20T03:00:00Z', 'APPROVED');
+      await custom('sep-pending', '2026-09-05T02:00:00Z', '2026-09-05T04:00:00Z', '2026-09-04T00:00:00Z', 'PENDING');
+    });
+
+    it('đơn nhiều ngày / vắt tháng hiện ở mọi tháng nó chạm tới', async () => {
+      expect(await idsIn('leave', OCT)).toEqual(['oct', 'oct-nov', 'sep-oct']);
+      expect(await idsIn('leave', NOV)).toEqual(['oct-nov']);
+      expect(await idsIn('business_trip', OCT)).toEqual(['oct-nov']);
+      expect(await idsIn('business_trip', NOV)).toEqual(['oct-nov']);
+      expect(await idsIn('ot', OCT)).toEqual(['oct']);
+      expect(await idsIn('ot', NOV)).toEqual(['nov']);
+      expect(await idsIn('correction', OCT)).toEqual(['oct']);
+    });
+
+    it('đơn tuỳ chỉnh theo ngày Việt Nam của thời điểm bắt đầu, không có thì theo ngày gửi', async () => {
+      expect(await idsIn('custom', OCT)).toEqual(['no-time-created-oct', 'oct']);
+      expect(await idsIn('custom', NOV)).toEqual(['nov-by-vn-day']);
+    });
+
+    it('includePending: đơn chờ ở tháng khác vẫn có mặt, đơn đã xử lý ở tháng khác thì không', async () => {
+      const withPending = { ...OCT, includePending: '1' };
+      expect(await idsIn('leave', withPending)).toEqual(['oct', 'oct-nov', 'sep-oct', 'sep-pending']);
+      expect(await idsIn('ot', withPending)).toEqual(['oct', 'sep-pending']);
+      expect(await idsIn('correction', withPending)).toEqual(['nov-pending', 'oct']);
+      expect(await idsIn('custom', withPending)).toEqual(['no-time-created-oct', 'oct', 'sep-pending']);
+    });
+
+    it('không có khoảng thì không lọc; một đầu mở', async () => {
+      expect(await idsIn('leave', {})).toHaveLength(5);
+      expect(await idsIn('leave', { appliedFrom: '2026-10-31' })).toEqual(['oct-nov']);
+      expect(await idsIn('leave', { appliedTo: '2026-09-28' })).toEqual(['sep', 'sep-pending']);
+    });
+
+    it('tiến độ duyệt chỉ tính đơn đã xử lý trong khoảng, đơn chờ ở tháng khác luôn có mặt', async () => {
+      await allMode();
+      const decide = async (name: string) => {
+        const id = ids.leave[name];
+        await q(`UPDATE hrm_schema.leave_requests SET status='PENDING' WHERE id=$1`, [id]);
+        await approve(user.h, id);
+        await q(`UPDATE hrm_schema.leave_requests SET status=$2 WHERE id=$1`, [id, name === 'sep-pending' ? 'PENDING' : 'APPROVED']);
+      };
+      await decide('oct');
+      await decide('sep');
+      await decide('sep-pending');
+      const requestIds = async (options: Parameters<typeof directApprovalSummaries>[4]) =>
+        (await directApprovalSummaries(pool, tenantId, 'leave', user.h, options)).map((item) => item.requestId).sort();
+      const sorted = (...names: string[]) => names.map((name) => ids.leave[name]).sort();
+      expect(await requestIds(undefined)).toEqual(sorted('oct', 'sep', 'sep-pending'));
+      expect(await requestIds({ range: { from: '2026-10-01', to: '2026-10-31' } })).toEqual(sorted('oct', 'sep-pending'));
+      expect(await requestIds({ range: { from: '2026-11-01', to: '2026-11-30' } })).toEqual(sorted('sep-pending'));
+      expect(await requestIds({ ids: [ids.leave.sep] })).toEqual(sorted('sep'));
+      const pending = (await directApprovalSummaries(pool, tenantId, 'leave', user.h, { range: { from: '2026-11-01', to: '2026-11-30' } }))[0];
+      expect(pending).toMatchObject({ myPartDone: true, approvedByMe: true });
+      expect(pending.waitingFor[0]).toContain('Chức danh khác');
+    });
   });
 });

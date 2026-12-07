@@ -1,5 +1,11 @@
 import { pendingDirectApproverNames } from '../infrastructure/hrm-direct-approver-names.js';
-import { directApprovalSummaries } from '../infrastructure/hrm-direct-approval.js';
+import {
+  directApprovalSummaries,
+  withdrawDirectApproval,
+  type DirectSummaryShared,
+} from '../infrastructure/hrm-direct-approval.js';
+import { parseAppliedRange } from '../infrastructure/hrm-applied-range.js';
+import { APPROVAL_COUNT_KINDS, countApprovalTabsFor } from '../infrastructure/hrm-approval-counts.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
 import {
   hasApprovalProgressed,
@@ -512,23 +518,40 @@ export class HrmOperationsController {
   }
   /**
    * Ai đã duyệt / ai chờ của các đơn DIRECT chế độ "tất cả phải duyệt" (cột "Người duyệt" và chi tiết đơn), kèm
-   * `approvedByMe` để ẩn nút duyệt của người đã duyệt phần mình. Cùng phạm vi đọc với `request-direct-approvers`.
-   * Tenant chưa áp migration 0091 thì trả rỗng.
+   * `approvedByMe` / `myPartDone` / `waitingFor` để ẩn nút duyệt của người đã duyệt phần mình và phân tab "Đang xử lý".
+   * Cùng phạm vi đọc với `request-direct-approvers`. Tenant chưa áp migration 0091 thì trả rỗng.
+   * Tham số tuỳ chọn để không phải tính cho cả lịch sử: `appliedFrom`, `appliedTo` (YYYY-MM-DD) chỉ tính đơn đã xử lý có ngày
+   * áp dụng trong khoảng; `ids` (mã đơn, cách nhau dấu phẩy, tối đa 500) chỉ tính các đơn đó. Đơn đang chờ luôn được tính.
    */
   @Get('request-direct-approvals')
-  async requestDirectApprovals(@Req() req: Request) {
+  async requestDirectApprovals(
+    @Req() req: Request,
+    @Query('appliedFrom') appliedFrom?: string,
+    @Query('appliedTo') appliedTo?: string,
+    @Query('ids') idsValue?: string,
+  ) {
     const context = await this.ctx.getContext(req, 'hrm.read'),
       { pool, tenantId } = context;
     const all = this.ctx.has(context, 'hrm.request.read') || this.ctx.has(context, 'hrm.request.approve');
     if (!all && !this.ctx.has(context, 'hrm.self.read')) return { data: [] };
+    const range = parseAppliedRange({ appliedFrom, appliedTo });
+    const ids = idsValue
+      ? [...new Set(idsValue.split(',').map((value) => value.trim()).filter(Boolean))].slice(0, 500)
+      : undefined;
+    for (const id of ids ?? []) requireUuid(id, 'Đơn');
     const employeeId = all
       ? null
       : (await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId)).employeeId;
     const kinds = ['leave', 'ot', 'shift_change', 'business_trip', 'correction', 'advance', 'custom', 'profile_correction'] as const;
+    const shared: DirectSummaryShared = {};
     const lists = await Promise.all(
       kinds.map(async (kind) => {
         try {
-          const items = await directApprovalSummaries(pool, tenantId, kind, context.principal.userId);
+          const items = await directApprovalSummaries(pool, tenantId, kind, context.principal.userId, {
+            shared,
+            range,
+            ids,
+          });
           if (!employeeId || !items.length) return items;
           // Nhân viên chỉ xem đơn của mình.
           const own = await pool.query<{ id: string }>(
@@ -544,6 +567,60 @@ export class HrmOperationsController {
       }),
     );
     return { data: lists.flat() };
+  }
+  /**
+   * Số đơn ở BỐN tab của "Đơn từ cần xử lý" trong MỘT lời gọi: `all` (Tất cả), `mine` (Chờ tôi duyệt), `processing`
+   * (Đang xử lý), `done` (Đã xử lý), kèm `byKind` theo loại đơn (khoá chữ thường: leave, ot, business_trip, correction,
+   * custom). Theo đúng phạm vi xem và định nghĩa tab của danh sách; đơn nhiều khoản đếm một lần. Bộ lọc tuỳ chọn (như
+   * màn hình): `search`, `department`, `from`, `to` (YYYY-MM-DD, ngày áp dụng của đơn), `currentStep`.
+   */
+  @Get('request-approval-counts')
+  async requestApprovalCounts(
+    @Req() req: Request,
+    @Query('search') search?: string,
+    @Query('department') department?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('currentStep') currentStep?: string,
+  ) {
+    const context = await this.ctx.getContext(req, 'hrm.read');
+    for (const [value, field] of [
+      [from, 'Từ ngày'],
+      [to, 'Đến ngày'],
+    ] as const)
+      if (value) requireDate(value, field);
+    const has = (action: HrmAction) => Boolean(this.ctx.has(context, action));
+    const mayRead = has('hrm.request.approve') || has('hrm.request.approve.all') || has('hrm.request.read') || has('hrm.request.manage');
+    const assigned = mayRead ? [] : await this.ctx.assignedKinds(context, { fresh: true });
+    const kinds = mayRead ? APPROVAL_COUNT_KINDS : APPROVAL_COUNT_KINDS.filter((kind) => assigned.includes(kind));
+    const result = await countApprovalTabsFor(
+      this.approvals,
+      { pool: context.pool, tenantId: context.tenantId, principal: context.principal },
+      kinds,
+      { search, department, from: from || undefined, to: to || undefined, currentStep },
+    );
+    return { data: result };
+  }
+  /**
+   * "Rút lại duyệt của tôi": xoá lượt duyệt của CHÍNH người gọi trên đơn duyệt trực tiếp "tất cả phải duyệt" đang chờ người
+   * khác (để duyệt lại hoặc từ chối). Lý do bắt buộc. 409 `HRM_NO_MY_APPROVAL_TO_WITHDRAW` nếu người gọi không có lượt duyệt
+   * nào còn hiệu lực; 409 `HRM_REQUEST_NOT_PENDING` nếu đơn đã xử lý xong (dùng Hoàn duyệt).
+   */
+  @Post('requests/:kind/:id/withdraw-approval')
+  @HttpCode(200)
+  async withdrawApproval(
+    @Req() req: Request,
+    @Param('kind') kindValue: string,
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+  ) {
+    const kind = normalizeHrmRequestKind(kindValue);
+    requireUuid(id, 'Đơn');
+    const { pool, tenantId, principal } = await this.ctx.approverContext(req, 'hrm.request.approve', kind, id);
+    const reason = requireText(body?.reason, 'Lý do rút lại duyệt', 2000);
+    return {
+      data: await withdrawDirectApproval(pool, { tenantId, kind, requestId: id, actorUserId: principal.userId, reason }),
+    };
   }
   @Get('operations/audit')
   async audit(

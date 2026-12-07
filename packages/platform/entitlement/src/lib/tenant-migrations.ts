@@ -151,6 +151,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0036-chat-call-messages', path: 'tenant/core/0036-chat-call-messages.sql' },
   // Họp bằng link: cuộc họp bền (tên, mã link, người tạo) trong chat_schema.meetings.
   { version: '0037-chat-meetings', path: 'tenant/core/0037-chat-meetings.sql' },
+  // Tuỳ chỉnh khối chào Trang chủ theo người dùng, cộng mặc định chung của công ty.
+  { version: '0038-home-hero-prefs', path: 'tenant/core/0038-home-hero-prefs.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -229,6 +231,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0011-require-allocation', path: 'tenant/finance/0011-require-allocation.sql' },
     { version: '0012-reason-require-project', path: 'tenant/finance/0012-reason-require-project.sql' },
     { version: '0013-ledger-posting-cycle', path: 'tenant/finance/0013-ledger-posting-cycle.sql' },
+    { version: '0014-procedure-voucher-defaults', path: 'tenant/finance/0014-procedure-voucher-defaults.sql' },
   ],
   hrm: [
     { version: '0001-hrm', path: 'tenant/hrm/0001-hrm.sql' },
@@ -652,6 +655,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0097-hrm-request-post-approval-edits',
       path: 'tenant/hrm/0097-hrm-request-post-approval-edits.sql',
     },
+    {
+      version: '0098-hrm-approval-tab-counts-indexes',
+      path: 'tenant/hrm/0098-hrm-approval-tab-counts-indexes.sql',
+    },
+    {
+      version: '0099-hrm-approval-applied-date-indexes',
+      path: 'tenant/hrm/0099-hrm-approval-applied-date-indexes.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },
@@ -978,6 +989,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0048-chat-storage-optimizations', path: 'tenant/workspace/0048-chat-storage-optimizations.sql' },
     // Màn Tài liệu duyệt theo cấp, phân trang: chỉ mục thư mục theo cha, tài liệu theo thời gian cập nhật, trigram tên tài liệu.
     { version: '0049-document-explorer-indexes', path: 'tenant/workspace/0049-document-explorer-indexes.sql' },
+    // Xoá mềm dự án đã huỷ: cột deleted_at/deleted_by/delete_reason + nhật ký xoá/khôi phục.
+    { version: '0050-project-soft-delete', path: 'tenant/workspace/0050-project-soft-delete.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

@@ -33,6 +33,7 @@ import { HttpFleetAvailabilityClient } from './infrastructure/http-fleet-availab
 import { ProjectRequestService } from './application/project-request.service.js';
 import { WorkdayRuleService } from './application/workday-rule.service.js';
 import { ProjectCodeService } from './application/project-code.service.js';
+import { ProjectDeletionService } from './application/project-deletion.service.js';
 import { WorkspaceLabelService } from './application/workspace-label.service.js';
 import { ProjectGroupService } from './application/project-group.service.js';
 import { ProjectReportGroupService } from './application/project-report-group.service.js';
@@ -331,6 +332,16 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
         reader: ExternalReferenceReader,
       ) => new ExternalReferenceService(store, projects, reader),
       inject: [WORKSPACE_STORE, ProjectService, EXTERNAL_REFERENCE_READER],
+    },
+    {
+      provide: ProjectDeletionService,
+      useFactory: (
+        store: WorkspaceStore,
+        projects: ProjectService,
+        extras: ProjectExtrasReader,
+        reader: ExternalReferenceReader,
+      ) => new ProjectDeletionService(store, projects, extras, reader),
+      inject: [WORKSPACE_STORE, ProjectService, PROJECT_EXTRAS_READER, EXTERNAL_REFERENCE_READER],
     },
     {
       provide: FinanceService,

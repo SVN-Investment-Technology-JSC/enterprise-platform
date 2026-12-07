@@ -5,6 +5,13 @@ import { syncEmployeeProcedureResults } from '../infrastructure/hrm-procedure-sy
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
 import {
+  appliedRangeFilter,
+  appliedRangeMeta,
+  appliedRangeOrder,
+  parseAppliedRange,
+  type AppliedRangeQuery,
+} from '../infrastructure/hrm-applied-range.js';
+import {
   resolveDraftSubmission,
   type DraftSubmission,
 } from '../infrastructure/hrm-request-drafts.js';
@@ -601,7 +608,9 @@ export class HrmAttendanceController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
+    const applied = parseAppliedRange(appliedQuery);
     const {
       pool,
       tenantId,
@@ -629,21 +638,29 @@ export class HrmAttendanceController {
       4 + approvalScope.params.length,
       { assignee, currentStep },
     );
-    const res = await pool.query(
-      `SELECT * FROM hrm_schema.attendance_corrections
-       WHERE tenant_id = $1
+    const range = appliedRangeFilter('correction', 'attendance_corrections', 4 + approvalScope.params.length + progress.params.length, applied);
+    const filterParams = [
+      tenantId,
+      employeeId || null,
+      status || null,
+      ...approvalScope.params,
+      ...progress.params,
+      ...range.params,
+    ];
+    const whereSql = `tenant_id = $1
          AND ($2::uuid IS NULL OR employee_id = $2)
          AND ($3::text IS NULL OR status = $3)
          AND ${approvalScope.sql}
          AND ${progress.sql}
-       ORDER BY created_at DESC`,
-      [
-        tenantId,
-        employeeId || null,
-        status || null,
-        ...approvalScope.params,
-        ...progress.params,
-      ],
+         AND ${range.sql}`;
+    const res = await pool.query(
+      `SELECT * FROM hrm_schema.attendance_corrections
+       WHERE ${whereSql}
+       ORDER BY ${appliedRangeOrder('attendance_corrections', 'created_at DESC', applied)}${applied.limit ? ` LIMIT ${applied.limit}` : ''}`,
+      filterParams,
+    );
+    const counted = await appliedRangeMeta(applied, res.rows.length, async () =>
+      Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.attendance_corrections WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
       data: await attachProcedureLinkInfo(
@@ -653,7 +670,7 @@ export class HrmAttendanceController {
         res.rows.map(this.mapCorrection),
       ),
       meta: {
-        total: res.rows.length,
+        ...counted,
         requestId: req.headers['x-request-id'] as string,
       },
     };
