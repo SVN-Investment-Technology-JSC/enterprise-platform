@@ -90,7 +90,7 @@ pub enum UserEvent {
     /// Lệnh từ thanh tiêu đề của cửa sổ họp riêng.
     MeetingUi(UiCommand),
     /// Trang họp trả lời "đang họp không?" (`meeting::BUSY_PROBE_JS`) cho lượt hỏi số `token`.
-    MeetingBusy { token: u64, busy: bool },
+    MeetingBusy { token: u64, busy: erp_assistant::meeting::Busy },
     /// Mở cửa sổ họp riêng cho mã họp (toast họp, thông báo, liên kết ERP).
     OpenMeeting(String),
     /// Lệnh từ trang của cửa sổ menu chuột phải (`ready`, chọn mục, đóng).

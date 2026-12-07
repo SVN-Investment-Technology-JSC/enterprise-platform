@@ -2,6 +2,7 @@
 
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import {
+  Circle,
   Crown,
   LayoutGrid,
   Link2,
@@ -15,6 +16,7 @@ import {
   PhoneOff,
   Presentation,
   Settings,
+  Square,
   UserMinus,
   UserPlus,
   Users,
@@ -53,6 +55,67 @@ function useElapsed(since: string | undefined): string {
     return () => clearInterval(timer);
   }, [since]);
   return since ? formatDuration(now - Date.parse(since)) : '';
+}
+
+/** Đồng hồ của bản ghi âm đang chạy (mm:ss), cập nhật mỗi giây. */
+function useRecordingClock(startedAt: number | null): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (startedAt === null) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  return startedAt === null ? '' : formatDuration(now - startedAt);
+}
+
+/**
+ * Nút Ghi âm / Dừng ghi (kèm đồng hồ đỏ nhấp nháy khi đang ghi). Chỉ người ghi thấy trạng thái này; người khác trong cuộc không được báo.
+ * `compact`: bản trong thanh thu nhỏ (chỉ hiện khi đang ghi).
+ */
+function RecordButton({ snapshot, controller, compact = false }: { snapshot: CallSnapshot; controller: CallController; compact?: boolean }) {
+  const { recording, recordingSave, recordingSupported } = snapshot;
+  const clock = useRecordingClock(recording.status === 'recording' ? recording.startedAt : null);
+  const active = recording.status === 'recording' || recording.status === 'stopping';
+  if (compact && !active) return null;
+  if (active) {
+    return (
+      <button
+        type="button"
+        className={`${styles.ctl} ${styles.ctlRecording}`}
+        aria-label={`Dừng ghi âm (${clock || '00:00'})`}
+        title="Dừng ghi âm rồi chọn nơi lưu bản ghi về máy"
+        disabled={recording.status === 'stopping'}
+        onClick={() => void controller.stopRecording()}
+      >
+        <Square aria-hidden="true" />
+        {compact ? null : <span>Dừng ghi</span>}
+        <span className={styles.recClock} role="timer" aria-live="off">
+          {clock || '00:00'}
+        </span>
+      </button>
+    );
+  }
+  const blockedReason = !recordingSupported
+    ? 'Trình duyệt này không ghi âm được cuộc gọi.'
+    : recordingSave
+      ? 'Hãy lưu hoặc bỏ bản ghi âm trước rồi mới ghi tiếp.'
+      : recording.status === 'starting'
+        ? 'Đang bắt đầu ghi âm...'
+        : null;
+  return (
+    <button
+      type="button"
+      className={styles.ctl}
+      aria-label="Ghi âm"
+      title={blockedReason ?? 'Ghi âm cuộc gọi (tiếng của bạn và mọi người) và lưu về máy của bạn, không lưu lên máy chủ'}
+      disabled={blockedReason !== null}
+      onClick={() => void controller.startRecording()}
+    >
+      <Circle aria-hidden="true" className={styles.recIcon} />
+      <span>Ghi âm</span>
+    </button>
+  );
 }
 
 const columnsFor = (count: number) => (count <= 1 ? 1 : count <= 4 ? 2 : count <= 9 ? 3 : 4);
@@ -232,6 +295,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
     return (
       <div className={styles.callMini} role="region" aria-label="Cuộc gọi đang diễn ra">
         <strong>{elapsed || 'Đang gọi...'}</strong>
+        <RecordButton snapshot={snapshot} controller={controller} compact />
         <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} title={snapshot.micOn ? 'Tắt micro (mọi người sẽ không nghe thấy bạn)' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
           {snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
         </button>
@@ -299,6 +363,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
             {snapshot.screenOn ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}
           </button>
         ) : null}
+        <RecordButton snapshot={snapshot} controller={controller} />
         <button type="button" className={`${styles.ctl} ${panel === 'people' ? styles.ctlOn : ''}`} aria-pressed={panel === 'people'} aria-label="Người tham gia" title="Xem danh sách người tham gia" onClick={() => setPanel(panel === 'people' ? null : 'people')}>
           <Users aria-hidden="true" />
         </button>

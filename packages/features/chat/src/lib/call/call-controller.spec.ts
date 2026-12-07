@@ -1,7 +1,8 @@
 import type { CallState } from '@enterprise-platform/contracts-realtime';
 import type { CallApi } from './call-api';
 import { MeetingApiError, type Meeting, type MeetingApi } from './meeting-api';
-import { CallController, formatDuration } from './call-controller';
+import { CallController, formatDuration, type RecorderHandle, type RecordingDeps } from './call-controller';
+import type { RecordingSaveResult } from './call-recording';
 import { NO_DEVICES } from './call-media';
 import type { CallParticipantView, CallRoom, CallRoomHandlers } from './call-room';
 
@@ -70,6 +71,10 @@ class FakeRoom implements CallRoom {
     onProgress(0.5);
     this.files.push(transfer);
   }
+  tracks: MediaStreamTrack[] = [];
+  audioTracks() {
+    return this.tracks;
+  }
   participants(): CallParticipantView[] {
     return [{ identity: ME, name: 'Tôi', isLocal: true, speaking: false, micOn: this.micEnabled, cameraOn: this.cameraEnabled, screenOn: false }];
   }
@@ -78,7 +83,7 @@ class FakeRoom implements CallRoom {
   }
 }
 
-function setup(overrides: Partial<CallApi> = {}, meetingApi?: MeetingApi) {
+function setup(overrides: Partial<CallApi> = {}, meetingApi?: MeetingApi, recording?: RecordingDeps) {
   const rooms: FakeRoom[] = [];
   const calls: string[] = [];
   const base: CallApi = {
@@ -98,6 +103,7 @@ function setup(overrides: Partial<CallApi> = {}, meetingApi?: MeetingApi) {
     me: ME,
     api,
     ...(meetingApi ? { meetingApi } : {}),
+    ...(recording ? { recording } : {}),
     createRoom: (handlers) => {
       const room = new FakeRoom(handlers);
       rooms.push(room);
@@ -835,5 +841,178 @@ describe('CallController: họp bằng link', () => {
     controller.beginAccept(false);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(controller.getSnapshot().meeting).toMatchObject({ code: 'k7m2x9qp4t', title: 'Giao ban tuần', createdBy: PEER });
+  });
+});
+
+describe('CallController: ghi âm (chỉ trên máy người ghi)', () => {
+  class FakeRecorder implements RecorderHandle {
+    started = false;
+    stopped = false;
+    syncs = 0;
+    failStart = false;
+    size = 3;
+    constructor(
+      readonly tracks: () => readonly MediaStreamTrack[],
+      readonly onError: (error: unknown) => void,
+    ) {}
+    async start() {
+      if (this.failStart) throw new Error('không có AudioContext');
+      this.started = true;
+    }
+    sync() {
+      this.syncs += 1;
+    }
+    async stop() {
+      this.stopped = true;
+      return { blob: new Blob(['x'.repeat(this.size)], { type: 'audio/webm' }).slice(0, this.size), mimeType: 'audio/webm', extension: 'webm', durationMs: 65_000 };
+    }
+  }
+
+  function withRecording(results: RecordingSaveResult[] = ['saved'], options: { failStart?: boolean; size?: number } = {}) {
+    const recorders: FakeRecorder[] = [];
+    const saves: { name: string; mime: string; ext: string; size: number }[] = [];
+    const deps: RecordingDeps = {
+      create: (tracks, onError) => {
+        const recorder = new FakeRecorder(tracks, onError);
+        recorder.failStart = Boolean(options.failStart);
+        if (options.size !== undefined) recorder.size = options.size;
+        recorders.push(recorder);
+        return recorder;
+      },
+      save: async (blob, name, mime, ext) => {
+        saves.push({ name, mime, ext, size: blob.size });
+        return results.shift() ?? 'saved';
+      },
+    };
+    const ctx = setup({}, undefined, deps);
+    return { ...ctx, recorders, saves };
+  }
+
+  async function inCall(ctx: ReturnType<typeof withRecording>) {
+    ctx.controller.beginStart(CONV, 'audio', 'Bình');
+    await ctx.controller.confirmPreview({ micOn: true, cameraOn: false });
+    ctx.controller.onState(state({ status: 'active', answeredAt: '2026-12-05T03:00:05.000Z', participants: [{ userId: ME, status: 'joined' }, { userId: PEER, status: 'joined' }] }));
+  }
+
+  it('không có ghi âm (trình duyệt không hỗ trợ): báo lỗi, không đổi trạng thái', async () => {
+    const { controller } = setup();
+    expect(controller.getSnapshot().recordingSupported).toBe(false);
+    controller.beginStart(CONV, 'audio', 'Bình');
+    await controller.confirmPreview({ micOn: true, cameraOn: false });
+    await controller.startRecording();
+    expect(controller.getSnapshot().recording.status).toBe('idle');
+    expect(controller.getSnapshot().error).toMatch(/^Không ghi âm được/);
+  });
+
+  it('ghi: trộn đúng luồng của phòng, đồng bộ lại khi phòng đổi; dừng bằng tay thì mở luôn hộp lưu với tên mặc định', async () => {
+    const ctx = withRecording(['saved']);
+    await inCall(ctx);
+    expect(ctx.controller.getSnapshot().recordingSupported).toBe(true);
+    await ctx.controller.startRecording();
+    const s = ctx.controller.getSnapshot();
+    expect(s.recording.status).toBe('recording');
+    expect(s.recording.startedAt).not.toBeNull();
+    const recorder = ctx.recorders[0]!;
+    expect(recorder.started).toBe(true);
+    const track = { id: 't1', kind: 'audio' } as MediaStreamTrack;
+    ctx.rooms[0]!.tracks = [track];
+    expect(recorder.tracks()).toEqual([track]);
+    ctx.rooms[0]!.handlers.onChange();
+    expect(recorder.syncs).toBeGreaterThan(0);
+    // Không gửi gì cho người khác (không có tín hiệu "đang ghi âm").
+    expect(ctx.rooms[0]!.sent).toEqual([]);
+
+    await ctx.controller.stopRecording();
+    expect(recorder.stopped).toBe(true);
+    expect(ctx.saves).toHaveLength(1);
+    expect(ctx.saves[0]).toMatchObject({ mime: 'audio/webm', ext: 'webm', size: 3 });
+    expect(ctx.saves[0]!.name).toMatch(/^ghi-am-binh-\d{8}-\d{4}\.webm$/);
+    expect(ctx.controller.getSnapshot().recording.status).toBe('idle');
+    expect(ctx.controller.getSnapshot().recordingSave).toBeNull();
+    expect(ctx.controller.getSnapshot().notice).toBe('Đã lưu bản ghi âm về máy.');
+  });
+
+  it('huỷ hộp chọn nơi lưu thì hỏi lại "Bỏ bản ghi âm này?"; Lưu thì mở lại hộp; Bỏ thì xoá khỏi bộ nhớ', async () => {
+    const ctx = withRecording(['cancelled', 'cancelled']);
+    await inCall(ctx);
+    await ctx.controller.startRecording();
+    await ctx.controller.stopRecording();
+    expect(ctx.controller.getSnapshot().recordingSave).toMatchObject({ step: 'confirm-discard', busy: false, durationMs: 65_000, size: 3 });
+    expect(ctx.controller.hasUnsavedRecording).toBe(true);
+    await ctx.controller.saveRecording();
+    expect(ctx.saves).toHaveLength(2);
+    expect(ctx.controller.getSnapshot().recordingSave?.step).toBe('confirm-discard');
+    ctx.controller.discardRecording();
+    expect(ctx.controller.getSnapshot().recordingSave).toBeNull();
+    expect(ctx.controller.hasUnsavedRecording).toBe(false);
+  });
+
+  it('cuộc gọi kết thúc khi đang ghi: tự dừng, KHÔNG mở hộp lưu (cần người dùng bấm), giữ bản ghi để hỏi nơi lưu', async () => {
+    const ctx = withRecording(['downloaded']);
+    await inCall(ctx);
+    await ctx.controller.startRecording();
+    ctx.controller.onState(state({ status: 'ended', endReason: 'hangup', answeredAt: '2026-12-05T03:00:05.000Z', endedAt: '2026-12-05T03:01:05.000Z' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ctx.controller.getSnapshot().phase).toBe('ended');
+    expect(ctx.recorders[0]!.stopped).toBe(true);
+    expect(ctx.saves).toHaveLength(0);
+    expect(ctx.controller.getSnapshot().recordingSave).toMatchObject({ step: 'choose' });
+    // Đóng màn "đã kết thúc" không làm mất bản ghi.
+    ctx.controller.dismissEnded();
+    expect(ctx.controller.getSnapshot().recordingSave).not.toBeNull();
+    ctx.controller.askDiscardRecording();
+    expect(ctx.controller.getSnapshot().recordingSave?.step).toBe('confirm-discard');
+    await ctx.controller.saveRecording();
+    expect(ctx.saves).toHaveLength(1);
+    expect(ctx.controller.getSnapshot().recordingSave).toBeNull();
+    expect(ctx.controller.getSnapshot().notice).toMatch(/tải bản ghi âm xuống/);
+  });
+
+  it('trình duyệt đòi thao tác người dùng thì quay về hộp "Lưu vào đâu?"; lỗi ghi tệp thì báo và cho chọn lại', async () => {
+    const ctx = withRecording(['needs-gesture', 'failed', 'saved']);
+    await inCall(ctx);
+    await ctx.controller.startRecording();
+    await ctx.controller.stopRecording();
+    expect(ctx.controller.getSnapshot().recordingSave?.step).toBe('choose');
+    await ctx.controller.saveRecording();
+    expect(ctx.controller.getSnapshot().error).toMatch(/Không lưu được bản ghi âm/);
+    expect(ctx.controller.getSnapshot().recordingSave?.step).toBe('choose');
+    await ctx.controller.saveRecording();
+    expect(ctx.controller.getSnapshot().recordingSave).toBeNull();
+  });
+
+  it('lỗi khi bắt đầu: báo "Không ghi âm được", cuộc gọi vẫn chạy; đang chờ lưu thì chưa cho ghi tiếp', async () => {
+    const failing = withRecording([], { failStart: true });
+    await inCall(failing);
+    await failing.controller.startRecording();
+    expect(failing.controller.getSnapshot().recording.status).toBe('idle');
+    expect(failing.controller.getSnapshot().error).toBe('Không ghi âm được: không có AudioContext.');
+    expect(failing.controller.getSnapshot().phase).toBe('in-call');
+
+    const ctx = withRecording(['cancelled']);
+    await inCall(ctx);
+    await ctx.controller.startRecording();
+    await ctx.controller.stopRecording();
+    await ctx.controller.startRecording();
+    expect(ctx.recorders).toHaveLength(1);
+    expect(ctx.controller.getSnapshot().error).toMatch(/lưu hoặc bỏ bản ghi âm trước/);
+  });
+
+  it('bản ghi trống thì báo lỗi, không hỏi lưu; MediaRecorder lỗi giữa chừng thì dừng và giữ phần đã ghi', async () => {
+    const empty = withRecording([], { size: 0 });
+    await inCall(empty);
+    await empty.controller.startRecording();
+    await empty.controller.stopRecording();
+    expect(empty.controller.getSnapshot().recordingSave).toBeNull();
+    expect(empty.controller.getSnapshot().error).toBe('Không ghi âm được: bản ghi trống.');
+
+    const ctx = withRecording();
+    await inCall(ctx);
+    await ctx.controller.startRecording();
+    ctx.recorders[0]!.onError(new Error('hết bộ nhớ'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ctx.controller.getSnapshot().error).toMatch(/^Không ghi âm được: hết bộ nhớ/);
+    expect(ctx.controller.getSnapshot().recordingSave).toMatchObject({ step: 'choose' });
+    expect(ctx.saves).toHaveLength(0);
   });
 });

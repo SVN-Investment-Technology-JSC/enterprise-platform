@@ -292,6 +292,34 @@ trong cuộc: **kết thúc cuộc gọi là xoá sạch** (tin, tệp, URL `blo
 - **Chưa thử trên cuộc gọi thật** (chỉ có thử nghiệm đơn vị với phòng giả): tốc độ truyền 20 MB giữa hai trình duyệt qua LiveKit, hành vi khi người nhận vào phòng giữa lúc đang gửi
   (tệp chỉ tới những người đang ở trong phòng lúc bắt đầu gửi), và mạng chập chờn giữa chừng.
 
+### Ghi âm cuộc gọi
+
+Ghi âm cuộc gọi (1-1, nhóm) và cuộc họp bằng link **trên máy người ghi**, lưu về máy của người đó. Web và trang `/desktop/chat` của trợ lý dùng chung mã
+(`call/call-recording.ts` logic thuần, `call/call-recorder.ts` phần trình duyệt, `CallController.startRecording/stopRecording/saveRecording`). Mobile làm theo cùng hành vi.
+
+- **Ai cũng ghi được**: nút **Ghi âm** (chấm tròn đỏ) trên thanh điều khiển của mọi người tham gia. Bấm là ghi; nút thành **Dừng ghi** kèm đồng hồ mm:ss đỏ nhấp nháy (cả ở thanh thu nhỏ).
+  Nhiều người ghi cùng lúc thì mỗi người một tệp riêng.
+- **Chỉ phía người ghi**: chỉ người đang ghi thấy trạng thái ghi của mình. **Người khác trong phòng không được báo** (không có tín hiệu nào gửi qua LiveKit, không nhãn/chấm đỏ
+  ở máy người khác) theo quyết định của chủ sản phẩm. Người dùng tự chịu trách nhiệm xin phép người được ghi theo quy định công ty và pháp luật.
+- **Ghi gì**: âm thanh cả cuộc gọi trộn thành một tệp: micro đang phát của mình (tắt micro thì phần của mình im, người khác vẫn được ghi) + mọi luồng âm thanh đã nhận của người khác
+  (cả âm thanh chia sẻ màn hình). Bộ trộn `AudioContext` → `MediaStreamAudioDestinationNode` cập nhật mỗi giây và mỗi khi phòng đổi (người vào sau/ra giữa chừng, đổi micro, vào lại phòng sau
+  mất kết nối). Luồng trộn **không nối ra loa** (âm thanh vẫn phát như cũ qua thẻ `<audio>` của LiveKit), nên không vọng. **Chỉ âm thanh, không ghi hình.**
+- **Định dạng**: `MediaRecorder` (mẩu 1 giây, gom trong bộ nhớ), ưu tiên `audio/webm;codecs=opus` (`.webm`; Chrome, Edge, WebView2, Firefox), Safari ra `audio/mp4` (`.m4a`). Khoảng 30 MB/giờ.
+- **Dừng**: bấm Dừng ghi, hoặc cuộc gọi kết thúc / mình rời phòng / bị mời ra / mất kết nối hẳn. Mất kết nối tạm thời (đang nối lại) thì vẫn ghi tiếp.
+- **Lưu**: bấm Dừng ghi thì mở ngay hộp chọn nơi lưu của hệ điều hành (`showSaveFilePicker`, tên mặc định `ghi-am-<tên cuộc họp | người kia | cuoc-goi-nhom>-<yyyyMMdd-HHmm>.<đuôi>`, bỏ dấu).
+  Tự dừng (cuộc gọi kết thúc) thì hiện hộp **"Lưu bản ghi âm vào đâu?"** (Chọn nơi lưu / Bỏ) vì trình duyệt chỉ mở hộp chọn khi người dùng bấm; hộp này hiện cả sau khi cuộc gọi đã kết thúc,
+  đè lên màn "đã kết thúc". Huỷ hộp chọn hoặc bấm Bỏ thì hỏi lại **"Bỏ bản ghi âm này?"** (Bỏ / Lưu). Trình duyệt không có `showSaveFilePicker` (Firefox, Safari) thì tải xuống bằng
+  `<a download>` (trình duyệt hỏi nơi lưu theo cài đặt của nó). Còn bản ghi chưa lưu thì chưa ghi tiếp được.
+- **Không lưu máy chủ**: bản ghi chỉ nằm trong bộ nhớ trang của người ghi cho tới khi lưu; không tải lên máy chủ/VPS/NAS/S3, không gửi vào chat. Đang ghi hoặc còn bản ghi chưa lưu mà đóng
+  thẻ/cửa sổ thì trình duyệt hỏi lại (`beforeunload`); đóng hẳn là mất bản ghi.
+- **Lỗi** (trình duyệt không hỗ trợ, `MediaRecorder` lỗi giữa chừng, ghi tệp lỗi): báo "Không ghi âm được: ..." / "Không lưu được bản ghi âm...", cuộc gọi vẫn chạy bình thường; lỗi giữa chừng thì
+  dừng ghi và vẫn lưu được phần đã ghi. Trình duyệt không có `AudioContext`/`MediaRecorder` thì nút Ghi âm bị tắt kèm lời giải thích.
+- **Trợ lý máy tính**: trang `/desktop/chat` dùng đúng mã web. WebView2 có `showSaveFilePicker` (Chromium); nếu thiếu thì `<a download>` blob đi qua trình xử lý tải xuống của app
+  (`with_download_started_handler` trong `platform/webview.rs`: hộp "Lưu thành" của Windows, xong toast "Mở"), như nút Tải về tệp trong chat cuộc gọi. Cửa sổ họp riêng của trợ lý: trang đang ghi/còn
+  bản ghi chưa lưu gắn `data-ep-recording` lên `<html>`, nên khi đóng cửa sổ app hỏi **"Bỏ bản ghi âm?"** (kể cả khi cuộc họp đã kết thúc) thay vì "Rời cuộc họp?", và không thay bằng cuộc họp khác
+  cho tới khi lưu/bỏ (`meeting::Busy::Recording`).
+- **Chưa thử trên trình duyệt/trợ lý thật** (chỉ có thử nghiệm đơn vị với đồ giả): chất lượng tiếng trộn, `showSaveFilePicker` trong WebView2 của máy người dùng, Safari, cuộc họp dài (bộ nhớ).
+
 ### Giao diện họp bằng link (web)
 
 Phần web của "Họp bằng link" (hợp đồng máy chủ: `docs/meeting-link-api.md`; kiến trúc/bảo mật phía máy chủ ở mục "Họp bằng link"). Không ghi hình, không phòng chờ, không khách ngoài công ty (chưa làm).
@@ -411,7 +439,7 @@ Chi tiết app: `docs/desktop-assistant.md` mục 5n. Tóm tắt:
 
 ## Việc chưa làm và giới hạn đã biết
 
-- **Ghi hình cuộc họp: không làm theo yêu cầu.**
+- **Ghi hình cuộc họp: không làm theo yêu cầu.** Ghi âm thì có, chỉ lưu trên máy người ghi (mục "Ghi âm cuộc gọi").
 - Phòng họp tức thời có đường dẫn mời, phòng chờ/duyệt vào, làm mờ nền, cửa sổ nổi thu nhỏ (PiP) khi chuyển sang trang khác, âm báo tiếng khi có người vào: chưa làm.
 - Gọi từ một thiết bị: nếu cùng tài khoản mở web trên hai máy (không có trợ lý), cả hai cùng đổ chuông, nhận ở nơi nào thì nơi kia tắt chuông. Có trợ lý
   đang chạy ở máy A thì web ở máy B cũng chỉ hiện dải im (bấm "Nhận ở đây" để nhận ở B).

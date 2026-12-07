@@ -26,6 +26,16 @@ import {
   type DevicePrefs,
 } from './call-media';
 import type { CallConnection, CallDeviceKind, CallIncomingFile, CallParticipantView, CallRoom, CallRoomHandlers, JoinMedia } from './call-room';
+import {
+  RECORDING_IDLE,
+  nextRecordingState,
+  nextSaveStep,
+  recordingFileName,
+  type RecordingEvent,
+  type RecordingSaveResult,
+  type RecordingSaveStep,
+  type RecordingState,
+} from './call-recording';
 
 /** Các giai đoạn người dùng thấy: không gọi gì; màn xem trước thiết bị; đang vào phòng; trong cuộc gọi; vừa kết thúc (hiện tóm tắt). */
 export type CallPhase = 'idle' | 'preview' | 'joining' | 'in-call' | 'ended';
@@ -68,6 +78,29 @@ export interface CallChatFileState {
 
 const CHAT_KEEP = 300;
 
+/** Bản ghi âm đã dừng, đang chờ người dùng lưu về máy (nội dung nằm trong bộ nhớ của {@link CallController}). */
+export interface RecordingSaveView {
+  readonly fileName: string;
+  readonly durationMs: number;
+  readonly size: number;
+  readonly step: RecordingSaveStep;
+  /** Đang mở hộp chọn nơi lưu / đang ghi tệp. */
+  readonly busy: boolean;
+}
+
+/** Một lần ghi đang chạy (cài đặt thật: `CallRecorder` của `call-recorder.ts`). */
+export interface RecorderHandle {
+  start(): Promise<void>;
+  sync(): void;
+  stop(): Promise<{ readonly blob: Blob; readonly mimeType: string; readonly extension: string; readonly durationMs: number }>;
+}
+
+/** Ghi âm của trang: tạo một lần ghi (trộn `tracks`), lưu bản ghi về máy. Vắng thì không ghi âm được (nút Ghi âm tắt). */
+export interface RecordingDeps {
+  readonly create: (tracks: () => readonly MediaStreamTrack[], onError: (error: unknown) => void) => RecorderHandle;
+  readonly save: (blob: Blob, fileName: string, mimeType: string, extension: string) => Promise<RecordingSaveResult>;
+}
+
 export interface CallSnapshot {
   readonly enabled: boolean;
   readonly maxParticipants: number;
@@ -100,6 +133,12 @@ export interface CallSnapshot {
   readonly meeting: Meeting | null;
   /** Tên người trong cuộc (do giao diện cung cấp từ danh bạ). */
   readonly nameOf: (userId: string) => string;
+  /** Trang này ghi âm được không (trình duyệt có `AudioContext` + `MediaRecorder`). */
+  readonly recordingSupported: boolean;
+  /** Ghi âm của chính mình (chỉ mình thấy; người khác trong phòng không được báo). */
+  readonly recording: RecordingState;
+  /** Bản ghi đã dừng, chờ lưu; `null` nếu không có. */
+  readonly recordingSave: RecordingSaveView | null;
 }
 
 export interface CallDeps {
@@ -112,6 +151,7 @@ export interface CallDeps {
   readonly inAssistant?: boolean;
   readonly now?: () => number;
   readonly listDevices?: () => Promise<DeviceLists>;
+  readonly recording?: RecordingDeps;
 }
 
 /** Cuộc họp gắn trong trạng thái cuộc gọi (`call.meeting = { id, code, title, ownerId }`, docs/meeting-link-api.md) nếu có. */
@@ -164,6 +204,12 @@ export class CallController {
   private rejoining = false;
   private disposed = false;
   private readonly now: () => number;
+  private recorder: RecorderHandle | null = null;
+  /** Bản ghi đã dừng chờ lưu (không bao giờ rời máy). */
+  private recordingBlob: { blob: Blob; mimeType: string; extension: string } | null = null;
+  /** Tên dùng đặt tên tệp, chốt lúc bắt đầu ghi. */
+  private recordingTitle = '';
+  private recordingStartedAt = 0;
 
   constructor(private readonly deps: CallDeps) {
     this.now = deps.now ?? Date.now;
@@ -194,6 +240,9 @@ export class CallController {
       isHost: false,
       meeting: null,
       nameOf: deps.nameOf,
+      recordingSupported: Boolean(deps.recording),
+      recording: RECORDING_IDLE,
+      recordingSave: null,
     };
   }
 
@@ -406,6 +455,7 @@ export class CallController {
   }
 
   private async abortJoin(call: CallState, message: string): Promise<void> {
+    void this.stopRecording(false);
     this.cleanupRoom();
     void this.deps.api.end(call.callId);
     this.set({ phase: 'idle', call: null, participants: [], meeting: null });
@@ -830,6 +880,140 @@ export class CallController {
     }
   }
 
+  /* ------------------------------------------------------------ ghi âm */
+
+  private recordingEvent(event: RecordingEvent): void {
+    this.set({ recording: nextRecordingState(this.snapshotValue.recording, event) });
+  }
+
+  /** Tên đặt cho tệp: tên cuộc họp, người kia (gọi 1-1) hoặc "cuộc gọi nhóm". */
+  private recordingTitleOf(): string {
+    const s = this.snapshotValue;
+    if (s.meeting) return s.meeting.title;
+    const others = (s.call?.participants ?? []).filter((p) => p.userId !== this.deps.me);
+    if (others.length === 1) return s.nameOf(others[0]!.userId);
+    return 'cuoc-goi-nhom';
+  }
+
+  /**
+   * Bấm Ghi âm: trộn mic của mình + tiếng mọi người khác, ghi vào bộ nhớ máy này. Chỉ người ghi thấy trạng thái ghi; người khác không được
+   * báo (quyết định của chủ sản phẩm). Lỗi thì báo "Không ghi âm được: ..." và
+   * cuộc gọi vẫn chạy bình thường.
+   */
+  async startRecording(): Promise<void> {
+    const s = this.snapshotValue;
+    const deps = this.deps.recording;
+    if (!deps) return this.fail('Không ghi âm được: trình duyệt này không hỗ trợ ghi âm.');
+    if (!this.room || s.phase !== 'in-call' || s.recording.status !== 'idle') return;
+    if (s.recordingSave) return this.fail('Hãy lưu hoặc bỏ bản ghi âm trước rồi mới ghi tiếp.');
+    this.recordingEvent({ type: 'start' });
+    let recorder: RecorderHandle;
+    try {
+      recorder = deps.create(
+        () => this.room?.audioTracks() ?? [],
+        (error) => {
+          if (this.recorder !== recorder) return;
+          this.fail(`Không ghi âm được: ${(error as Error)?.message || 'lỗi của trình duyệt'}. Đã dừng ghi, phần đã ghi vẫn lưu được.`);
+          void this.stopRecording(false);
+        },
+      );
+      this.recorder = recorder;
+      await recorder.start();
+    } catch (error) {
+      this.recorder = null;
+      this.recordingEvent({ type: 'failed' });
+      return this.fail(`Không ghi âm được: ${(error as Error)?.message || 'lỗi của trình duyệt'}.`);
+    }
+    // Trong lúc chờ, cuộc gọi có thể đã kết thúc (đã gọi stopRecording) hoặc trang đã đóng.
+    if (this.recorder !== recorder || this.disposed) return;
+    const at = this.now();
+    this.recordingTitle = this.recordingTitleOf();
+    this.recordingStartedAt = at;
+    this.recordingEvent({ type: 'started', at });
+  }
+
+  /**
+   * Dừng ghi (bấm Dừng ghi, hoặc cuộc gọi kết thúc/rời/mất kết nối hẳn): gói bản ghi rồi hỏi nơi lưu. `byUser`: người
+   * dùng vừa bấm nút nên mở luôn hộp chọn nơi lưu; tự dừng thì hiện hộp "Lưu bản ghi âm vào đâu?" để người dùng bấm (trình duyệt chỉ mở
+   * hộp chọn nơi lưu khi người dùng thao tác).
+   */
+  async stopRecording(byUser = true): Promise<void> {
+    const recorder = this.recorder;
+    const status = this.snapshotValue.recording.status;
+    if (!recorder || (status !== 'recording' && status !== 'starting')) return;
+    this.recorder = null;
+    if (status === 'starting') {
+      // Chưa bắt đầu xong: bỏ luôn (chưa ghi gì, chưa báo ai).
+      this.recordingEvent({ type: 'failed' });
+      void recorder.stop().catch(() => undefined);
+      return;
+    }
+    this.recordingEvent({ type: 'stop' });
+    let result: Awaited<ReturnType<RecorderHandle['stop']>>;
+    try {
+      result = await recorder.stop();
+    } catch (error) {
+      this.recordingEvent({ type: 'failed' });
+      return this.fail(`Không ghi âm được: ${(error as Error)?.message || 'lỗi của trình duyệt'}.`);
+    }
+    this.recordingEvent({ type: 'stopped' });
+    if (result.blob.size === 0) return this.fail('Không ghi âm được: bản ghi trống.');
+    const startedAt = new Date(this.recordingStartedAt || this.now());
+    this.recordingBlob = { blob: result.blob, mimeType: result.mimeType, extension: result.extension };
+    this.set({
+      recordingSave: {
+        fileName: recordingFileName(this.recordingTitle || this.recordingTitleOf(), startedAt, result.extension),
+        durationMs: result.durationMs,
+        size: result.blob.size,
+        step: 'choose',
+        busy: false,
+      },
+    });
+    if (byUser) await this.saveRecording();
+  }
+
+  /** Mở hộp chọn nơi lưu (phải gọi từ thao tác của người dùng) và ghi bản ghi vào đó. Huỷ hộp chọn thì hỏi lại "Bỏ bản ghi âm này?". */
+  async saveRecording(): Promise<void> {
+    const pending = this.snapshotValue.recordingSave;
+    const held = this.recordingBlob;
+    const deps = this.deps.recording;
+    if (!pending || !held || !deps || pending.busy) return;
+    this.set({ recordingSave: { ...pending, busy: true } });
+    let result: RecordingSaveResult;
+    try {
+      result = await deps.save(held.blob, pending.fileName, held.mimeType, held.extension);
+    } catch {
+      result = 'failed';
+    }
+    if (this.recordingBlob !== held) return;
+    const step = nextSaveStep(result);
+    if (step === null) {
+      this.recordingBlob = null;
+      this.set({ recordingSave: null });
+      this.showNotice(result === 'saved' ? 'Đã lưu bản ghi âm về máy.' : 'Đã tải bản ghi âm xuống máy (xem thư mục tải về của trình duyệt).');
+      return;
+    }
+    if (result === 'failed') this.fail('Không lưu được bản ghi âm. Hãy chọn nơi lưu khác.');
+    this.set({ recordingSave: { ...pending, step, busy: false } });
+  }
+
+  /** Bấm "Bỏ" ở hộp "Lưu bản ghi âm vào đâu?": hỏi lại cho chắc. */
+  askDiscardRecording(): void {
+    const pending = this.snapshotValue.recordingSave;
+    if (pending && !pending.busy) this.set({ recordingSave: { ...pending, step: 'confirm-discard' } });
+  }
+
+  /** Bỏ hẳn bản ghi (đã hỏi lại): xoá khỏi bộ nhớ. */
+  discardRecording(): void {
+    this.recordingBlob = null;
+    this.set({ recordingSave: null });
+  }
+
+  /** Có bản ghi đang ghi hoặc chưa lưu (đóng trang là mất). */
+  get hasUnsavedRecording(): boolean {
+    return this.snapshotValue.recording.status !== 'idle' || this.snapshotValue.recordingSave !== null;
+  }
+
   /* ------------------------------------------------------------ phòng LiveKit */
 
   private roomHandlers(): CallRoomHandlers {
@@ -868,6 +1052,8 @@ export class CallController {
       cameraOn: room.cameraEnabled,
       screenOn: room.screenEnabled,
     });
+    // Người vào/ra, bật/tắt mic: cập nhật bộ trộn của bản ghi đang chạy (vào lại phòng cũng vậy).
+    if (this.snapshotValue.recording.status === 'recording') this.recorder?.sync();
   }
 
   /** Mất kết nối hẳn với LiveKit: thử vào lại vài lần nếu cuộc gọi còn; bị mời ra / phòng đã đóng thì dừng. */
@@ -931,6 +1117,8 @@ export class CallController {
   }
 
   private cleanup(): void {
+    // Cuộc gọi kết thúc / rời / mất kết nối hẳn: dừng ghi (bản ghi giữ lại để hỏi nơi lưu).
+    void this.stopRecording(false);
     this.cleanupRoom();
     this.chatOpen = false;
     // Chat trong cuộc gọi không lưu lịch sử: hết cuộc là mất hết (tin, tệp, URL blob), cuộc sau bắt đầu trống.

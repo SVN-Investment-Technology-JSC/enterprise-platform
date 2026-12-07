@@ -78,6 +78,8 @@ export interface CallRoom {
    * `onProgress` nhận 0..1.
    */
   sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void>;
+  /** Các luồng âm thanh để ghi âm: micro đang phát của mình (kể cả đang tắt tiếng) và mọi luồng âm thanh của người khác đã nhận. */
+  audioTracks(): MediaStreamTrack[];
   participants(): CallParticipantView[];
   /** Danh tính những người đang nói, to nhất trước. */
   activeSpeakers(): string[];
@@ -131,6 +133,10 @@ class LazyCallRoom implements CallRoom {
 
   sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void> {
     return this.need().sendFile(transfer, onProgress);
+  }
+
+  audioTracks(): MediaStreamTrack[] {
+    return this.real?.audioTracks() ?? [];
   }
 
   participants(): CallParticipantView[] {

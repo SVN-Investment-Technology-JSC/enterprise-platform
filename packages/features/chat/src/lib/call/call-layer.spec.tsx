@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { CallLayer } from './call-layer';
 import type { CallSnapshot } from './call-controller';
 
@@ -19,8 +19,8 @@ jest.mock('./call-window', () => ({ CallWindow: () => <div>cửa sổ cuộc g�
 jest.mock('./call-prejoin', () => ({ CallPreJoin: () => <div>xem trước</div> }));
 
 const snapshot = (over: Partial<CallSnapshot> = {}) =>
-  ({ enabled: true, phase: 'idle', incoming: null, preview: null, error: null, notice: null, ended: null, nameOf: () => 'Bình', ...over }) as unknown as CallSnapshot;
-const controller = () => ({ dismissError: jest.fn(), beginAccept: jest.fn(), decline: jest.fn(), cancelPreview: jest.fn(), confirmPreview: jest.fn(), dismissEnded: jest.fn() });
+  ({ enabled: true, phase: 'idle', incoming: null, preview: null, error: null, notice: null, ended: null, nameOf: () => 'Bình', recording: { status: 'idle', startedAt: null }, recordingSave: null, ...over }) as unknown as CallSnapshot;
+const controller = () => ({ dismissError: jest.fn(), beginAccept: jest.fn(), decline: jest.fn(), cancelPreview: jest.fn(), confirmPreview: jest.fn(), dismissEnded: jest.fn(), saveRecording: jest.fn(), askDiscardRecording: jest.fn(), discardRecording: jest.fn() });
 
 beforeEach(() => {
   mockPostToHost.mockReset();
@@ -91,5 +91,54 @@ describe('CallLayer: cầu nối với trợ lý máy tính', () => {
     expect(view.queryByRole('alertdialog')).toBeNull();
     view.getByRole('button', { name: 'Nhận ở đây' }).click();
     expect(c.beginAccept).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('CallLayer: lưu bản ghi âm', () => {
+  const pending = (step: 'choose' | 'confirm-discard', busy = false) => ({ fileName: 'ghi-am-binh-20261207-0905.webm', durationMs: 65_000, size: 2 * 1024 * 1024, step, busy });
+
+  it('"Lưu bản ghi âm vào đâu?" hiện cả khi cuộc gọi đã kết thúc; Chọn nơi lưu / Bỏ gọi đúng thao tác', () => {
+    const c = controller();
+    mockValue = { snapshot: snapshot({ phase: 'ended', ended: { text: 'Cuộc gọi đã kết thúc.', reason: 'hangup' }, recordingSave: pending('choose') }), controller: c };
+    const view = render(<CallLayer />);
+    const dialog = view.getByRole('dialog', { name: 'Lưu bản ghi âm vào đâu?' });
+    expect(dialog.textContent).toContain('01:05 · 2,0 MB');
+    expect(dialog.textContent).toContain('ghi-am-binh-20261207-0905.webm');
+    expect(dialog.textContent).toContain('không tải lên máy chủ');
+    fireEvent.click(view.getByRole('button', { name: 'Chọn nơi lưu' }));
+    expect(c.saveRecording).toHaveBeenCalled();
+    fireEvent.click(view.getByRole('button', { name: 'Bỏ' }));
+    expect(c.askDiscardRecording).toHaveBeenCalled();
+    expect(c.discardRecording).not.toHaveBeenCalled();
+  });
+
+  it('hỏi lại "Bỏ bản ghi âm này?": Bỏ thì xoá, Lưu thì mở lại hộp chọn', () => {
+    const c = controller();
+    mockValue = { snapshot: snapshot({ recordingSave: pending('confirm-discard') }), controller: c };
+    const view = render(<CallLayer />);
+    expect(view.getByRole('alertdialog', { name: 'Bỏ bản ghi âm này?' })).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: 'Lưu' }));
+    expect(c.saveRecording).toHaveBeenCalled();
+    fireEvent.click(view.getByRole('button', { name: 'Bỏ' }));
+    expect(c.discardRecording).toHaveBeenCalled();
+  });
+
+  it('đang ghi hoặc còn bản ghi chưa lưu: đóng trang thì trình duyệt hỏi lại; không có thì không chặn', () => {
+    const fire = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    mockValue = { snapshot: snapshot({ recording: { status: 'recording', startedAt: 1 } }), controller: controller() };
+    const view = render(<CallLayer />);
+    expect(fire()).toBe(true);
+    expect(document.documentElement.getAttribute('data-ep-recording')).toBe('1');
+    mockValue = { snapshot: snapshot({ recordingSave: pending('choose') }), controller: controller() };
+    view.rerender(<CallLayer />);
+    expect(fire()).toBe(true);
+    mockValue = { snapshot: snapshot(), controller: controller() };
+    view.rerender(<CallLayer />);
+    expect(fire()).toBe(false);
+    expect(document.documentElement.hasAttribute('data-ep-recording')).toBe(false);
   });
 });

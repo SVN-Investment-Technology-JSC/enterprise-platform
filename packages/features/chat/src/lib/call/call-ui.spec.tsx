@@ -229,6 +229,9 @@ describe('CallWindow', () => {
       unreadChat: 0,
       isHost: true,
       nameOf,
+      recordingSupported: true,
+      recording: { status: 'idle', startedAt: null },
+      recordingSave: null,
       ...over,
     }) as CallSnapshot;
   const controller = () =>
@@ -247,6 +250,8 @@ describe('CallWindow', () => {
       fileUrl: jest.fn((id: string) => `blob:test/${id}`),
       addPeople: jest.fn(),
       switchDevice: jest.fn(),
+      startRecording: jest.fn(),
+      stopRecording: jest.fn(),
     }) as unknown as CallController & Record<string, jest.Mock>;
 
   beforeEach(() => {
@@ -264,6 +269,26 @@ describe('CallWindow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Chia sẻ màn hình' }));
     fireEvent.click(screen.getByRole('button', { name: 'Rời cuộc gọi' }));
     expect(['toggleMic', 'toggleCamera', 'toggleScreen', 'hangup'].map((name) => c[name]!.mock.calls.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('nút Ghi âm: bấm là ghi; đang ghi thì thành Dừng ghi kèm đồng hồ (cả ở thanh thu nhỏ); không hỗ trợ / chờ lưu thì tắt', () => {
+    const c = controller();
+    const { rerender } = render(<CallWindow snapshot={snapshot()} controller={c} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi âm' }));
+    expect(c['startRecording']).toHaveBeenCalledTimes(1);
+    rerender(<CallWindow snapshot={snapshot({ recording: { status: 'recording', startedAt: Date.now() - 65_000 } })} controller={c} />);
+    const stop = screen.getByRole('button', { name: /^Dừng ghi âm \(01:0[56]\)$/ });
+    expect(within(stop).getByRole('timer').textContent).toMatch(/^01:0[56]$/);
+    fireEvent.click(stop);
+    expect(c['stopRecording']).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Thu nhỏ cuộc gọi' }));
+    expect(screen.getByRole('button', { name: /^Dừng ghi âm/ })).toBeTruthy();
+    cleanup();
+    render(<CallWindow snapshot={snapshot({ recordingSupported: false })} controller={c} />);
+    expect((screen.getByRole('button', { name: 'Ghi âm' }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    render(<CallWindow snapshot={snapshot({ recordingSave: { fileName: 'a.webm', durationMs: 1_000, size: 10, step: 'choose', busy: false } })} controller={c} />);
+    expect(screen.getByRole('button', { name: 'Ghi âm' }).getAttribute('title')).toMatch(/lưu hoặc bỏ bản ghi âm trước/);
   });
 
   it('không còn tính năng giơ tay: không có nút Giơ tay/Hạ tay, không có biểu tượng bàn tay ở khung hình hay danh sách người tham gia', () => {

@@ -8,8 +8,77 @@ import { CallErrorBoundary } from './call-error-boundary';
 import { CallPreJoin } from './call-prejoin';
 import { IncomingCallDialog, IncomingOnAssistantBar, useRingback } from './call-incoming';
 import { CallWindow } from './call-window';
+import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
+import { formatBytes } from './call-recording';
 import { useCall } from './call-context';
 import styles from './call.module.scss';
+
+/**
+ * Hộp lưu bản ghi âm sau khi dừng (bấm Dừng ghi hoặc cuộc gọi kết thúc): "Lưu bản ghi âm vào đâu?" → hộp chọn nơi lưu của hệ điều hành;
+ * huỷ hộp chọn hoặc bấm Bỏ thì hỏi lại "Bỏ bản ghi âm này?". Hiện ở mọi giai đoạn (kể cả sau khi cuộc gọi đã kết thúc) cho tới khi lưu/bỏ.
+ */
+export function RecordingSaveDialog({ snapshot, controller }: { snapshot: CallSnapshot; controller: CallController }) {
+  const pending = snapshot.recordingSave;
+  if (!pending) return null;
+  const facts = `${formatDuration(pending.durationMs)} · ${formatBytes(pending.size)}`;
+  if (pending.step === 'confirm-discard') {
+    return (
+      <div className={styles.backdrop} role="alertdialog" aria-modal="true" aria-label="Bỏ bản ghi âm này?">
+        <div className={styles.endedCard}>
+          <strong>Bỏ bản ghi âm này?</strong>
+          <span className={styles.recSaveText}>Bản ghi ({facts}) chưa được lưu và chỉ nằm trong bộ nhớ máy này. Bỏ thì mất hẳn, không khôi phục được.</span>
+          <div className={styles.rowEnd}>
+            <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={pending.busy} onClick={() => controller.discardRecording()}>
+              Bỏ
+            </button>
+            <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={pending.busy} onClick={() => void controller.saveRecording()} autoFocus>
+              Lưu
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.backdrop} role="dialog" aria-modal="true" aria-label="Lưu bản ghi âm vào đâu?">
+      <div className={styles.endedCard}>
+        <strong>Lưu bản ghi âm vào đâu?</strong>
+        <span className={styles.recSaveText}>Bản ghi ({facts}) chỉ lưu về máy của bạn, không tải lên máy chủ.</span>
+        <span className={styles.recSaveName} title={pending.fileName}>
+          {pending.fileName}
+        </span>
+        <div className={styles.rowEnd}>
+          <button type="button" className={styles.btn} disabled={pending.busy} onClick={() => controller.askDiscardRecording()}>
+            Bỏ
+          </button>
+          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={pending.busy} onClick={() => void controller.saveRecording()} autoFocus>
+            {pending.busy ? 'Đang lưu...' : 'Chọn nơi lưu'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Đang ghi âm hoặc còn bản ghi chưa lưu: đóng thẻ/cửa sổ thì trình duyệt hỏi lại (bản ghi chỉ nằm trong bộ nhớ, đóng là mất). Dấu
+ * `data-ep-recording` trên `<html>` cho cửa sổ họp của trợ lý máy tính biết để hỏi "Bỏ bản ghi âm?" thay vì "Rời cuộc họp?" khi đóng.
+ */
+function useWarnUnsavedRecording(active: boolean): void {
+  useEffect(() => {
+    if (!active) return undefined;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    document.documentElement.setAttribute('data-ep-recording', '1');
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      document.documentElement.removeAttribute('data-ep-recording');
+    };
+  }, [active]);
+}
 
 /**
  * Mọi giao diện cuộc gọi của trang: hộp thoại cuộc gọi đến, màn xem trước thiết bị, cửa sổ cuộc gọi, thẻ "đã kết thúc", thông báo lỗi. Đặt
@@ -75,6 +144,9 @@ export function CallLayer() {
     lastBridge.current = key;
     postToHost(host, { type: 'call', state: bridgeState, ...(bridgeState === 'incoming' ? { from: incomingName } : {}) });
   }, [bridgeState, incomingName]);
+
+  const unsavedRecording = Boolean(snapshot && mode !== 'launcher' && (snapshot.recording.status !== 'idle' || snapshot.recordingSave));
+  useWarnUnsavedRecording(unsavedRecording);
 
   if (!snapshot || !controller || !snapshot.enabled) return null;
 
@@ -182,6 +254,7 @@ export function CallLayer() {
           </div>
         </div>
       ) : null}
+      <RecordingSaveDialog snapshot={snapshot} controller={controller} />
     </>
   );
 }
