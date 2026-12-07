@@ -30,6 +30,17 @@ describe('RealtimeCallsController', () => {
     expect(ringing).toHaveBeenCalledWith(principal);
   });
 
+  it('calls/test-ring: 401 khi hết phiên; thành công trả hẹn giờ; dồn thì 429; tắt tính năng thì 503; luôn dùng người gọi API từ phiên', async () => {
+    const testRing = jest.fn().mockReturnValueOnce({ ok: true, delayMs: 10_000 }).mockReturnValueOnce({ ok: false, error: 'too_soon' }).mockReturnValueOnce({ ok: false, error: 'unavailable' });
+    await expect(controller({ testRing }, jest.fn().mockRejectedValue(new Error('x'))).testRing(request)).rejects.toMatchObject({ status: 401 });
+    expect(testRing).not.toHaveBeenCalled();
+    const c = controller({ testRing });
+    expect(await c.testRing(request)).toEqual({ scheduled: true, delayMs: 10_000 });
+    expect(testRing).toHaveBeenCalledWith(principal);
+    await expect(c.testRing(request)).rejects.toMatchObject({ status: 429 });
+    await expect(c.testRing(request)).rejects.toMatchObject({ status: 503 });
+  });
+
   it('chưa cấu hình LiveKit thì 503; chưa tham gia cuộc gọi thì 403; cuộc đã hết thì 404', async () => {
     const authorize = jest.fn();
     const c = controller({ authorizeToken: authorize });

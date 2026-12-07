@@ -85,6 +85,13 @@ realtime-api (quyết ai được mời / ai bận)
 - **Token chết** xoá theo cơ chế sẵn có của FCM (`registration-token-not-registered` xoá ngay; lỗi tạm thời tăng `failure_count`, quá 20 lần thì xoá).
 - **Biến môi trường**: `CALL_PUSH_ENABLED` (mặc định `true`, `false` để tắt) đặt ở **cả `realtime-api` (ngừng phát sự kiện) lẫn `worker` (ngừng gửi)**; cần `FIREBASE_SERVICE_ACCOUNT` ở worker (đã có cho push chat). Chưa
   có FCM thì worker không gửi gì và chuông trong ứng dụng không đổi. `WORKER_CALL_PUSH_PREFETCH` (mặc định 8) chỉnh số gói xử lý song song.
+- **Android xử lý NATIVE (app mobile)**: gói `call.incoming` / `call.cancelled` được dịch vụ FCM native của app dựng thành thông báo cuộc gọi (CallStyle, chuông, rung, toàn màn hình) hoặc tắt ngay khi tiến trình
+  được hệ thống dựng lại (kể cả sau khi vuốt tắt app), không chờ engine Flutter; isolate nền của Flutter vẫn nhận cùng gói nhưng bỏ qua vì `callId` đã được ghi nhận. Máy chủ KHÔNG đổi cách gửi (vẫn
+  data-only, `priority: high`, `ttl` = chuông còn lại, `collapseKey = call:<callId>`): đó là cấu hình đúng để FCM giao tới app đã bị dừng. Hãng máy coi vuốt tắt là "buộc dừng" (Xiaomi, Oppo, Realme, Vivo, Huawei,
+  một số Samsung) thì không giao FCM nếu chưa cấp "Tự khởi động": chỉ hướng dẫn được ở app, không bật được bằng mã.
+- **Thử cuộc gọi đến** (`POST /api/realtime/v1/calls/test-ring`, mọi người dùng đã đăng nhập): sau 10 giây gửi MỘT push cuộc gọi thử (cùng gói data-only như cuộc gọi thật, `test: true` trong sự kiện nội bộ,
+  tên người gọi hiện "Cuộc gọi thử", không tra DB) tới các điện thoại của CHÍNH người bấm, rồi gửi huỷ chuông khi hết giờ. Tối đa một lần mỗi 20 giây mỗi người (429 nếu dồn); 503 nếu tắt tính năng gọi hoặc
+  `CALL_PUSH_ENABLED=false`. Dùng cho nút "Thử cuộc gọi đến" ở Cài đặt thông báo của app mobile để người dùng vuốt tắt app rồi kiểm nghiệm. Không tạo cuộc gọi thật; bấm Nghe trên cuộc thử sẽ báo "cuộc gọi không còn".
 - **Giới hạn**: iOS chưa có CallKit/PushKit nên chỉ là thông báo alert (không đổ chuông liên tục, không hiện màn hình gọi hệ thống; app đã tắt hẳn do người dùng vuốt thì iOS không đánh thức
   được bằng gói data); Android phụ thuộc quyền "hiện toàn màn hình" và không bị hệ thống tối ưu pin hạn chế; thứ tự giữa gói đổ chuông và gói huỷ không đảm bảo tuyệt đối. Gửi push là cố gắng tốt nhất:
   FCM/RabbitMQ lỗi thì cuộc gọi trong ứng dụng vẫn chạy bình thường.

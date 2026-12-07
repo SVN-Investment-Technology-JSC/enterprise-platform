@@ -10,7 +10,7 @@ import type { ChatTypingRecipients } from '@enterprise-platform/contracts-chat';
 import { InMemoryCallStore } from './realtime-call-store';
 import { callPushEnabled, RabbitCallPush } from './realtime-call-push';
 import type { CallPushPort } from './realtime-call-ports';
-import { RealtimeCalls, type RealtimeCallsOptions } from './realtime-calls';
+import { RealtimeCalls, TEST_RING_DELAY_MS, TEST_RING_MIN_INTERVAL_MS, type RealtimeCallsOptions } from './realtime-calls';
 
 const T = 'tenant-1';
 const CONV = '11111111-1111-4111-8111-111111111111';
@@ -238,6 +238,46 @@ describe('lỗi đẩy FCM không ảnh hưởng cuộc gọi', () => {
     clock += 1;
     const ack = await calls.invite(principal(U.an), 's', 'c', { conversationId: CONV, media: 'audio' }, { user: async () => undefined });
     expect(ack.ok).toBe(true);
+  });
+});
+
+describe('"Thử cuộc gọi đến" (testRing)', () => {
+  it('hẹn gửi một push thử tới CHÍNH người bấm sau 10 giây, đánh dấu test, rồi tắt chuông khi hết giờ', async () => {
+    const s = setup();
+    expect(s.calls.testRing(principal(U.binh))).toEqual({ ok: true, delayMs: TEST_RING_DELAY_MS });
+    expect(s.pushed).toHaveLength(0);
+    await s.advance(TEST_RING_DELAY_MS);
+    expect(s.incoming()).toHaveLength(1);
+    const payload = s.incoming()[0]!.payload;
+    expect(payload).toMatchObject({ media: 'audio', ringTimeoutMs: 45_000, recipientUserIds: [U.binh], test: true });
+    expect(payload.fromUserId).not.toBe(U.binh);
+    expect(payload.expiresAt).toBe(new Date(s.now() + 45_000).toISOString());
+    await s.advance(45_000);
+    expect(s.cancelled()).toHaveLength(1);
+    expect(s.cancelled()[0]!.payload).toMatchObject({ callId: payload.callId, reason: 'timeout', recipientUserIds: [U.binh] });
+  });
+
+  it('chống bấm dồn: lần thứ hai trong 20 giây bị từ chối, sau đó thử lại được; người khác không bị ảnh hưởng', async () => {
+    const s = setup();
+    expect(s.calls.testRing(principal(U.binh)).ok).toBe(true);
+    expect(s.calls.testRing(principal(U.binh))).toEqual({ ok: false, error: 'too_soon' });
+    expect(s.calls.testRing(principal(U.chi)).ok).toBe(true);
+    await s.advance(TEST_RING_MIN_INTERVAL_MS);
+    expect(s.calls.testRing(principal(U.binh)).ok).toBe(true);
+  });
+
+  it('không có cổng push (CALL_PUSH_ENABLED=false) hoặc tắt tính năng gọi thì báo unavailable', () => {
+    const noPush = new RealtimeCalls(
+      new InMemoryCallStore(() => 1),
+      { recipients: async () => null },
+      { muteParticipant: async () => undefined, removeParticipant: async () => undefined, deleteRoom: async () => undefined },
+      { existing: async (_c, ids) => new Set(ids) },
+      { ringTimeoutMs: 45_000 },
+      () => 1,
+      () => () => undefined,
+    );
+    expect(noPush.testRing(principal(U.binh))).toEqual({ ok: false, error: 'unavailable' });
+    expect(setup({ enabled: false }).calls.testRing(principal(U.binh))).toEqual({ ok: false, error: 'unavailable' });
   });
 });
 
