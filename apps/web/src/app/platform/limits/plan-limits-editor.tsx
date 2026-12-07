@@ -229,9 +229,6 @@ export function PlanLimitsEditor({
                 <Badge tone="amber">Chưa áp dụng</Badge>
               )}
             </div>
-            <p className="text-xs leading-snug text-slate-500">
-              {definition.description}
-            </p>
           </div>
         ),
       },

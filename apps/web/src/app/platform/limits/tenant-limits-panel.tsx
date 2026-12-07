@@ -83,7 +83,7 @@ function SectionCard({
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-slate-900">{title}</h2>
-          {description ? <p className="mt-0.5 text-sm text-slate-500">{description}</p> : null}
+          
         </div>
         {action}
       </header>
@@ -513,10 +513,9 @@ function LimitsTable({ rows, planName, onEdit }: { rows: readonly TenantLimitRow
         render: (row) => (
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-slate-900">{row.definition.label}</span>
+              <span className="font-semibold text-slate-900" title={row.definition.description}>{row.definition.label}</span>
               {row.definition.enforced ? null : <NotEnforcedBadge />}
             </div>
-            <p className="text-xs leading-snug text-slate-500">{row.definition.description}</p>
           </div>
         ),
       },
@@ -564,10 +563,9 @@ function FeaturesTable({ rows, onEdit }: { rows: readonly TenantFeatureRow[]; on
         render: (row) => (
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-slate-900">{row.definition.label}</span>
+              <span className="font-semibold text-slate-900" title={row.definition.description}>{row.definition.label}</span>
               {row.definition.enforced ? null : <NotEnforcedBadge />}
             </div>
-            <p className="text-xs leading-snug text-slate-500">{row.definition.description}</p>
           </div>
         ),
       },

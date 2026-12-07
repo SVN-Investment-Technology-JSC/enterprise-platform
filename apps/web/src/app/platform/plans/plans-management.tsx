@@ -305,7 +305,7 @@ function ModulePicker({
                   <Icon className="mt-0.5 size-4 shrink-0 text-slate-600" />
                   <span className="min-w-0">
                     <span className="block font-semibold text-slate-900">{module.name}</span>
-                    {module.description ? <span className="block text-xs leading-snug text-slate-500">{module.description}</span> : null}
+                    
                   </span>
                 </label>
               </li>
@@ -457,7 +457,7 @@ function PlanDialog({
                 type="button"
               >
                 <span className="block text-sm font-semibold text-slate-900">{template.label}</span>
-                <span className="mt-0.5 block text-xs leading-snug text-slate-500">{template.description}</span>
+                
               </button>
             ))}
           </div>

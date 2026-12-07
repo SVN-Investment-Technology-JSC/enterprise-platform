@@ -58,7 +58,7 @@ function Card({ title, description, action, children }: { title: string; descrip
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-slate-900">{title}</h2>
-          {description ? <p className="mt-0.5 text-sm text-slate-500">{description}</p> : null}
+          
         </div>
         {action}
       </header>
