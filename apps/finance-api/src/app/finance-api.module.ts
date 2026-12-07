@@ -1,4 +1,4 @@
-import { FINANCE_ASSISTANT_ACTIONS, FINANCE_ASSISTANT_READS } from '@enterprise-platform/contracts-finance';
+import { FINANCE_ASSISTANT_ACTIONS, FINANCE_ASSISTANT_EXTRACTS, FINANCE_ASSISTANT_READS } from '@enterprise-platform/contracts-finance';
 import { FinanceModule } from '@enterprise-platform/module-finance';
 import { assistantActionsController } from '@enterprise-platform/platform-module-access';
 import { Module } from '@nestjs/common';
@@ -10,7 +10,10 @@ import { HealthController } from './health.controller';
   imports: [FinanceModule],
   controllers: [
     HealthController,
-    assistantActionsController('finance', FINANCE_ASSISTANT_ACTIONS, undefined, { reads: FINANCE_ASSISTANT_READS }),
+    assistantActionsController('finance', FINANCE_ASSISTANT_ACTIONS, undefined, {
+      reads: FINANCE_ASSISTANT_READS,
+      extracts: FINANCE_ASSISTANT_EXTRACTS,
+    }),
   ],
   providers: [{ provide: APP_GUARD, useClass: FinanceAccessGuard }],
 })
