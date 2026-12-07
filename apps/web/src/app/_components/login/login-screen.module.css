@@ -1,0 +1,486 @@
+/*
+ * Khung trang đăng nhập chung. KHÔNG có màu viết cứng: mọi màu, bo góc, cỡ chữ lấy từ biến `--ept-login-*` do cấu hình giao diện
+ * đăng nhập của nền tảng đặt trên phần tử gốc (xem `LoginScreen`). Bố cục theo bề rộng của chính khung (container query) nên bản
+ * xem trước trong trang cấu hình dùng đúng cùng quy tắc với trang thật.
+ */
+.root {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--login-min-h, 100dvh);
+  overflow: hidden;
+  container: login / inline-size;
+  background: linear-gradient(135deg, var(--ept-login-bg-from) 0%, var(--ept-login-bg-mid) 52%, var(--ept-login-bg-to) 100%);
+  color: var(--ept-login-text);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.root *,
+.root *::before,
+.root *::after {
+  box-sizing: border-box;
+}
+
+.waves {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.layout {
+  display: flex;
+  min-height: var(--login-min-h, 100dvh);
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.left {
+  display: none;
+}
+
+.right {
+  display: flex;
+  width: 100%;
+  max-width: 480px;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Thẻ đăng nhập */
+.card {
+  padding: 28px 22px 22px;
+  border: 1px solid color-mix(in srgb, var(--ept-login-wave) 14%, var(--ept-login-card));
+  border-radius: var(--ept-login-radius);
+  background: var(--ept-login-card);
+  box-shadow:
+    0 28px 64px -24px color-mix(in srgb, var(--ept-login-accent-to) 42%, transparent),
+    0 2px 8px color-mix(in srgb, var(--ept-login-accent-to) 10%, transparent);
+}
+
+.cardBrand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eyebrow {
+  margin: 22px 0 0;
+  color: var(--ept-login-label);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.title {
+  margin: 6px 0 0;
+  color: var(--ept-login-title);
+  font-size: min(var(--ept-login-title-size), 28px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+}
+
+.label {
+  color: var(--ept-login-title);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 50px;
+  border: 1px solid var(--ept-login-field-border);
+  border-radius: 12px;
+  background: var(--ept-login-card);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.control:focus-within {
+  border-color: var(--ept-login-accent-from);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-login-accent-from) 32%, transparent);
+}
+
+.lead {
+  position: absolute;
+  left: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--ept-login-muted);
+  pointer-events: none;
+}
+
+.input {
+  width: 100%;
+  height: 100%;
+  padding: 0 14px 0 44px;
+  border: 0;
+  border-radius: 12px;
+  outline: 0;
+  background: transparent;
+  color: var(--ept-login-text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.input::placeholder {
+  color: var(--ept-login-muted);
+  opacity: 0.85;
+}
+
+.inputWithTail {
+  padding-right: 48px;
+}
+
+.eye {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ept-login-muted);
+  cursor: pointer;
+}
+
+.eye:hover {
+  color: var(--ept-login-title);
+}
+
+.eye:focus-visible,
+.link:focus-visible,
+.submit:focus-visible,
+.check input:focus-visible {
+  outline: 3px solid var(--ept-login-accent-to);
+  outline-offset: 2px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ept-login-text);
+  font-size: 15px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ept-login-accent-to);
+}
+
+.link {
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ept-login-label);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ept-login-accent-from) 10%, var(--ept-login-card));
+  color: var(--ept-login-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ept-login-error);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ept-login-error) 8%, var(--ept-login-card));
+  color: var(--ept-login-error);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.error svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.submit {
+  display: inline-flex;
+  width: 100%;
+  height: 54px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(90deg, var(--ept-login-accent-from), var(--ept-login-accent-to));
+  color: var(--ept-login-on-accent);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  box-shadow: 0 14px 28px -12px color-mix(in srgb, var(--ept-login-accent-to) 70%, transparent);
+  cursor: pointer;
+  transition:
+    filter 0.15s,
+    transform 0.1s;
+}
+
+.submit:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.submit:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.submit:disabled {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.footer {
+  margin: 22px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid color-mix(in srgb, var(--ept-login-muted) 22%, var(--ept-login-card));
+  color: var(--ept-login-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* Thương hiệu */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ept-login-title);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.logo {
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+
+.brandText {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.brandAccent {
+  color: var(--ept-login-label);
+}
+
+/* Cột trái (chỉ hiện ở khung rộng) */
+.tagline {
+  margin: 0;
+  color: var(--ept-login-text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  display: flex;
+  min-width: 78px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--ept-login-wave) 12%, var(--ept-login-card));
+  border-radius: 16px;
+  background: var(--ept-login-card);
+  color: var(--ept-login-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--ept-login-accent-to) 35%, transparent);
+}
+
+.tile svg {
+  color: var(--ept-login-icon);
+}
+
+.illustration {
+  display: block;
+  width: 100%;
+  max-width: 520px;
+  height: auto;
+}
+
+.strengths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.strength {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.strength + .strength {
+  padding-left: 28px;
+  border-left: 1px solid color-mix(in srgb, var(--ept-login-muted) 30%, transparent);
+}
+
+.strength svg {
+  flex: none;
+  color: var(--ept-login-icon);
+}
+
+.strengthTitle {
+  display: block;
+  color: var(--ept-login-title);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.strengthSub {
+  display: block;
+  color: var(--ept-login-muted);
+  font-size: 14px;
+}
+
+@container login (min-width: 480px) {
+  .layout {
+    padding: 24px;
+  }
+
+  .title {
+    font-size: var(--ept-login-title-size);
+  }
+
+  .card {
+    padding: 36px 36px 28px;
+  }
+}
+
+@container login (min-width: 1024px) {
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(420px, 36cqw, 540px);
+    gap: clamp(32px, 5cqw, 96px);
+    padding: clamp(28px, 4cqw, 64px) clamp(28px, 5cqw, 80px);
+    align-items: center;
+    justify-content: stretch;
+  }
+
+  .left {
+    display: flex;
+    min-height: min(calc(var(--login-min-h, 100dvh) - 120px), 760px);
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 24px;
+  }
+
+  .right {
+    justify-self: end;
+    max-width: 540px;
+  }
+
+  .stage {
+    display: grid;
+    flex: 1;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(16px, 2cqw, 32px);
+  }
+
+  .stageSolo {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tile {
+    min-width: 92px;
+  }
+}
+
+@container login (min-width: 1600px) {
+  .tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+
+  .submit {
+    transition: none;
+  }
+}
