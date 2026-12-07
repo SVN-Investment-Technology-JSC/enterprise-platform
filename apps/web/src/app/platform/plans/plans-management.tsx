@@ -35,7 +35,7 @@ import {
   PLAN_TEMPLATES,
   planDraftFromDetail,
   planDraftToRequest,
-  planImpact,
+  planImpactChange,
   planKeyFromName,
   planLimitSummary,
   samePlanDraft,
@@ -387,12 +387,13 @@ function PlanDialog({
   const impact = useMemo(
     () =>
       tenants
-        ? planImpact(
+        ? planImpactChange(
+            initial,
             draft,
             tenants.map((tenant) => ({ id: tenant.id, name: tenant.name, resources: tenant.view.resources, features: tenant.view.features })),
           )
         : [],
-    [draft, tenants],
+    [initial, draft, tenants],
   );
   const blockedTenants = useMemo(() => [...new Set(impact.map((line) => line.tenantName))], [impact]);
 
@@ -402,7 +403,7 @@ function PlanDialog({
     const who = names
       ? `${names.length} tenant sẽ bị ảnh hưởng: ${names.slice(0, 6).join(', ')}${names.length > 6 ? `, và ${names.length - 6} tenant khác` : ''}.`
       : `${tenantCount} tenant đang dùng gói này sẽ bị ảnh hưởng.`;
-    const blocked = blockedTenants.length > 0 ? ` ${blockedTenants.length} tenant sẽ bị chặn tạo mới hoặc mất tính năng: ${blockedTenants.join(', ')}.` : '';
+    const blocked = blockedTenants.length > 0 ? ` Trong đó ${blockedTenants.length} tenant sẽ bị chặn tạo mới hoặc mất tính năng (xem chi tiết bên dưới).` : '';
     return `${who}${blocked} Thay đổi áp dụng ngay.`;
   }, [plan, tenantCount, dirty, validation, tenants, blockedTenants]);
 

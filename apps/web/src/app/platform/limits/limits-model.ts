@@ -953,6 +953,8 @@ export interface PlanImpactTenant {
 }
 
 export interface PlanImpactLine {
+  /** Khoá ổn định của (tenant, mục) để so sánh trước và sau khi sửa. */
+  readonly key: string;
   readonly tenantId: string;
   readonly tenantName: string;
   readonly text: string;
@@ -977,9 +979,10 @@ export function planImpact(draft: PlanDraft, tenants: readonly PlanImpactTenant[
       const used = row.usage.used;
       const unit = row.definition.unit;
       if (mode === 'blocked') {
-        lines.push({ tenantId: tenant.id, tenantName: tenant.name, text: `${row.definition.label}: bị chặn hoàn toàn (đang dùng ${formatNumber(used)} ${unit})` });
+        lines.push({ key: `${tenant.id}:limit:${row.definition.key}`, tenantId: tenant.id, tenantName: tenant.name, text: `${row.definition.label}: bị chặn hoàn toàn (đang dùng ${formatNumber(used)} ${unit})` });
       } else if (used >= total) {
         lines.push({
+          key: `${tenant.id}:limit:${row.definition.key}`,
           tenantId: tenant.id,
           tenantName: tenant.name,
           text: `${row.definition.label}: đang dùng ${formatNumber(used)} ${unit}, ${used > total ? 'vượt' : 'chạm'} hạn mức mới ${formatNumber(total)}`,
@@ -989,9 +992,19 @@ export function planImpact(draft: PlanDraft, tenants: readonly PlanImpactTenant[
     for (const row of tenant.features) {
       if (row.override || !row.enabled) continue;
       if (planFeatureDraft(draft, row.definition.key) === 'off') {
-        lines.push({ tenantId: tenant.id, tenantName: tenant.name, text: `${row.definition.label}: bị tắt` });
+        lines.push({ key: `${tenant.id}:feature:${row.definition.key}`, tenantId: tenant.id, tenantName: tenant.name, text: `${row.definition.label}: bị tắt` });
       }
     }
   }
   return lines;
+}
+
+/** Chỉ phần ảnh hưởng do thay đổi này gây ra: bỏ các mục tenant đã bị chặn sẵn với nháp ban đầu. */
+export function planImpactChange(
+  initial: PlanDraft,
+  draft: PlanDraft,
+  tenants: readonly PlanImpactTenant[],
+): PlanImpactLine[] {
+  const before = new Set(planImpact(initial, tenants).map((line) => line.key));
+  return planImpact(draft, tenants).filter((line) => !before.has(line.key));
 }

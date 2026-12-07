@@ -163,7 +163,7 @@ export function ResizableTable<T>({
               return (
                 <th
                   aria-sort={active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : sortable ? 'none' : undefined}
-                  className={cn('relative px-4 py-2.5 align-middle', column.align === 'right' && 'text-right')}
+                  className={cn('relative px-4 py-2.5 align-middle tracking-normal normal-case', column.align === 'right' && 'text-right')}
                   key={column.key}
                   scope="col"
                 >

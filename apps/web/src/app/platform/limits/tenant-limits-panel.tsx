@@ -215,7 +215,7 @@ export function TenantLimitsPanel({
         description="Hạn mức hiệu lực lấy theo thứ tự: ghi đè riêng của tenant, gói đang dùng, mặc định hệ thống. Chưa đặt gì thì không giới hạn."
         title="Hạn mức"
       >
-        <LimitsTable onEdit={setEditLimit} rows={resourceRows} />
+        <LimitsTable onEdit={setEditLimit} planName={view.subscription.planName} rows={resourceRows} />
       </SectionCard>
 
       <SectionCard description="Bật hoặc tắt từng tính năng cho riêng tenant; chưa đặt thì theo gói." title="Tính năng">
@@ -471,10 +471,10 @@ function UsageCell({ row }: { row: TenantLimitRow }) {
   );
 }
 
-function EffectiveCell({ row }: { row: TenantLimitRow }) {
+function EffectiveCell({ row, planName }: { row: TenantLimitRow; planName: string | null }) {
   const { effective, definition } = row;
   const addOn = describeAddOn(effective, definition.unit);
-  const planName = effective.source === 'plan' ? effective.planKey : undefined;
+  const sourcePlan = effective.source === 'plan' ? (planName ?? effective.planKey) : undefined;
   const expiry = row.override?.expiresAt;
   return (
     <div className="space-y-1">
@@ -482,7 +482,7 @@ function EffectiveCell({ row }: { row: TenantLimitRow }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge tone={SOURCE_TONE[effective.source]}>
           {SOURCE_LABELS[effective.source]}
-          {planName ? `: ${planName}` : ''}
+          {sourcePlan ? `: ${sourcePlan}` : ''}
         </Badge>
         {effective.mode === 'limited' ? (
           <span className="text-xs text-slate-500">
@@ -502,7 +502,7 @@ function EffectiveCell({ row }: { row: TenantLimitRow }) {
   );
 }
 
-function LimitsTable({ rows, onEdit }: { rows: readonly TenantLimitRow[]; onEdit: (row: TenantLimitRow) => void }) {
+function LimitsTable({ rows, planName, onEdit }: { rows: readonly TenantLimitRow[]; planName: string | null; onEdit: (row: TenantLimitRow) => void }) {
   const groups = useMemo(() => groupResourceRows(rows), [rows]);
   const columns = useMemo<GridColumn<TenantLimitRow>[]>(
     () => [
@@ -521,7 +521,7 @@ function LimitsTable({ rows, onEdit }: { rows: readonly TenantLimitRow[]; onEdit
         ),
       },
       { key: 'usage', title: 'Mức dùng', width: 230, render: (row) => <UsageCell row={row} /> },
-      { key: 'effective', title: 'Hạn mức hiệu lực', width: 280, render: (row) => <EffectiveCell row={row} /> },
+      { key: 'effective', title: 'Hạn mức hiệu lực', width: 280, render: (row) => <EffectiveCell planName={planName} row={row} /> },
       {
         key: 'actions',
         title: 'Thao tác',
@@ -535,7 +535,7 @@ function LimitsTable({ rows, onEdit }: { rows: readonly TenantLimitRow[]; onEdit
         ),
       },
     ],
-    [onEdit],
+    [onEdit, planName],
   );
   return (
     <ResizableTable

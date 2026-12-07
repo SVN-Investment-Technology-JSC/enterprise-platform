@@ -11,6 +11,7 @@ import {
   planDraftFromDetail,
   planDraftToRequest,
   planImpact,
+  planImpactChange,
   subscriptionToRequest,
   validatePlanDraft,
   validatePlanKey,
@@ -114,6 +115,16 @@ describe('ảnh hưởng khi sửa gói', () => {
     const overridden = [{ ...tenants[0], resources: [row({ override: { mode: 'unlimited', limitValue: null, enforcement: 'hard', overageUnitPrice: null, expiresAt: null, note: null, updatedAt: '' } })] }];
     const tight = { ...base, limits: { active_users: { mode: 'limited' as const, limitValue: '1', enforcement: 'hard' as const, overageUnitPrice: '' } } };
     expect(planImpact(tight, overridden)).toEqual([]);
+  });
+
+  it('chỉ tính phần do thay đổi gây ra, bỏ mục đã chạm hạn mức từ trước', () => {
+    const tight = { ...base, limits: { active_users: { mode: 'limited' as const, limitValue: '8', enforcement: 'hard' as const, overageUnitPrice: '' } } };
+    const tighter = { ...base, limits: { active_users: { mode: 'limited' as const, limitValue: '5', enforcement: 'hard' as const, overageUnitPrice: '' } } };
+    expect(planImpact(tight, tenants)).toHaveLength(1);
+    expect(planImpactChange(tight, tight, tenants)).toEqual([]);
+    expect(planImpactChange(tight, tighter, tenants)).toHaveLength(0);
+    const roomy = { ...base, limits: { active_users: { mode: 'limited' as const, limitValue: '20', enforcement: 'hard' as const, overageUnitPrice: '' } } };
+    expect(planImpactChange(roomy, tighter, tenants)).toHaveLength(1);
   });
 
   it('tắt tính năng đang bật thì liệt kê', () => {

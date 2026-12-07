@@ -31,7 +31,7 @@ export function Field({
 }) {
   const id = useId();
   return (
-    <div className={cn('grid gap-1.5', className)} role="group" aria-labelledby={id}>
+    <div className={cn('grid content-start gap-1.5', className)} role="group" aria-labelledby={id}>
       <span className="text-sm font-semibold text-slate-700" id={id}>
         {label}
       </span>
