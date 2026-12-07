@@ -66,6 +66,30 @@ describe('TenantLimitGate.assertWithin', () => {
   });
 });
 
+describe('TenantLimitGate.assertFeature', () => {
+  const gateFeature = (response: unknown) => {
+    const gate = new TenantLimitGate({} as TenantLimitsService, {} as TenantUsageService);
+    jest.spyOn(gate, 'feature').mockImplementation(async () => {
+      if (response instanceof Error) throw response;
+      return response as never;
+    });
+    return gate;
+  };
+
+  it('tính năng tắt: HTTP 403 TENANT_FEATURE_DISABLED kèm thông báo của Platform', async () => {
+    const gate = gateFeature({ featureKey: 'feature.meeting_link', enabled: false, source: 'plan', expiresAt: null, code: 'TENANT_FEATURE_DISABLED', message: 'Họp bằng link chưa bật.' });
+    const error = await caught(gate.assertFeature(TENANT, 'feature.meeting_link'));
+    expect(error?.getStatus()).toBe(403);
+    expect(error?.getResponse()).toMatchObject({ statusCode: 403, code: 'TENANT_FEATURE_DISABLED', featureKey: 'feature.meeting_link', message: 'Họp bằng link chưa bật.' });
+  });
+
+  it('tính năng bật, tenant không rõ hoặc lỗi đọc cấu hình: cho qua', async () => {
+    await expect(gateFeature({ featureKey: 'x', enabled: true, source: 'plan', expiresAt: null }).assertFeature(TENANT, 'x')).resolves.toBeUndefined();
+    await expect(gateFeature(null).assertFeature(TENANT, 'x')).resolves.toBeUndefined();
+    await expect(gateFeature(new Error('db down')).assertFeature(TENANT, 'x')).resolves.toBeUndefined();
+  });
+});
+
 describe('PlatformIdentityService với hạn mức active_users', () => {
   type Testable = {
     pool: { query: jest.Mock };

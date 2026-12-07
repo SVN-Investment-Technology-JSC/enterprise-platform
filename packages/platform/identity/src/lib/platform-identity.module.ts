@@ -98,6 +98,6 @@ function platformPool(name: string, max: number) {
     useFactory: (limits: TenantLimitsService, usage: TenantUsageService) =>
       new UsageOverviewService(platformPool('usage-overview-api', 2), limits, usage),
   }],
-  exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService],
+  exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService, TenantLimitGate],
 })
 export class PlatformIdentityModule {}

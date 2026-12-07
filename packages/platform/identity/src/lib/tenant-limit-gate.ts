@@ -1,12 +1,13 @@
 import {
   type FeatureCheckResponse,
   type LimitCheckResponse,
+  type TenantFeatureErrorBody,
   type TenantLimitErrorBody,
   featureDisabledMessage,
   limitFeature,
   limitResource,
 } from '@enterprise-platform/contracts-tenancy';
-import { BadRequestException, HttpException, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, Logger } from '@nestjs/common';
 import { evaluateLimitCheck, withCustomMessage } from './tenant-limit-check.js';
 import { resolveEffectiveFeatures, resolveEffectiveLimits, type TenantLimitsService } from './tenant-limits.js';
 import type { TenantUsageService } from './tenant-usage.js';
@@ -66,6 +67,28 @@ export class TenantLimitGate {
       message: result.message ?? 'Đã vượt hạn mức của gói hiện tại.',
     };
     throw new HttpException(body, 402);
+  }
+
+  /**
+   * Dùng trong chính Platform: ném HTTP 403 `TenantFeatureErrorBody` (`TENANT_FEATURE_DISABLED`) khi tính năng bị tắt cho tenant.
+   * Lỗi đọc cấu hình thì cho qua và ghi cảnh báo (fail open, như `assertWithin`).
+   */
+  async assertFeature(tenantId: string, featureKey: string): Promise<void> {
+    let result: FeatureCheckResponse | null;
+    try {
+      result = await this.feature(tenantId, featureKey);
+    } catch (error) {
+      this.logger.warn(`Không kiểm được tính năng ${featureKey} của tenant ${tenantId}, cho qua: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    if (!result || result.enabled) return;
+    const body: TenantFeatureErrorBody = {
+      statusCode: 403,
+      code: 'TENANT_FEATURE_DISABLED',
+      featureKey,
+      message: result.message ?? 'Tính năng này chưa được bật cho gói của bạn.',
+    };
+    throw new ForbiddenException(body);
   }
 
   /** `null` khi tenant không tồn tại. */

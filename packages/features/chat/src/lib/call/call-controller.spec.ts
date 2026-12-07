@@ -868,7 +868,7 @@ describe('CallController: ghi âm (chỉ trên máy người ghi)', () => {
     }
   }
 
-  function withRecording(results: RecordingSaveResult[] = ['saved'], options: { failStart?: boolean; size?: number } = {}) {
+  function withRecording(results: RecordingSaveResult[] = ['saved'], options: { failStart?: boolean; size?: number; api?: Partial<CallApi> } = {}) {
     const recorders: FakeRecorder[] = [];
     const saves: { name: string; mime: string; ext: string; size: number }[] = [];
     const deps: RecordingDeps = {
@@ -884,7 +884,7 @@ describe('CallController: ghi âm (chỉ trên máy người ghi)', () => {
         return results.shift() ?? 'saved';
       },
     };
-    const ctx = setup({}, undefined, deps);
+    const ctx = setup(options.api ?? {}, undefined, deps);
     return { ...ctx, recorders, saves };
   }
 
@@ -979,6 +979,29 @@ describe('CallController: ghi âm (chỉ trên máy người ghi)', () => {
     expect(ctx.controller.getSnapshot().recordingSave?.step).toBe('choose');
     await ctx.controller.saveRecording();
     expect(ctx.controller.getSnapshot().recordingSave).toBeNull();
+  });
+
+  it('gói tắt ghi âm: máy chủ từ chối thì báo đúng thông báo của máy chủ, không ghi, cuộc gọi vẫn chạy', async () => {
+    const authorizeRecording = jest.fn().mockRejectedValue(new Error('Ghi âm chưa bật cho gói của bạn. Liên hệ nâng gói.'));
+    const ctx = withRecording(['saved'], { api: { authorizeRecording } });
+    await inCall(ctx);
+    await ctx.controller.startRecording();
+    expect(authorizeRecording).toHaveBeenCalledTimes(1);
+    expect(ctx.recorders).toHaveLength(0);
+    expect(ctx.controller.getSnapshot().recording.status).toBe('idle');
+    expect(ctx.controller.getSnapshot().error).toBe('Ghi âm chưa bật cho gói của bạn. Liên hệ nâng gói.');
+    expect(ctx.controller.getSnapshot().phase).toBe('in-call');
+  });
+
+  it('máy chủ cho ghi (hoặc chưa có đường dẫn kiểm tra): ghi như cũ', async () => {
+    const authorizeRecording = jest.fn().mockResolvedValue(undefined);
+    for (const api of [{ authorizeRecording }, {}]) {
+      const ctx = withRecording(['saved'], { api });
+      await inCall(ctx);
+      await ctx.controller.startRecording();
+      expect(ctx.controller.getSnapshot().recording.status).toBe('recording');
+    }
+    expect(authorizeRecording).toHaveBeenCalledWith(expect.any(String));
   });
 
   it('lỗi khi bắt đầu: báo "Không ghi âm được", cuộc gọi vẫn chạy; đang chờ lưu thì chưa cho ghi tiếp', async () => {

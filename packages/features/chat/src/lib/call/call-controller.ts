@@ -907,6 +907,17 @@ export class CallController {
     if (!this.room || s.phase !== 'in-call' || s.recording.status !== 'idle') return;
     if (s.recordingSave) return this.fail('Hãy lưu hoặc bỏ bản ghi âm trước rồi mới ghi tiếp.');
     this.recordingEvent({ type: 'start' });
+    // Gói của công ty có thể tắt ghi âm: hỏi máy chủ trước khi bắt đầu ghi.
+    const recordingCallId = s.call?.callId;
+    if (recordingCallId && this.deps.api.authorizeRecording) {
+      try {
+        await this.deps.api.authorizeRecording(recordingCallId);
+      } catch (error) {
+        this.recordingEvent({ type: 'failed' });
+        return this.fail((error as Error)?.message || 'Tính năng ghi âm chưa được bật cho gói của bạn.');
+      }
+      if (this.disposed) return;
+    }
     let recorder: RecorderHandle;
     try {
       recorder = deps.create(
