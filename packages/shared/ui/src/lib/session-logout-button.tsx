@@ -55,12 +55,27 @@ async function stopBrowserPush(csrfToken: string): Promise<void> {
   }
 }
 
+/** Xoá nháp tin nhắn chat chưa gửi (tiền tố của `chat-draft.ts` trong features/chat): không để lại sau khi đăng xuất. */
+function clearChatDrafts(): void {
+  try {
+    const drafts: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith('ep-chat-draft:')) drafts.push(key);
+    }
+    for (const key of drafts) window.localStorage.removeItem(key);
+  } catch {
+    // Bộ nhớ cục bộ bị chặn.
+  }
+}
+
 /**
  * Kết thúc phiên hiện tại bằng CSRF token hiện hành. Nếu access token đã hết
  * hạn nhưng refresh session còn hiệu lực, làm mới token một lần để server có
  * thể xác định và thu hồi đúng phiên.
  */
 export async function revokeSession(): Promise<void> {
+  clearChatDrafts();
   const initialCsrf = cookie('ep_csrf');
   if (!initialCsrf) throw new Error('Không tìm thấy CSRF token. Vui lòng tải lại trang.');
   await stopBrowserPush(initialCsrf);

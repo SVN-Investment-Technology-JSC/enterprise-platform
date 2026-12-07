@@ -649,6 +649,13 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           ariaLabel="Nhập tin nhắn trao đổi công việc"
           blockSendOnFileError
           onDiscardUpload={(attachment) => discardWorkUploads([attachment.id])}
+          draftKind="work"
+          onRestoreContext={(context) => {
+            if (context.editing) {
+              setReplyTo(null);
+              setEditing(context.editing);
+            } else setReplyTo(context.replyTo);
+          }}
         />
       </section>
 

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from '@enterprise-platform/shared-ui';
+import { chatDraftStoreFor, resetChatDraftStores } from './chat-draft-react';
 import { fold } from './chat-model';
 import { WorkInboxList } from './work-inbox-list';
 import type { WorkInboxItem, WorkInboxPage, WorkInboxPageQuery } from './work-chat-types';
@@ -116,6 +117,8 @@ const make = (over: Partial<WorkInboxItem>): WorkInboxItem => ({
 });
 
 beforeEach(() => {
+  window.localStorage.clear();
+  resetChatDraftStores();
   jest.clearAllMocks();
   mockWorkDetail = undefined;
   mockUnread = { total: 0, mentions: 0, channels: 0 };
@@ -470,3 +473,18 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
   });
 });
 
+
+describe('WorkInboxList: nháp chưa gửi', () => {
+  it('kênh có nháp hiện "Chưa gửi" và nội dung nháp; kênh đang mở (w2) không hiện', async () => {
+    const store = chatDraftStoreFor(ME);
+    store.write('work', 'w1', { text: 'soạn dở cho việc', mentions: [], message: null });
+    store.write('work', 'w2', { text: 'đang mở', mentions: [], message: null });
+    await mount();
+    const first = screen.getByText('CV045 · Thanh toán vé máy bay').closest('button') as HTMLElement;
+    expect(within(first).getByText('Chưa gửi')).toBeTruthy();
+    expect(within(first).getByText('soạn dở cho việc')).toBeTruthy();
+    const second = screen.getByText('CV292 · Tạm ứng dầu').closest('button') as HTMLElement;
+    expect(within(second).queryByText('Chưa gửi')).toBeNull();
+    expect(within(second).getByText('Bạn: Em đã gửi')).toBeTruthy();
+  });
+});
