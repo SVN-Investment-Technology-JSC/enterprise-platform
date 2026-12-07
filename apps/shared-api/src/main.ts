@@ -1,3 +1,4 @@
+import { createCaseSensitiveExpressAdapter } from '@enterprise-platform/platform-module-access';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -20,7 +21,9 @@ function bodyOf(pattern: RegExp) {
 
 async function bootstrap() {
   try { process.loadEnvFile?.('.env'); } catch { /* environment can be injected by the runtime */ }
-  const app = await NestFactory.create<NestExpressApplication>(SharedApiModule, { bodyParser: false });
+  const app = await NestFactory.create<NestExpressApplication>(SharedApiModule, createCaseSensitiveExpressAdapter(), {
+    bodyParser: false,
+  });
   app.useBodyParser('json', { type: bodyOf(/^application\/json\s*(;|$)/i) });
   app.useBodyParser('urlencoded', { extended: true, type: bodyOf(/^application\/x-www-form-urlencoded\s*(;|$)/i) });
   app.use(cookieParser());

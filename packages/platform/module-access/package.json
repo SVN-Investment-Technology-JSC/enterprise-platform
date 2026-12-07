@@ -24,6 +24,8 @@
     "@enterprise-platform/contracts-identity": "workspace:*",
     "@enterprise-platform/contracts-tenancy": "workspace:*",
     "@nestjs/common": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "express": "^5.2.1",
     "jose": "^6.2.9"
   },
   "devDependencies": {
