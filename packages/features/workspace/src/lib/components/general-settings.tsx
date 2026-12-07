@@ -4,6 +4,7 @@ import {
   DEFAULT_PROJECT_TASK_TITLES,
   DEFAULT_PROJECT_PROGRESS_METHOD,
   DEFAULT_PROCEDURE_LINK_SETTINGS,
+  type AutoProjectUnit,
   type ChatOnArchivedPolicy,
   type ProcedureLinkSettings,
   type ProgressReportCompleteStatus,
@@ -18,6 +19,7 @@ import { PROGRESS_METHOD_INFO, PROGRESS_METHOD_ORDER } from '../project-progress
 import * as api from '../workspace-api';
 import styles from '../workspace.module.scss';
 import { Button } from '../ui/button';
+import { AutoProjectUnitsEditor } from './auto-project-units-editor';
 import { ProcedureLinkSettingsCard } from './procedure-link-settings-card';
 import { TaskTitleListEditor } from './task-title-list-editor';
 
@@ -171,6 +173,7 @@ interface Draft {
   readonly reopenProject: ReopenProjectPolicy;
   readonly chatOnArchived: ChatOnArchivedPolicy;
   readonly procedureLink: ProcedureLinkSettings;
+  readonly autoProjectUnits: readonly AutoProjectUnit[];
 }
 
 const draftOf = (settings: Settings): Draft => ({
@@ -184,11 +187,16 @@ const draftOf = (settings: Settings): Draft => ({
   reopenProject: settings.reopenProject,
   chatOnArchived: settings.chatOnArchived,
   procedureLink: { ...DEFAULT_PROCEDURE_LINK_SETTINGS, ...settings.procedureLink },
+  autoProjectUnits: (settings.autoProjectUnits ?? []).map((unit) => ({ ...unit })),
 });
 
 /** Danh sách tên đã làm sạch như server sẽ lưu: bỏ dòng trống, bỏ khoảng trắng thừa. */
 const cleanTitles = (titles: readonly string[]): string[] =>
   titles.map((title) => title.replace(/\s+/g, ' ').trim()).filter(Boolean);
+
+/** Danh sách phòng ban như server sẽ lưu: bỏ dòng chưa chọn phòng ban hoặc chưa chọn vai. */
+const cleanUnits = (units: readonly AutoProjectUnit[]): AutoProjectUnit[] =>
+  units.filter((unit) => unit.unitId && unit.projectRoleId).map((unit) => ({ ...unit }));
 
 /**
  * Cấu hình chung: những lựa chọn có từ hai khả năng trở lên và áp cho cả tenant, chia thẻ theo chủ đề.
@@ -237,6 +245,10 @@ export function GeneralSettings() {
     if (draft.autoArchive !== settings.autoArchive) changes.autoArchive = draft.autoArchive;
     if (draft.reopenProject !== settings.reopenProject) changes.reopenProject = draft.reopenProject;
     if (draft.chatOnArchived !== settings.chatOnArchived) changes.chatOnArchived = draft.chatOnArchived;
+    // Dòng chưa chọn phòng ban chưa tính là thay đổi (người dùng đang soạn); lưu sẽ bỏ chúng.
+    if (JSON.stringify(cleanUnits(draft.autoProjectUnits)) !== JSON.stringify(saved.autoProjectUnits)) {
+      changes.autoProjectUnits = cleanUnits(draft.autoProjectUnits);
+    }
     const changedLink: { -readonly [K in keyof ProcedureLinkSettings]?: ProcedureLinkSettings[K] } = {};
     for (const key of Object.keys(draft.procedureLink) as (keyof ProcedureLinkSettings)[]) {
       if (draft.procedureLink[key] !== saved.procedureLink[key]) {
@@ -324,6 +336,20 @@ export function GeneralSettings() {
                 Dùng mẫu gợi ý
               </Button>
             }
+          />
+        </div>
+        <div className={`${styles.gsRow} ${styles.gsRowStack}`}>
+          <div className={styles.gsRowText}>
+            <strong>Tự động thêm phòng ban vào dự án mới</strong>
+            <span>
+              Khi tạo dự án, nhân sự đang làm việc của các phòng ban này tự thành thành viên với vai trò đã chọn. Chỉ áp cho
+              dự án tạo từ nay về sau; dự án cũ và việc đổi phòng ban sau này không ảnh hưởng. Tối đa 300 người mỗi dự án.
+            </span>
+          </div>
+          <AutoProjectUnitsEditor
+            units={draft.autoProjectUnits}
+            disabled={locked}
+            onChange={(autoProjectUnits) => update({ autoProjectUnits })}
           />
         </div>
       </SettingsCard>

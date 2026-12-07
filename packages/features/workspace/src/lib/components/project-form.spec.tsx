@@ -23,7 +23,12 @@ jest.mock('../workspace-api', () => ({
   }),
   searchCrmCustomers: jest.fn().mockResolvedValue({ enabled: false, items: [] }),
   previewProjectCode: jest.fn().mockResolvedValue({ code: 'DA-001' }),
-  loadDirectory: jest.fn().mockResolvedValue({ people: [], degraded: false }),
+  // Danh bạ được giữ ở cấp module nên cả tệp dùng chung một cây tổ chức.
+  loadDirectory: jest.fn().mockResolvedValue({
+    people: [],
+    degraded: false,
+    orgNodes: [{ id: 'u-kt', name: 'Kế toán', kind: 'unit' }],
+  }),
   listProjectRoles: jest.fn().mockResolvedValue({ items: [], canEdit: false }),
   listTags: jest.fn().mockResolvedValue({ items: [] }),
   listRelatedObjectKinds: jest.fn(),
@@ -144,6 +149,22 @@ describe('ProjectForm: khách hàng bắt buộc', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tạo dự án' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Chọn khách hàng cho dự án.'));
     expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('form tạo báo trước phòng ban tenant cấu hình tự thêm; form sửa thì không', async () => {
+    mocked.loadProjectArchiveSettings.mockResolvedValue({
+      autoArchive: false,
+      defaultTasksEnabled: false,
+      defaultTaskTitles: [],
+      defaultProgressMethod: 'manual',
+      autoProjectUnits: [{ unitId: 'u-kt', projectRoleId: 'member', includeChildren: false }],
+    } as never);
+    const created = render(<ProjectForm open onClose={jest.fn()} onCreate={jest.fn()} onUpdate={jest.fn()} />);
+    expect(await screen.findByText('Sẽ tự thêm: Kế toán.')).toBeTruthy();
+    created.unmount();
+    render(<ProjectForm open project={PROJECT} onClose={jest.fn()} onCreate={jest.fn()} onUpdate={jest.fn()} />);
+    await screen.findByPlaceholderText(/Chọn khách hàng/);
+    expect(screen.queryByText(/Sẽ tự thêm/)).toBeNull();
   });
 
   it('sửa dự án cũ chưa có khách hàng cũng phải chọn khách hàng mới lưu được', async () => {

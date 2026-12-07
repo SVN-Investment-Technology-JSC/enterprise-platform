@@ -2,6 +2,7 @@
 
 import {
   PROJECT_STATUSES,
+  type AutoProjectUnit,
   type CreateProjectRequest,
   type CrmCustomerOption,
   type CustomerSummary,
@@ -187,6 +188,8 @@ export function ProjectForm({
   const [newMembers, setNewMembers] = useState<Array<{ userId: string; role: ProjectRole }>>([]);
   /** Công việc tạo sẵn cùng dự án (chỉ khi tạo): lấy mẫu của tenant nếu bật, người tạo thêm hoặc bớt được. */
   const [initialTasks, setInitialTasks] = useState<string[]>([]);
+  /** Phòng ban tenant cấu hình tự thêm vào dự án mới; chỉ để báo trước cho người tạo. */
+  const [autoUnits, setAutoUnits] = useState<readonly AutoProjectUnit[]>([]);
   /** Đã biết cấu hình của tenant; chưa biết thì để server tự quyết khi gửi. */
   const [templateLoaded, setTemplateLoaded] = useState(false);
   /** Người dùng đã tự sửa danh sách: mẫu tải về chậm không được ghi đè. */
@@ -227,6 +230,7 @@ export function ProjectForm({
     tasksTouched.current = false;
     methodTouched.current = false;
     setInitialTasks([]);
+    setAutoUnits([]);
     setTemplateLoaded(false);
     loadProjectArchiveSettings()
       .then((settings) => {
@@ -234,6 +238,7 @@ export function ProjectForm({
         if (!tasksTouched.current) setInitialTasks(settings.defaultTasksEnabled ? [...settings.defaultTaskTitles] : []);
         // Dự án mới theo cách tính mặc định của tenant, trừ khi người tạo đã tự chọn trong lúc chờ tải.
         if (!methodTouched.current) setForm((current) => ({ ...current, progressMethod: settings.defaultProgressMethod }));
+        setAutoUnits(settings.autoProjectUnits ?? []);
         setTemplateLoaded(true);
       })
       // Không đọc được cấu hình: coi như không có mẫu để danh sách thấy trên màn và danh sách gửi đi là một.
@@ -286,6 +291,11 @@ export function ProjectForm({
 
   /** Phòng ban chọn được: các đơn vị trên cây tổ chức, kèm đường dẫn đơn vị cha. */
   const unitOptions = useMemo(() => orgUnitOptions(directory.orgNodes), [directory.orgNodes]);
+  /** Tên các phòng ban sẽ tự thêm vào dự án mới; phòng ban không còn trên cây thì bỏ khỏi dòng báo. */
+  const autoUnitNames = useMemo(() => {
+    const names = new Map(directory.orgNodes.map((node) => [node.id, node.name]));
+    return autoUnits.map((unit) => names.get(unit.unitId)).filter((name): name is string => Boolean(name));
+  }, [autoUnits, directory.orgNodes]);
 
   // Nạp lại mỗi lần mở, nếu không hộp thoại sẽ còn giữ giá trị của lần trước.
   useEffect(() => {
@@ -851,6 +861,10 @@ export function ProjectForm({
             }}
           />
         </Field>
+      )}
+
+      {project || autoUnitNames.length === 0 ? null : (
+        <p className={styles.fieldHint}>Sẽ tự thêm: {autoUnitNames.join(', ')}.</p>
       )}
 
       {/*
