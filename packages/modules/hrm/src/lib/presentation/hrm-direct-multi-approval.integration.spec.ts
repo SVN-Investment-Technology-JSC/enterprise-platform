@@ -62,10 +62,13 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
   const policy = new HrmApprovalPolicyService(fakeOrgScope([]));
   const who = (userId: string, permissions: string[] = []) => ({ pool, tenantId, principal: { userId, permissions } });
   /** Đúng thứ tự ở controller: kiểm phạm vi rồi ghi lượt duyệt. */
-  const approve = async (userId: string, requestId: string, permissions: string[] = []) => {
+  const gateFor = async (userId: string, requestId: string, permissions: string[] = []) => {
     await policy.assertCanDecide(who(userId, permissions), requestId, 'leave', 'approve');
     return recordDirectApprovalFor(policy, who(userId, permissions), requestId, 'leave');
   };
+  /** Kết quả "còn chờ người khác" (null: đủ lượt, nơi gọi chốt đơn). */
+  const approve = async (userId: string, requestId: string, permissions: string[] = []) =>
+    (await gateFor(userId, requestId, permissions)).partial;
   const statusOf = async (requestId: string) =>
     (await directApprovalSummaries(pool, tenantId, 'leave', user.h)).find((item) => item.requestId === requestId);
 
@@ -186,6 +189,23 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
     expect(await approve(user.x, leave)).toBeNull();
     const rows = await q(`SELECT slot FROM hrm_schema.direct_approval_decisions WHERE request_id=$1 ORDER BY slot`, [leave]);
     expect(rows.map((row) => row.slot)).toEqual(['FALLBACK', 'PRIMARY']);
+  });
+
+  it('bước chốt đơn lỗi: hoàn tác đúng lượt vừa ghi, đơn quay về 1/2 và người đó duyệt lại được', async () => {
+    await allMode();
+    const leave = await mk();
+    expect((await approve(user.h, leave))?.data.partial).toBe(true);
+    const gate = await gateFor(user.x, leave);
+    expect(gate.partial).toBeNull();
+    await expect(gate.run(async () => Promise.reject(new Error('chặn khi chốt')))).rejects.toThrow('chặn khi chốt');
+    const rows = await q(`SELECT slot, user_id FROM hrm_schema.direct_approval_decisions WHERE request_id=$1`, [leave]);
+    expect(rows).toEqual([{ slot: 'PRIMARY', user_id: user.h }]);
+    expect(await statusOf(leave)).toMatchObject({ approvedCount: 1, requiredCount: 2 });
+    // Lần sau chốt được thì đơn đủ lượt như bình thường.
+    const retry = await gateFor(user.x, leave);
+    expect(retry.partial).toBeNull();
+    await expect(retry.run(async () => 'xong')).resolves.toBe('xong');
+    expect(await q(`SELECT 1 FROM hrm_schema.direct_approval_decisions WHERE request_id=$1`, [leave])).toHaveLength(2);
   });
 
   it('hai người bấm cùng lúc: cả hai lượt được ghi, đúng một người làm đơn đủ', async () => {
