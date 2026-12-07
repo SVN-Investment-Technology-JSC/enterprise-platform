@@ -1,15 +1,13 @@
 'use client';
 
 import type { TenantOwnLimitsView } from '@enterprise-platform/contracts-tenancy';
+import { SupportContactPanel } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { loadOwnLimits } from './plan-limits-client';
 import {
-  CONTACT_UPGRADE_TEXT,
   sortRows,
   toResourceRows,
-  trialDaysLeft,
   trialText,
-  upgradeContactEmail,
   visibleFeatures,
   type LimitTone,
   type PlanResourceRow,
@@ -84,9 +82,10 @@ export function PlanLimitsWorkspace() {
 export function PlanLimitsView({ view }: { view: TenantOwnLimitsView }) {
   const rows = useMemo(() => toResourceRows(view), [view]);
   const features = useMemo(() => visibleFeatures(view), [view]);
-  const trial = trialText(view.trialEndsAt);
-  const trialDays = trialDaysLeft(view.trialEndsAt);
-  const email = upgradeContactEmail();
+  const expired = view.subscriptionState === 'trial_expired';
+  const showTrial = view.subscriptionState === 'trial' || expired;
+  const trial = !showTrial ? null : expired ? 'Đã hết hạn dùng thử' : trialText(view.trialEndsAt, new Date(), view.daysLeft);
+  const trialDays = view.daysLeft ?? null;
 
   return (
     <div className="space-y-4">
@@ -100,19 +99,11 @@ export function PlanLimitsView({ view }: { view: TenantOwnLimitsView }) {
         {trial ? (
           <span
             data-testid="plan-trial"
-            className={`rounded-full px-3 py-1 text-[13px] font-semibold ${trialDays !== null && trialDays <= 7 ? 'bg-amber-50 text-amber-800' : 'bg-blue-50 text-blue-700'}`}
+            className={`rounded-full px-3 py-1 text-[13px] font-semibold ${expired ? 'bg-red-50 text-red-700' : trialDays !== null && trialDays <= 7 ? 'bg-amber-50 text-amber-800' : 'bg-blue-50 text-blue-700'}`}
           >
             {trial}
           </span>
         ) : null}
-        <div className="ml-auto text-[13px] text-slate-600">
-          {CONTACT_UPGRADE_TEXT}{' '}
-          {email ? (
-            <a className="font-semibold text-[#1d4ed8] hover:underline" href={`mailto:${email}?subject=${encodeURIComponent('Nâng gói dịch vụ')}`}>
-              Liên hệ nâng gói
-            </a>
-          ) : null}
-        </div>
       </section>
 
       <section className="overflow-hidden rounded-lg border border-[#e5e7eb] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
@@ -142,6 +133,13 @@ export function PlanLimitsView({ view }: { view: TenantOwnLimitsView }) {
           </ul>
         </section>
       ) : null}
+      <section className="overflow-hidden rounded-lg border border-[#e5e7eb] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)]" data-testid="plan-contact">
+        <h2 className="border-b border-[#eef0f3] px-4 py-2.5 text-[14px] font-bold text-slate-900">Liên hệ nâng gói</h2>
+        <div className="flex max-w-xl flex-col gap-3 p-4 text-[14px]">
+          <p className="text-slate-600">Cần thêm hạn mức, tính năng hoặc gia hạn gói? Liên hệ quản trị hệ thống theo thông tin dưới đây.</p>
+          <SupportContactPanel contact={view.contact} />
+        </div>
+      </section>
     </div>
   );
 }

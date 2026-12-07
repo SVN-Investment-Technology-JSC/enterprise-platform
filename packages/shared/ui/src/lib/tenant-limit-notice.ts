@@ -11,8 +11,6 @@ export const TENANT_LIMIT_BLOCKED_EVENT = 'ep-tenant-limit:blocked';
 /** Trang tenant admin xem gói và hạn mức của công ty. */
 export const TENANT_PLAN_PATH = '/plan';
 
-export const TENANT_LIMIT_HINT = 'Liên hệ quản trị để nâng gói.';
-
 export interface TenantLimitNotice {
   readonly kind: 'limit' | 'feature';
   readonly status: 402 | 403;
@@ -52,15 +50,6 @@ export function parseTenantLimitError(status: number, body: unknown): TenantLimi
     };
   }
   return null;
-}
-
-export function tenantLimitToastTitle(notice: TenantLimitNotice): string {
-  return notice.kind === 'limit' ? 'Đã hết hạn mức của gói' : 'Tính năng chưa được bật cho công ty';
-}
-
-/** Khoá để gộp các thông báo trùng (một form gửi lại nhiều lần chỉ hiện một thông báo). */
-export function tenantLimitToastId(notice: TenantLimitNotice): string {
-  return `tenant-limit:${notice.code}:${notice.resourceKey ?? notice.featureKey ?? ''}`;
 }
 
 /** Quản trị tenant mới được mở trang Gói & hạn mức. */

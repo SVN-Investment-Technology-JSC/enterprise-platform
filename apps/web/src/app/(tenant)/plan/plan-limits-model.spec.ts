@@ -5,13 +5,14 @@ import {
   isFeatureVisible,
   isResourceVisible,
   planAlerts,
+  planBannerItems,
+  TRIAL_EXPIRED_NOTICE,
   resourceTone,
   sortRows,
   toResourceRow,
   toResourceRows,
   trialDaysLeft,
   trialText,
-  upgradeContactEmail,
   usagePercent,
   visibleFeatures,
 } from './plan-limits-model';
@@ -168,11 +169,29 @@ describe('sortRows', () => {
   });
 });
 
-describe('upgradeContactEmail', () => {
-  it('chỉ nhận email hợp lệ do triển khai cấu hình', () => {
-    expect(upgradeContactEmail(undefined)).toBeNull();
-    expect(upgradeContactEmail('  ')).toBeNull();
-    expect(upgradeContactEmail('khong hop le')).toBeNull();
-    expect(upgradeContactEmail(' ql@congty.vn ')).toBe('ql@congty.vn');
+describe('planBannerItems', () => {
+  const nearLimit = [res({ resourceKey: 'active_users', label: 'Người dùng', limitValue: 10, used: 9 })];
+
+  it('hết dùng thử: có dải nặng, kèm dải hạn mức nếu có', () => {
+    const items = planBannerItems({ subscriptionState: 'trial_expired', resources: nearLimit });
+    expect(items.map((item) => item.id)).toEqual(['trial_expired', 'limits']);
+    expect(items[0]).toMatchObject({ severe: true, text: TRIAL_EXPIRED_NOTICE });
+    expect(items[1].severe).toBe(false);
+  });
+
+  it('đang dùng thử hoặc gói chính thức và dưới 80%: không có dải nào', () => {
+    expect(planBannerItems({ subscriptionState: 'trial', resources: [] })).toEqual([]);
+    expect(planBannerItems({ subscriptionState: 'active', resources: [res({ resourceKey: 'active_users', used: 1 })] })).toEqual([]);
+  });
+
+  it('hết dùng thử không nói là bị chặn', () => {
+    expect(TRIAL_EXPIRED_NOTICE).toContain('vẫn dùng được bình thường');
+  });
+});
+
+describe('trialText ưu tiên số ngày của máy chủ', () => {
+  it('dùng daysLeft khi có', () => {
+    expect(trialText('2026-12-17T05:00:00Z', new Date('2026-12-07T05:00:00Z'), 3)).toBe('Dùng thử còn 3 ngày');
+    expect(trialText(null, new Date(), 0)).toBe('Đã hết hạn dùng thử');
   });
 });

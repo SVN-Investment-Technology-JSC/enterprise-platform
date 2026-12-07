@@ -8,6 +8,8 @@ export * from './lib/sonner';
 export * from './lib/auth-fetch';
 export * from './lib/tenant-limit-notice';
 export * from './lib/tenant-limit-notifier';
+export * from './lib/support-contact';
+export * from './lib/support-contact-dialog';
 export * from './lib/session-keep-alive';
 export * from './lib/notification-client';
 export * from './lib/notification-center';

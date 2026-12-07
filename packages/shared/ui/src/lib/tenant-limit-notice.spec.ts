@@ -4,8 +4,6 @@ import {
   parseTenantLimitError,
   reportTenantLimitResponse,
   TENANT_LIMIT_BLOCKED_EVENT,
-  tenantLimitToastId,
-  tenantLimitToastTitle,
   type TenantLimitNotice,
 } from './tenant-limit-notice';
 
@@ -69,20 +67,7 @@ describe('parseTenantLimitError', () => {
   });
 });
 
-describe('tiêu đề, khoá gộp và quyền mở trang gói', () => {
-  const limit = parseTenantLimitError(402, LIMIT_BODY) as TenantLimitNotice;
-  const feature = parseTenantLimitError(403, FEATURE_BODY) as TenantLimitNotice;
-
-  it('tiêu đề theo loại', () => {
-    expect(tenantLimitToastTitle(limit)).toBe('Đã hết hạn mức của gói');
-    expect(tenantLimitToastTitle(feature)).toBe('Tính năng chưa được bật cho công ty');
-  });
-
-  it('khoá gộp theo mã và tài nguyên/tính năng', () => {
-    expect(tenantLimitToastId(limit)).toBe('tenant-limit:TENANT_LIMIT_EXCEEDED:active_users');
-    expect(tenantLimitToastId(feature)).toBe('tenant-limit:TENANT_FEATURE_DISABLED:feature.video_call');
-  });
-
+describe('quyền mở trang gói', () => {
   it('chỉ quản trị tenant mở được trang gói', () => {
     expect(canOpenPlanPage({ kind: 'tenant-user', permissions: ['tenant.manage'] })).toBe(true);
     expect(canOpenPlanPage({ kind: 'tenant-user', permissions: ['core.users.read'] })).toBe(false);

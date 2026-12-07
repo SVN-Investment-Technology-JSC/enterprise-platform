@@ -30,8 +30,6 @@ export interface PlanResourceRow {
 export type PlanSortKey = 'label' | 'percent' | 'used';
 export type SortDirection = 'asc' | 'desc';
 
-export const CONTACT_UPGRADE_TEXT = 'Liên hệ quản trị hệ thống để nâng gói hoặc mua thêm.';
-
 /** Số kiểu Việt Nam, tối đa 2 chữ số thập phân (dung lượng GB có thể lẻ). */
 export function formatAmount(value: number): string {
   return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(value);
@@ -118,8 +116,9 @@ export function trialDaysLeft(trialEndsAt: string | null, now: Date = new Date()
   return Math.ceil(diff / 86_400_000);
 }
 
-export function trialText(trialEndsAt: string | null, now: Date = new Date()): string | null {
-  const days = trialDaysLeft(trialEndsAt, now);
+export function trialText(trialEndsAt: string | null, now: Date = new Date(), daysLeft?: number | null): string | null {
+  // Ưu tiên số ngày do máy chủ tính (cùng một đồng hồ cho mọi nơi hiển thị).
+  const days = daysLeft !== undefined && daysLeft !== null ? daysLeft : trialDaysLeft(trialEndsAt, now);
   if (days === null) return null;
   if (days === 0) return 'Đã hết hạn dùng thử';
   return `Dùng thử còn ${days} ngày`;
@@ -141,8 +140,22 @@ export function sortRows(rows: readonly PlanResourceRow[], key: PlanSortKey, dir
   });
 }
 
-/** Email liên hệ nâng gói do triển khai cấu hình (không bịa sẵn); chưa cấu hình thì `null`. */
-export function upgradeContactEmail(raw: string | undefined = process.env.NEXT_PUBLIC_UPGRADE_CONTACT_EMAIL): string | null {
-  const value = raw?.trim();
-  return value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value : null;
+export const TRIAL_EXPIRED_NOTICE =
+  'Thời gian dùng thử của công ty đã kết thúc. Hệ thống vẫn dùng được bình thường; hãy liên hệ quản trị để chuyển sang gói chính thức.';
+
+export interface PlanBannerItem {
+  readonly id: 'trial_expired' | 'limits';
+  readonly text: string;
+  readonly severe: boolean;
+}
+
+/** Các dải cảnh báo ở Trang chủ quản trị: hết dùng thử và/hoặc tài nguyên từ 80% hoặc đã hết. Rỗng thì không hiện gì. */
+export function planBannerItems(
+  view: Pick<TenantOwnLimitsView, 'resources'> & Partial<Pick<TenantOwnLimitsView, 'subscriptionState'>>,
+): PlanBannerItem[] {
+  const items: PlanBannerItem[] = [];
+  if (view.subscriptionState === 'trial_expired') items.push({ id: 'trial_expired', text: TRIAL_EXPIRED_NOTICE, severe: true });
+  const summary = alertSummary(planAlerts(view));
+  if (summary) items.push({ id: 'limits', text: summary.text, severe: summary.severe });
+  return items;
 }

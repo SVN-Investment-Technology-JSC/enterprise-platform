@@ -4,13 +4,25 @@ import { PlanLimitBanner } from './plan-limit-banner';
 import { loadOwnLimits, resetOwnLimitsCache } from './plan-limits-client';
 import { PlanLimitsWorkspace } from './plan-limits-workspace';
 
-jest.mock('@enterprise-platform/shared-ui', () => ({ authFetch: jest.fn() }));
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  authFetch: jest.fn(),
+  openSupportContactDialog: jest.fn(),
+  SupportContactPanel: ({ contact }: { contact: { phone?: string | null } | null }) => (
+    <div data-testid="contact-panel">{contact?.phone ?? 'chưa cấu hình'}</div>
+  ),
+}));
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { authFetch } = require('@enterprise-platform/shared-ui') as { authFetch: jest.Mock };
+const { authFetch, openSupportContactDialog } = require('@enterprise-platform/shared-ui') as {
+  authFetch: jest.Mock;
+  openSupportContactDialog: jest.Mock;
+};
 
 const VIEW: TenantOwnLimitsView = {
   planName: 'Gói Khởi nghiệp',
   trialEndsAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+  daysLeft: 5,
+  subscriptionState: 'trial',
+  contact: { displayName: 'Hỗ trợ', phone: '0909123456', email: null, zalo: null, website: null, workingHours: null, message: null, updatedAt: null },
   resources: [
     { resourceKey: 'active_users', label: 'Người dùng đang hoạt động', unit: 'người dùng', period: 'total', mode: 'limited', limitValue: 10, used: 9, state: 'warning', enforcement: 'hard' },
     { resourceKey: 'projects_month', label: 'Dự án tạo mới mỗi tháng', unit: 'dự án / tháng', period: 'monthly', mode: 'limited', limitValue: 4, used: 4, state: 'exceeded', enforcement: 'hard' },
@@ -56,7 +68,7 @@ describe('PlanLimitsWorkspace', () => {
     expect((screen.getByTestId('feature-feature.video_call')).textContent).toContain('Đang bật');
     expect((screen.getByTestId('feature-feature.call_recording')).textContent).toContain('Chưa bật');
     expect(screen.queryByTestId('feature-feature.api_access')).toBeNull();
-    expect(screen.getByText(/liên hệ quản trị hệ thống/i)).toBeTruthy();
+    expect(screen.getByTestId('contact-panel').textContent).toBe('0909123456');
   });
 
   it('bấm tiêu đề cột để sắp xếp', async () => {
@@ -84,10 +96,21 @@ describe('PlanLimitBanner và cache', () => {
   it('hiện dải cảnh báo nặng khi có tài nguyên đã hết', async () => {
     respond(VIEW);
     render(<PlanLimitBanner />);
-    const banner = await screen.findByTestId('plan-limit-banner');
+    const banner = await screen.findByTestId('plan-banner-limits');
     expect((banner).getAttribute('data-severe')).toBe('true');
     expect((banner).textContent).toContain('Dự án tạo mới mỗi tháng: 4/4 (tháng này)');
     expect((screen.getByRole('link', { name: /Xem gói & hạn mức/ })).getAttribute('href')).toBe('/plan');
+  });
+
+  it('hết dùng thử: có dải cảnh báo và nút mở hộp thoại liên hệ với thông tin sẵn có, không chặn gì', async () => {
+    respond({ ...VIEW, subscriptionState: 'trial_expired', daysLeft: 0, resources: [] });
+    render(<PlanLimitBanner />);
+    const banner = await screen.findByTestId('plan-banner-trial_expired');
+    expect(banner.textContent).toContain('vẫn dùng được bình thường');
+    fireEvent.click(within(banner).getByRole('button', { name: 'Liên hệ quản trị' }));
+    expect(openSupportContactDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ context: 'trial_expired', contact: VIEW.contact }),
+    );
   });
 
   it('không hiện gì khi mọi thứ dưới 80% hoặc khi lỗi', async () => {

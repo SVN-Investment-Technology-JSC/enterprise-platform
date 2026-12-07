@@ -366,6 +366,7 @@ export interface TenantLimitsAdminView {
     readonly planName: string | null;
     readonly status: string;
     readonly trialEndsAt: string | null;
+    readonly subscriptionState: SubscriptionState;
   };
   readonly resources: readonly TenantLimitRow[];
   readonly features: readonly TenantFeatureRow[];
@@ -455,10 +456,40 @@ export interface SavePlanRequest {
   readonly features: readonly { readonly featureKey: string; readonly enabled: boolean }[];
 }
 
+/**
+ * Thông tin liên hệ quản trị nền tảng do super admin nhập (một bộ chung cho mọi công ty). Giao diện công ty hiện bảng
+ * "Liên hệ quản trị" với thông tin này khi hết hạn dùng thử, hết hạn mức hoặc tính năng bị tắt. Mọi trường tuỳ chọn.
+ */
+export interface PlatformSupportContact {
+  readonly displayName: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly zalo: string | null;
+  readonly website: string | null;
+  readonly workingHours: string | null;
+  readonly message: string | null;
+  readonly updatedAt: string | null;
+}
+
+/** Thân `PUT /api/platform/v1/platform-settings/support-contact`; chuỗi rỗng hoặc `null` = xoá trường. */
+export type SetPlatformSupportContactRequest = Partial<Omit<PlatformSupportContact, 'updatedAt'>>;
+
+/**
+ * Trạng thái đăng ký gói của tenant: `none` chưa gắn gói; `active` đang dùng; `trial` đang dùng thử (còn hạn);
+ * `trial_expired` hết hạn dùng thử. `trial_expired` CHỈ để hiển thị/cảnh báo, không tự chặn thêm: super admin tự đặt
+ * hạn mức hoặc chuyển gói.
+ */
+export type SubscriptionState = 'none' | 'active' | 'trial' | 'trial_expired';
+
 /** Tenant admin xem hạn mức và mức dùng của chính công ty mình (chỉ đọc). */
 export interface TenantOwnLimitsView {
   readonly planName: string | null;
   readonly trialEndsAt: string | null;
+  /** Số ngày còn lại của dùng thử (làm tròn lên, tối thiểu 0); `null` khi không dùng thử. */
+  readonly daysLeft: number | null;
+  readonly subscriptionState: SubscriptionState;
+  /** Thông tin liên hệ quản trị để hiện khi bị chặn hoặc hết dùng thử. */
+  readonly contact: PlatformSupportContact;
   readonly resources: readonly {
     readonly resourceKey: string;
     readonly label: string;
