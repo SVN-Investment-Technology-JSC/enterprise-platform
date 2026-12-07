@@ -1,12 +1,9 @@
 import { LoginForm } from '../_components/login-form';
+import { loadLoginTheme } from '../_components/login/load-login-theme';
 
-export default function TenantLoginPage() {
-  return (
-    <LoginForm
-      portal="tenant"
-      eyebrow="Đăng nhập doanh nghiệp"
-      title="Không gian làm việc"
-      assistantInvite
-    />
-  );
+/** Trang đăng nhập chung: giao diện đọc từ cấu hình của nền tảng ở mỗi lần mở, nên luôn là trang động. */
+export const dynamic = 'force-dynamic';
+
+export default async function TenantLoginPage() {
+  return <LoginForm portal="tenant" assistantInvite theme={await loadLoginTheme()} />;
 }
