@@ -253,6 +253,26 @@ export interface EffectiveLimit {
   readonly expiresAt: string | null;
 }
 
+/** Tính năng đã giải quyết (ghi đè > gói > mặc định: bật). */
+export interface EffectiveFeature {
+  readonly featureKey: string;
+  readonly enabled: boolean;
+  readonly source: LimitSource;
+  /** Ghi đè hết hạn lúc này thì quay về gói / mặc định. */
+  readonly expiresAt: string | null;
+}
+
+/**
+ * Thân `GET /api/platform/internal/v1/tenant-limits/:tenantId`. `limits` giữ mọi trường của `TenantResourceLimit` cũ
+ * (resourceKey, limitValue, enforcement, source, planKey, addOnValue) nên phân hệ cũ đọc được như trước; chỉ khác là
+ * `limitValue` là `null` khi không giới hạn và `source` có thêm `override`.
+ */
+export interface TenantLimitsInternalResponse {
+  readonly tenantId: string;
+  readonly limits: readonly EffectiveLimit[];
+  readonly features: readonly EffectiveFeature[];
+}
+
 export interface TenantLimitUsage {
   readonly resourceKey: string;
   readonly used: number;
@@ -366,6 +386,7 @@ export interface TenantLimitsAdminView {
     readonly planName: string | null;
     readonly status: string;
     readonly trialEndsAt: string | null;
+    readonly subscriptionState: SubscriptionState;
   };
   readonly resources: readonly TenantLimitRow[];
   readonly features: readonly TenantFeatureRow[];
@@ -455,10 +476,40 @@ export interface SavePlanRequest {
   readonly features: readonly { readonly featureKey: string; readonly enabled: boolean }[];
 }
 
+/**
+ * Thông tin liên hệ quản trị nền tảng do super admin nhập (một bộ chung cho mọi công ty). Giao diện công ty hiện bảng
+ * "Liên hệ quản trị" với thông tin này khi hết hạn dùng thử, hết hạn mức hoặc tính năng bị tắt. Mọi trường tuỳ chọn.
+ */
+export interface PlatformSupportContact {
+  readonly displayName: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly zalo: string | null;
+  readonly website: string | null;
+  readonly workingHours: string | null;
+  readonly message: string | null;
+  readonly updatedAt: string | null;
+}
+
+/** Thân `PUT /api/platform/v1/platform-settings/support-contact`; chuỗi rỗng hoặc `null` = xoá trường. */
+export type SetPlatformSupportContactRequest = Partial<Omit<PlatformSupportContact, 'updatedAt'>>;
+
+/**
+ * Trạng thái đăng ký gói của tenant: `none` chưa gắn gói; `active` đang dùng; `trial` đang dùng thử (còn hạn);
+ * `trial_expired` hết hạn dùng thử. `trial_expired` CHỈ để hiển thị/cảnh báo, không tự chặn thêm: super admin tự đặt
+ * hạn mức hoặc chuyển gói.
+ */
+export type SubscriptionState = 'none' | 'active' | 'trial' | 'trial_expired';
+
 /** Tenant admin xem hạn mức và mức dùng của chính công ty mình (chỉ đọc). */
 export interface TenantOwnLimitsView {
   readonly planName: string | null;
   readonly trialEndsAt: string | null;
+  /** Số ngày còn lại của dùng thử (làm tròn lên, tối thiểu 0); `null` khi không dùng thử. */
+  readonly daysLeft: number | null;
+  readonly subscriptionState: SubscriptionState;
+  /** Thông tin liên hệ quản trị để hiện khi bị chặn hoặc hết dùng thử. */
+  readonly contact: PlatformSupportContact;
   readonly resources: readonly {
     readonly resourceKey: string;
     readonly label: string;
@@ -500,5 +551,21 @@ export function limitExceededMessage(
   return (
     `Công ty đã dùng ${used}/${limitValue ?? 0} ${definition.unit}${scope} (${definition.label}). ` +
     'Đã hết hạn mức của gói hiện tại; hãy liên hệ quản trị hệ thống để nâng gói hoặc mua thêm.'
+  );
+}
+
+/** Thông báo tiếng Việt khi gói không cho dùng tài nguyên này (chế độ `blocked`). */
+export function limitBlockedMessage(definition: Pick<LimitResourceDefinition, 'label'>): string {
+  return (
+    `Gói hiện tại của công ty không bao gồm "${definition.label}". ` +
+    'Hãy liên hệ quản trị hệ thống để nâng gói hoặc mua thêm.'
+  );
+}
+
+/** Thông báo tiếng Việt khi tính năng bị tắt. */
+export function featureDisabledMessage(definition: Pick<FeatureDefinition, 'label'>): string {
+  return (
+    `Tính năng "${definition.label}" chưa được bật cho công ty. ` +
+    'Hãy liên hệ quản trị hệ thống để nâng gói hoặc bật tính năng này.'
   );
 }
