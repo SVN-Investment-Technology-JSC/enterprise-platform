@@ -56,6 +56,12 @@ function makeStore(roles: Record<string, ProjectRole> = { p1: 'member', p2: 'mem
   return { store: store as unknown as WorkspaceStore, added, completed };
 }
 
+/** `member.rolesIn` của store giả, suy ra từ bảng vai theo dự án. */
+function rolesInOf(roles: Record<string, ProjectRole | undefined>) {
+  return async (_tenant: string, _userId: string, projectIds: readonly string[]) =>
+    new Map(projectIds.flatMap((id) => (roles[id] ? [[id, roles[id] as ProjectRole] as const] : [])));
+}
+
 const me: WorkspaceActor = {
   tenantId: 't1',
   userId: 'u1',
@@ -180,6 +186,7 @@ function makeFolderStore(roles: Record<string, ProjectRole> = { p1: 'member', p2
     },
     member: {
       roleOf: async (_tenant: string, projectId: string) => roles[projectId],
+      rolesIn: rolesInOf(roles),
     },
     document: {
       findById: async (_tenant: string, id: string) => documents[id] as WorkspaceDocument,
@@ -422,7 +429,7 @@ describe('DocumentService — phân loại nội bộ/khách hàng', () => {
     const listOptions: unknown[] = [];
     const store = {
       project: { findById: async (_t: string, id: string) => (id === 'p1' ? { id } : undefined) },
-      member: { roleOf: async (_t: string, projectId: string) => roles[projectId] },
+      member: { roleOf: async (_t: string, projectId: string) => roles[projectId], rolesIn: rolesInOf(roles) },
       document: {
         findById: async (_t: string, id: string) =>
           id === 'doc1'
@@ -492,6 +499,7 @@ describe('DocumentService — cột "Gắn với" trên danh sách', () => {
     const store = {
       member: {
         roleOf: async (_tenant: string, projectId: string) => (projectId === 'p1' ? 'member' : undefined),
+        rolesIn: rolesInOf({ p1: 'member' }),
       },
       document: { list: async () => [summary] },
     } as unknown as WorkspaceStore;
@@ -536,11 +544,11 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
       shared: [],
     };
     const listOptions: Record<string, unknown>[] = [];
-    const hiddenAsked: string[] = [];
+    const folderScopes: unknown[] = [];
     const removedLinks: string[] = [];
     const store = {
       project: { findById: async () => undefined },
-      member: { roleOf: async () => undefined },
+      member: { roleOf: async () => undefined, rolesIn: rolesInOf({}) },
       standaloneTask: {
         findById: async (_t: string, id: string) => tasks[id],
         isTreeMember: async (_t: string, rootId: string, userId: string) => rootId === 't-root' && userId === 'u1',
@@ -564,15 +572,12 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
           listOptions.push(options);
           return [{ id: 'td-mine', projectId: undefined, folderId: 'f-mine', versionCount: 1 }] as unknown as DocumentSummary[];
         },
-        listFolders: async () => [
-          folder('f-root', undefined, undefined, 0),
-          folder('f-mine', undefined, 'f-root', 1),
-          folder('f-other', undefined, 'f-root', 1),
-        ],
-        hiddenTaskFolderIds: async (_t: string, userId: string) => {
-          hiddenAsked.push(userId);
-          return ['f-other'];
+        listVisibleFolders: async (_t: string, scope: unknown) => {
+          folderScopes.push(scope);
+          return [folder('f-root', undefined, undefined, 0), folder('f-mine', undefined, 'f-root', 1)];
         },
+        findVisibleFolder: async (_t: string, _scope: unknown, id: string) =>
+          id.startsWith('f-') ? folder(id, undefined, undefined, 0) : undefined,
         removeLink: async (_t: string, linkId: string) => {
           removedLinks.push(linkId);
         },
@@ -582,7 +587,7 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
     return {
       service: new DocumentService(store, new ProjectService(store), storage),
       listOptions,
-      hiddenAsked,
+      folderScopes,
       removedLinks,
     };
   }
@@ -623,7 +628,12 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
     await service.list(user, { search: 'hợp đồng' });
     await service.list(user, { folderId: 'f-mine' });
     await service.list({ ...user, isTenantAdmin: true }, {});
-    expect(listOptions.map((options) => options.taskViewerId)).toEqual(['u1', 'u1', undefined]);
+    // Phạm vi xem đi xuống store để lọc trong SQL: người thường bị lọc theo việc xem được, quản trị thì không.
+    expect(listOptions.map((options) => options.scope)).toEqual([
+      { viewerUserId: 'u1', allProjects: false, allTaskDocuments: false },
+      { viewerUserId: 'u1', allProjects: false, allTaskDocuments: false },
+      { viewerUserId: 'u1', allProjects: true, allTaskDocuments: true },
+    ]);
   });
 
   it('tài liệu của một việc: người xem được việc thấy danh sách đang hoạt động gắn đúng việc đó', async () => {
@@ -631,7 +641,11 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
     const items = await service.listForStandaloneTask(user, 't-tree');
     expect(items.map((item) => item.id)).toEqual(['td-mine']);
     expect(listOptions).toEqual([
-      { status: 'active', linkedTo: { entityType: 'standalone_task', entityId: 't-tree' } },
+      {
+        status: 'active',
+        linkedTo: { entityType: 'standalone_task', entityId: 't-tree' },
+        scope: { viewerUserId: 'u1', allProjects: false, allTaskDocuments: false },
+      },
     ]);
   });
 
@@ -647,14 +661,16 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
     await expect(service.listForStandaloneTask({ ...user, isTenantAdmin: true }, 't-other')).resolves.toHaveLength(1);
   });
 
-  it('cây thư mục ẩn thư mục chỉ chứa tệp của việc người xem không liên quan', async () => {
-    const { service, hiddenAsked } = setup();
-    const visible = await service.folders(user);
-    expect(visible.map((item) => item.id)).toEqual(['f-root', 'f-mine']);
-    expect(hiddenAsked).toEqual(['u1']);
-    const all = await service.folders({ ...user, canManage: true });
-    expect(all.map((item) => item.id)).toEqual(['f-root', 'f-mine', 'f-other']);
-    expect(hiddenAsked).toEqual(['u1']);
+  it('cây thư mục lọc ngay trong SQL theo phạm vi người xem; quản trị Workspace không bị lọc việc', async () => {
+    const { service, folderScopes } = setup();
+    await service.folders(user);
+    await service.folders({ ...user, canManage: true });
+    await service.folders({ ...user, isTenantAdmin: true });
+    expect(folderScopes).toEqual([
+      { viewerUserId: 'u1', allProjects: false, allTaskDocuments: false },
+      { viewerUserId: 'u1', allProjects: false, allTaskDocuments: true },
+      { viewerUserId: 'u1', allProjects: true, allTaskDocuments: true },
+    ]);
   });
 
   it('API gắn tài liệu từ chối đích Công việc khác', async () => {
@@ -673,5 +689,113 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
       code: 'VALIDATION',
     });
     expect(removedLinks).toHaveLength(0);
+  });
+});
+
+/**
+ * Màn Tài liệu duyệt theo cấp: phạm vi xem đi xuống store, 404 cho nơi ngoài phạm vi, cắt trang trên dãy thư mục rồi tài
+ * liệu (phần SQL được kiểm bằng PostgreSQL thật ở `postgres-document-explorer.integration.spec.ts`).
+ */
+describe('DocumentService — duyệt tài liệu theo cấp, phân trang', () => {
+  function setup(foldersTotal = 3, documentsTotal = 120) {
+    const nodeCalls: { scope: unknown; query: Record<string, unknown> }[] = [];
+    const pageCalls: { scope: unknown; offset: number; limit: number; folderId?: string }[] = [];
+    const visibleFolders = new Set(['f-open']);
+    const store = {
+      project: { findById: async (_t: string, id: string) => (id === 'p1' ? { id, code: 'DA-1', name: 'Alpha' } : undefined) },
+      member: {
+        roleOf: async (_t: string, projectId: string) => (projectId === 'p1' ? 'member' : undefined),
+        rolesIn: rolesInOf({ p1: 'member' }),
+      },
+      document: {
+        findVisibleFolder: async (_t: string, _scope: unknown, id: string) =>
+          visibleFolders.has(id) ? folder(id, undefined, undefined, 0) : undefined,
+        folderChains: async (_t: string, ids: readonly string[]) =>
+          new Map(ids.map((id) => [id, [folder(id, undefined, undefined, 0)]])),
+        listFolderNodes: async (_t: string, scope: unknown, query: { offset: number; limit: number }) => {
+          nodeCalls.push({ scope, query });
+          const items = Array.from({ length: Math.max(0, Math.min(query.limit, foldersTotal - query.offset)) }, (_, index) => ({
+            kind: 'folder',
+            id: `n${query.offset + index}`,
+            name: `N${query.offset + index}`,
+            depth: 1,
+            childCount: 0,
+            documentCount: 0,
+          }));
+          return { items, total: foldersTotal };
+        },
+        listPage: async (
+          _t: string,
+          options: { scope: unknown; folderId?: string },
+          page: { offset: number; limit: number },
+        ) => {
+          pageCalls.push({ scope: options.scope, ...page, folderId: options.folderId });
+          const items = Array.from({ length: Math.max(0, Math.min(page.limit, documentsTotal - page.offset)) }, (_, index) => ({
+            id: `d${page.offset + index}`,
+            folderId: 'f-open',
+            versionCount: 1,
+          }));
+          return { items, total: documentsTotal };
+        },
+      },
+    } as unknown as WorkspaceStore;
+    return { service: serviceFor(store), nodeCalls, pageCalls };
+  }
+
+  it('trang đầu: thư mục con trước rồi tài liệu cho đủ kích thước trang; tổng là tổng hai phần', async () => {
+    const { service, nodeCalls, pageCalls } = setup(3, 120);
+    const result = await service.browse(me, { parentId: 'f-open', limit: 50 });
+    expect(result.folders).toHaveLength(3);
+    expect(result.documents).toHaveLength(47);
+    expect(result).toMatchObject({ foldersTotal: 3, documentsTotal: 120, total: 123, offset: 0, limit: 50 });
+    expect(nodeCalls[0]?.scope).toEqual({ viewerUserId: 'u1', allProjects: false, allTaskDocuments: false });
+    expect(pageCalls[0]).toMatchObject({ offset: 0, limit: 47 });
+  });
+
+  it('trang sau: không còn thư mục, tài liệu bắt đầu đúng chỗ đã bỏ qua phần thư mục', async () => {
+    const { service, pageCalls } = setup(3, 120);
+    const result = await service.browse(me, { parentId: 'f-open', limit: 50, offset: 50 });
+    expect(result.folders).toHaveLength(0);
+    expect(pageCalls[0]).toMatchObject({ offset: 47, limit: 50 });
+    expect(result.documents).toHaveLength(50);
+  });
+
+  it('kích thước trang bị chặn trong [1, 200]; offset âm hay chữ về 0', async () => {
+    const { service, nodeCalls } = setup(500, 0);
+    await service.browse(me, { limit: 9999, offset: -5 });
+    await service.browse(me, { limit: 'abc', offset: 'x' });
+    expect(nodeCalls.map((call) => [call.query.limit, call.query.offset])).toEqual([
+      [200, 0],
+      [50, 0],
+    ]);
+  });
+
+  it('thư mục ngoài phạm vi và dự án không tham gia: 404/403, không gọi tiếp store', async () => {
+    const { service, nodeCalls } = setup();
+    await expect(service.browse(me, { parentId: 'f-secret' })).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
+    await expect(service.folderTree(me, { parentId: 'f-secret' })).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
+    await expect(service.browse(me, { projectId: 'p2' })).rejects.toMatchObject({ code: 'PROJECT_NOT_FOUND' });
+    expect(nodeCalls).toHaveLength(0);
+  });
+
+  it('có từ khoá hay bộ lọc thì chuyển sang danh sách phẳng, chỉ tài liệu', async () => {
+    const { service, nodeCalls, pageCalls } = setup();
+    const result = await service.browse(me, { search: 'báo cáo', kind: 'pdf', limit: 25 });
+    expect(nodeCalls).toHaveLength(0);
+    expect(pageCalls[0]).toMatchObject({ offset: 0, limit: 25 });
+    expect(result.folders).toHaveLength(0);
+    expect(result.total).toBe(120);
+  });
+
+  it('quản trị tenant được phạm vi đầy đủ; quản lý kho thấy mọi tài liệu việc nhưng không thêm dự án', async () => {
+    const { service, nodeCalls } = setup();
+    await service.browse({ ...me, isTenantAdmin: true }, {});
+    await service.browse({ ...me, canManage: true }, {});
+    await service.browse({ ...me, canAdminProjects: true }, {});
+    expect(nodeCalls.map((call) => call.scope)).toEqual([
+      { viewerUserId: 'u1', allProjects: true, allTaskDocuments: true },
+      { viewerUserId: 'u1', allProjects: false, allTaskDocuments: true },
+      { viewerUserId: 'u1', allProjects: true, allTaskDocuments: true },
+    ]);
   });
 });

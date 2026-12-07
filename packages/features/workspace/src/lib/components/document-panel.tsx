@@ -3,12 +3,13 @@
 import {
   ALLOWED_DOCUMENT_CONTENT_TYPES,
   DOCUMENT_MAX_BYTES,
+  type DocumentBrowsePage,
   type DocumentDetail,
   type DocumentFolder,
+  type DocumentFolderNode,
   type DocumentLinkEntityType,
   type DocumentSummary,
   type DocumentVersion,
-  type ProjectSummary,
   type WorkItem,
 } from '@enterprise-platform/contracts-workspace';
 import {
@@ -47,13 +48,10 @@ import { useFillViewportHeight } from './use-fill-viewport';
 import { ContextMenu, type ContextAction } from './project-tree';
 import { Dialog, Field } from './dialog';
 import { DocumentPreview, isPreviewable, type PreviewTarget } from './document-preview';
-import {
-  FolderTree,
-  isProjectLevelFolder,
-  projectFolderGroups,
-  projectNameOf,
-  topLabel,
-} from './folder-tree';
+import { FolderTree } from './folder-tree';
+import { DocumentPager, useStoredPageSize } from './document-pager';
+import { RemoteChoice, type RemoteOption } from './remote-choice';
+import { useDebounced } from './use-debounced';
 import { useDirectory } from './use-directory';
 import { Confirm, ConfirmBox } from './confirm-box';
 import { Tooltip } from './tooltip';
@@ -141,8 +139,20 @@ export function DocumentPanel({
   const directory = useDirectory();
   const columns = useColumnOrder('documents', currentUserId, DOC_COLUMN_DEFAULTS, DOC_COLUMN_PINNED);
   const sizing = useColumnWidths('documents', currentUserId, DOC_COLUMN_DEFAULTS);
+  // Tab trong dự án/công việc (`compact`): danh sách thư mục phẳng của dự án (nhỏ). Trang Tài liệu đầy đủ KHÔNG tải cả cây:
+  // cây nạp theo cấp, bên phải là một trang do máy chủ cắt (`browse`).
   const [folders, setFolders] = useState<readonly DocumentFolder[]>([]);
   const [documents, setDocuments] = useState<readonly DocumentSummary[]>([]);
+  const [browse, setBrowse] = useState<DocumentBrowsePage>();
+  const [pageNo, setPageNo] = useState(1);
+  const [pageSize, setPageSize] = useStoredPageSize();
+  const [sortKey, setSortKey] = useState<'updated' | 'name'>('updated');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  /** Tăng để cây nạp lại các cấp đang mở (sau khi đổi thư mục hoặc tài liệu). */
+  const [treeVersion, setTreeVersion] = useState(0);
+  /** Tên/đường dẫn thư mục đã gặp (cây, trang đang xem, chi tiết), để nhãn và hộp thoại không phải tải cả cây. */
+  const placeNames = useRef(new Map<string, string>());
+  const folderInfo = useRef(new Map<string, DocumentFolderNode>());
   const [folderId, setFolderId] = useState<string>();
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<DocumentDetail>();
@@ -168,18 +178,7 @@ export function DocumentPanel({
   /** Nhóm dự án đang mở (thư mục gốc trùng tên của nhiều dự án). */
   /** Dự án đang mở ở gốc kho (chọn dòng dự án có nhiều thư mục). */
   const [projectScope, setProjectScope] = useState<string>();
-  /** Số tài liệu theo thư mục, hiện cạnh tên trên cây bên trái. */
-  const [folderCounts, setFolderCounts] = useState<Record<string, number>>({});
-  /** Mọi tài liệu của kho (không lọc theo thư mục), để cây hiện dòng tệp. */
-  const [treeDocuments, setTreeDocuments] = useState<readonly DocumentSummary[]>([]);
-  /**
-   * Chỉ tài liệu **gốc** theo thư mục. Xoá thư mục chỉ bị chặn bởi tài liệu
-   * gốc; tham chiếu thì tự gỡ theo thư mục.
-   */
-  const [ownFolderCounts, setOwnFolderCounts] = useState<Record<string, number>>({});
   /* --- Bộ lọc của trang Tài liệu tổng quan (bản đủ, không dùng ở tab dự án) --- */
-  const [projectList, setProjectList] = useState<readonly ProjectSummary[]>([]);
-  const [filterProjectId, setFilterProjectId] = useState('');
   const [projectItems, setProjectItems] = useState<readonly WorkItem[]>([]);
   const [filterWorkItemId, setFilterWorkItemId] = useState('');
   const [filterKind, setFilterKind] = useState('');
@@ -205,62 +204,101 @@ export function DocumentPanel({
   const countRef = useRef(onCount);
   countRef.current = onCount;
 
+  const debouncedSearch = useDebounced(search, 300);
+  const reloadTicket = useRef(0);
+  /** Dự án đang xem: nhóm dự án đang mở, hoặc dự án của thư mục đang mở (theo đường dẫn máy chủ trả về). */
+  const activeProjectId =
+    projectScope ?? browse?.path.find((step) => step.kind === 'project')?.projectId;
+
   const reload = useCallback(async () => {
     setLoading(true);
+    const ticket = ++reloadTicket.current;
     try {
-      // Trang tổng quan có thêm bộ lọc dự án và công việc; tab trong trang Dự
-      // án thì phạm vi đã cố định từ props.
-      const scopeProjectId = projectId ?? (compact ? undefined : filterProjectId || undefined);
+      if (!compact) {
+        // Trang Tài liệu đầy đủ: MỘT lời gọi lấy đúng một trang của vị trí đang mở (thư mục con rồi tài liệu, hoặc danh
+        // sách phẳng khi tìm/lọc). Máy chủ lọc theo phạm vi người xem và cắt trang; không còn tải cả kho rồi lọc ở đây.
+        const page = await api.browseDocuments({
+          parentId: folderId,
+          projectId: folderId ? undefined : projectScope,
+          search: debouncedSearch.trim() || undefined,
+          kind: filterKind || undefined,
+          mine: onlyMine || undefined,
+          linkedType: filterWorkItemId ? 'work_item' : undefined,
+          linkedId: filterWorkItemId || undefined,
+          sort: sortKey,
+          dir: sortDir,
+          offset: (pageNo - 1) * pageSize,
+          limit: pageSize,
+        });
+        if (ticket !== reloadTicket.current) return;
+        // Trang cuối bị rút ngắn (xoá bớt, đổi bộ lọc): quay về trang cuối còn dữ liệu.
+        if (page.total > 0 && page.documents.length + page.folders.length === 0 && pageNo > 1) {
+          setPageNo(Math.max(1, Math.ceil(page.total / pageSize)));
+          return;
+        }
+        let trail = '';
+        for (const step of page.path) {
+          trail = trail ? `${trail} / ${step.name}` : step.name;
+          if (step.kind === 'folder') placeNames.current.set(step.id, trail);
+        }
+        for (const node of page.folders) folderInfo.current.set(node.id, node);
+        for (const document of page.documents) {
+          if (!placeNames.current.has(document.folderId) && document.folderName) {
+            placeNames.current.set(document.folderId, document.folderName);
+          }
+        }
+        setBrowse(page);
+        setDocuments(page.documents);
+        setError(undefined);
+        return;
+      }
+
+      // Tab trong dự án/công việc: phạm vi đã cố định từ props, danh sách nhỏ nên lấy hết một lượt.
       const linked = linkedTo ?? (filterWorkItemId
         ? { entityType: 'work_item' as DocumentLinkEntityType, entityId: filterWorkItemId }
         : undefined);
       const [folderList, documentList] = await Promise.all([
         api.listFolders(projectId),
         api.listDocuments({
-          projectId: scopeProjectId,
+          projectId,
           folderId,
-          search: search.trim() || undefined,
+          search: debouncedSearch.trim() || undefined,
           linkedType: linked?.entityType,
           linkedId: linked?.entityId,
         }),
       ]);
+      if (ticket !== reloadTicket.current) return;
       setFolders(folderList.items);
       setDocuments(documentList.items);
       setError(undefined);
-      if (!search.trim() && !folderId) countRef.current?.(documentList.items.length);
-
-      // Số tài liệu của từng thư mục cho cây bên trái. Phải hỏi riêng: danh
-      // sách trên đã lọc theo thư mục đang mở nên không đếm được cho cây.
-      if (!compact) {
-        const all = await api
-          .listDocuments({
-            projectId,
-            linkedType: linkedTo?.entityType,
-            linkedId: linkedTo?.entityId,
-          })
-          .catch(() => undefined);
-        if (all) {
-          const counts: Record<string, number> = {};
-          const own: Record<string, number> = {};
-          for (const document of all.items) {
-            counts[document.folderId] = (counts[document.folderId] ?? 0) + 1;
-            own[document.folderId] = (own[document.folderId] ?? 0) + 1;
-            // Tài liệu tham chiếu cũng hiện ở thư mục đó, nên cũng được đếm.
-            for (const refFolderId of document.refFolderIds ?? []) {
-              counts[refFolderId] = (counts[refFolderId] ?? 0) + 1;
-            }
-          }
-          setFolderCounts(counts);
-          setOwnFolderCounts(own);
-          setTreeDocuments(all.items);
-        }
-      }
+      if (!debouncedSearch.trim() && !folderId) countRef.current?.(documentList.items.length);
     } catch (cause) {
+      if (ticket !== reloadTicket.current) return;
       setError((cause as { message?: string })?.message ?? 'Không tải được tài liệu.');
     } finally {
-      setLoading(false);
+      if (ticket === reloadTicket.current) setLoading(false);
     }
-  }, [projectId, folderId, search, linkedTo?.entityType, linkedTo?.entityId, compact, filterProjectId, filterWorkItemId]);
+  }, [
+    projectId,
+    folderId,
+    projectScope,
+    debouncedSearch,
+    linkedTo?.entityType,
+    linkedTo?.entityId,
+    compact,
+    filterKind,
+    onlyMine,
+    filterWorkItemId,
+    sortKey,
+    sortDir,
+    pageNo,
+    pageSize,
+  ]);
+
+  // Đổi vị trí, từ khoá, bộ lọc, cỡ trang hay cách sắp xếp thì về trang 1.
+  useEffect(() => {
+    setPageNo(1);
+  }, [folderId, projectScope, debouncedSearch, filterKind, onlyMine, filterWorkItemId, pageSize, sortKey, sortDir]);
 
   useEffect(() => {
     void reload();
@@ -274,11 +312,17 @@ export function DocumentPanel({
    */
   useEffect(() => {
     setSelected(undefined);
-  }, [folderId, projectScope, filterProjectId, filterWorkItemId]);
+  }, [folderId, projectScope, filterWorkItemId]);
 
   const open = async (documentId: string) => {
     try {
-      setSelected(await api.getDocument(documentId));
+      const detail = await api.getDocument(documentId);
+      // Đường dẫn đọc được do máy chủ trả kèm: khối "Có mặt trong" không cần cả cây thư mục.
+      if (detail.folderPath) placeNames.current.set(detail.folderId, detail.folderPath);
+      for (const ref of detail.folderRefs ?? []) {
+        if (ref.path) placeNames.current.set(ref.folderId, ref.path);
+      }
+      setSelected(detail);
       setError(undefined);
     } catch (cause) {
       setError((cause as { message?: string })?.message ?? 'Không mở được tài liệu.');
@@ -294,6 +338,7 @@ export function DocumentPanel({
     setError(undefined);
     try {
       await operation();
+      setTreeVersion((value) => value + 1);
       await reload();
       if (selected) await open(selected.id);
     } catch (cause) {
@@ -317,27 +362,22 @@ export function DocumentPanel({
 
   /* ------------------------------------------------- Bộ lọc trang tổng quan */
 
-  // Danh sách dự án cho ô lọc; chỉ trang tổng quan mới cần.
-  useEffect(() => {
-    if (compact) return;
-    api
-      .listAllProjects()
-      .then(setProjectList)
-      .catch(() => setProjectList([]));
-  }, [compact]);
-
   // Công việc của dự án đang lọc, để lọc tiếp theo công việc.
   useEffect(() => {
-    if (compact || !filterProjectId) {
+    if (compact || !activeProjectId) {
       setProjectItems([]);
       setFilterWorkItemId('');
       return;
     }
+    let alive = true;
     api
-      .listWorkItems(filterProjectId)
-      .then((tree) => setProjectItems(tree.items))
-      .catch(() => setProjectItems([]));
-  }, [compact, filterProjectId]);
+      .listWorkItems(activeProjectId)
+      .then((tree) => alive && setProjectItems(tree.items))
+      .catch(() => alive && setProjectItems([]));
+    return () => {
+      alive = false;
+    };
+  }, [compact, activeProjectId]);
 
   useEffect(() => {
     setLinkTarget('');
@@ -360,47 +400,14 @@ export function DocumentPanel({
     };
   }, [workItems, linkProjectId]);
 
-  /** Tên đầy đủ "mã · tên" của dự án, dùng cho cấp dự án trong nhóm thư mục. */
-  const projectTitles = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const project of projectList) map[project.id] = `${project.code} · ${project.name}`;
-    return map;
-  }, [projectList]);
-
-  const projectLabels = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const project of projectList) map[project.id] = project.code;
-    return map;
-  }, [projectList]);
-
-  const visibleFolders = useMemo(() => {
-    const active = folders.filter((folder) => folder.isActive);
-    if (!filterProjectId) return active;
-    // Lọc theo dự án: giữ thư mục của dự án đó, bỏ kho của dự án khác. Thư mục
-    // cấp đơn vị vẫn giữ vì nó là đường đi tới thư mục con của dự án.
-    const keep = new Set(
-      active.filter((folder) => folder.projectId === filterProjectId).map((folder) => folder.id),
-    );
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const folder of active) {
-        if (folder.parentId && keep.has(folder.id) && !keep.has(folder.parentId)) {
-          keep.add(folder.parentId);
-          grew = true;
-        }
-      }
-    }
-    return active.filter((folder) => keep.has(folder.id));
-  }, [folders, filterProjectId]);
+  const visibleFolders = useMemo(() => folders.filter((folder) => folder.isActive), [folders]);
 
   /**
-   * Lọc nốt hai tiêu chí mà API không nhận: loại tệp và "chỉ của tôi".
-   *
-   * Hai thứ này đọc thẳng từ dữ liệu đã tải nên lọc tại chỗ, không cần thêm
-   * tham số mới cho endpoint.
+   * Tab trong dự án (`compact`): lọc nốt loại tệp và "chỉ của tôi" ở trình duyệt vì danh sách nhỏ và đã tải trọn. Trang
+   * Tài liệu đầy đủ lọc hai thứ này ở máy chủ (cùng bộ lọc với phân trang), nên ở đó danh sách giữ nguyên.
    */
   const visibleDocuments = useMemo(() => {
+    if (!compact) return documents;
     let rows = documents;
     if (filterKind) {
       rows = rows.filter((document) => kindOf(document) === filterKind);
@@ -412,7 +419,7 @@ export function DocumentPanel({
       );
     }
     return rows;
-  }, [documents, filterKind, onlyMine, currentUserId]);
+  }, [compact, documents, filterKind, onlyMine, currentUserId]);
 
   // Lệnh đã xử lý; lấy giá trị lúc mở trang để quay lại trang này không tự
   // bật lại hộp thoại của lần bấm trước.
@@ -423,149 +430,28 @@ export function DocumentPanel({
     if (request.kind === 'folder') {
       setFolderParent(folderId);
       setFolderOpen(true);
-    } else if (!projectId && visibleFolders.length === 0) {
-      // Trang Tài liệu chung: tải lên cần chọn một thư mục có sẵn. Trong một dự án thì không cần: hộp thoại tự tạo
-      // thư mục riêng của dự án (`autoPath`), như khi đính kèm tệp từ khung trao đổi.
+    } else if (compact && !projectId && visibleFolders.length === 0) {
+      // Tab không thuộc dự án mà chưa có thư mục nào: tải lên cần chọn một thư mục có sẵn. Trong một dự án thì không cần:
+      // hộp thoại tự tạo thư mục riêng của dự án (`autoPath`), như khi đính kèm tệp từ khung trao đổi.
       setError('Cần có ít nhất một thư mục trước khi tải tài liệu lên.');
     } else {
       setUploadOpen(true);
     }
-  }, [request, visibleFolders.length, projectId]);
-
-  /** Đường dẫn từ gốc tới thư mục đang mở, để hiện thanh vị trí kiểu Explorer. */
-  const path = useMemo(() => {
-    const byId = new Map(folders.map((folder) => [folder.id, folder]));
-    const chain: DocumentFolder[] = [];
-    let current = folderId ? byId.get(folderId) : undefined;
-    while (current) {
-      chain.unshift(current);
-      current = current.parentId ? byId.get(current.parentId) : undefined;
-    }
-    return chain;
-  }, [folders, folderId]);
+  }, [request, visibleFolders.length, projectId, compact]);
 
   /**
-   * Thư mục hiện ở khung bên phải.
-   *
-   * Đứng ở gốc thì chỉ thấy các thư mục gốc — như "This PC" của Windows chỉ
-   * liệt kê ổ đĩa chứ không đổ hết tệp trong máy ra. Đứng ở một dự án thì
-   * thấy các thư mục cấp dự án của nó.
+   * Nhãn "Kho / Thư mục" của một thư mục đã gặp: tab trong dự án tra từ danh sách thư mục phẳng; trang đầy đủ tra từ những gì
+   * đã nạp (cây, vị trí đang mở, chi tiết tài liệu) vì không giữ cả cây trong bộ nhớ.
    */
-  const folderById = useMemo(
-    () => new Map(visibleFolders.map((folder) => [folder.id, folder])),
-    [visibleFolders],
-  );
-  const projectGroups = useMemo(
-    () => projectFolderGroups(visibleFolders, folderById, projectTitles),
-    [visibleFolders, folderById, projectTitles],
-  );
-  const subFolders = useMemo(() => {
-    const sorted = (list: readonly DocumentFolder[]) =>
-      [...list].sort((left, right) => left.name.localeCompare(right.name, 'vi'));
-    if (projectScope) {
-      return projectGroups.find((entry) => entry.projectId === projectScope)?.tops ?? [];
-    }
-    return sorted(visibleFolders.filter((folder) => (folder.parentId ?? undefined) === folderId));
-  }, [visibleFolders, folderId, projectScope, projectGroups]);
-
-  /**
-   * Các dòng thư mục ở khung bên phải.
-   *
-   * Ở gốc: thư mục của kho đơn vị, rồi mỗi dự án một dòng — đúng hai phần của
-   * cây bên trái, để hai khung bày cùng một kho theo cùng một hình dạng.
-   */
-  const folderRows = useMemo((): readonly (
-    | { readonly kind: 'folder'; readonly folder: DocumentFolder }
-    | { readonly kind: 'project'; readonly projectId: string; readonly tops: readonly DocumentFolder[] }
-  )[] => {
-    if (compact || folderId || projectScope) {
-      return subFolders.map((folder) => ({ kind: 'folder' as const, folder }));
-    }
-    return [
-      ...subFolders
-        .filter((folder) => !folder.projectId)
-        .map((folder) => ({ kind: 'folder' as const, folder })),
-      ...projectGroups.map((entry) => ({ kind: 'project' as const, ...entry })),
-    ];
-  }, [compact, folderId, projectScope, subFolders, projectGroups]);
-
-  /**
-   * Dự án hiện trên thanh vị trí: dự án đang mở ở gốc, hoặc dự án sở hữu gốc
-   * kho của thư mục đang mở. Thư mục dự án nằm trong kho đơn vị thì đường dẫn
-   * đã đi qua thư mục đơn vị, không chèn thêm.
-   */
-  const projectAt = path.findIndex((folder) => isProjectLevelFolder(folder, folderById));
-  const crumbProject = projectScope ?? (projectAt >= 0 ? path[projectAt].projectId : undefined);
-  /**
-   * Các cấp thư mục hiện sau tên dự án. Thư mục cấp dự án mang chính tên dự án
-   * nên bỏ, cùng với các thư mục đơn vị đứng trước nó: "SCADA nhà máy Tân Ân ›
-   * Thiết kế" thay vì "Kỹ thuật › DA-024 · SCADA nhà máy Tân Ân › Thiết kế".
-   */
-  const crumbFolders = (() => {
-    if (projectAt < 0) return path;
-    const top = path[projectAt];
-    const rest = path.slice(projectAt + 1);
-    // Thư mục gốc riêng của dự án (vd "Hồ sơ dự án") vẫn là một ngăn có tên; riêng thư mục tự tạo mang đúng tên dự án
-    // ("MÃ · Tên dự án") đã hiện ở cấp dự án rồi nên không lặp lại.
-    const repeatsProject = top.name === projectTitles[top.projectId ?? ''];
-    return top.parentId || repeatsProject ? rest : [top, ...rest];
-  })();
-
-  /** Mở một dòng dự án: chỉ một thư mục thì vào thẳng thư mục đó. */
-  const openProject = (projectId: string, tops: readonly DocumentFolder[]) => {
-    if (tops.length === 1) {
-      setProjectScope(undefined);
-      setFolderId(tops[0].id);
-    } else {
-      setFolderId(undefined);
-      setProjectScope(projectId);
-    }
-  };
-
-  /**
-   * Danh sách phẳng chỉ xuất hiện khi **đang tìm kiếm**.
-   *
-   * Ngoài lúc tìm, khung bên phải luôn là nội dung của đúng một thư mục; gốc
-   * thì chỉ có thư mục, không có tệp.
-   */
-  /*
-   * Lọc là câu hỏi về **tài liệu**, không phải về thư mục, nên hễ có bộ lọc
-   * nào đang bật thì khung bên phải chuyển sang danh sách phẳng — đúng như khi
-   * tìm kiếm. Trước đây chỉ ô tìm mới làm vậy, nên đứng ở gốc mà chọn "lọc
-   * theo công việc" thì màn hình vẫn chỉ có thư mục và trông như bộ lọc hỏng.
-   */
-  const flatSearch =
-    !compact &&
-    (search.trim().length > 0 ||
-      filterWorkItemId.length > 0 ||
-      filterKind.length > 0 ||
-      onlyMine);
-  const listedDocuments = useMemo(() => {
-    if (compact || flatSearch) return visibleDocuments;
-    if (!folderId) return [];
-    return visibleDocuments.filter(
-      (document) =>
-        document.folderId === folderId || Boolean(document.refFolderIds?.includes(folderId)),
-    );
-  }, [compact, flatSearch, folderId, visibleDocuments]);
-
-  /**
-   * Bên trong thư mục còn bao nhiêu mục — thư mục con cộng tài liệu.
-   *
-   * Xoá chỉ chạy với thư mục rỗng, nên con số này quyết định nút xoá có bấm
-   * được hay không, và hiện thẳng trong chú thích của nút.
-   */
-  const countInside = (folder: DocumentFolder): number =>
-    visibleFolders.filter((item) => item.parentId === folder.id).length +
-    (ownFolderCounts[folder.id] ?? 0);
-
-  /** Đường dẫn đầy đủ của một thư mục, để cột "Nơi lưu" khi tìm kiếm. */
   const pathOf = useMemo(() => {
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
     return (targetId: string): string => {
+      const known = placeNames.current.get(targetId);
+      if (known) return known;
+      if (!compact) return folderInfo.current.get(targetId)?.name ?? '—';
       const names: string[] = [];
-      let cursor = byId.get(targetId);
       const seen = new Set<string>();
+      let cursor = byId.get(targetId);
       while (cursor && !seen.has(cursor.id)) {
         seen.add(cursor.id);
         names.unshift(cursor.name);
@@ -573,40 +459,50 @@ export function DocumentPanel({
       }
       return names.join(' / ') || '—';
     };
-  }, [folders]);
+    // `browse` đổi nghĩa là đã có thêm tên thư mục để tra.
+  }, [folders, compact, browse, selected]);
+
+  /** Lọc tài liệu là câu hỏi về **tài liệu** nên hễ có bộ lọc nào bật thì khung bên phải chuyển sang danh sách phẳng. */
+  const flatSearch =
+    !compact &&
+    (debouncedSearch.trim().length > 0 ||
+      filterWorkItemId.length > 0 ||
+      filterKind.length > 0 ||
+      onlyMine);
+  const listedDocuments = visibleDocuments;
+  const folderRows = !compact && !flatSearch ? (browse?.folders ?? []) : [];
 
   /**
-   * Nhãn của một thư mục theo đúng hai phần của cây: thư mục dự án ghi theo
-   * dự án ("SCADA nhà máy Tân Ân / Thiết kế"), thư mục đơn vị ghi đường dẫn.
-   * Dùng cho "Có mặt trong" và hộp "Thêm vào thư mục", để hai thư mục cùng tên
-   * của hai dự án không thành hai dòng giống hệt.
+   * Bên trong thư mục còn bao nhiêu mục (thư mục con cộng tài liệu) — quyết định nút xoá có bấm được không. Số liệu lấy từ
+   * nút đã nạp (máy chủ đã đếm gộp, chỉ tính phần người xem thấy); máy chủ vẫn chặn xoá thư mục còn nội dung.
    */
-  const placeOf = useMemo(() => {
-    const byId = new Map(folders.map((folder) => [folder.id, folder]));
-    return (targetId: string): string => {
-      const chain: DocumentFolder[] = [];
-      const seen = new Set<string>();
-      for (let cursor = byId.get(targetId); cursor && !seen.has(cursor.id); ) {
-        seen.add(cursor.id);
-        chain.unshift(cursor);
-        cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
-      }
-      const at = chain.findIndex((item) => isProjectLevelFolder(item, byId));
-      if (at < 0) return pathOf(targetId);
-      const top = chain[at];
-      const project = projectNameOf(projectTitles[top.projectId ?? '']) ?? 'Dự án';
-      const rest = chain.slice(at + 1).map((item) => item.name);
-      // Như thanh vị trí: thư mục dự án nằm trong kho đơn vị mang chính tên dự
-      // án nên bỏ, trừ khi chính nó là thư mục cần ghi ("ERP giai đoạn 2 /
-      // Hợp đồng").
-      const names = top.parentId
-        ? rest.length > 0
-          ? rest
-          : [topLabel(top, byId)]
-        : [top.name, ...rest];
-      return [project, ...names].join(' / ');
-    };
-  }, [folders, pathOf, projectTitles]);
+  const countInside = (folder: DocumentFolder): number => {
+    if (compact) {
+      return (
+        visibleFolders.filter((item) => item.parentId === folder.id).length +
+        documents.filter((document) => document.folderId === folder.id).length
+      );
+    }
+    const node = folderInfo.current.get(folder.id);
+    return node ? node.childCount + node.documentCount : 0;
+  };
+
+  /** Đường dẫn từ gốc tới thư mục đang mở (tab trong dự án), cho khối "Có mặt trong". */
+  const placeOf = pathOf;
+
+  /** Thanh vị trí: các cấp máy chủ trả về (kho đơn vị, dự án, thư mục trong dự án) — chỉ gồm cấp người xem thấy. */
+  const crumbs = !compact ? (browse?.path ?? []) : [];
+
+  /** Mở một nhóm dự án: chỉ một thư mục cấp dự án thì vào thẳng thư mục đó. */
+  const openProjectNode = (node: DocumentFolderNode) => {
+    if (node.onlyFolderId) {
+      setProjectScope(undefined);
+      setFolderId(node.onlyFolderId);
+    } else {
+      setFolderId(undefined);
+      setProjectScope(node.id);
+    }
+  };
 
   /** Phiên bản hiện hành của tài liệu đang mở: bản trỏ tới, hoặc bản mới nhất. */
   const currentVersion = selected
@@ -629,7 +525,7 @@ export function DocumentPanel({
                   currentVersion?.sizeBytes == null
                     ? 'Chưa tải lên xong'
                     : formatBytes(currentVersion.sizeBytes),
-                  pathOf(selected.folderId).split(' / ').pop(),
+                  (selected.folderPath ?? pathOf(selected.folderId)).split(' / ').pop(),
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -831,16 +727,18 @@ export function DocumentPanel({
           {canWrite && linkOpen ? (
             <div className={styles.linkForm}>
               {!workItems && !selected.projectId ? (
-                <Choice
+                <RemoteChoice
                   label="Dự án của công việc cần gắn"
                   value={linkProjectId}
                   placeholder="Chọn dự án trước"
-                  options={projectList.map((project) => ({
-                    value: project.id,
-                    label: `${project.code} · ${project.name}`,
-                  }))}
-                  onChange={(value) => {
-                    setLinkProjectId(value);
+                  search={async (text) =>
+                    (await api.listProjects({ search: text || undefined, pageSize: 30 })).items.map((project) => ({
+                      value: project.id,
+                      label: `${project.code} · ${project.name}`,
+                    }))
+                  }
+                  onChange={(option) => {
+                    setLinkProjectId(option?.value ?? '');
                     setLinkTarget('');
                   }}
                 />
@@ -978,13 +876,16 @@ export function DocumentPanel({
   const filterCount =
     (filterKind ? 1 : 0) +
     (onlyMine ? 1 : 0) +
-    (compact ? (folderId ? 1 : 0) : (filterProjectId ? 1 : 0) + (filterWorkItemId ? 1 : 0));
+    (compact ? (folderId ? 1 : 0) : (activeProjectId ? 1 : 0) + (filterWorkItemId ? 1 : 0));
   const resetFilters = () => {
     setFilterKind('');
     setOnlyMine(false);
-    setFilterProjectId('');
     setFilterWorkItemId('');
     if (compact) setFolderId(undefined);
+    else {
+      setProjectScope(undefined);
+      setFolderId(undefined);
+    }
   };
 
   // Cây thư mục | vạch kéo | bảng: độ rộng cây nhớ theo trình duyệt, kéo vạch hoặc dùng phím mũi tên để đổi.
@@ -1145,18 +1046,21 @@ export function DocumentPanel({
                   <>
                     <div className={styles.filterField}>
                       <span className={styles.filterLabel}>Dự án</span>
-                      <Choice
+                      {/* Tìm dự án ở máy chủ khi gõ: không tải cả danh sách dự án chỉ để đổ vào ô chọn. */}
+                      <RemoteChoice
                         label="Lọc theo dự án"
-                        selectOnly
-                        value={filterProjectId}
+                        value={activeProjectId ?? ''}
+                        selectedLabel={browse?.path.find((step) => step.kind === 'project')?.name}
                         emptyOption="Mọi dự án"
-                        options={projectList.map((project) => ({
-                          value: project.id,
-                          label: `${project.code} · ${project.name}`,
-                        }))}
-                        onChange={(value) => {
-                          setFilterProjectId(value);
+                        search={async (text) =>
+                          (await api.listProjects({ search: text || undefined, pageSize: 30 })).items.map((project) => ({
+                            value: project.id,
+                            label: `${project.code} · ${project.name}`,
+                          }))
+                        }
+                        onChange={(option) => {
                           setFolderId(undefined);
+                          setProjectScope(option?.value || undefined);
                         }}
                       />
                     </div>
@@ -1166,8 +1070,8 @@ export function DocumentPanel({
                         label="Lọc theo công việc"
                         selectOnly
                         value={filterWorkItemId}
-                        emptyOption={filterProjectId ? 'Mọi công việc' : 'Chọn dự án trước'}
-                        disabled={!filterProjectId}
+                        emptyOption={activeProjectId ? 'Mọi công việc' : 'Chọn dự án trước'}
+                        disabled={!activeProjectId}
                         options={projectItems.map((item) => ({
                           value: item.id,
                           label: `${item.code} · ${item.title}`,
@@ -1251,31 +1155,12 @@ export function DocumentPanel({
                   }}
                 >
                   <House size={14} />
-                  {crumbProject || crumbFolders.length > 0 ? null : <span>Tất cả tài liệu</span>}
+                  {crumbs.length > 0 ? null : <span>Tất cả tài liệu</span>}
                 </button>
               </Tooltip>
-              {crumbProject ? (
-                <span>
-                  <span className={styles.explorerPathSep} aria-hidden>
-                    ›
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openProject(
-                        crumbProject,
-                        projectGroups.find((entry) => entry.projectId === crumbProject)?.tops ?? [],
-                      )
-                    }
-                  >
-                    {projectNameOf(projectTitles[crumbProject]) ?? projectLabels[crumbProject] ?? 'Dự án'}
-                  </button>
-                </span>
-              ) : null}
-              {/* Sâu hơn hai cấp thì gộp các cấp giữa thành "…", để thư mục
-                  đang mở luôn còn chỗ hiện đủ tên. */}
-              {crumbFolders.length > 2 ? (
-                <Tooltip content={crumbFolders.map((folder) => folder.name).join(' › ')}>
+              {/* Sâu hơn hai cấp thì gộp các cấp giữa thành "…", để thư mục đang mở luôn còn chỗ hiện đủ tên. */}
+              {crumbs.length > 3 ? (
+                <Tooltip content={crumbs.slice(0, -3).map((step) => step.name).join(' › ')}>
                   <span>
                     <span className={styles.explorerPathSep} aria-hidden>
                       ›
@@ -1284,19 +1169,43 @@ export function DocumentPanel({
                   </span>
                 </Tooltip>
               ) : null}
-              {crumbFolders.slice(-2).map((folder) => (
-                <span key={folder.id}>
+              {crumbs.slice(-3).map((step) => (
+                <span key={`${step.kind}:${step.id}`}>
                   <span className={styles.explorerPathSep} aria-hidden>
                     ›
                   </span>
-                  <button type="button" onClick={() => setFolderId(folder.id)}>
-                    {folder.name}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (step.kind === 'project') {
+                        setFolderId(undefined);
+                        setProjectScope(step.id);
+                      } else {
+                        setProjectScope(undefined);
+                        setFolderId(step.id);
+                      }
+                    }}
+                  >
+                    {step.name}
                   </button>
                 </span>
               ))}
             </nav>
           )}
-          <span className={styles.documentListCount}>{listedDocuments.length} tài liệu</span>
+          <span className={styles.documentListCount}>
+            {compact || !browse
+              ? `${listedDocuments.length} tài liệu`
+              : flatSearch
+                ? `${browse.documentsTotal.toLocaleString('vi-VN')} tài liệu`
+                : [
+                    browse.foldersTotal > 0 ? `${browse.foldersTotal.toLocaleString('vi-VN')} thư mục` : '',
+                    browse.documentsTotal > 0 || browse.foldersTotal === 0
+                      ? `${browse.documentsTotal.toLocaleString('vi-VN')} tài liệu`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+          </span>
           <ResetColumnLayoutButton order={columns} sizing={sizing} />
           <Tooltip content="Tải lại">
             <Button variant="ghost" size="icon-sm"
@@ -1309,7 +1218,7 @@ export function DocumentPanel({
           </Tooltip>
         </div>
 
-      {listedDocuments.length === 0 && (compact || flatSearch || subFolders.length === 0) ? (
+      {listedDocuments.length === 0 && folderRows.length === 0 ? (
         <p className={styles.muted}>
           {loading
             ? 'Đang tải…'
@@ -1350,6 +1259,19 @@ export function DocumentPanel({
                     label={DOC_COLUMN_LABELS[id]}
                     className={DOC_COLUMN_CLASS[id]}
                     sizing={sizing}
+                    // Sắp xếp ở máy chủ (cùng lúc với phân trang) cho hai cột có chỉ mục: Tên và Cập nhật.
+                    sortDirection={!compact && sortKey === id ? sortDir : undefined}
+                    onSort={
+                      !compact && (id === 'name' || id === 'updated')
+                        ? () => {
+                            if (sortKey === id) setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
+                            else {
+                              setSortKey(id);
+                              setSortDir(id === 'name' ? 'asc' : 'desc');
+                            }
+                          }
+                        : undefined
+                    }
                   >
                     {DOC_COLUMN_LABELS[id]}
                   </ReorderableTh>
@@ -1363,100 +1285,94 @@ export function DocumentPanel({
           </thead>
           <tbody>
             {/* Thư mục con đứng trước tệp, đúng thói quen của trình quản lý tệp. */}
-            {compact || flatSearch
-              ? null
-              : folderRows.map((row) =>
-                  row.kind === 'project' ? (
-                    <tr key={`project:${row.projectId}`} className={styles.explorerFolderRow}>
-                      <td>
-                        <button
-                          type="button"
-                          className={styles.docName}
-                          data-folder-row={`project:${row.projectId}`}
-                          onClick={() => openProject(row.projectId, row.tops)}
-                        >
-                          <span className={styles.folderTile} aria-hidden>
-                            <FolderKanban size={15} />
-                          </span>
-                          <span className={styles.docNameText}>
-                            {projectTitles[row.projectId] ?? projectLabels[row.projectId] ?? 'Dự án'}
-                          </span>
-                        </button>
-                      </td>
-                      <td colSpan={3} className={styles.muted}>
-                        Dự án · {row.tops.length} thư mục
-                      </td>
-                      <td />
-                    </tr>
-                  ) : (
-                    ((folder) => (
-                  <tr key={folder.id} className={styles.explorerFolderRow}>
-                    <td>
-                      <button
-                        type="button"
-                        className={styles.docName}
-                        data-folder-row={folder.id}
-                        onClick={() => {
-                          setProjectScope(undefined);
-                          setFolderId(folder.id);
-                        }}
+            {folderRows.map((node) =>
+              node.kind === 'project' ? (
+                <tr key={`project:${node.id}`} className={styles.explorerFolderRow}>
+                  <td>
+                    <button
+                      type="button"
+                      className={styles.docName}
+                      data-folder-row={`project:${node.id}`}
+                      onClick={() => openProjectNode(node)}
+                    >
+                      <span className={styles.folderTile} aria-hidden>
+                        <FolderKanban size={15} />
+                      </span>
+                      <span className={styles.docNameText}>{node.name}</span>
+                    </button>
+                  </td>
+                  <td colSpan={3} className={styles.muted}>
+                    {`Dự án · ${node.childCount} thư mục · ${node.documentCount.toLocaleString('vi-VN')} tài liệu`}
+                  </td>
+                  <td />
+                </tr>
+              ) : (
+                <tr key={node.id} className={styles.explorerFolderRow}>
+                  <td>
+                    <button
+                      type="button"
+                      className={styles.docName}
+                      data-folder-row={node.id}
+                      onClick={() => {
+                        setProjectScope(undefined);
+                        setFolderId(node.id);
+                      }}
+                    >
+                      <span className={styles.folderTile} aria-hidden>
+                        <Folder size={15} />
+                      </span>
+                      <span className={styles.docNameText}>{node.name}</span>
+                    </button>
+                  </td>
+                  <td colSpan={3} className={styles.muted}>
+                    {[
+                      node.projectCode ? `Thư mục · ${node.projectCode}` : 'Thư mục cấp đơn vị',
+                      node.childCount > 0 ? `${node.childCount} thư mục` : '',
+                      node.documentCount > 0 ? `${node.documentCount.toLocaleString('vi-VN')} tài liệu` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </td>
+                  <td>
+                    {(node.projectId ? canWrite : canDelete) && node.childCount + node.documentCount > 0 ? (
+                      // Nói trước lý do thay vì để người dùng bấm rồi nhận lỗi.
+                      <Tooltip
+                        content={`Thư mục còn ${node.childCount + node.documentCount} mục bên trong. Dọn hết rồi mới xoá được.`}
                       >
-                        <span className={styles.folderTile} aria-hidden>
-                          <Folder size={15} />
+                        <span className={styles.tooltipAnchor}>
+                          <Button variant="ghost" size="icon-sm"
+                            type="button"
+                            aria-label={`Không xoá được thư mục ${node.name}`}
+                            disabled
+                          >
+                            <Trash2 size={14} />
+                          </Button>
                         </span>
-                        <span className={styles.docNameText}>
-                          {projectScope ? topLabel(folder, folderById) : folder.name}
-                        </span>
-                      </button>
-                    </td>
-                    <td colSpan={3} className={styles.muted}>
-                      {folder.projectId
-                        ? `Thư mục · ${projectLabels[folder.projectId] ?? 'dự án'}`
-                        : 'Thư mục cấp đơn vị'}
-                    </td>
-                    <td>
-                      {(folder.projectId ? canWrite : canDelete) && countInside(folder) > 0 ? (
-                        // Nói trước lý do thay vì để người dùng bấm rồi nhận lỗi.
-                        <Tooltip
-                          content={`Thư mục còn ${countInside(folder)} mục bên trong. Dọn hết rồi mới xoá được.`}
-                        >
-                          <span className={styles.tooltipAnchor}>
+                      </Tooltip>
+                    ) : (node.projectId ? canWrite : canDelete) ? (
+                      <Tooltip content="Xoá thư mục">
+                        <span className={styles.tooltipAnchor}>
+                          <Confirm
+                            title={`Bạn có chắc chắn muốn xoá thư mục "${node.name}"?`}
+                            description="Chỉ xoá được thư mục rỗng. Thư mục biến khỏi cây, tài liệu đã lưu trữ vẫn tra ngược được."
+                            okText="Xoá thư mục"
+                            okType="danger"
+                            onConfirm={() => act(() => api.removeFolder(node.id), 'Không xoá được thư mục.')}
+                          >
                             <Button variant="ghost" size="icon-sm"
                               type="button"
-                              aria-label={`Không xoá được thư mục ${folder.name}`}
-                              disabled
+                              aria-label={`Xoá thư mục ${node.name}`}
                             >
                               <Trash2 size={14} />
                             </Button>
-                          </span>
-                        </Tooltip>
-                      ) : (folder.projectId ? canWrite : canDelete) ? (
-                        <Tooltip content="Xoá thư mục">
-                          <span className={styles.tooltipAnchor}>
-                            <Confirm
-                              title={`Bạn có chắc chắn muốn xoá thư mục "${folder.name}"?`}
-                              description="Chỉ xoá được thư mục rỗng. Thư mục biến khỏi cây, tài liệu đã lưu trữ vẫn tra ngược được."
-                              okText="Xoá thư mục"
-                              okType="danger"
-                              onConfirm={() =>
-                                act(() => api.removeFolder(folder.id), 'Không xoá được thư mục.')
-                              }
-                            >
-                              <Button variant="ghost" size="icon-sm"
-                                type="button"
-                                aria-label={`Xoá thư mục ${folder.name}`}
-                              >
-                                <Trash2 size={14} />
-                              </Button>
-                            </Confirm>
-                          </span>
-                        </Tooltip>
-                      ) : null}
-                    </td>
-                  </tr>
-                    ))(row.folder)
-                  ),
-                )}
+                          </Confirm>
+                        </span>
+                      </Tooltip>
+                    ) : null}
+                  </td>
+                </tr>
+              ),
+            )}
 
             {listedDocuments.map((document) => {
               // `sizeBytes` rỗng nghĩa là chặng 2 chưa hoàn tất: server không
@@ -1502,7 +1418,7 @@ export function DocumentPanel({
                             <FileTile fileName={document.currentVersion?.fileName ?? document.name} />
                             <span className={styles.docNameText}>{document.name}</span>
                             {!flatSearch && folderId && document.folderId !== folderId ? (
-                              <Tooltip content={`Tham chiếu — bản gốc ở ${pathOf(document.folderId)}`}>
+                              <Tooltip content={`Tham chiếu — bản gốc ở ${document.folderName ?? pathOf(document.folderId)}`}>
                                 <span className={styles.refMark}>
                                   <Link2 size={12} aria-label="Tham chiếu" />
                                 </span>
@@ -1527,8 +1443,7 @@ export function DocumentPanel({
                       case 'location':
                         return flatSearch ? (
                         <td key="location" className={styles.muted}>
-                          {pathOf(document.folderId)}
-                          {document.projectId ? ` · ${projectLabels[document.projectId] ?? ''}` : ''}
+                          {[document.projectName, document.folderName].filter(Boolean).join(' / ') || pathOf(document.folderId)}
                         </td>
                         ) : null;
                       case 'version':
@@ -1643,6 +1558,17 @@ export function DocumentPanel({
         </table>
         </div>
       )}
+      {/* Thanh phân trang đứng cố định ở đáy khung; bảng ở trên cuộn trong khung, trang không cuộn. */}
+      {!compact && browse && browse.total > 0 ? (
+        <DocumentPager
+          total={browse.total}
+          offset={browse.offset}
+          pageSize={pageSize}
+          loading={loading}
+          onPage={setPageNo}
+          onPageSize={setPageSize}
+        />
+      ) : null}
       </div>
       </div>
       {detailPanel}
@@ -1651,6 +1577,8 @@ export function DocumentPanel({
       <UploadDialog
         open={uploadOpen}
         folders={visibleFolders}
+        remote={!compact}
+        defaultFolder={!compact && folderId ? { value: folderId, label: pathOf(folderId) } : undefined}
         defaultFolderId={folderId}
         linkedTo={linkedTo}
         // Đang xem tài liệu của một công việc: xếp tệp theo dự án và công việc.
@@ -1701,20 +1629,31 @@ export function DocumentPanel({
         open={folderOpen}
         projectId={projectId}
         folders={visibleFolders}
-        projects={projectList}
+        remote={!compact}
         defaultParentId={folderParent}
-        projectTitles={projectTitles}
+        defaultParentLabel={folderParent ? pathOf(folderParent) : undefined}
+        defaultParentProjectId={
+          folderParent
+            ? (folderInfo.current.get(folderParent)?.projectId ??
+              browse?.path.find((step) => step.id === folderParent)?.projectId)
+            : undefined
+        }
         onClose={() => setFolderOpen(false)}
-        onDone={() => void reload()}
+        onDone={() => {
+          setTreeVersion((value) => value + 1);
+          void reload();
+        }}
       />
 
       <FolderEditDialog
         edit={folderEdit}
         folders={visibleFolders}
+        remote={!compact}
         pathOf={pathOf}
         onClose={() => setFolderEdit(undefined)}
         onDone={(removedId) => {
           if (removedId && removedId === folderId) setFolderId(undefined);
+          setTreeVersion((value) => value + 1);
           void reload();
         }}
       />
@@ -1722,9 +1661,11 @@ export function DocumentPanel({
       <AddToFolderDialog
         document={refOpen ? selected : undefined}
         folders={visibleFolders}
+        remote={!compact}
         placeOf={placeOf}
         onClose={() => setRefOpen(false)}
         onDone={() => {
+          setTreeVersion((value) => value + 1);
           void reload();
           if (selected) void open(selected.id);
         }}
@@ -1790,7 +1731,6 @@ export function DocumentPanel({
     >
       <aside ref={treeRef} className={styles.explorerTree} aria-label="Cây thư mục">
         <FolderTree
-          folders={visibleFolders}
           selected={
             folderId
               ? { kind: 'folder', id: folderId }
@@ -1802,9 +1742,13 @@ export function DocumentPanel({
             setProjectScope(target.kind === 'project' ? target.projectId : undefined);
             setFolderId(target.kind === 'folder' ? target.id : undefined);
           }}
-          counts={folderCounts}
-          projectLabels={projectLabels}
-          projectTitles={projectTitles}
+          refreshKey={treeVersion}
+          revealPath={browse?.path}
+          onNodes={(nodes) => {
+            for (const node of nodes) {
+              if (node.kind === 'folder') folderInfo.current.set(node.id, node);
+            }
+          }}
           onAddChild={
             canWrite
               ? (folder) => {
@@ -1814,13 +1758,6 @@ export function DocumentPanel({
               : undefined
           }
           onFolderMenu={canWrite ? (folder, x, y) => setFolderMenu({ folder, x, y }) : undefined}
-          documents={treeDocuments}
-          selectedDocumentId={selected?.id}
-          onOpenDocument={(document, inFolderId) => {
-            setProjectScope(undefined);
-            setFolderId(inFolderId);
-            void open(document.id);
-          }}
         />
       </aside>
       <Tooltip content="Kéo để đổi độ rộng cây thư mục. Bấm đúp để về mặc định." side="top">
@@ -1859,6 +1796,8 @@ const UPLOAD_BATCH_MAX = 10;
 export function UploadDialog({
   open,
   folders,
+  remote = false,
+  defaultFolder,
   defaultFolderId,
   linkedTo,
   autoPath,
@@ -1868,6 +1807,9 @@ export function UploadDialog({
 }: {
   open: boolean;
   folders: readonly DocumentFolder[];
+  /** Trang Tài liệu đầy đủ: không có sẵn danh sách thư mục, chọn nơi lưu bằng ô tìm ở máy chủ. */
+  remote?: boolean;
+  defaultFolder?: RemoteOption;
   defaultFolderId?: string;
   linkedTo?: { entityType: DocumentLinkEntityType; entityId: string };
   /**
@@ -1890,6 +1832,7 @@ export function UploadDialog({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [folderId, setFolderId] = useState('');
+  const [folderLabel, setFolderLabel] = useState<string>();
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [error, setError] = useState<string>();
@@ -1914,10 +1857,15 @@ export function UploadDialog({
     setDescription('');
     // Chỉ điền sẵn thư mục đang mở khi nó nằm trong danh sách chọn được; với
     // đường dẫn tự sinh thì danh sách chỉ có kho gốc.
-    const preset = targets.some((folder) => folder.id === defaultFolderId)
-      ? defaultFolderId
-      : undefined;
-    setFolderId(preset ?? targets[0]?.id ?? '');
+    if (remote) {
+      setFolderId(defaultFolder?.value ?? '');
+      setFolderLabel(defaultFolder?.label);
+    } else {
+      const preset = targets.some((folder) => folder.id === defaultFolderId)
+        ? defaultFolderId
+        : undefined;
+      setFolderId(preset ?? targets[0]?.id ?? '');
+    }
     const wanted = initialFiles ?? [];
     const accepted = wanted
       .filter((file) => (!file.type || ALLOWED_DOCUMENT_CONTENT_TYPES.includes(file.type)) && file.size <= DOCUMENT_MAX_BYTES)
@@ -1926,7 +1874,7 @@ export function UploadDialog({
     setProgress(undefined);
     setError(accepted.length < wanted.length ? 'Một số tệp bị bỏ: loại chưa được hỗ trợ, quá lớn hoặc vượt số tệp tối đa mỗi lượt.' : undefined);
     setSubmitting(false);
-  }, [open, defaultFolderId, targets, initialFiles]);
+  }, [open, defaultFolderId, defaultFolder?.value, remote, targets, initialFiles]);
 
   const submit = async () => {
     if (files.length === 0) {
@@ -2014,16 +1962,36 @@ export function UploadDialog({
             : undefined
         }
       >
-        <Choice
-          label={autoPath ? 'Thư mục gốc' : 'Thư mục'}
-          value={folderId}
-          // Tự xếp đường dẫn thì luôn có lựa chọn "thư mục riêng của dự án":
-          // tenant chưa dựng kho chung nào vẫn tải tệp lên được.
-          emptyOption={autoPath ? 'Thư mục riêng của dự án' : undefined}
-          required={!autoPath}
-          options={folderOptions(targets, folders)}
-          onChange={setFolderId}
-        />
+        {remote ? (
+          <RemoteChoice
+            label="Thư mục"
+            value={folderId}
+            selectedLabel={folderLabel}
+            placeholder="Gõ để tìm thư mục…"
+            required
+            search={async (text) =>
+              (await api.searchFolders({ search: text || undefined, limit: 30 })).items.map((hit) => ({
+                value: hit.id,
+                label: hit.path,
+              }))
+            }
+            onChange={(option) => {
+              setFolderId(option?.value ?? '');
+              setFolderLabel(option?.label);
+            }}
+          />
+        ) : (
+          <Choice
+            label={autoPath ? 'Thư mục gốc' : 'Thư mục'}
+            value={folderId}
+            // Tự xếp đường dẫn thì luôn có lựa chọn "thư mục riêng của dự án":
+            // tenant chưa dựng kho chung nào vẫn tải tệp lên được.
+            emptyOption={autoPath ? 'Thư mục riêng của dự án' : undefined}
+            required={!autoPath}
+            options={folderOptions(targets, folders)}
+            onChange={setFolderId}
+          />
+        )}
       </Field>
 
       <Field
@@ -2148,9 +2116,10 @@ function FolderDialog({
   open,
   projectId,
   folders,
-  projects = [],
-  projectTitles = {},
+  remote = false,
   defaultParentId,
+  defaultParentLabel,
+  defaultParentProjectId,
   onClose,
   onDone,
 }: {
@@ -2158,16 +2127,21 @@ function FolderDialog({
   /** Tab Tài liệu của một dự án: thư mục mới luôn thuộc dự án này. */
   projectId?: string;
   folders: readonly DocumentFolder[];
-  /** Trang Tài liệu chung: chọn dự án khi tạo ở gốc hay trong kho đơn vị. */
-  projects?: readonly ProjectSummary[];
-  projectTitles?: Readonly<Record<string, string>>;
+  /** Trang Tài liệu đầy đủ: cha và dự án chọn bằng ô tìm ở máy chủ thay vì danh sách tải sẵn. */
+  remote?: boolean;
   defaultParentId?: string;
+  defaultParentLabel?: string;
+  defaultParentProjectId?: string;
   onClose: () => void;
   onDone: () => void;
 }) {
   const [name, setName] = useState('');
   const [parentId, setParentId] = useState('');
+  const [parentLabel, setParentLabel] = useState<string>();
+  /** Dự án của thư mục cha đã chọn (thư mục con luôn cùng dự án với cha). */
+  const [parentProject, setParentProject] = useState<string>();
   const [scopeProjectId, setScopeProjectId] = useState('');
+  const [scopeProjectLabel, setScopeProjectLabel] = useState<string>();
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
 
@@ -2175,15 +2149,19 @@ function FolderDialog({
     if (!open) return;
     setName('');
     setParentId(defaultParentId ?? '');
+    setParentLabel(defaultParentLabel);
+    setParentProject(defaultParentProjectId);
     setScopeProjectId(projectId ?? '');
+    setScopeProjectLabel(undefined);
     setError(undefined);
     setSubmitting(false);
-  }, [open, defaultParentId, projectId]);
+  }, [open, defaultParentId, defaultParentLabel, defaultParentProjectId, projectId]);
 
   const parent = folders.find((folder) => folder.id === parentId);
+  const parentProjectId = remote ? (parentId ? parentProject : undefined) : parent?.projectId;
   // Thư mục con theo dự án của cha. Cha là kho đơn vị hoặc là gốc thì chọn
   // được dự án: thư mục chung của dự án được nằm trong kho đơn vị.
-  const effectiveProjectId = parent?.projectId ?? (scopeProjectId || undefined);
+  const effectiveProjectId = parentProjectId ?? (scopeProjectId || undefined);
 
   const submit = async () => {
     setError(undefined);
@@ -2215,7 +2193,7 @@ function FolderDialog({
       title="Thư mục mới"
       subtitle={
         effectiveProjectId
-          ? `Dự án ${projectTitles[effectiveProjectId] ?? 'đã chọn'}`
+          ? `Dự án ${scopeProjectLabel ?? parentLabel?.split(' / ')[0] ?? 'đã chọn'}`
           : 'Thư mục cấp đơn vị'
       }
       submitLabel="Tạo thư mục"
@@ -2233,26 +2211,56 @@ function FolderDialog({
         />
       </Field>
       <Field label="Thư mục cha" hint="Cây tối đa 5 cấp.">
-        <Choice
-          label="Thư mục cha"
-          value={parentId}
-          emptyOption="Không có — thư mục gốc"
-          options={folderOptions(eligibleParents, folders)}
-          onChange={setParentId}
-        />
-      </Field>
-      {!projectId && !parent?.projectId ? (
-        <Field label="Thuộc dự án">
-          <Choice
-            label="Thuộc dự án"
-            value={scopeProjectId}
-            emptyOption="Kho cấp đơn vị — dùng chung"
-            options={projects.map((project) => ({
-              value: project.id,
-              label: `${project.code} · ${project.name}`,
-            }))}
-            onChange={setScopeProjectId}
+        {remote ? (
+          <RemoteChoice
+            label="Thư mục cha"
+            value={parentId}
+            selectedLabel={parentLabel}
+            emptyOption="Không có — thư mục gốc"
+            search={async (text) =>
+              // Cây tối đa 5 cấp: thư mục sâu nhất không còn chỗ cho con.
+              (await api.searchFolders({ search: text || undefined, maxDepth: 3, limit: 30 })).items.map((hit) => ({
+                value: hit.id,
+                label: hit.path,
+                projectId: hit.projectId,
+              }))
+            }
+            onChange={(option) => {
+              setParentId(option?.value ?? '');
+              setParentLabel(option?.label);
+              setParentProject(option?.projectId);
+            }}
           />
+        ) : (
+          <Choice
+            label="Thư mục cha"
+            value={parentId}
+            emptyOption="Không có — thư mục gốc"
+            options={folderOptions(eligibleParents, folders)}
+            onChange={setParentId}
+          />
+        )}
+      </Field>
+      {remote && !projectId && !parentProjectId ? (
+        <Field label="Thuộc dự án">
+          {remote ? (
+            <RemoteChoice
+              label="Thuộc dự án"
+              value={scopeProjectId}
+              selectedLabel={scopeProjectLabel}
+              emptyOption="Kho cấp đơn vị — dùng chung"
+              search={async (text) =>
+                (await api.listProjects({ search: text || undefined, pageSize: 30 })).items.map((project) => ({
+                  value: project.id,
+                  label: `${project.code} · ${project.name}`,
+                }))
+              }
+              onChange={(option) => {
+                setScopeProjectId(option?.value ?? '');
+                setScopeProjectLabel(option?.label);
+              }}
+            />
+          ) : null}
         </Field>
       ) : null}
     </Dialog>
@@ -2305,12 +2313,15 @@ function documentActions(document: DocumentSummary): readonly ContextAction[] {
 function FolderEditDialog({
   edit,
   folders,
+  remote = false,
   pathOf,
   onClose,
   onDone,
 }: {
   edit?: FolderEdit;
   folders: readonly DocumentFolder[];
+  /** Trang Tài liệu đầy đủ: nơi chuyển tới chọn bằng ô tìm ở máy chủ. */
+  remote?: boolean;
   pathOf: (folderId: string) => string;
   onClose: () => void;
   /** Báo id thư mục vừa xoá, để khung bên phải không còn đứng trong nó. */
@@ -2411,13 +2422,38 @@ function FolderEditDialog({
         </Field>
       ) : (
         <Field label="Chuyển vào" hint="Cả các thư mục con đi theo. Cây tối đa 5 cấp.">
-          <Choice
-            label="Chuyển vào"
-            value={parentId}
-            emptyOption="Gốc của kho"
-            options={targets.map((target) => ({ value: target.id, label: pathOf(target.id) }))}
-            onChange={setParentId}
-          />
+          {remote ? (
+            <RemoteChoice
+              label="Chuyển vào"
+              value={parentId}
+              selectedLabel={parentId ? pathOf(parentId) : undefined}
+              emptyOption="Gốc của kho"
+              scopeKey={folder.id}
+              search={async (text) =>
+                // Thư mục dự án chuyển được vào thư mục cùng dự án hoặc kho đơn vị; thư mục đơn vị chỉ vào kho đơn vị. Loại
+                // chính nó và nhánh con; giới hạn 5 cấp do máy chủ kiểm lại khi lưu.
+                (
+                  await api.searchFolders({
+                    search: text || undefined,
+                    projectId: folder.projectId,
+                    sharedOnly: !folder.projectId,
+                    excludeBranchOf: folder.id,
+                    maxDepth: 3,
+                    limit: 30,
+                  })
+                ).items.map((hit) => ({ value: hit.id, label: hit.path }))
+              }
+              onChange={(option) => setParentId(option?.value ?? '')}
+            />
+          ) : (
+            <Choice
+              label="Chuyển vào"
+              value={parentId}
+              emptyOption="Gốc của kho"
+              options={targets.map((target) => ({ value: target.id, label: pathOf(target.id) }))}
+              onChange={setParentId}
+            />
+          )}
         </Field>
       )}
     </Dialog>
@@ -2432,12 +2468,15 @@ function FolderEditDialog({
 function AddToFolderDialog({
   document,
   folders,
+  remote = false,
   placeOf,
   onClose,
   onDone,
 }: {
   document?: DocumentDetail;
   folders: readonly DocumentFolder[];
+  /** Trang Tài liệu đầy đủ: tìm thư mục ở máy chủ thay vì liệt kê hết. */
+  remote?: boolean;
   placeOf: (folderId: string) => string;
   onClose: () => void;
   onDone: () => void;
@@ -2511,13 +2550,35 @@ function AddToFolderDialog({
       }}
     >
       <Field label="Thư mục">
-        <Choice
-          label="Thư mục"
-          value={folderId}
-          placeholder="Chọn thư mục"
-          options={options}
-          onChange={setFolderId}
-        />
+        {remote ? (
+          <RemoteChoice
+            label="Thư mục"
+            value={folderId}
+            placeholder="Gõ để tìm thư mục…"
+            scopeKey={document.id}
+            search={async (text) =>
+              // Tài liệu của một dự án chỉ thêm vào thư mục của chính dự án đó hoặc kho đơn vị; bỏ nơi đã có mặt.
+              (
+                await api.searchFolders({
+                  search: text || undefined,
+                  projectId: document.projectId,
+                  limit: 30,
+                })
+              ).items
+                .filter((hit) => !taken.has(hit.id))
+                .map((hit) => ({ value: hit.id, label: hit.path }))
+            }
+            onChange={(option) => setFolderId(option?.value ?? '')}
+          />
+        ) : (
+          <Choice
+            label="Thư mục"
+            value={folderId}
+            placeholder="Chọn thư mục"
+            options={options}
+            onChange={setFolderId}
+          />
+        )}
       </Field>
     </Dialog>
   );

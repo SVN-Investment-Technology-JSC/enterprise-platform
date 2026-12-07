@@ -1,19 +1,29 @@
 'use client';
 
-import type { DocumentFolder, DocumentSummary } from '@enterprise-platform/contracts-workspace';
+import type {
+  DocumentFolder,
+  DocumentFolderHit,
+  DocumentFolderNode,
+  DocumentLocationStep,
+} from '@enterprise-platform/contracts-workspace';
+import { FOLDER_TREE_PAGE_SIZE } from '@enterprise-platform/contracts-workspace';
 import {
   ChevronDown,
   ChevronRight,
-  FileText,
   Folder,
   FolderOpen,
   HardDrive,
-  Link2,
+  Loader2,
   Plus,
+  Search,
+  X,
 } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import * as api from '../workspace-api';
 import styles from '../workspace.module.scss';
+import { Input } from '../ui/input';
 import { Tooltip } from './tooltip';
+import { useDebounced } from './use-debounced';
 
 /** Nơi người dùng đang đứng trong kho tài liệu. */
 export type FolderTarget =
@@ -23,392 +33,416 @@ export type FolderTarget =
   | { readonly kind: 'project'; readonly projectId: string };
 
 export interface FolderTreeProps {
-  readonly folders: readonly DocumentFolder[];
   readonly selected: FolderTarget;
   readonly onSelect: (target: FolderTarget) => void;
-  /** Số tài liệu theo từng thư mục, để hiện ngay cạnh tên. */
-  readonly counts?: Readonly<Record<string, number>>;
-  /** Nhãn dự án theo id, hiện thay cho tên thư mục ở cấp dự án. */
-  readonly projectLabels?: Readonly<Record<string, string>>;
-  /** Tên đầy đủ của dự án (mã · tên), dùng cho mục cấp dự án trong nhóm. */
-  readonly projectTitles?: Readonly<Record<string, string>>;
+  /** Đổi giá trị thì nạp lại các cấp đã mở (sau khi tạo/đổi tên/chuyển/xoá thư mục hay tải tài liệu lên). */
+  readonly refreshKey?: number;
+  /** Đường dẫn tới vị trí đang mở: các cấp này tự mở ra để nút đang chọn luôn nhìn thấy. */
+  readonly revealPath?: readonly DocumentLocationStep[];
   /** Có thì mỗi thư mục có nút "+" tạo thư mục con, hiện khi rê chuột. */
   readonly onAddChild?: (folder: DocumentFolder) => void;
   /** Có thì bấm chuột phải vào thư mục mở menu Đổi tên / Chuyển / Xoá. */
   readonly onFolderMenu?: (folder: DocumentFolder, x: number, y: number) => void;
-  /**
-   * Tài liệu để hiện thành dòng tệp dưới thư mục của phần "Theo dự án": chọn
-   * dự án là thấy ngay thư mục và tệp của nó. Vắng thì cây chỉ có thư mục.
-   */
-  readonly documents?: readonly DocumentSummary[];
-  /** Tài liệu đang mở ở khung chi tiết, để tô dòng tệp tương ứng. */
-  readonly selectedDocumentId?: string;
-  readonly onOpenDocument?: (document: DocumentSummary, folderId: string) => void;
+  /** Báo mỗi lần nạp được các nút, để nơi dùng nhớ tên/đường dẫn thư mục (không phải tải cả cây). */
+  readonly onNodes?: (nodes: readonly DocumentFolderNode[]) => void;
 }
 
-/** Số dòng tệp tối đa dưới một thư mục; còn lại xem ở danh sách bên phải. */
-const FILES_PER_FOLDER = 30;
+/** Khoá của một cấp đã nạp: gốc, con của thư mục, hoặc thư mục cấp dự án của một dự án. */
+type LevelKey = 'root' | `folder:${string}` | `project:${string}`;
+
+interface Level {
+  readonly items: readonly DocumentFolderNode[];
+  readonly total: number;
+  readonly loading: boolean;
+  readonly error?: string;
+}
 
 /**
- * Cây thư mục tài liệu, cột trái của màn Tài liệu.
+ * Cây thư mục tài liệu, cột trái của màn Tài liệu — nạp LƯỜI theo cấp.
  *
- * Hai phần:
- * - **Kho đơn vị**: các thư mục không thuộc dự án nào, đủ cả nhánh con — kể cả
- *   thư mục dự án mà luồng tải lên tự xếp vào (`Hợp đồng / DA-001 · … /
- *   CV-007 · …`).
- * - **Theo dự án**: mỗi dự án một mục, bên dưới là các thư mục cấp dự án của nó
- *   — gốc kho riêng của dự án, và cả thư mục dự án nằm trong kho đơn vị (khi
- *   đó hiện bằng tên thư mục đơn vị chứa nó, vì tên thư mục đã là tên dự án).
- *   Đây chỉ là một cách nhìn khác vào cùng các thư mục, không phải bản sao.
+ * Chỉ cấp gốc được tải khi vào màn (kho đơn vị rồi các nhóm theo dự án, mỗi nhóm mang đúng "MÃ · Tên dự án"); mở một nút
+ * mới nạp con của nó, mỗi lần tối đa `FOLDER_TREE_PAGE_SIZE` nút và có nút "Xem thêm". Nhờ vậy số nút trong DOM chỉ bằng
+ * những gì người dùng đã mở, dù kho có hàng nghìn thư mục. Ô lọc phía trên tìm theo tên thư mục/dự án ở máy chủ.
+ *
+ * Mọi thứ người xem không có quyền (thư mục dự án họ không tham gia, thư mục việc của người khác) đã bị máy chủ loại khỏi
+ * kết quả; cây không tự lọc gì ở trình duyệt.
  */
 export function FolderTree({
-  folders,
   selected,
   onSelect,
-  counts = {},
-  projectLabels = {},
-  projectTitles = {},
+  refreshKey = 0,
+  revealPath,
   onAddChild,
   onFolderMenu,
-  documents,
-  selectedDocumentId,
-  onOpenDocument,
+  onNodes,
 }: FolderTreeProps) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [levels, setLevels] = useState<ReadonlyMap<LevelKey, Level>>(new Map());
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [filter, setFilter] = useState('');
+  const debouncedFilter = useDebounced(filter.trim(), 300);
+  const [hits, setHits] = useState<readonly DocumentFolderHit[]>();
+  const [hitError, setHitError] = useState<string>();
 
-  const childrenOf = useMemo(() => {
-    const map = new Map<string, DocumentFolder[]>();
-    for (const folder of folders) {
-      const key = folder.parentId ?? '';
-      const list = map.get(key);
-      if (list) list.push(folder);
-      else map.set(key, [folder]);
-    }
-    for (const list of map.values()) {
-      list.sort((left, right) => left.name.localeCompare(right.name, 'vi'));
-    }
-    return map;
-  }, [folders]);
+  const generation = useRef(0);
+  const onNodesRef = useRef(onNodes);
+  onNodesRef.current = onNodes;
+  const levelsRef = useRef(levels);
+  levelsRef.current = levels;
 
-  const byId = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders]);
-
-  /** Tài liệu theo thư mục, gồm cả tài liệu được tham chiếu vào thư mục đó. */
-  const filesOf = useMemo(() => {
-    const map = new Map<string, { document: DocumentSummary; isRef: boolean }[]>();
-    const push = (folderId: string, document: DocumentSummary, isRef: boolean) => {
-      const list = map.get(folderId);
-      if (list) list.push({ document, isRef });
-      else map.set(folderId, [{ document, isRef }]);
-    };
-    for (const document of documents ?? []) {
-      push(document.folderId, document, false);
-      for (const refFolderId of document.refFolderIds ?? []) push(refFolderId, document, true);
+  /** Nạp một trang của một cấp (trang đầu thay thế, trang sau nối thêm). */
+  const load = useCallback(async (key: LevelKey, more = false) => {
+    const current = levelsRef.current.get(key);
+    if (current?.loading) return;
+    const ticket = generation.current;
+    const offset = more ? (current?.items.length ?? 0) : 0;
+    setLevels((map) =>
+      new Map(map).set(key, { items: more ? (current?.items ?? []) : [], total: current?.total ?? 0, loading: true }),
+    );
+    try {
+      const page = await api.listFolderTree({
+        parentId: key.startsWith('folder:') ? key.slice(7) : undefined,
+        projectId: key.startsWith('project:') ? key.slice(8) : undefined,
+        offset,
+        limit: FOLDER_TREE_PAGE_SIZE,
+      });
+      if (ticket !== generation.current) return;
+      onNodesRef.current?.(page.items);
+      setLevels((map) =>
+        new Map(map).set(key, {
+          items: more ? [...(current?.items ?? []), ...page.items] : page.items,
+          total: page.total,
+          loading: false,
+        }),
+      );
+    } catch (cause) {
+      if (ticket !== generation.current) return;
+      setLevels((map) =>
+        new Map(map).set(key, {
+          items: more ? (current?.items ?? []) : [],
+          total: current?.total ?? 0,
+          loading: false,
+          error: (cause as { message?: string })?.message ?? 'Không tải được thư mục.',
+        }),
+      );
     }
-    for (const list of map.values()) {
-      list.sort((left, right) => left.document.name.localeCompare(right.document.name, 'vi'));
-    }
-    return map;
-  }, [documents]);
+  }, []);
 
-  /** Thư mục gốc của kho đơn vị. */
-  const shared = useMemo(
-    () => (childrenOf.get('') ?? []).filter((folder) => !folder.projectId),
-    [childrenOf],
+  // Đổi `refreshKey`: bỏ mọi cấp đã nạp; các cấp đang mở tự nạp lại ở hiệu ứng bên dưới.
+  const firstRefresh = useRef(true);
+  useEffect(() => {
+    if (firstRefresh.current) {
+      firstRefresh.current = false;
+      return;
+    }
+    generation.current += 1;
+    setLevels(new Map());
+  }, [refreshKey]);
+
+  // Cấp gốc và mọi cấp đang mở mà chưa có dữ liệu thì nạp.
+  useEffect(() => {
+    const wanted: LevelKey[] = ['root', ...[...open].map((key) => levelKeyOf(key))];
+    for (const key of wanted) {
+      if (!levels.has(key)) void load(key);
+    }
+  }, [levels, open, load]);
+
+  // Mở sẵn các cấp trên đường tới vị trí đang xem.
+  const revealKey = useMemo(
+    () => (revealPath ?? []).map((step) => `${step.kind}:${step.id}`).join('|'),
+    [revealPath],
   );
-
-  /** Mỗi dự án có thư mục, kèm các thư mục cấp dự án của nó. */
-  const projects = useMemo(
-    () => projectFolderGroups(folders, byId, projectTitles),
-    [folders, byId, projectTitles],
-  );
-
-  /**
-   * Thư mục mang tên một dự án: thuộc dự án mà cha không thuộc dự án nào (đứng
-   * dưới kho đơn vị), hoặc là gốc kho của dự án. Mục này hiện ô viết tắt màu
-   * của dự án thay cho biểu tượng thư mục, để mắt tìm dự án nhanh.
-   */
-  const isProjectLevel = (folder: DocumentFolder) => isProjectLevelFolder(folder, byId);
-
-  const toggle = (id: string) =>
-    setCollapsed((current) => {
+  useEffect(() => {
+    if (!revealKey) return;
+    setOpen((current) => {
       const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
+      for (const part of revealKey.split('|')) next.add(part);
+      return next.size === current.size ? current : next;
+    });
+  }, [revealKey]);
+
+  // Lọc nhanh theo tên: tìm ở máy chủ, hiện danh sách phẳng thay cho cây.
+  useEffect(() => {
+    if (!debouncedFilter) {
+      setHits(undefined);
+      setHitError(undefined);
+      return undefined;
+    }
+    let alive = true;
+    api
+      .searchFolders({ search: debouncedFilter, limit: 50 })
+      .then((result) => {
+        if (!alive) return;
+        setHits(result.items);
+        setHitError(undefined);
+      })
+      .catch((cause) => {
+        if (!alive) return;
+        setHits([]);
+        setHitError((cause as { message?: string })?.message ?? 'Không tìm được thư mục.');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [debouncedFilter, refreshKey]);
+
+  const toggle = (nodeKey: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(nodeKey)) next.add(nodeKey);
       return next;
     });
 
-  const isOpen = (key: string) => !collapsed.has(key);
+  const asFolder = (node: DocumentFolderNode): DocumentFolder => ({
+    id: node.id,
+    projectId: node.projectId,
+    parentId: node.parentId,
+    name: node.name,
+    depth: node.depth,
+    isActive: true,
+    createdBy: '',
+    createdAt: '',
+    projectCode: node.projectCode,
+    projectName: node.projectName,
+  });
 
-  const row = (
-    key: string,
-    depth: number,
-    options: {
-      readonly label: string;
-      readonly badge?: string;
-      readonly count?: number;
-      readonly active: boolean;
-      readonly hasChildren: boolean;
-      readonly icon: 'drive' | 'folder' | 'project';
-      readonly projectId?: string;
-      /** Thư mục thật (không phải mục "Tất cả" hay nhóm), để mở menu và nút "+". */
-      readonly folder?: DocumentFolder;
-      readonly dataFolder?: string;
-      readonly onClick: () => void;
-      readonly children?: ReactNode;
-    },
-  ) => (
-    <li key={key}>
-      <div className={styles.treeRow} style={{ paddingLeft: `${depth * 0.9 + 0.4}rem` }}>
-        {options.hasChildren ? (
-          <button
-            type="button"
-            className={styles.treeToggle}
-            aria-label={isOpen(key) ? 'Thu gọn thư mục' : 'Mở thư mục'}
-            aria-expanded={isOpen(key)}
-            onClick={() => toggle(key)}
-          >
-            {isOpen(key) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
-        ) : (
-          <span className={styles.treeToggleSpacer} aria-hidden />
-        )}
-        <Tooltip content={options.label}>
-          <button
-            type="button"
-            className={options.active ? styles.treeNodeActive : styles.treeNode}
-            data-folder={options.dataFolder}
-            onClick={options.onClick}
-            onContextMenu={
-              options.folder && onFolderMenu
-                ? (event) => {
-                    event.preventDefault();
-                    onFolderMenu(options.folder as DocumentFolder, event.clientX, event.clientY);
-                  }
-                : undefined
-            }
-          >
-            {options.icon === 'drive' ? (
-              <HardDrive size={14} aria-hidden />
-            ) : options.icon === 'project' ? (
-              <span
-                className={styles.treeProjectBadge}
-                style={{ background: projectColor(options.projectId ?? '') }}
-                aria-hidden
-              >
-                {initialsOf(projectTitles[options.projectId ?? ''] ?? options.label)}
-              </span>
-            ) : options.active ? (
-              <FolderOpen size={14} className={styles.treeFolderIcon} aria-hidden />
-            ) : (
-              <Folder size={14} className={styles.treeFolderIcon} aria-hidden />
-            )}
-            <span className={styles.treeTitle}>{options.label}</span>
-            {options.badge ? <span className={styles.folderScope}>{options.badge}</span> : null}
-            {options.count ? <span className={styles.treeCount}>{options.count}</span> : null}
-          </button>
-        </Tooltip>
-        {options.folder && onAddChild && options.folder.depth < 4 ? (
-          <Tooltip content="Thư mục con mới">
+  const renderLevel = (key: LevelKey, depth: number, trail: string): ReactNode => {
+    const level = levels.get(key);
+    if (!level) return <li className={styles.treeEmpty}><Loader2 size={13} className="animate-spin" aria-label="Đang tải" /></li>;
+    return (
+      <>
+        {level.items.map((node) => renderNode(node, depth, trail))}
+        {level.items.length < level.total ? (
+          <li className={styles.treeMore}>
             <button
               type="button"
-              className={styles.treeAdd}
-              aria-label={`Thư mục con mới trong ${options.label}`}
-              onClick={() => onAddChild(options.folder as DocumentFolder)}
+              className={styles.linkButton}
+              style={{ paddingLeft: `${depth * 0.9 + 1.4}rem` }}
+              disabled={level.loading}
+              onClick={() => void load(key, true)}
             >
-              <Plus size={13} />
+              {level.loading ? 'Đang tải…' : `Xem thêm (còn ${level.total - level.items.length})`}
             </button>
-          </Tooltip>
+          </li>
         ) : null}
-      </div>
-      {options.hasChildren && isOpen(key) ? (
-        <ul className={styles.treeList}>{options.children}</ul>
-      ) : null}
-    </li>
-  );
+        {level.error ? (
+          <li className={styles.treeEmpty}>
+            {level.error}{' '}
+            <button type="button" className={styles.linkButton} onClick={() => void load(key, level.items.length > 0)}>
+              Thử lại
+            </button>
+          </li>
+        ) : null}
+        {!level.loading && !level.error && level.items.length === 0 && key !== 'root' ? (
+          <li className={styles.treeEmpty} style={{ paddingLeft: `${depth * 0.9 + 1.4}rem` }}>
+            Không có thư mục nào.
+          </li>
+        ) : null}
+      </>
+    );
+  };
 
-  /** Các dòng tệp của một thư mục trong phần "Theo dự án". */
-  const fileRows = (folder: DocumentFolder, depth: number, keyPrefix: string): ReactNode[] => {
-    if (!keyPrefix || !onOpenDocument) return [];
-    const files = filesOf.get(folder.id) ?? [];
-    const rows: ReactNode[] = files.slice(0, FILES_PER_FOLDER).map(({ document, isRef }) => (
-      <li key={`${keyPrefix}file:${folder.id}:${document.id}`}>
+  const renderNode = (node: DocumentFolderNode, depth: number, trail: string): ReactNode => {
+    const isProject = node.kind === 'project';
+    // Nhóm dự án chỉ có một thư mục: con của nhóm là con của thư mục đó (không lồng thêm một cấp).
+    const key: LevelKey = isProject
+      ? node.onlyFolderId
+        ? `folder:${node.onlyFolderId}`
+        : `project:${node.id}`
+      : `folder:${node.id}`;
+    const nodeKey = isProject ? `project:${node.id}` : `folder:${node.id}`;
+    const expandKey = isProject && node.onlyFolderId ? `folder:${node.onlyFolderId}` : nodeKey;
+    const isOpen = open.has(nodeKey) || open.has(expandKey);
+    const active = isProject
+      ? node.onlyFolderId
+        ? selected.kind === 'folder' && selected.id === node.onlyFolderId
+        : selected.kind === 'project' && selected.projectId === node.id
+      : selected.kind === 'folder' && selected.id === node.id;
+    const hasChildren = node.childCount > 0;
+    const rowKey = `${trail}>${nodeKey}`;
+    const folder = isProject ? undefined : asFolder(node);
+    return (
+      <li key={rowKey}>
         <div className={styles.treeRow} style={{ paddingLeft: `${depth * 0.9 + 0.4}rem` }}>
-          <span className={styles.treeToggleSpacer} aria-hidden />
-          <Tooltip content={isRef ? `${document.name} (tham chiếu)` : document.name}>
+          {hasChildren ? (
             <button
               type="button"
-              className={
-                selectedDocumentId === document.id ? styles.treeNodeActive : styles.treeNode
-              }
-              data-document={document.id}
-              onClick={() => onOpenDocument(document, folder.id)}
+              className={styles.treeToggle}
+              aria-label={isOpen ? 'Thu gọn thư mục' : 'Mở thư mục'}
+              aria-expanded={isOpen}
+              onClick={() => toggle(isProject && node.onlyFolderId ? expandKey : nodeKey)}
             >
-              {isRef ? (
-                <Link2 size={14} className={styles.treeFileIcon} aria-hidden />
+              {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          ) : (
+            <span className={styles.treeToggleSpacer} aria-hidden />
+          )}
+          <Tooltip content={node.name}>
+            <button
+              type="button"
+              className={active ? styles.treeNodeActive : styles.treeNode}
+              data-folder={isProject ? `project:${node.id}` : node.id}
+              onClick={() =>
+                onSelect(
+                  isProject
+                    ? node.onlyFolderId
+                      ? { kind: 'folder', id: node.onlyFolderId }
+                      : { kind: 'project', projectId: node.id }
+                    : { kind: 'folder', id: node.id },
+                )
+              }
+              onContextMenu={
+                folder && onFolderMenu
+                  ? (event) => {
+                      event.preventDefault();
+                      onFolderMenu(folder, event.clientX, event.clientY);
+                    }
+                  : undefined
+              }
+            >
+              {isProject ? (
+                <span
+                  className={styles.treeProjectBadge}
+                  style={{ background: projectColor(node.id) }}
+                  aria-hidden
+                >
+                  {initialsOf(node.projectName ?? node.name)}
+                </span>
+              ) : active ? (
+                <FolderOpen size={14} className={styles.treeFolderIcon} aria-hidden />
               ) : (
-                <FileText size={14} className={styles.treeFileIcon} aria-hidden />
+                <Folder size={14} className={styles.treeFolderIcon} aria-hidden />
               )}
-              <span className={styles.treeTitle}>{document.name}</span>
+              <span className={styles.treeTitle}>{node.name}</span>
+              {node.documentCount > 0 ? <span className={styles.treeCount}>{node.documentCount}</span> : null}
             </button>
           </Tooltip>
+          {folder && onAddChild && folder.depth < 4 ? (
+            <Tooltip content="Thư mục con mới">
+              <button
+                type="button"
+                className={styles.treeAdd}
+                aria-label={`Thư mục con mới trong ${node.name}`}
+                onClick={() => onAddChild(folder)}
+              >
+                <Plus size={13} />
+              </button>
+            </Tooltip>
+          ) : null}
         </div>
+        {hasChildren && isOpen ? (
+          <ul className={styles.treeList}>{renderLevel(key, depth + 1, rowKey)}</ul>
+        ) : null}
       </li>
-    ));
-    if (files.length > FILES_PER_FOLDER) {
-      rows.push(
-        <li key={`${keyPrefix}more:${folder.id}`} className={styles.treeMore}>
-          <button
-            type="button"
-            className={styles.linkButton}
-            style={{ paddingLeft: `${depth * 0.9 + 0.4 + 1.6}rem` }}
-            onClick={() => onSelect({ kind: 'folder', id: folder.id })}
-          >
-            … {files.length - FILES_PER_FOLDER} tài liệu khác
-          </button>
-        </li>,
-      );
-    }
-    return rows;
+    );
   };
 
-  /** Vẽ một thư mục thật và cả nhánh con của nó. */
-  const renderFolder = (
-    folder: DocumentFolder,
-    depth: number,
-    labelOverride?: string,
-    keyPrefix = '',
-  ): ReactNode => {
-    // Trong kho đơn vị bỏ qua thư mục cấp dự án: nó đã hiện dưới dự án của
-    // nó ở phần "Theo dự án", bày hai nơi chỉ làm cây dài gấp đôi.
-    const kids = (childrenOf.get(folder.id) ?? []).filter(
-      (child) => Boolean(keyPrefix) || !isProjectLevel(child),
-    );
-    // Trong phần "Theo dự án" dòng dự án phía trên đã có ô viết tắt màu.
-    const project = !keyPrefix && isProjectLevel(folder);
-    return row(`${keyPrefix}${folder.id}`, depth, {
-      label: labelOverride ?? folder.name,
-      // Thư mục của dự án nằm dưới mục cấp dự án đã có ô viết tắt màu, nên
-      // không lặp mã dự án trên từng thư mục con nữa.
-      badge: undefined,
-      count: counts[folder.id],
-      active: selected.kind === 'folder' && selected.id === folder.id,
-      hasChildren: kids.length > 0 || (Boolean(keyPrefix) && (filesOf.get(folder.id)?.length ?? 0) > 0),
-      icon: project ? 'project' : 'folder',
-      projectId: folder.projectId,
-      folder,
-      dataFolder: folder.id,
-      onClick: () => onSelect({ kind: 'folder', id: folder.id }),
-      children: [
-        ...kids.map((child) => renderFolder(child, depth + 1, undefined, keyPrefix)),
-        ...fileRows(folder, depth + 1, keyPrefix),
-      ],
-    });
-  };
+  const root = levels.get('root');
+  const sharedNodes = root?.items.filter((node) => node.kind === 'folder') ?? [];
+  const projectNodes = root?.items.filter((node) => node.kind === 'project') ?? [];
 
   return (
     <div className={styles.tree}>
-      <ul className={styles.treeList}>
-        {shared.length > 0 ? (
-          <li className={styles.treeHeading} aria-hidden>
-            Kho đơn vị
-          </li>
+      <div className={styles.treeFilter}>
+        <Search size={13} aria-hidden />
+        <Input
+          type="search"
+          value={filter}
+          placeholder="Lọc thư mục, dự án…"
+          aria-label="Lọc thư mục"
+          onChange={(event) => setFilter(event.target.value)}
+        />
+        {filter ? (
+          <button type="button" className={styles.treeFilterClear} aria-label="Xoá bộ lọc cây" onClick={() => setFilter('')}>
+            <X size={13} />
+          </button>
         ) : null}
-        {shared.map((folder) => renderFolder(folder, 0))}
-        {projects.length > 0 ? (
-          <li className={styles.treeHeading} aria-hidden>
-            Theo dự án
+      </div>
+      {debouncedFilter || filter ? (
+        <ul className={styles.treeList}>
+          {hits === undefined ? (
+            <li className={styles.treeEmpty}>Đang tìm…</li>
+          ) : hits.length === 0 ? (
+            <li className={styles.treeEmpty}>{hitError ?? 'Không có thư mục nào khớp.'}</li>
+          ) : (
+            hits.map((hit) => (
+              <li key={hit.id}>
+                <Tooltip content={hit.path}>
+                  <button
+                    type="button"
+                    className={
+                      selected.kind === 'folder' && selected.id === hit.id ? styles.treeNodeActive : styles.treeNode
+                    }
+                    style={{ paddingLeft: '0.9rem' }}
+                    data-folder={hit.id}
+                    onClick={() => onSelect({ kind: 'folder', id: hit.id })}
+                  >
+                    <Folder size={14} className={styles.treeFolderIcon} aria-hidden />
+                    <span className={styles.treeTitle}>{hit.path}</span>
+                  </button>
+                </Tooltip>
+              </li>
+            ))
+          )}
+        </ul>
+      ) : (
+        <ul className={styles.treeList}>
+          <li>
+            <div className={styles.treeRow} style={{ paddingLeft: '0.4rem' }}>
+              <span className={styles.treeToggleSpacer} aria-hidden />
+              <button
+                type="button"
+                className={selected.kind === 'root' ? styles.treeNodeActive : styles.treeNode}
+                onClick={() => onSelect({ kind: 'root' })}
+              >
+                <HardDrive size={14} aria-hidden />
+                <span className={styles.treeTitle}>Tất cả tài liệu</span>
+              </button>
+            </div>
           </li>
-        ) : null}
-        {projects.map(({ projectId, tops }) => {
-          const title = projectNameOf(projectTitles[projectId]) ?? projectLabels[projectId] ?? 'Dự án';
-          const total = folders.reduce(
-            (sum, folder) => sum + (folder.projectId === projectId ? (counts[folder.id] ?? 0) : 0),
-            0,
-          );
-          // Dự án chỉ có một thư mục: dòng dự án chính là thư mục đó, các thư
-          // mục con đưa thẳng lên dưới dự án thay vì lồng thêm một cấp.
-          const only = tops.length === 1 ? tops[0] : undefined;
-          const children = only
-            ? [
-                ...(childrenOf.get(only.id) ?? []).map((child) =>
-                  renderFolder(child, 1, undefined, 'p:'),
-                ),
-                ...fileRows(only, 1, 'p:'),
-              ]
-            : tops.map((folder) => renderFolder(folder, 1, topLabel(folder, byId), 'p:'));
-          return row(`project:${projectId}`, 0, {
-            label: title,
-            count: total || undefined,
-            active: only
-              ? selected.kind === 'folder' && selected.id === only.id
-              : selected.kind === 'project' && selected.projectId === projectId,
-            hasChildren: children.length > 0,
-            icon: 'project',
-            projectId,
-            folder: only,
-            dataFolder: `project:${projectId}`,
-            onClick: () =>
-              onSelect(only ? { kind: 'folder', id: only.id } : { kind: 'project', projectId }),
-            children,
-          });
-        })}
-      </ul>
-      {folders.length === 0 ? <p className={styles.treeEmpty}>Chưa có thư mục nào.</p> : null}
+          {sharedNodes.length > 0 ? (
+            <li className={styles.treeHeading} aria-hidden>
+              Kho đơn vị
+            </li>
+          ) : null}
+          {sharedNodes.map((node) => renderNode(node, 0, 'root'))}
+          {projectNodes.length > 0 ? (
+            <li className={styles.treeHeading} aria-hidden>
+              Theo dự án
+            </li>
+          ) : null}
+          {projectNodes.map((node) => renderNode(node, 0, 'root'))}
+          {root && root.items.length < root.total ? (
+            <li className={styles.treeMore}>
+              <button type="button" className={styles.linkButton} disabled={root.loading} onClick={() => void load('root', true)}>
+                {root.loading ? 'Đang tải…' : `Xem thêm (còn ${root.total - root.items.length})`}
+              </button>
+            </li>
+          ) : null}
+          {root?.error ? (
+            <li className={styles.treeEmpty}>
+              {root.error}{' '}
+              <button type="button" className={styles.linkButton} onClick={() => void load('root')}>
+                Thử lại
+              </button>
+            </li>
+          ) : null}
+          {!root ? (
+            <li className={styles.treeEmpty}>
+              <Loader2 size={13} className="animate-spin" aria-label="Đang tải" />
+            </li>
+          ) : null}
+          {root && !root.loading && !root.error && root.total === 0 ? (
+            <li className={styles.treeEmpty}>Chưa có thư mục nào.</li>
+          ) : null}
+        </ul>
+      )}
     </div>
   );
 }
 
-/**
- * Thư mục cấp dự án: thuộc một dự án mà cha không thuộc dự án nào (nằm trong
- * kho đơn vị), hoặc là gốc kho riêng của dự án.
- */
-export function isProjectLevelFolder(
-  folder: DocumentFolder,
-  byId: ReadonlyMap<string, DocumentFolder>,
-): boolean {
-  return Boolean(folder.projectId) && (!folder.parentId || !byId.get(folder.parentId)?.projectId);
-}
-
-/**
- * Tên hiện cho một thư mục cấp dự án đứng dưới dòng dự án.
- *
- * Thư mục nằm trong kho đơn vị thường mang chính tên dự án ("DA-001 · …"), lặp
- * lại dưới dòng dự án thì vô nghĩa; tên thư mục đơn vị chứa nó ("Hợp đồng")
- * mới cho biết nó là ngăn nào.
- */
-export function topLabel(
-  folder: DocumentFolder,
-  byId: ReadonlyMap<string, DocumentFolder>,
-): string {
-  const parent = folder.parentId ? byId.get(folder.parentId) : undefined;
-  return parent && !parent.projectId ? parent.name : folder.name;
-}
-
-/** Các dự án có thư mục, xếp theo tên, mỗi dự án kèm thư mục cấp dự án của nó. */
-export function projectFolderGroups(
-  folders: readonly DocumentFolder[],
-  byId: ReadonlyMap<string, DocumentFolder>,
-  projectTitles: Readonly<Record<string, string>>,
-): readonly { readonly projectId: string; readonly tops: readonly DocumentFolder[] }[] {
-  const byProject = new Map<string, DocumentFolder[]>();
-  for (const folder of folders) {
-    if (!folder.projectId || !isProjectLevelFolder(folder, byId)) continue;
-    const list = byProject.get(folder.projectId);
-    if (list) list.push(folder);
-    else byProject.set(folder.projectId, [folder]);
-  }
-  return [...byProject.entries()]
-    .map(([projectId, tops]) => ({
-      projectId,
-      tops: [...tops].sort((left, right) =>
-        topLabel(left, byId).localeCompare(topLabel(right, byId), 'vi'),
-      ),
-    }))
-    .sort((left, right) =>
-      (projectTitles[left.projectId] ?? '').localeCompare(
-        projectTitles[right.projectId] ?? '',
-        'vi',
-      ),
-    );
+/** Khoá cấp từ khoá mở nút (`folder:<id>` / `project:<id>`). */
+function levelKeyOf(openKey: string): LevelKey {
+  return openKey as LevelKey;
 }
 
 /** "DA-024 · SCADA nhà máy Tân Ân" → "SCADA nhà máy Tân Ân". */
@@ -421,14 +455,14 @@ export function projectNameOf(title: string | undefined): string | undefined {
 /** Màu ô viết tắt của dự án, cố định theo id để lần nào mở cũng cùng màu. */
 const PROJECT_COLORS = ['#2563eb', '#db2777', '#b45309', '#047857', '#7c3aed', '#0e7490'];
 
-function projectColor(projectId: string): string {
+export function projectColor(projectId: string): string {
   let hash = 0;
   for (const char of projectId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return PROJECT_COLORS[hash % PROJECT_COLORS.length];
 }
 
-/** Hai chữ đầu của tên dự án: "DA-024 · SCADA nhà máy Tân Ân" → "SÂ". */
-function initialsOf(title: string): string {
+/** Hai chữ đầu của tên dự án: "SCADA nhà máy Tân Ân" → "SÂ". */
+export function initialsOf(title: string): string {
   const name = title.includes(' · ') ? title.slice(title.indexOf(' · ') + 3) : title;
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return '?';

@@ -54,8 +54,11 @@ import type {
   CreateVersionRequest,
   CreateWorkItemRequest,
   DocumentAudience,
+  DocumentBrowsePage,
   DocumentDetail,
   DocumentFolder,
+  DocumentFolderHit,
+  DocumentFolderNodePage,
   DocumentFolderRef,
   DocumentLink,
   DocumentSummary,
@@ -797,14 +800,70 @@ export const listDocuments = (params: {
   search?: string;
   linkedType?: string;
   linkedId?: string;
+  kind?: string;
+  mine?: boolean;
+  sort?: 'updated' | 'name';
+  dir?: 'asc' | 'desc';
+  /** Có `limit` thì server trả một trang (kèm `total`); không có thì trả toàn bộ trong phạm vi. */
+  offset?: number;
+  limit?: number;
 } = {}) => {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== '') query.set(key, String(value));
+    if (value !== undefined && value !== '' && value !== false) query.set(key, String(value));
   }
   const suffix = query.toString() ? `?${query}` : '';
-  return request<{ items: DocumentSummary[] }>(`/documents${suffix}`, { cache: 'no-store' });
+  return request<{ items: DocumentSummary[]; total?: number; offset?: number; limit?: number }>(
+    `/documents${suffix}`,
+    { cache: 'no-store' },
+  );
 };
+
+const queryOf = (params: Record<string, string | number | boolean | undefined>) => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '' && value !== false) query.set(key, String(value));
+  }
+  return query.toString() ? `?${query}` : '';
+};
+
+/** Cây thư mục theo cấp: gốc (không tham số), con của `parentId`, hoặc thư mục cấp dự án của `projectId`. */
+export const listFolderTree = (params: {
+  parentId?: string;
+  projectId?: string;
+  search?: string;
+  offset?: number;
+  limit?: number;
+} = {}) =>
+  request<DocumentFolderNodePage>(`/folders/tree${queryOf(params)}`, { cache: 'no-store' });
+
+/** Tìm thư mục theo tên kèm đường dẫn: ô lọc của cây và hộp chọn thư mục. */
+export const searchFolders = (params: {
+  search?: string;
+  projectId?: string;
+  sharedOnly?: boolean;
+  maxDepth?: number;
+  excludeBranchOf?: string;
+  limit?: number;
+} = {}) =>
+  request<{ items: DocumentFolderHit[] }>(`/folders/search${queryOf(params)}`, { cache: 'no-store' });
+
+/** Một trang của vị trí đang mở (thư mục con rồi tài liệu), hoặc danh sách phẳng khi có tìm/lọc. */
+export const browseDocuments = (params: {
+  parentId?: string;
+  projectId?: string;
+  search?: string;
+  kind?: string;
+  mine?: boolean;
+  audience?: DocumentAudience;
+  linkedType?: string;
+  linkedId?: string;
+  sort?: 'updated' | 'name';
+  dir?: 'asc' | 'desc';
+  offset?: number;
+  limit?: number;
+} = {}) =>
+  request<DocumentBrowsePage>(`/documents/browse${queryOf(params)}`, { cache: 'no-store' });
 
 export const getDocument = (id: string) =>
   request<DocumentDetail>(`/documents/${id}`, { cache: 'no-store' });

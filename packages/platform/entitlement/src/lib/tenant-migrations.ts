@@ -972,6 +972,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0047-chat-reminders', path: 'tenant/workspace/0047-chat-reminders.sql' },
     // Tối ưu lưu trữ chat công việc: chỉ mục parent_id một phần, fillfactor, chỉ mục trigram tìm tin.
     { version: '0048-chat-storage-optimizations', path: 'tenant/workspace/0048-chat-storage-optimizations.sql' },
+    // Màn Tài liệu duyệt theo cấp, phân trang: chỉ mục thư mục theo cha, tài liệu theo thời gian cập nhật, trigram tên tài liệu.
+    { version: '0049-document-explorer-indexes', path: 'tenant/workspace/0049-document-explorer-indexes.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [
