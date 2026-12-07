@@ -185,6 +185,23 @@ pub fn set_window_rect(hwnd: HWND, rect: Rect) {
     }
 }
 
+/// Đưa cửa sổ top-level `hwnd` lên TRƯỚC các cửa sổ thường khác và chọn nó: khôi phục nếu đang thu nhỏ (`SW_RESTORE`, giữ nguyên nếu phóng to),
+/// `SetWindowPos(HWND_TOP)` rồi `SetForegroundWindow`. Việc gọi từ tiến trình đang là foreground (người dùng vừa bấm vào cửa sổ chính của app)
+/// được Windows cho phép; nếu bị từ chối thì người gọi kiểm lại bằng `zorder::raise_step`.
+pub fn bring_to_front(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE};
+    if hwnd.0.is_null() {
+        return;
+    }
+    unsafe {
+        if erp_assistant::zorder::needs_restore(IsIconic(hwnd).as_bool()) {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
 /// Cửa sổ có đang "luôn nằm trên" (WS_EX_TOPMOST) không.
 pub fn is_topmost(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_EXSTYLE, WS_EX_TOPMOST};

@@ -1,0 +1,192 @@
+//! Cửa sổ công việc riêng của trợ lý (`docs/desktop-assistant.md` mục 5k): bấm "Xem chi tiết công việc" ở trang chat thì MỖI công việc mở
+//! trong MỘT cửa sổ Windows thường của chính nó (như cửa sổ họp / cửa sổ tách); khung chat KHÔNG đổi cỡ. Thuần (không phụ thuộc hệ điều hành)
+//! để kiểm thử được: nhận diện id, mở mới / đưa lên / thay cửa sổ cũ nhất khi quá giới hạn, xếp chồng so le, tin báo trạng thái cho trang chat.
+//! Phần cửa sổ nằm ở `platform/workwin.rs` + `platform/tray_work.rs`.
+//!
+//! `work_item_id` là dữ liệu từ trang chat (KHÔNG tin cậy): chỉ nhận đúng dạng `chat::valid_thread_id`; địa chỉ trang luôn do app dựng từ gốc
+//! ERP đã cấu hình (`url`), trang không chọn được địa chỉ.
+
+use serde_json::json;
+
+use crate::chat::{detail_path, origin_of, valid_thread_id, DETAIL_PREFIX};
+use crate::model::link_url;
+use crate::route;
+use crate::geometry::{scaled, Rect};
+
+/// Số cửa sổ công việc tối đa cùng lúc. Mở thêm thì đóng cửa sổ dùng lâu nhất (xem `plan_open`).
+pub const MAX_WINDOWS: usize = 12;
+/// Mỗi cửa sổ công việc mới mở dịch so với cửa sổ trước chừng này (điểm ảnh logic), để không chồng khít.
+pub const CASCADE_LOGICAL: f64 = 32.0;
+/// Sau khi đóng, giữ cửa sổ ẩn (trang về trống) chừng này ms rồi mới huỷ hẳn: để trang kịp `pagehide`, đóng kết nối realtime êm.
+pub const LINGER_MS: u64 = 1500;
+
+/// Id công việc hợp lệ (cùng luật với tin `work-detail`).
+pub fn valid_id(id: &str) -> bool {
+    valid_thread_id(id)
+}
+
+/// Địa chỉ đầy đủ của trang chi tiết công việc `id` trên gốc ERP `base` (`…/modules/workspace/desktop/cong-viec/<id>?embed=1`).
+pub fn url(base: &str, id: &str) -> Option<String> {
+    let origin = origin_of(base)?;
+    valid_id(id).then(|| format!("{origin}{}", detail_path(id)))
+}
+
+/// Id công việc của một đường dẫn trang chi tiết công việc (`DETAIL_PREFIX<id>?embed=1`, đã mã hoá %); đường dẫn khác thì `None`.
+pub fn work_id_of_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(DETAIL_PREFIX)?;
+    let raw = rest.split(['?', '#', '/']).next()?;
+    let decoded = crate::chat::percent_decode(raw)?;
+    valid_id(&decoded).then_some(decoded)
+}
+
+/// Địa chỉ đầy đủ của một TRANG xử lý (đường dẫn đã định tuyến từ thông báo, `route::NoticeRoute::Page`) trên gốc ERP. Đường dẫn phải là tương
+/// đối, một dấu `/` đầu, hợp lệ (`model::valid_link`: không `//`, không `\`, không ký tự điều khiển, dài ≤ 300).
+pub fn page_url(base: &str, path: &str) -> Option<String> {
+    link_url(base, path)
+}
+
+/// Tiêu đề cửa sổ cho một trang: (tên chính, tên phụ). Chi tiết công việc: "Công việc"; trang xử lý hồ sơ/phân hệ: loại của thông báo (Quy trình,
+/// Nhân sự, Công văn...) kèm "Thông báo".
+pub fn titles(path: &str) -> (&'static str, &'static str) {
+    if work_id_of_path(path).is_some() {
+        return ("Công việc", "Chi tiết công việc");
+    }
+    (route::kind_of(&route::browser_link(path)).1, "Thông báo")
+}
+
+/// Việc cần làm khi có yêu cầu mở cửa sổ công việc `requested`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenPlan {
+    /// Đã có cửa sổ của công việc này (vị trí trong danh sách): đưa lên trước, không mở trùng.
+    Raise(usize),
+    /// Tạo cửa sổ mới; `evict` là vị trí cửa sổ cũ nhất phải đóng trước vì đã đủ `MAX_WINDOWS`.
+    Create { evict: Option<usize> },
+}
+
+/// `open` là KHOÁ các cửa sổ đang mở (đường dẫn trang: chi tiết công việc từ chat, hoặc trang xử lý từ thông báo), theo thứ tự DÙNG LÂU NHẤT
+/// trước (cửa sổ vừa mở/đưa lên nằm cuối). Mỗi khoá một cửa sổ (bấm lại cùng bản ghi thì đưa lên, không mở trùng); đủ giới hạn thì đóng cửa sổ ở
+/// đầu danh sách.
+pub fn plan_open(open: &[String], requested: &str) -> OpenPlan {
+    match open.iter().position(|id| id == requested) {
+        Some(index) => OpenPlan::Raise(index),
+        None => OpenPlan::Create { evict: (open.len() >= MAX_WINDOWS).then_some(0) },
+    }
+}
+
+/// Chỗ của cửa sổ thứ `index` (0, 1, 2…) trong số cửa sổ công việc đang mở: dịch xuống-phải `CASCADE_LOGICAL` mỗi bậc (quay vòng sau
+/// `MAX_WINDOWS`), rồi kẹp vào vùng làm việc `work` (cỡ giữ nguyên).
+pub fn cascade(base: Rect, index: usize, scale: f64, work: Rect) -> Rect {
+    let step = scaled(CASCADE_LOGICAL, scale) * (index % MAX_WINDOWS) as i32;
+    work.clamp(Rect::new(base.x + step, base.y + step, base.w, base.h))
+}
+
+/// Ngược lại của `cascade`: chỗ "gốc" của một cửa sổ đang ở bậc `index` (bỏ phần dịch xếp chồng) để nhớ, nhờ vậy cửa sổ mở thứ hai, thứ ba
+/// không làm chỗ đã nhớ trôi dần xuống-phải mỗi lần mở.
+pub fn uncascade(rect: Rect, index: usize, scale: f64) -> Rect {
+    let step = scaled(CASCADE_LOGICAL, scale) * (index % MAX_WINDOWS) as i32;
+    Rect::new(rect.x - step, rect.y - step, rect.w, rect.h)
+}
+
+/// App → trang chat: những công việc đang có cửa sổ riêng (đầy đủ, không phải thay đổi) để biểu tượng ở dòng cuộc chat công việc sáng/tắt đúng.
+/// Gửi mỗi khi tập này đổi và khi trang chat báo `ready`. Chỉ id hợp lệ.
+pub fn windows_message(ids: &[String]) -> String {
+    let ids: Vec<&String> = ids.iter().filter(|id| valid_id(id)).collect();
+    json!({ "type": "work-windows", "workItemIds": ids }).to_string()
+}
+
+/// Dòng nhật ký có công việc, ví dụ `công việc WI-1: mở cửa sổ`.
+pub fn log_line(what: &str, id: &str) -> String {
+    format!("công việc {}: {what}", id.chars().filter(|c| !c.is_control()).take(40).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn dia_chi_trang_chi_tiet_chi_tu_goc_erp_va_id_hop_le() {
+        assert_eq!(url("https://erp.svndts.com/", "WI-1").as_deref(), Some("https://erp.svndts.com/modules/workspace/desktop/cong-viec/WI-1?embed=1"));
+        assert_eq!(url("https://erp.svndts.com/x", "a:b").as_deref(), Some("https://erp.svndts.com/modules/workspace/desktop/cong-viec/a%3Ab?embed=1"));
+        for bad in ["", "a b", "../x", "a/b", "a?b", "x#y", &"a".repeat(200)] {
+            assert_eq!(url("https://erp.svndts.com", bad), None, "{bad:?}");
+        }
+        assert_eq!(url("not a url", "WI-1"), None);
+    }
+
+    #[test]
+    fn moi_cong_viec_mot_cua_so_dua_len_khi_da_mo() {
+        assert_eq!(plan_open(&[], "A"), OpenPlan::Create { evict: None });
+        let open = ids(&["A", "B", "C"]);
+        assert_eq!(plan_open(&open, "B"), OpenPlan::Raise(1), "đã mở: đưa lên, không mở trùng");
+        assert_eq!(plan_open(&open, "D"), OpenPlan::Create { evict: None });
+        // Hoa/thường khác nhau là id khác nhau (id công việc là chuỗi, so đúng từng ký tự).
+        assert_eq!(plan_open(&open, "b"), OpenPlan::Create { evict: None });
+    }
+
+    #[test]
+    fn qua_gioi_han_thi_dong_cua_so_dung_lau_nhat() {
+        let full: Vec<String> = (0..MAX_WINDOWS).map(|i| format!("W{i}")).collect();
+        assert_eq!(plan_open(&full, "NEW"), OpenPlan::Create { evict: Some(0) });
+        assert_eq!(plan_open(&full, "W3"), OpenPlan::Raise(3), "đủ giới hạn mà mở lại cái đã có: không đóng ai");
+        let almost: Vec<String> = full[..MAX_WINDOWS - 1].to_vec();
+        assert_eq!(plan_open(&almost, "NEW"), OpenPlan::Create { evict: None });
+    }
+
+    #[test]
+    fn xep_chong_so_le_va_kep_vao_vung_lam_viec() {
+        let work = Rect::new(0, 0, 1920, 1040);
+        let base = Rect::new(100, 100, 1000, 700);
+        assert_eq!(cascade(base, 0, 1.0, work), base);
+        assert_eq!(cascade(base, 1, 1.0, work), Rect::new(132, 132, 1000, 700));
+        assert_eq!(cascade(base, 2, 1.5, work), Rect::new(196, 196, 1000, 700), "DPI 150%: bậc 48 điểm ảnh");
+        // Chỗ gốc sát mép: kẹp lại, không tràn màn hình.
+        let edge = Rect::new(900, 340, 1000, 700);
+        let moved = cascade(edge, 3, 1.0, work);
+        assert!(moved.right() <= 1920 && moved.bottom() <= 1040, "{moved:?}");
+        assert_eq!(uncascade(cascade(base, 2, 1.0, work), 2, 1.0), base, "nhớ chỗ gốc, không nhớ phần dịch");
+        // Quay vòng sau MAX_WINDOWS bậc.
+        assert_eq!(cascade(base, MAX_WINDOWS, 1.0, work), base);
+    }
+
+    #[test]
+    fn cua_so_trang_xu_ly_tu_thong_bao_khoa_theo_duong_dan() {
+        let detail = detail_path("WI-1");
+        assert_eq!(work_id_of_path(&detail).as_deref(), Some("WI-1"));
+        assert_eq!(work_id_of_path(&detail_path("a:b")).as_deref(), Some("a:b"), "id mã hoá %");
+        assert_eq!(work_id_of_path("/modules/procedure/desktop/xu-ly/PI-1?embed=1"), None);
+        assert_eq!(work_id_of_path("/modules/workspace/desktop/cong-viec/?embed=1"), None);
+        // Chi tiết công việc mở từ chat và từ thông báo cùng một khoá: bấm cái nào cũng đưa cửa sổ đã có lên, không mở trùng.
+        let open = ids(&[detail.as_str(), "/modules/hrm/approvals?request=1&desktop=1"]);
+        assert_eq!(plan_open(&open, &detail), OpenPlan::Raise(0));
+        // Mỗi thông báo (bản ghi) khác nhau một cửa sổ; cùng bản ghi thì đưa lên.
+        assert_eq!(plan_open(&open, "/modules/hrm/approvals?request=2&desktop=1"), OpenPlan::Create { evict: None });
+        assert_eq!(plan_open(&open, "/modules/hrm/approvals?request=1&desktop=1"), OpenPlan::Raise(1));
+        assert_eq!(page_url("https://erp.svndts.com/", "/modules/hrm/approvals?request=1&desktop=1").as_deref(), Some("https://erp.svndts.com/modules/hrm/approvals?request=1&desktop=1"));
+        for bad in ["//evil.test/x", "https://evil.test/", "/a\\b", "x"] {
+            assert_eq!(page_url("https://erp.svndts.com", bad), None, "{bad:?}");
+        }
+        assert_eq!(titles(&detail), ("Công việc", "Chi tiết công việc"));
+        assert_eq!(titles("/modules/procedure/desktop/xu-ly/PI-1?embed=1"), ("Quy trình", "Thông báo"));
+        assert_eq!(titles("/modules/hrm/approvals?request=1&desktop=1"), ("Nhân sự", "Thông báo"));
+    }
+
+    #[test]
+    fn tin_bao_trang_thai_cho_trang_chat() {
+        let v: Value = serde_json::from_str(&windows_message(&[])).unwrap();
+        assert_eq!(v, json!({"type": "work-windows", "workItemIds": []}));
+        let v: Value = serde_json::from_str(&windows_message(&ids(&["WI-1", "bad id", "WI-2"]))).unwrap();
+        assert_eq!(v, json!({"type": "work-windows", "workItemIds": ["WI-1", "WI-2"]}), "id sai dạng không bao giờ ra khỏi app");
+    }
+
+    #[test]
+    fn dong_nhat_ky_khong_mang_ky_tu_dieu_khien() {
+        assert_eq!(log_line("mở cửa sổ", "WI-1"), "công việc WI-1: mở cửa sổ");
+        assert!(!log_line("x", "a\nb\r").contains('\n'));
+        assert!(log_line("x", &"z".repeat(500)).len() < 100);
+    }
+}

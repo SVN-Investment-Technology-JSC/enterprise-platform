@@ -174,12 +174,12 @@ impl App {
     /// được kéo lên cùng tầng, nên đưa nó lên tầng "luôn nằm trên" (một lần, không lấy focus). Chưa ghim: không làm gì, Windows tự xếp.
     /// Gọi khi cửa sổ được chọn đổi.
     pub(super) fn lift_foreign_when_pinned(&mut self) {
-        let any_pinned = self.panel.pinned || self.panes.iter().any(|pane| pane.is_pinned());
+        let any_pinned = self.panel.pinned || self.panes.iter().any(|pane| pane.is_pinned()) || self.work_any_pinned();
         if !any_pinned {
             return;
         }
         let foreground = winsys::foreground_root();
-        let front = if self.panel_window.as_ref().is_some_and(|w| w.hwnd() == foreground) || self.panes.iter().any(|p| p.hwnd() == foreground) {
+        let front = if self.panel_window.as_ref().is_some_and(|w| w.hwnd() == foreground) || self.panes.iter().any(|p| p.hwnd() == foreground) || self.work_is_foreground(foreground) {
             Front::Ours
         } else if self.menu.as_ref().is_some_and(|m| m.hwnd() == foreground) || self.bubble.as_ref().is_some_and(|b| b.hwnd() == foreground) {
             Front::Neutral

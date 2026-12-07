@@ -39,10 +39,11 @@ export type DesktopBridgeOutbound =
   /** Trang xử lý hồ sơ (5f): người dùng bấm nút quay lại. Trang chi tiết công việc (5k): người dùng bấm X ở dải đầu → app thu khung chi tiết. */
   | { readonly type: 'back' }
   /**
-   * Trang chat (5k): cuộc chat công việc đang chọn ứng với MỘT công việc (id công việc, không phải id kênh/dự án) thì app hiện khung
-   * chi tiết công việc bên trái; `null` khi bỏ chọn, đổi sang chat nội bộ hoặc chọn chat chung của dự án (không có công việc).
+   * Trang chat (5k): người dùng bấm "Xem chi tiết công việc" ở dòng cuộc chat của công việc `workItemId` (id công việc, không phải id kênh/dự
+   * án) → app mở CỬA SỔ RIÊNG của công việc đó, hoặc đưa lên trước nếu đã mở. Khung chat không đổi cỡ. Trang không gửi `null` nữa (bản cũ
+   * dùng `null` để đóng khung chi tiết; app bỏ qua).
    */
-  | { readonly type: 'work-detail'; readonly workItemId: string | null }
+  | { readonly type: 'work-detail'; readonly workItemId: string }
   /**
    * Đang kéo (hoặc thôi kéo: `payload: null`) một tài liệu `ep-doc:<dự án>:<tài liệu>` từ trang này; app chuyển cho trang bên kia để ô soạn
    * của nó nhận được cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
@@ -66,10 +67,10 @@ export type DesktopBridgeInbound =
   | ({ readonly type: 'open' } & DesktopChatTarget)
   | { readonly type: 'visibility'; readonly visible: boolean }
   /**
-   * Đồng bộ ngược khung chi tiết công việc (5k): app đã đóng khung bên trái (người dùng bấm X ở đó) thì gửi `workItemId: null` để nút
-   * "Xem chi tiết công việc" ở dòng của trang trở lại trạng thái đóng; id thì trang coi khung đang hiện chi tiết công việc đó.
+   * Những công việc đang có cửa sổ riêng (5k): app gửi ĐẦY ĐỦ tập hiện tại mỗi khi nó đổi (mở/đóng cửa sổ) và khi trang báo `ready`, để biểu
+   * tượng "Xem chi tiết công việc" ở dòng sáng/tắt đúng. Id sai dạng bị bỏ khỏi tập.
    */
-  | { readonly type: 'work-detail'; readonly workItemId: string | null }
+  | { readonly type: 'work-windows'; readonly workItemIds: readonly string[] }
   /** Trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`null`); xem `document-drag.ts`. */
   | { readonly type: 'doc-drag'; readonly payload: string | null };
 
@@ -78,25 +79,6 @@ export interface DesktopHost {
   postMessage(message: unknown): void;
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
   removeEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
-}
-
-/**
- * Công việc mà khung chi tiết nên hiện khi nó đang MỞ và theo cuộc chat đang chọn (thông điệp `work-detail`):
- * - `string`: id công việc;
- * - `null`: không có (không ở tab công việc, chưa chọn cuộc nào, hoặc là chat chung của dự án — kênh `project` không có công việc);
- * - `undefined`: CHƯA BIẾT (hộp thư công việc chưa tải xong nên chưa phân biệt được kênh công việc với kênh dự án): chưa gửi gì.
- * Cuộc chọn mà không có trong phần hộp thư đã tải (đang ở trang sau) coi là công việc, như khung chat vẫn làm (`workEntityType`).
- */
-export function workDetailFor(input: {
-  readonly tab: DesktopChatTab;
-  readonly activeWorkId: string | null;
-  readonly inboxLoaded: boolean;
-  readonly available: boolean;
-  readonly channelKind?: 'work_item' | 'project';
-}): string | null | undefined {
-  if (input.tab !== 'work' || !input.activeWorkId || !input.available) return null;
-  if (!input.inboxLoaded) return undefined;
-  return input.channelKind === 'project' ? null : input.activeWorkId;
 }
 
 /** Đường dẫn trang chat riêng. */
@@ -166,11 +148,11 @@ export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
     if (raw === null || raw === undefined || raw === '') return { type: 'doc-drag', payload: null };
     return typeof raw === 'string' && parseDocumentDrag(raw) ? { type: 'doc-drag', payload: raw } : null;
   }
-  if (record['type'] === 'work-detail') {
-    const raw = record['workItemId'];
-    if (raw === null || raw === '') return { type: 'work-detail', workItemId: null };
-    const id = cleanId(raw);
-    return id ? { type: 'work-detail', workItemId: id } : null;
+  if (record['type'] === 'work-windows') {
+    const raw = record['workItemIds'];
+    if (!Array.isArray(raw)) return null;
+    const ids = raw.map(cleanId).filter((id): id is string => id !== undefined);
+    return { type: 'work-windows', workItemIds: [...new Set(ids)] };
   }
   if (record['type'] === 'open') {
     const tab: DesktopChatTab | null =

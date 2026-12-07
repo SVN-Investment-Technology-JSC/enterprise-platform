@@ -84,7 +84,7 @@ export interface ChatContextValue {
   readonly setActiveWorkId: (workItemId: string | null) => void;
   /** Hộp thư trao đổi công việc có liên quan tới mình (tab "Công việc"). */
   readonly work: WorkInboxState;
-  /** Khung chi tiết công việc của trợ lý (nút "Xem chi tiết công việc"); vắng ở chat web thường. */
+  /** Cửa sổ chi tiết công việc của trợ lý (nút "Xem chi tiết công việc"); vắng ở chat web thường. */
   readonly workDetail?: WorkDetailControl;
   /** Mở Trợ lý để tạo việc từ một tin nhắn. */
   readonly createTask?: (prompt: string) => void;
@@ -105,12 +105,13 @@ export interface ChatUnreadProps {
 export type ChatTab = 'messages' | 'work' | 'assistant';
 
 /**
- * Khung "chi tiết công việc" bên trái của cửa sổ chat trợ lý (chỉ có khi nhúng trong trợ lý; vắng thì chat web thường không có nút nào).
- * `openId` là công việc đang được hiện chi tiết (null: khung đóng). `toggle(id)`: mở chi tiết của công việc đó, hoặc đóng nếu đang mở đúng nó.
+ * Cửa sổ "chi tiết công việc" RIÊNG của trợ lý (chỉ có khi nhúng trong trợ lý; vắng thì chat web thường không có nút nào). Mỗi công việc một
+ * cửa sổ của app. `openIds`: các công việc đang có cửa sổ (app báo; biểu tượng ở dòng sáng). `open(id)`: yêu cầu app mở cửa sổ của công
+ * việc đó, hoặc đưa lên trước nếu đã mở (không bật/tắt: đóng cửa sổ bằng nút của chính nó).
  */
 export interface WorkDetailControl {
-  readonly openId: string | null;
-  readonly toggle: (workItemId: string) => void;
+  readonly openIds: ReadonlySet<string>;
+  readonly open: (workItemId: string) => void;
 }
 
 /** `floating`: nút tròn và khung nổi trong mọi trang (mặc định). `page`: trang chat riêng (cửa sổ chat của trợ lý máy tính). */
@@ -127,7 +128,7 @@ export interface ChatProviderOptions {
    * Chạy trong trợ lý máy tính: không báo tin (app báo), không xin quyền thông báo, không đăng ký Web Push hay service worker.
    */
   readonly quiet?: boolean;
-  /** Chỉ trong trợ lý: điều khiển khung chi tiết công việc; có thì mỗi dòng chat công việc và đầu khung chat có nút chi tiết. */
+  /** Chỉ trong trợ lý: mở cửa sổ chi tiết công việc; có thì mỗi dòng chat công việc có nút chi tiết. */
   readonly workDetail?: WorkDetailControl;
   /** Có thì tin nhắn có mục "Tạo việc"; khung chat tự thu lại để không che ngăn Trợ lý. */
   readonly onCreateTask?: (prompt: string) => void;

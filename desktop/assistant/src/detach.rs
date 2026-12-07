@@ -31,6 +31,14 @@ pub const MEETING_SIZE: (f64, f64) = (1120.0, 740.0);
 /// Cỡ tối thiểu (logic) của cửa sổ họp.
 pub const MEETING_MIN: (f64, f64) = (640.0, 480.0);
 
+/// Khoá nhớ chỗ + cỡ của các cửa sổ công việc riêng (`workwin`, mục 5k): MỘT chỗ chung cho mọi cửa sổ công việc (cửa sổ mới mở theo chỗ + cỡ
+/// của cửa sổ công việc đóng/di chuyển gần nhất, dịch dần để không chồng khít).
+pub const WORK_KEY: &str = "work-item";
+/// Cỡ mặc định (logic) của cửa sổ công việc: đủ rộng cho hai cột (nội dung | lịch sử hoạt động) của trang chi tiết.
+pub const WORK_SIZE: (f64, f64) = (1040.0, 760.0);
+/// Cỡ tối thiểu (logic) của cửa sổ công việc.
+pub const WORK_MIN: (f64, f64) = (520.0, 480.0);
+
 /// Số chỗ nhớ tối đa (khu × màn hình) để tệp cài đặt không phình mãi khi đổi màn hình nhiều lần.
 pub const MAX_RECTS: usize = 32;
 
@@ -138,6 +146,11 @@ impl PaneLayout {
         self.remember_key(MEETING_KEY, rect, monitors);
     }
 
+    /// Nhớ chỗ + cỡ của cửa sổ công việc riêng (dùng chung cho mọi cửa sổ công việc).
+    pub fn remember_work(&mut self, rect: Rect, monitors: &[Monitor]) {
+        self.remember_key(WORK_KEY, rect, monitors);
+    }
+
     fn remember_key(&mut self, name: &str, rect: Rect, monitors: &[Monitor]) {
         let (cx, cy) = rect.center();
         let Some(monitor) = monitors.iter().find(|m| m.work.contains(cx, cy)).or_else(|| monitor_at(monitors, cx, cy)) else { return };
@@ -165,6 +178,11 @@ impl PaneLayout {
     /// Chỗ + cỡ (vật lý) để mở cửa sổ họp riêng (chỗ đã nhớ nếu màn hình còn cắm, không thì giữa màn hình chính), luôn kẹp vào vùng làm việc.
     pub fn meeting_rect(&self, monitors: &[Monitor]) -> Option<Rect> {
         self.rect_for_key(MEETING_KEY, MEETING_SIZE, MEETING_MIN, monitors, None)
+    }
+
+    /// Chỗ + cỡ (vật lý) để mở cửa sổ công việc riêng: chỗ đã nhớ nếu màn hình còn cắm, không thì giữa màn hình chính; luôn kẹp vào vùng làm việc.
+    pub fn work_rect(&self, monitors: &[Monitor]) -> Option<Rect> {
+        self.rect_for_key(WORK_KEY, WORK_SIZE, WORK_MIN, monitors, None)
     }
 
     fn rect_for_key(&self, name: &str, default: (f64, f64), min: (f64, f64), monitors: &[Monitor], near: Option<(i32, i32)>) -> Option<Rect> {
@@ -337,5 +355,21 @@ mod tests {
         let json = serde_json::to_string(&layout).unwrap();
         assert!(serde_json::from_str::<PaneLayout>(&json).unwrap().meeting_maximized);
         assert!(!serde_json::from_str::<PaneLayout>(r#"{"detached":[],"rects":{}}"#).unwrap().meeting_maximized);
+    }
+
+    #[test]
+    fn cua_so_cong_viec_nho_mot_cho_chung_theo_man_hinh_va_dpi() {
+        let monitors = vec![screen("D1", 0, 1920, 1080, 1.0, true), screen("D2", 1920, 2560, 1440, 1.5, false)];
+        let mut layout = PaneLayout::default();
+        let rect = layout.work_rect(&monitors).unwrap();
+        assert_eq!((rect.w, rect.h), (1040, 760), "chưa nhớ: cỡ mặc định giữa màn hình chính");
+        layout.remember_work(Rect::new(2100, 100, 1500, 1000), &monitors);
+        layout.remember(Tab::Work, Rect::new(2000, 100, 1200, 900), &monitors);
+        assert!(layout.rects.contains_key("work-item|D2@150") && layout.rects.contains_key("work|D2@150"), "không lẫn với cửa sổ tách khu Công việc");
+        let rect = layout.work_rect(&monitors).unwrap();
+        assert!(rect.w == 1500 && (rect.h - 1000).abs() <= 1, "{rect:?}");
+        let only = vec![monitors[0].clone()];
+        let rect = layout.work_rect(&only).unwrap();
+        assert!(rect.right() <= 1920 && rect.bottom() <= 1040);
     }
 }

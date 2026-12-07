@@ -62,6 +62,8 @@ impl App {
                 if let Some(window) = &self.meeting {
                     log::info(&meeting::log_line("đã mở sẵn: đưa cửa sổ họp lên", &code));
                     window.show();
+                    let hwnd = window.hwnd();
+                    self.front(hwnd);
                 }
             }
             OpenPlan::Check => {
@@ -111,7 +113,9 @@ impl App {
         window.load(code);
         window.focus_content();
         log::info(&meeting::log_line(&format!("mở cửa sổ họp (vùng {})", super::rect_label(window.rect())), code));
+        let hwnd = window.hwnd();
         self.meeting = Some(window);
+        self.front(hwnd);
         self.refresh();
     }
 

@@ -1,0 +1,366 @@
+//! Nối cửa sổ công việc riêng (`workwin.rs`, mục 5k) vào vòng lặp chính: mở / đưa lên / đóng cửa sổ của từng công việc, giới hạn số cửa sổ,
+//! nhớ chỗ/cỡ, hết phiên thì nạp lại, báo cho trang chat biết công việc nào đang có cửa sổ (biểu tượng ở dòng cuộc chat sáng/tắt). Tách khỏi
+//! `tray.rs` như `tray_meeting.rs`; quyết định thuần nằm ở `erp_assistant::workwin`.
+//!
+//! Luồng: trang chat (khung hoặc cửa sổ tách) gửi `{type:'work-detail', workItemId}` khi người dùng bấm "Xem chi tiết công việc" → `open_work_window`.
+//! KHÔNG đổi cỡ khung chat. Công việc mở từ THÔNG BÁO (chuông, toast, liên kết ERP) vẫn đi `route.rs` → trang xử lý nhúng trong cửa sổ làm việc
+//! của khung (mục 6), không qua đây.
+
+use std::time::{Duration, Instant};
+
+use erp_assistant::chat::{chat_path, detail_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget, DragPeer};
+use erp_assistant::engine::Command;
+use erp_assistant::geometry::monitor_at;
+use erp_assistant::ipc::UiCommand;
+use erp_assistant::log;
+use erp_assistant::winctl::{zoom_to_remember, ModeChange, WindowMode, ZoomAction};
+use erp_assistant::workwin::{self, OpenPlan};
+use erp_assistant::zorder::{self, Raise};
+use windows::Win32::Foundation::HWND;
+use tao::event::WindowEvent;
+use tao::event_loop::EventLoopWindowTarget;
+use tao::window::WindowId;
+
+use super::App;
+use crate::platform::workwin::WorkWindow;
+use crate::platform::{webview, winsys, Remote, RemoteRequest, UserEvent};
+
+impl App {
+    /// Số hiệu cửa sổ công việc của một cửa sổ Windows (nếu là cửa sổ công việc đang mở).
+    pub(super) fn work_of_window(&self, id: WindowId) -> Option<u32> {
+        self.works.iter().find(|window| window.id() == id).map(|window| window.serial)
+    }
+
+    fn work_index(&self, serial: u32) -> Option<usize> {
+        self.works.iter().position(|window| window.serial == serial)
+    }
+
+    /// Đưa cửa sổ top-level `hwnd` lên trước và chọn nó (khôi phục nếu đang thu nhỏ), rồi kiểm lại vài lần (`zorder::raise_step`): khung chính hoặc
+    /// WebView2 vừa nhận chuột có thể giành lại foreground ngay sau lần gọi đầu, làm cửa sổ vừa mở/đưa lên vẫn nằm dưới.
+    pub(super) fn front(&mut self, hwnd: HWND) {
+        winsys::bring_to_front(hwnd);
+        self.raise = Some((hwnd.0 as isize, 0, Instant::now() + Duration::from_millis(zorder::RETRY_MS)));
+    }
+
+    pub(super) fn raise_timer(&mut self) {
+        let Some((target, attempts, at)) = self.raise else { return };
+        if at > Instant::now() {
+            return;
+        }
+        let foreground = Some(winsys::foreground_root().0 as isize);
+        match zorder::raise_step(foreground, target, attempts) {
+            Raise::Done | Raise::GiveUp => self.raise = None,
+            Raise::Retry => {
+                winsys::bring_to_front(HWND(target as *mut _));
+                self.raise = Some((target, attempts + 1, Instant::now() + Duration::from_millis(zorder::RETRY_MS)));
+            }
+        }
+    }
+
+    /// Khoá (đường dẫn trang) của các cửa sổ đang mở, theo thứ tự dùng lâu nhất trước.
+    fn work_keys(&self) -> Vec<String> {
+        self.works.iter().map(|window| window.key.clone()).collect()
+    }
+
+    /// Các CÔNG VIỆC đang có cửa sổ chi tiết (cho tin `work-windows` gửi trang chat).
+    fn work_ids(&self) -> Vec<String> {
+        self.works.iter().filter_map(|window| window.work_item_id.clone()).collect()
+    }
+
+    /// Mở cửa sổ riêng của công việc `raw_id` (nút "Xem chi tiết công việc" của trang chat): tạo mới, hoặc đưa lên nếu đã mở (không mở trùng).
+    pub(super) fn open_work_window(&mut self, target: &EventLoopWindowTarget<UserEvent>, raw_id: &str) {
+        if !workwin::valid_id(raw_id) {
+            log::warn("bỏ qua yêu cầu mở cửa sổ công việc có id không hợp lệ");
+            return;
+        }
+        self.open_keyed_window(target, &detail_path(raw_id));
+    }
+
+    /// Mở TRANG xử lý của một thông báo (đường dẫn đã định tuyến `route::NoticeRoute::Page`: hồ sơ quy trình, đơn/phiếu/công văn, công việc, lịch...) trong
+    /// MỘT CỬA SỔ RIÊNG của bản ghi đó: mỗi thông báo (bản ghi) bấm vào một cửa sổ, không thay nội dung cửa sổ cũ, không nhúng trong khung chính; bấm lại
+    /// bản ghi đang mở thì đưa cửa sổ đó lên trước. Không mở được (chưa liên kết, thiếu WebView2, đường dẫn lạ) thì mở bằng trình duyệt như cũ.
+    pub(super) fn open_page_window(&mut self, target: &EventLoopWindowTarget<UserEvent>, path: &str) {
+        let usable = self.core.is_linked() && matches!(self.runtime, erp_assistant::system::RuntimeState::Ready(_)) && workwin::page_url(&self.base_url, path).is_some();
+        if !usable {
+            log::info(&workwin::log_line("không dùng được cửa sổ riêng cho trang xử lý: mở bằng trình duyệt", path));
+            self.case_in_browser(path);
+            return;
+        }
+        self.open_keyed_window(target, path);
+    }
+
+    fn open_keyed_window(&mut self, target: &EventLoopWindowTarget<UserEvent>, key: &str) {
+        if workwin::page_url(&self.base_url, key).is_none() {
+            log::warn("bỏ qua yêu cầu mở cửa sổ có đường dẫn không hợp lệ");
+            return;
+        }
+        if !self.core.is_linked() || !matches!(self.runtime, erp_assistant::system::RuntimeState::Ready(_)) {
+            log::warn(&workwin::log_line("chưa dùng được cửa sổ riêng (chưa liên kết hoặc thiếu WebView2)", key));
+            return;
+        }
+        match workwin::plan_open(&self.work_keys(), key) {
+            OpenPlan::Raise(index) => {
+                // Dùng gần nhất: chuyển xuống cuối danh sách (cửa sổ dùng lâu nhất nằm đầu).
+                let window = self.works.remove(index);
+                log::info(&workwin::log_line("đã mở sẵn: đưa cửa sổ lên", key));
+                window.show();
+                window.focus_content();
+                let hwnd = window.hwnd();
+                self.works.push(window);
+                self.front(hwnd);
+            }
+            OpenPlan::Create { evict } => {
+                if let Some(index) = evict {
+                    let serial = self.works[index].serial;
+                    self.close_work_window(serial, &format!("quá {} cửa sổ riêng: đóng cửa sổ dùng lâu nhất", workwin::MAX_WINDOWS));
+                }
+                self.create_work_window(target, key);
+            }
+        }
+    }
+
+    fn create_work_window(&mut self, target: &EventLoopWindowTarget<UserEvent>, key: &str) {
+        // Dùng chung hồ sơ đăng nhập WebView với khung: khung phải có trước (tạo ẩn nếu chưa sổ lần nào).
+        if !self.ensure_panel(target) {
+            return;
+        }
+        let monitors = self.monitors();
+        let Some(base_rect) = self.pane_layout.work_rect(&monitors) else { return };
+        let slot = self.works.len();
+        let rect = match monitor_at(&monitors, base_rect.center().0, base_rect.center().1) {
+            Some(monitor) => workwin::cascade(base_rect, slot, monitor.scale, monitor.work),
+            None => base_rect,
+        };
+        self.work_serial = self.work_serial.wrapping_add(1).max(1);
+        let serial = self.work_serial;
+        let (base, proxy) = (self.base_url.clone(), self.proxy.clone());
+        let Some(url) = workwin::page_url(&base, key) else { return };
+        let Some(panel) = self.panel_window.as_mut() else { return };
+        let mut window = match WorkWindow::create(target, panel.context_mut(), proxy, &base, serial, key, url, slot, rect) {
+            Ok(window) => window,
+            Err(error) => {
+                log::warn(&workwin::log_line(&format!("không tạo được cửa sổ ({error})"), key));
+                return;
+            }
+        };
+        window.show();
+        window.load();
+        window.focus_content();
+        let hwnd = window.hwnd();
+        log::info(&workwin::log_line(&format!("mở cửa sổ (vùng {}, đang mở {})", super::rect_label(window.rect()), self.works.len() + 1), key));
+        self.works.push(window);
+        self.front(hwnd);
+        self.push_work_windows();
+    }
+
+    /// Đóng hẳn cửa sổ công việc `serial`: nhớ chỗ/cỡ, ẩn ngay và đưa trang về trống, huỷ sau `workwin::LINGER_MS`; báo trang chat tắt biểu tượng.
+    pub(super) fn close_work_window(&mut self, serial: u32, what: &str) {
+        let Some(index) = self.work_index(serial) else { return };
+        let window = self.works.remove(index);
+        // Cửa sổ đang là nguồn của lượt kéo tài liệu: báo các trang khác thôi chỉ báo "Thả để đính kèm".
+        self.end_doc_drag(Some(DragPeer::Work(serial)));
+        if window.mode().is_normal() {
+            self.remember_work_rect(&window);
+            self.save_panes();
+        }
+        log::info(&workwin::log_line(&format!("{what} (đang {}, vùng {})", window.mode().label(), super::rect_label(window.rect())), &window.key));
+        window.hide_and_blank();
+        self.work_dying.push((window, Instant::now() + Duration::from_millis(workwin::LINGER_MS)));
+        self.push_work_windows();
+    }
+
+    /// Nhớ chỗ + cỡ (đã bỏ phần dịch xếp chồng) theo màn hình/DPI hiện tại; chỉ gọi khi cửa sổ ở trạng thái thường.
+    fn remember_work_rect(&mut self, window: &WorkWindow) {
+        let rect = workwin::uncascade(window.rect(), window.slot, window.scale());
+        self.pane_layout.remember_work(rect, &self.monitors());
+    }
+
+    /// Báo cho MỌI trang chat đã sẵn sàng (khung, cửa sổ tách) tập công việc đang có cửa sổ: biểu tượng ở dòng cuộc chat sáng/tắt đúng.
+    /// Gọi khi tập đổi và khi một trang chat vừa báo `ready` (trang mở sau không được biết trước).
+    pub(super) fn push_work_windows(&self) {
+        let message = workwin::windows_message(&self.work_ids());
+        if let Some(view) = self.panel_window.as_ref().filter(|w| w.chat_ready()).and_then(|w| w.chat_webview()) {
+            webview::post_json(view, &message);
+        }
+        for pane in &self.panes {
+            if let Some(view) = pane.content().filter(|_| pane.is_ready()) {
+                webview::post_json(view, &message);
+            }
+        }
+    }
+
+    /// Lệnh từ thanh tiêu đề của cửa sổ công việc `serial`.
+    pub(super) fn on_work_ui(&mut self, serial: u32, command: UiCommand) {
+        let Some(index) = self.work_index(serial) else { return };
+        let window = &self.works[index];
+        match command {
+            UiCommand::Ready => self.push_work_state(serial),
+            UiCommand::DragStart => window.drag(),
+            UiCommand::Minimize => {
+                log::info(&workwin::log_line("thu nhỏ xuống thanh tác vụ", &window.key));
+                window.minimize();
+            }
+            UiCommand::ToggleMaximize => {
+                let action = window.toggle_maximized();
+                log::info(&workwin::log_line(if action == ZoomAction::Maximize { "yêu cầu phóng to" } else { "yêu cầu khôi phục" }, &window.key));
+            }
+            UiCommand::Pin(pinned) => {
+                window.set_pinned(pinned);
+                self.push_work_state(serial);
+            }
+            UiCommand::Collapse => self.close_work_window(serial, "đóng cửa sổ"),
+            _ => {}
+        }
+    }
+
+    fn push_work_state(&self, serial: u32) {
+        if let Some(window) = self.work_index(serial).map(|index| &self.works[index]) {
+            let json = serde_json::json!({ "work": { "title": window.titles.0, "sub": window.titles.1, "maximized": window.mode() == WindowMode::Maximized, "pinned": window.is_pinned() } });
+            window.push(&json.to_string());
+        }
+    }
+
+    /// Sự kiện cửa sổ của cửa sổ công việc `serial`.
+    pub(super) fn on_work_window(&mut self, serial: u32, event: WindowEvent<'_>) {
+        match event {
+            // Nút Đóng của thanh tác vụ / Alt+F4: như nút Đóng của thanh tiêu đề.
+            WindowEvent::CloseRequested => self.close_work_window(serial, "đóng cửa sổ"),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(index) = self.work_index(serial) {
+                    self.works[index].relayout();
+                }
+                self.work_mode_changed(serial);
+                self.remember_work(serial);
+            }
+            WindowEvent::Moved(_) => self.remember_work(serial),
+            _ => {}
+        }
+    }
+
+    /// Trạng thái cửa sổ đổi (nút của app hoặc Windows: thanh tác vụ, Win+↑): nhật ký, đẩy trạng thái cho nút giữa.
+    fn work_mode_changed(&mut self, serial: u32) {
+        let Some(index) = self.work_index(serial) else { return };
+        let window = &self.works[index];
+        let Some(change) = window.mode_changed() else { return };
+        log::info(&workwin::log_line(&format!("{} (vùng {})", change.label(), super::rect_label(window.rect())), &window.key));
+        // Cờ phóng to không nhớ cho cửa sổ công việc (chỉ nhớ chỗ + cỡ thường); `zoom_to_remember` chỉ để cùng cách phân loại với các cửa sổ khác.
+        let _ = zoom_to_remember(change);
+        if matches!(change, ModeChange::Maximized | ModeChange::Restored) {
+            self.push_work_state(serial);
+        }
+    }
+
+    fn remember_work(&mut self, serial: u32) {
+        let Some(index) = self.work_index(serial) else { return };
+        // Chỗ/cỡ chỉ nhớ ở trạng thái thường (phóng to là cả vùng làm việc, thu nhỏ có toạ độ -32000).
+        if !self.works[index].mode().is_normal() {
+            return;
+        }
+        let rect = workwin::uncascade(self.works[index].rect(), self.works[index].slot, self.works[index].scale());
+        self.pane_layout.remember_work(rect, &self.monitors());
+        self.panes_save_at = Some(Instant::now() + Duration::from_millis(800));
+    }
+
+    /// Tin/việc của trang chi tiết trong cửa sổ công việc `serial`.
+    pub(super) fn on_work_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, serial: u32, request: RemoteRequest) {
+        let Some(index) = self.work_index(serial) else { return };
+        match request {
+            RemoteRequest::Message(json) => match parse_bridge(&json) {
+                Some(BridgeMessage::Ready) => {
+                    self.works[index].mark_ready();
+                    // Trang xử lý của thông báo mở được: bộ điều phối thôi tính lần lỗi xin phiên (như trang xử lý ở khung trước đây).
+                    if self.works[index].work_item_id.is_none() {
+                        self.core.send(Command::CaseReady);
+                    }
+                }
+                // Trang xử lý hồ sơ đã xử lý xong (duyệt/từ chối/trả về...): đánh dấu đã đọc các thông báo của hồ sơ, rồi đóng cửa sổ này.
+                Some(message @ BridgeMessage::CaseDone { .. }) => {
+                    self.core.send(Command::Bridge(message));
+                    self.close_work_window(serial, "xử lý xong: đóng cửa sổ");
+                }
+                Some(BridgeMessage::SessionExpired) => self.work_session_expired(serial),
+                Some(BridgeMessage::OpenExternal(url)) => self.open_external(url),
+                Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
+                // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat (khung hoặc cửa sổ tách), và ngược lại.
+                Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Work(serial), payload),
+                Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Work(serial), level, &message),
+                // Nút X của trang chi tiết: đóng cửa sổ này.
+                Some(BridgeMessage::Back) => self.close_work_window(serial, "đóng cửa sổ (nút X của trang)"),
+                // Các tin khác chỉ có nghĩa với trang chat/hồ sơ.
+                _ => {}
+            },
+            RemoteRequest::Popup(url) => webview::popup_in_page(self.works[index].content(), &url),
+            RemoteRequest::Download(url) => webview::download_in_page(self.works[index].content(), &url),
+            RemoteRequest::External(url) => self.open_external(url),
+            RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
+            RemoteRequest::SessionExpired => self.work_session_expired(serial),
+        }
+    }
+
+    /// Trang chi tiết hết phiên: khung đăng nhập lại (chung cookie), xong thì nạp lại các cửa sổ đang chờ (`reload_waiting_works`).
+    fn work_session_expired(&mut self, serial: u32) {
+        let Some(index) = self.work_index(serial) else { return };
+        log::info(&workwin::log_line("hết phiên: xin phiên mới rồi nạp lại", &self.works[index].key));
+        self.works[index].needs_reload = true;
+        if let Some(panel) = &mut self.panel_window {
+            panel.ensure_chat();
+            panel.mark_chat_loading();
+        }
+        let next = chat_path(&ChatTarget::tab(ChatTab::Work));
+        self.core.send(Command::ChatSession { next });
+    }
+
+    /// Khung đăng nhập lại xong: nạp lại các cửa sổ công việc đang chờ phiên.
+    pub(super) fn reload_waiting_works(&mut self) {
+        for window in self.works.iter_mut().filter(|window| window.needs_reload) {
+            window.load();
+        }
+    }
+
+    /// Tài khoản đổi/gỡ: đóng mọi cửa sổ công việc của tài khoản cũ.
+    pub(super) fn reset_works(&mut self) {
+        let serials: Vec<u32> = self.works.iter().map(|window| window.serial).collect();
+        for serial in serials {
+            self.close_work_window(serial, "tài khoản đổi/gỡ: đóng cửa sổ công việc");
+        }
+    }
+
+    /// Hẹn giờ của các cửa sổ công việc: hạn chờ `ready`, và huỷ hẳn cửa sổ đã đóng.
+    pub(super) fn work_deadline(&self) -> Option<Instant> {
+        self.works.iter().filter_map(|window| window.deadline).chain(self.work_dying.iter().map(|(_, at)| *at)).min()
+    }
+
+    pub(super) fn work_timers(&mut self) {
+        let now = Instant::now();
+        let mut failed: Vec<(u32, String)> = Vec::new();
+        for window in &mut self.works {
+            if window.deadline.is_some_and(|at| at <= now) {
+                window.deadline = None;
+                log::warn(&workwin::log_line("trang không phản hồi sau khi mở", &window.key));
+                // Trang xử lý của thông báo không mở được: mở bằng trình duyệt như cũ (trang chi tiết công việc tự hiện lỗi + "Thử lại").
+                if window.work_item_id.is_none() {
+                    failed.push((window.serial, window.key.clone()));
+                }
+            }
+        }
+        for (serial, key) in failed {
+            self.case_in_browser(&key);
+            self.close_work_window(serial, "trang xử lý không mở được: đóng cửa sổ, mở bằng trình duyệt");
+        }
+        self.work_dying.retain(|(_, at)| *at > now);
+    }
+
+    /// Các trang chi tiết đã sẵn sàng (cho `doc-drag`).
+    pub(super) fn work_drag_peers(&self) -> Vec<(DragPeer, &wry::WebView)> {
+        self.works.iter().filter(|window| window.is_ready()).map(|window| (DragPeer::Work(window.serial), window.content())).collect()
+    }
+
+    /// Cửa sổ công việc nào đang "Luôn nằm trên" / đang được chọn (cho thứ tự chồng, `lift_foreign_when_pinned`).
+    pub(super) fn work_any_pinned(&self) -> bool {
+        self.works.iter().any(|window| window.is_pinned())
+    }
+
+    pub(super) fn work_is_foreground(&self, foreground: windows::Win32::Foundation::HWND) -> bool {
+        self.works.iter().any(|window| window.hwnd() == foreground)
+    }
+}
