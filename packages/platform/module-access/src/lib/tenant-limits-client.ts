@@ -120,7 +120,10 @@ export class TenantLimitsClient {
   }
 
   private async request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T | null> {
-    const baseUrl = (this.options.baseUrl ?? process.env.PLATFORM_TENANT_LIMITS_URL ?? 'http://localhost:3333/api/platform/internal/v1').replace(/\/+$/, '');
+    // `PLATFORM_TENANT_LIMITS_URL` ở compose trỏ tới `.../internal/v1/tenant-limits` (Kho dùng nguyên giá trị đó); chấp nhận cả hai dạng.
+    const baseUrl = (this.options.baseUrl ?? process.env.PLATFORM_TENANT_LIMITS_URL ?? 'http://localhost:3333/api/platform/internal/v1')
+      .replace(/\/+$/, '')
+      .replace(/\/tenant-limits$/, '');
     const token = this.options.serviceToken ?? process.env.INTERNAL_SERVICE_TOKEN ?? '';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);

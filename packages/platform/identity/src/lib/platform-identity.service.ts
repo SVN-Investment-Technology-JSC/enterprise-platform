@@ -1952,8 +1952,13 @@ export class PlatformIdentityService implements OnModuleDestroy {
    * Nhập hàng loạt gọi một lần với số người sắp thêm, trước khi ghi người nào.
    */
   async assertCanAddActiveUsers(tenantId: string, adding = 1): Promise<void> {
+    await this.assertWithinLimit(tenantId, 'active_users', adding);
+  }
+
+  /** Như `assertCanAddActiveUsers` cho tài nguyên bất kỳ trong danh mục; `adding <= 0` hoặc chưa gắn cổng thì cho qua. */
+  async assertWithinLimit(tenantId: string, resourceKey: string, adding = 1): Promise<void> {
     if (adding <= 0) return;
-    await this.limitGate?.assertWithin(tenantId, 'active_users', adding);
+    await this.limitGate?.assertWithin(tenantId, resourceKey, adding);
   }
 
   async createCoreUser(

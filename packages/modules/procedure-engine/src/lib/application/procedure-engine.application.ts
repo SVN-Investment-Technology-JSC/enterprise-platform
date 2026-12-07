@@ -171,6 +171,7 @@ import {
   type SaveProcedureAttributeValuesRequest,
 } from '@enterprise-platform/contracts-procedure-engine';
 import type { SubtaskEvidenceCounter } from './subtask-evidence.port.js';
+import type { TenantLimitsGate } from './tenant-limits.port.js';
 import {
   PROCEDURE_SETTINGS_KEYS,
   type ProcedureMaterialRequestKind,
@@ -479,6 +480,11 @@ export class ProcedureEngineApplication {
      * == hành vi cũ. Gọi NGOÀI `store.transaction`.
      */
     private readonly workspaceLinkSettings?: WorkspaceLinkSettingsReader,
+    /**
+     * Hạn mức theo gói (số quy trình, số hồ sơ mỗi tháng), hỏi Platform TRƯỚC khi tạo mới. Vắng mặt (test, InMemory)
+     * thì không chặn gì == hành vi cũ. Gọi NGOÀI `store.transaction`.
+     */
+    private readonly tenantLimits?: TenantLimitsGate,
   ) {}
 
   /** Cài đặt gần nhất đọc được của từng tenant, cho chỗ đồng bộ chỉ cần gợi ý giao diện (`withAuthorization`). */
@@ -990,6 +996,8 @@ export class ProcedureEngineApplication {
   ): Promise<ProcedureDefinition> {
     this.requireDesigner(actor);
     validateDefinitionDraft(input);
+    // Chỉ tạo MỚI mới tính vào `procedure_definitions` (sửa, công bố, mở lại bản nháp, lưu trữ không chiếm thêm suất).
+    await this.tenantLimits?.assertWithinLimit(actor.tenantId, 'procedure_definitions');
     return this.store.transaction(actor.tenantId, (state) => {
       const code = input.code.trim().toUpperCase();
       const taken = state.definitions.find((definition) => definition.code === code);
@@ -2513,9 +2521,16 @@ export class ProcedureEngineApplication {
     // thấy thiếu hàng từ lúc mở hồ sơ chứ không phải lúc bấm hoàn thành.
     // Thiếu hàng **không chặn khởi tạo** — hồ sơ vẫn phải mở ra thì mới có chỗ
     // ghi nhận là đang chờ vật tư.
-    const startDefinition = (await this.store.read(actor.tenantId)).definitions.find(
+    const startState = await this.store.read(actor.tenantId);
+    const startDefinition = startState.definitions.find(
       (candidate) => candidate.id === input.definitionId,
     );
+    // Hạn mức hồ sơ mỗi tháng. Gọi lại cùng khoá idempotency (hồ sơ đã có) không tạo thêm nên không bị chặn.
+    // Cả người dùng tự mở, tạo hộ, module khác gọi nội bộ (Tài chính, Kho, Bảo trì...) lẫn Workspace đều đi qua đây.
+    const replayId = startState.idempotency[`start:${input.idempotencyKey.trim()}`];
+    if (!replayId || !startState.instances.some((instance) => instance.id === replayId)) {
+      await this.tenantLimits?.assertWithinLimit(actor.tenantId, 'procedure_instances_month');
+    }
     // Bước đầu theo luồng, không phải "order === 1": order có thể không bắt đầu
     // từ 1 sau vài lần xoá bước, và bước đầu mảng có thể thuộc một nhánh.
     const firstDefinitionStepId = startDefinition
