@@ -1,4 +1,7 @@
 import type {
+  DeleteProjectRequest,
+  DeletedProjectSummary,
+  ProjectDeletionCheck,
   AddDependencyRequest,
   AddFolderRefRequest,
   AutoProjectUnit,
@@ -212,6 +215,8 @@ export interface WorkspaceStatus {
     readonly canDeleteDocuments: boolean;
     readonly canReadDocuments?: boolean;
     readonly canReadFinance?: boolean;
+    /** Giữ `workspace.project.admin`: thấy mọi dự án; được mở Thùng rác dự án và khôi phục dự án. */
+    readonly canAdminProjects?: boolean;
     /** Tenant bật Bán hàng: khách hàng do Bán hàng quản lý (D1). Vắng (server cũ) là không. */
     readonly customersManagedByCrm?: boolean;
   };
@@ -424,6 +429,28 @@ export const updateProject = (id: string, body: UpdateProjectRequest) =>
 
 export const cancelProject = (id: string) =>
   request<Project>(`/projects/${id}`, { method: 'DELETE' });
+
+/** Điều kiện xoá dự án đã huỷ: lý do chặn, cảnh báo, hậu quả. Server cũ (chưa có API) trả 404. */
+export const getProjectDeleteCheck = (id: string) =>
+  request<ProjectDeletionCheck>(`/projects/${id}/delete-check`, { cache: 'no-store' });
+
+/** Xoá mềm dự án ĐÃ HUỶ (kèm lý do và mã xác nhận). Khôi phục được ở Thùng rác dự án. */
+export const deleteProject = (id: string, body: DeleteProjectRequest) =>
+  request<Project>(`/projects/${id}/delete`, { method: 'POST', body: JSON.stringify(body) });
+
+/** Khôi phục dự án đã xoá mềm (quản trị). */
+export const restoreProject = (id: string) =>
+  request<Project>(`/projects/${id}/restore`, { method: 'POST' });
+
+/** Thùng rác dự án (quản trị): dự án đã xoá mềm, mới xoá trước. */
+export const listDeletedProjects = (params: { search?: string; page?: number; pageSize?: number } = {}) => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  }
+  const suffix = query.toString() ? `?${query}` : '';
+  return request<Paged<DeletedProjectSummary>>(`/projects/trash${suffix}`, { cache: 'no-store' });
+};
 
 export const listMembers = (id: string) =>
   request<{ items: ProjectMember[] }>(`/projects/${id}/members`, { cache: 'no-store' });

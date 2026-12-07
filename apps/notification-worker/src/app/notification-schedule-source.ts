@@ -101,7 +101,7 @@ export class PostgresNotificationScheduleSource {
               due AS (
                 SELECT w.title, w.planned_end AS due_on, who.user_id
                   FROM workspace_schema.work_items w
-                  JOIN workspace_schema.projects p ON p.id = w.project_id AND p.status <> 'cancelled' AND p.archived_at IS NULL
+                  JOIN workspace_schema.projects p ON p.id = w.project_id AND p.status <> 'cancelled' AND p.archived_at IS NULL AND p.deleted_at IS NULL
                  CROSS JOIN LATERAL (
                        SELECT w.assignee_user_id AS user_id
                         UNION

@@ -983,6 +983,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0048-chat-storage-optimizations', path: 'tenant/workspace/0048-chat-storage-optimizations.sql' },
     // Màn Tài liệu duyệt theo cấp, phân trang: chỉ mục thư mục theo cha, tài liệu theo thời gian cập nhật, trigram tên tài liệu.
     { version: '0049-document-explorer-indexes', path: 'tenant/workspace/0049-document-explorer-indexes.sql' },
+    // Xoá mềm dự án đã huỷ: cột deleted_at/deleted_by/delete_reason + nhật ký xoá/khôi phục.
+    { version: '0050-project-soft-delete', path: 'tenant/workspace/0050-project-soft-delete.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

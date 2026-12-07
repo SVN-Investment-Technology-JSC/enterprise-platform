@@ -268,7 +268,8 @@ function mapProjectRequest(row: Row): ProjectRequest {
 
 const PROJECT_COLUMNS = `id, code, name, description, status, owner_user_id, org_unit_id,
        customer_ref, customer_id, project_type, start_date, end_date, progress_percent, metadata,
-       created_by, created_at, updated_at, archived_at, progress_method`;
+       created_by, created_at, updated_at, archived_at, progress_method,
+       deleted_at, deleted_by, delete_reason`;
 
 /** Tiến độ hiển thị (nhập tay nếu có, không thì tự tính) kèm giá trị tự tính, cho công việc. */
 function progressFields(row: Row) {
@@ -294,6 +295,9 @@ function mapProject(row: Row): Project {
     customerId: opt(row.customer_id),
     projectType: opt(row.project_type),
     archivedAt: row.archived_at ? iso(row.archived_at) : undefined,
+    deletedAt: row.deleted_at ? iso(row.deleted_at) : undefined,
+    deletedBy: opt(row.deleted_by),
+    deleteReason: opt(row.delete_reason),
     startDate: day(row.start_date),
     endDate: day(row.end_date),
     progressPercent: num(row.progress_percent),
@@ -746,7 +750,7 @@ const PREFS_MUTED_ACTIVE_SQL = `(COALESCE(pr.muted, false) AND (pr.muted_until I
 const INBOX_FROM_SQL = (prefsSource: string): string => `
   FROM workspace_schema.chat_channels c
   LEFT JOIN workspace_schema.work_items w ON w.id = c.entity_id AND c.entity_type = 'work_item'
-  JOIN workspace_schema.projects p ON p.id = c.project_id
+  JOIN workspace_schema.projects p ON p.id = c.project_id AND p.deleted_at IS NULL
   LEFT JOIN ${prefsSource} pr ON pr.channel_id = c.id AND pr.user_id = $1`;
 // Phạm vi "liên quan": ĐÃ LÀ THÀNH VIÊN DỰ ÁN thì thấy chat của MỌI công việc trong dự án đó (không chỉ việc mình phụ trách, cùng
 // thực hiện hay được nhắc tên); người có quyền xem mọi dự án (`$2`) thấy mọi dự án. Người ngoài dự án không thấy gì.
@@ -1211,7 +1215,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       },
     ) => {
       const pool = await this.poolFor(tenantId);
-      const where: string[] = [];
+      // Dự án đã xoá mềm không bao giờ hiện ở danh sách (chỉ Thùng rác dự án đọc chúng).
+      const where: string[] = ['p.deleted_at IS NULL'];
       if (options.archived === 'only') where.push('p.archived_at IS NOT NULL');
       if (options.archived === 'exclude') where.push('p.archived_at IS NULL');
       const values: unknown[] = [];
@@ -1274,6 +1279,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
            FROM workspace_schema.project_groups g
            LEFT JOIN workspace_schema.projects p
              ON p.project_type = g.name
+            AND p.deleted_at IS NULL
             AND ($1::uuid IS NULL OR EXISTS (
                   SELECT 1 FROM workspace_schema.project_members m
                    WHERE m.project_id = p.id AND m.user_id = $1::uuid))
@@ -1287,11 +1293,172 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     findById: async (tenantId: string, projectId: string) => {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
+        `SELECT ${PROJECT_COLUMNS} FROM workspace_schema.projects WHERE id = $1 AND deleted_at IS NULL`,
+        [projectId],
+      );
+      const row = result.rows[0];
+      return row ? (await withProjectTags(pool, [mapProject(row)]))[0] : undefined;
+    },
+
+    findByIdIncludingDeleted: async (tenantId: string, projectId: string) => {
+      const pool = await this.poolFor(tenantId);
+      const result = await pool.query<Row>(
         `SELECT ${PROJECT_COLUMNS} FROM workspace_schema.projects WHERE id = $1`,
         [projectId],
       );
       const row = result.rows[0];
       return row ? (await withProjectTags(pool, [mapProject(row)]))[0] : undefined;
+    },
+
+    softDelete: async (
+      tenantId: string,
+      projectId: string,
+      input: { actorUserId: string; reason: string },
+    ): Promise<Project> => {
+      const pool = await this.poolFor(tenantId);
+      return inTransaction(pool, async (client) => {
+        // Khoá dòng rồi kiểm lại: hai người xoá cùng lúc, hoặc dự án vừa được mở lại, không được lọt qua.
+        const locked = await client.query<Row>(
+          `SELECT status, deleted_at FROM workspace_schema.projects WHERE id = $1 FOR UPDATE`,
+          [projectId],
+        );
+        const current = locked.rows[0];
+        if (!current || current.deleted_at) throw new ProjectNotFoundError(projectId);
+        if (str(current.status) !== 'cancelled') {
+          throw new WorkspaceValidationError('Chỉ xoá được dự án đã huỷ. Hãy huỷ dự án trước.');
+        }
+        const updated = await client.query<Row>(
+          `UPDATE workspace_schema.projects
+              SET deleted_at = now(), deleted_by = $2, delete_reason = $3, updated_at = now()
+            WHERE id = $1
+            RETURNING ${PROJECT_COLUMNS}`,
+          [projectId, input.actorUserId, input.reason],
+        );
+        const [project] = await withProjectTags(client, [mapProject(updated.rows[0] as Row)]);
+        await client.query(
+          `INSERT INTO workspace_schema.project_deletion_log
+             (project_id, project_code, project_name, action, reason, actor_id)
+           VALUES ($1, $2, $3, 'delete', $4, $5)`,
+          [projectId, project.code, project.name, input.reason, input.actorUserId],
+        );
+        await writeOutbox(client, tenantId, {
+          type: 'workspace.project.deleted',
+          aggregateType: 'workspace-project',
+          aggregateId: project.id,
+          payload: {
+            projectId: project.id,
+            code: project.code,
+            name: project.name,
+            reason: input.reason,
+            // Chủ nhiệm và mọi thành viên, mỗi người một thông báo (người thao tác bị bỏ khi phân giải người nhận).
+            recipientUserIds: [
+              ...new Set([project.ownerUserId, ...(await projectMemberIds(client, project.id))]),
+            ],
+            actorUserId: input.actorUserId,
+          },
+        });
+        return project;
+      });
+    },
+
+    restore: async (tenantId: string, projectId: string, actorUserId: string): Promise<Project> => {
+      const pool = await this.poolFor(tenantId);
+      return inTransaction(pool, async (client) => {
+        const updated = await client.query<Row>(
+          `UPDATE workspace_schema.projects
+              SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now()
+            WHERE id = $1 AND deleted_at IS NOT NULL
+            RETURNING ${PROJECT_COLUMNS}`,
+          [projectId],
+        );
+        if (!updated.rows[0]) throw new ProjectNotFoundError(projectId);
+        const [project] = await withProjectTags(client, [mapProject(updated.rows[0])]);
+        await client.query(
+          `INSERT INTO workspace_schema.project_deletion_log
+             (project_id, project_code, project_name, action, actor_id)
+           VALUES ($1, $2, $3, 'restore', $4)`,
+          [projectId, project.code, project.name, actorUserId],
+        );
+        await writeOutbox(client, tenantId, {
+          type: 'workspace.project.restored',
+          aggregateType: 'workspace-project',
+          aggregateId: project.id,
+          payload: {
+            projectId: project.id,
+            code: project.code,
+            name: project.name,
+            recipientUserIds: [
+              ...new Set([project.ownerUserId, ...(await projectMemberIds(client, project.id))]),
+            ],
+            actorUserId,
+          },
+        });
+        return project;
+      });
+    },
+
+    listDeleted: async (
+      tenantId: string,
+      options: { search?: string; page: number; pageSize: number },
+    ) => {
+      const pool = await this.poolFor(tenantId);
+      const values: unknown[] = [];
+      const where = ['p.deleted_at IS NOT NULL'];
+      if (options.search) {
+        values.push(`%${options.search.trim()}%`);
+        where.push(`(p.code ILIKE $${values.length} OR p.name ILIKE $${values.length})`);
+      }
+      const limit = Math.max(Math.trunc(options.pageSize) || 1, 1);
+      const offset = (Math.max(Math.trunc(options.page) || 1, 1) - 1) * limit;
+      const rows = await pool.query<Row>(
+        `SELECT ${PROJECT_COLUMNS}, COUNT(*) OVER () AS total_count,
+                (SELECT COUNT(*) FROM workspace_schema.work_items w WHERE w.project_id = p.id)::text AS total_items
+           FROM workspace_schema.projects p
+          WHERE ${where.join(' AND ')}
+          ORDER BY p.deleted_at DESC, p.id DESC
+          LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        [...values, limit, offset],
+      );
+      let total = Number(rows.rows[0]?.total_count ?? 0);
+      if (rows.rows.length === 0 && offset > 0) {
+        const count = await pool.query<{ total: string }>(
+          `SELECT COUNT(*)::text AS total FROM workspace_schema.projects p WHERE ${where.join(' AND ')}`,
+          values,
+        );
+        total = Number(count.rows[0]?.total ?? 0);
+      }
+      const projects = await withProjectTags(pool, rows.rows.map(mapProject));
+      return {
+        items: projects.map((project, index) => ({
+          ...project,
+          deletedAt: project.deletedAt as string,
+          deletedBy: project.deletedBy ?? '',
+          deleteReason: project.deleteReason ?? '',
+          totalItems: num(rows.rows[index]?.total_items),
+        })),
+        total,
+      };
+    },
+
+    deletionFacts: async (tenantId: string, projectId: string) => {
+      const pool = await this.poolFor(tenantId);
+      const contracts = await pool.query<Row>(
+        `SELECT code, name FROM workspace_schema.contracts
+          WHERE project_id = $1 AND status = 'active' ORDER BY code`,
+        [projectId],
+      );
+      const counts = await pool.query<Row>(
+        `SELECT (SELECT COUNT(*) FROM workspace_schema.work_items WHERE project_id = $1)::text AS items,
+                (SELECT COUNT(*) FROM workspace_schema.project_members WHERE project_id = $1)::text AS members,
+                (SELECT COUNT(*) FROM workspace_schema.documents WHERE project_id = $1)::text AS documents`,
+        [projectId],
+      );
+      return {
+        activeContracts: contracts.rows.map((row) => ({ code: str(row.code), name: str(row.name) })),
+        workItemCount: num(counts.rows[0]?.items),
+        memberCount: num(counts.rows[0]?.members),
+        documentCount: num(counts.rows[0]?.documents),
+      };
     },
 
     findByCode: async (tenantId: string, code: string) => {
@@ -1592,7 +1759,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         `SELECT p.id, p.code, p.name, p.status, m.role
            FROM workspace_schema.projects p
            LEFT JOIN workspace_schema.project_members m ON m.project_id = p.id AND m.user_id = $1
-          WHERE p.archived_at IS NULL
+          WHERE p.archived_at IS NULL AND p.deleted_at IS NULL
             AND ($2::boolean = false OR m.user_id IS NOT NULL)
           ORDER BY p.code`,
         [userId, memberOnly],
@@ -1658,7 +1825,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                 (SELECT COUNT(*) FROM workspace_schema.contracts ct
                   WHERE ct.customer_id = c.id)::text AS contract_count,
                 (SELECT COUNT(*) FROM workspace_schema.projects p
-                  WHERE p.customer_id = c.id)::text AS project_count
+                  WHERE p.customer_id = c.id AND p.deleted_at IS NULL)::text AS project_count
            FROM workspace_schema.customers c
            ${clause}
           ORDER BY c.created_at DESC`,
@@ -2002,7 +2169,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     findById: async (tenantId: string, workItemId: string) => {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
-        `SELECT ${WORK_ITEM_COLUMNS} FROM workspace_schema.work_items WHERE id = $1`,
+        `SELECT ${WORK_ITEM_COLUMNS} FROM workspace_schema.work_items
+          WHERE id = $1 AND ${notInDeletedProject('work_items.project_id')}`,
         [workItemId],
       );
       const row = result.rows[0];
@@ -2189,6 +2357,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         `SELECT w.title
            FROM workspace_schema.work_items w
           WHERE ($1::uuid IS NULL OR w.created_by = $1::uuid OR w.assignee_user_id = $1::uuid)
+            AND ${notInDeletedProject('w.project_id')}
           GROUP BY w.title
           ORDER BY max(w.created_at) DESC
           LIMIT $2`,
@@ -2935,6 +3104,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       const values: unknown[] = [options.from, options.to];
       const where: string[] = [
         `e.status = 'scheduled'`,
+        notInDeletedProject('e.project_id'),
         // Sự kiện đơn lẻ giao khoảng, HOẶC bất kỳ chuỗi nào chưa kết thúc
         // trước khoảng. Không lọc chặt hơn được: một chuỗi bắt đầu từ năm
         // ngoái vẫn có buổi rơi vào tuần này, và chỉ tầng domain mới biết.
@@ -2969,7 +3139,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     findEvent: async (tenantId: string, eventId: string) => {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
-        `SELECT ${EVENT_COLUMNS} FROM workspace_schema.calendar_events WHERE id = $1`,
+        `SELECT ${EVENT_COLUMNS} FROM workspace_schema.calendar_events
+          WHERE id = $1 AND ${notInDeletedProject('calendar_events.project_id')}`,
         [eventId],
       );
       const row = result.rows[0];
@@ -3178,6 +3349,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           WHERE p.user_id = ANY($1::uuid[])
             AND p.response_status <> 'declined'
             AND e.status = 'scheduled'
+            AND ${notInDeletedProject('e.project_id')}
             AND e.start_at <= $3 AND e.end_at >= $2
             AND ($4::uuid IS NULL OR e.id <> $4)`,
         [userIds, from, to, excludeEventId ?? null],
@@ -3232,6 +3404,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       const result = await pool.query<Row>(
         `SELECT ${FOLDER_COLUMNS} FROM workspace_schema.document_folders
           WHERE is_active
+            AND ${notInDeletedProject('document_folders.project_id')}
             AND ($1::uuid IS NULL OR project_id = $1 OR project_id IS NULL)
           ORDER BY depth, name`,
         [projectId ?? null],
@@ -3242,7 +3415,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     findFolder: async (tenantId: string, folderId: string) => {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
-        `SELECT ${FOLDER_COLUMNS} FROM workspace_schema.document_folders WHERE id = $1`,
+        `SELECT ${FOLDER_COLUMNS} FROM workspace_schema.document_folders
+          WHERE id = $1 AND ${notInDeletedProject('document_folders.project_id')}`,
         [folderId],
       );
       const row = result.rows[0];
@@ -3701,7 +3875,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     findById: async (tenantId: string, documentId: string) => {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
-        `SELECT ${DOCUMENT_COLUMNS} FROM workspace_schema.documents WHERE id = $1`,
+        `SELECT ${DOCUMENT_COLUMNS} FROM workspace_schema.documents
+          WHERE id = $1 AND ${notInDeletedProject('documents.project_id')}`,
         [documentId],
       );
       const row = result.rows[0];
@@ -4716,7 +4891,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         const result = await pool.query<Row>(
           `SELECT p.id, p.code, p.name
              FROM workspace_schema.projects p
-            WHERE EXISTS (SELECT 1 FROM workspace_schema.chat_channels c
+            WHERE p.deleted_at IS NULL
+              AND EXISTS (SELECT 1 FROM workspace_schema.chat_channels c
                            WHERE c.project_id = p.id AND c.entity_type IN ('work_item', 'project') AND c.last_message_at IS NOT NULL)
               AND ($2::boolean OR EXISTS (SELECT 1 FROM workspace_schema.project_members pm WHERE pm.project_id = p.id AND pm.user_id = $1))
             ORDER BY p.name, p.id
@@ -5099,7 +5275,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         `SELECT ${qualified(WORK_ITEM_COLUMNS, 'w')},
                 p.code AS project_code, p.name AS project_name
            FROM workspace_schema.work_items w
-           JOIN workspace_schema.projects p ON p.id = w.project_id
+           JOIN workspace_schema.projects p ON p.id = w.project_id AND p.deleted_at IS NULL
           WHERE ${mine('$1')}
             AND w.status NOT IN ('done','cancelled')
             AND p.status <> 'cancelled'
@@ -5125,6 +5301,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
            FROM workspace_schema.work_item_status_history h
           WHERE h.created_by = $1
             AND h.to_status = 'done'
+            AND ${DONE_NOT_IN_DELETED_PROJECT}
             AND h.created_at BETWEEN $2 AND $3`,
         [userId, from, to],
       );
@@ -5139,12 +5316,13 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         `SELECT ${qualified(WORK_ITEM_COLUMNS, 'w')},
                 p.code AS project_code, p.name AS project_name
            FROM workspace_schema.work_items w
-           JOIN workspace_schema.projects p ON p.id = w.project_id
+           JOIN workspace_schema.projects p ON p.id = w.project_id AND p.deleted_at IS NULL
           WHERE w.id IN (
                   SELECT h.work_item_id
                     FROM workspace_schema.work_item_status_history h
                    WHERE h.created_by = $1
                      AND h.to_status = 'done'
+                     AND ${DONE_NOT_IN_DELETED_PROJECT}
                      AND h.created_at BETWEEN $2 AND $3)
             AND EXISTS (SELECT 1 FROM workspace_schema.project_members pm
                          WHERE pm.project_id = w.project_id AND pm.user_id = $1)
@@ -5163,7 +5341,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       const result = await pool.query<Row>(
         `SELECT w.code, w.title, p.name AS project_name, w.planned_end AS due_date, w.status_changed_at AS done_at
            FROM workspace_schema.work_items w
-           JOIN workspace_schema.projects p ON p.id = w.project_id
+           JOIN workspace_schema.projects p ON p.id = w.project_id AND p.deleted_at IS NULL
           WHERE ${mine('$1')}
             AND w.status = 'done'
             AND w.status_changed_at BETWEEN $2 AND $3
@@ -5209,6 +5387,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
             WHERE p.user_id = $1
               AND p.response_status <> 'declined'
               AND e.status = 'scheduled'
+              AND ${notInDeletedProject('e.project_id')}
               AND (
                 (e.recurrence_rule IS NULL AND e.start_at <= $3 AND e.end_at >= $2)
                 OR (e.recurrence_rule IS NOT NULL
@@ -5237,6 +5416,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           WHERE p.user_id = $1
             AND p.response_status = 'needs_action'
             AND e.status = 'scheduled'
+            AND ${notInDeletedProject('e.project_id')}
             AND e.end_at >= now()
           ORDER BY e.start_at
           LIMIT 20`,
@@ -5268,7 +5448,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
             -- gì lên trang Công việc của tôi.
             AND NOT EXISTS (
               SELECT 1 FROM workspace_schema.projects p
-               WHERE p.id = c.project_id AND p.status = 'cancelled'
+               WHERE p.id = c.project_id AND (p.status = 'cancelled' OR p.deleted_at IS NOT NULL)
             )
           ORDER BY m.created_at DESC
           LIMIT $2`,
@@ -5327,7 +5507,9 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       scope: ReportScopeFilter,
     ): Promise<string[]> => {
       const pool = await this.poolFor(tenantId);
-      const where: string[] = scope.includeCancelled ? ['TRUE'] : [`p.status <> 'cancelled'`];
+      // Dự án đã xoá mềm không bao giờ vào phạm vi báo cáo, kể cả khi báo cáo cho phép dự án đã huỷ.
+      const where: string[] = ['p.deleted_at IS NULL'];
+      if (!scope.includeCancelled) where.push(`p.status <> 'cancelled'`);
       const values: unknown[] = [];
 
       if (scope.level !== 'tenant') {
@@ -5375,7 +5557,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         return '$' + values.length;
       };
       // Gốc là TẬP DỰ ÁN (đã qua hàng rào phạm vi). Trạng thái và kỳ thực hiện chọn DỰ ÁN; kỳ nhắn tin chỉ chọn TIN.
-      const projectWhere = ['p.id = ANY($1::uuid[])'];
+      const projectWhere = ['p.id = ANY($1::uuid[])', 'p.deleted_at IS NULL'];
       if (query.statuses.length > 0) projectWhere.push(`p.status = ANY(${bind(query.statuses)}::text[])`);
       // Thời gian thực hiện giao với kỳ; thiếu ngày bắt đầu/kết thúc là mở về phía đó.
       if (query.projectToDay) projectWhere.push(`(p.start_date IS NULL OR p.start_date <= ${bind(query.projectToDay)}::date)`);
@@ -5449,6 +5631,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
               FROM workspace_schema.work_item_status_history h
              WHERE h.created_by = $1
                AND h.to_status = 'done'
+               AND ${DONE_NOT_IN_DELETED_PROJECT}
                AND h.created_at BETWEEN $2 AND $3)::text AS completed_in_period`,
         [userId, from, to, today],
       );
@@ -5482,7 +5665,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                 )::text AS overdue_items
            FROM workspace_schema.projects p
            LEFT JOIN workspace_schema.work_items w ON w.project_id = p.id
-          WHERE p.id = ANY($1::uuid[])
+          WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL
           GROUP BY p.id
           ORDER BY p.code`,
         [projectIds, today],
@@ -5569,7 +5752,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                 p.code AS project_code, p.name AS project_name,
                 ($2::date - w.planned_end)::text AS days_late
            FROM workspace_schema.work_items w
-           JOIN workspace_schema.projects p ON p.id = w.project_id
+           JOIN workspace_schema.projects p ON p.id = w.project_id AND p.deleted_at IS NULL
           WHERE w.project_id = ANY($1::uuid[])
             AND w.status NOT IN ('done','cancelled')
             AND w.planned_end IS NOT NULL
@@ -5807,7 +5990,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                                      AND w.actual_end BETWEEN $2::date AND $3::date) AS completed
           FROM workspace_schema.projects p
           LEFT JOIN workspace_schema.work_items w ON w.project_id = p.id ${personClause}
-         WHERE p.id = ANY($1::uuid[])
+         WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL
          GROUP BY p.id`;
       const totals = `COUNT(*)::text AS project_count,
                       SUM(per.total)::text AS total_items,
@@ -5888,7 +6071,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         `SELECT w.id, w.project_id, p.code AS project_code, w.code, w.title, w.assignee_user_id,
                 w.status, w.priority, w.planned_end, w.actual_end
            FROM workspace_schema.work_items w
-           JOIN workspace_schema.projects p ON p.id = w.project_id
+           JOIN workspace_schema.projects p ON p.id = w.project_id AND p.deleted_at IS NULL
           WHERE ${where.join(' AND ')}
           ORDER BY w.planned_end NULLS LAST, p.code, w.code
           LIMIT ${limit}`,
@@ -6131,7 +6314,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
         `SELECT g.id, g.name, g.sort_order, g.code,
-                (SELECT COUNT(*) FROM workspace_schema.projects p WHERE p.project_type = g.name)::int
+                (SELECT COUNT(*) FROM workspace_schema.projects p WHERE p.project_type = g.name AND p.deleted_at IS NULL)::int
                   AS project_count
            FROM workspace_schema.project_groups g
           ORDER BY g.sort_order, lower(g.name)`,
@@ -6461,7 +6644,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       if (projectIds.length === 0) return new Map();
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
-        `SELECT id, contract_value FROM workspace_schema.projects WHERE id = ANY($1::uuid[])`,
+        `SELECT id, contract_value FROM workspace_schema.projects WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
         [projectIds],
       );
       return new Map(result.rows.map((row) => [str(row.id), optNum(row.contract_value) ?? null]));
@@ -6487,7 +6670,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                   AS remaining_estimate
            FROM workspace_schema.projects p
            LEFT JOIN workspace_schema.work_items w ON w.project_id = p.id
-          WHERE p.id = ANY($1::uuid[])
+          WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL
           GROUP BY p.id`,
         [projectIds],
       );
@@ -8044,10 +8227,27 @@ function reportParams(query: { readonly projectIds: readonly string[]; readonly 
   return { values, where, at };
 }
 
+/**
+ * Điều kiện SQL "dòng này không thuộc dự án đã xoá mềm". `projectIdColumn` rỗng (NULL) thì vẫn đạt (việc/sự kiện không gắn
+ * dự án). Mọi truy vấn đọc xuyên dự án phải dùng điều kiện này (hoặc nối `projects` kèm `deleted_at IS NULL`): dự án đã xoá
+ * bị ẩn ở SERVER chứ không chỉ ở giao diện.
+ */
+function notInDeletedProject(projectIdColumn: string, alias = 'xdp'): string {
+  return `NOT EXISTS (SELECT 1 FROM workspace_schema.projects ${alias}
+                      WHERE ${alias}.id = ${projectIdColumn} AND ${alias}.deleted_at IS NOT NULL)`;
+}
+
+/** Với bảng nhật ký trạng thái bí danh `h`: bỏ lần hoàn thành của việc thuộc dự án đã xoá mềm. */
+const DONE_NOT_IN_DELETED_PROJECT = `NOT EXISTS (SELECT 1 FROM workspace_schema.work_items dw
+                                                  JOIN workspace_schema.projects ddp ON ddp.id = dw.project_id
+                                                 WHERE dw.id = h.work_item_id AND ddp.deleted_at IS NOT NULL)`;
+
+/** Việc của `param` (phụ trách hoặc cùng làm), không tính việc của dự án đã xoá mềm. Alias công việc bắt buộc là `w`. */
 function mine(param: string): string {
-  return `(w.assignee_user_id = ${param} OR EXISTS (
+  return `((w.assignee_user_id = ${param} OR EXISTS (
             SELECT 1 FROM workspace_schema.work_item_participants wp
-             WHERE wp.work_item_id = w.id AND wp.user_id = ${param}))`;
+             WHERE wp.work_item_id = w.id AND wp.user_id = ${param}))
+          AND ${notInDeletedProject('w.project_id', 'mdp')})`;
 }
 
 function mapTag(row: Row): Tag {
@@ -8369,8 +8569,11 @@ function documentScopeSql(scope: DocumentScope, bind: (value: unknown) => string
                                   JOIN workspace_schema.standalone_tasks t2 ON t2.id = m.task_id
                                  WHERE m.user_id = ${viewerParam()})))`);
   }
+  // Dự án đã xoá mềm bị ẩn với MỌI người xem, kể cả người thấy mọi dự án.
   const projectOk = (column: string) =>
-    scope.allProjects ? 'TRUE' : `(${column} IS NULL OR ${column} IN (SELECT project_id FROM my_projects))`;
+    scope.allProjects
+      ? notInDeletedProject(column, 'xdp')
+      : `((${column} IS NULL OR ${column} IN (SELECT project_id FROM my_projects)) AND ${notInDeletedProject(column, 'xdp')})`;
   const taskDocOk = (id: string, alias: string) =>
     scope.allTaskDocuments
       ? 'TRUE'
@@ -8446,6 +8649,7 @@ async function documentPage(
   };
   const scope = options.scope ? documentScopeSql(options.scope, (value) => bind(value, '::uuid')) : undefined;
   if (scope) where.push(scope.document('d'));
+  else where.push(notInDeletedProject('d.project_id'));
 
   // Dự án và thư mục tính cả tài liệu **tham chiếu** tới thư mục của chúng. Tài liệu đó có thể thuộc dự án khác; phạm vi
   // người xem (ở trên) đã loại tài liệu của dự án họ không tham gia.

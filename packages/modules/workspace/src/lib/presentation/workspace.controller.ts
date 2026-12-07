@@ -37,6 +37,7 @@ import type {
   UpdateContractRequest,
   EnsureFolderPathRequest,
   CreateProjectRequest,
+  DeleteProjectRequest,
   CreateSavedFilterRequest,
   CreateTagRequest,
   CreateVersionRequest,
@@ -74,6 +75,7 @@ import { WorkspaceApplication, type WorkspaceActor } from '../application/worksp
 import { createProjectWithInitialTasks } from '../application/project-initial-tasks.js';
 import { ProjectService } from '../application/project.service.js';
 import { ProjectCodeService } from '../application/project-code.service.js';
+import { ProjectDeletionService } from '../application/project-deletion.service.js';
 import { WorkspaceLabelService } from '../application/workspace-label.service.js';
 import { ProjectGroupService } from '../application/project-group.service.js';
 import { ProjectRoleService } from '../application/project-role.service.js';
@@ -160,6 +162,7 @@ export class WorkspaceController {
     private readonly customers: CustomerService,
     private readonly contracts: ContractService,
     private readonly crmCustomers: CrmCustomerLinkService,
+    private readonly projectDeletion: ProjectDeletionService,
   ) {}
 
   /**
@@ -333,6 +336,22 @@ export class WorkspaceController {
   }
 
   /**
+   * Thùng rác dự án (chỉ quản trị): dự án đã xoá mềm, mới xoá trước. Khai báo TRƯỚC `projects/:id` để không bị
+   * hiểu `trash` là một id.
+   */
+  @Get('projects/trash')
+  listDeletedProjects(
+    @Req() request: WorkspaceRequest,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.execute(() =>
+      this.projectDeletion.listDeleted(this.actor(request), { search, page, pageSize }),
+    );
+  }
+
+  /**
    * Chi tiết dự án. Trường `finance` chỉ có mặt khi người gọi được xem; với
    * `member` và `viewer` nó vắng hẳn khỏi payload.
    */
@@ -354,6 +373,34 @@ export class WorkspaceController {
   @Delete('projects/:id')
   cancelProject(@Req() request: WorkspaceRequest, @Param('id') id: string) {
     return this.execute(() => this.projects.cancel(this.actor(request), id));
+  }
+
+  /** Điều kiện xoá dự án đã huỷ: lý do chặn, cảnh báo và hậu quả (số việc, thành viên, tài liệu sẽ ẩn). */
+  @Get('projects/:id/delete-check')
+  projectDeleteCheck(@Req() request: WorkspaceRequest, @Param('id') id: string) {
+    return this.execute(() =>
+      this.projectDeletion.check(this.actor(request), id, accessTokenOf(request)),
+    );
+  }
+
+  /** Xoá mềm dự án ĐÃ HUỶ: cần `reason` và `confirmCode` (gõ lại mã dự án). Dữ liệu không mất, khôi phục được. */
+  @Post('projects/:id/delete')
+  @HttpCode(200)
+  deleteProject(
+    @Req() request: WorkspaceRequest,
+    @Param('id') id: string,
+    @Body() body: DeleteProjectRequest,
+  ) {
+    return this.execute(() =>
+      this.projectDeletion.delete(this.actor(request), id, body ?? { reason: '', confirmCode: '' }, accessTokenOf(request)),
+    );
+  }
+
+  /** Khôi phục dự án đã xoá mềm (quản trị). Dự án trở lại trạng thái "đã huỷ". */
+  @Post('projects/:id/restore')
+  @HttpCode(200)
+  restoreProject(@Req() request: WorkspaceRequest, @Param('id') id: string) {
+    return this.execute(() => this.projectDeletion.restore(this.actor(request), id));
   }
 
   @Get('projects/:id/members')
@@ -2042,7 +2089,12 @@ export class WorkspaceController {
       }
       if (!(error instanceof WorkspaceError)) throw error;
       throw new HttpException(
-        { statusCode: error.statusCode, code: error.code, message: error.message },
+        {
+          statusCode: error.statusCode,
+          code: error.code,
+          message: error.message,
+          ...(error.details === undefined ? {} : { details: error.details }),
+        },
         error.statusCode,
       );
     }

@@ -166,6 +166,22 @@ describe('workspace project and document notifications', () => {
     expect(resolved?.template.body).toBe('Dự án "Dự án A" đã chuyển sang trạng thái Tạm dừng.');
   });
 
+  it('tells the owner and members once each when a cancelled project is deleted, not the actor', async () => {
+    const resolved = await registry.resolve(
+      event('workspace.project.deleted', {
+        projectId: 'project-1',
+        code: '2026-X-0001',
+        name: 'Dự án A',
+        reason: 'Nhập nhầm',
+        recipientUserIds: ['user-a', 'user-b', 'user-c'],
+        actorUserId: 'user-a',
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['user-b', 'user-c']);
+    expect(resolved?.template.body).toContain('Nhập nhầm');
+  });
+
   it('tells each person auto-added to a new project, but not the creator', async () => {
     const resolved = await registry.resolve(
       event('workspace.project.members-added', {
