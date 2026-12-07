@@ -30,7 +30,8 @@ export interface ContextAction {
   readonly id: string;
   readonly label: string;
   readonly danger?: boolean;
-  readonly disabled?: boolean;
+  /** Chuỗi là lý do mục bị khoá, hiện khi rê chuột. */
+  readonly disabled?: boolean | string;
   readonly separatorBefore?: boolean;
 }
 

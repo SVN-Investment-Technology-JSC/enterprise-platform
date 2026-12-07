@@ -1,6 +1,6 @@
 import type { Project, ProjectPermission, ProjectRole } from '@enterprise-platform/contracts-workspace';
 import { ProjectRoleService } from './project-role.service.js';
-import { MAX_PAGE_SIZE, ProjectService } from './project.service.js';
+import { MAX_PAGE_SIZE, ownerCapabilities, ProjectService } from './project.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
@@ -142,5 +142,45 @@ describe('ProjectRoleService — bộ nhớ đệm vai khi nhiều lời gọi c
     expect(attempts).toBe(1);
     await roles.permissionsOf('t1', 'member');
     expect(attempts).toBe(2);
+  });
+});
+
+describe('Cờ năng lực chủ nhiệm do server tính (myCanOwn / myCanCancel)', () => {
+  const roles = new Map<string, ProjectRole>([
+    ['p1', 'owner'],
+    ['p2', 'manager'],
+    ['p3', 'member'],
+  ]);
+  const flags = async (who: Partial<WorkspaceActor>) => {
+    const { store } = makeStore(4, roles);
+    const page = await new ProjectService(store, undefined, new ProjectRoleService(store)).list(actor(who), {});
+    return page.items.map((item) => [item.myCanOwn, item.myCanCancel]);
+  };
+
+  it('chủ nhiệm: có cờ ở dự án mình làm chủ; huỷ cần thêm quyền huỷ dự án', async () => {
+    expect((await flags({ canCancelProjects: true }))[0]).toEqual([true, true]);
+    expect((await flags({ canCancelProjects: false }))[0]).toEqual([true, false]);
+  });
+
+  it('thành viên thường (quản lý, thành viên): không có cờ nào', () => {
+    expect(ownerCapabilities(actor({ canCancelProjects: true }), 'manager')).toEqual({ myCanOwn: false, myCanCancel: false });
+    expect(ownerCapabilities(actor({ canCancelProjects: true }), 'member')).toEqual({ myCanOwn: false, myCanCancel: false });
+  });
+
+  it('quản trị tenant làm thành viên vai khác, hoặc không là thành viên: vẫn đủ cờ', async () => {
+    expect(await flags({ isTenantAdmin: true })).toEqual([
+      [true, true],
+      [true, true],
+      [true, true],
+      [true, true],
+    ]);
+  });
+
+  it('quản trị dự án: có myCanOwn, chỉ huỷ được khi giữ quyền huỷ dự án', () => {
+    expect(ownerCapabilities(actor({ canAdminProjects: true }), 'viewer')).toEqual({ myCanOwn: true, myCanCancel: false });
+    expect(ownerCapabilities(actor({ canAdminProjects: true, canCancelProjects: true }), undefined)).toEqual({
+      myCanOwn: true,
+      myCanCancel: true,
+    });
   });
 });

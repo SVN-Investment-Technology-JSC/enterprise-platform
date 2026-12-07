@@ -199,6 +199,20 @@ export function hasProjectRole(access: ProjectAccess, minimum: SystemProjectRole
   }
 }
 
+/**
+ * Năng lực cấp chủ nhiệm của người gọi, tính cùng luật với `requireProjectRole(access, 'owner')` và với điều kiện huỷ /
+ * xoá dự án, để giao diện không phải đoán từ vai trò (quản trị làm thành viên vai khác vẫn được).
+ * - `myCanOwn`: chủ nhiệm, hoặc quản trị tenant / quản trị dự án; mở "Chuyển chủ nhiệm" và huỷ hiệu lực việc.
+ * - `myCanCancel`: `myCanOwn` cộng quyền huỷ dự án; mở "Huỷ dự án" và "Xoá dự án".
+ */
+export function ownerCapabilities(
+  actor: { readonly isTenantAdmin: boolean; readonly canAdminProjects?: boolean; readonly canCancelProjects?: boolean },
+  role: ProjectRole | undefined,
+): { readonly myCanOwn: boolean; readonly myCanCancel: boolean } {
+  const myCanOwn = seesAllProjects(actor) || role === 'owner';
+  return { myCanOwn, myCanCancel: myCanOwn && (actor.isTenantAdmin || actor.canCancelProjects === true) };
+}
+
 /** Như `hasProjectRole` nhưng ném lỗi thay vì trả về boolean. */
 export function requireProjectRole(access: ProjectAccess, minimum: SystemProjectRole): void {
   if (!hasProjectRole(access, minimum)) throw new ProjectRoleForbiddenError(minimum);
@@ -293,6 +307,7 @@ export class ProjectService {
         overdueItems: byProject.get(project.id)?.overdueItems ?? 0,
         myRole: myRoles.get(project.id)?.role,
         myPermissions: myRoles.get(project.id)?.permissions,
+        ...ownerCapabilities(actor, myRoles.get(project.id)?.role),
         launchUrl: `${WORKSPACE_LAUNCH_URL}?project=${project.id}#projects`,
       })),
       total,
@@ -323,6 +338,7 @@ export class ProjectService {
       overdueItems: rollup?.overdueItems ?? 0,
       myRole: access.role,
       myPermissions: effectivePermissions(access),
+      ...ownerCapabilities(actor, access.role),
     };
   }
 

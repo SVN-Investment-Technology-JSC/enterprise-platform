@@ -37,7 +37,7 @@ import {
 import type { OverviewTab } from '../overview-tabs';
 import { procedureProgressToWrite } from '../procedure-progress-pull';
 import { branchOf, parentCandidateOptions, reopenChainForMove } from '../project-tree.model';
-import { grantedProjectPermissions, projectAccess } from '../project-access';
+import { grantedProjectPermissions, projectAccess, projectLifecycleActions } from '../project-access';
 import { createProjectWorkItem, saveProjectEdit, updateProjectWorkItem } from '../project-writes';
 import * as api from '../workspace-api';
 import { PROJECT_STATUS_LABELS } from '../workspace-labels';
@@ -819,7 +819,10 @@ export function ProjectsView({
     canChangeStatus: canChangeProjectStatus,
     canManageMembers,
     canOwn,
+    canCancel: serverCanCancel,
   } = projectAccess(detail?.project, grantedPermissions);
+  // Huỷ / xoá dự án: cờ do server tính; server cũ chưa trả thì kết hợp thẩm quyền chủ nhiệm với quyền huỷ dự án của tenant.
+  const canCancelProject = serverCanCancel ?? (canOwn && canCancelProjects);
   // Xoá hẳn công việc trong dự án do VAI trong dự án quyết định (`work_item.delete`: mặc định chủ nhiệm, tenant bật thêm cho
   // vai khác như Quản lý) — không cần cờ riêng ở cấp tenant, và quản trị tenant không đi tắt nếu không giữ vai đó.
   // Nhóm báo cáo: mọi thành viên (vai nào cũng được), người tạo và quản trị đều đổi được, kể cả dự án đã lưu trữ. Ai mở
@@ -895,17 +898,7 @@ export function ProjectsView({
         { id: 'edit-project', label: 'Sửa thông tin dự án', disabled: !canManage },
         { id: 'open-chat', label: 'Mở trao đổi', separatorBefore: true },
         { id: 'refresh', label: 'Tải lại' },
-        {
-          id: 'cancel-project',
-          label: 'Huỷ dự án',
-          danger: true,
-          disabled: !canOwn || !canCancelProjects,
-          separatorBefore: true,
-        },
-        // Chỉ dự án ĐÃ HUỶ mới xoá được, và chỉ người có quyền huỷ dự án (server kiểm lại và chặn khi còn dữ liệu liên kết).
-        ...(detail?.project.status === 'cancelled' && canOwn && canCancelProjects
-          ? [{ id: 'delete-project', label: 'Xoá dự án', danger: true }]
-          : []),
+        ...projectLifecycleActions(canCancelProject, detail?.project.status),
       ];
     }
 
