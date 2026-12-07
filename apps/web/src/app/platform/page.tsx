@@ -565,6 +565,7 @@ export default async function PlatformPage() {
                   { href: '/platform/data-import', label: 'Nhập dữ liệu', icon: FileUp },
                   { href: '/platform/brand-studio', label: 'Thư viện icon', icon: Sparkles },
                   { href: '/platform/brand-studio/standards', label: 'Bảng màu & quy chuẩn', icon: Palette },
+                  { href: '/platform/login-theme', label: 'Giao diện đăng nhập', icon: Palette },
                 ] as const
               ).map((link) => (
                 <li key={link.href}>

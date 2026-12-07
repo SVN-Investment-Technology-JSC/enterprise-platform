@@ -14,6 +14,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import styles from './sonner.module.css';
+import { TenantLimitNotifier } from './tenant-limit-notifier';
 
 export type ToasterProps = SonnerToasterProps;
 
@@ -201,6 +202,8 @@ export function Toaster({
   const activeTheme = useAutoTheme(explicitTheme);
 
   return (
+    <>
+    <TenantLimitNotifier />
     <Sonner
       theme={activeTheme}
       className={styles.toaster}
@@ -261,6 +264,7 @@ export function Toaster({
       }}
       {...props}
     />
+    </>
   );
 }
 

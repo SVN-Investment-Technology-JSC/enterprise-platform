@@ -11,6 +11,9 @@ import {
   REALTIME_TENANT_POOLS,
 } from './realtime-tokens';
 
+// `platform-module-access` (TenantLimitsClient) kéo theo jose, bản ESM mà Jest không nạp được; test này không dùng tới.
+jest.mock('jose', () => ({}));
+
 describe('AppModule realtime wiring', () => {
   it('resolves the gateway and delivery consumer without opening external connections', async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();

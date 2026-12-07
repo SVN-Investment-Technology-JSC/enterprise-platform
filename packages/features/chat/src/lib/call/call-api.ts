@@ -28,6 +28,11 @@ export interface CallApi {
   config(): Promise<CallConfig>;
   /** Cuộc gọi đang đổ chuông cho mình (nhặt lại khi lỡ tín hiệu `call.incoming`); máy chủ chưa có đường dẫn này (404) hoặc lỗi thì trả rỗng. */
   ringing(): Promise<readonly CallIncoming[]>;
+  /**
+   * Hỏi máy chủ có được ghi âm không (`feature.call_recording` theo gói của công ty). Ném `Error` kèm thông báo tiếng Việt của máy
+   * chủ khi tính năng bị tắt; máy chủ cũ (404), mất mạng hay lỗi khác thì cho qua như trước.
+   */
+  authorizeRecording?(callId: string): Promise<void>;
 }
 
 const ROOT = '/api/realtime/v1/calls';
@@ -90,4 +95,23 @@ export const callApi: CallApi = {
   token: (callId) => http<CallTokenResponse>(`${ROOT}/${encodeURIComponent(callId)}/token`, { method: 'POST' }),
   config: () => http<CallConfig>(`${ROOT}/config`),
   ringing,
+  async authorizeRecording(callId) {
+    let response: Response;
+    try {
+      response = await authFetch(`${ROOT}/${encodeURIComponent(callId)}/recording`, { method: 'POST', cache: 'no-store' });
+    } catch {
+      return;
+    }
+    if (response.status !== 403) return;
+    let message = 'Tính năng ghi âm chưa được bật cho gói của bạn.';
+    try {
+      const body = (await response.json()) as { code?: unknown; message?: unknown };
+      // 403 do tính năng bị tắt; 403 khác (chưa tham gia cuộc gọi) không phải việc của hàng rào này.
+      if (body.code !== 'TENANT_FEATURE_DISABLED') return;
+      if (typeof body.message === 'string' && body.message) message = body.message;
+    } catch {
+      return;
+    }
+    throw new Error(message);
+  },
 };

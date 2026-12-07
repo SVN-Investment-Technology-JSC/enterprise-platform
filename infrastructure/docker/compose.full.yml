@@ -37,6 +37,8 @@ x-platform-access-environment: &platform-access-environment
   # module trả 503 TENANT_CORE_ORGANIZATION_UNAVAILABLE.
   TENANT_CORE_ORGANIZATION_CONTEXT_URL: http://api:3333/api/platform/internal/v1/organization-contexts
   PLATFORM_TENANT_DATABASE_API_URL: http://api:3333/api/platform/internal/v1/tenant-databases
+  # Hạn mức và tính năng theo gói (docs/gioi-han-tenant.md): procedure-api, workspace-api, shared-api hỏi Platform trước khi tạo mới.
+  PLATFORM_TENANT_LIMITS_URL: http://api:3333/api/platform/internal/v1/tenant-limits
 
 services:
   platform-db:
@@ -471,6 +473,9 @@ services:
     environment:
       PLATFORM_DATABASE_URL: postgresql://platform:${PLATFORM_DB_PASSWORD:-platform_local_2026}@platform-db:5432/platform
       PLATFORM_INTERNAL_URL: http://api:3333
+      # Hạn mức theo gói của cuộc gọi/họp (trần số người, bật/tắt gọi, họp bằng link, ghi âm): hỏi Platform bằng service token; lỗi thì cho qua.
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-internal-service-token-change-before-sharing}
+      PLATFORM_TENANT_LIMITS_URL: http://api:3333/api/platform/internal/v1/tenant-limits
       # "Đang nhập" trong chat: hỏi workspace-api ai là người nhận (bằng cookie của người gõ).
       WORKSPACE_INTERNAL_URL: http://workspace-api:3337
       # Phòng thời gian thực của trao đổi quy trình: kiểm quyền vào phòng bằng cookie của người dùng.

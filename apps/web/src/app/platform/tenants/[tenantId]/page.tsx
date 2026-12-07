@@ -2,15 +2,19 @@ import type { AuthenticatedPrincipal } from '@enterprise-platform/contracts-iden
 import type { TenantEntitlementOverview } from '@enterprise-platform/contracts-tenancy';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import { TenantEntitlements } from './tenant-entitlements';
+import { TenantDetailTabs, type TenantDetailTab } from './tenant-detail-tabs';
 import { PageBreadcrumb } from '@/components/ui/page-breadcrumb';
 
 export default async function TenantEntitlementsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ tenantId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   const { tenantId } = await params;
+  const { tab } = await searchParams;
+  const initialTab: TenantDetailTab = tab === 'limits' ? 'limits' : 'modules';
   const cookieHeader = (await cookies()).toString();
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
   const meResponse = await fetch(`${api}/api/auth/v1/me`, {
@@ -42,17 +46,16 @@ export default async function TenantEntitlementsPage({
           { label: 'Quản trị hệ thống', href: '/platform' },
           { label: 'Khách hàng', href: '/platform/tenants' },
           { label: overview.tenant.name },
-          { label: 'Modules' },
         ]}
       />
 
       <div className="mb-7">
         <h1 className="text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
-          Modules của {overview.tenant.name}
+          {overview.tenant.name}
         </h1>
       </div>
 
-      <TenantEntitlements initialOverview={overview} />
+      <TenantDetailTabs initialOverview={overview} initialTab={initialTab} />
     </>
   );
 }

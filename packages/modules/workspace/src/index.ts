@@ -44,3 +44,6 @@ export * from './lib/application/workspace-chat-reminder.service.js';
 export * from './lib/infrastructure/workspace-chat-reminder-sweep.js';
 export * from './lib/presentation/workspace-chat-reminders.controller.js';
 export * from './lib/application/throttled-chat.service.js';
+export * from './lib/application/tenant-limits.port.js';
+export * from './lib/infrastructure/http-tenant-limits.gate.js';
+export * from './lib/infrastructure/postgres-workspace-store.js';

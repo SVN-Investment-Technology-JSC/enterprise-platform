@@ -52,4 +52,26 @@ describe('RealtimeCallsController', () => {
     expect(claims.video?.room).toBe(`ep-t1-${CALL}`);
     expect(claims.sub).toBe('u1');
   });
+
+  it('calls/config: trả cấu hình theo công ty của người gọi (trần số người đã thu hẹp theo gói)', async () => {
+    const settingsFor = jest.fn().mockResolvedValue({ enabled: true, maxParticipants: 8 });
+    expect(await controller({ settingsFor }).config(request)).toEqual({ enabled: true, maxParticipants: 8 });
+    expect(settingsFor).toHaveBeenCalledWith('t1');
+  });
+
+  it('calls/:id/recording: cho phép thì ok; tính năng bị tắt thì 403 TENANT_FEATURE_DISABLED kèm thông báo; chưa tham gia 403; hết cuộc 404', async () => {
+    const authorize = jest.fn();
+    const c = controller({ authorizeRecording: authorize });
+    authorize.mockResolvedValueOnce({ ok: true });
+    expect(await c.recording(request, CALL)).toEqual({ ok: true });
+    authorize.mockResolvedValueOnce({ ok: false, error: 'feature_disabled', message: 'Ghi âm chưa bật cho gói của bạn.' });
+    await expect(c.recording(request, CALL)).rejects.toMatchObject({
+      status: 403,
+      response: { code: 'TENANT_FEATURE_DISABLED', featureKey: 'feature.call_recording', message: 'Ghi âm chưa bật cho gói của bạn.' },
+    });
+    authorize.mockResolvedValueOnce({ ok: false, error: 'forbidden', message: 'Bạn chưa tham gia cuộc gọi này.' });
+    await expect(c.recording(request, CALL)).rejects.toMatchObject({ status: 403 });
+    authorize.mockResolvedValueOnce({ ok: false, error: 'ended', message: 'Cuộc gọi đã kết thúc.' });
+    await expect(c.recording(request, CALL)).rejects.toMatchObject({ status: 404 });
+  });
 });

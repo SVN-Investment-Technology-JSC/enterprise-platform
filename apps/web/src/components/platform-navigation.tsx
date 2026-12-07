@@ -6,7 +6,6 @@ import {
   FileUp,
   LayoutDashboard,
   ReceiptText,
-  ServerCog,
   Settings,
   Sparkles,
   Users,
@@ -47,9 +46,8 @@ const primaryNavigation: readonly PrimaryNavItem[] = [
     icon: Sparkles,
     href: '/platform/brand-studio',
   },
-  { key: 'services', label: 'Dịch vụ', icon: ServerCog, href: '#', disabled: true },
-  { key: 'billing', label: 'Hóa đơn', icon: ReceiptText, href: '#', disabled: true },
-  { key: 'reports', label: 'Báo cáo', icon: BarChart3, href: '#', disabled: true },
+  { key: 'billing', label: 'Phí dịch vụ', icon: ReceiptText, href: '/platform/billing' },
+  { key: 'reports', label: 'Sử dụng & cảnh báo', icon: BarChart3, href: '/platform/reports' },
 ] as const;
 
 export function PlatformNavigation({

@@ -6,6 +6,8 @@
  * request transparently.
  */
 
+import { reportTenantLimitResponse } from './tenant-limit-notice';
+
 let inFlightRefresh: Promise<boolean> | undefined;
 /** Lần làm mới gần nhất bị máy chủ TỪ CHỐI (có trả lời nhưng không hợp lệ, hoặc không có CSRF) chứ không phải lỗi mạng. */
 let lastRefreshRejected = false;
@@ -140,6 +142,9 @@ export async function authFetch(
 
   const response = await fetch(input, requestInit);
 
+  // Lỗi 402/403 do hạn mức hoặc tính năng bị tắt: phát sự kiện để hiện thông báo chung (không chặn, không đụng thân gốc).
+  if (response.status === 402 || response.status === 403) void reportTenantLimitResponse(response);
+
   const isAuthEndpoint =
     url.includes('/api/auth/v1/refresh') ||
     url.includes('/api/auth/v1/login') ||
@@ -159,6 +164,7 @@ export async function authFetch(
         headers: retryHeaders,
       });
       if (retried.status === 401) announceSessionExpired();
+      if (retried.status === 402 || retried.status === 403) void reportTenantLimitResponse(retried);
       return retried;
     }
     if (lastRefreshRejected) announceSessionExpired();

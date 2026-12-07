@@ -3,6 +3,7 @@ import { MeetingController } from './meeting.controller.js';
 
 jest.mock('@enterprise-platform/platform-identity', () => ({
   TenantCoreAccess: class TenantCoreAccess {},
+  TenantLimitGate: class TenantLimitGate {},
 }));
 
 describe('MeetingController', () => {
@@ -44,5 +45,22 @@ describe('MeetingController', () => {
     await good.controller.revoke(request, 'id');
     expect(good.meetings.create).toHaveBeenCalledWith(principal, { title: 'x' });
     expect(good.meetings.revoke).toHaveBeenCalledWith(principal, 'id');
+  });
+
+  it('tạo phòng họp cần feature.meeting_link: tắt thì 403 và không ghi gì; bật hoặc không có cổng thì tạo như cũ', async () => {
+    const { access, meetings } = make();
+    const forbidden = Object.assign(new Error('Tính năng họp bằng link chưa bật'), { status: 403 });
+    const blocked = new MeetingController(access as never, meetings as never, { assertFeature: jest.fn().mockRejectedValue(forbidden) });
+    await expect(blocked.create(request, { title: 'x' })).rejects.toMatchObject({ status: 403 });
+    expect(meetings.create).not.toHaveBeenCalled();
+
+    const assertFeature = jest.fn().mockResolvedValue(undefined);
+    const allowed = new MeetingController(access as never, meetings as never, { assertFeature });
+    await allowed.create(request, { title: 'x' });
+    expect(assertFeature).toHaveBeenCalledWith('t', 'feature.meeting_link');
+    expect(meetings.create).toHaveBeenCalledTimes(1);
+
+    await new MeetingController(access as never, meetings as never).create(request, { title: 'y' });
+    expect(meetings.create).toHaveBeenCalledTimes(2);
   });
 });
