@@ -349,6 +349,13 @@ export interface Project {
    * đang chạy). Dự án lưu trữ không hiện ở danh sách dự án đang làm và thanh bên.
    */
   readonly archivedAt?: string;
+  /**
+   * Thời điểm dự án (đã huỷ) bị xoá mềm. Chỉ có mặt ở danh sách Thùng rác dự án và kết quả xoá/khôi phục: mọi API đọc khác
+   * không bao giờ trả dự án đã xoá (404).
+   */
+  readonly deletedAt?: string;
+  readonly deletedBy?: string;
+  readonly deleteReason?: string;
   readonly startDate?: string;
   readonly endDate?: string;
   /** Tiến độ thực tế: tự tính từ các công việc gốc theo `progressMethod`, không nhập tay được. */
@@ -369,6 +376,44 @@ export interface Project {
   readonly createdBy: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+/** Một lý do chặn (hoặc cảnh báo) khi xoá dự án đã huỷ. */
+export interface ProjectDeletionIssue {
+  /** `finance` | `crm` | `procedure` | `inventory` | `contract` | `status`. */
+  readonly key: string;
+  readonly message: string;
+  readonly count?: number;
+}
+
+/**
+ * Kết quả kiểm tra điều kiện xoá dự án đã huỷ. `blockers` chặn xoá; `warnings` là phần module khác không trả lời nên không
+ * kiểm được (không chặn).
+ */
+export interface ProjectDeletionCheck {
+  readonly projectId: string;
+  readonly code: string;
+  readonly canDelete: boolean;
+  readonly blockers: readonly ProjectDeletionIssue[];
+  readonly warnings: readonly ProjectDeletionIssue[];
+  /** Số công việc sẽ ẩn theo dự án (chỉ để nêu hậu quả trên hộp xác nhận). */
+  readonly workItemCount: number;
+  readonly memberCount: number;
+  readonly documentCount: number;
+}
+
+/** Xoá mềm dự án đã huỷ: lý do bắt buộc, gõ lại đúng mã dự án để xác nhận. */
+export interface DeleteProjectRequest {
+  readonly reason: string;
+  readonly confirmCode: string;
+}
+
+/** Dòng ở Thùng rác dự án (chỉ quản trị): dự án đã xoá mềm, kèm người xoá và lý do. */
+export interface DeletedProjectSummary extends Project {
+  readonly deletedAt: string;
+  readonly deletedBy: string;
+  readonly deleteReason: string;
+  readonly totalItems: number;
 }
 
 /** Dòng trong bảng danh sách: thêm vài số liệu tổng hợp để khỏi gọi thêm API. */

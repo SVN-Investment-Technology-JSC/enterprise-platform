@@ -11,7 +11,7 @@ import {
   type Tag,
   type UpdateProjectRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { Building2, ChevronDown, ChevronRight, Download, FolderInput, ListFilter, Plus, RefreshCw, Tag as TagIcon, MoreHorizontal, TextWrap } from 'lucide-react';
+import { Building2, ChevronDown, ChevronRight, Download, FolderInput, ListFilter, Plus, RefreshCw, Tag as TagIcon, MoreHorizontal, TextWrap, Trash2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
@@ -83,6 +83,7 @@ import { ContextMenu } from './project-tree';
 import { TagPicker } from './tag-picker';
 import { tagColor, useTags } from './use-tags';
 import { ConfirmBox } from './confirm-box';
+import { ProjectTrashDialog } from './project-trash-dialog';
 import { Tooltip } from './tooltip';
 import { ProjectFilterButton } from './project-filter-panel';
 import { ProjectTabBar } from './project-tab-bar';
@@ -291,6 +292,8 @@ export interface ProjectsListViewProps {
   readonly canWriteDocuments?: boolean;
   /** Được xoá tài liệu và thư mục ở khung xem nhanh; mặc định tắt, chỉ quản trị tenant có. */
   readonly canDeleteDocuments?: boolean;
+  /** Quản trị: có nút Thùng rác dự án (dự án đã huỷ rồi xoá, khôi phục được). */
+  readonly canViewProjectTrash?: boolean;
   /**
    * Id người đang đăng nhập: khoá bộ nhớ đệm danh sách (mở lại trang thì hiện ngay bản trước của đúng người này rồi làm
    * mới ngầm). Vắng thì không dùng bộ nhớ đệm.
@@ -319,6 +322,7 @@ export function ProjectsListView({
   onOpenWorkItem,
   canWriteDocuments = true,
   canDeleteDocuments = false,
+  canViewProjectTrash = false,
   currentUserId,
 }: ProjectsListViewProps) {
   // Trang này bị gỡ khỏi cây giao diện khi mở một dự án: lấy lại nhóm đang mở, tab, bộ lọc, cách sắp xếp của lần trước
@@ -449,6 +453,7 @@ export function ProjectsListView({
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   /** Dự án mà hộp "Chuyển nhóm" / "Gắn nhãn" đang thao tác; rỗng là hộp đóng. */
   const [moveIds, setMoveIds] = useState<readonly string[]>([]);
+  const [trashOpen, setTrashOpen] = useState(false);
   /** Dự án đang chờ xác nhận đóng hồ sơ hoặc mở lưu trữ (từ menu "⋯"). */
   const [archiveAsk, setArchiveAsk] = useState<{ id: string; mode: 'close' | 'restore' }>();
   const [tagIds, setTagIds] = useState<readonly string[]>([]);
@@ -1064,6 +1069,11 @@ export function ProjectsListView({
             >
               <Download size={15} /> {exporting ? 'Đang xuất…' : 'Export'}
             </button>
+            {canViewProjectTrash ? (
+              <button type="button" className={styles.buttonGhost} onClick={() => setTrashOpen(true)}>
+                <Trash2 size={15} /> Thùng rác
+              </button>
+            ) : null}
             <button type="button" className={styles.buttonPrimary} onClick={() => setCreateOpen(true)}>
               <Plus size={15} /> Tạo dự án
             </button>
@@ -1490,6 +1500,17 @@ export function ProjectsListView({
         }}
         onCancel={() => setArchiveAsk(undefined)}
       />
+
+      {canViewProjectTrash ? (
+        <ProjectTrashDialog
+          open={trashOpen}
+          onClose={() => setTrashOpen(false)}
+          onRestored={() => {
+            void reload();
+            onProjectsChanged?.();
+          }}
+        />
+      ) : null}
 
       <MoveGroupDialog
         open={moveIds.length > 0}

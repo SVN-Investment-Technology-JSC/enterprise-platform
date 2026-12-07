@@ -44,6 +44,7 @@ import { PROJECT_STATUS_LABELS } from '../workspace-labels';
 import styles from '../workspace.module.scss';
 import { ErrorToast } from './error-toast';
 import { CancelProjectDialog } from './cancel-project-dialog';
+import { DeleteProjectDialog } from './delete-project-dialog';
 import { BlockedReasonNotice } from './blocked-reason-dialog';
 import { Confirm } from './confirm-box';
 import { initialTasksWarning } from '../project-created';
@@ -171,6 +172,8 @@ export interface ProjectsViewProps {
   /** Được xoá tài liệu và thư mục; mặc định tắt, chỉ quản trị tenant có. */
   readonly canDelete?: boolean;
   readonly canCancelProjects?: boolean;
+  /** Dự án đang mở vừa bị xoá (ẩn khỏi hệ thống): trang cha đưa về danh sách dự án. */
+  readonly onProjectGone?: () => void;
   readonly canReverseWorkItems?: boolean;
   /**
    * Được ghi tài liệu (quyền tenant `workspace.document.write`). Tắt thì tab Tài liệu và phần tài liệu của công việc
@@ -234,6 +237,7 @@ export function ProjectsView({
   area = 'projects',
   areaContent,
   onProjectsChanged,
+  onProjectGone,
   focusProjectRequest = 0,
 }: ProjectsViewProps = {}) {
   const directory = useDirectory();
@@ -303,6 +307,7 @@ export function ProjectsView({
   const [procedureView, setProcedureView] = useState<ProcedureInstanceView>();
   const [retryFor, setRetryFor] = useState<WorkItem>();
   const [cancelling, setCancelling] = useState<ProjectSummary>();
+  const [deletingProject, setDeletingProject] = useState<ProjectSummary>();
   const [deletingItem, setDeletingItem] = useState<WorkItem>();
   const [reversingItem, setReversingItem] = useState<WorkItem>();
   const [membersOpen, setMembersOpen] = useState(false);
@@ -897,6 +902,10 @@ export function ProjectsView({
           disabled: !canOwn || !canCancelProjects,
           separatorBefore: true,
         },
+        // Chỉ dự án ĐÃ HUỶ mới xoá được, và chỉ người có quyền huỷ dự án (server kiểm lại và chặn khi còn dữ liệu liên kết).
+        ...(detail?.project.status === 'cancelled' && canOwn && canCancelProjects
+          ? [{ id: 'delete-project', label: 'Xoá dự án', danger: true }]
+          : []),
       ];
     }
 
@@ -1117,6 +1126,10 @@ export function ProjectsView({
       case 'cancel-project':
         // Hỏi lại trước khi huỷ — xem CancelProjectDialog.
         if (detail) setCancelling(detail.project);
+        return;
+      case 'delete-project':
+        // Lý do + gõ mã dự án + điều kiện chặn — xem DeleteProjectDialog.
+        if (detail) setDeletingProject(detail.project);
         return;
       default:
         return;
@@ -1875,6 +1888,21 @@ export function ProjectsView({
         onConfirm={async (project) => {
           setCancelling(undefined);
           await run(() => api.cancelProject(project.id), 'Không huỷ được dự án.');
+        }}
+      />
+
+      <DeleteProjectDialog
+        project={deletingProject}
+        loadCheck={api.getProjectDeleteCheck}
+        onClose={() => setDeletingProject(undefined)}
+        onConfirm={async (project, body) => {
+          await api.deleteProject(project.id, body);
+          setDeletingProject(undefined);
+          toast.success(`Đã xoá dự án ${project.code}. Quản trị có thể khôi phục từ Thùng rác dự án.`);
+          await refreshList();
+          onProjectsChanged?.();
+          // Dự án đã ẩn: không tải lại chi tiết (sẽ 404), về danh sách dự án.
+          onProjectGone?.();
         }}
       />
 

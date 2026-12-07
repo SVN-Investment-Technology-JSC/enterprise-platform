@@ -514,6 +514,7 @@ export function WorkspaceScreen() {
               notificationTarget={sub}
               onOpenProjectChange={onOpenProjectChange}
               onOpenProject={openProject}
+              onProjectGone={openProjectList}
               actionsSlot={actionsSlot}
             />
           ) : view === 'projects' ? (
@@ -524,6 +525,9 @@ export function WorkspaceScreen() {
               actionsSlot={listActionsSlot}
               canWriteDocuments={canSeeDocuments}
               canDeleteDocuments={canDelete}
+              canViewProjectTrash={Boolean(
+                status?.capabilities?.isTenantAdmin || status?.capabilities?.canAdminProjects,
+              )}
             />
           ) : (
             <CustomersView onOpenProject={openProject} customersReadOnly={customersManagedByCrm} />

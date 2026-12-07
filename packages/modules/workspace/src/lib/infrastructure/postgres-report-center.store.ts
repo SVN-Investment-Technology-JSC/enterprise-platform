@@ -50,7 +50,7 @@ export class PostgresReportCenterStore implements ReportCenterStore {
               p.start_date, p.end_date, p.progress_percent, p.contract_value, p.budget, p.created_at, p.archived_at
          FROM workspace_schema.projects p
          LEFT JOIN workspace_schema.customers c ON c.id = p.customer_id
-        WHERE p.id = ANY($1::uuid[])
+        WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL
         ORDER BY p.code`,
       [projectIds],
     );
@@ -152,7 +152,7 @@ export class PostgresReportCenterStore implements ReportCenterStore {
               r.reported_on, r.reported_by, r.percent, r.description, r.created_at
          FROM workspace_schema.work_item_progress_reports r
          JOIN workspace_schema.work_items w ON w.id = r.work_item_id
-         JOIN workspace_schema.projects p ON p.id = r.project_id
+         JOIN workspace_schema.projects p ON p.id = r.project_id AND p.deleted_at IS NULL
         WHERE r.project_id = ANY($1::uuid[])
           AND r.reported_on BETWEEN $2::date AND $3::date
           ${who}

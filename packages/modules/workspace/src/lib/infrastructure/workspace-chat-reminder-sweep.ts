@@ -77,6 +77,8 @@ export async function sweepWorkspaceChatReminders(
          LEFT JOIN workspace_schema.projects p ON p.id = r.project_id
          LEFT JOIN workspace_schema.work_items w ON r.entity_type = 'work_item' AND w.id = r.entity_id
         WHERE r.done_at IS NULL AND r.remind_at <= $1
+          -- Dự án đã xoá mềm: không nhắc và cũng không đóng nhắc (khôi phục dự án thì nhắc chạy lại).
+          AND (p.id IS NULL OR p.deleted_at IS NULL)
           AND (r.fired_at IS NULL OR r.fired_at < r.remind_at)
         ORDER BY r.remind_at
         LIMIT ${MAX_PER_SWEEP}
