@@ -36,6 +36,13 @@ import { submitHrmRequest } from '../infrastructure/hrm-submission.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { rejectionNote, requireUuid } from '../infrastructure/hrm-validation.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
+import {
+  appliedRangeFilter,
+  appliedRangeMeta,
+  appliedRangeOrder,
+  parseAppliedRange,
+  type AppliedRangeQuery,
+} from '../infrastructure/hrm-applied-range.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
 
 /**
@@ -130,7 +137,9 @@ export class HrmCustomRequestController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
+    const applied = parseAppliedRange(appliedQuery);
     const {
       pool,
       tenantId,
@@ -155,9 +164,19 @@ export class HrmCustomRequestController {
       assignee,
       currentStep,
     });
-    const res = await pool.query(
-      `SELECT * FROM hrm_schema.custom_requests
-        WHERE tenant_id = $1
+    const range = appliedRangeFilter('custom', 'custom_requests', 7 + approvalScope.params.length + progress.params.length, applied);
+    const filterParams = [
+      tenantId,
+      employeeId || null,
+      typeId || null,
+      status || null,
+      fromDate || null,
+      toDate || null,
+      ...approvalScope.params,
+      ...progress.params,
+      ...range.params,
+    ];
+    const whereSql = `tenant_id = $1
           AND ($2::uuid IS NULL OR employee_id = $2)
           AND ($3::uuid IS NULL OR type_id = $3)
           AND ($4::text IS NULL OR status = $4)
@@ -165,21 +184,19 @@ export class HrmCustomRequestController {
           AND ($6::date IS NULL OR created_at < $6::date + 1)
           AND ${approvalScope.sql}
           AND ${progress.sql}
-        ORDER BY created_at DESC`,
-      [
-        tenantId,
-        employeeId || null,
-        typeId || null,
-        status || null,
-        fromDate || null,
-        toDate || null,
-        ...approvalScope.params,
-        ...progress.params,
-      ],
+          AND ${range.sql}`;
+    const res = await pool.query(
+      `SELECT * FROM hrm_schema.custom_requests
+        WHERE ${whereSql}
+        ORDER BY ${appliedRangeOrder('custom_requests', 'created_at DESC', applied)}${applied.limit ? ` LIMIT ${applied.limit}` : ''}`,
+      filterParams,
+    );
+    const counted = await appliedRangeMeta(applied, res.rows.length, async () =>
+      Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.custom_requests WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
       data: await attachProcedureLinkInfo(pool, tenantId, 'custom', res.rows.map(mapCustomRequest)),
-      meta: { total: res.rows.length, requestId: req.headers['x-request-id'] as string },
+      meta: { ...counted, requestId: req.headers['x-request-id'] as string },
     };
   }
 

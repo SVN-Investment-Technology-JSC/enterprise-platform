@@ -16,6 +16,11 @@ jest.mock('../hrm-permissions', () => ({
     any: (list: readonly string[]) => list.includes('hrm.request.approve'),
   }),
 }));
+// Dữ liệu mẫu nằm ở tháng 3/2026: cố định "tháng hiện tại" của màn hình để các tab theo tháng không phụ thuộc ngày chạy test.
+jest.mock('../hrm-timesheet-format', () => ({
+  ...jest.requireActual('../hrm-timesheet-format'),
+  currentMonthVn: () => '2026-03',
+}));
 jest.mock('../hrm-api', () => {
   const actual = jest.requireActual('../hrm-api');
   return { ...actual, hrmFetch: jest.fn(), hrmEmployeeOptions: jest.fn() };
@@ -39,7 +44,7 @@ const leave = (id: string, createdAt: string) => ({
 let directApprovals: unknown[] = [];
 function setup() {
   fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
-    if (path === '/request-direct-approvals') return { data: directApprovals };
+    if (path.startsWith('/request-direct-approvals')) return { data: directApprovals };
     if (path === '/approval-scope') return { data: { noReportingLine: false, message: null } };
     if (path === '/request-workflows')
       return {
@@ -206,7 +211,7 @@ describe('ApprovalsScreen: người duyệt chỉ hiện ở panel chi tiết, c
     const base = fetchMock.getMockImplementation() as (path: string, init?: RequestInit) => Promise<unknown>;
     let approvedElsewhere = false;
     fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
-      if (path === '/request-direct-approvals') return { data: approvedElsewhere ? [partial()] : [] };
+      if (path.startsWith('/request-direct-approvals')) return { data: approvedElsewhere ? [partial()] : [] };
       if (path === '/leave-requests/l2/approve' && init?.method === 'POST') {
         approvedElsewhere = true;
         throw new HrmApiError('Bạn đã duyệt phần của mình; đơn đang chờ Võ Phó duyệt.', 409, 'HRM_ALREADY_APPROVED_BY_ME');
@@ -222,21 +227,24 @@ describe('ApprovalsScreen: người duyệt chỉ hiện ở panel chi tiết, c
     expect(within(screen.getByLabelText('Chi tiết đơn')).queryByRole('button', { name: 'Duyệt' })).toBeNull();
   });
 
-  it('số lượng đơn của cả bốn tab lấy từ máy chủ (một lời gọi) khi danh sách đầy đủ chưa tải xong', async () => {
+  it('tab chưa có số khi danh sách chưa về, rồi hiện đúng số dòng khi cả danh sách lẫn tiến độ duyệt đã về (không số tạm rồi nhảy)', async () => {
     setup();
     const base = fetchMock.getMockImplementation() as (path: string, init?: RequestInit) => Promise<unknown>;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
-      // Lịch sử (không lọc PENDING) chưa về: danh sách chưa đầy đủ nên số tab dùng số của máy chủ.
-      if (/-requests\?/.test(path) && !path.includes('status=PENDING')) return new Promise(() => undefined);
-      if (path.startsWith('/request-approval-counts'))
-        return { data: { all: 40, mine: 27, processing: 5, done: 8, byKind: { leave: { mine: 20 }, ot: { mine: 7 } } } };
+      if (path.startsWith('/request-direct-approvals')) await gate;
       return base(path, init);
     }) as never);
     render(<ApprovalsScreen />);
-    await waitFor(() => expect(screen.getByTestId('tab-MINE').textContent).toBe('Chờ tôi duyệt (27)'));
-    expect(screen.getByTestId('tab-PROCESSING').textContent).toBe('Đang xử lý (5)');
-    expect(screen.getByTestId('tab-DONE').textContent).toBe('Đã xử lý (8)');
-    expect(screen.getByTestId('tab-ALL').textContent).toBe('Tất cả (40)');
-    expect(fetchMock.mock.calls.filter(([path]) => String(path).startsWith('/request-approval-counts')).length).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 50));
+    // Tiến độ duyệt chưa về: không hiện số nào (không đoán), cũng không phân tab trên dữ liệu thiếu.
+    expect(screen.getByTestId('tab-MINE').textContent).toBe('Chờ tôi duyệt');
+    expect(screen.getByTestId('tab-ALL').textContent).toBe('Tất cả');
+    release?.();
+    await waitFor(() => expect(screen.getByTestId('tab-MINE').textContent).toMatch(/^Chờ tôi duyệt \(\d+\)$/));
+    expect(fetchMock.mock.calls.filter(([path]) => String(path).startsWith('/request-approval-counts')).length).toBe(0);
   });
 });

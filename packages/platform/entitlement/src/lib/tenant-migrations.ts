@@ -656,6 +656,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0098-hrm-approval-tab-counts-indexes',
       path: 'tenant/hrm/0098-hrm-approval-tab-counts-indexes.sql',
     },
+    {
+      version: '0099-hrm-approval-applied-date-indexes',
+      path: 'tenant/hrm/0099-hrm-approval-applied-date-indexes.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

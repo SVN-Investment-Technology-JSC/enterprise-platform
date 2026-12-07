@@ -9,6 +9,13 @@ import {
 } from '../infrastructure/hrm-request-project-links.js';
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
+import {
+  appliedRangeFilter,
+  appliedRangeMeta,
+  appliedRangeOrder,
+  parseAppliedRange,
+  type AppliedRangeQuery,
+} from '../infrastructure/hrm-applied-range.js';
 import { syncEmployeeProcedureResults } from '../infrastructure/hrm-procedure-sync.js';
 import { saveRequestTransport } from '../infrastructure/hrm-fleet.js';
 import { assertNoRequestOverlap, employeeShiftWindowOf } from '../infrastructure/hrm-request-overlap.js';
@@ -219,7 +226,9 @@ export class HrmRequestController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
+    const applied = parseAppliedRange(appliedQuery);
     const {
       pool,
       tenantId,
@@ -249,6 +258,26 @@ export class HrmRequestController {
     );
     // Người duyệt chỉ thấy khoảng chính của đơn nhiều khoảng; duyệt khoảng chính là duyệt cả nhóm.
     const hideFollowers = forApproval === '1' ? 'AND (group_id IS NULL OR group_id = id)' : '';
+    const range = appliedRangeFilter('ot', 'ot_requests', 6 + approvalScope.params.length + progress.params.length, applied);
+    const filterParams = [
+      tenantId,
+      employeeId || null,
+      fromDate || null,
+      toDate || null,
+      status || null,
+      ...approvalScope.params,
+      ...progress.params,
+      ...range.params,
+    ];
+    const whereSql = `tenant_id = $1
+         AND ($2::uuid IS NULL OR employee_id = $2)
+         AND ($3::date IS NULL OR work_date >= $3)
+         AND ($4::date IS NULL OR work_date <= $4)
+         AND ($5::text IS NULL OR status = $5)
+         ${hideFollowers}
+         AND ${approvalScope.sql}
+         AND ${progress.sql}
+         AND ${range.sql}`;
     const res = await pool.query(
       `SELECT ot_requests.*,
               CASE WHEN group_id = id THEN (
@@ -258,24 +287,12 @@ export class HrmRequestController {
                                 ORDER BY g.work_date, g.start_time, g.id)
                   FROM hrm_schema.ot_requests g WHERE g.tenant_id = ot_requests.tenant_id AND g.group_id = ot_requests.id) END AS group_ranges
        FROM hrm_schema.ot_requests
-       WHERE tenant_id = $1
-         AND ($2::uuid IS NULL OR employee_id = $2)
-         AND ($3::date IS NULL OR work_date >= $3)
-         AND ($4::date IS NULL OR work_date <= $4)
-         AND ($5::text IS NULL OR status = $5)
-         ${hideFollowers}
-         AND ${approvalScope.sql}
-         AND ${progress.sql}
-       ORDER BY work_date DESC`,
-      [
-        tenantId,
-        employeeId || null,
-        fromDate || null,
-        toDate || null,
-        status || null,
-        ...approvalScope.params,
-        ...progress.params,
-      ],
+       WHERE ${whereSql}
+       ORDER BY ${appliedRangeOrder('ot_requests', 'work_date DESC', applied)}${applied.limit ? ` LIMIT ${applied.limit}` : ''}`,
+      filterParams,
+    );
+    const counted = await appliedRangeMeta(applied, res.rows.length, async () =>
+      Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.ot_requests WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
       data: await attachProcedureLinkInfo(
@@ -285,7 +302,7 @@ export class HrmRequestController {
         res.rows.map((row) => withOtMinutes(this.mapOt(row))),
       ),
       meta: {
-        total: res.rows.length,
+        ...counted,
         requestId: req.headers['x-request-id'] as string,
       },
     };
@@ -590,7 +607,9 @@ export class HrmRequestController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
+    const applied = parseAppliedRange(appliedQuery);
     const {
       pool,
       tenantId,
@@ -618,21 +637,29 @@ export class HrmRequestController {
       4 + approvalScope.params.length,
       { assignee, currentStep },
     );
-    const res = await pool.query(
-      `SELECT * FROM hrm_schema.business_trip_requests
-       WHERE tenant_id = $1
+    const range = appliedRangeFilter('business_trip', 'business_trip_requests', 4 + approvalScope.params.length + progress.params.length, applied);
+    const filterParams = [
+      tenantId,
+      employeeId || null,
+      status || null,
+      ...approvalScope.params,
+      ...progress.params,
+      ...range.params,
+    ];
+    const whereSql = `tenant_id = $1
          AND ($2::uuid IS NULL OR employee_id = $2)
          AND ($3::text IS NULL OR status = $3)
          AND ${approvalScope.sql}
          AND ${progress.sql}
-       ORDER BY from_date DESC`,
-      [
-        tenantId,
-        employeeId || null,
-        status || null,
-        ...approvalScope.params,
-        ...progress.params,
-      ],
+         AND ${range.sql}`;
+    const res = await pool.query(
+      `SELECT * FROM hrm_schema.business_trip_requests
+       WHERE ${whereSql}
+       ORDER BY ${appliedRangeOrder('business_trip_requests', 'from_date DESC', applied)}${applied.limit ? ` LIMIT ${applied.limit}` : ''}`,
+      filterParams,
+    );
+    const counted = await appliedRangeMeta(applied, res.rows.length, async () =>
+      Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.business_trip_requests WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
       data: await attachRequestProjectLinks(
@@ -647,7 +674,7 @@ export class HrmRequestController {
         ),
       ),
       meta: {
-        total: res.rows.length,
+        ...counted,
         requestId: req.headers['x-request-id'] as string,
       },
     };

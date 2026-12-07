@@ -5,6 +5,13 @@ import { attachProcedureLinkInfo } from '../infrastructure/hrm-procedure-link-in
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
 import {
+  appliedRangeFilter,
+  appliedRangeMeta,
+  appliedRangeOrder,
+  parseAppliedRange,
+  type AppliedRangeQuery,
+} from '../infrastructure/hrm-applied-range.js';
+import {
   assertLifecycleVersion,
   lifecycleAudit,
 } from '../infrastructure/hrm-lifecycle.js';
@@ -1485,7 +1492,9 @@ export class HrmLeaveController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
+    const applied = parseAppliedRange(appliedQuery);
     const {
       pool,
       tenantId,
@@ -1514,6 +1523,22 @@ export class HrmLeaveController {
     });
     // Người duyệt chỉ thấy khoản chính của đơn nhiều khoản; duyệt khoản chính là duyệt cả nhóm.
     const hideFollowers = forApproval === '1' ? 'AND (lr.group_id IS NULL OR lr.group_id = lr.id)' : '';
+    const range = appliedRangeFilter('leave', 'lr', 4 + approvalScope.params.length + progress.params.length, applied);
+    const filterParams = [
+      tenantId,
+      employeeId || null,
+      status || null,
+      ...approvalScope.params,
+      ...progress.params,
+      ...range.params,
+    ];
+    const whereSql = `lr.tenant_id = $1
+         AND ($2::uuid IS NULL OR lr.employee_id = $2)
+         AND ($3::text IS NULL OR lr.status = $3)
+         ${hideFollowers}
+         AND ${approvalScope.sql}
+         AND ${progress.sql}
+         AND ${range.sql}`;
     const res = await pool.query(
       `SELECT lr.*, lt.code as leave_type_code, lt.name as leave_type_name, lt.unit as leave_type_unit, lt.paid as is_paid,
               CASE WHEN lr.group_id = lr.id THEN (
@@ -1523,20 +1548,12 @@ export class HrmLeaveController {
                   FROM hrm_schema.leave_requests g WHERE g.tenant_id = lr.tenant_id AND g.group_id = lr.id) END AS group_ranges
        FROM hrm_schema.leave_requests lr
        LEFT JOIN hrm_schema.leave_types lt ON lr.leave_type_id = lt.id
-       WHERE lr.tenant_id = $1
-         AND ($2::uuid IS NULL OR lr.employee_id = $2)
-         AND ($3::text IS NULL OR lr.status = $3)
-         ${hideFollowers}
-         AND ${approvalScope.sql}
-         AND ${progress.sql}
-       ORDER BY lr.created_at DESC`,
-      [
-        tenantId,
-        employeeId || null,
-        status || null,
-        ...approvalScope.params,
-        ...progress.params,
-      ],
+       WHERE ${whereSql}
+       ORDER BY ${appliedRangeOrder('lr', 'lr.created_at DESC', applied)}${applied.limit ? ` LIMIT ${applied.limit}` : ''}`,
+      filterParams,
+    );
+    const counted = await appliedRangeMeta(applied, res.rows.length, async () =>
+      Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.leave_requests lr WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
       data: await attachProcedureLinkInfo(
@@ -1546,7 +1563,7 @@ export class HrmLeaveController {
         res.rows.map(this.mapLeaveRequest),
       ),
       meta: {
-        total: res.rows.length,
+        ...counted,
         requestId: req.headers['x-request-id'] as string,
       },
     };
