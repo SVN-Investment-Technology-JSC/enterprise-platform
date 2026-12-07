@@ -1925,6 +1925,46 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       return this.member.list(tenantId, projectId);
     },
 
+    addMissing: async (
+      tenantId: string,
+      projectId: string,
+      actorUserId: string,
+      members: readonly { userId: string; role: ProjectRole }[],
+      notice?: { code: string; name: string },
+    ) => {
+      if (members.length === 0) return [];
+      const pool = await this.poolFor(tenantId);
+      return inTransaction(pool, async (client) => {
+        const added: string[] = [];
+        for (const member of members) {
+          // DO NOTHING: người đã là chủ nhiệm / thành viên giữ nguyên vai, không bao giờ bị hạ.
+          const result = await client.query(
+            `INSERT INTO workspace_schema.project_members (project_id, user_id, role, created_by)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (project_id, user_id) DO NOTHING
+             RETURNING user_id`,
+            [projectId, member.userId, member.role, actorUserId],
+          );
+          if (result.rowCount) added.push(member.userId);
+        }
+        if (notice && added.length > 0) {
+          await writeOutbox(client, tenantId, {
+            type: 'workspace.project.members-added',
+            aggregateType: 'workspace-project',
+            aggregateId: projectId,
+            payload: {
+              projectId,
+              code: notice.code,
+              name: notice.name,
+              actorUserId,
+              recipientUserIds: added,
+            },
+          });
+        }
+        return added;
+      });
+    },
+
     openItemCounts: async (
       tenantId: string,
       projectId: string,

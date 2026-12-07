@@ -1192,6 +1192,22 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     }),
   }),
   directPolicy({
+    // Phòng ban tự thêm vào dự án mới: mỗi người được thêm nhận một thông báo (Workspace bỏ sự kiện này khi quá đông).
+    eventType: 'workspace.project.members-added',
+    module: 'workspace',
+    category: 'project',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Bạn được thêm vào dự án',
+      body: `Bạn đã được thêm vào dự án "${text(payload, 'name', 'Dự án')}".`,
+      deepLink: `/modules/workspace?project=${encodeURIComponent(id(payload, 'projectId'))}#projects/project/${encodeURIComponent(id(payload, 'projectId'))}`,
+      sourceType: 'workspace_project_member',
+      sourceId: `${id(payload, 'projectId')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
     eventType: 'hrm.request.status-changed',
     module: 'hrm',
     category: 'request-status',

@@ -442,7 +442,11 @@ export interface InitialTasksResult {
 }
 
 /** Trả về của `POST /projects`: dự án mới, kèm kết quả tạo sẵn công việc khi có. */
-export type ProjectCreatedResponse = Project & { readonly initialTasks?: InitialTasksResult };
+export type ProjectCreatedResponse = Project & {
+  readonly initialTasks?: InitialTasksResult;
+  /** Có khi tenant cấu hình tự thêm phòng ban và có người được thêm. */
+  readonly autoMembers?: { readonly added: number; readonly truncated: boolean };
+};
 
 /** Giới hạn danh sách công việc tạo sẵn (mẫu của tenant và danh sách lúc tạo dự án). */
 export const MAX_PROJECT_TEMPLATE_TASKS = 30;
@@ -536,6 +540,24 @@ export interface SetProjectReportGroupRequest {
   readonly reportGroupId: string | null;
 }
 
+/** Số phòng ban tối đa trong cấu hình "Tự động thêm phòng ban vào dự án mới". */
+export const AUTO_PROJECT_UNITS_MAX = 50;
+/** Trần số người được tự thêm vào MỘT dự án mới; vượt thì cắt và ghi log cảnh báo. */
+export const AUTO_PROJECT_MEMBERS_MAX = 300;
+/** Từ ngưỡng này trở lên (số người thật sự được thêm) thì không gửi thông báo "được thêm vào dự án". */
+export const AUTO_PROJECT_NOTIFY_MAX = 50;
+
+/**
+ * Một phòng ban tự động thêm vào dự án mới: mọi nhân sự đang hoạt động của phòng ban (kèm đơn vị con nếu
+ * `includeChildren`) vào dự án với vai trò `projectRoleId` (khoá trong "Vai trò trong dự án" của tenant, không phải
+ * `owner`).
+ */
+export interface AutoProjectUnit {
+  readonly unitId: string;
+  readonly projectRoleId: string;
+  readonly includeChildren: boolean;
+}
+
 /** Cài đặt đóng hồ sơ dự án (Cài đặt > Đóng hồ sơ dự án). */
 export interface ProjectArchiveSettings {
   /** Tự đóng hồ sơ (đưa vào Lưu trữ) khi mọi công việc của dự án đã hoàn thành hoặc đã huỷ. */
@@ -558,6 +580,8 @@ export interface ProjectArchiveSettings {
   readonly progressReportStartsWork: boolean;
   /** Cách công việc phản ứng với hồ sơ Quy trình gắn kèm (Cài đặt > Liên kết Quy trình). */
   readonly procedureLink: ProcedureLinkSettings;
+  /** Phòng ban tự thêm vào dự án mới (chụp lúc tạo, không theo dõi thay đổi sau này). Rỗng: không tự thêm. */
+  readonly autoProjectUnits: readonly AutoProjectUnit[];
   readonly canEdit: boolean;
 }
 
@@ -571,6 +595,8 @@ export interface SaveProjectArchiveSettingsRequest {
   readonly progressReportCompleteStatus?: ProgressReportCompleteStatus;
   readonly progressReportRequireDescription?: boolean;
   readonly progressReportStartsWork?: boolean;
+  /** Thay cả danh sách phòng ban tự thêm; gửi mảng rỗng để tắt. */
+  readonly autoProjectUnits?: readonly AutoProjectUnit[];
   /** Gửi từng phần: trường vắng giữ giá trị hiện tại. */
   readonly procedureLink?: Partial<ProcedureLinkSettings>;
 }

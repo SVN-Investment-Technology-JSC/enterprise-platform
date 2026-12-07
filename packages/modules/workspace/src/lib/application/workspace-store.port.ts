@@ -644,6 +644,18 @@ export interface WorkspaceStore {
       actorUserId: string,
       members: readonly { readonly userId: string; readonly role: ProjectRole }[],
     ): Promise<readonly ProjectMember[]>;
+    /**
+     * Thêm thành viên mà KHÔNG đụng người đã có: ai đã ở trong dự án (bất kể vai) giữ nguyên vai, nên không bao giờ hạ
+     * hay đổi vai (ON CONFLICT DO NOTHING). Trả về những người THỰC SỰ được thêm. Nếu `notice` có mặt thì sự kiện
+     * `workspace.project.members-added` ghi cùng transaction (một sự kiện, người nhận là những người được thêm).
+     */
+    addMissing(
+      tenantId: string,
+      projectId: string,
+      actorUserId: string,
+      members: readonly { readonly userId: string; readonly role: ProjectRole }[],
+      notice?: { readonly code: string; readonly name: string },
+    ): Promise<readonly string[]>;
     /** Số việc chưa đóng mà những người này đang phụ trách trong dự án. */
     openItemCounts(
       tenantId: string,

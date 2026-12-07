@@ -1,4 +1,7 @@
+import { Logger } from '@nestjs/common';
 import {
+  AUTO_PROJECT_NOTIFY_MAX,
+  type AutoProjectUnit,
   CLOSED_WORK_ITEM_STATUSES,
   DEFAULT_CHAT_ON_ARCHIVED_POLICY,
   DEFAULT_PROJECT_TASK_TITLES,
@@ -62,10 +65,17 @@ import {
 } from './procedure-link-settings.js';
 import type { ProjectCodeService } from './project-code.service.js';
 import type { ProjectGroupService } from './project-group.service.js';
+import {
+  AUTO_PROJECT_UNITS_KEY,
+  cleanAutoProjectUnits,
+  loadAutoProjectUnits,
+  planAutoMembers,
+} from './project-auto-units.js';
 import type { ProjectRoleService } from './project-role.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
+const logger = new Logger('ProjectService');
 const DEFAULT_PAGE_SIZE = 30;
 /**
  * Trần số dòng mỗi trang của `GET /projects` (khớp `PROJECT_LIST_MAX_PAGE_SIZE` ở workspace-api.ts phía trình duyệt).
@@ -529,6 +539,7 @@ export class ProjectService {
       defaultProgressMethod: await this.defaultProgressMethod(actor.tenantId),
       ...progressReportSettingsView(await this.progressReportSettings(actor.tenantId)),
       procedureLink: await this.procedureLinkSettings(actor.tenantId),
+      autoProjectUnits: await loadAutoProjectUnits(this.store, actor.tenantId),
       canEdit: actor.canManage || actor.isTenantAdmin,
     };
   }
@@ -549,6 +560,7 @@ export class ProjectService {
       input?.progressReportCompleteStatus === undefined &&
       input?.progressReportRequireDescription === undefined &&
       input?.progressReportStartsWork === undefined &&
+      input?.autoProjectUnits === undefined &&
       input?.procedureLink === undefined
     ) {
       throw new WorkspaceValidationError('Không có cài đặt nào để lưu.');
@@ -642,6 +654,11 @@ export class ProjectService {
         actor.userId,
       );
     }
+    if (input.autoProjectUnits !== undefined) {
+      const units = cleanAutoProjectUnits(input.autoProjectUnits);
+      await this.assertAutoUnitsExist(actor.tenantId, units);
+      await this.store.settings.set(actor.tenantId, AUTO_PROJECT_UNITS_KEY, { units }, actor.userId);
+    }
     if (input.defaultProgressMethod !== undefined) {
       if (!(SELECTABLE_PROJECT_PROGRESS_METHODS as readonly string[]).includes(input.defaultProgressMethod)) {
         throw new WorkspaceValidationError('Chọn cách tính tiến độ mặc định cho dự án mới.');
@@ -670,6 +687,78 @@ export class ProjectService {
       );
     }
     return this.archiveSettings(actor);
+  }
+
+  /** Phòng ban phải có trong cây tổ chức (khi đọc được danh bạ) và vai phải có trong "Vai trò trong dự án" của tenant. */
+  private async assertAutoUnitsExist(tenantId: string, units: readonly AutoProjectUnit[]): Promise<void> {
+    for (const unit of units) {
+      const known = await this.directory?.isOrgUnit(tenantId, unit.unitId);
+      if (known === false) throw new WorkspaceValidationError('Có phòng ban không còn trong cây tổ chức.');
+      const roleOk = this.roles
+        ? await this.roles.exists(tenantId, unit.projectRoleId)
+        : (PROJECT_ROLES as readonly string[]).includes(unit.projectRoleId);
+      if (!roleOk) throw new WorkspaceValidationError(`Vai trò "${unit.projectRoleId}" không hợp lệ.`);
+    }
+  }
+
+  /**
+   * Dự án vừa tạo: thêm nhân sự đang hoạt động của các phòng ban đã cấu hình (ảnh chụp lúc này, không theo dõi thay đổi
+   * phòng ban sau đó). Không thêm trùng và không đổi vai người đã có (chủ nhiệm giữ nguyên). Trần
+   * `AUTO_PROJECT_MEMBERS_MAX` người; thông báo "được thêm vào dự án" chỉ gửi khi không vượt `AUTO_PROJECT_NOTIFY_MAX`.
+   * Chưa cấu hình thì không làm gì. Lỗi (danh bạ, DB) được nuốt và ghi log: không bao giờ làm hỏng việc tạo dự án.
+   */
+  async applyAutoUnits(
+    actor: WorkspaceActor,
+    project: Pick<Project, 'id' | 'code' | 'name'>,
+  ): Promise<{ readonly added: number; readonly truncated: boolean } | undefined> {
+    try {
+      const configured = await loadAutoProjectUnits(this.store, actor.tenantId);
+      if (configured.length === 0 || !this.directory) return undefined;
+      const snapshot = await this.directory.list(actor);
+      if (snapshot.degraded || !snapshot.orgNodes) {
+        logger.warn(`Không đọc được danh bạ tổ chức: bỏ qua tự thêm phòng ban cho dự án ${project.code}.`);
+        return undefined;
+      }
+      const units: AutoProjectUnit[] = [];
+      const weights = new Map<string, number>();
+      for (const unit of configured) {
+        const roleOk = this.roles
+          ? await this.roles.exists(actor.tenantId, unit.projectRoleId)
+          : (PROJECT_ROLES as readonly string[]).includes(unit.projectRoleId);
+        if (!roleOk || unit.projectRoleId === 'owner') {
+          logger.warn(`Bỏ qua phòng ban ${unit.unitId}: vai trò "${unit.projectRoleId}" không còn.`);
+          continue;
+        }
+        units.push(unit);
+        weights.set(
+          unit.projectRoleId,
+          this.roles ? (await this.roles.permissionsOf(actor.tenantId, unit.projectRoleId)).length : 0,
+        );
+      }
+      const plan = planAutoMembers(snapshot, units, {
+        skipUserIds: new Set([actor.userId]),
+        rank: (role) => weights.get(role) ?? 0,
+      });
+      if (plan.truncated > 0) {
+        logger.warn(
+          `Dự án ${project.code}: phòng ban tự thêm có thêm ${plan.truncated} người vượt trần, đã cắt bớt.`,
+        );
+      }
+      if (plan.members.length === 0) return undefined;
+      const added = await this.store.member.addMissing(
+        actor.tenantId,
+        project.id,
+        actor.userId,
+        plan.members.map((member) => ({ userId: member.userId, role: member.role as ProjectRole })),
+        plan.members.length <= AUTO_PROJECT_NOTIFY_MAX ? { code: project.code, name: project.name } : undefined,
+      );
+      return added.length > 0 ? { added: added.length, truncated: plan.truncated > 0 } : undefined;
+    } catch (error) {
+      logger.error(
+        `Tự thêm phòng ban vào dự án ${project.code} lỗi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    }
   }
 
   /** Mẫu công việc tạo sẵn của tenant: tắt và mẫu gợi ý khi chưa cấu hình. */
