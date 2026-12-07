@@ -11,6 +11,8 @@ import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
 import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialogs';
 import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
+import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
+import { useDraftTexts } from './chat-draft-react';
 import { ConversationRow } from './conversation-row';
 import { AliasDialog } from './alias-dialog';
 import { MeetingButton } from './call/meeting-dialog';
@@ -37,6 +39,7 @@ export function ConversationList({
   onCreateGroup: () => void;
 }) {
   const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
+  const drafts = useDraftTexts(me.userId, 'chat');
   const presence = usePresence();
   const [query, setQuery] = useState('');
   const [opening, setOpening] = useState<string | null>(null);
@@ -177,8 +180,12 @@ export function ConversationList({
           const online = peer ? presence.online.has(peer) : false;
           const unread = showsUnread({ unread: conversation.unreadCount, markedUnread: conversation.markedUnread });
           const muted = isMutedNow(conversation);
+          // Nháp chưa gửi (không tính cuộc đang mở): nhãn đỏ thay giờ, dòng dưới là nội dung nháp.
+          const draft = active ? undefined : drafts.get(conversation.id);
           const sub =
-            conversation.lastMessage || conversation.kind !== 'direct'
+            draft !== undefined
+              ? draftPreviewText(draft)
+              : conversation.lastMessage || conversation.kind !== 'direct'
               ? previewText(conversation.lastMessage, { me: me.userId, kind: conversation.kind, nameOf })
               : online
                 ? 'Đang trực tuyến'
@@ -205,11 +212,15 @@ export function ConversationList({
                   >
                     {titleOf(conversation)}
                   </span>
-                  <span className={styles.itemTime}>{shortTime(conversation.lastMessage?.createdAt)}</span>
+                  {draft !== undefined ? (
+                    <span className={styles.itemDraft}>{DRAFT_LABEL}</span>
+                  ) : (
+                    <span className={styles.itemTime}>{shortTime(conversation.lastMessage?.createdAt)}</span>
+                  )}
                 </span>
                 <span className={styles.itemTop}>
                   <span className={styles.itemSub}>
-                    {conversation.kind === 'company' && !conversation.lastMessage ? 'Gửi cho toàn bộ nhân viên' : sub}
+                    {draft === undefined && conversation.kind === 'company' && !conversation.lastMessage ? 'Gửi cho toàn bộ nhân viên' : sub}
                   </span>
                   <span className={styles.itemBadges}>
                     {conversation.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
