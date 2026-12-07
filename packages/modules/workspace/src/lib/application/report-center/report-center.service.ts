@@ -259,6 +259,8 @@ export class ReportCenterService {
     const item = catalogItem(key);
     const needs = NEEDS[key];
     const todayNow = this.now();
+    // Kiểm tham số bắt buộc trước khi chạm CSDL.
+    if (key === 'project-detail' && !raw.projectId?.trim()) throw new WorkspaceValidationError('Hãy chọn dự án cần báo cáo.');
     const scope = await this.reports.customScope(actor, {
       ...(key === 'project-detail' ? { projectIds: raw.projectId } : { projectIds: raw.projectIds }),
       ...(raw.groups ? { groups: raw.groups } : {}),
