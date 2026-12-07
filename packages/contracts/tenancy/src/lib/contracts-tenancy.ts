@@ -189,10 +189,15 @@ export type LimitEnforcement = 'hard' | 'soft';
 /** Hạn mức hiệu lực của một tenant cho một tài nguyên, đã cộng gói mua thêm. */
 export interface TenantResourceLimit {
   readonly resourceKey: string;
-  /** Hạn mức gói (hoặc mặc định) cộng gói mua thêm. */
-  readonly limitValue: number;
+  /**
+   * Hạn mức gói (hoặc mặc định) cộng gói mua thêm. `null` khi không giới hạn (`mode: 'unlimited'`) và khi bị chặn
+   * (`mode: 'blocked'`); Platform cũ không gửi `mode` thì luôn là số.
+   */
+  readonly limitValue: number | null;
+  /** Chế độ của hạn mức; vắng mặt (Platform cũ) thì coi là `limited`. */
+  readonly mode?: 'limited' | 'unlimited' | 'blocked';
   readonly enforcement: LimitEnforcement;
-  readonly source: 'plan' | 'default';
+  readonly source: 'plan' | 'default' | 'override';
   readonly planKey?: string;
   /** Phần mua thêm, đã gộp trong `limitValue`. */
   readonly addOnValue: number;

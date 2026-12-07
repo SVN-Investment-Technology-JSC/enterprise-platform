@@ -149,4 +149,24 @@ describe('TenantLimitsClient', () => {
       expect(error.getResponse()).toMatchObject({ code: 'TENANT_FEATURE_DISABLED', message: expect.stringContaining('chưa được bật') });
     });
   });
+
+  it('biến PLATFORM_TENANT_LIMITS_URL dạng của compose (.../internal/v1/tenant-limits) cũng dùng được, không nhân đôi đoạn tenant-limits', async () => {
+    const previous = process.env.PLATFORM_TENANT_LIMITS_URL;
+    process.env.PLATFORM_TENANT_LIMITS_URL = 'http://api:3333/api/platform/internal/v1/tenant-limits';
+    try {
+      const urls: string[] = [];
+      const client = new TenantLimitsClient({
+        serviceToken: 'tok',
+        fetcher: (async (url: string) => {
+          urls.push(url);
+          return json({ allowed: true, used: 0, adding: 1, limit: limit() });
+        }) as unknown as typeof fetch,
+      });
+      await client.check('t1', 'projects_total');
+      expect(urls[0]).toBe('http://api:3333/api/platform/internal/v1/tenant-limits/t1/check');
+    } finally {
+      if (previous === undefined) delete process.env.PLATFORM_TENANT_LIMITS_URL;
+      else process.env.PLATFORM_TENANT_LIMITS_URL = previous;
+    }
+  });
 });

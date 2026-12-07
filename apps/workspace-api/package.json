@@ -87,6 +87,7 @@
     "tslib": "^2.3.0"
   },
   "devDependencies": {
+    "@enterprise-platform/platform-identity": "workspace:*",
     "@nestjs/testing": "^11.0.0",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6"

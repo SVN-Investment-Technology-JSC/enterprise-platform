@@ -28,13 +28,16 @@
   ],
   "references": [
     {
+      "path": "../../packages/platform/module-access/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/modules/workspace/tsconfig.lib.json"
     },
     {
-      "path": "../../packages/contracts/tenancy/tsconfig.lib.json"
+      "path": "../../packages/contracts/workspace/tsconfig.lib.json"
     },
     {
-      "path": "../../packages/contracts/workspace/tsconfig.lib.json"
+      "path": "../../packages/contracts/tenancy/tsconfig.lib.json"
     },
     {
       "path": "../../packages/contracts/identity/tsconfig.lib.json"
@@ -43,7 +46,7 @@
       "path": "../../packages/adapters/database/tsconfig.lib.json"
     },
     {
-      "path": "../../packages/platform/module-access/tsconfig.lib.json"
+      "path": "../../packages/platform/identity/tsconfig.lib.json"
     }
   ]
 }

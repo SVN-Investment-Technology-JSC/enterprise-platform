@@ -159,9 +159,15 @@ export function SharedScreen() {
           ) : null}
           {usage && tone !== 'normal' ? (
             <p className={tone === 'over' ? styles.alert : styles.warning}>
-              Dung lượng tệp đã dùng {formatBytes(usage.usedBytes)} / {formatBytes(usage.quotaBytes)} (
-              {usage.usedPercent.toLocaleString('vi-VN')}%)
-              {tone === 'over' && usage.enforcement === 'hard' ? ' · đã chặn tải lên.' : '.'}
+              {usage.mode === 'blocked' ? (
+                'Gói hiện tại không bao gồm lưu trữ tệp · đã chặn tải lên.'
+              ) : (
+                <>
+                  Dung lượng tệp đã dùng {formatBytes(usage.usedBytes)} / {formatBytes(usage.quotaBytes)} (
+                  {usage.usedPercent.toLocaleString('vi-VN')}%)
+                  {tone === 'over' && usage.enforcement === 'hard' ? ' · đã chặn tải lên.' : '.'}
+                </>
+              )}
             </p>
           ) : null}
         </>

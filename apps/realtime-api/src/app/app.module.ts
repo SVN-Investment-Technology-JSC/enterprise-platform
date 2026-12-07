@@ -13,6 +13,7 @@ import { HttpMeetingDirectoryClient } from './realtime-meeting-directory';
 import { callPushEnabled, RabbitCallPush } from './realtime-call-push';
 import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, NoopMediaAdmin } from './realtime-livekit';
 import { RealtimeCalls } from './realtime-calls';
+import { PlatformCallTenantLimits } from './realtime-tenant-limits';
 import { RealtimeCallsController } from './realtime-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
@@ -160,6 +161,8 @@ function allowedOrigins(): readonly string[] {
             ringDevices: { desktopOnline: (tenantId, userId) => presence.hasDesktopCalls(tenantId, userId) },
             // Họp bằng link: cuộc họp bền nằm ở core API (DB công ty); mỗi lần vào đều hỏi lại bằng cookie của người vào.
             meetings: new HttpMeetingDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+            // Hạn mức theo gói: trần số người trong phòng (chỉ thu hẹp), bật/tắt gọi, họp bằng link, ghi âm. Hỏi Platform (cache 30 giây), lỗi thì cho qua.
+            limits: new PlatformCallTenantLimits(),
             // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`
             // (worker tạo thẻ cuộc gọi trong hội thoại + báo cuộc gọi nhỡ; luôn bật). Bất đồng bộ, lỗi không ảnh hưởng cuộc gọi.
             ...callEvents(process.env),

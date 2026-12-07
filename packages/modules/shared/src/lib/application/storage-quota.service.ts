@@ -25,11 +25,15 @@ export const CAPACITY_CACHE_MAX_TENANTS = 2_000;
 interface CapacityEntry {
   usedBytes: number;
   quotaBytes: number;
+  /** Chế độ hạn mức: `unlimited` thì không chặn, `blocked` thì chặn mọi lần tải lên. */
+  mode: StorageMode;
   enforcement: TenantStorageLimit['enforcement'];
   expiresAt: number;
   /** Số byte đã cho phép trong cửa sổ cache; về 0 khi đọc lại dung lượng thật. */
   reservedBytes: number;
 }
+
+type StorageMode = NonNullable<TenantStorageLimit['mode']>;
 
 export class StorageQuotaService {
   private readonly capacityCache = new Map<string, CapacityEntry>();
@@ -46,14 +50,17 @@ export class StorageQuotaService {
       this.resolveLimit(tenantId),
       this.store.storage.usageByModule(tenantId),
     ]);
-    const quotaBytes = Math.max(0, limit.limitValue) * BYTES_PER_GB;
+    const mode = limit.mode ?? 'limited';
+    // Không giới hạn / bị chặn: Platform trả `limitValue: null`, không có con số để hiện.
+    const quotaBytes = mode === 'limited' ? Math.max(0, limit.limitValue ?? 0) * BYTES_PER_GB : 0;
     const usedBytes = byModule.reduce((sum, item) => sum + item.bytes, 0);
     return {
       quotaBytes,
+      ...(mode === 'limited' ? {} : { mode }),
       usedBytes,
       usedPercent: quotaBytes > 0 ? Math.round((usedBytes / quotaBytes) * 1000) / 10 : 0,
       warnPercent: STORAGE_WARN_PERCENT,
-      enforcement: limit.enforcement,
+      enforcement: mode === 'blocked' ? 'hard' : limit.enforcement,
       source: limit.source,
       planKey: limit.planKey,
       addOnBytes: Math.max(0, limit.addOnValue) * BYTES_PER_GB,
@@ -70,6 +77,13 @@ export class StorageQuotaService {
    */
   async ensureCapacity(tenantId: string, additionalBytes: number): Promise<void> {
     const entry = await this.capacityEntry(tenantId);
+    if (entry.mode === 'unlimited') return;
+    if (entry.mode === 'blocked') {
+      throw new StorageQuotaExceededError(
+        'Gói hiện tại của công ty không bao gồm lưu trữ tệp nên không thể tải lên. ' +
+          'Hãy liên hệ quản trị hệ thống để được bật dung lượng.',
+      );
+    }
     if (entry.enforcement !== 'hard' || entry.quotaBytes <= 0) return;
     const additional = Math.max(0, additionalBytes);
     const committed = entry.usedBytes + entry.reservedBytes;
@@ -95,6 +109,7 @@ export class StorageQuotaService {
         const entry: CapacityEntry = {
           usedBytes: usage.usedBytes,
           quotaBytes: usage.quotaBytes,
+          mode: usage.mode ?? 'limited',
           enforcement: usage.enforcement,
           expiresAt: this.now() + CAPACITY_CACHE_TTL_MS,
           reservedBytes: 0,
@@ -126,7 +141,11 @@ export class StorageQuotaService {
 
   private async resolveLimit(tenantId: string): Promise<TenantStorageLimit> {
     const limit = await this.limits.storageLimit(tenantId);
-    if (limit && limit.resourceKey === STORAGE_RESOURCE_KEY && limit.limitValue > 0) return limit;
+    if (limit && limit.resourceKey === STORAGE_RESOURCE_KEY) {
+      // Không giới hạn hoặc bị chặn (Platform trả `limitValue: null`): dùng đúng chế độ, không rơi về mức mặc định.
+      if (limit.mode === 'unlimited' || limit.mode === 'blocked') return limit;
+      if (typeof limit.limitValue === 'number' && limit.limitValue > 0) return limit;
+    }
     return {
       resourceKey: STORAGE_RESOURCE_KEY,
       limitValue: STORAGE_DEFAULT_QUOTA_GB,

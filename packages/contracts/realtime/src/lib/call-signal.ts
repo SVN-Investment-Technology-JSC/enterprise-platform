@@ -154,6 +154,8 @@ export const CALL_ERROR_CODES = [
   'rate_limited',
   'ended',
   'unavailable',
+  /** Tính năng (gọi, họp bằng link, ghi âm) bị tắt theo gói của công ty; `message` nói rõ và gợi ý liên hệ nâng gói. */
+  'feature_disabled',
 ] as const;
 export type CallErrorCode = (typeof CALL_ERROR_CODES)[number];
 

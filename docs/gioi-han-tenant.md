@@ -154,9 +154,50 @@ await limits.assertFeature(tenantId, 'feature.video_call');     // ném HTTP 403
 **cho qua** và ghi log cảnh báo (không để sự cố Platform làm cả công ty không làm việc được). Chế độ mềm vẫn cho làm và ghi nhận
 phần vượt.
 
-Điểm chặn dự kiến: `active_users`, `procedure_definitions`, `procedure_instances_month`, `projects_total`, `projects_month`,
-`storage_gb` (phân hệ lưu trữ tự đếm), `call_participants_max`, `feature.video_call`, `feature.meeting_link`,
-`feature.call_recording`. Việc gắn `assertWithinLimit` vào từng phân hệ thuộc các agent phân hệ.
+### Điểm chặn đã gắn
+
+Chặn nằm ở tầng application/service, trước khi ghi dữ liệu; mọi điểm cho qua khi hạn mức không đặt / không giới hạn / Platform lỗi
+(gói `full` và tenant chưa có gói đi đúng đường cũ). Mã `TENANT_TRIAL_EXPIRED` và `message` của Platform đi nguyên vẹn tới client.
+
+| Tài nguyên / tính năng | Nơi chặn | Ghi chú |
+|---|---|---|
+| `active_users` | `PlatformIdentityService.createCoreUser` (tạo lẻ), `updateCoreUser` (mở lại tài khoản `disabled` -> `active`), `PlatformDataImportService.importCoreData` | Nhập hàng loạt của super admin (`platformImport`) kiểm MỘT lần theo tổng số người (`adding`) trước khi tạo ai; từng người không kiểm lại (đếm có cache 5 giây). Giữ nguyên tài khoản đang hoạt động thì không tính |
+| `procedure_definitions` | `ProcedureEngineApplication.createDefinition` | Chỉ tạo MỚI; sửa, công bố, mở lại bản nháp (`revise` chỉ đổi trạng thái cùng bản ghi), lưu trữ không tính. Nhập dữ liệu Platform kiểm trước theo số quy trình trong tệp |
+| `procedure_instances_month` | `ProcedureEngineApplication.startInstanceDetailed` | Một điểm cho `POST instances`, `POST internal/instances` (Tài chính, Kho, Bảo trì, HRM, CRM gọi) và hồ sơ mở từ Workspace. Gọi lại cùng `idempotencyKey` (hồ sơ đã có) không bị chặn. Hồ sơ con tự mở khi một bước hoàn thành và hồ sơ do worker mở theo sự kiện KHÔNG chặn (đã là tiếp nối của một việc đang chạy) |
+| `projects_total`, `projects_month` | `ProjectService.create` (kiểm cả hai) | Tạo dự án (`createProjectWithInitialTasks` đi qua đây) |
+| `projects_total` | `ProjectDeletionService.restore` (dự án chưa huỷ), `ProjectService.update` (đưa dự án đã huỷ trở lại) | Không tính `projects_month` vì dự án không được tạo mới |
+| `storage_gb` | `StorageQuotaService.ensureCapacity` (Kho tài liệu, Mạng nội bộ qua Kho) | `unlimited` không chặn; `blocked` chặn mọi lần tải lên với thông báo rõ. Giữ nguyên hình dạng cũ cho tenant thường; `StorageUsage` có thêm `mode` khi không phải `limited` |
+| `call_participants_max` | `RealtimeCalls` (realtime-api): `invite`, `joinMeeting` | Trần = `min(trần hệ thống, hạn mức gói)`, tối thiểu 2; không bao giờ nới trần cứng `CALL_MAX_PARTICIPANTS`. `blocked` = 2 (chỉ 1-1). Chỉ áp cho cuộc/phòng mới mở (bản ghi lưu trần). `GET realtime/v1/calls/config` trả trần của tenant. Không đếm mức dùng |
+| `feature.video_call` | `RealtimeCalls.invite` | Chặn BẮT ĐẦU cuộc gọi; nhận cuộc gọi (`accept`) không bị chặn. Ack lỗi `error: 'feature_disabled'` kèm `message` tiếng Việt |
+| `feature.meeting_link` | `MeetingController.create` (tạo link, HTTP 403 `TENANT_FEATURE_DISABLED`), `RealtimeCalls.joinMeeting` (vào họp, ack `feature_disabled`) | Tra cứu theo mã (`by-code`) không chặn |
+| `feature.call_recording` | `POST realtime/v1/calls/:callId/recording` (realtime-api), gọi từ `CallController.startRecording` trước khi ghi | Ghi âm chạy trên trình duyệt người ghi nên đây là rào ở bước bắt đầu (403 `TENANT_FEATURE_DISABLED`); máy chủ cũ (404) hoặc lỗi mạng thì ghi như trước |
+
+Không gắn đợt này (danh mục ghi `enforced: false`): `procedure_from_standard`, `customers_total`, `ai_requests_month`,
+`feature.data_export`, `feature.data_import`, `feature.custom_branding`, `feature.api_access`, `feature.ai_assistant`.
+
+Kiến trúc: Workspace và Quy trình không được phụ thuộc package Platform (`architecture-boundary.spec.ts`), nên mỗi phân hệ có port
+`TenantLimitsGate` (`application/tenant-limits.port.ts`) và bản HTTP `HttpTenantLimitsGate` (`infrastructure/http-tenant-limits.gate.ts`)
+gọi `POST /tenant-limits/:tenantId/check`, cùng mẫu với `HttpPlatformLimits` của Kho. Identity, chat (Platform) dùng `TenantLimitGate`
+trong cùng tiến trình (`assertWithin`, `assertFeature`). realtime-api là app nên dùng thẳng `TenantLimitsClient`.
+Giá trị `PLATFORM_TENANT_LIMITS_URL` của compose (`.../internal/v1/tenant-limits`) và dạng gốc (`.../internal/v1`) đều được chấp nhận.
+
+## Triển khai (Coolify)
+
+Mỗi service dưới đây cần cả hai biến; giá trị bí mật chỉ đặt trên Coolify, không đặt trong repo. Compose
+(`infrastructure/docker/compose.coolify.yml`, `compose.full.yml`) đã khai báo sẵn.
+
+| Service | `INTERNAL_SERVICE_TOKEN` | `PLATFORM_TENANT_LIMITS_URL` | Dùng cho |
+|---|---|---|---|
+| `api` (Platform) | có (đã có) | không cần | chặn trong tiến trình (người dùng, họp bằng link); phục vụ endpoint hạn mức |
+| `workspace-api` | có (qua `x-platform-access-environment`) | `http://api:3333/api/platform/internal/v1/tenant-limits` (đã thêm vào cùng khối) | dự án |
+| `procedure-api` | như trên | như trên | quy trình, hồ sơ |
+| `shared-api` | như trên | như trên (đã có) | dung lượng tệp (Kho, Mạng nội bộ) |
+| `realtime-api` | THÊM MỚI | THÊM MỚI | trần số người, gọi, họp, ghi âm |
+| `hrm-api`, `finance-api`, `inventory-api`, `maintenance-api`, `crm-api`, `correspondence-api`, `social-api` | có | có (nhận qua khối chung, chưa dùng) | không chặn ở đợt này |
+| `worker`, `notification-worker` | có | không cần | không chặn (hồ sơ do sự kiện mở không bị chặn) |
+
+Trên Coolify cần có `INTERNAL_SERVICE_TOKEN` (đã có) và redeploy `realtime-api` để nhận hai biến mới. Thiếu biến thì mọi điểm chặn
+**cho qua** (ghi log cảnh báo "Không hỏi được hạn mức của Platform"), nghĩa là không đổi hành vi nhưng cũng chưa chặn.
 
 ## Tính phí
 
@@ -179,7 +220,12 @@ phân hệ hiện có (`setEntitlement`). Không bao giờ thu hồi phân hệ.
 
 ## Kiểm thử
 
-Test đơn vị trong `packages/platform/identity` và `packages/platform/module-access`. Test tích hợp PostgreSQL
+Test đơn vị trong `packages/platform/identity`, `packages/platform/module-access`, từng điểm chặn của phân hệ (client giả: chặn khi 402, cho qua khi ok, không ghi khi bị chặn) và `apps/realtime-api`. Test tích hợp PostgreSQL
 (`tenant-limits.integration.spec.ts`, bật bằng biến `LIMITS_TEST_ADMIN_URL` trỏ tới PostgreSQL cục bộ dùng một lần; tạo và xoá
 DB `limits_test_*`) chạy migration thật, kiểm tra tenant đang chạy giữ nguyên khi siết mặc định hệ thống, đếm mức dùng trong DB
 tenant thật, quản lý gói.
+
+Luồng thật Workspace -> Platform -> PostgreSQL: `apps/workspace-api/src/app/tenant-limits.integration.spec.ts` (cùng biến
+`LIMITS_TEST_ADMIN_URL`; tạo và xoá DB `limits_wsi_*`): gói `full` và tenant chưa có gói tạo dự án không giới hạn; hạn mức
+`projects_total` = 1 thì dự án thứ hai bị 402 và không ghi dòng nào; đổi sang không giới hạn thì tạo tiếp; `projects_month` tính cả dự án
+đã xoá mềm; `TENANT_TRIAL_EXPIRED` đi nguyên mã tới lỗi 402.
