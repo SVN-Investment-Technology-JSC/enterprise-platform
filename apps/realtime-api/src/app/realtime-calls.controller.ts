@@ -10,7 +10,7 @@ import {
   type CallState,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
-import { Controller, ForbiddenException, Get, Header, HttpCode, Inject, NotFoundException, Optional, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Header, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Optional, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { RealtimeCalls, type CallEmitter } from './realtime-calls';
 import { callTokenTtlSeconds, createCallToken, liveKitConfig } from './realtime-livekit';
@@ -60,6 +60,23 @@ export class RealtimeCallsController {
     // Khách không bao giờ được mời (không đổ chuông).
     if (guest) return { items: [] };
     return this.calls.ringing(principal);
+  }
+
+  /**
+   * "Thử cuộc gọi đến" của app mobile: sau ~10 giây gửi một push cuộc gọi thử tới chính người gọi API (để họ vuốt tắt app rồi kiểm nghiệm
+   * chuông). Quyền: mọi người dùng đã đăng nhập; tối đa một lần mỗi 20 giây mỗi người (429 nếu dồn).
+   */
+  @Post('calls/test-ring')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async testRing(@Req() request: Request): Promise<{ scheduled: true; delayMs: number }> {
+    const principal = await this.principal(request);
+    const result = this.calls.testRing(principal);
+    if (!result.ok) {
+      if (result.error === 'too_soon') throw new HttpException('Bạn vừa thử xong, vui lòng đợi một lát.', HttpStatus.TOO_MANY_REQUESTS);
+      throw new ServiceUnavailableException('Tính năng gọi hoặc thông báo đẩy chưa được bật.');
+    }
+    return { scheduled: true, delayMs: result.delayMs };
   }
 
   @Post('calls/:callId/token')
