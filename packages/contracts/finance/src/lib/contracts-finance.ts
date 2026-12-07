@@ -780,11 +780,51 @@ export interface FinanceSettings {
    * Bật thì mọi khoản thu chi đều có chỗ ở một dự án, nên sổ chứng từ của dự án không bỏ sót khoản nào.
    */
   requireAllocation: boolean;
+  /**
+   * Mặc định điền sẵn ở form SỬA phiếu sinh từ quy trình khi lý do / tài khoản còn trống (id danh mục của chính tenant).
+   * Không ghi vào DB lúc tạo phiếu; để trống (null) thì không điền.
+   */
+  procedureVoucherDefaults: FinanceProcedureVoucherDefaults;
+}
+export interface FinanceProcedureVoucherDefaults {
+  expenseReasonId: string | null;
+  incomeReasonId: string | null;
+  expenseAccountId: string | null;
+  incomeAccountId: string | null;
 }
 export interface SaveFinanceSettingsRequest {
   booksLockedUntil?: string | null;
   allowSelfApproval?: boolean;
   requireAllocation?: boolean;
+  /** Gửi nguyên khối 4 giá trị (null = bỏ chọn); vắng thì giữ nguyên. */
+  procedureVoucherDefaults?: Partial<FinanceProcedureVoucherDefaults>;
+}
+
+export const EMPTY_PROCEDURE_VOUCHER_DEFAULTS: FinanceProcedureVoucherDefaults = {
+  expenseReasonId: null,
+  incomeReasonId: null,
+  expenseAccountId: null,
+  incomeAccountId: null,
+};
+
+/**
+ * Giá trị điền sẵn ở form sửa phiếu từ quy trình. Chỉ điền ô còn trống, chỉ khi mặc định tenant cấu hình còn hiệu lực
+ * (lý do đúng loại và còn dùng; tài khoản còn dùng). Phiếu chuyển tiền không có lý do nên không điền.
+ */
+export function procedureVoucherPrefill(
+  kind: FinanceVoucherKind,
+  current: { reasonId?: string | null; accountId?: string | null },
+  defaults: FinanceProcedureVoucherDefaults | null | undefined,
+  catalogs: { reasons: readonly Pick<FinanceReason, 'id' | 'kind' | 'isActive'>[] } | null | undefined,
+  accounts: readonly Pick<FinanceAccount, 'id' | 'isActive'>[] | null | undefined,
+): { reasonId?: string; accountId?: string } {
+  if (!defaults || kind === 'TRANSFER') return {};
+  const reasonId = kind === 'PAYMENT' ? defaults.expenseReasonId : defaults.incomeReasonId;
+  const accountId = kind === 'PAYMENT' ? defaults.expenseAccountId : defaults.incomeAccountId;
+  const patch: { reasonId?: string; accountId?: string } = {};
+  if (!current.reasonId && reasonId && catalogs?.reasons.some((r) => r.id === reasonId && r.isActive && r.kind === (kind === 'PAYMENT' ? 'PAYMENT' : 'RECEIPT'))) patch.reasonId = reasonId;
+  if (!current.accountId && accountId && accounts?.some((a) => a.id === accountId && a.isActive)) patch.accountId = accountId;
+  return patch;
 }
 
 export interface FinanceCapabilities {

@@ -391,6 +391,28 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     await app.saveSettings(bookLocker, { booksLockedUntil: null });
   });
 
+  it('mặc định phiếu từ quy trình: chưa cấu hình thì rỗng; lưu đúng loại, kiểm tenant và quyền; id sai bị từ chối; lưu mục khác không đụng', async () => {
+    const empty = { expenseReasonId: null, incomeReasonId: null, expenseAccountId: null, incomeAccountId: null };
+    expect((await app.settings(admin2)).procedureVoucherDefaults).toEqual(empty);
+    const saved = await app.saveSettings(admin2, {
+      procedureVoucherDefaults: { expenseReasonId: paymentReason, incomeReasonId: receiptReason, expenseAccountId: cash, incomeAccountId: cash },
+    });
+    expect(saved.procedureVoucherDefaults).toEqual({ expenseReasonId: paymentReason, incomeReasonId: receiptReason, expenseAccountId: cash, incomeAccountId: cash });
+    // Lý do thu không đặt vào ô lý do chi; id lạ và định dạng sai bị từ chối.
+    await rejects(app.saveSettings(admin2, { procedureVoucherDefaults: { expenseReasonId: receiptReason } }), 'FINANCE_INVALID');
+    await rejects(app.saveSettings(admin2, { procedureVoucherDefaults: { incomeAccountId: '00000000-0000-4000-8000-000000000000' } }), 'FINANCE_INVALID');
+    await rejects(app.saveSettings(admin2, { procedureVoucherDefaults: { incomeAccountId: 'khong-phai-uuid' } }), 'FINANCE_INVALID');
+    // Cần quyền quản trị cấu hình; người chỉ khoá sổ không đổi được.
+    await rejects(app.saveSettings(bookLocker, { procedureVoucherDefaults: empty }), 'FINANCE_FORBIDDEN');
+    // Lưu mục khác giữ nguyên; gửi từng phần chỉ đổi ô được gửi; null bỏ chọn.
+    await app.saveSettings(admin2, { allowSelfApproval: false });
+    expect((await app.settings(admin2)).procedureVoucherDefaults.expenseReasonId).toBe(paymentReason);
+    const partial = await app.saveSettings(admin2, { procedureVoucherDefaults: { expenseAccountId: null } });
+    expect(partial.procedureVoucherDefaults).toEqual({ expenseReasonId: paymentReason, incomeReasonId: receiptReason, expenseAccountId: null, incomeAccountId: cash });
+    await app.saveSettings(admin2, { procedureVoucherDefaults: empty });
+    expect((await app.settings(admin2)).procedureVoucherDefaults).toEqual(empty);
+  });
+
   it('tài khoản đã có bút toán vẫn đổi được số dư đầu kỳ (đồng bộ tay từ MISA); không đổi được ngày bắt đầu sử dụng hay loại tài khoản; không ngừng dùng khi còn phiếu chờ duyệt', async () => {
     const before = await app.account(admin2, accountA);
     const opening = before.openingBalance as number;

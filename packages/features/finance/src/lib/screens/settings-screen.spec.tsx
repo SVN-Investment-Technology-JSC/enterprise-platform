@@ -33,6 +33,7 @@ beforeEach(() => {
   fetchMock.mockImplementation(async (path: string) => {
     if (path.startsWith('/catalogs')) return { reasons: [{ id: 'r1', kind: 'RECEIPT', code: 'THU', name: 'Thu tiền hàng', isActive: true, note: null }, { id: 'r2', kind: 'PAYMENT', code: 'VPP', name: 'Văn phòng phẩm', isActive: false, note: null }], counterpartyGroups: [] } as never;
     if (path === '/settings') return { booksLockedUntil: '2026-09-30', allowSelfApproval: false, requireAllocation: false } as never;
+    if (path === '/accounts') return [{ id: 'a1', name: 'SAVINA - Tiền mặt', accountType: 'CASH', isActive: true }] as never;
     if (path === '/approval-bindings') return bindings as never;
     if (path === '/approval-bindings/procedure-definitions') return [{ id: 'd1', code: 'DUYET-CHI', name: 'Duyệt phiếu chi' }, { id: 'd2', code: 'DUYET-LON', name: 'Duyệt chi lớn' }] as never;
     throw new Error(`route lạ ${path}`);
@@ -50,6 +51,17 @@ describe('Tùy chỉnh', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Lý do chi' }));
     expect(screen.getByText('Văn phòng phẩm')).toBeTruthy();
     expect(screen.getByText('Ngừng dùng')).toBeTruthy(); // lý do đã ngừng dùng vẫn hiện để cấu hình lại
+  });
+
+  it('nhóm Mặc định phiếu từ quy trình: có 4 ô chọn từ danh mục tenant và lưu gửi đúng khối cấu hình', async () => {
+    putMock.mockResolvedValue({ booksLockedUntil: null, allowSelfApproval: false, requireAllocation: false, procedureVoucherDefaults: { expenseReasonId: null, incomeReasonId: null, expenseAccountId: null, incomeAccountId: null } } as never);
+    render(<SettingsScreen />);
+    await screen.findByText('Thu tiền hàng');
+    fireEvent.click(screen.getByRole('tab', { name: 'Mặc định phiếu từ quy trình' }));
+    const panel = await screen.findByRole('region', { name: 'Mặc định phiếu từ quy trình' });
+    for (const label of ['Lý do chi mặc định', 'Tài khoản chi mặc định', 'Lý do thu mặc định', 'Tài khoản thu mặc định']) expect(within(panel).getByText(label)).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Lưu cấu hình' }));
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith('/settings', { procedureVoucherDefaults: { expenseReasonId: null, incomeReasonId: null, expenseAccountId: null, incomeAccountId: null } }));
   });
 
   it('chỉ có quyền khoá sổ: chỉ gửi ngày khoá', async () => {
