@@ -15,6 +15,7 @@ import { actingManagerOf, HRM_REQUEST_DATE_SQL, loadOrgFacts, managerUserIdsOf, 
 import { directApprovalSchemaReady } from './hrm-direct-approval-schema.js';
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { hrmTransaction } from './hrm-transaction.js';
+import { appliedRangeFilter, type AppliedRange } from './hrm-applied-range.js';
 
 /**
  * Duyệt trực tiếp có từ 2 người duyệt (mode DIRECT): suất PRIMARY là chức danh chỉ định (nguồn POSITION) hoặc quản lý
@@ -290,6 +291,20 @@ export interface DirectApprovalSummary {
 
 const STEP_NAME = 'Duyệt trực tiếp';
 
+/** Phần dùng chung giữa các loại đơn trong một lần gọi (kiểm schema và sơ đồ tổ chức chỉ nạp một lần). */
+export interface DirectSummaryShared {
+  ready?: Promise<boolean>;
+  facts?: Promise<OrgFacts>;
+}
+
+export interface DirectSummaryOptions {
+  shared?: DirectSummaryShared;
+  /** Chỉ tính đơn đã xử lý có ngày áp dụng trong khoảng này (đơn đang chờ luôn được tính). */
+  range?: Pick<AppliedRange, 'from' | 'to'>;
+  /** Chỉ tính các đơn này (mã đơn), kể cả đơn đã xử lý. */
+  ids?: readonly string[];
+}
+
 /**
  * Tóm tắt ai đã duyệt / ai chờ của các đơn DIRECT chế độ ALL loại `kind`: đơn đang chờ (theo suất của cấu hình, phiên bản
  * nội dung hiện tại) và đơn đã xử lý có lượt duyệt được ghi (lượt của phiên bản mới nhất).
@@ -299,25 +314,44 @@ export async function directApprovalSummaries(
   tenantId: string,
   kind: HrmRequestKind,
   actorUserId: string,
+  options: DirectSummaryOptions = {},
 ): Promise<DirectApprovalSummary[]> {
-  if (!(await directApprovalSchemaReady(db))) return [];
-  const decisions = (
-    await db.query(
-      `SELECT request_id::text AS request_id, slot, user_id::text AS user_id, user_name, override, created_at, request_version
-         FROM hrm_schema.direct_approval_decisions
-        WHERE tenant_id=$1 AND request_kind=$2
-        ORDER BY created_at DESC
-        LIMIT 5000`,
-      [tenantId, kind],
-    )
-  ).rows as DecisionRow[];
-  const comments = await decisionComments(db, tenantId, kind, [...new Set(decisions.map((d) => d.request_id))]);
+  const shared = options.shared ?? {};
+  shared.ready ??= directApprovalSchemaReady(db);
+  if (!(await shared.ready)) return [];
   const rows = await loadBindingRows(db, tenantId, kind);
-  const candidates = (await loadDirectCandidates(db, tenantId, kind)).filter((row) =>
-    requiresAllDirectApprovers(directBindingOf(rows, row.sub_type_code)),
+  const idFilter = options.ids ? new Set(options.ids) : null;
+  const candidates = (await loadDirectCandidates(db, tenantId, kind)).filter(
+    (row) => (!idFilter || idFilter.has(row.id)) && requiresAllDirectApprovers(directBindingOf(rows, row.sub_type_code)),
   );
+  // Đơn đã xử lý chỉ cần lượt duyệt của các đơn người dùng đang xem (theo `ids` hoặc khoảng ngày áp dụng); đơn chờ luôn tính.
+  let scope: string[] | null = null;
+  if (options.ids) {
+    scope = [...new Set([...options.ids, ...candidates.map((row) => row.id)])];
+  } else if (options.range && (options.range.from || options.range.to)) {
+    const filter = appliedRangeFilter(kind, 'r', 2, { ...options.range, includePending: false });
+    const inRange = await db.query(
+      `SELECT r.id::text AS id FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} r WHERE r.tenant_id=$1 AND ${filter.sql}`,
+      [tenantId, ...filter.params],
+    );
+    scope = [...new Set([...(inRange.rows as { id: string }[]).map((row) => row.id), ...candidates.map((row) => row.id)])];
+  }
+  const decisions = scope && !scope.length
+    ? []
+    : ((
+        await db.query(
+          `SELECT request_id::text AS request_id, slot, user_id::text AS user_id, user_name, override, created_at, request_version
+             FROM hrm_schema.direct_approval_decisions
+            WHERE tenant_id=$1 AND request_kind=$2${scope ? ' AND request_id = ANY($3::uuid[])' : ''}
+            ORDER BY created_at DESC
+            LIMIT 5000`,
+          scope ? [tenantId, kind, scope] : [tenantId, kind],
+        )
+      ).rows as DecisionRow[]);
   if (!candidates.length && !decisions.length) return [];
-  const facts = await loadOrgFacts(db, tenantId);
+  const comments = await decisionComments(db, tenantId, kind, [...new Set(decisions.map((d) => d.request_id))]);
+  shared.facts ??= loadOrgFacts(db, tenantId);
+  const facts = await shared.facts;
   const versions = new Map<string, string>();
   if (candidates.length) {
     const result = await db.query(

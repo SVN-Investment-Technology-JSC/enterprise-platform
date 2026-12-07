@@ -16,6 +16,11 @@ jest.mock('../hrm-permissions', () => ({
     any: (list: readonly string[]) => list.includes('hrm.request.approve'),
   }),
 }));
+// Dữ liệu mẫu nằm ở tháng 3/2026: cố định "tháng hiện tại" của màn hình để các tab theo tháng không phụ thuộc ngày chạy test.
+jest.mock('../hrm-timesheet-format', () => ({
+  ...jest.requireActual('../hrm-timesheet-format'),
+  currentMonthVn: () => '2026-03',
+}));
 jest.mock('../hrm-api', () => {
   const actual = jest.requireActual('../hrm-api');
   return { ...actual, hrmFetch: jest.fn(), hrmEmployeeOptions: jest.fn() };
@@ -53,7 +58,7 @@ const mineIds = Array.from({ length: 30 }, (_, i) => `l${i + 1}`);
 
 function setup(directDelayMs = 0) {
   fetchMock.mockImplementation((async (path: string) => {
-    if (path === '/request-direct-approvals') {
+    if (path.startsWith('/request-direct-approvals')) {
       await new Promise((r) => setTimeout(r, directDelayMs));
       return {
         data: [

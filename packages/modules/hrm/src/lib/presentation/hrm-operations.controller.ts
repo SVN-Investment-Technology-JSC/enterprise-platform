@@ -1,5 +1,10 @@
 import { pendingDirectApproverNames } from '../infrastructure/hrm-direct-approver-names.js';
-import { directApprovalSummaries, withdrawDirectApproval } from '../infrastructure/hrm-direct-approval.js';
+import {
+  directApprovalSummaries,
+  withdrawDirectApproval,
+  type DirectSummaryShared,
+} from '../infrastructure/hrm-direct-approval.js';
+import { parseAppliedRange } from '../infrastructure/hrm-applied-range.js';
 import { APPROVAL_COUNT_KINDS, countApprovalTabsFor } from '../infrastructure/hrm-approval-counts.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
 import {
@@ -513,23 +518,40 @@ export class HrmOperationsController {
   }
   /**
    * Ai đã duyệt / ai chờ của các đơn DIRECT chế độ "tất cả phải duyệt" (cột "Người duyệt" và chi tiết đơn), kèm
-   * `approvedByMe` để ẩn nút duyệt của người đã duyệt phần mình. Cùng phạm vi đọc với `request-direct-approvers`.
-   * Tenant chưa áp migration 0091 thì trả rỗng.
+   * `approvedByMe` / `myPartDone` / `waitingFor` để ẩn nút duyệt của người đã duyệt phần mình và phân tab "Đang xử lý".
+   * Cùng phạm vi đọc với `request-direct-approvers`. Tenant chưa áp migration 0091 thì trả rỗng.
+   * Tham số tuỳ chọn để không phải tính cho cả lịch sử: `appliedFrom`, `appliedTo` (YYYY-MM-DD) chỉ tính đơn đã xử lý có ngày
+   * áp dụng trong khoảng; `ids` (mã đơn, cách nhau dấu phẩy, tối đa 500) chỉ tính các đơn đó. Đơn đang chờ luôn được tính.
    */
   @Get('request-direct-approvals')
-  async requestDirectApprovals(@Req() req: Request) {
+  async requestDirectApprovals(
+    @Req() req: Request,
+    @Query('appliedFrom') appliedFrom?: string,
+    @Query('appliedTo') appliedTo?: string,
+    @Query('ids') idsValue?: string,
+  ) {
     const context = await this.ctx.getContext(req, 'hrm.read'),
       { pool, tenantId } = context;
     const all = this.ctx.has(context, 'hrm.request.read') || this.ctx.has(context, 'hrm.request.approve');
     if (!all && !this.ctx.has(context, 'hrm.self.read')) return { data: [] };
+    const range = parseAppliedRange({ appliedFrom, appliedTo });
+    const ids = idsValue
+      ? [...new Set(idsValue.split(',').map((value) => value.trim()).filter(Boolean))].slice(0, 500)
+      : undefined;
+    for (const id of ids ?? []) requireUuid(id, 'Đơn');
     const employeeId = all
       ? null
       : (await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId)).employeeId;
     const kinds = ['leave', 'ot', 'shift_change', 'business_trip', 'correction', 'advance', 'custom', 'profile_correction'] as const;
+    const shared: DirectSummaryShared = {};
     const lists = await Promise.all(
       kinds.map(async (kind) => {
         try {
-          const items = await directApprovalSummaries(pool, tenantId, kind, context.principal.userId);
+          const items = await directApprovalSummaries(pool, tenantId, kind, context.principal.userId, {
+            shared,
+            range,
+            ids,
+          });
           if (!employeeId || !items.length) return items;
           // Nhân viên chỉ xem đơn của mình.
           const own = await pool.query<{ id: string }>(

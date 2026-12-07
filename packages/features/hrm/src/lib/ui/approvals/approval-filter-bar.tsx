@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { CalendarRange, ListFilter, RefreshCw, Search, X } from 'lucide-react';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '../date-picker-input';
+import { MonthStepper } from '../month-stepper';
+import { currentMonthVn } from '../../hrm-timesheet-format';
 import { Button } from '../button';
 import { activeFilterChips, type FilterChipKey } from './approval-list-model';
 import { states, type ApprovalCounts, type ApprovalFilter, type ApprovalTab } from './approvals-model';
@@ -14,7 +16,8 @@ export interface ApprovalFilterBarProps {
   step: string;
   stepOptions: readonly string[];
   departments: readonly string[];
-  counts: ApprovalCounts;
+  /** Số ở bốn tab; null khi danh sách chưa tải xong (tab chưa hiện số). */
+  counts: ApprovalCounts | null;
   refreshing?: boolean;
   onPatch: (next: Partial<ApprovalFilter>) => void;
   onStep: (step: string) => void;
@@ -69,7 +72,7 @@ export function ApprovalFilterBar(props: ApprovalFilterBarProps) {
                 }`}
               >
                 {t.label}
-                {` (${t.count(counts)})`}
+                {counts ? ` (${t.count(counts)})` : ''}
               </button>
             );
           })}
@@ -86,6 +89,7 @@ export function ApprovalFilterBar(props: ApprovalFilterBarProps) {
               className="h-full w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-slate-400"
             />
           </div>
+          <MonthFilter month={filter.month ?? ''} overridden={Boolean(filter.from || filter.to)} onChange={(month) => props.onPatch({ month })} />
           <WorkDateRange from={filter.from} to={filter.to} onChange={(from, to) => props.onPatch({ from, to })} />
           <FilterPopover {...props} count={chips.length} onClearAll={clearAll} />
           <Button
@@ -120,6 +124,31 @@ export function ApprovalFilterBar(props: ApprovalFilterBarProps) {
           </button>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Bộ chọn THÁNG của danh sách (theo ngày áp dụng của đơn): tháng trước / sau, chọn tháng bất kỳ và nút "Tất cả các tháng".
+ * Khoảng "Ngày công" nhập tay thắng tháng (bộ chọn tháng mờ đi khi đó). Hai tab chờ luôn hiện mọi đơn chờ bất kể tháng.
+ */
+function MonthFilter({ month, overridden, onChange }: { month: string; overridden: boolean; onChange: (month: string) => void }) {
+  return (
+    <div
+      role="group"
+      aria-label="Tháng"
+      title={overridden ? 'Đang dùng khoảng ngày công nhập tay thay cho tháng' : 'Lọc theo tháng áp dụng của đơn; đơn đang chờ ở tháng khác vẫn hiện ở hai tab chờ'}
+      className={`flex items-center gap-1.5 ${overridden || !month ? 'opacity-60' : ''}`}
+    >
+      <MonthStepper month={month || currentMonthVn()} onChange={onChange} />
+      <Button
+        variant="outline"
+        aria-pressed={!month}
+        onClick={() => onChange(month ? '' : currentMonthVn())}
+        className={`h-9 rounded-lg px-3 text-[13px] font-medium ${month ? '' : 'border-blue-600 bg-blue-50 text-blue-700'}`}
+      >
+        Tất cả các tháng
+      </Button>
     </div>
   );
 }
