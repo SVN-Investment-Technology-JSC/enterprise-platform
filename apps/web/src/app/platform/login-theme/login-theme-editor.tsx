@@ -85,22 +85,28 @@ export function LoginThemeEditor() {
   const [view, setView] = useState<ViewId>('desktop');
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
+  const [reloadKey, setReloadKey] = useState(0);
+
   useEffect(() => {
     let alive = true;
     authFetch(LOGIN_THEME_ADMIN_ENDPOINT, { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('Không tải được giao diện đăng nhập hiện tại.');
-        const body = (await response.json()) as { overrides: LoginThemeOverrides };
+        const body = (await response.json().catch(() => undefined)) as { overrides?: LoginThemeOverrides } | undefined;
+        if (!body || typeof body.overrides !== 'object' || body.overrides === null) {
+          throw new Error('Máy chủ trả dữ liệu giao diện đăng nhập không đúng định dạng.');
+        }
         if (!alive) return;
         setSaved(body.overrides);
         setDraft(body.overrides);
+        setMessage(null);
         setLoaded(true);
       })
       .catch((error: unknown) => alive && setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Không tải được giao diện đăng nhập.' }));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reloadKey]);
 
   const set = useCallback((key: string, value: string | null) => {
     setMessage(null);
@@ -141,7 +147,18 @@ export function LoginThemeEditor() {
     }
   };
 
-  if (!loaded) return <p className="p-6 text-sm text-slate-500" role={message ? 'alert' : undefined}>{message?.text ?? 'Đang tải…'}</p>;
+  if (!loaded) {
+    return (
+      <div className="space-y-3 p-6">
+        <p className="text-sm text-slate-500" role={message ? 'alert' : undefined}>{message?.text ?? 'Đang tải…'}</p>
+        {message ? (
+          <button className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => { setMessage(null); setReloadKey((key) => key + 1); }} type="button">
+            Thử lại
+          </button>
+        ) : null}
+      </div>
+    );
+  }
 
   const row = (token: LoginThemeToken) => {
     const changed = draft[token.key] !== undefined;

@@ -337,6 +337,8 @@ describe('gói dịch vụ (trang /platform/plans)', () => {
     ],
     features: [{ featureKey: 'feature.video_call', enabled: false }],
     tenantCount: 3,
+    modules: ['workspace'],
+    unlimitedByDefault: false,
   };
 
   it('mã gói bỏ dấu tiếng Việt', () => {

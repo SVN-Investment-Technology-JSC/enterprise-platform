@@ -1,5 +1,6 @@
 'use client';
 
+import type { PlanDetail } from '@enterprise-platform/contracts-tenancy';
 import Link from 'next/link';
 import { Copy, Plus, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -41,12 +42,11 @@ import {
   samePlanDraft,
   validatePlanDraft,
   type PlanDraft,
-  type PlanWithModules,
 } from '../limits/limits-model';
 import { PlanLimitsEditor } from '../limits/plan-limits-editor';
 import { ResizableTable, type GridColumn } from '../limits/resizable-table';
 
-function planSortValue(plan: PlanWithModules, key: string): string | number | null {
+function planSortValue(plan: PlanDetail, key: string): string | number | null {
   switch (key) {
     case 'name':
       return plan.name;
@@ -67,10 +67,10 @@ function planSortValue(plan: PlanWithModules, key: string): string | number | nu
   }
 }
 
-type Editing = { readonly kind: 'edit'; readonly plan: PlanWithModules } | { readonly kind: 'new'; readonly copyOf?: PlanWithModules };
+type Editing = { readonly kind: 'edit'; readonly plan: PlanDetail } | { readonly kind: 'new'; readonly copyOf?: PlanDetail };
 
 export function PlansManagement() {
-  const [plans, setPlans] = useState<PlanWithModules[]>();
+  const [plans, setPlans] = useState<PlanDetail[]>();
   const [modules, setModules] = useState<ModuleOption[]>([]);
   const [modulesError, setModulesError] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
@@ -105,7 +105,7 @@ export function PlansManagement() {
   }, [plans, search]);
   const groups = useMemo(() => [{ key: 'all', label: '', items: filtered }], [filtered]);
 
-  const columns = useMemo<GridColumn<PlanWithModules>[]>(
+  const columns = useMemo<GridColumn<PlanDetail>[]>(
     () => [
       {
         key: 'name',
@@ -168,7 +168,7 @@ export function PlansManagement() {
     [],
   );
 
-  function afterSave(plan: PlanWithModules, created: boolean) {
+  function afterSave(plan: PlanDetail, created: boolean) {
     setEditing(undefined);
     setNotice(created ? `Đã tạo gói "${plan.name}".` : `Đã lưu gói "${plan.name}".`);
     void load();
@@ -341,7 +341,7 @@ function PlanDialog({
   modules: readonly ModuleOption[];
   modulesError?: string;
   onClose: () => void;
-  onSaved: (plan: PlanWithModules, created: boolean) => void;
+  onSaved: (plan: PlanDetail, created: boolean) => void;
 }) {
   const plan = editing.kind === 'edit' ? editing.plan : null;
   const copyOf = editing.kind === 'new' ? editing.copyOf : undefined;

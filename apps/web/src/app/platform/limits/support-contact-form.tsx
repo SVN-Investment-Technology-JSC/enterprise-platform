@@ -1,5 +1,6 @@
 'use client';
 
+import type { PlatformSupportContact } from '@enterprise-platform/contracts-tenancy';
 import { Mail, Phone, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -17,7 +18,6 @@ import {
   sameContactDraft,
   validateContactDraft,
   type ContactField,
-  type PlatformSupportContact,
   type SupportContactDraft,
 } from './support-contact-model';
 

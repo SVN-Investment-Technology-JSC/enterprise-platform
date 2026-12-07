@@ -406,14 +406,12 @@ export const PRICE_PERIOD_LABELS = { monthly: 'Theo tháng', once: 'Một lần'
 
 /* ------------------------------------------------------------- gói dịch vụ */
 
-export type SetTenantSubscriptionWithModules = SetTenantSubscriptionRequest & { readonly enablePlanModules?: boolean };
-
-/** `enablePlanModules` chỉ gửi khi chọn gói và tích chọn; không bao giờ thu hồi phân hệ đang chạy của tenant. */
-export function subscriptionToRequest(planKey: string, trialEndsOn: string, enablePlanModules = false): SetTenantSubscriptionWithModules {
+/** `enableModules` chỉ gửi khi chọn gói và tích chọn; không bao giờ thu hồi phân hệ đang chạy của tenant. */
+export function subscriptionToRequest(planKey: string, trialEndsOn: string, enableModules = false): SetTenantSubscriptionRequest {
   return {
     planKey: planKey === '' ? null : planKey,
     trialEndsAt: dayToExpiresAt(trialEndsOn),
-    ...(planKey !== '' && enablePlanModules ? { enablePlanModules: true } : {}),
+    ...(planKey !== '' && enableModules ? { enableModules: true } : {}),
   };
 }
 
@@ -604,10 +602,6 @@ export interface PlanLimitDraft {
 
 export type PlanFeatureDraft = 'unset' | 'on' | 'off';
 
-/** Gói kèm danh sách phân hệ cho phép (backend: bảng `plan_modules`; hợp đồng chưa có trường này nên khai báo thêm tại đây). */
-export type PlanWithModules = PlanDetail & { readonly modules?: readonly string[] };
-export type SavePlanRequestWithModules = SavePlanRequest & { readonly modules?: readonly string[] };
-
 export interface PlanDraft {
   /** Mã gói (khoá `key`). Gói mới: gợi ý từ tên; gói đã có tenant dùng: khoá không đổi. */
   readonly key: string;
@@ -626,7 +620,7 @@ export function emptyPlanDraft(): PlanDraft {
   return { key: '', modules: [], name: '', description: '', status: 'active', limits: {}, features: {} };
 }
 
-export function planDraftFromDetail(plan: PlanWithModules): PlanDraft {
+export function planDraftFromDetail(plan: PlanDetail): PlanDraft {
   const limits: Record<string, PlanLimitDraft> = {};
   for (const limit of plan.limits) {
     limits[limit.resourceKey] = {
@@ -638,7 +632,7 @@ export function planDraftFromDetail(plan: PlanWithModules): PlanDraft {
   }
   const features: Record<string, PlanFeatureDraft> = {};
   for (const feature of plan.features) features[feature.featureKey] = feature.enabled ? 'on' : 'off';
-  return { key: plan.key, modules: [...(plan.modules ?? [])], name: plan.name, description: plan.description ?? '', status: plan.status, limits, features };
+  return { key: plan.key, modules: [...plan.modules], name: plan.name, description: plan.description ?? '', status: plan.status, limits, features };
 }
 
 export function planLimitDraft(draft: PlanDraft, resourceKey: string): PlanLimitDraft {
@@ -668,13 +662,14 @@ export function samePlanDraft(a: PlanDraft, b: PlanDraft): boolean {
   return true;
 }
 
-const PLAN_KEY = /^[a-z0-9][a-z0-9-]{1,47}$/;
+/** Khớp `PLAN_KEY` của backend (`tenant-limits-input.ts`). */
+const PLAN_KEY = /^[a-z0-9][a-z0-9_-]{1,59}$/;
 
 /** Lỗi mã gói: sai định dạng hoặc trùng gói khác; `null` nếu hợp lệ. */
 export function validatePlanKey(key: string, existingKeys: readonly string[], ownKey?: string): string | null {
   const value = key.trim();
   if (value === '') return 'Nhập mã gói.';
-  if (!PLAN_KEY.test(value)) return 'Mã gói chỉ gồm chữ thường không dấu, số và dấu gạch ngang (2 đến 48 ký tự).';
+  if (!PLAN_KEY.test(value)) return 'Mã gói chỉ gồm chữ thường không dấu, số, dấu gạch ngang hoặc gạch dưới (2 đến 60 ký tự).';
   if (value !== ownKey && existingKeys.includes(value)) return 'Mã gói này đã được dùng cho gói khác.';
   return null;
 }
@@ -709,7 +704,7 @@ export function planKeyFromName(name: string): string {
 }
 
 /** `key` chỉ gửi khi truyền vào (tạo mới, hoặc đổi mã của gói chưa có tenant dùng). `modules` luôn gửi theo nháp. */
-export function planDraftToRequest(draft: PlanDraft, key?: string): SavePlanRequestWithModules {
+export function planDraftToRequest(draft: PlanDraft, key?: string): SavePlanRequest {
   const limits: SavePlanRequest['limits'][number][] = [];
   for (const [resourceKey, limit] of Object.entries(draft.limits)) {
     if (limit.mode === 'unset') continue;
@@ -939,7 +934,7 @@ export function applyPlanTemplate(current: PlanDraft, template: PlanTemplate, al
 }
 
 /** Nháp để nhân bản gói: giữ hạn mức và tính năng, đổi tên "(bản sao)", luôn là gói đang dùng. */
-export function duplicatePlanDraft(plan: PlanWithModules): PlanDraft {
+export function duplicatePlanDraft(plan: PlanDetail): PlanDraft {
   return { ...planDraftFromDetail(plan), key: '', name: `${plan.name} (bản sao)`, status: 'active' };
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { LIMIT_CATALOG_DEFAULTS, limitResource, type PlanDetail } from '@enterprise-platform/contracts-tenancy';
+import { LIMIT_CATALOG_DEFAULTS, limitResource, type PlanDetail, type PlatformLimitDefaults } from '@enterprise-platform/contracts-tenancy';
 import { RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -18,7 +18,6 @@ import {
   TRIAL_EXPIRED_LABELS,
   validateSystemDefaultsDraft,
   type SystemDefaultsDraft,
-  type SystemLimitDefaults,
   type TrialExpiredAction,
 } from '../limits/tenant-settings-model';
 
@@ -39,7 +38,7 @@ function catalogLimitText(resourceKey: string): string {
 }
 
 export function LimitDefaults() {
-  const [saved, setSaved] = useState<SystemLimitDefaults>();
+  const [saved, setSaved] = useState<PlatformLimitDefaults>();
   const [plans, setPlans] = useState<PlanDetail[]>([]);
   const [draft, setDraft] = useState<SystemDefaultsDraft>();
   const [loadError, setLoadError] = useState<string>();
@@ -101,7 +100,7 @@ export function LimitDefaults() {
   };
 
   async function save() {
-    if (!draft) return;
+    if (!draft || !saved) return;
     if (validation) {
       setError(validation);
       return;
@@ -109,7 +108,7 @@ export function LimitDefaults() {
     setSaving(true);
     setError(undefined);
     try {
-      const next = await saveSystemDefaults(systemDefaultsDraftToRequest(draft));
+      const next = await saveSystemDefaults(systemDefaultsDraftToRequest(draft, saved));
       setSaved(next);
       setDraft(systemDefaultsDraftFrom(next));
       setNotice('Đã lưu mặc định hệ thống.');

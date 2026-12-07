@@ -1,13 +1,19 @@
 /**
- * Cài đặt gói theo tenant và mặc định hệ thống: ngưỡng cảnh báo, hành vi khi hết dùng thử, lời nhắn khi bị chặn, liên hệ riêng.
- * Hình dạng dưới đây là GIẢ ĐỊNH theo yêu cầu của chủ sản phẩm (nhánh backend chưa chốt trong `tenant-limits-catalog.ts`);
- * khi backend commit thì đổi các kiểu này sang import từ `@enterprise-platform/contracts-tenancy`, chỗ gọi API ở `limits-api.ts`.
+ * Cài đặt gói theo tenant và mặc định hệ thống: ngưỡng cảnh báo, hành vi khi hết dùng thử, lời nhắn khi bị chặn.
+ * Kiểu dữ liệu lấy từ hợp đồng `@enterprise-platform/contracts-tenancy` (`tenant-limits-catalog.ts`).
  */
-import type { LimitEnforcementPolicy, LimitMode, PlanDetail } from '@enterprise-platform/contracts-tenancy';
+import type {
+  PlatformLimitDefaults,
+  PlatformLimitSettings,
+  SetPlatformLimitDefaultsRequest,
+  SetTenantLimitSettingsRequest,
+  TenantLimitsAdminView,
+  TenantLimitSettingsOverride,
+  TrialExpiredPolicy,
+} from '@enterprise-platform/contracts-tenancy';
 import { planDraftToRequest, validatePlanDraft, type PlanDraft } from './limits-model';
-import type { PlatformSupportContact } from './support-contact-model';
 
-export type TrialExpiredAction = 'warn' | 'block_create' | 'fallback_plan';
+export type TrialExpiredAction = TrialExpiredPolicy;
 
 export const TRIAL_EXPIRED_LABELS: Readonly<Record<TrialExpiredAction, string>> = {
   warn: 'Chỉ cảnh báo',
@@ -21,50 +27,26 @@ export const TRIAL_EXPIRED_HINTS: Readonly<Record<TrialExpiredAction, string>> =
   fallback_plan: 'Tự chuyển tenant sang gói dự phòng khi hết hạn dùng thử.',
 };
 
-/** Giá trị của riêng tenant; `null` = dùng của hệ thống. */
-export interface TenantPlanSettings {
-  readonly warnPercent: number | null;
-  readonly onTrialExpired: TrialExpiredAction | null;
-  readonly fallbackPlanKey: string | null;
-  readonly customLimitMessage: string | null;
-}
-
+/** Giá trị hiệu lực của cài đặt gói (đã gộp ghi đè của tenant lên mặc định hệ thống). */
 export interface ResolvedPlanSettings {
   readonly warnPercent: number;
-  readonly onTrialExpired: TrialExpiredAction;
+  readonly onTrialExpired: TrialExpiredPolicy;
   readonly fallbackPlanKey: string | null;
 }
 
+/** Cài đặt gói của một tenant để hiển thị: ghi đè riêng, mặc định hệ thống, và giá trị hiệu lực (suy từ `TenantLimitsAdminView`). */
 export interface TenantPlanSettingsView {
-  readonly override: TenantPlanSettings;
+  readonly override: TenantLimitSettingsOverride;
   readonly system: ResolvedPlanSettings;
   readonly effective: ResolvedPlanSettings;
 }
 
-export interface TenantContactView {
-  /** Trường khác `null` là ghi đè riêng của tenant. */
-  readonly override: PlatformSupportContact;
-  readonly system: PlatformSupportContact;
-  readonly effective: PlatformSupportContact;
-}
-
-export interface SystemLimitDefaults extends ResolvedPlanSettings {
-  readonly limits: PlanDetail['limits'];
-  readonly features: PlanDetail['features'];
-}
-
-export interface SaveSystemLimitDefaultsRequest {
-  readonly limits: readonly {
-    readonly resourceKey: string;
-    readonly mode: LimitMode;
-    readonly limitValue?: number | null;
-    readonly enforcement?: LimitEnforcementPolicy;
-    readonly overageUnitPrice?: number | null;
-  }[];
-  readonly features: readonly { readonly featureKey: string; readonly enabled: boolean }[];
-  readonly warnPercent: number;
-  readonly onTrialExpired: TrialExpiredAction;
-  readonly fallbackPlanKey: string | null;
+export function tenantSettingsViewFrom(view: TenantLimitsAdminView, system: PlatformLimitSettings): TenantPlanSettingsView {
+  return {
+    override: view.settingsOverride,
+    system: { warnPercent: system.warnPercent, onTrialExpired: system.onTrialExpired, fallbackPlanKey: system.fallbackPlanKey },
+    effective: { warnPercent: view.warnPercent, onTrialExpired: view.onTrialExpired, fallbackPlanKey: view.fallbackPlanKey },
+  };
 }
 
 /* ------------------------------------------------------------- nháp tenant */
@@ -81,7 +63,7 @@ export interface TenantSettingsDraft {
 
 export const MESSAGE_MAX_LENGTH = 500;
 
-export function settingsDraftFrom(override: TenantPlanSettings | null | undefined): TenantSettingsDraft {
+export function settingsDraftFrom(override: TenantLimitSettingsOverride | null | undefined): TenantSettingsDraft {
   return {
     warnPercent: override?.warnPercent === null || override?.warnPercent === undefined ? '' : String(override.warnPercent),
     onTrialExpired: override?.onTrialExpired ?? 'inherit',
@@ -119,7 +101,7 @@ export function validateSettingsDraft(draft: TenantSettingsDraft): string | null
   return null;
 }
 
-export function settingsDraftToRequest(draft: TenantSettingsDraft): TenantPlanSettings {
+export function settingsDraftToRequest(draft: TenantSettingsDraft): SetTenantLimitSettingsRequest {
   return {
     warnPercent: draft.warnPercent.trim() === '' ? null : parseWarnPercent(draft.warnPercent),
     onTrialExpired: draft.onTrialExpired === 'inherit' ? null : draft.onTrialExpired,
@@ -156,10 +138,11 @@ export interface SystemDefaultsDraft {
   readonly fallbackPlanKey: string;
 }
 
-export function systemDefaultsDraftFrom(defaults: SystemLimitDefaults): SystemDefaultsDraft {
-  const plan: PlanDraft = { key: 'defaults', modules: [], name: 'defaults', description: '', status: 'active', limits: {}, features: {} };
+/** Dòng nào đang tuỳ chỉnh (`isCustom`) thì vào nháp; dòng theo danh mục để `unset`. */
+export function systemDefaultsDraftFrom(defaults: PlatformLimitDefaults): SystemDefaultsDraft {
   const limits: Record<string, PlanDraft['limits'][string]> = {};
-  for (const limit of defaults.limits) {
+  for (const limit of defaults.resources) {
+    if (!limit.isCustom) continue;
     limits[limit.resourceKey] = {
       mode: limit.mode,
       limitValue: limit.mode === 'limited' && limit.limitValue !== null ? String(limit.limitValue) : '',
@@ -168,12 +151,14 @@ export function systemDefaultsDraftFrom(defaults: SystemLimitDefaults): SystemDe
     };
   }
   const features: Record<string, PlanDraft['features'][string]> = {};
-  for (const feature of defaults.features) features[feature.featureKey] = feature.enabled ? 'on' : 'off';
+  for (const feature of defaults.features) {
+    if (feature.isCustom) features[feature.featureKey] = feature.enabled ? 'on' : 'off';
+  }
   return {
-    plan: { ...plan, limits, features },
-    warnPercent: String(defaults.warnPercent),
-    onTrialExpired: defaults.onTrialExpired,
-    fallbackPlanKey: defaults.fallbackPlanKey ?? '',
+    plan: { key: 'defaults', modules: [], name: 'defaults', description: '', status: 'active', limits, features },
+    warnPercent: String(defaults.settings.warnPercent),
+    onTrialExpired: defaults.settings.onTrialExpired,
+    fallbackPlanKey: defaults.settings.fallbackPlanKey ?? '',
   };
 }
 
@@ -185,13 +170,31 @@ export function validateSystemDefaultsDraft(draft: SystemDefaultsDraft): string 
   return null;
 }
 
-export function systemDefaultsDraftToRequest(draft: SystemDefaultsDraft): SaveSystemLimitDefaultsRequest {
+/**
+ * Thân `PUT /limits/defaults`: dòng có trong nháp thì ghi, dòng đang tuỳ chỉnh mà nháp bỏ trống thì `reset: true`
+ * (về hằng khởi tạo của danh mục). Dòng chưa từng tuỳ chỉnh và vẫn để trống thì không gửi.
+ */
+export function systemDefaultsDraftToRequest(draft: SystemDefaultsDraft, saved: PlatformLimitDefaults): SetPlatformLimitDefaultsRequest {
   const { limits, features } = planDraftToRequest(draft.plan);
+  const resources: NonNullable<SetPlatformLimitDefaultsRequest['resources']>[number][] = [...limits];
+  for (const row of saved.resources) {
+    if (row.isCustom && !limits.some((limit) => limit.resourceKey === row.resourceKey)) {
+      resources.push({ resourceKey: row.resourceKey, reset: true });
+    }
+  }
+  const featureRows: NonNullable<SetPlatformLimitDefaultsRequest['features']>[number][] = [...features];
+  for (const row of saved.features) {
+    if (row.isCustom && !features.some((feature) => feature.featureKey === row.featureKey)) {
+      featureRows.push({ featureKey: row.featureKey, reset: true });
+    }
+  }
   return {
-    limits,
-    features,
-    warnPercent: parseWarnPercent(draft.warnPercent) ?? 80,
-    onTrialExpired: draft.onTrialExpired,
-    fallbackPlanKey: draft.onTrialExpired === 'fallback_plan' ? draft.fallbackPlanKey || null : null,
+    resources,
+    features: featureRows,
+    settings: {
+      warnPercent: parseWarnPercent(draft.warnPercent) ?? 80,
+      onTrialExpired: draft.onTrialExpired,
+      fallbackPlanKey: draft.onTrialExpired === 'fallback_plan' ? draft.fallbackPlanKey || null : null,
+    },
   };
 }

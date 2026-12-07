@@ -1,5 +1,6 @@
 'use client';
 
+import type { PlanDetail } from '@enterprise-platform/contracts-tenancy';
 import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import type {
@@ -52,7 +53,6 @@ import {
   validateSubscription,
   expiresAtToDay,
   modulesToEnable,
-  type PlanWithModules,
   featureOverrideDiffers,
   limitOverrideDiffers,
   planValueText,
@@ -102,7 +102,7 @@ export function TenantLimitsPanel({
   modules: readonly ModuleAvailability[];
 }) {
   const [view, setView] = useState<TenantLimitsAdminView>();
-  const [plans, setPlans] = useState<PlanWithModules[]>([]);
+  const [plans, setPlans] = useState<PlanDetail[]>([]);
   const [loadError, setLoadError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string>();
@@ -202,7 +202,7 @@ export function TenantLimitsPanel({
         view={view}
       />
 
-      <TenantSettingsBlock plans={plans} tenantId={tenantId} />
+      <TenantSettingsBlock onSaved={afterSave} plans={plans} tenantId={tenantId} tenantView={view} />
 
       <SectionCard
         action={
@@ -242,7 +242,7 @@ export function TenantLimitsPanel({
         <EstimateBlock estimate={view.estimate} />
       </SectionCard>
 
-      <TenantContactBlock tenantId={tenantId} />
+      <TenantContactBlock onSaved={afterSave} tenantId={tenantId} tenantView={view} />
 
       {resetOpen ? (
         <ResetToPlanDialog
@@ -296,7 +296,7 @@ function SubscriptionBlock({
   onReset: () => void;
   tenantId: string;
   view: TenantLimitsAdminView;
-  plans: readonly PlanWithModules[];
+  plans: readonly PlanDetail[];
   modules: readonly ModuleAvailability[];
   onSaved: (message: string) => void;
 }) {

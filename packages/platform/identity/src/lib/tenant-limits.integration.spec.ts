@@ -6,6 +6,15 @@ import {
   TENANT_CORE_MIGRATIONS,
   tenantModuleMigrations,
 } from '@enterprise-platform/platform-entitlement/migrations';
+import {
+  hasLimitDefaultsShape,
+  hasLimitsAdminViewShape,
+  hasOwnLimitsShape,
+  hasPlanDetailShape,
+  hasSupportContactShape,
+  hasTenantSupportContactViewShape,
+  hasUsageOverviewShape,
+} from '@enterprise-platform/contracts-tenancy';
 import { ConflictException } from '@nestjs/common';
 import { PlanModulesService } from './plan-modules';
 import { TenantLimitGate } from './tenant-limit-gate';
@@ -475,6 +484,40 @@ integration('Hạn mức và tính năng theo tenant trên PostgreSQL thật (pl
       expect(tenant).toMatchObject({ planKey: 'full', subscriptionState: 'active' });
       expect(tenant?.resources.find((item) => item.resourceKey === 'active_users')).toMatchObject({ used: 3, mode: 'unlimited', state: 'unlimited' });
       expect(overview.tenants.every((item) => item.error === undefined)).toBe(true);
+    });
+  });
+
+  describe('hình dạng JSON giao diện super admin và công ty đọc', () => {
+    // Mọi phản hồi đi qua JSON như khi ra HTTP, rồi qua cùng hàm kiểm hình dạng mà giao diện dùng (contracts-tenancy).
+    const wire = <T>(value: T): unknown => JSON.parse(JSON.stringify(value));
+
+    it('GET tenants/:id/limits, limit-settings, support-contact của tenant', async () => {
+      const view = wire(await adminService.adminView(running));
+      expect(hasLimitsAdminViewShape(view)).toBe(true);
+      const after = wire(await adminService.setSettings(running, { warnPercent: 70, customLimitMessage: 'Liên hệ chị Lan' }, ACTOR));
+      expect(hasLimitsAdminViewShape(after)).toBe(true);
+      expect(after).toMatchObject({ warnPercent: 70, settingsOverride: { warnPercent: 70, customLimitMessage: 'Liên hệ chị Lan' } });
+      expect(hasLimitsAdminViewShape(wire(await adminService.clearSettings(running, ACTOR)))).toBe(true);
+      const contact = wire(await config.tenantContactView(running));
+      expect(hasTenantSupportContactViewShape(contact)).toBe(true);
+      expect(contact).toHaveProperty('override', null);
+    });
+
+    it('GET limits/defaults trả { resources, features, settings } (không phải limits)', async () => {
+      const defaults = wire(await config.defaults());
+      expect(hasLimitDefaultsShape(defaults)).toBe(true);
+      expect(defaults).not.toHaveProperty('limits');
+    });
+
+    it('GET plans, plans/modules, platform-settings/support-contact, usage-overview, tenant/limits', async () => {
+      const list = await plans.listPlans();
+      expect(list.length).toBeGreaterThan(0);
+      for (const plan of list) expect(hasPlanDetailShape(wire(plan))).toBe(true);
+      expect(Array.isArray(wire(await new PlanModulesService(platform, { enableModule: async () => undefined }).listModules()))).toBe(true);
+      expect(hasSupportContactShape(wire(await config.systemContact()))).toBe(true);
+      expect(hasUsageOverviewShape(wire(await new UsageOverviewService(platform, limits, usage, () => clock).overview()))).toBe(true);
+      expect(hasOwnLimitsShape(wire(await adminService.ownView(running, true)))).toBe(true);
+      expect(hasOwnLimitsShape(wire(await adminService.ownView(running, false)))).toBe(true);
     });
   });
 });

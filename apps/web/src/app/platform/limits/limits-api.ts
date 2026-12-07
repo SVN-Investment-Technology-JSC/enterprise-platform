@@ -1,23 +1,29 @@
 import { authFetch } from '@enterprise-platform/shared-ui';
-import type {
-  CreateTenantLimitAddonRequest,
-  SetTenantFeatureOverrideRequest,
-  SetTenantLimitOverrideRequest,
-  TenantLimitsAdminView,
-  TenantSummary,
-  TenantModuleEntitlement,
-  TenantEntitlementOverview,
+import {
+  hasLimitDefaultsShape,
+  hasLimitsAdminViewShape,
+  hasPlanDetailShape,
+  hasSupportContactShape,
+  hasTenantSupportContactViewShape,
+  hasUsageOverviewShape,
+  type ClearTenantOverridesResult,
+  type CreateTenantLimitAddonRequest,
+  type PlanDetail,
+  type PlanModuleOption,
+  type PlatformLimitDefaults,
+  type PlatformSupportContact,
+  type SavePlanRequest,
+  type SetPlatformLimitDefaultsRequest,
+  type SetPlatformSupportContactRequest,
+  type SetTenantFeatureOverrideRequest,
+  type SetTenantLimitOverrideRequest,
+  type SetTenantLimitSettingsRequest,
+  type SetTenantSubscriptionRequest,
+  type TenantLimitsAdminView,
+  type TenantSummary,
+  type TenantSupportContactView,
+  type UsageOverview,
 } from '@enterprise-platform/contracts-tenancy';
-import type { PlanWithModules, SavePlanRequestWithModules, SetTenantSubscriptionWithModules } from './limits-model';
-import type { PlatformSupportContact, SetPlatformSupportContactRequest } from './support-contact-model';
-import type { UsageOverview } from './usage-overview-model';
-import type {
-  SaveSystemLimitDefaultsRequest,
-  SystemLimitDefaults,
-  TenantContactView,
-  TenantPlanSettings,
-  TenantPlanSettingsView,
-} from './tenant-settings-model';
 
 /**
  * Gọi API super admin cho hạn mức, tính năng và gói dịch vụ (tiền tố `/api/platform/v1`). `authFetch` tự gắn CSRF
@@ -52,14 +58,27 @@ async function request<T>(path: string, init: RequestInit | undefined, fallback:
   return payload as T;
 }
 
+/** Phản hồi sai hình dạng (thiếu trường bắt buộc) thì báo lỗi rõ ràng thay vì để giao diện sập khi đọc. */
+function malformed(what: string): Error {
+  return new Error(`Máy chủ trả dữ liệu không đúng định dạng (${what}). Hãy thử lại hoặc báo quản trị hệ thống.`);
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
 function json(method: 'PUT' | 'POST', body: unknown): RequestInit {
   return { method, body: JSON.stringify(body) };
 }
 
 const tenantPath = (tenantId: string) => `/tenants/${encodeURIComponent(tenantId)}`;
 
-export function fetchTenantLimits(tenantId: string): Promise<TenantLimitsAdminView> {
-  return request(`${tenantPath(tenantId)}/limits`, undefined, 'Không tải được hạn mức của tenant.');
+/** Kiểm tra các trường giao diện đọc trực tiếp của `TenantLimitsAdminView`. */
+export function assertLimitsView(view: unknown): TenantLimitsAdminView {
+  if (!hasLimitsAdminViewShape(view)) throw malformed('hạn mức của tenant');
+  return view;
+}
+
+export async function fetchTenantLimits(tenantId: string): Promise<TenantLimitsAdminView> {
+  return assertLimitsView(await request<unknown>(`${tenantPath(tenantId)}/limits`, undefined, 'Không tải được hạn mức của tenant.'));
 }
 
 export function putTenantLimit(
@@ -114,100 +133,99 @@ export function deleteTenantAddon(tenantId: string, addonId: string): Promise<un
   );
 }
 
-export function putTenantSubscription(tenantId: string, body: SetTenantSubscriptionWithModules): Promise<unknown> {
+export function putTenantSubscription(tenantId: string, body: SetTenantSubscriptionRequest): Promise<TenantLimitsAdminView> {
   return request(`${tenantPath(tenantId)}/subscription`, json('PUT', body), 'Không lưu được gói dịch vụ.');
 }
 
-/** `GET /plans` có thể trả mảng trực tiếp hoặc `{ plans: [...] }`; chấp nhận cả hai. */
-export async function fetchPlans(): Promise<PlanWithModules[]> {
-  const payload = await request<PlanWithModules[] | { plans?: PlanWithModules[] }>('/plans', undefined, 'Không tải được danh sách gói.');
-  if (Array.isArray(payload)) return payload;
-  return Array.isArray(payload?.plans) ? payload.plans : [];
+function assertPlan(plan: unknown): PlanDetail {
+  if (!hasPlanDetailShape(plan)) throw malformed('gói dịch vụ');
+  return plan;
 }
 
-/** `POST/PUT` trả `PlanDetail` (hoặc `{ plan }`); trả về gói đã lưu. */
-export async function savePlan(planId: string | null, body: SavePlanRequestWithModules): Promise<PlanWithModules> {
-  const payload = await request<PlanWithModules | { plan?: PlanWithModules }>(
+/** `GET /plans` trả `{ plans: PlanDetail[] }`. */
+export async function fetchPlans(): Promise<PlanDetail[]> {
+  const payload = await request<{ plans?: PlanDetail[] }>('/plans', undefined, 'Không tải được danh sách gói.');
+  if (!isObject(payload) || !Array.isArray(payload.plans)) throw malformed('danh sách gói');
+  return payload.plans.map(assertPlan);
+}
+
+/** `POST /plans` và `PUT /plans/:planId` trả `{ plan: PlanDetail }`; trả về gói đã lưu. */
+export async function savePlan(planId: string | null, body: SavePlanRequest): Promise<PlanDetail> {
+  const payload = await request<{ plan?: PlanDetail }>(
     planId ? `/plans/${encodeURIComponent(planId)}` : '/plans',
     json(planId ? 'PUT' : 'POST', body),
     'Không lưu được gói dịch vụ.',
   );
-  return 'plan' in (payload as object) && (payload as { plan?: PlanWithModules }).plan
-    ? (payload as { plan: PlanWithModules }).plan
-    : (payload as PlanWithModules);
+  if (!isObject(payload) || !isObject(payload.plan)) throw malformed('gói đã lưu');
+  return assertPlan(payload.plan);
 }
 
-export function fetchSupportContact(): Promise<PlatformSupportContact> {
-  return request('/platform-settings/support-contact', undefined, 'Không tải được thông tin liên hệ.');
+function assertContact(payload: unknown): PlatformSupportContact {
+  if (!hasSupportContactShape(payload)) throw malformed('thông tin liên hệ');
+  return payload;
 }
 
-export function saveSupportContact(body: SetPlatformSupportContactRequest): Promise<PlatformSupportContact> {
-  return request('/platform-settings/support-contact', json('PUT', body), 'Không lưu được thông tin liên hệ.');
+export async function fetchSupportContact(): Promise<PlatformSupportContact> {
+  return assertContact(await request<unknown>('/platform-settings/support-contact', undefined, 'Không tải được thông tin liên hệ.'));
 }
 
-/* Giả định đường dẫn theo yêu cầu của chủ sản phẩm; đổi tại đây khi backend chốt. */
-
-export function fetchSystemDefaults(): Promise<SystemLimitDefaults> {
-  return request('/limits/defaults', undefined, 'Không tải được mặc định hệ thống.');
+export async function saveSupportContact(body: SetPlatformSupportContactRequest): Promise<PlatformSupportContact> {
+  return assertContact(await request<unknown>('/platform-settings/support-contact', json('PUT', body), 'Không lưu được thông tin liên hệ.'));
 }
 
-export function saveSystemDefaults(body: SaveSystemLimitDefaultsRequest): Promise<SystemLimitDefaults> {
-  return request('/limits/defaults', json('PUT', body), 'Không lưu được mặc định hệ thống.');
+function assertDefaults(payload: unknown): PlatformLimitDefaults {
+  if (!hasLimitDefaultsShape(payload)) throw malformed('mặc định hệ thống');
+  return payload;
 }
 
-export function fetchTenantSettings(tenantId: string): Promise<TenantPlanSettingsView> {
-  return request(`${tenantPath(tenantId)}/plan-settings`, undefined, 'Không tải được cài đặt gói của tenant.');
+export async function fetchSystemDefaults(): Promise<PlatformLimitDefaults> {
+  return assertDefaults(await request<unknown>('/limits/defaults', undefined, 'Không tải được mặc định hệ thống.'));
 }
 
-export function saveTenantSettings(tenantId: string, body: TenantPlanSettings): Promise<TenantPlanSettingsView> {
-  return request(`${tenantPath(tenantId)}/plan-settings`, json('PUT', body), 'Không lưu được cài đặt gói.');
+export async function saveSystemDefaults(body: SetPlatformLimitDefaultsRequest): Promise<PlatformLimitDefaults> {
+  return assertDefaults(await request<unknown>('/limits/defaults', json('PUT', body), 'Không lưu được mặc định hệ thống.'));
 }
 
-export function fetchTenantContact(tenantId: string): Promise<TenantContactView> {
-  return request(`${tenantPath(tenantId)}/support-contact`, undefined, 'Không tải được liên hệ riêng của tenant.');
+/** `PUT /tenants/:id/limit-settings` (sửa từng phần) trả lại `TenantLimitsAdminView`. Không có GET riêng: đọc từ `fetchTenantLimits`. */
+export async function saveTenantSettings(tenantId: string, body: SetTenantLimitSettingsRequest): Promise<TenantLimitsAdminView> {
+  return assertLimitsView(await request<unknown>(`${tenantPath(tenantId)}/limit-settings`, json('PUT', body), 'Không lưu được cài đặt gói.'));
 }
 
-export function saveTenantContact(tenantId: string, body: SetPlatformSupportContactRequest): Promise<TenantContactView> {
-  return request(`${tenantPath(tenantId)}/support-contact`, json('PUT', body), 'Không lưu được liên hệ riêng.');
+function assertTenantContact(payload: unknown): TenantSupportContactView {
+  if (!hasTenantSupportContactViewShape(payload)) throw malformed('liên hệ riêng của tenant');
+  return payload;
 }
 
-export function deleteTenantContact(tenantId: string): Promise<unknown> {
-  return request(`${tenantPath(tenantId)}/support-contact`, { method: 'DELETE' }, 'Không bỏ được liên hệ riêng.');
+export async function saveTenantContact(tenantId: string, body: SetPlatformSupportContactRequest): Promise<TenantSupportContactView> {
+  return assertTenantContact(
+    await request<unknown>(`${tenantPath(tenantId)}/support-contact`, json('PUT', body), 'Không lưu được liên hệ riêng.'),
+  );
 }
 
-export function fetchUsageOverview(month: string): Promise<UsageOverview> {
-  return request(`/usage-overview?month=${encodeURIComponent(month)}`, undefined, 'Không tải được số liệu tổng hợp.');
+export async function deleteTenantContact(tenantId: string): Promise<TenantSupportContactView> {
+  return assertTenantContact(
+    await request<unknown>(`${tenantPath(tenantId)}/support-contact`, { method: 'DELETE' }, 'Không bỏ được liên hệ riêng.'),
+  );
 }
 
-/** Phân hệ của hệ thống (tên, mô tả, icon), cùng nguồn với trang quản lý module của tenant. */
-export interface ModuleOption {
-  readonly key: string;
-  readonly name: string;
-  readonly description: string;
+/** `DELETE /tenants/:id/overrides`: xoá mọi ghi đè hạn mức và tính năng của tenant trong một lần. */
+export function clearTenantOverrides(tenantId: string): Promise<ClearTenantOverridesResult> {
+  return request(`${tenantPath(tenantId)}/overrides`, { method: 'DELETE' }, 'Không đặt lại được theo gói.');
 }
 
-/**
- * Danh sách phân hệ thật của hệ thống. Ưu tiên `GET /modules` (registry, backend chưa có thì 404); không có thì lấy từ
- * trang quản lý module của tenant đầu tiên (`GET /tenants/:id/modules` luôn liệt kê đủ phân hệ của hệ thống).
- */
+export async function fetchUsageOverview(month: string): Promise<UsageOverview> {
+  const payload = await request<unknown>(`/usage-overview?month=${encodeURIComponent(month)}`, undefined, 'Không tải được số liệu tổng hợp.');
+  if (!hasUsageOverviewShape(payload)) throw malformed('số liệu tổng hợp');
+  return payload;
+}
+
+/** Phân hệ đang hoạt động trong registry để chọn cho gói: `GET /plans/modules` trả `{ modules: PlanModuleOption[] }`. */
+export type ModuleOption = PlanModuleOption;
+
 export async function fetchModuleRegistry(): Promise<ModuleOption[]> {
-  const toOption = (module: Pick<TenantModuleEntitlement, 'key' | 'name' | 'description'>): ModuleOption => ({
-    key: module.key,
-    name: module.name,
-    description: module.description ?? '',
-  });
-  try {
-    const payload = await request<{ modules?: TenantModuleEntitlement[] } | TenantModuleEntitlement[]>('/modules', undefined, '');
-    const list = Array.isArray(payload) ? payload : payload.modules;
-    if (Array.isArray(list) && list.length > 0) return list.map(toOption);
-  } catch {
-    // Chưa có registry: dùng nguồn dự phòng bên dưới.
-  }
-  const tenants = await request<{ tenants?: TenantSummary[] }>('/tenants', undefined, 'Không tải được danh sách phân hệ.');
-  const first = tenants.tenants?.[0];
-  if (!first) return [];
-  const overview = await request<TenantEntitlementOverview>(`${tenantPath(first.id)}/modules`, undefined, 'Không tải được danh sách phân hệ.');
-  return overview.modules.map(toOption);
+  const payload = await request<{ modules?: PlanModuleOption[] }>('/plans/modules', undefined, 'Không tải được danh sách phân hệ.');
+  if (!isObject(payload) || !Array.isArray(payload.modules)) throw malformed('danh sách phân hệ');
+  return payload.modules;
 }
 
 export interface PlanTenantView {
@@ -221,7 +239,9 @@ export interface PlanTenantView {
  * tenant rồi xem hạn mức từng tenant (song song, tối đa 4 yêu cầu cùng lúc).
  */
 export async function fetchPlanTenants(planKey: string): Promise<PlanTenantView[]> {
-  const { tenants = [] } = await request<{ tenants?: TenantSummary[] }>('/tenants', undefined, 'Không tải được danh sách tenant.');
+  const payload = await request<{ tenants?: TenantSummary[] }>('/tenants', undefined, 'Không tải được danh sách tenant.');
+  if (!isObject(payload) || !Array.isArray(payload.tenants)) throw malformed('danh sách tenant');
+  const tenants = payload.tenants;
   const result: PlanTenantView[] = [];
   let next = 0;
   const worker = async () => {

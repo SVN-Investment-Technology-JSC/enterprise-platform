@@ -1,4 +1,4 @@
-import type { TenantFeatureRow, TenantLimitRow } from '@enterprise-platform/contracts-tenancy';
+import type { PlanDetail, PlatformLimitDefaults, TenantFeatureRow, TenantLimitRow } from '@enterprise-platform/contracts-tenancy';
 import {
   applyPlanTemplate,
   duplicatePlanDraft,
@@ -15,7 +15,6 @@ import {
   subscriptionToRequest,
   validatePlanDraft,
   validatePlanKey,
-  type PlanWithModules,
 } from './limits-model';
 import {
   describeTrialExpired,
@@ -80,8 +79,9 @@ describe('mẫu gói và nhân bản', () => {
   });
 
   it('nhân bản đổi tên, bỏ mã, giữ hạn mức và phân hệ', () => {
-    const plan: PlanWithModules = {
+    const plan: PlanDetail = {
       id: 'p', key: 'goi-a', name: 'Gói A', description: null, version: 3, status: 'archived', tenantCount: 4,
+      unlimitedByDefault: false,
       modules: ['workspace'],
       limits: [{ resourceKey: 'active_users', mode: 'limited', limitValue: 7, enforcement: 'hard', overageUnitPrice: null }],
       features: [],
@@ -160,10 +160,10 @@ describe('ghi đè khác gói và đặt lại', () => {
 });
 
 describe('gán gói kèm phân hệ', () => {
-  it('chỉ gửi enablePlanModules khi chọn gói và tích chọn', () => {
-    expect(subscriptionToRequest('a', '', false)).not.toHaveProperty('enablePlanModules');
-    expect(subscriptionToRequest('a', '', true)).toHaveProperty('enablePlanModules', true);
-    expect(subscriptionToRequest('', '', true)).not.toHaveProperty('enablePlanModules');
+  it('chỉ gửi enableModules khi chọn gói và tích chọn', () => {
+    expect(subscriptionToRequest('a', '', false)).not.toHaveProperty('enableModules');
+    expect(subscriptionToRequest('a', '', true)).toHaveProperty('enableModules', true);
+    expect(subscriptionToRequest('', '', true)).not.toHaveProperty('enableModules');
   });
 
   it('chỉ liệt kê phân hệ tenant chưa có, không có việc thu hồi', () => {
@@ -197,14 +197,30 @@ describe('cài đặt gói theo tenant', () => {
   });
 
   it('mặc định hệ thống đi vòng giữa nháp và thân yêu cầu', () => {
-    const draft = systemDefaultsDraftFrom({
-      warnPercent: 80, onTrialExpired: 'warn', fallbackPlanKey: null,
-      limits: [{ resourceKey: 'storage_gb', mode: 'limited', limitValue: 50, enforcement: 'hard', overageUnitPrice: null }],
-      features: [{ featureKey: 'feature.video_call', enabled: true }],
-    });
-    const request = systemDefaultsDraftToRequest(draft);
-    expect(request).toMatchObject({ warnPercent: 80, onTrialExpired: 'warn', fallbackPlanKey: null });
-    expect(request.limits).toEqual([{ resourceKey: 'storage_gb', mode: 'limited', limitValue: 50, enforcement: 'hard', overageUnitPrice: null }]);
+    const defaults: PlatformLimitDefaults = {
+      resources: [
+        { resourceKey: 'storage_gb', mode: 'limited', limitValue: 50, enforcement: 'hard', overageUnitPrice: null, isCustom: true, updatedAt: '2026-12-01T00:00:00.000Z' },
+        { resourceKey: 'active_users', mode: 'unlimited', limitValue: null, enforcement: 'hard', overageUnitPrice: null, isCustom: false, updatedAt: null },
+        { resourceKey: 'projects_total', mode: 'limited', limitValue: 9, enforcement: 'hard', overageUnitPrice: null, isCustom: true, updatedAt: '2026-12-01T00:00:00.000Z' },
+      ],
+      features: [
+        { featureKey: 'feature.video_call', enabled: true, isCustom: true, updatedAt: '2026-12-01T00:00:00.000Z' },
+        { featureKey: 'feature.data_export', enabled: true, isCustom: false, updatedAt: null },
+      ],
+      settings: { warnPercent: 80, onTrialExpired: 'warn', fallbackPlanKey: null, isCustom: false, updatedAt: null },
+    };
+    const draft = systemDefaultsDraftFrom(defaults);
+    // Chỉ dòng tuỳ chỉnh (isCustom) vào nháp.
+    expect(Object.keys(draft.plan.limits).sort()).toEqual(['projects_total', 'storage_gb']);
+    expect(Object.keys(draft.plan.features)).toEqual(['feature.video_call']);
+    // Bỏ trống một dòng đang tuỳ chỉnh thì gửi reset; dòng không tuỳ chỉnh và để trống thì không gửi.
+    const cleared = { ...draft, plan: { ...draft.plan, limits: { storage_gb: draft.plan.limits['storage_gb'] } } };
+    const request = systemDefaultsDraftToRequest(cleared, defaults);
+    expect(request.settings).toEqual({ warnPercent: 80, onTrialExpired: 'warn', fallbackPlanKey: null });
+    expect(request.resources).toEqual([
+      { resourceKey: 'storage_gb', mode: 'limited', limitValue: 50, enforcement: 'hard', overageUnitPrice: null },
+      { resourceKey: 'projects_total', reset: true },
+    ]);
     expect(request.features).toEqual([{ featureKey: 'feature.video_call', enabled: true }]);
   });
 });

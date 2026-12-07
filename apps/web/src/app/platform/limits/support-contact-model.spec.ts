@@ -18,7 +18,9 @@ const NOW = new Date('2026-12-07T05:00:00Z');
 describe('kiểm thông tin liên hệ', () => {
   it('số điện thoại', () => {
     expect(isValidPhone('0901 234 567')).toBe(true);
-    expect(isValidPhone('+84 (90) 123-4567')).toBe(true);
+    expect(isValidPhone('+84 90 123-4567')).toBe(true);
+    // Backend không nhận ngoặc đơn.
+    expect(isValidPhone('+84 (90) 123-4567')).toBe(false);
     expect(isValidPhone('12345')).toBe(false);
     expect(isValidPhone('09012345abc')).toBe(false);
   });

@@ -1,23 +1,12 @@
 /**
- * Thông tin liên hệ quản trị nền tảng (một bộ chung cho mọi tenant) và trạng thái gói dùng thử. Hình dạng khớp với
- * `PlatformSupportContact` và `SubscriptionState` backend đang thêm vào `tenant-limits-catalog.ts`; khai báo tại đây tới
- * khi nhánh backend được gộp, lúc đó đổi sang import từ `@enterprise-platform/contracts-tenancy`.
+ * Thông tin liên hệ quản trị nền tảng (một bộ chung cho mọi tenant) và trạng thái gói dùng thử. Kiểu dữ liệu lấy từ
+ * hợp đồng `@enterprise-platform/contracts-tenancy` để trình biên dịch bắt lệch với backend.
  */
-
-export interface PlatformSupportContact {
-  readonly displayName: string | null;
-  readonly phone: string | null;
-  readonly email: string | null;
-  readonly zalo: string | null;
-  readonly website: string | null;
-  readonly workingHours: string | null;
-  readonly message: string | null;
-  readonly updatedAt: string | null;
-}
-
-export type SetPlatformSupportContactRequest = Partial<Omit<PlatformSupportContact, 'updatedAt'>>;
-
-export type SubscriptionState = 'none' | 'active' | 'trial' | 'trial_expired';
+import type {
+  PlatformSupportContact,
+  SetPlatformSupportContactRequest,
+  SubscriptionState,
+} from '@enterprise-platform/contracts-tenancy';
 
 export const CONTACT_FIELDS = ['displayName', 'phone', 'email', 'zalo', 'website', 'workingHours', 'message'] as const;
 export type ContactField = (typeof CONTACT_FIELDS)[number];
@@ -57,9 +46,9 @@ export function sameContactDraft(a: SupportContactDraft, b: SupportContactDraft)
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-/** Số điện thoại Việt Nam hoặc quốc tế: cho phép +, khoảng trắng, dấu chấm, gạch ngang, ngoặc; 8 đến 15 chữ số. */
+/** Số điện thoại: chỉ chữ số, +, khoảng trắng, dấu chấm, gạch ngang (như backend, không nhận ngoặc); 8 đến 15 chữ số. */
 export function isValidPhone(value: string): boolean {
-  if (!/^\+?[\d\s().-]+$/.test(value)) return false;
+  if (!/^\+?[\d\s.-]+$/.test(value)) return false;
   const digits = value.replace(/\D/g, '');
   return digits.length >= 8 && digits.length <= 15;
 }

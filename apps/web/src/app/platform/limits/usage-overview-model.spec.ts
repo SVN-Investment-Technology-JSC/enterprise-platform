@@ -10,11 +10,12 @@ import {
   type UsageOverviewTenant,
 } from './usage-overview-model';
 
-function tenant(patch: Partial<UsageOverviewTenant> & { id: string }): UsageOverviewTenant {
+function tenant({ id, ...patch }: Partial<UsageOverviewTenant> & { id: string }): UsageOverviewTenant {
   return {
-    tenantId: patch.id,
-    slug: patch.id,
-    name: patch.name ?? `Công ty ${patch.id}`,
+    tenantId: id,
+    slug: id,
+    status: 'active',
+    name: patch.name ?? `Công ty ${id}`,
     planKey: 'a',
     planName: 'Gói A',
     subscriptionState: 'active',
@@ -31,12 +32,12 @@ const tenants: UsageOverviewTenant[] = [
     id: 't1',
     name: 'Savina',
     resources: [
-      { resourceKey: 'active_users', used: 12, limitValue: 10, mode: 'limited', state: 'exceeded' },
-      { resourceKey: 'storage_gb', used: 40, limitValue: 50, mode: 'limited', state: 'warning' },
+      { resourceKey: 'active_users', used: 12, overage: 2, limitValue: 10, mode: 'limited', state: 'exceeded' },
+      { resourceKey: 'storage_gb', used: 40, overage: 0, limitValue: 50, mode: 'limited', state: 'warning' },
     ],
     estimate: { periodKey: '2026-12', currency: 'VND', addonTotal: 250000, overageTotal: 100000, total: 350000, lines: [] },
   }),
-  tenant({ id: 't2', name: 'An Phát', subscriptionState: 'trial', daysLeft: 5, resources: [{ resourceKey: 'active_users', used: 3, limitValue: 10, mode: 'limited', state: 'ok' }] }),
+  tenant({ id: 't2', name: 'An Phát', subscriptionState: 'trial', daysLeft: 5, resources: [{ resourceKey: 'active_users', used: 3, overage: 0, limitValue: 10, mode: 'limited', state: 'ok' }] }),
   tenant({ id: 't3', name: 'Khởi Nghiệp', subscriptionState: 'trial', daysLeft: 30 }),
   tenant({ id: 't4', name: 'Cũ', subscriptionState: 'trial_expired', planName: null }),
 ];

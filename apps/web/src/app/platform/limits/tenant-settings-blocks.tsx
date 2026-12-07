@@ -1,17 +1,16 @@
 'use client';
 
 import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
-import type { PlanDetail, TenantFeatureRow, TenantLimitRow } from '@enterprise-platform/contracts-tenancy';
+import type { PlanDetail, PlatformLimitSettings, PlatformSupportContact, TenantFeatureRow, TenantLimitRow, TenantLimitsAdminView } from '@enterprise-platform/contracts-tenancy';
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import {
+  clearTenantOverrides,
   deleteTenantContact,
-  deleteTenantFeature,
-  deleteTenantLimit,
-  fetchTenantContact,
-  fetchTenantSettings,
+  fetchSupportContact,
+  fetchSystemDefaults,
   saveTenantContact,
   saveTenantSettings,
 } from './limits-api';
@@ -48,8 +47,7 @@ import {
   TRIAL_EXPIRED_HINTS,
   TRIAL_EXPIRED_LABELS,
   validateSettingsDraft,
-  type TenantContactView,
-  type TenantPlanSettingsView,
+  tenantSettingsViewFrom,
   type TenantSettingsDraft,
   type TrialExpiredDraft,
 } from './tenant-settings-model';
@@ -81,9 +79,20 @@ function InheritLine({ text, source }: { text: string; source: 'override' | 'sys
 
 /* ----------------------------------------------------------- cài đặt gói */
 
-export function TenantSettingsBlock({ tenantId, plans }: { tenantId: string; plans: readonly PlanDetail[] }) {
-  const [view, setView] = useState<TenantPlanSettingsView>();
-  const [draft, setDraft] = useState<TenantSettingsDraft>(settingsDraftFrom(null));
+export function TenantSettingsBlock({
+  tenantId,
+  plans,
+  tenantView,
+  onSaved,
+}: {
+  tenantId: string;
+  plans: readonly PlanDetail[];
+  /** Hạn mức của tenant (đã tải ở tab); chứa `settingsOverride` và giá trị hiệu lực. */
+  tenantView: TenantLimitsAdminView;
+  onSaved: (message: string) => void;
+}) {
+  const [systemSettings, setSystem] = useState<PlatformLimitSettings>();
+  const [draft, setDraft] = useState<TenantSettingsDraft>(settingsDraftFrom(tenantView.settingsOverride));
   const [loadError, setLoadError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -92,18 +101,21 @@ export function TenantSettingsBlock({ tenantId, plans }: { tenantId: string; pla
   const load = useCallback(async () => {
     setLoadError(undefined);
     try {
-      const next = await fetchTenantSettings(tenantId);
-      setView(next);
-      setDraft(settingsDraftFrom(next.override));
+      setSystem((await fetchSystemDefaults()).settings);
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : 'Không tải được cài đặt gói.');
     }
-  }, [tenantId]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    setDraft(settingsDraftFrom(tenantView.settingsOverride));
+  }, [tenantView]);
+
+  const view = useMemo(() => (systemSettings ? tenantSettingsViewFrom(tenantView, systemSettings) : undefined), [tenantView, systemSettings]);
   const initial = useMemo(() => settingsDraftFrom(view?.override), [view]);
   const planName = useCallback((key: string) => plans.find((plan) => plan.key === key)?.name ?? key, [plans]);
   const planOptions = useMemo(
@@ -151,10 +163,9 @@ export function TenantSettingsBlock({ tenantId, plans }: { tenantId: string; pla
     setSaving(true);
     setError(undefined);
     try {
-      const next = await saveTenantSettings(tenantId, settingsDraftToRequest(draft));
-      setView(next);
-      setDraft(settingsDraftFrom(next.override));
+      await saveTenantSettings(tenantId, settingsDraftToRequest(draft));
       setNotice('Đã lưu cài đặt gói của tenant.');
+      onSaved('Đã lưu cài đặt gói của tenant.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không lưu được cài đặt gói.');
     } finally {
@@ -244,9 +255,22 @@ export function TenantSettingsBlock({ tenantId, plans }: { tenantId: string; pla
 
 /* --------------------------------------------------------- liên hệ riêng */
 
-export function TenantContactBlock({ tenantId }: { tenantId: string }) {
-  const [view, setView] = useState<TenantContactView>();
-  const [draft, setDraft] = useState<SupportContactDraft>(contactDraftFrom(null));
+export function TenantContactBlock({
+  tenantId,
+  tenantView,
+  onSaved,
+}: {
+  tenantId: string;
+  /** Hạn mức của tenant (đã tải ở tab); chứa `supportContactOverride` và bản đã gộp `supportContact`. */
+  tenantView: TenantLimitsAdminView;
+  onSaved: (message: string) => void;
+}) {
+  const [systemContact, setSystemContact] = useState<PlatformSupportContact>();
+  const view = useMemo(
+    () => (systemContact ? { override: tenantView.supportContactOverride, system: systemContact } : undefined),
+    [tenantView, systemContact],
+  );
+  const [draft, setDraft] = useState<SupportContactDraft>(contactDraftFrom(tenantView.supportContactOverride));
   const [loadError, setLoadError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -256,17 +280,19 @@ export function TenantContactBlock({ tenantId }: { tenantId: string }) {
   const load = useCallback(async () => {
     setLoadError(undefined);
     try {
-      const next = await fetchTenantContact(tenantId);
-      setView(next);
-      setDraft(contactDraftFrom(next.override));
+      setSystemContact(await fetchSupportContact());
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : 'Không tải được liên hệ riêng.');
     }
-  }, [tenantId]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setDraft(contactDraftFrom(tenantView.supportContactOverride));
+  }, [tenantView]);
 
   const initial = useMemo(() => contactDraftFrom(view?.override), [view]);
   const errors = useMemo(() => validateContactDraft(draft), [draft]);
@@ -314,11 +340,10 @@ export function TenantContactBlock({ tenantId }: { tenantId: string }) {
     setSaving(true);
     setError(undefined);
     try {
-      const next = await saveTenantContact(tenantId, contactDraftToRequest(draft));
-      setView(next);
-      setDraft(contactDraftFrom(next.override));
+      await saveTenantContact(tenantId, contactDraftToRequest(draft));
       setTouched(false);
       setNotice('Đã lưu liên hệ riêng của tenant.');
+      onSaved('Đã lưu liên hệ riêng của tenant.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không lưu được liên hệ riêng.');
     } finally {
@@ -331,8 +356,8 @@ export function TenantContactBlock({ tenantId }: { tenantId: string }) {
     setError(undefined);
     try {
       await deleteTenantContact(tenantId);
-      await load();
       setNotice('Tenant đã quay về dùng thông tin liên hệ của hệ thống.');
+      onSaved('Tenant đã quay về dùng thông tin liên hệ của hệ thống.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không bỏ được liên hệ riêng.');
     } finally {
@@ -419,16 +444,12 @@ export function ResetToPlanDialog({
   async function run() {
     setBusy(true);
     setError(undefined);
-    let done = 0;
     try {
-      for (const item of overrides) {
-        if (item.kind === 'limit') await deleteTenantLimit(tenantId, item.key);
-        else await deleteTenantFeature(tenantId, item.key);
-        done += 1;
-      }
+      const result = await clearTenantOverrides(tenantId);
+      const done = (result.removedLimits?.length ?? 0) + (result.removedFeatures?.length ?? 0);
       onDone(`Đã xoá ${done} ghi đè, tenant dùng đúng theo gói.`);
     } catch (cause) {
-      setError(`${done > 0 ? `Đã xoá ${done}/${overrides.length} ghi đè. ` : ''}${cause instanceof Error ? cause.message : 'Không đặt lại được.'}`);
+      setError(cause instanceof Error ? cause.message : 'Không đặt lại được.');
       setBusy(false);
     }
   }

@@ -1,37 +1,15 @@
 /**
  * Dữ liệu tổng hợp cho trang "Phí dịch vụ" và "Sử dụng & cảnh báo" của super admin, từ
- * `GET /api/platform/v1/usage-overview?month=YYYY-MM`. Hình dạng là GIẢ ĐỊNH theo yêu cầu chủ sản phẩm; khi backend chốt trong
- * `tenant-limits-catalog.ts` thì đổi các kiểu dưới đây sang import từ `@enterprise-platform/contracts-tenancy`.
+ * `GET /api/platform/v1/usage-overview?month=YYYY-MM`. Kiểu dữ liệu lấy từ hợp đồng `@enterprise-platform/contracts-tenancy`.
  */
-import type { LimitMode, TenantBillingEstimate, TenantLimitUsage } from '@enterprise-platform/contracts-tenancy';
+import type {
+  SubscriptionState,
+  UsageOverview,
+  UsageOverviewTenant,
+} from '@enterprise-platform/contracts-tenancy';
 import { limitResource } from '@enterprise-platform/contracts-tenancy';
-import type { SubscriptionState } from './support-contact-model';
 
-export interface UsageOverviewResource {
-  readonly resourceKey: string;
-  readonly used: number;
-  readonly limitValue: number | null;
-  readonly mode: LimitMode;
-  readonly state: TenantLimitUsage['state'];
-}
-
-export interface UsageOverviewTenant {
-  readonly tenantId: string;
-  readonly slug: string;
-  readonly name: string;
-  readonly planKey: string | null;
-  readonly planName: string | null;
-  readonly subscriptionState: SubscriptionState;
-  readonly trialEndsAt: string | null;
-  readonly daysLeft: number | null;
-  readonly resources: readonly UsageOverviewResource[];
-  readonly estimate: TenantBillingEstimate;
-}
-
-export interface UsageOverview {
-  readonly periodKey: string;
-  readonly tenants: readonly UsageOverviewTenant[];
-}
+export type { UsageOverview, UsageOverviewTenant };
 
 /* ------------------------------------------------------------------ tháng */
 
