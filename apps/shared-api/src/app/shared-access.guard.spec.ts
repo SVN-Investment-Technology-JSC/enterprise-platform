@@ -223,7 +223,8 @@ describe('SharedAccessGuard route đọc sẵn của Trợ lý', () => {
   it('token nội bộ chung không mở được route đọc sẵn', async () => {
     for (const path of [INDEX_PATH, '/api/shared/v1/internal/assistant-index/folders', '/api/shared/V1/Internal/Assistant-Index/folders']) {
       const { guard, context, register } = setup({ 'x-service-token': 'chung', 'x-tenant-id': 't1' }, path);
-      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
+      // Phải bị chặn ở nhánh đọc sẵn (sai token), không phải ở nhánh người dùng (thiếu phiên), kể cả khi viết hoa.
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401, response: { code: 'SERVICE_IDENTITY_INVALID' } });
       expect(register).not.toHaveBeenCalled();
     }
   });
