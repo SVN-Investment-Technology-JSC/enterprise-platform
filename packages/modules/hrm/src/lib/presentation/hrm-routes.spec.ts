@@ -42,6 +42,19 @@ describe('HRM HTTP route registration after integration', () => {
     expect(routes).toContain('GET v1/me/leave-balances');
     expect(routes).toContain('GET v1/me/comp-off');
   });
+  it('exposes the post-approval edit endpoints (edit, preview, capability, history, settings)', () => {
+    const routes = registeredRoutes();
+    expect(routes).toEqual(
+      expect.arrayContaining([
+        'POST v1/requests/:kind/:id/edit-approved',
+        'POST v1/requests/:kind/:id/edit-approved/preview',
+        'GET v1/requests/:kind/:id/edit-approved/capability',
+        'GET v1/requests/:kind/:id/edit-approved/history',
+        'GET v1/post-approval-edit-settings',
+        'PUT v1/post-approval-edit-settings',
+      ]),
+    );
+  });
   it('keeps one handler per method and route', () => {
     const routes = registeredRoutes();
     expect(routes.filter((route, i) => routes.indexOf(route) !== i)).toEqual([]);

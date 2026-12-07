@@ -8,6 +8,9 @@ import { actingAllowsDecision, directActingIndex, directApproverIndex, withDirec
 import { HrmApiError, hrmFetch, hrmEmployeeOptions } from '../hrm-api';
 import { newUuid } from '../hrm-uuid';
 import { reviseHrmRequest } from '../hrm-request-revise-api';
+import { editApprovedRequest, postApprovalCapability, previewPostApprovalEdit } from '../hrm-post-approval-api';
+import { postApprovalKindOf, showEditApproved, versionOfRow } from '../post-approval-edit-model';
+import { RequestRevisionDialog } from '../ui/request-revision-dialog';
 import {
   approvalKindFromType,
   approvalListPath,
@@ -42,6 +45,7 @@ import {
   normalizeTab,
   pageOf,
   reasonColumns,
+  rowKindLabel,
   type ActionAbility,
   type ApprovalFilter,
   type Link,
@@ -88,6 +92,8 @@ function ApprovalsContent() {
     [sort, setSort] = useState<ApprovalSortState | null>(null),
     [noteDirty, setNoteDirty] = useState(false),
     [autoRevise, setAutoRevise] = useState(false),
+    [editingApproved, setEditingApproved] = useState<Row | null>(null),
+    [editBlocked, setEditBlocked] = useState<string | null>(null),
     [page, setPage] = useState(1),
     [detailKey, setDetailKey] = useState(''),
     [busy, setBusy] = useState(false),
@@ -500,6 +506,22 @@ function ApprovalsContent() {
   const emptyText =
     filter.tab === 'MINE' && !filtering ? 'Không có đơn nào cần bạn duyệt' : 'Không có đơn nào khớp bộ lọc.';
   const refresh = () => void load().catch((e) => setError(e.message));
+  const canEditApproved = (r: Row) =>
+    showEditApproved({ status: r.status, kind: r.source.kind, can: (a) => Boolean(permissions.can(a as never)), approvePermission: r.source.permission });
+  // Mở hộp "Chỉnh sửa sau duyệt": hỏi máy chủ người dùng có sửa được đơn này không (phạm vi duyệt, công tắc loại đơn, kỳ khoá).
+  useEffect(() => {
+    if (!editingApproved) {
+      setEditBlocked(null);
+      return;
+    }
+    let active = true;
+    postApprovalCapability(editingApproved.source.kind, editingApproved.id)
+      .then((res) => active && setEditBlocked(res.data.canEdit ? null : (res.data.reason ?? 'Không sửa được đơn này.')))
+      .catch((e) => active && setEditBlocked(approvalErrorMessage(e)));
+    return () => {
+      active = false;
+    };
+  }, [editingApproved]);
   const canReverse = (r: Row) =>
     r.status === 'APPROVED' && ['LEAVE', 'OT', 'BUSINESS_TRIP', 'ATTENDANCE', 'ADVANCE'].includes(r.source.kind) && permissions.can(r.source.permission);
   const canAct = (r: Row) => eligible(r) || procedureActionable(r);
@@ -678,6 +700,8 @@ function ApprovalsContent() {
             canAct={canAct}
             canRevise={(r) => revisionKindOf(r.source.kind) !== null}
             canReverse={canReverse}
+            canEditApproved={canEditApproved}
+            onEditApproved={(r) => setEditingApproved(r)}
             onOpen={(r) => openRow(r)}
             onApprove={approveFromRow}
             onReject={(r) => askReject(r)}
@@ -710,6 +734,8 @@ function ApprovalsContent() {
             canDecide={eligible(detail)}
             canProcedure={procedureActionable(detail) && !isTerminalProcedureStatus(detailProgress?.status)}
             canReverse={canReverse(detail)}
+            canEditApproved={canEditApproved(detail)}
+            onEditApproved={() => setEditingApproved(detail)}
             onApprove={(note) => approveRow(detail, note)}
             onReject={(note) => askReject(detail, note)}
             onRevise={(fields, options) => reviseRow(detail, fields, options)}
@@ -728,6 +754,43 @@ function ApprovalsContent() {
       ) : (
         actionDialog
       )}
+      {editingApproved ? (
+        <RequestRevisionDialog
+          open
+          onOpenChange={(open) => !open && setEditingApproved(null)}
+          mode="approved"
+          kind={postApprovalKindOf(editingApproved.source.kind) ?? editingApproved.source.kind}
+          raw={editingApproved as unknown as Record<string, unknown>}
+          title={rowKindLabel(editingApproved)}
+          blockedReason={editBlocked}
+          onPreview={async (fields, reason) => {
+            try {
+              return (
+                await previewPostApprovalEdit(editingApproved.source.kind, editingApproved.id, {
+                  reason,
+                  expectedUpdatedAt: versionOfRow(editingApproved as unknown as Record<string, unknown>),
+                  changes: fields,
+                })
+              ).data.items;
+            } catch (e) {
+              throw new Error(approvalErrorMessage(e));
+            }
+          }}
+          onSubmit={async (fields, options) => {
+            try {
+              await editApprovedRequest(editingApproved.source.kind, editingApproved.id, {
+                reason: options.reason ?? '',
+                expectedUpdatedAt: versionOfRow(editingApproved as unknown as Record<string, unknown>),
+                changes: fields,
+              });
+            } catch (e) {
+              throw new Error(approvalErrorMessage(e));
+            }
+            setThreadRefresh((n) => n + 1);
+            await load();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -145,6 +145,21 @@ export async function approveShiftChange(
     throw new BadRequestException('Không thể đổi ca với chính mình');
   for (const employee of employees) await lockEmployee(db, tenant, employee);
   await assertQuotaOnApprove(db, tenant, 'shift_change', change);
+  await applyShiftChangeToSchedule(db, tenant, change, id);
+  const updated = await db.query(
+    `UPDATE hrm_schema.shift_change_requests SET status='APPROVED',approved_by=$3,approved_at=now(),applied_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+    [tenant, id, actor],
+  );
+  return updated.rows[0];
+}
+
+/** Ghi ca mới của đơn đổi ca vào lịch phân ca (kiểm ca, kỳ công, xung đột với nghỉ / công tác đã duyệt). Không đổi trạng thái đơn. */
+async function applyShiftChangeToSchedule(
+  db: PoolClient,
+  tenant: string,
+  change: Record<string, any>,
+  id: string,
+) {
   const shift = await db.query(
     `SELECT id FROM hrm_schema.shift_definitions WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND status='ACTIVE'`,
     [tenant, [change.current_shift_id, change.requested_shift_id]],
@@ -194,9 +209,66 @@ export async function approveShiftChange(
   );
   if (conflicts.length) throw requestConflictException(conflicts);
   for (const { plan, newShift } of plans) await applyRange(db, tenant, plan, newShift, id);
-  const updated = await db.query(
-    `UPDATE hrm_schema.shift_change_requests SET status='APPROVED',approved_by=$3,approved_at=now(),applied_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
-    [tenant, id, actor],
+}
+
+/**
+ * Sửa đơn đổi ca ĐÃ DUYỆT: trả lịch về ca cũ ở các ngày đơn đã đổi. Dòng ngoại lệ của đơn (ca mới) chuyển CANCELLED, dòng lịch
+ * bị đơn vô hiệu lúc duyệt (cancel_reason SHIFT_CHANGE_REQUEST) được bật lại; ngày vốn dùng ca mặc định thì không có dòng để bật.
+ * Trả danh sách ngày đã hoàn tác (rỗng nếu không tìm thấy dấu vết của đơn trong nhật ký phân ca).
+ */
+export async function undoShiftChangeSchedule(
+  db: PoolClient,
+  tenant: string,
+  change: Record<string, any>,
+): Promise<string[]> {
+  const audit = (
+    await db.query(
+      `SELECT after FROM hrm_schema.work_schedule_audit
+        WHERE tenant_id=$1 AND action='SHIFT_CHANGE' AND after->>'requestId'=$2 ORDER BY created_at DESC LIMIT 1`,
+      [tenant, change.id],
+    )
+  ).rows[0] as { after?: { days?: string[] } } | undefined;
+  const days = audit?.after?.days ?? [];
+  if (!days.length) return [];
+  await db.query(
+    `UPDATE hrm_schema.employee_work_days SET status='CANCELLED', cancel_reason='SHIFT_CHANGE_REVISED', updated_at=now()
+      WHERE tenant_id=$1 AND employee_id=$2 AND status='ACTIVE' AND source='EXCEPTION' AND shift_id=$3 AND work_date = ANY($4::date[])`,
+    [tenant, change.employee_id, change.requested_shift_id, days],
   );
-  return updated.rows[0];
+  // Bật lại dòng lịch cũ (mới nhất) của từng ngày; không có dòng thì lịch rơi về ca mặc định như trước khi đổi.
+  await db.query(
+    `UPDATE hrm_schema.employee_work_days w SET status='ACTIVE', cancel_reason=NULL, updated_at=now()
+      WHERE w.id IN (
+        SELECT DISTINCT ON (work_date) id FROM hrm_schema.employee_work_days
+         WHERE tenant_id=$1 AND employee_id=$2 AND status='CANCELLED' AND cancel_reason='SHIFT_CHANGE_REQUEST' AND work_date = ANY($3::date[])
+           AND NOT EXISTS (SELECT 1 FROM hrm_schema.employee_work_days a WHERE a.tenant_id=$1 AND a.employee_id=$2 AND a.status='ACTIVE' AND a.work_date=employee_work_days.work_date)
+         ORDER BY work_date, updated_at DESC)`,
+    [tenant, change.employee_id, days],
+  );
+  await db.query(
+    `INSERT INTO hrm_schema.work_schedule_audit (tenant_id,action,employee_id,from_date,to_date,before,after,reason)
+     VALUES ($1,'SHIFT_CHANGE_REVERT',$2,$3,$4,'[]'::jsonb,$5,'Sửa đơn đổi ca sau khi duyệt: trả lịch về ca cũ')`,
+    [tenant, change.employee_id, days[0], days[days.length - 1], JSON.stringify({ requestId: change.id, days })],
+  );
+  return days;
+}
+
+/** Sửa đơn đổi ca đã duyệt: ghi lại lịch theo nội dung mới của đơn (sau khi `undoShiftChangeSchedule` và cập nhật đơn). */
+export async function reapplyShiftChangeSchedule(
+  db: PoolClient,
+  tenant: string,
+  id: string,
+): Promise<string[]> {
+  const change = (
+    await db.query(`SELECT * FROM hrm_schema.shift_change_requests WHERE tenant_id=$1 AND id=$2`, [tenant, id])
+  ).rows[0];
+  if (!change) throw new NotFoundException('Không tìm thấy đơn đổi ca');
+  await applyShiftChangeToSchedule(db, tenant, change, id);
+  const audit = (
+    await db.query(
+      `SELECT after FROM hrm_schema.work_schedule_audit WHERE tenant_id=$1 AND action='SHIFT_CHANGE' AND after->>'requestId'=$2 ORDER BY created_at DESC LIMIT 1`,
+      [tenant, id],
+    )
+  ).rows[0] as { after?: { days?: string[] } } | undefined;
+  return audit?.after?.days ?? [];
 }

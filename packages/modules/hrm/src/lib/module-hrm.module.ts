@@ -46,6 +46,7 @@ import { HrmCapabilitiesController } from './presentation/hrm-capabilities.contr
 import { HrmApprovalPolicySettingsController } from './presentation/hrm-approval-policy-settings.controller.js';
 import { HrmApprovalScopeController } from './presentation/hrm-approval-scope.controller.js';
 import { HrmRequestCommentController } from './presentation/hrm-request-comment.controller.js';
+import { HrmRequestPostApprovalController } from './presentation/hrm-request-post-approval.controller.js';
 import { HrmRequestReviseController } from './presentation/hrm-request-revise.controller.js';
 import { HrmApprovalRouteController } from './presentation/hrm-approval-route.controller.js';
 import { HrmOperationsController } from './presentation/hrm-operations.controller.js';
@@ -80,6 +81,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmRequestProxyController,
     HrmRequestCommentController,
     HrmRequestReviseController,
+    HrmRequestPostApprovalController,
     HrmApprovalRouteController,
     HrmAttachmentController,
     HrmProfileDocumentController,

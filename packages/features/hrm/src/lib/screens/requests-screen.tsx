@@ -85,6 +85,7 @@ import {
   waitingApproverLabel,
 } from '../procedure-progress-view';
 import { RequestThread } from '../ui/approvals/request-thread';
+import { PostApprovalHistory } from '../ui/approvals/post-approval-history';
 import { RequestRevisionDialog } from '../ui/request-revision-dialog';
 import { ownerReviseHrmRequest } from '../hrm-request-revise-api';
 import { revisionKindOf } from '../request-revision-model';
@@ -1973,15 +1974,18 @@ export default function RequestsPage() {
           }
           thread={
             selectedRequest ? (
-              <RequestThread
-                kind={selectedRequest.kind}
-                requestId={selectedRequest.id}
-                highlightCommentId={
-                  selectedRequest.id === notificationRequestId && notificationCommentId
-                    ? notificationCommentId
-                    : undefined
-                }
-              />
+              <>
+                <PostApprovalHistory kind={selectedRequest.kind} requestId={selectedRequest.id} />
+                <RequestThread
+                  kind={selectedRequest.kind}
+                  requestId={selectedRequest.id}
+                  highlightCommentId={
+                    selectedRequest.id === notificationRequestId && notificationCommentId
+                      ? notificationCommentId
+                      : undefined
+                  }
+                />
+              </>
             ) : null
           }
           actions={
@@ -2628,7 +2632,8 @@ export default function RequestsPage() {
 
             {/* KHỐI 6: TRAO ĐỔI & Ý KIẾN */}
             {selectedRequest && (
-              <div className="pt-2 border-t border-slate-200">
+              <div className="pt-2 border-t border-slate-200 space-y-4">
+                <PostApprovalHistory kind={selectedRequest.kind} requestId={selectedRequest.id} />
                 <RequestThread
                   kind={selectedRequest.kind}
                   requestId={selectedRequest.id}

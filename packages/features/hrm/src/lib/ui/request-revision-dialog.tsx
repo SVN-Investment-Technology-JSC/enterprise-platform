@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Info, Loader2, Save } from 'lucide-react';
+import { CheckCircle2, Eye, Info, Loader2, Save } from 'lucide-react';
+import type { HrmPostApprovalEditPreview } from '@enterprise-platform/contracts-hrm';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { hrmFetch } from '../hrm-api';
 import { CORRECTION_DEFAULT_TIME } from '../hrm-correction-sessions';
@@ -12,6 +13,7 @@ import {
   revisionPayload,
   type RevisionForm,
 } from '../request-revision-model';
+import { formatMoneyInput, parseMoneyInput, postApprovalKindOf } from '../post-approval-edit-model';
 import { Button } from './button';
 import { DatePickerInput } from './date-picker-input';
 import { DateTimeInput } from './date-time-input';
@@ -31,8 +33,11 @@ type Option = { value: string; label: string };
 export interface RequestRevisionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** revise: người duyệt chỉnh sửa (Lưu / Lưu và phê duyệt); owner: người nộp sửa đơn đang chờ duyệt của mình. */
-  mode: 'revise' | 'owner';
+  /**
+   * revise: người duyệt chỉnh sửa (Lưu / Lưu và phê duyệt); owner: người nộp sửa đơn đang chờ duyệt của mình;
+   * approved: người có thẩm quyền chỉnh sửa đơn ĐÃ DUYỆT (bắt buộc lý do, xem trước hậu quả, đơn giữ trạng thái đã duyệt).
+   */
+  mode: 'revise' | 'owner' | 'approved';
   /** Loại đơn (khoá màn duyệt như ATTENDANCE, OT hoặc khoá API như correction, ot). */
   kind: string;
   /** Dữ liệu đơn như danh sách đơn của API trả về. */
@@ -41,8 +46,12 @@ export interface RequestRevisionDialogProps {
   /** Ném lỗi (thông điệp tiếng Việt) để hộp thoại giữ nguyên nội dung và hiện lỗi. */
   onSubmit: (
     fields: Record<string, unknown>,
-    options: { approve: boolean; note: string },
+    options: { approve: boolean; note: string; reason?: string },
   ) => Promise<void>;
+  /** Chế độ approved: chạy thử, trả thay đổi và hậu quả dự kiến (quỹ phép, giờ làm thêm, công...). */
+  onPreview?: (fields: Record<string, unknown>, reason: string) => Promise<HrmPostApprovalEditPreview['items']>;
+  /** Chế độ approved: lý do người dùng không sửa được đơn này (từ máy chủ); có thì khoá nút lưu. */
+  blockedReason?: string | null;
 }
 
 function Label({ children }: { children: React.ReactNode }) {
@@ -62,13 +71,22 @@ const TEXTAREA =
  * khi tạo đơn.
  */
 export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
-  const kind = revisionKindOf(props.kind);
+  const approvedMode = props.mode === 'approved';
+  const advance = approvedMode && postApprovalKindOf(props.kind) === 'advance';
+  const kind = advance ? null : revisionKindOf(props.kind);
   const initial = useMemo(
     () => (kind ? initialRevisionForm(kind, props.raw) : null),
     [kind, props.raw],
   );
   const [form, setForm] = useState<RevisionForm | null>(initial);
   const [note, setNote] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [preview, setPreview] = useState<HrmPostApprovalEditPreview['items'] | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const initialAmount = String(props.raw.approvedAmount ?? props.raw.approved_amount ?? props.raw.requestedAmount ?? '');
+  const initialText = String(props.raw.description ?? props.raw.reason ?? '');
+  const [amountText, setAmountText] = useState(formatMoneyInput(String(Math.round(Number(initialAmount) || 0))));
+  const [advanceText, setAdvanceText] = useState(initialText);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'save' | 'approve' | null>(null);
   const [leaveTypes, setLeaveTypes] = useState<Option[]>([]);
@@ -82,8 +100,12 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
     if (!props.open) return;
     setForm(initial);
     setNote('');
+    setEditReason('');
+    setPreview(null);
+    setAmountText(formatMoneyInput(String(Math.round(Number(initialAmount) || 0))));
+    setAdvanceText(initialText);
     setError('');
-  }, [props.open, initial]);
+  }, [props.open, initial, initialAmount, initialText]);
 
   useEffect(() => {
     if (!props.open || kind !== 'leave') return;
@@ -129,12 +151,63 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
   const patch = (next: Partial<RevisionForm>) =>
     setForm((current) => (current ? { ...current, ...next } : current));
 
+  /** Nội dung đã đổi (chỉ các trường khác ban đầu); ném lỗi tiếng Việt khi nhập chưa hợp lệ. */
+  const buildFields = (): Record<string, unknown> => {
+    if (advance) {
+      const out: Record<string, unknown> = {};
+      const amount = parseMoneyInput(amountText);
+      if (amount !== Math.round(Number(initialAmount) || 0)) {
+        if (amount <= 0) throw new Error('Nhập số tiền duyệt lớn hơn 0.');
+        out.approvedAmount = amount;
+      }
+      if (advanceText.trim() !== initialText.trim()) {
+        if (!advanceText.trim()) throw new Error('Nhập mô tả.');
+        out.description = advanceText.trim();
+      }
+      return out;
+    }
+    return kind && initial && form ? revisionPayload(kind, initial, form) : {};
+  };
+
+  /** Lý do chỉnh sửa sau duyệt: bắt buộc, từ 5 ký tự. */
+  const checkedReason = (): string => {
+    const text = editReason.trim().replace(/\s+/g, ' ');
+    if (!text) throw new Error('Nhập lý do chỉnh sửa.');
+    if (text.length < 5) throw new Error('Lý do chỉnh sửa cần ít nhất 5 ký tự.');
+    return text;
+  };
+
+  const runPreview = async () => {
+    setError('');
+    setPreview(null);
+    let fields: Record<string, unknown>;
+    let reason: string;
+    try {
+      fields = buildFields();
+      if (!Object.keys(fields).length) throw new Error('Chưa có thay đổi nào so với đơn hiện tại.');
+      reason = checkedReason();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Nội dung chưa hợp lệ.');
+      return;
+    }
+    if (!props.onPreview) return;
+    setPreviewing(true);
+    try {
+      setPreview(await props.onPreview(fields, reason));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không xem trước được hậu quả.');
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   const submit = async (approve: boolean) => {
     setError('');
     let fields: Record<string, unknown> = {};
+    let reason: string | undefined;
     try {
-      if (kind && initial && form)
-        fields = revisionPayload(kind, initial, form);
+      fields = buildFields();
+      if (approvedMode) reason = checkedReason();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Nội dung chưa hợp lệ.');
       return;
@@ -145,7 +218,7 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
     }
     setBusy(approve ? 'approve' : 'save');
     try {
-      await props.onSubmit(fields, { approve, note: note.trim() });
+      await props.onSubmit(fields, { approve, note: note.trim(), ...(reason ? { reason } : {}) });
       props.onOpenChange(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Không lưu được đơn.');
@@ -168,19 +241,54 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
       <DialogContent className="max-w-xl" data-testid="request-revision-dialog">
         <DialogHeader className="border-b border-slate-100 px-5 py-4 pr-12">
           <DialogTitle>
-            {props.mode === 'revise'
-              ? `Chỉnh sửa ${props.title.toLowerCase()}`
-              : `Chỉnh sửa ${props.title.toLowerCase()} của tôi`}
+            {approvedMode
+              ? `Chỉnh sửa ${props.title.toLowerCase()} đã duyệt`
+              : props.mode === 'revise'
+                ? `Chỉnh sửa ${props.title.toLowerCase()}`
+                : `Chỉnh sửa ${props.title.toLowerCase()} của tôi`}
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            {props.mode === 'revise'
-              ? 'Đơn giữ nguyên mã và lịch sử. Mọi thay đổi được kiểm tra lại như khi tạo đơn, ghi vào trao đổi của đơn (giá trị cũ và mới) và báo cho người nộp.'
-              : 'Đơn giữ nguyên mã, vẫn chờ duyệt. Mọi thay đổi được kiểm tra lại như khi tạo đơn, ghi vào trao đổi của đơn (giá trị cũ và mới) và báo cho người duyệt.'}
+            {approvedMode
+              ? 'Đơn giữ trạng thái đã duyệt, không cần duyệt lại. Mọi thay đổi được kiểm tra lại như khi tạo đơn; quỹ phép, giờ làm thêm, công và lịch ca được tính lại; lần chỉnh sửa được ghi vào lịch sử điều chỉnh và báo cho nhân viên cùng người duyệt.'
+              : props.mode === 'revise'
+                ? 'Đơn giữ nguyên mã và lịch sử. Mọi thay đổi được kiểm tra lại như khi tạo đơn, ghi vào trao đổi của đơn (giá trị cũ và mới) và báo cho người nộp.'
+                : 'Đơn giữ nguyên mã, vẫn chờ duyệt. Mọi thay đổi được kiểm tra lại như khi tạo đơn, ghi vào trao đổi của đơn (giá trị cũ và mới) và báo cho người duyệt.'}
           </DialogDescription>
         </DialogHeader>
 
         <div className="max-h-[65vh] space-y-3 overflow-y-auto px-5 py-4">
-          {!kind || !form ? (
+          {props.blockedReason ? (
+            <p role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <Info className="mt-0.5 size-3.5 shrink-0" />
+              {props.blockedReason}
+            </p>
+          ) : null}
+          {advance ? (
+            <>
+              <div>
+                <Label>Số tiền đã duyệt (đ)</Label>
+                <Input
+                  aria-label="Số tiền đã duyệt"
+                  inputMode="numeric"
+                  value={amountText}
+                  disabled={disabled}
+                  onChange={(e) => setAmountText(formatMoneyInput(e.target.value))}
+                />
+              </div>
+              <div>
+                <Label>Mô tả</Label>
+                <textarea
+                  aria-label="Mô tả"
+                  rows={2}
+                  maxLength={2000}
+                  value={advanceText}
+                  disabled={disabled}
+                  onChange={(e) => setAdvanceText(e.target.value)}
+                  className={TEXTAREA}
+                />
+              </div>
+            </>
+          ) : !kind || !form ? (
             <p className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
               <Info className="mt-0.5 size-3.5 shrink-0" />
               {notRevisableNote(props.kind)}
@@ -343,6 +451,52 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
             </>
           )}
 
+          {approvedMode ? (
+            <>
+              <div>
+                <Label>Lý do chỉnh sửa (bắt buộc)</Label>
+                <textarea
+                  aria-label="Lý do chỉnh sửa"
+                  rows={2}
+                  maxLength={2000}
+                  value={editReason}
+                  disabled={disabled}
+                  onChange={(e) => {
+                    setEditReason(e.target.value);
+                    setPreview(null);
+                  }}
+                  className={TEXTAREA}
+                />
+              </div>
+              {preview ? (
+                <div
+                  data-testid="post-approval-preview"
+                  className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-slate-800"
+                >
+                  <p className="font-semibold text-indigo-900">Hậu quả sẽ được tính lại khi lưu</p>
+                  {preview.map((item) => (
+                    <div key={item.requestId} className="space-y-1">
+                      <ul className="space-y-0.5">
+                        {item.changes.map((c) => (
+                          <li key={c.field}>
+                            <b>{c.label}:</b> {c.before} → {c.after}
+                          </li>
+                        ))}
+                      </ul>
+                      <ul className="list-disc space-y-0.5 pl-4">
+                        {item.consequences.map((c, i) => (
+                          <li key={`${c.code}-${i}`}>
+                            <b>{c.label}:</b> {c.detail}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
           {props.mode === 'revise' ? (
             <div>
               <Label>Ý kiến xử lý (kèm khi phê duyệt)</Label>
@@ -374,7 +528,29 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
           >
             Đóng
           </Button>
-          {props.mode === 'revise' ? (
+          {approvedMode ? (
+            <>
+              {props.onPreview ? (
+                <Button
+                  variant="outline"
+                  disabled={disabled || previewing || Boolean(props.blockedReason) || (!kind && !advance)}
+                  onClick={() => void runPreview()}
+                  className="h-9 gap-1.5 text-[13px]"
+                >
+                  {previewing ? <Loader2 className="size-4 animate-spin" /> : <Eye className="size-4" />}
+                  Xem hậu quả
+                </Button>
+              ) : null}
+              <Button
+                disabled={disabled || previewing || Boolean(props.blockedReason) || (!kind && !advance)}
+                onClick={() => void submit(false)}
+                className="h-9 gap-1.5 border-0 bg-[#021E73] text-[13px] font-semibold text-white hover:bg-[#03268f]"
+              >
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                Lưu chỉnh sửa
+              </Button>
+            </>
+          ) : props.mode === 'revise' ? (
             <>
               <Button
                 variant="outline"

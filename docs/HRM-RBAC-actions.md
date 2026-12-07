@@ -36,6 +36,7 @@ Tenant cần entitlement HRM hoạt động; tài khoản cần quyền truy c�
 | HRM · Phép và đơn | `hrm.request.proxy.configure` | Cấu hình phạm vi tạo đơn hộ |
 | HRM · Phép và đơn | `hrm.request.approve` | Duyệt, từ chối và đảo mọi loại đơn từ (nghỉ phép, tăng ca, công tác, giải trình công, đơn tuỳ chỉnh) trong phạm vi của mình: cấp dưới theo sơ đồ tổ chức hoặc đơn được giao |
 | HRM · Phép và đơn | `hrm.request.approve.all` | Duyệt mọi loại đơn từ toàn tenant, không giới hạn phạm vi đơn vị |
+| HRM · Phép và đơn | `hrm.request.edit_approved` | Chỉnh sửa đơn từ đã duyệt của mọi nhân viên (nhân sự, quản trị): kèm lý do, tính lại quỹ phép, giờ làm thêm, công. Người duyệt không cần quyền này để sửa đơn mình có thẩm quyền duyệt. Xem `docs/hrm-sua-don-sau-duyet.md` |
 | HRM · Tạm ứng | `hrm.advance.read` | Xem tạm ứng toàn tenant |
 | HRM · Tạm ứng | `hrm.advance.disburse` | Giải ngân và lập lịch thu hồi ứng |
 | HRM · Bảng công | `hrm.timesheet.read` | Xem bảng công tổng hợp |

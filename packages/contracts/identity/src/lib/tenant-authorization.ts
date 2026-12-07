@@ -146,6 +146,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Duyệt mọi loại đơn từ toàn tenant (không giới hạn phạm vi đơn vị)',
   },
   {
+    key: 'hrm.request.edit_approved',
+    group: 'Nhân sự & Công · Phép và đơn',
+    label: 'Chỉnh sửa đơn từ đã duyệt của mọi nhân viên (nhân sự, quản trị): kèm lý do, tính lại quỹ phép, giờ làm thêm, công',
+  },
+  {
     key: 'hrm.attendance.read',
     group: 'Nhân sự & Công · Ca và công',
     label: 'Xem công toàn tenant',
@@ -1026,6 +1031,9 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       // Quyền duyệt chỉ cho xử lý đơn thuộc phạm vi của người duyệt; KHÔNG kéo theo quyền đọc toàn tenant
       // (hrm.request.read, hrm.attendance.read, hrm.leave.read): những quyền đó phải được cấp riêng.
       'hrm.request.approve.all': ['hrm.request.approve'],
+      // Sửa đơn đã duyệt của mọi nhân viên (nhân sự, quản trị): phải xem được đơn để sửa. Người duyệt KHÔNG cần quyền này để sửa
+      // đơn mình có thẩm quyền duyệt (quản lý trực tiếp, người duyệt song song, người đã duyệt); máy chủ kiểm tra theo cấu hình duyệt.
+      'hrm.request.edit_approved': ['hrm.request.read'],
       'hrm.attendance.read': ['hrm.attendance.read.unit'],
       'hrm.attendance.export': ['hrm.attendance.read.unit'],
       'hrm.attendance.import': ['hrm.attendance.read'],

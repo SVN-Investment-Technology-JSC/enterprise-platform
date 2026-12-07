@@ -78,6 +78,9 @@ export interface ApprovalTableProps {
   canAct: (r: Row) => boolean;
   canRevise: (r: Row) => boolean;
   canReverse: (r: Row) => boolean;
+  /** Chỉnh sửa đơn đã duyệt (không truyền thì ẩn mục menu). */
+  canEditApproved?: (r: Row) => boolean;
+  onEditApproved?: (r: Row) => void;
   onOpen: (r: Row) => void;
   onApprove: (r: Row) => void | Promise<void>;
   onReject: (r: Row) => void;
@@ -253,6 +256,9 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
   const menuItems = [
     ...(act ? [{ key: 'reject', label: 'Từ chối', run: () => props.onReject(r) }] : []),
     ...(act && props.canRevise(r) ? [{ key: 'revise', label: 'Chỉnh sửa', run: () => props.onRevise(r) }] : []),
+    ...(props.canEditApproved?.(r) && props.onEditApproved
+      ? [{ key: 'edit-approved', label: 'Chỉnh sửa sau duyệt', run: () => props.onEditApproved?.(r) }]
+      : []),
     ...(props.canReverse(r) ? [{ key: 'reverse', label: 'Hủy phê duyệt', run: () => props.onReverse(r) }] : []),
   ];
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {

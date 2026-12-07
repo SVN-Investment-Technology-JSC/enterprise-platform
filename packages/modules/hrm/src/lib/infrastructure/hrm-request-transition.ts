@@ -32,11 +32,20 @@ import {
   normalizeHrmRequestKind,
 } from './hrm-procedure-links.js';
 
+/**
+ * `reapply`: sửa đơn giải trình ĐÃ DUYỆT (hrm-post-approval-edit.ts). Ghi lại mốc chấm công theo nội dung mới của đơn mà không
+ * đổi người duyệt / thời điểm duyệt và không kiểm hạn mức duyệt; `eventSalt` làm mã sự kiện chấm công khác các lần ghi trước.
+ */
+export interface ApproveCorrectionOptions {
+  readonly reapply?: { readonly eventSalt: string };
+}
+
 export async function approveAttendanceCorrection(
   db: PoolClient,
   tenantId: string,
   actorId: string,
   id: string,
+  options: ApproveCorrectionOptions = {},
 ) {
   const result = await db.query(
     `SELECT * FROM hrm_schema.attendance_corrections WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
@@ -44,12 +53,14 @@ export async function approveAttendanceCorrection(
   );
   const correction = result.rows[0];
   if (!correction) throw new NotFoundException('Không tìm thấy đơn giải trình');
-  if (correction.status === 'APPROVED') return correction;
-  if (correction.status !== 'PENDING')
+  if (options.reapply) {
+    if (correction.status !== 'APPROVED') throw new ConflictException('Chỉ áp lại hiệu lực cho đơn đã duyệt');
+  } else if (correction.status === 'APPROVED') return correction;
+  else if (correction.status !== 'PENDING')
     throw new BadRequestException('Đơn không còn chờ duyệt');
   const date = isoDate(correction.request_date);
   await lockEmployee(db, tenantId, correction.employee_id);
-  await assertQuotaOnApprove(db, tenantId, 'correction', correction);
+  if (!options.reapply) await assertQuotaOnApprove(db, tenantId, 'correction', correction);
   await assertOpenDate(db, tenantId, date);
   // Đơn theo từng mốc giờ vào / ra: chỉ thay các giờ cùng loại trong ngày, giữ loại còn lại (không xoá cả ngày).
   const storedPunches = isPunchList(correction.corrected_sessions)
@@ -97,7 +108,12 @@ export async function approveAttendanceCorrection(
         ).rows[0]?.n ?? 0,
       )
     : 0;
-  const eventKey = (suffix: string) => (round ? `${id}:r${round}:${suffix}` : `${id}:${suffix}`);
+  const eventKey = (suffix: string) =>
+    options.reapply
+      ? `${id}:e${options.reapply.eventSalt}:${suffix}`
+      : round
+        ? `${id}:r${round}:${suffix}`
+        : `${id}:${suffix}`;
   if (punches.length) {
     for (let index = 0; index < punches.length; index++) {
       const punch = punches[index];
@@ -157,10 +173,15 @@ export async function approveAttendanceCorrection(
     timezone,
     'MANUAL_CORRECTION',
   );
-  const updated = await db.query(
-    `UPDATE hrm_schema.attendance_corrections SET status='APPROVED',approved_by=$3,approved_at=now(),applied_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
-    [tenantId, id, actorId],
-  );
+  const updated = options.reapply
+    ? await db.query(
+        `UPDATE hrm_schema.attendance_corrections SET applied_at=now(),updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+        [tenantId, id],
+      )
+    : await db.query(
+        `UPDATE hrm_schema.attendance_corrections SET status='APPROVED',approved_by=$3,approved_at=now(),applied_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+        [tenantId, id, actorId],
+      );
   return updated.rows[0];
 }
 

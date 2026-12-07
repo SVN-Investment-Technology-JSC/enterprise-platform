@@ -36,6 +36,7 @@ import {
   type Row,
 } from './approvals-model';
 import { RequestThread } from './request-thread';
+import { PostApprovalHistory } from './post-approval-history';
 import { rowContent } from './approval-list-model';
 import { ApprovalActionBar } from './approval-action-bar';
 import { RequestRevisionDialog } from '../request-revision-dialog';
@@ -184,6 +185,9 @@ export interface ApprovalDetailPanelProps {
   /** Mở hộp thoại từ chối (hỏi lý do bắt buộc), điền sẵn ý kiến đang gõ. */
   onReject: (note: string) => void;
   onReverse: () => void;
+  /** Đơn đã duyệt và người dùng có thể mở "Chỉnh sửa sau duyệt" (máy chủ kiểm quyền thật khi mở / lưu). */
+  canEditApproved?: boolean;
+  onEditApproved?: () => void;
   onError: (message: string) => void;
   /** Chuyển sang đơn trước / sau trong danh sách đang hiện (không truyền thì ẩn nút). */
   onPrev?: () => void;
@@ -229,7 +233,8 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
   const projectName = row.source.kind === 'OT' || row.source.kind === 'BUSINESS_TRIP' ? requestProjectName(row) : '';
   const sent = formatDateTimeVn(row.created);
   const content = rowContent(row);
-  const hasActions = procedureMode || props.canDecide || props.canReverse;
+  const canEditApproved = Boolean(props.canEditApproved && props.onEditApproved) && !props.canDecide && !procedureMode;
+  const hasActions = procedureMode || props.canDecide || props.canReverse || canEditApproved;
 
   return (
     <aside aria-label="Chi tiết đơn" className="flex min-h-0 flex-1 flex-col bg-white">
@@ -448,6 +453,8 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
           ) : null}
         </section>
 
+        <PostApprovalHistory kind={row.source.kind} requestId={row.id} refreshKey={props.threadRefresh} />
+
         <RequestThread
           kind={row.source.kind}
           requestId={row.id}
@@ -473,16 +480,31 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
               onRevise={() => setRevising(true)}
               onDirtyChange={props.onDirtyChange}
             />
-          ) : props.canReverse ? (
-            <Button
-              variant="outline"
-              disabled={props.busy}
-              onClick={props.onReverse}
-              title="Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt"
-              className="h-12 w-full border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
-            >
-              Hủy phê duyệt
-            </Button>
+          ) : props.canReverse || canEditApproved ? (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              {canEditApproved ? (
+                <Button
+                  variant="outline"
+                  disabled={props.busy}
+                  onClick={props.onEditApproved}
+                  title="Sửa nội dung đơn đã duyệt (kèm lý do); đơn giữ trạng thái đã duyệt, không cần duyệt lại"
+                  className="h-12 w-full border-indigo-300 text-[15px] font-semibold text-indigo-800 hover:bg-indigo-50 sm:h-11"
+                >
+                  Chỉnh sửa
+                </Button>
+              ) : null}
+              {props.canReverse ? (
+                <Button
+                  variant="outline"
+                  disabled={props.busy}
+                  onClick={props.onReverse}
+                  title="Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt"
+                  className="h-12 w-full border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
+                >
+                  Hủy phê duyệt
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ) : null}

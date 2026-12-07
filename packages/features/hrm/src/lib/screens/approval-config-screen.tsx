@@ -30,6 +30,7 @@ import { useHrmPermissions } from '../hrm-permissions';
 import { Button } from '../ui/button';
 import { ApprovalPolicyCard } from '../ui/approval-policy-card';
 import { LastResortApproverCard } from '../ui/last-resort-approver-card';
+import { PostApprovalSettingsCard } from '../ui/post-approval-settings-card';
 import { ConfigHistoryDrawer } from '../ui/config-history-drawer';
 import { PageTitle } from '../ui/page-title';
 import {
@@ -983,6 +984,7 @@ export default function ApprovalConfigScreen() {
 
       {canPolicy && <ApprovalPolicyCard />}
       {canPolicy && <LastResortApproverCard positions={config?.positions ?? []} />}
+      {canPolicy && <PostApprovalSettingsCard />}
 
       {canAudit && (
         <ConfigHistoryDrawer

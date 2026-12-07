@@ -648,6 +648,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0096-hrm-secondment-projects',
       path: 'tenant/hrm/0096-hrm-secondment-projects.sql',
     },
+    {
+      version: '0097-hrm-request-post-approval-edits',
+      path: 'tenant/hrm/0097-hrm-request-post-approval-edits.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

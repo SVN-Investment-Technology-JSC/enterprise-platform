@@ -1334,6 +1334,23 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     }),
   }),
   directPolicy({
+    // Đơn đã duyệt được người có thẩm quyền chỉnh sửa (giữ trạng thái đã duyệt): báo chủ đơn và các người duyệt khác của đơn.
+    // HRM tính sẵn người nhận (đã loại người sửa) và đường mở đúng đơn; nội dung là tóm tắt "trường: cũ → mới".
+    eventType: 'hrm.request.edited_after_approval',
+    module: 'hrm',
+    category: 'request-status',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Đơn đã duyệt được chỉnh sửa',
+      body: text(payload, 'summary', 'Một đơn đã duyệt vừa được chỉnh sửa.'),
+      deepLink: text(payload, 'deepLink', '/modules/hrm/requests'),
+      sourceType: 'hrm_request_edited_after_approval',
+      sourceId: `${id(payload, 'requestId')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
     // Lệnh điều động: có hiệu lực, đổi ngày, kết thúc sớm, huỷ, không duyệt. HRM tính sẵn người nhận (nhân viên, QLTT,
     // quản lý cũ theo sơ đồ, người lập lệnh), đã loại người thao tác.
     eventType: 'hrm.secondment.updated',
