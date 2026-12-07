@@ -197,6 +197,14 @@ export const fold = (s: string) =>
 
 export type ApprovalTab = 'ALL' | 'MINE' | 'PROCESSING' | 'DONE';
 
+/** Tên hiển thị của từng tab (cũng là nhãn thẻ tổng ở hàng thẻ thống kê). */
+export const TAB_LABEL: Readonly<Record<ApprovalTab, string>> = {
+  MINE: 'Chờ tôi duyệt',
+  PROCESSING: 'Đang xử lý',
+  DONE: 'Đã xử lý',
+  ALL: 'Tất cả',
+};
+
 /**
  * Tab từ `?tab=`. Giá trị lạ hoặc đã bỏ (liên kết cũ `OVERDUE`) rơi về tab mặc định "Chờ tôi duyệt"; `DONE_MONTH` (thẻ
  * tổng quan cũ "Đã xử lý tháng này") nay là tab "Đã xử lý".

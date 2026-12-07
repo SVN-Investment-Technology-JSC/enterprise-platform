@@ -43,11 +43,14 @@ import {
   withDirectRejecter,
   approvalCounts,
   filterApprovals,
+  isDone,
   isMine,
+  isProcessing,
   normalizeTab,
   pageOf,
   reasonColumns,
   rowKindLabel,
+  TAB_LABEL,
   type ActionAbility,
   type ApprovalFilter,
   type Link,
@@ -103,6 +106,7 @@ function ApprovalsContent() {
     [detailKey, setDetailKey] = useState(''),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
+    [listComplete, setListComplete] = useState(false),
     [selected, setSelected] = useState<string[]>([]),
     [briefGroup, setBriefGroup] = useState<readonly string[]>([]),
     [threadRefresh, setThreadRefresh] = useState(0),
@@ -305,6 +309,7 @@ function ApprovalsContent() {
     if (firstFailure && !firstFailure.ok) throw firstFailure.reason;
     const full = await fetchLists(false);
     setRows(build(full));
+    setListComplete(true);
     setCountsVersion((n) => n + 1);
     const fullFailure = failureOf(full);
     if (fullFailure && !fullFailure.ok) throw fullFailure.reason;
@@ -511,18 +516,28 @@ function ApprovalsContent() {
     });
   }
 
-  // Số trên tab "Chờ tôi duyệt" và trên thẻ thống kê không phụ thuộc bộ lọc Trạng thái, tab và loại đơn đang chọn (nếu không
-  // con số đổi theo từng lựa chọn của người dùng); vẫn theo tìm kiếm, phòng ban, bước duyệt và Ngày công.
-  const baseFilter = useMemo(() => filterApprovals(rows, { ...filter, tab: 'ALL', status: '', kind: '' }, ability), [rows, filter, permissionKey]);
-  const localCounts = useMemo(() => approvalCounts(baseFilter, ability), [baseFilter, permissionKey]);
-  const localMineByKind = useMemo(() => kindCounts(baseFilter.filter((r) => isMine(r, ability))), [baseFilter, permissionKey]);
-  // Số ở bốn tab do máy chủ đếm (một lời gọi, đúng phạm vi và bộ lọc); chưa có thì tạm dùng số đếm từ danh sách đã tải.
+  // Phân tab (Chờ tôi duyệt / Đang xử lý) phụ thuộc quyền, tiến độ duyệt của người dùng (`approvedByMe`, tải sau danh sách) và
+  // đơn đang được điều động: các giá trị này đổi thì mọi danh sách và số đếm suy ra từ `ability` phải tính lại, nếu không
+  // đơn tôi đã duyệt phần mình vẫn nằm ở "Chờ tôi duyệt" cho tới khi người dùng đổi bộ lọc.
+  const abilityKey = [permissionKey, directApprovals.version, actingByRequest] as const;
+  // Số trên tab là số dòng của đúng tab đó dưới mọi bộ lọc đang bật (tìm kiếm, phòng ban, ngày công, trạng thái, loại đơn).
+  const tabBase = useMemo(() => filterApprovals(rows, { ...filter, tab: 'ALL' }, ability), [rows, filter, ...abilityKey]);
+  const localCounts = useMemo(() => approvalCounts(tabBase, ability), [tabBase, ...abilityKey]);
+  // Thẻ thống kê: số đơn của từng loại trong TAB đang xem (không theo bộ lọc loại đơn, vì thẻ chính là bộ lọc đó).
+  const cardBase = useMemo(() => filterApprovals(rows, { ...filter, tab: 'ALL', kind: '' }, ability), [rows, filter, ...abilityKey]);
+  const cardRows = useMemo(
+    () => cardBase.filter((r) => (filter.tab === 'MINE' ? isMine(r, ability) : filter.tab === 'PROCESSING' ? isProcessing(r, ability) : filter.tab === 'DONE' ? isDone(r) : true)),
+    [cardBase, filter.tab, ...abilityKey],
+  );
+  const cardByKind = useMemo(() => kindCounts(cardRows), [cardRows]);
+  // Số ở bốn tab do máy chủ đếm chỉ để hiện ngay khi danh sách chưa tải xong; khi đã có đủ danh sách và tiến độ duyệt thì
+  // đếm từ chính danh sách đang hiển thị để số ở tab luôn bằng số dòng.
   const serverCounts = useApprovalCounts(
     { search: filter.search, department: filter.department, from: filter.from, to: filter.to, currentStep },
     countsVersion,
   );
-  const counts = serverCounts?.counts ?? localCounts;
-  const mineByKind = serverCounts?.mineByKind ?? localMineByKind;
+  const countsReady = listComplete && directApprovals.loaded;
+  const counts = countsReady ? localCounts : (serverCounts?.counts ?? localCounts);
   // Người duyệt chỉ hiện ở chi tiết: tóm tắt ai đã duyệt / đang chờ theo lô 100 hồ sơ, không N+1.
   const approvalSummaries = useApprovalSummaries(
     useMemo(() => rows.map((r) => instanceIdOf(r)), [rows]),
@@ -532,7 +547,7 @@ function ApprovalsContent() {
     const id = instanceIdOf(r);
     return (id ? approvalSummaries.get(id) : undefined) ?? withDirectRejecter(r, directApprovals.summaryOf(r.source.kind, r.id));
   };
-  const filtered = useMemo(() => filterApprovals(rows, filter, ability), [rows, filter, permissionKey]);
+  const filtered = useMemo(() => filterApprovals(rows, filter, ability), [rows, filter, ...abilityKey]);
   const visible = useMemo(() => groupFirst(sortApprovals(filtered, sort), sort ? [] : briefGroup), [filtered, sort, briefGroup]);
   const narrow = useIsNarrow();
   const { frameRef, areaRef, pageSize, frameHeight } = useTableFit(!narrow);
@@ -543,8 +558,8 @@ function ApprovalsContent() {
   const allSelected = selectable.length > 0 && selectable.every((r) => selected.includes(r.key));
   const selectedRows = rows.filter((r) => selected.includes(r.key) && eligible(r));
   const cards: ApprovalStatCard[] = [
-    { id: 'ALL', label: 'Chờ tôi duyệt', count: counts.mine },
-    ...availableSources.map((s) => ({ id: s.kind, label: s.label, count: mineByKind[s.kind] ?? 0 })),
+    { id: 'ALL', label: TAB_LABEL[filter.tab], count: cardRows.length },
+    ...availableSources.map((s) => ({ id: s.kind, label: s.label, count: cardByKind[s.kind] ?? 0 })),
   ];
   const filtering = Boolean(filter.search || filter.kind || filter.department || filter.status || filter.from || filter.to || currentStep);
   const emptyText =
@@ -691,7 +706,7 @@ function ApprovalsContent() {
       <ApprovalStatCards
         cards={cards}
         activeId={filter.kind || 'ALL'}
-        onSelect={(id) => patch({ kind: id === 'ALL' ? '' : id, tab: 'MINE' })}
+        onSelect={(id) => patch({ kind: id === 'ALL' ? '' : id })}
       />
 
       <section
