@@ -549,6 +549,13 @@ $danger: var(--ept-danger-500, #dc2626);
   font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
+.itemDraft {
+  flex-shrink: 0;
+  color: $danger;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
+  font-weight: 600;
+}
+
 .itemSub {
   overflow: hidden;
   color: $muted;

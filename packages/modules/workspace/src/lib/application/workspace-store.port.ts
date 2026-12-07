@@ -28,6 +28,7 @@ import type {
   DocumentAccessAction,
   DocumentAudience,
   DocumentFolder,
+  DocumentFolderNode,
   DocumentFolderRef,
   DocumentLink,
   DocumentLinkEntityType,
@@ -96,6 +97,52 @@ import type {
   ProjectCodeParts,
 } from '@enterprise-platform/contracts-workspace';
 import type { FinanceInputs } from '../domain/finance.rules.js';
+
+/**
+ * Phạm vi xem tài liệu của một người, đã quy ra cờ để tầng lưu trữ lọc ngay trong SQL (không lọc lại ở bộ nhớ).
+ *
+ * - Tài liệu/thư mục thuộc một dự án: thành viên dự án, hoặc `allProjects` (quản trị tenant, `workspace.project.admin`).
+ * - Tài liệu gắn Công việc khác (và thư mục chỉ chứa chúng): người xem được việc đó, hoặc `allTaskDocuments`
+ *   (`allProjects` hoặc `workspace.manage`).
+ * - Tài liệu/thư mục cấp đơn vị không gắn việc: mọi người có `workspace.document.read`.
+ */
+export interface DocumentScope {
+  readonly viewerUserId: string;
+  readonly allProjects: boolean;
+  readonly allTaskDocuments: boolean;
+}
+
+/** Bộ lọc danh sách tài liệu, dùng chung cho `list` và `listPage`. */
+export interface DocumentListQuery {
+  readonly projectId?: string;
+  readonly folderId?: string;
+  readonly status?: DocumentStatus;
+  /** Lọc theo phân loại nội bộ/khách hàng; vắng là lấy cả hai. */
+  readonly audience?: DocumentAudience;
+  readonly search?: string;
+  /** Chỉ tài liệu đã gắn vào thực thể này. */
+  readonly linkedTo?: {
+    readonly entityType: DocumentLinkEntityType;
+    readonly entityId: string;
+  };
+  /** Nhóm loại tệp (`pdf`, `office`, `image`, `archive`, `other`) theo loại nội dung của phiên bản hiện hành. */
+  readonly kind?: string;
+  /** Chỉ tài liệu do người này tải lên hoặc đang giữ khoá. */
+  readonly mineUserId?: string;
+  readonly sort?: 'updated' | 'name';
+  readonly direction?: 'asc' | 'desc';
+  /** Vắng là không lọc theo phạm vi (dùng cho tác vụ nội bộ đã tự kiểm quyền). */
+  readonly scope?: DocumentScope;
+}
+
+/** Một cấp của cây thư mục. Đúng một trong ba chế độ: gốc (không `parentId`, không `projectId`), con của `parentId`, hoặc thư mục cấp dự án của `projectId`. */
+export interface FolderNodeQuery {
+  readonly parentId?: string;
+  readonly projectId?: string;
+  readonly search?: string;
+  readonly offset: number;
+  readonly limit: number;
+}
 
 /** Lý do một công việc đã xong bị mở lại vì việc con vào dưới nó; đi kèm sự kiện `workspace.work-item.reopened`. */
 export interface WorkItemReopenNotice {
@@ -918,27 +965,58 @@ export interface WorkspaceStore {
      */
     hiddenTaskFolderIds(tenantId: string, viewerUserId: string): Promise<readonly string[]>;
 
-    list(
+    /**
+     * Thư mục người xem được thấy, một lượt, cho các nơi cần cả danh sách phẳng (tab Tài liệu của một dự án, hộp chọn).
+     *
+     * Có `projectId`: thư mục của dự án đó, cộng thư mục cấp đơn vị là tổ tiên của chúng và các thư mục gốc cấp đơn vị
+     * (không đổ cả nghìn thư mục "Công việc khác"). Không có: mọi thư mục thấy được. Có kèm tên/mã dự án.
+     */
+    listVisibleFolders(
       tenantId: string,
-      options: {
-        readonly projectId?: string;
-        readonly folderId?: string;
-        readonly status?: DocumentStatus;
-        /** Lọc theo phân loại nội bộ/khách hàng; vắng là lấy cả hai. */
-        readonly audience?: DocumentAudience;
+      scope: DocumentScope,
+      projectId?: string,
+    ): Promise<readonly DocumentFolder[]>;
+    /** Một thư mục nếu người xem được thấy (luật như cây thư mục), kèm tên/mã dự án. */
+    findVisibleFolder(
+      tenantId: string,
+      scope: DocumentScope,
+      folderId: string,
+    ): Promise<DocumentFolder | undefined>;
+    /** Các nút một cấp của cây (xem `FolderNodeQuery`), đã lọc theo phạm vi, kèm số con/số tài liệu gộp một lượt. */
+    listFolderNodes(
+      tenantId: string,
+      scope: DocumentScope,
+      query: FolderNodeQuery,
+    ): Promise<{ readonly items: readonly DocumentFolderNode[]; readonly total: number }>;
+    /** Tìm thư mục theo tên (hoặc mã/tên dự án) trong phạm vi người xem được thấy. */
+    searchFolders(
+      tenantId: string,
+      scope: DocumentScope,
+      query: {
         readonly search?: string;
-        /** Chỉ tài liệu đã gắn vào thực thể này. */
-        readonly linkedTo?: {
-          readonly entityType: DocumentLinkEntityType;
-          readonly entityId: string;
-        };
-        /**
-         * Có giá trị thì bỏ tài liệu gắn Công việc khác mà người này không xem được việc nào (cùng luật với màn
-         * Công việc khác: người trong cây việc). Vắng là không lọc (quản trị Workspace).
-         */
-        readonly taskViewerId?: string;
+        readonly projectId?: string;
+        /** Chỉ thư mục cấp đơn vị. */
+        readonly sharedOnly?: boolean;
+        /** Chỉ thư mục có `depth <= maxDepth` (hộp chọn thư mục cha: cây tối đa 5 cấp). */
+        readonly maxDepth?: number;
+        /** Bỏ thư mục này và mọi con cháu của nó (chuyển thư mục không vào chính nó). */
+        readonly excludeBranchOf?: string;
+        readonly limit: number;
       },
-    ): Promise<readonly DocumentSummary[]>;
+    ): Promise<readonly DocumentFolder[]>;
+    /** Chuỗi từ gốc tới thư mục (gồm chính nó), không lọc phạm vi: người gọi đã kiểm thư mục cuối. */
+    folderChains(
+      tenantId: string,
+      folderIds: readonly string[],
+    ): Promise<ReadonlyMap<string, readonly DocumentFolder[]>>;
+
+    list(tenantId: string, options: DocumentListQuery): Promise<readonly DocumentSummary[]>;
+    /** Như `list` nhưng một trang (`page`) và kèm tổng số khớp bộ lọc. */
+    listPage(
+      tenantId: string,
+      options: DocumentListQuery,
+      page: { readonly offset: number; readonly limit: number },
+    ): Promise<{ readonly items: readonly DocumentSummary[]; readonly total: number }>;
     findById(tenantId: string, documentId: string): Promise<WorkspaceDocument | undefined>;
     listVersions(tenantId: string, documentId: string): Promise<readonly DocumentVersion[]>;
     findVersion(tenantId: string, versionId: string): Promise<DocumentVersion | undefined>;

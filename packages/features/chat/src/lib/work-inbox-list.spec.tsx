@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from '@enterprise-platform/shared-ui';
+import { chatDraftStoreFor, resetChatDraftStores } from './chat-draft-react';
 import { fold } from './chat-model';
 import { WorkInboxList } from './work-inbox-list';
 import type { WorkInboxItem, WorkInboxPage, WorkInboxPageQuery } from './work-chat-types';
@@ -14,8 +15,8 @@ const mockDelete = jest.fn();
 const mockMarkAllAsRead = jest.fn();
 let mockUnread = { total: 0, mentions: 0, channels: 0 };
 let mockItems: WorkInboxItem[] = [];
-const mockToggleDetail = jest.fn();
-let mockWorkDetail: { openId: string | null; toggle: jest.Mock } | undefined;
+const mockOpenDetail = jest.fn();
+let mockWorkDetail: { openIds: ReadonlySet<string>; open: jest.Mock } | undefined;
 const mockInboxPage = jest.fn<Promise<WorkInboxPage>, [WorkInboxPageQuery]>();
 const mockInboxProjects = jest.fn();
 
@@ -116,6 +117,8 @@ const make = (over: Partial<WorkInboxItem>): WorkInboxItem => ({
 });
 
 beforeEach(() => {
+  window.localStorage.clear();
+  resetChatDraftStores();
   jest.clearAllMocks();
   mockWorkDetail = undefined;
   mockUnread = { total: 0, mentions: 0, channels: 0 };
@@ -433,8 +436,8 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
       expect(screen.queryByRole('button', { name: 'Xem chi tiết công việc' })).toBeNull();
     });
 
-    it('mỗi dòng cuộc chat công việc có MỘT nút bên phải dòng; bấm chỉ bật khung chi tiết, không mở cuộc chat', async () => {
-      mockWorkDetail = { openId: null, toggle: mockToggleDetail };
+    it('mỗi dòng cuộc chat công việc có MỘT nút bên phải dòng; bấm chỉ mở cửa sổ chi tiết, không mở cuộc chat', async () => {
+      mockWorkDetail = { openIds: new Set(), open: mockOpenDetail };
       await mount();
       const buttons = screen.getAllByRole('button', { name: 'Xem chi tiết công việc' });
       expect(buttons).toHaveLength(2);
@@ -444,12 +447,12 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
       const row = screen.getByText('CV045 · Thanh toán vé máy bay').closest('[role="listitem"]') as HTMLElement;
       expect(within(row).getAllByRole('button').filter((button) => button !== buttons[0] && button.contains(buttons[0] as HTMLElement))).toHaveLength(0);
       fireEvent.click(buttons[0] as HTMLElement);
-      expect(mockToggleDetail).toHaveBeenCalledWith('w1');
+      expect(mockOpenDetail).toHaveBeenCalledWith('w1');
       expect(mockSetActive).not.toHaveBeenCalled();
     });
 
-    it('nút của công việc đang hiện chi tiết ở trạng thái bật (aria-pressed)', async () => {
-      mockWorkDetail = { openId: 'w2', toggle: mockToggleDetail };
+    it('nút của công việc đang có cửa sổ riêng ở trạng thái bật (aria-pressed)', async () => {
+      mockWorkDetail = { openIds: new Set(['w2']), open: mockOpenDetail };
       await mount();
       const [first, second] = screen.getAllByRole('button', { name: 'Xem chi tiết công việc' });
       expect(first?.getAttribute('aria-pressed')).toBe('false');
@@ -457,7 +460,7 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
     });
 
     it('chat chung của dự án (kênh project) không có nút', async () => {
-      mockWorkDetail = { openId: null, toggle: mockToggleDetail };
+      mockWorkDetail = { openIds: new Set(), open: mockOpenDetail };
       mockItems = [
         make({ channelId: 'cp', kind: 'project', workItemId: 'p9', workItemCode: '', workItemTitle: 'Trao đổi chung', projectId: 'p9', projectName: 'Tư vấn PPA' }),
         make({ channelId: 'c1', workItemId: 'w1', workItemCode: 'CV045', workItemTitle: 'Thanh toán vé máy bay' }),
@@ -470,3 +473,18 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
   });
 });
 
+
+describe('WorkInboxList: nháp chưa gửi', () => {
+  it('kênh có nháp hiện "Chưa gửi" và nội dung nháp; kênh đang mở (w2) không hiện', async () => {
+    const store = chatDraftStoreFor(ME);
+    store.write('work', 'w1', { text: 'soạn dở cho việc', mentions: [], message: null });
+    store.write('work', 'w2', { text: 'đang mở', mentions: [], message: null });
+    await mount();
+    const first = screen.getByText('CV045 · Thanh toán vé máy bay').closest('button') as HTMLElement;
+    expect(within(first).getByText('Chưa gửi')).toBeTruthy();
+    expect(within(first).getByText('soạn dở cho việc')).toBeTruthy();
+    const second = screen.getByText('CV292 · Tạm ứng dầu').closest('button') as HTMLElement;
+    expect(within(second).queryByText('Chưa gửi')).toBeNull();
+    expect(within(second).getByText('Bạn: Em đã gửi')).toBeTruthy();
+  });
+});

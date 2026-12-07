@@ -345,13 +345,24 @@ export async function createLeave(
 /** Duyệt, từ chối, hủy; PENDING = hủy phê duyệt đơn đã duyệt và đưa về chờ duyệt (trả lại quỹ đã trừ). */
 export type LeaveTransitionTarget = 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'PENDING';
 
-async function transitionLeaveRow(
+/**
+ * `keepStatus`: sửa đơn ĐÃ DUYỆT (hrm-post-approval-edit.ts). Chỉ hoàn tác (`PENDING`) hoặc áp lại (`APPROVED`) phần quỹ phép,
+ * phép chuyển và nghỉ bù theo số ngày hiện có của đơn; trạng thái đơn giữ nguyên là đã duyệt nên không đổi `status`, không
+ * kích hoạt sự kiện đổi trạng thái / thông báo / quy trình, và không ghi nhật ký duyệt. Gọi hoàn tác TRƯỚC khi đổi số ngày của
+ * đơn rồi gọi áp lại SAU khi đã ghi số ngày mới.
+ */
+export interface LeaveTransitionOptions {
+  readonly keepStatus?: boolean;
+}
+
+export async function transitionLeaveRow(
   db: PoolClient,
   tenant: string,
   actor: string,
   id: string,
   target: LeaveTransitionTarget,
   reason?: string,
+  options: LeaveTransitionOptions = {},
 ) {
   const result = await db.query(
     `SELECT * FROM hrm_schema.leave_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
@@ -359,12 +370,16 @@ async function transitionLeaveRow(
   );
   const leave = result.rows[0];
   if (!leave) throw new NotFoundException('Không tìm thấy đơn nghỉ');
-  if (leave.status === target) return leave;
+  // Áp lại hiệu lực của đơn đã duyệt: coi như đang chờ duyệt để chạy đúng nhánh "duyệt" (kiểm quỹ, giữ phép chuyển).
+  if (options.keepStatus && target === 'APPROVED') {
+    if (leave.status !== 'APPROVED') throw new ConflictException('Chỉ áp lại hiệu lực cho đơn đã duyệt');
+    leave.status = 'PENDING';
+  } else if (leave.status === target) return leave;
   // PENDING là hủy phê duyệt đơn đã duyệt và đưa về chờ duyệt (chỉ từ APPROVED).
   if (target === 'PENDING' ? leave.status !== 'APPROVED' : leave.status !== 'PENDING' && !(leave.status === 'APPROVED' && target === 'CANCELLED'))
     throw new ConflictException('Trạng thái đơn không cho phép thao tác này');
   await lockEmployee(db, tenant, leave.employee_id);
-  if (target === 'APPROVED') await assertQuotaOnApprove(db, tenant, 'leave', leave);
+  if (target === 'APPROVED' && !options.keepStatus) await assertQuotaOnApprove(db, tenant, 'leave', leave);
   await assertOpenRange(db, tenant, isoDate(leave.from_date), isoDate(leave.to_date));
   const allocations = await db.query(
     `SELECT extract(year FROM work_date)::int AS year,sum(quantity)::numeric AS amount FROM hrm_schema.leave_request_days WHERE request_id=$1 AND tenant_id=$2 GROUP BY 1`,
@@ -513,6 +528,7 @@ async function transitionLeaveRow(
       usage: { days: Number(leave.duration), usageDate: isoDate(leave.from_date) },
     });
   }
+  if (options.keepStatus) return leave;
   const updated =
     target === 'PENDING'
       ? await db.query(

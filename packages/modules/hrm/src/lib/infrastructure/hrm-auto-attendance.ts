@@ -183,6 +183,15 @@ export async function generateAutoAttendance(
   );
   const isLocked = (date: string) =>
     locked.rows.some((p) => date >= p.from_date && date <= p.to_date);
+  // Ngày đã có đủ cả hai sự kiện tự động (vào và ra) thì lần chạy lại không làm gì: INSERT bên dưới vướng khoá
+  // (tenant, nguồn, mã sự kiện) và trả 0 dòng. Worker chạy hàm này lặp lại cả ngày, nên bỏ qua chúng bằng MỘT câu đọc
+  // thay vì tra chính sách, tra ca (đệ quy theo cây tổ chức) và INSERT cho từng (nhân viên, ngày) mỗi lượt.
+  const existing = await db.query(
+    `SELECT external_event_id FROM hrm_schema.attendance_events
+      WHERE tenant_id=$1 AND source=$4 AND work_date BETWEEN $2::date AND $3::date`,
+    [tenant, from, upper, AUTO_ATTENDANCE_SOURCE],
+  );
+  const generatedIds = new Set<string>(existing.rows.map((row) => String(row.external_event_id)));
   let generated = 0;
   let lockedDays = 0;
   for (const { employeeId, date } of candidates) {
@@ -190,6 +199,7 @@ export async function generateAutoAttendance(
       lockedDays++;
       continue;
     }
+    if (generatedIds.has(`auto:${employeeId}:${date}:IN`) && generatedIds.has(`auto:${employeeId}:${date}:OUT`)) continue;
     const policy = await resolvePolicy(db, tenant, 'ATTENDANCE', date, employeeId);
     const timezone = String(policy?.config_json.timezone || 'Asia/Ho_Chi_Minh');
     const { shift } = await dayContextForDate(db, tenant, employeeId, date, timezone);

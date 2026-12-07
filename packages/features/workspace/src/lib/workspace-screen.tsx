@@ -44,6 +44,7 @@ import { ProjectGroupSettings } from './components/project-group-settings';
 import { ProjectReportGroupSettings } from './components/project-report-group-settings';
 import { ProjectCodeSettings } from './components/project-code-settings';
 import { CustomReportSettings } from './components/custom-report-settings';
+import { ReportCenterSettings } from './components/report-center/report-center-settings';
 import { LabelSettings } from './components/label-settings';
 import { GeneralSettings } from './components/general-settings';
 import { ProjectRoleSettings } from './components/project-role-settings';
@@ -150,6 +151,11 @@ const SETTINGS_SECTIONS = [
     id: 'tags',
     label: 'Nhãn',
     render: () => <TagSettings />,
+  },
+  {
+    id: 'report-center',
+    label: 'Trung tâm báo cáo',
+    render: () => <ReportCenterSettings />,
   },
   {
     id: 'custom-reports',

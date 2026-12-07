@@ -2036,6 +2036,79 @@ export interface DocumentFolder {
   readonly isActive: boolean;
   readonly createdBy: string;
   readonly createdAt: string;
+  /** Mã và tên dự án sở hữu thư mục (nối từ bảng dự án), để hiện đúng tên dự án mà không phải tải danh sách dự án. */
+  readonly projectCode?: string;
+  readonly projectName?: string;
+}
+
+/** Kích thước trang của màn Tài liệu: mặc định và trần. */
+export const DOCUMENT_PAGE_SIZE_DEFAULT = 50;
+export const DOCUMENT_PAGE_SIZE_MAX = 200;
+/** Số nút con tối đa mỗi lần mở một nhánh của cây thư mục (còn nữa thì "Xem thêm"). */
+export const FOLDER_TREE_PAGE_SIZE = 100;
+
+/**
+ * Một nút của cây thư mục/danh sách thư mục, nạp theo từng cấp.
+ *
+ * `kind: 'project'` là nhóm theo dự án: gom các thư mục cấp dự án (thư mục thuộc dự án mà cha không thuộc dự án nào) của
+ * một dự án, mang đúng "mã · tên" dự án. Chỉ thấy khi người gọi là thành viên dự án (hoặc quản trị dự án/tenant).
+ */
+export interface DocumentFolderNode {
+  readonly kind: 'folder' | 'project';
+  /** Mã thư mục; với nhóm dự án là mã dự án. */
+  readonly id: string;
+  /** Tên thư mục; với nhóm dự án là "MÃ · Tên dự án". */
+  readonly name: string;
+  readonly projectId?: string;
+  readonly projectCode?: string;
+  readonly projectName?: string;
+  readonly parentId?: string;
+  readonly depth: number;
+  /** Số thư mục con mà người gọi được thấy (nhóm dự án: số thư mục cấp dự án). */
+  readonly childCount: number;
+  /** Số tài liệu đang hoạt động mà người gọi được thấy: nằm trực tiếp trong thư mục (nhóm dự án: cả dự án). */
+  readonly documentCount: number;
+  /** Nhóm dự án chỉ có đúng một thư mục cấp dự án: mở thẳng thư mục đó. */
+  readonly onlyFolderId?: string;
+}
+
+/** `GET /folders/tree`: một trang con của một nhánh. */
+export interface DocumentFolderNodePage {
+  readonly items: readonly DocumentFolderNode[];
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+}
+
+/** Kết quả `GET /folders/search`: thư mục kèm đường dẫn đọc được ("Kho / Thư mục / …" hoặc "MÃ · Tên dự án / …"). */
+export interface DocumentFolderHit extends DocumentFolder {
+  readonly path: string;
+}
+
+/** Một cấp trên đường dẫn từ gốc tới vị trí đang mở. */
+export interface DocumentLocationStep {
+  readonly kind: 'folder' | 'project';
+  readonly id: string;
+  readonly name: string;
+  readonly projectId?: string;
+}
+
+/**
+ * `GET /documents/browse`: một trang của vị trí đang mở.
+ *
+ * Duyệt (không tìm/lọc): thư mục con đứng trước, rồi tài liệu; `total = foldersTotal + documentsTotal` và `offset/limit`
+ * tính trên dãy ghép đó. Tìm/lọc: chỉ có tài liệu (`folders` rỗng, `foldersTotal = 0`).
+ */
+export interface DocumentBrowsePage {
+  readonly folders: readonly DocumentFolderNode[];
+  readonly documents: readonly DocumentSummary[];
+  readonly foldersTotal: number;
+  readonly documentsTotal: number;
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  /** Đường dẫn tới vị trí đang mở (rỗng ở gốc); chỉ gồm các cấp người gọi được thấy. */
+  readonly path: readonly DocumentLocationStep[];
 }
 
 export interface DocumentVersion {
@@ -2116,6 +2189,8 @@ export interface DocumentDetail extends WorkspaceDocument {
   readonly links: readonly DocumentLink[];
   /** Thư mục tham chiếu, ngoài thư mục gốc. Server cũ thì vắng. */
   readonly folderRefs?: readonly DocumentFolderRef[];
+  /** Đường dẫn đọc được tới thư mục gốc ("Kho / Thư mục" hoặc "MÃ · Tên dự án / …"), để khỏi tải cả cây thư mục. */
+  readonly folderPath?: string;
 }
 
 /** Tài liệu hiện thêm ở một thư mục khác thư mục gốc, không nhân bản tệp. */
@@ -2125,6 +2200,8 @@ export interface DocumentFolderRef {
   readonly folderId: string;
   readonly createdBy: string;
   readonly createdAt: string;
+  /** Đường dẫn đọc được của thư mục tham chiếu (chỉ có khi người xem thấy được thư mục đó). */
+  readonly path?: string;
 }
 
 export interface AddFolderRefRequest {

@@ -54,8 +54,11 @@ import type {
   CreateVersionRequest,
   CreateWorkItemRequest,
   DocumentAudience,
+  DocumentBrowsePage,
   DocumentDetail,
   DocumentFolder,
+  DocumentFolderHit,
+  DocumentFolderNodePage,
   DocumentFolderRef,
   DocumentLink,
   DocumentSummary,
@@ -87,6 +90,12 @@ import type {
   ProjectCodeSettings,
   SaveWorkspaceLabelSettingsRequest,
   CustomReportDocument,
+  ReportCenterCatalog,
+  ReportCenterParams,
+  ReportCenterSettingsView,
+  ReportDocument,
+  ReportExportFormat,
+  SaveReportCenterSettingsRequest,
   CustomReportListItem,
   CustomReportParams,
   CustomReportSettingsView,
@@ -797,14 +806,70 @@ export const listDocuments = (params: {
   search?: string;
   linkedType?: string;
   linkedId?: string;
+  kind?: string;
+  mine?: boolean;
+  sort?: 'updated' | 'name';
+  dir?: 'asc' | 'desc';
+  /** Có `limit` thì server trả một trang (kèm `total`); không có thì trả toàn bộ trong phạm vi. */
+  offset?: number;
+  limit?: number;
 } = {}) => {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== '') query.set(key, String(value));
+    if (value !== undefined && value !== '' && value !== false) query.set(key, String(value));
   }
   const suffix = query.toString() ? `?${query}` : '';
-  return request<{ items: DocumentSummary[] }>(`/documents${suffix}`, { cache: 'no-store' });
+  return request<{ items: DocumentSummary[]; total?: number; offset?: number; limit?: number }>(
+    `/documents${suffix}`,
+    { cache: 'no-store' },
+  );
 };
+
+const queryOf = (params: Record<string, string | number | boolean | undefined>) => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '' && value !== false) query.set(key, String(value));
+  }
+  return query.toString() ? `?${query}` : '';
+};
+
+/** Cây thư mục theo cấp: gốc (không tham số), con của `parentId`, hoặc thư mục cấp dự án của `projectId`. */
+export const listFolderTree = (params: {
+  parentId?: string;
+  projectId?: string;
+  search?: string;
+  offset?: number;
+  limit?: number;
+} = {}) =>
+  request<DocumentFolderNodePage>(`/folders/tree${queryOf(params)}`, { cache: 'no-store' });
+
+/** Tìm thư mục theo tên kèm đường dẫn: ô lọc của cây và hộp chọn thư mục. */
+export const searchFolders = (params: {
+  search?: string;
+  projectId?: string;
+  sharedOnly?: boolean;
+  maxDepth?: number;
+  excludeBranchOf?: string;
+  limit?: number;
+} = {}) =>
+  request<{ items: DocumentFolderHit[] }>(`/folders/search${queryOf(params)}`, { cache: 'no-store' });
+
+/** Một trang của vị trí đang mở (thư mục con rồi tài liệu), hoặc danh sách phẳng khi có tìm/lọc. */
+export const browseDocuments = (params: {
+  parentId?: string;
+  projectId?: string;
+  search?: string;
+  kind?: string;
+  mine?: boolean;
+  audience?: DocumentAudience;
+  linkedType?: string;
+  linkedId?: string;
+  sort?: 'updated' | 'name';
+  dir?: 'asc' | 'desc';
+  offset?: number;
+  limit?: number;
+} = {}) =>
+  request<DocumentBrowsePage>(`/documents/browse${queryOf(params)}`, { cache: 'no-store' });
 
 export const getDocument = (id: string) =>
   request<DocumentDetail>(`/documents/${id}`, { cache: 'no-store' });
@@ -1304,6 +1369,52 @@ export const loadCustomReportSettings = () =>
 
 export const saveCustomReportSettings = (body: SaveCustomReportSettingsRequest) =>
   request<CustomReportSettingsView>('/custom-report-settings', { method: 'PUT', body: JSON.stringify(body) });
+
+/* =========================================================================
+   Trung tâm báo cáo (thư viện báo cáo dựng sẵn, xem và xuất Excel / PDF / CSV)
+   ========================================================================= */
+
+/** Chuỗi truy vấn của một báo cáo; bỏ tham số rỗng. Dùng chung cho xem và xuất để hai nơi luôn cùng điều kiện. */
+export function reportCenterQuery(params: ReportCenterParams, extra: Record<string, string> = {}): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries({ ...params, ...extra })) {
+    if (typeof value === 'string' && value !== '') query.set(name, value);
+  }
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
+
+export const loadReportCenterCatalog = () => request<ReportCenterCatalog>('/report-center/catalog', { cache: 'no-store' });
+
+export const loadReportCenterReport = (key: string, params: ReportCenterParams = {}) =>
+  request<ReportDocument>(`/report-center/reports/${encodeURIComponent(key)}${reportCenterQuery(params)}`, { cache: 'no-store' });
+
+export const loadReportCenterSettings = () => request<ReportCenterSettingsView>('/report-center/settings', { cache: 'no-store' });
+
+export const saveReportCenterSettings = (body: SaveReportCenterSettingsRequest) =>
+  request<ReportCenterSettingsView>('/report-center/settings', { method: 'PUT', body: JSON.stringify(body) });
+
+/** Tải tệp báo cáo (xlsx, pdf, csv) từ server: trả nội dung và tên tệp do server đặt (`Content-Disposition`). */
+export async function fetchReportCenterFile(
+  key: string,
+  params: ReportCenterParams,
+  format: ReportExportFormat,
+): Promise<{ readonly blob: Blob; readonly fileName: string }> {
+  const response = await authFetch(`${API}/report-center/reports/${encodeURIComponent(key)}/export${reportCenterQuery(params, { format })}`, {
+    cache: 'no-store',
+  });
+  if (response.status === 401) {
+    if (redirectOnUnauthenticated) window.location.assign('/');
+    throw new Error('unauthenticated');
+  }
+  if (!response.ok) {
+    // Lỗi nghiệp vụ vẫn là JSON tiếng Việt; ném nguyên để màn hình hiện thẳng.
+    throw await response.json().catch(() => ({ message: 'Không xuất được báo cáo.' }));
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  return { blob: await response.blob(), fileName: match?.[1] ?? `BaoCao.${format}` };
+}
 
 /** Mã dự kiến của dự án sắp tạo trong nhóm `projectType`; số thật được cấp khi lưu. */
 export const previewProjectCode = (projectType?: string) =>

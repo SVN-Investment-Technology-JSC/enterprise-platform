@@ -13,6 +13,8 @@ import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shar
 import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { chatApi } from './chat-api';
+import { decideDraftSync, messageRefOf, type DraftKind, type DraftMessageRef } from './chat-draft';
+import { useChatDraftStore } from './chat-draft-react';
 import {
   applyMention,
   filesOf,
@@ -104,9 +106,62 @@ export interface ComposerProps {
    * Windows, giữ nguyên tên gốc. Vắng prop này là luôn tải về.
    */
   readonly attachDocument?: (document: DraggedDocument) => Promise<ChatAttachmentView | null>;
+  /**
+   * Bật lưu bản nháp theo từng cuộc (xem `chat-draft.ts`). Vắng prop này thì ô soạn không lưu gì (như trước).
+   */
+  readonly draftKind?: DraftKind;
+  /**
+   * Nháp đã lưu kèm tin đang trả lời / đang sửa: ô soạn nhờ nơi dùng (giữ state `replyTo`/`editing`) dựng lại ngữ cảnh đó.
+   */
+  readonly onRestoreContext?: (context: { replyTo: ChatMessageView | null; editing: ChatMessageView | null }) => void;
 }
 
 let keySeed = 0;
+
+/**
+ * Tệp chờ gửi (File) không lưu bền được, nhưng giữ trong bộ nhớ theo từng cuộc trò chuyện để đổi khung chat trong CÙNG phiên
+ * không làm mất; tải lại trang thì mất (chấp nhận). Tối đa vài cuộc để không phình bộ nhớ.
+ */
+const FILE_STASH_MAX = 20;
+const fileStash = new Map<string, readonly PendingFile[]>();
+
+function stashFiles(key: string, files: readonly PendingFile[]): void {
+  fileStash.delete(key);
+  if (files.length === 0) return;
+  fileStash.set(key, files);
+  while (fileStash.size > FILE_STASH_MAX) {
+    const oldest = fileStash.keys().next().value as string;
+    for (const entry of fileStash.get(oldest) ?? []) if (entry.preview) URL.revokeObjectURL(entry.preview);
+    fileStash.delete(oldest);
+  }
+}
+
+function takeStashedFiles(key: string): readonly PendingFile[] {
+  const files = fileStash.get(key) ?? [];
+  fileStash.delete(key);
+  return files;
+}
+
+/** Dựng lại tin (chỉ phần Ô soạn cần: mã, người gửi, nội dung rút gọn) từ nháp đã lưu. */
+function viewOfRef(conversationId: string, ref: DraftMessageRef): ChatMessageView {
+  return {
+    id: ref.id,
+    conversationId,
+    senderId: ref.senderId,
+    kind: 'text',
+    body: ref.excerpt,
+    mentions: [],
+    replyTo: null,
+    attachments: [],
+    reactions: [],
+    systemEvent: null,
+    clientId: null,
+    isEdited: false,
+    isDeleted: false,
+    createdAt: '',
+    updatedAt: '',
+  };
+}
 
 function problemOf(file: File): string | null {
   if (!isChatAllowedType(file.type || '')) return `${file.name || 'Tệp'}: loại tệp này không gửi được qua chat.`;
@@ -150,26 +205,193 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, []);
   const previews = useRef<readonly PendingFile[]>([]);
 
-  // Đổi cuộc trò chuyện: bắt đầu lại ô soạn trống (tệp chờ gửi của cuộc cũ được dọn).
+  // --- Bản nháp ---
+  const draftKind = props.draftKind;
+  const store = useChatDraftStore(me);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  const replyRef = useRef(replyTo);
+  replyRef.current = replyTo;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const restoreContext = useRef(props.onRestoreContext);
+  restoreContext.current = props.onRestoreContext;
+  /** Có thay đổi của người dùng chưa kịp ghi (chỉ khi đó mới ghi lúc rời ô/đổi tab, tránh ghi đè nháp bằng ô trống lúc vừa mở). */
+  const dirty = useRef(false);
+  const localEditedAt = useRef(0);
+  /** Nội dung thường đang cất đi khi vào chế độ sửa tin (nháp thường không bị ghi đè bởi chữ của tin đang sửa). */
+  const normalBackup = useRef<{ text: string; picked: ReadonlyMap<string, string> } | null>(null);
+  /** Nháp sửa vừa khôi phục, đang chờ nơi dùng dựng lại `editing`. */
+  const pendingEdit = useRef<DraftMessageRef | null>(null);
+  const seenEditId = useRef<string | null>(null);
+
+  const saveDraft = useCallback(() => {
+    if (!draftKind) return;
+    const current = editingRef.current;
+    const editRef = current ? messageRefOf(current) : pendingEdit.current;
+    const mentions = [...pickedRef.current.entries()] as [string, string][];
+    if (editRef) {
+      // Chưa đổi gì so với tin gốc thì không cần giữ nháp sửa.
+      if (current && textRef.current === current.body) store.remove(draftKind, conversationId, true);
+      else store.write(draftKind, conversationId, { text: textRef.current, mentions, message: editRef }, true);
+    }
+    else store.write(draftKind, conversationId, { text: textRef.current, mentions, message: replyRef.current ? messageRefOf(replyRef.current) : null });
+    dirty.current = false;
+  }, [draftKind, store, conversationId]);
+  const saveDraftRef = useRef(saveDraft);
+  saveDraftRef.current = saveDraft;
+  const flushDraft = useCallback(() => {
+    if (dirty.current) saveDraftRef.current();
+  }, []);
+  const markDirty = () => {
+    dirty.current = true;
+    localEditedAt.current = Date.now();
+  };
+
+  // Đổi cuộc trò chuyện (hoặc mở ô soạn): bắt đầu lại ô soạn, điền lại nháp và tệp chờ gửi đã giữ của cuộc này.
   useEffect(() => {
-    setText('');
+    const stashKey = `${me}|${draftKind ?? ''}|${conversationId}`;
     setPicked(new Map());
-    discardFiles(previews.current);
-    setFiles([]);
     setError(null);
     setMention(null);
-  }, [conversationId, discardFiles]);
+    // Chỉ chat nội bộ giữ tệp chờ gửi qua lần đổi khung (tệp dở của chat tự dọn sau 1 ngày); trao đổi công việc đã đưa tệp lên kho tài liệu của dự án nên vẫn dọn khi rời khung, để không sinh tài liệu mồ côi.
+    const keepFiles = draftKind === 'chat';
+    setFiles(keepFiles ? [...takeStashedFiles(stashKey)] : []);
+    let restore: ReturnType<typeof setTimeout> | undefined;
+    let restored = '';
+    dirty.current = false;
+    normalBackup.current = null;
+    pendingEdit.current = null;
+    seenEditId.current = null;
+    const normal = draftKind ? store.read(draftKind, conversationId) : null;
+    const edit = draftKind ? store.read(draftKind, conversationId, true) : null;
+    const pairs = (list: readonly (readonly [string, string])[]) => new Map<string, string>(list.map(([id, name]) => [id, name]));
+    if (edit?.message) {
+      // Đang sửa dở một tin: nháp sửa vào ô, nháp thường cất đi để trả lại khi xong.
+      normalBackup.current = { text: normal?.text ?? '', picked: pairs(normal?.mentions ?? []) };
+      pendingEdit.current = edit.message;
+      restored = edit.text;
+      textRef.current = edit.text;
+      pickedRef.current = pairs(edit.mentions);
+      setText(edit.text);
+      setPicked(pairs(edit.mentions));
+      const view = viewOfRef(conversationId, edit.message);
+      // Hoãn một nhịp: nơi dùng tự xoá `replyTo`/`editing` ngay khi mở cuộc, ta phải đặt lại SAU việc đó.
+      restore = setTimeout(() => restoreContext.current?.({ replyTo: null, editing: view }), 0);
+    } else if (normal) {
+      restored = normal.text;
+      // Cập nhật ref ngay: effect khác trong cùng lần vẽ (vào chế độ sửa) cần đọc đúng nội dung vừa khôi phục.
+      textRef.current = normal.text;
+      pickedRef.current = pairs(normal.mentions);
+      setText(normal.text);
+      setPicked(pairs(normal.mentions));
+      if (normal.message) {
+        const view = viewOfRef(conversationId, normal.message);
+        restore = setTimeout(() => restoreContext.current?.({ replyTo: view, editing: null }), 0);
+      }
+    } else {
+      textRef.current = '';
+      pickedRef.current = new Map();
+      setText('');
+    }
+    if (restored) {
+      requestAnimationFrame(() => {
+        textarea.current?.focus();
+        textarea.current?.setSelectionRange(restored.length, restored.length);
+      });
+    }
+    return () => {
+      if (restore) clearTimeout(restore);
+      if (dirty.current) saveDraftRef.current();
+      const list = previews.current;
+      if (keepFiles) {
+        // Tệp đã tải xong (hoặc lỗi) giữ lại trong bộ nhớ theo cuộc; tệp đang tải dở thì bỏ như trước.
+        discardFiles(list.filter((entry) => entry.state === 'uploading'));
+        stashFiles(stashKey, list.filter((entry) => entry.state !== 'uploading'));
+      } else discardFiles(list);
+    };
+  }, [conversationId, draftKind, me, store, discardFiles]);
 
-  // Vào chế độ sửa: đưa nội dung tin cũ vào ô soạn.
+  // Ghi nháp sau khi ngừng gõ ~300ms (đổi chữ, người được nhắc, tin đang trả lời/sửa).
   useEffect(() => {
-    if (!editing) return;
+    if (!draftKind) return;
+    const timer = setTimeout(() => saveDraftRef.current(), 300);
+    return () => clearTimeout(timer);
+  }, [draftKind, text, picked, replyTo, editing]);
+
+  // Rời ô soạn / đổi tab trình duyệt / đóng hay tải lại trang: ghi ngay phần còn dở.
+  useEffect(() => {
+    if (!draftKind) return;
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flushDraft();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flushDraft);
+    window.addEventListener('beforeunload', flushDraft);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', flushDraft);
+      window.removeEventListener('beforeunload', flushDraft);
+    };
+  }, [draftKind, flushDraft]);
+
+  // Tab khác của cùng người dùng đổi nháp của cuộc này: lấy bản mới, trừ khi đang gõ ở tab này.
+  useEffect(() => {
+    if (!draftKind) return;
+    return store.subscribe((change) => {
+      if (!change.external || change.kind !== draftKind || change.edit) return;
+      if (change.conversationId !== '' && change.conversationId !== conversationId) return;
+      if (editingRef.current || pendingEdit.current) return;
+      const incoming = store.read(draftKind, conversationId);
+      const focused = typeof document !== 'undefined' && document.activeElement === textarea.current && document.hasFocus();
+      const action = decideDraftSync({
+        current: { text: textRef.current, mentions: [], message: null, updatedAt: dirty.current ? localEditedAt.current : 0 },
+        incoming,
+        focused,
+      });
+      if (action.type !== 'apply') return;
+      dirty.current = false;
+      setText(action.draft?.text ?? '');
+      setPicked(new Map((action.draft?.mentions ?? []).map(([id, name]) => [id, name])));
+    });
+  }, [draftKind, store, conversationId]);
+
+  // Vào chế độ sửa: đưa nội dung tin cũ vào ô soạn (cất nội dung thường); sửa xong/huỷ: trả nội dung thường lại.
+  useEffect(() => {
+    const id = editing?.id ?? null;
+    if (id === seenEditId.current) return;
+    const left = seenEditId.current;
+    seenEditId.current = id;
+    if (!editing) {
+      if (left && draftKind) store.remove(draftKind, conversationId, true);
+      pendingEdit.current = null;
+      const back = normalBackup.current;
+      normalBackup.current = null;
+      if (back) {
+        setText(back.text);
+        setPicked(back.picked);
+      }
+      return;
+    }
+    if (pendingEdit.current?.id === editing.id) {
+      // Nháp sửa đã khôi phục sẵn chữ và người nhắc: giữ nguyên, chỉ đặt con trỏ.
+      pendingEdit.current = null;
+      requestAnimationFrame(() => textarea.current?.setSelectionRange(textRef.current.length, textRef.current.length));
+      return;
+    }
+    normalBackup.current = { text: textRef.current, picked: pickedRef.current };
+    if (draftKind) store.write(draftKind, conversationId, { text: textRef.current, mentions: [...pickedRef.current.entries()] as [string, string][], message: null });
     setText(editing.body);
-    setPicked(new Map(editing.mentions.map((id) => [id, nameOf(id)])));
+    setPicked(new Map(editing.mentions.map((mentionId) => [mentionId, nameOf(mentionId)])));
+    markDirty();
     requestAnimationFrame(() => {
       textarea.current?.focus();
       textarea.current?.setSelectionRange(editing.body.length, editing.body.length);
     });
-  }, [editing, nameOf]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ chạy khi đổi tin đang sửa (không theo `nameOf`, đổi mỗi lần vẽ)
+  }, [editing]);
 
   useEffect(() => {
     if (replyTo) textarea.current?.focus();
@@ -183,12 +405,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
   }, [text]);
 
-  // Ảnh xem trước tạo bằng URL tạm của trình duyệt: gỡ ô soạn thì trả lại bộ nhớ và dọn tệp đã tải lên mà chưa gửi.
+  // Ảnh xem trước tạo bằng URL tạm của trình duyệt; dọn khi gỡ ô soạn nằm ở effect đổi cuộc phía trên.
   previews.current = files;
-  useEffect(() => {
-    const list = previews;
-    return () => discardFiles(list.current);
-  }, [discardFiles]);
 
   const allowAll = Boolean(props.allowMentionAll);
   const suggestions = useMemo<MentionOption[]>(() => {
@@ -319,6 +537,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const change = (value: string, caret: number) => {
     setText(value);
+    markDirty();
     setMention(findMentionQuery(value, caret));
     setActive(0);
     announceTyping(value);
@@ -330,6 +549,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const person = 'all' in option ? null : option;
     const next = applyMention(text, mention, element.selectionStart ?? text.length, person ? person.fullName : 'all');
     setText(next.text);
+    markDirty();
     // @all không có người cụ thể: lúc gửi tính từ chữ `@all` còn trong nội dung (xem `mentionIdsOf`).
     if (person) setPicked((current) => new Map(current).set(person.id, person.fullName));
     setMention(null);
@@ -345,6 +565,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const end = element?.selectionEnd ?? text.length;
     const next = text.slice(0, start) + value + text.slice(end);
     setText(next);
+    markDirty();
     requestAnimationFrame(() => {
       element?.focus();
       element?.setSelectionRange(start + value.length, start + value.length);
@@ -371,6 +592,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         for (const file of files) if (file.preview) URL.revokeObjectURL(file.preview);
         setFiles((current) => current.filter((file) => file.state === 'error'));
       }
+      // Gửi xong: bỏ nháp (nháp sửa nếu đang sửa; còn nháp thường được trả lại khi `editing` về rỗng). Gửi lỗi thì ở nhánh catch, nháp giữ nguyên.
+      if (draftKind) {
+        if (editing) store.remove(draftKind, conversationId, true);
+        else store.remove(draftKind, conversationId);
+      }
+      dirty.current = false;
       setText('');
       setPicked(new Map());
       setError(null);
@@ -581,6 +808,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             onBlur={() => {
+              flushDraft();
               setTimeout(() => setMention(null), 150);
               if (typingSent.current) {
                 typingSent.current = 0;

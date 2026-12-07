@@ -816,6 +816,13 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           onSubmit={(request) => send(request)}
           onSaveEdit={saveEdit}
           onTyping={onTyping}
+          draftKind="chat"
+          onRestoreContext={(context) => {
+            if (context.editing) {
+              setReplyTo(null);
+              setEditing(context.editing);
+            } else setReplyTo(context.replyTo);
+          }}
         />
       </section>
 

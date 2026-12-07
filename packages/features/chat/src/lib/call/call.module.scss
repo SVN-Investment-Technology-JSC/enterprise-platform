@@ -968,3 +968,58 @@ $ok: #22c55e;
   color: $text-light;
   text-align: center;
 }
+
+/* ------------------------------------------------------------ ghi âm (chỉ người ghi thấy) */
+.recIcon {
+  fill: $danger;
+  color: $danger;
+}
+
+.ctlRecording {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+  box-shadow: inset 0 0 0 1px $danger;
+
+  &:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.3);
+  }
+
+  svg {
+    fill: $danger;
+    color: $danger;
+  }
+}
+
+.recClock {
+  color: #f87171;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  animation: recBlink 1.2s ease-in-out infinite;
+}
+
+@keyframes recBlink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recClock {
+    animation: none;
+  }
+}
+
+.recSaveText {
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.recSaveName {
+  max-width: 100%;
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

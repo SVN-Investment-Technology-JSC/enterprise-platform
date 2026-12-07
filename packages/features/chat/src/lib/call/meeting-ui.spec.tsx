@@ -77,7 +77,8 @@ describe('cửa sổ họp', () => {
     ({
       enabled: true, maxParticipants: 25, me: 'me', phase: 'in-call', call, incoming: null, preview: null, prefs: { micOn: true, cameraOn: false }, devices: NO_DEVICES,
       error: null, notice: null, ended: null, connection: 'connected', participants: [view('me'), view('peer')], activeSpeakers: [], micOn: true, cameraOn: false,
-      screenOn: false, layout: 'grid', pinned: null, chat: [], chatFiles: {}, unreadChat: 0, isHost: false, meeting, nameOf, ...over,
+      screenOn: false, layout: 'grid', pinned: null, chat: [], chatFiles: {}, unreadChat: 0, isHost: false, meeting, nameOf,
+      recordingSupported: true, recording: { status: 'idle', startedAt: null }, recordingSave: null, ...over,
     }) as CallSnapshot;
   const controller = () =>
     ({ toggleMic: jest.fn(), toggleCamera: jest.fn(), toggleScreen: jest.fn(), hangup: jest.fn(), endForAll: jest.fn(), moderate: jest.fn(), setLayout: jest.fn(), pin: jest.fn(), setChatOpen: jest.fn(), sendChat: jest.fn(), sendFiles: jest.fn(), fileUrl: jest.fn(), addPeople: jest.fn(), switchDevice: jest.fn() }) as unknown as CallController & Record<string, jest.Mock>;

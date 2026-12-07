@@ -1,8 +1,9 @@
 /** @jest-environment jsdom */
 import type { ChatConversationView, ChatPerson } from '@enterprise-platform/contracts-chat';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from '@enterprise-platform/shared-ui';
 import { chatApi } from './chat-api';
+import { chatDraftStoreFor, resetChatDraftStores } from './chat-draft-react';
 import { ConversationList } from './conversation-list';
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -73,6 +74,8 @@ const openMenu = (name: string) => {
 const labels = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
 
 beforeEach(() => {
+  window.localStorage.clear();
+  resetChatDraftStores();
   jest.clearAllMocks();
   mockDelete.mockResolvedValue(undefined);
   mockConversations = [
@@ -224,5 +227,30 @@ describe('ConversationList: Đánh dấu đã đọc tất cả', () => {
     fireEvent.click(button());
     await waitFor(() => expect(mockMarkAll).toHaveBeenCalled());
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConversationList: nháp chưa gửi', () => {
+  it('hội thoại có nháp hiện nhãn đỏ "Chưa gửi" thay giờ và nội dung nháp ở dòng xem trước (không có tiền tố); mất khi xoá nháp', async () => {
+    mockConversations = [
+      conv({ id: 'direct', kind: 'direct', lastMessage: { id: 'm', senderId: AN, kind: 'text', excerpt: 'Tin cuối', attachmentCount: 0, hasImage: false, isDeleted: false, createdAt: '2026-12-02T01:00:00Z' } as ChatConversationView['lastMessage'] }),
+    ];
+    const store = chatDraftStoreFor(ME);
+    store.write('chat', 'direct', { text: 'áđá\ndòng hai', mentions: [], message: null });
+    renderList();
+    const row = screen.getByText('Nguyễn An').closest('button') as HTMLElement;
+    expect(within(row).getByText('Chưa gửi')).toBeTruthy();
+    expect(within(row).getByText('áđá dòng hai')).toBeTruthy();
+    expect(within(row).queryByText(/Tin cuối/)).toBeNull();
+    expect(within(row).queryByText(/Nháp/)).toBeNull();
+    act(() => store.remove('chat', 'direct'));
+    await waitFor(() => expect(within(row).queryByText('Chưa gửi')).toBeNull());
+    expect(within(row).getByText(/Tin cuối/)).toBeTruthy();
+  });
+
+  it('nháp của người dùng khác trên cùng trình duyệt không hiện', () => {
+    chatDraftStoreFor(AN).write('chat', 'direct', { text: 'của người khác', mentions: [], message: null });
+    renderList();
+    expect(screen.queryByText('Chưa gửi')).toBeNull();
   });
 });

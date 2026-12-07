@@ -8,6 +8,8 @@ import { useChat } from './chat-context';
 import styles from './chat.module.scss';
 import { DeleteConversationDialog } from './conversation-dialogs';
 import { applyPrefs, conversationMenuItems, isMutedNow, muteNote, showsUnread, type PrefsPatch } from './conversation-prefs';
+import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
+import { useDraftTexts } from './chat-draft-react';
 import { ConversationRow } from './conversation-row';
 import { usePeople } from './people-directory';
 import { workChatApi } from './work-chat-api';
@@ -39,6 +41,7 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
  */
 export function WorkInboxList() {
   const { me, work, activeWorkId, setActiveWorkId, workDetail: detail } = useChat();
+  const drafts = useDraftTexts(me.userId, 'work');
   const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
   const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   const [projects, setProjects] = useState<readonly WorkInboxProject[]>([]);
@@ -204,6 +207,7 @@ export function WorkInboxList() {
           const active = item.workItemId === activeWorkId;
           const unread = showsUnread({ unread: item.unread, markedUnread: item.markedUnread });
           const muted = isMutedNow(item);
+          const draft = active ? undefined : drafts.get(item.workItemId);
           return (
             <ConversationRow
               key={item.channelId}
@@ -213,15 +217,15 @@ export function WorkInboxList() {
                 detail && item.kind !== 'project' ? (
                   <button
                     type="button"
-                    className={detail.openId === item.workItemId ? `${styles.itemDetail} ${styles.itemDetailActive}` : styles.itemDetail}
+                    className={detail.openIds.has(item.workItemId) ? `${styles.itemDetail} ${styles.itemDetailActive}` : styles.itemDetail}
                     aria-label="Xem chi tiết công việc"
-                    aria-pressed={detail.openId === item.workItemId}
+                    aria-pressed={detail.openIds.has(item.workItemId)}
                     title="Xem chi tiết công việc"
                     data-work-item-id={item.workItemId}
                     onClick={(event) => {
-                      // Không mở cuộc chat: nút này chỉ bật khung chi tiết.
+                      // Không mở cuộc chat: nút này chỉ mở (hoặc đưa lên) cửa sổ chi tiết của công việc.
                       event.stopPropagation();
-                      detail.toggle(item.workItemId);
+                      detail.open(item.workItemId);
                     }}
                   >
                     <ExternalLink aria-hidden="true" />
@@ -242,7 +246,11 @@ export function WorkInboxList() {
                   <span className={styles.itemName} title={`${workItemLabel(item)}\n${item.projectName}`}>
                     {workItemLabel(item)}
                   </span>
-                  <span className={styles.itemTime}>{shortTime(item.lastMessageAt)}</span>
+                  {draft !== undefined ? (
+                    <span className={styles.itemDraft}>{DRAFT_LABEL}</span>
+                  ) : (
+                    <span className={styles.itemTime}>{shortTime(item.lastMessageAt)}</span>
+                  )}
                 </span>
                 <span className={styles.itemTop}>
                   <span className={styles.itemSub} title={item.projectName}>
@@ -250,7 +258,7 @@ export function WorkInboxList() {
                   </span>
                 </span>
                 <span className={styles.itemTop}>
-                  <span className={styles.itemSub}>{previewOf(item, nameOf, me.userId)}</span>
+                  <span className={styles.itemSub}>{draft !== undefined ? draftPreviewText(draft) : previewOf(item, nameOf, me.userId)}</span>
                   <span className={styles.itemBadges}>
                     {item.unreadMentions > 0 ? (
                       <span className={styles.mentionBadge} aria-label="Có người nhắc đến bạn">

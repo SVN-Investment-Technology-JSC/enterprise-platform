@@ -88,6 +88,17 @@ export interface RevisionInput {
   readonly body: Record<string, unknown>;
   /** Đơn đang chạy qua Procedure Engine: không cho đổi lý do / loại nghỉ (đổi lý do có thể đổi cả quy trình duyệt). */
   readonly procedureLinked: boolean;
+  /**
+   * Sửa đơn đã duyệt: cho sửa MỘT khoản của đơn nhiều khoản (nghỉ / làm thêm giờ có `group_id`). Mỗi khoản là một dòng đơn riêng
+   * có số ngày / giờ riêng nên sửa độc lập được; đơn đang chờ duyệt vẫn không cho (duyệt cả nhóm cùng lúc).
+   */
+  readonly allowGroupMember?: boolean;
+  /**
+   * Sửa đơn ĐÃ DUYỆT (hrm-post-approval-edit.ts): kiểm tra lại các quy tắc của giá trị mới như khi tạo đơn, nhưng bỏ hạn mức đơn
+   * duyệt trong tháng (đơn này đã được tính trong số đã duyệt; dịch vụ sửa tự kiểm khi đổi sang tháng khác), quy tắc hạn gửi đơn
+   * (người có thẩm quyền sửa sau sự việc) và cho đổi thời gian công tác đã khai giờ theo ngày (dịch vụ huỷ các dòng giờ đó).
+   */
+  readonly postApproval?: boolean;
 }
 
 const TIME_ZONE = 'Asia/Ho_Chi_Minh';
@@ -342,7 +353,7 @@ function newWindow(body: Record<string, unknown>): { fromAt: string; toAt: strin
 
 async function reviseOvertime(db: PoolClient, input: RevisionInput): Promise<Record<string, unknown>> {
   const { row, body, tenantId } = input;
-  if (row.group_id)
+  if (row.group_id && !input.allowGroupMember)
     throw new ConflictException({
       code: 'HRM_REVISION_UNSUPPORTED',
       message: 'Đơn làm thêm nhiều khoảng chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.',
@@ -416,7 +427,7 @@ async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise
       code: 'HRM_REVISION_UNSUPPORTED',
       message: 'Đơn công tác gắn dự án: thời gian đã gửi sang lịch dự án nên không đổi trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.',
     });
-  if (timeChanged) {
+  if (timeChanged && !input.postApproval) {
     const lines = await db.query(
       `SELECT to_regclass('hrm_schema.business_trip_day_lines') IS NOT NULL AS ok`,
     );
@@ -498,7 +509,8 @@ async function leaveTypeOf(db: Pick<PoolClient, 'query'>, tenantId: string, id: 
 async function reviseLeave(db: PoolClient, input: RevisionInput): Promise<Record<string, unknown>> {
   const { row, body, tenantId } = input;
   const unsupported = (message: string) => new ConflictException({ code: 'HRM_REVISION_UNSUPPORTED', message });
-  if (row.group_id) throw unsupported('Đơn nghỉ nhiều khoản chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.');
+  if (row.group_id && !input.allowGroupMember)
+    throw unsupported('Đơn nghỉ nhiều khoản chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.');
   if (row.pending_held) throw unsupported('Đơn nghỉ cũ đang giữ chỗ quỹ theo cách cũ nên chưa sửa trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.');
   const employeeId = String(row.employee_id);
   const leaveTypeId = has(body, 'leaveTypeId') ? requireUuid(body.leaveTypeId, 'Loại nghỉ') : String(row.leave_type_id);
@@ -619,8 +631,10 @@ async function assertSubmissionRules(
   kind: HrmRequestKind,
   before: Record<string, unknown>,
   after: Record<string, unknown>,
+  postApproval = false,
 ): Promise<void> {
   assertRequestWithinMonth(kind, after);
+  if (postApproval) return;
   await assertQuotaOnCreate(db, tenantId, kind, after);
   const range = requestDateRange(kind, after);
   const previous = requestDateRange(kind, before);
@@ -660,7 +674,7 @@ export async function reviseRequest(db: PoolClient, input: RevisionInput): Promi
     default:
       throw new BadRequestException('Loại đơn này chưa sửa trực tiếp được.');
   }
-  await assertSubmissionRules(db, input.tenantId, input.kind, input.row, row);
+  await assertSubmissionRules(db, input.tenantId, input.kind, input.row, row, input.postApproval);
   const after = describeRequest(input.kind, row, await namesOf(db, input.tenantId, input.kind, row));
   return { row, changes: diffDescribed(before, after) };
 }

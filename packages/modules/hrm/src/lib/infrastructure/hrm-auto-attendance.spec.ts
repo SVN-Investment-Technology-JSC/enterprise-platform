@@ -40,6 +40,8 @@ function fakeDb(
     migrated?: boolean;
     settings?: Settings | null;
     personal?: PersonalRule[];
+    /** Mã sự kiện chấm công tự động đã có trong DB. */
+    existing?: string[];
   } = {},
 ) {
   const inserts: { sql: string; params: unknown[] }[] = [];
@@ -61,7 +63,8 @@ function fakeDb(
     if (sql.includes('work_schedule_rules')) return { rows: [{ ok: false }], rowCount: 1 };
     if (sql.includes('timesheet_periods'))
       return { rows: opts.locked ? [{ from_date: '2026-10-01', to_date: '2026-10-31' }] : [], rowCount: opts.locked ? 1 : 0 };
-    if (sql.includes('FROM hrm_schema.attendance_events')) return { rows: [], rowCount: opts.events ?? 0 };
+    if (sql.includes('FROM hrm_schema.attendance_events'))
+      return { rows: (opts.existing ?? []).map((id) => ({ external_event_id: id })), rowCount: opts.events ?? 0 };
     if (sql.includes('leave_request_days')) return { rows: [], rowCount: opts.leave ?? 0 };
     if (sql.includes('INSERT INTO hrm_schema.attendance_events')) {
       inserts.push({ sql, params });
@@ -111,6 +114,38 @@ describe('generateAutoAttendance', () => {
     const { db, inserts } = fakeDb({ leave: 1 });
     await expect(generateAutoAttendance(db, 't', SAT, SAT, NOW)).resolves.toEqual({ generated: 1 });
     expect(inserts).toHaveLength(1);
+  });
+
+  it('bỏ qua ngày đã có đủ sự kiện vào và ra tự động: không tra chính sách, tra ca hay ghi lại (lần chạy lặp của worker)', async () => {
+    const { db, inserts } = fakeDb({ existing: [`auto:${E1}:${SAT}:IN`, `auto:${E1}:${SAT}:OUT`] });
+    (time.resolvePolicy as jest.Mock).mockClear();
+    (time.dayContextForDate as jest.Mock).mockClear();
+    await expect(generateAutoAttendance(db, 't', SAT, SAT, NOW)).resolves.toEqual({ generated: 0 });
+    expect(inserts).toHaveLength(0);
+    expect(time.resolvePolicy).not.toHaveBeenCalled();
+    expect(time.dayContextForDate).not.toHaveBeenCalled();
+    expect(time.recalculateAttendance).not.toHaveBeenCalled();
+  });
+
+  it('vẫn xử lý ngày mới có một trong hai sự kiện tự động (ghi nốt phần thiếu)', async () => {
+    const { db, inserts } = fakeDb({ existing: [`auto:${E1}:${SAT}:IN`] });
+    await expect(generateAutoAttendance(db, 't', SAT, SAT, NOW)).resolves.toEqual({ generated: 1 });
+    expect(inserts).toHaveLength(1);
+  });
+
+  it('chỉ đọc sự kiện tự động một lần cho cả khoảng ngày, không theo từng nhân viên', async () => {
+    const { db } = fakeDb({ existing: [`auto:${E1}:${SAT}:IN`, `auto:${E1}:${SAT}:OUT`] });
+    await generateAutoAttendance(db, 't', SAT, SAT, NOW);
+    const reads = (db as unknown as { query: jest.Mock }).query.mock.calls.filter(([sql]) =>
+      String(sql).includes('FROM hrm_schema.attendance_events'),
+    );
+    expect(reads).toHaveLength(1);
+    expect(reads[0][1]).toEqual(['t', SAT, SAT, 'AUTO']);
+  });
+
+  it('ngày đã có đủ sự kiện nhưng thuộc kỳ khóa vẫn được đếm vào lockedDays như trước', async () => {
+    const { db } = fakeDb({ locked: true, existing: [`auto:${E1}:${SAT}:IN`, `auto:${E1}:${SAT}:OUT`] });
+    await expect(generateAutoAttendance(db, 't', SAT, SAT, NOW)).resolves.toEqual({ generated: 0, lockedDays: 1 });
   });
 
   it('không sinh khi kỳ công đã khóa', async () => {

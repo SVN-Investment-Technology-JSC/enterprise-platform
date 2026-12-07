@@ -17,6 +17,7 @@ mod toast;
 mod tray;
 mod webview;
 mod winsys;
+mod workwin;
 
 use std::path::PathBuf;
 
@@ -34,13 +35,16 @@ pub use tray::run;
 pub const APP_ID: &str = "vn.svndts.erp.assistant";
 pub const APP_NAME: &str = "SVN ERP";
 
-/// Trang từ xa nào gửi việc (khung chat; trang xử lý hồ sơ; chi tiết công việc).
+/// Trang từ xa nào gửi việc (khung chat; trang xử lý hồ sơ; trang chi tiết của một cửa sổ công việc riêng).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remote {
     Chat,
     Case,
-    /// Chi tiết công việc ở khung bên trái của tab Chat công việc.
-    Detail,
+    /// Trang chi tiết công việc của cửa sổ công việc riêng số hiệu `n` (`workwin`, mục 5k; số hiệu tăng dần, không dùng lại trong một lần chạy).
+    Work(u32),
+    /// Trang xử lý mở từ THÔNG BÁO (duyệt đơn/phiếu/công văn, hồ sơ quy trình, lịch...) trong cửa sổ riêng số hiệu `n` (cùng bộ cửa sổ với `Work`;
+    /// trang ở chế độ nhúng `data-ep-desktop`, luật điều hướng của trang xử lý `route::page_navigation`).
+    Page(u32),
     /// Trang chat (`/desktop/chat?tab=…`) của một cửa sổ tách riêng (Chat nội bộ, Công việc, Trợ lý AI).
     Pane(Tab),
     /// Trang họp `/meet/<mã>` của cửa sổ họp riêng (mục 5n).
@@ -89,8 +93,10 @@ pub enum UserEvent {
     PaneUi(Tab, UiCommand),
     /// Lệnh từ thanh tiêu đề của cửa sổ họp riêng.
     MeetingUi(UiCommand),
+    /// Lệnh từ thanh tiêu đề của cửa sổ công việc riêng số hiệu `n`.
+    WorkUi(u32, UiCommand),
     /// Trang họp trả lời "đang họp không?" (`meeting::BUSY_PROBE_JS`) cho lượt hỏi số `token`.
-    MeetingBusy { token: u64, busy: bool },
+    MeetingBusy { token: u64, busy: erp_assistant::meeting::Busy },
     /// Mở cửa sổ họp riêng cho mã họp (toast họp, thông báo, liên kết ERP).
     OpenMeeting(String),
     /// Lệnh từ trang của cửa sổ menu chuột phải (`ready`, chọn mục, đóng).

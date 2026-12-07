@@ -7,7 +7,6 @@ import {
   parseChatLocation,
   parseHostMessage,
   postToHost,
-  workDetailFor,
 } from './desktop-bridge';
 
 const ORIGIN = 'https://erp.svndts.com';
@@ -45,12 +44,10 @@ describe('cầu nối trợ lý: tin từ app', () => {
     expect(parseHostMessage({ type: 'visibility', visible: 'true' })).toBeNull();
   });
 
-  it('work-detail từ app (đồng bộ ngược khi app đóng khung bên trái): id hợp lệ, null hoặc rỗng là đóng; id sai dạng bị bỏ', () => {
-    expect(parseHostMessage({ type: 'work-detail', workItemId: W.toUpperCase() })).toEqual({ type: 'work-detail', workItemId: W });
-    expect(parseHostMessage(JSON.stringify({ type: 'work-detail', workItemId: null }))).toEqual({ type: 'work-detail', workItemId: null });
-    expect(parseHostMessage({ type: 'work-detail', workItemId: '' })).toEqual({ type: 'work-detail', workItemId: null });
-    for (const bad of [{ type: 'work-detail' }, { type: 'work-detail', workItemId: '../x' }, { type: 'work-detail', workItemId: 5 }]) {
-      // Thiếu trường hoặc sai dạng không được hiểu thành "đóng".
+  it('work-windows từ app: tập công việc đang có cửa sổ riêng; id sai dạng bị bỏ, trùng gộp; không phải mảng thì bỏ cả tin', () => {
+    expect(parseHostMessage({ type: 'work-windows', workItemIds: [W.toUpperCase(), W, '../x', 5] })).toEqual({ type: 'work-windows', workItemIds: [W] });
+    expect(parseHostMessage(JSON.stringify({ type: 'work-windows', workItemIds: [] }))).toEqual({ type: 'work-windows', workItemIds: [] });
+    for (const bad of [{ type: 'work-windows' }, { type: 'work-windows', workItemIds: W }, { type: 'work-detail', workItemId: W }]) {
       expect(parseHostMessage(bad)).toBeNull();
     }
   });
@@ -134,33 +131,6 @@ describe('cầu nối trợ lý: phân loại liên kết', () => {
     }
   });
 });
-
-describe('cầu nối trợ lý: công việc để hiện chi tiết (work-detail)', () => {
-  const base = { tab: 'work' as const, activeWorkId: W, inboxLoaded: true, available: true };
-
-  it('tab công việc + kênh công việc: trả id công việc (kênh không rõ loại, ở trang sau của hộp thư, cũng coi là công việc)', () => {
-    expect(workDetailFor(base)).toBe(W);
-    expect(workDetailFor({ ...base, channelKind: 'work_item' })).toBe(W);
-  });
-
-  it('chat chung của dự án (kênh project) không có công việc: null', () => {
-    expect(workDetailFor({ ...base, channelKind: 'project' })).toBeNull();
-  });
-
-  it('bỏ chọn, chat nội bộ, không có phân hệ công việc: null', () => {
-    expect(workDetailFor({ ...base, activeWorkId: null })).toBeNull();
-    expect(workDetailFor({ ...base, tab: 'internal' })).toBeNull();
-    expect(workDetailFor({ ...base, available: false })).toBeNull();
-  });
-
-  it('hộp thư công việc chưa tải xong: chưa biết (undefined), để khỏi gửi nhầm id kênh dự án như công việc', () => {
-    expect(workDetailFor({ ...base, inboxLoaded: false })).toBeUndefined();
-    // Nhưng không chọn gì thì chắc chắn là không có, kể cả khi chưa tải.
-    expect(workDetailFor({ ...base, inboxLoaded: false, activeWorkId: null })).toBeNull();
-    expect(workDetailFor({ ...base, inboxLoaded: false, tab: 'internal' })).toBeNull();
-  });
-});
-
 
 describe('tab Trợ lý AI của trang chat trợ lý', () => {
   it('đọc tab=assistant từ địa chỉ và tin open của app; ghi lại vào địa chỉ', () => {

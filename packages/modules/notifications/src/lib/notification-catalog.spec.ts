@@ -350,6 +350,27 @@ describe('hrm approval requests', () => {
     });
   });
 
+  it('báo chủ đơn và các người duyệt khác khi đơn đã duyệt được chỉnh sửa, mở đúng đơn, không báo người sửa', async () => {
+    const edited = await registry.resolve(
+      event('hrm.request.edited_after_approval', {
+        requestId: 'request-1',
+        requestKind: 'business_trip',
+        recipientUserIds: ['requester', 'manager'],
+        actorUserId: 'manager',
+        summary: 'Quản lý đã chỉnh sửa đơn công tác của bạn sau khi duyệt: Nơi công tác: Hà Nội → Đà Nẵng.',
+        deepLink: '/modules/hrm/requests?request=request-1',
+      }),
+      directory(),
+    );
+    expect([...(edited?.recipients ?? [])]).toEqual(['requester']);
+    expect(edited?.template).toMatchObject({
+      title: 'Đơn đã duyệt được chỉnh sửa',
+      body: 'Quản lý đã chỉnh sửa đơn công tác của bạn sau khi duyệt: Nơi công tác: Hà Nội → Đà Nẵng.',
+      deepLink: '/modules/hrm/requests?request=request-1',
+      sourceId: 'request-1:10000000-0000-4000-8000-000000000001',
+    });
+  });
+
   it('also notifies the assigned approvers when the requester replies on the thread', async () => {
     const resolved = await registry.resolve(
       event('hrm.request.comment.to-approvers', {

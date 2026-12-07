@@ -63,7 +63,7 @@ export function revisionCommentBody(changes: readonly RevisionChange[], intro = 
   return clip(changes.length ? `${intro}\n${changeLines(changes)}` : intro);
 }
 
-async function displayName(db: Queryable, tenantId: string, userId: string, fallback: string): Promise<string> {
+export async function displayName(db: Queryable, tenantId: string, userId: string, fallback: string): Promise<string> {
   const row = (
     await db.query(
       `SELECT COALESCE(
@@ -76,7 +76,7 @@ async function displayName(db: Queryable, tenantId: string, userId: string, fall
 }
 
 /** Chủ đơn (tài khoản của nhân viên) và người tạo hộ (nếu có). */
-async function requestParties(db: Queryable, tenantId: string, kind: HrmRequestKind, requestId: string) {
+export async function requestParties(db: Queryable, tenantId: string, kind: HrmRequestKind, requestId: string) {
   const row = (
     await db.query(
       `SELECT r.employee_id, e.user_id, e.full_name, to_jsonb(r)->>'submitted_by' AS submitted_by
@@ -91,7 +91,7 @@ async function requestParties(db: Queryable, tenantId: string, kind: HrmRequestK
 }
 
 /** Ý kiến kèm quyết định ghi thẳng vào luồng trao đổi (thông báo do sự kiện riêng lo, không phát thêm). */
-async function insertDecisionComment(
+export async function insertDecisionComment(
   db: Queryable,
   input: { tenantId: string; kind: HrmRequestKind; requestId: string; actorId: string; actorName: string; decision: string; body: string },
 ): Promise<string> {
@@ -103,7 +103,7 @@ async function insertDecisionComment(
   return String((res.rows[0] as { id: string }).id);
 }
 
-async function insertEvent(db: Queryable, event: ReturnType<typeof createIntegrationEvent>) {
+export async function insertEvent(db: Queryable, event: ReturnType<typeof createIntegrationEvent>) {
   await db.query(
     `INSERT INTO integration_schema.outbox_events
        (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
@@ -147,7 +147,7 @@ export function requesterEvent(input: {
   });
 }
 
-async function latestLink(db: Queryable, tenantId: string, kind: HrmRequestKind, requestId: string) {
+export async function latestLink(db: Queryable, tenantId: string, kind: HrmRequestKind, requestId: string) {
   return (
     await db.query(
       `SELECT * FROM hrm_schema.procedure_links WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 ORDER BY revision DESC LIMIT 1`,

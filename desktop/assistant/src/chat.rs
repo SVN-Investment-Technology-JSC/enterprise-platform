@@ -80,7 +80,7 @@ impl ChatTarget {
 
 pub const MAX_THREAD_ID: usize = 128;
 
-fn percent_decode(text: &str) -> Option<String> {
+pub fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -174,12 +174,6 @@ pub fn visibility_message(visible: bool) -> String {
     json!({ "type": "visibility", "visible": visible }).to_string()
 }
 
-/// App → trang chat: khung chi tiết công việc bên trái đang hiện công việc nào (`None`: app vừa đóng khung, ví dụ người dùng bấm X ở
-/// trang chi tiết) để biểu tượng ở dòng công việc của trang đúng trạng thái. Trang không gửi lại tin này.
-pub fn work_detail_message(work_item_id: Option<&str>) -> String {
-    json!({ "type": "work-detail", "workItemId": work_item_id }).to_string()
-}
-
 /// Chuỗi kéo thả của một tài liệu Workspace (`ep-doc:<id dự án, có thể rỗng>:<id tài liệu>`, cùng dạng với `shared-ui/document-drag-payload.ts`).
 /// Chỉ nhận đúng dạng này: trang là nơi không tin cậy, app không chuyển chữ lạ cho trang kia.
 pub fn valid_doc_drag(text: &str) -> bool {
@@ -195,13 +189,13 @@ pub fn doc_drag_message(payload: Option<&str>) -> String {
     json!({ "type": "doc-drag", "payload": payload }).to_string()
 }
 
-/// Một trang từ xa của app có thể là NGUỒN hoặc ĐÍCH của lượt kéo tài liệu: trang chat của khung, khung chi tiết công việc (bên trái tab
-/// Chat công việc), trang xử lý ở cửa sổ làm việc lớn (có thể là chính trang chi tiết công việc mở từ thông báo), và trang chat của từng cửa
-/// sổ tách riêng (mục 5l).
+/// Một trang từ xa của app có thể là NGUỒN hoặc ĐÍCH của lượt kéo tài liệu: trang chat của khung, trang chi tiết của một cửa sổ công việc riêng
+/// (`Work(số hiệu cửa sổ)`), trang xử lý ở cửa sổ làm việc lớn (có thể là chính trang chi tiết công việc mở từ thông báo), và trang chat của
+/// từng cửa sổ tách riêng (mục 5l).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DragPeer {
     Chat,
-    Detail,
+    Work(u32),
     Case,
     Pane(crate::panel::Tab),
 }
@@ -313,7 +307,9 @@ pub enum BridgeMessage {
     CaseDone { instance_id: String, action: Option<String> },
     /// Trang xử lý hồ sơ: người dùng bấm quay lại.
     Back,
-    /// Trang chat công việc: đang chọn cuộc chat của công việc `work_item_id` (`None`: bỏ chọn) → app mở/đóng khung chi tiết bên trái.
+    /// Trang chat: người dùng bấm "Xem chi tiết công việc" của công việc `work_item_id` → app mở (hoặc đưa lên) CỬA SỔ RIÊNG của công việc đó
+    /// (`workwin`). `None` (tin `null` của bản trang cũ khi bỏ chọn) app bỏ qua: cửa sổ công việc đóng bằng chính nó. Với trang chi tiết công
+    /// việc ở cửa sổ riêng, tin `back` (nút X của trang) là yêu cầu đóng cửa sổ.
     WorkDetail { work_item_id: Option<String> },
     /// Trang đang kéo (`Some`) hoặc thôi kéo (`None`) một tài liệu Workspace: app chuyển cho trang bên kia (xem `DocDrag`).
     DocDrag { payload: Option<String> },
@@ -679,14 +675,6 @@ pub fn badge_text(count: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn bao_trang_chat_khung_chi_tiet_da_dong() {
-        let v: Value = serde_json::from_str(&work_detail_message(None)).unwrap();
-        assert_eq!(v, json!({"type": "work-detail", "workItemId": null}));
-        let v: Value = serde_json::from_str(&work_detail_message(Some("WI-1"))).unwrap();
-        assert_eq!(v["workItemId"], "WI-1");
-    }
-
     use super::*;
 
     const P: &str = "11111111-1111-4111-8111-111111111111";
@@ -718,14 +706,14 @@ mod tests {
     #[test]
     fn app_chuyen_tin_keo_tha_va_bo_tin_trung() {
         let mut drag = DocDrag::default();
-        assert_eq!(drag.update(DragPeer::Detail, None), None, "chưa kéo gì thì không có gì để báo");
+        assert_eq!(drag.update(DragPeer::Work(1), None), None, "chưa kéo gì thì không có gì để báo");
         let payload = format!("ep-doc:{P}:{D}");
-        let started = drag.update(DragPeer::Detail, Some(payload.clone())).expect("bắt đầu kéo");
+        let started = drag.update(DragPeer::Work(1), Some(payload.clone())).expect("bắt đầu kéo");
         let v: Value = serde_json::from_str(&started).unwrap();
         assert_eq!(v, json!({"type": "doc-drag", "payload": payload}));
-        assert_eq!(drag.source(), Some(DragPeer::Detail));
-        assert_eq!(drag.update(DragPeer::Detail, Some(payload.clone())), None, "tin trùng bị bỏ");
-        let ended: Value = serde_json::from_str(&drag.update(DragPeer::Detail, None).expect("hết kéo")).unwrap();
+        assert_eq!(drag.source(), Some(DragPeer::Work(1)));
+        assert_eq!(drag.update(DragPeer::Work(1), Some(payload.clone())), None, "tin trùng bị bỏ");
+        let ended: Value = serde_json::from_str(&drag.update(DragPeer::Work(1), None).expect("hết kéo")).unwrap();
         assert_eq!(ended, json!({"type": "doc-drag", "payload": null}));
         assert_eq!(drag.source(), None);
         // Khung ẩn giữa chừng: báo hết kéo đúng một lần.
@@ -751,10 +739,10 @@ mod tests {
     #[test]
     fn tin_keo_tha_chuyen_cho_moi_trang_tru_nguon() {
         use crate::panel::Tab;
-        let all = [DragPeer::Chat, DragPeer::Detail, DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)];
+        let all = [DragPeer::Chat, DragPeer::Work(1), DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)];
         // Chi tiết công việc (khung) → chat của khung + trang xử lý + MỌI cửa sổ tách.
         assert_eq!(
-            doc_drag_targets(Some(DragPeer::Detail), &all),
+            doc_drag_targets(Some(DragPeer::Work(1)), &all),
             vec![DragPeer::Chat, DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)]
         );
         // Trang công việc mở ở cửa sổ làm việc lớn (trang xử lý) → cửa sổ tách Chat nội bộ (chat của khung chưa tạo).
@@ -765,10 +753,10 @@ mod tests {
         // Giữa hai cửa sổ tách, và ngược về khung.
         assert_eq!(
             doc_drag_targets(Some(DragPeer::Pane(Tab::Work)), &all),
-            vec![DragPeer::Chat, DragPeer::Detail, DragPeer::Case, DragPeer::Pane(Tab::Internal)]
+            vec![DragPeer::Chat, DragPeer::Work(1), DragPeer::Case, DragPeer::Pane(Tab::Internal)]
         );
         // App tự báo kết thúc: gửi cho tất cả, bỏ trùng.
-        assert_eq!(doc_drag_targets(None, &[DragPeer::Chat, DragPeer::Chat, DragPeer::Detail]), vec![DragPeer::Chat, DragPeer::Detail]);
+        assert_eq!(doc_drag_targets(None, &[DragPeer::Chat, DragPeer::Chat, DragPeer::Work(1)]), vec![DragPeer::Chat, DragPeer::Work(1)]);
         assert!(doc_drag_targets(Some(DragPeer::Chat), &[DragPeer::Chat]).is_empty(), "không có trang nhận");
     }
 
