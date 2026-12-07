@@ -127,10 +127,22 @@ export async function actorDirectSlots(
   return slots;
 }
 
+/** Lượt duyệt do chính lần gọi này ghi (để hoàn tác nếu bước chốt đơn lỗi); rỗng nếu lần này không ghi gì. */
+export interface DirectApprovalWritten {
+  readonly version: string;
+  readonly slots: readonly DirectSlotKey[];
+}
+
 export type DirectApprovalOutcome =
   | { readonly status: 'not_applicable' }
-  | { readonly status: 'complete' }
-  | { readonly status: 'partial'; readonly approvedCount: number; readonly requiredCount: number; readonly waiting: string[] };
+  | { readonly status: 'complete'; readonly written?: DirectApprovalWritten }
+  | {
+      readonly status: 'partial';
+      readonly approvedCount: number;
+      readonly requiredCount: number;
+      readonly waiting: string[];
+      readonly written?: DirectApprovalWritten;
+    };
 
 /**
  * Ghi lượt duyệt của người này cho đơn DIRECT chế độ ALL, trong transaction riêng (khoá hàng đơn), TRƯỚC khi chuyển
@@ -218,9 +230,12 @@ export async function recordDirectApproval(
     }
     const after = await decided();
     const waiting = slots.filter((slot) => !after.has(slot));
-    if (!waiting.length) return { status: 'complete' } as const;
+    // Chỉ hoàn tác được những suất do lần này ghi thật sự (ON CONFLICT DO NOTHING có thể không ghi vì người khác vừa ghi).
+    const written: DirectApprovalWritten = { version: state.version, slots: target.filter((slot) => !before.has(slot)) };
+    if (!waiting.length) return { status: 'complete', written } as const;
     return {
       status: 'partial',
+      written,
       approvedCount: slots.length - waiting.length,
       requiredCount: slots.length,
       waiting: waiting.map((slot) => directSlotLabel(facts, binding, slot, state.employee_id, state.request_date ?? undefined)),
@@ -233,12 +248,35 @@ export async function recordDirectApproval(
  * phải duyệt" mà còn người chưa duyệt: ghi lượt duyệt và trả kết quả để nơi gọi trả về ngay (đơn vẫn chờ). Ngược lại trả
  * null: nơi gọi duyệt như cũ.
  */
+/** Hoàn tác các lượt duyệt vừa ghi (chỉ đúng suất, đúng phiên bản đơn, đúng người) khi bước chốt đơn lỗi. */
+export async function undoDirectApproval(
+  pool: Pool,
+  input: { tenantId: string; kind: HrmRequestKind; requestId: string; actorUserId: string; written: DirectApprovalWritten },
+): Promise<void> {
+  if (!input.written.slots.length) return;
+  await pool.query(
+    `DELETE FROM hrm_schema.direct_approval_decisions
+      WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 AND request_version=$4 AND user_id=$5 AND slot = ANY($6::text[])`,
+    [input.tenantId, input.kind, input.requestId, input.written.version, input.actorUserId, [...input.written.slots]],
+  );
+}
+
+export interface DirectApprovalGate {
+  /** Có giá trị: đơn còn chờ người khác, nơi gọi trả luôn giá trị này và không chốt đơn. */
+  readonly partial: { data: { partial: true; approvedCount: number; requiredCount: number; message: string } } | null;
+  /**
+   * Chạy bước chốt đơn (chuyển sang Đã duyệt). Lỗi thì hoàn tác lượt duyệt vừa ghi rồi ném lại lỗi: đơn không bao giờ ở trạng
+   * thái "đủ lượt duyệt nhưng chưa hoàn thành" do lần duyệt này.
+   */
+  run<T>(finalize: () => Promise<T>): Promise<T>;
+}
+
 export async function recordDirectApprovalFor(
   approvals: Pick<HrmApprovalPolicyService, 'directApprovalScope'>,
   ctx: { pool: Queryable; tenantId: string; principal: { userId: string; permissions?: readonly string[] } },
   requestId: string,
   kind: HrmRequestKind,
-): Promise<{ data: { partial: true; approvedCount: number; requiredCount: number; message: string } } | null> {
+): Promise<DirectApprovalGate> {
   const scope = approvals.directApprovalScope(ctx, kind);
   const outcome = await recordDirectApproval(ctx.pool as unknown as Pool, {
     tenantId: ctx.tenantId,
@@ -248,14 +286,34 @@ export async function recordDirectApprovalFor(
     approveAll: scope.approveAll,
     isManagerByScope: scope.isManagerByScope,
   });
-  if (outcome.status !== 'partial') return null;
+  const written = outcome.status === 'not_applicable' ? undefined : outcome.written;
+  const run = async <T>(finalize: () => Promise<T>): Promise<T> => {
+    try {
+      return await finalize();
+    } catch (error) {
+      if (written?.slots.length) {
+        await undoDirectApproval(ctx.pool as unknown as Pool, {
+          tenantId: ctx.tenantId,
+          kind,
+          requestId,
+          actorUserId: ctx.principal.userId,
+          written,
+        }).catch(() => undefined);
+      }
+      throw error;
+    }
+  };
+  if (outcome.status !== 'partial') return { partial: null, run };
   return {
-    data: {
-      partial: true,
-      approvedCount: outcome.approvedCount,
-      requiredCount: outcome.requiredCount,
-      message: `Đã ghi nhận lượt duyệt của bạn (${outcome.approvedCount}/${outcome.requiredCount}); đơn chờ ${outcome.waiting.join(', ')} duyệt.`,
+    partial: {
+      data: {
+        partial: true,
+        approvedCount: outcome.approvedCount,
+        requiredCount: outcome.requiredCount,
+        message: `Đã ghi nhận lượt duyệt của bạn (${outcome.approvedCount}/${outcome.requiredCount}); đơn chờ ${outcome.waiting.join(', ')} duyệt.`,
+      },
     },
+    run,
   };
 }
 

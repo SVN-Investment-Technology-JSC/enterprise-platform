@@ -1646,14 +1646,15 @@ export class HrmLeaveController {
       'leave',
       target === 'APPROVED' ? 'approve' : 'reject',
     );
-    if (target === 'APPROVED') {
-      // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-      const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'leave');
-      if (partial) return partial;
-    }
-    const row = await hrmTransaction(pool, (db) =>
-      transitionLeave(db, tenantId, principal.userId, id, target, reason),
-    );
+    const gate =
+      target === 'APPROVED'
+        ? // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+          await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'leave')
+        : null;
+    if (gate?.partial) return gate.partial;
+    const finalize = () =>
+      hrmTransaction(pool, (db) => transitionLeave(db, tenantId, principal.userId, id, target, reason));
+    const row = await (gate ? gate.run(finalize) : finalize());
     return { data: this.mapLeaveRequest(row) };
   }
   @Post('leave-requests/:id/amend')
