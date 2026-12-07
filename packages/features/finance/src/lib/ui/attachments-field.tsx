@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, type ChangeEvent, type DragEvent } from 'react';
+import { useRef, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
 import { Paperclip, Trash2, Upload } from 'lucide-react';
 import type { FinanceVoucherAttachment } from '@enterprise-platform/contracts-finance';
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, attachmentProblem, formatBytes, openFinanceAttachment } from '../attachment-upload';
@@ -19,6 +19,7 @@ export function AttachmentsField({
   onRemoveSaved,
   onProblem,
   disabled,
+  pendingStatus,
 }: {
   voucherId?: string;
   saved: readonly FinanceVoucherAttachment[];
@@ -28,6 +29,8 @@ export function AttachmentsField({
   onRemoveSaved: (attachment: FinanceVoucherAttachment) => void;
   onProblem: (message: string | null) => void;
   disabled?: boolean;
+  /** Trạng thái riêng của tệp đang chờ (ví dụ Trợ lý đang đọc), hiện trước nhãn "Sẽ tải lên khi lưu". */
+  pendingStatus?: (file: File, index: number) => ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const room = MAX_ATTACHMENTS - saved.length - pending.length;
@@ -98,6 +101,7 @@ export function AttachmentsField({
             <li key={`${file.name}-${index}`} className="flex items-center gap-2 py-1.5">
               <Paperclip className="size-4 shrink-0 text-slate-400" aria-hidden />
               <span className="min-w-0 flex-1 truncate">{file.name}</span>
+              {pendingStatus?.(file, index)}
               <span className="text-xs text-amber-700">Sẽ tải lên khi lưu</span>
               <span className="text-xs text-slate-500">{formatBytes(file.size)}</span>
               <button

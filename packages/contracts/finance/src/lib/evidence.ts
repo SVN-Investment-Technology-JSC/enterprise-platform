@@ -2,10 +2,16 @@ import type {
   AssistantExtractDocument,
   AssistantExtractField,
   AssistantExtractFieldType,
+  AssistantExtractResponse,
   AssistantExtractValue,
 } from '@enterprise-platform/contracts-assistant';
 import { FINANCE_ASSISTANT_EXTRACTS } from './assistant-extracts.js';
 import { FINANCE_MAX_AMOUNT, roundMoney } from './contracts-finance.js';
+
+/** Kết quả đọc chứng từ của Trợ lý, cho màn hình Tài chính dùng mà không cần phụ thuộc thẳng contracts-assistant. */
+export type FinanceExtractResponse = AssistantExtractResponse;
+export type FinanceExtractDocument = AssistantExtractDocument;
+export type FinanceExtractValue = AssistantExtractValue;
 
 /**
  * Đổi chữ Trợ lý chép từ chứng từ ra số tiền, ngày, mã số thuế và tính độ tin cậy. Trợ lý chỉ chép như in; mọi phép đổi và
