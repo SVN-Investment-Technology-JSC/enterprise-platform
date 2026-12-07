@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import type { PostgresPoolRegistry } from '@enterprise-platform/adapter-database';
+import { createCaseSensitiveExpressAdapter } from '@enterprise-platform/platform-module-access';
 import type { Pool } from 'pg';
 import type { RedisClientType } from 'redis';
 import { AppModule } from './app/app.module';
@@ -25,7 +26,7 @@ try {
 let shutdown: (() => Promise<void>) | undefined;
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, createCaseSensitiveExpressAdapter());
   const redis = app.get<RedisClientType>(REALTIME_REDIS_CLIENT);
   const platform = app.get<Pool>(REALTIME_PLATFORM_POOL);
   const tenantPools = app.get<PostgresPoolRegistry>(REALTIME_TENANT_POOLS);

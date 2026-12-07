@@ -1,3 +1,4 @@
+import { createCaseSensitiveExpressAdapter } from '@enterprise-platform/platform-module-access';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
@@ -12,7 +13,7 @@ async function bootstrap() {
   }
 
   assertProductionEnvironment();
-  const app = await NestFactory.create(HrmApiModule);
+  const app = await NestFactory.create(HrmApiModule, createCaseSensitiveExpressAdapter());
   app.use(cookieParser());
   app.enableShutdownHooks();
 

@@ -1,3 +1,4 @@
+import { createCaseSensitiveExpressAdapter } from '@enterprise-platform/platform-module-access';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
@@ -7,7 +8,7 @@ import { FinanceApiModule } from './app/finance-api.module';
 async function bootstrap() {
   try { process.loadEnvFile?.('.env'); } catch { /* environment can be injected by the runtime */ }
   assertProductionEnvironment();
-  const app = await NestFactory.create(FinanceApiModule);
+  const app = await NestFactory.create(FinanceApiModule, createCaseSensitiveExpressAdapter());
   app.use(cookieParser());
   app.enableShutdownHooks();
   const globalPrefix = 'api/finance';

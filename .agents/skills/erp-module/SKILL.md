@@ -9,7 +9,7 @@ description: Dùng khi thêm phân hệ mới, thêm màn hình, API hay bảng 
 
 | Đường dẫn | Vai trò | Tag Nx |
 |---|---|---|
-| `apps/<m>-api` | NestJS: `main.ts` (global prefix `api/<m>`), `<m>-api.module.ts`, `HealthController`, guard quyền | `type:app` |
+| `apps/<m>-api` | NestJS: `main.ts` (global prefix `api/<m>`, tạo app bằng `NestFactory.create(<M>ApiModule, createCaseSensitiveExpressAdapter())` để định tuyến phân biệt hoa thường), `<m>-api.module.ts`, `HealthController`, guard quyền | `type:app` |
 | `apps/<m>-web` | Next.js với `basePath: '/modules/<m>'`; chỉ render màn hình của feature | `type:app` |
 | `packages/modules/<m>` | Nghiệp vụ phía server: `src/lib/{domain,application,infrastructure,presentation}` | `type:module` |
 | `packages/contracts/<m>` | Kiểu request/response, hằng số, sự kiện dùng chung giữa web và API | `type:contract` |

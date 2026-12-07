@@ -3,6 +3,7 @@
  * This is only a minimal backend to get started.
  */
 
+import { createCaseSensitiveExpressAdapter } from '@enterprise-platform/platform-module-access';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
@@ -10,7 +11,7 @@ import { AppModule } from './app/app.module';
 
 async function bootstrap() {
   try { process.loadEnvFile?.('.env'); } catch { /* environment can be injected by the runtime */ }
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, createCaseSensitiveExpressAdapter());
   app.use(cookieParser());
   app.enableShutdownHooks();
   const globalPrefix = 'api/procedure';
