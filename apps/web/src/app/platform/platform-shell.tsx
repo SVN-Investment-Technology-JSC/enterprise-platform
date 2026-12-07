@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Layers,
   Palette,
+  Phone,
   ReceiptText,
   ServerCog,
   Sparkles,
@@ -27,6 +28,7 @@ export type PlatformView =
   | 'dashboard'
   | 'tenants'
   | 'plans'
+  | 'support-contact'
   | 'brand-studio'
   | 'brand-standards'
   | 'brand-slots'
@@ -50,6 +52,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'dashboard', label: 'Bảng điều khiển', href: '/platform', group: 'Tổng quan & Quản trị', icon: LayoutDashboard },
   { id: 'tenants', label: 'Khách hàng (Tenants)', href: '/platform/tenants', group: 'Tổng quan & Quản trị', icon: Users },
   { id: 'plans', label: 'Gói dịch vụ & Hạn mức', href: '/platform/plans', group: 'Tổng quan & Quản trị', icon: Layers },
+  { id: 'support-contact', label: 'Thông tin liên hệ', href: '/platform/support-contact', group: 'Tổng quan & Quản trị', icon: Phone },
   { id: 'brand-studio', label: 'Thư viện icon', href: '/platform/brand-studio', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Sparkles },
   { id: 'brand-standards', label: 'Bảng màu & quy chuẩn', href: '/platform/brand-studio/standards', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Palette },
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },
@@ -102,6 +105,7 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/tenants')) return 'tenants';
     if (pathname.startsWith('/platform/data-import')) return 'data-import';
     if (pathname.startsWith('/platform/plans')) return 'plans';
+    if (pathname.startsWith('/platform/support-contact')) return 'support-contact';
     return 'dashboard';
   }, [pathname]);
 

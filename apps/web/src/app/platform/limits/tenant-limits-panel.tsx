@@ -13,6 +13,11 @@ import type {
 import { Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { SupportContactReminder } from './support-contact-form';
+import {
+  describeSubscriptionState,
+  resolveSubscriptionState,
+} from './support-contact-model';
 import { AddonDialog, FeatureOverrideDialog, LimitOverrideDialog } from './limit-dialogs';
 import { deleteTenantAddon, fetchPlans, fetchTenantLimits, putTenantSubscription } from './limits-api';
 import {
@@ -22,6 +27,7 @@ import {
   NoticeNote,
   PrimaryButton,
   Spinner,
+  WarningNote,
 } from './limits-controls';
 import {
   describeAddOn,
@@ -176,6 +182,7 @@ export function TenantLimitsPanel({
     <div className="space-y-6">
       <ErrorNote message={actionError ?? loadError} />
       <NoticeNote message={notice} />
+      <SupportContactReminder />
 
       <SubscriptionBlock onSaved={afterSave} plans={plans} tenantId={tenantId} view={view} />
 
@@ -286,6 +293,10 @@ function SubscriptionBlock({
 
   const dirty = planKey !== currentKey || trialEndsOn !== currentTrial;
   const validation = validateSubscription(trialEndsOn);
+  const stateLabel = describeSubscriptionState(
+    resolveSubscriptionState(view.subscription),
+    view.subscription.trialEndsAt,
+  );
   const trialActive = view.subscription.trialEndsAt !== null && new Date(view.subscription.trialEndsAt).getTime() > Date.now();
 
   async function save() {
@@ -336,10 +347,14 @@ function SubscriptionBlock({
         </PrimaryButton>
       </div>
       <div className="space-y-2 px-5 pb-4">
-        <p className="text-xs text-slate-500">
-          Trạng thái đăng ký: {view.subscription.status}
-          {view.subscription.planName ? `, gói hiện tại: ${view.subscription.planName}` : ', chưa có gói'}.
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          <span>Trạng thái:</span>
+          <Badge tone={stateLabel.tone}>{stateLabel.label}</Badge>
+          <span className="text-xs text-slate-500">
+            {view.subscription.planName ? `Gói hiện tại: ${view.subscription.planName}.` : 'Chưa có gói.'}
+          </span>
+        </div>
+        {stateLabel.note ? <WarningNote message={stateLabel.note} /> : null}
         <ErrorNote message={error} />
       </div>
     </SectionCard>

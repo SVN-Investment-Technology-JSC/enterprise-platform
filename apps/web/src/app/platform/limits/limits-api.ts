@@ -8,6 +8,7 @@ import type {
   SetTenantSubscriptionRequest,
   TenantLimitsAdminView,
 } from '@enterprise-platform/contracts-tenancy';
+import type { PlatformSupportContact, SetPlatformSupportContactRequest } from './support-contact-model';
 
 /**
  * Gọi API super admin cho hạn mức, tính năng và gói dịch vụ (tiền tố `/api/platform/v1`). `authFetch` tự gắn CSRF
@@ -125,4 +126,12 @@ export async function savePlan(planId: string | null, body: SavePlanRequest): Pr
   return 'plan' in (payload as object) && (payload as { plan?: PlanDetail }).plan
     ? (payload as { plan: PlanDetail }).plan
     : (payload as PlanDetail);
+}
+
+export function fetchSupportContact(): Promise<PlatformSupportContact> {
+  return request('/platform-settings/support-contact', undefined, 'Không tải được thông tin liên hệ.');
+}
+
+export function saveSupportContact(body: SetPlatformSupportContactRequest): Promise<PlatformSupportContact> {
+  return request('/platform-settings/support-contact', json('PUT', body), 'Không lưu được thông tin liên hệ.');
 }

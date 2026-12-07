@@ -1,3 +1,4 @@
+import { SupportContactReminder } from '../limits/support-contact-form';
 import { PlansManagement } from './plans-management';
 
 export default function PlatformPlansPage() {
@@ -9,6 +10,7 @@ export default function PlatformPlansPage() {
           Mỗi gói quy định hạn mức và tính năng mặc định cho tenant đang dùng gói đó. Super admin vẫn ghi đè riêng được ở trang từng tenant.
         </p>
       </div>
+      <SupportContactReminder />
       <PlansManagement />
     </div>
   );
