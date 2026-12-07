@@ -13,6 +13,9 @@ import {
 import type { Request } from 'express';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
+/** Đường của `HealthController` dưới tiền tố toàn cục `api/<phân hệ>` của mỗi app. */
+const HEALTH_CHECK_PATH = /^\/api\/[a-z][a-z-]*\/health\/(?:live|ready)$/;
+
 /** Tenant và database đã phân giải cho một lời gọi service-to-service. */
 export interface ServiceCaller {
   readonly tenantId: string;
@@ -51,9 +54,13 @@ export class ModuleAccess {
     this.verifyToken = options.verifyToken ?? platformTokenVerifier();
   }
 
-  /** Probe sống/sẵn sàng của hạ tầng không mang danh tính nào. */
+  /**
+   * Probe sống/sẵn sàng của hạ tầng không mang danh tính nào: đúng đường `/api/<phân hệ>/health/live|ready` của
+   * `HealthController`. Không so hậu tố: route có hai tham số cuối (`contracts/:id/:action`, `chat/:entityType/:entityId`)
+   * khớp được `.../health/live`, và guard sẽ bỏ qua JWT, CSRF, access-decision cho chúng.
+   */
   isHealthCheck(request: Request): boolean {
-    return request.path.endsWith('/health/live') || request.path.endsWith('/health/ready');
+    return HEALTH_CHECK_PATH.test(request.path);
   }
 
   /**

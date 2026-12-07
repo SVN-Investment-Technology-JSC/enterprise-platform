@@ -76,6 +76,12 @@ describe('CrmAccessGuard', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('route thao tác `contracts/:id/:action` gọi bằng id=health, action=live vẫn bị kiểm CSRF', async () => {
+    const { guard, context, fetch } = setup({ path: '/contracts/health/live', method: 'POST' });
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('chỉ có crm.read: vào được, mọi cờ ghi tắt, hỏi Platform đúng module và quyền', async () => {
     const { guard, context, request, register, fetch } = user(['crm.read']);
     await expect(guard.canActivate(context)).resolves.toBe(true);
