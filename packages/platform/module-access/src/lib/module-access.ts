@@ -62,7 +62,9 @@ export class ModuleAccess {
    * service token qua `authorizeService`.
    */
   isInternal(request: Request): boolean {
-    return request.path.includes('/v1/internal/');
+    // Express định tuyến không phân biệt hoa thường: `/V1/INTERNAL/...` vẫn tới handler nội bộ,
+    // nên phải so không phân biệt hoa thường, không thì lời gọi đó đi nhánh người dùng.
+    return request.path.toLowerCase().includes('/v1/internal/');
   }
 
   requireCsrfForMutation(request: Request): void {
