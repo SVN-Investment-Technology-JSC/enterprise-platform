@@ -46,6 +46,11 @@ export const DESKTOP_RECONNECT_GRACE_MS = 3_000;
 const MIN_REROUTE_RING_MS = 2_000;
 /** Nhặt cuộc đang đổ chuông (`GET calls/ringing`): còn ít hơn chừng này thì không báo nữa (tới nơi đã tự nhỡ). */
 const MIN_PICKUP_RING_MS = 1_000;
+/** "Thử cuộc gọi đến": chờ chừng này trước khi gửi push thử (để người dùng kịp vuốt tắt app), mỗi người tối đa một lần mỗi quãng dưới. */
+export const TEST_RING_DELAY_MS = 10_000;
+export const TEST_RING_MIN_INTERVAL_MS = 20_000;
+/** Người gọi giả của cuộc gọi thử (không phải người dùng thật; khác mọi người nhận nên không bị lọc). */
+const TEST_RING_CALLER_ID = '00000000-0000-4000-8000-000000000000';
 /** Vào họp bằng link: tối đa chừng này lần mỗi phút cho một người (chống dò mã và bấm liên tục). */
 const MEETING_JOIN_PER_MINUTE = 20;
 /** Số vòng thử lại khi phòng họp vừa đóng/hết ngay lúc người này vào. */
@@ -185,6 +190,8 @@ export class RealtimeCalls {
   /** Cuộc gọi mà từng socket đã tham gia (để dọn khi socket ngắt). */
   private readonly sockets = new Map<string, Map<string, Tracked>>();
   private readonly inviteLog = new Map<string, number[]>();
+  /** Lần thử cuộc gọi đến gần nhất của từng người (chống bấm dồn). */
+  private readonly testRingLog = new Map<string, number>();
 
   constructor(
     private readonly store: CallStore,
@@ -567,6 +574,51 @@ export class RealtimeCalls {
     if (call.status === 'ended') return fail('ended', 'Cuộc gọi đã kết thúc.') as Extract<CallAck, { ok: false }>;
     if (statusOf(call, principal.userId) !== 'joined') return fail('forbidden', 'Bạn chưa tham gia cuộc gọi này.') as Extract<CallAck, { ok: false }>;
     return { ok: true, call, roomName: callRoomName(principal.tenantId, id), isHost: call.hostId === principal.userId };
+  }
+
+  /**
+   * "Thử cuộc gọi đến" của app mobile: hẹn gửi MỘT push cuộc gọi thử (data-only, ưu tiên cao, y hệt cuộc gọi thật) tới các điện thoại đã
+   * đăng ký của CHÍNH người bấm sau {@link TEST_RING_DELAY_MS}, để họ vuốt tắt app khỏi đa nhiệm rồi kiểm nghiệm chuông. Không tạo cuộc gọi
+   * thật, không đụng người khác. Người dùng thường được gọi, tối đa một lần mỗi {@link TEST_RING_MIN_INTERVAL_MS}.
+   */
+  testRing(principal: TenantUserPrincipal): { readonly ok: true; readonly delayMs: number } | { readonly ok: false; readonly error: 'unavailable' | 'too_soon' } {
+    if (!this.enabled || !this.push) return { ok: false, error: 'unavailable' };
+    const { tenantId, userId } = principal;
+    const key = `${tenantId}:${userId}`;
+    const now = this.now();
+    const last = this.testRingLog.get(key);
+    if (last !== undefined && now - last < TEST_RING_MIN_INTERVAL_MS) return { ok: false, error: 'too_soon' };
+    this.testRingLog.set(key, now);
+    if (this.testRingLog.size > 2_000) {
+      for (const [k, at] of this.testRingLog) if (now - at >= TEST_RING_MIN_INTERVAL_MS) this.testRingLog.delete(k);
+    }
+    const push = this.push;
+    const callId = randomUUID();
+    this.schedule(() => {
+      try {
+        push.incoming(tenantId, {
+          callId,
+          conversationId: randomUUID(),
+          media: 'audio',
+          fromUserId: TEST_RING_CALLER_ID,
+          participantCount: 2,
+          ringTimeoutMs: this.ringTimeoutMs,
+          expiresAt: new Date(this.now() + this.ringTimeoutMs).toISOString(),
+          recipientUserIds: [userId],
+          test: true,
+        });
+      } catch {
+        // Đẩy hỏng không được làm hỏng gì.
+      }
+    }, TEST_RING_DELAY_MS);
+    this.schedule(() => {
+      try {
+        push.cancelled(tenantId, { callId, reason: 'timeout', recipientUserIds: [userId] });
+      } catch {
+        // Bỏ qua.
+      }
+    }, TEST_RING_DELAY_MS + this.ringTimeoutMs);
+    return { ok: true, delayMs: TEST_RING_DELAY_MS };
   }
 
   /**

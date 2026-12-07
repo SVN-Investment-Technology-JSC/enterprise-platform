@@ -31,6 +31,8 @@ const MAX_CALL_PUSH_DEEPLINK_LENGTH = 1024;
 export const CALL_CANCEL_TTL_MS = 60_000;
 /** Còn dưới chừng này thì không đổ chuông nữa (tới nơi thì đã hết giờ). */
 export const MIN_CALL_PUSH_REMAINING_MS = 1_500;
+/** Tên người gọi hiện ra ở cuộc gọi THỬ (nút "Thử cuộc gọi đến" của app mobile). */
+export const CALL_PUSH_TEST_CALLER_NAME = 'Cuộc gọi thử';
 
 const record = (value: unknown): Record<string, unknown> | null =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -55,7 +57,7 @@ export function parseCallIncomingPayload(raw: unknown): CallPushIncomingPayload 
   if (!callId || !conversationId || !fromUserId || !media || ringTimeoutMs === null || ringTimeoutMs <= 0 || !expiresAt) return null;
   const recipientUserIds = uuidList(body['recipientUserIds']).filter((id) => id !== fromUserId);
   if (recipientUserIds.length === 0) return null;
-  return { callId, conversationId, media, fromUserId, participantCount, ringTimeoutMs, expiresAt, recipientUserIds };
+  return { callId, conversationId, media, fromUserId, participantCount, ringTimeoutMs, expiresAt, recipientUserIds, ...(body['test'] === true ? { test: true as const } : {}) };
 }
 
 export function parseCallCancelledPayload(raw: unknown): CallPushCancelledPayload | null {

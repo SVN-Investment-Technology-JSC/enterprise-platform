@@ -9,6 +9,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import type { ChatDb } from './chat.store.js';
 import { missedCallRecipients, parseCallEndedPayload } from './call-message.js';
 import {
+  CALL_PUSH_TEST_CALLER_NAME,
   callCancelledMessage,
   callIncomingMessage,
   callMissedMessage,
@@ -308,10 +309,10 @@ export class FcmPushDispatcher {
       if (!(await fcmTableReady(db))) return none;
       const devices = await fcmTokensOf(db, payload.recipientUserIds);
       if (devices.length === 0) return none;
-      const [fromName, groupName] = await Promise.all([
-        callerDisplayName(db, payload.fromUserId),
-        callGroupName(db, payload.conversationId),
-      ]);
+      // Cuộc gọi THỬ (nút "Thử cuộc gọi đến" của app): không có người gọi/nhóm thật để tra.
+      const [fromName, groupName] = payload.test
+        ? [CALL_PUSH_TEST_CALLER_NAME, '']
+        : await Promise.all([callerDisplayName(db, payload.fromUserId), callGroupName(db, payload.conversationId)]);
       // Tra tên mất thời gian: tính lại thời gian chuông còn lại để gói không sống quá hạn.
       const left = callRingRemainingMs(payload, this.now());
       if (left <= 0) return none;
