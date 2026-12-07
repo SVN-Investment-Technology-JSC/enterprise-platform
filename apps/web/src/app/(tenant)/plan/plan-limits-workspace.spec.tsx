@@ -22,6 +22,9 @@ const VIEW: TenantOwnLimitsView = {
   trialEndsAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
   daysLeft: 5,
   subscriptionState: 'trial',
+  warnPercent: 80,
+  onTrialExpired: 'warn',
+  customLimitMessage: null,
   contact: { displayName: 'Hỗ trợ', phone: '0909123456', email: null, zalo: null, website: null, workingHours: null, message: null, updatedAt: null },
   resources: [
     { resourceKey: 'active_users', label: 'Người dùng đang hoạt động', unit: 'người dùng', period: 'total', mode: 'limited', limitValue: 10, used: 9, state: 'warning', enforcement: 'hard' },
