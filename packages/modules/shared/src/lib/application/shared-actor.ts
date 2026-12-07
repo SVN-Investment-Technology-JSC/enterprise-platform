@@ -31,6 +31,11 @@ export interface SharedActor {
   readonly canDownloadDocuments?: boolean;
   readonly canPurgeTrash?: boolean;
   readonly canDeleteNas?: boolean;
+  /**
+   * Lời gọi đọc sẵn của Trợ lý, đã qua token riêng `ASSISTANT_INDEX_TOKEN`. Chỉ guard gắn
+   * cờ này, và route `/v1/internal/assistant-index/*` từ chối mọi actor không mang nó.
+   */
+  readonly assistantIndex?: boolean;
 }
 
 export function isSharedManager(actor: SharedActor): boolean {

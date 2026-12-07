@@ -176,3 +176,99 @@ describe('SharedAccessGuard route chuyển tiếp tệp', () => {
     }
   });
 });
+
+describe('SharedAccessGuard route đọc sẵn của Trợ lý', () => {
+  const originalFetch = global.fetch;
+  const original = { internal: process.env.INTERNAL_SERVICE_TOKEN, index: process.env.ASSISTANT_INDEX_TOKEN };
+  beforeEach(() => {
+    process.env.INTERNAL_SERVICE_TOKEN = 'chung';
+    process.env.ASSISTANT_INDEX_TOKEN = 'rieng-cho-tro-ly';
+  });
+  afterEach(() => {
+    global.fetch = originalFetch;
+    for (const [name, value] of [
+      ['INTERNAL_SERVICE_TOKEN', original.internal],
+      ['ASSISTANT_INDEX_TOKEN', original.index],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  const INDEX_PATH = '/api/shared/v1/internal/assistant-index/documents';
+
+  function setup(headers: Record<string, string>, path = INDEX_PATH, method = 'GET') {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ database: { tenantId: 't1' } }) });
+    const register = jest.fn();
+    const guard = new SharedAccessGuard({ register } as unknown as TenantDatabaseRegistry, router);
+    const request = { path, method, headers, cookies: {}, sharedActor: undefined as undefined | Record<string, unknown> };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    return { guard, request, context, register };
+  }
+
+  it('token riêng và tenant đúng thì cho qua với actor đọc sẵn không có quyền người dùng nào', async () => {
+    const { guard, context, request, register } = setup({ 'x-service-token': 'rieng-cho-tro-ly', 'x-tenant-id': 't1' });
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(register).toHaveBeenCalledWith({ tenantId: 't1' });
+    expect(request.sharedActor).toMatchObject({
+      tenantId: 't1',
+      assistantIndex: true,
+      isTenantAdmin: false,
+      canManage: false,
+      canWriteDocuments: false,
+      canDeleteDocuments: false,
+    });
+  });
+
+  it('token nội bộ chung không mở được route đọc sẵn', async () => {
+    for (const path of [INDEX_PATH, '/api/shared/v1/internal/assistant-index/folders', '/api/shared/V1/Internal/Assistant-Index/folders']) {
+      const { guard, context, register } = setup({ 'x-service-token': 'chung', 'x-tenant-id': 't1' }, path);
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
+      expect(register).not.toHaveBeenCalled();
+    }
+  });
+
+  it('token riêng không mở được route nội bộ nào khác', async () => {
+    for (const [path, method] of [
+      ['/api/shared/v1/internal/storage/capacity-check', 'POST'],
+      ['/api/shared/v1/internal/filings/documents', 'POST'],
+      ['/api/shared/v1/internal/filings/documents/d1/download', 'GET'],
+    ] as const) {
+      const { guard, context, register } = setup({ 'x-service-token': 'rieng-cho-tro-ly', 'x-tenant-id': 't1' }, path, method);
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
+      expect(register).not.toHaveBeenCalled();
+    }
+  });
+
+  it('chưa đặt ASSISTANT_INDEX_TOKEN (hay đặt rỗng) thì từ chối hết, kể cả header rỗng và token chung', async () => {
+    for (const value of [undefined, '']) {
+      if (value === undefined) delete process.env.ASSISTANT_INDEX_TOKEN;
+      else process.env.ASSISTANT_INDEX_TOKEN = value;
+      for (const token of ['', 'chung', 'rieng-cho-tro-ly']) {
+        const { guard, context } = setup({ 'x-service-token': token, 'x-tenant-id': 't1' });
+        await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
+      }
+    }
+  });
+
+  it('cấu hình nhầm hai token giống nhau thì route đọc sẵn đóng', async () => {
+    process.env.ASSISTANT_INDEX_TOKEN = 'chung';
+    const { guard, context } = setup({ 'x-service-token': 'chung', 'x-tenant-id': 't1' });
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('thiếu tenant thì 403', async () => {
+    const { guard, context } = setup({ 'x-service-token': 'rieng-cho-tro-ly' });
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('token chung vẫn mở route nội bộ cũ, actor không mang cờ đọc sẵn', async () => {
+    const { guard, context, request } = setup(
+      { 'x-service-token': 'chung', 'x-tenant-id': 't1' },
+      '/api/shared/v1/internal/storage/capacity-check',
+      'POST',
+    );
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.sharedActor?.['assistantIndex']).toBeUndefined();
+  });
+});

@@ -6,9 +6,13 @@ import {
   type PostgresPoolRegistry,
   type TenantDatabaseRegistry,
 } from '@enterprise-platform/adapter-database';
+import type { ObjectStorageManagementPort } from '@enterprise-platform/adapter-storage';
 import type { SharedFolder } from '@enterprise-platform/contracts-shared';
 import type { Pool } from 'pg';
+import { AssistantIndexService } from '../application/assistant-index.service.js';
+import { SHARED_SYSTEM_USER_ID } from '../application/filing.service.js';
 import type { DocumentInsert, FolderInsert } from '../application/shared-store.port.js';
+import { singleStorage } from '../application/storage-router.port.js';
 import { SharedNameTakenError } from '../domain/shared.error.js';
 import { PostgresSharedStore } from './postgres-shared-store.js';
 
@@ -779,6 +783,92 @@ integration('Kho tài liệu công ty: xoá, Thùng rác, khôi phục (PostgreS
           { id: bob, name: 'Bình', email: undefined, active: false },
         ]),
       );
+    });
+  });
+
+  describe('Trợ lý đọc sẵn', () => {
+    it('cờ thư mục bật tắt được, thư mục ở Thùng rác thì không; danh sách thư mục kèm cờ', async () => {
+      const root = await folder('Trợ lý đọc · cờ');
+      const child = await folder('Con', root);
+      expect(root.assistantReadable).toBe(false);
+      expect((await store.folders.setAssistantReadable(TENANT, root.id, true))?.assistantReadable).toBe(true);
+      expect((await store.folders.find(TENANT, root.id))?.assistantReadable).toBe(true);
+      expect((await store.folders.list(TENANT)).find((item) => item.id === root.id)?.assistantReadable).toBe(true);
+      const scope = await store.assistantIndex.folders(TENANT);
+      expect(scope.find((item) => item.id === root.id)).toMatchObject({ isActive: true, assistantReadable: true });
+      expect(scope.find((item) => item.id === child.id)).toMatchObject({
+        parentId: root.id,
+        isActive: true,
+        assistantReadable: false,
+      });
+      await store.folders.trash(TENANT, child.id, alice);
+      expect(await store.folders.setAssistantReadable(TENANT, child.id, true)).toBeUndefined();
+      expect((await store.assistantIndex.folders(TENANT)).find((item) => item.id === child.id)).toMatchObject({
+        isActive: false,
+        assistantReadable: false,
+      });
+      expect((await store.folders.setAssistantReadable(TENANT, root.id, false))?.assistantReadable).toBe(false);
+    });
+
+    it('tài liệu: chỉ Nội bộ, đang dùng, đã tải xong, trong thư mục được giao; xếp và phân trang theo id', async () => {
+      const root = await folder('Trợ lý đọc · tài liệu');
+      const child = await folder('Hồ sơ', root);
+      const outside = await folder('Trợ lý đọc · ngoài phạm vi');
+      const internal1 = await document(child, 'Nội bộ 1');
+      const internal2 = await document(root, 'Nội bộ 2');
+      await document(root, 'Mật', { confidentiality: 'confidential' });
+      await document(root, 'Hạn chế', { confidentiality: 'restricted' });
+      const trashed = await document(root, 'Đã xoá');
+      await store.documents.trash(TENANT, trashed.document.id, alice);
+      const archived = await document(root, 'Đã lưu trữ');
+      await store.documents.setStatus(TENANT, archived.document.id, 'archived');
+      await store.documents.create(TENANT, alice, {
+        folderId: root.id,
+        name: 'Chưa tải xong',
+        description: null,
+        effectiveFrom: null,
+        confidentiality: 'internal',
+        tags: [],
+        sourceLabel: null,
+        storageKey: `tenants/${TENANT}/shared/${randomUUID()}/v1-cho.pdf`,
+        fileName: 'cho.pdf',
+        contentType: 'application/pdf',
+        changeNote: null,
+        ...meta,
+      });
+      await document(outside, 'Ngoài');
+
+      const folderIds = [root.id, child.id];
+      const expected = [internal1.document.id, internal2.document.id].sort();
+      const all = await store.assistantIndex.documents(TENANT, { folderIds, limit: 100 });
+      expect(all.map((row) => row.id)).toEqual(expected);
+      expect(all.every((row) => row.currentVersion?.sizeBytes === 1000)).toBe(true);
+      expect((await store.assistantIndex.documents(TENANT, { folderIds, limit: 1 })).map((row) => row.id)).toEqual([
+        expected[0],
+      ]);
+      expect(
+        (await store.assistantIndex.documents(TENANT, { folderIds, after: expected[0], limit: 10 })).map((row) => row.id),
+      ).toEqual([expected[1]]);
+      expect(await store.assistantIndex.documents(TENANT, { folderIds: [], limit: 10 })).toEqual([]);
+
+      // Cả đường: cờ ở thư mục cha áp xuống thư mục con, dịch vụ hỏi kho bằng câu truy vấn thật.
+      await store.folders.setAssistantReadable(TENANT, root.id, true);
+      const service = new AssistantIndexService(store, singleStorage({} as ObjectStorageManagementPort));
+      const first = await service.documents(TENANT, { limit: '1' });
+      expect(first).toMatchObject({ items: [{ id: expected[0] }], nextCursor: expected[0] });
+      const second = await service.documents(TENANT, { limit: '1', cursor: first.nextCursor });
+      expect(second).toMatchObject({ items: [{ id: expected[1] }], nextCursor: null });
+      await store.folders.setAssistantReadable(TENANT, root.id, false);
+    });
+
+    it('nhật ký truy cập hiện người dùng hệ thống là Trợ lý Savina', async () => {
+      const root = await folder('Trợ lý đọc · nhật ký');
+      const { document: doc } = await document(root, 'Quy chế');
+      await store.documents.log(TENANT, SHARED_SYSTEM_USER_ID, { documentId: doc.id, action: 'download' });
+      await store.documents.log(TENANT, alice, { documentId: doc.id, action: 'view' });
+      const log = await store.documents.accessLog(TENANT, doc.id, 10);
+      expect(log.find((entry) => entry.userId === SHARED_SYSTEM_USER_ID)?.userName).toBe('Trợ lý Savina');
+      expect(log.find((entry) => entry.userId === alice)?.userName).toBe('An');
     });
   });
 });

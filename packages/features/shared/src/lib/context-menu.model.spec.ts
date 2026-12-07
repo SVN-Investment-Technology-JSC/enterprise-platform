@@ -71,6 +71,7 @@ const folder = (overrides: Partial<SharedFolder> = {}): SharedFolder => ({
   name: 'Hồ sơ 2026',
   depth: 1,
   isActive: true,
+  assistantReadable: false,
   documentCount: 0,
   totalDocumentCount: 0,
   totalBytes: 0,

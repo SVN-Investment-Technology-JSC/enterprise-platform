@@ -9,6 +9,7 @@ const folder = (id: string, name: string): SharedFolder => ({
   name,
   depth: 1,
   isActive: true,
+  assistantReadable: false,
   documentCount: 0,
   totalDocumentCount: 0,
   totalBytes: 0,

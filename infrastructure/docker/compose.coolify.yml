@@ -319,6 +319,9 @@ services:
       # cách nhau dấu phẩy (tên máy, *.đuôi, IP, CIDR như 100.64.0.0/10); trống thì chỉ kho công khai https.
       SHARED_STORAGE_SECRET_KEY: ${SHARED_STORAGE_SECRET_KEY:-}
       SHARED_EXTERNAL_STORAGE_ALLOWED_HOSTS: ${SHARED_EXTERNAL_STORAGE_ALLOWED_HOSTS:-}
+      # Token riêng cho Trợ lý Savina đọc sẵn thư mục được đánh dấu (/api/shared/v1/internal/assistant-index/*).
+      # Trống thì các route đó từ chối hết; phải khác INTERNAL_SERVICE_TOKEN.
+      ASSISTANT_INDEX_TOKEN: ${ASSISTANT_INDEX_TOKEN:-}
     depends_on:
       api:
         condition: service_healthy

@@ -340,6 +340,8 @@ services:
       <<: [*database-environment, *platform-access-environment]
       PORT: '3342'
       PLATFORM_TENANT_LIMITS_URL: http://api:3333/api/platform/internal/v1/tenant-limits
+      # Token riêng cho Trợ lý Savina đọc sẵn thư mục được đánh dấu; trống thì tắt.
+      ASSISTANT_INDEX_TOKEN: ${ASSISTANT_INDEX_TOKEN:-}
       # Như workspace-api: server gọi kho qua mạng Docker, URL ký sẵn mang host
       # mà trình duyệt mở được.
       S3_INTERNAL_ENDPOINT: http://minio:9000

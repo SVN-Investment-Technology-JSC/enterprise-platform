@@ -1,5 +1,6 @@
 import { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import { Module } from '@nestjs/common';
+import { AssistantIndexService } from './application/assistant-index.service.js';
 import { CompanyDocumentService } from './application/company-document.service.js';
 import { FilingService } from './application/filing.service.js';
 import { FolderAccessService } from './application/folder-access.js';
@@ -18,6 +19,7 @@ import { HttpPlatformLimits } from './infrastructure/http-platform-limits.js';
 import { PostgresSharedStore } from './infrastructure/postgres-shared-store.js';
 import { SynologyGateway } from './infrastructure/synology-gateway.js';
 import { TenantStorageRouter } from './infrastructure/tenant-storage-router.js';
+import { SharedAssistantIndexController } from './presentation/shared-assistant-index.controller.js';
 import { SharedFilesController } from './presentation/shared-files.controller.js';
 import { SharedController } from './presentation/shared.controller.js';
 
@@ -29,7 +31,7 @@ import { SharedController } from './presentation/shared.controller.js';
  * ký database của tenant sau mỗi access-decision.
  */
 @Module({
-  controllers: [SharedController, SharedFilesController],
+  controllers: [SharedController, SharedFilesController, SharedAssistantIndexController],
   providers: [
     TenantDatabaseRegistry,
     PostgresPoolRegistry,
@@ -91,6 +93,12 @@ import { SharedController } from './presentation/shared.controller.js';
       useFactory: (store: SharedStore, quota: StorageQuotaService, storages: TenantStorageRouter) =>
         new FilingService(store, quota, storages),
       inject: [SHARED_STORE, StorageQuotaService, TenantStorageRouter],
+    },
+    {
+      // Trợ lý đọc sẵn thư mục được đánh dấu, qua route nội bộ có token riêng.
+      provide: AssistantIndexService,
+      useFactory: (store: SharedStore, storages: TenantStorageRouter) => new AssistantIndexService(store, storages),
+      inject: [SHARED_STORE, TenantStorageRouter],
     },
     {
       // Một thực thể cho cả app: phiên đăng nhập NAS dùng lại giữa các lời gọi nằm trong gateway.

@@ -982,6 +982,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0005-shared-external-storage', path: 'tenant/shared/0005-shared-external-storage.sql' },
     { version: '0006-shared-nas-connector', path: 'tenant/shared/0006-shared-nas-connector.sql' },
     { version: '0007-shared-nas-move-log', path: 'tenant/shared/0007-shared-nas-move-log.sql' },
+    { version: '0008-shared-assistant-readable', path: 'tenant/shared/0008-shared-assistant-readable.sql' },
   ],
   // Mạng nội bộ: bảng tin công ty.
   social: [
