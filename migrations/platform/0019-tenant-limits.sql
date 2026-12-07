@@ -96,3 +96,18 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ALTER TABLE subscription_schema.subscriptions
   ADD COLUMN IF NOT EXISTS trial_ends_at timestamptz;
+
+-- Thông tin liên hệ quản trị nền tảng (một dòng, id cố định) để giao diện công ty hiện bảng "Liên hệ quản trị" khi hết
+-- hạn dùng thử, hết hạn mức hoặc tính năng bị tắt. Chưa có dòng nào thì coi như chưa cấu hình (mọi trường rỗng).
+CREATE TABLE IF NOT EXISTS subscription_schema.platform_support_contact (
+  id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  display_name varchar(160),
+  phone varchar(40),
+  email varchar(255),
+  zalo varchar(80),
+  website varchar(255),
+  working_hours varchar(200),
+  message text,
+  updated_by uuid,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

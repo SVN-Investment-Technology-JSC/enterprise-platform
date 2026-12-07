@@ -7,6 +7,10 @@ import { PlatformIdentityController } from './platform-identity.controller.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
 import { TenantLimitsController } from './tenant-limits.controller.js';
 import { TenantLimitsService } from './tenant-limits.js';
+import { TenantLimitGate } from './tenant-limit-gate.js';
+import { TenantLimitsAdminController } from './tenant-limits-admin.controller.js';
+import { TenantLimitsAdminService } from './tenant-limits-admin.js';
+import { TenantUsageService } from './tenant-usage.js';
 import { TenantCoreAccess } from './tenant-core-access.js';
 import { DesktopDevicesController } from './desktop-devices.controller.js';
 import { DesktopDevicesService } from './desktop-devices.js';
@@ -17,6 +21,7 @@ import { DesktopDevicesService } from './desktop-devices.js';
     PlatformAccessController,
     TenantDeletionController,
     TenantLimitsController,
+    TenantLimitsAdminController,
     DesktopDevicesController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
@@ -35,6 +40,21 @@ import { DesktopDevicesService } from './desktop-devices.js';
     useFactory: () => new TenantLimitsService(createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
       max: 2, application_name: 'enterprise-platform:tenant-limits-api',
     })),
+  }, {
+    // Đếm mức dùng thật trong DB tenant (pool giữ lâu theo tenant của TenantCoreAccess), cache 5 giây.
+    provide: TenantUsageService,
+    inject: [TenantCoreAccess],
+    useFactory: (access: TenantCoreAccess) => new TenantUsageService(access),
+  }, {
+    provide: TenantLimitGate,
+    inject: [TenantLimitsService, TenantUsageService],
+    useFactory: (limits: TenantLimitsService, usage: TenantUsageService) => new TenantLimitGate(limits, usage),
+  }, {
+    provide: TenantLimitsAdminService,
+    inject: [TenantLimitsService, TenantUsageService],
+    useFactory: (limits: TenantLimitsService, usage: TenantUsageService) => new TenantLimitsAdminService(createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
+      max: 3, application_name: 'enterprise-platform:tenant-limits-admin-api',
+    }), limits, usage),
   }],
   exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService],
 })
