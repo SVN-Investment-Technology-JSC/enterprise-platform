@@ -14,6 +14,7 @@ import {
   type PostgresClient,
   resolveTenantDatabaseUrl,
 } from '@enterprise-platform/adapter-database';
+import type { TenantLimitGate } from './tenant-limit-gate.js';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import type {
@@ -115,6 +116,8 @@ export class PlatformIdentityService implements OnModuleDestroy {
     { max: 10, application_name: 'enterprise-platform:platform-api' },
   );
   private keys: Promise<PlatformIdentityKeys> | undefined;
+  /** Cổng hạn mức; gắn sau khi dựng (xem `useLimitGate`) vì cổng cần `TenantCoreAccess`, mà nó lại cần service này. */
+  private limitGate: Pick<TenantLimitGate, 'assertWithin'> | undefined;
   /**
    * Đường kiểm quyền dùng pool giữ lâu theo tenant, không dùng `withTenantCoreDatabase` (mở rồi đóng một pool
    * ở mỗi lần gọi). Mọi request tới mọi phân hệ đều qua `decide`; mỗi lần mở một kết nối TCP mới tới DB tenant
@@ -1939,6 +1942,20 @@ export class PlatformIdentityService implements OnModuleDestroy {
     });
   }
 
+  /** Gắn cổng hạn mức; chưa gắn thì không chặn gì (hành vi cũ). */
+  useLimitGate(gate: Pick<TenantLimitGate, 'assertWithin'>): void {
+    this.limitGate = gate;
+  }
+
+  /**
+   * Ném HTTP 402 khi tenant không được thêm `adding` người dùng đang hoạt động (`active_users`).
+   * Nhập hàng loạt gọi một lần với số người sắp thêm, trước khi ghi người nào.
+   */
+  async assertCanAddActiveUsers(tenantId: string, adding = 1): Promise<void> {
+    if (adding <= 0) return;
+    await this.limitGate?.assertWithin(tenantId, 'active_users', adding);
+  }
+
   async createCoreUser(
     tenantId: string,
     input: {
@@ -1970,6 +1987,9 @@ export class PlatformIdentityService implements OnModuleDestroy {
     }
     if (platformImport && !(await this.pool.query("SELECT 1 FROM identity_schema.users WHERE id=$1 AND kind='platform-admin' AND status='active'", [actorId])).rowCount)
       throw new UnauthorizedException('Platform admin không hợp lệ.');
+    // Nhập hàng loạt của super admin đã kiểm một lần theo tổng số người ở `assertCanAddActiveUsers` (đếm có cache 5 giây
+    // nên kiểm từng người một sẽ không thấy những người vừa thêm). Tạo lẻ thì kiểm ở đây, trước khi ghi.
+    if (!platformImport) await this.assertCanAddActiveUsers(tenantId, 1);
     try {
       const insert = async (client: PostgresClient) => {
         const id = randomUUID();
@@ -2046,6 +2066,15 @@ export class PlatformIdentityService implements OnModuleDestroy {
     try {
       const result = await this.authorization.mutate(tenantId, actorId, async (pool) => {
         await this.authorization.protectAdmin(pool, userId, actorId);
+        if (status === 'active') {
+          // Mở lại tài khoản đang khoá chiếm thêm một suất người dùng; giữ nguyên tài khoản đang hoạt động thì không tính.
+          const current = await pool.query<{ status: string; is_active: boolean }>(
+            'SELECT status, is_active FROM core_schema.users WHERE id = $1',
+            [userId],
+          );
+          const row = current.rows[0];
+          if (row && !(row.status === 'active' && row.is_active === true)) await this.assertCanAddActiveUsers(tenantId, 1);
+        }
         const result = await pool.query(
           `UPDATE core_schema.users SET full_name = coalesce($2, full_name), email = coalesce($3, email),
            username = coalesce($3, username), system_role = coalesce($4, system_role),

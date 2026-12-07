@@ -61,6 +61,14 @@ function platformPool(name: string, max: number) {
     inject: [TenantLimitsService, TenantUsageService],
     useFactory: (limits: TenantLimitsService, usage: TenantUsageService) => new TenantLimitGate(limits, usage),
   }, {
+    // Nối cổng hạn mức vào PlatformIdentityService (chặn tạo người dùng, mở lại tài khoản, nhập hàng loạt).
+    provide: 'IDENTITY_LIMIT_GATE_WIRING',
+    inject: [PlatformIdentityService, TenantLimitGate],
+    useFactory: (identity: PlatformIdentityService, gate: TenantLimitGate) => {
+      identity.useLimitGate(gate);
+      return true;
+    },
+  }, {
     provide: PlatformLimitConfigService,
     useFactory: () => new PlatformLimitConfigService(platformPool('tenant-limits-config-api', 2)),
   }, {
