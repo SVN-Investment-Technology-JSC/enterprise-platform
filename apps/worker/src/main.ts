@@ -116,6 +116,7 @@ import {
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
 import type { Pool } from 'pg';
+import { createIntervalGate } from './job-interval';
 
 try {
   process.loadEnvFile?.('.env');
@@ -522,22 +523,31 @@ async function hrmReady(pool: Pool) {
     ).rows[0]?.relation,
   );
 }
+// Việc nền HRM không cần phản hồi trong 1 giây (cộng phép theo ngày, chấm công tự động theo ca, quyết định nhân sự tới
+// ngày hiệu lực, nhắc buổi sáng) chạy mỗi 30 giây thay vì mỗi tick: trước đây riêng chấm công tự động đã tra lại chính sách
+// và ca (đệ quy theo cây tổ chức) cho từng nhân viên-ngày mỗi giây, chiếm phần lớn CPU của DB tenant. Đồng bộ Quy trình (người
+// dùng đang chờ hồ sơ khởi động / kết quả) vẫn chạy mỗi tick. Đặt HRM_SLOW_JOBS_INTERVAL_MS=0 để chạy lại mỗi tick.
+const HRM_SLOW_JOBS_INTERVAL_MS = Number(process.env.HRM_SLOW_JOBS_INTERVAL_MS ?? 30_000);
+const hrmSlowJobsDue = createIntervalGate(HRM_SLOW_JOBS_INTERVAL_MS);
 // Chạy bên trong withActiveTenant (khóa SHARED) của tick; không tự khóa lại.
 async function processHrmJobs(database: TenantDatabaseReference) {
   if (!(await hrmEnabled(database.tenantId))) return;
   const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
   if (!(await hrmReady(pool))) return;
+  const slowJobsDue = hrmSlowJobsDue(database.tenantId);
   // A failed accrual must not prevent workflow result delivery.
   const outcomes = await Promise.allSettled([
-    runHrmAutomation(pool, database.tenantId),
+    slowJobsDue ? runHrmAutomation(pool, database.tenantId) : undefined,
     // Lịch bật "tự động chấm công": ca đã kết thúc thì sinh vào/ra đúng giờ ca cho người chưa chấm.
-    runAutoAttendance(pool, database.tenantId),
+    slowJobsDue ? runAutoAttendance(pool, database.tenantId) : undefined,
     processHrmProcedureSync(pool, database.tenantId),
     // Quyết định nhân sự đã duyệt đến ngày hiệu lực, hoặc đang chờ thử lại.
-    applyDueDecisions(pool, database.tenantId, {
-      org: defaultOrgAppointmentPort(),
-    }),
-    runHrmReminders(pool, database.tenantId),
+    slowJobsDue
+      ? applyDueDecisions(pool, database.tenantId, {
+          org: defaultOrgAppointmentPort(),
+        })
+      : undefined,
+    slowJobsDue ? runHrmReminders(pool, database.tenantId) : undefined,
   ]);
   for (const outcome of outcomes)
     if (outcome.status === 'rejected')
