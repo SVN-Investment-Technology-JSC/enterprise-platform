@@ -58,9 +58,28 @@ Brief cho Trợ lý gom một danh sách dài thành nhóm, ví dụ đơn làm 
 Khai trong `assistant-summaries.ts` bằng `defineAssistantSummaries`; spec gọi `assistantSummaryProblems`. Màn hình gửi đúng
 phần trao đổi người xem đang thấy qua `<AssistantSummary>` của `feature-module-shell`.
 
+## Khai báo đọc chứng từ
+
+Để Trợ lý đọc hoá đơn, biên lai đính kèm hồ sơ. Khai trong `assistant-extracts.ts` bằng `defineAssistantExtracts`; spec gọi
+`assistantExtractProblems`. Mẫu là `FINANCE_ASSISTANT_EXTRACTS`.
+
+- `fields` là các ô cần chép từ chứng từ, mỗi ô có `type` (`text`, `code`, `date`, `money`, `percent`, `taxcode`) để mô tả
+  cho mô hình. Ô `required` áp cho các loại trong `requiredFor`.
+- `kinds` là các loại chứng từ; mô hình chọn một mã cho mỗi chứng từ, tối đa `maxDocuments` chứng từ một tệp.
+- `download` (tuỳ chọn) là GET vé tải tệp đã lưu của chính phân hệ, có `{id}` và `{fileId}`. Trợ lý gọi bằng phiên của người
+  xem nên người không xem được hồ sơ thì không đọc được tệp.
+- Trợ lý chỉ trả chữ đúng như in (`AssistantExtractValue`: `text`, `page`, `quote`, `source`, `found`). Đổi ra số, ngày, tính
+  độ tin cậy và so với hồ sơ do mã của phân hệ làm.
+- `POST /api/assistant/v1/extracts/{key}` nhận `{ file }` (đường vé tải) hoặc `{ ref }` (sha256 do `/upload` trả);
+  `POST /api/assistant/v1/extracts/{key}/upload` nhận tệp chưa lưu (multipart, trường `file`). Phản hồi là
+  `AssistantExtractResponse`; `askAssistantFile` của `feature-module-shell` gửi tệp và tự hỏi lại khi đang `pending`.
+
 API của phân hệ trả mọi danh mục ở `GET /api/<phân hệ>/v1/assistant/actions`, qua `assistantActionsController` của
 `platform-module-access`:
 
 ```ts
-assistantActionsController('finance', FINANCE_ASSISTANT_ACTIONS, undefined, { reads: FINANCE_ASSISTANT_READS });
+assistantActionsController('finance', FINANCE_ASSISTANT_ACTIONS, undefined, {
+  reads: FINANCE_ASSISTANT_READS,
+  extracts: FINANCE_ASSISTANT_EXTRACTS,
+});
 ```
