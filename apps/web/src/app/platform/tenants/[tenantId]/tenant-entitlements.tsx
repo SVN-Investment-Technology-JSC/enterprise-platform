@@ -122,7 +122,7 @@ function formatDate(value: string | null): string {
   return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function moduleIcon(moduleKey: string): LucideIcon {
+export function moduleIcon(moduleKey: string): LucideIcon {
   return MODULE_ICONS[moduleKey] ?? Boxes;
 }
 

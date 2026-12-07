@@ -29,6 +29,7 @@ export function TenantDetailTabs({
     () =>
       overview.modules.map((module) => ({
         key: module.key,
+        name: module.name,
         enabled: module.entitlementStatus === 'active' || module.entitlementStatus === 'provisioning',
       })),
     [overview.modules],

@@ -103,10 +103,13 @@ export function PlanLimitsEditor({
         width: 250,
         render: (definition) => (
           <div className="space-y-0.5">
-            <p className="font-semibold text-slate-900">{definition.label}</p>
-            {definition.enforced ? null : (
-              <Badge tone="amber">Chưa áp dụng</Badge>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-900">{definition.label}</span>
+              {definition.enforced ? null : <Badge tone="amber">Chưa áp dụng</Badge>}
+            </div>
+            <p className="text-xs text-slate-500">
+              {definition.unit}, {definition.period === 'monthly' ? 'tính theo tháng' : 'tính tổng'}
+            </p>
           </div>
         ),
       },

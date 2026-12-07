@@ -157,7 +157,7 @@ export interface SystemDefaultsDraft {
 }
 
 export function systemDefaultsDraftFrom(defaults: SystemLimitDefaults): SystemDefaultsDraft {
-  const plan: PlanDraft = { name: 'defaults', description: '', status: 'active', limits: {}, features: {} };
+  const plan: PlanDraft = { key: 'defaults', modules: [], name: 'defaults', description: '', status: 'active', limits: {}, features: {} };
   const limits: Record<string, PlanDraft['limits'][string]> = {};
   for (const limit of defaults.limits) {
     limits[limit.resourceKey] = {

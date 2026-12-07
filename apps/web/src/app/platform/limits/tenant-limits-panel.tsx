@@ -3,7 +3,6 @@
 import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import type {
-  PlanDetail,
   TenantBillingEstimate,
   TenantFeatureRow,
   TenantLimitAddon,
@@ -52,6 +51,8 @@ import {
   usageRatio,
   validateSubscription,
   expiresAtToDay,
+  modulesToEnable,
+  type PlanWithModules,
   featureOverrideDiffers,
   limitOverrideDiffers,
   planValueText,
@@ -62,6 +63,7 @@ import { cn } from '@/lib/utils';
 /** Tên phân hệ đã cấp cho tenant, để ẩn các dòng hạn mức của phân hệ chưa cấp. */
 export interface ModuleAvailability {
   readonly key: string;
+  readonly name?: string;
   readonly enabled: boolean;
 }
 
@@ -100,7 +102,7 @@ export function TenantLimitsPanel({
   modules: readonly ModuleAvailability[];
 }) {
   const [view, setView] = useState<TenantLimitsAdminView>();
-  const [plans, setPlans] = useState<PlanDetail[]>([]);
+  const [plans, setPlans] = useState<PlanWithModules[]>([]);
   const [loadError, setLoadError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string>();
@@ -194,6 +196,7 @@ export function TenantLimitsPanel({
         onReset={() => setResetOpen(true)}
         onSaved={afterSave}
         overrideCount={view.resources.filter((row) => row.override).length + view.features.filter((row) => row.override).length}
+        modules={modules}
         plans={plans}
         tenantId={tenantId}
         view={view}
@@ -284,6 +287,7 @@ function SubscriptionBlock({
   tenantId,
   view,
   plans,
+  modules,
   overrideCount,
   onReset,
   onSaved,
@@ -292,7 +296,8 @@ function SubscriptionBlock({
   onReset: () => void;
   tenantId: string;
   view: TenantLimitsAdminView;
-  plans: readonly PlanDetail[];
+  plans: readonly PlanWithModules[];
+  modules: readonly ModuleAvailability[];
   onSaved: (message: string) => void;
 }) {
   const currentKey = view.subscription.planKey ?? '';
@@ -301,6 +306,7 @@ function SubscriptionBlock({
   const [trialEndsOn, setTrialEndsOn] = useState(currentTrial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [enableModules, setEnableModules] = useState(false);
 
   // Dữ liệu tải lại sau khi lưu: đồng bộ lại ô nhập.
   useEffect(() => {
@@ -323,6 +329,9 @@ function SubscriptionBlock({
 
   const dirty = planKey !== currentKey || trialEndsOn !== currentTrial;
   const validation = validateSubscription(trialEndsOn);
+  const selectedPlan = plans.find((plan) => plan.key === planKey);
+  const enabledModules = useMemo(() => new Set(modules.filter((module) => module.enabled).map((module) => module.key)), [modules]);
+  const missingModules = selectedPlan?.modules ? modulesToEnable(selectedPlan.modules, enabledModules) : [];
   const stateLabel = describeSubscriptionState(
     resolveSubscriptionState(view.subscription),
     view.subscription.trialEndsAt,
@@ -337,7 +346,8 @@ function SubscriptionBlock({
     setSaving(true);
     setError(undefined);
     try {
-      await putTenantSubscription(tenantId, subscriptionToRequest(planKey, trialEndsOn));
+      await putTenantSubscription(tenantId, subscriptionToRequest(planKey, trialEndsOn, enableModules));
+      setEnableModules(false);
       onSaved(planKey ? 'Đã lưu gói dịch vụ của tenant.' : 'Tenant đã chuyển về không gói, dùng hạn mức mặc định.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không lưu được gói dịch vụ.');
@@ -381,6 +391,24 @@ function SubscriptionBlock({
           Lưu gói
         </PrimaryButton>
       </div>
+      {missingModules.length > 0 ? (
+        <div className="px-5 pb-3">
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">
+            <input
+              checked={enableModules}
+              className="mt-0.5 size-4 accent-blue-600"
+              onChange={(event) => setEnableModules(event.target.checked)}
+              type="checkbox"
+            />
+            <span>
+              <span className="font-semibold text-slate-900">Bật luôn các phân hệ của gói cho tenant này</span>
+              <span className="block text-xs text-slate-500">
+                Sẽ bật thêm: {missingModules.map((key) => modules.find((module) => module.key === key)?.name ?? key).join(', ')}. Không bao giờ thu hồi phân hệ tenant đang chạy. Mặc định không chọn.
+              </span>
+            </span>
+          </label>
+        </div>
+      ) : null}
       <div className="space-y-2 px-5 pb-4">
         <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
           <span>Trạng thái:</span>

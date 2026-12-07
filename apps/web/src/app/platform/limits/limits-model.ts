@@ -4,6 +4,7 @@
  */
 import {
   LIMIT_CATALOG_DEFAULTS,
+  LIMIT_RESOURCES,
   limitFeature,
   limitResource,
   type EffectiveLimit,
@@ -405,8 +406,20 @@ export const PRICE_PERIOD_LABELS = { monthly: 'Theo tháng', once: 'Một lần'
 
 /* ------------------------------------------------------------- gói dịch vụ */
 
-export function subscriptionToRequest(planKey: string, trialEndsOn: string): SetTenantSubscriptionRequest {
-  return { planKey: planKey === '' ? null : planKey, trialEndsAt: dayToExpiresAt(trialEndsOn) };
+export type SetTenantSubscriptionWithModules = SetTenantSubscriptionRequest & { readonly enablePlanModules?: boolean };
+
+/** `enablePlanModules` chỉ gửi khi chọn gói và tích chọn; không bao giờ thu hồi phân hệ đang chạy của tenant. */
+export function subscriptionToRequest(planKey: string, trialEndsOn: string, enablePlanModules = false): SetTenantSubscriptionWithModules {
+  return {
+    planKey: planKey === '' ? null : planKey,
+    trialEndsAt: dayToExpiresAt(trialEndsOn),
+    ...(planKey !== '' && enablePlanModules ? { enablePlanModules: true } : {}),
+  };
+}
+
+/** Phân hệ của gói mà tenant chưa được cấp: những phân hệ sẽ được bật thêm khi tích chọn. */
+export function modulesToEnable(planModules: readonly string[], enabled: ReadonlySet<string>): string[] {
+  return planModules.filter((key) => !enabled.has(key));
 }
 
 export function validateSubscription(trialEndsOn: string): string | null {
@@ -591,7 +604,15 @@ export interface PlanLimitDraft {
 
 export type PlanFeatureDraft = 'unset' | 'on' | 'off';
 
+/** Gói kèm danh sách phân hệ cho phép (backend: bảng `plan_modules`; hợp đồng chưa có trường này nên khai báo thêm tại đây). */
+export type PlanWithModules = PlanDetail & { readonly modules?: readonly string[] };
+export type SavePlanRequestWithModules = SavePlanRequest & { readonly modules?: readonly string[] };
+
 export interface PlanDraft {
+  /** Mã gói (khoá `key`). Gói mới: gợi ý từ tên; gói đã có tenant dùng: khoá không đổi. */
+  readonly key: string;
+  /** Phân hệ gói cho phép (khoá module). */
+  readonly modules: readonly string[];
   readonly name: string;
   readonly description: string;
   readonly status: 'active' | 'archived';
@@ -602,10 +623,10 @@ export interface PlanDraft {
 export const EMPTY_PLAN_LIMIT_DRAFT: PlanLimitDraft = { mode: 'unset', limitValue: '', enforcement: 'hard', overageUnitPrice: '' };
 
 export function emptyPlanDraft(): PlanDraft {
-  return { name: '', description: '', status: 'active', limits: {}, features: {} };
+  return { key: '', modules: [], name: '', description: '', status: 'active', limits: {}, features: {} };
 }
 
-export function planDraftFromDetail(plan: PlanDetail): PlanDraft {
+export function planDraftFromDetail(plan: PlanWithModules): PlanDraft {
   const limits: Record<string, PlanLimitDraft> = {};
   for (const limit of plan.limits) {
     limits[limit.resourceKey] = {
@@ -617,7 +638,7 @@ export function planDraftFromDetail(plan: PlanDetail): PlanDraft {
   }
   const features: Record<string, PlanFeatureDraft> = {};
   for (const feature of plan.features) features[feature.featureKey] = feature.enabled ? 'on' : 'off';
-  return { name: plan.name, description: plan.description ?? '', status: plan.status, limits, features };
+  return { key: plan.key, modules: [...(plan.modules ?? [])], name: plan.name, description: plan.description ?? '', status: plan.status, limits, features };
 }
 
 export function planLimitDraft(draft: PlanDraft, resourceKey: string): PlanLimitDraft {
@@ -630,6 +651,7 @@ export function planFeatureDraft(draft: PlanDraft, featureKey: string): PlanFeat
 
 export function samePlanDraft(a: PlanDraft, b: PlanDraft): boolean {
   if (a.name.trim() !== b.name.trim() || a.description.trim() !== b.description.trim() || a.status !== b.status) return false;
+  if (a.key.trim() !== b.key.trim() || [...a.modules].sort().join() !== [...b.modules].sort().join()) return false;
   const limitKeys = new Set([...Object.keys(a.limits), ...Object.keys(b.limits)]);
   for (const key of limitKeys) {
     const x = planLimitDraft(a, key);
@@ -646,8 +668,21 @@ export function samePlanDraft(a: PlanDraft, b: PlanDraft): boolean {
   return true;
 }
 
-export function validatePlanDraft(draft: PlanDraft): string | null {
+const PLAN_KEY = /^[a-z0-9][a-z0-9-]{1,47}$/;
+
+/** Lỗi mã gói: sai định dạng hoặc trùng gói khác; `null` nếu hợp lệ. */
+export function validatePlanKey(key: string, existingKeys: readonly string[], ownKey?: string): string | null {
+  const value = key.trim();
+  if (value === '') return 'Nhập mã gói.';
+  if (!PLAN_KEY.test(value)) return 'Mã gói chỉ gồm chữ thường không dấu, số và dấu gạch ngang (2 đến 48 ký tự).';
+  if (value !== ownKey && existingKeys.includes(value)) return 'Mã gói này đã được dùng cho gói khác.';
+  return null;
+}
+
+export function validatePlanDraft(draft: PlanDraft, existingKeys: readonly string[] = [], ownKey?: string): string | null {
   if (draft.name.trim() === '') return 'Nhập tên gói.';
+  const keyError = validatePlanKey(draft.key, existingKeys, ownKey);
+  if (keyError) return keyError;
   for (const [key, limit] of Object.entries(draft.limits)) {
     if (limit.mode !== 'limited') continue;
     const label = resourceLabel(key);
@@ -673,7 +708,8 @@ export function planKeyFromName(name: string): string {
     .slice(0, 48);
 }
 
-export function planDraftToRequest(draft: PlanDraft, key?: string): SavePlanRequest {
+/** `key` chỉ gửi khi truyền vào (tạo mới, hoặc đổi mã của gói chưa có tenant dùng). `modules` luôn gửi theo nháp. */
+export function planDraftToRequest(draft: PlanDraft, key?: string): SavePlanRequestWithModules {
   const limits: SavePlanRequest['limits'][number][] = [];
   for (const [resourceKey, limit] of Object.entries(draft.limits)) {
     if (limit.mode === 'unset') continue;
@@ -705,6 +741,7 @@ export function planDraftToRequest(draft: PlanDraft, key?: string): SavePlanRequ
     name: draft.name.trim(),
     description: draft.description.trim() === '' ? null : draft.description.trim(),
     status: draft.status,
+    modules: [...draft.modules],
     limits,
     features,
   };
@@ -766,4 +803,195 @@ export function listTenantOverrides(
     });
   }
   return items;
+}
+
+/* ------------------------------------------------------------- mẫu gói */
+
+export interface PlanTemplate {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly draft: PlanDraft;
+}
+
+function limited(value: number, enforcement: LimitEnforcementPolicy = 'hard', price = ''): PlanLimitDraft {
+  return { mode: 'limited', limitValue: String(value), enforcement, overageUnitPrice: price };
+}
+const UNLIMITED: PlanLimitDraft = { mode: 'unlimited', limitValue: '', enforcement: 'hard', overageUnitPrice: '' };
+
+const ALL_FEATURES_ON: Record<string, PlanFeatureDraft> = {
+  'feature.video_call': 'on',
+  'feature.meeting_link': 'on',
+  'feature.call_recording': 'on',
+  'feature.data_export': 'on',
+  'feature.data_import': 'on',
+  'feature.custom_branding': 'on',
+  'feature.api_access': 'on',
+  'feature.ai_assistant': 'on',
+};
+
+/**
+ * Mẫu điền nhanh khi tạo gói. Chỉ có ở giao diện (không gieo vào DB): người dùng chọn mẫu rồi sửa số thoải mái.
+ */
+export const PLAN_TEMPLATES: readonly PlanTemplate[] = [
+  {
+    id: 'startup',
+    label: 'Khởi nghiệp (miễn phí có khung)',
+    description: 'Khung nhỏ cho doanh nghiệp mới: 5 người dùng, 5 GB, tắt ghi cuộc gọi, thương hiệu, API và AI.',
+    draft: {
+      key: '',
+      modules: [],
+      name: 'Gói Khởi nghiệp',
+      description: 'Dùng miễn phí trong một khung giới hạn; lớn lên thì nâng gói hoặc mua thêm.',
+      status: 'active',
+      limits: {
+        active_users: limited(5),
+        procedure_definitions: limited(10),
+        procedure_instances_month: limited(100),
+        projects_total: limited(5),
+        projects_month: limited(5),
+        storage_gb: limited(5),
+        call_participants_max: limited(4),
+      },
+      features: {
+        ...ALL_FEATURES_ON,
+        'feature.call_recording': 'off',
+        'feature.custom_branding': 'off',
+        'feature.api_access': 'off',
+        'feature.ai_assistant': 'off',
+      },
+    },
+  },
+  {
+    id: 'standard',
+    label: 'Tiêu chuẩn',
+    description: 'Doanh nghiệp nhỏ đang vận hành: 30 người dùng, 50 GB, bật ghi cuộc gọi, tắt API và AI.',
+    draft: {
+      key: '',
+      modules: [],
+      name: 'Gói Tiêu chuẩn',
+      description: 'Gói vận hành cơ bản cho doanh nghiệp vừa và nhỏ.',
+      status: 'active',
+      limits: {
+        active_users: limited(30),
+        procedure_definitions: limited(50),
+        procedure_instances_month: limited(500),
+        projects_total: limited(30),
+        projects_month: limited(10),
+        storage_gb: limited(50),
+        call_participants_max: limited(10),
+      },
+      features: { ...ALL_FEATURES_ON, 'feature.api_access': 'off', 'feature.ai_assistant': 'off' },
+    },
+  },
+  {
+    id: 'enterprise',
+    label: 'Doanh nghiệp',
+    description: 'Quy mô lớn: 200 người dùng (cho vượt, tính phí), 500 GB, bật mọi tính năng.',
+    draft: {
+      key: '',
+      modules: [],
+      name: 'Gói Doanh nghiệp',
+      description: 'Gói toàn diện cho doanh nghiệp quy mô lớn.',
+      status: 'active',
+      limits: {
+        active_users: limited(200, 'soft'),
+        procedure_definitions: limited(500),
+        procedure_instances_month: UNLIMITED,
+        projects_total: UNLIMITED,
+        projects_month: UNLIMITED,
+        storage_gb: limited(500),
+        call_participants_max: limited(50),
+      },
+      features: { ...ALL_FEATURES_ON },
+    },
+  },
+  {
+    id: 'full',
+    label: 'Đầy đủ (không giới hạn)',
+    description: 'Mọi hạn mức không giới hạn, mọi tính năng bật.',
+    draft: {
+      key: '',
+      modules: [],
+      name: 'Gói Đầy đủ',
+      description: 'Không giới hạn, đầy đủ tính năng.',
+      status: 'active',
+      limits: Object.fromEntries(LIMIT_RESOURCES_KEYS().map((key) => [key, UNLIMITED])),
+      features: { ...ALL_FEATURES_ON },
+    },
+  },
+];
+
+function LIMIT_RESOURCES_KEYS(): string[] {
+  return LIMIT_RESOURCES.map((item) => item.key);
+}
+
+/** Áp mẫu vào nháp: thay hạn mức và tính năng; tên và mô tả chỉ điền khi người dùng chưa nhập. */
+export function applyPlanTemplate(current: PlanDraft, template: PlanTemplate, allModuleKeys: readonly string[] = []): PlanDraft {
+  return {
+    ...current,
+    modules: template.id === 'full' ? [...allModuleKeys] : current.modules,
+    name: current.name.trim() === '' ? template.draft.name : current.name,
+    description: current.description.trim() === '' ? template.draft.description : current.description,
+    limits: { ...template.draft.limits },
+    features: { ...template.draft.features },
+  };
+}
+
+/** Nháp để nhân bản gói: giữ hạn mức và tính năng, đổi tên "(bản sao)", luôn là gói đang dùng. */
+export function duplicatePlanDraft(plan: PlanWithModules): PlanDraft {
+  return { ...planDraftFromDetail(plan), key: '', name: `${plan.name} (bản sao)`, status: 'active' };
+}
+
+/* --------------------------------------------------- ảnh hưởng khi sửa gói */
+
+export interface PlanImpactTenant {
+  readonly id: string;
+  readonly name: string;
+  readonly resources: readonly TenantLimitRow[];
+  readonly features: readonly TenantFeatureRow[];
+}
+
+export interface PlanImpactLine {
+  readonly tenantId: string;
+  readonly tenantName: string;
+  readonly text: string;
+}
+
+/**
+ * Tính phía giao diện: với từng tenant đang dùng gói (và chưa ghi đè mục đó), hạn mức mới có làm tenant bị chặn tạo mới ngay
+ * không (mức dùng đã chạm hoặc vượt hạn mức mới, chặn cứng), hoặc tính năng đang bật bị tắt.
+ */
+export function planImpact(draft: PlanDraft, tenants: readonly PlanImpactTenant[]): PlanImpactLine[] {
+  const lines: PlanImpactLine[] = [];
+  for (const tenant of tenants) {
+    for (const row of tenant.resources) {
+      if (row.override) continue;
+      const next = planLimitDraft(draft, row.definition.key);
+      const fallback = LIMIT_CATALOG_DEFAULTS[row.definition.key];
+      const mode: LimitMode = next.mode === 'unset' ? fallback?.mode ?? 'unlimited' : next.mode;
+      const enforcement = next.mode === 'unset' ? fallback?.enforcement ?? 'hard' : next.enforcement;
+      const value = next.mode === 'unset' ? fallback?.limitValue ?? null : mode === 'limited' ? parseWhole(next.limitValue) : mode === 'blocked' ? 0 : null;
+      if (mode === 'unlimited' || value === null || enforcement === 'soft') continue;
+      const total = value + (mode === 'limited' ? row.effective.addOnValue : 0);
+      const used = row.usage.used;
+      const unit = row.definition.unit;
+      if (mode === 'blocked') {
+        lines.push({ tenantId: tenant.id, tenantName: tenant.name, text: `${row.definition.label}: bị chặn hoàn toàn (đang dùng ${formatNumber(used)} ${unit})` });
+      } else if (used >= total) {
+        lines.push({
+          tenantId: tenant.id,
+          tenantName: tenant.name,
+          text: `${row.definition.label}: đang dùng ${formatNumber(used)} ${unit}, ${used > total ? 'vượt' : 'chạm'} hạn mức mới ${formatNumber(total)}`,
+        });
+      }
+    }
+    for (const row of tenant.features) {
+      if (row.override || !row.enabled) continue;
+      if (planFeatureDraft(draft, row.definition.key) === 'off') {
+        lines.push({ tenantId: tenant.id, tenantName: tenant.name, text: `${row.definition.label}: bị tắt` });
+      }
+    }
+  }
+  return lines;
 }
