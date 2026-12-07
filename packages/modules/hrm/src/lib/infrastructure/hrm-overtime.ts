@@ -451,6 +451,20 @@ export async function createOvertime(
   }
   return result.rows[0];
 }
+/**
+ * Mốc giờ tuyệt đối của đơn OT khi duyệt: ưu tiên cột from_at/to_at; đơn cũ (chưa có cột) suy ra từ ngày làm + giờ bắt đầu
+ * và số phút theo giờ Việt Nam (UTC+7, không có giờ mùa hè).
+ */
+function approvalWindowOf(ot: Record<string, unknown>): { fromAt: string | null; toAt: string | null } {
+  if (ot.from_at && ot.to_at) return { fromAt: new Date(String(ot.from_at)).toISOString(), toAt: new Date(String(ot.to_at)).toISOString() };
+  const day = isoDate(ot.work_date);
+  const time = String(ot.start_time ?? '').slice(0, 5);
+  const minutes = Number(ot.planned_minutes);
+  const from = Date.parse(`${day}T${time}:00+07:00`);
+  if (!Number.isFinite(from) || !Number.isFinite(minutes) || minutes <= 0) return { fromAt: null, toAt: null };
+  return { fromAt: new Date(from).toISOString(), toAt: new Date(from + minutes * 60000).toISOString() };
+}
+
 export async function approveOvertime(
   db: PoolClient,
   tenant: string,
@@ -479,6 +493,8 @@ export async function approveOvertime(
       plannedMinutes: ot.planned_minutes,
     },
     id,
+    // Duyệt phải so giờ OT với giờ ca/công tác như lúc tạo đơn; thiếu mốc giờ thì công tác không cho OT chặn cả ngày.
+    approvalWindowOf(ot),
   );
   // Lý do còn hệ số riêng lúc duyệt thì dùng hệ số của lý do (cấu hình có thể đổi từ lúc tạo đơn đến lúc duyệt); không thì theo chính sách OT.
   const reasonRate = ot.reason_id

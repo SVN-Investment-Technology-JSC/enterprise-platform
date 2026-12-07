@@ -125,3 +125,36 @@ describe('StorageQuotaService.usage', () => {
     expect(ctx.reads.store).toBe(3);
   });
 });
+
+describe('StorageQuotaService với hạn mức không giới hạn hoặc bị chặn (Platform trả limitValue null)', () => {
+  function withLimit(limit: Partial<TenantStorageLimit>) {
+    const store = { storage: { usageByModule: async () => [{ module: 'shared', bytes: 5 * GB }] } } as unknown as SharedStore;
+    const full = { resourceKey: 'storage_gb', enforcement: 'hard', source: 'plan', addOnValue: 0, ...limit } as TenantStorageLimit;
+    return new StorageQuotaService(store, { storageLimit: async () => full });
+  }
+
+  it('không giới hạn: không chặn dù tải rất lớn, và không rơi về mức mặc định 50 GB', async () => {
+    const service = withLimit({ mode: 'unlimited', limitValue: null });
+    await expect(service.ensureCapacity('t1', 900 * GB)).resolves.toBeUndefined();
+    const usage = await service.usage('t1');
+    expect(usage).toMatchObject({ mode: 'unlimited', quotaBytes: 0, usedPercent: 0, usedBytes: 5 * GB });
+  });
+
+  it('bị chặn: mọi lần tải lên bị từ chối kèm thông báo rõ, kể cả tệp nhỏ', async () => {
+    const service = withLimit({ mode: 'blocked', limitValue: null, enforcement: 'soft' });
+    await expect(service.ensureCapacity('t1', 1)).rejects.toBeInstanceOf(StorageQuotaExceededError);
+    await expect(service.ensureCapacity('t1', 1)).rejects.toThrow('không bao gồm lưu trữ tệp');
+    expect(await service.usage('t1')).toMatchObject({ mode: 'blocked', enforcement: 'hard', quotaBytes: 0 });
+  });
+
+  it('tenant thường (limited hoặc Platform cũ không gửi mode): hành vi và hình dạng giữ nguyên', async () => {
+    for (const mode of [undefined, 'limited'] as const) {
+      const service = withLimit({ ...(mode ? { mode } : {}), limitValue: 10 });
+      await expect(service.ensureCapacity('t1', 4 * GB)).resolves.toBeUndefined();
+      await expect(service.ensureCapacity('t1', 2 * GB)).rejects.toBeInstanceOf(StorageQuotaExceededError);
+      const usage = await service.usage('t1');
+      expect(usage.quotaBytes).toBe(10 * GB);
+      expect(usage).not.toHaveProperty('mode');
+    }
+  });
+});

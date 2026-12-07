@@ -151,6 +151,7 @@ export class ProjectDeletionService {
     this.requireAdmin(actor, 'Khôi phục dự án');
     const project = await this.store.project.findByIdIncludingDeleted(actor.tenantId, projectId);
     if (!project || !project.deletedAt) throw new ProjectNotFoundError(projectId);
+    await this.projects.assertCanRestore(actor.tenantId, project);
     return this.store.project.restore(actor.tenantId, projectId, actor.userId);
   }
 

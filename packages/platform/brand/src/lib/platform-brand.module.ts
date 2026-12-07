@@ -9,6 +9,9 @@ import {
 } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
 import { BRAND_AUTHENTICATOR, BrandController } from './brand.controller.js';
+import { LoginThemeController } from './login-theme.controller.js';
+import { LoginThemeService } from './login-theme.service.js';
+import { PgLoginThemeStore } from './login-theme.store.js';
 import { BrandIconService } from './brand-icon.service.js';
 import {
   createS3BrandObjectStore,
@@ -19,6 +22,7 @@ import { PgBrandStore } from './pg-brand-store.js';
 
 const BRAND_STORE = 'BRAND_STORE';
 const BRAND_OBJECTS = 'BRAND_OBJECTS';
+const BRAND_POOL = 'BRAND_POOL';
 
 /**
  * Lưu trữ icon thương hiệu: dữ liệu trên MinIO, DB platform chỉ giữ khoá object (xem
@@ -27,19 +31,29 @@ const BRAND_OBJECTS = 'BRAND_OBJECTS';
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [BrandController],
+  controllers: [BrandController, LoginThemeController],
   providers: [
     { provide: BRAND_AUTHENTICATOR, useExisting: PlatformIdentityService },
     {
-      provide: BRAND_STORE,
-      useFactory: (): BrandStore =>
-        new PgBrandStore(
-          createPostgresPool(
-            process.env.PLATFORM_DATABASE_URL ??
-              'postgresql://platform:platform@localhost:55432/platform',
-            { max: 3, application_name: 'enterprise-platform:brand-api' },
-          ),
+      provide: BRAND_POOL,
+      useFactory: () =>
+        createPostgresPool(
+          process.env.PLATFORM_DATABASE_URL ??
+            'postgresql://platform:platform@localhost:55432/platform',
+          { max: 3, application_name: 'enterprise-platform:brand-api' },
         ),
+    },
+    {
+      provide: BRAND_STORE,
+      inject: [BRAND_POOL],
+      useFactory: (pool: ReturnType<typeof createPostgresPool>): BrandStore =>
+        new PgBrandStore(pool),
+    },
+    {
+      provide: LoginThemeService,
+      inject: [BRAND_POOL],
+      useFactory: (pool: ReturnType<typeof createPostgresPool>) =>
+        new LoginThemeService(new PgLoginThemeStore(pool)),
     },
     {
       provide: BRAND_OBJECTS,

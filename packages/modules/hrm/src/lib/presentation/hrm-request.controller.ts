@@ -323,10 +323,10 @@ export class HrmRequestController {
       'approve',
     );
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'ot');
-    if (partial) return partial;
-    const row = await hrmTransaction(pool, (db) =>
-      approveOvertimeGroup(db, tenantId, principal.userId, id),
+    const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'ot');
+    if (gate.partial) return gate.partial;
+    const row = await gate.run(() =>
+      hrmTransaction(pool, (db) => approveOvertimeGroup(db, tenantId, principal.userId, id)),
     );
     const res = { rows: [row] };
     return {
@@ -695,10 +695,10 @@ export class HrmRequestController {
       'approve',
     );
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'business_trip');
-    if (partial) return partial;
-    const res = await hrmTransaction(pool, (db) =>
-      approveBusinessTrip(db, tenantId, principal.userId, id),
+    const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'business_trip');
+    if (gate.partial) return gate.partial;
+    const res = await gate.run(() =>
+      hrmTransaction(pool, (db) => approveBusinessTrip(db, tenantId, principal.userId, id)),
     );
     return {
       data: this.mapTrip(res.rows[0]),
@@ -1079,10 +1079,10 @@ export class HrmRequestController {
       'approve',
     );
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'shift_change');
-    if (partial) return partial;
-    const row = await hrmTransaction(pool, (db) =>
-      approveShiftChange(db, tenantId, principal.userId, id),
+    const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'shift_change');
+    if (gate.partial) return gate.partial;
+    const row = await gate.run(() =>
+      hrmTransaction(pool, (db) => approveShiftChange(db, tenantId, principal.userId, id)),
     );
     const res = { rows: [row] };
     return {

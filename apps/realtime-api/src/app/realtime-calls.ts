@@ -27,6 +27,7 @@ import {
   type RealtimeServerEvent,
 } from '@enterprise-platform/contracts-realtime';
 import type { CallDirectoryClient, CallEndedPort, CallMediaAdmin, CallPushPort, CallRingDevices, MeetingDirectoryClient } from './realtime-call-ports';
+import type { CallTenantLimits } from './realtime-tenant-limits';
 import type { CoreChatTypingRecipientsClient } from './realtime-core-chat-typing';
 import type { CallStore } from './realtime-call-store';
 
@@ -70,6 +71,8 @@ export interface RealtimeCallsOptions {
   readonly ended?: CallEndedPort;
   /** Tra cuộc họp bằng link ở core API. Vắng thì `meeting.join` trả "chưa bật" (cuộc gọi thường không ảnh hưởng). */
   readonly meetings?: MeetingDirectoryClient;
+  /** Hạn mức theo gói (trần số người, bật/tắt gọi, họp bằng link, ghi âm). Vắng thì không có hạn mức riêng của tenant (như trước). */
+  readonly limits?: CallTenantLimits;
 }
 
 const fail = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
@@ -179,6 +182,7 @@ export class RealtimeCalls {
   private readonly push: CallPushPort | undefined;
   private readonly endedPort: CallEndedPort | undefined;
   private readonly meetingDirectory: MeetingDirectoryClient | undefined;
+  private readonly tenantLimits: CallTenantLimits | undefined;
   private readonly joinLog = new Map<string, number[]>();
   /** Hẹn giờ chuông (chỉ replica nhận lệnh giữ; replica chết thì dấu bận hết hạn và người nhận tự thấy chuông tắt). */
   private readonly ringTimers = new Map<string, Set<() => void>>();
@@ -206,10 +210,42 @@ export class RealtimeCalls {
     this.push = options.push;
     this.endedPort = options.ended;
     this.meetingDirectory = options.meetings;
+    this.tenantLimits = options.limits;
   }
 
   get settings() {
     return { enabled: this.enabled, maxParticipants: this.maxParticipants };
+  }
+
+  /** Cấu hình cho giao diện của một tenant: trần số người đã thu hẹp theo gói. */
+  async settingsFor(tenantId: string) {
+    return { enabled: this.enabled, maxParticipants: await this.ceiling(tenantId) };
+  }
+
+  /**
+   * Trần số người của tenant: `min(trần hệ thống, trần theo gói)`. Hạn mức của gói chỉ thu hẹp, không bao giờ nới trần cứng của hệ
+   * thống (`CALL_MAX_PARTICIPANTS`). Chỉ áp cho cuộc/phòng MỚI mở; phòng đang có giữ trần đã ghi trong bản ghi.
+   */
+  private async ceiling(tenantId: string): Promise<number> {
+    const tenant = await this.tenantLimits?.participantCeiling(tenantId).catch(() => undefined);
+    return tenant === undefined ? this.maxParticipants : Math.min(this.maxParticipants, tenant);
+  }
+
+  /** `fail` khi tính năng bị tắt theo gói của tenant, ngược lại `null` (kể cả khi không hỏi được Platform). */
+  private async featureDenied(tenantId: string, featureKey: string): Promise<CallAck | null> {
+    const message = await this.tenantLimits?.featureDisabledMessage(tenantId, featureKey).catch(() => null);
+    return message ? fail('feature_disabled', message) : null;
+  }
+
+  /**
+   * Bắt đầu ghi âm cuộc gọi (ghi chạy trên máy người ghi; máy chủ chỉ cho phép hay không theo `feature.call_recording`).
+   * Phải đang `joined` trong cuộc gọi. Trả `ok: false` kèm thông báo khi bị chặn.
+   */
+  async authorizeRecording(principal: TenantUserPrincipal, callId: string): Promise<{ readonly ok: true } | Extract<CallAck, { ok: false }>> {
+    const allowed = await this.authorizeToken(principal, callId);
+    if (!allowed.ok) return allowed;
+    const denied = await this.featureDenied(principal.tenantId, 'feature.call_recording');
+    return denied && !denied.ok ? denied : { ok: true };
   }
 
   async invite(
@@ -220,6 +256,9 @@ export class RealtimeCalls {
     emit: CallEmitter,
   ): Promise<CallAck> {
     if (!this.enabled) return fail('not_supported', 'Tính năng gọi chưa được bật.');
+    // Bắt đầu cuộc gọi cần `feature.video_call`; NHẬN cuộc gọi (accept) không bị chặn để người được mời vẫn vào được.
+    const denied = await this.featureDenied(principal.tenantId, 'feature.video_call');
+    if (denied) return denied;
     const body = objectOf(raw);
     const conversationId = parseUuid(body['conversationId']);
     const media = body['media'] === 'audio' || body['media'] === 'video' ? body['media'] : undefined;
@@ -238,8 +277,9 @@ export class RealtimeCalls {
     }
     const invitees = [...new Set(recipients.userIds)].filter((id) => id.toLowerCase() !== principal.userId.toLowerCase());
     if (invitees.length === 0) return fail('invalid', 'Cuộc trò chuyện này không có ai để gọi.');
-    if (1 + invitees.length > this.maxParticipants) {
-      return fail('too_many', `Cuộc gọi tối đa ${this.maxParticipants} người. Nhóm này quá đông để gọi cùng lúc.`);
+    const maxParticipants = await this.ceiling(principal.tenantId);
+    if (1 + invitees.length > maxParticipants) {
+      return fail('too_many', `Cuộc gọi tối đa ${maxParticipants} người. Nhóm này quá đông để gọi cùng lúc.`);
     }
 
     const tenantId = principal.tenantId;
@@ -270,7 +310,7 @@ export class RealtimeCalls {
       mode: 'pair',
       status: 'ringing',
       participants,
-      maxParticipants: this.maxParticipants,
+      maxParticipants,
       startedAt,
     };
     await this.store.create(tenantId, call, CALL_RECORD_TTL_MS);
@@ -295,6 +335,8 @@ export class RealtimeCalls {
   ): Promise<CallAck> {
     if (!this.enabled) return fail('not_supported', 'Tính năng gọi chưa được bật.');
     if (!this.meetingDirectory) return fail('not_supported', 'Họp bằng link chưa được bật.');
+    const denied = await this.featureDenied(principal.tenantId, 'feature.meeting_link');
+    if (denied) return denied;
     const code = normalizeMeetingCode(objectOf(raw)['code']);
     if (!code) return fail('not_found', MEETING_JOIN_NOT_FOUND_MESSAGE);
     if (!this.allowJoin(principal.userId)) return fail('rate_limited', 'Bạn vào họp quá nhanh, vui lòng thử lại sau ít phút.');
@@ -334,7 +376,7 @@ export class RealtimeCalls {
           mode: 'room',
           status: 'active',
           participants: [{ userId, status: 'joined', joinedAt: at }],
-          maxParticipants: this.maxParticipants,
+          maxParticipants: await this.ceiling(tenantId),
           startedAt: at,
           answeredAt: at,
         };

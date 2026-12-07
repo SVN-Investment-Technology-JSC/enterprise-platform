@@ -482,6 +482,27 @@ export class HrmOperationsController {
     }
   }
   /**
+   * Đơn mà người không có quyền đọc/duyệt toàn bộ được xem tóm tắt duyệt: đơn của chính mình, cộng các đơn nằm trong phạm
+   * vi duyệt của mình (như danh sách `forApproval=1`, ví dụ quản lý trực tiếp, chức danh được chỉ định/dự phòng). Thiếu
+   * phần sau thì người duyệt không biết mình đã duyệt phần mình, đơn còn kẹt ở "Chờ tôi duyệt" kèm nút duyệt.
+   */
+  private async visibleWithoutReadAll(
+    context: Awaited<ReturnType<HrmContextService['getContext']>>,
+    kind: HrmRequestKind,
+    employeeId: string | null,
+    requestIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (!requestIds.length) return new Set();
+    const { pool, tenantId, principal } = context;
+    const scope = await this.approvals.listFilter({ pool, tenantId, principal }, kind, 'r', 4);
+    const rows = await pool.query<{ id: string }>(
+      `SELECT r.id::text AS id FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} r
+        WHERE r.tenant_id=$1 AND r.id = ANY($3::uuid[]) AND (r.employee_id = $2::uuid OR (${scope.sql}))`,
+      [tenantId, employeeId, [...requestIds], ...scope.params],
+    );
+    return new Set(rows.rows.map((row) => row.id));
+  }
+  /**
    * Người duyệt của các đơn đang chờ duyệt trực tiếp (không qua Procedure Engine). Đơn qua quy trình đã có người xử lý
    * ở `request-workflows`; đơn trực tiếp không có liên kết nên màn hình cần tên người duyệt từ đây để không hiện nhãn chung.
    */
@@ -500,8 +521,11 @@ export class HrmOperationsController {
       kinds.map(async (kind) => {
         try {
           const found = await pendingDirectApproverNames(pool, tenantId, kind);
+          const visible = employeeId
+            ? await this.visibleWithoutReadAll(context, kind, employeeId, found.map((item) => item.requestId))
+            : null;
           return found
-            .filter((item) => !employeeId || item.employeeId === employeeId)
+            .filter((item) => !visible || visible.has(item.requestId))
             .map((item) => ({
               requestKind: kind,
               requestId: item.requestId,
@@ -553,13 +577,9 @@ export class HrmOperationsController {
             ids,
           });
           if (!employeeId || !items.length) return items;
-          // Nhân viên chỉ xem đơn của mình.
-          const own = await pool.query<{ id: string }>(
-            `SELECT id::text AS id FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} WHERE tenant_id=$1 AND employee_id=$2 AND id = ANY($3::uuid[])`,
-            [tenantId, employeeId, items.map((item) => item.requestId)],
-          );
-          const mine = new Set(own.rows.map((row) => row.id));
-          return items.filter((item) => mine.has(item.requestId));
+          const visible = await this.visibleWithoutReadAll(context, kind, employeeId, items.map((item) => item.requestId));
+          // Đơn mình đã duyệt phần mình vẫn phải trả về, kể cả khi đã ra khỏi danh sách chờ mình duyệt.
+          return items.filter((item) => visible.has(item.requestId) || item.approvedByMe);
         } catch {
           // Không đọc được thì cột rơi về nhãn cũ, không làm hỏng danh sách.
           return [];

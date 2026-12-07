@@ -12,6 +12,8 @@ import { WORKSPACE_LINK_SETTINGS, type WorkspaceLinkSettingsReader } from './app
 import { HttpWorkspaceLinkSettingsReader } from './infrastructure/http-workspace-link-settings.reader.js';
 import { Module } from '@nestjs/common';
 import { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
+import { TENANT_LIMITS_GATE, type TenantLimitsGate } from './application/tenant-limits.port.js';
+import { HttpTenantLimitsGate } from './infrastructure/http-tenant-limits.gate.js';
 import { ProcedureEngineApplication } from './application/procedure-engine.application.js';
 import {
   INVENTORY_TASK_TEMPLATE_RESOLVER,
@@ -96,6 +98,11 @@ import { ProcedureTaskApprovalService } from './application/procedure-task-appro
       useFactory: () => new HttpWorkspaceLinkSettingsReader(),
     },
     {
+      // Hạn mức theo gói (số quy trình, hồ sơ mỗi tháng): hỏi Platform trước khi tạo mới, Platform lỗi thì cho qua.
+      provide: TENANT_LIMITS_GATE,
+      useFactory: () => new HttpTenantLimitsGate(),
+    },
+    {
       provide: ProcedureEngineApplication,
       useFactory: (
         store: ProcedureStore,
@@ -108,6 +115,7 @@ import { ProcedureTaskApprovalService } from './application/procedure-task-appro
         reversalGuard: InstanceReversalGuard,
         financeIntegration: FinanceIntegrationResolver,
         workspaceLinkSettings: WorkspaceLinkSettingsReader,
+        tenantLimits: TenantLimitsGate,
       ) =>
         new ProcedureEngineApplication(
           store,
@@ -120,6 +128,7 @@ import { ProcedureTaskApprovalService } from './application/procedure-task-appro
           reversalGuard,
           financeIntegration,
           workspaceLinkSettings,
+          tenantLimits,
         ),
       inject: [
         PROCEDURE_STORE,
@@ -132,6 +141,7 @@ import { ProcedureTaskApprovalService } from './application/procedure-task-appro
         INSTANCE_REVERSAL_GUARD,
         FINANCE_INTEGRATION_RESOLVER,
         WORKSPACE_LINK_SETTINGS,
+        TENANT_LIMITS_GATE,
       ],
     },
   ],

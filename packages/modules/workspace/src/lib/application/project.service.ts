@@ -76,6 +76,7 @@ import {
 import type { ProjectRoleService } from './project-role.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
+import type { TenantLimitsGate } from './tenant-limits.port.js';
 
 const logger = new Logger('ProjectService');
 const DEFAULT_PAGE_SIZE = 30;
@@ -234,7 +235,22 @@ export class ProjectService {
     private readonly groups?: ProjectGroupService,
     /** Quy tắc sinh mã dự án. Để trống thì dùng mã người gọi gửi lên (test). */
     private readonly codes?: ProjectCodeService,
+    /** Hạn mức theo gói (`projects_total`, `projects_month`), hỏi Platform trước khi ghi. Để trống thì không chặn (test, worker). */
+    private readonly tenantLimits?: TenantLimitsGate,
   ) {}
+
+  /**
+   * Hỏi hạn mức dự án TRƯỚC khi ghi. `projects_total` đếm dự án chưa xoá, chưa huỷ; `projects_month` đếm dự án tạo trong
+   * tháng (kể cả đã xoá). Tạo dự án mới tính cả hai; đưa một dự án đã huỷ/đã xoá trở lại chỉ tính `projects_total`.
+   */
+  private async assertProjectLimits(tenantId: string, resources: readonly ('projects_total' | 'projects_month')[]): Promise<void> {
+    for (const resourceKey of resources) await this.tenantLimits?.assertWithinLimit(tenantId, resourceKey);
+  }
+
+  /** Khôi phục từ Thùng rác: dự án đang bị huỷ thì không chiếm thêm suất `projects_total` (chưa từng được đếm). */
+  async assertCanRestore(tenantId: string, project: Pick<Project, 'status'>): Promise<void> {
+    if (project.status !== 'cancelled') await this.assertProjectLimits(tenantId, ['projects_total']);
+  }
 
   /**
    * Phân giải quyền truy cập một dự án; dùng chung cho mọi endpoint chạm vào
@@ -350,6 +366,7 @@ export class ProjectService {
     const projectType = (await this.resolveGroup(actor, input.projectType)) ?? undefined;
     const orgUnitId = (await this.requireOrgUnit(actor, input.orgUnitId)) ?? undefined;
     const tagIds = await this.requireActiveTags(actor, input.tagIds);
+    await this.assertProjectLimits(actor.tenantId, ['projects_total', 'projects_month']);
 
     // Mã do server sinh theo quy tắc ở Cài đặt; mã người gọi gửi lên bị bỏ qua. Số được cấp trong transaction tạo
     // dự án (xem store), nên không cần kiểm trùng trước.
@@ -428,6 +445,10 @@ export class ProjectService {
     }
     if (input.status !== undefined && !parseStatus(input.status)) {
       throw new WorkspaceValidationError(`Trạng thái dự án "${input.status}" không hợp lệ.`);
+    }
+    // Đưa dự án đã huỷ về trạng thái làm việc là thêm một dự án đang có: tính vào `projects_total`.
+    if (access.project.status === 'cancelled' && input.status !== undefined && input.status !== 'cancelled') {
+      await this.assertProjectLimits(actor.tenantId, ['projects_total']);
     }
     // Đóng hồ sơ (chốt sổ) là bước một chiều: chặn khi dự án còn công việc chưa
     // đóng, kẻo tiến độ và báo cáo không còn khớp thực tế. Chỉ kiểm khi đang

@@ -206,10 +206,10 @@ export class HrmCustomRequestController {
     requireUuid(id, 'Đơn');
     await this.approvals.assertCanDecide({ pool, tenantId, principal }, id, 'custom', 'approve');
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'custom');
-    if (partial) return partial;
-    const row = await hrmTransaction(pool, (db) =>
-      transitionCustomRequest(db, tenantId, principal.userId, id, 'APPROVED'),
+    const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'custom');
+    if (gate.partial) return gate.partial;
+    const row = await gate.run(() =>
+      hrmTransaction(pool, (db) => transitionCustomRequest(db, tenantId, principal.userId, id, 'APPROVED')),
     );
     return { data: mapCustomRequest(row), meta: { requestId: req.headers['x-request-id'] as string } };
   }

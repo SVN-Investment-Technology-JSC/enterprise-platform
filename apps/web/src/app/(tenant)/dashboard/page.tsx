@@ -20,6 +20,7 @@ import {
 } from './dashboard-slot-icons';
 import { HomeHeroBanner, HomeHeroButton, HomeHeroStrong } from './home-hero-banner';
 import { RefreshOnFocus } from './refresh-on-focus';
+import { PlanLimitBanner } from '../plan/plan-limit-banner';
 
 type Module = {
   key: string;
@@ -613,6 +614,9 @@ export default async function TenantPortalPage() {
           ) : null
         }
       />
+
+      {/* Cảnh báo hạn mức: chỉ quản trị công ty; tự tải sau khi trang hiện, không làm chậm trang chủ. */}
+      {manager ? <PlanLimitBanner /> : null}
 
       {calendar || workspace ? (
         <CollapsibleGroup

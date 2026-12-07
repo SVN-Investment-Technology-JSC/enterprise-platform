@@ -419,6 +419,11 @@ export class PlatformDataImportService {
     dataset: DataImportDataset,
     actorId: string,
   ): Promise<Record<string, string>> {
+    // Kiểm hạn mức `active_users` một lần theo tổng số người sắp thêm, trước khi ghi bất kỳ ai (đếm của Platform có cache
+    // nên không kiểm được từng người một). Vượt thì 402, không người nào được tạo.
+    await this.identity.assertCanAddActiveUsers(tenantId, dataset.users.length);
+    // Quy trình sắp nhập: kiểm trước để không bỏ dở giữa chừng (người dùng, kho đã ghi rồi mới tới bước quy trình).
+    await this.identity.assertWithinLimit(tenantId, 'procedure_definitions', dataset.procedureDefinitions.length);
     for (const user of dataset.users) {
       await this.identity.createCoreUser(tenantId, {
         fullName: user.fullName,

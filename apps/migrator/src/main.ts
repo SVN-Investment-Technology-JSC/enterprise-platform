@@ -49,6 +49,8 @@ async function main() {
     await migrate(platform, 'platform-core', '0016-desktop-web-sessions', 'platform/0016-desktop-web-sessions.sql', platformApplied);
     await migrate(platform, 'platform-core', '0017-desktop-web-handoff-work-item', 'platform/0017-desktop-web-handoff-work-item.sql', platformApplied);
     await migrate(platform, 'platform-core', '0018-desktop-web-handoff-embed-pages', 'platform/0018-desktop-web-handoff-embed-pages.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0019-tenant-limits', 'platform/0019-tenant-limits.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0030-login-theme', 'platform/0030-login-theme.sql', platformApplied);
     await migrateTenantCoreSchemas(platform);
     await processProvisioningJobs(platform);
     await upgradeActiveEntitlements(platform);

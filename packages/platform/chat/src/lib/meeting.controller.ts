@@ -1,5 +1,5 @@
-import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, Req } from '@nestjs/common';
+import { TenantCoreAccess, TenantLimitGate } from '@enterprise-platform/platform-identity';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Optional, Param, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { MeetingService } from './meeting.service.js';
 
@@ -12,13 +12,18 @@ export class MeetingController {
   constructor(
     private readonly access: TenantCoreAccess,
     @Inject(MeetingService) private readonly meetings: MeetingService,
+    /** Hạn mức theo gói; vắng (test) thì không chặn gì. */
+    @Optional() @Inject(TenantLimitGate) private readonly limits?: Pick<TenantLimitGate, 'assertFeature'>,
   ) {}
 
   @Post()
   @HttpCode(201)
   @Header('Cache-Control', 'no-store')
   async create(@Req() request: Request, @Body() body: unknown) {
-    return this.meetings.create(await this.writer(request), body);
+    const principal = await this.writer(request);
+    // Tạo phòng họp / link cần `feature.meeting_link`; tính năng tắt thì 403 `TENANT_FEATURE_DISABLED`, chưa ghi gì.
+    await this.limits?.assertFeature(principal.tenantId, 'feature.meeting_link');
+    return this.meetings.create(principal, body);
   }
 
   /** Route tĩnh, đặt trước `by-code/:code`. */

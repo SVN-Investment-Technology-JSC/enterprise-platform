@@ -12,9 +12,11 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Layers,
+  LogIn,
   Palette,
+  Phone,
   ReceiptText,
-  ServerCog,
+  SlidersHorizontal,
   Sparkles,
   Users,
   type LucideIcon,
@@ -27,11 +29,13 @@ export type PlatformView =
   | 'dashboard'
   | 'tenants'
   | 'plans'
+  | 'limit-defaults'
+  | 'support-contact'
   | 'brand-studio'
   | 'brand-standards'
   | 'brand-slots'
+  | 'login-theme'
   | 'data-import'
-  | 'services'
   | 'billing'
   | 'reports';
 
@@ -50,13 +54,15 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'dashboard', label: 'Bảng điều khiển', href: '/platform', group: 'Tổng quan & Quản trị', icon: LayoutDashboard },
   { id: 'tenants', label: 'Khách hàng (Tenants)', href: '/platform/tenants', group: 'Tổng quan & Quản trị', icon: Users },
   { id: 'plans', label: 'Gói dịch vụ & Hạn mức', href: '/platform/plans', group: 'Tổng quan & Quản trị', icon: Layers },
+  { id: 'limit-defaults', label: 'Mặc định hệ thống', href: '/platform/limit-defaults', group: 'Tổng quan & Quản trị', icon: SlidersHorizontal },
+  { id: 'support-contact', label: 'Thông tin liên hệ', href: '/platform/support-contact', group: 'Tổng quan & Quản trị', icon: Phone },
   { id: 'brand-studio', label: 'Thư viện icon', href: '/platform/brand-studio', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Sparkles },
   { id: 'brand-standards', label: 'Bảng màu & quy chuẩn', href: '/platform/brand-studio/standards', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Palette },
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },
+  { id: 'login-theme', label: 'Giao diện đăng nhập', href: '/platform/login-theme', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LogIn },
   { id: 'data-import', label: 'Nhập dữ liệu', href: '/platform/data-import', group: 'Dữ liệu & Tích hợp', icon: FileUp },
-  { id: 'services', label: 'Dịch vụ hệ thống', href: '#', group: 'Hạ tầng & Hệ thống', icon: ServerCog, disabled: true },
-  { id: 'billing', label: 'Hóa đơn & Thanh toán', href: '#', group: 'Hạ tầng & Hệ thống', icon: ReceiptText, disabled: true },
-  { id: 'reports', label: 'Báo cáo nền tảng', href: '#', group: 'Hạ tầng & Hệ thống', icon: BarChart3, disabled: true },
+  { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
+  { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
 ];
 
 const PLATFORM_VIEW_SLOT: Partial<Record<PlatformView, AppIconProps['slot']>> = {
@@ -96,12 +102,17 @@ export function PlatformShell({
 
   const view: PlatformView = useMemo(() => {
     // Trang trình thiết kế (/platform/brand-studio/editor/...) thuộc về mục Thư viện icon.
+    if (pathname.startsWith('/platform/login-theme')) return 'login-theme';
     if (pathname.startsWith('/platform/brand-studio/slots')) return 'brand-slots';
     if (pathname.startsWith('/platform/brand-studio/standards')) return 'brand-standards';
     if (pathname.startsWith('/platform/brand-studio')) return 'brand-studio';
     if (pathname.startsWith('/platform/tenants')) return 'tenants';
     if (pathname.startsWith('/platform/data-import')) return 'data-import';
     if (pathname.startsWith('/platform/plans')) return 'plans';
+    if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
+    if (pathname.startsWith('/platform/support-contact')) return 'support-contact';
+    if (pathname.startsWith('/platform/billing')) return 'billing';
+    if (pathname.startsWith('/platform/reports')) return 'reports';
     return 'dashboard';
   }, [pathname]);
 

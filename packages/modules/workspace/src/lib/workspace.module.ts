@@ -1,3 +1,5 @@
+import { TENANT_LIMITS_GATE, type TenantLimitsGate } from './application/tenant-limits.port.js';
+import { HttpTenantLimitsGate } from './infrastructure/http-tenant-limits.gate.js';
 import { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import { Module } from '@nestjs/common';
 import { CalendarService } from './application/calendar.service.js';
@@ -184,14 +186,21 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
         roles: ProjectRoleService,
         groups: ProjectGroupService,
         codes: ProjectCodeService,
-      ) => new ProjectService(store, directory, roles, groups, codes),
+        tenantLimits: TenantLimitsGate,
+      ) => new ProjectService(store, directory, roles, groups, codes, tenantLimits),
       inject: [
         WORKSPACE_STORE,
         DirectoryService,
         ProjectRoleService,
         ProjectGroupService,
         ProjectCodeService,
+        TENANT_LIMITS_GATE,
       ],
+    },
+    {
+      // Hạn mức theo gói (dự án tổng và theo tháng): hỏi Platform trước khi tạo, Platform lỗi thì cho qua.
+      provide: TENANT_LIMITS_GATE,
+      useFactory: () => new HttpTenantLimitsGate(),
     },
     {
       // Lịch bận của xe do HRM trả lời qua HTTP chỉ đọc; đặt xe đi bằng sự kiện.

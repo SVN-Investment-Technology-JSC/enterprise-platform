@@ -1,11 +1,8 @@
 import { LoginForm } from '../../_components/login-form';
+import { loadLoginTheme } from '../../_components/login/load-login-theme';
 
-export default function PlatformLoginPage() {
-  return (
-    <LoginForm
-      portal="platform"
-      eyebrow="Đăng nhập"
-      title="Cổng quản trị hệ thống"
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function PlatformLoginPage() {
+  return <LoginForm portal="platform" theme={await loadLoginTheme()} />;
 }

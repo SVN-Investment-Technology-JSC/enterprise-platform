@@ -21,8 +21,8 @@ export class RealtimeCallsController {
   @Get('calls/config')
   @Header('Cache-Control', 'no-store')
   async config(@Req() request: Request): Promise<CallConfig> {
-    await this.principal(request);
-    return this.calls.settings;
+    const principal = await this.principal(request);
+    return this.calls.settingsFor(principal.tenantId);
   }
 
   /**
@@ -56,6 +56,25 @@ export class RealtimeCallsController {
       ttlSeconds: callTokenTtlSeconds(process.env),
     });
     return { url: config.url, token, roomName, identity: principal.userId, isHost: allowed.isHost };
+  }
+
+  /**
+   * Bắt đầu ghi âm: ghi chạy trên máy người ghi, máy chủ chỉ trả lời có được ghi không (`feature.call_recording`).
+   * Bị tắt thì 403 `TENANT_FEATURE_DISABLED` kèm thông báo tiếng Việt.
+   */
+  @Post('calls/:callId/recording')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async recording(@Req() request: Request, @Param('callId') callId: string): Promise<{ readonly ok: true }> {
+    const principal = await this.principal(request);
+    const allowed = await this.calls.authorizeRecording(principal, callId);
+    if (allowed.ok) return { ok: true };
+    if (allowed.error === 'feature_disabled') {
+      throw new ForbiddenException({ statusCode: 403, code: 'TENANT_FEATURE_DISABLED', featureKey: 'feature.call_recording', message: allowed.message });
+    }
+    if (allowed.error === 'forbidden') throw new ForbiddenException(allowed.message);
+    if (allowed.error === 'not_found' || allowed.error === 'ended') throw new NotFoundException(allowed.message);
+    throw new ServiceUnavailableException(allowed.message);
   }
 
   private async principal(request: Request) {

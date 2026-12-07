@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { resolveLoginTheme } from '@enterprise-platform/contracts-identity';
 import { LoginForm, loginDestination, safeNextPath } from './login-form';
 
 const replace = jest.fn();
@@ -31,7 +32,7 @@ describe('LoginForm', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('Email'), {
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
       target: { value: 'admin@savina.com' },
     });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), {
@@ -64,7 +65,7 @@ describe('LoginForm', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('Email'), {
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
       target: { value: 'wrong@savina.com' },
     });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), {
@@ -84,7 +85,7 @@ describe('LoginForm', () => {
       text: jest.fn().mockResolvedValue('<html><body>Bad Gateway</body></html>'),
     });
     render(<LoginForm portal="tenant" eyebrow="Đăng nhập" title="Đăng nhập" description="Đăng nhập" />);
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@savina.com' } });
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'admin@savina.com' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
@@ -103,7 +104,7 @@ describe('LoginForm', () => {
       text: jest.fn().mockResolvedValue('<html><body>captive portal</body></html>'),
     });
     render(<LoginForm portal="tenant" eyebrow="Đăng nhập" title="Đăng nhập" description="Đăng nhập" />);
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@savina.com' } });
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'admin@savina.com' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
@@ -142,7 +143,7 @@ describe('LoginForm', () => {
     window.history.pushState({}, '', '/login?next=%2Faccount%2Fdesktop-assistant%3Fcode%3DABCD-2345');
     try {
       render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
-      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@savina.com' } });
+      fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'a@savina.com' } });
       fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'valid-password' } });
       fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
       await waitFor(() => expect(replace).toHaveBeenCalledWith('/account/desktop-assistant?code=ABCD-2345'));
@@ -172,7 +173,7 @@ describe('LoginForm', () => {
     it('trang đăng nhập doanh nghiệp (assistantInvite) hiện thẻ mời trên Windows, nằm cùng cột với form', async () => {
       render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" assistantInvite />);
       const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' }, { timeout: 3000 });
-      expect(card.closest('section')?.contains(screen.getByLabelText('Email'))).toBe(true);
+      expect(card.closest('section')?.contains(screen.getByLabelText('Tên đăng nhập hoặc email'))).toBe(true);
       expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
     });
 
@@ -258,6 +259,72 @@ describe('LoginForm', () => {
       delete (window as unknown as { chrome?: unknown }).chrome;
       window.history.pushState({}, '', '/');
     }
+  });
+  describe('giao diện đăng nhập chung của nền tảng', () => {
+    it('không truyền theme thì dùng mặc định: nhãn, tiêu đề, dòng cuối và ba điểm mạnh theo mẫu; biến màu có trên khung', () => {
+      const { container } = render(<LoginForm portal="tenant" />);
+      expect(screen.getByText('ĐĂNG NHẬP DOANH NGHIỆP')).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 1, name: 'Không gian làm việc số' })).toBeTruthy();
+      expect(screen.getByText('Chưa có tài khoản? Liên hệ quản trị viên doanh nghiệp.')).toBeTruthy();
+      expect(screen.getByText('Triển khai nhanh')).toBeTruthy();
+      expect(screen.getByText('Kho & Tài sản')).toBeTruthy();
+      const root = container.querySelector('main > div') as HTMLElement;
+      expect(root.style.getPropertyValue('--ept-login-accent-from')).toMatch(/^#[0-9a-f]{6}$/);
+      expect(root.style.getPropertyValue('--ept-login-radius')).toBe('28px');
+    });
+
+    it('theme đã cấu hình: màu, chữ, ẩn lưới phân hệ và ba điểm mạnh áp ngay từ lần vẽ đầu', () => {
+      const theme = resolveLoginTheme({ wave: '#123456', radius: '12', eyebrow: 'ĐĂNG NHẬP ACME', titleText: 'Chào Acme', showModules: '0', showStrengths: '0', brandName: 'Acme Corp' });
+      const { container } = render(<LoginForm portal="tenant" theme={theme} />);
+      const root = container.querySelector('main > div') as HTMLElement;
+      expect(root.style.getPropertyValue('--ept-login-wave')).toBe('#123456');
+      expect(root.style.getPropertyValue('--ept-login-radius')).toBe('12px');
+      expect(screen.getByText('ĐĂNG NHẬP ACME')).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 1, name: 'Chào Acme' })).toBeTruthy();
+      expect(screen.queryByText('Nhân sự')).toBeNull();
+      expect(screen.queryByText('Triển khai nhanh')).toBeNull();
+      expect(screen.getAllByText('Corp').length).toBeGreaterThan(0);
+    });
+
+    it('cổng quản trị dùng nhãn và tiêu đề riêng, không có lưới phân hệ và không có dòng "Chưa có tài khoản"', () => {
+      render(<LoginForm portal="platform" />);
+      expect(screen.getByText('QUẢN TRỊ NỀN TẢNG')).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 1, name: 'Cổng quản trị hệ thống' })).toBeTruthy();
+      expect(screen.queryByText('Nhân sự')).toBeNull();
+      expect(screen.queryByText(/Chưa có tài khoản/)).toBeNull();
+    });
+
+    it('trợ năng: mỗi ô nhập có nhãn, con mắt có aria-label và trạng thái, "Quên mật khẩu?" mở lời hướng dẫn', () => {
+      render(<LoginForm portal="tenant" />);
+      expect((screen.getByLabelText('Tên đăng nhập hoặc email') as HTMLInputElement).autocomplete).toBe('username');
+      expect((screen.getByLabelText('Mật khẩu') as HTMLInputElement).autocomplete).toBe('current-password');
+      expect(screen.getByRole('button', { name: 'Hiện mật khẩu' }).getAttribute('aria-pressed')).toBe('false');
+      expect(screen.getByRole('checkbox', { name: 'Ghi nhớ đăng nhập' })).toBeTruthy();
+      expect(screen.queryByRole('status')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
+      expect(screen.getByRole('status').textContent).toContain('quản trị viên doanh nghiệp');
+    });
+
+    it('Enter trong ô mật khẩu gửi biểu mẫu (nút gửi là submit của form)', async () => {
+      global.fetch = jest.fn().mockResolvedValue({ ok: true, text: jest.fn().mockResolvedValue(JSON.stringify({ redirectTo: '/dashboard' })) });
+      render(<LoginForm portal="tenant" />);
+      fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'a@savina.com' } });
+      fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'valid-password' } });
+      const form = screen.getByLabelText('Mật khẩu').closest('form') as HTMLFormElement;
+      expect((screen.getByRole('button', { name: 'Đăng nhập' }) as HTMLButtonElement).type).toBe('submit');
+      fireEvent.submit(form);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+    });
+
+    it('bản xem trước: không thao tác được, không gửi đăng nhập, không phục hồi phiên', () => {
+      global.fetch = jest.fn();
+      const { container } = render(<LoginForm portal="tenant" assistantInvite previewHeight={720} />);
+      const main = container.querySelector('main') as HTMLElement;
+      expect(main.hasAttribute('inert')).toBe(true);
+      fireEvent.submit(main.querySelector('form') as HTMLFormElement);
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(screen.queryByRole('complementary')).toBeNull();
+    });
   });
 });
 

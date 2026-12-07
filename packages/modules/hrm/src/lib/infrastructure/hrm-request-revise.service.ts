@@ -31,6 +31,7 @@ import {
   reviseRequest,
   type RevisionChange,
 } from './hrm-request-revision.js';
+import { recordDirectApprovalFor } from './hrm-direct-approval.js';
 import { applyHrmRequestResult } from './hrm-request-transition.js';
 import { hrmTransaction } from './hrm-transaction.js';
 import { optionalText, requireUuid } from './hrm-validation.js';
@@ -215,8 +216,9 @@ export class HrmRequestReviseService {
 
   /**
    * Người duyệt đang được giao sửa đơn (thông tin sai) thay vì trả lại; `approve` = "Lưu và phê duyệt" một bước.
-   * Đơn trực tiếp: sửa và duyệt trong cùng giao dịch. Đơn qua quy trình: lưu chỉnh sửa trước rồi duyệt bước hiện tại;
-   * duyệt lỗi thì chỉnh sửa vẫn được lưu và lỗi được báo rõ để bấm Phê duyệt lại.
+   * Lưu chỉnh sửa trước rồi mới duyệt. Đơn trực tiếp đi qua cùng cổng với nút Phê duyệt: chế độ "tất cả phải duyệt" còn
+   * người chưa duyệt thì chỉ ghi lượt của người này (`partial`), đủ lượt mới chốt; chốt lỗi thì hoàn tác lượt vừa ghi.
+   * Đơn qua quy trình: duyệt bước hiện tại. Duyệt lỗi thì chỉnh sửa vẫn được lưu và lỗi được báo rõ để bấm Phê duyệt lại.
    */
   async revise(
     req: Request,
@@ -233,7 +235,7 @@ export class HrmRequestReviseService {
     const note = optionalText(body?.note, 'Ý kiến xử lý', MAX_REASON);
     const { context, link } = await this.approverOf(req, kind, requestId);
     const { pool, tenantId, principal } = context;
-    const changes = await hrmTransaction(pool, async (db) => {
+    const saved = await hrmTransaction(pool, async (db) => {
       const row = await lockRequest(db, tenantId, kind, requestId);
       assertPending(row, 'Đơn đã kết thúc nên không sửa được.');
       if (typeof body.expectedUpdatedAt === 'string' && row.updated_at)
@@ -270,15 +272,27 @@ export class HrmRequestReviseService {
           commentId,
         }),
       );
-      if (approve && !link)
-        await applyHrmRequestResult(
-          db,
-          { tenantId, kind, requestId, revision: Number(row.revision ?? 1) },
-          'APPROVED',
-          principal.userId,
-        );
-      return result.changes;
+      return { changes: result.changes, revision: Number(row.revision ?? 1) };
     });
+    const changes = saved.changes;
+    if (approve && !link) {
+      // Cùng cổng với nút Phê duyệt: không được bỏ qua chế độ "tất cả phải duyệt".
+      const gate = await recordDirectApprovalFor(this.approvals, context, requestId, kind);
+      if (gate.partial) return { requestKind: kind, requestId, changes, approved: false, partial: gate.partial.data };
+      try {
+        await gate.run(() =>
+          hrmTransaction(pool, (db) =>
+            applyHrmRequestResult(db, { tenantId, kind, requestId, revision: saved.revision }, 'APPROVED', principal.userId),
+          ),
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Không chốt được đơn';
+        throw new ConflictException({
+          code: 'HRM_REVISED_NOT_APPROVED',
+          message: `Đã lưu chỉnh sửa nhưng chưa phê duyệt được: ${message}`,
+        });
+      }
+    }
     if (approve && link) {
       try {
         await this.bridge.applyAction(

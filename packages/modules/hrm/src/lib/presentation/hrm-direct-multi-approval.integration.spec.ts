@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import { HrmApprovalRouteController } from './hrm-approval-route.controller';
 import { HrmApprovalPolicyService } from '../infrastructure/hrm-approval-policy';
 import { directApprovalSummaries, recordDirectApprovalFor, withdrawDirectApproval } from '../infrastructure/hrm-direct-approval';
+import { HrmRequestReviseService } from '../infrastructure/hrm-request-revise.service';
 import { countApprovalTabsFor } from '../infrastructure/hrm-approval-counts';
 import { appliedRangeFilter, parseAppliedRange } from '../infrastructure/hrm-applied-range';
 import { fakeOrgScope } from '../infrastructure/hrm-test-support';
@@ -62,10 +63,13 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
   const policy = new HrmApprovalPolicyService(fakeOrgScope([]));
   const who = (userId: string, permissions: string[] = []) => ({ pool, tenantId, principal: { userId, permissions } });
   /** Đúng thứ tự ở controller: kiểm phạm vi rồi ghi lượt duyệt. */
-  const approve = async (userId: string, requestId: string, permissions: string[] = []) => {
+  const gateFor = async (userId: string, requestId: string, permissions: string[] = []) => {
     await policy.assertCanDecide(who(userId, permissions), requestId, 'leave', 'approve');
     return recordDirectApprovalFor(policy, who(userId, permissions), requestId, 'leave');
   };
+  /** Kết quả "còn chờ người khác" (null: đủ lượt, nơi gọi chốt đơn). */
+  const approve = async (userId: string, requestId: string, permissions: string[] = []) =>
+    (await gateFor(userId, requestId, permissions)).partial;
   const statusOf = async (requestId: string) =>
     (await directApprovalSummaries(pool, tenantId, 'leave', user.h)).find((item) => item.requestId === requestId);
 
@@ -186,6 +190,64 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
     expect(await approve(user.x, leave)).toBeNull();
     const rows = await q(`SELECT slot FROM hrm_schema.direct_approval_decisions WHERE request_id=$1 ORDER BY slot`, [leave]);
     expect(rows.map((row) => row.slot)).toEqual(['FALLBACK', 'PRIMARY']);
+  });
+
+  it('bước chốt đơn lỗi: hoàn tác đúng lượt vừa ghi, đơn quay về 1/2 và người đó duyệt lại được', async () => {
+    await allMode();
+    const leave = await mk();
+    expect((await approve(user.h, leave))?.data.partial).toBe(true);
+    const gate = await gateFor(user.x, leave);
+    expect(gate.partial).toBeNull();
+    await expect(gate.run(async () => Promise.reject(new Error('chặn khi chốt')))).rejects.toThrow('chặn khi chốt');
+    const rows = await q(`SELECT slot, user_id FROM hrm_schema.direct_approval_decisions WHERE request_id=$1`, [leave]);
+    expect(rows).toEqual([{ slot: 'PRIMARY', user_id: user.h }]);
+    expect(await statusOf(leave)).toMatchObject({ approvedCount: 1, requiredCount: 2 });
+    // Lần sau chốt được thì đơn đủ lượt như bình thường.
+    const retry = await gateFor(user.x, leave);
+    expect(retry.partial).toBeNull();
+    await expect(retry.run(async () => 'xong')).resolves.toBe('xong');
+    expect(await q(`SELECT 1 FROM hrm_schema.direct_approval_decisions WHERE request_id=$1`, [leave])).toHaveLength(2);
+  });
+
+  it('Lưu và phê duyệt (người duyệt sửa đơn) cũng phải đủ cả hai: người thứ nhất chỉ ghi lượt 1/2, đơn vẫn chờ', async () => {
+    await allMode();
+    // Sửa đơn kiểm tra lại trùng ngày với đơn khác: bỏ các đơn mẫu của test trước.
+    await q(`DELETE FROM hrm_schema.leave_requests WHERE tenant_id=$1`, [tenantId]);
+    const leave = await mk();
+    // Sửa đơn nghỉ phép tính lại số ngày theo ca: cho nhân viên A ca hành chính quanh ngày nghỉ.
+    const shift = (
+      await q(
+        `INSERT INTO hrm_schema.shift_definitions (tenant_id,code,name,start_time,end_time,cross_midnight,break_minutes,grace_late_minutes,grace_early_minutes,break_start_time,break_end_time)
+         VALUES ($1,'DAY_REVISE','Hành chính','08:00','17:00',false,60,0,0,'12:00','13:00') RETURNING id`,
+        [tenantId],
+      )
+    )[0].id as string;
+    await q(
+      `INSERT INTO hrm_schema.employee_work_days (tenant_id,employee_id,work_date,day_type,shift_id,source)
+       SELECT $1,$2,d::date,'SHIFT',$3::uuid,'MANUAL' FROM generate_series('2026-09-01'::date,'2026-12-31'::date,'1 day') d
+       ON CONFLICT DO NOTHING`,
+      [tenantId, emp.a, shift],
+    );
+    const reviser = (userId: string) =>
+      new HrmRequestReviseService(
+        {
+          getContext: async () => who(userId),
+          approverContext: async () => ({ ...who(userId), employeeId: emp.a }),
+        } as any,
+        { applyAction: jest.fn() } as any,
+        policy,
+      );
+    const first = await reviser(user.h).revise(req, 'leave', leave, { description: 'Người duyệt sửa mô tả', approve: true });
+    expect(first.approved).toBe(false);
+    expect(first.partial).toMatchObject({ approvedCount: 1, requiredCount: 2 });
+    expect((await q(`SELECT status FROM hrm_schema.leave_requests WHERE id=$1`, [leave]))[0].status).toBe('PENDING');
+    expect(await statusOf(leave)).toMatchObject({ approvedCount: 1, requiredCount: 2 });
+    // Người thứ hai duyệt thì đủ.
+    expect(await approve(user.x, leave)).toBeNull();
+    // Trả lại dữ liệu như trước cho các test sau (đơn mẫu được tạo thẳng bằng SQL, không có ca / ngày nghỉ chi tiết).
+    await q(`DELETE FROM hrm_schema.leave_request_days WHERE tenant_id=$1`, [tenantId]);
+    await q(`DELETE FROM hrm_schema.leave_requests WHERE tenant_id=$1`, [tenantId]);
+    await q(`DELETE FROM hrm_schema.employee_work_days WHERE tenant_id=$1 AND shift_id=$2`, [tenantId, shift]);
   });
 
   it('hai người bấm cùng lúc: cả hai lượt được ghi, đúng một người làm đơn đủ', async () => {

@@ -16,6 +16,7 @@ const PLAN_LABELS: Readonly<Record<string, string>> = {
 };
 
 export function meterTone(usage: StorageUsage): 'normal' | 'warn' | 'over' {
+  if (usage.mode === 'unlimited') return 'normal';
   if (usage.usedBytes >= usage.quotaBytes) return 'over';
   return usage.usedPercent >= usage.warnPercent ? 'warn' : 'normal';
 }
@@ -42,7 +43,7 @@ export function StorageView({ usage, children }: { readonly usage?: StorageUsage
         </div>
         <div className={styles.storageFigure}>
           <strong>{formatBytes(usage.usedBytes)}</strong>
-          <span>/ {formatBytes(usage.quotaBytes)}</span>
+          <span>/ {usage.mode === 'unlimited' ? 'Không giới hạn' : formatBytes(usage.quotaBytes)}</span>
         </div>
         <div className={styles.meter} data-tone={tone} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={width} aria-label="Đã dùng">
           <span style={{ width: `${width}%` }} />
