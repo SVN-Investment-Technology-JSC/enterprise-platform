@@ -21,11 +21,11 @@ export interface ApprovalFilterBarProps {
   onRefresh: () => void;
 }
 
-const TABS: { id: ApprovalTab; label: string }[] = [
-  { id: 'MINE', label: 'Chờ tôi duyệt' },
-  { id: 'PROCESSING', label: 'Đang xử lý' },
-  { id: 'DONE', label: 'Đã xử lý' },
-  { id: 'ALL', label: 'Tất cả' },
+const TABS: { id: ApprovalTab; label: string; count: (counts: ApprovalCounts) => number }[] = [
+  { id: 'MINE', label: 'Chờ tôi duyệt', count: (c) => c.mine },
+  { id: 'PROCESSING', label: 'Đang xử lý', count: (c) => c.processing },
+  { id: 'DONE', label: 'Đã xử lý', count: (c) => c.done },
+  { id: 'ALL', label: 'Tất cả', count: (c) => c.all },
 ];
 
 const FIELD_LABEL = 'mb-1 block text-[13px] font-semibold text-slate-600';
@@ -34,7 +34,7 @@ const FIELD_LABEL = 'mb-1 block text-[13px] font-semibold text-slate-600';
 export const WORK_DATE_HINT = 'Lọc theo ngày nghỉ, làm thêm, công tác của đơn, không phải ngày gửi đơn';
 
 /**
- * Thanh trên của màn Duyệt đơn: hàng tab gạch chân (chỉ "Chờ tôi duyệt" có số) và bên phải ô tìm kiếm, khoảng "Ngày công"
+ * Thanh trên của màn Duyệt đơn: hàng tab gạch chân (mọi tab đều có số đơn) và bên phải ô tìm kiếm, khoảng "Ngày công"
  * (lọc theo ngày áp dụng của đơn), nút "Bộ lọc" (Phòng ban, Bước duyệt, Trạng thái) và nút làm mới; dưới là
  * chip các bộ lọc đang bật.
  */
@@ -69,7 +69,7 @@ export function ApprovalFilterBar(props: ApprovalFilterBarProps) {
                 }`}
               >
                 {t.label}
-                {t.id === 'MINE' ? ` (${counts.mine})` : ''}
+                {` (${t.count(counts)})`}
               </button>
             );
           })}

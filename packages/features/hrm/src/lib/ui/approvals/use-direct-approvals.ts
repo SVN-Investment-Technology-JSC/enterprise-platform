@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { hrmFetch } from '../../hrm-api';
 import type { ApprovalSummaryView } from '../../approver-status-view';
 
@@ -19,12 +19,18 @@ export interface DirectApprovalsView {
   summaryOf: (kind: string, requestId: string) => ApprovalSummaryView | undefined;
   /** Người dùng đã duyệt phần của mình, đơn đang chờ người khác: ẩn nút duyệt. */
   approvedByMe: (kind: string, requestId: string) => boolean;
+  /** Tên (nhãn) những người còn thiếu của đơn tôi đã duyệt phần mình. */
+  waitingFor: (kind: string, requestId: string) => string[];
+  /** Đọc lại ngay (sau khi máy chủ báo tôi đã duyệt rồi, hoặc sau duyệt / rút lại duyệt). */
+  refresh: () => void;
 }
 
 interface Entry extends ApprovalSummaryView {
   requestKind: string;
   requestId: string;
   approvedByMe?: boolean;
+  myPartDone?: boolean;
+  waitingFor?: string[];
 }
 
 /**
@@ -33,6 +39,8 @@ interface Entry extends ApprovalSummaryView {
  */
 export function useDirectApprovals(refreshKey: unknown = 0, enabled = true): DirectApprovalsView {
   const [entries, setEntries] = useState<ReadonlyMap<string, Entry>>(new Map());
+  const [manual, setManual] = useState(0);
+  const refresh = useCallback(() => setManual((n) => n + 1), []);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -50,9 +58,14 @@ export function useDirectApprovals(refreshKey: unknown = 0, enabled = true): Dir
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, enabled]);
+  }, [refreshKey, enabled, manual]);
   return {
     summaryOf: (kind, requestId) => entries.get(directApprovalKey(kind, requestId)),
-    approvedByMe: (kind, requestId) => entries.get(directApprovalKey(kind, requestId))?.approvedByMe === true,
+    approvedByMe: (kind, requestId) => {
+      const entry = entries.get(directApprovalKey(kind, requestId));
+      return entry?.myPartDone === true || entry?.approvedByMe === true;
+    },
+    waitingFor: (kind, requestId) => entries.get(directApprovalKey(kind, requestId))?.waitingFor ?? [],
+    refresh,
   };
 }

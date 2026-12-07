@@ -5,7 +5,8 @@ import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import type { Request } from 'express';
 import { HrmApprovalRouteController } from './hrm-approval-route.controller';
 import { HrmApprovalPolicyService } from '../infrastructure/hrm-approval-policy';
-import { directApprovalSummaries, recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval';
+import { directApprovalSummaries, recordDirectApprovalFor, withdrawDirectApproval } from '../infrastructure/hrm-direct-approval';
+import { countApprovalTabsFor } from '../infrastructure/hrm-approval-counts';
 import { fakeOrgScope } from '../infrastructure/hrm-test-support';
 
 jest.mock('../infrastructure/hrm-context.service.js', () => ({
@@ -169,12 +170,15 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
     expect(first?.data).toMatchObject({ partial: true, approvedCount: 1, requiredCount: 2 });
     expect(first?.data.message).toContain('Chức danh khác');
     const pending = await statusOf(leave);
-    expect(pending).toMatchObject({ approvedCount: 1, requiredCount: 2, approvedByMe: true });
+    expect(pending).toMatchObject({ approvedCount: 1, requiredCount: 2, approvedByMe: true, myPartDone: true });
+    expect(pending?.waitingFor).toHaveLength(1);
+    expect(pending?.waitingFor[0]).toContain('Chức danh khác');
+    expect(pending?.approvers.map((item) => item.isMe)).toEqual([true, false]);
     expect(pending?.approvers.map((item) => [item.slotId, item.status])).toEqual([
       ['PRIMARY', 'approved'],
       ['FALLBACK', 'pending'],
     ]);
-    await expect(approve(user.h, leave)).rejects.toMatchObject({ response: { code: 'HRM_DIRECT_APPROVAL_RECORDED' } });
+    await expect(approve(user.h, leave)).rejects.toMatchObject({ response: { code: 'HRM_ALREADY_APPROVED_BY_ME', waitingFor: [expect.stringContaining('Chức danh khác')] } });
     // Người giữ chức danh dự phòng là người duyệt ngang hàng: duyệt được ngay, không chờ số ngày chuyển dự phòng.
     expect(await approve(user.x, leave)).toBeNull();
     // Lần chuyển trạng thái trước lỗi thì gọi lại vẫn cho đi tiếp.
@@ -219,5 +223,64 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
     const leave = await mk();
     expect(await approve(user.h, leave)).toBeNull();
     expect(await q(`SELECT 1 FROM hrm_schema.direct_approval_decisions WHERE request_id=$1`, [leave])).toEqual([]);
+  });
+  describe('tab đếm, myPartDone, rút lại duyệt', () => {
+    const approvePerm = ['hrm.request.approve'];
+    const counts = (userId: string, filter: Record<string, string> = {}) =>
+      countApprovalTabsFor(policy, who(userId, userId === user.d ? [...approvePerm, 'hrm.request.approve.all'] : approvePerm), ['leave'], filter);
+    beforeEach(() => q(`DELETE FROM hrm_schema.leave_requests WHERE tenant_id=$1`, [tenantId]));
+
+    it('đếm đúng theo tab; đơn tôi đã duyệt phần mình chuyển sang Đang xử lý, người kia vẫn là Chờ tôi duyệt', async () => {
+      await allMode();
+      const leave = await mk();
+      const done = await mk();
+      await q(`UPDATE hrm_schema.leave_requests SET status='APPROVED' WHERE id=$1`, [done]);
+      // Người duyệt theo chức danh chỉ thấy đơn được giao (đang chờ); người duyệt toàn quyền thấy cả đơn đã xử lý.
+      expect(await counts(user.h)).toMatchObject({ all: 1, mine: 1, processing: 0, done: 0 });
+      expect(await counts(user.d, {})).toMatchObject({ all: 2, mine: 1, processing: 0, done: 1 });
+      await approve(user.h, leave, approvePerm);
+      expect(await counts(user.h)).toMatchObject({ all: 1, mine: 0, processing: 1, done: 0 });
+      expect(await counts(user.x)).toMatchObject({ all: 1, mine: 1, processing: 0, done: 0 });
+      // Số của tab khớp số dòng danh sách: cùng phạm vi, bộ lọc ngày công và tìm kiếm không dấu.
+      expect(await counts(user.x, { from: '2026-10-05', to: '2026-10-05' })).toMatchObject({ all: 1 });
+      expect(await counts(user.x, { from: '2026-11-01' })).toMatchObject({ all: 0, mine: 0 });
+      expect(await counts(user.x, { search: 'viec rieng' })).toMatchObject({ all: 1 });
+      expect(await counts(user.x, { search: 'khong co that' })).toMatchObject({ all: 0 });
+      // Người ngoài phạm vi (nhân viên thường) không thấy đơn của người khác.
+      expect(await counts(user.a)).toMatchObject({ mine: 0 });
+    });
+
+    it('đơn nhiều khoản chỉ đếm một lần theo khoản chính; đơn rút khi đang chờ bị ẩn', async () => {
+      await allMode();
+      const lead = await mk();
+      const follower = await mk();
+      await q(`UPDATE hrm_schema.leave_requests SET group_id=$1 WHERE id = ANY($2::uuid[])`, [lead, [lead, follower]]);
+      const withdrawn = await mk();
+      await q(`UPDATE hrm_schema.leave_requests SET status='CANCELLED' WHERE id=$1`, [withdrawn]);
+      expect(await counts(user.h)).toMatchObject({ all: 1, mine: 1 });
+    });
+
+    it('rút lại duyệt của tôi: xoá lượt của chính mình, ghi lịch sử; người khác hoặc đơn xong thì 409', async () => {
+      await allMode();
+      const leave = await mk();
+      await approve(user.h, leave, approvePerm);
+      const reason = { reason: 'Nhầm đơn' };
+      await expect(
+        withdrawDirectApproval(pool, { tenantId, kind: 'leave', requestId: leave, actorUserId: user.x, ...reason }),
+      ).rejects.toMatchObject({ response: { code: 'HRM_NO_MY_APPROVAL_TO_WITHDRAW' } });
+      const result = await withdrawDirectApproval(pool, { tenantId, kind: 'leave', requestId: leave, actorUserId: user.h, ...reason });
+      expect(result).toMatchObject({ withdrawnSlots: ['PRIMARY'], approvedCount: 0, requiredCount: 2 });
+      expect((await statusOf(leave))?.myPartDone).toBe(false);
+      expect(await counts(user.h)).toMatchObject({ mine: 1, processing: 0 });
+      const history = await q(`SELECT body FROM hrm_schema.request_comments WHERE request_id=$1`, [leave]);
+      expect(history[0].body).toContain('Nhầm đơn');
+      expect(await q(`SELECT 1 FROM hrm_schema.audit_log WHERE entity_id=$1 AND action='REQUEST_APPROVAL_WITHDRAWN'`, [leave])).toHaveLength(1);
+      // Duyệt lại được sau khi rút.
+      expect((await approve(user.h, leave, approvePerm))?.data.partial).toBe(true);
+      await q(`UPDATE hrm_schema.leave_requests SET status='APPROVED' WHERE id=$1`, [leave]);
+      await expect(
+        withdrawDirectApproval(pool, { tenantId, kind: 'leave', requestId: leave, actorUserId: user.h, ...reason }),
+      ).rejects.toMatchObject({ response: { code: 'HRM_REQUEST_NOT_PENDING' } });
+    });
   });
 });

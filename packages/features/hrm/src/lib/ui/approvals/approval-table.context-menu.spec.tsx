@@ -78,13 +78,13 @@ describe('menu chuột phải của bảng đơn cần duyệt', () => {
     expect(screen.getByText('Duyệt đơn của Nguyễn Văn An?')).toBeTruthy();
   });
 
-  it('không có quyền duyệt thì không có Duyệt / Từ chối; Hủy phê duyệt chỉ khi có quyền', () => {
+  it('không có quyền duyệt thì không có Duyệt / Từ chối; Hoàn duyệt chỉ khi có quyền', () => {
     const props = setup({ canAct: () => false, canReverse: () => true });
     fireEvent.contextMenu(screen.getByText('Việc riêng'), { button: 2, clientX: 5, clientY: 5 });
     const labels = menuLabels();
     expect(labels).not.toContain('Duyệt');
     expect(labels).not.toContain('Từ chối');
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Hủy phê duyệt' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hoàn duyệt' }));
     expect(props.onReverse).toHaveBeenCalledWith(row);
   });
 });

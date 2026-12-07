@@ -42,6 +42,7 @@ import { ApprovalActionBar } from './approval-action-bar';
 import { RequestRevisionDialog } from '../request-revision-dialog';
 import { revisionKindOf } from '../../request-revision-model';
 import { ApproverList } from './approver-list';
+import { waitingNotice } from './approval-progress';
 import type { ApprovalSummaryView } from '../../approver-status-view';
 import { OnBehalfName } from '../on-behalf-name';
 import { requestProjectName } from '../request-project-info';
@@ -178,8 +179,13 @@ export interface ApprovalDetailPanelProps {
   canDecide: boolean;
   /** Thao tác qua Procedure Engine. */
   canProcedure: boolean;
-  /** Hủy phê duyệt đơn đã duyệt (hoàn tác kết quả, đơn về chờ duyệt). */
+  /** Hoàn duyệt đơn đã duyệt (hoàn tác kết quả, đơn về chờ duyệt). */
   canReverse: boolean;
+  /** Tôi đã duyệt phần của mình, đơn còn chờ người khác: thay Duyệt / Từ chối bằng dòng "đang chờ" và nút rút lại duyệt. */
+  myPartDone?: boolean;
+  /** Nhãn những người còn thiếu (đi kèm `myPartDone`). */
+  waitingFor?: readonly string[];
+  onWithdraw?: () => void;
   /** Duyệt đơn (trực tiếp hoặc qua quy trình: màn hình cha chọn đường đi), kèm ý kiến. Ném lỗi thì giữ ý kiến đang gõ. */
   onApprove: (note: string) => Promise<void>;
   /** Mở hộp thoại từ chối (hỏi lý do bắt buộc), điền sẵn ý kiến đang gõ. */
@@ -213,7 +219,7 @@ const SECTION_TITLE = 'mb-3 text-[15px] font-bold text-slate-900';
 /**
  * Nội dung hộp thoại chi tiết đơn (xem `ApprovalDetailModal`). Đầu: chuyển đơn trước / sau, tên người gửi, loại đơn, trạng
  * thái. Giữa (cuộn): "Nội dung", "Thông tin chính" lưới 2 cột, "Người duyệt", tiến trình quy trình, trao đổi. Đáy (dính,
- * luôn thấy): Từ chối, Chỉnh sửa, Duyệt cho đơn chờ người dùng duyệt, hoặc Hủy phê duyệt cho đơn đã duyệt.
+ * luôn thấy): Từ chối, Chỉnh sửa, Duyệt cho đơn chờ người dùng duyệt; "Bạn đã duyệt, đang chờ ..." kèm Rút lại duyệt của tôi khi đã duyệt phần của mình; Hoàn duyệt cho đơn đã duyệt.
  */
 export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
   const { row, progress, onRevise } = props;
@@ -234,7 +240,9 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
   const sent = formatDateTimeVn(row.created);
   const content = rowContent(row);
   const canEditApproved = Boolean(props.canEditApproved && props.onEditApproved) && !props.canDecide && !procedureMode;
-  const hasActions = procedureMode || props.canDecide || props.canReverse || canEditApproved;
+  const myPartDone = Boolean(props.myPartDone) && !props.canDecide && !procedureMode;
+  const canReviseHere = Boolean(revisionKindOf(row.source.kind) && onRevise);
+  const hasActions = procedureMode || props.canDecide || props.canReverse || canEditApproved || myPartDone;
 
   return (
     <aside aria-label="Chi tiết đơn" className="flex min-h-0 flex-1 flex-col bg-white">
@@ -453,6 +461,16 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
           ) : null}
         </section>
 
+        {props.canReverse ? (
+          <section aria-label="Hoàn duyệt" data-testid="reverse-section" className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5">
+            <h3 className="text-[15px] font-bold text-amber-900">Hoàn duyệt</h3>
+            <p className="mt-1 text-[13.5px] leading-snug text-amber-900">
+              Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt: công, quỹ phép, giờ làm thêm được trả về như trước khi duyệt; người nộp được báo kèm lý
+              do. Không hoàn duyệt được khi kỳ lương đã chốt hoặc tháng công đã khóa. Dùng nút Hoàn duyệt ở cuối hộp này.
+            </p>
+          </section>
+        ) : null}
+
         <PostApprovalHistory kind={row.source.kind} requestId={row.id} refreshKey={props.threadRefresh} />
 
         <RequestThread
@@ -470,7 +488,37 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
               {props.error}
             </p>
           ) : null}
-          {procedureMode || props.canDecide ? (
+          {myPartDone ? (
+            <div className="space-y-2" data-testid="my-part-done">
+              <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-[14px] font-semibold text-emerald-800">
+                {waitingNotice(props.waitingFor ?? [])}
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                {canReviseHere ? (
+                  <Button
+                    variant="outline"
+                    disabled={props.busy}
+                    onClick={() => setRevising(true)}
+                    title="Sửa thông tin của đơn; sau khi sửa mọi người duyệt phải duyệt lại"
+                    className="h-12 w-full border-slate-300 text-[15px] font-semibold text-slate-700 sm:h-11"
+                  >
+                    Chỉnh sửa
+                  </Button>
+                ) : null}
+                {props.onWithdraw ? (
+                  <Button
+                    variant="outline"
+                    disabled={props.busy}
+                    onClick={props.onWithdraw}
+                    title="Xóa lượt duyệt của bạn để duyệt lại hoặc từ chối"
+                    className="h-12 w-full border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
+                  >
+                    Rút lại duyệt của tôi
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : procedureMode || props.canDecide ? (
             <ApprovalActionBar
               rowKey={row.key}
               busy={props.busy}
@@ -501,7 +549,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
                   title="Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt"
                   className="h-12 w-full border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
                 >
-                  Hủy phê duyệt
+                  Hoàn duyệt
                 </Button>
               ) : null}
             </div>

@@ -20,6 +20,10 @@ export interface ApproverView {
   at?: string;
   /** `not_required`: ai đã duyệt thay. */
   resolvedByName?: string;
+  /** Lượt duyệt này là của chính người đang xem ("bạn"); chỉ có với duyệt trực tiếp. */
+  isMe?: boolean;
+  /** Ý kiến người duyệt kèm khi duyệt. */
+  comment?: string;
 }
 
 /** Người duyệt trong tóm tắt của cả đơn (theo `ProcedureApprovalSummaryEntry`). */
@@ -127,7 +131,7 @@ export function approvalColumnView(summary: ApprovalSummaryView | null | undefin
 } | null {
   if (!summary || !summary.approvers.length) return null;
   const items = columnEntries(summary).map((item, index) => {
-    const name = approverName(item);
+    const name = item.isMe ? `${approverName(item)} (bạn)` : approverName(item);
     const detail = approverDetail(item);
     return {
       key: `${item.stepId}:${item.slotId ?? index}`,

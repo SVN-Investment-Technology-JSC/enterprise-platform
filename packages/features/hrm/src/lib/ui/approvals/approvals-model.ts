@@ -482,6 +482,8 @@ export function flowSteps(
               actorName: item.actorName,
               at: item.at,
               resolvedByName: item.resolvedByName,
+              isMe: item.isMe,
+              comment: item.comment,
             })),
             modeLabel: approvalModeLabel('all', many.requiredCount) ?? undefined,
           }
