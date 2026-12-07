@@ -6,72 +6,157 @@ khác, và bật/tắt tính năng. Mỗi mục có ba chế độ: **giới h�
 mức thì **chặn cứng**, hoặc **cho vượt nhưng ghi nhận để tính phí**.
 
 Kiểu dữ liệu và danh mục tài nguyên nằm ở `packages/contracts/tenancy/src/lib/tenant-limits-catalog.ts` (nguồn sự thật;
-thêm tài nguyên mới thì thêm vào `LIMIT_RESOURCES` hoặc `LIMIT_FEATURES`).
+thêm tài nguyên mới thì thêm vào `LIMIT_RESOURCES` hoặc `LIMIT_FEATURES`; tài nguyên mới tự có đủ bốn lớp cấu hình bên dưới).
 
 ## Thứ tự áp dụng
 
-Ghi đè theo tenant (chưa hết hạn) > gói đang dùng (`subscription_schema.subscriptions.plan_id`) > mặc định của danh mục.
-Mặc định là **không giới hạn** (trừ `storage_gb` giữ 50 GB, chặn cứng, như trước). Nhờ vậy tenant đang chạy (Savina, An
-Phát) không bị chặn khi nâng cấp hệ thống; chỉ bị giới hạn khi super admin đặt. Gói mua thêm (`tenant_limit_addons`) cộng
-vào hạn mức khi đang trong khoảng `starts_on..ends_on`. Với chế độ `unlimited` và `blocked` thì gói mua thêm không có tác
-dụng.
+1. **Ghi đè theo tenant** (chưa hết hạn: `tenant_limit_overrides`, `tenant_feature_overrides`).
+2. **Gói đang dùng** (`subscriptions.plan_id`; sau khi hết dùng thử với chính sách `fallback_plan` thì là gói dự phòng).
+3. **Mặc định hệ thống** (`platform_limit_defaults`, `platform_feature_defaults`; sửa được ở `PUT /limits/defaults`).
+4. **Hằng khởi tạo** `LIMIT_CATALOG_DEFAULTS` trong contract (chỉ dùng khi bảng mặc định hệ thống chưa có dòng): không giới hạn, trừ
+   `storage_gb` 50 GB chặn cứng.
+
+Gói có cờ `unlimited_by_default` (gói `full`): thứ gói không khai báo thì **không giới hạn / bật**, KHÔNG rơi xuống mặc định
+hệ thống. Nhờ vậy siết mặc định hệ thống không ảnh hưởng tenant đang ở gói này.
+
+Gói mua thêm (`tenant_limit_addons`) cộng vào hạn mức khi đang trong khoảng `starts_on..ends_on`, chỉ với chế độ `limited`
+(`unlimited` và `blocked` thì không có tác dụng).
+
+## Không ảnh hưởng tenant đang chạy
+
+Migration `0019` tạo gói **`full`** ("Đầy đủ (không giới hạn)", `unlimited_by_default = true`, không có chính sách dùng thử)
+và **gắn gói này cho mọi tenant hiện chưa có subscription** (trạng thái `active`, không hạn dùng thử). Chỉ thêm dòng, không
+sửa dòng nào có sẵn; chạy lại không làm gì thêm (có điều kiện "chưa có gói `full`"), tenant tạo sau đó không bị động tới.
+Hệ quả trên prod: Savina và tenant demo An Phát nhận subscription `full`; hành vi của họ giữ nguyên.
+
+Ngoại lệ có chủ ý: gói `full` giữ dòng `storage_gb` = 50 GB, chặn cứng (như trước), vì phân hệ Kho tự chặn 50 GB và dùng
+50 khi `limitValue` không phải số dương. Gói `full` không xoá được, không đổi được `unlimited_by_default`, không lưu trữ được.
+
+Tenant tạo SAU migration và chưa được gán gói thì theo mặc định hệ thống (ban đầu: không giới hạn, trừ dung lượng).
+
+## Hết hạn dùng thử
+
+`subscriptions.trial_ends_at`. Trạng thái (`SubscriptionState`): `none` (chưa có gói), `active`, `trial` (còn hạn, kèm `daysLeft`),
+`trial_expired`. Việc làm khi hết hạn (`TrialExpiredPolicy`), đặt ở hệ thống và ghi đè được theo tenant:
+
+- `warn` (mặc định): chỉ hiển thị cảnh báo.
+- `block_create`: mọi lần `check` với `adding > 0` bị từ chối, HTTP 402 code `TENANT_TRIAL_EXPIRED`.
+- `fallback_plan`: dùng hạn mức/tính năng của gói dự phòng (`fallbackPlanKey`, bắt buộc khi chọn chính sách này).
+
+Gói `full` không bị áp chính sách hết dùng thử.
+
+## Cấu hình
+
+Mọi thứ trước đây là hằng số đều sửa được ở bốn lớp:
+
+| Lớp | Nơi sửa | Bảng |
+|---|---|---|
+| Mặc định hệ thống: hạn mức, tính năng, `warnPercent`, `onTrialExpired`, `fallbackPlanKey` | `GET/PUT /limits/defaults` | `platform_limit_defaults`, `platform_feature_defaults`, `platform_limit_settings` |
+| Liên hệ hệ thống | `GET/PUT /platform-settings/support-contact` | `platform_support_contact` |
+| Cấu hình riêng tenant: `warnPercent`, `onTrialExpired`, `fallbackPlanKey`, `customLimitMessage` | `PUT/DELETE /tenants/:id/limit-settings` | `tenant_limit_settings` |
+| Liên hệ riêng tenant (trường `null` thì lấy của hệ thống) | `GET/PUT/DELETE /tenants/:id/support-contact` | `tenant_support_contact_overrides` |
+
+- `warnPercent` (mặc định 80): ngưỡng chuyển trạng thái mức dùng sang `warning` (`limitState(used, limit, warnPercent)`).
+- `customLimitMessage`: nối vào cuối thông báo 402/403 của tenant đó.
+- Tenant chưa có subscription vẫn có cấu hình riêng (bảng riêng, không nằm trong `subscriptions`).
+- `PUT /limits/defaults` sửa từng phần; dòng `reset: true` xoá dòng tuỳ chỉnh (về hằng khởi tạo).
 
 ## Dữ liệu (DB platform, migration `migrations/platform/0019-tenant-limits.sql`)
 
-- `subscription_schema.plan_limits`: thêm `mode` (`limited|unlimited|blocked`, mặc định `limited`),
-  `overage_unit_price numeric(14,2) NULL`. `limit_value` cho phép 0 khi `mode` khác `limited`.
-- `subscription_schema.plan_features(plan_id, feature_key, enabled)`.
-- `subscription_schema.tenant_limit_overrides(tenant_id, resource_key, mode, limit_value, enforcement, overage_unit_price,
-  expires_at, note, updated_by, updated_at)`, khoá chính `(tenant_id, resource_key)`.
-- `subscription_schema.tenant_feature_overrides(tenant_id, feature_key, enabled, expires_at, note, updated_by, updated_at)`.
-- `subscription_schema.tenant_limit_addons`: thêm `unit_price numeric(14,2) NULL`, `price_period` (`monthly|once`,
-  mặc định `monthly`).
-- `subscription_schema.subscriptions`: thêm `trial_ends_at timestamptz NULL`.
-- Mọi thay đổi của super admin ghi `audit_schema.audit_logs` (ai, tenant nào, tài nguyên, giá trị cũ → mới).
-- Migration viết chạy lại được (`IF NOT EXISTS`), tương thích ngược, không sửa migration cũ.
+- `subscription_schema.plans`: thêm `version`, `description`, `updated_at`, `unlimited_by_default`. Gói có danh sách phân hệ
+  (bảng nối sẵn có giữa gói và phân hệ), kiểm tra theo `module_registry`.
+- `plan_limits`: thêm `mode`, `overage_unit_price`; `limit_value` cho phép 0 khi `mode` khác `limited`.
+- `plan_features(plan_id, feature_key, enabled)`.
+- `tenant_limit_overrides`, `tenant_feature_overrides` (khoá `(tenant_id, key)`, có `expires_at`, `note`, `updated_by`).
+- `tenant_limit_addons`: thêm `unit_price`, `price_period` (`monthly|once`).
+- `subscriptions`: thêm `trial_ends_at`.
+- Các bảng cấu hình ở mục "Cấu hình".
+- Mọi thay đổi của super admin ghi `audit_schema.audit_logs` cùng giao dịch (ai, tenant nào, thao tác, giá trị cũ và mới).
+- Migration chạy lại được, chỉ thêm, không sửa migration cũ. Không gieo giới hạn mới vào gói chuẩn (chỉ gói `full`).
 
 ## API
 
-Super admin (platform-admin, tiền tố `/api/platform/v1`):
+Super admin (platform-admin, tiền tố `/api/platform/v1`; ghi cần CSRF). Phản hồi ghi hạn mức/tenant trả `TenantLimitsAdminView`
+mới nhất. Gói trả bọc `{ plans }` (danh sách) hoặc `{ plan }` (một gói).
 
 | Phương thức | Đường dẫn | Việc |
 |---|---|---|
 | GET | `/limits/catalog` | `{ resources, features }` |
-| GET | `/tenants/:tenantId/limits` | `TenantLimitsAdminView` |
-| PUT | `/tenants/:tenantId/limits/:resourceKey` | `SetTenantLimitOverrideRequest`, tạo/sửa ghi đè |
-| DELETE | `/tenants/:tenantId/limits/:resourceKey` | bỏ ghi đè, quay về gói / mặc định |
-| PUT | `/tenants/:tenantId/features/:featureKey` | `SetTenantFeatureOverrideRequest` |
-| DELETE | `/tenants/:tenantId/features/:featureKey` | bỏ ghi đè |
+| GET | `/limits/defaults` | `PlatformLimitDefaults` |
+| PUT | `/limits/defaults` | `SetPlatformLimitDefaultsRequest` |
+| GET | `/tenants/:tenantId/limits` | `TenantLimitsAdminView` (kèm `subscriptionState`, `daysLeft`, `contact`, ước tính phí) |
+| PUT/DELETE | `/tenants/:tenantId/limits/:resourceKey` | ghi đè hạn mức / bỏ ghi đè (404 `OVERRIDE_NOT_FOUND` nếu chưa có) |
+| PUT/DELETE | `/tenants/:tenantId/features/:featureKey` | ghi đè tính năng / bỏ ghi đè |
+| DELETE | `/tenants/:tenantId/overrides` | xoá hết ghi đè, trả `ClearTenantOverridesResult` |
 | POST | `/tenants/:tenantId/limit-addons` | `CreateTenantLimitAddonRequest` |
 | DELETE | `/tenants/:tenantId/limit-addons/:addonId` | gỡ gói mua thêm |
-| PUT | `/tenants/:tenantId/subscription` | `SetTenantSubscriptionRequest` |
-| GET/POST/PUT | `/plans`, `/plans/:planId` | `PlanDetail`, `SavePlanRequest` (thay dữ liệu mẫu ở `/platform/plans`) |
+| PUT | `/tenants/:tenantId/subscription` | `SetTenantSubscriptionRequest` (`planKey`, `trialEndsAt`, `enableModules`) |
+| PUT/DELETE | `/tenants/:tenantId/limit-settings` | cấu hình riêng tenant |
+| GET/PUT/DELETE | `/tenants/:tenantId/support-contact` | liên hệ riêng tenant (`TenantSupportContactView`) |
+| GET/PUT | `/platform-settings/support-contact` | liên hệ hệ thống (`PlatformSupportContact`) |
+| GET | `/plans`, `/plans/:planId` | `{ plans }`, `{ plan }` (`PlanDetail`, có `tenantCount`, `modules`) |
+| GET | `/plans/modules` | `{ modules }` (`PlanModuleOption`): phân hệ chọn được cho gói |
+| POST, PUT | `/plans`, `/plans/:planId` | `SavePlanRequest` (`modules` tuỳ chọn: không gửi thì giữ nguyên) |
+| DELETE | `/plans/:planId` | 409 `PLAN_IN_USE` kèm `tenantCount` nếu còn tenant dùng; 409 `PLAN_PROTECTED` với `full` |
+| GET | `/plans/:planId/tenants` | `{ tenants }` (`PlanTenantRef`) |
+| POST | `/plans/:planId/preview` | thân `SavePlanRequest`; `PlanPreviewResult` (tenant nào vượt hạn mức mới, tính năng bị tắt), không ghi gì |
+| POST | `/plans/:planId/clone` | `ClonePlanRequest` -> `{ plan }` |
+| POST | `/plans/:planId/assign` | `AssignPlanRequest` -> `AssignPlanResult` (từng tenant thành công/thất bại) |
+| GET | `/usage-overview?month=YYYY-MM` | `UsageOverview`: mọi tenant đang hoạt động |
 
-Tenant admin xem của chính mình: `GET /api/platform/v1/tenant/limits` → `TenantOwnLimitsView` (chỉ đọc, mọi người dùng
-đăng nhập của tenant xem được phần tính năng; phần hạn mức cho người có quyền quản trị).
+Tenant xem của chính mình (mọi người dùng đăng nhập của tenant):
+
+- `GET /api/platform/v1/tenant/limits` -> `TenantOwnLimitsView` (tính năng cho mọi người dùng; phần hạn mức cho quản trị tenant,
+  người khác nhận `resources: []`). Có `subscriptionState`, `daysLeft`, `contact`, `warnPercent`, `onTrialExpired`, `customLimitMessage`.
+- `GET /api/platform/v1/tenant/support-contact` -> liên hệ hiệu lực (hệ thống gộp với riêng tenant).
 
 Nội bộ giữa các dịch vụ (header `x-service-token`, tiền tố `/api/platform/internal/v1`):
 
-- `GET /tenant-limits/:tenantId` (đã có, giữ nguyên hình dạng cho dung lượng, thêm `limits` cho mọi tài nguyên đã giải
-  quyết đủ `EffectiveLimit`, thêm `features`). Phân hệ cũ vẫn đọc được.
-- `POST /tenant-limits/:tenantId/check` thân `LimitCheckRequest` → `LimitCheckResponse` (Platform tự đếm mức dùng).
-- `GET /tenant-features/:tenantId/:featureKey` → `FeatureCheckResponse`.
+- `GET /tenant-limits/:tenantId` (hình dạng cũ giữ nguyên, chỉ thêm trường): `limits` đủ `EffectiveLimit`, thêm `features`.
+  Khác cũ: `limitValue` là `null` khi không giới hạn hoặc bị chặn; Kho đang dùng 50 khi không phải số dương, nên Kho cần vá
+  riêng nếu một tenant được đặt dung lượng không giới hạn hoặc chặn.
+- `POST /tenant-limits/:tenantId/check` thân `{ resourceKey, adding? }` -> `LimitCheckResponse` (Platform tự đếm mức dùng; trả
+  200 cả khi `allowed=false`).
+- `GET /tenant-features/:tenantId/:featureKey` -> `FeatureCheckResponse`.
+
+### Quy tắc `check`
+
+`adding` mặc định 1. `unlimited` luôn cho. `blocked` từ chối mọi `adding > 0`. `limited` + `hard` từ chối khi `used + adding`
+vượt hạn mức. `limited` + `soft` luôn cho và trả `overageAfter` (phần vượt, để tính phí). Hết dùng thử + `block_create` từ
+chối mọi lần tạo (code `TENANT_TRIAL_EXPIRED`).
+
+### Mức dùng tổng hợp
+
+`GET /usage-overview` chỉ super admin, chỉ tenant đang hoạt động; đếm song song 3 tenant, mỗi tenant tối đa 5 giây (lỗi hoặc
+quá hạn: `resources` rỗng kèm `error`), cache 60 giây. Tháng quá khứ: tài nguyên theo tháng đếm đúng tháng đó, tài nguyên tổng
+vẫn đếm ở hiện tại (có `note`).
 
 ## Đếm mức dùng
 
-Platform đếm trực tiếp trong DB tenant (đã có `withTenantCoreDatabase`), bảng chưa tồn tại (phân hệ chưa cấp) thì coi là
-0. Tài nguyên theo tháng đếm theo tháng dương lịch giờ Việt Nam (`Asia/Ho_Chi_Minh`). Kết quả đếm giữ trong cache ngắn
-(5 giây) để không đếm lại nhiều lần khi tạo hàng loạt.
+Platform đếm trực tiếp trong DB tenant (qua `TenantCoreAccess.pool`), bảng chưa tồn tại (phân hệ chưa cấp, mã 42P01) thì coi là 0.
+Tài nguyên theo tháng đếm theo tháng dương lịch giờ Việt Nam (`Asia/Ho_Chi_Minh`). Cache 5 giây. Quy trình đếm giống cách Procedure
+Engine đọc: bảng chuẩn hoá, và khi định nghĩa lẫn hồ sơ đều trống thì đọc `runtime_state` JSON cũ; bỏ lịch sử 1Office.
+**Platform không đo** `storage_gb`, `call_participants_max`, `procedure_from_standard`, `customers_total`, `ai_requests_month`:
+phân hệ sở hữu tự đếm và tự chặn, Platform chỉ cung cấp hạn mức hiệu lực.
 
 ## Chặn ở phân hệ
 
-Mỗi chỗ tạo mới gọi `check` trước khi ghi. Vượt hạn mức chế độ chặn cứng → HTTP **402** thân `TenantLimitErrorBody`.
-Tính năng bị tắt → HTTP **403** thân `TenantFeatureErrorBody`. Platform không trả lời được → **cho qua** (không để sự cố
-Platform làm cả công ty không làm việc được), ghi log cảnh báo. Chế độ mềm (`soft`) vẫn cho làm và ghi nhận phần vượt.
+Dùng thư viện `TenantLimitsClient` (`@enterprise-platform/platform-module-access`, hướng dẫn ở đầu file
+`packages/platform/module-access/src/lib/tenant-limits-client.ts`):
 
-Điểm chặn đợt này: `active_users` (tạo người dùng, mở lại tài khoản bị khoá), `procedure_definitions` (tạo, nhân bản),
-`procedure_instances_month` (khởi tạo hồ sơ), `projects_total` và `projects_month` (tạo dự án, khôi phục dự án đã xoá),
-`storage_gb` (đã có), `call_participants_max`, `feature.video_call`, `feature.meeting_link`, `feature.call_recording`.
+```ts
+const limits = new TenantLimitsClient();
+await limits.assertWithinLimit(tenantId, 'projects_total');     // ném HTTP 402 TenantLimitErrorBody
+await limits.assertFeature(tenantId, 'feature.video_call');     // ném HTTP 403 TenantFeatureErrorBody
+```
+
+`check` luôn hỏi Platform (cần mức dùng mới); `limits()` và `assertFeature` cache 30 giây. Platform lỗi hoặc quá 3 giây thì
+**cho qua** và ghi log cảnh báo (không để sự cố Platform làm cả công ty không làm việc được). Chế độ mềm vẫn cho làm và ghi nhận
+phần vượt.
+
+Điểm chặn dự kiến: `active_users`, `procedure_definitions`, `procedure_instances_month`, `projects_total`, `projects_month`,
+`storage_gb` (phân hệ lưu trữ tự đếm), `call_participants_max`, `feature.video_call`, `feature.meeting_link`,
+`feature.call_recording`. Việc gắn `assertWithinLimit` vào từng phân hệ thuộc các agent phân hệ.
 
 ## Tính phí
 
@@ -79,9 +164,22 @@ Hai nguồn: gói mua thêm có đơn giá (`unit_price`, theo tháng hoặc m�
 `overage_unit_price`. Màn super admin hiện **ước tính** phí tháng này (`TenantBillingEstimate`). Hệ thống chưa xuất hoá
 đơn; số liệu để super admin lập hoá đơn bên ngoài.
 
+## Phân hệ của gói
+
+Gói có `modules: string[]` (khoá phân hệ trong registry, từ `GET /plans/modules`). Khi gắn gói (`PUT subscription` hoặc
+`POST /plans/:id/assign`) với `enableModules: true`, phân hệ của gói mà công ty chưa có sẽ được kích hoạt bằng đúng luồng cấp
+phân hệ hiện có (`setEntitlement`). Không bao giờ thu hồi phân hệ. Mặc định `false`.
+
 ## Giao diện
 
 - Super admin: trang tenant `/platform/tenants/:tenantId` thêm tab **Hạn mức & tính năng**; trang `/platform/plans` nối
-  API thật.
-- Tenant admin: mục **Gói & hạn mức** trong cài đặt, thanh dùng/giới hạn (vàng từ 80%, đỏ khi hết), thông báo khi sắp hết.
-- Khi bị chặn (402/403): web và mobile hiện đúng `message` của máy chủ, có nút/gợi ý "Liên hệ nâng gói", không báo lỗi chung chung.
+  API thật; màn mặc định hệ thống và tổng hợp mức dùng.
+- Tenant admin: mục **Gói & hạn mức** trong cài đặt, thanh dùng/giới hạn (vàng từ `warnPercent`, đỏ khi hết), liên hệ nâng gói.
+- Khi bị chặn (402/403): web và mobile hiện đúng `message` của máy chủ, có gợi ý "Liên hệ nâng gói", không báo lỗi chung chung.
+
+## Kiểm thử
+
+Test đơn vị trong `packages/platform/identity` và `packages/platform/module-access`. Test tích hợp PostgreSQL
+(`tenant-limits.integration.spec.ts`, bật bằng biến `LIMITS_TEST_ADMIN_URL` trỏ tới PostgreSQL cục bộ dùng một lần; tạo và xoá
+DB `limits_test_*`) chạy migration thật, kiểm tra tenant đang chạy giữ nguyên khi siết mặc định hệ thống, đếm mức dùng trong DB
+tenant thật, quản lý gói.

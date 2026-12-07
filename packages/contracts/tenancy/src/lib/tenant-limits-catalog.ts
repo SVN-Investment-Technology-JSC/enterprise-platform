@@ -540,8 +540,8 @@ export type SetPlatformSupportContactRequest = Partial<Omit<PlatformSupportConta
 
 /**
  * Trạng thái đăng ký gói của tenant: `none` chưa gắn gói; `active` đang dùng; `trial` đang dùng thử (còn hạn);
- * `trial_expired` hết hạn dùng thử. `trial_expired` CHỈ để hiển thị/cảnh báo, không tự chặn thêm: super admin tự đặt
- * hạn mức hoặc chuyển gói.
+ * `trial_expired` hết hạn dùng thử. Mặc định `trial_expired` chỉ để hiển thị/cảnh báo; việc có chặn hay chuyển gói
+ * phụ thuộc `TrialExpiredPolicy` (hệ thống hoặc tenant).
  */
 export type SubscriptionState = 'none' | 'active' | 'trial' | 'trial_expired';
 
