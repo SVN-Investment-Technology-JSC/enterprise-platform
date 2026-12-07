@@ -754,10 +754,10 @@ export class HrmSalaryController {
       'approve',
     );
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'advance');
-    if (partial) return partial;
-    const row = await hrmTransaction(pool, (db) =>
-      approveSalaryAdvance(db, tenantId, principal.userId, id, amount),
+    const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'advance');
+    if (gate.partial) return gate.partial;
+    const row = await gate.run(() =>
+      hrmTransaction(pool, (db) => approveSalaryAdvance(db, tenantId, principal.userId, id, amount)),
     );
     return { data: this.mapAdvance(row) };
   }

@@ -233,10 +233,10 @@ export class HrmProfileCorrectionController {
       'approve',
     );
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'profile_correction');
-    if (partial) return partial;
-    return hrmTransaction(pool, (db) =>
-      approveProfileCorrection(db, tenantId, principal.userId, id),
+    const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'profile_correction');
+    if (gate.partial) return gate.partial;
+    return gate.run(() =>
+      hrmTransaction(pool, (db) => approveProfileCorrection(db, tenantId, principal.userId, id)),
     );
   }
   @Post(':id/reject')

@@ -714,11 +714,11 @@ export class HrmAttendanceController {
       'approve',
     );
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
-    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'correction');
-    if (partial) return partial;
+    const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'correction');
+    if (gate.partial) return gate.partial;
 
-    const row = await hrmTransaction(pool, (db) =>
-      approveAttendanceCorrection(db, tenantId, principal.userId, id),
+    const row = await gate.run(() =>
+      hrmTransaction(pool, (db) => approveAttendanceCorrection(db, tenantId, principal.userId, id)),
     );
     return { data: this.mapCorrection(row) };
   }
