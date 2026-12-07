@@ -128,10 +128,16 @@ function moduleIcon(moduleKey: string): LucideIcon {
 
 export function TenantEntitlements({
   initialOverview,
+  onOverviewChange,
 }: {
   initialOverview: TenantEntitlementOverview;
+  /** Báo cho trang cha khi danh sách module thay đổi (tab Hạn mức & tính năng ẩn mục của phân hệ chưa cấp). */
+  onOverviewChange?: (overview: TenantEntitlementOverview) => void;
 }) {
   const [overview, setOverview] = useState(initialOverview);
+  useEffect(() => {
+    onOverviewChange?.(overview);
+  }, [overview, onOverviewChange]);
   const [managerOpen, setManagerOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState(
     overview.modules[0]?.key ?? '',
