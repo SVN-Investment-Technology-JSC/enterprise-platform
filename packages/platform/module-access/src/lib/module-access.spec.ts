@@ -33,6 +33,33 @@ describe('ModuleAccess', () => {
     process.env.INTERNAL_SERVICE_TOKEN = originalToken;
   });
 
+  describe('isHealthCheck', () => {
+    const access = new ModuleAccess({ moduleKey: 'crm', verifyToken: async () => tenantUser });
+
+    it.each(['/api/crm/health/live', '/api/crm/health/ready', '/api/procedure/health/ready', '/api/correspondence/health/live'])(
+      'đường của HealthController %s không cần danh tính',
+      (path) => {
+        expect(access.isHealthCheck(request({ path }))).toBe(true);
+      },
+    );
+
+    // Route có hai tham số cuối (`contracts/:id/:action`, `chat/:entityType/:entityId`, `serials/:materialCode/:serialNumber`)
+    // khớp được `.../health/live`; nếu chỉ so hậu tố thì guard bỏ qua JWT, CSRF và access-decision cho chúng.
+    it.each([
+      '/api/crm/v1/contracts/health/live',
+      '/api/crm/v1/orders/health/ready',
+      '/api/workspace/v1/chat/health/live',
+      '/api/workspace/v1/chat-reminders/health/live',
+      '/api/inventory/v1/serials/health/ready',
+      '/api/shared/v1/trash/health/live',
+      '/api/crm/health/live/',
+      '/api/crm/health/liveness',
+      '/health/live',
+    ])('đường %s không phải health check', (path) => {
+      expect(access.isHealthCheck(request({ path, method: 'POST' }))).toBe(false);
+    });
+  });
+
   describe('requireCsrfForMutation', () => {
     const access = new ModuleAccess({ moduleKey: 'workspace', verifyToken: async () => tenantUser });
 
