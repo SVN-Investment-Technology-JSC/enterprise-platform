@@ -271,6 +271,8 @@
   body.modal-open .titlebar, body.modal-open .rail { opacity: .55; }
   /* ---- cửa sổ họp riêng (chế độ `meeting`, mục 5n): chỉ thanh tiêu đề + bộ ba nút cửa sổ; phần thân là trang `/meet/<mã>` do app đặt bên dưới ---- */
   body[data-mode="meeting"] .rail, body[data-mode="meeting"] .content, body[data-mode="meeting"] .modal, body[data-mode="meeting"] #detachBtn, body[data-mode="meeting"] #openWeb, body[data-mode="meeting"] #tbActions > .tb-sep { display: none !important; }
+  /* ---- cửa sổ công việc riêng (chế độ `work`, mục 5k): như cửa sổ họp, chỉ thanh tiêu đề + bộ ba nút; thân là trang chi tiết công việc ---- */
+  body[data-mode="work"] .rail, body[data-mode="work"] .content, body[data-mode="work"] .modal, body[data-mode="work"] #detachBtn, body[data-mode="work"] #openWeb, body[data-mode="work"] #tbActions > .tb-sep { display: none !important; }
   /* ---- menu chuột phải (chế độ `menu`: một cửa sổ bật nhỏ riêng của app; thước khớp `src/menu.rs`) ---- */
   .ctx { display: none; }
   body[data-mode="menu"] { background: var(--surface); }
@@ -367,7 +369,7 @@
   var params = new URLSearchParams(location.search);
   var isMock = params.get('mock') === '1' || !(window.ipc && window.ipc.postMessage);
   // Chế độ do app đặt bằng script khởi tạo: 'main' (thanh tiêu đề + phần thân của khung), 'rail' (thanh điều hướng trái, kèm cột danh
-  // sách ở cửa sổ làm việc lớn), 'pane' (cửa sổ tách riêng của một khu), 'meeting' (cửa sổ họp riêng). Thử trong trình duyệt: ?mock=1&mode=rail|pane|meeting&pane=internal.
+  // sách ở cửa sổ làm việc lớn), 'pane' (cửa sổ tách riêng của một khu), 'meeting' (cửa sổ họp riêng), 'work' (cửa sổ công việc riêng). Thử trong trình duyệt: ?mock=1&mode=rail|pane|meeting|work&pane=internal.
   var MODE = window.__ASSISTANT_MODE || params.get('mode') || 'main';
   var PANE = window.__ASSISTANT_PANE || params.get('pane') || '';
   document.body.setAttribute('data-mode', MODE);
@@ -747,6 +749,24 @@
     setButton('minBtn', 'minimize', 'Thu nhỏ');
     setButton('zoomBtn', m.maximized === true ? 'restore' : 'maximize', m.maximized === true ? 'Khôi phục' : 'Phóng to');
     setButton('closeBtn', 'close', 'Rời cuộc họp và đóng');
+  }
+
+  // ---- cửa sổ công việc riêng: app đẩy {work:{maximized, pinned}} ----
+  function renderWork(data) {
+    var m = data && typeof data === 'object' && data.work && typeof data.work === 'object' ? data.work : {};
+    panePinned = m.pinned === true;
+    $('caseBack').hidden = true;
+    $('tbIcon').innerHTML = ICONS.briefcase;
+    $('tbIcon').hidden = false;
+    $('tbTitle').textContent = typeof m.title === 'string' && m.title ? m.title : 'Công việc';
+    $('tbSub').textContent = typeof m.sub === 'string' && m.sub ? m.sub : 'Chi tiết công việc';
+    var pin = $('pinBtn');
+    pin.hidden = false;
+    pin.setAttribute('aria-pressed', String(panePinned));
+    setButton('pinBtn', 'pin', panePinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác');
+    setButton('minBtn', 'minimize', 'Thu nhỏ');
+    setButton('zoomBtn', m.maximized === true ? 'restore' : 'maximize', m.maximized === true ? 'Khôi phục' : 'Phóng to');
+    setButton('closeBtn', 'close', 'Đóng cửa sổ');
   }
 
   // ---- vẽ ----
@@ -1260,6 +1280,7 @@
     else post({ cmd: 'detach', tab: tab });
   });
   $('pinBtn').addEventListener('click', function () {
+    if (MODE === 'work') { panePinned = !panePinned; post({ cmd: 'pin', pinned: panePinned }); renderWork({ work: { pinned: panePinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore' } }); return; }
     if (MODE === 'meeting') { panePinned = !panePinned; post({ cmd: 'pin', pinned: panePinned }); renderMeeting({ meeting: { pinned: panePinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore' } }); return; }
     if (MODE === 'pane') { panePinned = !panePinned; post({ cmd: 'pin', pinned: panePinned }); render(); return; }
     var p = panelOf(); post({ cmd: 'pin', pinned: !(p && p.pinned === true) });
@@ -1340,7 +1361,7 @@
 
   function listVisible() { return !$('notif').hidden && !$('listHead').hidden && (MODE !== 'rail' || document.body.classList.contains('with-side')); }
   document.addEventListener('keydown', function (event) {
-    if (MODE === 'menu' || MODE === 'meeting') return;
+    if (MODE === 'menu' || MODE === 'meeting' || MODE === 'work') return;
     var key = event.key;
     var ctrl = event.ctrlKey || event.metaKey;
     if (switchRequest() && MODE !== 'pane') { if (key === 'Escape') event.preventDefault(); return; }
@@ -1366,6 +1387,7 @@
   window.assistant = {
     update: function (snapshot) {
       if (MODE === 'meeting') { renderMeeting(snapshot); return; }
+      if (MODE === 'work') { renderWork(snapshot); return; }
       if (!snapshot || typeof snapshot !== 'object' || MODE === 'menu') return;
       state = normalize(snapshot);
       adoptPanel();

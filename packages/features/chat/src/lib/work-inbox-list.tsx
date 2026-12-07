@@ -217,15 +217,15 @@ export function WorkInboxList() {
                 detail && item.kind !== 'project' ? (
                   <button
                     type="button"
-                    className={detail.openId === item.workItemId ? `${styles.itemDetail} ${styles.itemDetailActive}` : styles.itemDetail}
+                    className={detail.openIds.has(item.workItemId) ? `${styles.itemDetail} ${styles.itemDetailActive}` : styles.itemDetail}
                     aria-label="Xem chi tiết công việc"
-                    aria-pressed={detail.openId === item.workItemId}
+                    aria-pressed={detail.openIds.has(item.workItemId)}
                     title="Xem chi tiết công việc"
                     data-work-item-id={item.workItemId}
                     onClick={(event) => {
-                      // Không mở cuộc chat: nút này chỉ bật khung chi tiết.
+                      // Không mở cuộc chat: nút này chỉ mở (hoặc đưa lên) cửa sổ chi tiết của công việc.
                       event.stopPropagation();
-                      detail.toggle(item.workItemId);
+                      detail.open(item.workItemId);
                     }}
                   >
                     <ExternalLink aria-hidden="true" />

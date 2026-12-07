@@ -15,8 +15,8 @@ const mockDelete = jest.fn();
 const mockMarkAllAsRead = jest.fn();
 let mockUnread = { total: 0, mentions: 0, channels: 0 };
 let mockItems: WorkInboxItem[] = [];
-const mockToggleDetail = jest.fn();
-let mockWorkDetail: { openId: string | null; toggle: jest.Mock } | undefined;
+const mockOpenDetail = jest.fn();
+let mockWorkDetail: { openIds: ReadonlySet<string>; open: jest.Mock } | undefined;
 const mockInboxPage = jest.fn<Promise<WorkInboxPage>, [WorkInboxPageQuery]>();
 const mockInboxProjects = jest.fn();
 
@@ -436,8 +436,8 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
       expect(screen.queryByRole('button', { name: 'Xem chi tiết công việc' })).toBeNull();
     });
 
-    it('mỗi dòng cuộc chat công việc có MỘT nút bên phải dòng; bấm chỉ bật khung chi tiết, không mở cuộc chat', async () => {
-      mockWorkDetail = { openId: null, toggle: mockToggleDetail };
+    it('mỗi dòng cuộc chat công việc có MỘT nút bên phải dòng; bấm chỉ mở cửa sổ chi tiết, không mở cuộc chat', async () => {
+      mockWorkDetail = { openIds: new Set(), open: mockOpenDetail };
       await mount();
       const buttons = screen.getAllByRole('button', { name: 'Xem chi tiết công việc' });
       expect(buttons).toHaveLength(2);
@@ -447,12 +447,12 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
       const row = screen.getByText('CV045 · Thanh toán vé máy bay').closest('[role="listitem"]') as HTMLElement;
       expect(within(row).getAllByRole('button').filter((button) => button !== buttons[0] && button.contains(buttons[0] as HTMLElement))).toHaveLength(0);
       fireEvent.click(buttons[0] as HTMLElement);
-      expect(mockToggleDetail).toHaveBeenCalledWith('w1');
+      expect(mockOpenDetail).toHaveBeenCalledWith('w1');
       expect(mockSetActive).not.toHaveBeenCalled();
     });
 
-    it('nút của công việc đang hiện chi tiết ở trạng thái bật (aria-pressed)', async () => {
-      mockWorkDetail = { openId: 'w2', toggle: mockToggleDetail };
+    it('nút của công việc đang có cửa sổ riêng ở trạng thái bật (aria-pressed)', async () => {
+      mockWorkDetail = { openIds: new Set(['w2']), open: mockOpenDetail };
       await mount();
       const [first, second] = screen.getAllByRole('button', { name: 'Xem chi tiết công việc' });
       expect(first?.getAttribute('aria-pressed')).toBe('false');
@@ -460,7 +460,7 @@ describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
     });
 
     it('chat chung của dự án (kênh project) không có nút', async () => {
-      mockWorkDetail = { openId: null, toggle: mockToggleDetail };
+      mockWorkDetail = { openIds: new Set(), open: mockOpenDetail };
       mockItems = [
         make({ channelId: 'cp', kind: 'project', workItemId: 'p9', workItemCode: '', workItemTitle: 'Trao đổi chung', projectId: 'p9', projectName: 'Tư vấn PPA' }),
         make({ channelId: 'c1', workItemId: 'w1', workItemCode: 'CV045', workItemTitle: 'Thanh toán vé máy bay' }),

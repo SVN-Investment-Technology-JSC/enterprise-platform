@@ -1,6 +1,7 @@
 //! Trợ lý SVN ERP cho máy tính. Phần thuần (không phụ thuộc hệ điều hành) nằm ở đây để kiểm thử trên mọi máy.
 
 pub mod account;
+pub mod anim;
 pub mod api;
 pub mod badge;
 pub mod bubble;
@@ -26,8 +27,9 @@ pub mod search;
 pub mod secret;
 pub mod settings;
 pub mod shake;
-pub mod split;
 pub mod store;
 pub mod system;
 pub mod update;
 pub mod winctl;
+pub mod workwin;
+pub mod zorder;

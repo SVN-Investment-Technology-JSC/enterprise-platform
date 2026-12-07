@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use erp_assistant::chat::{detail_path, parse_bridge, BridgeMessage, CallBridgeState, ChatTarget, DragPeer};
+use erp_assistant::chat::{parse_bridge, BridgeMessage, CallBridgeState, ChatTarget, DragPeer};
 use erp_assistant::detach::panel_tab_after;
 use erp_assistant::engine::Command;
 use erp_assistant::ipc::UiCommand;
@@ -64,7 +64,9 @@ impl App {
             pane.maximize();
         }
         pane.focus_content();
+        let hwnd = pane.hwnd();
         log::info(&format!("cửa sổ tách {tab:?}: hiện ({})", self.panes[index].mode().label()));
+        self.front(hwnd);
         self.pane_layout.set_open(tab, true);
         self.refresh();
         true
@@ -259,6 +261,7 @@ impl App {
                 match message {
                     BridgeMessage::Ready | BridgeMessage::Unread { .. } => {
                         self.panes[index].mark_ready();
+                        self.push_work_windows();
                         if matches!(message, BridgeMessage::Unread { .. }) {
                             self.core.send(Command::Bridge(message));
                         }
@@ -271,8 +274,8 @@ impl App {
                         }
                         self.core.send(Command::Bridge(message));
                     }
-                    // Cửa sổ tách không có khung chi tiết bên trái: "Xem chi tiết công việc" mở trang công việc ở cửa sổ làm việc của khung.
-                    BridgeMessage::WorkDetail { work_item_id: Some(id) } => self.panel_event(target, PanelEvent::OpenCase(detail_path(&id))),
+                    // "Xem chi tiết công việc" ở cửa sổ tách cũng mở CỬA SỔ RIÊNG của công việc đó (như ở khung); `null` bỏ qua.
+                    BridgeMessage::WorkDetail { work_item_id: Some(id) } => self.open_work_window(target, &id),
                     BridgeMessage::SessionExpired => self.pane_session_expired(index),
                     // Cuộc gọi đến khi khu Chat đã tách: đưa cửa sổ tách lên (bỏ thu nhỏ, lấy focus) để người dùng thấy hộp Nhận/Từ chối.
                     BridgeMessage::Call { state, .. } => {

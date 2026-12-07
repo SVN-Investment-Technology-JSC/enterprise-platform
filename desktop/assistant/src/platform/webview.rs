@@ -48,7 +48,7 @@ fn background(kind: Option<Remote>) -> (u8, u8, u8, u8) {
         // `--bg` của trang nội bộ.
         None => (0xf6, 0xf7, 0xf9, 255),
         // Nền trang chi tiết công việc (`desktop-work-item-page.module.scss`).
-        Some(Remote::Detail) => (0xf7, 0xf8, 0xfa, 255),
+        Some(Remote::Work(_)) => (0xf7, 0xf8, 0xfa, 255),
         Some(_) => (0xff, 0xff, 0xff, 255),
     }
 }
@@ -68,6 +68,8 @@ pub enum InternalMode {
     Menu,
     /// Thanh tiêu đề của cửa sổ họp riêng (`platform/meeting.rs`).
     Meeting,
+    /// Thanh tiêu đề của cửa sổ công việc riêng số hiệu `n` (`platform/workwin.rs`).
+    Work(u32),
 }
 
 impl InternalMode {
@@ -77,6 +79,7 @@ impl InternalMode {
             InternalMode::Rail => ("rail", String::new()),
             InternalMode::Menu => ("menu", String::new()),
             InternalMode::Meeting => ("meeting", String::new()),
+            InternalMode::Work(_) => ("work", String::new()),
             InternalMode::Pane(tab) => ("pane", serde_json::to_value(tab).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
         };
         format!("window.__ASSISTANT_MODE='{mode}';window.__ASSISTANT_PANE='{pane}';")
@@ -101,6 +104,7 @@ pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: Ev
                     InternalMode::Pane(tab) => UserEvent::PaneUi(tab, command),
                     InternalMode::Menu => UserEvent::MenuUi(command),
                     InternalMode::Meeting => UserEvent::MeetingUi(command),
+                    InternalMode::Work(serial) => UserEvent::WorkUi(serial, command),
                     _ => UserEvent::Ui(command),
                 };
                 let _ = proxy.send_event(event);
@@ -125,11 +129,11 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_devtools(cfg!(debug_assertions))
         .with_clipboard(true)
         // Khung xử lý: mọi trang nạp trong đó vẽ ở chế độ nhúng ngay từ lần vẽ đầu (khung trang web đọc dấu này, mục 6).
-        .with_initialization_script(if kind == Remote::Case { EMBED_MARK } else { "" })
+        .with_initialization_script(if matches!(kind, Remote::Case | Remote::Page(_)) { EMBED_MARK } else { "" })
         .with_navigation_handler(move |url| {
             // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
             let decision = match kind {
-                Remote::Case => page_navigation(&nav_base, &url),
+                Remote::Case | Remote::Page(_) => page_navigation(&nav_base, &url),
                 // Cửa sổ họp: ở lại trang `/meet/<mã>`; trang ERP khác / địa chỉ ngoài đi qua luật chung (trình duyệt), không nạp vào cửa sổ họp.
                 Remote::Meeting => meeting_navigation(&nav_base, &url),
                 _ => navigation(&nav_base, &url),

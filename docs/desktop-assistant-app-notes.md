@@ -136,21 +136,15 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 - Lưu ý: bù dùng `after` = mục cuối máy đã có, nên trạng thái đã đọc của mục CŨ hơn con trỏ chỉ được cập nhật khi máy tải lại mục đó (cuộn
   xuống lấy trang cũ hơn) hoặc khi server gửi lại.
 
-### Khung chi tiết công việc (hai khung ở tab Chat công việc)
+### Cửa sổ công việc riêng (thay khung chi tiết hai khung cũ)
 
-- Phần thuần có test: `chat.rs` (tin `work-detail`, `detail_path`, luật điều hướng), `split.rs` (`plan_expand`: mở rộng sang trái giữ cạnh phải,
-  kẹp vào vùng làm việc, co khung chat trên màn hình hẹp, `None` nếu không đủ chỗ; `collapse_rect`: thu về đúng bề rộng cũ nếu người dùng chưa đổi
-  cỡ; `fit_detail`; cỡ tối thiểu cửa sổ), `panel.rs` (`detail_wanted/detail_open`, `drop_detail`, `layout` hai khung, `panel.detail` trong ảnh chụp). Không có nút/cài đặt
-  ẩn-hiện phía app: nút nằm trong trang chat; app không nhớ gì giữa các lần mở (luôn bắt đầu đóng).
-- Phần Windows: `platform/panel.rs` (WebView chi tiết thứ ba `Remote::Detail`, `begin_split/end_split`, `relayout` ba vùng), `platform/tray.rs`
-  (`sync_detail` mở rộng/thu cửa sổ, `on_detail`, đổi cỡ khi đang hai khung, `expected_size` để cỡ do app tự đặt không bị ghi nhớ nhầm).
-- Chi tiết nạp thẳng địa chỉ (không xin web-session riêng) vì dùng chung cookie với chat; hết phiên thì chat đăng nhập lại rồi nạp lại chi tiết.
-- Sửa kèm: trước đây `placing` không chặn được sự kiện Resized tới muộn (tao gom sự kiện), nên cỡ do app tự đặt (phóng to) có thể bị ghi đè thành
-  "không phóng to"; giờ dùng `expected_size`.
-- **Cần web**: trang `/modules/workspace/desktop/cong-viec/<id>?embed=1` (đường dẫn thật đổi ở `chat::DETAIL_PREFIX`; server `web-session` không cần
-  nhận `next` này vì app không xin phiên riêng cho nó) và tin `work-detail` từ trang chat (kể cả `null` khi bỏ chọn); `ready` từ trang chi tiết.
-- **Chưa kiểm được trên Windows thật**: mở rộng sang trái không nhấp nháy, kẹp mép/đa màn hình/DPI, bề rộng tối thiểu khi hai khung, kéo thả tệp/dán ảnh vào
-  cả hai khung, tải tệp/xem trước trong khung chi tiết, focus giữa hai khung, thu về đúng bề rộng cũ sau khi đổi tab, đổi cuộc chat công việc khi đang mở (chỉ điều hướng khung trái), đóng khi đổi tab/thu khung, hết phiên.
+- Chi tiết công việc từ nút "Xem chi tiết công việc" của trang chat mở ở CỬA SỔ RIÊNG của từng công việc; khung chat không đổi cỡ (xem `docs/desktop-assistant.md`
+  mục 5d, 5k). Khung chia đôi cũ (`split.rs`, `Panel.detail`, WebView `Remote::Detail`, `sync_detail`, thanh chia, `detailRatio`) đã bị gỡ; `split.rs` còn lại
+  thành `anim.rs` (đường cong + nội suy cho hiệu ứng nới/thu khi mở trang xử lý).
+- Phần thuần có test: `workwin.rs` (id, `plan_open` mở/đưa lên/đóng cái dùng lâu nhất, `cascade`/`uncascade`, tin `work-windows`), `detach.rs` (`work_rect`,
+  `remember_work`), `chat.rs` (tin `work-detail`, `DragPeer::Work`), `zorder.rs` (quy tắc đưa cửa sổ lên, `raise_step`, `tab_front`), `panel.rs` (bố cục một khung).
+- Phần Windows (chưa thử trên Windows thật, chỉ `cargo check --target x86_64-pc-windows-msvc`): `platform/workwin.rs`, `platform/tray_work.rs`,
+  `winsys::bring_to_front`, chế độ `work` của `ui/index.src.html`.
 
 ### Cờ và mã thoát mới
 

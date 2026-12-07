@@ -7,7 +7,7 @@ danh sách của Windows), tách rõ ba mục. Khi người dùng đang mở web
 Mã nguồn app: `desktop/assistant` (Rust). Server: `packages/platform/identity` (thiết bị), `apps/realtime-api` (giao thông báo).
 
 **Một ERP desktop, không cần mở web.** Mỗi thông báo có một đường dẫn; bấm vào là xử lý NGAY TRONG TRỢ LÝ: chat mở đúng đoạn ở tab
-chat, mọi loại chuông (duyệt đơn, phiếu, công văn, công việc, lịch…) mở trang xử lý nhúng trong cửa sổ làm việc của trợ lý (mục 6).
+chat, mọi loại chuông (duyệt đơn, phiếu, công văn, công việc, lịch…) mở trang xử lý ở MỘT CỬA SỔ RIÊNG của bản ghi đó (mục 5d, 6; trước đây nhúng trong cửa sổ làm việc của khung).
 Chỉ vài loại thật sự không nhúng được mới mở trình duyệt (bảng phủ sóng ở mục 6).
 
 ## Ba mục thông báo
@@ -255,7 +255,9 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
 - Khu chat (trang `/desktop/chat`) dùng ô tìm sẵn có của danh sách chat (người/nhóm, công việc/dự án) với cùng quy ước phím: Ctrl+K/Ctrl+F
   đưa con trỏ vào ô tìm của danh sách đang hiện (`focusChatSearch`), Esc trong ô thì xoá chữ. Trợ lý AI không có danh sách nên không có ô tìm.
 
-### 4c. Cửa sổ làm việc lớn (danh sách | nội dung | chi tiết)
+### 4c. Cửa sổ làm việc lớn (danh sách | nội dung | chi tiết) — đường nhúng CŨ, không còn được gọi
+
+> Từ nay bấm thông báo mở trang xử lý ở cửa sổ riêng (mục 5d); mục này mô tả đường nhúng trong khung chính, còn trong mã (`PanelEvent::OpenCase`, `geometry::grow_for_work`, `panel::side_width`) làm dự phòng nhưng không có luồng nào gọi.
 
 - Khung là cửa sổ ứng dụng bình thường (mục 5d): cỡ tuỳ ý, **Phóng to** là kín vùng làm việc của màn hình. Mở trang xử lý (mục 6) khi khung đang
   nhỏ hơn cỡ làm việc (≈70% vùng làm việc, tối thiểu 960×720 nếu vừa: `geometry::work_size`): khung TỰ nới ra đủ chỗ quanh tâm cũ
@@ -264,7 +266,7 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
   không ghi nhớ chỗ/cỡ. Khung rộng từ 900 logic: bên trái là **cột danh sách thông báo 340 logic** (cùng ô tìm, bấm dòng khác là mở ngay), bên
   phải là trang xử lý; phần "chi tiết" là chính màn chi tiết/duyệt của trang web (hộp chi tiết, ngăn bên phải). Hẹp hơn thì trang phủ phần
   thân như trước. (`panel::side_width`, `panel::layout`, có test.)
-- Tab Công việc giữ bố cục danh sách chat | cuộc chat | chi tiết công việc (mục 5k).
+- Tab Công việc giữ bố cục danh sách chat | cuộc chat; chi tiết công việc mở ở cửa sổ riêng (mục 5d, 5k).
 - Cài đặt: bật/tắt **hiện thông báo Windows** theo từng mục; tạm dừng báo 1 giờ / tới ngày mai; tự chạy khi bật máy; gỡ liên kết.
 - Giao diện là trang HTML nhúng trong app (WebView2), tạo khi sổ khung lần đầu; khung thu lại thì giảm bộ nhớ của WebView.
   Máy chưa có WebView2 thì menu rút gọn ở biểu tượng nổi (mục 5g).
@@ -358,9 +360,8 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   - **Không tự thu**: bấm sang ứng dụng khác hay mất focus thì khung ở lại như mọi cửa sổ ứng dụng; Esc không thu khung (Esc vẫn xoá ô tìm,
     đóng hộp chọn/cài đặt). **Ghim** = luôn nằm trên các cửa sổ khác (tên `pinned` trong cài đặt giữ nguyên; trước đây nghĩa là "không thu khi bấm ra
     ngoài"); khi đang ghim, hộp Lưu/cửa sổ xem tệp của WebView2 được kéo lên cùng tầng để không nằm dưới khung.
-  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc), kéo tuỳ ý. Đang hai khung (chi tiết công việc): phóng to/khôi phục/kéo
-    đổi cỡ thì chia lại hai khung theo tỉ lệ đang dùng (`split::fit_detail`); khi đang phóng to thì mở/đóng khung chi tiết chỉ chia lại bề ngang đang
-    có (không nới/thu cửa sổ, không hiệu ứng). Hiệu ứng nới/thu của `SplitAnim` chỉ chạy ở trạng thái thường và bị bỏ ngay nếu Windows đổi
+  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc), kéo tuỳ ý. Khung chat chỉ có MỘT khung (chi tiết công việc là cửa sổ riêng, mục 5k).
+    Hiệu ứng nới/thu của `PanelAnim` (`anim::ANIM_MS`, chỉ cho trang xử lý, mục 4c) chỉ chạy ở trạng thái thường và bị bỏ ngay nếu Windows đổi
     trạng thái cửa sổ giữa chừng. Nhớ cỡ theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên trong trang chat do web
     quyết định theo độ rộng.
   - Trang chat: kéo thả tệp từ Windows tới được trang (ô soạn chat, tab Tài liệu của công việc; chỉ báo "Thả để đính kèm"; cả ở cửa sổ tách),
@@ -386,42 +387,47 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   và khi cài ngầm; tự cập nhật không tạo lại nếu người dùng đã xoá; chạy shortcut khi trợ lý đang chạy → bản đang chạy đưa biểu tượng
   về chỗ nhìn thấy và sổ khung. Gỡ cài đặt xoá cả shortcut Desktop.
 
-#### Khung chi tiết công việc (bên trái tab Chat công việc)
+#### Cửa sổ công việc riêng (chi tiết công việc từ tab Chat công việc)
 
-- KHÔNG tự mở khi chọn cuộc chat công việc: chọn cuộc chat mà chưa bấm nút thì panel giữ nguyên chiều hẹp. Chỉ khi người dùng bấm nút
-  "Xem chi tiết công việc" (một biểu tượng ↗ bên phải dòng cuộc chat công việc, nằm TRONG trang chat; đầu khung chat không có nút nào) thì trang chat gửi
-  `{type:'work-detail', workItemId: string}`. Đã mở mà đổi sang cuộc chat công việc khác thì trang chat gửi `workItemId` mới (app chỉ điều
-  hướng khung trái). `workItemId: null` (hoặc vắng) = đóng. `workItemId` chỉ gồm `A-Z a-z 0-9 - _ . : ~ @` (tối đa 128 ký tự), sai dạng
-  thì app bỏ tin. App bỏ tin `work-detail` đến khi không ở tab Chat công việc hoặc khung đã thu.
-- Khi nhận id: panel mở rộng sang TRÁI (giữ nguyên cạnh phải; sát mép trái hoặc màn hình hẹp thì kẹp trong vùng làm việc) thành hai khung:
-  trái = chi tiết công việc CAO TRỌN cửa sổ (dải xanh của trang nằm sát mép trên), phải = cột chat gồm thanh tab (trang nội bộ chỉ rộng
-  bằng cột này) và trang chat; thanh tab KHÔNG nằm trên khung chi tiết. Chi tiết là một WebView riêng nạp
-  `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup, tải tệp,
-  `open-external`, `session-expired` như chat). App mở rộng cửa sổ NGAY khi giao địa chỉ trang chi tiết (không chờ `ready`): trang tự
-  hiện "Đang mở công việc…", lỗi + "Thử lại" nếu không tải được. Cầu nối của trang chi tiết: `ready` (chỉ để app thôi đếm giờ chờ; quá
-  25 giây chưa có thì app ghi nhật ký), `open-external`, `session-expired`, `back` (nút X trên dải xanh: app đóng khung chi tiết như
-  nhận `work-detail: null`, và gửi `{type:'work-detail', workItemId:null}` cho trang chat để biểu tượng ở dòng tắt sáng).
-- Hiệu ứng (không chớp): mở/đóng thì cửa sổ nới sang trái / thu về trong `split::SPLIT_ANIM_MS` (220ms, chậm dần, cạnh phải đứng yên,
-  đặt chỗ + cỡ bằng MỘT `SetWindowPos` có `SWP_NOCOPYBITS`), trang chi tiết giữ bề rộng thật và trượt vào/ra từ mép trái (không dàn lại
-  trang mỗi khung hình); bỏ chọn thì trang chỉ ẩn và về `about:blank` sau khi thu xong. Cỡ tối thiểu hai khung chỉ đặt sau khi nới xong
-  (đặt trước thì Windows nới ngay sang phải). Windows tắt hiệu ứng thì đặt thẳng. Mỗi WebView có màu nền trùng trang của nó (nội bộ
-  `#f6f7f9`, chi tiết `#f7f8fa`, chat/hồ sơ trắng) và chủ đề sáng, trang chi tiết hiện mờ dần khi nội dung đổi; đổi tab thì mảng nền xanh
-  của thanh tab trượt sang tab mới, phần thân trang nội bộ và trang chat (Nội bộ ↔ Công việc) hiện mờ dần.
+- KHÔNG tự mở khi chọn cuộc chat công việc. Chỉ khi người dùng bấm biểu tượng "Xem chi tiết công việc" (↗ bên phải dòng cuộc chat công việc,
+  nằm TRONG trang chat; cả ở trang chat của khung lẫn của cửa sổ tách) thì trang chat gửi `{type:'work-detail', workItemId: string}`.
+  `workItemId` chỉ gồm `A-Z a-z 0-9 - _ . : ~ @` (tối đa 128 ký tự), sai dạng thì app bỏ tin; `workItemId: null` (bản trang cũ) app bỏ qua.
+- App mở MỘT CỬA SỔ TOP-LEVEL RIÊNG của công việc đó (`workwin` / `platform/workwin.rs` / `platform/tray_work.rs`, như cửa sổ họp/cửa sổ tách:
+  ô riêng trên thanh tác vụ, thanh tiêu đề tự vẽ "Công việc" + Luôn nằm trên + Thu nhỏ/Phóng to/Đóng, kéo đổi cỡ từ mọi cạnh, tối thiểu
+  520×480 logic, mặc định 1040×760). **Khung chat KHÔNG đổi cỡ, không còn khung chia đôi/thanh chia/hoạt ảnh nới sang trái.** Thân cửa sổ là
+  WebView riêng nạp `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup,
+  tải tệp, `open-external`, `session-expired` như chat; id luôn được app dựng thành địa chỉ trên gốc ERP, trang chat không chọn được địa chỉ).
+  Cầu nối của trang chi tiết: `ready` (thôi đếm giờ chờ; quá 25 giây chưa có thì ghi nhật ký), `open-external` (đi qua `route_link`, mục 6a),
+  `session-expired` (app xin phiên mới qua khung chat rồi nạp lại cửa sổ), `doc-drag`, `log`, `back` (nút X của trang = ĐÓNG CỬA SỔ này).
+- Nhiều công việc: mỗi công việc một cửa sổ (`workwin::plan_open`); bấm lại công việc đã mở thì đưa cửa sổ đó lên trước (không mở trùng).
+  Tối đa `workwin::MAX_WINDOWS` = 12 cửa sổ (tính chung cửa sổ công việc và cửa sổ thông báo): mở thêm thì đóng cửa sổ dùng lâu nhất. Cửa sổ mới dịch xuống-phải 32px logic so với cái trước
+  (`workwin::cascade`). Chỗ + cỡ nhớ theo màn hình + DPI (một chỗ chung cho mọi cửa sổ công việc, khoá `work-item` trong `settings.json` →
+  `panes.rects`, không nhớ phần dịch xếp chồng; không nhớ phóng to).
+- Trạng thái ngược app → trang chat (khung và mọi cửa sổ tách): `{type:'work-windows', workItemIds:[...]}` là TẬP ĐẦY ĐỦ các công việc đang có
+  cửa sổ, gửi mỗi khi tập đổi và khi trang chat báo `ready`. Biểu tượng ở dòng sáng khi id của dòng nằm trong tập, tắt khi cửa sổ đóng; trang KHÔNG
+  gửi lại tin nào khi nhận (không dội). Bấm biểu tượng luôn là "mở/đưa lên", KHÔNG bật-tắt (đóng bằng nút Đóng/X của cửa sổ). Tin `work-detail` cũ
+  chiều app → trang không còn dùng.
+- Cửa sổ công việc ĐỘC LẬP với khung: không đóng khi đổi tab, thu khung về khay, đổi/đóng cuộc chat. Chỉ đóng khi người dùng đóng nó, quá giới
+  hạn, hoặc gỡ liên kết/chuyển tài khoản/thoát trợ lý (`reset_works`). Đóng thì ẩn ngay, đưa trang về trống và huỷ hẳn sau 1,5 giây (`workwin::LINGER_MS`).
+- **Thông báo cũng mở cửa sổ riêng (cùng bộ cửa sổ này).** Bấm một thông báo (dòng ở tab Thông báo, toast, chuông, liên kết ERP/`open-external` đã
+  định tuyến thành TRANG xử lý ở mục 6a: hồ sơ quy trình, duyệt đơn/phiếu/công văn, công việc, lịch...) mở trang đó trong MỘT CỬA SỔ TOP-LEVEL RIÊNG của
+  bản ghi (`tray_work::open_page_window`, `Remote::Page(n)`): không thay nội dung cửa sổ cũ, không nhúng/đè trong khung chính (đường nhúng cũ ở mục 4c
+  không còn được gọi, giữ trong mã làm dự phòng); khung chính giữ nguyên danh sách thông báo. KHOÁ cửa sổ là đường dẫn trang đã định tuyến, nên bấm lại
+  thông báo của CÙNG bản ghi đang mở thì đưa cửa sổ đó lên trước (không mở trùng); công việc mở từ chat và từ thông báo cùng khoá (cùng một cửa sổ).
+  Trang nạp thẳng địa chỉ trên gốc ERP bằng cùng hồ sơ đăng nhập với chat, ở chế độ nhúng (`data-ep-desktop`, luật điều hướng của trang xử lý
+  `route::page_navigation`, mục 6b); tiêu đề cửa sổ theo loại thông báo (Quy trình, Nhân sự, Công văn...). `case-done` đánh dấu đã đọc thông báo của hồ sơ
+  rồi đóng cửa sổ; `back` đóng cửa sổ. Không mở được (chưa liên kết, thiếu WebView2, quá 25 giây chưa `ready`) thì mở bằng trình duyệt như cũ; hết phiên
+  thì khung chat đăng nhập lại rồi cửa sổ nạp lại.
+- **Đóng cửa sổ nào thì CHỈ cửa sổ đó đóng** (`zorder::closes_other_windows`): đóng hoặc ẩn khung chính vào khay KHÔNG đóng cửa sổ công việc/thông báo, cửa
+  sổ tách, cửa sổ họp; đóng một cửa sổ con không ảnh hưởng khung chính. Chỉ thoát hẳn trợ lý (menu khay Thoát) hoặc đăng xuất/gỡ liên kết/chuyển tài
+  khoản mới đóng tất cả. Các cửa sổ là top-level độc lập (không owned), mỗi cửa sổ một ô trên thanh tác vụ.
+- Kéo thả tài liệu (`doc-drag`) giữa trang chi tiết của MỌI cửa sổ công việc, trang chat và cửa sổ tách: app chuyển tin như mục 5k (`DragPeer::Work(n)`).
 - Trợ lý LUÔN tông sáng như web ERP (trang nội bộ, nền cửa sổ, WebView), không theo chế độ tối của Windows.
-- Khung chi tiết là thứ cần chỗ nhất nên mặc định nhận ~62% bề ngang (`split::DETAIL_RATIO_DEFAULT`): khi mở, cửa sổ nới sang trái để
-  khung chat giữ bề rộng đã nhớ; hết chỗ (vùng làm việc, cửa sổ đã phóng to) thì khung CHAT co trước, tới tối thiểu 360 logic; chi tiết
-  tối thiểu 280. Giữa hai khung có thanh chia 6px logic (màu `--line-strong`, con trỏ ↔): kéo để đổi bề rộng, thả ra thì app nhớ TỈ LỆ
-  (`detailRatio` trong settings.json, kẹp 0,25–0,85) cho lần mở sau. Người dùng kéo đổi cỡ cửa sổ khi đang hai khung, hoặc phóng to/thu
-  nhỏ: chia lại theo tỉ lệ đang dùng. Cỡ được nhớ theo màn hình/DPI vẫn là cỡ của khung chat. Thanh chia cao trọn cửa sổ.
 - Trong trang chat dạng trang (đủ rộng cho hai cột, ≥ 560px): cột danh sách | cuộc chat cũng có thanh kéo (`ListResizer`, kéo chuột hoặc
   mũi tên trái/phải 16px), cột danh sách 200–560px, cuộc chat luôn còn ≥ 280px; nhớ bề rộng trên máy (`localStorage ep.chat.listWidth`).
 - Trang chi tiết (dạng `inline` của hộp chi tiết công việc) không cuộn cả thân trang: mỗi cột tự cuộn. Bề rộng tính theo chính khung
   (`@container work-item-page`): từ 900px hai cột như web (lịch sử hoạt động bên phải); hẹp hơn thì một cột, lịch sử hoạt động là ngăn
   trượt bên phải mở bằng nút "Lịch sử" ở dải đầu.
-- KHÔNG nhớ gì giữa các lần mở: chi tiết luôn bắt đầu đóng. Nhận `workItemId: null`, đổi sang tab Chat nội bộ/Thông báo (hoặc mở hồ sơ),
-  đóng (ẩn vào khay) khung, gỡ liên kết/chuyển tài khoản: khung chi tiết đóng và panel thu về đúng bề rộng cũ; quay lại tab Chat công việc hay mở lại
-  khung thì vẫn đóng. Trang chat phải tự đặt lại trạng thái "đang xem chi tiết" khi nhận `{type:'visibility', visible:false}` hoặc
-  `{type:'open', tab}` sang tab khác (app không gửi tin nào để đóng).
 
 ### 5e. Tự cập nhật
 
@@ -507,7 +513,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   xoá đăng ký phía máy chủ `DELETE /api/platform/v1/push/subscription` rồi huỷ ở trình duyệt; `syncPushSubscription` không đăng ký lại).
   Trạng thái `other`/`gone` hoặc không có dấu thì bỏ cờ, lần mở trang sau Web Push đăng ký lại như cũ. Không đụng app mobile (FCM).
 
-### 5k. Chi tiết công việc ở khung bên trái khi chọn một cuộc chat công việc (web)
+### 5k. Chi tiết công việc trong cửa sổ riêng khi bấm nút ở một cuộc chat công việc (web)
 
 - Trang **`/modules/workspace/desktop/cong-viec/<workItemId>`** (thuộc app `workspace-web` của module Dự án & Công việc, basePath
   `/modules/workspace`; app Portal `web` không được phụ thuộc package module). Mở với `?embed=1`. Trang hiện ĐÚNG hộp "Chi tiết công
@@ -520,29 +526,26 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   ra ngoài và cho "Mở trong trang dự án" (đường dẫn tương đối `/modules/workspace?project=<id>#projects/work-item/<workItemId>`);
   `{type:'session-expired'}` như 5a (kể cả `?expired=1`, 401, sự kiện thu hồi phiên). Phiên hết giữa chừng KHÔNG đưa khung về trang đăng
   nhập (app xin phiên mới rồi tải lại trang).
-- **Khung chi tiết KHÔNG tự mở khi chọn cuộc chat.** Bấm một dòng cuộc chat công việc chỉ mở khung chat như cũ. Chỉ trong trang `/desktop/chat`
+- **Cửa sổ chi tiết KHÔNG tự mở khi chọn cuộc chat.** Bấm một dòng cuộc chat công việc chỉ mở khung chat như cũ. Chỉ trong trang `/desktop/chat`
   nhúng ở trợ lý (có `window.chrome.webview`; chat web thường và mở bằng trình duyệt không có nút nào):
   - mỗi dòng cuộc chat công việc (kênh của một công việc; chat chung của dự án thì không) có MỘT nút nhỏ (biểu tượng ↗) bên phải dòng, `aria-label` và
-    `title` "Xem chi tiết công việc"; bấm KHÔNG mở cuộc chat (chặn nổi bọt), chỉ bật khung chi tiết của công việc ở dòng đó (bấm lại thì tắt);
-  - đầu khung chat KHÔNG có nút chi tiết (chỉ một biểu tượng ở dòng); đóng khung bằng X trên dải xanh của trang chi tiết (`back`) hoặc
-    bấm lại biểu tượng ở dòng.
-- **Thông điệp trang chat `/desktop/chat` → app: `{ "type": "work-detail", "workItemId": "<uuid công việc>" | null }`.**
-  - Là id CÔNG VIỆC (không phải id kênh hay dự án). `null` = đóng khung chi tiết.
-  - Chỉ gửi khi người dùng bấm nút trên (id), hoặc khi khung đang mở mà trạng thái đổi: đổi sang cuộc chat công việc khác →
-    gửi id công việc của cuộc mới; đổi sang chat nội bộ, chọn chat chung của dự án (không có công việc), hoặc cửa sổ chat bị ẩn (đổi sang tab
-    Thông báo, thu về biểu tượng) → `null`. Khi khung đang đóng thì đổi cuộc chat KHÔNG gửi gì.
-  - Chỉ gửi khi giá trị ĐỔI, sau `ready`; không gửi `null` đầu tiên (app mặc định chưa có khung).
-  - Id kiểm dạng như `active.work`: chuỗi, tối đa 100 ký tự, chỉ chữ/số/gạch ngang (uuid). Thiếu hoặc sai dạng thì app bỏ qua.
-- **Đồng bộ ngược (tuỳ chọn, app → trang)**: cùng shape `{ "type": "work-detail", "workItemId": "<uuid>" | null }`. Khi người dùng đóng khung
-  bên trái ngay trong app (bấm X ở đó) thì app gửi `workItemId: null` để nút "Chi tiết" của trang về trạng thái đóng; trang KHÔNG gửi lại
-  (tránh dội qua lại). Thiếu `workItemId` hoặc id sai dạng thì trang bỏ qua (không hiểu là đóng).
+    `title` "Xem chi tiết công việc"; bấm KHÔNG mở cuộc chat (chặn nổi bọt), chỉ mở (hoặc đưa lên trước) cửa sổ riêng của công việc ở dòng đó;
+    bấm lại KHÔNG tắt; nút sáng (`aria-pressed`) khi công việc đó đang có cửa sổ;
+  - đầu khung chat KHÔNG có nút chi tiết; đóng cửa sổ công việc bằng nút Đóng của nó hoặc X của trang chi tiết (`back`).
+- **Thông điệp trang chat `/desktop/chat` → app: `{ "type": "work-detail", "workItemId": "<id công việc>" }`** (giữ tên cũ để tương thích).
+  - Là id CÔNG VIỆC (không phải id kênh hay dự án). Chỉ gửi khi người dùng bấm nút trên; đổi cuộc chat/đổi tab/ẩn cửa sổ chat KHÔNG gửi gì.
+    Trang không còn gửi `null` (bản cũ gửi để đóng khung chi tiết; app bỏ qua).
+  - Id kiểm bằng `chat::valid_thread_id` (chuỗi, tối đa 128 ký tự, chỉ `A-Z a-z 0-9 - _ . : ~ @`); sai dạng thì app bỏ qua.
+- **Đồng bộ ngược app → trang: `{ "type": "work-windows", "workItemIds": ["<id>", ...] }`**: tập đầy đủ công việc đang có cửa sổ riêng; gửi khi tập
+  đổi (mở, đóng, thay cái cũ nhất, đăng xuất) và khi trang báo `ready` (trang chat của khung và của mọi cửa sổ tách). Trang chỉ vẽ lại nút
+  (`parseHostMessage` bỏ id sai dạng, gộp trùng), KHÔNG gửi lại tin nào. Bản app cũ không gửi tin này thì nút không sáng (vô hại).
 - **Kéo thả tài liệu giữa các trang (`doc-drag`, mọi chiều, tin cùng dạng).**
   - Nguồn kéo được: dòng tài liệu ở tab Tài liệu, và **nhãn tệp đính kèm của tin trong tab Trao đổi** (`ChatAttachments` của Workspace: tệp đính
     kèm của trao đổi công việc là tài liệu của dự án, có id + dự án; tab Trao đổi mở trước nên đây là chỗ người dùng thấy tệp nhất). Nhãn kéo được
     có con trỏ "nắm" và chú thích "kéo sang ô chat để đính kèm"; tài liệu không còn thì chỉ là nhãn.
   - Trang nguồn gửi `{ "type": "doc-drag", "payload": "ep-doc:<uuid dự án hoặc rỗng>:<uuid tài liệu>" }` khi bắt đầu kéo, và `payload: null` khi
     kết thúc (`dragend`). App kiểm chuỗi đúng dạng (`chat::valid_doc_drag`; sai thì bỏ cả tin), bỏ tin trùng (`chat::DocDrag`, nhớ trang nguồn) và
-    chuyển NGUYÊN tin cho **MỌI trang từ xa đang có trừ trang nguồn** (`chat::doc_drag_targets`): chat của khung, khung chi tiết công việc, trang
+    chuyển NGUYÊN tin cho **MỌI trang từ xa đang có trừ trang nguồn** (`chat::doc_drag_targets`): chat của khung, trang chi tiết của mọi cửa sổ công việc, trang
     xử lý ở cửa sổ làm việc lớn (trang chi tiết công việc mở từ thông báo nằm ở đây) và trang chat của MỌI cửa sổ tách (mục 5l). Nhờ vậy kéo được
     từ chi tiết công việc (khung hoặc cửa sổ làm việc lớn) sang ô chat ở cửa sổ tách, giữa hai cửa sổ tách, và ngược lại. Khung ẩn giữa lúc đang
     kéo thì app báo `payload: null` cho tất cả; một cửa sổ tách đóng/gộp giữa lúc kéo thì chỉ báo khi chính nó là nguồn.
@@ -575,9 +578,15 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   đăng nhập WebView với khung nên không xin phiên riêng; hết phiên thì khung đăng nhập lại rồi cửa sổ nạp lại). Toast/dòng chat của khu đã
   tách mở đúng đoạn ở cửa sổ đó; không bắn toast trùng khi cửa sổ tách đang được chọn và đang mở đúng đoạn (như khung, mục 5d). Khu Thông báo
   tách: cửa sổ có danh sách + ô tìm như trong khung; bấm thông báo vẫn mở trang xử lý ở khung (cửa sổ làm việc lớn). Trong cửa sổ tách khu
-  Công việc không có khung chi tiết bên trái: "Xem chi tiết công việc" mở trang công việc ở cửa sổ làm việc của khung.
-- **Thứ tự chồng như ứng dụng thường.** Khung và các cửa sổ tách đều là cửa sổ thường: Windows tự xếp theo cửa sổ được bấm, app không tự nâng/hạ
-  gì (không còn "khung nổi trên cùng khi chưa ghim", không còn `detach::panel_topmost`). "Luôn nằm trên" (nút Ghim) là của từng cửa sổ; khi có cửa
+  Công việc: "Xem chi tiết công việc" mở cửa sổ công việc riêng (mục 5d), giống ở khung.
+- **Thứ tự chồng như Windows Explorer (`zorder`).** Khung, cửa sổ tách, cửa sổ họp và cửa sổ công việc đều là cửa sổ top-level ĐỘC LẬP (không cửa sổ
+  nào là cửa sổ "sở hữu"/con của cửa sổ khác, không `WS_EX_TOPMOST` trừ khi người dùng bật Luôn nằm trên cho đúng cửa sổ đó): BẤM VÀO CỬA SỔ NÀO thì cửa
+  sổ đó nổi lên trước và nhận focus; Windows tự xếp theo cửa sổ được bấm, app không tự nâng/hạ gì khi hover/focus (không còn "khung nổi trên cùng khi chưa
+  ghim", không còn `detach::panel_topmost`). Ngoại lệ chủ ý: biểu tượng nổi và menu chuột phải (nổi trên cùng). Khi APP chủ động đưa một cửa sổ lên (bấm tab của
+  khu đã tách ở khung chính, toast/dòng chat của khu đã tách, bấm lại công việc đã mở cửa sổ riêng, bấm lại link họp đang mở): `winsys::bring_to_front`
+  (`SW_RESTORE` nếu đang thu nhỏ, giữ nguyên nếu phóng to; `SetWindowPos(HWND_TOP)`; `SetForegroundWindow`) rồi kiểm lại tối đa 3 lần cách nhau 90ms
+  (`zorder::raise_step`) vì khung chính/WebView2 vừa nhận chuột có thể giành lại foreground; bấm tab của khu đã tách KHÔNG đổi tab của khung
+  (`zorder::tab_front`). Đóng/ẩn khung chính vào khay không đóng cửa sổ tách, cửa sổ họp hay cửa sổ công việc đang mở. "Luôn nằm trên" (nút Ghim) là của từng cửa sổ; khi có cửa
   sổ đang ghim thì hộp Lưu/cửa sổ xem tệp của WebView2 vừa được chọn được kéo lên cùng tầng (`winctl::lift_foreign_window`). Bấm biểu tượng nổi
   hoặc khay khi khung đang hiện mà bị cửa sổ tách/ứng dụng khác che: đưa khung lên (không ẩn). Nhật ký: "bấm biểu tượng …: …".
 - **Menu chuột phải** (vẽ bằng trang nội bộ, chế độ `menu`, trong một cửa sổ bật nhỏ riêng không viền, không có ô thanh tác vụ, nổi trên cùng,
@@ -770,7 +779,7 @@ Một ngôn ngữ cho `ui/index.src.html` của app và các trang nhúng của 
   hộp bật lên đóng khi bấm ra ngoài hoặc Esc; không dùng `<select>` gốc. Phím tắt: Ctrl+K/Ctrl+F tìm, Esc (xoá ô tìm → đóng hộp/cài đặt; KHÔNG
   thu/đóng cửa sổ), Alt+1…4 chọn khu, Ctrl+, cài đặt, Alt+← quay lại khi đang xử lý, ↑/↓ + Enter trong danh sách, nhấp đúp thanh tiêu đề =
   phóng to/khôi phục, Win+↑/↓ (Windows) phóng to/khôi phục/thu nhỏ, Alt+F4 đóng (ẩn vào khay). Bảng phím tắt nằm trong Cài đặt.
-- **Chuyển động**: ngắn (120–220ms, chậm dần), không chớp: đổi khu thì phần thân hiện mờ dần; mở/đóng khung chi tiết theo luật mục 5d (phóng to/khôi phục do Windows làm); tôn trọng `prefers-reduced-motion` và cài đặt hiệu ứng của Windows.
+- **Chuyển động**: ngắn (120–220ms, chậm dần), không chớp: đổi khu thì phần thân hiện mờ dần; nới/thu khung khi mở trang xử lý theo mục 4c (phóng to/khôi phục do Windows làm); tôn trọng `prefers-reduced-motion` và cài đặt hiệu ứng của Windows.
 - **Trang nhúng của web**: dùng cùng màu/thước ở các thanh của trang (ví dụ thanh mã hồ sơ của trang xử lý: 44px, nền trắng, nút quay lại nền
   xanh nhạt); trong trợ lý không lặp nút/tiêu đề mà thanh tiêu đề của app đã có; trang phân hệ ở chế độ nhúng bỏ thanh bên và nút nổi (mục 6b).
 

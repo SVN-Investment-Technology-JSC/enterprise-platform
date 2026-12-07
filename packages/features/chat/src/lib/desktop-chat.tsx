@@ -12,7 +12,6 @@ import {
   postToHost,
   useDesktopLinkGuard,
   useDesktopSessionExpired,
-  workDetailFor,
   type DesktopChatLocation,
   type DesktopChatTab,
   type DesktopChatTarget,
@@ -162,14 +161,12 @@ function DesktopChatReady({
     };
   }, [host]);
   const [pending, setPending] = useState<DesktopChatTarget | null>(location.target);
-  // Công việc đang hiện chi tiết ở khung bên trái của app (null: đóng). Chỉ có trong trợ lý; mở bằng trình duyệt thì không có khung nên
-  // không có nút.
-  const [detailId, setDetailId] = useState<string | null>(null);
-  /** Giá trị gần nhất app và trang đã thống nhất (trang gửi đi hoặc app báo về): để không gửi lại đúng điều app vừa báo (tránh dội qua lại). */
-  const detailAck = useRef<string | null>(null);
+  // Những công việc đang có CỬA SỔ RIÊNG của app (app báo bằng `work-windows`); biểu tượng ở dòng cuộc chat công việc sáng theo tập này. Chỉ có
+  // trong trợ lý; mở bằng trình duyệt thì không có cửa sổ nên không có nút.
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
   const workDetail = useMemo(
-    () => (host ? { openId: detailId, toggle: (workItemId: string) => setDetailId((current) => (current === workItemId ? null : workItemId)) } : undefined),
-    [detailId, host],
+    () => (host ? { openIds, open: (workItemId: string) => postToHost(host, { type: 'work-detail', workItemId }) } : undefined),
+    [host, openIds],
   );
 
   useEffect(() => {
@@ -178,10 +175,7 @@ function DesktopChatReady({
       const message = parseHostMessage(event.data);
       if (!message) return;
       if (message.type === 'visibility') setVisible(message.visible);
-      else if (message.type === 'work-detail') {
-        detailAck.current = message.workItemId;
-        setDetailId(message.workItemId);
-      }
+      else if (message.type === 'work-windows') setOpenIds(new Set(message.workItemIds));
       // `doc-drag` do tầng kéo thả của shared-ui tự nghe (document-drag.ts); trang chat không cần xử lý thêm.
       else if (message.type === 'open') setPending({ tab: message.tab, ...(message.conversation ? { conversation: message.conversation } : {}), ...(message.work ? { work: message.work } : {}) });
     };
@@ -206,9 +200,6 @@ function DesktopChatReady({
             visible={visible}
             pending={pending}
             onApplied={() => setPending(null)}
-            detailId={detailId}
-            setDetailId={setDetailId}
-            detailAck={detailAck}
           />
           <CallProvider me={me.userId}>
             <ChatPanel variant="page" tabs={!location.embed} />
@@ -230,20 +221,14 @@ function DesktopChatSync({
   visible,
   pending,
   onApplied,
-  detailId,
-  setDetailId,
-  detailAck,
 }: {
   readonly host: DesktopHost | null;
   readonly embed: boolean;
   readonly visible: boolean;
   readonly pending: DesktopChatTarget | null;
   readonly onApplied: () => void;
-  readonly detailId: string | null;
-  readonly setDetailId: (workItemId: string | null) => void;
-  readonly detailAck: { current: string | null };
 }) {
-  const { tab, setTab, activeId, setActiveId, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, loaded, work: inbox } = useChat();
+  const { tab, setTab, activeId, setActiveId, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, loaded } = useChat();
   const apply = useRef({ setTab, setActiveId, setActiveWorkId });
   apply.current = { setTab, setActiveId, setActiveWorkId };
 
@@ -312,44 +297,6 @@ function DesktopChatSync({
     lastActive.current = key;
     postToHost(host, message);
   }, [conversation, desktopTab, host, loaded, visible, work]);
-
-  // Khung chi tiết công việc (`work-detail`) KHÔNG tự mở khi chọn cuộc chat: chỉ mở khi người dùng bấm nút "Xem chi tiết công việc" ở dòng
-  // chat hoặc "Chi tiết" ở đầu khung chat (hoặc app báo lại). Khi đang mở mà đổi cuộc chat: theo công việc của cuộc mới; sang chat nội bộ
-  // hay chat chung của dự án (không có công việc) thì đóng. Cửa sổ chat ẩn đi (đổi sang tab Thông báo hay thu về biểu tượng) cũng đóng.
-  const channel = activeWorkId ? inbox.find(activeWorkId) : undefined;
-  const followed = workDetailFor({
-    tab: desktopTab,
-    activeWorkId,
-    inboxLoaded: inbox.loaded,
-    available: inbox.available,
-    channelKind: channel?.kind,
-  });
-  const activeKey = `${desktopTab}|${activeWorkId ?? ''}`;
-  const lastActiveKey = useRef(activeKey);
-  const following = useRef(false);
-  const detailRef = useRef(detailId);
-  detailRef.current = detailId;
-  useEffect(() => {
-    if (activeKey !== lastActiveKey.current) {
-      lastActiveKey.current = activeKey;
-      following.current = detailRef.current !== null;
-    }
-    if (!following.current) return;
-    // Hộp thư công việc chưa tải xong thì chưa phân biệt được kênh công việc với kênh dự án: chờ lần chạy sau.
-    if (followed === undefined) return;
-    following.current = false;
-    setDetailId(followed);
-  }, [activeKey, followed, setDetailId]);
-  useEffect(() => {
-    if (!visible && detailRef.current !== null) setDetailId(null);
-  }, [setDetailId, visible]);
-
-  // Báo app mỗi khi công việc đang hiện chi tiết đổi (kể cả `null` để đóng). Không gửi `null` đầu tiên (app mặc định chưa có khung).
-  useEffect(() => {
-    if (!host || !loaded || detailId === detailAck.current) return;
-    detailAck.current = detailId;
-    postToHost(host, { type: 'work-detail', workItemId: detailId });
-  }, [detailAck, detailId, host, loaded]);
 
   // Trong trợ lý: liên kết người dùng bấm (hoặc `window.open`) không được kéo cửa sổ chat sang trang khác; liên kết tới đoạn chat
   // mở ngay tại chỗ.

@@ -88,9 +88,9 @@ jest.mock('./chat-panel', () => ({
         <output data-testid="state">{JSON.stringify({ tab: chat.tab, activeId: chat.activeId, activeWorkId: chat.activeWorkId, open: chat.open })}</output>
         <button type="button" onClick={() => chat.setTab('work')}>tab công việc</button>
         <button type="button" onClick={() => { chat.setTab('messages'); chat.setActiveId(C2); }}>mở C2</button>
-        <output data-testid="detail">{JSON.stringify(chat.workDetail ? { openId: chat.workDetail.openId } : null)}</output>
-        <button type="button" onClick={() => chat.workDetail?.toggle(W1)}>chi tiết W1</button>
-        <button type="button" onClick={() => chat.workDetail?.toggle(W2)}>chi tiết W2</button>
+        <output data-testid="detail">{JSON.stringify(chat.workDetail ? { openIds: [...chat.workDetail.openIds].sort() } : null)}</output>
+        <button type="button" onClick={() => chat.workDetail?.open(W1)}>chi tiết W1</button>
+        <button type="button" onClick={() => chat.workDetail?.open(W2)}>chi tiết W2</button>
         <button type="button" onClick={() => { chat.setTab('work'); chat.setActiveWorkId(W2); }}>mở chat W2</button>
         <a href="/modules/workspace/tasks/1">trang công việc</a>
         <a href="https://example.com/tai-lieu">trang ngoài</a>
@@ -318,11 +318,11 @@ describe('trang /desktop/chat', () => {
     expect(state().open).toBe(true);
   });
 
-  describe('work-detail: khung chi tiết công việc chỉ mở khi người dùng bấm nút', () => {
+  describe('work-detail: mỗi công việc một cửa sổ riêng của app, chỉ mở khi người dùng bấm nút', () => {
     const workDetails = (host: ReturnType<typeof installHost>) => host.ofType('work-detail');
-    const detail = () => JSON.parse(screen.getByTestId('detail').textContent ?? 'null') as { openId: string | null } | null;
+    const detail = () => JSON.parse(screen.getByTestId('detail').textContent ?? 'null') as { openIds: string[] } | null;
 
-    it('chọn cuộc chat công việc KHÔNG gửi work-detail (không tự mở); bấm nút chi tiết mới gửi {type:"work-detail", workItemId}, bấm lại thì null', async () => {
+    it('chọn cuộc chat công việc KHÔNG gửi work-detail (không tự mở); bấm nút chi tiết gửi {type:"work-detail", workItemId} (bấm lại cũng gửi: app đưa cửa sổ lên, không tắt)', async () => {
       const host = installHost();
       render(<DesktopChat search="?embed=1" />);
       await screen.findByTestId('panel');
@@ -331,19 +331,19 @@ describe('trang /desktop/chat', () => {
       await waitFor(() => expect(state()).toMatchObject({ tab: 'work', activeWorkId: W1 }));
       await act(async () => undefined);
       expect(workDetails(host)).toHaveLength(0);
-      expect(detail()).toEqual({ openId: null });
+      expect(detail()).toEqual({ openIds: [] });
 
       fireEvent.click(screen.getByRole('button', { name: 'chi tiết W1' }));
       await waitFor(() => expect(workDetails(host)).toEqual([{ type: 'work-detail', workItemId: W1 }]));
-      // Sau ready.
       expect(host.posted.findIndex((message) => message['type'] === 'ready')).toBeLessThan(host.posted.findIndex((message) => message['type'] === 'work-detail'));
-      expect(detail()).toEqual({ openId: W1 });
+      // Nút chưa sáng cho tới khi app báo cửa sổ đã mở.
+      expect(detail()).toEqual({ openIds: [] });
       fireEvent.click(screen.getByRole('button', { name: 'chi tiết W1' }));
-      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: null }));
-      expect(workDetails(host)).toHaveLength(2);
+      await waitFor(() => expect(workDetails(host)).toHaveLength(2));
+      expect(workDetails(host).every((message) => message['workItemId'] === W1)).toBe(true);
     });
 
-    it('nút ở dòng của cuộc chat khác (không phải cuộc đang mở) hiện chi tiết của dòng đó, không đổi cuộc chat đang mở', async () => {
+    it('nút ở dòng của cuộc chat khác (không phải cuộc đang mở) mở cửa sổ của dòng đó, không đổi cuộc chat đang mở', async () => {
       const host = installHost();
       render(<DesktopChat search={`?tab=work&work=${W1}&embed=1`} />);
       await waitFor(() => expect(state().activeWorkId).toBe(W1));
@@ -352,75 +352,40 @@ describe('trang /desktop/chat', () => {
       expect(state().activeWorkId).toBe(W1);
     });
 
-    it('đang mở chi tiết mà đổi sang cuộc chat công việc khác: cập nhật sang công việc của cuộc mới', async () => {
-      const host = installHost();
-      render(<DesktopChat search={`?tab=work&work=${W1}&embed=1`} />);
-      await waitFor(() => expect(state().activeWorkId).toBe(W1));
-      fireEvent.click(screen.getByRole('button', { name: 'chi tiết W1' }));
-      await waitFor(() => expect(workDetails(host)).toHaveLength(1));
-      fireEvent.click(screen.getByRole('button', { name: 'mở chat W2' }));
-      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: W2 }));
-      host.send({ type: 'open', tab: 'work', work: W1 });
-      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: W1 }));
-    });
-
-    it('đang mở chi tiết mà sang chat nội bộ, hoặc chọn chat chung của dự án (kênh project): đóng (null)', async () => {
-      const host = installHost();
-      render(<DesktopChat search={`?tab=work&work=${W1}&embed=1`} />);
-      await waitFor(() => expect(state().activeWorkId).toBe(W1));
-      fireEvent.click(screen.getByRole('button', { name: 'chi tiết W1' }));
-      await waitFor(() => expect(workDetails(host)).toHaveLength(1));
-      fireEvent.click(screen.getByRole('button', { name: 'mở C2' }));
-      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: null }));
-
-      fireEvent.click(screen.getByRole('button', { name: 'chi tiết W1' }));
-      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: W1 }));
-      host.send({ type: 'open', tab: 'work', work: P1 });
-      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: null }));
-      expect(detail()).toEqual({ openId: null });
-    });
-
-    it('khi chi tiết đóng, đổi cuộc chat không làm mở chi tiết', async () => {
-      const host = installHost();
-      render(<DesktopChat search="?embed=1" />);
-      await screen.findByTestId('panel');
-      await waitFor(() => expect(host.ofType('ready')).toHaveLength(1));
-      host.send({ type: 'open', tab: 'work', work: W1 });
-      await waitFor(() => expect(state().activeWorkId).toBe(W1));
-      fireEvent.click(screen.getByRole('button', { name: 'mở chat W2' }));
-      await waitFor(() => expect(state().activeWorkId).toBe(W2));
-      await act(async () => undefined);
-      expect(workDetails(host)).toHaveLength(0);
-    });
-
-    it('cửa sổ chat bị ẩn (đổi sang tab Thông báo hay thu về biểu tượng): đóng chi tiết', async () => {
+    it('đổi cuộc chat, sang chat nội bộ, ẩn cửa sổ chat: KHÔNG gửi work-detail nào (cửa sổ công việc độc lập với khung chat)', async () => {
       const host = installHost();
       render(<DesktopChat search={`?tab=work&work=${W1}&embed=1`} />);
       await waitFor(() => expect(state().activeWorkId).toBe(W1));
       host.send({ type: 'visibility', visible: true });
       fireEvent.click(screen.getByRole('button', { name: 'chi tiết W1' }));
       await waitFor(() => expect(workDetails(host)).toHaveLength(1));
+      fireEvent.click(screen.getByRole('button', { name: 'mở chat W2' }));
+      await waitFor(() => expect(state().activeWorkId).toBe(W2));
+      fireEvent.click(screen.getByRole('button', { name: 'mở C2' }));
+      host.send({ type: 'open', tab: 'work', work: P1 });
       host.send({ type: 'visibility', visible: false });
-      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: null }));
+      await act(async () => undefined);
+      expect(workDetails(host)).toHaveLength(1);
     });
 
-    it('app báo đã đóng khung bên trái ({type:"work-detail", workItemId:null}): nút về trạng thái đóng và KHÔNG gửi lại (tránh dội qua lại)', async () => {
+    it('app báo work-windows: các nút của công việc đang có cửa sổ sáng; mở/đóng cửa sổ cập nhật; id sai dạng bị bỏ; KHÔNG gửi lại gì cho app', async () => {
       const host = installHost();
       render(<DesktopChat search={`?tab=work&work=${W1}&embed=1`} />);
       await waitFor(() => expect(state().activeWorkId).toBe(W1));
-      fireEvent.click(screen.getByRole('button', { name: 'chi tiết W1' }));
-      await waitFor(() => expect(workDetails(host)).toHaveLength(1));
-      host.send({ type: 'work-detail', workItemId: null });
-      await waitFor(() => expect(detail()).toEqual({ openId: null }));
+      host.send({ type: 'work-windows', workItemIds: [W1, W2] });
+      await waitFor(() => expect(detail()).toEqual({ openIds: [W1, W2].sort() }));
+      host.send({ type: 'work-windows', workItemIds: [W2, '../x'] });
+      await waitFor(() => expect(detail()).toEqual({ openIds: [W2] }));
+      host.send({ type: 'work-windows', workItemIds: [] });
+      await waitFor(() => expect(detail()).toEqual({ openIds: [] }));
+      // Tin cũ `work-detail` của app (bản app trước) không còn ý nghĩa: bỏ qua.
+      host.send({ type: 'work-detail', workItemId: W1 });
       await act(async () => undefined);
-      expect(workDetails(host)).toHaveLength(1);
-      // Id sai dạng từ app bị bỏ.
-      host.send({ type: 'work-detail', workItemId: '../x' });
-      await act(async () => undefined);
-      expect(detail()).toEqual({ openId: null });
+      expect(detail()).toEqual({ openIds: [] });
+      expect(workDetails(host)).toHaveLength(0);
     });
 
-    it('mở bằng trình duyệt thường: không có khung chi tiết (không có nút, không gửi gì)', async () => {
+    it('mở bằng trình duyệt thường: không có cửa sổ công việc (không có nút, không gửi gì)', async () => {
       const host = installHost();
       delete (window as unknown as { chrome?: unknown }).chrome;
       render(<DesktopChat search={`?tab=work&work=${W1}`} />);

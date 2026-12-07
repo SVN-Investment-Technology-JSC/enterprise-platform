@@ -211,7 +211,7 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
 | Trang client: nạp người dùng, công việc, quyền tài liệu; điểm nối đầy đủ cho `QuickWorkItemDialog` | `packages/features/workspace/src/lib/components/desktop-work-item-page.tsx` |
 | Tuỳ chọn `inline` (mặc định hộp nổi như cũ) | `work-item-dialog.tsx`, `project-quick-work-item.tsx`, `workspace.module.scss` (`.itemOverlayInline`, `.itemDialogInline` cuối tệp) |
 | Tắt chuyển hướng 401 trong trợ lý (`setRedirectOnUnauthenticated`, mặc định bật) | `workspace-api.ts` |
-| Thông điệp `work-detail` (`workDetailFor` quyết định công việc theo cuộc chat khi khung đang mở); điều khiển `WorkDetailControl` trong context chat | `shared-ui/.../desktop-bridge.ts`, `feature-chat/.../desktop-chat.tsx`, `chat-context.tsx` |
+| Thông điệp `work-detail` (mở cửa sổ) và `work-windows` (tập cửa sổ đang mở); điều khiển `WorkDetailControl` trong context chat | `shared-ui/.../desktop-bridge.ts`, `feature-chat/.../desktop-chat.tsx`, `chat-context.tsx` |
 | Nút "Xem chi tiết công việc" ở dòng chat công việc (`ConversationRow` thêm khe `trailing`) và nút "Chi tiết"/"Ẩn chi tiết" ở đầu khung chat | `work-inbox-list.tsx`, `work-thread-view.tsx`, `conversation-row.tsx`, `chat.module.scss` |
 | Đích phiên web | `identity/.../desktop-devices.ts` (`safeDesktopNext`), migration `platform/0017`, `apps/web/.../login-form.tsx` (`safeNextPath`) |
 
@@ -223,10 +223,10 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
   tài liệu (quyền tài liệu tính như màn Dự án & Công việc từ `/status`). Bấm tên dự án ở đường dẫn cha hoặc "Mở trong trang dự án" thì
   `open-external` (trình duyệt) thay vì chuyển khung.
 - Công việc bị xoá sau khi tải lại hiện "Công việc này không còn".
-- **Khung chi tiết KHÔNG tự mở**: chọn cuộc chat chỉ mở khung chat; chi tiết chỉ mở khi bấm nút ở dòng hoặc nút ở đầu khung chat (xem mục 5k trong
-  hợp đồng). Chỉ có nút trong trợ lý (`ChatProvider workDetail` chỉ truyền khi có `window.chrome.webview`); chat web thường giữ nguyên. Chat
-  chung của dự án (kênh `project`) không có nút. Đang mở mà đổi cuộc chat: theo công việc của cuộc mới, hoặc đóng nếu không có công việc; cửa
-  sổ chat bị ẩn cũng đóng. Chưa phân biệt được kênh công việc với kênh dự án (hộp thư chưa tải xong) thì chờ, không đoán.
+- **Cửa sổ chi tiết KHÔNG tự mở**: chọn cuộc chat chỉ mở khung chat; chi tiết chỉ mở khi bấm nút ở dòng (xem mục 5k trong hợp đồng): trang gửi
+  `work-detail` + id, app mở/đưa lên CỬA SỔ RIÊNG của công việc và báo lại tập đang mở bằng `work-windows` để nút sáng. Chỉ có nút trong trợ lý
+  (`ChatProvider workDetail` chỉ truyền khi có `window.chrome.webview`); chat web thường giữ nguyên. Chat chung của dự án (kênh `project`) không có nút.
+  Đổi cuộc chat/đổi tab/ẩn cửa sổ chat không đóng cửa sổ công việc.
 - Migration `platform/0017` là file MỚI (0016 đã merge nên không sửa); đã đăng ký trong `apps/migrator/src/main.ts`.
 - Chưa kiểm được: giao diện thật trong WebView2 ở bề ngang khung bên trái nhỏ (hộp hai cột co về một cột theo media query ≤768px của web;
   khung bên trái của app có thể hẹp hơn nhiều), xem trước tài liệu/tải tệp trong WebView2, dữ liệu và quyền thật.
