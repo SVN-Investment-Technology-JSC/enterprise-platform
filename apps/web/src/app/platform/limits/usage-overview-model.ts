@@ -113,6 +113,8 @@ export const STATE_TEXT: Readonly<Record<SubscriptionState, string>> = {
   none: 'Chưa gắn gói',
 };
 
+const BOM = String.fromCharCode(0xfeff);
+
 function csvCell(value: string | number | null): string {
   const text = value === null ? '' : String(value);
   return /[",\n\r;]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -122,7 +124,7 @@ function csvCell(value: string | number | null): string {
 export function billingCsv(rows: readonly BillingRow[], periodKey: string): string {
   const header = ['Tenant', 'Gói', 'Trạng thái', `Phí mua thêm ${periodKey} (VND)`, `Phí vượt hạn mức ${periodKey} (VND)`, 'Tổng ước tính (VND)'];
   const lines = [header, ...rows.map((row) => [row.name, row.planName, STATE_TEXT[row.state], row.addonTotal, row.overageTotal, row.total])];
-  return `﻿${lines.map((line) => line.map(csvCell).join(',')).join('\r\n')}\r\n`;
+  return `${BOM}${lines.map((line) => line.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
 
 /* ------------------------------------------------------------ báo cáo */

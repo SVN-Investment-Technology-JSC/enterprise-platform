@@ -73,7 +73,7 @@ describe('phí dịch vụ', () => {
 
   it('CSV có BOM, bọc dấu phẩy và dấu nháy', () => {
     const csv = billingCsv([{ tenantId: 'x', name: 'Công ty "A", B', planName: null, state: 'trial', addonTotal: 1000, overageTotal: 0, total: 1000 }], '2026-12');
-    expect(csv.startsWith('﻿Tenant,')).toBe(true);
+    expect(csv.startsWith(`${String.fromCharCode(0xfeff)}Tenant,`)).toBe(true);
     expect(csv).toContain('"Công ty ""A"", B",,Dùng thử,1000,0,1000');
   });
 });
