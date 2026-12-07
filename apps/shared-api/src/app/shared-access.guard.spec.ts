@@ -272,3 +272,49 @@ describe('SharedAccessGuard route đọc sẵn của Trợ lý', () => {
     expect(request.sharedActor?.['assistantIndex']).toBeUndefined();
   });
 });
+
+describe('SharedAccessGuard bật tắt cờ Trợ lý được đọc', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+
+  function setup(permissions: string[], roles: string[] = []) {
+    jest.mocked(jwtVerify).mockResolvedValue({
+      payload: { principal: { kind: 'tenant-user', userId: 'u1', sessionId: 's1', tenantId: 't1' } },
+    } as unknown as Awaited<ReturnType<typeof jwtVerify>>);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        allowed: true,
+        database: { tenantId: 't1' },
+        principal: { tenantId: 't1', userId: 'u1', roles, permissions },
+      }),
+    });
+    const guard = new SharedAccessGuard({ register: jest.fn() } as unknown as TenantDatabaseRegistry, router);
+    const request = {
+      method: 'PUT', path: '/api/shared/v1/folders/f1/assistant-readable',
+      headers: { authorization: 'Bearer token', 'x-csrf-token': 'csrf' } as Record<string, string>,
+      cookies: { ep_csrf: 'csrf' },
+      sharedActor: undefined as undefined | Record<string, unknown>,
+    };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    return { guard, request, context };
+  }
+
+  it('quản trị kho (chỉ shared.manage) qua guard, actor mang canManage để tầng application cho đổi cờ', async () => {
+    const { guard, context, request } = setup(['shared.manage']);
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.sharedActor).toMatchObject({ canManage: true });
+    expect(request.sharedActor?.['assistantIndex']).toBeUndefined();
+  });
+
+  it('thiếu CSRF thì 403 như mọi lời gọi ghi', async () => {
+    const { guard, context, request } = setup(['shared.manage']);
+    request.headers = { authorization: 'Bearer token' };
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('người chỉ có quyền đọc bị chặn ngay ở guard', async () => {
+    const { guard, context } = setup(['shared.read']);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+  });
+});
