@@ -14,6 +14,7 @@ import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
 import {
   GitBranch,
   LayoutDashboard,
+  Gauge,
   Palette,
   PackageCheck,
   ShieldCheck,
@@ -29,6 +30,7 @@ import { TenantQuickSearch, type QuickSearchEntry } from './tenant-quick-search'
 type TenantView =
   | 'dashboard'
   | 'applications'
+  | 'plan'
   | 'organization'
   | 'users'
   | 'authorization'
@@ -46,6 +48,7 @@ interface TenantPage {
 const PAGES: readonly TenantPage[] = [
   { id: 'dashboard', label: 'Bảng điều khiển', href: '/dashboard', group: 'Tổng quan & Ứng dụng', icon: LayoutDashboard },
   { id: 'applications', label: 'Ứng dụng phân hệ', href: '/applications', group: 'Tổng quan & Ứng dụng', icon: PackageCheck },
+  { id: 'plan', label: 'Gói & hạn mức', href: '/plan', group: 'Tổng quan & Ứng dụng', icon: Gauge },
   { id: 'organization', label: 'Sơ đồ tổ chức', href: '/organization', group: 'Tổ chức & Bộ máy', icon: GitBranch },
   { id: 'users', label: 'Tài khoản người dùng', href: '/users', group: 'Quản trị danh tính & Truy cập', icon: Users },
   { id: 'authorization', label: 'Vai trò & phân quyền', href: '/authorization', group: 'Quản trị danh tính & Truy cập', icon: ShieldCheck },
@@ -119,7 +122,7 @@ export function TenantShell({
   const pages = useMemo(
     () =>
       PAGES.filter((page) => {
-        if (page.id === 'authorization') return canManage;
+        if (page.id === 'authorization' || page.id === 'plan') return canManage;
         if (page.id === 'users') return canManage || permissions.includes('core.users.read');
         if (page.id === 'organization') {
           return canManage || permissions.includes('core.organization.read');
