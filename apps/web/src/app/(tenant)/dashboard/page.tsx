@@ -1,10 +1,9 @@
-import type { AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
+import { HOME_HERO_DEFAULTS, type AuthenticatedPrincipal, type HomeHeroResponse } from '@enterprise-platform/contracts-identity';
 import type { UniversalTaskDto } from '@enterprise-platform/contracts-task-approval';
 import { UserAvatar } from '@enterprise-platform/feature-chat';
 import { isLauncherOnlyModule } from '@enterprise-platform/feature-module-shell';
 import { ChevronRight } from 'lucide-react';
 import { cookies } from 'next/headers';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CollapsibleGroup } from '../collapsible-group';
@@ -19,6 +18,7 @@ import {
   UsersQuickIcon,
   WorkTodoCardIcon,
 } from './dashboard-slot-icons';
+import { HomeHeroBanner, HomeHeroButton, HomeHeroStrong } from './home-hero-banner';
 import { RefreshOnFocus } from './refresh-on-focus';
 
 type Module = {
@@ -76,7 +76,6 @@ type Maintenance = {
     dueAt: string;
   }[];
 };
-type UserPayload = { users: { status: string }[] };
 /** Phần của `GET /api/workspace/v1/my-work` mà trang chủ dùng. */
 type WorkspaceWork = {
   items?: {
@@ -270,11 +269,10 @@ export default async function TenantPortalPage() {
   const now = new Date();
   const today = VN_DAY.format(now);
   const tomorrow = VN_DAY.format(now.getTime() + 24 * 60 * 60 * 1000);
-  const [users, procedure, maintenance, warehouses, materials, workspace, hrmTasksRes, calendar, letters] =
+  const [heroPrefs, procedure, maintenance, warehouses, materials, workspace, hrmTasksRes, calendar, letters] =
     await Promise.all([
-      manager
-        ? read<UserPayload>(`${api}/api/platform/v1/tenant-users`, cookie)
-        : Promise.resolve(undefined),
+      // Tuỳ chỉnh khối chào của người dùng; lỗi thì dùng mặc định (đã đạt tương phản).
+      read<HomeHeroResponse>(`${api}/api/platform/v1/home-hero`, cookie),
       has('procedure-engine')
         ? read<Procedure>(
           `${process.env.PROCEDURE_API_BASE_URL ?? 'http://localhost:3334'}/api/procedure/v1/workspace`,
@@ -499,27 +497,25 @@ export default async function TenantPortalPage() {
     .map((item) => new Date(item.dueAt))
     .filter((date) => !Number.isNaN(date.getTime()))
     .sort((a, b) => a.getTime() - b.getTime())[0];
-  const activeUsers = users?.users.filter(
-    (item) => item.status === 'active',
-  ).length;
+  const heroSettings = heroPrefs?.effective ?? HOME_HERO_DEFAULTS;
   const displayName = principal.displayName || 'Quản trị viên';
 
   const workClauses: ReactNode[] = [
-    ...(todayEvents.length > 0 ? [<><Strong>{todayEvents.length} lịch</Strong></>] : []),
+    ...(todayEvents.length > 0 ? [<><HomeHeroStrong>{todayEvents.length} lịch</HomeHeroStrong></>] : []),
     ...(procedure
-      ? [<><Strong>{actionable.length} hồ sơ</Strong> quy trình chờ bạn thao tác</>]
+      ? [<><HomeHeroStrong>{actionable.length} hồ sơ</HomeHeroStrong> quy trình chờ bạn thao tác</>]
       : []),
     ...(hrmTasksTotal > 0
-      ? [<><Strong>{hrmTasksTotal} đơn từ</Strong> Nhân sự chờ bạn duyệt</>]
+      ? [<><HomeHeroStrong>{hrmTasksTotal} đơn từ</HomeHeroStrong> Nhân sự chờ bạn duyệt</>]
       : []),
     ...(myLetters.length > 0
-      ? [<><Strong>{myLetters.length} công văn</Strong> chờ bạn xử lý</>]
+      ? [<><HomeHeroStrong>{myLetters.length} công văn</HomeHeroStrong> chờ bạn xử lý</>]
       : []),
     ...(workspace
-      ? [<><Strong>{workToDo.length} công việc</Strong> cần xử lý</>]
+      ? [<><HomeHeroStrong>{workToDo.length} công việc</HomeHeroStrong> cần xử lý</>]
       : []),
     ...(maintenance
-      ? [<><Strong>{incidents.length} sự cố</Strong> bảo trì của bạn đang mở</>]
+      ? [<><HomeHeroStrong>{incidents.length} sự cố</HomeHeroStrong> bảo trì của bạn đang mở</>]
       : []),
   ];
 
@@ -594,58 +590,29 @@ export default async function TenantPortalPage() {
     <div className="flex flex-col gap-4 text-[14px] text-[#18181b]">
       <RefreshOnFocus />
 
-      <section
-        aria-label="Lời chào và tóm tắt"
-        className="relative mb-2 flex flex-wrap items-center gap-7 overflow-hidden rounded-2xl border border-white/15 bg-[linear-gradient(135deg,#072144_0%,#0b4785_38%,#006db2_70%,#0089d9_100%)] px-6 py-6 sm:px-8 sm:py-7"
-      >
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -right-24 -top-32 size-[420px] rounded-full border border-white/10"
-        />
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -right-8 -top-16 size-[300px] rounded-full border border-white/10"
-        />
-        <div aria-hidden className="relative grid size-24 shrink-0 place-items-center">
-          <span className="absolute -inset-3.5 rounded-full bg-[radial-gradient(circle,rgba(139,225,255,.3)_0%,transparent_65%)]" />
-          {/* Ảnh đại diện người dùng tự tải lên ở "Tài khoản của tôi"; chưa có ảnh thì hiện chữ viết tắt. */}
-          <UserAvatar userId={principal.userId} name={displayName} size={84} className="relative ring-2 ring-white/40 !bg-[linear-gradient(135deg,#1e90ff,#0b4785)] !text-white" />
-        </div>
-        <div className="relative flex min-w-0 flex-[1_1_360px] flex-col gap-1.5">
-          <span className="text-[12px] font-semibold tracking-[1.2px] text-[#8BE1FF]">
-            TENANT PORTAL · {principal.tenantSlug.toUpperCase()}
-          </span>
-          <h1 className="m-0 text-[26px] font-bold leading-[1.3] tracking-[-0.3px] text-white">
-            Xin chào, <span className="text-[#8BE1FF]">{displayName}</span>
-          </h1>
-          <p className="m-0 text-[14px] leading-relaxed text-white/80">
-            {workClauses.length > 0 ? <>Hôm nay có {joinClauses(workClauses)}. </> : null}
-            {activeUsers !== undefined ? (
-              <>
-                Doanh nghiệp có <Strong>{activeUsers} người dùng</Strong> hoạt động trên{' '}
-                <Strong>{modules.length} ứng dụng</Strong>.
-              </>
-            ) : (
-              <>
-                Doanh nghiệp đang dùng <Strong>{modules.length} ứng dụng</Strong>.
-              </>
-            )}
-          </p>
-          {manager ? (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <QuickLink href="/users" icon={<UsersQuickIcon />}>
+      <HomeHeroBanner
+        settings={heroSettings}
+        tenantLabel={principal.tenantSlug}
+        displayName={displayName}
+        // Ảnh đại diện người dùng tự tải lên ở "Tài khoản của tôi"; chưa có ảnh thì hiện chữ viết tắt.
+        avatar={<UserAvatar userId={principal.userId} name={displayName} size={84} className="relative ring-2 ring-white/40 !bg-[linear-gradient(135deg,#1e90ff,#0b4785)] !text-white" />}
+        summary={workClauses.length > 0 ? <>Hôm nay có {joinClauses(workClauses)}.</> : <>Hôm nay bạn chưa có việc nào cần xử lý.</>}
+        actions={
+          manager ? (
+            <>
+              <HomeHeroButton href="/users" icon={<UsersQuickIcon />}>
                 Quản lý người dùng
-              </QuickLink>
-              <QuickLink href="/organization" icon={<OrganizationQuickIcon />}>
+              </HomeHeroButton>
+              <HomeHeroButton href="/organization" icon={<OrganizationQuickIcon />}>
                 Thiết lập tổ chức
-              </QuickLink>
-              <QuickLink href="/applications" icon={<ApplicationsQuickIcon />}>
+              </HomeHeroButton>
+              <HomeHeroButton href="/applications" icon={<ApplicationsQuickIcon />}>
                 Quản lý ứng dụng
-              </QuickLink>
-            </div>
-          ) : null}
-        </div>
-      </section>
+              </HomeHeroButton>
+            </>
+          ) : null
+        }
+      />
 
       {calendar || workspace ? (
         <CollapsibleGroup
@@ -1039,30 +1006,6 @@ const TASK_DATE = new Intl.DateTimeFormat('vi-VN', {
 function formatTaskDate(value?: string): string {
   const date = value ? new Date(value) : null;
   return date && !Number.isNaN(date.getTime()) ? TASK_DATE.format(date) : '—';
-}
-
-function Strong({ children }: { children: ReactNode }) {
-  return <b className="font-semibold text-[#8BE1FF]">{children}</b>;
-}
-
-function QuickLink({
-  href,
-  icon,
-  children,
-}: {
-  href: string;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <Link
-      href={href}
-      className="flex h-[34px] items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-[14px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,.15)] backdrop-blur-sm transition-colors hover:bg-white/20"
-    >
-      {icon}
-      {children}
-    </Link>
-  );
 }
 
 function GroupTable({
