@@ -403,6 +403,8 @@ export interface TenantLimitsAdminView {
   readonly fallbackApplied: boolean;
   /** Cấu hình riêng của tenant (`null` từng trường = theo mặc định hệ thống). */
   readonly settingsOverride: TenantLimitSettingsOverride;
+  /** Chỉ có trong phản hồi `PUT /tenants/:tenantId/subscription` khi `enableModules`: phân hệ vừa được kích hoạt. */
+  readonly enabledModules?: readonly string[];
   /** Liên hệ riêng của tenant (`null` khi chưa có) và bản đã gộp mà người dùng công ty thấy. */
   readonly supportContactOverride: TenantSupportContactView['override'];
   readonly supportContact: PlatformSupportContact;
@@ -458,6 +460,19 @@ export interface CreateTenantLimitAddonRequest {
 export interface SetTenantSubscriptionRequest {
   readonly planKey: string | null;
   readonly trialEndsAt?: string | null;
+  /**
+   * `true`: với mỗi phân hệ của gói mà công ty CHƯA có entitlement, kích hoạt bằng đúng luồng cấp phân hệ hiện có
+   * (provisioning job như khi super admin bật phân hệ). Không bao giờ thu hồi phân hệ đang chạy. Mặc định `false`.
+   */
+  readonly enableModules?: boolean;
+}
+
+/** Phân hệ khả dụng để chọn cho gói: `GET /api/platform/v1/plans/modules` → `{ modules: PlanModuleOption[] }`. */
+export interface PlanModuleOption {
+  readonly key: string;
+  readonly name: string;
+  readonly description: string;
+  readonly icon: string | null;
 }
 
 /** Gói dịch vụ đầy đủ (thay cho PlanSummary cũ khi có API thật). */
@@ -476,6 +491,8 @@ export interface PlanDetail {
     readonly overageUnitPrice: number | null;
   }[];
   readonly features: readonly { readonly featureKey: string; readonly enabled: boolean }[];
+  /** Key phân hệ (`module_registry_schema.modules.key`) của gói. */
+  readonly modules: readonly string[];
   readonly tenantCount: number;
   /**
    * Tài nguyên/tính năng KHÔNG khai báo rõ trong gói đều không giới hạn / bật (thay vì rơi xuống mặc định hệ thống). Gói
@@ -486,6 +503,8 @@ export interface PlanDetail {
 
 export interface SavePlanRequest {
   readonly key?: string;
+  /** Key phân hệ có thật trong registry. Không gửi = giữ nguyên khi sửa, rỗng khi tạo. */
+  readonly modules?: readonly string[];
   /** Bỏ qua (giữ nguyên) khi không gửi; gói `full` không đổi được. */
   readonly unlimitedByDefault?: boolean;
   readonly name: string;
@@ -739,11 +758,15 @@ export interface ClonePlanRequest {
 export interface AssignPlanRequest {
   readonly tenantIds: readonly string[];
   readonly trialEndsAt?: string | null;
+  /** Như `SetTenantSubscriptionRequest.enableModules`. */
+  readonly enableModules?: boolean;
 }
 
 export interface AssignPlanResult {
   readonly assigned: readonly string[];
   readonly failed: readonly { readonly tenantId: string; readonly reason: string }[];
+  /** Phân hệ vừa được kích hoạt cho từng công ty (khi `enableModules`). */
+  readonly enabledModules: readonly { readonly tenantId: string; readonly modules: readonly string[] }[];
 }
 
 /** `DELETE /tenants/:tenantId/overrides`: đã xoá những ghi đè nào. */

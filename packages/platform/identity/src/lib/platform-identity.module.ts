@@ -10,6 +10,7 @@ import { TenantLimitsService } from './tenant-limits.js';
 import { TenantLimitGate } from './tenant-limit-gate.js';
 import { TenantLimitsAdminController } from './tenant-limits-admin.controller.js';
 import { TenantLimitsAdminService } from './tenant-limits-admin.js';
+import { PlanModulesService } from './plan-modules.js';
 import { PlatformLimitConfigService } from './tenant-limits-config.js';
 import { TenantPlansAdminService } from './tenant-plans-admin.js';
 import { TenantUsageService } from './tenant-usage.js';
@@ -63,15 +64,25 @@ function platformPool(name: string, max: number) {
     provide: PlatformLimitConfigService,
     useFactory: () => new PlatformLimitConfigService(platformPool('tenant-limits-config-api', 2)),
   }, {
+    // Phân hệ của gói; kích hoạt phân hệ cho tenant tái dùng đúng luồng cấp phân hệ của PlatformIdentityService.
+    provide: PlanModulesService,
+    inject: [PlatformIdentityService],
+    useFactory: (identity: PlatformIdentityService) =>
+      new PlanModulesService(platformPool('plan-modules-api', 2), {
+        enableModule: async (tenantId, moduleKey, actorId) => {
+          await identity.setEntitlement(tenantId, moduleKey, true, actorId);
+        },
+      }),
+  }, {
     provide: TenantLimitsAdminService,
-    inject: [TenantLimitsService, TenantUsageService, PlatformLimitConfigService],
-    useFactory: (limits: TenantLimitsService, usage: TenantUsageService, config: PlatformLimitConfigService) =>
-      new TenantLimitsAdminService(platformPool('tenant-limits-admin-api', 3), limits, usage, config),
+    inject: [TenantLimitsService, TenantUsageService, PlatformLimitConfigService, PlanModulesService],
+    useFactory: (limits: TenantLimitsService, usage: TenantUsageService, config: PlatformLimitConfigService, modules: PlanModulesService) =>
+      new TenantLimitsAdminService(platformPool('tenant-limits-admin-api', 3), limits, usage, config, modules),
   }, {
     provide: TenantPlansAdminService,
-    inject: [TenantLimitsService, TenantUsageService],
-    useFactory: (limits: TenantLimitsService, usage: TenantUsageService) =>
-      new TenantPlansAdminService(platformPool('tenant-plans-admin-api', 2), limits, usage),
+    inject: [TenantLimitsService, TenantUsageService, PlanModulesService],
+    useFactory: (limits: TenantLimitsService, usage: TenantUsageService, modules: PlanModulesService) =>
+      new TenantPlansAdminService(platformPool('tenant-plans-admin-api', 2), limits, usage, modules),
   }, {
     // Tổng hợp mức dùng mọi tenant: đếm 3 tenant cùng lúc, 5 giây mỗi tenant, cache 60 giây.
     provide: UsageOverviewService,

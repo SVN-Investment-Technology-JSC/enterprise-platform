@@ -26,6 +26,7 @@ const MAX_NOTE = 500;
 const MODES: readonly LimitMode[] = ['limited', 'unlimited', 'blocked'];
 const ENFORCEMENTS: readonly LimitEnforcementPolicy[] = ['hard', 'soft'];
 const PLAN_KEY = /^[a-z0-9][a-z0-9_-]{1,59}$/;
+const MODULE_KEY = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 function bad(message: string): never {
@@ -173,6 +174,7 @@ export function parseAddon(body: unknown, now: Date): AddonInput {
 export interface SubscriptionInput {
   readonly planKey: string | null;
   readonly trialEndsAt: string | null;
+  readonly enableModules: boolean;
 }
 
 export function parseSubscription(body: unknown, now: Date): SubscriptionInput {
@@ -182,11 +184,18 @@ export function parseSubscription(body: unknown, now: Date): SubscriptionInput {
     if (typeof input.planKey !== 'string' || !PLAN_KEY.test(input.planKey)) bad('Mã gói không hợp lệ.');
     planKey = input.planKey as string;
   }
-  return { planKey, trialEndsAt: parseExpiry(input.trialEndsAt, now, 'Ngày hết dùng thử') };
+  if (input.enableModules !== undefined && typeof input.enableModules !== 'boolean') bad('enableModules phải là true hoặc false.');
+  return {
+    planKey,
+    trialEndsAt: parseExpiry(input.trialEndsAt, now, 'Ngày hết dùng thử'),
+    enableModules: input.enableModules === true,
+  };
 }
 
 export interface PlanInput {
   readonly key: string | null;
+  /** Key phân hệ; `undefined` = không gửi (giữ nguyên khi sửa, rỗng khi tạo). */
+  readonly modules?: readonly string[];
   /** `undefined` = không gửi (giữ nguyên khi sửa; `false` khi tạo). */
   readonly unlimitedByDefault?: boolean;
   readonly name: string;
@@ -251,8 +260,17 @@ export function parsePlan(body: unknown): PlanInput {
   if (input.unlimitedByDefault !== undefined && typeof input.unlimitedByDefault !== 'boolean') {
     bad('Cờ không giới hạn mặc định phải là true hoặc false.');
   }
+  let modules: string[] | undefined;
+  if (input.modules !== undefined) {
+    if (!Array.isArray(input.modules)) bad('Danh sách phân hệ không hợp lệ.');
+    modules = [...new Set(input.modules as unknown[])].map((item) => {
+      if (typeof item !== 'string' || !MODULE_KEY.test(item)) bad('Key phân hệ không hợp lệ.');
+      return item as string;
+    });
+  }
   return {
     key,
+    ...(modules === undefined ? {} : { modules }),
     ...(input.unlimitedByDefault === undefined ? {} : { unlimitedByDefault: input.unlimitedByDefault as boolean }),
     name: (input.name as string).trim(),
     description,
@@ -428,11 +446,16 @@ export function parseClonePlan(body: unknown): { key: string; name: string | nul
 
 const MAX_ASSIGN = 200;
 
-export function parseAssign(body: unknown, now: Date): { tenantIds: string[]; trialEndsAt: string | null } {
+export function parseAssign(body: unknown, now: Date): { tenantIds: string[]; trialEndsAt: string | null; enableModules: boolean } {
   const input = record(body, 'Yêu cầu') as Partial<Record<keyof AssignPlanRequest, unknown>>;
   if (!Array.isArray(input.tenantIds) || input.tenantIds.length === 0) bad('Chọn ít nhất một công ty.');
   const ids = [...new Set(input.tenantIds as unknown[])];
   if (ids.length > MAX_ASSIGN) bad(`Gán tối đa ${MAX_ASSIGN} công ty một lần.`);
   if (ids.some((id) => typeof id !== 'string')) bad('Mã công ty không hợp lệ.');
-  return { tenantIds: ids as string[], trialEndsAt: parseExpiry(input.trialEndsAt, now, 'Ngày hết dùng thử') };
+  if (input.enableModules !== undefined && typeof input.enableModules !== 'boolean') bad('enableModules phải là true hoặc false.');
+  return {
+    tenantIds: ids as string[],
+    trialEndsAt: parseExpiry(input.trialEndsAt, now, 'Ngày hết dùng thử'),
+    enableModules: input.enableModules === true,
+  };
 }

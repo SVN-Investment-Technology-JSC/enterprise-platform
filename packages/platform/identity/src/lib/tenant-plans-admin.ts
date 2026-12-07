@@ -8,6 +8,7 @@ import {
   limitFeature,
 } from '@enterprise-platform/contracts-tenancy';
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import type { PlanModulesService } from './plan-modules.js';
 import { applySubscription, audit } from './tenant-limits-db.js';
 import type { PlanInput } from './tenant-limits-input.js';
 import {
@@ -33,6 +34,7 @@ export class TenantPlansAdminService {
     private readonly pool: Pool,
     private readonly limits: TenantLimitsService,
     private readonly usage: TenantUsageService,
+    private readonly modules: PlanModulesService,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -60,6 +62,7 @@ export class TenantPlansAdminService {
           [id, input.key, input.name, input.description, input.status, input.unlimitedByDefault ?? false],
         );
         await writePlanChildren(client, id, input);
+        await this.modules.replaceModules(client, id, input.modules ?? []);
         await audit(client, actorId, null, 'plan.created', { planId: id, key: input.key, before: null, after: planAudit(input) });
       });
     } catch (error) {
@@ -94,11 +97,12 @@ export class TenantPlansAdminService {
       await client.query(`DELETE FROM subscription_schema.plan_limits WHERE plan_id = $1`, [planId]);
       await client.query(`DELETE FROM subscription_schema.plan_features WHERE plan_id = $1`, [planId]);
       await writePlanChildren(client, planId, input);
+      if (input.modules !== undefined) await this.modules.replaceModules(client, planId, input.modules);
       await audit(client, actorId, null, 'plan.updated', {
         planId,
         key: current.key,
         before: planAudit(current),
-        after: planAudit({ ...input, unlimitedByDefault: flag }),
+        after: planAudit({ ...input, unlimitedByDefault: flag, modules: input.modules ?? current.modules }),
       });
     });
     return this.getPlan(planId);
@@ -137,6 +141,7 @@ export class TenantPlansAdminService {
         description: source.description,
         status: 'active',
         unlimitedByDefault: source.unlimitedByDefault,
+        modules: source.modules,
         limits: source.limits.map((limit) => ({
           resourceKey: limit.resourceKey,
           mode: limit.mode,
@@ -217,11 +222,12 @@ export class TenantPlansAdminService {
   }
 
   /** Gán gói hàng loạt; mỗi tenant một transaction riêng, tenant lỗi không làm hỏng các tenant còn lại. */
-  async assignPlan(planId: string, tenantIds: readonly string[], trialEndsAt: string | null, actorId: string): Promise<AssignPlanResult> {
+  async assignPlan(planId: string, tenantIds: readonly string[], trialEndsAt: string | null, enableModules: boolean, actorId: string): Promise<AssignPlanResult> {
     const plan = await this.getPlan(planId);
     if (plan.status !== 'active') throw new BadRequestException({ code: 'PLAN_NOT_FOUND', message: 'Gói đã lưu trữ, không gán được.' });
     const assigned: string[] = [];
     const failed: { tenantId: string; reason: string }[] = [];
+    const enabledModules: { tenantId: string; modules: string[] }[] = [];
     for (const tenantId of tenantIds) {
       try {
         const exists = isUuid(tenantId) && (await this.pool.query('SELECT 1 FROM tenancy_schema.tenants WHERE id = $1', [tenantId])).rowCount;
@@ -231,11 +237,15 @@ export class TenantPlansAdminService {
         }
         await inTransaction(this.pool, (client) => applySubscription(client, tenantId, { planKey: plan.key, trialEndsAt }, actorId));
         assigned.push(tenantId);
+        if (enableModules) {
+          const enabled = await this.modules.enableForTenant(tenantId, planId, actorId);
+          if (enabled.length) enabledModules.push({ tenantId, modules: enabled });
+        }
       } catch (error) {
         failed.push({ tenantId, reason: (error as Error).message });
       }
     }
-    return { assigned, failed };
+    return { assigned, failed, enabledModules };
   }
 
   private async loadPlans(planId?: string): Promise<PlanDetail[]> {
@@ -259,6 +269,7 @@ export class TenantPlansAdminService {
     );
     if (!plans.rowCount) return [];
     const ids = plans.rows.map((row) => row.id);
+    const moduleKeys = await this.modules.keysByPlan(ids);
     const [limits, features] = await Promise.all([
       this.pool.query<{
         plan_id: string;
@@ -285,6 +296,7 @@ export class TenantPlansAdminService {
       version: Number(plan.version),
       status: plan.status === 'archived' ? 'archived' : 'active',
       unlimitedByDefault: plan.unlimited_by_default === true,
+      modules: moduleKeys.get(plan.id) ?? [],
       limits: limits.rows
         .filter((row) => row.plan_id === plan.id)
         .map((row) => ({
@@ -302,12 +314,13 @@ export class TenantPlansAdminService {
   }
 }
 
-function planAudit(plan: Pick<PlanInput, 'name' | 'description' | 'status' | 'limits' | 'features' | 'unlimitedByDefault'> | PlanDetail) {
+function planAudit(plan: Pick<PlanInput, 'name' | 'description' | 'status' | 'limits' | 'features' | 'unlimitedByDefault' | 'modules'> | PlanDetail) {
   return {
     name: plan.name,
     description: plan.description,
     status: plan.status,
     unlimitedByDefault: plan.unlimitedByDefault,
+    modules: plan.modules ?? [],
     limits: plan.limits,
     features: plan.features,
   };

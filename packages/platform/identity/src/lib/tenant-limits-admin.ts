@@ -24,6 +24,7 @@ import {
   type TenantSettingsInput,
 } from './tenant-limits-input.js';
 import { applySubscription, audit } from './tenant-limits-db.js';
+import type { PlanModulesService } from './plan-modules.js';
 import type { PlatformLimitConfigService } from './tenant-limits-config.js';
 import {
   isUuid,
@@ -54,6 +55,7 @@ export class TenantLimitsAdminService {
     private readonly limits: TenantLimitsService,
     private readonly usage: TenantUsageService,
     private readonly config: PlatformLimitConfigService,
+    private readonly modules: PlanModulesService,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -312,7 +314,13 @@ export class TenantLimitsAdminService {
   async setSubscription(tenantId: string, input: SubscriptionInput, actorId: string): Promise<TenantLimitsAdminView> {
     await this.requireTenant(tenantId);
     await inTransaction(this.pool, (client) => applySubscription(client, tenantId, input, actorId));
-    return this.adminView(tenantId);
+    let enabledModules: string[] | undefined;
+    if (input.enableModules && input.planKey !== null) {
+      const plan = await this.pool.query<{ id: string }>(`SELECT id FROM subscription_schema.plans WHERE key = $1`, [input.planKey]);
+      if (plan.rows[0]) enabledModules = await this.modules.enableForTenant(tenantId, plan.rows[0].id, actorId);
+    }
+    const view = await this.adminView(tenantId);
+    return enabledModules ? { ...view, enabledModules } : view;
   }
 
   /** Cấu hình riêng của tenant (ngưỡng cảnh báo, việc làm khi hết dùng thử, gói dự phòng, thông báo riêng). */

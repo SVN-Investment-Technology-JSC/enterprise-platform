@@ -20,6 +20,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
+import { PlanModulesService } from './plan-modules.js';
 import { PlatformLimitConfigService } from './tenant-limits-config.js';
 import { TenantLimitsAdminService } from './tenant-limits-admin.js';
 import { TenantPlansAdminService } from './tenant-plans-admin.js';
@@ -51,6 +52,7 @@ export class TenantLimitsAdminController {
     @Inject(TenantPlansAdminService) private readonly plansAdmin: TenantPlansAdminService,
     @Inject(PlatformLimitConfigService) private readonly config: PlatformLimitConfigService,
     @Inject(UsageOverviewService) private readonly overview: UsageOverviewService,
+    @Inject(PlanModulesService) private readonly planModules: PlanModulesService,
   ) {}
 
   // --- Super admin -------------------------------------------------------------------------------------------------
@@ -130,6 +132,13 @@ export class TenantLimitsAdminController {
   async plans(@Req() request: Request) {
     await this.platformAdmin(request);
     return { plans: await this.plansAdmin.listPlans() };
+  }
+
+  /** Phân hệ khả dụng để chọn cho gói (khai báo trước `plans/:planId` để không bị coi là mã gói). */
+  @Get('plans/modules')
+  async availableModules(@Req() request: Request) {
+    await this.platformAdmin(request);
+    return { modules: await this.planModules.listModules() };
   }
 
   @Get('plans/:planId')
@@ -255,8 +264,8 @@ export class TenantLimitsAdminController {
   async assignPlan(@Req() request: Request, @Param('planId') planId: string, @Body() body: unknown) {
     const principal = await this.platformAdmin(request);
     this.requireCsrf(request);
-    const { tenantIds, trialEndsAt } = parseAssign(body, new Date());
-    return this.plansAdmin.assignPlan(planId, tenantIds, trialEndsAt, principal.userId);
+    const { tenantIds, trialEndsAt, enableModules } = parseAssign(body, new Date());
+    return this.plansAdmin.assignPlan(planId, tenantIds, trialEndsAt, enableModules, principal.userId);
   }
 
   /** Tổng hợp mức dùng và ước tính phí mọi tenant đang hoạt động (`month=YYYY-MM`, mặc định tháng này). */
