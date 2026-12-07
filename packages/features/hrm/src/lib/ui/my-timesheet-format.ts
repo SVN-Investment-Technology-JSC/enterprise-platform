@@ -398,8 +398,8 @@ export const REQUEST_DOT_CLASS: Record<RequestKind, string> = {
 export interface CompactTotals {
   /** Số công trong tháng, chưa trừ công thiếu (đi trễ, về sớm). */
   readonly units: number;
-  /** Số ngày đi trễ hoặc về sớm (một ngày vừa trễ vừa sớm chỉ tính một lần). */
-  readonly lateEarlyDays: number;
+  /** Số lượt đi trễ, về sớm: một ngày vừa đi trễ vừa về sớm là hai lượt (một trễ, một sớm). */
+  readonly lateEarlyTimes: number;
   /** Công thiếu do đi trễ, về sớm hoặc làm chưa đủ ca (ngày công). */
   readonly shortfallUnits: number;
   readonly lateMinutes: number;
@@ -414,11 +414,14 @@ export interface CompactTotals {
 /** Tổng hợp gọn cho một dòng của lưới: chỉ những chỉ số cần nhìn ngay. */
 export function compactTotals(employee: HrmBoardEmployee): CompactTotals {
   const t = employee.totals;
-  const lateEarlyDays = Object.values(employee.days).filter((d) => d.lateMinutes > 0 || d.earlyLeaveMinutes > 0).length;
+  const lateEarlyTimes = Object.values(employee.days).reduce(
+    (sum, d) => sum + (d.lateMinutes > 0 ? 1 : 0) + (d.earlyLeaveMinutes > 0 ? 1 : 0),
+    0,
+  );
   return {
     // Công thực tế theo giờ chấm (không cộng phần thiếu); công thiếu hiện ở cột riêng để tham khảo.
     units: employeeActualUnits(employee),
-    lateEarlyDays,
+    lateEarlyTimes,
     shortfallUnits: employeeShortfall(employee),
     lateMinutes: t.lateMinutes,
     earlyMinutes: t.earlyLeaveMinutes,
@@ -443,7 +446,7 @@ export const BOARD_FILTERS: readonly { id: BoardFilter; label: string }[] = [
 export function matchesBoardFilter(employee: HrmBoardEmployee, filter: BoardFilter): boolean {
   if (filter === 'ALL') return true;
   const totals = compactTotals(employee);
-  if (filter === 'LATE_EARLY') return totals.lateEarlyDays > 0;
+  if (filter === 'LATE_EARLY') return totals.lateEarlyTimes > 0;
   if (filter === 'ABNORMAL') return totals.abnormalDays > 0;
   if (filter === 'ABSENT') return totals.absentDays > 0;
   return Object.values(employee.days).some((d) => d.requests?.some((r) => r.status === 'PENDING'));

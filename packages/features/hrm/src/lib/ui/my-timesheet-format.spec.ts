@@ -277,13 +277,13 @@ describe('lưới bảng công gọn', () => {
       unpaidLeaveDays: 0, tripDays: 0, offDays: 4, holidayDays: 0, ...over,
     },
   });
-  it('compactTotals đếm ngày trễ hoặc sớm một lần mỗi ngày và gộp ngày nghỉ có đơn', () => {
+  it('compactTotals đếm lượt trễ, sớm riêng (ngày vừa trễ vừa sớm là hai lượt) và gộp ngày nghỉ có đơn', () => {
     const e = emp({
       a: day({ date: '2026-09-01', lateMinutes: 5, earlyLeaveMinutes: 5 }),
       b: day({ date: '2026-09-02', lateMinutes: 5 }),
       c: day({ date: '2026-09-03' }),
     });
-    expect(compactTotals(e)).toMatchObject({ units: 10, lateEarlyDays: 2, leaveDays: 1.5, otMinutes: 120, absentDays: 0 });
+    expect(compactTotals(e)).toMatchObject({ units: 10, lateEarlyTimes: 3, leaveDays: 1.5, otMinutes: 120, absentDays: 0 });
   });
   it('bộ lọc nhanh khớp đúng nhân viên', () => {
     const list = [
