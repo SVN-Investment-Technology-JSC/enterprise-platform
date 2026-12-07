@@ -1,5 +1,10 @@
 import type { AutoProjectUnit, DirectoryResponse } from '@enterprise-platform/contracts-workspace';
-import { cleanAutoProjectUnits, loadAutoProjectUnits, planAutoMembers } from './project-auto-units.js';
+import {
+  cleanAutoProjectUnits,
+  loadAutoProjectUnits,
+  planAutoMembers,
+  previewAutoMembers,
+} from './project-auto-units.js';
 import { createProjectWithInitialTasks } from './project-initial-tasks.js';
 import type { DirectoryService } from './directory.service.js';
 import { ProjectService } from './project.service.js';
@@ -293,5 +298,187 @@ describe('lưu cấu hình tự thêm phòng ban', () => {
     await expect(
       service.saveArchiveSettings(admin, { autoProjectUnits: [{ ...input[0], projectRoleId: 'owner' }] }),
     ).rejects.toThrow('chủ nhiệm');
+  });
+});
+
+describe('previewAutoMembers (xem trước)', () => {
+  const rank = (role: string) => (role === 'manager' ? 5 : role === 'member' ? 2 : 0);
+  const both = { userId: 'both', displayName: 'Cả hai', unitNames: ['Kế toán', 'Giám đốc'], positionName: 'Kiêm nhiệm', orgNodeIds: [KE_TOAN, GIAM_DOC] };
+
+  it('không gồm / có gồm đơn vị con, kèm tên, chức danh, đơn vị', () => {
+    const snap = snapshot([{ ...both }]);
+    const no = previewAutoMembers(snap, [{ unitId: KE_TOAN, projectRoleId: 'member', includeChildren: false }], { rank });
+    expect(no.units[0].members.map((m) => m.userId)).toEqual(['ketoan1', 'both']);
+    expect(no.units[0].count).toBe(2);
+    expect(no.units[0].name).toBe('Kế toán');
+    const yes = previewAutoMembers(snap, [{ unitId: KE_TOAN, projectRoleId: 'member', includeChildren: true }], { rank });
+    expect(yes.units[0].members.map((m) => m.userId)).toEqual(['ketoan1', 'thue1', 'both']);
+    expect(yes.units[0].members.find((m) => m.userId === 'both')).toMatchObject({
+      positionTitle: 'Kiêm nhiệm',
+      orgUnitName: 'Kế toán, Giám đốc',
+    });
+    expect(yes.uniqueTotal).toBe(3);
+  });
+
+  it('người thuộc nhiều dòng: đánh dấu cũng thuộc, vai mạnh hơn thắng, hoà thì phòng ban trước; đếm một lần', () => {
+    const snap = snapshot([{ ...both }]);
+    const preview = previewAutoMembers(
+      snap,
+      [
+        { unitId: KE_TOAN, projectRoleId: 'member', includeChildren: false },
+        { unitId: GIAM_DOC, projectRoleId: 'manager', includeChildren: false },
+      ],
+      { rank },
+    );
+    const inKt = preview.units[0].members.find((m) => m.userId === 'both');
+    expect(inKt).toMatchObject({ effectiveRoleId: 'manager', effectiveFromUnitId: GIAM_DOC });
+    expect(inKt?.alsoIn).toEqual([{ unitId: GIAM_DOC, name: 'Giám đốc' }]);
+    expect(preview.units[1].members.find((m) => m.userId === 'both')?.alsoIn).toEqual([{ unitId: KE_TOAN, name: 'Kế toán' }]);
+    expect(preview.uniqueTotal).toBe(3);
+    const tie = previewAutoMembers(
+      snap,
+      [
+        { unitId: GIAM_DOC, projectRoleId: 'member', includeChildren: false },
+        { unitId: KE_TOAN, projectRoleId: 'member', includeChildren: false },
+      ],
+      { rank },
+    );
+    expect(tie.units[0].members.find((m) => m.userId === 'both')?.effectiveFromUnitId).toBe(GIAM_DOC);
+  });
+
+  it('trần 300: đếm đủ, đánh dấu và nêu tên người bị cắt, cảnh báo', () => {
+    const many = Array.from({ length: 320 }, (_, n) => ({
+      userId: `u${n}`,
+      displayName: `Người ${String(n).padStart(3, '0')}`,
+      unitNames: [],
+      orgNodeIds: [GIAM_DOC],
+    }));
+    const preview = previewAutoMembers(snapshot(many), [{ unitId: GIAM_DOC, projectRoleId: 'member', includeChildren: false }]);
+    expect(preview.uniqueTotal).toBe(321);
+    expect(preview.addedTotal).toBe(300);
+    expect(preview.truncated).toBe(true);
+    expect(preview.truncatedCount).toBe(21);
+    expect(preview.cutMembers).toHaveLength(20);
+    expect(preview.units[0].count).toBe(321);
+    expect(preview.units[0].members).toHaveLength(300);
+    expect(preview.units[0].listTruncated).toBe(true);
+    expect(preview.warnings.join(' ')).toContain('tối đa 300');
+    const cutNames = new Set(preview.cutMembers.map((m) => m.userId));
+    expect(preview.units[0].members.every((m) => m.cut === cutNames.has(m.userId) || !m.cut)).toBe(true);
+  });
+
+  it('phòng ban rỗng, không còn trên cây, vai bị bỏ qua đều có cảnh báo', () => {
+    const snap = snapshot();
+    const empty = id(50);
+    const rich = { ...snap, orgNodes: [...(snap.orgNodes ?? []), { id: empty, name: 'Phòng trống', kind: 'unit' as const }] };
+    const preview = previewAutoMembers(
+      rich,
+      [
+        { unitId: empty, projectRoleId: 'member', includeChildren: true },
+        { unitId: id(99), projectRoleId: 'member', includeChildren: true },
+        { unitId: GIAM_DOC, projectRoleId: 'da-xoa', includeChildren: false },
+      ],
+      { unusable: new Map([[GIAM_DOC, 'vai không còn']]) },
+    );
+    expect(preview.units[0].count).toBe(0);
+    expect(preview.units[2]).toMatchObject({ usable: false, count: 0 });
+    expect(preview.warnings.some((w) => w.includes('Phòng trống') && w.includes('không có ai'))).toBe(true);
+    expect(preview.warnings.some((w) => w.includes('không còn trên cây'))).toBe(true);
+    expect(preview.warnings.some((w) => w.includes('Giám đốc') && w.includes('bỏ qua'))).toBe(true);
+    expect(preview.uniqueTotal).toBe(0);
+  });
+
+  it('người nghỉ việc (formerPeople) không có trong danh sách', () => {
+    const snap = { ...snapshot(), formerPeople: [{ userId: 'nghi', displayName: 'Đã nghỉ' }] };
+    const preview = previewAutoMembers(snap, [{ unitId: KE_TOAN, projectRoleId: 'member', includeChildren: true }]);
+    expect(preview.units[0].members.map((m) => m.userId)).not.toContain('nghi');
+  });
+
+  it('danh bạ lớn (5000 người, 50 phòng ban) tính nhanh', () => {
+    const units = Array.from({ length: 50 }, (_, n) => ({ id: id(1000 + n), name: `PB ${n}`, kind: 'unit' as const, parentId: n > 0 ? id(1000) : undefined }));
+    const people = Array.from({ length: 5000 }, (_, n) => ({
+      userId: `p${n}`,
+      displayName: `Người ${n}`,
+      unitNames: [],
+      orgNodeIds: [units[n % 50].id, ...(n % 50 > 0 ? [id(1000)] : [])],
+    }));
+    const started = Date.now();
+    const preview = previewAutoMembers(
+      { orgNodes: units, people },
+      units.map((u) => ({ unitId: u.id, projectRoleId: 'member', includeChildren: true })),
+    );
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(preview.uniqueTotal).toBe(5000);
+    expect(preview.units.every((u) => u.members.length <= 300)).toBe(true);
+  });
+});
+
+describe('ProjectService.previewAutoUnits', () => {
+  const draft = (...units: Partial<AutoProjectUnit>[]) => ({ units: cfg(...units).units });
+
+  it('chỉ quản trị xem trước được; người thường 403', async () => {
+    const { service } = fixture();
+    await expect(service.previewAutoUnits(actor, draft({}))).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.previewAutoUnits(admin, draft({}))).resolves.toMatchObject({ uniqueTotal: 1 });
+  });
+
+  it('chỉ đọc: không ghi cấu hình hay thành viên', async () => {
+    const { service, calls, saved } = fixture();
+    await service.previewAutoUnits(admin, draft({ includeChildren: true }));
+    expect(calls).toHaveLength(0);
+    expect(saved).toEqual({});
+  });
+
+  it('cấu hình rỗng và dữ liệu hỏng', async () => {
+    const { service } = fixture();
+    expect((await service.previewAutoUnits(admin, { units: [] })).units).toEqual([]);
+    await expect(service.previewAutoUnits(admin, { units: 'x' })).rejects.toThrow('không hợp lệ');
+    await expect(service.previewAutoUnits(admin, { units: [{ unitId: KE_TOAN, projectRoleId: 'owner' }] })).rejects.toThrow('chủ nhiệm');
+  });
+
+  it('danh bạ suy giảm thì báo degraded, không ném lỗi', async () => {
+    const { service } = fixture({ directory: async () => ({ people: [], degraded: true }) });
+    const result = await service.previewAutoUnits(admin, draft({}));
+    expect(result).toMatchObject({ degraded: true, units: [] });
+    expect(result.warnings[0]).toContain('danh bạ');
+  });
+
+  it('vai đã xoá: phòng ban hiện nhưng không dùng được', async () => {
+    const { service } = fixture();
+    const result = await service.previewAutoUnits(admin, draft({ projectRoleId: 'da-xoa' }));
+    expect(result.units[0]).toMatchObject({ usable: false, count: 0 });
+  });
+
+  describe('trùng với applyAutoUnits thật', () => {
+    const both = { userId: 'both', displayName: 'Cả hai', unitNames: [], orgNodeIds: [KE_TOAN, GIAM_DOC] };
+    const many = Array.from({ length: 330 }, (_, n) => ({
+      userId: `u${n}`,
+      displayName: `Người ${String(n).padStart(3, '0')}`,
+      unitNames: [],
+      orgNodeIds: [GIAM_DOC],
+    }));
+    const scenarios: [string, Partial<AutoProjectUnit>[], DirectoryResponse['people']][] = [
+      ['một phòng ban, không gồm con', [{}], []],
+      ['gồm đơn vị con', [{ includeChildren: true }], []],
+      ['trùng nhiều dòng, vai mạnh/yếu', [{ projectRoleId: 'member' }, { unitId: GIAM_DOC, projectRoleId: 'manager' }], [both]],
+      ['hoà vai thì phòng ban trước', [{ unitId: GIAM_DOC, projectRoleId: 'viewer' }, { projectRoleId: 'viewer' }], [both]],
+      ['vượt trần 300', [{ unitId: GIAM_DOC }], many],
+      ['vai đã xoá ở một dòng', [{ projectRoleId: 'da-xoa' }, { unitId: GIAM_DOC }], [both]],
+    ];
+    it.each(scenarios)('%s', async (_name, rows, extra) => {
+      const directory = async () => snapshot(extra);
+      const { service, calls } = fixture({ units: cfg(...rows), directory });
+      const preview = await service.previewAutoUnits(admin, draft(...rows));
+      await service.applyAutoUnits(actor, project);
+      const applied = calls[0]?.members ?? [];
+      // Danh sách thật sự được thêm = những người không bị cắt, với đúng vai áp dụng.
+      const fromPreview = new Map<string, string>();
+      for (const unit of preview.units) {
+        for (const member of unit.members) if (!member.cut) fromPreview.set(member.userId, member.effectiveRoleId);
+      }
+      expect(new Map(applied.map((m) => [m.userId, m.role]))).toEqual(fromPreview);
+      expect(applied).toHaveLength(preview.addedTotal);
+      expect(preview.truncatedCount).toBe(Math.max(0, preview.uniqueTotal - 300));
+    });
   });
 });

@@ -558,6 +558,58 @@ export interface AutoProjectUnit {
   readonly includeChildren: boolean;
 }
 
+/** Số người tối đa trả về cho MỘT phòng ban trong xem trước (kèm `count` thật). */
+export const AUTO_PROJECT_PREVIEW_LIST_MAX = 300;
+
+/** Xem trước cấu hình đang soạn (chưa lưu). Chỉ quản trị gọi được vì có danh sách người. */
+export interface AutoProjectUnitsPreviewRequest {
+  readonly units: readonly AutoProjectUnit[];
+}
+
+export interface AutoProjectPreviewMember {
+  readonly userId: string;
+  readonly name: string;
+  readonly positionTitle?: string;
+  /** Đơn vị trực thuộc của người này (tên, nối bằng dấu phẩy). */
+  readonly orgUnitName?: string;
+  /** Các phòng ban KHÁC trong cấu hình mà người này cũng thuộc. */
+  readonly alsoIn: readonly { readonly unitId: string; readonly name: string }[];
+  /** Vai sẽ được áp thật: vai nhiều quyền hơn trong các phòng ban người này thuộc, hoà thì phòng ban đứng trước. */
+  readonly effectiveRoleId: string;
+  /** Phòng ban cho vai đó. */
+  readonly effectiveFromUnitId: string;
+  /** Bị cắt vì vượt trần số người mỗi dự án: sẽ KHÔNG được thêm. */
+  readonly cut: boolean;
+}
+
+export interface AutoProjectPreviewUnit {
+  readonly unitId: string;
+  readonly name: string;
+  readonly projectRoleId: string;
+  readonly includeChildren: boolean;
+  /** false: bị bỏ qua khi thực thi (ví dụ vai đã bị xoá). */
+  readonly usable: boolean;
+  /** Số người thật của phòng ban (có thể nhiều hơn `members`). */
+  readonly count: number;
+  readonly members: readonly AutoProjectPreviewMember[];
+  readonly listTruncated: boolean;
+}
+
+export interface AutoProjectUnitsPreview {
+  readonly units: readonly AutoProjectPreviewUnit[];
+  /** Số người duy nhất (trước khi áp trần). */
+  readonly uniqueTotal: number;
+  /** Số người thật sự được thêm (sau trần). */
+  readonly addedTotal: number;
+  readonly truncated: boolean;
+  readonly truncatedCount: number;
+  /** Tên (tối đa 20) những người bị cắt. */
+  readonly cutMembers: readonly { readonly userId: string; readonly name: string }[];
+  readonly warnings: readonly string[];
+  /** Không đọc được danh bạ tổ chức nên chưa xem trước được. */
+  readonly degraded?: boolean;
+}
+
 /** Cài đặt đóng hồ sơ dự án (Cài đặt > Đóng hồ sơ dự án). */
 export interface ProjectArchiveSettings {
   /** Tự đóng hồ sơ (đưa vào Lưu trữ) khi mọi công việc của dự án đã hoàn thành hoặc đã huỷ. */

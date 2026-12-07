@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import type {
   AddDependencyRequest,
+  AutoProjectUnitsPreviewRequest,
   ChangeWorkItemStatusRequest,
   CompleteUploadRequest,
   CreateCostEntryRequest,
@@ -237,6 +238,13 @@ export class WorkspaceController {
     @Body() body: SaveProjectArchiveSettingsRequest,
   ) {
     return this.execute(() => this.projects.saveArchiveSettings(this.actor(request), body));
+  }
+
+  /** Xem trước người sẽ được tự thêm theo cấu hình đang soạn (chưa lưu). Chỉ đọc; quản trị mới gọi được. */
+  @Post('project-auto-units/preview')
+  @HttpCode(200)
+  previewProjectAutoUnits(@Req() request: WorkspaceRequest, @Body() body: AutoProjectUnitsPreviewRequest) {
+    return this.execute(() => this.projects.previewAutoUnits(this.actor(request), body));
   }
 
   /** Đóng hồ sơ thủ công: vào Lưu trữ, giữ nguyên trạng thái. */
