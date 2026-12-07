@@ -9,6 +9,7 @@ import type {
   TenantLimitsAdminView,
 } from '@enterprise-platform/contracts-tenancy';
 import type { PlatformSupportContact, SetPlatformSupportContactRequest } from './support-contact-model';
+import type { UsageOverview } from './usage-overview-model';
 import type {
   SaveSystemLimitDefaultsRequest,
   SystemLimitDefaults,
@@ -171,4 +172,8 @@ export function saveTenantContact(tenantId: string, body: SetPlatformSupportCont
 
 export function deleteTenantContact(tenantId: string): Promise<unknown> {
   return request(`${tenantPath(tenantId)}/support-contact`, { method: 'DELETE' }, 'Không bỏ được liên hệ riêng.');
+}
+
+export function fetchUsageOverview(month: string): Promise<UsageOverview> {
+  return request(`/usage-overview?month=${encodeURIComponent(month)}`, undefined, 'Không tải được số liệu tổng hợp.');
 }
