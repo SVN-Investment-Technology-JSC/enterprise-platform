@@ -429,6 +429,13 @@ export interface ProjectSummary extends Project {
    */
   readonly myPermissions?: readonly ProjectPermission[];
   /**
+   * Người gọi có thẩm quyền chủ nhiệm: là chủ nhiệm, hoặc quản trị tenant / quản trị dự án (dù là thành viên với vai khác).
+   * Server tính; dùng để hiện "Chuyển chủ nhiệm" và huỷ hiệu lực việc. Vắng ở server cũ.
+   */
+  readonly myCanOwn?: boolean;
+  /** `myCanOwn` cộng quyền huỷ dự án: hiện "Huỷ dự án" và "Xoá dự án". Vắng ở server cũ. */
+  readonly myCanCancel?: boolean;
+  /**
    * Chỉ có mặt khi người gọi được xem tài chính.
    *
    * Với `member` và `viewer`, trường này **vắng hẳn** khỏi payload — không
