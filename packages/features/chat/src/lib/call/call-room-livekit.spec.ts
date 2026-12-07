@@ -7,6 +7,7 @@ const mockRoom = {
   handlers: new Map<string, (reader: unknown, sender: { identity: string }) => void>(),
   remoteParticipants: new Map<string, unknown>(),
   streamBytes: jest.fn(),
+  localAudio: new Map<string, unknown>(),
 };
 jest.mock('livekit-client', () => ({
   ConnectionState: {},
@@ -16,7 +17,7 @@ jest.mock('livekit-client', () => ({
   VideoPresets: { h180: {}, h360: {}, h540: { resolution: {} } },
   Room: class {
     remoteParticipants = mockRoom.remoteParticipants;
-    localParticipant = { streamBytes: mockRoom.streamBytes };
+    localParticipant = { streamBytes: mockRoom.streamBytes, audioTrackPublications: mockRoom.localAudio };
     on() {
       return this;
     }
@@ -173,5 +174,26 @@ describe('LiveKitCallRoom: gửi tệp', () => {
     mockRoom.streamBytes.mockResolvedValue(writer);
     await expect(room.sendFile({ messageId: 'm', file: new File(['xx'], 'a.txt') }, () => undefined)).rejects.toThrow('đứt');
     expect(writer.close).toHaveBeenCalled();
+  });
+});
+
+describe('LiveKitCallRoom: luồng âm thanh để ghi âm', () => {
+  afterEach(() => {
+    mockRoom.localAudio.clear();
+    mockRoom.remoteParticipants.clear();
+  });
+
+  it('gồm micro đang phát của mình và mọi luồng âm thanh ĐÃ NHẬN của người khác', () => {
+    const t = (id: string, kind = 'audio') => ({ id, kind }) as MediaStreamTrack;
+    mockRoom.localAudio.set('mic', { track: { mediaStreamTrack: t('mic') } });
+    mockRoom.localAudio.set('empty', { track: undefined });
+    mockRoom.remoteParticipants.set('peer', {
+      audioTrackPublications: new Map([
+        ['a', { isSubscribed: true, track: { mediaStreamTrack: t('peer-mic') } }],
+        ['b', { isSubscribed: false, track: { mediaStreamTrack: t('peer-off') } }],
+      ]),
+    });
+    const { room } = setup();
+    expect(room.audioTracks().map((track) => track.id)).toEqual(['mic', 'peer-mic']);
   });
 });

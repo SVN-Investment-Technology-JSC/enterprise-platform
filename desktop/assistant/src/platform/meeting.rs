@@ -147,7 +147,7 @@ impl MeetingWindow {
         });
         if let Err(error) = sent {
             log::warn(&meeting::log_line(&format!("không hỏi được trang họp ({error})"), &self.code));
-            let _ = proxy.send_event(UserEvent::MeetingBusy { token, busy: false });
+            let _ = proxy.send_event(UserEvent::MeetingBusy { token, busy: meeting::Busy::Idle });
         }
     }
 

@@ -89,13 +89,29 @@ pub fn plan_open(current: Option<&str>, requested: &str) -> OpenPlan {
 
 /// Mã JavaScript hỏi trang họp "đang họp không?": phát một sự kiện `beforeunload` GIẢ có thể huỷ. Cửa sổ họp của web chỉ gắn trình nghe này
 /// khi đang ở trong cuộc họp (`call-window.tsx`: nhắc trước khi rời) và gọi `preventDefault`, nên `defaultPrevented` = đang họp. Xem trước
-/// micro/camera, màn lỗi, màn "đã kết thúc" không có trình nghe → không hỏi xác nhận khi đóng. Trả `"1"` hoặc `"0"`.
-pub const BUSY_PROBE_JS: &str = "(function(){try{var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return (e.defaultPrevented||(typeof e.returnValue==='string'&&e.returnValue!==''))?'1':'0';}catch(_){return '0';}})()";
+/// micro/camera, màn lỗi, màn "đã kết thúc" không có trình nghe → không hỏi xác nhận khi đóng. Trang đang ghi âm hoặc còn bản ghi âm chưa lưu
+/// (bản ghi chỉ nằm trong bộ nhớ trang, đóng là mất) gắn `data-ep-recording` lên `<html>` → `"2"`. Trả `"2"`, `"1"` hoặc `"0"`.
+pub const BUSY_PROBE_JS: &str = "(function(){try{var d=document.documentElement;if(d&&d.getAttribute('data-ep-recording'))return '2';var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return (e.defaultPrevented||(typeof e.returnValue==='string'&&e.returnValue!==''))?'1':'0';}catch(_){return '0';}})()";
+
+/// Trang họp trả lời "đang bận gì không?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    /// Không họp (xem trước, đã kết thúc, lỗi): đóng/đổi thoải mái.
+    Idle,
+    /// Đang trong cuộc họp.
+    Meeting,
+    /// Đang ghi âm hoặc còn bản ghi âm chưa lưu (có thể cả khi cuộc họp đã kết thúc): đóng là mất bản ghi.
+    Recording,
+}
 
 /// Đọc kết quả của `BUSY_PROBE_JS` (WebView2 trả chuỗi JSON: `"1"` có kèm ngoặc kép). Không hiểu thì coi là KHÔNG đang họp (không chặn
 /// người dùng đóng cửa sổ vì trang trả lời lạ).
-pub fn parse_probe(result: &str) -> bool {
-    result.trim().trim_matches('"') == "1"
+pub fn parse_probe(result: &str) -> Busy {
+    match result.trim().trim_matches('"') {
+        "2" => Busy::Recording,
+        "1" => Busy::Meeting,
+        _ => Busy::Idle,
+    }
 }
 
 /// Đang chờ trả lời của trang về việc làm gì.
@@ -114,10 +130,14 @@ pub enum Outcome {
     Close,
     /// Đang họp: hỏi "Rời cuộc họp?" rồi mới đóng.
     ConfirmClose,
+    /// Đang ghi âm / còn bản ghi âm chưa lưu: hỏi "Bỏ bản ghi âm?" rồi mới đóng.
+    ConfirmDiscardRecording,
     /// Không đang họp: nạp cuộc họp mới vào chính cửa sổ này.
     Replace(String),
     /// Đang họp: giữ cuộc họp hiện tại, chỉ đưa cửa sổ lên.
     KeepCurrent,
+    /// Còn bản ghi âm chưa lưu: giữ trang hiện tại (để lưu), báo người dùng.
+    KeepRecording,
 }
 
 /// Một lượt hỏi trang (bất đồng bộ: trả lời đến sau qua sự kiện) kèm số hiệu để bỏ câu trả lời cũ.
@@ -142,7 +162,7 @@ impl Probe {
     }
 
     /// Trang trả lời (`busy`). Số hiệu lạ/đã hết hạn thì `None`.
-    pub fn answer(&mut self, token: u64, busy: bool) -> Option<Outcome> {
+    pub fn answer(&mut self, token: u64, busy: Busy) -> Option<Outcome> {
         if self.pending.as_ref().map(|(t, _)| *t) != Some(token) {
             return None;
         }
@@ -151,7 +171,7 @@ impl Probe {
 
     /// Hết giờ chờ (trang treo, chưa tải xong): coi như KHÔNG đang họp để người dùng vẫn đóng/đổi được.
     pub fn expire(&mut self) -> Option<Outcome> {
-        self.pending.take().map(|(_, awaiting)| decide(awaiting, false))
+        self.pending.take().map(|(_, awaiting)| decide(awaiting, Busy::Idle))
     }
 
     /// Cửa sổ họp đã đóng/đổi: bỏ lượt hỏi đang chờ.
@@ -164,12 +184,14 @@ impl Probe {
     }
 }
 
-fn decide(awaiting: Awaiting, busy: bool) -> Outcome {
+fn decide(awaiting: Awaiting, busy: Busy) -> Outcome {
     match (awaiting, busy) {
-        (Awaiting::Close, true) => Outcome::ConfirmClose,
-        (Awaiting::Close, false) => Outcome::Close,
-        (Awaiting::Replace(_), true) => Outcome::KeepCurrent,
-        (Awaiting::Replace(code), false) => Outcome::Replace(code),
+        (Awaiting::Close, Busy::Recording) => Outcome::ConfirmDiscardRecording,
+        (Awaiting::Close, Busy::Meeting) => Outcome::ConfirmClose,
+        (Awaiting::Close, Busy::Idle) => Outcome::Close,
+        (Awaiting::Replace(_), Busy::Recording) => Outcome::KeepRecording,
+        (Awaiting::Replace(_), Busy::Meeting) => Outcome::KeepCurrent,
+        (Awaiting::Replace(code), Busy::Idle) => Outcome::Replace(code),
     }
 }
 
@@ -187,6 +209,11 @@ pub fn log_line(event: &str, code: &str) -> String {
 
 /// Câu hỏi khi đóng cửa sổ lúc đang họp.
 pub const CONFIRM_LEAVE: &str = "Rời cuộc họp?\n\nĐóng cửa sổ này là bạn rời cuộc họp (cuộc họp vẫn tiếp tục với những người còn lại).";
+/// Câu hỏi khi đóng cửa sổ lúc đang ghi âm / còn bản ghi âm chưa lưu (bản ghi chỉ nằm trong bộ nhớ của trang).
+pub const CONFIRM_DISCARD_RECORDING: &str =
+    "Bỏ bản ghi âm?\n\nBạn đang ghi âm hoặc còn bản ghi âm chưa lưu. Đóng cửa sổ này thì bản ghi mất hẳn (và bạn rời cuộc họp nếu đang họp).\n\nChọn Không để quay lại lưu bản ghi.";
+/// Câu báo khi bấm link họp khác lúc còn bản ghi âm chưa lưu.
+pub const RECORDING_NOTICE: &str = "Bạn đang ghi âm hoặc còn bản ghi âm chưa lưu. Hãy dừng ghi và lưu (hoặc bỏ) bản ghi trước khi vào cuộc họp khác.";
 /// Câu báo khi bấm link họp khác lúc đang họp.
 pub const BUSY_NOTICE: &str = "Bạn đang trong một cuộc họp. Hãy rời cuộc họp hiện tại trước khi vào cuộc họp khác.";
 
@@ -271,12 +298,14 @@ mod tests {
 
     #[test]
     fn doc_ket_qua_hoi_trang() {
-        assert!(parse_probe("\"1\""));
-        assert!(parse_probe("1"));
+        assert_eq!(parse_probe("\"1\""), Busy::Meeting);
+        assert_eq!(parse_probe("1"), Busy::Meeting);
+        assert_eq!(parse_probe("\"2\""), Busy::Recording);
         for not_busy in ["\"0\"", "0", "null", "", "\"\"", "true", "\"yes\""] {
-            assert!(!parse_probe(not_busy), "{not_busy:?}");
+            assert_eq!(parse_probe(not_busy), Busy::Idle, "{not_busy:?}");
         }
         assert!(BUSY_PROBE_JS.contains("beforeunload") && BUSY_PROBE_JS.contains("defaultPrevented"));
+        assert!(BUSY_PROBE_JS.contains("data-ep-recording"));
     }
 
     #[test]
@@ -284,10 +313,20 @@ mod tests {
         let mut probe = Probe::default();
         let token = probe.start(Awaiting::Close).expect("hỏi");
         assert!(probe.is_pending());
-        assert_eq!(probe.answer(token, true), Some(Outcome::ConfirmClose));
+        assert_eq!(probe.answer(token, Busy::Meeting), Some(Outcome::ConfirmClose));
         assert!(!probe.is_pending());
         let token = probe.start(Awaiting::Close).unwrap();
-        assert_eq!(probe.answer(token, false), Some(Outcome::Close), "không họp (xem trước, đã kết thúc): đóng luôn");
+        assert_eq!(probe.answer(token, Busy::Idle), Some(Outcome::Close), "không họp (xem trước, đã kết thúc): đóng luôn");
+    }
+
+    #[test]
+    fn con_ban_ghi_am_chua_luu_thi_hoi_truoc_khi_dong_va_khong_vao_hop_khac() {
+        let mut probe = Probe::default();
+        let token = probe.start(Awaiting::Close).unwrap();
+        assert_eq!(probe.answer(token, Busy::Recording), Some(Outcome::ConfirmDiscardRecording), "kể cả khi cuộc họp đã kết thúc");
+        let token = probe.start(Awaiting::Replace("z9y8x7w6v5u4".into())).unwrap();
+        assert_eq!(probe.answer(token, Busy::Recording), Some(Outcome::KeepRecording));
+        assert!(CONFIRM_DISCARD_RECORDING.contains("bản ghi âm"));
     }
 
     #[test]
@@ -296,20 +335,20 @@ mod tests {
         let first = probe.start(Awaiting::Close).unwrap();
         assert_eq!(probe.start(Awaiting::Close), None);
         assert_eq!(probe.start(Awaiting::Replace("z9y8x7w6v5u4".into())), None, "đang chờ đóng: bỏ yêu cầu vào họp khác");
-        assert_eq!(probe.answer(first, false), Some(Outcome::Close));
+        assert_eq!(probe.answer(first, Busy::Idle), Some(Outcome::Close));
     }
 
     #[test]
     fn vao_hop_khac_giu_cuoc_dang_hop_va_thay_cuoc_khong_hop() {
         let mut probe = Probe::default();
         let token = probe.start(Awaiting::Replace("z9y8x7w6v5u4".into())).unwrap();
-        assert_eq!(probe.answer(token, true), Some(Outcome::KeepCurrent));
+        assert_eq!(probe.answer(token, Busy::Meeting), Some(Outcome::KeepCurrent));
         let token = probe.start(Awaiting::Replace("z9y8x7w6v5u4".into())).unwrap();
-        assert_eq!(probe.answer(token, false), Some(Outcome::Replace("z9y8x7w6v5u4".into())));
+        assert_eq!(probe.answer(token, Busy::Idle), Some(Outcome::Replace("z9y8x7w6v5u4".into())));
         // Hai yêu cầu vào họp khác liên tiếp: chỉ hỏi một lần.
         let token = probe.start(Awaiting::Replace("a".repeat(8))).unwrap();
         assert_eq!(probe.start(Awaiting::Replace("b".repeat(8))), None);
-        assert!(probe.answer(token, false).is_some());
+        assert!(probe.answer(token, Busy::Idle).is_some());
     }
 
     #[test]
@@ -317,16 +356,16 @@ mod tests {
         let mut probe = Probe::default();
         let replace = probe.start(Awaiting::Replace("z9y8x7w6v5u4".into())).unwrap();
         let close = probe.start(Awaiting::Close).expect("Đóng thay được");
-        assert_eq!(probe.answer(replace, false), None, "câu trả lời cũ bị bỏ");
-        assert_eq!(probe.answer(close, true), Some(Outcome::ConfirmClose));
+        assert_eq!(probe.answer(replace, Busy::Idle), None, "câu trả lời cũ bị bỏ");
+        assert_eq!(probe.answer(close, Busy::Meeting), Some(Outcome::ConfirmClose));
     }
 
     #[test]
     fn cau_tra_loi_la_hoac_het_gio() {
         let mut probe = Probe::default();
-        assert_eq!(probe.answer(7, true), None, "không có lượt hỏi nào");
+        assert_eq!(probe.answer(7, Busy::Meeting), None, "không có lượt hỏi nào");
         let token = probe.start(Awaiting::Close).unwrap();
-        assert_eq!(probe.answer(token + 1, true), None);
+        assert_eq!(probe.answer(token + 1, Busy::Meeting), None);
         assert!(probe.is_pending(), "số hiệu sai không làm mất lượt hỏi");
         // Hết giờ: trang treo thì vẫn đóng được, không hỏi.
         assert_eq!(probe.expire(), Some(Outcome::Close));

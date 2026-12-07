@@ -8,6 +8,7 @@ import { usePeople } from '../people-directory';
 import { callApi } from './call-api';
 import { meetingApi } from './meeting-api';
 import { CallController, type CallSnapshot } from './call-controller';
+import { browserRecordingDeps } from './call-recorder';
 import { createLiveKitCallRoom } from './call-room';
 import { useRingingPickup } from './call-ringing';
 import {
@@ -172,8 +173,10 @@ export function CallProvider({ me, mode = 'embedded', children }: { readonly me:
         createRoom: createLiveKitCallRoom,
         nameOf,
         inAssistant: isChatHostQuiet() || Boolean(getDesktopHost()),
+        // Trang phân hệ (launcher) không chạy cuộc gọi nên không cần ghi âm.
+        ...(mode !== 'launcher' ? { recording: browserRecordingDeps() } : {}),
       }),
-    [me, nameOf],
+    [me, mode, nameOf],
   );
   useEffect(() => () => controller.dispose(), [controller]);
 

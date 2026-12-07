@@ -191,6 +191,21 @@ export class LiveKitCallRoom implements CallRoom {
     await this.room.localParticipant.publishData(encoder.encode(JSON.stringify(message)), { reliable: true, topic: CALL_CHAT_TOPIC });
   }
 
+  audioTracks(): MediaStreamTrack[] {
+    const tracks: MediaStreamTrack[] = [];
+    const add = (track: MediaStreamTrack | undefined) => {
+      if (track && track.kind === 'audio') tracks.push(track);
+    };
+    // Micro (và âm thanh chia sẻ màn hình) của mình: luồng đang phát; tắt micro thì luồng im (hoặc bị gỡ), người khác vẫn được ghi.
+    for (const publication of this.room.localParticipant.audioTrackPublications.values()) add(publication.track?.mediaStreamTrack);
+    for (const participant of this.room.remoteParticipants.values()) {
+      for (const publication of participant.audioTrackPublications.values()) {
+        if (publication.isSubscribed) add(publication.track?.mediaStreamTrack);
+      }
+    }
+    return tracks;
+  }
+
   async sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void> {
     const { messageId, file } = transfer;
     // `streamBytes` (không phải `sendFile` của LiveKit) vì cần gắn id tin vào thuộc tính của stream để người nhận ghép tệp với tin.

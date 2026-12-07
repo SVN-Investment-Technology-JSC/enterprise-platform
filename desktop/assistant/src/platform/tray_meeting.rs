@@ -129,7 +129,7 @@ impl App {
     }
 
     /// Trang họp trả lời "đang họp không?".
-    pub(super) fn on_meeting_busy(&mut self, token: u64, busy: bool) {
+    pub(super) fn on_meeting_busy(&mut self, token: u64, busy: meeting::Busy) {
         if let Some(outcome) = self.meeting_probe.answer(token, busy) {
             self.meeting_probe_deadline = None;
             self.apply_meeting_outcome(outcome);
@@ -147,6 +147,22 @@ impl App {
                 } else {
                     log::info(&meeting::log_line("người dùng chọn ở lại cuộc họp", &code));
                 }
+            }
+            Outcome::ConfirmDiscardRecording => {
+                let owner = self.meeting.as_ref().map(|window| window.hwnd());
+                if dialogs::confirm(owner, meeting::CONFIRM_DISCARD_RECORDING) {
+                    self.close_meeting("bỏ bản ghi âm chưa lưu và đóng cửa sổ");
+                } else {
+                    log::info(&meeting::log_line("người dùng giữ cửa sổ để lưu bản ghi âm", &code));
+                    if let Some(window) = &self.meeting {
+                        window.show();
+                    }
+                }
+            }
+            Outcome::KeepRecording => {
+                log::info(&meeting::log_line("còn bản ghi âm chưa lưu: không vào cuộc họp khác", &code));
+                let owner = self.meeting.as_ref().map(|window| window.hwnd());
+                dialogs::info(owner, meeting::RECORDING_NOTICE);
             }
             Outcome::Replace(next) => {
                 if let Some(window) = &mut self.meeting {
