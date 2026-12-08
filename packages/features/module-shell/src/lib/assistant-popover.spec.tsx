@@ -121,6 +121,27 @@ describe('askAssistantFile', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('dừng thì huỷ luôn yêu cầu đang gửi (AbortController), kể cả lượt hỏi lại', async () => {
+    fetchMock.mockImplementation(() => new Promise<Response>(() => undefined));
+    const onReply = jest.fn();
+    const stop = askAssistantFile(PATH, file, onReply);
+    await pass(0);
+    const signal = fetchMock.mock.calls[0][1]?.signal as AbortSignal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(false);
+    stop();
+    expect(signal.aborted).toBe(true);
+
+    answer(PENDING);
+    fetchMock.mockClear();
+    const again = askAssistantFile(PATH, file, onReply);
+    await pass(4000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    again();
+    expect((fetchMock.mock.calls[1][1]?.signal as AbortSignal).aborted).toBe(true);
+    expect(onReply).not.toHaveBeenCalled();
+  });
+
   it('dừng thì không hỏi lại và không báo gì', async () => {
     answer(PENDING, READY);
     const onReply = jest.fn();

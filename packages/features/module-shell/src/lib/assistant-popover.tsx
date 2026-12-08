@@ -71,7 +71,8 @@ async function send(path: string, init: RequestInit): Promise<unknown> {
 /**
  * Gửi thẳng một tệp chưa lưu cho Trợ lý đọc (`POST /api/assistant/v1/{path}/upload`, multipart, trường `file`), đang đọc thì
  * hỏi lại bằng `{ ref }` ở `POST /api/assistant/v1/{path}`. Không ghi gì vào phân hệ. Lỗi, phản hồi sai khung, đang đọc mà
- * không có `ref`, hay quá `giveUpMs` đều thành `unavailable`; tệp không bao giờ gửi lại. Trả về hàm dừng.
+ * không có `ref`, hay quá `giveUpMs` đều thành `unavailable`; tệp không bao giờ gửi lại. Trả về hàm dừng: huỷ yêu cầu đang
+ * gửi và không báo gì nữa.
  */
 export function askAssistantFile<TReply extends AssistantExtractResponse = AssistantExtractResponse>(
   path: string,
@@ -82,6 +83,8 @@ export function askAssistantFile<TReply extends AssistantExtractResponse = Assis
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ref: string | undefined;
+  // Dừng (gỡ tệp, lưu phiếu, rời form) thì huỷ luôn yêu cầu đang gửi, không chỉ bỏ câu trả lời.
+  const abort = new AbortController();
   const deadline = Date.now() + (options.giveUpMs ?? FILE_GIVE_UP_MS);
   const finish = (reply: Exclude<TReply, { status: 'pending' }> | typeof UNAVAILABLE) => {
     if (active) onReply(reply);
@@ -103,16 +106,21 @@ export function askAssistantFile<TReply extends AssistantExtractResponse = Assis
       return;
     }
     timer = setTimeout(() => {
-      void send(path, { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref: known }) }).then(handle);
+      void send(path, {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ref: known }),
+        signal: abort.signal,
+      }).then(handle);
     }, wait);
   };
   const form = new FormData();
   form.append('file', file, file instanceof File ? file.name : 'file');
   // Không đặt content-type: trình duyệt tự ghi boundary của multipart.
-  void send(`${path}/upload`, { body: form }).then(handle);
+  void send(`${path}/upload`, { body: form, signal: abort.signal }).then(handle);
   return () => {
     active = false;
     clearTimeout(timer);
+    abort.abort();
   };
 }
 
