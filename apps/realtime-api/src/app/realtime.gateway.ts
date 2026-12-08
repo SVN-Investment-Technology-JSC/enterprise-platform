@@ -25,10 +25,12 @@ import {
 import type { Server, Socket } from 'socket.io';
 import {
   ASSISTANT_NOTICE_EVENT,
+  ASSISTANT_NOTICE_REMOVED_EVENT,
   ASSISTANT_REVOKED_EVENT,
   assistantDeviceRoom,
   assistantRoom,
   type AssistantNotice,
+  type AssistantNoticeRemoval,
 } from './realtime-assistant';
 import { RealtimeChatTyping } from './realtime-chat-typing';
 import { RealtimeCalls } from './realtime-calls';
@@ -284,6 +286,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const offset = await this.publishClusterEvent(room, ASSISTANT_NOTICE_EVENT, notice);
     this.metrics.deliveryPublished(ASSISTANT_NOTICE_EVENT, notice.occurredAt);
     this.server.local.to(room).emit(ASSISTANT_NOTICE_EVENT, notice, offset);
+  }
+
+  /** Báo mọi máy trợ lý của người dùng gỡ các mục thông báo đã bị xoá khỏi chuông (kể cả các replica khác qua Redis Streams). */
+  async emitAssistantNoticeRemoved(tenantId: string, userId: string, removal: AssistantNoticeRemoval): Promise<void> {
+    if (!this.server) throw new Error('Realtime gateway is not ready.');
+    const room = assistantRoom(tenantId, userId);
+    const offset = await this.publishClusterEvent(room, ASSISTANT_NOTICE_REMOVED_EVENT, removal);
+    this.metrics.deliveryPublished(ASSISTANT_NOTICE_REMOVED_EVENT, removal.occurredAt);
+    this.server.local.to(room).emit(ASSISTANT_NOTICE_REMOVED_EVENT, removal, offset);
   }
 
   /**

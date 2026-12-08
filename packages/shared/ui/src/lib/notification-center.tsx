@@ -926,11 +926,14 @@ function applyRealtimeEvent(state: NotificationState, event: RealtimeEventEnvelo
   }
   if (event.event === 'notification.summary-updated') {
     const summary = summaryFromEvent(event);
+    // Thông báo bị xoá vì việc đã xong: dòng biến mất ngay, không chờ tải lại trang đầu.
+    const removed = new Set(removedIdsFromEvent(event));
+    const remaining = removed.size > 0 ? state.notifications.filter((item) => !removed.has(item.id)) : state.notifications;
     return {
       ...state,
       notifications: summary?.unreadCount === 0
-        ? state.notifications.map((item) => item.readAt ? item : { ...item, readAt: event.occurredAt })
-        : state.notifications,
+        ? remaining.map((item) => item.readAt ? item : { ...item, readAt: event.occurredAt })
+        : remaining,
       unreadCount: summary?.unreadCount ?? state.unreadCount,
       lastSequence: event.sequence,
     };
@@ -1030,6 +1033,11 @@ function summaryFromEvent(event: RealtimeEventEnvelope): NotificationSummary | u
     return undefined;
   }
   return summary as unknown as NotificationSummary;
+}
+
+function removedIdsFromEvent(event: RealtimeEventEnvelope): string[] {
+  const ids = eventData(event).removedNotificationIds;
+  return Array.isArray(ids) ? ids.filter((item): item is string => typeof item === 'string') : [];
 }
 
 function eventData(event: RealtimeEventEnvelope): Record<string, unknown> {

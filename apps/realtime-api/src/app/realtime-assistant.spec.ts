@@ -9,9 +9,11 @@ import {
   draftsFromBell,
   draftsFromChat,
   draftsFromWorkChat,
+  removalsFromBell,
   safeLink,
   stableUuid,
   type AssistantNotice,
+  type AssistantNoticeRemoval,
   type DraftNotice,
 } from './realtime-assistant';
 import { RealtimeGateway, RealtimeOriginPolicy, sessionRoom, tenantRoom, userRoom } from './realtime.gateway';
@@ -346,5 +348,92 @@ describe('RealtimeGateway: máy của trợ lý', () => {
     await gateway.emitAssistantNotice(TENANT, U1, notice);
     expect(to).toHaveBeenCalledWith(assistantRoom(TENANT, U1));
     expect(emit).toHaveBeenCalledWith('assistant.notice', notice, 'offset-1');
+  });
+
+  it('báo gỡ thông báo đã bị xoá vào đúng phòng trợ lý của người dùng', async () => {
+    const { gateway } = build(jest.fn());
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    gateway.server = { local: { to }, of: () => ({ name: '/', adapter: { uid: 'u', doPublish: jest.fn().mockResolvedValue('offset-2') } }) } as never;
+    const removal: AssistantNoticeRemoval = { ids: [stableUuid('n:rec-1')], occurredAt: '2026-12-03T10:00:00.000Z' };
+    await gateway.emitAssistantNoticeRemoved(TENANT, U1, removal);
+    expect(to).toHaveBeenCalledWith(assistantRoom(TENANT, U1));
+    expect(emit).toHaveBeenCalledWith('assistant.notice.removed', removal, 'offset-2');
+  });
+});
+
+describe('thông báo chuông bị xoá vì việc đã xong → trợ lý', () => {
+  const REC_A = '33333333-3333-4333-8333-333333333333';
+  const REC_B = '44444444-4444-4444-8444-444444444444';
+  const removedBell = (removedNotificationIds: unknown, userId = U1) =>
+    event('notification.delivery.v1', {
+      id: 'env-removed',
+      event: 'notification.summary-updated',
+      version: 1,
+      tenantId: TENANT,
+      userId,
+      sequence: 8,
+      occurredAt: '2026-12-03T10:00:02.000Z',
+      data: { summary: { unreadCount: 1, lastSequence: 8 }, removedNotificationIds },
+    });
+
+  it('chỉ nhận sự kiện tổng hợp CÓ id thông báo bị xoá; id hỏng bị bỏ, id trùng gộp lại', () => {
+    expect(removalsFromBell(removedBell([REC_A, REC_A, REC_B, 'không-phải-uuid', 7]))).toEqual({ userId: U1, sourceIds: [REC_A, REC_B] });
+    expect(removalsFromBell(removedBell([]))).toBeUndefined();
+    expect(removalsFromBell(removedBell('x'))).toBeUndefined();
+    // Sự kiện tổng hợp thường (đọc hết, hết hạn) không có danh sách: không báo gỡ gì.
+    expect(removalsFromBell(removedBell(undefined))).toBeUndefined();
+    expect(removalsFromBell(bell())).toBeUndefined();
+  });
+
+  function build(devices: string[] = [U1]) {
+    const removedFromInbox: Array<{ userId: string; sourceIds: readonly string[] }> = [];
+    const emitted: Array<{ userId: string; removal: AssistantNoticeRemoval }> = [];
+    const delivery = new RealtimeAssistantDelivery({
+      deviceUsers: jest.fn().mockResolvedValue(new Set(devices)),
+      inbox: {
+        add: async () => true,
+        removeBySource: async (_tenant: string, userId: string, sourceIds: readonly string[]) => {
+          removedFromInbox.push({ userId, sourceIds });
+          return sourceIds.length;
+        },
+      },
+      webOnline: async () => false,
+      emit: async () => undefined,
+      emitRemoved: async (_tenant, userId, removal) => void emitted.push({ userId, removal }),
+      actorName: async () => 'Người gửi',
+      log: jest.fn(),
+    });
+    return { delivery, removedFromInbox, emitted };
+  }
+
+  it('xoá bản sao trong hộp rồi báo mọi máy gỡ đúng các mã đã giao (uuid ổn định của mã chuông)', async () => {
+    const { delivery, removedFromInbox, emitted } = build();
+    await delivery.handle(removedBell([REC_A, REC_B]));
+    expect(removedFromInbox).toEqual([{ userId: U1, sourceIds: [REC_A, REC_B] }]);
+    expect(emitted).toEqual([
+      { userId: U1, removal: { ids: [stableUuid(`n:${REC_A}`), stableUuid(`n:${REC_B}`)], occurredAt: '2026-12-03T10:00:00.000Z' } },
+    ]);
+  });
+
+  it('người không có máy liên kết thì bỏ qua; nhận lại sự kiện vẫn êm (lỗi bị nuốt)', async () => {
+    const none = build([U2]);
+    await none.delivery.handle(removedBell([REC_A]));
+    expect(none.removedFromInbox).toEqual([]);
+    expect(none.emitted).toEqual([]);
+    const failing = build();
+    const failingDeps = new RealtimeAssistantDelivery({
+      deviceUsers: jest.fn().mockResolvedValue(new Set([U1])),
+      inbox: { add: async () => true, removeBySource: async () => Promise.reject(new Error('db down')) },
+      webOnline: async () => false,
+      emit: async () => undefined,
+      emitRemoved: jest.fn(),
+      actorName: async () => 'x',
+      log: jest.fn(),
+    });
+    await expect(failingDeps.handle(removedBell([REC_A]))).resolves.toBeUndefined();
+    await failing.delivery.handle(removedBell([REC_A]));
+    await failing.delivery.handle(removedBell([REC_A]));
+    expect(failing.emitted).toHaveLength(2);
   });
 });

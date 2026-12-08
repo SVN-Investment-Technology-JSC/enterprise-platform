@@ -253,6 +253,7 @@ function allowedOrigins(): readonly string[] {
             inbox,
             webOnline: (tenantId, userId) => presence.isOnline(tenantId, userId),
             emit: (tenantId, userId, notice) => gateway.emitAssistantNotice(tenantId, userId, notice),
+            emitRemoved: (tenantId, userId, removal) => gateway.emitAssistantNoticeRemoved(tenantId, userId, removal),
             actorName: async (tenantId, userId) => {
               try {
                 const pool = await stores.poolFor(tenantId);
