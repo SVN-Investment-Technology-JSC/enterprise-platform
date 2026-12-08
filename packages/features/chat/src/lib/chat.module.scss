@@ -3938,16 +3938,27 @@ div.sharedRow {
 .workGroupHead {
   font-weight: 500;
 }
-.workGroupIcon {
-  width: 12px;
-  height: 12px;
-  vertical-align: -1px;
+/* Tên dự án, tên việc con và dòng xem trước được xuống dòng (tối đa 2 dòng) thay vì cắt một dòng; tooltip có đủ chữ. */
+.workGroup .itemTop {
+  align-items: flex-start;
 }
-.workGroupChevron {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  color: $muted;
+.workGroup .itemName,
+.workGroup .itemSub {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: normal;
+}
+.workGroup .itemSub {
+  flex: 1;
+  min-width: 0;
+}
+.workGroup .itemTime {
+  white-space: nowrap;
 }
 .workGroupBody {
   margin-left: 14px;

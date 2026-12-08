@@ -240,7 +240,7 @@ describe('Trao đổi công việc không có tên gợi nhớ', () => {
     fireEvent.click((await screen.findByText(/DA-1 ·/)).closest('button') as HTMLElement);
     fireEvent.contextMenu((await screen.findByText('CV045 · Thanh toán vé máy bay')).closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
     expect(screen.queryByRole('menuitem', { name: 'Đổi tên gợi nhớ' })).toBeNull();
-    expect(screen.getByRole('menuitem', { name: 'Xem chi tiết' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Xem chi tiết công việc' })).toBeTruthy();
     expect(mockSetAlias).not.toHaveBeenCalled();
   });
 });

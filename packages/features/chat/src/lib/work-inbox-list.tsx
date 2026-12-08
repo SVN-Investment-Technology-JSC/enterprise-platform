@@ -1,14 +1,14 @@
 'use client';
 
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { AtSign, BellOff, Briefcase, CheckCheck, ChevronDown, ChevronRight, ExternalLink, FolderOpen, MessagesSquare, Pin } from 'lucide-react';
+import { AtSign, BellOff, Briefcase, CheckCheck, ChevronDown, ChevronRight, ExternalLink, FolderOpen, Pin } from 'lucide-react';
 import { ChatSearchBox } from './chat-search-box';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { shortTime } from './chat-model';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
 import { DeleteConversationDialog } from './conversation-dialogs';
-import { applyPrefs, conversationMenuItems, isMutedNow, muteNote, showsUnread, type PrefsPatch } from './conversation-prefs';
+import { applyPrefs, conversationMenuItems, isMutedNow, MUTE_CHOICES, muteNote, muteUntil, showsUnread, type MenuItemSpec, type PrefsPatch } from './conversation-prefs';
 import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
 import { useDraftTexts } from './chat-draft-react';
 import { ConversationRow } from './conversation-row';
@@ -122,7 +122,9 @@ export function WorkInboxList() {
       muted: isMutedNow(item),
       muteNote: muteNote(item),
       canAddToGroup: false,
-      onOpenDetail: () => window.open(workItemUrl(item), '_blank', 'noopener,noreferrer'),
+      // Công việc con: trong trợ lý mở cửa sổ chi tiết (cùng cơ chế nút ↗); trên web mở trang ở tab mới. Kênh chung: trang dự án.
+      detailLabel: item.kind === 'project' ? 'Xem chi tiết dự án' : 'Xem chi tiết công việc',
+      onOpenDetail: () => (detail && item.kind !== 'project' ? detail.open(item.workItemId) : window.open(workItemUrl(item), '_blank', 'noopener,noreferrer')),
       canDelete: true,
       onPin: (pinned) => patch(item, { pinned }),
       onMarkUnread: (unread) => {
@@ -154,16 +156,35 @@ export function WorkInboxList() {
       }
     }
   };
-  const buildGroupMenu = (group: WorkInboxGroup) => [
-    {
-      id: 'open-detail',
-      label: 'Xem chi tiết dự án',
-      onSelect: () => window.open(workItemUrl({ kind: 'project', projectId: group.projectId, workItemId: group.projectId }), '_blank', 'noopener,noreferrer'),
-    },
-    ...(group.unread > 0 || group.unreadMentions > 0 || group.markedUnread
-      ? [{ id: 'read-project', label: 'Đánh dấu đã đọc cả dự án', onSelect: () => readProject(group) }]
-      : []),
-  ];
+  /** Menu của DỰ ÁN (chỉ dòng dự án): tuỳ chọn áp lên mọi kênh trong dự án; menu của công việc là `buildMenu`. */
+  const buildGroupMenu = (group: WorkInboxGroup): MenuItemSpec[] => {
+    const channels = channelsOf(group);
+    const pinned = channels.some((channel) => channel.pinnedAt);
+    const hasUnreadChannel = group.unread > 0 || group.unreadMentions > 0 || group.markedUnread;
+    const items: MenuItemSpec[] = [
+      {
+        id: 'open-detail',
+        label: 'Xem chi tiết dự án',
+        onSelect: () => window.open(workItemUrl({ kind: 'project', projectId: group.projectId, workItemId: group.projectId }), '_blank', 'noopener,noreferrer'),
+      },
+      { id: 'pin', label: pinned ? 'Bỏ ghim dự án' : 'Ghim dự án', onSelect: () => channels.filter((channel) => Boolean(channel.pinnedAt) === pinned).forEach((channel) => patch(channel, { pinned: !pinned })) },
+    ];
+    if (hasUnreadChannel) items.push({ id: 'read-project', label: 'Đánh dấu đã đọc cả dự án', onSelect: () => readProject(group) });
+    items.push(
+      group.muted
+        ? { id: 'unmute', label: 'Bật thông báo dự án', onSelect: () => channels.filter((channel) => channel.muted).forEach((channel) => patch(channel, { muted: false })) }
+        : {
+            id: 'mute',
+            label: 'Tắt thông báo dự án',
+            children: MUTE_CHOICES.map((choice) => ({
+              id: `mute-${choice.id}`,
+              label: choice.label,
+              onSelect: () => channels.filter((channel) => !channel.muted).forEach((channel) => patch(channel, { muted: true, mutedUntil: muteUntil(choice.id) })),
+            })),
+          },
+    );
+    return items;
+  };
 
   const renderChannel = (item: WorkInboxItem, nested: boolean) => {
     const active = item.workItemId === activeWorkId;
@@ -215,7 +236,9 @@ export function WorkInboxList() {
             )}
           </span>
           <span className={styles.itemTop}>
-            <span className={styles.itemSub}>{draft !== undefined ? draftPreviewText(draft) : previewOf(item, nameOf, me.userId)}</span>
+            <span className={styles.itemSub} title={draft !== undefined ? draftPreviewText(draft) : previewOf(item, nameOf, me.userId)}>
+              {draft !== undefined ? draftPreviewText(draft) : previewOf(item, nameOf, me.userId)}
+            </span>
             <span className={styles.itemBadges}>
               {item.unreadMentions > 0 ? (
                 <span className={styles.mentionBadge} aria-label="Có người nhắc đến bạn">
@@ -311,7 +334,27 @@ export function WorkInboxList() {
                 label={`${group.projectCode} ${group.projectName}`}
                 active={false}
                 className={[styles.item, styles.workGroupHead, groupUnread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
-                onOpen={() => toggle(group.projectId)}
+                // Bấm dòng dự án: bung danh sách công việc con và mở luôn "Trao đổi chung"; thu lại bằng mũi tên bên phải.
+                onOpen={() => {
+                  setExpanded((current) => (current.has(group.projectId) ? current : new Set(current).add(group.projectId)));
+                  if (group.general) setActiveWorkId(group.general.workItemId);
+                }}
+                rowClassName={styles.itemRowDetail}
+                trailing={
+                  <button
+                    type="button"
+                    className={styles.itemDetail}
+                    aria-label={open ? 'Thu gọn dự án' : 'Bung dự án'}
+                    aria-expanded={open}
+                    title={open ? 'Thu gọn' : 'Bung'}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggle(group.projectId);
+                    }}
+                  >
+                    {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+                  </button>
+                }
                 buildMenu={() => buildGroupMenu(group)}
               >
                 <span className={styles.workAvatar} aria-hidden="true">
@@ -325,8 +368,8 @@ export function WorkInboxList() {
                     <span className={styles.itemTime}>{shortTime(group.lastMessageAt)}</span>
                   </span>
                   <span className={styles.itemTop}>
-                    <span className={styles.itemSub}>
-                      <MessagesSquare aria-hidden="true" className={styles.workGroupIcon} /> {group.channelCount} trao đổi · {preview.from}: {preview.text}
+                    <span className={styles.itemSub} title={`${group.channelCount} trao đổi · ${preview.from}: ${preview.text}`}>
+                      {group.channelCount} trao đổi · {preview.from}: {preview.text}
                     </span>
                     <span className={styles.itemBadges}>
                       {group.unreadMentions > 0 ? (
@@ -343,7 +386,6 @@ export function WorkInboxList() {
                       ) : group.markedUnread ? (
                         <span className={styles.unreadDot} role="img" aria-label="Đã đánh dấu chưa đọc" />
                       ) : null}
-                      {open ? <ChevronDown aria-hidden="true" className={styles.workGroupChevron} /> : <ChevronRight aria-hidden="true" className={styles.workGroupChevron} />}
                     </span>
                   </span>
                 </span>

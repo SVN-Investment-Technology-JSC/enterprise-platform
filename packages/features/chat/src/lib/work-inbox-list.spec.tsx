@@ -85,7 +85,7 @@ async function mount() {
 /** Bung mọi dự án đang hiện (mặc định thu gọn). */
 function expandAll() {
   for (const group of document.querySelectorAll<HTMLElement>('[data-project-id]:not([data-open])')) {
-    fireEvent.click(group.querySelector('button') as HTMLElement);
+    fireEvent.click(within(group).getByRole('button', { name: 'Bung dự án' }));
   }
 }
 
@@ -216,11 +216,66 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect((screen.getByText('DA-1 · Kho vận').closest('button') as HTMLElement).className).not.toContain('itemUnread');
     fireEvent.click(head);
     expect(screen.getByText('CV045 · Thanh toán')).toBeTruthy();
-    expect(mockSetActive).not.toHaveBeenCalled();
-    fireEvent.click(head);
+    // Bấm dòng dự án bung luôn; mũi tên bên phải chỉ để thu lại / bung.
+    const group = document.querySelector('[data-project-id="pa"]') as HTMLElement;
+    fireEvent.click(within(group).getByRole('button', { name: 'Thu gọn dự án' }));
     expect(screen.queryByText('CV045 · Thanh toán')).toBeNull();
+    expect(mockSetActive).not.toHaveBeenCalled();
+    fireEvent.click(within(group).getByRole('button', { name: 'Bung dự án' }));
+    expect(screen.getByText('CV045 · Thanh toán')).toBeTruthy();
+    fireEvent.click(within(group).getByRole('button', { name: 'Thu gọn dự án' }));
     fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'kho' } });
     expect(await screen.findByText('CV300 · Kho')).toBeTruthy();
+  });
+
+  it('bấm dòng dự án bung và mở luôn "Trao đổi chung" của dự án', async () => {
+    mockItems = [
+      make({ channelId: 'cp', kind: 'project', workItemId: 'pa', projectId: 'pa', workItemCode: '', workItemTitle: 'Trao đổi chung', projectName: 'Tư vấn PPA' }),
+      make({ channelId: 'c1', workItemId: 'w1', projectId: 'pa', workItemCode: 'CV045', workItemTitle: 'Thanh toán' }),
+    ];
+    render(<WorkInboxList />);
+    await waitFor(() => expect(screen.queryByText('Đang tải…')).toBeNull());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.click(screen.getByText('DA-1 · Tư vấn PPA'));
+    expect(mockSetActive).toHaveBeenCalledWith('pa');
+    expect(screen.getByText('CV045 · Thanh toán')).toBeTruthy();
+    // Bấm lần nữa không thu lại (chỉ mũi tên thu lại).
+    fireEvent.click(screen.getByText('DA-1 · Tư vấn PPA'));
+    expect(screen.getByText('CV045 · Thanh toán')).toBeTruthy();
+  });
+
+  it('chuột phải TÁCH THEO CẤP: dòng dự án chỉ có menu dự án, dòng công việc chỉ có menu công việc; ↗ cùng cơ chế', async () => {
+    mockWorkDetail = { openIds: new Set(), open: mockOpenDetail };
+    mockItems = [make({ channelId: 'c1', workItemId: 'w1', projectId: 'pa', workItemCode: 'CV045', workItemTitle: 'Thanh toán', unread: 2 })];
+    await mount();
+    const menu = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
+    fireEvent.contextMenu(screen.getByText('DA-1 · Dự án A').closest('[role="listitem"]') as HTMLElement, { clientX: 1, clientY: 1 });
+    expect(menu()).toEqual(['Xem chi tiết dự án', 'Ghim dự án', 'Đánh dấu đã đọc cả dự án', 'Tắt thông báo dự án']);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.contextMenu(screen.getByText('CV045 · Thanh toán').closest('[role="listitem"]') as HTMLElement, { clientX: 1, clientY: 1 });
+    expect(menu()).toEqual(['Xem chi tiết công việc', 'Ghim hội thoại', 'Đánh dấu đã đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết công việc' }));
+    expect(mockOpenDetail).toHaveBeenCalledWith('w1');
+  });
+
+  it('menu dự án: ghim, tắt thông báo, bật lại áp lên mọi kênh của dự án', async () => {
+    mockItems = [
+      make({ channelId: 'c1', workItemId: 'w1', projectId: 'pa', workItemCode: 'CV1', workItemTitle: 'A' }),
+      make({ channelId: 'c2', workItemId: 'w2', projectId: 'pa', workItemCode: 'CV2', workItemTitle: 'B' }),
+    ];
+    await mount();
+    const head = () => screen.getByText('DA-1 · Dự án A').closest('[role="listitem"]') as HTMLElement;
+    fireEvent.contextMenu(head(), { clientX: 1, clientY: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ghim dự án' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('w1', { pinned: true });
+    expect(mockSetPrefs).toHaveBeenCalledWith('w2', { pinned: true });
+    fireEvent.contextMenu(head(), { clientX: 1, clientY: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo dự án' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('w2', { muted: true, mutedUntil: null });
+    fireEvent.contextMenu(head(), { clientX: 1, clientY: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Bật thông báo dự án' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('w1', { muted: false });
   });
 
   it('đọc một công việc con thì tổng của dự án giảm theo; "Đánh dấu đã đọc cả dự án" đọc hết kênh chưa đọc', async () => {
@@ -258,7 +313,7 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
   it('chuột phải mở menu đủ 6 mục (Xem chi tiết ở đầu; không có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
     await mount();
     openMenu('CV292 · Tạm ứng dầu');
-    expect(names()).toEqual(['Xem chi tiết', 'Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    expect(names()).toEqual(['Xem chi tiết công việc', 'Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });
 
   it('nút "…" cũng mở menu và không mở luồng', async () => {
@@ -399,10 +454,10 @@ describe('WorkInboxList: cuộn vô hạn, tìm kiếm và lọc', () => {
     await mount();
     expect(screen.queryByRole('link', { name: /Xem chi tiết/ })).toBeNull();
     fireEvent.contextMenu(screen.getByText('CV045 · Thanh toán vé máy bay').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết công việc' }));
     expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p1#projects/work-item/w1', '_blank', 'noopener,noreferrer');
     fireEvent.contextMenu(screen.getByText('Trao đổi chung').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết dự án' }));
     expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p9', '_blank', 'noopener,noreferrer');
     expect(mockSetActive).not.toHaveBeenCalled();
     open.mockRestore();
