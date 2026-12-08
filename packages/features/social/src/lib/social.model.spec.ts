@@ -255,6 +255,7 @@ describe('parseSocialPath', () => {
     expect(parseSocialPath('/scheduled')).toEqual({ name: 'scheduled' });
     expect(parseSocialPath('/profile/u1')).toEqual({ name: 'profile', userId: 'u1' });
     expect(parseSocialPath('/birthday')).toEqual({ name: 'birthday' });
+    expect(parseSocialPath('/modules/social/directory')).toEqual({ name: 'directory' });
     expect(parseSocialPath('/posts/p1')).toEqual({ name: 'post', postId: 'p1', commentId: undefined });
     expect(parseSocialPath('/posts/p1/comments/c9')).toEqual({ name: 'post', postId: 'p1', commentId: 'c9' });
   });
@@ -295,6 +296,7 @@ describe('buildSocialPath và socialHref', () => {
       '/posts/p1',
       '/posts/p1/comments/c9',
       '/birthday',
+      '/directory',
     ];
     for (const path of paths) {
       const [pathname, query = ''] = path.split('?');
@@ -361,6 +363,11 @@ describe('visibleTabs', () => {
     expect(ids(visibleTabs([], undefined))).toEqual(['feed', 'wall', 'groups', 'scheduled']);
   });
 
+  it('có quyền xem danh bạ thì thêm thẻ Danh bạ giữa Nhóm và Hẹn giờ; không có thì không hiện', () => {
+    expect(ids(visibleTabs([], undefined, true))).toEqual(['feed', 'wall', 'groups', 'directory', 'scheduled']);
+    expect(ids(visibleTabs([], undefined, false))).not.toContain('directory');
+  });
+
   it('thứ tự và nhãn: Bảng tin, Tường công ty, Bài viết chờ duyệt, Nhóm thảo luận, Bài viết hẹn giờ', () => {
     const tabs = visibleTabs(['social.post.moderate'], counts({}));
     expect(tabs.map((tab) => tab.label)).toEqual([
@@ -386,6 +393,10 @@ describe('visibleTabs', () => {
 });
 
 describe('tabForRoute', () => {
+  it('tuyến danh bạ sáng thẻ Danh bạ', () => {
+    expect(tabForRoute({ name: 'directory' })).toBe('directory');
+  });
+
   it('nhóm và liên kết bài thuộc thẻ cha; hồ sơ, tìm kiếm không thuộc thẻ nào', () => {
     expect(tabForRoute(parseSocialRoute('#groups/g1'))).toBe('groups');
     expect(tabForRoute(parseSocialRoute('#posts/p1'))).toBe('feed');

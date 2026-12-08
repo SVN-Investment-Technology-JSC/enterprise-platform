@@ -24,6 +24,7 @@ describe('SOCIAL_ROUTES', () => {
     expect(SOCIAL_ROUTES.post('p1')).toBe('/modules/social/posts/p1');
     expect(SOCIAL_ROUTES.post('p1', 'c1')).toBe('/modules/social/posts/p1/comments/c1');
     expect(SOCIAL_ROUTES.birthday()).toBe('/modules/social/birthday');
+    expect(SOCIAL_ROUTES.directory()).toBe('/modules/social/directory');
   });
 });
 
@@ -46,6 +47,7 @@ describe('parseSocialPath', () => {
     { name: 'post', postId: 'p1' },
     { name: 'post', postId: 'p1', commentId: 'c1' },
     { name: 'birthday' },
+    { name: 'directory' },
   ];
 
   it.each(targets.map((target) => [buildSocialPath(target), target] as const))('khứ hồi %s', (path, target) => {

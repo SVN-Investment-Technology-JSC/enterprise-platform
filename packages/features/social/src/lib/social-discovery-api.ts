@@ -1,5 +1,7 @@
 import type {
   SocialBirthdaysUpcoming,
+  SocialDirectory,
+  SocialDirectoryResponse,
   SocialBirthdaysUpcomingQuery,
   SocialFeedPage,
   SocialGroupPage,
@@ -36,3 +38,7 @@ export const loadMyGroupOptions = async () =>
 export const loadBirthdaysUpcoming = (query: SocialBirthdaysUpcomingQuery = {}) =>
   request<SocialBirthdaysUpcoming>(`/birthdays/upcoming${toQueryString({ months: query.months, q: query.q })}`, NO_STORE);
 
+
+/** Danh bạ nhân viên (trang `/directory`): cả danh sách một lần, lọc và tìm ở phía trình duyệt. */
+export const loadDirectory = async (): Promise<SocialDirectory> =>
+  (await request<SocialDirectoryResponse>('/directory', NO_STORE)).data;

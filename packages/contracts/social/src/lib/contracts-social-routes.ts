@@ -31,7 +31,8 @@ export type SocialRouteTarget =
   | { readonly name: 'profile'; readonly userId: string }
   | { readonly name: 'search'; readonly query: string }
   | { readonly name: 'post'; readonly postId: string; readonly commentId?: string }
-  | { readonly name: 'birthday' };
+  | { readonly name: 'birthday' }
+  | { readonly name: 'directory' };
 
 const enc = encodeURIComponent;
 
@@ -63,6 +64,7 @@ export const SOCIAL_ROUTES = {
   post: (postId: string, commentId?: string): string =>
     `${SOCIAL_BASE_PATH}/posts/${enc(postId)}${commentId ? `/comments/${enc(commentId)}` : ''}`,
   birthday: (): string => `${SOCIAL_BASE_PATH}/birthday`,
+  directory: (): string => `${SOCIAL_BASE_PATH}/directory`,
 } as const;
 
 /** Dựng path từ một đích đã phân tích; ngược lại của `parseSocialPath`. */
@@ -90,6 +92,8 @@ export function buildSocialPath(target: SocialRouteTarget): string {
       return SOCIAL_ROUTES.post(target.postId, target.commentId);
     case 'birthday':
       return SOCIAL_ROUTES.birthday();
+    case 'directory':
+      return SOCIAL_ROUTES.directory();
   }
 }
 
@@ -162,6 +166,8 @@ export function parseSocialPath(pathname: string, search = ''): SocialRouteTarge
         : { name: 'feed' };
     case 'birthday':
       return { name: 'birthday' };
+    case 'directory':
+      return { name: 'directory' };
     default:
       return { name: 'feed' };
   }

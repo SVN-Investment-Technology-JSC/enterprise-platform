@@ -39,6 +39,17 @@ export interface BirthdayWindow {
   readonly days: number;
 }
 
+/** Một dòng danh bạ: người đang làm việc trong sơ đồ tổ chức, kèm số điện thoại từ hồ sơ nhân sự (khi HRM trả lời). */
+export interface DirectoryRecord {
+  readonly user: SocialUserRef;
+  readonly unitName?: string;
+  readonly position?: string;
+  readonly email?: string;
+  /** Số điện thoại trong hồ sơ nhân sự (không phải số khẩn cấp), đã cắt khoảng trắng. */
+  readonly phone?: string;
+  readonly employeeCode?: string;
+}
+
 export interface PeopleProfilePort {
   /** `undefined` nếu người không có trong danh bạ (đã nghỉ việc, id sai). */
   profileOf(tenantId: string, userId: string): Promise<PersonRecord | undefined>;
@@ -51,6 +62,12 @@ export interface PeopleProfilePort {
 
   /** Mọi người đang làm việc có khai ngày sinh (cho trang sinh nhật); rỗng khi HRM không trả lời. */
   listBirthdayPeople(tenantId: string): Promise<readonly BirthdayPerson[]>;
+
+  /**
+   * Danh bạ: mọi người đang làm việc trong sơ đồ tổ chức, chưa sắp thứ tự. HRM không trả lời thì vẫn có tên,
+   * phòng, chức danh, email nhưng thiếu `phone`/`employeeCode`; Tenant Core không trả lời thì rỗng (không ném lỗi).
+   */
+  listDirectory(tenantId: string): Promise<readonly DirectoryRecord[]>;
 
   /** Id mọi người đang làm việc của công ty; dùng cho "chưa xác nhận đã đọc" của bài Tường công ty. */
   listActiveUserIds(tenantId: string): Promise<readonly string[]>;

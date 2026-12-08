@@ -7,6 +7,7 @@ import { POST_VIEW_ASSEMBLER, type PostViewAssembler } from './application/ports
 import { POST_VISIBILITY, type PostVisibilityPort } from './application/ports/post-visibility.port.js';
 import { SOCIAL_SEARCH_STORE, type SocialSearchStore } from './application/social-search-store.port.js';
 import { SocialBirthdayService } from './application/social-birthday.service.js';
+import { SocialDirectoryService } from './application/social-directory.service.js';
 import { SocialProfileService } from './application/social-profile.service.js';
 import { SocialRealtimeAccessService } from './application/social-realtime-access.service.js';
 import { SocialSearchService } from './application/social-search.service.js';
@@ -44,6 +45,11 @@ export const SOCIAL_DISCOVERY_PROVIDERS: Provider[] = [
   {
     provide: SocialBirthdayService,
     useFactory: (people: PeopleProfilePort) => new SocialBirthdayService(people),
+    inject: [PEOPLE_PROFILE],
+  },
+  {
+    provide: SocialDirectoryService,
+    useFactory: (people: PeopleProfilePort) => new SocialDirectoryService(people),
     inject: [PEOPLE_PROFILE],
   },
   {
