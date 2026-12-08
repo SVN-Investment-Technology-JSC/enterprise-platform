@@ -499,6 +499,78 @@ export const ICON_SLOTS = [
     recommendedSize: 16,
   },
   {
+    id: 'notification.procedure',
+    group: 'notification',
+    label: 'Thông báo: Quy trình',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Quy trình\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.workspace',
+    group: 'notification',
+    label: 'Thông báo: Dự án & Công việc',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Dự án & Công việc\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.hrm',
+    group: 'notification',
+    label: 'Thông báo: Nhân sự & Công',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Nhân sự & Công\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.finance',
+    group: 'notification',
+    label: 'Thông báo: Tài chính',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Tài chính\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.inventory',
+    group: 'notification',
+    label: 'Thông báo: Kho & Tài sản',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Kho & Tài sản\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.maintenance',
+    group: 'notification',
+    label: 'Thông báo: Bảo trì',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Bảo trì\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.social',
+    group: 'notification',
+    label: 'Thông báo: Mạng nội bộ',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Mạng nội bộ\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.crm',
+    group: 'notification',
+    label: 'Thông báo: Kinh doanh',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Kinh doanh\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
     id: 'sidebar.correspondence.archive',
     group: 'sidebar',
     label: 'Kho lưu trữ (menu Công văn)',
