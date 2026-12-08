@@ -170,6 +170,14 @@ impl NoticeStore {
         changed
     }
 
+    /// Gỡ các thông báo có `id` trong `ids` (máy chủ báo việc đã xong, `assistant.notice.removed`): mục chưa đọc bị gỡ thì số chưa đọc giảm tự nhiên.
+    /// Id không có trong kho thì bỏ qua. Trả số mục đã gỡ.
+    pub fn remove(&mut self, ids: &[String]) -> usize {
+        let before = self.items.len();
+        self.items.retain(|item| !ids.contains(&item.notice.id));
+        before - self.items.len()
+    }
+
     /// Xoá sạch (khi gỡ liên kết hoặc đổi tài khoản).
     pub fn clear(&mut self) {
         self.items.clear();
@@ -180,6 +188,22 @@ impl NoticeStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_thong_bao_theo_id_giam_so_chua_doc_va_bo_qua_id_la() {
+        let mut store = NoticeStore::new();
+        for (id, secs) in [("a", 10), ("b", 20), ("c", 30)] {
+            store.insert(notice(id, Category::Notification, secs), secs);
+        }
+        store.mark_read("a");
+        assert_eq!(store.unread_total(), 2);
+        let removed = store.remove(&["b".to_owned(), "khong-co".to_owned(), "a".to_owned()]);
+        assert_eq!(removed, 2);
+        assert!(!store.contains("a") && !store.contains("b") && store.contains("c"));
+        assert_eq!(store.unread_total(), 1, "mục chưa đọc bị gỡ thì số chưa đọc giảm");
+        assert_eq!(store.remove(&[]), 0);
+        assert_eq!(store.remove(&["b".to_owned()]), 0, "gỡ lại id đã gỡ: không làm gì (idempotent)");
+    }
 
     fn notice(id: &str, category: Category, occurred_secs: u64) -> Notice {
         Notice {
