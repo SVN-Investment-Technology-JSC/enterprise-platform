@@ -239,6 +239,7 @@ describe('MyWorkService — lịch hôm nay', () => {
     return {
       myWork: {
         assignedItems: async () => [],
+        projectViewItems: async () => [],
         completedCount: async () => 0,
         eventsForUser: async () => [{ event: weekly, responseStatus: 'accepted' as const }],
         pendingInvitations: async () => [],
@@ -353,6 +354,8 @@ function pagedStore(
   rows: ReturnType<typeof owned>[],
   tasks: { owner: string; task: StandaloneTask }[] = [],
   completed: ReturnType<typeof owned>[] = [],
+  /** Việc không giao cho người hỏi nhưng vai trò của họ trong dự án có `work_item.view_all_items` (cũng theo `owner` = người được hỏi). */
+  visible: ReturnType<typeof owned>[] = [],
 ) {
   const asked: string[] = [];
   const completedCalls: { userId: string; from: Date; to: Date }[] = [];
@@ -362,6 +365,8 @@ function pagedStore(
         asked.push(userId);
         return rows.filter((entry) => entry.owner === userId).map((entry) => entry.row);
       },
+      projectViewItems: async (_tenant: string, userId: string) =>
+        visible.filter((entry) => entry.owner === userId).map((entry) => entry.row),
       completedCount: async () => 3,
       completedItems: async (_tenant: string, userId: string, from: Date, to: Date) => {
         completedCalls.push({ userId, from, to });
@@ -964,5 +969,47 @@ describe('MyWorkService — tab đầu trang (focus)', () => {
     await expect(
       new MyWorkService(make().store).standalonePage(ME, undefined, 1, 20, NOW, {}, 'abc'),
     ).rejects.toBeInstanceOf(WorkspaceValidationError);
+  });
+});
+
+
+describe('Công việc của tôi — quyền "xem tất cả công việc của dự án"', () => {
+  const actor = ACTOR_U1();
+  function ACTOR_U1(): WorkspaceActor {
+    return { tenantId: 't1', userId: 'u1', isTenantAdmin: false } as unknown as WorkspaceActor;
+  }
+  const extra = [
+    owned('u1', 'p9', { id: 'v1', status: 'todo', priority: 'normal', plannedEnd: '2026-09-25', assigneeUserId: 'u7' }),
+    owned('u1', 'p9', { id: 'v2', status: 'in_progress', priority: 'high', assigneeUserId: 'u8' }),
+  ];
+
+  it('việc không giao cho tôi hiện trong nhóm dự án, kèm cờ notAssignedToMe; việc của tôi không có cờ', async () => {
+    const service = new MyWorkService(pagedStore(MIXED, TASKS, [], extra).store);
+    const own = await service.groupItems(actor, 'p1', {}, undefined, 1, 50, NOW);
+    expect(own.items.every((entry) => entry.notAssignedToMe === undefined)).toBe(true);
+    const page = await service.groupItems(actor, 'p9', {}, undefined, 1, 50, NOW);
+    expect(page.items.map((entry) => entry.item.id).sort()).toEqual(['v1', 'v2']);
+    expect(page.items.every((entry) => entry.notAssignedToMe === true)).toBe(true);
+    expect(page.total).toBe(2);
+  });
+
+  it('nhóm dự án có mặt ở overview nhưng số liệu đầu trang chỉ tính việc của chính tôi', async () => {
+    const base = await new MyWorkService(pagedStore(MIXED, TASKS).store).overview(actor, {}, undefined, NOW);
+    const withExtra = await new MyWorkService(pagedStore(MIXED, TASKS, [], extra).store).overview(actor, {}, undefined, NOW);
+    expect(withExtra.counters).toEqual(base.counters);
+    expect(withExtra.groups.some((group) => group.projectId === 'p9')).toBe(true);
+    expect(base.groups.some((group) => group.projectId === 'p9')).toBe(false);
+  });
+
+  it('người không có quyền (store không trả dòng nào) không thấy gì thêm; việc của người khác không lọt sang', async () => {
+    const service = new MyWorkService(pagedStore(MIXED, TASKS, [], [owned('u2', 'p9', { id: 'q1' })]).store);
+    const page = await service.groupItems(actor, 'p9', {}, undefined, 1, 50, NOW);
+    expect(page.items).toEqual([]);
+  });
+
+  it('tab "xong tuần này" chỉ là việc của tôi, không trộn việc không giao', async () => {
+    const service = new MyWorkService(pagedStore(MIXED, TASKS, [], extra).store);
+    const page = await service.groupItems(actor, 'p9', { focus: 'completed_week' }, undefined, 1, 50, NOW);
+    expect(page.items).toEqual([]);
   });
 });

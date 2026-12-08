@@ -18,6 +18,7 @@ import {
   MAX_CHAT_ATTACHMENTS,
 } from '@enterprise-platform/contracts-workspace';
 import { ChatService } from './chat.service.js';
+import { ProjectRoleService } from './project-role.service.js';
 import { ProjectService } from './project.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
@@ -1280,5 +1281,53 @@ describe('ChatService — hộp thư gom theo dự án', () => {
     await expect(service.inboxGroups(actorOf('me'), { projectId: 'không-phải-uuid' })).rejects.toMatchObject({ statusCode: 400 });
     await expect(service.inboxGroups(actorOf('me'), { page: 0 })).rejects.toMatchObject({ statusCode: 400 });
     await expect(service.inboxGroups(actorOf('me'), { limit: 0 })).rejects.toMatchObject({ statusCode: 400 });
+  });
+});
+
+
+describe('ChatService — quyền "xem tất cả công việc của dự án" (work_item.view_all_items)', () => {
+  /** Vai tuỳ chỉnh "Giám sát" chỉ xem (không có quyền cập nhật), có hoặc không có quyền tuỳ chọn; dự án p1, việc con w1. */
+  function withSupervisor(extra: boolean) {
+    const base = makeStore({ roles: { gs: 'custom_giamsat' as ProjectRole, viewer: 'viewer', stranger: undefined as never } });
+    const store = {
+      ...base.store,
+      workItem: { findById: async (_t: string, id: string) => (id === 'w1' ? { id: 'w1', projectId: 'p1' } : undefined) },
+      roleDefinition: {
+        list: async () => [
+          {
+            key: 'custom_giamsat',
+            name: 'Giám sát',
+            permissions: extra ? ['project.view_related', 'work_item.view_all_items'] : ['project.view_related'],
+            isSystem: false,
+            sortOrder: 9,
+            memberCount: 1,
+          },
+        ],
+      },
+    } as unknown as WorkspaceStore;
+    const service = new ChatService(store, new ProjectService(store, undefined, new ProjectRoleService(store)));
+    return { service, base };
+  }
+  const toItem: SendChatMessageRequest = { entityType: 'work_item', entityId: 'w1', body: 'Cho tôi hỏi một chút' };
+
+  it('có quyền: ĐỌC lịch sử và GỬI tin vào kênh việc con dù không được giao việc đó', async () => {
+    const { service, base } = withSupervisor(true);
+    const thread = await service.thread(actorOf('gs'), 'work_item', 'w1');
+    expect(thread.messages.length).toBeGreaterThan(0);
+    await service.send(actorOf('gs'), toItem);
+    expect(base.sent).toHaveLength(1);
+  });
+
+  it('không có quyền: vai chỉ xem vẫn đọc được (là thành viên) nhưng KHÔNG gửi được (không đổi hành vi hiện có)', async () => {
+    const { service } = withSupervisor(false);
+    await expect(service.thread(actorOf('gs'), 'work_item', 'w1')).resolves.toBeDefined();
+    await expect(service.send(actorOf('gs'), toItem)).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
+  });
+
+  it('người ngoài dự án vẫn bị chặn cả đọc lẫn gửi, và viewer thuần xem vẫn không gửi được', async () => {
+    const { service } = withSupervisor(true);
+    await expect(service.thread(actorOf('stranger'), 'work_item', 'w1')).rejects.toMatchObject({ code: 'PROJECT_FORBIDDEN' });
+    await expect(service.send(actorOf('stranger'), toItem)).rejects.toMatchObject({ code: 'PROJECT_FORBIDDEN' });
+    await expect(service.send(actorOf('viewer'), toItem)).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
   });
 });

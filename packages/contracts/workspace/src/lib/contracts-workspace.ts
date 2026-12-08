@@ -51,7 +51,19 @@ export const PROJECT_PERMISSIONS = [
   'project.update_status',
   'project.manage_members',
 ] as const;
-export type ProjectPermission = (typeof PROJECT_PERMISSIONS)[number];
+/**
+ * Quyền TUỲ CHỌN của vai trò dự án: mặc định tắt ở mọi vai (kể cả chủ nhiệm), chỉ có khi quản trị tick vào vai.
+ * Tách khỏi `PROJECT_PERMISSIONS` để chủ nhiệm ("giữ đủ quyền") và các dự án hiện có KHÔNG tự đổi hành vi.
+ *
+ * `work_item.view_all_items`: thành viên giữ vai này thấy MỌI công việc (mọi cấp, kể cả việc không giao cho mình) của dự án trong
+ * "Công việc của tôi" (kèm nhãn "Không giao cho tôi"), mở xem chi tiết được và có mặt ở kênh trao đổi của chúng. Chỉ XEM: không
+ * tự có quyền sửa, xoá hay đổi trạng thái.
+ */
+export const PROJECT_OPTIONAL_PERMISSIONS = ['work_item.view_all_items'] as const;
+export type ProjectOptionalPermission = (typeof PROJECT_OPTIONAL_PERMISSIONS)[number];
+/** Mọi quyền cấu hình được ở một vai trò dự án (nền + tuỳ chọn), theo thứ tự hiển thị. */
+export const ALL_PROJECT_PERMISSIONS = [...PROJECT_PERMISSIONS, ...PROJECT_OPTIONAL_PERMISSIONS] as const;
+export type ProjectPermission = (typeof ALL_PROJECT_PERMISSIONS)[number];
 
 /** Nhãn tiếng Việt của từng quyền, dùng chung cho giao diện và thông báo lỗi. */
 export const PROJECT_PERMISSION_LABELS: Readonly<Record<ProjectPermission, string>> = {
@@ -63,6 +75,7 @@ export const PROJECT_PERMISSION_LABELS: Readonly<Record<ProjectPermission, strin
   'work_item.delete': 'Có thể xoá công việc',
   'project.update_status': 'Có thể cập nhật trạng thái dự án',
   'project.manage_members': 'Quản lý thành viên dự án',
+  'work_item.view_all_items': 'Xem tất cả công việc của dự án (kể cả việc không giao cho mình)',
 };
 
 /** Quyền mặc định của bốn vai hệ thống, giữ đúng hành vi trước khi có cấu hình. */
@@ -2540,6 +2553,11 @@ export interface MyWorkItem {
   readonly bucket: MyWorkBucket;
   readonly projectCode: string;
   readonly projectName: string;
+  /**
+   * `true` khi việc này KHÔNG giao cho tôi mà hiện vì vai trò của tôi trong dự án có quyền `work_item.view_all_items`. Vắng
+   * (server cũ, hoặc việc của chính tôi) là việc của tôi. Việc loại này không tính vào số liệu và nhắc việc của tôi.
+   */
+  readonly notAssignedToMe?: boolean;
 }
 
 /** Sự kiện hôm nay mà tôi có mặt và chưa từ chối. */

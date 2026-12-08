@@ -1,5 +1,6 @@
 import {
   DEFAULT_ROLE_PERMISSIONS,
+  ALL_PROJECT_PERMISSIONS,
   PROJECT_PERMISSIONS,
   PROJECT_ROLES,
   type ProjectPermission,
@@ -186,5 +187,5 @@ function requireName(
 /** Giữ đúng các quyền đã biết, không trùng, theo thứ tự chuẩn. */
 function cleanPermissions(value: unknown): ProjectPermission[] {
   const given = new Set(Array.isArray(value) ? value.map(String) : []);
-  return PROJECT_PERMISSIONS.filter((permission) => given.has(permission));
+  return ALL_PROJECT_PERMISSIONS.filter((permission) => given.has(permission));
 }

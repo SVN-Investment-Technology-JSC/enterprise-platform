@@ -1441,6 +1441,11 @@ export interface WorkspaceStore {
       tenantId: string,
       userId: string,
     ): Promise<readonly MyWorkAssignedRow[]>;
+    /**
+     * Việc đang mở của dự án mà vai trò TÔI giữ có quyền `work_item.view_all_items` nhưng KHÔNG giao cho tôi (không phụ trách,
+     * không cùng thực hiện); bỏ nhóm công việc (`phase`, chỉ là vỏ chứa). Trả tối đa `EXTRA_VIEW_LIMIT` dòng, việc sắp đến hạn trước.
+     */
+    projectViewItems(tenantId: string, userId: string): Promise<readonly MyWorkAssignedRow[]>;
     /** Số việc tôi đã đóng trong khoảng; nuôi ô "hoàn thành tuần này". */
     completedCount(tenantId: string, userId: string, from: Date, to: Date): Promise<number>;
     /**

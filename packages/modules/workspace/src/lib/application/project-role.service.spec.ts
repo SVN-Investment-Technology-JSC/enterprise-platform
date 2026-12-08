@@ -106,6 +106,19 @@ describe('ProjectRoleService', () => {
     ]);
   });
 
+  it('quyền tuỳ chọn "xem tất cả công việc" lưu được ở vai tuỳ chỉnh; chủ nhiệm KHÔNG tự có (mặc định tắt)', async () => {
+    const { store, calls } = makeStore(systemRows());
+    const service = new ProjectRoleService(store);
+    await service.create(admin, {
+      name: 'Giám sát',
+      permissions: ['work_item.view_all_items', 'project.view_related'],
+    });
+    expect(calls[0].args[2]).toMatchObject({ permissions: ['project.view_related', 'work_item.view_all_items'] });
+    expect(await service.permissionsOf('t1', 'owner')).not.toContain('work_item.view_all_items');
+    const list = await service.list(admin);
+    expect(list.items.find((role) => role.key === 'owner')?.permissions).not.toContain('work_item.view_all_items');
+  });
+
   it('người không phải quản trị không thêm được vai', async () => {
     const { store, calls } = makeStore(systemRows());
     await expect(
