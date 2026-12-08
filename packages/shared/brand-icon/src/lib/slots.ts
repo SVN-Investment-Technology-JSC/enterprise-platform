@@ -142,6 +142,22 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'nav.plan',
+    group: 'nav',
+    label: 'Gói & hạn mức',
+    description: 'Mục điều hướng Gói & hạn mức (Tổng quan & Ứng dụng) trên thanh bên của tenant.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'nav.appearance',
+    group: 'nav',
+    label: 'Giao diện',
+    description: 'Mục điều hướng Giao diện (Cá nhân) trên thanh bên của tenant.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'nav.organization',
     group: 'nav',
     label: 'Sơ đồ tổ chức',
