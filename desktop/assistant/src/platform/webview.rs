@@ -41,6 +41,15 @@ const HTML: &str = include_str!("../../ui/index.html");
 /// Dấu chế độ nhúng cho trang của khung xử lý (`DESKTOP_EMBED_ATTRIBUTE` của shared-ui): gắn trước khi trang chạy để không nháy thanh bên.
 const EMBED_MARK: &str = "(function(){function m(){var e=document.documentElement;if(!e)return false;e.setAttribute('data-ep-desktop','1');return true}if(!m()){var o=new MutationObserver(function(){if(m())o.disconnect()});o.observe(document,{childList:true})}})();";
 
+/// Script chạy trước mỗi trang từ xa: khả năng của app cho trang (`chat::capabilities_script`) + dấu nhúng của khung xử lý (`Case`, `Page`).
+fn initialization_script(kind: Remote) -> String {
+    let mut script = erp_assistant::chat::capabilities_script();
+    if matches!(kind, Remote::Case | Remote::Page(_)) {
+        script.push_str(EMBED_MARK);
+    }
+    script
+}
+
 /// Màu nền của WebView trước khi trang vẽ xong (và lúc đổi trang): trùng nền của chính trang đó, để khung mới hiện/đổi trang không nháy
 /// trắng hay đen. Trợ lý LUÔN tông sáng như web ERP, không theo chế độ tối của Windows.
 fn background(kind: Option<Remote>) -> (u8, u8, u8, u8) {
@@ -125,7 +134,8 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_devtools(cfg!(debug_assertions))
         .with_clipboard(true)
         // Khung xử lý: mọi trang nạp trong đó vẽ ở chế độ nhúng ngay từ lần vẽ đầu (khung trang web đọc dấu này, mục 6).
-        .with_initialization_script(if matches!(kind, Remote::Case | Remote::Page(_)) { EMBED_MARK } else { "" })
+        // Mọi trang từ xa: khai báo khả năng của app (`window.__ASSISTANT_CAPS`, chỉ thêm, không ghi đè); khung xử lý thêm dấu chế độ nhúng.
+        .with_initialization_script(&initialization_script(kind))
         .with_navigation_handler(move |url| {
             // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
             let decision = match kind {

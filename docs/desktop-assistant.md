@@ -290,7 +290,13 @@ trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuôn
     đang hiện hay không (app dùng để không bắn toast trùng cho đúng đoạn đang đọc);
   - `{type:'open-external', url:string}`: url tuyệt đối http(s) hoặc đường dẫn tương đối của ERP; app mở bằng trình duyệt;
   - `{type:'session-expired'}`: phiên web hết hạn/không hợp lệ → app xin phiên mới (mục 5b) rồi tải lại trang;
-  - `{type:'ready'}`.
+  - `{type:'ready'}`;
+  - `{type:'open-in-window', url:string}` (CHỈ trang chi tiết ở cửa sổ riêng, mục 5k): chuyển tiếp NGAY TRONG CHÍNH cửa sổ đó sang trang phân hệ (ví dụ trang
+    dự án), xem "Chuyển tiếp trong cửa sổ" ở 5k. Từ trang chat/khung/cửa sổ họp thì app bỏ và ghi nhật ký.
+- **Khả năng của app (`window.__ASSISTANT_CAPS`)**: script khởi tạo của MỌI WebView trang từ xa (chat, cửa sổ công việc, trang xử lý, cửa sổ họp; `webview::remote`,
+  nội dung do `chat::capabilities_script`, có test) đặt `window.__ASSISTANT_CAPS` là MẢNG CHUỖI các tin mới app hiểu; chỉ THÊM vào mảng đã có (không ghi đè), mở rộng
+  được về sau (`chat::CAPABILITIES`), hiện có `['open-in-window']`. Trang web mới đọc cờ này: có `open-in-window` thì gửi tin mới; không có (app cũ) thì dự phòng
+  `open-external` (mở cửa sổ riêng như bản cũ). Ngoài trợ lý (trình duyệt thường) biến này không tồn tại.
 - Cầu nối app → trang: `window.chrome.webview.addEventListener('message', e => e.data)` với `{type:'open', tab, conversation?, work?}`
   và `{type:'visibility', visible:boolean}`.
 
@@ -397,7 +403,24 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   WebView riêng nạp `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup,
   tải tệp, `open-external`, `session-expired` như chat; id luôn được app dựng thành địa chỉ trên gốc ERP, trang chat không chọn được địa chỉ).
   Cầu nối của trang chi tiết: `ready` (thôi đếm giờ chờ; quá 25 giây chưa có thì ghi nhật ký), `open-external` (đi qua `route_link`, mục 6a),
-  `session-expired` (app xin phiên mới qua khung chat rồi nạp lại cửa sổ), `doc-drag`, `log`, `back` (nút X của trang = ĐÓNG CỬA SỔ này).
+  `session-expired` (app xin phiên mới qua khung chat rồi nạp lại cửa sổ), `doc-drag`, `log`, `open-in-window` (xem dưới), `back` (nút X của trang = ĐÓNG CỬA SỔ này;
+  khi cửa sổ đã chuyển tiếp sang trang khác thì = về trang trước).
+- **Chuyển tiếp trong cửa sổ (bấm mã dự án ở breadcrumb).** Trang chi tiết gửi `{type:'open-in-window', url:'<đường dẫn tương đối>'}` (ví dụ
+  `/modules/workspace?project=<id>#projects/project/<id>`) thay vì mở cửa sổ riêng cho dự án. App (`tray_work::navigate_work_window`) chỉ nhận đường dẫn `/modules/...`
+  nhúng được cùng gốc ERP (`workwin::in_window_page` = `route::embed_path`: thêm `desktop=1`; từ chối địa chỉ tuyệt đối/`//`/ký tự lạ/quá 300 ký tự/trang chi tiết công
+  việc), rồi DỰNG LẠI địa chỉ đầy đủ trên gốc ERP; sai thì bỏ + nhật ký "bỏ tin open-in-window: …". Trang mới nạp NGAY TRONG cửa sổ đó, ở chế độ trang nhúng (dấu
+  `data-ep-desktop`, luật điều hướng/popup/tải tệp/`open-external` của trang xử lý, như trang mở từ thông báo): vì luật và dấu nhúng gắn lúc tạo WebView nên khi đổi loại
+  trang (chi tiết công việc ↔ trang nhúng) app TẠO LẠI thân WebView (cùng hồ sơ đăng nhập), còn cửa sổ, chỗ, cỡ, ghim, ô thanh tác vụ giữ nguyên (`WorkWindow::show_page`);
+  tin còn sót của thân cũ bị bỏ (so `Remote` của thân với của cửa sổ).
+  - **Khoá cửa sổ không đổi** (vẫn là trang lúc mở): bấm lại ↗ của công việc đó đưa CHÍNH cửa sổ này lên, kể cả khi nó đang ở trang dự án (đưa lên NGUYÊN TRẠNG, không
+    nạp lại; muốn về công việc thì bấm "Quay lại") — chọn vậy để không làm mất chỗ đang xem; biểu tượng ở dòng chat vẫn sáng.
+  - **Quay lại**: ngăn xếp lịch sử nhỏ trong app (`workwin::PageHistory`, tối đa `MAX_HISTORY` = 10 trang, bỏ trang cũ nhất). Thanh tiêu đề tự vẽ hiện "← Quay lại <tên trang
+    trước>" (chế độ `work`, nút dùng chung kiểu với nút quay lại của khung, lệnh `closeCase`) khi có trang để về, và phím Alt+← khi tiêu điểm ở thanh tiêu đề; trang trước (chi
+    tiết công việc) TẢI LẠI TỪ ĐẦU. Tin `back` của trang cũng về trang trước nếu còn, hết thì đóng cửa sổ. Tiêu đề (thanh tiêu đề, thanh tác vụ) đổi theo trang đang xem:
+    "Công việc / Chi tiết công việc" hoặc "Dự án / Trang dự án" (`workwin::titles`).
+  - `ready` quá 25 giây: trang chuyển tiếp không mở được thì mở bằng trình duyệt, GIỮ cửa sổ (còn nút Quay lại). Hết phiên: khung đăng nhập lại rồi nạp lại ĐÚNG trang đang xem
+    (không phải trang đầu). Đóng cửa sổ thì bỏ lịch sử. Nhật ký: "chuyển tiếp trong cửa sổ: <địa chỉ>", "quay lại (…): <địa chỉ>".
+  - Tương thích: web mới + app cũ (không có `open-in-window` trong `__ASSISTANT_CAPS`) thì web dùng `open-external` như trước (mục 5a, "Khả năng của app").
 - Nhiều công việc: mỗi công việc một cửa sổ (`workwin::plan_open`); bấm lại công việc đã mở thì đưa cửa sổ đó lên trước (không mở trùng).
   Tối đa `workwin::MAX_WINDOWS` = 12 cửa sổ (tính chung cửa sổ công việc và cửa sổ thông báo): mở thêm thì đóng cửa sổ dùng lâu nhất. Cửa sổ mới dịch xuống-phải 32px logic so với cái trước
   (`workwin::cascade`). Chỗ + cỡ nhớ theo màn hình + DPI (một chỗ chung cho mọi cửa sổ công việc, khoá `work-item` trong `settings.json` →

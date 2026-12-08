@@ -1026,6 +1026,7 @@ impl App {
                 // Trang chi tiết công việc mở ở cửa sổ làm việc lớn (từ thông báo) kéo một tài liệu: chuyển cho chat.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Case, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Case, level, &message),
+                Some(BridgeMessage::OpenInWindow { .. }) => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
                 // `unread`/`active` chỉ có nghĩa với trang chat.
                 _ => {}
             },
@@ -1059,7 +1060,7 @@ impl App {
             return;
         }
         if let Remote::Work(serial) | Remote::Page(serial) = kind {
-            self.on_work_remote(target, serial, request);
+            self.on_work_remote(target, kind, serial, request);
             return;
         }
         match request {

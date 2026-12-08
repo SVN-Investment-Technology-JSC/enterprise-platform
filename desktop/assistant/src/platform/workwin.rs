@@ -28,18 +28,23 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
 pub struct WorkWindow {
     /// Số hiệu cửa sổ (tăng dần): gắn vào `Remote::Work(n)` / `UserEvent::WorkUi(n, ..)` để biết tin của cửa sổ nào.
     pub serial: u32,
-    /// Khoá cửa sổ = đường dẫn trang (đã kiểm): chi tiết công việc từ chat, hoặc trang xử lý từ thông báo. Cùng khoá thì đưa lên, không mở trùng.
+    /// Khoá cửa sổ = đường dẫn trang (đã kiểm) LÚC MỞ: chi tiết công việc từ chat, hoặc trang xử lý từ thông báo. Cùng khoá thì đưa lên, không mở
+    /// trùng (khoá không đổi dù cửa sổ đã chuyển tiếp sang trang khác bằng `open-in-window`).
     pub key: String,
     /// Công việc đang hiện (id đã kiểm `workwin::valid_id`) nếu là trang chi tiết công việc; `None`: trang xử lý khác từ thông báo.
     pub work_item_id: Option<String>,
-    /// Tiêu đề thanh tiêu đề của cửa sổ.
+    /// Tiêu đề thanh tiêu đề của cửa sổ, theo TRANG ĐANG XEM (`workwin::titles`).
     pub titles: (&'static str, &'static str),
+    /// Loại trang từ xa đang nạp (`Work`: chi tiết công việc, luật chat; `Page`: trang nhúng, luật trang xử lý). Đổi loại thì thân được tạo lại.
+    pub kind: Remote,
+    /// Trang đang xem + ngăn xếp "Quay lại" (`workwin::PageHistory`, tối đa `MAX_HISTORY` trang).
+    history: workwin::PageHistory,
     /// Bậc xếp chồng lúc mở (0, 1, 2…): để nhớ chỗ "gốc" không kèm phần dịch (`workwin::uncascade`).
     pub slot: usize,
     window: Window,
     /// Thanh tiêu đề (trang nội bộ).
     chrome: WebView,
-    /// Trang chi tiết công việc từ xa.
+    /// Trang từ xa (chi tiết công việc, hoặc trang đã chuyển tiếp tới).
     content: WebView,
     /// Trang báo hết phiên: chờ khung đăng nhập lại (chung cookie) rồi nạp lại.
     pub needs_reload: bool,
@@ -48,7 +53,24 @@ pub struct WorkWindow {
     pub deadline: Option<Instant>,
     pinned: std::cell::Cell<bool>,
     seen_mode: std::cell::Cell<WindowMode>,
+    /// Địa chỉ đầy đủ của trang ĐANG XEM (nạp lại sau hết phiên là nạp đúng trang này).
     url: String,
+}
+
+/// Hướng chuyển trang trong một cửa sổ.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Forward,
+    Back,
+}
+
+/// Loại trang từ xa của một đường dẫn: chi tiết công việc dùng luật chat, mọi trang khác dùng luật trang nhúng.
+fn kind_of(serial: u32, path: &str) -> Remote {
+    if workwin::work_id_of_path(path).is_some() {
+        Remote::Work(serial)
+    } else {
+        Remote::Page(serial)
+    }
 }
 
 impl WorkWindow {
@@ -65,7 +87,7 @@ impl WorkWindow {
     ) -> Result<WorkWindow, String> {
         let titles = workwin::titles(key);
         let window = WindowBuilder::new()
-            .with_title(format!("{} · SVN ERP", if workwin::work_id_of_path(key).is_some() { "Chi tiết công việc" } else { titles.0 }))
+            .with_title(window_title(key, titles))
             .with_decorations(false)
             .with_undecorated_shadow(true)
             .with_resizable(true)
@@ -82,13 +104,15 @@ impl WorkWindow {
         let chrome = webview::internal(&window, context, chrome_rect, proxy.clone(), InternalMode::Work(serial))?;
         let owner = HWND(window.hwnd() as *mut _);
         // Chi tiết công việc: luật điều hướng như chat; trang xử lý từ thông báo: chế độ nhúng + luật của trang xử lý (mục 6).
-        let kind = if workwin::work_id_of_path(key).is_some() { Remote::Work(serial) } else { Remote::Page(serial) };
+        let kind = kind_of(serial, key);
         let content = webview::remote(&window, owner, context, body_rect, base, kind, proxy)?;
         Ok(WorkWindow {
             serial,
             key: key.to_owned(),
             work_item_id: workwin::work_id_of_path(key),
             titles,
+            kind,
+            history: workwin::PageHistory::new(key),
             url,
             slot,
             window,
@@ -100,6 +124,50 @@ impl WorkWindow {
             pinned: std::cell::Cell::new(false),
             seen_mode: std::cell::Cell::new(WindowMode::Normal),
         })
+    }
+
+    /// Đường dẫn trang đang xem.
+    pub fn current_path(&self) -> &str {
+        self.history.current()
+    }
+
+    pub fn can_back(&self) -> bool {
+        self.history.can_back()
+    }
+
+    /// Trang sẽ về khi bấm "Quay lại".
+    pub fn back_path(&self) -> Option<&str> {
+        self.history.peek_back()
+    }
+
+    /// Hiện trang `path` (địa chỉ đầy đủ `url`) NGAY TRONG cửa sổ này: giữ cửa sổ, chỗ, cỡ, ghim, ô thanh tác vụ. Đổi loại trang (chi tiết công việc ↔
+    /// trang nhúng) thì tạo lại thân (WebView mới, cùng hồ sơ đăng nhập) vì luật điều hướng và dấu nhúng gắn lúc tạo; cùng loại thì chỉ nạp địa chỉ mới.
+    /// Lỗi tạo thân thì không đổi gì (lịch sử giữ nguyên).
+    pub fn show_page(&mut self, context: &mut WebContext, proxy: EventLoopProxy<UserEvent>, base: &str, path: &str, url: String, how: Move) -> Result<(), String> {
+        let kind = kind_of(self.serial, path);
+        if kind != self.kind {
+            let (_, body_rect) = regions(&self.window);
+            let owner = HWND(self.window.hwnd() as *mut _);
+            let content = webview::remote(&self.window, owner, context, body_rect, base, kind, proxy)?;
+            // Thân cũ bị huỷ khi gán (trang cũ nhận `pagehide`, đóng kết nối realtime); thân mới hiện như `show`.
+            self.content = content;
+            webview::set_hidden(&self.content, false);
+            let _ = self.content.set_visible(true);
+            self.kind = kind;
+        }
+        match how {
+            Move::Forward => {
+                self.history.go(path);
+            }
+            Move::Back => {
+                self.history.back();
+            }
+        }
+        self.titles = workwin::titles(path);
+        self.window.set_title(&window_title(path, self.titles));
+        self.url = url;
+        self.load();
+        Ok(())
     }
 
     pub fn id(&self) -> WindowId {
@@ -226,6 +294,11 @@ impl WorkWindow {
     pub fn content(&self) -> &WebView {
         &self.content
     }
+}
+
+/// Tiêu đề trên thanh tác vụ / Alt+Tab của cửa sổ theo trang đang xem.
+fn window_title(path: &str, titles: (&'static str, &'static str)) -> String {
+    format!("{} · SVN ERP", if workwin::work_id_of_path(path).is_some() { "Chi tiết công việc" } else { titles.0 })
 }
 
 /// Vùng thanh tiêu đề (trang nội bộ) và vùng trang chi tiết (phần còn lại).
