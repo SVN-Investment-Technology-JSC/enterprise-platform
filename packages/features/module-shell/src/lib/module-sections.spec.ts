@@ -43,4 +43,10 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
     expect(labels('crm')).toContain('Báo giá');
     expect(labels('workspace')).toEqual(expect.arrayContaining(['Dự án', 'Tài liệu']));
   });
+
+  it('Mạng nội bộ có mục Danh bạ, tìm được bằng "số điện thoại" và mở đúng trang /directory', () => {
+    const entry = moduleSectionsOf('social').find((section) => section.label === 'Danh bạ');
+    expect(entry?.path).toBe('/directory');
+    expect(entry?.hint).toContain('số điện thoại');
+  });
 });

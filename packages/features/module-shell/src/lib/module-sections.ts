@@ -141,6 +141,7 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     { label: 'Đã lưu', path: '/saved' },
     { label: 'Bài hẹn giờ', path: '/scheduled' },
     { label: 'Sinh nhật', path: '/birthday' },
+    { label: 'Danh bạ', hint: 'Thông tin liên hệ, số điện thoại nhân viên', path: '/directory' },
   ],
 };
 
