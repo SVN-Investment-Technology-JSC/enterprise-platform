@@ -355,6 +355,15 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'dashboard.finance-tasks',
+    group: 'dashboard',
+    label: 'Thẻ Phiếu tài chính cần xử lý',
+    description:
+      'Biểu tượng đầu thẻ \'Phiếu tài chính cần bạn xử lý\' (Tài chính) trên Bảng điều khiển tenant.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'dashboard.low-stock',
     group: 'dashboard',
     label: 'Thẻ Vật tư dưới mức tối thiểu',

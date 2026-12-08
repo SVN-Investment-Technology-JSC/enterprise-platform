@@ -90,6 +90,11 @@ export function bulkApproveBlockReason(row: FinanceVoucherSummary): string | nul
   return null;
 }
 
+const LINKABLE_SCOPES: readonly Scope[] = ['mine', 'to-approve', 'to-post', 'awaiting-post'];
+function initialScope(value: string | null): Scope {
+  return LINKABLE_SCOPES.find((scope) => scope === value) ?? 'all';
+}
+
 export default function VoucherListScreen({ kind }: { kind: FinanceVoucherKind }) {
   const config = FINANCE_KIND_CONFIG[kind];
   const router = useRouter();
@@ -99,7 +104,8 @@ export default function VoucherListScreen({ kind }: { kind: FinanceVoucherKind }
 
   // Hai trạng thái hiển thị: "Nháp" (gồm chờ duyệt, bị từ chối) và "Đã duyệt"; phiếu đã huỷ không hiện.
   const [status, setStatus] = useState<FinanceVoucherDisplayStatus | ''>('');
-  const [scope, setScope] = useState<Scope>('all');
+  // `?scope=` mở sẵn bộ lọc (liên kết từ thẻ "Phiếu tài chính cần bạn xử lý" ở Bảng điều khiển).
+  const [scope, setScope] = useState<Scope>(() => initialScope(params.get('scope')));
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [accountId, setAccountId] = useState(params.get('accountId') ?? '');

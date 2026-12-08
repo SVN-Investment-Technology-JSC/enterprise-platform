@@ -22,6 +22,7 @@ import {
   type FinanceCatalogs,
   type FinanceCounterpartyGroup,
   type FinanceDashboard,
+  type FinanceMyTasks,
   type FinanceLedgerEntry,
   type FinancePage,
   type FinanceProjectVoucherList,
@@ -42,6 +43,7 @@ import {
   type SaveFinanceVoucherRequest,
 } from '@enterprise-platform/contracts-finance';
 import {
+  approvableKinds,
   balanceMessageFor,
   can,
   canApprove,
@@ -144,6 +146,7 @@ import {
   createVoucher,
   deleteDraft,
   listProjectVouchers,
+  listVoucherTasks,
   listVouchers,
   loadStoredLinks,
   loadVoucherRecord,
@@ -371,6 +374,29 @@ export class FinanceApplication {
     const settings = await loadSettings(pool, actor.tenantId);
     const restrictIds = query.scope === 'to-post' ? await this.vouchersAwaitingMe(pool, actor, query.kind) : undefined;
     return listVouchers(pool, actor.tenantId, actor, query, settings.allowSelfApproval, restrictIds, settings.requireAllocation);
+  }
+
+  /**
+   * Phiếu cần tôi xử lý, cho thẻ ở Bảng điều khiển: chờ tôi duyệt và chờ tôi ghi sổ (cùng quy tắc hai bộ lọc của danh sách).
+   * Chỉ người duyệt được ít nhất một loại phiếu mới có việc ở đây; người khác nhận `canProcess = false`. Người không có quyền Tài
+   * chính nào bị từ chối (403) như mọi route khác.
+   */
+  async myTasks(actor: FinanceActor, limit = 5): Promise<FinanceMyTasks> {
+    this.capabilities(actor);
+    const approveKinds = approvableKinds(actor);
+    if (!approveKinds.length) return { canProcess: false, total: 0, items: [], groups: [] };
+    const pool = await this.database.pool(actor.tenantId);
+    const settings = await loadSettings(pool, actor.tenantId);
+    // Lệnh chuyển tiền không đi qua quy trình nên không có việc ghi sổ.
+    const toPost = await Promise.all(
+      approveKinds.filter((kind) => kind !== 'TRANSFER').map(async (kind) => [kind, await this.vouchersAwaitingMe(pool, actor, kind)] as const),
+    );
+    return listVoucherTasks(pool, actor.tenantId, actor, {
+      approveKinds,
+      allowSelfApproval: settings.allowSelfApproval,
+      toPostIds: Object.fromEntries(toPost),
+      limit,
+    });
   }
 
   /**

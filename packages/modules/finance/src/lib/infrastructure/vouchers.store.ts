@@ -1,5 +1,7 @@
 import {
+  FINANCE_KIND_ROUTES,
   FINANCE_VOUCHER_DRAFT_LIKE_STATUSES,
+  FINANCE_VOUCHER_KINDS,
   FINANCE_VOUCHER_SORT_KEYS,
   FINANCE_VOUCHER_STATUSES,
   financeDisplayStatusTotals,
@@ -10,6 +12,9 @@ import {
   formatFinanceOfficialCode,
   type FinanceAccountType,
   type FinanceAllocation,
+  type FinanceMyTaskGroup,
+  type FinanceMyTaskItem,
+  type FinanceMyTasks,
   type FinanceRequiredField,
   type FinanceVoucherSortKey,
   type FinanceProjectVoucher,
@@ -690,6 +695,73 @@ export async function listVouchers(
     approvedTotal,
     statusAmounts,
   };
+}
+
+/** Phạm vi việc của người dùng, do tầng ứng dụng tính từ quyền và phân công. */
+export interface VoucherTaskScope {
+  /** Loại phiếu người dùng duyệt được. */
+  approveKinds: readonly FinanceVoucherKind[];
+  allowSelfApproval: boolean;
+  /** Phiếu từ quy trình chờ ghi sổ mà người dùng được giao, theo loại phiếu (đã lọc theo quyền và phân công). */
+  toPostIds: Partial<Record<FinanceVoucherKind, readonly string[]>>;
+  /** Số phiếu tối đa trả về. */
+  limit: number;
+}
+
+/**
+ * Phiếu cần người dùng xử lý, cùng khuôn với hai bộ lọc của danh sách: "Chờ tôi duyệt" (phiếu chờ duyệt thường, không phải phiếu
+ * lập bởi chính mình khi cài đặt không cho tự duyệt; phiếu duyệt qua quy trình thì xử lý trong Quy trình nên không tính) và
+ * "Chờ tôi ghi sổ" (phiếu từ quy trình đang mở mà người dùng được giao bước Tài chính). Chờ lâu nhất lên đầu.
+ */
+export async function listVoucherTasks(db: Db, tenantId: string, actor: FinanceActor, scope: VoucherTaskScope): Promise<FinanceMyTasks> {
+  const limit = Math.min(Math.max(Math.trunc(scope.limit) || 5, 1), 20);
+  const approveKinds = FINANCE_VOUCHER_KINDS.filter((kind) => scope.approveKinds.includes(kind));
+  const toPostIds = FINANCE_VOUCHER_KINDS.flatMap((kind) => (approveKinds.includes(kind) ? [...(scope.toPostIds[kind] ?? [])] : []));
+  if (!approveKinds.length) return { canProcess: false, total: 0, items: [], groups: [] };
+
+  // Phiếu chờ duyệt thường: giống `scope = to-approve` của danh sách. $3 là người dùng, $4 là cho phép tự duyệt.
+  const approveWhere = `v.status = 'PENDING' AND v.approval_mode = 'DIRECT' AND v.kind = ANY($2::text[]) AND ($4::boolean OR v.created_by <> $3)`;
+  const approveParams = [tenantId, approveKinds, actor.userId, scope.allowSelfApproval];
+  const counts = (await db.query(`SELECT v.kind, count(*)::int AS n FROM finance_schema.vouchers v WHERE v.tenant_id = $1 AND ${approveWhere} GROUP BY v.kind`, approveParams)).rows as Row[];
+
+  const groups: FinanceMyTaskGroup[] = [];
+  for (const kind of FINANCE_VOUCHER_KINDS) {
+    const approving = num(counts.find((row) => row.kind === kind)?.n);
+    if (approving > 0) groups.push({ kind, task: 'to-approve', total: approving, path: `${FINANCE_KIND_ROUTES[kind]}?scope=to-approve` });
+    const posting = scope.toPostIds[kind]?.length ?? 0;
+    if (approveKinds.includes(kind) && posting > 0) groups.push({ kind, task: 'to-post', total: posting, path: `${FINANCE_KIND_ROUTES[kind]}?scope=to-post` });
+  }
+  groups.sort((left, right) => right.total - left.total);
+  const total = groups.reduce((sum, group) => sum + group.total, 0);
+  if (!total) return { canProcess: true, total: 0, items: [], groups: [] };
+
+  const rows = (
+    await db.query(
+      `${VOUCHER_SELECT}
+        WHERE v.tenant_id = $1 AND v.status <> 'CANCELLED'
+          AND ((${approveWhere}) OR (v.id = ANY($5::uuid[]) AND v.status = 'DRAFT' AND v.approval_mode = 'INHERITED'))
+        ORDER BY COALESCE(v.submitted_at, v.created_at) ASC, v.id ASC LIMIT $6`,
+      [...approveParams, toPostIds, limit],
+    )
+  ).rows as Row[];
+  const items: FinanceMyTaskItem[] = rows.map((row) => {
+    const summary = mapSummary(row);
+    return {
+      id: summary.id,
+      kind: summary.kind,
+      task: row.approval_mode === 'INHERITED' ? 'to-post' : 'to-approve',
+      code: summary.code,
+      title: summary.content.trim() || summary.counterpartyName || summary.code,
+      createdByName: summary.createdByName ?? null,
+      // Người duyệt loại phiếu này xem được phiếu; vẫn kiểm theo đúng quy tắc xem phiếu để không lộ tiền khi quy tắc đổi.
+      amount: canViewVoucher(actor, row) ? summary.totalAmount : null,
+      voucherDate: summary.voucherDate,
+      createdAt: summary.createdAt,
+      status: summary.status,
+      path: `${FINANCE_KIND_ROUTES[summary.kind]}/${summary.id}`,
+    };
+  });
+  return { canProcess: true, total, items, groups };
 }
 
 const PROJECT_LIST_LIMIT = 200;

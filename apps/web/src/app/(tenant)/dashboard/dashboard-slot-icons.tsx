@@ -1,7 +1,7 @@
 'use client';
 
 import { AppIcon } from '@enterprise-platform/shared-ui';
-import { Building2, CalendarDays, ClipboardCheck, GitFork, ListChecks, Mail, Package, Users, Wrench } from 'lucide-react';
+import { Building2, CalendarDays, ClipboardCheck, GitFork, Landmark, ListChecks, Mail, Package, Users, Wrench } from 'lucide-react';
 
 /**
  * Icon của Bảng điều khiển có thể thay bằng icon thương hiệu. Bảng điều khiển là
@@ -43,6 +43,10 @@ export function WorkTodoCardIcon() {
 
 export function MaintenanceIncidentsCardIcon() {
   return <AppIcon slot="dashboard.maintenance-incidents" fallback={Wrench} className="size-4" />;
+}
+
+export function FinanceTasksCardIcon() {
+  return <AppIcon slot="dashboard.finance-tasks" fallback={Landmark} className="size-4" />;
 }
 
 export function LowStockCardIcon() {
