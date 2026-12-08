@@ -62,6 +62,11 @@ fn initialization_script(kind: Remote) -> String {
         Remote::Chat => script.push_str(CHAT_INJECT),
         Remote::Docs => script.push_str(EXPLORER),
         Remote::Meet => script.push_str(MEETINGS),
+        // Cửa sổ riêng (kéo icon Tài liệu / Họp ra): cùng giao diện với khu trong khung; mỗi script tự kiểm địa chỉ nên chèn cả hai là vô hại.
+        Remote::Page(_) => {
+            script.push_str(EXPLORER);
+            script.push_str(MEETINGS);
+        }
         _ => {}
     }
     script

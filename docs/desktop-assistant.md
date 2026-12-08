@@ -675,8 +675,10 @@ phải sửa hay deploy web/API; không migration.
   Chọn khu lần đầu thì khung tự nới lên ít nhất 1040×680 (logic) cho đủ chỗ (`widen_for_tools`).
 - **Kéo icon ra để tách cửa sổ riêng:** kéo icon Họp hoặc Tài liệu ra xa thanh điều hướng (≥ 36 điểm) → lệnh `detachTool` → app mở CỬA SỔ RIÊNG của khu đó (cùng cơ chế cửa sổ công việc, khoá `DOCUMENTS_PAGE` /
   `MEETINGS_PAGE` nên mở lại là đưa lên, không mở trùng); khu trong khung vẫn còn. Cửa sổ riêng vẫn nhắn tin song song.
-- **Họp:** trang dựng form **Tạo cuộc họp** (tên, giờ dự kiến, mô tả), ô **Tham gia** bằng link/mã, danh sách **Cuộc họp của tôi** (Vào họp, Sao chép link, Thu hồi) bằng API của web
-  (`/api/platform/v1/meetings`, phiên người dùng, CSRF, tự làm mới phiên). **Vào họp / bắt đầu họp** gửi tin `meeting` cho app, app mở CỬA SỔ HỌP RIÊNG (mục 5n).
+- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái gọn (form tạo cuộc họp một hàng: tên, giờ dự kiến, nút Tạo; mô tả mở khi cần; ô Tham gia bằng link/mã; danh sách "Cuộc họp của tôi" với
+  Vào họp, Sao chép link, Thu hồi) và vùng bên phải là PHÒNG HỌP: bấm "Vào họp" thì trang `/meet/<mã>` của web nhúng ngay vào vùng đó (iframe, cho phép camera/mic), có nút Về danh sách / Rời phòng /
+  Sao chép link. Khung hẹp (<720 px) chỉ hiện một vùng, vào họp thì phòng họp chiếm cả khung. Dữ liệu bằng API của web (`/api/platform/v1/meetings`, phiên người dùng, CSRF, tự làm mới phiên).
+  Kéo icon Họp ra khỏi thanh điều hướng để họp ở cửa sổ riêng (cửa sổ tách ra dùng đúng giao diện này). Link họp bấm ở nơi khác (chat, thông báo) vẫn mở cửa sổ họp riêng (mục 5n).
   Nút Họp cũ ở khung chat bị ẩn bằng CSS của `chat-inject.js` (trong trợ lý).
 - **Tài liệu = Explorer của Windows** cho Kho NAS: cây thư mục, thanh đường dẫn, Quay lại/Tiến tới/Lên/Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải lên, Mở, Tải về, Sao chép, Cắt, Dán, Đổi tên, Xoá), danh sách chi tiết có sắp xếp,
   bấm đúp để mở, menu chuột phải, phím tắt, kéo thả tải lên. Cắt+Dán dùng API di chuyển (cùng thư mục chia sẻ); Sao chép+Dán do app tải về rồi tải lên lại (thư mục đệ quy, trùng tên thêm " - Bản sao").
