@@ -13,6 +13,7 @@ import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shar
 import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { chatApi } from './chat-api';
+import { COMPOSER_DROP_ATTR } from './thread-drop';
 import { decideDraftSync, messageRefOf, type DraftKind, type DraftMessageRef } from './chat-draft';
 import { useChatDraftStore } from './chat-draft-react';
 import {
@@ -59,6 +60,8 @@ interface PendingFile {
 export interface ComposerHandle {
   focus(): void;
   addFiles(files: readonly File[]): void;
+  /** Đính kèm một tài liệu Workspace được kéo thả vào khung cuộc trò chuyện. */
+  addDocument(document: DraggedDocument): void;
 }
 
 export interface ComposerProps {
@@ -520,7 +523,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const drop = useDocumentDrop({ disabled: attachBlocked, onFiles: (dropped) => upload(filesOf(dropped)), onDocument: dropDocument });
 
-  useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload }), [upload]);
+  useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload, addDocument: dropDocument }), [upload, dropDocument]);
 
   const announceTyping = (value: string) => {
     const now = Date.now();
@@ -652,7 +655,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
 
   return (
-    <div className={styles.composer} {...drop.handlers}>
+    <div className={styles.composer} {...{ [COMPOSER_DROP_ATTR]: '' }} {...drop.handlers}>
       {editing || replyTo ? (
         <div className={styles.contextBar}>
           <span>

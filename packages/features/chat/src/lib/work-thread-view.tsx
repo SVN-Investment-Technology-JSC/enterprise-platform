@@ -12,7 +12,8 @@ import { reconnectDelay } from './chat-refresh-plan';
 import { reminderTitleFromMessage, taskPromptFromMessage } from './reminder-format';
 import styles from './chat.module.scss';
 import { copyMessageBody } from './clipboard';
-import { Composer, type ComposerSubmit } from './composer';
+import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
+import { useThreadDrop } from './thread-drop';
 import { ForwardDialog } from './forward-dialog';
 import { flashMessage } from './jump-to-message';
 import { MessageBubble } from './message-bubble';
@@ -97,6 +98,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const [unseenBelow, setUnseenBelow] = useState(false);
   const [tick, setTick] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
+  const composer = useRef<ComposerHandle>(null);
+  const threadDrop = useThreadDrop(composer);
   const atBottom = useRef(true);
   const prepend = useRef<{ height: number; top: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -476,7 +479,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
 
   return (
     <div className={styles.threadArea}>
-      <section className={styles.thread} aria-label={`Trao đổi công việc: ${title}`}>
+      <section className={styles.thread} aria-label={`Trao đổi công việc: ${title}`} {...threadDrop.handlers}>
+        {threadDrop.over ? <div className={styles.threadDropHint}>Thả để đính kèm vào tin nhắn</div> : null}
         <header className={styles.threadHeader}>
           <button type="button" className={`${styles.iconButton} ${styles.backButton}`} aria-label="Quay lại danh sách" onClick={onBack}>
             <ArrowLeft aria-hidden="true" />
@@ -624,6 +628,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
         </div>
 
         <Composer
+          ref={composer}
           conversationId={workItemId}
           me={me.userId}
           people={people}

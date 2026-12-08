@@ -34,6 +34,7 @@ jest.mock('./chat-api', () => ({
     clearHistory: jest.fn(),
     setGroupAvatar: jest.fn(),
     attachmentUrl: jest.fn(),
+    upload: jest.fn(),
     people: jest.fn(async () => ({ people: [] })),
     presence: jest.fn(async () => ({ online: [], lastSeen: {} })),
   },
@@ -158,6 +159,29 @@ describe('ThreadView: panel thông tin hội thoại', () => {
     fireEvent.click(thumb);
     const viewer = screen.getByRole('dialog', { name: 'Xem ảnh' });
     expect(within(viewer).queryByRole('button', { name: 'Đặt làm ảnh nhóm' })).toBeNull();
+  });
+});
+
+describe('ThreadView: kéo thả tệp vào khung cuộc trò chuyện', () => {
+  it('thả tệp vào vùng tin nhắn thì đính kèm đúng một lần; thả vào ô soạn cũng chỉ một lần', async () => {
+    const view = conversation();
+    api.messages.mockResolvedValue(messagePage([imageMessage], view));
+    api.upload.mockResolvedValue({ id: 'a1', fileName: 'bao-gia.pdf', contentType: 'application/pdf', isImage: false } as never);
+    render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const transfer = (name: string) => ({ files: [new File(['x'], name, { type: 'application/pdf' })], types: ['Files'], dropEffect: 'none' });
+
+    const messages = screen.getByRole('log');
+    fireEvent.dragEnter(messages, { dataTransfer: transfer('bao-gia.pdf') });
+    expect(await screen.findByText('Thả để đính kèm vào tin nhắn')).toBeTruthy();
+    fireEvent.drop(messages, { dataTransfer: transfer('bao-gia.pdf') });
+    await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Thả để đính kèm vào tin nhắn')).toBeNull();
+
+    fireEvent.drop(screen.getByRole('textbox'), { dataTransfer: transfer('hop-dong.pdf') });
+    await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.upload).toHaveBeenCalledTimes(2);
   });
 });
 
