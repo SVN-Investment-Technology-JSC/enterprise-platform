@@ -689,6 +689,8 @@ phải sửa hay deploy web/API; không migration.
   WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView. Script `ui/nas-drop.js` (chèn vào trang chat, khu Họp kể cả khung con `iframe` của phòng họp, cửa sổ công việc/trang xử lý) ghi nhớ tệp đang kéo; khi THẢ,
   nó lấy tệp bằng API của web (`/api/shared/v1/nas/shares/<tên>/download`, phiên người dùng, máy chủ kiểm quyền tải về; tối đa 200 MB) rồi phát lại một sự kiện thả bình thường chứa `File` đó tại đúng vị trí thả,
   nên ô soạn xử lý như tệp kéo từ máy. Trong lúc kéo ngang, chat hiện chỉ báo "Thả để đính kèm" (tệp rỗng cùng tên). App không bao giờ đưa nội dung tệp qua mình.
+- **Gửi tệp ZIP:** Windows/WebView2 báo `.zip` là `application/x-zip-compressed` (hoặc không có loại), chat công việc của web chỉ nhận `application/zip` nên từ chối. `nas-drop.js` (chèn vào trang chat, khu Họp, cửa sổ công việc)
+  chuẩn hoá `File.type` của tệp đuôi `.zip` về `application/zip` ngay trong trang, và tệp kéo từ Tài liệu được gán loại theo đuôi; web cũng đã có bản chuẩn hoá tương ứng (`chat-file-type.ts`).
 - **Cài đặt "Khi bấm một khu ở thanh bên trái"** (Cửa sổ): chọn RIÊNG cho từng khu (Thông báo, Chat nội bộ, Công việc, Họp, Tài liệu, Trợ lý AI) cửa sổ chi tiết công việc/thông báo đang mở sẽ **Giữ nguyên** hay **Thu nhỏ**
   xuống thanh tác vụ (cửa sổ ghim luôn không bị thu nhỏ). Lưu trong `settings.json` ở `workWindowsByTab` (khoá = mã khu); khu chưa cài riêng theo giá trị chung cũ `workWindowsOnTabSwitch` nên người dùng cũ không đổi hành vi.
 - **Phân quyền như web:** các trang gọi đúng API của web (`/api/shared/v1/nas/...`, `/api/platform/v1/meetings`) bằng phiên của người dùng nên máy chủ kiểm quyền (thư mục chia sẻ theo TÀI KHOẢN NAS, ghi/xoá theo `canWrite`/`canDelete`,

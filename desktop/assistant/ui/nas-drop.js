@@ -30,6 +30,19 @@
     setTimeout(function () { box.remove(); }, bad ? 4500 : 2500);
   }
 
+  // Loại tệp (MIME) đưa cho chat: ZIP trên Windows/WebView2 là `application/x-zip-compressed` còn kho trả `application/octet-stream` hoặc rỗng; web (chat công việc) chỉ nhận
+  // `application/zip`. Suy theo đuôi tệp cho các loại chat nhận, còn lại giữ nguyên.
+  var BY_EXTENSION = { zip: 'application/zip', pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', csv: 'text/csv', txt: 'text/plain', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+  function typeFor(name, declared) {
+    var t = (declared || '').toLowerCase();
+    var ext = (name.split('.').pop() || '').toLowerCase();
+    if (ext === 'zip') return 'application/zip';
+    if (t && t !== 'application/octet-stream') return t;
+    return BY_EXTENSION[ext] || t || 'application/octet-stream';
+  }
+
   // Tệp thật: xin phiếu tải rồi tải nội dung; lỗi quyền/mạng thì báo, không đính kèm gì.
   function fetchFile(drag) {
     var url = '/api/shared/v1/nas/shares/' + encodeURIComponent(drag.share) + '/download?' + new URLSearchParams({ path: drag.path, mode: 'download' }).toString();
@@ -44,7 +57,7 @@
         if (length && length > MAX_BYTES) throw new Error('Tệp lớn quá 200 MB, hãy gửi bằng liên kết.');
         return response.blob().then(function (blob) {
           if (blob.size > MAX_BYTES) throw new Error('Tệp lớn quá 200 MB, hãy gửi bằng liên kết.');
-          return new File([blob], drag.name, { type: ticket.contentType || blob.type || 'application/octet-stream' });
+          return new File([blob], drag.name, { type: typeFor(drag.name, ticket.contentType || blob.type) });
         });
       });
     });
@@ -115,4 +128,21 @@
       toast(error && error.message ? error.message : 'Không lấy được tệp.', true);
     });
   }, true);
+
+  // ZIP chọn/kéo từ máy: Windows báo `application/x-zip-compressed` (hoặc rỗng) nên chat công việc của web (chỉ nhận `application/zip`) từ chối. Chuẩn hoá `File.type` của tệp .zip về
+  // `application/zip` ngay trong trang, nên gửi ZIP được kể cả khi web chưa có bản sửa tương ứng. Chỉ đổi các giá trị zip/rỗng/octet-stream của đúng tệp có đuôi .zip.
+  try {
+    var blobType = Object.getOwnPropertyDescriptor(Blob.prototype, 'type');
+    if (blobType && blobType.get && !Object.prototype.hasOwnProperty.call(File.prototype, 'type')) {
+      Object.defineProperty(File.prototype, 'type', {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          var declared = blobType.get.call(this);
+          if (this.name && /\.zip$/i.test(this.name) && (declared === '' || declared === 'application/octet-stream' || declared === 'application/x-zip-compressed' || declared === 'application/x-zip')) return 'application/zip';
+          return declared;
+        }
+      });
+    }
+  } catch (e) { /* trình duyệt không cho: bỏ qua, web mới đã tự chuẩn hoá */ }
 })();
