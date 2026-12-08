@@ -32,6 +32,10 @@ export const WORKSPACE_INTEGRATION_QUEUE = 'workspace.integrations.v1';
 /** Sự kiện Workspace lắng nghe. Khai tại chỗ: không phụ thuộc hợp đồng của HRM. */
 export const HRM_PROJECT_REQUEST_SUBMITTED = 'hrm.project_request.submitted';
 export const HRM_PROJECT_REQUEST_UPDATED = 'hrm.project_request.updated';
+/** Đơn công tác gắn dự án vừa đổi thời gian / nơi công tác (sửa trực tiếp, kể cả sau khi duyệt): sửa lại thời gian của dòng yêu cầu tương ứng. */
+export const HRM_PROJECT_REQUEST_RESCHEDULED = 'hrm.project_request.rescheduled';
+/** Đơn đã được kéo vào dự án theo một đơn công tác nhưng nay không còn thuộc khoảng công tác đó: gỡ khỏi dự án, hoặc đổi sang đơn công tác khác còn phủ nó. */
+export const HRM_PROJECT_REQUEST_UNLINKED = 'hrm.project_request.unlinked';
 /**
  * Module nguồn từ chối yêu cầu huỷ hiệu lực sau khi đã qua bước kiểm trước
  * (vd vừa chốt kỳ lương): ghi lỗi lên đơn để người dùng thấy và xử lý.
@@ -41,6 +45,8 @@ export const PROCEDURE_INSTANCE_REVERSAL_FAILED = 'procedure.instance.reversal_f
 export const WORKSPACE_INTEGRATION_BINDINGS = [
   HRM_PROJECT_REQUEST_SUBMITTED,
   HRM_PROJECT_REQUEST_UPDATED,
+  HRM_PROJECT_REQUEST_RESCHEDULED,
+  HRM_PROJECT_REQUEST_UNLINKED,
   HRM_REQUEST_REVERSAL_FAILED,
   PROCEDURE_INSTANCE_REVERSAL_FAILED,
   // HRM trả lời yêu cầu đặt xe của công việc và lịch họp.
@@ -176,6 +182,10 @@ export async function receiveWorkspaceIntegrationEvent(
       await registerRequest(client, tenantId, event.source, event.payload as SubmittedPayload);
     } else if (event.type === HRM_PROJECT_REQUEST_UPDATED) {
       await updateRequest(client, event.source, event.payload as UpdatedPayload);
+    } else if (event.type === HRM_PROJECT_REQUEST_RESCHEDULED) {
+      await rescheduleRequest(client, event.source, event.payload as RescheduledPayload);
+    } else if (event.type === HRM_PROJECT_REQUEST_UNLINKED) {
+      await unlinkRequest(client, event.source, event.payload as UnlinkedPayload);
     } else if ((FLEET_BOOKING_RESULT_EVENTS as readonly string[]).includes(event.type)) {
       await applyFleetBookingResult(client, event);
     } else if (
@@ -303,6 +313,71 @@ async function registerRequest(
     projectCode: project.code,
     projectName: project.name,
   } satisfies ProjectRequestRegisteredPayload);
+}
+
+interface RescheduledPayload {
+  readonly requestKind: string;
+  readonly requestId: string;
+  readonly fromDate?: string | null;
+  readonly toDate?: string | null;
+  /** Chỉ các dòng chi tiết đổi theo thời gian / nơi công tác; thay đúng dòng cùng nhãn, giữ phần còn lại. */
+  readonly detailsPatch?: unknown;
+}
+
+/** Thời gian đơn công tác đổi: sửa ngày của dòng yêu cầu và các dòng chi tiết liên quan (đơn không còn trong dự án thì không có gì để sửa). */
+async function rescheduleRequest(client: PoolClient, sourceModule: string, payload: RescheduledPayload): Promise<void> {
+  const from = dateOnly(payload.fromDate);
+  const to = dateOnly(payload.toDate);
+  if (!from || !to || !/^[0-9a-f-]{36}$/i.test(String(payload.requestId))) return;
+  const patch = sanitizeDetails(payload.detailsPatch) ?? [];
+  const current = await client.query(
+    `SELECT id, details FROM workspace_schema.project_requests
+      WHERE source_module = $1 AND source_kind = $2 AND source_id = $3::uuid`,
+    [sourceModule, payload.requestKind, payload.requestId],
+  );
+  for (const row of current.rows) {
+    const existing = sanitizeDetails(row.details) ?? [];
+    const labels = new Set(patch.map((item) => item.label));
+    const merged = [...existing.filter((item) => !labels.has(item.label)), ...patch];
+    await client.query(
+      `UPDATE workspace_schema.project_requests
+          SET from_date = $2::date, to_date = $3::date, details = $4::jsonb, updated_at = now()
+        WHERE id = $1`,
+      [row.id, from, to, JSON.stringify(merged)],
+    );
+  }
+}
+
+interface UnlinkedPayload {
+  readonly requestKind: string;
+  readonly requestId: string;
+  readonly tripId: string;
+  readonly newViaRequestId?: string | null;
+}
+
+/**
+ * Chỉ đụng tới dòng được KÉO THEO đơn công tác `tripId` (`linked_via_source_id`), không bao giờ dòng của đơn gắn dự án trực tiếp:
+ * có đơn công tác khác phủ ngày thì đổi nguồn kéo theo, không thì gỡ khỏi dự án.
+ */
+async function unlinkRequest(client: PoolClient, sourceModule: string, payload: UnlinkedPayload): Promise<void> {
+  const uuid = /^[0-9a-f-]{36}$/i;
+  if (!uuid.test(String(payload.requestId)) || !uuid.test(String(payload.tripId))) return;
+  const via = payload.newViaRequestId && uuid.test(String(payload.newViaRequestId)) ? payload.newViaRequestId : null;
+  if (via) {
+    await client.query(
+      `UPDATE workspace_schema.project_requests SET linked_via_source_id = $5::uuid, updated_at = now()
+        WHERE source_module = $1 AND source_kind = $2 AND source_id = $3::uuid
+          AND linked_via_kind IS NOT NULL AND linked_via_source_id = $4::uuid`,
+      [sourceModule, payload.requestKind, payload.requestId, payload.tripId, via],
+    );
+    return;
+  }
+  await client.query(
+    `DELETE FROM workspace_schema.project_requests
+      WHERE source_module = $1 AND source_kind = $2 AND source_id = $3::uuid
+        AND linked_via_kind IS NOT NULL AND linked_via_source_id = $4::uuid`,
+    [sourceModule, payload.requestKind, payload.requestId, payload.tripId],
+  );
 }
 
 async function updateRequest(
