@@ -68,13 +68,13 @@ async function open(name: string) {
 }
 
 describe('Trung tâm báo cáo: thư viện', () => {
-  it('thẻ báo cáo nhóm theo đối tượng, mỗi thẻ có mô tả ngắn và nút mở', async () => {
+  it('thẻ báo cáo nhóm theo đối tượng, mỗi thẻ chỉ có tên và nút mở (không còn mô tả)', async () => {
     mocked.loadReportCenterCatalog.mockResolvedValue(catalog());
     render(<ReportCenter />);
     expect(await screen.findByRole('region', { name: 'Nhân viên' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Quản lý dự án và trưởng phòng' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Lãnh đạo' })).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'Nhân viên' })).getByText('Việc được giao cho bạn.')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Nhân viên' })).queryByText('Việc được giao cho bạn.')).toBeNull();
     expect(within(screen.getByRole('region', { name: 'Lãnh đạo' })).getByRole('button', { name: /Tổng quan danh mục dự án/ })).toBeTruthy();
   });
 
