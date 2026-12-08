@@ -165,7 +165,8 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     // Dòng dự án: tổng chưa đọc của các công việc con, tin mới nhất kèm mã công việc, và báo có người nhắc.
     const head = screen.getByText('DA-1 · Tư vấn PPA').closest('button') as HTMLElement;
     expect(within(head).getByLabelText('3 tin chưa đọc trong dự án')).toBeTruthy();
-    expect(within(head).getByText(/2 trao đổi · CV\d+: /)).toBeTruthy();
+    // Dòng dự án KHÔNG có xem trước tin của việc con (chỉ thấy khi bung và nhìn từng việc con).
+    expect(within(head).queryByText(/trao đổi ·|Nguyễn An: |Bạn: /)).toBeNull();
     expect(within(head).getByLabelText('Có người nhắc đến bạn')).toBeTruthy();
     expect(head.className).toContain('itemUnread');
     // Công việc con: số chưa đọc riêng như cũ.
@@ -372,7 +373,8 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
     ];
     await mount();
     const rows = screen.getAllByRole('listitem').map((node) => node.textContent ?? '');
-    expect(rows[0]).toContain('B1');
+    expect(rows[0]).toContain('DA-1');
+    expect(rows[1]).toContain('B1');
   });
 
   it('đã đánh dấu chưa đọc (không có tin mới): hiện chấm xanh', async () => {

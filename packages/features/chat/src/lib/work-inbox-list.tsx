@@ -15,7 +15,7 @@ import { ConversationRow } from './conversation-row';
 import { usePeople } from './people-directory';
 import { workChatApi } from './work-chat-api';
 import { useWorkInboxGroupPager } from './work-inbox-group-pager';
-import { channelsOf, flattenGroups, GROUP_CHILD_STEP, groupPreview, projectOfChannel, visibleChildren } from './work-inbox-groups';
+import { channelsOf, flattenGroups, GROUP_CHILD_STEP, projectOfChannel, visibleChildren } from './work-inbox-groups';
 import { workItemLabel, workItemUrl, type WorkInboxFilter, type WorkInboxGroup, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
 
 const FILTERS: readonly { readonly id: WorkInboxFilter; readonly label: string; readonly title: string }[] = [
@@ -325,7 +325,6 @@ export function WorkInboxList() {
           const open = isOpen(group);
           const channels = channelsOf(group);
           const groupUnread = group.unread > 0 || group.markedUnread;
-          const preview = groupPreview(group, nameOf, me.userId);
           const shown = shownChildren.get(group.projectId) ?? GROUP_CHILD_STEP;
           const children = open ? visibleChildren(group.items, shown, activeWorkId) : [];
           return (
@@ -367,27 +366,26 @@ export function WorkInboxList() {
                     </span>
                     <span className={styles.itemTime}>{shortTime(group.lastMessageAt)}</span>
                   </span>
-                  <span className={styles.itemTop}>
-                    <span className={styles.itemSub} title={`${group.channelCount} trao đổi · ${preview.from}: ${preview.text}`}>
-                      {group.channelCount} trao đổi · {preview.from}: {preview.text}
+                  {group.unreadMentions > 0 || group.pinnedAt || group.muted || group.unread > 0 || group.markedUnread ? (
+                    <span className={styles.workGroupBadges}>
+                      <span className={styles.itemBadges}>
+                        {group.unreadMentions > 0 ? (
+                          <span className={styles.mentionBadge} aria-label="Có người nhắc đến bạn">
+                            <AtSign aria-hidden="true" />
+                          </span>
+                        ) : null}
+                        {group.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
+                        {group.muted && group.unread === 0 ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
+                        {group.unread > 0 ? (
+                          <span className={group.muted ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${group.unread} tin chưa đọc trong dự án`}>
+                            {badge(group.unread)}
+                          </span>
+                        ) : group.markedUnread ? (
+                          <span className={styles.unreadDot} role="img" aria-label="Đã đánh dấu chưa đọc" />
+                        ) : null}
+                      </span>
                     </span>
-                    <span className={styles.itemBadges}>
-                      {group.unreadMentions > 0 ? (
-                        <span className={styles.mentionBadge} aria-label="Có người nhắc đến bạn">
-                          <AtSign aria-hidden="true" />
-                        </span>
-                      ) : null}
-                      {group.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
-                      {group.muted && group.unread === 0 ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
-                      {group.unread > 0 ? (
-                        <span className={group.muted ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${group.unread} tin chưa đọc trong dự án`}>
-                          {badge(group.unread)}
-                        </span>
-                      ) : group.markedUnread ? (
-                        <span className={styles.unreadDot} role="img" aria-label="Đã đánh dấu chưa đọc" />
-                      ) : null}
-                    </span>
-                  </span>
+                  ) : null}
                 </span>
               </ConversationRow>
               {open ? (

@@ -101,13 +101,18 @@ export function ListResizer({ width, onChange }: { readonly width: number; reado
       aria-valuemin={LIST_WIDTH_MIN}
       aria-valuemax={LIST_WIDTH_MAX}
       tabIndex={0}
-      title="Kéo để đổi bề rộng danh sách"
+      title="Kéo để đổi bề rộng danh sách (bấm đúp: về mặc định)"
       className={dragging ? `${styles.listResizer} ${styles.listResizerActive}` : styles.listResizer}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onKeyDown={onKeyDown}
+      onDoubleClick={() => {
+        // Bấm đúp: về bề rộng mặc định.
+        onChange(LIST_WIDTH_DEFAULT);
+        save(LIST_WIDTH_DEFAULT);
+      }}
     />
   );
 }

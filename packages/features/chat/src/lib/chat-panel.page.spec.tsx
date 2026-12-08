@@ -129,6 +129,14 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Tin nhắn1', 'Dự án & Công việc']);
   });
 
+  it('khung nổi cũng có thanh kéo giữa hai cột (đặt bề rộng qua biến CSS), bố cục hai cột chỉ khi màn hình đủ rộng', () => {
+    mockChat.value = chat();
+    render(<ChatPanel hidden={false} />);
+    expect(screen.getByRole('separator', { name: /Kéo để đổi bề rộng danh sách/ })).toBeTruthy();
+    const scss = readFileSync(join(__dirname, 'chat.module.scss'), 'utf8');
+    expect(scss).toMatch(/@media \(min-width: 721px\)[\s\S]*\.panel:not\(\.panelPage\) \.body\.bodyResizable[\s\S]*clamp\(200px, var\(--chat-list-w, 300px\), calc\(100% - 280px\)\)/);
+  });
+
   it.each([
     [400, false],
     [559, false],

@@ -275,11 +275,11 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       // Khoá theo tab: đổi Nội bộ ↔ Công việc thì phần thân dựng lại (hai tab vốn là hai danh sách khác nhau), trong trợ lý thì hiện mờ dần.
       <div
         key={workTab ? 'work' : 'internal'}
-        className={[styles.body, (workTab ? activeWorkId : active) ? styles.bodyThreadOpen : '', page ? styles.bodyResizable : ''].filter(Boolean).join(' ')}
-        style={page ? ({ '--chat-list-w': `${listWidth}px` } as CSSProperties) : undefined}
+        className={[styles.body, (workTab ? activeWorkId : active) ? styles.bodyThreadOpen : '', styles.bodyResizable].filter(Boolean).join(' ')}
+        style={{ '--chat-list-w': `${listWidth}px` } as CSSProperties}
       >
         {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} />}
-        {page ? <ListResizer width={listWidth} onChange={setListWidth} /> : null}
+        <ListResizer width={listWidth} onChange={setListWidth} />
         {workTab ? (
           activeWorkId ? (
             <WorkThreadView key={activeWorkId} workItemId={activeWorkId} item={activeWork} onBack={() => setActiveWorkId(null)} />
