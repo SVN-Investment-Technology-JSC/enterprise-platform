@@ -1,5 +1,6 @@
 import {
   financeDocumentConfidence,
+  sameMoney,
   normalizeInvoiceNo,
   normalizeTaxCode,
   parsePercent,
@@ -92,44 +93,100 @@ function sellerNameKey(name: string): string {
 }
 
 const taxKey = (taxCode: string) => normalizeTaxCode(taxCode) ?? taxCode.trim();
+
+/** Khoá để nhận ra cùng một hoá đơn; `amount` là tổng thanh toán (null khi chưa có), `sellerKey` là tên bên bán đã chuẩn hoá. */
+interface InvoiceKey {
+  readonly invoiceNo: string;
+  readonly taxCode: string;
+  readonly amount?: number | null;
+  readonly sellerKey?: string;
+}
 /**
- * Cùng một hoá đơn: cùng số đã chuẩn hoá và cùng mã số thuế; một bên chưa ghi (hay chưa đọc được) mã số thuế
- * thì coi như cùng. Dùng chung khi bỏ trùng giữa các tệp và khi thêm vào form, để tổng tiền không bị nhân đôi.
+ * Cùng một hoá đơn: cùng số đã chuẩn hoá và cùng mã số thuế. Một bên thiếu (hay chưa đọc được) mã số thuế thì phải cùng tên
+ * bên bán hoặc cùng tổng thanh toán mới coi là một, vì hai bên bán khác nhau có thể trùng số hoá đơn. Dùng chung khi bỏ trùng
+ * giữa các tệp và khi thêm vào form.
  */
-const sameInvoice = (a: { invoiceNo: string; taxCode: string }, b: { invoiceNo: string; taxCode: string }) => {
+const sameInvoice = (a: InvoiceKey, b: InvoiceKey) => {
   const number = normalizeInvoiceNo(a.invoiceNo);
+  if (number === '' || number !== normalizeInvoiceNo(b.invoiceNo)) return false;
   const [taxA, taxB] = [taxKey(a.taxCode), taxKey(b.taxCode)];
-  return number !== '' && number === normalizeInvoiceNo(b.invoiceNo) && (taxA === '' || taxB === '' || taxA === taxB);
+  if (taxA !== '' && taxB !== '') return taxA === taxB;
+  if (a.sellerKey && a.sellerKey === b.sellerKey) return true;
+  return Boolean(a.amount && b.amount && sameMoney(a.amount, b.amount));
 };
 
-interface Seller {
-  readonly name?: Usable;
+/** Một chứng từ đã đọc, với các ô mã cần để bỏ trùng và gộp. */
+interface Entry {
+  readonly invoice: boolean;
+  readonly field: ReturnType<typeof reader>;
+  readonly number?: Usable;
   readonly taxCode: string | null;
+  readonly sellerName?: Usable;
+  readonly sellerKey: string;
+  readonly total?: Usable;
+  /** Tổng thanh toán > 0 đọc được; 0 đồng hay không đọc được là null. */
+  readonly amount: number | null;
 }
-const sameSeller = (a: Seller, b: Seller) =>
-  (a.taxCode !== null && a.taxCode === b.taxCode) ||
-  (a.name !== undefined && b.name !== undefined && sellerNameKey(a.name.text) !== '' && sellerNameKey(a.name.text) === sellerNameKey(b.name.text));
+
+const sameSeller = (a: Entry, b: Entry) =>
+  (a.taxCode !== null && a.taxCode === b.taxCode) || (a.sellerKey !== '' && a.sellerKey === b.sellerKey);
+
+const keyOf = (entry: Entry): InvoiceKey => ({
+  invoiceNo: entry.number?.text ?? '',
+  taxCode: entry.taxCode ?? '',
+  amount: entry.amount,
+  sellerKey: entry.sellerKey,
+});
+
+/**
+ * Hoá đơn sau khi bỏ trùng, giữ thứ tự đọc. Hoá đơn có số: trùng theo `sameInvoice`. Hoá đơn không đọc được số: trùng khi
+ * cùng bên bán (mã số thuế hay tên) và cùng tổng thanh toán với một hoá đơn đã giữ, để ảnh và PDF của cùng hoá đơn chỉ
+ * tính một lần.
+ */
+function uniqueInvoices(entries: readonly Entry[]): Entry[] {
+  const kept = new Set<Entry>();
+  for (const entry of entries.filter((item) => item.number))
+    if (![...kept].some((other) => sameInvoice(keyOf(entry), keyOf(other)))) kept.add(entry);
+  for (const entry of entries.filter((item) => !item.number))
+    if (![...kept].some((other) => sameSeller(entry, other) && entry.amount !== null && other.amount !== null && sameMoney(entry.amount, other.amount)))
+      kept.add(entry);
+  return entries.filter((entry) => kept.has(entry));
+}
 
 /**
  * Bản nháp từ mọi chứng từ đã đọc ở form (nhiều tệp). Chỉ dùng ô mức medium trở lên; giấy tờ loại `other` bị bỏ; cùng một
- * hoá đơn (`sameInvoice`) đọc ở hai tệp chỉ tính một lần.
- * - `invoices`: mỗi hoá đơn có số một dòng; `lines`: mỗi hoá đơn hay biên lai có tổng thanh toán một dòng, quantity 1.
+ * hoá đơn đọc ở hai tệp chỉ tính một lần (`uniqueInvoices`).
+ * - Đọc được hoá đơn (có số hoặc có tổng tiền) thì chỉ dùng hoá đơn: biên lai, ảnh chuyển khoản, giấy báo nợ thường là chứng
+ *   từ trả cho chính hoá đơn đó nên không sinh dòng nữa. Không có hoá đơn nào thì dùng biên lai.
+ * - `invoices`: mỗi hoá đơn có số một dòng; tổng tiền không dùng được thì để trống và đánh dấu cần kiểm.
+ * - `lines`: mỗi chứng từ có tổng thanh toán > 0 một dòng, quantity 1.
  * - `counterpartyName`: chỉ khi mọi chứng từ cùng một bên bán. `content`: tên hàng của chứng từ đầu.
- * - `taxRate`: chỉ khi mọi chứng từ là hoá đơn cùng một mức thuế > 0 (có biên lai thì tổng phiếu không chỉ gồm hàng chịu thuế).
+ * - `taxRate`: chỉ khi mọi chứng từ là hoá đơn cùng một mức thuế > 0.
  */
 export function invoiceDraft(documents: readonly InvoiceFillDocument[]): InvoiceDraft {
-  const seen: { invoiceNo: string; taxCode: string }[] = [];
-  const read = documents
+  const entries: Entry[] = documents
     .filter((document) => typeof document?.kind === 'string' && (INVOICE_KINDS.has(document.kind) || document.kind === RECEIPT_KIND))
-    .map((document) => ({ invoice: INVOICE_KINDS.has(document.kind), field: reader(document) }))
-    .filter(({ invoice, field }) => {
-      const number = invoice ? field('invoiceNo') : undefined;
-      if (!number) return true;
-      const key = { invoiceNo: number.text, taxCode: normalizeTaxCode(field('sellerTaxCode')?.text ?? '') ?? '' };
-      if (seen.some((other) => sameInvoice(key, other))) return false;
-      seen.push(key);
-      return true;
+    .map((document) => {
+      const field = reader(document);
+      const invoice = INVOICE_KINDS.has(document.kind);
+      const total = field('totalPayment', true);
+      const amount = total ? parseVnMoney(total.text) : null;
+      const sellerName = field('sellerName');
+      return {
+        invoice,
+        field,
+        number: invoice ? field('invoiceNo') : undefined,
+        taxCode: normalizeTaxCode(field('sellerTaxCode')?.text ?? ''),
+        sellerName,
+        sellerKey: sellerName ? sellerNameKey(sellerName.text) : '',
+        total,
+        amount: amount !== null && amount > 0 ? amount : null,
+      };
     });
+  const invoiceEntries = uniqueInvoices(entries.filter((entry) => entry.invoice));
+  const read = invoiceEntries.some((entry) => entry.number || entry.amount !== null)
+    ? invoiceEntries
+    : entries.filter((entry) => !entry.invoice);
 
   const draft: Record<string, unknown> = {};
   const lineMarks: InvoiceFillMark[] = [];
@@ -142,12 +199,8 @@ export function invoiceDraft(documents: readonly InvoiceFillDocument[]): Invoice
     marks.content = content.mark;
   }
 
-  const sellers: Seller[] = read.map(({ field }) => ({
-    name: field('sellerName'),
-    taxCode: normalizeTaxCode(field('sellerTaxCode')?.text ?? ''),
-  }));
-  const seller = sellers[0]?.name;
-  if (seller && sellers.every((item) => item.name && sameSeller(item, sellers[0]))) {
+  const seller = read[0]?.sellerName;
+  if (seller && read.every((entry) => entry.sellerName && sameSeller(entry, read[0]))) {
     draft.counterpartyName = seller.text.slice(0, MAX_COUNTERPARTY);
     marks.counterpartyName = seller.mark;
   }
@@ -164,15 +217,12 @@ export function invoiceDraft(documents: readonly InvoiceFillDocument[]): Invoice
 
   const lines: Record<string, unknown>[] = [];
   const invoices: Record<string, unknown>[] = [];
-  for (const { invoice, field } of read) {
-    const total = field('totalPayment', true);
-    const amount = total ? parseVnMoney(total.text) : null;
-    if (total && amount !== null && amount > 0) {
+  for (const { field, number, total, amount } of read) {
+    if (total && amount !== null) {
       const description = (field('itemsSummary') ?? field('sellerName'))?.text.slice(0, MAX_DESCRIPTION) ?? '';
       lines.push({ description, quantity: 1, unitAmount: amount });
       lineMarks.push(total.mark);
     }
-    const number = invoice ? field('invoiceNo') : undefined;
     if (number) {
       const date = field('invoiceDate');
       const taxCode = field('sellerTaxCode');
@@ -182,7 +232,8 @@ export function invoiceDraft(documents: readonly InvoiceFillDocument[]): Invoice
         taxCode: taxCode ? (normalizeTaxCode(taxCode.text) ?? '') : '',
         amount: amount ?? 0,
       });
-      invoiceMarks.push({ ...number.mark, uncertain: Boolean(total?.mark.uncertain) });
+      // Không có số tiền dùng được: ô tiền để trống, dấu màu hổ phách để người lập nhập lại.
+      invoiceMarks.push({ ...number.mark, uncertain: amount === null || Boolean(total?.mark.uncertain) });
     }
   }
   if (lines.length) draft.lines = lines;
@@ -228,9 +279,14 @@ export interface InvoiceFillOwned {
   readonly counterpartyName?: Owned<string>;
   readonly taxRate?: Owned<number>;
   /** `marks[i]` là null khi tệp của dòng đã bị gỡ: giữ giá trị, mất dấu, và các dòng không còn được thay. */
-  readonly lines?: { readonly rows: readonly InvoiceFillLine[]; readonly marks: readonly (InvoiceFillMark | null)[] };
+  readonly lines?: {
+    readonly rows: readonly InvoiceFillLine[];
+    readonly marks: readonly (InvoiceFillMark | null)[];
+    /** Dòng chi tiết trước khi Trợ lý điền, để trả về khi bản gộp mới không còn dòng nào. */
+    readonly before: readonly InvoiceFillLine[];
+  };
   readonly invoices?: readonly { readonly row: InvoiceFillInvoice; readonly mark: InvoiceFillMark }[];
-  readonly offered?: readonly { readonly invoiceNo: string; readonly taxCode: string }[];
+  readonly offered?: readonly InvoiceKey[];
 }
 
 const sameLine = (a: InvoiceFillLine, b: InvoiceFillLine) =>
@@ -261,7 +317,7 @@ export function dropFileMarks(owned: InvoiceFillOwned, fileKey: string): Invoice
   for (const field of ['content', 'counterpartyName'] as const) if (owned[field] && !keep(owned[field])) delete next[field];
   if (owned.taxRate && !keep(owned.taxRate)) delete next.taxRate;
   if (owned.lines?.marks.some((mark) => mark?.fileKey === fileKey))
-    next.lines = { rows: owned.lines.rows, marks: owned.lines.marks.map((mark) => (mark?.fileKey === fileKey ? null : mark)) };
+    next.lines = { ...owned.lines, marks: owned.lines.marks.map((mark) => (mark?.fileKey === fileKey ? null : mark)) };
   if (owned.invoices?.some(({ mark }) => mark.fileKey === fileKey)) next.invoices = owned.invoices.filter(({ mark }) => mark.fileKey !== fileKey);
   return next;
 }
@@ -270,9 +326,12 @@ export function dropFileMarks(owned: InvoiceFillOwned, fileKey: string): Invoice
 const pristineLines = (lines: readonly InvoiceFillLine[]) => lines.length === 1 && lines[0].description === '' && lines[0].unitAmount === 0;
 
 /**
- * Gộp bản nháp (đã qua `assistantPatch`) vào form, chỉ điền ô trống:
- * - `content`, `counterpartyName`: khi còn trống. `taxRate`: khi chưa chọn "Bao gồm thuế" và thuế suất 0; điền thì bật luôn.
- * - `lines`: khi còn nguyên, hoặc mọi dòng do Trợ lý điền và chưa sửa; khi đó thay hết bằng dòng của mọi chứng từ đã đọc.
+ * Gộp bản nháp (đã qua `assistantPatch`) của mọi chứng từ đã đọc vào form. Ô được điền là ô còn trống, hoặc ô Trợ lý đã điền
+ * mà người dùng chưa sửa; khi bản gộp mới không còn giá trị cho ô đó (ví dụ thêm hoá đơn khác thuế suất, khác bên bán) thì
+ * ô trả về như trước khi điền và mất dấu.
+ * - `content`, `counterpartyName`: trống là chuỗi rỗng. `taxRate`: trống là chưa chọn "Bao gồm thuế" và thuế suất 0; điền
+ *   thì bật luôn "Bao gồm thuế".
+ * - `lines`: trống là còn nguyên (một dòng chưa có diễn giải và số tiền); thay hết bằng dòng của mọi chứng từ đã đọc.
  * - `invoices`: luôn thêm hoá đơn chưa có và chưa từng thêm; không sửa, không xoá dòng có sẵn.
  * Các ô khác trong `patch` (ngày chi, lý do, tài khoản...) bị bỏ qua.
  */
@@ -286,24 +345,41 @@ export function fillEmpty<TForm extends InvoiceFillForm>(
   const next: InvoiceFillForm = { ...form };
   const result: { -readonly [K in keyof InvoiceFillOwned]: InvoiceFillOwned[K] } = { ...live };
 
-  if (patch.content && marks.content && form.content.trim() === '') {
-    next.content = patch.content;
-    result.content = { value: patch.content, mark: marks.content };
-  }
-  if (patch.counterpartyName && marks.counterpartyName && form.counterpartyName.trim() === '') {
-    next.counterpartyName = patch.counterpartyName;
-    result.counterpartyName = { value: patch.counterpartyName, mark: marks.counterpartyName };
-  }
-  if (patch.taxRate && patch.taxRate > 0 && marks.taxRate && !form.taxIncluded && form.taxRate === 0) {
-    next.taxIncluded = true;
-    next.taxRate = patch.taxRate;
-    result.taxRate = { value: patch.taxRate, mark: marks.taxRate };
+  for (const field of ['content', 'counterpartyName'] as const) {
+    if (form[field].trim() !== '' && !live[field]) continue;
+    const value = patch[field];
+    const mark = marks[field];
+    if (value && mark) {
+      next[field] = value;
+      result[field] = { value, mark };
+    } else if (live[field]) {
+      next[field] = '';
+      delete result[field];
+    }
   }
 
-  const ownedLines = live.lines !== undefined && live.lines.marks.every((mark) => mark !== null);
-  if (patch.lines?.length && patch.lines.length === marks.lines.length && (pristineLines(form.lines) || ownedLines)) {
-    next.lines = patch.lines;
-    result.lines = { rows: patch.lines, marks: marks.lines };
+  if ((!form.taxIncluded && form.taxRate === 0) || live.taxRate) {
+    if (patch.taxRate && patch.taxRate > 0 && marks.taxRate) {
+      next.taxIncluded = true;
+      next.taxRate = patch.taxRate;
+      result.taxRate = { value: patch.taxRate, mark: marks.taxRate };
+    } else if (live.taxRate) {
+      next.taxIncluded = false;
+      next.taxRate = 0;
+      delete result.taxRate;
+    }
+  }
+
+  const ownedLines = live.lines !== undefined && live.lines.marks.every((mark) => mark !== null) ? live.lines : undefined;
+  if (pristineLines(form.lines) || ownedLines) {
+    const before = ownedLines?.before ?? form.lines;
+    if (patch.lines?.length && patch.lines.length === marks.lines.length) {
+      next.lines = patch.lines;
+      result.lines = { rows: patch.lines, marks: marks.lines, before };
+    } else if (ownedLines) {
+      next.lines = [...before];
+      delete result.lines;
+    }
   }
 
   const offered = [...(live.offered ?? [])];
@@ -316,7 +392,7 @@ export function fillEmpty<TForm extends InvoiceFillForm>(
   if (added.length) {
     next.invoices = [...form.invoices, ...added.map((item) => item.row)];
     result.invoices = [...(live.invoices ?? []), ...added];
-    result.offered = [...offered, ...added.map(({ row }) => ({ invoiceNo: row.invoiceNo, taxCode: row.taxCode }))];
+    result.offered = [...offered, ...added.map(({ row }) => ({ invoiceNo: row.invoiceNo, taxCode: row.taxCode, amount: row.amount }))];
   }
   return { form: next as TForm, owned: result };
 }
