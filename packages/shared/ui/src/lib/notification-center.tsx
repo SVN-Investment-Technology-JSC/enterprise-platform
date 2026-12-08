@@ -1114,13 +1114,23 @@ const MODULE_ICONS: Readonly<Record<NotificationRecord['module'], LucideIcon>> =
 /** Nhóm thông báo đã có vị trí icon thương hiệu; nhóm khác giữ icon lucide cũ. */
 const MODULE_SLOTS: Readonly<Partial<Record<NotificationRecord['module'], AppIconProps['slot']>>> = {
   identity: 'nav.account',
+  procedure: 'notification.procedure',
+  workspace: 'notification.workspace',
+  hrm: 'notification.hrm',
+  finance: 'notification.finance',
+  inventory: 'notification.inventory',
+  maintenance: 'notification.maintenance',
+  social: 'notification.social',
+  crm: 'notification.crm',
   correspondence: 'module.correspondence',
   chat: 'module.chat',
   calendar: 'module.calendar',
 };
 
 /** Nhóm có icon phân hệ (tự mang nền và bo góc) thì icon lấp đầy ô; còn lại là icon nhỏ trên nền màu theo nhóm. */
-const FILLED_MODULE_SLOTS: ReadonlySet<NotificationRecord['module']> = new Set(['correspondence', 'chat', 'calendar']);
+const FILLED_MODULE_SLOTS: ReadonlySet<NotificationRecord['module']> = new Set([
+  'correspondence', 'chat', 'calendar', 'procedure', 'workspace', 'hrm', 'finance', 'inventory', 'maintenance', 'social', 'crm',
+]);
 
 function NotificationAvatar({
   module,

@@ -282,7 +282,26 @@
 .squareButton:has(> svg[data-brand-slot]):focus-visible > svg,
 .bell:has(> svg[data-brand-slot]):focus-visible > svg {
   transform: scale(1.1);
-  filter: drop-shadow(0 2px 4px rgb(0 0 0 / 35%));
+}
+
+// Nút mang icon thương hiệu (Trang chủ, Thu gọn thanh bên, Đăng xuất...) không có viền hay vòng nào, ở mọi trạng thái (thường, rê chuột, focus, bấm):
+// đồng bộ với các icon còn lại của hệ thống. Icon tự là ô bo góc có nền riêng.
+.squareButton:has(> svg[data-brand-slot]),
+.squareButton:has(> svg[data-brand-slot]):hover,
+.squareButton:has(> svg[data-brand-slot]):active,
+.squareButton:has(> svg[data-brand-slot]):focus,
+.squareButton:has(> svg[data-brand-slot]):focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+.squareButton:has(> svg[data-brand-slot]) > svg,
+.squareButton:has(> svg[data-brand-slot]):focus > svg,
+.squareButton:has(> svg[data-brand-slot]):focus-visible > svg {
+  outline: none;
+  filter: none;
 }
 
 /* Ô chuyển phân hệ, mở từ nút lưới cạnh tên module. */

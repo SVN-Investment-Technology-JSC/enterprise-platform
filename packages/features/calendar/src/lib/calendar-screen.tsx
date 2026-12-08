@@ -1,6 +1,7 @@
 'use client';
 
 import type { CalendarDispatch, CalendarEvent, CalendarScope, CalendarSettings, CalendarSource } from '@enterprise-platform/contracts-calendar';
+import { AppIcon } from '@enterprise-platform/shared-ui';
 import { CalendarDays, Car, DoorOpen, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgendaView } from './agenda-view';
@@ -269,7 +270,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
       <nav className={styles.sideTabs} aria-label="Lịch biểu">
         {tabs.map((tab) => (
           <button key={tab.id} type="button" className={`${styles.sideTab} ${prefs.tab === tab.id ? styles.sideTabActive : ''}`} aria-current={prefs.tab === tab.id ? 'page' : undefined} onClick={() => patchPrefs({ tab: tab.id })}>
-            <tab.icon size={17} aria-hidden /> {tab.label}
+            <AppIcon slot={`sidebar.calendar.${tab.id}`} fallback={tab.icon} size={17} /> {tab.label}
           </button>
         ))}
       </nav>

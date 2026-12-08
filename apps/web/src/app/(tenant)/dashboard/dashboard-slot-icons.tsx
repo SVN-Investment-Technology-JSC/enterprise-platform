@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import { AppIcon } from '@enterprise-platform/shared-ui';
 import { Building2, CalendarDays, ClipboardCheck, GitFork, ListChecks, Mail, Package, Users, Wrench } from 'lucide-react';
 
@@ -47,4 +48,13 @@ export function MaintenanceIncidentsCardIcon() {
 
 export function LowStockCardIcon() {
   return <AppIcon slot="dashboard.low-stock" fallback={Package} className="size-4" />;
+}
+
+/** Ô vuông đầu dòng trong 'Tình hình vận hành': icon thương hiệu nếu đã gán, chưa gán thì chữ viết tắt như cũ. */
+export function OpsBadgeIcon({ slot, abbr }: { slot: 'dashboard.ops.procedure' | 'dashboard.ops.maintenance' | 'dashboard.ops.inventory'; abbr: string }) {
+  const Fallback = useMemo(() => {
+    const Abbr = () => <>{abbr}</>;
+    return Abbr;
+  }, [abbr]);
+  return <AppIcon slot={slot} fallback={Fallback} size={16} />;
 }
