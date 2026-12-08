@@ -111,6 +111,21 @@ describe('Danh sách phiếu thu', () => {
     expect(paths().some((p) => p.includes('accountId=a1'))).toBe(true);
   });
 
+  it('liên kết ?scope=to-approve (từ thẻ ở Bảng điều khiển) mở sẵn bộ lọc Chờ tôi duyệt; giá trị lạ về Tất cả', async () => {
+    mockQuery = 'scope=to-approve';
+    const { unmount } = render(<VoucherListScreen kind="PAYMENT" />);
+    await screen.findByText('PT-2610-0001');
+    expect(paths().some((p) => p.includes('scope=to-approve') && p.includes('kind=PAYMENT'))).toBe(true);
+    expect(screen.getByRole('button', { name: 'Chờ tôi duyệt' }).getAttribute('aria-pressed')).toBe('true');
+    unmount();
+
+    jest.clearAllMocks();
+    mockQuery = 'scope=drop-table';
+    render(<VoucherListScreen kind="PAYMENT" />);
+    await screen.findByText('PT-2610-0001');
+    expect(paths().every((p) => !p.includes('scope='))).toBe(true);
+  });
+
   it('nút Tạo mới chỉ hiện khi có quyền lập loại phiếu này; "Chờ tôi duyệt" chỉ hiện với người duyệt', async () => {
     const { unmount } = render(<VoucherListScreen kind="RECEIPT" />);
     await screen.findByText('PT-2610-0001');
