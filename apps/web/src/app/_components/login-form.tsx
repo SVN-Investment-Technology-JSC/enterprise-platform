@@ -6,6 +6,7 @@ import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, User } from 'lucid
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { LoginBrand, LoginScreen } from './login/login-screen';
+import { MobileAppLinks } from './login/mobile-app-links';
 import styles from './login/login-screen.module.css';
 import { SessionRecovery } from './session-recovery';
 
@@ -238,6 +239,8 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
               )}
             </button>
           </form>
+
+          {isPlatform ? null : <MobileAppLinks />}
 
           {isPlatform ? null : <p className={styles['footer']}>{theme.texts.footer}</p>}
         </div>

@@ -489,3 +489,74 @@
     transition: none;
   }
 }
+
+/* Nút tải app di động dưới nút Đăng nhập */
+.mobileApps {
+  margin-top: 22px;
+  text-align: center;
+}
+
+.mobileAppsTitle {
+  margin: 0 0 12px;
+  color: var(--ept-login-muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.mobileAppsRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.storeLink {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 140px;
+  max-width: 190px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--ept-login-muted) 45%, var(--ept-login-card));
+  border-radius: 8px;
+  background: var(--ept-login-card);
+  color: var(--ept-login-text);
+  text-align: left;
+  text-decoration: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.storeLink:hover {
+  border-color: var(--ept-login-accent-to);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ept-login-accent-to) 22%, transparent);
+}
+
+.storeLink:focus-visible {
+  outline: 3px solid var(--ept-login-accent-to);
+  outline-offset: 2px;
+}
+
+.storeLink:active {
+  transform: translateY(1px);
+}
+
+.storeText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.storeSmall {
+  color: var(--ept-login-muted);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.storeName {
+  font-size: 16px;
+  font-weight: 700;
+}
