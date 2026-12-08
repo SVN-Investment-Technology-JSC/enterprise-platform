@@ -46,6 +46,10 @@ pub enum Remote {
     Page(u32),
     /// Trang họp `/meet/<mã>` của cửa sổ họp riêng (mục 5n).
     Meeting,
+    /// Khu Tài liệu của khung (Explorer do `ui/explorer.js` dựng).
+    Docs,
+    /// Khu Họp của khung (tạo cuộc họp + danh sách do `ui/meetings.js` dựng).
+    Meet,
 }
 
 /// Việc trang từ xa xin mà app phải làm (đã qua luật trong `erp_assistant::chat`).

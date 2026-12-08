@@ -60,10 +60,8 @@ fn initialization_script(kind: Remote) -> String {
     }
     match kind {
         Remote::Chat => script.push_str(CHAT_INJECT),
-        Remote::Page(_) => {
-            script.push_str(EXPLORER);
-            script.push_str(MEETINGS);
-        }
+        Remote::Docs => script.push_str(EXPLORER),
+        Remote::Meet => script.push_str(MEETINGS),
         _ => {}
     }
     script
@@ -158,7 +156,7 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_navigation_handler(move |url| {
             // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
             let decision = match kind {
-                Remote::Case | Remote::Page(_) => page_navigation(&nav_base, &url),
+                Remote::Case | Remote::Page(_) | Remote::Docs | Remote::Meet => page_navigation(&nav_base, &url),
                 // Cửa sổ họp: ở lại trang `/meet/<mã>`; trang ERP khác / địa chỉ ngoài đi qua luật chung (trình duyệt), không nạp vào cửa sổ họp.
                 Remote::Meeting => meeting_navigation(&nav_base, &url),
                 _ => navigation(&nav_base, &url),
