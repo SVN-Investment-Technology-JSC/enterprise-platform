@@ -134,15 +134,65 @@ describe('invoiceDraft', () => {
     expect(marks.invoices[0].uncertain).toBe(true);
   });
 
-  it('đã đọc được hoá đơn thì biên lai, ảnh chuyển khoản không sinh dòng nữa (không nhân đôi tiền)', () => {
+  it('biên lai, ảnh chuyển khoản khớp tiền một hoá đơn hay tổng các hoá đơn thì bỏ (không nhân đôi tiền)', () => {
     const transfer = doc({ sellerName: v('CONG TY TNHH VAN TAI AN PHAT'), totalPayment: v('1.080.000') }, 'receipt', 'f2', 'chuyen-khoan.png');
-    const unrelated = doc({ sellerName: v('Nguyễn Văn B'), totalPayment: v('500.000') }, 'receipt', 'f3');
-    const { draft } = invoiceDraft([doc(INVOICE), transfer, unrelated]);
+    const { draft } = invoiceDraft([transfer, doc(INVOICE)]);
     expect(draft.lines).toEqual([{ description: 'Cước vận chuyển tháng 11', quantity: 1, unitAmount: 1_080_000 }]);
     expect(draft.taxRate).toBe(8);
     expect(draft.counterpartyName).toBe('Công ty TNHH Vận tải An Phát');
-    // Biên lai đứng trước vẫn bị bỏ khi có hoá đơn.
-    expect(invoiceDraft([unrelated, doc(INVOICE)]).draft.lines).toEqual([{ description: 'Cước vận chuyển tháng 11', quantity: 1, unitAmount: 1_080_000 }]);
+    // Một lần chuyển khoản trả cho hai hoá đơn.
+    const second = doc({ ...INVOICE, invoiceNo: v('456'), amountBeforeTax: v('500.000'), vatAmount: v('40.000'), totalPayment: v('540.000') }, 'vat-invoice', 'f3');
+    const both = doc({ sellerName: v('An Phát'), totalPayment: v('1.620.000') }, 'receipt', 'f4');
+    expect(invoiceDraft([doc(INVOICE), second, both]).draft.lines).toHaveLength(2);
+  });
+
+  it('biên lai không khớp hoá đơn nào: vẫn là một dòng chi và không điền thuế suất', () => {
+    const unrelated = doc({ sellerName: v('Nguyễn Văn B'), totalPayment: v('500.000') }, 'receipt', 'f3');
+    const { draft } = invoiceDraft([doc(INVOICE), unrelated]);
+    expect(draft.lines).toEqual([
+      { description: 'Cước vận chuyển tháng 11', quantity: 1, unitAmount: 1_080_000 },
+      { description: 'Nguyễn Văn B', quantity: 1, unitAmount: 500_000 },
+    ]);
+    expect(draft.taxRate).toBeUndefined();
+    expect(draft.counterpartyName).toBeUndefined();
+  });
+
+  it('không hoá đơn nào có số tiền dùng được: dùng tiền của biên lai, hoá đơn vẫn thêm với ô tiền trống', () => {
+    const lowTotal = doc({ ...INVOICE, totalPayment: v('1.080.000', 1, 'text', false) });
+    const transfer = doc({ sellerName: v('VẬN TẢI AN PHÁT'), totalPayment: v('1.080.000') }, 'receipt', 'f2');
+    const { draft } = invoiceDraft([lowTotal, transfer]);
+    expect(draft.lines).toEqual([{ description: 'VẬN TẢI AN PHÁT', quantity: 1, unitAmount: 1_080_000 }]);
+    expect(draft.counterpartyName).toBe('Công ty TNHH Vận tải An Phát');
+    expect(draft.invoices).toEqual([expect.objectContaining({ invoiceNo: '0000123', amount: 0 })]);
+  });
+
+  it('hai bản của cùng hoá đơn: lấy ô có độ tin cậy cao hơn, không chỉ bản đọc trước', () => {
+    const blurry = doc({ ...INVOICE, sellerTaxCode: v('x', 1, 'text', false), totalPayment: v('1', 1, 'text', false) }, 'vat-invoice', 'f1');
+    const clear = doc({ ...INVOICE, sellerTaxCode: v('x', 1, 'text', false) }, 'vat-invoice', 'f2');
+    const { draft, marks } = invoiceDraft([blurry, clear]);
+    expect(draft.lines).toEqual([{ description: 'Cước vận chuyển tháng 11', quantity: 1, unitAmount: 1_080_000 }]);
+    expect(draft.invoices).toEqual([expect.objectContaining({ invoiceNo: '0000123', amount: 1_080_000 })]);
+    expect(marks.invoices[0].uncertain).toBe(false);
+    // Bản đọc trước là ảnh (medium), bản sau là lớp chữ (high): dùng bản sau.
+    const image = Object.fromEntries(Object.entries(INVOICE).map(([name, value]) => [name, { ...value, source: 'image' as const }]));
+    expect(invoiceDraft([doc(image, 'vat-invoice', 'f1'), doc(INVOICE, 'vat-invoice', 'f2')]).marks.lines[0]).toMatchObject({ fileKey: 'f2', uncertain: false });
+  });
+
+  it('hai bên bán khác nhau cùng tổng tiền, một bản không đọc được số: hai khoản', () => {
+    const other = doc(
+      { ...INVOICE, invoiceNo: v('?', 1, 'image', false), sellerName: v('Công ty CP Bình Minh'), sellerTaxCode: v('0309999999') },
+      'vat-invoice',
+      'f2',
+    );
+    expect(invoiceDraft([doc(INVOICE), other]).draft.lines).toHaveLength(2);
+  });
+
+  it('cùng số hoá đơn, thiếu mã số thuế, cùng tên bên bán nhưng khác tiền: một hoá đơn', () => {
+    const noTax = { ...INVOICE, sellerTaxCode: v('x', 1, 'text', false) };
+    const other = doc({ ...noTax, amountBeforeTax: v('500.000'), vatAmount: v('40.000'), totalPayment: v('540.000'), sellerName: v('CTY VẬN TẢI AN PHÁT') }, 'vat-invoice', 'f2');
+    const { draft } = invoiceDraft([doc(noTax), other]);
+    expect(draft.invoices).toHaveLength(1);
+    expect(draft.lines).toHaveLength(1);
   });
 
   it('hoá đơn không đọc được số: trùng với hoá đơn cùng bên bán và cùng tổng tiền thì chỉ tính một lần', () => {
@@ -173,9 +223,9 @@ describe('invoiceDraft', () => {
     expect(invoiceDraft([doc(INVOICE), doc({ ...second, vatRate: v('10%') }, 'vat-invoice', 'f2')]).draft.taxRate).toBeUndefined();
     expect(invoiceDraft([doc({ ...INVOICE, vatRate: v('KCT') })]).draft.taxRate).toBeUndefined();
     expect(invoiceDraft([doc({ ...INVOICE, vatRate: v('0%') })]).draft.taxRate).toBeUndefined();
-    // Có hoá đơn thì biên lai bị bỏ, nên thuế suất của hoá đơn vẫn đúng cho cả phiếu.
+    // Biên lai không khớp tiền hoá đơn là khoản chi riêng: tổng phiếu không chỉ gồm hàng chịu thuế.
     const receipt = doc({ sellerName: v('Công ty TNHH Vận tải An Phát'), totalPayment: v('540.000') }, 'receipt', 'f2');
-    expect(invoiceDraft([doc(INVOICE), receipt]).draft.taxRate).toBe(8);
+    expect(invoiceDraft([doc(INVOICE), receipt]).draft.taxRate).toBeUndefined();
   });
 
   it('khung hỏng từ Trợ lý: không ném lỗi, không điền gì', () => {
@@ -396,24 +446,57 @@ describe('đọc nhiều tệp lần lượt', () => {
     expect(form).toMatchObject({ taxIncluded: true, taxRate: 10, counterpartyName: 'An Phát (đã sửa)' });
   });
 
-  it('biên lai trước, hoá đơn sau: dòng và người nhận do Trợ lý điền được thay theo hoá đơn', () => {
-    const documents = [doc({ sellerName: v('Nguyễn Văn B'), totalPayment: v('500.000') }, 'receipt', 'f1')];
+  it('hoá đơn 10% rồi biên lai không liên quan: thuế suất Trợ lý điền trả về 0, biên lai thành dòng chi', () => {
+    const documents = [doc(INVOICE, 'vat-invoice', 'f1')];
     let form = read(blank(), documents);
-    expect(form).toMatchObject({ counterpartyName: 'Nguyễn Văn B', taxIncluded: false });
-    expect(total(form)).toBe(500_000);
+    documents.push(doc({ sellerName: v('Nguyễn Văn B'), totalPayment: v('500.000') }, 'receipt', 'f2'));
+    form = read(form, documents);
+    expect(form).toMatchObject({ taxIncluded: false, taxRate: 0, counterpartyName: '' });
+    expect(total(form)).toBe(1_580_000);
+  });
+
+  it('biên lai trước, chuyển khoản đó là của hoá đơn đọc sau: dòng và người nhận thay theo hoá đơn', () => {
+    const documents = [doc({ sellerName: v('Vận tải An Phát'), totalPayment: v('1.080.000') }, 'receipt', 'f1')];
+    let form = read(blank(), documents);
+    expect(form).toMatchObject({ counterpartyName: 'Vận tải An Phát', taxIncluded: false });
     documents.push(doc(INVOICE, 'vat-invoice', 'f2'));
     form = read(form, documents);
     expect(form).toMatchObject({ counterpartyName: 'Công ty TNHH Vận tải An Phát', taxIncluded: true, taxRate: 8 });
     expect(total(form)).toBe(1_080_000);
+    expect(form.lines).toHaveLength(1);
+  });
+
+  it('biên lai trước, hoá đơn sau không đọc được tổng tiền: giữ dòng của biên lai', () => {
+    const documents = [doc({ sellerName: v('Nguyễn Văn B'), totalPayment: v('500.000') }, 'receipt', 'f1')];
+    let form = read(blank(), documents);
+    documents.push(doc({ ...INVOICE, totalPayment: v('1.080.000', 1, 'text', false) }, 'vat-invoice', 'f2'));
+    form = read(form, documents);
+    expect(total(form)).toBe(500_000);
+    expect(form.invoices).toHaveLength(1);
   });
 
   it('bản gộp mới không còn dòng nào: dòng do Trợ lý điền trả về dòng trống ban đầu', () => {
-    const documents = [doc({ sellerName: v('Nguyễn Văn B'), totalPayment: v('500.000') }, 'receipt', 'f1')];
     const start = blank();
-    let form = read(start, documents);
-    documents.push(doc({ ...INVOICE, totalPayment: v('1.080.000', 1, 'text', false) }, 'vat-invoice', 'f2'));
-    form = read(form, documents);
-    expect(form.lines).toEqual(start.lines);
+    const first = fillEmpty(start, { lines: [line(11, 500_000)] }, {}, marks(1, 0));
+    expect(first.form.lines).toEqual([line(11, 500_000)]);
+    expect(fillEmpty(first.form, {}, first.owned, marks(0, 0)).form.lines).toEqual(start.lines);
+  });
+
+  it('người lập đã gõ số hoá đơn (chưa có mã số thuế, chưa có tiền): không thêm trùng', () => {
+    const typed = { ...blank(), invoices: [invoice(5, '123', '', 0)] };
+    const form = read(typed, [doc(INVOICE, 'vat-invoice', 'f1')]);
+    expect(form.invoices).toEqual([invoice(5, '123', '', 0)]);
+  });
+
+  it('hoá đơn Trợ lý thêm (chưa có tiền) mà người lập đã xoá: đọc thêm tệp có tiền cũng không thêm lại', () => {
+    const noTax = { ...INVOICE, sellerTaxCode: v('x', 1, 'text', false) };
+    const documents = [doc({ ...noTax, totalPayment: v('1', 1, 'text', false) }, 'vat-invoice', 'f1')];
+    let form = read(blank(), documents);
     expect(form.invoices).toHaveLength(1);
+    form = { ...form, invoices: [] };
+    documents.push(doc(noTax, 'vat-invoice', 'f2'));
+    form = read(form, documents);
+    expect(form.invoices).toEqual([]);
+    expect(total(form)).toBe(1_080_000);
   });
 });
