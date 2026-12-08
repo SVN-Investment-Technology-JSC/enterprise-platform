@@ -10,6 +10,7 @@ import { ConversationList } from './conversation-list';
 import { requestDesktopPermission, updateChatSettings, useChatSettings } from './desktop-notify';
 import { CreateGroupDialog } from './group-dialog';
 import { ListResizer, useListWidth } from './list-resizer';
+import { PanelResizer, usePanelSize } from './panel-resizer';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
 import { WorkInboxList } from './work-inbox-list';
@@ -125,6 +126,8 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const chatBrand = useBrandSlot('module.chat');
   // Mở khung chat lên ở cỡ thu nhỏ (~70% màn hình); bấm Phóng to mới mở rộng.
   const [expanded, setExpanded] = useState(false);
+  // Cỡ khung nổi do người dùng kéo (null = mặc định); chỉ áp ở chế độ thu nhỏ, phóng to vẫn gần kín màn hình.
+  const [panelSize, setPanelSize] = usePanelSize();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
@@ -212,9 +215,11 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
     <div
       className={[styles.panel, expanded && !page ? styles.panelExpanded : '', page ? styles.panelPage : '', page && !showTabs ? styles.panelEmbed : ''].filter(Boolean).join(' ')}
       hidden={page ? undefined : hidden}
+      style={!page && panelSize ? ({ '--chat-w': `${panelSize.w}px`, '--chat-h': `${panelSize.h}px` } as CSSProperties) : undefined}
       role={page ? 'main' : 'dialog'}
       aria-label={page ? (assistantTab ? 'Trợ lý AI' : tab === 'work' ? 'Chat công việc' : 'Chat nội bộ') : 'Cổng chat nội bộ'}
     >
+      {page || expanded ? null : <PanelResizer onChange={setPanelSize} />}
       {page ? null : (
       <header className={styles.header}>
         <span className={chatBrand.hasCustom ? `${styles.headerIcon} ${styles.headerIconFilled}` : styles.headerIcon} aria-hidden="true">
