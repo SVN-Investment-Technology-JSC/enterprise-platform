@@ -80,6 +80,7 @@ function peopleProfile(overrides: Partial<PeopleProfilePort> = {}): PeopleProfil
     profileOf: jest.fn(async () => undefined),
     birthdays: jest.fn(async () => []),
     listBirthdayPeople: jest.fn(async () => []),
+    listDirectory: jest.fn(async () => []),
     listActiveUserIds: jest.fn(async () => []),
     canOpenInHrm: jest.fn(async () => false),
     ...overrides,

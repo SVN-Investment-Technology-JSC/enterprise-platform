@@ -145,6 +145,60 @@ describe('HttpPeopleProfile', () => {
     await expect(people.listActiveUserIds(TENANT)).resolves.toEqual([USER_A, USER_B]);
   });
 
+  describe('listDirectory', () => {
+    const withPhones = () =>
+      json({
+        data: [
+          { userId: USER_A, employeeCode: 'NV001', phone: '  0901 234 567 ', emergencyContactPhone: '0999 999 999' },
+          { userId: USER_B, birthMonth: 2, birthDay: 29 },
+        ],
+      });
+
+    it('joins organization (name, unit, position, email) with the HRM phone and employee code', async () => {
+      const { people } = client(withPhones);
+      const records = await people.listDirectory(TENANT);
+      expect(records).toEqual([
+        {
+          user: { id: USER_A, name: 'An', position: 'Kế toán trưởng', unitName: 'Phòng Kế toán' },
+          unitName: 'Phòng Kế toán',
+          position: 'Kế toán trưởng',
+          email: 'an@example.com',
+          phone: '0901 234 567',
+          employeeCode: 'NV001',
+        },
+        { user: { id: USER_B, name: 'Bình' }, email: 'binh@example.com' },
+      ]);
+      expect(JSON.stringify(records)).not.toContain('0999');
+    });
+
+    it('still lists people without phones when HRM fails, and is empty when Tenant Core fails', async () => {
+      const { people } = client(() => json({}, 500));
+      const records = await people.listDirectory(TENANT);
+      expect(records.map((record) => record.user.id)).toEqual([USER_A, USER_B]);
+      expect(records.every((record) => record.phone === undefined)).toBe(true);
+
+      const failing = new HttpPeopleProfile({
+        organizationContextUrl: 'http://core/organization-contexts',
+        hrmApiUrl: 'http://hrm/api/hrm',
+        serviceToken: 'token',
+        fetcher: (async () => json({}, 503)) as unknown as typeof fetch,
+      });
+      await expect(failing.listDirectory(TENANT)).resolves.toEqual([]);
+    });
+
+    it('parseFacts keeps a row that only has a phone and trims it', () => {
+      const map = parseFacts({ data: [{ userId: USER_A, phone: ' 090 ' }, { userId: USER_B, phone: '   ' }] });
+      expect(map.get(USER_A)).toEqual({ phone: '090' });
+      expect(map.has(USER_B)).toBe(false);
+    });
+
+    it('does not put the phone into the profile record', async () => {
+      const { people } = client(withPhones);
+      const record = await people.profileOf(TENANT, USER_A);
+      expect(JSON.stringify(record)).not.toContain('0901');
+    });
+  });
+
   it('only lets people open their own HRM profile until HRM can check access', async () => {
     const { people } = client(facts);
     await expect(people.canOpenInHrm(TENANT, USER_A, USER_A.toUpperCase())).resolves.toBe(true);

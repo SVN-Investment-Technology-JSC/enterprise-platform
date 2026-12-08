@@ -3,6 +3,7 @@ import type { SocialBirthday, SocialUpcomingBirthday, SocialUserRef } from '@ent
 import type {
   BirthdayPerson,
   BirthdayWindow,
+  DirectoryRecord,
   PeopleProfilePort,
   PersonRecord,
 } from '../application/ports/people-profile.port.js';
@@ -20,10 +21,12 @@ import { daysUntilBirthday, isValidBirthday } from '../domain/social-birthday-ru
  *    chưa được xếp vào đơn vị nào không có trong danh sách (kể cả `listActiveUserIds`).
  * 2. Ngày sinh và ngày vào công ty nằm ở hồ sơ nhân sự của HRM. Client này gọi route nội bộ của HRM:
  *      GET {HRM_API_URL}/v1/internal/people/profile-facts   (x-tenant-id, x-service-token)
- *      -> { data: [{ userId, birthMonth?, birthDay?, birthYear?, joinDate?, employeeCode? }] }
+ *      -> { data: [{ userId, birthMonth?, birthDay?, birthYear?, joinDate?, employeeCode?, phone? }] }
  *    Năm sinh chỉ dùng để tính tuổi ở trang sinh nhật, không vào hồ sơ hay widget. Khi HRM trả lỗi (5xx,
  *    quá hạn, tenant chưa bật HRM) thì sinh nhật rỗng và hồ sơ thiếu `birthday`/`joinedAt`; mọi phần
  *    khác vẫn chạy.
+ *    `phone` (số điện thoại trong hồ sơ, KHÔNG phải số khẩn cấp) chỉ ra ngoài qua `listDirectory` (trang Danh bạ); không
+ *    vào hồ sơ, widget hay nhật ký. Khi HRM lỗi, danh bạ vẫn có tên/phòng/chức danh nhưng không có số.
  * 3. `canOpenInHrm`: quyền HRM của người xem không có trong cổng này và HRM chưa có endpoint kiểm tra,
  *    nên chỉ trả `true` cho chính chủ; quản trị tenant được `SocialProfileService` cho phép riêng. Người
  *    khác nhận `false` (không hiện nút) cho đến khi có endpoint kiểm quyền.
@@ -44,6 +47,8 @@ interface PersonFacts {
   readonly birthYear?: number;
   readonly joinedAt?: string;
   readonly employeeCode?: string;
+  /** Số điện thoại riêng trong hồ sơ (không phải số khẩn cấp). Chỉ ra ngoài qua danh bạ. */
+  readonly phone?: string;
 }
 
 interface Cached<TValue> {
@@ -125,6 +130,23 @@ export class HttpPeopleProfile implements PeopleProfilePort {
       });
     }
     return people;
+  }
+
+  async listDirectory(tenantId: string): Promise<readonly DirectoryRecord[]> {
+    const [directory, facts] = await Promise.all([this.directory(tenantId), this.factsOf(tenantId)]);
+    const records: DirectoryRecord[] = [];
+    for (const [userId, entry] of directory) {
+      const personFacts = facts.get(userId);
+      records.push({
+        user: entry.user,
+        ...(entry.user.unitName ? { unitName: entry.user.unitName } : {}),
+        ...(entry.user.position ? { position: entry.user.position } : {}),
+        ...(entry.email ? { email: entry.email } : {}),
+        ...(personFacts?.phone ? { phone: personFacts.phone } : {}),
+        ...(personFacts?.employeeCode ? { employeeCode: personFacts.employeeCode } : {}),
+      });
+    }
+    return records;
   }
 
   async listActiveUserIds(tenantId: string): Promise<readonly string[]> {
@@ -249,12 +271,14 @@ export function parseFacts(payload: unknown): ReadonlyMap<string, PersonFacts> {
     const joinDate = text(row?.['joinDate']);
     const joinedAt = joinDate && /^\d{4}-\d{2}-\d{2}/.test(joinDate) ? joinDate.slice(0, 10) : undefined;
     const employeeCode = text(row?.['employeeCode']);
-    if (!birthday && !joinedAt && !employeeCode) continue;
+    const phone = text(row?.['phone']);
+    if (!birthday && !joinedAt && !employeeCode && !phone) continue;
     result.set(userId.toLowerCase(), {
       ...(birthday ? { birthday } : {}),
       ...(birthYear ? { birthYear } : {}),
       ...(joinedAt ? { joinedAt } : {}),
       ...(employeeCode ? { employeeCode } : {}),
+      ...(phone ? { phone } : {}),
     });
   }
   return result;
