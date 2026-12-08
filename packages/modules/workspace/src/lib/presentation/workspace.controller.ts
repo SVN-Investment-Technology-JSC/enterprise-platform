@@ -1260,6 +1260,30 @@ export class WorkspaceController {
     );
   }
 
+  /**
+   * Hộp thư GOM THEO DỰ ÁN: một nhóm cho mỗi dự án (kênh chung + kênh công việc con bên trong), phân trang theo dự án. Chỉ thêm; `chat-inbox` cũ
+   * không đổi. Route tĩnh, đặt trước các route `chat-inbox/:workItemId/...`.
+   */
+  @Get('chat-inbox/groups')
+  chatInboxGroups(
+    @Req() request: WorkspaceRequest,
+    @Query('limit') limit?: string,
+    @Query('page') page?: string,
+    @Query('q') q?: string,
+    @Query('filter') filter?: string,
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.execute(() =>
+      this.chat.inboxGroups(this.actor(request), {
+        limit: limit === undefined || limit === '' ? undefined : Number(limit),
+        page: page === undefined || page === '' ? undefined : Number(page),
+        q,
+        filter,
+        projectId,
+      }),
+    );
+  }
+
   /** Dự án có trao đổi trong hộp thư của người gọi (ô lọc theo dự án của tab "Dự án & Công việc"). */
   @Get('chat-inbox/projects')
   chatInboxProjects(@Req() request: WorkspaceRequest) {

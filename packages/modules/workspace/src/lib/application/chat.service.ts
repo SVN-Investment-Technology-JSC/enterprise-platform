@@ -25,6 +25,7 @@ import {
   type ChatEntityType,
   type ChatInboxItem,
   type ChatInboxFilter,
+  type ChatInboxGroupPage,
   type ChatInboxPage,
   type ChatInboxProject,
   type ChatInboxReadAll,
@@ -55,6 +56,7 @@ import {
   WorkItemNotFoundError,
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
+import { groupInboxByProject } from './chat-inbox-groups.js';
 import { requireProjectRole, seesAllProjects, type ProjectService } from './project.service.js';
 import { canSeeTaskDocument } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
@@ -67,6 +69,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Số kênh tối đa một trang hộp thư trao đổi công việc. */
 const MAX_INBOX_PAGE_SIZE = 50;
+/** Hộp thư gom theo dự án: số dự án mỗi trang, và trần số kênh đọc để gom (tránh kéo cả hộp thư của tenant rất lớn). */
+const GROUPS_DEFAULT_PAGE_SIZE = 20;
+const MAX_GROUPS_PAGE_SIZE = 50;
+const MAX_GROUPED_CHANNELS = 3000;
 
 /** Mốc phân trang hộp thư: ISO, có thể kèm `|id kênh` (xem `nextBefore` của `ChatInboxPage`). */
 const INBOX_CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))(?:\|([0-9a-f-]{36}))?$/i;
@@ -345,6 +351,59 @@ export class ChatService {
       nextBefore: null,
       total: result.total,
       page,
+      pageCount,
+      pageSize: limit,
+    };
+  }
+
+  /**
+   * Hộp thư GOM THEO DỰ ÁN (`chat-inbox/groups`): cùng tập kênh, cùng tìm kiếm/lọc/ẩn-xoá phía mình với `inboxByPage`, nhưng trả MỘT nhóm cho mỗi
+   * dự án và phân trang theo dự án. Đọc tuần tự từng trang kênh ngay trong tiến trình (mỗi trang một truy vấn) tới trần `MAX_GROUPED_CHANNELS`
+   * rồi gom; chỉ THÊM, không đổi `inbox`.
+   */
+  async inboxGroups(
+    actor: WorkspaceActor,
+    query: { page?: number; limit?: number; q?: string; filter?: string; projectId?: string } = {},
+  ): Promise<ChatInboxGroupPage> {
+    const page = query.page ?? 1;
+    if (!Number.isInteger(page) || page < 1 || page > MAX_FEED_PAGE) throw new WorkspaceValidationError('Số trang phải là số nguyên dương.');
+    let limit = GROUPS_DEFAULT_PAGE_SIZE;
+    if (query.limit !== undefined) {
+      if (!Number.isInteger(query.limit) || query.limit < 1) throw new WorkspaceValidationError('Số dự án mỗi trang phải là số nguyên dương.');
+      limit = Math.min(query.limit, MAX_GROUPS_PAGE_SIZE);
+    }
+    const filter = query.filter === undefined || query.filter === '' ? 'all' : query.filter;
+    if (!(CHAT_INBOX_FILTERS as readonly string[]).includes(filter)) {
+      throw new WorkspaceValidationError('Bộ lọc hộp thư phải là all, unread hoặc mentions.');
+    }
+    const search = (query.q ?? '').trim();
+    if (search.length > CHAT_INBOX_SEARCH_MAX_LENGTH) {
+      throw new WorkspaceValidationError(`Từ khoá tìm kiếm tối đa ${CHAT_INBOX_SEARCH_MAX_LENGTH} ký tự.`);
+    }
+    const projectId = query.projectId === undefined || query.projectId === '' ? undefined : query.projectId;
+    if (projectId !== undefined && !UUID.test(projectId)) throw new WorkspaceValidationError('Mã dự án không hợp lệ.');
+    const base = { limit: MAX_INBOX_PAGE_SIZE, allProjects: seesAllProjects(actor), search, filter: filter as ChatInboxFilter, projectId };
+    const channels: ChatInboxItem[] = [];
+    const seen = new Set<string>();
+    for (let current = 1; channels.length < MAX_GROUPED_CHANNELS; current += 1) {
+      const result = await this.store.chat.listInboxPage(actor.tenantId, actor.userId, { ...base, page: current });
+      for (const item of result.items) {
+        if (!seen.has(item.channelId)) {
+          seen.add(item.channelId);
+          channels.push(item);
+        }
+      }
+      if (result.items.length === 0 || current * MAX_INBOX_PAGE_SIZE >= result.total) break;
+    }
+    const groups = groupInboxByProject(channels);
+    const pageCount = Math.max(1, Math.ceil(groups.length / limit));
+    const shown = Math.min(page, pageCount);
+    return {
+      groups: groups.slice((shown - 1) * limit, shown * limit),
+      hasMore: shown < pageCount,
+      total: groups.length,
+      channelTotal: channels.length,
+      page: shown,
       pageCount,
       pageSize: limit,
     };

@@ -2024,6 +2024,53 @@ export interface ChatInboxProject {
   readonly name: string;
 }
 
+/**
+ * Hộp thư GOM THEO DỰ ÁN (tab "Dự án & Công việc" của khung chat): MỘT dòng cho mỗi dự án, các kênh của công việc con và "Trao đổi chung" nằm
+ * trong dòng đó. `GET chat-inbox/groups?page=1&limit=20&q=...&filter=unread&projectId=...` (chỉ THÊM; `chat-inbox` cũ không đổi). Cùng phạm vi thành
+ * viên dự án, cùng luật ẩn/xoá phía mình, cùng tìm kiếm/lọc với `chat-inbox?page=`: dự án chỉ có mặt khi có ít nhất một kênh khớp, và `items`/`general`
+ * chỉ gồm kênh khớp. Phân trang theo DỰ ÁN (không theo kênh) nên kênh của một dự án không bị cắt đôi giữa hai trang.
+ */
+export interface ChatInboxGroup {
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  /** Tin mới nhất của mọi kênh trong dự án (khoá sắp xếp dự án), và kênh chứa tin đó để hiện "CV005: ...". */
+  readonly lastMessageAt: string;
+  readonly lastMessage: ChatInboxItem['lastMessage'];
+  readonly lastChannel: {
+    readonly kind: 'work_item' | 'project';
+    readonly workItemId: string;
+    readonly workItemCode: string;
+    readonly workItemTitle: string;
+  };
+  /** Tổng chưa đọc: kênh bình thường tính hết số tin chưa đọc, kênh đang tắt thông báo chỉ tính tin nhắc đích danh (cùng luật chấm đỏ). */
+  readonly unread: number;
+  readonly unreadMentions: number;
+  /** Có kênh được người dùng tự đánh dấu chưa đọc. */
+  readonly markedUnread: boolean;
+  /** Mọi kênh của dự án đều đang tắt thông báo. */
+  readonly muted: boolean;
+  /** Ghim mới nhất của một kênh trong dự án; dự án có kênh ghim đứng trên cùng. null là không ghim. */
+  readonly pinnedAt: string | null;
+  /** Số kênh khớp (công việc + chung). */
+  readonly channelCount: number;
+  /** Kênh "Trao đổi chung" của dự án (`kind: 'project'`), null nếu chưa có hoặc không khớp. */
+  readonly general: ChatInboxItem | null;
+  /** Kênh của các công việc, ghim trước rồi mới nhất trước. */
+  readonly items: readonly ChatInboxItem[];
+}
+
+export interface ChatInboxGroupPage {
+  readonly groups: readonly ChatInboxGroup[];
+  readonly hasMore: boolean;
+  /** Tổng số DỰ ÁN khớp, và tổng số kênh khớp. */
+  readonly total: number;
+  readonly channelTotal: number;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly pageSize: number;
+}
+
 /** Tổng chưa đọc của hộp thư: gộp vào chấm đỏ của biểu tượng chat nội bộ. */
 export interface ChatInboxUnread {
   /** Tổng số tin chưa đọc ở mọi kênh công việc có liên quan. */

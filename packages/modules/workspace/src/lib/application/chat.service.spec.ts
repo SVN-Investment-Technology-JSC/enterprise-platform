@@ -1204,3 +1204,77 @@ describe('ChatService — ghim tin', () => {
     expect((await serviceFor(plain.store).thread(actorOf('me'), 'project', 'p1')).pins).toHaveLength(2);
   });
 });
+
+describe('ChatService — hộp thư gom theo dự án', () => {
+  const P1 = '11111111-1111-4111-8111-111111111111';
+  const P2 = '22222222-2222-4222-8222-222222222222';
+  function channel(id: string, projectId: string, at: string, over: Record<string, unknown> = {}) {
+    return {
+      channelId: id,
+      kind: 'work_item',
+      workItemId: `w-${id}`,
+      workItemCode: id.toUpperCase(),
+      workItemTitle: `Việc ${id}`,
+      projectId,
+      projectCode: projectId === P1 ? 'DA1' : 'DA2',
+      projectName: projectId === P1 ? 'Dự án 1' : 'Dự án 2',
+      lastMessage: null,
+      lastMessageAt: at,
+      unread: 1,
+      unreadMentions: 0,
+      muted: false,
+      mutedUntil: null,
+      pinnedAt: null,
+      markedUnread: false,
+      ...over,
+    };
+  }
+  function groupedService(all: ReturnType<typeof channel>[]) {
+    const calls: { page: number; limit: number; filter: string; search: string; projectId?: string }[] = [];
+    const base = makeStore({ roles: {} }).store as unknown as { chat: Record<string, unknown> };
+    const store = {
+      ...base,
+      chat: {
+        ...base.chat,
+        listInboxPage: async (_t: string, _u: string, query: { page: number; limit: number; filter: string; search: string; projectId?: string }) => {
+          calls.push({ page: query.page, limit: query.limit, filter: query.filter, search: query.search, projectId: query.projectId });
+          return { items: all.slice((query.page - 1) * query.limit, query.page * query.limit), total: all.length };
+        },
+      },
+    } as unknown as WorkspaceStore;
+    return { service: serviceFor(store), calls };
+  }
+
+  it('gom đúng theo dự án, cộng dồn chưa đọc, đọc hết các trang kênh của người dùng', async () => {
+    const all = Array.from({ length: 120 }, (_, index) => channel(`c${index}`, index % 2 === 0 ? P1 : P2, `2026-12-01T00:${String(index % 60).padStart(2, '0')}:00.000Z`));
+    const { service, calls } = groupedService(all);
+    const page = await service.inboxGroups(actorOf('me'), {});
+    expect(calls.map((call) => call.page)).toEqual([1, 2, 3]);
+    expect(calls.every((call) => call.limit === 50 && call.filter === 'all')).toBe(true);
+    expect(page.total).toBe(2);
+    expect(page.channelTotal).toBe(120);
+    expect(page.groups.map((group) => group.channelCount)).toEqual([60, 60]);
+    expect(page.groups.every((group) => group.unread === 60)).toBe(true);
+    expect(page.hasMore).toBe(false);
+  });
+
+  it('phân trang theo dự án, xin quá trang cuối thì lùi về trang cuối', async () => {
+    const { service } = groupedService([channel('a', P1, '2026-12-03T00:00:00.000Z'), channel('b', P2, '2026-12-02T00:00:00.000Z')]);
+    const first = await service.inboxGroups(actorOf('me'), { limit: 1, page: 1 });
+    expect(first.groups.map((group) => group.projectId)).toEqual([P1]);
+    expect(first.hasMore).toBe(true);
+    const past = await service.inboxGroups(actorOf('me'), { limit: 1, page: 9 });
+    expect(past.groups.map((group) => group.projectId)).toEqual([P2]);
+    expect(past.page).toBe(2);
+  });
+
+  it('truyền bộ lọc, từ khoá, dự án xuống store và từ chối tham số sai', async () => {
+    const { service, calls } = groupedService([channel('a', P1, '2026-12-03T00:00:00.000Z')]);
+    await service.inboxGroups(actorOf('me'), { filter: 'unread', q: ' nghiem thu ', projectId: P1 });
+    expect(calls[0]).toMatchObject({ filter: 'unread', search: 'nghiem thu', projectId: P1 });
+    await expect(service.inboxGroups(actorOf('me'), { filter: 'x' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.inboxGroups(actorOf('me'), { projectId: 'không-phải-uuid' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.inboxGroups(actorOf('me'), { page: 0 })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.inboxGroups(actorOf('me'), { limit: 0 })).rejects.toMatchObject({ statusCode: 400 });
+  });
+});
