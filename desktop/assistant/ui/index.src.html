@@ -365,13 +365,11 @@
     { id: 'notification', full: 'Thông báo', short: 'Thông báo', category: 'notification', icon: 'bell' },
     { id: 'internal', full: 'Chat nội bộ', short: 'Nội bộ', category: 'chat', icon: 'chat' },
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
-    { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot' }
-  ];
-  // Mục mở cửa sổ riêng, không phải khu của khung: bấm là mở (hoặc đưa lên) cửa sổ đó, khu đang chọn giữ nguyên. Chỉ hiện khi trang chat báo người này
-  // có phân hệ (`panel.documents`); quyền chi tiết trong kho (Tài liệu công ty, Kho NAS) do máy chủ kiểm theo tài khoản như web.
-  var LINKS = [
-    { id: 'meetings', full: 'Họp bằng link', short: 'Họp', icon: 'video', cmd: 'openMeetings', link: true, flag: 'meetings' },
-    { id: 'documents', full: 'Tài liệu', short: 'Tài liệu', icon: 'folder', cmd: 'openDocuments', link: true, flag: 'documents' }
+    // Họp và Tài liệu: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.meetings` / `panel.documents`). Kéo icon ra khỏi
+    // thanh điều hướng thì tách thành cửa sổ riêng (`detach`).
+    { id: 'meetings', full: 'Họp bằng link', short: 'Họp', category: null, icon: 'video', flag: 'meetings', detach: true },
+    { id: 'documents', full: 'Tài liệu', short: 'Tài liệu', category: null, icon: 'folder', flag: 'documents', detach: true },
+    { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot', flag: 'assistant' }
   ];
   var GRACE = 1500;
   var state = null;
@@ -472,9 +470,9 @@
   function findCategory(id) { return (state.categories || []).filter(function (c) { return c.id === id; })[0] || null; }
   function panelOf() { return state && state.panel && typeof state.panel === 'object' ? state.panel : null; }
   function assistantOn() { var p = panelOf(); return !!(p && p.assistant === true); }
-  function linkOn(t) { var p = panelOf(); return !!(p && p[t.flag] === true); }
-  function visibleTabs() { return TABS.filter(function (t) { return t.id !== 'assistant' || assistantOn(); }); }
-  function railItems() { return visibleTabs().concat(LINKS.filter(linkOn)); }
+  function tabOn(t) { if (!t.flag) return true; var p = panelOf(); return !!(p && p[t.flag] === true); }
+  function visibleTabs() { return TABS.filter(tabOn); }
+  function railItems() { return visibleTabs(); }
   // Bỏ dấu để tô chữ khớp (cùng cách app tìm: `search::fold`).
   function fold(text) { return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
 
@@ -599,18 +597,46 @@
   function buildRail() {
     $('railLogo').src = LOGO;
     var box = $('railItems');
-    TABS.concat(LINKS).forEach(function (t, index) {
+    TABS.forEach(function (t, index) {
       var count = el('span', { class: 'count', 'aria-hidden': 'true', hidden: true });
+      var dragged = false;
       var button = el('button', {
-        class: 'nav', role: t.link ? 'button' : 'tab', id: 'nav-' + t.id,
-        onclick: function () { if (t.link) post({ cmd: t.cmd }); else selectTab(t.id); }
+        class: 'nav', role: 'tab', id: 'nav-' + t.id, 'aria-selected': 'false',
+        // Vừa kéo-tách xong thì không tính là một cú bấm chọn khu.
+        onclick: function () { if (dragged) { dragged = false; return; } selectTab(t.id); }
       }, [el('span', { html: ICONS[t.icon], style: 'display:contents' }), el('span', { class: 'lbl', text: t.short }), count]);
       // Bấm phải: menu của khu (Mở, Mở trên trình duyệt, Đánh dấu tất cả đã đọc). App vẽ menu ở
       // cửa sổ bật riêng (thanh điều hướng chỉ rộng 72 nên menu vẽ ở đây sẽ bị cắt).
       button.addEventListener('contextmenu', function (event) {
         event.preventDefault();
-        if (!t.link) openMenuAt(event, { cmd: 'navMenu', tab: t.id });
+        openMenuAt(event, { cmd: 'navMenu', tab: t.id });
       });
+      // Kéo icon Họp / Tài liệu ra xa thanh điều hướng một đoạn thì tách thành cửa sổ riêng (như kéo tab trình duyệt ra thành cửa sổ mới).
+      if (t.detach) {
+        button.addEventListener('pointerdown', function (event) {
+          if (event.button !== 0) return;
+          var x0 = event.clientX, y0 = event.clientY, done = false;
+          dragged = false;
+          function move(ev) {
+            if (done) return;
+            if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 36) return;
+            done = true; dragged = true;
+            cleanup();
+            post({ cmd: 'detachTool', tab: t.id });
+          }
+          function cleanup() {
+            window.removeEventListener('pointermove', move, true);
+            window.removeEventListener('pointerup', cleanup, true);
+            window.removeEventListener('pointercancel', cleanup, true);
+            try { button.releasePointerCapture(event.pointerId); } catch (e) { /* chưa bắt */ }
+          }
+          window.addEventListener('pointermove', move, true);
+          window.addEventListener('pointerup', cleanup, true);
+          window.addEventListener('pointercancel', cleanup, true);
+          try { button.setPointerCapture(event.pointerId); } catch (e) { /* không bắt được thì vẫn theo dõi ở cửa sổ */ }
+        });
+        button.setAttribute('title', t.full + ' (kéo ra để mở cửa sổ riêng)');
+      }
       navButtons[t.id] = { button: button, count: count, index: index };
       box.appendChild(button);
     });
@@ -632,16 +658,16 @@
   function renderRail() {
     var linked = state.linked;
     visibleTabs();
-    TABS.concat(LINKS).forEach(function (t, i) {
+    TABS.forEach(function (t, i) {
       var parts = navButtons[t.id];
-      var shown = t.link ? linkOn(t) : (t.id !== 'assistant' || assistantOn());
+      var shown = tabOn(t);
       parts.button.hidden = !shown;
       if (!shown) return;
-      var selected = !t.link && t.id === tab && !showSettings;
-      var unread = linked && !t.link ? unreadFor(t) : 0;
-      if (!t.link) parts.button.setAttribute('aria-selected', String(selected));
-      parts.button.tabIndex = t.link ? -1 : (selected ? 0 : -1);
-      var hint = t.link ? t.full + ' (cửa sổ riêng)' : t.full + (unread > 0 ? ' · ' + unread + ' chưa đọc' : '') + ' (Alt+' + (i + 1) + ')';
+      var selected = t.id === tab && !showSettings;
+      var unread = linked ? unreadFor(t) : 0;
+      parts.button.setAttribute('aria-selected', String(selected));
+      parts.button.tabIndex = selected ? 0 : -1;
+      var hint = t.full + (unread > 0 ? ' · ' + unread + ' chưa đọc' : '') + ' (Alt+' + (i + 1) + ')' + (t.detach ? ' · kéo ra để mở cửa sổ riêng' : '');
       parts.button.title = hint;
       parts.button.setAttribute('aria-label', hint);
       parts.count.hidden = !(unread > 0);
@@ -1164,7 +1190,7 @@
     box.appendChild(windows);
     var keys = el('div', { class: 'group' }, [el('h2', { text: 'Phím tắt' })]);
     var grid = el('div', { class: 'shortcuts' });
-    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…4', 'Thông báo, Chat nội bộ, Công việc, Trợ lý AI'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
+    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…6', 'Thông báo, Chat nội bộ, Công việc, Họp, Tài liệu, Trợ lý AI'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
       grid.appendChild(el('kbd', { text: row[0] }));
       grid.appendChild(el('span', { text: row[1] }));
     });
@@ -1353,7 +1379,7 @@
       return;
     }
     if (ctrl && key === ',') { event.preventDefault(); setSettings(!showSettings); return; }
-    if (event.altKey && /^[1-4]$/.test(key)) {
+    if (event.altKey && /^[1-6]$/.test(key)) {
       var target = visibleTabs()[Number(key) - 1];
       if (target) { event.preventDefault(); selectTab(target.id); }
       return;

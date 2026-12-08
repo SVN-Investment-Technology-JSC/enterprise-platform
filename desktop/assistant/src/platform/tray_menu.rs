@@ -44,7 +44,7 @@ impl App {
 
     /// Bấm phải một mục ở thanh điều hướng trái của khung.
     pub(super) fn open_nav_menu(&mut self, target: &EventLoopWindowTarget<UserEvent>, tab: Tab, at: (i32, i32)) {
-        if tab == Tab::Assistant && !self.panel.assistant {
+        if (tab == Tab::Assistant && !self.panel.assistant) || (tab == Tab::Documents && !self.panel.documents) || (tab == Tab::Meetings && !self.panel.meetings) {
             return;
         }
         let context = NavContext { unread: self.notification_unread() };

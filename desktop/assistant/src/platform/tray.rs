@@ -215,7 +215,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Work(serial) | Remote::Page(serial) => DragPeer::Work(serial),
         Remote::Case => DragPeer::Case,
         // Trang họp không bao giờ là nguồn/đích kéo tài liệu (`on_meeting_remote` bỏ tin `doc-drag`); giá trị này không dùng tới.
-        Remote::Meeting => DragPeer::Chat,
+        Remote::Meeting | Remote::Docs | Remote::Meet => DragPeer::Chat,
     }
 }
 
@@ -560,6 +560,18 @@ impl App {
         if let (Some(target), Some(window)) = (effect.open_chat.clone(), self.panel_window.as_mut()) {
             window.open_chat(target);
         }
+        // Khu Tài liệu / Họp: tạo WebView của khu (lần đầu) và nới khung cho đủ chỗ.
+        if let Some(tab) = effect.need_tool {
+            let monitors = self.monitors();
+            if let Some(window) = self.panel_window.as_mut() {
+                if window.ensure_tool(tab) {
+                    let rect = window.rect();
+                    if let Some(monitor) = erp_assistant::geometry::monitor_at(&monitors, rect.center().0, rect.center().1) {
+                        window.widen_for_tools(monitor.work);
+                    }
+                }
+            }
+        }
         if effect.close_case {
             if let Some(window) = &mut self.panel_window {
                 window.close_case();
@@ -886,6 +898,8 @@ impl App {
             Tab::Internal => "/dashboard#chat".to_owned(),
             Tab::Work => "/dashboard#chat/work".to_owned(),
             Tab::Assistant => "/modules/assistant/".to_owned(),
+            Tab::Documents => "/modules/shared".to_owned(),
+            Tab::Meetings => "/dashboard".to_owned(),
         };
         if let Some(url) = self.web(&path) {
             toast::open_url(&url);
@@ -948,16 +962,16 @@ impl App {
             // Nút Đóng (X): ẩn khung vào khay, app vẫn chạy (thoát hẳn chỉ ở menu "Thoát trợ lý").
             UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
             // Bấm chọn một tab của khung (kể cả tab đang chọn): đổi tab, rồi (theo cài đặt) thu nhỏ các cửa sổ chi tiết công việc/thông báo đang mở.
-            // Mục "Tài liệu": cửa sổ riêng (Tài liệu công ty / Kho NAS), mở lại thì đưa cửa sổ đang mở lên. Chỉ mở khi trang chat đã báo người này có phân hệ.
-            UiCommand::OpenDocuments => {
-                if self.panel.documents {
-                    self.open_page_window(target, erp_assistant::workwin::DOCUMENTS_PAGE);
-                }
-            }
-            // Mục "Họp": cửa sổ riêng (tạo cuộc họp + danh sách); "Vào họp" trong đó mở thêm cửa sổ họp riêng. Chỉ mở khi trang chat đã báo công ty bật họp.
-            UiCommand::OpenMeetings => {
-                if self.panel.meetings {
-                    self.open_page_window(target, erp_assistant::workwin::MEETINGS_PAGE);
+            // Kéo icon Tài liệu / Họp ra khỏi thanh điều hướng: tách thành CỬA SỔ RIÊNG (bấm lại là đưa cửa sổ đang mở lên; khu trong khung vẫn dùng được).
+            // Chỉ khi người này có khu đó (trang chat đã báo).
+            UiCommand::DetachTool(tab) => {
+                let key = match tab {
+                    Tab::Documents if self.panel.documents => Some(erp_assistant::workwin::DOCUMENTS_PAGE),
+                    Tab::Meetings if self.panel.meetings => Some(erp_assistant::workwin::MEETINGS_PAGE),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    self.open_page_window(target, key);
                 }
             }
             UiCommand::Tab(tab) => {
@@ -1062,6 +1076,33 @@ impl App {
         }
     }
 
+    /// Tin/việc của khu Tài liệu hoặc Họp trong khung (trang do app tự dựng): "Vào họp" mở cửa sổ họp riêng, liên kết ngoài ra trình duyệt, tệp xem/tải
+    /// ngay trong trang; các tin khác (`ready`, `session-expired`...) chỉ ghi nhận.
+    fn on_tool_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
+        let view = self.panel_window.as_ref().and_then(|window| window.tool_webview(kind));
+        match request {
+            RemoteRequest::Message(json) => match parse_bridge(&json) {
+                Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
+                Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                Some(BridgeMessage::Log { level, message }) => self.page_log(kind, level, &message),
+                _ => {}
+            },
+            RemoteRequest::Popup(url) => {
+                if let Some(view) = view {
+                    webview::popup_in_page(view, &url);
+                }
+            }
+            RemoteRequest::Download(url) => {
+                if let Some(view) = view {
+                    webview::download_in_page(view, &url);
+                }
+            }
+            RemoteRequest::External(url) => self.open_external(url),
+            RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
+            RemoteRequest::SessionExpired => {}
+        }
+    }
+
     fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
         if kind == Remote::Meeting {
             self.on_meeting_remote(target, request);
@@ -1073,6 +1114,10 @@ impl App {
         }
         if let Remote::Work(serial) | Remote::Page(serial) = kind {
             self.on_work_remote(target, kind, serial, request);
+            return;
+        }
+        if matches!(kind, Remote::Docs | Remote::Meet) {
+            self.on_tool_remote(target, kind, request);
             return;
         }
         match request {
@@ -1115,15 +1160,23 @@ impl App {
                         self.refresh();
                         return;
                     }
-                    // Trang chat báo người này có phân hệ Tài liệu hay không: hiện/ẩn mục "Tài liệu" (không phải tab nên không có tab nào để đổi về).
+                    // Báo người này có phân hệ Tài liệu hay không: hiện/ẩn khu "Tài liệu" (đang ở khu đó mà mất quyền thì về Chat nội bộ).
                     BridgeMessage::Documents { available } => {
-                        self.panel.documents = *available;
+                        let available = *available;
+                        self.panel.documents = available;
+                        if !available && self.panel.tab == Tab::Documents {
+                            self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                        }
                         self.refresh();
                         return;
                     }
-                    // Trang chat báo Họp bằng link dùng được hay không: hiện/ẩn mục "Họp".
+                    // Họp bằng link dùng được hay không: hiện/ẩn khu "Họp".
                     BridgeMessage::Meetings { available } => {
-                        self.panel.meetings = *available;
+                        let available = *available;
+                        self.panel.meetings = available;
+                        if !available && self.panel.tab == Tab::Meetings {
+                            self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                        }
                         self.refresh();
                         return;
                     }

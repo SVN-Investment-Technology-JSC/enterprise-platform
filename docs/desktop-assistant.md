@@ -661,31 +661,30 @@ Trang `/desktop/chat` dùng chung component với web nên mọi thay đổi dư
   về Chat nội bộ). 
 - Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
 
-### 5m-2. Mục "Tài liệu" (Kho NAS kiểu Explorer) và "Họp" ở thanh điều hướng — CHỈ đổi ở app, không deploy web
+### 5m-2. Khu "Họp" và "Tài liệu" ở thanh điều hướng (Trợ lý AI xuống cuối) — CHỈ đổi ở app, không deploy web
 
-Hai mục này nằm dưới Trợ lý AI trên thanh điều hướng trái. Cả hai là **lối tắt**, không phải khu của khung (không đổi tab, không Alt+số, không menu chuột phải).
-**Toàn bộ nằm trong app** (script chèn vào WebView), nên ra bản `.exe` là máy tự cập nhật, KHÔNG phải sửa hay deploy web/API; không migration.
+Thứ tự thanh điều hướng: **Thông báo | Chat nội bộ | Công việc | Họp | Tài liệu | Trợ lý AI** (Alt+1…6). **Họp** và **Tài liệu** là khu THẬT của khung (`Tab::Meetings` / `Tab::Documents`):
+bấm là nội dung hiện ngay ở vùng bên phải thanh điều hướng (mặc định), như hai khu chat. Toàn bộ nằm trong app (script chèn vào WebView), nên ra bản `.exe` là máy tự cập nhật, KHÔNG
+phải sửa hay deploy web/API; không migration.
 
-- **Hiện/ẩn theo người dùng:** script `ui/chat-inject.js` chèn vào trang chat (WebView `Chat`, `webview::initialization_script`) tự hỏi máy chủ bằng phiên của người
-  dùng: `/api/platform/v1/modules/catalog` (danh mục ĐÃ lọc theo phân hệ người này được vào; có `shared` đang `active` thì hiện **Tài liệu**) và
-  `/api/realtime/v1/calls/config` (`enabled` thì hiện **Họp**), rồi gửi app `{type:'documents'|'meetings', available}` (`BridgeMessage::Documents/Meetings` →
-  `panel.documents/meetings` → ảnh chụp trạng thái → thanh điều hướng). Hỏi lại mỗi 5 phút (20 giây nếu lỗi/chưa có phiên).
-- **Họp:** bấm mục thì mở CỬA SỔ RIÊNG (khoá `workwin::MEETINGS_PAGE`, bấm lại là đưa lên, vẫn nhắn tin được song song) nạp `workwin::MEETINGS_STUB`
-  (`/api/auth/v1/me?assistant=meetings`) và script `ui/meetings.js` dựng: form **Tạo cuộc họp** (tên, giờ dự kiến, mô tả), ô **Tham gia** bằng link/mã, danh sách **Cuộc họp của tôi**
-  (Vào họp, Sao chép link, Thu hồi) bằng API của web (`/api/platform/v1/meetings`, phiên của người dùng, CSRF, tự làm mới phiên). **Vào họp / bắt đầu họp** gửi tin `meeting` cho app, app
-  mở CỬA SỔ HỌP RIÊNG (mục 5n) — cửa sổ Họp vẫn mở để tạo/xem tiếp. Nút Họp cũ ở khung chat bị ẩn bằng CSS của `chat-inject.js` (trong trợ lý).
-- **Tài liệu:** bấm mở CỬA SỔ RIÊNG (như cửa sổ chi tiết công việc: Thu nhỏ/Phóng to/Đóng; khoá `workwin::DOCUMENTS_PAGE` nên bấm lại là đưa lên, không mở trùng).
-  Cửa sổ nạp `workwin::EXPLORER_PAGE` = `/api/auth/v1/me?assistant=explorer` (một đường dẫn JSON cùng gốc ERP, `route::page_navigation` cho phép đúng địa chỉ này),
-  và script `ui/explorer.js` (chèn cho mọi cửa sổ trang, tự kiểm địa chỉ) thay trang bằng giao diện **File Explorer của Windows**: cây thư mục bên trái (các thư mục chia sẻ
-  của NAS, mở dần), thanh địa chỉ bấm được từng cấp, Quay lại / Tiến tới / Lên một cấp / Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải tệp/thư mục lên, Mở, Tải về, Sao chép, Cắt, Dán, Đổi tên, Xoá),
-  danh sách chi tiết (Tên, Ngày sửa đổi, Loại, Kích thước; bấm tiêu đề để sắp xếp), chọn một dòng, bấm đúp để mở (thư mục → đi vào; PDF/ảnh → xem ngay; tệp khác → hộp
-  "Lưu thành"), menu chuột phải, phím (↑↓, Enter, Backspace, F2, Delete, F5, Alt+←/→, Ctrl+F, Ctrl+C/X/V), kéo thả tệp/thư mục từ máy để tải lên, thanh trạng thái.
-- **Phân quyền như web:** script gọi đúng API của web (`/api/shared/v1/nas/...`, `/status`) bằng phiên của người dùng (gắn `x-csrf-token` khi ghi, tự làm mới phiên một lần,
-  hết phiên thì báo `session-expired` để app đăng nhập lại và nạp lại cửa sổ), nên máy chủ kiểm quyền: chỉ thấy thư mục chia sẻ mà TÀI KHOẢN NAS của họ vào được, nút ghi/xoá theo
-  `canWrite`/`canDelete`, Tải về theo quyền tải (`isTenantAdmin` hoặc `canDownloadDocuments`; xem PDF/ảnh vẫn được). Trợ lý không có đường tắt quyền nào.
-- **Sao chép/Cắt/Dán:** Cắt+Dán dùng API di chuyển (cùng thư mục chia sẻ); Sao chép+Dán do app tải từng tệp về rồi tải lên lại (thư mục đệ quy, trùng tên thì thêm " - Bản sao"; có thể chép giữa các thư mục chia sẻ) vì máy chủ không có lệnh sao chép. Tệp lớn chậm và tốn RAM; dán cần quyền ghi.
-- **Giới hạn đã biết:** chỉ Kho NAS (Tài liệu công ty kiểu thư mục theo phân hệ vẫn mở ở web); không có kéo thả chuyển mục giữa các thư mục, không phân quyền chia sẻ. Script
-  phụ thuộc cấu trúc của trang chat hiện tại (nút `aria-label="Họp"`, hộp `chat-meeting`): web đổi hai chỗ đó thì mục Họp chỉ không bấm được, các phần khác không ảnh hưởng.
+- **Hiện/ẩn theo người dùng:** script `ui/chat-inject.js` chèn vào trang chat hỏi máy chủ bằng phiên của người dùng: `/api/platform/v1/modules/catalog` (danh mục ĐÃ lọc theo phân hệ người
+  này được vào; có `shared` đang `active` thì hiện **Tài liệu**) và `/api/realtime/v1/calls/config` (`enabled` thì hiện **Họp**), rồi gửi app `{type:'documents'|'meetings', available}`
+  (`BridgeMessage::Documents/Meetings` → `panel.documents/meetings`). Mất quyền khi đang ở khu đó thì về Chat nội bộ. Hỏi lại mỗi 5 phút.
+- **WebView riêng của từng khu** (`Remote::Docs` / `Remote::Meet`, `PanelWindow::ensure_tool`): tạo khi chọn khu lần đầu, GIỮ khi đổi khu (cuộc họp/đường dẫn đang xem không mất), dùng chung hồ sơ đăng nhập của khung nên
+  nạp thẳng `workwin::EXPLORER_PAGE` / `MEETINGS_STUB` (đường dẫn JSON cùng gốc ERP, `route::page_navigation` cho phép đúng hai địa chỉ này); script `ui/explorer.js` / `ui/meetings.js` thay trang bằng giao diện.
+  Chọn khu lần đầu thì khung tự nới lên ít nhất 1040×680 (logic) cho đủ chỗ (`widen_for_tools`).
+- **Kéo icon ra để tách cửa sổ riêng:** kéo icon Họp hoặc Tài liệu ra xa thanh điều hướng (≥ 36 điểm) → lệnh `detachTool` → app mở CỬA SỔ RIÊNG của khu đó (cùng cơ chế cửa sổ công việc, khoá `DOCUMENTS_PAGE` /
+  `MEETINGS_PAGE` nên mở lại là đưa lên, không mở trùng); khu trong khung vẫn còn. Cửa sổ riêng vẫn nhắn tin song song.
+- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái gọn (form tạo cuộc họp một hàng: tên, giờ dự kiến, nút Tạo; mô tả mở khi cần; ô Tham gia bằng link/mã; danh sách "Cuộc họp của tôi" với
+  Vào họp, Sao chép link, Thu hồi) và vùng bên phải là PHÒNG HỌP: bấm "Vào họp" thì trang `/meet/<mã>` của web nhúng ngay vào vùng đó (iframe, cho phép camera/mic), có nút Về danh sách / Rời phòng /
+  Sao chép link. Khung hẹp (<720 px) chỉ hiện một vùng, vào họp thì phòng họp chiếm cả khung. Dữ liệu bằng API của web (`/api/platform/v1/meetings`, phiên người dùng, CSRF, tự làm mới phiên).
+  Kéo icon Họp ra khỏi thanh điều hướng để họp ở cửa sổ riêng (cửa sổ tách ra dùng đúng giao diện này). Link họp bấm ở nơi khác (chat, thông báo) vẫn mở cửa sổ họp riêng (mục 5n).
+  Nút Họp cũ ở khung chat bị ẩn bằng CSS của `chat-inject.js` (trong trợ lý).
+- **Tài liệu = Explorer của Windows** cho Kho NAS: cây thư mục, thanh đường dẫn, Quay lại/Tiến tới/Lên/Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải lên, Mở, Tải về, Sao chép, Cắt, Dán, Đổi tên, Xoá), danh sách chi tiết có sắp xếp,
+  bấm đúp để mở, menu chuột phải, phím tắt, kéo thả tải lên. Cắt+Dán dùng API di chuyển (cùng thư mục chia sẻ); Sao chép+Dán do app tải về rồi tải lên lại (thư mục đệ quy, trùng tên thêm " - Bản sao").
+- **Phân quyền như web:** các trang gọi đúng API của web (`/api/shared/v1/nas/...`, `/api/platform/v1/meetings`) bằng phiên của người dùng nên máy chủ kiểm quyền (thư mục chia sẻ theo TÀI KHOẢN NAS, ghi/xoá theo `canWrite`/`canDelete`,
+  tải về theo quyền tải). Trợ lý không có đường tắt quyền nào.
+- **Giới hạn đã biết:** Tài liệu chỉ Kho NAS (Tài liệu công ty theo thư mục phân hệ vẫn ở web). Script phụ thuộc cấu trúc trang chat hiện tại chỉ ở phần ẩn nút Họp cũ.
 
 ### 5n. Họp bằng link `/meet/<mã>` trong trợ lý
 

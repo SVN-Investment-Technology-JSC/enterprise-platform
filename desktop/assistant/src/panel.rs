@@ -36,6 +36,10 @@ pub enum Tab {
     Work,
     /// Trợ lý AI (trang chat ở tab `assistant`), chỉ hiện khi trang chat báo tenant có phân hệ Trợ lý.
     Assistant,
+    /// Tài liệu (Kho NAS kiểu Explorer, `ui/explorer.js`): trang riêng của app trong phần thân khung (bên phải thanh điều hướng), chỉ hiện khi người dùng có phân hệ.
+    Documents,
+    /// Họp bằng link (`ui/meetings.js`): tạo cuộc họp, danh sách cuộc họp của tôi; "Vào họp" mở cửa sổ họp riêng. Chỉ hiện khi công ty bật họp.
+    Meetings,
 }
 
 impl Tab {
@@ -45,6 +49,8 @@ impl Tab {
             "internal" => Some(Tab::Internal),
             "work" => Some(Tab::Work),
             "assistant" => Some(Tab::Assistant),
+            "documents" => Some(Tab::Documents),
+            "meetings" => Some(Tab::Meetings),
             _ => None,
         }
     }
@@ -55,7 +61,13 @@ impl Tab {
             Tab::Internal => Some(ChatTab::Internal),
             Tab::Work => Some(ChatTab::Work),
             Tab::Assistant => Some(ChatTab::Assistant),
+            Tab::Documents | Tab::Meetings => None,
         }
+    }
+
+    /// Khu do trang riêng của app vẽ (không phải trang chat hay danh sách nội bộ).
+    pub fn is_tool(self) -> bool {
+        matches!(self, Tab::Documents | Tab::Meetings)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -112,6 +124,8 @@ pub struct PanelEffect {
     pub open_chat: Option<ChatTarget>,
     /// Cần tạo WebView chat (lần đầu mở tab chat).
     pub need_chat: bool,
+    /// Khu Tài liệu/Họp vừa được chọn: tạo WebView của khu đó nếu chưa có.
+    pub need_tool: Option<Tab>,
     /// Bố cục đổi (tab/cài đặt) → đặt lại vùng của hai WebView.
     pub relayout: bool,
     /// Cần mở trang xử lý hồ sơ này (tạo WebView hồ sơ nếu chưa có, xin phiên).
@@ -167,6 +181,7 @@ impl Panel {
                 }
                 effect.show = true;
                 effect.need_chat = self.tab.chat().is_some();
+                effect.need_tool = Some(self.tab).filter(|tab| tab.is_tool());
                 self.visible = true;
             }
             PanelEvent::OpenChat(target) => {
@@ -191,6 +206,7 @@ impl Panel {
                     effect.need_chat = true;
                     effect.open_chat = Some(ChatTarget::tab(chat));
                 }
+                effect.need_tool = Some(tab).filter(|tab| tab.is_tool());
             }
             PanelEvent::Pin(pinned) => self.pinned = pinned,
             PanelEvent::Settings(open) => {
@@ -219,6 +235,16 @@ impl Panel {
     /// Trang chat có đang chiếm phần thân khung không (tab chat, không mở cài đặt, chat đã sẵn sàng).
     pub fn chat_shown(&self, chat: &ChatView) -> bool {
         self.tab.chat().is_some() && !self.settings_open && !self.modal && *chat == ChatView::Ready
+    }
+
+    /// Khu Tài liệu/Họp có đang chiếm phần thân khung không (đúng tab, không mở cài đặt, người dùng có khu đó, trang chat đã chạy vì nó là nơi báo quyền).
+    pub fn tool_shown(&self, chat: &ChatView) -> bool {
+        let allowed = match self.tab {
+            Tab::Documents => self.documents,
+            Tab::Meetings => self.meetings,
+            _ => false,
+        };
+        allowed && !self.settings_open && !self.modal && *chat == ChatView::Ready
     }
 
     /// Trang xử lý hồ sơ có đang chiếm phần thân khung không (tab Thông báo, đang mở hồ sơ, trang đã sẵn sàng).
@@ -270,7 +296,7 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 "pinned": panel.pinned,
                 "maximized": maximized,
                 "settingsOpen": panel.settings_open,
-                "chatShown": panel.chat_shown(chat),
+                "chatShown": panel.chat_shown(chat) || panel.tool_shown(chat),
                 "chat": chat,
                 // Hồ sơ đang mở trong khung: trang nội bộ hiện nút "Quay lại" trên thanh tab và thẻ "Đang mở hồ sơ…" khi chưa sẵn sàng.
                 // `instanceId` giữ tên cũ cho trang nội bộ nhưng là đường dẫn trang xử lý (`route`); `kind` là nhãn loại để hiện tiêu đề.
@@ -292,6 +318,30 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn khu_tai_lieu_va_hop_chi_hien_khi_co_quyen_va_chat_san_sang() {
+        let mut panel = Panel::default();
+        let effect = panel.handle(PanelEvent::SelectTab(Tab::Documents));
+        assert_eq!(effect.need_tool, Some(Tab::Documents));
+        assert!(effect.relayout && effect.open_chat.is_none());
+        assert!(!panel.tool_shown(&ChatView::Ready), "chưa có quyền (trang chat chưa báo)");
+        panel.documents = true;
+        assert!(panel.tool_shown(&ChatView::Ready));
+        assert!(!panel.tool_shown(&ChatView::Loading), "chat chưa sẵn sàng thì chưa hiện");
+        panel.settings_open = true;
+        assert!(!panel.tool_shown(&ChatView::Ready), "cài đặt chiếm cả khung");
+        panel.settings_open = false;
+        let effect = panel.handle(PanelEvent::SelectTab(Tab::Meetings));
+        assert_eq!(effect.need_tool, Some(Tab::Meetings));
+        assert!(!panel.tool_shown(&ChatView::Ready), "chưa bật họp");
+        panel.meetings = true;
+        assert!(panel.tool_shown(&ChatView::Ready));
+        assert_eq!(panel.handle(PanelEvent::SelectTab(Tab::Internal)).need_tool, None);
+        assert_eq!(Tab::parse("documents"), Some(Tab::Documents));
+        assert_eq!(Tab::parse("meetings"), Some(Tab::Meetings));
+        assert!(Tab::Documents.is_tool() && !Tab::Work.is_tool() && Tab::Meetings.chat().is_none());
+    }
 
     #[test]
     fn dong_an_khung_vao_khay_va_mo_lai() {

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use erp_assistant::chat::{open_message, visibility_message, ChatTarget};
 use erp_assistant::geometry::{scaled, Rect};
 use erp_assistant::log;
-use erp_assistant::panel::{layout, side_width, ChatView, Panel};
+use erp_assistant::panel::{layout, side_width, ChatView, Panel, Tab};
 use erp_assistant::winctl::{mode_change, page_visible, zoom_action, ModeChange, WindowMode, ZoomAction};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
@@ -37,6 +37,9 @@ pub struct PanelWindow {
     /// Trang xử lý hồ sơ (giai đoạn 2), tạo khi mở hồ sơ lần đầu.
     case: Option<WebView>,
     case_ready: bool,
+    /// Khu Tài liệu / Họp: WebView riêng của app (tạo khi chọn khu lần đầu, giữ nguyên khi đổi khu để cuộc họp đang mở không bị ngắt).
+    docs: Option<WebView>,
+    meet: Option<WebView>,
     pub case_deadline: Option<Instant>,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
@@ -81,6 +84,8 @@ impl PanelWindow {
             chat: None,
             case: None,
             case_ready: false,
+            docs: None,
+            meet: None,
             case_deadline: None,
             chat_ready: false, pending_open: None,
             chat_deadline: None,
@@ -195,6 +200,9 @@ impl PanelWindow {
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, false);
         }
+        for view in [&self.docs, &self.meet].into_iter().flatten() {
+            webview::set_hidden(view, false);
+        }
         self.sync_page_visibility();
     }
 
@@ -209,6 +217,9 @@ impl PanelWindow {
         self.sync_page_visibility();
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, true);
+        }
+        for view in [&self.docs, &self.meet].into_iter().flatten() {
+            webview::set_hidden(view, true);
         }
     }
 
@@ -235,13 +246,16 @@ impl PanelWindow {
         }
         let chat_shown = panel.chat_shown(chat) && self.chat.is_some();
         let case_shown = panel.case_shown(self.case_ready) && self.case.is_some();
+        let tool_shown = panel.tool_shown(chat);
+        let docs_shown = tool_shown && panel.tab == Tab::Documents && self.docs.is_some();
+        let meet_shown = tool_shown && panel.tab == Tab::Meetings && self.meet.is_some();
         let scale = self.window.scale_factor();
         // Cửa sổ làm việc lớn: trang xử lý đang hiện và cửa sổ đủ rộng → cột danh sách cạnh trang (mục 4c).
         self.side_w.set(side_width(self.size().0, scale, case_shown));
-        let l = layout(self.size(), scale, self.inset(), chat_shown || case_shown, self.side_w.get());
+        let l = layout(self.size(), scale, self.inset(), chat_shown || case_shown || docs_shown || meet_shown, self.side_w.get());
         let _ = self.rail.set_bounds(webview::bounds(l.rail));
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
-        for (view, shown) in [(&self.chat, chat_shown), (&self.case, case_shown)] {
+        for (view, shown) in [(&self.chat, chat_shown), (&self.case, case_shown), (&self.docs, docs_shown), (&self.meet, meet_shown)] {
             let Some(view) = view else { continue };
             match l.chat.filter(|_| shown) {
                 Some(rect) => {
@@ -314,6 +328,8 @@ impl PanelWindow {
     pub fn focus_content(&self, panel: &Panel, chat: &ChatView) {
         let target = if panel.chat_shown(chat) {
             self.chat.as_ref()
+        } else if panel.tool_shown(chat) {
+            if panel.tab == Tab::Documents { self.docs.as_ref() } else { self.meet.as_ref() }
         } else if panel.case_shown(self.case_ready) {
             self.case.as_ref()
         } else {
@@ -369,6 +385,9 @@ impl PanelWindow {
             let _ = chat.load_url("about:blank");
         }
         self.close_case();
+        // Khu Tài liệu/Họp mang phiên của tài khoản cũ: bỏ, lần chọn khu sau tạo lại.
+        self.docs = None;
+        self.meet = None;
     }
 
     /// Trang chat báo sẵn sàng/đã đăng nhập: gửi đoạn đang chờ mở.
@@ -395,6 +414,70 @@ impl PanelWindow {
             (Some(chat), true) => webview::post_json(chat, &open_message(&target)),
             _ => self.pending_open = Some(target),
         }
+    }
+
+    /// Tạo WebView của khu Tài liệu / Họp (lần đầu) và nạp địa chỉ riêng của khu đó (`workwin::EXPLORER_PAGE` / `MEETINGS_STUB`): cùng hồ sơ đăng nhập với
+    /// khung nên đi thẳng tới địa chỉ, không xin phiên riêng. `true` nếu có WebView dùng được.
+    pub fn ensure_tool(&mut self, tab: Tab) -> bool {
+        let (kind, path) = match tab {
+            Tab::Documents => (Remote::Docs, erp_assistant::workwin::EXPLORER_PAGE),
+            Tab::Meetings => (Remote::Meet, erp_assistant::workwin::MEETINGS_STUB),
+            _ => return false,
+        };
+        let existing = if tab == Tab::Documents { self.docs.is_some() } else { self.meet.is_some() };
+        if existing {
+            return true;
+        }
+        let Some(url) = erp_assistant::workwin::page_url(&self.base, path) else { return false };
+        let size = self.size();
+        let scale = self.window.scale_factor();
+        let rect = layout(size, scale, self.inset(), true, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let owner = self.hwnd();
+        match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, kind, self.proxy.clone()) {
+            Ok(view) => {
+                if let Err(error) = view.load_url(&url) {
+                    log::warn(&format!("không nạp được khu {tab:?}: {error}"));
+                }
+                if !self.window.is_visible() {
+                    webview::set_hidden(&view, true);
+                }
+                if tab == Tab::Documents {
+                    self.docs = Some(view);
+                } else {
+                    self.meet = Some(view);
+                }
+                true
+            }
+            Err(error) => {
+                log::warn(&format!("không tạo được WebView khu {tab:?}: {error}"));
+                false
+            }
+        }
+    }
+
+    pub fn tool_webview(&self, kind: Remote) -> Option<&WebView> {
+        match kind {
+            Remote::Docs => self.docs.as_ref(),
+            Remote::Meet => self.meet.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Khu Tài liệu/Họp cần chỗ rộng: nới cửa sổ (đang ở trạng thái thường) lên ít nhất cỡ này (logic) khi chọn khu, kẹp trong vùng làm việc.
+    pub fn widen_for_tools(&self, work: Rect) {
+        if !self.mode().is_normal() {
+            return;
+        }
+        let scale = self.window.scale_factor();
+        let (want_w, want_h) = (scaled(1040.0, scale).min(work.w), scaled(680.0, scale).min(work.h));
+        let rect = self.rect();
+        if rect.w >= want_w && rect.h >= want_h {
+            return;
+        }
+        let (w, h) = (rect.w.max(want_w), rect.h.max(want_h));
+        let x = rect.x.min(work.right() - w).max(work.x);
+        let y = rect.y.min(work.bottom() - h).max(work.y);
+        self.place(Rect::new(x, y, w, h));
     }
 
     pub fn chat_webview(&self) -> Option<&WebView> {
