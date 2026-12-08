@@ -195,6 +195,7 @@ Server → app:
 |---|---|---|
 | `session.ready` | `{ sessionId, tenantId, userId }` | Đã xác thực |
 | `assistant.notice` | `Notice` | Một thông báo mới |
+| `assistant.notice.removed` | `{ ids: string[], occurredAt }` | Thông báo chuông bị XOÁ vì việc đã xong (đơn đã duyệt, hồ sơ kết thúc, công việc hoàn thành...). `ids` là `Notice.id` đã giao trước đó (category `notification`). App gỡ các mục đó khỏi danh sách và kho cục bộ, giảm số chưa đọc nếu mục chưa đọc; id không có thì bỏ qua (nhận lại cũng vô hại). Server đã xoá các mục này khỏi hộp (`GET notices` không còn trả chúng) |
 | `assistant.revoked` | `{ reason }` | Máy bị gỡ; app xoá token, dừng nối lại, báo "đã gỡ liên kết" |
 
 App → server: không có sự kiện nào. Mất kết nối thì nối lại với thời gian chờ tăng dần (1s, 2s, 4s... tối đa 60s, có độ lệch ngẫu nhiên
@@ -882,3 +883,10 @@ tự thu khi bấm sang ứng dụng khác; Thu nhỏ/Đóng cửa sổ thì cu�
 Máy chủ ERP giữ `latest.json` 10 phút nên bản mới vừa phát hành chưa tới máy ngay. App kiểm mỗi **2 phút** và đọc THÊM `latest.json` THẲNG từ GitHub Release
 (`Api::latest_direct`, chỉ khi trỏ vào ERP thật `https://erp.svndts.com`); bản nào mới hơn thì dùng, và nếu của GitHub mới hơn thì tải bộ cài cũng từ GitHub
 (`installer_direct`, SHA-256 kiểm theo đúng `latest.json` đã chọn). GitHub lỗi/chậm thì dùng của máy chủ như trước. Chỉ đổi ở app, không deploy.
+
+### 2b. Gỡ thông báo khi việc đã xong (phía app)
+
+Khi một đơn từ, hồ sơ/bước quy trình hoặc công việc đã xong, máy chủ gỡ các thông báo "cần xử lý" liên quan (mọi người nhận) và, với thiết bị trợ lý, xoá bản sao ở `desktop_notices` rồi phát socket event
+`assistant.notice.removed` với dữ liệu `{ ids: string[], occurredAt }` (`ids` = đúng `Notice.id` đã giao, mục Thông báo). App (`realtime.rs` → `Event::NoticesRemoved`, `engine.rs`, `NoticeStore::remove`) gỡ các mục đó khỏi kho cục bộ
+(đĩa + bộ nhớ): mục chưa đọc bị gỡ thì số chưa đọc và huy hiệu giảm, id không có thì bỏ qua, nhận lại thì không làm gì. Kiểm dạng: tối đa 200 id, mỗi id ≤ 64 ký tự. Giới hạn: app tắt hoặc mất mạng đúng lúc gỡ sẽ không biết,
+mục cũ nằm trong kho cục bộ đến khi bị cuộn quá giới hạn 200 mục mỗi khu (chưa có bước đối chiếu lúc kết nối lại).

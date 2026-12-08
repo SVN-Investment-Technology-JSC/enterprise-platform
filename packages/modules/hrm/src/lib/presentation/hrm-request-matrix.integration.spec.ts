@@ -1039,6 +1039,94 @@ integration('Đơn từ: ma trận loại đơn x mốc thời gian x cách duy�
       expect(made.data).toMatchObject({ createdOnBehalf: false, submittedBy: null, onBehalfReason: null, onBehalfByName: null });
       expect(await q('SELECT 1 FROM hrm_schema.audit_log WHERE action=$1 AND entity_id=$2', ['REQUEST_CREATE_ON_BEHALF', made.data.id])).toHaveLength(0);
     });
+
+    describe('người làm hộ xem lại các đơn mình đã tạo hộ (createdOnBehalfByMe=1)', () => {
+      // Danh sách "Đơn từ của tôi" của người làm hộ: đơn vẫn thuộc nhân viên được làm hộ, chỉ thêm đường xem lại cho người tạo.
+      const lists: Record<string, (who: Who, byMe?: string) => Promise<{ data: Record<string, any>[] }>> = {
+        leave_requests: (who, byMe) => leaveC(who).listLeaveRequests(req, undefined, undefined, undefined, undefined, undefined, byMe) as any,
+        ot_requests: (who, byMe) => reqC(who).listOtRequests(req, undefined, undefined, undefined, undefined, undefined, undefined, undefined, byMe) as any,
+        business_trip_requests: (who, byMe) =>
+          reqC(who).listBusinessTripRequests(req, undefined, undefined, undefined, undefined, undefined, byMe) as any,
+      };
+
+      it.each(cases)('đơn $label: người tạo hộ thấy đơn mình tạo, kèm tên người được làm hộ', async (spec) => {
+        const made = await spec.create(nextDay());
+        const mine = (await lists[spec.table](as.manager, '1')).data;
+        const found = mine.find((row) => row.id === made.data.id);
+        expect(found).toMatchObject({
+          employeeId: ids.empA,
+          createdOnBehalf: true,
+          createdByMe: true,
+          onBehalfOfName: 'Nhân viên A',
+          submittedBy: ids.userM,
+        });
+        expect(found?.createdAt).toBeTruthy();
+        // Mọi dòng trả về đều là đơn của người khác do chính mình tạo hộ.
+        expect(mine.every((row) => row.createdByMe === true && row.submittedBy === ids.userM && row.employeeId !== ids.empM)).toBe(true);
+      });
+
+      it.each(cases)('đơn $label: người khác (kể cả chủ đơn) không thấy đơn đó trong danh sách "tôi tạo hộ"', async (spec) => {
+        const made = await spec.create(nextDay());
+        for (const who of [as.a, as.b, as.fallback, as.ceo, as.outsider])
+          expect((await lists[spec.table](who, '1')).data.map((row) => row.id)).not.toContain(made.data.id);
+      });
+
+      it.each(cases)('đơn $label: chủ đơn vẫn thấy đơn trong danh sách của mình như cũ, không bị đánh dấu "tôi tạo hộ"', async (spec) => {
+        const made = await spec.create(nextDay());
+        const own = (await lists[spec.table](as.a)).data.filter((row) => row.id === made.data.id);
+        expect(own).toHaveLength(1);
+        expect(own[0]).toMatchObject({ employeeId: ids.empA, createdOnBehalf: true });
+        expect(own[0].createdByMe).toBeUndefined();
+      });
+
+      it('người làm hộ không thấy các đơn khác của người được làm hộ (do người khác hoặc chính họ tạo)', async () => {
+        const d1 = nextDay();
+        const d2 = nextDay();
+        const own = await mkLeave({ fromAt: `${d1}T08:00`, toAt: `${d1}T17:00` });
+        const byOther = await proxyLeave(as.fallback).createLeaveRequest(req, {
+          employeeId: ids.empA,
+          leaveTypeId: leaveDay,
+          fromAt: `${d2}T08:00`,
+          toAt: `${d2}T17:00`,
+        } as any);
+        const ids1 = (await lists['leave_requests'](as.manager, '1')).data.map((row) => row.id);
+        expect(ids1).not.toContain(own.data.id);
+        expect(ids1).not.toContain(byOther.data.id);
+      });
+
+      it('đơn mình tự tạo cho mình không lọt vào danh sách "tôi tạo hộ" (không trùng dòng)', async () => {
+        const d1 = nextDay();
+        const d2 = nextDay();
+        const selfMade = await mkLeave({ fromAt: `${d1}T08:00`, toAt: `${d1}T17:00` }, as.b, ids.empB);
+        const selfProxy = await proxyLeave(as.b).createLeaveRequest(req, {
+          employeeId: ids.empB,
+          leaveTypeId: leaveDay,
+          fromAt: `${d2}T08:00`,
+          toAt: `${d2}T17:00`,
+        } as any);
+        const proxied = (await lists['leave_requests'](as.b, '1')).data.map((row) => row.id);
+        expect(proxied).not.toContain(selfMade.data.id);
+        expect(proxied).not.toContain(selfProxy.data.id);
+        const own = (await lists['leave_requests'](as.b)).data.map((row) => row.id);
+        expect(own.filter((id) => id === selfMade.data.id)).toHaveLength(1);
+      });
+
+      it('giải trình công: người tạo hộ thấy đơn mình tạo, người khác thì không', async () => {
+        const day = nextPastDay();
+        await rawPunches(ids.empA, day, `${day}T08:00:00+07:00`, null);
+        const made = (await new HrmAttendanceController(proxyCtx(as.manager), bridge, policyOf(as.manager)).createCorrection(req, {
+          employeeId: ids.empA,
+          reasonId: reason['CORR_FORGOT'],
+          requestDate: day,
+          punches: [{ kind: 'OUT', at: `${day}T17:00:00+07:00` }],
+        } as any)) as unknown as Made;
+        const asCorrectionList = (who: Who, byMe?: string) =>
+          attC(who).listCorrections(req, undefined, undefined, undefined, undefined, undefined, byMe) as Promise<{ data: Record<string, any>[] }>;
+        const found = (await asCorrectionList(as.manager, '1')).data.find((row) => row.id === made.data.id);
+        expect(found).toMatchObject({ employeeId: ids.empA, createdByMe: true, onBehalfOfName: 'Nhân viên A' });
+        expect((await asCorrectionList(as.a, '1')).data.map((row) => row.id)).not.toContain(made.data.id);
+      });
+    });
   });
 
 });

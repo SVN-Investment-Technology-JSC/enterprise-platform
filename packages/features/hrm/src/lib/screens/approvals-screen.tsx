@@ -832,7 +832,7 @@ function ApprovalsContent() {
       </section>
 
       {detail ? (
-        <ApprovalDetailModal title={`Đơn của ${detail.employeeName}`} dirty={noteDirty} onClose={closeDetail} nested={actionDialog}>
+        <ApprovalDetailModal title={`Đơn của ${detail.employeeName}`} dirty={noteDirty} onClose={closeDetail} nested={actionDialog} shareHref={`/modules/hrm/approvals?request=${encodeURIComponent(detail.id)}`}>
           <ApprovalDetailPanel
             row={detail}
             progress={detailProgress}

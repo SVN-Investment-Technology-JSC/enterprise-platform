@@ -1251,6 +1251,13 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     return;
                 }
             }
+            // Việc đã xong ở nơi khác (duyệt, hoàn thành...): máy chủ gỡ thông báo "cần xử lý" tương ứng, kho cục bộ gỡ theo để khỏi nhầm lẫn/trùng.
+            Command::Realtime(Event::NoticesRemoved(ids)) => {
+                let removed = state.store.remove(&ids);
+                if removed > 0 {
+                    log::info(&format!("đã gỡ {removed} thông báo vì việc đã xong"));
+                }
+            }
             Command::Realtime(Event::Notice(notice)) => {
                 let is_new = state.store.insert(notice.clone(), now);
                 if is_new {

@@ -569,6 +569,37 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     expect(found.items.map((item) => item.id)).toContain(directId);
   });
 
+  it('phiếu cần tôi xử lý (thẻ Bảng điều khiển): chờ duyệt và chờ ghi sổ theo quyền, không lộ phiếu của người khác', async () => {
+    const approver = actor('Người duyệt', ['finance.payment.approve', 'finance.voucher.source.process']);
+    const noProcess = actor('Chỉ duyệt', ['finance.payment.approve']);
+    const assigned = requested({ assigneeIds: [approver.userId] });
+    const other = requested({ assigneeIds: [cashierA.userId] });
+    for (const payload of [assigned, other]) await receiveFinanceProcedureEvent(pool, tenantId, event(payload));
+    const [assignedId, otherId] = await Promise.all([assigned, other].map((p) => voucherIdOf(p.instanceId)));
+    pe.allowed = new Set([cashierA.userId]);
+    const pending = await app.createVoucher(manager, accountantInput({ content: 'Phiếu chờ duyệt cho thẻ' }));
+    await app.submit(manager, pending.id);
+
+    const mine = await app.myTasks(approver, 20);
+    expect(mine.canProcess).toBe(true);
+    const task = (id: string) => mine.items.find((item) => item.id === id);
+    expect(task(assignedId)).toMatchObject({ task: 'to-post', kind: 'PAYMENT', amount: 2_500_000, path: `/modules/finance/payments/${assignedId}` });
+    expect(task(otherId)).toBeUndefined();
+    expect(task(pending.id)).toMatchObject({ task: 'to-approve', title: 'Phiếu chờ duyệt cho thẻ', status: 'PENDING', createdByName: manager.displayName });
+    expect(mine.groups).toEqual(expect.arrayContaining([expect.objectContaining({ task: 'to-post', path: '/modules/finance/payments?scope=to-post' }), expect.objectContaining({ task: 'to-approve', path: '/modules/finance/payments?scope=to-approve' })]));
+    expect(mine.total).toBe(mine.groups.reduce((sum, group) => sum + group.total, 0));
+    // Số đếm khớp đúng bộ lọc của danh sách phiếu.
+    expect(mine.groups.find((group) => group.task === 'to-approve')?.total).toBe((await app.listVouchers(approver, { kind: 'PAYMENT', scope: 'to-approve' })).total);
+    expect(mine.groups.find((group) => group.task === 'to-post')?.total).toBe((await app.listVouchers(approver, { kind: 'PAYMENT', scope: 'to-post' })).total);
+
+    // Không có quyền xử lý phiếu có nguồn: chỉ còn việc duyệt. Người lập không tự duyệt phiếu của mình.
+    expect((await app.myTasks(noProcess, 20)).groups.every((group) => group.task === 'to-approve')).toBe(true);
+    expect((await app.myTasks(manager, 20)).items.some((item) => item.id === pending.id)).toBe(false);
+    // Chỉ xem hoặc chỉ lập phiếu: không có việc, không có số liệu.
+    expect(await app.myTasks(viewer)).toEqual({ canProcess: false, total: 0, items: [], groups: [] });
+    expect(await app.myTasks(requester)).toEqual({ canProcess: false, total: 0, items: [], groups: [] });
+  });
+
   /* ---------------------- Giai đoạn 5: hồ sơ huỷ / huỷ hiệu lực ---------------------- */
 
   const instanceEvent = (type: 'procedure.instance.completed' | 'procedure.instance.reversed', payload: Record<string, unknown>): IntegrationEventEnvelope => ({

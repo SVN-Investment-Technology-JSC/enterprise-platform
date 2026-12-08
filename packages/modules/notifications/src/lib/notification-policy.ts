@@ -118,6 +118,80 @@ export interface NotificationWithdrawalRule {
   readonly body: string;
 }
 
+/**
+ * Một nhóm thông báo "cần xử lý" mà sự kiện này đã làm xong việc: đơn, hồ sơ hay công việc đã duyệt, từ chối, huỷ, hoàn thành,
+ * đóng hoặc sang lượt khác. Khác `NotificationWithdrawalRule` (thu hồi tin nguồn): thông báo bị XOÁ khỏi danh sách của MỌI
+ * người nhận, số chưa đọc giảm, vì việc không còn ai phải làm. Chỉ xoá thông báo mà chính sách tạo ra đã gắn dấu bằng
+ * `pendingAction` (thông báo KẾT QUẢ như "Đơn của bạn đã được duyệt" không gắn dấu nên không bao giờ bị xoá).
+ */
+export interface NotificationResolution {
+  /** Loại bản ghi, cùng giá trị với `entity` của `pendingAction` khi chính sách gắn dấu (vd. `hrm_request`). */
+  readonly entity: string;
+  readonly entityId: string;
+  /** Chỉ xoá các loại việc này (`kind` của `pendingAction`); thiếu thì xoá mọi loại việc đang chờ của bản ghi. */
+  readonly kinds?: readonly string[];
+  /**
+   * Không xoá thông báo do chính sự kiện này tạo: sự kiện vừa đóng việc của lượt cũ vừa mở việc của lượt mới (vd. hồ sơ sang bước
+   * kế), và sự kiện được giao lại không được xoá thông báo của chính nó.
+   */
+  readonly keepCurrentEvent?: boolean;
+}
+
+export interface NotificationResolutionRule {
+  readonly eventType: string;
+  readonly version: number;
+  /** Module của thông báo bị xoá (module của chính sách đã gắn dấu), không nhất thiết là module phát sự kiện. */
+  readonly module: NotificationModule;
+  /** Sự kiện có phải là "việc đã xong" không (vd. `hrm.request.status-changed` chỉ khi trạng thái là đã duyệt/từ chối/huỷ). */
+  readonly when?: (payload: Readonly<Record<string, unknown>>) => boolean;
+  /** Các nhóm thông báo được coi là xong; trả mảng rỗng khi payload thiếu id (bỏ qua, không coi là hỏng). */
+  readonly resolutions: (payload: Readonly<Record<string, unknown>>) => readonly NotificationResolution[];
+}
+
+/** Khoá dấu trong `notifications.data` của thông báo cần xử lý (xem `pendingAction`). */
+export const PENDING_ACTION_KEYS = {
+  ref: 'pendingRef',
+  kind: 'pendingKind',
+  eventId: 'pendingEventId',
+} as const;
+
+export function pendingRef(entity: string, entityId: string): string {
+  return `${entity}:${entityId}`;
+}
+
+/**
+ * Dấu gắn vào `data` của thông báo "cần xử lý" để luật `NotificationResolutionRule` tìm ra khi việc xong. `entity` + `entityId`
+ * là bản ghi (đơn, hồ sơ, công việc), `kind` là loại việc người nhận phải làm, `eventId` là sự kiện tạo ra thông báo.
+ */
+export function pendingAction(
+  entity: string,
+  entityId: string,
+  kind: string,
+  eventId: string,
+): Readonly<Record<string, string>> {
+  return {
+    [PENDING_ACTION_KEYS.ref]: pendingRef(entity, entityId),
+    [PENDING_ACTION_KEYS.kind]: kind,
+    [PENDING_ACTION_KEYS.eventId]: eventId,
+  };
+}
+
+export class NotificationResolutionRegistry {
+  private readonly rules = new Map<string, NotificationResolutionRule>();
+
+  constructor(rules: readonly NotificationResolutionRule[]) {
+    for (const rule of rules) {
+      const key = policyKey(rule.eventType, rule.version);
+      if (this.rules.has(key)) throw new Error(`Duplicate notification resolution ${key}.`);
+      this.rules.set(key, rule);
+    }
+  }
+
+  find(eventType: string, version: number): NotificationResolutionRule | undefined {
+    return this.rules.get(policyKey(eventType, version));
+  }
+}
+
 export class NotificationWithdrawalRegistry {
   private readonly rules = new Map<string, NotificationWithdrawalRule>();
 

@@ -18,6 +18,7 @@ import {
   searchTerms,
 } from '@enterprise-platform/contracts-realtime';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { PENDING_ACTION_KEYS, pendingRef } from './notification-policy.js';
 
 const CONSUMER = 'notification-worker';
 const DEFAULT_PAGE_SIZE = 30;
@@ -79,6 +80,28 @@ export interface NotificationWithdrawalResult {
   /** Bản ghi sự kiện cũ (để đồng bộ lại) vừa được xoá nội dung. */
   readonly redacted: number;
   /** Số người nhận có thông báo bị đổi. */
+  readonly users: number;
+}
+
+/** Việc đã xong: xoá thông báo "cần xử lý" của một bản ghi (xem `NotificationResolution`). */
+export interface NotificationResolveInput {
+  readonly module: NotificationModule;
+  readonly entity: string;
+  readonly entityId: string;
+  readonly kinds?: readonly string[];
+  /** Giữ lại thông báo do sự kiện này tạo (`data.pendingEventId`). */
+  readonly exceptEventId?: string;
+  /**
+   * Chỉ xoá thông báo sinh ra không muộn hơn mốc này (thời điểm sự kiện "việc xong"): sự kiện cũ được giao lại muộn không được
+   * xoá thông báo của lượt việc mới hơn (vd. hồ sơ đã mở lại và giao lại).
+   */
+  readonly notAfter?: string;
+}
+
+export interface NotificationResolveResult {
+  /** Thông báo vừa bị xoá khỏi danh sách (mọi người nhận cộng lại). */
+  readonly removed: number;
+  /** Số người nhận có thông báo bị xoá. */
   readonly users: number;
 }
 
@@ -437,6 +460,90 @@ export class PostgresNotificationStore {
         );
       }
       return { withdrawn, redacted, ...(input.remove ? { removed } : {}), users: changedUsers };
+    });
+  }
+
+  /**
+   * Việc đã xong (đơn đã duyệt, hồ sơ kết thúc, công việc hoàn thành...): XOÁ khỏi danh sách của mọi người nhận các thông báo
+   * "cần xử lý" mang dấu `pendingAction` của bản ghi đó (`data.pendingRef`), cùng các bản ghi sự kiện đã chép tiêu đề, nội
+   * dung của chúng. Số chưa đọc giảm đúng số thông báo chưa đọc bị xoá; mỗi người nhận một sự kiện `notification.summary-updated`
+   * kèm `removedNotificationIds` để web và trợ lý máy tính gỡ đúng dòng. Gọi lại bao nhiêu lần cũng được: không còn gì khớp
+   * thì không đổi gì, không phát sự kiện.
+   */
+  async resolveByEntity(
+    tenantId: string,
+    input: NotificationResolveInput,
+  ): Promise<NotificationResolveResult> {
+    for (const [field, value] of Object.entries({
+      tenantId,
+      module: input.module,
+      entity: input.entity,
+      entityId: input.entityId,
+    })) {
+      if (typeof value !== 'string' || value.trim() === '') {
+        throw new TypeError(`${field} must be a non-empty string`);
+      }
+    }
+    const params: unknown[] = [input.module, pendingRef(input.entity, input.entityId)];
+    const conditions = [
+      `module = $1`,
+      `data->>'${PENDING_ACTION_KEYS.ref}' = $2`,
+      `expires_at > now()`,
+    ];
+    if (input.kinds && input.kinds.length > 0) {
+      params.push([...input.kinds]);
+      conditions.push(`data->>'${PENDING_ACTION_KEYS.kind}' = ANY($${params.length}::text[])`);
+    }
+    if (input.notAfter) {
+      params.push(input.notAfter);
+      conditions.push(`created_at <= $${params.length}::timestamptz`);
+    }
+    if (input.exceptEventId) {
+      params.push(input.exceptEventId);
+      conditions.push(`data->>'${PENDING_ACTION_KEYS.eventId}' IS DISTINCT FROM $${params.length}::text`);
+    }
+    const match = conditions.join(' AND ');
+
+    return this.transaction(async (client) => {
+      const users = await client.query<{ user_id: string }>(
+        `SELECT DISTINCT user_id FROM notification_schema.notifications
+          WHERE ${match}
+          ORDER BY user_id`,
+        params,
+      );
+      let removed = 0;
+      let changedUsers = 0;
+      // Khoá theo thứ tự user_state rồi mới tới dòng thông báo, cùng thứ tự với process() để không tự khoá chéo.
+      for (const { user_id: userId } of users.rows) {
+        await this.lockState(client, userId);
+        const rows = await client.query<{ id: string; read_at: Date | string | null }>(
+          `SELECT id, read_at FROM notification_schema.notifications
+            WHERE user_id = $${params.length + 1} AND ${match}
+            ORDER BY id
+            FOR UPDATE`,
+          [...params, userId],
+        );
+        if (rows.rows.length === 0) continue;
+        const ids = rows.rows.map((row) => row.id);
+        // Bản ghi sự kiện chép tiêu đề, nội dung; chưa kịp phát thì máy khách cũng không còn thấy thông báo.
+        await client.query(`DELETE FROM notification_schema.notification_events WHERE notification_id = ANY($1::uuid[])`, [ids]);
+        await client.query(`DELETE FROM notification_schema.notifications WHERE user_id = $1 AND id = ANY($2::uuid[])`, [userId, ids]);
+        const removedUnread = rows.rows.filter((row) => !row.read_at).length;
+        removed += ids.length;
+        changedUsers += 1;
+        const sequence = await this.nextSequence(client, userId, -removedUnread);
+        const state = await client.query<UserStateRow>(
+          `SELECT last_sequence, unread_count
+             FROM notification_schema.user_state
+            WHERE user_id = $1`,
+          [userId],
+        );
+        await this.appendEvent(client, tenantId, userId, sequence, 'notification.summary-updated', null, {
+          summary: mapSummary(state.rows[0]),
+          removedNotificationIds: ids,
+        });
+      }
+      return { removed, users: changedUsers };
     });
   }
 

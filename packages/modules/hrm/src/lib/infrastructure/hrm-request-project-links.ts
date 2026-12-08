@@ -84,7 +84,7 @@ export type RequestProjectLinkType = 'DIRECT' | 'BUSINESS_TRIP';
  * Đơn có ngày, tự hiện ở dự án của đơn công tác trùng thời gian. Ngày đọc
  * thẳng bằng `to_char` trong SQL: cột `date` qua Date của Node bị lệch múi giờ.
  */
-const DATED_REQUESTS: Readonly<
+export const DATED_REQUESTS: Readonly<
   Partial<Record<HrmRequestKind, { table: string; from: string; to: string; label: string }>>
 > = {
   leave: { table: 'leave_requests', from: 'from_date', to: 'to_date', label: 'Đơn nghỉ phép' },
@@ -99,7 +99,7 @@ const DATED_REQUESTS: Readonly<
 };
 
 /** Đơn công tác còn hiệu lực để kéo đơn khác vào dự án. */
-const ACTIVE_TRIP_STATUSES = ['PENDING', 'APPROVED'];
+export const ACTIVE_TRIP_STATUSES = ['PENDING', 'APPROVED'];
 
 /** Trạng thái riêng của HRM quy về bốn trạng thái Workspace hiểu được. */
 function projectStatus(status: string): string {

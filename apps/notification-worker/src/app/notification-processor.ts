@@ -2,10 +2,13 @@ import { PermanentMessageError } from '@enterprise-platform/adapter-events';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import type { NotificationPreference } from '@enterprise-platform/contracts-realtime';
 import {
+  DEFAULT_NOTIFICATION_RESOLUTIONS,
   DEFAULT_NOTIFICATION_WITHDRAWALS,
   effectiveDelivery,
+  NotificationResolutionRegistry,
   NotificationWithdrawalRegistry,
   type NotificationPolicyRegistry,
+  type NotificationResolutionRule,
   type NotificationWithdrawalRule,
   type PostgresNotificationStore,
   type RecipientDirectory,
@@ -16,6 +19,7 @@ export interface NotificationStorePort {
   preferences(userId: string): Promise<readonly NotificationPreference[]>;
   process: PostgresNotificationStore['process'];
   withdrawByMessage: PostgresNotificationStore['withdrawByMessage'];
+  resolveByEntity: PostgresNotificationStore['resolveByEntity'];
 }
 
 export interface NotificationTenantRuntime {
@@ -41,17 +45,27 @@ export class NotificationProcessor {
     private readonly withdrawals: NotificationWithdrawalRegistry = new NotificationWithdrawalRegistry(
       DEFAULT_NOTIFICATION_WITHDRAWALS,
     ),
+    private readonly resolutions: NotificationResolutionRegistry = new NotificationResolutionRegistry(
+      DEFAULT_NOTIFICATION_RESOLUTIONS,
+    ),
   ) {}
 
   async handle(event: IntegrationEventEnvelope): Promise<NotificationProcessingOutcome> {
     validateEnvelope(event);
     const withdrawal = this.withdrawals.find(event.type, event.version);
     let withdrawn = 0;
+    // Việc đã xong: xoá thông báo "cần xử lý" của bản ghi trước, rồi sự kiện vẫn đi tiếp (vd. tạo thông báo kết quả cho người nộp).
+    const resolution = this.resolutions.find(event.type, event.version);
+    if (resolution && (resolution.when?.(event.payload as Readonly<Record<string, unknown>>) ?? true)) {
+      const outcome = await this.resolve(event, resolution);
+      if (outcome.status === 'tenant-inactive') return outcome;
+      withdrawn = outcome.mutations;
+    }
     if (withdrawal && (withdrawal.when?.(event.payload as Readonly<Record<string, unknown>>) ?? true)) {
       const outcome = await this.withdraw(event, withdrawal);
       // Sự kiện vừa gỡ nội dung cũ vừa tạo thông báo mới (vd. lịch bị huỷ): gỡ xong mới đi tiếp qua chính sách.
       if (!withdrawal.alsoNotify || outcome.status !== 'processed') return outcome;
-      withdrawn = outcome.mutations;
+      withdrawn += outcome.mutations;
     }
     const policy = this.policies.find(event.type, event.version);
     if (!policy) {
@@ -144,6 +158,37 @@ export class NotificationProcessor {
       recipients: resolved.recipients.length,
       mutations,
     };
+  }
+
+  /**
+   * Việc đã xong: xoá khỏi danh sách của mọi người nhận các thông báo "cần xử lý" của bản ghi (một giao dịch của tenant cho mỗi
+   * nhóm). Lỗi DB thì ném ra để consumer thử lại; gọi lại an toàn vì không còn thông báo nào khớp thì không đổi gì.
+   */
+  private async resolve(
+    event: IntegrationEventEnvelope,
+    rule: NotificationResolutionRule,
+  ): Promise<NotificationProcessingOutcome> {
+    const groups = rule.resolutions(event.payload as Readonly<Record<string, unknown>>);
+    if (groups.length === 0) return { status: 'ignored', recipients: 0, mutations: 0 };
+    const tenant = await this.tenants.resolve(event.tenantId);
+    if (!tenant) return { status: 'tenant-inactive', recipients: 0, mutations: 0 };
+    let removed = 0;
+    let users = 0;
+    for (const group of groups) {
+      const result = await tenant.store.resolveByEntity(event.tenantId, {
+        module: rule.module,
+        entity: group.entity,
+        entityId: group.entityId,
+        ...(group.kinds ? { kinds: group.kinds } : {}),
+        ...(group.keepCurrentEvent ? { exceptEventId: event.id } : {}),
+        notAfter: event.occurredAt,
+      });
+      removed += result.removed;
+      users += result.users;
+    }
+    // Như handle(): lần trước có thể đã xoá xong mà chưa phát được sự kiện giao, nên luôn đẩy outbox thông báo.
+    await tenant.relay.flush();
+    return { status: 'processed', recipients: users, mutations: removed };
   }
 
   /**

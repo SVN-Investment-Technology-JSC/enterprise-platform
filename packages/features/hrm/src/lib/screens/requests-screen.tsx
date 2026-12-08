@@ -34,11 +34,15 @@ import {
 import {
   detailStatusMeta,
   inMonth,
+  matchesScope,
   matchesStatusFilter,
+  mergeCreatedOnBehalf,
   pickSelectedId,
+  proxyForNameOf,
   QUICK_CREATE_KINDS,
   requestMonthOf,
   requestPeriodMonth,
+  type RequestScopeFilter,
   type RequestStatusFilter,
 } from '../my-requests-model';
 import { currentMonthVn } from '../hrm-timesheet-format';
@@ -71,7 +75,7 @@ import {
   exportRequestHistory,
   paginate,
 } from '../request-history-view';
-import { SearchableSelect, Popconfirm, formatDate, formatDateTime, formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, ShareLinkButton, Popconfirm, formatDate, formatDateTime, formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { reasonCell, requestReasonView } from '../request-reason-form';
 import {
   ProcedureProgressPanel,
@@ -218,6 +222,8 @@ interface RequestItem {
   | 'REJECTED'
   | 'CANCELLED';
   statusText: string;
+  /** Họ tên người được làm hộ khi đây là đơn MÌNH tạo hộ người khác (chỉ xem); vắng với đơn của chính mình. */
+  proxyForName?: string;
   // Chi tiết mở rộng của từng nghiệp vụ
   rawDetails: Record<string, unknown>;
 }
@@ -374,6 +380,7 @@ export default function RequestsPage() {
   const [waitStep, setWaitStep] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<string>('ALL');
+  const [filterScope, setFilterScope] = useState<RequestScopeFilter>('ALL');
   const [filterStatus, setFilterStatus] = useState<RequestStatusFilter>('PENDING');
   /** Tháng đang xem (theo thời gian của đơn); null là mọi tháng. */
   const [listMonth, setListMonth] = useState<string | null>(() => currentMonthVn());
@@ -559,6 +566,19 @@ export default function RequestsPage() {
 
       // 4. Tải mọi danh sách đơn cùng lúc, gồm cả đơn của loại tuỳ chỉnh
       const empQuery = empId ? `?employee_id=${empId}` : '';
+      // Các đơn MÌNH đã tạo hộ người khác cũng hiện trong danh sách (chỉ xem). Lỗi phần này không làm hỏng danh sách chính.
+      const withProxyCreated = async (own: Promise<Response>, path: string): Promise<Response> => {
+        const [res, extra] = await Promise.all([
+          own,
+          fetch(hrmApiUrl(`${path}?createdOnBehalfByMe=1`), { credentials: 'same-origin' })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
+        if (!res.ok) return res;
+        const payload = await res.json();
+        const merged = mergeCreatedOnBehalf(payload?.data ?? [], extra?.data ?? [], empId);
+        return { ok: true, json: async () => ({ ...payload, data: merged }) } as unknown as Response;
+      };
       const [
         leaveRes,
         otRes,
@@ -570,21 +590,33 @@ export default function RequestsPage() {
         customRes,
         employeeOptions,
       ] = await Promise.all([
-        fetch(hrmApiUrl(`/leave-requests${empQuery}`), {
-          credentials: 'same-origin',
-        }),
-        fetch(hrmApiUrl(`/ot-requests${empQuery}`), {
-          credentials: 'same-origin',
-        }),
-        fetch(hrmApiUrl(`/business-trip-requests${empQuery}`), {
-          credentials: 'same-origin',
-        }),
+        withProxyCreated(
+          fetch(hrmApiUrl(`/leave-requests${empQuery}`), {
+            credentials: 'same-origin',
+          }),
+          '/leave-requests',
+        ),
+        withProxyCreated(
+          fetch(hrmApiUrl(`/ot-requests${empQuery}`), {
+            credentials: 'same-origin',
+          }),
+          '/ot-requests',
+        ),
+        withProxyCreated(
+          fetch(hrmApiUrl(`/business-trip-requests${empQuery}`), {
+            credentials: 'same-origin',
+          }),
+          '/business-trip-requests',
+        ),
         fetch(hrmApiUrl(`/shift-change-requests${empQuery}`), {
           credentials: 'same-origin',
         }),
-        fetch(hrmApiUrl(`/attendance-corrections${empQuery}`), {
-          credentials: 'same-origin',
-        }),
+        withProxyCreated(
+          fetch(hrmApiUrl(`/attendance-corrections${empQuery}`), {
+            credentials: 'same-origin',
+          }),
+          '/attendance-corrections',
+        ),
         fetch(hrmApiUrl(`/salary-advance-requests${empQuery}`), {
           credentials: 'same-origin',
         }),
@@ -1060,6 +1092,7 @@ export default function RequestsPage() {
       // Sort newest first
       for (const item of mergedList) {
         item.periodMonth = requestPeriodMonth(item.rawDetails) || undefined;
+        item.proxyForName = proxyForNameOf(item.rawDetails, empId);
         if (item.rawDetails.status === 'CANCELLED') {
           item.requestStatus = 'CANCELLED';
           item.workflowStatus = 'CANCELLED';
@@ -1117,15 +1150,17 @@ export default function RequestsPage() {
         item.typeName.toLowerCase().includes(q) ||
         item.reason.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
-        item.approver.toLowerCase().includes(q);
+        item.approver.toLowerCase().includes(q) ||
+        (item.proxyForName ?? '').toLowerCase().includes(q);
       const matchKind = filterKind === 'ALL' || item.kind === filterKind;
+      if (!matchesScope(item, filterScope)) return false;
       const matchWorkflow = matchesWorkflowFilter(item.rawDetails, {
         assignee: waitAssignee,
         currentStep: waitStep,
       });
       return matchSearch && matchKind && matchWorkflow;
     });
-  }, [requestsList, listMonth, searchQuery, filterKind, waitAssignee, waitStep]);
+  }, [requestsList, listMonth, searchQuery, filterKind, filterScope, waitAssignee, waitStep]);
 
   const filteredHistory = useMemo(
     () => baseFiltered.filter((item) => matchesStatusFilter(item, filterStatus)),
@@ -1152,7 +1187,7 @@ export default function RequestsPage() {
   // Đổi bộ lọc thì quay về trang đầu để không đứng ở trang không còn dữ liệu.
   useEffect(() => {
     setHistoryPage(1);
-  }, [waitAssignee, waitStep, searchQuery, filterKind, filterStatus, listMonth]);
+  }, [waitAssignee, waitStep, searchQuery, filterKind, filterScope, filterStatus, listMonth]);
 
   // Cột "Người duyệt": ai đã duyệt / đang chờ của các đơn đi qua quy trình (lô 100 hồ sơ mỗi lần gọi).
   const directApprovals = useDirectApprovals(requestsList);
@@ -1505,6 +1540,7 @@ export default function RequestsPage() {
     // Mở đúng đơn trong thông báo: bỏ các bộ lọc có thể che đơn đó, chuyển tới tháng của đơn.
     setFilterStatus('ALL');
     setFilterKind('ALL');
+    setFilterScope('ALL');
     setSearchQuery('');
     setWaitAssignee('');
     setWaitStep('');
@@ -1698,11 +1734,14 @@ export default function RequestsPage() {
     (c) => !quickItems.some((q) => q.key === c.id && !c.customType),
   );
 
+  // Đơn mình tạo hộ người khác chỉ để xem lại: không có nút sửa, rút/huỷ; thao tác vẫn theo quy tắc cũ của chủ đơn.
+  const proxyViewOnly = Boolean(selectedRequest?.proxyForName);
   const canCancelSelected =
-    selectedRequest?.workflowStatus === 'PENDING_APPROVAL' ||
+    !proxyViewOnly &&
+    (selectedRequest?.workflowStatus === 'PENDING_APPROVAL' ||
     (selectedRequest?.workflowStatus === 'PENDING_PEER' &&
       selectedRequest.rawDetails.employeeId === profile.id) ||
-    selectedRequest?.workflowStatus === 'SUBMITTED';
+    selectedRequest?.workflowStatus === 'SUBMITTED');
   // Người nộp sửa chính đơn đang chờ duyệt của mình (giữ nguyên đơn, kiểm tra lại như khi tạo, báo người duyệt). Loại đơn
   // chưa sửa trực tiếp được (tạm ứng...) vẫn dùng "Sửa đơn" cũ; đơn nhiều khoản sửa bằng cách rút rồi gửi lại.
   const canOwnerEditSelected = Boolean(
@@ -1852,8 +1891,13 @@ export default function RequestsPage() {
           onKindChange={setFilterKind}
           kindOptions={kindFilterOptions}
           advancedFilters={showAdvancedFilters ? workflowFilterControls : undefined}
+          scope={
+            requestsList.some((item) => item.proxyForName)
+              ? { value: filterScope, onChange: setFilterScope }
+              : undefined
+          }
           hasActiveFilters={Boolean(
-            searchQuery || waitAssignee || waitStep || filterKind !== 'ALL' || filterStatus !== 'ALL',
+            searchQuery || waitAssignee || waitStep || filterKind !== 'ALL' || filterStatus !== 'ALL' || filterScope !== 'ALL',
           )}
           onReset={() => {
             setSearchQuery('');
@@ -1861,6 +1905,7 @@ export default function RequestsPage() {
             setWaitStep('');
             setFilterKind('ALL');
             setFilterStatus('ALL');
+            setFilterScope('ALL');
           }}
           toolbarExtra={
             <>
@@ -1935,6 +1980,19 @@ export default function RequestsPage() {
                 {(detailRow.kind === 'ot' || detailRow.kind === 'business_trip') && (
                   <RequestProjectField details={detailRow.rawDetails} projects={workspaceProjects} />
                 )}
+                {detailRow.proxyForName ? (
+                  <>
+                    <DetailField label="Tạo hộ cho" testId="card-proxy-for">
+                      <span className="font-semibold text-sky-700">{detailRow.proxyForName}</span>
+                      <span className="block text-[12px] font-normal text-slate-500">
+                        Đơn thuộc người được làm hộ; bạn chỉ xem lại ở đây.
+                      </span>
+                    </DetailField>
+                    <DetailField label="Lý do tạo hộ" testId="card-proxy-reason">
+                      {String(detailRow.rawDetails.onBehalfReason || '—')}
+                    </DetailField>
+                  </>
+                ) : null}
                 <DetailField label="Người tạo">
                   {profile.fullName || '----'}
                   {profile.employeeCode ? ` (${profile.employeeCode})` : ''}
@@ -1973,7 +2031,7 @@ export default function RequestsPage() {
             />
           }
           thread={
-            selectedRequest ? (
+            selectedRequest && !proxyViewOnly ? (
               <>
                 <PostApprovalHistory kind={selectedRequest.kind} requestId={selectedRequest.id} />
                 <RequestThread
@@ -2142,10 +2200,13 @@ export default function RequestsPage() {
         <SheetContent className="w-full sm:max-w-xl p-0 h-full max-h-screen overflow-hidden bg-white flex flex-col shadow-2xl">
           {/* KHỐI 1: HEADER (Mã đơn, Tên đơn, Người gửi, Ngày tạo, Trạng thái) */}
           <SheetHeader className="shrink-0 p-5 border-b border-slate-200 bg-slate-50/80">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between pr-8">
               <span className="font-mono text-xs font-bold text-[#021E73]">
                 {selectedRequest?.code}
               </span>
+              {selectedRequest?.id ? (
+                <ShareLinkButton path={`/modules/hrm/approvals?request=${encodeURIComponent(selectedRequest.id)}`} />
+              ) : null}
               {(() => {
                 const isCompleted =
                   procedureProgress?.status === 'completed' ||
@@ -2180,6 +2241,13 @@ export default function RequestsPage() {
               {selectedRequest?.typeName}
             </SheetTitle>
             <SheetDescription className="text-xs text-slate-500">
+              {selectedRequest?.proxyForName ? (
+                <span data-testid="request-proxy-for-drawer">
+                  Bạn tạo hộ cho <strong>{selectedRequest.proxyForName}</strong> lúc {selectedRequest.createdAt}. Lý do:{' '}
+                  {String(selectedRequest.rawDetails.onBehalfReason || '—')}
+                </span>
+              ) : (
+              <>
               Tạo ngày {selectedRequest?.createdAt} bởi{' '}
               <strong>
                 <OnBehalfName
@@ -2195,6 +2263,8 @@ export default function RequestsPage() {
                   (tạo hộ bởi <strong>{String(selectedRequest.rawDetails.onBehalfByName || 'một người dùng')}</strong>. Lý do:{' '}
                   {String(selectedRequest.rawDetails.onBehalfReason || '—')})
                 </span>
+              )}
+              </>
               )}
             </SheetDescription>
           </SheetHeader>
@@ -2631,7 +2701,7 @@ export default function RequestsPage() {
             </div>
 
             {/* KHỐI 6: TRAO ĐỔI & Ý KIẾN */}
-            {selectedRequest && (
+            {selectedRequest && !proxyViewOnly && (
               <div className="pt-2 border-t border-slate-200 space-y-4">
                 <PostApprovalHistory kind={selectedRequest.kind} requestId={selectedRequest.id} />
                 <RequestThread
@@ -2693,10 +2763,7 @@ export default function RequestsPage() {
               )}
 
               {/* Nút hủy đơn nếu còn ở trạng thái Pending */}
-              {(selectedRequest?.workflowStatus === 'PENDING_APPROVAL' ||
-                (selectedRequest?.workflowStatus === 'PENDING_PEER' &&
-                  selectedRequest.rawDetails.employeeId === profile.id) ||
-                selectedRequest?.workflowStatus === 'SUBMITTED') && (
+              {canCancelSelected && (
                   <Popconfirm
                     title="Huỷ đơn từ yêu cầu này?"
                     description="Đơn sẽ được rút khỏi luồng phê duyệt và không thể khôi phục."

@@ -12,11 +12,13 @@ import {
   ApprovalsCardIcon,
   CalendarCardIcon,
   CorrespondenceCardIcon,
+  FinanceTasksCardIcon,
   MaintenanceIncidentsCardIcon,
   OrganizationQuickIcon,
   ProcedureTasksCardIcon,
   UsersQuickIcon,
   WorkTodoCardIcon,
+  OpsBadgeIcon,
 } from './dashboard-slot-icons';
 import { HomeHeroBanner, HomeHeroButton, HomeHeroStrong } from './home-hero-banner';
 import { RefreshOnFocus } from './refresh-on-focus';
@@ -126,6 +128,23 @@ type CalendarDay = {
 type Letters = {
   items: { id: string; subject: string; displayNo: string; senderOrg: string; dueOn?: string; stageLabel: string }[];
 };
+/** Phần của `GET /api/finance/v1/my-tasks` mà trang chủ dùng (hợp đồng đầy đủ: `FinanceMyTasks`). */
+type FinanceTasks = {
+  canProcess: boolean;
+  total: number;
+  items: {
+    id: string;
+    kind: 'RECEIPT' | 'PAYMENT' | 'TRANSFER';
+    task: 'to-approve' | 'to-post';
+    code: string;
+    title: string;
+    createdByName: string | null;
+    amount: number | null;
+    voucherDate: string;
+    path: string;
+  }[];
+  groups: { kind: 'RECEIPT' | 'PAYMENT' | 'TRANSFER'; task: 'to-approve' | 'to-post'; total: number; path: string }[];
+};
 type Warehouse = { code: string; isActive: boolean };
 type Material = {
   id: string;
@@ -168,6 +187,10 @@ function procedureDeskNote(item: ProcedureInstanceRow, part: 'act' | 'upcoming' 
     ? `Đã xử lý phần của bạn · chờ ${waiting}`
     : `Sắp tới lượt bạn · đang chờ ${waiting}`;
 }
+
+const FINANCE_KIND_LABEL = { RECEIPT: 'Phiếu thu', PAYMENT: 'Phiếu chi', TRANSFER: 'Lệnh chuyển tiền' } as const;
+const FINANCE_TASK_LABEL = { 'to-approve': 'Chờ duyệt', 'to-post': 'Chờ ghi sổ' } as const;
+const VN_MONEY = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
 
 /** Thứ tự nhóm hạn của "Công việc cần xử lý": quá hạn lên đầu. */
 const BUCKET_ORDER = ['overdue', 'today', 'this_week', 'later', 'no_due'];
@@ -270,7 +293,7 @@ export default async function TenantPortalPage() {
   const now = new Date();
   const today = VN_DAY.format(now);
   const tomorrow = VN_DAY.format(now.getTime() + 24 * 60 * 60 * 1000);
-  const [heroPrefs, procedure, maintenance, warehouses, materials, workspace, hrmTasksRes, calendar, letters] =
+  const [heroPrefs, procedure, maintenance, warehouses, materials, workspace, hrmTasksRes, calendar, letters, financeTasksRes] =
     await Promise.all([
       // Tuỳ chỉnh khối chào của người dùng; lỗi thì dùng mặc định (đã đạt tương phản).
       read<HomeHeroResponse>(`${api}/api/platform/v1/home-hero`, cookie),
@@ -314,7 +337,16 @@ export default async function TenantPortalPage() {
           cookie,
         )
         : Promise.resolve(undefined),
+      // Phiếu thu, chi, chuyển tiền chờ bạn duyệt hoặc ghi sổ; API Tài chính tự kiểm quyền theo loại phiếu.
+      has('finance')
+        ? read<FinanceTasks>(
+          `${process.env.FINANCE_API_BASE_URL ?? 'http://localhost:3341'}/api/finance/v1/my-tasks?limit=${GROUP_ROWS}`,
+          cookie,
+        )
+        : Promise.resolve(undefined),
     ]);
+  // Chỉ hiện thẻ cho người có quyền duyệt hoặc ghi sổ ít nhất một loại phiếu.
+  const financeTasks = financeTasksRes?.canProcess ? financeTasksRes : undefined;
   const hrmTasks = hrmTasksRes?.data ?? [];
   const hrmTasksTotal = hrmTasksRes?.total ?? hrmTasks.length;
   const stocks = warehouses
@@ -509,6 +541,9 @@ export default async function TenantPortalPage() {
     ...(hrmTasksTotal > 0
       ? [<><HomeHeroStrong>{hrmTasksTotal} đơn từ</HomeHeroStrong> Nhân sự chờ bạn duyệt</>]
       : []),
+    ...(financeTasks && financeTasks.total > 0
+      ? [<><HomeHeroStrong>{financeTasks.total} phiếu tài chính</HomeHeroStrong> chờ bạn xử lý</>]
+      : []),
     ...(myLetters.length > 0
       ? [<><HomeHeroStrong>{myLetters.length} công văn</HomeHeroStrong> chờ bạn xử lý</>]
       : []),
@@ -524,6 +559,7 @@ export default async function TenantPortalPage() {
     key: string;
     name: string;
     abbr: string;
+    slot: 'dashboard.ops.procedure' | 'dashboard.ops.maintenance' | 'dashboard.ops.inventory';
     tint: string;
     href: string;
     facts: { value: string | number; label: string }[];
@@ -533,6 +569,7 @@ export default async function TenantPortalPage() {
     ...(procedure
       ? [{
         key: 'procedure',
+        slot: 'dashboard.ops.procedure' as const,
         name: 'Quy trình',
         abbr: 'PE',
         tint: 'bg-violet-100 text-violet-700',
@@ -556,6 +593,7 @@ export default async function TenantPortalPage() {
     ...(maintenance
       ? [{
         key: 'maintenance',
+        slot: 'dashboard.ops.maintenance' as const,
         name: 'Bảo trì',
         abbr: 'MT',
         tint: 'bg-amber-100 text-amber-700',
@@ -570,6 +608,7 @@ export default async function TenantPortalPage() {
     ...(materials && stockHealth
       ? [{
         key: 'inventory',
+        slot: 'dashboard.ops.inventory' as const,
         name: 'Kho vật tư',
         abbr: 'IV',
         tint: 'bg-blue-100 text-blue-800',
@@ -764,6 +803,70 @@ export default async function TenantPortalPage() {
         </CollapsibleGroup>
       ) : null}
 
+      {financeTasks ? (
+        <CollapsibleGroup
+          title="Phiếu tài chính cần bạn xử lý"
+          count={financeTasks.total}
+          tone="bg-teal-100 text-teal-700"
+          icon={<FinanceTasksCardIcon />}
+        >
+          {financeTasks.items.length > 0 ? (
+            <GroupTable
+              columns="22px minmax(220px,1.2fr) 150px 130px 100px 110px"
+              headings={['PHIẾU', 'NGƯỜI LẬP', 'SỐ TIỀN', 'NGÀY', 'VIỆC CẦN LÀM']}
+              footer={
+                financeTasks.total > financeTasks.items.length ? (
+                  <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <a
+                      href={financeTasks.groups[0]?.path ?? '/modules/finance'}
+                      className="font-semibold text-blue-700 hover:text-blue-800"
+                    >
+                      Xem đủ {financeTasks.total} phiếu trong Tài chính
+                    </a>
+                    {/* Nhiều loại phiếu hoặc việc khác nhau: mỗi nhóm mở đúng danh sách đã lọc. */}
+                    {financeTasks.groups.length > 1
+                      ? financeTasks.groups.map((group) => (
+                        <a
+                          key={`${group.kind}-${group.task}`}
+                          href={group.path}
+                          className="text-[13px] text-slate-600 hover:text-blue-800"
+                        >
+                          {FINANCE_KIND_LABEL[group.kind]} {FINANCE_TASK_LABEL[group.task].toLowerCase()} ({group.total})
+                        </a>
+                      ))
+                      : null}
+                  </span>
+                ) : undefined
+              }
+            >
+              {financeTasks.items.map((voucher) => (
+                <GroupRow
+                  key={voucher.id}
+                  columns="22px minmax(220px,1.2fr) 150px 130px 100px 110px"
+                  href={voucher.path}
+                >
+                  <Dot className="bg-amber-500 shadow-[0_0_0_4px_rgba(245,158,11,.12)]" />
+                  <span className="min-w-0" title={`${voucher.title}\n${FINANCE_KIND_LABEL[voucher.kind]} ${voucher.code}`}>
+                    <span className="block truncate font-medium">{voucher.title}</span>
+                    <span className="block truncate text-[12px] text-slate-500">
+                      {FINANCE_KIND_LABEL[voucher.kind]} · {voucher.code}
+                    </span>
+                  </span>
+                  <Cell small title={voucher.createdByName ?? undefined}>{voucher.createdByName ?? '—'}</Cell>
+                  <Cell muted>{voucher.amount === null ? '—' : VN_MONEY.format(voucher.amount)}</Cell>
+                  <Cell muted>{formatTaskDate(voucher.voucherDate)}</Cell>
+                  <span>
+                    <Pill className="bg-[#fff6d6] text-[#8a6400]">{FINANCE_TASK_LABEL[voucher.task]}</Pill>
+                  </span>
+                </GroupRow>
+              ))}
+            </GroupTable>
+          ) : (
+            <Empty>Không có phiếu tài chính nào chờ bạn xử lý.</Empty>
+          )}
+        </CollapsibleGroup>
+      ) : null}
+
       {letters ? (
         <CollapsibleGroup
           title="Công văn chờ bạn xử lý"
@@ -952,7 +1055,7 @@ export default async function TenantPortalPage() {
                     className="grid grid-cols-[28px_110px_minmax(220px,1fr)_200px_84px] items-center gap-x-3.5 border-t border-[#f1f3f6] px-5 py-[11px] text-[14px]"
                   >
                     <span aria-hidden className={`grid size-7 place-items-center rounded-[7px] text-[12px] font-extrabold ${row.tint}`}>
-                      {row.abbr}
+                      <OpsBadgeIcon slot={row.slot} abbr={row.abbr} />
                     </span>
                     <b className="font-semibold">{row.name}</b>
                     <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-slate-600">

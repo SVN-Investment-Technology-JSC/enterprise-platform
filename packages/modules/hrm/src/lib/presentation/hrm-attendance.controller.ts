@@ -60,6 +60,7 @@ import {
 } from '../infrastructure/hrm-time.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { markOnBehalf } from '../infrastructure/hrm-request-proxy.js';
+import { attachProxyOwners, proxyCreatedScope } from '../infrastructure/hrm-request-proxy-list.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
 
@@ -608,24 +609,31 @@ export class HrmAttendanceController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query('createdOnBehalfByMe') createdOnBehalfByMe?: string,
     @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
     const applied = parseAppliedRange(appliedQuery);
+    // "Tôi tạo hộ": chỉ các đơn do chính người gọi tạo hộ người khác (Đơn từ của tôi của người làm hộ), không xét phạm vi khác.
+    const byMe = createdOnBehalfByMe === '1';
     const {
       pool,
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
-    } = await this.ctx.scoped(
-      req,
-      'hrm.request.read',
-      employeeId,
-      forApproval === '1' ? approverPermissions('correction') : [],
-    );
+    } = byMe
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      : await this.ctx.scoped(
+          req,
+          'hrm.request.read',
+          employeeId,
+          forApproval === '1' ? approverPermissions('correction') : [],
+        );
     employeeId = visibleEmployeeId;
+    if (byMe) forApproval = undefined;
     if (employeeId) await syncEmployeeProcedureResults(pool, tenantId, employeeId);
-    const approvalScope =
-      forApproval === '1'
+    const approvalScope = byMe
+      ? await proxyCreatedScope(pool, tenantId, principal.userId, 'attendance_corrections', 'attendance_corrections', 4)
+      : forApproval === '1'
         ? await this.approvals.listFilter(
             { pool, tenantId, principal },
             'correction',
@@ -633,6 +641,8 @@ export class HrmAttendanceController {
             4,
           )
         : { sql: 'TRUE', params: [] as unknown[] };
+    const listed = <T extends { employeeId: string }>(rows: T[]) =>
+      byMe ? attachProxyOwners(pool, tenantId, rows) : rows;
     const progress = workflowProgressFilter(
       'attendance_corrections',
       4 + approvalScope.params.length,
@@ -663,11 +673,13 @@ export class HrmAttendanceController {
       Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.attendance_corrections WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
-      data: await attachProcedureLinkInfo(
-        pool,
-        tenantId,
-        'correction',
-        res.rows.map(this.mapCorrection),
+      data: await listed(
+        await attachProcedureLinkInfo(
+          pool,
+          tenantId,
+          'correction',
+          res.rows.map(this.mapCorrection),
+        ),
       ),
       meta: {
         ...counted,

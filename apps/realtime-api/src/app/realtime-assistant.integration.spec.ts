@@ -220,4 +220,26 @@ integration('Trợ lý: thông báo chuông CŨ và trạng thái đã đọc (c
     // Lần sau theo mốc mới không bù lại.
     expect((await inbox.list('t', who, page.items[0].id, 100)).items).toEqual([]);
   });
+
+  it('thông báo chuông bị xoá vì việc đã xong: bản sao trong hộp cũng bị xoá, chỉ của người đó, mục khác và tin chat giữ nguyên; xoá lại êm', async () => {
+    const who = randomUUID();
+    await pool.query('INSERT INTO core_schema.users (id) VALUES ($1)', [who]);
+    const gone = await bell(who, 'Đến lượt bạn xử lý', { minutesAgo: 4 });
+    const kept = await bell(who, 'Việc khác', { minutesAgo: 3 });
+    const neighbours = await bell(neighbour, 'Việc của người khác', { minutesAgo: 3 });
+    await inbox.add('t', who, { id: stableUuid('c:chat-1'), category: 'chat', title: 'Tin chat', body: '', link: '/dashboard#chat/x', occurredAt: new Date().toISOString() });
+    expect((await inbox.list('t', who, undefined, 100)).items).toHaveLength(3);
+
+    // Mã gốc của người khác không xoá được mục của người này.
+    expect(await inbox.removeBySource('t', who, [neighbours])).toBe(0);
+    expect(await inbox.removeBySource('t', who, [gone])).toBe(1);
+    // Chuông đã xoá thông báo đó (nếu còn, lần liệt kê sau sẽ bù lại từ chuông).
+    await pool.query('DELETE FROM notification_schema.notifications WHERE id = $1', [gone]);
+    expect((await inbox.list('t', who, undefined, 100)).items.map((item) => item.title).sort()).toEqual(['Tin chat', 'Việc khác']);
+    expect(kept).toBeTruthy();
+    // Xoá lại, hay danh sách rỗng: không lỗi, không xoá thêm.
+    expect(await inbox.removeBySource('t', who, [gone])).toBe(0);
+    expect(await inbox.removeBySource('t', who, [])).toBe(0);
+    expect((await inbox.list('t', neighbour, undefined, 100)).items.some((item) => item.title === 'Việc của người khác')).toBe(true);
+  });
 });

@@ -495,6 +495,37 @@ describe('NotificationProvider', () => {
     expect(screen.getByLabelText('unread').textContent).toBe('0');
   });
 
+  it('drops notifications the server removed (work finished elsewhere) right away, without waiting for the page reload', async () => {
+    // Lần tải lại danh sách sau sự kiện không bao giờ trả về: dòng phải biến mất nhờ `removedNotificationIds`.
+    const list = jest
+      .fn()
+      .mockResolvedValueOnce({ items: [first, second] })
+      .mockReturnValue(new Promise(() => undefined));
+    const fixture = fakeClient({ list, summary: jest.fn().mockResolvedValue({ unreadCount: 2, lastSequence: 10 }) });
+    render(
+      <NotificationProvider client={fixture.client}>
+        <Probe />
+      </NotificationProvider>,
+    );
+    await waitFor(() => expect(screen.getByLabelText('notifications').textContent).toBe('2'));
+
+    await act(async () => {
+      fixture.getHandlers()?.onEvent({
+        id: 'event-11',
+        event: 'notification.summary-updated',
+        version: 1,
+        tenantId: 'tenant-a',
+        userId: 'user-a',
+        sequence: 11,
+        occurredAt: '2026-10-01T08:00:00.000Z',
+        data: { summary: { unreadCount: 1, lastSequence: 11 }, removedNotificationIds: [first.id] },
+      });
+    });
+
+    expect(screen.getByLabelText('notifications').textContent).toBe('1');
+    expect(screen.getByLabelText('unread').textContent).toBe('1');
+  });
+
   it('normalizes required/actionable preferences before persisting them', async () => {
     const initial: NotificationPreference = {
       module: 'workspace',

@@ -19,6 +19,54 @@ export interface MyRequestRow {
   workflowStatus: string;
   requestStatus: string;
   statusText: string;
+  /** Họ tên người được làm hộ khi đây là đơn MÌNH tạo hộ người khác (xem lại, chỉ xem); vắng với đơn của chính mình. */
+  proxyForName?: string;
+}
+
+/** Phạm vi danh sách: mọi đơn, đơn của chính mình, hay đơn mình đã tạo hộ người khác. */
+export type RequestScopeFilter = 'ALL' | 'OWN' | 'PROXY';
+
+export const REQUEST_SCOPE_OPTIONS: readonly { value: RequestScopeFilter; label: string }[] = [
+  { value: 'ALL', label: 'Tất cả đơn' },
+  { value: 'OWN', label: 'Đơn của tôi' },
+  { value: 'PROXY', label: 'Tôi tạo hộ' },
+];
+
+export function matchesScope(row: Pick<MyRequestRow, 'proxyForName'>, scope: RequestScopeFilter): boolean {
+  if (scope === 'ALL') return true;
+  return scope === 'PROXY' ? Boolean(row.proxyForName) : !row.proxyForName;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Họ tên người được làm hộ nếu đơn là đơn mình tạo hộ người khác (API trả `createdByMe` ở danh sách "tôi tạo hộ" và
+ * `employeeId` là chủ đơn); rỗng với đơn của chính mình hoặc đơn tạo hộ do người khác làm cho mình.
+ */
+export function proxyForNameOf(raw: Record<string, unknown>, ownEmployeeId: string): string | undefined {
+  if (raw['createdByMe'] !== true || raw['employeeId'] === ownEmployeeId) return undefined;
+  const name = raw['onBehalfOfName'];
+  return typeof name === 'string' && name.trim() ? name.trim() : 'nhân viên khác';
+}
+
+/**
+ * Gộp các đơn mình đã tạo hộ vào danh sách đơn của mình. Chỉ nhận dòng API đã đánh dấu `createdByMe` và không phải đơn
+ * của chính mình, bỏ dòng trùng id: máy chủ cũ chưa hỗ trợ bộ lọc sẽ trả lại danh sách thường và bị loại ở đây.
+ */
+export function mergeCreatedOnBehalf(
+  own: readonly unknown[],
+  proxy: readonly unknown[],
+  ownEmployeeId: string,
+): unknown[] {
+  const seen = new Set(own.map((item) => (isRecord(item) ? item['id'] : undefined)));
+  const extra = proxy.filter((item) => {
+    if (!isRecord(item) || proxyForNameOf(item, ownEmployeeId) === undefined) return false;
+    if (seen.has(item['id'])) return false;
+    seen.add(item['id']);
+    return true;
+  });
+  return [...own, ...extra];
 }
 
 export type RequestStatusGroup = 'PENDING' | 'APPROVED' | 'REJECTED';

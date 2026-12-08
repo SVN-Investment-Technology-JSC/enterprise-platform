@@ -24,9 +24,11 @@ import {
   type SearchableSelectOption,
 } from '@enterprise-platform/shared-ui';
 import {
+  REQUEST_SCOPE_OPTIONS,
   rowStatusMeta,
   STATUS_TONE_CLASS,
   type MyRequestRow,
+  type RequestScopeFilter,
   type RequestStatusFilter,
   type StatusMeta,
 } from '../my-requests-model';
@@ -202,6 +204,7 @@ export function RequestListPanel({
   onPage,
   reasonExtra,
   approverColumn,
+  scope,
 }: {
   title: string;
   rows: readonly MyRequestRow[];
@@ -224,6 +227,8 @@ export function RequestListPanel({
   page: RequestListPage;
   onPage: (page: number) => void;
   reasonExtra?: (id: string) => ReactNode;
+  /** Bộ lọc phạm vi (tất cả / đơn của tôi / tôi tạo hộ); vắng thì không hiện (người dùng chưa từng tạo hộ ai). */
+  scope?: { value: RequestScopeFilter; onChange: (value: RequestScopeFilter) => void };
   /** Cột "Người duyệt" (ai đã duyệt / đang chờ), sắp xếp được; vắng thì bảng không có cột này. */
   approverColumn?: {
     render: (id: string) => ReactNode;
@@ -261,6 +266,18 @@ export function RequestListPanel({
               clearable={false}
             />
           </div>
+          {scope ? (
+            <div className="w-40" data-testid="request-scope-filter">
+              <SearchableSelect
+                height={32}
+                options={REQUEST_SCOPE_OPTIONS.map((option) => ({ ...option }))}
+                value={scope.value}
+                onChange={(val) => scope.onChange((val || 'ALL') as RequestScopeFilter)}
+                placeholder="Phạm vi"
+                clearable={false}
+              />
+            </div>
+          ) : null}
           <div className="w-48">
             <SearchableSelect
               height={32}
@@ -398,6 +415,14 @@ export function RequestListPanel({
                     <td className="px-3 py-2.5 font-medium">
                       {row.typeName}
                       {reasonExtra?.(row.id)}
+                      {row.proxyForName ? (
+                        <span
+                          data-testid={`request-proxy-for-${row.id}`}
+                          className="mt-0.5 block whitespace-normal break-words text-[12px] font-semibold text-sky-700"
+                        >
+                          Tạo hộ cho {row.proxyForName}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-3 py-2.5">
                       <StatusPill meta={rowStatusMeta(row)} />
