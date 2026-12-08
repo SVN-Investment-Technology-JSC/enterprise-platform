@@ -1,6 +1,6 @@
 'use client';
 
-import type { AssistantBriefResponse, AssistantSummaryResponse } from '@enterprise-platform/contracts-assistant';
+import type { AssistantBriefResponse, AssistantExtractResponse, AssistantSummaryResponse } from '@enterprise-platform/contracts-assistant';
 import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { loadAssistantEnabled } from './assistant-launcher';
@@ -50,6 +50,77 @@ export function askAssistant<TReply extends AssistantBriefResponse | AssistantSu
   return () => {
     active = false;
     clearTimeout(timer);
+  };
+}
+
+/** Đọc chứng từ có thể tốn hai lượt AI (lớp chữ rồi ảnh trang) nên chờ lâu hơn hỏi thường. */
+const FILE_GIVE_UP_MS = 180_000;
+const FILE_RETRY_MS = 4_000;
+const REF = /^[0-9a-f]{64}$/;
+
+async function send(path: string, init: RequestInit): Promise<unknown> {
+  try {
+    const response = await authFetch(`/api/assistant/v1/${path}`, { method: 'POST', ...init });
+    if (response.ok) return await response.json();
+  } catch {
+    /* mất mạng, phản hồi hỏng: báo như máy AI lỗi */
+  }
+  return UNAVAILABLE;
+}
+
+/**
+ * Gửi thẳng một tệp chưa lưu cho Trợ lý đọc (`POST /api/assistant/v1/{path}/upload`, multipart, trường `file`), đang đọc thì
+ * hỏi lại bằng `{ ref }` ở `POST /api/assistant/v1/{path}`. Không ghi gì vào phân hệ. Lỗi, phản hồi sai khung, đang đọc mà
+ * không có `ref`, hay quá `giveUpMs` đều thành `unavailable`; tệp không bao giờ gửi lại. Trả về hàm dừng: huỷ yêu cầu đang
+ * gửi và không báo gì nữa.
+ */
+export function askAssistantFile<TReply extends AssistantExtractResponse = AssistantExtractResponse>(
+  path: string,
+  file: Blob,
+  onReply: (reply: Exclude<TReply, { status: 'pending' }> | typeof UNAVAILABLE) => void,
+  options: { readonly giveUpMs?: number } = {},
+): () => void {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ref: string | undefined;
+  // Dừng (gỡ tệp, lưu phiếu, rời form) thì huỷ luôn yêu cầu đang gửi, không chỉ bỏ câu trả lời.
+  const abort = new AbortController();
+  const deadline = Date.now() + (options.giveUpMs ?? FILE_GIVE_UP_MS);
+  const finish = (reply: Exclude<TReply, { status: 'pending' }> | typeof UNAVAILABLE) => {
+    if (active) onReply(reply);
+    active = false;
+  };
+  const handle = (reply: unknown): void => {
+    if (!active) return;
+    const status = typeof reply === 'object' && reply !== null ? (reply as { status?: unknown }).status : undefined;
+    if (status !== 'pending') {
+      finish(typeof status === 'string' ? (reply as Exclude<TReply, { status: 'pending' }>) : UNAVAILABLE);
+      return;
+    }
+    const pending = reply as { retryAfterMs?: unknown; ref?: unknown };
+    if (typeof pending.ref === 'string' && REF.test(pending.ref)) ref = pending.ref;
+    const wait = typeof pending.retryAfterMs === 'number' && pending.retryAfterMs > 0 ? pending.retryAfterMs : FILE_RETRY_MS;
+    const known = ref;
+    if (!known || Date.now() + wait >= deadline) {
+      finish(UNAVAILABLE);
+      return;
+    }
+    timer = setTimeout(() => {
+      void send(path, {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ref: known }),
+        signal: abort.signal,
+      }).then(handle);
+    }, wait);
+  };
+  const form = new FormData();
+  form.append('file', file, file instanceof File ? file.name : 'file');
+  // Không đặt content-type: trình duyệt tự ghi boundary của multipart.
+  void send(`${path}/upload`, { body: form, signal: abort.signal }).then(handle);
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    abort.abort();
   };
 }
 

@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { useFolderDrop, type FolderDrop } from '../file-drop';
 import { flattenTree, isTopLevel } from '../library.model';
 import styles from '../shared.module.scss';
+import { AssistantFlag } from './assistant-flag';
 import { anchorFromElement, anchorFromMouse, isMenuKey, type MenuAnchor } from './context-menu';
 
 export interface FolderTreeProps {
@@ -119,6 +120,7 @@ export function FolderTree({
             <span className={styles.treeName} title={folder.name}>
               {folder.name}
             </span>
+            {folder.assistantReadable ? <AssistantFlag /> : null}
             {folder.totalDocumentCount ? (
               <span className={styles.treeMeta}>{folder.totalDocumentCount.toLocaleString('vi-VN')}</span>
             ) : null}

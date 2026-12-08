@@ -1,5 +1,5 @@
 import type { SharedDocumentSummary, SharedFolder } from '@enterprise-platform/contracts-shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { FolderDrop } from '../file-drop';
 import { ContentsTable, type ContentRow } from './contents-table';
 
@@ -9,6 +9,7 @@ const folder = (id: string, name: string): SharedFolder => ({
   name,
   depth: 1,
   isActive: true,
+  assistantReadable: false,
   documentCount: 0,
   totalDocumentCount: 0,
   totalBytes: 0,
@@ -88,5 +89,30 @@ describe('ContentsTable – kéo thả tệp từ máy', () => {
     const { drop, panel } = setup();
     fireEvent.drop(panel, { dataTransfer: { types: ['text/plain'] } });
     expect(drop.onDrop).not.toHaveBeenCalled();
+  });
+});
+
+describe('ContentsTable – dấu Trợ lý được đọc', () => {
+  it('thư mục có cờ hiện dấu nhỏ kèm tooltip, thư mục khác không có', () => {
+    render(
+      <ContentsTable
+        rows={[
+          { type: 'folder', folder: { ...OPEN, assistantReadable: true } },
+          { type: 'folder', folder: LOCKED },
+        ]}
+        loading={false}
+        showPath={false}
+        label="Hồ sơ dự án"
+        onSelect={jest.fn()}
+        onOpenFolder={jest.fn()}
+        onOpenDocument={jest.fn()}
+        onRowMenu={jest.fn()}
+        onBlankMenu={() => false}
+      />,
+    );
+    const row = (name: string) => screen.getByText(name).closest('[role="row"]') as HTMLElement;
+    const flag = within(row('Hồ sơ')).getByRole('img', { name: 'Trợ lý được đọc' });
+    expect(flag.getAttribute('title')).toBe('Trợ lý được đọc');
+    expect(within(row('Chỉ xem')).queryByRole('img', { name: 'Trợ lý được đọc' })).toBeNull();
   });
 });

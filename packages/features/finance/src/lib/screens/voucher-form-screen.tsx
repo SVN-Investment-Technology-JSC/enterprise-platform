@@ -1,9 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Lock, Plus, Trash2, X } from 'lucide-react';
-import { MODULE_EMBED_MESSAGE, postModuleEmbedMessage, type AssistantActionContext } from '@enterprise-platform/feature-module-shell';
+import { Loader2, Lock, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  MODULE_EMBED_MESSAGE,
+  askAssistantFile,
+  loadAssistantEnabled,
+  postModuleEmbedMessage,
+  type AssistantActionContext,
+} from '@enterprise-platform/feature-module-shell';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import {
@@ -17,6 +23,7 @@ import {
   type FinanceAccount,
   type FinanceAllocationType,
   type FinanceCatalogs,
+  type FinanceExtractDocument,
   type FinanceRequiredField,
   type FinanceSettings,
   type FinanceSourceLockedField,
@@ -26,12 +33,13 @@ import {
   type FinanceVoucherKind,
   type SaveFinanceVoucherRequest,
 } from '@enterprise-platform/contracts-finance';
-import { MAX_ATTACHMENTS, attachmentProblem, removeFinanceAttachment, uploadFinanceAttachment } from '../attachment-upload';
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, attachmentProblem, removeFinanceAttachment, uploadFinanceAttachment } from '../attachment-upload';
 import { FinanceApiError, financeErrorMessage, financeFetch, financePost, financePut, toQuery } from '../finance-api';
 import { useFinanceCrumbs } from '../finance-crumbs';
 import { money, todayVn } from '../finance-format';
 import { FINANCE_KIND_CONFIG } from '../finance-kinds';
 import { FINANCE_EMBED_PREFIX, isFinanceEmbedPath } from '../finance-navigation';
+import { dropFileMarks, fillEmpty, invoiceDraft, liveOwned, type InvoiceFillDocument, type InvoiceFillMark, type InvoiceFillOwned } from '../invoice-fill';
 import { PROJECT_STATUS_LABELS, loadWorkspaceProjects, projectLabel, type WorkspaceProjectOption } from '../workspace-links';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -74,6 +82,8 @@ interface FormState {
   invoices: InvoiceState[];
   /** Dự án liên quan (chỉ tham chiếu). */
   relatedProjectIds: string[];
+  /** Ô Trợ lý điền từ hoá đơn vừa đính kèm, kèm giá trị lúc điền; không gửi lên máy chủ. */
+  owned?: InvoiceFillOwned;
 }
 
 let keySeed = 0;
@@ -218,6 +228,30 @@ export function assistantPatch(
   };
   // Ô Trợ lý không điền thì giữ nguyên trên form.
   return Object.fromEntries(Object.entries(patch).filter(([, value]) => (Array.isArray(value) ? value.length : value)));
+}
+
+/** Trợ lý đọc hoá đơn vừa đính kèm ở form phiếu chi: tối đa ngần này tệp mỗi lần mở form, lần lượt từng tệp. */
+const INVOICE_READ_MAX = 3;
+const INVOICE_READ_TYPES = /\.(pdf|png|jpe?g|jfif|webp)$/i;
+const INVOICE_EXTRACT = 'extracts/finance.invoice.extract';
+/** `paused`: dừng vì đang lưu; lưu không xong thì đọc lại nếu tệp vẫn còn chờ. */
+type InvoiceReadState = 'queued' | 'reading' | 'paused' | 'read' | 'none';
+interface InvoiceRead {
+  /** Mã của tệp trong lần mở form, để gỡ dấu khi gỡ tệp. */
+  readonly key: string;
+  state: InvoiceReadState;
+  stop?: () => void;
+}
+
+/** Dấu ô do Trợ lý điền: rê chuột thấy tệp, trang, câu trích. Số tiền đọc từ ảnh màu hổ phách. */
+function AssistantMark({ mark }: { mark: InvoiceFillMark | null | undefined }) {
+  if (!mark) return null;
+  const tip = `Trợ lý · ${mark.fileName} · trang ${mark.page}${mark.quote ? `: «${mark.quote}»` : ''}`;
+  return (
+    <span title={tip} className={`ml-1 inline-flex shrink-0 align-middle ${mark.uncertain ? 'text-amber-600' : 'text-sky-600'}`}>
+      <Sparkles className="size-3" aria-hidden />
+    </span>
+  );
 }
 
 /** Form dựng trong card của khung chat Trợ lý: điền các bản nháp nhận được và báo kết quả về card thay cho chuyển trang. */
@@ -420,6 +454,151 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
     setFilled(drafts.length);
   }, [catalogsReady, drafts.length]);
 
+  /**
+   * Hoá đơn vừa đính kèm (chưa lưu) ở form phiếu chi: Trợ lý đọc từng tệp, mã điền các ô còn trống. Không ghi gì vào máy chủ;
+   * Trợ lý tắt, bận hay lỗi thì form vẫn như thường. Hàng đợi nằm trong ref theo từng tệp, chỉ dừng khi đóng form.
+   */
+  const reads = useRef({
+    files: new Map<File, InvoiceRead>(),
+    queue: [] as File[],
+    busy: false,
+    started: 0,
+    seq: 0,
+    documents: [] as InvoiceFillDocument[],
+    mounted: false,
+  });
+  const [readStates, setReadStates] = useState<ReadonlyMap<File, InvoiceReadState>>(new Map());
+  /** Tệp đang chờ ở lần vẽ gần nhất: kết quả của tệp đã gỡ hay đã tải lên thì bỏ. */
+  const pendingNow = useRef(pendingFiles);
+  pendingNow.current = pendingFiles;
+  const publishReads = () => {
+    if (reads.current.mounted) setReadStates(new Map([...reads.current.files].map(([file, read]) => [file, read.state])));
+  };
+  useEffect(() => {
+    const book = reads.current;
+    book.mounted = true;
+    return () => {
+      book.mounted = false;
+      for (const read of book.files.values()) read.stop?.();
+    };
+  }, []);
+
+  function applyInvoices(fileKey: string, fileName: string, documents: readonly FinanceExtractDocument[]) {
+    const book = reads.current;
+    book.documents = [...book.documents, ...documents.map((document) => ({ ...document, fileKey, fileName }))];
+    const { draft, marks } = invoiceDraft(book.documents);
+    const patch = assistantPatch(draft, { reasonId: [], accountId: [], allocation: [] });
+    setForm((current) => {
+      const filled = fillEmpty(current, patch, current.owned, marks);
+      return { ...filled.form, owned: filled.owned };
+    });
+  }
+
+  function readNextInvoice() {
+    const book = reads.current;
+    if (book.busy || !book.mounted) return;
+    const file = book.queue.shift();
+    if (!file) return;
+    const read = book.files.get(file);
+    if (!read || read.state !== 'queued') {
+      readNextInvoice();
+      return;
+    }
+    book.busy = true;
+    read.state = 'reading';
+    publishReads();
+    read.stop = askAssistantFile(INVOICE_EXTRACT, file, (reply) => {
+      book.busy = false;
+      read.stop = undefined;
+      if (read.state === 'reading' && pendingNow.current.includes(file)) {
+        const documents = reply.status === 'ready' && Array.isArray(reply.documents) ? reply.documents : null;
+        read.state = documents ? 'read' : 'none';
+        if (documents) applyInvoices(read.key, file.name, documents);
+      }
+      publishReads();
+      readNextInvoice();
+    });
+  }
+
+  const canReadInvoices = kind === 'PAYMENT' && !assistant && !source && !locked && !loading;
+  useEffect(() => {
+    if (!canReadInvoices) return;
+    const book = reads.current;
+    const accepted: File[] = [];
+    for (const file of pendingFiles) {
+      if (book.files.has(file)) continue;
+      const readable =
+        INVOICE_READ_TYPES.test(file.name) && file.size > 0 && file.size <= MAX_ATTACHMENT_BYTES && book.started < INVOICE_READ_MAX;
+      book.seq += 1;
+      const read: InvoiceRead = { key: `tep-${book.seq}`, state: readable ? 'queued' : 'none' };
+      book.files.set(file, read);
+      if (readable) {
+        book.started += 1;
+        accepted.push(file);
+      }
+    }
+    if (!accepted.length) return;
+    void loadAssistantEnabled().then((enabled) => {
+      if (!book.mounted) return;
+      if (!enabled) {
+        for (const file of accepted) {
+          const read = book.files.get(file);
+          if (read) read.state = 'none';
+        }
+        return;
+      }
+      book.queue.push(...accepted);
+      readNextInvoice();
+    });
+  }, [pendingFiles, canReadInvoices]);
+
+  /** Bấm Lưu: tạm dừng mọi lượt đọc đang chạy hay đang chờ, để kết quả về sau không điền vào phiếu đã lưu. */
+  function pauseInvoiceReads() {
+    const book = reads.current;
+    for (const read of book.files.values()) {
+      if (read.state !== 'reading' && read.state !== 'queued') continue;
+      read.stop?.();
+      read.stop = undefined;
+      read.state = 'paused';
+    }
+    book.queue.length = 0;
+    book.busy = false;
+    publishReads();
+  }
+
+  /** Lưu xong mà vẫn ở form: tệp tạm dừng còn chờ (lưu lỗi, tải lên lỗi) thì đọc tiếp; tệp đã tải lên thì thôi hẳn. */
+  function resumeInvoiceReads(stillPending: readonly File[]) {
+    const book = reads.current;
+    for (const [file, read] of book.files) {
+      if (read.state !== 'paused') continue;
+      read.state = stillPending.includes(file) ? 'queued' : 'none';
+      if (read.state === 'queued') book.queue.push(file);
+    }
+    publishReads();
+    readNextInvoice();
+  }
+
+  /** Gỡ tệp đang chờ: thôi đọc, bỏ dấu của tệp, giữ giá trị đã điền. */
+  function removePending(index: number) {
+    const file = pendingFiles[index];
+    const book = reads.current;
+    const read = file ? book.files.get(file) : undefined;
+    if (read) {
+      if (read.state === 'reading') {
+        read.stop?.();
+        read.stop = undefined;
+        book.busy = false;
+      }
+      read.state = 'none';
+      book.documents = book.documents.filter((document) => document.fileKey !== read.key);
+      setForm((current) => (current.owned ? { ...current, owned: dropFileMarks(current.owned, read.key) } : current));
+      publishReads();
+      readNextInvoice();
+    }
+    setPendingFiles((current) => current.filter((_, i) => i !== index));
+  }
+  const assistantMarks = liveOwned(form, form.owned);
+
   const total = config.hasLines ? financeLinesTotal(form.lines) : form.amount;
   const includedTax = form.taxIncluded ? financeIncludedTax(total, form.taxRate) : 0;
   const accountType = accounts.find((a) => a.id === form.accountId)?.accountType ?? null;
@@ -456,6 +635,9 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
       setError(problem);
       return;
     }
+    pauseInvoiceReads();
+    /** Tệp còn chờ sau lần lưu này: tới bước tải lên thì chỉ còn tệp tải lỗi. */
+    let stillPending: readonly File[] = pendingFiles;
     setSaving(true);
     setError(null);
     setWarning(null);
@@ -479,7 +661,9 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
         }
       }
       if (uploaded.length) setSavedFiles((current) => [...current, ...uploaded]);
-      setPendingFiles(failed.map((item) => item.file));
+      const failedFiles = failed.map((item) => item.file);
+      stillPending = failedFiles;
+      setPendingFiles(failedFiles);
       if (failed.length) {
         setError(`Phiếu ${saved.code} đã được lưu nhưng ${failed.length} tệp chưa tải lên được:\n${failed.map((item) => item.message).join('\n')}`);
         return;
@@ -516,6 +700,7 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
       setError(financeErrorMessage(e));
     } finally {
       setSaving(false);
+      resumeInvoiceReads(stillPending);
     }
   }
 
@@ -625,7 +810,14 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
               </Field>
             </div>
             <div className={`mt-3 grid gap-3 sm:grid-cols-2${cardColumns}`}>
-              <Field label={config.contentLabel} required className="col-span-full" locked={fromSource('content')} missing={missingError('content')}>
+              <Field
+                label={config.contentLabel}
+                required
+                className="col-span-full"
+                locked={fromSource('content')}
+                missing={missingError('content')}
+                badge={<AssistantMark mark={assistantMarks.content?.mark} />}
+              >
                 {(fieldId) => (
                   <Input id={fieldId} value={form.content} disabled={fromSource('content')} placeholder={config.contentPlaceholder} maxLength={500} onChange={(e) => set('content', e.target.value)} />
                 )}
@@ -642,7 +834,11 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
                   <Field label={config.counterpartyLabel}>
                     {(fieldId) => <SearchableSelect name={fieldId} options={groupOptions} value={form.counterpartyGroupId} onChange={(v) => set('counterpartyGroupId', v)} placeholder={`Chọn ${config.counterpartyLabel.toLowerCase()}`} clearable height={32} />}
                   </Field>
-                  <Field label={config.personLabel} locked={fromSource('counterpartyName')}>
+                  <Field
+                    label={config.personLabel}
+                    locked={fromSource('counterpartyName')}
+                    badge={<AssistantMark mark={assistantMarks.counterpartyName?.mark} />}
+                  >
                     {(fieldId) => (
                       <Input id={fieldId} value={form.counterpartyName} disabled={fromSource('counterpartyName')} maxLength={255} onChange={(e) => set('counterpartyName', e.target.value)} />
                     )}
@@ -718,6 +914,7 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
                         className="h-7 w-16 rounded-md border border-slate-200 px-2 text-right"
                       />
                       %
+                      <AssistantMark mark={assistantMarks.taxRate?.mark} />
                     </span>
                   ) : null}
                 </label>
@@ -742,7 +939,8 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
                         className="h-8 w-full rounded-lg border border-slate-200 px-2.5 text-right text-sm disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60"
                       />
                       <MoneyInput aria-label={`Số tiền dòng ${index + 1}`} disabled={fromSource('amount')} value={line.unitAmount} onChange={(v) => patchLine(line.key, { unitAmount: v })} />
-                      <div aria-label={`Thành tiền dòng ${index + 1}`} className="flex h-8 items-center justify-end rounded-lg bg-slate-50 px-2.5 text-sm tabular-nums text-slate-700">
+                      <div aria-label={`Thành tiền dòng ${index + 1}`} className="flex h-8 items-center justify-end gap-1 rounded-lg bg-slate-50 px-2.5 text-sm tabular-nums text-slate-700">
+                        <AssistantMark mark={assistantMarks.lines?.marks[index]} />
                         {money(financeLineTotal(line.quantity, line.unitAmount))}
                       </div>
                       <button
@@ -777,11 +975,21 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
                 </div>
               </FormSection>
 
-              <FormSection title="Hóa đơn" defaultOpen={form.invoices.length > 0}>
+              {/* Trợ lý thêm hoá đơn đầu tiên thì mở khối này ra (dựng lại một lần) để người lập thấy ngay. */}
+              <FormSection key={form.owned?.offered?.length ? 'tro-ly' : 'tay'} title="Hóa đơn" defaultOpen={form.invoices.length > 0}>
                 <div className="grid gap-2">
-                  {form.invoices.map((invoice, index) => (
+                  {form.invoices.map((invoice, index) => {
+                    const invoiceMark = assistantMarks.invoices?.find((item) => item.row.key === invoice.key)?.mark;
+                    return (
                     <div key={invoice.key} className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[1fr_150px_150px_150px_28px]">
-                      <Input aria-label={`Số hoá đơn ${index + 1}`} placeholder="Số hóa đơn" value={invoice.invoiceNo} onChange={(e) => set('invoices', form.invoices.map((i) => (i.key === invoice.key ? { ...i, invoiceNo: e.target.value } : i)))} />
+                      <div className="relative min-w-0">
+                        <Input aria-label={`Số hoá đơn ${index + 1}`} placeholder="Số hóa đơn" className={invoiceMark ? 'pr-7' : undefined} value={invoice.invoiceNo} onChange={(e) => set('invoices', form.invoices.map((i) => (i.key === invoice.key ? { ...i, invoiceNo: e.target.value } : i)))} />
+                        {invoiceMark ? (
+                          <span className="absolute top-1/2 right-2 flex -translate-y-1/2">
+                            <AssistantMark mark={invoiceMark} />
+                          </span>
+                        ) : null}
+                      </div>
                       <DatePickerInput aria-label={`Ngày hoá đơn ${index + 1}`} value={invoice.invoiceDate} onChange={(v) => set('invoices', form.invoices.map((i) => (i.key === invoice.key ? { ...i, invoiceDate: v } : i)))} />
                       <Input aria-label={`Mã số thuế hoá đơn ${index + 1}`} placeholder="Mã số thuế" value={invoice.taxCode} onChange={(e) => set('invoices', form.invoices.map((i) => (i.key === invoice.key ? { ...i, taxCode: e.target.value } : i)))} />
                       <MoneyInput aria-label={`Số tiền hoá đơn ${index + 1}`} value={invoice.amount} onChange={(v) => set('invoices', form.invoices.map((i) => (i.key === invoice.key ? { ...i, amount: v } : i)))} />
@@ -789,7 +997,8 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
                         <Trash2 className="size-4" aria-hidden />
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => set('invoices', [...form.invoices, { key: nextKey(), invoiceNo: '', invoiceDate: '', taxCode: '', amount: 0 }])}>
                   <Plus aria-hidden /> Thêm hóa đơn
@@ -805,9 +1014,27 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
               pending={pendingFiles}
               disabled={saving}
               onAdd={(files) => setPendingFiles((current) => [...current, ...files])}
-              onRemovePending={(index) => setPendingFiles((current) => current.filter((_, i) => i !== index))}
+              onRemovePending={removePending}
               onRemoveSaved={(file) => void removeSaved(file)}
               onProblem={setError}
+              pendingStatus={(file) => {
+                const state = readStates.get(file);
+                if (state === 'reading')
+                  return (
+                    <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+                      <Loader2 className="size-3 animate-spin" aria-hidden />
+                      Đang đọc
+                    </span>
+                  );
+                if (state === 'read')
+                  return (
+                    <span className="inline-flex items-center gap-1 text-xs text-sky-700">
+                      <Sparkles className="size-3" aria-hidden />
+                      Đã đọc
+                    </span>
+                  );
+                return null;
+              }}
             />
           </FormSection>
 

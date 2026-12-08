@@ -71,6 +71,7 @@ const folder = (overrides: Partial<SharedFolder> = {}): SharedFolder => ({
   name: 'Hồ sơ 2026',
   depth: 1,
   isActive: true,
+  assistantReadable: false,
   documentCount: 0,
   totalDocumentCount: 0,
   totalBytes: 0,
@@ -245,6 +246,23 @@ describe('menu thư mục', () => {
     expect(entry(build({ kind: 'folder', folder: folder() }, MANAGER, role(undefined)), 'share')).toBeUndefined();
     expect(entry(build({ kind: 'folder', folder: folder() }, SHARER, role('manager')), 'share')).toBeDefined();
     expect(entry(build({ kind: 'folder', folder: folder() }, SHARER, role('editor')), 'share')).toBeUndefined();
+  });
+
+  it('"Trợ lý được đọc" chỉ quản trị kho thấy, đứng cùng nhóm Chia sẻ, có dấu tick theo cờ của thư mục', () => {
+    for (const capabilities of [READER, WRITER, DELETER, WRITER_AND_SHARER]) {
+      expect(entry(build({ kind: 'folder', folder: folder() }, capabilities, role('manager')), 'assistant-readable')).toBeUndefined();
+    }
+    expect(entry(build({ kind: 'folder', folder: folder() }, MANAGER), 'assistant-readable')).toMatchObject({
+      label: 'Trợ lý được đọc',
+      checked: false,
+    });
+    expect(
+      entry(build({ kind: 'folder', folder: folder({ assistantReadable: true }) }, ADMIN), 'assistant-readable'),
+    ).toMatchObject({ checked: true });
+    expect(entry(build({ kind: 'blank', folder: folder() }, MANAGER), 'assistant-readable')).toBeDefined();
+    expect(shape(build({ kind: 'folder', folder: folder() }, caps({ canManage: true, canShareFolders: true })))).toBe(
+      'Mở · | · Tạo thư mục · Tải file lên · Tải thư mục lên · | · Chia sẻ · Trợ lý được đọc · | · Cập nhật mô tả · Thay đổi tên · Di chuyển tới thư mục · Thông tin hồ sơ',
+    );
   });
 
   it('thư mục không có trong danh sách quyền thì dùng `access` server gửi kèm', () => {

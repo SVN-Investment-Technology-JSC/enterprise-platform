@@ -149,6 +149,11 @@ export interface SharedFolder extends SharedRecordMeta {
    * Không xoá, không chuyển được; đổi tên và chia sẻ thì vẫn như thư mục thường.
    */
   readonly systemModule?: string;
+  /**
+   * Trợ lý được đọc sẵn tài liệu "Nội bộ" của thư mục này và mọi thư mục con
+   * (route nội bộ `SHARED_ASSISTANT_INDEX_PATH`). Chỉ quản trị kho bật tắt.
+   */
+  readonly assistantReadable: boolean;
   /** Đường dẫn đầy đủ từ thư mục gốc và đường mở trong ERP, cho Trợ lý; chỉ có ở danh sách thư mục. */
   readonly folderPath?: string;
   readonly launchUrl?: string;
@@ -560,6 +565,68 @@ export interface SharedFilingVersionResponse {
 export interface SharedFilingFolderUpdateRequest extends SharedRecordMeta {
   readonly module: SharedFilingModule;
   readonly note?: string;
+}
+
+/* ------------------------------------------------------- Trợ lý đọc sẵn */
+
+/**
+ * Trợ lý Savina đọc sẵn tài liệu ban đêm bằng một token riêng (`ASSISTANT_INDEX_TOKEN`
+ * của shared-api), không cần phiên đăng nhập của ai. Phạm vi chỉ gồm thư mục được quản
+ * trị kho đánh dấu (`SharedFolder.assistantReadable`) cùng các thư mục con, và chỉ tài
+ * liệu "Nội bộ" đã tải lên xong. Lúc trả lời, Trợ lý vẫn hỏi lại bằng phiên của người hỏi.
+ *
+ * Đường dẫn sau tiền tố `api/shared`: `GET .../folders`, `GET .../documents`,
+ * `GET .../documents/:id/download`.
+ */
+export const SHARED_ASSISTANT_INDEX_PATH = 'v1/internal/assistant-index';
+
+/** Đoạn cuối route bật tắt cờ: `PUT /v1/folders/:id/assistant-readable`. */
+export const SHARED_FOLDER_ASSISTANT_SEGMENT = 'assistant-readable';
+
+/** Số tài liệu mỗi trang của `GET .../documents`, mặc định và tối đa. */
+export const SHARED_ASSISTANT_INDEX_PAGE_SIZE = 200;
+export const SHARED_ASSISTANT_INDEX_MAX_PAGE_SIZE = 500;
+
+/** Người xem hiện trong nhật ký truy cập khi Trợ lý mở tệp qua route đọc sẵn. */
+export const SHARED_ASSISTANT_READER_NAME = 'Trợ lý Savina';
+
+/** `PUT /v1/folders/:id/assistant-readable`. */
+export interface SharedFolderAssistantRequest {
+  readonly readable: boolean;
+}
+
+/** Thư mục được đánh dấu cho Trợ lý đọc; thư mục con đi theo nhưng không liệt kê ở đây. */
+export interface SharedAssistantIndexFolder {
+  readonly id: string;
+  readonly name: string;
+  /** Tên các thư mục từ gốc tới nó, nối bằng " / ". */
+  readonly path: string;
+}
+
+export interface SharedAssistantIndexDocument {
+  readonly id: string;
+  readonly name: string;
+  readonly folderId: string;
+  /**
+   * Đường dẫn đầy đủ thư mục chứa tài liệu: tên từ gốc kho nối bằng " / ", cùng kiểu
+   * `SharedAssistantIndexFolder.path`. Trợ lý xét tên thư mục trước khi tải tệp.
+   */
+  readonly folderPath: string;
+  readonly confidentiality: SharedConfidentiality;
+  readonly updatedAt: string;
+  readonly currentVersion: {
+    readonly id: string;
+    readonly fileName: string;
+    readonly contentType: string;
+    readonly sizeBytes: number;
+    readonly createdAt: string;
+  };
+}
+
+/** Một trang tài liệu xếp theo id; `nextCursor` rỗng là hết. */
+export interface SharedAssistantIndexDocumentPage {
+  readonly items: readonly SharedAssistantIndexDocument[];
+  readonly nextCursor: string | null;
 }
 
 /* ------------------------------------------------------------ dung lượng */

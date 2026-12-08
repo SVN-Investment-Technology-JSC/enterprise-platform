@@ -9,6 +9,7 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 import { useFolderDrop, type FolderDrop } from '../file-drop';
 import { expiryTone, fileBadge, formatDate, formatDateTime } from '../library.model';
 import styles from '../shared.module.scss';
+import { AssistantFlag } from './assistant-flag';
 import { anchorFromElement, anchorFromMouse, isMenuKey, type MenuAnchor } from './context-menu';
 
 export type ContentRow =
@@ -126,7 +127,14 @@ export function ContentsTable({
                       TM
                     </span>
                     <span className={styles.cellName}>
-                      <strong title={folder.name}>{folder.name}</strong>
+                      {folder.assistantReadable ? (
+                        <span className={styles.cellNameFlagged}>
+                          <strong title={folder.name}>{folder.name}</strong>
+                          <AssistantFlag />
+                        </span>
+                      ) : (
+                        <strong title={folder.name}>{folder.name}</strong>
+                      )}
                       {folder.partner ? <small>{folder.partner}</small> : null}
                     </span>
                     <span className={`${styles.cellNumber} ${folder.docNumber ? '' : styles.cellEmpty}`}>
