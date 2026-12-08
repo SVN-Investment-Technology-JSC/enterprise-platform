@@ -976,7 +976,7 @@ impl App {
             }
             UiCommand::Tab(tab) => {
                 self.panel_event(target, PanelEvent::SelectTab(tab));
-                self.minimize_work_windows_on_tab_switch();
+                self.minimize_work_windows_on_tab_switch(tab);
             }
             UiCommand::Minimize => self.minimize_panel(),
             UiCommand::Pin(pinned) => {
@@ -1012,6 +1012,7 @@ impl App {
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::SetWorkWindowsOnTabSwitch(value) => self.core.send(Command::SetWorkWindowsOnTabSwitch(value)),
+            UiCommand::SetWorkWindowsForTab(tab, value) => self.core.send(Command::SetWorkWindowsForTab(tab, value)),
             UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),

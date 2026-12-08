@@ -1174,18 +1174,24 @@
     box.appendChild(general);
     // Cửa sổ chi tiết công việc/thông báo (mục 5k) và biểu tượng nổi (mục 5d). Mặc định: tự thu nhỏ khi bấm tab; biểu tượng nổi luôn trên cùng (bật).
     var windows = el('div', { class: 'group' }, [el('h2', { text: 'Cửa sổ' })]);
-    var onTab = state.workWindowsOnTabSwitch === 'keep' ? 'keep' : 'minimize';
-    var tabSeg = el('div', { class: 'seg', role: 'radiogroup', id: 'workOnTabSeg', 'aria-label': 'Khi chuyển tab ở trợ lý' });
-    [['keep', 'Giữ nguyên'], ['minimize', 'Tự thu nhỏ xuống thanh tác vụ']].forEach(function (option) {
-      tabSeg.appendChild(el('button', { role: 'radio', id: 'workOnTab-' + option[0], 'aria-checked': String(onTab === option[0]), text: option[1], onclick: function () {
-        if (onTab === option[0]) return;
-        state.workWindowsOnTabSwitch = option[0];
-        post({ cmd: 'setWorkWindowsOnTabSwitch', value: option[0] });
-        renderSettings();
-      } }));
+    // Theo TỪNG KHU: bấm khu đó ở thanh điều hướng thì cửa sổ chi tiết công việc/thông báo đang mở giữ nguyên hay tự thu nhỏ.
+    windows.appendChild(el('div', { class: 'row-note', text: 'Khi bấm một khu ở thanh bên trái, cửa sổ chi tiết công việc/thông báo đang mở sẽ:' }));
+    var byTab = state.workWindowsByTab || {};
+    ['notification', 'internal', 'work', 'meetings', 'documents', 'assistant'].forEach(function (id) {
+      var def = tabDef(id);
+      var cur = (byTab[id] || state.workWindowsOnTabSwitch) === 'keep' ? 'keep' : 'minimize';
+      var seg = el('div', { class: 'seg', role: 'radiogroup', id: 'workOnTabSeg-' + id, 'aria-label': 'Khi bấm khu ' + (def ? def.full : id) });
+      [['keep', 'Giữ nguyên'], ['minimize', 'Thu nhỏ']].forEach(function (option) {
+        seg.appendChild(el('button', { role: 'radio', id: 'workOnTab-' + id + '-' + option[0], 'aria-checked': String(cur === option[0]), text: option[1], onclick: function () {
+          if (cur === option[0]) return;
+          state.workWindowsByTab = Object.assign({}, state.workWindowsByTab || {}, (function (o) { o[id] = option[0]; return o; })({}));
+          post({ cmd: 'setWorkWindowsForTab', tab: id, value: option[0] });
+          renderSettings();
+        } }));
+      });
+      windows.appendChild(el('div', { class: 'row' }, [el('label', { text: def ? def.full : id }), seg]));
     });
-    windows.appendChild(el('div', { class: 'row' }, [el('label', { text: 'Khi chuyển tab ở trợ lý, cửa sổ chi tiết công việc/thông báo đang mở' }), tabSeg]));
-    windows.appendChild(el('div', { class: 'row-note', text: 'Bấm lại ↗ hoặc nút trên thanh tác vụ để mở lại. Cửa sổ đã ghim luôn nằm trên không bị thu nhỏ.' }));
+    windows.appendChild(el('div', { class: 'row-note', text: 'Bấm lại ↗ hoặc nút trên thanh tác vụ để mở lại cửa sổ đã thu nhỏ. Cửa sổ đã ghim luôn nằm trên không bị thu nhỏ.' }));
     windows.appendChild(toggle('bubbleOnTop', 'Biểu tượng nổi luôn nằm trên các cửa sổ khác', state.bubbleAlwaysOnTop !== false, function (value) { state.bubbleAlwaysOnTop = value; post({ cmd: 'setBubbleAlwaysOnTop', enabled: value }); }));
     box.appendChild(windows);
     var keys = el('div', { class: 'group' }, [el('h2', { text: 'Phím tắt' })]);
@@ -1449,6 +1455,7 @@
     if (command.cmd === 'setAutostart') m.autostart = command.enabled;
     if (command.cmd === 'setShake') m.shake = command.enabled;
     if (command.cmd === 'setWorkWindowsOnTabSwitch') m.workWindowsOnTabSwitch = command.value;
+    if (command.cmd === 'setWorkWindowsForTab') { m.workWindowsByTab = m.workWindowsByTab || {}; m.workWindowsByTab[command.tab] = command.value; }
     if (command.cmd === 'setBubbleAlwaysOnTop') m.bubbleAlwaysOnTop = command.enabled;
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' };

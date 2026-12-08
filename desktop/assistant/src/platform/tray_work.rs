@@ -244,8 +244,9 @@ impl App {
     /// chi tiết (công việc, trang xử lý mở từ thông báo) đang mở, trừ cửa sổ đang ghim ("Luôn nằm trên") và cửa sổ đã thu nhỏ. Cửa sổ vẫn còn đó
     /// (không đóng, trang không nạp lại): mở lại bằng nút ↗ ở dòng chat, bấm lại thông báo hoặc nút trên thanh tác vụ (`winsys::bring_to_front`
     /// khôi phục cửa sổ đang thu nhỏ).
-    pub(super) fn minimize_work_windows_on_tab_switch(&mut self) {
-        let setting = self.core.settings().work_windows_on_tab_switch;
+    pub(super) fn minimize_work_windows_on_tab_switch(&mut self, tab: erp_assistant::panel::Tab) {
+        // Cài riêng của khu vừa bấm (Thông báo, Chat nội bộ, Công việc, Họp, Tài liệu, Trợ lý AI); chưa cài riêng thì giá trị chung.
+        let setting = self.core.settings().on_tab_switch_for(tab);
         let states: Vec<DetailState> = self
             .works
             .iter()

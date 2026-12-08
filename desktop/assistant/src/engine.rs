@@ -2,7 +2,7 @@
 //! thông báo bỏ lỡ. Không phụ thuộc hệ điều hành: phần của Windows (thông báo, mở trình duyệt, kho khoá, tự chạy) đi qua các giao
 //! diện `Platform`, `TokenStore`, `UiSink`, nên chạy và kiểm thử được trên mọi máy.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -17,6 +17,7 @@ use crate::chat::{self, BridgeMessage, ChatTab, ChatTarget};
 use crate::clock;
 use crate::geometry::{BubblePlace, PanelSize};
 use crate::log;
+use crate::panel::Tab;
 use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
 use crate::policy::{self, Plan, ToastPlanner};
 use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
@@ -185,6 +186,8 @@ pub enum Command {
     SetShake(bool),
     /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": giữ nguyên / tự thu nhỏ.
     SetWorkWindowsOnTabSwitch(crate::workwin::OnTabSwitch),
+    /// Như trên nhưng cho MỘT khu: bấm khu đó thì cửa sổ chi tiết giữ nguyên hay tự thu nhỏ.
+    SetWorkWindowsForTab(Tab, crate::workwin::OnTabSwitch),
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác".
     SetBubbleAlwaysOnTop(bool),
     SaveBubble(BubblePlace),
@@ -298,6 +301,8 @@ pub struct Snapshot {
     pub shake: bool,
     /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": `"keep"` | `"minimize"`.
     pub work_windows_on_tab_switch: crate::workwin::OnTabSwitch,
+    /// Cài đặt như trên nhưng THEO TỪNG KHU (đủ sáu khu, khu chưa cài riêng mang giá trị chung): `{notification:'keep', internal:'minimize', ...}`.
+    pub work_windows_by_tab: BTreeMap<String, crate::workwin::OnTabSwitch>,
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác" (mặc định bật).
     pub bubble_always_on_top: bool,
     pub now_secs: u64,
@@ -656,6 +661,10 @@ fn snapshot(state: &State) -> Snapshot {
         autostart: state.settings.autostart,
         shake: state.settings.shake,
         work_windows_on_tab_switch: state.settings.work_windows_on_tab_switch,
+        work_windows_by_tab: [Tab::Notification, Tab::Internal, Tab::Work, Tab::Meetings, Tab::Documents, Tab::Assistant]
+            .into_iter()
+            .map(|tab| (crate::settings::tab_key(tab).to_owned(), state.settings.on_tab_switch_for(tab)))
+            .collect(),
         bubble_always_on_top: state.settings.bubble_always_on_top,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
@@ -1421,6 +1430,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
             Command::SaveLayout(layout) => state.settings.windows = layout,
             Command::SetWorkWindowsOnTabSwitch(value) => state.settings.work_windows_on_tab_switch = value,
+            Command::SetWorkWindowsForTab(tab, value) => {
+                state.settings.work_windows_by_tab.insert(crate::settings::tab_key(tab).to_owned(), value);
+            }
             Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
             Command::CheckUpdate => {
                 if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
