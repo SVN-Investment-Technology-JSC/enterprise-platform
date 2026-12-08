@@ -1091,14 +1091,24 @@ async fn check_update(inner: &Arc<Inner>, manual: bool) -> Result<Option<(PathBu
     let _ = std::fs::remove_file(&path);
     update_progress(inner, "checking", inner.lock().update.latest.as_deref(), None);
     let api = inner.api.clone();
+    // Máy chủ ERP giữ `latest.json` 10 phút; đọc thêm thẳng từ GitHub và lấy bản MỚI HƠN (GitHub lỗi/chậm thì dùng của máy chủ).
+    let direct_api = inner.api.clone();
+    let direct = tokio::task::spawn_blocking(move || direct_api.latest_direct()).await.ok().and_then(Result::ok);
     let latest = match tokio::task::spawn_blocking(move || api.latest()).await.map_err(|e| e.to_string())? {
         Ok(latest) => latest,
+        // Máy chủ chưa có nhưng GitHub có: dùng của GitHub.
+        Err(ApiError::Server(503)) if direct.is_some() => direct.clone().unwrap_or_else(|| unreachable!()),
         // Server chưa có bản phát hành.
         Err(ApiError::Server(503)) => {
             update_progress(inner, "upToDate", None, Some("Máy chủ chưa có bản phát hành.".into()));
             return Ok(None);
         }
         Err(error) => return Err(error.to_string()),
+    };
+    // Chọn nguồn: GitHub mới hơn máy chủ thì lấy cả thông tin lẫn bộ cài từ GitHub (SHA-256 kiểm theo đúng `latest.json` đã chọn).
+    let (latest, from_github) = match direct {
+        Some(direct) if crate::install::is_newer(&direct.version, &latest.version) => (direct, true),
+        _ => (latest, false),
     };
     if !update::should_update(APP_VERSION, &latest) {
         update_progress(inner, "upToDate", Some(&latest.version), None);
@@ -1113,7 +1123,10 @@ async fn check_update(inner: &Arc<Inner>, manual: bool) -> Result<Option<(PathBu
     log::info(&format!("có bản mới {} (đang chạy {APP_VERSION}), đang tải", latest.version));
     update_progress(inner, "downloading", Some(&latest.version), None);
     let api = inner.api.clone();
-    let bytes = tokio::task::spawn_blocking(move || api.installer(update::MAX_INSTALLER)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let bytes = tokio::task::spawn_blocking(move || if from_github { api.installer_direct(update::MAX_INSTALLER) } else { api.installer(update::MAX_INSTALLER) })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
     update::verify(&bytes, &latest).map_err(|e| format!("bỏ bản tải về: {e}"))?;
     crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("không ghi được bộ cài: {e}"))?;
     Ok(Some((path, latest.version)))

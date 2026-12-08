@@ -397,18 +397,6 @@ impl PanelWindow {
         }
     }
 
-    /// Mở hộp "Họp bằng link": chạy hàm `__epOpenMeetings` của script app chèn vào trang chat (`ui/chat-inject.js`), hàm đó bấm nút Họp sẵn có của
-    /// trang (chờ tới 4 giây nếu nút chưa vẽ). Chỉ khi trang đã sẵn sàng; mục "Họp" chỉ hiện sau khi trang báo `meetings`, nên luôn sẵn sàng.
-    pub fn open_meetings(&self) -> bool {
-        match (&self.chat, self.chat_ready) {
-            (Some(chat), true) => {
-                webview::run_script(chat, "window.__epOpenMeetings && window.__epOpenMeetings();");
-                true
-            }
-            _ => false,
-        }
-    }
-
     pub fn chat_webview(&self) -> Option<&WebView> {
         self.chat.as_ref()
     }

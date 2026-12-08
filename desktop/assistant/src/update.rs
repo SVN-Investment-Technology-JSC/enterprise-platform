@@ -13,7 +13,7 @@ pub const UPDATE_FILE: &str = "erp-assistant.update.exe";
 /// Chỉ cập nhật khi người dùng rảnh (không gõ/bấm) ít nhất chừng này (cài xong trợ lý tự mở lại, mất vài giây).
 pub const IDLE_BEFORE_UPDATE: Duration = Duration::from_secs(60);
 
-/// Lịch kiểm: sau khi mở app `first_delay`, rồi mỗi `interval`; chờ rảnh thì hỏi lại mỗi `idle_poll`. Kiểm dày (5 phút) để bản mới
+/// Lịch kiểm: sau khi mở app `first_delay`, rồi mỗi `interval`; chờ rảnh thì hỏi lại mỗi `idle_poll`. Kiểm dày (2 phút) để bản mới
 /// tới máy gần như ngay: `latest.json` chỉ vài chục byte và máy chủ giữ nó trong bộ nhớ, không gọi GitHub mỗi lần.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UpdateTiming {
@@ -29,7 +29,7 @@ impl Default for UpdateTiming {
         UpdateTiming {
             enabled: true,
             first_delay: Duration::from_secs(15),
-            interval: Duration::from_secs(5 * 60),
+            interval: Duration::from_secs(2 * 60),
             idle_poll: Duration::from_secs(15),
             idle_needed: IDLE_BEFORE_UPDATE,
         }

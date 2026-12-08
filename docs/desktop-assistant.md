@@ -670,9 +670,10 @@ Hai mục này nằm dưới Trợ lý AI trên thanh điều hướng trái. C�
   dùng: `/api/platform/v1/modules/catalog` (danh mục ĐÃ lọc theo phân hệ người này được vào; có `shared` đang `active` thì hiện **Tài liệu**) và
   `/api/realtime/v1/calls/config` (`enabled` thì hiện **Họp**), rồi gửi app `{type:'documents'|'meetings', available}` (`BridgeMessage::Documents/Meetings` →
   `panel.documents/meetings` → ảnh chụp trạng thái → thanh điều hướng). Hỏi lại mỗi 5 phút (20 giây nếu lỗi/chưa có phiên).
-- **Họp:** bấm mục thì app chuyển sang Chat nội bộ nếu đang ở Thông báo rồi chạy `window.__epOpenMeetings()` (hàm do script trên định nghĩa) để BẤM NÚT Họp sẵn
-  có của trang chat (chờ tới 4 giây vì nút nằm ở danh sách chat nội bộ). Nút Họp cũ ở khung chat bị ẩn bằng CSS của script (trong trợ lý), và hộp "Họp bằng link" bỏ
-  dòng mô tả (`[aria-labelledby="chat-meeting"] h3 + p`). Web thường không đổi gì.
+- **Họp:** bấm mục thì mở CỬA SỔ RIÊNG (khoá `workwin::MEETINGS_PAGE`, bấm lại là đưa lên, vẫn nhắn tin được song song) nạp `workwin::MEETINGS_STUB`
+  (`/api/auth/v1/me?assistant=meetings`) và script `ui/meetings.js` dựng: form **Tạo cuộc họp** (tên, giờ dự kiến, mô tả), ô **Tham gia** bằng link/mã, danh sách **Cuộc họp của tôi**
+  (Vào họp, Sao chép link, Thu hồi) bằng API của web (`/api/platform/v1/meetings`, phiên của người dùng, CSRF, tự làm mới phiên). **Vào họp / bắt đầu họp** gửi tin `meeting` cho app, app
+  mở CỬA SỔ HỌP RIÊNG (mục 5n) — cửa sổ Họp vẫn mở để tạo/xem tiếp. Nút Họp cũ ở khung chat bị ẩn bằng CSS của `chat-inject.js` (trong trợ lý).
 - **Tài liệu:** bấm mở CỬA SỔ RIÊNG (như cửa sổ chi tiết công việc: Thu nhỏ/Phóng to/Đóng; khoá `workwin::DOCUMENTS_PAGE` nên bấm lại là đưa lên, không mở trùng).
   Cửa sổ nạp `workwin::EXPLORER_PAGE` = `/api/auth/v1/me?assistant=explorer` (một đường dẫn JSON cùng gốc ERP, `route::page_navigation` cho phép đúng địa chỉ này),
   và script `ui/explorer.js` (chèn cho mọi cửa sổ trang, tự kiểm địa chỉ) thay trang bằng giao diện **File Explorer của Windows**: cây thư mục bên trái (các thư mục chia sẻ
@@ -866,3 +867,9 @@ Trang chat có gọi thoại/video (xem [internal-calls.md](internal-calls.md)).
 đang đổ chuông, app hiện khung chat lên (bỏ thu nhỏ/ẩn vào khay, lấy focus) để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi (khung là cửa sổ thường nên không
 tự thu khi bấm sang ứng dụng khác; Thu nhỏ/Đóng cửa sổ thì cuộc gọi vẫn tiếp tục); `idle`: không còn cuộc gọi. App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
 
+
+### 5e-2. Cập nhật nhanh (không chờ bộ nhớ đệm của máy chủ)
+
+Máy chủ ERP giữ `latest.json` 10 phút nên bản mới vừa phát hành chưa tới máy ngay. App kiểm mỗi **2 phút** và đọc THÊM `latest.json` THẲNG từ GitHub Release
+(`Api::latest_direct`, chỉ khi trỏ vào ERP thật `https://erp.svndts.com`); bản nào mới hơn thì dùng, và nếu của GitHub mới hơn thì tải bộ cài cũng từ GitHub
+(`installer_direct`, SHA-256 kiểm theo đúng `latest.json` đã chọn). GitHub lỗi/chậm thì dùng của máy chủ như trước. Chỉ đổi ở app, không deploy.

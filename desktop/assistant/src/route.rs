@@ -193,7 +193,7 @@ pub fn page_navigation(base: &str, url: &str) -> Navigation {
         if origin == base_origin {
             if let Some(path) = relative_to(base, url) {
                 let bare = path.split(['?', '#']).next().unwrap_or(&path);
-                if is_embeddable_path(bare) || path == crate::workwin::EXPLORER_PAGE {
+                if is_embeddable_path(bare) || path == crate::workwin::EXPLORER_PAGE || path == crate::workwin::MEETINGS_STUB {
                     return Navigation::Allow;
                 }
             }
@@ -333,6 +333,7 @@ mod tests {
         assert_eq!(page_navigation(BASE, "https://erp.svndts.com/modules/hrm/requests?request=1"), Navigation::Allow);
         assert_eq!(page_navigation(BASE, "https://erp.svndts.com/calendar?event=1"), Navigation::Allow);
         assert_eq!(page_navigation(BASE, "https://erp.svndts.com/api/auth/v1/me?assistant=explorer"), Navigation::Allow, "địa chỉ giao diện Explorer của cửa sổ Tài liệu");
+        assert_eq!(page_navigation(BASE, "https://erp.svndts.com/api/auth/v1/me?assistant=meetings"), Navigation::Allow);
         assert_ne!(page_navigation(BASE, "https://erp.svndts.com/api/auth/v1/me"), Navigation::Allow, "chỉ đúng địa chỉ có dấu, không mở cả /api");
         assert_eq!(page_navigation(BASE, "https://erp.svndts.com/modules/procedure/desktop/xu-ly/PI-1?embed=1"), Navigation::Allow);
         assert_eq!(page_navigation(BASE, "https://erp.svndts.com/login?next=x"), Navigation::SessionExpired);

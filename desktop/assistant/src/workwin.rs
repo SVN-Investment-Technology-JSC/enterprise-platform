@@ -49,6 +49,9 @@ pub fn page_url(base: &str, path: &str) -> Option<String> {
 /// Tiêu đề cửa sổ cho một trang: (tên chính, tên phụ). Chi tiết công việc: "Công việc"; trang xử lý hồ sơ/phân hệ: loại của thông báo (Quy trình,
 /// Nhân sự, Công văn...) kèm "Thông báo".
 pub fn titles(path: &str) -> (&'static str, &'static str) {
+    if path == MEETINGS_PAGE {
+        return ("Họp", "Họp bằng link");
+    }
     if is_documents_page(path) {
         return ("Tài liệu", "Hồ sơ & Tài liệu");
     }
@@ -69,9 +72,21 @@ pub const DOCUMENTS_PAGE: &str = "/modules/shared?desktop=1";
 /// WebView, nên không cần trang web mới (không deploy). Khoá cửa sổ vẫn là `DOCUMENTS_PAGE`.
 pub const EXPLORER_PAGE: &str = "/api/auth/v1/me?assistant=explorer";
 
-/// Đường dẫn mà cửa sổ khoá `key` nạp: cửa sổ Tài liệu nạp `EXPLORER_PAGE`, còn lại đúng khoá.
+/// Khoá cửa sổ Họp (tạo cuộc họp + danh sách; bấm "Vào họp" thì mở cửa sổ họp riêng). Khoá cố định nên bấm lại là đưa cửa sổ đang mở lên.
+pub const MEETINGS_PAGE: &str = "/dashboard?desktop=1&meetings=1";
+
+/// Địa chỉ THẬT cửa sổ Họp nạp (JSON cùng gốc ERP; script `ui/meetings.js` thay bằng giao diện Họp).
+pub const MEETINGS_STUB: &str = "/api/auth/v1/me?assistant=meetings";
+
+/// Đường dẫn mà cửa sổ khoá `key` nạp: Tài liệu nạp `EXPLORER_PAGE`, Họp nạp `MEETINGS_STUB`, còn lại đúng khoá.
 pub fn load_path(key: &str) -> &str {
-    if is_documents_page(key) { EXPLORER_PAGE } else { key }
+    if key == MEETINGS_PAGE {
+        MEETINGS_STUB
+    } else if is_documents_page(key) {
+        EXPLORER_PAGE
+    } else {
+        key
+    }
 }
 
 pub fn is_documents_page(path: &str) -> bool {
@@ -324,6 +339,9 @@ mod tests {
         assert_eq!(titles(DOCUMENTS_PAGE), ("Tài liệu", "Hồ sơ & Tài liệu"));
         assert!(page_url("https://erp.svndts.com", DOCUMENTS_PAGE).is_some());
         assert_eq!(load_path(DOCUMENTS_PAGE), EXPLORER_PAGE);
+        assert_eq!(load_path(MEETINGS_PAGE), MEETINGS_STUB);
+        assert_eq!(titles(MEETINGS_PAGE), ("Họp", "Họp bằng link"));
+        assert!(page_url("https://erp.svndts.com", MEETINGS_PAGE).is_some() && page_url("https://erp.svndts.com", MEETINGS_STUB).is_some());
         assert_eq!(load_path("/modules/hrm?x=1&desktop=1"), "/modules/hrm?x=1&desktop=1");
         assert!(page_url("https://erp.svndts.com", EXPLORER_PAGE).is_some());
         assert_eq!(route::embed_path("/modules/shared").as_deref(), Some(DOCUMENTS_PAGE), "khoá cửa sổ trùng đường dẫn nhúng chuẩn hoá");
