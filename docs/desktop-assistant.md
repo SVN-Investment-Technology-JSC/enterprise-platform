@@ -676,12 +676,13 @@ Hai mục này nằm dưới Trợ lý AI trên thanh điều hướng trái. C�
 - **Tài liệu:** bấm mở CỬA SỔ RIÊNG (như cửa sổ chi tiết công việc: Thu nhỏ/Phóng to/Đóng; khoá `workwin::DOCUMENTS_PAGE` nên bấm lại là đưa lên, không mở trùng).
   Cửa sổ nạp `workwin::EXPLORER_PAGE` = `/api/auth/v1/me?assistant=explorer` (một đường dẫn JSON cùng gốc ERP, `route::page_navigation` cho phép đúng địa chỉ này),
   và script `ui/explorer.js` (chèn cho mọi cửa sổ trang, tự kiểm địa chỉ) thay trang bằng giao diện **File Explorer của Windows**: cây thư mục bên trái (các thư mục chia sẻ
-  của NAS, mở dần), thanh địa chỉ bấm được từng cấp, Quay lại / Tiến tới / Lên một cấp / Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải tệp/thư mục lên, Mở, Tải về, Đổi tên, Xoá),
+  của NAS, mở dần), thanh địa chỉ bấm được từng cấp, Quay lại / Tiến tới / Lên một cấp / Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải tệp/thư mục lên, Mở, Tải về, Sao chép, Cắt, Dán, Đổi tên, Xoá),
   danh sách chi tiết (Tên, Ngày sửa đổi, Loại, Kích thước; bấm tiêu đề để sắp xếp), chọn một dòng, bấm đúp để mở (thư mục → đi vào; PDF/ảnh → xem ngay; tệp khác → hộp
-  "Lưu thành"), menu chuột phải, phím (↑↓, Enter, Backspace, F2, Delete, F5, Alt+←/→, Ctrl+F), kéo thả tệp/thư mục từ máy để tải lên, thanh trạng thái.
+  "Lưu thành"), menu chuột phải, phím (↑↓, Enter, Backspace, F2, Delete, F5, Alt+←/→, Ctrl+F, Ctrl+C/X/V), kéo thả tệp/thư mục từ máy để tải lên, thanh trạng thái.
 - **Phân quyền như web:** script gọi đúng API của web (`/api/shared/v1/nas/...`, `/status`) bằng phiên của người dùng (gắn `x-csrf-token` khi ghi, tự làm mới phiên một lần,
   hết phiên thì báo `session-expired` để app đăng nhập lại và nạp lại cửa sổ), nên máy chủ kiểm quyền: chỉ thấy thư mục chia sẻ mà TÀI KHOẢN NAS của họ vào được, nút ghi/xoá theo
   `canWrite`/`canDelete`, Tải về theo quyền tải (`isTenantAdmin` hoặc `canDownloadDocuments`; xem PDF/ảnh vẫn được). Trợ lý không có đường tắt quyền nào.
+- **Sao chép/Cắt/Dán:** Cắt+Dán dùng API di chuyển (cùng thư mục chia sẻ); Sao chép+Dán do app tải từng tệp về rồi tải lên lại (thư mục đệ quy, trùng tên thì thêm " - Bản sao"; có thể chép giữa các thư mục chia sẻ) vì máy chủ không có lệnh sao chép. Tệp lớn chậm và tốn RAM; dán cần quyền ghi.
 - **Giới hạn đã biết:** chỉ Kho NAS (Tài liệu công ty kiểu thư mục theo phân hệ vẫn mở ở web); không có kéo thả chuyển mục giữa các thư mục, không phân quyền chia sẻ. Script
   phụ thuộc cấu trúc của trang chat hiện tại (nút `aria-label="Họp"`, hộp `chat-meeting`): web đổi hai chỗ đó thì mục Họp chỉ không bấm được, các phần khác không ảnh hưởng.
 

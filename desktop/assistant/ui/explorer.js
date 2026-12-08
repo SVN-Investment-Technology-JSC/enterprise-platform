@@ -44,6 +44,7 @@
     'td{padding:4px 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub)}',
     'tr.row:hover{background:var(--hover)}tr.row.sel{background:var(--sel);outline:1px solid var(--selline);outline-offset:-1px}tr.row.over td{background:#ffc90a44}',
     '.nm{display:inline-flex;align-items:center;gap:8px;max-width:100%;color:var(--text)}.nm span{overflow:hidden;text-overflow:ellipsis}.nm svg.fd{color:var(--folder);fill:#ffc90a88}',
+    'tr.row.cut{opacity:.5}',
     '.empty{padding:28px 12px;text-align:center;color:var(--mute);white-space:normal}',
     '.status{display:flex;gap:18px;padding:4px 12px;border-top:1px solid var(--line);background:var(--soft);color:var(--mute);font-size:12px}',
     '.full{margin:auto;max-width:420px;padding:24px;text-align:center;color:var(--sub);white-space:normal}',
@@ -66,6 +67,7 @@
     open: '<path d="M6 14l1.5-2.9A2 2 0 0 1 9.2 10H20a1 1 0 0 1 .9 1.4l-2.4 5A2 2 0 0 1 16.7 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 3h6"/>',
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>',
     chevR: '<path d="m9 18 6-6-6-6"/>', chevD: '<path d="m6 9 6 6 6-6"/>', drive: '<rect x="2" y="12" width="20" height="8" rx="2"/><path d="M6 16h.01M10 16h.01"/><path d="M5 12l2-7h10l2 7"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>', paste: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>'
   };
   function svg(name, cls) { return '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true">' + ICON[name] + '</svg>'; }
@@ -140,7 +142,7 @@
   var S = {
     overview: null, caps: { download: false }, share: null, path: '', listing: null, entries: [], loading: false, error: '',
     selected: '', back: [], fwd: [], query: '', searchAll: false, found: null, searching: false, searchError: '',
-    sort: { key: 'name', dir: 1 }, kids: {}, open: {}, progress: ''
+    sort: { key: 'name', dir: 1 }, kids: {}, open: {}, progress: '', clip: null
   };
   var root, searchTimer = 0, searchCtl = null;
 
@@ -352,6 +354,76 @@
     });
   }
 
+  // ---- sao chép / cắt / dán (trong Kho NAS) ----
+  // Cắt + Dán = API di chuyển có sẵn (cùng thư mục chia sẻ). Sao chép + Dán: máy chủ không có lệnh sao chép nên app tải từng tệp về rồi tải lên lại (thư mục thì đệ quy).
+  function setClip(mode, entry) {
+    if (!entry) return;
+    S.clip = { mode: mode, share: S.share, paths: [entry.path], names: [entry.name], isDir: [entry.isDir] };
+    toast((mode === 'cut' ? 'Đã cắt ' : 'Đã sao chép ') + entry.name + '. Mở thư mục đích rồi bấm Dán (Ctrl+V).');
+    render();
+  }
+  function splitName(name) { var i = name.lastIndexOf('.'); return i > 0 ? [name.slice(0, i), name.slice(i)] : [name, '']; }
+  function copyName(name, attempt) { var p = splitName(name); return p[0] + ' - Bản sao' + (attempt > 1 ? ' (' + attempt + ')' : '') + p[1]; }
+  function listAll(shareName, folder) {
+    var all = [];
+    function page(offset) {
+      return api('/nas/shares/' + encodeURIComponent(shareName) + '/entries?' + new URLSearchParams({ path: folder, offset: String(offset) }).toString()).then(function (l) {
+        all = all.concat(l.entries);
+        return l.entries.length && all.length < l.total ? page(all.length) : all;
+      });
+    }
+    return page(0);
+  }
+  function fetchBlob(srcShare, entry) {
+    return api('/nas/shares/' + encodeURIComponent(srcShare) + '/download?' + new URLSearchParams({ path: entry.path, mode: 'download' }).toString()).then(function (t) {
+      return fetch(t.downloadUrl, { credentials: 'include' }).then(function (r) { if (!r.ok) throw { message: 'Không đọc được ' + entry.name }; return r.blob(); });
+    });
+  }
+  function putFile(dstShare, folder, name, blob) {
+    return api('/nas/shares/' + encodeURIComponent(dstShare) + '/uploads', { method: 'POST', body: JSON.stringify({ path: folder, fileName: name, sizeBytes: blob.size }) })
+      .then(function (ticket) { return fetch(ticket.uploadUrl, { method: 'PUT', body: blob, headers: { 'content-type': 'application/octet-stream' } }); })
+      .then(function (r) { if (!r.ok) return r.json().catch(function () { return {}; }).then(function (b) { throw { code: b.code, message: b.message || 'Tải lên thất bại (' + r.status + ')' }; }); });
+  }
+  // Chép một mục (tệp/thư mục) vào `folder` của `dst`; trùng tên thì thêm " - Bản sao" như Explorer.
+  function copyOne(src, entry, dst, folder, count) {
+    function tryName(attempt) {
+      var name = attempt === 0 ? entry.name : copyName(entry.name, attempt);
+      var step = entry.isDir
+        ? api('/nas/shares/' + encodeURIComponent(dst.name) + '/folders', { method: 'POST', body: JSON.stringify({ path: folder, name: name }) })
+        : fetchBlob(src.name, entry).then(function (blob) { return putFile(dst.name, folder, name, blob); });
+      return step.then(function () { count.n++; S.progress = 'Đang dán… ' + count.n + ' mục'; renderNote(); return name; }, function (e) {
+        if (e && e.code === 'NAS_CONFLICT' && attempt < 20) return tryName(attempt + 1);
+        throw e;
+      });
+    }
+    return tryName(0).then(function (name) {
+      if (!entry.isDir) return;
+      var inner = (folder ? folder + '/' : '') + name;
+      return listAll(src.name, entry.path).then(function (kids) {
+        return kids.reduce(function (chain, kid) { return chain.then(function () { return copyOne(src, kid, dst, inner, count); }); }, Promise.resolve());
+      });
+    });
+  }
+  function paste() {
+    var c = S.clip; if (!c || !S.share || !(S.listing && S.listing.canWrite)) { if (c) toast('Bạn không có quyền ghi vào thư mục này.', true); return; }
+    var dst = S.share, folder = S.path, done = function () { S.progress = ''; refresh(); };
+    if (c.mode === 'cut') {
+      if (c.share.name !== dst.name) { toast('Cắt/dán chỉ dùng trong cùng một thư mục chia sẻ. Hãy dùng Sao chép.', true); return; }
+      if (c.paths.some(function (p) { return folder === p || folder.indexOf(p + '/') === 0; })) { toast('Không dán một thư mục vào chính nó.', true); return; }
+      if (c.paths.every(function (p) { return parentOf(p) === folder; })) return;
+      api('/nas/shares/' + encodeURIComponent(dst.name) + '/move', { method: 'POST', body: JSON.stringify({ paths: c.paths, to: folder }) })
+        .then(function (r) { toast('Đã chuyển ' + (r && r.moved != null ? r.moved : c.paths.length) + ' mục.'); S.clip = null; done(); })
+        .catch(function (e) { toast(msg(e, 'Không chuyển được.'), true); });
+      return;
+    }
+    if (c.paths.some(function (p) { return c.share.name === dst.name && (folder === p || folder.indexOf(p + '/') === 0); })) { toast('Không dán một thư mục vào chính nó.', true); return; }
+    var count = { n: 0 }; S.progress = 'Đang dán…'; renderNote();
+    var entries = c.paths.map(function (p, i) { return { path: p, name: c.names[i], isDir: !!c.isDir[i] }; });
+    entries.reduce(function (chain, entry) { return chain.then(function () { return copyOne(c.share, entry, dst, folder, count); }); }, Promise.resolve())
+      .then(function () { toast('Đã dán ' + count.n + ' mục.'); done(); })
+      .catch(function (e) { toast(msg(e, 'Không dán được.'), true); done(); });
+  }
+
   // ---- vẽ ----
   var els = {};
   function build() {
@@ -418,6 +490,9 @@
     }
     add('open', 'Mở', function () { if (sel) openEntry(sel); }, !sel || (!sel.isDir && !S.caps.download && !PREVIEWABLE.test(sel.name)));
     if (S.caps.download) add('download', 'Tải về', function () { if (sel) saveFile(sel); }, !sel || sel.isDir);
+    add('copy', 'Sao chép', function () { setClip('copy', sel); }, !sel);
+    if (canWrite && !search) add('cut', 'Cắt', function () { setClip('cut', sel); }, !sel);
+    if (canWrite) add('paste', 'Dán', paste, !S.clip);
     if (canWrite && !search) { add('edit', 'Đổi tên', function () { if (sel) rename(sel); }, !sel); if (canDelete) add('trash', 'Xoá', function () { if (sel) remove(sel); }, !sel); }
     els.cmd.innerHTML = ''; items.forEach(function (i) { els.cmd.appendChild(i); });
   }
@@ -464,7 +539,7 @@
     });
     var tbody = el('tbody');
     entries.forEach(function (entry) {
-      var row = el('tr', { class: 'row' + (entry.path === S.selected ? ' sel' : ''), 'data-path': entry.path, draggable: false }, [
+      var row = el('tr', { class: 'row' + (entry.path === S.selected ? ' sel' : '') + (S.clip && S.clip.mode === 'cut' && S.share && S.clip.share.name === S.share.name && S.clip.paths.indexOf(entry.path) >= 0 ? ' cut' : ''), 'data-path': entry.path, draggable: false }, [
         el('td', { title: entry.name }, [el('span', { class: 'nm' }, [el('span', { html: svg(entry.isDir ? 'folder' : 'file', entry.isDir ? 'fd' : '') }), el('span', { text: entry.name })])]),
         search ? el('td', { text: parentOf(entry.path) || S.share.label, title: parentOf(entry.path) }) : null,
         el('td', { text: fmtDate(entry.modifiedAt) }), el('td', { text: typeOf(entry) }), el('td', { class: 'n', text: entry.isDir ? '' : fmtBytes(entry.sizeBytes) })
@@ -504,6 +579,10 @@
     item('Mở', function () { openEntry(entry); });
     if (!entry.isDir && S.caps.download) item('Tải về', function () { saveFile(entry); });
     if (search && !entry.isDir) item('Mở vị trí tệp', function () { go(S.share, parentOf(entry.path)); });
+    menu.appendChild(el('hr'));
+    item('Sao chép', function () { setClip('copy', entry); });
+    if (canWrite && !search) item('Cắt', function () { setClip('cut', entry); });
+    if (canWrite && S.clip) item('Dán', paste);
     if (canWrite && !search) { menu.appendChild(el('hr')); item('Đổi tên', function () { rename(entry); }); if (canDelete) item('Xoá', function () { remove(entry); }); }
     document.body.appendChild(menu);
     menu.style.left = Math.min(x, window.innerWidth - menu.offsetWidth - 6) + 'px'; menu.style.top = Math.min(y, window.innerHeight - menu.offsetHeight - 6) + 'px';
@@ -517,6 +596,9 @@
       if (list[next]) { S.selected = list[next].path; markSelection(); renderCmd(); renderStatus(); var row = els.scroll.querySelector('tr.row.sel'); if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' }); }
     } else if (ev.key === 'Enter' && sel) openEntry(sel);
     else if (ev.key === 'Backspace' && !inSearch()) { ev.preventDefault(); goUp(); }
+    else if (ev.ctrlKey && (ev.key === 'c' || ev.key === 'C') && sel) { ev.preventDefault(); setClip('copy', sel); }
+    else if (ev.ctrlKey && (ev.key === 'x' || ev.key === 'X') && sel && S.listing && S.listing.canWrite && !inSearch()) { ev.preventDefault(); setClip('cut', sel); }
+    else if (ev.ctrlKey && (ev.key === 'v' || ev.key === 'V')) { ev.preventDefault(); paste(); }
     else if (ev.key === 'F2' && sel && S.listing && S.listing.canWrite && !inSearch()) rename(sel);
     else if (ev.key === 'Delete' && sel && S.listing && S.listing.canDelete && !inSearch()) remove(sel);
   }
