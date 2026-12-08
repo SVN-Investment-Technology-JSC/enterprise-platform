@@ -177,10 +177,58 @@ pub fn visibility_message(visible: bool) -> String {
 /// Chuỗi kéo thả của một tài liệu Workspace (`ep-doc:<id dự án, có thể rỗng>:<id tài liệu>`, cùng dạng với `shared-ui/document-drag-payload.ts`).
 /// Chỉ nhận đúng dạng này: trang là nơi không tin cậy, app không chuyển chữ lạ cho trang kia.
 pub fn valid_doc_drag(text: &str) -> bool {
+    if text.starts_with("ep-nas:") {
+        return valid_nas_drag(text);
+    }
     let Some(rest) = text.strip_prefix("ep-doc:") else { return false };
     let Some((project, document)) = rest.split_once(':') else { return false };
     let uuid = |part: &str| part.len() == 36 && part.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
     uuid(document) && (project.is_empty() || uuid(project))
+}
+
+/// Chuỗi kéo thả của một TỆP trong Kho NAS: `ep-nas:<thư mục chia sẻ>:<đường dẫn>:<tên tệp>`, mỗi phần mã hoá phần trăm (`encodeURIComponent`) nên không chứa `:`.
+/// Chỉ nhận đúng dạng này, giới hạn độ dài và không ký tự điều khiển sau khi giải mã; trang nhận tự lấy tệp bằng API của web theo quyền người dùng, app không
+/// đưa nội dung tệp qua mình.
+pub fn valid_nas_drag(text: &str) -> bool {
+    const MAX: usize = 1500;
+    let Some(rest) = text.strip_prefix("ep-nas:") else { return false };
+    if text.len() > MAX {
+        return false;
+    }
+    let parts: Vec<&str> = rest.split(':').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let ok_char = |c: char| c.is_ascii_alphanumeric() || "-_.~!*'()%".contains(c);
+    let mut decoded = Vec::with_capacity(3);
+    for part in &parts {
+        if part.is_empty() || !part.chars().all(ok_char) {
+            return false;
+        }
+        match decode_percent(part) {
+            Some(text) if !text.chars().any(|c| c.is_control()) => decoded.push(text),
+            _ => return false,
+        }
+    }
+    !decoded[1].split('/').any(|segment| segment == "..")
+}
+
+/// Giải mã phần trăm; `None` nếu có `%` không kèm đủ hai chữ số hex hoặc kết quả không phải UTF-8.
+fn decode_percent(part: &str) -> Option<String> {
+    let bytes = part.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = part.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// App → trang: trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`None`). Trang nhận dùng nó để hiện chỉ báo "Thả để đính kèm"
@@ -196,6 +244,10 @@ pub enum DragPeer {
     Chat,
     Work(u32),
     Case,
+    /// Khu Tài liệu của khung (Explorer): nguồn kéo tệp Kho NAS.
+    Docs,
+    /// Khu Họp của khung (phòng họp nhúng, có chat trong họp): đích nhận tệp.
+    Meet,
 }
 
 /// Trang nào nhận tin `doc-drag`: MỌI trang đang có (đã tạo, đang chạy) trừ trang nguồn (trang nguồn tự có dữ liệu kéo của chính nó).
@@ -703,6 +755,32 @@ mod tests {
 
     const P: &str = "11111111-1111-4111-8111-111111111111";
     const D: &str = "22222222-2222-4222-8222-222222222222";
+
+    #[test]
+    fn chuoi_keo_tep_kho_nas_chi_nhan_dung_dang() {
+        let ok = |s: &str| valid_doc_drag(s) && valid_nas_drag(s);
+        assert!(ok("ep-nas:SAVINA:H%E1%BB%92%20S%C6%A0%2FB%C3%A1o%20c%C3%A1o.pdf:B%C3%A1o%20c%C3%A1o.pdf"));
+        assert!(ok("ep-nas:KD:a.pdf:a.pdf"));
+        for bad in [
+            "ep-nas:",
+            "ep-nas:SAVINA:a.pdf",                 // thiếu phần
+            "ep-nas:SAVINA:a.pdf:b.pdf:c",         // thừa phần
+            "ep-nas::a.pdf:a.pdf",                 // thư mục chia sẻ rỗng
+            "ep-nas:S:%2E%2E%2Fx:x",               // vượt thư mục cha
+            "ep-nas:S:a%2F..%2Fb:b",
+            "ep-nas:S:a%0Ab:b",                    // ký tự điều khiển
+            "ep-nas:S:a%zz:b",                     // mã hoá hỏng
+            "ep-nas:S:a%:b",
+            "ep-nas:S:a b:b",                      // chữ lạ không mã hoá
+            "ep-nas:S:a<script>:b",
+        ] {
+            assert!(!valid_doc_drag(bad), "{bad}");
+        }
+        let long = format!("ep-nas:S:{}:x", "a".repeat(1500));
+        assert!(!valid_nas_drag(&long), "quá dài");
+        // Dạng cũ của tài liệu Workspace vẫn nhận như trước.
+        assert!(valid_doc_drag("ep-doc::11111111-1111-4111-8111-111111111111"));
+    }
 
     #[test]
     fn chuoi_keo_tha_tai_lieu_chi_nhan_dung_dang() {
