@@ -501,6 +501,13 @@ export interface ChatInboxPageQuery {
   readonly projectId?: string;
 }
 
+/** Một trang hộp thư gom theo dự án: các kênh của những dự án trong trang (đã sắp: dự án ghim/mới nhất trước), kèm tổng số dự án và kênh khớp. */
+export interface ChatInboxGroupsStorePage {
+  readonly items: readonly ChatInboxItem[];
+  readonly totalProjects: number;
+  readonly totalChannels: number;
+}
+
 export interface ChatInboxNumberedPage {
   readonly items: readonly ChatInboxItem[];
   readonly total: number;
@@ -1362,6 +1369,8 @@ export interface WorkspaceStore {
     listInboxProjects(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<readonly ChatInboxProject[]>;
     /** Cùng tập kênh và cùng luật hiển thị với `listInbox` nhưng phân trang theo số trang, kèm tổng số kênh khớp. */
     listInboxPage(tenantId: string, userId: string, query: ChatInboxPageQuery): Promise<ChatInboxNumberedPage>;
+    /** Như `listInboxPage` nhưng gom theo DỰ ÁN trong SQL: `limit`/`page` tính theo dự án, MỘT truy vấn (xem `queryInboxGroupsPaged`). */
+    listInboxGroupsPage(tenantId: string, userId: string, query: ChatInboxPageQuery): Promise<ChatInboxGroupsStorePage>;
     /**
      * Một dòng hộp thư theo công việc (kể cả kênh đang ẩn), cùng luật "có liên quan" với `listInbox`; `undefined` khi người đó không có
      * liên quan, không thấy dự án, hoặc kênh chưa có tin nào còn hiện với họ.

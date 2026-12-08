@@ -1232,25 +1232,28 @@ describe('ChatService — hộp thư gom theo dự án', () => {
   function groupedService(all: ReturnType<typeof channel>[]) {
     const calls: { page: number; limit: number; filter: string; search: string; projectId?: string }[] = [];
     const base = makeStore({ roles: {} }).store as unknown as { chat: Record<string, unknown> };
+    // Giả lập SQL gom theo dự án: dự án mới nhất trước, phân trang theo DỰ ÁN, trả mọi kênh của các dự án trong trang.
     const store = {
       ...base,
       chat: {
         ...base.chat,
-        listInboxPage: async (_t: string, _u: string, query: { page: number; limit: number; filter: string; search: string; projectId?: string }) => {
+        listInboxGroupsPage: async (_t: string, _u: string, query: { page: number; limit: number; filter: string; search: string; projectId?: string }) => {
           calls.push({ page: query.page, limit: query.limit, filter: query.filter, search: query.search, projectId: query.projectId });
-          return { items: all.slice((query.page - 1) * query.limit, query.page * query.limit), total: all.length };
+          const projects = [...new Set([...all].sort((a, b) => (a.lastMessageAt < b.lastMessageAt ? 1 : -1)).map((item) => item.projectId))];
+          const inPage = new Set(projects.slice((query.page - 1) * query.limit, query.page * query.limit));
+          return { items: all.filter((item) => inPage.has(item.projectId)), totalProjects: projects.length, totalChannels: all.length };
         },
       },
     } as unknown as WorkspaceStore;
     return { service: serviceFor(store), calls };
   }
 
-  it('gom đúng theo dự án, cộng dồn chưa đọc, đọc hết các trang kênh của người dùng', async () => {
+  it('gom đúng theo dự án, cộng dồn chưa đọc; chỉ MỘT lần gọi store cho cả hộp thư', async () => {
     const all = Array.from({ length: 120 }, (_, index) => channel(`c${index}`, index % 2 === 0 ? P1 : P2, `2026-12-01T00:${String(index % 60).padStart(2, '0')}:00.000Z`));
     const { service, calls } = groupedService(all);
     const page = await service.inboxGroups(actorOf('me'), {});
-    expect(calls.map((call) => call.page)).toEqual([1, 2, 3]);
-    expect(calls.every((call) => call.limit === 50 && call.filter === 'all')).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ page: 1, limit: 20, filter: 'all' });
     expect(page.total).toBe(2);
     expect(page.channelTotal).toBe(120);
     expect(page.groups.map((group) => group.channelCount)).toEqual([60, 60]);
@@ -1264,6 +1267,7 @@ describe('ChatService — hộp thư gom theo dự án', () => {
     expect(first.groups.map((group) => group.projectId)).toEqual([P1]);
     expect(first.hasMore).toBe(true);
     const past = await service.inboxGroups(actorOf('me'), { limit: 1, page: 9 });
+    // Trang quá cuối: một lần hỏi trang 9 (trống) rồi lùi về trang cuối.
     expect(past.groups.map((group) => group.projectId)).toEqual([P2]);
     expect(past.page).toBe(2);
   });

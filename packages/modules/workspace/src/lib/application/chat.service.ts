@@ -69,10 +69,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Số kênh tối đa một trang hộp thư trao đổi công việc. */
 const MAX_INBOX_PAGE_SIZE = 50;
-/** Hộp thư gom theo dự án: số dự án mỗi trang, và trần số kênh đọc để gom (tránh kéo cả hộp thư của tenant rất lớn). */
+/** Hộp thư gom theo dự án: số dự án mỗi trang (gom và phân trang ngay trong SQL). */
 const GROUPS_DEFAULT_PAGE_SIZE = 20;
 const MAX_GROUPS_PAGE_SIZE = 50;
-const MAX_GROUPED_CHANNELS = 3000;
 
 /** Mốc phân trang hộp thư: ISO, có thể kèm `|id kênh` (xem `nextBefore` của `ChatInboxPage`). */
 const INBOX_CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))(?:\|([0-9a-f-]{36}))?$/i;
@@ -358,8 +357,8 @@ export class ChatService {
 
   /**
    * Hộp thư GOM THEO DỰ ÁN (`chat-inbox/groups`): cùng tập kênh, cùng tìm kiếm/lọc/ẩn-xoá phía mình với `inboxByPage`, nhưng trả MỘT nhóm cho mỗi
-   * dự án và phân trang theo dự án. Đọc tuần tự từng trang kênh ngay trong tiến trình (mỗi trang một truy vấn) tới trần `MAX_GROUPED_CHANNELS`
-   * rồi gom; chỉ THÊM, không đổi `inbox`.
+   * dự án và phân trang theo dự án. Gom + phân trang trong MỘT truy vấn SQL (`listInboxGroupsPage`), chỉ đếm chưa đọc cho kênh của các dự án
+   * trong trang; chỉ THÊM, không đổi `inbox`.
    */
   async inboxGroups(
     actor: WorkspaceActor,
@@ -382,27 +381,22 @@ export class ChatService {
     }
     const projectId = query.projectId === undefined || query.projectId === '' ? undefined : query.projectId;
     if (projectId !== undefined && !UUID.test(projectId)) throw new WorkspaceValidationError('Mã dự án không hợp lệ.');
-    const base = { limit: MAX_INBOX_PAGE_SIZE, allProjects: seesAllProjects(actor), search, filter: filter as ChatInboxFilter, projectId };
-    const channels: ChatInboxItem[] = [];
-    const seen = new Set<string>();
-    for (let current = 1; channels.length < MAX_GROUPED_CHANNELS; current += 1) {
-      const result = await this.store.chat.listInboxPage(actor.tenantId, actor.userId, { ...base, page: current });
-      for (const item of result.items) {
-        if (!seen.has(item.channelId)) {
-          seen.add(item.channelId);
-          channels.push(item);
-        }
-      }
-      if (result.items.length === 0 || current * MAX_INBOX_PAGE_SIZE >= result.total) break;
+    const query2 = { allProjects: seesAllProjects(actor), search, filter: filter as ChatInboxFilter, projectId, limit };
+    // MỘT truy vấn: gom theo dự án và phân trang theo dự án ngay trong SQL (trước đây quét lần lượt mọi trang kênh rồi gom ở đây).
+    let result = await this.store.chat.listInboxGroupsPage(actor.tenantId, actor.userId, { ...query2, page });
+    const pageCount = Math.max(1, Math.ceil(result.totalProjects / limit));
+    let shown = Math.min(page, pageCount);
+    // Trang quá cuối: lùi về trang cuối.
+    if (shown !== page || (result.items.length === 0 && result.totalProjects > 0)) {
+      result = await this.store.chat.listInboxGroupsPage(actor.tenantId, actor.userId, { ...query2, page: shown });
     }
-    const groups = groupInboxByProject(channels);
-    const pageCount = Math.max(1, Math.ceil(groups.length / limit));
-    const shown = Math.min(page, pageCount);
+    if (result.totalProjects === 0) shown = 1;
+    const groups = groupInboxByProject(result.items);
     return {
-      groups: groups.slice((shown - 1) * limit, shown * limit),
+      groups,
       hasMore: shown < pageCount,
-      total: groups.length,
-      channelTotal: channels.length,
+      total: result.totalProjects,
+      channelTotal: result.totalChannels,
       page: shown,
       pageCount,
       pageSize: limit,

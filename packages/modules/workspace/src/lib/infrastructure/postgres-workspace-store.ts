@@ -175,6 +175,7 @@ import type {
   DocumentListQuery,
   DocumentScope,
   FolderNodeQuery,
+  ChatInboxGroupsStorePage,
   ChatInboxNumberedPage,
   ChatInboxPageQuery,
   ChatInboxQuery,
@@ -940,12 +941,10 @@ interface InboxPagedOptions {
   readonly projectId?: string;
 }
 
-/**
- * Hộp thư theo số trang: cùng tập kênh, cùng luật ẩn/xoá phía mình và cùng cách đếm chưa đọc như `queryInboxItems`, nhưng sắp theo
- * (ghim trước, tin cuối mới nhất) với `LIMIT/OFFSET`, kèm tìm kiếm không dấu, lọc chưa đọc / có nhắc tên và lọc theo dự án. Tổng số kênh khớp
- * lấy bằng hàm cửa sổ trong cùng truy vấn (một lượt quét); trang trống vì quá cuối thì đếm riêng.
- */
-async function queryInboxPaged(pool: Pool, userId: string, options: InboxPagedOptions): Promise<{ items: ChatInboxItem[]; total: number }> {
+function inboxBaseBuilder(
+  userId: string,
+  options: Pick<InboxPagedOptions, 'allProjects' | 'search' | 'filter' | 'projectId'>,
+): { readonly params: unknown[]; readonly base: (prefsSource: string) => string; readonly add: (value: unknown) => string } {
   const params: unknown[] = [userId, options.allProjects];
   const add = (value: unknown): string => {
     params.push(value);
@@ -973,9 +972,6 @@ async function queryInboxPaged(pool: Pool, userId: string, options: InboxPagedOp
            AND (m.mentions @> ARRAY[$1]::uuid[] OR m.mentions @> ARRAY[${ZERO}]::uuid[])`)}`,
     );
   }
-  const countParams = [...params];
-  const limitParam = add(options.limit);
-  const offsetParam = add(options.offset);
   const base = (prefsSource: string): string => `base AS (
          SELECT c.id AS channel_id, c.entity_id AS work_item_id, c.project_id,
                 c.entity_type AS kind, COALESCE(w.code, '') AS work_item_code, COALESCE(w.title, '') AS work_item_title,
@@ -999,6 +995,20 @@ async function queryInboxPaged(pool: Pool, userId: string, options: InboxPagedOp
            ${INBOX_WHERE_SQL}
            ${conditions.join('\n           ')}
        )`;
+  return { params, base, add };
+}
+
+/**
+ * Hộp thư theo số trang: cùng tập kênh, cùng luật ẩn/xoá phía mình và cùng cách đếm chưa đọc như `queryInboxItems`, nhưng sắp theo
+ * (ghim trước, tin cuối mới nhất) với `LIMIT/OFFSET`, kèm tìm kiếm không dấu, lọc chưa đọc / có nhắc tên và lọc theo dự án. Tổng số kênh khớp
+ * lấy bằng hàm cửa sổ trong cùng truy vấn (một lượt quét); trang trống vì quá cuối thì đếm riêng.
+ */
+async function queryInboxPaged(pool: Pool, userId: string, options: InboxPagedOptions): Promise<{ items: ChatInboxItem[]; total: number }> {
+  const { params, base, add } = inboxBaseBuilder(userId, options);
+  const countParams = [...params];
+  const limitParam = add(options.limit);
+  const offsetParam = add(options.offset);
+  const ZERO = "'00000000-0000-0000-0000-000000000000'";
   const result = await withChatPrefs((prefsSource) =>
     pool.query<Row>(
       `WITH ${base(prefsSource)},
@@ -1028,6 +1038,62 @@ async function queryInboxPaged(pool: Pool, userId: string, options: InboxPagedOp
     pool.query<Row>(`WITH ${base(prefsSource)} SELECT COUNT(*)::int AS n FROM base`, countParams),
   );
   return { items: [], total: num(counted.rows[0]?.n) };
+}
+
+/**
+ * Hộp thư GOM THEO DỰ ÁN trong MỘT truy vấn: cùng tập kênh/luật ẩn-xoá/lọc/tìm kiếm với `queryInboxPaged`, nhóm theo dự án NGAY TRONG SQL
+ * (ghim mới nhất trước, rồi tin mới nhất), phân trang theo DỰ ÁN (`LIMIT/OFFSET` trên nhóm) và chỉ đếm chưa đọc cho các kênh của các dự án
+ * trong trang (không quét cả hộp thư rồi gom ở ứng dụng như trước). Trả các kênh của những dự án trong trang, tổng số dự án và tổng số kênh khớp.
+ */
+async function queryInboxGroupsPaged(
+  pool: Pool,
+  userId: string,
+  options: InboxPagedOptions,
+): Promise<{ items: ChatInboxItem[]; totalProjects: number; totalChannels: number }> {
+  const { params, base, add } = inboxBaseBuilder(userId, options);
+  const countParams = [...params];
+  const limitParam = add(options.limit);
+  const offsetParam = add(options.offset);
+  const ZERO = "'00000000-0000-0000-0000-000000000000'";
+  const result = await withChatPrefs((prefsSource) =>
+    pool.query<Row>(
+      `WITH ${base(prefsSource)},
+       grp AS (
+         SELECT b.project_id, MAX(b.pinned_at) AS pinned_at, MAX(b.last_created) AS last_created
+           FROM base b GROUP BY b.project_id
+       ),
+       page AS (
+         SELECT g.*, COUNT(*) OVER()::int AS total_projects FROM grp g
+          ORDER BY g.pinned_at DESC NULLS LAST, g.last_created DESC, g.project_id DESC
+          LIMIT ${limitParam} OFFSET ${offsetParam}
+       )
+       SELECT b.*, u.unread, u.mentions, pg.total_projects, (SELECT COUNT(*)::int FROM base) AS total_channels
+         FROM page pg
+         JOIN base b ON b.project_id = pg.project_id
+         CROSS JOIN LATERAL (
+                SELECT COUNT(*)::int AS unread,
+                       COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[]
+                                           OR m.mentions @> ARRAY[${ZERO}]::uuid[])::int AS mentions
+                  FROM workspace_schema.chat_messages m
+                 WHERE m.channel_id = b.channel_id AND m.is_deleted = false AND m.created_by <> $1
+                   AND m.created_at > COALESCE(b.cleared_at, '-infinity'::timestamptz)
+                   AND m.created_at > COALESCE(b.last_read_at, '-infinity'::timestamptz)) u
+        ORDER BY pg.pinned_at DESC NULLS LAST, pg.last_created DESC, pg.project_id DESC,
+                 b.pinned_at DESC NULLS LAST, b.last_created DESC, b.channel_id DESC`,
+      params,
+    ),
+  );
+  const first = result.rows[0];
+  if (first) return { items: result.rows.map(mapInboxRow), totalProjects: num(first.total_projects), totalChannels: num(first.total_channels) };
+  if (options.offset === 0) return { items: [], totalProjects: 0, totalChannels: 0 };
+  // Trang quá cuối: đếm riêng để người gọi lùi về trang cuối.
+  const counted = await withChatPrefs((prefsSource) =>
+    pool.query<Row>(
+      `WITH ${base(prefsSource)} SELECT COUNT(DISTINCT project_id)::int AS projects, COUNT(*)::int AS channels FROM base`,
+      countParams,
+    ),
+  );
+  return { items: [], totalProjects: num(counted.rows[0]?.projects), totalChannels: num(counted.rows[0]?.channels) };
 }
 
 const MESSAGE_COLUMNS = `id, channel_id, parent_id, body, mentions, attachment_document_id, attachment_document_ids,
@@ -4920,6 +4986,23 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       } catch (error) {
         // Tenant chưa chạy migration chat: hộp thư rỗng, không phải lỗi 500.
         if ((error as { code?: string } | null)?.code === '42P01') return { items: [], total: 0 };
+        throw error;
+      }
+    },
+
+    listInboxGroupsPage: async (tenantId: string, userId: string, query: ChatInboxPageQuery): Promise<ChatInboxGroupsStorePage> => {
+      const pool = await this.poolFor(tenantId);
+      try {
+        return await queryInboxGroupsPaged(pool, userId, {
+          allProjects: query.allProjects,
+          limit: query.limit,
+          offset: (query.page - 1) * query.limit,
+          search: query.search,
+          filter: query.filter,
+          projectId: query.projectId,
+        });
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01') return { items: [], totalProjects: 0, totalChannels: 0 };
         throw error;
       }
     },

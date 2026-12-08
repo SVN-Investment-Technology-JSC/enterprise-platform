@@ -87,21 +87,24 @@ export function useWorkInboxGroupPager(options: { readonly refreshTick: number; 
     busy.current = true;
     setFetching(true);
     void (async () => {
+      // Trang 1 trước (cho biết tổng số trang), các trang đã xem còn lại tải SONG SONG (trước đây tuần tự: mỗi tin mới làm n lần chờ nối nhau).
+      const first = await ask(1);
+      if (mine !== requestId.current) return;
+      if (!Array.isArray(first?.groups)) throw new Error('Không tải được trao đổi công việc.');
+      const pageCount = Math.max(1, first.pageCount ?? 1);
+      const last = Math.min(pages, pageCount);
+      const rest = await Promise.all(Array.from({ length: Math.max(0, last - 1) }, (_, index) => ask(index + 2)));
+      if (mine !== requestId.current) return;
       let groups: readonly WorkInboxGroup[] = [];
-      let total = 0;
-      let channelTotal = 0;
-      let pageCount = 1;
+      let total = first.total ?? 0;
+      let channelTotal = first.channelTotal ?? 0;
       let got = 0;
-      for (let page = 1; page <= pages; page += 1) {
-        const result = await ask(page);
-        if (mine !== requestId.current) return;
+      for (const [index, result] of [first, ...rest].entries()) {
         if (!Array.isArray(result?.groups)) throw new Error('Không tải được trao đổi công việc.');
         groups = mergeGroups(groups, result.groups.map(normalizeGroup));
-        total = result.total ?? groups.length;
+        total = result.total ?? total;
         channelTotal = result.channelTotal ?? channelTotal;
-        pageCount = Math.max(1, result.pageCount ?? 1);
-        got = page;
-        if (page >= pageCount) break;
+        got = index + 1;
       }
       setData({ scope, groups, total, channelTotal, pageCount, pages: Math.max(1, got) });
     })()
