@@ -13,6 +13,10 @@ use crate::workwin::OnTabSwitch;
 pub enum UiCommand {
     /// Trang đã tải xong, cần dữ liệu đầu tiên.
     Ready,
+    /// Bấm mục "Tài liệu" ở thanh điều hướng: mở (hoặc đưa lên) cửa sổ Tài liệu/Kho NAS.
+    OpenDocuments,
+    /// Bấm mục "Họp" ở thanh điều hướng: mở hộp "Họp bằng link" trong trang chat.
+    OpenMeetings,
     /// Mở thông báo theo id (Rust tra đường dẫn đã lưu).
     Open(String),
     MarkRead(String),
@@ -89,6 +93,8 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
     let category = || value.get("category").and_then(Value::as_str).and_then(Category::parse);
     Some(match command {
         "ready" => UiCommand::Ready,
+        "openDocuments" => UiCommand::OpenDocuments,
+        "openMeetings" => UiCommand::OpenMeetings,
         "open" => UiCommand::Open(id()?),
         "markRead" => UiCommand::MarkRead(id()?),
         "markAll" => UiCommand::MarkAll(category()?),
@@ -165,7 +171,7 @@ mod tests {
             ("toggleMaximize", UiCommand::ToggleMaximize), ("toggleLarge", UiCommand::ToggleMaximize), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
             ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser),
             ("createShortcut", UiCommand::CreateShortcut), ("quit", UiCommand::Quit), ("collapse", UiCommand::Collapse),
-            ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated), ("closeCase", UiCommand::CloseCase),
+            ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated), ("closeCase", UiCommand::CloseCase), ("openDocuments", UiCommand::OpenDocuments), ("openMeetings", UiCommand::OpenMeetings),
         ] {
             assert_eq!(parse_ui_command(&format!(r#"{{"cmd":"{text}"}}"#)), Some(command));
         }

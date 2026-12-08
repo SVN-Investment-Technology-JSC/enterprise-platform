@@ -134,11 +134,15 @@ pub struct Panel {
     pub modal: bool,
     /// Tenant có phân hệ Trợ lý (trang chat báo): hiện tab Trợ lý AI.
     pub assistant: bool,
+    /// Người này có phân hệ Tài liệu (trang chat báo): hiện mục "Tài liệu" (mở cửa sổ riêng, không phải một tab của khung).
+    pub documents: bool,
+    /// Họp bằng link dùng được (trang chat báo): hiện mục "Họp" (mở hộp Họp bằng link trong trang chat, đổi sang khu Chat nếu đang ở Thông báo).
+    pub meetings: bool,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, modal: false, assistant: false }
+        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, modal: false, assistant: false, documents: false, meetings: false }
     }
 }
 
@@ -276,6 +280,8 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                     "kind": crate::route::kind_of(&crate::route::browser_link(id)).1,
                 })),
                 "assistant": panel.assistant,
+                "documents": panel.documents,
+                "meetings": panel.meetings,
                 "version": version,
             }),
         );

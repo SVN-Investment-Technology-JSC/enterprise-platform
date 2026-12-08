@@ -134,7 +134,8 @@ impl App {
         self.work_serial = self.work_serial.wrapping_add(1).max(1);
         let serial = self.work_serial;
         let (base, proxy) = (self.base_url.clone(), self.proxy.clone());
-        let Some(url) = workwin::page_url(&base, key) else { return };
+        // Cửa sổ Tài liệu nạp địa chỉ của giao diện Explorer (script của app), không phải một trang web.
+        let Some(url) = workwin::page_url(&base, workwin::load_path(key)) else { return };
         let Some(panel) = self.panel_window.as_mut() else { return };
         let mut window = match WorkWindow::create(target, panel.context_mut(), proxy, &base, serial, key, url, slot, rect) {
             Ok(window) => window,

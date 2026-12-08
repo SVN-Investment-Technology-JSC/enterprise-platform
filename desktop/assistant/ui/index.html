@@ -378,6 +378,12 @@
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
     { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot' }
   ];
+  // Mục mở cửa sổ riêng, không phải khu của khung: bấm là mở (hoặc đưa lên) cửa sổ đó, khu đang chọn giữ nguyên. Chỉ hiện khi trang chat báo người này
+  // có phân hệ (`panel.documents`); quyền chi tiết trong kho (Tài liệu công ty, Kho NAS) do máy chủ kiểm theo tài khoản như web.
+  var LINKS = [
+    { id: 'meetings', full: 'Họp bằng link', short: 'Họp', icon: 'video', cmd: 'openMeetings', link: true, flag: 'meetings' },
+    { id: 'documents', full: 'Tài liệu', short: 'Tài liệu', icon: 'folder', cmd: 'openDocuments', link: true, flag: 'documents' }
+  ];
   var GRACE = 1500;
   var state = null;
   var tab = 'notification';
@@ -418,6 +424,8 @@
     chat: svg('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/>'),
     briefcase: svg('<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>'),
     video: svg('<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>'),
+    video: svg('<path d="m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/>'),
+    folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
     bot: svg('<path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>'),
     workflow: svg('<rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/>'),
     users: svg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>'),
@@ -475,7 +483,9 @@
   function findCategory(id) { return (state.categories || []).filter(function (c) { return c.id === id; })[0] || null; }
   function panelOf() { return state && state.panel && typeof state.panel === 'object' ? state.panel : null; }
   function assistantOn() { var p = panelOf(); return !!(p && p.assistant === true); }
+  function linkOn(t) { var p = panelOf(); return !!(p && p[t.flag] === true); }
   function visibleTabs() { return TABS.filter(function (t) { return t.id !== 'assistant' || assistantOn(); }); }
+  function railItems() { return visibleTabs().concat(LINKS.filter(linkOn)); }
   // Bỏ dấu để tô chữ khớp (cùng cách app tìm: `search::fold`).
   function fold(text) { return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
 
@@ -600,24 +610,24 @@
   function buildRail() {
     $('railLogo').src = LOGO;
     var box = $('railItems');
-    TABS.forEach(function (t, index) {
+    TABS.concat(LINKS).forEach(function (t, index) {
       var count = el('span', { class: 'count', 'aria-hidden': 'true', hidden: true });
       var button = el('button', {
-        class: 'nav', role: 'tab', id: 'nav-' + t.id, 'aria-selected': 'false',
-        onclick: function () { selectTab(t.id); }
+        class: 'nav', role: t.link ? 'button' : 'tab', id: 'nav-' + t.id,
+        onclick: function () { if (t.link) post({ cmd: t.cmd }); else selectTab(t.id); }
       }, [el('span', { html: ICONS[t.icon], style: 'display:contents' }), el('span', { class: 'lbl', text: t.short }), count]);
       // Bấm phải: menu của khu (Mở, Mở trên trình duyệt, Đánh dấu tất cả đã đọc). App vẽ menu ở
       // cửa sổ bật riêng (thanh điều hướng chỉ rộng 72 nên menu vẽ ở đây sẽ bị cắt).
       button.addEventListener('contextmenu', function (event) {
         event.preventDefault();
-        openMenuAt(event, { cmd: 'navMenu', tab: t.id });
+        if (!t.link) openMenuAt(event, { cmd: 'navMenu', tab: t.id });
       });
       navButtons[t.id] = { button: button, count: count, index: index };
       box.appendChild(button);
     });
     box.addEventListener('keydown', function (event) {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-      var list = visibleTabs();
+      var list = railItems();
       var index = -1;
       list.forEach(function (t, i) { if (navButtons[t.id].button === document.activeElement) index = i; });
       if (index < 0) return;
@@ -633,16 +643,16 @@
   function renderRail() {
     var linked = state.linked;
     visibleTabs();
-    TABS.forEach(function (t, i) {
+    TABS.concat(LINKS).forEach(function (t, i) {
       var parts = navButtons[t.id];
-      var shown = t.id !== 'assistant' || assistantOn();
+      var shown = t.link ? linkOn(t) : (t.id !== 'assistant' || assistantOn());
       parts.button.hidden = !shown;
       if (!shown) return;
-      var selected = t.id === tab && !showSettings;
-      var unread = linked ? unreadFor(t) : 0;
-      parts.button.setAttribute('aria-selected', String(selected));
-      parts.button.tabIndex = selected ? 0 : -1;
-      var hint = t.full + (unread > 0 ? ' · ' + unread + ' chưa đọc' : '') + ' (Alt+' + (i + 1) + ')';
+      var selected = !t.link && t.id === tab && !showSettings;
+      var unread = linked && !t.link ? unreadFor(t) : 0;
+      if (!t.link) parts.button.setAttribute('aria-selected', String(selected));
+      parts.button.tabIndex = t.link ? -1 : (selected ? 0 : -1);
+      var hint = t.link ? t.full + ' (cửa sổ riêng)' : t.full + (unread > 0 ? ' · ' + unread + ' chưa đọc' : '') + ' (Alt+' + (i + 1) + ')';
       parts.button.title = hint;
       parts.button.setAttribute('aria-label', hint);
       parts.count.hidden = !(unread > 0);
@@ -1466,7 +1476,7 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true },
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true },
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },

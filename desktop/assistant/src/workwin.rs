@@ -49,6 +49,9 @@ pub fn page_url(base: &str, path: &str) -> Option<String> {
 /// Tiêu đề cửa sổ cho một trang: (tên chính, tên phụ). Chi tiết công việc: "Công việc"; trang xử lý hồ sơ/phân hệ: loại của thông báo (Quy trình,
 /// Nhân sự, Công văn...) kèm "Thông báo".
 pub fn titles(path: &str) -> (&'static str, &'static str) {
+    if is_documents_page(path) {
+        return ("Tài liệu", "Hồ sơ & Tài liệu");
+    }
     if work_id_of_path(path).is_some() {
         return ("Công việc", "Chi tiết công việc");
     }
@@ -56,6 +59,24 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
         return ("Dự án", "Trang dự án");
     }
     (route::kind_of(&route::browser_link(path)).1, "Thông báo")
+}
+
+/// Trang Hồ sơ & Tài liệu (Tài liệu công ty, Kho NAS) mở ở cửa sổ riêng bằng mục "Tài liệu" của thanh điều hướng. Khoá cửa sổ cố định nên bấm lại là
+/// đưa cửa sổ đang mở lên, không mở trùng. Trang tự chọn Kho NAS khi có (không `#`), quyền xem/ghi do máy chủ kiểm theo tài khoản như web.
+pub const DOCUMENTS_PAGE: &str = "/modules/shared?desktop=1";
+
+/// Địa chỉ THẬT mà cửa sổ Tài liệu nạp: một đường dẫn JSON cùng gốc ERP (cần đăng nhập) để script `ui/explorer.js` thay bằng giao diện Explorer ngay trong
+/// WebView, nên không cần trang web mới (không deploy). Khoá cửa sổ vẫn là `DOCUMENTS_PAGE`.
+pub const EXPLORER_PAGE: &str = "/api/auth/v1/me?assistant=explorer";
+
+/// Đường dẫn mà cửa sổ khoá `key` nạp: cửa sổ Tài liệu nạp `EXPLORER_PAGE`, còn lại đúng khoá.
+pub fn load_path(key: &str) -> &str {
+    if is_documents_page(key) { EXPLORER_PAGE } else { key }
+}
+
+pub fn is_documents_page(path: &str) -> bool {
+    let before = path.split('#').next().unwrap_or("");
+    before.split('?').next().unwrap_or("").trim_end_matches('/') == "/modules/shared"
 }
 
 /// Trang dự án thật của web (`/modules/workspace?project=<id>#projects/project/<id>`): chuyển tiếp từ chi tiết công việc (`open-in-window`).
@@ -291,6 +312,21 @@ mod tests {
         assert_eq!(uncascade(cascade(base, 2, 1.0, work), 2, 1.0), base, "nhớ chỗ gốc, không nhớ phần dịch");
         // Quay vòng sau MAX_WINDOWS bậc.
         assert_eq!(cascade(base, MAX_WINDOWS, 1.0, work), base);
+    }
+
+    #[test]
+    fn trang_tai_lieu_co_khoa_va_tieu_de_rieng() {
+        assert!(is_documents_page(DOCUMENTS_PAGE));
+        assert!(is_documents_page("/modules/shared#nas"));
+        assert!(is_documents_page("/modules/shared/?desktop=1#library/abc"));
+        assert!(!is_documents_page("/modules/sharedx"));
+        assert!(!is_documents_page("/modules/hrm?desktop=1"));
+        assert_eq!(titles(DOCUMENTS_PAGE), ("Tài liệu", "Hồ sơ & Tài liệu"));
+        assert!(page_url("https://erp.svndts.com", DOCUMENTS_PAGE).is_some());
+        assert_eq!(load_path(DOCUMENTS_PAGE), EXPLORER_PAGE);
+        assert_eq!(load_path("/modules/hrm?x=1&desktop=1"), "/modules/hrm?x=1&desktop=1");
+        assert!(page_url("https://erp.svndts.com", EXPLORER_PAGE).is_some());
+        assert_eq!(route::embed_path("/modules/shared").as_deref(), Some(DOCUMENTS_PAGE), "khoá cửa sổ trùng đường dẫn nhúng chuẩn hoá");
     }
 
     #[test]

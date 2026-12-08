@@ -313,6 +313,11 @@ pub enum BridgeMessage {
     DocDrag { payload: Option<String> },
     /// Trang chat báo tenant có phân hệ Trợ lý hay không (`{type:'assistant', available}`): app hiện/ẩn tab Trợ lý AI.
     Assistant { available: bool },
+    /// Báo người này có phân hệ Tài liệu (Hồ sơ & Tài liệu, Kho NAS) hay không (`{type:'documents', available}`): app hiện/ẩn mục "Tài liệu". Do script app chèn vào
+    /// trang chat (`ui/chat-inject.js`) gửi, KHÔNG phải trang web: nên không cần deploy web.
+    Documents { available: bool },
+    /// Họp bằng link dùng được hay không (`{type:'meetings', available}`, cũng do `ui/chat-inject.js` gửi): app hiện/ẩn mục "Họp" ở thanh điều hướng trái.
+    Meetings { available: bool },
     /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
     Call { state: CallBridgeState, from: Option<String> },
     /// Trang ghi một dòng chẩn đoán vào nhật ký của app (xem trước tệp lỗi, kéo thả...): đã bỏ ký tự điều khiển, cắt 300 ký tự. Trang
@@ -393,6 +398,8 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
         },
         "back" => BridgeMessage::Back,
         "assistant" => BridgeMessage::Assistant { available: object.get("available")?.as_bool()? },
+        "documents" => BridgeMessage::Documents { available: object.get("available")?.as_bool()? },
+        "meetings" => BridgeMessage::Meetings { available: object.get("available")?.as_bool()? },
         "work-detail" => BridgeMessage::WorkDetail {
             work_item_id: match object.get("workItemId") {
                 None | Some(Value::Null) => None,
@@ -1015,6 +1022,13 @@ mod tests {
         assert_eq!(ChatTab::Assistant.category(), None);
         assert_eq!(parse_bridge(r#"{"type":"assistant","available":true}"#), Some(BridgeMessage::Assistant { available: true }));
         assert_eq!(parse_bridge(r#"{"type":"assistant"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"documents","available":true}"#), Some(BridgeMessage::Documents { available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"documents","available":false}"#), Some(BridgeMessage::Documents { available: false }));
+        assert_eq!(parse_bridge(r#"{"type":"documents"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"meetings","available":true}"#), Some(BridgeMessage::Meetings { available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"meetings"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"meetings","available":1}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"documents","available":"yes"}"#), None);
         assert_eq!(
             parse_bridge(r#"{"type":"active","tab":"assistant","conversation":"c-1","visible":true}"#),
             Some(BridgeMessage::Active { target: ChatTarget::tab(ChatTab::Assistant), visible: true })
