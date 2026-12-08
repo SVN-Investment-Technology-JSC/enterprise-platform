@@ -8,6 +8,7 @@ import {
   useMemo,
   useState,
   type ComponentType,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -86,7 +87,33 @@ function writeCachedManifest(manifest: BrandSlotManifestResponse): void {
   }
 }
 
-const NO_INHERITED_STROKE = { stroke: 'none' } as const;
+// Thuộc tính trình bày ở thẻ gốc <svg> của icon thương hiệu. CSS của lớp bọc (vd. `.icon { stroke: currentcolor; stroke-width: 2 }`
+// viết cho icon lucide) thắng thuộc tính SVG và chảy xuống mọi hình không tự khai báo nét, biến viền mảnh trong SVG thành viền đậm
+// màu chữ. Chép các thuộc tính này vào `style` (thắng CSS lớp) để icon luôn vẽ đúng như file SVG.
+const ROOT_PRESENTATION_ATTRS = [
+  'fill',
+  'fillOpacity',
+  'fillRule',
+  'stroke',
+  'strokeWidth',
+  'strokeOpacity',
+  'strokeLinecap',
+  'strokeLinejoin',
+  'strokeMiterlimit',
+  'strokeDasharray',
+  'strokeDashoffset',
+] as const;
+
+export function brandRootStyle(rootAttrs: Record<string, string>): CSSProperties {
+  const style: Record<string, string> = {};
+  for (const name of ROOT_PRESENTATION_ATTRS) {
+    const value = rootAttrs[name];
+    if (value !== undefined) style[name] = value;
+  }
+  // Như SVG đứng riêng: gốc không khai báo `stroke` thì không có nét, không nhận nét từ CSS lớp bọc.
+  if (style['stroke'] === undefined) style['stroke'] = 'none';
+  return style as CSSProperties;
+}
 
 function toReactSvgAttrs(attrs: Record<string, string>): Record<string, string> {
   const result: Record<string, string> = {};
@@ -261,10 +288,7 @@ export function AppIcon({
         width={size}
         {...rootAttrs}
         className={mergedClassName}
-        // Icon thương hiệu là SVG nhúng thẳng vào trang, nên CSS của lớp bọc (vd. `.icon { stroke: currentcolor }` dành cho
-        // icon lucide) chảy xuống mọi hình không tự khai báo nét và thành viền đậm quanh icon. Như SVG đứng riêng, hình
-        // không khai báo `stroke` thì không có nét; hình nào cần nét đã tự ghi `stroke` trên chính nó.
-        style={rootAttrs.stroke === undefined ? NO_INHERITED_STROKE : undefined}
+        style={brandRootStyle(rootAttrs)}
       >
         {model.defs.length > 0 ? (
           <defs>

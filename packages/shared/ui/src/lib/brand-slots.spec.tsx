@@ -4,6 +4,7 @@ import {
   AppIcon,
   BRAND_SLOTS_CACHE_KEY,
   BrandSlotProvider,
+  brandRootStyle,
   notifyBrandSlotsChanged,
   useBrandSlot,
   type AppIconFallbackProps,
@@ -212,6 +213,7 @@ describe('brand-slots', () => {
     expect(svgEl?.getAttribute('aria-hidden')).toBeNull();
     // Không thừa hưởng nét `stroke` từ CSS của lớp bọc (nguồn gốc viền đen quanh icon).
     expect((svgEl as SVGElement).style.stroke).toBe('none');
+    expect((svgEl as SVGElement).style.strokeWidth).toBe('2');
     expect(svgEl?.querySelector('defs linearGradient#grad-1')).toBeTruthy();
     expect(svgEl?.querySelector('g[fill-opacity="0.9"] path')).toBeTruthy();
   });
@@ -336,5 +338,29 @@ describe('brand-slots', () => {
     await waitFor(() => {
       expect(screen.getByTestId('slot-probe').getAttribute('data-icon-id')).toBe('logo-updated');
     });
+  });
+});
+
+describe('brandRootStyle', () => {
+  it('giữ nét mảnh khai báo ở gốc SVG (shell.home) để CSS lớp bọc không đè thành viền đậm', () => {
+    expect(
+      brandRootStyle({
+        fill: 'none',
+        stroke: '#c6e5f5',
+        strokeWidth: '0.643',
+        strokeLinecap: 'butt',
+        strokeLinejoin: 'miter',
+      }),
+    ).toEqual({
+      fill: 'none',
+      stroke: '#c6e5f5',
+      strokeWidth: '0.643',
+      strokeLinecap: 'butt',
+      strokeLinejoin: 'miter',
+    });
+  });
+
+  it('gốc không có stroke thì không nhận nét từ CSS lớp bọc', () => {
+    expect(brandRootStyle({ fill: 'none' })).toEqual({ fill: 'none', stroke: 'none' });
   });
 });
