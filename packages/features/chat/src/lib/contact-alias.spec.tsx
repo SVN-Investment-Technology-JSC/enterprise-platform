@@ -5,6 +5,7 @@ import { chatAliasApi } from './chat-alias-api';
 import { resetAliasesForTest, saveAlias } from './contact-aliases';
 import { ConversationList } from './conversation-list';
 import { DirectAliasControls } from './direct-alias-controls';
+import { buildGroup as mockBuildGroup } from './work-inbox-groups';
 import { WorkInboxList } from './work-inbox-list';
 import type { WorkInboxItem } from './work-chat-types';
 
@@ -27,6 +28,13 @@ jest.mock('./work-chat-api', () => ({
         (item) => !needle || fold(`${item.alias ?? ''} ${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle),
       );
       return { items, hasMore: false, nextBefore: null, total: items.length, page: 1, pageCount: 1, pageSize: query.limit };
+    },
+    inboxGroups: async (query: { q?: string; limit: number }) => {
+      const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+      const needle = fold((query.q ?? '').trim());
+      const items = mockWorkItems.filter((item) => !needle || fold(`${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle));
+      const groups = items.map((item) => mockBuildGroup({ projectId: item.projectId, projectCode: item.projectCode, projectName: item.projectName }, [item])).filter((group) => group !== null);
+      return { groups, hasMore: false, total: groups.length, channelTotal: items.length, page: 1, pageCount: 1, pageSize: query.limit };
     },
     inboxProjects: async () => [],
   },
@@ -222,12 +230,14 @@ describe('Trao đổi công việc không có tên gợi nhớ', () => {
   it('dù dữ liệu cũ còn alias vẫn hiện tên công việc thật, không hiện alias', async () => {
     mockWorkItems = [work({ alias: 'Vé bay Hà Nội' })];
     render(<WorkInboxList />);
+    fireEvent.click((await screen.findByText(/DA-1 ·/)).closest('button') as HTMLElement);
     expect(await screen.findByText('CV045 · Thanh toán vé máy bay')).toBeTruthy();
     expect(screen.queryByText('Vé bay Hà Nội')).toBeNull();
   });
 
   it('menu không có Đổi tên gợi nhớ', async () => {
     render(<WorkInboxList />);
+    fireEvent.click((await screen.findByText(/DA-1 ·/)).closest('button') as HTMLElement);
     fireEvent.contextMenu((await screen.findByText('CV045 · Thanh toán vé máy bay')).closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
     expect(screen.queryByRole('menuitem', { name: 'Đổi tên gợi nhớ' })).toBeNull();
     expect(screen.getByRole('menuitem', { name: 'Xem chi tiết' })).toBeTruthy();

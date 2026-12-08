@@ -5,6 +5,7 @@ import { OrgPeopleTree } from '@enterprise-platform/shared-ui';
 import { Check, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { matchesPerson } from './chat-model';
+import { rankByName } from './name-rank';
 import styles from './chat.module.scss';
 import { ensureOrganization, useOrganizationIndex } from './people-directory';
 import { UserAvatar } from './user-avatar';
@@ -75,7 +76,7 @@ export function MemberPicker({
   const { index, status } = useOrganizationIndex(mode === 'unit', omit);
 
   const visible = useMemo(
-    () => people.filter((person) => person.id.toLowerCase() !== myId && matchesPerson(person, query)),
+    () => rankByName(people.filter((person) => person.id.toLowerCase() !== myId && matchesPerson(person, query)), query, (person) => [person.fullName]),
     [people, myId, query],
   );
 

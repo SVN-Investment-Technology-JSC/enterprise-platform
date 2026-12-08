@@ -3929,3 +3929,46 @@ div.sharedRow {
     overflow-wrap: anywhere;
   }
 }
+
+/* Tab "Dự án & Công việc" gom theo dự án: dòng dự án + các trao đổi con thụt vào. */
+.workGroup {
+  display: flex;
+  flex-direction: column;
+}
+.workGroupHead {
+  font-weight: 500;
+}
+.workGroupIcon {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+}
+.workGroupChevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: $muted;
+}
+.workGroupBody {
+  margin-left: 14px;
+  padding-left: 6px;
+  border-left: 2px solid #e3e7ec;
+}
+.workChild {
+  font-size: calc(1em - 0.5px);
+}
+.workGroupMore {
+  margin: 2px 0 6px 8px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: $accent-strong;
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}

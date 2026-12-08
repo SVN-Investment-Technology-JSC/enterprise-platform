@@ -512,6 +512,16 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   xoá đăng ký phía máy chủ `DELETE /api/platform/v1/push/subscription` rồi huỷ ở trình duyệt; `syncPushSubscription` không đăng ký lại).
   Trạng thái `other`/`gone` hoặc không có dấu thì bỏ cờ, lần mở trang sau Web Push đăng ký lại như cũ. Không đụng app mobile (FCM).
 
+### 5l. Tab "Dự án & Công việc" gom theo dự án; ô tìm; tên gợi nhớ (web chung với trợ lý)
+
+Trang `/desktop/chat` dùng chung component với web nên mọi thay đổi dưới đây tự có trong trợ lý sau khi deploy web (không cần phát hành lại `.exe`).
+
+- **Gom theo dự án**: mỗi dự án MỘT dòng (mặc định thu gọn); các chat công việc con và "Trao đổi chung" nằm trong, bấm dòng dự án để bung/thu (tìm kiếm tự bung; mở một kênh thì dự án chứa nó tự bung). Tin mới ở công việc con làm dòng dự án in đậm, kèm tổng chưa đọc (kênh tắt thông báo chỉ tính tin nhắc đích danh), xem trước "CV…: người gửi: nội dung". Mỗi công việc con giữ số chưa đọc riêng và nút ↗ chi tiết (5k); đọc một kênh thì tổng dự án giảm theo. Menu dòng dự án: "Xem chi tiết dự án", "Đánh dấu đã đọc cả dự án".
+- **API**: `GET /api/workspace/v1/chat-inbox/groups?page&limit(<=50, mặc định 20 dự án)&q&filter=all|unread|mentions&projectId` → `{ groups[{projectId, projectCode, projectName, lastMessageAt, lastMessage, lastChannel, unread, unreadMentions, markedUnread, muted, pinnedAt, channelCount, general, items[]}], hasMore, total, channelTotal, page, pageCount, pageSize }`. Các route `chat-inbox/*` cũ giữ nguyên.
+- **Ô tìm** (chat nội bộ, dự án & công việc, tìm tin trong cuộc): có nút X "Xoá tìm kiếm" khi có chữ (trả focus về ô); Esc xoá chữ trước, ô trống thì Esc đi tiếp.
+- **Xếp hạng tìm theo tên**: ưu tiên TÊN GỌI (từ cuối của họ tên): từ cuối khớp/bắt đầu bằng từ khoá > đầu từ khác > khớp giữa; khớp đúng dấu trên khớp bỏ dấu; cùng hạng giữ thứ tự tin mới nhất (`name-rank.ts`).
+- **Tên gợi nhớ**: nguồn duy nhất là máy chủ (`/api/platform/v1/chat/aliases`), kho chung `contact-aliases.ts`, làm mới qua `prefs.changed`, khi có lại kết nối và khi tab hiện lại; thông báo/toast chat 1-1 dùng cùng hàm `resolvePersonName`.
+
 ### 5k. Chi tiết công việc trong cửa sổ riêng khi bấm nút ở một cuộc chat công việc (web)
 
 - Trang **`/modules/workspace/desktop/cong-viec/<workItemId>`** (thuộc app `workspace-web` của module Dự án & Công việc, basePath

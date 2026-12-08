@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
-import { AtSign, BellOff, CheckCheck, Pin, Search, UsersRound } from 'lucide-react';
+import { AtSign, BellOff, CheckCheck, Pin, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState } from 'react';
 import { chatApi } from './chat-api';
@@ -14,6 +14,8 @@ import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conv
 import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
 import { useDraftTexts } from './chat-draft-react';
 import { ConversationRow } from './conversation-row';
+import { ChatSearchBox } from './chat-search-box';
+import { rankByName } from './name-rank';
 import { AliasDialog } from './alias-dialog';
 import { MeetingButton } from './call/meeting-dialog';
 import { directDisplayName, matchesAlias, saveAlias, useContactAliases } from './contact-aliases';
@@ -59,19 +61,24 @@ export function ConversationList({
       : (conversation.title ?? CHAT_COMPANY_TITLE);
 
   // Tìm theo cả tên gợi nhớ lẫn tên thật.
-  const visibleConversations = conversations.filter((conversation) => {
+  const matchedConversations = conversations.filter((conversation) => {
     const needle = fold(query.trim());
     if (!needle) return true;
     if (fold(titleOf(conversation)).includes(needle)) return true;
     return conversation.kind === 'direct' && fold(nameOf(conversation.peerUserId ?? '')).includes(needle);
   });
+  // Khi tìm: TÊN GỌI (từ cuối của họ tên) lên trước; cùng hạng giữ thứ tự tin mới nhất.
+  const visibleConversations = rankByName(matchedConversations, query, (conversation) => [
+    titleOf(conversation),
+    conversation.kind === 'direct' ? nameOf(conversation.peerUserId ?? '') : null,
+  ]);
 
   // Người chưa có chat 1-1 với mình: theo tên (chưa có lượt chat nào để xếp; trực tuyến không làm đổi thứ tự).
   const others = useMemo(() => {
     const withDirect = new Set(
       conversations.filter((conversation) => conversation.kind === 'direct' && conversation.peerUserId).map((c) => (c.peerUserId as string).toLowerCase()),
     );
-    return people
+    const found = people
       .filter(
         (person) =>
           person.id.toLowerCase() !== myId &&
@@ -81,6 +88,7 @@ export function ConversationList({
       .sort((a, b) =>
         directDisplayName(aliases.get(a.id.toLowerCase()), a.fullName).localeCompare(directDisplayName(aliases.get(b.id.toLowerCase()), b.fullName), 'vi'),
       );
+    return rankByName(found, query, (person) => [directDisplayName(aliases.get(person.id.toLowerCase()), person.fullName), person.fullName]);
   }, [aliases, conversations, myId, people, query]);
 
   // Cuộc còn tin chưa đọc, tin nhắc tên chưa đọc, hoặc đang bị "đánh dấu chưa đọc" (kể cả cuộc tắt thông báo): đối tượng của "Đánh dấu đã đọc tất cả".
@@ -133,23 +141,7 @@ export function ConversationList({
   return (
     <aside className={styles.sidebar} aria-label="Cuộc trò chuyện">
       <div className={styles.sidebarTools}>
-        <label className={styles.search} data-chat-search="">
-          <Search aria-hidden="true" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              // Esc xoá ô tìm (cùng quy ước với ô tìm của trợ lý máy tính); ô trống thì để Esc đi tiếp.
-              if (event.key === 'Escape' && query) {
-                event.preventDefault();
-                event.stopPropagation();
-                setQuery('');
-              }
-            }}
-            placeholder="Tìm người hoặc nhóm..."
-            aria-label="Tìm người hoặc nhóm"
-          />
-        </label>
+        <ChatSearchBox value={query} onChange={setQuery} placeholder="Tìm người hoặc nhóm..." label="Tìm người hoặc nhóm" />
         <button
           type="button"
           className={styles.iconButton}

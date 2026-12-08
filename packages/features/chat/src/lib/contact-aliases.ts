@@ -23,10 +23,19 @@ function publish(next: AliasState): void {
   for (const listener of [...listeners]) listener();
 }
 
-/** Tải tên gợi nhớ nếu chưa có (hoặc `force`); nhiều nơi gọi cùng lúc chỉ tạo một lời gọi. Lỗi thì giữ bản cũ. */
+let reloadQueued = false;
+
+/**
+ * Tải tên gợi nhớ nếu chưa có (hoặc `force`); nhiều nơi gọi cùng lúc chỉ tạo một lời gọi. Lỗi thì giữ bản cũ.
+ * `force` khi đang có một lần tải dở: kết quả lần đó có thể đã cũ (máy chủ vừa đổi) nên xếp thêm MỘT lần tải nữa ngay sau đó.
+ */
 export function ensureAliases(force = false): Promise<void> {
   if (!force && state.loaded) return Promise.resolve();
-  loading ??= chatAliasApi
+  if (loading) {
+    if (force) reloadQueued = true;
+    return loading;
+  }
+  loading = chatAliasApi
     .list()
     .then((list) => {
       if (!Array.isArray(list?.aliases)) throw new Error('Danh sách tên gợi nhớ không hợp lệ.');
@@ -37,6 +46,10 @@ export function ensureAliases(force = false): Promise<void> {
     })
     .finally(() => {
       loading = undefined;
+      if (reloadQueued) {
+        reloadQueued = false;
+        void ensureAliases(true);
+      }
     });
   return loading;
 }
@@ -75,6 +88,19 @@ export function useContactAliases(): AliasState {
   return snapshot;
 }
 
+/**
+ * MỘT hàm giải tên cho mọi nơi hiện tên người trong chat 1-1 (danh sách, tiêu đề, toast/thông báo, tìm kiếm): tên gợi nhớ của
+ * mình nếu có, không thì tên thật. Nhận bảng tên (từ `useContactAliases` hoặc `getAliasSnapshot`) nên dùng được cả ngoài React.
+ */
+export function resolvePersonName(aliases: ReadonlyMap<string, string>, userId: string | null | undefined, realName: string): string {
+  return directDisplayName(userId ? aliases.get(userId.toLowerCase()) : null, realName);
+}
+
+/** Bảng tên gợi nhớ hiện tại, cho code không chạy trong React (thông báo, toast). */
+export function getAliasSnapshot(): ReadonlyMap<string, string> {
+  return state.byId;
+}
+
 /** Tên gợi nhớ của một người (null khi chưa đặt). */
 export function useContactAlias(userId: string | null | undefined): string | null {
   const { byId } = useContactAliases();
@@ -94,5 +120,6 @@ export function matchesAlias(alias: string | null | undefined, needle: string, f
 /** Dùng trong test để bắt đầu từ trạng thái đã biết. */
 export function resetAliasesForTest(aliases?: Readonly<Record<string, string>>): void {
   loading = undefined;
+  reloadQueued = false;
   publish(aliases ? { byId: new Map(Object.entries(aliases).map(([id, alias]) => [id.toLowerCase(), alias])), loaded: true } : EMPTY);
 }

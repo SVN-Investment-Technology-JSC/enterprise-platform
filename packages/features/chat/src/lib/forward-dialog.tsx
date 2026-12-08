@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { fold, matchesPerson } from './chat-model';
+import { rankByName } from './name-rank';
 import styles from './chat.module.scss';
 import { Shell } from './conversation-dialogs';
 import { ConversationAvatar } from './conversation-avatar';
@@ -65,18 +66,20 @@ export function ForwardDialog({
 
   const rows = useMemo(
     () =>
-      conversations
+      rankByName(conversations
         .map((conversation) => ({ conversation, title: conversationTitle(conversation, (id) => byId.get(id.toLowerCase())?.fullName ?? 'Người dùng') }))
-        .filter((row) => !needle || fold(row.title).includes(needle)),
-    [conversations, byId, needle],
+        .filter((row) => !needle || fold(row.title).includes(needle)), query, (row) => [row.title]),
+    [conversations, byId, needle, query],
   );
   const direct = useMemo(() => new Set(conversations.map((conversation) => conversation.peerUserId?.toLowerCase()).filter(Boolean)), [conversations]);
   const others = useMemo(
     () =>
       needle
-        ? people
-            .filter((person) => person.id.toLowerCase() !== myId && !direct.has(person.id.toLowerCase()) && matchesPerson(person, query.trim()))
-            .slice(0, MAX_PEOPLE_SHOWN)
+        ? rankByName(
+            people.filter((person) => person.id.toLowerCase() !== myId && !direct.has(person.id.toLowerCase()) && matchesPerson(person, query.trim())),
+            query,
+            (person) => [person.fullName],
+          ).slice(0, MAX_PEOPLE_SHOWN)
         : [],
     [people, direct, myId, needle, query],
   );

@@ -62,6 +62,43 @@ export interface WorkInboxPage {
   readonly pageSize?: number;
 }
 
+/** Một nhóm của hộp thư gom theo dự án (khớp `ChatInboxGroup` của `GET chat-inbox/groups`): một dòng cho mỗi dự án, kênh con nằm trong. */
+export interface WorkInboxGroup {
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  readonly lastMessageAt: string;
+  readonly lastMessage: WorkInboxItem['lastMessage'];
+  /** Kênh chứa tin mới nhất, để dòng dự án ghi "CV005: ...". */
+  readonly lastChannel: {
+    readonly kind: 'work_item' | 'project';
+    readonly workItemId: string;
+    readonly workItemCode: string;
+    readonly workItemTitle: string;
+  };
+  /** Tổng chưa đọc (kênh tắt thông báo chỉ tính tin nhắc đích danh). */
+  readonly unread: number;
+  readonly unreadMentions: number;
+  readonly markedUnread: boolean;
+  readonly muted: boolean;
+  readonly pinnedAt: string | null;
+  readonly channelCount: number;
+  /** "Trao đổi chung" của dự án; null nếu chưa có hoặc không khớp bộ lọc. */
+  readonly general: WorkInboxItem | null;
+  /** Kênh của các công việc con. */
+  readonly items: readonly WorkInboxItem[];
+}
+
+export interface WorkInboxGroupPage {
+  readonly groups: readonly WorkInboxGroup[];
+  readonly hasMore: boolean;
+  readonly total: number;
+  readonly channelTotal: number;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly pageSize: number;
+}
+
 /** Lọc nhanh của tab: tất cả, chỉ kênh còn chưa đọc, chỉ kênh có người nhắc tên mình (khớp `ChatInboxFilter`). */
 export type WorkInboxFilter = 'all' | 'unread' | 'mentions';
 

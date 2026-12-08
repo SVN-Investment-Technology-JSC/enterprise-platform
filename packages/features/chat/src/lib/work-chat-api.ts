@@ -6,6 +6,7 @@ import type {
   WorkChatPin,
   WorkChatSearchPage,
   WorkChatThread,
+  WorkInboxGroupPage,
   WorkInboxPage,
   WorkInboxPageQuery,
   WorkInboxProject,
@@ -43,6 +44,14 @@ export const workChatApi = {
     if (query.filter && query.filter !== 'all') params.set('filter', query.filter);
     if (query.projectId) params.set('projectId', query.projectId);
     return request<WorkInboxPage>(`${ROOT}/chat-inbox?${params.toString()}`);
+  },
+  /** Hộp thư GOM THEO DỰ ÁN (tab "Dự án & Công việc"): mỗi dự án một nhóm, kênh chung và kênh công việc con nằm trong; phân trang theo dự án. */
+  inboxGroups: (query: WorkInboxPageQuery) => {
+    const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit) });
+    if (query.q?.trim()) params.set('q', query.q.trim());
+    if (query.filter && query.filter !== 'all') params.set('filter', query.filter);
+    if (query.projectId) params.set('projectId', query.projectId);
+    return request<WorkInboxGroupPage>(`${ROOT}/chat-inbox/groups?${params.toString()}`);
   },
   /** Dự án có trao đổi trong hộp thư của mình (ô lọc theo dự án). */
   inboxProjects: async () => (await request<{ projects: readonly WorkInboxProject[] }>(`${ROOT}/chat-inbox/projects`))?.projects ?? [],
