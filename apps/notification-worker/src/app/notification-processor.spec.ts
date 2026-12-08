@@ -85,6 +85,7 @@ function runtime(): NotificationTenantRuntime {
         toastEnabled: false,
       })),
       withdrawByMessage: jest.fn(async () => ({ withdrawn: 1, redacted: 0, users: 1 })),
+      resolveByEntity: jest.fn(async () => ({ removed: 2, users: 2 })),
     },
     relay: { flush: jest.fn(async () => 1) },
   };
@@ -347,6 +348,105 @@ describe('NotificationProcessor', () => {
         processor.handle({ ...broken, payload: { ...(broken.payload as Record<string, unknown>), eventId: 'không-phải-uuid' } }),
       ).rejects.toBeInstanceOf(PermanentMessageError);
       expect(tenant.store.process).not.toHaveBeenCalled();
+    });
+  });
+  describe('việc đã xong: đóng thông báo cần xử lý', () => {
+    const approvedRequest = (status = 'APPROVED'): IntegrationEventEnvelope => ({
+      ...event,
+      id: '10000000-0000-4000-8000-000000000030',
+      type: 'hrm.request.status-changed',
+      source: 'hrm',
+      payload: { requestId: '50000000-0000-4000-8000-000000000001', requestKind: 'LEAVE', status },
+    });
+
+    it('đơn đã duyệt: xoá thông báo cần duyệt của đơn (mọi người nhận) trước, theo mốc sự kiện, rồi sự kiện đi tiếp qua chính sách', async () => {
+      const tenant = runtime();
+      const resultPolicy: NotificationPolicy = {
+        eventType: 'hrm.request.status-changed',
+        version: 1,
+        module: 'hrm',
+        category: 'request-status',
+        priority: 'actionable',
+        recipients: { kind: 'payload', fields: ['requesterUserId'] },
+        template: () => ({ title: 'Trạng thái yêu cầu đã thay đổi', body: 'Đơn của bạn đã được phê duyệt.', sourceType: 'hrm_request', sourceId: 'r:1' }),
+      };
+      const processor = new NotificationProcessor({ resolve: jest.fn(async () => tenant) }, new NotificationPolicyRegistry([resultPolicy]));
+      const approved = approvedRequest();
+      await expect(
+        processor.handle({ ...approved, payload: { ...(approved.payload as Record<string, unknown>), requesterUserId: '10000000-0000-4000-8000-000000000003' } }),
+      ).resolves.toEqual({ status: 'processed', recipients: 1, mutations: 3 });
+      expect(tenant.store.resolveByEntity).toHaveBeenCalledTimes(1);
+      expect(tenant.store.resolveByEntity).toHaveBeenCalledWith(event.tenantId, {
+        module: 'hrm',
+        entity: 'hrm_request',
+        entityId: '50000000-0000-4000-8000-000000000001',
+        notAfter: event.occurredAt,
+      });
+      expect(tenant.store.process).toHaveBeenCalledTimes(1);
+      expect(jest.mocked(tenant.store.resolveByEntity).mock.invocationCallOrder[0]).toBeLessThan(
+        jest.mocked(tenant.store.process).mock.invocationCallOrder[0],
+      );
+      expect(tenant.relay.flush).toHaveBeenCalled();
+    });
+
+    it('đơn chỉ đổi sang trạng thái chưa xong (chờ duyệt) thì không xoá gì', async () => {
+      const tenant = runtime();
+      const processor = new NotificationProcessor({ resolve: jest.fn(async () => tenant) }, new NotificationPolicyRegistry([]));
+      await expect(processor.handle(approvedRequest('PENDING'))).resolves.toEqual({ status: 'ignored', recipients: 0, mutations: 0 });
+      expect(tenant.store.resolveByEntity).not.toHaveBeenCalled();
+    });
+
+    it('sự kiện sang lượt mới giữ thông báo của chính nó (keepCurrentEvent → exceptEventId)', async () => {
+      const tenant = runtime();
+      const processor = new NotificationProcessor({ resolve: jest.fn(async () => tenant) }, new NotificationPolicyRegistry([]));
+      const turn: IntegrationEventEnvelope = {
+        ...event,
+        id: '10000000-0000-4000-8000-000000000031',
+        type: 'procedure.assignment.created',
+        source: 'procedure-engine',
+        payload: { instanceId: '60000000-0000-4000-8000-000000000001', stepInstanceId: 'step-2' },
+      };
+      await expect(processor.handle(turn)).resolves.toEqual({ status: 'processed', recipients: 0, mutations: 2 });
+      expect(tenant.store.resolveByEntity).toHaveBeenCalledWith(event.tenantId, {
+        module: 'procedure',
+        entity: 'procedure_instance',
+        entityId: '60000000-0000-4000-8000-000000000001',
+        exceptEventId: turn.id,
+        notAfter: event.occurredAt,
+      });
+    });
+
+    it('hồ sơ kết thúc: chỉ xoá (không có chính sách trong sổ này), nhận lại sự kiện vẫn êm khi không còn gì để xoá', async () => {
+      const tenant = runtime();
+      jest.mocked(tenant.store.resolveByEntity).mockResolvedValue({ removed: 0, users: 0 });
+      const processor = new NotificationProcessor({ resolve: jest.fn(async () => tenant) }, new NotificationPolicyRegistry([]));
+      const done: IntegrationEventEnvelope = {
+        ...event,
+        type: 'procedure.instance.completed',
+        source: 'procedure-engine',
+        payload: { instanceId: '60000000-0000-4000-8000-000000000001', status: 'completed' },
+      };
+      await expect(processor.handle(done)).resolves.toEqual({ status: 'ignored', recipients: 0, mutations: 0 });
+      expect(tenant.store.resolveByEntity).toHaveBeenCalledTimes(1);
+      expect(tenant.relay.flush).toHaveBeenCalled();
+    });
+
+    it('payload thiếu id bản ghi thì bỏ qua; lỗi DB thì ném ra để thử lại; tenant ngừng hoạt động thì báo tenant-inactive', async () => {
+      const tenant = runtime();
+      const processor = new NotificationProcessor({ resolve: jest.fn(async () => tenant) }, new NotificationPolicyRegistry([]));
+      const noId: IntegrationEventEnvelope = { ...event, type: 'workspace.work-item.completed', source: 'workspace', payload: {} };
+      await expect(processor.handle(noId)).resolves.toEqual({ status: 'ignored', recipients: 0, mutations: 0 });
+      expect(tenant.store.resolveByEntity).not.toHaveBeenCalled();
+
+      jest.mocked(tenant.store.resolveByEntity).mockRejectedValue(new Error('connection reset'));
+      await expect(processor.handle({ ...noId, payload: { workItemId: 'wi-1' } })).rejects.toThrow('connection reset');
+
+      const inactive = new NotificationProcessor({ resolve: jest.fn(async () => undefined) }, new NotificationPolicyRegistry([]));
+      await expect(inactive.handle({ ...noId, payload: { workItemId: 'wi-1' } })).resolves.toEqual({
+        status: 'tenant-inactive',
+        recipients: 0,
+        mutations: 0,
+      });
     });
   });
 });

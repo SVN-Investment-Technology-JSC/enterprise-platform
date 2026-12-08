@@ -8,8 +8,10 @@ import {
 } from '@enterprise-platform/adapter-events';
 import {
   DEFAULT_NOTIFICATION_POLICIES,
+  DEFAULT_NOTIFICATION_RESOLUTIONS,
   DEFAULT_NOTIFICATION_WITHDRAWALS,
   NotificationPolicyRegistry,
+  NotificationResolutionRegistry,
   NotificationWithdrawalRegistry,
 } from '@enterprise-platform/module-notifications';
 import { NotificationProcessor } from './app/notification-processor';
@@ -53,14 +55,16 @@ const processor = new NotificationProcessor(
   runtimes,
   policies,
   new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS),
+  new NotificationResolutionRegistry(DEFAULT_NOTIFICATION_RESOLUTIONS),
 );
 const consumer = new RabbitMqConsumer(rabbitUrl, {
   queue: 'notifications.domain.v1',
-  // Sự kiện tạo thông báo và sự kiện gỡ nội dung (tin bị thu hồi) cùng một hàng đợi.
+  // Sự kiện tạo thông báo, sự kiện gỡ nội dung (tin bị thu hồi) và sự kiện đóng thông báo cần xử lý (việc đã xong) cùng một hàng đợi.
   bindings: [
     ...new Set([
       ...DEFAULT_NOTIFICATION_POLICIES.map((item) => item.eventType),
       ...DEFAULT_NOTIFICATION_WITHDRAWALS.map((item) => item.eventType),
+      ...DEFAULT_NOTIFICATION_RESOLUTIONS.map((item) => item.eventType),
     ]),
   ],
   prefetch: Number(process.env.NOTIFICATION_CONSUMER_PREFETCH ?? 16),

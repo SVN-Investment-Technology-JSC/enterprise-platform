@@ -183,6 +183,16 @@ export interface NotificationSummary {
   readonly lastSequence: number;
 }
 
+/**
+ * Dữ liệu của sự kiện `notification.summary-updated`. `removedNotificationIds` (có khi thông báo bị XOÁ khỏi danh sách vì việc đã
+ * xong, xem `NotificationResolutionRule`) là id các thông báo vừa mất của người nhận này: máy khách gỡ đúng các dòng đó và số
+ * chưa đọc lấy từ `summary`. Vắng mặt khi sự kiện chỉ đổi số đếm (đọc hết, hết hạn).
+ */
+export interface NotificationSummaryUpdatedData {
+  readonly summary: NotificationSummary;
+  readonly removedNotificationIds?: readonly string[];
+}
+
 export interface NotificationSyncResult {
   readonly resetRequired: boolean;
   readonly events: readonly RealtimeEventEnvelope[];

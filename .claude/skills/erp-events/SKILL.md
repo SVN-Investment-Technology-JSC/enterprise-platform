@@ -65,6 +65,19 @@ tượng, `payload` là cả envelope dạng JSON. Mẫu ghi: hàm `writeOutbox`
 - Dữ liệu sai vĩnh viễn thì ném `PermanentMessageError` (vào dead letter ngay); lỗi tạm thời thì ném
   `TransientConsumerError` (`packages/adapters/events`).
 
+## Thông báo "cần xử lý" phải tự biến mất khi việc xong
+
+Thông báo bắt người nhận làm một việc (duyệt đơn, đến lượt xử lý hồ sơ, nhận công việc) mà người đó có thể làm bằng đường khác
+không qua chuông, nên không được để nằm mãi. Khi thêm chính sách thông báo loại này trong `notification-catalog.ts`:
+
+1. Gắn dấu vào `data` của template: `pendingAction(entity, entityId, kind, event.id)` (`entity` là loại bản ghi như
+   `hrm_request`, `procedure_instance`, `workspace_work_item`; `kind` là loại việc).
+2. Thêm luật vào `DEFAULT_NOTIFICATION_RESOLUTIONS` cho sự kiện báo việc đã xong (duyệt, từ chối, huỷ, hoàn thành, sang lượt
+   khác). Worker xoá thông báo có dấu đó của MỌI người nhận; web và trợ lý máy tính nhận id đã xoá trong
+   `notification.summary-updated` (`removedNotificationIds`).
+3. Thông báo kết quả cho người nộp ("đã được duyệt") thì không gắn dấu: chúng được giữ lại.
+4. Việc xong mà chưa có sự kiện thì phát sự kiện mới theo mục trên (vd. `workspace.work-item.cancelled`), không quét bảng định kỳ.
+
 ## Những chỗ đặc biệt đang có
 
 - Trigger SQL của core và HRM tự ghi outbox mà không có `occurredAt`/`tenantId`; relay bù hai trường này

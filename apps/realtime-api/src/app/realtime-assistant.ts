@@ -64,6 +64,16 @@ export function bellNotice(record: Partial<NotificationRecord>, occurredAt: stri
 
 export const ASSISTANT_NOTICE_EVENT = 'assistant.notice';
 export const ASSISTANT_REVOKED_EVENT = 'assistant.revoked';
+/**
+ * Thông báo chuông bị XOÁ vì việc đã xong (đơn đã duyệt, hồ sơ kết thúc, công việc hoàn thành...): app gỡ các mục có `id` này khỏi
+ * danh sách và kho cục bộ. Dữ liệu: `{ ids: string[], occurredAt }`, `ids` là `Notice.id` (cùng id đã giao bằng `assistant.notice`).
+ */
+export const ASSISTANT_NOTICE_REMOVED_EVENT = 'assistant.notice.removed';
+
+export interface AssistantNoticeRemoval {
+  readonly ids: readonly string[];
+  readonly occurredAt: string;
+}
 
 /** Mọi socket trợ lý của một người (nhận thông báo). Tách hẳn khỏi phòng của web. */
 export function assistantRoom(tenantId: string, userId: string): string {
@@ -112,6 +122,23 @@ export function draftsFromBell(event: IntegrationEventEnvelope): DraftFor[] {
   if (!record) return [];
   const notice = bellNotice(record, typeof envelope.occurredAt === 'string' ? envelope.occurredAt : event.occurredAt);
   return notice ? [{ userId: envelope.userId.toLowerCase(), notice }] : [];
+}
+
+/** Mã thông báo chuông (`notification_schema.notifications.id`) bị xoá khỏi chuông: `notification.summary-updated` kèm `removedNotificationIds`. */
+export interface BellRemoval {
+  readonly userId: string;
+  /** Id gốc của chuông (khớp `desktop_notices.source_id`). */
+  readonly sourceIds: readonly string[];
+}
+
+export function removalsFromBell(event: IntegrationEventEnvelope): BellRemoval | undefined {
+  const envelope = event.payload as { event?: unknown; userId?: unknown; data?: unknown } | null;
+  if (!envelope || envelope.event !== 'notification.summary-updated' || typeof envelope.userId !== 'string' || !envelope.userId) return undefined;
+  const data = envelope.data as { removedNotificationIds?: unknown } | null;
+  const ids = Array.isArray(data?.removedNotificationIds)
+    ? data.removedNotificationIds.filter((item): item is string => typeof item === 'string' && UUID.test(item))
+    : [];
+  return ids.length > 0 ? { userId: envelope.userId.toLowerCase(), sourceIds: [...new Set(ids)] } : undefined;
 }
 
 /** Tin chat nội bộ (`core.chat.message`) → một thông báo cho mỗi người nhận (trừ người gửi). */
@@ -166,6 +193,8 @@ export async function draftsFromWorkChat(
 export interface AssistantInbox {
   /** Ghi một thông báo; `false` khi đã có (người, id) này rồi, hoặc khi chưa có bảng (công ty chưa được nâng cấp). */
   add(tenantId: string, userId: string, notice: DraftNotice): Promise<boolean>;
+  /** Xoá khỏi hộp các mục chuông có mã gốc này (chuông đã xoá chúng); trả số mục vừa xoá. Thiếu bảng/cột: 0. */
+  removeBySource?(tenantId: string, userId: string, sourceIds: readonly string[]): Promise<number>;
 }
 
 /** Ngày giờ ISO an toàn từ giá trị của PostgreSQL. */
@@ -178,6 +207,8 @@ export interface AssistantDeliveryDeps {
   /** Người dùng đang mở web (còn socket web nào). */
   readonly webOnline: (tenantId: string, userId: string) => Promise<boolean>;
   readonly emit: (tenantId: string, userId: string, notice: AssistantNotice) => Promise<void>;
+  /** Báo mọi máy của người dùng gỡ các mục (`assistant.notice.removed`). */
+  readonly emitRemoved?: (tenantId: string, userId: string, removal: AssistantNoticeRemoval) => Promise<void>;
   readonly actorName: (tenantId: string, userId: string) => Promise<string>;
   readonly log?: (message: string, error: unknown) => void;
 }
@@ -202,6 +233,11 @@ export class RealtimeAssistantDelivery {
   async handle(event: IntegrationEventEnvelope): Promise<void> {
     if (!this.enabled) return;
     try {
+      const removal = event.type === 'notification.delivery.v1' ? removalsFromBell(event) : undefined;
+      if (removal) {
+        await this.removeFromDevices(event, removal);
+        return;
+      }
       const drafts = await this.drafts(event);
       if (drafts.length === 0) return;
       const users = await this.deviceUsersOf(event.tenantId);
@@ -212,6 +248,19 @@ export class RealtimeAssistantDelivery {
     } catch (error) {
       this.deps.log?.('assistant event failed', error);
     }
+  }
+
+  /**
+   * Chuông đã xoá thông báo (việc xong): xoá cả bản sao trong hộp trợ lý (để lần tải danh sách sau không còn) rồi báo các máy gỡ mục.
+   * Chỉ với người có máy liên kết. Xoá lại hay gửi lại đều vô hại (hộp không còn mục thì không báo thêm).
+   */
+  private async removeFromDevices(event: IntegrationEventEnvelope, removal: BellRemoval): Promise<void> {
+    const users = await this.deviceUsersOf(event.tenantId);
+    if (!users.has(removal.userId)) return;
+    await this.deps.inbox.removeBySource?.(event.tenantId, removal.userId, removal.sourceIds);
+    // Máy có thể còn giữ bản sao dù hộp không còn (đã dọn): luôn báo theo mã suy ra từ mã chuông, đúng như lúc giao (`stableUuid('n:' + mã chuông)`).
+    const noticeIds = removal.sourceIds.map((sourceId) => stableUuid(`n:${sourceId}`));
+    await this.deps.emitRemoved?.(event.tenantId, removal.userId, { ids: noticeIds, occurredAt: event.occurredAt });
   }
 
   private async drafts(event: IntegrationEventEnvelope): Promise<DraftFor[]> {
@@ -302,6 +351,24 @@ export class PostgresAssistantInbox implements AssistantInbox {
     } catch (error) {
       // 42P01: công ty chưa chạy migration core 0034: vẫn giao trực tiếp, chưa có hộp bù.
       if ((error as { code?: string } | null)?.code === '42P01') return true;
+      throw error;
+    }
+  }
+
+  async removeBySource(tenantId: string, userId: string, sourceIds: readonly string[]): Promise<number> {
+    if (sourceIds.length === 0) return 0;
+    const pool = await this.pool(tenantId);
+    try {
+      const result = await pool.query(
+        `DELETE FROM core_schema.desktop_notices
+          WHERE user_id = $1::uuid AND source_id = ANY($2::uuid[])`,
+        [userId, [...sourceIds]],
+      );
+      return result.rowCount ?? 0;
+    } catch (error) {
+      // 42703/42P01: công ty chưa chạy migration core 0034/0035 (chưa có hộp hay cột source_id): không có gì để xoá.
+      const code = (error as { code?: string } | null)?.code;
+      if (code === '42703' || code === '42P01') return 0;
       throw error;
     }
   }
