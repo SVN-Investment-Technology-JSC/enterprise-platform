@@ -6,6 +6,7 @@ import {
   type ProjectStatus,
   type ProjectSummary,
 } from '@enterprise-platform/contracts-workspace';
+import { ShareLinkButton } from '@enterprise-platform/shared-ui';
 import { CalendarRange, Check, ChevronDown, FileText, Hash, ListChecks, Tag, Users } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PROJECT_STATUS_LABELS, PROJECT_STATUS_TONE, formatDate } from '../workspace-labels';
@@ -116,6 +117,10 @@ export function ProjectHeader({
         <button type="button" className={styles.buttonGhost} onClick={onOpenMembers}>
           Thành viên
         </button>
+        <ShareLinkButton
+          className={styles.buttonGhost}
+          path={`/modules/workspace?project=${encodeURIComponent(project.id)}#projects/project/${encodeURIComponent(project.id)}`}
+        />
       </div>
 
       <ul className={styles.projectFacts} aria-label="Thông tin dự án">

@@ -71,7 +71,7 @@ import {
   exportRequestHistory,
   paginate,
 } from '../request-history-view';
-import { SearchableSelect, Popconfirm, formatDate, formatDateTime, formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, ShareLinkButton, Popconfirm, formatDate, formatDateTime, formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { reasonCell, requestReasonView } from '../request-reason-form';
 import {
   ProcedureProgressPanel,
@@ -2142,10 +2142,13 @@ export default function RequestsPage() {
         <SheetContent className="w-full sm:max-w-xl p-0 h-full max-h-screen overflow-hidden bg-white flex flex-col shadow-2xl">
           {/* KHỐI 1: HEADER (Mã đơn, Tên đơn, Người gửi, Ngày tạo, Trạng thái) */}
           <SheetHeader className="shrink-0 p-5 border-b border-slate-200 bg-slate-50/80">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between pr-8">
               <span className="font-mono text-xs font-bold text-[#021E73]">
                 {selectedRequest?.code}
               </span>
+              {selectedRequest?.id ? (
+                <ShareLinkButton path={`/modules/hrm/approvals?request=${encodeURIComponent(selectedRequest.id)}`} />
+              ) : null}
               {(() => {
                 const isCompleted =
                   procedureProgress?.status === 'completed' ||

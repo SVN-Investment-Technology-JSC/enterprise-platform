@@ -1,7 +1,7 @@
 'use client';
 
 import type { ProcedureDefinition, ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
-import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, ShareLinkButton } from '@enterprise-platform/shared-ui';
 import { Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -315,7 +315,12 @@ export function CaseLayoutA<F extends string>({
           onNextCase={processed && nextId ? () => board.onOpen(nextId, 'replace') : undefined}
           restoreFocus={restoreFocus}
           heading={<CaseHeading instance={detail.instance} titleId={titleId} />}
-          actions={detail.headerActions}
+          actions={
+            <>
+              <ShareLinkButton path={`/modules/procedure#workspace/${encodeURIComponent(detail.instance.id)}`} className={boardStyles.buttonGhost} />
+              {detail.headerActions}
+            </>
+          }
         >
           <CaseDetail key={detail.instance.id} detail={detail} />
         </CaseModal>
