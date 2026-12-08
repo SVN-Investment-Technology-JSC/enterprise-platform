@@ -513,6 +513,56 @@ export type ProjectCreatedResponse = Project & {
   readonly autoMembers?: { readonly added: number; readonly truncated: boolean };
 };
 
+/** Số công việc tối đa chép trong một lần nhân bản (dự án hoặc nhánh công việc). */
+export const CLONE_MAX_WORK_ITEMS = 1000;
+
+/**
+ * `POST /projects/:id/clone`: nhân bản một dự án (kể cả dự án đã lưu trữ) thành dự án mới do người gọi làm chủ nhiệm.
+ *
+ * Chép: thông tin chung (mô tả, phòng ban, nhóm, nhãn, cách tính tiến độ), cây công việc (tên, mô tả, loại, ưu tiên, nhãn,
+ * ngày dự kiến, tỷ trọng, cách tính tiến độ, đầu việc, điều kiện hoàn thành) và thành viên.
+ * KHÔNG chép: mã (cấp mã mới), khách hàng và hợp đồng, tài liệu và thư mục, chat, lịch, chi phí, yêu cầu đã gửi, việc "Theo
+ * quy trình" (thành việc thủ công), phương tiện, và mọi dữ liệu tiến hành (trạng thái, tiến độ, ngày thực tế, báo cáo, lịch sử).
+ */
+export interface CloneProjectRequest {
+  /** Tên dự án mới; bỏ trống thì "<tên gốc> (bản sao)". */
+  readonly name?: string;
+  /** Ngày bắt đầu dự án mới (YYYY-MM-DD): mọi ngày của dự án và công việc dời theo đúng khoảng chênh. */
+  readonly startDate?: string;
+  /** Chép cây công việc; mặc định có. */
+  readonly copyTasks?: boolean;
+  /** Chép thành viên (chủ nhiệm cũ thành quản lý, người gọi là chủ nhiệm); mặc định có. */
+  readonly copyMembers?: boolean;
+  /** Giữ người phụ trách và người cùng thực hiện của công việc; mặc định không (để trống, tránh giao việc ồ ạt). */
+  readonly keepAssignees?: boolean;
+}
+
+export interface CloneProjectResult {
+  readonly project: Project;
+  readonly tasks: { readonly created: number; readonly skipped: number; readonly failed: number };
+  /** Có khi chép thành viên: `copied` là số người thêm vào (không tính người gọi); `failed` là không chép được. */
+  readonly members?: { readonly copied: number; readonly failed: boolean };
+}
+
+/** `POST /work-items/:id/clone`: nhân bản một công việc (kèm việc con) ngay dưới cùng cha, cùng dự án. */
+export interface CloneWorkItemRequest {
+  /** Tên bản sao; bỏ trống thì "<tên gốc> (bản sao)". */
+  readonly title?: string;
+  /** Chép cả nhánh việc con; mặc định có. */
+  readonly includeChildren?: boolean;
+  /** Giữ người phụ trách và người cùng thực hiện; mặc định không. */
+  readonly keepAssignees?: boolean;
+  /** Dời ngày dự kiến theo số ngày (âm là lùi); bỏ trống là giữ nguyên. */
+  readonly shiftDays?: number;
+}
+
+export interface CloneWorkItemResult {
+  readonly item: WorkItem;
+  readonly created: number;
+  readonly skipped: number;
+  readonly failed: number;
+}
+
 /** Giới hạn danh sách công việc tạo sẵn (mẫu của tenant và danh sách lúc tạo dự án). */
 export const MAX_PROJECT_TEMPLATE_TASKS = 30;
 export const MAX_PROJECT_TEMPLATE_TITLE_LENGTH = 200;

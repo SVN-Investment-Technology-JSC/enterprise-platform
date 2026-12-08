@@ -63,6 +63,7 @@ import { useProjectCellWrap } from '../project-cell-wrap';
 import { mergeUpdated } from '../merge-updated';
 import { toast } from '@enterprise-platform/shared-ui';
 import * as api from '../workspace-api';
+import { cloneProjectSummary } from '../clone-model';
 import { formatVnd } from '../money';
 import {
   PROJECT_STATUS_LABELS,
@@ -77,6 +78,7 @@ import { ErrorToast } from './error-toast';
 import { Choice } from './choice';
 import { ChipButton, ChipSelect, GroupCounts } from './inline-cells';
 import { ProjectProgressBar } from './project-progress-bar';
+import { CloneProjectDialog } from './clone-dialogs';
 import { Dialog, Field } from './dialog';
 import { ProjectForm } from './project-form';
 import { ContextMenu } from './project-tree';
@@ -456,6 +458,8 @@ export function ProjectsListView({
   const [trashOpen, setTrashOpen] = useState(false);
   /** Dự án đang chờ xác nhận đóng hồ sơ hoặc mở lưu trữ (từ menu "⋯"). */
   const [archiveAsk, setArchiveAsk] = useState<{ id: string; mode: 'close' | 'restore' }>();
+  /** Dự án đang mở hộp thoại nhân bản (menu chuột phải, một dự án mỗi lần). */
+  const [cloningProject, setCloningProject] = useState<ProjectSummary>();
   const [tagIds, setTagIds] = useState<readonly string[]>([]);
   /** Menu chuột phải: vị trí và các dự án nó áp dụng. */
   const [menu, setMenu] = useState<{ x: number; y: number; ids: string[] }>();
@@ -1357,6 +1361,8 @@ export function ProjectsListView({
               id: 'tags',
               label: menu.ids.length > 1 ? `Gắn nhãn ${menu.ids.length} dự án…` : 'Gắn nhãn…',
             },
+            // Nhân bản chỉ làm với một dự án mỗi lần; dự án lưu trữ cũng nhân bản được (tạo dự án mới).
+            ...(menuProject ? [{ id: 'clone', label: 'Nhân bản dự án…' }] : []),
             // Đóng hồ sơ / mở lưu trữ chỉ làm với một dự án mỗi lần.
             ...(menuProject
               ? [
@@ -1375,6 +1381,7 @@ export function ProjectsListView({
             if (actionId === 'open') onOpenProject(ids[0] as string);
             if (actionId === 'move') setMoveIds(ids);
             if (actionId === 'tags') setTagIds(ids);
+            if (actionId === 'clone') setCloningProject(projects.find((project) => project.id === ids[0]));
             if (actionId === 'close' || actionId === 'restore') {
               setArchiveAsk({ id: ids[0] as string, mode: actionId });
             }
@@ -1476,6 +1483,21 @@ export function ProjectsListView({
           setTabsOpen(false);
         }}
         onClose={() => setTabsOpen(false)}
+      />
+
+      <CloneProjectDialog
+        project={cloningProject}
+        onClose={() => setCloningProject(undefined)}
+        onConfirm={async (project, body) => {
+          const result = await api.cloneProject(project.id, body);
+          setCloningProject(undefined);
+          const summary = cloneProjectSummary(result);
+          if (summary.warning) toast.warning(summary.text);
+          else toast.success(summary.text);
+          await reload();
+          onProjectsChanged?.();
+          onOpenProject(result.project.id);
+        }}
       />
 
       <ConfirmBox

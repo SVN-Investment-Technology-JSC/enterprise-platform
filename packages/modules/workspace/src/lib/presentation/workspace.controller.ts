@@ -36,6 +36,8 @@ import type {
   CreateContractRequest,
   UpdateContractRequest,
   EnsureFolderPathRequest,
+  CloneProjectRequest,
+  CloneWorkItemRequest,
   CreateProjectRequest,
   DeleteProjectRequest,
   CreateSavedFilterRequest,
@@ -72,6 +74,7 @@ import type {
 import { OfficePreviewError } from '@enterprise-platform/adapter-storage';
 import { CHAT_FEED_PAGE_SIZE } from '@enterprise-platform/contracts-workspace';
 import { WorkspaceApplication, type WorkspaceActor } from '../application/workspace.application.js';
+import { cloneProject, cloneWorkItem } from '../application/project-clone.js';
 import { createProjectWithInitialTasks } from '../application/project-initial-tasks.js';
 import { ProjectService } from '../application/project.service.js';
 import { ProjectCodeService } from '../application/project-code.service.js';
@@ -335,6 +338,15 @@ export class WorkspaceController {
     );
   }
 
+  /** Nhân bản dự án (kể cả đã lưu trữ): thông tin chung, cây công việc và thành viên; xem `CloneProjectRequest`. */
+  @Post('projects/:id/clone')
+  @HttpCode(201)
+  cloneProject(@Req() request: WorkspaceRequest, @Param('id') id: string, @Body() body: CloneProjectRequest) {
+    return this.execute(() =>
+      cloneProject(this.projects, this.workItems, this.actor(request), id, body ?? ({} as CloneProjectRequest)),
+    );
+  }
+
   /**
    * Thùng rác dự án (chỉ quản trị): dự án đã xoá mềm, mới xoá trước. Khai báo TRƯỚC `projects/:id` để không bị
    * hiểu `trash` là một id.
@@ -475,6 +487,15 @@ export class WorkspaceController {
   createWorkItem(@Req() request: WorkspaceRequest, @Body() body: CreateWorkItemRequest) {
     return this.execute(() =>
       this.workItems.create(this.actor(request), body ?? ({} as CreateWorkItemRequest)),
+    );
+  }
+
+  /** Nhân bản công việc (kèm việc con) ngay dưới cùng cha; xem `CloneWorkItemRequest`. */
+  @Post('work-items/:id/clone')
+  @HttpCode(201)
+  cloneWorkItem(@Req() request: WorkspaceRequest, @Param('id') id: string, @Body() body: CloneWorkItemRequest) {
+    return this.execute(() =>
+      cloneWorkItem(this.workItems, this.actor(request), id, body ?? ({} as CloneWorkItemRequest)),
     );
   }
 

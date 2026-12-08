@@ -52,6 +52,10 @@ import type {
   CreateExternalReferenceRequest,
   CreateFolderRequest,
   EnsureFolderPathRequest,
+  CloneProjectRequest,
+  CloneProjectResult,
+  CloneWorkItemRequest,
+  CloneWorkItemResult,
   CreateProjectRequest,
   CreateSavedFilterRequest,
   CreateTagRequest,
@@ -424,6 +428,10 @@ export const getProject = (id: string) =>
 export const createProject = (body: CreateProjectRequest) =>
   request<ProjectCreatedResponse>('/projects', { method: 'POST', body: JSON.stringify(body) });
 
+/** Nhân bản dự án (kể cả đã lưu trữ): thông tin chung, cây công việc và thành viên; xem `CloneProjectRequest`. */
+export const cloneProject = (id: string, body: CloneProjectRequest) =>
+  request<CloneProjectResult>(`/projects/${id}/clone`, { method: 'POST', body: JSON.stringify(body) });
+
 export const updateProject = (id: string, body: UpdateProjectRequest) =>
   request<Project>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 
@@ -472,6 +480,10 @@ export const listProjectActivity = (projectId: string) =>
 
 export const createWorkItem = (body: CreateWorkItemRequest) =>
   request<WorkItem>('/work-items', { method: 'POST', body: JSON.stringify(body) });
+
+/** Nhân bản một công việc (kèm việc con) ngay dưới cùng cha; xem `CloneWorkItemRequest`. */
+export const cloneWorkItem = (id: string, body: CloneWorkItemRequest) =>
+  request<CloneWorkItemResult>(`/work-items/${id}/clone`, { method: 'POST', body: JSON.stringify(body) });
 
 export const getWorkItem = (id: string) =>
   request<WorkItem>(`/work-items/${id}`, { cache: 'no-store' });
