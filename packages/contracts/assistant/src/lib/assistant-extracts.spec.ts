@@ -108,6 +108,14 @@ describe('assistantExtractProblems', () => {
     ]);
   });
 
+  it('download chỉ gồm chữ, số, /, _, -, {, } như Trợ lý kiểm; không có ".."', () => {
+    const chars = 'finance/invoice: download chỉ được gồm chữ, số, /, _, -, {, } và không có "..".';
+    expect(problemsOf({ download: '/api/finance/v1/vouchers/{id}/attachments/{fileId}/download?x=1' })).toEqual([chars]);
+    expect(problemsOf({ download: '/api/finance/v1/vouchers/{id}/../attachments/{fileId}' })).toEqual([chars]);
+    expect(problemsOf({ download: '/api/finance/v1/vouchers/{id}/tệp/{fileId}' })).toEqual([chars]);
+    expect(problemsOf({ download: '/api/finance/v1/vouchers/{id}/attachments/{fileId}.pdf' })).toEqual([chars]);
+  });
+
   it('phân hệ có route khác tên phân hệ (Quy trình ở /api/procedure)', () => {
     const procedure = {
       key: 'procedure.document.extract',

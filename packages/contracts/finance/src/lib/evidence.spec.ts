@@ -62,6 +62,14 @@ describe('parseVnMoney', () => {
     expect(parseVnMoney(text)).toBeNull();
   });
 
+  it('khoảng trắng chỉ được là dấu nghìn (kể cả NBSP); hai số đứng cạnh nhau không bị ghép', () => {
+    expect(parseVnMoney('1 080 000')).toBe(1_080_000);
+    expect(parseVnMoney('1\u202f080\u202f000 đ')).toBe(1_080_000);
+    for (const text of ['80000 1080000', '12 34 5', '1 2', '1.080.000 100', '1 080 000,50', '1  080 000', '12.34,5'])
+      expect(parseVnMoney(text)).toBeNull();
+    expect(financeExtractConfidence({ text: '80000 1080000', page: 1, quote: '', source: 'text', found: true }, 'money')).toBe('low');
+  });
+
   it('một dấu, theo sau 3 chữ số luôn là phân cách nghìn; tối đa 2 chữ số lẻ', () => {
     expect(parseVnMoney('1.005')).toBe(1005);
     expect(parseVnMoney('1,005')).toBe(1005);

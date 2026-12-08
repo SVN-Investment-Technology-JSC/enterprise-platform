@@ -32,11 +32,15 @@ function thousandsGrouped(text: string, separator: string): boolean {
 /**
  * Số tiền viết kiểu Việt Nam hoặc kiểu quốc tế, trả null khi không chắc. Có cả `.` và `,` thì dấu đứng sau cùng là dấu
  * thập phân. Chỉ một loại dấu: các nhóm sau dấu đủ 3 chữ số là phân cách nghìn; riêng một dấu duy nhất theo sau 1–2 chữ số
- * là dấu thập phân. Âm, ngoặc, chữ, quá 2 chữ số lẻ hay vượt `FINANCE_MAX_AMOUNT` đều là null.
+ * là dấu thập phân. Khoảng trắng chỉ nhận làm dấu nghìn (`1 080 000`). Âm, ngoặc, chữ, quá 2 chữ số lẻ hay vượt
+ * `FINANCE_MAX_AMOUNT` đều là null.
  */
 export function parseVnMoney(text: string): number | null {
   if (typeof text !== 'string') return null;
-  const raw = text.normalize('NFC').replace(CURRENCY, '').replace(SPACES, '');
+  const trimmed = text.normalize('NFC').replace(CURRENCY, '').replace(SPACES, ' ').trim();
+  // Khoảng trắng (kể cả NBSP) chỉ được làm dấu nghìn của cả số: `1 080 000`. Hai số đứng cạnh nhau không được ghép lại.
+  if (trimmed.includes(' ') && !/^\d{1,3}( \d{3})+$/.test(trimmed)) return null;
+  const raw = trimmed.replace(/ /g, '');
   if (!/^\d[\d.,]*$/.test(raw) || !/\d$/.test(raw)) return null;
 
   let whole = raw;

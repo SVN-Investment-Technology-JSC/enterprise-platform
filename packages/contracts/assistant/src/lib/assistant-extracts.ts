@@ -52,12 +52,16 @@ const FIELD_TYPES: ReadonlySet<string> = new Set<AssistantExtractFieldType>(['te
 const MAX_FIELDS = 20;
 const MAX_KINDS = 8;
 const MAX_DOCUMENTS = 5;
+const DOWNLOAD_CHARS = /^[A-Za-z0-9/_{}-]+$/;
 
 const count = (text: string, part: string) => text.split(part).length - 1;
 
 /** Lỗi ở `download`: route công khai của chính phân hệ, đúng một `{id}` và một `{fileId}`, không chỗ trống nào khác. */
 function downloadProblems(module: string, download: string): string[] {
   if (!publicApiPath(download)) return ['download phải là /api/... và không dùng route nội bộ.'];
+  // Cùng ràng buộc với Trợ lý (dựng regex từ mẫu): không tham số truy vấn, không dấu chấm, không đi ngược thư mục.
+  if (!DOWNLOAD_CHARS.test(download) || download.includes('..'))
+    return ['download chỉ được gồm chữ, số, /, _, -, {, } và không có "..".'];
   const problems: string[] = [];
   // Đoạn đường của API là tiền tố quyền của phân hệ (procedure-engine ở /api/procedure), giống cách itemProblems kiểm `key`.
   const prefixes = [...new Set(tenantModulePermissions(module).filter((p) => p !== 'module.access').map((p) => p.split('.')[0]))];
