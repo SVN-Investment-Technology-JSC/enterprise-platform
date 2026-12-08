@@ -6,7 +6,7 @@ Hợp đồng với server: `docs/desktop-assistant.md`. Ghi chú gửi server: 
 src/             phần thuần (chạy test trên mọi máy): model, protocol (Socket.IO), store, settings, policy, api, realtime,
                  engine (bộ điều phối), deeplink, install, badge, ipc, log, chat (cầu nối, điều hướng), panel (khung),
                  geometry (biểu tượng nổi/khung), bubble (vẽ biểu tượng), update (tự cập nhật), system (Windows, WebView2),
-                 detach (cửa sổ tách), menu (menu chuột phải), winctl (cửa sổ như ứng dụng chuẩn: thu nhỏ / phóng to / đóng, bấm biểu tượng)
+                 layout (chỗ + cỡ cửa sổ đã nhớ), workwin (cửa sổ chi tiết công việc, thu nhỏ khi bấm tab), menu (menu chuột phải), winctl (cửa sổ như ứng dụng chuẩn: thu nhỏ / phóng to / đóng, bấm biểu tượng)
 src/platform/    phần Windows (biểu tượng nổi layered, khung + WebView2 con có ô trên thanh tác vụ, khay, toast, Credential Manager, một bản duy nhất,
                  tự cài/tự cập nhật, WebView2 Runtime, shortcut COM)
 ui/index.html    trang nội bộ của khung: thanh tab + bộ ba nút cửa sổ (Thu nhỏ / Phóng to-Khôi phục / Đóng) + Thông báo + Cài đặt (dựng từ
