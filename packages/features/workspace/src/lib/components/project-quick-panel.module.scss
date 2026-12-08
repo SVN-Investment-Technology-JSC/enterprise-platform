@@ -86,53 +86,6 @@ $fab-clearance: 84px;
   }
 }
 
-/* Dạng trang (cửa sổ chi tiết công việc của trợ lý): trọn chỗ chứa, không ngăn kéo cố định ở màn hẹp. Đứng sau `.panel` nên thắng cùng độ ưu tiên. */
-.panel.panelPage {
-  position: relative;
-  inset: auto;
-  z-index: auto;
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-  min-height: 0;
-  height: auto !important;
-  margin: 0 !important;
-  border-width: 0;
-  border-radius: 0;
-  box-shadow: none;
-  animation: none;
-}
-
-/* Nút "Quay lại <công việc>" ở đầu màn tổng thể dự án của cửa sổ chi tiết công việc. */
-.pageBack {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  max-width: 220px;
-  padding: 0 10px;
-  overflow: hidden;
-  border: 1px solid var(--ep-border);
-  border-radius: var(--ep-radius);
-  background: transparent;
-  color: var(--ept-info-600, #2563eb);
-  font-size: inherit;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--ep-hover);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--ept-info-500, #2563eb);
-    outline-offset: 1px;
-  }
-}
-
 @keyframes quickPanelIn {
   from {
     opacity: 0.6;
@@ -763,8 +716,7 @@ $fab-clearance: 84px;
   gap: 4px;
   margin-left: auto;
   min-height: 32px;
-
-  /* Hai nút liền nhau (Tổng thể dự án, Mở trong trang dự án): chỉ nút đầu đẩy sang phải. */
+  /* Hai nút liền nhau (Mở dự án, Mở trong trang dự án): chỉ nút đầu đẩy sang phải. */
   & + & {
     margin-left: 12px;
   }
