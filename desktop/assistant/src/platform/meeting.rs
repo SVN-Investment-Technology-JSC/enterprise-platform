@@ -1,5 +1,5 @@
 //! Cửa sổ họp riêng của trợ lý (mục 5n): một cửa sổ Windows thường (có ô trên thanh tác vụ, kéo đổi cỡ, phóng to), không viền hệ thống,
-//! thanh tiêu đề do trang nội bộ vẽ (chế độ `Meeting`: tên + Luôn nằm trên + Thu nhỏ / Phóng to / Đóng, như cửa sổ tách ở `detached.rs`)
+//! thanh tiêu đề do trang nội bộ vẽ (chế độ `Meeting`: tên + Luôn nằm trên + Thu nhỏ / Phóng to / Đóng, như cửa sổ công việc ở `workwin.rs`)
 //! và phần thân là trang `/meet/<mã>` của web, nạp bằng CÙNG hồ sơ WebView2 (cùng cookie đăng nhập, cùng quyền micro/camera) với khung chat.
 //! Quyết định (mã, mở/đưa lên/thay, hỏi xác nhận khi đóng): `erp_assistant::meeting` (có test). Tối đa MỘT cửa sổ họp.
 
@@ -50,7 +50,7 @@ impl MeetingWindow {
             .with_resizable(true)
             .with_visible(false)
             .with_window_icon(super::tray::window_icon())
-            .with_min_inner_size(LogicalSize::new(erp_assistant::detach::MEETING_MIN.0, erp_assistant::detach::MEETING_MIN.1))
+            .with_min_inner_size(LogicalSize::new(erp_assistant::layout::MEETING_MIN.0, erp_assistant::layout::MEETING_MIN.1))
             .build(target)
             .map_err(|error| format!("không tạo được cửa sổ họp: {error}"))?;
         winsys::round_corners(HWND(window.hwnd() as *mut _));

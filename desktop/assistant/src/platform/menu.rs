@@ -1,4 +1,4 @@
-//! Cửa sổ menu chuột phải (thanh điều hướng trái, thanh tiêu đề cửa sổ tách): một cửa sổ bật nhỏ không viền, không có ô trên thanh tác
+//! Cửa sổ menu chuột phải (thanh điều hướng trái): một cửa sổ bật nhỏ không viền, không có ô trên thanh tác
 //! vụ, nổi trên cùng, bên trong là trang nội bộ ở chế độ `menu` (vẽ đúng ngôn ngữ thiết kế mục 7). Tạo một lần khi bấm phải lần đầu rồi
 //! dùng lại (ẩn/hiện). Mục nào, cỡ, chỗ: `erp_assistant::menu` (thuần, có test). Trang chỉ báo "chọn mục i" / "đóng"; danh sách hành
 //! động nằm ở đây.
@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use erp_assistant::geometry::{monitor_at, Monitor, Rect};
 use erp_assistant::log;
 use erp_assistant::menu::{menu_json, menu_size, place_menu, MenuItem};
-use erp_assistant::panel::Tab;
 use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -23,7 +22,6 @@ use super::{winsys, UserEvent};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuOpener {
     Panel,
-    Pane(Tab),
 }
 
 pub struct MenuWindow {

@@ -406,7 +406,7 @@ impl PanelWindow {
         webview::push_state(&self.rail, json);
     }
 
-    /// Hồ sơ đăng nhập WebView dùng chung (cửa sổ tách riêng dùng chung cookie phiên với khung).
+    /// Hồ sơ đăng nhập WebView dùng chung (cửa sổ công việc và cửa sổ họp dùng chung cookie phiên với khung).
     pub fn context_mut(&mut self) -> &mut WebContext {
         &mut self.context
     }

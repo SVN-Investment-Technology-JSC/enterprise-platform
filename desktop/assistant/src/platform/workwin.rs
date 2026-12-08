@@ -1,6 +1,6 @@
 //! Cửa sổ công việc riêng của trợ lý (mục 5k): bấm "Xem chi tiết công việc" ở trang chat thì MỖI công việc mở trong một cửa sổ Windows thường
 //! (có ô trên thanh tác vụ, kéo đổi cỡ, thu nhỏ/phóng to/đóng), không viền hệ thống, thanh tiêu đề do trang nội bộ vẽ (chế độ `Work`, cùng bộ
-//! ba nút với cửa sổ họp/cửa sổ tách) và phần thân là trang `/modules/workspace/desktop/cong-viec/<id>?embed=1` của web, nạp bằng CÙNG hồ sơ
+//! ba nút với cửa sổ họp) và phần thân là trang `/modules/workspace/desktop/cong-viec/<id>?embed=1` của web, nạp bằng CÙNG hồ sơ
 //! WebView2 (cùng cookie đăng nhập) với khung chat. Quyết định (id, mở/đưa lên/thay cái cũ nhất, chỗ xếp chồng): `erp_assistant::workwin`
 //! (có test). Nhiều cửa sổ cùng lúc (tối đa `workwin::MAX_WINDOWS`), mỗi công việc một cửa sổ.
 
@@ -71,7 +71,7 @@ impl WorkWindow {
             .with_resizable(true)
             .with_visible(false)
             .with_window_icon(super::tray::window_icon())
-            .with_min_inner_size(LogicalSize::new(erp_assistant::detach::WORK_MIN.0, erp_assistant::detach::WORK_MIN.1))
+            .with_min_inner_size(LogicalSize::new(erp_assistant::layout::WORK_MIN.0, erp_assistant::layout::WORK_MIN.1))
             .build(target)
             .map_err(|error| format!("không tạo được cửa sổ công việc: {error}"))?;
         winsys::round_corners(HWND(window.hwnd() as *mut _));
@@ -119,6 +119,16 @@ impl WorkWindow {
 
     pub fn scale(&self) -> f64 {
         self.window.scale_factor()
+    }
+
+    /// Cửa sổ đang hiện (chưa ẩn để huỷ).
+    pub fn is_visible(&self) -> bool {
+        self.window.is_visible()
+    }
+
+    /// Trang có đang được nhìn thấy không (cửa sổ hiện và không thu nhỏ xuống thanh tác vụ).
+    pub fn page_visible(&self) -> bool {
+        erp_assistant::winctl::page_visible(self.window.is_visible(), self.mode())
     }
 
     pub fn mode(&self) -> WindowMode {

@@ -4,7 +4,6 @@
 mod autostart;
 mod bubble;
 mod credential;
-mod detached;
 mod dialogs;
 mod installer;
 mod instance;
@@ -45,8 +44,6 @@ pub enum Remote {
     /// Trang xử lý mở từ THÔNG BÁO (duyệt đơn/phiếu/công văn, hồ sơ quy trình, lịch...) trong cửa sổ riêng số hiệu `n` (cùng bộ cửa sổ với `Work`;
     /// trang ở chế độ nhúng `data-ep-desktop`, luật điều hướng của trang xử lý `route::page_navigation`).
     Page(u32),
-    /// Trang chat (`/desktop/chat?tab=…`) của một cửa sổ tách riêng (Chat nội bộ, Công việc, Trợ lý AI).
-    Pane(Tab),
     /// Trang họp `/meet/<mã>` của cửa sổ họp riêng (mục 5n).
     Meeting,
 }
@@ -89,8 +86,6 @@ pub enum UserEvent {
     Forwarded(StartupAction),
     /// Lệnh từ trang nội bộ (thanh tab + Thông báo).
     Ui(UiCommand),
-    /// Lệnh từ thanh tiêu đề/danh sách của một cửa sổ tách riêng (tab của cửa sổ đó).
-    PaneUi(Tab, UiCommand),
     /// Lệnh từ thanh tiêu đề của cửa sổ họp riêng.
     MeetingUi(UiCommand),
     /// Lệnh từ thanh tiêu đề của cửa sổ công việc riêng số hiệu `n`.

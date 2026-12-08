@@ -7,6 +7,7 @@ use crate::model::Category;
 use crate::panel::Tab;
 use crate::route::KINDS;
 use crate::search::{Query, ReadFilter, MAX_QUERY};
+use crate::workwin::OnTabSwitch;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiCommand {
@@ -27,8 +28,7 @@ pub enum UiCommand {
     CancelLink,
     Unlink,
     OpenWeb,
-    /// Nút Đóng (X) của bộ ba nút cửa sổ: ẩn cửa sổ vào khay, app vẫn chạy (Esc không còn gửi lệnh này). Với cửa sổ tách: ẩn cửa sổ, khu
-    /// vẫn tách.
+    /// Nút Đóng (X) của bộ ba nút cửa sổ: ẩn cửa sổ vào khay, app vẫn chạy (Esc không còn gửi lệnh này).
     Collapse,
     /// Chọn tab trên thanh tab: Thông báo / Chat nội bộ / Chat công việc.
     Tab(Tab),
@@ -62,17 +62,14 @@ pub enum UiCommand {
     ConfirmSwitch(bool),
     /// Ô tìm / bộ lọc của danh sách: `{cmd:'search', category, text, kind?, read?: 'all'|'unread'|'read'}`.
     Search(Category, Query),
-    /// Tách một khu ra cửa sổ riêng (nút "Tách ra cửa sổ riêng" hoặc kéo mục ở thanh điều hướng ra ngoài: `at` = chỗ thả, toạ độ màn
-    /// hình vật lý).
-    Detach { tab: Tab, at: Option<(i32, i32)> },
-    /// Gộp cửa sổ tách của khu này vào lại khung.
-    Attach(Tab),
-    /// Nút Thu nhỏ: thu cửa sổ xuống thanh tác vụ (khung chính và cửa sổ tách riêng); app vẫn chạy.
+    /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": `{cmd:'setWorkWindowsOnTabSwitch', value:'keep'|'minimize'}`.
+    SetWorkWindowsOnTabSwitch(OnTabSwitch),
+    /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác": `{cmd:'setBubbleAlwaysOnTop', enabled}`.
+    SetBubbleAlwaysOnTop(bool),
+    /// Nút Thu nhỏ: thu khung xuống thanh tác vụ; app vẫn chạy.
     Minimize,
     /// Bấm phải một mục ở thanh điều hướng: `{cmd:'navMenu', tab, x, y}` (toạ độ màn hình vật lý của chỗ bấm) → app mở menu chuột phải.
     NavMenu { tab: Tab, at: (i32, i32) },
-    /// Bấm phải thanh tiêu đề của cửa sổ tách riêng: `{cmd:'paneMenu', x, y}` (tab là tab của cửa sổ gửi lệnh).
-    PaneMenu { at: (i32, i32) },
     /// Trang menu: người dùng chọn mục thứ `index` (`{cmd:'menuPick', index}`).
     MenuPick(usize),
     /// Trang menu: đóng menu (Esc, bấm ra ngoài).
@@ -121,22 +118,13 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "closeCase" => UiCommand::CloseCase,
         "setShake" => UiCommand::SetShake(value.get("enabled")?.as_bool()?),
         "confirmSwitch" => UiCommand::ConfirmSwitch(value.get("accept")?.as_bool()?),
-        "detach" => {
-            let tab = Tab::parse(value.get("tab")?.as_str()?)?;
-            let coordinate = |key: &str| value.get(key).and_then(Value::as_f64).filter(|v| v.is_finite() && v.abs() < 1e6).map(|v| v.round() as i32);
-            let at = match (coordinate("x"), coordinate("y")) {
-                (Some(x), Some(y)) => Some((x, y)),
-                _ => None,
-            };
-            UiCommand::Detach { tab, at }
-        }
-        "attach" => UiCommand::Attach(Tab::parse(value.get("tab")?.as_str()?)?),
+        "setBubbleAlwaysOnTop" => UiCommand::SetBubbleAlwaysOnTop(value.get("enabled")?.as_bool()?),
+        "setWorkWindowsOnTabSwitch" => UiCommand::SetWorkWindowsOnTabSwitch(OnTabSwitch::parse(value.get("value")?.as_str()?)?),
         "minimize" => UiCommand::Minimize,
         "navMenu" => {
             let tab = Tab::parse(value.get("tab")?.as_str()?)?;
             UiCommand::NavMenu { tab, at: crate::menu::valid_point(value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)? }
         }
-        "paneMenu" => UiCommand::PaneMenu { at: crate::menu::valid_point(value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)? },
         "menuPick" => UiCommand::MenuPick(value.get("index")?.as_u64().filter(|i| *i < MAX_MENU_ITEMS)? as usize),
         "menuClose" => UiCommand::MenuClose,
         "search" => {
@@ -184,13 +172,25 @@ mod tests {
     }
 
     #[test]
-    fn lenh_tach_gop_cua_so() {
-        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"internal"}"#), Some(UiCommand::Detach { tab: Tab::Internal, at: None }));
-        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"assistant","x":1200.4,"y":-30}"#), Some(UiCommand::Detach { tab: Tab::Assistant, at: Some((1200, -30)) }));
-        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"work","x":1e9,"y":1}"#), Some(UiCommand::Detach { tab: Tab::Work, at: None }), "toạ độ vô lý: bỏ chỗ thả");
-        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"x"}"#), None);
-        assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"notification"}"#), Some(UiCommand::Attach(Tab::Notification)));
+    fn lenh_thu_nho_va_cai_dat_cua_so_chi_tiet() {
         assert_eq!(parse_ui_command(r#"{"cmd":"minimize"}"#), Some(UiCommand::Minimize));
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setWorkWindowsOnTabSwitch","value":"minimize"}"#),
+            Some(UiCommand::SetWorkWindowsOnTabSwitch(OnTabSwitch::Minimize))
+        );
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setWorkWindowsOnTabSwitch","value":"keep"}"#),
+            Some(UiCommand::SetWorkWindowsOnTabSwitch(OnTabSwitch::Keep))
+        );
+        for bad in [r#"{"cmd":"setWorkWindowsOnTabSwitch"}"#, r#"{"cmd":"setWorkWindowsOnTabSwitch","value":"x"}"#, r#"{"cmd":"setWorkWindowsOnTabSwitch","value":true}"#] {
+            assert_eq!(parse_ui_command(bad), None, "{bad}");
+        }
+        assert_eq!(parse_ui_command(r#"{"cmd":"setBubbleAlwaysOnTop","enabled":true}"#), Some(UiCommand::SetBubbleAlwaysOnTop(true)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"setBubbleAlwaysOnTop"}"#), None);
+        // Lệnh tách/gộp cửa sổ đã bỏ: app không còn nhận.
+        assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"internal"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"internal"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"paneMenu","x":1,"y":2}"#), None);
     }
 
     #[test]
@@ -199,12 +199,11 @@ mod tests {
             parse_ui_command(r#"{"cmd":"navMenu","tab":"work","x":120.4,"y":300}"#),
             Some(UiCommand::NavMenu { tab: Tab::Work, at: (120, 300) })
         );
-        assert_eq!(parse_ui_command(r#"{"cmd":"paneMenu","x":-5,"y":10}"#), Some(UiCommand::PaneMenu { at: (-5, 10) }));
         assert_eq!(parse_ui_command(r#"{"cmd":"menuPick","index":2}"#), Some(UiCommand::MenuPick(2)));
         assert_eq!(parse_ui_command(r#"{"cmd":"menuClose"}"#), Some(UiCommand::MenuClose));
         for bad in [
             r#"{"cmd":"navMenu","tab":"work"}"#, r#"{"cmd":"navMenu","tab":"x","x":1,"y":1}"#, r#"{"cmd":"navMenu","tab":"work","x":1e9,"y":1}"#,
-            r#"{"cmd":"paneMenu","x":"a","y":1}"#, r#"{"cmd":"menuPick","index":99}"#, r#"{"cmd":"menuPick","index":-1}"#, r#"{"cmd":"menuPick"}"#,
+            r#"{"cmd":"menuPick","index":99}"#, r#"{"cmd":"menuPick","index":-1}"#, r#"{"cmd":"menuPick"}"#,
         ] {
             assert_eq!(parse_ui_command(bad), None, "{bad}");
         }

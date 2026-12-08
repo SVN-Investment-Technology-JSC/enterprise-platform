@@ -48,8 +48,15 @@ pub struct Settings {
     pub last_run_version: Option<String>,
     /// Bản mới nhất đã thử cài (chống vòng lặp: bộ cài tải về không cài được/không mới hơn thì không thử lại bản đó tự động).
     pub update_attempted: Option<String>,
-    /// Khu nào đang tách ra cửa sổ riêng và chỗ/cỡ từng cửa sổ theo màn hình (mục 5l).
-    pub panes: crate::detach::PaneLayout,
+    /// Chỗ/cỡ đã nhớ của cửa sổ công việc/thông báo và cửa sổ họp theo màn hình. Tên cũ `panes` (khoá trong tệp đã lưu) vẫn đọc được: người dùng cũ
+    /// không mất chỗ cửa sổ công việc; phần của cửa sổ tách khu (đã bỏ) bị dọn khi tải (`Settings::load`).
+    #[serde(rename = "windows", alias = "panes")]
+    pub windows: crate::layout::WindowLayout,
+    /// Bấm chọn một tab ở khung chính thì cửa sổ chi tiết công việc/thông báo đang mở giữ nguyên hay tự thu nhỏ (mục 5d). Mặc định tự thu nhỏ (tệp cũ chưa có trường này cũng vậy).
+    pub work_windows_on_tab_switch: crate::workwin::OnTabSwitch,
+    /// Biểu tượng nổi luôn nằm trên các cửa sổ khác. Mặc định BẬT (tệp cũ chưa có trường này cũng bật: người dùng hiện tại không đổi hành vi). Tắt thì
+    /// biểu tượng là cửa sổ thường (bấm cửa sổ nào thì cửa sổ đó nổi lên, biểu tượng có thể bị che; vẫn hiện lại bằng khay, thanh tác vụ, shortcut, toast).
+    pub bubble_always_on_top: bool,
 }
 
 /// Số cỡ khung nhớ tối đa (đổi màn hình nhiều lần không làm tệp phình mãi).
@@ -69,14 +76,18 @@ impl Default for Settings {
             panel_sizes: BTreeMap::new(),
             last_run_version: None,
             update_attempted: None,
-            panes: crate::detach::PaneLayout::default(),
+            windows: crate::layout::WindowLayout::default(),
+            work_windows_on_tab_switch: crate::workwin::OnTabSwitch::default(),
+            bubble_always_on_top: true,
         }
     }
 }
 
 impl Settings {
     pub fn load(path: &Path) -> Settings {
-        fsutil::read_json::<Settings>(path).unwrap_or_default()
+        let mut settings = fsutil::read_json::<Settings>(path).unwrap_or_default();
+        settings.windows.prune_legacy();
+        settings
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -192,5 +203,30 @@ mod tests {
         assert!(loaded.alert_enabled(Category::Notification));
         std::fs::write(&path, b"hong").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
+    }
+
+    #[test]
+    fn tep_cu_co_khoa_panes_van_giu_cho_cua_so_cong_viec_va_cai_dat_moi_lay_mac_dinh() {
+        let dir = fsutil::temp_dir("settings-panes");
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            br#"{"pinned": true, "panes": {"detached": [{"tab": "work", "open": true}], "meetingMaximized": true,
+                 "rects": {"work|D1@100": {"x": 1, "y": 2, "w": 800, "h": 600}, "work-item|D1@100": {"x": 10, "y": 20, "w": 900, "h": 700}}}}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load(&path);
+        assert!(loaded.pinned && loaded.windows.meeting_maximized);
+        assert_eq!(loaded.windows.rects.keys().cloned().collect::<Vec<_>>(), vec!["work-item|D1@100".to_owned()], "chỗ của khu đã tách bị dọn");
+        assert_eq!(loaded.work_windows_on_tab_switch, crate::workwin::OnTabSwitch::Minimize, "tệp cũ chưa có trường: tự thu nhỏ (mặc định mới)");
+        assert!(loaded.bubble_always_on_top, "tệp cũ chưa có trường: biểu tượng nổi vẫn luôn nằm trên (không đổi hành vi)");
+        // Người dùng chọn "Giữ nguyên" và tắt "luôn nằm trên": lưu rồi đọc lại (khoá mới `windows`).
+        let mut changed = loaded.clone();
+        changed.work_windows_on_tab_switch = crate::workwin::OnTabSwitch::Keep;
+        changed.bubble_always_on_top = false;
+        changed.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"workWindowsOnTabSwitch\": \"keep\"") && text.contains("\"bubbleAlwaysOnTop\": false") && text.contains("\"windows\""), "{text}");
+        assert_eq!(Settings::load(&path), changed);
     }
 }

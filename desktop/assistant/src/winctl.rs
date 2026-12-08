@@ -1,4 +1,4 @@
-//! Cửa sổ trợ lý hành xử như một ứng dụng desktop chuẩn (khung chính và cửa sổ tách riêng): ba nút Thu nhỏ / Phóng to-Khôi phục / Đóng,
+//! Cửa sổ trợ lý hành xử như một ứng dụng desktop chuẩn (khung chính, cửa sổ công việc/thông báo, cửa sổ họp): ba nút Thu nhỏ / Phóng to-Khôi phục / Đóng,
 //! nút trên thanh tác vụ, ở lại khi bấm sang ứng dụng khác. Thuần, có test: trạng thái cửa sổ, việc của nút giữa, việc của biểu tượng
 //! nổi/khay khi bấm, chuyển trạng thái nào cần ghi nhớ, cửa sổ nào của app được kéo lên trên khi khung đang ghim.
 //!
@@ -151,10 +151,10 @@ pub fn is_on_top(hits: usize, samples: usize) -> bool {
     samples > 0 && hits * 2 > samples
 }
 
-/// Cửa sổ đang được chọn, nhìn từ khung/cửa sổ tách của app.
+/// Cửa sổ đang được chọn, nhìn từ các cửa sổ của app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Front {
-    /// Khung chính hoặc một cửa sổ tách riêng.
+    /// Khung chính hoặc một cửa sổ riêng của app (công việc/thông báo, họp).
     Ours,
     /// Biểu tượng nổi, menu chuột phải của app, hoặc không xác định.
     Neutral,
@@ -164,7 +164,7 @@ pub enum Front {
     Outside,
 }
 
-/// Khung (hoặc cửa sổ tách) đang ghim = "luôn nằm trên" thì cửa sổ xem tệp/hộp Lưu của WebView2 vừa được chọn sẽ nằm DƯỚI nó nếu không
+/// Khung (hoặc một cửa sổ riêng) đang ghim = "luôn nằm trên" thì cửa sổ xem tệp/hộp Lưu của WebView2 vừa được chọn sẽ nằm DƯỚI nó nếu không
 /// được kéo lên cùng tầng: khi đó đưa cửa sổ đó lên tầng "luôn nằm trên" để người dùng thấy nó. Chưa ghim: các cửa sổ thường tự xếp theo
 /// cửa sổ được chọn, không cần làm gì.
 pub fn lift_foreign_window(any_pinned: bool, front: Front) -> bool {
