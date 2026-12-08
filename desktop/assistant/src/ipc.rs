@@ -66,6 +66,8 @@ pub enum UiCommand {
     Search(Category, Query),
     /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": `{cmd:'setWorkWindowsOnTabSwitch', value:'keep'|'minimize'}`.
     SetWorkWindowsOnTabSwitch(OnTabSwitch),
+    /// Như trên cho từng khu: `{cmd:'setWorkWindowsForTab', tab:'internal', value:'keep'|'minimize'}`.
+    SetWorkWindowsForTab(Tab, OnTabSwitch),
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác": `{cmd:'setBubbleAlwaysOnTop', enabled}`.
     SetBubbleAlwaysOnTop(bool),
     /// Nút Thu nhỏ: thu khung xuống thanh tác vụ; app vẫn chạy.
@@ -122,6 +124,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "setShake" => UiCommand::SetShake(value.get("enabled")?.as_bool()?),
         "confirmSwitch" => UiCommand::ConfirmSwitch(value.get("accept")?.as_bool()?),
         "setBubbleAlwaysOnTop" => UiCommand::SetBubbleAlwaysOnTop(value.get("enabled")?.as_bool()?),
+        "setWorkWindowsForTab" => UiCommand::SetWorkWindowsForTab(Tab::parse(value.get("tab")?.as_str()?)?, OnTabSwitch::parse(value.get("value")?.as_str()?)?),
         "setWorkWindowsOnTabSwitch" => UiCommand::SetWorkWindowsOnTabSwitch(OnTabSwitch::parse(value.get("value")?.as_str()?)?),
         "minimize" => UiCommand::Minimize,
         "navMenu" => {
@@ -189,7 +192,18 @@ mod tests {
             parse_ui_command(r#"{"cmd":"setWorkWindowsOnTabSwitch","value":"keep"}"#),
             Some(UiCommand::SetWorkWindowsOnTabSwitch(OnTabSwitch::Keep))
         );
-        for bad in [r#"{"cmd":"setWorkWindowsOnTabSwitch"}"#, r#"{"cmd":"setWorkWindowsOnTabSwitch","value":"x"}"#, r#"{"cmd":"setWorkWindowsOnTabSwitch","value":true}"#] {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setWorkWindowsForTab","tab":"internal","value":"keep"}"#),
+            Some(UiCommand::SetWorkWindowsForTab(Tab::Internal, OnTabSwitch::Keep))
+        );
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setWorkWindowsForTab","tab":"assistant","value":"minimize"}"#),
+            Some(UiCommand::SetWorkWindowsForTab(Tab::Assistant, OnTabSwitch::Minimize))
+        );
+        for bad in [r#"{"cmd":"setWorkWindowsForTab","tab":"x","value":"keep"}"#, r#"{"cmd":"setWorkWindowsForTab","tab":"work"}"#, r#"{"cmd":"setWorkWindowsForTab","value":"keep"}"#] {
+            assert_eq!(parse_ui_command(bad), None, "{bad}");
+        }
+        for bad in [r#"{"cmd":"setWorkWindowsOnTabSwitch"}, r#"{"cmd":"setWorkWindowsOnTabSwitch","value":"x"}"#, r#"{"cmd":"setWorkWindowsOnTabSwitch","value":true}"#] {
             assert_eq!(parse_ui_command(bad), None, "{bad}");
         }
         assert_eq!(parse_ui_command(r#"{"cmd":"setBubbleAlwaysOnTop","enabled":true}"#), Some(UiCommand::SetBubbleAlwaysOnTop(true)));

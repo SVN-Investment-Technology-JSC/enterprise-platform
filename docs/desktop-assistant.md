@@ -682,6 +682,14 @@ phải sửa hay deploy web/API; không migration.
   Nút Họp cũ ở khung chat bị ẩn bằng CSS của `chat-inject.js` (trong trợ lý).
 - **Tài liệu = Explorer của Windows** cho Kho NAS: cây thư mục, thanh đường dẫn, Quay lại/Tiến tới/Lên/Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải lên, Mở, Tải về, Sao chép, Cắt, Dán, Đổi tên, Xoá), danh sách chi tiết có sắp xếp,
   bấm đúp để mở, menu chuột phải, phím tắt, kéo thả tải lên. Cắt+Dán dùng API di chuyển (cùng thư mục chia sẻ); Sao chép+Dán do app tải về rồi tải lên lại (thư mục đệ quy, trùng tên thêm " - Bản sao").
+- **Kéo thả tệp từ Tài liệu sang chat / họp / chat công việc** (Explorer trong khung HOẶC cửa sổ Tài liệu đã tách): kéo một tệp Kho NAS (chỉ tệp, chỉ khi người dùng có quyền tải về) rồi thả lên ô soạn của chat nội bộ,
+  chat công việc, chat trong phòng họp, hay chat ở cửa sổ chi tiết công việc. `explorer.js` báo app `{type:'doc-drag', payload:'ep-nas:<thư mục chia sẻ>:<đường dẫn>:<tên tệp>'}` (mỗi phần mã hoá phần trăm;
+  `chat::valid_nas_drag` kiểm dạng, độ dài ≤ 1500, không ký tự điều khiển, không `..`); app chuyển cho các trang còn lại bằng đường chuyển tài liệu sẵn có (`DragPeer::Docs` là nguồn, `Meet` thêm vào đích) vì
+  WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView. Script `ui/nas-drop.js` (chèn vào trang chat, khu Họp kể cả khung con `iframe` của phòng họp, cửa sổ công việc/trang xử lý) ghi nhớ tệp đang kéo; khi THẢ,
+  nó lấy tệp bằng API của web (`/api/shared/v1/nas/shares/<tên>/download`, phiên người dùng, máy chủ kiểm quyền tải về; tối đa 200 MB) rồi phát lại một sự kiện thả bình thường chứa `File` đó tại đúng vị trí thả,
+  nên ô soạn xử lý như tệp kéo từ máy. Trong lúc kéo ngang, chat hiện chỉ báo "Thả để đính kèm" (tệp rỗng cùng tên). App không bao giờ đưa nội dung tệp qua mình.
+- **Cài đặt "Khi bấm một khu ở thanh bên trái"** (Cửa sổ): chọn RIÊNG cho từng khu (Thông báo, Chat nội bộ, Công việc, Họp, Tài liệu, Trợ lý AI) cửa sổ chi tiết công việc/thông báo đang mở sẽ **Giữ nguyên** hay **Thu nhỏ**
+  xuống thanh tác vụ (cửa sổ ghim luôn không bị thu nhỏ). Lưu trong `settings.json` ở `workWindowsByTab` (khoá = mã khu); khu chưa cài riêng theo giá trị chung cũ `workWindowsOnTabSwitch` nên người dùng cũ không đổi hành vi.
 - **Phân quyền như web:** các trang gọi đúng API của web (`/api/shared/v1/nas/...`, `/api/platform/v1/meetings`) bằng phiên của người dùng nên máy chủ kiểm quyền (thư mục chia sẻ theo TÀI KHOẢN NAS, ghi/xoá theo `canWrite`/`canDelete`,
   tải về theo quyền tải). Trợ lý không có đường tắt quyền nào.
 - **Giới hạn đã biết:** Tài liệu chỉ Kho NAS (Tài liệu công ty theo thư mục phân hệ vẫn ở web). Script phụ thuộc cấu trúc trang chat hiện tại chỉ ở phần ẩn nút Họp cũ.

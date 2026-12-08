@@ -41,6 +41,9 @@ const HTML: &str = include_str!("../../ui/index.html");
 /// Dấu chế độ nhúng cho trang của khung xử lý (`DESKTOP_EMBED_ATTRIBUTE` của shared-ui): gắn trước khi trang chạy để không nháy thanh bên.
 const EMBED_MARK: &str = "(function(){function m(){var e=document.documentElement;if(!e)return false;e.setAttribute('data-ep-desktop','1');return true}if(!m()){var o=new MutationObserver(function(){if(m())o.disconnect()});o.observe(document,{childList:true})}})();";
 
+/// Nhận tệp Kho NAS kéo từ Tài liệu: thả lên ô soạn của chat / phòng họp / chat công việc thì lấy tệp bằng API của web (quyền người dùng) và thả như tệp từ máy.
+const NAS_DROP: &str = include_str!("../../ui/nas-drop.js");
+
 /// Script của app chèn vào trang CHAT (khu Chat nội bộ/Công việc/Trợ lý AI): báo quyền Tài liệu/Họp cho thanh điều hướng, hàm mở hộp Họp, ẩn nút Họp cũ.
 /// Nằm trong app nên đổi ở đây không cần deploy web (xem đầu tệp).
 const CHAT_INJECT: &str = include_str!("../../ui/chat-inject.js");
@@ -59,13 +62,21 @@ fn initialization_script(kind: Remote) -> String {
         script.push_str(EMBED_MARK);
     }
     match kind {
-        Remote::Chat => script.push_str(CHAT_INJECT),
+        Remote::Chat => {
+            script.push_str(CHAT_INJECT);
+            script.push_str(NAS_DROP);
+        }
         Remote::Docs => script.push_str(EXPLORER),
-        Remote::Meet => script.push_str(MEETINGS),
+        Remote::Meet => {
+            script.push_str(MEETINGS);
+            script.push_str(NAS_DROP);
+        }
+        Remote::Work(_) | Remote::Case => script.push_str(NAS_DROP),
         // Cửa sổ riêng (kéo icon Tài liệu / Họp ra): cùng giao diện với khu trong khung; mỗi script tự kiểm địa chỉ nên chèn cả hai là vô hại.
         Remote::Page(_) => {
             script.push_str(EXPLORER);
             script.push_str(MEETINGS);
+            script.push_str(NAS_DROP);
         }
         _ => {}
     }
