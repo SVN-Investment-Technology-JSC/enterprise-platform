@@ -467,6 +467,9 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
     mounted: false,
   });
   const [readStates, setReadStates] = useState<ReadonlyMap<File, InvoiceReadState>>(new Map());
+  /** Tệp đang chờ ở lần vẽ gần nhất: kết quả của tệp đã gỡ hay đã tải lên thì bỏ. */
+  const pendingNow = useRef(pendingFiles);
+  pendingNow.current = pendingFiles;
   const publishReads = () => {
     if (reads.current.mounted) setReadStates(new Map([...reads.current.files].map(([file, read]) => [file, read.state])));
   };
@@ -506,7 +509,7 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
     read.stop = askAssistantFile(INVOICE_EXTRACT, file, (reply) => {
       book.busy = false;
       read.stop = undefined;
-      if (read.state === 'reading') {
+      if (read.state === 'reading' && pendingNow.current.includes(file)) {
         const documents = reply.status === 'ready' && Array.isArray(reply.documents) ? reply.documents : null;
         read.state = documents ? 'read' : 'none';
         if (documents) applyInvoices(read.key, file.name, documents);
@@ -547,6 +550,20 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
       readNextInvoice();
     });
   }, [pendingFiles, canReadInvoices]);
+
+  /** Bấm Lưu: dừng mọi lượt đọc đang chạy hay đang chờ, để kết quả về sau không điền vào phiếu đã lưu. */
+  function stopInvoiceReads() {
+    const book = reads.current;
+    for (const read of book.files.values()) {
+      if (read.state !== 'reading' && read.state !== 'queued') continue;
+      read.stop?.();
+      read.stop = undefined;
+      read.state = 'none';
+    }
+    book.queue.length = 0;
+    book.busy = false;
+    publishReads();
+  }
 
   /** Gỡ tệp đang chờ: thôi đọc, bỏ dấu của tệp, giữ giá trị đã điền. */
   function removePending(index: number) {
@@ -605,6 +622,7 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
       setError(problem);
       return;
     }
+    stopInvoiceReads();
     setSaving(true);
     setError(null);
     setWarning(null);
