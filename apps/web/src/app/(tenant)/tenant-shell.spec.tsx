@@ -24,11 +24,13 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
 // Khung thật rất nặng: chỉ cần mục "Ứng dụng đang dùng" và hàm tìm nhanh mà TenantShell truyền xuống.
 jest.mock('@enterprise-platform/feature-module-shell', () => {
   const actual = jest.requireActual('../../../../../packages/features/module-shell/src/lib/core-apps') as typeof import('../../../../../packages/features/module-shell/src/lib/core-apps');
+  const sections = jest.requireActual('../../../../../packages/features/module-shell/src/lib/module-sections') as typeof import('../../../../../packages/features/module-shell/src/lib/module-sections');
   const launcherOnly = jest.requireActual('../../../../../packages/features/module-shell/src/lib/launcher-only-modules') as typeof import('../../../../../packages/features/module-shell/src/lib/launcher-only-modules');
   return {
     ...actual,
     ...launcherOnly,
-    ModuleShell: ({ sidebarSections, nav, children }: { sidebarSections: { items: { id: string; label: string; active?: boolean; onSelect: () => void }[] }[]; nav: { id: string; label: string }[]; children: ReactNode }) => (
+    ...sections,
+    ModuleShell: ({ sidebarSections, nav, children, onQuickSearch }: { onQuickSearch?: () => void; sidebarSections: { items: { id: string; label: string; active?: boolean; onSelect: () => void }[] }[]; nav: { id: string; label: string }[]; children: ReactNode }) => (
       <div>
         <ul aria-label="Điều hướng">
           {nav.map((item) => (
@@ -44,6 +46,8 @@ jest.mock('@enterprise-platform/feature-module-shell', () => {
             </li>
           ))}
         </ul>
+        {/* Không dùng role button để không lẫn vào danh sách nút ứng dụng của các test khác. */}
+        <span role="link" tabIndex={0} aria-label="Mở tìm nhanh" onClick={onQuickSearch} />
         {children}
       </div>
     ),
@@ -100,5 +104,40 @@ describe('TenantShell: ứng dụng lõi Lịch biểu', () => {
 
     renderShell([], true);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Lịch biểu' })).toBeTruthy());
+  });
+});
+
+describe('TenantShell: tìm nhanh mục con của phân hệ', () => {
+  const search = async (permissions: string[], canManage: boolean, term: string) => {
+    renderShell(permissions, canManage);
+    await screen.findByRole('button', { name: 'Kinh doanh' });
+    fireEvent.click(screen.getByRole('link', { name: 'Mở tìm nhanh' }));
+    const box = await screen.findByLabelText('Từ khoá tìm nhanh');
+    // Chưa gõ: chỉ trang và ứng dụng, chưa có mục con.
+    expect(screen.queryByRole('option', { name: /Đơn từ của tôi/ })).toBeNull();
+    fireEvent.change(box, { target: { value: term } });
+    return () => screen.queryAllByRole('option').map((option) => option.textContent ?? '');
+  };
+
+  it('gõ "đơn từ" ra mục con của Nhân sự theo quyền người dùng; mục báo cáo cần quyền riêng', async () => {
+    const options = await search(['hrm.self.read'], false, 'đơn từ');
+    const text = options().join('|');
+    expect(text).toContain('Đơn từ của tôi');
+    expect(text).not.toContain('Tổng hợp đơn từ');
+    expect(text).not.toContain('Đơn từ cần xử lý');
+  });
+
+  it('quản trị tenant thấy đủ mục con, kể cả cấu hình; mục chỉ ra cho phân hệ đang bật (Tài chính chưa kích hoạt thì không có)', async () => {
+    const options = await search([], true, 'đơn từ');
+    const text = options().join('|');
+    expect(text).toContain('Tổng hợp đơn từ');
+    expect(text).toContain('Đơn từ cần xử lý');
+    const finance = await Promise.resolve(options().filter((row) => row.includes('Phiếu thu')));
+    expect(finance).toEqual([]);
+  });
+
+  it('tìm theo tên mục ở phân hệ khác: "báo giá" ra mục của Kinh doanh', async () => {
+    const options = await search([], false, 'bao gia');
+    expect(options().join('|')).toContain('Báo giá');
   });
 });
