@@ -1,6 +1,7 @@
 import {
   DEFAULT_ROLE_PERMISSIONS,
   ALL_PROJECT_PERMISSIONS,
+  PROJECT_OPTIONAL_PERMISSIONS,
   PROJECT_PERMISSIONS,
   PROJECT_ROLES,
   type ProjectPermission,
@@ -43,8 +44,9 @@ export class ProjectRoleService {
 
   /** Quyền của một vai; vai không còn tồn tại thì không có quyền gì ngoài xem phần liên quan. */
   async permissionsOf(tenantId: string, role: string): Promise<readonly ProjectPermission[]> {
-    if (role === 'owner') return PROJECT_PERMISSIONS;
     const map = await this.permissionMap(tenantId);
+    // Chủ nhiệm luôn đủ quyền NỀN; quyền tuỳ chọn (mặc định tắt) theo ô tick đã lưu ở vai này.
+    if (role === 'owner') return [...PROJECT_PERMISSIONS, ...optionalOf(map.get('owner'))];
     return map.get(role) ?? ['project.view_related'];
   }
 
@@ -82,7 +84,10 @@ export class ProjectRoleService {
     const name = requireName(input?.name, existing, key);
     await this.store.roleDefinition.update(actor.tenantId, actor.userId, key, {
       name,
-      permissions: current.locked ? PROJECT_PERMISSIONS : cleanPermissions(input?.permissions),
+      // Vai khoá (chủ nhiệm): quyền nền luôn đủ, chỉ quyền tuỳ chọn mặc định tắt là sửa được.
+      permissions: current.locked
+        ? [...PROJECT_PERMISSIONS, ...optionalOf(input?.permissions)]
+        : cleanPermissions(input?.permissions),
     });
     this.invalidate(actor.tenantId);
     return this.list(actor);
@@ -111,7 +116,8 @@ export class ProjectRoleService {
     return rows.map((row) => ({
       key: row.key,
       name: row.name,
-      permissions: row.key === 'owner' ? PROJECT_PERMISSIONS : cleanPermissions(row.permissions),
+      permissions:
+        row.key === 'owner' ? [...PROJECT_PERMISSIONS, ...optionalOf(row.permissions)] : cleanPermissions(row.permissions),
       isSystem: row.isSystem,
       locked: row.key === 'owner',
       memberCount: row.memberCount,
@@ -182,6 +188,12 @@ function requireName(
     throw new WorkspaceValidationError(`Đã có vai trò tên "${name}".`);
   }
   return name;
+}
+
+/** Chỉ các quyền tuỳ chọn (mặc định tắt) có trong `value`, theo thứ tự chuẩn. */
+function optionalOf(value: unknown): ProjectPermission[] {
+  const given = new Set(Array.isArray(value) ? value.map(String) : []);
+  return PROJECT_OPTIONAL_PERMISSIONS.filter((permission) => given.has(permission));
 }
 
 /** Giữ đúng các quyền đã biết, không trùng, theo thứ tự chuẩn. */

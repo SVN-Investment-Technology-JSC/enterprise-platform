@@ -1,7 +1,8 @@
 # Quyền "Xem tất cả công việc của dự án" (`work_item.view_all_items`)
 
-Quyền TUỲ CHỌN của vai trò dự án (Cấu hình → Vai trò dự án → tick ở vai). Mặc định TẮT ở mọi vai, kể cả chủ nhiệm, nên dự án và tenant hiện có
-không đổi hành vi. Chỉ XEM và trao đổi; không tự có quyền sửa, xoá, đổi trạng thái.
+Quyền TUỲ CHỌN của vai trò dự án (Cấu hình → Vai trò dự án → tick ở vai, nhãn "Xem tất cả công việc của dự án"). Mặc định TẮT ở mọi vai nên dự án và tenant
+hiện có không đổi hành vi. Vai Chủ nhiệm bị khoá chỉ với nhóm quyền NỀN; riêng quyền tuỳ chọn này vẫn tick/bỏ tick được ở chủ nhiệm
+(`ProjectRoleService.update` giữ đủ quyền nền và chỉ nhận thêm quyền tuỳ chọn). Chỉ XEM và trao đổi; không tự có quyền sửa, xoá, đổi trạng thái.
 
 ## Hiện trạng trước khi có quyền này
 - Quyền nền `project.view_all` ("Xem toàn bộ dự án"): thấy cả cây công việc của dự án. Chỉ có `project.view_related` thì chỉ thấy việc mình phụ trách,
@@ -20,7 +21,7 @@ không đổi hành vi. Chỉ XEM và trao đổi; không tự có quyền sửa
 4. Người ngoài dự án vẫn 403/không thấy; `viewer` thuần xem không gửi được; sửa/xoá/đổi trạng thái vẫn theo quyền thường.
 
 ## Kỹ thuật
-- `PROJECT_OPTIONAL_PERMISSIONS` / `ALL_PROJECT_PERMISSIONS` ở `contracts-workspace` (tách khỏi `PROJECT_PERMISSIONS` để chủ nhiệm "đủ quyền nền" không tự có).
+- `PROJECT_OPTIONAL_PERMISSIONS` / `ALL_PROJECT_PERMISSIONS` ở `contracts-workspace` (tách khỏi `PROJECT_PERMISSIONS` để chủ nhiệm "đủ quyền nền" không tự có quyền này khi chưa tick).
 - Lưu trong `workspace_schema.project_role_definitions.permissions` (TEXT[]); KHÔNG cần migration.
 - Truy vấn `myWork.projectViewItems` nối `project_members` → `project_role_definitions`.
 - Triển khai: `workspace-api` trước, web sau. Mobile đọc cờ `notAssignedToMe`; không có màn cấu hình vai trò trên mobile.
