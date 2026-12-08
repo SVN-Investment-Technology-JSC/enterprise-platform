@@ -54,9 +54,25 @@ pub struct Settings {
     pub windows: crate::layout::WindowLayout,
     /// Bấm chọn một tab ở khung chính thì cửa sổ chi tiết công việc/thông báo đang mở giữ nguyên hay tự thu nhỏ (mục 5d). Mặc định tự thu nhỏ (tệp cũ chưa có trường này cũng vậy).
     pub work_windows_on_tab_switch: crate::workwin::OnTabSwitch,
+    /// Cài riêng THEO TỪNG KHU (khoá = mã khu: `notification`, `internal`, `work`, `meetings`, `documents`, `assistant`): bấm khu đó ở thanh điều hướng thì cửa sổ chi tiết đang mở
+    /// giữ nguyên hay tự thu nhỏ. Khu chưa có dòng riêng thì dùng `work_windows_on_tab_switch` (giá trị chung của bản cũ), nên người dùng cũ không đổi hành vi.
+    pub work_windows_by_tab: BTreeMap<String, crate::workwin::OnTabSwitch>,
     /// Biểu tượng nổi luôn nằm trên các cửa sổ khác. Mặc định BẬT (tệp cũ chưa có trường này cũng bật: người dùng hiện tại không đổi hành vi). Tắt thì
     /// biểu tượng là cửa sổ thường (bấm cửa sổ nào thì cửa sổ đó nổi lên, biểu tượng có thể bị che; vẫn hiện lại bằng khay, thanh tác vụ, shortcut, toast).
     pub bubble_always_on_top: bool,
+}
+
+/// Mã khu dùng làm khoá trong tệp cài đặt (cùng mã với trang nội bộ).
+pub fn tab_key(tab: crate::panel::Tab) -> &'static str {
+    use crate::panel::Tab;
+    match tab {
+        Tab::Notification => "notification",
+        Tab::Internal => "internal",
+        Tab::Work => "work",
+        Tab::Assistant => "assistant",
+        Tab::Documents => "documents",
+        Tab::Meetings => "meetings",
+    }
 }
 
 /// Số cỡ khung nhớ tối đa (đổi màn hình nhiều lần không làm tệp phình mãi).
@@ -78,6 +94,7 @@ impl Default for Settings {
             update_attempted: None,
             windows: crate::layout::WindowLayout::default(),
             work_windows_on_tab_switch: crate::workwin::OnTabSwitch::default(),
+            work_windows_by_tab: BTreeMap::new(),
             bubble_always_on_top: true,
         }
     }
@@ -93,6 +110,11 @@ impl Settings {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         fsutil::write_atomic(path, &bytes)
+    }
+
+    /// Cửa sổ chi tiết khi bấm khu `tab`: cài riêng của khu đó, không có thì giá trị chung.
+    pub fn on_tab_switch_for(&self, tab: crate::panel::Tab) -> crate::workwin::OnTabSwitch {
+        self.work_windows_by_tab.get(tab_key(tab)).copied().unwrap_or(self.work_windows_on_tab_switch)
     }
 
     pub fn alert_enabled(&self, category: Category) -> bool {
@@ -228,5 +250,30 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"workWindowsOnTabSwitch\": \"keep\"") && text.contains("\"bubbleAlwaysOnTop\": false") && text.contains("\"windows\""), "{text}");
         assert_eq!(Settings::load(&path), changed);
+    }
+
+    #[test]
+    fn cai_dat_thu_nho_theo_tung_khu_co_gia_tri_chung_lam_mac_dinh() {
+        use crate::panel::Tab;
+        use crate::workwin::OnTabSwitch;
+        let mut settings = Settings::default();
+        // Chưa cài riêng: mọi khu theo giá trị chung (tệp cũ không đổi hành vi).
+        for tab in [Tab::Notification, Tab::Internal, Tab::Work, Tab::Meetings, Tab::Documents, Tab::Assistant] {
+            assert_eq!(settings.on_tab_switch_for(tab), OnTabSwitch::Minimize);
+        }
+        settings.work_windows_by_tab.insert("internal".into(), OnTabSwitch::Keep);
+        assert_eq!(settings.on_tab_switch_for(Tab::Internal), OnTabSwitch::Keep);
+        assert_eq!(settings.on_tab_switch_for(Tab::Work), OnTabSwitch::Minimize, "khu khác không bị ảnh hưởng");
+        // Giá trị chung đổi thì chỉ khu chưa cài riêng đổi theo.
+        settings.work_windows_on_tab_switch = OnTabSwitch::Keep;
+        assert_eq!(settings.on_tab_switch_for(Tab::Work), OnTabSwitch::Keep);
+        settings.work_windows_by_tab.insert("work".into(), OnTabSwitch::Minimize);
+        assert_eq!(settings.on_tab_switch_for(Tab::Work), OnTabSwitch::Minimize);
+        let dir = std::env::temp_dir().join(format!("erp-assistant-tab-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings, "lưu rồi đọc lại đủ cài đặt theo khu");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

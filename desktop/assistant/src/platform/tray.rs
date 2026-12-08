@@ -215,7 +215,9 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Work(serial) | Remote::Page(serial) => DragPeer::Work(serial),
         Remote::Case => DragPeer::Case,
         // Trang họp không bao giờ là nguồn/đích kéo tài liệu (`on_meeting_remote` bỏ tin `doc-drag`); giá trị này không dùng tới.
-        Remote::Meeting | Remote::Docs | Remote::Meet => DragPeer::Chat,
+        Remote::Meeting => DragPeer::Chat,
+        Remote::Docs => DragPeer::Docs,
+        Remote::Meet => DragPeer::Meet,
     }
 }
 
@@ -359,6 +361,10 @@ impl App {
             }
             if let Some(view) = window.case_webview().filter(|_| window.case_ready()) {
                 peers.push((DragPeer::Case, view));
+            }
+            // Khu Họp (chat trong phòng họp) nhận tệp kéo từ Tài liệu; khu Tài liệu chỉ là nguồn nên không nhận.
+            if let Some(view) = window.tool_webview(Remote::Meet) {
+                peers.push((DragPeer::Meet, view));
             }
         }
         peers.extend(self.work_drag_peers());
@@ -976,7 +982,7 @@ impl App {
             }
             UiCommand::Tab(tab) => {
                 self.panel_event(target, PanelEvent::SelectTab(tab));
-                self.minimize_work_windows_on_tab_switch();
+                self.minimize_work_windows_on_tab_switch(tab);
             }
             UiCommand::Minimize => self.minimize_panel(),
             UiCommand::Pin(pinned) => {
@@ -1012,6 +1018,7 @@ impl App {
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::SetWorkWindowsOnTabSwitch(value) => self.core.send(Command::SetWorkWindowsOnTabSwitch(value)),
+            UiCommand::SetWorkWindowsForTab(tab, value) => self.core.send(Command::SetWorkWindowsForTab(tab, value)),
             UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
@@ -1084,6 +1091,8 @@ impl App {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                // Kéo một tệp Kho NAS ra khỏi Explorer: chuyển cho chat, họp, chat công việc để thả vào ô soạn.
+                Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(kind, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(kind, level, &message),
                 _ => {}
             },

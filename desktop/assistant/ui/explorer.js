@@ -547,6 +547,18 @@
       row.addEventListener('click', function () { S.selected = entry.path; markSelection(); renderCmd(); renderStatus(); });
       row.addEventListener('dblclick', function () { openEntry(entry); });
       row.addEventListener('contextmenu', function (ev) { ev.preventDefault(); ev.stopPropagation(); S.selected = entry.path; markSelection(); renderCmd(); renderStatus(); showMenu(ev.clientX, ev.clientY, entry); });
+      // Kéo tệp sang chat / phòng họp / chat công việc của trợ lý (app chuyển tin, trang nhận tự lấy tệp theo quyền người dùng): chỉ tệp, chỉ khi được phép tải về.
+      if (!entry.isDir && S.caps.download) {
+        row.setAttribute('draggable', 'true');
+        row.addEventListener('dragstart', function (ev) {
+          var payload = 'ep-nas:' + [encodeURIComponent(S.share.name), encodeURIComponent(entry.path), encodeURIComponent(entry.name)].join(':');
+          if (payload.length > 1500) { ev.preventDefault(); toast('Đường dẫn tệp quá dài để kéo thả, hãy dùng Tải về.', true); return; }
+          try { ev.dataTransfer.setData('text/plain', entry.name); ev.dataTransfer.effectAllowed = 'copy'; } catch (e) { /* bỏ */ }
+          S.selected = entry.path; markSelection();
+          post({ type: 'doc-drag', payload: payload });
+        });
+        row.addEventListener('dragend', function () { post({ type: 'doc-drag', payload: null }); });
+      }
       tbody.appendChild(row);
     });
     var empty = null;
