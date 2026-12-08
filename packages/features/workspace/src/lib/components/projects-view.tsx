@@ -40,10 +40,12 @@ import { branchOf, parentCandidateOptions, reopenChainForMove } from '../project
 import { grantedProjectPermissions, projectAccess, projectLifecycleActions } from '../project-access';
 import { createProjectWorkItem, saveProjectEdit, updateProjectWorkItem } from '../project-writes';
 import * as api from '../workspace-api';
+import { canCloneWorkItem, cloneItemSummary, cloneProjectSummary } from '../clone-model';
 import { PROJECT_STATUS_LABELS } from '../workspace-labels';
 import styles from '../workspace.module.scss';
 import { ErrorToast } from './error-toast';
 import { CancelProjectDialog } from './cancel-project-dialog';
+import { CloneProjectDialog, CloneWorkItemDialog } from './clone-dialogs';
 import { DeleteProjectDialog } from './delete-project-dialog';
 import { BlockedReasonNotice } from './blocked-reason-dialog';
 import { Confirm } from './confirm-box';
@@ -307,6 +309,9 @@ export function ProjectsView({
   const [procedureView, setProcedureView] = useState<ProcedureInstanceView>();
   const [retryFor, setRetryFor] = useState<WorkItem>();
   const [cancelling, setCancelling] = useState<ProjectSummary>();
+  /** Dự án / công việc đang mở hộp thoại nhân bản. */
+  const [cloningProject, setCloningProject] = useState<ProjectSummary>();
+  const [cloningItem, setCloningItem] = useState<WorkItem>();
   const [deletingProject, setDeletingProject] = useState<ProjectSummary>();
   const [deletingItem, setDeletingItem] = useState<WorkItem>();
   const [reversingItem, setReversingItem] = useState<WorkItem>();
@@ -888,7 +893,10 @@ export function ProjectsView({
   /** Dự án đã lưu trữ chỉ xem: menu chỉ còn mở trao đổi và tải lại, các lệnh ghi bị ẩn hẳn. */
   const actionsFor = (node: SelectedNode): ContextAction[] => {
     const all = allActionsFor(node);
-    return archived ? all.filter((action) => action.id === 'open-chat' || action.id === 'refresh') : all;
+    // Nhân bản dự án đọc từ dự án lưu trữ rồi tạo dự án MỚI nên vẫn dùng được; các lệnh ghi lên dự án này thì ẩn.
+    return archived
+      ? all.filter((action) => action.id === 'open-chat' || action.id === 'refresh' || action.id === 'clone-project')
+      : all;
   };
 
   const allActionsFor = (node: SelectedNode): ContextAction[] => {
@@ -896,6 +904,7 @@ export function ProjectsView({
       return [
         { id: 'add-root-item', label: 'Thêm công việc cấp gốc', disabled: !canWrite },
         { id: 'edit-project', label: 'Sửa thông tin dự án', disabled: !canManage },
+        { id: 'clone-project', label: 'Nhân bản dự án…' },
         { id: 'open-chat', label: 'Mở trao đổi', separatorBefore: true },
         { id: 'refresh', label: 'Tải lại' },
         ...projectLifecycleActions(canCancelProject, detail?.project.status),
@@ -912,6 +921,10 @@ export function ProjectsView({
         disabled: !canWrite || atMaxDepth || Boolean(item?.reversal),
       },
       { id: 'add-sibling', label: 'Thêm công việc ngang cấp', disabled: !canWrite },
+      // Việc đã huỷ (kể cả huỷ hiệu lực) không nhân bản được: ẩn hẳn.
+      ...(item && canCloneWorkItem(item)
+        ? [{ id: 'clone-item', label: 'Nhân bản công việc…', disabled: !canWrite }]
+        : []),
       {
         id: 'edit-item',
         label: 'Sửa công việc',
@@ -1085,6 +1098,12 @@ export function ProjectsView({
         return;
       case 'edit-project':
         setProjectForm({ open: true, edit: detail?.project });
+        return;
+      case 'clone-project':
+        if (detail) setCloningProject(detail.project);
+        return;
+      case 'clone-item':
+        if (item) setCloningItem(item);
         return;
       case 'edit-item':
         setItemForm({ open: true, edit: item });
@@ -1872,6 +1891,37 @@ export function ProjectsView({
           // Việc thủ công: mở ngay form điều chỉnh điền sẵn. Việc theo quy
           // trình: người giữ vai S nhận thông báo lập hồ sơ mới bên Quy trình.
           if (createAdjustment && !linked) setItemForm({ open: true, adjustmentOf: reversed });
+        }}
+      />
+
+      <CloneProjectDialog
+        project={cloningProject}
+        onClose={() => setCloningProject(undefined)}
+        onConfirm={async (project, body) => {
+          const result = await api.cloneProject(project.id, body);
+          setCloningProject(undefined);
+          const summary = cloneProjectSummary(result);
+          if (summary.warning) toast.warning(summary.text);
+          else toast.success(summary.text);
+          await refreshList();
+          onProjectsChanged?.();
+          openProject(result.project.id);
+        }}
+      />
+
+      <CloneWorkItemDialog
+        item={cloningItem}
+        onClose={() => setCloningItem(undefined)}
+        onConfirm={async (item, body) => {
+          const result = await api.cloneWorkItem(item.id, body);
+          setCloningItem(undefined);
+          const summary = cloneItemSummary(result);
+          if (summary.warning) toast.warning(summary.text);
+          else toast.success(summary.text);
+          if (openId) await refreshDetail(openId);
+          await refreshList();
+          onProjectsChanged?.();
+          goToItem(result.item.id);
         }}
       />
 
