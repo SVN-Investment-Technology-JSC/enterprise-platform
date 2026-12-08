@@ -17,6 +17,7 @@ import {
   ProcedureTasksCardIcon,
   UsersQuickIcon,
   WorkTodoCardIcon,
+  OpsBadgeIcon,
 } from './dashboard-slot-icons';
 import { HomeHeroBanner, HomeHeroButton, HomeHeroStrong } from './home-hero-banner';
 import { RefreshOnFocus } from './refresh-on-focus';
@@ -524,6 +525,7 @@ export default async function TenantPortalPage() {
     key: string;
     name: string;
     abbr: string;
+    slot: 'dashboard.ops.procedure' | 'dashboard.ops.maintenance' | 'dashboard.ops.inventory';
     tint: string;
     href: string;
     facts: { value: string | number; label: string }[];
@@ -533,6 +535,7 @@ export default async function TenantPortalPage() {
     ...(procedure
       ? [{
         key: 'procedure',
+        slot: 'dashboard.ops.procedure' as const,
         name: 'Quy trình',
         abbr: 'PE',
         tint: 'bg-violet-100 text-violet-700',
@@ -556,6 +559,7 @@ export default async function TenantPortalPage() {
     ...(maintenance
       ? [{
         key: 'maintenance',
+        slot: 'dashboard.ops.maintenance' as const,
         name: 'Bảo trì',
         abbr: 'MT',
         tint: 'bg-amber-100 text-amber-700',
@@ -570,6 +574,7 @@ export default async function TenantPortalPage() {
     ...(materials && stockHealth
       ? [{
         key: 'inventory',
+        slot: 'dashboard.ops.inventory' as const,
         name: 'Kho vật tư',
         abbr: 'IV',
         tint: 'bg-blue-100 text-blue-800',
@@ -952,7 +957,7 @@ export default async function TenantPortalPage() {
                     className="grid grid-cols-[28px_110px_minmax(220px,1fr)_200px_84px] items-center gap-x-3.5 border-t border-[#f1f3f6] px-5 py-[11px] text-[14px]"
                   >
                     <span aria-hidden className={`grid size-7 place-items-center rounded-[7px] text-[12px] font-extrabold ${row.tint}`}>
-                      {row.abbr}
+                      <OpsBadgeIcon slot={row.slot} abbr={row.abbr} />
                     </span>
                     <b className="font-semibold">{row.name}</b>
                     <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-slate-600">

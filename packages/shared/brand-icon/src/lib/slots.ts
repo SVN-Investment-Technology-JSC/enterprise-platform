@@ -391,6 +391,114 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'dashboard.quick.leave',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Đơn nghỉ phép',
+    description:
+      'Ô \'Đơn nghỉ phép\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.quick.ot',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Đơn tăng ca',
+    description:
+      'Ô \'Đơn tăng ca\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.quick.correction',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Giải trình công',
+    description:
+      'Ô \'Giải trình công\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.quick.business-trip',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Đơn công tác',
+    description:
+      'Ô \'Đơn công tác\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.ops.procedure',
+    group: 'dashboard',
+    label: 'Tình hình vận hành: Quy trình',
+    description:
+      'Ô vuông đầu dòng \'Quy trình\' trong bảng \'Tình hình vận hành\' của Bảng điều khiển tenant (mặc định là chữ viết tắt).',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'dashboard.ops.maintenance',
+    group: 'dashboard',
+    label: 'Tình hình vận hành: Bảo trì',
+    description:
+      'Ô vuông đầu dòng \'Bảo trì\' trong bảng \'Tình hình vận hành\' của Bảng điều khiển tenant (mặc định là chữ viết tắt).',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'dashboard.ops.inventory',
+    group: 'dashboard',
+    label: 'Tình hình vận hành: Kho vật tư',
+    description:
+      'Ô vuông đầu dòng \'Kho vật tư\' trong bảng \'Tình hình vận hành\' của Bảng điều khiển tenant (mặc định là chữ viết tắt).',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.calendar.calendar',
+    group: 'sidebar',
+    label: 'Menu Lịch biểu: Lịch',
+    description:
+      'Mục \'Lịch\' ở menu trái của trang Lịch biểu.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.calendar.rooms',
+    group: 'sidebar',
+    label: 'Menu Lịch biểu: Phòng họp',
+    description:
+      'Mục \'Phòng họp\' ở menu trái của trang Lịch biểu.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.calendar.fleet',
+    group: 'sidebar',
+    label: 'Menu Lịch biểu: Điều xe',
+    description:
+      'Mục \'Điều xe\' ở menu trái của trang Lịch biểu.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.crm.section-care',
+    group: 'sidebar',
+    label: 'Bộ chuyển CRM: Quản lý khách hàng',
+    description:
+      'Nút \'Quản lý khách hàng\' ở bộ chuyển hai phần đầu menu trái của phân hệ CRM.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.crm.section-sales',
+    group: 'sidebar',
+    label: 'Bộ chuyển CRM: Bán hàng',
+    description:
+      'Nút \'Bán hàng\' ở bộ chuyển hai phần đầu menu trái của phân hệ CRM.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
     id: 'sidebar.correspondence.archive',
     group: 'sidebar',
     label: 'Kho lưu trữ (menu Công văn)',
