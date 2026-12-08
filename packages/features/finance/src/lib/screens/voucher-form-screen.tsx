@@ -661,8 +661,9 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
         }
       }
       if (uploaded.length) setSavedFiles((current) => [...current, ...uploaded]);
-      stillPending = failed.map((item) => item.file);
-      setPendingFiles(stillPending);
+      const failedFiles = failed.map((item) => item.file);
+      stillPending = failedFiles;
+      setPendingFiles(failedFiles);
       if (failed.length) {
         setError(`Phiếu ${saved.code} đã được lưu nhưng ${failed.length} tệp chưa tải lên được:\n${failed.map((item) => item.message).join('\n')}`);
         return;
