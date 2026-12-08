@@ -24,6 +24,17 @@ pub enum Event {
     /// Đã xác thực xong (`session.ready`).
     Ready,
     Notice(Notice),
+    /// Máy chủ gỡ các thông báo "cần xử lý" vì việc đã xong (`assistant.notice.removed`, dữ liệu `{ids, occurredAt}`): `ids` là `Notice.id` đã giao trước đó.
+    NoticesRemoved(Vec<String>),
+}
+
+/// Danh sách `ids` của tin `assistant.notice.removed`: chỉ nhận chuỗi ngắn, tối đa 200 mục (dữ liệu từ xa, không tin cậy); sai dạng thì rỗng.
+pub fn removed_ids(value: &Value) -> Vec<String> {
+    value
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(Value::as_str).filter(|id| !id.is_empty() && id.len() <= 64).take(200).map(str::to_owned).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +128,12 @@ pub async fn run_session(conn: &Connection, on_event: &mut (dyn FnMut(Event) + S
                             on_event(Event::Notice(notice));
                         }
                     }
+                    "assistant.notice.removed" => {
+                        let ids = args.first().map(removed_ids).unwrap_or_default();
+                        if !ids.is_empty() {
+                            on_event(Event::NoticesRemoved(ids));
+                        }
+                    }
                     "assistant.revoked" => {
                         let reason = args.first().and_then(|v| v.get("reason")).and_then(Value::as_str).unwrap_or("").chars().take(200).collect();
                         return SessionEnd::Revoked(reason);
@@ -164,6 +181,18 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doc_danh_sach_id_thong_bao_bi_go() {
+        let ids = removed_ids(&serde_json::json!({ "ids": ["a", "b", "", 5, null], "occurredAt": "2026-12-09T00:00:00Z" }));
+        assert_eq!(ids, vec!["a".to_owned(), "b".to_owned()], "bỏ chuỗi rỗng và giá trị không phải chuỗi");
+        assert!(removed_ids(&serde_json::json!({})).is_empty());
+        assert!(removed_ids(&serde_json::json!({ "ids": "a" })).is_empty());
+        let long = "x".repeat(65);
+        assert!(removed_ids(&serde_json::json!({ "ids": [long] })).is_empty(), "id quá dài bị bỏ");
+        let many: Vec<String> = (0..500).map(|i| format!("id{i}")).collect();
+        assert_eq!(removed_ids(&serde_json::json!({ "ids": many })).len(), 200, "tối đa 200 mục");
+    }
 
     #[test]
     fn nho_cho_tang_dan_va_khong_vuot_30_giay() {
