@@ -5374,6 +5374,41 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       }));
     },
 
+    projectViewItems: async (tenantId: string, userId: string): Promise<MyWorkAssignedRow[]> => {
+      const pool = await this.poolFor(tenantId);
+      // Vai của tôi trong dự án (project_members.role) tra sang bảng vai trò để biết có quyền tuỳ chọn không; chủ nhiệm không có
+      // (mặc định tắt, dòng `owner` không chứa quyền này). Việc giao cho tôi đã có ở `assignedItems` nên loại ra ở đây.
+      try {
+        const result = await pool.query<Row>(
+          `SELECT ${qualified(WORK_ITEM_COLUMNS, 'w')},
+                  p.code AS project_code, p.name AS project_name
+             FROM workspace_schema.work_items w
+             JOIN workspace_schema.projects p ON p.id = w.project_id AND p.deleted_at IS NULL
+             JOIN workspace_schema.project_members pm ON pm.project_id = p.id AND pm.user_id = $1
+             JOIN workspace_schema.project_role_definitions rd ON rd.key = pm.role
+            WHERE 'work_item.view_all_items' = ANY(rd.permissions)
+              AND w.item_type <> 'phase'
+              AND w.status NOT IN ('done','cancelled')
+              AND p.status <> 'cancelled'
+              AND p.archived_at IS NULL
+              AND NOT (w.assignee_user_id = $1 OR EXISTS (
+                    SELECT 1 FROM workspace_schema.work_item_participants wp
+                     WHERE wp.work_item_id = w.id AND wp.user_id = $1))
+            ORDER BY w.planned_end NULLS LAST, w.created_at
+            LIMIT ${EXTRA_VIEW_LIMIT}`,
+          [userId],
+        );
+        return result.rows.map((row) => ({
+          item: mapWorkItem(row),
+          projectCode: str(row.project_code),
+          projectName: str(row.project_name),
+        }));
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01') return [];
+        throw error;
+      }
+    },
+
     completedCount: async (tenantId: string, userId: string, from: Date, to: Date) => {
       const pool = await this.poolFor(tenantId);
       // Đếm theo nhật ký chứ không theo `actual_end`: nhật ký ghi CHÍNH XÁC
@@ -8326,6 +8361,9 @@ const DONE_NOT_IN_DELETED_PROJECT = `NOT EXISTS (SELECT 1 FROM workspace_schema.
                                                  WHERE dw.id = h.work_item_id AND ddp.deleted_at IS NOT NULL)`;
 
 /** Việc của `param` (phụ trách hoặc cùng làm), không tính việc của dự án đã xoá mềm. Alias công việc bắt buộc là `w`. */
+/** Số dòng tối đa của "việc không giao cho tôi" ở Công việc của tôi (chống dự án rất lớn làm phình phản hồi). */
+const EXTRA_VIEW_LIMIT = 3000;
+
 function mine(param: string): string {
   return `((w.assignee_user_id = ${param} OR EXISTS (
             SELECT 1 FROM workspace_schema.work_item_participants wp

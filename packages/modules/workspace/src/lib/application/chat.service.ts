@@ -57,7 +57,7 @@ import {
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
 import { groupInboxByProject } from './chat-inbox-groups.js';
-import { requireProjectRole, seesAllProjects, type ProjectService } from './project.service.js';
+import { requireChatWriter, seesAllProjects, type ProjectService } from './project.service.js';
 import { canSeeTaskDocument } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { ChatChannelPrefsPatch, ProjectTimelineQuery, WorkspaceStore } from './workspace-store.port.js';
@@ -237,7 +237,7 @@ export class ChatService {
       throw new WorkspaceValidationError('Cảm xúc không hợp lệ.');
     }
     const { message, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     if (message.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không thả cảm xúc được.');
     return this.store.chat.setReaction(actor.tenantId, actor.userId, message, reaction as ChatMessageReaction | null);
@@ -246,7 +246,7 @@ export class ChatService {
   /** Ghim một tin vào đầu luồng (tối đa `MAX_CHAT_PINS`); ghim lại tin đã ghim là không đổi gì. Trả danh sách tin ghim. */
   async pin(actor: WorkspaceActor, messageId: string): Promise<ChatPinList> {
     const { message, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     if (message.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không ghim được.');
     const outcome = await this.store.chat.pinMessage(actor.tenantId, actor.userId, message, MAX_CHAT_PINS);
@@ -259,7 +259,7 @@ export class ChatService {
   /** Bỏ ghim một tin; cùng quyền với ghim. Trả danh sách tin ghim còn lại. */
   async unpin(actor: WorkspaceActor, messageId: string): Promise<ChatPinList> {
     const { message, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     await this.store.chat.unpinMessage(actor.tenantId, actor.userId, message);
     return { pins: await this.store.chat.listPins(actor.tenantId, message.channelId) };
@@ -640,7 +640,7 @@ export class ChatService {
     input: ReplyChatMessageRequest,
   ): Promise<SendChatMessageResponse> {
     const { message: target, projectId, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     if (target.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không trả lời được.');
 
@@ -671,7 +671,7 @@ export class ChatService {
     entityId: string,
   ): Promise<ChatTypingRecipients> {
     const target = await this.resolve(actor, entityType, entityId);
-    requireProjectRole(target.access, 'member');
+    requireChatWriter(target.access);
     const members = await this.store.member.list(actor.tenantId, target.projectId);
     const channel = await this.store.chat.findChannel(actor.tenantId, target.entityType, target.entityId);
     const readers = channel ? await this.store.chat.listReaders(actor.tenantId, channel.id) : [];
@@ -686,7 +686,7 @@ export class ChatService {
   ): Promise<SendChatMessageResponse> {
     const target = await this.resolve(actor, input.entityType, input.entityId);
     // Nhắn tin là ghi; `viewer` chỉ đọc.
-    requireProjectRole(target.access, 'member');
+    requireChatWriter(target.access);
     // Dự án đã lưu trữ: tenant chọn chặn hay vẫn cho nhắn (Cấu hình chung).
     await this.projects.requireChatOpen(actor.tenantId, target.access.project);
 

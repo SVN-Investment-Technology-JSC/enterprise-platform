@@ -172,6 +172,10 @@ export class MyWorkService {
     ]);
 
     const items = bucketise(assigned, today.dateKey, week.dateKey, timezone, now);
+    // Việc không giao cho tôi nhưng vai trò của tôi trong dự án được xem hết (`work_item.view_all_items`): chỉ hiện trong danh sách
+    // (kèm cờ `notAssignedToMe`), KHÔNG vào số liệu đầu trang nên nhắc việc và số đếm vẫn là việc của chính tôi.
+    const extraRows = await this.store.myWork.projectViewItems(actor.tenantId, actor.userId);
+    const extra = markNotAssigned(bucketise(extraRows, today.dateKey, week.dateKey, timezone, now));
     const standaloneTasks = bucketiseTasks(
       tasks,
       actor.userId,
@@ -186,7 +190,7 @@ export class MyWorkService {
     const listed =
       filter.focus === 'completed_week'
         ? bucketiseCompleted(completedRows, today.dateKey, week.dateKey, timezone, now)
-        : items;
+        : [...items, ...extra];
     const matching = listed.filter(
       (entry) => matchesFilter(entry, filter) && (!search || matchesItemSearch(entry, search)),
     );
@@ -202,7 +206,7 @@ export class MyWorkService {
         total: searchedTasks.length,
         counts: countsOf(searchedTasks, (entry) => entry.task.status, (entry) => entry.bucket),
       },
-      filterOptions: filterOptionsOf(assigned),
+      filterOptions: filterOptionsOf([...assigned, ...extraRows]),
       todayEvents,
       pendingInvitations,
       mentions,
@@ -263,9 +267,11 @@ export class MyWorkService {
     const assigned = completedFocus
       ? await this.store.myWork.completedItems(actor.tenantId, actor.userId, week.from, week.to)
       : await this.store.myWork.assignedItems(actor.tenantId, actor.userId);
+    const extraRows = completedFocus ? [] : await this.store.myWork.projectViewItems(actor.tenantId, actor.userId);
+    const extraIds = new Set(extraRows.map((row) => row.item.id));
 
     // Lọc theo dự án và bộ lọc trước khi xếp: chỉ xếp phần cần dùng.
-    const mine = assigned.filter(
+    const mine = [...assigned, ...extraRows].filter(
       (row) =>
         row.item.projectId === projectId &&
         (!filter.status || row.item.status === filter.status) &&
@@ -275,7 +281,9 @@ export class MyWorkService {
     // có thể trả cùng một dòng ở hai trang hoặc bỏ sót dòng.
     const bucketed = completedFocus
       ? bucketiseCompleted(mine, today.dateKey, week.dateKey, timezone, now)
-      : bucketise(mine, today.dateKey, week.dateKey, timezone, now);
+      : bucketise(mine, today.dateKey, week.dateKey, timezone, now).map((entry) =>
+          extraIds.has(entry.item.id) ? { ...entry, notAssignedToMe: true as const } : entry,
+        );
     const rows = bucketed
       .filter((entry) => itemMatchesFocus(entry, filter.focus))
       .filter((entry) => !search || matchesItemSearch(entry, search))
@@ -792,6 +800,11 @@ function summarizeGroups(
 }
 
 /** Lựa chọn cho các ô lọc, rút từ MỌI việc của tôi (không phụ thuộc bộ lọc đang bật). */
+/** Gắn cờ "không giao cho tôi" cho các dòng lấy từ quyền xem hết việc của dự án. */
+function markNotAssigned(entries: readonly MyWorkItem[]): MyWorkItem[] {
+  return entries.map((entry) => ({ ...entry, notAssignedToMe: true as const }));
+}
+
 function filterOptionsOf(assigned: readonly MyWorkAssignedRow[]): MyWorkFilterOptions {
   const statuses = new Set<string>();
   const priorities = new Set<string>();
