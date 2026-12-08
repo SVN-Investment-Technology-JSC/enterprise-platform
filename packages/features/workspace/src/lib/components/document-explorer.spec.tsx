@@ -143,6 +143,24 @@ describe('DocumentPanel: trang Tài liệu theo dự án, phân trang', () => {
     expect(screen.getByRole('button', { name: /Xem thêm \(còn 2499\)/ })).toBeTruthy();
   });
 
+  it('nhóm dự án chỉ có một thư mục mà thư mục đó lặp tên dự án: mở theo đường dẫn vẫn nạp con, không quay mãi', async () => {
+    // Đường dẫn tới vị trí đang xem chỉ có bước dự án (thư mục gốc trùng "MÃ · Tên" nên bị bỏ), nên cây mở khoá `project:<id>`.
+    const only = { ...project('p1', 'DA-576', 'Lắp đặt hệ thống'), onlyFolderId: 't1', childCount: 1 };
+    mocked.listFolderTree.mockImplementation((async (params: { parentId?: string }) =>
+      params.parentId === 't1'
+        ? treePage([folder('c1', 'CV001 · Hợp đồng', { parentId: 't1', depth: 1 })])
+        : treePage([only])) as never);
+    mocked.listWorkItems.mockResolvedValue({ items: [] } as never);
+    mocked.browseDocuments.mockResolvedValue(
+      page({ path: [{ kind: 'project', id: 'p1', name: 'DA-576 · Lắp đặt hệ thống', projectId: 'p1' }] }),
+    );
+    render(<DocumentPanel canWrite canDelete={false} currentUserId="u1" />);
+
+    expect(await screen.findByText('CV001 · Hợp đồng')).toBeTruthy();
+    expect(mocked.listFolderTree).toHaveBeenCalledWith(expect.objectContaining({ parentId: 't1', offset: 0 }));
+    expect(screen.queryByLabelText('Đang tải')).toBeNull();
+  });
+
   it('thanh phân trang: tổng, đổi trang và đổi cỡ trang gọi lại máy chủ với offset/limit đúng', async () => {
     const rows = Array.from({ length: 50 }, (_, index) => doc(`d${index}`, `Tệp ${index + 1}.pdf`));
     mocked.browseDocuments.mockResolvedValue(
