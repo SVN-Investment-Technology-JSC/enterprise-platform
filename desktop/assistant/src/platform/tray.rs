@@ -954,16 +954,10 @@ impl App {
                     self.open_page_window(target, erp_assistant::workwin::DOCUMENTS_PAGE);
                 }
             }
-            // Mục "Họp": đang ở khu Thông báo thì sang Chat nội bộ (hộp họp nằm trong trang chat), rồi bảo trang mở hộp "Họp bằng link".
+            // Mục "Họp": cửa sổ riêng (tạo cuộc họp + danh sách); "Vào họp" trong đó mở thêm cửa sổ họp riêng. Chỉ mở khi trang chat đã báo công ty bật họp.
             UiCommand::OpenMeetings => {
                 if self.panel.meetings {
-                    if self.panel.tab.chat().is_none() {
-                        self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
-                    }
-                    let sent = self.panel_window.as_ref().is_some_and(|window| window.open_meetings());
-                    if !sent {
-                        log::warn("mục Họp: trang chat chưa sẵn sàng, bỏ qua");
-                    }
+                    self.open_page_window(target, erp_assistant::workwin::MEETINGS_PAGE);
                 }
             }
             UiCommand::Tab(tab) => {

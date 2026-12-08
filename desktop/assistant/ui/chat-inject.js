@@ -1,5 +1,5 @@
 // Script app chèn vào TRANG CHAT (WebView2, mọi lần nạp trang), để mục "Tài liệu" và "Họp" ở thanh điều hướng trái hoạt động MÀ KHÔNG phải sửa hay
-// deploy lại web: app tự hỏi máy chủ người này có quyền gì rồi báo lại cho chính app, và tự bấm nút Họp sẵn có của trang chat.
+// deploy lại web: app tự hỏi máy chủ người này có quyền gì rồi báo lại cho chính app.
 // Chỉ ES5, không phụ thuộc trang (trang web đổi giao diện thì phần tử tìm không thấy → mục Họp chỉ không hiện, không gây lỗi).
 (function () {
   if (window.__epChatInject) return;
@@ -9,7 +9,7 @@
     try { if (host) host.postMessage(message); } catch (e) { /* trang đang đóng */ }
   }
 
-  // Họp chuyển sang thanh điều hướng trái của app: ẩn nút Họp ở khung chat (vẫn bấm được bằng mã) và bỏ dòng mô tả ở hộp "Họp bằng link".
+  // Họp chuyển sang mục riêng ở thanh điều hướng trái của app (cửa sổ Họp): ẩn nút Họp cũ ở khung chat và bỏ dòng mô tả ở hộp "Họp bằng link" (nếu còn hiện).
   var css = 'button[aria-label="Họp"]{display:none!important}' +
     '[role="dialog"][aria-labelledby="chat-meeting"] h3+p{display:none!important}';
   function addStyle() {
@@ -20,17 +20,6 @@
   }
   if (document.head || document.documentElement) addStyle();
   else document.addEventListener('DOMContentLoaded', addStyle);
-
-  // App → trang: người dùng bấm mục "Họp" → bấm nút Họp của trang chat (chờ tới 4 giây vì nút nằm ở danh sách chat nội bộ, có thể vừa đổi tab).
-  window.__epOpenMeetings = function () {
-    if (document.querySelector('[role="dialog"][aria-labelledby="chat-meeting"]')) return;
-    var tries = 0;
-    (function attempt() {
-      var button = document.querySelector('button[aria-label="Họp"]');
-      if (button) { button.click(); return; }
-      if (++tries < 40) window.setTimeout(attempt, 100);
-    })();
-  };
 
   // Báo app người này có phân hệ Tài liệu (danh mục phân hệ ĐÃ lọc theo quyền vào phân hệ, cùng nguồn với web) và Họp bằng link có dùng được không
   // (cấu hình cuộc gọi của công ty, cùng nguồn với trang chat). Mất mạng hay phiên chưa sẵn sàng: thử lại sau.

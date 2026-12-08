@@ -55,6 +55,10 @@ pub struct NoticePage {
     pub has_more: bool,
 }
 
+/// Bản phát hành cố định trên GitHub (cùng nơi máy chủ ERP đọc `latest.json`): đọc thẳng để khỏi chờ bộ nhớ đệm của máy chủ.
+const GITHUB_LATEST_URL: &str = "https://github.com/SVN-Investment-Technology-JSC/enterprise-platform/releases/download/desktop-assistant-latest/latest.json";
+const GITHUB_INSTALLER_URL: &str = "https://github.com/SVN-Investment-Technology-JSC/enterprise-platform/releases/download/desktop-assistant-latest/erp-assistant.exe";
+
 #[derive(Clone)]
 pub struct Api {
     base: String,
@@ -250,16 +254,46 @@ impl Api {
         parse_latest(&value).ok_or_else(|| ApiError::Invalid("latest.json sai dạng".into()))
     }
 
+    /// `latest.json` của bản phát hành đọc THẲNG từ GitHub (không qua bộ nhớ đệm 10 phút của máy chủ ERP): bản mới tới máy nhanh hơn. Lỗi mạng/sai dạng thì `Err`,
+    /// người gọi bỏ qua và dùng kết quả của máy chủ. Chỉ nhận đúng dạng (`parse_latest`: phiên bản + SHA-256); bộ cài tải về vẫn được kiểm SHA-256 này.
+    pub fn latest_direct(&self) -> Result<Latest, ApiError> {
+        // Chỉ khi trợ lý trỏ vào ERP thật: bản thử/máy chủ khác (và kiểm thử) không được kéo bản phát hành của ERP thật.
+        if self.base.trim_end_matches('/') != crate::model::DEFAULT_BASE_URL.trim_end_matches('/') {
+            return Err(ApiError::Invalid("không dùng nguồn trực tiếp cho máy chủ khác".into()));
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .http_status_as_error(false)
+            .user_agent(format!("SVN-ERP-Assistant/{APP_VERSION}"))
+            .build()
+            .into();
+        let response = agent.get(GITHUB_LATEST_URL).call().map_err(|e| ApiError::Network(e.to_string()))?;
+        let (status, value) = Self::read(response)?;
+        if let Some(error) = Self::map_status(status) {
+            return Err(error);
+        }
+        parse_latest(&value).ok_or_else(|| ApiError::Invalid("latest.json (GitHub) sai dạng".into()))
+    }
+
     /// `GET /api/auth/v1/desktop/installer` (không mã): bộ cài chung, tối đa `max` byte.
     pub fn installer(&self, max: u64) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}/api/auth/v1/desktop/installer", self.base);
+        self.download_installer(&url, max)
+    }
+
+    /// Bộ cài lấy thẳng từ GitHub Release (khi `latest_direct` thấy bản mới hơn máy chủ).
+    pub fn installer_direct(&self, max: u64) -> Result<Vec<u8>, ApiError> {
+        self.download_installer(GITHUB_INSTALLER_URL, max)
+    }
+
+    fn download_installer(&self, url: &str, max: u64) -> Result<Vec<u8>, ApiError> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
             .user_agent(format!("SVN-ERP-Assistant/{APP_VERSION}"))
             .build()
             .into();
-        let mut response = agent.get(&url).call().map_err(|e| ApiError::Network(e.to_string()))?;
+        let mut response = agent.get(url).call().map_err(|e| ApiError::Network(e.to_string()))?;
         if let Some(error) = Self::map_status(response.status().as_u16()) {
             return Err(error);
         }

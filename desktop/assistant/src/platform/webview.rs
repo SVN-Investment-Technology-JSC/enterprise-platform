@@ -45,6 +45,9 @@ const EMBED_MARK: &str = "(function(){function m(){var e=document.documentElemen
 /// Nằm trong app nên đổi ở đây không cần deploy web (xem đầu tệp).
 const CHAT_INJECT: &str = include_str!("../../ui/chat-inject.js");
 
+/// Giao diện cửa sổ Họp: chỉ chạy ở địa chỉ riêng `workwin::MEETINGS_STUB` (script tự kiểm).
+const MEETINGS: &str = include_str!("../../ui/meetings.js");
+
 /// Giao diện Explorer của cửa sổ Tài liệu: chỉ chạy ở địa chỉ riêng `workwin::EXPLORER_PAGE` (script tự kiểm), nên chèn cho mọi cửa sổ trang là vô hại.
 const EXPLORER: &str = include_str!("../../ui/explorer.js");
 
@@ -57,7 +60,10 @@ fn initialization_script(kind: Remote) -> String {
     }
     match kind {
         Remote::Chat => script.push_str(CHAT_INJECT),
-        Remote::Page(_) => script.push_str(EXPLORER),
+        Remote::Page(_) => {
+            script.push_str(EXPLORER);
+            script.push_str(MEETINGS);
+        }
         _ => {}
     }
     script
@@ -385,11 +391,6 @@ pub fn post_json(webview: &WebView, json: &str) {
     if let Err(error) = unsafe { core.PostWebMessageAsJson(&HSTRING::from(json)) } {
         log::warn(&format!("không gửi được tin cho trang: {error}"));
     }
-}
-
-/// Chạy một đoạn script cố định của app trong trang từ xa (không bao giờ ghép dữ liệu của trang vào chuỗi).
-pub fn run_script(webview: &WebView, script: &str) {
-    let _ = webview.evaluate_script(script);
 }
 
 /// Tải tệp cùng gốc ngay trong trang (liên kết `download`), để hộp "Lưu thành" hiện ra như bấm liên kết tải.
