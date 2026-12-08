@@ -857,6 +857,34 @@ describe('Form phiếu chi: đọc hoá đơn vừa đính kèm', () => {
     expect(held[1].name).toBe('2.pdf');
   });
 
+  it('thả tệp thứ hai lúc tệp đầu đang đọc: chờ tệp đầu xong mới gửi', async () => {
+    const held = holdUploads();
+    await open();
+    attach(pdf('1.pdf'));
+    await waitFor(() => expect(held).toHaveLength(1));
+    attach(pdf('2.pdf'));
+    await settle();
+    expect(held.map((item) => item.name)).toEqual(['1.pdf']);
+    await act(async () => held[0].resolve(reply({ status: 'unavailable' })));
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect(held[1].name).toBe('2.pdf');
+  });
+
+  it('Lưu lỗi khi đang đọc: tệp còn chờ được đọc lại và điền form', async () => {
+    const held = holdUploads();
+    postMock.mockRejectedValueOnce(new Error('Mất kết nối'));
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt' }));
+    expect(held[0].signal?.aborted).toBe(true);
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect(held[1].name).toBe('hoa-don.pdf');
+    await act(async () => held[1].resolve(reply(READY)));
+    await waitFor(() => expect(screen.getByText('Đã đọc')).toBeTruthy());
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+  });
+
   it('gỡ tệp đang đọc: huỷ yêu cầu, kết quả về sau không điền; tệp kế tiếp được đọc', async () => {
     const held = holdUploads();
     await open();

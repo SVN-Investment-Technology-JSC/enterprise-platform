@@ -234,7 +234,8 @@ export function assistantPatch(
 const INVOICE_READ_MAX = 3;
 const INVOICE_READ_TYPES = /\.(pdf|png|jpe?g|jfif|webp)$/i;
 const INVOICE_EXTRACT = 'extracts/finance.invoice.extract';
-type InvoiceReadState = 'queued' | 'reading' | 'read' | 'none';
+/** `paused`: dừng vì đang lưu; lưu không xong thì đọc lại nếu tệp vẫn còn chờ. */
+type InvoiceReadState = 'queued' | 'reading' | 'paused' | 'read' | 'none';
 interface InvoiceRead {
   /** Mã của tệp trong lần mở form, để gỡ dấu khi gỡ tệp. */
   readonly key: string;
@@ -551,18 +552,30 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
     });
   }, [pendingFiles, canReadInvoices]);
 
-  /** Bấm Lưu: dừng mọi lượt đọc đang chạy hay đang chờ, để kết quả về sau không điền vào phiếu đã lưu. */
-  function stopInvoiceReads() {
+  /** Bấm Lưu: tạm dừng mọi lượt đọc đang chạy hay đang chờ, để kết quả về sau không điền vào phiếu đã lưu. */
+  function pauseInvoiceReads() {
     const book = reads.current;
     for (const read of book.files.values()) {
       if (read.state !== 'reading' && read.state !== 'queued') continue;
       read.stop?.();
       read.stop = undefined;
-      read.state = 'none';
+      read.state = 'paused';
     }
     book.queue.length = 0;
     book.busy = false;
     publishReads();
+  }
+
+  /** Lưu xong mà vẫn ở form: tệp tạm dừng còn chờ (lưu lỗi, tải lên lỗi) thì đọc tiếp; tệp đã tải lên thì thôi hẳn. */
+  function resumeInvoiceReads(stillPending: readonly File[]) {
+    const book = reads.current;
+    for (const [file, read] of book.files) {
+      if (read.state !== 'paused') continue;
+      read.state = stillPending.includes(file) ? 'queued' : 'none';
+      if (read.state === 'queued') book.queue.push(file);
+    }
+    publishReads();
+    readNextInvoice();
   }
 
   /** Gỡ tệp đang chờ: thôi đọc, bỏ dấu của tệp, giữ giá trị đã điền. */
@@ -622,7 +635,9 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
       setError(problem);
       return;
     }
-    stopInvoiceReads();
+    pauseInvoiceReads();
+    /** Tệp còn chờ sau lần lưu này: tới bước tải lên thì chỉ còn tệp tải lỗi. */
+    let stillPending: readonly File[] = pendingFiles;
     setSaving(true);
     setError(null);
     setWarning(null);
@@ -646,7 +661,8 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
         }
       }
       if (uploaded.length) setSavedFiles((current) => [...current, ...uploaded]);
-      setPendingFiles(failed.map((item) => item.file));
+      stillPending = failed.map((item) => item.file);
+      setPendingFiles(stillPending);
       if (failed.length) {
         setError(`Phiếu ${saved.code} đã được lưu nhưng ${failed.length} tệp chưa tải lên được:\n${failed.map((item) => item.message).join('\n')}`);
         return;
@@ -683,6 +699,7 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
       setError(financeErrorMessage(e));
     } finally {
       setSaving(false);
+      resumeInvoiceReads(stillPending);
     }
   }
 
