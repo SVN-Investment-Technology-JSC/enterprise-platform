@@ -948,6 +948,24 @@ impl App {
             // Nút Đóng (X): ẩn khung vào khay, app vẫn chạy (thoát hẳn chỉ ở menu "Thoát trợ lý").
             UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
             // Bấm chọn một tab của khung (kể cả tab đang chọn): đổi tab, rồi (theo cài đặt) thu nhỏ các cửa sổ chi tiết công việc/thông báo đang mở.
+            // Mục "Tài liệu": cửa sổ riêng (Tài liệu công ty / Kho NAS), mở lại thì đưa cửa sổ đang mở lên. Chỉ mở khi trang chat đã báo người này có phân hệ.
+            UiCommand::OpenDocuments => {
+                if self.panel.documents {
+                    self.open_page_window(target, erp_assistant::workwin::DOCUMENTS_PAGE);
+                }
+            }
+            // Mục "Họp": đang ở khu Thông báo thì sang Chat nội bộ (hộp họp nằm trong trang chat), rồi bảo trang mở hộp "Họp bằng link".
+            UiCommand::OpenMeetings => {
+                if self.panel.meetings {
+                    if self.panel.tab.chat().is_none() {
+                        self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                    }
+                    let sent = self.panel_window.as_ref().is_some_and(|window| window.open_meetings());
+                    if !sent {
+                        log::warn("mục Họp: trang chat chưa sẵn sàng, bỏ qua");
+                    }
+                }
+            }
             UiCommand::Tab(tab) => {
                 self.panel_event(target, PanelEvent::SelectTab(tab));
                 self.minimize_work_windows_on_tab_switch();
@@ -1100,6 +1118,18 @@ impl App {
                         if !available && self.panel.tab == Tab::Assistant {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
+                        self.refresh();
+                        return;
+                    }
+                    // Trang chat báo người này có phân hệ Tài liệu hay không: hiện/ẩn mục "Tài liệu" (không phải tab nên không có tab nào để đổi về).
+                    BridgeMessage::Documents { available } => {
+                        self.panel.documents = *available;
+                        self.refresh();
+                        return;
+                    }
+                    // Trang chat báo Họp bằng link dùng được hay không: hiện/ẩn mục "Họp".
+                    BridgeMessage::Meetings { available } => {
+                        self.panel.meetings = *available;
                         self.refresh();
                         return;
                     }

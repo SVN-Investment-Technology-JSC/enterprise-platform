@@ -41,11 +41,24 @@ const HTML: &str = include_str!("../../ui/index.html");
 /// Dấu chế độ nhúng cho trang của khung xử lý (`DESKTOP_EMBED_ATTRIBUTE` của shared-ui): gắn trước khi trang chạy để không nháy thanh bên.
 const EMBED_MARK: &str = "(function(){function m(){var e=document.documentElement;if(!e)return false;e.setAttribute('data-ep-desktop','1');return true}if(!m()){var o=new MutationObserver(function(){if(m())o.disconnect()});o.observe(document,{childList:true})}})();";
 
-/// Script chạy trước mỗi trang từ xa: khả năng của app cho trang (`chat::capabilities_script`) + dấu nhúng của khung xử lý (`Case`, `Page`).
+/// Script của app chèn vào trang CHAT (khu Chat nội bộ/Công việc/Trợ lý AI): báo quyền Tài liệu/Họp cho thanh điều hướng, hàm mở hộp Họp, ẩn nút Họp cũ.
+/// Nằm trong app nên đổi ở đây không cần deploy web (xem đầu tệp).
+const CHAT_INJECT: &str = include_str!("../../ui/chat-inject.js");
+
+/// Giao diện Explorer của cửa sổ Tài liệu: chỉ chạy ở địa chỉ riêng `workwin::EXPLORER_PAGE` (script tự kiểm), nên chèn cho mọi cửa sổ trang là vô hại.
+const EXPLORER: &str = include_str!("../../ui/explorer.js");
+
+/// Script chạy trước mỗi trang từ xa: khả năng của app cho trang (`chat::capabilities_script`) + dấu nhúng của khung xử lý (`Case`, `Page`), script trang chat
+/// (`Chat`), giao diện Explorer (`Page`).
 fn initialization_script(kind: Remote) -> String {
     let mut script = erp_assistant::chat::capabilities_script();
     if matches!(kind, Remote::Case | Remote::Page(_)) {
         script.push_str(EMBED_MARK);
+    }
+    match kind {
+        Remote::Chat => script.push_str(CHAT_INJECT),
+        Remote::Page(_) => script.push_str(EXPLORER),
+        _ => {}
     }
     script
 }
@@ -372,6 +385,11 @@ pub fn post_json(webview: &WebView, json: &str) {
     if let Err(error) = unsafe { core.PostWebMessageAsJson(&HSTRING::from(json)) } {
         log::warn(&format!("không gửi được tin cho trang: {error}"));
     }
+}
+
+/// Chạy một đoạn script cố định của app trong trang từ xa (không bao giờ ghép dữ liệu của trang vào chuỗi).
+pub fn run_script(webview: &WebView, script: &str) {
+    let _ = webview.evaluate_script(script);
 }
 
 /// Tải tệp cùng gốc ngay trong trang (liên kết `download`), để hộp "Lưu thành" hiện ra như bấm liên kết tải.

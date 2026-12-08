@@ -340,7 +340,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   Thoát là cách duy nhất để tắt; tự chạy cùng Windows nên lần đăng nhập sau tự hiện lại. Khi người dùng tắt cài đặt trên và biểu tượng nổi bị cửa sổ khác che thì vẫn mở trợ lý được bằng biểu tượng khay, nút trên thanh tác vụ, shortcut hoặc toast.
 - **Khung** (một cửa sổ ứng dụng; lần đầu sổ ra ở chỗ đã nhớ hoặc cạnh biểu tượng (lật bên khi sát mép), các lần sau giữ chỗ cuối cùng; không tràn màn hình):
   - **Thanh điều hướng trái** (WebView nội bộ thứ hai, chế độ `rail`, rộng 72 logic, cao trọn cửa sổ): logo (giữ để kéo khung), các khu
-    **Thông báo | Chat nội bộ | Công việc | Trợ lý AI** dạng biểu tượng + nhãn, số chưa đọc; Cài đặt ở dưới cùng.
+    **Thông báo | Chat nội bộ | Công việc | Trợ lý AI** dạng biểu tượng + nhãn, số chưa đọc, rồi mục **Tài liệu** (mở cửa sổ riêng, mục 5m-2) khi người dùng có phân hệ; Cài đặt ở dưới cùng.
     Mũi tên lên/xuống đi giữa các khu; Alt+1…4 chọn khu.
   - **Thanh tiêu đề** (WebView nội bộ chính, chế độ `main`, cao 44px, bên phải thanh điều hướng): biểu tượng + tên khu (đang xử lý thì nút
     **Quay lại** + loại, ví dụ "Nhân sự · Đang xử lý ngay trong trợ lý"), nút Mở trên trình duyệt, Ghim
@@ -660,6 +660,30 @@ Trang `/desktop/chat` dùng chung component với web nên mọi thay đổi dư
   hướng mới). Trang gửi `{type:'assistant', available:boolean}` sau `ready`; app hiện/ẩn khu theo tin này (mất quyền khi đang ở khu đó thì
   về Chat nội bộ). 
 - Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
+
+### 5m-2. Mục "Tài liệu" (Kho NAS kiểu Explorer) và "Họp" ở thanh điều hướng — CHỈ đổi ở app, không deploy web
+
+Hai mục này nằm dưới Trợ lý AI trên thanh điều hướng trái. Cả hai là **lối tắt**, không phải khu của khung (không đổi tab, không Alt+số, không menu chuột phải).
+**Toàn bộ nằm trong app** (script chèn vào WebView), nên ra bản `.exe` là máy tự cập nhật, KHÔNG phải sửa hay deploy web/API; không migration.
+
+- **Hiện/ẩn theo người dùng:** script `ui/chat-inject.js` chèn vào trang chat (WebView `Chat`, `webview::initialization_script`) tự hỏi máy chủ bằng phiên của người
+  dùng: `/api/platform/v1/modules/catalog` (danh mục ĐÃ lọc theo phân hệ người này được vào; có `shared` đang `active` thì hiện **Tài liệu**) và
+  `/api/realtime/v1/calls/config` (`enabled` thì hiện **Họp**), rồi gửi app `{type:'documents'|'meetings', available}` (`BridgeMessage::Documents/Meetings` →
+  `panel.documents/meetings` → ảnh chụp trạng thái → thanh điều hướng). Hỏi lại mỗi 5 phút (20 giây nếu lỗi/chưa có phiên).
+- **Họp:** bấm mục thì app chuyển sang Chat nội bộ nếu đang ở Thông báo rồi chạy `window.__epOpenMeetings()` (hàm do script trên định nghĩa) để BẤM NÚT Họp sẵn
+  có của trang chat (chờ tới 4 giây vì nút nằm ở danh sách chat nội bộ). Nút Họp cũ ở khung chat bị ẩn bằng CSS của script (trong trợ lý), và hộp "Họp bằng link" bỏ
+  dòng mô tả (`[aria-labelledby="chat-meeting"] h3 + p`). Web thường không đổi gì.
+- **Tài liệu:** bấm mở CỬA SỔ RIÊNG (như cửa sổ chi tiết công việc: Thu nhỏ/Phóng to/Đóng; khoá `workwin::DOCUMENTS_PAGE` nên bấm lại là đưa lên, không mở trùng).
+  Cửa sổ nạp `workwin::EXPLORER_PAGE` = `/api/auth/v1/me?assistant=explorer` (một đường dẫn JSON cùng gốc ERP, `route::page_navigation` cho phép đúng địa chỉ này),
+  và script `ui/explorer.js` (chèn cho mọi cửa sổ trang, tự kiểm địa chỉ) thay trang bằng giao diện **File Explorer của Windows**: cây thư mục bên trái (các thư mục chia sẻ
+  của NAS, mở dần), thanh địa chỉ bấm được từng cấp, Quay lại / Tiến tới / Lên một cấp / Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải tệp/thư mục lên, Mở, Tải về, Đổi tên, Xoá),
+  danh sách chi tiết (Tên, Ngày sửa đổi, Loại, Kích thước; bấm tiêu đề để sắp xếp), chọn một dòng, bấm đúp để mở (thư mục → đi vào; PDF/ảnh → xem ngay; tệp khác → hộp
+  "Lưu thành"), menu chuột phải, phím (↑↓, Enter, Backspace, F2, Delete, F5, Alt+←/→, Ctrl+F), kéo thả tệp/thư mục từ máy để tải lên, thanh trạng thái.
+- **Phân quyền như web:** script gọi đúng API của web (`/api/shared/v1/nas/...`, `/status`) bằng phiên của người dùng (gắn `x-csrf-token` khi ghi, tự làm mới phiên một lần,
+  hết phiên thì báo `session-expired` để app đăng nhập lại và nạp lại cửa sổ), nên máy chủ kiểm quyền: chỉ thấy thư mục chia sẻ mà TÀI KHOẢN NAS của họ vào được, nút ghi/xoá theo
+  `canWrite`/`canDelete`, Tải về theo quyền tải (`isTenantAdmin` hoặc `canDownloadDocuments`; xem PDF/ảnh vẫn được). Trợ lý không có đường tắt quyền nào.
+- **Giới hạn đã biết:** chỉ Kho NAS (Tài liệu công ty kiểu thư mục theo phân hệ vẫn mở ở web); không có kéo thả chuyển mục giữa các thư mục, không phân quyền chia sẻ. Script
+  phụ thuộc cấu trúc của trang chat hiện tại (nút `aria-label="Họp"`, hộp `chat-meeting`): web đổi hai chỗ đó thì mục Họp chỉ không bấm được, các phần khác không ảnh hưởng.
 
 ### 5n. Họp bằng link `/meet/<mã>` trong trợ lý
 
