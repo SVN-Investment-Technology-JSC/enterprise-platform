@@ -171,6 +171,32 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     expect(upload.mock.calls[0]![1].name).toBe('keo-tha.pdf');
   });
 
+  it('kéo thả tệp vào vùng tin nhắn (không chỉ ô soạn) cũng đính kèm, hiện chỉ báo khi kéo qua', async () => {
+    upload.mockResolvedValue({ id: 'd1', fileName: 'a.pdf', contentType: 'application/pdf', isImage: false, unavailable: false });
+    render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    await screen.findByText('Ai gửi chứng từ chưa?');
+    const messages = screen.getByRole('log');
+    const transfer = { files: [pdf('vung-tin-nhan.pdf')], types: ['Files'], dropEffect: 'none' };
+    fireEvent.dragEnter(messages, { dataTransfer: transfer });
+    fireEvent.dragOver(messages, { dataTransfer: transfer });
+    expect(await screen.findByText('Thả để đính kèm vào tin nhắn')).toBeTruthy();
+    fireEvent.drop(messages, { dataTransfer: transfer });
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    expect(upload.mock.calls[0]![1].name).toBe('vung-tin-nhan.pdf');
+    expect(screen.queryByText('Thả để đính kèm vào tin nhắn')).toBeNull();
+  });
+
+  it('thả vào ô soạn chỉ đính kèm MỘT lần (vùng tin nhắn không xử lý trùng)', async () => {
+    upload.mockResolvedValue({ id: 'd1', fileName: 'a.pdf', contentType: 'application/pdf', isImage: false, unavailable: false });
+    render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    await screen.findByText('Ai gửi chứng từ chưa?');
+    const box = screen.getByLabelText('Nhập tin nhắn trao đổi công việc');
+    fireEvent.drop(box, { dataTransfer: { files: [pdf('mot-lan.pdf')], types: ['Files'] } });
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
   it('chặn tệp quá 50 MB hoặc loại không cho phép ngay ở trình duyệt, không gọi máy chủ', async () => {
     render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
     await screen.findByText('Ai gửi chứng từ chưa?');

@@ -20,6 +20,7 @@ import { deliveryStatus, mergeMessages, systemText, threadItems, type DeliverySt
 import { reconnectDelay } from './chat-refresh-plan';
 import styles from './chat.module.scss';
 import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
+import { useThreadDrop } from './thread-drop';
 import { directDisplayName, useContactAlias } from './contact-aliases';
 import { ChatReminders, type ReminderDraft } from './chat-reminders';
 import { coreReminderAdapter } from './chat-reminders-api';
@@ -162,6 +163,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const unreadRun = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
+  const threadDrop = useThreadDrop(composer);
   const atBottom = useRef(true);
   const prepend = useRef<{ height: number; top: number } | null>(null);
   const lastMarked = useRef<string | null>(null);
@@ -628,7 +630,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       ref={setArea}
       className={[styles.threadArea, infoOpen && narrow ? styles.threadAreaNarrow : ''].filter(Boolean).join(' ')}
     >
-      <section className={styles.thread} aria-label={`Trò chuyện: ${title}`}>
+      <section className={styles.thread} aria-label={`Trò chuyện: ${title}`} {...threadDrop.handlers}>
+        {threadDrop.over ? <div className={styles.threadDropHint}>Thả để đính kèm vào tin nhắn</div> : null}
         <header className={styles.threadHeader}>
           <button type="button" className={`${styles.iconButton} ${styles.backButton}`} aria-label="Quay lại danh sách" onClick={onBack}>
             <ArrowLeft aria-hidden="true" />
