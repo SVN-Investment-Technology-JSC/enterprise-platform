@@ -1,4 +1,5 @@
 import {
+  SHARED_FOLDER_ASSISTANT_SEGMENT,
   SHARED_TRASH_PATHS,
   type CreateSharedDocumentRequest,
   type CreateSharedDocumentResponse,
@@ -29,6 +30,7 @@ import {
   type SharedDownloadMode,
   type SharedDownloadTicket,
   type SharedFolder,
+  type SharedFolderAssistantRequest,
   type SharedFolderDeleteResult,
   type SharedFolderSharing,
   type SharedShareGrant,
@@ -180,6 +182,13 @@ export const createFolder = (body: CreateSharedFolderRequest) =>
 
 export const updateFolder = (id: string, body: UpdateSharedFolderRequest) =>
   request<SharedFolder>(`/folders/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+/** Bật tắt cờ Trợ lý được đọc (chỉ quản trị kho). */
+export const setFolderAssistantReadable = (id: string, readable: boolean) =>
+  request<SharedFolder>(`/folders/${id}/${SHARED_FOLDER_ASSISTANT_SEGMENT}`, {
+    method: 'PUT',
+    body: JSON.stringify({ readable } satisfies SharedFolderAssistantRequest),
+  });
 
 /** Chuyển cả nhánh vào Thùng rác; trả số thư mục con và tài liệu đã chuyển theo. */
 export const deleteFolder = (id: string) =>

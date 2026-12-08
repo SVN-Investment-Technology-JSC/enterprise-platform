@@ -18,6 +18,7 @@ export type MenuActionId =
   | 'upload'
   | 'upload-folder'
   | 'share'
+  | 'assistant-readable'
   | 'edit-description'
   | 'rename'
   | 'move'
@@ -43,6 +44,8 @@ export interface MenuItem<TAction extends string = MenuActionId> {
   readonly danger?: boolean;
   /** Có giá trị thì mục hiện mờ và không chạy; lý do hiện ở tooltip. */
   readonly disabledReason?: string;
+  /** Mục bật tắt: `true` hiện dấu tick, `false` giữ chỗ trống cùng cỡ. */
+  readonly checked?: boolean;
 }
 
 export interface MenuSeparator {
@@ -168,7 +171,11 @@ function folderMenu(folder: SharedFolder, context: MenuContext, mode: 'row' | 'c
       write && item('upload', 'Tải file lên'),
       write && item('upload-folder', 'Tải thư mục lên'),
     ],
-    [share && item('share', 'Chia sẻ')],
+    [
+      share && item('share', 'Chia sẻ'),
+      // Cờ cho Trợ lý đọc sẵn tài liệu Nội bộ của cả nhánh: server chỉ nhận từ quản trị kho.
+      manage && item('assistant-readable', 'Trợ lý được đọc', { checked: folder.assistantReadable === true }),
+    ],
     [
       mode === 'row' && context.flat && item('locate', 'Đến vị trí thư mục'),
       write && item('edit-description', 'Cập nhật mô tả'),

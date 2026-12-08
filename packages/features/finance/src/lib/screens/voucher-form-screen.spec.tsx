@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { FinanceVoucher } from '@enterprise-platform/contracts-finance';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { FinanceExtractResponse, FinanceVoucher } from '@enterprise-platform/contracts-finance';
+import { authFetch } from '@enterprise-platform/shared-ui';
 import { financeFetch, financePost, financePut } from '../finance-api';
 import { MODULE_EMBED_MESSAGE } from '@enterprise-platform/feature-module-shell';
 import VoucherFormScreen, { allocationProblem, buildRequest } from './voucher-form-screen';
@@ -13,6 +14,14 @@ jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(mockQuery),
   usePathname: () => mockPathname,
 }));
+/** Công ty đã bật Trợ lý chưa; mặc định tắt để các test cũ không gọi Trợ lý. */
+let mockAssistantEnabled = false;
+jest.mock('@enterprise-platform/feature-module-shell', () => ({
+  ...jest.requireActual('@enterprise-platform/feature-module-shell'),
+  loadAssistantEnabled: () => Promise.resolve(mockAssistantEnabled),
+}));
+jest.mock('@enterprise-platform/shared-ui', () => ({ ...jest.requireActual('@enterprise-platform/shared-ui'), authFetch: jest.fn() }));
+const assistantFetch = authFetch as jest.MockedFunction<typeof authFetch>;
 const mockUpload = jest.fn();
 jest.mock('../attachment-upload', () => {
   const actual = jest.requireActual('../attachment-upload');
@@ -39,6 +48,7 @@ const PROJECTS = [
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAssistantEnabled = false;
   mockQuery = '';
   mockPathname = '/modules/finance/receipts/new';
   fetchMock.mockImplementation(async (path: string) => {
@@ -670,5 +680,383 @@ describe('Điền sẵn mặc định khi sửa phiếu từ quy trình', () => 
     render(<VoucherFormScreen kind="PAYMENT" />);
     await screen.findByDisplayValue('NHAP_PC_0010');
     expect(fetchMock).not.toHaveBeenCalledWith('/vouchers/v9');
+  });
+});
+
+describe('Form phiếu chi: đọc hoá đơn vừa đính kèm', () => {
+  const REF = 'b'.repeat(64);
+  const text = (value: string, page = 1) => ({ text: value, page, quote: `… ${value} …`, source: 'text' as const, found: true });
+  const READY: FinanceExtractResponse = {
+    status: 'ready',
+    key: 'finance.invoice.extract',
+    ref: REF,
+    generatedAt: '2026-12-07T03:00:00.000Z',
+    pages: 2,
+    readPages: [1, 2],
+    documents: [
+      {
+        kind: 'vat-invoice',
+        fields: {
+          invoiceNo: text('0000123'),
+          invoiceDate: text('01/12/2026'),
+          sellerName: text('Công ty TNHH Vận tải An Phát'),
+          sellerTaxCode: text('0101234567'),
+          itemsSummary: text('Cước vận chuyển tháng 11'),
+          amountBeforeTax: text('1.000.000'),
+          vatRate: text('8%'),
+          vatAmount: text('80.000'),
+          totalPayment: text('1.080.000', 2),
+        },
+      },
+    ],
+  };
+  const pdf = (name = 'hoa-don.pdf') => new File(['%PDF-1.7'], name, { type: 'application/pdf' });
+  const reply = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+  /** Các câu trả lời lần lượt của Trợ lý; câu cuối lặp lại. */
+  const answer = (...replies: unknown[]) =>
+    assistantFetch.mockImplementation(async () => reply(replies.length > 1 ? replies.shift() : replies[0]));
+  const attach = (...files: File[]) => fireEvent.change(screen.getByLabelText('Chọn tệp đính kèm'), { target: { files } });
+  const open = async (kind: 'PAYMENT' | 'RECEIPT' = 'PAYMENT') => {
+    mockPathname = kind === 'PAYMENT' ? '/modules/finance/payments/new' : '/modules/finance/receipts/new';
+    render(<VoucherFormScreen kind={kind} />);
+    await screen.findByDisplayValue('NHAP_PT_2610_0005');
+  };
+  const sentPaths = () => assistantFetch.mock.calls.map(([path]) => path);
+
+  beforeEach(() => {
+    mockAssistantEnabled = true;
+    answer({ status: 'pending', retryAfterMs: 1, ref: REF }, READY);
+  });
+
+  it('thả PDF: gửi /upload rồi hỏi lại bằng ref, điền ô trống; ngày chi, lý do, tài khoản giữ nguyên', async () => {
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(screen.getByText('Đã đọc')).toBeTruthy());
+    expect(sentPaths()).toEqual([
+      '/api/assistant/v1/extracts/finance.invoice.extract/upload',
+      '/api/assistant/v1/extracts/finance.invoice.extract',
+    ]);
+    expect(JSON.parse(String(assistantFetch.mock.calls[1][1]?.body))).toEqual({ ref: REF });
+
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+    expect((screen.getByLabelText('Người nhận tiền') as HTMLInputElement).value).toBe('Công ty TNHH Vận tải An Phát');
+    expect((screen.getByLabelText('Diễn giải dòng 1') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+    expect(screen.getByTestId('voucher-total').textContent).toBe('1.080.000');
+    expect((screen.getByLabelText(/^Bao gồm thuế/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('Thuế suất (%)') as HTMLInputElement).value).toBe('8');
+    expect((screen.getByLabelText('Số hoá đơn 1') as HTMLInputElement).value).toBe('0000123');
+    expect(screen.getByLabelText('Số hoá đơn 1').closest('[hidden]')).toBeNull(); // khối Hoá đơn tự mở
+    expect(screen.getAllByTitle(/^Trợ lý · hoa-don\.pdf · trang 2: «… 1\.080\.000 …»$/).length).toBe(1); // dòng chi tiết
+    expect(screen.getAllByTitle(/^Trợ lý · hoa-don\.pdf · trang 1: «… 0000123 …»$/).length).toBe(1); // hoá đơn
+    expect(screen.getAllByTitle(/^Trợ lý · /).length).toBe(5); // nội dung, người nhận, thuế suất, dòng, hoá đơn
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt' }));
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    expect(postMock.mock.calls[0][1]).toMatchObject({
+      voucherDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      reasonId: null,
+      accountId: null,
+      allocation: null,
+      content: 'Cước vận chuyển tháng 11',
+      counterpartyName: 'Công ty TNHH Vận tải An Phát',
+      taxIncluded: true,
+      taxRate: 8,
+      lines: [{ description: 'Cước vận chuyển tháng 11', quantity: 1, unitAmount: 1_080_000, total: 1_080_000 }],
+      invoices: [{ invoiceNo: '0000123', invoiceDate: '2026-12-01', taxCode: '0101234567', amount: 1_080_000 }],
+    });
+    expect((postMock.mock.calls[0][1] as { voucherDate: string }).voucherDate).not.toBe('2026-12-01');
+  });
+
+  it('ô đã gõ trước khi kết quả về giữ nguyên; người dùng sửa ô thì mất dấu Trợ lý', async () => {
+    let release: (value: Response) => void = () => undefined;
+    assistantFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => (release = resolve)));
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(screen.getByText('Đang đọc')).toBeTruthy());
+    fireEvent.change(screen.getByPlaceholderText('Nội dung chi'), { target: { value: 'Chi cước xe' } });
+    fireEvent.change(screen.getByLabelText('Số tiền dòng 1'), { target: { value: '50000' } });
+    await act(async () => release(reply(READY)));
+    await waitFor(() => expect(screen.getByText('Đã đọc')).toBeTruthy());
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Chi cước xe');
+    expect(screen.getByTestId('voucher-total').textContent).toBe('50.000');
+    expect((screen.getByLabelText('Người nhận tiền') as HTMLInputElement).value).toBe('Công ty TNHH Vận tải An Phát');
+    expect((screen.getByLabelText('Số hoá đơn 1') as HTMLInputElement).value).toBe('0000123');
+
+    expect(screen.getAllByTitle(/^Trợ lý · hoa-don\.pdf/).length).toBe(3); // người nhận, thuế suất, hoá đơn
+    fireEvent.change(screen.getByLabelText('Người nhận tiền'), { target: { value: 'Anh Bình' } });
+    expect(screen.getAllByTitle(/^Trợ lý · hoa-don\.pdf/).length).toBe(2);
+  });
+
+  it('gỡ tệp: bỏ dấu của tệp, giữ giá trị đã điền', async () => {
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(screen.getByText('Đã đọc')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ hoa-don.pdf' }));
+    expect(screen.queryAllByTitle(/^Trợ lý · /)).toEqual([]);
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+    expect(screen.getByTestId('voucher-total').textContent).toBe('1.080.000');
+  });
+
+  it('hai PDF, hai hoá đơn khác nhau: đọc lần lượt, dòng chi tiết thay bằng dòng của cả hai, tổng là tổng hai hoá đơn', async () => {
+    const second: FinanceExtractResponse = {
+      ...READY,
+      ref: 'c'.repeat(64),
+      documents: [
+        {
+          kind: 'vat-invoice',
+          fields: {
+            invoiceNo: text('0000456'),
+            invoiceDate: text('02/12/2026'),
+            sellerName: text('Công ty TNHH Vận tải An Phát'),
+            sellerTaxCode: text('0101234567'),
+            itemsSummary: text('Phí bốc xếp'),
+            vatRate: text('8%'),
+            totalPayment: text('540.000'),
+          },
+        },
+      ],
+    };
+    answer(READY, second);
+    await open();
+    attach(pdf('1.pdf'), pdf('2.pdf'));
+    await waitFor(() => expect(screen.getAllByText('Đã đọc')).toHaveLength(2));
+    expect(assistantFetch).toHaveBeenCalledTimes(2);
+    expect(assistantFetch.mock.calls.map(([, init]) => ((init?.body as FormData).get('file') as File).name)).toEqual(['1.pdf', '2.pdf']);
+    expect((screen.getByLabelText('Diễn giải dòng 1') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+    expect((screen.getByLabelText('Diễn giải dòng 2') as HTMLInputElement).value).toBe('Phí bốc xếp');
+    expect(screen.getByTestId('voucher-total').textContent).toBe('1.620.000');
+    expect((screen.getByLabelText('Số hoá đơn 1') as HTMLInputElement).value).toBe('0000123');
+    expect((screen.getByLabelText('Số hoá đơn 2') as HTMLInputElement).value).toBe('0000456');
+    expect(screen.queryByLabelText('Số hoá đơn 3')).toBeNull();
+    expect((screen.getByLabelText('Người nhận tiền') as HTMLInputElement).value).toBe('Công ty TNHH Vận tải An Phát');
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+  });
+
+  /** Lượt gửi tệp giữ lại tới khi test cho trả lời; mỗi lượt kèm tín hiệu huỷ của nó. */
+  function holdUploads() {
+    const held: { resolve: (value: Response) => void; signal?: AbortSignal | null; name: string }[] = [];
+    assistantFetch.mockImplementation(
+      (_path, init) =>
+        new Promise<Response>((resolve) =>
+          held.push({ resolve, signal: init?.signal, name: ((init?.body as FormData).get('file') as File).name }),
+        ),
+    );
+    return held;
+  }
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
+  it('đọc lần lượt: tệp sau chỉ gửi khi tệp trước đã có kết quả', async () => {
+    const held = holdUploads();
+    await open();
+    attach(pdf('1.pdf'), pdf('2.pdf'));
+    await waitFor(() => expect(held).toHaveLength(1));
+    await settle();
+    expect(held.map((item) => item.name)).toEqual(['1.pdf']);
+    await act(async () => held[0].resolve(reply({ status: 'skipped', reason: 'empty' })));
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect(held[1].name).toBe('2.pdf');
+  });
+
+  it('thả tệp thứ hai lúc tệp đầu đang đọc: chờ tệp đầu xong mới gửi', async () => {
+    const held = holdUploads();
+    await open();
+    attach(pdf('1.pdf'));
+    await waitFor(() => expect(held).toHaveLength(1));
+    attach(pdf('2.pdf'));
+    await settle();
+    expect(held.map((item) => item.name)).toEqual(['1.pdf']);
+    await act(async () => held[0].resolve(reply({ status: 'unavailable' })));
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect(held[1].name).toBe('2.pdf');
+  });
+
+  it('Lưu lỗi khi đang đọc: tệp còn chờ được đọc lại và điền form', async () => {
+    const held = holdUploads();
+    postMock.mockRejectedValueOnce(new Error('Mất kết nối'));
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt' }));
+    expect(held[0].signal?.aborted).toBe(true);
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect(held[1].name).toBe('hoa-don.pdf');
+    await act(async () => held[1].resolve(reply(READY)));
+    await waitFor(() => expect(screen.getByText('Đã đọc')).toBeTruthy());
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Cước vận chuyển tháng 11');
+  });
+
+  it('gỡ tệp đang đọc: huỷ yêu cầu, kết quả về sau không điền; tệp kế tiếp được đọc', async () => {
+    const held = holdUploads();
+    await open();
+    attach(pdf('1.pdf'), pdf('2.pdf'));
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ 1.pdf' }));
+    expect(held[0].signal?.aborted).toBe(true);
+    await act(async () => held[0].resolve(reply(READY)));
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText('Đã đọc')).toBeNull();
+  });
+
+  it('rời form khi đang đọc: huỷ yêu cầu', async () => {
+    const held = holdUploads();
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(held).toHaveLength(1));
+    cleanup();
+    expect(held[0].signal?.aborted).toBe(true);
+  });
+
+  it('bấm Lưu khi đang đọc: dừng đọc, kết quả về sau không điền vào form đã lưu', async () => {
+    const held = holdUploads();
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt' }));
+    expect(held[0].signal?.aborted).toBe(true);
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    await act(async () => held[0].resolve(reply(READY)));
+    await settle();
+    expect((postMock.mock.calls[0][1] as { content: string }).content).toBe('');
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('');
+  });
+
+  it('gỡ tệp đã đọc thì chứng từ của tệp đó không còn dùng cho lần đọc sau', async () => {
+    const second: FinanceExtractResponse = {
+      ...READY,
+      documents: [{ kind: 'vat-invoice', fields: { invoiceNo: text('456'), itemsSummary: text('Phí bốc xếp'), totalPayment: text('540.000') } }],
+    };
+    answer(READY, second);
+    await open();
+    attach(pdf('1.pdf'));
+    await waitFor(() => expect(screen.getByText('Đã đọc')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ 1.pdf' }));
+    fireEvent.change(screen.getByPlaceholderText('Nội dung chi'), { target: { value: '' } });
+    attach(pdf('2.pdf'));
+    await waitFor(() => expect(screen.getByText('Đã đọc')).toBeTruthy());
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('Phí bốc xếp');
+  });
+
+  it('tệp đúng 10 MB được đọc; quá 10 MB bị từ chối ngay, không gửi Trợ lý', async () => {
+    answer({ status: 'skipped', reason: 'empty' });
+    await open();
+    const big = new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'qua-lon.pdf', { type: 'application/pdf' });
+    attach(big);
+    expect(screen.getByText(/qua-lon\.pdf: vượt quá 10 MB/)).toBeTruthy();
+    await settle();
+    expect(assistantFetch).not.toHaveBeenCalled();
+    attach(new File([new Uint8Array(10 * 1024 * 1024)], 'vua-du.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(assistantFetch).toHaveBeenCalledTimes(1));
+  });
+
+  it('form trong khung chat Trợ lý: không đọc', async () => {
+    mockPathname = '/modules/finance/payments/new';
+    render(<VoucherFormScreen kind="PAYMENT" assistant={{ drafts: [{ content: 'Chi theo chat' }], report: jest.fn() }} />);
+    await screen.findByDisplayValue('Chi theo chat');
+    attach(pdf());
+    await settle();
+    expect(assistantFetch).not.toHaveBeenCalled();
+  });
+
+  const stored = (over: Record<string, unknown>) =>
+    ({
+      id: 'v9',
+      kind: 'PAYMENT',
+      code: 'NHAP_PC_0009',
+      voucherDate: '2026-10-14',
+      postingDate: '2026-10-14',
+      content: 'Chi',
+      reasonId: null,
+      accountId: null,
+      counterpartyGroupId: null,
+      allocation: null,
+      taxIncluded: false,
+      taxRate: 0,
+      note: null,
+      revision: 1,
+      approvalMode: 'DIRECT',
+      lines: [{ id: 'l1', lineNo: 1, description: 'Chi', quantity: 1, unitAmount: 1000, total: 1000 }],
+      invoices: [],
+      relatedProjects: [],
+      attachments: [],
+      source: null,
+      permissions: { canEdit: true, sourced: { canEditSourced: false } },
+      ...over,
+    }) as unknown as FinanceVoucher;
+  const openStored = (voucher: FinanceVoucher) => {
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (path: string) => (path === '/vouchers/v9' ? (voucher as never) : (base?.(path) as never)));
+    mockPathname = '/modules/finance/payments/v9/edit';
+    render(<VoucherFormScreen kind="PAYMENT" id="v9" />);
+  };
+
+  it('phiếu có nguồn (từ hồ sơ quy trình): không đọc', async () => {
+    openStored(
+      stored({
+        approvalMode: 'INHERITED',
+        source: { sourceModule: 'procedure-engine', instanceId: 'i9', instanceCode: 'PR-0009', lockedFields: [] },
+        permissions: { canEdit: false, sourced: { canEditSourced: true } },
+      }),
+    );
+    await screen.findByRole('note');
+    attach(pdf());
+    await settle();
+    expect(assistantFetch).not.toHaveBeenCalled();
+  });
+
+  it('phiếu nháp tự lập đang sửa: tệp mới vẫn được đọc; phiếu khoá thì không có chỗ đính kèm', async () => {
+    openStored(stored({}));
+    await screen.findByDisplayValue('NHAP_PC_0009');
+    attach(pdf());
+    await waitFor(() => expect(assistantFetch).toHaveBeenCalled());
+    cleanup();
+    assistantFetch.mockClear();
+    openStored(stored({ permissions: { canEdit: false, sourced: { canEditSourced: false } } }));
+    await screen.findByText(/không còn sửa được/);
+    expect(screen.queryByLabelText('Chọn tệp đính kèm')).toBeNull();
+    expect(assistantFetch).not.toHaveBeenCalled();
+  });
+
+  it('Trợ lý tắt: không gửi tệp, không hiện gì', async () => {
+    mockAssistantEnabled = false;
+    await open();
+    attach(pdf());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(assistantFetch).not.toHaveBeenCalled();
+    expect(screen.queryByText('Đang đọc')).toBeNull();
+    expect(screen.getByText('Sẽ tải lên khi lưu')).toBeTruthy();
+  });
+
+  it('phiếu thu, tệp Word: không đọc', async () => {
+    await open('RECEIPT');
+    attach(pdf());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(assistantFetch).not.toHaveBeenCalled();
+  });
+
+  it('chỉ đọc tệp PDF, ảnh; tối đa 3 tệp mỗi lần mở form, lần lượt từng tệp', async () => {
+    answer({ status: 'skipped', reason: 'empty' });
+    await open();
+    attach(new File(['x'], 'bang-ke.docx'), pdf('1.pdf'), pdf('2.png'), pdf('3.jpg'), pdf('4.webp'));
+    await waitFor(() => expect(assistantFetch).toHaveBeenCalledTimes(3));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(assistantFetch).toHaveBeenCalledTimes(3);
+    const names = assistantFetch.mock.calls.map(([, init]) => ((init?.body as FormData).get('file') as File).name);
+    expect(names).toEqual(['1.pdf', '2.png', '3.jpg']);
+    // skipped: không hiện trạng thái đọc.
+    expect(screen.queryByText('Đã đọc')).toBeNull();
+    expect(screen.queryByText('Đang đọc')).toBeNull();
+  });
+
+  it('Trợ lý lỗi (unavailable): im lặng, form như cũ', async () => {
+    answer({ status: 'unavailable' });
+    await open();
+    attach(pdf());
+    await waitFor(() => expect(assistantFetch).toHaveBeenCalledTimes(1));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText('Đã đọc')).toBeNull();
+    expect(screen.queryByText('Đang đọc')).toBeNull();
+    expect((screen.getByPlaceholderText('Nội dung chi') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

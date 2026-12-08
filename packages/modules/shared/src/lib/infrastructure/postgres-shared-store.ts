@@ -25,11 +25,15 @@ import type {
   SharedTrashItem,
   StorageModuleUsage,
 } from '@enterprise-platform/contracts-shared';
+import { SHARED_ASSISTANT_READER_NAME } from '@enterprise-platform/contracts-shared';
 import { SEARCH_TRANSLATE_FROM, SEARCH_TRANSLATE_TO, normalizeSearchText } from '@enterprise-platform/contracts-realtime';
 import type { Pool, PoolClient } from 'pg';
+import { SHARED_SYSTEM_USER_ID } from '../application/filing.service.js';
 import type { AccessFolder, ShareRecord } from '../application/folder-access.js';
 import type { NasAccountRecord, NasRuleRecord } from '../application/nas-rules.js';
 import type {
+  AssistantIndexDocumentQuery,
+  AssistantScopeFolder,
   BranchRestoreTarget,
   DocumentInsert,
   DocumentListQuery,
@@ -96,6 +100,7 @@ interface FolderRecord {
   created_at: Date;
   updated_at: Date;
   system_module?: string | null;
+  assistant_readable?: boolean | null;
 }
 
 interface VersionRecord {
@@ -149,7 +154,7 @@ interface DocumentRecord {
 /** Ngày dạng chuỗi: pg trả `date` thành chuỗi nhờ cast `::text` trong câu truy vấn. */
 const FOLDER_COLUMNS = `f.id, f.parent_id, f.name, f.depth, f.is_active, f.doc_kind, f.doc_number,
   f.partner, f.issued_on::text AS issued_on, f.effective_to::text AS effective_to, f.note,
-  f.created_by, f.created_at, f.updated_at, f.system_module`;
+  f.created_by, f.created_at, f.updated_at, f.system_module, f.assistant_readable`;
 
 const DOCUMENT_COLUMNS = `d.id, d.folder_id, d.name, d.description, d.doc_kind, d.doc_number, d.partner,
   d.issued_on::text AS issued_on, d.effective_from::text AS effective_from,
@@ -416,6 +421,19 @@ export class PostgresSharedStore implements SharedStore {
           }
         }),
       ),
+
+    // Cờ là cấu hình đọc của Trợ lý, không phải sửa nội dung thư mục: giữ nguyên `updated_at`.
+    setAssistantReadable: (tenantId: string, folderId: string, readable: boolean) =>
+      this.run(tenantId, async (pool) => {
+        const result = await pool.query<FolderRecord>(
+          `UPDATE shared_schema.folders AS f
+              SET assistant_readable = $2
+            WHERE f.id = $1 AND f.is_active
+            RETURNING ${FOLDER_COLUMNS}, 0 AS document_count, 0 AS total_document_count, 0 AS total_bytes`,
+          [folderId, readable],
+        );
+        return result.rows[0] ? mapFolder(result.rows[0]) : undefined;
+      }),
 
     trash: (tenantId: string, folderId: string, userId: string) =>
       this.run(tenantId, (pool) =>
@@ -995,10 +1013,57 @@ export class PostgresSharedStore implements SharedStore {
             action: row.action,
             versionNo: row.version_no ?? undefined,
             userId: row.created_by,
-            userName: row.full_name ?? undefined,
+            // Người dùng hệ thống không có trong `core_schema.users`; chỉ Trợ lý đọc sẵn mở tệp bằng id này.
+            userName:
+              row.full_name ??
+              (row.created_by === SHARED_SYSTEM_USER_ID ? SHARED_ASSISTANT_READER_NAME : undefined),
             createdAt: row.created_at.toISOString(),
           }),
         );
+      }),
+  };
+
+  readonly assistantIndex = {
+    folders: (tenantId: string) =>
+      this.run(tenantId, async (pool): Promise<AssistantScopeFolder[]> => {
+        const result = await pool.query<{
+          id: string;
+          parent_id: string | null;
+          name: string;
+          is_active: boolean;
+          assistant_readable: boolean;
+        }>(`SELECT id, parent_id, name, is_active, assistant_readable FROM shared_schema.folders`);
+        return result.rows.map((row) => ({
+          id: row.id,
+          parentId: row.parent_id ?? undefined,
+          name: row.name,
+          isActive: row.is_active,
+          assistantReadable: row.assistant_readable === true,
+        }));
+      }),
+
+    documents: (tenantId: string, query: AssistantIndexDocumentQuery) =>
+      this.run(tenantId, async (pool) => {
+        if (query.folderIds.length === 0) return [];
+        const values: unknown[] = [[...query.folderIds], query.limit];
+        let after = '';
+        if (query.after) {
+          values.push(query.after);
+          after = `AND d.id > $${values.length}::uuid`;
+        }
+        const result = await pool.query<DocumentRecord>(
+          `${DOCUMENT_SELECT}
+            WHERE d.folder_id = ANY($1::uuid[])
+              AND d.deleted_at IS NULL
+              AND d.status = 'active'
+              AND d.confidentiality = 'internal'
+              AND cv.size_bytes IS NOT NULL
+              ${after}
+            ORDER BY d.id
+            LIMIT $2`,
+          values,
+        );
+        return result.rows.map(mapDocumentRow);
       }),
   };
 
@@ -1678,6 +1743,7 @@ function mapFolder(row: FolderRecord): SharedFolder {
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     ...(row.system_module ? { systemModule: row.system_module } : {}),
+    assistantReadable: row.assistant_readable === true,
   };
 }
 

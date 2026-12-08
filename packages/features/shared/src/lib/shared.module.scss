@@ -420,7 +420,35 @@
   white-space: nowrap;
 }
 
+/* Dấu "Trợ lý được đọc" cạnh tên thư mục. */
+.assistantFlag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--ep-link, #1d4ed8);
+}
+
+// Trong cây: tên co theo chữ để dấu đứng sát tên, số tài liệu vẫn dạt phải.
+.treeName:has(+ .assistantFlag) {
+  flex: 0 1 auto;
+}
+
+.treeName + .assistantFlag {
+  margin-right: auto;
+}
+
 /* ---------------------------------------------------------------- bảng */
+
+.cellNameFlagged {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+
+  strong {
+    min-width: 0;
+  }
+}
 
 .contents {
   // Có chiều cao tối thiểu để thư mục ít mục vẫn còn chỗ trống mà bấm chuột phải.

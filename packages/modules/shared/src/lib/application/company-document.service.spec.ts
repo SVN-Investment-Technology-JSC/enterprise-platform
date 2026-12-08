@@ -152,6 +152,7 @@ function fakeStore(usage: StorageModuleUsage[] = [], options: { openRoots?: bool
           createdAt: now,
           updatedAt: now,
           systemModule: module,
+          assistantReadable: false,
         };
         folders.set(folder.id, folder);
         return folder;
@@ -189,6 +190,7 @@ function fakeStore(usage: StorageModuleUsage[] = [], options: { openRoots?: bool
           createdBy: userId,
           createdAt: now,
           updatedAt: now,
+          assistantReadable: false,
         };
         folders.set(folder.id, folder);
         return folder;
@@ -207,6 +209,13 @@ function fakeStore(usage: StorageModuleUsage[] = [], options: { openRoots?: bool
           issuedOn: input.issuedOn ?? undefined,
           effectiveTo: input.effectiveTo ?? undefined,
         };
+        folders.set(folderId, next);
+        return next;
+      },
+      setAssistantReadable: async (_tenant, folderId, readable) => {
+        const current = folders.get(folderId);
+        if (!current?.isActive) return undefined;
+        const next = { ...current, assistantReadable: readable };
         folders.set(folderId, next);
         return next;
       },
@@ -430,6 +439,17 @@ function fakeStore(usage: StorageModuleUsage[] = [], options: { openRoots?: bool
       },
       log: async () => undefined,
       accessLog: async () => [],
+    },
+    assistantIndex: {
+      folders: async () =>
+        [...folders.values()].map((folder) => ({
+          id: folder.id,
+          parentId: folder.parentId,
+          name: folder.name,
+          isActive: folder.isActive,
+          assistantReadable: folder.assistantReadable,
+        })),
+      documents: async () => [],
     },
     trash: {
       list: async () => {
@@ -676,7 +696,7 @@ describe('CompanyDocumentService – thư mục', () => {
     await expect(service.deleteFolder(admin, child.id)).resolves.toMatchObject({ documents: 1 });
   });
   it('sắp tên có số theo giá trị và dựng đường dẫn', () => {
-    const base = { isActive: true, documentCount: 0, totalDocumentCount: 0, totalBytes: 0, createdBy: 'u', createdAt: '', updatedAt: '' };
+    const base = { isActive: true, assistantReadable: false, documentCount: 0, totalDocumentCount: 0, totalBytes: 0, createdBy: 'u', createdAt: '', updatedAt: '' };
     const folders: SharedFolder[] = [
       { ...base, id: 'b', name: '10. CHỨNG CHỈ NHÂN SỰ', depth: 0 },
       { ...base, id: 'a', name: '3. HỢP ĐỒNG', depth: 0 },

@@ -598,6 +598,12 @@ export function LibraryView({
         return setUploadOpen(true);
       case 'share':
         return setShareTarget(folder);
+      case 'assistant-readable':
+        return void act(
+          () => api.setFolderAssistantReadable(folder.id, !folder.assistantReadable),
+          folder.assistantReadable ? 'Đã tắt Trợ lý được đọc.' : 'Đã bật Trợ lý được đọc.',
+          'Không đổi được quyền đọc của Trợ lý.',
+        );
       case 'locate':
         // Thư mục cha không hiện với người dùng thì thư mục này đứng ở gốc cây của họ.
         return locate(folder.parentId && roleOf(folder.parentId) ? folder.parentId : undefined, {
