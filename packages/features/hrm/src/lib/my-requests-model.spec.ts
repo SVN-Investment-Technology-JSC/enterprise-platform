@@ -1,10 +1,13 @@
 import {
   detailStatusMeta,
   inMonth,
+  matchesScope,
   matchesStatusFilter,
+  mergeCreatedOnBehalf,
   monthStats,
   pickSelectedId,
   previousMonthLabel,
+  proxyForNameOf,
   requestMonthOf,
   requestPeriodMonth,
   rowStatusMeta,
@@ -136,5 +139,39 @@ describe('my-requests-model', () => {
     expect(pickSelectedId(list, 'x')).toBe('a');
     expect(pickSelectedId(list, null)).toBe('a');
     expect(pickSelectedId([], 'a')).toBeNull();
+  });
+});
+
+describe('đơn mình tạo hộ trong Đơn từ của tôi', () => {
+  const ME = 'e-me';
+  const proxied = { id: 'p1', employeeId: 'e-a', createdByMe: true, onBehalfOfName: 'Nhân viên A' };
+
+  it('nhận ra đơn mình tạo hộ và tên người được làm hộ', () => {
+    expect(proxyForNameOf(proxied, ME)).toBe('Nhân viên A');
+    expect(proxyForNameOf({ ...proxied, onBehalfOfName: null }, ME)).toBe('nhân viên khác');
+  });
+
+  it('đơn của chính mình hoặc đơn người khác tạo hộ cho mình không phải đơn "tôi tạo hộ"', () => {
+    expect(proxyForNameOf({ id: 'o1', employeeId: ME }, ME)).toBeUndefined();
+    expect(proxyForNameOf({ id: 'o2', employeeId: ME, createdOnBehalf: true, onBehalfByName: 'Người khác' }, ME)).toBeUndefined();
+    expect(proxyForNameOf({ ...proxied, employeeId: ME }, ME)).toBeUndefined();
+  });
+
+  it('gộp đơn tạo hộ vào danh sách, bỏ trùng id và bỏ dòng không có dấu createdByMe', () => {
+    const own = [{ id: 'o1', employeeId: ME }];
+    const merged = mergeCreatedOnBehalf(
+      own,
+      [proxied, proxied, { id: 'o1', employeeId: ME }, { id: 'x1', employeeId: 'e-b' }, { id: 'o1', employeeId: 'e-a', createdByMe: true }],
+      ME,
+    );
+    expect(merged.map((item) => (item as { id: string }).id)).toEqual(['o1', 'p1']);
+  });
+
+  it('bộ lọc phạm vi: tất cả, đơn của tôi, tôi tạo hộ', () => {
+    const mine = row();
+    const proxy = row({ id: 'p1', proxyForName: 'Nhân viên A' });
+    expect([mine, proxy].filter((r) => matchesScope(r, 'ALL'))).toHaveLength(2);
+    expect([mine, proxy].filter((r) => matchesScope(r, 'OWN'))).toEqual([mine]);
+    expect([mine, proxy].filter((r) => matchesScope(r, 'PROXY'))).toEqual([proxy]);
   });
 });
