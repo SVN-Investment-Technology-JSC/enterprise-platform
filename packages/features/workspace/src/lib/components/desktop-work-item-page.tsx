@@ -12,6 +12,7 @@ import {
   SessionKeepAlive,
   authFetch,
   getDesktopHost,
+  hostSupports,
   postToHost,
   toast,
   useDesktopLinkGuard,
@@ -81,7 +82,7 @@ function documentCapabilities(status: api.WorkspaceStatus | undefined): { write:
  * hộp nổi), cùng luật quyền như web. Trang tự tìm dự án từ id công việc.
  *
  * Đường dẫn (Dự án › việc cha › việc con): việc cha / việc con chuyển ngay trong trang; mã dự án và nút "Mở dự án" chuyển tiếp chính cửa sổ này
- * sang TRANG của dự án (`open-in-window`).
+ * sang TRANG của dự án (`open-in-window`; app cũ: `open-external`).
  *
  * Trong trợ lý (`window.chrome.webview`): gửi `ready` khi đã mở (hoặc đã báo lỗi), `open-external` cho liên kết ra ngoài, `session-expired`
  * khi phiên hết. Phiên hết giữa chừng không đưa cửa sổ về trang đăng nhập (app tự xin phiên mới). Realtime mang nhãn `desktop-chat`, không toast.
@@ -346,13 +347,13 @@ function DesktopWorkItemBody({
   }
 
   /**
-   * Trang thật của dự án. Trong trợ lý: chuyển tiếp NGAY TRONG cửa sổ này (`open-in-window`, app có nút Quay lại ở thanh tiêu đề). Ngoài trợ lý: tab mới.
-   * Không phân biệt được phiên bản app (cầu nối không báo phiên bản): app cũ bỏ qua tin lạ, nên phát hành app trước/cùng lúc với web.
+   * Trang thật của dự án. Trong trợ lý có `open-in-window` (app mới đặt `__ASSISTANT_CAPS`): chuyển tiếp NGAY TRONG cửa sổ này (app có nút Quay lại
+   * ở thanh tiêu đề). App cũ (có host nhưng thiếu khả năng đó): dự phòng `open-external`, app mở cửa sổ riêng của dự án. Ngoài trợ lý: tab mới.
    */
   const openProject = () => {
     const url = `/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`;
-    if (host) postToHost(host, { type: 'open-in-window', url });
-    else window.open(url, '_blank', 'noopener,noreferrer');
+    if (!host) window.open(url, '_blank', 'noopener,noreferrer');
+    else postToHost(host, hostSupports('open-in-window') ? { type: 'open-in-window', url } : { type: 'open-external', url });
   };
 
   return (

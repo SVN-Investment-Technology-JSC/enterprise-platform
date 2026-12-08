@@ -104,6 +104,15 @@ export function getDesktopHost(win: Window | undefined = typeof window === 'unde
 }
 
 /**
+ * App trợ lý có hỗ trợ khả năng `cap` không: app mới đặt `window.__ASSISTANT_CAPS` (mảng chuỗi, vd `['open-in-window']`) trong script khởi tạo
+ * của mọi trang từ xa. Thiếu / sai kiểu / không có `window` (SSR) → `false`, nên app cũ luôn nhận đường dự phòng.
+ */
+export function hostSupports(cap: string, win: Window | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+  const caps = (win as (Window & { __ASSISTANT_CAPS?: unknown }) | undefined)?.__ASSISTANT_CAPS;
+  return Array.isArray(caps) && caps.includes(cap);
+}
+
+/**
  * Cú bấm thật của người dùng, không phải code tự tạo thẻ `<a>` rồi gọi `click()` để tải tệp (đường tải tệp của chat làm vậy, và
  * phải để WebView tự tải). Tách thành hàm riêng để kiểm thử thay được (môi trường thử không tạo được sự kiện "thật").
  */

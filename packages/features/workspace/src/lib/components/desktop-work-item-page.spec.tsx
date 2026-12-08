@@ -310,38 +310,61 @@ describe('trang chi tiết công việc của trợ lý /modules/workspace/deskt
   });
 
   describe('đường dẫn (breadcrumb) và nút Mở dự án', () => {
-    const PROJECT_LINK = { type: 'open-in-window', url: '/modules/workspace?project=p-1#projects/project/p-1' };
+    const URL_PROJECT = '/modules/workspace?project=p-1#projects/project/p-1';
     const crumbs = () => within(screen.getByRole('navigation', { name: 'Đường dẫn node' }));
+    const withCaps = (caps: unknown) => {
+      (window as unknown as { __ASSISTANT_CAPS?: unknown }).__ASSISTANT_CAPS = caps;
+    };
+    afterEach(() => {
+      delete (window as unknown as { __ASSISTANT_CAPS?: unknown }).__ASSISTANT_CAPS;
+    });
 
-    it('trợ lý: bấm mã dự án trên đường dẫn gửi open-in-window tới TRANG dự án (không open-external), không đổi màn trong trang, không hộp nổi', async () => {
+    it('app mới (có khả năng open-in-window): bấm mã dự án gửi open-in-window tới TRANG dự án, không open-external, không đổi màn trong trang', async () => {
       const host = installHost();
+      withCaps(['open-in-window']);
       render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
       fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
-      expect(host.ofType('open-in-window')).toEqual([PROJECT_LINK]);
+      expect(host.ofType('open-in-window')).toEqual([{ type: 'open-in-window', url: URL_PROJECT }]);
       expect(host.ofType('open-external')).toHaveLength(0);
       expect(screen.getByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(screen.queryByRole('complementary', { name: /Xem nhanh dự án/ })).toBeNull();
     });
 
-    it('nút "Mở dự án" ở thanh công cụ gửi cùng open-in-window; "Mở trong trang dự án" vẫn mở đúng công việc', async () => {
+    it('nút "Mở dự án" ở thanh công cụ cũng gửi open-in-window; "Mở trong trang dự án" vẫn open-external tới đúng công việc', async () => {
       const host = installHost();
+      withCaps(['open-in-window']);
       render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
       fireEvent.click(screen.getByRole('button', { name: /Mở dự án/ }));
-      expect(host.ofType('open-in-window')).toEqual([PROJECT_LINK]);
+      expect(host.ofType('open-in-window')).toEqual([{ type: 'open-in-window', url: URL_PROJECT }]);
       expect(host.ofType('open-external')).toHaveLength(0);
       fireEvent.click(screen.getByRole('button', { name: /Mở trong trang dự án/ }));
       expect(host.ofType('open-external').at(-1)).toEqual({ type: 'open-external', url: `/modules/workspace?project=p-1#projects/work-item/${ID}` });
     });
 
+    it.each([
+      ['thiếu __ASSISTANT_CAPS (app cũ)', undefined],
+      ['__ASSISTANT_CAPS sai kiểu', 'open-in-window'],
+      ['__ASSISTANT_CAPS không có khả năng này', ['khac']],
+    ])('app cũ (%s): dự phòng open-external, không gửi open-in-window', async (_name, caps) => {
+      const host = installHost();
+      if (caps !== undefined) withCaps(caps);
+      render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
+      expect(host.ofType('open-external')).toEqual([{ type: 'open-external', url: URL_PROJECT }]);
+      expect(host.ofType('open-in-window')).toHaveLength(0);
+    });
+
     it('ngoài trợ lý (không có host): mở tab mới như cũ, không gửi gì', async () => {
       const open = jest.spyOn(window, 'open').mockReturnValue(null);
+      withCaps(['open-in-window']);
       render(<DesktopWorkItemPage workItemId={ID} search="" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
       fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
-      expect(open).toHaveBeenCalledWith(PROJECT_LINK.url, '_blank', 'noopener,noreferrer');
+      expect(open).toHaveBeenCalledWith(URL_PROJECT, '_blank', 'noopener,noreferrer');
       open.mockRestore();
     });
 

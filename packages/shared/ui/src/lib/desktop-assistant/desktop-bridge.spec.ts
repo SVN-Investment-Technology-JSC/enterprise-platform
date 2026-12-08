@@ -3,6 +3,7 @@ import {
   classifyLink,
   classifyWindowOpen,
   getDesktopHost,
+  hostSupports,
   isSignedFileUrl,
   parseChatLocation,
   parseHostMessage,
@@ -20,6 +21,16 @@ describe('cầu nối trợ lý: nhận diện app và gửi tin', () => {
     expect(getDesktopHost({ chrome: { webview: { postMessage: jest.fn() } } } as unknown as Window)).toBeUndefined();
     const webview = { postMessage: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn() };
     expect(getDesktopHost({ chrome: { webview } } as unknown as Window)).toBe(webview);
+  });
+
+  it('hostSupports: đọc __ASSISTANT_CAPS, an toàn khi thiếu / sai kiểu / không có window', () => {
+    const win = (caps?: unknown) => ({ __ASSISTANT_CAPS: caps }) as unknown as Window;
+    expect(hostSupports('open-in-window', win(['open-in-window', 'x']))).toBe(true);
+    expect(hostSupports('open-in-window', win(['x']))).toBe(false);
+    expect(hostSupports('open-in-window', win())).toBe(false);
+    expect(hostSupports('open-in-window', win('open-in-window'))).toBe(false);
+    expect(hostSupports('open-in-window', win({ 'open-in-window': true }))).toBe(false);
+    expect(hostSupports('open-in-window', {} as Window)).toBe(false);
   });
 
   it('gửi tin không bao giờ làm hỏng trang (không có app, app ném lỗi)', () => {
