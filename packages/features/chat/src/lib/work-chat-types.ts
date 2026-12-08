@@ -62,6 +62,43 @@ export interface WorkInboxPage {
   readonly pageSize?: number;
 }
 
+/** Một nhóm của hộp thư gom theo dự án (khớp `ChatInboxGroup` của `GET chat-inbox/groups`): một dòng cho mỗi dự án, kênh con nằm trong. */
+export interface WorkInboxGroup {
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  readonly lastMessageAt: string;
+  readonly lastMessage: WorkInboxItem['lastMessage'];
+  /** Kênh chứa tin mới nhất, để dòng dự án ghi "CV005: ...". */
+  readonly lastChannel: {
+    readonly kind: 'work_item' | 'project';
+    readonly workItemId: string;
+    readonly workItemCode: string;
+    readonly workItemTitle: string;
+  };
+  /** Tổng chưa đọc (kênh tắt thông báo chỉ tính tin nhắc đích danh). */
+  readonly unread: number;
+  readonly unreadMentions: number;
+  readonly markedUnread: boolean;
+  readonly muted: boolean;
+  readonly pinnedAt: string | null;
+  readonly channelCount: number;
+  /** "Trao đổi chung" của dự án; null nếu chưa có hoặc không khớp bộ lọc. */
+  readonly general: WorkInboxItem | null;
+  /** Kênh của các công việc con. */
+  readonly items: readonly WorkInboxItem[];
+}
+
+export interface WorkInboxGroupPage {
+  readonly groups: readonly WorkInboxGroup[];
+  readonly hasMore: boolean;
+  readonly total: number;
+  readonly channelTotal: number;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly pageSize: number;
+}
+
 /** Lọc nhanh của tab: tất cả, chỉ kênh còn chưa đọc, chỉ kênh có người nhắc tên mình (khớp `ChatInboxFilter`). */
 export type WorkInboxFilter = 'all' | 'unread' | 'mentions';
 
@@ -165,13 +202,27 @@ export function workEntityType(item: Pick<WorkInboxItem, 'kind'> | undefined): '
   return item?.kind === 'project' ? 'project' : 'work_item';
 }
 
-/** Tên hiển thị của kênh: `CV045 · Tên việc`, hoặc `Trao đổi chung · Tên dự án` cho kênh chung của dự án. */
-export function workItemLabel(item: Pick<WorkInboxItem, 'kind' | 'workItemCode' | 'workItemTitle' | 'projectName'>): string {
-  return item.kind === 'project' ? `Trao đổi chung · ${item.projectName}` : `${item.workItemCode} · ${item.workItemTitle}`;
+/**
+ * Tiêu đề của cuộc chat đó (KHÔNG kèm tên dự án; tên dự án là dòng phụ/ngữ cảnh): `CV045 · Tên việc`, hoặc `Trao đổi chung` cho kênh chung của dự án.
+ * Chỗ cần phân biệt dự án (hộp xác nhận xoá, tin chuyển tiếp) dùng `workItemQualifiedLabel`.
+ */
+export function workItemLabel(item: Pick<WorkInboxItem, 'kind' | 'workItemCode' | 'workItemTitle'>): string {
+  return item.kind === 'project' ? 'Trao đổi chung' : `${item.workItemCode} · ${item.workItemTitle}`;
 }
 
-/** Địa chỉ trang công việc (hoặc dự án, với kênh chung) trong Workspace. */
+/** Như `workItemLabel` nhưng kênh chung kèm tên dự án ("Trao đổi chung · Tên dự án") để phân biệt ngoài ngữ cảnh. */
+export function workItemQualifiedLabel(item: Pick<WorkInboxItem, 'kind' | 'workItemCode' | 'workItemTitle' | 'projectName'>): string {
+  return item.kind === 'project' ? `Trao đổi chung · ${item.projectName}` : workItemLabel(item);
+}
+
+/** Địa chỉ trang DỰ ÁN thật trong Workspace (mở dự án ở tab Công việc), không phải trang "Công việc của tôi". */
+export function projectUrl(projectId: string): string {
+  const id = encodeURIComponent(projectId);
+  return `/modules/workspace?project=${id}#projects/project/${id}`;
+}
+
+/** Địa chỉ chi tiết công việc (`#projects/work-item/{id}`); với kênh chung của dự án (`kind: 'project'`) là trang dự án. */
 export function workItemUrl(item: Pick<WorkInboxItem, 'projectId' | 'workItemId'> & { readonly kind?: 'work_item' | 'project' }): string {
-  if (item.kind === 'project') return `/modules/workspace?project=${encodeURIComponent(item.projectId)}`;
+  if (item.kind === 'project') return projectUrl(item.projectId);
   return `/modules/workspace?project=${encodeURIComponent(item.projectId)}#projects/work-item/${encodeURIComponent(item.workItemId)}`;
 }

@@ -41,6 +41,15 @@ const HTML: &str = include_str!("../../ui/index.html");
 /// Dấu chế độ nhúng cho trang của khung xử lý (`DESKTOP_EMBED_ATTRIBUTE` của shared-ui): gắn trước khi trang chạy để không nháy thanh bên.
 const EMBED_MARK: &str = "(function(){function m(){var e=document.documentElement;if(!e)return false;e.setAttribute('data-ep-desktop','1');return true}if(!m()){var o=new MutationObserver(function(){if(m())o.disconnect()});o.observe(document,{childList:true})}})();";
 
+/// Script chạy trước mỗi trang từ xa: khả năng của app cho trang (`chat::capabilities_script`) + dấu nhúng của khung xử lý (`Case`, `Page`).
+fn initialization_script(kind: Remote) -> String {
+    let mut script = erp_assistant::chat::capabilities_script();
+    if matches!(kind, Remote::Case | Remote::Page(_)) {
+        script.push_str(EMBED_MARK);
+    }
+    script
+}
+
 /// Màu nền của WebView trước khi trang vẽ xong (và lúc đổi trang): trùng nền của chính trang đó, để khung mới hiện/đổi trang không nháy
 /// trắng hay đen. Trợ lý LUÔN tông sáng như web ERP, không theo chế độ tối của Windows.
 fn background(kind: Option<Remote>) -> (u8, u8, u8, u8) {
@@ -57,13 +66,12 @@ pub fn bounds(rect: Rect) -> wry::Rect {
     wry::Rect { position: PhysicalPosition::new(rect.x, rect.y).into(), size: PhysicalSize::new(rect.w.max(1) as u32, rect.h.max(1) as u32).into() }
 }
 
-/// Trang nội bộ vẽ phần nào: thanh tiêu đề + phần thân của khung (`Main`), thanh điều hướng trái của khung (`Rail`), hay một cửa sổ tách
-/// riêng (`Pane`: thanh tiêu đề của cửa sổ đó, và danh sách nếu là cửa sổ Thông báo). Cùng một tệp HTML, chọn bằng script khởi tạo.
+/// Trang nội bộ vẽ phần nào: thanh tiêu đề + phần thân của khung (`Main`), thanh điều hướng trái của khung (`Rail`), menu chuột phải, hay thanh
+/// tiêu đề của cửa sổ họp / cửa sổ công việc. Cùng một tệp HTML, chọn bằng script khởi tạo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InternalMode {
     Main,
     Rail,
-    Pane(erp_assistant::panel::Tab),
     /// Cửa sổ menu chuột phải (`platform/menu.rs`).
     Menu,
     /// Thanh tiêu đề của cửa sổ họp riêng (`platform/meeting.rs`).
@@ -74,20 +82,18 @@ pub enum InternalMode {
 
 impl InternalMode {
     fn script(self) -> String {
-        let (mode, pane) = match self {
-            InternalMode::Main => ("main", String::new()),
-            InternalMode::Rail => ("rail", String::new()),
-            InternalMode::Menu => ("menu", String::new()),
-            InternalMode::Meeting => ("meeting", String::new()),
-            InternalMode::Work(_) => ("work", String::new()),
-            InternalMode::Pane(tab) => ("pane", serde_json::to_value(tab).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
+        let mode = match self {
+            InternalMode::Main => "main",
+            InternalMode::Rail => "rail",
+            InternalMode::Menu => "menu",
+            InternalMode::Meeting => "meeting",
+            InternalMode::Work(_) => "work",
         };
-        format!("window.__ASSISTANT_MODE='{mode}';window.__ASSISTANT_PANE='{pane}';")
+        format!("window.__ASSISTANT_MODE='{mode}';")
     }
 }
 
-/// Trang nội bộ: HTML nhúng, chỉ nói lệnh `{cmd:...}`; không bao giờ điều hướng ra ngoài. Lệnh của cửa sổ tách riêng mang theo tab của
-/// cửa sổ đó (`UserEvent::PaneUi`).
+/// Trang nội bộ: HTML nhúng, chỉ nói lệnh `{cmd:...}`; không bao giờ điều hướng ra ngoài.
 pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: EventLoopProxy<UserEvent>, mode: InternalMode) -> Result<WebView, String> {
     WebViewBuilder::new_with_web_context(context)
         .with_initialization_script(&mode.script())
@@ -101,7 +107,6 @@ pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: Ev
         .with_ipc_handler(move |request| {
             if let Some(command) = parse_ui_command(request.body()) {
                 let event = match mode {
-                    InternalMode::Pane(tab) => UserEvent::PaneUi(tab, command),
                     InternalMode::Menu => UserEvent::MenuUi(command),
                     InternalMode::Meeting => UserEvent::MeetingUi(command),
                     InternalMode::Work(serial) => UserEvent::WorkUi(serial, command),
@@ -129,7 +134,8 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_devtools(cfg!(debug_assertions))
         .with_clipboard(true)
         // Khung xử lý: mọi trang nạp trong đó vẽ ở chế độ nhúng ngay từ lần vẽ đầu (khung trang web đọc dấu này, mục 6).
-        .with_initialization_script(if matches!(kind, Remote::Case | Remote::Page(_)) { EMBED_MARK } else { "" })
+        // Mọi trang từ xa: khai báo khả năng của app (`window.__ASSISTANT_CAPS`, chỉ thêm, không ghi đè); khung xử lý thêm dấu chế độ nhúng.
+        .with_initialization_script(&initialization_script(kind))
         .with_navigation_handler(move |url| {
             // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
             let decision = match kind {

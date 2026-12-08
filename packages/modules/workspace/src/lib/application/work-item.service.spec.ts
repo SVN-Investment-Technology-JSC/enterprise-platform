@@ -12,6 +12,7 @@ import type {
 } from './procedure-instance-replacer.port.js';
 import { WorkItemService } from './work-item.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
+import { ProjectRoleService } from './project-role.service.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
 /**
@@ -1027,5 +1028,64 @@ describe('WorkItemService cổng liên kết quy trình', () => {
   it('open_only: không đổi quy trình của việc đã hoàn thành', async () => {
     const service = setup([item({ id: 'w5', status: 'done' })], { changeProcedureStatusGate: 'open_only' });
     await expect(service.changeProcedure(actorOf('u1'), 'w5', DEFINITION)).rejects.toThrow(/đã đóng/);
+  });
+});
+
+
+describe('WorkItemService — quyền "xem tất cả công việc của dự án" (work_item.view_all_items)', () => {
+  /** Vai tuỳ chỉnh: chỉ "Xem dự án liên quan", có hoặc không có quyền tuỳ chọn. */
+  function withCustomRoles(extra: boolean) {
+    const base = makeStore({
+      items: [
+        item({ id: 'cha', code: 'CV-1', assigneeUserId: 'u-khac' }),
+        item({ id: 'con', code: 'CV-2', parentId: 'cha', depth: 1, assigneeUserId: 'u-khac' }),
+        item({ id: 'chau', code: 'CV-3', parentId: 'con', depth: 2, assigneeUserId: 'u-khac' }),
+        item({ id: 'cua-toi', code: 'CV-4', assigneeUserId: 'u-qa' }),
+      ],
+      roles: { 'u-qa': 'custom_qa' as never, 'u-ngoai': undefined as never },
+    });
+    const store = {
+      ...base.store,
+      roleDefinition: {
+        list: async () => [
+          {
+            key: 'custom_qa',
+            name: 'Kiểm soát',
+            permissions: extra ? ['project.view_related', 'work_item.view_all_items'] : ['project.view_related'],
+            isSystem: false,
+            sortOrder: 9,
+            memberCount: 1,
+          },
+        ],
+      },
+    } as unknown as WorkspaceStore;
+    const roles = new ProjectRoleService(store);
+    return new WorkItemService(store, new ProjectService(store, undefined, roles));
+  }
+
+  it('mặc định tắt: vai chỉ "liên quan" chỉ thấy việc của mình (không đổi hành vi hiện có)', async () => {
+    const tree = await withCustomRoles(false).tree(actorOf('u-qa'), 'p1');
+    expect(tree.items.map((node) => node.id)).toEqual(['cua-toi']);
+    await expect(withCustomRoles(false).detail(actorOf('u-qa'), 'chau')).rejects.toMatchObject({
+      statusCode: 404,
+    });
+  });
+
+  it('bật quyền: thấy MỌI việc của dự án, mọi cấp, kể cả không giao cho mình', async () => {
+    const tree = await withCustomRoles(true).tree(actorOf('u-qa'), 'p1');
+    expect(tree.items.map((node) => node.id).sort()).toEqual(['chau', 'con', 'cha', 'cua-toi'].sort());
+    await expect(withCustomRoles(true).detail(actorOf('u-qa'), 'chau')).resolves.toMatchObject({ id: 'chau' });
+  });
+
+  it('chỉ XEM: có quyền nhưng vẫn không đổi trạng thái được việc của người khác', async () => {
+    await expect(
+      withCustomRoles(true).changeStatus(actorOf('u-qa'), 'chau', { status: 'in_progress' }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('người ngoài dự án vẫn 403 dù vai trong dự án khác có quyền', async () => {
+    await expect(withCustomRoles(true).tree(actorOf('u-ngoai'), 'p1')).rejects.toMatchObject({
+      statusCode: 403,
+    });
   });
 });

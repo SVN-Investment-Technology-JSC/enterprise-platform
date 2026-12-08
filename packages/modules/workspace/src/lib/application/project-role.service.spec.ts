@@ -4,7 +4,7 @@ import {
   type WorkItem,
 } from '@enterprise-platform/contracts-workspace';
 import { ProjectRoleService } from './project-role.service.js';
-import { hasProjectPermission, hasProjectRole, type ProjectAccess } from './project.service.js';
+import { canViewAllWorkItems, hasProjectPermission, hasProjectRole, type ProjectAccess } from './project.service.js';
 import { relatedItems } from './work-item.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
@@ -106,6 +106,44 @@ describe('ProjectRoleService', () => {
     ]);
   });
 
+  it('quyền tuỳ chọn "xem tất cả công việc" lưu được ở vai tuỳ chỉnh; chủ nhiệm KHÔNG tự có (mặc định tắt)', async () => {
+    const { store, calls } = makeStore(systemRows());
+    const service = new ProjectRoleService(store);
+    await service.create(admin, {
+      name: 'Giám sát',
+      permissions: ['work_item.view_all_items', 'project.view_related'],
+    });
+    expect(calls[0].args[2]).toMatchObject({ permissions: ['project.view_related', 'work_item.view_all_items'] });
+    expect(await service.permissionsOf('t1', 'owner')).not.toContain('work_item.view_all_items');
+    const list = await service.list(admin);
+    expect(list.items.find((role) => role.key === 'owner')?.permissions).not.toContain('work_item.view_all_items');
+  });
+
+  it('chủ nhiệm (vai khoá): sửa được RIÊNG quyền tuỳ chọn; quyền nền vẫn luôn đủ, quyền lạ bị bỏ', async () => {
+    const { store, calls } = makeStore(systemRows());
+    const service = new ProjectRoleService(store);
+    await service.update(admin, 'owner', {
+      name: 'Chủ nhiệm',
+      permissions: ['work_item.view_all_items', 'hack' as ProjectPermission],
+    });
+    expect(calls[0].args[3]).toMatchObject({
+      permissions: [...PROJECT_PERMISSIONS, 'work_item.view_all_items'],
+    });
+    // Bỏ tick: chỉ còn quyền nền.
+    await service.update(admin, 'owner', { name: 'Chủ nhiệm', permissions: [] });
+    expect(calls[1].args[3]).toMatchObject({ permissions: [...PROJECT_PERMISSIONS] });
+  });
+
+  it('chủ nhiệm có quyền tuỳ chọn khi vai đã tick (hiệu lực ở permissionsOf và danh sách), chưa tick thì không', async () => {
+    const rows = systemRows();
+    rows[0].permissions = ['work_item.view_all_items'];
+    const ticked = new ProjectRoleService(makeStore(rows).store);
+    expect(await ticked.permissionsOf('t1', 'owner')).toEqual([...PROJECT_PERMISSIONS, 'work_item.view_all_items']);
+    expect((await ticked.list(admin)).items[0].permissions).toEqual([...PROJECT_PERMISSIONS, 'work_item.view_all_items']);
+    const plain = new ProjectRoleService(makeStore(systemRows()).store);
+    expect(await plain.permissionsOf('t1', 'owner')).toEqual([...PROJECT_PERMISSIONS]);
+  });
+
   it('người không phải quản trị không thêm được vai', async () => {
     const { store, calls } = makeStore(systemRows());
     await expect(
@@ -130,7 +168,7 @@ describe('ProjectRoleService', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
-  it('sửa chủ nhiệm chỉ đổi được tên, quyền luôn đủ', async () => {
+  it('sửa chủ nhiệm: đổi được tên, quyền nền luôn đủ', async () => {
     const { store, calls } = makeStore(systemRows());
     await new ProjectRoleService(store).update(admin, 'owner', {
       name: 'Chủ trì',
@@ -189,5 +227,22 @@ describe('relatedItems — phạm vi "Xem dự án liên quan"', () => {
       'mine',
       'child',
     ]);
+  });
+});
+
+
+describe('chủ nhiệm và quyền tuỳ chọn "xem tất cả công việc"', () => {
+  const owner = (permissions?: ProjectPermission[]) =>
+    ({ role: 'owner', isTenantAdmin: false, canAdminProjects: false, permissions }) as unknown as ProjectAccess;
+
+  it('chủ nhiệm chưa tick: không có quyền tuỳ chọn (mặc định tắt)', () => {
+    expect(hasProjectPermission(owner([...PROJECT_PERMISSIONS]), 'work_item.view_all_items')).toBe(false);
+  });
+
+  it('chủ nhiệm đã tick: có quyền tuỳ chọn; quyền nền vẫn đủ', () => {
+    const access = owner([...PROJECT_PERMISSIONS, 'work_item.view_all_items']);
+    expect(hasProjectPermission(access, 'work_item.view_all_items')).toBe(true);
+    expect(hasProjectPermission(access, 'work_item.delete')).toBe(true);
+    expect(canViewAllWorkItems(access)).toBe(true);
   });
 });

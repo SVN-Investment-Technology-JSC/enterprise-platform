@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ProjectSummary, WorkItem } from '@enterprise-platform/contracts-workspace';
 import { setUserGestureCheckForTest } from '@enterprise-platform/shared-ui';
 import type { ReactNode } from 'react';
@@ -20,6 +20,9 @@ jest.mock('../workspace-api', () => {
     loadProjectArchiveSettings: jest.fn().mockResolvedValue({ chatOnArchived: 'block' }),
     loadDirectory: jest.fn().mockResolvedValue({ people: [], degraded: false }),
     listProjectExternalReferences: jest.fn().mockResolvedValue({ items: [], degraded: false }),
+    listMembers: jest.fn().mockResolvedValue({ items: [] }),
+    loadCurrentUserId: jest.fn().mockResolvedValue('u-1'),
+    updateProject: jest.fn(),
   };
   return new Proxy(explicit, {
     get(target, key) {
@@ -131,6 +134,7 @@ describe('trang chi tiết công việc của trợ lý /modules/workspace/deskt
     mocked.getProject.mockResolvedValue(PROJECT);
     mocked.listWorkItems.mockResolvedValue({ items: [item(), item({ id: CHILD, code: 'CV002.1', title: 'Việc con', parentId: ID, depth: 1 })] } as never);
     mocked.updateWorkItem.mockResolvedValue(item());
+    mocked.listMembers.mockResolvedValue({ items: [] } as never);
     setUserGestureCheckForTest(() => true);
   });
   afterEach(() => {
@@ -303,5 +307,89 @@ describe('trang chi tiết công việc của trợ lý /modules/workspace/deskt
     await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
     await screen.findByText('Việc con');
     expect(screen.queryByRole('button', { name: /Thêm việc con/ })).toBeNull();
+  });
+
+  describe('đường dẫn (breadcrumb) và nút Mở dự án', () => {
+    const URL_PROJECT = '/modules/workspace?project=p-1#projects/project/p-1';
+    const crumbs = () => within(screen.getByRole('navigation', { name: 'Đường dẫn node' }));
+    const withCaps = (caps: unknown) => {
+      (window as unknown as { __ASSISTANT_CAPS?: unknown }).__ASSISTANT_CAPS = caps;
+    };
+    afterEach(() => {
+      delete (window as unknown as { __ASSISTANT_CAPS?: unknown }).__ASSISTANT_CAPS;
+    });
+
+    it('app mới (có khả năng open-in-window): bấm mã dự án gửi open-in-window tới TRANG dự án, không open-external, không đổi màn trong trang', async () => {
+      const host = installHost();
+      withCaps(['open-in-window']);
+      render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
+      expect(host.ofType('open-in-window')).toEqual([{ type: 'open-in-window', url: URL_PROJECT }]);
+      expect(host.ofType('open-external')).toHaveLength(0);
+      expect(screen.getByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('complementary', { name: /Xem nhanh dự án/ })).toBeNull();
+    });
+
+    it('nút "Mở dự án" ở thanh công cụ cũng gửi open-in-window; "Mở trong trang dự án" vẫn open-external tới đúng công việc', async () => {
+      const host = installHost();
+      withCaps(['open-in-window']);
+      render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      fireEvent.click(screen.getByRole('button', { name: /Mở dự án/ }));
+      expect(host.ofType('open-in-window')).toEqual([{ type: 'open-in-window', url: URL_PROJECT }]);
+      expect(host.ofType('open-external')).toHaveLength(0);
+      fireEvent.click(screen.getByRole('button', { name: /Mở trong trang dự án/ }));
+      expect(host.ofType('open-external').at(-1)).toEqual({ type: 'open-external', url: `/modules/workspace?project=p-1#projects/work-item/${ID}` });
+    });
+
+    it.each([
+      ['thiếu __ASSISTANT_CAPS (app cũ)', undefined],
+      ['__ASSISTANT_CAPS sai kiểu', 'open-in-window'],
+      ['__ASSISTANT_CAPS không có khả năng này', ['khac']],
+    ])('app cũ (%s): dự phòng open-external, không gửi open-in-window', async (_name, caps) => {
+      const host = installHost();
+      if (caps !== undefined) withCaps(caps);
+      render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
+      expect(host.ofType('open-external')).toEqual([{ type: 'open-external', url: URL_PROJECT }]);
+      expect(host.ofType('open-in-window')).toHaveLength(0);
+    });
+
+    it('ngoài trợ lý (không có host): mở tab mới như cũ, không gửi gì', async () => {
+      const open = jest.spyOn(window, 'open').mockReturnValue(null);
+      withCaps(['open-in-window']);
+      render(<DesktopWorkItemPage workItemId={ID} search="" />);
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
+      expect(open).toHaveBeenCalledWith(URL_PROJECT, '_blank', 'noopener,noreferrer');
+      open.mockRestore();
+    });
+
+    it('công việc con: đường dẫn có dự án và việc cha; bấm việc cha chuyển ngay trong trang (không open-external)', async () => {
+      const host = installHost();
+      mocked.getWorkItem.mockResolvedValue(item({ id: CHILD, code: 'CV002.1', title: 'Việc con', parentId: ID, depth: 1 }));
+      render(<DesktopWorkItemPage workItemId={CHILD} search="?embed=1" />);
+      await screen.findByRole('region', { name: 'CV002.1 · Việc con' });
+      expect(crumbs().getByRole('button', { name: 'DA-001' })).toBeTruthy();
+      fireEvent.click(crumbs().getByRole('button', { name: 'CV002 · Khảo sát hiện trường' }));
+      expect(await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'CV002.1 · Việc con' })).toBeNull();
+      expect(host.ofType('open-external')).toHaveLength(0);
+    });
+
+    it('ready chỉ gửi MỘT lần dù đổi qua lại giữa việc cha và việc con', async () => {
+      const host = installHost();
+      render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      await waitFor(() => expect(host.ofType('ready')).toHaveLength(1));
+      fireEvent.click(await screen.findByText('Việc con'));
+      await screen.findByRole('region', { name: 'CV002.1 · Việc con' });
+      fireEvent.click(crumbs().getByRole('button', { name: 'CV002 · Khảo sát hiện trường' }));
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      expect(host.ofType('ready')).toHaveLength(1);
+    });
   });
 });

@@ -18,6 +18,7 @@ import {
   MAX_CHAT_ATTACHMENTS,
 } from '@enterprise-platform/contracts-workspace';
 import { ChatService } from './chat.service.js';
+import { ProjectRoleService } from './project-role.service.js';
 import { ProjectService } from './project.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
@@ -1202,5 +1203,131 @@ describe('ChatService — ghim tin', () => {
     expect(thread.pins?.map((entry) => entry.message.id)).toEqual(['new']);
     const plain = makeStore({ roles: { me: 'member' }, pins: [newer, older] });
     expect((await serviceFor(plain.store).thread(actorOf('me'), 'project', 'p1')).pins).toHaveLength(2);
+  });
+});
+
+describe('ChatService — hộp thư gom theo dự án', () => {
+  const P1 = '11111111-1111-4111-8111-111111111111';
+  const P2 = '22222222-2222-4222-8222-222222222222';
+  function channel(id: string, projectId: string, at: string, over: Record<string, unknown> = {}) {
+    return {
+      channelId: id,
+      kind: 'work_item',
+      workItemId: `w-${id}`,
+      workItemCode: id.toUpperCase(),
+      workItemTitle: `Việc ${id}`,
+      projectId,
+      projectCode: projectId === P1 ? 'DA1' : 'DA2',
+      projectName: projectId === P1 ? 'Dự án 1' : 'Dự án 2',
+      lastMessage: null,
+      lastMessageAt: at,
+      unread: 1,
+      unreadMentions: 0,
+      muted: false,
+      mutedUntil: null,
+      pinnedAt: null,
+      markedUnread: false,
+      ...over,
+    };
+  }
+  function groupedService(all: ReturnType<typeof channel>[]) {
+    const calls: { page: number; limit: number; filter: string; search: string; projectId?: string }[] = [];
+    const base = makeStore({ roles: {} }).store as unknown as { chat: Record<string, unknown> };
+    // Giả lập SQL gom theo dự án: dự án mới nhất trước, phân trang theo DỰ ÁN, trả mọi kênh của các dự án trong trang.
+    const store = {
+      ...base,
+      chat: {
+        ...base.chat,
+        listInboxGroupsPage: async (_t: string, _u: string, query: { page: number; limit: number; filter: string; search: string; projectId?: string }) => {
+          calls.push({ page: query.page, limit: query.limit, filter: query.filter, search: query.search, projectId: query.projectId });
+          const projects = [...new Set([...all].sort((a, b) => (a.lastMessageAt < b.lastMessageAt ? 1 : -1)).map((item) => item.projectId))];
+          const inPage = new Set(projects.slice((query.page - 1) * query.limit, query.page * query.limit));
+          return { items: all.filter((item) => inPage.has(item.projectId)), totalProjects: projects.length, totalChannels: all.length };
+        },
+      },
+    } as unknown as WorkspaceStore;
+    return { service: serviceFor(store), calls };
+  }
+
+  it('gom đúng theo dự án, cộng dồn chưa đọc; chỉ MỘT lần gọi store cho cả hộp thư', async () => {
+    const all = Array.from({ length: 120 }, (_, index) => channel(`c${index}`, index % 2 === 0 ? P1 : P2, `2026-12-01T00:${String(index % 60).padStart(2, '0')}:00.000Z`));
+    const { service, calls } = groupedService(all);
+    const page = await service.inboxGroups(actorOf('me'), {});
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ page: 1, limit: 20, filter: 'all' });
+    expect(page.total).toBe(2);
+    expect(page.channelTotal).toBe(120);
+    expect(page.groups.map((group) => group.channelCount)).toEqual([60, 60]);
+    expect(page.groups.every((group) => group.unread === 60)).toBe(true);
+    expect(page.hasMore).toBe(false);
+  });
+
+  it('phân trang theo dự án, xin quá trang cuối thì lùi về trang cuối', async () => {
+    const { service } = groupedService([channel('a', P1, '2026-12-03T00:00:00.000Z'), channel('b', P2, '2026-12-02T00:00:00.000Z')]);
+    const first = await service.inboxGroups(actorOf('me'), { limit: 1, page: 1 });
+    expect(first.groups.map((group) => group.projectId)).toEqual([P1]);
+    expect(first.hasMore).toBe(true);
+    const past = await service.inboxGroups(actorOf('me'), { limit: 1, page: 9 });
+    // Trang quá cuối: một lần hỏi trang 9 (trống) rồi lùi về trang cuối.
+    expect(past.groups.map((group) => group.projectId)).toEqual([P2]);
+    expect(past.page).toBe(2);
+  });
+
+  it('truyền bộ lọc, từ khoá, dự án xuống store và từ chối tham số sai', async () => {
+    const { service, calls } = groupedService([channel('a', P1, '2026-12-03T00:00:00.000Z')]);
+    await service.inboxGroups(actorOf('me'), { filter: 'unread', q: ' nghiem thu ', projectId: P1 });
+    expect(calls[0]).toMatchObject({ filter: 'unread', search: 'nghiem thu', projectId: P1 });
+    await expect(service.inboxGroups(actorOf('me'), { filter: 'x' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.inboxGroups(actorOf('me'), { projectId: 'không-phải-uuid' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.inboxGroups(actorOf('me'), { page: 0 })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.inboxGroups(actorOf('me'), { limit: 0 })).rejects.toMatchObject({ statusCode: 400 });
+  });
+});
+
+
+describe('ChatService — quyền "xem tất cả công việc của dự án" (work_item.view_all_items)', () => {
+  /** Vai tuỳ chỉnh "Giám sát" chỉ xem (không có quyền cập nhật), có hoặc không có quyền tuỳ chọn; dự án p1, việc con w1. */
+  function withSupervisor(extra: boolean) {
+    const base = makeStore({ roles: { gs: 'custom_giamsat' as ProjectRole, viewer: 'viewer', stranger: undefined as never } });
+    const store = {
+      ...base.store,
+      workItem: { findById: async (_t: string, id: string) => (id === 'w1' ? { id: 'w1', projectId: 'p1' } : undefined) },
+      roleDefinition: {
+        list: async () => [
+          {
+            key: 'custom_giamsat',
+            name: 'Giám sát',
+            permissions: extra ? ['project.view_related', 'work_item.view_all_items'] : ['project.view_related'],
+            isSystem: false,
+            sortOrder: 9,
+            memberCount: 1,
+          },
+        ],
+      },
+    } as unknown as WorkspaceStore;
+    const service = new ChatService(store, new ProjectService(store, undefined, new ProjectRoleService(store)));
+    return { service, base };
+  }
+  const toItem: SendChatMessageRequest = { entityType: 'work_item', entityId: 'w1', body: 'Cho tôi hỏi một chút' };
+
+  it('có quyền: ĐỌC lịch sử và GỬI tin vào kênh việc con dù không được giao việc đó', async () => {
+    const { service, base } = withSupervisor(true);
+    const thread = await service.thread(actorOf('gs'), 'work_item', 'w1');
+    expect(thread.messages.length).toBeGreaterThan(0);
+    await service.send(actorOf('gs'), toItem);
+    expect(base.sent).toHaveLength(1);
+  });
+
+  it('không có quyền: vai chỉ xem vẫn đọc được (là thành viên) nhưng KHÔNG gửi được (không đổi hành vi hiện có)', async () => {
+    const { service } = withSupervisor(false);
+    await expect(service.thread(actorOf('gs'), 'work_item', 'w1')).resolves.toBeDefined();
+    await expect(service.send(actorOf('gs'), toItem)).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
+  });
+
+  it('người ngoài dự án vẫn bị chặn cả đọc lẫn gửi, và viewer thuần xem vẫn không gửi được', async () => {
+    const { service } = withSupervisor(true);
+    await expect(service.thread(actorOf('stranger'), 'work_item', 'w1')).rejects.toMatchObject({ code: 'PROJECT_FORBIDDEN' });
+    await expect(service.send(actorOf('stranger'), toItem)).rejects.toMatchObject({ code: 'PROJECT_FORBIDDEN' });
+    await expect(service.send(actorOf('viewer'), toItem)).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
   });
 });

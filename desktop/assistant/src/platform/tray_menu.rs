@@ -1,12 +1,12 @@
-//! Nối vào vòng lặp chính: menu chuột phải (thanh điều hướng trái, thanh tiêu đề cửa sổ tách) và việc kéo cửa sổ phụ của WebView2 (hộp
-//! Lưu, cửa sổ xem tệp) lên trên khi khung/cửa sổ tách đang ghim. Quyết định thuần: `erp_assistant::menu`, `erp_assistant::winctl`.
-//! Khung và cửa sổ tách là cửa sổ thường: Windows tự xếp theo cửa sổ được chọn, app không tự nâng/hạ gì (trừ khi ghim = luôn nằm trên).
+//! Nối vào vòng lặp chính: menu chuột phải (thanh điều hướng trái) và việc kéo cửa sổ phụ của WebView2 (hộp Lưu, cửa sổ xem tệp) lên trên khi
+//! khung/cửa sổ riêng đang ghim. Quyết định thuần: `erp_assistant::menu`, `erp_assistant::winctl`.
+//! Khung và các cửa sổ riêng là cửa sổ thường: Windows tự xếp theo cửa sổ được chọn, app không tự nâng/hạ gì (trừ khi ghim = luôn nằm trên).
 
 use erp_assistant::winctl::{lift_foreign_window, Front};
 use erp_assistant::engine::Command;
 use erp_assistant::ipc::UiCommand;
 use erp_assistant::log;
-use erp_assistant::menu::{browser_path, nav_menu, pane_menu, tab_title, MenuAction, NavContext, PaneContext};
+use erp_assistant::menu::{browser_path, nav_menu, tab_title, MenuAction, NavContext};
 use erp_assistant::model::Category;
 use erp_assistant::panel::Tab;
 use tao::event_loop::{ControlFlow, EventLoopWindowTarget};
@@ -47,7 +47,7 @@ impl App {
         if tab == Tab::Assistant && !self.panel.assistant {
             return;
         }
-        let context = NavContext { linked: self.snapshot().linked, detached: self.pane_layout.is_detached(tab), unread: self.notification_unread() };
+        let context = NavContext { unread: self.notification_unread() };
         let items = nav_menu(tab, context);
         if !self.ensure_menu(target) {
             return;
@@ -55,20 +55,6 @@ impl App {
         let monitors = self.monitors();
         if let Some(menu) = &mut self.menu {
             menu.open(tab_title(tab), items, MenuOpener::Panel, at, &monitors);
-        }
-    }
-
-    /// Bấm phải thanh tiêu đề của cửa sổ tách riêng.
-    pub(super) fn open_pane_menu(&mut self, target: &EventLoopWindowTarget<UserEvent>, tab: Tab, at: (i32, i32)) {
-        let Some(index) = self.pane_index(tab) else { return };
-        let context = PaneContext { pinned: self.panes[index].is_pinned(), maximized: self.panes[index].is_maximized(), unread: self.notification_unread() };
-        let items = pane_menu(tab, context);
-        if !self.ensure_menu(target) {
-            return;
-        }
-        let monitors = self.monitors();
-        if let Some(menu) = &mut self.menu {
-            menu.open(tab_title(tab), items, MenuOpener::Pane(tab), at, &monitors);
         }
     }
 
@@ -131,55 +117,31 @@ impl App {
                     }
                 }
             }
-            MenuOpener::Pane(tab) => {
-                if let Some(index) = self.pane_index(tab) {
-                    self.panes[index].focus_window();
-                }
-            }
         }
     }
 
     fn run_menu_action(&mut self, target: &EventLoopWindowTarget<UserEvent>, action: MenuAction, control_flow: &mut ControlFlow) {
         match action {
             MenuAction::Open(tab) => self.on_ui(target, UiCommand::Tab(tab), control_flow),
-            MenuAction::Detach(tab) => self.detach(target, tab, None),
-            MenuAction::Attach(tab) => self.attach(target, tab),
             MenuAction::MarkAllRead => self.core.send(Command::MarkAll(Category::Notification)),
             MenuAction::OpenInBrowser(tab) => {
                 if let Some(url) = self.web(browser_path(tab)) {
                     toast::open_url(&url);
                 }
             }
-            MenuAction::PanePin(tab, pinned) => {
-                if let Some(index) = self.pane_index(tab) {
-                    self.panes[index].set_pinned(pinned);
-                }
-                self.refresh();
-            }
-            MenuAction::PaneMinimize(tab) => {
-                if let Some(index) = self.pane_index(tab) {
-                    self.minimize_pane(index);
-                }
-            }
-            MenuAction::PaneToggleMaximize(tab) => {
-                if let Some(index) = self.pane_index(tab) {
-                    self.toggle_maximize_pane(index);
-                }
-            }
-            MenuAction::PaneClose(tab) => self.close_pane(tab),
         }
     }
 
-    /// Khung (hoặc một cửa sổ tách) đang ghim = luôn nằm trên: cửa sổ xem tệp / hộp Lưu của WebView2 vừa được chọn sẽ nằm dưới nó nếu không
+    /// Khung (hoặc một cửa sổ riêng) đang ghim = luôn nằm trên: cửa sổ xem tệp / hộp Lưu của WebView2 vừa được chọn sẽ nằm dưới nó nếu không
     /// được kéo lên cùng tầng, nên đưa nó lên tầng "luôn nằm trên" (một lần, không lấy focus). Chưa ghim: không làm gì, Windows tự xếp.
     /// Gọi khi cửa sổ được chọn đổi.
     pub(super) fn lift_foreign_when_pinned(&mut self) {
-        let any_pinned = self.panel.pinned || self.panes.iter().any(|pane| pane.is_pinned()) || self.work_any_pinned();
+        let any_pinned = self.panel.pinned || self.work_any_pinned();
         if !any_pinned {
             return;
         }
         let foreground = winsys::foreground_root();
-        let front = if self.panel_window.as_ref().is_some_and(|w| w.hwnd() == foreground) || self.panes.iter().any(|p| p.hwnd() == foreground) || self.work_is_foreground(foreground) {
+        let front = if self.panel_window.as_ref().is_some_and(|w| w.hwnd() == foreground) || self.work_is_foreground(foreground) {
             Front::Ours
         } else if self.menu.as_ref().is_some_and(|m| m.hwnd() == foreground) || self.bubble.as_ref().is_some_and(|b| b.hwnd() == foreground) {
             Front::Neutral

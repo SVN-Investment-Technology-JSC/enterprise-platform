@@ -25,6 +25,7 @@ import {
   type ChatEntityType,
   type ChatInboxItem,
   type ChatInboxFilter,
+  type ChatInboxGroupPage,
   type ChatInboxPage,
   type ChatInboxProject,
   type ChatInboxReadAll,
@@ -55,7 +56,8 @@ import {
   WorkItemNotFoundError,
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
-import { requireProjectRole, seesAllProjects, type ProjectService } from './project.service.js';
+import { groupInboxByProject } from './chat-inbox-groups.js';
+import { requireChatWriter, seesAllProjects, type ProjectService } from './project.service.js';
 import { canSeeTaskDocument } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { ChatChannelPrefsPatch, ProjectTimelineQuery, WorkspaceStore } from './workspace-store.port.js';
@@ -67,6 +69,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Số kênh tối đa một trang hộp thư trao đổi công việc. */
 const MAX_INBOX_PAGE_SIZE = 50;
+/** Hộp thư gom theo dự án: số dự án mỗi trang (gom và phân trang ngay trong SQL). */
+const GROUPS_DEFAULT_PAGE_SIZE = 20;
+const MAX_GROUPS_PAGE_SIZE = 50;
 
 /** Mốc phân trang hộp thư: ISO, có thể kèm `|id kênh` (xem `nextBefore` của `ChatInboxPage`). */
 const INBOX_CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))(?:\|([0-9a-f-]{36}))?$/i;
@@ -232,7 +237,7 @@ export class ChatService {
       throw new WorkspaceValidationError('Cảm xúc không hợp lệ.');
     }
     const { message, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     if (message.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không thả cảm xúc được.');
     return this.store.chat.setReaction(actor.tenantId, actor.userId, message, reaction as ChatMessageReaction | null);
@@ -241,7 +246,7 @@ export class ChatService {
   /** Ghim một tin vào đầu luồng (tối đa `MAX_CHAT_PINS`); ghim lại tin đã ghim là không đổi gì. Trả danh sách tin ghim. */
   async pin(actor: WorkspaceActor, messageId: string): Promise<ChatPinList> {
     const { message, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     if (message.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không ghim được.');
     const outcome = await this.store.chat.pinMessage(actor.tenantId, actor.userId, message, MAX_CHAT_PINS);
@@ -254,7 +259,7 @@ export class ChatService {
   /** Bỏ ghim một tin; cùng quyền với ghim. Trả danh sách tin ghim còn lại. */
   async unpin(actor: WorkspaceActor, messageId: string): Promise<ChatPinList> {
     const { message, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     await this.store.chat.unpinMessage(actor.tenantId, actor.userId, message);
     return { pins: await this.store.chat.listPins(actor.tenantId, message.channelId) };
@@ -345,6 +350,54 @@ export class ChatService {
       nextBefore: null,
       total: result.total,
       page,
+      pageCount,
+      pageSize: limit,
+    };
+  }
+
+  /**
+   * Hộp thư GOM THEO DỰ ÁN (`chat-inbox/groups`): cùng tập kênh, cùng tìm kiếm/lọc/ẩn-xoá phía mình với `inboxByPage`, nhưng trả MỘT nhóm cho mỗi
+   * dự án và phân trang theo dự án. Gom + phân trang trong MỘT truy vấn SQL (`listInboxGroupsPage`), chỉ đếm chưa đọc cho kênh của các dự án
+   * trong trang; chỉ THÊM, không đổi `inbox`.
+   */
+  async inboxGroups(
+    actor: WorkspaceActor,
+    query: { page?: number; limit?: number; q?: string; filter?: string; projectId?: string } = {},
+  ): Promise<ChatInboxGroupPage> {
+    const page = query.page ?? 1;
+    if (!Number.isInteger(page) || page < 1 || page > MAX_FEED_PAGE) throw new WorkspaceValidationError('Số trang phải là số nguyên dương.');
+    let limit = GROUPS_DEFAULT_PAGE_SIZE;
+    if (query.limit !== undefined) {
+      if (!Number.isInteger(query.limit) || query.limit < 1) throw new WorkspaceValidationError('Số dự án mỗi trang phải là số nguyên dương.');
+      limit = Math.min(query.limit, MAX_GROUPS_PAGE_SIZE);
+    }
+    const filter = query.filter === undefined || query.filter === '' ? 'all' : query.filter;
+    if (!(CHAT_INBOX_FILTERS as readonly string[]).includes(filter)) {
+      throw new WorkspaceValidationError('Bộ lọc hộp thư phải là all, unread hoặc mentions.');
+    }
+    const search = (query.q ?? '').trim();
+    if (search.length > CHAT_INBOX_SEARCH_MAX_LENGTH) {
+      throw new WorkspaceValidationError(`Từ khoá tìm kiếm tối đa ${CHAT_INBOX_SEARCH_MAX_LENGTH} ký tự.`);
+    }
+    const projectId = query.projectId === undefined || query.projectId === '' ? undefined : query.projectId;
+    if (projectId !== undefined && !UUID.test(projectId)) throw new WorkspaceValidationError('Mã dự án không hợp lệ.');
+    const query2 = { allProjects: seesAllProjects(actor), search, filter: filter as ChatInboxFilter, projectId, limit };
+    // MỘT truy vấn: gom theo dự án và phân trang theo dự án ngay trong SQL (trước đây quét lần lượt mọi trang kênh rồi gom ở đây).
+    let result = await this.store.chat.listInboxGroupsPage(actor.tenantId, actor.userId, { ...query2, page });
+    const pageCount = Math.max(1, Math.ceil(result.totalProjects / limit));
+    let shown = Math.min(page, pageCount);
+    // Trang quá cuối: lùi về trang cuối.
+    if (shown !== page || (result.items.length === 0 && result.totalProjects > 0)) {
+      result = await this.store.chat.listInboxGroupsPage(actor.tenantId, actor.userId, { ...query2, page: shown });
+    }
+    if (result.totalProjects === 0) shown = 1;
+    const groups = groupInboxByProject(result.items);
+    return {
+      groups,
+      hasMore: shown < pageCount,
+      total: result.totalProjects,
+      channelTotal: result.totalChannels,
+      page: shown,
       pageCount,
       pageSize: limit,
     };
@@ -587,7 +640,7 @@ export class ChatService {
     input: ReplyChatMessageRequest,
   ): Promise<SendChatMessageResponse> {
     const { message: target, projectId, access } = await this.loadMessage(actor, messageId);
-    requireProjectRole(access, 'member');
+    requireChatWriter(access);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     if (target.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không trả lời được.');
 
@@ -618,7 +671,7 @@ export class ChatService {
     entityId: string,
   ): Promise<ChatTypingRecipients> {
     const target = await this.resolve(actor, entityType, entityId);
-    requireProjectRole(target.access, 'member');
+    requireChatWriter(target.access);
     const members = await this.store.member.list(actor.tenantId, target.projectId);
     const channel = await this.store.chat.findChannel(actor.tenantId, target.entityType, target.entityId);
     const readers = channel ? await this.store.chat.listReaders(actor.tenantId, channel.id) : [];
@@ -633,7 +686,7 @@ export class ChatService {
   ): Promise<SendChatMessageResponse> {
     const target = await this.resolve(actor, input.entityType, input.entityId);
     // Nhắn tin là ghi; `viewer` chỉ đọc.
-    requireProjectRole(target.access, 'member');
+    requireChatWriter(target.access);
     // Dự án đã lưu trữ: tenant chọn chặn hay vẫn cho nhắn (Cấu hình chung).
     await this.projects.requireChatOpen(actor.tenantId, target.access.project);
 

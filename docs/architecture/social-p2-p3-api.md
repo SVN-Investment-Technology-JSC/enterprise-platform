@@ -397,6 +397,15 @@ trả `postPermittedUsers`, `memberSources` chỉ cho AG.
 Dựng trên `PeopleProfilePort`, nguồn là endpoint HRM nội bộ `GET /v1/internal/people/profile-facts?userIds&month` (đã hiện thực ở `HrmInternalController`, không còn là đề nghị); nếu có năm sinh thì tính `turningAge` ở server, không đưa năm sinh qua cổng.
 Sinh 29/2 tính 28/2 ở năm không nhuận (như `birthdays`).
 
+### Danh bạ nhân viên
+
+| Method | Path | Request | Response | Quyền |
+|---|---|---|---|---|
+| GET | `/directory` | không | `{ data: { people: SocialDirectoryPerson[], generatedAt } }` | `social.directory.read` (hoặc quản trị tenant), 403 nếu thiếu |
+
+`SocialDirectoryPerson = { userId, displayName, employeeCode?, position?, unitName?, phone?, email? }`; trường rỗng bị bỏ, sắp theo tên tiếng Việt, chỉ nhân viên đang làm việc và có trong sơ đồ tổ chức.
+Ghép từ sơ đồ tổ chức (Tenant Core) với `profile-facts` của HRM; `profile-facts` nay có thêm `phone` (cột `employee_profiles.phone`, KHÔNG phải số liên hệ khẩn cấp). HRM lỗi thì vẫn trả danh sách nhưng không có số; Tenant Core lỗi thì trả rỗng. Trang web `/directory` (thẻ "Danh bạ" chỉ hiện khi `SocialMe.canReadDirectory`) lọc và tìm ở trình duyệt. `PeopleProfilePort.profileOf` không bao giờ đưa `phone` ra hồ sơ/bài viết.
+
 ## 11. Đường dẫn URL (thay hash)
 
 Hàm dựng: `SOCIAL_ROUTES` trong `contracts-social-routes.ts`; đọc ngược: `parseSocialPath(pathname, search)`; hash cũ:

@@ -187,8 +187,8 @@ $danger: var(--ept-danger-500, #dc2626);
   display: flex;
   flex-direction: column;
   /* Rộng ~70%, cao ~82% màn hình thực tế; đã có nút thu nhỏ/phóng to nên không cần giữ nhỏ. */
-  width: min(max(70vw, 720px), calc(100vw - 32px));
-  height: min(max(82vh, 560px), calc(100vh - 96px));
+  width: min(var(--chat-w, max(70vw, 720px)), calc(100vw - 32px));
+  height: min(var(--chat-h, max(82vh, 560px)), calc(100vh - 96px));
   overflow: hidden;
   border: 1px solid $border;
   border-radius: 16px;
@@ -206,6 +206,75 @@ $danger: var(--ept-danger-500, #dc2626);
 .panelExpanded {
   width: calc(100vw - 32px);
   height: calc(100vh - 112px);
+}
+
+/* Tay nắm đổi cỡ khung nổi (xem panel-resizer.tsx): mép trái, mép trên, góc trên-trái; nằm trên tiêu đề, không bắt chuột ở màn hẹp. */
+.panelHandle {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+
+  &::after {
+    position: absolute;
+    background: transparent;
+    content: '';
+    transition: background-color 0.12s ease;
+  }
+
+  &:hover::after,
+  &:focus-visible::after {
+    background: $accent-strong;
+  }
+
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.panelHandleActive::after {
+  background: $accent-strong;
+}
+
+.panelHandleLeft {
+  top: 16px;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  cursor: ew-resize;
+
+  &::after {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+  }
+}
+
+.panelHandleTop {
+  top: 0;
+  right: 0;
+  left: 16px;
+  height: 6px;
+  cursor: ns-resize;
+
+  &::after {
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 2px;
+  }
+}
+
+.panelHandleCorner {
+  top: 0;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+
+  &::after {
+    display: none;
+  }
 }
 
 @keyframes panelIn {
@@ -1556,6 +1625,22 @@ $danger: var(--ept-danger-500, #dc2626);
   background: color-mix(in srgb, var(--ept-primary-50, #fffbea) 88%, transparent);
   color: $text;
   font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Phủ cả khung cuộc trò chuyện khi kéo tệp/tài liệu qua; không bắt chuột để lượt thả vẫn tới khung. */
+.threadDropHint {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed $accent-strong;
+  background: color-mix(in srgb, var(--ept-primary-50, #fffbea) 90%, transparent);
+  color: $text;
+  font-size: 14px;
   font-weight: 600;
   pointer-events: none;
 }
@@ -3081,6 +3166,10 @@ div.sharedRow {
     border-radius: 0;
   }
 
+  .panelHandle {
+    display: none;
+  }
+
   .body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3600,6 +3689,53 @@ div.sharedRow {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* Khung chat NỔI trên web: cùng thanh kéo giữa hai cột (chỉ khi màn hình đủ rộng cho hai cột; hẹp hơn giữ một cột như trên). */
+@media (min-width: 721px) {
+  .panel:not(.panelPage) .body.bodyResizable {
+    grid-template-columns: clamp(200px, var(--chat-list-w, 312px), calc(100% - 280px)) minmax(0, 1fr);
+  }
+
+  .panel:not(.panelPage) .listResizer {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    bottom: 0;
+    left: calc(clamp(200px, var(--chat-list-w, 312px), calc(100% - 280px)) - 3px);
+    display: block;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+
+    &::after {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 2px;
+      background: transparent;
+      content: '';
+      transition: background-color 0.12s ease;
+    }
+
+    &:hover::after,
+    &:focus-visible::after {
+      background: $accent-strong;
+    }
+
+    &:focus-visible {
+      outline: none;
+    }
+  }
+
+  .panel:not(.panelPage) .listResizerActive::after {
+    background: $accent-strong;
+  }
+
+  .panel:not(.panelPage) .bodySingle .listResizer {
+    display: none;
+  }
+}
+
 @media (min-width: 1100px) {
   .panelPage .messages,
   .panelPage .composer {
@@ -3838,5 +3974,65 @@ div.sharedRow {
   small {
     color: var(--ept-neutral-500, #64748b);
     overflow-wrap: anywhere;
+  }
+}
+
+/* Tab "Dự án & Công việc" gom theo dự án: dòng dự án + các trao đổi con thụt vào. */
+.workGroup {
+  display: flex;
+  flex-direction: column;
+}
+/*
+ * Cỡ chữ, padding, chiều cao, avatar và huy hiệu GIỮ NHƯ dòng chat công việc cũ. Tên dự án / tên việc chỉ xuống dòng khi dài (tối đa 2 dòng,
+ * line-height như cũ; tên ngắn không tăng chiều cao), có tooltip đủ chữ; dòng phụ một dòng.
+ */
+.workGroup .itemTop {
+  align-items: flex-start;
+}
+.workGroup .itemName {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: normal;
+}
+.workGroup .itemTime {
+  white-space: nowrap;
+}
+.workGroupBadges {
+  display: flex;
+  justify-content: flex-end;
+}
+/* Đang chọn một kênh trong dự án: nền nhẹ (không thẻ cam). */
+.workGroupBody .itemActive,
+.workGroupBody .itemActive:hover {
+  background: $accent-soft;
+
+  .itemSub,
+  .itemTime {
+    color: $muted;
+  }
+}
+.workGroupBody {
+  margin-left: 14px;
+  padding-left: 6px;
+  border-left: 2px solid #e3e7ec;
+}
+.workGroupMore {
+  margin: 2px 0 6px 8px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: $accent-strong;
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
   }
 }

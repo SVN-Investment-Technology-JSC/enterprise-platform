@@ -51,7 +51,7 @@
   body[data-mode="rail"] .titlebar, body[data-mode="rail"] footer { display: none; }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
-  /* ---- thanh điều hướng trái: biểu tượng + nhãn, số chưa đọc; kéo một mục ra ngoài để tách cửa sổ ---- */
+  /* ---- thanh điều hướng trái: biểu tượng + nhãn, số chưa đọc ---- */
   .rail { flex: 0 0 var(--rail-w); width: var(--rail-w); flex-direction: column; align-items: center; background: var(--rail-bg); border-right: 1px solid var(--line-strong); padding: var(--s2) 0; gap: var(--s1); user-select: none; -webkit-user-select: none; }
   body[data-mode="rail"].with-side .rail { border-right: 0; }
   .rail-logo { width: 36px; height: 36px; border-radius: 10px; margin: 2px 0 var(--s2); cursor: grab; }
@@ -64,9 +64,6 @@
   .nav[aria-selected="true"]::before { content: ''; position: absolute; left: -5px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
   .nav .lbl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; letter-spacing: -.1px; }
   .nav .count { position: absolute; top: 3px; left: calc(50% + 4px); }
-  .nav .pane-mark { position: absolute; top: 5px; right: 6px; width: 14px; height: 14px; border-radius: 4px; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; }
-  .nav .pane-mark svg { width: 10px; height: 10px; stroke-width: 2.2; }
-  .nav.dragging { opacity: .5; }
   .count { background: var(--danger); color: #fff; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--rail-bg); }
 
   /* ---- thanh tiêu đề: ĐÚNG 44px (app đặt trang chat/xử lý ngay dưới) ---- */
@@ -207,6 +204,7 @@
   .row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
   .group h2 + .row, .group h2 + .row-btn { border-top: 0; }
   .row label { flex: 1; cursor: pointer; min-width: 0; }
+  .row-note { color: var(--text-muted); font-size: var(--fs-sm); margin: -4px 0 6px; }
   .row-btn { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); background: transparent; padding: 10px 0; color: var(--text); }
   .row-btn:hover { color: var(--brand); }
   .row-btn svg.i { color: var(--text-muted); }
@@ -259,9 +257,9 @@
   .modal .buttons button[disabled] { opacity: .6; cursor: default; filter: none; }
   body.modal-open .titlebar, body.modal-open .rail { opacity: .55; }
   /* ---- cửa sổ họp riêng (chế độ `meeting`, mục 5n): chỉ thanh tiêu đề + bộ ba nút cửa sổ; phần thân là trang `/meet/<mã>` do app đặt bên dưới ---- */
-  body[data-mode="meeting"] .rail, body[data-mode="meeting"] .content, body[data-mode="meeting"] .modal, body[data-mode="meeting"] #detachBtn, body[data-mode="meeting"] #openWeb, body[data-mode="meeting"] #tbActions > .tb-sep { display: none !important; }
+  body[data-mode="meeting"] .rail, body[data-mode="meeting"] .content, body[data-mode="meeting"] .modal, body[data-mode="meeting"] #openWeb, body[data-mode="meeting"] #tbActions > .tb-sep { display: none !important; }
   /* ---- cửa sổ công việc riêng (chế độ `work`, mục 5k): như cửa sổ họp, chỉ thanh tiêu đề + bộ ba nút; thân là trang chi tiết công việc ---- */
-  body[data-mode="work"] .rail, body[data-mode="work"] .content, body[data-mode="work"] .modal, body[data-mode="work"] #detachBtn, body[data-mode="work"] #openWeb, body[data-mode="work"] #tbActions > .tb-sep { display: none !important; }
+  body[data-mode="work"] .rail, body[data-mode="work"] .content, body[data-mode="work"] .modal, body[data-mode="work"] #openWeb, body[data-mode="work"] #tbActions > .tb-sep { display: none !important; }
   /* ---- menu chuột phải (chế độ `menu`: một cửa sổ bật nhỏ riêng của app; thước khớp `src/menu.rs`) ---- */
   .ctx { display: none; }
   body[data-mode="menu"] { background: var(--surface); }
@@ -301,7 +299,6 @@
     <div class="tb-text"><h1 class="tb-title" id="tbTitle">Thông báo</h1><span class="tb-sub" id="tbSub"></span></div>
     <div class="drag" aria-hidden="true"></div>
     <div class="actions" id="tbActions">
-      <button class="icon-btn" id="detachBtn" hidden></button>
       <button class="icon-btn" id="openWeb" title="Mở trên trình duyệt" aria-label="Mở trên trình duyệt"></button>
       <span class="tb-sep" aria-hidden="true"></span>
       <button class="icon-btn" id="pinBtn" aria-pressed="false" hidden></button>
@@ -358,9 +355,8 @@
   var params = new URLSearchParams(location.search);
   var isMock = params.get('mock') === '1' || !(window.ipc && window.ipc.postMessage);
   // Chế độ do app đặt bằng script khởi tạo: 'main' (thanh tiêu đề + phần thân của khung), 'rail' (thanh điều hướng trái, kèm cột danh
-  // sách ở cửa sổ làm việc lớn), 'pane' (cửa sổ tách riêng của một khu), 'meeting' (cửa sổ họp riêng), 'work' (cửa sổ công việc riêng). Thử trong trình duyệt: ?mock=1&mode=rail|pane|meeting|work&pane=internal.
+  // sách ở cửa sổ làm việc lớn), 'meeting' (cửa sổ họp riêng), 'work' (cửa sổ công việc riêng). Thử trong trình duyệt: ?mock=1&mode=rail|meeting|work.
   var MODE = window.__ASSISTANT_MODE || params.get('mode') || 'main';
-  var PANE = window.__ASSISTANT_PANE || params.get('pane') || '';
   document.body.setAttribute('data-mode', MODE);
   var LOGO = '{{LOGO}}';
 
@@ -373,7 +369,7 @@
   ];
   var GRACE = 1500;
   var state = null;
-  var tab = MODE === 'pane' && PANE ? PANE : 'notification';
+  var tab = 'notification';
   var showSettings = false;
   var tabLocalAt = 0, settingsLocalAt = 0, listScroll = 0;
   var dismissedUpdated = null;
@@ -382,7 +378,8 @@
   var query = { text: '', kind: '', read: 'all' };
   var queryTimer = null;
   var queryLocalAt = 0;
-  var panePinned = false;
+  var windowPinned = false;
+  var workCanBack = false, workBackTitle = '';
 
   function post(command) {
     if (isMock && MODE === 'menu') { if (window.console) console.info('[mock] lệnh menu', JSON.stringify(command)); return; }
@@ -430,8 +427,6 @@
     close: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
     pin: svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'),
     external: svg('<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
-    detach: svg('<rect x="2" y="6" width="14" height="14" rx="2"/><path d="M8 2h12a2 2 0 0 1 2 2v12"/>'),
-    attach: svg('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/>'),
     alert: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'),
     download: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>'),
     monitor: svg('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'),
@@ -470,7 +465,6 @@
   function panelOf() { return state && state.panel && typeof state.panel === 'object' ? state.panel : null; }
   function assistantOn() { var p = panelOf(); return !!(p && p.assistant === true); }
   function visibleTabs() { return TABS.filter(function (t) { return t.id !== 'assistant' || assistantOn(); }); }
-  function isDetached(id) { var p = panelOf(); return !!(p && Array.isArray(p.detached) && p.detached.indexOf(id) >= 0); }
   // Bỏ dấu để tô chữ khớp (cùng cách app tìm: `search::fold`).
   function fold(text) { return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
 
@@ -489,7 +483,7 @@
 
   function adoptPanel() {
     var p = panelOf();
-    if (!p || MODE === 'pane') return;
+    if (!p) return;
     var now = Date.now();
     if (tabDef(p.tab) && (p.tab === tab || now - tabLocalAt > GRACE)) tab = p.tab;
     if (typeof p.settingsOpen === 'boolean' && (p.settingsOpen === showSettings || now - settingsLocalAt > GRACE)) showSettings = p.settingsOpen;
@@ -506,7 +500,6 @@
 
   // Phần thân đang hiện gì: 'settings' | 'notification' | 'caseShown' / 'case' | 'legacy' | 'chatShown' | 'chat'.
   function currentView() {
-    if (MODE === 'pane') return PANE === 'notification' ? 'notification' : 'paneChat';
     if (showSettings && MODE === 'main') return 'settings';
     var p = panelOf();
     if (tab === 'notification') {
@@ -520,7 +513,7 @@
   }
 
   // ---- menu chuột phải ----
-  // Toạ độ màn hình vật lý của chỗ bấm (cùng cách tính với kéo mục ra ngoài để tách cửa sổ).
+  // Toạ độ màn hình vật lý của chỗ bấm.
   function openMenuAt(event, command) {
     var ratio = window.devicePixelRatio || 1;
     command.x = Math.round(event.screenX * ratio);
@@ -598,32 +591,17 @@
     var box = $('railItems');
     TABS.forEach(function (t, index) {
       var count = el('span', { class: 'count', 'aria-hidden': 'true', hidden: true });
-      var mark = el('span', { class: 'pane-mark', 'aria-hidden': 'true', hidden: true, html: ICONS.detach });
       var button = el('button', {
-        class: 'nav', role: 'tab', id: 'nav-' + t.id, 'aria-selected': 'false', draggable: 'true',
+        class: 'nav', role: 'tab', id: 'nav-' + t.id, 'aria-selected': 'false',
         onclick: function () { selectTab(t.id); }
-      }, [el('span', { html: ICONS[t.icon], style: 'display:contents' }), el('span', { class: 'lbl', text: t.short }), count, mark]);
-      // Kéo một khu ra khỏi khung: tách thành cửa sổ riêng ở chỗ thả (app bỏ qua nếu thả vẫn trong khung).
-      button.addEventListener('dragstart', function (event) {
-        if (!state || !state.linked) { event.preventDefault(); return; }
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', 'ep-pane:' + t.id);
-        button.classList.add('dragging');
-      });
-      button.addEventListener('dragend', function (event) {
-        button.classList.remove('dragging');
-        var outside = event.clientX < 0 || event.clientY < 0 || event.clientX > window.innerWidth || event.clientY > window.innerHeight;
-        if (!outside || (event.dataTransfer && event.dataTransfer.dropEffect !== 'none')) return;
-        var ratio = window.devicePixelRatio || 1;
-        post({ cmd: 'detach', tab: t.id, x: Math.round(event.screenX * ratio), y: Math.round(event.screenY * ratio) });
-      });
-      // Bấm phải: menu của khu (Mở, Tách ra cửa sổ riêng / Gộp vào trợ lý, Mở trên trình duyệt, Đánh dấu tất cả đã đọc). App vẽ menu ở
+      }, [el('span', { html: ICONS[t.icon], style: 'display:contents' }), el('span', { class: 'lbl', text: t.short }), count]);
+      // Bấm phải: menu của khu (Mở, Mở trên trình duyệt, Đánh dấu tất cả đã đọc). App vẽ menu ở
       // cửa sổ bật riêng (thanh điều hướng chỉ rộng 72 nên menu vẽ ở đây sẽ bị cắt).
       button.addEventListener('contextmenu', function (event) {
         event.preventDefault();
         openMenuAt(event, { cmd: 'navMenu', tab: t.id });
       });
-      navButtons[t.id] = { button: button, count: count, mark: mark, index: index };
+      navButtons[t.id] = { button: button, count: count, index: index };
       box.appendChild(button);
     });
     box.addEventListener('keydown', function (event) {
@@ -651,15 +629,13 @@
       if (!shown) return;
       var selected = t.id === tab && !showSettings;
       var unread = linked ? unreadFor(t) : 0;
-      var detached = isDetached(t.id);
       parts.button.setAttribute('aria-selected', String(selected));
       parts.button.tabIndex = selected ? 0 : -1;
-      var hint = t.full + (unread > 0 ? ' · ' + unread + ' chưa đọc' : '') + (detached ? ' · đang mở ở cửa sổ riêng' : '') + ' (Alt+' + (i + 1) + ')';
-      parts.button.title = hint + (detached ? '' : '. Kéo ra ngoài để tách cửa sổ riêng');
+      var hint = t.full + (unread > 0 ? ' · ' + unread + ' chưa đọc' : '') + ' (Alt+' + (i + 1) + ')';
+      parts.button.title = hint;
       parts.button.setAttribute('aria-label', hint);
       parts.count.hidden = !(unread > 0);
       parts.count.textContent = unread > 0 ? countText(unread) : '';
-      parts.mark.hidden = !detached;
     });
     $('railSettings').setAttribute('aria-expanded', String(showSettings));
     $('railSettings').setAttribute('aria-selected', String(showSettings));
@@ -667,7 +643,7 @@
 
   function selectTab(id) {
     if (showSettings) setSettings(false);
-    if (!isDetached(id)) { tab = id; tabLocalAt = Date.now(); }
+    tab = id; tabLocalAt = Date.now();
     post({ cmd: 'tab', tab: id });
     render();
   }
@@ -678,7 +654,7 @@
     render();
   }
 
-  // ---- thanh tiêu đề (chế độ main, pane) ----
+  // ---- thanh tiêu đề (chế độ main) ----
   function setButton(id, icon, label) {
     var button = $(id);
     if (button.getAttribute('data-icon') !== icon) { button.setAttribute('data-icon', icon); button.innerHTML = ICONS[icon]; }
@@ -690,33 +666,22 @@
     var p = panelOf();
     var kase = openCase();
     var inCase = MODE === 'main' && (view === 'case' || view === 'caseShown');
-    var area = tabDef(MODE === 'pane' ? PANE : tab) || TABS[0];
+    var area = tabDef(tab) || TABS[0];
     $('caseBack').hidden = !inCase;
     $('tbIcon').innerHTML = inCase ? '' : ICONS[view === 'settings' ? 'keyboard' : area.icon];
     $('tbIcon').hidden = inCase || view === 'settings';
     $('tbTitle').textContent = view === 'settings' ? 'Cài đặt' : inCase ? (kase && kase.kind ? kase.kind : 'Xử lý') : area.full;
     var sub = '';
     if (inCase) sub = kase.shown ? 'Đang xử lý ngay trong trợ lý' : 'Đang mở…';
-    else if (MODE === 'pane') sub = 'Cửa sổ riêng';
     $('tbSub').textContent = sub;
-    var detach = $('detachBtn');
-    if (MODE === 'pane') {
-      detach.hidden = false;
-      setButton('detachBtn', 'attach', 'Gộp vào trợ lý');
-    } else {
-      // Tách khu đang xem ra cửa sổ riêng (không khi đang xem trang xử lý hay cài đặt).
-      detach.hidden = !state.linked || inCase || view === 'settings' || !p;
-      setButton('detachBtn', 'detach', 'Tách ra cửa sổ riêng');
-    }
     setButton('openWeb', 'external', inCase ? 'Mở trang này trên trình duyệt' : 'Mở trên trình duyệt');
     var pin = $('pinBtn');
-    if (MODE === 'pane' && p && Array.isArray(p.panesPinned)) panePinned = p.panesPinned.indexOf(PANE) >= 0;
-    var pinned = MODE === 'pane' ? panePinned : !!(p && p.pinned === true);
-    pin.hidden = MODE !== 'pane' && !p;
+    var pinned = !!(p && p.pinned === true);
+    pin.hidden = !p;
     pin.setAttribute('aria-pressed', String(pinned));
     setButton('pinBtn', 'pin', pinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác');
-    // Bộ ba nút cửa sổ chuẩn: luôn có ở khung chính và cửa sổ tách. Nút giữa đổi biểu tượng theo trạng thái (app báo `maximized`).
-    var maxed = MODE === 'pane' ? !!(p && Array.isArray(p.panesMaximized) && p.panesMaximized.indexOf(PANE) >= 0) : !!(p && p.maximized === true);
+    // Bộ ba nút cửa sổ chuẩn: luôn có ở khung chính. Nút giữa đổi biểu tượng theo trạng thái (app báo `maximized`).
+    var maxed = !!(p && p.maximized === true);
     setButton('minBtn', 'minimize', 'Thu nhỏ');
     setButton('zoomBtn', maxed ? 'restore' : 'maximize', maxed ? 'Khôi phục' : 'Phóng to');
     setButton('closeBtn', 'close', 'Đóng');
@@ -725,7 +690,7 @@
   // ---- cửa sổ họp riêng: app đẩy {meeting:{maximized, pinned}} (không có ảnh chụp thông báo) ----
   function renderMeeting(data) {
     var m = data && typeof data === 'object' && data.meeting && typeof data.meeting === 'object' ? data.meeting : {};
-    panePinned = m.pinned === true;
+    windowPinned = m.pinned === true;
     $('caseBack').hidden = true;
     $('tbIcon').innerHTML = ICONS.video;
     $('tbIcon').hidden = false;
@@ -733,8 +698,8 @@
     $('tbSub').textContent = 'Họp bằng link';
     var pin = $('pinBtn');
     pin.hidden = false;
-    pin.setAttribute('aria-pressed', String(panePinned));
-    setButton('pinBtn', 'pin', panePinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác');
+    pin.setAttribute('aria-pressed', String(windowPinned));
+    setButton('pinBtn', 'pin', windowPinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác');
     setButton('minBtn', 'minimize', 'Thu nhỏ');
     setButton('zoomBtn', m.maximized === true ? 'restore' : 'maximize', m.maximized === true ? 'Khôi phục' : 'Phóng to');
     setButton('closeBtn', 'close', 'Rời cuộc họp và đóng');
@@ -743,16 +708,22 @@
   // ---- cửa sổ công việc riêng: app đẩy {work:{maximized, pinned}} ----
   function renderWork(data) {
     var m = data && typeof data === 'object' && data.work && typeof data.work === 'object' ? data.work : {};
-    panePinned = m.pinned === true;
-    $('caseBack').hidden = true;
+    windowPinned = m.pinned === true;
+    // "← Quay lại" hiện khi cửa sổ đã chuyển tiếp sang trang khác (ví dụ từ chi tiết công việc sang trang dự án); `backTitle` là tên trang sẽ về.
+    workCanBack = m.canBack === true;
+    var backTitle = typeof m.backTitle === 'string' && m.backTitle ? m.backTitle : '';
+    workBackTitle = backTitle;
+    $('caseBack').hidden = !workCanBack;
+    $('caseBack').title = 'Quay lại' + (backTitle ? ' ' + backTitle : '') + ' (Alt+←)';
+    $('caseBack').setAttribute('aria-label', 'Quay lại' + (backTitle ? ' ' + backTitle : ' trang trước'));
     $('tbIcon').innerHTML = ICONS.briefcase;
     $('tbIcon').hidden = false;
     $('tbTitle').textContent = typeof m.title === 'string' && m.title ? m.title : 'Công việc';
     $('tbSub').textContent = typeof m.sub === 'string' && m.sub ? m.sub : 'Chi tiết công việc';
     var pin = $('pinBtn');
     pin.hidden = false;
-    pin.setAttribute('aria-pressed', String(panePinned));
-    setButton('pinBtn', 'pin', panePinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác');
+    pin.setAttribute('aria-pressed', String(windowPinned));
+    setButton('pinBtn', 'pin', windowPinned ? 'Bỏ luôn nằm trên' : 'Luôn nằm trên các cửa sổ khác');
     setButton('minBtn', 'minimize', 'Thu nhỏ');
     setButton('zoomBtn', m.maximized === true ? 'restore' : 'maximize', m.maximized === true ? 'Khôi phục' : 'Phóng to');
     setButton('closeBtn', 'close', 'Đóng cửa sổ');
@@ -781,12 +752,12 @@
     var listView = view === 'notification' || view === 'legacy';
     $('notif').hidden = !listView;
     $('settings').hidden = view !== 'settings';
-    var remoteShown = view === 'chatShown' || view === 'caseShown' || view === 'paneChat';
+    var remoteShown = view === 'chatShown' || view === 'caseShown';
     $('chat').hidden = !(view === 'chat' || view === 'case');
     $('mockRemote').hidden = !(remoteShown && isMock);
     if (remoteShown && isMock) $('mockWhat').textContent = view === 'caseShown' ? 'Mô phỏng: trang xử lý của web ở chế độ nhúng (WebView riêng do app đặt).' : 'Mô phỏng: trang chat của web (WebView riêng do app đặt).';
     $('content').hidden = remoteShown && !isMock;
-    $('status').hidden = remoteShown || MODE === 'pane';
+    $('status').hidden = remoteShown;
     if (listView) renderNotif(view === 'legacy' ? tabDef(tab).category : 'notification');
     else if (moreObserver) { moreObserver.disconnect(); moreObserver = null; }
     if (view === 'chat') renderChat();
@@ -863,7 +834,7 @@
 
   function renderFilters(categoryId) {
     var category = findCategory(categoryId) || { kinds: [], unread: 0 };
-    // Điều kiện tìm là của app (khung và thanh điều hướng/cửa sổ tách cùng xem một danh sách): nhận lại khi người dùng không đang gõ.
+    // Điều kiện tìm là của app (khung và thanh điều hướng cùng xem một danh sách): nhận lại khi người dùng không đang gõ.
     if (document.activeElement !== $('q') && !queryTimer && Date.now() - queryLocalAt > GRACE) {
       var applied = category.search ? category.search.query : null;
       query = { text: applied ? applied.text || '' : '', kind: applied && applied.kind ? applied.kind : '', read: applied && applied.read ? applied.read : 'all' };
@@ -1165,6 +1136,22 @@
       el('span', { text: 'Tạo lại shortcut SVN ERP ngoài Desktop' })
     ]));
     box.appendChild(general);
+    // Cửa sổ chi tiết công việc/thông báo (mục 5k) và biểu tượng nổi (mục 5d). Mặc định: tự thu nhỏ khi bấm tab; biểu tượng nổi luôn trên cùng (bật).
+    var windows = el('div', { class: 'group' }, [el('h2', { text: 'Cửa sổ' })]);
+    var onTab = state.workWindowsOnTabSwitch === 'keep' ? 'keep' : 'minimize';
+    var tabSeg = el('div', { class: 'seg', role: 'radiogroup', id: 'workOnTabSeg', 'aria-label': 'Khi chuyển tab ở trợ lý' });
+    [['keep', 'Giữ nguyên'], ['minimize', 'Tự thu nhỏ xuống thanh tác vụ']].forEach(function (option) {
+      tabSeg.appendChild(el('button', { role: 'radio', id: 'workOnTab-' + option[0], 'aria-checked': String(onTab === option[0]), text: option[1], onclick: function () {
+        if (onTab === option[0]) return;
+        state.workWindowsOnTabSwitch = option[0];
+        post({ cmd: 'setWorkWindowsOnTabSwitch', value: option[0] });
+        renderSettings();
+      } }));
+    });
+    windows.appendChild(el('div', { class: 'row' }, [el('label', { text: 'Khi chuyển tab ở trợ lý, cửa sổ chi tiết công việc/thông báo đang mở' }), tabSeg]));
+    windows.appendChild(el('div', { class: 'row-note', text: 'Bấm lại ↗ hoặc nút trên thanh tác vụ để mở lại. Cửa sổ đã ghim luôn nằm trên không bị thu nhỏ.' }));
+    windows.appendChild(toggle('bubbleOnTop', 'Biểu tượng nổi luôn nằm trên các cửa sổ khác', state.bubbleAlwaysOnTop !== false, function (value) { state.bubbleAlwaysOnTop = value; post({ cmd: 'setBubbleAlwaysOnTop', enabled: value }); }));
+    box.appendChild(windows);
     var keys = el('div', { class: 'group' }, [el('h2', { text: 'Phím tắt' })]);
     var grid = el('div', { class: 'shortcuts' });
     [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…4', 'Thông báo, Chat nội bộ, Công việc, Trợ lý AI'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
@@ -1262,16 +1249,11 @@
   });
   $('openWeb').addEventListener('click', function () {
     var inCase = MODE === 'main' && !!openCase();
-    post({ cmd: MODE === 'pane' || inCase || tab !== 'notification' ? 'openInBrowser' : 'openWeb' });
-  });
-  $('detachBtn').addEventListener('click', function () {
-    if (MODE === 'pane') post({ cmd: 'attach', tab: PANE });
-    else post({ cmd: 'detach', tab: tab });
+    post({ cmd: inCase || tab !== 'notification' ? 'openInBrowser' : 'openWeb' });
   });
   $('pinBtn').addEventListener('click', function () {
-    if (MODE === 'work') { panePinned = !panePinned; post({ cmd: 'pin', pinned: panePinned }); renderWork({ work: { pinned: panePinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore' } }); return; }
-    if (MODE === 'meeting') { panePinned = !panePinned; post({ cmd: 'pin', pinned: panePinned }); renderMeeting({ meeting: { pinned: panePinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore' } }); return; }
-    if (MODE === 'pane') { panePinned = !panePinned; post({ cmd: 'pin', pinned: panePinned }); render(); return; }
+    if (MODE === 'work') { windowPinned = !windowPinned; post({ cmd: 'pin', pinned: windowPinned }); renderWork({ work: { pinned: windowPinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore', canBack: workCanBack, backTitle: workBackTitle } }); return; }
+    if (MODE === 'meeting') { windowPinned = !windowPinned; post({ cmd: 'pin', pinned: windowPinned }); renderMeeting({ meeting: { pinned: windowPinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore' } }); return; }
     var p = panelOf(); post({ cmd: 'pin', pinned: !(p && p.pinned === true) });
   });
   $('minBtn').addEventListener('click', function () { post({ cmd: 'minimize' }); });
@@ -1288,12 +1270,11 @@
     if (event.detail === 2) { post({ cmd: 'toggleMaximize' }); return; }
     post({ cmd: 'dragStart' });
   });
-  // Bấm phải thanh tiêu đề: cửa sổ tách → menu của cửa sổ (Gộp, Luôn nằm trên, Thu nhỏ, Phóng to, Đóng…); khung → menu của khu đang xem.
+  // Bấm phải thanh tiêu đề: khung → menu của khu đang xem.
   $('bar').addEventListener('contextmenu', function (event) {
     event.preventDefault();
     if (!state) return;
-    if (MODE === 'pane') openMenuAt(event, { cmd: 'paneMenu' });
-    else if (MODE === 'main' && !openCase()) openMenuAt(event, { cmd: 'navMenu', tab: tab });
+    if (MODE === 'main' && !openCase()) openMenuAt(event, { cmd: 'navMenu', tab: tab });
   });
   window.addEventListener('resize', function () { closePopover(); if (MODE === 'rail') render(); });
 
@@ -1301,7 +1282,7 @@
   function renderSwitch() {
     var request = switchRequest();
     var modal = $('switchModal');
-    var open = !!request && MODE !== 'pane';
+    var open = !!request;
     var wasOpen = !modal.hidden;
     // Khung: hộp chỉ hiện ở trang chính; thanh điều hướng chỉ mờ đi và không bấm được.
     modal.hidden = !open || MODE === 'rail';
@@ -1339,7 +1320,7 @@
   }
   ['click', 'mousedown', 'dblclick'].forEach(function (type) {
     document.addEventListener(type, function (event) {
-      if (!switchRequest() || MODE === 'pane') return;
+      if (!switchRequest()) return;
       if (event.target && event.target.closest && event.target.closest('#switchModal, #winCtl')) return;
       event.stopPropagation();
       event.preventDefault();
@@ -1350,17 +1331,19 @@
 
   function listVisible() { return !$('notif').hidden && !$('listHead').hidden && (MODE !== 'rail' || document.body.classList.contains('with-side')); }
   document.addEventListener('keydown', function (event) {
+    // Cửa sổ chi tiết: chỉ Alt+← (về trang trước khi đã chuyển tiếp sang trang khác, như nút "← Quay lại"); các phím khác của khung không dùng ở đây.
+    if (MODE === 'work' && event.altKey && event.key === 'ArrowLeft' && workCanBack) { event.preventDefault(); post({ cmd: 'closeCase' }); return; }
     if (MODE === 'menu' || MODE === 'meeting' || MODE === 'work') return;
     var key = event.key;
     var ctrl = event.ctrlKey || event.metaKey;
-    if (switchRequest() && MODE !== 'pane') { if (key === 'Escape') event.preventDefault(); return; }
+    if (switchRequest()) { if (key === 'Escape') event.preventDefault(); return; }
     // Ctrl+K / Ctrl+F: đưa con trỏ vào ô tìm của danh sách.
     if (ctrl && (key === 'k' || key === 'K' || key === 'f' || key === 'F')) {
       if (listVisible()) { event.preventDefault(); $('q').focus(); $('q').select(); }
       return;
     }
-    if (ctrl && key === ',' && MODE !== 'pane') { event.preventDefault(); setSettings(!showSettings); return; }
-    if (event.altKey && /^[1-4]$/.test(key) && MODE !== 'pane') {
+    if (ctrl && key === ',') { event.preventDefault(); setSettings(!showSettings); return; }
+    if (event.altKey && /^[1-4]$/.test(key)) {
       var target = visibleTabs()[Number(key) - 1];
       if (target) { event.preventDefault(); selectTab(target.id); }
       return;
@@ -1368,7 +1351,7 @@
     if (event.altKey && key === 'ArrowLeft' && openCase() && MODE === 'main') { event.preventDefault(); post({ cmd: 'closeCase' }); return; }
     if (key !== 'Escape') return;
     if (popover) { closePopover(); return; }
-    if (showSettings && MODE !== 'pane') { setSettings(false); return; }
+    if (showSettings) { setSettings(false); return; }
     if (filtered() && listVisible()) { clearFilters(); return; }
     // Esc không còn thu/đóng cửa sổ (cửa sổ ở lại tới khi người dùng thu nhỏ hoặc đóng bằng nút).
   });
@@ -1417,7 +1400,7 @@
     if (window.console) console.info('[mock] lệnh', JSON.stringify(command));
     function each(fn) { m.categories.forEach(function (c) { (c.all || c.items).forEach(function (i) { fn(c, i); }); }); }
     if (command.cmd === 'search') m.query = command;
-    if (command.cmd === 'navMenu' || command.cmd === 'paneMenu') console.info('[mock] app mở menu chuột phải tại', command.x, command.y);
+    if (command.cmd === 'navMenu') console.info('[mock] app mở menu chuột phải tại', command.x, command.y);
     if (command.cmd === 'markAll') each(function (c, i) { if (c.id === command.category) i.read = true; });
     if (command.cmd === 'open') {
       each(function (c, i) { if (i.id === command.id) i.read = true; });
@@ -1429,6 +1412,8 @@
     if (command.cmd === 'resume') { m.paused = false; m.pausedUntil = null; }
     if (command.cmd === 'setAutostart') m.autostart = command.enabled;
     if (command.cmd === 'setShake') m.shake = command.enabled;
+    if (command.cmd === 'setWorkWindowsOnTabSwitch') m.workWindowsOnTabSwitch = command.value;
+    if (command.cmd === 'setBubbleAlwaysOnTop') m.bubbleAlwaysOnTop = command.enabled;
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' };
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
@@ -1439,11 +1424,9 @@
     }
     if (p) {
       if (command.cmd === 'tab') {
-        if (p.detached.indexOf(command.tab) >= 0) { console.info('[mock] đưa cửa sổ tách lên'); return; }
         if (command.tab === 'notification' && p.tab === 'notification') p['case'] = null;
         p.tab = command.tab;
       }
-      if (command.cmd === 'detach' && p.detached.indexOf(command.tab) < 0) { p.detached.push(command.tab); if (p.tab === command.tab) p.tab = 'notification'; }
       if (command.cmd === 'closeCase') p['case'] = null;
       if (command.cmd === 'pin') p.pinned = command.pinned;
       if (command.cmd === 'toggleMaximize') p.maximized = !p.maximized;
@@ -1472,7 +1455,7 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, detached: [] },
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true },
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },
@@ -1483,7 +1466,7 @@
 
   if (isMock && MODE === 'menu') {
     renderMenu({ title: 'Chat nội bộ', items: [
-      { label: 'Mở chat nội bộ', icon: 'chat' }, { label: 'Tách ra cửa sổ riêng', icon: 'detach' },
+      { label: 'Mở chat nội bộ', icon: 'chat' },
       { label: 'Mở trên trình duyệt', icon: 'external', separator: true },
       { label: 'Luôn nằm trên các cửa sổ khác', icon: 'pin', checked: true, separator: true },
       { label: 'Đánh dấu tất cả đã đọc', icon: 'check', disabled: true, separator: true },
@@ -1502,7 +1485,6 @@
     if (scenario === 'chat-failed') { m.panel.chat = { state: 'failed', message: 'Không tải được trang chat (mã lỗi 502).' }; m.panel.tab = 'internal'; }
     if (params.get('settings') === '1') m.panel.settingsOpen = true;
     if (params.get('maximized') === '1' || params.get('large') === '1') m.panel.maximized = true;
-    if (params.get('detached')) m.panel.detached = params.get('detached').split(',');
     if (params.get('tab')) m.panel.tab = params.get('tab');
     mockPush();
   } else {

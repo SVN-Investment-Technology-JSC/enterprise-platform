@@ -141,6 +141,16 @@ export function FolderTree({
   // Cấp gốc và mọi cấp đang mở mà chưa có dữ liệu thì nạp.
   useEffect(() => {
     const wanted: LevelKey[] = ['root', ...[...open].map((key) => levelKeyOf(key))];
+    // Nhóm dự án chỉ có một thư mục: con của nhóm là con của thư mục đó (xem `renderNode`), nên cấp cần nạp là
+    // `folder:<onlyFolderId>`. Đường dẫn tới vị trí đang xem chỉ mở khoá `project:<id>` khi thư mục gốc lặp đúng tên dự án;
+    // không nạp cấp này thì nhóm hiện vòng quay mãi.
+    for (const level of levels.values()) {
+      for (const node of level.items) {
+        if (node.kind === 'project' && node.onlyFolderId && open.has(`project:${node.id}`)) {
+          wanted.push(`folder:${node.onlyFolderId}`);
+        }
+      }
+    }
     for (const key of wanted) {
       if (!levels.has(key)) void load(key);
     }

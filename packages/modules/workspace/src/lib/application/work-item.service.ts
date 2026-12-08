@@ -92,7 +92,7 @@ import {
   WorkItemReversalForbiddenError,
 } from '../domain/workspace.error.js';
 import {
-  hasProjectPermission,
+  canViewAllWorkItems,
   assertProjectWritable,
   hasProjectRole,
   requireProjectPermission,
@@ -166,7 +166,7 @@ export class WorkItemService {
       this.store.workItem.listByProject(actor.tenantId, projectId),
       this.store.procedureRequest.listByProject(actor.tenantId, projectId),
     ]);
-    if (hasProjectPermission(access, 'project.view_all')) return { items: all, procedureRequests };
+    if (canViewAllWorkItems(access)) return { items: all, procedureRequests };
     // Chỉ "Xem dự án liên quan": việc của mình, kèm nhánh cha (để thấy nằm ở
     // đâu) và nhánh con (việc mình phụ trách bao trùm).
     const items = relatedItems(all, actor.userId);
@@ -208,7 +208,7 @@ export class WorkItemService {
 
   async detail(actor: WorkspaceActor, workItemId: string): Promise<WorkItem> {
     const { item, access } = await this.load(actor, workItemId);
-    if (!hasProjectPermission(access, 'project.view_all')) {
+    if (!canViewAllWorkItems(access)) {
       const all = await this.store.workItem.listByProject(actor.tenantId, item.projectId);
       if (!relatedItems(all, actor.userId).some((node) => node.id === item.id)) {
         throw new WorkItemNotFoundError(workItemId);

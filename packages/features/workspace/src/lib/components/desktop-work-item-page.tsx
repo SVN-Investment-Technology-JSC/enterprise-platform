@@ -12,6 +12,7 @@ import {
   SessionKeepAlive,
   authFetch,
   getDesktopHost,
+  hostSupports,
   postToHost,
   toast,
   useDesktopLinkGuard,
@@ -79,6 +80,9 @@ function documentCapabilities(status: api.WorkspaceStatus | undefined): { write:
  * nguyên `QuickWorkItemDialog` (hộp "Chi tiết công việc · CV002" của khung xem nhanh dự án: trạng thái, hạn, công việc con, các tab
  * Trao đổi / Chi tiết / Lịch sử tiến độ / Phụ thuộc / Tài liệu, trường tuỳ chỉnh, lịch sử hoạt động bên phải) ở dạng `inline` (không
  * hộp nổi), cùng luật quyền như web. Trang tự tìm dự án từ id công việc.
+ *
+ * Đường dẫn (Dự án › việc cha › việc con): việc cha / việc con chuyển ngay trong trang; mã dự án và nút "Mở dự án" chuyển tiếp chính cửa sổ này
+ * sang TRANG của dự án (`open-in-window`; app cũ: `open-external`).
  *
  * Trong trợ lý (`window.chrome.webview`): gửi `ready` khi đã mở (hoặc đã báo lỗi), `open-external` cho liên kết ra ngoài, `session-expired`
  * khi phiên hết. Phiên hết giữa chừng không đưa cửa sổ về trang đăng nhập (app tự xin phiên mới). Realtime mang nhãn `desktop-chat`, không toast.
@@ -342,6 +346,16 @@ function DesktopWorkItemBody({
     );
   }
 
+  /**
+   * Trang thật của dự án. Trong trợ lý có `open-in-window` (app mới đặt `__ASSISTANT_CAPS`): chuyển tiếp NGAY TRONG cửa sổ này (app có nút Quay lại
+   * ở thanh tiêu đề). App cũ (có host nhưng thiếu khả năng đó): dự phòng `open-external`, app mở cửa sổ riêng của dự án. Ngoài trợ lý: tab mới.
+   */
+  const openProject = () => {
+    const url = `/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`;
+    if (!host) window.open(url, '_blank', 'noopener,noreferrer');
+    else postToHost(host, hostSupports('open-in-window') ? { type: 'open-in-window', url } : { type: 'open-external', url });
+  };
+
   return (
     <>
       <QuickWorkItemDialog
@@ -356,12 +370,13 @@ function DesktopWorkItemBody({
         onSetProgress={setProgress}
         onReportQuantity={reportQuantity}
         onSelect={setCurrentId}
-        // Dạng trang không có gì để đóng; bấm tên dự án ở đường dẫn cha thì mở dự án trên web.
-        onClose={() => openOnWeb(`/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`)}
+        // Dạng trang không có gì để đóng; bấm mã dự án ở đường dẫn cha thì mở trang của dự án.
+        onClose={openProject}
         // Nút X trên dải xanh: nhờ app thu khung chi tiết (chỉ trong trợ lý; mở bằng trình duyệt thì không có khung để đóng).
         onDismiss={host ? () => postToHost(host, { type: 'back' }) : undefined}
         onEdit={(target) => setItemForm({ open: true, edit: target })}
         onAddChild={(target) => setItemForm({ open: true, parent: target })}
+        onOpenProject={openProject}
         onOpenInProject={(target) => openOnWeb(`/modules/workspace?project=${encodeURIComponent(projectId)}#projects/work-item/${target.id}`)}
         reload={reloadVoid}
         escapeBlocked={itemForm.open}

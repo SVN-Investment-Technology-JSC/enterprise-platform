@@ -11,6 +11,8 @@ import {
   WORKSPACE_CODE_MAX_LENGTH,
   WORKSPACE_LAUNCH_URL,
   PROJECT_PERMISSION_LABELS,
+  ALL_PROJECT_PERMISSIONS,
+  PROJECT_OPTIONAL_PERMISSIONS,
   PROJECT_PERMISSIONS,
   PROJECT_ROLES,
   PROJECT_STATUSES,
@@ -141,7 +143,13 @@ export function assertProjectWritable(project: Pick<Project, 'code' | 'archivedA
 /** Quyền thật của thành viên (không tính cờ quản trị tenant). */
 export function permissionsOf(access: AccessGrant): ReadonlySet<ProjectPermission> {
   if (!access.role) return new Set();
-  if (access.role === 'owner') return new Set(PROJECT_PERMISSIONS);
+  // Chủ nhiệm luôn đủ quyền nền; quyền tuỳ chọn (mặc định tắt) chỉ có khi vai chủ nhiệm đã được tick.
+  if (access.role === 'owner') {
+    return new Set<ProjectPermission>([
+      ...PROJECT_PERMISSIONS,
+      ...(access.permissions ?? []).filter((permission) => PROJECT_OPTIONAL_PERMISSIONS.includes(permission as never)),
+    ]);
+  }
   if (access.permissions) return new Set(access.permissions);
   const defaults = DEFAULT_ROLE_PERMISSIONS[access.role as SystemProjectRole] as
     | readonly ProjectPermission[]
@@ -153,6 +161,16 @@ export function permissionsOf(access: AccessGrant): ReadonlySet<ProjectPermissio
 export function hasProjectPermission(access: AccessGrant, permission: ProjectPermission): boolean {
   if (seesAllProjects(access)) return true;
   return permissionsOf(access).has(permission);
+}
+
+/**
+ * Thấy MỌI công việc của dự án (không chỉ phần liên quan đến mình): quyền `project.view_all` hoặc quyền tuỳ chọn
+ * `work_item.view_all_items`. Chỉ tính quyền THẬT của vai (quản trị tenant đã được `hasProjectPermission` cho qua ở nhánh đầu).
+ */
+export function canViewAllWorkItems(access: AccessGrant): boolean {
+  return (
+    hasProjectPermission(access, 'project.view_all') || permissionsOf(access).has('work_item.view_all_items')
+  );
 }
 
 /** Như `hasProjectPermission` nhưng ném lỗi thay vì trả về boolean. */
@@ -169,7 +187,16 @@ export function requireProjectPermission(
 export function effectivePermissions(access: AccessGrant): ProjectPermission[] {
   if (seesAllProjects(access)) return [...PROJECT_PERMISSIONS];
   const granted = permissionsOf(access);
-  return PROJECT_PERMISSIONS.filter((permission) => granted.has(permission));
+  return ALL_PROJECT_PERMISSIONS.filter((permission) => granted.has(permission));
+}
+
+/**
+ * Được viết vào kênh trao đổi của dự án (nhắn, trả lời, thả cảm xúc, ghim): từ vai `member` trở lên, HOẶC giữ quyền tuỳ chọn
+ * `work_item.view_all_items` ("đã được xem hết thì được trao đổi"). Người ngoài dự án và `viewer` thuần xem vẫn không viết được.
+ */
+export function requireChatWriter(access: ProjectAccess): void {
+  if (permissionsOf(access).has('work_item.view_all_items') && !seesAllProjects(access) && access.role) return;
+  requireProjectRole(access, 'member');
 }
 
 /**

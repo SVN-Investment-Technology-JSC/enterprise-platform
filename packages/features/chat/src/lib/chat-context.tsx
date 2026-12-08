@@ -16,7 +16,7 @@ import {
 import { ChatApiError, chatApi } from './chat-api';
 import { coalesceRefresh, planListRefresh, reconnectDelay, refreshDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
 import { previewText } from './chat-model';
-import { ensureAliases } from './contact-aliases';
+import { ensureAliases, getAliasSnapshot, resolvePersonName } from './contact-aliases';
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
 import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, setChatHostQuiet, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
@@ -232,7 +232,10 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       const sender = conversation.lastMessage.senderId;
       const senderPerson = current.byId.get(sender.toLowerCase());
       const title =
-        conversation.kind === 'direct' ? nameOf(sender) : `${nameOf(sender)} · ${conversation.title ?? 'Nhóm'}`;
+        // Chat 1-1 báo bằng tên gợi nhớ (cùng nguồn với danh sách và tiêu đề); trong nhóm vẫn là tên thật của người gửi.
+        conversation.kind === 'direct'
+          ? resolvePersonName(getAliasSnapshot(), sender, nameOf(sender))
+          : `${nameOf(sender)} · ${conversation.title ?? 'Nhóm'}`;
       const body = previewText(conversation.lastMessage, { me: me.userId, kind: 'direct', nameOf });
       const heading = conversation.unreadMentionCount > 0 ? `${title} nhắc đến bạn` : title;
       const openConversation = () => {
@@ -374,6 +377,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     (isConnected) => {
       // Có lại kết nối: tải cả danh sách để bù tín hiệu đã lỡ, rải đều thời điểm để hàng trăm máy không cùng gọi một lúc;
       // bỏ qua nếu vừa mới tải (lần tải khi mở trang).
+      // Tên gợi nhớ có thể đã đổi ở thiết bị khác lúc mất kết nối: tải lại luôn.
+      if (isConnected) void ensureAliases(true);
       if (isConnected && Date.now() - lastFullAt.current > 5_000) scheduleRefresh(undefined, REFRESH_DEBOUNCE_MS + reconnectDelay());
     },
   );
@@ -390,7 +395,10 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       if (document.visibilityState === 'visible') {
         refreshDesktopPermission();
         // Tín hiệu vẫn tới khi tab ẩn nên danh sách đã mới; chỉ tải lại khi lần tải gần nhất đã cũ.
-        if (shouldRefreshOnVisible(lastFullAt.current, Date.now())) scheduleRefresh();
+        if (shouldRefreshOnVisible(lastFullAt.current, Date.now())) {
+          scheduleRefresh();
+          void ensureAliases(true);
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -590,11 +598,17 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
 
-/** Cuộc chung toàn công ty đứng đầu, rồi các cuộc đã ghim (ghim sau trên), rồi theo tin mới nhất. */
+/**
+ * Cuộc chung toàn công ty đứng đầu, rồi các cuộc đã ghim (ghim sau trên), rồi theo lượt chat gần nhất (tin mới nhất trên cùng).
+ * Cuộc chưa có tin nào (vừa mở từ danh bạ, chưa nhắn) xếp sau mọi cuộc đã có tin, theo ngày tạo; trạng thái trực tuyến không ảnh hưởng thứ tự.
+ */
 export function compareConversations(a: ChatConversationView, b: ChatConversationView): number {
   if (a.kind === 'company' && b.kind !== 'company') return -1;
   if (b.kind === 'company' && a.kind !== 'company') return 1;
   const pinned = comparePinned(a, b);
   if (pinned !== 0) return pinned;
-  return (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt);
+  if (a.lastMessageAt && b.lastMessageAt) return b.lastMessageAt.localeCompare(a.lastMessageAt);
+  if (a.lastMessageAt) return -1;
+  if (b.lastMessageAt) return 1;
+  return b.createdAt.localeCompare(a.createdAt);
 }

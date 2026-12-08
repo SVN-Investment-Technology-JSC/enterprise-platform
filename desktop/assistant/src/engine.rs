@@ -164,8 +164,8 @@ pub enum Command {
     More(Category),
     /// Ô tìm/bộ lọc của danh sách một mục (mục 4b): tìm cục bộ trong kho của máy; điều kiện rỗng = bỏ lọc.
     Search(Category, search::Query),
-    /// Bố trí cửa sổ tách riêng (khu nào tách, chỗ/cỡ theo màn hình) để nhớ sang lần chạy sau (mục 5l).
-    SavePanes(crate::detach::PaneLayout),
+    /// Chỗ/cỡ các cửa sổ công việc/thông báo và cửa sổ họp (theo màn hình) để nhớ sang lần chạy sau.
+    SaveLayout(crate::layout::WindowLayout),
     /// Đóng cửa sổ danh sách: lần mở sau về 30 mục.
     ResetWindows,
     /// Kết quả lấy trang cũ hơn (nội bộ).
@@ -183,6 +183,10 @@ pub enum Command {
     SetPinned(bool),
     /// Cài đặt "Rung khi có tin mới".
     SetShake(bool),
+    /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": giữ nguyên / tự thu nhỏ.
+    SetWorkWindowsOnTabSwitch(crate::workwin::OnTabSwitch),
+    /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác".
+    SetBubbleAlwaysOnTop(bool),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
@@ -292,6 +296,10 @@ pub struct Snapshot {
     pub autostart: bool,
     /// Cài đặt "Rung khi có tin mới".
     pub shake: bool,
+    /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": `"keep"` | `"minimize"`.
+    pub work_windows_on_tab_switch: crate::workwin::OnTabSwitch,
+    /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác" (mặc định bật).
+    pub bubble_always_on_top: bool,
     pub now_secs: u64,
     /// Chưa đọc của chat: số do trang chat báo (cùng nguồn với web); trang chưa báo thì đếm theo thông báo chat trên máy.
     pub chat_unread: ChatUnreadView,
@@ -647,6 +655,8 @@ fn snapshot(state: &State) -> Snapshot {
         paused: state.settings.is_paused(now),
         autostart: state.settings.autostart,
         shake: state.settings.shake,
+        work_windows_on_tab_switch: state.settings.work_windows_on_tab_switch,
+        bubble_always_on_top: state.settings.bubble_always_on_top,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
         badge_total: {
@@ -1315,6 +1325,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
                 | BridgeMessage::Meeting { .. }
                 | BridgeMessage::Log { .. } => {}
+                // `open-in-window` chỉ có nghĩa với trang chi tiết ở cửa sổ riêng (platform xử lý); từ trang chat thì bỏ và ghi nhật ký.
+                BridgeMessage::OpenInWindow { .. } => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
                 // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
                 BridgeMessage::CaseDone { instance_id, action } => {
                     let ids: Vec<String> = state
@@ -1392,7 +1404,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::SetShake(enabled) => state.settings.shake = enabled,
             Command::SaveBubble(place) => state.settings.bubble = Some(place),
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
-            Command::SavePanes(layout) => state.settings.panes = layout,
+            Command::SaveLayout(layout) => state.settings.windows = layout,
+            Command::SetWorkWindowsOnTabSwitch(value) => state.settings.work_windows_on_tab_switch = value,
+            Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
             Command::CheckUpdate => {
                 if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
                     state.update.state = "checking";

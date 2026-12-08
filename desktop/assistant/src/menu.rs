@@ -1,9 +1,8 @@
-//! Menu chuột phải của trợ lý (mục 5l): bấm phải một mục ở thanh điều hướng trái (Thông báo / Chat nội bộ / Công việc / Trợ lý AI) hoặc
-//! thanh tiêu đề của cửa sổ tách riêng. Thuần, có test: menu có những mục gì theo trạng thái, cỡ và chỗ đặt cửa sổ menu.
+//! Menu chuột phải của trợ lý (mục 5l): bấm phải một mục ở thanh điều hướng trái (Thông báo / Chat nội bộ / Công việc / Trợ lý AI). Thuần, có
+//! test: menu có những mục gì theo trạng thái, cỡ và chỗ đặt cửa sổ menu.
 //!
 //! Menu vẽ bằng chính trang nội bộ (`ui/index.src.html`, chế độ `menu`) trong MỘT cửa sổ bật nhỏ riêng của app (không viền, không có ô trên
-//! thanh tác vụ, nổi trên cùng): thanh điều hướng chỉ rộng 72 logic và thanh tiêu đề chỉ cao 44 nên menu vẽ trong trang của chúng sẽ bị
-//! cắt. Trang menu chỉ báo "chọn mục thứ i" / "đóng"; app giữ danh sách hành động, trang không thể bắt app làm việc gì khác.
+//! thanh tác vụ, nổi trên cùng): thanh điều hướng chỉ rộng 72 logic nên menu vẽ trong trang của nó sẽ bị cắt. Trang menu chỉ báo "chọn mục thứ i" / "đóng"; app giữ danh sách hành động, trang không thể bắt app làm việc gì khác.
 
 use serde_json::{json, Value};
 
@@ -13,24 +12,12 @@ use crate::panel::Tab;
 /// Việc app làm khi người dùng chọn một mục.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
-    /// Mở khu (khu đã tách thì đưa cửa sổ riêng lên).
+    /// Mở khu trong khung trợ lý.
     Open(Tab),
-    /// Tách khu ra cửa sổ riêng.
-    Detach(Tab),
-    /// Gộp cửa sổ riêng của khu vào lại trợ lý.
-    Attach(Tab),
     /// Đánh dấu đã đọc mọi thông báo (khu Thông báo).
     MarkAllRead,
     /// Mở khu trên trình duyệt.
     OpenInBrowser(Tab),
-    /// Cửa sổ tách: bật/tắt "Luôn nằm trên".
-    PanePin(Tab, bool),
-    /// Cửa sổ tách: thu nhỏ xuống thanh tác vụ.
-    PaneMinimize(Tab),
-    /// Cửa sổ tách: phóng to / khôi phục.
-    PaneToggleMaximize(Tab),
-    /// Cửa sổ tách: đóng (khu vẫn tách).
-    PaneClose(Tab),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,60 +74,19 @@ pub fn browser_path(tab: Tab) -> &'static str {
 /// Trạng thái để dựng menu của một mục ở thanh điều hướng.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NavContext {
-    /// Đã liên kết tài khoản (chưa liên kết thì chưa tách được khu chat).
-    pub linked: bool,
-    /// Khu đang ở cửa sổ riêng.
-    pub detached: bool,
     /// Số thông báo chưa đọc (khu Thông báo).
     pub unread: u64,
 }
 
 /// Menu chuột phải của một mục ở thanh điều hướng trái.
 pub fn nav_menu(tab: Tab, context: NavContext) -> Vec<MenuItem> {
-    let mut items = Vec::new();
-    if context.detached {
-        items.push(MenuItem::new("Đưa cửa sổ riêng lên", "detach", MenuAction::Open(tab)));
-        items.push(MenuItem::new("Gộp vào trợ lý", "attach", MenuAction::Attach(tab)));
-    } else {
-        items.push(MenuItem::new(format!("Mở {}", tab_title(tab).to_lowercase()), tab_icon(tab), MenuAction::Open(tab)));
-        items.push(MenuItem::new("Tách ra cửa sổ riêng", "detach", MenuAction::Detach(tab)).disabled_if(!context.linked));
-    }
-    items.push(MenuItem::new("Mở trên trình duyệt", "external", MenuAction::OpenInBrowser(tab)).sep());
-    if tab == Tab::Notification {
-        items.push(MenuItem::new("Đánh dấu tất cả đã đọc", "check", MenuAction::MarkAllRead).sep().disabled_if(context.unread == 0));
-    }
-    items
-}
-
-/// Trạng thái của cửa sổ tách để dựng menu của thanh tiêu đề.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct PaneContext {
-    pub pinned: bool,
-    pub maximized: bool,
-    pub unread: u64,
-}
-
-/// Menu chuột phải ở thanh tiêu đề của cửa sổ tách riêng.
-pub fn pane_menu(tab: Tab, context: PaneContext) -> Vec<MenuItem> {
     let mut items = vec![
-        MenuItem::new("Gộp vào trợ lý", "attach", MenuAction::Attach(tab)),
-        MenuItem::new("Mở trên trình duyệt", "external", MenuAction::OpenInBrowser(tab)),
+        MenuItem::new(format!("Mở {}", tab_title(tab).to_lowercase()), tab_icon(tab), MenuAction::Open(tab)),
+        MenuItem::new("Mở trên trình duyệt", "external", MenuAction::OpenInBrowser(tab)).sep(),
     ];
-    let mut pin = MenuItem::new("Luôn nằm trên các cửa sổ khác", "pin", MenuAction::PanePin(tab, !context.pinned)).sep();
-    pin.checked = Some(context.pinned);
-    items.push(pin);
-    items.push(MenuItem::new("Thu nhỏ xuống thanh tác vụ", "minimize", MenuAction::PaneMinimize(tab)));
-    items.push(MenuItem::new(
-        if context.maximized { "Khôi phục cỡ cửa sổ" } else { "Phóng to" },
-        if context.maximized { "restore" } else { "maximize" },
-        MenuAction::PaneToggleMaximize(tab),
-    ));
     if tab == Tab::Notification {
         items.push(MenuItem::new("Đánh dấu tất cả đã đọc", "check", MenuAction::MarkAllRead).sep().disabled_if(context.unread == 0));
     }
-    let mut close = MenuItem::new("Đóng cửa sổ", "close", MenuAction::PaneClose(tab)).sep();
-    close.danger = true;
-    items.push(close);
     items
 }
 
@@ -206,80 +152,51 @@ mod tests {
     }
 
     #[test]
-    fn menu_muc_chua_tach_co_mo_tach_va_mo_tren_trinh_duyet() {
-        let items = nav_menu(Tab::Internal, NavContext { linked: true, detached: false, unread: 0 });
-        assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Internal), MenuAction::Detach(Tab::Internal), MenuAction::OpenInBrowser(Tab::Internal)]);
+    fn menu_muc_co_mo_khu_va_mo_tren_trinh_duyet() {
+        let items = nav_menu(Tab::Internal, NavContext::default());
+        assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Internal), MenuAction::OpenInBrowser(Tab::Internal)]);
         assert_eq!(items[0].label, "Mở chat nội bộ");
-        assert!(!items[1].disabled);
-        // Chưa liên kết: chưa tách được.
-        let unlinked = nav_menu(Tab::Work, NavContext::default());
-        assert!(unlinked[1].disabled && unlinked[1].action == MenuAction::Detach(Tab::Work));
-    }
-
-    #[test]
-    fn menu_muc_da_tach_co_dua_len_va_gop_lai() {
-        let items = nav_menu(Tab::Work, NavContext { linked: true, detached: true, unread: 0 });
-        assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Work), MenuAction::Attach(Tab::Work), MenuAction::OpenInBrowser(Tab::Work)]);
-        assert_eq!(items[0].label, "Đưa cửa sổ riêng lên");
-        assert_eq!(items[1].label, "Gộp vào trợ lý");
+        assert!(items[1].separator && !items[0].disabled && !items[1].disabled);
+        // Không còn mục tách/gộp cửa sổ (tính năng đã bỏ).
+        for tab in [Tab::Notification, Tab::Internal, Tab::Work, Tab::Assistant] {
+            assert!(nav_menu(tab, NavContext { unread: 1 }).iter().all(|i| !i.label.contains("cửa sổ riêng") && !i.label.contains("Gộp")), "{tab:?}");
+        }
     }
 
     #[test]
     fn thong_bao_co_danh_dau_tat_ca_da_doc() {
-        let items = nav_menu(Tab::Notification, NavContext { linked: true, detached: false, unread: 3 });
+        let items = nav_menu(Tab::Notification, NavContext { unread: 3 });
         let last = items.last().unwrap();
         assert_eq!(last.action, MenuAction::MarkAllRead);
         assert!(last.separator && !last.disabled);
-        let none = nav_menu(Tab::Notification, NavContext { linked: true, detached: false, unread: 0 });
+        let none = nav_menu(Tab::Notification, NavContext { unread: 0 });
         assert!(none.last().unwrap().disabled, "không còn gì chưa đọc thì mờ");
-        assert!(!nav_menu(Tab::Assistant, NavContext { linked: true, ..Default::default() }).iter().any(|i| i.action == MenuAction::MarkAllRead));
-    }
-
-    #[test]
-    fn menu_thanh_tieu_de_cua_so_tach() {
-        let items = pane_menu(Tab::Internal, PaneContext { pinned: false, maximized: false, unread: 0 });
-        assert_eq!(
-            actions(&items),
-            vec![
-                MenuAction::Attach(Tab::Internal),
-                MenuAction::OpenInBrowser(Tab::Internal),
-                MenuAction::PanePin(Tab::Internal, true),
-                MenuAction::PaneMinimize(Tab::Internal),
-                MenuAction::PaneToggleMaximize(Tab::Internal),
-                MenuAction::PaneClose(Tab::Internal),
-            ]
-        );
-        assert_eq!(items[2].checked, Some(false));
-        assert!(items.last().unwrap().danger);
-        let pinned = pane_menu(Tab::Notification, PaneContext { pinned: true, maximized: true, unread: 2 });
-        assert!(pinned.contains(&MenuItem { checked: Some(true), separator: true, ..MenuItem::new("Luôn nằm trên các cửa sổ khác", "pin", MenuAction::PanePin(Tab::Notification, false)) }));
-        assert!(pinned.iter().any(|i| i.label == "Khôi phục cỡ cửa sổ"));
-        assert!(pinned.iter().any(|i| i.action == MenuAction::MarkAllRead && !i.disabled));
+        assert!(!nav_menu(Tab::Assistant, NavContext::default()).iter().any(|i| i.action == MenuAction::MarkAllRead));
     }
 
     #[test]
     fn du_lieu_gui_trang_menu() {
-        let items = nav_menu(Tab::Internal, NavContext { linked: true, detached: false, unread: 0 });
+        let items = nav_menu(Tab::Internal, NavContext::default());
         let value = menu_json("Chat nội bộ", &items);
         assert_eq!(value["title"], "Chat nội bộ");
-        assert_eq!(value["items"].as_array().unwrap().len(), 3);
-        assert_eq!(value["items"][2]["separator"], true);
+        assert_eq!(value["items"].as_array().unwrap().len(), 2);
+        assert_eq!(value["items"][1]["separator"], true);
         assert_eq!(value["items"][0]["checked"], Value::Null);
     }
 
     #[test]
     fn co_va_cho_dat_menu() {
-        let items = nav_menu(Tab::Internal, NavContext { linked: true, ..Default::default() });
-        // 6*2 + 26 + 3*34 + 9 = 149.
-        assert_eq!(menu_size(&items, 1.0), (248, 149));
-        assert_eq!(menu_size(&items, 1.5), (372, 224));
+        let items = nav_menu(Tab::Internal, NavContext::default());
+        // 6*2 + 26 + 2*34 + 9 = 115.
+        assert_eq!(menu_size(&items, 1.0), (248, 115));
+        assert_eq!(menu_size(&items, 1.5), (372, 173));
         let work = Rect::new(0, 0, 1920, 1040);
-        assert_eq!(place_menu((100, 200), (248, 149), work), Rect::new(100, 200, 248, 149));
+        assert_eq!(place_menu((100, 200), (248, 115), work), Rect::new(100, 200, 248, 115));
         // Sát mép phải / dưới: lật sang trái / lên trên.
-        assert_eq!(place_menu((1900, 1000), (248, 149), work), Rect::new(1652, 851, 248, 149));
+        assert_eq!(place_menu((1900, 1000), (248, 115), work), Rect::new(1652, 885, 248, 115));
         // Màn hình phụ bên trái (toạ độ âm): vẫn trong vùng làm việc.
         let left = Rect::new(-1280, 0, 1280, 984);
-        assert_eq!(place_menu((-1300, 10), (248, 149), left), Rect::new(-1280, 10, 248, 149));
+        assert_eq!(place_menu((-1300, 10), (248, 115), left), Rect::new(-1280, 10, 248, 115));
         assert_eq!(valid_point(10.6, -3.2), Some((11, -3)));
         assert_eq!(valid_point(f64::NAN, 1.0), None);
         assert_eq!(valid_point(1e9, 1.0), None);

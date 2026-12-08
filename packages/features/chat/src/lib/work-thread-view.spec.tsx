@@ -86,9 +86,12 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     const general = { ...item, kind: 'project' as const, workItemId: 'p1', workItemCode: '', workItemTitle: 'Trao đổi chung' };
     render(<WorkThreadView workItemId="p1" item={general} onBack={jest.fn()} />);
     expect(await screen.findByText('Ai gửi chứng từ chưa?')).toBeTruthy();
-    expect(screen.getByText('Trao đổi chung · Tư vấn đàm phán PPA')).toBeTruthy();
+    // Tiêu đề lớn chỉ là của cuộc chat ('Trao đổi chung'); tên dự án chỉ ở dòng phụ, không lặp hai lần.
+    expect(screen.getByText('Trao đổi chung')).toBeTruthy();
+    expect(screen.queryByText(/^Trao đổi chung ·/)).toBeNull();
+    expect(screen.getAllByText(/Tư vấn đàm phán PPA/)).toHaveLength(1);
     expect(api.thread).toHaveBeenCalledWith('p1', null, null, 'project');
-    expect(screen.getByRole('link', { name: /Mở công việc trong dự án/ }).getAttribute('href')).toBe('/modules/workspace?project=p1');
+    expect(screen.getByRole('link', { name: 'Mở dự án' }).getAttribute('href')).toBe('/modules/workspace?project=p1#projects/project/p1');
   });
 
   it('chưa biết loại kênh (id dự án mở từ đường dẫn): gọi công việc bị 404 thì tự thử lại là dự án, không hiện lỗi', async () => {

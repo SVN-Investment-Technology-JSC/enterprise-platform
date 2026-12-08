@@ -1,7 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import type { SocialActor } from '../application/social-actor.js';
 import { SocialPersonNotFoundError } from '../domain/social-discovery.error.js';
-import { SocialValidationError } from '../domain/social.error.js';
+import { SocialForbiddenError, SocialValidationError } from '../domain/social.error.js';
 import { SocialDiscoveryController } from './social-discovery.controller.js';
 
 const actor: SocialActor = {
@@ -30,6 +30,7 @@ function controller(overrides: Record<string, unknown> = {}) {
       groups: jest.fn(),
     },
     realtimeAccess: { canJoinGroupRoom: jest.fn(async () => true) },
+    directory: { directory: jest.fn(async () => ({ people: [], generatedAt: '2026-12-08T00:00:00.000Z' })) },
     ...overrides,
   };
   return {
@@ -39,6 +40,7 @@ function controller(overrides: Record<string, unknown> = {}) {
       services.birthdays as never,
       services.search as never,
       services.realtimeAccess as never,
+      services.directory as never,
     ),
   };
 }
@@ -54,6 +56,20 @@ async function statusOf(promise: Promise<unknown>): Promise<{ status: number; bo
 }
 
 describe('SocialDiscoveryController', () => {
+  it('answers GET directory wrapped in { data } and maps a forbidden error to 403', async () => {
+    const { instance, services } = controller();
+    expect(await instance.listDirectory(request)).toEqual({
+      data: { people: [], generatedAt: '2026-12-08T00:00:00.000Z' },
+    });
+    expect(services.directory.directory).toHaveBeenCalledWith(actor);
+
+    services.directory.directory.mockRejectedValue(new SocialForbiddenError('Bạn không có quyền xem danh bạ.'));
+    expect(await statusOf(instance.listDirectory(request))).toEqual({
+      status: 403,
+      body: expect.objectContaining({ statusCode: 403, message: 'Bạn không có quyền xem danh bạ.' }),
+    });
+  });
+
   it('maps business errors to the shared { statusCode, code, message } frame', async () => {
     const { instance, services } = controller();
     services.profiles.profile.mockRejectedValue(new SocialPersonNotFoundError());

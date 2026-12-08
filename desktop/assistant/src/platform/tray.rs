@@ -35,23 +35,22 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS};
 use zeroize::Zeroize;
 
-// Cửa sổ tách riêng (mục 5l) nằm ở tệp riêng để dễ ghép với các nhánh khác cùng sửa tệp này.
-#[path = "tray_panes.rs"]
-mod panes;
+// Nhớ chỗ/cỡ các cửa sổ riêng (công việc/thông báo, họp).
+#[path = "tray_layout.rs"]
+mod layout_glue;
 // Cửa sổ họp riêng (mục 5n): mở/đưa lên/đóng có xác nhận.
 #[path = "tray_meeting.rs"]
 mod meeting_glue;
 // Cửa sổ công việc riêng (mục 5k): mỗi công việc một cửa sổ, mở từ nút "Xem chi tiết công việc" của trang chat.
 #[path = "tray_work.rs"]
 mod work_glue;
-// Menu chuột phải của thanh điều hướng / thanh tiêu đề cửa sổ tách, và thứ tự chồng giữa khung với cửa sổ tách.
+// Menu chuột phải của thanh điều hướng, và kéo cửa sổ phụ của WebView2 lên khi có cửa sổ đang ghim.
 #[path = "tray_menu.rs"]
 mod context_menu;
 
 use super::bubble::{Bubble, BubbleEvent};
 use super::credential::CredentialStore;
 use super::instance::{self, Role};
-use super::detached::PaneWindow;
 use super::meeting::MeetingWindow;
 use super::workwin::WorkWindow;
 use super::panel::PanelWindow;
@@ -181,13 +180,12 @@ struct App {
     expected_size: Option<((i32, i32), Instant)>,
     /// Hiệu ứng nới/thu cửa sổ khi mở/đóng trang xử lý (mục 4c) đang chạy.
     anim: Option<PanelAnim>,
-    /// Lượt kéo tài liệu Workspace đang diễn ra giữa các trang (chat | chi tiết công việc | trang xử lý | cửa sổ tách); app chỉ chuyển tin, trang tự nhận.
+    /// Lượt kéo tài liệu Workspace đang diễn ra giữa các trang (chat | chi tiết công việc | trang xử lý); app chỉ chuyển tin, trang tự nhận.
     doc_drag: DocDrag,
     hook: HWINEVENTHOOK,
-    /// Cửa sổ tách riêng đang có (mục 5l) và bố trí đã nhớ; ghi xuống cài đặt sau khi kéo/đổi cỡ một lúc.
-    panes: Vec<PaneWindow>,
-    pane_layout: erp_assistant::detach::PaneLayout,
-    panes_save_at: Option<Instant>,
+    /// Chỗ/cỡ đã nhớ của cửa sổ công việc/thông báo và cửa sổ họp; ghi xuống cài đặt sau khi kéo/đổi cỡ một lúc.
+    layout: erp_assistant::layout::WindowLayout,
+    layout_save_at: Option<Instant>,
     /// Khung tự nới ra khi mở trang xử lý lúc đang nhỏ (cửa sổ làm việc lớn, mục 4c): (chỗ + cỡ cũ, chỗ + cỡ đã nới). Đóng trang thì về như
     /// cũ nếu người dùng chưa đụng vào cửa sổ. Trong lúc nới không ghi nhớ chỗ/cỡ.
     grew_for_case: Option<(Rect, Rect)>,
@@ -200,7 +198,7 @@ struct App {
     meeting_dying: Vec<(MeetingWindow, Instant)>,
     meeting_probe: erp_assistant::meeting::Probe,
     meeting_probe_deadline: Option<Instant>,
-    /// Trang chat (khung / cửa sổ tách) đang báo có cuộc gọi hoặc họp diễn ra (`call: active`): link họp từ ngoài không mở cửa sổ họp thứ hai.
+    /// Trang chat của khung đang báo có cuộc gọi hoặc họp diễn ra (`call: active`): link họp từ ngoài không mở cửa sổ họp thứ hai.
     chat_calls: Vec<Remote>,
     /// Cửa sổ vừa được app đưa lên trước: (cửa sổ, số lần đã đưa lại, giờ kiểm tra tiếp), xem `zorder`.
     raise: Option<(isize, u8, Instant)>,
@@ -216,7 +214,6 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Chat => DragPeer::Chat,
         Remote::Work(serial) | Remote::Page(serial) => DragPeer::Work(serial),
         Remote::Case => DragPeer::Case,
-        Remote::Pane(tab) => DragPeer::Pane(tab),
         // Trang họp không bao giờ là nguồn/đích kéo tài liệu (`on_meeting_remote` bỏ tin `doc-drag`); giá trị này không dùng tới.
         Remote::Meeting => DragPeer::Chat,
     }
@@ -273,12 +270,13 @@ impl App {
                 let next = chat_path(&ChatTarget::tab(self.panel.tab.chat().unwrap_or(ChatTab::Internal)));
                 self.core.send(Command::ChatSession { next });
             }
-            self.load_all_panes();
         }
         self.was_linked = snapshot.linked;
         let total = snapshot.badge_total;
         if let Some(bubble) = &self.bubble {
             bubble.set_unread(total as u64);
+            // Cài đặt "luôn nằm trên" của biểu tượng nổi đổi: có hiệu lực ngay.
+            bubble.set_topmost(snapshot.bubble_always_on_top);
         }
         // Rung khi tổng chưa đọc tăng vì tin mới (không khi đang xem đúng tab đó, tối đa 1 lần/3 giây, tôn trọng tắt hiệu ứng của Windows).
         let counts = Counts {
@@ -317,19 +315,9 @@ impl App {
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
                 let maximized = window.mode() == WindowMode::Maximized;
-                let mut payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
-                // Khu đang tách ra cửa sổ riêng: thanh điều hướng đánh dấu, bấm thì đưa cửa sổ đó lên (mục 5l).
-                let detached: Vec<Tab> = self.pane_layout.detached.iter().map(|entry| entry.tab).collect();
-                payload["panel"]["detached"] = serde_json::json!(detached);
-                // Cửa sổ tách nào đang "Luôn nằm trên" (nút ghim của thanh tiêu đề đúng trạng thái kể cả khi đổi bằng menu chuột phải).
-                let pinned: Vec<Tab> = self.panes.iter().filter(|pane| pane.is_pinned()).map(|pane| pane.tab).collect();
-                payload["panel"]["panesPinned"] = serde_json::json!(pinned);
-                // Cửa sổ tách nào đang phóng to (nút giữa của bộ ba hiện "Khôi phục").
-                let zoomed: Vec<Tab> = self.panes.iter().filter(|pane| pane.mode() == WindowMode::Maximized).map(|pane| pane.tab).collect();
-                payload["panel"]["panesMaximized"] = serde_json::json!(zoomed);
+                let payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
                 let json = payload.to_string();
                 window.push(&json);
-                self.push_panes(&json);
             }
         }
         self.update_chat_focus();
@@ -342,7 +330,7 @@ impl App {
         let focused = match &self.panel_window {
             Some(window) => window.is_visible() && self.panel.chat_shown(&view) && winsys::foreground_root() == window.hwnd(),
             None => false,
-        } || self.pane_focused();
+        };
         if focused != self.chat_focused {
             self.chat_focused = focused;
             self.core.send(Command::ChatFocus(focused));
@@ -362,8 +350,7 @@ impl App {
         self.placing = false;
     }
 
-    /// Các trang từ xa đang có (đã tạo) có thể nhận tin `doc-drag`: chat, trang chi tiết của mọi cửa sổ công việc, trang xử lý của khung, và
-    /// trang chat của mọi cửa sổ tách đang mở.
+    /// Các trang từ xa đang có (đã tạo) có thể nhận tin `doc-drag`: chat, trang chi tiết của mọi cửa sổ công việc và trang xử lý của khung.
     fn drag_peers(&self) -> Vec<(DragPeer, &wry::WebView)> {
         let mut peers = Vec::new();
         if let Some(window) = &self.panel_window {
@@ -372,11 +359,6 @@ impl App {
             }
             if let Some(view) = window.case_webview().filter(|_| window.case_ready()) {
                 peers.push((DragPeer::Case, view));
-            }
-        }
-        for pane in &self.panes {
-            if let Some(view) = pane.content().filter(|_| pane.is_ready()) {
-                peers.push((DragPeer::Pane(pane.tab), view));
             }
         }
         peers.extend(self.work_drag_peers());
@@ -401,7 +383,7 @@ impl App {
         }
     }
 
-    /// Một trang báo đang kéo/thôi kéo tài liệu Workspace: chuyển cho MỌI trang khác (chat, chi tiết, trang xử lý, cửa sổ tách; trang nguồn
+    /// Một trang báo đang kéo/thôi kéo tài liệu Workspace: chuyển cho MỌI trang khác (chat, chi tiết, trang xử lý; trang nguồn
     /// tự có dữ liệu kéo của chính nó). Cần khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView riêng (hai trang, hai cửa sổ); nếu
     /// nó đưa qua được thì tin này chỉ thừa, vô hại. Tin tới trong handler `WebMessageReceived` trên luồng giao diện của app rồi đi qua
     /// `EventLoopProxy`: vòng lặp kéo thả (OLE `DoDragDrop`) chạy trong tiến trình trình duyệt của WebView2, không chặn vòng lặp của app.
@@ -411,7 +393,7 @@ impl App {
         self.post_doc_drag(Some(peer), &message);
     }
 
-    /// Một trang/cửa sổ bị ẩn giữa lượt kéo: báo kết thúc cho mọi trang (khung ẩn: luôn; một cửa sổ tách ẩn: chỉ khi nó là nguồn).
+    /// Một trang/cửa sổ bị ẩn giữa lượt kéo: báo kết thúc cho mọi trang (khung ẩn: luôn; một cửa sổ công việc ẩn: chỉ khi nó là nguồn).
     fn end_doc_drag(&mut self, hidden: Option<DragPeer>) {
         let message = match hidden {
             None => self.doc_drag.clear(),
@@ -488,7 +470,7 @@ impl App {
         let settings = self.core.settings();
         let rect = restore(settings.bubble.as_ref(), &monitors).unwrap_or(Rect::new(100, 100, 56, 56));
         let scale = erp_assistant::geometry::monitor_at(&monitors, rect.center().0, rect.center().1).map(|m| m.scale).unwrap_or(1.0);
-        match Bubble::create(self.proxy.clone(), rect, scale) {
+        match Bubble::create(self.proxy.clone(), rect, scale, settings.bubble_always_on_top) {
             Ok(bubble) => self.bubble = Some(bubble),
             Err(error) => log::warn(&format!("không tạo được biểu tượng nổi (dùng khay): {error}")),
         }
@@ -965,11 +947,11 @@ impl App {
             }
             // Nút Đóng (X): ẩn khung vào khay, app vẫn chạy (thoát hẳn chỉ ở menu "Thoát trợ lý").
             UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
-            // Khu đã tách: đưa cửa sổ riêng lên thay vì đổi tab của khung.
-            UiCommand::Tab(tab) if self.focus_pane_if_detached(target, tab) => {}
-            UiCommand::Tab(tab) => self.panel_event(target, PanelEvent::SelectTab(tab)),
-            UiCommand::Detach { tab, at } => self.detach(target, tab, at),
-            UiCommand::Attach(tab) => self.attach(target, tab),
+            // Bấm chọn một tab của khung (kể cả tab đang chọn): đổi tab, rồi (theo cài đặt) thu nhỏ các cửa sổ chi tiết công việc/thông báo đang mở.
+            UiCommand::Tab(tab) => {
+                self.panel_event(target, PanelEvent::SelectTab(tab));
+                self.minimize_work_windows_on_tab_switch();
+            }
             UiCommand::Minimize => self.minimize_panel(),
             UiCommand::Pin(pinned) => {
                 self.panel_event(target, PanelEvent::Pin(pinned));
@@ -1003,12 +985,14 @@ impl App {
             UiCommand::DismissUpdated => self.core.send(Command::DismissUpdated),
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
+            UiCommand::SetWorkWindowsOnTabSwitch(value) => self.core.send(Command::SetWorkWindowsOnTabSwitch(value)),
+            UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
-            // Bấm phải một mục ở thanh điều hướng: menu chuột phải (Mở, Tách/Gộp, Mở trên trình duyệt, Đánh dấu đã đọc…).
+            // Bấm phải một mục ở thanh điều hướng: menu chuột phải (Mở, Mở trên trình duyệt, Đánh dấu đã đọc).
             UiCommand::NavMenu { tab, at } => self.open_nav_menu(target, tab, at),
-            // Chỉ có nghĩa với cửa sổ tách / trang menu (đi qua `on_pane_ui`, `on_menu_ui`).
-            UiCommand::PaneMenu { .. } | UiCommand::MenuPick(_) | UiCommand::MenuClose => {}
+            // Chỉ có nghĩa với trang menu (đi qua `on_menu_ui`).
+            UiCommand::MenuPick(_) | UiCommand::MenuClose => {}
         }
     }
 
@@ -1039,9 +1023,10 @@ impl App {
                 }
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
-                // Trang chi tiết công việc mở ở cửa sổ làm việc lớn (từ thông báo) kéo một tài liệu: chuyển cho cửa sổ tách/chat.
+                // Trang chi tiết công việc mở ở cửa sổ làm việc lớn (từ thông báo) kéo một tài liệu: chuyển cho chat.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Case, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Case, level, &message),
+                Some(BridgeMessage::OpenInWindow { .. }) => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
                 // `unread`/`active` chỉ có nghĩa với trang chat.
                 _ => {}
             },
@@ -1066,10 +1051,6 @@ impl App {
     }
 
     fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
-        if let Remote::Pane(tab) = kind {
-            self.on_pane_remote(target, tab, request);
-            return;
-        }
         if kind == Remote::Meeting {
             self.on_meeting_remote(target, request);
             return;
@@ -1079,7 +1060,7 @@ impl App {
             return;
         }
         if let Remote::Work(serial) | Remote::Page(serial) = kind {
-            self.on_work_remote(target, serial, request);
+            self.on_work_remote(target, kind, serial, request);
             return;
         }
         match request {
@@ -1104,10 +1085,9 @@ impl App {
                                 just_ready = true;
                             }
                         }
-                        // Khung vừa đăng nhập lại: các cửa sổ tách, cửa sổ họp và cửa sổ công việc đang chờ phiên (chung cookie) nạp lại; trang chat
+                        // Khung vừa đăng nhập lại: cửa sổ họp và cửa sổ công việc/thông báo đang chờ phiên (chung cookie) nạp lại; trang chat
                         // mới sẵn sàng được báo công việc nào đang có cửa sổ riêng (biểu tượng ở dòng cuộc chat).
                         if just_ready {
-                            self.reload_waiting_panes();
                             self.reload_waiting_meeting();
                             self.reload_waiting_works();
                             self.push_work_windows();
@@ -1120,7 +1100,6 @@ impl App {
                         if !available && self.panel.tab == Tab::Assistant {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
-                        self.on_assistant_available(target, available);
                         self.refresh();
                         return;
                     }
@@ -1243,12 +1222,12 @@ impl App {
         }
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
-        [self.save_size_at, self.keep_visible_at, chat, case, self.pane_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
+        [self.save_size_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
     }
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         self.step_anim();
-        self.pane_timers();
+        self.layout_timers();
         self.meeting_timers();
         self.work_timers();
         self.raise_timer();
@@ -1327,7 +1306,7 @@ pub fn run() {
     let dir = toast::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     log::init(dir.join("assistant.log"));
-    // Một nhóm trên thanh tác vụ cho khung và các cửa sổ tách (cùng ID với shortcut Start Menu).
+    // Một nhóm trên thanh tác vụ cho khung và các cửa sổ công việc/họp (cùng ID với shortcut Start Menu).
     winsys::set_app_id(APP_ID);
     let version = winsys::windows_version();
     log::info(&format!("khởi động {APP_VERSION} trên {}", version.label()));
@@ -1452,7 +1431,7 @@ pub fn run() {
     // Giữ khoá tự chạy khớp với cài đặt của người dùng.
     let _ = autostart::set(core.snapshot().autostart);
     let pinned = core.settings().pinned;
-    let core_panes = core.settings().panes;
+    let core_layout = core.settings().windows;
 
     let tray_menu = Menu::new();
     let tray_menus = TrayMenus {
@@ -1524,9 +1503,8 @@ pub fn run() {
         anim: None,
         doc_drag: DocDrag::default(),
         hook: HWINEVENTHOOK::default(),
-        panes: Vec::new(),
-        pane_layout: core_panes,
-        panes_save_at: None,
+        layout: core_layout,
+        layout_save_at: None,
         grew_for_case: None,
         panel_placed: false,
         menu: None,
@@ -1580,10 +1558,6 @@ pub fn run() {
                     state.core.send(Command::Link);
                     state.panel_event(target, PanelEvent::Show(Some(Tab::Notification)));
                 }
-                // Mở lại các cửa sổ tách đang mở ở lần chạy trước (nhớ cách bố trí, mục 5l).
-                if matches!(state.runtime, RuntimeState::Ready(_)) && state.core.is_linked() {
-                    state.restore_panes(target);
-                }
                 // Mở bằng `svnerp-assistant://meet?code=<mã>` (nút "Mở trong trợ lý" của trang họp): cửa sổ họp riêng.
                 if let (StartupAction::Meeting { code }, false) = (&action, silent) {
                     state.open_meeting(target, code);
@@ -1609,9 +1583,6 @@ pub fn run() {
                     return;
                 }
                 if !is_panel {
-                    if let Some(index) = state.pane_of_window(window_id) {
-                        state.on_pane_window(index, event);
-                    }
                     return;
                 }
                 match event {
@@ -1638,12 +1609,8 @@ pub fn run() {
             }
             Event::UserEvent(user) => match user {
                 UserEvent::Changed => state.refresh(),
-                UserEvent::ShowPanel(Some(tab)) if state.focus_pane_if_detached(target, tab) => {}
                 UserEvent::ShowPanel(tab) => state.panel_event(target, PanelEvent::Show(tab)),
-                // Khu chat đã tách: mở đúng đoạn ở cửa sổ riêng (mục 5l).
-                UserEvent::OpenChat(chat_target) if state.open_chat_in_pane(target, &chat_target) => {}
                 UserEvent::OpenChat(chat_target) => state.panel_event(target, PanelEvent::OpenChat(chat_target)),
-                UserEvent::PaneUi(tab, command) => state.on_pane_ui(target, tab, command, control_flow),
                 UserEvent::MenuUi(command) => state.on_menu_ui(target, command, control_flow),
                 UserEvent::MeetingUi(command) => state.on_meeting_ui(command),
                 UserEvent::WorkUi(serial, command) => state.on_work_ui(serial, command),
@@ -1714,7 +1681,6 @@ pub fn run() {
                     if let Some(window) = &mut state.panel_window {
                         window.chat_reset();
                     }
-                    state.reset_panes();
                     state.reset_meeting();
                     // Tài khoản đổi/gỡ: đóng cửa sổ công việc của tài khoản cũ.
                     state.reset_works();
@@ -1760,10 +1726,9 @@ pub fn run() {
         if *control_flow == ControlFlow::Exit {
             if let Some(mut state) = app.take() {
                 state.flush_size();
-                if state.panes_save_at.is_some() {
-                    state.save_panes();
+                if state.layout_save_at.is_some() {
+                    state.save_layout();
                 }
-                state.panes.clear();
                 state.meeting = None;
                 state.meeting_dying.clear();
                 state.works.clear();

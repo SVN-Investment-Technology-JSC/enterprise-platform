@@ -215,3 +215,21 @@ describe('Công việc của tôi: ba số liệu đầu trang là tab lọc', (
     expect(document.activeElement).toBe(button);
   });
 });
+
+
+describe('Công việc của tôi: việc không giao cho tôi (quyền xem tất cả công việc của dự án)', () => {
+  it('hiện nhãn "Không giao cho tôi" ở việc xem nhờ quyền, việc của tôi thì không có nhãn', async () => {
+    loadGroupItems.mockImplementation(async () => {
+      const items = [
+        entry(workItem('cua-toi'), 'later'),
+        { ...entry(workItem('khong-giao'), 'later'), notAssignedToMe: true },
+      ];
+      return { items, total: items.length, page: 1, pageSize: 20 };
+    });
+    await renderView();
+    // Như ca "quá hạn": ít nhóm nên nhóm tự mở sẵn khi có tab lọc.
+    fireEvent.click(chip(/quá hạn/));
+    expect(await screen.findByText('Việc khong-giao')).toBeTruthy();
+    expect(screen.getAllByText('Không giao cho tôi')).toHaveLength(1);
+  });
+});

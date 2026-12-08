@@ -1,5 +1,5 @@
 //! Nối cửa sổ họp riêng (`meeting.rs`, mục 5n) vào vòng lặp chính: mở/đưa lên/thay cuộc họp, đóng có hỏi xác nhận khi đang họp, nhớ chỗ/cỡ,
-//! hết phiên thì nạp lại, nhật ký. Tách khỏi `tray.rs` như `tray_panes.rs`; quyết định thuần nằm ở `erp_assistant::meeting`.
+//! hết phiên thì nạp lại, nhật ký. Tách khỏi `tray.rs` như `tray_work.rs`; quyết định thuần nằm ở `erp_assistant::meeting`.
 //!
 //! Luồng mặc định của web trong trợ lý là vào họp NGAY TRONG khung chat (chế độ `embedded`); cửa sổ này dành cho link họp từ NGOÀI khung chat
 //! (dòng/toast thông báo, `svnerp-assistant://meet?...`, link ERP mà trang chat chuyển cho app) và cho tin cầu nối `{type:'meeting', code}`.
@@ -26,7 +26,7 @@ impl App {
         self.meeting.as_ref().is_some_and(|window| window.id() == id)
     }
 
-    /// Chat/cửa sổ tách đang có cuộc gọi hoặc họp đang diễn ra (trang báo `call: active`): họp trong khung chat (chế độ `embedded`) KHÔNG mở thêm
+    /// Chat của khung đang có cuộc gọi hoặc họp đang diễn ra (trang báo `call: active`): họp trong khung chat (chế độ `embedded`) KHÔNG mở thêm
     /// cửa sổ họp thứ hai.
     pub(super) fn note_call(&mut self, from: Remote, state: CallBridgeState) {
         match state {
@@ -92,7 +92,7 @@ impl App {
             return;
         }
         let monitors = self.monitors();
-        let Some(rect) = self.pane_layout.meeting_rect(&monitors) else {
+        let Some(rect) = self.layout.meeting_rect(&monitors) else {
             self.meeting_in_browser(code);
             return;
         };
@@ -107,7 +107,7 @@ impl App {
             }
         };
         window.show();
-        if self.pane_layout.meeting_maximized {
+        if self.layout.meeting_maximized {
             window.maximize();
         }
         window.load(code);
@@ -189,12 +189,12 @@ impl App {
         self.meeting_probe.cancel();
         self.meeting_probe_deadline = None;
         if window.mode().is_normal() {
-            self.pane_layout.remember_meeting(window.rect(), &self.monitors());
+            self.layout.remember_meeting(window.rect(), &self.monitors());
         }
         log::info(&meeting::log_line(&format!("{what} (đang {}, vùng {})", window.mode().label(), super::rect_label(window.rect())), &window.code));
         window.hide_and_blank();
         self.meeting_dying.push((window, Instant::now() + Duration::from_millis(meeting::LINGER_MS)));
-        self.save_panes();
+        self.save_layout();
         self.refresh();
     }
 
@@ -267,8 +267,8 @@ impl App {
         let Some(change) = window.mode_changed() else { return };
         log::info(&meeting::log_line(&format!("{} (vùng {})", change.label(), super::rect_label(window.rect())), &window.code));
         if let Some(zoomed) = zoom_to_remember(change) {
-            self.pane_layout.meeting_maximized = zoomed;
-            self.panes_save_at = Some(Instant::now() + Duration::from_millis(800));
+            self.layout.meeting_maximized = zoomed;
+            self.schedule_save_layout();
         }
         if matches!(change, ModeChange::Maximized | ModeChange::Restored) {
             self.push_meeting_state();
@@ -281,8 +281,8 @@ impl App {
         if !window.mode().is_normal() {
             return;
         }
-        self.pane_layout.remember_meeting(window.rect(), &self.monitors());
-        self.panes_save_at = Some(Instant::now() + Duration::from_millis(800));
+        self.layout.remember_meeting(window.rect(), &self.monitors());
+        self.schedule_save_layout();
     }
 
     /// Tin/việc của trang họp.
@@ -290,6 +290,7 @@ impl App {
         match request {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Meeting, level, &message),
+                Some(BridgeMessage::OpenInWindow { .. }) => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
                 Some(BridgeMessage::SessionExpired) => self.meeting_session_expired(),
                 Some(BridgeMessage::OpenExternal(url)) => self.open_external(url),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),

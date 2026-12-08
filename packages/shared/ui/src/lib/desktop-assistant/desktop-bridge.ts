@@ -33,6 +33,12 @@ export type DesktopBridgeOutbound =
       readonly visible: boolean;
     }
   | { readonly type: 'open-external'; readonly url: string }
+  /**
+   * Trang chi tiết công việc (5k): chuyển TIẾP chính cửa sổ này sang trang ERP `url` (đường dẫn tương đối cùng gốc, vd. trang dự án
+   * `/modules/workspace?project=<id>#projects/project/<id>`); app nạp trang vào cùng cửa sổ và có nút Quay lại ở thanh tiêu đề. Khác `open-external`
+   * (mở cửa sổ riêng / trình duyệt). App cũ chưa biết tin này thì bỏ qua.
+   */
+  | { readonly type: 'open-in-window'; readonly url: string }
   | { readonly type: 'session-expired' }
   /** Trang xử lý hồ sơ (5f): người dùng vừa duyệt/từ chối/trả về… xong; app quay về danh sách và đánh dấu thông báo đã xử lý. */
   | { readonly type: 'case-done'; readonly instanceId: string; readonly action: string }
@@ -95,6 +101,15 @@ export function getDesktopHost(win: Window | undefined = typeof window === 'unde
   return webview && typeof webview.postMessage === 'function' && typeof webview.addEventListener === 'function'
     ? (webview as DesktopHost)
     : undefined;
+}
+
+/**
+ * App trợ lý có hỗ trợ khả năng `cap` không: app mới đặt `window.__ASSISTANT_CAPS` (mảng chuỗi, vd `['open-in-window']`) trong script khởi tạo
+ * của mọi trang từ xa. Thiếu / sai kiểu / không có `window` (SSR) → `false`, nên app cũ luôn nhận đường dự phòng.
+ */
+export function hostSupports(cap: string, win: Window | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+  const caps = (win as (Window & { __ASSISTANT_CAPS?: unknown }) | undefined)?.__ASSISTANT_CAPS;
+  return Array.isArray(caps) && caps.includes(cap);
 }
 
 /**

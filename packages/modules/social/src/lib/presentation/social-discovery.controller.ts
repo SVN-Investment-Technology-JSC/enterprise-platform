@@ -1,6 +1,7 @@
 import { Controller, Get, HttpCode, Param, Query, Req } from '@nestjs/common';
 import { HttpException } from '@nestjs/common';
 import { SocialBirthdayService } from '../application/social-birthday.service.js';
+import { SocialDirectoryService } from '../application/social-directory.service.js';
 import { SocialProfileService } from '../application/social-profile.service.js';
 import { SocialRealtimeAccessService } from '../application/social-realtime-access.service.js';
 import { SocialSearchService } from '../application/social-search.service.js';
@@ -23,6 +24,7 @@ export class SocialDiscoveryController {
     private readonly birthdays: SocialBirthdayService,
     private readonly search: SocialSearchService,
     private readonly realtimeAccess: SocialRealtimeAccessService,
+    private readonly directory: SocialDirectoryService,
   ) {}
 
   @Get('people/:userId/profile')
@@ -39,6 +41,12 @@ export class SocialDiscoveryController {
   @Get('birthdays/upcoming')
   upcomingBirthdays(@Req() request: SocialRequest, @Query('months') months?: string, @Query('q') q?: string) {
     return this.execute(() => this.birthdays.upcoming(this.actor(request), { months: numberOf(months), q }));
+  }
+
+  /** Danh bạ nhân viên: cả danh sách một lần (đã sắp theo tên), phía client lọc/tìm. Bọc trong `data` như hợp đồng `SocialDirectoryResponse`. */
+  @Get('directory')
+  async listDirectory(@Req() request: SocialRequest) {
+    return { data: await this.execute(() => this.directory.directory(this.actor(request))) };
   }
 
   @Get('search')

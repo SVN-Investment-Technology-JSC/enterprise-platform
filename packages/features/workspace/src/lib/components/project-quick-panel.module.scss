@@ -716,6 +716,10 @@ $fab-clearance: 84px;
   gap: 4px;
   margin-left: auto;
   min-height: 32px;
+  /* Hai nút liền nhau (Mở dự án, Mở trong trang dự án): chỉ nút đầu đẩy sang phải. */
+  & + & {
+    margin-left: 12px;
+  }
 }
 
 .memberList {

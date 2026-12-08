@@ -117,7 +117,7 @@ export function ThreadSearch({
         <Search aria-hidden="true" />
         <input
           ref={input}
-          type="search"
+          type="text"
           value={text}
           maxLength={100}
           placeholder="Tìm tin nhắn trong cuộc trò chuyện"
@@ -127,10 +127,26 @@ export function ThreadSearch({
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
-              onClose();
+              // Có chữ thì Esc xoá chữ trước; ô trống mới đóng.
+              if (text) setText('');
+              else onClose();
             }
           }}
         />
+        {text ? (
+          <button
+            type="button"
+            className={styles.pickerSearchClear}
+            aria-label="Xoá tìm kiếm"
+            title="Xoá tìm kiếm"
+            onClick={() => {
+              setText('');
+              input.current?.focus();
+            }}
+          >
+            <X aria-hidden="true" />
+          </button>
+        ) : null}
         <button type="button" className={styles.iconButton} aria-label="Đóng tìm kiếm" title="Đóng" onClick={onClose}>
           <X aria-hidden="true" />
         </button>

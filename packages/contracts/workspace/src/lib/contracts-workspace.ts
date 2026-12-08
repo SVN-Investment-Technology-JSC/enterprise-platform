@@ -51,7 +51,19 @@ export const PROJECT_PERMISSIONS = [
   'project.update_status',
   'project.manage_members',
 ] as const;
-export type ProjectPermission = (typeof PROJECT_PERMISSIONS)[number];
+/**
+ * Quyền TUỲ CHỌN của vai trò dự án: mặc định tắt ở mọi vai (kể cả chủ nhiệm), chỉ có khi quản trị tick vào vai.
+ * Tách khỏi `PROJECT_PERMISSIONS` để chủ nhiệm ("giữ đủ quyền") và các dự án hiện có KHÔNG tự đổi hành vi.
+ *
+ * `work_item.view_all_items`: thành viên giữ vai này thấy MỌI công việc (mọi cấp, kể cả việc không giao cho mình) của dự án trong
+ * "Công việc của tôi" (kèm nhãn "Không giao cho tôi"), mở xem chi tiết được và có mặt ở kênh trao đổi của chúng. Chỉ XEM: không
+ * tự có quyền sửa, xoá hay đổi trạng thái.
+ */
+export const PROJECT_OPTIONAL_PERMISSIONS = ['work_item.view_all_items'] as const;
+export type ProjectOptionalPermission = (typeof PROJECT_OPTIONAL_PERMISSIONS)[number];
+/** Mọi quyền cấu hình được ở một vai trò dự án (nền + tuỳ chọn), theo thứ tự hiển thị. */
+export const ALL_PROJECT_PERMISSIONS = [...PROJECT_PERMISSIONS, ...PROJECT_OPTIONAL_PERMISSIONS] as const;
+export type ProjectPermission = (typeof ALL_PROJECT_PERMISSIONS)[number];
 
 /** Nhãn tiếng Việt của từng quyền, dùng chung cho giao diện và thông báo lỗi. */
 export const PROJECT_PERMISSION_LABELS: Readonly<Record<ProjectPermission, string>> = {
@@ -63,6 +75,7 @@ export const PROJECT_PERMISSION_LABELS: Readonly<Record<ProjectPermission, strin
   'work_item.delete': 'Có thể xoá công việc',
   'project.update_status': 'Có thể cập nhật trạng thái dự án',
   'project.manage_members': 'Quản lý thành viên dự án',
+  'work_item.view_all_items': 'Xem tất cả công việc của dự án',
 };
 
 /** Quyền mặc định của bốn vai hệ thống, giữ đúng hành vi trước khi có cấu hình. */
@@ -2024,6 +2037,53 @@ export interface ChatInboxProject {
   readonly name: string;
 }
 
+/**
+ * Hộp thư GOM THEO DỰ ÁN (tab "Dự án & Công việc" của khung chat): MỘT dòng cho mỗi dự án, các kênh của công việc con và "Trao đổi chung" nằm
+ * trong dòng đó. `GET chat-inbox/groups?page=1&limit=20&q=...&filter=unread&projectId=...` (chỉ THÊM; `chat-inbox` cũ không đổi). Cùng phạm vi thành
+ * viên dự án, cùng luật ẩn/xoá phía mình, cùng tìm kiếm/lọc với `chat-inbox?page=`: dự án chỉ có mặt khi có ít nhất một kênh khớp, và `items`/`general`
+ * chỉ gồm kênh khớp. Phân trang theo DỰ ÁN (không theo kênh) nên kênh của một dự án không bị cắt đôi giữa hai trang.
+ */
+export interface ChatInboxGroup {
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  /** Tin mới nhất của mọi kênh trong dự án (khoá sắp xếp dự án), và kênh chứa tin đó để hiện "CV005: ...". */
+  readonly lastMessageAt: string;
+  readonly lastMessage: ChatInboxItem['lastMessage'];
+  readonly lastChannel: {
+    readonly kind: 'work_item' | 'project';
+    readonly workItemId: string;
+    readonly workItemCode: string;
+    readonly workItemTitle: string;
+  };
+  /** Tổng chưa đọc: kênh bình thường tính hết số tin chưa đọc, kênh đang tắt thông báo chỉ tính tin nhắc đích danh (cùng luật chấm đỏ). */
+  readonly unread: number;
+  readonly unreadMentions: number;
+  /** Có kênh được người dùng tự đánh dấu chưa đọc. */
+  readonly markedUnread: boolean;
+  /** Mọi kênh của dự án đều đang tắt thông báo. */
+  readonly muted: boolean;
+  /** Ghim mới nhất của một kênh trong dự án; dự án có kênh ghim đứng trên cùng. null là không ghim. */
+  readonly pinnedAt: string | null;
+  /** Số kênh khớp (công việc + chung). */
+  readonly channelCount: number;
+  /** Kênh "Trao đổi chung" của dự án (`kind: 'project'`), null nếu chưa có hoặc không khớp. */
+  readonly general: ChatInboxItem | null;
+  /** Kênh của các công việc, ghim trước rồi mới nhất trước. */
+  readonly items: readonly ChatInboxItem[];
+}
+
+export interface ChatInboxGroupPage {
+  readonly groups: readonly ChatInboxGroup[];
+  readonly hasMore: boolean;
+  /** Tổng số DỰ ÁN khớp, và tổng số kênh khớp. */
+  readonly total: number;
+  readonly channelTotal: number;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly pageSize: number;
+}
+
 /** Tổng chưa đọc của hộp thư: gộp vào chấm đỏ của biểu tượng chat nội bộ. */
 export interface ChatInboxUnread {
   /** Tổng số tin chưa đọc ở mọi kênh công việc có liên quan. */
@@ -2493,6 +2553,11 @@ export interface MyWorkItem {
   readonly bucket: MyWorkBucket;
   readonly projectCode: string;
   readonly projectName: string;
+  /**
+   * `true` khi việc này KHÔNG giao cho tôi mà hiện vì vai trò của tôi trong dự án có quyền `work_item.view_all_items`. Vắng
+   * (server cũ, hoặc việc của chính tôi) là việc của tôi. Việc loại này không tính vào số liệu và nhắc việc của tôi.
+   */
+  readonly notAssignedToMe?: boolean;
 }
 
 /** Sự kiện hôm nay mà tôi có mặt và chưa từ chối. */

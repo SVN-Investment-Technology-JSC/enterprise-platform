@@ -28,7 +28,7 @@ const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, SetTimer, WM_TIMER, GetWindowLongPtrW, GetWindowRect, LoadCursorW, RegisterClassExW, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, UpdateLayeredWindow, GWLP_USERDATA, GWL_EXSTYLE, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
+    SetWindowPos, ShowWindow, UpdateLayeredWindow, GWLP_USERDATA, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -63,6 +63,8 @@ struct State {
     image: Option<Image>,
     /// Đang rung: thời điểm bắt đầu (vẽ lại mỗi ~16ms bằng WM_TIMER tới khi xong, rồi tắt hẳn bộ đếm).
     shake_started: Option<std::time::Instant>,
+    /// Cài đặt "luôn nằm trên các cửa sổ khác" (mặc định bật): bật thì biểu tượng là cửa sổ `WS_EX_TOPMOST`, tắt thì là cửa sổ thường.
+    topmost: bool,
 }
 
 const SHAKE_TIMER: usize = 1;
@@ -319,7 +321,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, message: u32, wparam: WPARAM, lpar
 }
 
 impl Bubble {
-    pub fn create(proxy: EventLoopProxy<UserEvent>, at: Rect, scale: f64) -> Result<Bubble, String> {
+    pub fn create(proxy: EventLoopProxy<UserEvent>, at: Rect, scale: f64, topmost: bool) -> Result<Bubble, String> {
         unsafe {
             let instance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
             let class = WNDCLASSEXW {
@@ -334,7 +336,7 @@ impl Bubble {
             RegisterClassExW(&class);
             let size = bubble_size(scale);
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                if topmost { WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE } else { WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE },
                 w!("SVNERPAssistantBubble"),
                 w!("SVN ERP"),
                 WS_POPUP,
@@ -348,7 +350,7 @@ impl Bubble {
                 None,
             )
             .map_err(|e| e.to_string())?;
-            let state = Box::new(RefCell::new(State { proxy, unread: 0, hover: false, tracking: false, scale, drag: None, layered: true, image: None, shake_started: None }));
+            let state = Box::new(RefCell::new(State { proxy, unread: 0, hover: false, tracking: false, scale, drag: None, layered: true, image: None, shake_started: None, topmost }));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*state as *const RefCell<State> as isize);
             let bubble = Bubble { hwnd, state };
             redraw(hwnd, &bubble.state);
@@ -378,13 +380,21 @@ impl Bubble {
         }
     }
 
-    /// Đặt chỗ (và cỡ theo DPI của màn hình đích), giữ luôn trên cùng.
+    fn is_topmost(&self) -> bool {
+        self.state.try_borrow().map(|s| s.topmost).unwrap_or(true)
+    }
+
+    /// Đặt chỗ (và cỡ theo DPI của màn hình đích); luôn trên cùng chỉ khi cài đặt bật, không thì giữ nguyên thứ tự chồng hiện tại.
     pub fn place(&self, rect: Rect, scale: f64) {
         if let Ok(mut s) = self.state.try_borrow_mut() {
             s.scale = scale;
         }
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), rect.x, rect.y, rect.w, rect.h, SWP_NOACTIVATE);
+            if self.is_topmost() {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), rect.x, rect.y, rect.w, rect.h, SWP_NOACTIVATE);
+            } else {
+                let _ = SetWindowPos(self.hwnd, None, rect.x, rect.y, rect.w, rect.h, SWP_NOACTIVATE | SWP_NOZORDER);
+            }
         }
         redraw(self.hwnd, &self.state);
         unsafe {
@@ -408,11 +418,28 @@ impl Bubble {
         }
     }
 
-    /// Đưa lại lên trên cùng (sau khi ứng dụng toàn màn hình hay cửa sổ "luôn trên" khác chen lên).
+    /// Đưa lại lên trên cùng (sau khi ứng dụng toàn màn hình hay cửa sổ "luôn trên" khác chen lên). Chỉ khi cài đặt "luôn nằm trên" đang bật:
+    /// còn không biểu tượng là cửa sổ thường, nằm ở đâu theo thứ tự chồng của Windows.
     pub fn raise(&self) {
+        if !self.is_topmost() {
+            return;
+        }
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE);
         }
+    }
+
+    /// Bật/tắt "luôn nằm trên" ngay (không cần chạy lại app). `true` nếu có đổi.
+    pub fn set_topmost(&self, on: bool) -> bool {
+        match self.state.try_borrow_mut() {
+            Ok(mut s) if s.topmost != on => s.topmost = on,
+            _ => return false,
+        }
+        unsafe {
+            let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            let _ = SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE);
+        }
+        true
     }
 }
 
