@@ -1,6 +1,8 @@
 'use client';
 
 import {
+  ALL_PROJECT_PERMISSIONS,
+  PROJECT_OPTIONAL_PERMISSIONS,
   PROJECT_PERMISSION_LABELS,
   PROJECT_PERMISSIONS,
   type ProjectPermission,
@@ -220,7 +222,7 @@ function RoleFormDialog({
     try {
       await onSave(
         name.trim(),
-        PROJECT_PERMISSIONS.filter((permission) => permissions.has(permission)),
+        ALL_PROJECT_PERMISSIONS.filter((permission) => permissions.has(permission)),
       );
       onClose();
     } catch (cause) {
@@ -256,10 +258,11 @@ function RoleFormDialog({
             <Lock size={12} /> Chủ nhiệm luôn giữ đủ mọi quyền.
           </p>
         ) : null}
-        {PROJECT_PERMISSIONS.map((permission) => (
+        {ALL_PROJECT_PERMISSIONS.map((permission) => (
           <label key={permission} className={styles.permissionOption}>
             <Checkbox
-              checked={locked || permissions.has(permission)}
+              // Chủ nhiệm giữ đủ quyền NỀN; quyền tuỳ chọn mặc định tắt kể cả với chủ nhiệm.
+              checked={locked ? (PROJECT_PERMISSIONS as readonly string[]).includes(permission) : permissions.has(permission)}
               disabled={locked}
               onCheckedChange={() =>
                 setPermissions((current) => {
@@ -270,7 +273,15 @@ function RoleFormDialog({
                 })
               }
             />
-            {PROJECT_PERMISSION_LABELS[permission]}
+            <span>
+              {PROJECT_PERMISSION_LABELS[permission]}
+              {PROJECT_OPTIONAL_PERMISSIONS.includes(permission as never) ? (
+                <small className={styles.muted}>
+                  {' '}
+                  Chỉ để xem, mặc định tắt: hiện cả việc không giao cho mình ở Công việc của tôi và được trao đổi ở các việc của dự án.
+                </small>
+              ) : null}
+            </span>
           </label>
         ))}
       </fieldset>
@@ -307,7 +318,7 @@ function RolePermissionsDialog({
   }, [role]);
 
   const editable = canEdit && !role?.locked;
-  const missing = PROJECT_PERMISSIONS.filter((permission) => !permissions.includes(permission));
+  const missing = ALL_PROJECT_PERMISSIONS.filter((permission) => !permissions.includes(permission));
   const changed =
     role !== undefined &&
     (permissions.length !== role.permissions.length ||
@@ -316,7 +327,7 @@ function RolePermissionsDialog({
   const add = () => {
     if (!adding) return;
     setPermissions((current) =>
-      PROJECT_PERMISSIONS.filter(
+      ALL_PROJECT_PERMISSIONS.filter(
         (permission) => current.includes(permission) || permission === adding,
       ),
     );

@@ -1706,7 +1706,8 @@ function MyWorkRow({
   onQuantity: () => void;
 }) {
   const { item } = entry;
-  const locked = busy || Boolean(item.reversal);
+  // Việc hiện nhờ quyền xem hết dự án (không giao cho tôi): chỉ xem, sửa nhanh bị khoá (server cũng kiểm lại).
+  const locked = busy || Boolean(item.reversal) || entry.notAssignedToMe === true;
   const statusOptions = workItemStatusKeys()
     .filter((status) => canTransitionWorkItem(item.status, status))
     // Việc đã hoàn thành mà người tạo không cho hoàn tác: không đưa ra lựa chọn mở lại (server cũng chặn).
@@ -1746,6 +1747,11 @@ function MyWorkRow({
               </span>
             </Tooltip>
           </button>
+          {entry.notAssignedToMe ? (
+            <Tooltip content="Bạn thấy việc này nhờ quyền xem tất cả công việc của dự án; việc không giao cho bạn.">
+              <span className={styles.notAssignedTag}>Không giao cho tôi</span>
+            </Tooltip>
+          ) : null}
         </div>
       </td>
     ),

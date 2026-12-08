@@ -10957,6 +10957,17 @@ button.kpiCard {
   min-width: 0;
 }
 
+.notAssignedTag {
+  flex: none;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--ep-surface-muted, #f1f5f9);
+  color: var(--ep-text-muted);
+  font-size: var(--fs-caption, 12px);
+  white-space: nowrap;
+}
+
 .workTitle {
   display: block;
   min-width: 0;
