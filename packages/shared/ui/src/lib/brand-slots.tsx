@@ -86,6 +86,8 @@ function writeCachedManifest(manifest: BrandSlotManifestResponse): void {
   }
 }
 
+const NO_INHERITED_STROKE = { stroke: 'none' } as const;
+
 function toReactSvgAttrs(attrs: Record<string, string>): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [name, value] of Object.entries(attrs)) {
@@ -259,6 +261,10 @@ export function AppIcon({
         width={size}
         {...rootAttrs}
         className={mergedClassName}
+        // Icon thương hiệu là SVG nhúng thẳng vào trang, nên CSS của lớp bọc (vd. `.icon { stroke: currentcolor }` dành cho
+        // icon lucide) chảy xuống mọi hình không tự khai báo nét và thành viền đậm quanh icon. Như SVG đứng riêng, hình
+        // không khai báo `stroke` thì không có nét; hình nào cần nét đã tự ghi `stroke` trên chính nó.
+        style={rootAttrs.stroke === undefined ? NO_INHERITED_STROKE : undefined}
       >
         {model.defs.length > 0 ? (
           <defs>
