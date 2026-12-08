@@ -30,6 +30,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { PresenceSnapshot } from '@enterprise-platform/contracts-realtime';
 import { authFetch } from '@enterprise-platform/shared-ui';
+import { chatFileContentType } from './chat-file-type';
 
 export class ChatApiError extends Error {
   constructor(
@@ -122,7 +123,7 @@ export const chatApi = {
   async upload(conversationId: string, file: File, signal?: AbortSignal): Promise<ChatAttachmentView> {
     const started = await request<InitiateChatAttachmentResponse>(
       `${CHAT_API_ROOT}/attachments/uploads`,
-      json('POST', { conversationId, fileName: file.name || 'tep-dinh-kem', contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
+      json('POST', { conversationId, fileName: file.name || 'tep-dinh-kem', contentType: chatFileContentType(file) || 'application/octet-stream', sizeBytes: file.size }),
     );
     const put = await fetch(started.uploadUrl, { method: 'PUT', headers: { ...started.uploadHeaders }, body: file, signal });
     if (!put.ok) throw new ChatApiError('Không tải tệp lên được. Vui lòng thử lại.', put.status);
