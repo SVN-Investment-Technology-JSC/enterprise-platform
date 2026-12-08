@@ -1,8 +1,17 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import { isTenantAdmin, tenantActionHeld } from '@enterprise-platform/contracts-identity';
+import { SHARED_ASSISTANT_READER_NAME } from '@enterprise-platform/contracts-shared';
 import { TenantStorageRouter, type SharedActor } from '@enterprise-platform/module-shared';
 import { ModuleAccess } from '@enterprise-platform/platform-module-access';
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import type { Request } from 'express';
 
 /** Định danh actor của lời gọi nội bộ; không phải người dùng thật. */
@@ -12,6 +21,11 @@ const SHARED_SYSTEM_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
 const FILE_PROXY_ROUTE = /\/v1\/files\/[^/]+$/;
 const FOLDER_SHARES_ROUTE = /\/folders\/[^/]+\/shares\/?$/;
 const STORAGE_SETTINGS_ROUTE = /\/settings\/(storage|nas)\b/;
+/**
+ * Route đọc sẵn của Trợ lý. Không phân biệt hoa thường như bộ định tuyến Express, để
+ * đường dẫn viết hoa không lọt sang nhánh token chung mà vẫn tới đúng controller.
+ */
+const ASSISTANT_INDEX_ROUTE = /^(?:\/api\/shared)?\/v1\/internal\/assistant-index(?:\/|$)/i;
 
 interface SharedRequest extends Request {
   sharedActor?: SharedActor;
@@ -35,6 +49,11 @@ interface SharedRequest extends Request {
  * và `/v1/internal/filings/*`: phân hệ khác (Văn thư) lưu tệp, chỉ trong thư mục
  * gốc do chính phân hệ đó dựng (`FilingService`).
  *
+ * Route đọc sẵn của Trợ lý `/v1/internal/assistant-index/*` dùng token riêng
+ * `ASSISTANT_INDEX_TOKEN`, không dùng token nội bộ chung: token chung không mở được
+ * các route này, và token riêng không mở được route nội bộ nào khác. Chỉ đọc thư mục
+ * quản trị kho đã đánh dấu, tài liệu "Nội bộ" (`AssistantIndexService`).
+ *
  * Route chuyển tiếp tệp `/v1/files/<phiếu>` (kho ngoài ở chế độ `proxy`) không đi
  * qua phiên người dùng: phiếu do service ký lúc người dùng đã qua guard xin URL,
  * như URL ký sẵn của S3. Guard kiểm chữ ký, hạn, thao tác của phiếu rồi mở DB của
@@ -43,6 +62,7 @@ interface SharedRequest extends Request {
 @Injectable()
 export class SharedAccessGuard implements CanActivate {
   private readonly access = new ModuleAccess({ moduleKey: 'shared' });
+  private readonly logger = new Logger(SharedAccessGuard.name);
 
   constructor(
     private readonly databases: TenantDatabaseRegistry,
@@ -52,6 +72,8 @@ export class SharedAccessGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<SharedRequest>();
     if (this.access.isHealthCheck(request)) return true;
+    // Xét trước nhánh nội bộ chung: route đọc sẵn chỉ nhận token riêng.
+    if (ASSISTANT_INDEX_ROUTE.test(request.path)) return this.authorizeAssistantIndex(request);
     if (this.access.isInternal(request)) return this.authorizeService(request);
     if (FILE_PROXY_ROUTE.test(request.path)) return this.authorizeFileTicket(request);
 
@@ -133,6 +155,45 @@ export class SharedAccessGuard implements CanActivate {
   }
 
   /**
+   * Trợ lý đọc sẵn: `x-service-token` phải bằng `ASSISTANT_INDEX_TOKEN`. Chưa đặt (hay đặt
+   * rỗng) thì từ chối hết; đặt trùng `INTERNAL_SERVICE_TOKEN` cũng từ chối, vì khi đó một
+   * token mở được cả hai loại route. DB của tenant phân giải như lời gọi nội bộ khác.
+   */
+  private async authorizeAssistantIndex(request: SharedRequest): Promise<boolean> {
+    const expected = process.env.ASSISTANT_INDEX_TOKEN;
+    const general = process.env.INTERNAL_SERVICE_TOKEN;
+    if (expected && general && expected === general) {
+      this.logger.error('ASSISTANT_INDEX_TOKEN trùng INTERNAL_SERVICE_TOKEN: route đọc sẵn của Trợ lý đóng cho tới khi đổi token.');
+    }
+    const presented = headerValue(request, 'x-service-token');
+    if (!expected || expected === general || !presented || !sameToken(presented, expected)) {
+      throw new UnauthorizedException({
+        code: 'SERVICE_IDENTITY_INVALID',
+        message: 'Service identity không hợp lệ.',
+      });
+    }
+    const tenantId = headerValue(request, 'x-tenant-id')?.trim();
+    if (!tenantId) {
+      throw new ForbiddenException({
+        code: 'MISSING_TENANT',
+        message: 'X-Tenant-ID là bắt buộc cho lời gọi nội bộ.',
+      });
+    }
+    this.databases.register(await this.access.tenantDatabase(tenantId));
+    request.sharedActor = {
+      tenantId,
+      userId: SHARED_SYSTEM_ACTOR_ID,
+      displayName: SHARED_ASSISTANT_READER_NAME,
+      isTenantAdmin: false,
+      canManage: false,
+      canWriteDocuments: false,
+      canDeleteDocuments: false,
+      assistantIndex: true,
+    };
+    return true;
+  }
+
+  /**
    * Lời gọi service-to-service: xác thực `x-service-token` (fail closed khi chưa
    * cấu hình) và `x-tenant-id`. Actor hệ thống không phải quản trị, không có
    * quyền ghi hay xoá tài liệu.
@@ -151,4 +212,15 @@ export class SharedAccessGuard implements CanActivate {
     };
     return true;
   }
+}
+
+function headerValue(request: Request, name: string): string | undefined {
+  const value = request.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/** So hai token trong thời gian không đổi theo nội dung (băm trước để cùng độ dài). */
+function sameToken(presented: string, expected: string): boolean {
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(presented), digest(expected));
 }

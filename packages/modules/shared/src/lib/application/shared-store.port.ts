@@ -199,6 +199,23 @@ export interface NasGroupRecord {
 
 export type NasAccessAction = 'view' | 'download' | 'upload' | 'create_folder' | 'rename' | 'move' | 'delete';
 
+/** Một thư mục, kể cả trong Thùng rác, kèm cờ Trợ lý được đọc: đủ để tính phạm vi đọc sẵn. */
+export interface AssistantScopeFolder {
+  readonly id: string;
+  readonly parentId?: string;
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly assistantReadable: boolean;
+}
+
+export interface AssistantIndexDocumentQuery {
+  /** Thư mục nằm trong phạm vi Trợ lý được đọc (đã tính kế thừa). */
+  readonly folderIds: readonly string[];
+  /** Chỉ tài liệu có id lớn hơn: phân trang keyset theo id. */
+  readonly after?: string;
+  readonly limit: number;
+}
+
 export interface SharedStore {
   readonly diagnostics: {
     schemaStatus(tenantId: string): Promise<{ schemaExists: boolean; tablesReady: boolean }>;
@@ -223,6 +240,8 @@ export interface SharedStore {
       folderId: string,
     ): Promise<{ rootId: string; systemModule?: string; active: boolean } | undefined>;
     update(tenantId: string, folderId: string, input: FolderUpdate): Promise<SharedFolder>;
+    /** Bật tắt cờ Trợ lý được đọc trên một thư mục đang dùng; `undefined` khi thư mục không còn. */
+    setAssistantReadable(tenantId: string, folderId: string, readable: boolean): Promise<SharedFolder | undefined>;
     /**
      * Chuyển thư mục cùng cả nhánh và mọi tài liệu bên trong vào Thùng rác, một
      * transaction. `folderId` làm mã lượt xoá của cả nhánh.
@@ -281,6 +300,17 @@ export interface SharedStore {
       entry: { documentId: string; versionId?: string; action: SharedAccessAction },
     ): Promise<void>;
     accessLog(tenantId: string, documentId: string, limit: number): Promise<SharedAccessLogEntry[]>;
+  };
+
+  /** Đọc sẵn của Trợ lý (route nội bộ `/v1/internal/assistant-index/*`). */
+  readonly assistantIndex: {
+    /** Mọi thư mục, kể cả trong Thùng rác, kèm cờ Trợ lý được đọc. */
+    folders(tenantId: string): Promise<AssistantScopeFolder[]>;
+    /**
+     * Tài liệu đang dùng, độ mật "Nội bộ", phiên bản hiện hành đã tải lên xong, nằm
+     * trong `folderIds`; xếp theo id tăng dần.
+     */
+    documents(tenantId: string, query: AssistantIndexDocumentQuery): Promise<DocumentRow[]>;
   };
 
   readonly trash: {
