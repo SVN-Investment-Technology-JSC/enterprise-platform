@@ -10,6 +10,7 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MAX_MENTION_RECIPIENTS } from '../domain/procedure-mentions.js';
 import { isApproverStage, requiresAllApprovers, stageSlots } from '../domain/procedure-approval.js';
+import { isFinanceStep } from '../domain/procedure-finance-step.js';
 import { buildCompletionDetails, resolveFinalActorId } from '../domain/procedure-progress.js';
 
 export interface ProcedureNotificationEvent {
@@ -403,6 +404,8 @@ const RESOLVING_ACTIONS: readonly string[] = ['approve', 'complete'];
  *   `assignments` để worker giải bằng sơ đồ tổ chức. Không gồm suất của người vừa duyệt; `actorUserId` loại thêm chính
  *   người đó (họ có thể cũng giữ chức danh của suất khác).
  * - Mỗi lượt duyệt một sự kiện, khoá theo mục nhật ký (`approvalId`), nên giao lại sự kiện không tạo thông báo trùng.
+ * - Bước Tài chính không tính: người ghi sổ phiếu không "duyệt", và việc "đến lượt ghi sổ" của các kế toán còn lại đã được
+ *   gỡ khi hồ sơ sang lượt mới hoặc kết thúc.
  * - Nội dung chỉ mang tiêu đề hồ sơ / đơn, tên bước và tên người duyệt; không chép dữ liệu của đơn.
  */
 export function procedureApprovalNotRequiredEvents(
@@ -419,6 +422,7 @@ export function procedureApprovalNotRequiredEvents(
     const step = instance.steps.find((candidate) => candidate.id === entry.stepInstanceId);
     const role = before?.currentRoleStage;
     if (!before || !step || !isApproverStage(role) || prior.currentStepId !== before.id) continue;
+    if (isFinanceStep(step)) continue;
     // Pha vừa đóng: bước đã rời vị trí hoặc đã sang pha khác.
     const closed = instance.currentStepId !== step.id || step.currentRoleStage !== role || step.status === 'completed';
     if (!closed || requiresAllApprovers(step, role)) continue;

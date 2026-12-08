@@ -9,7 +9,10 @@ import type {
 import type { ProcedureActor } from '../domain/procedure-authorization.js';
 import { financeStepEvents } from '../domain/procedure-finance-step.js';
 import { findWithdrawPlan } from '../domain/procedure-runtime-flow.js';
-import { procedureNotificationEvents } from '../infrastructure/procedure-notification-events.js';
+import {
+  PROCEDURE_APPROVAL_NOT_REQUIRED,
+  procedureNotificationEvents,
+} from '../infrastructure/procedure-notification-events.js';
 import { InMemoryProcedureStore } from '../infrastructure/in-memory-procedure-store.js';
 import { FinanceNotEntitledError, type FinanceIntegrationResolver } from './finance-integration.port.js';
 import { ProcedureFinanceEvents } from './finance-step-events.js';
@@ -531,6 +534,38 @@ describe('Bước Tài chính — kết quả từ Tài chính', () => {
     const entry = after.activity.find((item) => item.summary.includes('Đã ghi sổ PC-2610-0001'));
     expect(entry).toMatchObject({ actorId: accountant.userId, actorName: 'Kế toán 1', action: 'complete' });
     expect(after.activity.some((item) => item.summary.startsWith('Cảnh báo'))).toBe(false);
+  });
+
+  it('posted: bước Tài chính có nhiều kế toán thì không báo "không cần duyệt nữa" cho người còn lại (ghi sổ không phải duyệt)', async () => {
+    const context = setup();
+    const definition = await publish(
+      context.application,
+      paymentInput({
+        financeStep: [
+          step('CHI_TIEN', 3, 'Chi tiền', [assign('R', accountant.userId), assign('R', colleague.userId), assign('I', requester.userId)], {
+            integration: { module: 'finance', action: 'voucher', voucherKind: 'PAYMENT', returnToStepId: 'DE_NGHI' },
+          }),
+        ],
+      }),
+    );
+    const instance = await reachFinanceStep(context.application, definition);
+    const stepId = current(instance)?.id ?? '';
+    const read = async () => (await context.store.read('tenant-finance')).instances.find((item) => item.id === instance.id) as ProcedureInstance;
+    const before = await read();
+    await new ProcedureFinanceEvents(context.application).handle('tenant-finance', 'finance.voucher.posted', {
+      instanceId: instance.id,
+      stepInstanceId: stepId,
+      activation: 1,
+      voucherId: 'voucher-1',
+      code: 'PC-2610-0002',
+      amount: 5_000_000,
+      postedAt: '2026-10-15T08:00:00.000Z',
+      postedBy: accountant.userId,
+      postedByName: 'Kế toán 1',
+    });
+    const after = await read();
+    expect(after.status).toBe('completed');
+    expect(procedureNotificationEvents([before], [after]).filter((event) => event.type === PROCEDURE_APPROVAL_NOT_REQUIRED)).toEqual([]);
   });
 
   it('posted bởi người không phụ trách bước: vẫn áp kết quả, nhật ký có cảnh báo', async () => {
