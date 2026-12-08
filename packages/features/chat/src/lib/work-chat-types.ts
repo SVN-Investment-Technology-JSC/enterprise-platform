@@ -202,9 +202,17 @@ export function workEntityType(item: Pick<WorkInboxItem, 'kind'> | undefined): '
   return item?.kind === 'project' ? 'project' : 'work_item';
 }
 
-/** Tên hiển thị của kênh: `CV045 · Tên việc`, hoặc `Trao đổi chung · Tên dự án` cho kênh chung của dự án. */
-export function workItemLabel(item: Pick<WorkInboxItem, 'kind' | 'workItemCode' | 'workItemTitle' | 'projectName'>): string {
-  return item.kind === 'project' ? `Trao đổi chung · ${item.projectName}` : `${item.workItemCode} · ${item.workItemTitle}`;
+/**
+ * Tiêu đề của cuộc chat đó (KHÔNG kèm tên dự án; tên dự án là dòng phụ/ngữ cảnh): `CV045 · Tên việc`, hoặc `Trao đổi chung` cho kênh chung của dự án.
+ * Chỗ cần phân biệt dự án (hộp xác nhận xoá, tin chuyển tiếp) dùng `workItemQualifiedLabel`.
+ */
+export function workItemLabel(item: Pick<WorkInboxItem, 'kind' | 'workItemCode' | 'workItemTitle'>): string {
+  return item.kind === 'project' ? 'Trao đổi chung' : `${item.workItemCode} · ${item.workItemTitle}`;
+}
+
+/** Như `workItemLabel` nhưng kênh chung kèm tên dự án ("Trao đổi chung · Tên dự án") để phân biệt ngoài ngữ cảnh. */
+export function workItemQualifiedLabel(item: Pick<WorkInboxItem, 'kind' | 'workItemCode' | 'workItemTitle' | 'projectName'>): string {
+  return item.kind === 'project' ? `Trao đổi chung · ${item.projectName}` : workItemLabel(item);
 }
 
 /** Địa chỉ trang công việc (hoặc dự án, với kênh chung) trong Workspace. */

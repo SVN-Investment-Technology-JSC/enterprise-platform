@@ -16,7 +16,7 @@ import { usePeople } from './people-directory';
 import { workChatApi } from './work-chat-api';
 import { useWorkInboxGroupPager } from './work-inbox-group-pager';
 import { channelsOf, flattenGroups, GROUP_CHILD_STEP, projectOfChannel, visibleChildren } from './work-inbox-groups';
-import { workItemLabel, workItemUrl, type WorkInboxFilter, type WorkInboxGroup, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
+import { workItemLabel, workItemQualifiedLabel, workItemUrl, type WorkInboxFilter, type WorkInboxGroup, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
 
 const FILTERS: readonly { readonly id: WorkInboxFilter; readonly label: string; readonly title: string }[] = [
   { id: 'all', label: 'Tất cả', title: 'Mọi trao đổi' },
@@ -215,7 +215,7 @@ export function WorkInboxList() {
             </button>
           ) : undefined
         }
-        label={item.kind === 'project' ? 'Trao đổi chung' : `${item.workItemCode} ${item.workItemTitle}`}
+        label={workItemLabel(item)}
         active={active}
         className={[styles.item, active ? styles.itemActive : '', unread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
         onOpen={() => setActiveWorkId(item.workItemId)}
@@ -227,7 +227,7 @@ export function WorkInboxList() {
         <span className={styles.itemText}>
           <span className={styles.itemTop}>
             <span className={styles.itemName} title={`${workItemLabel(item)}\n${item.projectName}`}>
-              {item.kind === 'project' ? 'Trao đổi chung' : workItemLabel(item)}
+              {workItemLabel(item)}
             </span>
             {draft !== undefined ? (
               <span className={styles.itemDraft}>{DRAFT_LABEL}</span>
@@ -421,7 +421,7 @@ export function WorkInboxList() {
       ) : null}
       {deleting ? (
         <DeleteConversationDialog
-          name={workItemLabel(deleting)}
+          name={workItemQualifiedLabel(deleting)}
           description="Toàn bộ tin nhắn của công việc này sẽ bị xoá khỏi hộp thư của bạn và công việc biến khỏi danh sách. Những người khác vẫn thấy đủ trao đổi; công việc và dự án không bị ảnh hưởng. Hành động này không hoàn tác được."
           onConfirm={async () => {
             await work.deleteConversation(deleting.workItemId);

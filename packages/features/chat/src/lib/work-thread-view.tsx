@@ -30,6 +30,7 @@ import {
   WORK_CHAT_EDIT_WINDOW_MINUTES,
   workEntityType,
   workItemLabel,
+  workItemQualifiedLabel,
   workItemUrl,
   type WorkChatMessage,
   type WorkChatPin,
@@ -450,7 +451,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
    * Tệp không chuyển được (quá 25 MB, đã xoá...) thì bỏ qua và báo tên; chữ và các tệp còn lại vẫn được chuyển.
    */
   const forwardToChat = async (message: ChatMessageView, conversationIds: string[]) => {
-    const source = item ? workItemLabel(item) : 'trao đổi công việc';
+    const source = item ? workItemQualifiedLabel(item) : 'trao đổi công việc';
     const { skipped } = await forwardWorkMessage({
       body: message.body,
       documentIds: message.attachments.map((attachment) => attachment.id),

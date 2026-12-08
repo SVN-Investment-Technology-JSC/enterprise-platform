@@ -113,3 +113,15 @@ describe('work-inbox-groups', () => {
     expect(groupPreview(none, nameOf, 'me').text).toBe('Chưa có tin nhắn');
   });
 });
+
+describe('nhãn tiêu đề kênh', () => {
+  it('kênh chung chỉ là "Trao đổi chung", kênh công việc là "CVxxx · tên"; bản kèm dự án chỉ cho chỗ cần phân biệt', async () => {
+    const { workItemLabel, workItemQualifiedLabel } = await import('./work-chat-types');
+    const general = { kind: 'project' as const, workItemCode: '', workItemTitle: 'Trao đổi chung', projectName: 'Lắp đặt máy cắt' };
+    const work = { kind: 'work_item' as const, workItemCode: 'CV045', workItemTitle: 'Thanh toán', projectName: 'Lắp đặt máy cắt' };
+    expect(workItemLabel(general)).toBe('Trao đổi chung');
+    expect(workItemLabel(work)).toBe('CV045 · Thanh toán');
+    expect(workItemQualifiedLabel(general)).toBe('Trao đổi chung · Lắp đặt máy cắt');
+    expect(workItemQualifiedLabel(work)).toBe('CV045 · Thanh toán');
+  });
+});

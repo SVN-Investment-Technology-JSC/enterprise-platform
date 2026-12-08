@@ -319,7 +319,7 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
 
   it('nút "…" cũng mở menu và không mở luồng', async () => {
     await mount();
-    fireEvent.click(screen.getByLabelText('Tuỳ chọn cuộc trò chuyện CV045 Thanh toán vé máy bay'));
+    fireEvent.click(screen.getByLabelText('Tuỳ chọn cuộc trò chuyện CV045 · Thanh toán vé máy bay'));
     expect(screen.getByRole('menu')).toBeTruthy();
     expect(mockSetActive).not.toHaveBeenCalled();
   });
