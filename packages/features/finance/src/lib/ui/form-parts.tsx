@@ -17,6 +17,7 @@ export function Field({
   hint,
   className,
   locked,
+  badge,
   children,
 }: {
   label: string;
@@ -28,6 +29,8 @@ export function Field({
   error?: string | null;
   hint?: string;
   className?: string;
+  /** Dấu nhỏ cạnh nhãn, ví dụ ô do Trợ lý điền. */
+  badge?: ReactNode;
   children: (id: string) => ReactNode;
 }) {
   const id = useId();
@@ -41,6 +44,7 @@ export function Field({
             <Lock className="size-3" aria-label="Lấy từ hồ sơ" />
           </span>
         ) : null}
+        {badge}
       </label>
       {children(id)}
       {error ? (

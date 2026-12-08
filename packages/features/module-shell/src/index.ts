@@ -6,6 +6,7 @@ export * from './lib/assistant-saved';
 export * from './lib/assistant-launcher';
 export * from './lib/assistant-brief';
 export * from './lib/assistant-summary';
+export { askAssistantFile } from './lib/assistant-popover';
 export * from './lib/launcher-only-modules';
 export * from './lib/core-apps';
 export * from './lib/module-shell.types';
