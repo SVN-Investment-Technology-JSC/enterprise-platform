@@ -24,11 +24,12 @@ describe('Thanh kéo cột danh sách của khung chat dạng trang', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
-  it('bấm đúp về bề rộng mặc định và nhớ', () => {
+  it('bấm đúp về bề rộng mặc định của nơi đó và xoá bề rộng đã nhớ', () => {
     const onChange = jest.fn();
-    render(<ListResizer width={420} onChange={onChange} />);
+    window.localStorage.setItem('ep.chat.listWidth', '420');
+    render(<ListResizer width={420} onChange={onChange} defaultWidth={312} />);
     fireEvent.doubleClick(screen.getByRole('separator'));
-    expect(onChange).toHaveBeenCalledWith(LIST_WIDTH_DEFAULT);
-    expect(window.localStorage.getItem('ep.chat.listWidth')).toBe(String(LIST_WIDTH_DEFAULT));
+    expect(onChange).toHaveBeenCalledWith(312);
+    expect(window.localStorage.getItem('ep.chat.listWidth')).toBeNull();
   });
 });

@@ -17,12 +17,12 @@ export function clampListWidth(width: number, body = 0): number {
   return Math.round(Math.max(LIST_WIDTH_MIN, Math.min(max, Number.isFinite(width) ? width : LIST_WIDTH_DEFAULT)));
 }
 
-function readSaved(): number {
+function readSaved(fallback: number): number {
   try {
     const raw = Number(window.localStorage.getItem(STORAGE_KEY));
-    return raw > 0 ? clampListWidth(raw) : LIST_WIDTH_DEFAULT;
+    return raw > 0 ? clampListWidth(raw) : fallback;
   } catch {
-    return LIST_WIDTH_DEFAULT;
+    return fallback;
   }
 }
 
@@ -35,9 +35,9 @@ function save(width: number) {
 }
 
 /** Bề rộng cột danh sách của khung chat dạng trang (nhớ giữa các lần mở trên máy này). */
-export function useListWidth() {
-  const [width, setWidth] = useState(LIST_WIDTH_DEFAULT);
-  useEffect(() => setWidth(readSaved()), []);
+export function useListWidth(fallback: number = LIST_WIDTH_DEFAULT) {
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => setWidth(readSaved(fallback)), [fallback]);
   return [width, setWidth] as const;
 }
 
@@ -45,7 +45,7 @@ export function useListWidth() {
  * Thanh kéo giữa cột danh sách và cuộc chat (khung chat dạng trang, đủ rộng cho hai cột): kéo chuột hoặc mũi tên trái/phải để đổi
  * bề rộng cột danh sách; thả thì nhớ. Nằm ở mép phải cột danh sách, trong phần thân (`position: relative`).
  */
-export function ListResizer({ width, onChange }: { readonly width: number; readonly onChange: (width: number) => void }) {
+export function ListResizer({ width, onChange, defaultWidth = LIST_WIDTH_DEFAULT }: { readonly width: number; readonly onChange: (width: number) => void; readonly defaultWidth?: number }) {
   const drag = useRef<{ startX: number; startW: number; body: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const bodyWidth = (element: HTMLElement) => element.parentElement?.getBoundingClientRect().width ?? 0;
@@ -110,8 +110,12 @@ export function ListResizer({ width, onChange }: { readonly width: number; reado
       onKeyDown={onKeyDown}
       onDoubleClick={() => {
         // Bấm đúp: về bề rộng mặc định.
-        onChange(LIST_WIDTH_DEFAULT);
-        save(LIST_WIDTH_DEFAULT);
+        onChange(defaultWidth);
+        try {
+          window.localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          // Không xoá được: lần sau vẫn dùng bề rộng đã lưu.
+        }
       }}
     />
   );

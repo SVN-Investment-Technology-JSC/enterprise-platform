@@ -131,7 +131,9 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
-  const [listWidth, setListWidth] = useListWidth();
+  // Mặc định như trước khi có thanh kéo: khung nổi 312px, trang riêng 300px (người dùng tự nới bằng thanh kéo).
+  const defaultListWidth = page ? 300 : 312;
+  const [listWidth, setListWidth] = useListWidth(defaultListWidth);
   const assistantAvailable = useAssistantAvailable();
   const assistantTab = assistantAvailable && tab === 'assistant';
   // Khung Trợ lý dựng khi mở tab lần đầu rồi giữ (đổi tab chỉ ẩn) để không mất cuộc trò chuyện với Trợ lý.
@@ -279,7 +281,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         style={{ '--chat-list-w': `${listWidth}px` } as CSSProperties}
       >
         {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} />}
-        <ListResizer width={listWidth} onChange={setListWidth} />
+        <ListResizer width={listWidth} onChange={setListWidth} defaultWidth={defaultListWidth} />
         {workTab ? (
           activeWorkId ? (
             <WorkThreadView key={activeWorkId} workItemId={activeWorkId} item={activeWork} onBack={() => setActiveWorkId(null)} />

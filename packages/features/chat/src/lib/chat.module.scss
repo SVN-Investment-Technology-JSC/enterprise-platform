@@ -3692,7 +3692,7 @@ div.sharedRow {
 /* Khung chat NỔI trên web: cùng thanh kéo giữa hai cột (chỉ khi màn hình đủ rộng cho hai cột; hẹp hơn giữ một cột như trên). */
 @media (min-width: 721px) {
   .panel:not(.panelPage) .body.bodyResizable {
-    grid-template-columns: clamp(200px, var(--chat-list-w, 300px), calc(100% - 280px)) minmax(0, 1fr);
+    grid-template-columns: clamp(200px, var(--chat-list-w, 312px), calc(100% - 280px)) minmax(0, 1fr);
   }
 
   .panel:not(.panelPage) .listResizer {
@@ -3700,7 +3700,7 @@ div.sharedRow {
     z-index: 3;
     top: 0;
     bottom: 0;
-    left: calc(clamp(200px, var(--chat-list-w, 300px), calc(100% - 280px)) - 3px);
+    left: calc(clamp(200px, var(--chat-list-w, 312px), calc(100% - 280px)) - 3px);
     display: block;
     width: 6px;
     cursor: col-resize;
@@ -3982,42 +3982,31 @@ div.sharedRow {
   display: flex;
   flex-direction: column;
 }
-.workGroupHead {
-  font-weight: 500;
-}
-/* Dòng DỰ ÁN: chỉ tên (xuống dòng tối đa 3 dòng, tooltip đủ chữ), giờ, huy hiệu chưa đọc; không có xem trước tin. */
+/*
+ * Cỡ chữ, padding, chiều cao, avatar và huy hiệu GIỮ NHƯ dòng chat công việc cũ. Tên dự án / tên việc chỉ xuống dòng khi dài (tối đa 2 dòng,
+ * line-height như cũ; tên ngắn không tăng chiều cao), có tooltip đủ chữ; dòng phụ một dòng.
+ */
 .workGroup .itemTop {
   align-items: flex-start;
 }
-.workGroupHead .itemName {
+.workGroup .itemName {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow-wrap: anywhere;
   text-overflow: ellipsis;
   white-space: normal;
+}
+.workGroup .itemTime {
+  white-space: nowrap;
 }
 .workGroupBadges {
   display: flex;
   justify-content: flex-end;
 }
-/* Trao đổi chung và công việc con: gọn, một dòng tên + một dòng xem trước; đang chọn thì nền nhẹ (không thẻ cam). */
-.workGroupBody .itemName,
-.workGroupBody .itemSub {
-  display: block;
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workGroupBody .itemSub {
-  flex: 1;
-}
-.workGroupBody .item {
-  padding: 6px 8px;
-}
+/* Đang chọn một kênh trong dự án: nền nhẹ (không thẻ cam). */
 .workGroupBody .itemActive,
 .workGroupBody .itemActive:hover {
   background: $accent-soft;
@@ -4027,16 +4016,10 @@ div.sharedRow {
     color: $muted;
   }
 }
-.workGroup .itemTime {
-  white-space: nowrap;
-}
 .workGroupBody {
   margin-left: 14px;
   padding-left: 6px;
   border-left: 2px solid #e3e7ec;
-}
-.workChild {
-  font-size: calc(1em - 0.5px);
 }
 .workGroupMore {
   margin: 2px 0 6px 8px;

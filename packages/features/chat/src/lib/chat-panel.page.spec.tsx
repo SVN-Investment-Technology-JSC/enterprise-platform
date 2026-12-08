@@ -134,7 +134,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
     render(<ChatPanel hidden={false} />);
     expect(screen.getByRole('separator', { name: /Kéo để đổi bề rộng danh sách/ })).toBeTruthy();
     const scss = readFileSync(join(__dirname, 'chat.module.scss'), 'utf8');
-    expect(scss).toMatch(/@media \(min-width: 721px\)[\s\S]*\.panel:not\(\.panelPage\) \.body\.bodyResizable[\s\S]*clamp\(200px, var\(--chat-list-w, 300px\), calc\(100% - 280px\)\)/);
+    expect(scss).toMatch(/@media \(min-width: 721px\)[\s\S]*\.panel:not\(\.panelPage\) \.body\.bodyResizable[\s\S]*clamp\(200px, var\(--chat-list-w, 312px\), calc\(100% - 280px\)\)/);
   });
 
   it.each([
