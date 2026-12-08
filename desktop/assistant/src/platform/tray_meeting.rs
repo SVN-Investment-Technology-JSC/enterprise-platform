@@ -290,6 +290,7 @@ impl App {
         match request {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Meeting, level, &message),
+                Some(BridgeMessage::OpenInWindow { .. }) => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
                 Some(BridgeMessage::SessionExpired) => self.meeting_session_expired(),
                 Some(BridgeMessage::OpenExternal(url)) => self.open_external(url),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),

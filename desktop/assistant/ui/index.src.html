@@ -379,6 +379,7 @@
   var queryTimer = null;
   var queryLocalAt = 0;
   var windowPinned = false;
+  var workCanBack = false, workBackTitle = '';
 
   function post(command) {
     if (isMock && MODE === 'menu') { if (window.console) console.info('[mock] lệnh menu', JSON.stringify(command)); return; }
@@ -708,7 +709,13 @@
   function renderWork(data) {
     var m = data && typeof data === 'object' && data.work && typeof data.work === 'object' ? data.work : {};
     windowPinned = m.pinned === true;
-    $('caseBack').hidden = true;
+    // "← Quay lại" hiện khi cửa sổ đã chuyển tiếp sang trang khác (ví dụ từ chi tiết công việc sang trang dự án); `backTitle` là tên trang sẽ về.
+    workCanBack = m.canBack === true;
+    var backTitle = typeof m.backTitle === 'string' && m.backTitle ? m.backTitle : '';
+    workBackTitle = backTitle;
+    $('caseBack').hidden = !workCanBack;
+    $('caseBack').title = 'Quay lại' + (backTitle ? ' ' + backTitle : '') + ' (Alt+←)';
+    $('caseBack').setAttribute('aria-label', 'Quay lại' + (backTitle ? ' ' + backTitle : ' trang trước'));
     $('tbIcon').innerHTML = ICONS.briefcase;
     $('tbIcon').hidden = false;
     $('tbTitle').textContent = typeof m.title === 'string' && m.title ? m.title : 'Công việc';
@@ -1245,7 +1252,7 @@
     post({ cmd: inCase || tab !== 'notification' ? 'openInBrowser' : 'openWeb' });
   });
   $('pinBtn').addEventListener('click', function () {
-    if (MODE === 'work') { windowPinned = !windowPinned; post({ cmd: 'pin', pinned: windowPinned }); renderWork({ work: { pinned: windowPinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore' } }); return; }
+    if (MODE === 'work') { windowPinned = !windowPinned; post({ cmd: 'pin', pinned: windowPinned }); renderWork({ work: { pinned: windowPinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore', canBack: workCanBack, backTitle: workBackTitle } }); return; }
     if (MODE === 'meeting') { windowPinned = !windowPinned; post({ cmd: 'pin', pinned: windowPinned }); renderMeeting({ meeting: { pinned: windowPinned, maximized: $('zoomBtn').getAttribute('data-icon') === 'restore' } }); return; }
     var p = panelOf(); post({ cmd: 'pin', pinned: !(p && p.pinned === true) });
   });
@@ -1324,6 +1331,8 @@
 
   function listVisible() { return !$('notif').hidden && !$('listHead').hidden && (MODE !== 'rail' || document.body.classList.contains('with-side')); }
   document.addEventListener('keydown', function (event) {
+    // Cửa sổ chi tiết: chỉ Alt+← (về trang trước khi đã chuyển tiếp sang trang khác, như nút "← Quay lại"); các phím khác của khung không dùng ở đây.
+    if (MODE === 'work' && event.altKey && event.key === 'ArrowLeft' && workCanBack) { event.preventDefault(); post({ cmd: 'closeCase' }); return; }
     if (MODE === 'menu' || MODE === 'meeting' || MODE === 'work') return;
     var key = event.key;
     var ctrl = event.ctrlKey || event.metaKey;

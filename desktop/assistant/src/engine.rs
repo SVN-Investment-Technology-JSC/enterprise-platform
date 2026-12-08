@@ -1325,6 +1325,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
                 | BridgeMessage::Meeting { .. }
                 | BridgeMessage::Log { .. } => {}
+                // `open-in-window` chỉ có nghĩa với trang chi tiết ở cửa sổ riêng (platform xử lý); từ trang chat thì bỏ và ghi nhật ký.
+                BridgeMessage::OpenInWindow { .. } => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
                 // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
                 BridgeMessage::CaseDone { instance_id, action } => {
                     let ids: Vec<String> = state

@@ -52,7 +52,78 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
     if work_id_of_path(path).is_some() {
         return ("Công việc", "Chi tiết công việc");
     }
+    if is_project_page(path) {
+        return ("Dự án", "Trang dự án");
+    }
     (route::kind_of(&route::browser_link(path)).1, "Thông báo")
+}
+
+/// Trang dự án thật của web (`/modules/workspace?project=<id>#projects/project/<id>`): chuyển tiếp từ chi tiết công việc (`open-in-window`).
+pub fn is_project_page(path: &str) -> bool {
+    let (before, hash) = path.split_once('#').unwrap_or((path, ""));
+    let bare = before.split('?').next().unwrap_or("").trim_end_matches('/');
+    bare == "/modules/workspace" && hash.starts_with("projects/project/")
+}
+
+/// Số trang tối đa nhớ để "Quay lại" trong MỘT cửa sổ chi tiết (cũ nhất bị bỏ).
+pub const MAX_HISTORY: usize = 10;
+
+/// Địa chỉ trang mà tin `open-in-window` xin nạp ngay trong cửa sổ chi tiết: CHỈ đường dẫn tương đối `/modules/...` nhúng được cùng gốc ERP
+/// (`route::embed_path`, thêm `desktop=1`), không phải địa chỉ tuyệt đối/`//`/trang chi tiết công việc (đường đó có tin `work-detail`). Trả về
+/// đường dẫn đã chuẩn hoá (để dựng địa chỉ đầy đủ bằng `page_url`); sai thì `None`: trang KHÔNG chọn được gốc hay địa chỉ lạ.
+pub fn in_window_page(link: &str) -> Option<String> {
+    let link = link.trim();
+    if !link.starts_with('/') || link.starts_with("//") {
+        return None;
+    }
+    let path = route::embed_path(link)?;
+    (path.starts_with("/modules/") && !path.starts_with(DETAIL_PREFIX)).then_some(path)
+}
+
+/// Các trang đã xem trong MỘT cửa sổ chi tiết: trang hiện tại và ngăn xếp nhỏ để quay lại (tối đa `MAX_HISTORY`). Trang đầu tiên (khoá của cửa sổ: chi
+/// tiết công việc hoặc trang xử lý) là đích cuối của "Quay lại".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageHistory {
+    current: String,
+    back: Vec<String>,
+}
+
+impl PageHistory {
+    pub fn new(first: &str) -> PageHistory {
+        PageHistory { current: first.to_owned(), back: Vec::new() }
+    }
+
+    pub fn current(&self) -> &str {
+        &self.current
+    }
+
+    pub fn can_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    /// Trang sẽ về khi bấm "Quay lại".
+    pub fn peek_back(&self) -> Option<&str> {
+        self.back.last().map(String::as_str)
+    }
+
+    /// Chuyển tiếp sang `path` (nhớ trang hiện tại để quay lại). Đã đang ở đúng trang đó thì không làm gì và trả `false`.
+    pub fn go(&mut self, path: &str) -> bool {
+        if self.current == path {
+            return false;
+        }
+        let previous = std::mem::replace(&mut self.current, path.to_owned());
+        self.back.push(previous);
+        if self.back.len() > MAX_HISTORY {
+            self.back.remove(0);
+        }
+        true
+    }
+
+    /// Quay lại trang trước; trả trang mới hiện tại, `None` nếu không còn trang để quay lại.
+    pub fn back(&mut self) -> Option<&str> {
+        self.current = self.back.pop()?;
+        Some(&self.current)
+    }
 }
 
 /// Việc cần làm khi có yêu cầu mở cửa sổ công việc `requested`.
@@ -257,5 +328,72 @@ mod tests {
         assert_eq!(log_line("mở cửa sổ", "WI-1"), "công việc WI-1: mở cửa sổ");
         assert!(!log_line("x", "a\nb\r").contains('\n'));
         assert!(log_line("x", &"z".repeat(500)).len() < 100);
+    }
+
+    #[test]
+    fn open_in_window_chi_nhan_duong_dan_phan_he_nhung_duoc() {
+        let project = "/modules/workspace?project=p1#projects/project/p1";
+        assert_eq!(in_window_page(project).as_deref(), Some("/modules/workspace?project=p1&desktop=1#projects/project/p1"));
+        assert_eq!(in_window_page("  /modules/workspace#projects/project/p1 ").as_deref(), Some("/modules/workspace?desktop=1#projects/project/p1"));
+        // Đã có desktop=1 thì không thêm lần nữa.
+        assert_eq!(in_window_page("/modules/crm?desktop=1").as_deref(), Some("/modules/crm?desktop=1"));
+        for bad in [
+            "",
+            "modules/workspace",
+            "//evil.test/modules/workspace",
+            "https://erp.svndts.com/modules/workspace",
+            "https://evil.test/modules/workspace",
+            "javascript:alert(1)",
+            "/calendar",
+            "/applications",
+            "/login",
+            "/desktop/chat",
+            "/modules/../etc",
+            "/modules/workspace/..",
+            "/modules/workspace?x=a b",
+            "/modules/workspace\\x",
+            "/modules/workspace/desktop/cong-viec/WI-1?embed=1",
+            &format!("/modules/workspace?p={}", "a".repeat(400)),
+        ] {
+            assert_eq!(in_window_page(bad), None, "{bad:?}");
+        }
+        // Mọi đường dẫn nhận được dựng được địa chỉ đầy đủ chỉ trên gốc ERP.
+        let path = in_window_page(project).unwrap();
+        assert_eq!(page_url("https://erp.svndts.com", &path).as_deref(), Some("https://erp.svndts.com/modules/workspace?project=p1&desktop=1#projects/project/p1"));
+    }
+
+    #[test]
+    fn tieu_de_theo_trang_dang_xem() {
+        assert_eq!(titles("/modules/workspace/desktop/cong-viec/WI-1?embed=1"), ("Công việc", "Chi tiết công việc"));
+        let project = in_window_page("/modules/workspace?project=p1#projects/project/p1").unwrap();
+        assert!(is_project_page(&project));
+        assert_eq!(titles(&project), ("Dự án", "Trang dự án"));
+        assert!(!is_project_page("/modules/workspace?desktop=1#projects/work-item/w1"));
+        assert!(!is_project_page("/modules/hrm?desktop=1#projects/project/x"));
+        // Trang xử lý khác từ thông báo giữ cách đặt tiêu đề cũ.
+        assert_eq!(titles("/modules/hrm/approvals?request=1&desktop=1"), ("Nhân sự", "Thông báo"));
+    }
+
+    #[test]
+    fn lich_su_trang_chuyen_tiep_quay_lai_va_toi_da_muoi_trang() {
+        let detail = "/modules/workspace/desktop/cong-viec/WI-1?embed=1";
+        let mut history = PageHistory::new(detail);
+        assert_eq!((history.current(), history.can_back(), history.peek_back()), (detail, false, None));
+        assert_eq!(history.back(), None, "chưa có gì để quay lại");
+        assert!(history.go("/modules/workspace?desktop=1#projects/project/p1"));
+        assert!(!history.go("/modules/workspace?desktop=1#projects/project/p1"), "cùng trang: không làm gì, không nhân đôi lịch sử");
+        assert_eq!((history.can_back(), history.peek_back()), (true, Some(detail)));
+        assert_eq!(history.back(), Some(detail));
+        assert_eq!((history.current(), history.can_back()), (detail, false));
+        // Quá giới hạn: bỏ trang cũ nhất, giữ đúng MAX_HISTORY trang để quay lại.
+        for n in 0..(MAX_HISTORY + 5) {
+            history.go(&format!("/modules/crm?n={n}&desktop=1"));
+        }
+        let mut count = 0;
+        while history.back().is_some() {
+            count += 1;
+        }
+        assert_eq!(count, MAX_HISTORY);
+        assert_ne!(history.current(), detail, "trang đầu đã bị đẩy ra khỏi ngăn xếp");
     }
 }

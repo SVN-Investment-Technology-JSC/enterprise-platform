@@ -22,7 +22,7 @@ use tao::event_loop::EventLoopWindowTarget;
 use tao::window::WindowId;
 
 use super::App;
-use crate::platform::workwin::WorkWindow;
+use crate::platform::workwin::{Move, WorkWindow};
 use crate::platform::{webview, winsys, Remote, RemoteRequest, UserEvent};
 
 impl App {
@@ -204,13 +204,20 @@ impl App {
                 self.push_work_state(serial);
             }
             UiCommand::Collapse => self.close_work_window(serial, "đóng cửa sổ"),
+            // Nút "← Quay lại" của thanh tiêu đề (cùng lệnh với nút quay lại của khung): về trang trước trong cửa sổ này.
+            UiCommand::CloseCase => self.work_go_back(serial, "nút Quay lại"),
             _ => {}
         }
     }
 
     fn push_work_state(&self, serial: u32) {
         if let Some(window) = self.work_index(serial).map(|index| &self.works[index]) {
-            let json = serde_json::json!({ "work": { "title": window.titles.0, "sub": window.titles.1, "maximized": window.mode() == WindowMode::Maximized, "pinned": window.is_pinned() } });
+            // `canBack` + `backTitle`: nút "← Quay lại" hiện khi cửa sổ đã chuyển tiếp sang trang khác; `backTitle` là tên trang sẽ về (Công việc / Dự án...).
+            let back = window.back_path().map(|path| workwin::titles(path).0);
+            let json = serde_json::json!({ "work": {
+                "title": window.titles.0, "sub": window.titles.1, "maximized": window.mode() == WindowMode::Maximized, "pinned": window.is_pinned(),
+                "canBack": back.is_some(), "backTitle": back,
+            } });
             window.push(&json.to_string());
         }
     }
@@ -280,14 +287,19 @@ impl App {
     }
 
     /// Tin/việc của trang chi tiết trong cửa sổ công việc `serial`.
-    pub(super) fn on_work_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, serial: u32, request: RemoteRequest) {
+    pub(super) fn on_work_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, serial: u32, request: RemoteRequest) {
         let Some(index) = self.work_index(serial) else { return };
+        // Tin của thân CŨ (cửa sổ đã chuyển sang loại trang khác, thân được tạo lại): bỏ, không để trang cũ ảnh hưởng trang đang xem.
+        if self.works[index].kind != kind {
+            log::info(&workwin::log_line("bỏ tin của trang đã rời khỏi cửa sổ", &self.works[index].key));
+            return;
+        }
         match request {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 Some(BridgeMessage::Ready) => {
                     self.works[index].mark_ready();
                     // Trang xử lý của thông báo mở được: bộ điều phối thôi tính lần lỗi xin phiên (như trang xử lý ở khung trước đây).
-                    if self.works[index].work_item_id.is_none() {
+                    if kind == Remote::Page(serial) {
                         self.core.send(Command::CaseReady);
                     }
                 }
@@ -302,7 +314,10 @@ impl App {
                 // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat của khung, và ngược lại.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Work(serial), payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Work(serial), level, &message),
-                // Nút X của trang chi tiết: đóng cửa sổ này.
+                // Trang chi tiết xin chuyển tiếp ngay trong cửa sổ này (bấm mã dự án ở breadcrumb): kiểm địa chỉ rồi nạp, có đường quay lại.
+                Some(BridgeMessage::OpenInWindow { url }) => self.navigate_work_window(serial, &url),
+                // Nút X của trang: đã chuyển tiếp sang trang khác thì về trang trước, còn lại đóng cửa sổ này.
+                Some(BridgeMessage::Back) if self.works[index].can_back() => self.work_go_back(serial, "nút quay lại của trang"),
                 Some(BridgeMessage::Back) => self.close_work_window(serial, "đóng cửa sổ (nút X của trang)"),
                 // Các tin khác chỉ có nghĩa với trang chat/hồ sơ.
                 _ => {}
@@ -312,6 +327,49 @@ impl App {
             RemoteRequest::External(url) => self.open_external(url),
             RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
             RemoteRequest::SessionExpired => self.work_session_expired(serial),
+        }
+    }
+
+    /// Trang chi tiết xin chuyển tiếp sang trang `raw` (tin `open-in-window`) NGAY TRONG cửa sổ `serial`. Chỉ nhận đường dẫn `/modules/...` nhúng
+    /// được (`workwin::in_window_page`); địa chỉ luôn do app dựng lại trên gốc ERP. Cửa sổ giữ nguyên chỗ, cỡ, ghim, khoá (bấm lại ↗ của công việc đó vẫn
+    /// đưa chính cửa sổ này lên) và nhớ trang cũ để "Quay lại". Sai địa chỉ thì bỏ và ghi nhật ký.
+    fn navigate_work_window(&mut self, serial: u32, raw: &str) {
+        let Some(index) = self.work_index(serial) else { return };
+        let key = self.works[index].key.clone();
+        let Some(path) = workwin::in_window_page(raw) else {
+            log::warn(&workwin::log_line(&format!("bỏ tin open-in-window: địa chỉ không hợp lệ ({})", erp_assistant::chat::redact_url(raw)), &key));
+            return;
+        };
+        let Some(url) = workwin::page_url(&self.base_url, &path) else {
+            log::warn(&workwin::log_line("bỏ tin open-in-window: không dựng được địa chỉ", &key));
+            return;
+        };
+        if self.works[index].current_path() == path {
+            log::info(&workwin::log_line("open-in-window: đang ở đúng trang này", &key));
+            return;
+        }
+        self.show_in_work_window(serial, &path, url, Move::Forward, "chuyển tiếp trong cửa sổ");
+    }
+
+    /// Về trang trước trong cửa sổ `serial` (nút "← Quay lại", nút quay lại của trang). Trang trước (thường là chi tiết công việc) tải lại từ đầu.
+    fn work_go_back(&mut self, serial: u32, why: &str) {
+        let Some(index) = self.work_index(serial) else { return };
+        let Some(path) = self.works[index].back_path().map(str::to_owned) else { return };
+        let Some(url) = workwin::page_url(&self.base_url, &path) else { return };
+        self.show_in_work_window(serial, &path, url, Move::Back, &format!("quay lại ({why})"));
+    }
+
+    fn show_in_work_window(&mut self, serial: u32, path: &str, url: String, how: Move, what: &str) {
+        let Some(index) = self.work_index(serial) else { return };
+        let (base, proxy) = (self.base_url.clone(), self.proxy.clone());
+        let key = self.works[index].key.clone();
+        let Some(panel) = self.panel_window.as_mut() else { return };
+        match self.works[index].show_page(panel.context_mut(), proxy, &base, path, url, how) {
+            Ok(()) => {
+                log::info(&workwin::log_line(&format!("{what}: {}", erp_assistant::chat::redact_url(&format!("{base}{path}"))), &key));
+                self.push_work_state(serial);
+            }
+            Err(error) => log::warn(&workwin::log_line(&format!("không chuyển trang được ({error})"), &key)),
         }
     }
 
@@ -351,6 +409,7 @@ impl App {
     pub(super) fn work_timers(&mut self) {
         let now = Instant::now();
         let mut failed: Vec<(u32, String)> = Vec::new();
+        let mut in_browser: Vec<String> = Vec::new();
         for window in &mut self.works {
             if window.deadline.is_some_and(|at| at <= now) {
                 window.deadline = None;
@@ -358,8 +417,14 @@ impl App {
                 // Trang xử lý của thông báo không mở được: mở bằng trình duyệt như cũ (trang chi tiết công việc tự hiện lỗi + "Thử lại").
                 if window.work_item_id.is_none() {
                     failed.push((window.serial, window.key.clone()));
+                } else if window.kind == Remote::Page(window.serial) {
+                    // Trang chuyển tiếp từ chi tiết công việc (dự án...) không mở được: mở trang đó bằng trình duyệt, giữ cửa sổ (còn nút Quay lại).
+                    in_browser.push(window.current_path().to_owned());
                 }
             }
+        }
+        for path in in_browser {
+            self.case_in_browser(&path);
         }
         for (serial, key) in failed {
             self.case_in_browser(&key);

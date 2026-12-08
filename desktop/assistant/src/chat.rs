@@ -321,6 +321,10 @@ pub enum BridgeMessage {
     /// Trang xin mở cuộc họp bằng link `/meet/<code>` trong CỬA SỔ HỌP RIÊNG của trợ lý (`{type:'meeting', code}`; mã đã chuẩn hoá, mục 5n).
     /// Mặc định trang chat vào họp ngay trong khung (chế độ `embedded`); tin này là lựa chọn "Mở cửa sổ riêng".
     Meeting { code: String },
+    /// Trang chi tiết công việc ở cửa sổ riêng xin CHUYỂN TIẾP NGAY TRONG CHÍNH CỬA SỔ đó sang một trang phân hệ (ví dụ trang dự án) thay vì mở cửa sổ khác
+    /// (`{type:'open-in-window', url:'<đường dẫn tương đối>'}`). `url` là dữ liệu của trang (KHÔNG tin cậy): app kiểm bằng `workwin::in_window_page` và
+    /// dựng lại địa chỉ đầy đủ trên gốc ERP; sai thì bỏ + ghi nhật ký. Chỉ cửa sổ công việc/trang xử lý nhận; nơi khác bỏ + ghi nhật ký.
+    OpenInWindow { url: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,6 +332,16 @@ pub enum CallBridgeState {
     Incoming,
     Active,
     Idle,
+}
+
+/// Khả năng của app báo cho MỌI trang từ xa (`window.__ASSISTANT_CAPS`, mảng chuỗi, mở rộng được): trang đọc cờ để biết app có hiểu tin mới không và
+/// dùng đường dự phòng khi app cũ chưa có (ví dụ `open-in-window`, nếu thiếu thì trang gửi `open-external`).
+pub const CAPABILITIES: &[&str] = &["open-in-window"];
+
+/// Script khởi tạo đặt `window.__ASSISTANT_CAPS`: chỉ THÊM các khả năng còn thiếu vào mảng đã có (không ghi đè, không đổi hành vi nào khác).
+pub fn capabilities_script() -> String {
+    let list = CAPABILITIES.iter().map(|name| format!("'{name}'")).collect::<Vec<_>>().join(",");
+    format!("(function(){{var c=window.__ASSISTANT_CAPS;if(!Array.isArray(c)){{c=[];window.__ASSISTANT_CAPS=c}}[{list}].forEach(function(n){{if(c.indexOf(n)<0)c.push(n)}})}})();")
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -405,6 +419,11 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             // Tên người gọi chỉ để hiện: bỏ ký tự điều khiển, cắt ngắn.
             from: object.get("from").and_then(Value::as_str).map(|name| name.chars().filter(|c| !c.is_control()).take(80).collect()),
         },
+        "open-in-window" => {
+            let url = object.get("url")?.as_str()?;
+            (url.len() <= 2048).then_some(())?;
+            BridgeMessage::OpenInWindow { url: url.to_owned() }
+        }
         "meeting" => BridgeMessage::Meeting { code: crate::meeting::normalize(object.get("code")?.as_str()?)? },
         "log" => BridgeMessage::Log {
             level: match object.get("level").and_then(Value::as_str) {
@@ -1101,5 +1120,30 @@ mod tests {
         ] {
             assert_eq!(parse_bridge(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn tin_open_in_window_giu_nguyen_chuoi_cho_app_kiem_sau() {
+        assert_eq!(
+            parse_bridge(r##"{"type":"open-in-window","url":"/modules/workspace?project=p1#projects/project/p1"}"##),
+            Some(BridgeMessage::OpenInWindow { url: "/modules/workspace?project=p1#projects/project/p1".into() })
+        );
+        // Địa chỉ sai vẫn là tin hợp lệ về dạng (app kiểm bằng `workwin::in_window_page` rồi ghi nhật ký); sai kiểu hoặc quá dài thì bỏ.
+        assert_eq!(parse_bridge(r#"{"type":"open-in-window","url":"https://evil.test/x"}"#), Some(BridgeMessage::OpenInWindow { url: "https://evil.test/x".into() }));
+        for bad in [r#"{"type":"open-in-window"}"#, r#"{"type":"open-in-window","url":5}"#, r#"{"type":"open-in-window","url":null}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+        let long = format!(r#"{{"type":"open-in-window","url":"/{}"}}"#, "a".repeat(3000));
+        assert_eq!(parse_bridge(&long), None);
+    }
+
+    #[test]
+    fn script_khai_bao_kha_nang_chi_them_khong_ghi_de() {
+        let script = capabilities_script();
+        assert!(script.contains("window.__ASSISTANT_CAPS"));
+        assert!(script.contains("'open-in-window'"), "{script}");
+        // Giữ mảng đã có (không gán đè khi đã là mảng) và chỉ thêm khả năng còn thiếu.
+        assert!(script.contains("if(!Array.isArray(c))") && script.contains("c.indexOf(n)<0"), "{script}");
+        assert!(!script.contains('\n') && script.starts_with("(function(){") && script.ends_with("})();"));
+        assert!(CAPABILITIES.contains(&"open-in-window"));
     }
 }
