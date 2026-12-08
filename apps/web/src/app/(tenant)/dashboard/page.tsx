@@ -1054,7 +1054,7 @@ export default async function TenantPortalPage() {
                     key={row.key}
                     className="grid grid-cols-[28px_110px_minmax(220px,1fr)_200px_84px] items-center gap-x-3.5 border-t border-[#f1f3f6] px-5 py-[11px] text-[14px]"
                   >
-                    <span aria-hidden className={`grid size-7 place-items-center rounded-[7px] text-[12px] font-extrabold ${row.tint}`}>
+                    <span aria-hidden className={`grid size-7 place-items-center rounded-[7px] text-[12px] font-extrabold ${row.tint} has-[>svg[data-brand-slot]]:bg-transparent [&>svg[data-brand-slot]]:size-full [&>svg[data-brand-slot]]:rounded-[inherit]`}>
                       <OpsBadgeIcon slot={row.slot} abbr={row.abbr} />
                     </span>
                     <b className="font-semibold">{row.name}</b>

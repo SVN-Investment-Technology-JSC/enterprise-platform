@@ -131,7 +131,7 @@ const KPI_TONE: Record<KpiTone, { tile: string; text: string }> = {
 function Kpi({ tone, icon, label, value, testId, href, onClick, dropdown, expanded }: { tone: KpiTone; icon: ReactNode; label: string; value: ReactNode; testId: string; href?: string; onClick?: () => void; dropdown?: ReactNode; expanded?: boolean }) {
   const card = (
     <div className={`${CARD} flex items-center gap-2.5 px-3.5 py-3.5`} data-testid={testId}>
-      <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${KPI_TONE[tone].tile}`}>{icon}</span>
+      <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${KPI_TONE[tone].tile} has-[>svg[data-brand-slot]]:bg-transparent [&>svg[data-brand-slot]]:size-full [&>svg[data-brand-slot]]:rounded-[inherit]`}>{icon}</span>
       <div className="min-w-0">
         <p className="truncate text-[13px] text-slate-500">{label}</p>
         <p className={`truncate text-[20px] font-extrabold leading-tight ${KPI_TONE[tone].text}`}>{value}</p>
@@ -431,7 +431,7 @@ export function QuickActions() {
             href={q.href}
             className="flex flex-col items-center gap-2 rounded-xl border border-slate-200/70 px-2 py-3.5 text-center text-[13px] font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
           >
-            <span className={`flex size-10 items-center justify-center rounded-xl ${q.tile}`}>{q.icon}</span>
+            <span className={`flex size-10 items-center justify-center rounded-xl ${q.tile} has-[>svg[data-brand-slot]]:bg-transparent [&>svg[data-brand-slot]]:size-full [&>svg[data-brand-slot]]:rounded-[inherit]`}>{q.icon}</span>
             {q.label}
           </Link>
         ))}
