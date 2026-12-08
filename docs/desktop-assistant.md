@@ -520,6 +520,18 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   việc · CV002" của web (dùng lại `QuickWorkItemDialog` ở dạng `inline`, không hộp nổi): trạng thái, hạn, công việc con, các tab Trao
   đổi / Chi tiết / Lịch sử tiến độ / Phụ thuộc / Tài liệu, trường tuỳ chỉnh, xem trước tài liệu, lịch sử hoạt động bên phải; quyền sửa
   theo vai trò trong dự án như web (máy chủ kiểm lại). Trang tự tìm dự án từ id công việc. Không sidebar/header web, không toast thông báo.
+- **Đường dẫn và tổng thể dự án NGAY TRONG cửa sổ** (hai màn trong cùng trang, state `view: 'item' | 'project'`; địa chỉ, cầu nối và app Rust không đổi).
+  Hộp chi tiết có đường dẫn **Dự án › việc cha › … › việc con** (`NodeHeader`) và nút **Tổng thể dự án** ở thanh công cụ:
+  - bấm **mã dự án** trên đường dẫn (hoặc nút Tổng thể dự án) → màn **tổng thể dự án cha**: chính `ProjectQuickPanel` (tên, mã, trạng thái, tiến
+    độ, thời gian, các tab Tổng quan / Công việc / Trao đổi / Tài liệu / Chi phí / Nhật ký / Thành viên, cùng quyền như web) ở **dạng trang**
+    (`page` của `ProjectQuickPanel`: trọn cửa sổ, không tay nắm kéo, không lớp mờ, không nút Đóng; khung xem nhanh trên web thường không đổi).
+    KHÔNG gửi `open-external`, không mở trình duyệt;
+  - ở tổng thể dự án bấm **một công việc** (Tổng quan, tab Công việc, trao đổi) → về màn **chi tiết công việc đó** ngay trong cửa sổ (không bật hộp
+    nổi chồng lên); nút **Quay lại CV…** ở đầu khung và phím **Esc** về công việc vừa xem (Esc nhường danh sách xổ đang mở);
+  - bấm **việc cha / việc con** trên đường dẫn hoặc ở khối "Việc con" → chi tiết việc đó, đường dẫn luôn đủ để về việc cha hoặc tổng thể dự án;
+  - vào lại màn chi tiết thì tải lại dữ liệu dự án trước (việc mới tạo hay sửa ở tổng thể có mặt ngay); `ready` vẫn chỉ gửi MỘT lần; nút X ở dải xanh
+    của chi tiết vẫn là `back` (đóng cửa sổ);
+  - **Mở trong trang dự án** (chi tiết) và **Xem chi tiết dự án** (chân tổng thể) vẫn là lối ra web đầy đủ bằng `open-external`.
 - App xin phiên web cho trang này như mục 5b với `next=/modules/workspace/desktop/cong-viec/<workItemId>?embed=1`. Máy chủ chấp nhận
   tiền tố này (`safeDesktopNext`, migration platform `0017` nới CHECK `next_path`). Trang đăng nhập của web cũng nhận `next` đó.
 - Cầu nối trang → app (cùng cách 5a): `{type:'ready'}` khi đã mở xong hoặc đã báo lỗi (một lần); `{type:'open-external', url}` cho liên kết

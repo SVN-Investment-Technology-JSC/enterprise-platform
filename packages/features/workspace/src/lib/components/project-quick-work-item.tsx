@@ -15,7 +15,7 @@ import {
   type WorkItemStatusHistoryEntry,
 } from '@enterprise-platform/contracts-workspace';
 import { toast } from '@enterprise-platform/shared-ui';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, FolderOpen } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { canEditChecklist, canShowChecklist } from '../checklist-access';
 import * as api from '../workspace-api';
@@ -313,6 +313,8 @@ export interface QuickWorkItemDialogProps {
   readonly onAddChild: (item: WorkItem) => void;
   /** Mở công việc này ở trang chi tiết dự án; vắng thì không có nút. */
   readonly onOpenInProject?: (item: WorkItem) => void;
+  /** Xem tổng thể dự án cha ngay trong cửa sổ (trợ lý máy tính); vắng thì không có nút. Đường dẫn (tên dự án) cũng dùng `onClose`. */
+  readonly onOpenProjectOverview?: () => void;
   /** Tải lại dữ liệu khung sau khi sửa (checklist, gỡ liên kết...). */
   readonly reload: () => Promise<void>;
   /** Có form / hộp xác nhận mở đè lên: Esc dành cho chúng. */
@@ -348,6 +350,7 @@ export function QuickWorkItemDialog({
   onEdit,
   onAddChild,
   onOpenInProject,
+  onOpenProjectOverview,
   reload,
   escapeBlocked,
   canWriteDocuments,
@@ -392,6 +395,11 @@ export function QuickWorkItemDialog({
             <span className={styles.muted}>Hạn</span>
             <QuickDueCell item={item} access={access} onPatch={onPatchItem} />
           </span>
+          {onOpenProjectOverview ? (
+            <button type="button" className={`${styles.linkButton} ${quick.itemToolbarLink}`} onClick={onOpenProjectOverview}>
+              <FolderOpen size={13} aria-hidden /> Tổng thể dự án
+            </button>
+          ) : null}
           {onOpenInProject ? (
             <button type="button" className={`${styles.linkButton} ${quick.itemToolbarLink}`} onClick={() => onOpenInProject(item)}>
               Mở trong trang dự án <ExternalLink size={13} aria-hidden />
