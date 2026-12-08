@@ -24,6 +24,7 @@ const MyLeaveScreen = lazyScreen(() => import('./my-leave-screen'));
 const ProfileScreen = lazyScreen(() => import('./profile-screen'));
 const PayslipsScreen = lazyScreen(() => import('./payslips-screen'));
 const EmployeesScreen = lazyScreen(() => import('./employees-screen'));
+const CareerPathScreen = lazyScreen(() => import('./career-path-screen'));
 const PersonnelDecisionsScreen = lazyScreen(() => import('./personnel-decisions-screen'));
 const LeaveBalancesScreen = lazyScreen(() => import('./leave-balances-screen'));
 const LeaveAdjustmentHistoryScreen = lazyScreen(() => import('./leave-adjustment-history-screen'));
@@ -57,7 +58,7 @@ const HrmPermissionsScreen = lazyScreen(() => import('./hrm-permissions-screen')
 /** Gắn màn hình vào từng tab; nhãn và quyền lấy từ `HRM_HUBS`. */
 const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
   '/my-work': { timesheet: MyTimesheetScreen, leave: MyLeaveScreen },
-  '/profile': { profile: ProfileScreen, payslips: PayslipsScreen },
+  '/profile': { profile: ProfileScreen, payslips: PayslipsScreen, career: CareerPathScreen },
   '/employees': {
     employees: EmployeesScreen,
     decisions: PersonnelDecisionsScreen,

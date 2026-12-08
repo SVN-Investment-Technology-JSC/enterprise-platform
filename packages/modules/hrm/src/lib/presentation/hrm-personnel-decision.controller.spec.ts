@@ -2,11 +2,13 @@ import 'reflect-metadata';
 import { HRM_ROLE_TEMPLATES, expandTenantActions } from '@enterprise-platform/contracts-identity';
 import type { Request } from 'express';
 import * as decisions from '../infrastructure/hrm-personnel-decisions';
+import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
 import { HrmPersonnelDecisionController } from './hrm-personnel-decision.controller';
 
 jest.mock('../infrastructure/hrm-context.service.js', () => ({ HrmContextService: class {} }));
 jest.mock('@enterprise-platform/platform-identity', () => ({ PlatformIdentityService: class {} }));
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }));
+jest.mock('../infrastructure/hrm-attendance-monitor.js', () => ({ loadTeamEmployeeIds: jest.fn() }));
 jest.mock('../infrastructure/hrm-personnel-decisions.js', () => ({
   ...jest.requireActual('../infrastructure/hrm-personnel-decisions.js'),
   listDecisions: jest.fn(),
@@ -131,5 +133,64 @@ describe('sửa quyết định có phần lương', () => {
   it('người xem được lương bỏ được phần lương', async () => {
     await controllerFor(['hrm.appointment.manage', 'hrm.salary.read']).update(req, 'd1', body);
     expect(saved()).toEqual(body);
+  });
+});
+
+describe('phạm vi xem quyết định nhân sự theo đơn vị (hrm.appointment.read.unit)', () => {
+  const OTHER = '22222222-2222-4222-8222-222222222222';
+  const ME = '33333333-3333-4333-8333-333333333333';
+
+  function unitController(permissions: readonly string[]) {
+    const context = { pool: {}, tenantId: 't', principal: { userId: 'u1', permissions } };
+    return new HrmPersonnelDecisionController({
+      getContext: jest.fn(async () => context),
+      has: (_context: unknown, permission: string) => permissions.includes(permission),
+      resolveEmployee: jest.fn(async () => ({ employeeId: ME })),
+    } as never);
+  }
+
+  beforeEach(() => {
+    jest.mocked(decisions.listDecisions).mockResolvedValue([full]);
+    jest.mocked(decisions.loadDecision).mockResolvedValue(row as never);
+    jest.mocked(loadTeamEmployeeIds).mockResolvedValue([EMPLOYEE]);
+  });
+
+  it('quản lý chỉ có quyền theo đơn vị: danh sách bị giới hạn ở chính mình và cấp dưới', async () => {
+    await unitController(['hrm.appointment.read.unit']).list(req);
+    expect(decisions.listDecisions).toHaveBeenCalledWith({}, 't', expect.objectContaining({ employeeIds: [ME, EMPLOYEE] }));
+  });
+
+  it('người có quyền xem toàn tenant không bị giới hạn phạm vi', async () => {
+    await unitController(['hrm.appointment.read', 'hrm.appointment.read.unit']).list(req);
+    const filter = jest.mocked(decisions.listDecisions).mock.calls.at(-1)?.[2] as Record<string, unknown>;
+    expect(filter['employeeIds']).toBeUndefined();
+  });
+
+  it('không có quyền nào: 403, không đụng tới dữ liệu', async () => {
+    jest.mocked(decisions.listDecisions).mockClear();
+    await expect(unitController(['hrm.self.read']).list(req)).rejects.toMatchObject({ status: 403 });
+    expect(decisions.listDecisions).not.toHaveBeenCalled();
+  });
+
+  it('chi tiết: quyết định của nhân viên thuộc cấp xem được, của người ngoài phạm vi thì 403', async () => {
+    const controller = unitController(['hrm.appointment.read.unit']);
+    await expect(controller.get(req, 'd1')).resolves.toBeTruthy();
+    jest.mocked(decisions.loadDecision).mockResolvedValue({ ...row, employee_id: OTHER } as never);
+    await expect(controller.get(req, 'd2')).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('quyền theo đơn vị không cho lập, sửa hay duyệt quyết định', async () => {
+    const controller = unitController(['hrm.appointment.read.unit']);
+    const meta = (name: string) => Reflect.getMetadata('hrm:required-permission', HrmPersonnelDecisionController.prototype[name as keyof HrmPersonnelDecisionController]);
+    expect(meta('create')).toBe('hrm.appointment.manage');
+    expect(meta('update')).toBe('hrm.appointment.manage');
+    expect(meta('approve')).toBe('hrm.appointment.approve');
+    expect(controller).toBeTruthy();
+  });
+
+  it('vai trò mẫu Trưởng bộ phận có quyền xem theo đơn vị nhưng không có quyền toàn tenant', () => {
+    const held = template('department-head');
+    expect(held).toContain('hrm.appointment.read.unit');
+    expect(held).not.toContain('hrm.appointment.read');
   });
 });

@@ -71,6 +71,16 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleTabs(actions, '/settings')).not.toContain('permissions');
   });
 
+  it('quản lý chỉ có quyền xem quyết định theo đơn vị thấy tab Quyết định nhân sự (không thấy hồ sơ cả công ty); nhân viên nào cũng thấy Lộ trình thăng tiến', () => {
+    const head = actionsOf('department-head');
+    expect(visibleTabs(head, '/employees')).toEqual(['decisions']);
+    expect(visibleHrefs(head)).toContain('/employees');
+    expect(visibleTabs(head, '/profile')).toContain('career');
+    const employee = actionsOf('employee');
+    expect(visibleTabs(employee, '/profile')).toContain('career');
+    expect(visibleTabs(employee, '/employees')).toEqual([]);
+  });
+
   it('payroll roles no longer get payroll pages; timesheet tabs follow their permissions', () => {
     const approver = actionsOf('payroll-approver');
     expect(visibleTabs(approver, '/timekeeping')).toContain('timesheets');
