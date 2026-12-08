@@ -66,7 +66,7 @@ export function ConversationList({
     return conversation.kind === 'direct' && fold(nameOf(conversation.peerUserId ?? '')).includes(needle);
   });
 
-  // Người chưa có chat 1-1 với mình: đang trực tuyến lên trước, rồi theo tên.
+  // Người chưa có chat 1-1 với mình: theo tên (chưa có lượt chat nào để xếp; trực tuyến không làm đổi thứ tự).
   const others = useMemo(() => {
     const withDirect = new Set(
       conversations.filter((conversation) => conversation.kind === 'direct' && conversation.peerUserId).map((c) => (c.peerUserId as string).toLowerCase()),
@@ -78,14 +78,10 @@ export function ConversationList({
           !withDirect.has(person.id.toLowerCase()) &&
           (matchesPerson(person, query) || matchesAlias(aliases.get(person.id.toLowerCase()), fold(query.trim()), fold)),
       )
-      .sort((a, b) => {
-        const online = Number(presence.online.has(b.id.toLowerCase())) - Number(presence.online.has(a.id.toLowerCase()));
-        return (
-          online ||
-          directDisplayName(aliases.get(a.id.toLowerCase()), a.fullName).localeCompare(directDisplayName(aliases.get(b.id.toLowerCase()), b.fullName), 'vi')
-        );
-      });
-  }, [aliases, conversations, myId, people, presence.online, query]);
+      .sort((a, b) =>
+        directDisplayName(aliases.get(a.id.toLowerCase()), a.fullName).localeCompare(directDisplayName(aliases.get(b.id.toLowerCase()), b.fullName), 'vi'),
+      );
+  }, [aliases, conversations, myId, people, query]);
 
   // Cuộc còn tin chưa đọc, tin nhắc tên chưa đọc, hoặc đang bị "đánh dấu chưa đọc" (kể cả cuộc tắt thông báo): đối tượng của "Đánh dấu đã đọc tất cả".
   const unreadConversations = useMemo(
