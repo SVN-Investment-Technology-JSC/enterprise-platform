@@ -210,6 +210,8 @@ describe('brand-slots', () => {
     expect(svgEl?.getAttribute('class')).toContain('logo-icon');
     expect(svgEl?.getAttribute('aria-label')).toBe('Logo');
     expect(svgEl?.getAttribute('aria-hidden')).toBeNull();
+    // Không thừa hưởng nét `stroke` từ CSS của lớp bọc (nguồn gốc viền đen quanh icon).
+    expect((svgEl as SVGElement).style.stroke).toBe('none');
     expect(svgEl?.querySelector('defs linearGradient#grad-1')).toBeTruthy();
     expect(svgEl?.querySelector('g[fill-opacity="0.9"] path')).toBeTruthy();
   });
