@@ -190,14 +190,12 @@ pub fn doc_drag_message(payload: Option<&str>) -> String {
 }
 
 /// Một trang từ xa của app có thể là NGUỒN hoặc ĐÍCH của lượt kéo tài liệu: trang chat của khung, trang chi tiết của một cửa sổ công việc riêng
-/// (`Work(số hiệu cửa sổ)`), trang xử lý ở cửa sổ làm việc lớn (có thể là chính trang chi tiết công việc mở từ thông báo), và trang chat của
-/// từng cửa sổ tách riêng (mục 5l).
+/// (`Work(số hiệu cửa sổ)`), trang xử lý ở cửa sổ làm việc lớn (có thể là chính trang chi tiết công việc mở từ thông báo).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DragPeer {
     Chat,
     Work(u32),
     Case,
-    Pane(crate::panel::Tab),
 }
 
 /// Trang nào nhận tin `doc-drag`: MỌI trang đang có (đã tạo, đang chạy) trừ trang nguồn (trang nguồn tự có dữ liệu kéo của chính nó).
@@ -212,7 +210,7 @@ pub fn doc_drag_targets(from: Option<DragPeer>, peers: &[DragPeer]) -> Vec<DragP
     targets
 }
 
-/// Lượt kéo tài liệu đang diễn ra giữa các trang (chat, chi tiết công việc, trang xử lý, cửa sổ tách). Trang nguồn báo `doc-drag` bắt
+/// Lượt kéo tài liệu đang diễn ra giữa các trang (chat, chi tiết công việc, trang xử lý). Trang nguồn báo `doc-drag` bắt
 /// đầu/kết thúc; app chuyển tin cho mọi trang còn lại (`doc_drag_targets`), bỏ tin trùng, và báo kết thúc khi khung/cửa sổ nguồn bị ẩn giữa
 /// chừng (không để chỉ báo "Thả để đính kèm" treo).
 #[derive(Debug, Default)]
@@ -724,12 +722,11 @@ mod tests {
     }
 
     #[test]
-    fn cua_so_tach_dong_giua_luot_keo_chi_bao_het_khi_no_la_nguon() {
-        use crate::panel::Tab;
+    fn cua_so_khac_dong_giua_luot_keo_chi_bao_het_khi_no_la_nguon() {
         let payload = format!("ep-doc:{P}:{D}");
         let mut drag = DocDrag::default();
         drag.update(DragPeer::Case, Some(payload.clone()));
-        assert_eq!(drag.clear_from(DragPeer::Pane(Tab::Internal)), None, "cửa sổ khác đóng: lượt kéo vẫn tiếp tục");
+        assert_eq!(drag.clear_from(DragPeer::Work(1)), None, "cửa sổ khác đóng: lượt kéo vẫn tiếp tục");
         assert!(drag.active());
         let ended: Value = serde_json::from_str(&drag.clear_from(DragPeer::Case).expect("nguồn đóng")).unwrap();
         assert_eq!(ended["payload"], Value::Null);
@@ -738,23 +735,13 @@ mod tests {
 
     #[test]
     fn tin_keo_tha_chuyen_cho_moi_trang_tru_nguon() {
-        use crate::panel::Tab;
-        let all = [DragPeer::Chat, DragPeer::Work(1), DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)];
-        // Chi tiết công việc (khung) → chat của khung + trang xử lý + MỌI cửa sổ tách.
-        assert_eq!(
-            doc_drag_targets(Some(DragPeer::Work(1)), &all),
-            vec![DragPeer::Chat, DragPeer::Case, DragPeer::Pane(Tab::Internal), DragPeer::Pane(Tab::Work)]
-        );
-        // Trang công việc mở ở cửa sổ làm việc lớn (trang xử lý) → cửa sổ tách Chat nội bộ (chat của khung chưa tạo).
-        assert_eq!(
-            doc_drag_targets(Some(DragPeer::Case), &[DragPeer::Case, DragPeer::Pane(Tab::Internal)]),
-            vec![DragPeer::Pane(Tab::Internal)]
-        );
-        // Giữa hai cửa sổ tách, và ngược về khung.
-        assert_eq!(
-            doc_drag_targets(Some(DragPeer::Pane(Tab::Work)), &all),
-            vec![DragPeer::Chat, DragPeer::Work(1), DragPeer::Case, DragPeer::Pane(Tab::Internal)]
-        );
+        let all = [DragPeer::Chat, DragPeer::Work(1), DragPeer::Work(2), DragPeer::Case];
+        // Chi tiết công việc (cửa sổ riêng) → chat của khung + trang xử lý + cửa sổ công việc khác.
+        assert_eq!(doc_drag_targets(Some(DragPeer::Work(1)), &all), vec![DragPeer::Chat, DragPeer::Work(2), DragPeer::Case]);
+        // Trang công việc mở ở cửa sổ làm việc lớn (trang xử lý) → chat của khung.
+        assert_eq!(doc_drag_targets(Some(DragPeer::Case), &[DragPeer::Case, DragPeer::Chat]), vec![DragPeer::Chat]);
+        // Chat của khung → mọi cửa sổ chi tiết.
+        assert_eq!(doc_drag_targets(Some(DragPeer::Chat), &all), vec![DragPeer::Work(1), DragPeer::Work(2), DragPeer::Case]);
         // App tự báo kết thúc: gửi cho tất cả, bỏ trùng.
         assert_eq!(doc_drag_targets(None, &[DragPeer::Chat, DragPeer::Chat, DragPeer::Work(1)]), vec![DragPeer::Chat, DragPeer::Work(1)]);
         assert!(doc_drag_targets(Some(DragPeer::Chat), &[DragPeer::Chat]).is_empty(), "không có trang nhận");

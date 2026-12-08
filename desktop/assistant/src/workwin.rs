@@ -1,11 +1,12 @@
 //! Cửa sổ công việc riêng của trợ lý (`docs/desktop-assistant.md` mục 5k): bấm "Xem chi tiết công việc" ở trang chat thì MỖI công việc mở
-//! trong MỘT cửa sổ Windows thường của chính nó (như cửa sổ họp / cửa sổ tách); khung chat KHÔNG đổi cỡ. Thuần (không phụ thuộc hệ điều hành)
+//! trong MỘT cửa sổ Windows thường của chính nó (như cửa sổ họp); khung chat KHÔNG đổi cỡ. Thuần (không phụ thuộc hệ điều hành)
 //! để kiểm thử được: nhận diện id, mở mới / đưa lên / thay cửa sổ cũ nhất khi quá giới hạn, xếp chồng so le, tin báo trạng thái cho trang chat.
 //! Phần cửa sổ nằm ở `platform/workwin.rs` + `platform/tray_work.rs`.
 //!
 //! `work_item_id` là dữ liệu từ trang chat (KHÔNG tin cậy): chỉ nhận đúng dạng `chat::valid_thread_id`; địa chỉ trang luôn do app dựng từ gốc
 //! ERP đã cấu hình (`url`), trang không chọn được địa chỉ.
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::chat::{detail_path, origin_of, valid_thread_id, DETAIL_PREFIX};
@@ -94,6 +95,50 @@ pub fn windows_message(ids: &[String]) -> String {
     json!({ "type": "work-windows", "workItemIds": ids }).to_string()
 }
 
+/// Cài đặt: khi người dùng bấm chọn một tab ở thanh điều hướng của khung chính (Thông báo / Chat nội bộ / Công việc / Trợ lý AI) thì các cửa sổ
+/// chi tiết (công việc, trang xử lý mở từ thông báo) đang mở được giữ nguyên hay tự thu nhỏ xuống thanh tác vụ. Mặc định TỰ THU NHỎ (cả tệp
+/// `settings.json` cũ chưa có trường này), vì người dùng bấm sang tab khác thường là để làm việc khác; muốn giữ thì đổi trong Cài đặt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnTabSwitch {
+    Keep,
+    #[default]
+    Minimize,
+}
+
+impl OnTabSwitch {
+    /// Từ giá trị giao diện gửi lên (`"keep"` / `"minimize"`); giá trị lạ thì `None` (app bỏ lệnh).
+    pub fn parse(value: &str) -> Option<OnTabSwitch> {
+        match value {
+            "keep" => Some(OnTabSwitch::Keep),
+            "minimize" => Some(OnTabSwitch::Minimize),
+            _ => None,
+        }
+    }
+}
+
+/// Một cửa sổ chi tiết đang mở, nhìn từ quyết định thu nhỏ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DetailState {
+    /// Vị trí trong danh sách cửa sổ của app (để trả về).
+    pub index: usize,
+    /// Cửa sổ đang hiện (không phải đang chờ huỷ).
+    pub visible: bool,
+    /// Đã thu nhỏ sẵn.
+    pub minimized: bool,
+    /// Đang "Luôn nằm trên" (ghim): người dùng chủ ý giữ nó trước mặt nên KHÔNG tự thu.
+    pub pinned: bool,
+}
+
+/// Cửa sổ chi tiết nào cần thu nhỏ khi người dùng bấm một tab của khung: chỉ khi cài đặt là `Minimize`; bỏ qua cửa sổ đã thu nhỏ, đang ẩn và cửa sổ
+/// ghim. Trả về `index` các cửa sổ cần thu.
+pub fn windows_to_minimize(setting: OnTabSwitch, windows: &[DetailState]) -> Vec<usize> {
+    if setting != OnTabSwitch::Minimize {
+        return Vec::new();
+    }
+    windows.iter().filter(|w| w.visible && !w.minimized && !w.pinned).map(|w| w.index).collect()
+}
+
 /// Dòng nhật ký có công việc, ví dụ `công việc WI-1: mở cửa sổ`.
 pub fn log_line(what: &str, id: &str) -> String {
     format!("công việc {}: {what}", id.chars().filter(|c| !c.is_control()).take(40).collect::<String>())
@@ -106,6 +151,30 @@ mod tests {
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn detail(index: usize, visible: bool, minimized: bool, pinned: bool) -> DetailState {
+        DetailState { index, visible, minimized, pinned }
+    }
+
+    #[test]
+    fn bam_tab_thu_nho_cua_so_chi_tiet_theo_cai_dat() {
+        let windows = [detail(0, true, false, false), detail(1, true, false, true), detail(2, true, true, false), detail(3, false, false, false), detail(4, true, false, false)];
+        // Giữ nguyên (người dùng chọn): không đụng cửa sổ nào.
+        assert!(windows_to_minimize(OnTabSwitch::Keep, &windows).is_empty());
+        // Tự thu nhỏ (mặc định): bỏ qua cửa sổ ghim, đã thu nhỏ và đang ẩn.
+        assert_eq!(windows_to_minimize(OnTabSwitch::Minimize, &windows), vec![0, 4]);
+        assert!(windows_to_minimize(OnTabSwitch::Minimize, &[]).is_empty());
+    }
+
+    #[test]
+    fn cai_dat_thu_nho_mac_dinh_tu_thu_nho_va_doc_duoc_gia_tri_giao_dien() {
+        assert_eq!(OnTabSwitch::default(), OnTabSwitch::Minimize);
+        assert_eq!(OnTabSwitch::parse("keep"), Some(OnTabSwitch::Keep));
+        assert_eq!(OnTabSwitch::parse("minimize"), Some(OnTabSwitch::Minimize));
+        assert_eq!(OnTabSwitch::parse("Minimize"), None);
+        assert_eq!(OnTabSwitch::parse(""), None);
+        assert_eq!(serde_json::to_string(&OnTabSwitch::Minimize).unwrap(), "\"minimize\"");
     }
 
     #[test]

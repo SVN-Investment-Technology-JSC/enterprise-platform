@@ -2,19 +2,19 @@
 //! nhớ chỗ/cỡ, hết phiên thì nạp lại, báo cho trang chat biết công việc nào đang có cửa sổ (biểu tượng ở dòng cuộc chat sáng/tắt). Tách khỏi
 //! `tray.rs` như `tray_meeting.rs`; quyết định thuần nằm ở `erp_assistant::workwin`.
 //!
-//! Luồng: trang chat (khung hoặc cửa sổ tách) gửi `{type:'work-detail', workItemId}` khi người dùng bấm "Xem chi tiết công việc" → `open_work_window`.
+//! Luồng: trang chat của khung gửi `{type:'work-detail', workItemId}` khi người dùng bấm "Xem chi tiết công việc" → `open_work_window`.
 //! KHÔNG đổi cỡ khung chat. Công việc mở từ THÔNG BÁO (chuông, toast, liên kết ERP) vẫn đi `route.rs` → trang xử lý nhúng trong cửa sổ làm việc
 //! của khung (mục 6), không qua đây.
 
 use std::time::{Duration, Instant};
 
-use erp_assistant::chat::{chat_path, detail_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget, DragPeer};
+use erp_assistant::chat::{chat_path, detail_path, parse_bridge, visibility_message, BridgeMessage, ChatTab, ChatTarget, DragPeer};
 use erp_assistant::engine::Command;
 use erp_assistant::geometry::monitor_at;
 use erp_assistant::ipc::UiCommand;
 use erp_assistant::log;
 use erp_assistant::winctl::{zoom_to_remember, ModeChange, WindowMode, ZoomAction};
-use erp_assistant::workwin::{self, OpenPlan};
+use erp_assistant::workwin::{self, DetailState, OpenPlan};
 use erp_assistant::zorder::{self, Raise};
 use windows::Win32::Foundation::HWND;
 use tao::event::WindowEvent;
@@ -125,7 +125,7 @@ impl App {
             return;
         }
         let monitors = self.monitors();
-        let Some(base_rect) = self.pane_layout.work_rect(&monitors) else { return };
+        let Some(base_rect) = self.layout.work_rect(&monitors) else { return };
         let slot = self.works.len();
         let rect = match monitor_at(&monitors, base_rect.center().0, base_rect.center().1) {
             Some(monitor) => workwin::cascade(base_rect, slot, monitor.scale, monitor.work),
@@ -161,7 +161,7 @@ impl App {
         self.end_doc_drag(Some(DragPeer::Work(serial)));
         if window.mode().is_normal() {
             self.remember_work_rect(&window);
-            self.save_panes();
+            self.save_layout();
         }
         log::info(&workwin::log_line(&format!("{what} (đang {}, vùng {})", window.mode().label(), super::rect_label(window.rect())), &window.key));
         window.hide_and_blank();
@@ -172,20 +172,15 @@ impl App {
     /// Nhớ chỗ + cỡ (đã bỏ phần dịch xếp chồng) theo màn hình/DPI hiện tại; chỉ gọi khi cửa sổ ở trạng thái thường.
     fn remember_work_rect(&mut self, window: &WorkWindow) {
         let rect = workwin::uncascade(window.rect(), window.slot, window.scale());
-        self.pane_layout.remember_work(rect, &self.monitors());
+        self.layout.remember_work(rect, &self.monitors());
     }
 
-    /// Báo cho MỌI trang chat đã sẵn sàng (khung, cửa sổ tách) tập công việc đang có cửa sổ: biểu tượng ở dòng cuộc chat sáng/tắt đúng.
-    /// Gọi khi tập đổi và khi một trang chat vừa báo `ready` (trang mở sau không được biết trước).
+    /// Báo cho trang chat của khung (nếu đã sẵn sàng) tập công việc đang có cửa sổ: biểu tượng ở dòng cuộc chat sáng/tắt đúng.
+    /// Gọi khi tập đổi và khi trang chat vừa báo `ready` (trang mở sau không được biết trước).
     pub(super) fn push_work_windows(&self) {
         let message = workwin::windows_message(&self.work_ids());
         if let Some(view) = self.panel_window.as_ref().filter(|w| w.chat_ready()).and_then(|w| w.chat_webview()) {
             webview::post_json(view, &message);
-        }
-        for pane in &self.panes {
-            if let Some(view) = pane.content().filter(|_| pane.is_ready()) {
-                webview::post_json(view, &message);
-            }
         }
     }
 
@@ -237,6 +232,25 @@ impl App {
         }
     }
 
+    /// Người dùng bấm chọn một tab ở thanh điều hướng của khung: theo cài đặt `work_windows_on_tab_switch` mà thu nhỏ xuống thanh tác vụ các cửa sổ
+    /// chi tiết (công việc, trang xử lý mở từ thông báo) đang mở, trừ cửa sổ đang ghim ("Luôn nằm trên") và cửa sổ đã thu nhỏ. Cửa sổ vẫn còn đó
+    /// (không đóng, trang không nạp lại): mở lại bằng nút ↗ ở dòng chat, bấm lại thông báo hoặc nút trên thanh tác vụ (`winsys::bring_to_front`
+    /// khôi phục cửa sổ đang thu nhỏ).
+    pub(super) fn minimize_work_windows_on_tab_switch(&mut self) {
+        let setting = self.core.settings().work_windows_on_tab_switch;
+        let states: Vec<DetailState> = self
+            .works
+            .iter()
+            .enumerate()
+            .map(|(index, window)| DetailState { index, visible: window.is_visible(), minimized: window.mode() == WindowMode::Minimized, pinned: window.is_pinned() })
+            .collect();
+        for index in workwin::windows_to_minimize(setting, &states) {
+            let window = &self.works[index];
+            log::info(&workwin::log_line("bấm tab ở khung: tự thu nhỏ cửa sổ chi tiết", &window.key));
+            window.minimize();
+        }
+    }
+
     /// Trạng thái cửa sổ đổi (nút của app hoặc Windows: thanh tác vụ, Win+↑): nhật ký, đẩy trạng thái cho nút giữa.
     fn work_mode_changed(&mut self, serial: u32) {
         let Some(index) = self.work_index(serial) else { return };
@@ -245,6 +259,10 @@ impl App {
         log::info(&workwin::log_line(&format!("{} (vùng {})", change.label(), super::rect_label(window.rect())), &window.key));
         // Cờ phóng to không nhớ cho cửa sổ công việc (chỉ nhớ chỗ + cỡ thường); `zoom_to_remember` chỉ để cùng cách phân loại với các cửa sổ khác.
         let _ = zoom_to_remember(change);
+        // Thu nhỏ / mở lại: báo trang "không thấy / thấy" (trang dùng để không đánh dấu đã đọc khi không ai nhìn).
+        if matches!(change, ModeChange::Minimized | ModeChange::Unminimized) {
+            webview::post_json(window.content(), &visibility_message(window.page_visible()));
+        }
         if matches!(change, ModeChange::Maximized | ModeChange::Restored) {
             self.push_work_state(serial);
         }
@@ -257,8 +275,8 @@ impl App {
             return;
         }
         let rect = workwin::uncascade(self.works[index].rect(), self.works[index].slot, self.works[index].scale());
-        self.pane_layout.remember_work(rect, &self.monitors());
-        self.panes_save_at = Some(Instant::now() + Duration::from_millis(800));
+        self.layout.remember_work(rect, &self.monitors());
+        self.schedule_save_layout();
     }
 
     /// Tin/việc của trang chi tiết trong cửa sổ công việc `serial`.
@@ -281,7 +299,7 @@ impl App {
                 Some(BridgeMessage::SessionExpired) => self.work_session_expired(serial),
                 Some(BridgeMessage::OpenExternal(url)) => self.open_external(url),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
-                // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat (khung hoặc cửa sổ tách), và ngược lại.
+                // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat của khung, và ngược lại.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Work(serial), payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Work(serial), level, &message),
                 // Nút X của trang chi tiết: đóng cửa sổ này.

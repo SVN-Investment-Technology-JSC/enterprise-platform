@@ -209,7 +209,7 @@ pub fn is_topmost(hwnd: HWND) -> bool {
 }
 
 /// Đưa `hwnd` lên tầng "luôn nằm trên" (không lấy focus, không đổi chỗ/cỡ). Dùng cho cửa sổ xem tệp/hộp Lưu của WebView2 khi khung (hoặc
-/// cửa sổ tách) đang ghim: nếu không, cửa sổ đó nằm dưới khung ghim và người dùng không thấy.
+/// cửa sổ riêng) đang ghim: nếu không, cửa sổ đó nằm dưới khung ghim và người dùng không thấy.
 pub fn lift_topmost(hwnd: HWND) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
     if hwnd.0.is_null() || is_topmost(hwnd) {
@@ -237,7 +237,7 @@ pub fn hits_at(hwnd: HWND, points: &[(i32, i32)]) -> usize {
         .count()
 }
 
-/// Đăng ký AppUserModelID cho cả tiến trình: nút trên thanh tác vụ của khung và các cửa sổ tách gộp thành MỘT nhóm, khớp với shortcut
+/// Đăng ký AppUserModelID cho cả tiến trình: nút trên thanh tác vụ của khung và các cửa sổ riêng gộp thành MỘT nhóm, khớp với shortcut
 /// Start Menu / ghim thanh tác vụ (cùng ID, cùng biểu tượng). Lỗi thì bỏ qua (Windows tự gộp theo tệp chạy).
 pub fn set_app_id(id: &str) {
     use windows::core::HSTRING;

@@ -320,28 +320,27 @@ dải im (xem `docs/internal-calls.md`, mục "Đổ chuông ở đâu").
 
 ### 5d. App: MỘT biểu tượng nổi + MỘT khung (thiết kế đã chốt)
 
-"Một trợ lý, một icon trên màn hình Windows, luôn nổi trên cùng, bấm vào thì sổ ra để chat hoặc xem thông báo." Khung là **cửa sổ ứng dụng
+"Một trợ lý, một icon trên màn hình Windows, bấm vào thì sổ ra để chat hoặc xem thông báo." Khung là **cửa sổ ứng dụng
 desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phóng to-Khôi phục / Đóng như mọi ứng dụng): bấm sang ứng dụng khác thì khung
 ở lại, không tự thu. Biểu tượng nổi luôn hiện trên màn hình.
 
-- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn 64px (theo DPI), rung ngắn khi có tin mới (tắt được; theo cài đặt hiệu ứng của Windows), không viền, nền trong suốt, luôn trên
-  cùng, không có ô ở thanh tác vụ, không lấy focus khi bấm. Logo SVN ERP + huy hiệu = tổng chưa đọc của **Thông báo + Chat nội bộ +
+- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn 64px (theo DPI), rung ngắn khi có tin mới (tắt được; theo cài đặt hiệu ứng của Windows), không viền, nền trong suốt, luôn nằm trên
+  các cửa sổ khác (TUỲ CHỌN, mặc định BẬT, kể cả tệp `settings.json` cũ chưa có khoá này; tắt bằng cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác", `bubbleAlwaysOnTop`, có hiệu lực ngay không cần chạy lại; xem "Cài đặt cửa sổ" ở mục 5l), không có ô ở thanh tác vụ, không lấy focus khi bấm. Logo SVN ERP + huy hiệu = tổng chưa đọc của **Thông báo + Chat nội bộ +
   Chat công việc** (`99+`; 0 thì ẩn). Kéo thả tự do (phân biệt kéo với bấm), thả gần mép thì hít mép, nhớ vị trí theo màn hình.
   Mặc định lần đầu: mép phải, giữa chiều cao màn hình chính. Màn hình/DPI/đa màn hình đổi hoặc rút màn hình phụ: tâm còn trong vùng
   nhìn thấy thì giữ chỗ, không thì về mép phải giữa màn hình chính. Bấm → như biểu tượng khay, theo trạng thái khung (`winctl::icon_click`): đang ẩn vào khay thì sổ ra; đang thu nhỏ thì
   mở lại; đang hiện mà bị cửa sổ khác che thì đưa lên; đang hiện và nằm trên thì ẩn vào khay. Chuột phải → menu: Mở trợ lý, Mở SVN ERP trên
   trình duyệt, Cài đặt, Thoát trợ lý (hỏi xác nhận "Thoát trợ lý? Bạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại").
-  Thoát là cách duy nhất để tắt; tự chạy cùng Windows nên lần đăng nhập sau tự hiện lại.
+  Thoát là cách duy nhất để tắt; tự chạy cùng Windows nên lần đăng nhập sau tự hiện lại. Khi người dùng tắt cài đặt trên và biểu tượng nổi bị cửa sổ khác che thì vẫn mở trợ lý được bằng biểu tượng khay, nút trên thanh tác vụ, shortcut hoặc toast.
 - **Khung** (một cửa sổ ứng dụng; lần đầu sổ ra ở chỗ đã nhớ hoặc cạnh biểu tượng (lật bên khi sát mép), các lần sau giữ chỗ cuối cùng; không tràn màn hình):
   - **Thanh điều hướng trái** (WebView nội bộ thứ hai, chế độ `rail`, rộng 72 logic, cao trọn cửa sổ): logo (giữ để kéo khung), các khu
-    **Thông báo | Chat nội bộ | Công việc | Trợ lý AI** dạng biểu tượng + nhãn, số chưa đọc, dấu "đang ở cửa sổ riêng"; Cài đặt ở dưới cùng.
+    **Thông báo | Chat nội bộ | Công việc | Trợ lý AI** dạng biểu tượng + nhãn, số chưa đọc; Cài đặt ở dưới cùng.
     Mũi tên lên/xuống đi giữa các khu; Alt+1…4 chọn khu.
   - **Thanh tiêu đề** (WebView nội bộ chính, chế độ `main`, cao 44px, bên phải thanh điều hướng): biểu tượng + tên khu (đang xử lý thì nút
-    **Quay lại** + loại, ví dụ "Nhân sự · Đang xử lý ngay trong trợ lý"), nút Tách ra cửa sổ riêng, Mở trên trình duyệt, Ghim
+    **Quay lại** + loại, ví dụ "Nhân sự · Đang xử lý ngay trong trợ lý"), nút Mở trên trình duyệt, Ghim
     (luôn nằm trên), rồi **bộ ba nút cửa sổ chuẩn** ở góc trên phải (nút tròn xám nhạt như Chrome/Windows): **Thu nhỏ**, **Phóng to / Khôi phục**
     (hình vuông, đổi biểu tượng theo trạng thái), **Đóng** (rê chuột thì đỏ nhạt); tooltip "Thu nhỏ", "Phóng to"/"Khôi phục", "Đóng". Giữ chuột
-    ở chỗ trống để kéo khung (đang phóng to thì kéo là tự khôi phục, như Windows), bấm đúp để phóng to/khôi phục. Cửa sổ tách riêng có cùng bộ ba
-    nút. Hộp xác nhận chuyển tài khoản chỉ khoá các nút khác, bộ ba nút cửa sổ vẫn dùng được.
+    ở chỗ trống để kéo khung (đang phóng to thì kéo là tự khôi phục, như Windows), bấm đúp để phóng to/khôi phục. Hộp xác nhận chuyển tài khoản chỉ khoá các nút khác, bộ ba nút cửa sổ vẫn dùng được.
   - Cả hai là CÙNG một tệp `ui/index.html`, chọn chế độ bằng script khởi tạo (`window.__ASSISTANT_MODE`), cùng nhận ảnh chụp trạng thái.
     Không dùng một WebView phủ chồng lên WebView khác (tránh nháy và lỗi vẽ của cửa sổ con chồng nhau).
   - Khu Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở trang xử lý trong khung (mục 6).
@@ -364,12 +363,12 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     Hiệu ứng nới/thu của `PanelAnim` (`anim::ANIM_MS`, chỉ cho trang xử lý, mục 4c) chỉ chạy ở trạng thái thường và bị bỏ ngay nếu Windows đổi
     trạng thái cửa sổ giữa chừng. Nhớ cỡ theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên trong trang chat do web
     quyết định theo độ rộng.
-  - Trang chat: kéo thả tệp từ Windows tới được trang (ô soạn chat, tab Tài liệu của công việc; chỉ báo "Thả để đính kèm"; cả ở cửa sổ tách),
+  - Trang chat: kéo thả tệp từ Windows tới được trang (ô soạn chat, tab Tài liệu của công việc; chỉ báo "Thả để đính kèm"),
     kéo dòng tài liệu / nhãn tệp đính kèm trong trang chi tiết công việc sang ô soạn chat (xem mục `doc-drag`), dán ảnh, tải tệp (hộp Lưu của
     Windows, mặc định Downloads; xong có toast bấm để mở tệp), xem trước tệp ngay trong trang (hộp xem trước của web, xem "Xem trước tệp trong
     trợ lý" dưới đây), liên kết ngoài và trang ERP khác (`/modules/...`, `/dashboard`) mở bằng trình duyệt mặc định. Tắt "Inspect"/F12 trong
     bản phát hành.
-  - **Xem trước tệp trong trợ lý** (chat nội bộ, trao đổi công việc, trang chi tiết; khung, cửa sổ làm việc lớn và cửa sổ tách): bấm tệp mở hộp
+  - **Xem trước tệp trong trợ lý** (chat nội bộ, trao đổi công việc, trang chi tiết; khung và cửa sổ làm việc lớn): bấm tệp mở hộp
     xem trước của web (`FilePreviewDialog`, shared-ui). PDF, ảnh, video, âm thanh KHÔNG nạp thẳng URL ký của kho vào `<iframe>`/`<img>`/`<video>`:
     trang tải bytes (CORS, như Word/Excel) rồi hiện bằng URL `blob:` mang đúng loại (`mediaTypeOf`: PDF luôn `application/pdf`, loại khác theo
     đuôi tệp). Lý do: tệp trong kho có thể mang `application/octet-stream` hoặc `Content-Disposition: attachment`; `<iframe>` nạp thẳng URL đó
@@ -390,9 +389,9 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 #### Cửa sổ công việc riêng (chi tiết công việc từ tab Chat công việc)
 
 - KHÔNG tự mở khi chọn cuộc chat công việc. Chỉ khi người dùng bấm biểu tượng "Xem chi tiết công việc" (↗ bên phải dòng cuộc chat công việc,
-  nằm TRONG trang chat; cả ở trang chat của khung lẫn của cửa sổ tách) thì trang chat gửi `{type:'work-detail', workItemId: string}`.
+  nằm TRONG trang chat) thì trang chat gửi `{type:'work-detail', workItemId: string}`.
   `workItemId` chỉ gồm `A-Z a-z 0-9 - _ . : ~ @` (tối đa 128 ký tự), sai dạng thì app bỏ tin; `workItemId: null` (bản trang cũ) app bỏ qua.
-- App mở MỘT CỬA SỔ TOP-LEVEL RIÊNG của công việc đó (`workwin` / `platform/workwin.rs` / `platform/tray_work.rs`, như cửa sổ họp/cửa sổ tách:
+- App mở MỘT CỬA SỔ TOP-LEVEL RIÊNG của công việc đó (`workwin` / `platform/workwin.rs` / `platform/tray_work.rs`, như cửa sổ họp:
   ô riêng trên thanh tác vụ, thanh tiêu đề tự vẽ "Công việc" + Luôn nằm trên + Thu nhỏ/Phóng to/Đóng, kéo đổi cỡ từ mọi cạnh, tối thiểu
   520×480 logic, mặc định 1040×760). **Khung chat KHÔNG đổi cỡ, không còn khung chia đôi/thanh chia/hoạt ảnh nới sang trái.** Thân cửa sổ là
   WebView riêng nạp `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup,
@@ -402,12 +401,12 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 - Nhiều công việc: mỗi công việc một cửa sổ (`workwin::plan_open`); bấm lại công việc đã mở thì đưa cửa sổ đó lên trước (không mở trùng).
   Tối đa `workwin::MAX_WINDOWS` = 12 cửa sổ (tính chung cửa sổ công việc và cửa sổ thông báo): mở thêm thì đóng cửa sổ dùng lâu nhất. Cửa sổ mới dịch xuống-phải 32px logic so với cái trước
   (`workwin::cascade`). Chỗ + cỡ nhớ theo màn hình + DPI (một chỗ chung cho mọi cửa sổ công việc, khoá `work-item` trong `settings.json` →
-  `panes.rects`, không nhớ phần dịch xếp chồng; không nhớ phóng to).
-- Trạng thái ngược app → trang chat (khung và mọi cửa sổ tách): `{type:'work-windows', workItemIds:[...]}` là TẬP ĐẦY ĐỦ các công việc đang có
+  `windows.rects`, không nhớ phần dịch xếp chồng; không nhớ phóng to).
+- Trạng thái ngược app → trang chat của khung: `{type:'work-windows', workItemIds:[...]}` là TẬP ĐẦY ĐỦ các công việc đang có
   cửa sổ, gửi mỗi khi tập đổi và khi trang chat báo `ready`. Biểu tượng ở dòng sáng khi id của dòng nằm trong tập, tắt khi cửa sổ đóng; trang KHÔNG
   gửi lại tin nào khi nhận (không dội). Bấm biểu tượng luôn là "mở/đưa lên", KHÔNG bật-tắt (đóng bằng nút Đóng/X của cửa sổ). Tin `work-detail` cũ
   chiều app → trang không còn dùng.
-- Cửa sổ công việc ĐỘC LẬP với khung: không đóng khi đổi tab, thu khung về khay, đổi/đóng cuộc chat. Chỉ đóng khi người dùng đóng nó, quá giới
+- Cửa sổ công việc ĐỘC LẬP với khung: không đóng khi đổi tab, thu khung về khay, đổi/đóng cuộc chat (khi BẤM tab ở trợ lý, mặc định cửa sổ được THU NHỎ xuống thanh tác vụ, không đóng: xem "Cài đặt cửa sổ" ở mục 5l). Chỉ đóng khi người dùng đóng nó, quá giới
   hạn, hoặc gỡ liên kết/chuyển tài khoản/thoát trợ lý (`reset_works`). Đóng thì ẩn ngay, đưa trang về trống và huỷ hẳn sau 1,5 giây (`workwin::LINGER_MS`).
 - **Thông báo cũng mở cửa sổ riêng (cùng bộ cửa sổ này).** Bấm một thông báo (dòng ở tab Thông báo, toast, chuông, liên kết ERP/`open-external` đã
   định tuyến thành TRANG xử lý ở mục 6a: hồ sơ quy trình, duyệt đơn/phiếu/công văn, công việc, lịch...) mở trang đó trong MỘT CỬA SỔ TOP-LEVEL RIÊNG của
@@ -419,9 +418,9 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   rồi đóng cửa sổ; `back` đóng cửa sổ. Không mở được (chưa liên kết, thiếu WebView2, quá 25 giây chưa `ready`) thì mở bằng trình duyệt như cũ; hết phiên
   thì khung chat đăng nhập lại rồi cửa sổ nạp lại.
 - **Đóng cửa sổ nào thì CHỈ cửa sổ đó đóng** (`zorder::closes_other_windows`): đóng hoặc ẩn khung chính vào khay KHÔNG đóng cửa sổ công việc/thông báo, cửa
-  sổ tách, cửa sổ họp; đóng một cửa sổ con không ảnh hưởng khung chính. Chỉ thoát hẳn trợ lý (menu khay Thoát) hoặc đăng xuất/gỡ liên kết/chuyển tài
+  sổ họp; đóng một cửa sổ con không ảnh hưởng khung chính. Chỉ thoát hẳn trợ lý (menu khay Thoát) hoặc đăng xuất/gỡ liên kết/chuyển tài
   khoản mới đóng tất cả. Các cửa sổ là top-level độc lập (không owned), mỗi cửa sổ một ô trên thanh tác vụ.
-- Kéo thả tài liệu (`doc-drag`) giữa trang chi tiết của MỌI cửa sổ công việc, trang chat và cửa sổ tách: app chuyển tin như mục 5k (`DragPeer::Work(n)`).
+- Kéo thả tài liệu (`doc-drag`) giữa trang chi tiết của MỌI cửa sổ công việc và trang chat của khung: app chuyển tin như mục 5k (`DragPeer::Work(n)`).
 - Trợ lý LUÔN tông sáng như web ERP (trang nội bộ, nền cửa sổ, WebView), không theo chế độ tối của Windows.
 - Trong trang chat dạng trang (đủ rộng cho hai cột, ≥ 560px): cột danh sách | cuộc chat cũng có thanh kéo (`ListResizer`, kéo chuột hoặc
   mũi tên trái/phải 16px), cột danh sách 200–560px, cuộc chat luôn còn ≥ 280px; nhớ bề rộng trên máy (`localStorage ep.chat.listWidth`).
@@ -549,7 +548,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     Trang không còn gửi `null` (bản cũ gửi để đóng khung chi tiết; app bỏ qua).
   - Id kiểm bằng `chat::valid_thread_id` (chuỗi, tối đa 128 ký tự, chỉ `A-Z a-z 0-9 - _ . : ~ @`); sai dạng thì app bỏ qua.
 - **Đồng bộ ngược app → trang: `{ "type": "work-windows", "workItemIds": ["<id>", ...] }`**: tập đầy đủ công việc đang có cửa sổ riêng; gửi khi tập
-  đổi (mở, đóng, thay cái cũ nhất, đăng xuất) và khi trang báo `ready` (trang chat của khung và của mọi cửa sổ tách). Trang chỉ vẽ lại nút
+  đổi (mở, đóng, thay cái cũ nhất, đăng xuất) và khi trang báo `ready` (trang chat của khung). Trang chỉ vẽ lại nút
   (`parseHostMessage` bỏ id sai dạng, gộp trùng), KHÔNG gửi lại tin nào. Bản app cũ không gửi tin này thì nút không sáng (vô hại).
 - **Kéo thả tài liệu giữa các trang (`doc-drag`, mọi chiều, tin cùng dạng).**
   - Nguồn kéo được: dòng tài liệu ở tab Tài liệu, và **nhãn tệp đính kèm của tin trong tab Trao đổi** (`ChatAttachments` của Workspace: tệp đính
@@ -558,13 +557,13 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   - Trang nguồn gửi `{ "type": "doc-drag", "payload": "ep-doc:<uuid dự án hoặc rỗng>:<uuid tài liệu>" }` khi bắt đầu kéo, và `payload: null` khi
     kết thúc (`dragend`). App kiểm chuỗi đúng dạng (`chat::valid_doc_drag`; sai thì bỏ cả tin), bỏ tin trùng (`chat::DocDrag`, nhớ trang nguồn) và
     chuyển NGUYÊN tin cho **MỌI trang từ xa đang có trừ trang nguồn** (`chat::doc_drag_targets`): chat của khung, trang chi tiết của mọi cửa sổ công việc, trang
-    xử lý ở cửa sổ làm việc lớn (trang chi tiết công việc mở từ thông báo nằm ở đây) và trang chat của MỌI cửa sổ tách (mục 5l). Nhờ vậy kéo được
-    từ chi tiết công việc (khung hoặc cửa sổ làm việc lớn) sang ô chat ở cửa sổ tách, giữa hai cửa sổ tách, và ngược lại. Khung ẩn giữa lúc đang
-    kéo thì app báo `payload: null` cho tất cả; một cửa sổ tách đóng/gộp giữa lúc kéo thì chỉ báo khi chính nó là nguồn.
+    xử lý ở cửa sổ làm việc lớn (trang chi tiết công việc mở từ thông báo nằm ở đây) và trang chat của khung. Nhờ vậy kéo được
+    từ chi tiết công việc (cửa sổ công việc hoặc cửa sổ làm việc lớn) sang ô chat của khung, và ngược lại. Khung ẩn giữa lúc đang
+    kéo thì app báo `payload: null` cho tất cả; một cửa sổ công việc đóng giữa lúc kéo thì chỉ báo khi chính nó là nguồn.
   - Tin tới trong handler `WebMessageReceived` trên luồng giao diện của app rồi qua `EventLoopProxy`: vòng lặp kéo thả OLE (`DoDragDrop`) chạy
     trong tiến trình trình duyệt của WebView2 nên không chặn vòng lặp của app. Mỗi bước có nhật ký: "kéo tài liệu: bắt đầu từ Detail → chuyển cho
-    [Chat, Pane(Internal)]", hoặc cảnh báo "KHÔNG có trang nào khác để nhận".
-  - Kéo TỆP từ Windows Explorer vào ô chat của cửa sổ tách: như khung (WebView2 nhận thả tệp, app không gắn drag-drop handler của wry).
+    [Chat, Work(1)]", hoặc cảnh báo "KHÔNG có trang nào khác để nhận".
+  - Kéo TỆP từ Windows Explorer vào ô chat của khung: WebView2 nhận thả tệp, app không gắn drag-drop handler của wry.
   - Vì sao có cầu nối: lượt kéo gắn `text/plain = ep-doc:...` (chữ đi qua được giữa hai WebView2) và MIME `application/x-ep-document` (tên, loại,
     dung lượng để hiển thị). Nếu WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView riêng thì trang nhận vẫn biết nhờ tin này: ô soạn hiện
     "Thả để đính kèm" và nhận tài liệu khi thả. Nếu nó đưa qua được thì tin chỉ thừa, vô hại.
@@ -574,47 +573,45 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 - Lỗi hiện một câu tiếng Việt gọn, không trắng trang: "Không tìm thấy công việc này. Có thể đã bị xoá." (404), "Bạn không có quyền xem
   công việc này." (403), lỗi khác theo câu của máy chủ hoặc "Không mở được công việc này."; có nút "Thử lại"; vẫn gửi `ready`.
 
-### 5l. Tách khu ra cửa sổ riêng (và gộp lại)
+### 5l. Cửa sổ của trợ lý: thứ tự chồng, menu chuột phải, cài đặt cửa sổ
 
-- Mỗi khu (Thông báo, Chat nội bộ, Công việc, Trợ lý AI) tách được thành **cửa sổ Windows riêng**: nút **Tách ra cửa sổ riêng** ở thanh tiêu
-  đề, hoặc **kéo mục ở thanh điều hướng ra ngoài khung** (cửa sổ mới mở quanh chỗ thả; thả vẫn trong khung thì không tách). Cửa sổ tách có ô
-  trên thanh tác vụ, kéo đổi cỡ, phóng to (Windows), thanh tiêu đề tự vẽ: tên khu, **Gộp vào trợ lý**, Mở trên trình duyệt, Luôn nằm trên,
-  rồi bộ ba nút cửa sổ chuẩn Thu nhỏ / Phóng to-Khôi phục / Đóng (như khung). Các cửa sổ cùng một nhóm trên thanh tác vụ (AppUserModelID
-  `vn.svndts.erp.assistant`, cùng biểu tượng với shortcut). Phóng to được nhớ theo từng cửa sổ (`panes[].maximized`).
-- Đóng (X, Alt+F4) chỉ ẩn: khu vẫn tách, bấm khu đó ở thanh điều hướng (hoặc toast/dòng thông báo của khu) là cửa sổ riêng hiện lại. **Gộp vào
-  trợ lý** thì bỏ cửa sổ, khu về lại khung. Tách đúng khu đang xem thì khung sang khu còn lại (`detach::panel_tab_after`).
-- **Nhớ bố trí**: khu nào đang tách, cửa sổ nào đang mở, và chỗ + cỡ của từng cửa sổ theo màn hình + DPI (`settings.json` → `panes`, tối đa
-  32 chỗ). Lần chạy sau (đã liên kết, có WebView2) các cửa sổ đang mở tự mở lại đúng chỗ; màn hình cũ không còn thì cỡ mặc định giữa màn
-  hình chính; chỗ đã nhớ tràn vùng làm việc thì kéo vào (`detach::PaneLayout::rect_for`, có test).
-- **Realtime và thông báo**: cửa sổ tách của khu chat là một trang `/desktop/chat?tab=…&embed=1` riêng (socket realtime riêng, cùng hồ sơ
-  đăng nhập WebView với khung nên không xin phiên riêng; hết phiên thì khung đăng nhập lại rồi cửa sổ nạp lại). Toast/dòng chat của khu đã
-  tách mở đúng đoạn ở cửa sổ đó; không bắn toast trùng khi cửa sổ tách đang được chọn và đang mở đúng đoạn (như khung, mục 5d). Khu Thông báo
-  tách: cửa sổ có danh sách + ô tìm như trong khung; bấm thông báo vẫn mở trang xử lý ở khung (cửa sổ làm việc lớn). Trong cửa sổ tách khu
-  Công việc: "Xem chi tiết công việc" mở cửa sổ công việc riêng (mục 5d), giống ở khung.
-- **Thứ tự chồng như Windows Explorer (`zorder`).** Khung, cửa sổ tách, cửa sổ họp và cửa sổ công việc đều là cửa sổ top-level ĐỘC LẬP (không cửa sổ
+> Trợ lý KHÔNG còn tách một khu (Thông báo, Chat nội bộ, Công việc, Trợ lý AI) ra cửa sổ riêng: đã bỏ nút Tách/Gộp, kéo mục thanh điều hướng
+> ra ngoài, dấu "đang ở cửa sổ riêng" và các mục menu liên quan. Cửa sổ riêng còn lại chỉ có: chi tiết công việc/trang xử lý từ thông báo (mục 5k),
+> cuộc họp (mục 5n), khung chính và biểu tượng nổi. `settings.json` cũ còn khoá `panes` vẫn đọc được: đọc như `windows`, chỉ giữ chỗ + cỡ của
+> cửa sổ họp (`meeting|…`) và cửa sổ công việc (`work-item|…`), bỏ phần còn lại.
+
+- **Bố trí đã nhớ** (`settings.json` → `windows`, phần thuần `src/layout.rs`, có test): chỗ + cỡ cửa sổ họp và cửa sổ công việc theo màn hình + DPI (tối đa
+  32 chỗ) và cờ phóng to của cửa sổ họp. Màn hình cũ không còn thì cỡ mặc định giữa màn hình chính; chỗ đã nhớ tràn vùng làm việc thì kéo vào
+  (`layout::WindowLayout::rect_for_key`). Lưu sau khi dừng thao tác 0,8 giây (`platform/tray_layout.rs`) và khi thoát.
+- **Cài đặt cửa sổ** (hộp Cài đặt của trợ lý, nhóm "Cửa sổ"; lưu trong `settings.json`, gửi từ trang bằng `{cmd:'setWorkWindowsOnTabSwitch', value:'keep'|'minimize'}` và
+  `{cmd:'setBubbleAlwaysOnTop', enabled}`; ảnh chụp trạng thái có `workWindowsOnTabSwitch` và `bubbleAlwaysOnTop`):
+  - **"Khi chuyển tab ở trợ lý, cửa sổ chi tiết công việc/thông báo đang mở"**: **Giữ nguyên** | **Tự thu nhỏ xuống thanh tác vụ** (`workWindowsOnTabSwitch`;
+    MẶC ĐỊNH là tự thu nhỏ, kể cả tệp `settings.json` cũ chưa có khoá này). Dòng giải thích: "Bấm lại ↗ hoặc nút trên thanh tác vụ để mở lại."
+    Quy tắc (hàm thuần `workwin::windows_to_minimize`, có test): chỉ khi người dùng BẤM tab ở thanh điều hướng (kể cả bấm lại tab đang chọn, và mục "Mở <khu>" của
+    menu chuột phải); KHÔNG khi toast, tin mới hay biểu tượng nổi tự đưa khung sang tab khác; chỉ thu cửa sổ chi tiết công việc/thông báo đang hiện, KHÔNG thu cửa sổ đã
+    ghim (Luôn nằm trên) hay đã thu nhỏ; KHÔNG đụng cửa sổ họp. Thu là thu nhỏ xuống thanh tác vụ (không đóng, trang giữ nguyên trạng thái và vẫn nhận tin);
+    mở lại bằng ↗ (bấm lại công việc đã mở thì `bring_to_front` bỏ thu nhỏ rồi đưa lên) hoặc nút trên thanh tác vụ. Nhật ký: "bấm tab ở khung: tự thu nhỏ cửa sổ chi tiết …".
+  - **"Biểu tượng nổi luôn nằm trên các cửa sổ khác"** (`bubbleAlwaysOnTop`, MẶC ĐỊNH BẬT, kể cả tệp cũ chưa có khoá này nên người dùng hiện tại không đổi hành vi; đổi là có hiệu lực ngay,
+    không cần chạy lại): bật thì `WS_EX_TOPMOST` như trước đây; tắt thì biểu tượng nổi chỉ là một cửa sổ thường (cửa sổ khác che được, không tự nâng lên). Menu chuột phải của biểu tượng và hít mép KHÔNG phụ thuộc cài đặt này (menu là cửa sổ bật
+    riêng nổi trên cùng; hít mép chỉ tính toạ độ).
+- **Thứ tự chồng như Windows Explorer (`zorder`).** Khung, cửa sổ họp và cửa sổ công việc đều là cửa sổ top-level ĐỘC LẬP (không cửa sổ
   nào là cửa sổ "sở hữu"/con của cửa sổ khác, không `WS_EX_TOPMOST` trừ khi người dùng bật Luôn nằm trên cho đúng cửa sổ đó): BẤM VÀO CỬA SỔ NÀO thì cửa
-  sổ đó nổi lên trước và nhận focus; Windows tự xếp theo cửa sổ được bấm, app không tự nâng/hạ gì khi hover/focus (không còn "khung nổi trên cùng khi chưa
-  ghim", không còn `detach::panel_topmost`). Ngoại lệ chủ ý: biểu tượng nổi và menu chuột phải (nổi trên cùng). Khi APP chủ động đưa một cửa sổ lên (bấm tab của
-  khu đã tách ở khung chính, toast/dòng chat của khu đã tách, bấm lại công việc đã mở cửa sổ riêng, bấm lại link họp đang mở): `winsys::bring_to_front`
-  (`SW_RESTORE` nếu đang thu nhỏ, giữ nguyên nếu phóng to; `SetWindowPos(HWND_TOP)`; `SetForegroundWindow`) rồi kiểm lại tối đa 3 lần cách nhau 90ms
-  (`zorder::raise_step`) vì khung chính/WebView2 vừa nhận chuột có thể giành lại foreground; bấm tab của khu đã tách KHÔNG đổi tab của khung
-  (`zorder::tab_front`). Đóng/ẩn khung chính vào khay không đóng cửa sổ tách, cửa sổ họp hay cửa sổ công việc đang mở. "Luôn nằm trên" (nút Ghim) là của từng cửa sổ; khi có cửa
-  sổ đang ghim thì hộp Lưu/cửa sổ xem tệp của WebView2 vừa được chọn được kéo lên cùng tầng (`winctl::lift_foreign_window`). Bấm biểu tượng nổi
-  hoặc khay khi khung đang hiện mà bị cửa sổ tách/ứng dụng khác che: đưa khung lên (không ẩn). Nhật ký: "bấm biểu tượng …: …".
+  sổ đó nổi lên trước và nhận focus; Windows tự xếp theo cửa sổ được bấm, app không tự nâng/hạ gì khi hover/focus. Ngoại lệ chủ ý: biểu tượng nổi (khi cài đặt "luôn nằm trên" bật, mặc định) và menu chuột phải nổi trên cùng. Khi APP chủ động đưa một cửa sổ lên (bấm lại
+  công việc đã mở cửa sổ riêng, bấm lại link họp đang mở): `winsys::bring_to_front` (`SW_RESTORE` nếu đang thu nhỏ, giữ nguyên nếu phóng to;
+  `SetWindowPos(HWND_TOP)`; `SetForegroundWindow`) rồi kiểm lại tối đa 3 lần cách nhau 90ms (`zorder::raise_step`) vì khung chính/WebView2 vừa nhận chuột
+  có thể giành lại foreground. Đóng/ẩn khung chính vào khay không đóng cửa sổ họp hay cửa sổ công việc đang mở. "Luôn nằm trên" (nút Ghim) là của từng cửa sổ;
+  khi có cửa sổ đang ghim thì hộp Lưu/cửa sổ xem tệp của WebView2 vừa được chọn được kéo lên cùng tầng (`winctl::lift_foreign_window`). Bấm biểu tượng nổi
+  hoặc khay khi khung đang hiện mà bị cửa sổ khác che: đưa khung lên (không ẩn). Nhật ký: "bấm biểu tượng …: …".
 - **Menu chuột phải** (vẽ bằng trang nội bộ, chế độ `menu`, trong một cửa sổ bật nhỏ riêng không viền, không có ô thanh tác vụ, nổi trên cùng,
   vì thanh điều hướng chỉ rộng 72 và thanh tiêu đề chỉ cao 44 nên menu vẽ tại chỗ sẽ bị cắt). Thước và mục: `src/menu.rs` (thuần, có test).
-  - Mục ở thanh điều hướng trái (và thanh tiêu đề của khung, cho khu đang xem): **Mở <khu>** / **Tách ra cửa sổ riêng** (mờ khi chưa liên kết);
-    khu đã tách: **Đưa cửa sổ riêng lên** / **Gộp vào trợ lý**; **Mở trên trình duyệt**; Thông báo thêm **Đánh dấu tất cả đã đọc** (mờ khi không
+  - Mục ở thanh điều hướng trái (và thanh tiêu đề của khung, cho khu đang xem): **Mở <khu>**; **Mở trên trình duyệt**; Thông báo thêm **Đánh dấu tất cả đã đọc** (mờ khi không
     còn chưa đọc).
-  - Thanh tiêu đề cửa sổ tách: **Gộp vào trợ lý**, **Mở trên trình duyệt**, **Luôn nằm trên các cửa sổ khác** (có dấu chọn), **Thu nhỏ xuống thanh
-    tác vụ**, **Phóng to** / **Khôi phục cỡ cửa sổ**, (Thông báo: **Đánh dấu tất cả đã đọc**), **Đóng cửa sổ** (đỏ khi rê).
-  - Lệnh trang → app: `{cmd:'navMenu', tab, x, y}`, `{cmd:'paneMenu', x, y}` (toạ độ màn hình vật lý chỗ bấm); trang menu: `{cmd:'menuPick',
+  - Lệnh trang → app: `{cmd:'navMenu', tab, x, y}` (toạ độ màn hình vật lý chỗ bấm); trang menu: `{cmd:'menuPick',
     index}`, `{cmd:'menuClose'}`, `{cmd:'ready'}`. Trang menu chỉ trả lại vị trí mục; app giữ danh sách hành động. Mở sang phải/xuống dưới chỗ
     bấm, sát mép thì lật, luôn trong vùng làm việc. Mũi tên lên/xuống, Home/End, Enter/Space chọn; Esc, bấm ra ngoài (mất focus) đóng. Trang nội
-    bộ chặn menu mặc định của WebView2 (trừ ô nhập: vẫn Cắt/Chép/Dán). Trạng thái "Luôn nằm trên" của từng cửa sổ tách gửi kèm ảnh chụp trạng
-    thái (`panel.panesPinned`) để nút ghim đúng khi đổi bằng menu.
-- Mã: `src/detach.rs` (thuần), `src/menu.rs` (thuần), `src/platform/detached.rs` (cửa sổ), `src/platform/menu.rs` (cửa sổ menu),
-  `src/platform/tray_panes.rs`, `src/platform/tray_menu.rs` (nối vào vòng lặp, tách khỏi `tray.rs`).
+    bộ chặn menu mặc định của WebView2 (trừ ô nhập: vẫn Cắt/Chép/Dán).
+- Mã: `src/layout.rs` (thuần), `src/menu.rs` (thuần), `src/workwin.rs` (thuần), `src/platform/menu.rs` (cửa sổ menu), `src/platform/tray_layout.rs`,
+  `src/platform/tray_menu.rs`, `src/platform/tray_work.rs` (nối vào vòng lặp, tách khỏi `tray.rs`).
 
 ### 5m. Trợ lý AI trong icon chat (web) và trong trợ lý máy tính
 
@@ -625,7 +622,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   Nút Trợ lý ở thanh đầu trang (`AssistantLauncher`) giữ nguyên.
 - Trợ lý máy tính: khu **Trợ lý AI** là tab `assistant` của trang `/desktop/chat` (cùng khung nhúng như web, không thêm `next` hay luật điều
   hướng mới). Trang gửi `{type:'assistant', available:boolean}` sau `ready`; app hiện/ẩn khu theo tin này (mất quyền khi đang ở khu đó thì
-  về Chat nội bộ). Tách cửa sổ riêng được như 5l.
+  về Chat nội bộ). 
 - Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
 
 ### 5n. Họp bằng link `/meet/<mã>` trong trợ lý
@@ -633,7 +630,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 Hợp đồng và máy chủ: `docs/internal-calls.md` (mục "Họp bằng link" và "Giao diện họp bằng link (web)"), `docs/meeting-link-api.md`. Trợ lý hỗ trợ link họp theo HAI chế độ, không đè nhau:
 
 1. **Mặc định: ngay trong khung chat** (do web làm, không cần Rust). Nút "Họp" của `/desktop/chat` và link họp bấm trong tin nhắn vào họp bằng `CallProvider` chế độ `embedded`, cùng cách cuộc gọi: quyền micro/camera đã
-   cấp cho gốc ERP, `{type:'call', state:'active'}` giữ khung không tự thu khi bấm sang ứng dụng khác. Hạn chế: họp gắn với trang chat (đóng/tải lại khung, hoặc tách rồi gộp khu Chat là rời họp).
+   cấp cho gốc ERP, `{type:'call', state:'active'}` giữ khung không tự thu khi bấm sang ứng dụng khác. Hạn chế: họp gắn với trang chat (đóng/tải lại khung là rời họp).
 2. **Cửa sổ họp riêng của trợ lý** (app làm, `platform/meeting.rs`, `platform/tray_meeting.rs`, phần thuần `src/meeting.rs`): dùng cho link họp từ NGOÀI khung chat và khi trang chủ động xin "Mở cửa sổ riêng".
 
 **Link họp đi tới cửa sổ riêng từ đâu** (mọi nơi đều chỉ nhận đúng `https://<gốc ERP>/meet/<mã>` hoặc `/meet/<mã>`):
@@ -641,7 +638,7 @@ Hợp đồng và máy chủ: `docs/internal-calls.md` (mục "Họp bằng link
 | Nguồn | Xử lý |
 |---|---|
 | Dòng thông báo / toast có `link` = `/meet/<mã>` (`route::route` → `NoticeRoute::Meeting`, `ToastTarget::Meeting`) | cửa sổ họp riêng |
-| `open-external` của trang chat/xử lý/cửa sổ tách với link họp (`route_link`) | cửa sổ họp riêng |
+| `open-external` của trang chat/xử lý với link họp (`route_link`) | cửa sổ họp riêng |
 | Điều hướng/`window.open`/`target=_blank` tới `/meet/<mã>` CÙNG GỐC trong mọi WebView của app (`chat::navigation`, `new_window`, `route::page_navigation` → `Navigation::Meeting`/`NewWindow::Meeting`) | chặn điều hướng tại chỗ (chat giữ nguyên), mở cửa sổ họp riêng; KHÔNG ra trình duyệt, không bị chặn |
 | Link họp của gốc khác (`https://evil.test/meet/...`), mã sai dạng, đoạn thừa (`/meet/<mã>/x`) | như luật cũ (trình duyệt / chặn), không thành cửa sổ họp |
 | Tin cầu nối `{type:'meeting', code}` (trang → app, `BridgeMessage::Meeting`) | cửa sổ họp riêng (lựa chọn "Mở cửa sổ riêng"; web chưa dùng, mặc định vào họp trong khung) |
@@ -651,15 +648,15 @@ Hợp đồng và máy chủ: `docs/internal-calls.md` (mục "Họp bằng link
 
 **Cửa sổ họp**: cửa sổ Windows thường (ô trên thanh tác vụ, kéo đổi cỡ, phóng to), không viền hệ thống, thanh tiêu đề 44px do trang nội bộ vẽ (chế độ `meeting` của `ui/index.src.html`: biểu tượng, "Cuộc họp", "Họp bằng link", Luôn nằm trên,
 bộ ba nút Thu nhỏ / Phóng to-Khôi phục / Đóng như mục 7), phần thân là trang `/meet/<mã>` trong WebView2 dùng CHUNG hồ sơ với khung chat (cùng cookie đăng nhập, micro/camera cấp như các WebView khác, `getDisplayMedia` của WebView2).
-Nhớ chỗ + cỡ theo màn hình/DPI (khoá `meeting|...` trong `settings.json` → `panes.rects`) và cờ phóng to (`panes.meetingMaximized`); KHÔNG tự mở lại khi khởi động.
+Nhớ chỗ + cỡ theo màn hình/DPI (khoá `meeting|...` trong `settings.json` → `windows.rects`) và cờ phóng to (`windows.meetingMaximized`); KHÔNG tự mở lại khi khởi động.
 
 - **Chỉ MỘT cuộc họp** (`meeting::plan_open`): chưa có cửa sổ → tạo; đã đúng cuộc họp này → đưa lên (bỏ thu nhỏ, lấy focus); cuộc họp KHÁC → hỏi trang xem có đang họp không rồi: đang họp thì giữ nguyên và báo "Bạn đang trong một cuộc họp...", chưa họp
-  (xem trước, đã kết thúc, lỗi) thì nạp cuộc họp mới vào chính cửa sổ đó. Khung chat (hoặc cửa sổ tách) đang có cuộc gọi/họp (`call: active`) thì KHÔNG mở cửa sổ họp thứ hai: đưa khung chat lên và báo như trên.
+  (xem trước, đã kết thúc, lỗi) thì nạp cuộc họp mới vào chính cửa sổ đó. Khung chat đang có cuộc gọi/họp (`call: active`) thì KHÔNG mở cửa sổ họp thứ hai: đưa khung chat lên và báo như trên.
 - **Đóng cửa sổ = rời họp** (nút Đóng, Alt+F4, thanh tác vụ): app hỏi trang "đang họp không?" bằng cách phát một sự kiện `beforeunload` giả (cửa sổ họp của web chỉ gắn trình nghe này khi đang trong họp, `call-window.tsx`);
   đang họp thì hộp "Rời cuộc họp?" (Có/Không), không thì đóng luôn. Trang đang ghi âm hoặc còn bản ghi âm chưa lưu (dấu `data-ep-recording` trên `<html>`, probe trả `"2"`) thì hỏi "Bỏ bản ghi âm?" (kể cả khi họp đã kết thúc) và không thay bằng cuộc họp khác (docs/internal-calls.md mục "Ghi âm cuộc gọi"). Trang không trả lời sau 1,5 giây coi như không họp (không kẹt người dùng). Đóng xong cửa sổ ẩn ngay, trang về trống và được giữ thêm 1,5 giây cho kết nối realtime/LiveKit rời êm rồi
   huỷ hẳn. Máy chủ vẫn tự cho người dùng rời khi kết nối ngắt.
-- **Chuyển qua lại các khu của trợ lý không làm rớt họp**: cửa sổ họp độc lập với khung (không bị ẩn/thu khi khung thu về khay, tách/gộp khu chat, đổi tab). Cuộc gọi đến trong lúc họp vẫn đổ chuông ở khung chat như cũ (máy chủ trả "bận" nếu đang họp).
-- **Hết phiên đăng nhập**: trang họp bị chuyển tới `/login` thì app xin phiên mới qua khung chat (như cửa sổ tách) rồi nạp lại cuộc họp. Tài khoản đổi/gỡ thì đóng cửa sổ họp.
+- **Chuyển qua lại các khu của trợ lý không làm rớt họp**: cửa sổ họp độc lập với khung (không bị ẩn/thu khi khung thu về khay, đổi tab). Cuộc gọi đến trong lúc họp vẫn đổ chuông ở khung chat như cũ (máy chủ trả "bận" nếu đang họp).
+- **Hết phiên đăng nhập**: trang họp bị chuyển tới `/login` thì app xin phiên mới qua khung chat rồi nạp lại cuộc họp. Tài khoản đổi/gỡ thì đóng cửa sổ họp.
 - **Luật điều hướng của cửa sổ họp** (`chat::meeting_navigation`): ở lại các trang `/meet/<mã>` cùng gốc; trang ERP khác, địa chỉ ngoài, tệp đi theo luật chung (trình duyệt, xem tệp trong app, tải về); không trang ERP nào khác nạp được trong cửa sổ họp.
 - **Nhật ký** (mục 6d): `cuộc họp <mã>: mở cửa sổ họp (vùng ...)`, `đã mở sẵn: đưa cửa sổ họp lên`, `thu nhỏ / yêu cầu phóng to / đã phóng to / đã khôi phục`, `đóng cửa sổ (đang ..., vùng ...)`, `rời cuộc họp và đóng cửa sổ`, `người dùng chọn ở lại cuộc họp`,
   `đang họp: giữ cuộc họp hiện tại`, `hết phiên: xin phiên mới rồi nạp lại`; không bao giờ ghi tên cuộc họp.
@@ -756,7 +753,7 @@ khoá thiết bị (5b); trang đăng nhập trong khung bị luật điều hư
 Tệp `%LOCALAPPDATA%\SVN ERP Assistant\assistant.log` (xoay vòng ~1 MB, giữ một tệp `.1`). Mở nhanh: Win+R → `%LOCALAPPDATA%\SVN ERP Assistant`.
 Không bao giờ ghi khoá thiết bị, mã đổi phiên, chữ ký của URL (mọi URL chỉ ghi gốc + đường dẫn, truy vấn thành `?…`: `chat::redact_url`).
 
-- Xem/tải tệp (`platform/webview.rs`): quyết định điều hướng với địa chỉ tệp (`điều hướng (Chat): cho phép tệp …`), cửa sổ mới (`cửa sổ mới (Pane(Work)):
+- Xem/tải tệp (`platform/webview.rs`): quyết định điều hướng với địa chỉ tệp (`điều hướng (Chat): cho phép tệp …`), cửa sổ mới (`cửa sổ mới (Work):
   … → cửa sổ xem của WebView2 / tải về trong trang / trình duyệt / chặn`), mỗi lượt tải (`tải tệp (Chat): … → đã chọn nơi lưu / người dùng huỷ`,
   `tải tệp xong`), CẢNH BÁO khi một lượt tải đến từ URL xem trước (dấu hiệu khung xem trước nạp thẳng URL kho), khung con (`iframe`) mở đâu và mã
   lỗi WebView2 khi không nạp được, phản hồi của kho tệp cho yêu cầu không phải ảnh (mã HTTP, loại nội dung, `Content-Disposition`,
@@ -764,10 +761,10 @@ Không bao giờ ghi khoá thiết bị, mã đổi phiên, chữ ký của URL 
 - Trang gửi một dòng vào nhật ký: `{type:'log', level:'info'|'warn', message}` (`logToHost` của shared-ui; app bỏ ký tự điều khiển, cắt 300 ký
   tự, che truy vấn của URL). Hộp xem trước ghi khi không tải được nội dung / không dựng được (chỉ ghi đuôi tệp, không ghi tên tệp).
 - Kéo tài liệu: trang nguồn, các trang nhận, hoặc không có trang nhận.
-- Cửa sổ: menu chuột phải chọn gì; mọi thao tác của bộ ba nút/Windows với khung và cửa sổ tách: `khung: yêu cầu thu nhỏ / phóng to / khôi phục (đang
+- Cửa sổ: menu chuột phải chọn gì; mọi thao tác của bộ ba nút/Windows với khung: `khung: yêu cầu thu nhỏ / phóng to / khôi phục (đang
   <trạng thái>, vùng <cỡ> tại (<x>, <y>), vùng làm việc …)`, `khung: đã phóng to / đã khôi phục / đã thu nhỏ xuống thanh tác vụ / đã mở lại từ thanh tác vụ
   (vùng …, màn hình <tên>@<DPI>)` (cả khi do thanh tác vụ, Win+↑/↓), `khung: hiện (trước đó …)`, `khung: đóng, ẩn vào khay, app vẫn chạy`, `khung: sổ lần đầu tại …`,
-  `khung: tự nới cho trang xử lý …`, `bấm biểu tượng nổi/khay: <việc>`, và `cửa sổ tách <khu>: …` tương tự.
+  `khung: tự nới cho trang xử lý …`, `bấm biểu tượng nổi/khay: <việc>`, `bấm tab ở khung: tự thu nhỏ cửa sổ chi tiết …` (mục 5l), và thao tác của cửa sổ công việc/họp tương tự.
 
 ## 7. Ngôn ngữ thiết kế (trợ lý và các trang nhúng `/desktop/*`)
 

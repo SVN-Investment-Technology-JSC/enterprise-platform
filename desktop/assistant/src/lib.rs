@@ -9,7 +9,7 @@ pub mod chat;
 pub mod clock;
 pub mod engine;
 pub mod deeplink;
-pub mod detach;
+pub mod layout;
 pub mod fsutil;
 pub mod geometry;
 pub mod install;
