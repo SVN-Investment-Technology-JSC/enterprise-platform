@@ -122,7 +122,9 @@ export type SocialRoute =
   | { readonly name: 'profile'; readonly userId: string }
   | { readonly name: 'search'; readonly query: string }
   | { readonly name: 'post'; readonly postId: string; readonly commentId?: string }
-  | { readonly name: 'birthday' };
+  | { readonly name: 'birthday' }
+  /** Danh bạ nhân viên: tra số điện thoại, phòng ban. */
+  | { readonly name: 'directory' };
 
 /**
  * Định danh "trang" của một tuyến: đổi giá trị này nghĩa là sang trang khác (nên về đầu trang). Đổi chuyên mục ở bảng tin,
@@ -208,6 +210,8 @@ function routeFromSegments(segments: readonly string[], params: URLSearchParams)
     case 'birthday':
     case 'birthdays':
       return { name: 'birthday' };
+    case 'directory':
+      return { name: 'directory' };
     default:
       return { name: 'feed' };
   }
@@ -295,7 +299,7 @@ export function buildSocialHash(route: SocialRoute): string {
 }
 
 /** Thẻ điều hướng chính. */
-export type SocialTabId = 'feed' | 'wall' | 'groups' | 'saved' | 'pending' | 'scheduled';
+export type SocialTabId = 'feed' | 'wall' | 'groups' | 'directory' | 'saved' | 'pending' | 'scheduled';
 
 export interface SocialTab {
   readonly id: SocialTabId;
@@ -309,7 +313,7 @@ export function isModerator(permissions: readonly SocialPermission[]): boolean {
 }
 
 /**
- * Các thẻ hiển thị, theo thứ tự: Bảng tin, Tường công ty, Bài viết chờ duyệt, Nhóm thảo luận, Bài viết hẹn giờ.
+ * Các thẻ hiển thị, theo thứ tự: Bảng tin, Tường công ty, Bài viết chờ duyệt, Nhóm thảo luận, Danh bạ (khi có quyền), Bài viết hẹn giờ.
  * "Đã lưu" không có thẻ riêng (vào qua "Xem tất cả" ở khối bài đã lưu). "Bài viết chờ duyệt" cho moderator (số bài cần
  * duyệt) và cho người có bài của mình đang chờ duyệt hoặc bị từ chối; "Bài viết hẹn giờ" luôn hiện (kèm số bài đang hẹn
  * nếu có; trang trống thì hướng dẫn cách hẹn giờ). Chưa biết số đếm thì không có số trên thẻ.
@@ -317,6 +321,8 @@ export function isModerator(permissions: readonly SocialPermission[]): boolean {
 export function visibleTabs(
   permissions: readonly SocialPermission[],
   counts: SocialInboxCounts | undefined,
+  /** Có quyền xem danh bạ (`SocialMe.canReadDirectory`) thì thêm thẻ Danh bạ sau thẻ Nhóm. */
+  canReadDirectory = false,
 ): readonly SocialTab[] {
   const tabs: SocialTab[] = [
     { id: 'feed', label: 'Bảng tin' },
@@ -332,6 +338,7 @@ export function visibleTabs(
     });
   }
   tabs.push({ id: 'groups', label: 'Nhóm, thảo luận' });
+  if (canReadDirectory) tabs.push({ id: 'directory', label: 'Danh bạ' });
   tabs.push({ id: 'scheduled', label: 'Bài viết hẹn giờ', badge: counts?.myScheduled });
   return tabs;
 }
@@ -357,6 +364,7 @@ export function tabForRoute(route: SocialRoute): SocialTabId | undefined {
     case 'feed':
     case 'wall':
     case 'groups':
+    case 'directory':
     case 'saved':
     case 'pending':
     case 'scheduled':

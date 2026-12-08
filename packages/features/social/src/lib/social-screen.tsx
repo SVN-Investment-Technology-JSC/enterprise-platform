@@ -6,6 +6,7 @@ import { AppIcon, toast } from '@enterprise-platform/shared-ui';
 import { Newspaper } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BirthdayView } from './components/birthday/birthday-view';
+import { DirectoryView } from './components/directory/directory-view';
 import { ComposerDialog } from './components/composer-dialog';
 import { SocialFeed } from './components/feed/social-feed';
 import { GroupDetailView } from './components/groups/group-detail-view';
@@ -59,7 +60,7 @@ const INFO_MS = 5000;
 /**
  * Mạng nội bộ. Điều hướng bằng đường dẫn (xem `parseSocialPath`, tiền tố `/modules/social`):
  * `/`, `/feed/<topicId>`, `/wall[/<topicId>|/announcements]`, `/groups`, `/groups/<id>[/<mục>]`, `/saved`,
- * `/pending`, `/scheduled`, `/profile/<userId>`, `/search?q=...`, `/posts/<id>[/comments/<id>]`, `/birthday`.
+ * `/pending`, `/scheduled`, `/profile/<userId>`, `/search?q=...`, `/posts/<id>[/comments/<id>]`, `/birthday`, `/directory`.
  * Liên kết hash cũ (`#posts/<id>`...) được đổi sang đường dẫn khi mở.
  */
 export function SocialScreen() {
@@ -156,7 +157,7 @@ export function SocialScreen() {
   const permissions = me?.permissions;
   const canPost = Boolean(permissions?.includes('social.post.write'));
   const canManage = Boolean(permissions?.includes('social.manage'));
-  const tabs = useMemo(() => visibleTabs(permissions ?? [], counts), [permissions, counts]);
+  const tabs = useMemo(() => visibleTabs(permissions ?? [], counts, me?.canReadDirectory === true), [permissions, counts, me?.canReadDirectory]);
   const topicId = route.name === 'feed' || route.name === 'wall' ? route.topicId : undefined;
   const currentTopic = topics.find((topic) => topic.id === topicId);
 
@@ -215,6 +216,8 @@ export function SocialScreen() {
         return <SearchView query={route.query} />;
       case 'birthday':
         return <BirthdayView />;
+      case 'directory':
+        return <DirectoryView />;
       case 'wall':
         return (
           <>
