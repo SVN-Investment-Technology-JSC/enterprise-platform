@@ -75,7 +75,7 @@ export const PROJECT_PERMISSION_LABELS: Readonly<Record<ProjectPermission, strin
   'work_item.delete': 'Có thể xoá công việc',
   'project.update_status': 'Có thể cập nhật trạng thái dự án',
   'project.manage_members': 'Quản lý thành viên dự án',
-  'work_item.view_all_items': 'Xem tất cả công việc của dự án (kể cả việc không giao cho mình)',
+  'work_item.view_all_items': 'Xem tất cả công việc của dự án',
 };
 
 /** Quyền mặc định của bốn vai hệ thống, giữ đúng hành vi trước khi có cấu hình. */

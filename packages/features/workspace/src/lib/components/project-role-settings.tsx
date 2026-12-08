@@ -2,7 +2,6 @@
 
 import {
   ALL_PROJECT_PERMISSIONS,
-  PROJECT_OPTIONAL_PERMISSIONS,
   PROJECT_PERMISSION_LABELS,
   PROJECT_PERMISSIONS,
   type ProjectPermission,
@@ -251,39 +250,35 @@ function RoleFormDialog({
           onChange={(event) => setName(event.target.value)}
         />
       </Field>
-      <fieldset className={styles.permissionGrid} disabled={locked}>
+      <fieldset className={styles.permissionGrid}>
         <legend className={styles.fieldLabel}>Quyền trong dự án</legend>
         {locked ? (
           <p className={styles.muted}>
-            <Lock size={12} /> Chủ nhiệm luôn giữ đủ mọi quyền.
+            <Lock size={12} /> Chủ nhiệm luôn giữ đủ các quyền nền.
           </p>
         ) : null}
-        {ALL_PROJECT_PERMISSIONS.map((permission) => (
-          <label key={permission} className={styles.permissionOption}>
-            <Checkbox
-              // Chủ nhiệm giữ đủ quyền NỀN; quyền tuỳ chọn mặc định tắt kể cả với chủ nhiệm.
-              checked={locked ? (PROJECT_PERMISSIONS as readonly string[]).includes(permission) : permissions.has(permission)}
-              disabled={locked}
-              onCheckedChange={() =>
-                setPermissions((current) => {
-                  const next = new Set(current);
-                  if (next.has(permission)) next.delete(permission);
-                  else next.add(permission);
-                  return next;
-                })
-              }
-            />
-            <span>
+        {ALL_PROJECT_PERMISSIONS.map((permission) => {
+          // Vai khoá (chủ nhiệm) giữ đủ quyền NỀN; quyền tuỳ chọn (mặc định tắt) vẫn tick/bỏ tick được.
+          const base = (PROJECT_PERMISSIONS as readonly string[]).includes(permission);
+          const fixed = locked && base;
+          return (
+            <label key={permission} className={styles.permissionOption}>
+              <Checkbox
+                checked={fixed || permissions.has(permission)}
+                disabled={fixed}
+                onCheckedChange={() =>
+                  setPermissions((current) => {
+                    const next = new Set(current);
+                    if (next.has(permission)) next.delete(permission);
+                    else next.add(permission);
+                    return next;
+                  })
+                }
+              />
               {PROJECT_PERMISSION_LABELS[permission]}
-              {PROJECT_OPTIONAL_PERMISSIONS.includes(permission as never) ? (
-                <small className={styles.muted}>
-                  {' '}
-                  Chỉ để xem, mặc định tắt: hiện cả việc không giao cho mình ở Công việc của tôi và được trao đổi ở các việc của dự án.
-                </small>
-              ) : null}
-            </span>
-          </label>
-        ))}
+            </label>
+          );
+        })}
       </fieldset>
     </Dialog>
   );
@@ -317,8 +312,11 @@ function RolePermissionsDialog({
     setSubmitting(false);
   }, [role]);
 
-  const editable = canEdit && !role?.locked;
-  const missing = ALL_PROJECT_PERMISSIONS.filter((permission) => !permissions.includes(permission));
+  // Vai khoá (chủ nhiệm) giữ đủ quyền NỀN, chỉ quyền tuỳ chọn (mặc định tắt) là thêm/gỡ được.
+  const locked = role?.locked === true;
+  const editable = canEdit;
+  const isFixed = (permission: ProjectPermission) => locked && (PROJECT_PERMISSIONS as readonly string[]).includes(permission);
+  const missing = ALL_PROJECT_PERMISSIONS.filter((permission) => !permissions.includes(permission) && !isFixed(permission));
   const changed =
     role !== undefined &&
     (permissions.length !== role.permissions.length ||
@@ -370,7 +368,7 @@ function RolePermissionsDialog({
           {permissions.map((permission) => (
             <li key={permission}>
               <span className={styles.memberName}>{PROJECT_PERMISSION_LABELS[permission]}</span>
-              {editable ? (
+              {editable && !isFixed(permission) ? (
                 <Tooltip content="Gỡ quyền">
                   <Button
                     type="button"
@@ -390,11 +388,12 @@ function RolePermissionsDialog({
         </ul>
       )}
 
-      {role?.locked ? (
+      {locked ? (
         <p className={styles.muted}>
-          <Lock size={12} /> Chủ nhiệm luôn giữ đủ mọi quyền.
+          <Lock size={12} /> Chủ nhiệm luôn giữ đủ các quyền nền.
         </p>
-      ) : editable && missing.length > 0 ? (
+      ) : null}
+      {editable && missing.length > 0 ? (
         <div className={styles.permissionAdd}>
           <span className={styles.fieldLabel}>Thêm quyền</span>
           <div className={styles.permissionAddRow}>

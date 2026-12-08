@@ -12,6 +12,7 @@ import {
   WORKSPACE_LAUNCH_URL,
   PROJECT_PERMISSION_LABELS,
   ALL_PROJECT_PERMISSIONS,
+  PROJECT_OPTIONAL_PERMISSIONS,
   PROJECT_PERMISSIONS,
   PROJECT_ROLES,
   PROJECT_STATUSES,
@@ -142,7 +143,13 @@ export function assertProjectWritable(project: Pick<Project, 'code' | 'archivedA
 /** Quyền thật của thành viên (không tính cờ quản trị tenant). */
 export function permissionsOf(access: AccessGrant): ReadonlySet<ProjectPermission> {
   if (!access.role) return new Set();
-  if (access.role === 'owner') return new Set(PROJECT_PERMISSIONS);
+  // Chủ nhiệm luôn đủ quyền nền; quyền tuỳ chọn (mặc định tắt) chỉ có khi vai chủ nhiệm đã được tick.
+  if (access.role === 'owner') {
+    return new Set<ProjectPermission>([
+      ...PROJECT_PERMISSIONS,
+      ...(access.permissions ?? []).filter((permission) => PROJECT_OPTIONAL_PERMISSIONS.includes(permission as never)),
+    ]);
+  }
   if (access.permissions) return new Set(access.permissions);
   const defaults = DEFAULT_ROLE_PERMISSIONS[access.role as SystemProjectRole] as
     | readonly ProjectPermission[]
