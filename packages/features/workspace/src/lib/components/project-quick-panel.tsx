@@ -14,7 +14,7 @@ import {
   type WorkItemStatusHistoryEntry,
 } from '@enterprise-platform/contracts-workspace';
 import { toast } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, CalendarRange, ChevronDown, ChevronRight, Maximize2, Pencil, Plus, UserCog, X } from 'lucide-react';
+import { CalendarRange, ChevronDown, ChevronRight, Maximize2, Pencil, Plus, UserCog, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -153,17 +153,6 @@ const QUICK_TABS: readonly { id: QuickTab; label: string }[] = [
 /** Khối "Công việc" ở Tổng quan hiện từng đợt chừng này dòng, để dự án nhiều việc không làm khung nặng. */
 const OVERVIEW_PAGE = 60;
 
-/**
- * Dạng "trang" của khung (cửa sổ chi tiết công việc của trợ lý máy tính): khung chiếm trọn chỗ chứa, không tay nắm kéo, không lớp mờ,
- * không nút Đóng; bấm một công việc thì báo `onOpenWorkItem` để nơi gọi chuyển trang (không bật hộp chi tiết nổi chồng lên).
- */
-export interface ProjectQuickPanelPage {
-  readonly onOpenWorkItem: (itemId: string) => void;
-  /** Quay lại màn trước (chi tiết công việc vừa xem); cũng là việc của phím Esc. */
-  readonly onBack?: () => void;
-  readonly backLabel?: string;
-}
-
 export interface ProjectQuickPanelProps {
   readonly projectId: string;
   /** Dòng của dự án trong danh sách: dựng ngay đầu khung khi chi tiết chưa tải xong. */
@@ -187,8 +176,6 @@ export interface ProjectQuickPanelProps {
   readonly canWriteDocuments?: boolean;
   /** Được xoá tài liệu và thư mục (quản trị tenant). */
   readonly canDeleteDocuments?: boolean;
-  /** Có thì khung chạy dạng trang (xem `ProjectQuickPanelPage`); vắng thì như khung xem nhanh bên cạnh danh sách. */
-  readonly page?: ProjectQuickPanelPage;
 }
 
 /**
@@ -213,7 +200,6 @@ export function ProjectQuickPanel({
   onProjectUpdated,
   canWriteDocuments = true,
   canDeleteDocuments = false,
-  page,
 }: ProjectQuickPanelProps) {
   const { detail, error, reload: reloadDetail } = useQuickProjectDetail(projectId);
   const project = detail?.project ?? summary;
@@ -227,9 +213,7 @@ export function ProjectQuickPanel({
   const [editOpen, setEditOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const panel = useRef<HTMLElement>(null);
-  // Dạng trang tự lấp đầy chỗ chứa bằng flex: không đo chiều cao theo màn hình.
-  const noHeightFit = useRef<HTMLElement>(null);
-  useFillViewportHeight(page ? noHeightFit : panel, undefined, narrow);
+  useFillViewportHeight(panel, undefined, narrow);
 
   useEffect(() => {
     void api.loadCurrentUserId().then(setMe).catch(() => undefined);
@@ -272,14 +256,9 @@ export function ProjectQuickPanel({
   const openItem = openItemId ? detail?.items.find((item) => item.id === openItemId) : undefined;
   /** Công việc vừa mở từ phần trao đổi của dự án: hộp mở thẳng tab Trao đổi của việc đó. */
   const [chatRequestFor, setChatRequestFor] = useState<string>();
-  /** Mở một công việc: hộp chi tiết trong khung, hoặc (dạng trang) báo nơi gọi chuyển trang. */
-  const openItemById = (itemId: string) => {
-    if (page) page.onOpenWorkItem(itemId);
-    else setOpenItemId(itemId);
-  };
   const openItemChat = (item: WorkItem) => {
     setChatRequestFor(item.id);
-    openItemById(item.id);
+    setOpenItemId(item.id);
   };
 
   /* -------------------------------------------------------------- Trao đổi */
@@ -339,7 +318,6 @@ export function ProjectQuickPanel({
     [reload],
   );
 
-  const isPage = Boolean(page);
   // Esc đóng khung, trừ khi đang có hộp thoại, menu hay danh sách xổ mở (Esc dành cho chúng).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -349,13 +327,12 @@ export function ProjectQuickPanel({
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')) {
         return;
       }
-      // Dạng trang: nút thu/mở nhánh cây công việc luôn `aria-expanded`, chỉ danh sách xổ (có `aria-haspopup`) mới giữ Esc cho nó.
-      if (panel.current?.querySelector(isPage ? '[aria-haspopup][aria-expanded="true"]' : '[aria-expanded="true"]')) return;
+      if (panel.current?.querySelector('[aria-expanded="true"]')) return;
       onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, isPage]);
+  }, [onClose]);
 
   const visibleTabs = QUICK_TABS.filter((entry) => entry.id !== 'finance' || Boolean(detail?.project.finance));
   // Dự án mới không cho xem chi phí: lùi về Tổng quan thay vì để một vùng trống.
@@ -425,30 +402,28 @@ export function ProjectQuickPanel({
 
   return (
     <>
-      {narrow && !page ? <div className={quick.backdrop} aria-hidden onClick={onClose} /> : null}
+      {narrow ? <div className={quick.backdrop} aria-hidden onClick={onClose} /> : null}
       <aside
         ref={panel}
-        className={page ? `${quick.panel} ${quick.panelPage}` : quick.panel}
+        className={quick.panel}
         style={panelStyle}
         aria-label={project ? `Xem nhanh dự án ${project.name}` : 'Xem nhanh dự án'}
         data-quick-panel=""
       >
-        {page ? null : (
-          <div
-            className={quick.resizeHandle}
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Kéo để đổi bề rộng khung"
-            aria-valuenow={width}
-            tabIndex={0}
-            data-dragging={dragging ? 'true' : undefined}
-            onPointerDown={onHandleDown}
-            onPointerMove={onHandleMove}
-            onPointerUp={onHandleUp}
-            onPointerCancel={onHandleUp}
-            onKeyDown={onHandleKey}
-          />
-        )}
+        <div
+          className={quick.resizeHandle}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Kéo để đổi bề rộng khung"
+          aria-valuenow={width}
+          tabIndex={0}
+          data-dragging={dragging ? 'true' : undefined}
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={onHandleUp}
+          onKeyDown={onHandleKey}
+        />
 
         <header className={quick.head}>
           <div className={quick.headTop}>
@@ -476,11 +451,6 @@ export function ProjectQuickPanel({
               ) : null}
             </div>
             <div className={quick.headActions}>
-              {page?.onBack ? (
-                <button type="button" className={quick.pageBack} onClick={page.onBack}>
-                  <ArrowLeft size={14} aria-hidden /> {page.backLabel ?? 'Quay lại'}
-                </button>
-              ) : null}
               <Tooltip content="Mở toàn trang">
                 <button
                   type="button"
@@ -491,13 +461,11 @@ export function ProjectQuickPanel({
                   <Maximize2 size={16} aria-hidden />
                 </button>
               </Tooltip>
-              {page ? null : (
-                <Tooltip content="Đóng (Esc)">
-                  <button type="button" className={quick.iconButton} aria-label="Đóng khung xem nhanh" onClick={onClose}>
-                    <X size={17} aria-hidden />
-                  </button>
-                </Tooltip>
-              )}
+              <Tooltip content="Đóng (Esc)">
+                <button type="button" className={quick.iconButton} aria-label="Đóng khung xem nhanh" onClick={onClose}>
+                  <X size={17} aria-hidden />
+                </button>
+              </Tooltip>
             </div>
           </div>
 
@@ -566,7 +534,7 @@ export function ProjectQuickPanel({
               onPatchItem={patchItem}
               onEdit={() => setEditOpen(true)}
               onAddItem={() => setItemForm({ open: true })}
-              onOpenItem={(item) => openItemById(item.id)}
+              onOpenItem={(item) => setOpenItemId(item.id)}
               onOpenItemChat={openItemChat}
               onOpenChats={() => setTab('chats')}
               workCount={taskCount}
@@ -579,7 +547,7 @@ export function ProjectQuickPanel({
               statusActions={statusActions}
               onPatchItem={patchItem}
               onAddItem={() => setItemForm({ open: true })}
-              onOpenItem={(item) => openItemById(item.id)}
+              onOpenItem={(item) => setOpenItemId(item.id)}
             />
           ) : tab === 'documents' ? (
             <div className={quick.tabFrame}>

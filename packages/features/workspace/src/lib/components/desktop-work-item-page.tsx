@@ -4,7 +4,6 @@ import type {
   CreateWorkItemRequest,
   DocumentFolder,
   DocumentSummary,
-  ProjectStatus,
   UpdateWorkItemRequest,
   WorkItem,
 } from '@enterprise-platform/contracts-workspace';
@@ -27,7 +26,7 @@ import { parentCandidateOptions } from '../project-tree.model';
 import { createProjectWorkItem, updateProjectWorkItem } from '../project-writes';
 import * as api from '../workspace-api';
 import styles from './desktop-work-item-page.module.scss';
-import { ProjectQuickPanel, useQuickProjectDetail } from './project-quick-panel';
+import { useQuickProjectDetail } from './project-quick-panel';
 import { QuickWorkItemDialog, type PatchItem, type QuickItemAccess } from './project-quick-work-item';
 import { useProgressReport } from './use-progress-report';
 import { useProjectChatWrite, useProjectUnread } from './use-project-chat';
@@ -81,9 +80,8 @@ function documentCapabilities(status: api.WorkspaceStatus | undefined): { write:
  * Trao đổi / Chi tiết / Lịch sử tiến độ / Phụ thuộc / Tài liệu, trường tuỳ chỉnh, lịch sử hoạt động bên phải) ở dạng `inline` (không
  * hộp nổi), cùng luật quyền như web. Trang tự tìm dự án từ id công việc.
  *
- * Hai màn trong CÙNG trang (không đổi địa chỉ, app Rust không cần biết): chi tiết công việc, và tổng thể dự án cha. Bấm tên dự án trên
- * đường dẫn (Dự án › việc cha › việc con) thì sang tổng thể dự án; bấm một công việc ở đó thì về chi tiết công việc ấy; nút "Quay lại"
- * và phím Esc ở tổng thể dự án về công việc vừa xem. Việc cha / việc con trên đường dẫn vẫn chuyển ngay trong màn chi tiết.
+ * Đường dẫn (Dự án › việc cha › việc con): việc cha / việc con chuyển ngay trong trang; mã dự án và nút "Mở dự án" đưa app mở TRANG của dự án
+ * (`open-external` → cửa sổ riêng của dự án trong trợ lý, mục 6a).
  *
  * Trong trợ lý (`window.chrome.webview`): gửi `ready` khi đã mở (hoặc đã báo lỗi), `open-external` cho liên kết ra ngoài, `session-expired`
  * khi phiên hết. Phiên hết giữa chừng không đưa cửa sổ về trang đăng nhập (app tự xin phiên mới). Realtime mang nhãn `desktop-chat`, không toast.
@@ -234,8 +232,6 @@ function DesktopWorkItemBody({
   const projectId = initialItem.projectId;
   const { detail, error, reload } = useQuickProjectDetail(projectId);
   const [currentId, setCurrentId] = useState(initialItem.id);
-  /** Màn đang hiện: chi tiết công việc, hay tổng thể dự án cha (bấm tên dự án trên đường dẫn). */
-  const [view, setView] = useState<'item' | 'project'>('item');
   const [itemForm, setItemForm] = useState<{ open: boolean; edit?: WorkItem; parent?: WorkItem }>({ open: false });
 
   const settled = useRef(false);
@@ -311,28 +307,6 @@ function DesktopWorkItemBody({
   /** Vừa tải tệp lên từ khung trao đổi: nạp lại danh sách tài liệu để lần đính kèm sau thấy tệp đó. */
   const onChatUpload = useCallback(() => setChatFilesToken((value) => value + 1), []);
 
-  /**
-   * Từ tổng thể dự án về chi tiết một công việc. Tải lại dữ liệu trước để việc mới tạo / thay đổi trong lúc ở tổng thể dự án đã có mặt
-   * (tránh nháy "Công việc này không còn").
-   */
-  const showItem = useCallback(
-    async (itemId: string) => {
-      await reload();
-      setCurrentId(itemId);
-      setView('item');
-    },
-    [reload],
-  );
-
-  /** Đổi trạng thái dự án ở màn tổng thể (cùng API như bảng dự án); lỗi báo bằng thông báo. */
-  const changeProjectStatus = useCallback(async (id: string, status: ProjectStatus) => {
-    try {
-      await api.updateProject(id, { status });
-    } catch (cause) {
-      toast.error(messageOf(cause, 'Không đổi được trạng thái dự án.'));
-    }
-  }, []);
-
   /** Mở một trang của web ở trình duyệt mặc định (trong trợ lý: nhờ app; ngoài trợ lý: tab mới). */
   const openOnWeb = useCallback(
     (path: string) => {
@@ -371,30 +345,8 @@ function DesktopWorkItemBody({
     );
   }
 
-  const projectLink = `/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`;
-
-  if (view === 'project') {
-    return (
-      <ProjectQuickPanel
-        projectId={projectId}
-        summary={detail.project}
-        // Khung chiếm trọn cửa sổ: bề rộng/kéo/ngăn kéo của khung xem nhanh không dùng tới.
-        width={0}
-        narrow={false}
-        onResize={() => undefined}
-        onClose={() => void showItem(openItem.id)}
-        onOpenFull={() => openOnWeb(projectLink)}
-        onChangeStatus={changeProjectStatus}
-        canWriteDocuments={canWriteDocuments}
-        canDeleteDocuments={canDeleteDocuments}
-        page={{
-          onOpenWorkItem: (itemId) => void showItem(itemId),
-          onBack: () => void showItem(openItem.id),
-          backLabel: `Quay lại ${openItem.code}`,
-        }}
-      />
-    );
-  }
+  /** Trang thật của dự án (trong trợ lý app mở thành cửa sổ riêng của dự án; ngoài trợ lý mở tab mới). */
+  const openProject = () => openOnWeb(`/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`);
 
   return (
     <>
@@ -410,13 +362,13 @@ function DesktopWorkItemBody({
         onSetProgress={setProgress}
         onReportQuantity={reportQuantity}
         onSelect={setCurrentId}
-        // Dạng trang không có gì để đóng; bấm tên dự án ở đường dẫn cha thì sang tổng thể dự án ngay trong cửa sổ (không mở trình duyệt).
-        onClose={() => setView('project')}
+        // Dạng trang không có gì để đóng; bấm mã dự án ở đường dẫn cha thì mở trang của dự án.
+        onClose={openProject}
         // Nút X trên dải xanh: nhờ app thu khung chi tiết (chỉ trong trợ lý; mở bằng trình duyệt thì không có khung để đóng).
         onDismiss={host ? () => postToHost(host, { type: 'back' }) : undefined}
         onEdit={(target) => setItemForm({ open: true, edit: target })}
         onAddChild={(target) => setItemForm({ open: true, parent: target })}
-        onOpenProjectOverview={() => setView('project')}
+        onOpenProject={openProject}
         onOpenInProject={(target) => openOnWeb(`/modules/workspace?project=${encodeURIComponent(projectId)}#projects/work-item/${target.id}`)}
         reload={reloadVoid}
         escapeBlocked={itemForm.open}

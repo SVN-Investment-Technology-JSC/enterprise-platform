@@ -309,84 +309,62 @@ describe('trang chi tiết công việc của trợ lý /modules/workspace/deskt
     expect(screen.queryByRole('button', { name: /Thêm việc con/ })).toBeNull();
   });
 
-  describe('đường dẫn → tổng thể dự án trong CÙNG cửa sổ', () => {
-    const overview = () => screen.findByRole('complementary', { name: 'Xem nhanh dự án Dự án Alpha' });
+  describe('đường dẫn (breadcrumb) và nút Mở dự án', () => {
+    const PROJECT_LINK = { type: 'open-external', url: '/modules/workspace?project=p-1#projects/project/p-1' };
+    const crumbs = () => within(screen.getByRole('navigation', { name: 'Đường dẫn node' }));
 
-    it('bấm tên dự án trên đường dẫn: hiện tổng thể dự án ngay trong cửa sổ, không mở trình duyệt, không hộp nổi', async () => {
+    it('trợ lý: bấm mã dự án trên đường dẫn gửi open-external tới TRANG dự án, không đổi màn, không hộp nổi', async () => {
       const host = installHost();
       render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
-      fireEvent.click(within(screen.getByRole('navigation', { name: 'Đường dẫn node' })).getByRole('button', { name: 'DA-001' }));
-      const panel = await overview();
-      expect(panel.textContent).toContain('Dự án Alpha');
-      expect(screen.queryByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeNull();
+      fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
+      expect(host.ofType('open-external')).toEqual([PROJECT_LINK]);
+      expect(screen.getByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
       expect(screen.queryByRole('dialog')).toBeNull();
-      expect(host.ofType('open-external')).toHaveLength(0);
-      // Dạng trang: không tay nắm kéo, không nút Đóng khung xem nhanh; có nút quay lại công việc vừa xem.
-      expect(screen.queryByRole('separator')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Đóng khung xem nhanh' })).toBeNull();
-      expect(screen.getByRole('button', { name: /Quay lại CV002/ })).toBeTruthy();
+      expect(screen.queryByRole('complementary', { name: /Xem nhanh dự án/ })).toBeNull();
     });
 
-    it('nút "Tổng thể dự án" ở thanh công cụ cũng sang tổng thể; "Quay lại CV002" và Esc về đúng công việc', async () => {
+    it('nút "Mở dự án" ở thanh công cụ gửi cùng open-external; "Mở trong trang dự án" vẫn mở đúng công việc', async () => {
+      const host = installHost();
+      render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
+      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
+      fireEvent.click(screen.getByRole('button', { name: /Mở dự án/ }));
+      expect(host.ofType('open-external')).toEqual([PROJECT_LINK]);
+      fireEvent.click(screen.getByRole('button', { name: /Mở trong trang dự án/ }));
+      expect(host.ofType('open-external').at(-1)).toEqual({ type: 'open-external', url: `/modules/workspace?project=p-1#projects/work-item/${ID}` });
+    });
+
+    it('ngoài trợ lý (không có host): mở tab mới như cũ', async () => {
+      const open = jest.spyOn(window, 'open').mockReturnValue(null);
       render(<DesktopWorkItemPage workItemId={ID} search="" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
-      fireEvent.click(screen.getByRole('button', { name: /Tổng thể dự án/ }));
-      await overview();
-      fireEvent.click(screen.getByRole('button', { name: /Quay lại CV002/ }));
-      expect(await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: /Tổng thể dự án/ }));
-      await overview();
-      fireEvent.keyDown(document, { key: 'Escape' });
-      expect(await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
+      fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
+      expect(open).toHaveBeenCalledWith(PROJECT_LINK.url, '_blank', 'noopener,noreferrer');
+      open.mockRestore();
     });
 
-    it('từ tổng thể dự án bấm một công việc: vào chi tiết đúng công việc đó (cùng cửa sổ, không hộp nổi chồng)', async () => {
-      render(<DesktopWorkItemPage workItemId={ID} search="" />);
-      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
-      fireEvent.click(screen.getByRole('button', { name: /Tổng thể dự án/ }));
-      const panel = await overview();
-      fireEvent.click(await within(panel).findByText('Việc con'));
-      expect(await screen.findByRole('region', { name: 'CV002.1 · Việc con' })).toBeTruthy();
-      expect(screen.queryByRole('dialog')).toBeNull();
-      expect(screen.queryByRole('complementary', { name: 'Xem nhanh dự án Dự án Alpha' })).toBeNull();
-    });
-
-    it('công việc con: đường dẫn Dự án › việc cha › việc con; bấm việc cha quay lại việc cha, bấm dự án sang tổng thể', async () => {
-      render(<DesktopWorkItemPage workItemId={CHILD} search="" />);
+    it('công việc con: đường dẫn có dự án và việc cha; bấm việc cha chuyển ngay trong trang (không open-external)', async () => {
+      const host = installHost();
       mocked.getWorkItem.mockResolvedValue(item({ id: CHILD, code: 'CV002.1', title: 'Việc con', parentId: ID, depth: 1 }));
+      render(<DesktopWorkItemPage workItemId={CHILD} search="?embed=1" />);
       await screen.findByRole('region', { name: 'CV002.1 · Việc con' });
-      const crumbs = within(screen.getByRole('navigation', { name: 'Đường dẫn node' }));
-      expect(crumbs.getByRole('button', { name: 'DA-001' })).toBeTruthy();
-      fireEvent.click(crumbs.getByRole('button', { name: 'CV002 · Khảo sát hiện trường' }));
+      expect(crumbs().getByRole('button', { name: 'DA-001' })).toBeTruthy();
+      fireEvent.click(crumbs().getByRole('button', { name: 'CV002 · Khảo sát hiện trường' }));
       expect(await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
       expect(screen.queryByRole('region', { name: 'CV002.1 · Việc con' })).toBeNull();
-      fireEvent.click(within(screen.getByRole('navigation', { name: 'Đường dẫn node' })).getByRole('button', { name: 'DA-001' }));
-      await overview();
+      expect(host.ofType('open-external')).toHaveLength(0);
     });
 
-    it('ready chỉ gửi MỘT lần dù đi lại giữa chi tiết và tổng thể; nút X trên dải xanh vẫn đóng cửa sổ (back)', async () => {
+    it('ready chỉ gửi MỘT lần dù đổi qua lại giữa việc cha và việc con', async () => {
       const host = installHost();
       render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
       await waitFor(() => expect(host.ofType('ready')).toHaveLength(1));
-      fireEvent.click(screen.getByRole('button', { name: /Tổng thể dự án/ }));
-      await overview();
-      fireEvent.click(screen.getByRole('button', { name: /Quay lại CV002/ }));
+      fireEvent.click(await screen.findByText('Việc con'));
+      await screen.findByRole('region', { name: 'CV002.1 · Việc con' });
+      fireEvent.click(crumbs().getByRole('button', { name: 'CV002 · Khảo sát hiện trường' }));
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
       expect(host.ofType('ready')).toHaveLength(1);
-      fireEvent.click(screen.getByRole('button', { name: 'Đóng khung chi tiết' }));
-      expect(host.ofType('back')).toEqual([{ type: 'back' }]);
-    });
-
-    it('"Xem chi tiết dự án" ở tổng thể vẫn là lối ra web đầy đủ (open-external)', async () => {
-      const host = installHost();
-      render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
-      await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
-      fireEvent.click(screen.getByRole('button', { name: /Tổng thể dự án/ }));
-      await overview();
-      fireEvent.click(screen.getByRole('button', { name: /Xem chi tiết dự án/ }));
-      expect(host.ofType('open-external').at(-1)).toEqual({ type: 'open-external', url: '/modules/workspace?project=p-1#projects/project/p-1' });
     });
   });
 });

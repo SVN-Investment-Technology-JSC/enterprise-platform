@@ -313,8 +313,8 @@ export interface QuickWorkItemDialogProps {
   readonly onAddChild: (item: WorkItem) => void;
   /** Mở công việc này ở trang chi tiết dự án; vắng thì không có nút. */
   readonly onOpenInProject?: (item: WorkItem) => void;
-  /** Xem tổng thể dự án cha ngay trong cửa sổ (trợ lý máy tính); vắng thì không có nút. Đường dẫn (tên dự án) cũng dùng `onClose`. */
-  readonly onOpenProjectOverview?: () => void;
+  /** Mở trang của dự án cha (trợ lý máy tính: cửa sổ riêng của dự án); vắng thì không có nút. */
+  readonly onOpenProject?: () => void;
   /** Tải lại dữ liệu khung sau khi sửa (checklist, gỡ liên kết...). */
   readonly reload: () => Promise<void>;
   /** Có form / hộp xác nhận mở đè lên: Esc dành cho chúng. */
@@ -350,7 +350,7 @@ export function QuickWorkItemDialog({
   onEdit,
   onAddChild,
   onOpenInProject,
-  onOpenProjectOverview,
+  onOpenProject,
   reload,
   escapeBlocked,
   canWriteDocuments,
@@ -395,9 +395,9 @@ export function QuickWorkItemDialog({
             <span className={styles.muted}>Hạn</span>
             <QuickDueCell item={item} access={access} onPatch={onPatchItem} />
           </span>
-          {onOpenProjectOverview ? (
-            <button type="button" className={`${styles.linkButton} ${quick.itemToolbarLink}`} onClick={onOpenProjectOverview}>
-              <FolderOpen size={13} aria-hidden /> Tổng thể dự án
+          {onOpenProject ? (
+            <button type="button" className={`${styles.linkButton} ${quick.itemToolbarLink}`} onClick={onOpenProject}>
+              <FolderOpen size={13} aria-hidden /> Mở dự án
             </button>
           ) : null}
           {onOpenInProject ? (
