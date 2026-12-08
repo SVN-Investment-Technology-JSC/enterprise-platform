@@ -151,7 +151,7 @@ export async function loadDecision(
 export async function listDecisions(
   db: Queryable,
   tenantId: string,
-  filter: { status?: string; type?: string; employeeId?: string },
+  filter: { status?: string; type?: string; employeeId?: string; employeeIds?: readonly string[] },
 ): Promise<HrmPersonnelDecision[]> {
   const where = ['d.tenant_id = $1'];
   const values: unknown[] = [tenantId];
@@ -166,6 +166,11 @@ export async function listDecisions(
   if (filter.employeeId) {
     values.push(requireUuid(filter.employeeId, 'Nhân viên'));
     where.push(`d.employee_id = $${values.length}`);
+  }
+  // Phạm vi đơn vị: chỉ quyết định của các nhân viên này (danh sách rỗng = không thấy gì).
+  if (filter.employeeIds) {
+    values.push([...filter.employeeIds]);
+    where.push(`d.employee_id = ANY($${values.length}::uuid[])`);
   }
   const result = await db.query(
     `${DECISION_SELECT} WHERE ${where.join(' AND ')} ORDER BY d.effective_date DESC, d.created_at DESC LIMIT 500`,

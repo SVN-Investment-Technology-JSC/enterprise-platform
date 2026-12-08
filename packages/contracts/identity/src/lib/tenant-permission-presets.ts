@@ -18,6 +18,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'hrm.employee.export',
   'hrm.custody.manage',
   'hrm.appointment.read',
+  'hrm.appointment.read.unit',
   'hrm.appointment.manage',
   'hrm.appointment.approve',
   'hrm.secondment.manage',
@@ -156,6 +157,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     actionKeys: [
       'hrm.self.read',
       'hrm.employee.read.unit',
+      'hrm.appointment.read.unit',
       'hrm.attendance.read.unit',
       'hrm.timesheet.read.unit',
       'hrm.request.approve',

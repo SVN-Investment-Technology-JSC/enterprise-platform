@@ -28,18 +28,20 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleHrefs(actions)).toEqual(['/', '/my-work', '/requests', '/profile']);
     expect(visibleLabels(actions)).not.toContain('Giám sát chấm công');
     expect(visibleTabs(actions, '/my-work' as HrmHubPath)).toEqual(['timesheet', 'leave']);
-    expect(visibleTabs(actions, '/profile')).toEqual(['profile', 'payslips']);
+    expect(visibleTabs(actions, '/profile')).toEqual(['profile', 'payslips', 'career']);
   });
 
-  it('a department head adds only the approval inbox', () => {
+  it('a department head adds the approval inbox and the team personnel decisions', () => {
     const actions = actionsOf('department-head');
     const labels = visibleLabels(actions);
     expect(labels).toContain('Đơn từ cần xử lý');
     // Trưởng bộ phận theo dõi chấm công của cấp dưới (phạm vi do server giới hạn theo sơ đồ tổ chức).
     expect(labels).toContain('Giám sát chấm công');
-    for (const hidden of ['Nhân sự', 'Bảng công', 'Phép năm', 'Báo cáo', 'Cấu hình']) expect(labels).not.toContain(hidden);
-    // Quyền duyệt không kéo theo quyền đọc nào: trưởng bộ phận chỉ có không gian cá nhân và hộp đơn cần xử lý.
-    expect(groupTitles(actions)).toEqual(['TỔNG QUAN', 'CÁ NHÂN']);
+    // Quyền xem quyết định nhân sự theo đơn vị mở mục Nhân sự nhưng chỉ có tab Quyết định nhân sự (không có hồ sơ cả công ty).
+    expect(labels).toContain('Nhân sự');
+    expect(visibleTabs(actions, '/employees')).toEqual(['decisions']);
+    for (const hidden of ['Bảng công', 'Phép năm', 'Báo cáo', 'Cấu hình']) expect(labels).not.toContain(hidden);
+    expect(groupTitles(actions)).toEqual(['TỔNG QUAN', 'CÁ NHÂN', 'QUẢN LÝ']);
   });
 
   it('a timekeeper sees timesheets and attendance data, with schedules and shifts under settings', () => {
@@ -69,6 +71,16 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleLabels(actions)).not.toContain('Đơn từ cần xử lý');
     expect(visibleTabs(actions, '/settings')).not.toContain('schedules');
     expect(visibleTabs(actions, '/settings')).not.toContain('permissions');
+  });
+
+  it('quản lý chỉ có quyền xem quyết định theo đơn vị thấy tab Quyết định nhân sự (không thấy hồ sơ cả công ty); nhân viên nào cũng thấy Lộ trình thăng tiến', () => {
+    const head = actionsOf('department-head');
+    expect(visibleTabs(head, '/employees')).toEqual(['decisions']);
+    expect(visibleHrefs(head)).toContain('/employees');
+    expect(visibleTabs(head, '/profile')).toContain('career');
+    const employee = actionsOf('employee');
+    expect(visibleTabs(employee, '/profile')).toContain('career');
+    expect(visibleTabs(employee, '/employees')).toEqual([]);
   });
 
   it('payroll roles no longer get payroll pages; timesheet tabs follow their permissions', () => {
