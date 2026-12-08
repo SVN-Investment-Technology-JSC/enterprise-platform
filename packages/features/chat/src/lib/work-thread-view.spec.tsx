@@ -91,7 +91,7 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     expect(screen.queryByText(/^Trao đổi chung ·/)).toBeNull();
     expect(screen.getAllByText(/Tư vấn đàm phán PPA/)).toHaveLength(1);
     expect(api.thread).toHaveBeenCalledWith('p1', null, null, 'project');
-    expect(screen.getByRole('link', { name: /Mở công việc trong dự án/ }).getAttribute('href')).toBe('/modules/workspace?project=p1');
+    expect(screen.getByRole('link', { name: 'Mở dự án' }).getAttribute('href')).toBe('/modules/workspace?project=p1#projects/project/p1');
   });
 
   it('chưa biết loại kênh (id dự án mở từ đường dẫn): gọi công việc bị 404 thì tự thử lại là dự án, không hiện lỗi', async () => {

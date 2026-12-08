@@ -125,3 +125,14 @@ describe('nhãn tiêu đề kênh', () => {
     expect(workItemQualifiedLabel(work)).toBe('CV045 · Thanh toán');
   });
 });
+
+describe('địa chỉ mở dự án / công việc', () => {
+  it('cấp dự án → trang dự án; cấp việc con → chi tiết công việc; id được mã hoá', async () => {
+    const { projectUrl, workItemUrl } = await import('./work-chat-types');
+    expect(projectUrl('p1')).toBe('/modules/workspace?project=p1#projects/project/p1');
+    expect(projectUrl('a b/c')).toBe('/modules/workspace?project=a%20b%2Fc#projects/project/a%20b%2Fc');
+    expect(workItemUrl({ kind: 'project', projectId: 'p1', workItemId: 'p1' })).toBe(projectUrl('p1'));
+    expect(workItemUrl({ kind: 'work_item', projectId: 'p1', workItemId: 'w9' })).toBe('/modules/workspace?project=p1#projects/work-item/w9');
+    expect(workItemUrl({ projectId: 'p1', workItemId: 'w9' })).toBe('/modules/workspace?project=p1#projects/work-item/w9');
+  });
+});

@@ -259,6 +259,16 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect(mockOpenDetail).toHaveBeenCalledWith('w1');
   });
 
+  it('"Xem chi tiết dự án" ở dòng dự án mở trang DỰ ÁN thật, không phải "Công việc của tôi"', async () => {
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    mockItems = [make({ channelId: 'c1', workItemId: 'w1', projectId: 'pa' })];
+    await mount();
+    fireEvent.contextMenu(screen.getByText('DA-1 · Dự án A').closest('[role="listitem"]') as HTMLElement, { clientX: 1, clientY: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết dự án' }));
+    expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=pa#projects/project/pa', '_blank', 'noopener,noreferrer');
+    open.mockRestore();
+  });
+
   it('menu dự án: ghim, tắt thông báo, bật lại áp lên mọi kênh của dự án', async () => {
     mockItems = [
       make({ channelId: 'c1', workItemId: 'w1', projectId: 'pa', workItemCode: 'CV1', workItemTitle: 'A' }),
@@ -460,7 +470,7 @@ describe('WorkInboxList: cuộn vô hạn, tìm kiếm và lọc', () => {
     expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p1#projects/work-item/w1', '_blank', 'noopener,noreferrer');
     fireEvent.contextMenu(screen.getByText('Trao đổi chung').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết dự án' }));
-    expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p9', '_blank', 'noopener,noreferrer');
+    expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p9#projects/project/p9', '_blank', 'noopener,noreferrer');
     expect(mockSetActive).not.toHaveBeenCalled();
     open.mockRestore();
   });

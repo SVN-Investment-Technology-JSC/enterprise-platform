@@ -16,7 +16,7 @@ import { usePeople } from './people-directory';
 import { workChatApi } from './work-chat-api';
 import { useWorkInboxGroupPager } from './work-inbox-group-pager';
 import { channelsOf, flattenGroups, GROUP_CHILD_STEP, projectOfChannel, visibleChildren } from './work-inbox-groups';
-import { workItemLabel, workItemQualifiedLabel, workItemUrl, type WorkInboxFilter, type WorkInboxGroup, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
+import { workItemLabel, workItemQualifiedLabel, workItemUrl, projectUrl, type WorkInboxFilter, type WorkInboxGroup, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
 
 const FILTERS: readonly { readonly id: WorkInboxFilter; readonly label: string; readonly title: string }[] = [
   { id: 'all', label: 'Tất cả', title: 'Mọi trao đổi' },
@@ -165,7 +165,7 @@ export function WorkInboxList() {
       {
         id: 'open-detail',
         label: 'Xem chi tiết dự án',
-        onSelect: () => window.open(workItemUrl({ kind: 'project', projectId: group.projectId, workItemId: group.projectId }), '_blank', 'noopener,noreferrer'),
+        onSelect: () => window.open(projectUrl(group.projectId), '_blank', 'noopener,noreferrer'),
       },
       { id: 'pin', label: pinned ? 'Bỏ ghim dự án' : 'Ghim dự án', onSelect: () => channels.filter((channel) => Boolean(channel.pinnedAt) === pinned).forEach((channel) => patch(channel, { pinned: !pinned })) },
     ];

@@ -514,8 +514,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
               href={workItemUrl(item)}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Mở công việc trong dự án"
-              title="Mở công việc trong dự án (tab mới)"
+              aria-label={item.kind === 'project' ? 'Mở dự án' : 'Mở công việc trong dự án'}
+              title={item.kind === 'project' ? 'Mở dự án (tab mới)' : 'Mở công việc trong dự án (tab mới)'}
             >
               <ExternalLink aria-hidden="true" />
             </a>

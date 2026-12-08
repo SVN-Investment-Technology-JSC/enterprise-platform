@@ -215,8 +215,14 @@ export function workItemQualifiedLabel(item: Pick<WorkInboxItem, 'kind' | 'workI
   return item.kind === 'project' ? `Trao đổi chung · ${item.projectName}` : workItemLabel(item);
 }
 
-/** Địa chỉ trang công việc (hoặc dự án, với kênh chung) trong Workspace. */
+/** Địa chỉ trang DỰ ÁN thật trong Workspace (mở dự án ở tab Công việc), không phải trang "Công việc của tôi". */
+export function projectUrl(projectId: string): string {
+  const id = encodeURIComponent(projectId);
+  return `/modules/workspace?project=${id}#projects/project/${id}`;
+}
+
+/** Địa chỉ chi tiết công việc (`#projects/work-item/{id}`); với kênh chung của dự án (`kind: 'project'`) là trang dự án. */
 export function workItemUrl(item: Pick<WorkInboxItem, 'projectId' | 'workItemId'> & { readonly kind?: 'work_item' | 'project' }): string {
-  if (item.kind === 'project') return `/modules/workspace?project=${encodeURIComponent(item.projectId)}`;
+  if (item.kind === 'project') return projectUrl(item.projectId);
   return `/modules/workspace?project=${encodeURIComponent(item.projectId)}#projects/work-item/${encodeURIComponent(item.workItemId)}`;
 }
