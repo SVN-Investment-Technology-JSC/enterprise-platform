@@ -4,6 +4,9 @@ import { expandTenantActions, type AuthenticatedPrincipal } from '@enterprise-pl
 import {
   isCoreApp,
   isLauncherOnlyModule,
+  moduleSectionAllowed,
+  moduleSectionsOf,
+  moduleSectionUrl,
   withCoreApps,
   ModuleShell,
   type ModuleNavItem,
@@ -144,10 +147,11 @@ export function TenantShell({
   }));
 
   // Ứng dụng lõi (Lịch biểu) nối vào cuối danh sách ứng dụng; chỉ hiện cho người có quyền xem (quản trị tenant luôn thấy).
-  const apps: readonly CatalogModule[] = useMemo(() => {
-    const held = expandTenantActions(permissions);
-    return withCoreApps(modules, (app) => canManage || held.includes(app.requiredAction));
-  }, [modules, permissions, canManage]);
+  const held = useMemo(() => expandTenantActions(permissions), [permissions]);
+  const apps: readonly CatalogModule[] = useMemo(
+    () => withCoreApps(modules, (app) => canManage || held.includes(app.requiredAction)),
+    [modules, held, canManage],
+  );
 
   // Ứng dụng lõi là trang của chính ứng dụng web này nên chuyển trang trong SPA; phân hệ là ứng dụng riêng nên tải trang.
   const openModule = (module: CatalogModule) =>
@@ -181,6 +185,20 @@ export function TenantShell({
       label: module.name,
       onSelect: () => openModule(module),
     })),
+    // Mục con (menu) của từng ứng dụng: chỉ hiện khi đã gõ từ khoá, mở thẳng tới mục đó trong ứng dụng.
+    ...apps.flatMap((module) =>
+      moduleSectionsOf(module.key)
+        .filter((section) => moduleSectionAllowed(section, held, canManage))
+        .map((section) => ({
+          id: `section:${module.key}:${section.path}`,
+          group: module.name,
+          label: section.label,
+          hint: section.hint,
+          keywords: module.name,
+          searchOnly: true,
+          onSelect: () => window.location.assign(moduleSectionUrl(module.launchUrl, section)),
+        })),
+    ),
   ];
 
   return (

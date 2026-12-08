@@ -11,7 +11,27 @@ export interface QuickSearchEntry {
   readonly group: string;
   readonly label: string;
   readonly hint?: string;
+  /** Chữ phụ chỉ dùng để khớp khi tìm (ví dụ tên phân hệ), không hiện ra. */
+  readonly keywords?: string;
+  /** Mục con của phân hệ: chỉ hiện khi đã gõ từ khoá, để danh sách mở đầu gọn (chỉ trang và ứng dụng). */
+  readonly searchOnly?: boolean;
   readonly onSelect: () => void;
+}
+
+/**
+ * Lọc và xếp các dòng theo từ khoá. Không từ khoá: mọi dòng trừ mục con (`searchOnly`). Có từ khoá: dòng khớp nhãn xếp trước dòng chỉ
+ * khớp chữ phụ, nhóm giữ thứ tự xuất hiện đầu tiên để tiêu đề nhóm không bị tách đôi.
+ */
+export function filterQuickSearch(entries: readonly QuickSearchEntry[], term: string): QuickSearchEntry[] {
+  const needle = fold(term.trim());
+  if (!needle) return entries.filter((entry) => !entry.searchOnly);
+  const order = new Map<string, number>();
+  for (const entry of entries) if (!order.has(entry.group)) order.set(entry.group, order.size);
+  return entries
+    .filter((entry) => fold(`${entry.label} ${entry.hint ?? ''} ${entry.keywords ?? ''}`).includes(needle))
+    .map((entry, index) => ({ entry, index, rank: fold(entry.label).includes(needle) ? 0 : 1 }))
+    .sort((a, b) => (order.get(a.entry.group) ?? 0) - (order.get(b.entry.group) ?? 0) || a.rank - b.rank || a.index - b.index)
+    .map(({ entry }) => entry);
 }
 
 /** Bỏ dấu và chữ hoa, để gõ "nguoi dung" vẫn ra "Người dùng". */
@@ -26,7 +46,7 @@ function fold(value: string): string {
 
 /**
  * Ô tìm nhanh của Tenant Portal, mở bằng Ctrl+K hoặc ô "Tìm nhanh" trên thanh
- * bên. Chỉ tìm trong các trang người dùng được vào và các ứng dụng đang bật.
+ * bên. Chỉ tìm trong các trang người dùng được vào, các ứng dụng đang bật và các mục con của ứng dụng đó (menu của phân hệ).
  */
 export function TenantQuickSearch({
   open,
@@ -51,11 +71,7 @@ export function TenantQuickSearch({
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
-  const rows = useMemo(() => {
-    const needle = fold(term.trim());
-    if (!needle) return entries;
-    return entries.filter((entry) => fold(`${entry.label} ${entry.hint ?? ''}`).includes(needle));
-  }, [entries, term]);
+  const rows = useMemo(() => filterQuickSearch(entries, term), [entries, term]);
 
   useEffect(() => {
     setActive((current) => Math.min(current, Math.max(rows.length - 1, 0)));
@@ -104,7 +120,7 @@ export function TenantQuickSearch({
             ref={inputRef}
             type="search"
             value={term}
-            placeholder="Tìm trang, ứng dụng…"
+            placeholder="Tìm trang, ứng dụng, mục trong ứng dụng…"
             aria-label="Từ khoá tìm nhanh"
             aria-controls="tenant-quick-search-results"
             aria-activedescendant={rows[active] ? `tenant-quick-search-${active}` : undefined}
@@ -149,7 +165,7 @@ export function TenantQuickSearch({
           ))}
           {rows.length === 0 ? (
             <li className="px-2.5 py-6 text-center text-[14px] text-slate-400">
-              Không có trang hay ứng dụng nào khớp.
+              Không có trang, ứng dụng hay mục nào khớp.
             </li>
           ) : null}
         </ul>

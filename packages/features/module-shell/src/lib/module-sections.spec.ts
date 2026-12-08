@@ -1,0 +1,46 @@
+import { MODULE_SECTIONS, moduleSectionAllowed, moduleSectionsOf, moduleSectionUrl } from './module-sections';
+
+describe('Mục con của phân hệ cho ô tìm nhanh', () => {
+  it('khai cho mọi phân hệ có menu riêng; khoá khớp key trong danh mục phân hệ', () => {
+    expect(Object.keys(MODULE_SECTIONS).sort()).toEqual(
+      ['correspondence', 'crm', 'finance', 'hrm', 'inventory', 'maintenance', 'procedure-engine', 'shared', 'social', 'workspace'].sort(),
+    );
+    expect(moduleSectionsOf('không-có')).toEqual([]);
+  });
+
+  it('mỗi mục có nhãn, đường mở hợp lệ (#hash hoặc /đường-dẫn) và không trùng trong cùng phân hệ', () => {
+    for (const [key, sections] of Object.entries(MODULE_SECTIONS)) {
+      const seen = new Set<string>();
+      for (const section of sections) {
+        expect(section.label.trim()).not.toBe('');
+        expect(section.path).toMatch(/^(#[a-z-]+|\/[a-z0-9\-/?=]*)$/);
+        expect(seen.has(section.path)).toBe(false);
+        seen.add(section.path);
+      }
+      expect(sections.length).toBeGreaterThan(0);
+      void key;
+    }
+  });
+
+  it('nối đường mở vào launchUrl: hash, đường dẫn, trang chủ', () => {
+    expect(moduleSectionUrl('/modules/workspace', { path: '#projects' })).toBe('/modules/workspace#projects');
+    expect(moduleSectionUrl('/modules/hrm', { path: '/employees?view=decisions' })).toBe('/modules/hrm/employees?view=decisions');
+    expect(moduleSectionUrl('/modules/finance', { path: '/' })).toBe('/modules/finance');
+  });
+
+  it('quyền: không đòi quyền thì ai cũng thấy; đòi thì cần bất kỳ quyền nào; quản trị tenant luôn thấy', () => {
+    expect(moduleSectionAllowed({}, [])).toBe(true);
+    expect(moduleSectionAllowed({ anyOf: [] }, [])).toBe(true);
+    const section = { anyOf: ['hrm.report.view', 'hrm.manage'] };
+    expect(moduleSectionAllowed(section, ['hrm.self.read'])).toBe(false);
+    expect(moduleSectionAllowed(section, ['hrm.self.read', 'hrm.manage'])).toBe(true);
+    expect(moduleSectionAllowed(section, [], true)).toBe(true);
+  });
+
+  it('có các mục người dùng hay tìm, kể cả mục sâu: "đơn từ" ở HRM, "phiếu lương", "báo giá"', () => {
+    const labels = (key: string) => moduleSectionsOf(key).map((section) => section.label);
+    expect(labels('hrm')).toEqual(expect.arrayContaining(['Đơn từ cần xử lý', 'Đơn từ của tôi', 'Tổng hợp đơn từ', 'Phiếu lương', 'Giám sát chấm công']));
+    expect(labels('crm')).toContain('Báo giá');
+    expect(labels('workspace')).toEqual(expect.arrayContaining(['Dự án', 'Tài liệu']));
+  });
+});
