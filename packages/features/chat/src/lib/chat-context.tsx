@@ -590,11 +590,17 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
 
-/** Cuộc chung toàn công ty đứng đầu, rồi các cuộc đã ghim (ghim sau trên), rồi theo tin mới nhất. */
+/**
+ * Cuộc chung toàn công ty đứng đầu, rồi các cuộc đã ghim (ghim sau trên), rồi theo lượt chat gần nhất (tin mới nhất trên cùng).
+ * Cuộc chưa có tin nào (vừa mở từ danh bạ, chưa nhắn) xếp sau mọi cuộc đã có tin, theo ngày tạo; trạng thái trực tuyến không ảnh hưởng thứ tự.
+ */
 export function compareConversations(a: ChatConversationView, b: ChatConversationView): number {
   if (a.kind === 'company' && b.kind !== 'company') return -1;
   if (b.kind === 'company' && a.kind !== 'company') return 1;
   const pinned = comparePinned(a, b);
   if (pinned !== 0) return pinned;
-  return (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt);
+  if (a.lastMessageAt && b.lastMessageAt) return b.lastMessageAt.localeCompare(a.lastMessageAt);
+  if (a.lastMessageAt) return -1;
+  if (b.lastMessageAt) return 1;
+  return b.createdAt.localeCompare(a.createdAt);
 }
