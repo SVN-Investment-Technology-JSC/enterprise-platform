@@ -310,31 +310,33 @@ describe('trang chi tiết công việc của trợ lý /modules/workspace/deskt
   });
 
   describe('đường dẫn (breadcrumb) và nút Mở dự án', () => {
-    const PROJECT_LINK = { type: 'open-external', url: '/modules/workspace?project=p-1#projects/project/p-1' };
+    const PROJECT_LINK = { type: 'open-in-window', url: '/modules/workspace?project=p-1#projects/project/p-1' };
     const crumbs = () => within(screen.getByRole('navigation', { name: 'Đường dẫn node' }));
 
-    it('trợ lý: bấm mã dự án trên đường dẫn gửi open-external tới TRANG dự án, không đổi màn, không hộp nổi', async () => {
+    it('trợ lý: bấm mã dự án trên đường dẫn gửi open-in-window tới TRANG dự án (không open-external), không đổi màn trong trang, không hộp nổi', async () => {
       const host = installHost();
       render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
       fireEvent.click(crumbs().getByRole('button', { name: 'DA-001' }));
-      expect(host.ofType('open-external')).toEqual([PROJECT_LINK]);
+      expect(host.ofType('open-in-window')).toEqual([PROJECT_LINK]);
+      expect(host.ofType('open-external')).toHaveLength(0);
       expect(screen.getByRole('region', { name: 'CV002 · Khảo sát hiện trường' })).toBeTruthy();
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(screen.queryByRole('complementary', { name: /Xem nhanh dự án/ })).toBeNull();
     });
 
-    it('nút "Mở dự án" ở thanh công cụ gửi cùng open-external; "Mở trong trang dự án" vẫn mở đúng công việc', async () => {
+    it('nút "Mở dự án" ở thanh công cụ gửi cùng open-in-window; "Mở trong trang dự án" vẫn mở đúng công việc', async () => {
       const host = installHost();
       render(<DesktopWorkItemPage workItemId={ID} search="?embed=1" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
       fireEvent.click(screen.getByRole('button', { name: /Mở dự án/ }));
-      expect(host.ofType('open-external')).toEqual([PROJECT_LINK]);
+      expect(host.ofType('open-in-window')).toEqual([PROJECT_LINK]);
+      expect(host.ofType('open-external')).toHaveLength(0);
       fireEvent.click(screen.getByRole('button', { name: /Mở trong trang dự án/ }));
       expect(host.ofType('open-external').at(-1)).toEqual({ type: 'open-external', url: `/modules/workspace?project=p-1#projects/work-item/${ID}` });
     });
 
-    it('ngoài trợ lý (không có host): mở tab mới như cũ', async () => {
+    it('ngoài trợ lý (không có host): mở tab mới như cũ, không gửi gì', async () => {
       const open = jest.spyOn(window, 'open').mockReturnValue(null);
       render(<DesktopWorkItemPage workItemId={ID} search="" />);
       await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });

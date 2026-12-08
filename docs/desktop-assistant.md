@@ -522,14 +522,16 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   theo vai trò trong dự án như web (máy chủ kiểm lại). Trang tự tìm dự án từ id công việc. Không sidebar/header web, không toast thông báo.
 - **Đường dẫn (breadcrumb) và Mở dự án.** Hộp chi tiết có đường dẫn **Dự án › việc cha › … › việc con** (`NodeHeader`) và nút **Mở dự án** ở thanh công cụ (cạnh "Mở trong trang dự án"):
   - bấm **việc cha / việc con** trên đường dẫn hoặc ở khối "Việc con" → chi tiết việc đó NGAY TRONG trang (không đổi địa chỉ, không tin nào cho app);
-  - bấm **mã dự án** trên đường dẫn, hoặc nút **Mở dự án** → trang gửi `{type:'open-external', url:'/modules/workspace?project=<projectId>#projects/project/<projectId>'}`;
-    app đi qua `route::route_link` → `embed_path` (thêm `desktop=1`) và mở trang dự án thành CỬA SỔ RIÊNG của dự án trong trợ lý (như trang mở từ thông
-    báo, mục 6a/6b, đủ nút Thu nhỏ/Phóng to/Đóng); trang web mở `#projects/project/<id>` ở tab Công việc của dự án. Ngoài trợ lý (không có host) mở tab mới;
+  - bấm **mã dự án** trên đường dẫn, hoặc nút **Mở dự án** → trang gửi `{type:'open-in-window', url:'/modules/workspace?project=<projectId>#projects/project/<projectId>'}`:
+    app nạp trang dự án (qua `route::embed_path`, thêm `desktop=1`) vào CHÍNH cửa sổ này, không mở cửa sổ riêng; thanh tiêu đề có nút **Quay lại** về chi tiết công
+    việc. Ngoài trợ lý (không có host) mở tab mới, không gửi gì. Cầu nối không báo phiên bản app nên trang không tự dự phòng được: app cũ (chưa biết
+    `open-in-window`) BỎ QUA tin, bấm không có tác dụng — phát hành app trước hoặc cùng lúc với web;
   - **Mở trong trang dự án** vẫn mở dự án tại đúng công việc (`#projects/work-item/<id>`). `ready` chỉ gửi MỘT lần; nút X ở dải xanh vẫn là `back`.
 - App xin phiên web cho trang này như mục 5b với `next=/modules/workspace/desktop/cong-viec/<workItemId>?embed=1`. Máy chủ chấp nhận
   tiền tố này (`safeDesktopNext`, migration platform `0017` nới CHECK `next_path`). Trang đăng nhập của web cũng nhận `next` đó.
 - Cầu nối trang → app (cùng cách 5a): `{type:'ready'}` khi đã mở xong hoặc đã báo lỗi (một lần); `{type:'open-external', url}` cho liên kết
   ra ngoài và cho "Mở trong trang dự án" (đường dẫn tương đối `/modules/workspace?project=<id>#projects/work-item/<workItemId>`);
+  `{type:'open-in-window', url}` cho mã dự án trên đường dẫn và nút "Mở dự án" (chuyển tiếp chính cửa sổ này sang trang dự án, xem trên);
   `{type:'session-expired'}` như 5a (kể cả `?expired=1`, 401, sự kiện thu hồi phiên). Phiên hết giữa chừng KHÔNG đưa khung về trang đăng
   nhập (app xin phiên mới rồi tải lại trang).
 - **Cửa sổ chi tiết KHÔNG tự mở khi chọn cuộc chat.** Bấm một dòng cuộc chat công việc chỉ mở khung chat như cũ. Chỉ trong trang `/desktop/chat`

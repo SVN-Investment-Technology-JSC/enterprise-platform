@@ -80,8 +80,8 @@ function documentCapabilities(status: api.WorkspaceStatus | undefined): { write:
  * Trao đổi / Chi tiết / Lịch sử tiến độ / Phụ thuộc / Tài liệu, trường tuỳ chỉnh, lịch sử hoạt động bên phải) ở dạng `inline` (không
  * hộp nổi), cùng luật quyền như web. Trang tự tìm dự án từ id công việc.
  *
- * Đường dẫn (Dự án › việc cha › việc con): việc cha / việc con chuyển ngay trong trang; mã dự án và nút "Mở dự án" đưa app mở TRANG của dự án
- * (`open-external` → cửa sổ riêng của dự án trong trợ lý, mục 6a).
+ * Đường dẫn (Dự án › việc cha › việc con): việc cha / việc con chuyển ngay trong trang; mã dự án và nút "Mở dự án" chuyển tiếp chính cửa sổ này
+ * sang TRANG của dự án (`open-in-window`).
  *
  * Trong trợ lý (`window.chrome.webview`): gửi `ready` khi đã mở (hoặc đã báo lỗi), `open-external` cho liên kết ra ngoài, `session-expired`
  * khi phiên hết. Phiên hết giữa chừng không đưa cửa sổ về trang đăng nhập (app tự xin phiên mới). Realtime mang nhãn `desktop-chat`, không toast.
@@ -345,8 +345,15 @@ function DesktopWorkItemBody({
     );
   }
 
-  /** Trang thật của dự án (trong trợ lý app mở thành cửa sổ riêng của dự án; ngoài trợ lý mở tab mới). */
-  const openProject = () => openOnWeb(`/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`);
+  /**
+   * Trang thật của dự án. Trong trợ lý: chuyển tiếp NGAY TRONG cửa sổ này (`open-in-window`, app có nút Quay lại ở thanh tiêu đề). Ngoài trợ lý: tab mới.
+   * Không phân biệt được phiên bản app (cầu nối không báo phiên bản): app cũ bỏ qua tin lạ, nên phát hành app trước/cùng lúc với web.
+   */
+  const openProject = () => {
+    const url = `/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`;
+    if (host) postToHost(host, { type: 'open-in-window', url });
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  };
 
   return (
     <>
