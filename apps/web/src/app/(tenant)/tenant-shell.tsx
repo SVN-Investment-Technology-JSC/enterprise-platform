@@ -125,6 +125,8 @@ export function TenantShell({
   const pages = useMemo(
     () =>
       PAGES.filter((page) => {
+        // Không còn dùng: bỏ khỏi thanh bên (trang vẫn tồn tại để các liên kết cũ không hỏng).
+        if (page.id === 'applications' || page.id === 'plan') return false;
         if (page.id === 'authorization' || page.id === 'plan') return canManage;
         if (page.id === 'users') return canManage || permissions.includes('core.users.read');
         if (page.id === 'organization') {
