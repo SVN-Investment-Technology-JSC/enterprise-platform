@@ -33,6 +33,26 @@ describe('ModuleAccess', () => {
     process.env.INTERNAL_SERVICE_TOKEN = originalToken;
   });
 
+  describe('isInternal', () => {
+    it('nhận route nội bộ viết đúng chữ thường', () => {
+      expect(new ModuleAccess({ moduleKey: 'shared' }).isInternal(request({ path: '/api/shared/v1/internal/filings/documents' }))).toBe(true);
+    });
+
+    // Express định tuyến không phân biệt hoa thường: `/V1/INTERNAL/...` vẫn tới handler nội bộ,
+    // nên guard phải coi đó là route nội bộ (đòi service token), không phải route người dùng.
+    it.each([
+      '/api/shared/V1/INTERNAL/filings/documents/d1/download',
+      '/api/finance/v1/Internal/vouchers',
+      '/api/workspace/V1/internal/projects',
+    ])('nhận route nội bộ viết hoa: %s', (path) => {
+      expect(new ModuleAccess({ moduleKey: 'shared' }).isInternal(request({ path }))).toBe(true);
+    });
+
+    it('route người dùng không phải route nội bộ', () => {
+      expect(new ModuleAccess({ moduleKey: 'shared' }).isInternal(request({ path: '/api/shared/v1/documents' }))).toBe(false);
+    });
+  });
+
   describe('requireCsrfForMutation', () => {
     const access = new ModuleAccess({ moduleKey: 'workspace', verifyToken: async () => tenantUser });
 
