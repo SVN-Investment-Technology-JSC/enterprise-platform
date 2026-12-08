@@ -195,6 +195,7 @@ Server → app:
 |---|---|---|
 | `session.ready` | `{ sessionId, tenantId, userId }` | Đã xác thực |
 | `assistant.notice` | `Notice` | Một thông báo mới |
+| `assistant.notice.removed` | `{ ids: string[], occurredAt }` | Thông báo chuông bị XOÁ vì việc đã xong (đơn đã duyệt, hồ sơ kết thúc, công việc hoàn thành...). `ids` là `Notice.id` đã giao trước đó (category `notification`). App gỡ các mục đó khỏi danh sách và kho cục bộ, giảm số chưa đọc nếu mục chưa đọc; id không có thì bỏ qua (nhận lại cũng vô hại). Server đã xoá các mục này khỏi hộp (`GET notices` không còn trả chúng) |
 | `assistant.revoked` | `{ reason }` | Máy bị gỡ; app xoá token, dừng nối lại, báo "đã gỡ liên kết" |
 
 App → server: không có sự kiện nào. Mất kết nối thì nối lại với thời gian chờ tăng dần (1s, 2s, 4s... tối đa 60s, có độ lệch ngẫu nhiên

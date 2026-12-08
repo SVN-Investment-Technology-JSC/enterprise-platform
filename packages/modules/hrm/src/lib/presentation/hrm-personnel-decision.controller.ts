@@ -42,6 +42,7 @@ import {
   redactDecisionSalary,
 } from '../infrastructure/hrm-salary-visibility.js';
 import { requireUuid } from '../infrastructure/hrm-validation.js';
+import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
 
 type HrmContext = Awaited<ReturnType<HrmContextService['getContext']>>;
 
@@ -65,16 +66,36 @@ export class HrmPersonnelDecisionController {
 
   constructor(private readonly ctx: HrmContextService) {}
 
+  /**
+   * Phạm vi xem quyết định nhân sự: toàn tenant (`hrm.appointment.read`, trả `null`) hoặc chỉ nhân viên thuộc cấp của mình theo sơ đồ tổ chức
+   * (`hrm.appointment.read.unit`, kèm chính mình). Không có quyền nào thì 403.
+   */
+  private async viewScope(req: Request): Promise<{ context: HrmContext; employeeIds: readonly string[] | null }> {
+    const context = await this.ctx.getContext(req, 'hrm.read');
+    if (this.ctx.has(context, 'hrm.appointment.read')) return { context, employeeIds: null };
+    if (!this.ctx.has(context, 'hrm.appointment.read.unit')) {
+      throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Bạn không có quyền xem quyết định nhân sự' });
+    }
+    const own = await this.ctx.resolveEmployee(context.pool, context.tenantId, context.principal.userId);
+    const team = await loadTeamEmployeeIds(context.pool, context.tenantId, own.employeeId);
+    return { context, employeeIds: [own.employeeId, ...team] };
+  }
+
   @Get('personnel-decisions')
-  @RequirePermission('hrm.appointment.read')
+  @RequirePermission('hrm.read')
   async list(
     @Req() req: Request,
     @Query('status') status?: string,
     @Query('type') type?: string,
     @Query('employeeId') employeeId?: string,
   ) {
-    const context = await this.ctx.getContext(req, 'hrm.appointment.read');
-    const rows = await listDecisions(context.pool, context.tenantId, { status, type, employeeId });
+    const { context, employeeIds } = await this.viewScope(req);
+    const rows = await listDecisions(context.pool, context.tenantId, {
+      status,
+      type,
+      employeeId,
+      ...(employeeIds ? { employeeIds } : {}),
+    });
     return {
       data: rows.map((row) => visible(context, row)),
       meta: meta(req),
@@ -82,10 +103,13 @@ export class HrmPersonnelDecisionController {
   }
 
   @Get('personnel-decisions/:id')
-  @RequirePermission('hrm.appointment.read')
+  @RequirePermission('hrm.read')
   async get(@Req() req: Request, @Param('id') id: string) {
-    const context = await this.ctx.getContext(req, 'hrm.appointment.read');
+    const { context, employeeIds } = await this.viewScope(req);
     const decision = mapDecision(await loadDecision(context.pool, context.tenantId, id));
+    if (employeeIds && !employeeIds.includes(decision.employeeId)) {
+      throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Quyết định này không thuộc nhân viên trong phạm vi của bạn' });
+    }
     return { data: visible(context, decision), meta: meta(req) };
   }
 

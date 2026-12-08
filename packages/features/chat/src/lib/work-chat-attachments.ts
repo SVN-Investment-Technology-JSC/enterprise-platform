@@ -1,4 +1,5 @@
 import { authFetch } from '@enterprise-platform/shared-ui';
+import { chatFileContentType } from './chat-file-type';
 import { ChatApiError } from './chat-api';
 
 /**
@@ -50,7 +51,9 @@ const TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
 };
 
 export function contentTypeOf(file: Pick<File, 'name' | 'type'>): string {
-  if (file.type) return file.type;
+  // ZIP trên Windows/WebView2 là `application/x-zip-compressed`: quy về `application/zip` (loại duy nhất Workspace nhận).
+  const normalized = chatFileContentType(file);
+  if (normalized) return normalized;
   const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
   return TYPE_BY_EXTENSION[extension] ?? '';
 }

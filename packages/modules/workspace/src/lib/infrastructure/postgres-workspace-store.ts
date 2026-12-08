@@ -2737,6 +2737,22 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
             },
           });
         }
+        // Việc bị huỷ không còn ai phải làm: thông báo "bạn có công việc mới" của việc đó được dọn khỏi chuông (notification-worker).
+        // Không có người nhận: đây là sự kiện đóng việc, không tạo thông báo mới.
+        if (next === 'cancelled' && str(current.status) !== 'cancelled') {
+          await writeOutbox(client, tenantId, {
+            type: 'workspace.work-item.cancelled',
+            aggregateType: 'workspace-work-item',
+            aggregateId: item.id,
+            payload: {
+              workItemId: item.id,
+              projectId: item.projectId,
+              code: item.code,
+              title: item.title,
+              actorUserId,
+            },
+          });
+        }
         const result = (await withExtras(client, [item]))[0] as WorkItem;
         // Việc đã xong bị mở lại vì có việc con vào dưới: báo người giao, người phụ trách và người cùng thực hiện để họ
         // biết việc quay về "Đang làm" và vì sao (người thao tác đọc được thông báo qua toast, nên bị bỏ ở bước giải người nhận).

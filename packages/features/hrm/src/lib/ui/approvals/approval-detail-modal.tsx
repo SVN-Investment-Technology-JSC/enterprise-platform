@@ -1,5 +1,6 @@
 'use client';
 
+import { ShareLinkButton } from '@enterprise-platform/shared-ui';
 import type { ReactNode } from 'react';
 import { Dialog, DialogContent, DialogTitle } from '../dialog';
 import { useCloseGuard } from '../use-close-guard';
@@ -16,6 +17,7 @@ export function ApprovalDetailModal({
   onClose,
   children,
   nested,
+  shareHref,
 }: {
   /** Tên đọc cho trình đọc màn hình, ví dụ "Đơn của Nguyễn Văn An". */
   title: string;
@@ -23,6 +25,8 @@ export function ApprovalDetailModal({
   onClose: () => void;
   children: ReactNode;
   nested?: ReactNode;
+  /** Đường dẫn tới đơn này (`/modules/hrm/approvals?request=<mã>`): hiện nút Chia sẻ cạnh nút đóng để sao chép link gửi người duyệt. */
+  shareHref?: string;
 }) {
   const guard = useCloseGuard({ dirty, onClose });
   return (
@@ -37,6 +41,11 @@ export function ApprovalDetailModal({
         className="max-h-[90dvh] w-[calc(100%-2rem)] gap-0 border-0 bg-white p-0 sm:max-w-[720px] max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none"
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>
+        {shareHref ? (
+          <div className="absolute right-12 top-3 z-10">
+            <ShareLinkButton path={shareHref} />
+          </div>
+        ) : null}
         {children}
         {nested}
       </DialogContent>

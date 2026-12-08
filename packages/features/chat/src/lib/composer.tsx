@@ -12,6 +12,7 @@ import {
 import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shared-ui';
 import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { chatFileContentType } from './chat-file-type';
 import { chatApi } from './chat-api';
 import { COMPOSER_DROP_ATTR } from './thread-drop';
 import { decideDraftSync, messageRefOf, type DraftKind, type DraftMessageRef } from './chat-draft';
@@ -167,7 +168,7 @@ function viewOfRef(conversationId: string, ref: DraftMessageRef): ChatMessageVie
 }
 
 function problemOf(file: File): string | null {
-  if (!isChatAllowedType(file.type || '')) return `${file.name || 'Tệp'}: loại tệp này không gửi được qua chat.`;
+  if (!isChatAllowedType(chatFileContentType(file))) return `${file.name || 'Tệp'}: loại tệp này không gửi được qua chat.`;
   if (file.size > CHAT_MAX_ATTACHMENT_BYTES) return `${file.name}: vượt quá ${Math.round(CHAT_MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB.`;
   return null;
 }

@@ -547,6 +547,60 @@ export interface FinanceVoucherList extends FinancePage<FinanceVoucherSummary> {
   statusAmounts: Record<FinanceVoucherStatus, number>;
 }
 
+/* ------------------- Phiếu cần tôi xử lý (thẻ ở Bảng điều khiển) ------------------- */
+
+/** Việc của một phiếu với người xử lý: duyệt ghi sổ phiếu chờ duyệt, hoặc ghi sổ phiếu từ quy trình được giao cho mình. */
+export const FINANCE_TASK_KINDS = ['to-approve', 'to-post'] as const;
+export type FinanceTaskKind = (typeof FINANCE_TASK_KINDS)[number];
+
+export const FINANCE_TASK_LABELS: Readonly<Record<FinanceTaskKind, string>> = {
+  'to-approve': 'Chờ duyệt',
+  'to-post': 'Chờ ghi sổ',
+};
+
+/** Đường dẫn trang Tài chính (đã gồm `/modules/finance`) cho từng loại phiếu. */
+export const FINANCE_KIND_ROUTES: Readonly<Record<FinanceVoucherKind, string>> = {
+  RECEIPT: '/modules/finance/receipts',
+  PAYMENT: '/modules/finance/payments',
+  TRANSFER: '/modules/finance/transfers',
+};
+
+/** Một phiếu đang chờ người dùng xử lý. */
+export interface FinanceMyTaskItem {
+  id: string;
+  kind: FinanceVoucherKind;
+  task: FinanceTaskKind;
+  code: string;
+  /** Nội dung phiếu, dùng làm tiêu đề dòng. */
+  title: string;
+  createdByName: string | null;
+  /** null khi người xem không được xem tiền của phiếu (quy tắc xem phiếu của Tài chính). */
+  amount: number | null;
+  voucherDate: string;
+  createdAt: string;
+  /** Trạng thái nội bộ của phiếu. */
+  status: FinanceVoucherStatus;
+  /** Trang mở phiếu, ví dụ `/modules/finance/payments/<id>`. */
+  path: string;
+}
+
+/** Số phiếu chờ theo loại phiếu và loại việc, kèm trang danh sách đã lọc sẵn để xem đủ. */
+export interface FinanceMyTaskGroup {
+  kind: FinanceVoucherKind;
+  task: FinanceTaskKind;
+  total: number;
+  path: string;
+}
+
+/** `GET /v1/my-tasks`: phiếu cần người dùng xử lý. `canProcess = false` khi người dùng không có quyền duyệt hay ghi sổ loại phiếu nào. */
+export interface FinanceMyTasks {
+  canProcess: boolean;
+  total: number;
+  /** Tối đa `limit` phiếu, chờ lâu nhất lên đầu. */
+  items: FinanceMyTaskItem[];
+  groups: FinanceMyTaskGroup[];
+}
+
 export interface FinanceDecisionRequest {
   note?: string;
 }

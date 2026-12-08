@@ -34,10 +34,11 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
     key: 'department-head',
     name: 'HRM - Trưởng bộ phận',
     description:
-      'Duyệt mọi loại đơn từ của cấp dưới (theo sơ đồ tổ chức). Không xem dữ liệu toàn công ty.',
+      'Duyệt mọi loại đơn từ của cấp dưới (theo sơ đồ tổ chức), xem quyết định nhân sự và lộ trình thăng tiến của cấp dưới. Không xem dữ liệu toàn công ty.',
     actions: [
       ...SELF_ACTIONS,
       'hrm.request.approve',
+      'hrm.appointment.read.unit',
     ],
   },
   {

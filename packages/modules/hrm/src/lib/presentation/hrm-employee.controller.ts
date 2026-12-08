@@ -15,6 +15,7 @@ import {
 } from '../infrastructure/hrm-lifecycle.js';
 import type { Pool, PoolClient } from 'pg';
 import { listCareerEvents, loadDirectManager } from '../infrastructure/hrm-personnel-decisions.js';
+import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { ensureCoreEmployeeLink, refreshCoreEmployeeIdentity } from '../infrastructure/hrm-core-link.js';
 import { isoDate, lockEmployee } from '../infrastructure/hrm-time.js';
@@ -45,6 +46,7 @@ import type {
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Body,
   Controller,
   Delete,
@@ -318,12 +320,20 @@ export class HrmEmployeeController {
   @Get('employees/:employeeId/career-events')
   async getCareerEvents(@Req() req: Request, @Param('employeeId') employeeId: string) {
     requireUuid(employeeId, 'employeeId');
-    const { pool, tenantId } = await this.ctx.getRequestContext(
-      req,
-      employeeId,
-      'hrm.employee.read',
-      'hrm.self.read',
-    );
+    let scope: { pool: Pool; tenantId: string };
+    try {
+      scope = await this.ctx.getRequestContext(req, employeeId, 'hrm.employee.read', 'hrm.self.read');
+    } catch (error) {
+      if (!(error instanceof ForbiddenException)) throw error;
+      // Quản lý: xem lộ trình của nhân viên thuộc cấp mình (theo sơ đồ tổ chức) khi có quyền xem quyết định nhân sự theo đơn vị.
+      const context = await this.ctx.getContext(req, 'hrm.read');
+      if (!this.ctx.has(context, 'hrm.appointment.read.unit')) throw error;
+      const own = await this.ctx.resolveEmployee(context.pool, context.tenantId, context.principal.userId);
+      const team = await loadTeamEmployeeIds(context.pool, context.tenantId, own.employeeId);
+      if (!team.includes(employeeId)) throw error;
+      scope = { pool: context.pool, tenantId: context.tenantId };
+    }
+    const { pool, tenantId } = scope;
     return {
       data: await listCareerEvents(pool, tenantId, employeeId),
       meta: { requestId: req.headers['x-request-id'] as string },

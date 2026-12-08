@@ -43,6 +43,8 @@ interface FetchCall {
 }
 let calls: FetchCall[] = [];
 let leaveRows: unknown[] = [];
+/** Đơn nghỉ mà người dùng đã tạo hộ người khác (máy chủ trả khi gọi với createdOnBehalfByMe=1). */
+let proxyLeaveRows: unknown[] = [];
 let otRows: unknown[] = [];
 let leaveTypes: unknown[] = [];
 let leaveBalanceRows: unknown[] = [];
@@ -109,6 +111,7 @@ const leaveType = (
 beforeEach(() => {
   calls = [];
   leaveRows = [];
+  proxyLeaveRows = [];
   otRows = [];
   leaveTypes = [];
   leaveBalanceRows = [];
@@ -185,6 +188,8 @@ beforeEach(() => {
     if (method === 'POST' && url.endsWith('/leave-requests') && leaveFailMessage)
       return respond({ error: { message: leaveFailMessage } }, false, 400);
     if (method === 'POST') return respond({ data: { id: 'new' } });
+    if (url.includes('createdOnBehalfByMe=1'))
+      return respond({ data: url.includes('/leave-requests') ? proxyLeaveRows : [] });
     if (url.includes('/request-types')) return respond({ data: requestTypeRows });
     if (url.includes('/custom-requests')) return respond({ data: customRows });
     if (url.includes('/leave-balances')) return respond({ data: leaveBalanceRows });
@@ -387,7 +392,15 @@ describe('Đơn từ của tôi', () => {
     const listCalls = calls.filter((c) => c.method === 'GET' && /-requests|corrections/.test(c.url));
     expect(listCalls.length).toBeGreaterThanOrEqual(7);
     expect(listCalls.every((c) => !c.url.includes('forApproval'))).toBe(true);
-    expect(listCalls.every((c) => c.url.includes('employee_id=e1'))).toBe(true);
+    // Mỗi loại đơn tạo hộ được được hỏi thêm một lần danh sách "tôi tạo hộ" (không kèm employee_id); còn lại lọc theo mình.
+    const proxyCalls = listCalls.filter((c) => c.url.includes('createdOnBehalfByMe=1'));
+    expect(proxyCalls.map((c) => c.url.split('?')[0].split('/').pop()).sort()).toEqual([
+      'attendance-corrections',
+      'business-trip-requests',
+      'leave-requests',
+      'ot-requests',
+    ]);
+    expect(listCalls.filter((c) => !proxyCalls.includes(c)).every((c) => c.url.includes('employee_id=e1'))).toBe(true);
   });
 
   it('phân trang lịch sử 20 dòng mỗi trang', async () => {
@@ -1936,5 +1949,104 @@ describe('Cột Người duyệt: đơn đã duyệt mọi trạng thái hậu d
     expect(
       requestApproverFallback({ ...(base as object), requestStatus: 'APPLIED', approver: 'Đã có người xử lý' } as never),
     ).toBeNull();
+  });
+});
+
+describe('Đơn từ của tôi: các đơn mình đã tạo hộ người khác', () => {
+  const now = () => new Date().toISOString();
+  const own = {
+    id: 'aaaaaaaa-5555-0000-0000-000000000001',
+    employeeId: 'e1',
+    status: 'PENDING',
+    createdAt: now(),
+    fromDate: now().slice(0, 10),
+    toDate: now().slice(0, 10),
+    duration: 1,
+    reasonName: 'Việc riêng',
+    description: null,
+  };
+  const proxied = {
+    ...own,
+    id: 'aaaaaaaa-5555-0000-0000-000000000002',
+    employeeId: 'e-an',
+    createdOnBehalf: true,
+    createdByMe: true,
+    onBehalfOfName: 'Lê Thị Bình',
+    onBehalfReason: 'Nhân viên báo ốm qua điện thoại',
+    submittedBy: 'u1',
+    reasonName: 'Nghỉ ốm',
+  };
+  const rowOf = (id: string) => screen.queryByTestId(`request-row-${id}`);
+
+  it('hiện nhãn "Tạo hộ cho <tên>" và ngày giờ tạo ở dòng của đơn mình tạo hộ; đơn của mình không có nhãn', async () => {
+    leaveRows = [own];
+    proxyLeaveRows = [proxied];
+    render(<RequestsPage />);
+    const row = await screen.findByTestId(`request-row-${proxied.id}`);
+    expect(screen.getByTestId(`request-proxy-for-${proxied.id}`).textContent).toBe('Tạo hộ cho Lê Thị Bình');
+    expect(row.textContent).toMatch(/\d{2}\/\d{2}\/\d{4}/);
+    expect(screen.queryByTestId(`request-proxy-for-${own.id}`)).toBeNull();
+    expect(rowOf(own.id)).toBeTruthy();
+  });
+
+  it('máy chủ cũ trả lại danh sách thường cho bộ lọc "tôi tạo hộ": không bị trùng dòng', async () => {
+    leaveRows = [own];
+    // Máy chủ chưa hỗ trợ bộ lọc trả đúng danh sách của mình, không có dấu createdByMe.
+    proxyLeaveRows = [own];
+    render(<RequestsPage />);
+    await screen.findByTestId(`request-row-${own.id}`);
+    expect(screen.getAllByTestId(`request-row-${own.id}`)).toHaveLength(1);
+    expect(screen.queryByTestId('request-scope-filter')).toBeNull();
+  });
+
+  it('bộ lọc "Tôi tạo hộ" chỉ giữ đơn mình tạo hộ; "Đơn của tôi" bỏ chúng đi', async () => {
+    leaveRows = [own];
+    proxyLeaveRows = [proxied];
+    render(<RequestsPage />);
+    await screen.findByTestId(`request-row-${proxied.id}`);
+    const scope = screen.getByTestId('request-scope-filter');
+    fireEvent.click(within(scope).getByPlaceholderText('Phạm vi'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Tôi tạo hộ', hidden: true }));
+    await waitFor(() => expect(rowOf(own.id)).toBeNull());
+    expect(rowOf(proxied.id)).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId('request-scope-filter')).getByPlaceholderText('Phạm vi'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Đơn của tôi', hidden: true }));
+    await waitFor(() => expect(rowOf(proxied.id)).toBeNull());
+    expect(rowOf(own.id)).toBeTruthy();
+  });
+
+  it('tìm theo tên người được làm hộ', async () => {
+    leaveRows = [own];
+    proxyLeaveRows = [proxied];
+    render(<RequestsPage />);
+    await screen.findByTestId(`request-row-${proxied.id}`);
+    fireEvent.change(screen.getByLabelText('Tìm đơn'), { target: { value: 'bình' } });
+    await waitFor(() => expect(rowOf(own.id)).toBeNull());
+    expect(rowOf(proxied.id)).toBeTruthy();
+  });
+
+  it('mở chi tiết đơn mình tạo hộ: ghi rõ tạo hộ cho ai, chỉ xem (không sửa, không thu hồi, không khung trao đổi)', async () => {
+    leaveRows = [];
+    proxyLeaveRows = [proxied];
+    render(<RequestsPage />);
+    fireEvent.click(await screen.findByTestId(`request-row-${proxied.id}`));
+    const card = await screen.findByTestId('request-detail-card');
+    expect(within(card).getByTestId('card-proxy-for').textContent).toContain('Lê Thị Bình');
+    expect(within(card).getByTestId('card-proxy-reason').textContent).toContain('Nhân viên báo ốm qua điện thoại');
+    expect(within(card).queryByRole('button', { name: /Thu hồi đơn/ })).toBeNull();
+    expect(within(card).queryByRole('button', { name: /Chỉnh sửa đơn|Sửa đơn/ })).toBeNull();
+    expect(within(card).queryByRole('region', { name: 'Trao đổi về đơn' })).toBeNull();
+    expect(within(card).getByRole('button', { name: 'Xem đầy đủ chi tiết' })).toBeTruthy();
+  });
+
+  it('đơn chờ duyệt của chính mình vẫn có nút Chỉnh sửa và Thu hồi khi có đơn tạo hộ trong danh sách', async () => {
+    leaveRows = [own];
+    proxyLeaveRows = [proxied];
+    render(<RequestsPage />);
+    fireEvent.click(await screen.findByTestId(`request-row-${own.id}`));
+    const card = await screen.findByTestId('request-detail-card');
+    expect(await within(card).findByRole('button', { name: /Chỉnh sửa đơn/ })).toBeTruthy();
+    expect(within(card).getByRole('button', { name: /Thu hồi đơn/ })).toBeTruthy();
+    expect(within(card).queryByTestId('card-proxy-for')).toBeNull();
   });
 });

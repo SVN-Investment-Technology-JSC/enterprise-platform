@@ -103,6 +103,23 @@ integration('Workspace: di chuyển công việc vào cha đã hoàn thành (Pos
       )
     ).rows.map((row) => row.payload as Record<string, unknown>);
 
+  it('huỷ việc phát `workspace.work-item.cancelled` đúng một lần (không người nhận, chỉ để dọn thông báo giao việc); đổi sang trạng thái khác thì không phát', async () => {
+    const item = await create('Việc sẽ huỷ', { assigneeUserId: alice });
+    const cancelledEvents = async () =>
+      (
+        await pool.query(
+          `SELECT payload->'payload' AS payload FROM integration_schema.outbox_events
+            WHERE event_type = 'workspace.work-item.cancelled' AND aggregate_id = $1`,
+          [item.id],
+        )
+      ).rows.map((row) => row.payload as Record<string, unknown>);
+    await service.changeStatus(manager, item.id, { status: 'in_progress' });
+    expect(await cancelledEvents()).toEqual([]);
+    await service.changeStatus(manager, item.id, { status: 'cancelled' });
+    expect(await cancelledEvents()).toEqual([expect.objectContaining({ workItemId: item.id, title: 'Việc sẽ huỷ', actorUserId: expect.any(String) })]);
+    expect((await cancelledEvents())[0]).not.toHaveProperty('recipientUserIds');
+  });
+
   it('chưa đồng ý mở lại: bị từ chối, cha và việc chuyển đều giữ nguyên, không phát thông báo', async () => {
     const parent = await finished('Cha A', { assigneeUserId: alice });
     const child = await create('Con A');

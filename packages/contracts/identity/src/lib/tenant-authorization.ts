@@ -86,6 +86,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Xem quyết định bổ nhiệm, điều chuyển toàn tenant',
   },
   {
+    key: 'hrm.appointment.read.unit',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem quyết định nhân sự và lộ trình thăng tiến của nhân viên thuộc cấp (theo sơ đồ tổ chức)',
+  },
+  {
     key: 'hrm.appointment.manage',
     group: 'Nhân sự & Công · Nhân sự',
     label: 'Lập, sửa và hủy quyết định nhân sự',
@@ -1020,8 +1025,9 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.employee.sensitive': ['hrm.employee.read'],
       'hrm.employee.link-account': ['hrm.employee.read'],
       'hrm.custody.manage': ['hrm.employee.read'],
-      'hrm.appointment.manage': ['hrm.appointment.read', 'hrm.employee.read'],
-      'hrm.appointment.approve': ['hrm.appointment.read', 'hrm.employee.read'],
+      'hrm.appointment.read': ['hrm.appointment.read.unit'],
+      'hrm.appointment.manage': ['hrm.appointment.read', 'hrm.appointment.read.unit', 'hrm.employee.read'],
+      'hrm.appointment.approve': ['hrm.appointment.read', 'hrm.appointment.read.unit', 'hrm.employee.read'],
       'hrm.secondment.manage': ['hrm.employee.read'],
       'hrm.shift.manage': ['hrm.shift.read'],
       'hrm.schedule.manage': ['hrm.schedule.read'],

@@ -581,6 +581,7 @@ services:
       WORKSPACE_API_BASE_URL: http://workspace-api:3337
       HRM_API_BASE_URL: http://hrm-api:3339
       CORRESPONDENCE_API_BASE_URL: http://correspondence-api:3345
+      FINANCE_API_BASE_URL: http://finance-api:3341
       # Tuỳ chọn: thay vân tay SHA-256 app Android cho `/.well-known/assetlinks.json` (vắng thì dùng danh sách trong mã).
       ANDROID_APP_SHA256_FINGERPRINTS: ${ANDROID_APP_SHA256_FINGERPRINTS:-}
     depends_on:

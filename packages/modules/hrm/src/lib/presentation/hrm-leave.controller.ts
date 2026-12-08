@@ -112,6 +112,7 @@ import { sumEntitlement } from '../domain/annual-leave-entitlement.js';
 import { loadOvertimeCompPolicy } from '../infrastructure/hrm-overtime-blocks.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { markOnBehalf, onBehalfView } from '../infrastructure/hrm-request-proxy.js';
+import { attachProxyOwners, proxyCreatedScope } from '../infrastructure/hrm-request-proxy-list.js';
 import {
   insertAccrualSchedule,
   lockAccrualConfiguration,
@@ -1492,24 +1493,31 @@ export class HrmLeaveController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query('createdOnBehalfByMe') createdOnBehalfByMe?: string,
     @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
     const applied = parseAppliedRange(appliedQuery);
+    // "Tôi tạo hộ": chỉ các đơn do chính người gọi tạo hộ người khác (Đơn từ của tôi của người làm hộ), không xét phạm vi khác.
+    const byMe = createdOnBehalfByMe === '1';
     const {
       pool,
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
-    } = await this.ctx.scoped(
-      req,
-      'hrm.request.read',
-      employeeId,
-      forApproval === '1' ? approverPermissions('leave') : [],
-    );
+    } = byMe
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      : await this.ctx.scoped(
+          req,
+          'hrm.request.read',
+          employeeId,
+          forApproval === '1' ? approverPermissions('leave') : [],
+        );
     employeeId = visibleEmployeeId;
+    if (byMe) forApproval = undefined;
     if (employeeId) await syncEmployeeProcedureResults(pool, tenantId, employeeId);
-    const approvalScope =
-      forApproval === '1'
+    const approvalScope = byMe
+      ? await proxyCreatedScope(pool, tenantId, principal.userId, 'leave_requests', 'lr', 4)
+      : forApproval === '1'
         ? await this.approvals.listFilter(
             { pool, tenantId, principal },
             'leave',
@@ -1517,6 +1525,8 @@ export class HrmLeaveController {
             4,
           )
         : { sql: 'TRUE', params: [] as unknown[] };
+    const listed = <T extends { employeeId: string }>(rows: T[]) =>
+      byMe ? attachProxyOwners(pool, tenantId, rows) : rows;
     const progress = workflowProgressFilter('lr', 4 + approvalScope.params.length, {
       assignee,
       currentStep,
@@ -1556,11 +1566,13 @@ export class HrmLeaveController {
       Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.leave_requests lr WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
-      data: await attachProcedureLinkInfo(
-        pool,
-        tenantId,
-        'leave',
-        res.rows.map(this.mapLeaveRequest),
+      data: await listed(
+        await attachProcedureLinkInfo(
+          pool,
+          tenantId,
+          'leave',
+          res.rows.map(this.mapLeaveRequest),
+        ),
       ),
       meta: {
         ...counted,

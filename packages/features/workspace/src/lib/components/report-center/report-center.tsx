@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  REPORT_AUDIENCE_HINTS,
   REPORT_AUDIENCE_LABELS,
   type ReportCenterCatalog,
   type ReportCenterCatalogItem,
@@ -102,7 +101,6 @@ function ReportRunner({ item, onBack }: { readonly item: ReportCenterCatalogItem
       <div className={styles.pageHead}>
         <div>
           <h2>{item.name}</h2>
-          <p>{item.description}</p>
         </div>
         <div className={styles.actions}>
           <button type="button" className={styles.actionButton} aria-label="Tải lại" disabled={blocked !== undefined} onClick={() => void reload()}>
@@ -176,13 +174,11 @@ export function ReportCenter() {
         <section key={group.audience} className={styles.group} aria-label={REPORT_AUDIENCE_LABELS[group.audience]}>
           <div className={styles.groupHead}>
             <h3>{REPORT_AUDIENCE_LABELS[group.audience]}</h3>
-            <span>{REPORT_AUDIENCE_HINTS[group.audience]}</span>
           </div>
           <div className={styles.cards}>
             {group.items.map((item) => (
               <button key={item.key} type="button" className={styles.card} onClick={() => setActiveKey(item.key)}>
                 <strong>{item.name}</strong>
-                <p>{item.description}</p>
                 <span className={styles.cardFoot}>
                   <span>
                     Mở báo cáo <ChevronRight size={14} style={{ verticalAlign: 'middle' }} />

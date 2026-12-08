@@ -52,6 +52,7 @@ import {
   ConflictException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -84,6 +85,7 @@ import {
   rejectionNote,
 } from '../infrastructure/hrm-validation.js';
 import { markOnBehalf, onBehalfView } from '../infrastructure/hrm-request-proxy.js';
+import { attachProxyOwners, isCreatedOnBehalfBy, proxyCreatedScope } from '../infrastructure/hrm-request-proxy-list.js';
 import { nextDayRestOf, otGroupRangesView, withOtMinutes } from '../infrastructure/hrm-ot-view.js';
 import { businessTripDetails } from '../infrastructure/hrm-trip-details.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
@@ -226,24 +228,31 @@ export class HrmRequestController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query('createdOnBehalfByMe') createdOnBehalfByMe?: string,
     @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
     const applied = parseAppliedRange(appliedQuery);
+    // "Tôi tạo hộ": chỉ các đơn do chính người gọi tạo hộ người khác (Đơn từ của tôi của người làm hộ), không xét phạm vi khác.
+    const byMe = createdOnBehalfByMe === '1';
     const {
       pool,
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
-    } = await this.ctx.scoped(
-      req,
-      'hrm.request.read',
-      employeeId,
-      forApproval === '1' ? approverPermissions('ot') : [],
-    );
+    } = byMe
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      : await this.ctx.scoped(
+          req,
+          'hrm.request.read',
+          employeeId,
+          forApproval === '1' ? approverPermissions('ot') : [],
+        );
     employeeId = visibleEmployeeId;
+    if (byMe) forApproval = undefined;
     if (employeeId) await syncEmployeeProcedureResults(pool, tenantId, employeeId);
-    const approvalScope =
-      forApproval === '1'
+    const approvalScope = byMe
+      ? await proxyCreatedScope(pool, tenantId, principal.userId, 'ot_requests', 'ot_requests', 6)
+      : forApproval === '1'
         ? await this.approvals.listFilter(
             { pool, tenantId, principal },
             'ot',
@@ -251,6 +260,8 @@ export class HrmRequestController {
             6,
           )
         : { sql: 'TRUE', params: [] as unknown[] };
+    const listed = <T extends { employeeId: string }>(rows: T[]) =>
+      byMe ? attachProxyOwners(pool, tenantId, rows) : rows;
     const progress = workflowProgressFilter(
       'ot_requests',
       6 + approvalScope.params.length,
@@ -295,11 +306,13 @@ export class HrmRequestController {
       Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.ot_requests WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
-      data: await attachProcedureLinkInfo(
-        pool,
-        tenantId,
-        'ot',
-        res.rows.map((row) => withOtMinutes(this.mapOt(row))),
+      data: await listed(
+        await attachProcedureLinkInfo(
+          pool,
+          tenantId,
+          'ot',
+          res.rows.map((row) => withOtMinutes(this.mapOt(row))),
+        ),
       ),
       meta: {
         ...counted,
@@ -607,24 +620,31 @@ export class HrmRequestController {
     @Query('forApproval') forApproval?: string,
     @Query('assignee') assignee?: string,
     @Query('currentStep') currentStep?: string,
+    @Query('createdOnBehalfByMe') createdOnBehalfByMe?: string,
     @Query() appliedQuery: AppliedRangeQuery = {},
   ) {
     const applied = parseAppliedRange(appliedQuery);
+    // "Tôi tạo hộ": chỉ các đơn do chính người gọi tạo hộ người khác (Đơn từ của tôi của người làm hộ), không xét phạm vi khác.
+    const byMe = createdOnBehalfByMe === '1';
     const {
       pool,
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
-    } = await this.ctx.scoped(
-      req,
-      'hrm.request.read',
-      employeeId,
-      forApproval === '1' ? approverPermissions('business_trip') : [],
-    );
+    } = byMe
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      : await this.ctx.scoped(
+          req,
+          'hrm.request.read',
+          employeeId,
+          forApproval === '1' ? approverPermissions('business_trip') : [],
+        );
     employeeId = visibleEmployeeId;
+    if (byMe) forApproval = undefined;
     if (employeeId) await syncEmployeeProcedureResults(pool, tenantId, employeeId);
-    const approvalScope =
-      forApproval === '1'
+    const approvalScope = byMe
+      ? await proxyCreatedScope(pool, tenantId, principal.userId, 'business_trip_requests', 'business_trip_requests', 4)
+      : forApproval === '1'
         ? await this.approvals.listFilter(
             { pool, tenantId, principal },
             'business_trip',
@@ -632,6 +652,8 @@ export class HrmRequestController {
             4,
           )
         : { sql: 'TRUE', params: [] as unknown[] };
+    const listed = <T extends { employeeId: string }>(rows: T[]) =>
+      byMe ? attachProxyOwners(pool, tenantId, rows) : rows;
     const progress = workflowProgressFilter(
       'business_trip_requests',
       4 + approvalScope.params.length,
@@ -662,15 +684,17 @@ export class HrmRequestController {
       Number((await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.business_trip_requests WHERE ${whereSql}`, filterParams)).rows[0]?.n ?? 0),
     );
     return {
-      data: await attachRequestProjectLinks(
-        pool,
-        tenantId,
-        'business_trip',
-        await attachProcedureLinkInfo(
+      data: await listed(
+        await attachRequestProjectLinks(
           pool,
           tenantId,
           'business_trip',
-          res.rows.map(this.mapTrip),
+          await attachProcedureLinkInfo(
+            pool,
+            tenantId,
+            'business_trip',
+            res.rows.map(this.mapTrip),
+          ),
         ),
       ),
       meta: {
@@ -1189,18 +1213,28 @@ export class HrmRequestController {
     requireUuid(procedureInstanceId, 'Hồ sơ Procedure');
     const linked = (
       await pool.query(
-        `SELECT l.employee_id FROM hrm_schema.procedure_links l JOIN hrm_schema.procedure_correlations c ON c.tenant_id=l.tenant_id AND c.link_id=l.id WHERE l.tenant_id=$1 AND c.instance_id=$2 LIMIT 1`,
+        `SELECT l.employee_id, l.request_kind, l.request_id FROM hrm_schema.procedure_links l JOIN hrm_schema.procedure_correlations c ON c.tenant_id=l.tenant_id AND c.link_id=l.id WHERE l.tenant_id=$1 AND c.instance_id=$2 LIMIT 1`,
         [tenantId, procedureInstanceId],
       )
     ).rows[0];
     if (!linked)
       throw new NotFoundException('Không tìm thấy liên kết quy trình');
-    await this.ctx.getRequestContext(
-      req,
-      linked.employee_id,
-      'hrm.request.read',
-      'hrm.self.read',
-    );
+    try {
+      await this.ctx.getRequestContext(
+        req,
+        linked.employee_id,
+        'hrm.request.read',
+        'hrm.self.read',
+      );
+    } catch (error) {
+      // Người làm hộ xem được (chỉ xem) tiến trình của đơn do chính mình tạo hộ, để mở chi tiết trong Đơn từ của tôi.
+      // Đơn xét theo liên kết quy trình trong DB (không tin `kind`/`request_id` do client gửi).
+      if (
+        !(error instanceof ForbiddenException) ||
+        !(await isCreatedOnBehalfBy(pool, tenantId, linked.request_kind, linked.request_id, principal.userId))
+      )
+        throw error;
+    }
     const result = await this.bridge.getProcedureProgress(
       pool,
       tenantId,

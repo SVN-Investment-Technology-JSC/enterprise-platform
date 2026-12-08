@@ -68,6 +68,12 @@ export class FinanceController {
     return this.run(() => this.app.dashboard(this.actor(request)));
   }
 
+  /** Phiếu cần tôi xử lý (thẻ ở Bảng điều khiển): chờ duyệt, chờ ghi sổ. Kiểm quyền ở tầng nghiệp vụ theo loại phiếu. */
+  @Get('my-tasks')
+  myTasks(@Req() request: FinanceRequest, @Query('limit') limit?: string) {
+    return this.run(() => this.app.myTasks(this.actor(request), int(limit)));
+  }
+
   /* Tài khoản */
   @Get('accounts')
   accounts(@Req() request: FinanceRequest, @Query('includeInactive') includeInactive?: string) {

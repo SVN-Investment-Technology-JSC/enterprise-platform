@@ -20,10 +20,11 @@ export const HRM_HUBS = {
   '/profile': [
     { id: 'profile', label: 'Hồ sơ', permissions: ['hrm.self.read'] },
     { id: 'payslips', label: 'Phiếu lương', permissions: ['hrm.self.payslip'] },
+    { id: 'career', label: 'Lộ trình thăng tiến', permissions: ['hrm.self.read'] },
   ],
   '/employees': [
     { id: 'employees', label: 'Nhân viên', permissions: ['hrm.employee.read'] },
-    { id: 'decisions', label: 'Quyết định nhân sự', permissions: ['hrm.appointment.read'] },
+    { id: 'decisions', label: 'Quyết định nhân sự', permissions: ['hrm.appointment.read', 'hrm.appointment.read.unit'] },
   ],
   '/leave': [
     { id: 'balances', label: 'Quỹ phép năm', permissions: ['hrm.leave.read'] },

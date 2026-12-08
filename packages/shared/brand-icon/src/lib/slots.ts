@@ -142,6 +142,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'nav.appearance',
+    group: 'nav',
+    label: 'Giao diện',
+    description: 'Mục điều hướng Giao diện (Cá nhân) trên thanh bên của tenant.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'nav.organization',
     group: 'nav',
     label: 'Sơ đồ tổ chức',
@@ -355,6 +363,15 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'dashboard.finance-tasks',
+    group: 'dashboard',
+    label: 'Thẻ Phiếu tài chính cần xử lý',
+    description:
+      'Biểu tượng đầu thẻ \'Phiếu tài chính cần bạn xử lý\' (Tài chính) trên Bảng điều khiển tenant.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'dashboard.low-stock',
     group: 'dashboard',
     label: 'Thẻ Vật tư dưới mức tối thiểu',
@@ -389,6 +406,186 @@ export const ICON_SLOTS = [
       'Biểu tượng đầu thẻ \'Công việc cần xử lý\' (Không gian làm việc) trên Bảng điều khiển tenant.',
     colorMode: 'mono',
     recommendedSize: 18,
+  },
+  {
+    id: 'dashboard.quick.leave',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Đơn nghỉ phép',
+    description:
+      'Ô \'Đơn nghỉ phép\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.quick.ot',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Đơn tăng ca',
+    description:
+      'Ô \'Đơn tăng ca\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.quick.correction',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Giải trình công',
+    description:
+      'Ô \'Giải trình công\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.quick.business-trip',
+    group: 'dashboard',
+    label: 'Thao tác nhanh: Đơn công tác',
+    description:
+      'Ô \'Đơn công tác\' trong thẻ Thao tác nhanh của Bảng điều khiển nhân sự cá nhân (Nhân sự).',
+    colorMode: 'mono',
+    recommendedSize: 20,
+  },
+  {
+    id: 'dashboard.ops.procedure',
+    group: 'dashboard',
+    label: 'Tình hình vận hành: Quy trình',
+    description:
+      'Ô vuông đầu dòng \'Quy trình\' trong bảng \'Tình hình vận hành\' của Bảng điều khiển tenant (mặc định là chữ viết tắt).',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'dashboard.ops.maintenance',
+    group: 'dashboard',
+    label: 'Tình hình vận hành: Bảo trì',
+    description:
+      'Ô vuông đầu dòng \'Bảo trì\' trong bảng \'Tình hình vận hành\' của Bảng điều khiển tenant (mặc định là chữ viết tắt).',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'dashboard.ops.inventory',
+    group: 'dashboard',
+    label: 'Tình hình vận hành: Kho vật tư',
+    description:
+      'Ô vuông đầu dòng \'Kho vật tư\' trong bảng \'Tình hình vận hành\' của Bảng điều khiển tenant (mặc định là chữ viết tắt).',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.calendar.calendar',
+    group: 'sidebar',
+    label: 'Menu Lịch biểu: Lịch',
+    description:
+      'Mục \'Lịch\' ở menu trái của trang Lịch biểu.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.calendar.rooms',
+    group: 'sidebar',
+    label: 'Menu Lịch biểu: Phòng họp',
+    description:
+      'Mục \'Phòng họp\' ở menu trái của trang Lịch biểu.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.calendar.fleet',
+    group: 'sidebar',
+    label: 'Menu Lịch biểu: Điều xe',
+    description:
+      'Mục \'Điều xe\' ở menu trái của trang Lịch biểu.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.crm.section-care',
+    group: 'sidebar',
+    label: 'Bộ chuyển CRM: Quản lý khách hàng',
+    description:
+      'Nút \'Quản lý khách hàng\' ở bộ chuyển hai phần đầu menu trái của phân hệ CRM.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'sidebar.crm.section-sales',
+    group: 'sidebar',
+    label: 'Bộ chuyển CRM: Bán hàng',
+    description:
+      'Nút \'Bán hàng\' ở bộ chuyển hai phần đầu menu trái của phân hệ CRM.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'notification.procedure',
+    group: 'notification',
+    label: 'Thông báo: Quy trình',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Quy trình\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.workspace',
+    group: 'notification',
+    label: 'Thông báo: Dự án & Công việc',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Dự án & Công việc\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.hrm',
+    group: 'notification',
+    label: 'Thông báo: Nhân sự & Công',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Nhân sự & Công\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.finance',
+    group: 'notification',
+    label: 'Thông báo: Tài chính',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Tài chính\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.inventory',
+    group: 'notification',
+    label: 'Thông báo: Kho & Tài sản',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Kho & Tài sản\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.maintenance',
+    group: 'notification',
+    label: 'Thông báo: Bảo trì',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Bảo trì\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.social',
+    group: 'notification',
+    label: 'Thông báo: Mạng nội bộ',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Mạng nội bộ\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.crm',
+    group: 'notification',
+    label: 'Thông báo: Kinh doanh',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Kinh doanh\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
   },
   {
     id: 'sidebar.correspondence.archive',

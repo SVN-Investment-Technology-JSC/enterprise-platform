@@ -624,6 +624,7 @@ services:
       WORKSPACE_API_BASE_URL: http://workspace-api:3337
       HRM_API_BASE_URL: http://hrm-api:3339
       CORRESPONDENCE_API_BASE_URL: http://correspondence-api:3345
+      FINANCE_API_BASE_URL: http://finance-api:3341
     depends_on:
       api:
         condition: service_healthy

@@ -1,9 +1,12 @@
 import type {
   NotificationPolicy,
   NotificationRecipientRule,
+  NotificationResolution,
+  NotificationResolutionRule,
   NotificationTemplateContext,
   NotificationWithdrawalRule,
 } from './notification-policy.js';
+import { pendingAction } from './notification-policy.js';
 
 type Payload = Readonly<Record<string, unknown>>;
 
@@ -262,6 +265,25 @@ function calendarPolicy(input: {
   });
 }
 
+/**
+ * Loại bản ghi trong dấu `pendingAction` của thông báo "cần xử lý" (xem `DEFAULT_NOTIFICATION_RESOLUTIONS`). Hồ sơ quy
+ * trình và đơn HRM đi qua Quy trình là cùng một hồ sơ (`procedure_instance`); đơn HRM duyệt trực tiếp là `hrm_request`.
+ */
+const PROCEDURE_INSTANCE_ENTITY = 'procedure_instance';
+const HRM_REQUEST_ENTITY = 'hrm_request';
+const WORK_ITEM_ENTITY = 'workspace_work_item';
+const TASK_ENTITY = 'workspace_task';
+
+/**
+ * Việc giao lẻ: loại thông báo (đuôi `workspace.standalone-task.<loại>`) nào là việc người nhận phải làm. Các loại còn lại
+ * (đã duyệt hoàn thành, đã huỷ, huỷ hiệu lực, hồ sơ không thành) là kết quả để biết, giữ lại.
+ */
+const STANDALONE_TASK_PENDING: Readonly<Record<string, string>> = {
+  assigned: 'assigned',
+  'review-requested': 'review',
+  returned: 'returned',
+};
+
 // `identity.session.revoked` cố ý không có chính sách ở đây: sự kiện chỉ để realtime-api ngắt
 // socket của phiên bị thu hồi (đăng xuất, xoá người dùng, đặt lại mật khẩu), không tạo thông báo.
 export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
@@ -305,6 +327,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
       sourceType: 'procedure_instance',
       sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${event.id}`,
+      data: pendingAction(PROCEDURE_INSTANCE_ENTITY, id(payload, 'instanceId'), 'assignment', event.id),
     }),
   }),
   directPolicy({
@@ -339,6 +362,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         deepLink: text(payload, 'deepLink', `/procedures/instances/${id(payload, 'instanceId')}`),
         sourceType: 'procedure_instance',
         sourceId: `${id(payload, 'instanceId')}:subtask:${event.id}`,
+        data: pendingAction(PROCEDURE_INSTANCE_ENTITY, id(payload, 'instanceId'), 'subtask', event.id),
       };
     },
   }),
@@ -504,7 +528,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       category: 'sla',
       priority: kind === 'breached' ? 'required' : 'actionable',
       recipients: { kind: 'payload', fields: ['assigneeUserId', 'assigneeUserIds'] },
-      template: ({ payload }) => {
+      template: ({ payload, event }) => {
         const deadline = slaDeadline(payload, kind === 'breached');
         return {
           title: kind === 'breached' ? 'Quy trình đã quá hạn' : 'Quy trình sắp quá hạn',
@@ -513,6 +537,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
           sourceType: 'procedure_sla',
           // Gồm hạn: bước bị trả về giữ nguyên id và nhận hạn mới, lời nhắc theo hạn mới là thông báo mới.
           sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${kind}:${text(payload, 'dueAt', '')}`,
+          data: pendingAction(PROCEDURE_INSTANCE_ENTITY, id(payload, 'instanceId'), 'sla', event.id),
         };
       },
       aggregation: {
@@ -534,6 +559,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: workspaceTargetLink(payload, 'work-item', 'workItemId'),
       sourceType: 'workspace_work_item',
       sourceId: `${id(payload, 'workItemId')}:${event.id}`,
+      data: pendingAction(WORK_ITEM_ENTITY, id(payload, 'workItemId'), 'assigned', event.id),
     }),
   }),
   directPolicy({
@@ -1035,6 +1061,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       template: ({ payload, event }) => {
         const subject = `${text(payload, 'code', '')} ${text(payload, 'title', 'Công việc')}`.trim();
         const note = typeof payload.note === 'string' && payload.note.trim() ? payload.note.trim() : '';
+        const pendingKind: string | undefined = STANDALONE_TASK_PENDING[kind];
         return {
           title,
           // Trả lại và huỷ luôn có lý do; đưa thẳng vào thông báo để người nhận khỏi phải mở.
@@ -1042,6 +1069,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
           deepLink: text(payload, 'deepLink', '/modules/workspace#tasks'),
           sourceType: 'workspace_standalone_task',
           sourceId: `${id(payload, 'taskId')}:${event.id}`,
+          // Ba loại đầu là việc người nhận phải làm (nhận việc, duyệt, làm lại): đóng khi việc xong, xem `STANDALONE_TASK_PENDING`.
+          ...(pendingKind ? { data: pendingAction(TASK_ENTITY, id(payload, 'taskId'), pendingKind, event.id) } : {}),
         };
       },
     }),
@@ -1283,6 +1312,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceType: 'hrm_approval',
       // Đơn nộp lại (bản sửa) cũng phải báo lại; khoá chỉ theo requestId sẽ bị ràng buộc duy nhất nuốt mất.
       sourceId: `${id(payload, 'requestId')}:${event.id}`,
+      data: pendingAction(HRM_REQUEST_ENTITY, id(payload, 'requestId'), 'approval', event.id),
     }),
   }),
   // Trao đổi và ý kiến phê duyệt trên đơn từ HRM. Ba sự kiện cho ba nhóm người nhận (nhắc tên, chủ đơn, người duyệt);
@@ -1345,12 +1375,16 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       scopedUserField: 'scopeUserIds',
     },
     actorField: 'actorUserId',
-    template: ({ payload }) => ({
+    template: ({ payload, event }) => ({
       title: 'Người gửi đã phản hồi trên đơn chờ duyệt',
       body: text(payload, 'summary', 'Một đơn chờ bạn duyệt có phản hồi mới.'),
       deepLink: text(payload, 'deepLink', '/modules/hrm/approvals'),
       sourceType: 'hrm_request_comment_approver',
       sourceId: id(payload, 'commentId'),
+      // Chỉ có ý nghĩa khi đơn còn chờ duyệt: đơn xong thì không còn gì để xem xét.
+      ...(typeof payload.requestId === 'string' && payload.requestId.trim()
+        ? { data: pendingAction(HRM_REQUEST_ENTITY, payload.requestId, 'approval-comment', event.id) }
+        : {}),
     }),
   }),
   // Người duyệt huỷ phê duyệt một đơn đã duyệt (đơn quay về chờ duyệt) và người duyệt tự chỉnh sửa đơn. Nội dung chỉ gồm
@@ -2194,4 +2228,96 @@ export const DEFAULT_NOTIFICATION_WITHDRAWALS: readonly NotificationWithdrawalRu
     title: 'Lịch đã bị huỷ',
     body: 'Lịch này đã bị huỷ.',
   },
+];
+
+/** Trạng thái đơn HRM coi là đã xử lý xong: không còn ai phải duyệt (đơn đã duyệt rồi nhận thêm trạng thái giải ngân/thu hồi sau đó). */
+const HRM_REQUEST_CLOSED = new Set(['APPROVED', 'REJECTED', 'CANCELLED']);
+
+const stringField = (payload: Payload, key: string): string | undefined => {
+  const value = payload[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+};
+
+/** Một nhóm thông báo của bản ghi có id ở trường `key` của payload; thiếu id thì không có gì để xoá. */
+function resolveEntity(
+  payload: Payload,
+  entity: string,
+  key: string,
+  options?: Pick<NotificationResolution, 'kinds' | 'keepCurrentEvent'>,
+): readonly NotificationResolution[] {
+  const entityId = stringField(payload, key);
+  return entityId ? [{ entity, entityId, ...options }] : [];
+}
+
+/**
+ * Việc xong thì thông báo "cần xử lý" của nó biến khỏi chuông của MỌI người nhận. Người dùng có thể xử lý đơn, hồ sơ, công việc
+ * mà không mở thông báo (mở thẳng trang, người duyệt khác xử lý thay), nên thông báo cũ để lại sẽ gây nhầm và trùng. Chỉ xoá
+ * thông báo đã gắn dấu `pendingAction` (nhận việc, đến lượt xử lý, cần duyệt, nhắc hạn); thông báo KẾT QUẢ cho người nộp
+ * ("Đơn của bạn đã được duyệt", "Hồ sơ đã hoàn tất", "Công việc đã hoàn thành") không gắn dấu nên được giữ.
+ */
+export const DEFAULT_NOTIFICATION_RESOLUTIONS: readonly NotificationResolutionRule[] = [
+  {
+    // Đơn HRM duyệt trực tiếp đã duyệt, từ chối hoặc huỷ (bởi bất kỳ ai, qua bất kỳ đường nào): người duyệt khác cùng được giao
+    // không còn đơn để duyệt. Đơn quay về chờ duyệt (hủy phê duyệt) lại có `hrm.approval.requested` mới.
+    eventType: 'hrm.request.status-changed',
+    version: 1,
+    module: 'hrm',
+    when: (payload) => HRM_REQUEST_CLOSED.has(text(payload, 'status', '')),
+    resolutions: (payload) => resolveEntity(payload, HRM_REQUEST_ENTITY, 'requestId'),
+  },
+  {
+    // Hồ sơ kết thúc (hoàn tất, từ chối, huỷ, xoá, huỷ hiệu lực): mọi thông báo đến lượt, đầu việc, nhắc hạn của hồ sơ.
+    eventType: 'procedure.instance.completed',
+    version: 1,
+    module: 'procedure',
+    resolutions: (payload) => resolveEntity(payload, PROCEDURE_INSTANCE_ENTITY, 'instanceId'),
+  },
+  {
+    // Hồ sơ sang lượt mới (bước kế, vai kế, bị trả lại): việc của lượt trước đã xong. Giữ thông báo của chính lượt mới.
+    eventType: 'procedure.assignment.created',
+    version: 1,
+    module: 'procedure',
+    resolutions: (payload) =>
+      resolveEntity(payload, PROCEDURE_INSTANCE_ENTITY, 'instanceId', { keepCurrentEvent: true }),
+  },
+  {
+    eventType: 'workspace.work-item.completed',
+    version: 1,
+    module: 'workspace',
+    resolutions: (payload) => resolveEntity(payload, WORK_ITEM_ENTITY, 'workItemId'),
+  },
+  {
+    eventType: 'workspace.work-item.cancelled',
+    version: 1,
+    module: 'workspace',
+    resolutions: (payload) => resolveEntity(payload, WORK_ITEM_ENTITY, 'workItemId'),
+  },
+  {
+    eventType: 'workspace.work_item.reversed',
+    version: 1,
+    module: 'workspace',
+    resolutions: (payload) => resolveEntity(payload, WORK_ITEM_ENTITY, 'workItemId'),
+  },
+  {
+    // Việc giao lẻ gửi duyệt: người thực hiện đã làm phần mình (hết "nhận việc", "làm lại"), việc chuyển sang người duyệt.
+    eventType: 'workspace.standalone-task.review-requested',
+    version: 1,
+    module: 'workspace',
+    resolutions: (payload) => resolveEntity(payload, TASK_ENTITY, 'taskId', { keepCurrentEvent: true }),
+  },
+  {
+    // Việc bị trả lại: người duyệt xong phần duyệt; người thực hiện phải làm lại (thông báo mới của chính sự kiện này).
+    eventType: 'workspace.standalone-task.returned',
+    version: 1,
+    module: 'workspace',
+    resolutions: (payload) => resolveEntity(payload, TASK_ENTITY, 'taskId', { keepCurrentEvent: true }),
+  },
+  ...(['completed', 'cancelled', 'reversed'] as const).map(
+    (kind): NotificationResolutionRule => ({
+      eventType: `workspace.standalone-task.${kind}`,
+      version: 1,
+      module: 'workspace',
+      resolutions: (payload) => resolveEntity(payload, TASK_ENTITY, 'taskId'),
+    }),
+  ),
 ];

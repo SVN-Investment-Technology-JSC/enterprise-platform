@@ -14,8 +14,8 @@ import {
 import styles from './crm.module.scss';
 
 const SECTION_ICONS: Record<CrmSectionId, ReactNode> = {
-  care: <Users size={16} />,
-  sales: <ShoppingCart size={16} />,
+  care: <AppIcon slot="sidebar.crm.section-care" fallback={Users} size={16} />,
+  sales: <AppIcon slot="sidebar.crm.section-sales" fallback={ShoppingCart} size={16} />,
 };
 
 /** Bộ chuyển hai phần của module ở đầu thanh bên; chỉ hiện các phần còn trang được phép. */

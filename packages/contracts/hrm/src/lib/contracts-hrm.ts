@@ -1472,6 +1472,10 @@ export interface HrmRequestOnBehalfView {
   readonly createdOnBehalf?: boolean;
   readonly onBehalfReason?: string | null;
   readonly onBehalfByName?: string | null;
+  /** Chỉ có trong danh sách "tôi tạo hộ": đơn này là của người khác nhưng do chính người xem tạo hộ. */
+  readonly createdByMe?: boolean;
+  /** Chỉ có trong danh sách "tôi tạo hộ": họ tên người được làm hộ (chủ đơn). */
+  readonly onBehalfOfName?: string | null;
 }
 
 /** Một khoản nghỉ trong đơn nhiều khoản (khoản chính và các khoản bổ sung cùng lần gửi). */

@@ -23,6 +23,7 @@ import {
   Timer,
 } from 'lucide-react';
 import {
+  AppIcon,
   formatDate,
   useRealtimeNotificationsOptional,
 } from '@enterprise-platform/shared-ui';
@@ -411,11 +412,11 @@ export function LeaveCard({ data }: { data: MyDashboardData }) {
   );
 }
 
-const QUICK: { href: string; label: string; icon: ReactNode; tile: string }[] = [
-  { href: '/requests?create=leave', label: 'Đơn nghỉ phép', icon: <CalendarDays className="size-5" />, tile: 'bg-orange-50 text-orange-500' },
-  { href: '/requests?create=ot', label: 'Đơn tăng ca', icon: <Timer className="size-5" />, tile: 'bg-violet-50 text-violet-600' },
-  { href: '/requests?create=correction', label: 'Giải trình công', icon: <FilePen className="size-5" />, tile: 'bg-blue-50 text-[#2563eb]' },
-  { href: '/requests?create=business_trip', label: 'Đơn công tác', icon: <Briefcase className="size-5" />, tile: 'bg-emerald-50 text-emerald-600' },
+const QUICK: { href: string; slot: string; label: string; icon: ReactNode; tile: string }[] = [
+  { href: '/requests?create=leave', slot: 'dashboard.quick.leave', label: 'Đơn nghỉ phép', icon: <AppIcon slot="dashboard.quick.leave" fallback={CalendarDays} className="size-5" />, tile: 'bg-orange-50 text-orange-500' },
+  { href: '/requests?create=ot', slot: 'dashboard.quick.ot', label: 'Đơn tăng ca', icon: <AppIcon slot="dashboard.quick.ot" fallback={Timer} className="size-5" />, tile: 'bg-violet-50 text-violet-600' },
+  { href: '/requests?create=correction', slot: 'dashboard.quick.correction', label: 'Giải trình công', icon: <AppIcon slot="dashboard.quick.correction" fallback={FilePen} className="size-5" />, tile: 'bg-blue-50 text-[#2563eb]' },
+  { href: '/requests?create=business_trip', slot: 'dashboard.quick.business-trip', label: 'Đơn công tác', icon: <AppIcon slot="dashboard.quick.business-trip" fallback={Briefcase} className="size-5" />, tile: 'bg-emerald-50 text-emerald-600' },
 ];
 
 /** Bốn lối tắt tạo đơn: mở thẳng form của loại đơn trong Đơn từ của tôi. */

@@ -17,6 +17,7 @@ import { descriptionColumn, pickDescription, resolveReasonInput } from './hrm-re
 import type { RequestReasonKind } from './hrm-request-reason.js';
 import { loadRequestTimeRule, timingViolation } from './hrm-request-time-rules.js';
 import { assertOpenRange, isoDate, lockEmployee } from './hrm-time.js';
+import { announceTripRescheduled } from './hrm-trip-reschedule.js';
 import { resolveTripWindow } from './hrm-trip-window.js';
 import { requireDate, requireText, requireUuid } from './hrm-validation.js';
 
@@ -422,11 +423,6 @@ async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise
       code: 'HRM_REVISION_UNSUPPORTED',
       message: 'Đơn công tác có đặt phương tiện: đổi thời gian hoặc nơi công tác cần đặt lại xe; hãy từ chối đơn để người nộp gửi đơn mới.',
     });
-  if (timeChanged && row.project_id)
-    throw new ConflictException({
-      code: 'HRM_REVISION_UNSUPPORTED',
-      message: 'Đơn công tác gắn dự án: thời gian đã gửi sang lịch dự án nên không đổi trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.',
-    });
   if (timeChanged && !input.postApproval) {
     const lines = await db.query(
       `SELECT to_regclass('hrm_schema.business_trip_day_lines') IS NOT NULL AS ok`,
@@ -487,7 +483,7 @@ async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise
     reason.reasonName,
   ];
   const set = `destination=$3,from_date=$4,to_date=$5,days_count=$6,reason=$7,reason_id=$8,reason_name=$9,updated_at=now()`;
-  return (
+  const updated = (
     trip.tripAt
       ? await db.query(
           `UPDATE hrm_schema.business_trip_requests SET ${set},from_at=$10,to_at=$11 WHERE tenant_id=$1 AND id=$2 RETURNING *`,
@@ -495,6 +491,10 @@ async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise
         )
       : await db.query(`UPDATE hrm_schema.business_trip_requests SET ${set} WHERE tenant_id=$1 AND id=$2 RETURNING *`, params)
   ).rows[0];
+  // Đơn gắn dự án đổi thời gian hoặc nơi công tác: sửa luôn thời gian ở lịch/đơn của dự án (sự kiện sang Workspace, cùng giao dịch) và kéo thêm
+  // các đơn của nhân viên rơi vào khoảng mới. Phải đổi cả hai bên; không để HRM một nơi, dự án một nơi.
+  if (updated?.project_id && (timeChanged || destination !== row.destination)) await announceTripRescheduled(db, tenantId, updated);
+  return updated;
 }
 
 async function leaveTypeOf(db: Pick<PoolClient, 'query'>, tenantId: string, id: unknown) {
