@@ -168,6 +168,8 @@ struct App {
     runtime: RuntimeState,
     dot: bool,
     was_linked: bool,
+    /// Icon phân hệ của web cho thanh điều hướng (đã lọc, `brand_icons::clean`); gửi kèm ảnh chụp trạng thái cho trang nội bộ.
+    brand_icons: Option<serde_json::Value>,
     /// Quyết định rung biểu tượng khi số chưa đọc tăng.
     shake: ShakeGate,
     last_quiet_seq: u64,
@@ -224,7 +226,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance => DragPeer::Chat,
     }
 }
 
@@ -332,10 +334,14 @@ impl App {
         self.panel.modal = snapshot.switch_request.is_some();
         let view = self.chat_view(&snapshot);
         if let Some(window) = &self.panel_window {
+            window.set_rail_logical(snapshot.rail_width);
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
                 let maximized = window.mode() == WindowMode::Maximized;
-                let payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
+                let mut payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
+                if let (Some(icons), Some(object)) = (&self.brand_icons, payload.as_object_mut()) {
+                    object.insert("brandIcons".into(), icons.clone());
+                }
                 let json = payload.to_string();
                 window.push(&json);
             }
@@ -993,6 +999,10 @@ impl App {
                     Tab::Procedures if self.panel.procedures => erp_assistant::chat::module_page(tab),
                     Tab::Social if self.panel.social => erp_assistant::chat::module_page(tab),
                     Tab::Correspondence if self.panel.correspondence => erp_assistant::chat::module_page(tab),
+                    Tab::Crm if self.panel.crm => erp_assistant::chat::module_page(tab),
+                    Tab::Finance if self.panel.finance => erp_assistant::chat::module_page(tab),
+                    Tab::Inventory if self.panel.inventory => erp_assistant::chat::module_page(tab),
+                    Tab::Maintenance if self.panel.maintenance => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1042,6 +1052,18 @@ impl App {
             UiCommand::SetWorkWindowsForTab(tab, value) => self.core.send(Command::SetWorkWindowsForTab(tab, value)),
             UiCommand::SetNav { order, hidden } => self.core.send(Command::SetNav { order, hidden }),
             UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
+            // Kéo mép phải thanh điều hướng: dàn lại khung ngay theo bề rộng mới; thả chuột thì lưu cài đặt.
+            UiCommand::RailWidth { width, commit } => {
+                let view = self.chat_view(&self.snapshot());
+                if let Some(window) = &self.panel_window {
+                    if window.set_rail_logical(f64::from(width)) {
+                        window.relayout(&self.panel, &view);
+                    }
+                }
+                if commit {
+                    self.core.send(Command::SetRailWidth(f64::from(width)));
+                }
+            }
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
             // Bấm phải một mục ở thanh điều hướng: menu chuột phải (Mở, Mở trên trình duyệt, Đánh dấu đã đọc).
@@ -1248,12 +1270,24 @@ impl App {
                             Tab::Projects => self.panel.projects = available,
                             Tab::Procedures => self.panel.procedures = available,
                             Tab::Correspondence => self.panel.correspondence = available,
+                            Tab::Crm => self.panel.crm = available,
+                            Tab::Finance => self.panel.finance = available,
+                            Tab::Inventory => self.panel.inventory = available,
+                            Tab::Maintenance => self.panel.maintenance = available,
                             _ => self.panel.social = available,
                         }
                         if !available && self.panel.tab == tab {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
                         self.refresh();
+                        return;
+                    }
+                    // Icon phân hệ của web (đã lọc): đổi thì vẽ lại thanh điều hướng.
+                    BridgeMessage::BrandIcons(icons) => {
+                        if self.brand_icons.as_ref() != Some(icons) {
+                            self.brand_icons = Some(icons.clone());
+                            self.refresh();
+                        }
                         return;
                     }
                     BridgeMessage::Requests { available } => {
@@ -1711,6 +1745,7 @@ pub fn run() {
         runtime: runtime_state,
         dot: false,
         was_linked: true,
+        brand_icons: None,
         shake: ShakeGate::default(),
         last_quiet_seq: 0,
         chat_focused: false,

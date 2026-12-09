@@ -94,8 +94,8 @@ mod tests {
         assert!(nav.hidden.is_empty());
         assert_eq!(
             nav.order_keys(),
-            keys(&["notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "documents", "correspondence", "social", "assistant"]),
-            "Thông báo, Chat nội bộ, Trao đổi công việc, Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Văn thư, Mạng nội bộ, Trợ lý AI (luôn cuối)"
+            keys(&["notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "documents", "correspondence", "crm", "finance", "inventory", "maintenance", "social", "assistant"]),
+            "Thông báo, Chat nội bộ, Trao đổi công việc, Dự án, Quy trình, Lịch, Họp, Nhân sự, Tài liệu, Văn thư, Kinh doanh, Tài chính, Kho, Bảo trì, Mạng nội bộ, Trợ lý AI (luôn cuối)"
         );
     }
 
@@ -104,8 +104,8 @@ mod tests {
         let nav = resolve(&keys(&["documents", "internal", "bogus", "documents", "notification", "work", "calendar", "meetings", "requests", "assistant"]), &[]);
         assert_eq!(
             nav.order_keys(),
-            keys(&["documents", "correspondence", "social", "internal", "notification", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"]),
-            "khu mới (Dự án, Quy trình, Văn thư, Mạng nội bộ) chèn đúng chỗ mặc định; Trợ lý AI cuối"
+            keys(&["documents", "correspondence", "crm", "finance", "inventory", "maintenance", "social", "internal", "notification", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"]),
+            "khu mới (Dự án, Quy trình, Văn thư, Tài chính, Mạng nội bộ) chèn đúng chỗ mặc định; Trợ lý AI cuối"
         );
         // Trợ lý AI đứng đầu trong bản lưu vẫn bị đẩy xuống cuối.
         let nav = resolve(&keys(&["assistant", "work", "notification"]), &[]);
@@ -119,17 +119,17 @@ mod tests {
         let nav = resolve(&keys(&["documents", "notification", "internal", "work", "meetings", "assistant"]), &[]);
         assert_eq!(
             nav.order_keys(),
-            keys(&["documents", "correspondence", "social", "notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"])
+            keys(&["documents", "correspondence", "crm", "finance", "inventory", "maintenance", "social", "notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"])
         );
         // Khu mặc định đứng trước không còn trong danh sách đã lưu thì lùi tiếp về trước; không có gì phía trước thì vào ngay trước khu đứng sau.
         let nav = resolve(&keys(&["assistant"]), &[]);
         assert_eq!(nav.order[0], Tab::Notification);
         assert_eq!(*nav.order.last().unwrap(), Tab::Assistant);
-        assert_eq!(nav.order.len(), 12);
+        assert_eq!(nav.order.len(), 16);
         let nav = resolve(&keys(&["documents", "internal"]), &[]);
         let at = |tab: Tab| nav.order.iter().position(|t| *t == tab).unwrap();
         assert_eq!(nav.order[0], Tab::Documents, "khu thiếu không đẩy khu người dùng đã đặt lên đầu xuống");
-        assert!(nav.order.len() == 12 && at(Tab::Notification) < at(Tab::Internal) && at(Tab::Internal) < at(Tab::Work));
+        assert!(nav.order.len() == 16 && at(Tab::Notification) < at(Tab::Internal) && at(Tab::Internal) < at(Tab::Work));
     }
 
     #[test]
