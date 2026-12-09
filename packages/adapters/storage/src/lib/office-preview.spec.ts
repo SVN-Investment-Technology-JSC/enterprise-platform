@@ -74,14 +74,14 @@ async function codeOf(promise: Promise<unknown>): Promise<string | undefined> {
 }
 
 describe('loại tệp chuyển được', () => {
-  it('nhận .doc .xls .ppt .pptx .odt .ods .odp .rtf, không phân biệt hoa thường', () => {
-    for (const name of ['a.doc', 'B.XLS', 'c.ppt', 'd.pptx', 'e.odt', 'f.ods', 'g.odp', 'h.rtf', 'Báo cáo (1).DOC']) {
+  it('nhận .doc .docx .xls .xlsx .ppt .pptx .odt .ods .odp .rtf, không phân biệt hoa thường', () => {
+    for (const name of ['a.doc', 'a.docx', 'B.XLSX', 'B.XLS', 'c.ppt', 'd.pptx', 'e.odt', 'f.ods', 'g.odp', 'h.rtf', 'Báo cáo (1).DOC']) {
       expect(isOfficePreviewable(name)).toBe(true);
     }
   });
 
-  it('không nhận docx, xlsx, tệp nén, tệp lạ hay tên không có đuôi', () => {
-    for (const name of ['a.docx', 'a.xlsx', 'a.zip', 'a.rar', 'a.7z', 'a.exe', 'doc', '.doc', 'a.pdf', '', undefined]) {
+  it('không nhận tệp nén, tệp lạ hay tên không có đuôi', () => {
+    for (const name of ['a.zip', 'a.rar', 'a.7z', 'a.exe', 'doc', '.doc', 'a.pdf', '', undefined]) {
       expect(isOfficePreviewable(name)).toBe(false);
     }
   });
@@ -193,7 +193,7 @@ describe('OfficePreviewConverter', () => {
   it('từ chối loại không hỗ trợ trước khi đụng tới kho hay mạng', async () => {
     const storage = new FakeStorage();
     const fetchImpl = jest.fn();
-    for (const fileName of ['a.docx', 'a.zip', 'a.exe', 'a']) {
+    for (const fileName of ['a.zip', 'a.exe', 'a']) {
       expect(await codeOf(make(storage, fetchImpl).preview({ key: KEY, fileName }))).toBe('unsupported');
     }
     expect(fetchImpl).not.toHaveBeenCalled();

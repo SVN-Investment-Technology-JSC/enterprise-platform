@@ -19,8 +19,12 @@ const MB = 1024 * 1024;
 
 /** Tệp nguồn tối đa; lớn hơn thì không chuyển (khớp `OFFICE_PREVIEW_MAX_BYTES` của giao diện). */
 export const OFFICE_PREVIEW_MAX_BYTES = 20 * MB;
-/** Đuôi tệp được chuyển. KHÔNG có docx/xlsx (trình duyệt tự dựng được) và tệp nén/loại lạ. Khớp `OFFICE_PREVIEW_EXTENSIONS` của giao diện. */
-export const OFFICE_PREVIEW_EXTENSIONS: readonly string[] = ['doc', 'xls', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf'];
+/**
+ * Đuôi tệp máy chủ chuyển được sang PDF. Gồm `docx`/`xlsx` cho ứng dụng di động: điện thoại không dựng được Word/Excel đúng bố cục, nên xem
+ * qua PDF của LibreOffice (đúng màu, ô gộp, giá trị đã tính của công thức). Giao diện web vẫn tự dựng `docx`/`xlsx` tại trình duyệt và không
+ * xin bản PDF của hai đuôi này (danh sách `OFFICE_PREVIEW_EXTENSIONS` của shared-ui không có chúng). Tệp nén/loại lạ không chuyển.
+ */
+export const OFFICE_PREVIEW_EXTENSIONS: readonly string[] = ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf'];
 
 const PDF_MAX_BYTES = 150 * MB;
 const DEFAULT_TIMEOUT_MS = 65_000;
