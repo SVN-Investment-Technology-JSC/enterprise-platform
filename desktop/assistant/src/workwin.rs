@@ -97,15 +97,39 @@ fn tool_page_titles(path: &str) -> Option<(&'static str, &'static str)> {
 /// đưa cửa sổ đang mở lên, không mở trùng. Trang tự chọn Kho NAS khi có (không `#`), quyền xem/ghi do máy chủ kiểm theo tài khoản như web.
 pub const DOCUMENTS_PAGE: &str = "/modules/shared?desktop=1";
 
-/// Địa chỉ THẬT mà cửa sổ Tài liệu nạp: một đường dẫn JSON cùng gốc ERP (cần đăng nhập) để script `ui/explorer.js` thay bằng giao diện Explorer ngay trong
-/// WebView, nên không cần trang web mới (không deploy). Khoá cửa sổ vẫn là `DOCUMENTS_PAGE`.
+/// Địa chỉ "trang nền" mà cửa sổ Tài liệu nạp: một địa chỉ cùng gốc ERP (để script `ui/explorer.js` có phiên đăng nhập và gọi API như web) mà
+/// CHÍNH APP trả lời bằng `STUB_PAGE_HTML` (chặn yêu cầu ở WebView2, xem `is_stub_page`), nên máy chủ không bao giờ được hỏi và không cần
+/// trang web mới (không deploy). Khoá cửa sổ vẫn là `DOCUMENTS_PAGE`.
 pub const EXPLORER_PAGE: &str = "/api/auth/v1/me?assistant=explorer";
 
 /// Khoá cửa sổ Họp (tạo cuộc họp + danh sách; bấm "Vào họp" thì mở cửa sổ họp riêng). Khoá cố định nên bấm lại là đưa cửa sổ đang mở lên.
 pub const MEETINGS_PAGE: &str = "/dashboard?desktop=1&meetings=1";
 
-/// Địa chỉ THẬT cửa sổ Họp nạp (JSON cùng gốc ERP; script `ui/meetings.js` thay bằng giao diện Họp).
+/// Địa chỉ trang nền cửa sổ Họp nạp (cùng gốc ERP, app tự trả lời như `EXPLORER_PAGE`; script `ui/meetings.js` thay bằng giao diện Họp).
 pub const MEETINGS_STUB: &str = "/api/auth/v1/me?assistant=meetings";
+
+/// Trang nền do app cấp: HTML rỗng, không script. Trước đây trang nền là phản hồi JSON của máy chủ nên trình xem JSON của Edge/WebView2 (có số dòng)
+/// vẽ lại đè lên giao diện sau khi script chạy; nay trang luôn là HTML, bất kể máy chủ đã deploy bản nào.
+pub const STUB_PAGE_HTML: &str = "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\"><title>SVN ERP</title></head><body></body></html>";
+
+/// Tiêu đề phản hồi của trang nền (WebView2 nhận một chuỗi, mỗi dòng một tiêu đề).
+pub const STUB_PAGE_HEADERS: &str = "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store";
+
+/// `url` (tuyệt đối, như WebView2 báo trong `WebResourceRequested`) có đúng là trang nền Tài liệu/Họp của gốc ERP `base` không. Chỉ khớp ĐÚNG
+/// hai địa chỉ (không thêm tham số khác); cuộc gọi `/api/auth/v1/me` thường của script (không có `assistant=`) vẫn đi tới máy chủ.
+pub fn is_stub_page(base: &str, url: &str) -> bool {
+    if origin_of(url).is_none() {
+        return false;
+    }
+    route::relative_to(base, url).is_some_and(|path| path == EXPLORER_PAGE || path == MEETINGS_STUB)
+}
+
+/// Mẫu địa chỉ để đăng ký bộ lọc `WebResourceRequested` (chỉ trang nền, chỉ gốc ERP). Dấu `?` trong mẫu của WebView2 là ký tự đại diện một ký tự nên
+/// vẫn khớp đúng dấu `?` thật; `is_stub_page` kiểm lại lần nữa trong xử lý.
+pub fn stub_filters(base: &str) -> Vec<String> {
+    let Some(origin) = origin_of(base) else { return Vec::new() };
+    [EXPLORER_PAGE, MEETINGS_STUB].iter().map(|path| format!("{origin}{path}")).collect()
+}
 
 /// Đường dẫn mà cửa sổ khoá `key` nạp: Tài liệu nạp `EXPLORER_PAGE`, Họp nạp `MEETINGS_STUB`, còn lại đúng khoá.
 pub fn load_path(key: &str) -> &str {
@@ -383,6 +407,46 @@ mod tests {
         assert_eq!(load_path("/modules/hrm?x=1&desktop=1"), "/modules/hrm?x=1&desktop=1");
         assert!(page_url("https://erp.svndts.com", EXPLORER_PAGE).is_some());
         assert_eq!(route::embed_path("/modules/shared").as_deref(), Some(DOCUMENTS_PAGE), "khoá cửa sổ trùng đường dẫn nhúng chuẩn hoá");
+    }
+
+    #[test]
+    fn trang_nen_tai_lieu_hop_do_app_cap_va_chi_chan_dung_dia_chi() {
+        let base = "https://erp.svndts.com";
+        let page = |path: &str| format!("{base}{path}");
+        // Đúng hai trang nền của gốc ERP.
+        assert!(is_stub_page(base, &page(EXPLORER_PAGE)));
+        assert!(is_stub_page(base, &page(MEETINGS_STUB)));
+        // Cuộc gọi phiên thường của script, tham số khác, gốc khác, đường dẫn khác: đi tới máy chủ như cũ.
+        assert!(!is_stub_page(base, &page("/api/auth/v1/me")));
+        assert!(!is_stub_page(base, &page("/api/auth/v1/me?assistant=other")));
+        assert!(!is_stub_page(base, &page("/api/auth/v1/me?assistant=explorer&x=1")));
+        assert!(!is_stub_page(base, "https://evil.example/api/auth/v1/me?assistant=explorer"));
+        assert!(!is_stub_page(base, &page("/modules/shared?desktop=1")));
+        assert!(!is_stub_page(base, "/api/auth/v1/me?assistant=explorer"), "chỉ địa chỉ tuyệt đối từ WebView2");
+        assert!(!is_stub_page("không-phải-địa-chỉ", &page(EXPLORER_PAGE)));
+        // Mẫu bộ lọc: đúng hai địa chỉ của gốc ERP, không ký tự đại diện thừa (ngoài dấu `?` thật).
+        let filters = stub_filters(base);
+        assert_eq!(filters, vec![page(EXPLORER_PAGE), page(MEETINGS_STUB)]);
+        assert!(filters.iter().all(|pattern| !pattern.contains('*') && pattern.matches('?').count() == 1));
+        assert!(stub_filters("không-phải-địa-chỉ").is_empty());
+        // Mọi địa chỉ lọc đều qua `is_stub_page` (bộ lọc và xử lý khớp nhau).
+        assert!(filters.iter().all(|pattern| is_stub_page(base, pattern)));
+    }
+
+    #[test]
+    fn trang_nen_luon_la_html_khong_bao_gio_la_json() {
+        let html = STUB_PAGE_HTML.trim_start();
+        assert!(html.to_ascii_lowercase().starts_with("<!doctype html>"));
+        assert!(html.contains("<body></body>") && html.contains("charset=\"utf-8\""));
+        assert!(!html.contains("<script") && !html.starts_with('{') && !html.starts_with('['));
+        assert!(STUB_PAGE_HEADERS.starts_with("Content-Type: text/html;"));
+        assert!(STUB_PAGE_HEADERS.contains("Cache-Control: no-store"));
+        // Hai script tự kiểm đúng địa chỉ trang nền này (đổi địa chỉ thì phải đổi cả script).
+        let (path, _) = EXPLORER_PAGE.split_once('?').unwrap();
+        for (script, query) in [(include_str!("../ui/explorer.js"), "assistant=explorer"), (include_str!("../ui/meetings.js"), "assistant=meetings")] {
+            assert!(script.contains(&format!("location.pathname !== '{path}'")), "script lệch đường dẫn trang nền");
+            assert!(script.contains(query), "script lệch tham số trang nền");
+        }
     }
 
     #[test]
