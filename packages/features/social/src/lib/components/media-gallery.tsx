@@ -4,6 +4,7 @@ import type { SocialAttachment, SocialMediaLayout } from '@enterprise-platform/c
 import { ChevronLeft, ChevronRight, LoaderCircle, Play, TriangleAlert } from 'lucide-react';
 import { useCallback, useRef, useState, type CSSProperties } from 'react';
 import styles from '../media-gallery.module.scss';
+import { useImageExpiryRefresh } from '../use-image-expiry-refresh';
 import { useVideoRefreshPoll } from '../use-video-refresh-poll';
 import { useNearViewport } from '../use-viewport-visibility';
 import { ImageGrid } from './image-grid';
@@ -471,6 +472,9 @@ export function MediaGallery({ items, layout, preview = false, onRequestRefresh,
   // Lưới và nổi bật không dùng VideoAttachment nên tự làm mới ở đây; các bố cục khác để VideoAttachment lo.
   const ownsRefresh = !preview && (layout === 'grid' || layout === 'featured');
   useVideoRefreshPoll(ownsRefresh && items.some(isWaiting), onRequestRefresh);
+  // URL ảnh ký sẵn hết hạn sau vài phút: ảnh nạp muộn bị vỡ thì nạp lại bài để lấy URL mới (không áp dụng cho bản xem trước).
+  const galleryRef = useRef<HTMLDivElement>(null);
+  useImageExpiryRefresh(galleryRef, preview ? undefined : onRequestRefresh);
 
   if (items.length === 0) return null;
   const onOpen = preview ? () => undefined : setViewing;
@@ -480,7 +484,7 @@ export function MediaGallery({ items, layout, preview = false, onRequestRefresh,
   const single = items.length === 1 && items[0].kind === 'image' ? items[0] : undefined;
 
   return (
-    <div className={[styles.gallery, className].filter(Boolean).join(' ')}>
+    <div ref={galleryRef} className={[styles.gallery, className].filter(Boolean).join(' ')}>
       {single ? (
         <SingleImage item={single} preview={preview} onOpen={() => onOpen(0)} />
       ) : layout === 'grid' ? (

@@ -342,3 +342,34 @@ describe('MediaGallery với đúng một ảnh', () => {
     expect(item.height).toBe(200);
   });
 });
+
+describe('MediaGallery nạp lại bài khi ảnh lỗi (URL ký sẵn hết hạn)', () => {
+  const failImage = (index = 0) =>
+    act(() => {
+      container.querySelectorAll('img')[index].dispatchEvent(new Event('error'));
+    });
+
+  it('ảnh lỗi thì nạp lại bài một cách im lặng; tối đa 2 lần cho mỗi bộ ảnh', async () => {
+    const onRequestRefresh = jest.fn(() => Promise.resolve());
+    render({ items: [image(1), image(2)].map(posted), layout: 'grid', onRequestRefresh });
+    failImage(0);
+    await act(async () => undefined);
+    expect(onRequestRefresh).toHaveBeenCalledTimes(1);
+    expect(onRequestRefresh).toHaveBeenCalledWith({ silent: true });
+    failImage(1);
+    await act(async () => undefined);
+    failImage(1);
+    await act(async () => undefined);
+    expect(onRequestRefresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('không nạp lại khi đang xem trước trong ô soạn hoặc ảnh là tệp tạm trong máy', async () => {
+    const onRequestRefresh = jest.fn(() => Promise.resolve());
+    render({ items: [image(1), image(2)], layout: 'grid', preview: true, onRequestRefresh });
+    failImage(0);
+    expect(onRequestRefresh).not.toHaveBeenCalled();
+    render({ items: [{ ...image(1), url: 'blob:http://x/abc' }, image(2)], layout: 'grid', onRequestRefresh });
+    failImage(0);
+    expect(onRequestRefresh).not.toHaveBeenCalled();
+  });
+});
