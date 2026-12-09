@@ -863,13 +863,8 @@ function NotificationPreferences() {
       <div className={styles.preferencesIntro}>
         <h3>Tùy chọn nhận thông báo</h3>
         <p>
-          Với mỗi loại thông báo, bạn chọn nhận theo hai cách: <strong>Lưu trong danh sách</strong> (thông báo nằm trong chuông thông báo, đọc lại
-          lúc nào cũng được) và <strong>Hiện popup</strong> (cửa sổ nhỏ nhảy lên góc màn hình ngay khi có thông báo mới, vài giây sau tự biến mất).
-        </p>
-        <p>
-          Thông báo <strong>bắt buộc</strong> luôn hiện, không tắt được. Thông báo <strong>cần xử lý</strong> (giao việc, cần duyệt...) luôn nằm trong
-          danh sách, bạn chỉ tắt được popup. Thông báo <strong>thông tin</strong> tắt được cả hai. Ô &quot;Nhận thông báo&quot; ở đầu mỗi nhóm bật hoặc
-          tắt cả nhóm: tắt thì không nhận thông báo thông tin và popup của nhóm đó.
+          <strong>Lưu trong danh sách</strong>: xem lại ở chuông thông báo. <strong>Hiện popup</strong>: cửa sổ nhỏ báo ở góc màn hình.
+          Loại bắt buộc không tắt được; loại cần xử lý chỉ tắt được popup.
         </p>
       </div>
       {sections.length === 0 ? (
@@ -907,7 +902,7 @@ function NotificationPreferences() {
                     <strong>{categoryLabel(preference.category)}</strong>
                     <span>{priorityLabel(preference.priority)}</span>
                   </div>
-                  <label title={feedLocked ? 'Loại này luôn được lưu trong danh sách thông báo, không tắt được.' : 'Lưu thông báo trong chuông thông báo để đọc lại sau.'}>
+                  <label title={feedLocked ? 'Luôn lưu trong danh sách, không tắt được.' : 'Lưu trong chuông thông báo để đọc lại sau.'}>
                     <input
                       type="checkbox"
                       checked={preference.feedEnabled}
@@ -916,7 +911,7 @@ function NotificationPreferences() {
                     />
                     Lưu trong danh sách
                   </label>
-                  <label title={required ? 'Thông báo bắt buộc luôn hiện popup, không tắt được.' : 'Hiện cửa sổ nhỏ ở góc màn hình khi có thông báo mới.'}>
+                  <label title={required ? 'Bắt buộc, không tắt được.' : 'Báo ở góc màn hình khi có thông báo mới.'}>
                     <input
                       type="checkbox"
                       checked={preference.toastEnabled}
@@ -1258,11 +1253,7 @@ function moduleLabel(module: NotificationRecord['module']): string {
 }
 
 function priorityLabel(priority: NotificationRecord['priority']): string {
-  return ({
-    required: 'Bắt buộc: luôn hiện, không tắt được',
-    actionable: 'Cần xử lý: luôn lưu trong danh sách, chỉ tắt được popup',
-    informational: 'Thông tin: tắt được cả danh sách và popup',
-  } as const)[priority];
+  return ({ required: 'Bắt buộc', actionable: 'Cần xử lý', informational: 'Thông tin' } as const)[priority];
 }
 
 
