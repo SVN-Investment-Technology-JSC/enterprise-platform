@@ -28,17 +28,20 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      RUST_VERSION: '1.100.1'
     defaults:
       run:
         working-directory: desktop/assistant
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust (bản ổn định)
+      - name: Rust (phiên bản ghim)
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          # Ghim phiên bản: bản Rust mới có thể nâng mức Windows tối thiểu của tệp chạy. Nâng có chủ đích (docs/desktop-assistant.md mục 5g).
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
           rustc --version
 
       - name: Bộ nhớ đệm cargo
