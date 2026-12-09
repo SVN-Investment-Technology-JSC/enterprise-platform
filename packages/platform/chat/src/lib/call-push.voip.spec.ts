@@ -74,7 +74,7 @@ describe('FcmPushDispatcher: cuộc gọi đến qua APNs VoIP khi app iPhone t�
     const voip = voipSender();
     const outcome = await new FcmPushDispatcher(fcm, options(voip)).handleCallIncoming(db as never, incoming());
     expect(voip.sendIncoming).toHaveBeenCalledTimes(1);
-    const [targets, message] = jest.mocked(voip.sendIncoming).mock.calls[0] as [Array<{ id: string; voipToken: string; sandbox: boolean }>, { callId: string }];
+    const [targets, message] = jest.mocked(voip.sendIncoming).mock.calls[0] as unknown as [Array<{ id: string; voipToken: string; sandbox: boolean }>, { callId: string }];
     expect(targets).toEqual([{ id: 'ios-voip', voipToken: 'ab'.repeat(32), sandbox: true }]);
     expect(message.callId).toBe(CALL);
     expect(jest.mocked(fcm.sendCallEachForMulticast!).mock.calls[0]?.[0]).toEqual([ANDROID.token]);
