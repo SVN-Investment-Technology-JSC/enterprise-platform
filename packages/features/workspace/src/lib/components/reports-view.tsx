@@ -214,7 +214,7 @@ export function ReportsView({ onOpenItem }: ReportsViewProps = {}) {
     return notes;
   }, [projects, projectId, group, tags, tagId, userId, directory, filtering, projectFilter, scopedProjectIds]);
 
-  const runExport = (sections: readonly ReportSectionId[]) => {
+  const runExport = async (sections: readonly ReportSectionId[]) => {
     if (!bundle) return;
     setNotice(undefined);
     setError(undefined);
@@ -223,7 +223,7 @@ export function ReportsView({ onOpenItem }: ReportsViewProps = {}) {
       const rows = countExportRows(sheets);
       if (rows > MAX_EXPORT_ROWS) throw new ExportTooLargeError(rows);
       // Tệp sinh hoàn toàn ở trình duyệt: dữ liệu cần xuất đã nằm sẵn trên màn hình.
-      downloadReportXlsx(exportFileName(bundle), sheets);
+      await downloadReportXlsx(exportFileName(bundle), sheets);
       setExportOpen(false);
       setNotice(`Đã xuất ${exportFileName(bundle)}.`);
     } catch (cause) {

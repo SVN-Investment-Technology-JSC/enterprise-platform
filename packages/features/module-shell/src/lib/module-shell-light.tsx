@@ -1,6 +1,7 @@
 'use client';
 
-import { ChatLauncher, UserAvatar } from '@enterprise-platform/feature-chat';
+import { UserAvatar } from '@enterprise-platform/feature-chat/user-avatar';
+import { LazyChatLauncher } from './lazy-chat-launcher';
 import {
   AppIcon,
   DesktopAssistantInvite,
@@ -467,7 +468,7 @@ export function ModuleShellLight<TViewId extends string = string>(
         <>
           {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
           {/* Ngăn Trợ lý nằm trong thanh bên: thanh bên thu gọn hay ẩn thì không có chỗ mở. */}
-          <ChatLauncher onCreateTask={collapsed || hideNavigation ? undefined : createTask} renderUnread={renderUnread} />
+          <LazyChatLauncher onCreateTask={collapsed || hideNavigation ? undefined : createTask} renderUnread={renderUnread} />
           <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
             {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
             <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
