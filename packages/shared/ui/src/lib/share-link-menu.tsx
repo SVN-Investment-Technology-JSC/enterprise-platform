@@ -38,7 +38,8 @@ export function ShareLinkMenu({ links, className }: { readonly links: readonly S
 
   if (links.length === 0) return null;
   const first = links[0] as ShareLinkOption;
-  if (links.length === 1) return <ShareLinkButton path={first.path} className={className} />;
+  // Một link: chỉ hiện biểu tượng chia sẻ (bấm là sao chép), không chữ.
+  if (links.length === 1) return <ShareLinkButton path={first.path} className={className} label={null} />;
 
   return (
     <div ref={root} className="relative inline-block">

@@ -143,10 +143,9 @@ export function procedureInstanceHref(instanceId?: string | null): string {
  * người không có quyền duyệt được chuyển sang `/modules/hrm/requests?request=<id>` (người làm đơn và người có quyền xem). Link không cấp thêm
  * quyền. Đơn có hồ sơ quy trình liên kết thì có thêm link hồ sơ quy trình.
  */
-export function requestShareLinks(requestId: string, instanceId?: string | null): { label: string; path: string }[] {
-  const links = [{ label: 'Link đơn', path: `/modules/hrm/approvals?request=${encodeURIComponent(requestId)}` }];
-  if (instanceId) links.push({ label: 'Link hồ sơ quy trình', path: procedureInstanceHref(instanceId) });
-  return links;
+export function requestShareLinks(requestId: string, _instanceId?: string | null): { label: string; path: string }[] {
+  // Chỉ link ĐƠN (người dùng chia sẻ đơn, không chia sẻ hồ sơ quy trình đi kèm); tham số thứ hai giữ cho chỗ gọi cũ.
+  return [{ label: 'Link đơn', path: `/modules/hrm/approvals?request=${encodeURIComponent(requestId)}` }];
 }
 
 /** Các loại đơn người dùng được phép tải, theo tập quyền hiện có. */
