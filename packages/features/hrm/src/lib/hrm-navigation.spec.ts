@@ -1,11 +1,11 @@
 import {
-  PAYROLL_SETTINGS_TABS,
+  PAYROLL_SETUP_SECTIONS,
   filterHrmNavigation,
   getActiveHrmNavId,
   hrmNavigation,
   hrmNavigationSections,
   hrmPageTitle,
-  resolvePayrollSettingsTab,
+  legacyPayrollSettingsPath,
   resolveTimeSettingsTab,
   sectionContainsNav,
 } from './hrm-navigation';
@@ -18,6 +18,7 @@ describe('HRM navigation', () => {
     expect(new Set(hrmNavigation.map((x) => x.href)).size).toBe(hrmNavigation.length);
     expect(getActiveHrmNavId('/modules/hrm/reports?view=overtime')).toBe('reports');
     expect(getActiveHrmNavId('/modules/hrm/settings/')).toBe('settings');
+    expect(getActiveHrmNavId('/modules/hrm/payroll?view=advances')).toBe('payroll');
     expect(getActiveHrmNavId('/modules/hrm/my-work')).toBe('my_work');
     expect(getActiveHrmNavId('/modules/hrm/timekeeping')).toBe('timekeeping');
     expect(getActiveHrmNavId('/modules/hrm/employees')).toBe('people');
@@ -38,6 +39,7 @@ describe('HRM navigation', () => {
           'Điều động /secondments',
           'Bảng công /timekeeping',
           'Phép năm /leave',
+          'Tiền lương /payroll',
           'Báo cáo /reports',
         ],
       ],
@@ -91,18 +93,23 @@ describe('HRM navigation', () => {
     expect(resolveTimeSettingsTab('rules', ['sites'])).toBe('sites');
     expect(resolveTimeSettingsTab('sites', ['rules', 'sites'])).toBe('sites');
     expect(resolveTimeSettingsTab('rules', [])).toBe('');
+  });
 
-    expect(resolvePayrollSettingsTab('unknown', ['formula', 'sod'])).toBe('formula');
-    expect(resolvePayrollSettingsTab('formula', ['grades', 'profiles'])).toBe('grades');
-    expect(resolvePayrollSettingsTab('profiles', ['grades', 'profiles'])).toBe('profiles');
-    expect(resolvePayrollSettingsTab('sod', [])).toBe('');
-    expect(PAYROLL_SETTINGS_TABS.map((t) => t.id)).toEqual([
-      'formula',
-      'employee-params',
-      'grades',
-      'profiles',
-      'trip-allowance',
-      'sod',
-    ]);
+  it('Thiết lập lương: các mục theo thứ tự đã chốt, mục Nâng cao ở cuối', () => {
+    expect(PAYROLL_SETUP_SECTIONS.map((s) => s.id)).toEqual(['grades', 'trip-allowance', 'overtime', 'sod', 'advanced']);
+    expect(PAYROLL_SETUP_SECTIONS.find((s) => s.id === 'grades')?.permissions).toEqual(['hrm.salary.read']);
+    for (const s of PAYROLL_SETUP_SECTIONS.filter((x) => x.id !== 'grades'))
+      expect(s.permissions).toEqual(['hrm.payroll.configure']);
+  });
+
+  it('liên kết cũ của Cấu hình → Lương chuyển về Tiền lương, mở đúng mục', () => {
+    expect(legacyPayrollSettingsPath(null)).toBe('/payroll?view=setup');
+    expect(legacyPayrollSettingsPath('khong-ro')).toBe('/payroll?view=setup');
+    expect(legacyPayrollSettingsPath('profiles')).toBe('/payroll?view=salaries');
+    expect(legacyPayrollSettingsPath('grades')).toBe('/payroll?view=setup&section=grades');
+    expect(legacyPayrollSettingsPath('trip-allowance')).toBe('/payroll?view=setup&section=trip-allowance');
+    expect(legacyPayrollSettingsPath('sod')).toBe('/payroll?view=setup&section=sod');
+    for (const tab of ['formula', 'employee-params', 'policies', 'inputs'])
+      expect(legacyPayrollSettingsPath(tab)).toBe('/payroll?view=setup&section=advanced');
   });
 });

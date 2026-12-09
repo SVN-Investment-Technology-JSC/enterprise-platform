@@ -32,8 +32,9 @@ describe('hrm-settings-nav', () => {
     ]);
   });
 
-  it('gom theo chức năng: nghỉ phép, chấm công, lịch làm việc, đơn từ, lương, hệ thống', () => {
-    expect(SETTINGS_GROUPS.map((g) => g.id)).toEqual(['leave', 'time', 'schedule', 'request', 'payroll', 'system']);
+  it('gom theo chức năng: nghỉ phép, chấm công, lịch làm việc, đơn từ, hệ thống (lương đã gom về mục Tiền lương)', () => {
+    expect(SETTINGS_GROUPS.map((g) => g.id)).toEqual(['leave', 'time', 'schedule', 'request', 'system']);
+    expect(ALL_SETTINGS_ENTRIES.some((e) => e.view === 'payroll')).toBe(false);
   });
 
   it('đường dẫn mục có view và tab con nếu có', () => {
@@ -47,7 +48,7 @@ describe('hrm-settings-nav', () => {
 
   it('lọc không dấu theo tên, mô tả và tên nhóm', () => {
     expect(filterSettingsEntries(ALL_SETTINGS_ENTRIES, 'phan ca').map((e) => e.id)).toContain('schedules');
-    expect(filterSettingsEntries(ALL_SETTINGS_ENTRIES, 'LUONG').map((e) => e.id)).toContain('payroll');
+    expect(filterSettingsEntries(ALL_SETTINGS_ENTRIES, 'QUY TRINH').map((e) => e.id)).toContain('approval');
     expect(filterSettingsEntries(ALL_SETTINGS_ENTRIES, 'cham cong').map((e) => e.id)).toEqual(
       expect.arrayContaining(['time-sites']),
     );
@@ -66,7 +67,8 @@ describe('hrm-settings-nav', () => {
     // Liên kết cũ: lý do nghỉ từng là tab của màn phép năm rồi một màn riêng; nay nằm trong Loại đơn & lý do.
     expect(resolveSettingsEntry(ALL_SETTINGS_ENTRIES, 'leave-reasons', null)?.id).toBe('request-reasons');
     expect(resolveSettingsEntry(ALL_SETTINGS_ENTRIES, 'leave', 'reasons')?.id).toBe('request-reasons');
-    expect(resolveSettingsEntry(ALL_SETTINGS_ENTRIES, 'payroll', null)?.id).toBe('payroll');
+    // Lương không còn trong Cấu hình: view=payroll không khớp mục nào (trang /settings chuyển hướng sang Tiền lương).
+    expect(resolveSettingsEntry(ALL_SETTINGS_ENTRIES, 'payroll', null)).toBeUndefined();
     expect(resolveSettingsEntry(ALL_SETTINGS_ENTRIES, null, null)).toBeUndefined();
     expect(resolveSettingsEntry(ALL_SETTINGS_ENTRIES, 'unknown', null)).toBeUndefined();
   });

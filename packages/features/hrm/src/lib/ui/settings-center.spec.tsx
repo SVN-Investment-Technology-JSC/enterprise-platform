@@ -47,7 +47,6 @@ const screens = {
   time: Probe,
   schedules: Named('Màn phân ca'),
   shifts: Named('Màn danh mục ca'),
-  payroll: Named('Màn lương'),
   'request-reasons': Named('Màn loại đơn'),
   approval: Named('Màn quy trình duyệt'),
   operations: Named('Màn vận hành'),
@@ -59,7 +58,6 @@ const ADMIN = [
   'hrm.time.configure',
   'hrm.schedule.read',
   'hrm.shift.read',
-  'hrm.payroll.configure',
   'hrm.automation.manage',
   'hrm.integration.manage',
   'hrm.audit.read',
@@ -82,9 +80,11 @@ describe('SettingsCenter', () => {
   it('mặc định là trang tổng quan: thẻ theo nhóm chức năng, số mục cấu hình và nút lịch sử thay đổi', () => {
     render(<SettingsCenter screens={screens} />);
     expect(screen.getByRole('heading', { name: 'Trung tâm cấu hình HRM' })).toBeTruthy();
-    for (const id of ['leave', 'time', 'schedule', 'request', 'payroll', 'system'])
+    for (const id of ['leave', 'time', 'schedule', 'request', 'system'])
       expect(screen.getByTestId(`settings-group-${id}`)).toBeTruthy();
-    expect(screen.getByTestId('settings-count').textContent).toContain('9 mục cấu hình');
+    // Lương đã gom về mục Tiền lương, không còn nhóm trong Cấu hình.
+    expect(screen.queryByTestId('settings-group-payroll')).toBeNull();
+    expect(screen.getByTestId('settings-count').textContent).toContain('8 mục cấu hình');
     expect(screen.getByRole('link', { name: /Lịch sử thay đổi/ }).getAttribute('href')).toBe('/settings?view=operations&tab=audit');
     expect(within(screen.getByTestId('settings-group-time')).getByRole('link', { name: /Địa điểm GPS/ }).getAttribute('href')).toBe(
       '/settings?view=time&tab=sites',
@@ -142,25 +142,25 @@ describe('SettingsCenter', () => {
 
   it('tìm nhanh ở trang tổng quan lọc thẻ và đếm vẫn là tổng số mục có quyền', () => {
     render(<SettingsCenter screens={screens} />);
-    fireEvent.change(screen.getByLabelText('Tìm nhanh cấu hình'), { target: { value: 'luong' } });
-    expect(screen.getByTestId('settings-group-payroll')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tìm nhanh cấu hình'), { target: { value: 'quy trinh' } });
+    expect(screen.getByTestId('settings-group-request')).toBeTruthy();
     expect(screen.queryByTestId('settings-group-time')).toBeNull();
-    expect(screen.getByTestId('settings-count').textContent).toContain('9 mục cấu hình');
+    expect(screen.getByTestId('settings-count').textContent).toContain('8 mục cấu hình');
   });
   it('thu gọn và mở lại từng nhóm trong thanh bên; nhóm chứa mục đang mở không thu gọn được', () => {
     mockView = 'time';
     mockTab = 'sites';
     render(<SettingsCenter screens={screens} />);
     const nav = screen.getByRole('navigation', { name: 'Mục cấu hình' });
-    // Nhóm Lương đang mở: thu gọn thì ẩn mục Lương & OT, bấm lại thì hiện.
-    expect(within(nav).getByRole('link', { name: 'Lương & OT' })).toBeTruthy();
-    const payrollGroup = within(nav).getByRole('button', { name: 'Lương' });
-    expect(payrollGroup.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(payrollGroup);
-    expect(within(nav).queryByRole('link', { name: 'Lương & OT' })).toBeNull();
-    expect(payrollGroup.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(payrollGroup);
-    expect(within(nav).getByRole('link', { name: 'Lương & OT' })).toBeTruthy();
+    // Nhóm Hệ thống đang mở: thu gọn thì ẩn mục Quyền và vai trò, bấm lại thì hiện.
+    expect(within(nav).getByRole('link', { name: 'Quyền và vai trò' })).toBeTruthy();
+    const systemGroup = within(nav).getByRole('button', { name: 'Hệ thống' });
+    expect(systemGroup.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(systemGroup);
+    expect(within(nav).queryByRole('link', { name: 'Quyền và vai trò' })).toBeNull();
+    expect(systemGroup.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(systemGroup);
+    expect(within(nav).getByRole('link', { name: 'Quyền và vai trò' })).toBeTruthy();
     // Nhóm Chấm công chứa mục đang mở (Địa điểm GPS) nên bấm thu gọn không có tác dụng.
     fireEvent.click(within(nav).getByRole('button', { name: 'Chấm công' }));
     expect(within(nav).getByRole('link', { name: 'Địa điểm GPS' })).toBeTruthy();

@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { hrmEmployeeOptions, hrmFetch } from '../hrm-api';
-import PayrollSettingsScreen from './payroll-settings-screen';
+import PayrollSetupScreen from './payroll-setup-screen';
 
 const mockActions = new Set<string>();
 jest.mock('../hrm-permissions', () => ({
@@ -73,33 +73,25 @@ const step = {
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
 };
-const profile = {
-  id: 'sp1',
-  tenantId: 't1',
-  employeeId: 'e1',
-  salaryGradeId: 'g1',
-  salaryStepId: 's1',
-  salaryType: 'GROSS',
-  baseSalary: 18000000 as number | null,
-  currency: 'VND',
-  changeReason: 'Ký hợp đồng chính thức',
-  effectiveFrom: '2026-01-01',
-  effectiveTo: null,
-  status: 'ACTIVE',
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
-};
 
 let sod = { separateCalcFinalize: false, separateFinalizePublish: true, enforced: true };
-let profiles: unknown[] = [profile];
 
 function grant(...keys: string[]) {
   mockActions.clear();
   for (const key of keys) mockActions.add(key);
 }
 
-function tabNames() {
-  return screen.getAllByRole('tab').map((t) => t.textContent);
+/** Tên các mục theo thứ tự hiển thị. */
+function sectionNames() {
+  return [...document.querySelectorAll('section[id^="payroll-setup-"]')].map((el) => el.getAttribute('aria-label'));
+}
+
+function section(name: string) {
+  return screen.getByRole('region', { name });
+}
+
+function expandedOf(name: string) {
+  return within(section(name)).getAllByRole('button')[0].getAttribute('aria-expanded');
 }
 
 beforeEach(() => {
@@ -108,12 +100,10 @@ beforeEach(() => {
   employeesMock.mockReset();
   employeesMock.mockResolvedValue([{ value: 'e1', label: 'NV001 · Nguyễn Văn An' }]);
   sod = { separateCalcFinalize: false, separateFinalizePublish: true, enforced: true };
-  profiles = [profile];
   fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
     if (path === '/payroll-configuration') return { data: [] };
     if (path === '/salary-grades') return { data: [grade] };
     if (path === '/salary-grades/g1/steps') return { data: [step] };
-    if (path === '/employees/e1/salary-profiles') return { data: profiles };
     if (path === '/payroll-sod-settings') {
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
@@ -125,43 +115,47 @@ beforeEach(() => {
   }) as never);
 });
 
-describe('PayrollSettingsScreen tabs', () => {
-  it('shows only the payroll tabs and defaults to Công thức for payroll.configure', async () => {
+describe('PayrollSetupScreen: các mục theo quyền', () => {
+  it('quyền cấu hình lương thấy công tác phí, hệ số tăng ca, tách nhiệm vụ và Nâng cao; mở sẵn mục đầu, Nâng cao thu gọn', async () => {
     grant('hrm.payroll.configure');
-    render(<PayrollSettingsScreen />);
-    expect(tabNames()).toEqual(['Công thức', 'Tham số nhân viên', 'Công tác phí', 'Tách nhiệm vụ']);
-    expect(screen.getByRole('tab', { name: 'Công thức' }).getAttribute('aria-selected')).toBe('true');
+    render(<PayrollSetupScreen />);
+    expect(sectionNames()).toEqual([
+      'Công tác phí',
+      'Hệ số tăng ca',
+      'Tách nhiệm vụ tính, chốt, phát hành',
+      'Nâng cao: công thức lương và tham số riêng',
+    ]);
+    await waitFor(() => expect(expandedOf('Công tác phí')).toBe('true'));
+    expect(expandedOf('Nâng cao: công thức lương và tham số riêng')).toBe('false');
+    // Công thức và quy định OT chỉ tải khi mở mục dùng tới.
+    expect(fetchMock).not.toHaveBeenCalledWith('/payroll-configuration');
+    fireEvent.click(within(section('Hệ số tăng ca')).getAllByRole('button')[0]);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/payroll-configuration'));
+    expect(await within(section('Hệ số tăng ca')).findByText('Quy định tăng ca (OT)')).toBeTruthy();
+    expect(within(section('Hệ số tăng ca')).queryByText('Công thức lương')).toBeNull();
   });
 
-  it('shows salary tabs only and defaults to Ngạch và bậc for salary.read', async () => {
-    grant('hrm.salary.read');
-    render(<PayrollSettingsScreen />);
-    expect(tabNames()).toEqual(['Ngạch và bậc', 'Hồ sơ lương']);
-    expect(screen.getByRole('tab', { name: 'Ngạch và bậc' }).getAttribute('aria-selected')).toBe('true');
+  it('quản lý lương thấy Ngạch bậc lương (mở sẵn) và không gọi API công thức', async () => {
+    grant('hrm.salary.read', 'hrm.salary.manage');
+    render(<PayrollSetupScreen />);
+    expect(sectionNames()).toEqual(['Ngạch bậc lương']);
     expect((await screen.findAllByText('GR-ENG')).length).toBeTruthy();
-    // Người chỉ có payroll.configure mới gọi API công thức
     expect(fetchMock).not.toHaveBeenCalledWith('/payroll-configuration');
   });
 
-  it('falls back to the first allowed tab for a forbidden deep link and maps legacy ids', () => {
+  it('liên kết cũ mở đúng mục (?section=advanced) kể cả mục Nâng cao', async () => {
     grant('hrm.payroll.configure');
-    window.history.replaceState(null, '', '/?tab=profiles');
-    const first = render(<PayrollSettingsScreen />);
-    expect(screen.getByRole('tab', { name: 'Công thức' }).getAttribute('aria-selected')).toBe('true');
-    first.unmount();
-
-    window.history.replaceState(null, '', '/?tab=inputs');
-    render(<PayrollSettingsScreen />);
-    expect(
-      screen.getByRole('tab', { name: 'Tham số nhân viên' }).getAttribute('aria-selected'),
-    ).toBe('true');
+    window.history.replaceState(null, '', '/?view=setup&section=advanced');
+    render(<PayrollSetupScreen />);
+    await waitFor(() => expect(expandedOf('Nâng cao: công thức lương và tham số riêng')).toBe('true'));
+    expect(expandedOf('Công tác phí')).toBe('false');
+    expect(await screen.findByRole('button', { name: /Thêm công thức lương/ })).toBeTruthy();
   });
 
-  it('shows no tab at all without any payroll or salary permission', () => {
+  it('không có quyền thì báo không có quyền, không có mục nào', () => {
     grant('hrm.read');
-    render(<PayrollSettingsScreen />);
-    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    render(<PayrollSetupScreen />);
+    expect(sectionNames()).toEqual([]);
     expect(screen.getByRole('alert').textContent).toContain('không có quyền');
   });
 });
@@ -169,7 +163,8 @@ describe('PayrollSettingsScreen tabs', () => {
 describe('công chuẩn trong phiên bản công thức lương', () => {
   it('mặc định là công chuẩn động; chọn cố định thì nhập số ngày công và gửi đúng cấu hình', async () => {
     grant('hrm.payroll.configure');
-    render(<PayrollSettingsScreen />);
+    window.history.replaceState(null, '', '/?section=advanced');
+    render(<PayrollSetupScreen />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/payroll-configuration'));
     fireEvent.click(await screen.findByRole('button', { name: /Thêm công thức lương/ }));
     const box = await screen.findByTestId('standard-work-config');
@@ -188,52 +183,30 @@ describe('công chuẩn trong phiên bản công thức lương', () => {
   });
 });
 
-describe('moved salary panels', () => {
-  it('hides write controls without hrm.salary.manage and shows steps', async () => {
-    grant('hrm.salary.read');
-    render(<PayrollSettingsScreen />);
+describe('Ngạch bậc lương', () => {
+  it('ẩn nút ghi khi chỉ có quyền xem (vào Thiết lập nhờ quyền cấu hình) và hiện bậc lương', async () => {
+    grant('hrm.salary.read', 'hrm.payroll.configure');
+    render(<PayrollSetupScreen />);
     expect((await screen.findAllByText('GR-ENG')).length).toBeTruthy();
     expect(await screen.findByText(/18\.000\.000/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Thêm ngạch/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Thêm bậc lương/ })).toBeNull();
   });
 
-  it('offers grade and step creation with hrm.salary.manage', async () => {
-    grant('hrm.salary.manage');
-    render(<PayrollSettingsScreen />);
+  it('cho tạo ngạch và bậc khi có hrm.salary.manage', async () => {
+    grant('hrm.salary.read', 'hrm.salary.manage');
+    render(<PayrollSetupScreen />);
     await screen.findAllByText('GR-ENG');
     expect(screen.getByRole('button', { name: /Thêm ngạch/ })).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: /Thêm bậc lương/ }));
     expect(await screen.findByRole('dialog', { name: /Thêm bậc lương cho ngạch GR-ENG/ })).toBeTruthy();
   });
-
-  it('lists the salary profile history of the selected employee', async () => {
-    grant('hrm.salary.read');
-    window.history.replaceState(null, '', '/?tab=profiles');
-    render(<PayrollSettingsScreen />);
-    fireEvent.click(await screen.findByPlaceholderText('Chọn nhân viên...'));
-    fireEvent.click(await screen.findByRole('option', { name: /NV001/ }));
-    expect((await screen.findAllByText(/18\.000\.000/)).length).toBeGreaterThan(0);
-    expect(screen.getByText('Đang hiệu lực', { selector: '*' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Thêm hồ sơ lương/ })).toBeNull();
-  });
-
-  it('shows a hidden marker when the salary amount is null', async () => {
-    grant('hrm.salary.read');
-    profiles = [{ ...profile, baseSalary: null }];
-    window.history.replaceState(null, '', '/?tab=profiles');
-    render(<PayrollSettingsScreen />);
-    fireEvent.click(await screen.findByPlaceholderText('Chọn nhân viên...'));
-    fireEvent.click(await screen.findByRole('option', { name: /NV001/ }));
-    const hidden = await screen.findAllByTitle('Bạn không có quyền xem mức lương');
-    expect(hidden.every((el) => el.textContent === 'Ẩn')).toBe(true);
-  });
 });
 
-describe('SoD card', () => {
+describe('Tách nhiệm vụ', () => {
   async function openSod() {
-    window.history.replaceState(null, '', '/?tab=sod');
-    render(<PayrollSettingsScreen />);
+    window.history.replaceState(null, '', '/?section=sod');
+    render(<PayrollSetupScreen />);
     return screen.findAllByRole('switch');
   }
 
@@ -285,8 +258,8 @@ describe('SoD card', () => {
       if (path === '/payroll-sod-settings') throw new Error('Bạn không còn quyền thực hiện thao tác này.');
       return { data: [] };
     }) as never);
-    window.history.replaceState(null, '', '/?tab=sod');
-    render(<PayrollSettingsScreen />);
+    window.history.replaceState(null, '', '/?section=sod');
+    render(<PayrollSetupScreen />);
     expect((await screen.findByText(/Không tải được cấu hình tách nhiệm vụ/)).textContent).toContain('không còn quyền');
     expect(screen.getByRole('button', { name: 'Tải lại' })).toBeTruthy();
   });

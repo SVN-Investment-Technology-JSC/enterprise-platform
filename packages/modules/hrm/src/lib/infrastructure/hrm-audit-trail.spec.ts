@@ -36,4 +36,12 @@ describe('audit trail labels', () => {
     expect(auditFallback('LEAVE_SCHEDULE_EDIT', {}).kind).toBe('Lịch cộng phép');
     expect(auditFallback('UNKNOWN', null)).toEqual({ kind: null, label: null });
   });
+
+  it('chính sách lương: nhãn tiếng Việt và loại đối tượng khi bản ghi không còn', () => {
+    expect(auditActionLabel('PAY_POLICY_ASSIGNED')).toBe('Áp dụng chính sách lương');
+    expect(auditActionLabel('PAYROLL_GROUP_MEMBER_ADDED')).toBe('Thêm thành viên nhóm nhân viên tính lương');
+    expect(auditFallback('PAY_ITEM_CREATED', { after: { name: 'Phụ cấp ăn trưa' } }).kind).toBe('Khoản lương');
+    expect(auditFallback('PAY_POLICY_VERSION_CREATED', {}).kind).toBe('Chính sách lương');
+    expect(auditFallback('PAYROLL_GROUP_UPDATED', {}).kind).toBe('Nhóm nhân viên tính lương');
+  });
 });

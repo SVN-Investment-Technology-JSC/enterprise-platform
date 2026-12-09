@@ -1,6 +1,12 @@
+import { legacyPayrollSettingsPath } from '@enterprise-platform/feature-hrm';
 import { redirect } from 'next/navigation';
 
-/** Chức năng đã gộp thành tab của trang khác; giữ đường dẫn cũ để liên kết và dấu trang cũ vẫn dùng được. */
-export default function Page() {
-  redirect('/settings?view=payroll');
+/** Cấu hình lương đã gom về Tiền lương → Thiết lập; giữ đường dẫn cũ (kể cả `?tab=`) để liên kết cũ vẫn dùng được. */
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { tab } = await searchParams;
+  redirect(legacyPayrollSettingsPath(typeof tab === 'string' ? tab : null));
 }

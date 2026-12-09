@@ -669,6 +669,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0100-hrm-decision-dates',
       path: 'tenant/hrm/0100-hrm-decision-dates.sql',
     },
+    {
+      version: '0101-hrm-salary-profile-audit',
+      path: 'tenant/hrm/0101-hrm-salary-profile-audit.sql',
+    },
+    {
+      version: '0102-hrm-pay-policies',
+      path: 'tenant/hrm/0102-hrm-pay-policies.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

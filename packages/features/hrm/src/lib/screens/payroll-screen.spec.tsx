@@ -152,20 +152,20 @@ describe('PayrollScreen: đầu trang và trạng thái rỗng', () => {
     expect(await screen.findByText('Tạo kỳ lương mới')).toBeTruthy();
   });
 
-  it('nút Cấu hình lương/OT đi tới /settings?view=payroll khi có quyền cấu hình lương', async () => {
+  it('nút Thiết lập lương đi tới Tiền lương → Thiết lập khi có quyền cấu hình lương', async () => {
     setup({});
     render(<PayrollScreen />);
     await screen.findByText('Chưa có kỳ lương');
-    const link = screen.getByRole('link', { name: 'Cấu hình lương/OT' });
-    expect(link.getAttribute('href')).toBe('/settings?view=payroll');
+    const link = screen.getByRole('link', { name: 'Thiết lập lương' });
+    expect(link.getAttribute('href')).toBe('/payroll?view=setup');
   });
 
-  it('không có quyền thì ẩn nút Cấu hình lương/OT, Tạo kỳ lương và Tạo kỳ lương đầu tiên', async () => {
+  it('không có quyền thì ẩn nút Thiết lập lương, Tạo kỳ lương và Tạo kỳ lương đầu tiên', async () => {
     mockAllowed = new Set(['hrm.payroll.read']);
     setup({});
     render(<PayrollScreen />);
     await screen.findByText('Chưa có kỳ lương');
-    expect(screen.queryByRole('link', { name: 'Cấu hình lương/OT' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Thiết lập lương' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tạo kỳ lương' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tạo kỳ lương đầu tiên' })).toBeNull();
   });
