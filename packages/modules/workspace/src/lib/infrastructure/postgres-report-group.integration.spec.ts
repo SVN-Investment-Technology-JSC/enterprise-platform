@@ -149,22 +149,24 @@ integration('Workspace: nhóm báo cáo (PostgreSQL)', () => {
     });
   });
 
-  it('project-options và project-refs: một câu SQL, đúng phạm vi thành viên, mọi trạng thái trừ lưu trữ', async () => {
+  it('project-options và project-refs: một câu SQL, đúng phạm vi thành viên, chỉ dự án đang thực hiện và chưa lưu trữ', async () => {
     const member = randomUUID();
     expect((await store.project.openOptions(tenantId, member, true)).map((row) => row.id)).not.toContain(projectId);
     await store.member.replaceAll(tenantId, projectId, adminUser, [{ userId: member, role: 'member' }]);
+    // Ô chọn chỉ chào mời dự án ĐANG THỰC HIỆN: dự án mới tạo (lập kế hoạch) chưa hiện.
+    await pool.query(`UPDATE workspace_schema.projects SET status = 'active' WHERE id = $1`, [projectId]);
     expect(await store.project.openOptions(tenantId, member, true)).toEqual(
       expect.arrayContaining([
         { id: projectId, code: 'QA-RG', name: 'Dự án nhóm báo cáo', status: expect.any(String), role: 'member' },
       ]),
     );
-    // Không xét trạng thái: dự án tạm dừng hay đã xong vẫn chọn được.
-    for (const status of ['planning', 'on_hold', 'completed', 'cancelled', 'active']) {
+    // Chỉ `active` hiện; lập kế hoạch, tạm dừng, hoàn thành, huỷ đều không hiện trong ô chọn.
+    for (const status of ['planning', 'on_hold', 'completed', 'cancelled']) {
       await pool.query(`UPDATE workspace_schema.projects SET status = $2 WHERE id = $1`, [projectId, status]);
-      expect((await store.project.openOptions(tenantId, member, true)).find((row) => row.id === projectId)?.status).toBe(
-        status,
-      );
+      expect((await store.project.openOptions(tenantId, member, true)).find((row) => row.id === projectId)).toBeUndefined();
     }
+    await pool.query(`UPDATE workspace_schema.projects SET status = 'active' WHERE id = $1`, [projectId]);
+    expect((await store.project.openOptions(tenantId, member, true)).find((row) => row.id === projectId)?.status).toBe('active');
     // Không lọc thành viên (quản trị): dự án vẫn có, vai của người không thuộc dự án thì vắng.
     const outsider = (await store.project.openOptions(tenantId, randomUUID(), false)).find((row) => row.id === projectId);
     expect(outsider).toEqual({ id: projectId, code: 'QA-RG', name: 'Dự án nhóm báo cáo', status: 'active' });
