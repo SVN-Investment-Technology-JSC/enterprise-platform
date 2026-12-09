@@ -173,6 +173,8 @@ struct App {
     chat_error: Option<String>,
     /// Hẹn giờ: lưu cỡ khung sau khi kéo đổi cỡ; kiểm khung nằm trong màn hình sau khi kéo đi.
     save_size_at: Option<Instant>,
+    /// Hẹn giờ tạo sẵn khu tiếp theo (`prewarm_step`).
+    prewarm_at: Option<Instant>,
     keep_visible_at: Option<Instant>,
     /// Đang tự đặt chỗ/cỡ khung (bỏ qua sự kiện Resized/Moved do chính app gây ra).
     placing: bool,
@@ -233,6 +235,14 @@ struct PanelAnim {
 
 /// Khoảng giữa hai khung hình của hiệu ứng (~60 hình/giây; bộ hẹn giờ của Windows có thể thưa hơn, hiệu ứng tính theo thời gian thật).
 const ANIM_FRAME: Duration = Duration::from_millis(15);
+/// Tạo sẵn các khu (Lịch, Họp, Dự án...) ở nền để bấm vào là hiện ngay thay vì chờ tạo WebView + nạp trang: lần đầu sau khi khung đăng nhập xong chờ chừng này,
+/// rồi mỗi khu cách nhau (khung đang ẩn vào khay: nhanh; khung đang hiện: thưa hơn để không giật lúc người dùng thao tác).
+const PREWARM_FIRST: Duration = Duration::from_secs(3);
+const PREWARM_HIDDEN_GAP: Duration = Duration::from_secs(2);
+const PREWARM_VISIBLE_GAP: Duration = Duration::from_secs(8);
+/// Tối đa số khu tạo sẵn (theo thứ tự thanh điều hướng của người dùng, khu hay dùng ở trên): mỗi khu thêm một tiến trình vẽ chừng 60–120 MB, nên không tạo hết;
+/// khu còn lại tạo khi bấm lần đầu như cũ.
+const PREWARM_MAX: usize = 4;
 
 impl App {
     fn snapshot(&self) -> Snapshot {
@@ -1180,6 +1190,8 @@ impl App {
                             self.reload_waiting_meeting();
                             self.reload_waiting_works();
                             self.push_work_windows();
+                            // Khung đã đăng nhập xong: tạo sẵn các khu ở nền (khu theo quyền do script chèn báo sau đó, nên mỗi bước kiểm lại).
+                            self.prewarm_at = Some(Instant::now() + PREWARM_FIRST);
                         }
                     }
                     // Trang chat báo tenant có phân hệ Trợ lý hay không: hiện/ẩn tab Trợ lý AI (mất quyền khi đang ở tab đó thì về Chat nội bộ).
@@ -1364,7 +1376,28 @@ impl App {
         }
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
-        [self.save_size_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
+        [self.save_size_at, self.prewarm_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
+    }
+
+    /// Tạo sẵn MỘT khu (WebView + nạp trang, ở nền, không hiện) rồi hẹn bước kế. Chỉ các khu người dùng CÓ (đã được báo quyền), theo thứ tự thanh điều hướng, tối đa
+    /// `PREWARM_MAX` khu đã tạo. Chưa liên kết / chưa có WebView2 / khung chat chưa sẵn sàng thì thôi (lần sẵn sàng sau sẽ hẹn lại).
+    fn prewarm_step(&mut self) {
+        self.prewarm_at = None;
+        if !self.core.is_linked() || !matches!(self.runtime, erp_assistant::system::RuntimeState::Ready(_)) {
+            return;
+        }
+        let snapshot = self.snapshot();
+        let order: Vec<Tab> = snapshot.nav_order.iter().filter_map(|key| Tab::parse(key)).collect();
+        let visible = self.panel_window.as_ref().is_some_and(|w| w.is_visible());
+        let Some(window) = self.panel_window.as_mut() else { return };
+        let Some(tab) = erp_assistant::panel::next_prewarm(&order, &self.panel, |tab| window.has_tool(tab), PREWARM_MAX) else { return };
+        if window.ensure_tool(tab) {
+            log::info(&format!("khung: tạo sẵn khu {tab:?} ở nền"));
+            // Khu vừa tạo không phải khu đang chọn thì phải ẩn ngay (dàn lại), kẻo chồng lên khu đang xem.
+            self.refresh();
+        }
+        let gap = if visible { PREWARM_VISIBLE_GAP } else { PREWARM_HIDDEN_GAP };
+        self.prewarm_at = Some(Instant::now() + gap);
     }
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
@@ -1380,6 +1413,9 @@ impl App {
         let now = Instant::now();
         if self.save_size_at.is_some_and(|at| at <= now) {
             self.flush_size();
+        }
+        if self.prewarm_at.is_some_and(|at| at <= now) {
+            self.prewarm_step();
         }
         if self.keep_visible_at.is_some_and(|at| at <= now) {
             self.keep_visible_at = None;
@@ -1639,6 +1675,7 @@ pub fn run() {
         chat_focused: false,
         chat_error: None,
         save_size_at: None,
+        prewarm_at: None,
         keep_visible_at: None,
         placing: false,
         expected_size: None,

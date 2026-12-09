@@ -114,6 +114,16 @@ impl Tab {
     }
 }
 
+/// Khu cần tạo sẵn ở nền kế tiếp: duyệt theo thứ tự thanh điều hướng của người dùng, chỉ khu là WebView riêng mà người này CÓ; dừng (`None`) khi đã tạo đủ `max` khu
+/// hoặc không còn khu nào chưa tạo. `has` cho biết khu đã có WebView chưa.
+pub fn next_prewarm(order: &[Tab], panel: &Panel, has: impl Fn(Tab) -> bool, max: usize) -> Option<Tab> {
+    let candidates: Vec<Tab> = order.iter().copied().filter(|tab| tab.is_tool() && panel.available(*tab)).collect();
+    if candidates.iter().filter(|tab| has(**tab)).count() >= max {
+        return None;
+    }
+    candidates.into_iter().find(|tab| !has(*tab))
+}
+
 /// Trạng thái phần chat của khung (để trang nội bộ hiện thẻ thay thế khi chưa hiện được trang chat).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "state")]
@@ -450,6 +460,26 @@ mod tests {
         assert_eq!(e.open_chat, Some(target));
         assert_eq!(panel.tab, Tab::Work);
         assert!(panel.visible);
+    }
+
+    #[test]
+    fn tao_san_khu_theo_thu_tu_thanh_dieu_huong_chi_khu_co_quyen_va_co_tran() {
+        let mut panel = Panel::default();
+        panel.calendar = true;
+        panel.projects = true;
+        panel.requests = true;
+        panel.documents = true;
+        panel.meetings = true;
+        let order = [Tab::Notification, Tab::Projects, Tab::Procedures, Tab::Calendar, Tab::Meetings, Tab::Requests, Tab::Documents, Tab::Assistant];
+        let mut made: Vec<Tab> = Vec::new();
+        while let Some(tab) = next_prewarm(&order, &panel, |t| made.contains(&t), 4) {
+            made.push(tab);
+        }
+        // Thông báo, Quy trình (không có quyền) và Trợ lý AI (không phải khu WebView riêng) bị bỏ qua; dừng ở 4 khu.
+        assert_eq!(made, vec![Tab::Projects, Tab::Calendar, Tab::Meetings, Tab::Requests]);
+        // Khu đã tạo sẵn (người dùng bấm trước) tính vào trần, không tạo lại.
+        assert_eq!(next_prewarm(&order, &panel, |t| t == Tab::Projects, 4), Some(Tab::Calendar));
+        assert_eq!(next_prewarm(&order, &Panel::default(), |_| false, 4), None, "chưa có quyền khu nào");
     }
 
     #[test]

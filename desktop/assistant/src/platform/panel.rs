@@ -47,6 +47,8 @@ pub struct PanelWindow {
     proj: Option<WebView>,
     procs: Option<WebView>,
     soc: Option<WebView>,
+    /// Bit i (thứ tự `docs, meet, cal, req, proj, procs, soc`) = khu i đang ở mức bộ nhớ thấp (đang ẩn). Chỉ đổi mức khi trạng thái đổi, không gọi mỗi lần dàn lại.
+    low_mask: std::cell::Cell<u16>,
     pub case_deadline: Option<Instant>,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
@@ -98,6 +100,7 @@ impl PanelWindow {
             proj: None,
             procs: None,
             soc: None,
+            low_mask: std::cell::Cell::new(0),
             case_deadline: None,
             chat_ready: false, pending_open: None,
             chat_deadline: None,
@@ -215,6 +218,8 @@ impl PanelWindow {
         for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc].into_iter().flatten() {
             webview::set_hidden(view, false);
         }
+        // Mọi khu vừa về mức bình thường; lần dàn lại ngay sau đó hạ lại mức thấp cho khu không được chọn.
+        self.low_mask.set(0);
         self.sync_page_visibility();
     }
 
@@ -233,6 +238,7 @@ impl PanelWindow {
         for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc].into_iter().flatten() {
             webview::set_hidden(view, true);
         }
+        self.low_mask.set(u16::MAX);
     }
 
     /// Trang chat có đang được nhìn thấy không (hiện và không thu nhỏ xuống thanh tác vụ).
@@ -273,7 +279,7 @@ impl PanelWindow {
         let l = layout(self.size(), scale, self.inset(), chat_shown || case_shown || docs_shown || meet_shown || cal_shown || req_shown || proj_shown || procs_shown || soc_shown, self.side_w.get());
         let _ = self.rail.set_bounds(webview::bounds(l.rail));
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
-        for (view, shown) in [
+        for (index, (view, shown)) in [
             (&self.chat, chat_shown),
             (&self.case, case_shown),
             (&self.docs, docs_shown),
@@ -283,7 +289,10 @@ impl PanelWindow {
             (&self.proj, proj_shown),
             (&self.procs, procs_shown),
             (&self.soc, soc_shown),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let Some(view) = view else { continue };
             match l.chat.filter(|_| shown) {
                 Some(rect) => {
@@ -292,6 +301,17 @@ impl PanelWindow {
                 }
                 None => {
                     let _ = view.set_visible(false);
+                }
+            }
+            // Khu (không phải chat/hồ sơ) đã tạo sẵn nhưng đang ẩn: hạ mức bộ nhớ để WebView2 nhả bớt, chọn lại thì về bình thường.
+            if let Some(bit) = index.checked_sub(2).map(|i| 1u16 << i) {
+                let low = self.low_mask.get() & bit != 0;
+                if shown && low {
+                    webview::set_hidden(view, false);
+                    self.low_mask.set(self.low_mask.get() & !bit);
+                } else if !shown && !low && self.window.is_visible() {
+                    webview::set_hidden(view, true);
+                    self.low_mask.set(self.low_mask.get() | bit);
                 }
             }
         }
@@ -509,6 +529,11 @@ impl PanelWindow {
                 false
             }
         }
+    }
+
+    /// Khu `tab` đã có WebView (đã tạo, kể cả tạo sẵn ở nền) chưa.
+    pub fn has_tool(&self, tab: Tab) -> bool {
+        self.tool_view(tab).is_some()
     }
 
     pub fn tool_webview(&self, kind: Remote) -> Option<&WebView> {
