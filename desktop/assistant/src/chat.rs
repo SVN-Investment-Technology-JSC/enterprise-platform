@@ -556,7 +556,7 @@ pub const PROCEDURES_PAGE: &str = "/modules/procedure?desktop=1&tabs=1";
 pub const SOCIAL_PAGE: &str = "/modules/social?desktop=1&tabs=1";
 /// - Nhân sự (khu `Tab::Requests`, khoá `requests` giữ nguyên để cài đặt đã lưu không hỏng): cả phân hệ Nhân sự & Công (Đơn từ, chấm công, nghỉ phép, duyệt đơn, hồ sơ...) theo quyền như web.
 pub const HRM_PAGE: &str = "/modules/hrm?desktop=1&tabs=1";
-/// - Văn thư: cả phân hệ Văn thư (công văn đến/đi, kho lưu trữ, báo cáo); khác với thẻ "Công văn" trong khu Tài liệu (`LETTERS_PAGE`).
+/// - Văn thư: cả phân hệ Văn thư (công văn đến/đi, kho lưu trữ, báo cáo); khu Tài liệu không còn thẻ "Công văn" riêng.
 pub const CORRESPONDENCE_PAGE: &str = "/modules/correspondence?desktop=1&tabs=1";
 
 /// Trang nhúng của khu phân hệ (`Tab::is_module`); khu khác `None`.
@@ -585,7 +585,7 @@ pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
     let bare = bare.trim_end_matches('/');
     [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
 }
-/// - Công văn: xem và xử lý công văn đi/đến của Văn thư; nằm TRONG khu Tài liệu (thẻ "Công văn" của `ui/explorer.js`, khung con `iframe`).
+/// - Công văn: xem và xử lý công văn đi/đến của Văn thư; trang mở từ thông báo; khu Tài liệu không còn thẻ này (đã có khu Văn thư).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
 /// - Tùy chọn nhận thông báo (theo phân hệ và loại; backend dùng chung toàn hệ thống): trang riêng mở trong CỬA SỔ RIÊNG từ nút "Tùy chọn" của khu
 ///   Thông báo và mục Cài đặt (lệnh giao diện `noticePrefs`), không có khu trong khung.
@@ -1187,9 +1187,9 @@ mod tests {
 
     #[test]
     fn script_chen_khop_hop_dong_duong_dan_va_bao_quyen() {
-        // Thẻ Công văn của `explorer.js` nhúng đúng trang `LETTERS_PAGE` (hai chỗ phải khớp nhau).
+        // Khu Tài liệu chỉ là Kho NAS: công văn đã có khu Văn thư riêng ở thanh bên nên không còn thẻ Công văn trong `explorer.js`.
         let explorer = include_str!("../ui/explorer.js");
-        assert!(explorer.contains(&format!("var LETTERS_PAGE = '{LETTERS_PAGE}';")), "explorer.js lệch hợp đồng LETTERS_PAGE");
+        assert!(!explorer.contains("LETTERS_PAGE") && !explorer.contains("secLetters"), "explorer.js còn thẻ Công văn thừa");
         // Script chèn vào trang chat báo đủ quyền cho các khu theo quyền: mỗi loại tin khớp `parse_bridge`.
         let inject = include_str!("../ui/chat-inject.js");
         for kind in ["documents", "meetings", "calendar", "requests"] {

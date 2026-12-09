@@ -69,6 +69,10 @@
   /* Nhiều khu (đến 11): danh sách cuộn được khi khung thấp, thanh cuộn ẩn; Trợ lý AI nằm riêng ở đáy (`rail-dock`), không bị cuộn mất. */
   .rail-items { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 5px; flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
   .rail-items::-webkit-scrollbar { display: none; }
+  /* Khung thấp: danh sách cuộn được mà thanh cuộn ẩn, nên mờ dần mép còn mục bị giấu để người dùng biết còn cuộn tiếp. */
+  .rail-items.more-below { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent); }
+  .rail-items.more-above { -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(to top, #000 calc(100% - 26px), transparent); }
+  .rail-items.more-above.more-below { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 26px, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 26px, #000 calc(100% - 26px), transparent); }
   .rail-spacer { flex: 1 0 0; min-height: 0; width: 100%; }
   /* Khung thấp (mặc định 640): thu khoảng cách để đủ 11 khu mà ít phải cuộn. */
   @media (max-height: 720px) { .nav { padding: 3px 0 2px; gap: 1px; } .nav svg.i { width: 18px; height: 18px; } .rail-logo { width: 32px; height: 32px; margin-bottom: 2px; } .rail-items { gap: 0; } .rail { padding-top: 4px; padding-bottom: 4px; } }
@@ -665,6 +669,7 @@
 
   // ---- thanh điều hướng trái (chế độ rail) ----
   var navButtons = {};
+  var syncRailMore = function () {};
   function buildRail() {
     $('railLogo').src = LOGO;
     var box = $('railItems');
@@ -712,6 +717,14 @@
       navButtons[t.id] = { button: button, count: count, index: index };
       host.appendChild(button);
     });
+    // Báo còn mục bị giấu ở trên / dưới khi khung thấp (cập nhật lúc cuộn và lúc đổi cỡ).
+    syncRailMore = function () {
+      box.classList.toggle('more-below', box.scrollHeight - box.clientHeight - box.scrollTop > 2);
+      box.classList.toggle('more-above', box.scrollTop > 2);
+    };
+    box.addEventListener('scroll', syncRailMore, { passive: true });
+    window.addEventListener('resize', syncRailMore);
+    syncRailMore();
     box.addEventListener('keydown', function (event) {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
       var list = railItems();
@@ -751,6 +764,7 @@
     });
     $('railSettings').setAttribute('aria-expanded', String(showSettings));
     $('railSettings').setAttribute('aria-selected', String(showSettings));
+    syncRailMore();
   }
 
   function selectTab(id) {

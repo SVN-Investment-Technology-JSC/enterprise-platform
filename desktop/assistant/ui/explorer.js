@@ -1,4 +1,4 @@
-// Cửa sổ "Tài liệu" của trợ lý (kèm thẻ "Công văn" nhúng trang web của Văn thư khi người dùng có phân hệ): Kho NAS dạng File Explorer của Windows (cây thư mục, thanh đường dẫn, danh sách chi tiết, thanh lệnh), dựng ngay trong
+// Cửa sổ "Tài liệu" của trợ lý: Kho NAS dạng File Explorer của Windows (cây thư mục, thanh đường dẫn, danh sách chi tiết, thanh lệnh), dựng ngay trong
 // WebView2 bằng script này nên KHÔNG phải sửa hay deploy lại web. App nạp một địa chỉ cùng gốc ERP (`/api/auth/v1/me?assistant=explorer`, trả JSON) rồi script
 // thay nội dung trang bằng giao diện dưới đây; mọi dữ liệu lấy từ CHÍNH API của web (`/api/shared/v1/nas/...`) bằng phiên đăng nhập của người dùng,
 // nên quyền (thư mục chia sẻ theo tài khoản NAS, ghi, xoá, tải về) do máy chủ kiểm y như trên web. Chỉ ES5, không phụ thuộc thư viện.
@@ -9,8 +9,6 @@
   function post(message) { try { if (host) host.postMessage(message); } catch (e) { /* cửa sổ đang đóng */ } }
 
   var API = '/api/shared/v1';
-  // Trang web nhúng của thẻ "Công văn" (xem và xử lý công văn đi/đến): HỢP ĐỒNG với `chat::LETTERS_PAGE` của app (có test giữ hai chỗ khớp nhau).
-  var LETTERS_PAGE = '/modules/correspondence/desktop/cong-van?embed=1';
   var MIN_SEARCH = 2;
   var PREVIEWABLE = /\.(pdf|jpe?g|png|gif|webp)$/i;
   var CSS = [
@@ -58,11 +56,6 @@
     '.dlg .ft{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}.dlg .ft button{height:32px;padding:0 14px;border:1px solid var(--line);border-radius:6px;background:#fff}.dlg .ft .pri{border-color:var(--accent);background:#ffc90a;font-weight:600}',
     '.pv{width:min(1100px,94vw);height:90vh;display:flex;flex-direction:column;border-radius:10px;background:#fff;overflow:hidden}.pv header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}',
     '.pv h3{flex:1;margin:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pv .pb{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#f3f4f6}.pv iframe,.pv img{width:100%;height:100%;border:0;object-fit:contain}',
-    '.sections{display:flex;gap:4px;padding:6px 10px 0;border-bottom:1px solid var(--line);background:var(--soft)}.sections[hidden]{display:none}',
-    '.sections button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;background:transparent;color:var(--sub);font-weight:600;white-space:nowrap}',
-    '.sections button:hover{background:var(--hover)}.sections button[aria-selected=true]{color:var(--text);border-bottom-color:var(--accent)}',
-    '.letters{flex:1;min-height:0;width:100%;border:0;background:#fff}.letters[hidden]{display:none}',
-    'body.on-letters .bar,body.on-letters .cmd,body.on-letters .body,body.on-letters .status{display:none}',
     '.toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);z-index:40;max-width:80vw;padding:8px 14px;border-radius:8px;background:#1f2937;color:#fff}.toast.bad{background:var(--danger)}'
   ].join('\n');
 
@@ -446,12 +439,6 @@
     els.note = el('div'); els.scroll = el('div', { class: 'scroll', tabindex: '0' }); els.list = el('section', { class: 'list' }, [els.note, els.scroll]);
     els.status = el('div', { class: 'status', role: 'status' });
     els.body = el('div', { class: 'body' }, [els.tree, els.list]);
-    // Thẻ "Tài liệu | Công văn": chỉ hiện khi người dùng có phân hệ Văn thư (`checkLetters`).
-    els.sections = el('div', { class: 'sections', role: 'tablist', 'aria-label': 'Khu tài liệu', hidden: true }, [
-      el('button', { role: 'tab', id: 'secDocs', 'aria-selected': 'true', text: 'Tài liệu', onclick: function () { showSection('docs'); } }),
-      el('button', { role: 'tab', id: 'secLetters', 'aria-selected': 'false', text: 'Công văn', onclick: function () { showSection('letters'); } })
-    ]);
-    root.appendChild(els.sections);
     root.appendChild(els.bar); root.appendChild(els.cmd); root.appendChild(els.body); root.appendChild(els.status);
     els.scroll.addEventListener('keydown', onKey);
     els.scroll.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
@@ -467,29 +454,7 @@
     window.addEventListener('drop', function (ev) { if (hasFiles(ev)) ev.preventDefault(); });
     document.addEventListener('click', closeMenu); window.addEventListener('blur', closeMenu);
   }
-  // ---- thẻ Công văn: trang web của Văn thư nhúng trong khung con, tạo khi bấm lần đầu và GIỮ khi quay lại Tài liệu (không mất chỗ đang xem) ----
-  function showSection(name) {
-    var letters = name === 'letters';
-    if (letters && !els.letters) {
-      els.letters = el('iframe', { class: 'letters', title: 'Công văn', src: LETTERS_PAGE, allow: 'clipboard-write; fullscreen' });
-      root.insertBefore(els.letters, els.bar);
-    }
-    if (els.letters) els.letters.hidden = !letters;
-    document.body.classList.toggle('on-letters', letters);
-    $('secDocs').setAttribute('aria-selected', String(!letters));
-    $('secLetters').setAttribute('aria-selected', String(letters));
-    if (letters && els.letters.contentWindow) { try { els.letters.contentWindow.focus(); } catch (e) { /* khung con chưa sẵn sàng */ } }
-  }
   function $(id) { return document.getElementById(id); }
-  // Hỏi danh mục phân hệ (đã lọc theo quyền vào phân hệ, cùng nguồn với web): có Văn thư đang hoạt động thì hiện thẻ "Công văn". Lỗi mạng: không hiện, thử lại lần mở sau.
-  function checkLetters() {
-    fetch('/api/platform/v1/modules/catalog', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); }).then(function (payload) {
-      var modules = (payload && payload.modules) || [];
-      var on = modules.some(function (m) { return m && m.key === 'correspondence' && m.entitlementStatus === 'active'; });
-      els.sections.hidden = !on;
-      if (!on && document.body.classList.contains('on-letters')) showSection('docs');
-    }).catch(function () { /* không rõ quyền: giữ thẻ ẩn */ });
-  }
   function hasFiles(ev) { var t = ev.dataTransfer && ev.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t, 'Files') >= 0; }
 
   function render() { renderBar(); renderCmd(); renderTree(); renderNote(); renderList(); renderStatus(); }
@@ -663,7 +628,7 @@
     els.body.appendChild(el('div', { class: 'full', text: text }));
   }
   function start() {
-    build(); renderBar(); renderStatus(); checkLetters();
+    build(); renderBar(); renderStatus();
     els.body.innerHTML = ''; els.body.appendChild(el('div', { class: 'full', text: 'Đang tải…' }));
     post({ type: 'ready' });
     Promise.all([
