@@ -1998,6 +1998,12 @@ export interface HrmEmployeeSalaryProfile {
   readonly status: HrmEmployeeSalaryStatus;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** Chỉ trả cho người xem lương của nhân viên khác (không trả khi nhân viên tự xem). */
+  readonly createdBy?: string | null;
+  readonly cancelledAt?: string | null;
+  readonly cancelReason?: string | null;
+  /** Hồ sơ sinh ra từ quyết định nhân sự (nếu có). */
+  readonly sourceDecisionId?: string | null;
 }
 
 export interface CreateEmployeeSalaryProfileRequest {
