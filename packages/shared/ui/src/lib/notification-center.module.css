@@ -288,6 +288,7 @@
 .preferences { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0.4rem 1.15rem 2rem; border-top: 1px solid var(--ept-neutral-200, #e2e8f0); }
 .preferencesIntro { padding: 0.8rem 0 0.9rem; }
 .preferencesIntro h3 { margin: 0; font-size: var(--fs-body, 14px); }
+.preferencesIntro p strong { color: var(--ept-neutral-700, #334155); font-weight: 600; }
 .preferencesIntro p { margin: 0.4rem 0 0; color: var(--ept-neutral-500, #64748b); font-size: var(--fs-caption, 12px); line-height: 1.5; }
 .preferenceModule { margin-top: 0.4rem; border-top: 2px solid var(--ept-neutral-200, #e2e8f0); }
 .preferenceModuleHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.9rem; padding: 0.75rem 0 0.2rem; }
@@ -295,8 +296,9 @@
 .preferenceModuleHead label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--ept-neutral-700, #334155); font-size: var(--fs-small, 13px); font-weight: 600; white-space: nowrap; }
 .preferenceModuleHead input { accent-color: var(--ept-info-500, #2563eb); }
 .preferenceMuted { margin: 0 0 0.3rem; color: var(--ept-warning-700, #b45309); font-size: var(--fs-caption, 12px); line-height: 1.45; }
-.preferenceRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.9rem; padding: 0.8rem 0; border-top: 1px solid var(--ept-neutral-100, #eef2f7); }
-.preferenceRow div { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
+/* Tên loại + mô tả trên cả hàng, hai ô chọn nằm dưới (nhãn dài tiếng Việt, khung thông báo hẹp). */
+.preferenceRow { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 0.5rem 1.2rem; padding: 0.8rem 0; border-top: 1px solid var(--ept-neutral-100, #eef2f7); }
+.preferenceRow div { grid-column: 1 / -1; display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
 .preferenceRow strong { font-size: var(--fs-small, 13px); overflow-wrap: anywhere; }
 .preferenceRow span { color: var(--ept-neutral-500, #64748b); font-size: var(--fs-caption, 12px); }
 .preferenceRow label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--ept-neutral-600, #475569); font-size: var(--fs-caption, 12px); font-weight: 600; }
