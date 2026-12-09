@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChatAttachmentView, ChatMessageView, ChatReaction } from '@enterprise-platform/contracts-chat';
-import { sendRealtime, toast, useRealtimeEvent, type DraggedDocument } from '@enterprise-platform/shared-ui';
+import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus, type DraggedDocument } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowLeft, ExternalLink, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChatApiError } from './chat-api';
@@ -23,6 +23,7 @@ import { ThreadSearch, type SearchPage } from './thread-search';
 import { WorkMessageAttachments } from './work-attachments';
 import { attachmentIdsOf, mergeWork, toThreadMessage, withReader, workDeliveryStatus } from './work-chat-adapter';
 import { workChatApi } from './work-chat-api';
+import { isChatHostQuiet } from './desktop-notify';
 import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile, workAttachmentInfo } from './work-chat-attachments';
 import { workReminderAdapter } from './work-chat-reminders-api';
 import { forwardWorkMessage } from './work-forward';
@@ -214,6 +215,20 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     clearTimeout(timer.current);
     void loadLatest();
   }, [loadLatest, open]);
+
+  // Dự phòng khi tín hiệu realtime không tới (chưa nối được / rớt, hoặc rớt âm thầm trong cửa sổ trợ lý nhúng): hỏi lại tin mới của công
+  // việc đang mở, nếu không tin mới chỉ hiện sau khi bấm lại. Chưa có kết nối: 5 giây một lần; có kết nối: 20 giây một lần trong
+  // trợ lý (trang im lặng), ngoài ra không hỏi.
+  const realtimeConnected = useRealtimeStatus();
+  useEffect(() => {
+    if (!open) return undefined;
+    const interval = realtimeConnected ? (isChatHostQuiet() ? 20_000 : 0) : 5_000;
+    if (interval === 0) return undefined;
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible') void loadLatest();
+    }, interval);
+    return () => clearInterval(poll);
+  }, [open, realtimeConnected, loadLatest]);
 
   // Người khác đang gõ ở công việc này.
   useRealtimeEvent('workspace.chat.typing', (event) => {
