@@ -81,6 +81,7 @@ pub fn tab_key(tab: crate::panel::Tab) -> &'static str {
         Tab::Projects => "projects",
         Tab::Procedures => "procedures",
         Tab::Social => "social",
+        Tab::Correspondence => "correspondence",
     }
 }
 
@@ -289,7 +290,7 @@ mod tests {
         // Người dùng đưa Tài liệu lên đầu, ẩn Trợ lý AI và một mã rác: lưu đã làm sạch (đủ mười một khu), đọc lại đúng.
         let mut settings = Settings::default();
         settings.set_nav(&["documents".to_owned(), "bogus".to_owned(), "internal".to_owned()], &["assistant".to_owned(), "nope".to_owned()]);
-        assert_eq!(settings.nav_order.len(), 11);
+        assert_eq!(settings.nav_order.len(), 12);
         assert_eq!(settings.nav_order[0], "documents");
         assert_eq!(settings.nav_hidden, vec!["assistant".to_owned()]);
         settings.save(&path).unwrap();

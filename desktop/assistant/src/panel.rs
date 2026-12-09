@@ -50,10 +50,12 @@ pub enum Tab {
     Procedures,
     /// Mạng nội bộ (trang web nhúng `chat::SOCIAL_PAGE`): bảng tin, nhóm, bài viết. Chỉ hiện khi người dùng có phân hệ này.
     Social,
+    /// Văn thư (trang web nhúng `chat::CORRESPONDENCE_PAGE`): công văn đến/đi, việc cần xử lý, kho lưu trữ. Chỉ hiện khi người dùng có phân hệ này.
+    Correspondence,
 }
 
 /// Mọi khu theo thứ tự mặc định của thanh điều hướng trái (người dùng đổi được: `crate::nav`). Trợ lý AI LUÔN ở cuối (`crate::nav::resolve` ép lại).
-pub const ALL_TABS: [Tab; 11] = [
+pub const ALL_TABS: [Tab; 12] = [
     Tab::Notification,
     Tab::Internal,
     Tab::Work,
@@ -63,6 +65,7 @@ pub const ALL_TABS: [Tab; 11] = [
     Tab::Meetings,
     Tab::Requests,
     Tab::Documents,
+    Tab::Correspondence,
     Tab::Social,
     Tab::Assistant,
 ];
@@ -81,6 +84,7 @@ impl Tab {
             "projects" => Some(Tab::Projects),
             "procedures" => Some(Tab::Procedures),
             "social" => Some(Tab::Social),
+            "correspondence" => Some(Tab::Correspondence),
             _ => None,
         }
     }
@@ -91,18 +95,18 @@ impl Tab {
             Tab::Internal => Some(ChatTab::Internal),
             Tab::Work => Some(ChatTab::Work),
             Tab::Assistant => Some(ChatTab::Assistant),
-            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social => None,
+            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence => None,
         }
     }
 
-    /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ.
+    /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư.
     pub fn is_tool(self) -> bool {
-        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social)
+        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence)
     }
 
-    /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ. Đường dẫn ở `chat::module_page`.
+    /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ, Văn thư. Đường dẫn ở `chat::module_page`.
     pub fn is_module(self) -> bool {
-        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social)
+        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -205,6 +209,8 @@ pub struct Panel {
     pub projects: bool,
     pub procedures: bool,
     pub social: bool,
+    /// Người này có phân hệ Văn thư (script chèn báo): hiện khu "Văn thư".
+    pub correspondence: bool,
 }
 
 impl Default for Panel {
@@ -224,6 +230,7 @@ impl Default for Panel {
             projects: false,
             procedures: false,
             social: false,
+            correspondence: false,
         }
     }
 }
@@ -312,6 +319,7 @@ impl Panel {
             Tab::Projects => self.projects,
             Tab::Procedures => self.procedures,
             Tab::Social => self.social,
+            Tab::Correspondence => self.correspondence,
         }
     }
 
@@ -330,6 +338,7 @@ impl Panel {
             Tab::Projects => self.projects,
             Tab::Procedures => self.procedures,
             Tab::Social => self.social,
+            Tab::Correspondence => self.correspondence,
             _ => false,
         };
         allowed && !self.settings_open && !self.modal && *chat == ChatView::Ready
@@ -401,6 +410,7 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 "projects": panel.projects,
                 "procedures": panel.procedures,
                 "social": panel.social,
+                "correspondence": panel.correspondence,
                 "version": version,
             }),
         );
@@ -485,7 +495,7 @@ mod tests {
     #[test]
     fn khu_du_an_quy_trinh_mang_noi_bo_hien_theo_quyen_va_la_khu_web() {
         let mut panel = Panel::default();
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence] {
             assert!(tab.is_tool() && tab.is_module() && tab.chat().is_none(), "{tab:?}");
             let effect = panel.handle(PanelEvent::SelectTab(tab));
             assert_eq!(effect.need_tool, Some(tab), "{tab:?}: cần tạo WebView khu");
@@ -499,9 +509,10 @@ mod tests {
         assert!(!panel.tool_shown(&ChatView::Ready), "Dự án không dùng chung cờ với Quy trình");
         panel.projects = true;
         panel.social = true;
+        panel.correspondence = true;
         let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
-        assert_eq!((&value["panel"]["projects"], &value["panel"]["procedures"], &value["panel"]["social"]), (&true.into(), &true.into(), &true.into()));
-        for key in ["projects", "procedures", "social"] {
+        assert_eq!((&value["panel"]["projects"], &value["panel"]["procedures"], &value["panel"]["social"], &value["panel"]["correspondence"]), (&true.into(), &true.into(), &true.into(), &true.into()));
+        for key in ["projects", "procedures", "social", "correspondence"] {
             assert!(Tab::parse(key).is_some_and(|tab| tab.is_module()), "{key}");
         }
         assert!(!Tab::Calendar.is_module() && !Tab::Assistant.is_module());

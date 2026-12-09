@@ -58,12 +58,14 @@ pub enum Remote {
     Projects,
     Procedures,
     Social,
+    /// Khu Văn thư của khung: cả phân hệ web nhúng `chat::CORRESPONDENCE_PAGE`.
+    Correspondence,
 }
 
 impl Remote {
-    /// Khu của khung là TRANG WEB nhúng cùng gốc ERP (không phải trang của app): Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ. Hết phiên thì xin phiên mới như khung chat.
+    /// Khu của khung là TRANG WEB nhúng cùng gốc ERP (không phải trang của app): Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư. Hết phiên thì xin phiên mới như khung chat.
     pub fn is_web_tool(self) -> bool {
-        matches!(self, Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social)
+        matches!(self, Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence)
     }
 }
 

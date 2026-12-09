@@ -404,8 +404,8 @@
     { id: 'notification', full: 'Thông báo', short: 'Thông báo', category: 'notification', icon: 'bell' },
     { id: 'internal', full: 'Chat nội bộ', short: 'Nội bộ', category: 'chat', icon: 'chat' },
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
-    // Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Mạng nội bộ: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.projects` /
-    // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
+    // Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Mạng nội bộ, Văn thư: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.projects` /
+    // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `correspondence` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
     // "Menu bên trái" (`state.navOrder` / `state.navHidden`, xem `navList`).
     { id: 'projects', full: 'Dự án', short: 'Dự án', category: null, icon: 'folderKanban', flag: 'projects', detach: true },
     { id: 'procedures', full: 'Quy trình', short: 'Quy trình', category: null, icon: 'workflow', flag: 'procedures', detach: true },
@@ -413,6 +413,7 @@
     { id: 'meetings', full: 'Họp bằng link', short: 'Họp', category: null, icon: 'video', flag: 'meetings', detach: true },
     { id: 'requests', full: 'Đơn từ', short: 'Đơn từ', category: null, icon: 'fileText', flag: 'requests', detach: true },
     { id: 'documents', full: 'Tài liệu', short: 'Tài liệu', category: null, icon: 'folder', flag: 'documents', detach: true },
+    { id: 'correspondence', full: 'Văn thư', short: 'Văn thư', category: null, icon: 'stamp', flag: 'correspondence', detach: true },
     { id: 'social', full: 'Mạng nội bộ', short: 'Bảng tin', category: null, icon: 'newspaper', flag: 'social', detach: true },
     { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot', flag: 'assistant' }
   ];
@@ -1639,8 +1640,8 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true, projects: true, procedures: true, social: true },
-      navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'social', 'assistant'], navHidden: [],
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true, projects: true, procedures: true, social: true, correspondence: true },
+      navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'correspondence', 'social', 'assistant'], navHidden: [],
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },

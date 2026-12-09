@@ -73,7 +73,7 @@ fn initialization_script(kind: Remote) -> String {
         }
         Remote::Work(_) | Remote::Case => script.push_str(NAS_DROP),
         // Lịch / Đơn từ: trang web nhúng; không cần script riêng (kéo thả tệp Kho NAS chỉ ở chat, họp, công việc).
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social => {}
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence => {}
         // Cửa sổ riêng (kéo icon Tài liệu / Họp ra): cùng giao diện với khu trong khung; mỗi script tự kiểm địa chỉ nên chèn cả hai là vô hại.
         Remote::Page(_) => {
             script.push_str(EXPLORER);
@@ -174,7 +174,7 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         .with_navigation_handler(move |url| {
             // Khung xử lý: ở lại khung khi đi tới trang phân hệ/lịch cùng gốc (trang ở chế độ nhúng).
             let decision = match kind {
-                Remote::Case | Remote::Page(_) | Remote::Docs | Remote::Meet | Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social => {
+                Remote::Case | Remote::Page(_) | Remote::Docs | Remote::Meet | Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence => {
                     page_navigation(&nav_base, &url)
                 }
                 // Cửa sổ họp: ở lại trang `/meet/<mã>`; trang ERP khác / địa chỉ ngoài đi qua luật chung (trình duyệt), không nạp vào cửa sổ họp.

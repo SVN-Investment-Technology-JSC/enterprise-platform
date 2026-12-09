@@ -62,6 +62,7 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
         return match tab {
             crate::panel::Tab::Projects => ("Dự án", "Dự án & Công việc"),
             crate::panel::Tab::Procedures => ("Quy trình", "Hồ sơ & Quy trình"),
+            crate::panel::Tab::Correspondence => ("Văn thư", "Công văn đến & đi"),
             _ => ("Mạng nội bộ", "Bảng tin & Nhóm"),
         };
     }

@@ -221,7 +221,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence => DragPeer::Chat,
     }
 }
 
@@ -982,10 +982,11 @@ impl App {
                     // Lịch / Đơn từ: khoá cửa sổ là đường dẫn trang web nhúng (cửa sổ riêng nạp thẳng trang đó).
                     Tab::Calendar if self.panel.calendar => Some(erp_assistant::chat::CALENDAR_PAGE),
                     Tab::Requests if self.panel.requests => Some(erp_assistant::chat::REQUESTS_PAGE),
-                    // Dự án / Quy trình / Mạng nội bộ: cả phân hệ web nhúng (có dải tab chuyển màn) trong cửa sổ riêng.
+                    // Dự án / Quy trình / Mạng nội bộ / Văn thư: cả phân hệ web nhúng (có dải tab chuyển màn) trong cửa sổ riêng.
                     Tab::Projects if self.panel.projects => erp_assistant::chat::module_page(tab),
                     Tab::Procedures if self.panel.procedures => erp_assistant::chat::module_page(tab),
                     Tab::Social if self.panel.social => erp_assistant::chat::module_page(tab),
+                    Tab::Correspondence if self.panel.correspondence => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1234,12 +1235,13 @@ impl App {
                         self.refresh();
                         return;
                     }
-                    // Dự án & Công việc / Quy trình / Mạng nội bộ: người này có phân hệ hay không (mất quyền khi đang ở khu đó thì về Chat nội bộ).
+                    // Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư: người này có phân hệ hay không (mất quyền khi đang ở khu đó thì về Chat nội bộ).
                     BridgeMessage::Module { tab, available } => {
                         let (tab, available) = (*tab, *available);
                         match tab {
                             Tab::Projects => self.panel.projects = available,
                             Tab::Procedures => self.panel.procedures = available,
+                            Tab::Correspondence => self.panel.correspondence = available,
                             _ => self.panel.social = available,
                         }
                         if !available && self.panel.tab == tab {

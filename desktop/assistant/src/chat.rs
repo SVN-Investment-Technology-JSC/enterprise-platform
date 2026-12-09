@@ -374,7 +374,7 @@ pub enum BridgeMessage {
     Calendar { available: bool },
     /// Người này có phân hệ Nhân sự (đơn từ) hay không (`{type:'requests', available}`, do `ui/chat-inject.js` gửi): app hiện/ẩn khu "Đơn từ".
     Requests { available: bool },
-    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ hay không (`{type:'projects'|'procedures'|'social', available}`, do `ui/chat-inject.js` gửi):
+    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư hay không (`{type:'projects'|'procedures'|'social'|'correspondence', available}`, do `ui/chat-inject.js` gửi):
     /// app hiện/ẩn khu tương ứng (`tab` luôn là một khu `Tab::is_module`).
     Module { tab: crate::panel::Tab, available: bool },
     /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
@@ -461,7 +461,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
         "meetings" => BridgeMessage::Meetings { available: object.get("available")?.as_bool()? },
         "calendar" => BridgeMessage::Calendar { available: object.get("available")?.as_bool()? },
         "requests" => BridgeMessage::Requests { available: object.get("available")?.as_bool()? },
-        kind @ ("projects" | "procedures" | "social") => {
+        kind @ ("projects" | "procedures" | "social" | "correspondence") => {
             BridgeMessage::Module { tab: crate::panel::Tab::parse(kind)?, available: object.get("available")?.as_bool()? }
         }
         "work-detail" => BridgeMessage::WorkDetail {
@@ -554,6 +554,8 @@ pub const REQUESTS_PAGE: &str = "/modules/hrm/desktop/don-tu?embed=1";
 pub const PROJECTS_PAGE: &str = "/modules/workspace?desktop=1&tabs=1";
 pub const PROCEDURES_PAGE: &str = "/modules/procedure?desktop=1&tabs=1";
 pub const SOCIAL_PAGE: &str = "/modules/social?desktop=1&tabs=1";
+/// - Văn thư: cả phân hệ Văn thư (công văn đến/đi, kho lưu trữ, báo cáo); khác với thẻ "Công văn" trong khu Tài liệu (`LETTERS_PAGE`).
+pub const CORRESPONDENCE_PAGE: &str = "/modules/correspondence?desktop=1&tabs=1";
 
 /// Trang nhúng của khu phân hệ (`Tab::is_module`); khu khác `None`.
 pub fn module_page(tab: crate::panel::Tab) -> Option<&'static str> {
@@ -562,11 +564,12 @@ pub fn module_page(tab: crate::panel::Tab) -> Option<&'static str> {
         Tab::Projects => Some(PROJECTS_PAGE),
         Tab::Procedures => Some(PROCEDURES_PAGE),
         Tab::Social => Some(SOCIAL_PAGE),
+        Tab::Correspondence => Some(CORRESPONDENCE_PAGE),
         _ => None,
     }
 }
 
-/// Khu phân hệ ứng với một đường dẫn trang nhúng (đúng một trong ba trang trên, bỏ truy vấn/neo): dùng đặt tiêu đề cửa sổ riêng.
+/// Khu phân hệ ứng với một đường dẫn trang nhúng (đúng một trong bốn trang trên, bỏ truy vấn/neo): dùng đặt tiêu đề cửa sổ riêng.
 pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
     use crate::panel::Tab;
     let key = |page: &str| page.split(['?', '#']).next().unwrap_or(page).to_owned();
@@ -577,7 +580,7 @@ pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
         return None;
     }
     let bare = bare.trim_end_matches('/');
-    [Tab::Projects, Tab::Procedures, Tab::Social].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
+    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
 }
 /// - Công văn: xem và xử lý công văn đi/đến của Văn thư; nằm TRONG khu Tài liệu (thẻ "Công văn" của `ui/explorer.js`, khung con `iframe`).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
@@ -1210,6 +1213,7 @@ mod tests {
         assert_eq!(parse_bridge(r#"{"type":"procedures","available":false}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Procedures, available: false }));
         assert_eq!(parse_bridge(r#"{"type":"social","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Social, available: true }));
         assert_eq!(parse_bridge(r#"{"type":"social"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"correspondence","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Correspondence, available: true }));
         assert_eq!(parse_bridge(r#"{"type":"social","available":"yes"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"calendar"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"requests","available":"yes"}"#), None);
@@ -1360,6 +1364,7 @@ mod module_tabs_tests {
         assert_eq!(module_page(Tab::Projects), Some("/modules/workspace?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Procedures), Some("/modules/procedure?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Social), Some("/modules/social?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Correspondence), Some("/modules/correspondence?desktop=1&tabs=1"));
         for tab in crate::panel::ALL_TABS {
             assert_eq!(module_page(tab).is_some(), tab.is_module(), "{tab:?}");
             assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests), "{tab:?}");
@@ -1370,7 +1375,7 @@ mod module_tabs_tests {
     fn trang_phan_he_o_lai_trong_khung_va_mo_duoc_o_cua_so_rieng() {
         use crate::chat::Navigation;
         use crate::route::page_navigation;
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence] {
             let page = module_page(tab).unwrap();
             let url = crate::workwin::page_url(BASE, page).expect("địa chỉ hợp lệ");
             assert_eq!(page_navigation(BASE, &url), Navigation::Allow, "{tab:?}: điều hướng trong phân hệ ở lại khung");
@@ -1389,12 +1394,13 @@ mod module_tabs_tests {
         assert_eq!(crate::workwin::titles(PROJECTS_PAGE), ("Dự án", "Dự án & Công việc"));
         assert_eq!(crate::workwin::titles(PROCEDURES_PAGE), ("Quy trình", "Hồ sơ & Quy trình"));
         assert_eq!(crate::workwin::titles(SOCIAL_PAGE), ("Mạng nội bộ", "Bảng tin & Nhóm"));
+        assert_eq!(crate::workwin::titles(CORRESPONDENCE_PAGE), ("Văn thư", "Công văn đến & đi"));
     }
 
     #[test]
-    fn script_chen_bao_du_ba_khu_phan_he() {
+    fn script_chen_bao_du_cac_khu_phan_he() {
         let inject = include_str!("../ui/chat-inject.js");
-        for line in ["report('projects', has('workspace'))", "report('procedures', has('procedure-engine'))", "report('social', has('social'))"] {
+        for line in ["report('projects', has('workspace'))", "report('procedures', has('procedure-engine'))", "report('social', has('social'))", "report('correspondence', has('correspondence'))"] {
             assert!(inject.contains(line), "chat-inject.js thiếu: {line}");
         }
     }
