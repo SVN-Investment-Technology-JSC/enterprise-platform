@@ -488,7 +488,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 - API chỉ có ở bản mới (bo góc DWM của Win11...) gọi động, lỗi thì bỏ qua. Cửa sổ trong suốt không dùng được (RDP/VM/driver cũ) →
   biểu tượng nền đặc cắt tròn, vẫn kéo thả và luôn trên. DPI PerMonitorV2 qua manifest nhúng.
 - **Giới hạn đã biết (rà 2026-12-09):**
-  - Chỉ build x64. Windows 10 32-bit không chạy được (Windows ARM chạy qua giả lập x64). Trước khi phát cho nhân viên: kiểm máy 32-bit (`systeminfo`, System Type).
+  - Chỉ build x64 (64-bit), đã chốt 2026-12-09: không làm bản 32-bit. Windows 10 32-bit không chạy được (Windows ARM chạy qua giả lập x64).
   - Tệp .exe CHƯA ký số: Windows 10 và Windows 11 thường chỉ hiện SmartScreen, nhưng Windows 11 bật **Smart App Control** (chế độ On) chặn hẳn, cả
     bản tự cập nhật. Cách xử lý: ký số (chứng chỉ OV/EV hoặc Azure Trusted Signing) hoặc IT kiểm trạng thái Smart App Control trước khi phát.
   - Toast hết giờ popup bị Windows cất vào Trung tâm thông báo, mà bấm từ đó không tới được app (chưa đăng ký bộ kích hoạt COM). App dọn các toast của mình
