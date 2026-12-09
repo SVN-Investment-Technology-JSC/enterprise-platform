@@ -8,6 +8,7 @@ import { useHrmPermissions } from '../hrm-permissions';
 import { SortableTable, type SortableColumn } from './my-leave/sortable-table';
 import { SalaryHistoryPanel } from './salary-history-panel';
 import { InfoNote, StatusPill, type PillTone } from './settings-kit';
+import { EmployeePayPolicySection } from './pay-policy/pay-policy-preview';
 
 export const PAYROLL_RUN_STATUS: Record<string, { label: string; tone: PillTone }> = {
   DRAFT: { label: 'Đang tính', tone: 'slate' },
@@ -177,7 +178,8 @@ const itemColumns: SortableColumn<HrmEmployeePayrollItem & { key: string }>[] = 
  * tiết ở Tiền lương → Mức lương nhân viên. Mục hiện theo quyền (máy chủ kiểm lại):
  * - Mức lương (hrm.salary.read / .read.unit; đổi và huỷ cần hrm.salary.manage, chỉ khi `manage`);
  * - Bảng lương theo tháng và Thưởng, phát sinh (hrm.payroll.read: mọi trạng thái; hrm.payroll.read.unit: thuộc cấp, đã chốt);
- * - Chính sách đang áp dụng: chỗ để phần chính sách lương cắm vào (`policySlot`).
+ * - Chính sách đang áp dụng: các khoản của tháng chọn và nguồn ưu tiên (hrm.payroll.policy.read, hrm.salary.read / .read.unit;
+ *   máy chủ kiểm phạm vi, 403 thì ẩn); `policySlot` thay phần này khi cần.
  * `bonusSlot` thay phần thưởng, phát sinh khi có màn nhập khoản phát sinh theo kỳ.
  */
 export function EmployeeSalaryRecord({
@@ -312,14 +314,12 @@ export function EmployeeSalaryRecord({
         </Section>
       ) : null}
 
-      {policySlot || canPolicy ? (
+      {policySlot ? (
         <Section icon={Landmark} title="Chính sách lương đang áp dụng">
-          {policySlot ?? (
-            <InfoNote>
-              Chưa có chính sách lương riêng; lương đang tính theo công thức chung ở Tiền lương → Thiết lập.
-            </InfoNote>
-          )}
+          {policySlot}
         </Section>
+      ) : canPolicy || canSalary ? (
+        <EmployeePayPolicySection employeeId={employeeId} />
       ) : null}
     </div>
   );

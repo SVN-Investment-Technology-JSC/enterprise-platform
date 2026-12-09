@@ -422,3 +422,83 @@ export const HRM_PAY_POLICY_TEMPLATE_SUGGESTION: Omit<CreateHrmPayPolicyTemplate
   ],
   assignCompany: true,
 };
+
+// ---- Diễn giải (dùng chung cho API và giao diện) ----
+
+const vnNumber = (n: number) => new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(n);
+const vnd = (value: unknown) => {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? `${vnNumber(n)} đ` : '… đ';
+};
+const num = (value: unknown) => {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? vnNumber(n) : '…';
+};
+const present = (value: unknown) => value !== undefined && value !== null && value !== '';
+const MONTHLY_NOTE = 'tính một lần cho cả kỳ theo dòng hiệu lực ngày cuối kỳ';
+
+/**
+ * Một câu tiếng Việt mô tả cách tính của dòng, ví dụ "500.000 đ × số công hưởng lương".
+ * `itemName` trả tên khoản theo id (để gọi tên khoản làm cơ sở tỷ lệ). Thông số còn trống hiện "…".
+ */
+export function explainHrmPayPolicyLine(
+  line: Pick<HrmPayPolicyLine, 'method' | 'params'>,
+  itemName?: (payItemId: string) => string | undefined,
+): string {
+  const p = (line.params ?? {}) as Record<string, unknown>;
+  const worked = 'công hưởng lương / công chuẩn';
+  switch (line.method) {
+    case 'NONE':
+      return 'Không áp dụng';
+    case 'SALARY_PROFILE':
+      return p['prorate'] === 'NONE' ? 'Mức lương hồ sơ, trả đủ tháng' : `Mức lương hồ sơ × ${worked}`;
+    case 'FIXED_MONTHLY':
+      return p['prorate'] === 'WORKED' ? `${vnd(p['amount'])}/tháng × ${worked}` : `${vnd(p['amount'])}/tháng`;
+    case 'PER_WORKDAY':
+      return `${vnd(p['amount'])} × số công hưởng lương`;
+    case 'PER_HOUR':
+      return `${vnd(p['amount'])} × số giờ ${p['basis'] === 'ACTUAL' ? 'làm thực tế' : 'hưởng lương'}`;
+    case 'PERCENT': {
+      const base =
+        p['base'] === 'BASE_SALARY' || !present(p['base'])
+          ? 'mức lương hồ sơ'
+          : `khoản "${itemName?.(String(p['base'])) ?? 'đã xoá'}"`;
+      return `${num(p['percent'])}% × ${base}`;
+    }
+    case 'ATTENDANCE_RULE': {
+      const conditions = [
+        present(p['maxLateTimes']) ? `đi muộn không quá ${num(p['maxLateTimes'])} lần` : null,
+        present(p['maxLateMinutes']) ? `tổng phút đi muộn không quá ${num(p['maxLateMinutes'])}` : null,
+        present(p['maxUnpaidLeaveDays']) ? `nghỉ không lương không quá ${num(p['maxUnpaidLeaveDays'])} ngày` : null,
+        present(p['minWorkdays']) ? `đủ ít nhất ${num(p['minWorkdays'])} công` : null,
+      ].filter(Boolean);
+      const amount = p['prorate'] === 'WORKED' ? `${vnd(p['amount'])} × ${worked}` : vnd(p['amount']);
+      return conditions.length ? `${amount} nếu ${conditions.join(', ')}; không đạt thì 0` : `${amount} (chọn ít nhất một điều kiện)`;
+    }
+    case 'KPI':
+      return `${vnd(p['amount'])} × %KPI của kỳ (thiếu %KPI thì báo lỗi)`;
+    case 'ACTUAL_INPUT':
+      return p['required'] ? 'Số tiền nhập mỗi kỳ (bắt buộc nhập)' : 'Số tiền nhập mỗi kỳ (không nhập thì tính 0)';
+    case 'OT_PAY':
+      return p['hourly'] === 'FIXED'
+        ? `${vnd(p['hourlyAmount'])}/giờ × giờ tăng ca đã nhân hệ số`
+        : 'Lương hồ sơ / giờ chuẩn kỳ × giờ tăng ca đã nhân hệ số';
+    case 'INSURANCE': {
+      const base = p['base'] === 'FIXED' ? vnd(p['baseAmount']) : 'mức lương hồ sơ';
+      const cap = present(p['cap']) ? ` (mức đóng tối đa ${vnd(p['cap'])})` : '';
+      return `${num(p['percent'])}% × ${base}${cap}; ${MONTHLY_NOTE}`;
+    }
+    case 'PIT_PROGRESSIVE': {
+      const brackets = Array.isArray(p['brackets']) ? (p['brackets'] as unknown[]) : [];
+      return `Lũy tiến ${brackets.length} bậc trên thu nhập tính thuế (giảm trừ bản thân ${vnd(p['personalDeduction'])}, mỗi người phụ thuộc ${vnd(p['dependentDeduction'])}); ${MONTHLY_NOTE}`;
+    }
+  }
+  return HRM_PAY_POLICY_METHOD_LABELS[line.method] ?? String(line.method);
+}
+
+/** Lựa chọn đối tượng cho phân công: đơn vị, chức vụ (Core, chỉ đọc) và nhân viên. */
+export interface HrmPayPolicyScopeOptions {
+  readonly units: readonly { readonly id: string; readonly name: string; readonly parentName: string | null }[];
+  readonly positions: readonly { readonly id: string; readonly name: string; readonly unitName: string | null }[];
+  readonly employees: readonly { readonly id: string; readonly code: string; readonly name: string; readonly unitName: string | null }[];
+}

@@ -258,6 +258,16 @@ const PAGES: readonly PageItem[] = [
     permissions: ['hrm.salary.read', 'hrm.salary.read.unit'],
   },
   {
+    id: 'pay_policies',
+    slot: 'sidebar.hrm.payroll',
+    label: 'Chính sách lương',
+    href: '/payroll?view=policies',
+    group: 'Trang',
+    keywords: 'Khoản lương, phụ cấp, chuyên cần, bảo hiểm, thuế TNCN, áp dụng cho nhóm, phòng ban',
+    icon: TrendingUp,
+    permissions: ['hrm.payroll.policy.read', 'hrm.payroll.policy.manage'],
+  },
+  {
     id: 'advances',
     slot: 'sidebar.hrm.payroll',
     label: 'Tạm ứng và thu hồi',

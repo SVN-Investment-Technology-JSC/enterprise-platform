@@ -47,6 +47,7 @@ const TimeSettingsScreen = lazyScreen(() => import('./time-settings-screen'));
 const PayrollScreen = lazyScreen(() => import('./payroll-screen'));
 const SalaryOverviewScreen = lazyScreen(() => import('./salary-overview-screen'));
 const AdvancesScreen = lazyScreen(() => import('./advances-screen'));
+const PayPoliciesScreen = lazyScreen(() => import('./pay-policies-screen'));
 const PayrollSetupScreen = lazyScreen(() => import('./payroll-setup-screen'));
 const MySalaryScreen = lazyScreen(() => import('./my-salary-screen'));
 const LeaveSettingsScreen = lazyScreen(() => import('./leave-settings-screen'));
@@ -80,7 +81,13 @@ const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
     'business-trips': BusinessTripReportScreen,
     timesheet: TimesheetReportScreen,
   },
-  '/payroll': { runs: PayrollRunsTab, salaries: SalaryOverviewScreen, advances: AdvancesScreen, setup: PayrollSetupScreen },
+  '/payroll': {
+    runs: PayrollRunsTab,
+    salaries: SalaryOverviewScreen,
+    policies: PayPoliciesScreen,
+    advances: AdvancesScreen,
+    setup: PayrollSetupScreen,
+  },
   '/settings': {
     leave: LeaveSettingsScreen,
     'overtime-comp': OvertimeCompSettingsScreen,
@@ -150,7 +157,7 @@ export function LeaveHub() {
 export const TimekeepingHub = () => <HrmTabHub tabs={tabsOf('/timekeeping')} tabsInHeader />;
 /** Báo cáo: đơn từ, nghỉ phép đã dùng, làm thêm giờ, công tác, bảng chấm công; xuất Excel theo phạm vi và cột tự chọn. */
 export const ReportsHub = () => <HrmTabHub tabs={tabsOf('/reports')} tabsInHeader />;
-/** Tiền lương: bảng lương, mức lương nhân viên, tạm ứng và thiết lập lương ở một chỗ. */
+/** Tiền lương: bảng lương, mức lương nhân viên, chính sách lương, tạm ứng và thiết lập lương ở một chỗ. */
 export const PayrollHub = () => <HrmTabHub tabs={tabsOf('/payroll')} tabsInHeader />;
 /** Trung tâm cấu hình: thanh bên theo nhóm chức năng và trang tổng quan. */
 export const SettingsHub = () => <SettingsCenter screens={SCREENS['/settings']} />;

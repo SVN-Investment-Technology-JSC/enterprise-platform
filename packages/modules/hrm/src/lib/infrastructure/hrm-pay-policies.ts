@@ -27,6 +27,7 @@ import {
   type HrmPayPolicyLine,
   type HrmPayPolicyPreview,
   type HrmPayPolicyPreviewLine,
+  type HrmPayPolicyScopeOptions,
   type HrmPayPolicyScopeType,
   type HrmPayPolicyStatus,
   type HrmPayPolicyTemplateResult,
@@ -269,6 +270,42 @@ export async function listPayrollEmployeeGroups(db: PayDb, tenantId: string): Pr
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
   }));
+}
+
+/**
+ * Lựa chọn đối tượng để phân công: đơn vị và chức vụ trên Core (chỉ đọc), nhân viên đang làm việc.
+ * Dùng quyền chính sách nên người cấu hình không cần quyền xem hồ sơ hay phân ca.
+ */
+export async function listPayPolicyScopeOptions(db: PayDb, tenantId: string): Promise<HrmPayPolicyScopeOptions> {
+  const [nodes, employees] = await Promise.all([
+    db.query(
+      `SELECT n.id, n.name, n.category, p.name AS parent_name
+         FROM core_schema.organization_nodes n
+         LEFT JOIN core_schema.organization_nodes p ON p.id = n.parent_id AND p.deleted_at IS NULL
+        WHERE n.deleted_at IS NULL AND COALESCE(n.status, 'active') = 'active'
+        ORDER BY n.name, n.id`,
+    ),
+    db.query(
+      `SELECT employee_id, employee_code, full_name, department_name FROM hrm_schema.employee_directory
+        WHERE tenant_id=$1 AND deleted_at IS NULL AND COALESCE(employment_status,'') NOT IN ('RESIGNED','TERMINATED')
+        ORDER BY full_name, employee_code`,
+      [tenantId],
+    ),
+  ]);
+  return {
+    units: nodes.rows
+      .filter((row) => row.category !== 'position')
+      .map((row) => ({ id: row.id, name: row.name, parentName: row.parent_name ?? null })),
+    positions: nodes.rows
+      .filter((row) => row.category === 'position')
+      .map((row) => ({ id: row.id, name: row.name, unitName: row.parent_name ?? null })),
+    employees: employees.rows.map((row) => ({
+      id: row.employee_id,
+      code: row.employee_code ?? '',
+      name: row.full_name ?? '',
+      unitName: row.department_name ?? null,
+    })),
+  };
 }
 
 // ---- Khoản lương ----

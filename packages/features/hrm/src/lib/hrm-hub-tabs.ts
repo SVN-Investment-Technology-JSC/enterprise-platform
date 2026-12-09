@@ -66,6 +66,7 @@ export const HRM_HUBS = {
       ],
     },
     { id: 'salaries', label: 'Mức lương nhân viên', permissions: ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage'] },
+    { id: 'policies', label: 'Chính sách lương', permissions: ['hrm.payroll.policy.read', 'hrm.payroll.policy.manage'] },
     { id: 'advances', label: 'Tạm ứng', permissions: ['hrm.advance.read', 'hrm.advance.disburse'] },
     { id: 'setup', label: 'Thiết lập', permissions: ['hrm.payroll.configure', 'hrm.salary.manage'] },
   ],

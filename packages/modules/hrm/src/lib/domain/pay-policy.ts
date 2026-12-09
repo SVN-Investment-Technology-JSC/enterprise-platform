@@ -9,6 +9,7 @@
  * - Chia khoảng ngày thành các đoạn liên tiếp có cùng tập dòng (`splitPaySegments`).
  */
 import {
+  explainHrmPayPolicyLine,
   HRM_PAY_ITEM_CATEGORIES,
   HRM_PAY_POLICY_METHOD_CATEGORY,
   HRM_PAY_POLICY_METHOD_LABELS,
@@ -309,63 +310,9 @@ export function isPayItemCategory(value: unknown): value is HrmPayItemCategory {
 
 // ---- Diễn giải ----
 
-const vnNumber = (n: number) => new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 }).format(n);
-const vnd = (n: unknown) => `${vnNumber(Number(n))} đ`;
-const MONTHLY_NOTE = 'tính một lần cho cả kỳ theo dòng hiệu lực ngày cuối kỳ';
-
-/** Một câu tiếng Việt mô tả cách tính của dòng. `items` dùng để gọi tên khoản làm cơ sở tỷ lệ. */
+/** Một câu tiếng Việt mô tả cách tính của dòng (dùng chung với giao diện, xem contracts). */
 export function explainPayLine(line: HrmPayPolicyLine | PayLine, items?: ReadonlyMap<string, Pick<PayItemDef, 'name'>>): string {
-  const p = (line.params ?? {}) as Record<string, unknown>;
-  const worked = 'công hưởng lương / công chuẩn';
-  switch (line.method) {
-    case 'NONE':
-      return 'Không áp dụng';
-    case 'SALARY_PROFILE':
-      return p['prorate'] === 'NONE' ? 'Mức lương hồ sơ, trả đủ tháng' : `Mức lương hồ sơ × ${worked}`;
-    case 'FIXED_MONTHLY':
-      return p['prorate'] === 'WORKED' ? `${vnd(p['amount'])}/tháng × ${worked}` : `${vnd(p['amount'])}/tháng`;
-    case 'PER_WORKDAY':
-      return `${vnd(p['amount'])} × số công hưởng lương`;
-    case 'PER_HOUR':
-      return `${vnd(p['amount'])} × số giờ ${p['basis'] === 'ACTUAL' ? 'làm thực tế' : 'hưởng lương'}`;
-    case 'PERCENT': {
-      const base =
-        p['base'] === 'BASE_SALARY'
-          ? 'mức lương hồ sơ'
-          : `khoản "${items?.get(String(p['base']))?.name ?? 'đã xoá'}"`;
-      return `${vnNumber(Number(p['percent']))}% × ${base}`;
-    }
-    case 'ATTENDANCE_RULE': {
-      const conditions = [
-        p['maxLateTimes'] != null ? `đi muộn không quá ${vnNumber(Number(p['maxLateTimes']))} lần` : null,
-        p['maxLateMinutes'] != null ? `tổng phút đi muộn không quá ${vnNumber(Number(p['maxLateMinutes']))}` : null,
-        p['maxUnpaidLeaveDays'] != null
-          ? `nghỉ không lương không quá ${vnNumber(Number(p['maxUnpaidLeaveDays']))} ngày`
-          : null,
-        p['minWorkdays'] != null ? `đủ ít nhất ${vnNumber(Number(p['minWorkdays']))} công` : null,
-      ].filter(Boolean);
-      const amount = p['prorate'] === 'WORKED' ? `${vnd(p['amount'])} × ${worked}` : vnd(p['amount']);
-      return `${amount} nếu ${conditions.join(', ')}; không đạt thì 0`;
-    }
-    case 'KPI':
-      return `${vnd(p['amount'])} × %KPI của kỳ (thiếu %KPI thì báo lỗi)`;
-    case 'ACTUAL_INPUT':
-      return p['required'] ? 'Số tiền nhập mỗi kỳ (bắt buộc nhập)' : 'Số tiền nhập mỗi kỳ (không nhập thì tính 0)';
-    case 'OT_PAY':
-      return p['hourly'] === 'FIXED'
-        ? `${vnd(p['hourlyAmount'])}/giờ × giờ tăng ca đã nhân hệ số`
-        : 'Lương hồ sơ / giờ chuẩn kỳ × giờ tăng ca đã nhân hệ số';
-    case 'INSURANCE': {
-      const base = p['base'] === 'FIXED' ? vnd(p['baseAmount']) : 'mức lương hồ sơ';
-      const cap = p['cap'] != null ? ` (mức đóng tối đa ${vnd(p['cap'])})` : '';
-      return `${vnNumber(Number(p['percent']))}% × ${base}${cap}; ${MONTHLY_NOTE}`;
-    }
-    case 'PIT_PROGRESSIVE': {
-      const brackets = Array.isArray(p['brackets']) ? (p['brackets'] as unknown[]) : [];
-      return `Lũy tiến ${brackets.length} bậc trên thu nhập tính thuế (giảm trừ bản thân ${vnd(p['personalDeduction'])}, mỗi người phụ thuộc ${vnd(p['dependentDeduction'])}); ${MONTHLY_NOTE}`;
-    }
-  }
-  return HRM_PAY_POLICY_METHOD_LABELS[line.method] ?? String(line.method);
+  return explainHrmPayPolicyLine(line as HrmPayPolicyLine, (id) => items?.get(id)?.name);
 }
 
 // ---- Gộp theo thứ tự ưu tiên ----

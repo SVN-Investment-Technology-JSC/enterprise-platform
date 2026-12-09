@@ -33,6 +33,7 @@ import {
   listPayItems,
   listPayPolicies,
   listPayPolicyAssignments,
+  listPayPolicyScopeOptions,
   listPayrollEmployeeGroups,
   previewPayPolicy,
   removePayrollEmployeeGroupMember,
@@ -146,6 +147,13 @@ export class HrmPayPolicyController {
   @RequirePermission(READ)
   assignments(@Req() req: Request) {
     return this.read(req, (pool, tenantId) => listPayPolicyAssignments(pool, tenantId));
+  }
+
+  /** Đơn vị, chức vụ, nhân viên để chọn đối tượng phân công. */
+  @Get('pay-policy-scope-options')
+  @RequirePermission(READ)
+  scopeOptions(@Req() req: Request) {
+    return this.read(req, (pool, tenantId) => listPayPolicyScopeOptions(pool, tenantId));
   }
 
   @Post('pay-policy-assignments')

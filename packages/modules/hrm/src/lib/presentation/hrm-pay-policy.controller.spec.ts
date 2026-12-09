@@ -52,6 +52,7 @@ const reads: Record<string, (c: HrmPayPolicyController) => Promise<unknown>> = {
   'GET pay-policies/:id': (c) => c.policy(req, 'p1'),
   'GET pay-policy-assignments': (c) => c.assignments(req),
   'GET payroll-employee-groups': (c) => c.groups(req),
+  'GET pay-policy-scope-options': (c) => c.scopeOptions(req),
 };
 const writes: Record<string, (c: HrmPayPolicyController) => Promise<unknown>> = {
   'POST pay-items': (c) => c.createItem(req, {} as never),
@@ -87,7 +88,7 @@ describe('HrmPayPolicyController: phân quyền', () => {
     expect(Object.keys(declared)).toHaveLength(Object.keys(reads).length + Object.keys(writes).length + 1);
     for (const [key, permission] of Object.entries(declared)) {
       if (key === 'preview') expect(permission).toBe('hrm.read');
-      else if (['items', 'policies', 'policy', 'assignments', 'groups'].includes(key))
+      else if (['items', 'policies', 'policy', 'assignments', 'groups', 'scopeOptions'].includes(key))
         expect(permission).toBe('hrm.payroll.policy.read');
       else expect(permission).toBe('hrm.payroll.policy.manage');
     }

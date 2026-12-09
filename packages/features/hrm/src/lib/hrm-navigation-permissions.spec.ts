@@ -59,7 +59,7 @@ describe('HRM sidebar visibility per sample role', () => {
   it('C&B có mọi thứ về lương ở mục Tiền lương (trừ tạm ứng), không còn phải vào Cấu hình', () => {
     const actions = actionsOf('comp-ben');
     expect(visibleTabs(actions, '/employees')).toContain('employees');
-    expect(visibleTabs(actions, '/payroll')).toEqual(['runs', 'salaries', 'setup']);
+    expect(visibleTabs(actions, '/payroll')).toEqual(['runs', 'salaries', 'policies', 'setup']);
     expect(visibleHrefs(actions)).not.toContain('/settings');
     expect(visibleTabs(actions, '/timekeeping')).not.toContain('data');
   });
@@ -100,15 +100,20 @@ describe('HRM sidebar visibility per sample role', () => {
     ]);
     // Quản lý lương: mức lương và ngạch bậc (Thiết lập); chỉ cấu hình công thức: Thiết lập.
     expect(visibleTabs(expandTenantActions(['hrm.salary.manage']), '/payroll')).toEqual(['salaries', 'setup']);
-    expect(visibleTabs(expandTenantActions(['hrm.payroll.configure']), '/payroll')).toEqual(['setup']);
-    // Quyền chính sách lương chưa có màn (giai đoạn sau) nên không tự mở mục Tiền lương.
-    expect(visibleHrefs(expandTenantActions(['hrm.payroll.policy.read']))).not.toContain('/payroll');
+    // Quyền chính sách lương mở mục Tiền lương, chỉ tab Chính sách lương (không thấy bảng lương hay mức lương).
+    const policyOnly = expandTenantActions(['hrm.payroll.policy.read']);
+    expect(visibleHrefs(policyOnly)).toContain('/payroll');
+    expect(visibleTabs(policyOnly, '/payroll')).toEqual(['policies']);
+    expect(visibleTabs(expandTenantActions(['hrm.payroll.policy.manage']), '/payroll')).toEqual(['policies']);
+    // Cấu hình lương kéo theo xem chính sách (quyền bao hàm có sẵn).
+    expect(visibleTabs(expandTenantActions(['hrm.payroll.configure']), '/payroll')).toEqual(['policies', 'setup']);
   });
 
   it('Tiền lương gồm các tab theo thứ tự đã chốt', () => {
     expect(HRM_HUBS['/payroll'].map((t) => [t.id, t.label])).toEqual([
       ['runs', 'Bảng lương'],
       ['salaries', 'Mức lương nhân viên'],
+      ['policies', 'Chính sách lương'],
       ['advances', 'Tạm ứng'],
       ['setup', 'Thiết lập'],
     ]);
