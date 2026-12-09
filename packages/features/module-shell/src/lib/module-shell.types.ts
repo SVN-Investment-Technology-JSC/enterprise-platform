@@ -92,6 +92,11 @@ export interface ModuleShellProps<TViewId extends string = string> {
   /** Nút thao tác riêng của từng view, do module dựng. */
   readonly actions?: ReactNode;
   /**
+   * Chỉ kiểu `light`: khi trang mở NHÚNG trong trợ lý máy tính (không có thanh bên) thì các mục của `nav` hiện thành dải tab ngang ở đầu
+   * nội dung, để vẫn chuyển được giữa các màn của module. Ngoài trợ lý không đổi gì.
+   */
+  readonly embedTabs?: boolean;
+  /**
    * Chỉ kiểu `light`: các bậc thêm vào cuối breadcrumb, sau tên trang — ví dụ
    * tên dự án đang mở: "Không gian làm việc › Dự án › SCADA nhà máy Tân Ân".
    */

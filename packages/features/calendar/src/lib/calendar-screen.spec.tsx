@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CalendarApiError } from './calendar-api';
+import { PREFS_KEY } from './calendar-prefs';
 import { CalendarScreen } from './calendar-screen';
 import { at, fakeApi, makeEvent, makeItem, SCOPE_MANAGER, SCOPE_STAFF, SETTINGS } from '../test-support/fixtures';
 import type { CalendarApi } from './calendar-api';
@@ -380,6 +381,23 @@ describe('Form tạo lịch', () => {
     expect(within(dialog).queryByRole('button', { name: 'Bỏ Hồ Thọ' })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Bỏ Nguyễn Văn An' }));
     expect(within(dialog).queryByRole('button', { name: 'Bỏ Nguyễn Văn An' })).toBeNull();
+  });
+});
+
+describe('Khu Lịch của trợ lý máy tính (hideRooms, embedded)', () => {
+  it('không có tab Phòng họp, vẫn có Lịch và Điều xe', async () => {
+    await setup(fakeApi(), { hideRooms: true, embedded: true });
+    expect(screen.queryByRole('button', { name: /Phòng họp/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Lịch$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Điều xe/ })).toBeTruthy();
+  });
+
+  it('lựa chọn tab Phòng họp đã lưu từ trước thì mở tab Lịch, không gọi API đặt phòng', async () => {
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ tab: 'rooms' }));
+    const fake = fakeApi();
+    await setup(fake, { hideRooms: true, embedded: true });
+    expect(screen.getByRole('grid', { name: 'Lịch tháng' })).toBeTruthy();
+    expect(fake.roomBookings).not.toHaveBeenCalled();
   });
 });
 

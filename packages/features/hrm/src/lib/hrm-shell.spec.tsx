@@ -38,6 +38,17 @@ describe('HrmShell', () => {
     expect(screen.queryByTestId('module-shell')).toBeNull();
   });
 
+  it('khu Đơn từ của trợ lý máy tính chỉ có nội dung, không có khung điều hướng HRM', () => {
+    mockPath = '/modules/hrm/desktop/don-tu';
+    render(
+      <HrmShell>
+        <p>Danh sách đơn</p>
+      </HrmShell>,
+    );
+    expect(screen.getByText('Danh sách đơn')).toBeTruthy();
+    expect(screen.queryByTestId('module-shell')).toBeNull();
+  });
+
   it('các trang khác vẫn nằm trong khung HRM', () => {
     mockPath = '/modules/hrm/requests';
     render(

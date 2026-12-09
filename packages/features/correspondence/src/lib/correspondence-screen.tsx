@@ -31,8 +31,11 @@ type ListView = Exclude<CorrespondenceView, 'letters' | 'settings'>;
  * Văn thư: công văn đến (tiếp nhận, giao phòng ban, duyệt theo quy trình, hoàn tất) và công
  * văn đi (soạn thảo, văn thư kiểm tra, duyệt, ban hành), kho lưu trữ và báo cáo. Mở thẳng một
  * công văn bằng `#letters/<id>` (liên kết trong thông báo): ngăn chi tiết mở đè lên danh sách.
+ *
+ * `desktop`: khu Công văn của trợ lý máy tính. Trang nhúng không có thanh bên nên các màn (Cần tôi xử lý, Công văn đến/đi, Kho lưu trữ...)
+ * hiện thành dải tab ngang ở đầu khung, không breadcrumb.
  */
-export function CorrespondenceScreen() {
+export function CorrespondenceScreen({ desktop = false }: { readonly desktop?: boolean } = {}) {
   const { view, sub, navigate } = useHashView<CorrespondenceView>({
     views: CORRESPONDENCE_VIEWS,
     fallback: 'overview',
@@ -166,6 +169,8 @@ export function CorrespondenceScreen() {
       moduleKey="correspondence"
       appearance="light"
       title="Văn thư"
+      embedTabs={desktop}
+      hideBreadcrumb={desktop}
       nav={nav}
       view={shown}
       onViewChange={(next) => {

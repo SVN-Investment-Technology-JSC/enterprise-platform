@@ -49,13 +49,17 @@ export interface CalendarScreenProps {
   readonly initialDispatchId?: string | null;
   /** Dùng cho test; mặc định gọi API thật của core. */
   readonly api?: CalendarApi;
+  /** Bỏ tab "Phòng họp" (khu Lịch của trợ lý máy tính: phòng họp đã có ở khu Họp). Lựa chọn tab "Phòng họp" đã lưu cũng về tab Lịch. */
+  readonly hideRooms?: boolean;
+  /** Nhúng trong khung riêng (trợ lý): chiều cao theo khung thay vì trừ phần đầu trang của web. */
+  readonly embedded?: boolean;
 }
 
 /**
  * Trang Lịch biểu: tab "Lịch" (tháng, tuần, ngày, danh sách) và tab "Phòng họp" (lưới tuần theo phòng); tạo, sửa, xem chi
  * tiết lịch; Cài đặt cho người có quyền quản trị lịch. Quyền xem và che thông tin do máy chủ quyết định.
  */
-export function CalendarScreen({ initialEventId = null, initialOccurrence = null, initialDispatchId = null, api = calendarApi }: CalendarScreenProps) {
+export function CalendarScreen({ initialEventId = null, initialOccurrence = null, initialDispatchId = null, api = calendarApi, hideRooms = false, embedded = false }: CalendarScreenProps) {
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
@@ -75,9 +79,10 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const handledDispatch = useRef<string | null>(null);
 
   useEffect(() => {
-    setPrefs(loadPrefs());
+    const saved = loadPrefs();
+    setPrefs(hideRooms && saved.tab === 'rooms' ? { ...saved, tab: 'calendar' } : saved);
     setPrefsReady(true);
-  }, []);
+  }, [hideRooms]);
   useEffect(() => {
     if (prefsReady) savePrefs(prefs);
   }, [prefs, prefsReady]);
@@ -233,7 +238,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
 
   if (bootError) {
     return (
-      <div className={styles.screen}>
+      <div className={`${styles.screen} ${embedded ? styles.screenEmbedded : ''}`}>
         <div className={styles.fullNotice}>
           <Notice kind="error">{bootError}</Notice>
           <button type="button" className={ui.btnPrimary} onClick={() => void boot()}>
@@ -245,7 +250,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   }
   if (!scope || !settings) {
     return (
-      <div className={styles.screen}>
+      <div className={`${styles.screen} ${embedded ? styles.screenEmbedded : ''}`}>
         <p className={styles.loadingFull}>
           <Loader2 size={18} className={ui.spin} aria-hidden /> Đang tải Lịch biểu...
         </p>
@@ -256,7 +261,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const dayItems = dayList ? (groupByDay(items, viewDays('month', dayList)).get(toYmd(dayList)) ?? []) : [];
   const tabs: readonly { readonly id: CalendarTab; readonly label: string; readonly icon: typeof CalendarDays }[] = [
     { id: 'calendar', label: 'Lịch', icon: CalendarDays },
-    { id: 'rooms', label: 'Phòng họp', icon: DoorOpen },
+    ...(hideRooms ? [] : [{ id: 'rooms' as const, label: 'Phòng họp', icon: DoorOpen }]),
     { id: 'fleet', label: 'Điều xe', icon: Car },
   ];
   const canDispatch = scope.canDispatch === true || scope.canManage;
@@ -266,7 +271,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   };
 
   return (
-    <div className={styles.screen}>
+    <div className={`${styles.screen} ${embedded ? styles.screenEmbedded : ''}`}>
       <nav className={styles.sideTabs} aria-label="Lịch biểu">
         {tabs.map((tab) => (
           <button key={tab.id} type="button" className={`${styles.sideTab} ${prefs.tab === tab.id ? styles.sideTabActive : ''}`} aria-current={prefs.tab === tab.id ? 'page' : undefined} onClick={() => patchPrefs({ tab: tab.id })}>
