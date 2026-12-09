@@ -18,6 +18,7 @@ pub mod log;
 pub mod meeting;
 pub mod menu;
 pub mod model;
+pub mod nav;
 pub mod panel;
 pub mod policy;
 pub mod protocol;

@@ -15,6 +15,8 @@ pub enum UiCommand {
     Ready,
     /// Kéo icon Tài liệu/Họp ra khỏi thanh điều hướng: tách thành cửa sổ riêng (khu trong khung vẫn còn).
     DetachTool(Tab),
+    /// Nút "Tùy chọn nhận thông báo": mở trang `chat::NOTICE_PREFS_PAGE` trong cửa sổ riêng (không nhận đường dẫn từ trang).
+    OpenNoticePrefs,
     /// Mở thông báo theo id (Rust tra đường dẫn đã lưu).
     Open(String),
     MarkRead(String),
@@ -68,6 +70,8 @@ pub enum UiCommand {
     SetWorkWindowsOnTabSwitch(OnTabSwitch),
     /// Như trên cho từng khu: `{cmd:'setWorkWindowsForTab', tab:'internal', value:'keep'|'minimize'}`.
     SetWorkWindowsForTab(Tab, OnTabSwitch),
+    /// Cài đặt "Menu bên trái": `{cmd:'setNav', order:['notification',...], hidden:['assistant',...]}` — thứ tự và khu ẩn (mã khu); app làm sạch (`nav::resolve`) rồi lưu.
+    SetNav { order: Vec<Tab>, hidden: Vec<Tab> },
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác": `{cmd:'setBubbleAlwaysOnTop', enabled}`.
     SetBubbleAlwaysOnTop(bool),
     /// Nút Thu nhỏ: thu khung xuống thanh tác vụ; app vẫn chạy.
@@ -94,6 +98,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
     Some(match command {
         "ready" => UiCommand::Ready,
         "detachTool" => UiCommand::DetachTool(Tab::parse(value.get("tab")?.as_str()?).filter(|tab| tab.is_tool())?),
+        "noticePrefs" => UiCommand::OpenNoticePrefs,
         "open" => UiCommand::Open(id()?),
         "markRead" => UiCommand::MarkRead(id()?),
         "markAll" => UiCommand::MarkAll(category()?),
@@ -123,6 +128,14 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "closeCase" => UiCommand::CloseCase,
         "setShake" => UiCommand::SetShake(value.get("enabled")?.as_bool()?),
         "confirmSwitch" => UiCommand::ConfirmSwitch(value.get("accept")?.as_bool()?),
+        "setNav" => {
+            // Mỗi danh sách là mảng mã khu hợp lệ, tối đa `nav::MAX_KEYS`; mã lạ làm hỏng cả lệnh (không đoán ý).
+            let tabs = |name: &str| -> Option<Vec<Tab>> {
+                let items = value.get(name)?.as_array().filter(|items| items.len() <= crate::nav::MAX_KEYS)?;
+                items.iter().map(|item| Tab::parse(item.as_str()?)).collect()
+            };
+            UiCommand::SetNav { order: tabs("order")?, hidden: tabs("hidden")? }
+        }
         "setBubbleAlwaysOnTop" => UiCommand::SetBubbleAlwaysOnTop(value.get("enabled")?.as_bool()?),
         "setWorkWindowsForTab" => UiCommand::SetWorkWindowsForTab(Tab::parse(value.get("tab")?.as_str()?)?, OnTabSwitch::parse(value.get("value")?.as_str()?)?),
         "setWorkWindowsOnTabSwitch" => UiCommand::SetWorkWindowsOnTabSwitch(OnTabSwitch::parse(value.get("value")?.as_str()?)?),
@@ -164,7 +177,12 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"tab","tab":"work"}"#), Some(UiCommand::Tab(Tab::Work)));
         assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"documents"}"#), Some(UiCommand::DetachTool(Tab::Documents)));
         assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"meetings"}"#), Some(UiCommand::DetachTool(Tab::Meetings)));
-        assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"work"}"#), None, "chỉ Tài liệu và Họp tách được");
+        assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"calendar"}"#), Some(UiCommand::DetachTool(Tab::Calendar)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"requests"}"#), Some(UiCommand::DetachTool(Tab::Requests)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"noticePrefs"}"#), Some(UiCommand::OpenNoticePrefs));
+        // Trang không chọn được đường dẫn: mọi trường thêm vào đều bị bỏ qua.
+        assert_eq!(parse_ui_command(r#"{"cmd":"noticePrefs","path":"https://evil.test"}"#), Some(UiCommand::OpenNoticePrefs));
+        assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"work"}"#), None, "chỉ Tài liệu, Họp, Lịch, Đơn từ tách được");
         assert_eq!(parse_ui_command(r#"{"cmd":"detachTool"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"pin","pinned":true}"#), Some(UiCommand::Pin(true)));
         assert_eq!(parse_ui_command(r#"{"cmd":"confirmSwitch","accept":false}"#), Some(UiCommand::ConfirmSwitch(false)));
@@ -212,6 +230,22 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"internal"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"internal"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"paneMenu","x":1,"y":2}"#), None);
+    }
+
+    #[test]
+    fn lenh_cai_dat_menu_ben_trai() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setNav","order":["documents","notification"],"hidden":["assistant"]}"#),
+            Some(UiCommand::SetNav { order: vec![Tab::Documents, Tab::Notification], hidden: vec![Tab::Assistant] })
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"setNav","order":[],"hidden":[]}"#), Some(UiCommand::SetNav { order: vec![], hidden: vec![] }));
+        let too_many = format!(r#"{{"cmd":"setNav","order":[{}],"hidden":[]}}"#, vec![r#""work""#; 17].join(","));
+        for bad in [
+            r#"{"cmd":"setNav"}"#, r#"{"cmd":"setNav","order":["work"]}"#, r#"{"cmd":"setNav","order":"work","hidden":[]}"#,
+            r#"{"cmd":"setNav","order":["khong-co"],"hidden":[]}"#, r#"{"cmd":"setNav","order":[1],"hidden":[]}"#, r#"{"cmd":"setNav","order":[],"hidden":[null]}"#, &too_many,
+        ] {
+            assert_eq!(parse_ui_command(bad), None, "{bad}");
+        }
     }
 
     #[test]

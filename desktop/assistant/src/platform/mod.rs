@@ -50,6 +50,10 @@ pub enum Remote {
     Docs,
     /// Khu Họp của khung (tạo cuộc họp + danh sách do `ui/meetings.js` dựng).
     Meet,
+    /// Khu Lịch của khung: trang web nhúng `chat::CALENDAR_PAGE` (trang ở chế độ nhúng `data-ep-desktop`, luật điều hướng `route::page_navigation`).
+    Calendar,
+    /// Khu Đơn từ của khung: trang web nhúng `chat::REQUESTS_PAGE`.
+    Requests,
 }
 
 /// Việc trang từ xa xin mà app phải làm (đã qua luật trong `erp_assistant::chat`).

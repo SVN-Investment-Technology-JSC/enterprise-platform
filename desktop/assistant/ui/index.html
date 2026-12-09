@@ -102,6 +102,8 @@
   .tb-sep { width: 1px; height: 20px; background: var(--line-strong); margin: 0 4px; }
   .back-btn { border: 0; background: var(--brand-soft); color: var(--brand); border-radius: var(--r-md); height: 30px; padding: 0 10px 0 6px; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; flex: none; transition: filter .12s; }
   .back-btn:hover { filter: brightness(.96); }
+  /* Khung hẹp nhất (cửa sổ 360 px = phần thân 288 px): nút "Mở trên trình duyệt" (còn ở menu chuột phải của thanh bên trái) và vạch ngăn nhường chỗ để tiêu đề khu không bị cắt còn "T…". */
+  @media (max-width: 330px) { body[data-mode="main"] #openWeb, body[data-mode="main"] #tbActions > .tb-sep { display: none; } .titlebar { padding: 0 6px 0 10px; gap: 6px; } .tb-text { min-width: 64px; } }
   @media (max-width: 459px) { .back-btn .lbl, .tb-sub { display: none; } .back-btn { width: 30px; padding: 0; justify-content: center; } .icon-btn { width: 28px; } .win-ctl { gap: 4px; } }
 
   /* ---- phần thân ---- */
@@ -216,6 +218,22 @@
   .group h2 + .row, .group h2 + .row-btn { border-top: 0; }
   .row label { flex: 1; cursor: pointer; min-width: 0; }
   .row-note { color: var(--text-muted); font-size: var(--fs-sm); margin: -4px 0 6px; }
+  /* Menu bên trái: mỗi khu một hàng gọn (icon, tên cắt chữ khi hẹp, hai nút lên/xuống, công tắc hiện/ẩn) — vừa cột 360 px mà không tràn. */
+  /* Hàng "nhãn + nhóm nút" ở Cài đặt (Cửa sổ theo khu): khung hẹp thì nhóm nút xuống dòng dưới nhãn, nhãn giữ một dòng thay vì ngắt thành cột chữ. */
+  .row.winrow { flex-wrap: wrap; row-gap: 6px; }
+  .row.winrow label { flex: 1 1 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.winrow .seg { margin-left: auto; }
+  .navrow { gap: 8px; padding: 6px 0; }
+  .navrow > svg.i { color: var(--text-muted); flex: none; }
+  .navrow label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .navrow.off label, .navrow.off > svg.i { color: var(--text-muted); }
+  .navmove { display: inline-flex; gap: 2px; flex: none; }
+  .navmove button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-sub); }
+  .navmove button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  .navmove button:disabled { opacity: .3; cursor: default; }
+  .navmove button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+  .switch input:disabled { cursor: not-allowed; }
+  .switch input:disabled + span { opacity: .5; }
   .row-btn { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); background: transparent; padding: 10px 0; color: var(--text); }
   .row-btn:hover { color: var(--brand); }
   .row-btn svg.i { color: var(--text-muted); }
@@ -247,6 +265,9 @@
   .update-msg { font-size: var(--fs-sm); color: var(--text-muted); margin: 0 0 4px; overflow-wrap: anywhere; }
   .shortcuts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: var(--fs-md); color: var(--text-sub); padding: 6px 0; }
   .shortcuts kbd { font: 600 var(--fs-sm) var(--font); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; background: var(--surface); color: var(--text); white-space: nowrap; }
+  .shortcuts kbd { align-self: start; justify-self: start; }
+  /* Khung rất hẹp: phím tắt xếp dọc (phím trên, mô tả dưới) thay vì ép mô tả vào cột hẹp ngắt từng chữ. */
+  @media (max-width: 340px) { .shortcuts { grid-template-columns: 1fr; gap: 2px 0; } .shortcuts span { margin-bottom: 8px; } }
   .sep { border-top: 1px solid var(--line); margin: 8px 0 2px; }
 
   footer { flex: none; padding: 6px var(--s3); background: var(--surface); border-top: 1px solid var(--line); color: var(--text-muted); font-size: var(--fs-sm); display: flex; gap: 7px; align-items: center; min-width: 0; }
@@ -347,6 +368,7 @@
           <div class="seg" role="radiogroup" aria-label="Trạng thái đọc" id="readSeg"></div>
           <button class="chip-btn" id="kindBtn" aria-haspopup="listbox" aria-expanded="false"></button>
           <span class="spacer"></span>
+          <button class="link-btn" id="noticePrefs" title="Tùy chọn nhận thông báo (theo phân hệ)" aria-label="Tùy chọn nhận thông báo"><svg class="i sm" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Tùy chọn</span></button>
           <button class="link-btn" id="markAll" title="Đánh dấu đã đọc tất cả"><svg class="i sm" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"/></svg><span>Đọc hết</span></button>
         </div>
         <div class="result-note" id="resultNote" role="status" hidden></div>
@@ -376,9 +398,12 @@
     { id: 'notification', full: 'Thông báo', short: 'Thông báo', category: 'notification', icon: 'bell' },
     { id: 'internal', full: 'Chat nội bộ', short: 'Nội bộ', category: 'chat', icon: 'chat' },
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
-    // Họp và Tài liệu: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.meetings` / `panel.documents`). Kéo icon ra khỏi
-    // thanh điều hướng thì tách thành cửa sổ riêng (`detach`).
+    // Lịch, Họp, Đơn từ và Tài liệu: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.calendar` / `meetings` / `requests` /
+    // `documents`). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
+    // "Menu bên trái" (`state.navOrder` / `state.navHidden`, xem `navList`).
+    { id: 'calendar', full: 'Lịch', short: 'Lịch', category: null, icon: 'calendar', flag: 'calendar', detach: true },
     { id: 'meetings', full: 'Họp bằng link', short: 'Họp', category: null, icon: 'video', flag: 'meetings', detach: true },
+    { id: 'requests', full: 'Đơn từ', short: 'Đơn từ', category: null, icon: 'fileText', flag: 'requests', detach: true },
     { id: 'documents', full: 'Tài liệu', short: 'Tài liệu', category: null, icon: 'folder', flag: 'documents', detach: true },
     { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot', flag: 'assistant' }
   ];
@@ -433,6 +458,9 @@
     handshake: svg('<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3M3 4h8"/>'),
     stamp: svg('<path d="M5 22h14M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77"/><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-6 0c0 2 1 2 1 3.5V13"/>'),
     calendar: svg('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
+    fileText: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6M9 9h2"/>'),
+    arrowUp: svg('<path d="m5 12 7-7 7 7M12 19V5"/>'),
+    arrowDown: svg('<path d="m19 12-7 7-7-7M12 5v14"/>'),
     newspaper: svg('<path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8z"/>'),
     inbox: svg('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>'),
     search: svg('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>'),
@@ -482,8 +510,25 @@
   function panelOf() { return state && state.panel && typeof state.panel === 'object' ? state.panel : null; }
   function assistantOn() { var p = panelOf(); return !!(p && p.assistant === true); }
   function tabOn(t) { if (!t.flag) return true; var p = panelOf(); return !!(p && p[t.flag] === true); }
-  function visibleTabs() { return TABS.filter(tabOn); }
-  function railItems() { return visibleTabs(); }
+  // Thứ tự các khu theo lựa chọn của người dùng (`state.navOrder`, mã khu); khu thiếu (app cũ chưa gửi) theo thứ tự mặc định của TABS.
+  function navList() {
+    var keys = state && Array.isArray(state.navOrder) ? state.navOrder : [];
+    var seen = {}, list = [];
+    keys.forEach(function (key) { var t = tabDef(key); if (t && !seen[key]) { seen[key] = true; list.push(t); } });
+    TABS.forEach(function (t) { if (!seen[t.id]) list.push(t); });
+    return list;
+  }
+  function navHidden(id) { return !!(state && Array.isArray(state.navHidden) && state.navHidden.indexOf(id) >= 0); }
+  // Các khu người dùng CÓ (theo quyền), đúng thứ tự đã chọn, kể cả khu đã ẩn.
+  function availableTabs() { return navList().filter(tabOn); }
+  // Khu hiện ở thanh điều hướng: có quyền và không bị ẩn; khu ĐANG MỞ luôn hiện (mở từ thông báo/liên kết khi đã ẩn thì người dùng vẫn thấy mình đang ở đâu).
+  // Nếu mọi khu có quyền đều bị ẩn (vd mất quyền khu duy nhất còn hiện) thì hiện lại hết, để thanh không trống.
+  function railItems() {
+    var all = availableTabs();
+    var shown = all.filter(function (t) { return !navHidden(t.id) || t.id === tab; });
+    return shown.length ? shown : all;
+  }
+  function visibleTabs() { return railItems(); }
   // Bỏ dấu để tô chữ khớp (cùng cách app tìm: `search::fold`).
   function fold(text) { return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
 
@@ -668,12 +713,15 @@
 
   function renderRail() {
     var linked = state.linked;
-    visibleTabs();
-    TABS.forEach(function (t, i) {
+    var order = railItems();
+    var box = $('railItems');
+    // Đặt lại thứ tự nút theo lựa chọn của người dùng (chỉ chạm DOM khi thứ tự đổi, để không mất focus bàn phím mỗi lần vẽ lại).
+    var current = Array.prototype.map.call(box.children, function (node) { return node.id; }).join(',');
+    var wanted = order.map(function (t) { return 'nav-' + t.id; }).concat(TABS.filter(function (t) { return order.indexOf(t) < 0; }).map(function (t) { return 'nav-' + t.id; })).join(',');
+    if (current !== wanted) wanted.split(',').forEach(function (id) { box.appendChild($(id)); });
+    TABS.forEach(function (t) { navButtons[t.id].button.hidden = order.indexOf(t) < 0; });
+    order.forEach(function (t, i) {
       var parts = navButtons[t.id];
-      var shown = tabOn(t);
-      parts.button.hidden = !shown;
-      if (!shown) return;
       var selected = t.id === tab && !showSettings;
       var unread = linked ? unreadFor(t) : 0;
       parts.button.setAttribute('aria-selected', String(selected));
@@ -1153,6 +1201,56 @@
     return el('div', { class: 'row' }, [el('label', { for: id, text: label }), el('span', { class: 'switch' }, [input, el('span')])]);
   }
 
+  // ---- Cài đặt "Menu bên trái": khu nào hiện ở thanh điều hướng và thứ tự (khu hay dùng đưa lên trên). App làm sạch và lưu (`setNav`). ----
+  function saveNav(order, hidden) {
+    var keys = order.map(function (t) { return t.id; });
+    state.navOrder = keys;
+    state.navHidden = hidden;
+    post({ cmd: 'setNav', order: keys, hidden: hidden });
+    render();
+  }
+  // Đổi chỗ khu `id` với khu CÓ QUYỀN kế bên (theo `delta` -1 lên / +1 xuống); khu không có quyền không hiện ở đây nên bị bỏ qua khi tìm hàng xóm.
+  function moveNav(id, delta) {
+    var full = navList();
+    var from = full.map(function (t) { return t.id; }).indexOf(id);
+    var to = from + delta;
+    while (to >= 0 && to < full.length && !tabOn(full[to])) to += delta;
+    if (from < 0 || to < 0 || to >= full.length) return;
+    var moved = full[from]; full[from] = full[to]; full[to] = moved;
+    saveNav(full, (state.navHidden || []).slice());
+  }
+  function setNavShown(id, shown) {
+    var hidden = (state.navHidden || []).filter(function (key) { return key !== id; });
+    if (!shown) hidden.push(id);
+    saveNav(navList(), hidden);
+  }
+  function renderNavGroup() {
+    var group = el('div', { class: 'group', id: 'navGroup' }, [el('h2', { text: 'Menu bên trái' })]);
+    group.appendChild(el('div', { class: 'row-note', text: 'Bật khu bạn hay dùng và đưa lên trên. Khu đã ẩn vẫn mở được từ thông báo và khay hệ thống.' }));
+    var list = availableTabs();
+    var shownCount = list.filter(function (t) { return !navHidden(t.id); }).length;
+    list.forEach(function (t, i) {
+      var hidden = navHidden(t.id);
+      var input = el('input', { type: 'checkbox', id: 'navShow-' + t.id, role: 'switch', 'aria-label': 'Hiện ' + t.full + ' ở thanh bên trái' });
+      input.checked = !hidden;
+      // Luôn còn ít nhất một khu hiện.
+      input.disabled = !hidden && shownCount <= 1;
+      input.addEventListener('change', function () { setNavShown(t.id, input.checked); });
+      var up = el('button', { id: 'navUp-' + t.id, title: 'Đưa lên', 'aria-label': 'Đưa ' + t.full + ' lên', html: ICONS.arrowUp, onclick: function () { moveNav(t.id, -1); } });
+      var down = el('button', { id: 'navDown-' + t.id, title: 'Đưa xuống', 'aria-label': 'Đưa ' + t.full + ' xuống', html: ICONS.arrowDown, onclick: function () { moveNav(t.id, 1); } });
+      up.disabled = i === 0;
+      down.disabled = i === list.length - 1;
+      var row = el('div', { class: 'row navrow' + (hidden ? ' off' : ''), id: 'navRow-' + t.id }, [
+        el('span', { html: ICONS[t.icon], style: 'display:contents' }),
+        el('label', { for: 'navShow-' + t.id, text: t.full, title: t.full }),
+        el('span', { class: 'navmove' }, [up, down]),
+        el('span', { class: 'switch' }, [input, el('span')])
+      ]);
+      group.appendChild(row);
+    });
+    return group;
+  }
+
   function renderSettings() {
     var box = $('settings');
     var scrollTop = box.scrollTop;
@@ -1174,6 +1272,14 @@
       if (state.paused) chips.appendChild(el('button', { id: 'resumeNow', text: 'Báo lại ngay', onclick: function () { post({ cmd: 'resume' }); } }));
       pause.appendChild(chips);
       box.appendChild(pause);
+      // Chọn phân hệ/loại nào được gửi tới mình (phía máy chủ, dùng chung web, trợ lý, điện thoại): mở trang tùy chọn trong cửa sổ riêng.
+      var prefs = el('div', { class: 'group' }, [el('h2', { text: 'Nhận thông báo' })]);
+      prefs.appendChild(el('button', { class: 'row-btn', id: 'noticePrefsRow', onclick: function () { post({ cmd: 'noticePrefs' }); } }, [
+        el('span', { html: ICONS.bell, style: 'display:contents' }),
+        el('span', { text: 'Tùy chọn nhận thông báo theo phân hệ' })
+      ]));
+      prefs.appendChild(el('div', { class: 'row-note', text: 'Tắt cả một phân hệ (ví dụ Dự án) để không nhận thông báo thông tin và popup của phân hệ đó. Thông báo cần xử lý vẫn nằm trong danh sách.' }));
+      box.appendChild(prefs);
     }
     var general = el('div', { class: 'group' }, [el('h2', { text: 'Chung' })]);
     general.appendChild(toggle('autostart', 'Tự chạy khi bật máy', state.autostart === true, function (value) { post({ cmd: 'setAutostart', enabled: value }); }));
@@ -1183,12 +1289,13 @@
       el('span', { text: 'Tạo lại shortcut SVN ERP ngoài Desktop' })
     ]));
     box.appendChild(general);
+    box.appendChild(renderNavGroup());
     // Cửa sổ chi tiết công việc/thông báo (mục 5k) và biểu tượng nổi (mục 5d). Mặc định: tự thu nhỏ khi bấm tab; biểu tượng nổi luôn trên cùng (bật).
     var windows = el('div', { class: 'group' }, [el('h2', { text: 'Cửa sổ' })]);
     // Theo TỪNG KHU: bấm khu đó ở thanh điều hướng thì cửa sổ chi tiết công việc/thông báo đang mở giữ nguyên hay tự thu nhỏ.
     windows.appendChild(el('div', { class: 'row-note', text: 'Khi bấm một khu ở thanh bên trái, cửa sổ chi tiết công việc/thông báo đang mở sẽ:' }));
     var byTab = state.workWindowsByTab || {};
-    ['notification', 'internal', 'work', 'meetings', 'documents', 'assistant'].forEach(function (id) {
+    availableTabs().map(function (t) { return t.id; }).forEach(function (id) {
       var def = tabDef(id);
       var cur = (byTab[id] || state.workWindowsOnTabSwitch) === 'keep' ? 'keep' : 'minimize';
       var seg = el('div', { class: 'seg', role: 'radiogroup', id: 'workOnTabSeg-' + id, 'aria-label': 'Khi bấm khu ' + (def ? def.full : id) });
@@ -1200,14 +1307,14 @@
           renderSettings();
         } }));
       });
-      windows.appendChild(el('div', { class: 'row' }, [el('label', { text: def ? def.full : id }), seg]));
+      windows.appendChild(el('div', { class: 'row winrow' }, [el('label', { text: def ? def.full : id }), seg]));
     });
     windows.appendChild(el('div', { class: 'row-note', text: 'Bấm lại ↗ hoặc nút trên thanh tác vụ để mở lại cửa sổ đã thu nhỏ. Cửa sổ đã ghim luôn nằm trên không bị thu nhỏ.' }));
     windows.appendChild(toggle('bubbleOnTop', 'Biểu tượng nổi luôn nằm trên các cửa sổ khác', state.bubbleAlwaysOnTop !== false, function (value) { state.bubbleAlwaysOnTop = value; post({ cmd: 'setBubbleAlwaysOnTop', enabled: value }); }));
     box.appendChild(windows);
     var keys = el('div', { class: 'group' }, [el('h2', { text: 'Phím tắt' })]);
     var grid = el('div', { class: 'shortcuts' });
-    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…6', 'Thông báo, Chat nội bộ, Công việc, Họp, Tài liệu, Trợ lý AI'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
+    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…8', 'Các khu ở thanh bên trái, theo thứ tự đang hiện'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
       grid.appendChild(el('kbd', { text: row[0] }));
       grid.appendChild(el('span', { text: row[1] }));
     });
@@ -1313,6 +1420,7 @@
   $('zoomBtn').addEventListener('click', function () { post({ cmd: 'toggleMaximize' }); });
   $('caseBack').addEventListener('click', function () { post({ cmd: 'closeCase' }); });
   $('closeBtn').addEventListener('click', function () { post({ cmd: 'collapse' }); });
+  $('noticePrefs').addEventListener('click', function () { post({ cmd: 'noticePrefs' }); });
   $('markAll').addEventListener('click', function () { post({ cmd: 'markAll', category: $('list').getAttribute('data-category') || 'notification' }); });
   // Giữ chuột vào chỗ trống của thanh tiêu đề: kéo cửa sổ; bấm đúp: phóng to / thu nhỏ.
   $('bar').addEventListener('mousedown', function (event) {
@@ -1396,7 +1504,7 @@
       return;
     }
     if (ctrl && key === ',') { event.preventDefault(); setSettings(!showSettings); return; }
-    if (event.altKey && /^[1-6]$/.test(key)) {
+    if (event.altKey && /^[1-8]$/.test(key)) {
       var target = visibleTabs()[Number(key) - 1];
       if (target) { event.preventDefault(); selectTab(target.id); }
       return;
@@ -1468,6 +1576,7 @@
     if (command.cmd === 'setWorkWindowsOnTabSwitch') m.workWindowsOnTabSwitch = command.value;
     if (command.cmd === 'setWorkWindowsForTab') { m.workWindowsByTab = m.workWindowsByTab || {}; m.workWindowsByTab[command.tab] = command.value; }
     if (command.cmd === 'setBubbleAlwaysOnTop') m.bubbleAlwaysOnTop = command.enabled;
+    if (command.cmd === 'setNav') { m.navOrder = command.order; m.navHidden = command.hidden; }
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' };
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
@@ -1509,7 +1618,8 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true },
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true },
+      navOrder: ['notification', 'internal', 'work', 'calendar', 'meetings', 'requests', 'documents', 'assistant'], navHidden: [],
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },

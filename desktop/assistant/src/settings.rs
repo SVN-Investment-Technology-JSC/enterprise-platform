@@ -60,6 +60,10 @@ pub struct Settings {
     /// Biểu tượng nổi luôn nằm trên các cửa sổ khác. Mặc định BẬT (tệp cũ chưa có trường này cũng bật: người dùng hiện tại không đổi hành vi). Tắt thì
     /// biểu tượng là cửa sổ thường (bấm cửa sổ nào thì cửa sổ đó nổi lên, biểu tượng có thể bị che; vẫn hiện lại bằng khay, thanh tác vụ, shortcut, toast).
     pub bubble_always_on_top: bool,
+    /// Thứ tự các khu ở thanh điều hướng trái (mã khu, `tab_key`) do người dùng chọn ở Cài đặt "Menu bên trái"; trống = thứ tự mặc định. Xem `crate::nav`.
+    pub nav_order: Vec<String>,
+    /// Các khu người dùng ẩn khỏi thanh điều hướng trái (mã khu). Luôn còn ít nhất một khu hiện (`crate::nav::resolve`).
+    pub nav_hidden: Vec<String>,
 }
 
 /// Mã khu dùng làm khoá trong tệp cài đặt (cùng mã với trang nội bộ).
@@ -72,6 +76,8 @@ pub fn tab_key(tab: crate::panel::Tab) -> &'static str {
         Tab::Assistant => "assistant",
         Tab::Documents => "documents",
         Tab::Meetings => "meetings",
+        Tab::Calendar => "calendar",
+        Tab::Requests => "requests",
     }
 }
 
@@ -96,6 +102,8 @@ impl Default for Settings {
             work_windows_on_tab_switch: crate::workwin::OnTabSwitch::default(),
             work_windows_by_tab: BTreeMap::new(),
             bubble_always_on_top: true,
+            nav_order: Vec::new(),
+            nav_hidden: Vec::new(),
         }
     }
 }
@@ -110,6 +118,18 @@ impl Settings {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         fsutil::write_atomic(path, &bytes)
+    }
+
+    /// Thanh điều hướng trái đã làm sạch (thứ tự đầy đủ + khu ẩn) từ cài đặt đã lưu.
+    pub fn nav(&self) -> crate::nav::Nav {
+        crate::nav::resolve(&self.nav_order, &self.nav_hidden)
+    }
+
+    /// Lưu thứ tự/ẩn khu mà người dùng chọn (đã làm sạch: không lưu mã lạ, đủ mọi khu, còn ít nhất một khu hiện).
+    pub fn set_nav(&mut self, order: &[String], hidden: &[String]) {
+        let nav = crate::nav::resolve(order, hidden);
+        self.nav_order = nav.order_keys();
+        self.nav_hidden = nav.hidden_keys();
     }
 
     /// Cửa sổ chi tiết khi bấm khu `tab`: cài riêng của khu đó, không có thì giá trị chung.
@@ -253,12 +273,43 @@ mod tests {
     }
 
     #[test]
+    fn menu_ben_trai_mac_dinh_luu_doc_lai_va_tep_cu_van_doc_duoc() {
+        use crate::panel::Tab;
+        let dir = fsutil::temp_dir("settings-nav");
+        let path = dir.join("settings.json");
+        // Tệp cũ chưa có trường: thứ tự mặc định, không ẩn khu nào.
+        std::fs::write(&path, br#"{"autostart": true}"#).unwrap();
+        let old = Settings::load(&path);
+        assert!(old.nav_order.is_empty() && old.nav_hidden.is_empty());
+        assert_eq!(old.nav().order, crate::panel::ALL_TABS.to_vec());
+        assert!(old.nav().hidden.is_empty());
+        // Người dùng đưa Tài liệu lên đầu, ẩn Trợ lý AI và một mã rác: lưu đã làm sạch (đủ tám khu), đọc lại đúng.
+        let mut settings = Settings::default();
+        settings.set_nav(&["documents".to_owned(), "bogus".to_owned(), "internal".to_owned()], &["assistant".to_owned(), "nope".to_owned()]);
+        assert_eq!(settings.nav_order.len(), 8);
+        assert_eq!(settings.nav_order[0], "documents");
+        assert_eq!(settings.nav_hidden, vec!["assistant".to_owned()]);
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"navOrder\"") && text.contains("\"navHidden\""), "{text}");
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded, settings);
+        assert_eq!(loaded.nav().order[0], Tab::Documents);
+        assert!(loaded.nav().is_hidden(Tab::Assistant));
+        // Không ẩn hết: bấm ẩn mọi khu thì vẫn còn một khu hiện.
+        let all: Vec<String> = crate::panel::ALL_TABS.iter().map(|t| tab_key(*t).to_owned()).collect();
+        let mut hide_all = loaded;
+        hide_all.set_nav(&[], &all);
+        assert_eq!(hide_all.nav_hidden.len(), 7);
+    }
+
+    #[test]
     fn cai_dat_thu_nho_theo_tung_khu_co_gia_tri_chung_lam_mac_dinh() {
         use crate::panel::Tab;
         use crate::workwin::OnTabSwitch;
         let mut settings = Settings::default();
         // Chưa cài riêng: mọi khu theo giá trị chung (tệp cũ không đổi hành vi).
-        for tab in [Tab::Notification, Tab::Internal, Tab::Work, Tab::Meetings, Tab::Documents, Tab::Assistant] {
+        for tab in crate::panel::ALL_TABS {
             assert_eq!(settings.on_tab_switch_for(tab), OnTabSwitch::Minimize);
         }
         settings.work_windows_by_tab.insert("internal".into(), OnTabSwitch::Keep);
