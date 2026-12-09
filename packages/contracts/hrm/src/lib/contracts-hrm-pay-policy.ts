@@ -1,0 +1,424 @@
+/**
+ * Chính sách lương chọn sẵn (GĐ3). Người cấu hình chọn "cách tính" có sẵn cho từng khoản lương và chỉ nhập thông số;
+ * không gõ công thức. Chính sách được dịch thành thành phần công thức cho bộ máy tính lương hiện có.
+ *
+ * Áp dụng theo từng khoản, cho từng ngày, theo thứ tự ưu tiên cố định:
+ * Nhân viên > Chức vụ > Phòng ban (đơn vị gần nhất đi ngược cây) > Nhóm nhân viên > Toàn công ty.
+ * Mức trên chỉ ghi đè khoản nó khai; khai `NONE` ("Không áp dụng") để bỏ một khoản.
+ */
+
+export const HRM_PAY_ITEM_CATEGORIES = ['EARNING', 'ALLOWANCE', 'OVERTIME', 'INSURANCE', 'TAX', 'DEDUCTION'] as const;
+export type HrmPayItemCategory = (typeof HRM_PAY_ITEM_CATEGORIES)[number];
+
+export const HRM_PAY_ITEM_CATEGORY_LABELS: Readonly<Record<HrmPayItemCategory, string>> = {
+  EARNING: 'Thu nhập',
+  ALLOWANCE: 'Phụ cấp',
+  OVERTIME: 'Tăng ca',
+  INSURANCE: 'Bảo hiểm (khấu trừ)',
+  TAX: 'Thuế (khấu trừ)',
+  DEDUCTION: 'Khấu trừ khác',
+};
+
+/** Nhóm khấu trừ: được trừ vào thực lĩnh. */
+export const HRM_PAY_DEDUCTION_CATEGORIES: readonly HrmPayItemCategory[] = ['INSURANCE', 'TAX', 'DEDUCTION'];
+
+export const HRM_PAY_POLICY_METHODS = [
+  'SALARY_PROFILE',
+  'FIXED_MONTHLY',
+  'PER_WORKDAY',
+  'PER_HOUR',
+  'PERCENT',
+  'ATTENDANCE_RULE',
+  'KPI',
+  'ACTUAL_INPUT',
+  'OT_PAY',
+  'INSURANCE',
+  'PIT_PROGRESSIVE',
+  'NONE',
+] as const;
+export type HrmPayPolicyMethod = (typeof HRM_PAY_POLICY_METHODS)[number];
+
+export const HRM_PAY_POLICY_METHOD_LABELS: Readonly<Record<HrmPayPolicyMethod, string>> = {
+  SALARY_PROFILE: 'Lương theo hồ sơ lương',
+  FIXED_MONTHLY: 'Cố định theo tháng',
+  PER_WORKDAY: 'Theo ngày công',
+  PER_HOUR: 'Theo giờ',
+  PERCENT: 'Theo tỷ lệ',
+  ATTENDANCE_RULE: 'Theo chấm công (có điều kiện)',
+  KPI: 'Theo KPI',
+  ACTUAL_INPUT: 'Nhập số tiền thực tế',
+  OT_PAY: 'Tăng ca theo hệ số đã duyệt',
+  INSURANCE: 'Bảo hiểm bắt buộc (khấu trừ)',
+  PIT_PROGRESSIVE: 'Thuế TNCN lũy tiến',
+  NONE: 'Không áp dụng',
+};
+
+/** Cách tính chỉ hợp lệ với một loại khoản; các cách tính khác dùng được cho mọi loại. */
+export const HRM_PAY_POLICY_METHOD_CATEGORY: Readonly<Partial<Record<HrmPayPolicyMethod, HrmPayItemCategory>>> = {
+  INSURANCE: 'INSURANCE',
+  PIT_PROGRESSIVE: 'TAX',
+  OT_PAY: 'OVERTIME',
+};
+
+/** Mức áp dụng, theo thứ tự ưu tiên từ cao xuống thấp. */
+export const HRM_PAY_POLICY_SCOPE_TYPES = ['EMPLOYEE', 'POSITION', 'UNIT', 'GROUP', 'COMPANY'] as const;
+export type HrmPayPolicyScopeType = (typeof HRM_PAY_POLICY_SCOPE_TYPES)[number];
+
+export const HRM_PAY_POLICY_SCOPE_LABELS: Readonly<Record<HrmPayPolicyScopeType, string>> = {
+  EMPLOYEE: 'Nhân viên',
+  POSITION: 'Chức vụ',
+  UNIT: 'Phòng ban',
+  GROUP: 'Nhóm nhân viên',
+  COMPANY: 'Toàn công ty',
+};
+
+/** Câu giải thích thứ tự ưu tiên, dùng ở đầu khối "Áp dụng cho ai". */
+export const HRM_PAY_POLICY_PRIORITY_NOTE =
+  'Mỗi khoản lấy theo mức cụ thể nhất đang hiệu lực: Nhân viên, rồi Chức vụ, Phòng ban, Nhóm nhân viên, cuối cùng là Toàn công ty.';
+
+export const HRM_PAY_POLICY_STATUSES = ['ACTIVE', 'INACTIVE'] as const;
+export type HrmPayPolicyStatus = (typeof HRM_PAY_POLICY_STATUSES)[number];
+export const HRM_PAY_POLICY_STATUS_LABELS: Readonly<Record<HrmPayPolicyStatus, string>> = {
+  ACTIVE: 'Đang dùng',
+  INACTIVE: 'Ngừng dùng',
+};
+
+export type HrmPayPolicyAssignmentStatus = 'ACTIVE' | 'CANCELLED';
+export type HrmPayPolicyVersionStatus = 'ACTIVE' | 'SUPERSEDED';
+
+// ---- Thông số theo cách tính ----
+
+export type HrmPayProrate = 'WORKED' | 'NONE';
+
+export interface HrmPayParamsSalaryProfile {
+  /** WORKED: mức hồ sơ × công hưởng lương / công chuẩn. NONE: cả tháng. */
+  readonly prorate: HrmPayProrate;
+}
+export interface HrmPayParamsFixedMonthly {
+  readonly amount: number;
+  readonly prorate: HrmPayProrate;
+}
+export interface HrmPayParamsPerWorkday {
+  readonly amount: number;
+}
+export interface HrmPayParamsPerHour {
+  readonly amount: number;
+  /** PAID: giờ hưởng lương; ACTUAL: giờ làm thực tế. */
+  readonly basis: 'PAID' | 'ACTUAL';
+}
+export interface HrmPayParamsPercent {
+  readonly percent: number;
+  /** `BASE_SALARY` hoặc id của một khoản lương khác (khoản thu nhập tính theo đoạn ngày). */
+  readonly base: string;
+}
+export interface HrmPayParamsAttendanceRule {
+  readonly amount: number;
+  readonly maxLateTimes?: number | null;
+  readonly maxLateMinutes?: number | null;
+  readonly maxUnpaidLeaveDays?: number | null;
+  readonly minWorkdays?: number | null;
+  readonly prorate?: HrmPayProrate;
+}
+export interface HrmPayParamsKpi {
+  readonly amount: number;
+}
+export interface HrmPayParamsActualInput {
+  /** true: thiếu số nhập của kỳ thì báo lỗi; false: thiếu thì tính 0. */
+  readonly required: boolean;
+}
+export interface HrmPayParamsOtPay {
+  /** FROM_SALARY: đơn giá giờ = lương hồ sơ / giờ chuẩn kỳ. FIXED: nhập đơn giá giờ. */
+  readonly hourly: 'FROM_SALARY' | 'FIXED';
+  readonly hourlyAmount?: number | null;
+}
+export interface HrmPayParamsInsurance {
+  readonly percent: number;
+  readonly base: 'BASE_SALARY' | 'FIXED';
+  readonly baseAmount?: number | null;
+  /** Trần mức đóng (tiền); bỏ trống là không có trần. */
+  readonly cap?: number | null;
+}
+export interface HrmPayTaxBracket {
+  /** Cận trên của bậc (thu nhập tính thuế/tháng); bậc cuối để null. */
+  readonly upTo: number | null;
+  readonly percent: number;
+}
+export interface HrmPayParamsPit {
+  readonly personalDeduction: number;
+  readonly dependentDeduction: number;
+  readonly brackets: readonly HrmPayTaxBracket[];
+}
+
+export type HrmPayPolicyParams =
+  | HrmPayParamsSalaryProfile
+  | HrmPayParamsFixedMonthly
+  | HrmPayParamsPerWorkday
+  | HrmPayParamsPerHour
+  | HrmPayParamsPercent
+  | HrmPayParamsAttendanceRule
+  | HrmPayParamsKpi
+  | HrmPayParamsActualInput
+  | HrmPayParamsOtPay
+  | HrmPayParamsInsurance
+  | HrmPayParamsPit
+  | Record<string, never>;
+
+/** Một dòng của phiên bản chính sách. */
+export interface HrmPayPolicyLine {
+  readonly payItemId: string;
+  readonly method: HrmPayPolicyMethod;
+  readonly params: HrmPayPolicyParams | Record<string, unknown>;
+}
+
+// ---- Dữ liệu trả về ----
+
+export interface HrmPayItem {
+  readonly id: string;
+  /** Mã nội bộ sinh tự động (dùng trong công thức sinh ra); không hiện cho người dùng. */
+  readonly code: string;
+  readonly name: string;
+  readonly category: HrmPayItemCategory;
+  readonly taxable: boolean;
+  readonly insurable: boolean;
+  readonly sortOrder: number;
+  readonly status: HrmPayPolicyStatus;
+  readonly systemKey: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface HrmPayPolicyVersion {
+  readonly id: string;
+  readonly policyId: string;
+  readonly versionNo: number;
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+  readonly lines: readonly HrmPayPolicyLine[];
+  /** Diễn giải tiếng Việt từng dòng, cùng thứ tự với `lines`. */
+  readonly explanations: readonly string[];
+  readonly status: HrmPayPolicyVersionStatus;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface HrmPayPolicyAssignment {
+  readonly id: string;
+  readonly policyId: string;
+  readonly policyName: string;
+  readonly scopeType: HrmPayPolicyScopeType;
+  readonly scopeRef: string | null;
+  /** Tên đối tượng: "Toàn công ty", tên nhóm, đơn vị, chức vụ hoặc "Mã · Họ tên" nhân viên. */
+  readonly scopeLabel: string;
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+  readonly status: HrmPayPolicyAssignmentStatus;
+  readonly note: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface HrmPayPolicy {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly status: HrmPayPolicyStatus;
+  /** Số khoản của phiên bản mới nhất. */
+  readonly itemCount: number;
+  /** Số phân công đang ACTIVE. */
+  readonly assignmentCount: number;
+  readonly versions: readonly HrmPayPolicyVersion[];
+  readonly assignments: readonly HrmPayPolicyAssignment[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface HrmPayrollEmployeeGroupMember {
+  readonly employeeId: string;
+  readonly employeeCode: string | null;
+  readonly fullName: string | null;
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+}
+
+export interface HrmPayrollEmployeeGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly status: HrmPayPolicyStatus;
+  readonly members: readonly HrmPayrollEmployeeGroupMember[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Nguồn của một khoản trong xem thử: mức và đối tượng đã cho khoản này. */
+export interface HrmPayPolicySource {
+  readonly scopeType: HrmPayPolicyScopeType;
+  readonly scopeLabel: string;
+  readonly assignmentId: string;
+  readonly policyId: string;
+  readonly policyName: string;
+  readonly versionId: string;
+  readonly versionNo: number;
+}
+
+export interface HrmPayPolicyPreviewLine {
+  readonly payItemId: string;
+  readonly payItemName: string;
+  readonly category: HrmPayItemCategory;
+  readonly method: HrmPayPolicyMethod;
+  readonly methodLabel: string;
+  readonly params: HrmPayPolicyLine['params'];
+  readonly explanation: string;
+  readonly source: HrmPayPolicySource;
+}
+
+export interface HrmPayPolicyPreviewSegment {
+  readonly from: string;
+  readonly to: string;
+  readonly positionName: string | null;
+  readonly unitName: string | null;
+  /** Các khoản áp dụng (đã bỏ khoản "Không áp dụng"). */
+  readonly lines: readonly HrmPayPolicyPreviewLine[];
+  /** Khoản bị bỏ bằng "Không áp dụng" và mức đã bỏ. */
+  readonly excluded: readonly HrmPayPolicyPreviewLine[];
+}
+
+export interface HrmPayPolicyPreview {
+  readonly employeeId: string;
+  readonly employeeName: string;
+  readonly month: string;
+  readonly from: string;
+  readonly to: string;
+  readonly segments: readonly HrmPayPolicyPreviewSegment[];
+  /** Cảnh báo tiếng Việt: ngày không có chính sách, xung đột giữa các nhóm... */
+  readonly warnings: readonly string[];
+}
+
+// ---- Payload ----
+
+export interface CreateHrmPayItemPayload {
+  readonly name: string;
+  readonly category: HrmPayItemCategory;
+  readonly taxable?: boolean;
+  readonly insurable?: boolean;
+  readonly sortOrder?: number;
+}
+export interface UpdateHrmPayItemPayload {
+  readonly name?: string;
+  readonly taxable?: boolean;
+  readonly insurable?: boolean;
+  readonly sortOrder?: number;
+  readonly status?: HrmPayPolicyStatus;
+}
+
+export interface CreateHrmPayPolicyPayload {
+  readonly name: string;
+  readonly description?: string | null;
+  /** Phiên bản đầu tiên. */
+  readonly effectiveFrom: string;
+  readonly lines: readonly HrmPayPolicyLine[];
+}
+export interface UpdateHrmPayPolicyPayload {
+  readonly name?: string;
+  readonly description?: string | null;
+  readonly status?: HrmPayPolicyStatus;
+}
+/** Thêm phiên bản: phiên bản đang mở trước đó được đóng ở ngày liền trước `effectiveFrom`. */
+export interface CreateHrmPayPolicyVersionPayload {
+  readonly effectiveFrom: string;
+  readonly lines: readonly HrmPayPolicyLine[];
+}
+/** Sửa dòng của một phiên bản (không đổi ngày hiệu lực). Bị chặn nếu khoảng ngày chạm kỳ lương đã chốt. */
+export interface UpdateHrmPayPolicyVersionPayload {
+  readonly lines: readonly HrmPayPolicyLine[];
+}
+
+export interface CreateHrmPayPolicyAssignmentPayload {
+  readonly policyId: string;
+  readonly scopeType: HrmPayPolicyScopeType;
+  readonly scopeRef?: string | null;
+  readonly effectiveFrom: string;
+  readonly effectiveTo?: string | null;
+  readonly note?: string | null;
+}
+export interface UpdateHrmPayPolicyAssignmentPayload {
+  readonly policyId?: string;
+  readonly effectiveFrom?: string;
+  readonly effectiveTo?: string | null;
+  readonly note?: string | null;
+}
+export interface CancelHrmPayPolicyAssignmentPayload {
+  readonly reason?: string | null;
+}
+
+export interface CreateHrmPayrollEmployeeGroupPayload {
+  readonly name: string;
+  readonly description?: string | null;
+}
+export interface UpdateHrmPayrollEmployeeGroupPayload {
+  readonly name?: string;
+  readonly description?: string | null;
+  readonly status?: HrmPayPolicyStatus;
+}
+export interface AddHrmPayrollEmployeeGroupMemberPayload {
+  readonly employeeId: string;
+  readonly effectiveFrom: string;
+  readonly effectiveTo?: string | null;
+}
+/** Kết thúc (hoặc sửa ngày kết thúc) một lần là thành viên, xác định bằng `employeeId` + `effectiveFrom`. */
+export interface UpdateHrmPayrollEmployeeGroupMemberPayload {
+  readonly employeeId: string;
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+}
+
+/**
+ * "Tạo nhanh từ mẫu": tạo các khoản mẫu, một chính sách "Chính sách chung" và phân công Toàn công ty.
+ * Mọi số liệu thuế, bảo hiểm, giảm trừ là tham số người dùng nhập; giá trị điền sẵn chỉ để gợi ý.
+ */
+export interface CreateHrmPayPolicyTemplatePayload {
+  readonly effectiveFrom: string;
+  readonly policyName?: string;
+  readonly lunchPerWorkday: number;
+  readonly diligenceAmount: number;
+  readonly diligenceMaxLateTimes: number;
+  readonly diligenceMaxUnpaidLeaveDays: number;
+  readonly insurancePercent: number;
+  readonly insuranceCap: number | null;
+  readonly personalDeduction: number;
+  readonly dependentDeduction: number;
+  readonly brackets: readonly HrmPayTaxBracket[];
+  /** Mặc định true: phân công chính sách cho Toàn công ty từ `effectiveFrom`. */
+  readonly assignCompany?: boolean;
+}
+
+export interface HrmPayPolicyTemplateResult {
+  readonly policy: HrmPayPolicy;
+  readonly items: readonly HrmPayItem[];
+  readonly assignment: HrmPayPolicyAssignment | null;
+}
+
+/** Ghi chú bắt buộc hiện cạnh tham số thuế, bảo hiểm của mẫu. */
+export const HRM_PAY_POLICY_TEMPLATE_LEGAL_NOTE =
+  'Biểu thuế, mức giảm trừ, tỷ lệ và trần bảo hiểm là tham số do doanh nghiệp nhập; giá trị điền sẵn chỉ để gợi ý, cần kiểm tra theo văn bản hiện hành trước khi dùng.';
+
+/** Giá trị điền sẵn cho form "Tạo nhanh từ mẫu" (người dùng sửa được; không phải căn cứ pháp lý). */
+export const HRM_PAY_POLICY_TEMPLATE_SUGGESTION: Omit<CreateHrmPayPolicyTemplatePayload, 'effectiveFrom'> = {
+  policyName: 'Chính sách chung',
+  lunchPerWorkday: 30_000,
+  diligenceAmount: 500_000,
+  diligenceMaxLateTimes: 3,
+  diligenceMaxUnpaidLeaveDays: 0,
+  insurancePercent: 10.5,
+  insuranceCap: 46_800_000,
+  personalDeduction: 15_500_000,
+  dependentDeduction: 6_200_000,
+  brackets: [
+    { upTo: 10_000_000, percent: 5 },
+    { upTo: 30_000_000, percent: 10 },
+    { upTo: 60_000_000, percent: 20 },
+    { upTo: 100_000_000, percent: 30 },
+    { upTo: null, percent: 35 },
+  ],
+  assignCompany: true,
+};

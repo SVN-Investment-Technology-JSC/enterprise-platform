@@ -10,3 +10,4 @@ export * from './lib/contracts-hrm-my-leave.js';
 export * from './lib/contracts-hrm-approval-facts.js';
 export * from './lib/contracts-hrm-secondment.js';
 export * from './lib/contracts-hrm-post-approval-edit.js';
+export * from './lib/contracts-hrm-pay-policy.js';
