@@ -1,5 +1,6 @@
 import type {
   CancelEmployeeSalaryProfileRequest,
+  HrmEmployeePayrollHistory,
   HrmSalaryOverviewResponse,
 } from '@enterprise-platform/contracts-hrm';
 import {
@@ -16,6 +17,7 @@ import type { Request } from 'express';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { loadEmployeePayrollHistory } from '../infrastructure/hrm-employee-payroll-history.js';
 import {
   cancelSalaryProfile,
   listSalaryOverview,
@@ -96,6 +98,37 @@ export class HrmSalaryProfileController {
       data: result.rows,
       meta: { ...result.meta, scope: employeeIds ? 'unit' : 'company', ...meta(req) },
     };
+  }
+
+  /**
+   * Bảng lương theo tháng của một nhân viên (mục "Bảng lương theo tháng" trong Hồ sơ lương nhân viên).
+   * `hrm.payroll.read`: mọi nhân viên, mọi trạng thái lần tính. `hrm.payroll.read.unit`: chỉ nhân viên thuộc cấp và chỉ lần
+   * tính đã chốt. Nhân viên tự xem lương của mình qua phiếu lương (`my-payslips`), không qua đường này. Không trả số tài khoản.
+   */
+  @Get('employees/:employeeId/payroll-history')
+  @RequirePermission('hrm.read')
+  async payrollHistory(
+    @Req() req: Request,
+    @Param('employeeId') employeeId: string,
+  ): Promise<{ data: HrmEmployeePayrollHistory; meta: { requestId: string } }> {
+    requireUuid(employeeId, 'Mã nhân viên');
+    const context = await this.ctx.getContext(req, 'hrm.read');
+    const denied = (message: string) =>
+      new ForbiddenException({ statusCode: 403, code: 'PERMISSION_DENIED', message });
+    let scope: 'company' | 'unit';
+    if (this.ctx.has(context, 'hrm.payroll.read')) scope = 'company';
+    else if (this.ctx.has(context, 'hrm.payroll.read.unit')) {
+      const own = await this.ctx.resolveEmployee(context.pool, context.tenantId, context.principal.userId);
+      if (own.employeeId === employeeId)
+        throw denied('Xem lương của bạn ở mục Hồ sơ và lương → Phiếu lương.');
+      const team = await loadTeamEmployeeIds(context.pool, context.tenantId, own.employeeId);
+      if (!team.includes(employeeId)) throw denied('Nhân viên này không thuộc phạm vi xem bảng lương của bạn.');
+      scope = 'unit';
+    } else throw denied('Bạn không có quyền xem bảng lương của nhân viên.');
+    const months = await loadEmployeePayrollHistory(context.pool, context.tenantId, employeeId, {
+      finalizedOnly: scope === 'unit',
+    });
+    return { data: { scope, months }, meta: meta(req) };
   }
 
   @Post('salary-profiles/:id/cancel')

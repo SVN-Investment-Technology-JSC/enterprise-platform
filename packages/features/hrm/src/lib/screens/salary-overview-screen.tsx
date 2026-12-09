@@ -10,7 +10,7 @@ import { formatDateVn } from '../personnel-decision-rules';
 import { PageTitle } from '../ui/page-title';
 import { InfoNote } from '../ui/settings-kit';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
-import { SalaryHistoryPanel } from '../ui/salary-history-panel';
+import { EmployeeSalaryRecord } from '../ui/employee-salary-record';
 import { SortableTable, type SortableColumn, type TableSort } from '../ui/my-leave/sortable-table';
 
 const PAGE_SIZE = 30;
@@ -19,7 +19,7 @@ const ALL = '';
 /**
  * Tiền lương → Mức lương nhân viên: mỗi nhân viên một dòng với mức đang áp dụng hôm nay, ngày áp dụng và thay đổi sắp tới.
  * Tìm, lọc đơn vị, sắp xếp và phân trang ở máy chủ; phạm vi (toàn công ty hay nhân viên thuộc cấp) do máy chủ quyết định theo
- * quyền. Bấm một dòng để mở lịch sử lương, đổi lương hoặc huỷ lần đổi mới nhất. `?employee=<id>` mở thẳng lịch sử.
+ * quyền. Bấm một dòng để mở Hồ sơ lương nhân viên (mức lương, bảng lương và thưởng theo tháng). `?employee=<id>` mở thẳng hồ sơ.
  */
 export default function SalaryOverviewScreen() {
   const router = useRouter();
@@ -173,8 +173,8 @@ export default function SalaryOverviewScreen() {
         title="Mức lương nhân viên"
         description={
           meta?.scope === 'unit'
-            ? 'Nhân viên thuộc cấp của bạn theo sơ đồ tổ chức. Bấm một dòng để xem lịch sử lương.'
-            : 'Mức đang áp dụng hôm nay và thay đổi sắp tới. Bấm một dòng để xem lịch sử, đổi lương hoặc huỷ lần đổi mới nhất.'
+            ? 'Nhân viên thuộc cấp của bạn theo sơ đồ tổ chức. Bấm một dòng để xem hồ sơ lương.'
+            : 'Mức đang áp dụng hôm nay và thay đổi sắp tới. Bấm một dòng để mở hồ sơ lương: lịch sử, đổi lương, bảng lương và thưởng theo tháng.'
         }
       />
 
@@ -270,14 +270,14 @@ export default function SalaryOverviewScreen() {
       <Sheet open={Boolean(openId)} onOpenChange={(open) => (!open ? openEmployee(null) : undefined)}>
         <SheetContent showCloseButton className="flex h-full w-full flex-col overflow-hidden bg-white p-0 sm:max-w-[760px]">
           <SheetHeader className="px-5 py-4 pr-12">
-            <SheetTitle>Lịch sử lương · {sheetName}</SheetTitle>
+            <SheetTitle>Hồ sơ lương · {sheetName}</SheetTitle>
             <SheetDescription>
               {openRow ? [openRow.positionName, openRow.departmentName].filter(Boolean).join(' · ') || 'Mức lương theo thời gian' : 'Mức lương theo thời gian'}
             </SheetDescription>
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {openId ? (
-              <SalaryHistoryPanel
+              <EmployeeSalaryRecord
                 key={openId}
                 employeeId={openId}
                 employeeName={sheetName}

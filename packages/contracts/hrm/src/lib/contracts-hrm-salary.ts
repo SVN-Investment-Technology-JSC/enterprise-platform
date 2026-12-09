@@ -86,3 +86,49 @@ export interface CancelEmployeeSalaryProfileResult {
   /** Hồ sơ liền trước được mở lại (hiệu lực đến khi có thay đổi mới), nếu có. */
   readonly reopenedId: string | null;
 }
+
+/** Một khoản lương của tháng (không gồm thông tin tài khoản nhận lương). */
+export interface HrmEmployeePayrollItem {
+  readonly itemType: string;
+  readonly description: string;
+  readonly amount: number;
+  /** Khoản nhập tay của kỳ (thưởng, phát sinh, khấu trừ khác). */
+  readonly manual: boolean;
+}
+
+/**
+ * Một tháng trong `GET /v1/employees/:id/payroll-history`: lần tính đã chốt của kỳ, hoặc (chỉ với `hrm.payroll.read`) lần tính
+ * mới nhất chưa huỷ khi kỳ chưa chốt.
+ */
+export interface HrmEmployeePayrollMonth {
+  readonly periodId: string;
+  readonly periodCode: string;
+  readonly fromDate: string;
+  readonly toDate: string;
+  readonly paymentDate: string | null;
+  readonly periodStatus: string;
+  readonly runId: string;
+  readonly runNo: number;
+  /** DRAFT, CALCULATED, IN_REVIEW, APPROVED, REJECTED, FINALIZED. */
+  readonly runStatus: string;
+  /** Công hưởng lương và công chuẩn của kỳ (từ dữ liệu đầu vào lúc tính); null khi không có. */
+  readonly paidWorkdays: number | null;
+  readonly standardWorkdays: number | null;
+  /** Tổng thu nhập (gồm phụ cấp, làm thêm, khoản nhập tay). */
+  readonly grossSalary: number;
+  readonly totalAllowance: number;
+  readonly totalOtPay: number;
+  /** Thưởng và phát sinh nhập tay (khoản thu nhập nguồn MANUAL_ADJUSTMENT). */
+  readonly bonusAmount: number;
+  /** Bảo hiểm, thuế, thu hồi tạm ứng, khấu trừ khác. */
+  readonly totalDeductions: number;
+  readonly netSalary: number;
+  readonly paymentStatus: string;
+  readonly items: readonly HrmEmployeePayrollItem[];
+}
+
+export interface HrmEmployeePayrollHistory {
+  /** `company`: mọi trạng thái lần tính; `unit`: chỉ lần tính đã chốt. */
+  readonly scope: 'company' | 'unit';
+  readonly months: readonly HrmEmployeePayrollMonth[];
+}

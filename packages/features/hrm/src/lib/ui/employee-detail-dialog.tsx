@@ -39,7 +39,7 @@ import { HrmContractPanel } from './hrm-contract-panel';
 import { HrmCustodyPanel } from './hrm-custody-panel';
 import { HrmFamilyPanel } from './hrm-family-panel';
 import { HrmProfileDocumentsPanel } from './hrm-profile-documents-panel';
-import { SalaryHistoryPanel } from './salary-history-panel';
+import { EmployeeSalaryRecord } from './employee-salary-record';
 import type { HrmStagedChange } from './hrm-staged-change';
 import {
   SearchableSelect,
@@ -395,8 +395,9 @@ export function EmployeeDetailDialog({
     : false;
   const dependents = employee?.dependents ?? [];
   const contracts = employee?.contracts ?? [];
-  // Tab Lương: người xem lương toàn công ty, hoặc xem theo đơn vị (máy chủ chỉ trả nhân viên thuộc cấp).
-  const canSalary = can('hrm.salary.read') || can('hrm.salary.read.unit');
+  // Tab Lương (Hồ sơ lương nhân viên): người xem mức lương hoặc bảng lương; phạm vi do máy chủ kiểm.
+  const canSalary =
+    can('hrm.salary.read') || can('hrm.salary.read.unit') || can('hrm.payroll.read') || can('hrm.payroll.read.unit');
   const tabs: [DetailTab, string][] = [
     ['documents', 'Ảnh và giấy tờ'],
     ['family', `Người phụ thuộc (${dependents.length})`],
@@ -1350,7 +1351,7 @@ export function EmployeeDetailDialog({
                   )}
                   {tab === 'salary' && canSalary && (
                     <div className="space-y-3">
-                      <SalaryHistoryPanel employeeId={employee.employeeId} employeeName={employee.fullName || 'Nhân viên'} />
+                      <EmployeeSalaryRecord employeeId={employee.employeeId} employeeName={employee.fullName || 'Nhân viên'} />
                       <Link
                         href={`/payroll?view=salaries&employee=${employee.employeeId}`}
                         className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-[13px] font-semibold text-blue-700 hover:bg-slate-50"

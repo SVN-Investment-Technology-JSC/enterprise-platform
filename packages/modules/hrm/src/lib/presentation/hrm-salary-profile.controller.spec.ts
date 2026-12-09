@@ -186,3 +186,46 @@ describe('GET employees/:id/salary-profiles/current (chọn theo ngày)', () => 
     expect(result.data).toMatchObject({ id: 'p1', baseSalary: 10_000_000, status: 'SUPERSEDED' });
   });
 });
+
+describe('GET employees/:id/payroll-history', () => {
+  const history = (permissions: readonly string[], employeeId: string) => {
+    const { ctx, query } = setup(permissions);
+    return { call: new HrmSalaryProfileController(ctx as never).payrollHistory(req, employeeId), query };
+  };
+  const totalsCall = (query: jest.Mock) =>
+    query.mock.calls.find(([sql]) => String(sql).includes('payroll_employee_totals')) as unknown as [string, unknown[]];
+
+  it('hrm.payroll.read (C&B, người chốt lương, kế toán) xem mọi nhân viên, mọi trạng thái lần tính', async () => {
+    for (const key of ['comp-ben', 'payroll-approver', 'payroll-accountant']) {
+      const { call, query } = history(template(key), OTHER);
+      await expect(call).resolves.toMatchObject({ data: { scope: 'company', months: [] } });
+      expect(totalsCall(query)[1]).toEqual(['t', OTHER, false]);
+    }
+  });
+
+  it('hrm.payroll.read.unit chỉ xem nhân viên thuộc cấp và chỉ lần tính đã chốt', async () => {
+    const unit = expandTenantActions(['hrm.self.read', 'hrm.payroll.read.unit']);
+    const team = history(unit, TEAM);
+    await expect(team.call).resolves.toMatchObject({ data: { scope: 'unit' } });
+    expect(totalsCall(team.query)[1]).toEqual(['t', TEAM, true]);
+    const other = history(unit, OTHER);
+    await expect(other.call).rejects.toBeInstanceOf(ForbiddenException);
+    expect(totalsCall(other.query)).toBeUndefined();
+  });
+
+  it('tự xem lương của mình không đi đường này; không có quyền bảng lương thì 403', async () => {
+    const self = history(expandTenantActions(['hrm.self.read', 'hrm.payroll.read.unit']), ME);
+    const error = await self.call.catch((e) => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(error.getResponse().message).toContain('Phiếu lương');
+    for (const key of ['employee', 'department-head', 'hr-head']) {
+      const { call, query } = history(template(key), TEAM);
+      await expect(call).rejects.toBeInstanceOf(ForbiddenException);
+      expect(totalsCall(query)).toBeUndefined();
+    }
+  });
+
+  it('khai báo @RequirePermission', () => {
+    expect(Reflect.getMetadata(HRM_REQUIRED_PERMISSION, HrmSalaryProfileController.prototype.payrollHistory)).toBe('hrm.read');
+  });
+});

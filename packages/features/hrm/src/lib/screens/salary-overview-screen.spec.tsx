@@ -83,6 +83,34 @@ const profiles = [
   },
 ];
 
+const payrollMonths = [
+  {
+    periodId: 'k11',
+    periodCode: 'KL-2026-11',
+    fromDate: '2026-11-01',
+    toDate: '2026-11-30',
+    paymentDate: '2026-12-05',
+    periodStatus: 'OPEN',
+    runId: 'r11',
+    runNo: 2,
+    runStatus: 'IN_REVIEW',
+    paidWorkdays: 21.5,
+    standardWorkdays: 22,
+    grossSalary: 13_000_000,
+    totalAllowance: 0,
+    totalOtPay: 0,
+    bonusAmount: 1_000_000,
+    totalDeductions: 1_260_000,
+    netSalary: 11_740_000,
+    paymentStatus: 'UNPAID',
+    items: [
+      { itemType: 'EARNING', description: 'Lương theo công', amount: 12_000_000, manual: false },
+      { itemType: 'EARNING', description: 'Thưởng doanh số', amount: 1_000_000, manual: true },
+      { itemType: 'STATUTORY_DEDUCTION', description: 'Bảo hiểm bắt buộc', amount: 1_260_000, manual: false },
+    ],
+  },
+];
+
 beforeEach(() => {
   mockActions.clear();
   mockQuery = new URLSearchParams('view=salaries');
@@ -97,6 +125,7 @@ beforeEach(() => {
     if (path === `/employees/${EMP}/salary-profiles`) return { data: profiles };
     if (path === '/salary-grades') return { data: [] };
     if (path.startsWith('/salary-profiles/')) return { data: { cancelledId: 'p2', reopenedId: 'p1' } };
+    if (path === `/employees/${EMP}/payroll-history`) return { data: { scope: 'company', months: payrollMonths } };
     if (path === '/my-salary')
       return {
         data: {
@@ -194,6 +223,35 @@ describe('Mức lương nhân viên', () => {
       changeReason: 'Điều chỉnh theo thị trường',
       effectiveFrom: shift(1),
     });
+  });
+});
+
+describe('Hồ sơ lương nhân viên (dùng chung cho Tiền lương và hồ sơ nhân viên)', () => {
+  it('người có quyền bảng lương thấy bảng lương theo tháng, xem chi tiết từng tháng và thưởng, phát sinh', async () => {
+    mockActions.add('hrm.salary.read');
+    mockActions.add('hrm.payroll.read');
+    mockQuery = new URLSearchParams(`view=salaries&employee=${EMP}`);
+    render(<SalaryOverviewScreen />);
+    const months = await screen.findByTestId('employee-payroll-months');
+    await within(months).findByText('11/2026');
+    expect(within(months).getByText('21,5 / 22')).toBeTruthy();
+    expect(within(months).getByText('Chờ duyệt')).toBeTruthy();
+    expect(within(months).getByText(/11\.740\.000/)).toBeTruthy();
+    fireEvent.click(within(months).getByText('11/2026'));
+    const detail = await screen.findByTestId('employee-payroll-month-detail');
+    expect(within(detail).getByText('Bảo hiểm bắt buộc')).toBeTruthy();
+    const bonus = screen.getByRole('region', { name: 'Thưởng và phát sinh theo tháng' });
+    expect(within(bonus).getByText('Thưởng doanh số')).toBeTruthy();
+    expect(within(bonus).queryByText('Lương theo công')).toBeNull();
+  });
+
+  it('không có quyền bảng lương thì không gọi API bảng lương và không hiện mục đó', async () => {
+    mockActions.add('hrm.salary.read');
+    mockQuery = new URLSearchParams(`view=salaries&employee=${EMP}`);
+    render(<SalaryOverviewScreen />);
+    await screen.findByTestId('salary-history');
+    expect(screen.queryByTestId('employee-payroll-months')).toBeNull();
+    expect(fetchMock.mock.calls.some(([p]) => String(p).includes('payroll-history'))).toBe(false);
   });
 });
 

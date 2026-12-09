@@ -1,5 +1,6 @@
 import type {
   CancelEmployeeSalaryProfileResult,
+  HrmEmployeePayrollHistory,
   HrmEmployeeSalaryProfile,
   HrmMySalary,
   HrmSalaryOverviewMeta,
@@ -43,6 +44,8 @@ export const salaryApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  payrollHistory: (employeeId: string) =>
+    hrmFetch<{ data: HrmEmployeePayrollHistory }>(`/employees/${employeeId}/payroll-history`),
   cancel: (profileId: string, reason: string) =>
     hrmFetch<{ data: CancelEmployeeSalaryProfileResult }>(`/salary-profiles/${profileId}/cancel`, {
       method: 'POST',
