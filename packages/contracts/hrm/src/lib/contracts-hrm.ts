@@ -2,6 +2,7 @@
 // HRM Contracts (Phase 1 — 23 Tables & API Specifications)
 // Source specs: D:\HRM\DOCX_md\P2_S3_HRM_API.md & HRM_Lược đồ ERD.md
 // ============================================================================
+import type { HrmLeavePayrollCategory } from './contracts-hrm-payroll-inputs.js';
 
 import type { HrmPayrollRunKind, HrmPayslipKind, HrmPayslipLine } from './contracts-hrm-payroll-review.js';
 
@@ -1084,6 +1085,11 @@ export interface HrmLeaveType {
    * chặn vượt số dư); false khi tenant tự quản lý quỹ ngoài hệ thống (không tính, không chặn, người duyệt quyết định).
    */
   readonly compOffManaged?: boolean;
+  /**
+   * Nhóm tính lương (chỉ dùng khi tính lương, không đổi luật phép). null = tự động theo cờ: phép năm, nghỉ bù,
+   * có lương (việc riêng có lương), còn lại nghỉ không lương.
+   */
+  readonly payrollCategory?: HrmLeavePayrollCategory | null;
   readonly deductBalance?: boolean;
   readonly negativeLimit?: number;
   readonly id: string;
@@ -1102,6 +1108,8 @@ export interface HrmLeaveType {
 }
 
 export interface CreateLeaveTypeRequest {
+  /** Nhóm tính lương; null = tự động theo loại nghỉ. */
+  readonly payrollCategory?: HrmLeavePayrollCategory | null;
   readonly deductBalance?: boolean;
   readonly negativeLimit?: number;
   readonly code: string;
@@ -1116,6 +1124,8 @@ export interface CreateLeaveTypeRequest {
 }
 
 export interface UpdateLeaveTypeRequest {
+  /** Nhóm tính lương; null = tự động theo loại nghỉ. */
+  readonly payrollCategory?: HrmLeavePayrollCategory | null;
   readonly deductBalance?: boolean;
   readonly negativeLimit?: number;
   readonly name?: string;

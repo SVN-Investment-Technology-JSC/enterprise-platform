@@ -601,7 +601,7 @@ interface PolicyRow extends ResolvableVersion {
   effective_to: string | null;
 }
 
-function mapShiftRow(r: Record<string, unknown>): BoardShiftDef {
+export function mapShiftRow(r: Record<string, unknown>): BoardShiftDef {
   return {
     id: r.id as string,
     code: String(r.code ?? ''),
@@ -1184,7 +1184,7 @@ function empty(): Promise<{ rows: Record<string, any>[] }> {
 }
 
 /** Ngày của tháng đã khóa: dựng từ dòng timesheets bất biến (calculation_snapshot cho ca / bất thường). */
-function storedDay(
+export function storedDay(
   date: string,
   row: Record<string, unknown> | undefined,
   shifts: Map<string, BoardShiftDef>,

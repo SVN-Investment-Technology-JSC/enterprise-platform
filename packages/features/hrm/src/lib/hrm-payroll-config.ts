@@ -42,6 +42,17 @@ export const PAYROLL_SYSTEM_INPUTS: readonly { code: string; label: string }[] =
   { code: 'MANUAL_DEDUCTIONS', label: 'Khoản trừ điều chỉnh tay trong kỳ (gồm thu hồi phép)' },
   { code: 'REGISTERED_DEPENDENT_COUNT', label: 'Số người phụ thuộc đã đăng ký' },
   { code: 'TRIP_ALLOWANCE_AMOUNT', label: 'Công tác phí của kỳ (mức theo hình thức công tác x ngày công tác, đã chốt theo bảng công)' },
+  { code: 'ACTUAL_WORK_MINUTES', label: 'Phút làm thực tế (bằng WORKED_MINUTES)' },
+  { code: 'PAID_LEAVE_MINUTES', label: 'Phút nghỉ có lương, cộng mọi loại (đã nằm trong PAID_MINUTES, không cộng thêm)' },
+  { code: 'ANNUAL_LEAVE_DAYS', label: 'Số ngày nghỉ phép năm' },
+  { code: 'PAID_PERSONAL_LEAVE_DAYS', label: 'Số ngày nghỉ việc riêng có lương' },
+  { code: 'UNPAID_LEAVE_DAYS', label: 'Số ngày nghỉ không lương' },
+  { code: 'SOCIAL_INSURANCE_LEAVE_DAYS', label: 'Số ngày nghỉ chế độ BHXH' },
+  { code: 'HOLIDAY_PAID_MINUTES', label: 'Phút nghỉ lễ có lương (đã nằm trong PAID_MINUTES)' },
+  { code: 'LATE_TIMES', label: 'Số lần đi muộn' },
+  { code: 'EARLY_TIMES', label: 'Số lần về sớm' },
+  { code: 'ABNORMAL_DAYS', label: 'Số ngày bất thường' },
+  { code: 'TRIP_DAYS', label: 'Số ngày công tác' },
 ];
 
 // ---------------------------------------------------------------------------

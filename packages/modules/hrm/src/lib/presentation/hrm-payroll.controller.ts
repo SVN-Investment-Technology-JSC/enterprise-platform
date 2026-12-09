@@ -28,6 +28,10 @@ import type { Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import { calculatePayroll, timesheetFingerprint } from '../infrastructure/hrm-payroll-calculation.js';
 import { payrollTrace } from '../infrastructure/hrm-payroll-trace.js';
+import {
+  PAY_POLICY_CALCULATION_VERSION,
+  variableInputsChangedSinceCalculation,
+} from '../infrastructure/hrm-payroll-policy-calculation.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { isoDate } from '../infrastructure/hrm-time.js';
 import {
@@ -548,7 +552,7 @@ export class HrmPayrollController {
     );
     const res = await hrmTransaction(pool, async (db) => {
       const current = await db.query(
-        `SELECT r.*,p.timesheet_period_id FROM hrm_schema.payroll_runs r JOIN hrm_schema.payroll_periods p ON p.id=r.payroll_period_id AND p.tenant_id=r.tenant_id WHERE r.tenant_id=$1 AND r.id=$2 FOR UPDATE OF p,r`,
+        `SELECT r.*,p.timesheet_period_id,p.to_date AS period_to_date FROM hrm_schema.payroll_runs r JOIN hrm_schema.payroll_periods p ON p.id=r.payroll_period_id AND p.tenant_id=r.tenant_id WHERE r.tenant_id=$1 AND r.id=$2 FOR UPDATE OF p,r`,
         [tenantId, runId],
       );
       const run = current.rows[0];
@@ -583,6 +587,16 @@ export class HrmPayrollController {
         throw new BadRequestException({
           code: 'HRM_PAYROLL_STALE',
           message: 'Bảng công đã thay đổi sau khi tính lương; cần tính lại lương trước khi chốt.',
+        });
+      // Tính theo chính sách: số nhập tháng (%KPI, số tiền thực tế) đổi sau khi tính thì phải tính lại (dấu vân tay bảng công
+      // giữ nguyên, kiểm riêng). Lần tính theo công thức cũ không dùng số nhập nên bỏ qua.
+      if (
+        run.calculation_version === PAY_POLICY_CALCULATION_VERSION &&
+        (await variableInputsChangedSinceCalculation(db, tenantId, runId, isoDate(run.period_to_date).slice(0, 7)))
+      )
+        throw new BadRequestException({
+          code: 'HRM_PAYROLL_STALE',
+          message: 'Số nhập tháng (KPI, số tiền thực tế) đã thay đổi sau khi tính lương; cần tính lại lương trước khi chốt.',
         });
       if (!payrollFinalizeAllowed(run.status, await payrollRequiresReview(db, tenantId)))
         throw new ConflictException({

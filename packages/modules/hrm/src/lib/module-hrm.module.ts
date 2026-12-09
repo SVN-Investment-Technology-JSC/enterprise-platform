@@ -57,6 +57,7 @@ import { HrmContractController } from './presentation/hrm-contract.controller.js
 import { HrmInternalController } from './presentation/hrm-internal.controller.js';
 import { HrmPersonnelDecisionController } from './presentation/hrm-personnel-decision.controller.js';
 import { HrmPayPolicyController } from './presentation/hrm-pay-policy.controller.js';
+import { HrmPayrollInputController } from './presentation/hrm-payroll-inputs.controller.js';
 import { HrmSecondmentController } from './presentation/hrm-secondment.controller.js';
 import { HrmTaskApprovalController } from './presentation/hrm-task-approval.controller.js';
 import { HrmTaskApprovalService } from './application/hrm-task-approval.service.js';
@@ -71,6 +72,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmInternalController,
     HrmPersonnelDecisionController,
     HrmPayPolicyController,
+    HrmPayrollInputController,
     HrmSecondmentController,
     HrmTaskApprovalController,
     HrmPayrollSodController,
