@@ -554,6 +554,8 @@ pub const REQUESTS_PAGE: &str = "/modules/hrm/desktop/don-tu?embed=1";
 pub const PROJECTS_PAGE: &str = "/modules/workspace?desktop=1&tabs=1";
 pub const PROCEDURES_PAGE: &str = "/modules/procedure?desktop=1&tabs=1";
 pub const SOCIAL_PAGE: &str = "/modules/social?desktop=1&tabs=1";
+/// - Nhân sự (khu `Tab::Requests`, khoá `requests` giữ nguyên để cài đặt đã lưu không hỏng): cả phân hệ Nhân sự & Công (Đơn từ, chấm công, nghỉ phép, duyệt đơn, hồ sơ...) theo quyền như web.
+pub const HRM_PAGE: &str = "/modules/hrm?desktop=1&tabs=1";
 /// - Văn thư: cả phân hệ Văn thư (công văn đến/đi, kho lưu trữ, báo cáo); khác với thẻ "Công văn" trong khu Tài liệu (`LETTERS_PAGE`).
 pub const CORRESPONDENCE_PAGE: &str = "/modules/correspondence?desktop=1&tabs=1";
 
@@ -565,6 +567,7 @@ pub fn module_page(tab: crate::panel::Tab) -> Option<&'static str> {
         Tab::Procedures => Some(PROCEDURES_PAGE),
         Tab::Social => Some(SOCIAL_PAGE),
         Tab::Correspondence => Some(CORRESPONDENCE_PAGE),
+        Tab::Requests => Some(HRM_PAGE),
         _ => None,
     }
 }
@@ -580,7 +583,7 @@ pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
         return None;
     }
     let bare = bare.trim_end_matches('/');
-    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
+    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
 }
 /// - Công văn: xem và xử lý công văn đi/đến của Văn thư; nằm TRONG khu Tài liệu (thẻ "Công văn" của `ui/explorer.js`, khung con `iframe`).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
@@ -1365,9 +1368,10 @@ mod module_tabs_tests {
         assert_eq!(module_page(Tab::Procedures), Some("/modules/procedure?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Social), Some("/modules/social?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Correspondence), Some("/modules/correspondence?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Requests), Some("/modules/hrm?desktop=1&tabs=1"));
         for tab in crate::panel::ALL_TABS {
             assert_eq!(module_page(tab).is_some(), tab.is_module(), "{tab:?}");
-            assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests), "{tab:?}");
+            assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar), "{tab:?}");
         }
     }
 
@@ -1375,7 +1379,7 @@ mod module_tabs_tests {
     fn trang_phan_he_o_lai_trong_khung_va_mo_duoc_o_cua_so_rieng() {
         use crate::chat::Navigation;
         use crate::route::page_navigation;
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Requests] {
             let page = module_page(tab).unwrap();
             let url = crate::workwin::page_url(BASE, page).expect("địa chỉ hợp lệ");
             assert_eq!(page_navigation(BASE, &url), Navigation::Allow, "{tab:?}: điều hướng trong phân hệ ở lại khung");
@@ -1386,7 +1390,8 @@ mod module_tabs_tests {
         }
         // Trang cùng phân hệ mở từ thông báo (không `tabs=1`) không phải trang của khu: tiêu đề vẫn theo loại thông báo.
         assert_eq!(module_tab_of_page("/modules/workspace?desktop=1#tasks/1"), None);
-        assert_eq!(module_tab_of_page("/modules/hrm?desktop=1&tabs=1"), None);
+        assert_eq!(module_tab_of_page("/modules/hrm/requests?request=1&desktop=1"), None);
+        assert_eq!(module_tab_of_page("/modules/hrm?desktop=1"), None);
     }
 
     #[test]
@@ -1395,6 +1400,7 @@ mod module_tabs_tests {
         assert_eq!(crate::workwin::titles(PROCEDURES_PAGE), ("Quy trình", "Hồ sơ & Quy trình"));
         assert_eq!(crate::workwin::titles(SOCIAL_PAGE), ("Mạng nội bộ", "Bảng tin & Nhóm"));
         assert_eq!(crate::workwin::titles(CORRESPONDENCE_PAGE), ("Văn thư", "Công văn đến & đi"));
+        assert_eq!(crate::workwin::titles(HRM_PAGE), ("Nhân sự", "Nhân sự & Công"));
     }
 
     #[test]

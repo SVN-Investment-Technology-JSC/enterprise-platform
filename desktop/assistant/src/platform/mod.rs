@@ -52,7 +52,7 @@ pub enum Remote {
     Meet,
     /// Khu Lịch của khung: trang web nhúng `chat::CALENDAR_PAGE` (trang ở chế độ nhúng `data-ep-desktop`, luật điều hướng `route::page_navigation`).
     Calendar,
-    /// Khu Đơn từ của khung: trang web nhúng `chat::REQUESTS_PAGE`.
+    /// Khu Nhân sự của khung: cả phân hệ web nhúng `chat::HRM_PAGE`.
     Requests,
     /// Khu Dự án / Quy trình / Mạng nội bộ của khung: cả phân hệ web nhúng (`chat::PROJECTS_PAGE`, `PROCEDURES_PAGE`, `SOCIAL_PAGE`).
     Projects,

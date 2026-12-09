@@ -42,7 +42,7 @@ pub enum Tab {
     Meetings,
     /// Lịch biểu của tôi (trang web nhúng `chat::CALENDAR_PAGE`): xem lịch tuần/tháng, lịch điều xe theo quyền, tạo sự kiện. Chỉ hiện khi người dùng có Lịch biểu.
     Calendar,
-    /// Đơn từ (trang web nhúng `chat::REQUESTS_PAGE`): tạo đơn nghỉ phép, tăng ca, giải trình, công tác; xem đơn của tôi. Chỉ hiện khi người dùng có phân hệ Nhân sự.
+    /// Nhân sự (cả phân hệ web nhúng `chat::HRM_PAGE`: đơn từ, chấm công, nghỉ phép, duyệt đơn...). Khoá `requests` giữ như cũ để cài đặt đã lưu không hỏng. Chỉ hiện khi người dùng có phân hệ Nhân sự.
     Requests,
     /// Dự án & Công việc (trang web nhúng `chat::PROJECTS_PAGE`: cả phân hệ Dự án, có thanh tab chuyển màn). Chỉ hiện khi người dùng có phân hệ này.
     Projects,
@@ -106,7 +106,7 @@ impl Tab {
 
     /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ, Văn thư. Đường dẫn ở `chat::module_page`.
     pub fn is_module(self) -> bool {
-        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence)
+        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Requests)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -495,7 +495,7 @@ mod tests {
     #[test]
     fn khu_du_an_quy_trinh_mang_noi_bo_hien_theo_quyen_va_la_khu_web() {
         let mut panel = Panel::default();
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Requests] {
             assert!(tab.is_tool() && tab.is_module() && tab.chat().is_none(), "{tab:?}");
             let effect = panel.handle(PanelEvent::SelectTab(tab));
             assert_eq!(effect.need_tool, Some(tab), "{tab:?}: cần tạo WebView khu");

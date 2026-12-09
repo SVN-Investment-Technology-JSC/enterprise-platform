@@ -497,7 +497,7 @@ impl PanelWindow {
             Tab::Documents => (Remote::Docs, erp_assistant::workwin::EXPLORER_PAGE),
             Tab::Meetings => (Remote::Meet, erp_assistant::workwin::MEETINGS_STUB),
             Tab::Calendar => (Remote::Calendar, erp_assistant::chat::CALENDAR_PAGE),
-            Tab::Requests => (Remote::Requests, erp_assistant::chat::REQUESTS_PAGE),
+            Tab::Requests => (Remote::Requests, erp_assistant::chat::HRM_PAGE),
             Tab::Projects => (Remote::Projects, erp_assistant::chat::PROJECTS_PAGE),
             Tab::Procedures => (Remote::Procedures, erp_assistant::chat::PROCEDURES_PAGE),
             Tab::Social => (Remote::Social, erp_assistant::chat::SOCIAL_PAGE),
@@ -562,7 +562,7 @@ impl PanelWindow {
     pub fn reload_web_tools(&self) {
         for (view, path) in [
             (&self.cal, erp_assistant::chat::CALENDAR_PAGE),
-            (&self.req, erp_assistant::chat::REQUESTS_PAGE),
+            (&self.req, erp_assistant::chat::HRM_PAGE),
             (&self.proj, erp_assistant::chat::PROJECTS_PAGE),
             (&self.procs, erp_assistant::chat::PROCEDURES_PAGE),
             (&self.soc, erp_assistant::chat::SOCIAL_PAGE),
