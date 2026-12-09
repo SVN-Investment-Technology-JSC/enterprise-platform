@@ -463,7 +463,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
 
   /**
    * Chuyển tiếp sang chat nội bộ kèm tệp: trình duyệt tải tài liệu của dự án về rồi tải lên chat nội bộ (xem `forwardWorkMessage`).
-   * Tệp không chuyển được (quá 25 MB, đã xoá...) thì bỏ qua và báo tên; chữ và các tệp còn lại vẫn được chuyển.
+   * Tệp không chuyển được (quá 100 MB, đã xoá...) thì bỏ qua và báo tên; chữ và các tệp còn lại vẫn được chuyển.
    */
   const forwardToChat = async (message: ChatMessageView, conversationIds: string[]) => {
     const source = item ? workItemQualifiedLabel(item) : 'trao đổi công việc';
