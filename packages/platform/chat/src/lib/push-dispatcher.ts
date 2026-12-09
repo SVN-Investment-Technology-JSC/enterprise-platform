@@ -1,9 +1,11 @@
 import {
+  CHAT_CONVERSATION_READ_MAX_CONVERSATIONS,
   CHAT_RECALLED_NOTICE_TITLE,
-  chatNoticeTag,
+  chatConversationNoticeTag,
   isAllowedPushEndpoint,
   type ChatPushMessage,
   type ChatPushRecalledMessage,
+  type CoreChatConversationReadPayload,
   type CoreChatMessageRecalledPayload,
 } from '@enterprise-platform/contracts-chat';
 import * as webPush from 'web-push';
@@ -16,7 +18,7 @@ import {
   workspaceDeletedPushMessageFor,
   workspacePushMessageFor,
 } from './workspace-push-payload.js';
-import { markFailed, markSent, messageRecalled, removeSubscriptions, subscriptionsOf, type PushSubscriptionRecord } from './push.store.js';
+import { markFailed, markSent, hasNewerMessage, messageRecalled, removeSubscriptions, subscriptionsOf, type PushSubscriptionRecord } from './push.store.js';
 
 export { generateVapidKeys, resolveVapid, vapidFromEnv, type VapidConfig } from './push-config.js';
 export { parseMessagePayload, pushMessageFor } from './chat-message-notice.js';
@@ -59,6 +61,20 @@ function ids(value: unknown): string[] {
     : [];
 }
 
+/** Payload của `core.chat.conversation-read`: người đọc và các cuộc đã đọc (tối đa `CHAT_CONVERSATION_READ_MAX_CONVERSATIONS`). */
+export function parseConversationReadPayload(value: unknown): CoreChatConversationReadPayload | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (!text(record.userId)) return null;
+  const conversationIds = ids(record.conversationIds).slice(0, CHAT_CONVERSATION_READ_MAX_CONVERSATIONS);
+  if (conversationIds.length === 0) return null;
+  return {
+    userId: text(record.userId).toLowerCase(),
+    conversationIds,
+    ...(text(record.readThroughMessageId) ? { readThroughMessageId: text(record.readThroughMessageId) } : {}),
+  };
+}
+
 export function parseRecalledPayload(value: unknown): CoreChatMessageRecalledPayload | null {
   if (typeof value !== 'object' || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -78,7 +94,7 @@ export function parseRecalledPayload(value: unknown): CoreChatMessageRecalledPay
 export function recalledPushMessageFor(payload: Pick<CoreChatMessageRecalledPayload, 'conversationId' | 'messageId'>): ChatPushRecalledMessage {
   return {
     type: 'chat.recalled',
-    tag: chatNoticeTag(payload.messageId),
+    tag: chatConversationNoticeTag(payload.conversationId),
     title: CHAT_RECALLED_NOTICE_TITLE,
     body: '',
     conversationId: payload.conversationId,
@@ -150,6 +166,8 @@ export class ChatPushDispatcher {
     const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
     const subscriptions = await subscriptionsOf(db, recipients);
     if (subscriptions.length === 0) return none;
+    // Thẻ theo cuộc: thông báo trên máy là của tin mới nhất. Đã có tin mới hơn thì thu hồi tin này không được đè thông báo của tin mới.
+    if (await hasNewerMessage(db, payload.conversationId, payload.messageId)) return none;
     const message = recalledPushMessageFor(payload);
     return this.deliver(db, subscriptions, pushTopic(payload.conversationId), () => message);
   }

@@ -1,4 +1,4 @@
-import { CHAT_RECALLED_NOTICE_TITLE, chatNoticeTag, chatNotificationLink } from '@enterprise-platform/contracts-chat';
+import { CHAT_RECALLED_NOTICE_TITLE, chatConversationNoticeTag, chatNotificationLink } from '@enterprise-platform/contracts-chat';
 import {
   notificationDeepLink,
   parseRealtimeEventEnvelope,
@@ -18,8 +18,10 @@ import {
   parseCallIncomingPayload,
   type FcmCallMessagePayload,
 } from './call-push-payload.js';
+import type { ApnsVoipSender } from './apns-voip.js';
 import { isCallPushEnabled, logFcmBootStatus } from './fcm-config.js';
 import {
+  clearVoipTokens,
   fcmTableReady,
   fcmTokensOf,
   markFcmFailed,
@@ -28,8 +30,8 @@ import {
   revokeFcmDeviceTokens,
   type FcmDeviceTokenRecord,
 } from './fcm.store.js';
-import { parseMessagePayload, parseRecalledPayload, pushMessageFor, type DispatchOutcome } from './push-dispatcher.js';
-import { messageRecalled } from './push.store.js';
+import { parseConversationReadPayload, parseMessagePayload, parseRecalledPayload, pushMessageFor, type DispatchOutcome } from './push-dispatcher.js';
+import { hasNewerMessage, messageRecalled } from './push.store.js';
 
 const FCM_APP_NAME = 'enterprise-platform-fcm';
 /** Giới hạn tối đa mỗi lần gọi `sendEachForMulticast` của Firebase Admin SDK. */
@@ -65,9 +67,44 @@ export interface FcmMessagePayload {
   readonly data: Readonly<Record<string, string>>;
   /**
    * Thẻ thông báo trên máy (Android `notification.tag`, iOS `apns-collapse-id`): thông báo sau cùng thẻ thay thông báo
-   * trước. Tin chat dùng {@link chatNoticeTag} để khi thu hồi gửi bản thay thế đè lên thông báo cũ.
+   * trước. Tin chat nội bộ dùng {@link chatConversationNoticeTag} (một thông báo cho mỗi cuộc: tin mới thay tin cũ, thu hồi/đã đọc gỡ đúng thông báo đó).
    */
   readonly tag?: string;
+}
+
+/**
+ * Gói im lặng "đã đọc" (`chat.read`): người dùng đã đọc cuộc trò chuyện ở thiết bị khác, máy này gỡ thông báo cùng thẻ. Không có khối
+ * hiển thị: Android data-only (ưu tiên cao để chạy bộ xử lý nền), iOS gói nền `content-available`.
+ */
+export interface FcmReadMessagePayload {
+  readonly read: true;
+  readonly conversationId: string;
+  readonly tag: string;
+}
+
+/** Gói đã đọc tồn tại ngắn: sau chừng này gỡ thông báo không còn ý nghĩa. */
+const READ_PUSH_TTL_MS = 10 * 60 * 1000;
+
+export function firebaseReadMulticastMessage(tokens: readonly string[], message: FcmReadMessagePayload) {
+  const apnsCollapseId = `ep-chat-r:${message.conversationId}`;
+  return {
+    tokens: [...tokens],
+    data: { type: 'chat.read', action: 'cancel', module: 'chat', conversationId: message.conversationId, targetId: message.conversationId, tag: message.tag },
+    android: {
+      priority: 'high' as const,
+      ttl: READ_PUSH_TTL_MS,
+      collapseKey: `chat-read:${message.conversationId}`,
+    },
+    apns: {
+      headers: {
+        'apns-push-type': 'background',
+        'apns-priority': '5',
+        'apns-expiration': String(Math.ceil((Date.now() + READ_PUSH_TTL_MS) / 1000)),
+        ...(Buffer.byteLength(apnsCollapseId, 'utf8') <= 64 ? { 'apns-collapse-id': apnsCollapseId } : {}),
+      },
+      payload: { aps: { contentAvailable: true, threadId: message.tag } },
+    },
+  };
 }
 
 /** `apns-collapse-id` tối đa 64 byte; thẻ dài hơn thì bỏ (không thay thế được, nhưng vẫn gửi được). */
@@ -110,6 +147,7 @@ export function firebaseMulticastMessage(tokens: readonly string[], message: Fcm
           sound: 'default',
           badge: 1,
           contentAvailable: true,
+          ...(tag ? { threadId: tag } : {}),
         },
       },
     },
@@ -172,6 +210,11 @@ export interface FcmMulticastSender {
     tokens: readonly string[],
     message: FcmCallMessagePayload,
   ): Promise<readonly FcmSendItemResult[]>;
+  /** Gói im lặng "đã đọc" gỡ thông báo chat cùng thẻ. Bộ gửi không có hàm này thì không gỡ được. */
+  sendReadEachForMulticast?(
+    tokens: readonly string[],
+    message: FcmReadMessagePayload,
+  ): Promise<readonly FcmSendItemResult[]>;
 }
 
 function getOrCreateFirebaseApp(env: NodeJS.ProcessEnv): App | null {
@@ -212,6 +255,15 @@ export function firebaseAdminSender(env: NodeJS.ProcessEnv = process.env): FcmMu
       for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_LIMIT) {
         const chunk = tokens.slice(offset, offset + FCM_MULTICAST_LIMIT);
         const batch = await messaging.sendEachForMulticast(firebaseMulticastMessage(chunk, message));
+        collect(batch.responses, results);
+      }
+      return results;
+    },
+    async sendReadEachForMulticast(tokens, message) {
+      const results: FcmSendItemResult[] = [];
+      for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_LIMIT) {
+        const chunk = tokens.slice(offset, offset + FCM_MULTICAST_LIMIT);
+        const batch = await messaging.sendEachForMulticast(firebaseReadMulticastMessage(chunk, message));
         collect(batch.responses, results);
       }
       return results;
@@ -289,7 +341,12 @@ function parseNotificationRecord(value: unknown): {
 export class FcmPushDispatcher {
   constructor(
     private readonly sender: FcmMulticastSender | null,
-    private readonly options: { readonly callPushEnabled?: boolean; readonly now?: () => number } = {},
+    private readonly options: {
+      readonly callPushEnabled?: boolean;
+      readonly now?: () => number;
+      /** APNs VoIP (iPhone tắt hẳn app). Không có thì cuộc gọi iOS đi bằng gói alert của FCM như trước. */
+      readonly voip?: ApnsVoipSender | null;
+    } = {},
   ) {}
 
   /**
@@ -299,7 +356,8 @@ export class FcmPushDispatcher {
   async handleCallIncoming(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
     const sender = this.sender;
-    if (!sender?.sendCallEachForMulticast || !this.callPushEnabled()) return none;
+    const voip = this.options.voip ?? null;
+    if ((!sender?.sendCallEachForMulticast && !voip) || !this.callPushEnabled()) return none;
     const payload = parseCallIncomingPayload(raw);
     if (!payload) return none;
     const remainingMs = callRingRemainingMs(payload, this.now());
@@ -315,7 +373,22 @@ export class FcmPushDispatcher {
       // Tra tên mất thời gian: tính lại thời gian chuông còn lại để gói không sống quá hạn.
       const left = callRingRemainingMs(payload, this.now());
       if (left <= 0) return none;
-      return await this.dispatchCall(db, devices, callIncomingMessage(payload, { fromName, groupName }, left));
+      const message = callIncomingMessage(payload, { fromName, groupName }, left);
+      // iPhone có token VoIP: đổ chuông bằng APNs VoIP (CallKit) và KHÔNG gửi thêm gói alert của FCM cho máy đó (tránh đổ chuông hai lần).
+      // VoIP lỗi (không nối được, token hỏng) thì máy đó rơi về gói FCM để cuộc gọi vẫn tới.
+      const voipDevices = voip ? devices.filter((device) => device.platform === 'ios' && Boolean(device.voipToken)) : [];
+      const viaVoip = new Set<string>();
+      let voipSent = 0;
+      if (voip && voipDevices.length > 0) {
+        const voipOutcome = await this.dispatchVoip(db, voip, voipDevices, message, viaVoip);
+        voipSent = voipOutcome.sent;
+      }
+      const fcmDevices = devices.filter((device) => !viaVoip.has(device.id));
+      if (fcmDevices.length > 0 && sender?.sendCallEachForMulticast) {
+        const fcm = await this.dispatchCall(db, fcmDevices, message);
+        return { sent: voipSent + fcm.sent, removed: fcm.removed, failed: fcm.failed };
+      }
+      return { sent: voipSent, removed: 0, failed: 0 };
     } catch {
       return { sent: 0, removed: 0, failed: payload.recipientUserIds.length };
     }
@@ -365,6 +438,38 @@ export class FcmPushDispatcher {
     } catch {
       return { sent: 0, removed: 0, failed: recipients.length };
     }
+  }
+
+  /**
+   * Gửi APNs VoIP cho các máy iOS có token VoIP. Máy nhận được (APNs trả 200) ghi vào `viaVoip`; token bị APNs báo hỏng thì bỏ token VoIP
+   * (giữ dòng và token FCM). Không ném lỗi: ghi trạng thái là việc phụ.
+   */
+  private async dispatchVoip(
+    db: ChatDb,
+    voip: ApnsVoipSender,
+    devices: readonly FcmDeviceTokenRecord[],
+    message: FcmCallMessagePayload,
+    viaVoip: Set<string>,
+  ): Promise<DispatchOutcome> {
+    let results: Awaited<ReturnType<ApnsVoipSender['sendIncoming']>>;
+    try {
+      results = await voip.sendIncoming(
+        devices.map((device) => ({ id: device.id, voipToken: device.voipToken as string, sandbox: device.apnsSandbox === true })),
+        message,
+      );
+    } catch {
+      return { sent: 0, removed: 0, failed: devices.length };
+    }
+    const sent: string[] = [];
+    const invalid: string[] = [];
+    for (const result of results) {
+      if (result.success) {
+        sent.push(result.id);
+        viaVoip.add(result.id);
+      } else if (result.invalidToken) invalid.push(result.id);
+    }
+    await Promise.allSettled([markFcmSent(db, sent), clearVoipTokens(db, invalid)]);
+    return { sent: sent.length, removed: 0, failed: results.length - sent.length };
   }
 
   private callPushEnabled(): boolean {
@@ -420,8 +525,10 @@ export class FcmPushDispatcher {
               messageId: payload.messageId,
               deepLink,
               webLink: webLinkOf(deepLink),
+              // Một thông báo cho mỗi cuộc; app đọc `data.tag` để gỡ theo thẻ (tin thu hồi / đã đọc ở máy khác).
+              tag: chatConversationNoticeTag(payload.conversationId),
             },
-            tag: chatNoticeTag(payload.messageId),
+            tag: chatConversationNoticeTag(payload.conversationId),
           },
           records: [device],
         });
@@ -453,6 +560,8 @@ export class FcmPushDispatcher {
     const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
     const devices = await fcmTokensOf(db, recipients);
     if (devices.length === 0) return none;
+    // Thẻ theo cuộc: thông báo trên máy là của tin mới nhất. Đã có tin mới hơn thì thu hồi tin này không được đè thông báo của tin mới.
+    if (await hasNewerMessage(db, payload.conversationId, payload.messageId)) return none;
     const deepLink = chatNotificationLink(payload.conversationId).slice(0, MAX_PUSH_DEEPLINK_LENGTH);
     const message: FcmMessagePayload = {
       notification: { title: CHAT_RECALLED_NOTICE_TITLE, body: '' },
@@ -464,13 +573,49 @@ export class FcmPushDispatcher {
         messageId: payload.messageId,
         deepLink,
         webLink: webLinkOf(deepLink),
+        tag: chatConversationNoticeTag(payload.conversationId),
       },
-      tag: chatNoticeTag(payload.messageId),
+      tag: chatConversationNoticeTag(payload.conversationId),
     };
     const sent: string[] = [];
     const removed: string[] = [];
     const failed: string[] = [];
     await this.dispatchBatch(devices, message, sent, removed, failed);
+    await markFcmSent(db, sent);
+    await removeFcmTokens(db, removed);
+    await markFcmFailed(db, failed);
+    return { sent: sent.length, removed: removed.length, failed: failed.length };
+  }
+
+  /** Chống bão: cùng (người, cuộc) đọc nhiều lần trong cửa sổ ngắn chỉ gửi một gói gỡ. */
+  private readonly recentReads = new Map<string, number>();
+
+  /**
+   * Một người đã đọc cuộc trò chuyện ở một thiết bị (`core.chat.conversation-read`): gửi gói im lặng `chat.read` tới CÁC THIẾT BỊ DI ĐỘNG của
+   * chính người đó để gỡ thông báo cùng thẻ cuộc (đã đọc/trả lời ở máy tính mà điện thoại vẫn còn thông báo). Cố gắng tốt nhất: không có
+   * thông báo nào để gỡ thì app bỏ qua; lỗi từng máy không ném ra.
+   */
+  async handleChatRead(db: ChatDb, raw: unknown, nowMs: number = Date.now()): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    const payload = parseConversationReadPayload(raw);
+    if (!this.sender?.sendReadEachForMulticast || !payload) return none;
+    if (!(await fcmTableReady(db))) return none;
+    for (const [key, at] of this.recentReads) if (nowMs - at > 10_000) this.recentReads.delete(key);
+    const fresh = payload.conversationIds.filter((conversationId) => {
+      const key = `${payload.userId}:${conversationId}`;
+      if (this.recentReads.has(key)) return false;
+      this.recentReads.set(key, nowMs);
+      return true;
+    });
+    if (fresh.length === 0) return none;
+    const devices = await fcmTokensOf(db, [payload.userId]);
+    if (devices.length === 0) return none;
+    const sent: string[] = [];
+    const removed: string[] = [];
+    const failed: string[] = [];
+    for (const conversationId of fresh) {
+      await this.dispatchBatch(devices, { read: true, conversationId, tag: chatConversationNoticeTag(conversationId) }, sent, removed, failed);
+    }
     await markFcmSent(db, sent);
     await removeFcmTokens(db, removed);
     await markFcmFailed(db, failed);
@@ -539,7 +684,7 @@ export class FcmPushDispatcher {
 
   private async dispatchBatch(
     records: readonly FcmDeviceTokenRecord[],
-    message: FcmMessagePayload | FcmCallMessagePayload,
+    message: FcmMessagePayload | FcmCallMessagePayload | FcmReadMessagePayload,
     sent: string[],
     removed: string[],
     failed: string[],
@@ -548,9 +693,11 @@ export class FcmPushDispatcher {
     try {
       const tokens = records.map((item) => item.token);
       const results =
-        'kind' in message
-          ? await (this.sender.sendCallEachForMulticast?.(tokens, message) ?? Promise.resolve([]))
-          : await this.sender.sendEachForMulticast(tokens, message);
+        'read' in message
+          ? await (this.sender.sendReadEachForMulticast?.(tokens, message) ?? Promise.resolve([]))
+          : 'kind' in message
+            ? await (this.sender.sendCallEachForMulticast?.(tokens, message) ?? Promise.resolve([]))
+            : await this.sender.sendEachForMulticast(tokens, message);
       records.forEach((record, index) => {
         const outcome = results[index];
         if (outcome?.success) {

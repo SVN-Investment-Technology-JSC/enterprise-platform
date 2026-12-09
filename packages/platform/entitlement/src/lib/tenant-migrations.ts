@@ -153,6 +153,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0037-chat-meetings', path: 'tenant/core/0037-chat-meetings.sql' },
   // Tuỳ chỉnh khối chào Trang chủ theo người dùng, cộng mặc định chung của công ty.
   { version: '0038-home-hero-prefs', path: 'tenant/core/0038-home-hero-prefs.sql' },
+  // Token VoIP (PushKit) của iOS để đổ chuông cuộc gọi khi app tắt hẳn.
+  { version: '0039-fcm-voip-token', path: 'tenant/core/0039-fcm-voip-token.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

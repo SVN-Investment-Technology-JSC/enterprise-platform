@@ -44,7 +44,8 @@ self.addEventListener('push', (event) => {
         badge: NOTICE_ICON,
         // Cùng thẻ với thông báo trang tự tạo (nếu tab còn mở ở nền): thông báo sau thay thông báo trước, không trùng.
         tag: typeof message.tag === 'string' ? message.tag : undefined,
-        renotify: false,
+        // Một thông báo cho mỗi cuộc (thẻ theo cuộc): tin mới thay thông báo cũ nhưng vẫn rung/kêu để người dùng biết có tin mới.
+        renotify: typeof message.tag === 'string',
         data: { url: message.url, conversationId: message.conversationId, workId: message.workId },
       });
     })(),
@@ -59,7 +60,7 @@ self.addEventListener('push', (event) => {
  * thì không rút lại được.
  */
 async function replaceRecalled(message) {
-  if (typeof message.tag !== 'string' || !message.tag.startsWith('ep-chat:')) return;
+  if (typeof message.tag !== 'string' || !(message.tag.startsWith('ep-chat:') || message.tag.startsWith('ep-chat-c:'))) return;
   const tag = message.tag;
   const existing = await self.registration.getNotifications({ tag });
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

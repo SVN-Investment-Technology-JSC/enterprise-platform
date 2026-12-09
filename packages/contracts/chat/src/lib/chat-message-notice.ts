@@ -1,6 +1,6 @@
 import {
   CHAT_COMPANY_TITLE,
-  chatNoticeTag,
+  chatConversationNoticeTag,
   type ChatPushMessage,
   type CoreChatMessagePayload,
 } from './contracts-chat.js';
@@ -55,7 +55,7 @@ export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: str
       : `Đã gửi ${payload.attachmentCount} tệp đính kèm`);
   return {
     type: 'chat.message',
-    tag: chatNoticeTag(payload.messageId),
+    tag: chatConversationNoticeTag(payload.conversationId),
     title: `${payload.actorName}${where}${mentioned ? ' nhắc đến bạn' : ''}`,
     body: content,
     conversationId: payload.conversationId,

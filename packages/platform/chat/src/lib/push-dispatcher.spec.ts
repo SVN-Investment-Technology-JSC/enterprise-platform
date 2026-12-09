@@ -96,7 +96,8 @@ describe('nội dung thông báo đẩy', () => {
   it('mở đúng cuộc trò chuyện và dùng chung thẻ với thông báo trong trang để không hiện trùng', () => {
     const message = pushMessageFor(payload(), RECIPIENT);
     expect(message.url).toBe('/dashboard#chat/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
-    expect(message.tag).toBe('ep-chat:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    // Thẻ theo CUỘC: nhiều tin cùng cuộc chỉ để lại một thông báo (tin mới nhất).
+    expect(message.tag).toBe('ep-chat-c:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   });
 
   it('chưa cấu hình VAPID hoặc không có người nhận thì không đụng tới DB', async () => {
@@ -163,8 +164,20 @@ describe('thu hồi tin: thông báo đẩy thay thế', () => {
     expect(send).toHaveBeenCalledTimes(1);
     const [subscription, body, options] = send.mock.calls[0] as unknown as [{ endpoint: string }, string, { topic: string }];
     expect(subscription.endpoint).toContain('/s1');
-    expect(JSON.parse(body)).toMatchObject({ type: 'chat.recalled', tag: 'ep-chat:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
+    expect(JSON.parse(body)).toMatchObject({ type: 'chat.recalled', tag: 'ep-chat-c:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
     expect(options.topic).toBe('aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa');
+  });
+
+  it('thu hồi tin mà đã có tin mới hơn trong cuộc: không gửi gì (thẻ theo cuộc, không đè thông báo của tin mới)', async () => {
+    const send = jest.fn(async () => undefined);
+    const db = fakeDb([{ id: 's1', user_id: RECIPIENT }]);
+    const query = db.query;
+    db.query = jest.fn(async (sql: string, params?: unknown[]) =>
+      sql.includes('SELECT EXISTS') ? { rows: [{ newer: true }] } : query(sql, params),
+    ) as never;
+    const outcome = await new ChatPushDispatcher({ send }, async () => vapid).handleRecall(db as never, recalled);
+    expect(outcome).toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('không có người nhận đẩy gốc thì không gửi gì, không đụng DB', async () => {
