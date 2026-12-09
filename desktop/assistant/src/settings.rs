@@ -66,6 +66,9 @@ pub struct Settings {
     pub nav_hidden: Vec<String>,
     /// Bề rộng thanh điều hướng trái (logic) người dùng kéo; trống = mặc định (`panel::RAIL_LOGICAL`). Đọc qua `panel::clamp_rail`.
     pub rail_width: Option<f64>,
+    /// Mức cỡ biểu tượng và cỡ chữ của thanh điều hướng trái (0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn); trống = vừa. Đọc qua `panel::clamp_rail_level`.
+    pub rail_icon_level: Option<u8>,
+    pub rail_font_level: Option<u8>,
 }
 
 /// Mã khu dùng làm khoá trong tệp cài đặt (cùng mã với trang nội bộ).
@@ -115,6 +118,8 @@ impl Default for Settings {
             nav_order: Vec::new(),
             nav_hidden: Vec::new(),
             rail_width: None,
+            rail_icon_level: None,
+            rail_font_level: None,
         }
     }
 }
@@ -204,6 +209,24 @@ mod tests {
         assert!(settings.is_paused(1_000));
         assert!(settings.is_paused(4_599));
         assert!(!settings.is_paused(4_600));
+    }
+
+    #[test]
+    fn co_icon_va_co_chu_thanh_trai_luu_doc_lai_va_tep_cu_la_muc_vua() {
+        let dir = fsutil::temp_dir("settings-rail-look");
+        let path = dir.join("settings.json");
+        std::fs::write(&path, br#"{"autostart": true}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!((old.rail_icon_level, old.rail_font_level), (None, None), "tệp cũ chưa có trường");
+        assert_eq!(crate::panel::clamp_rail_level(old.rail_icon_level), crate::panel::RAIL_LEVEL_DEFAULT);
+        let mut settings = Settings::default();
+        settings.rail_icon_level = Some(3);
+        settings.rail_font_level = Some(2);
+        settings.save(&path).unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!((loaded.rail_icon_level, loaded.rail_font_level), (Some(3), Some(2)));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"railIconLevel\"") && text.contains("\"railFontLevel\""), "{text}");
     }
 
     #[test]

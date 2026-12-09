@@ -76,6 +76,8 @@ pub enum UiCommand {
     SetBubbleAlwaysOnTop(bool),
     /// Kéo mép phải thanh điều hướng: bề rộng mới (logic). `commit` = thả chuột (lưu cài đặt); trong lúc kéo chỉ dàn lại khung.
     RailWidth { width: u16, commit: bool },
+    /// Cài đặt cỡ biểu tượng và cỡ chữ của thanh điều hướng (mức 0–3, đã kẹp).
+    RailLook { icon: u8, font: u8 },
     /// Nút Thu nhỏ: thu khung xuống thanh tác vụ; app vẫn chạy.
     Minimize,
     /// Bấm phải một mục ở thanh điều hướng: `{cmd:'navMenu', tab, x, y}` (toạ độ màn hình vật lý của chỗ bấm) → app mở menu chuột phải.
@@ -139,6 +141,10 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
             UiCommand::SetNav { order: tabs("order")?, hidden: tabs("hidden")? }
         }
         "setBubbleAlwaysOnTop" => UiCommand::SetBubbleAlwaysOnTop(value.get("enabled")?.as_bool()?),
+        "railLook" => UiCommand::RailLook {
+            icon: crate::panel::clamp_rail_level(u8::try_from(value.get("icon")?.as_u64()?.min(255)).ok()),
+            font: crate::panel::clamp_rail_level(u8::try_from(value.get("font")?.as_u64()?.min(255)).ok()),
+        },
         "railWidth" => UiCommand::RailWidth {
             width: crate::panel::clamp_rail(Some(value.get("width")?.as_f64()?)) as u16,
             commit: value.get("commit").and_then(Value::as_bool).unwrap_or(false),
@@ -235,6 +241,9 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"railWidth","width":96.4,"commit":true}"#), Some(UiCommand::RailWidth { width: 96, commit: true }));
         assert_eq!(parse_ui_command(r#"{"cmd":"railWidth","width":9999}"#), Some(UiCommand::RailWidth { width: crate::panel::RAIL_MAX_LOGICAL as u16, commit: false }));
         assert_eq!(parse_ui_command(r#"{"cmd":"railWidth"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"railLook","icon":2,"font":0}"#), Some(UiCommand::RailLook { icon: 2, font: 0 }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"railLook","icon":99,"font":7}"#), Some(UiCommand::RailLook { icon: 3, font: 3 }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"railLook","icon":1}"#), None);
         // Lệnh tách/gộp cửa sổ đã bỏ: app không còn nhận.
         assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"internal"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"internal"}"#), None);
