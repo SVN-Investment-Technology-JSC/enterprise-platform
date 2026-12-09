@@ -38,6 +38,7 @@ import type {
   ImportHrmLeaveRequest,
   UpdateLeaveTypeRequest,
 } from '@enterprise-platform/contracts-hrm';
+import { HRM_LEAVE_PAYROLL_CATEGORIES, type HrmLeavePayrollCategory } from '@enterprise-platform/contracts-hrm';
 import {
   BadRequestException,
   Body,
@@ -285,12 +286,13 @@ export class HrmLeaveController {
         body.negativeLimit > 366)
     )
       throw new BadRequestException('Hạn mức âm phép không hợp lệ');
+    const payrollCategory = leavePayrollCategoryInput(body.payrollCategory);
     const res = await pool
       .query(
         `INSERT INTO hrm_schema.leave_types (
         tenant_id, code, name, unit, paid, requires_attachment, carryover_allowed,
-        max_carryover_days, carryover_expiry_month, active, deduct_balance, negative_limit
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        max_carryover_days, carryover_expiry_month, active, deduct_balance, negative_limit${payrollCategory ? ', payroll_category' : ''}
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12${payrollCategory ? ', $13' : ''})
       RETURNING *`,
         [
         tenantId,
@@ -307,6 +309,8 @@ export class HrmLeaveController {
         // lý do tạo mới luôn không trừ quỹ (bất kể deductBalance gửi lên).
         false,
         body.negativeLimit ?? 0,
+        // Nhóm tính lương chỉ ghi khi có chọn (bỏ trống = tự động, cột NULL như loại nghỉ cũ).
+        ...(payrollCategory ? [payrollCategory] : []),
       ],
       )
       .catch(rethrowDuplicateLeaveCode);
@@ -366,6 +370,7 @@ export class HrmLeaveController {
     ])
       if (flag !== undefined && typeof flag !== 'boolean')
         throw new BadRequestException('Cấu hình loại nghỉ không hợp lệ');
+    const payrollCategory = leavePayrollCategoryInput(body.payrollCategory);
     return hrmTransaction(pool, async (db) => {
       await lockAccrualConfiguration(db, tenantId);
       const before = (
@@ -423,7 +428,7 @@ export class HrmLeaveController {
       const maxCarryoverDays = isAnnual ? 0 : body.maxCarryoverDays;
       const row = (
         await db.query(
-          `UPDATE hrm_schema.leave_types SET name=COALESCE($3,name),paid=COALESCE($4,paid),requires_attachment=COALESCE($5,requires_attachment),carryover_allowed=COALESCE($6,carryover_allowed),max_carryover_days=COALESCE($7,max_carryover_days),carryover_expiry_month=COALESCE($8,carryover_expiry_month),active=COALESCE($9,active),deduct_balance=$10,negative_limit=COALESCE($11,negative_limit),updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+          `UPDATE hrm_schema.leave_types SET name=COALESCE($3,name),paid=COALESCE($4,paid),requires_attachment=COALESCE($5,requires_attachment),carryover_allowed=COALESCE($6,carryover_allowed),max_carryover_days=COALESCE($7,max_carryover_days),carryover_expiry_month=COALESCE($8,carryover_expiry_month),active=COALESCE($9,active),deduct_balance=$10,negative_limit=COALESCE($11,negative_limit)${payrollCategory !== undefined ? ',payroll_category=$12::varchar' : ''},updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2 RETURNING *`,
           [
             tenantId,
             id,
@@ -436,9 +441,21 @@ export class HrmLeaveController {
             body.active,
             deductBalance,
             body.negativeLimit,
+            // Chỉ đổi nhóm tính lương khi client gửi trường này (null = về tự động).
+            ...(payrollCategory !== undefined ? [payrollCategory] : []),
           ],
         )
       ).rows[0];
+      // Nhóm tính lương đổi: lần tính lương chưa chốt có đơn nghỉ loại này trong kỳ phải tính lại (lần đã chốt giữ nguyên).
+      if ((row.payroll_category ?? null) !== (before.payroll_category ?? null))
+        await db.query(
+          `UPDATE hrm_schema.payroll_runs r SET status='DRAFT',calculated_at=NULL,updated_at=GREATEST(clock_timestamp(),r.updated_at+interval '1 millisecond')
+             FROM hrm_schema.payroll_periods p
+            WHERE p.id=r.payroll_period_id AND p.tenant_id=r.tenant_id AND r.tenant_id=$1 AND r.status NOT IN ('DRAFT','FINALIZED','CANCELLED')
+              AND EXISTS (SELECT 1 FROM hrm_schema.leave_requests q WHERE q.tenant_id=r.tenant_id AND q.leave_type_id=$2 AND q.status='APPROVED'
+                           AND q.from_date<=p.to_date AND q.to_date>=p.from_date)`,
+          [tenantId, id],
+        );
       await lifecycleAudit(
         db,
         tenantId,
@@ -1800,6 +1817,7 @@ export class HrmLeaveController {
       paid: Boolean(row.paid),
       isAnnual: Boolean(row.is_annual),
       isCompOff: Boolean(row.comp_off),
+      payrollCategory: (row.payroll_category as HrmLeavePayrollCategory | null | undefined) ?? null,
       deductBalance: Boolean(row.deduct_balance),
       negativeLimit: row.is_annual ? 0 : Number(row.negative_limit || 0),
       requiresAttachment: Boolean(row.requires_attachment),
@@ -1957,4 +1975,16 @@ export class HrmLeaveController {
       updatedAt: new Date(row.updated_at as string).toISOString(),
     };
   }
+}
+
+/**
+ * Nhóm tính lương gửi lên: bỏ trống (undefined) = không đổi; null / '' = tự động theo loại nghỉ; còn lại phải là một nhóm hợp lệ.
+ * Chỉ dùng khi tính lương, không đổi luật phép.
+ */
+function leavePayrollCategoryInput(value: unknown): HrmLeavePayrollCategory | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || !HRM_LEAVE_PAYROLL_CATEGORIES.includes(value as HrmLeavePayrollCategory))
+    throw new BadRequestException({ statusCode: 400, code: 'HRM_INVALID_INPUT', message: 'Nhóm tính lương của loại nghỉ không hợp lệ' });
+  return value as HrmLeavePayrollCategory;
 }

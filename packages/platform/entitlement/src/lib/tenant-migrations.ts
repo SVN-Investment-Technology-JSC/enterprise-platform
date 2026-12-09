@@ -669,6 +669,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0102-hrm-pay-policies',
       path: 'tenant/hrm/0102-hrm-pay-policies.sql',
     },
+    {
+      version: '0103-hrm-payroll-timesheet-link',
+      path: 'tenant/hrm/0103-hrm-payroll-timesheet-link.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

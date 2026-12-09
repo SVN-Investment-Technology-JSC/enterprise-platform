@@ -707,6 +707,39 @@ describe('RequestReasonsScreen: lý do của Đơn xin nghỉ (loại nghỉ)', 
     expect(await screen.findByText('Đã thêm lý do nghỉ "Nghỉ cưới".')).toBeTruthy();
   });
 
+  it('nhóm tính lương: mặc định "Tự động theo loại nghỉ" (không gửi); chọn nhóm thì gửi payrollCategory', async () => {
+    render(<RequestReasonsScreen />);
+    await screen.findByText('Nghỉ không lương');
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm lý do' }));
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByRole('group', { name: 'Nhóm tính lương' }).querySelector('input') as HTMLInputElement).value).toBe(
+      'Tự động theo loại nghỉ',
+    );
+    fireEvent.change(within(dialog).getByLabelText(/Mã lý do nghỉ/), { target: { value: 'OM_BHXH' } });
+    fireEvent.change(within(dialog).getByLabelText(/Tên lý do nghỉ/), { target: { value: 'Ốm đau BHXH' } });
+    await choose(dialog, /Nhóm tính lương/, 'Nghỉ chế độ BHXH');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu lý do nghỉ' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toMatchObject({
+      path: '/leave-types',
+      method: 'POST',
+      body: { code: 'OM_BHXH', name: 'Ốm đau BHXH', payrollCategory: 'SOCIAL_INSURANCE' },
+    });
+  });
+
+  it('sửa nhóm tính lương về tự động thì gửi payrollCategory: null', async () => {
+    leaveTypes = [annualLeave, { ...sickLeave, payrollCategory: 'SOCIAL_INSURANCE' }, unpaidLeave, stoppedLeave];
+    render(<RequestReasonsScreen />);
+    await screen.findByText('Nghỉ không lương');
+    await rowAction('Thao tác với lý do nghỉ Nghỉ ốm', 'Sửa');
+    const dialog = await screen.findByRole('dialog');
+    await choose(dialog, /Nhóm tính lương/, 'Tự động theo loại nghỉ');
+    fireEvent.change(within(dialog).getByLabelText(/Ghi chú thay đổi/), { target: { value: 'Về tự động' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu lý do nghỉ' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toMatchObject({ method: 'PATCH', body: { payrollCategory: null, reason: 'Về tự động' } });
+  });
+
   it('sửa lý do phép năm: khóa hưởng lương, không gửi paid, bắt buộc Ghi chú thay đổi', async () => {
     render(<RequestReasonsScreen />);
     await screen.findByText('Nghỉ không lương');

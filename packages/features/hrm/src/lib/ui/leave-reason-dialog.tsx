@@ -1,13 +1,26 @@
 'use client';
 import { useId, useState } from 'react';
 import { Info } from 'lucide-react';
-import type { HrmLeaveType } from '@enterprise-platform/contracts-hrm';
+import {
+  HRM_LEAVE_PAYROLL_CATEGORIES,
+  HRM_LEAVE_PAYROLL_CATEGORY_AUTO_LABEL,
+  HRM_LEAVE_PAYROLL_CATEGORY_LABELS,
+  type HrmLeaveType,
+} from '@enterprise-platform/contracts-hrm';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { hrmFetch } from '../hrm-api';
 import { Button } from './button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './dialog';
 import { Input } from './input';
 import { LeaveField, LeaveSwitch } from './leave-form-controls';
 import { useCloseGuard } from './use-close-guard';
+
+/** Lựa chọn "Nhóm tính lương"; AUTO = để trống (suy từ phép năm / nghỉ bù / có lương). */
+const PAYROLL_CATEGORY_AUTO = 'AUTO';
+const PAYROLL_CATEGORY_OPTIONS = [
+  { value: PAYROLL_CATEGORY_AUTO, label: HRM_LEAVE_PAYROLL_CATEGORY_AUTO_LABEL },
+  ...HRM_LEAVE_PAYROLL_CATEGORIES.map((value) => ({ value, label: HRM_LEAVE_PAYROLL_CATEGORY_LABELS[value] })),
+];
 
 /**
  * Hộp thoại thêm / sửa MỘT lý do nghỉ (danh mục cấu hình). Lý do nghỉ khác với "Mô tả":
@@ -35,6 +48,10 @@ export function LeaveReasonDialog({
   const [requiresAttachment, setRequiresAttachment] = useState(
     row?.requiresAttachment ?? false,
   );
+  const initialPayrollCategory = row?.payrollCategory ?? PAYROLL_CATEGORY_AUTO;
+  const [payrollCategory, setPayrollCategory] = useState<string>(
+    initialPayrollCategory,
+  );
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -52,6 +69,8 @@ export function LeaveReasonDialog({
       return;
     }
     setBusy(true);
+    const payrollCategoryValue =
+      payrollCategory === PAYROLL_CATEGORY_AUTO ? null : payrollCategory;
     try {
       if (row) {
         await hrmFetch(`/leave-types/${row.id}`, {
@@ -61,6 +80,10 @@ export function LeaveReasonDialog({
             // Lý do phép năm luôn có lương: không gửi `paid`, server cũng từ chối đổi.
             ...(alwaysPaid ? {} : { paid }),
             requiresAttachment,
+            // Chỉ gửi khi đổi: bỏ trống thì server giữ nguyên nhóm tính lương.
+            ...(payrollCategory !== initialPayrollCategory
+              ? { payrollCategory: payrollCategoryValue }
+              : {}),
             expectedUpdatedAt: row.updatedAt,
             reason: reason.trim(),
           }),
@@ -75,6 +98,7 @@ export function LeaveReasonDialog({
             unit: 'DAYS',
             paid,
             requiresAttachment,
+            ...(payrollCategoryValue ? { payrollCategory: payrollCategoryValue } : {}),
             active: true,
           }),
         });
@@ -88,7 +112,14 @@ export function LeaveReasonDialog({
     }
   }
 
-  const snapshot = JSON.stringify([code, name, paid, requiresAttachment, reason]);
+  const snapshot = JSON.stringify([
+    code,
+    name,
+    paid,
+    requiresAttachment,
+    payrollCategory,
+    reason,
+  ]);
   const [initialSnapshot] = useState(snapshot);
   const guard = useCloseGuard({
     dirty: snapshot !== initialSnapshot,
@@ -203,6 +234,19 @@ export function LeaveReasonDialog({
                 Cần chứng từ
               </p>
             </div>
+            <LeaveField
+              label="Nhóm tính lương"
+              hint="Chỉ dùng khi tính lương (ngày phép năm, việc riêng có lương, không lương, chế độ BHXH); không đổi cách trừ phép."
+            >
+              <SearchableSelect
+                height={36}
+                value={payrollCategory}
+                options={PAYROLL_CATEGORY_OPTIONS}
+                clearable={false}
+                disabled={busy}
+                onChange={(value) => value && setPayrollCategory(value)}
+              />
+            </LeaveField>
             <p className="text-[12px] leading-snug text-slate-500">
               {annual
                 ? 'Trừ quỹ phép năm: Có.'

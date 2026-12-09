@@ -1,0 +1,150 @@
+/**
+ * Số liệu công cho tính lương, lấy từ dòng bảng công ĐÃ KHOÁ (quy tắc thuần, không đọc DB).
+ *
+ * Không tính lại công: mỗi ngày đã được phân loại sẵn như màn Bảng công (trạng thái của `storedDay`), số phút lấy nguyên
+ * từ dòng `timesheets`. Hàm này chỉ cộng dồn và tách ngày nghỉ theo nhóm tính lương của loại nghỉ.
+ *
+ * Không tính trùng: `PAID_MINUTES`/`WORKDAY_UNITS` đã gồm phần nghỉ có lương (bảng công cộng phút nghỉ có lương vào phút
+ * hưởng lương, tối đa bằng phút theo ca). `PAID_LEAVE_MINUTES` chỉ là phần nằm TRONG `PAID_MINUTES` (không bao giờ lớn hơn
+ * phút hưởng lương của ngày), các số ngày nghỉ chỉ để đặt điều kiện/hiển thị; chính sách không được cộng thêm chúng vào
+ * công hưởng lương.
+ */
+import type { HrmBoardDayStatus, HrmLeavePayrollCategory } from '@enterprise-platform/contracts-hrm';
+
+/** Biến hệ thống mới (GĐ4) mà công thức lương / chính sách dùng được, kèm đơn vị. */
+export const PAYROLL_TIMESHEET_INPUTS = {
+  ACTUAL_WORK_MINUTES: 'Phút làm thực tế (= WORKED_MINUTES)',
+  PAID_LEAVE_MINUTES: 'Phút nghỉ có lương, cộng mọi loại (đã nằm trong PAID_MINUTES)',
+  ANNUAL_LEAVE_DAYS: 'Số ngày nghỉ phép năm',
+  PAID_PERSONAL_LEAVE_DAYS: 'Số ngày nghỉ việc riêng có lương',
+  UNPAID_LEAVE_DAYS: 'Số ngày nghỉ không lương',
+  SOCIAL_INSURANCE_LEAVE_DAYS: 'Số ngày nghỉ chế độ BHXH',
+  HOLIDAY_PAID_MINUTES: 'Phút nghỉ lễ có lương (đã nằm trong PAID_MINUTES)',
+  LATE_TIMES: 'Số lần đi muộn',
+  EARLY_TIMES: 'Số lần về sớm',
+  ABNORMAL_DAYS: 'Số ngày bất thường',
+  TRIP_DAYS: 'Số ngày công tác',
+} as const;
+export type PayrollTimesheetInput = keyof typeof PAYROLL_TIMESHEET_INPUTS;
+export const PAYROLL_TIMESHEET_INPUT_NAMES = Object.keys(PAYROLL_TIMESHEET_INPUTS) as PayrollTimesheetInput[];
+
+/** Cờ cũ của loại nghỉ và nhóm tính lương đã chọn (NULL = tự động). */
+export interface LeaveTypeFlags {
+  readonly payrollCategory?: string | null;
+  readonly isAnnual?: boolean;
+  readonly compOff?: boolean;
+  readonly paid?: boolean;
+}
+
+const CATEGORIES: readonly HrmLeavePayrollCategory[] = ['ANNUAL', 'PAID_PERSONAL', 'UNPAID', 'SOCIAL_INSURANCE', 'COMP_OFF'];
+
+/** Nhóm tính lương của loại nghỉ: giá trị đã chọn, hoặc suy từ cờ (phép năm, nghỉ bù, có lương, còn lại không lương). */
+export function leavePayrollCategory(flags: LeaveTypeFlags): HrmLeavePayrollCategory {
+  const chosen = flags.payrollCategory;
+  if (chosen && CATEGORIES.includes(chosen as HrmLeavePayrollCategory)) return chosen as HrmLeavePayrollCategory;
+  if (flags.isAnnual) return 'ANNUAL';
+  if (flags.compOff) return 'COMP_OFF';
+  if (flags.paid !== false) return 'PAID_PERSONAL';
+  return 'UNPAID';
+}
+
+/** Một đơn nghỉ đã duyệt rơi vào ngày. */
+export interface PayrollLeaveFact {
+  readonly requestId: string;
+  readonly category: HrmLeavePayrollCategory;
+  /** Số ngày nghỉ của ngày này (0,5 với nửa ngày). */
+  readonly days: number;
+  /** Phút hưởng lương của phần nghỉ (leave_request_days.paid_minutes). */
+  readonly paidMinutes: number;
+}
+
+/** Một ngày của bảng công đã khoá, đã phân loại như màn Bảng công. */
+export interface PayrollTimesheetDay {
+  readonly date: string;
+  readonly status: HrmBoardDayStatus;
+  readonly scheduledMinutes: number;
+  readonly workedMinutes: number;
+  readonly paidMinutes: number;
+  readonly workdayUnits: number;
+  readonly lateMinutes: number;
+  readonly earlyLeaveMinutes: number;
+  readonly otMinutes: number;
+  /** Phút tăng ca đã nhân hệ số (calculation_snapshot.weightedOtMinutes). */
+  readonly weightedOtMinutes: number;
+  readonly leaves: readonly PayrollLeaveFact[];
+}
+
+export type PayrollTimesheetTotals = Record<PayrollTimesheetInput, number> & {
+  /** Ngày nghỉ bù (không là biến công thức, chỉ để truy xuất). */
+  readonly compOffLeaveDays: number;
+  /** Ngày bất thường đang tính 0 công (cảnh báo trước khi tính). */
+  readonly abnormalZeroDays: number;
+};
+
+const LEAVE_STATUSES: readonly HrmBoardDayStatus[] = ['ANNUAL_LEAVE', 'PAID_LEAVE', 'UNPAID_LEAVE'];
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Cộng dồn các biến GĐ4 từ các ngày đã khoá.
+ * - Ngày nghỉ: chỉ ngày mà Bảng công xếp là ngày nghỉ (phép năm, nghỉ có lương, nghỉ không lương), như `sumBoardTotals`;
+ *   mỗi đơn của ngày cộng vào đúng nhóm tính lương của loại nghỉ (ngày nửa phép năm, nửa không lương tách đúng hai nhóm).
+ * - Phút nghỉ có lương: phần phút nghỉ có lương nằm trong phút hưởng lương của ngày (không vượt phút hưởng lương).
+ * - Lần đi muộn / về sớm: số ngày có phút đi muộn / về sớm (như `lateDays` / `earlyLeaveDays` của Bảng công).
+ */
+export function summarizePayrollTimesheet(days: readonly PayrollTimesheetDay[]): PayrollTimesheetTotals {
+  const t = {
+    ACTUAL_WORK_MINUTES: 0,
+    PAID_LEAVE_MINUTES: 0,
+    ANNUAL_LEAVE_DAYS: 0,
+    PAID_PERSONAL_LEAVE_DAYS: 0,
+    UNPAID_LEAVE_DAYS: 0,
+    SOCIAL_INSURANCE_LEAVE_DAYS: 0,
+    HOLIDAY_PAID_MINUTES: 0,
+    LATE_TIMES: 0,
+    EARLY_TIMES: 0,
+    ABNORMAL_DAYS: 0,
+    TRIP_DAYS: 0,
+    compOffLeaveDays: 0,
+    abnormalZeroDays: 0,
+  };
+  const leaveDayField: Record<HrmLeavePayrollCategory, keyof typeof t> = {
+    ANNUAL: 'ANNUAL_LEAVE_DAYS',
+    PAID_PERSONAL: 'PAID_PERSONAL_LEAVE_DAYS',
+    UNPAID: 'UNPAID_LEAVE_DAYS',
+    SOCIAL_INSURANCE: 'SOCIAL_INSURANCE_LEAVE_DAYS',
+    COMP_OFF: 'compOffLeaveDays',
+  };
+  for (const day of days) {
+    t.ACTUAL_WORK_MINUTES += Number(day.workedMinutes || 0);
+    if (day.lateMinutes > 0) t.LATE_TIMES++;
+    if (day.earlyLeaveMinutes > 0) t.EARLY_TIMES++;
+    if (day.status === 'ABNORMAL') {
+      t.ABNORMAL_DAYS++;
+      if (day.scheduledMinutes > 0 && !(day.paidMinutes > 0)) t.abnormalZeroDays++;
+    }
+    if (day.status === 'TRIP') t.TRIP_DAYS++;
+    if (day.status === 'HOLIDAY') t.HOLIDAY_PAID_MINUTES += Math.max(0, Number(day.paidMinutes || 0));
+    if (day.status !== 'OFF' && day.status !== 'HOLIDAY' && day.leaves.length) {
+      const leavePaid = day.leaves.reduce((n, l) => n + Math.max(0, Number(l.paidMinutes || 0)), 0);
+      t.PAID_LEAVE_MINUTES += Math.min(leavePaid, Math.max(0, Number(day.paidMinutes || 0)));
+    }
+    if (LEAVE_STATUSES.includes(day.status)) {
+      if (!day.leaves.length) {
+        // Dòng nghỉ đã khoá nhưng đơn không còn ở trạng thái duyệt: giữ phân loại của Bảng công.
+        const field = day.status === 'ANNUAL_LEAVE' ? 'ANNUAL_LEAVE_DAYS' : day.status === 'PAID_LEAVE' ? 'PAID_PERSONAL_LEAVE_DAYS' : 'UNPAID_LEAVE_DAYS';
+        t[field] += 1;
+      }
+      for (const leave of day.leaves) t[leaveDayField[leave.category]] += Number(leave.days || 0);
+    }
+  }
+  for (const key of Object.keys(t) as (keyof typeof t)[]) t[key] = round2(t[key]);
+  return t;
+}
+
+/** Chỉ các biến công thức (bỏ số phụ để truy xuất). */
+export function payrollTimesheetInputs(totals: PayrollTimesheetTotals): Record<PayrollTimesheetInput, number> {
+  return Object.fromEntries(PAYROLL_TIMESHEET_INPUT_NAMES.map((name) => [name, totals[name]])) as Record<
+    PayrollTimesheetInput,
+    number
+  >;
+}
