@@ -790,6 +790,7 @@ export class HrmPayrollController {
 
   /** Truy vết lương của một nhân viên về từng ngày công và đơn từ (nghỉ, làm thêm giờ, công tác...). */
   @Get('payroll-runs/:runId/employees/:employeeId/trace')
+  @RequirePermission('hrm.payroll.read')
   async trace(
     @Req() req: Request,
     @Param('runId') runId: string,
