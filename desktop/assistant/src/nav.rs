@@ -5,6 +5,7 @@
 //! Luật:
 //! - Thứ tự đã lưu bị làm sạch: mã lạ và mã lặp bị bỏ; khu mới mà bản cũ chưa biết (vd Lịch, Đơn từ) được chèn vào đúng chỗ mặc định (ngay sau khu mặc định đứng trước nó
 //!   mà người dùng có; không có thì ngay trước khu đứng sau nó; không có nữa thì xuống cuối).
+//! - Trợ lý AI luôn nằm CUỐI thanh (người dùng không đưa lên được; các khu khác không đi qua nó).
 //! - Luôn còn ÍT NHẤT MỘT khu hiện: danh sách ẩn phủ hết thì khu đầu tiên theo thứ tự được hiện lại.
 //! - "Ẩn" chỉ là không hiện ở thanh điều hướng. Khu ẩn vẫn mở được từ thông báo/toast, liên kết sâu, tìm kiếm, khay hệ thống, menu chuột phải; khi đang mở thì thanh vẫn
 //!   hiện khu đó (trang nội bộ lo việc này); chưa đọc của khu ẩn vẫn tính vào huy hiệu của biểu tượng nổi.
@@ -56,6 +57,11 @@ pub fn resolve(order: &[String], hidden: &[String]) -> Nav {
         let at = after.or_else(before).unwrap_or(result.len());
         result.insert(at, *tab);
     }
+    // Trợ lý AI LUÔN nằm dưới cùng thanh điều hướng, dù thứ tự đã lưu đặt nó ở đâu.
+    if let Some(at) = result.iter().position(|tab| *tab == Tab::Assistant) {
+        let assistant = result.remove(at);
+        result.push(assistant);
+    }
     let mut hide: Vec<Tab> = Vec::new();
     for key in hidden {
         if let Some(tab) = Tab::parse(key) {
@@ -88,31 +94,42 @@ mod tests {
         assert!(nav.hidden.is_empty());
         assert_eq!(
             nav.order_keys(),
-            keys(&["notification", "internal", "work", "calendar", "meetings", "requests", "documents", "assistant"]),
-            "Thông báo, Chat nội bộ, Trao đổi công việc, Lịch, Họp, Đơn từ, Tài liệu, Trợ lý AI"
+            keys(&["notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "documents", "social", "assistant"]),
+            "Thông báo, Chat nội bộ, Trao đổi công việc, Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Mạng nội bộ, Trợ lý AI (luôn cuối)"
         );
     }
 
     #[test]
     fn thu_tu_da_chon_duoc_giu_ma_la_va_ma_lap_bi_bo() {
         let nav = resolve(&keys(&["documents", "internal", "bogus", "documents", "notification", "work", "calendar", "meetings", "requests", "assistant"]), &[]);
-        assert_eq!(nav.order_keys(), keys(&["documents", "internal", "notification", "work", "calendar", "meetings", "requests", "assistant"]));
+        assert_eq!(
+            nav.order_keys(),
+            keys(&["documents", "social", "internal", "notification", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"]),
+            "khu mới (Dự án, Quy trình, Mạng nội bộ) chèn đúng chỗ mặc định; Trợ lý AI cuối"
+        );
+        // Trợ lý AI đứng đầu trong bản lưu vẫn bị đẩy xuống cuối.
+        let nav = resolve(&keys(&["assistant", "work", "notification"]), &[]);
+        assert_eq!(*nav.order.last().unwrap(), Tab::Assistant);
+        assert_eq!(nav.order.iter().filter(|t| **t == Tab::Assistant).count(), 1);
     }
 
     #[test]
     fn khu_moi_cua_ban_cu_chen_dung_cho_mac_dinh() {
         // Người dùng cũ chỉ có sáu khu, đã đưa Tài liệu lên đầu: Lịch vào sau Công việc, Đơn từ vào sau Họp.
         let nav = resolve(&keys(&["documents", "notification", "internal", "work", "meetings", "assistant"]), &[]);
-        assert_eq!(nav.order_keys(), keys(&["documents", "notification", "internal", "work", "calendar", "meetings", "requests", "assistant"]));
+        assert_eq!(
+            nav.order_keys(),
+            keys(&["documents", "social", "notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"])
+        );
         // Khu mặc định đứng trước không còn trong danh sách đã lưu thì lùi tiếp về trước; không có gì phía trước thì vào ngay trước khu đứng sau.
         let nav = resolve(&keys(&["assistant"]), &[]);
         assert_eq!(nav.order[0], Tab::Notification);
         assert_eq!(*nav.order.last().unwrap(), Tab::Assistant);
-        assert_eq!(nav.order.len(), 8);
+        assert_eq!(nav.order.len(), 11);
         let nav = resolve(&keys(&["documents", "internal"]), &[]);
         let at = |tab: Tab| nav.order.iter().position(|t| *t == tab).unwrap();
         assert_eq!(nav.order[0], Tab::Documents, "khu thiếu không đẩy khu người dùng đã đặt lên đầu xuống");
-        assert!(nav.order.len() == 8 && at(Tab::Notification) < at(Tab::Internal) && at(Tab::Internal) < at(Tab::Work));
+        assert!(nav.order.len() == 11 && at(Tab::Notification) < at(Tab::Internal) && at(Tab::Internal) < at(Tab::Work));
     }
 
     #[test]
@@ -128,9 +145,9 @@ mod tests {
         let nav = resolve(&[], &all);
         assert_eq!(nav.hidden.len(), ALL_TABS.len() - 1);
         assert!(!nav.is_hidden(Tab::Notification), "khu đầu tiên theo thứ tự được hiện lại");
-        let nav = resolve(&keys(&["assistant", "notification"]), &all);
-        assert!(!nav.is_hidden(Tab::Assistant), "khu đầu tiên theo thứ tự ĐÃ CHỌN được hiện lại");
-        assert_eq!(nav.hidden.len(), 7);
+        let nav = resolve(&keys(&["work", "notification"]), &all);
+        assert!(!nav.is_hidden(Tab::Work), "khu đầu tiên theo thứ tự ĐÃ CHỌN được hiện lại");
+        assert_eq!(nav.hidden.len(), ALL_TABS.len() - 1);
     }
 
     #[test]

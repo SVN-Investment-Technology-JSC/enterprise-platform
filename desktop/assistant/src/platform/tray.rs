@@ -219,7 +219,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social => DragPeer::Chat,
     }
 }
 
@@ -972,6 +972,10 @@ impl App {
                     // Lịch / Đơn từ: khoá cửa sổ là đường dẫn trang web nhúng (cửa sổ riêng nạp thẳng trang đó).
                     Tab::Calendar if self.panel.calendar => Some(erp_assistant::chat::CALENDAR_PAGE),
                     Tab::Requests if self.panel.requests => Some(erp_assistant::chat::REQUESTS_PAGE),
+                    // Dự án / Quy trình / Mạng nội bộ: cả phân hệ web nhúng (có dải tab chuyển màn) trong cửa sổ riêng.
+                    Tab::Projects if self.panel.projects => erp_assistant::chat::module_page(tab),
+                    Tab::Procedures if self.panel.procedures => erp_assistant::chat::module_page(tab),
+                    Tab::Social if self.panel.social => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1091,7 +1095,7 @@ impl App {
         match request {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 // Lịch / Đơn từ là trang web: hết phiên thì cùng đường xin phiên mới của khung chat (xong thì nạp lại hai trang, `reload_web_tools`).
-                Some(BridgeMessage::SessionExpired) if matches!(kind, Remote::Calendar | Remote::Requests) => self.on_tool_session_expired(),
+                Some(BridgeMessage::SessionExpired) if kind.is_web_tool() => self.on_tool_session_expired(),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
                 // Kéo một tệp Kho NAS ra khỏi Explorer: chuyển cho chat, họp, chat công việc để thả vào ô soạn.
@@ -1112,7 +1116,7 @@ impl App {
             RemoteRequest::External(url) => self.open_external(url),
             RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
             RemoteRequest::SessionExpired => {
-                if matches!(kind, Remote::Calendar | Remote::Requests) {
+                if kind.is_web_tool() {
                     self.on_tool_session_expired();
                 }
             }
@@ -1141,7 +1145,7 @@ impl App {
             self.on_work_remote(target, kind, serial, request);
             return;
         }
-        if matches!(kind, Remote::Docs | Remote::Meet | Remote::Calendar | Remote::Requests) {
+        if matches!(kind, Remote::Docs | Remote::Meet) || kind.is_web_tool() {
             self.on_tool_remote(target, kind, request);
             return;
         }
@@ -1213,6 +1217,20 @@ impl App {
                         let available = *available;
                         self.panel.calendar = available;
                         if !available && self.panel.tab == Tab::Calendar {
+                            self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                        }
+                        self.refresh();
+                        return;
+                    }
+                    // Dự án & Công việc / Quy trình / Mạng nội bộ: người này có phân hệ hay không (mất quyền khi đang ở khu đó thì về Chat nội bộ).
+                    BridgeMessage::Module { tab, available } => {
+                        let (tab, available) = (*tab, *available);
+                        match tab {
+                            Tab::Projects => self.panel.projects = available,
+                            Tab::Procedures => self.panel.procedures = available,
+                            _ => self.panel.social = available,
+                        }
+                        if !available && self.panel.tab == tab {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
                         self.refresh();

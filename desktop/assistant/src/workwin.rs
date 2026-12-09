@@ -58,6 +58,13 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
     if let Some(titles) = tool_page_titles(path) {
         return titles;
     }
+    if let Some(tab) = crate::chat::module_tab_of_page(path) {
+        return match tab {
+            crate::panel::Tab::Projects => ("Dự án", "Dự án & Công việc"),
+            crate::panel::Tab::Procedures => ("Quy trình", "Hồ sơ & Quy trình"),
+            _ => ("Mạng nội bộ", "Bảng tin & Nhóm"),
+        };
+    }
     if work_id_of_path(path).is_some() {
         return ("Công việc", "Chi tiết công việc");
     }

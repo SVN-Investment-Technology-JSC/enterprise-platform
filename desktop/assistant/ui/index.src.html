@@ -55,8 +55,13 @@
   .rail { flex: 0 0 var(--rail-w); width: var(--rail-w); flex-direction: column; align-items: center; background: var(--rail-bg); border-right: 1px solid var(--line-strong); padding: var(--s2) 0; gap: var(--s1); user-select: none; -webkit-user-select: none; }
   body[data-mode="rail"].with-side .rail { border-right: 0; }
   .rail-logo { width: 36px; height: 36px; border-radius: 10px; margin: 2px 0 var(--s2); cursor: grab; }
-  .rail-items { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 5px; }
-  .rail-spacer { flex: 1; width: 100%; }
+  /* Nhiều khu (đến 11): danh sách cuộn được khi khung thấp, thanh cuộn ẩn; Trợ lý AI nằm riêng ở đáy (`rail-dock`), không bị cuộn mất. */
+  .rail-items { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 5px; flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+  .rail-items::-webkit-scrollbar { display: none; }
+  .rail-spacer { flex: 1 0 0; min-height: 0; width: 100%; }
+  /* Khung thấp (mặc định 640): thu khoảng cách để đủ 11 khu mà ít phải cuộn. */
+  @media (max-height: 720px) { .nav { padding: 3px 0 2px; gap: 1px; } .nav svg.i { width: 18px; height: 18px; } .rail-logo { width: 32px; height: 32px; margin-bottom: 2px; } .rail-items { gap: 0; } .rail { padding-top: 4px; padding-bottom: 4px; } }
+  .rail-dock { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 5px; flex: none; }
   .nav { position: relative; width: 100%; border: 0; background: transparent; border-radius: var(--r-md); padding: 7px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--text-sub); font-size: var(--fs-xs); font-weight: 500; line-height: 1.2; transition: background .12s, color .12s; }
   .nav svg.i { width: 20px; height: 20px; }
   .nav:hover { background: var(--hover); color: var(--text); }
@@ -310,6 +315,7 @@
   <img class="rail-logo" id="railLogo" alt="SVN ERP" title="SVN ERP (giữ để kéo khung)">
   <div class="rail-items" id="railItems" role="tablist" aria-orientation="vertical"></div>
   <div class="rail-spacer" id="railSpacer"></div>
+  <div class="rail-dock" id="railDock"></div>
   <button class="nav" id="railSettings" title="Cài đặt (Ctrl+,)" aria-label="Cài đặt" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="lbl">Cài đặt</span></button>
 </nav>
 <div class="ctx" id="ctx" role="menu" aria-label="Menu"><div class="ctx-title" id="ctxTitle"></div><div id="ctxItems"></div></div>
@@ -387,13 +393,16 @@
     { id: 'notification', full: 'Thông báo', short: 'Thông báo', category: 'notification', icon: 'bell' },
     { id: 'internal', full: 'Chat nội bộ', short: 'Nội bộ', category: 'chat', icon: 'chat' },
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
-    // Lịch, Họp, Đơn từ và Tài liệu: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.calendar` / `meetings` / `requests` /
-    // `documents`). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
+    // Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Mạng nội bộ: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.projects` /
+    // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
     // "Menu bên trái" (`state.navOrder` / `state.navHidden`, xem `navList`).
+    { id: 'projects', full: 'Dự án', short: 'Dự án', category: null, icon: 'folderKanban', flag: 'projects', detach: true },
+    { id: 'procedures', full: 'Quy trình', short: 'Quy trình', category: null, icon: 'workflow', flag: 'procedures', detach: true },
     { id: 'calendar', full: 'Lịch', short: 'Lịch', category: null, icon: 'calendar', flag: 'calendar', detach: true },
     { id: 'meetings', full: 'Họp bằng link', short: 'Họp', category: null, icon: 'video', flag: 'meetings', detach: true },
     { id: 'requests', full: 'Đơn từ', short: 'Đơn từ', category: null, icon: 'fileText', flag: 'requests', detach: true },
     { id: 'documents', full: 'Tài liệu', short: 'Tài liệu', category: null, icon: 'folder', flag: 'documents', detach: true },
+    { id: 'social', full: 'Mạng nội bộ', short: 'Bảng tin', category: null, icon: 'newspaper', flag: 'social', detach: true },
     { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot', flag: 'assistant' }
   ];
   var GRACE = 1500;
@@ -446,6 +455,7 @@
     wrench: svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>'),
     handshake: svg('<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3M3 4h8"/>'),
     stamp: svg('<path d="M5 22h14M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77"/><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-6 0c0 2 1 2 1 3.5V13"/>'),
+    folderKanban: svg('<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M8 10v4M12 10v2M16 10v6"/>'),
     calendar: svg('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
     fileText: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6M9 9h2"/>'),
     arrowUp: svg('<path d="m5 12 7-7 7 7M12 19V5"/>'),
@@ -505,6 +515,10 @@
     var seen = {}, list = [];
     keys.forEach(function (key) { var t = tabDef(key); if (t && !seen[key]) { seen[key] = true; list.push(t); } });
     TABS.forEach(function (t) { if (!seen[t.id]) list.push(t); });
+    // Trợ lý AI LUÔN ở cuối (app cũng ép như vậy khi lưu).
+    var at = -1;
+    list.forEach(function (t, i) { if (t.id === 'assistant') at = i; });
+    if (at >= 0 && at !== list.length - 1) list.push(list.splice(at, 1)[0]);
     return list;
   }
   function navHidden(id) { return !!(state && Array.isArray(state.navHidden) && state.navHidden.indexOf(id) >= 0); }
@@ -643,6 +657,7 @@
     $('railLogo').src = LOGO;
     var box = $('railItems');
     TABS.forEach(function (t, index) {
+      var host = t.id === 'assistant' ? $('railDock') : box;
       var count = el('span', { class: 'count', 'aria-hidden': 'true', hidden: true });
       var dragged = false;
       var button = el('button', {
@@ -683,7 +698,7 @@
         button.setAttribute('title', t.full + ' (kéo ra để mở cửa sổ riêng)');
       }
       navButtons[t.id] = { button: button, count: count, index: index };
-      box.appendChild(button);
+      host.appendChild(button);
     });
     box.addEventListener('keydown', function (event) {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -704,9 +719,10 @@
     var linked = state.linked;
     var order = railItems();
     var box = $('railItems');
-    // Đặt lại thứ tự nút theo lựa chọn của người dùng (chỉ chạm DOM khi thứ tự đổi, để không mất focus bàn phím mỗi lần vẽ lại).
+    // Đặt lại thứ tự nút theo lựa chọn của người dùng (chỉ chạm DOM khi thứ tự đổi, để không mất focus bàn phím mỗi lần vẽ lại). Trợ lý AI ở `railDock`, ngoài danh sách này.
+    var notDocked = function (t) { return t.id !== 'assistant'; };
     var current = Array.prototype.map.call(box.children, function (node) { return node.id; }).join(',');
-    var wanted = order.map(function (t) { return 'nav-' + t.id; }).concat(TABS.filter(function (t) { return order.indexOf(t) < 0; }).map(function (t) { return 'nav-' + t.id; })).join(',');
+    var wanted = order.filter(notDocked).map(function (t) { return 'nav-' + t.id; }).concat(TABS.filter(function (t) { return notDocked(t) && order.indexOf(t) < 0; }).map(function (t) { return 'nav-' + t.id; })).join(',');
     if (current !== wanted) wanted.split(',').forEach(function (id) { box.appendChild($(id)); });
     TABS.forEach(function (t) { navButtons[t.id].button.hidden = order.indexOf(t) < 0; });
     order.forEach(function (t, i) {
@@ -1200,11 +1216,13 @@
   }
   // Đổi chỗ khu `id` với khu CÓ QUYỀN kế bên (theo `delta` -1 lên / +1 xuống); khu không có quyền không hiện ở đây nên bị bỏ qua khi tìm hàng xóm.
   function moveNav(id, delta) {
+    if (id === 'assistant') return;
     var full = navList();
     var from = full.map(function (t) { return t.id; }).indexOf(id);
     var to = from + delta;
     while (to >= 0 && to < full.length && !tabOn(full[to])) to += delta;
-    if (from < 0 || to < 0 || to >= full.length) return;
+    // Không đi qua Trợ lý AI (luôn cuối).
+    if (from < 0 || to < 0 || to >= full.length || full[to].id === 'assistant') return;
     var moved = full[from]; full[from] = full[to]; full[to] = moved;
     saveNav(full, (state.navHidden || []).slice());
   }
@@ -1227,8 +1245,11 @@
       input.addEventListener('change', function () { setNavShown(t.id, input.checked); });
       var up = el('button', { id: 'navUp-' + t.id, title: 'Đưa lên', 'aria-label': 'Đưa ' + t.full + ' lên', html: ICONS.arrowUp, onclick: function () { moveNav(t.id, -1); } });
       var down = el('button', { id: 'navDown-' + t.id, title: 'Đưa xuống', 'aria-label': 'Đưa ' + t.full + ' xuống', html: ICONS.arrowDown, onclick: function () { moveNav(t.id, 1); } });
-      up.disabled = i === 0;
-      down.disabled = i === list.length - 1;
+      var pinnedLast = t.id === 'assistant';
+      var nextTab = list[i + 1];
+      up.disabled = i === 0 || pinnedLast;
+      down.disabled = i === list.length - 1 || pinnedLast || (nextTab && nextTab.id === 'assistant');
+      if (pinnedLast) { up.title = down.title = 'Trợ lý AI luôn nằm cuối'; }
       var row = el('div', { class: 'row navrow' + (hidden ? ' off' : ''), id: 'navRow-' + t.id }, [
         el('span', { html: ICONS[t.icon], style: 'display:contents' }),
         el('label', { for: 'navShow-' + t.id, text: t.full, title: t.full }),
@@ -1607,8 +1628,8 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true },
-      navOrder: ['notification', 'internal', 'work', 'calendar', 'meetings', 'requests', 'documents', 'assistant'], navHidden: [],
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true, projects: true, procedures: true, social: true },
+      navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'social', 'assistant'], navHidden: [],
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },
