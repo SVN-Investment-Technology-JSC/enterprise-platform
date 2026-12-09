@@ -5,13 +5,19 @@ import type { PoolClient } from 'pg';
  * Phân tách nhiệm vụ lương (SoD). Cấu hình trong hrm_schema.payroll_sod_settings:
  * - separate_calc_finalize: người chốt phải khác người tính.
  * - separate_finalize_publish: người phát hành phiếu lương/ghi nhận chi trả phải khác người chốt.
+ * - separate_calc_approve (0104): người duyệt bảng lương phải khác người tính.
+ * - require_review (0104): bắt buộc duyệt trước khi chốt. Không phải SoD nhưng cùng bảng cấu hình.
  * Không có dòng cấu hình = tenant mới = BẬT. Tenant cũ được migration 0026 gán FALSE.
  * Nếu migration 0026 chưa chạy (chưa có bảng) thì bỏ qua hoàn toàn để không làm hỏng luồng lương hiện tại.
  */
-export type PayrollSodStep = 'finalize' | 'publish' | 'pay';
+export type PayrollSodStep = 'approve' | 'finalize' | 'publish' | 'pay';
 export interface PayrollSodSettings {
   separateCalcFinalize: boolean;
   separateFinalizePublish: boolean;
+  /** Thiếu (dữ liệu cũ/test) = bật. */
+  separateCalcApprove?: boolean;
+  /** Thiếu = không bắt buộc duyệt (hành vi cũ); tenant mới chưa có dòng cấu hình = bắt buộc. */
+  requireReview?: boolean;
 }
 export interface PayrollSodRun {
   calculated_by?: string | null;
@@ -33,7 +39,8 @@ export async function loadPayrollSod(
   tenantId: string,
 ): Promise<PayrollSodSettings> {
   const r = await db.query(
-    `SELECT separate_calc_finalize,separate_finalize_publish FROM hrm_schema.payroll_sod_settings WHERE tenant_id=$1`,
+    // Cột của 0104 đọc qua to_jsonb để bản chưa chạy 0104 vẫn đọc được (mặc định bật).
+    `SELECT separate_calc_finalize,separate_finalize_publish,to_jsonb(s)->'require_review' AS require_review,to_jsonb(s)->'separate_calc_approve' AS separate_calc_approve FROM hrm_schema.payroll_sod_settings s WHERE tenant_id=$1`,
     [tenantId],
   );
   const row = r.rows[0];
@@ -41,8 +48,16 @@ export async function loadPayrollSod(
     ? {
         separateCalcFinalize: row.separate_calc_finalize === true,
         separateFinalizePublish: row.separate_finalize_publish === true,
+        // Cột chưa có (chưa chạy 0104) thì giữ hành vi cũ: không bắt buộc duyệt.
+        requireReview: row.require_review === true,
+        separateCalcApprove: row.separate_calc_approve !== false,
       }
-    : { separateCalcFinalize: true, separateFinalizePublish: true };
+    : {
+        separateCalcFinalize: true,
+        separateFinalizePublish: true,
+        requireReview: true,
+        separateCalcApprove: true,
+      };
 }
 
 /** Thuần: trả thông báo vi phạm hoặc null. Thiếu dữ liệu người thực hiện (dữ liệu cũ) thì không chặn. */
@@ -52,6 +67,13 @@ export function payrollSodViolation(
   actorId: string,
   run: PayrollSodRun,
 ): string | null {
+  if (
+    step === 'approve' &&
+    settings.separateCalcApprove !== false &&
+    run.calculated_by &&
+    run.calculated_by === actorId
+  )
+    return 'Người tính lương không được tự duyệt bảng lương của mình. Cần người khác duyệt.';
   if (
     step === 'finalize' &&
     settings.separateCalcFinalize &&
@@ -100,4 +122,13 @@ export async function recordPayrollActor(
     `UPDATE hrm_schema.payroll_runs SET ${column}=$3 WHERE tenant_id=$1 AND id=$2`,
     [tenantId, runId, actorId],
   );
+}
+
+/** Có bắt buộc duyệt trước khi chốt không. Chưa có bảng cấu hình (chưa chạy 0026) thì giữ hành vi cũ: không. */
+export async function payrollRequiresReview(
+  db: Pick<PoolClient, 'query'>,
+  tenantId: string,
+): Promise<boolean> {
+  if (!(await payrollSodReady(db))) return false;
+  return (await loadPayrollSod(db, tenantId)).requireReview === true;
 }
