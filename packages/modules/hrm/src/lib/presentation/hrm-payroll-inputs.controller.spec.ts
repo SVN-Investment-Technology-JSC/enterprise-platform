@@ -5,6 +5,7 @@ import { METHOD_METADATA } from '@nestjs/common/constants';
 import type { Request } from 'express';
 import { HRM_REQUIRED_PERMISSION } from '../infrastructure/hrm-access.guard';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
+import { getEmployeeVariableInputYear } from '../infrastructure/hrm-employee-variable-input-year.js';
 import * as inputs from '../infrastructure/hrm-payroll-variable-inputs.js';
 import { HrmPayrollInputController } from './hrm-payroll-inputs.controller';
 
@@ -14,6 +15,9 @@ jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }
 jest.mock('../infrastructure/hrm-attendance-monitor.js', () => ({ loadTeamEmployeeIds: jest.fn() }));
 jest.mock('../infrastructure/hrm-transaction.js', () => ({
   hrmTransaction: (_pool: unknown, work: (db: unknown) => unknown) => work({}),
+}));
+jest.mock('../infrastructure/hrm-employee-variable-input-year.js', () => ({
+  getEmployeeVariableInputYear: jest.fn(async () => ({ fn: 'year' })),
 }));
 jest.mock('../infrastructure/hrm-payroll-precheck.js', () => ({ payrollPrecheck: jest.fn(async () => ({ fn: 'precheck' })) }));
 jest.mock('../infrastructure/hrm-payroll-variable-inputs.js', () => ({
@@ -49,6 +53,7 @@ const calls = {
   sheet: (c: HrmPayrollInputController) => c.sheet(req, '2026-12'),
   save: (c: HrmPayrollInputController) => c.save(req, { month: '2026-12', rows: [] }),
   employee: (c: HrmPayrollInputController, id = OTHER) => c.employeeInputs(req, id, '2026'),
+  year: (c: HrmPayrollInputController, id = OTHER) => c.employeeInputYear(req, id, '2026'),
 };
 
 describe('HrmPayrollInputController: phân quyền', () => {
@@ -67,6 +72,7 @@ describe('HrmPayrollInputController: phân quyền', () => {
       sheet: 'hrm.payroll.read',
       save: 'hrm.payroll.input',
       employeeInputs: 'hrm.payroll.read.unit',
+      employeeInputYear: 'hrm.payroll.read.unit',
     });
   });
 
@@ -77,6 +83,8 @@ describe('HrmPayrollInputController: phân quyền', () => {
     await expect(calls.save(c)).resolves.toMatchObject({ data: { fn: 'save' } });
     expect(inputs.saveVariableInputs).toHaveBeenLastCalledWith({}, 't', 'u1', { month: '2026-12', rows: [] });
     await expect(calls.employee(c)).resolves.toMatchObject({ data: { fn: 'employee' } });
+    await expect(calls.year(c)).resolves.toMatchObject({ data: { fn: 'year' } });
+    expect(getEmployeeVariableInputYear).toHaveBeenLastCalledWith({}, 't', OTHER, '2026');
   });
 
   it('hrm.payroll.read: xem được, không ghi được', async () => {
@@ -94,13 +102,21 @@ describe('HrmPayrollInputController: phân quyền', () => {
     await expect(calls.employee(c, OTHER)).rejects.toMatchObject({
       response: { code: 'PERMISSION_DENIED', message: 'Nhân viên này không thuộc phạm vi của bạn' },
     });
+    await expect(calls.year(c, TEAM)).resolves.toBeDefined();
+    await expect(calls.year(c, OTHER)).rejects.toBeInstanceOf(ForbiddenException);
     for (const call of [calls.precheck, calls.sheet, calls.save]) await expect(call(c)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('không có quyền lương (nhân viên thường, HR hồ sơ): 403 mọi route', async () => {
     for (const role of ['employee', 'hr-profile']) {
       const c = controllerFor(template(role));
-      for (const call of [calls.precheck, calls.sheet, calls.save, (x: HrmPayrollInputController) => calls.employee(x, SELF)])
+      for (const call of [
+        calls.precheck,
+        calls.sheet,
+        calls.save,
+        (x: HrmPayrollInputController) => calls.employee(x, SELF),
+        (x: HrmPayrollInputController) => calls.year(x, SELF),
+      ])
         await expect(call(c)).rejects.toBeInstanceOf(ForbiddenException);
     }
   });
@@ -115,5 +131,6 @@ describe('HrmPayrollInputController: phân quyền', () => {
     const c = controllerFor(['hrm.payroll.read']);
     await expect(c.precheck(req, 'abc')).rejects.toMatchObject({ status: 400 });
     await expect(c.employeeInputs(req, 'abc', '2026')).rejects.toMatchObject({ status: 400 });
+    await expect(c.employeeInputYear(req, 'abc', '2026')).rejects.toMatchObject({ status: 400 });
   });
 });

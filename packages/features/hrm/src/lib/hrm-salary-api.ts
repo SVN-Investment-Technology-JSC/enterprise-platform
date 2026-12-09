@@ -2,9 +2,12 @@ import type {
   CancelEmployeeSalaryProfileResult,
   HrmEmployeePayrollHistory,
   HrmEmployeeSalaryProfile,
+  HrmEmployeeVariableInputYear,
   HrmMySalary,
+  HrmPayrollVariableInputsSaveResult,
   HrmSalaryOverviewMeta,
   HrmSalaryOverviewRow,
+  SaveHrmPayrollVariableInputsPayload,
 } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from './hrm-api';
 import type { SalaryProfilePayload } from './hrm-salary-format';
@@ -46,6 +49,17 @@ export const salaryApi = {
     }),
   payrollHistory: (employeeId: string) =>
     hrmFetch<{ data: HrmEmployeePayrollHistory }>(`/employees/${employeeId}/payroll-history`),
+  /** Thưởng và phát sinh theo tháng của một nhân viên trong năm (khoản cần nhập theo chính sách, số đã nhập, tháng khoá). */
+  variableInputYear: (employeeId: string, year: string) =>
+    hrmFetch<{ data: HrmEmployeeVariableInputYear }>(
+      `/employees/${employeeId}/variable-inputs/year?year=${encodeURIComponent(year)}`,
+    ),
+  /** Lưu số nhập của một tháng (cần hrm.payroll.input); `value: null` xoá. Tháng đã chốt: 409. */
+  saveVariableInputs: (body: SaveHrmPayrollVariableInputsPayload) =>
+    hrmFetch<{ data: HrmPayrollVariableInputsSaveResult }>('/payroll-variable-inputs', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   cancel: (profileId: string, reason: string) =>
     hrmFetch<{ data: CancelEmployeeSalaryProfileResult }>(`/salary-profiles/${profileId}/cancel`, {
       method: 'POST',

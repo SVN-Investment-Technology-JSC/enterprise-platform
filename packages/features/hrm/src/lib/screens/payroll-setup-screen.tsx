@@ -23,7 +23,10 @@ const SECTION_META: Record<PayrollSetupSectionId, { icon: LucideIcon; descriptio
   grades: { icon: Layers, description: 'Khung lương theo ngạch và bậc; chọn nhanh khi đổi lương cho nhân viên.' },
   'trip-allowance': { icon: Plane, description: 'Mức phụ cấp đi công tác theo ngày, khu vực.' },
   overtime: { icon: Clock, description: 'Hệ số làm thêm ngày thường, ngày nghỉ, ngày lễ, ca đêm và giới hạn giờ, theo mốc hiệu lực.' },
-  sod: { icon: ShieldCheck, description: 'Bắt buộc người tính, người chốt và người phát hành bảng lương là những người khác nhau.' },
+  sod: {
+    icon: ShieldCheck,
+    description: 'Bắt buộc duyệt trước khi chốt; người tính, người duyệt, người chốt và người phát hành là những người khác nhau.',
+  },
   advanced: {
     icon: SlidersHorizontal,
     description:

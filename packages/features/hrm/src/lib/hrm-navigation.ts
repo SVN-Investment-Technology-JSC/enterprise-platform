@@ -158,7 +158,7 @@ export const PAYROLL_SETUP_SECTIONS = [
   { id: 'grades', label: 'Ngạch bậc lương', permissions: ['hrm.salary.read'] },
   { id: 'trip-allowance', label: 'Công tác phí', permissions: ['hrm.payroll.configure'] },
   { id: 'overtime', label: 'Hệ số tăng ca', permissions: ['hrm.payroll.configure'] },
-  { id: 'sod', label: 'Tách nhiệm vụ tính, chốt, phát hành', permissions: ['hrm.payroll.configure'] },
+  { id: 'sod', label: 'Duyệt và tách nhiệm vụ tính, duyệt, chốt, phát hành', permissions: ['hrm.payroll.configure'] },
   { id: 'advanced', label: 'Nâng cao: công thức lương và tham số riêng', permissions: ['hrm.payroll.configure'] },
 ] as const satisfies readonly { id: string; label: string; permissions: readonly HrmAction[] }[];
 

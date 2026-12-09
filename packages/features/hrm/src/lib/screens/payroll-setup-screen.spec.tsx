@@ -74,7 +74,8 @@ const step = {
   updatedAt: '2026-01-01T00:00:00Z',
 };
 
-let sod = { separateCalcFinalize: false, separateFinalizePublish: true, enforced: true };
+const SOD = { requireReview: true, separateCalcApprove: false, separateCalcFinalize: false, separateFinalizePublish: true, enforced: true };
+let sod: Record<string, boolean> = { ...SOD };
 
 function grant(...keys: string[]) {
   mockActions.clear();
@@ -99,7 +100,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   employeesMock.mockReset();
   employeesMock.mockResolvedValue([{ value: 'e1', label: 'NV001 · Nguyễn Văn An' }]);
-  sod = { separateCalcFinalize: false, separateFinalizePublish: true, enforced: true };
+  sod = { ...SOD };
   fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
     if (path === '/payroll-configuration') return { data: [] };
     if (path === '/salary-grades') return { data: [grade] };
@@ -122,7 +123,7 @@ describe('PayrollSetupScreen: các mục theo quyền', () => {
     expect(sectionNames()).toEqual([
       'Công tác phí',
       'Hệ số tăng ca',
-      'Tách nhiệm vụ tính, chốt, phát hành',
+      'Duyệt và tách nhiệm vụ tính, duyệt, chốt, phát hành',
       'Nâng cao: công thức lương và tham số riêng',
     ]);
     await waitFor(() => expect(expandedOf('Công tác phí')).toBe('true'));
@@ -133,6 +134,18 @@ describe('PayrollSetupScreen: các mục theo quyền', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/payroll-configuration'));
     expect(await within(section('Hệ số tăng ca')).findByText('Quy định tăng ca (OT)')).toBeTruthy();
     expect(within(section('Hệ số tăng ca')).queryByText('Công thức lương')).toBeNull();
+  });
+
+  it('chỉ có quyền xem lương (hrm.salary.read): chỉ thấy Ngạch bậc lương ở chế độ xem, không có nút ghi', async () => {
+    grant('hrm.salary.read');
+    render(<PayrollSetupScreen />);
+    expect(sectionNames()).toEqual(['Ngạch bậc lương']);
+    expect((await screen.findAllByText('GR-ENG')).length).toBeTruthy();
+    expect(await screen.findByText(/18\.000\.000/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Thêm ngạch/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Thêm bậc lương/ })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalledWith('/payroll-configuration');
+    expect(fetchMock).not.toHaveBeenCalledWith('/payroll-sod-settings');
   });
 
   it('quản lý lương thấy Ngạch bậc lương (mở sẵn) và không gọi API công thức', async () => {
@@ -210,33 +223,60 @@ describe('Tách nhiệm vụ', () => {
     return screen.findAllByRole('switch');
   }
 
-  it('loads the two switches from the API', async () => {
+  const checked = (switches: HTMLElement[]) => switches.map((s) => s.getAttribute('aria-checked'));
+
+  it('loads the four switches from the API, each with a one-line explanation', async () => {
     grant('hrm.payroll.configure');
     const switches = await openSod();
-    expect(switches).toHaveLength(2);
-    expect(switches[0].getAttribute('aria-checked')).toBe('false');
-    expect(switches[1].getAttribute('aria-checked')).toBe('true');
+    expect(switches).toHaveLength(4);
+    // Bắt buộc duyệt, người duyệt khác người tính, người chốt khác người tính, người phát hành khác người chốt.
+    expect(checked(switches)).toEqual(['true', 'false', 'false', 'true']);
+    const box = section('Duyệt và tách nhiệm vụ tính, duyệt, chốt, phát hành');
+    expect(within(box).getByText('Bắt buộc duyệt trước khi chốt')).toBeTruthy();
+    expect(within(box).getByText(/phải gửi duyệt và được duyệt mới chốt được/)).toBeTruthy();
+    expect(within(box).getByText('Người duyệt khác người tính')).toBeTruthy();
+    expect(within(box).getByText('Người bấm duyệt bảng lương không được là người đã tính lương lần đó.')).toBeTruthy();
+    expect(within(box).getByText('Duyệt')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith('/payroll-sod-settings');
   });
 
-  it('saves changes with PUT and confirms success', async () => {
+  it('saves changes with PUT (all four flags) and confirms success', async () => {
     grant('hrm.payroll.configure');
     const switches = await openSod();
     const save = screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    fireEvent.click(switches[0]);
-    expect(switches[0].getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(switches[2]);
+    expect(switches[2].getAttribute('aria-checked')).toBe('true');
     fireEvent.click(save);
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         '/payroll-sod-settings',
         expect.objectContaining({
           method: 'PUT',
-          body: JSON.stringify({ separateCalcFinalize: true, separateFinalizePublish: true }),
+          body: JSON.stringify({
+            separateCalcFinalize: true,
+            separateFinalizePublish: true,
+            requireReview: true,
+            separateCalcApprove: false,
+          }),
         }),
       ),
     );
     expect((await screen.findByRole('status')).textContent).toContain('Đã lưu');
+  });
+
+  it('turning off "Bắt buộc duyệt" and turning on "Người duyệt khác người tính" sends both flags; flow hides the review step', async () => {
+    grant('hrm.payroll.configure');
+    const switches = await openSod();
+    fireEvent.click(switches[0]);
+    fireEvent.click(switches[1]);
+    const box = section('Duyệt và tách nhiệm vụ tính, duyệt, chốt, phát hành');
+    expect(within(box).queryByText('Duyệt')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([p, init]) => p === '/payroll-sod-settings' && init?.method === 'PUT');
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ requireReview: false, separateCalcApprove: true });
+    });
   });
 
   it('shows the server error when saving fails', async () => {
@@ -266,7 +306,7 @@ describe('Tách nhiệm vụ', () => {
 
   it('disables the switches when the system has not applied the settings table', async () => {
     grant('hrm.payroll.configure');
-    sod = { separateCalcFinalize: false, separateFinalizePublish: false, enforced: false };
+    sod = { requireReview: false, separateCalcApprove: false, separateCalcFinalize: false, separateFinalizePublish: false, enforced: false };
     const switches = await openSod();
     expect((switches[0] as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/chưa áp dụng bảng cấu hình/)).toBeTruthy();

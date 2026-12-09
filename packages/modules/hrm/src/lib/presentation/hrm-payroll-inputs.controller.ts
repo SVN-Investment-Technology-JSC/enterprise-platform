@@ -2,6 +2,7 @@ import type { SaveHrmPayrollVariableInputsPayload } from '@enterprise-platform/c
 import { Body, Controller, ForbiddenException, Get, Param, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
+import { getEmployeeVariableInputYear } from '../infrastructure/hrm-employee-variable-input-year.js';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { payrollPrecheck } from '../infrastructure/hrm-payroll-precheck.js';
@@ -70,6 +71,23 @@ export class HrmPayrollInputController {
   @Get('employees/:id/variable-inputs')
   @RequirePermission(READ_UNIT)
   async employeeInputs(@Req() req: Request, @Param('id') employeeId: string, @Query('year') year: string) {
+    const { context, id } = await this.employeeScope(req, employeeId);
+    return { data: await listEmployeeVariableInputs(context.pool, context.tenantId, id, year), meta: meta(req) };
+  }
+
+  /**
+   * Bảng "Thưởng và phát sinh theo tháng" của hồ sơ lương nhân viên: số đã nhập, khoản cần nhập theo chính sách từng tháng và
+   * tháng đã khoá. Cùng phạm vi xem với `employees/:id/variable-inputs`; ghi qua `PUT payroll-variable-inputs`.
+   */
+  @Get('employees/:id/variable-inputs/year')
+  @RequirePermission(READ_UNIT)
+  async employeeInputYear(@Req() req: Request, @Param('id') employeeId: string, @Query('year') year: string) {
+    const { context, id } = await this.employeeScope(req, employeeId);
+    return { data: await getEmployeeVariableInputYear(context.pool, context.tenantId, id, year), meta: meta(req) };
+  }
+
+  /** `hrm.payroll.read` / `hrm.payroll.input`: mọi nhân viên; `hrm.payroll.read.unit`: chính mình và nhân viên thuộc cấp. */
+  private async employeeScope(req: Request, employeeId: string): Promise<{ context: HrmContext; id: string }> {
     const context = await this.ctx.getContext(req, 'hrm.read');
     const id = requireUuid(employeeId, 'Nhân viên');
     if (!this.ctx.has(context, READ) && !this.ctx.has(context, INPUT)) {
@@ -78,6 +96,6 @@ export class HrmPayrollInputController {
       const team = await loadTeamEmployeeIds(context.pool, context.tenantId, own.employeeId);
       if (id !== own.employeeId && !team.includes(id)) throw denied('Nhân viên này không thuộc phạm vi của bạn');
     }
-    return { data: await listEmployeeVariableInputs(context.pool, context.tenantId, id, year), meta: meta(req) };
+    return { context, id };
   }
 }

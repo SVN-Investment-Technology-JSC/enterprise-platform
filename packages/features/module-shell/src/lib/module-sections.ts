@@ -62,7 +62,7 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     { label: 'Mức lương nhân viên', hint: 'Tiền lương', path: '/payroll?view=salaries', anyOf: ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage'] },
     { label: 'Chính sách lương', hint: 'Tiền lương', path: '/payroll?view=policies', anyOf: ['hrm.payroll.policy.read', 'hrm.payroll.policy.manage'] },
     { label: 'Tạm ứng', hint: 'Tiền lương', path: '/payroll?view=advances', anyOf: ['hrm.advance.read', 'hrm.advance.disburse'] },
-    { label: 'Thiết lập lương', hint: 'Tiền lương', path: '/payroll?view=setup', anyOf: ['hrm.payroll.configure', 'hrm.salary.manage'] },
+    { label: 'Thiết lập lương', hint: 'Tiền lương', path: '/payroll?view=setup', anyOf: ['hrm.payroll.configure', 'hrm.salary.manage', 'hrm.salary.read'] },
     { label: 'Báo cáo', hint: 'Quản lý', path: '/reports', anyOf: ['hrm.report.view'] },
     { label: 'Tổng hợp đơn từ', hint: 'Báo cáo', path: '/reports?view=requests', anyOf: ['hrm.report.view'] },
     { label: 'Nghỉ phép đã sử dụng', hint: 'Báo cáo', path: '/reports?view=leave-usage', anyOf: ['hrm.report.view'] },
