@@ -4,7 +4,6 @@ import {
   type StockLevelStatus,
   type StockLevelSummary,
 } from '@enterprise-platform/contracts-inventory';
-import * as XLSX from 'xlsx';
 
 /** Bộ lọc nhanh theo trạng thái: "Cần nhập" gộp Hết hàng, Dưới tối thiểu, Sắp hết. */
 export type StockLevelFilterId = 'ALL' | 'NEED_ORDER' | StockLevelStatus;
@@ -90,7 +89,8 @@ export function needOrderSheetRows(rows: readonly StockLevelRow[]): Record<strin
 }
 
 /** Xuất danh sách vật tư cần nhập ra Excel; trả tên tệp. */
-export function exportNeedOrderToExcel(rows: readonly StockLevelRow[], now = new Date()): string {
+export async function exportNeedOrderToExcel(rows: readonly StockLevelRow[], now = new Date()): Promise<string> {
+  const XLSX = await import('xlsx');
   const data = needOrderSheetRows(rows);
   const sheet = XLSX.utils.json_to_sheet(data);
   sheet['!cols'] = [6, 16, 38, 18, 8, 12, 10, 12, 12, 12, 10, 14, 18].map((wch) => ({ wch }));

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChatLauncher, UserAvatar } from '@enterprise-platform/feature-chat';
+import { UserAvatar } from '@enterprise-platform/feature-chat/user-avatar';
+import { LazyChatLauncher } from './lazy-chat-launcher';
 import {
   AppIcon,
   DesktopAssistantInvite,
@@ -369,7 +370,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
       </main>
       </div>
       {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
-      <ChatLauncher onCreateTask={createTask} renderUnread={renderUnread} />
+      <LazyChatLauncher onCreateTask={createTask} renderUnread={renderUnread} />
       <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
         {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
         <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />

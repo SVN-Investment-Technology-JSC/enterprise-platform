@@ -6,7 +6,7 @@ import type {
   Warehouse,
 } from '@enterprise-platform/contracts-inventory';
 import { resolveTrackingMode } from '@enterprise-platform/contracts-inventory';
-import * as XLSX from 'xlsx';
+import type { WorkSheet } from 'xlsx';
 import type { InventoryLedgerRow } from './inventory-api';
 import {
   ASSET_STATUS_LABEL,
@@ -24,7 +24,7 @@ function getTimestamp(): string {
   )}${padZero(d.getMinutes())}`;
 }
 
-function autoFitColumns(ws: XLSX.WorkSheet, data: Record<string, unknown>[]): void {
+function autoFitColumns(ws: WorkSheet, data: Record<string, unknown>[]): void {
   if (data.length === 0) return;
   const colWidths = Object.keys(data[0]).map((key) => {
     let maxLen = key.length;
@@ -44,11 +44,11 @@ function autoFitColumns(ws: XLSX.WorkSheet, data: Record<string, unknown>[]): vo
 /**
  * Xuất dữ liệu bảng Tồn kho ra file Excel (.xlsx).
  */
-export function exportStockToExcel(params: {
+export async function exportStockToExcel(params: {
   rows: readonly (MaterialInventory & { warehouseCode?: string; materialCode?: string })[];
   materialByCode: ReadonlyMap<string, Material>;
   warehouseLabel?: string;
-}): void {
+}): Promise<void> {
   const { rows, materialByCode, warehouseLabel = 'Tat_Ca_Kho' } = params;
 
   const exportData = rows.map((row, idx) => {
@@ -73,6 +73,7 @@ export function exportStockToExcel(params: {
     };
   });
 
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(exportData);
   autoFitColumns(ws, exportData);
   const wb = XLSX.utils.book_new();
@@ -92,7 +93,7 @@ export function exportStockToExcel(params: {
  * Cấu trúc bảng phẳng hoàn toàn (Flat Table, không merge cell), số nguyên thủy,
  * tích hợp Mã vạch (Barcode) ánh xạ 1-1 từ SKU để thiết bị ngoại vi (máy quét PDA) đọc trực tiếp.
  */
-export function exportCatalogToExcel(params: {
+export async function exportCatalogToExcel(params: {
   items: readonly InventoryItem[];
   materialByCode?: ReadonlyMap<string, Material>;
   stockByCode: ReadonlyMap<
@@ -102,7 +103,7 @@ export function exportCatalogToExcel(params: {
   installed?: readonly InstalledMaterial[];
   warehouses?: readonly Warehouse[];
   warehouseFilter?: string;
-}): void {
+}): Promise<void> {
   const {
     items,
     materialByCode,
@@ -341,6 +342,7 @@ export function exportCatalogToExcel(params: {
     }
   }
 
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(exportRows);
   autoFitColumns(ws, exportRows);
   const wb = XLSX.utils.book_new();
@@ -362,11 +364,11 @@ export function exportCatalogToExcel(params: {
 /**
  * Xuất dữ liệu Nhật ký sổ cái giao dịch ra file Excel (.xlsx).
  */
-export function exportLedgerToExcel(params: {
+export async function exportLedgerToExcel(params: {
   rows: readonly InventoryLedgerRow[];
   materialById: ReadonlyMap<string, Material>;
   warehouseById: ReadonlyMap<string, string>;
-}): void {
+}): Promise<void> {
   const { rows, materialById, warehouseById } = params;
 
   const exportData = rows.map((entry, idx) => {
@@ -393,6 +395,7 @@ export function exportLedgerToExcel(params: {
     };
   });
 
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(exportData);
   autoFitColumns(ws, exportData);
   const wb = XLSX.utils.book_new();

@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx-js-style';
 import type { ExportSheet } from './report-export';
 
 const BORDER = {
@@ -15,7 +14,9 @@ type Cell = string | number;
  * với tên bảng in đậm, hàng tiêu đề có nền, ô có viền; giữa hai bảng cách một dòng trống. Ô chữ luôn ghi dạng chữ
  * (kể cả khi bắt đầu bằng `=`), nên dữ liệu không bao giờ chạy như công thức.
  */
-export function downloadReportXlsx(fileName: string, sheets: readonly ExportSheet[]): void {
+/** Thư viện Excel nặng nên chỉ tải khi người dùng bấm xuất. */
+export async function downloadReportXlsx(fileName: string, sheets: readonly ExportSheet[]): Promise<void> {
+  const XLSX = await import('xlsx-js-style');
   const workbook = XLSX.utils.book_new();
   for (const sheet of sheets) {
     const rows: Cell[][] = [];

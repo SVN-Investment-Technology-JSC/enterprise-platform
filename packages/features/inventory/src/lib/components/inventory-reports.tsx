@@ -531,7 +531,7 @@ function StockReportView({
         `Báo cáo ${VIEWS.find((item) => item.id === groupBy)?.label.toLowerCase()} lúc ${formatDateTime(last.asOf)}`,
         ...(all.truncated ? [`Chỉ xuất ${MAX_EXPORT_ROWS} dòng đầu trên tổng ${all.total} dòng.`] : []),
       ];
-      downloadReportSheets(
+      await downloadReportSheets(
         `bao-cao-ton-${groupBy.toLowerCase()}-${todayInVietnam()}.xlsx`,
         [stockReportSheet(last, all.rows as StockReport['rows'], intro)],
       );
@@ -857,7 +857,7 @@ function MovementReportView({
         `Báo cáo nhập xuất từ ${formatDate(last.fromDate)} đến ${formatDate(last.toDate)}${query.warehouseCode ? `, kho ${query.warehouseCode}` : ''}`,
         ...(all.truncated ? [`Chỉ xuất ${MAX_EXPORT_ROWS} bút toán đầu trên tổng ${all.total}.`] : []),
       ];
-      downloadReportSheets(`bao-cao-nhap-xuat-${last.fromDate}-${last.toDate}.xlsx`, movementReportSheets(last, all.rows, intro));
+      await downloadReportSheets(`bao-cao-nhap-xuat-${last.fromDate}-${last.toDate}.xlsx`, movementReportSheets(last, all.rows, intro));
     } catch (cause) {
       toast.error(errorMessage(cause, 'Không xuất được Excel.'));
     } finally {
@@ -1064,7 +1064,7 @@ function ApprovalReportView({
         `Lịch sử chứng từ phải duyệt từ ${formatDate(query.fromDate ?? '')} đến ${formatDate(query.toDate ?? '')}`,
         'Người thực hiện ghi theo mã người dùng.',
       ];
-      downloadReportSheets(
+      await downloadReportSheets(
         `lich-su-duyet-kho-${query.fromDate ?? ''}-${query.toDate ?? ''}.xlsx`,
         [approvalReportSheet(all.rows, intro)],
       );

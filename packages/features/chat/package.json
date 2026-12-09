@@ -9,6 +9,11 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./user-avatar": {
+      "types": "./src/lib/user-avatar.tsx",
+      "import": "./src/lib/user-avatar.tsx",
+      "default": "./src/lib/user-avatar.tsx"
+    },
     "./package.json": "./package.json"
   },
   "nx": {

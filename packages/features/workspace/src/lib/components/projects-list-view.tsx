@@ -616,7 +616,7 @@ export function ProjectsListView({
     try {
       const [everything, catalog] = await Promise.all([everyProject(), api.listProjectReportGroups()]);
       const report = buildProjectReportSheet(everything, catalog.items, exportLookups(new Map()));
-      downloadProjectReportXlsx(projectReportFileName(), report);
+      await downloadProjectReportXlsx(projectReportFileName(), report);
       toast.success(`Đã xuất báo cáo doanh thu theo lĩnh vực: ${report.projectCount} dự án.`);
     } catch (cause) {
       toast.error(messageOf(cause, 'Không xuất được báo cáo doanh thu theo lĩnh vực.'));
@@ -648,7 +648,7 @@ export function ProjectsListView({
         await Promise.all(Array.from({ length: Math.min(6, everything.length) }, worker));
       }
       const { headers, rows } = buildProjectExportRows(everything, columns, exportLookups(members));
-      downloadProjectsXlsx(projectExportFileName(rows.length), headers, rows);
+      await downloadProjectsXlsx(projectExportFileName(rows.length), headers, rows);
       toast.success(`Đã xuất ${rows.length} dự án.`);
       if (memberFailures > 0) {
         toast.error(`${memberFailures} dự án không nạp được danh sách người tham gia; các ô đó để trống.`);
