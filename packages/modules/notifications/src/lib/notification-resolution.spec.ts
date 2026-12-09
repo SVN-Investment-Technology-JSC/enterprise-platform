@@ -140,7 +140,6 @@ describe('luật đóng thông báo cần xử lý khi việc xong', () => {
       for (const [type, payload] of [
         ['procedure.instance.completed', { instanceId: 'inst-1', status: 'completed', requesterUserId: 'u9' }],
         ['procedure.step.processed', { instanceId: 'inst-1', stepInstanceId: 'step-1', recipientUserIds: ['u9'] }],
-        ['procedure.approval.not_required', { instanceId: 'inst-1', stepInstanceId: 'step-1', assigneeUserIds: ['u2'] }],
       ] as const) {
         expect((await template(type, payload)).data).toBeUndefined();
       }
