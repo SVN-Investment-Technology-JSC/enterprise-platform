@@ -78,6 +78,8 @@ fn tool_page_titles(path: &str) -> Option<(&'static str, &'static str)> {
         ("Lịch", "Lịch biểu")
     } else if starts(crate::chat::REQUESTS_PAGE) {
         ("Đơn từ", "Đơn từ của tôi")
+    } else if starts(crate::chat::NOTICE_PREFS_PAGE) {
+        ("Thông báo", "Tùy chọn nhận thông báo")
     } else {
         ("Công văn", "Công văn đi và đến")
     })
@@ -363,8 +365,9 @@ mod tests {
         assert_eq!(titles(crate::chat::CALENDAR_PAGE), ("Lịch", "Lịch biểu"));
         assert_eq!(titles(crate::chat::REQUESTS_PAGE), ("Đơn từ", "Đơn từ của tôi"));
         assert_eq!(titles(crate::chat::LETTERS_PAGE), ("Công văn", "Công văn đi và đến"));
+        assert_eq!(titles(crate::chat::NOTICE_PREFS_PAGE), ("Thông báo", "Tùy chọn nhận thông báo"));
         // Khoá cửa sổ Lịch / Đơn từ là đường dẫn trang nhúng: nạp đúng đường đó (không đổi như Tài liệu/Họp), và hợp lệ để dựng địa chỉ đầy đủ.
-        for page in [crate::chat::CALENDAR_PAGE, crate::chat::REQUESTS_PAGE] {
+        for page in [crate::chat::CALENDAR_PAGE, crate::chat::REQUESTS_PAGE, crate::chat::NOTICE_PREFS_PAGE] {
             assert_eq!(load_path(page), page);
             assert!(page_url("https://erp.svndts.com", page).is_some(), "{page}");
         }

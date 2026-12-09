@@ -726,6 +726,8 @@ Thứ tự mặc định của thanh điều hướng trái (Alt+1…8 theo th�
   **Huy hiệu** của biểu tượng nổi vẫn cộng chưa đọc của Thông báo + Chat nội bộ + Trao đổi công việc kể cả khi khu đó bị ẩn (chuyện cần chú ý không bị giấu); chỉ nút ở thanh điều hướng không hiện.
 - **Giao diện khung hẹp:** rà ở bề rộng 288/348 px (cửa sổ 360/420 trừ thanh điều hướng 72 px): hàng "Cửa sổ" ở Cài đặt xếp nút dưới nhãn thay vì ép nhãn thành cột chữ; phím tắt xếp dọc khi rất hẹp; thanh tiêu đề bỏ nút "Mở trên trình duyệt" ở ≤330 px
   (vẫn có ở menu chuột phải của thanh bên trái) để tên khu không bị cắt còn một chữ.
+- **Tùy chọn nhận thông báo** (`chat::NOTICE_PREFS_PAGE` = `/desktop/thong-bao?embed=1`, trang web `apps/web`): cấu hình nhận thông báo theo phân hệ và loại (công tắc cả phân hệ; thông báo thông tin và popup tắt được, thông báo cần xử lý vẫn vào danh sách, bắt buộc luôn hiện), lưu ở MÁY CHỦ nên áp cho cả web, trợ lý và điện thoại.
+  Lối vào: nút "Tùy chọn" ở khu Thông báo và mục "Nhận thông báo" trong Cài đặt gửi lệnh giao diện `{cmd:'noticePrefs'}` (KHÔNG mang đường dẫn: app chỉ mở đúng hằng số; `UiCommand::OpenNoticePrefs`) → `open_page_window` mở trang trong CỬA SỔ RIÊNG (đưa cửa sổ đang mở lên, không mở trùng; chưa liên kết/thiếu WebView2 thì mở bằng trình duyệt). Trang tự xử lý hết phiên như các trang nhúng khác; không có khu trong khung.
 - **Giới hạn đã biết:** các trang web (`/desktop/lich`, `/modules/hrm/desktop/don-tu`, `/modules/correspondence/desktop/cong-van`) do phần web làm; chưa thử trên Windows thật cách khung con của thẻ Công văn nhận tin cầu nối (`window.chrome.webview`) và cách trang đăng nhập lại sau hết phiên trong `iframe`.
 
 ### 5n. Họp bằng link `/meet/<mã>` trong trợ lý

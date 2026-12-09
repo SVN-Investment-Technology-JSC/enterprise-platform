@@ -545,17 +545,20 @@ pub const CALENDAR_PAGE: &str = "/desktop/lich?embed=1";
 pub const REQUESTS_PAGE: &str = "/modules/hrm/desktop/don-tu?embed=1";
 /// - Công văn: xem và xử lý công văn đi/đến của Văn thư; nằm TRONG khu Tài liệu (thẻ "Công văn" của `ui/explorer.js`, khung con `iframe`).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
+/// - Tùy chọn nhận thông báo (theo phân hệ và loại; backend dùng chung toàn hệ thống): trang riêng mở trong CỬA SỔ RIÊNG từ nút "Tùy chọn" của khu
+///   Thông báo và mục Cài đặt (lệnh giao diện `noticePrefs`), không có khu trong khung.
+pub const NOTICE_PREFS_PAGE: &str = "/desktop/thong-bao?embed=1";
 
-/// Đường dẫn (không truy vấn, chữ thường) của ba trang nhúng trên.
+/// Đường dẫn (không truy vấn, chữ thường) của các trang nhúng trên.
 fn tool_page_bare(path: &str) -> Option<&'static str> {
     let bare = path.split(['?', '#']).next().unwrap_or(path).trim_end_matches('/').to_ascii_lowercase();
-    [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE]
+    [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE, NOTICE_PREFS_PAGE]
         .into_iter()
         .map(|page| page.split('?').next().unwrap_or(page))
         .find(|page| bare == *page || bare.strip_prefix(page).is_some_and(|rest| rest.starts_with('/')))
 }
 
-/// Có phải trang nhúng của khu Lịch / Đơn từ / Công văn không (đúng đường dẫn, có thể kèm đường con và truy vấn).
+/// Có phải trang nhúng của khu Lịch / Đơn từ / Công văn / Tùy chọn thông báo không (đúng đường dẫn, có thể kèm đường con và truy vấn).
 pub fn is_tool_page(path: &str) -> bool {
     tool_page_bare(path).is_some()
 }
@@ -1128,7 +1131,8 @@ mod tests {
         assert_eq!(CALENDAR_PAGE, "/desktop/lich?embed=1");
         assert_eq!(REQUESTS_PAGE, "/modules/hrm/desktop/don-tu?embed=1");
         assert_eq!(LETTERS_PAGE, "/modules/correspondence/desktop/cong-van?embed=1");
-        for page in [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE] {
+        assert_eq!(NOTICE_PREFS_PAGE, "/desktop/thong-bao?embed=1");
+        for page in [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE, NOTICE_PREFS_PAGE] {
             assert!(is_tool_page(page) && is_assistant_page(page), "{page}");
             assert_eq!(navigation(BASE, &format!("{BASE}{page}")), Navigation::Allow, "{page}");
         }
@@ -1136,6 +1140,7 @@ mod tests {
         assert!(is_tool_page("/desktop/lich/tuan?embed=1&x=1") && is_tool_page("/DESKTOP/Lich#hom-nay"));
         assert!(!is_tool_page("/desktop/lichsu") && !is_tool_page("/calendar") && !is_tool_page("/modules/hrm/desktop/other"));
         assert!(!is_tool_page("/modules/hrm/desktop/don-tu-khac"));
+        assert!(is_tool_page("/desktop/thong-bao?embed=1&x=1") && !is_tool_page("/desktop/thong-bao-khac") && !is_tool_page("/thong-bao"));
     }
 
     #[test]

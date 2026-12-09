@@ -368,6 +368,7 @@
           <div class="seg" role="radiogroup" aria-label="Trạng thái đọc" id="readSeg"></div>
           <button class="chip-btn" id="kindBtn" aria-haspopup="listbox" aria-expanded="false"></button>
           <span class="spacer"></span>
+          <button class="link-btn" id="noticePrefs" title="Tùy chọn nhận thông báo (theo phân hệ)" aria-label="Tùy chọn nhận thông báo"><svg class="i sm" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Tùy chọn</span></button>
           <button class="link-btn" id="markAll" title="Đánh dấu đã đọc tất cả"><svg class="i sm" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"/></svg><span>Đọc hết</span></button>
         </div>
         <div class="result-note" id="resultNote" role="status" hidden></div>
@@ -1271,6 +1272,14 @@
       if (state.paused) chips.appendChild(el('button', { id: 'resumeNow', text: 'Báo lại ngay', onclick: function () { post({ cmd: 'resume' }); } }));
       pause.appendChild(chips);
       box.appendChild(pause);
+      // Chọn phân hệ/loại nào được gửi tới mình (phía máy chủ, dùng chung web, trợ lý, điện thoại): mở trang tùy chọn trong cửa sổ riêng.
+      var prefs = el('div', { class: 'group' }, [el('h2', { text: 'Nhận thông báo' })]);
+      prefs.appendChild(el('button', { class: 'row-btn', id: 'noticePrefsRow', onclick: function () { post({ cmd: 'noticePrefs' }); } }, [
+        el('span', { html: ICONS.bell, style: 'display:contents' }),
+        el('span', { text: 'Tùy chọn nhận thông báo theo phân hệ' })
+      ]));
+      prefs.appendChild(el('div', { class: 'row-note', text: 'Tắt cả một phân hệ (ví dụ Dự án) để không nhận thông báo thông tin và popup của phân hệ đó. Thông báo cần xử lý vẫn nằm trong danh sách.' }));
+      box.appendChild(prefs);
     }
     var general = el('div', { class: 'group' }, [el('h2', { text: 'Chung' })]);
     general.appendChild(toggle('autostart', 'Tự chạy khi bật máy', state.autostart === true, function (value) { post({ cmd: 'setAutostart', enabled: value }); }));
@@ -1411,6 +1420,7 @@
   $('zoomBtn').addEventListener('click', function () { post({ cmd: 'toggleMaximize' }); });
   $('caseBack').addEventListener('click', function () { post({ cmd: 'closeCase' }); });
   $('closeBtn').addEventListener('click', function () { post({ cmd: 'collapse' }); });
+  $('noticePrefs').addEventListener('click', function () { post({ cmd: 'noticePrefs' }); });
   $('markAll').addEventListener('click', function () { post({ cmd: 'markAll', category: $('list').getAttribute('data-category') || 'notification' }); });
   // Giữ chuột vào chỗ trống của thanh tiêu đề: kéo cửa sổ; bấm đúp: phóng to / thu nhỏ.
   $('bar').addEventListener('mousedown', function (event) {
