@@ -547,13 +547,17 @@ pub const CASE_PREFIX: &str = "/modules/procedure/desktop/xu-ly/";
 /// ở MỘT chỗ). Cùng gốc ERP và cùng hồ sơ đăng nhập với khung chat, nạp thẳng không xin phiên riêng. Trang đọc `embed=1` để vẽ gọn (không thanh bên).
 /// - Lịch: Lịch biểu của tôi (tuần/tháng; lịch điều xe, theo quyền người dùng; phòng họp nằm ở khu Họp).
 pub const CALENDAR_PAGE: &str = "/desktop/lich?embed=1";
-/// - Đơn từ: tạo đơn (nghỉ phép, tăng ca, giải trình công, công tác...) và xem đơn của tôi.
+/// - Trang Đơn từ cũ (tạo đơn và xem đơn của tôi, tự có khung riêng): khu "HRM" của khung giờ mở cả phân hệ (`HRM_PAGE`); trang này vẫn dùng được
+///   và vẫn được ở lại trong khung nếu có liên kết cũ trỏ tới.
 pub const REQUESTS_PAGE: &str = "/modules/hrm/desktop/don-tu?embed=1";
 /// - Dự án, Quy trình, Mạng nội bộ: CẢ MỘT phân hệ của web mở nhúng (`desktop=1`: không thanh bên/chat nổi); `tabs=1` bật dải tab ngang để chuyển màn của phân hệ
 ///   (web `ModuleShellLight`), vì trang nhúng không có thanh bên. Quyền xem và ghi do máy chủ kiểm như trên web.
 pub const PROJECTS_PAGE: &str = "/modules/workspace?desktop=1&tabs=1";
 pub const PROCEDURES_PAGE: &str = "/modules/procedure?desktop=1&tabs=1";
 pub const SOCIAL_PAGE: &str = "/modules/social?desktop=1&tabs=1";
+/// - HRM (Nhân sự & Công): cả phân hệ HRM (giám sát chấm công, đơn từ cần xử lý, công của tôi, đơn từ của tôi, hồ sơ và lương, nhân sự, bảng công,
+///   phép năm, báo cáo, cấu hình...); mục nào hiện là do quyền của người dùng, máy chủ kiểm như trên web. Thay khu "Đơn từ" cũ (khoá nội bộ vẫn là `requests`).
+pub const HRM_PAGE: &str = "/modules/hrm?desktop=1&tabs=1";
 /// - Văn thư: cả phân hệ Văn thư (công văn đến/đi, kho lưu trữ, báo cáo); khác với thẻ "Công văn" trong khu Tài liệu (`LETTERS_PAGE`).
 pub const CORRESPONDENCE_PAGE: &str = "/modules/correspondence?desktop=1&tabs=1";
 
@@ -565,11 +569,12 @@ pub fn module_page(tab: crate::panel::Tab) -> Option<&'static str> {
         Tab::Procedures => Some(PROCEDURES_PAGE),
         Tab::Social => Some(SOCIAL_PAGE),
         Tab::Correspondence => Some(CORRESPONDENCE_PAGE),
+        Tab::Requests => Some(HRM_PAGE),
         _ => None,
     }
 }
 
-/// Khu phân hệ ứng với một đường dẫn trang nhúng (đúng một trong bốn trang trên, bỏ truy vấn/neo): dùng đặt tiêu đề cửa sổ riêng.
+/// Khu phân hệ ứng với một đường dẫn trang nhúng (đúng một trong năm trang trên, bỏ truy vấn/neo): dùng đặt tiêu đề cửa sổ riêng.
 pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
     use crate::panel::Tab;
     let key = |page: &str| page.split(['?', '#']).next().unwrap_or(page).to_owned();
@@ -580,7 +585,7 @@ pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
         return None;
     }
     let bare = bare.trim_end_matches('/');
-    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
+    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
 }
 /// - Công văn: xem và xử lý công văn đi/đến của Văn thư; nằm TRONG khu Tài liệu (thẻ "Công văn" của `ui/explorer.js`, khung con `iframe`).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
@@ -1365,9 +1370,10 @@ mod module_tabs_tests {
         assert_eq!(module_page(Tab::Procedures), Some("/modules/procedure?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Social), Some("/modules/social?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Correspondence), Some("/modules/correspondence?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Requests), Some("/modules/hrm?desktop=1&tabs=1"), "khu HRM (khoá nội bộ requests) là cả phân hệ HRM");
         for tab in crate::panel::ALL_TABS {
             assert_eq!(module_page(tab).is_some(), tab.is_module(), "{tab:?}");
-            assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests), "{tab:?}");
+            assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar), "{tab:?}");
         }
     }
 
@@ -1375,7 +1381,7 @@ mod module_tabs_tests {
     fn trang_phan_he_o_lai_trong_khung_va_mo_duoc_o_cua_so_rieng() {
         use crate::chat::Navigation;
         use crate::route::page_navigation;
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Requests] {
             let page = module_page(tab).unwrap();
             let url = crate::workwin::page_url(BASE, page).expect("địa chỉ hợp lệ");
             assert_eq!(page_navigation(BASE, &url), Navigation::Allow, "{tab:?}: điều hướng trong phân hệ ở lại khung");
@@ -1386,13 +1392,16 @@ mod module_tabs_tests {
         }
         // Trang cùng phân hệ mở từ thông báo (không `tabs=1`) không phải trang của khu: tiêu đề vẫn theo loại thông báo.
         assert_eq!(module_tab_of_page("/modules/workspace?desktop=1#tasks/1"), None);
-        assert_eq!(module_tab_of_page("/modules/hrm?desktop=1&tabs=1"), None);
+        assert_eq!(module_tab_of_page("/modules/hrm?desktop=1"), None, "trang HRM mở từ thông báo (không tabs=1) không phải trang của khu");
+        assert_eq!(module_tab_of_page("/modules/hrm?desktop=1&tabs=1"), Some(Tab::Requests));
+        assert_eq!(module_tab_of_page("/modules/hrm/approvals?request=1&desktop=1"), None);
     }
 
     #[test]
     fn cua_so_rieng_co_tieu_de_dung() {
         assert_eq!(crate::workwin::titles(PROJECTS_PAGE), ("Dự án", "Dự án & Công việc"));
         assert_eq!(crate::workwin::titles(PROCEDURES_PAGE), ("Quy trình", "Hồ sơ & Quy trình"));
+        assert_eq!(crate::workwin::titles(HRM_PAGE), ("HRM", "Nhân sự & Công"));
         assert_eq!(crate::workwin::titles(SOCIAL_PAGE), ("Mạng nội bộ", "Bảng tin & Nhóm"));
         assert_eq!(crate::workwin::titles(CORRESPONDENCE_PAGE), ("Văn thư", "Công văn đến & đi"));
     }

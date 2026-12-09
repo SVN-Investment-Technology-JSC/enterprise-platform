@@ -1,4 +1,4 @@
-// Script app chèn vào TRANG CHAT (WebView2, mọi lần nạp trang), để các mục "Tài liệu", "Họp", "Lịch" và "Đơn từ" ở thanh điều hướng trái hoạt động MÀ KHÔNG phải sửa hay
+// Script app chèn vào TRANG CHAT (WebView2, mọi lần nạp trang), để các mục "Tài liệu", "Họp", "Lịch" và "HRM" ở thanh điều hướng trái hoạt động MÀ KHÔNG phải sửa hay
 // deploy lại web: app tự hỏi máy chủ người này có quyền gì rồi báo lại cho chính app.
 // Chỉ ES5, không phụ thuộc trang (trang web đổi giao diện thì phần tử tìm không thấy → mục Họp chỉ không hiện, không gây lỗi).
 (function () {
@@ -41,7 +41,7 @@
     var catalog = getJson('/api/platform/v1/modules/catalog').then(function (payload) {
       var modules = (payload && payload.modules) || [];
       report('documents', modules.some(function (m) { return m && m.key === 'shared' && m.entitlementStatus === 'active'; }));
-      // Đơn từ thuộc phân hệ Nhân sự: hiện khi người này có phân hệ HRM đang hoạt động (danh mục đã lọc theo quyền vào phân hệ, như web).
+      // Khu HRM (khoá `requests`) là cả phân hệ Nhân sự: hiện khi người này có phân hệ HRM đang hoạt động (danh mục đã lọc theo quyền vào phân hệ, như web).
       report('requests', modules.some(function (m) { return m && m.key === 'hrm' && m.entitlementStatus === 'active'; }));
       // Dự án & Công việc, Quy trình, Mạng nội bộ, Văn thư: cả phân hệ mở nhúng trong khung; hiện khi người này có phân hệ đang hoạt động (danh mục đã lọc theo quyền vào phân hệ).
       var has = function (key) { return modules.some(function (m) { return m && m.key === key && m.entitlementStatus === 'active'; }); };

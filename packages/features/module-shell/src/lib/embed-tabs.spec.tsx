@@ -26,4 +26,18 @@ describe('EmbedTabs', () => {
     rerender(<EmbedTabs nav={[NAV[0] as ModuleNavItem<'a'>]} view="a" onChange={onChange} label="Văn thư" />);
     expect(screen.queryByRole('tablist')).toBeNull();
   });
+
+  it('nút Cấu hình của module hiện thành tab cuối dải, bấm gọi onOpen; mục settings có sẵn thì không thêm lần nữa', () => {
+    const onOpen = jest.fn();
+    const { rerender } = render(<EmbedTabs nav={NAV} view="a" onChange={jest.fn()} label="Văn thư" settings={{ label: 'Cấu hình', active: true, onOpen }} />);
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(3);
+    expect(tabs[2].textContent).toBe('Cấu hình');
+    expect(tabs[2].getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(tabs[2]);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    const withSettings: readonly ModuleNavItem<string>[] = [{ id: 'a', label: 'A' }, { id: 'settings', label: 'Cấu hình' }];
+    rerender(<EmbedTabs nav={withSettings} view="a" onChange={jest.fn()} label="HRM" settings={{ onOpen }} />);
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+  });
 });

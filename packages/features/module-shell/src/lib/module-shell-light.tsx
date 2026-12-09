@@ -75,6 +75,76 @@ function useEmbedTabsRequested(desktop: boolean): boolean {
   return requested;
 }
 
+/** Khoá nhớ màn con đang xem lần trước của một khu phân hệ trong trợ lý (theo `moduleKey`, bền qua các lần mở lại app). */
+const EMBED_LAST_VIEW_STORAGE = 'ep-desktop-last-view:';
+
+/**
+ * Trợ lý máy tính nhớ màn con (tab) đang xem lần trước của khu phân hệ: mở lại app (khu nạp mới ở `?tabs=1`, đang ở màn đầu) thì tự về đúng màn đó nếu người này
+ * vẫn thấy màn ấy; không đúng chỗ nào thì ở màn đầu như cũ. Chỉ chạy ở khu của trợ lý (`desktop` và `tabs=1` trên địa chỉ nạp), không ảnh hưởng web thường,
+ * trang mở từ thông báo hay chỗ người dùng đã tự đổi màn. Trả hàm bọc `onViewChange` của dải tab để ghi nhận người dùng đã tự chọn.
+ */
+function useRestoreEmbedView<TViewId extends string>(
+  desktop: boolean,
+  tabsRequested: boolean,
+  moduleKey: string,
+  visibleIds: readonly TViewId[],
+  view: TViewId,
+  onViewChange: (next: TViewId) => void,
+): (next: TViewId) => void {
+  const settled = useRef(false);
+  const savedAtMount = useRef<string | null | undefined>(undefined);
+  // Màn đang chuyển tới khi khôi phục: chưa ghi cho tới khi màn đó thật sự hiện, kẻo màn đầu đè mất.
+  const restoring = useRef<string | null>(null);
+  const firstId = visibleIds[0];
+  const key = `${EMBED_LAST_VIEW_STORAGE}${moduleKey}`;
+  const idsKey = visibleIds.join('\u0000');
+  useEffect(() => {
+    if (!desktop || !tabsRequested || settled.current || firstId === undefined) return;
+    if (savedAtMount.current === undefined) {
+      try {
+        savedAtMount.current = new URLSearchParams(window.location.search).get('tabs') === '1' ? window.localStorage.getItem(key) : null;
+      } catch {
+        savedAtMount.current = null;
+      }
+    }
+    const saved = savedAtMount.current;
+    // Nạp lần đầu không có `tabs=1` trên địa chỉ (đã đổi màn trong phiên), hoặc đã rời màn đầu: không tự chuyển.
+    if (!saved || view !== firstId) {
+      settled.current = true;
+      return;
+    }
+    if (saved !== view && idsKey.split('\u0000').includes(saved)) {
+      settled.current = true;
+      restoring.current = saved;
+      onViewChange(saved as TViewId);
+    }
+    // Chưa thấy màn đã lưu (nav còn nạp quyền): đợi lần nav kế tiếp.
+  }, [desktop, tabsRequested, firstId, idsKey, key, view, onViewChange]);
+  useEffect(() => {
+    if (!desktop || !tabsRequested) return;
+    // Chưa xử lý xong việc khôi phục thì chưa ghi, kẻo màn đầu đè mất màn đã lưu.
+    if (!settled.current && view === firstId) return;
+    if (restoring.current !== null) {
+      if (view !== restoring.current) return;
+      restoring.current = null;
+    }
+    if (!idsKey.split('\u0000').includes(view)) return;
+    try {
+      window.localStorage.setItem(key, view);
+    } catch {
+      // Không có localStorage thì không nhớ được; vẫn dùng bình thường.
+    }
+  }, [desktop, tabsRequested, view, firstId, idsKey, key]);
+  return useCallback(
+    (next: TViewId) => {
+      settled.current = true;
+      restoring.current = null;
+      onViewChange(next);
+    },
+    [onViewChange],
+  );
+}
+
 /**
  * Khung sáng: thanh bên trắng có khối người dùng và các mục điều hướng; không
  * có thanh trên.
@@ -95,6 +165,7 @@ export function ModuleShellLight<TViewId extends string = string>(
   // Trang mở trong khung xử lý của trợ lý máy tính: không thanh bên, không nút chat nổi/lời mời; app vẽ khung của nó (mục 6 hợp đồng).
   const desktop = useDesktopEmbed();
   const tabsRequested = useEmbedTabsRequested(desktop);
+  const onEmbedTabChange = useRestoreEmbedView(desktop, tabsRequested, props.moduleKey, visible.map((item) => item.id), props.view, props.onViewChange);
   const hideNavigation = props.hideNavigation || desktop;
   const canGoBack = useCanGoBack();
   const collapsed = Boolean(props.collapsible && props.collapsed);
@@ -417,7 +488,7 @@ export function ModuleShellLight<TViewId extends string = string>(
               : undefined
           }
         >
-          {desktop && (props.embedTabs || tabsRequested) ? <EmbedTabs nav={props.nav} view={props.view} onChange={props.onViewChange} label={props.title} /> : null}
+          {desktop && (props.embedTabs || tabsRequested) ? <EmbedTabs nav={props.nav} view={props.view} onChange={onEmbedTabChange} label={props.title} settings={props.settings} /> : null}
           {props.hideBreadcrumb && !props.actions ? null : (
           <div className={styles.head}>
             {canGoBack ? (

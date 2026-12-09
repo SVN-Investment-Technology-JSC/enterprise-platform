@@ -75,6 +75,13 @@ export interface ModuleSidebarSection {
   readonly emptyText?: string;
 }
 
+/** Nút Cài đặt/Cấu hình của module (bánh răng ở chân thanh bên; trong khu nhúng của trợ lý là tab cuối dải tab). */
+export interface ModuleShellSettings {
+  readonly label?: string;
+  readonly active?: boolean;
+  readonly onOpen: () => void;
+}
+
 export interface ModuleShellProps<TViewId extends string = string> {
   readonly moduleKey: string;
   readonly title: string;
@@ -145,11 +152,7 @@ export interface ModuleShellProps<TViewId extends string = string> {
    * Chỉ kiểu `light`: có thì hiện nút Cài đặt (bánh răng) ở góc dưới bên trái
    * thanh bên, cạnh nút Trang chủ.
    */
-  readonly settings?: {
-    readonly label?: string;
-    readonly active?: boolean;
-    readonly onOpen: () => void;
-  };
+  readonly settings?: ModuleShellSettings;
   /** Chỉ kiểu `light`: ẩn nút chuyển phân hệ trên đầu thanh bên (dùng cho Platform Superadmin). */
   readonly hideModuleSwitcher?: boolean;
   /** Chỉ kiểu `light`: ẩn nút Trang chủ ở chân thanh bên và breadcrumb (dùng cho Platform Superadmin). */

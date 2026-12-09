@@ -61,7 +61,7 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Documents => "Tài liệu",
         Tab::Meetings => "Họp bằng link",
         Tab::Calendar => "Lịch",
-        Tab::Requests => "Đơn từ",
+        Tab::Requests => "HRM",
         Tab::Projects => "Dự án",
         Tab::Procedures => "Quy trình",
         Tab::Social => "Mạng nội bộ",
@@ -97,13 +97,19 @@ pub struct NavContext {
 /// Menu chuột phải của một mục ở thanh điều hướng trái.
 pub fn nav_menu(tab: Tab, context: NavContext) -> Vec<MenuItem> {
     let mut items = vec![
-        MenuItem::new(format!("Mở {}", tab_title(tab).to_lowercase()), tab_icon(tab), MenuAction::Open(tab)),
+        MenuItem::new(format!("Mở {}", open_label(tab)), tab_icon(tab), MenuAction::Open(tab)),
         MenuItem::new("Mở trên trình duyệt", "external", MenuAction::OpenInBrowser(tab)).sep(),
     ];
     if tab == Tab::Notification {
         items.push(MenuItem::new("Đánh dấu tất cả đã đọc", "check", MenuAction::MarkAllRead).sep().disabled_if(context.unread == 0));
     }
     items
+}
+
+/// Tên khu viết thường trong "Mở …"; tên viết tắt (HRM) giữ nguyên chữ hoa.
+fn open_label(tab: Tab) -> String {
+    let title = tab_title(tab);
+    if title.chars().all(|c| c.is_ascii_uppercase()) { title.to_owned() } else { title.to_lowercase() }
 }
 
 fn tab_icon(tab: Tab) -> &'static str {
@@ -115,7 +121,7 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Documents => "folder",
         Tab::Meetings => "video",
         Tab::Calendar => "calendar",
-        Tab::Requests => "fileText",
+        Tab::Requests => "users",
         Tab::Projects => "folderKanban",
         Tab::Procedures => "workflow",
         Tab::Social => "newspaper",

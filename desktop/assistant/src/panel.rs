@@ -42,7 +42,8 @@ pub enum Tab {
     Meetings,
     /// Lịch biểu của tôi (trang web nhúng `chat::CALENDAR_PAGE`): xem lịch tuần/tháng, lịch điều xe theo quyền, tạo sự kiện. Chỉ hiện khi người dùng có Lịch biểu.
     Calendar,
-    /// Đơn từ (trang web nhúng `chat::REQUESTS_PAGE`): tạo đơn nghỉ phép, tăng ca, giải trình, công tác; xem đơn của tôi. Chỉ hiện khi người dùng có phân hệ Nhân sự.
+    /// HRM (cả phân hệ Nhân sự & Công mở nhúng, `chat::HRM_PAGE`): giám sát chấm công, đơn từ cần xử lý, đơn từ của tôi, công của tôi... theo quyền. Chỉ hiện khi người dùng có
+    /// phân hệ Nhân sự. Khu này trước là "Đơn từ" nên khoá nội bộ (`requests`) giữ nguyên để cài đặt và thứ tự thanh điều hướng đã lưu của người dùng vẫn đúng.
     Requests,
     /// Dự án & Công việc (trang web nhúng `chat::PROJECTS_PAGE`: cả phân hệ Dự án, có thanh tab chuyển màn). Chỉ hiện khi người dùng có phân hệ này.
     Projects,
@@ -99,14 +100,14 @@ impl Tab {
         }
     }
 
-    /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư.
+    /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, HRM, Dự án, Quy trình, Mạng nội bộ, Văn thư.
     pub fn is_tool(self) -> bool {
         matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence)
     }
 
-    /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ, Văn thư. Đường dẫn ở `chat::module_page`.
+    /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ, Văn thư, HRM (khoá nội bộ `requests`). Đường dẫn ở `chat::module_page`.
     pub fn is_module(self) -> bool {
-        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence)
+        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Requests)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -173,7 +174,7 @@ pub struct PanelEffect {
     pub open_chat: Option<ChatTarget>,
     /// Cần tạo WebView chat (lần đầu mở tab chat).
     pub need_chat: bool,
-    /// Khu Tài liệu/Họp/Lịch/Đơn từ vừa được chọn: tạo WebView của khu đó nếu chưa có.
+    /// Khu Tài liệu/Họp/Lịch/HRM vừa được chọn: tạo WebView của khu đó nếu chưa có.
     pub need_tool: Option<Tab>,
     /// Bố cục đổi (tab/cài đặt) → đặt lại vùng của hai WebView.
     pub relayout: bool,
@@ -203,7 +204,7 @@ pub struct Panel {
     pub meetings: bool,
     /// Người này có Lịch biểu (script chèn báo): hiện khu "Lịch".
     pub calendar: bool,
-    /// Người này có phân hệ Nhân sự (script chèn báo): hiện khu "Đơn từ".
+    /// Người này có phân hệ Nhân sự (script chèn báo): hiện khu "HRM".
     pub requests: bool,
     /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ (script chèn báo): hiện khu tương ứng.
     pub projects: bool,
@@ -328,7 +329,7 @@ impl Panel {
         self.tab.chat().is_some() && !self.settings_open && !self.modal && *chat == ChatView::Ready
     }
 
-    /// Khu Tài liệu/Họp/Lịch/Đơn từ có đang chiếm phần thân khung không (đúng tab, không mở cài đặt, người dùng có khu đó, trang chat đã chạy vì nó là nơi báo quyền).
+    /// Khu Tài liệu/Họp/Lịch/HRM có đang chiếm phần thân khung không (đúng tab, không mở cài đặt, người dùng có khu đó, trang chat đã chạy vì nó là nơi báo quyền).
     pub fn tool_shown(&self, chat: &ChatView) -> bool {
         let allowed = match self.tab {
             Tab::Documents => self.documents,
@@ -495,7 +496,7 @@ mod tests {
     #[test]
     fn khu_du_an_quy_trinh_mang_noi_bo_hien_theo_quyen_va_la_khu_web() {
         let mut panel = Panel::default();
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Requests] {
             assert!(tab.is_tool() && tab.is_module() && tab.chat().is_none(), "{tab:?}");
             let effect = panel.handle(PanelEvent::SelectTab(tab));
             assert_eq!(effect.need_tool, Some(tab), "{tab:?}: cần tạo WebView khu");
@@ -510,9 +511,10 @@ mod tests {
         panel.projects = true;
         panel.social = true;
         panel.correspondence = true;
+        panel.requests = true;
         let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
         assert_eq!((&value["panel"]["projects"], &value["panel"]["procedures"], &value["panel"]["social"], &value["panel"]["correspondence"]), (&true.into(), &true.into(), &true.into(), &true.into()));
-        for key in ["projects", "procedures", "social", "correspondence"] {
+        for key in ["projects", "procedures", "social", "correspondence", "requests"] {
             assert!(Tab::parse(key).is_some_and(|tab| tab.is_module()), "{key}");
         }
         assert!(!Tab::Calendar.is_module() && !Tab::Assistant.is_module());

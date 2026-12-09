@@ -63,6 +63,7 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
             crate::panel::Tab::Projects => ("Dự án", "Dự án & Công việc"),
             crate::panel::Tab::Procedures => ("Quy trình", "Hồ sơ & Quy trình"),
             crate::panel::Tab::Correspondence => ("Văn thư", "Công văn đến & đi"),
+            crate::panel::Tab::Requests => ("HRM", "Nhân sự & Công"),
             _ => ("Mạng nội bộ", "Bảng tin & Nhóm"),
         };
     }
@@ -75,7 +76,7 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
     (route::kind_of(&route::browser_link(path)).1, "Thông báo")
 }
 
-/// Tiêu đề cửa sổ riêng của khu Lịch / Đơn từ (kéo icon ra khỏi thanh điều hướng) và trang Công văn: khoá cửa sổ chính là đường dẫn trang nhúng (`chat::CALENDAR_PAGE`...).
+/// Tiêu đề cửa sổ riêng của khu Lịch / trang Đơn từ cũ (kéo icon ra khỏi thanh điều hướng) và trang Công văn: khoá cửa sổ chính là đường dẫn trang nhúng (`chat::CALENDAR_PAGE`...).
 fn tool_page_titles(path: &str) -> Option<(&'static str, &'static str)> {
     if !crate::chat::is_tool_page(path) {
         return None;

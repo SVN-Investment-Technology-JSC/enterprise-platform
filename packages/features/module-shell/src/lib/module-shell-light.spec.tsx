@@ -157,6 +157,45 @@ describe('ModuleShell light: chế độ nhúng trong khung xử lý của trợ
     expect(screen.getAllByRole('tablist')).toHaveLength(1);
   });
 
+  it('khu phân hệ của trợ lý nhớ màn con đang xem: mở lại ở màn đầu thì về đúng màn đã lưu; web thường và trang mở từ thông báo không bị đổi', () => {
+    mockDesktop = true;
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    window.history.pushState({}, '', '/modules/hrm?desktop=1&tabs=1');
+    const onViewChange = jest.fn();
+    // Lần đầu chưa có gì lưu: ở màn đầu, không tự chuyển.
+    shell({ moduleKey: 'hrm', view: 'a', onViewChange });
+    expect(onViewChange).not.toHaveBeenCalled();
+    // Đổi sang màn B thì được ghi nhớ.
+    shell({ moduleKey: 'hrm', view: 'b', onViewChange });
+    expect(window.localStorage.getItem('ep-desktop-last-view:hrm')).toBe('b');
+    cleanup();
+    // Mở lại app (khu nạp mới ở màn đầu): tự về màn B.
+    onViewChange.mockClear();
+    shell({ moduleKey: 'hrm', view: 'a', onViewChange });
+    expect(onViewChange).toHaveBeenCalledWith('b');
+    cleanup();
+    // Đã lưu màn mà người này không còn thấy: ở màn đầu, không gọi.
+    window.localStorage.setItem('ep-desktop-last-view:hrm', 'zzz');
+    onViewChange.mockClear();
+    shell({ moduleKey: 'hrm', view: 'a', onViewChange });
+    expect(onViewChange).not.toHaveBeenCalled();
+    cleanup();
+    // Địa chỉ nạp không có `tabs=1` (đã đổi màn trong phiên): không tự chuyển, không ghi đè.
+    window.localStorage.setItem('ep-desktop-last-view:hrm', 'b');
+    window.history.pushState({}, '', '/modules/hrm/requests?desktop=1');
+    shell({ moduleKey: 'hrm', view: 'a', onViewChange });
+    expect(onViewChange).not.toHaveBeenCalled();
+    cleanup();
+    // Web thường: không đụng gì.
+    mockDesktop = false;
+    window.sessionStorage.clear();
+    window.history.pushState({}, '', '/modules/hrm?tabs=1');
+    shell({ moduleKey: 'hrm', view: 'a', onViewChange });
+    expect(onViewChange).not.toHaveBeenCalled();
+    mockDesktop = false;
+  });
+
   it('khu phân hệ của trợ lý (?tabs=1): dải tab hiện không cần prop embedTabs, và nhớ trong phiên khi đổi màn làm mất truy vấn', () => {
     mockDesktop = true;
     window.sessionStorage.clear();
