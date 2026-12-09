@@ -9,6 +9,7 @@ import type {
 } from './notification-client';
 import {
   NotificationBell,
+  NotificationPreferencesPanel,
   NotificationProvider,
   categoryLabel,
   formatNotificationTime,
@@ -856,5 +857,23 @@ describe('Tùy chọn nhận thông báo theo phân hệ', () => {
     const boxes = Array.from(section.querySelectorAll('section input[type="checkbox"]')) as HTMLInputElement[];
     // Thứ tự theo nhãn: Giao việc (cần xử lý: trung tâm khoá bật, popup tắt), Trao đổi (thông tin: cả hai tắt).
     expect(boxes.map((box) => box.checked)).toEqual([true, false, false, false]);
+  });
+});
+
+describe('NotificationPreferencesPanel (trang tùy chọn riêng của trợ lý)', () => {
+  it('hiện bảng tùy chọn gom theo phân hệ mà không cần mở ngăn thông báo', async () => {
+    const fixture = fakeClient({
+      preferenceCatalog: jest.fn().mockResolvedValue([
+        { module: 'workspace', category: 'assignment', priority: 'actionable' },
+        { module: 'hrm', category: 'approval', priority: 'actionable' },
+      ]),
+    });
+    render(
+      <NotificationProvider client={fixture.client}>
+        <NotificationPreferencesPanel />
+      </NotificationProvider>,
+    );
+    expect(await screen.findByLabelText('Nhận thông báo của Dự án & Công việc')).toBeTruthy();
+    expect(document.querySelector('[data-module="hrm"]')).toBeTruthy();
   });
 });

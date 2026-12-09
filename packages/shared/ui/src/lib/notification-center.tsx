@@ -844,6 +844,14 @@ function NotificationList() {
   );
 }
 
+/**
+ * Bảng "Tùy chọn nhận thông báo" đứng riêng (không cần mở ngăn thông báo): dùng cho trang của trợ lý máy tính. Phải nằm trong
+ * `NotificationProvider`.
+ */
+export function NotificationPreferencesPanel() {
+  return <NotificationPreferences />;
+}
+
 function NotificationPreferences() {
   const realtime = useRealtimeNotifications();
   const sections = useMemo(
