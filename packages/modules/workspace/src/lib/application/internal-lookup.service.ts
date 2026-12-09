@@ -1,5 +1,6 @@
 import {
   INTERNAL_PROJECT_OPTION_LIMIT,
+  isSelectableProjectStatus,
   WORKSPACE_LAUNCH_URL,
   type InternalProjectOptionList,
   type InternalProjectSummary,
@@ -58,8 +59,8 @@ export class InternalLookupService {
   }
 
   /**
-   * Dự án của cả tenant (không theo thành viên) để module khác cho chọn. Dự án bị huỷ không được chào mời:
-   * không ai hạch toán thêm vào đó.
+   * Dự án của cả tenant (không theo thành viên) để module khác cho chọn (Tài chính hạch toán thu chi). Chỉ chào mời dự án
+   * ĐANG THỰC HIỆN (`SELECTABLE_PROJECT_STATUSES`): hoàn thành, huỷ, tạm dừng... không ai hạch toán thêm vào đó.
    */
   async listProjects(
     actor: WorkspaceActor,
@@ -74,7 +75,7 @@ export class InternalLookupService {
       page: 1,
       pageSize: limit,
     });
-    const open = items.filter((project) => project.status !== 'cancelled');
+    const open = items.filter((project) => isSelectableProjectStatus(project.status));
     return {
       items: open.map(({ id, code, name, status }) => ({ id, code, name, status })),
       truncated: total > items.length,

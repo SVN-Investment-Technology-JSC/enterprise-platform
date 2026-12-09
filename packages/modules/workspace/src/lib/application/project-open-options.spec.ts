@@ -21,15 +21,24 @@ describe('dự án còn mở để chọn (GET v1/project-options)', () => {
   it('người thường chỉ lấy dự án mình là thành viên; mỗi dự án có vai và quyền', async () => {
     const items = await new ProjectService(store).openOptions(actor());
     expect(openOptions).toHaveBeenCalledWith('t-1', 'u-1', true);
-    expect(items.map((item) => [item.id, item.myRole])).toEqual([
-      ['p1', 'owner'],
-      ['p2', 'member'],
-      ['p3', 'member'],
-    ]);
-    // Không lọc theo trạng thái dự án; trạng thái đi kèm để ô chọn hiện cho người dùng biết.
-    expect(items.map((item) => item.status)).toEqual(['active', 'on_hold', 'completed']);
+    // Chỉ dự án ĐANG THỰC HIỆN: tạm dừng (p2) và hoàn thành (p3) không hiện trong ô chọn.
+    expect(items.map((item) => [item.id, item.myRole])).toEqual([['p1', 'owner']]);
+    expect(items.map((item) => item.status)).toEqual(['active']);
     expect(items[0]?.myPermissions).toContain('project.update_all');
-    expect(items[1]?.myPermissions).toContain('project.update_related');
+  });
+
+  it('dự án hoàn thành, huỷ, tạm dừng, lập kế hoạch đều không được chào mời', async () => {
+    openOptions.mockResolvedValue(
+      ['planning', 'active', 'on_hold', 'completed', 'cancelled'].map((status, index) => ({
+        id: `s${index}`,
+        code: `DA-${index}`,
+        name: status,
+        status,
+        role: 'member',
+      })),
+    );
+    const items = await new ProjectService(store).openOptions(actor());
+    expect(items.map((item) => item.status)).toEqual(['active']);
   });
 
   it('quản trị tenant thấy mọi dự án như danh sách dự án', async () => {

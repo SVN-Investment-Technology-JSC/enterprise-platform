@@ -55,7 +55,12 @@ function makeStore() {
       findById: async (_tenant: string, id: string) => (id === 'p1' ? project : undefined),
       list: async (_tenant: string, options: { userId?: string; search?: string; pageSize: number }) => {
         listCalls.push(options);
-        const all = [project, { ...project, id: 'p2', code: 'DA-2', name: 'Đã huỷ', status: 'cancelled' }];
+        const all = [
+          project,
+          { ...project, id: 'p2', code: 'DA-2', name: 'Đã huỷ', status: 'cancelled' },
+          { ...project, id: 'p3', code: 'DA-3', name: 'Hoàn thành', status: 'completed' },
+          { ...project, id: 'p4', code: 'DA-4', name: 'Tạm dừng', status: 'on_hold' },
+        ];
         return { items: all.slice(0, options.pageSize), total: all.length };
       },
       rollup: async () => [{ projectId: 'p1', totalItems: 10, closedItems: 4, overdueItems: 1 }],
@@ -91,7 +96,7 @@ describe('InternalLookupService', () => {
     expect(result).not.toHaveProperty('metadata');
   });
 
-  it('danh sách dự án cho module khác: cả tenant (không lọc thành viên), bỏ dự án huỷ, chỉ nhãn', async () => {
+  it('danh sách dự án cho module khác: cả tenant (không lọc thành viên), chỉ dự án đang thực hiện, chỉ nhãn', async () => {
     const result = await new InternalLookupService(makeStore()).listProjects(service, { search: ' DA ', limit: '99999' });
     expect(result.items).toEqual([{ id: 'p1', code: 'DA-1', name: 'Dự án một', status: 'active' }]);
     expect(result.truncated).toBe(false);

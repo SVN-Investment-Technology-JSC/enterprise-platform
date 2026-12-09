@@ -9,7 +9,7 @@ describe('loadLinkableProjects (ô dự án của form đơn từ)', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
   });
 
-  it('mọi dự án mình tham gia, không xét trạng thái; người chỉ xem thì không', async () => {
+  it('chỉ dự án mình tham gia và đang thực hiện; hoàn thành, huỷ, tạm dừng, lập kế hoạch và người chỉ xem thì không', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -23,9 +23,7 @@ describe('loadLinkableProjects (ô dự án của form đơn từ)', () => {
         total: 6,
       }),
     });
-    expect((await loadLinkableProjects()).map((item) => item.status).sort()).toEqual(
-      ['active', 'cancelled', 'completed', 'on_hold', 'planning'],
-    );
+    expect((await loadLinkableProjects()).map((item) => item.status)).toEqual(['active']);
   });
 
   it('mỗi lần gọi đều hỏi lại Workspace (form mở lại thấy trạng thái mới)', async () => {
@@ -33,9 +31,10 @@ describe('loadLinkableProjects (ô dự án của form đơn từ)', () => {
       ok: true,
       json: async () => ({ items: [{ ...project('a', status), myRole: 'member' }], total: 1 }),
     });
-    fetchMock.mockResolvedValueOnce(reply('active')).mockResolvedValueOnce(reply('on_hold'));
+    fetchMock.mockResolvedValueOnce(reply('active')).mockResolvedValueOnce(reply('completed'));
     expect((await loadLinkableProjects())[0]?.status).toBe('active');
-    expect((await loadLinkableProjects())[0]?.status).toBe('on_hold');
+    // Dự án vừa hoàn thành bên Workspace thì lần mở form sau không còn trong ô chọn.
+    expect(await loadLinkableProjects()).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: 'no-store' });
   });
