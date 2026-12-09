@@ -12,6 +12,7 @@ import {
   type ProjectSummary,
   type UpdateContractRequest,
   type UpdateCustomerRequest,
+  isSelectableProjectStatus,
 } from '@enterprise-platform/contracts-workspace';
 import { SearchableSelect, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
@@ -926,7 +927,10 @@ function ContractFormDialog({
           <SearchableSelect
             clearable
             placeholder="Chọn dự án"
-            options={projects.map((project) => ({
+            // Chỉ chào mời dự án đang thực hiện; dự án đang gắn từ trước vẫn hiện để không mất lựa chọn.
+            options={projects
+              .filter((project) => isSelectableProjectStatus(project.status) || project.id === form.projectId)
+              .map((project) => ({
               value: project.id,
               label: project.name,
               description: project.code,

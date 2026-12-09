@@ -732,7 +732,8 @@ export function DocumentPanel({
                   value={linkProjectId}
                   placeholder="Chọn dự án trước"
                   search={async (text) =>
-                    (await api.listProjects({ search: text || undefined, pageSize: 30 })).items.map((project) => ({
+                    // Ô chọn chỉ chào mời dự án đang thực hiện.
+                    (await api.listProjects({ search: text || undefined, status: 'active', archived: 'exclude', pageSize: 30 })).items.map((project) => ({
                       value: project.id,
                       label: `${project.code} · ${project.name}`,
                     }))
@@ -2250,7 +2251,8 @@ function FolderDialog({
               selectedLabel={scopeProjectLabel}
               emptyOption="Kho cấp đơn vị — dùng chung"
               search={async (text) =>
-                (await api.listProjects({ search: text || undefined, pageSize: 30 })).items.map((project) => ({
+                // Ô chọn chỉ chào mời dự án đang thực hiện.
+                (await api.listProjects({ search: text || undefined, status: 'active', archived: 'exclude', pageSize: 30 })).items.map((project) => ({
                   value: project.id,
                   label: `${project.code} · ${project.name}`,
                 }))
