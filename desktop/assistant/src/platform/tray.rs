@@ -987,7 +987,7 @@ impl App {
                     Tab::Meetings if self.panel.meetings => Some(erp_assistant::workwin::MEETINGS_PAGE),
                     // Lịch / Đơn từ: khoá cửa sổ là đường dẫn trang web nhúng (cửa sổ riêng nạp thẳng trang đó).
                     Tab::Calendar if self.panel.calendar => Some(erp_assistant::chat::CALENDAR_PAGE),
-                    Tab::Requests if self.panel.requests => Some(erp_assistant::chat::REQUESTS_PAGE),
+                    Tab::Requests if self.panel.requests => erp_assistant::chat::module_page(tab),
                     // Dự án / Quy trình / Mạng nội bộ / Văn thư: cả phân hệ web nhúng (có dải tab chuyển màn) trong cửa sổ riêng.
                     Tab::Projects if self.panel.projects => erp_assistant::chat::module_page(tab),
                     Tab::Procedures if self.panel.procedures => erp_assistant::chat::module_page(tab),
