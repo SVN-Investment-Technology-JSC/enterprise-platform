@@ -43,6 +43,12 @@
       report('documents', modules.some(function (m) { return m && m.key === 'shared' && m.entitlementStatus === 'active'; }));
       // Đơn từ thuộc phân hệ Nhân sự: hiện khi người này có phân hệ HRM đang hoạt động (danh mục đã lọc theo quyền vào phân hệ, như web).
       report('requests', modules.some(function (m) { return m && m.key === 'hrm' && m.entitlementStatus === 'active'; }));
+      // Dự án & Công việc, Quy trình, Mạng nội bộ, Văn thư: cả phân hệ mở nhúng trong khung; hiện khi người này có phân hệ đang hoạt động (danh mục đã lọc theo quyền vào phân hệ).
+      var has = function (key) { return modules.some(function (m) { return m && m.key === key && m.entitlementStatus === 'active'; }); };
+      report('projects', has('workspace'));
+      report('procedures', has('procedure-engine'));
+      report('social', has('social'));
+      report('correspondence', has('correspondence'));
     }).catch(fail);
     // Lịch biểu là ứng dụng lõi (không nằm trong danh mục phân hệ): hiện khi người này là quản trị tenant hoặc có một quyền `core.calendar.*`
     // (mọi quyền lịch đều kéo theo quyền xem lịch). Cùng nguồn với web: `permissions` của `/api/auth/v1/me`.

@@ -43,6 +43,13 @@ pub struct PanelWindow {
     meet: Option<WebView>,
     cal: Option<WebView>,
     req: Option<WebView>,
+    /// Dự án, Quy trình, Mạng nội bộ, Văn thư: cả phân hệ web nhúng (cùng cách với Lịch / Đơn từ).
+    proj: Option<WebView>,
+    procs: Option<WebView>,
+    soc: Option<WebView>,
+    corr: Option<WebView>,
+    /// Bit i (thứ tự `docs, meet, cal, req, proj, procs, soc, corr`) = khu i đang ở mức bộ nhớ thấp (đang ẩn). Chỉ đổi mức khi trạng thái đổi, không gọi mỗi lần dàn lại.
+    low_mask: std::cell::Cell<u16>,
     pub case_deadline: Option<Instant>,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
@@ -91,6 +98,11 @@ impl PanelWindow {
             meet: None,
             cal: None,
             req: None,
+            proj: None,
+            procs: None,
+            soc: None,
+            corr: None,
+            low_mask: std::cell::Cell::new(0),
             case_deadline: None,
             chat_ready: false, pending_open: None,
             chat_deadline: None,
@@ -205,9 +217,11 @@ impl PanelWindow {
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, false);
         }
-        for view in [&self.docs, &self.meet, &self.cal, &self.req].into_iter().flatten() {
+        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr].into_iter().flatten() {
             webview::set_hidden(view, false);
         }
+        // Mọi khu vừa về mức bình thường; lần dàn lại ngay sau đó hạ lại mức thấp cho khu không được chọn.
+        self.low_mask.set(0);
         self.sync_page_visibility();
     }
 
@@ -223,9 +237,10 @@ impl PanelWindow {
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, true);
         }
-        for view in [&self.docs, &self.meet, &self.cal, &self.req].into_iter().flatten() {
+        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr].into_iter().flatten() {
             webview::set_hidden(view, true);
         }
+        self.low_mask.set(u16::MAX);
     }
 
     /// Trang chat có đang được nhìn thấy không (hiện và không thu nhỏ xuống thanh tác vụ).
@@ -257,20 +272,31 @@ impl PanelWindow {
         let meet_shown = shown_tool(Tab::Meetings, &self.meet);
         let cal_shown = shown_tool(Tab::Calendar, &self.cal);
         let req_shown = shown_tool(Tab::Requests, &self.req);
+        let proj_shown = shown_tool(Tab::Projects, &self.proj);
+        let procs_shown = shown_tool(Tab::Procedures, &self.procs);
+        let soc_shown = shown_tool(Tab::Social, &self.soc);
+        let corr_shown = shown_tool(Tab::Correspondence, &self.corr);
         let scale = self.window.scale_factor();
         // Cửa sổ làm việc lớn: trang xử lý đang hiện và cửa sổ đủ rộng → cột danh sách cạnh trang (mục 4c).
         self.side_w.set(side_width(self.size().0, scale, case_shown));
-        let l = layout(self.size(), scale, self.inset(), chat_shown || case_shown || docs_shown || meet_shown || cal_shown || req_shown, self.side_w.get());
+        let l = layout(self.size(), scale, self.inset(), chat_shown || case_shown || docs_shown || meet_shown || cal_shown || req_shown || proj_shown || procs_shown || soc_shown || corr_shown, self.side_w.get());
         let _ = self.rail.set_bounds(webview::bounds(l.rail));
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
-        for (view, shown) in [
+        for (index, (view, shown)) in [
             (&self.chat, chat_shown),
             (&self.case, case_shown),
             (&self.docs, docs_shown),
             (&self.meet, meet_shown),
             (&self.cal, cal_shown),
             (&self.req, req_shown),
-        ] {
+            (&self.proj, proj_shown),
+            (&self.procs, procs_shown),
+            (&self.soc, soc_shown),
+            (&self.corr, corr_shown),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let Some(view) = view else { continue };
             match l.chat.filter(|_| shown) {
                 Some(rect) => {
@@ -279,6 +305,17 @@ impl PanelWindow {
                 }
                 None => {
                     let _ = view.set_visible(false);
+                }
+            }
+            // Khu (không phải chat/hồ sơ) đã tạo sẵn nhưng đang ẩn: hạ mức bộ nhớ để WebView2 nhả bớt, chọn lại thì về bình thường.
+            if let Some(bit) = index.checked_sub(2).map(|i| 1u16 << i) {
+                let low = self.low_mask.get() & bit != 0;
+                if shown && low {
+                    webview::set_hidden(view, false);
+                    self.low_mask.set(self.low_mask.get() & !bit);
+                } else if !shown && !low && self.window.is_visible() {
+                    webview::set_hidden(view, true);
+                    self.low_mask.set(self.low_mask.get() | bit);
                 }
             }
         }
@@ -405,6 +442,10 @@ impl PanelWindow {
         self.meet = None;
         self.cal = None;
         self.req = None;
+        self.proj = None;
+        self.procs = None;
+        self.soc = None;
+        self.corr = None;
     }
 
     /// Trang chat báo sẵn sàng/đã đăng nhập: gửi đoạn đang chờ mở.
@@ -440,6 +481,10 @@ impl PanelWindow {
             Tab::Meetings => self.meet.as_ref(),
             Tab::Calendar => self.cal.as_ref(),
             Tab::Requests => self.req.as_ref(),
+            Tab::Projects => self.proj.as_ref(),
+            Tab::Procedures => self.procs.as_ref(),
+            Tab::Social => self.soc.as_ref(),
+            Tab::Correspondence => self.corr.as_ref(),
             _ => None,
         }
     }
@@ -453,6 +498,10 @@ impl PanelWindow {
             Tab::Meetings => (Remote::Meet, erp_assistant::workwin::MEETINGS_STUB),
             Tab::Calendar => (Remote::Calendar, erp_assistant::chat::CALENDAR_PAGE),
             Tab::Requests => (Remote::Requests, erp_assistant::chat::REQUESTS_PAGE),
+            Tab::Projects => (Remote::Projects, erp_assistant::chat::PROJECTS_PAGE),
+            Tab::Procedures => (Remote::Procedures, erp_assistant::chat::PROCEDURES_PAGE),
+            Tab::Social => (Remote::Social, erp_assistant::chat::SOCIAL_PAGE),
+            Tab::Correspondence => (Remote::Correspondence, erp_assistant::chat::CORRESPONDENCE_PAGE),
             _ => return false,
         };
         if self.tool_view(tab).is_some() {
@@ -475,6 +524,10 @@ impl PanelWindow {
                     Tab::Documents => self.docs = Some(view),
                     Tab::Meetings => self.meet = Some(view),
                     Tab::Calendar => self.cal = Some(view),
+                    Tab::Projects => self.proj = Some(view),
+                    Tab::Procedures => self.procs = Some(view),
+                    Tab::Social => self.soc = Some(view),
+                    Tab::Correspondence => self.corr = Some(view),
                     _ => self.req = Some(view),
                 }
                 true
@@ -486,19 +539,35 @@ impl PanelWindow {
         }
     }
 
+    /// Khu `tab` đã có WebView (đã tạo, kể cả tạo sẵn ở nền) chưa.
+    pub fn has_tool(&self, tab: Tab) -> bool {
+        self.tool_view(tab).is_some()
+    }
+
     pub fn tool_webview(&self, kind: Remote) -> Option<&WebView> {
         match kind {
             Remote::Docs => self.docs.as_ref(),
             Remote::Meet => self.meet.as_ref(),
             Remote::Calendar => self.cal.as_ref(),
             Remote::Requests => self.req.as_ref(),
+            Remote::Projects => self.proj.as_ref(),
+            Remote::Procedures => self.procs.as_ref(),
+            Remote::Social => self.soc.as_ref(),
+            Remote::Correspondence => self.corr.as_ref(),
             _ => None,
         }
     }
 
     /// Nạp lại hai khu là trang web nhúng (Lịch, Đơn từ) sau khi khung vừa đăng nhập lại: trang bị đẩy ra màn đăng nhập lúc hết phiên thì quay về đúng trang.
     pub fn reload_web_tools(&self) {
-        for (view, path) in [(&self.cal, erp_assistant::chat::CALENDAR_PAGE), (&self.req, erp_assistant::chat::REQUESTS_PAGE)] {
+        for (view, path) in [
+            (&self.cal, erp_assistant::chat::CALENDAR_PAGE),
+            (&self.req, erp_assistant::chat::REQUESTS_PAGE),
+            (&self.proj, erp_assistant::chat::PROJECTS_PAGE),
+            (&self.procs, erp_assistant::chat::PROCEDURES_PAGE),
+            (&self.soc, erp_assistant::chat::SOCIAL_PAGE),
+            (&self.corr, erp_assistant::chat::CORRESPONDENCE_PAGE),
+        ] {
             let (Some(view), Some(url)) = (view, erp_assistant::workwin::page_url(&self.base, path)) else { continue };
             if let Err(error) = view.load_url(&url) {
                 log::warn(&format!("không nạp lại được trang nhúng: {error}"));

@@ -1362,6 +1362,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 | BridgeMessage::Meetings { .. }
                 | BridgeMessage::Calendar { .. }
                 | BridgeMessage::Requests { .. }
+                | BridgeMessage::Module { .. }
                 | BridgeMessage::Call { .. }
                 // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
                 | BridgeMessage::Meeting { .. }
