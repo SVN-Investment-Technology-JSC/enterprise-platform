@@ -487,6 +487,19 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   `-WebView2Installer <đường dẫn bản Standalone>` để cài offline.
 - API chỉ có ở bản mới (bo góc DWM của Win11...) gọi động, lỗi thì bỏ qua. Cửa sổ trong suốt không dùng được (RDP/VM/driver cũ) →
   biểu tượng nền đặc cắt tròn, vẫn kéo thả và luôn trên. DPI PerMonitorV2 qua manifest nhúng.
+- **Giới hạn đã biết (rà 2026-12-09):**
+  - Chỉ build x64. Windows 10 32-bit không chạy được (Windows ARM chạy qua giả lập x64). Trước khi phát cho nhân viên: kiểm máy 32-bit (`systeminfo`, System Type).
+  - Tệp .exe CHƯA ký số: Windows 10 và Windows 11 thường chỉ hiện SmartScreen, nhưng Windows 11 bật **Smart App Control** (chế độ On) chặn hẳn, cả
+    bản tự cập nhật. Cách xử lý: ký số (chứng chỉ OV/EV hoặc Azure Trusted Signing) hoặc IT kiểm trạng thái Smart App Control trước khi phát.
+  - Toast hết giờ popup bị Windows cất vào Trung tâm thông báo, mà bấm từ đó không tới được app (chưa đăng ký bộ kích hoạt COM). App dọn các toast của mình
+    khỏi Trung tâm thông báo khi toast cuối hết giờ (`toast_history_clear_due`); tin vẫn còn đầy đủ trong khung "Thông báo" của trợ lý.
+  - Biểu tượng khay dựng lỗi lúc đăng nhập (Explorer chưa sẵn sàng): ghi nhật ký `khay: không dựng được biểu tượng`, thử lại mỗi 3 giây tối đa 20 lần;
+    biểu tượng nổi và thông báo vẫn chạy.
+  - CI ghim phiên bản Rust (biến `RUST_VERSION` trong workflow) để bản Rust mới không lặng lẽ nâng mức Windows tối thiểu; nâng có chủ đích sau khi đọc ghi chú phát hành.
+- **Trạng thái kiểm thử**: test thuần và `cargo check --target x86_64-pc-windows-msvc` qua; bản thử đầu chạy tốt trên Windows thật (toast, tự chạy). Phần thêm sau
+  (cửa sổ họp/công việc/Tài liệu, kéo thả NAS, tự cập nhật) CHƯA thử trên Windows thật. Cần thử tối thiểu: Win 10 22H2 bản sạch (chưa có WebView2), Win 11 23H2/24H2
+  (có Smart App Control), máy 2 màn hình lệch DPI (125% và 150%); chạy cài từ web, liên kết, toast (cả bấm từ Trung tâm thông báo), biểu tượng nổi, chat, họp, kéo thả tệp,
+  tự cập nhật, tắt máy rồi bật lại.
 
 ### 5h. Trang xử lý hồ sơ quy trình (phía web)
 

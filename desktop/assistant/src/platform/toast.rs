@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use erp_assistant::chat::ChatTarget;
@@ -8,7 +9,7 @@ use erp_assistant::secret::Secret;
 use erp_assistant::log;
 use erp_assistant::model::link_url;
 use tao::event_loop::EventLoopProxy;
-use tauri_winrt_notification::{Duration, IconCrop, Toast};
+use tauri_winrt_notification::{Duration, IconCrop, Toast, ToastDismissalReason};
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
@@ -59,11 +60,47 @@ pub fn open_external(url: &str) {
     }
 }
 
+/// Lúc toast mới nhất (đang hiện) hết giờ popup, mili giây Unix.
+static LATEST_EXPIRY: AtomicU64 = AtomicU64::new(0);
+
+/// Thời gian popup của `Duration` (Windows: ngắn ~7 giây, dài ~25 giây).
+fn popup_millis(duration: &Duration) -> u64 {
+    match duration {
+        Duration::Long => 25_000,
+        _ => 7_000,
+    }
+}
+
+/// Ghi nhận toast sắp hiện (gọi TRƯỚC `show`).
+fn note_shown(duration: &Duration) {
+    let expiry = erp_assistant::clock::now_millis() + popup_millis(duration);
+    LATEST_EXPIRY.fetch_max(expiry, Ordering::SeqCst);
+}
+
+/// Toast hết giờ popup bị Windows cất vào Trung tâm thông báo, mà bấm từ đó không tới được app (app không đăng ký bộ kích hoạt COM) nên
+/// bấm không có tác dụng. Dọn các toast của app khỏi Trung tâm thông báo khi toast cuối cùng hết giờ (hộp thông báo của app vẫn giữ đủ tin).
+fn on_dismissed(reason: Option<ToastDismissalReason>) {
+    if reason != Some(ToastDismissalReason::TimedOut) {
+        return;
+    }
+    if !erp_assistant::system::toast_history_clear_due(erp_assistant::clock::now_millis(), LATEST_EXPIRY.load(Ordering::SeqCst)) {
+        return;
+    }
+    let cleared = windows::UI::Notifications::ToastNotificationManager::History().and_then(|history| history.ClearWithId(&windows::core::HSTRING::from(APP_ID)));
+    if let Err(error) = cleared {
+        log::warn(&format!("không dọn được Trung tâm thông báo: {error}"));
+    }
+}
+
 /// Toast "Đã tải xong" sau khi lưu tệp từ khung chat; bấm vào thì mở tệp bằng ứng dụng mặc định của Windows.
 pub fn downloaded(icon: Option<&Path>, path: &Path) {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let target = path.to_owned();
-    let mut toast = Toast::new(APP_ID).title("Đã tải xong").text1(&name).text2("Bấm để mở tệp").duration(Duration::Short);
+    note_shown(&Duration::Short);
+    let mut toast = Toast::new(APP_ID).title("Đã tải xong").text1(&name).text2("Bấm để mở tệp").duration(Duration::Short).on_dismissed(|reason| {
+        on_dismissed(reason);
+        Ok(())
+    });
     if let Some(icon) = icon {
         toast = toast.icon(icon, IconCrop::Square, APP_NAME);
     }
@@ -83,7 +120,11 @@ impl Platform for WinPlatform {
         let base = self.base_url.clone();
         let target = spec.target.clone();
         let proxy = self.proxy.lock().ok().map(|p| p.clone());
-        let mut toast = Toast::new(APP_ID).title(&spec.title).duration(Duration::Long);
+        note_shown(&Duration::Long);
+        let mut toast = Toast::new(APP_ID).title(&spec.title).duration(Duration::Long).on_dismissed(|reason| {
+            on_dismissed(reason);
+            Ok(())
+        });
         if !spec.body.is_empty() {
             toast = toast.text1(&spec.body);
         }

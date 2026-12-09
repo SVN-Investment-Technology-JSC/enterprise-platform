@@ -155,6 +155,9 @@ struct App {
     proxy: EventLoopProxy<UserEvent>,
     icon_path: Option<std::path::PathBuf>,
     tray: Option<TrayIcon>,
+    /// Lần thử dựng lại biểu tượng khay kế tiếp (lúc đăng nhập Explorer có thể chưa sẵn sàng) và số lần đã thử.
+    tray_retry_at: Option<Instant>,
+    tray_attempts: u32,
     tray_menu: Menu,
     tray_menus: TrayMenus,
     bubble_menus: BubbleMenus,
@@ -243,6 +246,9 @@ const PREWARM_VISIBLE_GAP: Duration = Duration::from_secs(8);
 /// Tối đa số khu tạo sẵn (theo thứ tự thanh điều hướng của người dùng, khu hay dùng ở trên): mỗi khu thêm một tiến trình vẽ chừng 60–120 MB, nên không tạo hết;
 /// khu còn lại tạo khi bấm lần đầu như cũ.
 const PREWARM_MAX: usize = 4;
+/// Thử dựng lại biểu tượng khay khi lần đầu lỗi: cách nhau bấy nhiêu, tối đa bấy nhiêu lần (khoảng 1 phút).
+const TRAY_RETRY_GAP: Duration = Duration::from_secs(3);
+const TRAY_RETRY_MAX: u32 = 20;
 
 impl App {
     fn snapshot(&self) -> Snapshot {
@@ -1372,13 +1378,41 @@ impl App {
         }
     }
 
+    /// Dựng biểu tượng khay. Lỗi (Explorer chưa sẵn sàng lúc đăng nhập, phiên từ xa...) KHÔNG làm app thoát: ghi nhật ký rồi thử lại sau
+    /// `TRAY_RETRY_GAP`, tối đa `TRAY_RETRY_MAX` lần; biểu tượng nổi và thông báo vẫn chạy trong lúc đó.
+    fn create_tray(&mut self) {
+        self.tray_retry_at = None;
+        self.tray_attempts += 1;
+        let built = TrayIconBuilder::new()
+            .with_menu(Box::new(self.tray_menu.clone()))
+            .with_menu_on_left_click(false)
+            .with_tooltip("SVN ERP · trợ lý")
+            .with_icon(tray_icon_image(false))
+            .build();
+        match built {
+            Ok(tray) => {
+                if self.tray_attempts > 1 {
+                    log::info(&format!("khay: dựng được biểu tượng ở lần thử {}", self.tray_attempts));
+                }
+                self.tray = Some(tray);
+                self.dot = false;
+            }
+            Err(error) => {
+                log::warn(&format!("khay: không dựng được biểu tượng (lần {}): {error}", self.tray_attempts));
+                if self.tray_attempts < TRAY_RETRY_MAX {
+                    self.tray_retry_at = Some(Instant::now() + TRAY_RETRY_GAP);
+                }
+            }
+        }
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
         if self.anim.is_some() {
             return Some(Instant::now() + ANIM_FRAME);
         }
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
-        [self.save_size_at, self.prewarm_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
+        [self.tray_retry_at, self.save_size_at, self.prewarm_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
     }
 
     /// Tạo sẵn MỘT khu (WebView + nạp trang, ở nền, không hiện) rồi hẹn bước kế. Chỉ các khu người dùng CÓ (đã được báo quyền), theo thứ tự thanh điều hướng, tối đa
@@ -1404,6 +1438,9 @@ impl App {
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         self.step_anim();
+        if self.tray_retry_at.is_some_and(|at| at <= Instant::now()) {
+            self.create_tray();
+        }
         self.layout_timers();
         self.meeting_timers();
         self.work_timers();
@@ -1662,6 +1699,8 @@ pub fn run() {
         proxy: proxy.clone(),
         icon_path,
         tray: None,
+        tray_retry_at: None,
+        tray_attempts: 0,
         tray_menu,
         tray_menus,
         bubble_menus,
@@ -1713,15 +1752,7 @@ pub fn run() {
         };
         match event {
             Event::NewEvents(StartCause::Init) => {
-                state.tray = Some(
-                    TrayIconBuilder::new()
-                        .with_menu(Box::new(state.tray_menu.clone()))
-                        .with_menu_on_left_click(false)
-                        .with_tooltip("SVN ERP · trợ lý")
-                        .with_icon(tray_icon_image(false))
-                        .build()
-                        .expect("không dựng được biểu tượng khay"),
-                );
+                state.create_tray();
                 state.create_bubble();
                 state.hook = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
                 if matches!(state.runtime, RuntimeState::Missing(_)) {
