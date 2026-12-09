@@ -9,7 +9,6 @@ import {
   type ProcedureInstanceReversedPayload,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MAX_MENTION_RECIPIENTS } from '../domain/procedure-mentions.js';
-import { isFinanceStep } from '../domain/procedure-finance-step.js';
 import { buildCompletionDetails, resolveFinalActorId } from '../domain/procedure-progress.js';
 
 export interface ProcedureNotificationEvent {
