@@ -11,6 +11,7 @@ Tenant cần entitlement HRM hoạt động; tài khoản cần quyền truy c�
 | HRM · Cá nhân | `hrm.self.attendance` | Chấm công và đăng ký trình duyệt cá nhân |
 | HRM · Cá nhân | `hrm.self.request` | Gửi, sửa và rút đơn cá nhân |
 | HRM · Cá nhân | `hrm.self.payslip` | Xem phiếu lương của bản thân |
+| HRM · Cá nhân | `hrm.self.salary` | Xem mức lương hiện hành và lịch sử lương của bản thân |
 | HRM · Nhân sự | `hrm.employee.read` | Xem hồ sơ nhân viên toàn tenant |
 | HRM · Nhân sự | `hrm.employee.manage` | Tạo và sửa hồ sơ, chức danh |
 | HRM · Nhân sự | `hrm.employee.sensitive` | Xem CCCD, mã số thuế, BHXH, tài khoản ngân hàng của nhân viên (không có quyền này thì các trường đó bị ẩn; chính chủ luôn thấy hồ sơ của mình) |
@@ -57,6 +58,16 @@ Tenant cần entitlement HRM hoạt động; tài khoản cần quyền truy c�
 | HRM · Tiền lương | `hrm.payroll.publish` | Phát hành phiếu lương |
 | HRM · Tiền lương | `hrm.payroll.pay` | Ghi nhận chi trả |
 | HRM · Tiền lương | `hrm.payroll.export` | Xuất dữ liệu thanh toán và đối soát |
+| HRM · Tiền lương | `hrm.payroll.read.unit` | Xem bảng lương đã chốt của nhân viên thuộc cấp (không thấy số tài khoản) |
+| HRM · Tiền lương | `hrm.payroll.policy.read` | Xem chính sách lương, khoản lương, phạm vi áp dụng |
+| HRM · Tiền lương | `hrm.payroll.policy.manage` | Tạo, sửa chính sách lương, khoản lương, nhóm nhân viên, phạm vi áp dụng |
+| HRM · Tiền lương | `hrm.payroll.input` | Nhập khoản phát sinh, KPI, số tiền thực tế của kỳ |
+| HRM · Tiền lương | `hrm.payroll.submit` | Gửi duyệt bảng lương |
+| HRM · Tiền lương | `hrm.payroll.approve` | Duyệt hoặc từ chối bảng lương trước khi chốt |
+| HRM · Tiền lương | `hrm.payroll.reopen` | Mở lần điều chỉnh cho bảng lương đã chốt (lý do bắt buộc, có nhật ký) |
+| HRM · Tiền lương | `hrm.salary.read.unit` | Xem mức lương của nhân viên thuộc cấp |
+| HRM · Nhân sự | `hrm.career.read` | Xem quá trình công tác mọi nhân viên (người có `hrm.employee.read` hoặc `hrm.appointment.read` tự có) |
+| HRM · Nhân sự | `hrm.career.read.unit` | Xem quá trình công tác nhân viên thuộc cấp (người có `hrm.appointment.read.unit` tự có) |
 | HRM · Vận hành HRM | `hrm.automation.manage` | Cấu hình lịch chạy tích phép |
 | HRM · Vận hành HRM | `hrm.integration.manage` | Cấu hình kết nối và theo dõi tích hợp |
 | HRM · Vận hành HRM | `hrm.audit.read` | Xem nhật ký nghiệp vụ |
