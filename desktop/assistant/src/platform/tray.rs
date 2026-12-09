@@ -168,6 +168,8 @@ struct App {
     runtime: RuntimeState,
     dot: bool,
     was_linked: bool,
+    /// Icon phân hệ của web cho thanh điều hướng (đã lọc, `brand_icons::clean`); gửi kèm ảnh chụp trạng thái cho trang nội bộ.
+    brand_icons: Option<serde_json::Value>,
     /// Quyết định rung biểu tượng khi số chưa đọc tăng.
     shake: ShakeGate,
     last_quiet_seq: u64,
@@ -336,7 +338,10 @@ impl App {
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
                 let maximized = window.mode() == WindowMode::Maximized;
-                let payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
+                let mut payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
+                if let (Some(icons), Some(object)) = (&self.brand_icons, payload.as_object_mut()) {
+                    object.insert("brandIcons".into(), icons.clone());
+                }
                 let json = payload.to_string();
                 window.push(&json);
             }
@@ -1273,6 +1278,14 @@ impl App {
                         self.refresh();
                         return;
                     }
+                    // Icon phân hệ của web (đã lọc): đổi thì vẽ lại thanh điều hướng.
+                    BridgeMessage::BrandIcons(icons) => {
+                        if self.brand_icons.as_ref() != Some(icons) {
+                            self.brand_icons = Some(icons.clone());
+                            self.refresh();
+                        }
+                        return;
+                    }
                     BridgeMessage::Requests { available } => {
                         let available = *available;
                         self.panel.requests = available;
@@ -1728,6 +1741,7 @@ pub fn run() {
         runtime: runtime_state,
         dot: false,
         was_linked: true,
+        brand_icons: None,
         shake: ShakeGate::default(),
         last_quiet_seq: 0,
         chat_focused: false,

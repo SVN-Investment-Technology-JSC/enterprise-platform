@@ -24,6 +24,10 @@
   // Báo app người này có phân hệ Tài liệu (danh mục phân hệ ĐÃ lọc theo quyền vào phân hệ, cùng nguồn với web) và Họp bằng link có dùng được không
   // (cấu hình cuộc gọi của công ty, cùng nguồn với trang chat). Mất mạng hay phiên chưa sẵn sàng: thử lại sau.
   var last = {};
+  // Vị trí icon của web mà thanh điều hướng dùng (khớp `brand_icons::SLOTS` của app).
+  var BRAND_SLOTS = ['header.notifications', 'module.chat', 'module.workspace', 'module.procedure', 'module.calendar', 'module.hrm', 'module.shared',
+    'module.correspondence', 'module.crm', 'module.finance', 'module.social', 'module.assistant', 'nav.settings'];
+  var brandKey = null;
   function report(type, available) {
     if (last[type] === available) return;
     last[type] = available;
@@ -63,6 +67,20 @@
     var calls = getJson('/api/realtime/v1/calls/config').then(function (config) {
       report('meetings', !!(config && config.enabled));
     }).catch(fail);
+    // Icon phân hệ của web (Brand Studio, cùng bộ icon thanh bên của web): gửi app để thanh điều hướng của trợ lý dùng đúng icon đó. App lọc
+    // sạch trước khi vẽ (`brand_icons.rs`). Chỉ gửi khi danh mục đổi; lỗi thì giữ icon sẵn có của app.
+    getJson('/api/platform/v1/brand/slots/manifest').then(function (manifest) {
+      var slots = (manifest && manifest.slots) || {};
+      var icons = {};
+      BRAND_SLOTS.forEach(function (id) {
+        var item = slots[id];
+        if (item && item.model) icons[id] = { iconId: item.iconId, version: item.version, model: item.model };
+      });
+      var key = (manifest && manifest.hash) || Object.keys(icons).join(',');
+      if (key === brandKey) return;
+      brandKey = key;
+      post({ type: 'brand-icons', icons: icons });
+    }).catch(function () { /* giữ icon sẵn có */ });
     Promise.all([catalog, calls, me]).then(function () { window.setTimeout(check, ok ? 5 * 60 * 1000 : 20 * 1000); });
   }
   // Chờ trang sẵn sàng (đã có phiên) rồi mới hỏi; app đặt `ready` sau khi trang chat tải xong.

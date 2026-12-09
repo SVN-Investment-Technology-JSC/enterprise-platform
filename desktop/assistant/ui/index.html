@@ -94,6 +94,11 @@
   .rail.icons .nav .count, .rail.narrow .nav .count { top: 0; }
   .rail.narrow .rail-logo { width: 28px; height: 28px; }
   .rail.wide .nav .lbl { font-size: 11.5px; }
+  /* Icon phân hệ của web (Brand Studio): ô màu riêng, không nhận nét/màu của icon nét mảnh. */
+  svg.bi { width: 22px; height: 22px; flex: none; border-radius: 6px; }
+  .rail.tight .nav svg.bi { width: 20px; height: 20px; }
+  .rail.icons .nav svg.bi, .rail.narrow .nav svg.bi { width: 22px; height: 22px; }
+  .navrow svg.bi { width: 20px; height: 20px; }
   /* Đã gọn mà còn dư chỗ: giãn đều các khu thay vì dồn lên trên để trống một khoảng lớn (chỉ khi không phải cuộn). */
   .rail.spread .rail-items { flex: 1 1 auto; justify-content: space-evenly; }
   /* Khung thấp (mặc định 640): thu khoảng cách để đủ 11 khu mà ít phải cuộn. */
@@ -694,7 +699,64 @@
 
   // ---- thanh điều hướng trái (chế độ rail) ----
   var navButtons = {};
+  var settingsIcon = null;
   var syncRailMore = function () {};
+  // ---- icon phân hệ của web (Brand Studio), đồng bộ với thanh bên của web ----
+  // App gửi `state.brandIcons` (đã lọc ở `brand_icons.rs`); ở đây dựng lại bằng createElementNS với danh sách thẻ/thuộc tính cho phép (không chèn HTML).
+  var BRAND_SLOT_OF = { notification: 'header.notifications', internal: 'module.chat', projects: 'module.workspace', procedures: 'module.procedure',
+    calendar: 'module.calendar', requests: 'module.hrm', documents: 'module.shared', correspondence: 'module.correspondence', crm: 'module.crm',
+    finance: 'module.finance', social: 'module.social', assistant: 'module.assistant', settings: 'nav.settings' };
+  var SVG_NS = 'http://www.w3.org/2000/svg', XLINK_NS = 'http://www.w3.org/1999/xlink';
+  var SVG_TAGS = { path: 1, rect: 1, ellipse: 1, circle: 1, g: 1, symbol: 1, defs: 1, linearGradient: 1, radialGradient: 1, stop: 1, mask: 1 };
+  function safeSvgAttr(name, value) {
+    if (typeof value !== 'string' || !/^[a-zA-Z][a-zA-Z0-9:-]*$/.test(name) || /^on/i.test(name) || name.toLowerCase() === 'style') return false;
+    if (/javascript:|data:|</i.test(value)) return false;
+    if (/href$/i.test(name)) return value.charAt(0) === '#';
+    return !/url\(\s*['"]?[^#'"\s]/i.test(value);
+  }
+  function svgNode(node, prefix) {
+    if (!node || !SVG_TAGS[node.tag]) return null;
+    var el = document.createElementNS(SVG_NS, node.tag);
+    var attrs = node.attrs || {};
+    Object.keys(attrs).forEach(function (name) {
+      var value = attrs[name];
+      if (!safeSvgAttr(name, value)) return;
+      // Mã định nghĩa (dải màu, mặt nạ) đặt tiền tố theo icon để nhiều icon cùng trang không đè nhau.
+      if (name === 'id') value = prefix + value;
+      else if (/href$/i.test(name)) value = '#' + prefix + value.slice(1);
+      else value = value.replace(/url\(\s*(['"]?)#/g, 'url($1#' + prefix);
+      if (name.indexOf('xlink:') === 0) el.setAttributeNS(XLINK_NS, name, value); else el.setAttribute(name, value);
+    });
+    (node.children || []).forEach(function (child) { var c = svgNode(child, prefix); if (c) el.appendChild(c); });
+    return el;
+  }
+  var brandSeq = 0;
+  function brandIcon(slot) {
+    var icon = state && state.brandIcons && state.brandIcons[slot];
+    if (!icon || !Array.isArray(icon.children) || !icon.children.length) return null;
+    var prefix = 'bi' + (++brandSeq) + '-';
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'bi');
+    svg.setAttribute('viewBox', /^[0-9 .,-]+$/.test(icon.viewBox || '') ? icon.viewBox : '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    var root = icon.rootAttrs || {};
+    Object.keys(root).forEach(function (name) { if (name !== 'id' && !/href$/i.test(name) && safeSvgAttr(name, root[name])) svg.setAttribute(name, root[name]); });
+    if (!root.stroke) svg.setAttribute('stroke', 'none');
+    var defs = (icon.defs || []).map(function (n) { return svgNode(n, prefix); }).filter(Boolean);
+    if (defs.length) { var d = document.createElementNS(SVG_NS, 'defs'); defs.forEach(function (n) { d.appendChild(n); }); svg.appendChild(d); }
+    icon.children.forEach(function (n) { var c = svgNode(n, prefix); if (c) svg.appendChild(c); });
+    return svg;
+  }
+  function brandKey(slot) { var icon = slot && state && state.brandIcons && state.brandIcons[slot]; return icon ? String(icon.key || 'x') : ''; }
+  /** Đặt icon cho một chỗ (nút khu, Cài đặt): icon web nếu có, không thì icon sẵn có (`fallbackHtml`). Chỉ vẽ lại khi icon đổi. */
+  function setTabIcon(host, slot, fallbackHtml) {
+    var key = brandKey(slot);
+    if (host.getAttribute('data-icon') === (key || 'builtin')) return;
+    host.setAttribute('data-icon', key || 'builtin');
+    var svg = key ? brandIcon(slot) : null;
+    host.textContent = '';
+    if (svg) host.appendChild(svg); else host.innerHTML = fallbackHtml;
+  }
   // ---- bề rộng thanh (kéo mép phải) và tự gọn theo chiều cao ----
   var RAIL_DEFAULT = 72, RAIL_MIN = 56, RAIL_MAX = 120;
   var railWidth = RAIL_DEFAULT, railDrag = null, railPostFrame = 0;
@@ -773,7 +835,7 @@
         class: 'nav', role: 'tab', id: 'nav-' + t.id, 'aria-selected': 'false',
         // Vừa kéo-tách xong thì không tính là một cú bấm chọn khu.
         onclick: function () { if (dragged) { dragged = false; return; } selectTab(t.id); }
-      }, [el('span', { html: ICONS[t.icon], style: 'display:contents' }), el('span', { class: 'lbl', text: t.short }), count]);
+      }, [el('span', { class: 'nav-ic', html: ICONS[t.icon], style: 'display:contents' }), el('span', { class: 'lbl', text: t.short }), count]);
       // Bấm phải: menu của khu (Mở, Mở trên trình duyệt, Đánh dấu tất cả đã đọc). App vẽ menu ở
       // cửa sổ bật riêng (thanh điều hướng chỉ rộng 72 nên menu vẽ ở đây sẽ bị cắt).
       button.addEventListener('contextmenu', function (event) {
@@ -806,7 +868,7 @@
         });
         button.setAttribute('title', t.full + ' (kéo ra để mở cửa sổ riêng)');
       }
-      navButtons[t.id] = { button: button, count: count, index: index };
+      navButtons[t.id] = { button: button, count: count, index: index, icon: button.firstChild };
       host.appendChild(button);
     });
     // Báo còn mục bị giấu ở trên / dưới khi khung thấp (cập nhật lúc cuộn và lúc đổi cỡ).
@@ -828,6 +890,14 @@
       navButtons[next.id].button.focus();
       event.preventDefault();
     });
+    // Nút Cài đặt: bọc icon sẵn có vào một chỗ đặt icon để thay bằng icon web khi có.
+    (function () {
+      var button = $('railSettings'), original = button.firstElementChild;
+      var host = el('span', { class: 'nav-ic', style: 'display:contents' });
+      button.insertBefore(host, original);
+      host.appendChild(original);
+      settingsIcon = { host: host, html: host.innerHTML };
+    })();
     $('railSettings').addEventListener('click', function () { setSettings(!showSettings); });
     $('railLogo').addEventListener('mousedown', function (event) { if (event.button === 0) { event.preventDefault(); post({ cmd: 'dragStart' }); } });
     $('railSpacer').addEventListener('mousedown', function (event) { if (event.button === 0) { event.preventDefault(); post({ cmd: 'dragStart' }); } });
@@ -843,6 +913,9 @@
     var wanted = order.filter(notDocked).map(function (t) { return 'nav-' + t.id; }).concat(TABS.filter(function (t) { return notDocked(t) && order.indexOf(t) < 0; }).map(function (t) { return 'nav-' + t.id; })).join(',');
     if (current !== wanted) wanted.split(',').forEach(function (id) { box.appendChild($(id)); });
     TABS.forEach(function (t) { navButtons[t.id].button.hidden = order.indexOf(t) < 0; });
+    // Icon phân hệ của web (nếu quản trị đã gán trong Brand Studio), không thì icon sẵn có.
+    TABS.forEach(function (t) { setTabIcon(navButtons[t.id].icon, BRAND_SLOT_OF[t.id], ICONS[t.icon]); });
+    if (settingsIcon) setTabIcon(settingsIcon.host, BRAND_SLOT_OF.settings, settingsIcon.html);
     order.forEach(function (t, i) {
       var parts = navButtons[t.id];
       var selected = t.id === tab && !showSettings;
@@ -1370,7 +1443,7 @@
       down.disabled = i === list.length - 1 || pinnedLast || (nextTab && nextTab.id === 'assistant');
       if (pinnedLast) { up.title = down.title = 'Trợ lý AI luôn nằm cuối'; }
       var row = el('div', { class: 'row navrow' + (hidden ? ' off' : ''), id: 'navRow-' + t.id }, [
-        el('span', { html: ICONS[t.icon], style: 'display:contents' }),
+        (function () { var host = el('span', { style: 'display:contents' }); setTabIcon(host, BRAND_SLOT_OF[t.id], ICONS[t.icon]); return host; })(),
         el('label', { for: 'navShow-' + t.id, text: t.full, title: t.full }),
         el('span', { class: 'navmove' }, [up, down]),
         el('span', { class: 'switch' }, [input, el('span')])

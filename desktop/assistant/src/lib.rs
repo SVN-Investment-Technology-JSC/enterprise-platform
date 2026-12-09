@@ -4,6 +4,7 @@ pub mod account;
 pub mod anim;
 pub mod api;
 pub mod badge;
+pub mod brand_icons;
 pub mod bubble;
 pub mod chat;
 pub mod clock;

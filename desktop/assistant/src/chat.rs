@@ -348,6 +348,8 @@ pub enum PageLogLevel {
 /// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeMessage {
+    /// Icon phân hệ của web (Brand Studio) cho thanh điều hướng, ĐÃ LỌC SẠCH (`crate::brand_icons::clean`): `{<vị trí>: {key, viewBox, rootAttrs, defs, children}}`.
+    BrandIcons(Value),
     Unread { internal: u32, work: u32 },
     Active { target: ChatTarget, visible: bool },
     OpenExternal(String),
@@ -413,18 +415,25 @@ const MAX_UNREAD: u64 = 1_000_000;
 
 /// Đọc tin của trang (chuỗi JSON). Sai dạng, quá dài, loại lạ thì `None` (bỏ qua, không panic).
 pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
-    if json_text.len() > 8192 {
+    // Tin icon phân hệ lớn hơn (tối đa `brand_icons::MAX_MESSAGE_BYTES`); mọi tin khác vẫn tối đa 8 KB.
+    if json_text.len() > crate::brand_icons::MAX_MESSAGE_BYTES {
         return None;
     }
     let mut value: Value = serde_json::from_str(json_text).ok()?;
     // `postMessage("chuỗi JSON")` cũng được chấp nhận (trang cũ hoặc qua `window.ipc`).
     if let Value::String(inner) = &value {
-        if inner.len() > 8192 {
+        if inner.len() > crate::brand_icons::MAX_MESSAGE_BYTES {
             return None;
         }
         value = serde_json::from_str(inner).ok()?;
     }
     let object = value.as_object()?;
+    if object.get("type").and_then(Value::as_str) == Some("brand-icons") {
+        return crate::brand_icons::clean(object.get("icons")?).map(BridgeMessage::BrandIcons);
+    }
+    if json_text.len() > 8192 {
+        return None;
+    }
     let count = |key: &str| object.get(key).and_then(Value::as_u64).filter(|n| *n <= MAX_UNREAD).map(|n| n as u32);
     let id = |key: &str| match object.get(key) {
         None | Some(Value::Null) => Some(None),
@@ -1192,8 +1201,35 @@ mod tests {
     }
 
     #[test]
+    fn tin_icon_phan_he_duoc_loc_va_duoc_lon_hon_8kb() {
+        let path = "M0 0".repeat(3000);
+        let text = serde_json::json!({ "type": "brand-icons", "icons": {
+            "module.hrm": { "iconId": "i1", "version": 2, "model": { "viewBox": "0 0 24 24", "rootAttrs": {}, "defs": [], "children": [{ "tag": "path", "attrs": { "d": path, "onload": "x" } }] } },
+            "khac": { "model": {} }
+        } })
+        .to_string();
+        assert!(text.len() > 8192);
+        let Some(BridgeMessage::BrandIcons(icons)) = parse_bridge(&text) else { panic!("phải nhận tin icon") };
+        assert_eq!(icons["module.hrm"]["key"], "i1:2");
+        assert!(icons["module.hrm"]["children"][0]["attrs"].get("onload").is_none());
+        assert!(icons.get("khac").is_none());
+        // Tin loại khác vẫn tối đa 8 KB.
+        let big = serde_json::json!({ "type": "open-external", "url": "x".repeat(9000) }).to_string();
+        assert!(parse_bridge(&big).is_none());
+    }
+
+    #[test]
     fn script_chen_khop_hop_dong_duong_dan_va_bao_quyen() {
         // Khu Tài liệu chỉ là Kho NAS: công văn đã có khu Văn thư riêng ở thanh bên nên không còn thẻ Công văn trong `explorer.js`.
+        // Script chèn tải icon phân hệ của web đúng các vị trí app nhận (`brand_icons::SLOTS`).
+        let inject_js = include_str!("../ui/chat-inject.js");
+        for slot in crate::brand_icons::SLOTS {
+            assert!(inject_js.contains(&format!("'{slot}'")), "chat-inject.js thiếu vị trí icon {slot}");
+        }
+        let index = include_str!("../ui/index.src.html");
+        for slot in crate::brand_icons::SLOTS {
+            assert!(index.contains(&format!("'{slot}'")), "thanh điều hướng không dùng vị trí icon {slot}");
+        }
         let explorer = include_str!("../ui/explorer.js");
         assert!(!explorer.contains("LETTERS_PAGE") && !explorer.contains("secLetters"), "explorer.js còn thẻ Công văn thừa");
         // Script chèn vào trang chat báo đủ quyền cho các khu theo quyền: mỗi loại tin khớp `parse_bridge`.
