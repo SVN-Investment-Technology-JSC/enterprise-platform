@@ -62,6 +62,10 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Meetings => "Họp bằng link",
         Tab::Calendar => "Lịch",
         Tab::Requests => "Đơn từ",
+        Tab::Projects => "Dự án",
+        Tab::Procedures => "Quy trình",
+        Tab::Social => "Mạng nội bộ",
+        Tab::Correspondence => "Văn thư",
     }
 }
 
@@ -76,6 +80,10 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Meetings => "/dashboard",
         Tab::Calendar => "/calendar",
         Tab::Requests => "/modules/hrm",
+        Tab::Projects => "/modules/workspace",
+        Tab::Procedures => "/modules/procedure",
+        Tab::Social => "/modules/social",
+        Tab::Correspondence => "/modules/correspondence",
     }
 }
 
@@ -108,6 +116,10 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Meetings => "video",
         Tab::Calendar => "calendar",
         Tab::Requests => "fileText",
+        Tab::Projects => "folderKanban",
+        Tab::Procedures => "workflow",
+        Tab::Social => "newspaper",
+        Tab::Correspondence => "stamp",
     }
 }
 

@@ -214,7 +214,7 @@ export function WarehouseStockTab({
         toast.info('Không có vật tư nào cần nhập theo bộ lọc hiện tại.');
         return;
       }
-      toast.success(`Đã xuất ${result.rows.length} vật tư cần nhập: ${exportNeedOrderToExcel(result.rows)}`);
+      toast.success(`Đã xuất ${result.rows.length} vật tư cần nhập: ${await exportNeedOrderToExcel(result.rows)}`);
     } catch (error) {
       toast.error(errorMessage(error, 'Không xuất được danh sách cần nhập.'));
     } finally {

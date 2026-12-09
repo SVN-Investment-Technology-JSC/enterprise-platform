@@ -105,18 +105,47 @@ export function canCopyImage(): boolean {
   return typeof window !== 'undefined' && typeof window.ClipboardItem === 'function' && Boolean(navigator.clipboard?.write);
 }
 
-/** Chép ảnh: vẽ lại qua canvas thành PNG (bộ nhớ tạm chỉ nhận PNG), cần ảnh cùng nguồn hoặc có CORS. */
+/** Vẽ ảnh (đã tải xong, cùng nguồn hoặc có CORS) lại thành PNG: bộ nhớ tạm chỉ nhận PNG. */
+async function pngFromDrawable(source: CanvasImageSource, width: number, height: number): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('canvas');
+  context.drawImage(source, 0, 0);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('blob');
+  return blob;
+}
+
+/**
+ * Lấy ảnh dưới dạng PNG. Ảnh trong chat nằm ở kho tệp (tên miền khác trang) và thẻ img không khai báo CORS nên vẽ thẳng thẻ img
+ * vào canvas sẽ làm canvas "nhiễm bẩn" và không đọc ra được. Vì vậy tải lại chính địa chỉ ảnh bằng fetch (kho tệp cho phép CORS
+ * từ trang, như khi tải tệp lên) rồi mới chuyển PNG; chỉ khi fetch hỏng mới thử vẽ thẳng thẻ img (ảnh cùng nguồn, data:, blob:).
+ */
+async function imageAsPng(image: HTMLImageElement): Promise<Blob> {
+  const src = image.currentSrc || image.src;
+  try {
+    const response = await fetch(src, { mode: 'cors', credentials: 'omit' });
+    if (!response.ok) throw new Error('fetch');
+    const blob = await response.blob();
+    if (blob.type === 'image/png') return blob;
+    const bitmap = await createImageBitmap(blob);
+    try {
+      return await pngFromDrawable(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return pngFromDrawable(image, image.naturalWidth || image.width, image.naturalHeight || image.height);
+  }
+}
+
+/** Chép ảnh vào bộ nhớ tạm (PNG). */
 export async function copyImage(image: HTMLImageElement): Promise<void> {
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth || image.width;
-    canvas.height = image.naturalHeight || image.height;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('canvas');
-    context.drawImage(image, 0, 0);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!blob) throw new Error('blob');
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    // Truyền Promise cho ClipboardItem để giữ "cử chỉ người dùng" trong lúc còn tải ảnh (Safari/WebView đòi vậy).
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': imageAsPng(image) })]);
     toast.success('Đã sao chép ảnh');
   } catch {
     toast.error('Không sao chép được ảnh này. Hãy dùng "Lưu ảnh" hoặc "Sao chép địa chỉ ảnh".');

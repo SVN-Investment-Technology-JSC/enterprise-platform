@@ -128,8 +128,20 @@ export class PlatformIdentityController {
     response.clearCookie(ACCESS_EXPIRY_COOKIE, { path: '/' });
   }
 
+  /**
+   * Phiên hiện tại. Trợ lý máy tính nạp `?assistant=explorer|meetings` làm "trang nền" rồi script của app thay bằng giao diện Tài liệu/Họp:
+   * trả HTML rỗng thay vì JSON, vì trình xem JSON của Edge/WebView2 (có số dòng) tự vẽ lại trang sau khi script chạy và che mất giao diện.
+   * Vẫn phải đăng nhập (chưa đăng nhập thì 401 như cũ, app dựa vào đó để đòi đăng nhập lại).
+   */
   @Get('me')
-  me(@Req() request: Request) { return this.requirePrincipal(request); }
+  async me(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<AuthenticatedPrincipal | string> {
+    const principal = await this.requirePrincipal(request);
+    const assistant = request.query?.['assistant'];
+    if (assistant !== 'explorer' && assistant !== 'meetings') return principal;
+    response.type('html');
+    response.setHeader('Cache-Control', 'no-store');
+    return '<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>SVN ERP</title></head><body></body></html>';
+  }
 
   @Get('jwks')
   jwks() { return this.identity.jwks(); }

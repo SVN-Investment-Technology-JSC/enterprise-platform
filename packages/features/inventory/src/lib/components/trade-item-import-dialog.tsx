@@ -213,7 +213,7 @@ export function TradeItemImportDialog({
         <DialogBody className="flex max-h-[70vh] flex-col gap-4">
           <p className="m-0 text-sm text-slate-600">
             Bắt buộc có Mã, Tên và Đơn vị.{' '}
-            <Button type="button" variant="outline" onClick={() => downloadTradeTemplate(catalog)}>
+            <Button type="button" variant="outline" onClick={() => void downloadTradeTemplate(catalog)}>
               Tải tệp mẫu
             </Button>
           </p>
@@ -379,7 +379,7 @@ export function TradeItemImportDialog({
           {result && sheet && retryLines.length > 0 ? (
             <Button
               type="button"
-              onClick={() => downloadUnimported(sheet, retryLines, fileName)}
+              onClick={() => void downloadUnimported(sheet, retryLines, fileName)}
             >
               Tải {retryLines.length} dòng chưa nhập được
             </Button>

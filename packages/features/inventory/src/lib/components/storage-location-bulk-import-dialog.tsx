@@ -3,7 +3,6 @@
 import { toast } from '@enterprise-platform/shared-ui';
 import { Download, FileSpreadsheet, Loader2, UploadCloud, X } from 'lucide-react';
 import { useState } from 'react';
-import * as XLSX from 'xlsx';
 import type { BulkStorageLocationItem, BulkStorageLocationsResult } from '@enterprise-platform/contracts-inventory';
 import { bulkUpsertStorageLocations } from '../inventory-api';
 import { Button } from '../ui/button';
@@ -54,7 +53,8 @@ export function StorageLocationBulkImportDialog({
 
   if (!open) return null;
 
-  const handleDownloadSample = () => {
+  const handleDownloadSample = async () => {
+    const XLSX = await import('xlsx');
     const wsData = [
       ['Mã vật tư (*)', 'Mã kho (*)', 'Vị trí lưu trữ (*)', 'Vị trí chính', 'Ghi chú'],
       ['MAT-001', 'WH-01', 'Khu A / Kệ 03 / Tầng 2', 'Có', 'Gần cửa ra vào'],
@@ -72,8 +72,9 @@ export function StorageLocationBulkImportDialog({
     setFileName(file.name);
     setImportResult(null);
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
+        const XLSX = await import('xlsx');
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array' });
         const sheetName = workbook.SheetNames[0];

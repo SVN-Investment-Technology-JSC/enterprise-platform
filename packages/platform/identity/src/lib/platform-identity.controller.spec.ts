@@ -177,3 +177,32 @@ describe('PlatformIdentityController change password', () => {
     await expect(controller.logout(cookieReqMissingCsrf, response)).rejects.toMatchObject({ status: 401 });
   });
 });
+
+describe('PlatformIdentityController me', () => {
+  const principal = { kind: 'tenant-user', userId: 'u1', sessionId: 's1', email: 'a@b.vn', displayName: 'A', roles: [], permissions: [], tenantId: 't1', tenantSlug: 't', membershipId: 'u1' } as AuthenticatedPrincipal;
+  const build = () => {
+    const identity = { verifyAccessToken: jest.fn().mockResolvedValue(principal) } as unknown as PlatformIdentityService;
+    return new PlatformIdentityController(identity);
+  };
+  const request = (query: Record<string, string> = {}) => ({ headers: {}, cookies: { ep_access: 'jwt' }, query }) as never;
+  const response = () => ({ type: jest.fn(), setHeader: jest.fn() }) as unknown as Response;
+
+  it('mặc định trả phiên (JSON) như cũ', async () => {
+    const res = response();
+    await expect(build().me(request(), res)).resolves.toBe(principal);
+    expect(res.type).not.toHaveBeenCalled();
+  });
+
+  it.each(['explorer', 'meetings'])('trang nền của trợ lý (?assistant=%s) trả HTML rỗng, không phải JSON', async (kind) => {
+    const res = response();
+    const body = await build().me(request({ assistant: kind }), res);
+    expect(typeof body).toBe('string');
+    expect(res.type).toHaveBeenCalledWith('html');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+
+  it('chưa đăng nhập thì vẫn 401, kể cả với trang nền của trợ lý', async () => {
+    const noCookie = { headers: {}, cookies: {}, query: { assistant: 'explorer' } } as never;
+    await expect(build().me(noCookie, response())).rejects.toThrow();
+  });
+});

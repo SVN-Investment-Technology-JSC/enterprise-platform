@@ -323,7 +323,7 @@ export function CustomReportView({
           type="button"
           className={styles.stripButton}
           disabled={!shown}
-          onClick={() => shown && downloadReportXlsx(customReportFileName(shown), customReportSheets(shown))}
+          onClick={() => shown && void downloadReportXlsx(customReportFileName(shown), customReportSheets(shown))}
         >
           <Download size={14} /> Xuất Excel
         </button>

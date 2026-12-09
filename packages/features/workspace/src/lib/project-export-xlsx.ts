@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx-js-style';
+import type { WorkSheet } from 'xlsx-js-style';
 import type { ProjectExportCell } from './project-export';
 import type { ProjectReportCellKind, ProjectReportSheet } from './project-report-export';
 
@@ -6,11 +6,12 @@ import type { ProjectReportCellKind, ProjectReportSheet } from './project-report
  * Ghi tệp `.xlsx` một trang tính: hàng tiêu đề đậm ở dòng 1, mỗi dòng dữ liệu một dự án. Ô chữ luôn
  * ghi dạng chữ, kể cả khi bắt đầu bằng `=`, `+`, `-`, `@`, nên nội dung nhập từ người dùng không bao giờ chạy như công thức.
  */
-export function downloadProjectsXlsx(
+export async function downloadProjectsXlsx(
   fileName: string,
   headers: readonly string[],
   rows: readonly (readonly ProjectExportCell[])[],
-): void {
+): Promise<void> {
+  const XLSX = await import('xlsx-js-style');
   const sheet = XLSX.utils.aoa_to_sheet([[...headers], ...rows.map((row) => [...row])]);
   // aoa_to_sheet đã ghi chữ thành ô kiểu chuỗi; đặt lại tường minh cho chắc, rồi kẻ tiêu đề.
   headers.forEach((_, c) => {
@@ -86,8 +87,9 @@ const REPORT_STYLES: Record<ProjectReportCellKind, Record<string, unknown>> = {
  * chữ; chỉ dòng tổng có công thức (SUBTOTAL do mình dựng, không lấy từ dữ liệu người dùng), kèm giá trị đã tính.
  * xlsx-js-style chưa ghi được cố định dòng tiêu đề nên không có phần đó.
  */
-export function downloadProjectReportXlsx(fileName: string, report: ProjectReportSheet): void {
-  const sheet: XLSX.WorkSheet = {};
+export async function downloadProjectReportXlsx(fileName: string, report: ProjectReportSheet): Promise<void> {
+  const XLSX = await import('xlsx-js-style');
+  const sheet: WorkSheet = {};
   report.rows.forEach((row, r) => {
     row.forEach((cell, c) => {
       const ref = XLSX.utils.encode_cell({ r, c });

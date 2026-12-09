@@ -68,7 +68,7 @@ export function LedgerTable({
   const filtered = Boolean(type || warehouseId || from || to);
 
   const handleExport = () => {
-    exportLedgerToExcel({
+    void exportLedgerToExcel({
       rows: visible,
       materialById,
       warehouseById,
