@@ -3,6 +3,8 @@
 // Source specs: D:\HRM\DOCX_md\P2_S3_HRM_API.md & HRM_Lược đồ ERD.md
 // ============================================================================
 
+import type { HrmPayrollRunKind, HrmPayslipKind, HrmPayslipLine } from './contracts-hrm-payroll-review.js';
+
 // ----------------------------------------------------------------------------
 // 1. Common Response & Meta Types
 // ----------------------------------------------------------------------------
@@ -2153,6 +2155,10 @@ export interface HrmPayrollRun {
   readonly finalizedBy?: string | null;
   readonly finalizedAt?: string | null;
   readonly calculatedAt?: string | null;
+  readonly runKind?: HrmPayrollRunKind;
+  readonly adjustsRunId?: string | null;
+  readonly submittedBy?: string | null;
+  readonly submittedAt?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -2233,6 +2239,11 @@ export interface HrmPayslip {
   readonly fileId?: string | null;
   readonly snapshotJson: Record<string, unknown>;
   readonly createdAt: string;
+  /** Chỉ có ở GET my-payslips: các dòng của phiếu đã lọc dữ liệu nội bộ. */
+  readonly lines?: readonly HrmPayslipLine[];
+  readonly kind?: HrmPayslipKind;
+  /** Phiếu điều chỉnh: phiếu của bản chốt trước mà phiếu này điều chỉnh. */
+  readonly adjustsPayslipId?: string | null;
 }
 
 // ----------------------------------------------------------------------------

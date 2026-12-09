@@ -78,12 +78,16 @@ export async function reopenTimesheetPeriod(
     [tenantId, id],
   );
   const runs = await db.query(
-    `SELECT r.id,r.status FROM hrm_schema.payroll_runs r JOIN hrm_schema.payroll_periods p ON p.id=r.payroll_period_id AND p.tenant_id=r.tenant_id WHERE r.tenant_id=$1 AND p.timesheet_period_id=$2 ORDER BY r.id FOR UPDATE OF r`,
+    `SELECT r.id,r.status,to_jsonb(r)->>'run_kind' AS run_kind FROM hrm_schema.payroll_runs r JOIN hrm_schema.payroll_periods p ON p.id=r.payroll_period_id AND p.tenant_id=r.tenant_id WHERE r.tenant_id=$1 AND p.timesheet_period_id=$2 ORDER BY r.id FOR UPDATE OF r`,
     [tenantId, id],
   );
-  if (runs.rows.some((r) => r.status === 'FINALIZED'))
+  // Đã chốt lương thì chỉ mở lại được khi kỳ đang có lần điều chỉnh chưa chốt (sửa công để tính lần điều chỉnh).
+  const adjustment = runs.rows.find(
+    (r) => r.run_kind === 'ADJUSTMENT' && !['FINALIZED', 'CANCELLED'].includes(r.status),
+  );
+  if (runs.rows.some((r) => r.status === 'FINALIZED') && !adjustment)
     throw new BadRequestException(
-      'Bảng công đã dùng cho lương chốt; cần quy trình điều chỉnh kỳ sau',
+      'Bảng công đã dùng cho lương chốt; cần mở lần điều chỉnh bảng lương trước khi mở lại bảng công',
     );
   const before = await db.query(
     'SELECT * FROM hrm_schema.timesheet_periods WHERE tenant_id=$1 AND id=$2 FOR UPDATE',
@@ -99,8 +103,9 @@ export async function reopenTimesheetPeriod(
        RETURNING *`,
     [tenantId, id, actorId, reason],
   );
+  // Lần đã chốt giữ nguyên; chỉ lần chưa chốt về nháp.
   await db.query(
-    `UPDATE hrm_schema.payroll_runs SET status='DRAFT',calculated_at=NULL,updated_at=now() WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND status<>'CANCELLED'`,
+    `UPDATE hrm_schema.payroll_runs SET status='DRAFT',calculated_at=NULL,updated_at=now() WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND status NOT IN ('CANCELLED','FINALIZED')`,
     [tenantId, runs.rows.map((r) => r.id)],
   );
   await clearOvertimeCompSnapshot(db, tenantId, id);
@@ -110,7 +115,9 @@ export async function reopenTimesheetPeriod(
     actorId,
     'TIMESHEET_PERIOD_REOPENED',
     id,
-    { before: before.rows[0], reason },
+    adjustment
+      ? { before: before.rows[0], reason, payrollAdjustmentRunId: adjustment.id }
+      : { before: before.rows[0], reason },
   );
   return result.rows[0];
 }

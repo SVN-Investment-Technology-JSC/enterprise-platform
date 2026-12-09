@@ -120,10 +120,13 @@ export async function calculatePayroll(
   );
   const run = result.rows[0];
   if (!run) throw new NotFoundException('Không tìm thấy lần tính lương');
-  if (['FINALIZED', 'APPROVED', 'CANCELLED'].includes(run.status))
+  if (['FINALIZED', 'APPROVED', 'IN_REVIEW', 'CANCELLED'].includes(run.status))
     throw new BadRequestException(
-      'Lần lương đã duyệt/chốt không được tính lại',
+      'Lần lương đang chờ duyệt, đã duyệt hoặc đã chốt không được tính lại',
     );
+  // Lần điều chỉnh sau chốt: tạm ứng/thu hồi phép đã trừ ở bản chốt được tính lại y như cũ để chênh lệch không hoàn
+  // lại hay trừ lần hai; lịch mới chưa trừ (SCHEDULED) để cho kỳ sau.
+  const settledStatus = run.run_kind === 'ADJUSTMENT' ? 'DEDUCTED' : 'SCHEDULED';
   if (run.timesheet_status !== 'LOCKED')
     throw new BadRequestException('Cần bảng công đã khóa');
   const from = isoDate(run.from_date),
@@ -248,8 +251,8 @@ export async function calculatePayroll(
         standardMinutes;
     }
     const advances = await db.query(
-      `SELECT COALESCE(sum(d.scheduled_amount),0) AS due FROM hrm_schema.salary_advance_deductions d JOIN hrm_schema.salary_advance_requests a ON a.id=d.advance_request_id AND a.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.payroll_period_id=$2 AND a.employee_id=$3 AND d.status='SCHEDULED'`,
-      [tenant, run.payroll_period_id, employeeId],
+      `SELECT COALESCE(sum(d.scheduled_amount),0) AS due FROM hrm_schema.salary_advance_deductions d JOIN hrm_schema.salary_advance_requests a ON a.id=d.advance_request_id AND a.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.payroll_period_id=$2 AND a.employee_id=$3 AND d.status=$4`,
+      [tenant, run.payroll_period_id, employeeId, settledStatus],
     );
     const manual = await db.query(
       `SELECT item_type,amount FROM hrm_schema.payroll_items WHERE tenant_id=$1 AND payroll_run_id=$2 AND employee_id=$3 AND source_type='MANUAL_ADJUSTMENT'`,
@@ -257,8 +260,8 @@ export async function calculatePayroll(
     );
     // Thu hồi phép dùng vượt khi nghỉ việc: cộng vào khấu trừ khác của kỳ.
     const leaveRecoveries = await db.query(
-      `SELECT id,excess_days,recovery_amount FROM hrm_schema.leave_settlements WHERE tenant_id=$1 AND payroll_period_id=$2 AND employee_id=$3 AND status='SCHEDULED' ORDER BY id`,
-      [tenant, run.payroll_period_id, employeeId],
+      `SELECT id,excess_days,recovery_amount FROM hrm_schema.leave_settlements WHERE tenant_id=$1 AND payroll_period_id=$2 AND employee_id=$3 AND status=$4 ORDER BY id`,
+      [tenant, run.payroll_period_id, employeeId, settledStatus],
     );
     const leaveRecoveryDue =
       Math.round(
