@@ -9,6 +9,7 @@ import { SortableTable, type SortableColumn } from './my-leave/sortable-table';
 import { SalaryHistoryPanel } from './salary-history-panel';
 import { InfoNote, StatusPill, type PillTone } from './settings-kit';
 import { EmployeePayPolicySection } from './pay-policy/pay-policy-preview';
+import { EmployeeVariableInputsPanel } from './employee-variable-inputs';
 
 export const PAYROLL_RUN_STATUS: Record<string, { label: string; tone: PillTone }> = {
   DRAFT: { label: 'Đang tính', tone: 'slate' },
@@ -177,10 +178,12 @@ const itemColumns: SortableColumn<HrmEmployeePayrollItem & { key: string }>[] = 
  * Hồ sơ lương nhân viên: mọi thứ về lương của MỘT người ở một chỗ, dùng chung cho tab "Lương" của hồ sơ nhân viên và màn chi
  * tiết ở Tiền lương → Mức lương nhân viên. Mục hiện theo quyền (máy chủ kiểm lại):
  * - Mức lương (hrm.salary.read / .read.unit; đổi và huỷ cần hrm.salary.manage, chỉ khi `manage`);
- * - Bảng lương theo tháng và Thưởng, phát sinh (hrm.payroll.read: mọi trạng thái; hrm.payroll.read.unit: thuộc cấp, đã chốt);
+ * - Bảng lương theo tháng (hrm.payroll.read: mọi trạng thái; hrm.payroll.read.unit: thuộc cấp, đã chốt);
+ * - Thưởng và phát sinh theo tháng: bảng tháng × khoản (%KPI, số tiền thực tế) theo chính sách, sửa được khi có
+ *   hrm.payroll.input (tháng đã chốt khoá), 403 thì ẩn; kèm khoản điều chỉnh tay trong bảng lương (chỉ xem);
  * - Chính sách đang áp dụng: các khoản của tháng chọn và nguồn ưu tiên (hrm.payroll.policy.read, hrm.salary.read / .read.unit;
  *   máy chủ kiểm phạm vi, 403 thì ẩn); `policySlot` thay phần này khi cần.
- * `bonusSlot` thay phần thưởng, phát sinh khi có màn nhập khoản phát sinh theo kỳ.
+ * `bonusSlot` thay toàn bộ phần thưởng, phát sinh khi cần.
  */
 export function EmployeeSalaryRecord({
   employeeId,
@@ -201,6 +204,8 @@ export function EmployeeSalaryRecord({
   const canSalary = any(['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage']);
   const canPayroll = any(['hrm.payroll.read', 'hrm.payroll.read.unit']);
   const canPolicy = any(['hrm.payroll.policy.read', 'hrm.payroll.policy.manage']);
+  const canInputs = any(['hrm.payroll.read', 'hrm.payroll.read.unit', 'hrm.payroll.input']);
+  const [inputsForbidden, setInputsForbidden] = useState(false);
   const [months, setMonths] = useState<HrmEmployeePayrollMonth[]>([]);
   const [scope, setScope] = useState<'company' | 'unit'>('company');
   const [loading, setLoading] = useState(canPayroll);
@@ -237,7 +242,7 @@ export function EmployeeSalaryRecord({
     [months],
   );
 
-  if (!canSalary && !canPayroll)
+  if (!canSalary && !canPayroll && !canInputs)
     return <InfoNote>Bạn không có quyền xem thông tin lương của nhân viên này.</InfoNote>;
 
   return (
@@ -290,26 +295,44 @@ export function EmployeeSalaryRecord({
         </Section>
       ) : null}
 
-      {canPayroll ? (
-        <Section icon={Gift} title="Thưởng và phát sinh theo tháng" description="Các khoản thu nhập nhập tay trong từng kỳ lương.">
+      {bonusSlot || (canInputs && !inputsForbidden) || bonusRows.length ? (
+        <Section
+          icon={Gift}
+          title="Thưởng và phát sinh theo tháng"
+          testId="employee-bonus-section"
+          description="%KPI và số tiền thực tế (thưởng, phát sinh) của từng tháng theo chính sách lương đang áp dụng."
+        >
           {bonusSlot ?? (
-            <SortableTable
-              label={`Thưởng và phát sinh của ${employeeName}`}
-              columns={[
-                {
-                  key: 'month',
-                  label: 'Tháng',
-                  width: 90,
-                  sortValue: (r) => r.fromDate,
-                  render: (r) => <span className="font-semibold">{r.month}</span>,
-                },
-                ...itemColumns,
-              ]}
-              rows={bonusRows}
-              rowKey={(r) => r.key}
-              loading={loading}
-              empty="Chưa có khoản thưởng hay phát sinh nào được nhập."
-            />
+            <>
+              {canInputs && !inputsForbidden ? (
+                <EmployeeVariableInputsPanel
+                  employeeId={employeeId}
+                  employeeName={employeeName}
+                  onForbidden={() => setInputsForbidden(true)}
+                />
+              ) : null}
+              {bonusRows.length ? (
+                <div className="space-y-1.5" data-testid="employee-manual-adjustments">
+                  <p className="text-[13px] font-semibold text-slate-700">Khoản điều chỉnh tay trong bảng lương (chỉ xem)</p>
+                  <SortableTable
+                    label={`Khoản điều chỉnh tay của ${employeeName}`}
+                    columns={[
+                      {
+                        key: 'month',
+                        label: 'Tháng',
+                        width: 90,
+                        sortValue: (r) => r.fromDate,
+                        render: (r) => <span className="font-semibold">{r.month}</span>,
+                      },
+                      ...itemColumns,
+                    ]}
+                    rows={bonusRows}
+                    rowKey={(r) => r.key}
+                    empty="Chưa có khoản điều chỉnh tay nào."
+                  />
+                </div>
+              ) : null}
+            </>
           )}
         </Section>
       ) : null}

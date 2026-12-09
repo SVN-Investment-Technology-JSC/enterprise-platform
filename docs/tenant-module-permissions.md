@@ -97,6 +97,23 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 - `hrm.payroll.run.cancel` cho phép hủy lần tính lương theo trạng thái hiện hành, có lý do và lưu lịch sử.
 - Cấp riêng hai quyền cho vai trò chịu trách nhiệm tương ứng. Quyền tính lương vẫn dùng để tạo lần tính và tính lương.
 
+## Quyền lương mở rộng (chính sách, nhập phát sinh, duyệt, điều chỉnh sau chốt)
+
+| Quyền | Cho phép |
+|---|---|
+| `hrm.self.salary` | Nhân viên xem mức lương và lịch sử lương của mình (có trong bộ quyền nhân viên) |
+| `hrm.salary.read.unit` | Xem mức lương nhân viên thuộc cấp theo sơ đồ tổ chức |
+| `hrm.career.read`, `hrm.career.read.unit` | Xem quá trình công tác toàn công ty / thuộc cấp |
+| `hrm.payroll.policy.read`, `hrm.payroll.policy.manage` | Xem / tạo, sửa chính sách lương, khoản lương, nhóm nhân viên, phạm vi áp dụng |
+| `hrm.payroll.input` | Nhập %KPI, thưởng, số tiền thực tế theo tháng (bảng nhập của kỳ và hồ sơ lương nhân viên) |
+| `hrm.payroll.submit`, `hrm.payroll.approve` | Gửi duyệt / duyệt hoặc từ chối bảng lương trước khi chốt |
+| `hrm.payroll.reopen` | Mở lần điều chỉnh cho bảng lương đã chốt (bắt buộc lý do, có nhật ký) |
+| `hrm.payroll.read.unit` | Xem bảng lương đã chốt của nhân viên thuộc cấp, không thấy số tài khoản |
+
+- `hrm.salary.read` mở tab Tiền lương → Thiết lập, chỉ mục Ngạch bậc lương ở chế độ xem.
+- Bắt buộc duyệt trước khi chốt và người duyệt khác người tính bật tắt ở Tiền lương → Thiết lập → Duyệt và tách nhiệm vụ.
+- Quy trình và gợi ý vai trò: [hướng dẫn Tiền lương](hrm-tien-luong-huong-dan.md).
+
 ## Quyền tải xuống tài liệu
 
 `shared.document.download` cho phép dùng tính năng tải xuống từ kho tài liệu công ty và NAS khi người dùng được xem tệp. Xem trước vẫn dùng quyền xem hiện hành. Trình duyệt nhận nội dung tệp được xem trước, nên quyền này chỉ kiểm soát tính năng tải xuống của hệ thống.

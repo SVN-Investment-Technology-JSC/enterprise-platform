@@ -88,10 +88,11 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleTabs(approver, '/payroll')).toEqual(['runs']);
     expect(visibleTabs(approver, '/timekeeping')).toContain('timesheets');
     expect(visibleTabs(actionsOf('payroll-accountant'), '/payroll')).toEqual(['runs', 'advances']);
-    // Trưởng phòng nhân sự xem mức lương (không sửa), không thấy bảng lương hay thiết lập.
-    expect(visibleTabs(actionsOf('hr-head'), '/payroll')).toEqual(['salaries']);
+    // Trưởng phòng nhân sự xem mức lương (không sửa), không thấy bảng lương; Thiết lập chỉ để xem ngạch bậc lương.
+    expect(visibleTabs(actionsOf('hr-head'), '/payroll')).toEqual(['salaries', 'setup']);
     const salaryOnly = expandTenantActions(['hrm.salary.read']);
-    expect(visibleTabs(salaryOnly, '/payroll')).toEqual(['salaries']);
+    // Quyền xem lương thấy Thiết lập (chỉ mục Ngạch bậc lương, chế độ xem) như khi ngạch bậc còn ở Cấu hình.
+    expect(visibleTabs(salaryOnly, '/payroll')).toEqual(['salaries', 'setup']);
     expect(visibleHrefs(salaryOnly)).not.toContain('/settings');
     expect(visibleHrefs(salaryOnly)).not.toContain('/timekeeping');
     // Quyền xem lương theo đơn vị (cấp thêm cho trưởng bộ phận) mở tab Mức lương nhân viên.

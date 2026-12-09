@@ -94,6 +94,37 @@ export interface HrmEmployeeVariableInput {
   readonly locked: boolean;
 }
 
+/** Một ô của bảng "Thưởng và phát sinh theo tháng" trong hồ sơ lương nhân viên (tháng × khoản). */
+export interface HrmEmployeeVariableInputCell {
+  readonly payItemId: string;
+  /** Khoản đang áp cho nhân viên trong tháng theo chính sách. false: chỉ còn số đã nhập (khoản không còn áp). */
+  readonly applicable: boolean;
+  readonly kind: HrmPayrollVariableInputKind;
+  readonly required: boolean;
+  readonly value: number | null;
+  readonly note: string | null;
+  readonly updatedAt: string | null;
+}
+
+export interface HrmEmployeeVariableInputMonth {
+  readonly month: string;
+  /** Tháng đã chốt lương: không sửa được (lý do trong `lockReason`). */
+  readonly locked: boolean;
+  readonly lockReason: string | null;
+  readonly cells: readonly HrmEmployeeVariableInputCell[];
+}
+
+/**
+ * GET employees/:id/variable-inputs/year?year=YYYY: số nhập theo tháng của một nhân viên trong năm, kèm khoản cần nhập theo
+ * chính sách từng tháng và trạng thái khoá. Chỉ có các tháng có khoản cần nhập hoặc đã có số nhập.
+ */
+export interface HrmEmployeeVariableInputYear {
+  readonly employeeId: string;
+  readonly year: string;
+  readonly items: readonly Pick<HrmPayrollVariableInputItem, 'payItemId' | 'payItemName' | 'category' | 'kind'>[];
+  readonly months: readonly HrmEmployeeVariableInputMonth[];
+}
+
 // ---- Kiểm tra trước khi tính lương ----
 
 export type HrmPayrollPrecheckSeverity = 'ERROR' | 'WARNING' | 'INFO';

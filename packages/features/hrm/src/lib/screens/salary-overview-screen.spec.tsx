@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { hrmFetch } from '../hrm-api';
+import { HrmApiError, hrmFetch } from '../hrm-api';
 import { localToday } from '../hrm-salary-api';
 import SalaryOverviewScreen from './salary-overview-screen';
 import MySalaryScreen from './my-salary-screen';
@@ -111,7 +111,37 @@ const payrollMonths = [
   },
 ];
 
+const KPI_ITEM = '55555555-5555-4555-8555-555555555555';
+const BONUS_ITEM = '66666666-6666-4666-8666-666666666666';
+let variableYear: unknown = null;
+const yearData = {
+  employeeId: EMP,
+  year: '2026',
+  items: [
+    { payItemId: KPI_ITEM, payItemName: 'Thưởng KPI', category: 'EARNING', kind: 'KPI' },
+    { payItemId: BONUS_ITEM, payItemName: 'Thưởng nóng', category: 'EARNING', kind: 'ACTUAL' },
+  ],
+  months: [
+    {
+      month: '2026-10',
+      locked: true,
+      lockReason: 'Tháng 10/2026 đã chốt lương; số nhập đã dùng được giữ nguyên.',
+      cells: [{ payItemId: BONUS_ITEM, applicable: true, kind: 'ACTUAL', required: false, value: 2_000_000, note: null, updatedAt: '' }],
+    },
+    {
+      month: '2026-11',
+      locked: false,
+      lockReason: null,
+      cells: [
+        { payItemId: KPI_ITEM, applicable: true, kind: 'KPI', required: true, value: null, note: null, updatedAt: null },
+        { payItemId: BONUS_ITEM, applicable: true, kind: 'ACTUAL', required: false, value: 500_000, note: 'Dự án A', updatedAt: '' },
+      ],
+    },
+  ],
+};
+
 beforeEach(() => {
+  variableYear = yearData;
   mockActions.clear();
   mockQuery = new URLSearchParams('view=salaries');
   mockReplace.mockReset();
@@ -126,6 +156,11 @@ beforeEach(() => {
     if (path === '/salary-grades') return { data: [] };
     if (path.startsWith('/salary-profiles/')) return { data: { cancelledId: 'p2', reopenedId: 'p1' } };
     if (path === `/employees/${EMP}/payroll-history`) return { data: { scope: 'company', months: payrollMonths } };
+    if (path.startsWith(`/employees/${EMP}/variable-inputs/year?year=`)) {
+      if (variableYear instanceof Error) throw variableYear;
+      return { data: variableYear };
+    }
+    if (path === '/payroll-variable-inputs') return { data: { month: '2026-11', saved: 2, deleted: 0, invalidatedRuns: 1 } };
     if (path === '/my-salary')
       return {
         data: {
@@ -252,6 +287,110 @@ describe('Hồ sơ lương nhân viên (dùng chung cho Tiền lương và hồ 
     await screen.findByTestId('salary-history');
     expect(screen.queryByTestId('employee-payroll-months')).toBeNull();
     expect(fetchMock.mock.calls.some(([p]) => String(p).includes('payroll-history'))).toBe(false);
+  });
+});
+
+describe('Thưởng và phát sinh theo tháng (hồ sơ lương nhân viên)', () => {
+  const open = async () => {
+    mockQuery = new URLSearchParams(`view=salaries&employee=${EMP}`);
+    render(<SalaryOverviewScreen />);
+    return screen.findByTestId('employee-variable-inputs');
+  };
+
+  it('người xem bảng lương: bảng tháng × khoản, chỉ đọc; tháng đã chốt có nhãn khoá và câu giải thích', async () => {
+    mockActions.add('hrm.salary.read');
+    mockActions.add('hrm.payroll.read');
+    const panel = await open();
+    await within(panel).findByText('10/2026');
+    expect(within(panel).getByRole('button', { name: /Thưởng KPI \(%KPI\)/ })).toBeTruthy();
+    expect(within(panel).getByText('2.000.000 đ')).toBeTruthy();
+    expect(within(panel).getByText('Chưa nhập')).toBeTruthy();
+    expect(within(panel).getByText('Đã chốt')).toBeTruthy();
+    expect(panel.textContent).toContain('Tháng đã chốt lương bị khoá');
+    expect(within(panel).queryByRole('textbox')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: /Lưu thay đổi/ })).toBeNull();
+    expect(fetchMock.mock.calls.some(([p]) => String(p).startsWith(`/employees/${EMP}/variable-inputs/year?year=`))).toBe(true);
+    // Khoản điều chỉnh tay trong bảng lương vẫn hiện, chỉ xem.
+    expect(within(screen.getByTestId('employee-manual-adjustments')).getByText('Thưởng doanh số')).toBeTruthy();
+  });
+
+  it('người nhập phát sinh sửa từng ô tháng chưa chốt (tiền tự thêm dấu chấm, %KPI), lưu đúng nhân viên và tháng', async () => {
+    mockActions.add('hrm.payroll.read');
+    mockActions.add('hrm.payroll.input');
+    const panel = await open();
+    const kpi = (await within(panel).findByLabelText('Thưởng KPI tháng 11/2026')) as HTMLInputElement;
+    const bonus = within(panel).getByLabelText('Thưởng nóng tháng 11/2026') as HTMLInputElement;
+    expect(bonus.value).toBe('500.000');
+    // Tháng đã chốt: không có ô sửa.
+    expect(within(panel).queryByLabelText('Thưởng nóng tháng 10/2026')).toBeNull();
+    fireEvent.change(kpi, { target: { value: '95.5' } });
+    fireEvent.change(bonus, { target: { value: '1500000' } });
+    expect(bonus.value).toBe('1.500.000');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Lưu thay đổi (2)' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/payroll-variable-inputs', expect.objectContaining({ method: 'PUT' })),
+    );
+    const call = fetchMock.mock.calls.find(([p]) => p === '/payroll-variable-inputs');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      month: '2026-11',
+      rows: [
+        { employeeId: EMP, payItemId: KPI_ITEM, value: 95.5, note: null },
+        { employeeId: EMP, payItemId: BONUS_ITEM, value: 1_500_000, note: 'Dự án A' },
+      ],
+    });
+  });
+
+  it('số âm báo lỗi và không cho lưu; xoá trắng ô gửi null để xoá số đã nhập', async () => {
+    mockActions.add('hrm.payroll.input');
+    const panel = await open();
+    const kpi = (await within(panel).findByLabelText('Thưởng KPI tháng 11/2026')) as HTMLInputElement;
+    fireEvent.change(kpi, { target: { value: '-5' } });
+    expect(within(panel).getByText('%KPI phải là số không âm')).toBeTruthy();
+    expect((within(panel).getByRole('button', { name: /Lưu thay đổi/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(kpi, { target: { value: '' } });
+    fireEvent.change(within(panel).getByLabelText('Thưởng nóng tháng 11/2026'), { target: { value: '' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Lưu thay đổi (1)' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/payroll-variable-inputs', expect.anything()));
+    const call = fetchMock.mock.calls.find(([p]) => p === '/payroll-variable-inputs');
+    expect(JSON.parse(String(call?.[1]?.body)).rows).toEqual([{ employeeId: EMP, payItemId: BONUS_ITEM, value: null, note: 'Dự án A' }]);
+  });
+
+  it('tháng đã chốt bị máy chủ chặn (409): hiện thông báo của máy chủ', async () => {
+    mockActions.add('hrm.payroll.input');
+    const panel = await open();
+    const bonus = await within(panel).findByLabelText('Thưởng nóng tháng 11/2026');
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
+      if (path === '/payroll-variable-inputs')
+        throw new HrmApiError('Tháng 11/2026 đã chốt lương; số nhập đã dùng được giữ nguyên.', 409, 'HRM_PAYROLL_MONTH_FINALIZED');
+      return base?.(path, init);
+    }) as never);
+    fireEvent.change(bonus, { target: { value: '700000' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Lưu thay đổi (1)' }));
+    expect((await within(panel).findByRole('alert')).textContent).toContain('11/2026 đã chốt lương');
+  });
+
+  it('chưa có khoản KPI hay nhập số: câu hướng dẫn kèm liên kết tab Chính sách lương', async () => {
+    mockActions.add('hrm.payroll.read');
+    variableYear = { employeeId: EMP, year: '2026', items: [], months: [] };
+    const panel = await open();
+    const link = await within(panel).findByRole('link', { name: 'Chính sách lương' });
+    expect(link.getAttribute('href')).toBe('/payroll?view=policies');
+    expect(panel.textContent).toContain('chưa có khoản nào tính theo KPI');
+  });
+
+  it('403: ẩn bảng thưởng; không còn gì để xem thì ẩn cả mục', async () => {
+    mockActions.add('hrm.salary.read');
+    mockActions.add('hrm.payroll.input');
+    variableYear = new HrmApiError('Bạn không có quyền xem số nhập lương', 403, 'PERMISSION_DENIED');
+    mockQuery = new URLSearchParams(`view=salaries&employee=${EMP}`);
+    render(<SalaryOverviewScreen />);
+    await screen.findByTestId('salary-history');
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([p]) => String(p).startsWith(`/employees/${EMP}/variable-inputs/year`))).toBe(true),
+    );
+    await waitFor(() => expect(screen.queryByTestId('employee-bonus-section')).toBeNull());
+    expect(screen.queryByTestId('employee-variable-inputs')).toBeNull();
   });
 });
 
