@@ -1,5 +1,5 @@
 // Cửa sổ "Tài liệu" của trợ lý (kèm thẻ "Công văn" nhúng trang web của Văn thư khi người dùng có phân hệ): Kho NAS dạng File Explorer của Windows (cây thư mục, thanh đường dẫn, danh sách chi tiết, thanh lệnh), dựng ngay trong
-// WebView2 bằng script này nên KHÔNG phải sửa hay deploy lại web. App nạp một địa chỉ cùng gốc ERP (`/api/auth/v1/me?assistant=explorer`, trả JSON) rồi script
+// WebView2 bằng script này nên KHÔNG phải sửa hay deploy lại web. App nạp một địa chỉ cùng gốc ERP (`/api/auth/v1/me?assistant=explorer`, do chính app trả HTML rỗng, không qua máy chủ) rồi script
 // thay nội dung trang bằng giao diện dưới đây; mọi dữ liệu lấy từ CHÍNH API của web (`/api/shared/v1/nas/...`) bằng phiên đăng nhập của người dùng,
 // nên quyền (thư mục chia sẻ theo tài khoản NAS, ghi, xoá, tải về) do máy chủ kiểm y như trên web. Chỉ ES5, không phụ thuộc thư viện.
 (function () {
@@ -662,8 +662,31 @@
     els.body.innerHTML = ''; els.bar.innerHTML = ''; els.cmd.innerHTML = ''; els.status.innerHTML = '';
     els.body.appendChild(el('div', { class: 'full', text: text }));
   }
+  // Lớp bảo vệ: nếu thứ gì đó (trình xem JSON của Edge/WebView2...) vẽ đè mất giao diện thì dựng lại, tối đa 3 lần (trang nền nay do app cấp nên hiếm khi xảy ra).
+  var guarded = false;
+  function guard(alive, again) {
+    if (guarded || !window.MutationObserver) return;
+    guarded = true;
+    var left = 3, timer = 0;
+    function check() {
+      timer = 0;
+      if (alive()) return;
+      if (left <= 0) return;
+      left -= 1; again();
+      watch();
+    }
+    var observer = new MutationObserver(function () { if (!timer) timer = setTimeout(check, 60); });
+    function watch() {
+      observer.disconnect();
+      observer.observe(document, { childList: true });
+      if (document.documentElement) observer.observe(document.documentElement, { childList: true });
+      if (document.body) observer.observe(document.body, { childList: true });
+    }
+    watch();
+  }
   function start() {
     build(); renderBar(); renderStatus(); checkLetters();
+    guard(function () { return !!(els.bar && els.bar.isConnected); }, start);
     els.body.innerHTML = ''; els.body.appendChild(el('div', { class: 'full', text: 'Đang tải…' }));
     post({ type: 'ready' });
     Promise.all([

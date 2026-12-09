@@ -1,7 +1,7 @@
 // Khu "Họp" của trợ lý: tạo cuộc họp bằng link, danh sách cuộc họp của tôi và PHÒNG HỌP ngay trong cùng không gian (bấm "Vào họp" thì phòng họp hiện ở vùng bên phải, không mở cửa sổ mới).
 // Muốn họp ở cửa sổ riêng thì kéo icon Họp ra khỏi thanh điều hướng (cửa sổ tách ra dùng đúng giao diện này). Dựng ngay trong WebView2 bằng script này nên KHÔNG phải sửa hay
 // deploy lại web; dữ liệu lấy từ chính API của web (`/api/platform/v1/meetings`) bằng phiên của người dùng, phòng họp là trang `/meet/<mã>` của web nhúng trong khung.
-// App nạp địa chỉ cùng gốc ERP `/api/auth/v1/me?assistant=meetings` (JSON) rồi script thay trang.
+// App nạp địa chỉ cùng gốc ERP `/api/auth/v1/me?assistant=meetings` (do chính app trả HTML rỗng, không qua máy chủ) rồi script thay trang.
 (function () {
   'use strict';
   if (location.pathname !== '/api/auth/v1/me' || location.search.indexOf('assistant=meetings') < 0) return;
@@ -245,6 +245,28 @@
     window.addEventListener('resize', applyWidth);
     applyWidth(); renderRoom();
   }
-  function start() { build(); post({ type: 'ready' }); load(); }
+  // Lớp bảo vệ: nếu thứ gì đó (trình xem JSON của Edge/WebView2...) vẽ đè mất giao diện thì dựng lại, tối đa 3 lần (trang nền nay do app cấp nên hiếm khi xảy ra).
+  var guarded = false;
+  function guard(alive, again) {
+    if (guarded || !window.MutationObserver) return;
+    guarded = true;
+    var left = 3, timer = 0;
+    function check() {
+      timer = 0;
+      if (alive()) return;
+      if (left <= 0) return;
+      left -= 1; again();
+      watch();
+    }
+    var observer = new MutationObserver(function () { if (!timer) timer = setTimeout(check, 60); });
+    function watch() {
+      observer.disconnect();
+      observer.observe(document, { childList: true });
+      if (document.documentElement) observer.observe(document.documentElement, { childList: true });
+      if (document.body) observer.observe(document.body, { childList: true });
+    }
+    watch();
+  }
+  function start() { build(); guard(function () { return !!(roomBox && roomBox.isConnected); }, start); post({ type: 'ready' }); load(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

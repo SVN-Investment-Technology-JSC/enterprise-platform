@@ -16,21 +16,23 @@ use erp_assistant::geometry::Rect;
 use erp_assistant::ipc::parse_ui_command;
 use erp_assistant::log;
 use erp_assistant::route::page_navigation;
+use erp_assistant::workwin::{is_stub_page, stub_filters, STUB_PAGE_HEADERS, STUB_PAGE_HTML};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2HttpResponseHeaders, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationStartingEventArgs,
-    ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceResponseReceivedEventArgs, ICoreWebView2_2,
-    COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-    COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_ERROR_STATUS,
+    ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
+    ICoreWebView2WebResourceResponseReceivedEventArgs, ICoreWebView2_2, COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
 };
 use webview2_com::{
     take_pwstr, NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
-    WebResourceResponseReceivedEventHandler,
+    WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler,
 };
 use windows::core::Interface;
 use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{MemoryUsageLevel, NewWindowResponse, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
@@ -254,7 +256,48 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
     attach_bridge(&webview, base, kind, proxy);
     attach_permissions(&webview, base);
     attach_diagnostics(&webview, kind);
+    attach_stub_pages(&webview, base);
     Ok(webview)
+}
+
+/// Trang nền của Tài liệu và Họp (`workwin::EXPLORER_PAGE` / `MEETINGS_STUB`): app TỰ trả lời yêu cầu tải trang (chỉ loại tài liệu của đúng hai địa chỉ
+/// cùng gốc ERP) bằng HTML rỗng, nên trang luôn là HTML, không bao giờ là JSON của máy chủ (trình xem JSON của Edge/WebView2 vẽ lại đè lên giao diện
+/// của script, kể cả khi máy chủ chưa deploy bản trả HTML). Trang vẫn thuộc gốc ERP: cookie phiên và gọi API cùng gốc của script không đổi; mọi yêu cầu
+/// khác (kể cả `fetch` tới `/api/auth/v1/me` của script) đi tới máy chủ như thường. Đăng ký lỗi thì ghi cảnh báo và để máy chủ trả lời như cũ.
+fn attach_stub_pages(webview: &WebView, base: &str) {
+    let filters = stub_filters(base);
+    if filters.is_empty() {
+        return;
+    }
+    let core: ICoreWebView2 = webview.webview();
+    let environment = webview.environment();
+    let origin_base = base.to_owned();
+    let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2WebResourceRequestedEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut uri = PWSTR::null();
+        unsafe { args.Request()?.Uri(&mut uri)? };
+        let uri = take_pwstr(uri);
+        if !is_stub_page(&origin_base, &uri) {
+            return Ok(());
+        }
+        let Some(stream) = (unsafe { SHCreateMemStream(Some(STUB_PAGE_HTML.as_bytes())) }) else {
+            log::warn("không tạo được luồng cho trang nền: để máy chủ trả lời");
+            return Ok(());
+        };
+        let response = unsafe { environment.CreateWebResourceResponse(&stream, 200, &HSTRING::from("OK"), &HSTRING::from(STUB_PAGE_HEADERS))? };
+        unsafe { args.SetResponse(&response)? };
+        Ok(())
+    }));
+    for pattern in &filters {
+        if let Err(error) = unsafe { core.AddWebResourceRequestedFilter(&HSTRING::from(pattern.as_str()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT) } {
+            log::warn(&format!("không đăng ký được bộ lọc trang nền: {error}"));
+            return;
+        }
+    }
+    let mut token = 0i64;
+    if let Err(error) = unsafe { core.add_WebResourceRequested(&handler, &mut token) } {
+        log::warn(&format!("không gắn được xử lý trang nền: {error}"));
+    }
 }
 
 fn navigation_label(decision: &Navigation) -> &'static str {
