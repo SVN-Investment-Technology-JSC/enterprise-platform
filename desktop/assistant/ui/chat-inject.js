@@ -49,6 +49,8 @@
       report('procedures', has('procedure-engine'));
       report('social', has('social'));
       report('correspondence', has('correspondence'));
+      report('crm', has('crm'));
+      report('finance', has('finance'));
     }).catch(fail);
     // Lịch biểu là ứng dụng lõi (không nằm trong danh mục phân hệ): hiện khi người này là quản trị tenant hoặc có một quyền `core.calendar.*`
     // (mọi quyền lịch đều kéo theo quyền xem lịch). Cùng nguồn với web: `permissions` của `/api/auth/v1/me`.

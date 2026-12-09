@@ -224,7 +224,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance => DragPeer::Chat,
     }
 }
 
@@ -332,6 +332,7 @@ impl App {
         self.panel.modal = snapshot.switch_request.is_some();
         let view = self.chat_view(&snapshot);
         if let Some(window) = &self.panel_window {
+            window.set_rail_logical(snapshot.rail_width);
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
                 let maximized = window.mode() == WindowMode::Maximized;
@@ -993,6 +994,8 @@ impl App {
                     Tab::Procedures if self.panel.procedures => erp_assistant::chat::module_page(tab),
                     Tab::Social if self.panel.social => erp_assistant::chat::module_page(tab),
                     Tab::Correspondence if self.panel.correspondence => erp_assistant::chat::module_page(tab),
+                    Tab::Crm if self.panel.crm => erp_assistant::chat::module_page(tab),
+                    Tab::Finance if self.panel.finance => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1042,6 +1045,18 @@ impl App {
             UiCommand::SetWorkWindowsForTab(tab, value) => self.core.send(Command::SetWorkWindowsForTab(tab, value)),
             UiCommand::SetNav { order, hidden } => self.core.send(Command::SetNav { order, hidden }),
             UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
+            // Kéo mép phải thanh điều hướng: dàn lại khung ngay theo bề rộng mới; thả chuột thì lưu cài đặt.
+            UiCommand::RailWidth { width, commit } => {
+                let view = self.chat_view(&self.snapshot());
+                if let Some(window) = &self.panel_window {
+                    if window.set_rail_logical(f64::from(width)) {
+                        window.relayout(&self.panel, &view);
+                    }
+                }
+                if commit {
+                    self.core.send(Command::SetRailWidth(f64::from(width)));
+                }
+            }
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
             // Bấm phải một mục ở thanh điều hướng: menu chuột phải (Mở, Mở trên trình duyệt, Đánh dấu đã đọc).
@@ -1248,6 +1263,8 @@ impl App {
                             Tab::Projects => self.panel.projects = available,
                             Tab::Procedures => self.panel.procedures = available,
                             Tab::Correspondence => self.panel.correspondence = available,
+                            Tab::Crm => self.panel.crm = available,
+                            Tab::Finance => self.panel.finance = available,
                             _ => self.panel.social = available,
                         }
                         if !available && self.panel.tab == tab {

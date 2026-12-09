@@ -192,6 +192,8 @@ pub enum Command {
     SetNav { order: Vec<Tab>, hidden: Vec<Tab> },
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác".
     SetBubbleAlwaysOnTop(bool),
+    /// Lưu bề rộng thanh điều hướng trái (logic, đã kẹp khoảng) khi người dùng thả chuột.
+    SetRailWidth(f64),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
@@ -309,6 +311,8 @@ pub struct Snapshot {
     pub nav_order: Vec<String>,
     /// Các khu người dùng ẩn khỏi thanh điều hướng (mã khu); luôn còn ít nhất một khu hiện.
     pub nav_hidden: Vec<String>,
+    /// Bề rộng thanh điều hướng trái (logic) đã kẹp khoảng: trang dùng để vẽ thanh đúng cỡ (nhãn ẩn khi hẹp).
+    pub rail_width: f64,
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác" (mặc định bật).
     pub bubble_always_on_top: bool,
     pub now_secs: u64,
@@ -673,6 +677,7 @@ fn snapshot(state: &State) -> Snapshot {
             .collect(),
         nav_order: state.settings.nav().order_keys(),
         nav_hidden: state.settings.nav().hidden_keys(),
+        rail_width: crate::panel::clamp_rail(state.settings.rail_width),
         bubble_always_on_top: state.settings.bubble_always_on_top,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
@@ -1456,6 +1461,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 state.settings.set_nav(&keys(&order), &keys(&hidden));
             }
             Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
+            Command::SetRailWidth(width) => state.settings.rail_width = Some(crate::panel::clamp_rail(Some(width))),
             Command::CheckUpdate => {
                 if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
                     state.update.state = "checking";
