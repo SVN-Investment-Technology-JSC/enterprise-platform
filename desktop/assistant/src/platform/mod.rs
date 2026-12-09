@@ -62,6 +62,9 @@ pub enum Remote {
     Correspondence,
     /// Khu Kinh doanh của khung: cả phân hệ web nhúng `chat::CRM_PAGE`.
     Crm,
+    /// Khu Kho & Tài sản / Bảo trì của khung: `chat::INVENTORY_PAGE`, `MAINTENANCE_PAGE`.
+    Inventory,
+    Maintenance,
     /// Khu Tài chính của khung: cả phân hệ web nhúng `chat::FINANCE_PAGE`.
     Finance,
 }
@@ -69,7 +72,7 @@ pub enum Remote {
 impl Remote {
     /// Khu của khung là TRANG WEB nhúng cùng gốc ERP (không phải trang của app): Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư. Hết phiên thì xin phiên mới như khung chat.
     pub fn is_web_tool(self) -> bool {
-        matches!(self, Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance)
+        matches!(self, Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance)
     }
 }
 

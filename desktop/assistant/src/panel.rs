@@ -67,10 +67,14 @@ pub enum Tab {
     Crm,
     /// Tài chính (trang web nhúng `chat::FINANCE_PAGE`): tổng quan, phiếu thu, phiếu chi, tài khoản, báo cáo theo quyền như web. Chỉ hiện khi người dùng có phân hệ này.
     Finance,
+    /// Kho & Tài sản (trang web nhúng `chat::INVENTORY_PAGE`). Chỉ hiện khi người dùng có phân hệ này.
+    Inventory,
+    /// Bảo trì (trang web nhúng `chat::MAINTENANCE_PAGE`). Chỉ hiện khi người dùng có phân hệ này.
+    Maintenance,
 }
 
 /// Mọi khu theo thứ tự mặc định của thanh điều hướng trái (người dùng đổi được: `crate::nav`). Trợ lý AI LUÔN ở cuối (`crate::nav::resolve` ép lại).
-pub const ALL_TABS: [Tab; 14] = [
+pub const ALL_TABS: [Tab; 16] = [
     Tab::Notification,
     Tab::Internal,
     Tab::Work,
@@ -83,6 +87,8 @@ pub const ALL_TABS: [Tab; 14] = [
     Tab::Correspondence,
     Tab::Crm,
     Tab::Finance,
+    Tab::Inventory,
+    Tab::Maintenance,
     Tab::Social,
     Tab::Assistant,
 ];
@@ -104,6 +110,8 @@ impl Tab {
             "correspondence" => Some(Tab::Correspondence),
             "crm" => Some(Tab::Crm),
             "finance" => Some(Tab::Finance),
+            "inventory" => Some(Tab::Inventory),
+            "maintenance" => Some(Tab::Maintenance),
             _ => None,
         }
     }
@@ -114,18 +122,18 @@ impl Tab {
             Tab::Internal => Some(ChatTab::Internal),
             Tab::Work => Some(ChatTab::Work),
             Tab::Assistant => Some(ChatTab::Assistant),
-            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance => None,
+            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance => None,
         }
     }
 
     /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư.
     pub fn is_tool(self) -> bool {
-        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance)
+        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance)
     }
 
     /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ, Văn thư. Đường dẫn ở `chat::module_page`.
     pub fn is_module(self) -> bool {
-        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Requests)
+        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Requests)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -234,6 +242,9 @@ pub struct Panel {
     pub crm: bool,
     /// Người này có phân hệ Tài chính (script chèn báo): hiện khu "Tài chính".
     pub finance: bool,
+    /// Người này có phân hệ Kho & Tài sản / Bảo trì (script chèn báo).
+    pub inventory: bool,
+    pub maintenance: bool,
 }
 
 impl Default for Panel {
@@ -256,6 +267,8 @@ impl Default for Panel {
             correspondence: false,
             crm: false,
             finance: false,
+            inventory: false,
+            maintenance: false,
         }
     }
 }
@@ -347,6 +360,8 @@ impl Panel {
             Tab::Correspondence => self.correspondence,
             Tab::Crm => self.crm,
             Tab::Finance => self.finance,
+            Tab::Inventory => self.inventory,
+            Tab::Maintenance => self.maintenance,
         }
     }
 
@@ -368,6 +383,8 @@ impl Panel {
             Tab::Correspondence => self.correspondence,
             Tab::Crm => self.crm,
             Tab::Finance => self.finance,
+            Tab::Inventory => self.inventory,
+            Tab::Maintenance => self.maintenance,
             _ => false,
         };
         allowed && !self.settings_open && !self.modal && *chat == ChatView::Ready
@@ -447,6 +464,8 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 "correspondence": panel.correspondence,
                 "crm": panel.crm,
                 "finance": panel.finance,
+                "inventory": panel.inventory,
+                "maintenance": panel.maintenance,
                 "version": version,
             }),
         );
@@ -531,7 +550,7 @@ mod tests {
     #[test]
     fn khu_du_an_quy_trinh_mang_noi_bo_hien_theo_quyen_va_la_khu_web() {
         let mut panel = Panel::default();
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Requests] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Requests] {
             assert!(tab.is_tool() && tab.is_module() && tab.chat().is_none(), "{tab:?}");
             let effect = panel.handle(PanelEvent::SelectTab(tab));
             assert_eq!(effect.need_tool, Some(tab), "{tab:?}: cần tạo WebView khu");
@@ -550,7 +569,7 @@ mod tests {
         panel.finance = true;
         let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
         assert_eq!((&value["panel"]["projects"], &value["panel"]["procedures"], &value["panel"]["social"], &value["panel"]["correspondence"], &value["panel"]["crm"], &value["panel"]["finance"]), (&true.into(), &true.into(), &true.into(), &true.into(), &true.into(), &true.into()));
-        for key in ["projects", "procedures", "social", "correspondence", "crm", "finance"] {
+        for key in ["projects", "procedures", "social", "correspondence", "crm", "finance", "inventory", "maintenance"] {
             assert!(Tab::parse(key).is_some_and(|tab| tab.is_module()), "{key}");
         }
         assert!(!Tab::Calendar.is_module() && !Tab::Assistant.is_module());

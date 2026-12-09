@@ -68,6 +68,8 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Correspondence => "Văn thư",
         Tab::Crm => "Kinh doanh",
         Tab::Finance => "Tài chính",
+        Tab::Inventory => "Kho & Tài sản",
+        Tab::Maintenance => "Bảo trì",
     }
 }
 
@@ -88,6 +90,8 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Correspondence => "/modules/correspondence",
         Tab::Crm => "/modules/crm",
         Tab::Finance => "/modules/finance",
+        Tab::Inventory => "/modules/inventory",
+        Tab::Maintenance => "/modules/maintenance",
     }
 }
 
@@ -126,6 +130,8 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Correspondence => "stamp",
         Tab::Crm => "handshake",
         Tab::Finance => "landmark",
+        Tab::Inventory => "package",
+        Tab::Maintenance => "wrench",
     }
 }
 

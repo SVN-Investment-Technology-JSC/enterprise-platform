@@ -26,7 +26,7 @@
   var last = {};
   // Vị trí icon của web mà thanh điều hướng dùng (khớp `brand_icons::SLOTS` của app).
   var BRAND_SLOTS = ['header.notifications', 'module.chat', 'module.workspace', 'module.procedure', 'module.calendar', 'module.hrm', 'module.shared',
-    'module.correspondence', 'module.crm', 'module.finance', 'module.social', 'module.assistant', 'nav.settings'];
+    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.social', 'module.assistant', 'nav.settings'];
   var brandKey = null;
   function report(type, available) {
     if (last[type] === available) return;
@@ -55,6 +55,8 @@
       report('correspondence', has('correspondence'));
       report('crm', has('crm'));
       report('finance', has('finance'));
+      report('inventory', has('inventory'));
+      report('maintenance', has('maintenance'));
     }).catch(fail);
     // Lịch biểu là ứng dụng lõi (không nằm trong danh mục phân hệ): hiện khi người này là quản trị tenant hoặc có một quyền `core.calendar.*`
     // (mọi quyền lịch đều kéo theo quyền xem lịch). Cùng nguồn với web: `permissions` của `/api/auth/v1/me`.

@@ -90,6 +90,13 @@
   .navrow svg.bi { width: 20px; height: 20px; }
   /* Đã gọn mà còn dư chỗ: giãn đều các khu thay vì dồn lên trên để trống một khoảng lớn (chỉ khi không phải cuộn). */
   .rail.spread .rail-items { flex: 1 1 auto; justify-content: space-evenly; }
+  .rail.spread .rail-spacer { flex: 0 0 4px; }
+  /* Mức gọn thứ hai (nhiều khu, cửa sổ mặc định): icon và nhãn nhỏ hơn nữa nhưng vẫn giữ nhãn. */
+  .rail.tighter .rail-logo { width: 24px; height: 24px; margin: 0 0 1px; }
+  .rail.tighter .nav { padding: 2px 0 1px; gap: 0; }
+  .rail.tighter .nav svg.i, .rail.tighter .nav svg.bi { width: 17px; height: 17px; }
+  .rail.tighter .nav .lbl { font-size: 9.5px; line-height: 1.15; }
+  .rail.tighter .nav .count { top: -1px; }
   /* Khung thấp (mặc định 640): thu khoảng cách để đủ 11 khu mà ít phải cuộn. */
   @media (max-height: 720px) { .nav { padding: 3px 0 2px; gap: 1px; } .nav svg.i { width: 18px; height: 18px; } .rail-logo { width: 32px; height: 32px; margin-bottom: 2px; } .rail-items { gap: 0; } .rail { padding-top: 4px; padding-bottom: 4px; } }
   .rail-dock { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 5px; flex: none; }
@@ -426,7 +433,7 @@
     { id: 'internal', full: 'Chat nội bộ', short: 'Nội bộ', category: 'chat', icon: 'chat' },
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
     // Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Mạng nội bộ, Văn thư: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.projects` /
-    // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `correspondence` / `crm` / `finance` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
+    // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `correspondence` / `crm` / `finance` / `inventory` / `maintenance` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
     // "Menu bên trái" (`state.navOrder` / `state.navHidden`, xem `navList`).
     { id: 'projects', full: 'Dự án', short: 'Dự án', category: null, icon: 'folderKanban', flag: 'projects', detach: true },
     { id: 'procedures', full: 'Quy trình', short: 'Quy trình', category: null, icon: 'workflow', flag: 'procedures', detach: true },
@@ -437,6 +444,8 @@
     { id: 'correspondence', full: 'Văn thư', short: 'Văn thư', category: null, icon: 'stamp', flag: 'correspondence', detach: true },
     { id: 'crm', full: 'Kinh doanh', short: 'Kinh doanh', category: null, icon: 'handshake', flag: 'crm', detach: true },
     { id: 'finance', full: 'Tài chính', short: 'Tài chính', category: null, icon: 'landmark', flag: 'finance', detach: true },
+    { id: 'inventory', full: 'Kho & Tài sản', short: 'Kho', category: null, icon: 'package', flag: 'inventory', detach: true },
+    { id: 'maintenance', full: 'Bảo trì', short: 'Bảo trì', category: null, icon: 'wrench', flag: 'maintenance', detach: true },
     { id: 'social', full: 'Mạng nội bộ', short: 'Bảng tin', category: null, icon: 'newspaper', flag: 'social', detach: true },
     { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot', flag: 'assistant' }
   ];
@@ -694,7 +703,40 @@
   // App gửi `state.brandIcons` (đã lọc ở `brand_icons.rs`); ở đây dựng lại bằng createElementNS với danh sách thẻ/thuộc tính cho phép (không chèn HTML).
   var BRAND_SLOT_OF = { notification: 'header.notifications', internal: 'module.chat', projects: 'module.workspace', procedures: 'module.procedure',
     calendar: 'module.calendar', requests: 'module.hrm', documents: 'module.shared', correspondence: 'module.correspondence', crm: 'module.crm',
-    finance: 'module.finance', social: 'module.social', assistant: 'module.assistant', settings: 'nav.settings' };
+    finance: 'module.finance', inventory: 'module.inventory', maintenance: 'module.maintenance', social: 'module.social', assistant: 'module.assistant', settings: 'nav.settings',
+    work: 'assistant.work-chat', meetings: 'assistant.meetings' };
+  // Web chưa có vị trí icon cho "Trao đổi công việc" và "Họp": icon cùng khuôn Brand Studio (ô 24, nền #e1f2fa viền #c6e5f5, hình chính #0b86e3,
+  // phụ #9dd0f0, nhấn cam #f59a3a, chi tiết trắng). Chỉ dùng khi đã có bộ icon của web (để cả thanh cùng một kiểu); không thì icon nét mảnh.
+  var TILE = { tag: 'rect', attrs: { x: '0.321', y: '0.321', width: '23.357', height: '23.357', rx: '6.536', fill: '#e1f2fa' } };
+  var ROOT = { fill: 'none', stroke: '#c6e5f5', 'stroke-width': '0.643', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter' };
+  var BUILTIN_BRAND = {
+    // Cặp công tác + bong bóng trò chuyện cam.
+    'assistant.work-chat': { key: 'builtin-work-1', viewBox: '0 0 24 24', rootAttrs: ROOT, defs: [], children: [
+      TILE,
+      { tag: 'rect', attrs: { x: '9.268', y: '6.308', width: '4.553', height: '3.188', rx: '0.911', fill: 'none', stroke: '#0b86e3', 'stroke-width': '1.138' } },
+      { tag: 'rect', attrs: { x: '5.853', y: '8.813', width: '11.383', height: '7.969', rx: '1.821', fill: '#0b86e3', stroke: 'none' } },
+      { tag: 'rect', attrs: { x: '5.853', y: '11.772', width: '11.383', height: '0.683', fill: '#9dd0f0', stroke: 'none' } },
+      { tag: 'rect', attrs: { x: '10.861', y: '11.317', width: '1.366', height: '1.594', rx: '0.342', fill: '#ffffff', stroke: 'none' } },
+      { tag: 'path', attrs: { d: 'M 14.732 14.049 L 19.284 14.049 C 19.913 14.049 20.423 14.559 20.423 15.188 L 20.423 17.692 C 20.423 18.321 19.913 18.83 19.284 18.83 L 17.009 18.83 L 15.415 20.196 L 15.643 18.83 C 15.014 18.83 14.504 18.321 14.504 17.692 L 14.504 15.188 C 14.504 14.559 14.732 14.049 14.732 14.049 Z', fill: '#f59a3a', stroke: '#e1f2fa', 'stroke-width': '0.683' } },
+      { tag: 'circle', attrs: { cx: '16.098', cy: '16.44', r: '0.569', fill: '#ffffff', stroke: 'none' } },
+      { tag: 'circle', attrs: { cx: '17.464', cy: '16.44', r: '0.569', fill: '#ffffff', stroke: 'none' } },
+      { tag: 'circle', attrs: { cx: '18.83', cy: '16.44', r: '0.569', fill: '#ffffff', stroke: 'none' } }
+    ] },
+    // Máy quay + ống kính, chấm ghi hình cam.
+    'assistant.meetings': { key: 'builtin-meet-1', viewBox: '0 0 24 24', rootAttrs: ROOT, defs: [], children: [
+      TILE,
+      { tag: 'rect', attrs: { x: '5.625', y: '7.902', width: '9.335', height: '8.196', rx: '1.821', fill: '#0b86e3', stroke: 'none' } },
+      { tag: 'path', attrs: { d: 'M 15.643 11.089 L 18.147 9.268 C 18.523 8.995 19.057 9.264 19.057 9.729 L 19.057 14.271 C 19.057 14.736 18.523 15.005 18.147 14.732 L 15.643 12.911 Z', fill: '#9dd0f0', stroke: 'none' } },
+      { tag: 'circle', attrs: { cx: '8.357', cy: '10.406', r: '0.911', fill: '#f59a3a', stroke: 'none' } },
+      { tag: 'rect', attrs: { x: '7.674', y: '13.138', width: '5.236', height: '0.911', rx: '0.455', fill: '#ffffff', stroke: 'none' } }
+    ] }
+  };
+  function brandModel(slot) {
+    var web = slot && state && state.brandIcons && state.brandIcons[slot];
+    if (web) return web;
+    var hasWeb = !!(state && state.brandIcons && Object.keys(state.brandIcons).length);
+    return hasWeb && BUILTIN_BRAND[slot] ? BUILTIN_BRAND[slot] : null;
+  }
   var SVG_NS = 'http://www.w3.org/2000/svg', XLINK_NS = 'http://www.w3.org/1999/xlink';
   var SVG_TAGS = { path: 1, rect: 1, ellipse: 1, circle: 1, g: 1, symbol: 1, defs: 1, linearGradient: 1, radialGradient: 1, stop: 1, mask: 1 };
   function safeSvgAttr(name, value) {
@@ -721,7 +763,7 @@
   }
   var brandSeq = 0;
   function brandIcon(slot) {
-    var icon = state && state.brandIcons && state.brandIcons[slot];
+    var icon = brandModel(slot);
     if (!icon || !Array.isArray(icon.children) || !icon.children.length) return null;
     var prefix = 'bi' + (++brandSeq) + '-';
     var svg = document.createElementNS(SVG_NS, 'svg');
@@ -736,7 +778,7 @@
     icon.children.forEach(function (n) { var c = svgNode(n, prefix); if (c) svg.appendChild(c); });
     return svg;
   }
-  function brandKey(slot) { var icon = slot && state && state.brandIcons && state.brandIcons[slot]; return icon ? String(icon.key || 'x') : ''; }
+  function brandKey(slot) { var icon = brandModel(slot); return icon ? String(icon.key || 'x') : ''; }
   /** Đặt icon cho một chỗ (nút khu, Cài đặt): icon web nếu có, không thì icon sẵn có (`fallbackHtml`). Chỉ vẽ lại khi icon đổi. */
   function setTabIcon(host, slot, fallbackHtml) {
     var key = brandKey(slot);
@@ -756,10 +798,12 @@
     if (!rail || !box || MODE !== 'rail') return;
     rail.classList.toggle('narrow', railWidth < 70);
     rail.classList.toggle('wide', railWidth >= 96);
-    rail.classList.remove('tight', 'icons', 'spread');
+    rail.classList.remove('tight', 'tighter', 'icons', 'spread');
     if (box.scrollHeight > box.clientHeight + 1) rail.classList.add('tight');
-    if (box.scrollHeight > box.clientHeight + 1) rail.classList.add('icons');
-    if (rail.classList.contains('tight') && box.scrollHeight <= box.clientHeight + 1) rail.classList.add('spread');
+    // Thanh hẹp đã chỉ còn biểu tượng: bỏ qua mức `tighter` (chỉ để giữ nhãn), tránh nút quá nhỏ khó bấm.
+    if (railWidth >= 70 && box.scrollHeight > box.clientHeight + 1) rail.classList.add('tighter');
+    if (box.scrollHeight > box.clientHeight + 1) { rail.classList.remove('tighter'); rail.classList.add('icons'); }
+    if (rail.classList.contains('tight') && !rail.classList.contains('icons') && box.scrollHeight <= box.clientHeight + 1) rail.classList.add('spread');
     syncRailMore();
   }
   function applyRailWidth(w) {
@@ -1811,8 +1855,8 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true, projects: true, procedures: true, social: true, correspondence: true, crm: true, finance: true },
-      navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'correspondence', 'crm', 'finance', 'social', 'assistant'], navHidden: [],
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true, projects: true, procedures: true, social: true, correspondence: true, crm: true, finance: true, inventory: true, maintenance: true },
+      navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'correspondence', 'crm', 'finance', 'inventory', 'maintenance', 'social', 'assistant'], navHidden: [],
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },

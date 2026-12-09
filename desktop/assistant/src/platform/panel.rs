@@ -52,7 +52,9 @@ pub struct PanelWindow {
     corr: Option<WebView>,
     crm: Option<WebView>,
     fin: Option<WebView>,
-    /// Bit i (thứ tự `docs, meet, cal, req, proj, procs, soc, corr, crm, fin`) = khu i đang ở mức bộ nhớ thấp (đang ẩn). Chỉ đổi mức khi trạng thái đổi, không gọi mỗi lần dàn lại.
+    inv: Option<WebView>,
+    mnt: Option<WebView>,
+    /// Bit i (thứ tự `docs, meet, cal, req, proj, procs, soc, corr, crm, fin, inv, mnt`) = khu i đang ở mức bộ nhớ thấp (đang ẩn). Chỉ đổi mức khi trạng thái đổi, không gọi mỗi lần dàn lại.
     low_mask: std::cell::Cell<u16>,
     pub case_deadline: Option<Instant>,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
@@ -109,6 +111,8 @@ impl PanelWindow {
             corr: None,
             crm: None,
             fin: None,
+            inv: None,
+            mnt: None,
             low_mask: std::cell::Cell::new(0),
             case_deadline: None,
             chat_ready: false, pending_open: None,
@@ -224,7 +228,7 @@ impl PanelWindow {
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, false);
         }
-        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin].into_iter().flatten() {
+        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin, &self.inv, &self.mnt].into_iter().flatten() {
             webview::set_hidden(view, false);
         }
         // Mọi khu vừa về mức bình thường; lần dàn lại ngay sau đó hạ lại mức thấp cho khu không được chọn.
@@ -244,7 +248,7 @@ impl PanelWindow {
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, true);
         }
-        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin].into_iter().flatten() {
+        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin, &self.inv, &self.mnt].into_iter().flatten() {
             webview::set_hidden(view, true);
         }
         self.low_mask.set(u16::MAX);
@@ -291,10 +295,12 @@ impl PanelWindow {
         let corr_shown = shown_tool(Tab::Correspondence, &self.corr);
         let crm_shown = shown_tool(Tab::Crm, &self.crm);
         let fin_shown = shown_tool(Tab::Finance, &self.fin);
+        let inv_shown = shown_tool(Tab::Inventory, &self.inv);
+        let mnt_shown = shown_tool(Tab::Maintenance, &self.mnt);
         let scale = self.window.scale_factor();
         // Cửa sổ làm việc lớn: trang xử lý đang hiện và cửa sổ đủ rộng → cột danh sách cạnh trang (mục 4c).
         self.side_w.set(side_width(self.size().0, scale, case_shown));
-        let l = layout_with_rail(self.size(), scale, self.inset(), chat_shown || case_shown || docs_shown || meet_shown || cal_shown || req_shown || proj_shown || procs_shown || soc_shown || corr_shown || crm_shown || fin_shown, self.side_w.get(), self.rail_logical.get());
+        let l = layout_with_rail(self.size(), scale, self.inset(), chat_shown || case_shown || docs_shown || meet_shown || cal_shown || req_shown || proj_shown || procs_shown || soc_shown || corr_shown || crm_shown || fin_shown || inv_shown || mnt_shown, self.side_w.get(), self.rail_logical.get());
         let _ = self.rail.set_bounds(webview::bounds(l.rail));
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
         for (index, (view, shown)) in [
@@ -310,6 +316,8 @@ impl PanelWindow {
             (&self.corr, corr_shown),
             (&self.crm, crm_shown),
             (&self.fin, fin_shown),
+            (&self.inv, inv_shown),
+            (&self.mnt, mnt_shown),
         ]
         .into_iter()
         .enumerate()
@@ -465,6 +473,8 @@ impl PanelWindow {
         self.corr = None;
         self.crm = None;
         self.fin = None;
+        self.inv = None;
+        self.mnt = None;
     }
 
     /// Trang chat báo sẵn sàng/đã đăng nhập: gửi đoạn đang chờ mở.
@@ -506,6 +516,8 @@ impl PanelWindow {
             Tab::Correspondence => self.corr.as_ref(),
             Tab::Crm => self.crm.as_ref(),
             Tab::Finance => self.fin.as_ref(),
+            Tab::Inventory => self.inv.as_ref(),
+            Tab::Maintenance => self.mnt.as_ref(),
             _ => None,
         }
     }
@@ -524,6 +536,8 @@ impl PanelWindow {
             Tab::Social => (Remote::Social, erp_assistant::chat::SOCIAL_PAGE),
             Tab::Correspondence => (Remote::Correspondence, erp_assistant::chat::CORRESPONDENCE_PAGE),
             Tab::Crm => (Remote::Crm, erp_assistant::chat::CRM_PAGE),
+            Tab::Inventory => (Remote::Inventory, erp_assistant::chat::INVENTORY_PAGE),
+            Tab::Maintenance => (Remote::Maintenance, erp_assistant::chat::MAINTENANCE_PAGE),
             Tab::Finance => (Remote::Finance, erp_assistant::chat::FINANCE_PAGE),
             _ => return false,
         };
@@ -553,6 +567,8 @@ impl PanelWindow {
                     Tab::Correspondence => self.corr = Some(view),
                     Tab::Crm => self.crm = Some(view),
                     Tab::Finance => self.fin = Some(view),
+                    Tab::Inventory => self.inv = Some(view),
+                    Tab::Maintenance => self.mnt = Some(view),
                     _ => self.req = Some(view),
                 }
                 true
@@ -581,6 +597,8 @@ impl PanelWindow {
             Remote::Correspondence => self.corr.as_ref(),
             Remote::Crm => self.crm.as_ref(),
             Remote::Finance => self.fin.as_ref(),
+            Remote::Inventory => self.inv.as_ref(),
+            Remote::Maintenance => self.mnt.as_ref(),
             _ => None,
         }
     }
@@ -596,6 +614,8 @@ impl PanelWindow {
             (&self.corr, erp_assistant::chat::CORRESPONDENCE_PAGE),
             (&self.crm, erp_assistant::chat::CRM_PAGE),
             (&self.fin, erp_assistant::chat::FINANCE_PAGE),
+            (&self.inv, erp_assistant::chat::INVENTORY_PAGE),
+            (&self.mnt, erp_assistant::chat::MAINTENANCE_PAGE),
         ] {
             let (Some(view), Some(url)) = (view, erp_assistant::workwin::page_url(&self.base, path)) else { continue };
             if let Err(error) = view.load_url(&url) {

@@ -86,6 +86,8 @@ pub fn tab_key(tab: crate::panel::Tab) -> &'static str {
         Tab::Correspondence => "correspondence",
         Tab::Crm => "crm",
         Tab::Finance => "finance",
+        Tab::Inventory => "inventory",
+        Tab::Maintenance => "maintenance",
     }
 }
 
@@ -292,10 +294,10 @@ mod tests {
         assert!(old.nav_order.is_empty() && old.nav_hidden.is_empty());
         assert_eq!(old.nav().order, crate::panel::ALL_TABS.to_vec());
         assert!(old.nav().hidden.is_empty());
-        // Người dùng đưa Tài liệu lên đầu, ẩn Trợ lý AI và một mã rác: lưu đã làm sạch (đủ mười bốn khu), đọc lại đúng.
+        // Người dùng đưa Tài liệu lên đầu, ẩn Trợ lý AI và một mã rác: lưu đã làm sạch (đủ mười sáu khu), đọc lại đúng.
         let mut settings = Settings::default();
         settings.set_nav(&["documents".to_owned(), "bogus".to_owned(), "internal".to_owned()], &["assistant".to_owned(), "nope".to_owned()]);
-        assert_eq!(settings.nav_order.len(), 14);
+        assert_eq!(settings.nav_order.len(), 16);
         assert_eq!(settings.nav_order[0], "documents");
         assert_eq!(settings.nav_hidden, vec!["assistant".to_owned()]);
         settings.save(&path).unwrap();

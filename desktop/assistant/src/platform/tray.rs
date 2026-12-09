@@ -226,7 +226,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance => DragPeer::Chat,
     }
 }
 
@@ -1001,6 +1001,8 @@ impl App {
                     Tab::Correspondence if self.panel.correspondence => erp_assistant::chat::module_page(tab),
                     Tab::Crm if self.panel.crm => erp_assistant::chat::module_page(tab),
                     Tab::Finance if self.panel.finance => erp_assistant::chat::module_page(tab),
+                    Tab::Inventory if self.panel.inventory => erp_assistant::chat::module_page(tab),
+                    Tab::Maintenance if self.panel.maintenance => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1270,6 +1272,8 @@ impl App {
                             Tab::Correspondence => self.panel.correspondence = available,
                             Tab::Crm => self.panel.crm = available,
                             Tab::Finance => self.panel.finance = available,
+                            Tab::Inventory => self.panel.inventory = available,
+                            Tab::Maintenance => self.panel.maintenance = available,
                             _ => self.panel.social = available,
                         }
                         if !available && self.panel.tab == tab {

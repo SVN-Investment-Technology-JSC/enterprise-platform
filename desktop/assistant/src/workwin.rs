@@ -64,6 +64,8 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
             crate::panel::Tab::Procedures => ("Quy trình", "Hồ sơ & Quy trình"),
             crate::panel::Tab::Correspondence => ("Văn thư", "Công văn đến & đi"),
             crate::panel::Tab::Crm => ("Kinh doanh", "Khách hàng & Bán hàng"),
+            crate::panel::Tab::Inventory => ("Kho & Tài sản", "Tồn kho, tài sản & cấp phát"),
+            crate::panel::Tab::Maintenance => ("Bảo trì", "Kế hoạch & lịch sử bảo trì"),
             crate::panel::Tab::Finance => ("Tài chính", "Phiếu thu, phiếu chi & báo cáo"),
             crate::panel::Tab::Requests => ("Nhân sự", "Nhân sự & Công"),
             _ => ("Mạng nội bộ", "Bảng tin & Nhóm"),
