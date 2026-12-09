@@ -43,7 +43,7 @@ export async function fetchWorkDocument(documentId: string): Promise<{ file: Fet
 /**
  * Chuyển tiếp một tin của trao đổi công việc/dự án sang chat nội bộ KÈM TỆP. Tệp là tài liệu của Workspace nằm ở kho riêng nên chat
  * nội bộ không đọc trực tiếp được (hai module không phụ thuộc nhau): trình duyệt tải tệp về một lần rồi tải lên từng cuộc đích bằng
- * luồng đính kèm của chat nội bộ, giống như người dùng tự đính kèm lại. Tệp nào không chuyển được (quá 25 MB của chat nội bộ, đã xoá,
+ * luồng đính kèm của chat nội bộ, giống như người dùng tự đính kèm lại. Tệp nào không chuyển được (quá 100 MB của chat nội bộ, đã xoá,
  * không còn quyền xem, loại không nhận) thì bỏ qua và trả tên để báo; phần chữ và các tệp còn lại vẫn được chuyển.
  */
 export async function forwardWorkMessage(input: WorkForwardInput): Promise<WorkForwardResult> {
