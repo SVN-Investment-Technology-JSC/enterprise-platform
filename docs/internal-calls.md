@@ -61,9 +61,20 @@ realtime-api (quyết ai được mời / ai bận)
 - **Gói tin** (`firebaseCallMulticastMessage` trong `packages/platform/chat/src/lib/fcm-dispatcher.ts`):
   - **Android: DATA-ONLY** (không có khối `notification`), `priority: high`, `ttl` = thời gian chuông còn lại (không quá `ringTimeoutMs`; huỷ chuông 60 giây), `collapseKey = call:<callId>`
     (gói huỷ đè lên gói đổ chuông còn kẹt ở máy offline). App tắt hẳn vẫn chạy bộ xử lý nền FCM và tự dựng màn hình/thông báo cuộc gọi toàn màn hình.
-  - **iOS** (chưa có CallKit/PushKit): đổ chuông bằng gói **alert** (tiêu đề "<tên> đang gọi", nội dung "Cuộc gọi thoại|video" kèm " · <tên nhóm>" nếu là nhóm), `sound: default`,
+  - **iOS khi chưa có token VoIP** (app cũ hoặc chưa cấu hình APNs): đổ chuông bằng gói **alert** (tiêu đề "<tên> đang gọi", nội dung "Cuộc gọi thoại|video" kèm " · <tên nhóm>" nếu là nhóm), `sound: default`,
     `apns-priority: 10`, `apns-push-type: alert`, `apns-expiration` = hạn chuông, `apns-collapse-id = call:<callId>`, `thread-id = callId`, `interruption-level: time-sensitive`, kèm cùng khối data.
     Huỷ chuông trên iOS là gói nền (`content-available`, `apns-priority: 5`) để app dọn thông báo theo `thread-id`.
+- **iPhone tắt hẳn app: APNs VoIP (PushKit + CallKit)** (`packages/platform/chat/src/lib/apns-voip.ts`). Thiết bị iOS đăng ký thêm `voipToken` (chuỗi hex PushKit) và `apnsSandbox`
+  (bản Debug Xcode) ở `POST /api/platform/v1/push/devices`, lưu cùng dòng thiết bị (`core_schema.fcm_device_tokens.voip_token`, `apns_sandbox`; migration `0039-fcm-voip-token`).
+  - Chỉ `call.incoming` đi VoIP: HTTP/2 tới `api.push.apple.com` (hoặc `api.sandbox.push.apple.com` nếu `apnsSandbox`), `apns-push-type: voip`, `apns-topic: <bundle>.voip`,
+    `apns-priority: 10`, `apns-expiration` = hạn chuông, JWT ES256 ký bằng khoá `.p8` (cache 50 phút). Gói JSON: `type, callId, conversationId, media, fromUserId, fromName, groupName,
+    participantCount (số), ringTimeoutMs (số), expiresAt (ISO UTC), deepLink`.
+  - **`call.cancelled` KHÔNG BAO GIỜ đi VoIP** (Apple thu hồi token nếu nhận VoIP mà app không bật CallKit ngay): vẫn là gói nền của FCM như trên.
+  - Máy đã đổ chuông bằng VoIP thì KHÔNG gửi thêm gói alert của FCM (tránh đổ chuông hai lần). VoIP lỗi tạm thì máy đó rơi về gói FCM; APNs báo token hỏng
+    (410 / `Unregistered` / `BadDeviceToken`) thì bỏ `voip_token` (giữ token FCM). Đăng xuất (`DELETE /push/devices`) xoá cả dòng nên token VoIP đi theo.
+  - Biến môi trường ở worker (Coolify): `APNS_AUTH_KEY` (nội dung PEM của `AuthKey_<KeyID>.p8`, cho phép `\n`) hoặc `APNS_AUTH_KEY_PATH`; tuỳ chọn `APNS_KEY_ID` (mặc định `SV9942D4MG`),
+    `APNS_TEAM_ID` (mặc định `W689RPSPTX`), `APNS_VOIP_TOPIC` (mặc định `com.savina.enterprise.platform.voip`). Chưa đặt khoá thì bỏ qua êm (log cảnh báo một lần) và iPhone vẫn nhận gói FCM.
+    KHÔNG commit khoá `.p8`.
 - **Hợp đồng data (mọi giá trị là chuỗi, theo FCM).** Đổ chuông:
 
   | Khoá | Ý nghĩa |

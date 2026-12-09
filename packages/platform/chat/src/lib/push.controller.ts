@@ -2,6 +2,7 @@ import {
   isAllowedPushEndpoint,
   isFcmPlatform,
   isValidFcmToken,
+  isValidVoipToken,
   type DeleteFcmDeviceRequest,
   type DeletePushSubscriptionRequest,
   type FcmPushStatus,
@@ -116,6 +117,16 @@ export class PushController implements OnModuleInit {
     }
     const deviceId = optionalDeviceId(body?.deviceId);
     const userAgent = (request.get('user-agent') ?? '').slice(0, 300) || null;
+    // Token VoIP chỉ có nghĩa với iOS; thiếu thì bản app cũ (không đổ chuông khi tắt app qua APNs).
+    let voipToken: string | null = null;
+    if (body?.voipToken !== undefined && body.voipToken !== null && body.voipToken !== '') {
+      if (body.platform !== 'ios') throw new BadRequestException('Token VoIP chỉ dùng cho thiết bị iOS.');
+      if (!isValidVoipToken(body.voipToken)) throw new BadRequestException('Token VoIP không hợp lệ.');
+      voipToken = body.voipToken.toLowerCase();
+    }
+    if (body?.apnsSandbox !== undefined && typeof body.apnsSandbox !== 'boolean') {
+      throw new BadRequestException('apnsSandbox phải là true hoặc false.');
+    }
     await this.access.transaction(principal.tenantId, (db) =>
       saveFcmDeviceToken(db, {
         userId: principal.userId,
@@ -124,6 +135,8 @@ export class PushController implements OnModuleInit {
         platform: body.platform,
         deviceId,
         userAgent,
+        voipToken,
+        apnsSandbox: body?.apnsSandbox === true,
       }),
     );
   }

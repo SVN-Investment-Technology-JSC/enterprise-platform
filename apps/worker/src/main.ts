@@ -110,6 +110,7 @@ import {
   parseCallEndedPayload,
   recordCallMessage,
   FcmPushDispatcher,
+  apnsVoipSenderFromEnv,
   firebaseAdminSender,
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
@@ -226,7 +227,8 @@ const crmConsumer = new RabbitMqConsumer(
 const CHAT_PUSH_QUEUE = 'core.chat.push.v1';
 const FCM_PUSH_QUEUE = 'core.fcm.push.v1';
 const chatPush = new ChatPushDispatcher(webPushSender());
-const fcmPush = new FcmPushDispatcher(firebaseAdminSender());
+// APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
+const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
 // không qua IdempotentInbox (gói trùng vô hại vì app chống trùng theo callId; không giữ giao dịch DB trong lúc gọi FCM).
 const CALL_PUSH_QUEUE = 'core.call.push.v1';

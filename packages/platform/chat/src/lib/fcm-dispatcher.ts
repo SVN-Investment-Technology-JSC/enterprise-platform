@@ -18,8 +18,10 @@ import {
   parseCallIncomingPayload,
   type FcmCallMessagePayload,
 } from './call-push-payload.js';
+import type { ApnsVoipSender } from './apns-voip.js';
 import { isCallPushEnabled, logFcmBootStatus } from './fcm-config.js';
 import {
+  clearVoipTokens,
   fcmTableReady,
   fcmTokensOf,
   markFcmFailed,
@@ -289,7 +291,12 @@ function parseNotificationRecord(value: unknown): {
 export class FcmPushDispatcher {
   constructor(
     private readonly sender: FcmMulticastSender | null,
-    private readonly options: { readonly callPushEnabled?: boolean; readonly now?: () => number } = {},
+    private readonly options: {
+      readonly callPushEnabled?: boolean;
+      readonly now?: () => number;
+      /** APNs VoIP (iPhone tắt hẳn app). Không có thì cuộc gọi iOS đi bằng gói alert của FCM như trước. */
+      readonly voip?: ApnsVoipSender | null;
+    } = {},
   ) {}
 
   /**
@@ -299,7 +306,8 @@ export class FcmPushDispatcher {
   async handleCallIncoming(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
     const sender = this.sender;
-    if (!sender?.sendCallEachForMulticast || !this.callPushEnabled()) return none;
+    const voip = this.options.voip ?? null;
+    if ((!sender?.sendCallEachForMulticast && !voip) || !this.callPushEnabled()) return none;
     const payload = parseCallIncomingPayload(raw);
     if (!payload) return none;
     const remainingMs = callRingRemainingMs(payload, this.now());
@@ -315,7 +323,22 @@ export class FcmPushDispatcher {
       // Tra tên mất thời gian: tính lại thời gian chuông còn lại để gói không sống quá hạn.
       const left = callRingRemainingMs(payload, this.now());
       if (left <= 0) return none;
-      return await this.dispatchCall(db, devices, callIncomingMessage(payload, { fromName, groupName }, left));
+      const message = callIncomingMessage(payload, { fromName, groupName }, left);
+      // iPhone có token VoIP: đổ chuông bằng APNs VoIP (CallKit) và KHÔNG gửi thêm gói alert của FCM cho máy đó (tránh đổ chuông hai lần).
+      // VoIP lỗi (không nối được, token hỏng) thì máy đó rơi về gói FCM để cuộc gọi vẫn tới.
+      const voipDevices = voip ? devices.filter((device) => device.platform === 'ios' && Boolean(device.voipToken)) : [];
+      const viaVoip = new Set<string>();
+      const outcome: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+      if (voip && voipDevices.length > 0) {
+        const voipOutcome = await this.dispatchVoip(db, voip, voipDevices, message, viaVoip);
+        outcome.sent += voipOutcome.sent;
+      }
+      const fcmDevices = devices.filter((device) => !viaVoip.has(device.id));
+      if (fcmDevices.length > 0 && sender?.sendCallEachForMulticast) {
+        const fcm = await this.dispatchCall(db, fcmDevices, message);
+        return { sent: outcome.sent + fcm.sent, removed: fcm.removed, failed: fcm.failed };
+      }
+      return outcome;
     } catch {
       return { sent: 0, removed: 0, failed: payload.recipientUserIds.length };
     }
@@ -365,6 +388,38 @@ export class FcmPushDispatcher {
     } catch {
       return { sent: 0, removed: 0, failed: recipients.length };
     }
+  }
+
+  /**
+   * Gửi APNs VoIP cho các máy iOS có token VoIP. Máy nhận được (APNs trả 200) ghi vào `viaVoip`; token bị APNs báo hỏng thì bỏ token VoIP
+   * (giữ dòng và token FCM). Không ném lỗi: ghi trạng thái là việc phụ.
+   */
+  private async dispatchVoip(
+    db: ChatDb,
+    voip: ApnsVoipSender,
+    devices: readonly FcmDeviceTokenRecord[],
+    message: FcmCallMessagePayload,
+    viaVoip: Set<string>,
+  ): Promise<DispatchOutcome> {
+    let results: Awaited<ReturnType<ApnsVoipSender['sendIncoming']>>;
+    try {
+      results = await voip.sendIncoming(
+        devices.map((device) => ({ id: device.id, voipToken: device.voipToken as string, sandbox: device.apnsSandbox === true })),
+        message,
+      );
+    } catch {
+      return { sent: 0, removed: 0, failed: devices.length };
+    }
+    const sent: string[] = [];
+    const invalid: string[] = [];
+    for (const result of results) {
+      if (result.success) {
+        sent.push(result.id);
+        viaVoip.add(result.id);
+      } else if (result.invalidToken) invalid.push(result.id);
+    }
+    await Promise.allSettled([markFcmSent(db, sent), clearVoipTokens(db, invalid)]);
+    return { sent: sent.length, removed: 0, failed: results.length - sent.length };
   }
 
   private callPushEnabled(): boolean {

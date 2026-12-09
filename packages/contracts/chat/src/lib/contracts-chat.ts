@@ -676,10 +676,21 @@ export function isValidFcmToken(token: unknown): token is string {
   return typeof token === 'string' && FCM_TOKEN_PATTERN.test(token);
 }
 
+/** Token VoIP của iOS (PushKit): chuỗi hex (thường 64 ký tự), riêng với token FCM. */
+const VOIP_TOKEN_PATTERN = /^[0-9a-fA-F]{32,512}$/;
+
+export function isValidVoipToken(token: unknown): token is string {
+  return typeof token === 'string' && VOIP_TOKEN_PATTERN.test(token);
+}
+
 export interface RegisterFcmDeviceRequest {
   readonly token: string;
   readonly platform: FcmPlatform;
   readonly deviceId?: string;
+  /** Chỉ iOS: token PushKit để đổ chuông cuộc gọi khi app tắt hẳn (lưu cùng dòng thiết bị). */
+  readonly voipToken?: string;
+  /** Máy chạy bản Debug Xcode: đẩy VoIP sang `api.sandbox.push.apple.com`. */
+  readonly apnsSandbox?: boolean;
 }
 
 export interface DeleteFcmDeviceRequest {

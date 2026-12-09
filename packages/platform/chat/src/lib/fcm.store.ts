@@ -11,6 +11,9 @@ export interface FcmDeviceTokenRecord {
   readonly userId: string;
   readonly token: string;
   readonly platform: FcmPlatform;
+  /** Token VoIP (PushKit) của thiết bị iOS; có thì cuộc gọi đến được đẩy qua APNs VoIP. */
+  readonly voipToken?: string;
+  readonly apnsSandbox?: boolean;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,6 +47,8 @@ export async function saveFcmDeviceToken(
     readonly platform: FcmPlatform;
     readonly deviceId: string | null;
     readonly userAgent: string | null;
+    readonly voipToken?: string | null;
+    readonly apnsSandbox?: boolean;
   },
 ): Promise<void> {
   if (input.deviceId) {
@@ -53,18 +58,29 @@ export async function saveFcmDeviceToken(
       [input.userId, input.platform, input.deviceId, input.token],
     );
   }
+  const voipToken = input.voipToken ?? null;
+  // Một token VoIP chỉ thuộc một dòng: đăng nhập tài khoản khác trên cùng máy / đổi token FCM thì bỏ token VoIP cũ ở dòng khác.
+  if (voipToken) {
+    await db.query(
+      `UPDATE core_schema.fcm_device_tokens SET voip_token = NULL WHERE voip_token = $1 AND token <> $2`,
+      [voipToken, input.token],
+    );
+  }
   await db.query(
-    `INSERT INTO core_schema.fcm_device_tokens (user_id, session_id, token, platform, device_id, user_agent)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO core_schema.fcm_device_tokens (user_id, session_id, token, platform, device_id, user_agent, voip_token, apns_sandbox)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (token) DO UPDATE
        SET user_id = EXCLUDED.user_id,
            session_id = EXCLUDED.session_id,
            platform = EXCLUDED.platform,
            device_id = EXCLUDED.device_id,
            user_agent = EXCLUDED.user_agent,
+           -- App cũ không gửi token VoIP thì giữ token đã có; có gửi thì thay.
+           voip_token = COALESCE(EXCLUDED.voip_token, core_schema.fcm_device_tokens.voip_token),
+           apns_sandbox = CASE WHEN EXCLUDED.voip_token IS NULL THEN core_schema.fcm_device_tokens.apns_sandbox ELSE EXCLUDED.apns_sandbox END,
            updated_at = now(),
            failure_count = 0`,
-    [input.userId, input.sessionId, input.token, input.platform, input.deviceId, input.userAgent],
+    [input.userId, input.sessionId, input.token, input.platform, input.deviceId, input.userAgent, voipToken, input.apnsSandbox === true],
   );
   await db.query(
     `DELETE FROM core_schema.fcm_device_tokens
@@ -143,8 +159,15 @@ export async function countUserFcmTokens(db: ChatDb, userId: string): Promise<nu
 export async function fcmTokensOf(db: ChatDb, userIds: readonly string[]): Promise<FcmDeviceTokenRecord[]> {
   const validUserIds = userIds.filter(isUuid);
   if (validUserIds.length === 0) return [];
-  const result = await db.query<{ id: string; user_id: string; token: string; platform: FcmPlatform }>(
-    `SELECT t.id, t.user_id, t.token, t.platform
+  const result = await db.query<{
+    id: string;
+    user_id: string;
+    token: string;
+    platform: FcmPlatform;
+    voip_token?: string | null;
+    apns_sandbox?: boolean | null;
+  }>(
+    `SELECT t.id, t.user_id, t.token, t.platform, t.voip_token, t.apns_sandbox
        FROM core_schema.fcm_device_tokens t
        JOIN core_schema.users u ON u.id = t.user_id AND u.status = 'active' AND u.is_active
       WHERE t.user_id = ANY($1::uuid[])`,
@@ -155,7 +178,14 @@ export async function fcmTokensOf(db: ChatDb, userIds: readonly string[]): Promi
     userId: row.user_id,
     token: row.token,
     platform: row.platform,
+    ...(row.voip_token ? { voipToken: row.voip_token, apnsSandbox: row.apns_sandbox === true } : {}),
   }));
+}
+
+/** Token VoIP bị APNs báo hỏng (410, BadDeviceToken, Unregistered): bỏ token VoIP, giữ dòng và token FCM. */
+export async function clearVoipTokens(db: ChatDb, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db.query(`UPDATE core_schema.fcm_device_tokens SET voip_token = NULL, apns_sandbox = false WHERE id = ANY($1::uuid[])`, [ids]);
 }
 
 export async function markFcmSent(db: ChatDb, ids: readonly string[]): Promise<void> {

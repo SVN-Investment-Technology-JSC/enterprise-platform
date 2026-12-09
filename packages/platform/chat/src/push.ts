@@ -4,6 +4,7 @@
  */
 export * from './lib/push-dispatcher.js';
 export * from './lib/fcm-config.js';
+export * from './lib/apns-voip.js';
 export * from './lib/fcm-dispatcher.js';
 export * from './lib/call-push-payload.js';
 export * from './lib/workspace-push-payload.js';
