@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CHAT_CONVERSATION_READ_MAX_CONVERSATIONS,
   CORE_CHAT_CHANGED_EVENT,
+  CORE_CHAT_CONVERSATION_READ_EVENT,
   CORE_CHAT_MENTION_EVENT,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
+  type CoreChatConversationReadPayload,
   type CoreChatMessagePayload,
   type CoreChatMessageRecalledPayload,
   chatNotificationLink,
@@ -194,4 +197,25 @@ export async function writeMessageRecalledEvent(
   newId: () => string = randomUUID,
 ): Promise<void> {
   await insertOutbox(db, tenantId, CORE_CHAT_MESSAGE_RECALLED_EVENT, payload.conversationId, payload, newId);
+}
+
+/**
+ * Người dùng đã đọc (các) cuộc trò chuyện: ghi cùng giao dịch với việc đọc để notification-worker gửi gói im lặng `chat.read` tới CÁC THIẾT BỊ
+ * DI ĐỘNG của chính người đó, gỡ thông báo đẩy của cuộc (đã đọc/trả lời ở máy tính mà điện thoại còn thông báo). Cắt ở
+ * `CHAT_CONVERSATION_READ_MAX_CONVERSATIONS` cuộc; không có cuộc nào thì không ghi.
+ */
+export async function writeConversationReadEvent(
+  db: ChatDb,
+  tenantId: string,
+  input: { readonly userId: string; readonly conversationIds: readonly string[]; readonly readThroughMessageId?: string },
+  newId: () => string = randomUUID,
+): Promise<void> {
+  const conversationIds = [...new Set(input.conversationIds)].slice(0, CHAT_CONVERSATION_READ_MAX_CONVERSATIONS);
+  if (conversationIds.length === 0) return;
+  const payload: CoreChatConversationReadPayload = {
+    userId: input.userId,
+    conversationIds,
+    ...(input.readThroughMessageId ? { readThroughMessageId: input.readThroughMessageId } : {}),
+  };
+  await insertOutbox(db, tenantId, CORE_CHAT_CONVERSATION_READ_EVENT, conversationIds[0] as string, payload, newId);
 }

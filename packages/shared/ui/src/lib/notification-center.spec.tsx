@@ -9,6 +9,7 @@ import type {
 } from './notification-client';
 import {
   NotificationBell,
+  NotificationPreferencesPanel,
   NotificationProvider,
   categoryLabel,
   formatNotificationTime,
@@ -804,5 +805,75 @@ describe('formatNotificationTime', () => {
   it('formats older notifications with hour and date dd/mm/yyyy', () => {
     const older = new Date(2026, 9, 25, 8, 5, 0).toISOString();
     expect(formatNotificationTime(older, now)).toBe('08:05 · 25/10/2026');
+  });
+});
+
+describe('Tùy chọn nhận thông báo theo phân hệ', () => {
+  const catalog = [
+    { module: 'workspace', category: 'assignment', priority: 'actionable' },
+    { module: 'workspace', category: 'comment', priority: 'informational' },
+    { module: 'hrm', category: 'approval', priority: 'actionable' },
+    { module: 'identity', category: 'security', priority: 'required' },
+  ] as const;
+
+  async function openPreferences(overrides: Partial<NotificationClient> = {}) {
+    const fixture = fakeClient({ preferenceCatalog: jest.fn().mockResolvedValue(catalog), ...overrides });
+    render(
+      <NotificationProvider client={fixture.client}>
+        <NotificationBell />
+      </NotificationProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /thông báo/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tùy chọn thông báo' }));
+    return fixture;
+  }
+
+  it('liệt kê đủ mọi phân hệ và loại từ danh mục backend, kể cả loại chưa từng nhận', async () => {
+    await openPreferences();
+    expect(await screen.findByLabelText('Nhận thông báo của Dự án & Công việc')).toBeTruthy();
+    expect(screen.getByLabelText('Nhận thông báo của Tài khoản')).toBeTruthy();
+    expect(document.querySelector('[data-module="hrm"]')).toBeTruthy();
+  });
+
+  it('tắt cả phân hệ: lưu một dòng "cả phân hệ" (category *) tắt cả trung tâm và popup', async () => {
+    const fixture = await openPreferences();
+    fireEvent.click(await screen.findByLabelText('Nhận thông báo của Dự án & Công việc'));
+    await waitFor(() => expect(fixture.client.setPreferences).toHaveBeenCalled());
+    expect(fixture.client.setPreferences).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ module: 'workspace', category: '*', feedEnabled: false, toastEnabled: false }),
+      ]),
+    );
+  });
+
+  it('phân hệ đã tắt: hiện ghi chú và loại thông tin hiện giá trị đang có hiệu lực (tắt), loại cần xử lý vẫn giữ trung tâm', async () => {
+    await openPreferences({
+      preferences: jest.fn().mockResolvedValue([
+        { module: 'workspace', category: '*', priority: 'informational', feedEnabled: false, toastEnabled: false },
+      ]),
+    });
+    expect(await screen.findByText(/Đã tắt: không nhận thông báo thông tin/)).toBeTruthy();
+    const section = document.querySelector('[data-module="workspace"]') as HTMLElement;
+    const boxes = Array.from(section.querySelectorAll('section input[type="checkbox"]')) as HTMLInputElement[];
+    // Thứ tự theo nhãn: Giao việc (cần xử lý: trung tâm khoá bật, popup tắt), Trao đổi (thông tin: cả hai tắt).
+    expect(boxes.map((box) => box.checked)).toEqual([true, false, false, false]);
+  });
+});
+
+describe('NotificationPreferencesPanel (trang tùy chọn riêng của trợ lý)', () => {
+  it('hiện bảng tùy chọn gom theo phân hệ mà không cần mở ngăn thông báo', async () => {
+    const fixture = fakeClient({
+      preferenceCatalog: jest.fn().mockResolvedValue([
+        { module: 'workspace', category: 'assignment', priority: 'actionable' },
+        { module: 'hrm', category: 'approval', priority: 'actionable' },
+      ]),
+    });
+    render(
+      <NotificationProvider client={fixture.client}>
+        <NotificationPreferencesPanel />
+      </NotificationProvider>,
+    );
+    expect(await screen.findByLabelText('Nhận thông báo của Dự án & Công việc')).toBeTruthy();
+    expect(document.querySelector('[data-module="hrm"]')).toBeTruthy();
   });
 });

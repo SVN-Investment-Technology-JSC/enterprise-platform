@@ -561,6 +561,12 @@ services:
       FIREBASE_SERVICE_ACCOUNT: ${FIREBASE_SERVICE_ACCOUNT:-}
       # Đẩy FCM cho cuộc gọi đến khi app mobile tắt (core.call.push.v1); `false` để tắt (docs/internal-calls.md).
       CALL_PUSH_ENABLED: ${CALL_PUSH_ENABLED:-true}
+      # iPhone tắt hẳn app: cuộc gọi đến đẩy qua APNs VoIP (docs/internal-calls.md). Khoá .p8 (nội dung PEM) CHỈ đặt ở biến môi trường, không bao giờ vào repo;
+      # chưa đặt thì bỏ qua êm và iPhone vẫn nhận FCM như cũ.
+      APNS_AUTH_KEY: ${APNS_AUTH_KEY:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-SV9942D4MG}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-W689RPSPTX}
+      APNS_VOIP_TOPIC: ${APNS_VOIP_TOPIC:-com.savina.enterprise.platform.voip}
       WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
     depends_on:
       migrator:

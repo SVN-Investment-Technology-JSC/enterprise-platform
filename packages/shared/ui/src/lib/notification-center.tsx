@@ -42,7 +42,10 @@ import { AppIcon, useBrandSlot, type AppIconProps } from './brand-slots';
 import {
   BrowserNotificationClient,
   type RealtimeClientKind,
+  NOTIFICATION_MODULE_PREFERENCE_CATEGORY,
+  findNotificationPreference,
   normalizeNotificationPreference,
+  type NotificationPreferenceCatalogItem,
   type NotificationClient,
   type NotificationGroup,
   type NotificationListOptions,
@@ -72,6 +75,8 @@ interface NotificationState {
   readonly unreadCount: number;
   readonly lastSequence: number;
   readonly preferences: readonly NotificationPreference[];
+  /** Mọi loại thông báo hệ thống phát (từ backend); rỗng khi chưa tải được: màn tuỳ chọn chỉ hiện các loại đã nhận. */
+  readonly preferenceCatalog: readonly NotificationPreferenceCatalogItem[];
   readonly nextCursor?: string;
   readonly loading: boolean;
   readonly loadingMore: boolean;
@@ -104,6 +109,7 @@ const initialState: NotificationState = {
   unreadCount: 0,
   lastSequence: 0,
   preferences: [],
+  preferenceCatalog: [],
   loading: true,
   loadingMore: false,
   connected: false,
@@ -259,10 +265,11 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
 
     async function initialize() {
       try {
-        const [page, summary, preferences] = await Promise.all([
+        const [page, summary, preferences, preferenceCatalog] = await Promise.all([
           loadPage(initialState),
           client.summary(),
           client.preferences(),
+          (client.preferenceCatalog?.() ?? Promise.resolve([])).catch(() => []),
         ]);
         if (!active) return;
         commit((current) => ({
@@ -272,6 +279,7 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
           unreadCount: summary.unreadCount,
           lastSequence: summary.lastSequence,
           preferences,
+          preferenceCatalog,
           loading: false,
           error: undefined,
         }));
@@ -836,52 +844,138 @@ function NotificationList() {
   );
 }
 
+/**
+ * Bảng "Tùy chọn nhận thông báo" đứng riêng (không cần mở ngăn thông báo): dùng cho trang của trợ lý máy tính. Phải nằm trong
+ * `NotificationProvider`.
+ */
+export function NotificationPreferencesPanel() {
+  return <NotificationPreferences />;
+}
+
 function NotificationPreferences() {
   const realtime = useRealtimeNotifications();
-  const preferences = useMemo(
-    () => derivePreferences(realtime.preferences, realtime.notifications),
-    [realtime.preferences, realtime.notifications],
+  const sections = useMemo(
+    () => buildPreferenceSections(realtime.preferences, realtime.preferenceCatalog, realtime.notifications),
+    [realtime.preferences, realtime.preferenceCatalog, realtime.notifications],
   );
   return (
     <div className={styles.preferences}>
       <div className={styles.preferencesIntro}>
         <h3>Tùy chọn nhận thông báo</h3>
-        <p>Thông báo bắt buộc luôn xuất hiện. Với thông báo hành động, bạn có thể tắt toast nhưng vẫn giữ trong trung tâm thông báo.</p>
+        <p>
+          Tắt cả một phân hệ để không nhận thông báo thông tin và popup của phân hệ đó. Thông báo bắt buộc luôn xuất hiện; thông báo cần xử lý
+          (giao việc, cần duyệt...) vẫn nằm trong trung tâm thông báo, bạn chỉ tắt được popup.
+        </p>
       </div>
-      {preferences.length === 0 ? (
+      {sections.length === 0 ? (
         <div className={styles.state}>Chưa có nhóm thông báo để cấu hình.</div>
-      ) : preferences.map((preference) => {
-        const required = preference.priority === 'required';
-        const feedLocked = required || preference.priority === 'actionable';
-        return (
-          <section className={styles.preferenceRow} key={`${preference.module}:${preference.category}`}>
-            <div>
-              <strong>{categoryLabel(preference.category)}</strong>
-              <span>{moduleLabel(preference.module)} · {priorityLabel(preference.priority)}</span>
+      ) : (
+        sections.map((section) => (
+          <div className={styles.preferenceModule} key={section.module} data-module={section.module}>
+            <div className={styles.preferenceModuleHead}>
+              <strong>{moduleLabel(section.module)}</strong>
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label={`Nhận thông báo của ${moduleLabel(section.module)}`}
+                  checked={!section.muted}
+                  onChange={(event) =>
+                    void realtime.updatePreference({
+                      module: section.module,
+                      category: NOTIFICATION_MODULE_PREFERENCE_CATEGORY,
+                      priority: 'informational',
+                      feedEnabled: event.target.checked,
+                      toastEnabled: event.target.checked,
+                    })
+                  }
+                />
+                Nhận thông báo
+              </label>
             </div>
-            <label>
-              <input
-                type="checkbox"
-                checked={preference.feedEnabled}
-                disabled={feedLocked}
-                onChange={(event) => void realtime.updatePreference({ ...preference, feedEnabled: event.target.checked })}
-              />
-              Trung tâm
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={preference.toastEnabled}
-                disabled={required}
-                onChange={(event) => void realtime.updatePreference({ ...preference, toastEnabled: event.target.checked })}
-              />
-              Toast
-            </label>
-          </section>
-        );
-      })}
+            {section.muted ? <p className={styles.preferenceMuted}>Đã tắt: không nhận thông báo thông tin và popup của phân hệ này.</p> : null}
+            {section.rows.map((preference) => {
+              const required = preference.priority === 'required';
+              const feedLocked = required || preference.priority === 'actionable';
+              return (
+                <section className={styles.preferenceRow} key={`${preference.module}:${preference.category}`}>
+                  <div>
+                    <strong>{categoryLabel(preference.category)}</strong>
+                    <span>{priorityLabel(preference.priority)}</span>
+                  </div>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={preference.feedEnabled}
+                      disabled={feedLocked}
+                      onChange={(event) => void realtime.updatePreference({ ...preference, feedEnabled: event.target.checked })}
+                    />
+                    Trung tâm
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={preference.toastEnabled}
+                      disabled={required}
+                      onChange={(event) => void realtime.updatePreference({ ...preference, toastEnabled: event.target.checked })}
+                    />
+                    Toast
+                  </label>
+                </section>
+              );
+            })}
+          </div>
+        ))
+      )}
     </div>
   );
+}
+
+export interface PreferenceSection {
+  readonly module: NotificationRecord['module'];
+  /** Người dùng đã tắt cả phân hệ (dòng "cả phân hệ" không bật). */
+  readonly muted: boolean;
+  /** Từng loại với giá trị ĐANG CÓ HIỆU LỰC (dòng riêng nếu có, không thì theo cả phân hệ). */
+  readonly rows: readonly NotificationPreference[];
+}
+
+/**
+ * Gom tuỳ chọn theo phân hệ: loại thông báo lấy từ danh mục backend (đủ mọi loại), cộng loại đã lưu và loại đã nhận; mỗi loại hiện giá trị đang
+ * có hiệu lực. Dòng "cả phân hệ" (`category = '*'`) chỉ điều khiển công tắc phân hệ, không hiện thành một loại.
+ */
+export function buildPreferenceSections(
+  saved: readonly NotificationPreference[],
+  catalog: readonly NotificationPreferenceCatalogItem[],
+  notifications: readonly NotificationRecord[],
+): readonly PreferenceSection[] {
+  const kinds = new Map<string, { module: NotificationRecord['module']; category: string; priority: NotificationRecord['priority'] }>();
+  const add = (module: NotificationRecord['module'], category: string, priority: NotificationRecord['priority']) => {
+    if (category === NOTIFICATION_MODULE_PREFERENCE_CATEGORY) return;
+    const key = `${module}:${category}`;
+    if (!kinds.has(key)) kinds.set(key, { module, category, priority });
+  };
+  for (const item of catalog) add(item.module, item.category, item.priority);
+  for (const item of saved) add(item.module, item.category, item.priority);
+  for (const item of notifications) add(item.module, item.category, item.priority);
+  const modules = new Set<NotificationRecord['module']>([...kinds.values()].map((kind) => kind.module));
+  for (const item of saved) modules.add(item.module);
+  return [...modules]
+    .sort((a, b) => moduleLabel(a).localeCompare(moduleLabel(b), 'vi'))
+    .map((module) => {
+      const moduleRow = saved.find((item) => item.module === module && item.category === NOTIFICATION_MODULE_PREFERENCE_CATEGORY);
+      const rows = [...kinds.values()]
+        .filter((kind) => kind.module === module)
+        .sort((a, b) => categoryLabel(a.category).localeCompare(categoryLabel(b.category), 'vi'))
+        .map((kind) =>
+          // Độ ưu tiên luôn theo loại hiện tại (dòng đã lưu có thể cũ); giá trị bật/tắt theo dòng riêng, không có thì theo cả phân hệ.
+          normalizeNotificationPreference({
+            ...(findNotificationPreference(saved, module, kind.category) ?? { feedEnabled: true, toastEnabled: true }),
+            module,
+            category: kind.category,
+            priority: kind.priority,
+          }),
+        );
+      return { module, muted: Boolean(moduleRow && !moduleRow.feedEnabled && !moduleRow.toastEnabled), rows };
+    });
 }
 
 function applyRealtimeEvent(state: NotificationState, event: RealtimeEventEnvelope): NotificationState {
@@ -1056,34 +1150,11 @@ function replacePreference(
   );
 }
 
-function derivePreferences(
-  saved: readonly NotificationPreference[],
-  notifications: readonly NotificationRecord[],
-): readonly NotificationPreference[] {
-  let result = [...saved];
-  for (const notification of notifications) {
-    if (result.some((item) => item.module === notification.module && item.category === notification.category)) continue;
-    result = [
-      ...result,
-      normalizeNotificationPreference({
-        module: notification.module,
-        category: notification.category,
-        priority: notification.priority,
-        feedEnabled: true,
-        toastEnabled: true,
-      }),
-    ];
-  }
-  return result.sort((a, b) => `${a.module}:${a.category}`.localeCompare(`${b.module}:${b.category}`));
-}
-
 function shouldToast(
   notification: NotificationRecord,
   preferences: readonly NotificationPreference[],
 ): boolean {
-  const saved = preferences.find(
-    (item) => item.module === notification.module && item.category === notification.category,
-  );
+  const saved = findNotificationPreference(preferences, notification.module, notification.category);
   return normalizeNotificationPreference(saved ?? {
     module: notification.module,
     category: notification.category,

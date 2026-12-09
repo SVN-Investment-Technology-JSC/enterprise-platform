@@ -40,7 +40,14 @@ pub enum Tab {
     Documents,
     /// Họp bằng link (`ui/meetings.js`): tạo cuộc họp, danh sách cuộc họp của tôi; "Vào họp" mở cửa sổ họp riêng. Chỉ hiện khi công ty bật họp.
     Meetings,
+    /// Lịch biểu của tôi (trang web nhúng `chat::CALENDAR_PAGE`): xem lịch tuần/tháng, lịch điều xe theo quyền, tạo sự kiện. Chỉ hiện khi người dùng có Lịch biểu.
+    Calendar,
+    /// Đơn từ (trang web nhúng `chat::REQUESTS_PAGE`): tạo đơn nghỉ phép, tăng ca, giải trình, công tác; xem đơn của tôi. Chỉ hiện khi người dùng có phân hệ Nhân sự.
+    Requests,
 }
+
+/// Mọi khu theo thứ tự mặc định của thanh điều hướng trái (người dùng đổi được: `crate::nav`).
+pub const ALL_TABS: [Tab; 8] = [Tab::Notification, Tab::Internal, Tab::Work, Tab::Calendar, Tab::Meetings, Tab::Requests, Tab::Documents, Tab::Assistant];
 
 impl Tab {
     pub fn parse(text: &str) -> Option<Tab> {
@@ -51,6 +58,8 @@ impl Tab {
             "assistant" => Some(Tab::Assistant),
             "documents" => Some(Tab::Documents),
             "meetings" => Some(Tab::Meetings),
+            "calendar" => Some(Tab::Calendar),
+            "requests" => Some(Tab::Requests),
             _ => None,
         }
     }
@@ -61,13 +70,13 @@ impl Tab {
             Tab::Internal => Some(ChatTab::Internal),
             Tab::Work => Some(ChatTab::Work),
             Tab::Assistant => Some(ChatTab::Assistant),
-            Tab::Documents | Tab::Meetings => None,
+            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests => None,
         }
     }
 
-    /// Khu do trang riêng của app vẽ (không phải trang chat hay danh sách nội bộ).
+    /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ.
     pub fn is_tool(self) -> bool {
-        matches!(self, Tab::Documents | Tab::Meetings)
+        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -124,7 +133,7 @@ pub struct PanelEffect {
     pub open_chat: Option<ChatTarget>,
     /// Cần tạo WebView chat (lần đầu mở tab chat).
     pub need_chat: bool,
-    /// Khu Tài liệu/Họp vừa được chọn: tạo WebView của khu đó nếu chưa có.
+    /// Khu Tài liệu/Họp/Lịch/Đơn từ vừa được chọn: tạo WebView của khu đó nếu chưa có.
     pub need_tool: Option<Tab>,
     /// Bố cục đổi (tab/cài đặt) → đặt lại vùng của hai WebView.
     pub relayout: bool,
@@ -152,11 +161,27 @@ pub struct Panel {
     pub documents: bool,
     /// Họp bằng link dùng được (trang chat báo): hiện mục "Họp" (mở hộp Họp bằng link trong trang chat, đổi sang khu Chat nếu đang ở Thông báo).
     pub meetings: bool,
+    /// Người này có Lịch biểu (script chèn báo): hiện khu "Lịch".
+    pub calendar: bool,
+    /// Người này có phân hệ Nhân sự (script chèn báo): hiện khu "Đơn từ".
+    pub requests: bool,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, modal: false, assistant: false, documents: false, meetings: false }
+        Panel {
+            visible: false,
+            pinned: false,
+            tab: Tab::Notification,
+            settings_open: false,
+            case: None,
+            modal: false,
+            assistant: false,
+            documents: false,
+            meetings: false,
+            calendar: false,
+            requests: false,
+        }
     }
 }
 
@@ -232,16 +257,30 @@ impl Panel {
         effect
     }
 
+    /// Người dùng có khu này không (khu theo quyền/phân hệ do script chèn báo; Thông báo, Chat nội bộ, Trao đổi công việc luôn có).
+    pub fn available(&self, tab: Tab) -> bool {
+        match tab {
+            Tab::Notification | Tab::Internal | Tab::Work => true,
+            Tab::Assistant => self.assistant,
+            Tab::Documents => self.documents,
+            Tab::Meetings => self.meetings,
+            Tab::Calendar => self.calendar,
+            Tab::Requests => self.requests,
+        }
+    }
+
     /// Trang chat có đang chiếm phần thân khung không (tab chat, không mở cài đặt, chat đã sẵn sàng).
     pub fn chat_shown(&self, chat: &ChatView) -> bool {
         self.tab.chat().is_some() && !self.settings_open && !self.modal && *chat == ChatView::Ready
     }
 
-    /// Khu Tài liệu/Họp có đang chiếm phần thân khung không (đúng tab, không mở cài đặt, người dùng có khu đó, trang chat đã chạy vì nó là nơi báo quyền).
+    /// Khu Tài liệu/Họp/Lịch/Đơn từ có đang chiếm phần thân khung không (đúng tab, không mở cài đặt, người dùng có khu đó, trang chat đã chạy vì nó là nơi báo quyền).
     pub fn tool_shown(&self, chat: &ChatView) -> bool {
         let allowed = match self.tab {
             Tab::Documents => self.documents,
             Tab::Meetings => self.meetings,
+            Tab::Calendar => self.calendar,
+            Tab::Requests => self.requests,
             _ => false,
         };
         allowed && !self.settings_open && !self.modal && *chat == ChatView::Ready
@@ -308,6 +347,8 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 "assistant": panel.assistant,
                 "documents": panel.documents,
                 "meetings": panel.meetings,
+                "calendar": panel.calendar,
+                "requests": panel.requests,
                 "version": version,
             }),
         );
@@ -367,6 +408,37 @@ mod tests {
         assert_eq!(e.open_chat, Some(target));
         assert_eq!(panel.tab, Tab::Work);
         assert!(panel.visible);
+    }
+
+    #[test]
+    fn khu_lich_va_don_tu_hien_theo_quyen_nhu_tai_lieu_va_hop() {
+        let mut panel = Panel::default();
+        for tab in [Tab::Calendar, Tab::Requests] {
+            assert!(tab.is_tool() && tab.chat().is_none());
+            let effect = panel.handle(PanelEvent::SelectTab(tab));
+            assert_eq!(effect.need_tool, Some(tab));
+            assert!(effect.relayout && effect.open_chat.is_none() && !effect.need_chat);
+            assert!(!panel.tool_shown(&ChatView::Ready), "{tab:?}: chưa có quyền (script chèn chưa báo)");
+            assert!(!panel.available(tab));
+        }
+        panel.calendar = true;
+        assert!(panel.available(Tab::Calendar) && !panel.available(Tab::Requests));
+        panel.handle(PanelEvent::SelectTab(Tab::Calendar));
+        assert!(panel.tool_shown(&ChatView::Ready) && !panel.tool_shown(&ChatView::Loading));
+        panel.handle(PanelEvent::SelectTab(Tab::Requests));
+        assert!(!panel.tool_shown(&ChatView::Ready), "Đơn từ cần phân hệ Nhân sự riêng, không dùng chung cờ với Lịch");
+        panel.requests = true;
+        assert!(panel.tool_shown(&ChatView::Ready));
+        panel.settings_open = true;
+        assert!(!panel.tool_shown(&ChatView::Ready), "cài đặt chiếm cả khung");
+        assert_eq!(Tab::parse("calendar"), Some(Tab::Calendar));
+        assert_eq!(Tab::parse("requests"), Some(Tab::Requests));
+        let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
+        assert_eq!(value["panel"]["calendar"], true);
+        assert_eq!(value["panel"]["requests"], true);
+        for tab in [Tab::Notification, Tab::Internal, Tab::Work] {
+            assert!(Panel::default().available(tab), "{tab:?} luôn có");
+        }
     }
 
     #[test]

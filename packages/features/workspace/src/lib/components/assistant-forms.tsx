@@ -2,6 +2,7 @@
 
 import {
   WORKSPACE_ASSISTANT_ACTIONS,
+  isSelectableProjectStatus,
   type ProjectMember,
   type ProjectSummary,
   type WorkItem,
@@ -116,7 +117,8 @@ export function WorkspaceAssistantForms({
     api
       .listAllProjects(20)
       .then((items) => {
-        if (alive) setProjectList(items);
+        // Ô chọn chỉ chào mời dự án đang thực hiện.
+        if (alive) setProjectList(items.filter((project) => isSelectableProjectStatus(project.status)));
       })
       .catch(() => undefined);
     return () => {

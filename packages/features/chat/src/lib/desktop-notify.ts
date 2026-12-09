@@ -150,6 +150,8 @@ export interface ChatNotice {
   readonly title: string;
   readonly body: string;
   readonly icon?: string;
+  /** Thẻ thông báo hệ điều hành; bỏ trống thì theo tin. Chat nội bộ dùng thẻ theo cuộc, cùng thẻ với thông báo của service worker. */
+  readonly tag?: string;
   readonly onClick?: () => void;
   /** Báo ngay trong trang (toast) khi người dùng đang nhìn trang này. */
   readonly inApp?: () => void;
@@ -219,7 +221,7 @@ function showDesktop(notice: ChatNotice): boolean {
     const notification = new window.Notification(notice.title, {
       body: notice.body,
       icon: notice.icon ?? '/brand-icon-192.png',
-      tag: `ep-chat:${notice.id}`,
+      tag: notice.tag ?? `ep-chat:${notice.id}`,
     });
     shownDesktop.set(notice.id, notification);
     if (shownDesktop.size > MAX_TRACKED) {

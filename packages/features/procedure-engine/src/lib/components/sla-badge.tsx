@@ -34,6 +34,8 @@ export function SlaBadge({
   slaHours?: number;
   startedAt?: string;
 }) {
+  // Bước đã xong / hồ sơ đã đóng: không còn tính giờ SLA nên không hiện chip nào.
+  if (view.state === 'none' && view.frozen) return null;
   if (view.state === 'none') {
     return (
       <span className={styles.slaNone} title="Bước này không cài SLA.">

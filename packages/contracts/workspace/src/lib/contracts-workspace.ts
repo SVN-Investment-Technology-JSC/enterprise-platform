@@ -132,6 +132,17 @@ export const PROJECT_STATUSES = [
 ] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
+/**
+ * Trạng thái dự án mà các ô chọn "Dự án liên quan" (đơn từ, hồ sơ quy trình, phiếu tài chính, công việc mới...) chào mời:
+ * chỉ dự án ĐANG THỰC HIỆN. Dự án hoàn thành, huỷ, tạm dừng hay mới lập kế hoạch không hiện trong ô chọn. Bản ghi đã gắn dự án
+ * từ trước vẫn giữ nguyên liên kết. Bộ lọc và báo cáo vẫn xem được mọi trạng thái.
+ */
+export const SELECTABLE_PROJECT_STATUSES: readonly ProjectStatus[] = ['active'];
+
+export function isSelectableProjectStatus(status: string | undefined | null): boolean {
+  return (SELECTABLE_PROJECT_STATUSES as readonly string[]).includes(status ?? '');
+}
+
 export const WORK_ITEM_STATUSES = [
   'todo',
   'in_progress',

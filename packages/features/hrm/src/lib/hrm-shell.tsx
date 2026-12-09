@@ -40,11 +40,14 @@ const COLLAPSED_KEY = 'hrm_sidebar_collapsed';
 
 /** Trang form nhúng trong card của khung chat Trợ lý (`assistantFormPath` của contracts-assistant). */
 const ASSISTANT_FORM_PATH = '/assistant/form';
+/** Khu Đơn từ của trợ lý máy tính (trang nhúng riêng, tự có khung): không thanh bên và breadcrumb của khung HRM. */
+const DESKTOP_REQUESTS_PATH = '/desktop/don-tu';
 
 export function HrmShell({ children }: { children: ReactNode }) {
   const themeVars = useTenantThemeVars();
   // Trang form nhúng chỉ có form: không thanh bên, breadcrumb hay Trợ lý lồng trong card; vẫn có quyền HRM và giao diện antd.
-  const embedded = normalizeHrmPath(usePathname()) === ASSISTANT_FORM_PATH;
+  const current = normalizeHrmPath(usePathname());
+  const embedded = current === ASSISTANT_FORM_PATH || current === DESKTOP_REQUESTS_PATH;
   return (
     <HrmPermissionsProvider>
       <ConfigProvider

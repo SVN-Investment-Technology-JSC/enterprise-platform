@@ -1821,11 +1821,11 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     openOptions: async (tenantId: string, userId: string, memberOnly: boolean) => {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
-        // Không lọc theo trạng thái dự án: đơn gắn được vào mọi dự án chưa lưu trữ.
+        // Chỉ dự án đang thực hiện (`SELECTABLE_PROJECT_STATUSES`): hoàn thành, huỷ, tạm dừng... không hiện trong ô chọn.
         `SELECT p.id, p.code, p.name, p.status, m.role
            FROM workspace_schema.projects p
            LEFT JOIN workspace_schema.project_members m ON m.project_id = p.id AND m.user_id = $1
-          WHERE p.archived_at IS NULL AND p.deleted_at IS NULL
+          WHERE p.archived_at IS NULL AND p.deleted_at IS NULL AND p.status = 'active'
             AND ($2::boolean = false OR m.user_id IS NOT NULL)
           ORDER BY p.code`,
         [userId, memberOnly],

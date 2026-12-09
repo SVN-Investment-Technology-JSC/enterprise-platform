@@ -69,7 +69,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { writeChatSignal, writeChatSignals, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
+import { writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
 import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import * as store from './chat.store.js';
@@ -729,6 +729,8 @@ export class ChatService {
       const access = await this.requireAccess(db, principal, id);
       if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
       const moved = await store.markRead(db, id, principal.userId, target);
+      // Gỡ thông báo đẩy của cuộc này trên điện thoại của chính người đọc (đã đọc ở máy khác).
+      if (moved) await writeConversationReadEvent(db, principal.tenantId, { userId: principal.userId, conversationIds: [id], readThroughMessageId: target }, this.newId);
       // Mở/đọc cuộc: bỏ dấu "chưa đọc" đánh tay và hiện lại nếu đang ẩn; thiết bị khác của người này làm mới theo.
       if ((await this.prefsReady(db, principal.tenantId)) && (await store.resetOpenState(db, id, principal.userId))) {
         await this.signalSelf(db, principal, id);
@@ -761,6 +763,8 @@ export class ChatService {
       const first = items[0];
       if (!first) return 0;
       await this.signalSelf(db, principal, first.conversationId);
+      // Gỡ thông báo đẩy trên điện thoại của chính người đọc: một sự kiện, cắt ở CHAT_CONVERSATION_READ_MAX_CONVERSATIONS cuộc.
+      await writeConversationReadEvent(db, principal.tenantId, { userId: principal.userId, conversationIds: items.map((item) => item.conversationId) }, this.newId);
       const small = items.filter((item) => item.kind !== 'company').slice(0, READ_ALL_RECEIPT_MAX_CONVERSATIONS);
       const ids = small.map((item) => item.conversationId);
       const [membersOf, latest] = await Promise.all([store.activeMemberIdsOf(db, ids), store.latestMessageIds(db, ids)]);

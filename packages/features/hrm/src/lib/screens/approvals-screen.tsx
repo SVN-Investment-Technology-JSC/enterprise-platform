@@ -17,6 +17,7 @@ import {
   approvalListPath,
   approvalSourcesFor,
   isPendingStatus,
+  requestShareLinks,
   splitEmployeeLabel,
 } from '../hrm-approval-kinds';
 import { formatRequestPeriod } from '../request-time-format';
@@ -832,7 +833,7 @@ function ApprovalsContent() {
       </section>
 
       {detail ? (
-        <ApprovalDetailModal title={`Đơn của ${detail.employeeName}`} dirty={noteDirty} onClose={closeDetail} nested={actionDialog} shareHref={`/modules/hrm/approvals?request=${encodeURIComponent(detail.id)}`}>
+        <ApprovalDetailModal title={`Đơn của ${detail.employeeName}`} dirty={noteDirty} onClose={closeDetail} nested={actionDialog} shareLinks={requestShareLinks(detail.id, procedureFieldsOf(detail).instanceId ?? detail.link?.instance_id)}>
           <ApprovalDetailPanel
             row={detail}
             progress={detailProgress}

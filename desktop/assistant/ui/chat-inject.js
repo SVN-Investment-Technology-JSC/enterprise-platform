@@ -1,4 +1,4 @@
-// Script app chèn vào TRANG CHAT (WebView2, mọi lần nạp trang), để mục "Tài liệu" và "Họp" ở thanh điều hướng trái hoạt động MÀ KHÔNG phải sửa hay
+// Script app chèn vào TRANG CHAT (WebView2, mọi lần nạp trang), để các mục "Tài liệu", "Họp", "Lịch" và "Đơn từ" ở thanh điều hướng trái hoạt động MÀ KHÔNG phải sửa hay
 // deploy lại web: app tự hỏi máy chủ người này có quyền gì rồi báo lại cho chính app.
 // Chỉ ES5, không phụ thuộc trang (trang web đổi giao diện thì phần tử tìm không thấy → mục Họp chỉ không hiện, không gây lỗi).
 (function () {
@@ -41,11 +41,21 @@
     var catalog = getJson('/api/platform/v1/modules/catalog').then(function (payload) {
       var modules = (payload && payload.modules) || [];
       report('documents', modules.some(function (m) { return m && m.key === 'shared' && m.entitlementStatus === 'active'; }));
+      // Đơn từ thuộc phân hệ Nhân sự: hiện khi người này có phân hệ HRM đang hoạt động (danh mục đã lọc theo quyền vào phân hệ, như web).
+      report('requests', modules.some(function (m) { return m && m.key === 'hrm' && m.entitlementStatus === 'active'; }));
+    }).catch(fail);
+    // Lịch biểu là ứng dụng lõi (không nằm trong danh mục phân hệ): hiện khi người này là quản trị tenant hoặc có một quyền `core.calendar.*`
+    // (mọi quyền lịch đều kéo theo quyền xem lịch). Cùng nguồn với web: `permissions` của `/api/auth/v1/me`.
+    var me = getJson('/api/auth/v1/me').then(function (principal) {
+      var permissions = (principal && principal.permissions) || [];
+      var roles = (principal && principal.roles) || [];
+      var admin = permissions.indexOf('tenant.manage') >= 0 || roles.indexOf('tenant-admin') >= 0;
+      report('calendar', admin || permissions.some(function (key) { return String(key).indexOf('core.calendar.') === 0; }));
     }).catch(fail);
     var calls = getJson('/api/realtime/v1/calls/config').then(function (config) {
       report('meetings', !!(config && config.enabled));
     }).catch(fail);
-    Promise.all([catalog, calls]).then(function () { window.setTimeout(check, ok ? 5 * 60 * 1000 : 20 * 1000); });
+    Promise.all([catalog, calls, me]).then(function () { window.setTimeout(check, ok ? 5 * 60 * 1000 : 20 * 1000); });
   }
   // Chờ trang sẵn sàng (đã có phiên) rồi mới hỏi; app đặt `ready` sau khi trang chat tải xong.
   if (document.readyState === 'complete') window.setTimeout(check, 800);

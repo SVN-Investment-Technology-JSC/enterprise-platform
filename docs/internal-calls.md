@@ -61,9 +61,20 @@ realtime-api (quyết ai được mời / ai bận)
 - **Gói tin** (`firebaseCallMulticastMessage` trong `packages/platform/chat/src/lib/fcm-dispatcher.ts`):
   - **Android: DATA-ONLY** (không có khối `notification`), `priority: high`, `ttl` = thời gian chuông còn lại (không quá `ringTimeoutMs`; huỷ chuông 60 giây), `collapseKey = call:<callId>`
     (gói huỷ đè lên gói đổ chuông còn kẹt ở máy offline). App tắt hẳn vẫn chạy bộ xử lý nền FCM và tự dựng màn hình/thông báo cuộc gọi toàn màn hình.
-  - **iOS** (chưa có CallKit/PushKit): đổ chuông bằng gói **alert** (tiêu đề "<tên> đang gọi", nội dung "Cuộc gọi thoại|video" kèm " · <tên nhóm>" nếu là nhóm), `sound: default`,
+  - **iOS khi chưa có token VoIP** (app cũ hoặc chưa cấu hình APNs): đổ chuông bằng gói **alert** (tiêu đề "<tên> đang gọi", nội dung "Cuộc gọi thoại|video" kèm " · <tên nhóm>" nếu là nhóm), `sound: default`,
     `apns-priority: 10`, `apns-push-type: alert`, `apns-expiration` = hạn chuông, `apns-collapse-id = call:<callId>`, `thread-id = callId`, `interruption-level: time-sensitive`, kèm cùng khối data.
     Huỷ chuông trên iOS là gói nền (`content-available`, `apns-priority: 5`) để app dọn thông báo theo `thread-id`.
+- **iPhone tắt hẳn app: APNs VoIP (PushKit + CallKit)** (`packages/platform/chat/src/lib/apns-voip.ts`). Thiết bị iOS đăng ký thêm `voipToken` (chuỗi hex PushKit) và `apnsSandbox`
+  (bản Debug Xcode) ở `POST /api/platform/v1/push/devices`, lưu cùng dòng thiết bị (`core_schema.fcm_device_tokens.voip_token`, `apns_sandbox`; migration `0039-fcm-voip-token`).
+  - Chỉ `call.incoming` đi VoIP: HTTP/2 tới `api.push.apple.com` (hoặc `api.sandbox.push.apple.com` nếu `apnsSandbox`), `apns-push-type: voip`, `apns-topic: <bundle>.voip`,
+    `apns-priority: 10`, `apns-expiration` = hạn chuông, JWT ES256 ký bằng khoá `.p8` (cache 50 phút). Gói JSON: `type, callId, conversationId, media, fromUserId, fromName, groupName,
+    participantCount (số), ringTimeoutMs (số), expiresAt (ISO UTC), deepLink`.
+  - **`call.cancelled` KHÔNG BAO GIỜ đi VoIP** (Apple thu hồi token nếu nhận VoIP mà app không bật CallKit ngay): vẫn là gói nền của FCM như trên.
+  - Máy đã đổ chuông bằng VoIP thì KHÔNG gửi thêm gói alert của FCM (tránh đổ chuông hai lần). VoIP lỗi tạm thì máy đó rơi về gói FCM; APNs báo token hỏng
+    (410 / `Unregistered` / `BadDeviceToken`) thì bỏ `voip_token` (giữ token FCM). Đăng xuất (`DELETE /push/devices`) xoá cả dòng nên token VoIP đi theo.
+  - Biến môi trường ở worker (Coolify): `APNS_AUTH_KEY` (nội dung PEM của `AuthKey_<KeyID>.p8`, cho phép `\n`) hoặc `APNS_AUTH_KEY_PATH`; tuỳ chọn `APNS_KEY_ID` (mặc định `SV9942D4MG`),
+    `APNS_TEAM_ID` (mặc định `W689RPSPTX`), `APNS_VOIP_TOPIC` (mặc định `com.savina.enterprise.platform.voip`). Chưa đặt khoá thì bỏ qua êm (log cảnh báo một lần) và iPhone vẫn nhận gói FCM.
+    KHÔNG commit khoá `.p8`.
 - **Hợp đồng data (mọi giá trị là chuỗi, theo FCM).** Đổ chuông:
 
   | Khoá | Ý nghĩa |
@@ -454,3 +465,16 @@ Chi tiết app: `docs/desktop-assistant.md` mục 5n. Tóm tắt:
   lại về phòng chính khi hết giờ; hợp đồng `CallState` thêm `breakouts`.
 - **Lịch họp tích hợp Lịch biểu**: sự kiện của module Lịch biểu có nút "Họp trực tuyến" tạo một phòng cố định (tên phòng theo id sự kiện), người được mời nhận chuông/đường dẫn đúng giờ; dùng lại
   `call.add` (mời thêm) và thẻ vào phòng, thêm bảng lưu phòng đã lên lịch trong DB của tenant.
+
+## Thông báo tin nhắn chat: một thông báo mỗi cuộc, và gỡ khi đã đọc ở máy khác
+
+Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-chat-c:<conversationId>` (chữ thường, 45 byte): Android `notification.tag`, iOS `apns-collapse-id` (kèm `thread-id`), Web Push `tag`, và `data.tag` trong gói FCM. Nhiều tin cùng một cuộc chỉ để lại MỘT thông báo trên máy (tin sau thay tin trước, nội dung là tin mới nhất). Chat công việc / trao đổi dự án vẫn dùng thẻ theo tin (`ep-chat:<messageId>`).
+
+- **Thu hồi tin** (`type: 'chat.recalled'`, thông báo thường kèm `data.tag`): chỉ gửi khi tin bị thu hồi là tin MỚI NHẤT của cuộc; đã có tin mới hơn thì không gửi gì (khỏi đè thông báo của tin mới).
+- **Đã đọc ở thiết bị khác** (`core.chat.conversation-read`, ghi cùng giao dịch với `markRead`/`markAllRead`, tối đa 30 cuộc mỗi sự kiện): worker gửi tới CÁC THIẾT BỊ FCM CỦA CHÍNH NGƯỜI ĐỌC gói im lặng, mỗi cuộc một gói, gộp trong 10 giây theo (người, cuộc):
+  ```json
+  { "type": "chat.read", "action": "cancel", "module": "chat", "conversationId": "<id>", "targetId": "<id>", "tag": "ep-chat-c:<id>" }
+  ```
+  - Android: DATA-ONLY, `priority: high`, `ttl` 10 phút, `collapseKey: chat-read:<id>`. Bộ xử lý nền của app gỡ thông báo theo `tag` (`NotificationManager.cancel(tag, id)` / `cancelByTag`).
+  - iOS: `apns-push-type: background`, `apns-priority: 5`, `content-available: 1`, `apns-collapse-id: ep-chat-r:<id>`. App gỡ thông báo đã hiện bằng `UNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers:)` với định danh = `apns-collapse-id` của thông báo tin (`ep-chat-c:<id>`) hoặc theo `thread-id`.
+  - Không có thông báo nào để gỡ thì app bỏ qua. Web Push không cần gói này (trang tự đóng thông báo khi mở).

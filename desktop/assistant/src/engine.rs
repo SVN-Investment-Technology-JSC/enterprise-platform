@@ -188,6 +188,8 @@ pub enum Command {
     SetWorkWindowsOnTabSwitch(crate::workwin::OnTabSwitch),
     /// Như trên nhưng cho MỘT khu: bấm khu đó thì cửa sổ chi tiết giữ nguyên hay tự thu nhỏ.
     SetWorkWindowsForTab(Tab, crate::workwin::OnTabSwitch),
+    /// Cài đặt "Menu bên trái": thứ tự và khu ẩn ở thanh điều hướng (`nav::resolve` làm sạch trước khi lưu).
+    SetNav { order: Vec<Tab>, hidden: Vec<Tab> },
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác".
     SetBubbleAlwaysOnTop(bool),
     SaveBubble(BubblePlace),
@@ -303,6 +305,10 @@ pub struct Snapshot {
     pub work_windows_on_tab_switch: crate::workwin::OnTabSwitch,
     /// Cài đặt như trên nhưng THEO TỪNG KHU (đủ sáu khu, khu chưa cài riêng mang giá trị chung): `{notification:'keep', internal:'minimize', ...}`.
     pub work_windows_by_tab: BTreeMap<String, crate::workwin::OnTabSwitch>,
+    /// Thứ tự đầy đủ của các khu ở thanh điều hướng trái (mã khu) theo lựa chọn của người dùng; mặc định là thứ tự của `panel::ALL_TABS`.
+    pub nav_order: Vec<String>,
+    /// Các khu người dùng ẩn khỏi thanh điều hướng (mã khu); luôn còn ít nhất một khu hiện.
+    pub nav_hidden: Vec<String>,
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác" (mặc định bật).
     pub bubble_always_on_top: bool,
     pub now_secs: u64,
@@ -661,10 +667,12 @@ fn snapshot(state: &State) -> Snapshot {
         autostart: state.settings.autostart,
         shake: state.settings.shake,
         work_windows_on_tab_switch: state.settings.work_windows_on_tab_switch,
-        work_windows_by_tab: [Tab::Notification, Tab::Internal, Tab::Work, Tab::Meetings, Tab::Documents, Tab::Assistant]
+        work_windows_by_tab: crate::panel::ALL_TABS
             .into_iter()
             .map(|tab| (crate::settings::tab_key(tab).to_owned(), state.settings.on_tab_switch_for(tab)))
             .collect(),
+        nav_order: state.settings.nav().order_keys(),
+        nav_hidden: state.settings.nav().hidden_keys(),
         bubble_always_on_top: state.settings.bubble_always_on_top,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
@@ -1352,6 +1360,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 | BridgeMessage::Assistant { .. }
                 | BridgeMessage::Documents { .. }
                 | BridgeMessage::Meetings { .. }
+                | BridgeMessage::Calendar { .. }
+                | BridgeMessage::Requests { .. }
                 | BridgeMessage::Call { .. }
                 // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
                 | BridgeMessage::Meeting { .. }
@@ -1439,6 +1449,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::SetWorkWindowsOnTabSwitch(value) => state.settings.work_windows_on_tab_switch = value,
             Command::SetWorkWindowsForTab(tab, value) => {
                 state.settings.work_windows_by_tab.insert(crate::settings::tab_key(tab).to_owned(), value);
+            }
+            Command::SetNav { order, hidden } => {
+                let keys = |tabs: &[Tab]| tabs.iter().map(|tab| crate::settings::tab_key(*tab).to_owned()).collect::<Vec<_>>();
+                state.settings.set_nav(&keys(&order), &keys(&hidden));
             }
             Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
             Command::CheckUpdate => {

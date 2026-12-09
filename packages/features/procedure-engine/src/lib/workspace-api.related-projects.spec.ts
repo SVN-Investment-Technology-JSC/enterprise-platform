@@ -14,10 +14,10 @@ describe('danh sách dự án để chọn (mở / đổi dự án cho hồ sơ)
     mockAuthFetch.mockResolvedValue(
       ok({
         items: [
-          { id: 'p2', code: 'DA-002', name: 'Dự án B', myRole: 'member', myPermissions: ['project.update_related'] },
-          { id: 'p1', code: 'DA-001', name: 'Dự án A', myRole: 'owner', myPermissions: ['project.update_all', 'project.manage_members'] },
-          { id: 'p3', code: 'DA-003', name: 'Chỉ xem', myRole: 'viewer', myPermissions: [] },
-          { id: 'p4', code: 'DA-004', name: 'Không thuộc', myPermissions: ['project.update_all'] },
+          { id: 'p2', code: 'DA-002', name: 'Dự án B', status: 'active', myRole: 'member', myPermissions: ['project.update_related'] },
+          { id: 'p1', code: 'DA-001', name: 'Dự án A', status: 'active', myRole: 'owner', myPermissions: ['project.update_all', 'project.manage_members'] },
+          { id: 'p3', code: 'DA-003', name: 'Chỉ xem', status: 'active', myRole: 'viewer', myPermissions: [] },
+          { id: 'p4', code: 'DA-004', name: 'Không thuộc', status: 'active', myPermissions: ['project.update_all'] },
         ],
       }),
     );
@@ -37,7 +37,7 @@ describe('danh sách dự án để chọn (mở / đổi dự án cho hồ sơ)
     expect(mockAuthFetch).toHaveBeenCalledTimes(2);
   });
 
-  it('không xét trạng thái dự án; trạng thái đi kèm để hiện cạnh tên dự án', async () => {
+  it('chỉ dự án đang thực hiện; hoàn thành, huỷ, tạm dừng, lập kế hoạch không hiện; trạng thái đi kèm để hiện cạnh tên', async () => {
     mockAuthFetch.mockResolvedValue(
       ok({
         items: ['active', 'planning', 'on_hold', 'completed', 'cancelled'].map((status, index) => ({
@@ -50,9 +50,9 @@ describe('danh sách dự án để chọn (mở / đổi dự án cho hồ sơ)
       }),
     );
     const projects = await loadRelatedProjects();
-    expect(projects.map((project) => project.status)).toEqual(['active', 'planning', 'on_hold', 'completed', 'cancelled']);
+    expect(projects.map((project) => project.status)).toEqual(['active']);
     expect(projectStatusLabel(projects[0]?.status)).toBe('Đang thực hiện');
-    expect(projectStatusLabel(projects[2]?.status)).toBe('Tạm dừng');
+    expect(projectStatusLabel('on_hold')).toBe('Tạm dừng');
     expect(projectStatusLabel(undefined)).toBeUndefined();
   });
 
@@ -60,7 +60,7 @@ describe('danh sách dự án để chọn (mở / đổi dự án cho hồ sơ)
     mockAuthFetch.mockImplementation(async (url: string) =>
       url.includes('project-options')
         ? { ok: false, status: 404, json: async () => ({ message: 'Not Found' }) }
-        : ok({ items: [{ id: 'p1', code: 'DA-001', name: 'A', myRole: 'member' }], total: 1 }),
+        : ok({ items: [{ id: 'p1', code: 'DA-001', name: 'A', status: 'active', myRole: 'member' }], total: 1 }),
     );
     expect((await loadRelatedProjects()).map((project) => project.id)).toEqual(['p1']);
   });

@@ -1,6 +1,6 @@
 import { PermanentMessageError } from '@enterprise-platform/adapter-events';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
-import type { NotificationPreference } from '@enterprise-platform/contracts-realtime';
+import { findNotificationPreference, type NotificationPreference } from '@enterprise-platform/contracts-realtime';
 import {
   DEFAULT_NOTIFICATION_RESOLUTIONS,
   DEFAULT_NOTIFICATION_WITHDRAWALS,
@@ -97,11 +97,8 @@ export class NotificationProcessor {
     let mutations = withdrawn;
     for (const userId of resolved.recipients) {
       const preferences = await tenant.store.preferences(userId);
-      const selected = preferences.find(
-        (candidate) =>
-          candidate.module === policy.module &&
-          candidate.category === policy.category,
-      );
+      // Dòng riêng của loại thông báo; không có thì dòng "cả phân hệ" (người dùng tắt cả phân hệ).
+      const selected = findNotificationPreference(preferences, policy.module, policy.category);
       const delivery = effectiveDelivery(
         policy.priority,
         selected

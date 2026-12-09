@@ -8,6 +8,7 @@ import { MAX_SEARCH_LENGTH } from '@enterprise-platform/contracts-realtime';
 import {
   NotificationInputError,
   NotificationNotFoundError,
+  notificationPreferenceCatalog,
 } from '@enterprise-platform/module-notifications';
 import {
   BadRequestException,
@@ -224,6 +225,16 @@ export class RealtimeNotificationsController {
   async preferences(@Req() request: Request) {
     const { principal, store } = await this.contexts.resolve(request);
     return store.preferences(principal.userId);
+  }
+
+  /**
+   * Mọi loại thông báo hệ thống có thể phát (module + loại + độ ưu tiên), để màn tuỳ chọn liệt kê đủ kể cả loại người dùng chưa từng nhận.
+   * Cần phiên hợp lệ như các đường khác; nội dung giống nhau với mọi người dùng.
+   */
+  @Get('preference-catalog')
+  async preferenceCatalog(@Req() request: Request) {
+    await this.contexts.resolve(request);
+    return { items: notificationPreferenceCatalog() };
   }
 
   @Put('preferences')

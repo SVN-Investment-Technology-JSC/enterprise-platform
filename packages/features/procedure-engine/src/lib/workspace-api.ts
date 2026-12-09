@@ -135,8 +135,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /**
- * Dự án mà người này **tham gia** và tạo được việc, không xét trạng thái dự án
- * (dự án đã lưu trữ thì `project-options` không trả, Workspace cũng từ chối).
+ * Dự án mà người này **tham gia**, tạo được việc và đang **thực hiện** (dự án hoàn thành, huỷ, tạm dừng hay đã lưu trữ thì
+ * `project-options` không trả, Workspace cũng từ chối). Đường cũ lật trang cũng lọc lại cùng luật.
  *
  * Quản trị tenant thấy mọi dự án ở Workspace, nhưng danh sách này chỉ lấy dự
  * án có `myRole` — tức đúng các dự án họ là thành viên. Workspace chưa bật
@@ -154,7 +154,7 @@ export async function loadRelatedProjects(): Promise<RelatedProject[]> {
     rows = await fetchRelatedProjectPages();
   }
   return rows
-    .filter((row) => row.myRole && canWrite(row))
+    .filter((row) => row.status === 'active' && row.myRole && canWrite(row))
     .map((row) => ({
       id: row.id,
       code: row.code,

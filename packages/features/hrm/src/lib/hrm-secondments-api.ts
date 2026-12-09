@@ -79,11 +79,12 @@ export function projectsOf(order: Pick<HrmSecondmentOrder, 'projects' | 'project
 }
 
 /**
- * TOÀN BỘ dự án Workspace người dùng xem được (kể cả đã hoàn thành / đã huỷ), cho ô "Dự án liên quan" chỉ để lưu trữ (lỗi / chưa
- * bật Workspace: rỗng). Xếp theo mã dự án.
+ * Dự án Workspace người dùng xem được và đang THỰC HIỆN, cho ô "Dự án liên quan" chỉ để lưu trữ (hoàn thành, huỷ, tạm dừng, lập
+ * kế hoạch không hiện; lỗi / chưa bật Workspace: rỗng). Xếp theo mã dự án.
  */
 export async function loadAllProjects(): Promise<{ id: string; code: string; name: string; status: string }[]> {
   const rows: { id: string; code: string; name: string; status: string }[] = [];
+  let total = 0;
   try {
     for (let page = 1; page <= 20; page += 1) {
       const response = await fetch(`/api/workspace/v1/projects?page=${page}&pageSize=60`, {
@@ -93,8 +94,9 @@ export async function loadAllProjects(): Promise<{ id: string; code: string; nam
       if (!response.ok) return [];
       const body = (await response.json()) as { items?: typeof rows; total?: number };
       const items = body.items ?? [];
-      rows.push(...items);
-      if (items.length === 0 || rows.length >= (body.total ?? 0)) break;
+      total += items.length;
+      rows.push(...items.filter((item) => item.status === 'active'));
+      if (items.length === 0 || total >= (body.total ?? 0)) break;
     }
   } catch {
     return [];

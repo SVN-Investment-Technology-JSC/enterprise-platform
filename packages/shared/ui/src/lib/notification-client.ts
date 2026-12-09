@@ -1,9 +1,12 @@
 import { io } from 'socket.io-client';
 import {
+  NOTIFICATION_MODULE_PREFERENCE_CATEGORY,
+  findNotificationPreference,
   normalizeNotificationPreference,
   parseRealtimeEventEnvelope,
 } from '@enterprise-platform/contracts-realtime';
 import type {
+  NotificationPreferenceCatalogItem,
   NotificationGroup,
   NotificationModule,
   NotificationPreference,
@@ -15,7 +18,8 @@ import type {
 } from '@enterprise-platform/contracts-realtime';
 import { authFetch } from './auth-fetch';
 
-export { normalizeNotificationPreference };
+export { NOTIFICATION_MODULE_PREFERENCE_CATEGORY, findNotificationPreference, normalizeNotificationPreference };
+export type { NotificationPreferenceCatalogItem };
 export type {
   NotificationGroup,
   NotificationModule,
@@ -74,6 +78,8 @@ export interface NotificationClient {
   setPreferences(
     preferences: readonly NotificationPreference[],
   ): Promise<readonly NotificationPreference[]>;
+  /** Mọi loại thông báo hệ thống phát (để màn tuỳ chọn liệt kê đủ, kể cả loại chưa từng nhận). Máy khách giả có thể bỏ qua. */
+  preferenceCatalog?(): Promise<readonly NotificationPreferenceCatalogItem[]>;
   connect(handlers: NotificationSocketHandlers): NotificationSocketConnection;
 }
 
@@ -154,6 +160,11 @@ export class BrowserNotificationClient implements NotificationClient {
 
   preferences(): Promise<readonly NotificationPreference[]> {
     return this.get('/preferences');
+  }
+
+  async preferenceCatalog(): Promise<readonly NotificationPreferenceCatalogItem[]> {
+    const body = await this.get<{ items?: readonly NotificationPreferenceCatalogItem[] }>('/preference-catalog');
+    return Array.isArray(body?.items) ? body.items : [];
   }
 
   setPreferences(

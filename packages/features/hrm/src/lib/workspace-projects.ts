@@ -11,6 +11,9 @@ const API = '/api/workspace/v1';
 const PAGE_SIZE = 60;
 const MAX_PAGES = 20;
 
+/** Chỉ dự án ĐANG THỰC HIỆN được chào mời trong ô chọn (khớp `SELECTABLE_PROJECT_STATUSES` của Workspace). */
+const SELECTABLE_STATUS = 'active';
+
 /** Vai trò được gửi đơn cho dự án — cùng luật Workspace kiểm khi nhận đơn. */
 const SUBMITTER_ROLES = new Set(['owner', 'manager', 'member']);
 
@@ -37,9 +40,9 @@ function canSubmit(row: ProjectRow): boolean {
 }
 
 /**
- * Dự án người dùng **tham gia** (gửi đơn được), không xét trạng thái dự án —
- * cùng logic ô "Dự án liên quan" bên Quy trình. Dự án đã lưu trữ thì Workspace
- * từ chối khi nhận đơn. Form gọi lại hàm này mỗi lần mở để thấy dự án mới nhất.
+ * Dự án người dùng **tham gia** (gửi đơn được) và đang **thực hiện** — cùng logic ô
+ * "Dự án liên quan" bên Quy trình. Dự án hoàn thành, huỷ, tạm dừng, mới lập kế hoạch
+ * hay đã lưu trữ không hiện. Form gọi lại hàm này mỗi lần mở để thấy dự án mới nhất.
  * Workspace chưa bật hoặc lỗi mạng thì trả mảng rỗng: đơn vẫn gửi được, chỉ là
  * không gắn dự án.
  */
@@ -64,7 +67,7 @@ export async function loadLinkableProjects(): Promise<LinkableProject[]> {
     return [];
   }
   return rows
-    .filter(canSubmit)
+    .filter((row) => row.status === SELECTABLE_STATUS && canSubmit(row))
     .map(({ id, code, name, status }) => ({ id, code, name, status }))
     .sort((left, right) => left.code.localeCompare(right.code));
 }

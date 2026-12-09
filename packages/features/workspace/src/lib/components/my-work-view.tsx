@@ -28,6 +28,7 @@ import {
   type WorkItem,
   type WorkItemStatus,
   WORKSPACE_ASSISTANT_ACTIONS,
+  isSelectableProjectStatus,
 } from '@enterprise-platform/contracts-workspace';
 import { assistantActionKeys, useAssistantSaved } from '@enterprise-platform/feature-module-shell';
 import { formatTime, toast } from '@enterprise-platform/shared-ui';
@@ -504,7 +505,8 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
     setItemFormOpen(true);
     api
       .listAllProjects(20)
-      .then(setProjectList)
+      // Ô "Dự án" của công việc mới chỉ chào mời dự án đang thực hiện.
+      .then((items) => setProjectList(items.filter((project) => isSelectableProjectStatus(project.status))))
       .catch(() => undefined);
   }, []);
 

@@ -55,6 +55,9 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
     if is_documents_page(path) {
         return ("Tài liệu", "Hồ sơ & Tài liệu");
     }
+    if let Some(titles) = tool_page_titles(path) {
+        return titles;
+    }
     if work_id_of_path(path).is_some() {
         return ("Công việc", "Chi tiết công việc");
     }
@@ -62,6 +65,24 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
         return ("Dự án", "Trang dự án");
     }
     (route::kind_of(&route::browser_link(path)).1, "Thông báo")
+}
+
+/// Tiêu đề cửa sổ riêng của khu Lịch / Đơn từ (kéo icon ra khỏi thanh điều hướng) và trang Công văn: khoá cửa sổ chính là đường dẫn trang nhúng (`chat::CALENDAR_PAGE`...).
+fn tool_page_titles(path: &str) -> Option<(&'static str, &'static str)> {
+    if !crate::chat::is_tool_page(path) {
+        return None;
+    }
+    let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+    let starts = |page: &str| bare.starts_with(page.split('?').next().unwrap_or(page));
+    Some(if starts(crate::chat::CALENDAR_PAGE) {
+        ("Lịch", "Lịch biểu")
+    } else if starts(crate::chat::REQUESTS_PAGE) {
+        ("Đơn từ", "Đơn từ của tôi")
+    } else if starts(crate::chat::NOTICE_PREFS_PAGE) {
+        ("Thông báo", "Tùy chọn nhận thông báo")
+    } else {
+        ("Công văn", "Công văn đi và đến")
+    })
 }
 
 /// Trang Hồ sơ & Tài liệu (Tài liệu công ty, Kho NAS) mở ở cửa sổ riêng bằng mục "Tài liệu" của thanh điều hướng. Khoá cửa sổ cố định nên bấm lại là
@@ -341,6 +362,15 @@ mod tests {
         assert_eq!(load_path(DOCUMENTS_PAGE), EXPLORER_PAGE);
         assert_eq!(load_path(MEETINGS_PAGE), MEETINGS_STUB);
         assert_eq!(titles(MEETINGS_PAGE), ("Họp", "Họp bằng link"));
+        assert_eq!(titles(crate::chat::CALENDAR_PAGE), ("Lịch", "Lịch biểu"));
+        assert_eq!(titles(crate::chat::REQUESTS_PAGE), ("Đơn từ", "Đơn từ của tôi"));
+        assert_eq!(titles(crate::chat::LETTERS_PAGE), ("Công văn", "Công văn đi và đến"));
+        assert_eq!(titles(crate::chat::NOTICE_PREFS_PAGE), ("Thông báo", "Tùy chọn nhận thông báo"));
+        // Khoá cửa sổ Lịch / Đơn từ là đường dẫn trang nhúng: nạp đúng đường đó (không đổi như Tài liệu/Họp), và hợp lệ để dựng địa chỉ đầy đủ.
+        for page in [crate::chat::CALENDAR_PAGE, crate::chat::REQUESTS_PAGE, crate::chat::NOTICE_PREFS_PAGE] {
+            assert_eq!(load_path(page), page);
+            assert!(page_url("https://erp.svndts.com", page).is_some(), "{page}");
+        }
         assert!(page_url("https://erp.svndts.com", MEETINGS_PAGE).is_some() && page_url("https://erp.svndts.com", MEETINGS_STUB).is_some());
         assert_eq!(load_path("/modules/hrm?x=1&desktop=1"), "/modules/hrm?x=1&desktop=1");
         assert!(page_url("https://erp.svndts.com", EXPLORER_PAGE).is_some());

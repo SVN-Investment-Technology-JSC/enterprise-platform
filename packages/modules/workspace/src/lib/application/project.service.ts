@@ -8,6 +8,7 @@ import {
   DEFAULT_PROJECT_TASK_TITLES,
   DEFAULT_REOPEN_PROJECT_POLICY,
   DEFAULT_ROLE_PERMISSIONS,
+  isSelectableProjectStatus,
   WORKSPACE_CODE_MAX_LENGTH,
   WORKSPACE_LAUNCH_URL,
   PROJECT_PERMISSION_LABELS,
@@ -1049,8 +1050,8 @@ export class ProjectService {
   }
 
   /**
-   * Danh sách dự án để CHỌN (vd ô "Dự án" khi mở hay đổi dự án cho hồ sơ Quy trình): mọi dự án chưa lưu trữ, không xét trạng
-   * thái; kèm mã, tên, trạng thái, vai và quyền của người gọi.
+   * Danh sách dự án để CHỌN (vd ô "Dự án" khi mở hay đổi dự án cho hồ sơ Quy trình): chỉ dự án ĐANG THỰC HIỆN và chưa lưu
+   * trữ (xem `SELECTABLE_PROJECT_STATUSES`); kèm mã, tên, trạng thái, vai và quyền của người gọi.
    * Cùng phạm vi thấy như danh sách dự án (quản trị thấy mọi dự án, người khác chỉ dự án mình là thành viên) nhưng chỉ một câu
    * SQL, không tính thống kê, và quyền tính theo từng loại vai thay vì từng dự án, nên nhanh hơn nhiều so với lật từng trang.
    */
@@ -1064,7 +1065,9 @@ export class ProjectService {
       readonly myPermissions: ProjectPermission[];
     }>
   > {
-    const rows = await this.store.project.openOptions(actor.tenantId, actor.userId, !seesAllProjects(actor));
+    const rows = (await this.store.project.openOptions(actor.tenantId, actor.userId, !seesAllProjects(actor))).filter((row) =>
+      isSelectableProjectStatus(row.status),
+    );
     const byRole = new Map<string, ProjectPermission[]>();
     const permissionsFor = async (role: ProjectRole | undefined) => {
       const key = role ?? '';

@@ -101,6 +101,7 @@ import {
 import {
   ChatPushDispatcher,
   CORE_CHAT_MESSAGE_EVENT,
+  CORE_CHAT_CONVERSATION_READ_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
   WORKSPACE_CHAT_MESSAGE_DELETED,
   WORKSPACE_PUSH_EVENTS,
@@ -110,6 +111,7 @@ import {
   parseCallEndedPayload,
   recordCallMessage,
   FcmPushDispatcher,
+  apnsVoipSenderFromEnv,
   firebaseAdminSender,
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
@@ -226,7 +228,8 @@ const crmConsumer = new RabbitMqConsumer(
 const CHAT_PUSH_QUEUE = 'core.chat.push.v1';
 const FCM_PUSH_QUEUE = 'core.fcm.push.v1';
 const chatPush = new ChatPushDispatcher(webPushSender());
-const fcmPush = new FcmPushDispatcher(firebaseAdminSender());
+// APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
+const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
 // không qua IdempotentInbox (gói trùng vô hại vì app chống trùng theo callId; không giữ giao dịch DB trong lúc gọi FCM).
 const CALL_PUSH_QUEUE = 'core.call.push.v1';
@@ -247,7 +250,7 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
   // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
-  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, ...WORKSPACE_PUSH_EVENTS],
+  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
@@ -390,6 +393,11 @@ void chatPushConsumer
           }
           if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
             await chatPush.handleWorkspace(pool, event.type, event.payload);
+            return;
+          }
+          if (event.type === CORE_CHAT_CONVERSATION_READ_EVENT) {
+            // Đã đọc ở một thiết bị: gỡ thông báo đẩy trên điện thoại của chính người đó (chỉ FCM; Web Push tự đóng thông báo khi mở trang).
+            await fcmPush.handleChatRead(pool, event.payload);
             return;
           }
           if (event.type === CORE_CHAT_MESSAGE_RECALLED_EVENT) {

@@ -69,8 +69,41 @@ describe('PushController (FCM mobile devices & status)', () => {
         'android',
         'pixel-8',
         'Flutter/3.24 (Android)',
+        null,
+        false,
       ],
     );
+  });
+
+  describe('token VoIP của iOS', () => {
+    const req = {
+      headers: { authorization: 'Bearer valid-jwt-token' },
+      cookies: {},
+      get: () => 'Flutter/3.24 (iOS)',
+    } as unknown as Request;
+    const FCM = 'fK7d91bHun2x0_abc-DEF:APA91bHun2x0';
+
+    it('iOS gửi voipToken + apnsSandbox: lưu cùng dòng thiết bị (chữ thường)', async () => {
+      const { controller, db } = setup();
+      await controller.registerDevice(req, { token: FCM, platform: 'ios', deviceId: 'iphone-1', voipToken: 'AB'.repeat(32), apnsSandbox: true });
+      expect(db.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO core_schema.fcm_device_tokens'), [
+        principal.userId,
+        principal.sessionId,
+        FCM,
+        'ios',
+        'iphone-1',
+        'Flutter/3.24 (iOS)',
+        'ab'.repeat(32),
+        true,
+      ]);
+    });
+
+    it('voipToken không phải hex hoặc gửi từ Android thì bị từ chối', async () => {
+      const { controller } = setup();
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'ios', voipToken: 'khong-phai-hex-0000000000000000' })).rejects.toThrow('VoIP');
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'android', voipToken: 'ab'.repeat(32) })).rejects.toThrow('iOS');
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'ios', apnsSandbox: 'yes' as never })).rejects.toThrow('apnsSandbox');
+    });
   });
 
   it('vẫn bắt buộc CSRF khi gọi bằng cookie trình duyệt không có Bearer header', async () => {
