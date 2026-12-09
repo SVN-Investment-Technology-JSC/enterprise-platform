@@ -4,6 +4,7 @@ import {
   CHAT_MAX_ATTACHMENT_BYTES,
   CHAT_MAX_ATTACHMENTS_PER_MESSAGE,
   CHAT_MAX_BODY_LENGTH,
+  CHAT_MENTION_ALL_ID,
   isChatAllowedType,
   type ChatAttachmentView,
   type ChatMessageView,
@@ -19,6 +20,7 @@ import { decideDraftSync, messageRefOf, type DraftKind, type DraftMessageRef } f
 import { useChatDraftStore } from './chat-draft-react';
 import {
   applyMention,
+  composerSegments,
   filesOf,
   findMentionQuery,
   formatBytes,
@@ -191,6 +193,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
+  // Ô nhập hiện thanh cuộn (cao quá 200px) thì chữ thật hẹp đi đúng bằng bề rộng thanh cuộn: lớp tô màu chừa cùng bề rộng để hai lớp xuống dòng giống nhau.
+  useEffect(() => {
+    const field = textarea.current;
+    const layer = mirror.current;
+    if (!field || !layer) return;
+    layer.style.paddingRight = `${Math.max(0, field.offsetWidth - field.clientWidth)}px`;
+    layer.scrollTop = field.scrollTop;
+  }, [text]);
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const typingSent = useRef(0);
@@ -801,8 +812,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         />
         <div className={drop.over ? `${styles.inputBox} ${styles.dropping}` : styles.inputBox}>
           {drop.over ? <div className={styles.dropHint}>Thả để đính kèm</div> : null}
+          {/* Lớp tô màu phía sau ô nhập: chữ thật trong ô trong suốt, tên người được nhắc hiện xanh (cùng màu trong bong bóng tin). */}
+          <div className={styles.inputField}>
+          <div ref={mirror} className={styles.inputMirror} aria-hidden="true">
+            {composerSegments(text, picked, allowAll).map((segment, index) =>
+              segment.kind === 'mention' ? (
+                <span key={index} className={segment.userId === CHAT_MENTION_ALL_ID ? styles.mirrorMentionAll : styles.mirrorMention}>
+                  {segment.text}
+                </span>
+              ) : (
+                <span key={index}>{segment.text}</span>
+              ),
+            )}
+            {'\n'}
+          </div>
           <textarea
             ref={textarea}
+            className={styles.inputWithMirror}
+            onScroll={(event) => {
+              if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop;
+            }}
             rows={2}
             value={text}
             maxLength={CHAT_MAX_BODY_LENGTH}
@@ -820,6 +849,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               }
             }}
           />
+          </div>
           <button
             type="button"
             className={emoji ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
