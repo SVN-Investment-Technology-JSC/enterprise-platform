@@ -58,6 +58,7 @@ import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
 import { salaryViewScope } from './hrm-salary-profile.controller.js';
+import { salaryToday } from '../infrastructure/hrm-salary-profiles.js';
 
 @Controller('v1')
 export class HrmSalaryController {
@@ -472,16 +473,19 @@ export class HrmSalaryController {
       'hrm.salary.read',
       'hrm.self.read',
     );
+    // Mức đang hiệu lực HÔM NAY theo khoảng ngày (không theo status ACTIVE: tạo thay đổi lương có ngày áp dụng tương lai đã
+    // chuyển hồ sơ hiện dùng sang SUPERSEDED dù nó vẫn áp dụng tới ngày trước ngày áp dụng mới).
     const res = await pool.query(
       `SELECT * FROM hrm_schema.employee_salary_profiles
-       WHERE tenant_id = $1 AND employee_id = $2 AND status = 'ACTIVE'
-       ORDER BY effective_from DESC LIMIT 1`,
-      [tenantId, employeeId],
+       WHERE tenant_id = $1 AND employee_id = $2 AND status <> 'CANCELLED'
+         AND effective_from <= $3::date AND (effective_to IS NULL OR effective_to >= $3::date)
+       ORDER BY effective_from DESC, created_at DESC LIMIT 1`,
+      [tenantId, employeeId, salaryToday()],
     );
     if (res.rows.length === 0) {
       throw new NotFoundException({
         code: 'HRM_SALARY_PROFILE_NOT_FOUND',
-        message: 'Current salary profile not found',
+        message: 'Nhân viên chưa có mức lương áp dụng hôm nay',
       });
     }
     return {

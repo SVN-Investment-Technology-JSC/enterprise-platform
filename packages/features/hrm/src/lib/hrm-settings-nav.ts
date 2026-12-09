@@ -166,21 +166,6 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     ],
   },
   {
-    id: 'payroll',
-    navLabel: 'Lương',
-    title: 'Lương',
-    icon: 'payroll',
-    entries: [
-      {
-        id: 'payroll',
-        label: 'Lương & OT',
-        keywords: 'Cấu hình lương, phụ cấp, OT và các khoản chi trả',
-        icon: 'payroll',
-        view: 'payroll',
-      },
-    ],
-  },
-  {
     id: 'system',
     navLabel: 'Hệ thống',
     title: 'Hệ thống',

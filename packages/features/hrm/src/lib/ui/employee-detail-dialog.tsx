@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, type ReactNode } from 'react';
+import Link from 'next/link';
 import {
   Briefcase,
   CreditCard,
@@ -38,6 +39,7 @@ import { HrmContractPanel } from './hrm-contract-panel';
 import { HrmCustodyPanel } from './hrm-custody-panel';
 import { HrmFamilyPanel } from './hrm-family-panel';
 import { HrmProfileDocumentsPanel } from './hrm-profile-documents-panel';
+import { SalaryHistoryPanel } from './salary-history-panel';
 import type { HrmStagedChange } from './hrm-staged-change';
 import {
   SearchableSelect,
@@ -213,7 +215,7 @@ function maritalLabel(value: string | null | undefined): string {
   return MARITAL[text] ?? text;
 }
 
-type DetailTab = 'documents' | 'family' | 'contracts' | 'custody';
+type DetailTab = 'documents' | 'family' | 'contracts' | 'custody' | 'salary';
 
 const GENDER_OPTIONS: SearchableSelectOption[] = [
   { value: 'MALE', label: 'Nam' },
@@ -393,11 +395,14 @@ export function EmployeeDetailDialog({
     : false;
   const dependents = employee?.dependents ?? [];
   const contracts = employee?.contracts ?? [];
+  // Tab Lương: người xem lương toàn công ty, hoặc xem theo đơn vị (máy chủ chỉ trả nhân viên thuộc cấp).
+  const canSalary = can('hrm.salary.read') || can('hrm.salary.read.unit');
   const tabs: [DetailTab, string][] = [
     ['documents', 'Ảnh và giấy tờ'],
     ['family', `Người phụ thuộc (${dependents.length})`],
     ['contracts', `Hợp đồng (${contracts.length})`],
     ['custody', 'Vật tư'],
+    ...(canSalary ? [['salary', 'Lương'] as [DetailTab, string]] : []),
   ];
 
   const handleStartEdit = () => {
@@ -1342,6 +1347,17 @@ export function EmployeeDetailDialog({
                       onStage={stageFor('contracts')}
                       stagedCodes={stagedContractCodes}
                     />
+                  )}
+                  {tab === 'salary' && canSalary && (
+                    <div className="space-y-3">
+                      <SalaryHistoryPanel employeeId={employee.employeeId} employeeName={employee.fullName || 'Nhân viên'} />
+                      <Link
+                        href={`/payroll?view=salaries&employee=${employee.employeeId}`}
+                        className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-[13px] font-semibold text-blue-700 hover:bg-slate-50"
+                      >
+                        {can('hrm.salary.manage') ? 'Đổi lương ở mục Tiền lương' : 'Mở trong mục Tiền lương'}
+                      </Link>
+                    </div>
                   )}
                   {tab === 'custody' && (
                     <HrmCustodyPanel

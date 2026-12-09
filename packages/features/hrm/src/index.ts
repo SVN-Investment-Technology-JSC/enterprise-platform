@@ -33,7 +33,12 @@ export { default as WorkScheduleScreen } from './lib/screens/work-schedule-scree
 export { default as TimesheetsScreen } from './lib/screens/timesheets-screen';
 export { default as PayrollScreen } from './lib/screens/payroll-screen';
 export { default as PayslipsScreen } from './lib/screens/payslips-screen';
-export { default as PayrollSettingsScreen } from './lib/screens/payroll-settings-screen';
+export {
+  default as PayrollSetupScreen,
+  default as PayrollSettingsScreen,
+} from './lib/screens/payroll-setup-screen';
+export { default as SalaryOverviewScreen } from './lib/screens/salary-overview-screen';
+export { default as MySalaryScreen } from './lib/screens/my-salary-screen';
 export { default as LeaveSettingsScreen } from './lib/screens/leave-settings-screen';
 export { default as RequestReasonsScreen } from './lib/screens/request-reasons-screen';
 export { default as ApprovalConfigScreen } from './lib/screens/approval-config-screen';
@@ -68,7 +73,9 @@ export {
   LeaveHub,
   TimekeepingHub,
   ReportsHub,
+  PayrollHub,
   SettingsHub,
 } from './lib/screens/hrm-hubs';
 export { hubRedirectPath } from './lib/hrm-hub-tabs';
+export { legacyPayrollSettingsPath } from './lib/hrm-navigation';
 

@@ -151,3 +151,38 @@ describe('GET employees/:id/salary-profiles (giữ đường cũ, thêm thuộc 
     await expect(list(template('department-head'), TEAM).call).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
+
+describe('GET employees/:id/salary-profiles/current (chọn theo ngày)', () => {
+  it('lấy hồ sơ chưa huỷ có khoảng hiệu lực chứa hôm nay, không lọc status ACTIVE', async () => {
+    const { ctx, query } = setup(template('hr-head'));
+    query.mockImplementation(async (sql: string) =>
+      sql.includes('employee_salary_profiles')
+        ? {
+            rows: [
+              {
+                id: 'p1',
+                tenant_id: 't',
+                employee_id: OTHER,
+                salary_type: 'GROSS',
+                base_salary: '10000000',
+                currency: 'VND',
+                effective_from: '2026-01-01',
+                effective_to: '2026-12-31',
+                status: 'SUPERSEDED',
+                created_at: '2026-01-01T00:00:00Z',
+                updated_at: '2026-01-01T00:00:00Z',
+              },
+            ],
+            rowCount: 1,
+          }
+        : { rows: [], rowCount: 0 },
+    );
+    const result = await new HrmSalaryController(ctx as never, {} as never).getCurrentEmployeeSalaryProfile(req, OTHER);
+    const [sql, params] = query.mock.calls.at(-1) as unknown as [string, unknown[]];
+    expect(sql).toContain("status <> 'CANCELLED'");
+    expect(sql).not.toContain("status = 'ACTIVE'");
+    expect(sql).toContain('effective_from <= $3::date');
+    expect(params[2]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(result.data).toMatchObject({ id: 'p1', baseSalary: 10_000_000, status: 'SUPERSEDED' });
+  });
+});

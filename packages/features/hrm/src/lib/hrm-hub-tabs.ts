@@ -19,6 +19,7 @@ export const HRM_HUBS = {
   ],
   '/profile': [
     { id: 'profile', label: 'Hồ sơ', permissions: ['hrm.self.read'] },
+    { id: 'salary', label: 'Mức lương', permissions: ['hrm.self.salary'] },
     { id: 'payslips', label: 'Phiếu lương', permissions: ['hrm.self.payslip'] },
     { id: 'career', label: 'Lộ trình thăng tiến', permissions: ['hrm.self.read'] },
   ],
@@ -43,6 +44,31 @@ export const HRM_HUBS = {
     { id: 'business-trips', label: 'Công tác', permissions: ['hrm.report.view'] },
     { id: 'timesheet', label: 'Bảng chấm công', permissions: ['hrm.report.view'] },
   ],
+  /**
+   * Tiền lương: mọi thứ về lương ở một chỗ. Bảng lương (kỳ, tính, chốt, phát hành, chi trả), mức lương từng nhân viên theo thời
+   * gian, tạm ứng và phần thiết lập một lần (ngạch bậc, công tác phí, hệ số tăng ca, tách nhiệm vụ, công thức nâng cao).
+   */
+  '/payroll': [
+    {
+      id: 'runs',
+      label: 'Bảng lương',
+      permissions: [
+        'hrm.payroll.read',
+        'hrm.payroll.read.unit',
+        'hrm.payroll.calculate',
+        'hrm.payroll.input',
+        'hrm.payroll.submit',
+        'hrm.payroll.approve',
+        'hrm.payroll.finalize',
+        'hrm.payroll.publish',
+        'hrm.payroll.pay',
+        'hrm.payroll.export',
+      ],
+    },
+    { id: 'salaries', label: 'Mức lương nhân viên', permissions: ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage'] },
+    { id: 'advances', label: 'Tạm ứng', permissions: ['hrm.advance.read', 'hrm.advance.disburse'] },
+    { id: 'setup', label: 'Thiết lập', permissions: ['hrm.payroll.configure', 'hrm.salary.manage'] },
+  ],
 
   '/settings': [
     { id: 'leave', label: 'Chính sách phép năm', permissions: ['hrm.leave.manage'] },
@@ -52,7 +78,6 @@ export const HRM_HUBS = {
     { id: 'shifts', label: 'Danh mục ca', permissions: ['hrm.shift.read', 'hrm.shift.manage'] },
     { id: 'standard-work', label: 'Công chuẩn', permissions: ['hrm.time.configure'] },
     { id: 'auto-attendance', label: 'Chấm công tự động', permissions: ['hrm.time.configure'] },
-    { id: 'payroll', label: 'Lương', permissions: ['hrm.payroll.configure', 'hrm.salary.read', 'hrm.salary.manage'] },
     { id: 'request-reasons', label: 'Loại đơn và lý do', permissions: ['hrm.leave.manage'] },
     { id: 'request-quota', label: 'Hạn mức đơn', permissions: ['hrm.leave.manage'] },
     { id: 'request-time-rules', label: 'Quy tắc thời gian đơn', permissions: ['hrm.leave.manage'] },

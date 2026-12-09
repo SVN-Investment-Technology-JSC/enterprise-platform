@@ -450,11 +450,11 @@ export default function PayrollScreen() {
           <div className="flex flex-wrap items-center gap-2">
             {mayConfigure && (
               <Link
-                href="/settings?view=payroll"
+                href="/payroll?view=setup"
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900"
               >
                 <Settings className="size-4 text-slate-500" />
-                <span>Cấu hình lương/OT</span>
+                <span>Thiết lập lương</span>
               </Link>
             )}
             <Button
