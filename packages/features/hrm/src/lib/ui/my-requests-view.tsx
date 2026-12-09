@@ -21,7 +21,9 @@ import {
 } from 'lucide-react';
 import {
   SearchableSelect,
+  ShareLinkMenu,
   type SearchableSelectOption,
+  type ShareLinkOption,
 } from '@enterprise-platform/shared-ui';
 import {
   REQUEST_SCOPE_OPTIONS,
@@ -524,7 +526,10 @@ export function RequestDetailCard({
   workflow,
   thread,
   actions,
+  shareLinks,
 }: {
+  /** Link chia sẻ của đơn đang xem (xem `requestShareLinks`): hiện nút Chia sẻ ở tiêu đề khung để người làm đơn gửi đơn cho người khác. */
+  shareLinks?: readonly ShareLinkOption[];
   row: MyRequestRow | null;
   status: StatusMeta | null;
   fields: ReactNode;
@@ -540,7 +545,10 @@ export function RequestDetailCard({
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
         <h2 className="text-base font-bold text-slate-900">Chi tiết đơn</h2>
-        {status && <StatusPill meta={status} />}
+        <div className="flex items-center gap-2">
+          {row && shareLinks && shareLinks.length > 0 ? <ShareLinkMenu links={shareLinks} /> : null}
+          {status && <StatusPill meta={status} />}
+        </div>
       </div>
       {!row ? (
         <p className="p-4 text-xs text-slate-500">

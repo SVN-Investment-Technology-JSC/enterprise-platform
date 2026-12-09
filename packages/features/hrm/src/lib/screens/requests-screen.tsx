@@ -75,7 +75,7 @@ import {
   exportRequestHistory,
   paginate,
 } from '../request-history-view';
-import { SearchableSelect, ShareLinkButton, Popconfirm, formatDate, formatDateTime, formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, ShareLinkMenu, Popconfirm, formatDate, formatDateTime, formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { reasonCell, requestReasonView } from '../request-reason-form';
 import {
   ProcedureProgressPanel,
@@ -110,7 +110,7 @@ import {
   type RequestFormInitial,
   type RequestKind,
 } from '../ui/create-request-form';
-import { isHiddenRequestKind, splitEmployeeLabel } from '../hrm-approval-kinds';
+import { isHiddenRequestKind, requestShareLinks, splitEmployeeLabel } from '../hrm-approval-kinds';
 import { leaveBalancesOf, type LeaveTypeItem, type ShiftItem } from '../request-form-model';
 import { TripDayLinesPanel } from '../ui/trip-day-lines-panel';
 
@@ -1957,6 +1957,7 @@ export default function RequestsPage() {
         />
 
         <RequestDetailCard
+          shareLinks={detailRow?.id ? requestShareLinks(detailRow.id, procedureFieldsOf(detailRow.rawDetails).instanceId) : undefined}
           row={detailRow}
           status={detailRow ? detailStatusMeta(detailRow, procedureProgress?.status) : null}
           fields={
@@ -2205,7 +2206,7 @@ export default function RequestsPage() {
                 {selectedRequest?.code}
               </span>
               {selectedRequest?.id ? (
-                <ShareLinkButton path={`/modules/hrm/approvals?request=${encodeURIComponent(selectedRequest.id)}`} />
+                <ShareLinkMenu links={requestShareLinks(selectedRequest.id, selectedProcedure.instanceId)} />
               ) : null}
               {(() => {
                 const isCompleted =
