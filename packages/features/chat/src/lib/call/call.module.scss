@@ -293,10 +293,34 @@ $ok: #22c55e;
 
 .rowEnd {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 18px;
+}
+
+// Khung hẹp (cửa sổ trợ lý, thẻ cuộc gọi trong chat): nút không bị bóp thành cột chữ ngắt dòng; chữ giữ một dòng, hàng nút xuống dòng
+// khi hết chỗ và nút dài chiếm cả hàng.
+.rowEnd > .btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: 38px;
+  padding-block: 8px;
+  white-space: nowrap;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .rowEnd {
+    justify-content: stretch;
+  }
+
+  .rowEnd > .btn {
+    flex: 1 1 calc(50% - 10px);
+    white-space: normal;
+  }
 }
 
 .problem {
