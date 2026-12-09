@@ -15,6 +15,7 @@ export {
   default as RequestsPage,
 } from './lib/screens/requests-screen';
 export { HrmAssistantFormPage } from './lib/screens/assistant-form-screen';
+export { HrmDesktopRequestsPage } from './lib/screens/desktop-requests-page';
 export {
   default as ApprovalsScreen,
   default as ApprovalsPage,

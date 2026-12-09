@@ -30,6 +30,7 @@ import { useUnreadSummary } from './assistant-chat';
 import { AssistantLauncher, useCreateTask } from './assistant-launcher';
 import { AssistantReport } from './assistant-report';
 import { BrandLogo } from './brand-logo';
+import { EmbedTabs } from './embed-tabs';
 import { ModuleSwitcher } from './module-switcher';
 import {
   HomeFallback,
@@ -389,6 +390,7 @@ export function ModuleShellLight<TViewId extends string = string>(
               : undefined
           }
         >
+          {desktop && props.embedTabs ? <EmbedTabs nav={props.nav} view={props.view} onChange={props.onViewChange} label={props.title} /> : null}
           {props.hideBreadcrumb && !props.actions ? null : (
           <div className={styles.head}>
             {canGoBack ? (

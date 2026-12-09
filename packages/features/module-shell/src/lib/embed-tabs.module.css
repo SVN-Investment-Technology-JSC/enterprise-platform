@@ -1,0 +1,66 @@
+/* Dải tab ngang của khu nhúng trong trợ lý: cuộn ngang trong khung, không ngắt dòng. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  min-width: 0;
+  border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
+  background: var(--ep-surface, #fff);
+}
+
+.scroll {
+  display: flex;
+  min-width: 0;
+  gap: 2px;
+  padding: 0 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ept-neutral-600, #475569);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--ept-neutral-900, #111827);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--ept-info-300, #86aef7);
+  outline-offset: -2px;
+}
+
+.tabActive {
+  border-bottom-color: var(--ept-accent, #ffc90a);
+  color: var(--ept-neutral-900, #111827);
+}
+
+.label {
+  min-width: 0;
+}
+
+.badge {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-700, #334155);
+  font-size: var(--fs-caption, 12px);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}

@@ -10,6 +10,11 @@
   font-size: var(--fs-body, 14px);
 }
 
+.screenEmbedded {
+  min-height: 0;
+  height: calc(100dvh - 20px);
+}
+
 .sideTabs {
   display: flex;
   flex: none;
@@ -146,7 +151,8 @@
 }
 
 @media (width <= 900px) {
-  .screen {
+  .screen,
+  .screenEmbedded {
     flex-direction: column;
     gap: 10px;
     height: auto;

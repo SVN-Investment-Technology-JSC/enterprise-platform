@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentType, ReactNode } from 'react';
 import { ModuleShell } from './module-shell';
 import type { ModuleNavItem } from './module-shell.types';
@@ -139,5 +139,19 @@ describe('ModuleShell light: chế độ nhúng trong khung xử lý của trợ
     const breadcrumb = screen.getByRole('navigation', { name: 'Đường dẫn' });
     expect(within(breadcrumb).queryByRole('link', { name: 'Trang chủ' })).toBeNull();
     expect(screen.getByText('nội dung')).toBeTruthy();
+  });
+
+  it('embedTabs trong trợ lý: các mục của nav thành dải tab ngang, bấm tab chuyển màn; web thường không có dải này', () => {
+    mockDesktop = true;
+    const onViewChange = jest.fn();
+    shell({ embedTabs: true, onViewChange });
+    const tabs = screen.getByRole('tablist');
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Trang A', 'Trang B']);
+    expect(screen.getByRole('tab', { name: 'Trang A' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Trang B' }));
+    expect(onViewChange).toHaveBeenCalledWith('b');
+    mockDesktop = false;
+    shell({ embedTabs: true });
+    expect(screen.getAllByRole('tablist')).toHaveLength(1);
   });
 });
