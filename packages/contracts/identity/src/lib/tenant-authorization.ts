@@ -31,6 +31,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Xem phép năm và quỹ nghỉ bù của chính mình',
   },
   {
+    key: 'hrm.self.salary',
+    group: 'Nhân sự & Công · Cá nhân',
+    label: 'Xem mức lương hiện hành và lịch sử thay đổi lương của bản thân',
+  },
+  {
     key: 'hrm.employee.read',
     group: 'Nhân sự & Công · Nhân sự',
     label: 'Xem hồ sơ nhân viên toàn tenant',
@@ -99,6 +104,16 @@ export const HRM_PERMISSION_ACTIONS = [
     key: 'hrm.appointment.approve',
     group: 'Nhân sự & Công · Nhân sự',
     label: 'Duyệt và áp dụng quyết định nhân sự',
+  },
+  {
+    key: 'hrm.career.read',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem quá trình công tác của mọi nhân viên (quyết định, chức vụ, đơn vị, hợp đồng theo thời gian)',
+  },
+  {
+    key: 'hrm.career.read.unit',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem quá trình công tác của nhân viên thuộc cấp (theo sơ đồ tổ chức)',
   },
   {
     key: 'hrm.secondment.manage',
@@ -311,6 +326,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Quản lý mức lương và ngạch bậc',
   },
   {
+    key: 'hrm.salary.read.unit',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Xem mức lương của nhân viên thuộc cấp (theo sơ đồ tổ chức)',
+  },
+  {
     key: 'hrm.dependent.read',
     group: 'Nhân sự & Công · Tiền lương',
     label: 'Xem hồ sơ người phụ thuộc toàn tenant',
@@ -369,6 +389,41 @@ export const HRM_PERMISSION_ACTIONS = [
     key: 'hrm.payroll.export',
     group: 'Nhân sự & Công · Tiền lương',
     label: 'Xuất dữ liệu thanh toán và đối soát',
+  },
+  {
+    key: 'hrm.payroll.read.unit',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Xem bảng lương đã chốt của nhân viên thuộc cấp (không thấy số tài khoản ngân hàng)',
+  },
+  {
+    key: 'hrm.payroll.policy.read',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Xem chính sách lương, khoản lương và phạm vi áp dụng',
+  },
+  {
+    key: 'hrm.payroll.policy.manage',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Tạo, sửa chính sách lương, khoản lương, nhóm nhân viên và phạm vi áp dụng',
+  },
+  {
+    key: 'hrm.payroll.input',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Nhập khoản phát sinh, KPI và số tiền thực tế của kỳ lương',
+  },
+  {
+    key: 'hrm.payroll.submit',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Gửi duyệt bảng lương đã tính',
+  },
+  {
+    key: 'hrm.payroll.approve',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Duyệt hoặc từ chối bảng lương trước khi chốt',
+  },
+  {
+    key: 'hrm.payroll.reopen',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Mở lần điều chỉnh cho bảng lương đã chốt (bắt buộc lý do, ghi nhật ký)',
   },
   {
     key: 'hrm.automation.manage',
@@ -1004,6 +1059,17 @@ export function tenantModulesForActions(actions: readonly string[]): string[] {
     .map(([moduleKey]) => moduleKey);
 }
 
+/**
+ * Quyền lương KHÔNG kéo theo xem bảng lương toàn công ty: cấu hình, chính sách và quyền xem theo đơn vị.
+ * Mọi `hrm.payroll.*` khác vẫn kéo theo `hrm.payroll.read` như trước.
+ */
+const PAYROLL_ACTIONS_WITHOUT_FULL_READ: ReadonlySet<string> = new Set([
+  'hrm.payroll.configure',
+  'hrm.payroll.read.unit',
+  'hrm.payroll.policy.read',
+  'hrm.payroll.policy.manage',
+]);
+
 /** Management includes operational rights, never module admission. */
 export function expandTenantActions(actions: readonly string[]): string[] {
   const effective = new Set(actions);
@@ -1051,15 +1117,25 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.overtime.classify': ['hrm.comp_off.view'],
       'hrm.policy.manage': ['hrm.policy.view'],
       'hrm.advance.disburse': ['hrm.advance.read'],
-      'hrm.salary.manage': ['hrm.salary.read'],
+      'hrm.salary.read': ['hrm.salary.read.unit'],
+      'hrm.salary.manage': ['hrm.salary.read', 'hrm.salary.read.unit'],
+      'hrm.career.read': ['hrm.career.read.unit'],
+      'hrm.payroll.policy.manage': ['hrm.payroll.policy.read'],
+      'hrm.payroll.configure': ['hrm.payroll.policy.read'],
       'hrm.dependent.manage': ['hrm.dependent.read'],
     };
     for (const read of reads[action] || []) effective.add(read);
     if (action.startsWith('hrm.timesheet.'))
       effective.add('hrm.timesheet.read');
     if (action === 'hrm.payroll.calculate') effective.add('hrm.timesheet.read');
-    if (action.startsWith('hrm.payroll.') && action !== 'hrm.payroll.configure')
+    if (action.startsWith('hrm.payroll.') && !PAYROLL_ACTIONS_WITHOUT_FULL_READ.has(action))
       effective.add('hrm.payroll.read');
   }
+  // Bậc hai: quyền suy ra ở vòng trên kéo theo quyền xem hẹp hơn (giữ hành vi cũ: ai xem được hồ sơ hoặc quyết định
+  // nhân sự thì xem được quá trình công tác ở cùng phạm vi).
+  if (effective.has('hrm.employee.read') || effective.has('hrm.appointment.read')) effective.add('hrm.career.read');
+  if (effective.has('hrm.career.read') || effective.has('hrm.appointment.read.unit'))
+    effective.add('hrm.career.read.unit');
+  if (effective.has('hrm.payroll.read')) effective.add('hrm.payroll.read.unit');
   return [...effective];
 }

@@ -51,6 +51,7 @@ export function redactDecisionSalary(
     toSalaryStepId: null,
     toSalaryType: null,
     toBaseSalary: null,
+    salaryEffectiveDate: null,
   };
 }
 
@@ -65,5 +66,6 @@ export function keepDecisionSalary(
     toSalaryStepId: undefined,
     toSalaryType: undefined,
     toBaseSalary: undefined,
+    salaryEffectiveDate: undefined,
   };
 }

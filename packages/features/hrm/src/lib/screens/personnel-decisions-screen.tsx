@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { Table, type TableColumnsType } from 'antd';
 import { Building2, ChevronDown, FileSignature, Plus, Search } from 'lucide-react';
 import type {
   HrmPersonnelDecision,
@@ -28,8 +27,9 @@ import {
   DECISION_TYPE_LABELS,
   decisionRowActions,
   decisionStats,
-  decisionSummary,
+  decisionTargetText,
   decisionUnitOf,
+  decisionValidityLabel,
   groupDecisionsByUnit,
   formatDateVn,
   formatMoney,
@@ -39,6 +39,7 @@ import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { PersonnelDecisionDialog } from '../ui/personnel-decision-dialog';
+import { SortableTable, type SortableColumn } from '../ui/my-leave/sortable-table';
 import {
   Sheet,
   SheetContent,
@@ -65,6 +66,28 @@ function StatusBadge({ status }: { status: HrmPersonnelDecisionStatus }) {
     </Badge>
   );
 }
+
+/** Trạng thái kèm nhãn hiệu lực theo thời gian ("Chờ hiệu lực", "Đã hết hiệu lực"). */
+function DecisionStatusCell({ d }: { d: HrmPersonnelDecision }) {
+  const validity = decisionValidityLabel(d);
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <StatusBadge status={d.status} />
+      {validity && (
+        <Badge
+          className={`border text-[11px] font-semibold ${
+            d.expired ? 'border-slate-300 bg-slate-100 text-slate-600' : 'border-amber-200 bg-amber-50 text-amber-700'
+          }`}
+        >
+          {validity}
+        </Badge>
+      )}
+    </div>
+  );
+}
+
+/** Ngày nghiệp vụ; dữ liệu cũ chưa có ngày thì hiện "—". */
+const dateCell = (value?: string | null) => (value ? formatDateVn(value) : '—');
 
 function DetailRow({ label, before, after }: { label: string; before: string; after: string }) {
   return (
@@ -184,7 +207,7 @@ export default function PersonnelDecisionsScreen() {
         {a.approve && (
           <Popconfirm
             title="Duyệt quyết định này?"
-            description="Quyết định sẽ được áp dụng vào hồ sơ nhân viên."
+            description="Đến ngày hiệu lực, hệ thống cập nhật chức danh (và lương nếu có đổi). Hợp đồng không thay đổi."
             okText="Duyệt"
             okType="primary"
             onConfirm={() => run(d, 'approve', 'Đã duyệt quyết định')}
@@ -238,47 +261,72 @@ export default function PersonnelDecisionsScreen() {
     );
   }
 
-  const columns: TableColumnsType<HrmPersonnelDecision> = [
+  const columns: SortableColumn<HrmPersonnelDecision>[] = [
     {
-      title: 'Số quyết định',
-      dataIndex: 'decisionNo',
-      width: 150,
-      render: (v: string) => <span className="font-mono text-xs font-bold text-blue-700">{v}</span>,
+      key: 'decisionNo',
+      label: 'Số QĐ',
+      width: 140,
+      sortValue: (d) => d.decisionNo,
+      render: (d) => <span className="font-mono text-xs font-bold text-blue-700">{d.decisionNo}</span>,
     },
     {
-      title: 'Nhân viên',
-      width: 200,
-      render: (_, d) => (
-        <div>
-          <span className="block text-xs font-semibold text-slate-900">{d.employeeName ?? '----'}</span>
-          <span className="font-mono text-[12px] text-slate-500">{d.employeeCode ?? ''}</span>
-        </div>
-      ),
+      key: 'type',
+      label: 'Loại',
+      width: 110,
+      sortValue: (d) => DECISION_TYPE_LABELS[d.decisionType],
+      render: (d) => DECISION_TYPE_LABELS[d.decisionType],
     },
     {
-      title: 'Loại',
-      dataIndex: 'decisionType',
-      width: 150,
-      render: (t: HrmPersonnelDecisionType) => <span className="text-xs">{DECISION_TYPE_LABELS[t]}</span>,
+      key: 'employee',
+      label: 'Nhân viên',
+      width: 170,
+      sortValue: (d) => d.employeeName ?? '',
+      render: (d) => <span className="font-semibold text-slate-900">{d.employeeName ?? '----'}</span>,
     },
     {
-      title: 'Ngày hiệu lực',
-      dataIndex: 'effectiveDate',
-      width: 120,
-      render: (v: string) => <span className="text-xs">{formatDateVn(v)}</span>,
+      key: 'target',
+      label: 'Chức vụ / đơn vị mới',
+      width: 220,
+      sortValue: (d) => decisionTargetText(d),
+      render: (d) => decisionTargetText(d),
     },
     {
-      title: 'Trạng thái',
-      dataIndex: 'status',
-      width: 120,
-      render: (s: HrmPersonnelDecisionStatus) => <StatusBadge status={s} />,
+      key: 'issueDate',
+      label: 'Ngày ban hành',
+      width: 110,
+      sortValue: (d) => d.issueDate ?? null,
+      render: (d) => dateCell(d.issueDate),
     },
     {
-      title: 'Thay đổi (từ → đến)',
-      render: (_, d) => <span className="text-xs text-slate-700">{decisionSummary(d)}</span>,
+      key: 'effectiveDate',
+      label: 'Hiệu lực từ',
+      width: 110,
+      sortValue: (d) => d.effectiveDate,
+      render: (d) => dateCell(d.effectiveDate),
     },
-    { title: 'Thao tác', width: 330, fixed: 'right', render: (_, d) => renderActions(d) },
+    {
+      key: 'effectiveTo',
+      label: 'Hiệu lực đến',
+      width: 110,
+      sortValue: (d) => d.effectiveTo ?? null,
+      render: (d) => dateCell(d.effectiveTo),
+    },
+    {
+      key: 'status',
+      label: 'Trạng thái',
+      width: 160,
+      sortValue: (d) => DECISION_STATUS_LABELS[d.status],
+      render: (d) => <DecisionStatusCell d={d} />,
+    },
+    { key: 'actions', label: 'Thao tác', width: 300, sortValue: () => null, render: (d) => renderActions(d) },
   ];
+  const unitColumn: SortableColumn<HrmPersonnelDecision> = {
+    key: 'unit',
+    label: 'Phòng ban',
+    width: 160,
+    sortValue: (d) => decisionUnitOf(d),
+    render: (d) => decisionUnitOf(d),
+  };
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-3">
@@ -462,13 +510,12 @@ export default function PersonnelDecisionsScreen() {
                     )}
                   </button>
                   {!isCollapsed && (
-                    <Table<HrmPersonnelDecision>
-                      size="small"
-                      rowKey="id"
-                      dataSource={[...group.rows]}
+                    <SortableTable
+                      label={`Quyết định của ${group.unit}`}
                       columns={columns}
-                      scroll={{ x: 1300 }}
-                      pagination={group.rows.length > 10 ? { pageSize: 10, size: 'small' } : false}
+                      rows={group.rows}
+                      rowKey={(d) => d.id}
+                      empty="Chưa có quyết định."
                     />
                   )}
                 </section>
@@ -478,21 +525,13 @@ export default function PersonnelDecisionsScreen() {
         </div>
       ) : (
         <section className="rounded-xl border border-slate-200 bg-white p-4">
-          <Table<HrmPersonnelDecision>
-            size="small"
-            rowKey="id"
+          <SortableTable
+            label="Danh sách quyết định nhân sự"
+            columns={[unitColumn, ...columns]}
+            rows={rows}
+            rowKey={(d) => d.id}
             loading={list.loading}
-            dataSource={rows}
-            columns={[
-              {
-                title: 'Phòng ban',
-                width: 170,
-                render: (_: unknown, d: HrmPersonnelDecision) => <span className="text-xs">{decisionUnitOf(d)}</span>,
-              },
-              ...columns,
-            ]}
-            scroll={{ x: 1470, y: 'calc(100vh - 460px)' }}
-            pagination={{ pageSize: 15, showSizeChanger: true }}
+            empty="Chưa có quyết định nhân sự nào phù hợp với bộ lọc."
           />
         </section>
       )}
@@ -559,14 +598,16 @@ export default function PersonnelDecisionsScreen() {
               <SheetHeader className="shrink-0 border-b border-slate-200 bg-slate-50/80 p-5">
                 <div className="flex items-center justify-between pr-10">
                   <span className="font-mono text-xs font-bold text-blue-700">{detail.decisionNo}</span>
-                  <StatusBadge status={detail.status} />
                 </div>
                 <SheetTitle className="text-base font-bold">
                   {DECISION_TYPE_LABELS[detail.decisionType]} · {detail.employeeName ?? detail.employeeId}
                 </SheetTitle>
                 <SheetDescription className="text-xs">
                   Hiệu lực từ {formatDateVn(detail.effectiveDate)}
+                  {detail.effectiveTo ? ` đến ${formatDateVn(detail.effectiveTo)}` : ''}
+                  {detail.issueDate ? ` · Ban hành ${formatDateVn(detail.issueDate)}` : ''}
                 </SheetDescription>
+                <DecisionStatusCell d={detail} />
               </SheetHeader>
               <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 text-xs">
                 <section>
@@ -611,8 +652,12 @@ export default function PersonnelDecisionsScreen() {
                         before={formatMoney(detail.fromBaseSalary)}
                         after={
                           detail.salaryChanged && detail.toBaseSalary != null
-                            ? `${formatMoney(detail.toBaseSalary)} (${detail.toSalaryType ?? ''})`
-                            : formatMoney(detail.fromBaseSalary)
+                            ? `${formatMoney(detail.toBaseSalary)} (${detail.toSalaryType ?? ''})${
+                                detail.salaryEffectiveDate ? ` từ ${formatDateVn(detail.salaryEffectiveDate)}` : ''
+                              }`
+                            : detail.salaryChanged
+                              ? 'Có thay đổi'
+                              : `Giữ nguyên${detail.fromBaseSalary != null ? ` (${formatMoney(detail.fromBaseSalary)})` : ''}`
                         }
                       />
                       {detail.subordinateMode === 'REASSIGN' && (

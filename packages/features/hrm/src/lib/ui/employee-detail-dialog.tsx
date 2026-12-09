@@ -51,6 +51,8 @@ import {
 import { toast } from './toast';
 import { useCloseGuard } from './use-close-guard';
 import { useHrmPermissions } from '../hrm-permissions';
+import { useEmployeeCareerEvents } from '../hrm-career-api';
+import { CareerTimeline } from './career-timeline';
 
 function formatVnDate(val?: string | null): string {
   if (!val) return '----';
@@ -213,7 +215,7 @@ function maritalLabel(value: string | null | undefined): string {
   return MARITAL[text] ?? text;
 }
 
-type DetailTab = 'documents' | 'family' | 'contracts' | 'custody';
+type DetailTab = 'documents' | 'family' | 'contracts' | 'custody' | 'career';
 
 const GENDER_OPTIONS: SearchableSelectOption[] = [
   { value: 'MALE', label: 'Nam' },
@@ -393,11 +395,24 @@ export function EmployeeDetailDialog({
     : false;
   const dependents = employee?.dependents ?? [];
   const contracts = employee?.contracts ?? [];
+  // Quá trình công tác: toàn công ty (hrm.career.read) hoặc nhân viên thuộc cấp (hrm.career.read.unit). Chỉ có quyền
+  // theo đơn vị thì hỏi máy chủ ngay khi mở để biết nhân viên có thuộc phạm vi không (máy chủ trả 403 nếu không).
+  const canCareerAll = can('hrm.career.read');
+  const canCareerUnit = can('hrm.career.read.unit');
+  const career = useEmployeeCareerEvents(
+    empId,
+    open && (tab === 'career' || (!canCareerAll && canCareerUnit)),
+  );
+  const showCareerTab = canCareerAll || (canCareerUnit && career.loaded && !career.forbidden);
+  useEffect(() => {
+    if (tab === 'career' && !showCareerTab && !career.loading) setTab('documents');
+  }, [tab, showCareerTab, career.loading]);
   const tabs: [DetailTab, string][] = [
     ['documents', 'Ảnh và giấy tờ'],
     ['family', `Người phụ thuộc (${dependents.length})`],
     ['contracts', `Hợp đồng (${contracts.length})`],
     ['custody', 'Vật tư'],
+    ...(showCareerTab ? ([['career', 'Quá trình công tác']] as [DetailTab, string][]) : []),
   ];
 
   const handleStartEdit = () => {
@@ -1342,6 +1357,25 @@ export function EmployeeDetailDialog({
                       onStage={stageFor('contracts')}
                       stagedCodes={stagedContractCodes}
                     />
+                  )}
+                  {tab === 'career' && showCareerTab && (
+                    <div data-testid="employee-career">
+                      {career.loading ? (
+                        <p className="flex items-center gap-2 text-[14px] text-slate-500">
+                          <Loader2 className="size-4 animate-spin" aria-hidden /> Đang tải quá trình công tác...
+                        </p>
+                      ) : career.error ? (
+                        <p role="alert" className="text-[14px] text-rose-600">
+                          {career.error}
+                        </p>
+                      ) : career.events.length === 0 ? (
+                        <p className="text-[14px] text-slate-500">
+                          Chưa có quyết định hay hợp đồng nào được ghi nhận.
+                        </p>
+                      ) : (
+                        <CareerTimeline events={career.events} />
+                      )}
+                    </div>
                   )}
                   {tab === 'custody' && (
                     <HrmCustodyPanel
