@@ -1,7 +1,7 @@
 # Xem trước tệp Office đời cũ qua PDF
 
 Tệp **Word/Excel/PowerPoint đời cũ** (`.doc .xls .ppt .pptx .odt .ods .odp .rtf`) trình duyệt không tự dựng được. Máy chủ chuyển chúng sang **PDF** bằng **Gotenberg** (LibreOffice không giao diện) rồi
-khung xem trước dùng chung hiện PDF như mọi PDF khác, trong web lẫn trong **trợ lý máy tính** (PDF dựng bằng blob, không bật hộp Lưu). `docx`, `xlsx`, `csv`, `pdf`, ảnh vẫn dựng tại trình duyệt như cũ; tệp nén
+khung xem trước dùng chung hiện PDF như mọi PDF khác, trong web lẫn trong **trợ lý máy tính** (PDF dựng bằng blob, không bật hộp Lưu). `docx`, `xlsx`, `csv`, `pdf`, ảnh vẫn dựng tại trình duyệt như cũ (web không xin bản PDF của `docx`/`xlsx`), nhưng máy chủ CŨNG chuyển được `docx`/`xlsx` sang PDF để **ứng dụng di động** xem đúng bố cục (điện thoại không dựng được Word/Excel); tệp nén
 (`zip rar 7z`) bấm là tải thẳng về máy.
 
 ## Kiến trúc
