@@ -22,7 +22,7 @@ import { compilePayPolicy, type PayVariableInput } from '../domain/pay-policy-co
 import { monthRange, resolveEmployeePaySegments, type EmployeePaySegmentValue, type PaySegment } from '../domain/pay-policy.js';
 import { lifecycleAudit } from './hrm-lifecycle.js';
 import { loadEmployeePayFacts, type PayDb } from './hrm-pay-policies.js';
-import { hasOpenAdjustmentRun } from './hrm-payroll-review.js';
+import { hasOpenAdjustmentRun } from './hrm-payroll-adjustment-state.js';
 import { requireUuid } from './hrm-validation.js';
 
 const MAX_ROWS = 5000;
