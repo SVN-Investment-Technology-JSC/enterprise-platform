@@ -378,17 +378,17 @@ export class FcmPushDispatcher {
       // VoIP lỗi (không nối được, token hỏng) thì máy đó rơi về gói FCM để cuộc gọi vẫn tới.
       const voipDevices = voip ? devices.filter((device) => device.platform === 'ios' && Boolean(device.voipToken)) : [];
       const viaVoip = new Set<string>();
-      const outcome: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+      let voipSent = 0;
       if (voip && voipDevices.length > 0) {
         const voipOutcome = await this.dispatchVoip(db, voip, voipDevices, message, viaVoip);
-        outcome.sent += voipOutcome.sent;
+        voipSent = voipOutcome.sent;
       }
       const fcmDevices = devices.filter((device) => !viaVoip.has(device.id));
       if (fcmDevices.length > 0 && sender?.sendCallEachForMulticast) {
         const fcm = await this.dispatchCall(db, fcmDevices, message);
-        return { sent: outcome.sent + fcm.sent, removed: fcm.removed, failed: fcm.failed };
+        return { sent: voipSent + fcm.sent, removed: fcm.removed, failed: fcm.failed };
       }
-      return outcome;
+      return { sent: voipSent, removed: 0, failed: 0 };
     } catch {
       return { sent: 0, removed: 0, failed: payload.recipientUserIds.length };
     }
