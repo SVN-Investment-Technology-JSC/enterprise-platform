@@ -11,6 +11,8 @@
 
 Một quyết định nhân sự (QĐ) gộp chức danh mới và thay đổi lương dưới cùng một số quyết định và một ngày hiệu lực.
 
+Quy trình lương từ đầu đến cuối (mức lương, chính sách, bảng lương, phiếu lương) và quyền liên quan: [hướng dẫn Tiền lương](../hrm-tien-luong-huong-dan.md).
+
 ## Mở rộng 2026-12 (giai đoạn 1): mốc ngày, cách lưu, quá trình công tác
 
 - Migration HRM `0100`: `issue_date` (ngày ban hành), `effective_to` (hiệu lực đến, tuỳ chọn), `salary_effective_date`

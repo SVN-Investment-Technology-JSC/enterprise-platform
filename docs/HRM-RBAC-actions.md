@@ -79,3 +79,5 @@ Quyền ghi bổ sung quyền đọc liên quan theo dependency trong nguồn RB
 Task 14 đã chạy lint 8 app thành công. Browser UAT thu hồi quyền trực tiếp vẫn chưa được đánh dấu đạt vì local `db:provision` đang vướng checksum migration core và fixture đăng nhập hiện không hợp lệ; xem [biên bản ERP-114](ERP-114-implementation-and-UAT.md) để biết blocker cụ thể.
 
 Hướng dẫn cấu hình vai trò, luồng thao tác và nghiệm thu: [HRM ERP-114](HRM-ERP114-chuc-nang-va-huong-dan.md).
+
+Tiền lương (chính sách lương, nhập phát sinh, duyệt, chốt, điều chỉnh sau chốt, phiếu lương) và gợi ý vai trò lương: [hướng dẫn Tiền lương](hrm-tien-luong-huong-dan.md).
