@@ -6,7 +6,6 @@ import {
   type StockMovementReport,
   type StockReport,
 } from '@enterprise-platform/contracts-inventory';
-import * as XLSX from 'xlsx';
 import { QUALITY_STATUS_LABEL, formatDateTime } from './inventory-labels';
 import { STOCK_DOCUMENT_STATUS_LABEL, STOCK_DOCUMENT_TYPE_LABEL } from './stock-document.model';
 
@@ -62,7 +61,8 @@ export interface ReportSheet {
 }
 
 /** Ghi tệp .xlsx ở trình duyệt; ô chữ ghi dạng chữ nên không chạy như công thức. */
-export function downloadReportSheets(fileName: string, sheets: readonly ReportSheet[]): void {
+export async function downloadReportSheets(fileName: string, sheets: readonly ReportSheet[]): Promise<void> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.utils.book_new();
   for (const sheet of sheets) {
     const aoa: Cell[][] = [...sheet.intro.map((line) => [line]), [], [...sheet.headers], ...sheet.rows.map((row) => [...row])];

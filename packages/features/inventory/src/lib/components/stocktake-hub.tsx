@@ -40,7 +40,6 @@ import {
   MapPin,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { Popconfirm, VnNumberInput, formatCurrencyVn } from '@enterprise-platform/shared-ui';
 import { CreateStocktakeDialog } from './create-stocktake-dialog';
 import { StocktakeLotSerialDrawer } from './stocktake-lot-serial-drawer';
@@ -481,8 +480,9 @@ export function StocktakeHub({
   };
 
   // Xuất file mẫu Excel kiểm kê
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!selectedSession) return;
+    const XLSX = await import('xlsx');
     const exportData = lines.map((l, idx) => ({
       'STT': idx + 1,
       'Mã vật tư': l.materialCode,
@@ -507,8 +507,9 @@ export function StocktakeHub({
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
+        const XLSX = await import('xlsx');
         const bstr = evt.target?.result;
         const wb = XLSX.read(bstr, { type: 'binary' });
         const wsName = wb.SheetNames[0];

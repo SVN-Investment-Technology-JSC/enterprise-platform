@@ -6,7 +6,6 @@ import type {
 } from '@enterprise-platform/contracts-inventory';
 import { resolveTrackingMode } from '@enterprise-platform/contracts-inventory';
 import { formatCurrencyVn, parseVnNumber } from '@enterprise-platform/shared-ui';
-import * as XLSX from 'xlsx';
 
 /** Nhóm trên trang: dịch vụ không quản lý tồn, còn lại là hàng hóa. */
 export type TradeGroup = 'GOODS' | 'SERVICE';
@@ -230,7 +229,8 @@ export function toExportRows(items: readonly Material[]): Record<string, string 
   }));
 }
 
-export function exportTradeItems(items: readonly Material[]): void {
+export async function exportTradeItems(items: readonly Material[]): Promise<void> {
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(toExportRows(items));
   ws['!cols'] = [{ wch: 16 }, { wch: 40 }, { wch: 18 }, { wch: 12 }, { wch: 20 }, { wch: 10 }, { wch: 18 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
@@ -328,7 +328,8 @@ export function tradeTemplateGuide(): Record<string, string>[] {
 }
 
 /** Tệp mẫu để người dùng điền rồi nhập lại. */
-export function downloadTradeTemplate(catalog?: InventoryTradeCatalog): void {
+export async function downloadTradeTemplate(catalog?: InventoryTradeCatalog): Promise<void> {
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(tradeTemplateRows(catalog), { header: [...TEMPLATE_HEADERS] });
   ws['!cols'] = [16, 34, 16, 12, 18, 10, 24, 14, 14, 16, 34, 18, 12, 18].map((wch) => ({ wch }));
   const guide = XLSX.utils.json_to_sheet(tradeTemplateGuide());
@@ -424,6 +425,7 @@ export function parseImportRows(
 }
 
 export async function readImportFile(file: File, catalog?: InventoryTradeCatalog): Promise<ImportRow[]> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) return [];

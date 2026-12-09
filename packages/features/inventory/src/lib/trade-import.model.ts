@@ -3,7 +3,6 @@ import type {
   InventoryTradeCatalog,
   MaterialTrackingMode,
 } from '@enterprise-platform/contracts-inventory';
-import * as XLSX from 'xlsx';
 import { VAT_RATE_INVALID_MESSAGE, categoriesOf, fold, isValidVatRate, type TradeGroup } from './trade-items.model';
 
 /**
@@ -83,6 +82,7 @@ export interface ImportSheet {
 }
 
 export async function readImportSheet(file: File): Promise<ImportSheet> {
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) return { headers: [], rows: [] };
@@ -398,7 +398,8 @@ export function unimportedRecords(sheet: ImportSheet, lines: readonly number[]):
     .map((row) => Object.fromEntries(sheet.headers.map((header) => [header, row.cells[header] ?? ''])));
 }
 
-export function downloadUnimported(sheet: ImportSheet, lines: readonly number[], sourceName: string): void {
+export async function downloadUnimported(sheet: ImportSheet, lines: readonly number[], sourceName: string): Promise<void> {
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(unimportedRecords(sheet, lines), { header: [...sheet.headers] });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
