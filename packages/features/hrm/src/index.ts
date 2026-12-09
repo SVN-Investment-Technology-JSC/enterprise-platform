@@ -31,7 +31,8 @@ export { default as HrmPermissionsScreen } from './lib/screens/hrm-permissions-s
 export { default as TimeSettingsScreen } from './lib/screens/time-settings-screen';
 export { default as WorkScheduleScreen } from './lib/screens/work-schedule-screen';
 export { default as TimesheetsScreen } from './lib/screens/timesheets-screen';
-export { default as PayrollScreen } from './lib/screens/payroll-screen';
+// Màn Bảng lương theo bước (tab Tiền lương → Bảng lương); giữ tên xuất cũ cho bên dùng gói.
+export { default as PayrollScreen } from './lib/screens/payroll-runs-screen';
 export { default as PayslipsScreen } from './lib/screens/payslips-screen';
 export {
   default as PayrollSetupScreen,

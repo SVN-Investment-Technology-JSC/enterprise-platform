@@ -44,7 +44,7 @@ const ShiftsScreen = lazyScreen(() => import('./shifts-screen'));
 const TimesheetStandardScreen = lazyScreen(() => import('./timesheet-standard-screen'));
 const AutoAttendanceScreen = lazyScreen(() => import('./auto-attendance-screen'));
 const TimeSettingsScreen = lazyScreen(() => import('./time-settings-screen'));
-const PayrollScreen = lazyScreen(() => import('./payroll-screen'));
+const PayrollRunsScreen = lazyScreen(() => import('./payroll-runs-screen'));
 const SalaryOverviewScreen = lazyScreen(() => import('./salary-overview-screen'));
 const AdvancesScreen = lazyScreen(() => import('./advances-screen'));
 const PayPoliciesScreen = lazyScreen(() => import('./pay-policies-screen'));
@@ -82,7 +82,7 @@ const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
     timesheet: TimesheetReportScreen,
   },
   '/payroll': {
-    runs: PayrollRunsTab,
+    runs: PayrollRunsScreen,
     salaries: SalaryOverviewScreen,
     policies: PayPoliciesScreen,
     advances: AdvancesScreen,
@@ -105,20 +105,6 @@ const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
     permissions: HrmPermissionsScreen,
   },
 };
-
-/**
- * Tab Bảng lương. Màn bảng lương hiện đọc dữ liệu toàn công ty (`hrm.payroll.read`); người chỉ có quyền xem theo đơn vị
- * (`hrm.payroll.read.unit`) được thông báo thay vì thấy lỗi từ máy chủ, cho tới khi quy trình bảng lương mới hỗ trợ phạm vi đơn vị.
- */
-function PayrollRunsTab() {
-  const { can } = useHrmPermissions();
-  if (can('hrm.payroll.read')) return <PayrollScreen />;
-  return (
-    <div role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-      Bảng lương theo đơn vị sẽ có trong bản cập nhật quy trình bảng lương. Hiện bạn xem được các mục khác của Tiền lương.
-    </div>
-  );
-}
 
 function tabsOf(path: HrmHubPath): HrmHubTab[] {
   return HRM_HUBS[path].map((tab) => ({ ...tab, Screen: SCREENS[path][tab.id] }));
