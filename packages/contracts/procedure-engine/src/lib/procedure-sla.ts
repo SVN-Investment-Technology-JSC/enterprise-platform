@@ -14,8 +14,8 @@ export interface ProcedureSlaView {
   /** Còn lại (>0) hoặc đã quá hạn (<0), tính bằng mili giây. */
   readonly remainingMs?: number;
   /**
-   * Đồng hồ đã dừng: bước đã xong hoặc hồ sơ đã đóng. Trạng thái SLA được chốt
-   * tại thời điểm dừng thay vì tiếp tục đỏ dần (AC-SLA-05).
+   * Đồng hồ đã dừng: bước đã xong hoặc hồ sơ đã đóng. Bước đã xong KHÔNG còn tính giờ SLA: `state = 'none'`, không có `remainingMs`
+   * (không hiện "Còn…/Quá…" cho việc đã làm xong và không tính vào số hồ sơ quá hạn).
    */
   readonly frozen: boolean;
 }
@@ -30,21 +30,28 @@ const NONE: ProcedureSlaView = { state: 'none', frozen: false };
  * `slaDueAt` và mốc thời gian dừng.
  */
 export function evaluateStepSla(
-  step: Pick<ProcedureInstanceStep, 'slaDueAt' | 'completedAt'>,
-  instance: Pick<ProcedureInstance, 'completedAt'>,
+  step: Pick<ProcedureInstanceStep, 'slaDueAt' | 'completedAt'> & { readonly status?: ProcedureInstanceStep['status'] },
+  instance: Pick<ProcedureInstance, 'completedAt'> & { readonly status?: ProcedureInstance['status'] },
   now: Date = new Date(),
 ): ProcedureSlaView {
   if (!step.slaDueAt) return NONE;
 
-  const stoppedAt = step.completedAt ?? instance.completedAt;
-  const reference = stoppedAt ? Date.parse(stoppedAt) : now.getTime();
-  const remainingMs = Date.parse(step.slaDueAt) - reference;
+  // Bước đã xong (hoặc không còn chạy: nhánh không chọn, bị huỷ) hay hồ sơ đã đóng thì thôi tính giờ: không "Còn…", không "Quá…".
+  const stepStopped =
+    Boolean(step.completedAt) ||
+    step.status === 'completed' ||
+    step.status === 'skipped' ||
+    step.status === 'cancelled' ||
+    step.status === 'rejected';
+  const instanceStopped = Boolean(instance.completedAt) || (instance.status !== undefined && instance.status !== 'running');
+  if (stepStopped || instanceStopped) return { state: 'none', dueAt: step.slaDueAt, frozen: true };
 
+  const remainingMs = Date.parse(step.slaDueAt) - now.getTime();
   return {
     state: remainingMs <= 0 ? 'breached' : remainingMs <= PROCEDURE_SLA_WARNING_MS ? 'warning' : 'ok',
     dueAt: step.slaDueAt,
     remainingMs,
-    frozen: Boolean(stoppedAt),
+    frozen: false,
   };
 }
 
