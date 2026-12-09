@@ -351,6 +351,9 @@ integration('Tính lương theo chính sách lương từ bảng công đã kho�
     expect(saved.invalidatedRuns).toBe(1);
     expect((await pool.query('SELECT status FROM hrm_schema.payroll_runs WHERE id=$1', [runId])).rows[0].status).toBe('DRAFT');
     await payroll().calculateRun(req, runId);
+    // GĐ5: mặc định bắt buộc gửi duyệt và duyệt (người duyệt khác người tính) trước khi chốt.
+    await payroll().submitRun(req, runId, {});
+    await payroll(finalizer).approveRun(req, runId, {});
     const finalized = (await payroll(finalizer).finalizeRun(req, runId)).data;
     expect(finalized.status).toBe('FINALIZED');
   });
@@ -369,6 +372,58 @@ integration('Tính lương theo chính sách lương từ bảng công đã kho�
     await expect(
       inputs().save(req, { month: '2027-01', rows: [{ employeeId: empA, payItemId: ids.kpi, value: 70 }] }),
     ).resolves.toMatchObject({ data: { saved: 1, invalidatedRuns: 0 } });
+  });
+
+  it('điều chỉnh sau chốt ở chế độ chính sách: mở khoá số nhập, tính, duyệt, chốt chỉ chênh lệch, không trừ lịch tạm ứng mới', async () => {
+    // Lịch tạm ứng MỚI của B cho kỳ đã chốt (chưa trừ): lần điều chỉnh không được trừ (để dành kỳ sau).
+    const advance = (
+      await pool.query(
+        `INSERT INTO hrm_schema.salary_advance_requests (tenant_id,employee_id,request_date,requested_amount,approved_amount,disbursed_amount,remaining_balance,reason,status)
+         VALUES ($1,$2,'2026-12-20',300000,300000,300000,300000,'Tạm ứng','DISBURSED') RETURNING id`,
+        [tenantId, empB],
+      )
+    ).rows[0].id;
+    await pool.query(
+      `INSERT INTO hrm_schema.salary_advance_deductions (tenant_id,advance_request_id,payroll_period_id,installment_no,scheduled_amount) VALUES ($1,$2,$3,1,300000)`,
+      [tenantId, advance, payrollPeriodId],
+    );
+    const adjustment = (await payroll().openAdjustmentRun(req, runId, { reason: 'Bổ sung KPI tháng 12' })).data;
+    expect(adjustment).toMatchObject({ runKind: 'ADJUSTMENT', status: 'DRAFT', adjustsRunId: runId });
+    // Tháng đã chốt nhưng đang điều chỉnh: bảng nhập mở khoá, sửa được.
+    expect((await inputs().sheet(req, '2026-12')).data.locked).toBe(false);
+    await inputs().save(req, { month: '2026-12', rows: [{ employeeId: empA, payItemId: ids.kpi, value: 95 }] });
+    expect((await inputs().precheck(req, payrollPeriodId)).data).toMatchObject({ mode: 'POLICY', summary: { ready: true } });
+
+    const calculated = (await payroll().calculateRun(req, adjustment.id)).data;
+    expect(calculated).toMatchObject({ status: 'CALCULATED', calculationVersion: 'HRM_POLICY_V1' });
+    const advB = (
+      await pool.query(
+        `SELECT advance_deductions::float AS adv FROM hrm_schema.payroll_employee_totals WHERE payroll_run_id=$1 AND employee_id=$2`,
+        [adjustment.id, empB],
+      )
+    ).rows[0].adv;
+    expect(advB).toBe(0);
+    await payroll().submitRun(req, adjustment.id, {});
+    // Đang chờ duyệt: không tính lại.
+    await expect(payroll().calculateRun(req, adjustment.id)).rejects.toMatchObject({ status: 400 });
+    await payroll(finalizer).approveRun(req, adjustment.id, {});
+    await expect(payroll().calculateRun(req, adjustment.id)).rejects.toMatchObject({ status: 400 });
+    expect((await payroll(finalizer).finalizeRun(req, adjustment.id)).data.status).toBe('FINALIZED');
+    const deltas = Object.fromEntries(
+      (
+        await pool.query(`SELECT employee_id, adjustment_delta FROM hrm_schema.payroll_employee_totals WHERE payroll_run_id=$1`, [
+          adjustment.id,
+        ])
+      ).rows.map((r) => [r.employee_id, r.adjustment_delta]),
+    );
+    // KPI 85% → 95% của 2.000.000: chi thêm 200.000; B không đổi (lịch tạm ứng mới không trừ vào lần điều chỉnh).
+    expect(deltas[empA].netSalary).toBeCloseTo(200_000, 2);
+    expect(deltas[empB].netSalary).toBe(0);
+    expect(
+      (await pool.query(`SELECT status FROM hrm_schema.salary_advance_deductions WHERE advance_request_id=$1`, [advance])).rows[0].status,
+    ).toBe('SCHEDULED');
+    // Chốt xong lần điều chỉnh: tháng khoá lại.
+    expect((await inputs().sheet(req, '2026-12')).data.locked).toBe(true);
   });
 
   it('loại nghỉ nhận/trả nhóm tính lương; bỏ trống = tự động; giá trị lạ bị từ chối; luật phép không đổi', async () => {

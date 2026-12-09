@@ -409,6 +409,37 @@ integration('Bảng lương: gửi duyệt, duyệt, chốt, điều chỉnh sau
     await expect(new HrmPayrollController(ctx(userA, ['hrm.self.payslip'], empA)).listPeriods(req)).rejects.toMatchObject({
       status: 403,
     });
+    // Màn Bảng lương: theo đơn vị chỉ lần đã chốt, số người và tổng tính trên thuộc cấp.
+    const unitView = (await unit.overview(req)).data;
+    expect(unitView.scope).toBe('unit');
+    const unitRuns = unitView.periods.find((p) => p.id === payrollPeriodId)!.runs;
+    expect(unitRuns.length).toBeGreaterThan(0);
+    expect(unitRuns.every((r) => r.status === 'FINALIZED' && r.employeeCount === 1)).toBe(true);
+    await expect(new HrmPayrollController(ctx(userA, ['hrm.self.payslip'], empA)).overview(req)).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+
+  it('danh sách kỳ của màn Bảng lương: mọi lần tính, người tính/duyệt/chốt, tổng và chênh lệch lần điều chỉnh', async () => {
+    const view = (await pay(calcUser).overview(req)).data;
+    expect(view.scope).toBe('company');
+    const period = view.periods.find((p) => p.id === payrollPeriodId)!;
+    expect(period).toMatchObject({ month: '2026-07', fromDate: '2026-07-01' });
+    expect(period.runs.map((r) => r.runNo)).toEqual([...period.runs.map((r) => r.runNo)].sort((a, b) => b - a));
+    const regular = period.runs.find((r) => r.id === runId)!;
+    expect(regular).toMatchObject({
+      runKind: 'REGULAR',
+      status: 'FINALIZED',
+      employeeCount: 2,
+      calculatedBy: { userId: calcUser },
+      approvedBy: { userId: approverUser },
+      finalizedBy: { userId: finalizerUser },
+      totalNetDelta: null,
+    });
+    expect(regular.totalNet).toBeGreaterThan(0);
+    const adjustment = period.runs.find((r) => r.id === adjustmentRunId)!;
+    expect(adjustment).toMatchObject({ runKind: 'ADJUSTMENT', adjustsRunId: runId, status: 'FINALIZED' });
+    expect(typeof adjustment.totalNetDelta).toBe('number');
   });
 });
 

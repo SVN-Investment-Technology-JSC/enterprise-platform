@@ -9,6 +9,7 @@ import { displayDate, isoDate, resolvePolicy } from './hrm-time.js';
 import { dayCapacityUnits, resolveStandardWork, standardWorkSetting } from '../domain/standard-workdays.js';
 import { PAYROLL_TIMESHEET_INPUT_NAMES, payrollTimesheetInputs } from '../domain/payroll-timesheet-facts.js';
 import { loadPayrollTimesheetFactsBatch } from './hrm-payroll-timesheet-facts.js';
+import { payrollSettledDeductionStatus } from '../domain/payroll-run-workflow.js';
 import {
   calculatePolicyEmployee,
   loadPolicyPayrollContext,
@@ -135,8 +136,8 @@ export async function calculatePayroll(
       'Lần lương đang chờ duyệt, đã duyệt hoặc đã chốt không được tính lại',
     );
   // Lần điều chỉnh sau chốt: tạm ứng/thu hồi phép đã trừ ở bản chốt được tính lại y như cũ để chênh lệch không hoàn
-  // lại hay trừ lần hai; lịch mới chưa trừ (SCHEDULED) để cho kỳ sau.
-  const settledStatus = run.run_kind === 'ADJUSTMENT' ? 'DEDUCTED' : 'SCHEDULED';
+  // lại hay trừ lần hai; lịch mới chưa trừ (SCHEDULED) để cho kỳ sau. Đường chính sách dùng cùng quy tắc.
+  const settledStatus = payrollSettledDeductionStatus(run.run_kind);
   if (run.timesheet_status !== 'LOCKED')
     throw new BadRequestException('Cần bảng công đã khóa');
   const from = isoDate(run.from_date),
@@ -191,7 +192,12 @@ export async function calculatePayroll(
       await calculatePolicyEmployee(
         db,
         policyContext,
-        { id: runId, payroll_period_id: run.payroll_period_id, timesheet_period_id: run.timesheet_period_id },
+        {
+          id: runId,
+          payroll_period_id: run.payroll_period_id,
+          timesheet_period_id: run.timesheet_period_id,
+          run_kind: run.run_kind ?? null,
+        },
         employee,
         overtimeSnapshot,
         negativePayrollMessage,

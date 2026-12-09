@@ -72,6 +72,7 @@ import {
   writeAdjustmentDeltas,
 } from '../infrastructure/hrm-payroll-review.js';
 import { payrollViewScope } from '../infrastructure/hrm-payroll-scope.js';
+import { listPayrollOverview } from '../infrastructure/hrm-payroll-overview.js';
 
 @Controller('v1')
 export class HrmPayrollController {
@@ -221,6 +222,20 @@ export class HrmPayrollController {
         total: res.rows.length,
         requestId: req.headers['x-request-id'] as string,
       },
+    };
+  }
+
+  /**
+   * Màn "Bảng lương": kỳ theo tháng kèm các lần tính, người tính/duyệt/chốt, số người, tổng thực lĩnh.
+   * Xem theo đơn vị: chỉ kỳ và lần đã chốt, tổng tính trên nhân viên thuộc cấp.
+   */
+  @Get('payroll-overview')
+  @RequirePermission('hrm.payroll.read.unit')
+  async overview(@Req() req: Request) {
+    const { context, employeeIds } = await payrollViewScope(this.ctx, req);
+    return {
+      data: await listPayrollOverview(context.pool, context.tenantId, employeeIds),
+      meta: { requestId: req.headers['x-request-id'] as string },
     };
   }
 

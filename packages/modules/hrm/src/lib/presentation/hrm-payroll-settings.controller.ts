@@ -797,7 +797,7 @@ export class HrmPayrollSettingsController {
       );
     const rows = (
       await pool.query(
-        `SELECT t.*,e.full_name,e.employee_code FROM hrm_schema.payroll_employee_totals t JOIN hrm_schema.employee_directory e ON e.employee_id=t.employee_id AND e.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.payroll_run_id=$2${employeeIds ? ' AND t.employee_id=ANY($3::uuid[])' : ''} ORDER BY e.full_name`,
+        `SELECT t.*,e.full_name,e.employee_code,e.department_name FROM hrm_schema.payroll_employee_totals t JOIN hrm_schema.employee_directory e ON e.employee_id=t.employee_id AND e.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.payroll_run_id=$2${employeeIds ? ' AND t.employee_id=ANY($3::uuid[])' : ''} ORDER BY e.full_name`,
         employeeIds ? [tenantId, runId, employeeIds] : [tenantId, runId],
       )
     ).rows;

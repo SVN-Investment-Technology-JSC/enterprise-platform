@@ -3,7 +3,7 @@
  *
  * - Tháng của kỳ lương là tháng của ngày cuối kỳ (`payroll_periods.to_date`).
  * - Nhập được cả trước khi lập bảng lương. Sửa bị chặn khi tháng đã có lần lương chốt (`assertMonthInputsEditable`,
- *   một chỗ duy nhất; GĐ5 thêm ngoại lệ "đang có lần điều chỉnh chưa chốt" tại `payrollMonthStates`).
+ *   một chỗ duy nhất), trừ khi kỳ của tháng đang có lần điều chỉnh sau chốt chưa chốt (`openAdjustment`, GĐ5).
  * - Sửa thì các lần tính chưa chốt của tháng về DRAFT (phải tính lại). Lần đã chốt giữ số đã dùng trong
  *   `payroll_employee_totals.input_snapshot`.
  */
@@ -22,6 +22,7 @@ import { compilePayPolicy, type PayVariableInput } from '../domain/pay-policy-co
 import { monthRange, resolveEmployeePaySegments, type EmployeePaySegmentValue, type PaySegment } from '../domain/pay-policy.js';
 import { lifecycleAudit } from './hrm-lifecycle.js';
 import { loadEmployeePayFacts, type PayDb } from './hrm-pay-policies.js';
+import { hasOpenAdjustmentRun } from './hrm-payroll-review.js';
 import { requireUuid } from './hrm-validation.js';
 
 const MAX_ROWS = 5000;
@@ -46,8 +47,8 @@ export interface PayrollMonthState {
   /** Có lần lương (thường) đã chốt trong tháng. */
   readonly finalizedRegular: boolean;
   /**
-   * Có lần điều chỉnh sau chốt chưa chốt (GĐ5: payroll_runs.run_kind = 'ADJUSTMENT'). Chưa có cột run_kind nên luôn false;
-   * GĐ5 chỉ cần tính cờ này trong `payrollMonthStates` là `assertMonthInputsEditable` cho sửa lại.
+   * Có lần điều chỉnh sau chốt chưa chốt (run_kind = 'ADJUSTMENT', chưa FINALIZED/CANCELLED) ở một kỳ của tháng
+   * (`hasOpenAdjustmentRun` theo từng kỳ). Khi đó `assertMonthInputsEditable` cho sửa lại số nhập của tháng đã chốt.
    */
   readonly openAdjustment: boolean;
   /** Lần tính chưa chốt, chưa huỷ của tháng (sẽ về DRAFT khi số nhập đổi). */
@@ -86,11 +87,17 @@ export async function payrollMonthStates(
       month,
       periodIds: ids,
       finalizedRegular: monthRuns.some((run) => run.status === 'FINALIZED'),
-      openAdjustment: false,
+      openAdjustment: monthRuns.some((run) => run.status === 'FINALIZED') && (await anyOpenAdjustment(db, tenantId, ids)),
       openRunIds: monthRuns.filter((run) => !['FINALIZED', 'CANCELLED'].includes(run.status)).map((run) => run.id),
     });
   }
   return states;
+}
+
+/** Một trong các kỳ có lần điều chỉnh chưa chốt (cùng quy tắc với bước mở điều chỉnh của GĐ5). */
+async function anyOpenAdjustment(db: PayDb, tenantId: string, periodIds: readonly string[]): Promise<boolean> {
+  for (const periodId of periodIds) if (await hasOpenAdjustmentRun(db, tenantId, periodId)) return true;
+  return false;
 }
 
 const lockedMessage = (month: string) =>

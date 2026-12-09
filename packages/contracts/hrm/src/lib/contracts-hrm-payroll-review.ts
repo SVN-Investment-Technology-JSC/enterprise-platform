@@ -104,3 +104,64 @@ export interface HrmPayslipLine {
   readonly change?: 'INCREASE' | 'DECREASE';
   readonly delta?: number;
 }
+
+// ---- Màn "Bảng lương": danh sách kỳ theo tháng (GET payroll-overview) ----
+
+/** Người thao tác trên bảng lương (tên lấy theo tài khoản; không tìm thấy thì `name` null). */
+export interface HrmPayrollActor {
+  readonly userId: string;
+  readonly name: string | null;
+}
+
+/** Tóm tắt một lần tính của kỳ (số liệu theo phạm vi xem của người gọi). */
+export interface HrmPayrollRunSummary {
+  readonly id: string;
+  readonly runNo: number;
+  readonly runKind: HrmPayrollRunKind;
+  readonly adjustsRunId: string | null;
+  readonly status: string;
+  readonly calculationVersion: string;
+  readonly updatedAt: string;
+  readonly calculatedAt: string | null;
+  readonly calculatedBy: HrmPayrollActor | null;
+  readonly submittedAt: string | null;
+  readonly submittedBy: HrmPayrollActor | null;
+  readonly approvedAt: string | null;
+  readonly approvedBy: HrmPayrollActor | null;
+  readonly rejectedBy: HrmPayrollActor | null;
+  readonly rejectionReason: string | null;
+  readonly reviewNotes: string | null;
+  readonly finalizedAt: string | null;
+  readonly finalizedBy: HrmPayrollActor | null;
+  /** Số nhân viên có kết quả trong lần tính. */
+  readonly employeeCount: number;
+  readonly totalGross: number;
+  readonly totalNet: number;
+  /** Lần điều chỉnh đã chốt: tổng chênh lệch thực lĩnh so với bản chốt trước; còn lại null. */
+  readonly totalNetDelta: number | null;
+  /** Số nhân viên đã ghi nhận chi trả. */
+  readonly paidCount: number;
+  /** Số phiếu lương đã phát hành. */
+  readonly payslipCount: number;
+}
+
+export interface HrmPayrollPeriodOverview {
+  readonly id: string;
+  readonly periodCode: string;
+  /** Tháng của kỳ lương (tháng của ngày cuối kỳ), `YYYY-MM`. */
+  readonly month: string;
+  readonly fromDate: string;
+  readonly toDate: string;
+  readonly paymentDate: string;
+  readonly status: string;
+  readonly timesheetPeriodId: string | null;
+  readonly updatedAt: string;
+  /** Mới nhất trước. Người xem theo đơn vị chỉ thấy lần đã chốt. */
+  readonly runs: readonly HrmPayrollRunSummary[];
+}
+
+export interface HrmPayrollOverview {
+  /** company: `hrm.payroll.read`; unit: chỉ kỳ đã chốt, chỉ nhân viên thuộc cấp (`hrm.payroll.read.unit`). */
+  readonly scope: 'company' | 'unit';
+  readonly periods: readonly HrmPayrollPeriodOverview[];
+}

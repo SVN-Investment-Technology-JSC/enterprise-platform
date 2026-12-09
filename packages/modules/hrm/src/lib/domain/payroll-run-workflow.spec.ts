@@ -3,6 +3,7 @@ import {
   maskAccountNumber,
   payrollAdjustmentDelta,
   payrollFinalizeAllowed,
+  payrollSettledDeductionStatus,
   payrollRunEditBlock,
   payslipLines,
   sanitizePayslipSnapshot,
@@ -26,6 +27,15 @@ describe('trạng thái lần tính lương', () => {
     expect(payrollFinalizeAllowed('APPROVED', false)).toBe(true);
     expect(payrollFinalizeAllowed('IN_REVIEW', false)).toBe(false);
     expect(payrollFinalizeAllowed('DRAFT', false)).toBe(false);
+  });
+});
+
+describe('lịch thu hồi mà lần tính đọc', () => {
+  it('lần thường đọc lịch chưa trừ; lần điều chỉnh đọc khoản đã trừ ở bản chốt', () => {
+    expect(payrollSettledDeductionStatus('REGULAR')).toBe('SCHEDULED');
+    expect(payrollSettledDeductionStatus(null)).toBe('SCHEDULED');
+    expect(payrollSettledDeductionStatus(undefined)).toBe('SCHEDULED');
+    expect(payrollSettledDeductionStatus('ADJUSTMENT')).toBe('DEDUCTED');
   });
 });
 

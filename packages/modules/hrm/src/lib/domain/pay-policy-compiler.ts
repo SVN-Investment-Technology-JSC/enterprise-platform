@@ -16,8 +16,10 @@
  * Thực lĩnh = Σ thu nhập + MANUAL_EARNINGS − Σ khấu trừ − MANUAL_DEDUCTIONS, đúng ràng buộc NET của
  * `calculatePayroll` (chỉ cộng thành phần khác `INFO`).
  *
- * GĐ3: chưa nối vào `calculatePayroll` (GĐ4 nối). Biến của GĐ4 dùng cho ATTENDANCE_RULE (`LATE_TIMES`,
- * `UNPAID_LEAVE_DAYS`) mới khai tên; giá trị do GĐ4 tính từ bảng công đã khoá, liệt kê trong `pendingInputs`.
+ * Đã nối vào `calculatePayroll` (GĐ4): tenant có phân công chính sách ACTIVE thì mọi nhân viên tính qua
+ * `calculatePolicyEmployee` (infrastructure/hrm-payroll-policy-calculation.ts), bước Kiểm tra dùng `preparePolicyEmployee`.
+ * Biến công dùng cho ATTENDANCE_RULE (`LATE_TIMES`, `UNPAID_LEAVE_DAYS`) liệt kê trong `pendingInputs`; giá trị lấy từ bảng
+ * công đã khoá (`payrollTimesheetInputs`), không tính lại công.
  */
 import type { HrmPayItemCategory } from '@enterprise-platform/contracts-hrm';
 import type { PayrollComponent } from './payroll-formula.js';

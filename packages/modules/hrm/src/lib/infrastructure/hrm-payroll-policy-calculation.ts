@@ -28,6 +28,7 @@ import { resolveEmployeePaySegments, type PayLineSource } from '../domain/pay-po
 import { buildPolicyPaySegments, type PolicySegmentsResult, type SalaryProfileFact } from '../domain/payroll-policy-segments.js';
 import { payrollTimesheetInputs, summarizePayrollTimesheet } from '../domain/payroll-timesheet-facts.js';
 import { evaluatePayroll } from '../domain/payroll-formula.js';
+import { payrollSettledDeductionStatus } from '../domain/payroll-run-workflow.js';
 import {
   dayCapacityUnits,
   monthStandardSetting,
@@ -294,7 +295,7 @@ function who(person: { employee_code?: string; full_name?: string } | undefined,
 export async function calculatePolicyEmployee(
   db: Db,
   ctx: PolicyPayrollContext,
-  run: { id: string; payroll_period_id: string; timesheet_period_id: string },
+  run: { id: string; payroll_period_id: string; timesheet_period_id: string; run_kind?: string | null },
   employee: PolicyEmployeeRef,
   overtimeSnapshot: OvertimeCompSnapshot | null,
   negativeMessage: (
@@ -314,6 +315,8 @@ export async function calculatePolicyEmployee(
     )
   ).rows[0];
   const name = who(beneficiary, employeeId);
+  // Lần điều chỉnh sau chốt đọc tạm ứng / thu hồi phép đã trừ ở bản chốt (như đường công thức cũ).
+  const settledStatus = payrollSettledDeductionStatus(run.run_kind);
   const fail = (message: string): never => {
     throw new BadRequestException(`${name}: ${message}`);
   };
@@ -323,8 +326,8 @@ export async function calculatePolicyEmployee(
     [tenant, run.timesheet_period_id, employeeId],
   );
   const advances = await db.query(
-    `SELECT COALESCE(sum(d.scheduled_amount),0) AS due FROM hrm_schema.salary_advance_deductions d JOIN hrm_schema.salary_advance_requests a ON a.id=d.advance_request_id AND a.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.payroll_period_id=$2 AND a.employee_id=$3 AND d.status='SCHEDULED'`,
-    [tenant, run.payroll_period_id, employeeId],
+    `SELECT COALESCE(sum(d.scheduled_amount),0) AS due FROM hrm_schema.salary_advance_deductions d JOIN hrm_schema.salary_advance_requests a ON a.id=d.advance_request_id AND a.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.payroll_period_id=$2 AND a.employee_id=$3 AND d.status=$4`,
+    [tenant, run.payroll_period_id, employeeId, settledStatus],
   );
   const advanceDue = Number(advances.rows[0].due);
   const manual = await db.query(
@@ -332,8 +335,8 @@ export async function calculatePolicyEmployee(
     [tenant, runId, employeeId],
   );
   const leaveRecoveries = await db.query(
-    `SELECT id,excess_days,recovery_amount FROM hrm_schema.leave_settlements WHERE tenant_id=$1 AND payroll_period_id=$2 AND employee_id=$3 AND status='SCHEDULED' ORDER BY id`,
-    [tenant, run.payroll_period_id, employeeId],
+    `SELECT id,excess_days,recovery_amount FROM hrm_schema.leave_settlements WHERE tenant_id=$1 AND payroll_period_id=$2 AND employee_id=$3 AND status=$4 ORDER BY id`,
+    [tenant, run.payroll_period_id, employeeId, settledStatus],
   );
   const leaveRecoveryDue = round2(leaveRecoveries.rows.reduce((n, r) => n + Number(r.recovery_amount), 0));
   const dependents = await db.query(

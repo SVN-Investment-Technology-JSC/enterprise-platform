@@ -25,6 +25,15 @@ export function payrollRunEditBlock(status: string | undefined | null): string |
   }
 }
 
+/**
+ * Trạng thái lịch thu hồi tạm ứng / thu hồi phép mà lần tính đọc. Lần thường: lịch chưa trừ (SCHEDULED). Lần điều chỉnh
+ * sau chốt: khoản đã trừ ở bản chốt (DEDUCTED) được tính lại y như cũ để chênh lệch không hoàn lại hay trừ lần hai; lịch
+ * mới chưa trừ để dành cho kỳ sau. Dùng chung cho đường công thức cũ và đường chính sách lương.
+ */
+export function payrollSettledDeductionStatus(runKind: string | null | undefined): 'SCHEDULED' | 'DEDUCTED' {
+  return runKind === 'ADJUSTMENT' ? 'DEDUCTED' : 'SCHEDULED';
+}
+
 /** Chốt: bắt buộc duyệt thì chỉ từ APPROVED; không bắt buộc thì CALCULATED hoặc APPROVED (hành vi cũ). */
 export function payrollFinalizeAllowed(status: string, requireReview: boolean): boolean {
   return requireReview ? status === 'APPROVED' : ['CALCULATED', 'APPROVED'].includes(status);

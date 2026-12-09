@@ -12,12 +12,17 @@ import type { EmployeePaySegmentValue, PaySegment, ResolvedPayLine } from '../do
 const E1 = '11111111-1111-4111-8111-111111111111';
 const I1 = '22222222-2222-4222-8222-222222222222';
 
-/** DB giả: kỳ lương và lần tính theo tháng. */
-function fakeDb(runs: { status: string }[], month = '2026-12') {
+/** DB giả: kỳ lương và lần tính theo tháng. `run_kind` của lần tính quyết định câu hỏi "có lần điều chỉnh mở" (GĐ5). */
+function fakeDb(runs: { status: string; run_kind?: string }[], month = '2026-12') {
   const queries: string[] = [];
   const db = {
     query: jest.fn(async (sql: string) => {
       queries.push(sql);
+      if (sql.includes("r.run_kind='ADJUSTMENT'"))
+        return {
+          rows: [{ open: runs.some((r) => r.run_kind === 'ADJUSTMENT' && !['FINALIZED', 'CANCELLED'].includes(r.status)) }],
+          rowCount: 1,
+        };
       if (sql.includes('FROM hrm_schema.payroll_periods p')) return { rows: [{ id: 'p1', month }], rowCount: 1 };
       if (sql.includes('FROM hrm_schema.payroll_runs'))
         return { rows: runs.map((r, i) => ({ id: `r${i}`, payroll_period_id: 'p1', status: r.status })), rowCount: runs.length };
@@ -52,6 +57,33 @@ describe('khoá số nhập theo tháng', () => {
     expect(monthInputsLockReason({ ...base, finalizedRegular: true, openAdjustment: false })).toContain('đã chốt lương');
     expect(monthInputsLockReason({ ...base, finalizedRegular: true, openAdjustment: true })).toBeNull();
     expect(monthInputsLockReason(undefined)).toBeNull();
+  });
+
+  it('tháng đã chốt nhưng kỳ đang có lần điều chỉnh chưa chốt: sửa được, lần điều chỉnh về DRAFT', async () => {
+    const runs = [{ status: 'FINALIZED' }, { status: 'CALCULATED', run_kind: 'ADJUSTMENT' }];
+    const { db, queries } = fakeDb(runs);
+    const state = await assertMonthInputsEditable(db, 't', '2026-12');
+    expect(state).toMatchObject({ finalizedRegular: true, openAdjustment: true, openRunIds: ['r1'] });
+    // Hỏi theo đúng kỳ của tháng (hasOpenAdjustmentRun với id kỳ).
+    const ask = db.query.mock.calls.find(([sql]) => String(sql).includes("r.run_kind='ADJUSTMENT'"));
+    expect(ask?.[1]).toEqual(['t', 'p1']);
+    expect(queries.some((q) => q.includes("r.run_kind='ADJUSTMENT'"))).toBe(true);
+    await expect(
+      saveVariableInputs(fakeDb(runs).db as never, 't', 'u1', { month: '2026-12', rows: [{ employeeId: E1, payItemId: I1, value: 90 }] }),
+    ).resolves.toMatchObject({ saved: 1, invalidatedRuns: 1 });
+  });
+
+  it('lần điều chỉnh đã chốt hoặc đã huỷ không mở khoá tháng', async () => {
+    for (const status of ['FINALIZED', 'CANCELLED']) {
+      const { db } = fakeDb([{ status: 'FINALIZED' }, { status, run_kind: 'ADJUSTMENT' }]);
+      await expect(assertMonthInputsEditable(db, 't', '2026-12')).rejects.toMatchObject({ status: 409 });
+    }
+  });
+
+  it('tháng chưa chốt không hỏi lần điều chỉnh', async () => {
+    const { db, queries } = fakeDb([{ status: 'CALCULATED' }]);
+    await payrollMonthStates(db, 't', ['2026-12']);
+    expect(queries.some((q) => q.includes("r.run_kind='ADJUSTMENT'"))).toBe(false);
   });
 
   it('đọc trạng thái nhiều tháng không khoá dòng', async () => {
