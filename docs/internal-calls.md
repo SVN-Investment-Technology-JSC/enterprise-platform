@@ -465,3 +465,16 @@ Chi tiết app: `docs/desktop-assistant.md` mục 5n. Tóm tắt:
   lại về phòng chính khi hết giờ; hợp đồng `CallState` thêm `breakouts`.
 - **Lịch họp tích hợp Lịch biểu**: sự kiện của module Lịch biểu có nút "Họp trực tuyến" tạo một phòng cố định (tên phòng theo id sự kiện), người được mời nhận chuông/đường dẫn đúng giờ; dùng lại
   `call.add` (mời thêm) và thẻ vào phòng, thêm bảng lưu phòng đã lên lịch trong DB của tenant.
+
+## Thông báo tin nhắn chat: một thông báo mỗi cuộc, và gỡ khi đã đọc ở máy khác
+
+Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-chat-c:<conversationId>` (chữ thường, 45 byte): Android `notification.tag`, iOS `apns-collapse-id` (kèm `thread-id`), Web Push `tag`, và `data.tag` trong gói FCM. Nhiều tin cùng một cuộc chỉ để lại MỘT thông báo trên máy (tin sau thay tin trước, nội dung là tin mới nhất). Chat công việc / trao đổi dự án vẫn dùng thẻ theo tin (`ep-chat:<messageId>`).
+
+- **Thu hồi tin** (`type: 'chat.recalled'`, thông báo thường kèm `data.tag`): chỉ gửi khi tin bị thu hồi là tin MỚI NHẤT của cuộc; đã có tin mới hơn thì không gửi gì (khỏi đè thông báo của tin mới).
+- **Đã đọc ở thiết bị khác** (`core.chat.conversation-read`, ghi cùng giao dịch với `markRead`/`markAllRead`, tối đa 30 cuộc mỗi sự kiện): worker gửi tới CÁC THIẾT BỊ FCM CỦA CHÍNH NGƯỜI ĐỌC gói im lặng, mỗi cuộc một gói, gộp trong 10 giây theo (người, cuộc):
+  ```json
+  { "type": "chat.read", "action": "cancel", "module": "chat", "conversationId": "<id>", "targetId": "<id>", "tag": "ep-chat-c:<id>" }
+  ```
+  - Android: DATA-ONLY, `priority: high`, `ttl` 10 phút, `collapseKey: chat-read:<id>`. Bộ xử lý nền của app gỡ thông báo theo `tag` (`NotificationManager.cancel(tag, id)` / `cancelByTag`).
+  - iOS: `apns-push-type: background`, `apns-priority: 5`, `content-available: 1`, `apns-collapse-id: ep-chat-r:<id>`. App gỡ thông báo đã hiện bằng `UNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers:)` với định danh = `apns-collapse-id` của thông báo tin (`ep-chat-c:<id>`) hoặc theo `thread-id`.
+  - Không có thông báo nào để gỡ thì app bỏ qua. Web Push không cần gói này (trang tự đóng thông báo khi mở).

@@ -1,7 +1,7 @@
 import type { CoreChatMessagePayload } from '@enterprise-platform/contracts-chat';
 import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { fcmConfigFromEnv, logFcmBootStatus } from './fcm-config.js';
-import { FcmPushDispatcher, firebaseMulticastMessage, type FcmMulticastSender } from './fcm-dispatcher.js';
+import { FcmPushDispatcher, firebaseMulticastMessage, firebaseReadMulticastMessage, type FcmMulticastSender } from './fcm-dispatcher.js';
 
 const RECIPIENT_1 = '11111111-1111-4111-8111-111111111111';
 const RECIPIENT_2 = '33333333-3333-4333-8333-333333333333';
@@ -187,8 +187,9 @@ describe('FcmPushDispatcher', () => {
       ['token_recipient_2_bbbb'],
       expect.objectContaining({
         notification: { title: 'Trần Bình · Ban dự án nhắc đến bạn', body: 'Xem giúp mình tiến độ nhé' },
-        tag: 'ep-chat:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        tag: 'ep-chat-c:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         data: expect.objectContaining({
+          tag: 'ep-chat-c:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
           module: 'chat',
           targetId: chatPayload.conversationId,
           webLink: `/dashboard#chat/${chatPayload.conversationId}`,
@@ -324,8 +325,8 @@ describe('thu hồi tin: FCM thay thế cùng thẻ', () => {
     expect(sender.sendEachForMulticast).toHaveBeenCalledTimes(1);
     expect(sender.sendEachForMulticast).toHaveBeenCalledWith(['token_recipient_1_aaaa'], {
       notification: { title: 'Tin nhắn đã được thu hồi', body: '' },
-      data: expect.objectContaining({ type: 'chat.recalled', messageId: MESSAGE, conversationId: CONVERSATION }),
-      tag: `ep-chat:${MESSAGE}`,
+      data: expect.objectContaining({ type: 'chat.recalled', messageId: MESSAGE, conversationId: CONVERSATION, tag: `ep-chat-c:${CONVERSATION}` }),
+      tag: `ep-chat-c:${CONVERSATION}`,
     });
   });
 
@@ -339,5 +340,82 @@ describe('thu hồi tin: FCM thay thế cùng thẻ', () => {
     await expect(dispatcher.handleChatRecall(db as never, { messageId: MESSAGE })).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
     expect(db.query).not.toHaveBeenCalled();
     expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
+  });
+});
+
+describe('FCM chat: thẻ theo cuộc, thu hồi và đồng bộ đã đọc', () => {
+  const MESSAGE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const CONVERSATION = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const deviceRows = [{ id: 'd1', user_id: RECIPIENT_1, token: 'token_recipient_1_aaaa', platform: 'android' }];
+  const dbOf = (newer: boolean) => ({
+    query: jest.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+      if (sql.includes('FROM core_schema.fcm_device_tokens t')) {
+        const wanted = (params?.[0] as string[]) ?? [];
+        return { rows: deviceRows.filter((row) => wanted.includes(row.user_id)) };
+      }
+      if (sql.includes('SELECT EXISTS') && sql.includes('chat_schema.messages')) return { rows: [{ newer }] };
+      return { rows: [], rowCount: 1 };
+    }),
+  });
+  const senderOf = () =>
+    ({
+      sendEachForMulticast: jest.fn(async (tokens: readonly string[]) => tokens.map(() => ({ success: true }))),
+      sendReadEachForMulticast: jest.fn(async (tokens: readonly string[]) => tokens.map(() => ({ success: true }))),
+    }) as unknown as FcmMulticastSender & { sendEachForMulticast: jest.Mock; sendReadEachForMulticast: jest.Mock };
+
+  it('thu hồi tin mà đã có tin mới hơn trong cuộc: KHÔNG gửi gì (không đè thông báo của tin mới)', async () => {
+    const sender = senderOf();
+    const outcome = await new FcmPushDispatcher(sender).handleChatRecall(dbOf(true) as never, {
+      conversationId: CONVERSATION,
+      messageId: MESSAGE,
+      actorUserId: ACTOR,
+      recipientUserIds: [RECIPIENT_1],
+    });
+    expect(outcome).toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
+  });
+
+  it('đọc cuộc ở thiết bị khác: gửi gói im lặng chat.read (cancel theo thẻ cuộc) tới thiết bị của CHÍNH người đọc', async () => {
+    const sender = senderOf();
+    const outcome = await new FcmPushDispatcher(sender).handleChatRead(dbOf(false) as never, { userId: RECIPIENT_1, conversationIds: [CONVERSATION] });
+    expect(outcome).toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sender.sendReadEachForMulticast).toHaveBeenCalledWith(['token_recipient_1_aaaa'], {
+      read: true,
+      conversationId: CONVERSATION,
+      tag: `ep-chat-c:${CONVERSATION}`,
+    });
+    expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
+  });
+
+  it('chống bão: cùng (người, cuộc) đọc lại trong 10 giây chỉ gửi một gói; payload hỏng hay bộ gửi không có hàm đọc thì bỏ qua', async () => {
+    const sender = senderOf();
+    const dispatcher = new FcmPushDispatcher(sender);
+    const db = dbOf(false) as never;
+    const payload = { userId: RECIPIENT_1, conversationIds: [CONVERSATION] };
+    await dispatcher.handleChatRead(db, payload, 1_000);
+    expect(await dispatcher.handleChatRead(db, payload, 5_000)).toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(sender.sendReadEachForMulticast).toHaveBeenCalledTimes(1);
+    await dispatcher.handleChatRead(db, payload, 20_000);
+    expect(sender.sendReadEachForMulticast).toHaveBeenCalledTimes(2);
+    expect(await dispatcher.handleChatRead(db, { userId: '', conversationIds: [] })).toEqual({ sent: 0, removed: 0, failed: 0 });
+    const noRead = { sendEachForMulticast: jest.fn() } as unknown as FcmMulticastSender;
+    expect(await new FcmPushDispatcher(noRead).handleChatRead(db, payload)).toEqual({ sent: 0, removed: 0, failed: 0 });
+  });
+
+  it('gói chat.read: data-only (không khối notification), Android ưu tiên cao, iOS gói nền content-available, collapse theo cuộc', () => {
+    const message = firebaseReadMulticastMessage(['t1'], { read: true, conversationId: CONVERSATION, tag: `ep-chat-c:${CONVERSATION}` });
+    expect(message).not.toHaveProperty('notification');
+    expect(message.data).toEqual({
+      type: 'chat.read',
+      action: 'cancel',
+      module: 'chat',
+      conversationId: CONVERSATION,
+      targetId: CONVERSATION,
+      tag: `ep-chat-c:${CONVERSATION}`,
+    });
+    expect(message.android).toMatchObject({ priority: 'high', collapseKey: `chat-read:${CONVERSATION}` });
+    expect(message.apns.headers).toMatchObject({ 'apns-push-type': 'background', 'apns-priority': '5' });
+    expect(message.apns.payload.aps).toMatchObject({ contentAvailable: true, threadId: `ep-chat-c:${CONVERSATION}` });
   });
 });

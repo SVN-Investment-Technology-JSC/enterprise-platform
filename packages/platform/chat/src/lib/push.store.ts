@@ -23,6 +23,22 @@ export async function messageRecalled(db: ChatDb, messageId: string): Promise<bo
 }
 
 /**
+ * Trong cuộc đó còn tin (chưa thu hồi) MỚI HƠN tin `messageId` không. Thông báo đẩy dùng thẻ theo cuộc nên chỉ mang tin mới nhất: tin bị thu
+ * hồi mà đã có tin mới hơn thì không được thay thông báo (sẽ đè lên thông báo của tin mới).
+ */
+export async function hasNewerMessage(db: ChatDb, conversationId: string, messageId: string): Promise<boolean> {
+  const result = await db.query<{ newer: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM chat_schema.messages m
+        WHERE m.conversation_id = $1 AND m.is_deleted = false
+          AND (m.created_at, m.id) > (SELECT created_at, id FROM chat_schema.messages WHERE id = $2)
+     ) AS newer`,
+    [conversationId, messageId],
+  );
+  return result.rows[0]?.newer === true;
+}
+
+/**
  * Lưu đăng ký của một trình duyệt cho người dùng. Endpoint đã thuộc người khác (đăng nhập người khác trên cùng trình
  * duyệt) thì chuyển sang người mới: một trình duyệt chỉ nhận tin của người đang dùng nó.
  */

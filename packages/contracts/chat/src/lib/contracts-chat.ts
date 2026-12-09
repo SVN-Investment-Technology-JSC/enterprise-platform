@@ -493,6 +493,22 @@ export const CORE_CHAT_MENTION_EVENT = 'core.chat.mention';
 export const CORE_CHAT_MESSAGE_RECALLED_EVENT = 'core.chat.message.recalled';
 
 /**
+ * Một người đã đọc (các) cuộc trò chuyện ở một thiết bị nào đó. notification-worker (đường đẩy chat) dùng để gỡ thông báo đẩy của các
+ * cuộc đó trên CÁC THIẾT BỊ DI ĐỘNG của chính người đọc (gói im lặng `chat.read`, xem docs/internal-calls.md).
+ */
+export const CORE_CHAT_CONVERSATION_READ_EVENT = 'core.chat.conversation-read';
+
+/** Số cuộc tối đa trong một sự kiện đã đọc (đọc-tất-cả chỉ gỡ tối đa chừng này cuộc để không bắn hàng trăm gói). */
+export const CHAT_CONVERSATION_READ_MAX_CONVERSATIONS = 30;
+
+export interface CoreChatConversationReadPayload {
+  /** Người đọc (chủ các thiết bị cần gỡ thông báo). */
+  readonly userId: string;
+  readonly conversationIds: readonly string[];
+  readonly readThroughMessageId?: string;
+}
+
+/**
  * Payload của `core.chat.message.recalled`: chỉ mang định danh, không mang nội dung tin. `recipientUserIds` là những
  * người lúc gửi tin đã được chọn nhận thông báo đẩy (tính lại theo đúng quy tắc của `core.chat.message` tại thời điểm
  * gửi); worker gửi đẩy dùng danh sách này để thay thông báo cũ trên máy bằng thông báo "đã thu hồi".
@@ -630,9 +646,21 @@ export interface ChatPushRecalledMessage {
   readonly icon: string;
 }
 
-/** Thẻ thông báo của một tin: trang và service worker dùng chung, thông báo sau thay thông báo trước. */
+/** Thẻ thông báo của một tin (chat công việc/dự án vẫn dùng thẻ theo tin): thông báo sau thay thông báo trước. */
 export function chatNoticeTag(messageId: string): string {
   return `ep-chat:${messageId}`;
+}
+
+/** Tiền tố thẻ thông báo chat nội bộ theo CUỘC trò chuyện. */
+export const CHAT_CONVERSATION_NOTICE_TAG_PREFIX = 'ep-chat-c:';
+
+/**
+ * Thẻ thông báo chat nội bộ theo CUỘC trò chuyện (Android `notification.tag`, iOS `apns-collapse-id`, Web Push `tag`): nhiều tin từ cùng
+ * một cuộc chỉ để lại MỘT thông báo trên máy (tin sau thay tin trước, nội dung là tin mới nhất), và đồng bộ "đã đọc" gỡ đúng thông báo
+ * đó. `ep-chat-c:` + uuid = 45 byte, dưới trần 64 byte của `apns-collapse-id`.
+ */
+export function chatConversationNoticeTag(conversationId: string): string {
+  return `${CHAT_CONVERSATION_NOTICE_TAG_PREFIX}${conversationId.toLowerCase()}`;
 }
 
 /**
