@@ -2321,3 +2321,23 @@ export const DEFAULT_NOTIFICATION_RESOLUTIONS: readonly NotificationResolutionRu
     }),
   ),
 ];
+
+/**
+ * Danh mục loại thông báo hệ thống có thể phát (module + loại + độ ưu tiên, không trùng), sắp theo module rồi loại. Màn tuỳ chọn của
+ * người dùng dùng để liệt kê đủ mọi loại, kể cả loại chưa từng nhận.
+ */
+export function notificationPreferenceCatalog(
+  policies: readonly NotificationPolicy[] = DEFAULT_NOTIFICATION_POLICIES,
+): readonly { readonly module: NotificationPolicy['module']; readonly category: string; readonly priority: NotificationPolicy['priority'] }[] {
+  const seen = new Map<string, { module: NotificationPolicy['module']; category: string; priority: NotificationPolicy['priority'] }>();
+  for (const policy of policies) {
+    const key = `${policy.module}:${policy.category}`;
+    const existing = seen.get(key);
+    // Cùng loại có nhiều sự kiện: lấy độ ưu tiên NGHIÊM NGẶT nhất (bắt buộc > cần xử lý > thông tin) để không hứa cho tắt thứ không tắt được.
+    const rank = { required: 0, actionable: 1, informational: 2 } as const;
+    if (!existing || rank[policy.priority] < rank[existing.priority]) {
+      seen.set(key, { module: policy.module, category: policy.category, priority: policy.priority });
+    }
+  }
+  return [...seen.values()].sort((a, b) => `${a.module}:${a.category}`.localeCompare(`${b.module}:${b.category}`));
+}

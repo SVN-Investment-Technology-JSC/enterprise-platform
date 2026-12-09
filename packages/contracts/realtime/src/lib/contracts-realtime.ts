@@ -223,6 +223,32 @@ export function parseRealtimeEventEnvelope<TData = unknown>(
   return value as unknown as RealtimeEventEnvelope<TData>;
 }
 
+/**
+ * Mục "cả phân hệ": một dòng tuỳ chọn của người dùng mang `category = '*'` áp cho mọi loại thông báo của phân hệ chưa có dòng riêng (kể
+ * cả loại thêm về sau). Tắt cả phân hệ: thông báo thông tin không vào trung tâm và không popup; thông báo "cần xử lý" vẫn vào trung tâm
+ * (chỉ tắt popup); thông báo bắt buộc luôn hiện.
+ */
+export const NOTIFICATION_MODULE_PREFERENCE_CATEGORY = '*';
+
+/** Tuỳ chọn áp cho một thông báo: dòng riêng của loại đó, không có thì dòng "cả phân hệ". */
+export function findNotificationPreference(
+  preferences: readonly NotificationPreference[],
+  module: NotificationModule,
+  category: string,
+): NotificationPreference | undefined {
+  return (
+    preferences.find((item) => item.module === module && item.category === category) ??
+    preferences.find((item) => item.module === module && item.category === NOTIFICATION_MODULE_PREFERENCE_CATEGORY)
+  );
+}
+
+/** Một loại thông báo mà hệ thống có thể phát (module + loại + độ ưu tiên), để màn tuỳ chọn liệt kê đủ kể cả loại chưa từng nhận. */
+export interface NotificationPreferenceCatalogItem {
+  readonly module: NotificationModule;
+  readonly category: string;
+  readonly priority: NotificationPriority;
+}
+
 export function normalizeNotificationPreference(
   preference: NotificationPreference,
 ): NotificationPreference {
