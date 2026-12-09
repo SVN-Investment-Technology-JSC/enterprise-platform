@@ -413,3 +413,39 @@ describe('ThreadView: thẻ cuộc gọi', () => {
     expect(screen.queryByRole('button', { name: /Thu hồi/ })).toBeNull();
   });
 });
+
+describe('ThreadView: hỏi lại dự phòng khi không có tín hiệu realtime', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('chưa có kết nối realtime: tin mới của cuộc đang mở tự hiện sau tối đa 5 giây, không cần bấm lại', async () => {
+    api.messages.mockResolvedValueOnce(messagePage([imageMessage]));
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Ảnh hội thảo')).toBeTruthy();
+    api.messages.mockResolvedValue(
+      messagePage([imageMessage, { ...imageMessage, id: 'm2', body: 'Tin mới đến lúc đang mở cuộc', attachments: [] }]),
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(5_100);
+      await Promise.resolve();
+    });
+    expect(await screen.findByText('Tin mới đến lúc đang mở cuộc')).toBeTruthy();
+  });
+
+  it('khung chat đang đóng: không hỏi lại', async () => {
+    mockOpen = false;
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const before = api.messages.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+      await Promise.resolve();
+    });
+    expect(api.messages.mock.calls.length).toBe(before);
+  });
+});

@@ -10,7 +10,7 @@ import {
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contracts-realtime';
-import { sendRealtime, toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowLeft, Bell, BellOff, PanelRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { chatApi } from './chat-api';
@@ -35,6 +35,7 @@ import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
 import { maskLongNumbers, reminderTitleFromMessage, taskPromptFromMessage } from './reminder-format';
+import { isChatHostQuiet } from './desktop-notify';
 import { lastSeenLabel, usePresence } from './presence';
 import { ThreadSearch, type SearchPage } from './thread-search';
 
@@ -305,6 +306,27 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     },
   );
   useEffect(() => () => clearTimeout(reloadTimer.current), []);
+
+  // Dự phòng khi tín hiệu realtime không tới (kết nối chưa nối được / đã rớt, hoặc rớt âm thầm trong cửa sổ trợ lý nhúng): khung tin
+  // nhắn tự hỏi lại tin mới của cuộc đang mở, nếu không tin mới chỉ hiện sau khi người dùng bấm lại hay mở lại cuộc. Chưa có kết nối:
+  // 5 giây một lần; có kết nối: không hỏi, trừ trong trợ lý (trang im lặng) hỏi thêm 20 giây một lần làm lưới an toàn.
+  const realtimeConnected = useRealtimeStatus();
+  useEffect(() => {
+    if (!open) return undefined;
+    const interval = realtimeConnected ? (isChatHostQuiet() ? 20_000 : 0) : 5_000;
+    if (interval === 0) return undefined;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void loadLatest();
+    }, interval);
+    return () => clearInterval(timer);
+  }, [open, realtimeConnected, loadLatest]);
+
+  // Khung chat hiện lại (cửa sổ trợ lý vừa mở / chuyển lại mục Chat): lấy ngay tin đã đến lúc khung đang ẩn.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current) void loadLatest();
+    wasOpen.current = open;
+  }, [open, loadLatest]);
 
   useRealtimeEvent('core.chat.typing', (event) => {
     const signal = event.data as CoreChatTyping;
