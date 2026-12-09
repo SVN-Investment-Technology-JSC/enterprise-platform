@@ -1,6 +1,7 @@
 import type {
   CreateHrmPersonnelDecisionPayload,
   HrmPersonnelDecision,
+  HrmPersonnelDecisionMode,
   HrmPersonnelDecisionStatus,
   HrmPersonnelDecisionType,
 } from '@enterprise-platform/contracts-hrm';
@@ -88,7 +89,12 @@ export function showsTargetPosition(type: HrmPersonnelDecisionType): boolean {
 export interface DecisionFormState {
   decisionType: HrmPersonnelDecisionType;
   employeeId: string;
+  /** Ngày ban hành (ký); để trống được. */
+  issueDate: string;
+  /** Hiệu lực từ. */
   effectiveDate: string;
+  /** Hiệu lực đến (tuỳ chọn). */
+  effectiveTo: string;
   reason: string;
   toPositionNodeId: string;
   /** Kiêm nhiệm / Bãi nhiệm: kiêm nhiệm được nối tiếp (thay thế hoặc chấm dứt). */
@@ -98,13 +104,20 @@ export interface DecisionFormState {
   toSalaryStepId: string;
   toSalaryType: 'GROSS' | 'NET';
   toBaseSalary: string;
+  /** Ngày áp dụng lương mới; trống = bằng hiệu lực từ. */
+  salaryEffectiveDate: string;
+  /** Cách lưu: chỉ ghi nhận lịch sử (mặc định) hoặc áp dụng khi đến ngày hiệu lực (cần duyệt). */
+  mode: HrmPersonnelDecisionMode;
 }
 
-export function emptyDecisionForm(employeeId = ''): DecisionFormState {
+/** `issueDate`: ngày ban hành điền sẵn (thường là hôm nay). */
+export function emptyDecisionForm(employeeId = '', issueDate = ''): DecisionFormState {
   return {
     decisionType: 'TRANSFER',
     employeeId,
+    issueDate,
     effectiveDate: '',
+    effectiveTo: '',
     reason: '',
     toPositionNodeId: '',
     replacesDecisionId: '',
@@ -113,6 +126,8 @@ export function emptyDecisionForm(employeeId = ''): DecisionFormState {
     toSalaryStepId: '',
     toSalaryType: 'GROSS',
     toBaseSalary: '',
+    salaryEffectiveDate: '',
+    mode: 'RECORD',
   };
 }
 
@@ -120,7 +135,9 @@ export function decisionToForm(d: HrmPersonnelDecision): DecisionFormState {
   return {
     decisionType: d.decisionType,
     employeeId: d.employeeId,
+    issueDate: d.issueDate?.slice(0, 10) ?? '',
     effectiveDate: d.effectiveDate.slice(0, 10),
+    effectiveTo: d.effectiveTo?.slice(0, 10) ?? '',
     reason: d.reason,
     toPositionNodeId: d.toPositionNodeId ?? '',
     replacesDecisionId: d.replacesDecisionId ?? '',
@@ -129,7 +146,14 @@ export function decisionToForm(d: HrmPersonnelDecision): DecisionFormState {
     toSalaryStepId: d.toSalaryStepId ?? '',
     toSalaryType: d.toSalaryType ?? 'GROSS',
     toBaseSalary: d.toBaseSalary != null ? String(d.toBaseSalary) : '',
+    salaryEffectiveDate: d.salaryEffectiveDate?.slice(0, 10) ?? '',
+    mode: d.status === 'RECORDED' ? 'RECORD' : 'APPLY',
   };
+}
+
+/** Ngày áp dụng lương đang hiệu lực trên form: ngày riêng nếu có, không thì hiệu lực từ. */
+export function formSalaryStartDate(form: Pick<DecisionFormState, 'salaryEffectiveDate' | 'effectiveDate'>): string {
+  return form.salaryEffectiveDate || form.effectiveDate;
 }
 
 export interface DecisionValidationContext {
@@ -144,6 +168,8 @@ export function validateDecisionForm(
   const errors: string[] = [];
   if (!form.employeeId) errors.push('Chọn nhân viên.');
   if (!form.effectiveDate) errors.push('Nhập ngày hiệu lực.');
+  if (form.effectiveDate && form.effectiveTo && form.effectiveTo < form.effectiveDate)
+    errors.push('Hiệu lực đến không được trước hiệu lực từ.');
   if (!form.reason.trim()) errors.push('Nhập lý do / căn cứ.');
   if (form.decisionType === 'REVOKE') {
     if (!form.replacesDecisionId) errors.push('Chọn kiêm nhiệm cần bãi nhiệm.');
@@ -155,13 +181,18 @@ export function validateDecisionForm(
       'Nhân viên chưa liên kết tài khoản, không thể bổ nhiệm vào chức danh ở Core.',
     );
   }
+  if (form.mode === 'APPLY' && form.decisionType === 'REVOKE')
+    errors.push('Bãi nhiệm chỉ ghi nhận vào lịch sử công tác.');
   if (form.salaryChanged) {
-    if (!form.toSalaryGradeId) errors.push('Chọn ngạch lương.');
-    if (!form.toSalaryStepId) errors.push('Chọn bậc lương.');
+    // Ngạch, bậc là tuỳ chọn (thu gọn); chọn bậc thì phải có ngạch.
+    if (form.toSalaryStepId && !form.toSalaryGradeId) errors.push('Chọn ngạch lương.');
     if (!form.toSalaryType) errors.push('Chọn loại lương.');
     const base = Number(form.toBaseSalary);
     if (!form.toBaseSalary || !Number.isFinite(base) || base <= 0)
       errors.push('Nhập lương cơ bản hợp lệ.');
+    const salaryStart = formSalaryStartDate(form);
+    if (form.effectiveDate && salaryStart < form.effectiveDate)
+      errors.push('Ngày áp dụng lương không được trước hiệu lực từ.');
   }
   return errors;
 }
@@ -171,11 +202,15 @@ export function buildDecisionPayload(
   form: DecisionFormState,
   withSalary = true,
 ): CreateHrmPersonnelDecisionPayload {
+  const salaryStart = formSalaryStartDate(form);
   return {
     decisionType: form.decisionType,
     employeeId: form.employeeId,
+    issueDate: form.issueDate || null,
     effectiveDate: form.effectiveDate,
+    effectiveTo: form.effectiveTo || null,
     reason: form.reason.trim(),
+    mode: form.mode,
     toPositionNodeId:
       showsTargetPosition(form.decisionType) && form.decisionType !== 'REVOKE'
         ? form.toPositionNodeId || null
@@ -190,8 +225,32 @@ export function buildDecisionPayload(
       toSalaryStepId: form.salaryChanged ? form.toSalaryStepId : null,
       toSalaryType: form.salaryChanged ? form.toSalaryType : null,
       toBaseSalary: form.salaryChanged ? Number(form.toBaseSalary) : null,
+      // Chỉ gửi khi khác hiệu lực từ; trống nghĩa là lương mới áp dụng cùng ngày hiệu lực.
+      salaryEffectiveDate:
+        form.salaryChanged && salaryStart !== form.effectiveDate ? salaryStart : null,
     }),
   };
+}
+
+/**
+ * Nhãn hiệu lực theo thời gian, ghép cạnh trạng thái: "Đã hết hiệu lực" khi quá hiệu lực đến (không tự khôi phục
+ * chức vụ cũ), "Chờ hiệu lực" khi đã duyệt mà chưa đến ngày áp dụng.
+ */
+export function decisionValidityLabel(
+  d: Pick<HrmPersonnelDecision, 'status' | 'expired'>,
+): string | null {
+  if (d.status === 'APPROVED') return 'Chờ hiệu lực';
+  if (d.expired && (d.status === 'APPLIED' || d.status === 'RECORDED')) return 'Đã hết hiệu lực';
+  return null;
+}
+
+/** Chức vụ và đơn vị mới để hiện trong danh sách (miễn nhiệm: chức vụ bị miễn). */
+export function decisionTargetText(
+  d: Pick<HrmPersonnelDecision, 'decisionType' | 'toPositionName' | 'toUnitName' | 'fromPositionName'>,
+): string {
+  if (d.decisionType === 'DISMISS') return `Miễn nhiệm: ${d.fromPositionName ?? '----'}`;
+  const position = d.toPositionName ?? '----';
+  return d.toUnitName ? `${position} · ${d.toUnitName}` : position;
 }
 
 export interface DecisionRowActions {

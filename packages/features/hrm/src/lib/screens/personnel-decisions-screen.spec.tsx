@@ -144,3 +144,46 @@ describe('Quyết định nhân sự theo phòng ban', () => {
     expect(screen.getByText(/Chưa có quyết định nhân sự nào/)).toBeTruthy();
   });
 });
+
+describe('Cột ngày và nhãn hiệu lực', () => {
+  it('danh sách có đủ cột ngày ban hành, hiệu lực từ/đến; dữ liệu cũ chưa có ngày hiện "—"', () => {
+    mockDecisions = [
+      decision({ decisionNo: 'QD-101', issueDate: '2026-09-20', effectiveTo: '2026-12-31', toPositionName: 'Tổ trưởng', toUnitName: 'Phòng Kỹ thuật' }),
+      decision({ decisionNo: 'QD-102', toUnitName: 'Phòng Kỹ thuật' }),
+    ];
+    render(<PersonnelDecisionsScreen />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Danh sách' }));
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);
+    expect(headers).toEqual(
+      expect.arrayContaining(['Số QĐ', 'Loại', 'Nhân viên', 'Chức vụ / đơn vị mới', 'Ngày ban hành', 'Hiệu lực từ', 'Hiệu lực đến', 'Trạng thái']),
+    );
+    const row = (no: string) => screen.getByText(no).closest('tr') as HTMLElement;
+    expect(row('QD-101').textContent).toContain('20/09/2026');
+    expect(row('QD-101').textContent).toContain('31/12/2026');
+    expect(row('QD-101').textContent).toContain('Tổ trưởng · Phòng Kỹ thuật');
+    expect(within(row('QD-102')).getAllByText('—')).toHaveLength(2);
+    // Không hiện mã nhân viên (mã kỹ thuật).
+    expect(screen.queryByText('NV001')).toBeNull();
+  });
+
+  it('nhãn "Chờ hiệu lực" và "Đã hết hiệu lực"', () => {
+    mockDecisions = [
+      decision({ decisionNo: 'QD-201', status: 'APPROVED', effectiveDate: '2999-01-01' }),
+      decision({ decisionNo: 'QD-202', status: 'APPLIED', effectiveTo: '2026-01-31', expired: true }),
+    ];
+    render(<PersonnelDecisionsScreen />);
+    const row = (no: string) => screen.getByText(no).closest('tr') as HTMLElement;
+    expect(row('QD-201').textContent).toContain('Chờ hiệu lực');
+    expect(row('QD-202').textContent).toContain('Đã hết hiệu lực');
+  });
+
+  it('bấm tiêu đề cột để sắp xếp', () => {
+    mockDecisions = [
+      decision({ decisionNo: 'QD-301', toUnitName: 'P', effectiveDate: '2026-03-01' }),
+      decision({ decisionNo: 'QD-302', toUnitName: 'P', effectiveDate: '2026-01-01' }),
+    ];
+    render(<PersonnelDecisionsScreen />);
+    fireEvent.click(screen.getByRole('button', { name: /Hiệu lực từ/ }));
+    expect(screen.getAllByText(/^QD-30\d$/).map((n) => n.textContent)).toEqual(['QD-302', 'QD-301']);
+  });
+});
