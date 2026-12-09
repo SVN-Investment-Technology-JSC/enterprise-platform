@@ -697,6 +697,37 @@ phải sửa hay deploy web/API; không migration.
   tải về theo quyền tải). Trợ lý không có đường tắt quyền nào.
 - **Giới hạn đã biết:** Tài liệu chỉ Kho NAS (Tài liệu công ty theo thư mục phân hệ vẫn ở web). Script phụ thuộc cấu trúc trang chat hiện tại chỉ ở phần ẩn nút Họp cũ.
 
+### 5m-3. Khu "Lịch", "Đơn từ", thẻ "Công văn" và tuỳ chọn menu bên trái
+
+Thứ tự mặc định của thanh điều hướng trái (Alt+1…8 theo thứ tự ĐANG HIỆN): **Thông báo | Chat nội bộ | Trao đổi công việc | Lịch | Họp | Đơn từ | Tài liệu | Trợ lý AI**
+(`panel::ALL_TABS`). Phần mới chỉ nằm ở app và các trang web nhúng (không migration); ra bản `.exe` là máy tự cập nhật, nhưng cần các trang web dưới đây đã deploy.
+
+- **Hợp đồng đường dẫn với phía web** (MỘT chỗ: hằng số ở `src/chat.rs`, có test; mọi trang cùng gốc ERP, dùng chung hồ sơ đăng nhập với khung, đọc `embed=1` để vẽ gọn, không thanh bên):
+
+  | Khu | Hằng số | Đường dẫn |
+  |---|---|---|
+  | Lịch | `CALENDAR_PAGE` | `/desktop/lich?embed=1` (Lịch biểu của tôi: tuần/tháng, lịch điều xe theo quyền; phòng họp ở khu Họp) |
+  | Đơn từ | `REQUESTS_PAGE` | `/modules/hrm/desktop/don-tu?embed=1` (tạo đơn nghỉ phép/tăng ca/giải trình/công tác, xem đơn của tôi) |
+  | Công văn | `LETTERS_PAGE` | `/modules/correspondence/desktop/cong-van?embed=1` (xem và xử lý công văn đi/đến; nằm trong khu Tài liệu) |
+
+  Ba đường này được `chat::is_assistant_page` cho phép ở lại trong khung (cùng luật với trang chat); trang gửi `{type:'session-expired'}` thì app xin phiên mới như khung chat rồi nạp lại hai trang (`PanelWindow::reload_web_tools`).
+- **Lịch và Đơn từ là khu THẬT của khung** (`Tab::Calendar` / `Tab::Requests`, `Remote::Calendar` / `Remote::Requests`): WebView riêng tạo khi chọn khu lần đầu, giữ khi đổi khu (đơn đang soạn không mất), như Tài liệu/Họp
+  (`ensure_tool`, `widen_for_tools`). Kéo icon ra khỏi thanh điều hướng để mở CỬA SỔ RIÊNG (khoá cửa sổ là chính đường dẫn trang nhúng; `workwin::titles` đặt tên "Lịch" / "Đơn từ"). Cài đặt thu nhỏ/giữ nguyên theo từng khu (5m-2) có thêm hai khu này.
+- **Hiện theo quyền** (script `ui/chat-inject.js` hỏi máy chủ bằng phiên người dùng, gửi `{type:'calendar'|'requests', available}` → `panel.calendar` / `panel.requests`; mất quyền khi đang ở khu đó thì về Chat nội bộ; hỏi lại mỗi 5 phút):
+  **Lịch** khi người này là quản trị tenant (`tenant.manage`) hoặc có một quyền `core.calendar.*` (mọi quyền lịch kéo theo quyền xem; `permissions` của `/api/auth/v1/me`, cùng nguồn với việc web hiện Lịch biểu);
+  **Đơn từ** khi catalog `/api/platform/v1/modules/catalog` có phân hệ `hrm` đang `active`. Quyền chi tiết (xem lịch người khác, lịch điều xe, tạo đơn) do trang web và máy chủ kiểm như trên web; trợ lý không có đường tắt.
+- **Công văn nằm TRONG khu Tài liệu:** `ui/explorer.js` (trang của app, cũng dùng cho cửa sổ Tài liệu đã tách) hỏi catalog; có phân hệ `correspondence` đang `active` thì đầu khu hiện hai thẻ **Tài liệu | Công văn**. Bấm "Công văn" thì phần thân chuyển sang MỘT khung con (`iframe`) nạp
+  `LETTERS_PAGE`; khung con tạo khi bấm lần đầu và GIỮ khi quay về Tài liệu (không mất chỗ đang xem). Chọn `iframe` thay vì thêm WebView thứ ba vì Tài liệu là trang do app dựng sẵn (cùng cách phòng họp nhúng `/meet/<mã>` ở khu Họp); test `chat::tests` giữ hằng số trong `explorer.js` khớp `LETTERS_PAGE`.
+  Không có phân hệ Văn thư thì không có thẻ (khu Tài liệu như cũ).
+- **Cài đặt → "Menu bên trái"** (`src/nav.rs`, lưu `settings.json`: `navOrder`, `navHidden`; lệnh `{cmd:'setNav', order:[mã khu], hidden:[mã khu]}`): mỗi khu CÓ QUYỀN một hàng gồm công tắc Hiện/Ẩn và hai nút ↑/↓ (khu hay dùng đưa lên trên); thanh điều hướng theo đúng thứ tự và việc ẩn đó. Luật:
+  mã lạ/lặp bị bỏ; khu mới mà cài đặt cũ chưa biết (Lịch, Đơn từ) được chèn đúng chỗ mặc định; **luôn còn ít nhất một khu hiện** (công tắc của khu hiện cuối cùng bị khoá; app còn kiểm lại ở `nav::resolve`).
+  Chưa chọn gì = thứ tự mặc định, không ẩn khu nào (người dùng cũ không đổi). Chưa làm kéo thả (trang nội bộ của app không dùng được kéo thả HTML5, xem đầu `webview.rs`); dùng nút ↑/↓.
+- **Khu đã ẩn vẫn dùng được:** ẩn chỉ là không hiện ở thanh điều hướng. Thông báo/toast, liên kết sâu, tìm kiếm, khay hệ thống (menu "Mở trợ lý") và menu chuột phải vẫn mở được; khi một khu ẩn đang MỞ thì thanh vẫn hiện nó (để biết mình đang ở đâu).
+  **Huy hiệu** của biểu tượng nổi vẫn cộng chưa đọc của Thông báo + Chat nội bộ + Trao đổi công việc kể cả khi khu đó bị ẩn (chuyện cần chú ý không bị giấu); chỉ nút ở thanh điều hướng không hiện.
+- **Giao diện khung hẹp:** rà ở bề rộng 288/348 px (cửa sổ 360/420 trừ thanh điều hướng 72 px): hàng "Cửa sổ" ở Cài đặt xếp nút dưới nhãn thay vì ép nhãn thành cột chữ; phím tắt xếp dọc khi rất hẹp; thanh tiêu đề bỏ nút "Mở trên trình duyệt" ở ≤330 px
+  (vẫn có ở menu chuột phải của thanh bên trái) để tên khu không bị cắt còn một chữ.
+- **Giới hạn đã biết:** các trang web (`/desktop/lich`, `/modules/hrm/desktop/don-tu`, `/modules/correspondence/desktop/cong-van`) do phần web làm; chưa thử trên Windows thật cách khung con của thẻ Công văn nhận tin cầu nối (`window.chrome.webview`) và cách trang đăng nhập lại sau hết phiên trong `iframe`.
+
 ### 5n. Họp bằng link `/meet/<mã>` trong trợ lý
 
 Hợp đồng và máy chủ: `docs/internal-calls.md` (mục "Họp bằng link" và "Giao diện họp bằng link (web)"), `docs/meeting-link-api.md`. Trợ lý hỗ trợ link họp theo HAI chế độ, không đè nhau:

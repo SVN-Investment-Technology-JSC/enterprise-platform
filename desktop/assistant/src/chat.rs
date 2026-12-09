@@ -370,6 +370,10 @@ pub enum BridgeMessage {
     Documents { available: bool },
     /// Họp bằng link dùng được hay không (`{type:'meetings', available}`, cũng do `ui/chat-inject.js` gửi): app hiện/ẩn mục "Họp" ở thanh điều hướng trái.
     Meetings { available: bool },
+    /// Người này có Lịch biểu (quyền `core.calendar.*` hoặc quản trị) hay không (`{type:'calendar', available}`, do `ui/chat-inject.js` gửi): app hiện/ẩn khu "Lịch".
+    Calendar { available: bool },
+    /// Người này có phân hệ Nhân sự (đơn từ) hay không (`{type:'requests', available}`, do `ui/chat-inject.js` gửi): app hiện/ẩn khu "Đơn từ".
+    Requests { available: bool },
     /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
     Call { state: CallBridgeState, from: Option<String> },
     /// Trang ghi một dòng chẩn đoán vào nhật ký của app (xem trước tệp lỗi, kéo thả...): đã bỏ ký tự điều khiển, cắt 300 ký tự. Trang
@@ -452,6 +456,8 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
         "assistant" => BridgeMessage::Assistant { available: object.get("available")?.as_bool()? },
         "documents" => BridgeMessage::Documents { available: object.get("available")?.as_bool()? },
         "meetings" => BridgeMessage::Meetings { available: object.get("available")?.as_bool()? },
+        "calendar" => BridgeMessage::Calendar { available: object.get("available")?.as_bool()? },
+        "requests" => BridgeMessage::Requests { available: object.get("available")?.as_bool()? },
         "work-detail" => BridgeMessage::WorkDetail {
             work_item_id: match object.get("workItemId") {
                 None | Some(Value::Null) => None,
@@ -531,6 +537,29 @@ pub fn origin_of(url: &str) -> Option<String> {
 /// Trang xử lý bước quy trình nhúng trong khung (giai đoạn 2): `/modules/procedure/desktop/xu-ly/<instanceId>?embed=1`.
 pub const CASE_PREFIX: &str = "/modules/procedure/desktop/xu-ly/";
 
+/// Các trang web nhúng của khu Lịch, Đơn từ và Công văn (HỢP ĐỒNG đường dẫn với phía web, mỗi trang do một ứng dụng web phục vụ; đổi ở đây là đổi
+/// ở MỘT chỗ). Cùng gốc ERP và cùng hồ sơ đăng nhập với khung chat, nạp thẳng không xin phiên riêng. Trang đọc `embed=1` để vẽ gọn (không thanh bên).
+/// - Lịch: Lịch biểu của tôi (tuần/tháng; lịch điều xe, theo quyền người dùng; phòng họp nằm ở khu Họp).
+pub const CALENDAR_PAGE: &str = "/desktop/lich?embed=1";
+/// - Đơn từ: tạo đơn (nghỉ phép, tăng ca, giải trình công, công tác...) và xem đơn của tôi.
+pub const REQUESTS_PAGE: &str = "/modules/hrm/desktop/don-tu?embed=1";
+/// - Công văn: xem và xử lý công văn đi/đến của Văn thư; nằm TRONG khu Tài liệu (thẻ "Công văn" của `ui/explorer.js`, khung con `iframe`).
+pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
+
+/// Đường dẫn (không truy vấn, chữ thường) của ba trang nhúng trên.
+fn tool_page_bare(path: &str) -> Option<&'static str> {
+    let bare = path.split(['?', '#']).next().unwrap_or(path).trim_end_matches('/').to_ascii_lowercase();
+    [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE]
+        .into_iter()
+        .map(|page| page.split('?').next().unwrap_or(page))
+        .find(|page| bare == *page || bare.strip_prefix(page).is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// Có phải trang nhúng của khu Lịch / Đơn từ / Công văn không (đúng đường dẫn, có thể kèm đường con và truy vấn).
+pub fn is_tool_page(path: &str) -> bool {
+    tool_page_bare(path).is_some()
+}
+
 /// Hồ sơ quy trình mà đường dẫn của thông báo (chuông) chỉ tới: `/procedures/instances/<id>` hoặc `/modules/procedure#workspace/<id>`.
 /// Loại khác (giao việc, lịch, điều xe...) thì `None`: giữ mở trình duyệt.
 pub fn case_from_link(link: &str) -> Option<String> {
@@ -573,6 +602,7 @@ pub fn is_assistant_page(path: &str) -> bool {
     let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
     bare == "/desktop/chat"
         || bare.starts_with("/desktop/chat/")
+        || is_tool_page(&bare)
         || bare.starts_with(CASE_PREFIX)
         || bare.starts_with(&DETAIL_PREFIX.to_ascii_lowercase())
         || bare.starts_with(DETAIL_ALT_PREFIX)
@@ -1094,6 +1124,34 @@ mod tests {
     }
 
     #[test]
+    fn trang_nhung_cua_lich_don_tu_cong_van_la_hop_dong_co_dinh() {
+        assert_eq!(CALENDAR_PAGE, "/desktop/lich?embed=1");
+        assert_eq!(REQUESTS_PAGE, "/modules/hrm/desktop/don-tu?embed=1");
+        assert_eq!(LETTERS_PAGE, "/modules/correspondence/desktop/cong-van?embed=1");
+        for page in [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE] {
+            assert!(is_tool_page(page) && is_assistant_page(page), "{page}");
+            assert_eq!(navigation(BASE, &format!("{BASE}{page}")), Navigation::Allow, "{page}");
+        }
+        // Đường con và truy vấn thêm vào vẫn là cùng trang; trang khác cùng phân hệ thì không.
+        assert!(is_tool_page("/desktop/lich/tuan?embed=1&x=1") && is_tool_page("/DESKTOP/Lich#hom-nay"));
+        assert!(!is_tool_page("/desktop/lichsu") && !is_tool_page("/calendar") && !is_tool_page("/modules/hrm/desktop/other"));
+        assert!(!is_tool_page("/modules/hrm/desktop/don-tu-khac"));
+    }
+
+    #[test]
+    fn script_chen_khop_hop_dong_duong_dan_va_bao_quyen() {
+        // Thẻ Công văn của `explorer.js` nhúng đúng trang `LETTERS_PAGE` (hai chỗ phải khớp nhau).
+        let explorer = include_str!("../ui/explorer.js");
+        assert!(explorer.contains(&format!("var LETTERS_PAGE = '{LETTERS_PAGE}';")), "explorer.js lệch hợp đồng LETTERS_PAGE");
+        // Script chèn vào trang chat báo đủ quyền cho các khu theo quyền: mỗi loại tin khớp `parse_bridge`.
+        let inject = include_str!("../ui/chat-inject.js");
+        for kind in ["documents", "meetings", "calendar", "requests"] {
+            assert!(inject.contains(&format!("report('{kind}'")), "chat-inject.js không báo `{kind}`");
+            assert!(parse_bridge(&format!(r#"{{"type":"{kind}","available":true}}"#)).is_some(), "{kind}");
+        }
+    }
+
+    #[test]
     fn tab_tro_ly_ai() {
         assert_eq!(ChatTab::parse("assistant"), Some(ChatTab::Assistant));
         assert_eq!(chat_path(&ChatTarget::tab(ChatTab::Assistant)), "/desktop/chat?embed=1&tab=assistant");
@@ -1105,6 +1163,10 @@ mod tests {
         assert_eq!(parse_bridge(r#"{"type":"documents"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"meetings","available":true}"#), Some(BridgeMessage::Meetings { available: true }));
         assert_eq!(parse_bridge(r#"{"type":"meetings"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"calendar","available":true}"#), Some(BridgeMessage::Calendar { available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"requests","available":false}"#), Some(BridgeMessage::Requests { available: false }));
+        assert_eq!(parse_bridge(r#"{"type":"calendar"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"requests","available":"yes"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"meetings","available":1}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"documents","available":"yes"}"#), None);
         assert_eq!(

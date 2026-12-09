@@ -60,6 +60,8 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Assistant => "Trợ lý AI",
         Tab::Documents => "Tài liệu",
         Tab::Meetings => "Họp bằng link",
+        Tab::Calendar => "Lịch",
+        Tab::Requests => "Đơn từ",
     }
 }
 
@@ -72,6 +74,8 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Assistant => "/modules/assistant/",
         Tab::Documents => "/modules/shared",
         Tab::Meetings => "/dashboard",
+        Tab::Calendar => "/calendar",
+        Tab::Requests => "/modules/hrm",
     }
 }
 
@@ -102,6 +106,8 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Assistant => "bot",
         Tab::Documents => "folder",
         Tab::Meetings => "video",
+        Tab::Calendar => "calendar",
+        Tab::Requests => "fileText",
     }
 }
 
@@ -164,7 +170,7 @@ mod tests {
         assert_eq!(items[0].label, "Mở chat nội bộ");
         assert!(items[1].separator && !items[0].disabled && !items[1].disabled);
         // Không còn mục tách/gộp cửa sổ (tính năng đã bỏ).
-        for tab in [Tab::Notification, Tab::Internal, Tab::Work, Tab::Assistant, Tab::Documents, Tab::Meetings] {
+        for tab in crate::panel::ALL_TABS {
             assert!(nav_menu(tab, NavContext { unread: 1 }).iter().all(|i| !i.label.contains("cửa sổ riêng") && !i.label.contains("Gộp")), "{tab:?}");
         }
     }

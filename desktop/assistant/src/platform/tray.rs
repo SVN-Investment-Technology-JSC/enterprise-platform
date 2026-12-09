@@ -218,6 +218,8 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Meeting => DragPeer::Chat,
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
+        // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
+        Remote::Calendar | Remote::Requests => DragPeer::Chat,
     }
 }
 
@@ -899,14 +901,7 @@ impl App {
             self.case_in_browser(instance_id);
             return;
         }
-        let path = match self.panel.tab {
-            Tab::Notification => "/dashboard".to_owned(),
-            Tab::Internal => "/dashboard#chat".to_owned(),
-            Tab::Work => "/dashboard#chat/work".to_owned(),
-            Tab::Assistant => "/modules/assistant/".to_owned(),
-            Tab::Documents => "/modules/shared".to_owned(),
-            Tab::Meetings => "/dashboard".to_owned(),
-        };
+        let path = erp_assistant::menu::browser_path(self.panel.tab).to_owned();
         if let Some(url) = self.web(&path) {
             toast::open_url(&url);
         }
@@ -974,6 +969,9 @@ impl App {
                 let key = match tab {
                     Tab::Documents if self.panel.documents => Some(erp_assistant::workwin::DOCUMENTS_PAGE),
                     Tab::Meetings if self.panel.meetings => Some(erp_assistant::workwin::MEETINGS_PAGE),
+                    // Lịch / Đơn từ: khoá cửa sổ là đường dẫn trang web nhúng (cửa sổ riêng nạp thẳng trang đó).
+                    Tab::Calendar if self.panel.calendar => Some(erp_assistant::chat::CALENDAR_PAGE),
+                    Tab::Requests if self.panel.requests => Some(erp_assistant::chat::REQUESTS_PAGE),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1019,6 +1017,7 @@ impl App {
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::SetWorkWindowsOnTabSwitch(value) => self.core.send(Command::SetWorkWindowsOnTabSwitch(value)),
             UiCommand::SetWorkWindowsForTab(tab, value) => self.core.send(Command::SetWorkWindowsForTab(tab, value)),
+            UiCommand::SetNav { order, hidden } => self.core.send(Command::SetNav { order, hidden }),
             UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
@@ -1089,6 +1088,8 @@ impl App {
         let view = self.panel_window.as_ref().and_then(|window| window.tool_webview(kind));
         match request {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
+                // Lịch / Đơn từ là trang web: hết phiên thì cùng đường xin phiên mới của khung chat (xong thì nạp lại hai trang, `reload_web_tools`).
+                Some(BridgeMessage::SessionExpired) if matches!(kind, Remote::Calendar | Remote::Requests) => self.on_tool_session_expired(),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
                 // Kéo một tệp Kho NAS ra khỏi Explorer: chuyển cho chat, họp, chat công việc để thả vào ô soạn.
@@ -1108,8 +1109,21 @@ impl App {
             }
             RemoteRequest::External(url) => self.open_external(url),
             RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
-            RemoteRequest::SessionExpired => {}
+            RemoteRequest::SessionExpired => {
+                if matches!(kind, Remote::Calendar | Remote::Requests) {
+                    self.on_tool_session_expired();
+                }
+            }
         }
+    }
+
+    /// Trang web nhúng của khu Lịch / Đơn từ bị đẩy ra màn đăng nhập (hết phiên): xin phiên mới như khung chat; khung chat báo sẵn sàng thì nạp lại hai trang.
+    fn on_tool_session_expired(&mut self) {
+        if let Some(window) = &mut self.panel_window {
+            window.mark_chat_loading();
+        }
+        self.core.send(Command::Bridge(BridgeMessage::SessionExpired));
+        self.refresh();
     }
 
     fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
@@ -1125,7 +1139,7 @@ impl App {
             self.on_work_remote(target, kind, serial, request);
             return;
         }
-        if matches!(kind, Remote::Docs | Remote::Meet) {
+        if matches!(kind, Remote::Docs | Remote::Meet | Remote::Calendar | Remote::Requests) {
             self.on_tool_remote(target, kind, request);
             return;
         }
@@ -1154,6 +1168,9 @@ impl App {
                         // Khung vừa đăng nhập lại: cửa sổ họp và cửa sổ công việc/thông báo đang chờ phiên (chung cookie) nạp lại; trang chat
                         // mới sẵn sàng được báo công việc nào đang có cửa sổ riêng (biểu tượng ở dòng cuộc chat).
                         if just_ready {
+                            if let Some(window) = &self.panel_window {
+                                window.reload_web_tools();
+                            }
                             self.reload_waiting_meeting();
                             self.reload_waiting_works();
                             self.push_work_windows();
@@ -1184,6 +1201,25 @@ impl App {
                         let available = *available;
                         self.panel.meetings = available;
                         if !available && self.panel.tab == Tab::Meetings {
+                            self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                        }
+                        self.refresh();
+                        return;
+                    }
+                    // Người này có Lịch biểu / phân hệ Nhân sự hay không: hiện/ẩn khu "Lịch" / "Đơn từ" (mất quyền khi đang ở khu đó thì về Chat nội bộ).
+                    BridgeMessage::Calendar { available } => {
+                        let available = *available;
+                        self.panel.calendar = available;
+                        if !available && self.panel.tab == Tab::Calendar {
+                            self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                        }
+                        self.refresh();
+                        return;
+                    }
+                    BridgeMessage::Requests { available } => {
+                        let available = *available;
+                        self.panel.requests = available;
+                        if !available && self.panel.tab == Tab::Requests {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
                         self.refresh();
