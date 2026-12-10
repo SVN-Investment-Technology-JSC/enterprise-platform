@@ -27,6 +27,7 @@ import { HrmPayrollController } from './presentation/hrm-payroll.controller.js';
 import { HrmPolicyController } from './presentation/hrm-policy.controller.js';
 import { HrmRequestController } from './presentation/hrm-request.controller.js';
 import { HrmSalaryController } from './presentation/hrm-salary.controller.js';
+import { HrmSalaryProfileController } from './presentation/hrm-salary-profile.controller.js';
 import { HrmShiftController } from './presentation/hrm-shift.controller.js';
 import { HrmWorkScheduleController } from './presentation/hrm-work-schedule.controller.js';
 import { HrmTimesheetController } from './presentation/hrm-timesheet.controller.js';
@@ -55,6 +56,8 @@ import { HrmDependentController } from './presentation/hrm-dependent.controller.
 import { HrmContractController } from './presentation/hrm-contract.controller.js';
 import { HrmInternalController } from './presentation/hrm-internal.controller.js';
 import { HrmPersonnelDecisionController } from './presentation/hrm-personnel-decision.controller.js';
+import { HrmPayPolicyController } from './presentation/hrm-pay-policy.controller.js';
+import { HrmPayrollInputController } from './presentation/hrm-payroll-inputs.controller.js';
 import { HrmSecondmentController } from './presentation/hrm-secondment.controller.js';
 import { HrmTaskApprovalController } from './presentation/hrm-task-approval.controller.js';
 import { HrmTaskApprovalService } from './application/hrm-task-approval.service.js';
@@ -68,6 +71,8 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
   controllers: [
     HrmInternalController,
     HrmPersonnelDecisionController,
+    HrmPayPolicyController,
+    HrmPayrollInputController,
     HrmSecondmentController,
     HrmTaskApprovalController,
     HrmPayrollSodController,
@@ -114,6 +119,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmTimesheetBoardController,
     HrmAttendanceMonitorController,
     HrmSalaryController,
+    HrmSalaryProfileController,
     HrmPayrollController,
     HrmDashboardController,
     HrmLinkableController,

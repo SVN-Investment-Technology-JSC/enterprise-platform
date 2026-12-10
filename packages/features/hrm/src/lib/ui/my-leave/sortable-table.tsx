@@ -24,6 +24,16 @@ interface Props<T> {
   readonly empty: string;
   readonly loading?: boolean;
   readonly testId?: string;
+  /** Sắp xếp do bên ngoài giữ (ví dụ sắp xếp ở máy chủ khi phân trang): bảng không tự sắp xếp lại `rows`. */
+  readonly sort?: TableSort | null;
+  readonly onSortChange?: (sort: TableSort | null) => void;
+  /** Bấm (hoặc Enter) vào dòng để mở chi tiết. */
+  readonly onRowClick?: (row: T) => void;
+}
+
+export interface TableSort {
+  readonly key: string;
+  readonly direction: SortDirection;
 }
 
 const MIN_WIDTH = 72;
@@ -32,8 +42,21 @@ const MIN_WIDTH = 72;
  * Bảng theo chuẩn bảng của ERP: bấm tiêu đề để sắp xếp mọi cột (tăng, giảm, bỏ sắp xếp), kéo mép tiêu đề để đổi độ rộng cột
  * (cũng bằng phím mũi tên trái phải, bấm đúp để về mặc định), ô tự xuống dòng, không cắt chữ.
  */
-export function SortableTable<T>({ label, columns, rows, rowKey, empty, loading = false, testId }: Props<T>) {
-  const [sort, setSort] = useState<{ key: string; direction: SortDirection } | null>(null);
+export function SortableTable<T>({
+  label,
+  columns,
+  rows,
+  rowKey,
+  empty,
+  loading = false,
+  testId,
+  sort: controlledSort,
+  onSortChange,
+  onRowClick,
+}: Props<T>) {
+  const [localSort, setLocalSort] = useState<TableSort | null>(null);
+  const controlled = onSortChange !== undefined;
+  const sort = controlled ? (controlledSort ?? null) : localSort;
   const [widths, setWidths] = useState<Record<string, number>>({});
   const widthsRef = useRef(widths);
   widthsRef.current = widths;
@@ -42,14 +65,17 @@ export function SortableTable<T>({ label, columns, rows, rowKey, empty, loading 
   const tableWidth = columns.reduce((sum, c) => sum + widthOf(c), 0);
 
   const sorted = useMemo(
-    () => sortRows(rows, columns.find((c) => c.key === sort?.key)?.sortValue, sort?.direction ?? 'asc'),
-    [rows, columns, sort],
+    () =>
+      controlled ? [...rows] : sortRows(rows, columns.find((c) => c.key === sort?.key)?.sortValue, sort?.direction ?? 'asc'),
+    [rows, columns, sort, controlled],
   );
 
-  const toggleSort = (key: string) =>
-    setSort((current) =>
-      current?.key !== key ? { key, direction: 'asc' } : current.direction === 'asc' ? { key, direction: 'desc' } : null,
-    );
+  const toggleSort = (key: string) => {
+    const next: TableSort | null =
+      sort?.key !== key ? { key, direction: 'asc' } : sort.direction === 'asc' ? { key, direction: 'desc' } : null;
+    if (controlled) onSortChange(next);
+    else setLocalSort(next);
+  };
 
   const setWidth = (c: SortableColumn<T>, width: number) => {
     const next = { ...widthsRef.current, [c.key]: Math.max(minOf(c), Math.round(width)) };
@@ -153,7 +179,19 @@ export function SortableTable<T>({ label, columns, rows, rowKey, empty, loading 
             </tr>
           ) : (
             sorted.map((row) => (
-              <tr key={rowKey(row)}>
+              <tr
+                key={rowKey(row)}
+                {...(onRowClick
+                  ? {
+                      tabIndex: 0,
+                      onClick: () => onRowClick(row),
+                      onKeyDown: (event: ReactKeyboardEvent<HTMLTableRowElement>) => {
+                        if (event.key === 'Enter') onRowClick(row);
+                      },
+                      className: 'cursor-pointer outline-none hover:bg-blue-50/40 focus-visible:bg-blue-50',
+                    }
+                  : {})}
+              >
                 {columns.map((c) => (
                   <td
                     key={c.key}

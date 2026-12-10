@@ -32,6 +32,7 @@ import {
   loadDecision,
   loadReportingOverview,
   mapDecision,
+  parseDecisionMode,
   quickAssignPosition,
   rejectDecision,
   updateDraft,
@@ -118,9 +119,20 @@ export class HrmPersonnelDecisionController {
   async create(@Req() req: Request, @Body() body: CreateHrmPersonnelDecisionPayload) {
     const context = await this.ctx.getContext(req, 'hrm.appointment.manage');
     const { pool, tenantId, principal } = context;
+    // RECORD (mặc định, như cũ): chỉ ghi lịch sử công tác; không duyệt, không áp dụng sang chức danh hay lương.
+    // APPLY: lập bản nháp chờ người có hrm.appointment.approve duyệt; đến ngày hiệu lực mới đổi chức danh (và lương).
+    const mode = parseDecisionMode(body?.mode);
+    // Quyết định áp dụng có đổi lương sẽ ghi hồ sơ lương: người lập phải được xem lương.
+    if (mode === 'APPLY' && body?.salaryChanged === true && !seesSalary(context))
+      throw new ForbiddenException({
+        code: 'PERMISSION_DENIED',
+        message: 'Bạn không có quyền xem lương nên không lập được quyết định áp dụng có thay đổi lương.',
+      });
     return {
-      // Chỉ ghi lịch sử công tác; không duyệt, không áp dụng sang chức danh, quản lý hay lương.
-      data: visible(context, await createDecision(pool, tenantId, principal.userId, body, true)),
+      data: visible(
+        context,
+        await createDecision(pool, tenantId, principal.userId, body, mode === 'RECORD'),
+      ),
       meta: meta(req),
     };
   }

@@ -17,13 +17,14 @@ function dmy(value: string): string {
 }
 
 /**
- * Chặng đường chức danh theo thời gian từ các quyết định bổ nhiệm, thăng chức, điều chuyển đã ghi nhận (cũ trước, mới sau). Bỏ sự kiện hợp đồng, kiêm
- * nhiệm và bãi nhiệm; hai chặng liên tiếp cùng chức danh gộp một.
+ * Chặng đường chức danh theo thời gian từ các quyết định bổ nhiệm, thăng chức, điều chuyển đã ghi nhận hoặc đã áp dụng (cũ trước,
+ * mới sau). Bỏ sự kiện hợp đồng, mốc lương, kiêm nhiệm, bãi nhiệm và quyết định chờ hiệu lực; hai chặng liên tiếp cùng chức danh gộp một.
  */
 export function careerPathSteps(events: readonly HrmCareerEvent[]): CareerPathStep[] {
   const steps: CareerPathStep[] = [];
   const ordered = events
-    .filter((e) => e.source === 'DECISION' && !e.laneId && MAIN_KINDS.has(e.kind) && e.positionName)
+    // Quyết định chờ hiệu lực chưa là chặng đã đi qua.
+    .filter((e) => e.source === 'DECISION' && !e.laneId && !e.pending && MAIN_KINDS.has(e.kind) && e.positionName)
     .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
   for (const e of ordered) {
     const positionName = e.positionName as string;

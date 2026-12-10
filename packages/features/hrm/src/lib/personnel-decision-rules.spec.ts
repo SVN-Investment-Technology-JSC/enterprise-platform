@@ -3,6 +3,9 @@ import {
   applyStepLabels,
   buildDecisionPayload,
   decisionRowActions,
+  decisionTargetText,
+  decisionToForm,
+  decisionValidityLabel,
   emptyDecisionForm,
   isPositionChanging,
   validateDecisionForm,
@@ -44,18 +47,13 @@ describe('personnel decision rules', () => {
     ).toEqual([]);
   });
 
-  it('requires salary fields when salary changes', () => {
-    const errors = validateDecisionForm(
-      { ...base, decisionType: 'DISMISS', salaryChanged: true },
-      { hasAccount: true },
-    );
-    expect(errors).toEqual(
-      expect.arrayContaining([
-        'Chọn ngạch lương.',
-        'Chọn bậc lương.',
-        'Nhập lương cơ bản hợp lệ.',
-      ]),
-    );
+  it('requires a new salary when salary changes; grade and step are optional (step needs grade)', () => {
+    const changed = { ...base, decisionType: 'DISMISS' as const, salaryChanged: true };
+    expect(validateDecisionForm(changed, { hasAccount: true })).toEqual(['Nhập lương cơ bản hợp lệ.']);
+    expect(validateDecisionForm({ ...changed, toBaseSalary: '20000000' }, { hasAccount: true })).toEqual([]);
+    expect(
+      validateDecisionForm({ ...changed, toBaseSalary: '20000000', toSalaryStepId: 's1' }, { hasAccount: true }),
+    ).toEqual(['Chọn ngạch lương.']);
   });
 
   it('builds a payload without any manager or subordinate fields', () => {
@@ -147,5 +145,86 @@ describe('nhóm quyết định theo phòng ban', () => {
       d({ decisionNo: 'e', status: 'CANCELLED', toUnitName: 'Z' }),
     ]);
     expect(stats).toEqual({ total: 5, open: 2, applied: 1, closed: 2, units: 3 });
+  });
+});
+
+describe('mốc ngày, lương và cách lưu của quyết định', () => {
+  const form = { ...base, decisionType: 'DISMISS' as const };
+
+  it('mặc định chỉ ghi nhận lịch sử, giữ nguyên lương, ngày ban hành điền sẵn', () => {
+    const empty = emptyDecisionForm('e1', '2026-12-10');
+    expect(empty).toMatchObject({ mode: 'RECORD', salaryChanged: false, issueDate: '2026-12-10', effectiveTo: '' });
+    const payload = buildDecisionPayload({ ...form, issueDate: '2026-12-10' });
+    expect(payload).toMatchObject({ mode: 'RECORD', salaryChanged: false, issueDate: '2026-12-10', effectiveTo: null });
+    expect(payload.salaryEffectiveDate).toBeNull();
+  });
+
+  it('hiệu lực đến không được trước hiệu lực từ', () => {
+    expect(validateDecisionForm({ ...form, effectiveTo: '2026-10-31' })).toContain(
+      'Hiệu lực đến không được trước hiệu lực từ.',
+    );
+    expect(validateDecisionForm({ ...form, effectiveTo: '2026-11-01' })).toEqual([]);
+  });
+
+  it('ngày áp dụng lương mặc định bằng hiệu lực từ; chỉ gửi khi khác và không được sớm hơn', () => {
+    const salary = { ...form, salaryChanged: true, toBaseSalary: '20000000' };
+    expect(buildDecisionPayload(salary).salaryEffectiveDate).toBeNull();
+    expect(buildDecisionPayload({ ...salary, salaryEffectiveDate: '2026-11-01' }).salaryEffectiveDate).toBeNull();
+    expect(buildDecisionPayload({ ...salary, salaryEffectiveDate: '2026-12-01' }).salaryEffectiveDate).toBe('2026-12-01');
+    expect(validateDecisionForm({ ...salary, salaryEffectiveDate: '2026-10-01' })).toContain(
+      'Ngày áp dụng lương không được trước hiệu lực từ.',
+    );
+    // Không xem được lương: không gửi phần lương nào, kể cả ngày áp dụng lương.
+    expect(buildDecisionPayload({ ...salary, salaryEffectiveDate: '2026-12-01' }, false)).not.toHaveProperty(
+      'salaryEffectiveDate',
+    );
+  });
+
+  it('bãi nhiệm chỉ ghi nhận; áp dụng được chọn cho các loại khác', () => {
+    expect(validateDecisionForm({ ...form, decisionType: 'REVOKE', replacesDecisionId: 'c1', mode: 'APPLY' })).toContain(
+      'Bãi nhiệm chỉ ghi nhận vào lịch sử công tác.',
+    );
+    expect(buildDecisionPayload({ ...form, mode: 'APPLY' }).mode).toBe('APPLY');
+  });
+
+  it('mở lại quyết định để sửa: giữ cách lưu theo trạng thái và các mốc ngày', () => {
+    const d = {
+      decisionType: 'PROMOTE',
+      employeeId: 'e1',
+      status: 'DRAFT',
+      effectiveDate: '2027-01-01',
+      issueDate: '2026-12-10',
+      effectiveTo: null,
+      salaryEffectiveDate: '2027-02-01',
+      reason: 'x',
+      salaryChanged: true,
+    } as never;
+    expect(decisionToForm(d)).toMatchObject({
+      mode: 'APPLY',
+      issueDate: '2026-12-10',
+      effectiveTo: '',
+      salaryEffectiveDate: '2027-02-01',
+    });
+    expect(decisionToForm({ ...(d as object), status: 'RECORDED', issueDate: null } as never)).toMatchObject({
+      mode: 'RECORD',
+      issueDate: '',
+    });
+  });
+
+  it('nhãn hiệu lực: chờ hiệu lực khi đã duyệt chưa áp dụng; hết hiệu lực khi quá hiệu lực đến', () => {
+    expect(decisionValidityLabel({ status: 'APPROVED', expired: false })).toBe('Chờ hiệu lực');
+    expect(decisionValidityLabel({ status: 'APPLIED', expired: true })).toBe('Đã hết hiệu lực');
+    expect(decisionValidityLabel({ status: 'RECORDED', expired: true })).toBe('Đã hết hiệu lực');
+    expect(decisionValidityLabel({ status: 'APPLIED', expired: false })).toBeNull();
+    expect(decisionValidityLabel({ status: 'CANCELLED', expired: true })).toBeNull();
+  });
+
+  it('chức vụ và đơn vị mới cho danh sách', () => {
+    expect(
+      decisionTargetText({ decisionType: 'PROMOTE', toPositionName: 'Trưởng phòng', toUnitName: 'Kỹ thuật', fromPositionName: null }),
+    ).toBe('Trưởng phòng · Kỹ thuật');
+    expect(
+      decisionTargetText({ decisionType: 'DISMISS', toPositionName: null, toUnitName: null, fromPositionName: 'Tổ trưởng' }),
+    ).toBe('Miễn nhiệm: Tổ trưởng');
   });
 });

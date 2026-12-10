@@ -665,6 +665,26 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0099-hrm-approval-applied-date-indexes',
       path: 'tenant/hrm/0099-hrm-approval-applied-date-indexes.sql',
     },
+    {
+      version: '0100-hrm-decision-dates',
+      path: 'tenant/hrm/0100-hrm-decision-dates.sql',
+    },
+    {
+      version: '0101-hrm-salary-profile-audit',
+      path: 'tenant/hrm/0101-hrm-salary-profile-audit.sql',
+    },
+    {
+      version: '0102-hrm-pay-policies',
+      path: 'tenant/hrm/0102-hrm-pay-policies.sql',
+    },
+    {
+      version: '0103-hrm-payroll-timesheet-link',
+      path: 'tenant/hrm/0103-hrm-payroll-timesheet-link.sql',
+    },
+    {
+      version: '0104-hrm-payroll-review-adjustment',
+      path: 'tenant/hrm/0104-hrm-payroll-review-adjustment.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

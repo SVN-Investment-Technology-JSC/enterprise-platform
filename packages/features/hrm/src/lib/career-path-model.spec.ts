@@ -44,4 +44,13 @@ describe('chặng đường chức danh', () => {
     ]);
     expect(steps).toHaveLength(1);
   });
+
+  it('bỏ quyết định chờ hiệu lực và mốc lương; quyết định đã áp dụng vẫn là một chặng', () => {
+    const steps = careerPathSteps([
+      ev({ id: '1', kind: 'APPOINT', positionName: 'Nhân viên', effectiveDate: '2024-01-01', status: 'APPLIED' }),
+      ev({ id: '2', kind: 'PROMOTE', positionName: 'Trưởng nhóm', effectiveDate: '2999-01-01', status: 'APPROVED', pending: true }),
+      ev({ id: '3', source: 'SALARY', kind: 'SALARY', positionName: null, baseSalary: 20_000_000 }),
+    ]);
+    expect(steps.map((s) => s.positionName)).toEqual(['Nhân viên']);
+  });
 });

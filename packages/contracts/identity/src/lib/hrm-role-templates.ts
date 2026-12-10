@@ -13,6 +13,7 @@ const SELF_ACTIONS = [
   'hrm.self.request',
   'hrm.self.payslip',
   'hrm.self.leave',
+  'hrm.self.salary',
 ] as const;
 
 export interface HrmRoleTemplate {
@@ -27,7 +28,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
   {
     key: 'employee',
     name: 'HRM - Nhân viên',
-    description: 'Xem và gửi đơn của bản thân, xem phiếu lương, phép năm và quỹ nghỉ bù cá nhân.',
+    description: 'Xem và gửi đơn của bản thân, xem mức lương, phiếu lương, phép năm và quỹ nghỉ bù cá nhân.',
     actions: [...SELF_ACTIONS],
   },
   {
@@ -39,6 +40,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       ...SELF_ACTIONS,
       'hrm.request.approve',
       'hrm.appointment.read.unit',
+      'hrm.career.read.unit',
     ],
   },
   {
@@ -106,7 +108,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
   {
     key: 'comp-ben',
     name: 'HRM - C&B',
-    description: 'Cấu hình lương, hồ sơ lương, tính lương và điều chỉnh.',
+    description: 'Chính sách lương, mức lương, nhập phát sinh, tính lương và gửi duyệt.',
     actions: [
       ...SELF_ACTIONS,
       'hrm.payroll.configure',
@@ -117,19 +119,25 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       'hrm.payroll.read',
       'hrm.payroll.calculate',
       'hrm.payroll.adjust',
+      'hrm.payroll.policy.read',
+      'hrm.payroll.policy.manage',
+      'hrm.payroll.input',
+      'hrm.payroll.submit',
     ],
   },
   {
     key: 'payroll-approver',
     name: 'HRM - Người chốt lương',
-    description: 'Chốt và phát hành bảng lương; khóa công.',
+    description: 'Duyệt, chốt, phát hành và mở điều chỉnh bảng lương; khóa công.',
     actions: [
       ...SELF_ACTIONS,
       'hrm.timesheet.read',
       'hrm.timesheet.lock',
       'hrm.payroll.read',
+      'hrm.payroll.approve',
       'hrm.payroll.finalize',
       'hrm.payroll.publish',
+      'hrm.payroll.reopen',
     ],
   },
   {

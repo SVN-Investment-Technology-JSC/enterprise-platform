@@ -1,6 +1,5 @@
-import { redirect } from 'next/navigation';
+import { PayrollHub } from '@enterprise-platform/feature-hrm';
 
-/** Lương và chi trả do ứng dụng kế toán quản lý; đường dẫn cũ chuyển sang trang Bảng công. */
 export default function Page() {
-  redirect('/timekeeping?view=timesheets');
+  return <PayrollHub />;
 }

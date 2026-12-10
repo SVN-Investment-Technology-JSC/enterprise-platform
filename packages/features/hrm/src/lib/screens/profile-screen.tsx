@@ -43,6 +43,7 @@ import { useEffect, useState } from 'react';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { Badge } from '../ui/badge';
 import { CareerTimeline } from '../ui/career-timeline';
+import { myCareerEventsPath } from '../hrm-career-api';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { EmployeeHeroCard } from '../ui/employee-hero-card';
@@ -333,7 +334,7 @@ export default function HrmProfilePage() {
     // Tải một lần khi đã có mã nhân viên (để thẻ Công tác hiện tại có chức danh, đơn vị thật) và khi mở ngăn kéo lịch sử.
     if (employeeId || historyOpen) {
       setLoadingCareer(true);
-      hrmFetch<{ data: HrmCareerEvent[] }>('/my-profile/career-events')
+      hrmFetch<{ data: HrmCareerEvent[] }>(myCareerEventsPath())
         .then((payload) => setCareerEvents(payload?.data || []))
         .catch((err) => {
           console.error('Không thể tải lịch sử bổ nhiệm & công tác:', err);

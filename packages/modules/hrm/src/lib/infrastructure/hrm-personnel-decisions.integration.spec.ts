@@ -132,6 +132,7 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       'hrm/0060-hrm-personnel-decision-recorded.sql',
       'hrm/0061-hrm-personnel-decision-revoke.sql',
       'hrm/0062-hrm-personnel-decision-chain.sql',
+      'hrm/0100-hrm-decision-dates.sql',
     ])
       await migrate(path);
     await pool.query(
@@ -608,5 +609,184 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
     expect(events.map((e) => e.effectiveDate)).toEqual(created.map((c) => c.date).reverse());
     expect(new Set(events.map((e) => e.reference)).size).toBe(10);
     expect(events[0].note).toBe('Lần bổ nhiệm 10');
+  });
+
+  // -------------------------------------------------------------------------
+  // Giai đoạn 1: ngày ban hành, hiệu lực đến, ngày áp dụng lương; cách lưu "Áp dụng"
+  // -------------------------------------------------------------------------
+
+  const salaryRows = async (employeeId: string) =>
+    (
+      await pool.query(
+        `SELECT base_salary, status, effective_from::text AS effective_from, effective_to::text AS effective_to
+           FROM hrm_schema.employee_salary_profiles WHERE employee_id = $1 ORDER BY effective_from, created_at`,
+        [employeeId],
+      )
+    ).rows.map((r) => ({ ...r, base_salary: Number(r.base_salary) }));
+  const withSalary = async (employeeId: string, amount = 15_000_000) =>
+    pool.query(
+      `INSERT INTO hrm_schema.employee_salary_profiles (tenant_id, employee_id, salary_type, base_salary, effective_from, status)
+       VALUES ($1, $2, 'NET', $3, '2025-01-01', 'ACTIVE')`,
+      [tenantId, employeeId, amount],
+    );
+  const contractCount = async (employeeId: string) =>
+    Number(
+      (await pool.query(`SELECT count(*)::int AS n FROM hrm_schema.employment_contracts WHERE employee_id = $1`, [employeeId]))
+        .rows[0].n,
+    );
+
+  it('áp dụng, hiệu lực tương lai: duyệt xong chưa đổi chức danh hay lương; lịch sử hiện "Chờ hiệu lực" khi xin', async () => {
+    const employee = await person('Hẹn ngày');
+    await withSalary(employee.id);
+    const created = await createDecision(pool, tenantId, hrUser, {
+      decisionType: 'PROMOTE',
+      employeeId: employee.id,
+      toPositionNodeId: posLead,
+      effectiveDate: '2999-01-01',
+      issueDate: '2026-12-10',
+      reason: 'Thăng chức từ năm sau',
+      salaryChanged: true,
+      toSalaryType: 'NET',
+      toBaseSalary: 30_000_000,
+    });
+    expect(created).toMatchObject({ status: 'DRAFT', issueDate: '2026-12-10', effectiveTo: null, expired: false });
+    // Số quyết định theo năm ban hành, không theo năm hiệu lực.
+    expect(created.decisionNo).toMatch(/^QDNS-2026-\d{4}$/);
+    const calls = core.commands.length;
+    const approved = await approveDecision(pool, tenantId, approverUser, created.id, { org: core });
+    expect(approved.status).toBe('APPROVED');
+    expect(approved.appliedSteps).toEqual({});
+    await applyDueDecisions(pool, tenantId, { org: core });
+    await applyDecision(pool, tenantId, created.id, { org: core });
+    // Trước ngày hiệu lực: không gửi lệnh nào cho Core, hồ sơ lương giữ nguyên.
+    expect(core.commands.length).toBe(calls);
+    expect(await salaryRows(employee.id)).toEqual([
+      { base_salary: 15_000_000, status: 'ACTIVE', effective_from: '2025-01-01', effective_to: null },
+    ]);
+    expect((await listCareerEvents(pool, tenantId, employee.id)).some((e) => e.id === created.id)).toBe(false);
+    const pending = await listCareerEvents(pool, tenantId, employee.id, { includePending: true });
+    expect(pending.find((e) => e.id === created.id)).toMatchObject({
+      pending: true,
+      status: 'APPROVED',
+      issueDate: '2026-12-10',
+      positionName: 'Trưởng phòng Kỹ thuật',
+    });
+    await cancelDecision(pool, tenantId, approverUser, created.id);
+  });
+
+  it('áp dụng, giữ lương: đổi chức danh, không đụng hồ sơ lương, không tạo hợp đồng; hết hạn không tự khôi phục', async () => {
+    const employee = await person('Giữ lương');
+    await withSalary(employee.id);
+    const contractsBefore = await contractCount(employee.id);
+    const created = await createDecision(pool, tenantId, hrUser, {
+      decisionType: 'TRANSFER',
+      employeeId: employee.id,
+      toPositionNodeId: posStaff,
+      effectiveDate: '2026-01-02',
+      effectiveTo: '2026-06-30',
+      reason: 'Điều chuyển tạm thời',
+    });
+    const applied = await approveDecision(pool, tenantId, approverUser, created.id, { org: core });
+    expect(applied).toMatchObject({ status: 'APPLIED', appliedSteps: { core: true }, salaryChanged: false });
+    expect(applied).toMatchObject({ effectiveTo: '2026-06-30', expired: true });
+    expect(await salaryRows(employee.id)).toEqual([
+      { base_salary: 15_000_000, status: 'ACTIVE', effective_from: '2025-01-01', effective_to: null },
+    ]);
+    expect(await contractCount(employee.id)).toBe(contractsBefore);
+    // Đã quá "hiệu lực đến": worker không gửi lệnh trả chức danh cũ, quyết định vẫn là APPLIED.
+    const calls = core.commands.length;
+    await applyDueDecisions(pool, tenantId, { org: core });
+    expect(core.commands.length).toBe(calls);
+    expect(mapDecision(await loadDecision(pool, tenantId, created.id)).status).toBe('APPLIED');
+    // Quá trình công tác gồm cả quyết định đã áp dụng (trước đây chỉ có quyết định ghi nhận).
+    expect((await listCareerEvents(pool, tenantId, employee.id)).find((e) => e.id === created.id)).toMatchObject({
+      status: 'APPLIED',
+      expired: true,
+      effectiveTo: '2026-06-30',
+      pending: false,
+    });
+  });
+
+  it('đổi lương có ngày áp dụng riêng: hồ sơ lương mới bắt đầu từ ngày đó; mốc lương chỉ trả khi xin', async () => {
+    const employee = await person('Lương sau');
+    await withSalary(employee.id);
+    const created = await createDecision(pool, tenantId, hrUser, {
+      decisionType: 'PROMOTE',
+      employeeId: employee.id,
+      toPositionNodeId: posLead,
+      effectiveDate: '2026-01-02',
+      reason: 'Thăng chức, lương mới từ tháng sau',
+      salaryChanged: true,
+      toSalaryType: 'GROSS',
+      toBaseSalary: 25_000_000,
+      salaryEffectiveDate: '2026-02-01',
+    });
+    expect(created.salaryEffectiveDate).toBe('2026-02-01');
+    const applied = await approveDecision(pool, tenantId, approverUser, created.id, { org: core });
+    expect(applied).toMatchObject({ status: 'APPLIED', appliedSteps: { core: true, salary: true } });
+    // Chức danh đổi từ ngày hiệu lực, lương từ ngày áp dụng lương.
+    expect(core.commands.at(-1)).toMatchObject({ decisionId: created.id, effectiveDate: '2026-01-02' });
+    expect(await salaryRows(employee.id)).toEqual([
+      { base_salary: 15_000_000, status: 'SUPERSEDED', effective_from: '2025-01-01', effective_to: '2026-01-31' },
+      { base_salary: 25_000_000, status: 'ACTIVE', effective_from: '2026-02-01', effective_to: null },
+    ]);
+    await pool.query(
+      `INSERT INTO hrm_schema.employee_salary_profiles (tenant_id, employee_id, salary_type, base_salary, effective_from, status)
+       VALUES ($1, $2, 'NET', 1, '2026-03-01', 'CANCELLED')`,
+      [tenantId, employee.id],
+    );
+    expect((await listCareerEvents(pool, tenantId, employee.id)).some((e) => e.source === 'SALARY')).toBe(false);
+    const salaryEvents = (await listCareerEvents(pool, tenantId, employee.id, { includeSalary: true })).filter(
+      (e) => e.source === 'SALARY',
+    );
+    // Bỏ hồ sơ đã huỷ.
+    expect(salaryEvents.map((e) => [e.effectiveDate, e.baseSalary])).toEqual([
+      ['2026-02-01', 25_000_000],
+      ['2025-01-01', 15_000_000],
+    ]);
+  });
+
+  it('mốc ngày sai bị từ chối: hiệu lực đến hoặc ngày áp dụng lương trước ngày hiệu lực', async () => {
+    const employee = await person('Sai ngày');
+    await expect(
+      draft(employee.id, { effectiveDate: '2026-03-01', effectiveTo: '2026-02-28' }),
+    ).rejects.toMatchObject({ response: { code: 'HRM_INVALID_INPUT' } });
+    await expect(
+      draft(employee.id, {
+        effectiveDate: '2026-03-01',
+        salaryChanged: true,
+        toSalaryType: 'NET',
+        toBaseSalary: 1,
+        salaryEffectiveDate: '2026-02-01',
+      }),
+    ).rejects.toMatchObject({ response: { code: 'HRM_INVALID_INPUT' } });
+    await expect(draft(employee.id, { issueDate: '2026-13-01' })).rejects.toMatchObject({
+      response: { code: 'HRM_INVALID_INPUT' },
+    });
+  });
+
+  it('ghi nhận (mặc định cũ) lưu được các mốc ngày mới và sửa được', async () => {
+    const employee = await person('Ghi nhận ngày', false);
+    const recorded = await createDecision(
+      pool,
+      tenantId,
+      hrUser,
+      {
+        decisionType: 'APPOINT',
+        employeeId: employee.id,
+        toPositionNodeId: posLead,
+        effectiveDate: '2026-04-01',
+        issueDate: '2026-03-25',
+        effectiveTo: '2026-09-30',
+        reason: 'Bổ nhiệm có thời hạn',
+      },
+      true,
+    );
+    expect(recorded).toMatchObject({ status: 'RECORDED', issueDate: '2026-03-25', effectiveTo: '2026-09-30' });
+    const edited = await updateDraft(pool, tenantId, hrUser, recorded.id, {
+      version: recorded.version,
+      effectiveTo: null,
+    });
+    expect(edited).toMatchObject({ issueDate: '2026-03-25', effectiveTo: null, expired: false });
   });
 });

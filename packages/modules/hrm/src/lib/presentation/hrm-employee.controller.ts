@@ -17,6 +17,8 @@ import type { Pool, PoolClient } from 'pg';
 import { listCareerEvents, loadDirectManager } from '../infrastructure/hrm-personnel-decisions.js';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
+import { careerIncludes, resolveCareerAccess } from '../infrastructure/hrm-career-access.js';
+import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { ensureCoreEmployeeLink, refreshCoreEmployeeIdentity } from '../infrastructure/hrm-core-link.js';
 import { isoDate, lockEmployee } from '../infrastructure/hrm-time.js';
 import {
@@ -302,40 +304,77 @@ export class HrmEmployeeController {
     }
   }
 
-  /** Lịch sử bổ nhiệm và công tác của chính mình: quyết định đã ghi nhận và mốc hợp đồng. */
+  /**
+   * Lịch sử bổ nhiệm và công tác của chính mình: quyết định đã ghi nhận hoặc đã áp dụng và mốc hợp đồng.
+   * `include=pending,salary` (tuỳ chọn, giao diện web dùng): thêm quyết định chờ hiệu lực và mốc lương (cần
+   * `hrm.self.salary`). Không gửi `include` thì dữ liệu như bản cũ (ứng dụng di động).
+   */
   @Get('my-profile/career-events')
-  async getMyCareerEvents(@Req() req: Request) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.self.read');
+  @RequirePermission('hrm.self.read')
+  async getMyCareerEvents(@Req() req: Request, @Query('include') include?: string) {
+    const context = await this.ctx.getContext(req, 'hrm.self.read');
+    const { pool, tenantId, principal } = context;
     const emp = await pool.query(
       `SELECT id FROM core_schema.employees WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL`,
       [tenantId, principal.userId],
     );
     const employeeId = emp.rows[0]?.id;
+    const wants = careerIncludes(include);
+    const access = await resolveCareerAccess({
+      has: (action) => Boolean(this.ctx.has(context, action)),
+      isSelf: true,
+      wantsSalary: wants.salary,
+      inTeam: async () => false,
+    });
     return {
-      data: employeeId ? await listCareerEvents(pool, tenantId, employeeId) : [],
+      data: employeeId
+        ? await listCareerEvents(pool, tenantId, employeeId, {
+            includePending: wants.pending,
+            includeSalary: access.salary,
+          })
+        : [],
       meta: { requestId: req.headers['x-request-id'] as string },
     };
   }
 
+  /**
+   * Quá trình công tác của một nhân viên: `hrm.career.read` (toàn công ty), `hrm.career.read.unit` (nhân viên thuộc
+   * cấp theo sơ đồ tổ chức) hoặc chính mình với `hrm.self.read`. Mốc lương chỉ kèm khi người xem được xem lương của
+   * người này (xem `resolveCareerAccess`).
+   */
   @Get('employees/:employeeId/career-events')
-  async getCareerEvents(@Req() req: Request, @Param('employeeId') employeeId: string) {
+  @RequirePermission('hrm.read')
+  async getCareerEvents(
+    @Req() req: Request,
+    @Param('employeeId') employeeId: string,
+    @Query('include') include?: string,
+  ) {
     requireUuid(employeeId, 'employeeId');
-    let scope: { pool: Pool; tenantId: string };
-    try {
-      scope = await this.ctx.getRequestContext(req, employeeId, 'hrm.employee.read', 'hrm.self.read');
-    } catch (error) {
-      if (!(error instanceof ForbiddenException)) throw error;
-      // Quản lý: xem lộ trình của nhân viên thuộc cấp mình (theo sơ đồ tổ chức) khi có quyền xem quyết định nhân sự theo đơn vị.
-      const context = await this.ctx.getContext(req, 'hrm.read');
-      if (!this.ctx.has(context, 'hrm.appointment.read.unit')) throw error;
-      const own = await this.ctx.resolveEmployee(context.pool, context.tenantId, context.principal.userId);
-      const team = await loadTeamEmployeeIds(context.pool, context.tenantId, own.employeeId);
-      if (!team.includes(employeeId)) throw error;
-      scope = { pool: context.pool, tenantId: context.tenantId };
-    }
-    const { pool, tenantId } = scope;
+    const context = await this.ctx.getContext(req, 'hrm.read');
+    const { pool, tenantId, principal } = context;
+    const own = await pool.query(
+      `SELECT id FROM core_schema.employees WHERE tenant_id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+      [tenantId, principal.userId],
+    );
+    const ownId = (own.rows[0]?.id as string | undefined) ?? null;
+    const wants = careerIncludes(include);
+    const access = await resolveCareerAccess({
+      has: (action) => Boolean(this.ctx.has(context, action)),
+      isSelf: ownId === employeeId,
+      wantsSalary: wants.salary,
+      inTeam: async () =>
+        ownId ? (await loadTeamEmployeeIds(pool, tenantId, ownId)).includes(employeeId) : false,
+    });
+    if (!access.allowed)
+      throw new ForbiddenException({
+        code: 'PERMISSION_DENIED',
+        message: 'Bạn không có quyền xem quá trình công tác của nhân viên này',
+      });
     return {
-      data: await listCareerEvents(pool, tenantId, employeeId),
+      data: await listCareerEvents(pool, tenantId, employeeId, {
+        includePending: wants.pending,
+        includeSalary: access.salary,
+      }),
       meta: { requestId: req.headers['x-request-id'] as string },
     };
   }

@@ -43,6 +43,10 @@ import {
   payrollSystemInputs,
 } from '../infrastructure/hrm-payroll-calculation.js';
 import { dryRunPayroll } from '../domain/payroll-dry-run.js';
+import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
+import { assertPayrollSod } from '../infrastructure/hrm-payroll-sod.js';
+import { assertRunVisible } from '../infrastructure/hrm-payroll-review.js';
+import { payrollViewScope } from '../infrastructure/hrm-payroll-scope.js';
 import { validateStandardWork } from '../domain/standard-workdays.js';
 
 function validateInputs(inputs: Record<string, number>) {
@@ -759,36 +763,53 @@ export class HrmPayrollSettingsController {
     };
   }
   @Get('payroll-periods/:id/runs')
+  @RequirePermission('hrm.payroll.read.unit')
   async runs(@Req() req: Request, @Param('id') id: string) {
-    const { pool, tenantId } = await this.ctx.getContext(
-      req,
-      'hrm.payroll.read',
-    );
+    const { context, employeeIds } = await payrollViewScope(this.ctx, req);
+    const { pool, tenantId } = context;
+    // Trường mới (loại lần tính, người gửi/duyệt) đọc qua to_jsonb để không lỗi khi chưa chạy 0104.
     return {
       data: (
         await pool.query(
-          `SELECT id,run_no,status,updated_at FROM hrm_schema.payroll_runs WHERE tenant_id=$1 AND payroll_period_id=$2 ORDER BY run_no DESC`,
+          `SELECT id,run_no,status,updated_at,COALESCE(to_jsonb(r)->>'run_kind','REGULAR') AS run_kind,to_jsonb(r)->>'adjusts_run_id' AS adjusts_run_id,
+                  calculated_at,to_jsonb(r)->>'submitted_at' AS submitted_at,approved_at,rejection_reason,finalized_at
+             FROM hrm_schema.payroll_runs r WHERE tenant_id=$1 AND payroll_period_id=$2${employeeIds ? ` AND status='FINALIZED'` : ''} ORDER BY run_no DESC`,
           [tenantId, requireUuid(id, 'id')],
         )
       ).rows,
     };
   }
   @Get('payroll-runs/:id/totals')
+  @RequirePermission('hrm.payroll.read.unit')
   async totals(@Req() req: Request, @Param('id') id: string) {
-    const { pool, tenantId } = await this.ctx.getContext(
-      req,
-      'hrm.payroll.read',
-    );
+    const { context, employeeIds } = await payrollViewScope(this.ctx, req);
+    const { pool, tenantId } = context;
+    const runId = requireUuid(id, 'id');
+    if (employeeIds)
+      assertRunVisible(
+        (
+          await pool.query(
+            `SELECT id,status FROM hrm_schema.payroll_runs WHERE tenant_id=$1 AND id=$2`,
+            [tenantId, runId],
+          )
+        ).rows[0],
+        false,
+      );
+    const rows = (
+      await pool.query(
+        `SELECT t.*,e.full_name,e.employee_code,e.department_name FROM hrm_schema.payroll_employee_totals t JOIN hrm_schema.employee_directory e ON e.employee_id=t.employee_id AND e.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.payroll_run_id=$2${employeeIds ? ' AND t.employee_id=ANY($3::uuid[])' : ''} ORDER BY e.full_name`,
+        employeeIds ? [tenantId, runId, employeeIds] : [tenantId, runId],
+      )
+    ).rows;
+    // Xem theo đơn vị: không có số tài khoản ngân hàng.
     return {
-      data: (
-        await pool.query(
-          `SELECT t.*,e.full_name,e.employee_code FROM hrm_schema.payroll_employee_totals t JOIN hrm_schema.employee_directory e ON e.employee_id=t.employee_id AND e.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.payroll_run_id=$2 ORDER BY e.full_name`,
-          [tenantId, requireUuid(id, 'id')],
-        )
-      ).rows,
+      data: employeeIds
+        ? rows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'beneficiary_snapshot')))
+        : rows,
     };
   }
   @Post('payroll-totals/:id/record-payment')
+  @RequirePermission('hrm.payroll.pay')
   async payment(
     @Req() req: Request,
     @Param('id') id: string,
@@ -804,7 +825,7 @@ export class HrmPayrollSettingsController {
         `hrm-payments:${tenantId}`,
       ]);
       const prior = await db.query(
-        `SELECT * FROM hrm_schema.payroll_employee_totals WHERE tenant_id=$1 AND id=$2`,
+        `SELECT t.*,to_jsonb(r)->>'run_kind' AS run_kind FROM hrm_schema.payroll_employee_totals t LEFT JOIN hrm_schema.payroll_runs r ON r.id=t.payroll_run_id AND r.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2`,
         [tenantId, requireUuid(id, 'id')],
       );
       if (
@@ -812,6 +833,20 @@ export class HrmPayrollSettingsController {
         prior.rows[0]?.payment_reference === body.reference
       )
         return { data: prior.rows[0] };
+      if (prior.rows[0]) {
+        // Tách nhiệm vụ: người chốt không tự ghi nhận chi trả (khi bật separate_finalize_publish).
+        await assertPayrollSod(db, tenantId, prior.rows[0].payroll_run_id, 'pay', principal.userId);
+        // Lần điều chỉnh: chỉ chi trả phần chênh lệch; không có chênh lệch thì không có gì để chi.
+        if (
+          prior.rows[0].run_kind === 'ADJUSTMENT' &&
+          Number(prior.rows[0].adjustment_delta?.netSalary ?? 0) === 0
+        )
+          throw new BadRequestException({
+            statusCode: 400,
+            code: 'HRM_PAYROLL_NO_DELTA',
+            message: 'Nhân viên này không có chênh lệch cần chi trả trong lần điều chỉnh.',
+          });
+      }
       const result = await db.query(
         `UPDATE hrm_schema.payroll_employee_totals t SET payment_status='PAID',payment_reference=$3,paid_at=now() FROM hrm_schema.payroll_runs r WHERE t.payroll_run_id=r.id AND t.tenant_id=r.tenant_id AND t.tenant_id=$1 AND t.id=$2 AND r.status='FINALIZED' AND t.payment_status<>'PAID' RETURNING t.*`,
         [tenantId, id, body.reference],
@@ -825,7 +860,7 @@ export class HrmPayrollSettingsController {
         [tenantId, principal.userId, id, JSON.stringify(body)],
       );
       await db.query(
-        `UPDATE hrm_schema.payroll_periods p SET status='PAID' FROM hrm_schema.payroll_runs r WHERE p.tenant_id=$1 AND r.tenant_id=p.tenant_id AND r.payroll_period_id=p.id AND r.id=$2 AND r.status='FINALIZED' AND NOT EXISTS(SELECT 1 FROM hrm_schema.payroll_employee_totals t WHERE t.tenant_id=$1 AND t.payroll_run_id=r.id AND t.payment_status<>'PAID')`,
+        `UPDATE hrm_schema.payroll_periods p SET status='PAID' FROM hrm_schema.payroll_runs r WHERE p.tenant_id=$1 AND r.tenant_id=p.tenant_id AND r.payroll_period_id=p.id AND r.id=$2 AND r.status='FINALIZED' AND NOT EXISTS(SELECT 1 FROM hrm_schema.payroll_employee_totals t WHERE t.tenant_id=$1 AND t.payroll_run_id=r.id AND t.payment_status<>'PAID' AND NOT (to_jsonb(r)->>'run_kind'='ADJUSTMENT' AND COALESCE((to_jsonb(t)->'adjustment_delta'->>'netSalary')::numeric,0)=0))`,
         [tenantId, result.rows[0].payroll_run_id],
       );
       return { data: result.rows[0] };

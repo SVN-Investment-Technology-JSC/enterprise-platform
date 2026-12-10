@@ -197,3 +197,41 @@ describe('quyền Giao diện hệ thống', () => {
     expect(tenantActionHeld(['core.appearance.manage'], 'core.appearance.manage')).toBe(true);
   });
 });
+
+describe('quyền HRM mở rộng: quá trình công tác, lương, chính sách và quy trình bảng lương', () => {
+  const has = (held: string[], key: string) => expandTenantActions(held).includes(key);
+
+  it('giữ hành vi cũ: ai xem hồ sơ hoặc quyết định nhân sự thì xem quá trình công tác ở cùng phạm vi', () => {
+    expect(has(['hrm.employee.read'], 'hrm.career.read')).toBe(true);
+    expect(has(['hrm.employee.manage'], 'hrm.career.read')).toBe(true);
+    expect(has(['hrm.appointment.read'], 'hrm.career.read')).toBe(true);
+    expect(has(['hrm.appointment.read.unit'], 'hrm.career.read.unit')).toBe(true);
+    expect(has(['hrm.appointment.read.unit'], 'hrm.career.read')).toBe(false);
+    expect(has(['hrm.career.read'], 'hrm.career.read.unit')).toBe(true);
+  });
+
+  it('quyền xem theo đơn vị và quyền chính sách không mở bảng lương toàn công ty', () => {
+    for (const key of ['hrm.payroll.read.unit', 'hrm.payroll.policy.read', 'hrm.payroll.policy.manage']) {
+      expect(has([key], 'hrm.payroll.read')).toBe(false);
+    }
+    expect(has(['hrm.payroll.policy.manage'], 'hrm.payroll.policy.read')).toBe(true);
+    expect(has(['hrm.payroll.configure'], 'hrm.payroll.policy.read')).toBe(true);
+    expect(has(['hrm.payroll.configure'], 'hrm.payroll.read')).toBe(false);
+  });
+
+  it('quy trình bảng lương: nhập, gửi duyệt, duyệt, mở điều chỉnh đều xem được bảng lương; xem toàn công ty kéo theo xem đơn vị', () => {
+    for (const key of ['hrm.payroll.input', 'hrm.payroll.submit', 'hrm.payroll.approve', 'hrm.payroll.reopen']) {
+      expect(has([key], 'hrm.payroll.read')).toBe(true);
+    }
+    expect(has(['hrm.payroll.read'], 'hrm.payroll.read.unit')).toBe(true);
+    expect(has(['hrm.payroll.approve'], 'hrm.payroll.finalize')).toBe(false);
+  });
+
+  it('mức lương: của mình, đơn vị, toàn công ty là ba quyền tách biệt', () => {
+    expect(has(['hrm.self.salary'], 'hrm.self.read')).toBe(true);
+    expect(has(['hrm.self.salary'], 'hrm.salary.read.unit')).toBe(false);
+    expect(has(['hrm.salary.read.unit'], 'hrm.salary.read')).toBe(false);
+    expect(has(['hrm.salary.read'], 'hrm.salary.read.unit')).toBe(true);
+    expect(has(['hrm.salary.manage'], 'hrm.salary.read.unit')).toBe(true);
+  });
+});

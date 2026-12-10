@@ -57,6 +57,8 @@ import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
+import { salaryViewScope } from './hrm-salary-profile.controller.js';
+import { salaryToday } from '../infrastructure/hrm-salary-profiles.js';
 
 @Controller('v1')
 export class HrmSalaryController {
@@ -435,15 +437,14 @@ export class HrmSalaryController {
   // --------------------------------------------------------------------------
 
   @Get('employees/:employeeId/salary-profiles')
+  @RequirePermission('hrm.read')
   async listEmployeeSalaryProfiles(
     @Req() req: Request,
     @Param('employeeId') employeeId: string,
   ) {
-    const { pool, tenantId } = await this.ctx.getRequestContext(
+    const { pool, tenantId, internal } = await this.salaryProfileReader(
       req,
       employeeId,
-      'hrm.salary.read',
-      'hrm.self.read',
     );
     const res = await pool.query(
       `SELECT * FROM hrm_schema.employee_salary_profiles
@@ -452,7 +453,7 @@ export class HrmSalaryController {
       [tenantId, employeeId],
     );
     return {
-      data: res.rows.map(this.mapSalaryProfile),
+      data: res.rows.map((row) => this.mapSalaryProfile(row, internal)),
       meta: {
         total: res.rows.length,
         requestId: req.headers['x-request-id'] as string,
@@ -461,6 +462,7 @@ export class HrmSalaryController {
   }
 
   @Get('employees/:employeeId/salary-profiles/current')
+  @RequirePermission('hrm.read')
   async getCurrentEmployeeSalaryProfile(
     @Req() req: Request,
     @Param('employeeId') employeeId: string,
@@ -471,16 +473,19 @@ export class HrmSalaryController {
       'hrm.salary.read',
       'hrm.self.read',
     );
+    // Mức đang hiệu lực HÔM NAY theo khoảng ngày (không theo status ACTIVE: tạo thay đổi lương có ngày áp dụng tương lai đã
+    // chuyển hồ sơ hiện dùng sang SUPERSEDED dù nó vẫn áp dụng tới ngày trước ngày áp dụng mới).
     const res = await pool.query(
       `SELECT * FROM hrm_schema.employee_salary_profiles
-       WHERE tenant_id = $1 AND employee_id = $2 AND status = 'ACTIVE'
-       ORDER BY effective_from DESC LIMIT 1`,
-      [tenantId, employeeId],
+       WHERE tenant_id = $1 AND employee_id = $2 AND status <> 'CANCELLED'
+         AND effective_from <= $3::date AND (effective_to IS NULL OR effective_to >= $3::date)
+       ORDER BY effective_from DESC, created_at DESC LIMIT 1`,
+      [tenantId, employeeId, salaryToday()],
     );
     if (res.rows.length === 0) {
       throw new NotFoundException({
         code: 'HRM_SALARY_PROFILE_NOT_FOUND',
-        message: 'Current salary profile not found',
+        message: 'Nhân viên chưa có mức lương áp dụng hôm nay',
       });
     }
     return {
@@ -490,12 +495,13 @@ export class HrmSalaryController {
   }
 
   @Post('employees/:employeeId/salary-profiles')
+  @RequirePermission('hrm.salary.manage')
   async createEmployeeSalaryProfile(
     @Req() req: Request,
     @Param('employeeId') employeeId: string,
     @Body() body: CreateEmployeeSalaryProfileRequest,
   ) {
-    const { pool, tenantId } = await this.ctx.getContext(
+    const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
       'hrm.salary.manage',
     );
@@ -549,15 +555,15 @@ export class HrmSalaryController {
         if (!step.rowCount)
           throw new BadRequestException('Bậc lương không khớp ngạch');
       }
-      await db.query(
-        `UPDATE hrm_schema.employee_salary_profiles SET status='SUPERSEDED',effective_to=$3::date-1,updated_at=now() WHERE tenant_id=$1 AND employee_id=$2 AND (effective_to IS NULL OR effective_to>=$3::date) AND status='ACTIVE'`,
+      const superseded = await db.query(
+        `UPDATE hrm_schema.employee_salary_profiles SET status='SUPERSEDED',effective_to=$3::date-1,updated_at=now() WHERE tenant_id=$1 AND employee_id=$2 AND (effective_to IS NULL OR effective_to>=$3::date) AND status='ACTIVE' RETURNING id`,
         [tenantId, employeeId, body.effectiveFrom],
       );
-      return db.query(
+      const inserted = await db.query(
         `INSERT INTO hrm_schema.employee_salary_profiles (
         tenant_id, employee_id, salary_grade_id, salary_step_id, salary_type, base_salary,
-        currency, change_reason, effective_from, effective_to, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ACTIVE')
+        currency, change_reason, effective_from, effective_to, status, created_by
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ACTIVE', $11)
       RETURNING *`,
         [
           tenantId,
@@ -570,11 +576,34 @@ export class HrmSalaryController {
           body.changeReason || null,
           body.effectiveFrom,
           body.effectiveTo || null,
+          principal.userId,
         ],
       );
+      const created = inserted.rows[0];
+      await lifecycleAudit(
+        db,
+        tenantId,
+        principal.userId,
+        'SALARY_PROFILE_CREATED',
+        created.id,
+        {
+          employeeId,
+          after: {
+            base_salary: Number(created.base_salary),
+            salary_type: created.salary_type,
+            salary_grade_id: created.salary_grade_id ?? null,
+            salary_step_id: created.salary_step_id ?? null,
+            effective_from: isoDate(created.effective_from),
+            effective_to: created.effective_to ? isoDate(created.effective_to) : null,
+            change_reason: created.change_reason ?? null,
+          },
+          supersededIds: superseded.rows.map((row) => row.id),
+        },
+      );
+      return inserted;
     });
     return {
-      data: this.mapSalaryProfile(res.rows[0]),
+      data: this.mapSalaryProfile(res.rows[0], true),
       meta: { requestId: req.headers['x-request-id'] as string },
     };
   }
@@ -1051,10 +1080,43 @@ export class HrmSalaryController {
     };
   }
 
+  /**
+   * Ai được đọc hồ sơ lương của một nhân viên: chính mình (`hrm.self.read`, như trước), người có `hrm.salary.read`, hoặc người có
+   * `hrm.salary.read.unit` với nhân viên thuộc cấp. `internal`: được thấy người tạo, thông tin huỷ (không áp cho tự xem).
+   */
+  private async salaryProfileReader(req: Request, employeeId: string) {
+    const context = await this.ctx.getContext(req, 'hrm.read');
+    if (
+      !this.ctx.has(context, 'hrm.salary.read') &&
+      this.ctx.has(context, 'hrm.salary.read.unit')
+    ) {
+      const own = await context.pool.query(
+        `SELECT id FROM core_schema.employees WHERE tenant_id=$1 AND user_id=$2 AND id=$3 AND deleted_at IS NULL`,
+        [context.tenantId, context.principal.userId, employeeId],
+      );
+      if (!own.rowCount) {
+        const { employeeIds } = await salaryViewScope(this.ctx, req);
+        if (employeeIds?.includes(employeeId))
+          return { ...context, internal: true };
+      }
+    }
+    const scoped = await this.ctx.getRequestContext(
+      req,
+      employeeId,
+      'hrm.salary.read',
+      'hrm.self.read',
+    );
+    return {
+      ...scoped,
+      internal: Boolean(this.ctx.has(context, 'hrm.salary.read')),
+    };
+  }
+
   private mapSalaryProfile(
     row: Record<string, unknown>,
+    internal = false,
   ): HrmEmployeeSalaryProfile {
-    return {
+    const base = {
       id: row.id as string,
       tenantId: row.tenant_id as string,
       employeeId: row.employee_id as string,
@@ -1070,6 +1132,14 @@ export class HrmSalaryController {
       status: row.status as any,
       createdAt: String(row.created_at),
       updatedAt: timestamp(row.updated_at),
+    };
+    if (!internal) return base;
+    return {
+      ...base,
+      createdBy: (row.created_by as string | null) ?? null,
+      cancelledAt: row.cancelled_at ? timestamp(row.cancelled_at) : null,
+      cancelReason: (row.cancel_reason as string | null) ?? null,
+      sourceDecisionId: (row.source_decision_id as string | null) ?? null,
     };
   }
 
