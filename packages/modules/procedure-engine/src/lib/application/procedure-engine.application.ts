@@ -78,6 +78,7 @@ import {
   holdsProcedureRole,
   linkedWorkItemId,
   isProcedureParticipant,
+  procedureCommentsOpen,
   canStartWithAssignment,
   matchesProcedureAssignment,
   runtimeStages,
@@ -4144,10 +4145,10 @@ export class ProcedureEngineApplication {
           'Chỉ người có mặt trong hồ sơ mới gửi được trao đổi.',
         );
       }
-      if (instance.status !== 'running') {
+      if (!procedureCommentsOpen(instance.status)) {
         throw new ProcedureEngineError(
           'conflict',
-          'Hồ sơ đã kết thúc — chỉ đọc lại được lịch sử trao đổi.',
+          'Hồ sơ đã huỷ — chỉ đọc lại được lịch sử trao đổi.',
         );
       }
 
@@ -4371,7 +4372,7 @@ export class ProcedureEngineApplication {
   ): Promise<{ readonly canComment: boolean }> {
     const found = await this.participantInstance(actor, instanceId);
     // Hồ sơ lịch sử chỉ đọc: vào phòng để xem được, nhưng không gửi trao đổi.
-    return { canComment: found.kind === 'engine' && found.instance.status === 'running' };
+    return { canComment: found.kind === 'engine' && procedureCommentsOpen(found.instance.status) };
   }
 
   /**

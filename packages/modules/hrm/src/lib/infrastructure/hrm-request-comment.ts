@@ -77,24 +77,23 @@ export interface RequestOwner {
   readonly status?: string;
 }
 
-/** Đơn đã huỷ/rút: luồng trao đổi đóng hẳn. */
+/**
+ * Đơn đã huỷ/rút: luồng trao đổi đóng hẳn. Đơn ĐÃ DUYỆT / TỪ CHỐI / HOÀN TẤT vẫn MỞ: người trong đơn trao đổi tiếp được sau khi có
+ * kết quả (ví dụ hỏi lại lý do, nhắc việc sau duyệt); các trạng thái đó không còn khoá trao đổi.
+ */
 const THREAD_CLOSED = new Set(['CANCELLED']);
-/** Đơn đã có kết quả cuối: chỉ còn ý kiến kèm quyết định (ghi ngay sau khi duyệt), không trao đổi thêm. */
-const THREAD_FINALIZED = new Set(['APPROVED', 'REJECTED', 'DISBURSED', 'REPAID']);
 
-/** Luồng trao đổi chỉ đọc khi đơn đã huỷ/rút hoặc đã hoàn tất xử lý. */
+/** Luồng trao đổi chỉ đọc khi đơn đã huỷ/rút. */
 export function isThreadClosed(status: string | undefined): boolean {
-  return status !== undefined && (THREAD_CLOSED.has(status) || THREAD_FINALIZED.has(status));
+  return status !== undefined && THREAD_CLOSED.has(status);
 }
 
-export function assertThreadOpen(status: string | undefined, commentKind: 'COMMENT' | 'DECISION'): void {
+export function assertThreadOpen(status: string | undefined, _commentKind: 'COMMENT' | 'DECISION'): void {
   if (status === undefined) return;
-  if (THREAD_CLOSED.has(status) || (THREAD_FINALIZED.has(status) && commentKind !== 'DECISION'))
+  if (THREAD_CLOSED.has(status))
     throw new ConflictException({
       code: 'HRM_COMMENT_CLOSED',
-      message: THREAD_CLOSED.has(status)
-        ? 'Đơn đã huỷ hoặc rút nên không thể trao đổi thêm.'
-        : 'Đơn đã hoàn tất xử lý nên không thể trao đổi thêm.',
+      message: 'Đơn đã huỷ hoặc rút nên không thể trao đổi thêm.',
     });
 }
 

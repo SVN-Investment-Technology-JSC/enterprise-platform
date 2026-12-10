@@ -385,7 +385,7 @@ export function RequestThread({
 
       {closed ? (
         <p className="rounded-lg bg-slate-50 px-3 py-2 text-center text-xs text-slate-500">
-          Đơn đã huỷ, rút hoặc hoàn tất xử lý nên không thể trao đổi thêm.
+          Đơn đã huỷ hoặc rút nên không thể trao đổi thêm.
         </p>
       ) : (
       <div ref={inputContainerRef} className="relative">

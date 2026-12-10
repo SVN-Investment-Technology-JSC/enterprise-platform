@@ -175,6 +175,14 @@ export function runtimeStages(
 }
 
 /**
+ * Trao đổi của hồ sơ còn mở khi hồ sơ đang chạy HOẶC đã có kết quả (hoàn thành, từ chối): làm xong không có nghĩa là hết cần nói chuyện.
+ * Đóng khi hồ sơ bị huỷ hoặc bị huỷ hiệu lực (`reversed`): đó là bản ghi kiểm toán.
+ */
+export function procedureCommentsOpen(status: string): boolean {
+  return status === 'running' || status === 'completed' || status === 'rejected';
+}
+
+/**
  * Người này có mặt trong hồ sơ hay không.
  *
  * Rộng hơn hẳn quyền hành động: giữ vai trò ở BẤT KỲ bước nào (kể cả I), được uỷ
@@ -646,8 +654,8 @@ export function deriveProcedureAuthorization(
     isEscalated: escalated,
     mySubtaskIds,
     canReadFeed: isProcedureParticipant(instance, actor),
-    // Hồ sơ đã đóng là bản ghi kiểm toán: đọc được, không thêm được nữa.
-    canComment: instance.status === 'running' && isProcedureParticipant(instance, actor),
+    // Trao đổi còn mở sau khi hồ sơ hoàn thành hoặc bị từ chối (người trong hồ sơ trao đổi tiếp được); chỉ khoá khi huỷ hoặc huỷ hiệu lực.
+    canComment: procedureCommentsOpen(instance.status) && isProcedureParticipant(instance, actor),
     // Nhập thuộc tính là một phần của việc làm bước, nên đi cùng quyền hành động
     // ở pha hiện tại chứ không mở cho mọi người trong hồ sơ.
     editableAttributeKeys:
