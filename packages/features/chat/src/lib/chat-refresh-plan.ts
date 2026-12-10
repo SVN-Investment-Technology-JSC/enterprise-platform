@@ -18,6 +18,9 @@ export function planListRefresh(change: CoreChatChange | string, conversationKno
     case 'delivered':
     case 'reaction.changed':
       return 'none';
+    case 'location.updated':
+      // Vị trí trực tiếp đổi liên tục: chỉ khung tin đang mở tải lại tin đó, danh sách hội thoại không đổi dòng nào.
+      return 'none';
     case 'message.created':
       // Cuộc chưa có trong danh sách (cuộc mới, hoặc đang ẩn rồi có tin mới) vẫn lấy riêng được: máy chủ trả đúng cuộc đó.
       return 'conversation';

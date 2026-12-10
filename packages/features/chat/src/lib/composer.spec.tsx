@@ -255,3 +255,27 @@ describe('Composer', () => {
     });
   });
 });
+
+describe('Composer: nút chia sẻ vị trí', () => {
+  const setGeo = (value: unknown) => Object.defineProperty(navigator, 'geolocation', { value, configurable: true });
+  afterEach(() => setGeo(undefined));
+
+  it('chỉ hiện khi nơi dùng bật chia sẻ vị trí VÀ thiết bị có định vị (trao đổi công việc không có nút)', () => {
+    setGeo({ getCurrentPosition: jest.fn() });
+    setup();
+    expect(screen.queryByRole('button', { name: 'Chia sẻ vị trí' })).toBeNull();
+  });
+
+  it('có onSendLocation và định vị: bấm nút mở hộp chia sẻ vị trí', async () => {
+    setGeo({ getCurrentPosition: jest.fn() });
+    setup({ onSendLocation: jest.fn(), allowLiveLocation: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Chia sẻ vị trí' }));
+    expect(await screen.findByRole('dialog', { name: 'Chia sẻ vị trí' })).toBeTruthy();
+  });
+
+  it('thiết bị không có định vị thì ẩn nút', () => {
+    setGeo(undefined);
+    setup({ onSendLocation: jest.fn() });
+    expect(screen.queryByRole('button', { name: 'Chia sẻ vị trí' })).toBeNull();
+  });
+});

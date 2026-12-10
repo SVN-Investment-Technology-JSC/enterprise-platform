@@ -200,6 +200,29 @@ export interface ChatCallMeta {
   readonly participants: readonly { readonly userId: string; readonly status: 'invited' | 'joined' | 'declined' | 'missed' | 'left' | 'busy' }[];
 }
 
+/**
+ * Vị trí đính kèm một tin chat (tin vẫn là `kind: 'text'`, `body` là chữ + link bản đồ cho bản app cũ). Chia sẻ trực tiếp: `live` là cờ máy chủ tính
+ * theo giờ hiện tại (còn hạn và chưa dừng), người xem tải lại tin / nhận tín hiệu `location.updated` để thấy vị trí mới.
+ */
+export interface ChatLocationMeta {
+  readonly lat: number;
+  readonly lng: number;
+  /** Sai số (mét) do thiết bị báo; vắng = không rõ. */
+  readonly accuracy: number | null;
+  /** Mô tả do người gửi nhập (ví dụ tên địa điểm); vắng = chỉ có toạ độ. */
+  readonly label: string | null;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+  /** Hạn chia sẻ trực tiếp (ISO); null = vị trí tĩnh (gửi một lần). */
+  readonly liveUntil: string | null;
+  /** Người gửi bấm dừng (ISO); null = chưa dừng. */
+  readonly endedAt: string | null;
+  /** Đang chia sẻ trực tiếp ngay lúc này (còn hạn và chưa dừng). */
+  readonly live: boolean;
+  /** Quãng đường đã đi (mét) từ lúc bắt đầu chia sẻ trực tiếp. */
+  readonly distanceMeters: number;
+}
+
 export interface ChatMessageView {
   readonly id: string;
   readonly conversationId: string;
@@ -215,6 +238,8 @@ export interface ChatMessageView {
   readonly systemEvent: ChatSystemEvent | null;
   /** Chỉ có ở tin `kind: 'call'`; vắng ở máy chủ cũ. */
   readonly call?: ChatCallMeta | null;
+  /** Tin chia sẻ vị trí / hành trình; vắng ở tin thường và ở máy chủ cũ. */
+  readonly location?: ChatLocationMeta | null;
   readonly clientId: string | null;
   readonly isEdited: boolean;
   readonly isDeleted: boolean;
@@ -343,8 +368,53 @@ export interface ChatUnreadSummary {
 
 /* -------------------------------- Yêu cầu --------------------------------- */
 
+/** Vị trí gửi kèm tin (`SendChatMessageRequest.location`). */
+export interface SendChatLocation {
+  readonly lat: number;
+  readonly lng: number;
+  readonly accuracy?: number | null;
+  /** Mô tả vị trí, tối đa {@link CHAT_LOCATION_LABEL_MAX} ký tự. */
+  readonly label?: string | null;
+  /** Có thì chia sẻ TRỰC TIẾP trong chừng này phút (một trong {@link CHAT_LOCATION_LIVE_MINUTES}); vắng = gửi vị trí tĩnh. Không dùng ở cuộc chung toàn công ty. */
+  readonly liveMinutes?: number | null;
+}
+
+/** `POST conversations/:id/messages/:messageId/location`: người gửi cập nhật vị trí khi đang chia sẻ trực tiếp. */
+export interface UpdateChatLocationRequest {
+  readonly lat: number;
+  readonly lng: number;
+  readonly accuracy?: number | null;
+}
+
+/** Một điểm của hành trình (`GET .../location/trail`). */
+export interface ChatLocationPoint {
+  readonly lat: number;
+  readonly lng: number;
+  readonly at: string;
+}
+
+export interface ChatLocationTrailResponse {
+  readonly points: readonly ChatLocationPoint[];
+  readonly location: ChatLocationMeta;
+}
+
+/** Thời lượng chia sẻ trực tiếp cho chọn (phút): 15 phút, 1 giờ, 8 giờ. */
+export const CHAT_LOCATION_LIVE_MINUTES = [15, 60, 480] as const;
+export const CHAT_LOCATION_LABEL_MAX = 120;
+/** Giãn cách tối thiểu giữa hai lần cập nhật vị trí của một tin (giây): cập nhật dồn dập hơn thì máy chủ bỏ qua. */
+export const CHAT_LOCATION_MIN_INTERVAL_SECONDS = 5;
+/** Số điểm hành trình tối đa của một lần chia sẻ. */
+export const CHAT_LOCATION_MAX_POINTS = 1000;
+
+/** Link mở vị trí trong ứng dụng bản đồ (dùng cả trong chữ dự phòng của tin cho bản app cũ). */
+export function chatLocationMapLink(lat: number, lng: number): string {
+  return `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
+
 export interface SendChatMessageRequest {
   readonly body: string;
+  /** Gửi vị trí (tĩnh hoặc trực tiếp); `body` có thể để trống, máy chủ tự dựng chữ dự phòng. */
+  readonly location?: SendChatLocation;
   readonly mentions?: readonly string[];
   readonly replyToId?: string | null;
   readonly attachmentIds?: readonly string[];
@@ -536,6 +606,8 @@ export const CORE_CHAT_CHANGES = [
    * các thiết bị khác của người đó (khác mọi tín hiệu còn lại, người làm vẫn nhận), người khác trong cuộc không biết.
    */
   'prefs.changed',
+  /** Người chia sẻ vị trí trực tiếp vừa cập nhật vị trí / dừng chia sẻ: người nhận tải lại tin đó (không làm đổi dòng nào trong danh sách). */
+  'location.updated',
 ] as const;
 export type CoreChatChange = (typeof CORE_CHAT_CHANGES)[number];
 

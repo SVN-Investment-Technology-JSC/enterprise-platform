@@ -20,6 +20,7 @@ import { ensureAliases, getAliasSnapshot, resolvePersonName } from './contact-al
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
 import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, setChatHostQuiet, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
+import { describeStop, liveLocation } from './location/live-location';
 import { ensurePeople, usePeople } from './people-directory';
 import { useWorkInbox, type WorkInboxState } from './work-inbox';
 
@@ -333,6 +334,18 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     void refresh();
     return () => clearTimeout(timer.current);
   }, [refresh]);
+
+  // Chia sẻ vị trí trực tiếp đang dở (trang vừa tải lại, cửa sổ trợ lý mở lại): nối lại các lần còn hạn; báo khi một lần bị dừng không do người dùng bấm.
+  useEffect(() => {
+    const manager = liveLocation();
+    manager.resume();
+    return manager.subscribe((event) => {
+      if (event.type === 'stopped') {
+        const text = describeStop(event);
+        if (text) toast.info(text);
+      } else if (event.type === 'error') toast.error(event.message);
+    });
+  }, []);
 
   // Cuộc gọi kết thúc: danh sách hội thoại làm mới để dòng cuối hiện "Cuộc gọi nhỡ"/"Cuộc gọi video" (thẻ do máy chủ ghi chậm một nhịp).
   const callEndTimers = useRef<ReturnType<typeof setTimeout>[]>([]);

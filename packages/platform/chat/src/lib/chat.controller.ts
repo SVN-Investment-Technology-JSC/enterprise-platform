@@ -7,6 +7,7 @@ import type {
   MarkChatReadRequest,
   ReactChatMessageRequest,
   SendChatMessageRequest,
+  UpdateChatLocationRequest,
   SetChatGroupAvatarRequest,
   UpdateChatConversationRequest,
   UpdateChatMessageRequest,
@@ -214,6 +215,28 @@ export class ChatController {
   async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
     const principal = await this.writer(request);
     return this.chat.send(principal, id, body);
+  }
+
+  /** Người gửi báo vị trí mới khi đang chia sẻ trực tiếp. */
+  @Post('conversations/:id/messages/:messageId/location')
+  @HttpCode(200)
+  async updateLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string, @Body() body: UpdateChatLocationRequest) {
+    const principal = await this.writer(request);
+    return this.chat.updateLiveLocation(principal, id, messageId, body);
+  }
+
+  /** Người gửi dừng chia sẻ trực tiếp. */
+  @Post('conversations/:id/messages/:messageId/location/stop')
+  @HttpCode(200)
+  async stopLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const principal = await this.writer(request);
+    return { message: await this.chat.stopLiveLocation(principal, id, messageId) };
+  }
+
+  /** Hành trình của lần chia sẻ vị trí trực tiếp. */
+  @Get('conversations/:id/messages/:messageId/location/trail')
+  async locationTrail(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    return this.chat.locationTrail(await this.access.principal(request), id, messageId);
   }
 
   @Post('conversations/:id/read')
