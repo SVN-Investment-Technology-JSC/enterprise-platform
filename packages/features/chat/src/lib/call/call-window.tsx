@@ -335,6 +335,12 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
 
       <div className={styles.callBody}>
         {snapshot.connection === 'reconnecting' ? <div className={styles.banner}>Mất kết nối, đang nối lại...</div> : null}
+        {snapshot.recordingBy.length > 0 ? (
+          <div className={`${styles.banner} ${styles.recBanner}`} role="status">
+            <Circle aria-hidden="true" className={styles.recIcon} />
+            {snapshot.recordingBy.map((id) => (id === snapshot.me ? 'Bạn' : nameOf(id))).join(', ')} đang ghi âm cuộc {meeting ? 'họp' : 'gọi'} này.
+          </div>
+        ) : null}
         <div className={styles.stage}>
           {layout === 'grid' && !sharer ? (
             <div className={styles.grid} style={{ gridTemplateColumns: `repeat(${columnsFor(all.length)}, minmax(0, 1fr))` }}>

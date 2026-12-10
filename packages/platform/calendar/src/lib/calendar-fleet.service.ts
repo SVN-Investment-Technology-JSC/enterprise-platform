@@ -55,7 +55,7 @@ export function canDispatch(principal: TenantUserPrincipal): boolean {
 
 /**
  * Điều xe của Lịch biểu: xe, tài xế và lịch điều xe. Chức năng độc lập, chỉ dùng DB core (`core_schema.calendar_*`, migration
- * core 0032). Xem cần `core.calendar.read`; khai báo xe/tài xế cần `core.calendar.settings`; xếp lịch cần
+ * core 0032). Xem cần `core.calendar.read`; khai báo xe/tài xế cần `core.calendar.fleet.manage` (`core.calendar.settings` đã gồm); xếp lịch cần
  * `core.calendar.fleet.dispatch` (hoặc quyền cấu hình). Xe và tài xế không bị xếp trùng giờ.
  */
 export class CalendarFleetService {
@@ -66,7 +66,8 @@ export class CalendarFleetService {
   }
 
   private settings(principal: TenantUserPrincipal): void {
-    if (!held(principal, 'core.calendar.settings')) forbidden('Bạn không có quyền cấu hình xe và tài xế.');
+    // `core.calendar.settings` đã gồm `fleet.manage` (bảng bao hàm), nên người cấu hình Lịch biểu vẫn khai báo được xe và tài xế như trước.
+    if (!held(principal, 'core.calendar.fleet.manage')) forbidden('Bạn không có quyền khai báo xe và tài xế.');
   }
 
   private dispatcher(principal: TenantUserPrincipal): void {

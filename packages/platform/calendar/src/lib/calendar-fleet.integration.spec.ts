@@ -126,6 +126,17 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       await rejects(fleet.fleet(principal('staff', [])), 403);
     });
 
+    it('quyền khai báo xe riêng (fleet.manage): khai báo được xe và tài xế nhưng không điều xe; quyền điều xe không khai báo được', async () => {
+      const declarer = principal('staff', ['core.calendar.fleet.manage']);
+      const vehicle = await fleet.saveVehicle(declarer, { plateNo: '51B-000.01', name: 'Xe B', seats: 4 });
+      expect(vehicle).toMatchObject({ plateNo: '51B-000.01' });
+      await expect(fleet.saveDriver(declarer, { name: 'Tài xế ngoài' })).resolves.toBeDefined();
+      await rejects(fleet.createDispatch(declarer, { vehicleId: vehicle.id, ...range('2026-03-02', '08:00', '10:00') }), 403);
+      await rejects(fleet.saveVehicle(dispatcher, { plateNo: '2', name: 'y' }), 403);
+      // Quyền cấu hình Lịch biểu cũ đã gồm khai báo xe (bao hàm), nên người đang giữ vẫn khai báo được.
+      await expect(fleet.saveVehicle(manager, { plateNo: '51B-000.02', name: 'Xe C' })).resolves.toBeDefined();
+    });
+
     it('biển số không trùng (không phân biệt hoa thường); sửa chính xe đó thì được', async () => {
       const vehicle = await addVehicle('51a-999.99');
       await rejects(addVehicle('51A-999.99'), 400, /đã có/);

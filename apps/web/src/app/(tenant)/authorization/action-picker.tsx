@@ -283,6 +283,19 @@ export function ActionPicker({
     () => (hasAdvanced ? countHiddenAdvanced(actions, values) : 0),
     [hasAdvanced, actions, values],
   );
+  // Quyền "nâng cao" đang ẩn (xoá vĩnh viễn, đảo bút toán, khoá sổ...) và chưa được chọn thì KHÔNG bị cấp theo khi bấm chọn cả
+  // nhóm hay chọn tất cả: quản trị chỉ cấp thứ mình nhìn thấy. Muốn cấp thì bấm "Hiện nâng cao" rồi chọn từng quyền.
+  const hiddenFromBulk = hasAdvanced && !showAdvanced ? hiddenAdvancedCount : 0;
+  const bulkModule = (full: ActionModule): ActionModule => {
+    if (!hasAdvanced || showAdvanced) return full;
+    const actionsInScope = full.actions.filter((a) => a.tier !== 'advanced' || selected.has(a.key));
+    const keep = new Set(actionsInScope.map((a) => a.key));
+    return {
+      ...full,
+      actions: actionsInScope,
+      subGroups: full.subGroups.map((s) => ({ ...s, actions: s.actions.filter((a) => keep.has(a.key)) })),
+    };
+  };
   const deferredQuery = useDeferredValue(query);
   const filtering = query.trim() !== '' || onlySelected;
   const visible = useMemo(
@@ -390,7 +403,7 @@ export function ActionPicker({
     (selectableKeys.length === 0 && visibleSelected > 0);
   const selectLabel = filtering
     ? `Chọn ${selectableKeys.length} mục đang hiện`
-    : `Chọn tất cả (${catalog.length})`;
+    : `Chọn tất cả (${catalog.length - hiddenFromBulk})`;
   const clearLabel = filtering ? 'Bỏ chọn mục đang hiện' : 'Bỏ chọn tất cả';
 
   return (
@@ -490,7 +503,7 @@ export function ActionPicker({
           <ModuleSection
             key={module.name}
             module={module}
-            fullModule={moduleByName.get(module.name) ?? module}
+            fullModule={bulkModule(moduleByName.get(module.name) ?? module)}
             selected={selected}
             open={
               overrides[module.name] ??

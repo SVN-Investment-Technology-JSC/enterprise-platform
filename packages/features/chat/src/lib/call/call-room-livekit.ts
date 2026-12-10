@@ -14,6 +14,7 @@ import {
   CALL_FILE_ATTR_ID,
   CALL_FILE_MAX_BYTES,
   CALL_FILE_TOPIC,
+  CALL_RECORDING_TOPIC,
   type CallChatMessage,
 } from '@enterprise-platform/contracts-realtime';
 import { fileTypeOf, sanitizeFileName } from './call-files';
@@ -124,6 +125,15 @@ export class LiveKitCallRoom implements CallRoom {
       handlers.onChange();
     });
     this.room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      if (topic === CALL_RECORDING_TOPIC) {
+        try {
+          const parsed = JSON.parse(decoder.decode(payload)) as { recording?: unknown };
+          if (participant?.identity && typeof parsed.recording === 'boolean') handlers.onRecordingSignal?.(participant.identity, parsed.recording);
+        } catch {
+          // Tín hiệu lạ: bỏ qua.
+        }
+        return;
+      }
       if (topic !== CALL_CHAT_TOPIC) return;
       try {
         const parsed = JSON.parse(decoder.decode(payload)) as Partial<CallChatMessage>;
@@ -189,6 +199,10 @@ export class LiveKitCallRoom implements CallRoom {
 
   async sendChat(message: CallChatMessage): Promise<void> {
     await this.room.localParticipant.publishData(encoder.encode(JSON.stringify(message)), { reliable: true, topic: CALL_CHAT_TOPIC });
+  }
+
+  async sendRecordingSignal(recording: boolean): Promise<void> {
+    await this.room.localParticipant.publishData(encoder.encode(JSON.stringify({ recording })), { reliable: true, topic: CALL_RECORDING_TOPIC });
   }
 
   audioTracks(): MediaStreamTrack[] {

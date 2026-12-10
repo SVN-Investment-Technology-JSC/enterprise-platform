@@ -209,6 +209,7 @@ export class CalendarService {
       canManage: viewer.canSettings,
       canBookRooms: mayBookRooms(viewer, settings.everyoneCanBookRooms),
       canDispatch: held(viewer.principal, 'core.calendar.fleet.dispatch') || viewer.canSettings,
+      canCreate: viewer.canCreate,
       people,
     };
   }

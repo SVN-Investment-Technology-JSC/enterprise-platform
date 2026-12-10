@@ -155,6 +155,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0038-home-hero-prefs', path: 'tenant/core/0038-home-hero-prefs.sql' },
   // Token VoIP (PushKit) của iOS để đổ chuông cuộc gọi khi app tắt hẳn.
   { version: '0039-fcm-voip-token', path: 'tenant/core/0039-fcm-voip-token.sql' },
+  // Quyền ghi âm cuộc gọi: cấp sẵn cho mọi vai trò hiện có để giữ hành vi cũ.
+  { version: '0040-chat-call-record-permission', path: 'tenant/core/0040-chat-call-record-permission.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

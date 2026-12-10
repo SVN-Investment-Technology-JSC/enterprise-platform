@@ -561,80 +561,115 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Quy trình',
     label: 'Can thiệp hồ sơ vượt phân vai RACI, xóa hồ sơ',
   },
-  { key: 'core.users.read', group: 'Người dùng', label: 'Xem người dùng' },
-  { key: 'core.users.create', group: 'Người dùng', label: 'Tạo người dùng' },
-  { key: 'core.users.update', group: 'Người dùng', label: 'Sửa người dùng' },
-  { key: 'core.users.delete', group: 'Người dùng', label: 'Xóa người dùng' },
-  { key: 'core.organization.read', group: 'Tổ chức', label: 'Xem tổ chức' },
+  {
+    key: 'core.users.read',
+    group: 'Hệ thống · Người dùng',
+    label: 'Xem danh sách người dùng, vai trò và quyền được gán',
+  },
+  { key: 'core.users.create', group: 'Hệ thống · Người dùng', label: 'Tạo người dùng mới' },
+  {
+    key: 'core.users.update',
+    group: 'Hệ thống · Người dùng',
+    label: 'Sửa tên, email, đặt lại mật khẩu, khoá và mở khoá tài khoản (đã gồm hai quyền riêng bên dưới)',
+  },
+  {
+    key: 'core.users.password.reset',
+    group: 'Hệ thống · Người dùng',
+    label: 'Đặt lại mật khẩu của người khác (không áp dụng cho người có quyền cao hơn mình)',
+  },
+  {
+    key: 'core.users.status.manage',
+    group: 'Hệ thống · Người dùng',
+    label: 'Khoá hoặc mở khoá tài khoản người dùng (không áp dụng cho người có quyền cao hơn mình)',
+  },
+  { key: 'core.users.delete', group: 'Hệ thống · Người dùng', label: 'Xóa người dùng' },
+  { key: 'core.organization.read', group: 'Hệ thống · Tổ chức', label: 'Xem sơ đồ tổ chức' },
   {
     key: 'core.organization.create',
-    group: 'Tổ chức',
-    label: 'Tạo dữ liệu tổ chức',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Tạo đơn vị, chức danh; gán người vào chức danh (đã gồm quyền gán người)',
   },
   {
     key: 'core.organization.update',
-    group: 'Tổ chức',
-    label: 'Sửa dữ liệu tổ chức',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Sửa đơn vị, chức danh; đổi quản lý trực tiếp, vì đổi chuỗi duyệt đơn (đã gồm quyền gán người)',
+  },
+  {
+    key: 'core.organization.assign',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Gán người vào chức danh, kết thúc phân công và đổi quản lý trực tiếp (ảnh hưởng chuỗi duyệt đơn)',
   },
   {
     key: 'core.organization.delete',
-    group: 'Tổ chức',
-    label: 'Xóa dữ liệu tổ chức',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Xóa đơn vị, chức danh',
   },
   // Giao diện hệ thống (font, màu, cỡ chữ, bảng… dùng chung cho cả công ty). Quản trị tenant luôn có; vai trò khác được cấp đích danh.
   {
     key: 'core.appearance.manage',
-    group: 'Giao diện hệ thống',
-    label: 'Xem và đổi giao diện hệ thống: font, màu, cỡ chữ, bảng, biểu tượng',
+    group: 'Hệ thống · Giao diện',
+    label: 'Đổi giao diện chung cả công ty: font, màu, cỡ chữ, bảng, biểu tượng, khối chào Trang chủ',
   },
   // Lịch biểu là chức năng chung của core (không phải phân hệ): các action core.calendar.* không ánh xạ vào phân hệ nào.
   // Mặc định vai trò "Nhân viên mặc định" có read, create, room.book, view_team (migration core 0021); các quyền còn lại do quản trị cấp.
   {
     key: 'core.calendar.read',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Xem Lịch biểu: lịch của mình, lịch được mời và lịch phòng họp',
   },
   {
     key: 'core.calendar.create',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Tạo, sửa, xoá lịch của chính mình (gồm mời người, lịch lặp)',
   },
   {
     key: 'core.calendar.room.book',
-    group: 'Lịch biểu',
-    label: 'Đặt phòng họp (khi cấu hình không mở đặt phòng cho mọi người)',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Đặt phòng họp khi Lịch biểu đang giới hạn người được đặt (cần thêm quyền tạo lịch)',
   },
   {
     key: 'core.calendar.fleet.dispatch',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Điều xe: xếp, sửa, huỷ lịch điều xe (xem lịch điều xe chỉ cần quyền xem Lịch biểu)',
   },
   {
     key: 'core.calendar.view_team',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Xem lịch cấp dưới và thành viên các đơn vị mình làm trưởng',
   },
   {
     key: 'core.calendar.view_all',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Xem lịch của mọi người trong tổ chức',
   },
   {
     key: 'core.calendar.event.manage',
-    group: 'Lịch biểu',
-    label: 'Sửa, xoá lịch do người khác tạo',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Mở chi tiết, sửa và xoá lịch do người khác tạo (kể cả lịch riêng tư)',
   },
   {
     key: 'core.calendar.settings',
-    group: 'Lịch biểu',
-    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế và điều xe',
+  },
+  {
+    key: 'core.calendar.fleet.manage',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Khai báo xe và tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác)',
   },
   // Chat nội bộ là chức năng chung của core. Cuộc chung toàn công ty (mọi người đều là thành viên) không có "chủ nhóm", nên đổi ảnh
   // đại diện và tên của nó là quyền riêng, cấp cho quản trị. Nhóm thường vẫn theo luật của nhóm (thành viên đổi được).
   {
     key: 'core.chat.company.manage',
-    group: 'Chat nội bộ',
+    group: 'Hệ thống · Chat nội bộ',
     label: 'Quản lý cuộc trò chuyện chung toàn công ty: đổi ảnh đại diện và tên',
+  },
+  // Ghi âm là ghi lại giọng nói của đồng nghiệp nên cần cấp riêng. Migration core 0040 cấp sẵn cho mọi vai trò và người dùng
+  // đang dùng được chat hôm nay để không ai mất khả năng; quản trị tự gỡ khỏi vai trò không nên ghi.
+  {
+    key: 'core.chat.call.record',
+    group: 'Hệ thống · Chat nội bộ',
+    label: 'Ghi âm cuộc gọi và cuộc họp trên máy mình (mọi người trong cuộc được báo đang ghi âm)',
   },
   { key: 'workspace.read', group: 'Dự án & Công việc', label: 'Xem dự án, công việc và tài liệu' },
   { key: 'workspace.manage', group: 'Dự án & Công việc', label: 'Quản trị dự án, công việc và tài liệu' },
@@ -828,7 +863,18 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.room.book': ['core.calendar.read'],
   'core.calendar.fleet.dispatch': ['core.calendar.read'],
   'core.calendar.event.manage': ['core.calendar.read'],
-  'core.calendar.settings': ['core.calendar.read'],
+  'core.calendar.settings': ['core.calendar.read', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage'],
+  'core.calendar.fleet.manage': ['core.calendar.read'],
+  // Người dùng và Tổ chức: mọi quyền ghi đều cần xem được màn hình (menu và trang gác bằng quyền xem).
+  'core.users.create': ['core.users.read'],
+  'core.users.update': ['core.users.read', 'core.users.password.reset', 'core.users.status.manage'],
+  'core.users.password.reset': ['core.users.read'],
+  'core.users.status.manage': ['core.users.read'],
+  'core.users.delete': ['core.users.read'],
+  'core.organization.create': ['core.organization.read', 'core.organization.assign'],
+  'core.organization.update': ['core.organization.read', 'core.organization.assign'],
+  'core.organization.assign': ['core.organization.read'],
+  'core.organization.delete': ['core.organization.read'],
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
   'inventory.cost.read': ['inventory.read'],
@@ -953,6 +999,19 @@ export function tenantActionHeld(
   return Object.entries(TENANT_ACTION_IMPLIES).some(
     ([manager, implied]) => held.includes(manager) && implied.includes(action),
   );
+}
+
+/**
+ * Các khoá mà việc giữ MỘT trong số đó là đủ để có `action`: chính nó và mọi action quản lý bao hàm nó.
+ * Dùng khi phải kiểm thẳng trên bảng gán quyền thô (chưa bung `TENANT_ACTION_IMPLIES`), ví dụ trong giao dịch ghi.
+ */
+export function tenantActionAcceptors(action: string): string[] {
+  return [
+    action,
+    ...Object.entries(TENANT_ACTION_IMPLIES)
+      .filter(([, implied]) => implied.includes(action))
+      .map(([manager]) => manager),
+  ];
 }
 
 /**

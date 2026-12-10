@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { normalizeMeetingCode } from '@enterprise-platform/contracts-chat';
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+
+const recordingLog = new Logger('CallRecording');
+
+/** Quyền ghi âm cuộc gọi và cuộc họp (khai báo ở registry quyền của tenant). */
+const CALL_RECORD_ACTION = 'core.chat.call.record';
 import {
   CALL_DEFAULT_MAX_PARTICIPANTS,
   CALL_HEARTBEAT_TTL_MS,
@@ -244,8 +250,14 @@ export class RealtimeCalls {
   async authorizeRecording(principal: TenantUserPrincipal, callId: string): Promise<{ readonly ok: true } | Extract<CallAck, { ok: false }>> {
     const allowed = await this.authorizeToken(principal, callId);
     if (!allowed.ok) return allowed;
+    // Ghi âm là ghi lại giọng nói của đồng nghiệp nên cần quyền riêng (migration core 0040 đã cấp sẵn cho mọi vai trò hiện có).
+    if (!isTenantAdmin(principal.roles) && !tenantActionHeld(principal.permissions ?? [], CALL_RECORD_ACTION))
+      return fail('forbidden', 'Bạn chưa được cấp quyền ghi âm cuộc gọi. Hãy liên hệ quản trị viên.');
     const denied = await this.featureDenied(principal.tenantId, 'feature.call_recording');
-    return denied && !denied.ok ? denied : { ok: true };
+    if (denied && !denied.ok) return denied;
+    // Nhật ký máy chủ: ai bắt đầu ghi cuộc nào, lúc nào (chưa vào bảng audit của công ty vì realtime-api không chạm DB công ty).
+    recordingLog.log(JSON.stringify({ event: 'call.recording.start', tenantId: principal.tenantId, userId: principal.userId, callId, at: new Date().toISOString() }));
+    return { ok: true };
   }
 
   async invite(

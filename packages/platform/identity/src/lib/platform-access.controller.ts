@@ -35,6 +35,7 @@ import type { Request } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
 import { AuthRateLimiter, defaultAuthRateLimiter, type AuthLockStatus } from './auth-rate-limiter.js';
 import { vietnamToday } from './acting-managers.js';
+import { requiredActionsForUserUpdate } from './tenant-authorization.js';
 
 @Controller('platform')
 export class PlatformAccessController {
@@ -105,12 +106,14 @@ export class PlatformAccessController {
     @Param('positionId') positionId: string,
     @Body() input: { reportsToPositionId?: string | null },
   ) {
-    const principal = await this.tenantAction(request, 'core.organization.update');
+    // Đổi "báo cáo cho" là đổi chuỗi duyệt đơn: cần quyền gán người (`create`/`update` đã gồm quyền này).
+    const principal = await this.tenantAction(request, 'core.organization.assign');
     this.requireCsrf(request);
     return this.identity.setPositionReportsTo(
       principal.tenantId,
       positionId,
       input?.reportsToPositionId ?? null,
+      principal.userId,
     );
   }
 
@@ -377,7 +380,8 @@ export class PlatformAccessController {
       status?: string;
     },
   ) {
-    const principal = await this.tenantAction(request, 'core.users.update');
+    // Quyền theo từng trường: tên/email `update`, mật khẩu `password.reset`, trạng thái `status.manage` (`update` đã gồm hai quyền sau).
+    const principal = await this.tenantAction(request, requiredActionsForUserUpdate(input ?? {}));
     this.requireCsrf(request);
     return {
       user: await this.identity.updateCoreUser(
@@ -410,7 +414,7 @@ export class PlatformAccessController {
    */
   @Get('v1/tenant-users/:userId/login-lock')
   async userLoginLock(@Req() request: Request, @Param('userId') userId: string) {
-    const principal = await this.tenantAction(request, 'core.users.update');
+    const principal = await this.tenantAction(request, 'core.users.status.manage');
     const email = await this.tenantUserEmail(principal.tenantId, userId);
     return this.lockView(this.limiter.lockStatus({ email }));
   }
@@ -419,7 +423,7 @@ export class PlatformAccessController {
   @Post('v1/tenant-users/:userId/login-lock/unlock')
   @HttpCode(200)
   async unlockUserLogin(@Req() request: Request, @Param('userId') userId: string) {
-    const principal = await this.tenantAction(request, 'core.users.update');
+    const principal = await this.tenantAction(request, 'core.users.status.manage');
     this.requireCsrf(request);
     const email = await this.tenantUserEmail(principal.tenantId, userId);
     const clearedKeys = this.limiter.unlock({ email });
@@ -592,11 +596,18 @@ export class PlatformAccessController {
     @Body()
     input: { action?: string; id?: string; data?: Record<string, unknown> },
   ) {
-    const verb = input.action === 'assign-user' ? 'create' : input.action?.split('-')[0];
-    if (!['create', 'update', 'delete'].includes(verb ?? '')) throw new ForbiddenException();
-    const principal = await this.tenantAction(request, `core.organization.${verb}`);
+    // Gán, sửa, xoá phân công người vào chức danh là quyền gán người riêng; còn lại theo create/update/delete.
+    const assignment = ['assign-user', 'update-assignment'].includes(input.action ?? '');
+    const verb = assignment ? 'assign' : input.action?.split('-')[0];
+    if (!['create', 'update', 'delete', 'assign'].includes(verb ?? '')) throw new ForbiddenException();
+    // Kết thúc phân công vẫn nhận quyền xoá như trước, hoặc quyền gán người.
+    const principal = await this.tenantAction(
+      request,
+      input.action === 'delete-assignment' ? ['core.organization.delete', 'core.organization.assign'] : `core.organization.${verb}`,
+      input.action === 'delete-assignment' ? 'any' : 'all',
+    );
     this.requireCsrf(request);
-    return this.identity.mutateCoreOrganization(principal.tenantId, input);
+    return this.identity.mutateCoreOrganization(principal.tenantId, input, principal.userId);
   }
 
   @Get('v1/tenant-permission-actions')
@@ -737,9 +748,12 @@ export class PlatformAccessController {
     return principal;
   }
 
-  private async tenantAction(request: Request, action: string): Promise<TenantUserPrincipal> {
+  /** `mode` 'all': phải có mọi action (mặc định); 'any': có một trong các action là đủ. */
+  private async tenantAction(request: Request, action: string | readonly string[], mode: 'all' | 'any' = 'all'): Promise<TenantUserPrincipal> {
     const principal = await this.tenantUser(request);
-    if (!isTenantAdmin(principal.roles) && !principal.permissions.includes(action)) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Bạn không có quyền thực hiện thao tác này.' });
+    const needed = typeof action === 'string' ? [action] : action;
+    const held = (item: string) => principal.permissions.includes(item);
+    if (!isTenantAdmin(principal.roles) && !(mode === 'any' ? needed.some(held) : needed.every(held))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Bạn không có quyền thực hiện thao tác này.' });
     return principal;
   }
 

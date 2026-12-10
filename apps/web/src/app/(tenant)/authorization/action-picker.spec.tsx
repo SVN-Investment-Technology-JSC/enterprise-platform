@@ -314,4 +314,43 @@ describe('ActionPicker', () => {
       expect(spy.mock.calls[0][0]).toHaveLength(actions.length);
     });
   });
+
+  describe('quyền nâng cao đang ẩn', () => {
+    const withAdvanced = [
+      { key: 'fin.read', label: 'Xem phiếu', group: 'Tài chính', tier: 'basic' as const },
+      { key: 'fin.create', label: 'Lập phiếu', group: 'Tài chính', tier: 'basic' as const },
+      { key: 'fin.books.lock', label: 'Khoá sổ', group: 'Tài chính', tier: 'advanced' as const },
+    ];
+    const Advanced = ({ spy }: { spy: (values: string[]) => void }) => {
+      const [values, setValues] = useState<string[]>([]);
+      return (
+        <ActionPicker
+          actions={withAdvanced}
+          values={values}
+          onChange={(next) => {
+            spy(next);
+            setValues(next);
+          }}
+        />
+      );
+    };
+
+    it('chọn cả nhóm và chọn tất cả không cấp theo quyền nâng cao chưa hiện', () => {
+      const spy = jest.fn();
+      render(<Advanced spy={spy} />);
+      fireEvent.click(checkbox('Chọn cả nhóm Tài chính'));
+      expect(spy).toHaveBeenLastCalledWith(['fin.read', 'fin.create']);
+      fireEvent.click(checkbox('Chọn cả nhóm Tài chính'));
+      expect(spy).toHaveBeenLastCalledWith([]);
+      expect(screen.getByRole('button', { name: 'Chọn tất cả (2)' })).toBeTruthy();
+    });
+
+    it('hiện nâng cao rồi chọn cả nhóm thì cấp đủ', () => {
+      const spy = jest.fn();
+      render(<Advanced spy={spy} />);
+      fireEvent.click(screen.getByRole('button', { name: /Hiện nâng cao/ }));
+      fireEvent.click(checkbox('Chọn cả nhóm Tài chính'));
+      expect(spy).toHaveBeenLastCalledWith(['fin.read', 'fin.create', 'fin.books.lock']);
+    });
+  });
 });
