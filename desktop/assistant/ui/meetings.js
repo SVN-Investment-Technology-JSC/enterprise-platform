@@ -143,8 +143,7 @@
     if (!S.room) {
       roomBox.appendChild(el('div', { class: 'ph' }, [
         el('div', { html: svg('video') }),
-        el('div', { text: 'Chọn một cuộc họp rồi bấm “Vào họp” để họp ngay tại đây.', style: 'font-weight:600;color:var(--sub);margin-bottom:6px' }),
-        el('div', { text: 'Muốn họp ở cửa sổ riêng: kéo icon Họp ra khỏi thanh bên trái.' })
+        el('div', { text: 'Chọn một cuộc họp rồi bấm “Vào họp”.', style: 'font-weight:600;color:var(--sub)' })
       ]));
       return;
     }
@@ -167,7 +166,7 @@
   /** Một dòng link: nhãn, link (bấm chọn hết), nút sao chép. */
   function linkRow(label, note, url, done, guest) {
     return el('div', { class: 'lk' + (guest ? ' guestlk' : '') }, [
-      el('div', { class: 'lbl' }, [document.createTextNode(label + ' '), el('small', { text: '(' + note + ')' })]),
+      el('div', { class: 'lbl', text: label }),
       el('div', { class: 'box' }, [
         el('div', { class: 'url', text: url, title: url }),
         el('button', { class: 'btn sm', html: svg('copy') + '<span>Sao chép</span>', 'aria-label': 'Sao chép ' + label.toLowerCase(), onclick: function () { copy(url, done); } })
@@ -206,9 +205,9 @@
       }).catch(function (e) { toggle.checked = !want; toggle.disabled = false; toast(msg(e, 'Không đổi được cài đặt khách.'), true); });
     });
     node.appendChild(el('label', { class: 'guest', for: 'guest-' + meeting.id, style: 'margin-top:8px' }, [toggle,
-      el('span', {}, [el('strong', { text: 'Cho khách tham gia' }), el('small', { text: 'Người ngoài công ty vào bằng link riêng, không cần tài khoản.' })])]));
-    node.appendChild(linkRow('Link nội bộ', 'nhân viên, đăng nhập ERP', meeting.url, 'Đã sao chép link nội bộ.', false));
-    if (meeting.allowGuests && meeting.guestUrl) node.appendChild(linkRow('Link cho khách', 'người ngoài, không cần tài khoản', meeting.guestUrl, 'Đã sao chép link cho khách.', true));
+      el('span', {}, [el('strong', { text: 'Cho khách tham gia' })])]));
+    node.appendChild(linkRow('Link nội bộ', '', meeting.url, 'Đã sao chép link nội bộ.', false));
+    if (meeting.allowGuests && meeting.guestUrl) node.appendChild(linkRow('Link cho khách', '', meeting.guestUrl, 'Đã sao chép link cho khách.', true));
     node.appendChild(act);
     return node;
   }
@@ -242,7 +241,7 @@
     submit = el('button', { class: 'btn pri', text: 'Tạo cuộc họp' });
     var guestBox = el('input', { type: 'checkbox', id: 'newGuests' });
     var guestLabel = el('label', { class: 'guest', for: 'newGuests' }, [guestBox,
-      el('span', {}, [el('strong', { text: 'Cho khách tham gia' }), el('small', { text: 'Người ngoài công ty vào bằng link riêng, không cần tài khoản.' })])]);
+      el('span', {}, [el('strong', { text: 'Cho khách tham gia' })])]);
     var form = el('form', { class: 'new' }, [titleInput, el('div', { class: 'two' }, [when, submit]), descBtn, desc, guestLabel, formError]);
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
