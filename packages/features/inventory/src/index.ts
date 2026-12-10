@@ -50,6 +50,8 @@ export {
   parseImportDate,
   parseVatRateCell,
   sheetFromRecords,
+  UNIMPORTED_ERROR_COLUMN,
+  unimportedErrors,
   unimportedLines,
   unimportedRecords,
   type ImportSheet,

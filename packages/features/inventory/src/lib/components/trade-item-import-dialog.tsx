@@ -14,6 +14,7 @@ import {
   collectImportValues,
   detectMapping,
   downloadUnimported,
+  unimportedErrors,
   unimportedLines,
   guessDefaultKind,
   IMPORT_FIELDS,
@@ -164,6 +165,7 @@ export function TradeItemImportDialog({
   const allCategories = [...(catalog?.goodsCategories ?? []), ...(catalog?.serviceCategories ?? [])];
 
   const retryLines = result && sheet ? unimportedLines(built, result.failures) : [];
+  const retryErrors = result && sheet ? unimportedErrors(built, result.failures) : {};
 
   const run = async () => {
     setBusy(true);
@@ -379,7 +381,7 @@ export function TradeItemImportDialog({
           {result && sheet && retryLines.length > 0 ? (
             <Button
               type="button"
-              onClick={() => void downloadUnimported(sheet, retryLines, fileName)}
+              onClick={() => void downloadUnimported(sheet, retryLines, fileName, retryErrors)}
             >
               Tải {retryLines.length} dòng chưa nhập được
             </Button>

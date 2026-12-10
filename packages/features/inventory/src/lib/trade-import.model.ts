@@ -390,17 +390,64 @@ export function unimportedLines(
     .map((row) => row.line);
 }
 
-/** Tệp gốc chỉ còn các dòng đã chọn, giữ nguyên tiêu đề, thứ tự cột và giá trị từng ô. */
-export function unimportedRecords(sheet: ImportSheet, lines: readonly number[]): Record<string, unknown>[] {
-  const wanted = new Set(lines);
-  return sheet.rows
-    .filter((row) => wanted.has(row.line))
-    .map((row) => Object.fromEntries(sheet.headers.map((header) => [header, row.cells[header] ?? ''])));
+export const UNIMPORTED_ERROR_COLUMN = 'Ghi chú lỗi';
+
+/** Lý do chưa nhập được theo từng số dòng (gồm lỗi kiểm tra trước khi gửi và lỗi Kho trả về). */
+export function unimportedErrors(
+  built: readonly BuiltImportRow[],
+  failures: readonly { line: number; message: string; duplicate?: boolean }[],
+): Record<number, string> {
+  const globalFailure = failures.find((failure) => failure.line === 0)?.message;
+  const storeErrors = new Map(
+    failures.filter((failure) => failure.line > 0 && !failure.duplicate).map((failure) => [failure.line, failure.message]),
+  );
+  const errors: Record<number, string> = {};
+  for (const row of built) {
+    if (row.duplicate) continue;
+    if (row.error) {
+      errors[row.line] = row.error;
+      continue;
+    }
+    const message = storeErrors.get(row.line) ?? globalFailure;
+    if (message) errors[row.line] = message;
+  }
+  return errors;
 }
 
-export async function downloadUnimported(sheet: ImportSheet, lines: readonly number[], sourceName: string): Promise<void> {
+function unimportedHeaders(sheet: ImportSheet, includeErrorColumn: boolean): string[] {
+  if (!includeErrorColumn || sheet.headers.includes(UNIMPORTED_ERROR_COLUMN)) {
+    return [...sheet.headers];
+  }
+  return [...sheet.headers, UNIMPORTED_ERROR_COLUMN];
+}
+
+/** Tệp gốc chỉ còn các dòng đã chọn, giữ nguyên tiêu đề, thứ tự cột và giá trị từng ô (kèm cột Ghi chú lỗi nếu truyền errors). */
+export function unimportedRecords(
+  sheet: ImportSheet,
+  lines: readonly number[],
+  errors?: Readonly<Record<number, string>>,
+): Record<string, unknown>[] {
+  const wanted = new Set(lines);
+  const includeErrorColumn = errors !== undefined;
+  const headers = unimportedHeaders(sheet, includeErrorColumn);
+  return sheet.rows
+    .filter((row) => wanted.has(row.line))
+    .map((row) => {
+      const record = Object.fromEntries(headers.map((header) => [header, row.cells[header] ?? '']));
+      if (includeErrorColumn) record[UNIMPORTED_ERROR_COLUMN] = errors[row.line] ?? '';
+      return record;
+    });
+}
+
+export async function downloadUnimported(
+  sheet: ImportSheet,
+  lines: readonly number[],
+  sourceName: string,
+  errors?: Readonly<Record<number, string>>,
+): Promise<void> {
   const XLSX = await import('xlsx');
-  const ws = XLSX.utils.json_to_sheet(unimportedRecords(sheet, lines), { header: [...sheet.headers] });
+  const headers = unimportedHeaders(sheet, errors !== undefined);
+  const ws = XLSX.utils.json_to_sheet(unimportedRecords(sheet, lines, errors), { header: headers });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
   const base = sourceName.replace(/\.[^.]+$/, '') || 'tep';

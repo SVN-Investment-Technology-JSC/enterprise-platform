@@ -10,6 +10,8 @@ import {
   sheetFromRecords,
   tradeTemplateGuide,
   tradeTemplateRows,
+  UNIMPORTED_ERROR_COLUMN,
+  unimportedErrors,
   unimportedLines,
   unimportedRecords,
 } from '@enterprise-platform/feature-inventory';
@@ -285,5 +287,47 @@ describe('Nhập hàng hóa: xuất các dòng chưa nhập được', () => {
     const data = sheet();
     const built = buildImportRows(data, baseOptions(data));
     expect(unimportedLines(built, [{ line: 0 }])).toEqual([2, 3, 4, 5, 7]);
+  });
+
+  it('kèm cột Ghi chú lỗi với lý do từ bước kiểm tra và từ Kho; không nhân đôi cột nếu tệp gốc đã có', () => {
+    const data = sheet();
+    const built = buildImportRows(data, baseOptions(data));
+    const failures = [
+      { line: 3, message: 'Mã B đã tồn tại.', duplicate: true },
+      { line: 7, message: 'Đơn vị không hợp lệ.' },
+    ];
+    const lines = unimportedLines(built, failures);
+    const errors = unimportedErrors(built, failures);
+    expect(errors).toEqual({
+      4: 'Tên tối đa 255 ký tự (hiện 300).',
+      5: 'Thiếu mã.',
+      7: 'Đơn vị không hợp lệ.',
+    });
+
+    const records = unimportedRecords(data, lines, errors);
+    expect(Object.keys(records[0])).toEqual([...data.headers, UNIMPORTED_ERROR_COLUMN]);
+    expect(records.map((r) => r[UNIMPORTED_ERROR_COLUMN])).toEqual([
+      'Tên tối đa 255 ký tự (hiện 300).',
+      'Thiếu mã.',
+      'Đơn vị không hợp lệ.',
+    ]);
+
+    const reimported = sheetFromRecords([
+      { Mã: 'F', Tên: 'Vẫn lỗi', 'Đơn vị': 'Cái', [UNIMPORTED_ERROR_COLUMN]: 'Lỗi cũ' },
+    ]);
+    const reimportedBuilt = buildImportRows(reimported, baseOptions(reimported));
+    const reimportedErrors = unimportedErrors(reimportedBuilt, [{ line: 2, message: 'Lỗi mới.' }]);
+    const reimportedRecords = unimportedRecords(reimported, [2], reimportedErrors);
+    expect(Object.keys(reimportedRecords[0])).toEqual(reimported.headers);
+    expect(reimportedRecords[0][UNIMPORTED_ERROR_COLUMN]).toBe('Lỗi mới.');
+  });
+
+  it('lỗi chung (line 0) thì gán cùng lý do cho mọi dòng hợp lệ chưa nhập được', () => {
+    const data = sheet();
+    const built = buildImportRows(data, baseOptions(data));
+    const errors = unimportedErrors(built, [{ line: 0, message: 'Không lưu được danh mục.' }]);
+    expect(errors[2]).toBe('Không lưu được danh mục.');
+    expect(errors[4]).toBe('Tên tối đa 255 ký tự (hiện 300).');
+    expect(errors[6]).toBeUndefined();
   });
 });
