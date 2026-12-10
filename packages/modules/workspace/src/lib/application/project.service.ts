@@ -721,14 +721,15 @@ export class ProjectService {
         changes[field] = value;
       }
       const current = await this.procedureLinkSettings(actor.tenantId);
-      // Các cài đặt `engine*` quyết định ai được huỷ hiệu lực, xoá, đổi quy trình hồ sơ bên Quy trình: người chỉ có
-      // `workspace.manage` không được tự mở quyền đó. Chỉ chặn khi giá trị THẬT SỰ đổi (gửi lại giá trị cũ thì qua).
+      // Các cài đặt `engine*` quyết định ai được huỷ hiệu lực, xoá, đổi quy trình hồ sơ bên Quy trình. Người giữ
+      // `workspace.manage` hoặc `procedure.definition.manage` (hoặc quản trị tenant) đổi được như trước; cờ
+      // `canManageProcedureLink` do guard tính. Chỉ chặn khi giá trị THẬT SỰ đổi (gửi lại giá trị cũ thì qua).
       const engineChanged = Object.entries(changes).some(
         ([field, value]) => field.startsWith('engine') && current[field as keyof ProcedureLinkSettings] !== value,
       );
       if (engineChanged && !actor.isTenantAdmin && actor.canManageProcedureLink === false) {
         throw new WorkspaceActionForbiddenError(
-          'Đổi người được huỷ hiệu lực, xoá hay đổi quy trình của hồ sơ cần quyền thiết kế quy trình bên Quy trình.',
+          'Đổi người được huỷ hiệu lực, xoá hay đổi quy trình của hồ sơ cần quyền quản trị Workspace hoặc thiết kế quy trình.',
         );
       }
       await this.store.settings.set(

@@ -443,9 +443,11 @@ describe('ProjectService.saveArchiveSettings — cài đặt engine* cần quy�
     } as unknown as WorkspaceStore;
     return { service: new ProjectService(store), saved };
   };
+  // Cờ `canManageProcedureLink` do guard tính (workspace.manage HOẶC procedure.definition.manage HOẶC quản trị tenant);
+  // `false` là người chẳng có quyền nào trong số đó.
   const manager: WorkspaceActor = { ...owner, canManage: true, canManageProcedureLink: false };
 
-  it('người chỉ có workspace.manage đổi "ai được huỷ hiệu lực hồ sơ": bị chặn', async () => {
+  it('người không có quyền quản trị Workspace lẫn thiết kế quy trình đổi "ai được huỷ hiệu lực hồ sơ": bị chặn', async () => {
     const { service, saved } = makeSettings();
     await expect(
       service.saveArchiveSettings(manager, { procedureLink: { engineReverseWho: 'admin_or_approver' } }),
