@@ -11,7 +11,7 @@ import {
   type HrmSalaryColumnConfig,
   type HrmSalaryColumnDef,
 } from '@enterprise-platform/contracts-hrm';
-import { VnNumberInput } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
 import { salaryApi } from '../hrm-salary-api';
 import { Button } from './button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './dialog';
@@ -19,7 +19,6 @@ import { Input } from './input';
 import { InfoNote } from './settings-kit';
 import { toast } from './toast';
 
-const selectClass = 'h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-[13px] outline-none focus:border-blue-600';
 const REF = /[A-Z][A-Z0-9_]*/g;
 
 /** Từ khoá gợi ý từ tiêu đề: bỏ dấu, viết hoa, nối bằng gạch dưới. */
@@ -157,27 +156,29 @@ export function SalaryColumnsDialog({
                 </label>
                 <label className="col-span-1 text-[11px] font-semibold text-slate-600 md:col-span-2">
                   Cách tính
-                  <select
+                  <SearchableSelect
+                    height={36}
+                    clearable={false}
                     aria-label={`Cách tính cột ${i + 1}`}
-                    className={`${selectClass} mt-0.5`}
                     value={c.kind}
-                    onChange={(e) => {
-                      const kind = e.target.value as HrmSalaryColumnDef['kind'];
+                    options={HRM_SALARY_COLUMN_KINDS.map((k) => ({ value: k, label: HRM_SALARY_COLUMN_KIND_LABELS[k] }))}
+                    onChange={(v) => {
+                      const kind = v as HrmSalaryColumnDef['kind'];
                       patch(i, { kind, source: kind === 'SYSTEM' ? 'BASE_SALARY' : null, payItemId: null, formula: kind === 'FORMULA' ? (c.formula ?? '') : null, scope: kind === 'SYSTEM' ? 'EMPLOYEE' : c.scope });
                     }}
-                  >
-                    {HRM_SALARY_COLUMN_KINDS.map((k) => (
-                      <option key={k} value={k}>{HRM_SALARY_COLUMN_KIND_LABELS[k]}</option>
-                    ))}
-                  </select>
+                  />
                 </label>
                 <label className="col-span-1 text-[11px] font-semibold text-slate-600 md:col-span-2">
                   Phạm vi
-                  <select aria-label={`Phạm vi cột ${i + 1}`} className={`${selectClass} mt-0.5`} value={c.scope} disabled={c.kind === 'SYSTEM'} onChange={(e) => patch(i, { scope: e.target.value as HrmSalaryColumnDef['scope'] })}>
-                    {HRM_SALARY_COLUMN_SCOPES.map((s) => (
-                      <option key={s} value={s}>{HRM_SALARY_COLUMN_SCOPE_LABELS[s]}</option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    height={36}
+                    clearable={false}
+                    aria-label={`Phạm vi cột ${i + 1}`}
+                    disabled={c.kind === 'SYSTEM'}
+                    value={c.scope}
+                    options={HRM_SALARY_COLUMN_SCOPES.map((sc) => ({ value: sc, label: HRM_SALARY_COLUMN_SCOPE_LABELS[sc] }))}
+                    onChange={(v) => patch(i, { scope: v as HrmSalaryColumnDef['scope'] })}
+                  />
                 </label>
                 <div className="col-span-1 flex items-end justify-end gap-1 md:col-span-1">
                   <Button size="icon-sm" variant="outline" aria-label={`Đưa cột ${i + 1} lên`} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp /></Button>
@@ -186,19 +187,24 @@ export function SalaryColumnsDialog({
                 </div>
               </div>
               {c.kind === 'SYSTEM' ? (
-                <select aria-label={`Dữ liệu hệ thống cột ${i + 1}`} className={selectClass} value={c.source ?? 'BASE_SALARY'} onChange={(e) => patch(i, { source: e.target.value as HrmSalaryColumnDef['source'] })}>
-                  {HRM_SALARY_SYSTEM_SOURCES.map((s) => (
-                    <option key={s} value={s}>{HRM_SALARY_SYSTEM_SOURCE_LABELS[s]}</option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  height={36}
+                  clearable={false}
+                  aria-label={`Dữ liệu hệ thống cột ${i + 1}`}
+                  value={c.source ?? 'BASE_SALARY'}
+                  options={HRM_SALARY_SYSTEM_SOURCES.map((src) => ({ value: src, label: HRM_SALARY_SYSTEM_SOURCE_LABELS[src] }))}
+                  onChange={(v) => patch(i, { source: v as HrmSalaryColumnDef['source'] })}
+                />
               ) : null}
               {c.kind === 'INPUT' && c.scope === 'EMPLOYEE' ? (
-                <select aria-label={`Khoản của cột ${i + 1}`} className={selectClass} value={c.payItemId ?? ''} onChange={(e) => patch(i, { payItemId: e.target.value || null })}>
-                  <option value="">Chọn khoản phụ cấp...</option>
-                  {payItems.filter((p) => p.id === c.payItemId || !usedItems.has(p.id)).map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  height={36}
+                  aria-label={`Khoản của cột ${i + 1}`}
+                  placeholder="Chọn khoản phụ cấp..."
+                  value={c.payItemId ?? ''}
+                  options={payItems.filter((p) => p.id === c.payItemId || !usedItems.has(p.id)).map((p) => ({ value: p.id, label: p.name }))}
+                  onChange={(v) => patch(i, { payItemId: v || null })}
+                />
               ) : null}
               {c.kind === 'FORMULA' ? (
                 <div className="space-y-1.5">
@@ -217,20 +223,19 @@ export function SalaryColumnsDialog({
             Thêm cột công thức
           </Button>
           {freeItems.length ? (
-            <select
-              aria-label="Thêm cột phụ cấp"
-              className={`${selectClass} !w-56`}
-              value=""
-              onChange={(e) => {
-                const item = freeItems.find((p) => p.id === e.target.value);
-                if (item) add({ title: item.name, group: 'Phụ cấp', kind: 'INPUT', payItemId: item.id });
-              }}
-            >
-              <option value="">Thêm phụ cấp...</option>
-              {freeItems.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
+            <div className="w-56">
+              <SearchableSelect
+                height={32}
+                aria-label="Thêm cột phụ cấp"
+                placeholder="Thêm phụ cấp..."
+                value=""
+                options={freeItems.map((p) => ({ value: p.id, label: p.name }))}
+                onChange={(v) => {
+                  const item = freeItems.find((p) => p.id === v);
+                  if (item) add({ title: item.name, group: 'Phụ cấp', kind: 'INPUT', payItemId: item.id });
+                }}
+              />
+            </div>
           ) : null}
         </div>
         {error ? (
