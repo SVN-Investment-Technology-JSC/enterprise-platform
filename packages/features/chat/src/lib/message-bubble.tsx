@@ -366,7 +366,7 @@ function BubbleImpl(props: BubbleProps) {
             title={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
             onClick={quickReact}
           >
-            <Heart aria-hidden="true" className={myReaction === QUICK_REACTION ? styles.reactionFilled : undefined} />
+            {myReaction === QUICK_REACTION ? <REACTION_ICONS.love aria-hidden="true" /> : <Heart aria-hidden="true" />}
           </button>
           <button type="button" className={styles.iconButton} aria-label="Thả cảm xúc" title="Thả cảm xúc khác" onClick={() => setPicking((value) => !value)}>
             <SmilePlus aria-hidden="true" />
