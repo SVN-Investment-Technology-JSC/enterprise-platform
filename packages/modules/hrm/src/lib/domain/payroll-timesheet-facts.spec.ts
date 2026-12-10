@@ -178,4 +178,22 @@ describe('summarizePayrollTimesheet: đơn vắng mặt và hạn mức đi mu�
       LATE_EARLY_EXCESS_TIMES: 0,
     });
   });
+  it('UNPAID_DAYS_TOTAL = nghỉ không lương + ngày vắng không phép cả ca; HALF_DAY_ABSENT_TIMES đếm nửa ca vắng', () => {
+    const days = [
+      day('2026-12-01', 'UNPAID_LEAVE', { paidMinutes: 0, workdayUnits: 0, leaves: [leave('UNPAID', 1)] }),
+      day('2026-12-02', 'ABSENT', { workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, absentMinutes: 240, absentDays: 1 }),
+      day('2026-12-03', 'LATE_EARLY', { lateMinutes: 40, earlyLeaveMinutes: 35, halfDay: { late: true, early: true, extraMinutes: 100 } }),
+      day('2026-12-04', 'LATE', { lateMinutes: 50, halfDay: { late: true, early: false, extraMinutes: 30 } }),
+    ];
+    const totals = summarizePayrollTimesheet(days);
+    expect(totals.UNPAID_LEAVE_DAYS).toBe(1);
+    expect(totals.ABSENT_UNAUTHORIZED_DAYS).toBe(1);
+    expect(totals.UNPAID_DAYS_TOTAL).toBe(2);
+    expect(totals.HALF_DAY_ABSENT_TIMES).toBe(3);
+    expect(totals.ABSENCE_UNAUTHORIZED_MINUTES).toBe(240 + 40 + 35 + 100 + 50 + 30);
+  });
+
+  it('hồi quy: không có vắng nửa ca thì HALF_DAY_ABSENT_TIMES = 0', () => {
+    expect(summarizePayrollTimesheet([day('2026-12-01', 'LATE', { lateMinutes: 10 })]).HALF_DAY_ABSENT_TIMES).toBe(0);
+  });
 });

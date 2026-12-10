@@ -30,6 +30,8 @@ export const PAYROLL_TIMESHEET_INPUTS = {
   ABSENCE_AUTHORIZED_MINUTES: 'Tổng phút vắng mặt có phép (có lương + không lương)',
   ABSENCE_UNAUTHORIZED_MINUTES: 'Phút vắng mặt không phép (trễ + sớm + khoảng trống giữa ca + ngày vắng cả ca, phần không được đơn phủ)',
   ABSENT_UNAUTHORIZED_DAYS: 'Số ngày vắng không phép cả ca (có ca, không chấm công, không đơn nghỉ / công tác / vắng mặt)',
+  HALF_DAY_ABSENT_TIMES: 'Số lần bị tính vắng nửa ca không phép (đi trễ / về sớm quá ngưỡng cấu hình; 0 khi tắt)',
+  UNPAID_DAYS_TOTAL: 'Tổng ngày không lương = UNPAID_LEAVE_DAYS + ABSENT_UNAUTHORIZED_DAYS (không cộng thêm hai biến này nữa)',
   LATE_EARLY_TIMES: 'Tổng số lần đi muộn và về sớm (LATE_TIMES + EARLY_TIMES)',
   LATE_EARLY_EXCESS_TIMES: 'Số lần đi muộn và về sớm vượt hạn mức mỗi kỳ (0 khi không giới hạn)',
 } as const;
@@ -89,6 +91,8 @@ export interface PayrollTimesheetDay {
   readonly gapMinutes?: number;
   readonly absentMinutes?: number;
   readonly absentDays?: number;
+  /** Vắng nửa ca vì trễ / sớm quá ngưỡng (calculation_snapshot.halfDay); thiếu khi tắt hoặc không vượt. */
+  readonly halfDay?: { readonly late: boolean; readonly early: boolean; readonly extraMinutes: number };
 }
 
 /** Tuỳ chọn tính tổng: hạn mức số lần đi muộn + về sớm mỗi kỳ (null hoặc thiếu = không giới hạn). */
@@ -134,6 +138,8 @@ export function summarizePayrollTimesheet(
     ABSENCE_AUTHORIZED_MINUTES: 0,
     ABSENCE_UNAUTHORIZED_MINUTES: 0,
     ABSENT_UNAUTHORIZED_DAYS: 0,
+    HALF_DAY_ABSENT_TIMES: 0,
+    UNPAID_DAYS_TOTAL: 0,
     LATE_EARLY_TIMES: 0,
     LATE_EARLY_EXCESS_TIMES: 0,
     compOffLeaveDays: 0,
@@ -155,7 +161,9 @@ export function summarizePayrollTimesheet(
       Math.max(0, Number(day.lateMinutes || 0)) +
       Math.max(0, Number(day.earlyLeaveMinutes || 0)) +
       Math.max(0, Number(day.gapMinutes || 0)) +
-      Math.max(0, Number(day.absentMinutes || 0));
+      Math.max(0, Number(day.absentMinutes || 0)) +
+      Math.max(0, Number(day.halfDay?.extraMinutes || 0));
+    if (day.halfDay) t.HALF_DAY_ABSENT_TIMES += (day.halfDay.late ? 1 : 0) + (day.halfDay.early ? 1 : 0);
     t.ABSENT_UNAUTHORIZED_DAYS += Math.max(0, Number(day.absentDays || 0));
     if (day.absence) {
       t.ABSENCE_PAID_MINUTES += Math.max(0, Number(day.absence.paidMinutes || 0));
@@ -181,6 +189,7 @@ export function summarizePayrollTimesheet(
     }
   }
   t.ABSENCE_AUTHORIZED_MINUTES = t.ABSENCE_PAID_MINUTES + t.ABSENCE_UNPAID_MINUTES;
+  t.UNPAID_DAYS_TOTAL = t.UNPAID_LEAVE_DAYS + t.ABSENT_UNAUTHORIZED_DAYS;
   t.LATE_EARLY_TIMES = t.LATE_TIMES + t.EARLY_TIMES;
   const allowed = options.lateEarlyAllowedPerPeriod;
   t.LATE_EARLY_EXCESS_TIMES =

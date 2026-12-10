@@ -11,6 +11,7 @@ import {
   type PayrollTimesheetDay,
   type PayrollTimesheetTotals,
 } from '../domain/payroll-timesheet-facts.js';
+import { absentDayStatuses } from './hrm-absent-day.js';
 import { lateEarlyAllowedOf } from '../domain/late-early-policy.js';
 import { mapShiftRow, storedDay, type BoardLeaveInput, type BoardShiftDef } from './hrm-timesheet-board.js';
 import { pickPolicyVersion, type ResolvableVersion } from './hrm-time.js';
@@ -87,6 +88,8 @@ export async function loadPayrollTimesheetFactsBatch(
   const to = dates[dates.length - 1];
   // Hạn mức lần đi muộn + về sớm theo chính sách hiệu lực vào ngày cuối kỳ công.
   const allowance = await loadLateEarlyAllowance(db, tenant, to, ids);
+  // Ngày vắng cả ca chỉ tính khi nhân sự đã xác nhận; kỳ cũ chưa có dòng xác nhận nào thì tính như trước.
+  const absentStatus = await absentDayStatuses(db, tenant, ids, from, to);
   // Cùng nguồn đơn nghỉ với màn Bảng công (loadBoard), thêm nhóm tính lương của loại nghỉ.
   const leaves = await db.query(
     `SELECT r.id AS request_id, r.employee_id, to_char(d.work_date,'YYYY-MM-DD') AS work_date, d.quantity, d.paid_minutes,
@@ -172,8 +175,17 @@ export async function loadPayrollTimesheetFactsBatch(
       otMinutes: Number(row.ot_minutes || 0),
       weightedOtMinutes: Number(snapshot.weightedOtMinutes || 0),
       leaves: dayLeaves.map((l) => l.fact),
+      ...(board.halfDayAbsent ? { halfDay: board.halfDayAbsent } : {}),
       ...(board.gapMinutes || board.absentMinutes
-        ? { gapMinutes: board.gapMinutes ?? 0, absentMinutes: board.absentMinutes ?? 0, absentDays: board.absentDays ?? 0 }
+        ? (() => {
+            const status = absentStatus.get(key(employeeId, date));
+            const counted = !status || status === 'CONFIRMED';
+            return {
+              gapMinutes: board.gapMinutes ?? 0,
+              absentMinutes: counted ? (board.absentMinutes ?? 0) : 0,
+              absentDays: counted ? (board.absentDays ?? 0) : 0,
+            };
+          })()
         : {}),
       ...(board.absence
         ? {

@@ -1,5 +1,6 @@
 import { pendingCustomRequestCount } from './hrm-custom-request.js';
 import { absenceTableReady } from './hrm-absence-schema.js';
+import { pendingAbsentDayCount, pendingAbsentDayMessage } from './hrm-absent-day.js';
 import {
   BadRequestException,
   ConflictException,
@@ -52,6 +53,10 @@ export async function lockTimesheetPeriod(
     ))
   )
     throw new BadRequestException('Còn đơn chờ duyệt trong kỳ công');
+  // Ngày vắng cả ca (có ca, không chấm công, không đơn phủ) phải được nhân sự xác nhận hoặc xử lý trước khi khoá.
+  const absentPending = await pendingAbsentDayCount(db, tenantId, isoDate(period.rows[0].from_date), isoDate(period.rows[0].to_date));
+  if (absentPending > 0)
+    throw new BadRequestException(`Chưa thể khoá kỳ công: ${pendingAbsentDayMessage(absentPending)}`);
   await lifecycleAudit(db, tenantId, actorId, 'TIMESHEET_PERIOD_LOCKED', id, {
     before: period.rows[0],
   });

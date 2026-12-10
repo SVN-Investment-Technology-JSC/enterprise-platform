@@ -261,6 +261,16 @@ describe('xuất bảng công: cột vắng mặt, đi trễ, về sớm', () =>
   });
 });
 
+describe('nhãn ngày vắng cả ca và vắng nửa ca', () => {
+  it('tooltip ghi Nghỉ không lương · không phép cho ngày vắng cả ca và nửa ca khi trễ/sớm quá ngưỡng', () => {
+    const base = { date: '2026-11-17', status: 'ABSENT', workdayUnits: 0, lateMinutes: 0, earlyLeaveMinutes: 0, otMinutes: 0, anomalies: [] } as never;
+    expect(boardDayTooltip({ ...(base as object), absentMinutes: 240, absentDays: 1 } as never)).toContain('Nghỉ không lương · không phép');
+    const half = boardDayTooltip({ ...(base as object), status: 'LATE', lateMinutes: 50, halfDayAbsent: { late: true, early: false, extraMinutes: 90 } } as never);
+    expect(half).toContain('Vắng nửa ca không phép: trễ quá ngưỡng');
+    expect(half).toContain('Vắng không phép: 140 phút');
+  });
+});
+
 describe('nhãn ngắn của đơn vắng mặt ở ngày công', () => {
   it('ghi giờ, lý do và cách tính', () => {
     const base = { fromAt: '2026-11-03T00:30:00.000Z', toAt: '2026-11-03T01:30:00.000Z', reasonName: 'Bận việc gia đình', label: null };

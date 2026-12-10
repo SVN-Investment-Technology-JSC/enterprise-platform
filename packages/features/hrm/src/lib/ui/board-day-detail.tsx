@@ -8,6 +8,7 @@ import { hrmFetch } from '../hrm-api';
 import { useHrmPermissions } from '../hrm-permissions';
 import { Button } from './button';
 import { AbsenceSuggestions } from './absence-suggestions';
+import { ABSENT_DAY_LABEL } from './timesheet-board-format';
 import { DayRequestList } from './day-request-list';
 import { HrmActionDialog, type HrmAction } from './hrm-action-dialog';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './sheet';
@@ -329,6 +330,11 @@ export function BoardDayContent({
             tone={dayUnauthorizedMinutes(day) > 0 ? 'bad' : 'muted'}
             testId="kpi-unauthorized"
           />
+          {(day.absentDays ?? 0) > 0 ? (
+            <p className="col-span-full text-xs font-semibold text-red-700" data-testid="absent-day-label">
+              {ABSENT_DAY_LABEL}
+            </p>
+          ) : null}
         </div>
       ) : null}
 

@@ -249,8 +249,11 @@ export function formatDayNumber(date: string): number {
 
 /** Phút vắng không phép của ngày: trễ + sớm + khoảng trống giữa ca + ca vắng không chấm công. */
 export function dayUnauthorizedMinutes(day: HrmBoardDay): number {
-  return day.lateMinutes + day.earlyLeaveMinutes + (day.gapMinutes ?? 0) + (day.absentMinutes ?? 0);
+  return day.lateMinutes + day.earlyLeaveMinutes + (day.gapMinutes ?? 0) + (day.absentMinutes ?? 0) + (day.halfDayAbsent?.extraMinutes ?? 0);
 }
+
+/** Ngày có ca mà không chấm công, không đơn nào phủ: không lương và không phép. */
+export const ABSENT_DAY_LABEL = 'Nghỉ không lương · không phép';
 
 /** Văn bản tooltip của một ô ngày. */
 export function boardDayTooltip(day: HrmBoardDay | undefined): string {
@@ -275,6 +278,8 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   }
   const unauthorized = dayUnauthorizedMinutes(day);
   if (unauthorized > 0) lines.push(`Vắng không phép: ${unauthorized} phút`);
+  if ((day.absentDays ?? 0) > 0) lines.push(ABSENT_DAY_LABEL);
+  if (day.halfDayAbsent) lines.push(`Vắng nửa ca không phép: ${day.halfDayAbsent.late ? 'trễ quá ngưỡng' : ''}${day.halfDayAbsent.late && day.halfDayAbsent.early ? ', ' : ''}${day.halfDayAbsent.early ? 'sớm quá ngưỡng' : ''}`);
   if (day.otMinutes > 0) lines.push(`OT: ${formatMinutes(day.otMinutes)}`);
   if (day.anomalies.length > 0) lines.push(day.anomalies.map(anomalyLabel).join('; '));
   if (day.requests?.some((r) => r.status === 'PENDING'))

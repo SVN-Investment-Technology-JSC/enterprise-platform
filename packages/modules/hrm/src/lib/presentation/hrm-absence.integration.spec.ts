@@ -10,7 +10,8 @@ import { loadPayrollTimesheetFacts } from '../infrastructure/hrm-payroll-timeshe
 import { approveAbsence } from '../infrastructure/hrm-absence';
 import { approveAttendanceCorrection } from '../infrastructure/hrm-request-transition';
 import { reverseApprovedRequest } from '../infrastructure/hrm-request-reversal';
-import { calculateMonth, closeMonth, closeMonthRequests, parseMonth } from '../infrastructure/hrm-timesheet-month';
+import { calculateMonth, closeMonth, closeMonthRequests, monthCloseState, parseMonth } from '../infrastructure/hrm-timesheet-month';
+import { listAbsentDays, setAbsentDayStatus } from '../infrastructure/hrm-absent-day';
 import { testApprovalPolicy } from '../infrastructure/hrm-test-support';
 import { hrmTransaction } from '../infrastructure/hrm-transaction';
 import { HrmAbsenceController } from './hrm-absence.controller';
@@ -159,6 +160,23 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     const sql = await readFile(resolve(process.cwd(), '../../../migrations/tenant/hrm/0106-hrm-absence-requests.sql'), 'utf8');
     await pool.query(sql);
     await pool.query(sql);
+  });
+
+  it('migration 0107 chạy lại được; đồng bộ cờ cũ và bỏ diễn giải mặc định cũ chưa bị sửa', async () => {
+    const sql = await readFile(resolve(process.cwd(), '../../../migrations/tenant/hrm/0107-hrm-absent-day-confirmations.sql'), 'utf8');
+    const old = await pool.query(
+      `INSERT INTO hrm_schema.request_reasons (tenant_id, kind, code, name, description, paid, counts_as_work, requires_description, sort_order)
+       VALUES ($1,'ABSENCE','ABS_FAMILY','Bận việc gia đình (mẫu cũ)','Vắng mặt có phép vì việc gia đình, không tính công, không lương',false,false,false,900),
+              ($1,'ABSENCE','ABS_MEDICAL','Khám bệnh (mẫu cũ)','Mô tả do người dùng sửa',true,false,false,901)
+       RETURNING id`,
+      [tenantId],
+    );
+    await pool.query(sql);
+    await pool.query(sql);
+    const rows = (await pool.query(`SELECT code, description, paid, counts_as_work FROM hrm_schema.request_reasons WHERE id = ANY($1::uuid[]) ORDER BY sort_order`, [old.rows.map((r) => r.id)])).rows;
+    expect(rows[0]).toMatchObject({ description: '', paid: false, counts_as_work: false });
+    expect(rows[1]).toMatchObject({ description: 'Mô tả do người dùng sửa', paid: true, counts_as_work: true });
+    await pool.query(`DELETE FROM hrm_schema.request_reasons WHERE id = ANY($1::uuid[])`, [old.rows.map((r) => r.id)]);
   });
 
   it('cấu hình lý do: chỉ có lương / không lương; countsAsWork luôn bằng paid và trường gửi lên bị bỏ qua', async () => {
@@ -373,6 +391,22 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     // Ngày không có đơn vắng mặt giữ nguyên snapshot như trước (không thêm khoá mới).
     expect((await row('2026-11-04')).calculation_snapshot).not.toHaveProperty('absence');
 
+    // Ngày vắng cả ca chờ nhân sự xác nhận: chưa tính vào dữ kiện lương, chặn chốt công, xác nhận xong mới tính.
+    const waiting = await tx((db) => listAbsentDays(db, tenantId, range));
+    expect(waiting.counts.PENDING).toBeGreaterThan(0);
+    expect(waiting.rows.find((r) => r.date === '2026-11-17')).toMatchObject({ status: 'PENDING', absentMinutes: 240, employeeCode: 'NV001' });
+    const unconfirmed = await loadPayrollTimesheetFacts(pool as unknown as PoolClient, tenantId, periodId, employeeId);
+    expect(unconfirmed.totals.ABSENT_UNAUTHORIZED_DAYS).toBe(0);
+    expect(unconfirmed.totals.UNPAID_DAYS_TOTAL).toBe(unconfirmed.totals.UNPAID_LEAVE_DAYS);
+    const closeState = await tx((db) => monthCloseState(db, tenantId, range, TODAY));
+    expect(closeState.blockersForLock.find((b) => b.code === 'ABSENT_DAYS_UNCONFIRMED')).toMatchObject({
+      count: waiting.counts.PENDING,
+      message: expect.stringContaining(`còn ${waiting.counts.PENDING} ngày vắng cả ca chờ xác nhận`),
+    });
+    await expect(tx((db) => closeMonth(db, tenantId, userId, range, TODAY))).rejects.toThrow(/ngày vắng cả ca chờ xác nhận/);
+    expect(await tx((db) => setAbsentDayStatus(db, tenantId, userId, range, 'CONFIRM', { all: true }))).toBe(waiting.counts.PENDING);
+    expect((await tx((db) => listAbsentDays(db, tenantId, range))).counts).toMatchObject({ PENDING: 0, CONFIRMED: waiting.counts.PENDING });
+
     // Dữ kiện lương: hạn mức 2 lần đi muộn / về sớm mỗi tháng; trong tháng có 3 lần trễ (04, 05, 11/11, 12/11 = 4 lần).
     await new HrmTimeSettingsController(ctx()).lateEarly(req, { allowedPerMonth: 2, effectiveFrom: '2026-11-01', reason: 'Quy chế chuyên cần' });
     const facts = await loadPayrollTimesheetFacts(pool as unknown as PoolClient, tenantId, periodId, employeeId);
@@ -407,6 +441,28 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     await new HrmTimeSettingsController(ctx()).lateEarly(req, { allowedPerMonth: null, effectiveFrom: '2026-12-01', reason: 'Bỏ hạn mức' });
     const again = await loadPayrollTimesheetFacts(pool as unknown as PoolClient, tenantId, periodId, employeeId);
     expect(again.totals.LATE_EARLY_EXCESS_TIMES).toBe(3);
+  });
+
+  it('ngày vắng cả ca: có đơn phủ thì tự hết chờ (RESOLVED); mở lại xác nhận thì chờ lại; dữ kiện lương chỉ tính ngày đã xác nhận', async () => {
+    const before = await tx((db) => listAbsentDays(db, tenantId, range, { status: 'CONFIRMED' }));
+    const day = before.rows.find((r) => r.date === '2026-11-17')!;
+    expect(day).toBeDefined();
+    // Đơn vắng mặt phủ cả ca 17/11 được duyệt, tính lại công: ngày đó không còn vắng cả ca.
+    const covering = await create('2026-11-17', '07:30', '11:30', 'FAMILY');
+    await approve(covering.data.id);
+    await tx((db) => calculateMonth(db, tenantId, userId, range));
+    const after = await tx((db) => listAbsentDays(db, tenantId, range));
+    expect(after.rows.find((r) => r.id === day.id)).toMatchObject({ status: 'RESOLVED' });
+    expect(after.counts.PENDING).toBe(0);
+    // Mở lại một ngày đã xác nhận thì chờ lại và chặn chốt; xác nhận lại thì hết chặn.
+    const other = before.rows.find((r) => r.date !== '2026-11-17')!;
+    expect(await tx((db) => setAbsentDayStatus(db, tenantId, userId, range, 'REOPEN', { ids: [other.id] }))).toBe(1);
+    const blocked = await tx((db) => monthCloseState(db, tenantId, range, TODAY));
+    expect(blocked.blockersForLock.map((b) => b.code)).toContain('ABSENT_DAYS_UNCONFIRMED');
+    await expect(tx((db) => setAbsentDayStatus(db, tenantId, userId, range, 'REOPEN', { ids: [] }))).rejects.toThrow();
+    expect(await tx((db) => setAbsentDayStatus(db, tenantId, userId, range, 'CONFIRM', { ids: [other.id] }))).toBe(1);
+    const state = await tx((db) => monthCloseState(db, tenantId, range, TODAY));
+    expect(state.blockersForLock.map((b) => b.code)).not.toContain('ABSENT_DAYS_UNCONFIRMED');
   });
 
   it('khoá kỳ: tháng đã chốt công thì không duyệt, không đảo duyệt đơn vắng mặt', async () => {

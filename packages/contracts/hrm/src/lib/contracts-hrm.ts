@@ -3558,6 +3558,8 @@ export interface HrmMonthCloseBlocker {
     | 'ABNORMAL_DAYS'
     /** Ngày làm việc đã qua mà nhân viên chưa có ca (cần phân ca trước khi chốt công). */
     | 'UNSCHEDULED_DAYS'
+    /** Còn ngày vắng cả ca (có ca, không chấm công, không đơn phủ) chờ nhân sự xác nhận. */
+    | 'ABSENT_DAYS_UNCONFIRMED'
     | 'MONTH_NOT_ENDED'
     | 'ALREADY_LOCKED'
     /** Có kỳ công tùy chỉnh cũ chồng lấn tháng này: không thể tạo kỳ công theo tháng. */

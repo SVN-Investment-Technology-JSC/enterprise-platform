@@ -77,7 +77,7 @@ export const SYSTEM_REQUEST_TYPES: readonly SystemRequestType[] = [
   { code: 'LEAVE', name: 'Nghỉ phép', description: 'Nghỉ phép năm, nghỉ ốm, việc riêng, nghỉ không lương theo lý do nghỉ đã cấu hình.', engine: 'LEAVE', timeMode: 'RANGE_DATETIME', sortOrder: 10 },
   { code: 'OVERTIME', name: 'Làm thêm giờ', description: 'Đăng ký làm thêm ngoài ca theo hệ số của chính sách làm thêm.', engine: 'OVERTIME', timeMode: 'RANGE_DATETIME', sortOrder: 20 },
   { code: 'BUSINESS_TRIP', name: 'Công tác', description: 'Công tác thực địa, hội thảo, hỗ trợ dự án kèm phụ cấp công tác.', engine: 'BUSINESS_TRIP', timeMode: 'RANGE_DATETIME', sortOrder: 30 },
-  { code: 'ABSENCE', name: 'Vắng mặt', description: 'Vắng mặt một khoảng giờ trong ca: có phép theo lý do, tính công hoặc không, có lương hoặc không.', engine: 'ABSENCE', timeMode: 'RANGE_DATETIME', sortOrder: 35 },
+  { code: 'ABSENCE', name: 'Vắng mặt', description: 'Vắng mặt một khoảng giờ trong ca', engine: 'ABSENCE', timeMode: 'RANGE_DATETIME', sortOrder: 35 },
   { code: 'SHIFT_CHANGE', name: 'Đổi ca', description: 'Hoán đổi ca với đồng nghiệp hoặc chuyển sang ca khác trong khoảng ngày chọn.', engine: 'SHIFT_CHANGE', timeMode: 'DATE_RANGE', sortOrder: 40 },
   { code: 'ATTENDANCE_CORRECTION', name: 'Giải trình công', description: 'Giải trình quên chấm công, lỗi thiết bị, bổ sung giờ vào ra thực tế.', engine: 'ATTENDANCE_CORRECTION', timeMode: 'SINGLE_DATE', sortOrder: 50 },
   { code: 'ADVANCE', name: 'Tạm ứng lương', description: 'Đề nghị tạm ứng một phần lương, hoàn trả bằng khấu trừ các kỳ lương sau.', engine: 'ADVANCE', timeMode: 'NONE', sortOrder: 60 },

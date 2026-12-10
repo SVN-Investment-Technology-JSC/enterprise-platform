@@ -58,6 +58,8 @@ export const PAYROLL_SYSTEM_INPUTS: readonly { code: string; label: string }[] =
   { code: 'ABSENCE_AUTHORIZED_MINUTES', label: 'Tổng phút vắng mặt có phép (có lương + không lương)' },
   { code: 'ABSENCE_UNAUTHORIZED_MINUTES', label: 'Phút vắng mặt không phép (trễ, sớm, khoảng trống giữa ca, ngày vắng cả ca; phần không được đơn phủ)' },
   { code: 'ABSENT_UNAUTHORIZED_DAYS', label: 'Số ngày vắng không phép cả ca (có ca, không chấm công, không đơn nghỉ, công tác, vắng mặt)' },
+  { code: 'HALF_DAY_ABSENT_TIMES', label: 'Số lần bị tính vắng nửa ca không phép (trễ / sớm quá ngưỡng cấu hình)' },
+  { code: 'UNPAID_DAYS_TOTAL', label: 'Tổng ngày không lương = UNPAID_LEAVE_DAYS + ABSENT_UNAUTHORIZED_DAYS' },
   { code: 'LATE_EARLY_TIMES', label: 'Tổng số lần đi muộn và về sớm' },
   { code: 'LATE_EARLY_EXCESS_TIMES', label: 'Số lần đi muộn và về sớm vượt hạn mức mỗi kỳ (0 khi không giới hạn)' },
 ];

@@ -34,6 +34,7 @@ import {
 } from '../ui/timesheet-board-format';
 import { formatDateVn } from '../hrm-timesheet-format';
 import { compOffApi } from '../hrm-comp-off-api';
+import { AbsentDaysDialog, pendingAbsentDaysText, useAbsentDayCounts } from '../ui/absent-days-panel';
 import { CompOffConversionPanel, type CompOffDraft } from '../ui/comp-off/comp-off-conversion-panel';
 
 const PAGE_SIZE = 50;
@@ -70,13 +71,26 @@ const CLOSE_TEXT: Record<
 type JumpToDay = (item: { employeeId: string; employeeCode: string; date: string }) => void;
 
 /** Các việc còn vướng hoặc cần xem trước khi chốt, kèm từng ngày công. */
-function CloseIssueList({ issues, onJump }: { issues: readonly HrmMonthCloseBlocker[]; onJump?: JumpToDay }) {
+function CloseIssueList({
+  issues,
+  onJump,
+  onOpenAbsentDays,
+}: {
+  issues: readonly HrmMonthCloseBlocker[];
+  onJump?: JumpToDay;
+  onOpenAbsentDays?: () => void;
+}) {
   return (
     <ul className="list-disc space-y-1 pl-4">
       {issues.map((b) => (
         <li key={b.code}>
           {b.message}
-          {b.count > 0 && !b.items ? ` (${b.count})` : ''}
+          {b.count > 0 && !b.items && b.code !== 'ABSENT_DAYS_UNCONFIRMED' ? ` (${b.count})` : ''}
+          {b.code === 'ABSENT_DAYS_UNCONFIRMED' && onOpenAbsentDays ? (
+            <button type="button" className="ml-2 font-semibold text-blue-700 hover:underline" onClick={onOpenAbsentDays}>
+              Xem danh sách
+            </button>
+          ) : null}
           {b.items && b.items.length > 0 && (
             <ul data-testid={`blocker-items-${b.code}`} className="mt-1 max-h-40 space-y-0.5 overflow-y-auto pl-2">
               {b.items.map((item) => (
@@ -115,6 +129,7 @@ function MonthCloseDialog({
   onDone,
   onRefresh,
   onJump,
+  onOpenAbsentDays,
 }: {
   month: string;
   kind: CloseKind;
@@ -124,6 +139,8 @@ function MonthCloseDialog({
   onRefresh?: () => void;
   /** Mở thẳng ô công đang vướng trên bảng công. */
   onJump?: JumpToDay;
+  /** Mở danh sách ngày vắng cả ca chờ xác nhận (blocker ABSENT_DAYS_UNCONFIRMED). */
+  onOpenAbsentDays?: () => void;
 }) {
   const text = CLOSE_TEXT[kind];
   const [state, setState] = useState<HrmMonthCloseState | null>(null);
@@ -273,7 +290,7 @@ function MonthCloseDialog({
                   className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900"
                 >
                   <p className="mb-1 font-semibold">Còn vướng, chưa thể thực hiện:</p>
-                  <CloseIssueList issues={blockers} onJump={onJump} />
+                  <CloseIssueList issues={blockers} onJump={onJump} onOpenAbsentDays={onOpenAbsentDays} />
                 </div>
               )}
               {warnings.length > 0 && (
@@ -384,6 +401,7 @@ export default function TimesheetsScreen() {
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [closing, setClosing] = useState<CloseKind | null>(null);
+  const [absentOpen, setAbsentOpen] = useState(false);
   const [fundPreview, setFundPreview] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [calculating, setCalculating] = useState(false);
@@ -545,6 +563,7 @@ export default function TimesheetsScreen() {
 
   const state = board?.month.state ?? 'OPEN';
   const canViewAll = board?.canViewAll ?? false;
+  const absentDays = useAbsentDayCounts(month, canViewAll, reloadKey);
   const stamp = board ? monthStateTimestamp(board.month) : '';
 
   return (
@@ -641,6 +660,16 @@ export default function TimesheetsScreen() {
               <LockKeyhole className="size-3.5" />
               <span>Chốt công</span>
             </Button>
+            {absentDays.total > 0 ? (
+              <Button
+                permission="hrm.timesheet.calculate"
+                variant="outline"
+                onClick={() => setAbsentOpen(true)}
+                title={absentDays.pending > 0 ? pendingAbsentDaysText(absentDays.pending) : undefined}
+              >
+                <span>Ngày vắng cả ca{absentDays.pending > 0 ? ` (${absentDays.pending})` : ''}</span>
+              </Button>
+            ) : null}
             <Button
               permission="hrm.comp_off.view"
               variant="outline"
@@ -747,6 +776,15 @@ export default function TimesheetsScreen() {
         </Dialog>
       )}
 
+      {absentOpen && (
+        <AbsentDaysDialog
+          month={month}
+          locked={state === 'LOCKED'}
+          onClose={() => setAbsentOpen(false)}
+          onChanged={() => setReloadKey((k) => k + 1)}
+        />
+      )}
+
       {closing && (
         <MonthCloseDialog
           month={month}
@@ -756,6 +794,10 @@ export default function TimesheetsScreen() {
           onDone={() => {
             setClosing(null);
             setReloadKey((k) => k + 1);
+          }}
+          onOpenAbsentDays={() => {
+            setClosing(null);
+            setAbsentOpen(true);
           }}
           onJump={(item) => {
             setClosing(null);

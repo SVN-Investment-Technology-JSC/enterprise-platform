@@ -8,6 +8,7 @@ import type {
 } from '@enterprise-platform/contracts-hrm';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { pendingAbsentDayCount, pendingAbsentDayMessage } from './hrm-absent-day.js';
 import { absenceTableReady } from './hrm-absence-schema.js';
 import { lifecycleAudit } from './hrm-lifecycle.js';
 import { isoDate } from './hrm-time.js';
@@ -290,6 +291,13 @@ async function lockBlockers(
         count: problems.unscheduled.days,
         items: problems.unscheduled.items,
       });
+    const absentPending = await pendingAbsentDayCount(db, tenant, range.from, range.to);
+    if (absentPending)
+      out.push({
+        code: 'ABSENT_DAYS_UNCONFIRMED',
+        message: `Tháng ${label(range.month)}: ${pendingAbsentDayMessage(absentPending)}`,
+        count: absentPending,
+      });
     const { days, employees, items, types } = problems.abnormal;
     if (days)
       warnings.push({
@@ -388,6 +396,11 @@ export async function closeMonth(
     result = { recalculated: false };
   } else {
     result = await calculateTimesheet(db as PoolClient, tenant, period.id);
+    const absentPending = await pendingAbsentDayCount(db, tenant, range.from, range.to);
+    if (absentPending)
+      throw new ConflictException(
+        `Đã tính lại bảng công, ${pendingAbsentDayMessage(absentPending)}. Bấm Tính công rồi xác nhận các ngày này trước khi chốt`,
+      );
     await lifecycleAudit(db, tenant, actorId, 'TIMESHEET_CALCULATED', period.id, {
       result,
       month: range.month,

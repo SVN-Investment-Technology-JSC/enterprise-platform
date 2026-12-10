@@ -166,6 +166,22 @@ export function absencePresetFromQuery(search: string): { date: string; from: st
   return { date, from, to, employeeId: q.get('employee') ?? '' };
 }
 
+/** Đọc `?new=correction&date=&employee=` (từ danh sách ngày vắng cả ca): mở form giải trình công điền sẵn ngày; null nếu không hợp lệ. */
+export function correctionPresetFromQuery(search: string): { date: string; employeeId: string } | null {
+  const q = new URLSearchParams(search);
+  if (q.get('new') !== 'correction') return null;
+  const date = q.get('date') ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  return { date, employeeId: q.get('employee') ?? '' };
+}
+
+/** Đường dẫn mở form giải trình công điền sẵn ngày (có `employee` thì theo luồng tạo hộ). */
+export function correctionPresetHref(date: string, employeeId?: string): string {
+  const query = new URLSearchParams({ new: 'correction', date });
+  if (employeeId) query.set('employee', employeeId);
+  return `/requests?${query.toString()}`;
+}
+
 /** Ngày của giờ kết thúc: cùng ngày công, hoặc ngày kế tiếp khi giờ kết thúc không sau giờ bắt đầu (ca qua đêm). */
 export function absenceEndDate(date: string, from: string, to: string): string {
   const a = timeToMinutes(from);

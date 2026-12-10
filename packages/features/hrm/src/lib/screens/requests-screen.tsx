@@ -110,7 +110,7 @@ import {
   type RequestFormInitial,
   type RequestKind,
 } from '../ui/create-request-form';
-import { absencePresetFromQuery, absenceRangeLength, absenceTimeOf, absenceTreatmentLabel } from '../absence-model';
+import { absencePresetFromQuery, correctionPresetFromQuery, absenceRangeLength, absenceTimeOf, absenceTreatmentLabel } from '../absence-model';
 import { isHiddenRequestKind, requestShareLinks, splitEmployeeLabel } from '../hrm-approval-kinds';
 import { leaveBalancesOf, type LeaveTypeItem, type ShiftItem } from '../request-form-model';
 import { TripDayLinesPanel } from '../ui/trip-day-lines-panel';
@@ -1458,22 +1458,25 @@ export default function RequestsPage() {
   >(undefined);
   useEffect(() => {
     if (presetHandled.current || !profile.id) return;
-    const preset = absencePresetFromQuery(window.location.search);
-    if (!preset) return;
+    const absence = absencePresetFromQuery(window.location.search);
+    const correction = absence ? null : correctionPresetFromQuery(window.location.search);
+    if (!absence && !correction) return;
     presetHandled.current = true;
     const url = new URL(window.location.href);
     for (const key of ['new', 'date', 'from', 'to', 'employee']) url.searchParams.delete(key);
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    const preset = absence ?? { ...correction!, from: undefined, to: undefined };
     const initial: RequestFormInitial = {
       fromDate: preset.date,
       toDate: preset.date,
-      startTime: preset.from,
-      endTime: preset.to,
+      ...(absence ? { startTime: absence.from, endTime: absence.to } : {}),
     };
+    const kind: ProxyKind = absence ? 'absence' : 'correction';
     if (preset.employeeId && preset.employeeId !== profile.id) {
-      setProxyPreset({ kind: 'absence', employeeId: preset.employeeId, initial });
+      setProxyPreset({ kind, employeeId: preset.employeeId, initial });
       setIsProxyOpen(true);
-    } else handleOpenCreateForType('absence', 'Đơn vắng mặt', null, initial);
+    } else if (absence) handleOpenCreateForType('absence', 'Đơn vắng mặt', null, initial);
+    else handleOpenCreateForType('correction', 'Đơn giải trình / Bổ sung công', null, initial);
     // Chỉ chạy một lần (presetHandled) khi đã biết hồ sơ của mình.
   }, [profile.id]);
 

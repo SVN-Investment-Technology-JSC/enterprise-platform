@@ -10,6 +10,7 @@ import {
 } from '../domain/timesheet-day.js';
 import { applyScheduleDayKind } from '../domain/work-schedule.js';
 import { halfDayRuleOf } from '../domain/late-early-policy.js';
+import { syncAbsentDayConfirmations } from './hrm-absent-day.js';
 import { generateAutoAttendance } from './hrm-auto-attendance.js';
 import { dayTripAllowance, loadActiveRates } from './hrm-trip-allowance.js';
 import { zonedMs } from './hrm-timesheet-board.js';
@@ -372,6 +373,7 @@ export async function calculateTimesheet(
     `UPDATE hrm_schema.timesheet_periods SET calculated_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2`,
     [tenant, periodId],
   );
+  await syncAbsentDayConfirmations(db, tenant, periodId);
   const totals = await db.query(
     `SELECT count(*)::int AS count,count(*) FILTER(WHERE status='ABNORMAL')::int AS abnormal FROM hrm_schema.timesheets WHERE tenant_id=$1 AND period_id=$2`,
     [tenant, periodId],

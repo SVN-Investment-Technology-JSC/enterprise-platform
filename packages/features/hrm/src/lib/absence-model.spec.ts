@@ -2,6 +2,8 @@ import {
   absenceEndDate,
   absencePayload,
   absencePresetFromQuery,
+  correctionPresetFromQuery,
+  correctionPresetHref,
   absenceShiftMinutes,
   absenceSuggestionHref,
   absenceSuggestionLabel,
@@ -55,5 +57,12 @@ describe('đơn vắng mặt: mô hình giao diện', () => {
     expect(absencePresetFromQuery(proxy.slice(proxy.indexOf('?')))?.employeeId).toBe('emp-1');
     expect(absencePresetFromQuery('?new=other&date=2026-11-03&from=07:30&to=08:30')).toBeNull();
     expect(absencePresetFromQuery('?new=absence&date=bad&from=07:30&to=08:30')).toBeNull();
+  });
+
+  it('liên kết giải trình công từ danh sách ngày vắng cả ca', () => {
+    const href = correctionPresetHref('2026-11-17', 'emp-1');
+    expect(correctionPresetFromQuery(href.slice(href.indexOf('?')))).toEqual({ date: '2026-11-17', employeeId: 'emp-1' });
+    expect(correctionPresetFromQuery('?new=correction&date=bad')).toBeNull();
+    expect(correctionPresetFromQuery('?new=absence&date=2026-11-17')).toBeNull();
   });
 });
