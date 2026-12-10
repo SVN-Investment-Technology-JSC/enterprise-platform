@@ -258,8 +258,18 @@ export class HrmAbsenceController {
   @RequirePermission('hrm.read')
   @Get('absence-requests/:id')
   async get(@Req() req: Request, @Param('id') id: string) {
-    const { pool, tenantId } = await this.ctx.scoped(req, 'hrm.request.read', undefined, approverPermissions('absence'));
-    const res = await pool.query(`SELECT * FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
+    const context = await this.ctx.scoped(req, 'hrm.request.read', undefined, approverPermissions('absence'));
+    const { pool, tenantId, principal, employeeId } = context;
+    // Chỉ người có quyền xem đơn toàn tenant đọc mọi đơn; người duyệt chỉ đọc đơn trong phạm vi được giao; còn lại chỉ đơn của chính mình.
+    const scope = this.ctx.has(context, 'hrm.request.read')
+      ? { sql: 'TRUE', params: [] as unknown[] }
+      : employeeId
+        ? { sql: 'employee_id = $3', params: [employeeId] as unknown[] }
+        : await this.approvals.listFilter({ pool, tenantId, principal }, 'absence', 'absence_requests', 3);
+    const res = await pool.query(
+      `SELECT * FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND id=$2 AND ${scope.sql}`,
+      [tenantId, id, ...scope.params],
+    );
     if (!res.rows[0]) throw new NotFoundException(ABSENCE_NOT_FOUND);
     return { data: mapAbsence(res.rows[0]) };
   }

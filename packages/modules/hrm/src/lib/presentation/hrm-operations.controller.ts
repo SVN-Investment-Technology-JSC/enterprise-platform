@@ -339,6 +339,7 @@ export class HrmOperationsController {
       ot: 'hrm.request.approve',
       business_trip: 'hrm.request.approve',
       correction: 'hrm.request.approve',
+      absence: 'hrm.request.approve',
       advance: 'hrm.request.approve',
     };
     const permission = permissions[kind];
