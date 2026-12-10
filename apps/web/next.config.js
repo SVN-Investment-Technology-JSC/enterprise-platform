@@ -33,6 +33,15 @@ const nextConfig = {
       '@enterprise-platform/shared-ui',
     ],
   },
+  async headers() {
+    return [
+      {
+        // Nhãn dán chat (Lottie, không đổi nội dung theo tên tệp): cho trình duyệt giữ lâu.
+        source: '/stickers/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
+    ];
+  },
   async rewrites() {
     const apiBaseUrl = (process.env.API_BASE_URL ?? 'http://localhost:3333')
       .trim()

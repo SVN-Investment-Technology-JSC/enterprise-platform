@@ -20,6 +20,7 @@ import { ensureAliases, getAliasSnapshot, resolvePersonName } from './contact-al
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
 import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, setChatHostQuiet, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
+import { invalidateServerSettings } from './chat-server-settings';
 import { describeStop, liveLocation } from './location/live-location';
 import { ensurePeople, usePeople } from './people-directory';
 import { useWorkInbox, type WorkInboxState } from './work-inbox';
@@ -378,7 +379,10 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       }
       if (signal.change === 'members.changed') void ensurePeople();
       // Tên gợi nhớ cũng đi theo `prefs.changed`: tải lại (vài dòng) để thiết bị khác của mình thấy ngay.
-      if (signal.change === 'prefs.changed') void ensureAliases(true);
+      if (signal.change === 'prefs.changed') {
+        void ensureAliases(true);
+        invalidateServerSettings();
+      }
       // Tuỳ chọn đổi từ thiết bị khác của mình: tải lại danh sách; do chính mình vừa đổi (đã cập nhật ngay) thì bỏ qua.
       if (signal.change === 'prefs.changed' && Date.now() - lastSelfPrefsAt.current < SELF_PREFS_ECHO_MS) return;
       // Chỉ làm mới đúng phần bị ảnh hưởng: "đã đọc", "đã nhận", cảm xúc không đổi dòng nào; tin mới chỉ cần cuộc đó.

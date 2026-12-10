@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CHAT_MENTION_ALL_ID, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { chatApi } from './chat-api';
 import { Composer } from './composer';
 import { fetchWorkDocumentFile } from './work-forward';
 
+jest.mock('./stickers/lottie-loader', () => ({ loadStickerJson: jest.fn(async () => null), loadLottiePlayer: jest.fn(async () => ({})) }));
 jest.mock('./chat-api', () => ({ chatApi: { upload: jest.fn(), people: jest.fn(async () => ({ people: [] })) } }));
 jest.mock('./work-forward', () => ({ fetchWorkDocumentFile: jest.fn() }));
 const upload = chatApi.upload as jest.MockedFunction<typeof chatApi.upload>;
@@ -137,11 +138,12 @@ describe('Composer', () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
-  it('chèn biểu tượng cảm xúc từ bảng chọn', () => {
+  it('chèn biểu tượng cảm xúc từ bảng chọn', async () => {
     const { input } = setup();
     fireEvent.click(screen.getByLabelText('Biểu tượng cảm xúc'));
-    const cells = screen.getByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' }).querySelectorAll('button[class*="emojiCell"]');
-    expect(cells.length).toBeGreaterThan(20);
+    const dialog = screen.getByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' });
+    await waitFor(() => expect(dialog.querySelectorAll('button[class*="emojiCell"]').length).toBeGreaterThan(20));
+    const cells = dialog.querySelectorAll('button[class*="emojiCell"]');
     fireEvent.click(cells[0]);
     expect(input.value).toBe(String.fromCodePoint(0x1f600));
   });
@@ -277,5 +279,113 @@ describe('Composer: nút chia sẻ vị trí', () => {
     setGeo(undefined);
     setup({ onSendLocation: jest.fn() });
     expect(screen.queryByRole('button', { name: 'Chia sẻ vị trí' })).toBeNull();
+  });
+});
+
+describe('Composer: nhãn dán, gõ tắt emoji', () => {
+  const cp = (...points: number[]) => String.fromCodePoint(...points);
+  const typeText = (input: HTMLTextAreaElement, value: string) => fireEvent.change(input, { target: { value, selectionStart: value.length } });
+
+  it('gõ từ khoá ngắn hiện hàng gợi ý nhãn dán; bấm là gửi ngay (kèm tin đang trả lời) và xoá chữ đã gõ', async () => {
+    const onSendSticker = jest.fn(async () => undefined);
+    const { input, onSubmit } = setup({ onSendSticker });
+    typeText(input, 'haha');
+    const bar = screen.getByRole('group', { name: 'Gợi ý nhãn dán' });
+    const options = bar.querySelectorAll('button');
+    expect(options.length).toBeGreaterThanOrEqual(2);
+    await act(async () => {
+      fireEvent.click(options[0]);
+    });
+    expect(onSendSticker).toHaveBeenCalledWith(expect.stringMatching(/^noto-/), null);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(input.value).toBe('');
+    expect(screen.queryByRole('group', { name: 'Gợi ý nhãn dán' })).toBeNull();
+  });
+
+  it('gõ đúng một emoji cũng gợi ý nhãn dán; chữ dài hoặc không phải từ khoá thì không', () => {
+    const { input } = setup({ onSendSticker: jest.fn() });
+    typeText(input, cp(0x1f602));
+    expect(screen.getByRole('group', { name: 'Gợi ý nhãn dán' }).querySelectorAll('button')).toHaveLength(1);
+    typeText(input, 'họp lúc chín giờ sáng mai nhé mọi người');
+    expect(screen.queryByRole('group', { name: 'Gợi ý nhãn dán' })).toBeNull();
+    typeText(input, 'xyzxyz');
+    expect(screen.queryByRole('group', { name: 'Gợi ý nhãn dán' })).toBeNull();
+  });
+
+  it('Esc tắt gợi ý cho chữ đó; Enter vẫn gửi chữ như tin thường', async () => {
+    const { input, onSubmit } = setup({ onSendSticker: jest.fn() });
+    typeText(input, 'ok');
+    expect(screen.queryByRole('group', { name: 'Gợi ý nhãn dán' })).not.toBeNull();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('group', { name: 'Gợi ý nhãn dán' })).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onSubmit).toHaveBeenCalledWith({ body: 'ok', mentions: [], attachments: [], replyTo: null });
+  });
+
+  it('không có onSendSticker (trao đổi công việc) thì không gợi ý và không có tab nhãn dán', () => {
+    const { input } = setup();
+    typeText(input, 'haha');
+    expect(screen.queryByRole('group', { name: 'Gợi ý nhãn dán' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('Biểu tượng cảm xúc'));
+    expect(screen.queryByRole('tab', { name: 'Nhãn dán' })).toBeNull();
+  });
+
+  it('đang sửa tin thì không gợi ý và bảng không có nhãn dán', () => {
+    const editing = {
+      id: 'm9', conversationId: 'c1', senderId: ME, kind: 'text' as const, body: 'haha', mentions: [], replyTo: null, attachments: [], reactions: [],
+      systemEvent: null, clientId: null, isEdited: false, isDeleted: false, createdAt: '', updatedAt: '',
+    };
+    setup({ onSendSticker: jest.fn(), editing });
+    expect(screen.queryByRole('group', { name: 'Gợi ý nhãn dán' })).toBeNull();
+  });
+
+  it('mở bảng từ nút "Emoji và nhãn dán", bấm nhãn dán trong bảng gửi ngay', async () => {
+    const onSendSticker = jest.fn(async () => undefined);
+    setup({ onSendSticker });
+    fireEvent.click(screen.getByLabelText('Emoji và nhãn dán'));
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Gửi nhãn dán' })[0]);
+    });
+    expect(onSendSticker).toHaveBeenCalledTimes(1);
+  });
+
+  it('gõ tắt `:)` rồi khoảng trắng đổi thành emoji; không đổi khi dính chữ khác', () => {
+    const { input } = setup();
+    typeText(input, 'xin chào :)');
+    input.setSelectionRange(11, 11);
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(input.value).toBe(`xin chào ${cp(0x1f642)} `);
+    typeText(input, 'lúc 10:30');
+    input.setSelectionRange(9, 9);
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(input.value).toBe('lúc 10:30');
+  });
+
+  it('gõ tắt ở cuối tin cũng được đổi khi gửi bằng Enter', async () => {
+    const { input, onSubmit } = setup();
+    typeText(input, 'cảm ơn <3');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onSubmit).toHaveBeenCalledWith({ body: `cảm ơn ${cp(0x2764, 0xfe0f)}`, mentions: [], attachments: [], replyTo: null });
+  });
+
+  it('gõ `:tên` gợi ý emoji, mũi tên + Enter chọn; `:tên:` đổi ngay', async () => {
+    const { input } = setup();
+    typeText(input, 'xong :smi');
+    const list = await screen.findByRole('listbox', { name: 'Gợi ý emoji' });
+    const options = within(list).getAllByRole('option');
+    expect(options.length).toBeGreaterThan(1);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(within(list).getAllByRole('option')[1].getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value.startsWith('xong ')).toBe(true);
+    expect(input.value).not.toContain(':smi');
+    expect(screen.queryByRole('listbox', { name: 'Gợi ý emoji' })).toBeNull();
+    typeText(input, ':heart:');
+    expect(input.value).not.toContain(':heart:');
+    expect(input.value.codePointAt(0)).toBe(0x2764);
   });
 });

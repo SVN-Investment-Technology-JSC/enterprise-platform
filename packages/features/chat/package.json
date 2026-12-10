@@ -29,6 +29,7 @@
     "@enterprise-platform/contracts-realtime": "workspace:*",
     "@enterprise-platform/shared-ui": "workspace:*",
     "livekit-client": "^2.26.2",
+    "lottie-web": "^5.13.0",
     "lucide-react": "^1.31.0",
     "react": "^19.2.8"
   }

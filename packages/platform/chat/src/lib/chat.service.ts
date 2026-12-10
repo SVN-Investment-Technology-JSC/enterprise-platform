@@ -19,7 +19,9 @@ import {
   CHAT_SEARCH_PAGE_SIZE,
   CHAT_SHARED_KINDS,
   CHAT_SHARED_PAGE_SIZE,
+  CHAT_STICKER_FALLBACK_BODY,
   directChatKey,
+  isChatStickerId,
   isChatAllowedType,
   isChatImageType,
   isChatReaction,
@@ -32,6 +34,7 @@ import {
   type ChatMessageSearchPage,
   type ChatMessageView,
   type ChatPinList,
+  type ChatSettings,
   type ChatReadAllResponse,
   type ChatSharedItem,
   type ChatSharedKind,
@@ -50,6 +53,7 @@ import {
   type UpdateChatConversationRequest,
   type UpdateChatLocationRequest,
   type UpdateChatMessageRequest,
+  type UpdateChatSettingsRequest,
 } from '@enterprise-platform/contracts-chat';
 import {
   OfficePreviewError,
@@ -183,6 +187,13 @@ function cleanBody(value: unknown): string {
   return body;
 }
 
+/** Id nhãn dán gửi lên: vắng thì null; có mà không nằm trong danh sách của contracts-chat thì 400. */
+function cleanSticker(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (!isChatStickerId(value)) throw new BadRequestException('Nhãn dán không hợp lệ.');
+  return value;
+}
+
 /** Tên tệp an toàn để làm khoá trong kho và để tải về: bỏ đường dẫn, ký tự điều khiển, giới hạn độ dài. */
 export function safeFileName(value: unknown): string {
   const raw = typeof value === 'string' ? value : '';
@@ -259,6 +270,8 @@ export class ChatService {
   private readonly companyIds = new Map<string, string>();
   /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
+  /** Tenant đã chạy migration 0049 (cài đặt chat theo người) chưa; xem `settingsReady`. */
+  private readonly settingsTable = new Map<string, { ready: boolean; checkedAt: number }>();
   /** Tính năng lưu trữ của migration 0029 mà từng tenant đã có (khoá chống gửi trùng tạm, cột has_link); xem `storageFeatures`. */
   private readonly storageCache = new Map<string, { features: store.StorageFeatures; checkedAt: number }>();
   /** Lần dọn khoá chống gửi trùng gần nhất của từng tenant (dọn theo lô, tối đa vài phút một lần). */
@@ -609,7 +622,7 @@ export class ChatService {
     const clearedAt = access.member?.clearedAt ?? null;
     const [page, members, views, pins] = await Promise.all([
       store.listMessages(pool, id, before, limit, clearedAt),
-      store.memberWatermarks(pool, id, access.conversation.kind),
+      store.memberWatermarks(pool, id, access.conversation.kind, { viewerId: principal.userId, hideReceipts: await this.settingsReady(pool, principal.tenantId) }),
       store.listConversations(pool, principal.userId, id),
       // Tin ghim chỉ cần ở trang mới nhất (trang cũ hơn chỉ là cuộn lại quá khứ).
       before ? Promise.resolve(undefined) : store.listPins(pool, id, clearedAt),
@@ -705,7 +718,11 @@ export class ChatService {
     const messages: ChatMessageView[] = [];
     for (const target of targets) {
       const attachmentIds = await this.copyAttachments(principal, source, target);
-      const sent = await this.send(principal, target, { body: source.body, mentions: [], attachmentIds });
+      const sent = await this.send(
+        principal,
+        target,
+        source.sticker ? { body: '', sticker: source.sticker } : { body: source.body, mentions: [], attachmentIds },
+      );
       messages.push(sent.message);
     }
     return { messages };
@@ -760,6 +777,32 @@ export class ChatService {
     return { items: page.items, hasMore: page.hasMore, nextBefore: page.hasMore ? (page.items[page.items.length - 1]?.key ?? null) : null };
   }
 
+  /* ------------------------------ Cài đặt chat của người dùng ------------------------------ */
+
+  /** Cài đặt của chính người gọi (bảng chưa có thì mặc định: không ẩn). */
+  async getSettings(principal: TenantUserPrincipal): Promise<ChatSettings> {
+    const pool = await this.databases.pool(principal.tenantId);
+    if (!(await this.settingsReady(pool, principal.tenantId))) return { hideReadReceipts: false };
+    return store.readUserSettings(pool, principal.userId);
+  }
+
+  /**
+   * Đổi cài đặt của chính người gọi (id lấy từ phiên, không nhận từ client). Phát `prefs.changed` cho các thiết bị khác của họ; người khác không
+   * được báo gì. Chưa có bảng (migration 0049) thì 503 như các tuỳ chọn khác.
+   */
+  async updateSettings(principal: TenantUserPrincipal, input: UpdateChatSettingsRequest): Promise<ChatSettings> {
+    if (typeof input?.hideReadReceipts !== 'boolean') throw new BadRequestException('Cài đặt không hợp lệ.');
+    const hideReadReceipts = input.hideReadReceipts;
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      if (!(await this.settingsReady(db, principal.tenantId))) throw prefsUnavailable();
+      await store.writeUserSettings(db, principal.userId, { hideReadReceipts });
+      // Đồng bộ các thiết bị khác của chính người này: dùng cuộc chung làm mốc vì cài đặt không thuộc cuộc nào (như tên gợi nhớ).
+      const company = await store.ensureCompanyConversation(db, principal.userId);
+      await this.signalSelf(db, principal, company.id);
+    });
+    return { hideReadReceipts };
+  }
+
   /** Người dùng đã xem tới tin `messageId` (giao diện gọi khi cuộc đang mở và cửa sổ đang hiện). */
   async markRead(principal: TenantUserPrincipal, conversationId: string, messageId: unknown): Promise<ChatConversationView> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
@@ -775,6 +818,8 @@ export class ChatService {
         await this.signalSelf(db, principal, id);
       }
       if (!moved || access.conversation.kind === 'company') return;
+      // Người đã bật "Ẩn trạng thái đã xem": không báo "đã xem" cho người khác (mốc đọc cũng không lộ qua API).
+      if (await this.hidesReceipts(db, principal.tenantId, principal.userId)) return;
       const members = await store.activeMembers(db, id);
       if (members.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) return;
       await this.signal(db, principal, id, target, 'read', 'members', members.map((m) => m.userId));
@@ -804,7 +849,9 @@ export class ChatService {
       await this.signalSelf(db, principal, first.conversationId);
       // Gỡ thông báo đẩy trên điện thoại của chính người đọc: một sự kiện, cắt ở CHAT_CONVERSATION_READ_MAX_CONVERSATIONS cuộc.
       await writeConversationReadEvent(db, principal.tenantId, { userId: principal.userId, conversationIds: items.map((item) => item.conversationId) }, this.newId);
-      const small = items.filter((item) => item.kind !== 'company').slice(0, READ_ALL_RECEIPT_MAX_CONVERSATIONS);
+      const small = (await this.hidesReceipts(db, principal.tenantId, principal.userId))
+        ? []
+        : items.filter((item) => item.kind !== 'company').slice(0, READ_ALL_RECEIPT_MAX_CONVERSATIONS);
       const ids = small.map((item) => item.conversationId);
       const [membersOf, latest] = await Promise.all([store.activeMemberIdsOf(db, ids), store.latestMessageIds(db, ids)]);
       const signals = ids.flatMap((id) => {
@@ -824,11 +871,17 @@ export class ChatService {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     // Tin vị trí: kiểm toạ độ trước; chữ dự phòng (cho bản app cũ) tự dựng nếu người gửi không nhập gì.
     const sharedLocation = input?.location ? buildStoredLocation(input.location, this.now()) : null;
-    const typedBody = cleanBody(input?.body);
-    const body = sharedLocation
-      ? [typedBody, locationFallbackBody({ lat: sharedLocation.stored.lat, lng: sharedLocation.stored.lng, label: sharedLocation.stored.label, live: sharedLocation.live })].filter(Boolean).join('\n')
-      : typedBody;
+    // Tin nhãn dán: id phải nằm trong danh sách của contracts-chat; chữ dự phòng cho bản app cũ; không kèm tệp hay vị trí.
+    const stickerId = cleanSticker(input?.sticker);
+    if (stickerId && input?.location) throw new BadRequestException('Tin nhãn dán không kèm vị trí.');
+    const typedBody = stickerId ? '' : cleanBody(input?.body);
+    const body = stickerId
+      ? CHAT_STICKER_FALLBACK_BODY
+      : sharedLocation
+        ? [typedBody, locationFallbackBody({ lat: sharedLocation.stored.lat, lng: sharedLocation.stored.lng, label: sharedLocation.stored.label, live: sharedLocation.live })].filter(Boolean).join('\n')
+        : typedBody;
     const attachmentIds = uuidList(input?.attachmentIds, 'Tệp đính kèm');
+    if (stickerId && attachmentIds.length > 0) throw new BadRequestException('Tin nhãn dán không kèm tệp đính kèm.');
     if (!body && attachmentIds.length === 0) throw new BadRequestException('Nhập nội dung tin nhắn.');
     if (attachmentIds.length > CHAT_MAX_ATTACHMENTS_PER_MESSAGE) {
       throw new BadRequestException(`Mỗi tin gửi kèm tối đa ${CHAT_MAX_ATTACHMENTS_PER_MESSAGE} tệp.`);
@@ -876,6 +929,7 @@ export class ChatService {
         ...(newMessageId ? { id: newMessageId } : {}),
         ...(features.hasLink ? { hasLink: store.bodyHasLink(body) } : {}),
         ...(sharedLocation ? { locationMeta: sharedLocation.stored } : {}),
+        ...(stickerId ? { stickerId } : {}),
       });
       if (sharedLocation?.live) await insertFirstPoint(db, created.id, sharedLocation.stored);
       const attached = await store.attachToMessage(db, { messageId: created.id, conversationId: id, uploadedBy: principal.userId, attachmentIds });
@@ -939,6 +993,7 @@ export class ChatService {
     const requestedMentions = uuidList(input?.mentions, 'Người được nhắc');
     await this.databases.transaction(principal.tenantId, async (db) => {
       const message = await this.ownMessage(db, principal, id);
+      if (await store.isStickerMessage(db, id)) throw new ConflictException('Nhãn dán không sửa được. Hãy thu hồi và gửi lại.');
       if ((await lockLocationMessage(db, id))?.stored) throw new ConflictException('Tin chia sẻ vị trí không sửa được. Hãy thu hồi và gửi lại.');
       const ageMinutes = (this.now().getTime() - Date.parse(message.createdAt)) / 60_000;
       if (ageMinutes > CHAT_EDIT_WINDOW_MINUTES) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
@@ -1428,6 +1483,20 @@ export class ChatService {
   }
 
   /** Doanh nghiệp đã có cột tuỳ chọn cuộc trò chuyện (migration 0022)? Có rồi thì nhớ mãi; chưa có thì hỏi lại sau 1 phút. */
+  /** Tenant đã chạy migration 0049 (bảng cài đặt chat) chưa: có rồi thì nhớ mãi, chưa có thì hỏi lại sau mỗi phút. */
+  private async settingsReady(db: ChatDb, tenantId: string): Promise<boolean> {
+    const known = this.settingsTable.get(tenantId);
+    if (known && (known.ready || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.ready;
+    const ready = await store.hasUserSettingsTable(db);
+    this.settingsTable.set(tenantId, { ready, checkedAt: this.now().getTime() });
+    return ready;
+  }
+
+  /** Người này đã bật "Ẩn trạng thái đã xem"? (bảng chưa có thì không). */
+  private async hidesReceipts(db: ChatDb, tenantId: string, userId: string): Promise<boolean> {
+    return (await this.settingsReady(db, tenantId)) && (await store.readUserSettings(db, userId)).hideReadReceipts;
+  }
+
   private async prefsReady(db: ChatDb, tenantId: string): Promise<boolean> {
     const known = this.prefsColumns.get(tenantId);
     if (known && (known.ready || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.ready;

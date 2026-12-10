@@ -6,6 +6,7 @@ import {
   CHAT_MAX_BODY_LENGTH,
   CHAT_MENTION_ALL_ID,
   isChatAllowedType,
+  suggestChatStickers,
   type ChatAttachmentView,
   type ChatMessageView,
   type ChatPerson,
@@ -35,7 +36,12 @@ import {
 import styles from './chat.module.scss';
 import { LocationButton } from './location/location-button';
 import { ScreenshotButton } from './screenshot/screenshot-button';
-import { EmojiPicker } from './emoji-picker';
+import { EmojiPicker, EMOJI_TOGGLE_ATTR } from './emoji-picker';
+import { suggestShortcodes, type EmojiEntry } from './emoji/emoji-model';
+import { expandEmoticonAt, expandTrailingEmoticon, findClosedShortcode, findShortcodeQuery, replaceRange, type ShortcodeQuery } from './emoji/emoji-shortcuts';
+import { useEmojiCatalog } from './emoji/use-emoji-catalog';
+import emojiStyles from './emoji-sticker.module.scss';
+import { LottieSticker } from './stickers/lottie-sticker';
 import { UserAvatar } from './user-avatar';
 import { fetchWorkDocumentFile } from './work-forward';
 
@@ -48,6 +54,8 @@ export interface ComposerSubmit {
   readonly mentions: string[];
   readonly attachments: ChatAttachmentView[];
   readonly replyTo: ChatMessageView | null;
+  /** Tin nhãn dán (id trong `CHAT_STICKERS`): `body` rỗng, không kèm tệp. */
+  readonly sticker?: string;
 }
 
 interface PendingFile {
@@ -89,6 +97,8 @@ export interface ComposerProps {
   readonly onTyping: (typing: boolean) => void;
   /** Có thì hiện nút "Chia sẻ vị trí" (chat nội bộ; trao đổi công việc không có). Gửi xong hộp tự đóng; lỗi ném ra để hộp báo. */
   readonly onSendLocation?: (location: SendChatLocation) => Promise<void> | void;
+  /** Có thì bảng emoji có thêm tab "Nhãn dán" và hiện gợi ý nhãn dán khi gõ từ khoá; bấm một nhãn dán là gửi ngay (chat nội bộ; trao đổi công việc không có). */
+  readonly onSendSticker?: (stickerId: string, replyTo: ChatMessageView | null) => Promise<void> | void;
   /** Cho chia sẻ vị trí TRỰC TIẾP (không dùng ở cuộc chung toàn công ty). */
   readonly allowLiveLocation?: boolean;
   /**
@@ -196,6 +206,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [mention, setMention] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const [emoji, setEmoji] = useState(false);
+  const [shortcode, setShortcode] = useState<ShortcodeQuery | null>(null);
+  const [shortcodeActive, setShortcodeActive] = useState(0);
+  /** Chữ mà người dùng đã tắt gợi ý nhãn dán (Esc); gõ thêm thì gợi ý lại. */
+  const [dismissedSticker, setDismissedSticker] = useState<string | null>(null);
+  const catalog = useEmojiCatalog(shortcode !== null);
   const [files, setFiles] = useState<readonly PendingFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -437,6 +452,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return allowAll && matchesMentionAll(mention.query) ? [ALL_OPTION, ...list.slice(0, 7)] : list;
   }, [mention, people, me, allowAll]);
 
+  const shortcodeOptions = useMemo<EmojiEntry[]>(() => (catalog && shortcode ? suggestShortcodes(catalog, shortcode.query) : []), [catalog, shortcode]);
+  const stickerSuggestions = useMemo<string[]>(
+    () =>
+      props.onSendSticker && !editing && !emoji && files.length === 0 && suggestions.length === 0 && shortcodeOptions.length === 0 && text.trim() !== dismissedSticker
+        ? suggestChatStickers(text)
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ cần biết có hàm gửi nhãn dán hay không
+    [Boolean(props.onSendSticker), editing, emoji, files.length, suggestions.length, shortcodeOptions.length, text, dismissedSticker],
+  );
+
   const upload = useCallback(
     (incoming: readonly File[]) => {
       if (editing) return;
@@ -558,11 +583,68 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
 
   const change = (value: string, caret: number) => {
-    setText(value);
+    let next = value;
+    let at = caret;
+    // Gõ xong `:tên:` thì đổi ngay thành emoji (danh mục đã tải khi gõ `:tên`).
+    const closed = catalog ? findClosedShortcode(next, at, (code) => catalog.byShortcode.get(code)?.char ?? null) : null;
+    if (closed) {
+      next = closed.text;
+      at = closed.caret;
+      requestAnimationFrame(() => textarea.current?.setSelectionRange(at, at));
+    }
+    setText(next);
     markDirty();
-    setMention(findMentionQuery(value, caret));
+    setMention(findMentionQuery(next, at));
+    setShortcode(closed ? null : findShortcodeQuery(next, at));
     setActive(0);
-    announceTyping(value);
+    setShortcodeActive(0);
+    announceTyping(next);
+  };
+
+  const suggestBar = useRef<HTMLDivElement>(null);
+  /** Phím mũi tên trong hàng gợi ý nhãn dán: trái/phải đổi ô, xuống hoặc Esc về ô soạn. */
+  const onSuggestKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const buttons = [...(suggestBar.current?.querySelectorAll('button') ?? [])];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      buttons[Math.min(buttons.length - 1, Math.max(0, at + (event.key === 'ArrowRight' ? 1 : -1)))]?.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      textarea.current?.focus();
+    }
+  };
+
+  const pickShortcode = (entry: EmojiEntry) => {
+    const element = textarea.current;
+    if (!shortcode || !element) return;
+    const next = replaceRange(text, shortcode.start, shortcode.end, entry.char);
+    setText(next.text);
+    markDirty();
+    setShortcode(null);
+    requestAnimationFrame(() => {
+      element.focus();
+      element.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
+  /** Gửi một nhãn dán (từ bảng hoặc từ hàng gợi ý). Gợi ý theo chữ đã gõ thì xoá chữ đó (như Zalo). */
+  const sendSticker = async (stickerId: string, fromSuggestion: boolean) => {
+    if (!props.onSendSticker || editing) return;
+    try {
+      await props.onSendSticker(stickerId, replyTo);
+      setError(null);
+      if (fromSuggestion) {
+        if (draftKind) store.remove(draftKind, conversationId);
+        dirty.current = false;
+        setText('');
+        setPicked(new Map());
+        textarea.current?.focus();
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không gửi được nhãn dán.');
+    }
   };
 
   const pickMention = (option: MentionOption) => {
@@ -603,7 +685,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const submit = async () => {
     if (!canSend) return;
-    const body = text.trim();
+    const body = expandTrailingEmoticon(text.trim());
     const mentions = mentionIdsOf(body, picked, allowAll);
     setSending(true);
     try {
@@ -635,6 +717,51 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
+    if (shortcodeOptions.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        setShortcodeActive((index) => (index + (event.key === 'ArrowDown' ? 1 : shortcodeOptions.length - 1)) % shortcodeOptions.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        pickShortcode(shortcodeOptions[shortcodeActive] ?? shortcodeOptions[0]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setShortcode(null);
+        return;
+      }
+    }
+    if (event.key === 'ArrowUp' && stickerSuggestions.length > 0) {
+      event.preventDefault();
+      suggestBar.current?.querySelector('button')?.focus();
+      return;
+    }
+    if (event.key === 'Escape' && stickerSuggestions.length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setDismissedSticker(text.trim());
+      return;
+    }
+    // Gõ khoảng trắng ngay sau biểu tượng gõ tắt (`:)`, `<3`...) thì đổi thành emoji.
+    if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey && suggestions.length === 0) {
+      const element = event.currentTarget;
+      if (element.selectionStart === element.selectionEnd) {
+        const expanded = expandEmoticonAt(text, element.selectionStart ?? text.length);
+        if (expanded) {
+          event.preventDefault();
+          const next = replaceRange(expanded.text, expanded.caret, expanded.caret, ' ');
+          setText(next.text);
+          markDirty();
+          setShortcode(null);
+          requestAnimationFrame(() => element.setSelectionRange(next.caret, next.caret));
+          return;
+        }
+      }
+    }
     if (suggestions.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
@@ -771,7 +898,49 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       ) : null}
 
-      {emoji ? <EmojiPicker onPick={insertText} onClose={() => setEmoji(false)} /> : null}
+      {shortcodeOptions.length > 0 ? (
+        <div className={emojiStyles.shortcodeList} role="listbox" aria-label="Gợi ý emoji">
+          {shortcodeOptions.map((entry, index) => (
+            <button
+              key={entry.hex}
+              type="button"
+              role="option"
+              aria-selected={index === shortcodeActive}
+              className={index === shortcodeActive ? `${emojiStyles.shortcodeOption} ${emojiStyles.shortcodeOptionOn}` : emojiStyles.shortcodeOption}
+              onMouseDown={(event) => {
+                event.preventDefault();
+                pickShortcode(entry);
+              }}
+              onMouseEnter={() => setShortcodeActive(index)}
+            >
+              <span className={emojiStyles.shortcodeChar}>{entry.char}</span>
+              <span>{entry.label}</span>
+              <small>:{entry.shortcodes[0] ?? ''}:</small>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {stickerSuggestions.length > 0 ? (
+        <div ref={suggestBar} className={emojiStyles.suggestBar} role="group" aria-label="Gợi ý nhãn dán" onKeyDown={onSuggestKey}>
+          {stickerSuggestions.map((stickerId) => (
+            <button key={stickerId} type="button" className={emojiStyles.suggestCell} aria-label="Gửi nhãn dán" title="Gửi nhãn dán" onClick={() => void sendSticker(stickerId, true)}>
+              <LottieSticker id={stickerId} size={56} mode="hover" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {emoji ? (
+        <EmojiPicker
+          onPick={insertText}
+          onSendSticker={props.onSendSticker && !editing ? (stickerId) => void sendSticker(stickerId, false) : undefined}
+          onClose={(reason) => {
+            setEmoji(false);
+            if (reason === 'escape') textarea.current?.focus();
+          }}
+        />
+      ) : null}
 
       <div className={styles.inputRow}>
         <button
@@ -864,8 +1033,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <button
             type="button"
             className={emoji ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
-            aria-label="Biểu tượng cảm xúc"
-            title="Biểu tượng cảm xúc"
+            aria-label={props.onSendSticker ? 'Emoji và nhãn dán' : 'Biểu tượng cảm xúc'}
+            title={props.onSendSticker ? 'Emoji và nhãn dán' : 'Biểu tượng cảm xúc'}
+            aria-expanded={emoji}
+            {...{ [EMOJI_TOGGLE_ATTR]: '' }}
             onClick={() => setEmoji((value) => !value)}
           >
             <Smile aria-hidden="true" />

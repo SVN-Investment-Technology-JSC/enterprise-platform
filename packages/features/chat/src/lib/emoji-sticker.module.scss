@@ -1,0 +1,629 @@
+/*
+ * Bảng emoji / nhãn dán, tin nhãn dán và hàng gợi ý nhãn dán của chat nội bộ.
+ * Máy tính: bảng nổi neo trên ô soạn. Cửa sổ hẹp (<= 520px: điện thoại, trợ lý máy tính): bảng trượt từ đáy, không bao giờ tràn ngang.
+ */
+$accent: var(--ep-accent, var(--ept-accent, #ffc90a));
+$accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 16%, transparent);
+$accent-strong: var(--ept-accent-strong, #d9ab00);
+$text: var(--ep-text, #18181b);
+$muted: var(--ept-neutral-500, #64748b);
+$border: var(--ept-neutral-200, #e5e7eb);
+$subtle: var(--ept-neutral-100, #f6f7f9);
+$surface: #ffffff;
+
+@mixin hover-scrollbar {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
+  &::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: transparent;
+  }
+
+  &:hover {
+    scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
+
+    &::-webkit-scrollbar-thumb {
+      background: var(--ept-neutral-300, #cbd5e1);
+    }
+  }
+}
+
+/* ------------------------------ Khung bảng chọn ------------------------------ */
+
+.picker {
+  z-index: 8;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid $border;
+  background: $surface;
+  box-shadow: 0 16px 40px rgb(15 23 42 / 18%);
+  color: $text;
+}
+
+.pickerPopover {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% - 4px);
+  width: min(360px, calc(100% - 16px));
+  height: min(400px, 62vh);
+  border-radius: 12px;
+}
+
+.sheetLayer {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sheetBackdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(15 23 42 / 32%);
+  pointer-events: auto;
+}
+
+.pickerSheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: min(72vh, 480px);
+  padding-bottom: env(safe-area-inset-bottom, 0);
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+  pointer-events: auto;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: sheetUp 0.18s ease-out;
+  }
+}
+
+@keyframes sheetUp {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.mainTabs {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid $border;
+}
+
+.mainTab {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: $muted;
+  font: inherit;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background: $subtle;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.mainTabOn {
+  border-bottom-color: $accent-strong;
+  color: $text;
+}
+
+.tabBody {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* --------------------------- Ô tìm kiếm, màu da, thanh nhóm --------------------------- */
+
+.searchRow {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 4px;
+}
+
+.searchBox {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid $border;
+  border-radius: 9999px;
+  background: $subtle;
+  color: $muted;
+
+  &:focus-within {
+    border-color: $accent-strong;
+    background: $surface;
+  }
+}
+
+.searchInput {
+  min-width: 0;
+  height: 32px;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: $text;
+  font: inherit;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
+  outline: none;
+
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
+.searchClear,
+.infoButton,
+.toneButton {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: $muted;
+  cursor: pointer;
+  place-items: center;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--ept-neutral-200, #e5e7eb);
+    color: $text;
+  }
+}
+
+.searchClear {
+  width: 22px;
+  height: 22px;
+}
+
+.infoButtonOn {
+  background: $accent-soft;
+  color: $text;
+}
+
+.toneButton {
+  width: 32px;
+  height: 32px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.toneWrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.toneList {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  padding: 4px;
+  border: 1px solid $border;
+  border-radius: 10px;
+  background: $surface;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 16%);
+  gap: 2px;
+}
+
+.toneOption {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  place-items: center;
+
+  &:hover,
+  &:focus-visible {
+    background: $subtle;
+  }
+}
+
+.toneOptionOn {
+  background: $accent-soft;
+}
+
+.credit {
+  margin: 0;
+  padding: 4px 12px 0;
+  color: $muted;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
+}
+
+.groupTabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px 8px 4px;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f3f6);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.groupTab {
+  display: inline-grid;
+  min-width: 34px;
+  height: 32px;
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: $muted;
+  cursor: pointer;
+  place-items: center;
+
+  &:hover {
+    background: $subtle;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.groupTabOn {
+  border-bottom-color: $accent-strong;
+  color: $text;
+}
+
+.packIcon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+/* ------------------------------ Lưới emoji (ảo hoá) ------------------------------ */
+
+.viewport {
+  @include hover-scrollbar;
+
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overscroll-behavior: contain;
+}
+
+.virtual {
+  position: relative;
+  width: 100%;
+}
+
+.sectionHeader {
+  position: absolute;
+  right: 0;
+  left: 0;
+  overflow: hidden;
+  padding: 8px 12px 0;
+  color: $muted;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emojiRow {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: grid;
+  padding: 0 6px;
+  grid-template-columns: repeat(var(--cols, 8), 1fr);
+}
+
+.emojiCell {
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--ept-neutral-100, #f1f5f9);
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.note {
+  margin: 0;
+  padding: 24px 16px;
+  color: $muted;
+  font-size: calc(var(--fs-small, 13px));
+  text-align: center;
+}
+
+.sectionTitle {
+  margin: 0;
+  padding: 8px 12px 0;
+  color: $muted;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
+  font-weight: 600;
+}
+
+/* ----------------------------- Lưới nhãn dán trong bảng ----------------------------- */
+
+.stickerGrid {
+  display: grid;
+  padding: 6px 8px 10px;
+  gap: 4px;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+}
+
+.stickerCell {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  place-items: center;
+
+  &:hover .starButton,
+  &:focus-within .starButton {
+    opacity: 1;
+  }
+}
+
+.stickerButton {
+  display: grid;
+  width: 100%;
+  padding: 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  place-items: center;
+
+  &:hover,
+  &:focus-visible {
+    background: $subtle;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.starButton {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 85%);
+  color: $muted;
+  cursor: pointer;
+  opacity: 0;
+  place-items: center;
+
+  &:focus-visible {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    opacity: 0.75;
+  }
+}
+
+.starButtonOn {
+  color: $accent-strong;
+  opacity: 1;
+
+  svg {
+    fill: currentcolor;
+  }
+}
+
+/* --------------------------------- Một nhãn dán --------------------------------- */
+
+.lottie {
+  display: inline-block;
+  position: relative;
+  flex-shrink: 0;
+  container-type: size;
+  line-height: 0;
+  user-select: none;
+
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+.lottieFallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  font-size: 66cqmin;
+  line-height: 1;
+  place-items: center;
+}
+
+/* ------------------------------- Tin nhãn dán trong luồng ------------------------------- */
+
+.stickerBubble.stickerBubble {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  white-space: normal;
+}
+
+.stickerMessage {
+  --sticker-size: 150px;
+
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+
+  @media (max-width: 520px) {
+    --sticker-size: 120px;
+  }
+}
+
+.stickerMessageMine {
+  align-items: flex-end;
+}
+
+.stickerFrame {
+  width: var(--sticker-size);
+  height: var(--sticker-size);
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.stickerTime {
+  padding: 0 4px;
+  color: $muted;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
+}
+
+/* ---------------------- Gợi ý nhãn dán và gõ `:tên` ở ô soạn ---------------------- */
+
+.suggestBar {
+  position: absolute;
+  z-index: 8;
+  right: 8px;
+  bottom: calc(100% - 4px);
+  left: 8px;
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  overflow: auto hidden;
+  border: 1px solid $border;
+  border-radius: 12px;
+  background: $surface;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+  scrollbar-width: thin;
+}
+
+.suggestCell {
+  display: grid;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  place-items: center;
+
+  &:hover,
+  &:focus-visible {
+    background: $subtle;
+  }
+}
+
+.shortcodeList {
+  @include hover-scrollbar;
+
+  position: absolute;
+  z-index: 8;
+  right: 8px;
+  bottom: calc(100% - 4px);
+  left: 8px;
+  max-height: 232px;
+  padding: 4px;
+  border: 1px solid $border;
+  border-radius: 12px;
+  background: $surface;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+}
+
+.shortcodeOption {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  small {
+    overflow: hidden;
+    color: $muted;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.shortcodeOptionOn {
+  background: $accent-soft;
+}
+
+.shortcodeChar {
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  font-size: 20px;
+  line-height: 1;
+}
