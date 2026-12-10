@@ -18,6 +18,7 @@ import { UsageOverviewService } from './tenant-usage-overview.js';
 import { TenantCoreAccess } from './tenant-core-access.js';
 import { DesktopDevicesController } from './desktop-devices.controller.js';
 import { DesktopDevicesService } from './desktop-devices.js';
+import { TurnstileService } from './turnstile.service.js';
 
 function platformPool(name: string, max: number) {
   return createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
@@ -36,6 +37,10 @@ function platformPool(name: string, max: number) {
     DesktopDevicesController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
+    // Cloudflare Turnstile ở form đăng nhập, cấu hình bằng biến TURNSTILE_* (docs/turnstile.md).
+    provide: TurnstileService,
+    useFactory: () => new TurnstileService(),
+  }, {
     // Trợ lý máy tính: thiết bị đã liên kết (bảng riêng, không đụng phiên của web/mobile).
     provide: DesktopDevicesService,
     useFactory: () => new DesktopDevicesService(createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {

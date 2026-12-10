@@ -247,6 +247,20 @@
   margin-top: 2px;
 }
 
+/* Ô Turnstile và nút gửi chung một ô lưới: lúc ô xác minh ẩn (thường gặp) không đẩy nút xuống thêm một khoảng `gap`. */
+.actions {
+  display: grid;
+}
+
+.captcha {
+  display: flex;
+  justify-content: center;
+}
+
+.captcha iframe {
+  margin-bottom: 12px;
+}
+
 .submit {
   display: inline-flex;
   width: 100%;

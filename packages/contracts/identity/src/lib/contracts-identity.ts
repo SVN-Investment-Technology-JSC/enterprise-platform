@@ -32,6 +32,40 @@ export interface LoginRequest {
   readonly email: string;
   readonly password: string;
   readonly portal: LoginPortal;
+  /** Mã Cloudflare Turnstile do trang đăng nhập web lấy. App và tích hợp chưa gắn Turnstile thì bỏ trống. */
+  readonly captchaToken?: string;
+}
+
+/** Cấu hình công khai trang đăng nhập cần biết trước khi vẽ form (máy chủ web đọc ở mỗi lần mở trang). */
+export const LOGIN_OPTIONS_ENDPOINT = '/api/auth/v1/login-options';
+
+/** `action` của ô Turnstile ở form đăng nhập; API chỉ nhận mã có đúng action này. */
+export const LOGIN_CAPTCHA_ACTION = 'login';
+
+export interface LoginCaptchaOptions {
+  readonly provider: 'turnstile';
+  readonly siteKey: string;
+  readonly action: string;
+}
+
+export interface LoginOptionsResponse {
+  /** `null`: nền tảng chưa bật Turnstile, form đăng nhập không hiện ô xác minh. */
+  readonly captcha: LoginCaptchaOptions | null;
+}
+
+/** Đọc phản hồi `LOGIN_OPTIONS_ENDPOINT`; sai hình dạng thì coi như chưa bật. */
+export function parseLoginOptionsResponse(value: unknown): LoginOptionsResponse {
+  const captcha = (value as { captcha?: unknown } | null)?.captcha as Partial<LoginCaptchaOptions> | null | undefined;
+  if (
+    !captcha ||
+    captcha.provider !== 'turnstile' ||
+    typeof captcha.siteKey !== 'string' ||
+    !captcha.siteKey ||
+    typeof captcha.action !== 'string' ||
+    !captcha.action
+  )
+    return { captcha: null };
+  return { captcha: { provider: 'turnstile', siteKey: captcha.siteKey, action: captcha.action } };
 }
 
 export interface LoginResponse {

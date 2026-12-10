@@ -170,6 +170,12 @@ services:
       AUTH_COOKIE_SECURE: 'true'
       AUTH_PRIVATE_KEY: ${AUTH_PRIVATE_KEY:?}
       AUTH_PUBLIC_KEY: ${AUTH_PUBLIC_KEY:?}
+      # Cloudflare Turnstile ở form đăng nhập (docs/turnstile.md). Thiếu site key hoặc secret là tắt. Mặc định chạy thử (kiểm mã,
+      # ghi log, không chặn); chỉ đặt TURNSTILE_ENFORCE=true khi app mobile và tích hợp đăng nhập bằng mật khẩu đã gửi kèm mã.
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_EXPECTED_HOSTNAMES: ${TURNSTILE_EXPECTED_HOSTNAMES:-}
+      TURNSTILE_ENFORCE: ${TURNSTILE_ENFORCE:-false}
       # Thông báo đẩy của chat (báo tin cả khi đã đóng tab ERP). Không bắt buộc: bỏ trống thì mỗi công ty tự sinh cặp
       # khoá VAPID lưu trong DB. Đặt thì dùng chung cho mọi công ty, cùng một cặp với worker.
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}

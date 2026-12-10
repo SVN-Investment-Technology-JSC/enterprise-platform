@@ -90,6 +90,78 @@ describe('PlatformIdentityController rate limiting', () => {
   });
 });
 
+describe('PlatformIdentityController Turnstile', () => {
+  const enforced = {
+    siteKey: 'site-key',
+    secretKey: 'secret-key',
+    expectedHostnames: ['erp.svndts.com'],
+    enforce: true,
+    testKeys: false,
+  };
+
+  it('login-options: chưa bật thì không có captcha; bật thì trả site key và action của form đăng nhập', async () => {
+    const { TurnstileService } = await import('./turnstile.service.js');
+    const identity = {} as PlatformIdentityService;
+    expect(new PlatformIdentityController(identity).loginOptions()).toEqual({ captcha: null });
+    const service = new TurnstileService({ config: enforced }, jest.fn() as unknown as typeof fetch);
+    expect(new PlatformIdentityController(identity, undefined, service).loginOptions()).toEqual({
+      captcha: { provider: 'turnstile', siteKey: 'site-key', action: 'login' },
+    });
+  });
+
+  it('Nest tiêm TurnstileService của module vào controller, không rơi về bản tắt mặc định', async () => {
+    const { Test } = await import('@nestjs/testing');
+    const { PlatformIdentityService } = await import('./platform-identity.service.js');
+    const { TurnstileService } = await import('./turnstile.service.js');
+    const moduleRef = await Test.createTestingModule({
+      controllers: [PlatformIdentityController],
+      providers: [
+        { provide: PlatformIdentityService, useValue: {} },
+        { provide: TurnstileService, useFactory: () => new TurnstileService({ config: enforced }, jest.fn() as unknown as typeof fetch) },
+      ],
+    }).compile();
+    expect(moduleRef.get(PlatformIdentityController).loginOptions()).toEqual({
+      captcha: { provider: 'turnstile', siteKey: 'site-key', action: 'login' },
+    });
+    await moduleRef.close();
+  });
+
+  it('bắt buộc mà thiếu mã: chặn 403 trước khi kiểm mật khẩu, chỉ tính lỗi theo IP (không khoá email)', async () => {
+    const { ForbiddenException } = await import('@nestjs/common');
+    const { AuthRateLimiter } = await import('./auth-rate-limiter.js');
+    const { TurnstileService } = await import('./turnstile.service.js');
+    const limiter = new AuthRateLimiter({
+      enabled: true,
+      emailRule: { max: 1, windowMs: 60_000 },
+      ipRule: { max: 50, windowMs: 60_000 },
+      maxKeys: 100,
+    });
+    const recordFailure = jest.spyOn(limiter, 'recordFailure');
+    const login = jest.fn().mockResolvedValue({ principal: { kind: 'tenant-user' }, accessToken: 'a', refreshToken: 'r', csrfToken: 'c' });
+    const fetcher = jest.fn();
+    const controller = new PlatformIdentityController(
+      { login } as unknown as PlatformIdentityService,
+      limiter,
+      new TurnstileService({ config: enforced }, fetcher as unknown as typeof fetch),
+    );
+    const response = { cookie: jest.fn() } as unknown as Response;
+    const req = { ip: '10.0.0.9', headers: { 'user-agent': 'okhttp/4' } } as never;
+    const input = { email: 'victim@x.com', password: 'secret', portal: 'tenant' } as LoginRequest;
+
+    const error = await controller.login(input, response, req).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as InstanceType<typeof ForbiddenException>).getResponse()).toMatchObject({ code: 'CAPTCHA_REQUIRED' });
+    expect(login).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(recordFailure).toHaveBeenCalledWith('login', '10.0.0.9');
+
+    // Email chưa bị tính lần sai nào: có mã hợp lệ là đăng nhập được ngay (ngưỡng email ở đây chỉ là 1).
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true, hostname: 'erp.svndts.com', action: 'login' }) });
+    await expect(controller.login({ ...input, captchaToken: 'token' }, response, req)).resolves.toMatchObject({ redirectTo: '/dashboard' });
+    expect(login).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('PlatformIdentityController change password', () => {
   const principal = {
     kind: 'tenant-user',
