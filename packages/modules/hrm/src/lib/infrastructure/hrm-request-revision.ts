@@ -11,7 +11,7 @@ import { assertCorrectionPunches } from './hrm-correction-input.js';
 import { assessLeave } from './hrm-leave-operations.js';
 import { prepareOvertime, type OtCreateInput } from './hrm-overtime.js';
 import { assertNoRequestOverlap, employeeShiftWindowOf } from './hrm-request-overlap.js';
-import { assertRequestWithinMonth, requestDateRange } from './hrm-request-month.js';
+import { requestDateRange } from './hrm-request-month.js';
 import { assertQuotaOnCreate } from './hrm-request-quota.js';
 import { descriptionColumn, pickDescription, resolveReasonInput } from './hrm-request-reason-input.js';
 import type { RequestReasonKind } from './hrm-request-reason.js';
@@ -26,7 +26,7 @@ import { requireDate, requireText, requireUuid } from './hrm-validation.js';
  *  - người duyệt tự sửa đơn khi thông tin sai ("Chỉnh sửa" ở màn Chi tiết đơn);
  *  - người nộp sửa rồi gửi lại đơn bị trả lại.
  * Mọi giá trị mới được kiểm tra lại bằng đúng các hàm kiểm tra khi tạo đơn của từng loại (thời gian theo ca, trùng đơn,
- * quỹ phép, giới hạn OT, tháng đã chốt / kỳ công đã khoá, đơn không qua hai tháng, hạn mức tháng, quy tắc thời gian),
+ * quỹ phép, giới hạn OT, tháng đã chốt / kỳ công đã khoá (cả khoảng ngày, đơn được vắt nhiều tháng), hạn mức tháng, quy tắc thời gian),
  * chỉ bỏ qua chính đơn này khi so trùng và khi cộng phần quỹ đang giữ chỗ. Trường không gửi lên giữ giá trị cũ.
  * Không đổi `revision` của đơn: liên kết quy trình và kết quả duyệt vẫn khớp đơn này.
  */
@@ -633,7 +633,6 @@ async function assertSubmissionRules(
   after: Record<string, unknown>,
   postApproval = false,
 ): Promise<void> {
-  assertRequestWithinMonth(kind, after);
   if (postApproval) return;
   await assertQuotaOnCreate(db, tenantId, kind, after);
   const range = requestDateRange(kind, after);

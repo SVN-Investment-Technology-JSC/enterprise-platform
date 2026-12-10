@@ -418,13 +418,13 @@ integration('Duyệt đơn nhanh: chốt chặn lúc nộp và lúc duyệt củ
     });
 
     if (spec.label === 'nghỉ phép' || spec.label === 'công tác')
-      it('đơn kéo dài qua hai tháng bị chặn 422, không tạo đơn', async () => {
+      it('đơn kéo dài qua hai tháng tạo được trong MỘT đơn (không còn bắt tách theo tháng)', async () => {
         const before = await countRows(spec);
-        await expect(spec.create('2026-12-28', { toAt: '2027-01-03T17:00' })).rejects.toMatchObject({
-          status: 422,
-          response: { code: 'REQUEST_CROSSES_MONTH' },
-        });
-        expect(await countRows(spec)).toBe(before);
+        // Mỗi loại một khoảng riêng để hai đơn vắt tháng của cùng nhân viên không chồng nhau.
+        const [from, to] = spec.label === 'nghỉ phép' ? ['2026-12-28', '2027-01-03'] : ['2031-03-29', '2031-04-02'];
+        const created = await spec.create(from, { toAt: `${to}T17:00` });
+        expect(created).toBeDefined();
+        expect(await countRows(spec)).toBe(before + 1);
       });
 
     if (spec.hasReason)

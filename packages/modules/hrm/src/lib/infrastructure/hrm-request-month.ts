@@ -1,7 +1,4 @@
-import { UnprocessableEntityException } from '@nestjs/common';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
-
-export const REQUEST_CROSSES_MONTH = 'REQUEST_CROSSES_MONTH';
 
 const TIME_ZONE = 'Asia/Ho_Chi_Minh';
 
@@ -18,6 +15,9 @@ function dayOf(value: unknown, isTimestamp: boolean): string | null {
 }
 
 /**
+ * Đơn có thể kéo dài qua nhiều tháng (không còn bắt tách theo tháng): kỳ công/kỳ lương đã chốt được kiểm trên CẢ khoảng ngày
+ * (`assertOpenRange`), bảng công và lương tính theo từng ngày nên đơn vắt tháng tự chia đúng về từng tháng.
+ *
  * Khoảng ngày mà đơn nói đến (theo ngày ghi trên đơn, không theo ngày tạo); null khi đơn không gắn với ngày nào
  * (đơn sửa hồ sơ, đơn tùy chỉnh không có thời gian).
  */
@@ -47,16 +47,4 @@ export function requestDateRange(kind: HrmRequestKind, row: Record<string, unkno
   }
   if (!from || !to) return null;
   return to < from ? { from: to, to: from } : { from, to };
-}
-
-const display = (iso: string) => iso.split('-').reverse().join('/');
-
-/** Mọi đơn chỉ nằm trong một tháng; đơn kéo dài qua hai tháng phải tách thành từng đơn theo tháng. */
-export function assertRequestWithinMonth(kind: HrmRequestKind, row: Record<string, unknown>): void {
-  const range = requestDateRange(kind, row);
-  if (!range || range.from.slice(0, 7) === range.to.slice(0, 7)) return;
-  throw new UnprocessableEntityException({
-    code: REQUEST_CROSSES_MONTH,
-    message: `Đơn không được kéo dài qua hai tháng (từ ${display(range.from)} đến ${display(range.to)}); hãy tách thành từng đơn theo tháng.`,
-  });
 }
