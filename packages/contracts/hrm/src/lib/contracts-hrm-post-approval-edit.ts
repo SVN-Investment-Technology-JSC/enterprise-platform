@@ -133,6 +133,7 @@ const UNSUPPORTED: Readonly<Record<string, string>> = {
   profile_correction:
     'Đơn đính chính hồ sơ đã ghi thẳng vào hồ sơ nhân viên; hãy sửa hồ sơ nhân viên hoặc tạo đơn đính chính mới.',
   custom: 'Đơn tuỳ chỉnh có biểu mẫu riêng theo từng loại đơn nên chưa sửa sau duyệt được.',
+  absence: 'Đơn vắng mặt chưa sửa sau duyệt được; hãy hủy phê duyệt rồi tạo đơn mới với khoảng giờ đúng.',
 };
 
 export function isPostApprovalEditKind(kind: string): kind is HrmPostApprovalEditKind {

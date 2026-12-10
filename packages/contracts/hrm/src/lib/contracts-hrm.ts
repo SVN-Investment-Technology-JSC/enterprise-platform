@@ -852,6 +852,7 @@ export type HrmRequestReasonKind =
   | 'BUSINESS_TRIP'
   | 'ATTENDANCE_CORRECTION'
   | 'SHIFT_CHANGE'
+  | 'ABSENCE'
   // Mã của loại đơn do quản trị tạo (engine GENERIC): lý do của loại đó dùng mã loại làm `kind`.
   | (string & Record<never, never>);
 
@@ -868,8 +869,16 @@ export interface HrmRequestReason {
   readonly name: string;
   /** Diễn giải cho người chọn lý do (hiện cạnh lý do trong danh sách chọn), KHÔNG phải mô tả của đơn. */
   readonly description: string | null;
-  /** Có lương / không lương. Chỉ có ý nghĩa với làm thêm giờ (OT không lương không sinh công và tiền); loại khác luôn true. */
+  /**
+   * Có lương / không lương. Có ý nghĩa với làm thêm giờ (OT không lương không sinh công và tiền) và vắng mặt (khoảng vắng có được
+   * trả lương không); loại khác luôn true.
+   */
   readonly paid: boolean;
+  /**
+   * Tính công (chỉ đơn vắng mặt): khoảng vắng vẫn được tính là đã làm việc (đi việc công ty). Tính công kéo theo `paid = true`.
+   * Loại đơn khác luôn false.
+   */
+  readonly countsAsWork?: boolean;
   /** true: người làm đơn bắt buộc nhập mô tả khi chọn lý do này (ví dụ lý do "Khác"). */
   readonly requiresDescription: boolean;
   /**
@@ -888,7 +897,7 @@ export interface HrmRequestReason {
 /**
  * Body của POST và PATCH /request-reasons.
  * POST bắt buộc `kind` và `name`; PATCH chỉ gửi trường cần đổi, KHÔNG đổi được `kind` và `code`.
- * `paid` chỉ nhận giá trị false với làm thêm giờ; loại khác bị ép true.
+ * `paid` chỉ nhận giá trị false với làm thêm giờ và vắng mặt; loại khác bị ép true. `countsAsWork` chỉ có với vắng mặt (true kéo theo paid = true).
  */
 export interface SaveRequestReasonRequest {
   readonly kind?: HrmRequestReasonKind;
@@ -897,6 +906,8 @@ export interface SaveRequestReasonRequest {
   readonly name?: string;
   readonly description?: string | null;
   readonly paid?: boolean;
+  /** Tính công (chỉ lý do của đơn vắng mặt). */
+  readonly countsAsWork?: boolean;
   readonly requiresDescription?: boolean;
   /** Hệ số tăng ca (1 đến 10) của lý do OT; null để bỏ hệ số riêng và theo chính sách OT. */
   readonly rateMultiplier?: number | null;
@@ -920,6 +931,8 @@ export type HrmRequestEngine =
   | 'ATTENDANCE_CORRECTION'
   | 'ADVANCE'
   | 'PROFILE_CORRECTION'
+  /** Đơn vắng mặt một khoảng giờ trong ca: có phép theo lý do, tính công hoặc không, có lương hoặc không. */
+  | 'ABSENCE'
   | 'GENERIC';
 
 /**
@@ -2315,6 +2328,8 @@ export type HrmRequestKind =
   | 'correction'
   | 'advance'
   | 'profile_correction'
+  /** Đơn vắng mặt một khoảng giờ trong ca (bảng `absence_requests`). */
+  | 'absence'
   /** Đơn của loại do quản trị tạo (engine GENERIC); loại cụ thể là `subTypeCode` = mã loại. */
   | 'custom';
 
@@ -3138,6 +3153,58 @@ export type HrmBoardDayStatus =
   | 'NO_SCHEDULE' // chưa có lịch làm việc
   | 'FUTURE'; // chưa tới ngày
 
+// ----------------------------------------------------------------------------
+// Đơn vắng mặt (kind 'absence')
+// ----------------------------------------------------------------------------
+// Người lao động vắng mặt MỘT khoảng giờ trong ca của một ngày. Mỗi đơn một đoạn [fromAt, toAt) trong ngày `workDate`
+// (nhiều đoạn trong ngày = nhiều đơn). Lý do chọn từ danh mục (kind ABSENCE) có hai cờ `paid` và `countsAsWork`;
+// đơn lưu bản chụp hai cờ lúc tạo. Đơn ĐÃ DUYỆT mới ảnh hưởng tính công.
+
+export type HrmAbsenceStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+
+export interface HrmAbsenceRequest extends HrmRequestReasonView, HrmRequestOnBehalfView {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly employeeId: string;
+  /** Ngày vắng (YYYY-MM-DD, theo múi giờ chính sách chấm công). */
+  readonly workDate: string;
+  /** Đầu và cuối đoạn vắng (ISO). */
+  readonly fromAt: string;
+  readonly toAt: string;
+  /** Độ dài đoạn vắng theo đồng hồ (phút). Phút tính công được tính lại theo ca khi tính bảng công. */
+  readonly durationMinutes: number;
+  /** Có lương (bản chụp lý do lúc tạo đơn). */
+  readonly paid: boolean;
+  /** Tính công (bản chụp lý do lúc tạo đơn); true kéo theo paid = true. */
+  readonly countsAsWork: boolean;
+  readonly status: HrmAbsenceStatus;
+  readonly workflowInstanceId?: string | null;
+  readonly procedureInstanceId?: string | null;
+  readonly currentStepName?: string | null;
+  readonly currentAssigneeName?: string | null;
+  readonly workflowStatus?: string | null;
+  readonly approvedBy?: string | null;
+  readonly approvedAt?: string | null;
+  readonly rejectionReason?: string | null;
+  readonly appliedAt?: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/**
+ * POST /v1/absence-requests. Đoạn vắng phải nằm trong một ngày và trong khoảng ca làm việc của ngày đó (đã trừ giờ nghỉ trưa
+ * nếu đoạn nằm trọn trong giờ nghỉ thì bị từ chối); không được trùng đơn vắng mặt, nghỉ, công tác khác cùng khoảng giờ.
+ */
+export interface CreateAbsenceRequestPayload extends RequestReasonInput {
+  /** Bỏ trống = chính người gọi; khác người gọi = tạo đơn hộ (cần quyền và `onBehalfReason`). */
+  readonly employeeId?: string;
+  /** Đầu và cuối đoạn vắng (ISO có múi giờ), cùng một ngày theo múi giờ chính sách chấm công. */
+  readonly fromAt: string;
+  readonly toAt: string;
+  /** Lý do tạo hộ (bắt buộc khi tạo hộ). */
+  readonly onBehalfReason?: string;
+}
+
 export interface HrmBoardLeaveInfo {
   readonly requestId: string;
   readonly reasonName: string | null;
@@ -3151,7 +3218,7 @@ export interface HrmBoardLeaveInfo {
 
 /** Đơn tác động tới một ngày công (truy vết từ ô công về đơn gốc). */
 export interface HrmDaySource {
-  readonly kind: 'LEAVE' | 'OT' | 'TRIP' | 'CORRECTION' | 'SHIFT_CHANGE';
+  readonly kind: 'LEAVE' | 'OT' | 'TRIP' | 'CORRECTION' | 'SHIFT_CHANGE' | 'ABSENCE';
   readonly id: string;
   /** Số phút đơn đóng góp cho ngày (nghỉ: phút hưởng lương; làm thêm giờ: phút đã duyệt); null nếu không có. */
   readonly minutes: number | null;
@@ -3161,7 +3228,7 @@ export interface HrmDaySource {
 
 /** Một đơn từ có dính tới ngày công (mọi trạng thái, không chỉ đơn đã duyệt). */
 export interface HrmDayRequest {
-  readonly kind: 'LEAVE' | 'OT' | 'TRIP' | 'CORRECTION' | 'SHIFT_CHANGE' | 'CUSTOM';
+  readonly kind: 'LEAVE' | 'OT' | 'TRIP' | 'CORRECTION' | 'SHIFT_CHANGE' | 'CUSTOM' | 'ABSENCE';
   readonly id: string;
   readonly status: 'APPROVED' | 'PENDING' | 'REJECTED';
   /** Tên lý do nghỉ, điểm đến công tác, tên loại đơn tuỳ chỉnh... nếu có. */
@@ -3187,6 +3254,21 @@ export interface HrmDayRequest {
   readonly remote?: boolean;
 }
 
+/**
+ * Vắng mặt trong ngày công (đơn vắng mặt đã duyệt), phút làm việc trong ca. Chỉ có khi ngày có đơn vắng mặt đã duyệt;
+ * `unauthorizedMinutes` luôn suy ra từ đi trễ + về sớm (xem HrmBoardDay.absence).
+ */
+export interface HrmBoardAbsence {
+  /** Tính công (có lương). */
+  readonly workMinutes: number;
+  /** Không tính công, có lương. */
+  readonly paidMinutes: number;
+  /** Không tính công, không lương. */
+  readonly unpaidMinutes: number;
+  /** Tổng vắng có phép = ba nhóm trên. */
+  readonly authorizedMinutes: number;
+}
+
 export interface HrmBoardDay {
   readonly date: string;
   readonly kind: HrmBoardDayKind;
@@ -3210,6 +3292,11 @@ export interface HrmBoardDay {
   readonly workdayUnits: number;
   readonly lateMinutes: number;
   readonly earlyLeaveMinutes: number;
+  /**
+   * Vắng mặt có phép theo đơn vắng mặt đã duyệt; thiếu khi ngày không có đơn. `lateMinutes` / `earlyLeaveMinutes` đã tính từ giờ
+   * kết thúc / bắt đầu của đơn phủ liền đầu / cuối ca. Vắng mặt KHÔNG phép của ngày = `lateMinutes + earlyLeaveMinutes`.
+   */
+  readonly absence?: HrmBoardAbsence;
   readonly otMinutes: number;
   /** Mã bất thường: MISSING_CHECK_IN, MISSING_CHECK_OUT, NO_SHIFT, ... (xem calculateAttendance). */
   readonly anomalies: readonly string[];
@@ -3245,6 +3332,13 @@ export interface HrmBoardTotals {
   readonly otMinutes: number;
   readonly lateDays: number;
   readonly earlyLeaveDays: number;
+  /** Vắng có phép trong kỳ (phút): tính công / không tính công có lương / không tính công không lương / tổng; thiếu = 0. */
+  readonly absenceWorkMinutes?: number;
+  readonly absencePaidMinutes?: number;
+  readonly absenceUnpaidMinutes?: number;
+  readonly absenceAuthorizedMinutes?: number;
+  /** Vắng không phép (phút) = tổng đi trễ + về sớm không được đơn vắng mặt phủ. */
+  readonly absenceUnauthorizedMinutes?: number;
   readonly abnormalDays: number;
   /** Ngày làm việc đã qua nhưng chưa có ca: chưa phải lỗi chấm công nhưng vẫn chặn chốt công. */
   readonly unscheduledDays?: number;

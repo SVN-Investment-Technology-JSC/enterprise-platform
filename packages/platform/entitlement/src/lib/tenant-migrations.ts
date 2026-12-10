@@ -709,6 +709,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0105-hrm-request-comment-edited',
       path: 'tenant/hrm/0105-hrm-request-comment-edited.sql',
     },
+    {
+      version: '0106-hrm-absence-requests',
+      path: 'tenant/hrm/0106-hrm-absence-requests.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },
