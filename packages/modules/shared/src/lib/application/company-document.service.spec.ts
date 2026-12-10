@@ -120,7 +120,13 @@ function fakeStore(usage: StorageModuleUsage[] = [], options: { openRoots?: bool
     return keys;
   };
 
+  const adminLogs: { userId: string; action: string; entityType: string; entityId?: string; summary: string; details?: Record<string, unknown> }[] = [];
   const store: SharedStore = {
+    adminLog: {
+      record: async (_tenant, userId, entry) => {
+        adminLogs.push({ userId, ...entry });
+      },
+    },
     diagnostics: { schemaStatus: async () => ({ schemaExists: true, tablesReady: true }) },
     folders: {
       list: async () => [...folders.values()].filter((folder) => folder.isActive),
@@ -131,6 +137,7 @@ function fakeStore(usage: StorageModuleUsage[] = [], options: { openRoots?: bool
           name: folder.name,
           createdBy: folder.createdBy,
           isActive: folder.isActive,
+          ...(folder.systemModule ? { systemModule: folder.systemModule } : {}),
         })),
       find: async (_tenant, folderId) => folders.get(folderId),
       systemRoot: async (_tenant, module) =>
@@ -552,7 +559,7 @@ function fakeStore(usage: StorageModuleUsage[] = [], options: { openRoots?: bool
       log: async () => undefined,
     },
   };
-  return { store, folders, documents, versions, shares, people, locations };
+  return { store, folders, documents, versions, shares, people, locations, adminLogs };
 }
 
 /** Sơ đồ tổ chức giả: sửa trực tiếp `nodes`, `assignments`, `degraded` trong từng ca. */
@@ -1625,6 +1632,35 @@ describe('FilingService – lưu hồ sơ của phân hệ khác', () => {
     expect(folder.docNumber).toBe('HS-2026-0001');
   });
 
+  it('VT-05: tài liệu Mật trong thư mục hệ thống không hiện cho quản trị kho thiếu quyền xem mật; quản trị tenant, quyền xem mật, người tạo thì thấy', async () => {
+    const { filings, service, documents } = filingSetup();
+    const secret = await filings.createDocument(TENANT, { ...request, name: 'Công văn mật', confidentiality: 'confidential' });
+    const normal = await filings.createDocument(TENANT, { ...request, name: 'Công văn thường' });
+    expect(documents.get(secret.documentId)?.confidentiality).toBe('confidential');
+    const folderId = secret.folderId;
+    const listed = async (viewer: SharedActor) => (await service.list(viewer, { folderId })).map((item) => item.id);
+    // Quản trị kho (shared.manage) không có shared.document.confidential: chỉ thấy tài liệu thường.
+    expect(await listed(keeper)).toEqual([normal.documentId]);
+    await expect(service.detail(keeper, secret.documentId)).rejects.toBeInstanceOf(SharedDocumentNotFoundError);
+    // Có quyền xem mật hoặc là quản trị tenant: thấy cả hai.
+    expect((await listed({ ...keeper, canReadConfidential: true })).sort()).toEqual([secret.documentId, normal.documentId].sort());
+    expect((await listed(admin)).sort()).toEqual([secret.documentId, normal.documentId].sort());
+    // Người tạo qua Văn thư là user-clerk: thấy tài liệu mình tạo.
+    expect((await listed({ ...keeper, userId: 'user-clerk' })).sort()).toEqual([secret.documentId, normal.documentId].sort());
+  });
+
+  it('VT-05: Thùng rác của quản trị kho cũng không lộ tài liệu Mật của thư mục hệ thống', async () => {
+    const { filings, service } = filingSetup();
+    const secret = await filings.createDocument(TENANT, { ...request, name: 'Công văn mật', confidentiality: 'confidential' });
+    const normal = await filings.createDocument(TENANT, { ...request, name: 'Công văn thường' });
+    await filings.trashDocument(TENANT, 'correspondence', secret.documentId, 'user-clerk');
+    await filings.trashDocument(TENANT, 'correspondence', normal.documentId, 'user-clerk');
+    expect((await service.trash(keeper)).map((item) => item.id)).toEqual([normal.documentId]);
+    expect((await service.trash({ ...keeper, canReadConfidential: true })).map((item) => item.id).sort()).toEqual(
+      [secret.documentId, normal.documentId].sort(),
+    );
+  });
+
   it('thư mục gốc của phân hệ không xoá, không chuyển được', async () => {
     const { filings, service, folders } = filingSetup();
     await filings.createDocument(TENANT, request);
@@ -1751,5 +1787,48 @@ describe('CompanyDocumentService – kho lưu trữ ngoài', () => {
     expect(filed.uploadUrl).toMatch(/files\/put:/);
     expect((await context.store.documents.storageRefOf(TENANT, filed.versionId))?.location).toBe('external');
     expect(context.ensureCapacity).not.toHaveBeenCalled();
+  });
+});
+
+describe('Nhật ký quản trị của Tài liệu chung (TL-04)', () => {
+  it('ghi tạo, đổi tên, chuyển, xoá thư mục, chia sẻ thư mục và đổi độ mật tài liệu', async () => {
+    const { service, sharing, adminLogs } = setup();
+    const root = await service.createFolder(admin, { name: '3. HỢP ĐỒNG' });
+    const other = await service.createFolder(admin, { name: 'Lưu trữ' });
+    expect(adminLogs.at(-1)).toMatchObject({ userId: 'user-admin', action: 'folder.create', entityType: 'folder', entityId: other.id });
+    await service.updateFolder(admin, other.id, { name: 'Lưu trữ 2026' });
+    expect(adminLogs.at(-1)).toMatchObject({ action: 'folder.rename', details: { before: { name: 'Lưu trữ' }, after: { name: 'Lưu trữ 2026' } } });
+    await service.updateFolder(admin, other.id, { parentId: root.id });
+    expect(adminLogs.at(-1)).toMatchObject({ action: 'folder.move' });
+    // Sửa ghi chú không đổi tên hay chỗ: không ghi.
+    const count = adminLogs.length;
+    await service.updateFolder(admin, other.id, { note: 'Ghi chú' });
+    expect(adminLogs).toHaveLength(count);
+
+    await sharing.updateSharing(admin, root.id, { shares: [{ principalType: 'everyone', role: 'viewer' }] });
+    expect(adminLogs.at(-1)).toMatchObject({
+      action: 'folder.share',
+      entityId: root.id,
+      details: { after: [{ type: 'everyone', role: 'viewer' }] },
+    });
+
+    const created = await service.create(admin, { folderId: other.id, name: 'HĐ 01', ...pdf });
+    await service.update(admin, created.document.id, { confidentiality: 'confidential' });
+    expect(adminLogs.at(-1)).toMatchObject({ action: 'document.confidentiality', details: { before: 'internal', after: 'confidential' } });
+    const before = adminLogs.length;
+    await service.update(admin, created.document.id, { name: 'HĐ 01 (sửa)' });
+    expect(adminLogs).toHaveLength(before);
+
+    await service.deleteFolder(admin, other.id);
+    expect(adminLogs.at(-1)).toMatchObject({ action: 'folder.delete', entityId: other.id });
+  });
+
+  it('lỗi ghi nhật ký không làm hỏng thao tác', async () => {
+    const { service, store } = setup();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    (store.adminLog as { record: unknown }).record = async () => {
+      throw new Error('mất kết nối');
+    };
+    await expect(service.createFolder(admin, { name: 'Thư mục mới' })).resolves.toMatchObject({ name: 'Thư mục mới' });
   });
 });

@@ -163,6 +163,10 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0042-crm-cost-receivable-grant', path: 'tenant/core/0042-crm-cost-receivable-grant.sql' },
   // Cấp sẵn quyền tài chính/khách hàng/tạo dự án/xoá việc của Workspace và xem số tiền/tạo hộ của Quy trình trước khi API thực thi.
   { version: '0043-workspace-procedure-rbac-grants', path: 'tenant/core/0043-workspace-procedure-rbac-grants.sql' },
+  // Cấp sẵn social.read và social.post.write cho mọi vai trò hiện có, trước khi quản trị tenant có thể bật "chỉ người được cấp quyền".
+  { version: '0044-social-member-permissions-grant', path: 'tenant/core/0044-social-member-permissions-grant.sql' },
+  // Cấp sẵn hrm.request.approve cho cấp trên gián tiếp theo sơ đồ tổ chức, trước khi các route "Việc cần xử lý" đòi quyền duyệt.
+  { version: '0045-hrm-request-approve-skip-level-grant', path: 'tenant/core/0045-hrm-request-approve-skip-level-grant.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -182,6 +186,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0008-conditions-fixed-units-personal', path: 'tenant/correspondence/0008-conditions-fixed-units-personal.sql' },
     { version: '0009-outgoing-sent-as', path: 'tenant/correspondence/0009-outgoing-sent-as.sql' },
     { version: '0010-chosen-workflow', path: 'tenant/correspondence/0010-chosen-workflow.sql' },
+    // Nhật ký thay đổi cấu hình văn thư và xuất sổ.
+    { version: '0011-correspondence-config-audit', path: 'tenant/correspondence/0011-correspondence-config-audit.sql' },
   ],
   // Bán hàng: khách hàng, cơ hội, báo giá, hợp đồng, đơn bán, công nợ, bảo hành.
   crm: [
@@ -1036,6 +1042,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0006-shared-nas-connector', path: 'tenant/shared/0006-shared-nas-connector.sql' },
     { version: '0007-shared-nas-move-log', path: 'tenant/shared/0007-shared-nas-move-log.sql' },
     { version: '0008-shared-assistant-readable', path: 'tenant/shared/0008-shared-assistant-readable.sql' },
+    // Nhật ký quản trị: chia sẻ thư mục, độ mật, thư mục, cấu hình kho ngoài và NAS.
+    { version: '0009-shared-admin-log', path: 'tenant/shared/0009-shared-admin-log.sql' },
   ],
   // Mạng nội bộ: bảng tin công ty.
   social: [
@@ -1053,6 +1061,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0009-social-post-topics', path: 'tenant/social/0009-social-post-topics.sql' },
     { version: '0010-social-more-reactions', path: 'tenant/social/0010-social-more-reactions.sql' },
     { version: '0011-social-bookmark-folders', path: 'tenant/social/0011-social-bookmark-folders.sql' },
+    // Lưu bản cũ khi kiểm duyệt sửa bình luận của người khác.
+    { version: '0012-social-comment-edits', path: 'tenant/social/0012-social-comment-edits.sql' },
   ],
 };
 

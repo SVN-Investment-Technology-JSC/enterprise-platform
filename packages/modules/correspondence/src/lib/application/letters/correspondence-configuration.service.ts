@@ -7,6 +7,7 @@ import {
   numberFormatError,
   type CatalogItem,
   type CorrespondenceSettings,
+  type Delegation,
   type LetterCondition,
   type LetterDirection,
   type QuickCatalogItemRequest,
@@ -46,6 +47,18 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
     if (delegationsChanged && !canManageDelegations) {
       throw new CorrespondenceForbiddenError('Bạn không có quyền quản lý ủy quyền duyệt công văn.');
     }
+    if (delegationsChanged && !actor.isTenantAdmin) {
+      // Không tự ủy quyền cho chính mình thay người khác (đòi bước duyệt, kể cả công văn mật, của họ): việc đó cần quản trị tenant.
+      const before = new Set((current.delegations ?? []).map(delegationKey));
+      const selfServing = nextDelegations.some(
+        (item) => !before.has(delegationKey(item)) && item.toUserId === actor.userId && item.fromUserId !== actor.userId,
+      );
+      if (selfServing) {
+        throw new CorrespondenceForbiddenError(
+          'Không thể tự ủy quyền cho chính mình thay người khác. Nhờ quản trị tenant, hoặc để người ủy quyền tự đặt.',
+        );
+      }
+    }
     let settings: CorrespondenceSettings;
     if (!canConfig) {
       settings = { ...current, delegations: nextDelegations };
@@ -54,20 +67,61 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
       if (!Number.isInteger(days) || days < 0 || days > 365) {
         throw new CorrespondenceValidationError('Hạn xử lý mặc định là số ngày từ 0 đến 365.');
       }
+      const clerkUserIds = await this.clerkList(actor.tenantId, input?.clerkUserIds);
+      const clerksChanged = [...clerkUserIds].sort().join() !== [...(current.clerkUserIds ?? [])].sort().join();
+      // Người làm văn thư tự có quyền tiếp nhận, ban hành, lưu trữ, xem công văn: chỉ quản trị mới chỉ định (chặn tự nâng quyền).
+      if (clerksChanged && !this.canAssignClerks(actor)) {
+        throw new CorrespondenceForbiddenError('Chỉ quản trị văn thư hoặc quản trị tenant mới đổi được danh sách người làm văn thư.');
+      }
+      const sealedBefore = current.restrictedHandlersOnly === true;
+      const sealedNext = input?.restrictedHandlersOnly === true;
+      if (sealedBefore && !sealedNext && !this.canAssignClerks(actor)) {
+        throw new CorrespondenceForbiddenError('Chỉ quản trị văn thư hoặc quản trị tenant mới tắt được chế độ công văn mật chỉ người liên quan.');
+      }
       settings = {
         incomingSuffix: requireText(input?.incomingSuffix, 'Ký hiệu số đến', 30),
         outgoingSuffix: requireText(input?.outgoingSuffix, 'Ký hiệu số đi', 30),
         archivePrefix: requireText(input?.archivePrefix, 'Tiền tố số hồ sơ', 20),
         defaultDueDays: days,
         dispatchMode: parseOptional(input?.dispatchMode, DISPATCH_MODES, 'Cách giao phòng ban') ?? 'all',
-        clerkUserIds: await this.clerkList(actor.tenantId, input?.clerkUserIds),
+        clerkUserIds,
         delegations: nextDelegations,
         orgCode: optionalText(input?.orgCode, 'Ký hiệu cơ quan', 20) ?? '',
         unitCodes: unitCodeList(input?.unitCodes),
+        ...(sealedNext ? { restrictedHandlersOnly: true } : {}),
       };
     }
     await this.store.saveSettings(actor.tenantId, actor.userId, settings);
+    await this.auditSettings(actor, current, settings);
     return settings;
+  }
+
+  /** Ghi nhật ký từng phần cấu hình văn thư thật sự đổi: người làm văn thư, ủy quyền, chế độ mật, cài đặt chung. */
+  private async auditSettings(actor: CorrespondenceActor, before: CorrespondenceSettings, after: CorrespondenceSettings): Promise<void> {
+    const sorted = (ids: readonly string[] | undefined) => [...(ids ?? [])].sort();
+    if (sorted(before.clerkUserIds).join() !== sorted(after.clerkUserIds).join()) {
+      await this.audit(actor, 'settings.clerks', `Đổi danh sách người làm văn thư (${before.clerkUserIds?.length ?? 0} → ${after.clerkUserIds.length} người)`, {
+        before: before.clerkUserIds ?? [],
+        after: after.clerkUserIds,
+      });
+    }
+    if (JSON.stringify(before.delegations ?? []) !== JSON.stringify(after.delegations ?? [])) {
+      await this.audit(actor, 'settings.delegations', `Đổi ủy quyền duyệt công văn (${before.delegations?.length ?? 0} → ${after.delegations.length} ủy quyền)`, {
+        before: before.delegations ?? [],
+        after: after.delegations,
+      });
+    }
+    if ((before.restrictedHandlersOnly === true) !== (after.restrictedHandlersOnly === true)) {
+      await this.audit(actor, 'settings.restricted_view', `${after.restrictedHandlersOnly === true ? 'Bật' : 'Tắt'} chế độ công văn mật chỉ hiện cho người liên quan trực tiếp`);
+    }
+    const rest = (value: CorrespondenceSettings) =>
+      JSON.stringify({ ...value, clerkUserIds: undefined, delegations: undefined, restrictedHandlersOnly: undefined });
+    if (rest(before) !== rest(after)) {
+      await this.audit(actor, 'settings', 'Đổi cài đặt chung của sổ văn thư', {
+        before: { ...before, clerkUserIds: undefined, delegations: undefined },
+        after: { ...after, clerkUserIds: undefined, delegations: undefined },
+      });
+    }
   }
 
   async saveCatalogItem(actor: CorrespondenceActor, id: string | undefined, input: SaveCatalogItemRequest): Promise<CatalogItem> {
@@ -81,6 +135,10 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
     if (id && !existing) throw new CorrespondenceValidationError('Mục danh mục không còn, tải lại trang.');
     if (existing && (existing.kind !== kind || (existing.inUse && existing.code !== code))) {
       throw new CorrespondenceValidationError('Mục đã có công văn dùng nên không đổi được mã hay loại.');
+    }
+    // Bỏ cờ mật của một độ mật biến công văn mật đang có thành công văn thường (ai có quyền xem mọi công văn sẽ thấy): chỉ quản trị.
+    if (existing?.restricted && kind === 'confidentiality' && input?.restricted !== true && !this.canAssignClerks(actor)) {
+      throw new CorrespondenceForbiddenError('Chỉ quản trị văn thư hoặc quản trị tenant mới bỏ được cờ mật của một độ mật.');
     }
     const due = input?.defaultDueDays as unknown;
     const defaultDueDays = due === undefined || due === null || due === '' ? null : Number(due);
@@ -100,7 +158,7 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
     if (defaultUnitIds.length > MAX_UNITS_PER_LETTER) throw new CorrespondenceValidationError(`Tối đa ${MAX_UNITS_PER_LETTER} phòng ban gợi ý.`);
     const sortOrder = Number(input?.sortOrder ?? 0);
     const letterType = kind === 'letter_type';
-    return this.store.saveCatalogItem(actor.tenantId, actor.userId, id, {
+    const saved = await this.store.saveCatalogItem(actor.tenantId, actor.userId, id, {
       kind,
       code,
       name: requireText(input?.name, 'Tên', 120),
@@ -115,6 +173,14 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
       abbreviation: letterType ? (optionalText(input?.abbreviation, 'Ký hiệu viết tắt', 20) ?? null) : null,
       numberFormat: letterType ? optionalNumberFormat(input?.numberFormat) : null,
     });
+    const restrictedChanged = kind === 'confidentiality' && Boolean(existing?.restricted) !== saved.restricted;
+    await this.audit(
+      actor,
+      kind === 'confidentiality' ? 'catalog.confidentiality' : 'catalog',
+      `${id ? 'Sửa' : 'Thêm'} mục danh mục "${saved.name}" (${kind})${restrictedChanged ? `, cờ mật ${saved.restricted ? 'bật' : 'tắt'}` : ''}`,
+      { kind, code: saved.code, isActive: saved.isActive, restricted: saved.restricted },
+    );
+    return saved;
   }
 
   /**
@@ -128,6 +194,10 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
       throw new CorrespondenceForbiddenError('Bạn không có quyền thêm danh mục văn thư.');
     }
     const kind = requireEnum(input?.kind, CATALOG_KINDS, 'Loại danh mục');
+    // Độ mật quyết định công văn có là công văn mật không: thêm mới thuộc người cấu hình, không để văn thư thêm nhanh.
+    if (kind === 'confidentiality' && !actor.canConfigure && !actor.isTenantAdmin) {
+      throw new CorrespondenceForbiddenError('Thêm độ mật mới cần quyền cấu hình văn thư.');
+    }
     const name = requireText(input?.name, 'Tên', 120).replace(/\s+/g, ' ');
     const items = (await this.store.catalog(actor.tenantId)).filter((item) => item.kind === kind);
     const same = items.find((item) => foldName(item.name) === foldName(name));
@@ -158,9 +228,11 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
 
   async deleteCatalogItem(actor: CorrespondenceActor, id: string): Promise<void> {
     this.requireConfigure(actor);
+    const target = (await this.store.catalog(actor.tenantId)).find((item) => item.id === id);
     if (!(await this.store.deleteCatalogItem(actor.tenantId, id))) {
       throw new CorrespondenceValidationError('Mục đã có công văn dùng nên không xoá được; hãy ngừng dùng.');
     }
+    await this.audit(actor, 'catalog', `Xoá mục danh mục "${target?.name ?? id}"`, { kind: target?.kind, code: target?.code });
   }
 
   async saveWorkflow(actor: CorrespondenceActor, id: string | undefined, input: SaveWorkflowRequest): Promise<Workflow> {
@@ -195,7 +267,7 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
     if (existing?.isDefault && !isDefault) {
       throw new CorrespondenceValidationError('Đặt một quy trình khác làm mặc định trước khi bỏ cờ mặc định của quy trình này.');
     }
-    return this.store.saveWorkflow(actor.tenantId, actor.userId, id, {
+    const savedWorkflow = await this.store.saveWorkflow(actor.tenantId, actor.userId, id, {
       name: requireText(input?.name, 'Tên quy trình', 160),
       description: optionalText(input?.description, 'Mô tả', 2000) ?? null,
       direction,
@@ -210,6 +282,12 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
       steps,
       conditions: conditionSet(conditions) ? conditions : null,
     });
+    await this.audit(actor, 'workflow', `${id ? 'Sửa' : 'Thêm'} quy trình "${savedWorkflow.name}" (${direction}, ${steps.length} bước)`, {
+      workflowId: savedWorkflow.id,
+      isActive,
+      isDefault,
+    });
+    return savedWorkflow;
   }
 
   async deleteWorkflow(actor: CorrespondenceActor, id: string): Promise<void> {
@@ -230,6 +308,7 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
         `Không xoá được "${workflow.name}": ${reasons.join('; ')}.${result.letterCount > 0 ? ' Công văn đã chạy cần giữ lịch sử, hãy ngừng dùng quy trình.' : ''}`,
       );
     }
+    await this.audit(actor, 'workflow', `Xoá quy trình "${workflow.name}"`, { workflowId: id });
   }
 
   /** Sổ đăng ký: tên, luồng, mẫu số, sổ mật, loại văn bản; sổ mặc định luôn đang dùng và không là sổ mật. */
@@ -254,7 +333,7 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
     if (isDefault && !isActive) throw new CorrespondenceValidationError('Sổ mặc định phải đang dùng; chọn sổ mặc định khác trước.');
     if (isDefault && confidential) throw new CorrespondenceValidationError('Sổ mặc định không là sổ mật.');
     const sortOrder = Number(input?.sortOrder ?? existing?.sortOrder ?? 0);
-    return this.store.saveRegister(actor.tenantId, actor.userId, id, {
+    const savedRegister = await this.store.saveRegister(actor.tenantId, actor.userId, id, {
       direction,
       name: requireText(input?.name, 'Tên sổ', 160),
       numberFormat,
@@ -264,6 +343,12 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
       isActive,
       sortOrder: Number.isInteger(sortOrder) ? sortOrder : 0,
     });
+    await this.audit(actor, 'register', `${id ? 'Sửa' : 'Thêm'} sổ đăng ký "${savedRegister.name}" (${direction}${confidential ? ', sổ mật' : ''})`, {
+      registerId: savedRegister.id,
+      confidential,
+      isActive,
+    });
+    return savedRegister;
   }
 
   async deleteRegister(actor: CorrespondenceActor, id: string): Promise<void> {
@@ -273,5 +358,11 @@ export class CorrespondenceConfiguration extends CorrespondenceCore {
     if (!(await this.store.deleteRegister(actor.tenantId, id))) {
       throw new CorrespondenceValidationError('Sổ đã có công văn nên không xoá được; hãy ngừng dùng.');
     }
+    await this.audit(actor, 'register', `Xoá sổ đăng ký "${register?.name ?? id}"`, { registerId: id });
   }
+}
+
+/** Khoá nhận diện một ủy quyền (đủ trường) để biết ủy quyền nào mới hay đã đổi. */
+function delegationKey(item: Delegation): string {
+  return [item.fromUserId, item.toUserId, item.fromDate, item.toDate, item.note ?? ''].join('|');
 }

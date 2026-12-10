@@ -38,8 +38,9 @@ export interface WorkspaceActor {
   /** Sửa tài chính dự án và ghi chi phí (`workspace.finance.write`). Vắng thì không chặn (lời gọi nội bộ, test). */
   readonly canWriteFinance?: boolean;
   /**
-   * Đổi ai được huỷ hiệu lực, xoá, đổi quy trình hồ sơ Quy trình gắn công việc (các cài đặt `engine*`) cần quyền thiết
-   * kế quy trình (`procedure.definition.manage`), vì nó mở quyền thao tác hồ sơ bên Quy trình. Vắng thì không chặn.
+   * Đổi ai được huỷ hiệu lực, xoá, đổi quy trình hồ sơ Quy trình gắn công việc (các cài đặt `engine*`) cần quyền quản
+   * trị Workspace (`workspace.manage`) hoặc thiết kế quy trình (`procedure.definition.manage`), hoặc là quản trị tenant.
+   * Vắng thì không chặn.
    */
   readonly canManageProcedureLink?: boolean;
   /** Xuất tệp báo cáo Trung tâm báo cáo (`workspace.report.export`). Vắng thì không chặn. */

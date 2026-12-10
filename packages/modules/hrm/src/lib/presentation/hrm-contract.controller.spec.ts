@@ -25,11 +25,12 @@ const row = (status: string) => ({
   updated_at: VERSION,
 });
 
-function controllerFor(status: string, permissions: readonly string[]) {
-  const query = jest.fn(async (sql: string) =>
+function controllerFor(status: string, permissions: readonly string[], calls: { sql: string; params: unknown[] }[] = []) {
+  const query = jest.fn(async (sql: string, params: unknown[] = []) => {
+    calls.push({ sql, params });
     // Không có hợp đồng trùng hiệu lực hay phụ lục nào khác.
-    sql.startsWith('SELECT id FROM') ? { rows: [], rowCount: 0 } : { rows: [row(status)], rowCount: 1 },
-  );
+    return sql.startsWith('SELECT id FROM') ? { rows: [], rowCount: 0 } : { rows: [row(status)], rowCount: 1 };
+  });
   const pool = { connect: async () => ({ query, release: jest.fn() }) };
   return new HrmContractController({
     getContext: async () => ({ pool, tenantId: 't', principal: { userId: 'u1', permissions } }),
@@ -54,5 +55,49 @@ describe('lương trong phản hồi thao tác hợp đồng chỉ trả cho ng�
   it.each(routes)('%s: người có hrm.salary.read nhận đủ', async (_name, status, call) => {
     const { data } = await call(controllerFor(status, ['hrm.contract.manage', 'hrm.salary.read']));
     expect(data).toMatchObject({ baseSalary: 22_000_000, issuedSnapshot: { base_salary: '22000000' } });
+  });
+});
+
+describe('mức lương trên hợp đồng cần hrm.salary.manage (NS-05)', () => {
+  const edit = { ...version, contractCode: 'HD-01', contractType: 'DEFINITE', effectiveFrom: '2026-12-01', baseSalary: 99_000_000 };
+  const updateSql = (calls: { sql: string; params: unknown[] }[]) => calls.find((c) => c.sql.includes('UPDATE hrm_schema.employment_contracts'));
+  const auditDetail = (calls: { sql: string; params: unknown[] }[]) =>
+    calls.filter((c) => c.sql.includes('audit_log')).flatMap((c) => c.params).find((p) => typeof p === 'string' && p.includes('fields'));
+
+  it('sửa nháp: thiếu hrm.salary.manage thì lương cũ giữ nguyên, các trường khác vẫn đổi', async () => {
+    const calls: { sql: string; params: unknown[] }[] = [];
+    await controllerFor('DRAFT', ['hrm.contract.manage'], calls).update(req, ID, edit);
+    const update = updateSql(calls);
+    expect(update?.sql).not.toContain('base_salary');
+    expect(update?.params).not.toContain(99_000_000);
+    expect(update?.sql).toContain('contract_code');
+  });
+
+  it.each([['hrm.salary.manage'], ['hrm.manage'], ['tenant.manage']])('sửa nháp: người có %s đổi được lương và nhật ký lưu giá trị trước/sau', async (perm) => {
+    const calls: { sql: string; params: unknown[] }[] = [];
+    await controllerFor('DRAFT', ['hrm.contract.manage', perm], calls).update(req, ID, edit);
+    const update = updateSql(calls);
+    expect(update?.sql).toContain('base_salary');
+    expect(update?.params).toContain(99_000_000);
+    expect(String(auditDetail(calls))).toContain('"baseSalary":{"before":22000000,"after":99000000}');
+  });
+
+  it('lập phụ lục: thiếu hrm.salary.manage thì phụ lục giữ lương của hợp đồng gốc', async () => {
+    const calls: { sql: string; params: unknown[] }[] = [];
+    await controllerFor('ACTIVE', ['hrm.contract.manage'], calls).amend(req, ID, {
+      ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn', baseSalary: 99_000_000,
+    });
+    const insert = calls.find((c) => c.sql.includes('INSERT INTO hrm_schema.employment_contracts'));
+    expect(insert?.params).toContain(22_000_000);
+    expect(insert?.params).not.toContain(99_000_000);
+  });
+
+  it('lập phụ lục: có hrm.salary.manage thì đặt được mức lương mới', async () => {
+    const calls: { sql: string; params: unknown[] }[] = [];
+    await controllerFor('ACTIVE', ['hrm.contract.manage', 'hrm.salary.manage'], calls).amend(req, ID, {
+      ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn', baseSalary: 99_000_000,
+    });
+    const insert = calls.find((c) => c.sql.includes('INSERT INTO hrm_schema.employment_contracts'));
+    expect(insert?.params).toContain(99_000_000);
   });
 });

@@ -1277,6 +1277,17 @@ describe('Sổ theo dõi công văn trong Báo cáo', () => {
     expect(Boolean(screen.queryByRole('button', { name: 'Xuất Excel' }))).toBe(canExportLedger);
   });
 
+  it('VT-03: sổ đủ 1.000 dòng mà người xem không có quyền xuất thì báo chỉ hiện 1.000 dòng đầu; có quyền xuất thì không báo', async () => {
+    const many = Array.from({ length: 1000 }, (_, index) => letter({ id: `l-${index}`, receivedOn: '2026-01-05' }));
+    mocked.ledger.mockResolvedValue(many);
+    const { unmount } = render(<LedgerView direction="incoming" year={2026} refreshKey={0} onOpen={jest.fn()} />);
+    expect(await screen.findByText(/Chỉ hiện 1\.000 dòng đầu của sổ/)).toBeTruthy();
+    unmount();
+    render(<LedgerView direction="incoming" year={2026} refreshKey={0} canExportLedger onOpen={jest.fn()} />);
+    await screen.findByRole('table', { name: 'Sổ công văn đến năm 2026' });
+    expect(screen.queryByText(/Chỉ hiện 1\.000 dòng đầu của sổ/)).toBeNull();
+  });
+
   it('bảng công văn đến đủ cột như sổ văn thư; lọc theo tháng; bấm dòng mở công văn', async () => {
     const onOpen = jest.fn();
     const row = (id: string, receivedOn: string, extra: Partial<LetterSummary>) =>

@@ -43,7 +43,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.employee.read.unit',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem hồ sơ nhân viên trong đơn vị được quản lý',
+    label: 'Xem hồ sơ nhân viên trong đơn vị được quản lý (chưa có hiệu lực)',
   },
   {
     key: 'hrm.employee.deactivate',
@@ -53,12 +53,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.employee.export',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xuất danh sách hồ sơ nhân viên',
+    label: 'Xuất danh sách hồ sơ nhân viên (chưa có hiệu lực)',
   },
   {
     key: 'hrm.contract.read',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem hợp đồng lao động nhân viên',
+    label: 'Xem hợp đồng lao động nhân viên (chưa có hiệu lực; hiện cần quyền xem hồ sơ nhân viên)',
   },
   {
     key: 'hrm.contract.manage',
@@ -183,7 +183,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.attendance.export',
     group: 'Nhân sự & Công · Ca và công',
-    label: 'Xuất dữ liệu chấm công',
+    label: 'Xuất dữ liệu chấm công (chưa có hiệu lực)',
   },
   {
     key: 'hrm.attendance.import',
@@ -208,7 +208,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.leave.manage',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Cấu hình, tích, chuyển và điều chỉnh quỹ phép',
+    label: 'Cấu hình phép năm, loại nghỉ, loại đơn, lý do, hạn mức và điều chỉnh số dư phép',
   },
   {
     key: 'hrm.comp_off.view',
@@ -253,7 +253,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.request.manage',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Tạo đơn thay nhân viên',
+    label: 'Thao tác thay nhân viên: tạo, rút đơn, tải chứng từ',
   },
   {
     key: 'hrm.request.create.behalf',
@@ -288,7 +288,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.read.unit',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Xem bảng công tổng hợp của đơn vị mình',
+    label: 'Xem bảng công tổng hợp của đơn vị mình (chưa có hiệu lực)',
   },
   {
     key: 'hrm.timesheet.calculate',
@@ -303,7 +303,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.lock',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Khóa bảng công',
+    label: 'Khóa bảng công (chỉ có tác dụng ở màn kỳ công cũ; chốt công tháng hiện cần quyền Tạo kỳ và tính bảng công)',
   },
   {
     key: 'hrm.timesheet.reopen',
@@ -428,12 +428,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.automation.manage',
     group: 'Nhân sự & Công · Vận hành HRM',
-    label: 'Cấu hình lịch chạy tích phép',
+    label: 'Cấu hình quy trình duyệt đơn và tự động tích phép',
   },
   {
     key: 'hrm.integration.manage',
     group: 'Nhân sự & Công · Vận hành HRM',
-    label: 'Cấu hình kết nối và theo dõi tích hợp',
+    label: 'Ngoại lệ tự duyệt, người duyệt cuối cùng, kết nối quy trình và đồng bộ',
   },
   {
     key: 'hrm.audit.read',
@@ -458,7 +458,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.role.manage',
     group: 'Nhân sự & Công · Quản trị',
-    label: 'Xem và đồng bộ vai trò mẫu phân quyền HRM',
+    label: 'Xem và đồng bộ vai trò mẫu phân quyền HRM (chưa có hiệu lực; việc này do quản trị tenant làm)',
   },
   {
     key: 'hrm.manage',
@@ -782,15 +782,15 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ' },
   { key: 'finance.transfer.reverse', group: 'Tài chính · Chuyển tiền', label: 'Đảo phiếu chuyển tiền đã ghi sổ' },
   { key: 'shared.read', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu công ty' },
-  { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu công ty' },
+  { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu: thấy mọi thư mục và tài liệu Mật (trừ công văn mật trong thư mục hệ thống như Văn thư), dựng thư mục gốc, xem cấu hình kho; không gồm xoá, chia sẻ, tải xuống' },
   { key: 'shared.document.write', group: 'Hồ sơ & Tài liệu', label: 'Tải lên và sửa tài liệu công ty' },
-  { key: 'shared.trash.purge', group: 'Hồ sơ & Tài liệu', label: 'Xoá vĩnh viễn trong Thùng rác' },
-  { key: 'shared.nas.delete', group: 'Hồ sơ & Tài liệu', label: 'Xoá tệp và thư mục trên Kho NAS' },
+  { key: 'shared.trash.purge', group: 'Hồ sơ & Tài liệu', label: 'Xoá vĩnh viễn trong Thùng rác (cần kèm Quản trị kho và Lưu trữ, xoá tài liệu)' },
+  { key: 'shared.nas.delete', group: 'Hồ sơ & Tài liệu', label: 'Xoá tệp và thư mục trên Kho NAS (cần kèm quyền tải lên, sửa tài liệu và tài khoản NAS có quyền ghi)' },
   { key: 'shared.folder.share', group: 'Hồ sơ & Tài liệu', label: 'Chia sẻ và phân quyền thư mục' },
-  { key: 'shared.document.download', group: 'Hồ sơ & Tài liệu', label: 'Tải xuống tệp tài liệu' },
-  { key: 'shared.document.confidential', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu mật toàn kho' },
-  { key: 'shared.storage.configure', group: 'Hồ sơ & Tài liệu', label: 'Cấu hình kho lưu trữ ngoài và kết nối NAS' },
-  { key: 'shared.document.delete', group: 'Hồ sơ & Tài liệu', label: 'Lưu trữ và xoá tài liệu công ty' },
+  { key: 'shared.document.download', group: 'Hồ sơ & Tài liệu', label: 'Tải xuống tệp tài liệu (xem trước PDF, ảnh vẫn được không cần quyền này)' },
+  { key: 'shared.document.confidential', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu mật trong các thư mục mình được vào (và tài liệu Mật của thư mục hệ thống như Văn thư)' },
+  { key: 'shared.storage.configure', group: 'Hồ sơ & Tài liệu', label: 'Cấu hình kho lưu trữ ngoài và kết nối NAS, chuyển lô tệp (cần kèm Quản trị kho để mở màn cấu hình)' },
+  { key: 'shared.document.delete', group: 'Hồ sơ & Tài liệu', label: 'Lưu trữ, xoá tài liệu công ty; xem Thùng rác và khôi phục' },
   { key: 'correspondence.read', group: 'Văn thư', label: 'Xem công văn mình liên quan (được giao, được trình, phòng mình)' },
   { key: 'correspondence.letter.read-all', group: 'Văn thư', label: 'Xem mọi công văn (trừ công văn mật)' },
   { key: 'correspondence.letter.confidential', group: 'Văn thư', label: 'Xem công văn mật' },
@@ -807,23 +807,25 @@ export const TENANT_PERMISSION_ACTIONS = [
   },
   { key: 'correspondence.letter.publish', group: 'Văn thư', label: 'Đánh số, ban hành công văn đi và theo dõi gửi' },
   { key: 'correspondence.letter.archive', group: 'Văn thư', label: 'Hoàn tất và lưu trữ công văn đến' },
-  { key: 'correspondence.ledger.export', group: 'Văn thư', label: 'Xuất sổ công văn ra Excel' },
-  { key: 'correspondence.report.read', group: 'Văn thư', label: 'Xem báo cáo văn thư' },
+  { key: 'correspondence.ledger.export', group: 'Văn thư', label: 'Xuất sổ công văn ra Excel (không có quyền này chỉ xem tối đa 1.000 dòng đầu của sổ)' },
+  { key: 'correspondence.report.read', group: 'Văn thư', label: 'Xem báo cáo, sổ theo dõi và đôn đốc văn thư' },
   {
     key: 'correspondence.config',
     group: 'Văn thư',
-    label: 'Cấu hình văn thư: danh mục, quy trình duyệt, người duyệt, sổ và đánh số',
+    label: 'Cấu hình văn thư: danh mục, quy trình duyệt, người duyệt, sổ và đánh số (đổi người làm văn thư và bỏ cờ mật của độ mật cần Quản trị văn thư)',
   },
-  { key: 'correspondence.delegation.manage', group: 'Văn thư', label: 'Quản lý ủy quyền duyệt công văn' },
+  { key: 'correspondence.delegation.manage', group: 'Văn thư', label: 'Quản lý ủy quyền duyệt công văn (không tự ủy quyền cho mình thay người khác)' },
   { key: 'correspondence.letter.mention-confidential', group: 'Văn thư', label: 'Nhắc tên để chia sẻ công văn mật' },
-  { key: 'correspondence.letter.revoke', group: 'Văn thư', label: 'Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất' },
+  { key: 'correspondence.letter.revoke', group: 'Văn thư', label: 'Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất (cần kèm quyền lưu trữ của luồng đến hoặc ban hành của luồng đi)' },
   { key: 'correspondence.letter.delete', group: 'Văn thư', label: 'Xoá công văn đã huỷ' },
-  { key: 'correspondence.manage', group: 'Văn thư', label: 'Quản trị văn thư: toàn quyền nghiệp vụ và cấu hình' },
-  { key: 'social.read', group: 'Mạng nội bộ', label: 'Xem bảng tin và bài viết' },
-  { key: 'social.post.write', group: 'Mạng nội bộ', label: 'Đăng bài, bình luận và phản ứng' },
-  { key: 'social.post.moderate', group: 'Mạng nội bộ', label: 'Kiểm duyệt bài viết và bình luận' },
+  { key: 'correspondence.manage', group: 'Văn thư', label: 'Quản trị văn thư: nghiệp vụ, cấu hình, chỉ định người làm văn thư, bỏ cờ mật (chưa gồm xuất sổ, thu hồi, xoá công văn huỷ, nhắc tên công văn mật, quyền lãnh đạo)' },
+  { key: 'social.read', group: 'Mạng nội bộ', label: 'Xem bảng tin và bài viết (mặc định mọi thành viên xem được; có tác dụng khi quản trị tenant bật "chỉ người được cấp quyền")' },
+  { key: 'social.post.write', group: 'Mạng nội bộ', label: 'Đăng bài, bình luận và phản ứng (mặc định mọi thành viên làm được; có tác dụng khi quản trị tenant bật "chỉ người được cấp quyền")' },
+  { key: 'social.post.moderate', group: 'Mạng nội bộ', label: 'Kiểm duyệt: duyệt, từ chối bài, xử lý báo cáo, sửa, xoá, ghim nội dung của người khác, @tất cả (bản cũ bình luận bị sửa được lưu)' },
   { key: 'social.group.admin', group: 'Mạng nội bộ', label: 'Quản trị mọi nhóm, kể cả nhóm riêng tư' },
-  { key: 'social.manage', group: 'Mạng nội bộ', label: 'Quản lý chuyên mục' },
+  { key: 'social.manage', group: 'Mạng nội bộ', label: 'Quản trị Mạng nội bộ: chuyên mục, cài đặt duyệt bài, quyền như quản trị mọi nhóm đã thấy được, và kiểm duyệt' },
+  { key: 'social.topic.manage', group: 'Mạng nội bộ', label: 'Quản lý chuyên mục Mạng nội bộ' },
+  { key: 'social.settings.manage', group: 'Mạng nội bộ', label: 'Đổi cài đặt Mạng nội bộ (duyệt mọi bài lên Tường)' },
   { key: 'social.directory.read', group: 'Mạng nội bộ', label: 'Xem hồ sơ đồng nghiệp, danh bạ và lịch sinh nhật' },
   { key: 'crm.read', group: 'Kinh doanh', label: 'Vào Kinh doanh; xem khách, cơ hội, báo giá, đơn của mình và của cấp dưới (không gồm giá vốn, công nợ, tài liệu nội bộ)' },
   { key: 'crm.order.cancel.returned', group: 'Kinh doanh', label: 'Huỷ đơn đã xuất kho và yêu cầu nhập trả' },
@@ -1054,7 +1056,16 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'correspondence.delegation.manage': ['correspondence.read'],
   // Mạng nội bộ: đăng bài hay kiểm duyệt cũng xem được bảng tin; kiểm duyệt gồm quyền đăng.
   'social.group.admin': ['social.read'],
-  'social.manage': ['social.read', 'social.post.write', 'social.post.moderate', 'social.directory.read'],
+  'social.manage': [
+    'social.read',
+    'social.post.write',
+    'social.post.moderate',
+    'social.directory.read',
+    'social.topic.manage',
+    'social.settings.manage',
+  ],
+  'social.topic.manage': ['social.read'],
+  'social.settings.manage': ['social.read'],
   'social.directory.read': ['social.read'],
   'social.post.moderate': ['social.read', 'social.post.write'],
   'social.post.write': ['social.read'],

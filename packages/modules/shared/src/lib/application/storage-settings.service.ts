@@ -13,6 +13,7 @@ import {
   SharedStorageUnavailableError,
   SharedValidationError,
 } from '../domain/shared.error.js';
+import { recordAdminLog } from './admin-log.js';
 import { isSharedManager, type SharedActor } from './shared-actor.js';
 import type { SharedStore, StorageSettingsInput, StorageSettingsRow } from './shared-store.port.js';
 import type { ExternalStorageAdmin, ExternalStorageConfig, SharedStorageRouter } from './storage-router.port.js';
@@ -101,6 +102,19 @@ export class StorageSettingsService {
     this.logger.log(
       `Tenant ${actor.tenantId}: kho ngoài ${enabled ? 'bật' : 'tắt'} (${config.accessMode}, ${config.endpoint}/${config.bucket}) bởi ${actor.userId}.`,
     );
+    await recordAdminLog(this.store, actor, {
+      action: 'storage.save',
+      entityType: 'storage',
+      summary: `Lưu kho lưu trữ ngoài (${enabled ? 'bật' : 'tắt'}, ${config.accessMode}, ${config.endpoint}/${config.bucket})`,
+      details: {
+        enabled,
+        accessMode: config.accessMode,
+        endpoint: config.endpoint,
+        bucket: config.bucket,
+        accessKeyId: config.accessKeyId,
+        before: current ? { enabled: current.enabled, endpoint: current.endpoint, bucket: current.bucket } : null,
+      },
+    });
     return this.get(actor);
   }
 
@@ -175,6 +189,14 @@ export class StorageSettingsService {
       } catch (error) {
         errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
       }
+    }
+    if (moved > 0 || removePlatformCopy) {
+      await recordAdminLog(this.store, actor, {
+        action: 'storage.transfer',
+        entityType: 'storage',
+        summary: `Chuyển ${moved} tệp sang kho ngoài${removePlatformCopy ? ', xoá bản ở kho nền tảng' : ''}`,
+        details: { moved, failed: errors.length, removePlatformCopy },
+      });
     }
     return {
       moved,

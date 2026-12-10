@@ -57,6 +57,7 @@ export class CorrespondenceService {
   readonly overview: LetterQueries['overview'] = (...args) => this.queries.overview(...args);
   readonly stepChoice: LetterQueries['stepChoice'] = (...args) => this.queries.stepChoice(...args);
   readonly ledger: LetterQueries['ledger'] = (...args) => this.queries.ledger(...args);
+  readonly ledgerResult: LetterQueries['ledgerResult'] = (...args) => this.queries.ledgerResult(...args);
   readonly report: LetterQueries['report'] = (...args) => this.queries.report(...args);
   readonly archiveTree: LetterQueries['archiveTree'] = (...args) => this.queries.archiveTree(...args);
   readonly detail: LetterQueries['detail'] = (...args) => this.queries.detail(...args);

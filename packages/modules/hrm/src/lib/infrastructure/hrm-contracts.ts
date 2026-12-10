@@ -44,6 +44,20 @@ export const contractColumns: Record<string, string> = {
   note: 'note',
   fileUrl: 'file_url',
 };
+/**
+ * Đặt hoặc đổi mức lương trên hợp đồng cần `hrm.salary.manage` (hoặc hrm.manage/tenant.manage): người chỉ có quyền
+ * hợp đồng/hồ sơ lập được hợp đồng nhưng không tự đặt được lương (cùng luật với việc không xem được lương).
+ */
+export function canSetContractSalary(
+  permissions: readonly string[] | undefined,
+): boolean {
+  const list = permissions ?? [];
+  return (
+    list.includes('hrm.salary.manage') ||
+    list.includes('hrm.manage') ||
+    list.includes('tenant.manage')
+  );
+}
 export function contractInput(body: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(contractColumns)

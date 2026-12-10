@@ -23,6 +23,7 @@ const MIGRATIONS = [
   '0008-conditions-fixed-units-personal.sql',
   '0009-outgoing-sent-as.sql',
   '0010-chosen-workflow.sql',
+  '0011-correspondence-config-audit.sql',
 ].map((file) =>
   resolve(process.cwd(), '../../../migrations/tenant/correspondence', file),
 );
@@ -91,6 +92,20 @@ integration('Sổ công văn (PostgreSQL)', () => {
       await admin.end();
     }
   }, 60_000);
+
+  it('VT-09: ghi nhật ký cấu hình / xuất sổ vào bảng config_audit (chỉ thêm), migration 0011 chạy lại được', async () => {
+    await migrate(pool, MIGRATIONS.slice(-1));
+    await store.recordAudit(TENANT, { userId: clerk, kind: 'settings.clerks', summary: 'Đổi danh sách người làm văn thư (0 → 1 người)', details: { before: [], after: [leader] } });
+    await store.recordAudit(TENANT, { userId: leader, kind: 'ledger.export', summary: 'Xuất sổ công văn đến năm 2026 (12 dòng)' });
+    const rows = (
+      await pool.query<{ user_id: string; kind: string; details: Record<string, unknown> }>(
+        `SELECT user_id, kind, details FROM correspondence_schema.config_audit ORDER BY created_at, kind`,
+      )
+    ).rows;
+    expect(rows.map((row) => row.kind).sort()).toEqual(['ledger.export', 'settings.clerks']);
+    expect(rows.find((row) => row.kind === 'settings.clerks')).toMatchObject({ user_id: clerk, details: { before: [], after: [leader] } });
+    expect(rows.find((row) => row.kind === 'ledger.export')?.details).toEqual({});
+  });
 
   it('migration 0002 tới 0005 chạy lại được; mỗi luồng một quy trình mặc định, bước cứng cũ thành bước đầu', async () => {
     // Lỗi giữa chừng lúc deploy thì migrator chạy lại đúng file đó.

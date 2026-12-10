@@ -6,7 +6,15 @@ import {
 } from '@enterprise-platform/contracts-social';
 import { isGlobalGroupAdmin } from '../domain/social-group-rules.js';
 import { sliceSafe } from '../domain/safe-text.js';
-import { mayManage, mayModerate, mayRead, mayReadDirectory, mayWrite } from '../domain/social-principal.js';
+import {
+  mayManage,
+  mayManageSettings,
+  mayManageTopics,
+  mayModerate,
+  mayRead,
+  mayReadDirectory,
+  mayWrite,
+} from '../domain/social-principal.js';
 import { SocialForbiddenError } from '../domain/social.error.js';
 import type { OrganizationDirectory } from './organization-directory.port.js';
 import type { SocialActor } from './social-actor.js';
@@ -27,6 +35,8 @@ export class SocialMeService {
       'social.post.write': mayWrite(actor),
       'social.post.moderate': mayModerate(actor),
       'social.manage': mayManage(actor),
+      'social.topic.manage': mayManageTopics(actor),
+      'social.settings.manage': mayManageSettings(actor),
     };
     const profile = (await this.directory.resolve(actor.tenantId, [actor.userId])).get(actor.userId.toLowerCase());
     const user: SocialUserRef = profile ?? {
@@ -35,6 +45,7 @@ export class SocialMeService {
     };
     return {
       user,
+      canConfigureAccess: actor.isTenantAdmin,
       canAdminGroups: isGlobalGroupAdmin(actor),
       canReadDirectory: mayReadDirectory(actor),
       permissions: SOCIAL_PERMISSIONS.filter((permission) => held[permission]),

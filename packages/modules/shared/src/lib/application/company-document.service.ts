@@ -55,6 +55,7 @@ import {
   type FolderAccess,
   type FolderAccessService,
 } from './folder-access.js';
+import { recordAdminLog } from './admin-log.js';
 import { isSharedManager, type SharedActor } from './shared-actor.js';
 import type { DocumentRow, PurgeResult, RecordMetaInput, SharedStore, StoredObjectRef } from './shared-store.port.js';
 import type { StorageQuotaService } from './storage-quota.service.js';
@@ -154,6 +155,13 @@ export class CompanyDocumentService {
       note: optionalText(input.note, 'Ghi chú', 2000),
       ...recordMeta(input),
     });
+    await recordAdminLog(this.store, actor, {
+      action: 'folder.create',
+      entityType: 'folder',
+      entityId: created.id,
+      summary: `Tạo thư mục “${created.name}”${input.parentId ? '' : ' (thư mục gốc)'}`,
+      details: { parentId: input.parentId ?? null },
+    });
     // Người tạo là chủ sở hữu.
     return { ...created, access: 'manager' };
   }
@@ -217,6 +225,18 @@ export class CompanyDocumentService {
       note: patch.note === undefined ? folder.note ?? null : optionalText(patch.note, 'Ghi chú', 2000),
       ...recordMeta(patch, folder),
     });
+    if (name !== folder.name || parentId !== currentParent) {
+      await recordAdminLog(this.store, actor, {
+        action: parentId !== currentParent ? 'folder.move' : 'folder.rename',
+        entityType: 'folder',
+        entityId: folderId,
+        summary:
+          parentId !== currentParent
+            ? `Chuyển thư mục “${folder.name}”${name !== folder.name ? ` (đổi tên thành “${name}”)` : ''}`
+            : `Đổi tên thư mục “${folder.name}” thành “${name}”`,
+        details: { before: { name: folder.name, parentId: currentParent }, after: { name, parentId } },
+      });
+    }
     // Chỉ quản trị kho chuyển được thư mục, và họ là Quản lý ở mọi chỗ: quyền không đổi.
     return { ...updated, access: role };
   }
@@ -259,7 +279,15 @@ export class CompanyDocumentService {
         );
       }
     }
-    return this.store.folders.trash(actor.tenantId, folder.id, actor.userId);
+    const trashed = await this.store.folders.trash(actor.tenantId, folder.id, actor.userId);
+    await recordAdminLog(this.store, actor, {
+      action: 'folder.delete',
+      entityType: 'folder',
+      entityId: folder.id,
+      summary: `Xoá thư mục “${folder.name}” vào Thùng rác (${trashed.folders} thư mục, ${trashed.documents} tài liệu)`,
+      details: { folders: trashed.folders, documents: trashed.documents },
+    });
+    return trashed;
   }
 
   /* ----------------------------------------------------------- tài liệu */
@@ -285,7 +313,7 @@ export class CompanyDocumentService {
     });
     const paths = folderPaths(visible);
     return rows
-      .filter((row) => canSee(actor, row, access.roleOf(row.folderId)))
+      .filter((row) => canSee(actor, row, access.roleOf(row.folderId), access.isSystem(row.folderId)))
       .map((row) => ({ ...row, folderPath: paths.get(row.folderId) ?? '', launchUrl: folderUrl(row.folderId) }));
   }
 
@@ -412,6 +440,17 @@ export class CompanyDocumentService {
       documentId,
       action: folderId !== document.folderId ? 'move' : 'update',
     });
+    const nextConfidentiality =
+      patch.confidentiality === undefined ? document.confidentiality : (parseConfidentiality(patch.confidentiality) ?? document.confidentiality);
+    if (nextConfidentiality !== document.confidentiality) {
+      await recordAdminLog(this.store, actor, {
+        action: 'document.confidentiality',
+        entityType: 'document',
+        entityId: documentId,
+        summary: `Đổi độ mật tài liệu “${document.name}”: ${document.confidentiality} → ${nextConfidentiality}`,
+        details: { before: document.confidentiality, after: nextConfidentiality },
+      });
+    }
     return this.summary(actor, documentId, access);
   }
 
@@ -597,17 +636,23 @@ export class CompanyDocumentService {
   async trash(actor: SharedActor): Promise<SharedTrashItem[]> {
     this.requireDelete(actor, 'Bạn không có quyền xem Thùng rác.');
     const [items, access] = await Promise.all([this.store.trash.list(actor.tenantId), this.access.forActor(actor)]);
-    if (access.everything) return items;
     const paths = folderPaths(access.folders.filter((folder) => access.roleOf(folder.id)));
     const parentOf = new Map(access.folders.map((folder) => [folder.id, folder.parentId]));
+    const mayShow = (item: SharedTrashItem, role: SharedFolderRole | undefined) =>
+      item.kind === 'folder' ||
+      canSee(
+        actor,
+        { confidentiality: item.confidentiality ?? 'internal', createdBy: item.createdBy ?? '' },
+        role,
+        access.isSystem(item.folderId),
+      );
+    // Quản trị kho thấy cả Thùng rác, trừ tài liệu Mật trong thư mục hệ thống (xem `canSee`).
+    if (access.everything) return items.filter((item) => mayShow(item, 'manager'));
     return items
       .filter((item) => {
         const role = access.roleOf(item.kind === 'folder' ? item.id : item.folderId);
         if (!canDeleteIn(actor, role)) return false;
-        return (
-          item.kind === 'folder' ||
-          canSee(actor, { confidentiality: item.confidentiality ?? 'internal', createdBy: item.createdBy ?? '' }, role)
-        );
+        return mayShow(item, role);
       })
       .map((item) => {
         const parentId = item.kind === 'folder' ? parentOf.get(item.id) : item.folderId;
@@ -857,7 +902,7 @@ export class CompanyDocumentService {
     const document = await this.store.documents.find(actor.tenantId, documentId);
     if (
       !document ||
-      !canSee(actor, document, access.roleOf(document.folderId)) ||
+      !canSee(actor, document, access.roleOf(document.folderId), access.isSystem(document.folderId)) ||
       Boolean(document.deletedAt) !== Boolean(options.trashed)
     ) {
       throw new SharedDocumentNotFoundError(documentId);

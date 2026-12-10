@@ -14,6 +14,10 @@ export interface SocialPrincipal {
   readonly canModerate: boolean;
   /** `social.manage` */
   readonly canManage: boolean;
+  /** `social.topic.manage` (`social.manage` bao hàm); trống là theo `canManage`. */
+  readonly canManageTopics?: boolean;
+  /** `social.settings.manage` (`social.manage` bao hàm); trống là theo `canManage`. */
+  readonly canManageSettings?: boolean;
   readonly canAdminGroups?: boolean;
   readonly canReadDirectory?: boolean;
 }
@@ -34,6 +38,16 @@ export function mayModerate(actor: SocialPrincipal): boolean {
 
 export function mayManage(actor: SocialPrincipal): boolean {
   return actor.isTenantAdmin || actor.canManage;
+}
+
+/** Thêm, sửa, xoá chuyên mục: `social.topic.manage` (hoặc `social.manage`). */
+export function mayManageTopics(actor: SocialPrincipal): boolean {
+  return mayManage(actor) || actor.canManageTopics === true;
+}
+
+/** Đổi cài đặt Mạng nội bộ (duyệt mọi bài lên Tường): `social.settings.manage` (hoặc `social.manage`). */
+export function mayManageSettings(actor: SocialPrincipal): boolean {
+  return mayManage(actor) || actor.canManageSettings === true;
 }
 
 /** Sửa/xoá bài hoặc bình luận: của mình (cần quyền viết) hoặc có quyền kiểm duyệt. */
