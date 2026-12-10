@@ -23,6 +23,7 @@ import {
   type CoveredInterval,
   type DayShiftBounds,
 } from '../domain/timesheet-day.js';
+import { halfDayRuleOf } from '../domain/late-early-policy.js';
 import { applyScheduleDayKind } from '../domain/work-schedule.js';
 import {
   dayCapacityUnits,
@@ -418,6 +419,7 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
     autoOnly: hasAuto,
     trips: tripInputs,
     evaluateAbsent: !future && !isToday,
+    halfDay: halfDayRuleOf(input.policyConfig),
     absences: (input.absences ?? []).map((a) => ({ interval: a.interval, paid: a.paid, countsAsWork: a.countsAsWork })),
     sessions: calc.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
   });
@@ -498,6 +500,7 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
     lateMinutes: outcome.lateMinutes,
     earlyLeaveMinutes: outcome.earlyMinutes,
     ...(outcome.absence ? { absence: outcome.absence } : {}),
+    ...(outcome.halfDay ? { halfDayAbsent: outcome.halfDay } : {}),
     ...(outcome.suggestedAbsences.length
       ? {
           absenceSuggestions: outcome.suggestedAbsences.map((r) => ({
@@ -577,7 +580,8 @@ export function sumBoardTotals(days: readonly HrmBoardDay[]): HrmBoardTotals {
       t.absenceAuthorizedMinutes += d.absence.authorizedMinutes;
     }
     // Vắng không phép = phần trễ + sớm không được đơn vắng mặt phủ (đã trừ phần đơn phủ và ân hạn).
-    t.absenceUnauthorizedMinutes += d.lateMinutes + d.earlyLeaveMinutes + (d.gapMinutes ?? 0) + (d.absentMinutes ?? 0);
+    t.absenceUnauthorizedMinutes +=
+      d.lateMinutes + d.earlyLeaveMinutes + (d.gapMinutes ?? 0) + (d.absentMinutes ?? 0) + (d.halfDayAbsent?.extraMinutes ?? 0);
     t.absentUnauthorizedDays += d.absentDays ?? 0;
     if (d.status === 'ABNORMAL') t.abnormalDays++;
     else if (d.status === 'NO_SCHEDULE' && d.anomalies.includes('NO_SHIFT')) t.unscheduledDays++;
@@ -1371,6 +1375,15 @@ export function storedDay(
     earlyLeaveMinutes: early,
     ...(storedAbsence(snapshot.absence) ? { absence: storedAbsence(snapshot.absence) as HrmBoardAbsence } : {}),
     ...storedUnauthorized(snapshot.unauthorized),
+    ...(snapshot.halfDay && typeof snapshot.halfDay === 'object'
+      ? {
+          halfDayAbsent: {
+            late: (snapshot.halfDay as Record<string, unknown>).late === true,
+            early: (snapshot.halfDay as Record<string, unknown>).early === true,
+            extraMinutes: Math.max(0, Number((snapshot.halfDay as Record<string, unknown>).extraMinutes) || 0),
+          },
+        }
+      : {}),
     otMinutes: Number(row.ot_minutes ?? 0),
     anomalies,
     leave,

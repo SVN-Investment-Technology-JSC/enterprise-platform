@@ -3307,6 +3307,11 @@ export interface HrmBoardDay {
   /** Phần ngày vắng không phép cả ca (1 = cả ca, 0,5 = nửa ca); thiếu khi 0. */
   readonly absentDays?: number;
   /**
+   * Đi trễ / về sớm quá ngưỡng cấu hình (`lateAsHalfDayAfterMinutes` / `earlyAsHalfDayAfterMinutes`): ngày tính vắng nửa ca không phép.
+   * `extraMinutes` là phút chấm công trong nửa ca bị coi là vắng (cộng vào vắng không phép, trừ khỏi phút trả lương). Thiếu khi tắt / không vượt.
+   */
+  readonly halfDayAbsent?: { readonly late: boolean; readonly early: boolean; readonly extraMinutes: number };
+  /**
    * Khoảng giờ vắng chưa có đơn phủ, dùng làm gợi ý "Tạo đơn vắng mặt" (form điền sẵn ngày công + từ giờ + đến giờ, người dùng chỉ
    * chọn lý do). `from`/`to` là HH:mm giờ địa phương; `to` nhỏ hơn hoặc bằng `from` nghĩa là sang ngày hôm sau (ca qua đêm).
    * `kind`: LATE trước lần chấm vào đầu (đã quá ân hạn), EARLY sau lần chấm ra cuối (quá ân hạn), GAP giữa hai phiên chấm công,

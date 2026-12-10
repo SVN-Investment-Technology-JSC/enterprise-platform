@@ -139,6 +139,34 @@ export function uncoveredGapMinutes(
   return Math.max(0, shiftWorkMinutes(shift, [span]) - shiftWorkMinutes(shift, covered));
 }
 
+/** Hai nửa ca: nửa đầu là phần ca trước giờ nghỉ giữa ca, nửa sau là phần sau giờ nghỉ; ca không có giờ nghỉ thì chia đôi theo thời gian. */
+export function shiftHalves(shift: AbsenceShiftSpan): { first: AbsenceInterval; second: AbsenceInterval } {
+  if (shift.breakStartMs != null && shift.breakEndMs != null && shift.breakEndMs > shift.breakStartMs)
+    return {
+      first: { startMs: shift.startMs, endMs: shift.breakStartMs },
+      second: { startMs: shift.breakEndMs, endMs: shift.endMs },
+    };
+  const mid = shift.startMs + Math.floor((shift.endMs - shift.startMs) / 2);
+  return { first: { startMs: shift.startMs, endMs: mid }, second: { startMs: mid, endMs: shift.endMs } };
+}
+
+/** Phút làm việc của `window` trong ca (đã trừ giờ nghỉ). */
+export function windowWorkMinutes(shift: AbsenceShiftSpan, window: AbsenceInterval): number {
+  return shiftWorkMinutes(shift, [window]);
+}
+
+/** Phút chấm công thật nằm trong `window` mà chưa được nghỉ / công tác / vắng mặt phủ (phần "làm" bị coi là vắng nửa ca). */
+export function workedUncoveredMinutes(
+  shift: AbsenceShiftSpan,
+  sessions: readonly AbsenceInterval[],
+  covered: readonly AbsenceInterval[],
+  window: AbsenceInterval,
+): number {
+  const worked = clipTo(mergeAbsenceIntervals(sessions), window.startMs, window.endMs);
+  const cover = clipTo(mergeAbsenceIntervals(covered), window.startMs, window.endMs);
+  return shiftWorkMinutes(shift, subtractIntervals(worked, cover));
+}
+
 /**
  * Các khoảng giờ làm việc trong ca CHƯA được phủ (không chấm công, không nghỉ / công tác / vắng mặt): gợi ý tạo đơn vắng mặt.
  * Mỗi khoảng kèm loại: LATE (trước lần vào đầu tiên), EARLY (sau lần ra cuối cùng), GAP (giữa hai phiên chấm công), ABSENT (cả

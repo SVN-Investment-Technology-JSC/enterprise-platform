@@ -220,6 +220,7 @@ function dayOf(opts: {
   absences?: DayAbsenceInput[];
   grace?: number;
   evaluateAbsent?: boolean;
+  halfDay?: { lateAfterMinutes: number | null; earlyAfterMinutes: number | null };
 }) {
   const [bs, be] = opts.brk ?? [null, null];
   const shift: DayShiftBounds = {
@@ -260,6 +261,7 @@ function dayOf(opts: {
     absences: opts.absences ?? [],
     sessions: calc.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
     evaluateAbsent: opts.evaluateAbsent,
+    halfDay: opts.halfDay,
   });
 }
 
@@ -376,5 +378,66 @@ describe('gợi ý khoảng vắng cần tạo đơn', () => {
   it('giờ nghỉ giữa ca không được gợi ý', () => {
     const r = dayOf({ start: [8, 0], end: [17, 0], brk: [[12, 0], [13, 0]], sessions: [[[8, 0], [11, 0]], [[14, 0], [17, 0]]] });
     expect(ranges(r)).toEqual([['GAP', '04:00', '05:00'], ['GAP', '06:00', '07:00']]);
+  });
+});
+
+describe('đi trễ / về sớm quá N phút tính vắng nửa ca không phép (cấu hình, mặc định tắt)', () => {
+  const lunch = { start: [8, 0] as [number, number], end: [17, 0] as [number, number], brk: [[12, 0], [13, 0]] as [[number, number], [number, number]] };
+  const on = { lateAfterMinutes: 30, earlyAfterMinutes: 60 };
+
+  it('tắt (không cấu hình hoặc null): kết quả như cũ', () => {
+    const base = dayOf({ ...lunch, sessions: [[[8, 45], [17, 0]]] });
+    expect(base.halfDay).toBeNull();
+    expect(base).toMatchObject({ lateMinutes: 45, workedMinutes: 435, paidMinutes: 435 });
+    expect(dayOf({ ...lunch, sessions: [[[8, 45], [17, 0]]], halfDay: { lateAfterMinutes: null, earlyAfterMinutes: null } }).paidMinutes).toBe(435);
+  });
+
+  it('đi trễ quá ngưỡng: nửa ca đầu (trước giờ nghỉ) là vắng không phép, phần chấm công trong nửa ca không được trả lương', () => {
+    const r = dayOf({ ...lunch, sessions: [[[8, 45], [17, 0]]], halfDay: on });
+    expect(r.halfDay).toEqual({ late: true, early: false, extraMinutes: 195 });
+    // Trễ 45 + 195 phút làm trong nửa ca = đủ 240 phút nửa ca đầu; trả lương còn nửa ca sau.
+    expect(r.lateMinutes + (r.halfDay?.extraMinutes ?? 0)).toBe(240);
+    expect(r.paidMinutes).toBe(240);
+    expect(r.workdayUnits).toBe(0.5);
+  });
+
+  it('đúng bằng ngưỡng thì chưa tính (phải quá N phút)', () => {
+    expect(dayOf({ ...lunch, sessions: [[[8, 30], [17, 0]]], halfDay: on }).halfDay).toBeNull();
+  });
+
+  it('về sớm quá ngưỡng: nửa ca sau (sau giờ nghỉ)', () => {
+    const r = dayOf({ ...lunch, sessions: [[[8, 0], [15, 0]]], halfDay: on });
+    expect(r.halfDay).toEqual({ late: false, early: true, extraMinutes: 120 });
+    expect(r.earlyMinutes + 120).toBe(240);
+    expect(r.paidMinutes).toBe(240);
+  });
+
+  it('đã có đơn vắng mặt phủ đầu ca: chỉ xét phần trễ còn lại sau đơn và chỉ trừ phần chấm công chưa được đơn phủ', () => {
+    const r = dayOf({
+      ...lunch,
+      sessions: [[[9, 15], [17, 0]]],
+      absences: [absence([8, 0], [8, 30], { paid: false })],
+      halfDay: on,
+    });
+    expect(r.lateMinutes).toBe(45);
+    expect(r.halfDay?.extraMinutes).toBe(165);
+    expect(r.paidMinutes).toBe(240);
+    // Đơn phủ làm trễ còn 25 phút (vào 08:55): chưa quá ngưỡng.
+    const small = dayOf({ ...lunch, sessions: [[[8, 55], [17, 0]]], absences: [absence([8, 0], [8, 30], { paid: false })], halfDay: on });
+    expect(small.lateMinutes).toBe(25);
+    expect(small.halfDay).toBeNull();
+  });
+
+  it('ca không có giờ nghỉ: nửa ca là một nửa số phút ca', () => {
+    const r = dayOf({ start: [7, 30], end: [11, 30], sessions: [[[9, 0], [11, 30]]], halfDay: { lateAfterMinutes: 60, earlyAfterMinutes: null } });
+    // Nửa ca đầu 07:30-09:30; chấm công trong nửa ca đó là 09:00-09:30.
+    expect(r.halfDay).toEqual({ late: true, early: false, extraMinutes: 30 });
+    expect(r.paidMinutes).toBe(120);
+  });
+
+  it('cả trễ và sớm cùng vượt ngưỡng: hai nửa ca', () => {
+    const r = dayOf({ ...lunch, sessions: [[[9, 0], [14, 0]]], halfDay: { lateAfterMinutes: 30, earlyAfterMinutes: 30 } });
+    expect(r.halfDay).toMatchObject({ late: true, early: true });
+    expect(r.paidMinutes).toBe(0);
   });
 });

@@ -9,6 +9,7 @@ import {
   type DayTripInput,
 } from '../domain/timesheet-day.js';
 import { applyScheduleDayKind } from '../domain/work-schedule.js';
+import { halfDayRuleOf } from '../domain/late-early-policy.js';
 import { generateAutoAttendance } from './hrm-auto-attendance.js';
 import { dayTripAllowance, loadActiveRates } from './hrm-trip-allowance.js';
 import { zonedMs } from './hrm-timesheet-board.js';
@@ -219,6 +220,7 @@ export async function calculateTimesheet(
         sessions: calculation.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
         // Ngày chưa kết thúc chưa thể kết luận vắng không phép.
         evaluateAbsent: day.date < localToday(timezone),
+        halfDay: halfDayRuleOf(policy?.config_json),
       });
       const leaveMinutes = leaves.rows.reduce(
         (sum, r) => sum + Number(r.paid_minutes),
@@ -327,6 +329,8 @@ export async function calculateTimesheet(
               },
             }
           : {}),
+        // Vắng nửa ca do đi trễ / về sớm quá ngưỡng cấu hình: chỉ ghi khi xảy ra.
+        ...(outcome.halfDay ? { halfDay: outcome.halfDay } : {}),
         // Chỉ ghi khi ngày có đơn vắng mặt đã duyệt, để ngày không có đơn giữ nguyên snapshot như trước.
         ...(outcome.absence
           ? {

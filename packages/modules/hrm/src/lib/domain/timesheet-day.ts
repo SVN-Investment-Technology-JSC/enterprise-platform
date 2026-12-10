@@ -9,6 +9,8 @@ import {
   splitAbsences,
   uncoveredGapMinutes,
   uncoveredRanges,
+  shiftHalves,
+  workedUncoveredMinutes,
   workedWithAbsences,
   type AbsenceBreakdown,
   type AbsenceInterval,
@@ -79,6 +81,12 @@ export interface DayOutcomeInput {
    * chưa tới hoặc hôm nay (chưa hết ngày, chưa thể kết luận vắng).
    */
   evaluateAbsent?: boolean;
+  /**
+   * Quy tắc "đi trễ / về sớm quá N phút tính vắng nửa ca không phép" (cấu hình chính sách chấm công); null / thiếu = tắt.
+   * Đi trễ quá `lateAfterMinutes` (sau ân hạn và sau phần đã được đơn phủ): nửa ca đầu là vắng không phép; về sớm quá
+   * `earlyAfterMinutes`: nửa ca sau.
+   */
+  halfDay?: { lateAfterMinutes: number | null; earlyAfterMinutes: number | null };
   /** Các phiên chấm công vào-ra của ngày; cần khi có đơn vắng mặt để trừ/cộng đoạn vắng vào phút làm việc. */
   sessions?: readonly AbsenceInterval[];
 }
@@ -114,6 +122,11 @@ export interface DayOutcome {
    * ca, hoặc cả ca không chấm công. Rỗng khi không có.
    */
   suggestedAbsences: { startMs: number; endMs: number; kind: 'LATE' | 'EARLY' | 'GAP' | 'ABSENT' }[];
+  /**
+   * Vắng nửa ca không phép do đi trễ / về sớm quá ngưỡng (null khi tắt hoặc không vượt). `extraMinutes` là phút chấm công trong nửa ca
+   * bị coi là vắng (đã cộng vào vắng không phép và trừ khỏi phút trả lương).
+   */
+  halfDay: { late: boolean; early: boolean; extraMinutes: number } | null;
 }
 
 const MINUTE = 60000;
@@ -329,6 +342,35 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
   if (legacy) kept.push('LEGACY_LEAVE_REQUIRES_REVIEW');
   if (hasLeave && hasTrip) kept.push('LEAVE_TRIP_OVERLAP');
 
+  // Đi trễ / về sớm quá ngưỡng cấu hình: nửa ca đó là vắng không phép, phần chấm công trong nửa ca không được trả lương.
+  let halfDay: DayOutcome['halfDay'] = null;
+  const rule = input.halfDay;
+  if (
+    rule &&
+    (rule.lateAfterMinutes != null || rule.earlyAfterMinutes != null) &&
+    input.shift &&
+    input.sessions &&
+    input.sessions.length > 0 &&
+    !off &&
+    !holiday &&
+    scheduled > 0 &&
+    !hasTrip &&
+    !input.hasOt &&
+    !fullyCovered &&
+    input.anomalies.length === 0
+  ) {
+    const halves = shiftHalves(input.shift);
+    const lateHit = rule.lateAfterMinutes != null && late > rule.lateAfterMinutes;
+    const earlyHit = rule.earlyAfterMinutes != null && early > rule.earlyAfterMinutes;
+    let extra = 0;
+    if (lateHit) extra += workedUncoveredMinutes(input.shift, input.sessions, covered.intervals, halves.first);
+    if (earlyHit) extra += workedUncoveredMinutes(input.shift, input.sessions, covered.intervals, halves.second);
+    if (lateHit || earlyHit) {
+      halfDay = { late: lateHit, early: earlyHit, extraMinutes: extra };
+      paid = Math.max(0, paid - extra);
+    }
+  }
+
   // Công tác tính theo đăng ký của phiếu, không theo sức chứa của ca: thứ Bảy ca sáng 4 giờ có phiếu cả ngày vẫn là 1 công,
   // phiếu nửa ngày là 0,5 công.
   let workdayUnits = dayWorkUnits(paid, scheduled);
@@ -386,6 +428,7 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
   }
 
   return {
+    halfDay,
     suggestedAbsences,
     gapMinutes,
     absentMinutes,

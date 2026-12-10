@@ -21,3 +21,29 @@ export function parseLateEarlyAllowed(value: unknown): { value: number | null } 
   if (!Number.isInteger(n) || n < 0 || n > 1000) return { error: 'Số lần đi muộn / về sớm được phép phải là số nguyên từ 0 đến 1000' };
   return { value: n };
 }
+
+/** Khoá cấu hình: đi trễ / về sớm quá N phút trong một ngày thì tính vắng nửa ca không phép (trống = tắt, mặc định tắt). */
+export const LATE_HALF_DAY_KEY = 'lateAsHalfDayAfterMinutes';
+export const EARLY_HALF_DAY_KEY = 'earlyAsHalfDayAfterMinutes';
+
+function minutesOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 600 ? n : null;
+}
+
+/** Ngưỡng vắng nửa ca của cấu hình chính sách chấm công; null = tắt. */
+export function halfDayRuleOf(config: Record<string, unknown> | null | undefined): {
+  lateAfterMinutes: number | null;
+  earlyAfterMinutes: number | null;
+} {
+  return { lateAfterMinutes: minutesOrNull(config?.[LATE_HALF_DAY_KEY]), earlyAfterMinutes: minutesOrNull(config?.[EARLY_HALF_DAY_KEY]) };
+}
+
+/** Kiểm tra ngưỡng người dùng nhập: trống / null = tắt; ngược lại số nguyên 0 đến 600 phút. */
+export function parseHalfDayMinutes(value: unknown, label: string): { value: number | null } | { error: string } {
+  if (value === null || value === undefined || value === '') return { value: null };
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 600) return { error: `${label} phải là số nguyên từ 0 đến 600 phút (để trống là tắt)` };
+  return { value: n };
+}
