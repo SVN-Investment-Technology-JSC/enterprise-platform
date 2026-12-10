@@ -413,6 +413,20 @@ export function chatLocationMapLink(lat: number, lng: number): string {
   return `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
 }
 
+/**
+ * Cài đặt chat của CHÍNH người gọi (`GET/PUT /api/platform/v1/chat/settings`). `hideReadReceipts`: bật thì người khác không thấy mốc "đã xem"
+ * của mình, bên gửi chỉ thấy "Đã nhận": máy chủ trả `lastReadAt: null` cho mình (giữ `lastDeliveredAt`) trong `ChatMessagePage.members` khi người xem là người khác,
+ * và không báo tín hiệu `read` cho họ. Ở cuộc chung toàn công ty người đã bật ẩn không có trong danh sách người đã đọc.
+ * Không đối ứng: vẫn thấy trạng thái đọc của người khác; số chưa đọc của mình không đổi.
+ */
+export interface ChatSettings {
+  readonly hideReadReceipts: boolean;
+}
+
+export interface UpdateChatSettingsRequest {
+  readonly hideReadReceipts: boolean;
+}
+
 export interface SendChatMessageRequest {
   readonly body: string;
   /** Gửi vị trí (tĩnh hoặc trực tiếp); `body` có thể để trống, máy chủ tự dựng chữ dự phòng. */

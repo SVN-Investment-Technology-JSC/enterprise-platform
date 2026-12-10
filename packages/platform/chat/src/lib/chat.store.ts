@@ -1246,15 +1246,29 @@ export async function setReaction(db: ChatDb, messageId: string, userId: string,
   );
 }
 
-/** Mốc đã đọc/đã nhận để hiện "đã nhận", "đã xem". Cuộc chung: những người đã đọc gần nhất (tối đa 200). */
-export async function memberWatermarks(db: ChatDb, conversationId: string, kind: ChatConversationKind): Promise<ChatMemberView[]> {
+/**
+ * Mốc đã đọc/đã nhận để hiện "đã nhận", "đã xem". Cuộc chung: những người đã đọc gần nhất (tối đa 200).
+ * `viewerId` là người đang xem: thành viên KHÁC đã bật "Ẩn trạng thái đã xem" (migration 0049, `hideReceipts` = bảng đã có) bị bỏ mốc đọc
+ * (`lastReadAt` = null) ngay trong truy vấn, nên mốc đọc thật không bao giờ rời máy chủ; mốc đã nhận giữ nguyên nên bên gửi thấy "Đã nhận".
+ * (Không thể thay mốc đọc bằng mốc đã nhận: giao diện coi "mốc đọc >= giờ tin" là "đã xem".) Cuộc chung: người đã ẩn không có trong danh sách người đã đọc.
+ * Chính người đó vẫn thấy mốc của mình.
+ */
+export async function memberWatermarks(
+  db: ChatDb,
+  conversationId: string,
+  kind: ChatConversationKind,
+  options: { readonly viewerId: string; readonly hideReceipts: boolean },
+): Promise<ChatMemberView[]> {
+  const hidden = options.hideReceipts ? `(s.hide_read_receipts IS TRUE AND m.user_id <> $2::uuid)` : 'false';
+  const join = options.hideReceipts ? 'LEFT JOIN chat_schema.user_settings s ON s.user_id = m.user_id' : '';
   const result = await db.query<MemberRow>(
-    kind === 'company'
-      ? `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND last_read_at IS NOT NULL
-          ORDER BY last_read_at DESC LIMIT 200`
-      : `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND left_at IS NULL
-          ORDER BY joined_at, user_id`,
-    [conversationId],
+    `SELECT m.user_id, m.role, m.joined_at, m.left_at,
+            CASE WHEN ${hidden} THEN NULL ELSE m.last_read_at END AS last_read_at,
+            m.last_delivered_at, m.muted, m.cleared_at
+       FROM chat_schema.members m ${join}
+      WHERE m.conversation_id = $1 AND ${kind === 'company' ? `m.last_read_at IS NOT NULL AND NOT ${hidden}` : 'm.left_at IS NULL'}
+      ORDER BY ${kind === 'company' ? 'last_read_at DESC NULLS LAST, m.user_id LIMIT 200' : 'm.joined_at, m.user_id'}`,
+    options.hideReceipts ? [conversationId, options.viewerId] : [conversationId],
   );
   return result.rows.map((row) => ({
     userId: row.user_id,
@@ -1509,4 +1523,25 @@ export async function listLinkMessages(
     [input.conversationId, input.clearedAt, input.before, input.limit],
   );
   return result.rows.map((row) => ({ id: row.id, senderId: row.sender_id, body: row.body, createdAt: iso(row.created_at) }));
+}
+
+/* ------------------------- Cài đặt chat theo người (migration 0049) ------------------------- */
+
+/** Doanh nghiệp đã có bảng cài đặt chat (migration 0049)? Kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
+export async function hasUserSettingsTable(db: ChatDb): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(`SELECT to_regclass('chat_schema.user_settings') IS NOT NULL AS ready`);
+  return Boolean(result.rows[0]?.ready);
+}
+
+export async function readUserSettings(db: ChatDb, userId: string): Promise<{ hideReadReceipts: boolean }> {
+  const result = await db.query<{ hide_read_receipts: boolean }>(`SELECT hide_read_receipts FROM chat_schema.user_settings WHERE user_id = $1`, [userId]);
+  return { hideReadReceipts: Boolean(result.rows[0]?.hide_read_receipts) };
+}
+
+export async function writeUserSettings(db: ChatDb, userId: string, settings: { readonly hideReadReceipts: boolean }): Promise<void> {
+  await db.query(
+    `INSERT INTO chat_schema.user_settings (user_id, hide_read_receipts) VALUES ($1, $2)
+     ON CONFLICT (user_id) DO UPDATE SET hide_read_receipts = EXCLUDED.hide_read_receipts, updated_at = now()`,
+    [userId, settings.hideReadReceipts],
+  );
 }

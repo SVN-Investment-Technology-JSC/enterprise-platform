@@ -11,6 +11,7 @@ import type {
   SetChatGroupAvatarRequest,
   UpdateChatConversationRequest,
   UpdateChatMessageRequest,
+  UpdateChatSettingsRequest,
 } from '@enterprise-platform/contracts-chat';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
@@ -266,6 +267,17 @@ export class ChatController {
   @Get('conversations/:id/messages/:messageId/location/trail')
   async locationTrail(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
     return this.chat.locationTrail(await this.access.principal(request), id, messageId);
+  }
+
+  /** Cài đặt chat của chính người gọi (ví dụ "Ẩn trạng thái đã xem"). */
+  @Get('settings')
+  async settings(@Req() request: Request) {
+    return this.chat.getSettings(await this.access.principal(request));
+  }
+
+  @Put('settings')
+  async updateSettings(@Req() request: Request, @Body() body: UpdateChatSettingsRequest) {
+    return this.chat.updateSettings(await this.writer(request), body);
   }
 
   @Post('conversations/:id/read')
