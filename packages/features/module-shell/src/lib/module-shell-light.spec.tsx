@@ -157,6 +157,13 @@ describe('ModuleShell light: chế độ nhúng trong khung xử lý của trợ
     expect(screen.getAllByRole('tablist')).toHaveLength(1);
   });
 
+  it('embedNav: dải tab trong trợ lý dùng embedNav (đủ mục) thay cho nav đã lọc theo phần; ngoài trợ lý không có dải tab', () => {
+    mockDesktop = true;
+    shell({ embedTabs: true, nav: [{ id: 'a', label: 'Trang A' }, { id: 'b', label: 'Trang B', hidden: true }], embedNav: [{ id: 'a', label: 'Trang A' }, { id: 'b', label: 'Trang B' }] });
+    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Trang A', 'Trang B']);
+    mockDesktop = false;
+  });
+
   it('khu phân hệ của trợ lý (?tabs=1): dải tab hiện không cần prop embedTabs, và nhớ trong phiên khi đổi màn làm mất truy vấn', () => {
     mockDesktop = true;
     window.sessionStorage.clear();

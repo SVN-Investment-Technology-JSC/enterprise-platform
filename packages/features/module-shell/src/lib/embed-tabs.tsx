@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import type { ModuleNavItem } from './module-shell.types';
 import styles from './embed-tabs.module.css';
 
@@ -29,21 +29,25 @@ export function EmbedTabs<TViewId extends string>({
   return (
     <nav className={styles['bar']} aria-label={label}>
       <div className={styles['scroll']} role="tablist" aria-orientation="horizontal">
-        {items.map((item) => {
+        {items.map((item, index) => {
           const selected = item.id === view;
+          // Đổi nhóm (ví dụ Quản lý khách hàng → Bán hàng → Giao dịch) thì có vạch mảnh ngăn, để dải dài vẫn đọc được từng cụm.
+          const newGroup = index > 0 && item.group !== items[index - 1]?.group;
           return (
-            <button
-              key={item.id}
-              ref={selected ? active : undefined}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              className={`${styles['tab']} ${selected ? styles['tabActive'] : ''}`}
-              onClick={() => onChange(item.id)}
-            >
-              <span className={styles['label']}>{item.label}</span>
-              {item.badge !== undefined && item.badge !== 0 ? <span className={styles['badge']}>{item.badge}</span> : null}
-            </button>
+            <Fragment key={item.id}>
+              {newGroup ? <span className={styles['sep']} aria-hidden="true" /> : null}
+              <button
+                ref={selected ? active : undefined}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={`${styles['tab']} ${selected ? styles['tabActive'] : ''}`}
+                onClick={() => onChange(item.id)}
+              >
+                <span className={styles['label']}>{item.label}</span>
+                {item.badge !== undefined && item.badge !== 0 ? <span className={styles['badge']}>{item.badge}</span> : null}
+              </button>
+            </Fragment>
           );
         })}
       </div>
