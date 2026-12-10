@@ -1,5 +1,4 @@
-import type { DataColumn } from '../../../packages/features/inventory/src/lib/ui/data-table';
-import { visibleReportColumns } from '../../../packages/features/inventory/src/lib/components/inventory-reports';
+import { visibleReportColumns, type DataColumn } from '@enterprise-platform/feature-inventory';
 
 describe('cột giá vốn trong báo cáo kho', () => {
   const columns = ['materialCode', 'onHand', 'avgCost', 'stockValue', 'unitCost', 'value', 'valueIn', 'valueOut'].map(
