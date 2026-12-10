@@ -2,7 +2,7 @@
 
 import { DatePickerInput } from './date-picker-input';
 import { TimeComboInput } from './time-combo-input';
-import { absenceRangeText, absenceShiftMinutes, type AbsenceShiftHours } from '../absence-model';
+import type { AbsenceShiftHours } from '../absence-model';
 
 /**
  * Đơn vắng mặt: ngày vắng, từ giờ, đến giờ. Khoảng vắng phải nằm trong ca của ngày (máy chủ kiểm lại); ca của ngày hiện
@@ -24,7 +24,6 @@ export function AbsenceTimeFields({
   onChange: (next: { date: string; from: string; to: string }) => void;
 }) {
   const shiftText = shift?.start && shift?.end ? `Ca ${shift.start} - ${shift.end}` : '';
-  const counted = absenceShiftMinutes(from, to, shift);
   return (
     <section data-testid="absence-time" className="space-y-2">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -47,10 +46,11 @@ export function AbsenceTimeFields({
           <TimeComboInput aria-label="Đến giờ" value={to} disabled={disabled} onChange={(value) => onChange({ date, from, to: value })} />
         </div>
       </div>
-      <p className="text-xs text-slate-500" data-testid="absence-time-note">
-        {shiftText ? `${shiftText}. ` : ''}
-        {counted > 0 ? `Vắng ${absenceRangeText(from, to)}` : ''}
-      </p>
+      {shiftText ? (
+        <p className="text-xs text-slate-500" data-testid="absence-time-note">
+          {shiftText}
+        </p>
+      ) : null}
     </section>
   );
 }

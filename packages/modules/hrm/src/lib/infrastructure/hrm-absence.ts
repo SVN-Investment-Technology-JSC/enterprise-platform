@@ -101,7 +101,8 @@ export function mapAbsence(row: Record<string, unknown>): HrmAbsenceRequest {
     toAt: iso(row.to_at) as string,
     durationMinutes: Number(row.duration_minutes),
     paid: row.paid === true || row.counts_as_work === true,
-    countsAsWork: row.counts_as_work === true,
+    // Tương thích: luôn bằng `paid`.
+    countsAsWork: row.paid === true || row.counts_as_work === true,
     ...requestReasonView(row),
     status: row.status as HrmAbsenceRequest['status'],
     workflowInstanceId: (row.workflow_instance_id ?? null) as string | null,

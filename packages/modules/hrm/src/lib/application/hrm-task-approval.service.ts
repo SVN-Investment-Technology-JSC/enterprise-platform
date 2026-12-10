@@ -920,8 +920,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
     const onBehalfReason = createdOnBehalf ? (row.on_behalf_reason || undefined) : undefined;
     const resolved = resolveStatusAndActions(row.status);
     const minutes = Number(row.duration_minutes || 0);
-    const treatment =
-      row.counts_as_work === true ? 'Tính công, có lương' : row.paid === true ? 'Không tính công, có lương' : 'Không tính công, không lương';
+    const treatment = row.paid === true || row.counts_as_work === true ? 'Có lương' : 'Không lương';
 
     return {
       taskId: `hrm:absence:${row.id}`,

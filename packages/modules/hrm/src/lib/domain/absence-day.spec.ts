@@ -76,10 +76,10 @@ describe('đơn vắng mặt: các tình huống bắt buộc (ca 07:30-11:30)',
     expect(r.lateMinutes + r.earlyMinutes).toBe(60);
   });
 
-  it('1c. lý do vắng có phép hưởng lương: khoảng đơn được trả lương nhưng không tính công', () => {
+  it('1c. lý do CÓ LƯƠNG: khoảng đơn được tính công và trả lương như đang làm (đủ công, không trừ)', () => {
     const r = day({ in: [8, 30], out: [11, 30] }, [absence([7, 30], [8, 30], { paid: true })]);
-    expect(r.absence).toEqual({ workMinutes: 0, paidMinutes: 60, unpaidMinutes: 0, authorizedMinutes: 60 });
-    expect(r.workedMinutes).toBe(180);
+    expect(r.absence).toEqual({ workMinutes: 60, paidMinutes: 60, unpaidMinutes: 0, authorizedMinutes: 60 });
+    expect(r.workedMinutes).toBe(240);
     expect(r.paidMinutes).toBe(240);
     expect(r.lateMinutes).toBe(0);
   });
@@ -97,23 +97,23 @@ describe('đơn vắng mặt: các tình huống bắt buộc (ca 07:30-11:30)',
     expect(outside.lateMinutes).toBe(6);
   });
 
-  it('3. đơn vắng giữa ca 09:00-10:00 (việc cá nhân, không tính công): loại 1 giờ khỏi thời gian làm việc dù vẫn chấm suốt ca', () => {
+  it('3. đơn vắng giữa ca 09:00-10:00 (việc cá nhân, không lương): loại 1 giờ khỏi thời gian làm việc dù vẫn chấm suốt ca', () => {
     const unpaid = day({ in: [7, 30], out: [11, 30] }, [absence([9, 0], [10, 0], { paid: false })]);
     expect(unpaid.workedMinutes).toBe(180);
     expect(unpaid.paidMinutes).toBe(180);
     expect(unpaid.lateMinutes).toBe(0);
     expect(unpaid.earlyMinutes).toBe(0);
     expect(unpaid.absence).toEqual({ workMinutes: 0, paidMinutes: 0, unpaidMinutes: 60, authorizedMinutes: 60 });
-    // Có lương hay không tuỳ cấu hình lý do: có lương thì được trả đủ ca nhưng vẫn không tính công.
+    // Có lương hay không tuỳ cấu hình lý do: có lương thì khoảng vắng vẫn tính công, đủ công như đi làm.
     const paid = day({ in: [7, 30], out: [11, 30] }, [absence([9, 0], [10, 0], { paid: true })]);
-    expect(paid.workedMinutes).toBe(180);
+    expect(paid.workedMinutes).toBe(240);
     expect(paid.paidMinutes).toBe(240);
     expect(paid.absence?.paidMinutes).toBe(60);
   });
 
-  it('4. đơn vắng 07:30-08:30 đi việc công ty (tính công, có lương): khoảng đó vẫn tính công và có lương', () => {
+  it('4. đơn vắng 07:30-08:30 đi việc công ty (có lương): khoảng đó vẫn tính công và có lương', () => {
     const r = day({ in: [8, 30], out: [11, 30] }, [absence([7, 30], [8, 30], { paid: true, countsAsWork: true })]);
-    expect(r.absence).toEqual({ workMinutes: 60, paidMinutes: 0, unpaidMinutes: 0, authorizedMinutes: 60 });
+    expect(r.absence).toEqual({ workMinutes: 60, paidMinutes: 60, unpaidMinutes: 0, authorizedMinutes: 60 });
     expect(r.workedMinutes).toBe(240);
     expect(r.paidMinutes).toBe(240);
     expect(r.lateMinutes).toBe(0);
@@ -149,20 +149,20 @@ describe('đơn vắng mặt: biên', () => {
     ]);
     expect(r.lateMinutes).toBe(0);
     expect(r.earlyMinutes).toBe(0);
-    expect(r.absence).toEqual({ workMinutes: 30, paidMinutes: 30, unpaidMinutes: 30, authorizedMinutes: 90 });
-    // Chấm 08:00-11:00 = 180, trừ 30 phút giữa ca = 150, cộng 30 phút tính công cuối ca = 180; trả lương thêm 30 phút có phép hưởng lương.
-    expect(r.workedMinutes).toBe(180);
+    expect(r.absence).toEqual({ workMinutes: 60, paidMinutes: 60, unpaidMinutes: 30, authorizedMinutes: 90 });
+    // Chấm 08:00-11:00 = 180; hai đoạn có lương (09:00-09:30 và 11:00-11:30) vẫn tính công, đoạn không lương 07:30-08:00 không nằm trong giờ chấm.
+    expect(r.workedMinutes).toBe(210);
     expect(r.paidMinutes).toBe(210);
   });
 
-  it('đoạn vắng chồng giờ: nhóm ưu tiên cao thắng (tính công > có lương > không lương), không đếm trùng', () => {
+  it('đoạn vắng chồng giờ: có lương thắng không lương, không đếm trùng', () => {
     const span: AbsenceShiftSpan = { startMs: at(7, 30), endMs: at(11, 30), breakStartMs: null, breakEndMs: null };
     const r = splitAbsences(span, [
       absence([8, 0], [9, 0], { paid: false }),
       absence([8, 30], [9, 30], { paid: true }),
       absence([9, 0], [10, 0], { paid: true, countsAsWork: true }),
     ]).breakdown;
-    expect(r).toEqual({ workMinutes: 60, paidMinutes: 30, unpaidMinutes: 30, authorizedMinutes: 120 });
+    expect(r).toEqual({ workMinutes: 90, paidMinutes: 90, unpaidMinutes: 30, authorizedMinutes: 120 });
   });
 
   it('đoạn vắng nằm ngoài ca không có ảnh hưởng; đoạn lấn ra ngoài ca chỉ tính phần trong ca', () => {
@@ -330,7 +330,7 @@ describe('ca qua nửa đêm (22:00-06:00, nghỉ 01:00-02:00): mốc tuyệt đ
 
   it('đơn vắng qua nửa đêm 23:30-00:30 tính đủ 60 phút; đơn không phủ liền từ đầu ca nên trễ vẫn tính từ giờ bắt đầu ca', () => {
     const r = dayOf({ ...night, sessions: [[[24, 31], [30, 0]]], absences: [absence([23, 30], [24, 30], { paid: true })] });
-    expect(r.absence).toEqual({ workMinutes: 0, paidMinutes: 60, unpaidMinutes: 0, authorizedMinutes: 60 });
+    expect(r.absence).toEqual({ workMinutes: 60, paidMinutes: 60, unpaidMinutes: 0, authorizedMinutes: 60 });
     expect(r.lateMinutes).toBe(151);
   });
 

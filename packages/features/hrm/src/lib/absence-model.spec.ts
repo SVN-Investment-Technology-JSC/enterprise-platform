@@ -13,11 +13,12 @@ import {
 const shift = { start: '07:30', end: '11:30' };
 
 describe('đơn vắng mặt: mô hình giao diện', () => {
-  it('ba cách tính của lý do; tính công luôn kèm có lương', () => {
-    expect(absenceTreatment({ paid: false, countsAsWork: true })).toBe('WORK');
-    expect(absenceTreatment({ paid: true, countsAsWork: false })).toBe('PAID');
+  it('hai cách tính của lý do: có lương / không lương', () => {
+    expect(absenceTreatment({ paid: true, countsAsWork: true })).toBe('PAID');
+    expect(absenceTreatment({ paid: true })).toBe('PAID');
     expect(absenceTreatment({ paid: false, countsAsWork: false })).toBe('UNPAID');
-    expect(absenceTreatmentLabel({ paid: true, countsAsWork: true })).toBe('Tính công, có lương');
+    expect(absenceTreatmentLabel({ paid: true })).toBe('Có lương');
+    expect(absenceTreatmentLabel({ paid: false })).toBe('Không lương');
   });
 
   it('báo sớm khoảng vắng sai: giờ ngược, ngoài ca, nằm trong giờ nghỉ', () => {

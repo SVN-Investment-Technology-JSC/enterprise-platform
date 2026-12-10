@@ -268,7 +268,6 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   if (day.absence && day.absence.authorizedMinutes > 0) {
     const a = day.absence;
     const parts = [
-      a.workMinutes > 0 ? `tính công ${a.workMinutes}` : '',
       a.paidMinutes > 0 ? `có lương ${a.paidMinutes}` : '',
       a.unpaidMinutes > 0 ? `không lương ${a.unpaidMinutes}` : '',
     ].filter(Boolean);
@@ -316,7 +315,6 @@ export const BOARD_TOTAL_COLUMNS: readonly BoardTotalColumn[] = [
   { key: 'unpaid', label: 'Không lương', value: (t) => formatUnits(t.unpaidLeaveDays) },
   { key: 'trip', label: 'Công tác', value: (t) => formatUnits(t.tripDays) },
   { key: 'ot', label: 'OT', value: (t) => formatUnits(otCoefficient(t.otMinutes)) },
-  { key: 'absenceWork', label: 'Vắng có phép - tính công (giờ)', value: (t) => String(hoursOf(t.absenceWorkMinutes)) },
   { key: 'absencePaid', label: 'Vắng có phép - có lương (giờ)', value: (t) => String(hoursOf(t.absencePaidMinutes)) },
   { key: 'absenceUnpaid', label: 'Vắng có phép - không lương (giờ)', value: (t) => String(hoursOf(t.absenceUnpaidMinutes)) },
   { key: 'unauthorized', label: 'Vắng không phép (giờ)', value: (t) => String(hoursOf(t.absenceUnauthorizedMinutes)) },
@@ -388,7 +386,6 @@ const SHEET_TOTAL_GROUPS: readonly SheetTotalGroup[] = [
   {
     label: 'Vắng có phép (giờ)',
     subs: [
-      { label: 'Tính công', value: (t) => hoursOf(t.absenceWorkMinutes) },
       { label: 'Có lương', value: (t) => hoursOf(t.absencePaidMinutes) },
       { label: 'Không lương', value: (t) => hoursOf(t.absenceUnpaidMinutes) },
     ],
@@ -511,13 +508,7 @@ export function absenceDayLabel(request: Pick<HrmDayRequest, 'fromAt' | 'toAt' |
   const from = time(request.fromAt);
   const to = time(request.toAt);
   const treatment =
-    request.absenceTreatment === 'WORK'
-      ? 'có phép, tính công, có lương'
-      : request.absenceTreatment === 'PAID'
-        ? 'có phép, không tính công, có lương'
-        : request.absenceTreatment === 'UNPAID'
-          ? 'có phép, không lương'
-          : 'có phép';
+    request.absenceTreatment === 'PAID' ? 'có phép, có lương' : request.absenceTreatment === 'UNPAID' ? 'có phép, không lương' : 'có phép';
   return ['Vắng' + (from && to ? ` ${from}–${to}` : ''), request.reasonName ?? request.label ?? '', treatment].filter(Boolean).join(' · ');
 }
 

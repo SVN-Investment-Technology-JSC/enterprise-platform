@@ -157,26 +157,15 @@ function effectivePaid(kind: string, paid: boolean | undefined): boolean {
 }
 
 /**
- * `Tính công` chỉ có với vắng mặt: khoảng vắng vẫn được tính là đã làm việc, kéo theo có lương. Loại khác gửi true thì bị từ chối.
- * Trả về cặp (paid, countsAsWork) đã thống nhất; `paid`/`counts` là giá trị client gửi (undefined = không gửi), `before` là giá trị
- * hiện có khi sửa.
+ * Lý do vắng mặt chỉ phân biệt CÓ LƯƠNG / KHÔNG LƯƠNG. Cột `counts_as_work` giữ để tương thích và luôn bằng `paid` (loại đơn khác
+ * luôn false); trường `countsAsWork` client gửi lên bị bỏ qua.
  */
 function absenceFlags(
   kind: string,
   paid: boolean | undefined,
-  counts: boolean | undefined,
-  before?: { paid: boolean; counts: boolean },
 ): { paid: boolean | undefined; counts: boolean | undefined } {
-  if (kind !== 'ABSENCE') {
-    if (counts === true) throw new BadRequestException('Chỉ lý do của đơn vắng mặt mới có "Tính công".');
-    return { paid: effectivePaid(kind, paid), counts: false };
-  }
-  if (counts === true && paid === false)
-    throw new BadRequestException('Tính công luôn kèm có lương; không thể chọn tính công và không lương.');
-  // Tắt có lương mà không nói gì về tính công thì tính công cũng tắt.
-  const nextCounts = counts ?? (paid === false ? false : before?.counts);
-  const nextPaid = nextCounts === true ? true : (paid ?? before?.paid);
-  return { paid: nextPaid, counts: nextCounts };
+  const nextPaid = effectivePaid(kind, paid);
+  return { paid: paid === undefined ? undefined : nextPaid, counts: kind === 'ABSENCE' && paid !== undefined ? nextPaid : kind === 'ABSENCE' ? undefined : false };
 }
 
 /**
@@ -361,13 +350,8 @@ export class HrmRequestReasonController {
     const kind = await requireKindOrCustomType(pool, tenantId, input.kind);
     const name = requireText(input.name, 'Tên lý do', 255);
     const description = optionalExplanation(input.description);
-    const flags = absenceFlags(
-      kind,
-      optionalBoolean(input.paid, 'Có lương'),
-      optionalBoolean(input.countsAsWork, 'Tính công'),
-    );
-    const paid = effectivePaid(kind, flags.paid);
-    const countsAsWork = flags.counts === true;
+    const paid = effectivePaid(kind, optionalBoolean(input.paid, 'Có lương'));
+    const countsAsWork = kind === 'ABSENCE' && paid;
     const requiresDescription =
       optionalBoolean(input.requiresDescription, 'Bắt buộc mô tả') ?? false;
     const active = optionalBoolean(input.active, 'Đang sử dụng') ?? true;
@@ -454,12 +438,11 @@ export class HrmRequestReasonController {
     const name = input.name === undefined ? undefined : requireText(input.name, 'Tên lý do', 255);
     const description = optionalExplanation(input.description);
     const paid = optionalBoolean(input.paid, 'Có lương');
-    const countsAsWork = optionalBoolean(input.countsAsWork, 'Tính công');
     const requiresDescription = optionalBoolean(input.requiresDescription, 'Bắt buộc mô tả');
     const active = optionalBoolean(input.active, 'Đang sử dụng');
     const sortOrder = optionalSortOrder(input.sortOrder);
     const rateMultiplier = optionalRate(undefined, input.rateMultiplier);
-    const hasChange = [name, description, paid, countsAsWork, requiresDescription, active, sortOrder, rateMultiplier].some(
+    const hasChange = [name, description, paid, requiresDescription, active, sortOrder, rateMultiplier].some(
       (v) => v !== undefined,
     );
     if (!hasChange && input.kind === undefined && input.code === undefined)
@@ -484,14 +467,8 @@ export class HrmRequestReasonController {
       if (rateMultiplier !== undefined && rateMultiplier !== null && before.kind !== 'OVERTIME')
         throw new BadRequestException('Chỉ lý do của đơn làm thêm giờ mới có hệ số.');
       // Đổi `paid` chỉ ảnh hưởng đơn tạo sau đó: đơn cũ đã lưu bản chụp paid lúc tạo.
-      const flags =
-        paid === undefined && countsAsWork === undefined
-          ? { paid: undefined, counts: undefined }
-          : absenceFlags(before.kind, paid, countsAsWork, {
-              paid: before.paid !== false,
-              counts: before.counts_as_work === true,
-            });
-      const nextPaid = flags.paid === undefined ? undefined : effectivePaid(before.kind, flags.paid);
+      const flags = absenceFlags(before.kind, paid);
+      const nextPaid = flags.paid;
       const nextCounts = flags.counts;
       await db
         .query(

@@ -241,7 +241,13 @@ export default function TimeSettingsScreen() {
     }
   }
 
-  async function saveLateEarly(next: { allowedPerMonth: number | null; effectiveFrom: string; reason: string }) {
+  async function saveLateEarly(next: {
+    allowedPerMonth: number | null;
+    lateAsHalfDayAfterMinutes: number | null;
+    earlyAsHalfDayAfterMinutes: number | null;
+    effectiveFrom: string;
+    reason: string;
+  }) {
     setBusy(true);
     setError('');
     setMessage('');
@@ -344,7 +350,7 @@ export default function TimeSettingsScreen() {
                 onSave={(next) => void saveLocation(next)}
               />
               <LateEarlyCard
-                key={`${data.lateEarly?.allowedPerMonth ?? 'null'}-${data.lateEarly?.effectiveFrom ?? ''}`}
+                key={`${data.lateEarly?.allowedPerMonth ?? 'null'}-${data.lateEarly?.lateAsHalfDayAfterMinutes ?? 'null'}-${data.lateEarly?.earlyAsHalfDayAfterMinutes ?? 'null'}-${data.lateEarly?.effectiveFrom ?? ''}`}
                 value={data.lateEarly ?? { allowedPerMonth: null, effectiveFrom: null }}
                 canConfigure={can('hrm.time.configure')}
                 busy={busy}

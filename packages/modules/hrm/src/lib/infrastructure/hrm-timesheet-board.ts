@@ -268,10 +268,10 @@ export function storedAbsence(value: unknown): HrmBoardAbsence | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   const num = (x: unknown) => Math.max(0, Number(x) || 0);
-  const workMinutes = num(v.workMinutes);
-  const paidMinutes = num(v.paidMinutes);
+  // Có lương (đã tính công) và không lương; `workMinutes` giữ để tương thích, luôn bằng `paidMinutes`.
+  const paidMinutes = Math.max(num(v.paidMinutes), num(v.workMinutes));
   const unpaidMinutes = num(v.unpaidMinutes);
-  return { workMinutes, paidMinutes, unpaidMinutes, authorizedMinutes: workMinutes + paidMinutes + unpaidMinutes };
+  return { workMinutes: paidMinutes, paidMinutes, unpaidMinutes, authorizedMinutes: paidMinutes + unpaidMinutes };
 }
 
 function emptyDay(
@@ -759,7 +759,7 @@ export function remoteShareOfDay(
 const ABSENCE_REQUESTS_UNION = `UNION ALL
              SELECT 'ABSENCE', ab.id, ab.employee_id, ab.status, ab.reason_name, ab.duration_minutes,
                     to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at', ab.reason_name, ab.reason, ab.created_at, NULL::numeric,
-                    CASE WHEN ab.counts_as_work THEN 'WORK' WHEN ab.paid THEN 'PAID' ELSE 'UNPAID' END,
+                    CASE WHEN ab.paid THEN 'PAID' ELSE 'UNPAID' END,
                     NULL::timestamptz, NULL::timestamptz, NULL::boolean, ab.work_date
                FROM hrm_schema.absence_requests ab
               WHERE ab.tenant_id=$1 AND ab.employee_id = ANY($2::uuid[]) AND ab.status IN ('APPROVED','PENDING','REJECTED')

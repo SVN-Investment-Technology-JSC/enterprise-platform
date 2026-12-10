@@ -278,7 +278,6 @@ export function myMonthStats(employee: HrmBoardEmployee): MyStat[] {
       key: 'unauthorized',
       label: 'Vắng không phép',
       value: formatMinutes(t.absenceUnauthorizedMinutes ?? 0),
-      hint: 'Phút đi trễ và về sớm chưa có đơn vắng mặt',
       alert: (t.absenceUnauthorizedMinutes ?? 0) > 0,
       optional: true,
       zero: (t.absenceUnauthorizedMinutes ?? 0) === 0,
@@ -294,17 +293,15 @@ export function myMonthStats(employee: HrmBoardEmployee): MyStat[] {
   ];
 }
 
-/** "Tính công 60 · Có lương 30 · Không lương 60" (phút); chỉ các nhóm có phút. Rỗng khi không có vắng mặt có phép. */
+/** "Có lương 1 giờ · Không lương 30 phút"; chỉ các nhóm có phút. Rỗng khi không có vắng mặt có phép. */
 export function absenceBreakdownText(
   absence: { workMinutes?: number; paidMinutes?: number; unpaidMinutes?: number } | { absenceWorkMinutes?: number; absencePaidMinutes?: number; absenceUnpaidMinutes?: number } | null | undefined,
 ): string {
   if (!absence) return '';
   const a = absence as Record<string, number | undefined>;
-  const work = a.workMinutes ?? a.absenceWorkMinutes ?? 0;
   const paid = a.paidMinutes ?? a.absencePaidMinutes ?? 0;
   const unpaid = a.unpaidMinutes ?? a.absenceUnpaidMinutes ?? 0;
   return [
-    work > 0 ? `Tính công ${formatMinutes(work)}` : '',
     paid > 0 ? `Có lương ${formatMinutes(paid)}` : '',
     unpaid > 0 ? `Không lương ${formatMinutes(unpaid)}` : '',
   ]

@@ -48,7 +48,7 @@ export interface RequestReasonChoice {
   /** Diễn giải cho người chọn (danh mục lý do); loại nghỉ không có. */
   description: string | null;
   paid: boolean;
-  /** Tính công (chỉ lý do đơn vắng mặt): khoảng vắng vẫn tính công, kéo theo có lương. */
+  /** Luôn bằng `paid` ở lý do đơn vắng mặt (giữ cho tương thích). */
   countsAsWork?: boolean;
   requiresDescription: boolean;
   /** Chỉ lý do nghỉ phép năm trừ quỹ phép. */

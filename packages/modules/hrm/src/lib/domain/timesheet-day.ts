@@ -273,7 +273,8 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
     const span = input.shift;
     const split = splitAbsences(span, absences);
     absence = split.breakdown;
-    absencePaidOnly = split.breakdown.paidMinutes;
+    // Đoạn có lương đã nằm trong phút làm việc (cộng bên dưới), không cộng thêm vào phút trả lương.
+    absencePaidOnly = 0;
     if (input.sessions) {
       const worked = workedWithAbsences(span, input.sessions, absences);
       const actual = input.autoOnly

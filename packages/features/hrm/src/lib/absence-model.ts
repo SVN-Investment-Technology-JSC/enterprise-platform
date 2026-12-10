@@ -3,18 +3,16 @@
  * (docs/hrm-don-vang-mat.md); ở đây chỉ báo sớm để người dùng sửa ngay.
  */
 
-/** Ba cách tính của một lý do vắng mặt. Tính công luôn kèm có lương. */
-export type AbsenceTreatment = 'WORK' | 'PAID' | 'UNPAID';
+/** Hai cách tính của một lý do vắng mặt: có lương (đã tính công, không trừ) hoặc không lương (trừ khỏi công và lương). */
+export type AbsenceTreatment = 'PAID' | 'UNPAID';
 
 export const ABSENCE_TREATMENT_LABEL: Readonly<Record<AbsenceTreatment, string>> = {
-  WORK: 'Tính công, có lương',
-  PAID: 'Không tính công, có lương',
-  UNPAID: 'Không tính công, không lương',
+  PAID: 'Có lương',
+  UNPAID: 'Không lương',
 };
 
 export function absenceTreatment(flags: { paid?: boolean; countsAsWork?: boolean }): AbsenceTreatment {
-  if (flags.countsAsWork === true) return 'WORK';
-  return flags.paid === false ? 'UNPAID' : 'PAID';
+  return flags.paid === false && flags.countsAsWork !== true ? 'UNPAID' : 'PAID';
 }
 
 export function absenceTreatmentLabel(flags: { paid?: boolean; countsAsWork?: boolean }): string {

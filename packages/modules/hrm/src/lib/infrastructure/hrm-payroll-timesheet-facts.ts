@@ -178,7 +178,6 @@ export async function loadPayrollTimesheetFactsBatch(
       ...(board.absence
         ? {
             absence: {
-              workMinutes: board.absence.workMinutes,
               paidMinutes: board.absence.paidMinutes,
               unpaidMinutes: board.absence.unpaidMinutes,
             },

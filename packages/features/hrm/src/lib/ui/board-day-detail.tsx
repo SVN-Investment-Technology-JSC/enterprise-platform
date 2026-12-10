@@ -307,20 +307,13 @@ export function BoardDayContent({
         />
       </div>
       {day.absence || dayUnauthorizedMinutes(day) > 0 ? (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="day-absence">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" data-testid="day-absence">
           <Kpi
             label="Vắng có phép"
             value={String(day.absence?.authorizedMinutes ?? 0)}
             unit="phút"
             tone={day.absence?.authorizedMinutes ? 'normal' : 'muted'}
             testId="kpi-absence"
-          />
-          <Kpi
-            label="Tính công"
-            value={String(day.absence?.workMinutes ?? 0)}
-            unit="phút"
-            tone={day.absence?.workMinutes ? 'normal' : 'muted'}
-            testId="kpi-absence-work"
           />
           <Kpi
             label="Có lương / không lương"

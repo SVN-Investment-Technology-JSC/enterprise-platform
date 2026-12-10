@@ -237,19 +237,18 @@ describe('làm việc từ xa (ON) ở bảng công', () => {
 });
 
 describe('xuất bảng công: cột vắng mặt, đi trễ, về sớm', () => {
-  it('có cột vắng có phép (tính công / có lương / không lương), vắng không phép, trễ, sớm, số lần', () => {
+  it('có cột vắng có lương / không lương, vắng không phép, trễ, sớm, số lần', () => {
     const totals = {
       workdayUnits: 1, workedMinutes: 480, paidMinutes: 480, lateMinutes: 15, earlyLeaveMinutes: 5, otMinutes: 0,
       lateDays: 2, earlyLeaveDays: 1, abnormalDays: 0, absentDays: 0, annualLeaveDays: 0, paidLeaveDays: 0,
       unpaidLeaveDays: 0, tripDays: 0, offDays: 0, holidayDays: 0,
-      absenceWorkMinutes: 60, absencePaidMinutes: 30, absenceUnpaidMinutes: 90, absenceAuthorizedMinutes: 180, absenceUnauthorizedMinutes: 140,
+      absencePaidMinutes: 30, absenceUnpaidMinutes: 90, absenceAuthorizedMinutes: 180, absenceUnauthorizedMinutes: 140,
     };
     const emp = { employeeId: 'e', employeeCode: 'NV1', employeeName: 'An', departmentName: null, positionName: null, days: {}, totals } as never;
     const rows = buildBoardRows({ calendar: [] }, [emp]);
     const header = rows[0] as string[];
     const body = rows[1] as string[];
     const at = (label: string) => body[header.indexOf(label)];
-    expect(at('Vắng có phép - tính công (giờ)')).toBe('1');
     expect(at('Vắng có phép - có lương (giờ)')).toBe('0.5');
     expect(at('Vắng có phép - không lương (giờ)')).toBe('1.5');
     expect(at('Vắng không phép (giờ)')).toBe('2.33');
@@ -266,7 +265,6 @@ describe('nhãn ngắn của đơn vắng mặt ở ngày công', () => {
   it('ghi giờ, lý do và cách tính', () => {
     const base = { fromAt: '2026-11-03T00:30:00.000Z', toAt: '2026-11-03T01:30:00.000Z', reasonName: 'Bận việc gia đình', label: null };
     expect(absenceDayLabel({ ...base, absenceTreatment: 'UNPAID' })).toBe('Vắng 07:30–08:30 · Bận việc gia đình · có phép, không lương');
-    expect(absenceDayLabel({ ...base, absenceTreatment: 'WORK' })).toContain('tính công, có lương');
-    expect(absenceDayLabel({ ...base, absenceTreatment: 'PAID' })).toContain('không tính công, có lương');
+    expect(absenceDayLabel({ ...base, absenceTreatment: 'PAID' })).toBe('Vắng 07:30–08:30 · Bận việc gia đình · có phép, có lương');
   });
 });

@@ -111,8 +111,8 @@ export class HrmAbsenceController {
             reason.id,
             reason.name,
             descriptionColumn(description),
-            reason.paid || reason.countsAsWork,
-            reason.countsAsWork,
+            reason.paid,
+            reason.paid,
             principal.userId,
           ],
         );

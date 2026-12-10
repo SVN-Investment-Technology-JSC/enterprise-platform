@@ -2702,7 +2702,7 @@ export default function RequestsPage() {
                 )}
                 {selectedRequest?.kind === 'absence' && (
                   <div className="flex justify-between">
-                    <span>Thời lượng và cách tính:</span>
+                    <span>Thời lượng:</span>
                     <strong className="text-slate-800">
                       {selectedRequest.duration}
                     </strong>

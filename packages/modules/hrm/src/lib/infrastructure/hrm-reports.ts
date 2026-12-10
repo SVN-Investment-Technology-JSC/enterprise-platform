@@ -344,7 +344,7 @@ export async function loadRequestsReport(db: Db, tenant: string, f: HrmReportFil
     parts.push(`
       SELECT 'absence', r.id, r.tenant_id, r.employee_id, r.work_date, r.work_date, r.status, r.reason_name, r.reason,
              to_char(r.from_at AT TIME ZONE ${TZ}, 'HH24:MI') || ' - ' || to_char(r.to_at AT TIME ZONE ${TZ}, 'HH24:MI')
-               || CASE WHEN r.counts_as_work THEN ' (tính công)' WHEN r.paid THEN ' (có lương)' ELSE ' (không lương)' END,
+               || CASE WHEN r.paid THEN ' (có lương)' ELSE ' (không lương)' END,
              r.current_assignee_name, r.on_behalf_by_name, r.approved_by, r.approved_at, r.created_at, ARRAY[r.id], NULL::text
         FROM hrm_schema.absence_requests r WHERE r.tenant_id = $1`);
   const statusSql = f.statuses?.length ? ` AND u.status = ANY(${p.add(f.statuses)}::text[])` : '';

@@ -6,7 +6,7 @@ import type { PoolClient } from 'pg';
  *  - Lý do: chọn từ danh mục, có "có lương / không lương" (`paid`) và có thể bắt buộc mô tả (`requiresDescription`).
  *  - Mô tả: văn bản tự do bổ sung (cột `reason` cũ của bảng đơn, API gọi là `description`).
  * Đơn nghỉ dùng loại nghỉ (leave_types) làm lý do nên không đi qua danh mục này.
- * Lý do của đơn vắng mặt (ABSENCE) có thêm `countsAsWork` (tính công); tính công kéo theo có lương.
+ * Lý do của đơn vắng mặt (ABSENCE) chỉ phân biệt có lương / không lương (`countsAsWork` giữ để tương thích, luôn bằng `paid`).
  */
 export const REQUEST_REASON_KINDS = [
   'OVERTIME',
@@ -73,12 +73,12 @@ export const DEFAULT_REQUEST_REASONS: readonly DefaultRequestReason[] = [
   { kind: 'SHIFT_CHANGE', code: 'SC_PERSONAL', name: 'Việc cá nhân', description: 'Đổi ca vì việc cá nhân', requiresDescription: false, sortOrder: 10 },
   { kind: 'SHIFT_CHANGE', code: 'SC_WORK', name: 'Theo yêu cầu công việc', description: 'Đổi ca theo yêu cầu công việc', requiresDescription: false, sortOrder: 20 },
   { kind: 'SHIFT_CHANGE', code: 'SC_OTHER', name: 'Khác', description: 'Lý do khác, cần mô tả cụ thể', requiresDescription: true, sortOrder: 90 },
-  // Vắng mặt (migration 0106): hai cờ có lương / tính công cấu hình được; mặc định: đi việc công ty tính công, khám bệnh hưởng lương.
-  { kind: 'ABSENCE', code: 'ABS_COMPANY', name: 'Đi việc công ty', description: 'Vắng mặt để đi làm việc cho công ty, vẫn tính công và có lương', requiresDescription: false, sortOrder: 10, paid: true, countsAsWork: true },
-  { kind: 'ABSENCE', code: 'ABS_FAMILY', name: 'Bận việc gia đình', description: 'Vắng mặt có phép vì việc gia đình, không tính công, không lương', requiresDescription: false, sortOrder: 20, paid: false, countsAsWork: false },
-  { kind: 'ABSENCE', code: 'ABS_PERSONAL', name: 'Việc cá nhân', description: 'Ra ngoài giải quyết việc cá nhân, không tính công, không lương', requiresDescription: false, sortOrder: 30, paid: false, countsAsWork: false },
-  { kind: 'ABSENCE', code: 'ABS_MEDICAL', name: 'Khám bệnh', description: 'Vắng mặt đi khám bệnh, không tính công, vẫn hưởng lương', requiresDescription: false, sortOrder: 40, paid: true, countsAsWork: false },
-  { kind: 'ABSENCE', code: 'ABS_OTHER', name: 'Khác', description: 'Lý do khác, cần mô tả cụ thể', requiresDescription: true, sortOrder: 90, paid: false, countsAsWork: false },
+  // Vắng mặt: chỉ phân biệt có lương / không lương (đi việc công ty, khám bệnh có lương); không mô tả.
+  { kind: 'ABSENCE', code: 'ABS_COMPANY', name: 'Đi việc công ty', description: '', requiresDescription: false, sortOrder: 10, paid: true, countsAsWork: true },
+  { kind: 'ABSENCE', code: 'ABS_FAMILY', name: 'Bận việc gia đình', description: '', requiresDescription: false, sortOrder: 20, paid: false, countsAsWork: false },
+  { kind: 'ABSENCE', code: 'ABS_PERSONAL', name: 'Việc cá nhân', description: '', requiresDescription: false, sortOrder: 30, paid: false, countsAsWork: false },
+  { kind: 'ABSENCE', code: 'ABS_MEDICAL', name: 'Khám bệnh', description: '', requiresDescription: false, sortOrder: 40, paid: true, countsAsWork: true },
+  { kind: 'ABSENCE', code: 'ABS_OTHER', name: 'Khác', description: '', requiresDescription: true, sortOrder: 90, paid: false, countsAsWork: false },
 ];
 
 /** Mã lý do hợp lệ: chữ in hoa, số, gạch dưới; bắt đầu bằng chữ cái; 2-50 ký tự (cột code là varchar(50)). */
@@ -161,8 +161,8 @@ export async function resolveRequestReason(
     id: row.id as string,
     code: row.code as string,
     name: row.name as string,
-    paid: row.paid !== false || row.counts_as_work === true,
-    countsAsWork: row.counts_as_work === true,
+    paid: row.paid !== false,
+    countsAsWork: row.paid !== false && row.counts_as_work === true,
     requiresDescription: row.requires_description === true,
     rateMultiplier: row.rate_multiplier == null ? null : Number(row.rate_multiplier),
   };

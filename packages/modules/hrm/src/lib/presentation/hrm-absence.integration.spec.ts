@@ -137,13 +137,13 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     );
     // Lý do đơn vắng mặt tạo qua đúng API cấu hình (không chèn thẳng): kiểm luôn luật có lương / tính công.
     const reasonApi = new HrmRequestReasonController(ctx());
-    const make = async (code: keyof typeof reasons, name: string, paid: boolean, countsAsWork: boolean) => {
-      reasons[code] = (await reasonApi.create(req, { kind: 'ABSENCE', name, paid, countsAsWork } as any)).data.id;
+    const make = async (code: keyof typeof reasons, name: string, paid: boolean) => {
+      reasons[code] = (await reasonApi.create(req, { kind: 'ABSENCE', name, paid } as any)).data.id;
     };
-    await make('FAMILY', 'Bận việc gia đình', false, false);
-    await make('PERSONAL', 'Việc cá nhân', false, false);
-    await make('COMPANY', 'Đi việc công ty', true, true);
-    await make('MEDICAL', 'Khám bệnh', true, false);
+    await make('FAMILY', 'Bận việc gia đình', false);
+    await make('PERSONAL', 'Việc cá nhân', false);
+    await make('COMPANY', 'Đi việc công ty', true);
+    await make('MEDICAL', 'Khám bệnh', true);
   }, 180_000);
 
   afterAll(async () => {
@@ -161,20 +161,22 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     await pool.query(sql);
   });
 
-  it('cấu hình lý do: tính công kéo theo có lương, loại đơn khác không có "tính công"', async () => {
+  it('cấu hình lý do: chỉ có lương / không lương; countsAsWork luôn bằng paid và trường gửi lên bị bỏ qua', async () => {
     const reasonApi = new HrmRequestReasonController(ctx());
     const list = (await reasonApi.list(req, 'ABSENCE', 'true')).data;
     expect(list.find((r) => r.id === reasons.COMPANY)).toMatchObject({ paid: true, countsAsWork: true });
     expect(list.find((r) => r.id === reasons.FAMILY)).toMatchObject({ paid: false, countsAsWork: false });
-    expect(list.find((r) => r.id === reasons.MEDICAL)).toMatchObject({ paid: true, countsAsWork: false });
-    // Bật tính công mà tắt có lương là mâu thuẫn.
-    await expect(reasonApi.create(req, { kind: 'ABSENCE', name: 'Sai', paid: false, countsAsWork: true } as any)).rejects.toThrow(/Tính công/);
-    await expect(reasonApi.create(req, { kind: 'OVERTIME', name: 'Sai OT', countsAsWork: true } as any)).rejects.toThrow(/vắng mặt/);
-    // Chỉ bật tính công thì có lương theo; tắt có lương thì tắt luôn tính công.
-    const updated = await reasonApi.update(req, reasons.FAMILY, { countsAsWork: true } as any);
+    expect(list.find((r) => r.id === reasons.MEDICAL)).toMatchObject({ paid: true, countsAsWork: true });
+    // Gửi countsAsWork mâu thuẫn với paid: bị bỏ qua, ghi đè bằng paid.
+    const odd = await reasonApi.create(req, { kind: 'ABSENCE', name: 'Lạ', paid: false, countsAsWork: true } as any);
+    expect(odd.data).toMatchObject({ paid: false, countsAsWork: false });
+    const updated = await reasonApi.update(req, reasons.FAMILY, { paid: true } as any);
     expect(updated.data).toMatchObject({ paid: true, countsAsWork: true });
-    const back = await reasonApi.update(req, reasons.FAMILY, { paid: false } as any);
+    const back = await reasonApi.update(req, reasons.FAMILY, { paid: false, countsAsWork: true } as any);
     expect(back.data).toMatchObject({ paid: false, countsAsWork: false });
+    // Loại đơn khác không có "tính công".
+    const ot = await reasonApi.create(req, { kind: 'OVERTIME', name: 'OT kiểm', countsAsWork: true } as any);
+    expect(ot.data.countsAsWork).toBeFalsy();
   });
 
   it('kiểm tra khi tạo đơn: trong ca, trong một ngày, ngày có ca, không trùng đơn khác, lý do bắt buộc', async () => {
@@ -235,21 +237,21 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     await punch('2026-11-06', 'OUT', '11:30');
     expect(await board('2026-11-06')).toMatchObject({ lateMinutes: 0, earlyLeaveMinutes: 0, workedMinutes: 180, paidMinutes: 180 });
 
-    // 4. Đơn 07:30-08:30 đi việc công ty: vẫn tính công và có lương.
+    // 4. Đơn 07:30-08:30 đi việc công ty (có lương): vẫn tính công và có lương.
     const d4 = await create('2026-11-09', '07:30', '08:30', 'COMPANY');
     await approve(d4.data.id);
     await punch('2026-11-09', 'IN', '08:30');
     await punch('2026-11-09', 'OUT', '11:30');
     const day4 = await board('2026-11-09');
     expect(day4).toMatchObject({ lateMinutes: 0, workedMinutes: 240, paidMinutes: 240 });
-    expect(day4.absence).toEqual({ workMinutes: 60, paidMinutes: 0, unpaidMinutes: 0, authorizedMinutes: 60 });
+    expect(day4.absence).toEqual({ workMinutes: 60, paidMinutes: 60, unpaidMinutes: 0, authorizedMinutes: 60 });
 
-    // 5. Khám bệnh giữa ca (không tính công, có lương): trừ giờ làm nhưng vẫn được trả lương.
+    // 5. Khám bệnh giữa ca (có lương): khoảng vắng vẫn tính công và trả lương.
     const d5 = await create('2026-11-10', '09:00', '10:00', 'MEDICAL');
     await approve(d5.data.id);
     await punch('2026-11-10', 'IN', '07:30');
     await punch('2026-11-10', 'OUT', '11:30');
-    expect(await board('2026-11-10')).toMatchObject({ workedMinutes: 180, paidMinutes: 240 });
+    expect(await board('2026-11-10')).toMatchObject({ workedMinutes: 240, paidMinutes: 240 });
   });
 
   it('đơn đã duyệt bị đảo (hủy phê duyệt) thì ngày công trở lại như chưa có đơn', async () => {
@@ -362,7 +364,7 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     expect(await row('2026-11-05')).toMatchObject({ late_minutes: 1, worked_minutes: 179 });
     expect(await row('2026-11-06')).toMatchObject({ worked_minutes: 180, paid_minutes: 180 });
     expect(await row('2026-11-09')).toMatchObject({ worked_minutes: 240, paid_minutes: 240 });
-    expect(await row('2026-11-10')).toMatchObject({ worked_minutes: 180, paid_minutes: 240 });
+    expect(await row('2026-11-10')).toMatchObject({ worked_minutes: 240, paid_minutes: 240 });
     expect(await row('2026-11-11')).toMatchObject({ late_minutes: 60 });
     const snap = (await row('2026-11-03')).calculation_snapshot;
     expect(snap.absence).toEqual({ workMinutes: 0, paidMinutes: 0, unpaidMinutes: 60, unauthorizedMinutes: 0 });
@@ -375,10 +377,9 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     await new HrmTimeSettingsController(ctx()).lateEarly(req, { allowedPerMonth: 2, effectiveFrom: '2026-11-01', reason: 'Quy chế chuyên cần' });
     const facts = await loadPayrollTimesheetFacts(pool as unknown as PoolClient, tenantId, periodId, employeeId);
     expect(facts.totals).toMatchObject({
-      ABSENCE_WORK_MINUTES: 60,
-      ABSENCE_PAID_MINUTES: 60,
+      ABSENCE_PAID_MINUTES: 60 + 60,
       ABSENCE_UNPAID_MINUTES: 60 + 60 + 60 + 30 + 60 + 60,
-      ABSENCE_AUTHORIZED_MINUTES: 60 + 60 + 330,
+      ABSENCE_AUTHORIZED_MINUTES: 120 + 330,
     });
     // Trễ ở 04/11 (60), 05/11 (1), 11/11 (60) và 12/11 (60).
     // Vắng không phép = trễ + sớm + khoảng trống giữa ca + ngày vắng cả ca, cộng từ chính các dòng công đã lưu.

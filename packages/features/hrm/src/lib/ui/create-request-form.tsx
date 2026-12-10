@@ -220,7 +220,7 @@ export function requestCatalogOf(
     {
       id: 'absence' as RequestKind,
       title: 'Đơn vắng mặt',
-      tag: 'Vắng một khoảng giờ trong ca',
+      tag: 'Vắng một khoảng giờ',
       tagColor: 'rose',
       balanceLabel: '',
       iconBg: 'bg-rose-100 text-rose-700',

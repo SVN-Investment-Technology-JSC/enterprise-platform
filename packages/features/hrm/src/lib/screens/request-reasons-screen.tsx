@@ -72,7 +72,7 @@ const PAID_OPTIONS = [
 ];
 
 
-/** Các trường của form thêm/sửa lý do; `paid` có với làm thêm giờ và vắng mặt, `countsAsWork` chỉ vắng mặt, mã chỉ nhập khi thêm mới. */
+/** Các trường của form thêm/sửa lý do; `paid` có với làm thêm giờ và vắng mặt, mã chỉ nhập khi thêm mới. */
 export function reasonFormFields(
   kind: HrmRequestReasonKind,
   row?: HrmRequestReason,
@@ -84,7 +84,7 @@ export function reasonFormFields(
       value: row?.name ?? '',
       required: true,
     },
-    ...(row
+    ...(row || kind === 'ABSENCE'
       ? []
       : [
           {
@@ -93,22 +93,19 @@ export function reasonFormFields(
             optional: true,
           },
         ]),
-    {
-      key: 'description',
-      label: 'Diễn giải (hướng dẫn cho người chọn lý do, không phải Mô tả của đơn)',
-      value: row?.description ?? '',
-      colSpan: 2,
-      optional: true,
-    },
+    ...(kind === 'ABSENCE'
+      ? []
+      : [
+          {
+            key: 'description',
+            label: 'Diễn giải (hướng dẫn cho người chọn lý do, không phải Mô tả của đơn)',
+            value: row?.description ?? '',
+            colSpan: 2 as const,
+            optional: true,
+          },
+        ]),
     ...(kind === 'ABSENCE'
       ? [
-          {
-            key: 'countsAsWork',
-            label: 'Tính công (tính công luôn có lương)',
-            options: YES_NO,
-            value: String(row?.countsAsWork ?? false),
-            required: true,
-          },
           {
             key: 'paid',
             label: 'Hưởng lương',
@@ -177,13 +174,7 @@ export function reasonPayload(
     ...(creating && code ? { code } : {}),
     name: values.name.trim(),
     description: values.description?.trim() || null,
-    ...(kind === 'ABSENCE'
-      ? {
-          // Tính công kéo theo có lương: bật tính công thì gửi có lương.
-          countsAsWork: values.countsAsWork === 'true',
-          paid: values.countsAsWork === 'true' ? true : values.paid === 'true',
-        }
-      : {}),
+    ...(kind === 'ABSENCE' ? { paid: values.paid === 'true' } : {}),
     ...(kind === 'OVERTIME'
       ? {
           paid: values.paid === 'true',
@@ -588,7 +579,7 @@ export default function RequestReasonsScreen() {
       cell: (r) => (
         <span className="block min-w-0">
           <span className="block font-semibold text-slate-900">{r.name}</span>
-          {r.description ? <span className="block text-[12px] text-slate-500">{r.description}</span> : null}
+          {r.description && kind !== 'ABSENCE' ? <span className="block text-[12px] text-slate-500">{r.description}</span> : null}
         </span>
       ),
     },
@@ -602,23 +593,12 @@ export default function RequestReasonsScreen() {
     ...(kind === 'ABSENCE'
       ? [
           {
-            key: 'countsAsWork',
-            header: 'Tính công',
-            width: '6.5rem',
-            cardLabel: true,
-            cell: (r: HrmRequestReason) => (
-              <StatusPill tone={r.countsAsWork ? 'green' : 'slate'}>{r.countsAsWork ? 'Tính công' : 'Không tính công'}</StatusPill>
-            ),
-          },
-          {
             key: 'paid',
             header: 'Hưởng lương',
             width: '6.5rem',
             cardLabel: true,
             cell: (r: HrmRequestReason) => (
-              <StatusPill tone={r.paid || r.countsAsWork ? 'green' : 'amber'}>
-                {r.paid || r.countsAsWork ? 'Có lương' : 'Không lương'}
-              </StatusPill>
+              <StatusPill tone={r.paid ? 'green' : 'amber'}>{r.paid ? 'Có lương' : 'Không lương'}</StatusPill>
             ),
           } satisfies DataColumn<HrmRequestReason>,
         ]
@@ -1214,10 +1194,6 @@ export default function RequestReasonsScreen() {
                   </InfoNote>
                 ) : kind === 'OVERTIME' ? (
                   <InfoNote tone="blue">OT không lương được ghi nhận nhưng không tính tiền OT.</InfoNote>
-                ) : kind === 'ABSENCE' ? (
-                  <InfoNote tone="blue">
-                    Tính công: khoảng vắng vẫn tính công và có lương. Không tính công: khoảng vắng bị trừ khỏi giờ làm, có lương hay không theo cấu hình.
-                  </InfoNote>
                 ) : null
               ) : null}
             </div>

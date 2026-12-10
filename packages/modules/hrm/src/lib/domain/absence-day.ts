@@ -1,10 +1,10 @@
 /**
  * Vắng mặt một khoảng giờ TRONG ca (đơn vắng mặt đã duyệt): quy tắc thuần, không đọc DB.
  *
- * Mỗi đoạn vắng có hai cờ lấy từ lý do của đơn:
- *  - `countsAsWork` (tính công): đoạn vẫn được tính là đã làm việc (ví dụ đi việc công ty) nên cộng vào phút làm việc và phút trả lương;
- *  - `paid` (có lương): đoạn không tính công nhưng vẫn được trả lương (vắng có phép hưởng lương). `countsAsWork` luôn kéo theo có lương.
- * Ba nhóm: tính công (có lương), không tính công + có lương, không tính công + không lương.
+ * Mỗi đoạn vắng chỉ có MỘT cờ lấy từ lý do của đơn: `paid`.
+ *  - Có lương: khoảng vắng được tính công và trả lương như đang làm việc (đủ công, không trừ);
+ *  - Không lương: khoảng vắng bị trừ khỏi giờ làm và lương, nhưng vẫn là vắng CÓ PHÉP (không bị tính đi trễ / vắng không phép).
+ * `countsAsWork` còn trong dữ liệu để tương thích và luôn bằng `paid`.
  *
  * Mọi số phút là phút làm việc trong ca (đã trừ giờ nghỉ trưa), chỉ phần giao với ca mới tính.
  */
@@ -25,20 +25,20 @@ export interface AbsenceShiftSpan {
 
 export interface DayAbsenceInput {
   interval: AbsenceInterval;
-  /** Có lương. Đoạn tính công luôn có lương dù cờ này ghi gì. */
+  /** Có lương: đoạn vắng được tính công và trả lương. Không lương: bị trừ khỏi công và lương. */
   paid: boolean;
-  /** Tính công: đoạn vắng vẫn được tính là đã làm việc. */
+  /** Tương thích: luôn bằng `paid` (cờ nào bật cũng coi là có lương). */
   countsAsWork: boolean;
 }
 
 export interface AbsenceBreakdown {
-  /** Tính công (có lương). */
+  /** Tương thích: luôn bằng `paidMinutes`. */
   workMinutes: number;
-  /** Không tính công, có lương. */
+  /** Vắng có phép CÓ LƯƠNG (đã tính công, không trừ). */
   paidMinutes: number;
-  /** Không tính công, không lương. */
+  /** Vắng có phép KHÔNG LƯƠNG (trừ khỏi công và lương). */
   unpaidMinutes: number;
-  /** Tổng vắng có phép = ba nhóm trên. */
+  /** Tổng vắng có phép = có lương + không lương. */
   authorizedMinutes: number;
 }
 
@@ -93,8 +93,8 @@ export function shiftWorkMinutes(shift: AbsenceShiftSpan, list: readonly Absence
 }
 
 /**
- * Chia các đoạn vắng của ngày thành ba nhóm không chồng nhau, nhóm ưu tiên cao thắng khi các đoạn chồng giờ:
- * tính công, rồi không tính công + có lương, rồi không tính công + không lương.
+ * Chia các đoạn vắng của ngày thành hai nhóm không chồng nhau; có lương thắng khi các đoạn chồng giờ.
+ * `paid` = nhóm có lương (đã tính công); `work` là cùng nhóm đó (tương thích); `unpaid` = nhóm không lương.
  */
 export function splitAbsences(
   shift: AbsenceShiftSpan,
@@ -102,23 +102,18 @@ export function splitAbsences(
 ): { work: AbsenceInterval[]; paid: AbsenceInterval[]; unpaid: AbsenceInterval[]; breakdown: AbsenceBreakdown } {
   const inShift = (pick: (a: DayAbsenceInput) => boolean) =>
     clipTo(mergeAbsenceIntervals(absences.filter(pick).map((a) => a.interval)), shift.startMs, shift.endMs);
-  const work = inShift((a) => a.countsAsWork);
-  const paid = subtractIntervals(
-    inShift((a) => !a.countsAsWork && a.paid),
-    work,
-  );
+  const paid = inShift((a) => a.paid || a.countsAsWork);
   const unpaid = subtractIntervals(
-    inShift((a) => !a.countsAsWork && !a.paid),
-    mergeAbsenceIntervals([...work, ...paid]),
+    inShift((a) => !(a.paid || a.countsAsWork)),
+    paid,
   );
-  const workMinutes = shiftWorkMinutes(shift, work);
   const paidMinutes = shiftWorkMinutes(shift, paid);
   const unpaidMinutes = shiftWorkMinutes(shift, unpaid);
   return {
-    work,
+    work: paid,
     paid,
     unpaid,
-    breakdown: { workMinutes, paidMinutes, unpaidMinutes, authorizedMinutes: workMinutes + paidMinutes + unpaidMinutes },
+    breakdown: { workMinutes: paidMinutes, paidMinutes, unpaidMinutes, authorizedMinutes: paidMinutes + unpaidMinutes },
   };
 }
 
@@ -213,7 +208,7 @@ export function workedWithAbsences(
   absences: readonly DayAbsenceInput[],
 ): { actualMinutes: number; workMinutes: number; minutes: number } {
   const split = splitAbsences(shift, absences);
-  const all = mergeAbsenceIntervals([...split.work, ...split.paid, ...split.unpaid]);
+  const all = mergeAbsenceIntervals([...split.paid, ...split.unpaid]);
   const base = clipTo(mergeAbsenceIntervals(sessions), shift.startMs, shift.endMs);
   const actualMinutes = shiftWorkMinutes(shift, subtractIntervals(base, all));
   const workMinutes = split.breakdown.workMinutes;

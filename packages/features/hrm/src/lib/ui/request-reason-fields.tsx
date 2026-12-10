@@ -140,7 +140,9 @@ export function RequestReasonSection({
   const empty = !loading && !error && choices.length === 0;
   // Đơn nghỉ và đơn làm thêm giờ không hiện thẻ có lương / không lương, nhãn trừ quỹ hay diễn giải của lý do; làm thêm giờ
   // chỉ còn hệ số tăng ca.
-  const showDescription = kind !== 'ot';
+  const compact = kind === 'absence';
+  const showDescription = kind !== 'ot' && !compact;
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
   const showRate = kind === 'ot' && selected?.rateMultiplier != null;
 
   const options = useMemo<SearchableSelectOption[]>(
@@ -148,7 +150,7 @@ export function RequestReasonSection({
       choices.map((choice) => ({
         value: choice.id,
         label: choice.name,
-        // Đơn vắng mặt: dòng phụ là cách tính của lý do (tính công / có lương), người làm đơn thấy trước hệ quả.
+        // Đơn vắng mặt: dòng phụ chỉ là Có lương / Không lương.
         description: kind === 'absence' ? absenceTreatmentLabel(choice) : (choice.description ?? undefined),
       })),
     [choices, kind],
@@ -245,6 +247,34 @@ export function RequestReasonSection({
       </div>
 
 
+      {compact && !required && !description.trim() && !descriptionOpen ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setDescriptionOpen(true)}
+          className="text-xs font-semibold text-blue-700 hover:underline"
+        >
+          + Thêm mô tả
+        </button>
+      ) : compact ? (
+        <div className="space-y-1">
+          <label htmlFor={descriptionId} className="block text-xs font-semibold text-slate-800">
+            Mô tả
+            {required ? <span className="ml-1 font-bold text-red-500">*</span> : null}
+          </label>
+          <input
+            id={descriptionId}
+            type="text"
+            maxLength={2000}
+            required={required}
+            aria-required={required}
+            disabled={disabled}
+            value={description}
+            onChange={(event) => onDescriptionChange(event.target.value)}
+            className="h-9 w-full rounded-md border border-slate-200 px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
+          />
+        </div>
+      ) : (
       <div className="space-y-1">
         <label
           htmlFor={descriptionId}
@@ -277,6 +307,7 @@ export function RequestReasonSection({
           </p>
         ) : null}
       </div>
+      )}
     </div>
   );
 }
