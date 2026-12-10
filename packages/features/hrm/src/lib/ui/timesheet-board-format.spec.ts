@@ -9,6 +9,7 @@ import {
   boardStatusLabel,
   buildBoardCsv,
   buildBoardRows,
+  absenceDayLabel,
   buildBoardSheet,
   formatDateTimeVn,
   formatUnits,
@@ -258,5 +259,14 @@ describe('xuất bảng công: cột vắng mặt, đi trễ, về sớm', () =>
     const sheet = buildBoardSheet({ calendar: [] }, [emp], '2026-11');
     expect(sheet.rows[1].join('|')).toContain('Vắng có phép (giờ)');
     expect(sheet.rows[3]).toContain(2.33);
+  });
+});
+
+describe('nhãn ngắn của đơn vắng mặt ở ngày công', () => {
+  it('ghi giờ, lý do và cách tính', () => {
+    const base = { fromAt: '2026-11-03T00:30:00.000Z', toAt: '2026-11-03T01:30:00.000Z', reasonName: 'Bận việc gia đình', label: null };
+    expect(absenceDayLabel({ ...base, absenceTreatment: 'UNPAID' })).toBe('Vắng 07:30–08:30 · Bận việc gia đình · có phép, không lương');
+    expect(absenceDayLabel({ ...base, absenceTreatment: 'WORK' })).toContain('tính công, có lương');
+    expect(absenceDayLabel({ ...base, absenceTreatment: 'PAID' })).toContain('không tính công, có lương');
   });
 });

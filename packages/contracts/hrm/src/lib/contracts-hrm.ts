@@ -3247,6 +3247,8 @@ export interface HrmDayRequest {
   readonly otRate?: number | null;
   /** Công tác: DOMESTIC | OVERSEAS | INTERSITE. */
   readonly tripType?: string | null;
+  /** Vắng mặt: WORK (tính công, có lương) | PAID (không tính công, có lương) | UNPAID (không tính công, không lương). */
+  readonly absenceTreatment?: 'WORK' | 'PAID' | 'UNPAID';
   /** Giải trình công: giờ vào/ra theo đơn (ISO). */
   readonly punchIn?: string | null;
   readonly punchOut?: string | null;

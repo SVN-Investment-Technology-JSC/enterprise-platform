@@ -10,6 +10,7 @@ import type {
   HrmDaySource,
   HrmDayRequest,
 } from '@enterprise-platform/contracts-hrm';
+import { absenceTimeOf } from '../absence-model';
 import { buildCsv } from '../hrm-csv';
 import { formatMinutes } from '../hrm-timesheet-format';
 import { employeeActualUnits, employeeShortfall, otCoefficient } from './board-shortfall';
@@ -504,9 +505,26 @@ export function dayRequestKindLabel(request: HrmDayRequest): string {
   return request.kind === 'CUSTOM' ? (request.label ?? 'Đơn tuỳ chỉnh') : sourceKindLabel(request.kind);
 }
 
+/** "Vắng 07:30–08:30 · Bận việc gia đình · có phép, không lương" (nhãn ngắn của đơn vắng mặt ở ngày công). */
+export function absenceDayLabel(request: Pick<HrmDayRequest, 'fromAt' | 'toAt' | 'label' | 'reasonName' | 'absenceTreatment'>): string {
+  const time = (iso?: string | null) => absenceTimeOf(iso);
+  const from = time(request.fromAt);
+  const to = time(request.toAt);
+  const treatment =
+    request.absenceTreatment === 'WORK'
+      ? 'có phép, tính công, có lương'
+      : request.absenceTreatment === 'PAID'
+        ? 'có phép, không tính công, có lương'
+        : request.absenceTreatment === 'UNPAID'
+          ? 'có phép, không lương'
+          : 'có phép';
+  return ['Vắng' + (from && to ? ` ${from}–${to}` : ''), request.reasonName ?? request.label ?? '', treatment].filter(Boolean).join(' · ');
+}
+
 /** Mô tả ngắn một đơn: "Đơn nghỉ: Phép năm (4 giờ hưởng lương)". */
 export function dayRequestSummary(request: HrmDayRequest): string {
   if (request.kind === 'CUSTOM') return dayRequestKindLabel(request);
+  if (request.kind === 'ABSENCE') return absenceDayLabel(request);
   return sourceSummary({ kind: request.kind, id: request.id, minutes: request.minutes, label: request.label });
 }
 

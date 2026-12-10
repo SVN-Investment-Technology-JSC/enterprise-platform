@@ -754,7 +754,8 @@ export function remoteShareOfDay(
 /** Đơn vắng mặt (mọi trạng thái trừ huỷ) trong truy vấn "mọi đơn từ dính tới từng ngày"; chỉ ghép khi tenant đã có bảng. */
 const ABSENCE_REQUESTS_UNION = `UNION ALL
              SELECT 'ABSENCE', ab.id, ab.employee_id, ab.status, ab.reason_name, ab.duration_minutes,
-                    to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at', ab.reason_name, ab.reason, ab.created_at, NULL::numeric, NULL::text,
+                    to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at', ab.reason_name, ab.reason, ab.created_at, NULL::numeric,
+                    CASE WHEN ab.counts_as_work THEN 'WORK' WHEN ab.paid THEN 'PAID' ELSE 'UNPAID' END,
                     NULL::timestamptz, NULL::timestamptz, NULL::boolean, ab.work_date
                FROM hrm_schema.absence_requests ab
               WHERE ab.tenant_id=$1 AND ab.employee_id = ANY($2::uuid[]) AND ab.status IN ('APPROVED','PENDING','REJECTED')
@@ -1142,7 +1143,8 @@ export async function loadBoard(
       description: typeof r.description === 'string' && r.description.trim() ? r.description.trim() : null,
       createdAt: r.created_at ? new Date(String(r.created_at)).toISOString() : null,
       otRate: r.ot_rate == null ? null : Number(r.ot_rate),
-      tripType: r.trip_type ?? null,
+      tripType: r.kind === 'ABSENCE' ? null : (r.trip_type ?? null),
+      ...(r.kind === 'ABSENCE' ? { absenceTreatment: r.trip_type } : {}),
       punchIn: r.punch_in ? new Date(String(r.punch_in)).toISOString() : null,
       punchOut: r.punch_out ? new Date(String(r.punch_out)).toISOString() : null,
       ...(r.remote === true ? { remote: true } : {}),
