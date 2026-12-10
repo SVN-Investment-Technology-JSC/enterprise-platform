@@ -32,6 +32,7 @@ import {
   type NameOf,
 } from './chat-model';
 import styles from './chat.module.scss';
+import { ScreenshotButton } from './screenshot/screenshot-button';
 import { EmojiPicker } from './emoji-picker';
 import { UserAvatar } from './user-avatar';
 import { fetchWorkDocumentFile } from './work-forward';
@@ -787,6 +788,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         >
           <Paperclip aria-hidden="true" />
         </button>
+        <ScreenshotButton className={styles.iconButton} disabled={attachBlocked} title={attachDisabledReason ?? undefined} onPick={(file) => upload([file])} />
         <input
           ref={imageInput}
           type="file"

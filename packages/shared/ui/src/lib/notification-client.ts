@@ -16,7 +16,7 @@ import type {
   NotificationSyncResult,
   RealtimeEventEnvelope,
 } from '@enterprise-platform/contracts-realtime';
-import { authFetch } from './auth-fetch';
+import { authFetch, refreshSession } from './auth-fetch';
 
 export { NOTIFICATION_MODULE_PREFERENCE_CATEGORY, findNotificationPreference, normalizeNotificationPreference };
 export type { NotificationPreferenceCatalogItem };
@@ -189,10 +189,41 @@ export class BrowserNotificationClient implements NotificationClient {
       ...(this.clientKind ? { auth: handshakeAuth(this.clientKind) } : {}),
     });
 
+    // Máy chủ kiểm lại phiên của socket định kỳ bằng cookie LÚC BẮT TAY; access token chỉ sống 1 giờ nên sau đó máy chủ ngắt socket
+    // ("io server disconnect") dù trang vẫn đăng nhập (cookie mới đã được làm mới). Với ngắt kiểu này socket.io KHÔNG tự nối lại, nên trang mở lâu
+    // (cửa sổ chat của trợ lý máy tính) đứng im, tin mới không tới. Ở đây: làm mới phiên rồi nối lại để bắt tay mang cookie mới.
+    let closedByUs = false;
+    let recovering = false;
+    const recover = async (): Promise<void> => {
+      if (closedByUs || recovering || socket.connected) return;
+      recovering = true;
+      try {
+        await refreshSession().catch(() => false);
+      } finally {
+        recovering = false;
+      }
+      if (!closedByUs && !socket.connected) socket.connect();
+    };
+    const onWake = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void recover();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onWake);
+      window.addEventListener('focus', onWake);
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake);
+
     socket.on('connect', () => {
       void handlers.onConnected();
     });
-    socket.on('disconnect', () => handlers.onDisconnected?.());
+    socket.on('disconnect', (reason?: string) => {
+      handlers.onDisconnected?.();
+      if (reason === 'io server disconnect' && !closedByUs) {
+        // Rải đều thời điểm nối lại để nhiều máy bị ngắt cùng lúc (cùng hết hạn) không dồn vào máy chủ một nhịp.
+        setTimeout(() => void recover(), 500 + Math.random() * 2_500);
+      }
+    });
     // Nối hỏng ngay từ đầu (máy chủ tắt, phiên hết hạn) chỉ bắn `connect_error`,
     // không bắn `disconnect`; coi như mất kết nối để giao diện báo đúng.
     socket.on('connect_error', () => handlers.onDisconnected?.());
@@ -211,7 +242,15 @@ export class BrowserNotificationClient implements NotificationClient {
     }
 
     return {
-      disconnect: () => socket.disconnect(),
+      disconnect: () => {
+        closedByUs = true;
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', onWake);
+          window.removeEventListener('focus', onWake);
+        }
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake);
+        socket.disconnect();
+      },
       emit: (event, payload) => {
         if (socket.connected) socket.emit(event, payload);
       },
