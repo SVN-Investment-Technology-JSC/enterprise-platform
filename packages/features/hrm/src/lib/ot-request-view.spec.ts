@@ -97,13 +97,13 @@ describe('otRequestView: đơn nhiều khoảng', () => {
     expect(view.anyCrossesMidnight).toBe(true);
   });
 
-  it('sáng hôm sau: Đi làm / Nghỉ cả ngày / Nghỉ nửa ngày; không qua đêm là "—"; API cũ chưa trả là chưa khai báo', () => {
+  it('sáng hôm sau: Làm việc bình thường / Nghỉ cả ngày / Nghỉ nửa ngày; đã lưu giá trị thì hiện cả khi không qua đêm; API cũ chưa trả là chưa khai báo', () => {
     expect(view.ranges.map((g) => g.nextDayRestLabel)).toEqual([
-      'Đi làm',
+      'Làm việc bình thường',
       'Nghỉ cả ngày',
-      '—',
+      'Làm việc bình thường',
       'Nghỉ nửa ngày',
-      'Chưa khai báo (mặc định: đi làm)',
+      'Chưa khai báo (mặc định: làm việc bình thường)',
     ]);
   });
 });
@@ -142,7 +142,7 @@ describe('otRequestView: đơn một khoảng', () => {
       plannedMinutes: 360,
     }).ranges[0];
     expect(only?.crossesMidnight).toBe(true);
-    expect(only?.nextDayRestLabel).toBe('Chưa khai báo (mặc định: đi làm)');
+    expect(only?.nextDayRestLabel).toBe('Chưa khai báo (mặc định: làm việc bình thường)');
   });
 
   it('một phần tử groupRanges vẫn là đơn một khoảng, lấy từ chính dòng đơn', () => {
@@ -153,14 +153,15 @@ describe('otRequestView: đơn một khoảng', () => {
 });
 
 describe('otNextDayRestLabel', () => {
-  it('khoảng không qua đêm không có sáng hôm sau', () => {
-    expect(otNextDayRestLabel('FULL', false)).toBe('—');
+  it('khoảng không qua đêm vẫn hiện giá trị đã lưu, chưa có giá trị thì "—"', () => {
+    expect(otNextDayRestLabel('FULL', false)).toBe('Nghỉ cả ngày');
+    expect(otNextDayRestLabel(undefined, false)).toBe('—');
     expect(otNextDayRestLabel('HALF', true)).toBe('Nghỉ nửa ngày');
     expect(otNextDayRestLabel(undefined, true)).toBe(
-      'Chưa khai báo (mặc định: đi làm)',
+      'Chưa khai báo (mặc định: làm việc bình thường)',
     );
     expect(otNextDayRestLabel('KHAC', true)).toBe(
-      'Chưa khai báo (mặc định: đi làm)',
+      'Chưa khai báo (mặc định: làm việc bình thường)',
     );
   });
 });
@@ -174,7 +175,7 @@ describe('otPeriodCompact: cột "Thời gian" của danh sách', () => {
     ]);
     expect(title.split('\n')).toHaveLength(6);
     expect(title).toContain(
-      'T6 27/11: 17:00 - 00:00 (hôm sau) · 7 giờ · Sáng hôm sau: Nghỉ cả ngày',
+      'T6 27/11: 17:00 - 00:00 (hôm sau) · 7 giờ · Ngày hôm sau: Nghỉ cả ngày',
     );
     expect(title).toContain('T7 28/11: 16:00 - 23:00 · 7 giờ');
     expect(title.endsWith('Tổng: 42 giờ')).toBe(true);
@@ -183,13 +184,14 @@ describe('otPeriodCompact: cột "Thời gian" của danh sách', () => {
   it('đơn một khoảng qua đêm: thêm số giờ và sáng hôm sau', () => {
     expect(otPeriodCompact({ ...FIVE[1], id: 'one' }).lines).toEqual([
       '27/11/2026 17:00 -> 28/11/2026 00:00 · 7 giờ',
-      'Sáng hôm sau: Nghỉ cả ngày',
+      'Ngày hôm sau: Nghỉ cả ngày',
     ]);
   });
 
-  it('đơn một khoảng không qua đêm: một dòng, không có sáng hôm sau', () => {
+  it('đơn một khoảng không qua đêm: thêm dòng ngày hôm sau theo giá trị đã lưu', () => {
     expect(otPeriodCompact({ ...FIVE[2], id: 'one' }).lines).toEqual([
       '28/11/2026 16:00 -> 28/11/2026 23:00 · 7 giờ',
+      'Ngày hôm sau: Làm việc bình thường',
     ]);
   });
 });

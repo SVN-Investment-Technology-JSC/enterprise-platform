@@ -1,6 +1,6 @@
 /**
  * Hàm thuần dựng cách hiển thị đơn làm thêm giờ (OT): thời lượng bằng GIỜ (không phải phút), từng khoảng của đơn nhiều
- * khoảng, và "Sáng hôm sau" của khoảng qua đêm. Dùng chung cho Duyệt đơn và Đơn của tôi.
+ * khoảng, và "Ngày hôm sau" của khoảng qua đêm. Dùng chung cho Duyệt đơn và Đơn của tôi.
  */
 import type { HrmOtGroupRange } from '@enterprise-platform/contracts-hrm';
 import {
@@ -19,24 +19,24 @@ export function formatOtHours(minutes: number | null | undefined): string {
   return `${formatHours(minutes)} giờ`;
 }
 
-/** Nhãn "Sáng hôm sau" theo giá trị `nextDayRest`. */
+/** Nhãn "Ngày hôm sau" theo giá trị `nextDayRest`. */
 export const OT_NEXT_DAY_REST_LABELS: Record<OtNextDayRest, string> = {
-  NONE: 'Đi làm',
+  NONE: 'Làm việc bình thường',
   HALF: 'Nghỉ nửa ngày',
   FULL: 'Nghỉ cả ngày',
 };
 
 /** Đơn cũ chưa trả `nextDayRest`: hệ thống coi như đi làm (NONE). */
-export const OT_NEXT_DAY_REST_UNKNOWN = 'Chưa khai báo (mặc định: đi làm)';
+export const OT_NEXT_DAY_REST_UNKNOWN = 'Chưa khai báo (mặc định: làm việc bình thường)';
 
 export function otNextDayRestLabel(
   value: unknown,
   crossesMidnight: boolean,
 ): string {
-  if (!crossesMidnight) return '—';
-  return value === 'NONE' || value === 'HALF' || value === 'FULL'
-    ? OT_NEXT_DAY_REST_LABELS[value]
-    : OT_NEXT_DAY_REST_UNKNOWN;
+  // Giá trị đã lưu luôn hiện (form cho chọn cả khi khoảng không qua đêm); chưa có giá trị và không qua đêm thì "—".
+  if (value === 'NONE' || value === 'HALF' || value === 'FULL')
+    return OT_NEXT_DAY_REST_LABELS[value];
+  return crossesMidnight ? OT_NEXT_DAY_REST_UNKNOWN : '—';
 }
 
 /** Một khoảng làm thêm để hiển thị. */
@@ -52,13 +52,13 @@ export interface OtRangeView {
   toTime: string;
   /** Số ngày từ ngày bắt đầu đến ngày kết thúc (0 hoặc 1). */
   endDayOffset: number;
-  /** Kết thúc từ 00:00 ngày kế tiếp trở đi (kể cả đúng 00:00); chỉ khoảng này mới có "Sáng hôm sau". */
+  /** Kết thúc từ 00:00 ngày kế tiếp trở đi (kể cả đúng 00:00); chỉ khoảng này mới có "Ngày hôm sau". */
   crossesMidnight: boolean;
   minutes: number;
   hoursLabel: string;
   /** Giá trị API; undefined khi API cũ chưa trả. */
   nextDayRest?: OtNextDayRest;
-  /** Nhãn "Sáng hôm sau": "—" nếu không qua đêm. */
+  /** Nhãn "Ngày hôm sau": "—" nếu không qua đêm. */
   nextDayRestLabel: string;
   /** "26/11/2026 17:00 -> 27/11/2026 03:00" (hoặc "26/11/2026 (17:00 - 03:00)" với đơn cũ chưa có mốc đầy đủ). */
   periodText: string;
@@ -173,7 +173,7 @@ export function otRequestView(raw: object): OtRequestView {
 
 /**
  * Chữ gọn cho cột "Thời gian" của danh sách:
- *  - đơn một khoảng: "26/11/2026 17:00 -> 27/11/2026 03:00 · 10 giờ" (thêm dòng "Sáng hôm sau: ..." khi qua đêm);
+ *  - đơn một khoảng: "26/11/2026 17:00 -> 27/11/2026 03:00 · 10 giờ" (thêm dòng "Ngày hôm sau: ..." khi qua đêm);
  *  - đơn nhiều khoảng: dòng đầu là khoảng đầu, dòng hai "+4 khoảng · 42 giờ".
  * `title` liệt kê đủ các khoảng (dùng làm tooltip).
  */
@@ -186,14 +186,14 @@ export function otPeriodCompact(raw: object): {
   if (!first) return { lines: [], title: '' };
   if (!view.multi) {
     const lines = [`${first.periodText} · ${first.hoursLabel}`];
-    if (first.crossesMidnight)
-      lines.push(`Sáng hôm sau: ${first.nextDayRestLabel}`);
+    if (first.nextDayRestLabel !== '—')
+      lines.push(`Ngày hôm sau: ${first.nextDayRestLabel}`);
     return { lines, title: lines.join('\n') };
   }
   const title = [
     ...view.ranges.map(
       (g) =>
-        `${g.dateLabel}: ${g.timeSpanText} · ${g.hoursLabel}${g.crossesMidnight ? ` · Sáng hôm sau: ${g.nextDayRestLabel}` : ''}`,
+        `${g.dateLabel}: ${g.timeSpanText} · ${g.hoursLabel}${g.nextDayRestLabel !== '—' ? ` · Ngày hôm sau: ${g.nextDayRestLabel}` : ''}`,
     ),
     `Tổng: ${view.totalLabel}`,
   ].join('\n');
