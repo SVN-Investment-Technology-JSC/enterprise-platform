@@ -26,4 +26,15 @@ describe('EmbedTabs', () => {
     rerender(<EmbedTabs nav={[NAV[0] as ModuleNavItem<'a'>]} view="a" onChange={onChange} label="Văn thư" />);
     expect(screen.queryByRole('tablist')).toBeNull();
   });
+
+  it('đổi nhóm thì có vạch ngăn, cùng nhóm thì không; không làm thêm tab', () => {
+    const grouped: readonly ModuleNavItem<'a' | 'b' | 'c'>[] = [
+      { id: 'a', label: 'Khách hàng', group: 'Quản lý khách hàng' },
+      { id: 'b', label: 'Lead', group: 'Quản lý khách hàng' },
+      { id: 'c', label: 'Báo giá', group: 'Bán hàng' },
+    ];
+    const { container } = render(<EmbedTabs nav={grouped} view="a" onChange={jest.fn()} label="Kinh doanh" />);
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(container.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1);
+  });
 });
