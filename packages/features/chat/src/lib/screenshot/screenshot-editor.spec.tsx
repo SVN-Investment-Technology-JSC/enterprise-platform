@@ -80,11 +80,12 @@ describe('ScreenshotEditor', () => {
     expect(file.name).toMatch(/^man-hinh-\d{8}-\d{6}\.png$/);
   });
 
-  it('kéo chọn vùng rồi Tiếp tục: ảnh xuất chỉ gồm vùng đã chọn (toạ độ ảnh gốc)', async () => {
+  it('kéo chọn vùng xong là sang bước chú thích luôn (không cần Tiếp tục); ảnh xuất chỉ gồm vùng đã chọn (toạ độ ảnh gốc)', async () => {
     renderEditor();
     // Khung hiển thị 120 điểm cho ảnh 400x300 -> tỉ lệ 0,3.
     drag([30, 30], [90, 90]);
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
+    expect(screen.queryByRole('button', { name: /Tiếp tục/ })).toBeNull();
+    expect(screen.getByRole('toolbar', { name: 'Công cụ vẽ' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Gửi vào tin nhắn/ }));
     await waitFor(() => expect(exporter).toHaveBeenCalled());
     const crop = exporter.mock.calls[0]![1] as { x: number; y: number; w: number; h: number };
@@ -94,9 +95,10 @@ describe('ScreenshotEditor', () => {
     expect(crop.h).toBeCloseTo(200, 0);
   });
 
-  it('chỉ bấm một cái ở bước chọn vùng (vùng li ti) thì trở về cả ảnh', async () => {
+  it('chỉ bấm một cái ở bước chọn vùng (vùng li ti) thì trở về cả ảnh và ở lại bước chọn', async () => {
     renderEditor();
     drag([50, 50], [51, 51]);
+    expect(screen.getByText(/Kéo để chọn vùng cần chụp/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
     fireEvent.click(screen.getByRole('button', { name: /Gửi vào tin nhắn/ }));
     await waitFor(() => expect(exporter).toHaveBeenCalled());
@@ -138,6 +140,27 @@ describe('ScreenshotEditor', () => {
     await waitFor(() => expect(exporter).toHaveBeenCalled());
     const shapes = exporter.mock.calls[0]![2] as Array<{ kind: string; text?: string }>;
     expect(shapes).toEqual([expect.objectContaining({ kind: 'text', text: 'Lỗi ở đây' })]);
+  });
+
+  it('kéo ngược (phải → trái, dưới → trên) cũng chọn đúng vùng rồi sang bước chú thích', async () => {
+    renderEditor();
+    drag([90, 90], [30, 30]);
+    fireEvent.click(screen.getByRole('button', { name: /Gửi vào tin nhắn/ }));
+    await waitFor(() => expect(exporter).toHaveBeenCalled());
+    const crop = exporter.mock.calls[0]![1] as { x: number; y: number; w: number; h: number };
+    expect([crop.x, crop.y, crop.w, crop.h].map((v) => Math.round(v))).toEqual([100, 100, 200, 200]);
+  });
+
+  it('hệ điều hành huỷ lượt kéo chọn: ở lại bước chọn, vùng là cả ảnh', async () => {
+    renderEditor();
+    fireEvent.pointerDown(canvas(), { clientX: 30, clientY: 30, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(canvas(), { clientX: 90, clientY: 90, pointerId: 1 });
+    fireEvent.pointerCancel(canvas(), { pointerId: 1 });
+    expect(screen.getByText(/Kéo để chọn vùng cần chụp/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi vào tin nhắn/ }));
+    await waitFor(() => expect(exporter).toHaveBeenCalled());
+    expect(exporter.mock.calls[0]![1]).toEqual({ x: 0, y: 0, w: 400, h: 300 });
   });
 
   it('Chọn lại vùng quay về bước chọn vùng mà không mất nét đã vẽ', async () => {

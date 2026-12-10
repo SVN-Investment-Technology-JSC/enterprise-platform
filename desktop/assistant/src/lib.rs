@@ -29,6 +29,7 @@ pub mod search;
 pub mod secret;
 pub mod settings;
 pub mod shake;
+pub mod shot;
 pub mod store;
 pub mod system;
 pub mod update;

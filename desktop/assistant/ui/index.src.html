@@ -298,6 +298,17 @@
   .shortcuts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: var(--fs-md); color: var(--text-sub); padding: 6px 0; }
   .shortcuts kbd { font: 600 var(--fs-sm) var(--font); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; background: var(--surface); color: var(--text); white-space: nowrap; }
   .shortcuts kbd { align-self: start; justify-self: start; }
+  /* Cắt màn hình (mục 5o): ô bắt phím tắt + trạng thái đăng ký. */
+  .hotkey-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .hotkey-row > span { flex: 1 1 120px; min-width: 0; }
+  .hotkey { min-width: 120px; font: 600 var(--fs-md) var(--font); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-md); padding: 5px 12px; background: var(--surface); color: var(--text); text-align: center; }
+  .hotkey:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+  .hotkey.capturing { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 3px var(--brand-ring); }
+  .hotkey:disabled { opacity: .5; cursor: not-allowed; }
+  .hotkey-row .ghost { padding: 5px 10px; font-size: var(--fs-md); }
+  .hotkey-status { font-size: var(--fs-sm); color: var(--text-muted); margin: 0 0 6px; overflow-wrap: anywhere; }
+  .hotkey-status.bad { color: var(--danger-text); }
+  .hotkey-status.warn { color: var(--warn-text); }
   /* Khung rất hẹp: phím tắt xếp dọc (phím trên, mô tả dưới) thay vì ép mô tả vào cột hẹp ngắt từng chữ. */
   @media (max-width: 340px) { .shortcuts { grid-template-columns: 1fr; gap: 2px 0; } .shortcuts span { margin-bottom: 8px; } }
   .sep { border-top: 1px solid var(--line); margin: 8px 0 2px; }
@@ -518,6 +529,7 @@
     alert: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'),
     download: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>'),
     monitor: svg('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'),
+    scissors: svg('<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>'),
     check: svg('<path d="M20 6 9 17l-5-5"/>'),
     power: svg('<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'),
     keyboard: svg('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>'),
@@ -1461,6 +1473,107 @@
     return el('div', { class: 'row' }, [el('label', { for: id, text: label }), el('span', { class: 'switch' }, [input, el('span')])]);
   }
 
+  // ---- Cài đặt "Cắt màn hình" (mục 5o): bật/tắt phím tắt toàn cục, ô bắt phím (app tạm nhả phím tắt khi ô mở), mặc định, cắt ngay. ----
+  var SHOT_DEFAULT = 'Ctrl+Alt+A';
+  var shotCapture = null; // ô bắt phím đang mở: { message }
+
+  /** Sự kiện phím → tổ hợp `Ctrl+Alt+Shift+Win+<phím>` (cùng luật với app, `shot::Hotkey::parse`): { combo } | { error } | { pending } (mới có phím bổ trợ). */
+  function hotkeyFromEvent(event) {
+    var code = event.code || '';
+    var key = null;
+    if (/^Key[A-Z]$/.test(code)) key = code.slice(3);
+    else if (/^Digit[0-9]$/.test(code)) key = code.slice(5);
+    else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) key = code;
+    else if (code === 'PrintScreen' || code === 'Insert' || code === 'Pause') key = code;
+    var mods = [];
+    if (event.ctrlKey) mods.push('Ctrl');
+    if (event.altKey) mods.push('Alt');
+    if (event.shiftKey) mods.push('Shift');
+    if (event.metaKey) mods.push('Win');
+    if (!key) return { pending: mods.join(' + ') };
+    var strong = event.ctrlKey || event.altKey || event.metaKey;
+    var bare = key === 'PrintScreen' || key === 'Pause' || /^F(1[3-9]|2[0-4])$/.test(key);
+    if (!strong && !bare) return { error: 'Phím này cần kèm Ctrl, Alt hoặc Win để không chiếm mất phím khi gõ chữ.' };
+    var combo = mods.concat([key]).join('+');
+    if (combo === 'Alt+F4' || combo === 'Win+L') return { error: 'Tổ hợp này dành cho Windows, hãy chọn tổ hợp khác.' };
+    return { combo: combo };
+  }
+  function startShotCapture() {
+    if (shotCapture) return;
+    shotCapture = { message: '' };
+    post({ cmd: 'hotkeyCapture', active: true });
+    renderSettings();
+    var box = $('shotHotkeyBox');
+    if (box) box.focus();
+  }
+  function endShotCapture() {
+    if (!shotCapture) return;
+    shotCapture = null;
+    post({ cmd: 'hotkeyCapture', active: false });
+    renderSettings();
+  }
+  function saveShotHotkey(combo) {
+    state.screenshotHotkey = combo;
+    state.screenshotHotkeyEnabled = true;
+    post({ cmd: 'setScreenshotHotkey', combo: combo, enabled: true });
+  }
+  function onShotKey(event) {
+    if (!shotCapture) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === 'keydown' && event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) { endShotCapture(); return; }
+    // PrintScreen: Windows chỉ báo khi nhả phím.
+    if (event.type === 'keyup' && event.code !== 'PrintScreen') return;
+    var result = hotkeyFromEvent(event);
+    var box = $('shotHotkeyBox');
+    if (result.combo) {
+      saveShotHotkey(result.combo);
+      endShotCapture();
+      return;
+    }
+    shotCapture.message = result.error || '';
+    if (box) box.textContent = result.pending ? result.pending + ' + …' : 'Bấm tổ hợp phím mới…';
+    var note = $('shotHotkeyStatus');
+    if (note && result.error) { note.textContent = result.error; note.className = 'hotkey-status bad'; }
+  }
+  document.addEventListener('keydown', onShotKey, true);
+  document.addEventListener('keyup', onShotKey, true);
+
+  function renderShotGroup() {
+    var combo = state.screenshotHotkey || SHOT_DEFAULT;
+    var enabled = state.screenshotHotkeyEnabled !== false;
+    var status = state.screenshotHotkeyStatus || {};
+    var group = el('div', { class: 'group', id: 'shotGroup' }, [el('h2', { text: 'Cắt màn hình' })]);
+    group.appendChild(toggle('shotHotkeyOn', 'Phím tắt cắt màn hình ở bất kỳ đâu', enabled, function (value) {
+      state.screenshotHotkeyEnabled = value;
+      post({ cmd: 'setScreenshotHotkey', enabled: value });
+      renderSettings();
+    }));
+    var box = el('button', {
+      class: 'hotkey' + (shotCapture ? ' capturing' : ''), id: 'shotHotkeyBox', type: 'button', disabled: !enabled,
+      'aria-label': 'Phím tắt cắt màn hình: ' + combo + '. Bấm để đổi', title: 'Bấm rồi nhấn tổ hợp phím mới (Esc để thôi)',
+      text: shotCapture ? 'Bấm tổ hợp phím mới…' : combo.split('+').join(' + '),
+      onclick: function () { if (shotCapture) endShotCapture(); else startShotCapture(); },
+      onblur: function () { setTimeout(function () { if (shotCapture && document.activeElement !== $('shotHotkeyBox')) endShotCapture(); }, 0); }
+    });
+    var row = el('div', { class: 'hotkey-row' }, [el('span', { text: 'Tổ hợp phím' }), box]);
+    if (combo !== SHOT_DEFAULT) row.appendChild(el('button', { class: 'ghost', id: 'shotHotkeyDefault', type: 'button', disabled: !enabled, text: 'Mặc định', onclick: function () { saveShotHotkey(SHOT_DEFAULT); renderSettings(); } }));
+    group.appendChild(row);
+    var text, tone = '';
+    if (shotCapture && shotCapture.message) { text = shotCapture.message; tone = ' bad'; }
+    else if (shotCapture) text = 'Nhấn tổ hợp mới, ví dụ Ctrl + Alt + A. Esc để thôi.';
+    else if (!enabled) text = 'Đang tắt. Vẫn cắt được bằng nút cắt ảnh ở ô soạn tin hoặc mục "Cắt màn hình" ở khay hệ thống.';
+    else if (status.error) { text = status.error; tone = ' bad'; }
+    else if (status.conflict) { text = 'Đang dùng ' + combo.split('+').join(' + ') + '. Lưu ý: ' + status.conflict; tone = ' warn'; }
+    else text = 'Bấm ' + combo.split('+').join(' + ') + ' ở bất kỳ đâu: kéo chọn vùng, chú thích, rồi Sao chép (Enter) và dán (Ctrl + V).';
+    group.appendChild(el('p', { class: 'hotkey-status' + tone, id: 'shotHotkeyStatus', role: 'status', text: text }));
+    group.appendChild(el('button', { class: 'row-btn', id: 'shotNowBtn', type: 'button', onclick: function () { post({ cmd: 'screenshot' }); } }, [
+      el('span', { html: ICONS.scissors, style: 'display:contents' }),
+      el('span', { text: 'Cắt màn hình ngay' })
+    ]));
+    return group;
+  }
+
   // ---- Cài đặt "Menu bên trái": khu nào hiện ở thanh điều hướng và thứ tự (khu hay dùng đưa lên trên). App làm sạch và lưu (`setNav`). ----
   function saveNav(order, hidden) {
     var keys = order.map(function (t) { return t.id; });
@@ -1568,6 +1681,7 @@
       el('span', { text: 'Tạo lại shortcut SVN ERP ngoài Desktop' })
     ]));
     box.appendChild(general);
+    box.appendChild(renderShotGroup());
     box.appendChild(renderNavGroup());
     // Cửa sổ chi tiết công việc/thông báo (mục 5k) và biểu tượng nổi (mục 5d). Mặc định: tự thu nhỏ khi bấm tab; biểu tượng nổi luôn trên cùng (bật).
     var windows = el('div', { class: 'group' }, [el('h2', { text: 'Cửa sổ' })]);
@@ -1593,7 +1707,7 @@
     box.appendChild(windows);
     var keys = el('div', { class: 'group' }, [el('h2', { text: 'Phím tắt' })]);
     var grid = el('div', { class: 'shortcuts' });
-    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…8', 'Các khu ở thanh bên trái, theo thứ tự đang hiện'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
+    [[state.screenshotHotkeyEnabled !== false ? (state.screenshotHotkey || SHOT_DEFAULT).split('+').join(' ') : 'Cắt màn hình', state.screenshotHotkeyEnabled !== false ? 'Cắt màn hình ở bất kỳ đâu (đổi ở mục Cắt màn hình)' : 'Phím tắt đang tắt (bật ở mục Cắt màn hình)'], ['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…8', 'Các khu ở thanh bên trái, theo thứ tự đang hiện'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
       grid.appendChild(el('kbd', { text: row[0] }));
       grid.appendChild(el('span', { text: row[1] }));
     });
@@ -1618,6 +1732,8 @@
     app.appendChild(el('button', { class: 'danger', id: 'quitBtn', onclick: function () { post({ cmd: 'quit' }); } }, [el('span', { html: ICONS.power, style: 'display:contents' }), el('span', { text: 'Thoát trợ lý' })]));
     box.appendChild(app);
     box.scrollTop = scrollTop;
+    // Ô bắt phím đang mở mà trang vừa vẽ lại (app đẩy trạng thái mới): giữ focus ở ô để Esc / bấm ra ngoài vẫn đóng được.
+    if (shotCapture && $('shotHotkeyBox')) $('shotHotkeyBox').focus({ preventScroll: true });
   }
 
   var UPDATE_BUSY = { checking: true, downloading: true, installing: true };
@@ -1857,6 +1973,12 @@
     if (command.cmd === 'setWorkWindowsOnTabSwitch') m.workWindowsOnTabSwitch = command.value;
     if (command.cmd === 'setWorkWindowsForTab') { m.workWindowsByTab = m.workWindowsByTab || {}; m.workWindowsByTab[command.tab] = command.value; }
     if (command.cmd === 'setBubbleAlwaysOnTop') m.bubbleAlwaysOnTop = command.enabled;
+    if (command.cmd === 'setScreenshotHotkey') {
+      if (command.combo) m.screenshotHotkey = command.combo;
+      m.screenshotHotkeyEnabled = command.enabled;
+      m.screenshotHotkeyStatus = { registered: command.enabled, error: command.combo === 'Ctrl+Alt+S' ? 'Ctrl+Alt+S đang được Windows hoặc ứng dụng khác dùng. Hãy chọn tổ hợp khác.' : null, conflict: null, 'default': 'Ctrl+Alt+A' };
+    }
+    if (command.cmd === 'hotkeyCapture' || command.cmd === 'screenshot') return;
     if (command.cmd === 'setNav') { m.navOrder = command.order; m.navHidden = command.hidden; }
     if (command.cmd === 'railLook') { m.railIconLevel = command.icon; m.railFontLevel = command.font; }
     if (command.cmd === 'railWidth') { if (command.commit) m.railWidth = command.width; return; }

@@ -86,6 +86,13 @@ pub enum UiCommand {
     MenuPick(usize),
     /// Trang menu: đóng menu (Esc, bấm ra ngoài).
     MenuClose,
+    /// Cài đặt "Phím tắt cắt màn hình": `{cmd:'setScreenshotHotkey', combo?:'Ctrl+Alt+A', enabled}`. `combo` đã chuẩn hoá (`shot::Hotkey`); sai dạng thì
+    /// cả lệnh bị bỏ (trang tự kiểm trước và hiện lỗi).
+    SetScreenshotHotkey { combo: Option<String>, enabled: bool },
+    /// Ô bắt phím đang mở (`true`) / đã đóng: app tạm nhả phím tắt toàn cục để người dùng bấm lại được chính tổ hợp đó trong ô.
+    HotkeyCapture(bool),
+    /// Nút "Cắt màn hình ngay" trong Cài đặt.
+    Screenshot,
 }
 
 /// Số mục tối đa của menu chuột phải (chỉ số lớn hơn là rác).
@@ -158,6 +165,15 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         }
         "menuPick" => UiCommand::MenuPick(value.get("index")?.as_u64().filter(|i| *i < MAX_MENU_ITEMS)? as usize),
         "menuClose" => UiCommand::MenuClose,
+        "setScreenshotHotkey" => UiCommand::SetScreenshotHotkey {
+            combo: match value.get("combo") {
+                None | Some(Value::Null) => None,
+                Some(raw) => Some(crate::shot::Hotkey::parse(raw.as_str()?).ok()?.label()),
+            },
+            enabled: value.get("enabled")?.as_bool()?,
+        },
+        "hotkeyCapture" => UiCommand::HotkeyCapture(value.get("active")?.as_bool()?),
+        "screenshot" => UiCommand::Screenshot,
         "search" => {
             let text = value.get("text").and_then(Value::as_str).unwrap_or("");
             let text: String = text.chars().filter(|c| !c.is_control()).take(MAX_QUERY).collect();
@@ -175,6 +191,23 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lenh_phim_tat_cat_man_hinh() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":"alt+ctrl+a","enabled":true}"#),
+            Some(UiCommand::SetScreenshotHotkey { combo: Some("Ctrl+Alt+A".into()), enabled: true })
+        );
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setScreenshotHotkey","enabled":false}"#),
+            Some(UiCommand::SetScreenshotHotkey { combo: None, enabled: false })
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":"A","enabled":true}"#), None, "tổ hợp chiếm phím gõ");
+        assert_eq!(parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":7,"enabled":true}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":"Ctrl+Alt+A"}"#), None, "thiếu enabled");
+        assert_eq!(parse_ui_command(r#"{"cmd":"hotkeyCapture","active":true}"#), Some(UiCommand::HotkeyCapture(true)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"screenshot"}"#), Some(UiCommand::Screenshot));
+    }
 
     #[test]
     fn doc_cac_lenh_hop_le() {

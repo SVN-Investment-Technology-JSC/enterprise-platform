@@ -792,6 +792,51 @@ Nhớ chỗ + cỡ theo màn hình/DPI (khoá `meeting|...` trong `settings.json
 - **Chưa làm / chưa thử**: chưa thử trên Windows thật (chỉ `cargo check --target x86_64-pc-windows-msvc` và test thuần); web chưa dùng tin `meeting` (mặc định họp trong khung); realtime của cửa sổ họp tính là "đang mở web" (không gửi nhãn `desktop-chat`), nên toast chat Windows có thể
   bị máy chủ tắt trong lúc họp ở cửa sổ riêng; trạng thái "đang họp" chưa hiện lên biểu tượng nổi.
 
+### 5o. Cắt màn hình kiểu Lightshot/Zalo (phím tắt + nút cắt ảnh ở ô soạn tin)
+
+**Cách dùng.** Bấm phím tắt (mặc định **Ctrl+Alt+A**) ở bất kỳ đâu, hoặc nút cắt ảnh (kéo) ở ô soạn tin của chat trong trợ lý, hoặc mục "Cắt màn hình" ở khay / Cài đặt →
+màn hình "đóng băng" và tối lại → **kéo thả** chọn vùng (hiện cỡ theo điểm ảnh; bấm một cái = cả màn hình đang trỏ) → thả chuột là thanh công cụ hiện ngay cạnh vùng chọn: bút,
+mũi tên, khung, chữ, tô sáng, làm mờ, 6 màu, độ dày, hoàn tác (Ctrl+Z); kéo vùng chọn / 8 ô ở cạnh để dời, đổi cỡ (khi chưa chọn công cụ) → **Sao chép** (Enter, Ctrl+C: chép ảnh vào bộ nhớ đệm Windows,
+toast "Đã chép ảnh — bấm Ctrl+V để dán", dán được vào Zalo/Word/Paint/email), **Gửi vào chat** (chỉ khi mở từ ô soạn tin: ảnh vào ô soạn của đúng cuộc trò chuyện đó như ảnh dán, người dùng bấm gửi),
+**Lưu** (Ctrl+S, hộp "Lưu thành", mặc định thư mục Ảnh, tên `man-hinh-YYYYMMDD-HHMMSS.png`), **Huỷ** (Esc, chuột phải, ✕, Alt+F4).
+
+**Phím tắt** (Cài đặt → "Cắt màn hình"): bật/tắt, ô bắt phím (bấm ô rồi nhấn tổ hợp mới; app TẠM NHẢ phím tắt trong lúc ô mở, `{cmd:'hotkeyCapture', active}`), "Mặc định", "Cắt màn hình ngay".
+Lưu ở `settings.json`: `screenshotHotkey` (chuỗi chuẩn `Ctrl+Alt+Shift+Win+<phím>`), `screenshotHotkeyEnabled` (mặc định bật; tệp cũ chưa có trường = bật, Ctrl+Alt+A). Luật (`shot::Hotkey::parse`, trang dùng cùng luật):
+một phím chính (A–Z, 0–9, F1–F24, PrintScreen, Insert, Pause); chữ/số/F1–F12/Insert phải kèm Ctrl/Alt/Win (Shift+chữ là gõ chữ hoa); PrintScreen, Pause, F13–F24 được dùng trần; cấm Alt+F4, Win+L.
+`RegisterHotKey` thất bại (tổ hợp đã có người dùng) → Cài đặt hiện lỗi đỏ, app không đăng ký gì; tổ hợp trùng ứng dụng hay gặp → cảnh báo vàng (Zalo Ctrl+Alt+S, Snipping Win+Shift+S, PrintScreen của Windows 11).
+**Vì sao Ctrl+Alt+A**: không trùng Ctrl+Alt+S (chụp màn hình của Zalo PC), Win+Shift+S, PrintScreen; quen tay với người dùng QQ/WeChat; không phải phím của Word/Excel/trình duyệt; một tay trái bấm được.
+Lưu ý: trên vài bố cục bàn phím châu Âu, Ctrl+Alt = AltGr (Ctrl+Alt+A có thể là ký tự) — đổi phím nếu gặp.
+
+**Cách làm (app, `src/shot.rs` thuần có test; `platform/shot.rs`, `platform/tray_shot.rs`).**
+1. **Phím tắt**: `RegisterHotKey(NULL, …, MOD_NOREPEAT)` cho luồng giao diện; `WM_HOTKEY` tới hàng đợi luồng nên bắt bằng `msg_hook` của tao (`EventLoopBuilderExtWindows::with_msg_hook`) → `UserEvent::Hotkey`.
+   Đăng ký lại chỉ khi (phím, bật, tạm nhả) đổi; trạng thái gửi trang Cài đặt trong `screenshotHotkeyStatus` `{registered, error, conflict, default}`.
+2. **Giấu cửa sổ của app**: DWM cloak (`DWMWA_CLOAK`) biểu tượng nổi và — khi mở từ ô soạn tin — cửa sổ chứa trang đó (khung, hoặc cửa sổ công việc riêng); không đổi trạng thái/focus/thứ tự cửa sổ. Hiện lại khi lượt kết thúc theo bất kỳ đường nào (`Drop` của `Session`).
+   Mở bằng phím tắt thì khung trợ lý (nếu đang hiện) VẪN có trong ảnh (chụp đúng như đang thấy).
+3. **Chụp**: luồng nền chờ ~60 ms + `DwmFlush` (cửa sổ vừa giấu kịp biến mất) rồi GDI `BitBlt(SRCCOPY|CAPTUREBLT)` từ DC màn hình vào DIB 32 bit cỡ cả **màn hình ảo** (hợp mọi màn hình, toạ độ vật lý — tiến trình PerMonitorV2 nên mỗi
+   màn hình đúng điểm ảnh thật dù 100% hay 150%; toạ độ âm khi màn phụ nằm trái/trên màn chính). Giới hạn 16384 điểm/cạnh, ~25 triệu điểm ảnh (`shot::layout`).
+4. **Lớp phủ**: cửa sổ tao không viền, luôn trên cùng, không ô ở thanh tác vụ, đặt đúng chỗ + cỡ màn hình ảo (đổi DPI lúc tạo → `ScaleFactorChanged`/`Resized` đặt lại); WebView2 dùng chung hồ sơ với khung, nạp `ui/screenshot.html` qua giao thức riêng
+   `svnshot` (`http://svnshot.localhost/`, CSP chỉ cho chính nó): `GET /frame.bmp` = khung ảnh BMP 32 bit (không nén để mở nhanh), `window.__SHOT` = `{width, height, monitors[{x,y,w,h,scale,primary}], cursor, canSend, hotkey}`.
+   Trang vẽ 1 điểm ảnh khung = 1 điểm ảnh màn hình (canvas cỡ khung, CSS kín cửa sổ; điểm CSS → điểm ảnh nhân `khung/CSS`, trái/trên làm tròn xuống, phải/dưới lên — cùng công thức `Layout::css_to_pixels`), vẽ xong mới báo
+   `{cmd:'ready', cssWidth, cssHeight, dpr}` → app hiện cửa sổ và giao focus (chưa báo trong 10 giây thì đóng, hiện lại cửa sổ đã giấu). Thanh công cụ nằm dưới vùng chọn (không đủ chỗ thì trên, rồi trong), luôn gọn trong màn hình chứa góc vùng chọn.
+5. **Kết quả**: trang xuất PNG đúng vùng (kèm nét vẽ) rồi `POST /action/{copy|send|save}?x=&y=&w=&h=` (thân là PNG). App kiểm chữ ký PNG, vùng nằm trong khung và cỡ ảnh khớp vùng (`check_image`), rồi:
+   - **copy**: đọc PNG → `CF_DIB` 24 bit (mọi ứng dụng dán được; Windows tự sinh CF_BITMAP/CF_DIBV5) + định dạng đăng ký `"PNG"` (Office, trình duyệt, Zalo đọc trước), đóng lớp phủ, toast.
+   - **send**: base64 → `{type:'screenshot-result', id, status:'sent', name, mime:'image/png', data}` cho đúng trang đã xin, đóng lớp phủ, đưa cửa sổ đó lên.
+   - **save**: ẩn lớp phủ, hộp "Lưu thành"; huỷ hộp thì hiện lại lớp phủ (`window.shot.resume()`), lỗi thì `window.shot.fail(msg)`.
+   Huỷ/xong/lỗi đều trả `screenshot-result` (`cancelled|copied|saved|error`) cho trang đã xin để nút mở khoá.
+
+**Cầu nối với trang chat (web).** App báo khả năng `screenshot` trong `window.__ASSISTANT_CAPS`. Nút cắt ảnh (`packages/features/chat/src/lib/screenshot/screenshot-button.tsx`) khi chạy trong trợ lý có khả năng này
+gửi `{type:'screenshot', id}` (`id` 1–64 ký tự `[A-Za-z0-9_-]`, `BridgeMessage::Screenshot`; nhận từ khung chat, cửa sổ công việc, khu web nhúng) và chờ `screenshot-result` đúng `id` (`screenshot-native.ts`):
+`sent` → tệp PNG đi qua `onPick` = đường đính kèm/ảnh dán sẵn có của ô soạn; `error` → thông báo nhỏ; còn lại không làm gì. App cũ (chưa báo khả năng) hoặc trình duyệt → đường web bên dưới. Cần deploy web để nút trong trợ lý
+dùng lớp phủ native; phím tắt/khay chạy được ngay khi trợ lý cập nhật.
+
+**Web trong trình duyệt thường** (không có API chụp màn hình nào khác): vẫn `getDisplayMedia` nhưng gợi ý hộp chọn mở sẵn ở "Toàn màn hình" (`displaySurface: 'monitor'`, không gợi ý chính thẻ đang mở); có khung hình thì vào thẳng bước kéo chọn
+vùng trên cả khung, **thả chuột là sang bước chú thích** (không còn bấm "Tiếp tục"; bấm một cái/Enter/Tiếp tục = lấy cả khung), rồi Gửi vào tin nhắn / Sao chép / Tải về như cũ.
+
+**Kiểm thử**: `cargo test` (phím tắt, màn hình ảo nhiều DPI, CSS ↔ điểm ảnh, BMP/DIB/PNG/base64, lệnh trang, cài đặt, tin cầu nối), `cargo check --target x86_64-pc-windows-msvc --tests`, trang lớp phủ và ô Cài đặt chạy bằng jsdom
+(`node desktop/assistant/ui/tools/screenshot-page.test.js`), jest của `feature-chat` (`screenshot-*.spec.*`).
+**Chưa thử trên Windows thật**: cảm giác kéo, tốc độ mở lớp phủ (dự kiến 0,3–0,8 giây, phần lớn là tạo WebView2), focus sau phím tắt, dán vào Zalo/Word, nhiều màn hình khác DPI, ứng dụng toàn màn hình/game (DirectX độc quyền có thể ra ảnh đen),
+cửa sổ được bảo vệ (`SetWindowDisplayAffinity`) ra ô đen — đúng như Windows cho phép.
+
 ## 6. Mọi thông báo xử lý ngay trong trợ lý (khung xử lý chung)
 
 Mục tiêu: trợ lý là một ERP desktop; bấm thông báo nào cũng xử lý được tại chỗ. KHÔNG viết lại nghiệp vụ: trợ lý mở ĐÚNG trang của web

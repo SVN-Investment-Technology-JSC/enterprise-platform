@@ -28,6 +28,7 @@ use erp_assistant::update::{installer_args, UpdateTiming};
 use erp_assistant::winctl::{icon_click, is_on_top, sample_points, zoom_to_remember, IconClick, WindowMode, ZoomAction};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
+use tao::platform::windows::EventLoopBuilderExtWindows;
 use tray_icon::menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::HWND;
@@ -47,6 +48,9 @@ mod work_glue;
 // Menu chuột phải của thanh điều hướng, và kéo cửa sổ phụ của WebView2 lên khi có cửa sổ đang ghim.
 #[path = "tray_menu.rs"]
 mod context_menu;
+// Cắt màn hình kiểu Lightshot/Zalo (mục 5o): phím tắt toàn cục, nút cắt ảnh của trang chat, lớp phủ kéo chọn + chú thích.
+#[path = "tray_shot.rs"]
+mod shot_glue;
 
 use super::bubble::{Bubble, BubbleEvent};
 use super::credential::CredentialStore;
@@ -124,6 +128,7 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i3
 
 struct TrayMenus {
     show: MenuItem,
+    screenshot: MenuItem,
     pause: MenuItem,
     autostart: CheckMenuItem,
     shortcut: MenuItem,
@@ -213,6 +218,11 @@ struct App {
     works: Vec<WorkWindow>,
     work_serial: u32,
     work_dying: Vec<(WorkWindow, Instant)>,
+    /// Cắt màn hình (mục 5o): phím tắt toàn cục, lớp phủ đang mở, lượt đang chụp (cửa sổ đã giấu tạm), hạn chờ trang lớp phủ sẵn sàng.
+    hotkey: shot_glue::HotkeyState,
+    shot: Option<super::shot::Overlay>,
+    shot_pending: Option<super::shot::Session>,
+    shot_deadline: Option<Instant>,
 }
 
 /// Trang từ xa → vai trò trong lượt kéo tài liệu.
@@ -286,6 +296,7 @@ impl App {
     /// Cập nhật biểu tượng nổi (huy hiệu), khay, menu và trang nội bộ theo trạng thái mới.
     fn refresh(&mut self) {
         let snapshot = self.snapshot();
+        self.sync_hotkey(&snapshot);
         // Vừa liên kết xong mà WebView chat đã có: đăng nhập khung chat theo tài khoản mới (mục 5b).
         if snapshot.linked && !self.was_linked {
             if self.panel_window.as_ref().is_some_and(|w| w.has_chat()) {
@@ -341,6 +352,9 @@ impl App {
                 let mut payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
                 if let (Some(icons), Some(object)) = (&self.brand_icons, payload.as_object_mut()) {
                     object.insert("brandIcons".into(), icons.clone());
+                }
+                if let Some(object) = payload.as_object_mut() {
+                    object.insert("screenshotHotkeyStatus".into(), self.hotkey_status(&snapshot));
                 }
                 let json = payload.to_string();
                 window.push(&json);
@@ -1071,6 +1085,9 @@ impl App {
             UiCommand::NavMenu { tab, at } => self.open_nav_menu(target, tab, at),
             // Chỉ có nghĩa với trang menu (đi qua `on_menu_ui`).
             UiCommand::MenuPick(_) | UiCommand::MenuClose => {}
+            UiCommand::SetScreenshotHotkey { combo, enabled } => self.set_screenshot_hotkey(combo, enabled),
+            UiCommand::HotkeyCapture(active) => self.set_hotkey_capture(active),
+            UiCommand::Screenshot => self.start_screenshot(None),
         }
     }
 
@@ -1104,6 +1121,7 @@ impl App {
                 // Trang chi tiết công việc mở ở cửa sổ làm việc lớn (từ thông báo) kéo một tài liệu: chuyển cho chat.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Case, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Case, level, &message),
+                Some(BridgeMessage::Screenshot { id }) => self.start_screenshot(Some(super::shot::ShotOrigin { remote: Remote::Case, id })),
                 Some(BridgeMessage::OpenInWindow { .. }) => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
                 // `unread`/`active` chỉ có nghĩa với trang chat.
                 _ => {}
@@ -1141,6 +1159,7 @@ impl App {
                 // Kéo một tệp Kho NAS ra khỏi Explorer: chuyển cho chat, họp, chat công việc để thả vào ô soạn.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(kind, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(kind, level, &message),
+                Some(BridgeMessage::Screenshot { id }) => self.start_screenshot(Some(super::shot::ShotOrigin { remote: kind, id })),
                 _ => {}
             },
             RemoteRequest::Popup(url) => {
@@ -1315,6 +1334,12 @@ impl App {
                         self.open_meeting(target, &code);
                         return;
                     }
+                    // Nút cắt ảnh ở ô soạn tin: lớp cắt màn hình của app (không hộp chọn màn hình của `getDisplayMedia`); ảnh gửi lại trang chat.
+                    BridgeMessage::Screenshot { id } => {
+                        let id = id.clone();
+                        self.start_screenshot(Some(super::shot::ShotOrigin { remote: Remote::Chat, id }));
+                        return;
+                    }
                     // Người dùng bấm "Xem chi tiết công việc": cửa sổ RIÊNG của công việc đó (mở hoặc đưa lên). Khung chat không đổi cỡ.
                     // `null` (bản trang cũ báo bỏ chọn) bỏ qua: cửa sổ công việc tự đóng bằng nút của nó.
                     BridgeMessage::WorkDetail { work_item_id } => {
@@ -1390,6 +1415,8 @@ impl App {
             // "Hiện trợ lý": đưa biểu tượng về mép phải giữa màn hình chính và sổ khung.
             self.keep_bubble_visible(true);
             self.panel_event(target, PanelEvent::Show(None));
+        } else if id == *t.screenshot.id() {
+            self.start_screenshot(None);
         } else if id == *b.open.id() {
             self.panel_event(target, PanelEvent::Show(None));
         } else if id == *b.open_web.id() {
@@ -1447,7 +1474,7 @@ impl App {
         }
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
-        [self.tray_retry_at, self.save_size_at, self.prewarm_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
+        [self.tray_retry_at, self.save_size_at, self.prewarm_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at), self.shot_deadline].into_iter().flatten().min()
     }
 
     /// Tạo sẵn MỘT khu (WebView + nạp trang, ở nền, không hiện) rồi hẹn bước kế. Chỉ các khu người dùng CÓ (đã được báo quyền), theo thứ tự thanh điều hướng, tối đa
@@ -1480,6 +1507,7 @@ impl App {
         self.meeting_timers();
         self.work_timers();
         self.raise_timer();
+        self.shot_deadline_passed();
         let now = Instant::now();
         if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
             self.case_failed(target);
@@ -1639,8 +1667,13 @@ pub fn run() {
 
     let base_url = std::env::var("ERP_ASSISTANT_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_owned());
     let icon_path = toast::register();
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    // Phím tắt cắt màn hình đăng ký cho LUỒNG giao diện (`RegisterHotKey` không cửa sổ): `WM_HOTKEY` tới hàng đợi của luồng, tao không chuyển cho cửa sổ nào,
+    // nên bắt ở `msg_hook` trước khi tao xử lý thông điệp.
+    let mut builder = EventLoopBuilder::<UserEvent>::with_user_event();
+    builder.with_msg_hook(super::shot::on_thread_message);
+    let event_loop = builder.build();
     let proxy = event_loop.create_proxy();
+    super::shot::set_hotkey_proxy(proxy.clone());
 
     let menu_proxy = Mutex::new(proxy.clone());
     let menu_handler: Arc<dyn Fn(MenuEvent) + Send + Sync> = Arc::new(move |event| {
@@ -1688,6 +1721,7 @@ pub fn run() {
     let tray_menu = Menu::new();
     let tray_menus = TrayMenus {
         show: MenuItem::new("Hiện trợ lý", true, None),
+        screenshot: MenuItem::new("Cắt màn hình", true, None),
         pause: MenuItem::new("Tạm dừng báo 1 giờ", false, None),
         autostart: CheckMenuItem::new("Tự chạy khi bật máy", true, true, None),
         shortcut: MenuItem::new("Tạo lại shortcut ngoài Desktop", true, None),
@@ -1697,6 +1731,7 @@ pub fn run() {
     tray_menu
         .append_items(&[
             &tray_menus.show,
+            &tray_menus.screenshot,
             &PredefinedMenuItem::separator(),
             &tray_menus.pause,
             &tray_menus.autostart,
@@ -1773,6 +1808,10 @@ pub fn run() {
         works: Vec::new(),
         work_serial: 0,
         work_dying: Vec::new(),
+        hotkey: shot_glue::HotkeyState::default(),
+        shot: None,
+        shot_pending: None,
+        shot_deadline: None,
     };
     let _primary = primary; // giữ mutex tới khi thoát
     let mut app = Some(app);
@@ -1820,6 +1859,10 @@ pub fn run() {
                     if matches!(event, WindowEvent::CloseRequested) {
                         state.on_menu_ui(target, UiCommand::MenuClose, control_flow);
                     }
+                    return;
+                }
+                if state.is_shot_window(window_id) {
+                    state.on_shot_window(event);
                     return;
                 }
                 if state.meeting_of_window(window_id) {
@@ -1967,6 +2010,10 @@ pub fn run() {
                 }
                 UserEvent::Tray(_) => {}
                 UserEvent::Menu(menu_event) => state.on_menu(target, menu_event.id, control_flow),
+                UserEvent::Hotkey => state.start_screenshot(None),
+                UserEvent::ShotCaptured(captured) => state.on_shot_captured(target, *captured),
+                UserEvent::ShotUi(command) => state.on_shot_ui(command),
+                UserEvent::ShotAction(action, crop, png) => state.on_shot_action(action, crop, png),
                 UserEvent::Exit => *control_flow = ControlFlow::Exit,
             },
             _ => {}
@@ -1982,6 +2029,9 @@ pub fn run() {
                 state.works.clear();
                 state.work_dying.clear();
                 state.menu = None;
+                state.shot = None;
+                state.shot_pending = None;
+                super::shot::unregister_hotkey();
                 if !state.hook.is_invalid() {
                     unsafe {
                         let _ = UnhookWinEvent(state.hook);

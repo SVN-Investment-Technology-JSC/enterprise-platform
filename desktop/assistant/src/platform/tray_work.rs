@@ -31,7 +31,7 @@ impl App {
         self.works.iter().find(|window| window.id() == id).map(|window| window.serial)
     }
 
-    fn work_index(&self, serial: u32) -> Option<usize> {
+    pub(super) fn work_index(&self, serial: u32) -> Option<usize> {
         self.works.iter().position(|window| window.serial == serial)
     }
 
@@ -316,6 +316,8 @@ impl App {
                 // Kéo một tài liệu trong trang chi tiết sang ô soạn của trang chat của khung, và ngược lại.
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(Remote::Work(serial), payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(Remote::Work(serial), level, &message),
+                // Nút cắt ảnh ở ô soạn tin của trang (chat công việc): lớp cắt màn hình của app, ảnh gửi lại đúng trang này.
+                Some(BridgeMessage::Screenshot { id }) => self.start_screenshot(Some(crate::platform::shot::ShotOrigin { remote: kind, id })),
                 // Trang chi tiết xin chuyển tiếp ngay trong cửa sổ này (bấm mã dự án ở breadcrumb): kiểm địa chỉ rồi nạp, có đường quay lại.
                 Some(BridgeMessage::OpenInWindow { url }) => self.navigate_work_window(serial, &url),
                 // Nút X của trang: đã chuyển tiếp sang trang khác thì về trang trước, còn lại đóng cửa sổ này.
