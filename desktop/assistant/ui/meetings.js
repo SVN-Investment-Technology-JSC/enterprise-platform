@@ -31,7 +31,9 @@
     '.title{font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta{color:var(--mute);font-size:12px;margin-top:2px}',
     '.act{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.err{margin:2px 0 0;color:var(--danger);white-space:pre-wrap;font-size:12px}.empty{padding:16px;text-align:center;color:var(--mute)}',
     'label.guest{display:flex;gap:8px;align-items:flex-start;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}label.guest input{width:auto;margin:2px 0 0;flex:none}label.guest strong{display:block;font-size:12.5px}label.guest small{display:block;color:var(--mute);font-size:11.5px;margin-top:1px}',
-    '.gurl{margin-top:6px;padding:6px 8px;border:1px dashed var(--line);border-radius:8px;background:var(--soft);font-size:11.5px;color:var(--sub);word-break:break-all}',
+    '.lk{margin-top:8px}.lk .lbl{font-size:11.5px;font-weight:700;color:var(--sub)}.lk .lbl small{font-weight:400;color:var(--mute)}',
+    '.lk .box{display:flex;gap:6px;align-items:center;margin-top:3px}.lk .url{flex:1;min-width:0;padding:5px 8px;border:1px dashed var(--line);border-radius:8px;background:var(--soft);font-size:11.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:all}',
+    '.lk.guestlk .url{border-color:#16a34a;background:#f0fdf4}',
     '.link{border:0;background:transparent;color:#1d4ed8;padding:0;font-size:12px;text-align:left}.link:hover{text-decoration:underline}',
     '.rhead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:#fff}.rhead .t{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.live-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--live);margin-right:6px}',
@@ -162,6 +164,16 @@
   }
 
   // ---- danh sách ----
+  /** Một dòng link: nhãn, link (bấm chọn hết), nút sao chép. */
+  function linkRow(label, note, url, done, guest) {
+    return el('div', { class: 'lk' + (guest ? ' guestlk' : '') }, [
+      el('div', { class: 'lbl' }, [document.createTextNode(label + ' '), el('small', { text: '(' + note + ')' })]),
+      el('div', { class: 'box' }, [
+        el('div', { class: 'url', text: url, title: url }),
+        el('button', { class: 'btn sm', html: svg('copy') + '<span>Sao chép</span>', 'aria-label': 'Sao chép ' + label.toLowerCase(), onclick: function () { copy(url, done); } })
+      ])
+    ]);
+  }
   function card(meeting, isNew) {
     var live = S.room && S.room.code === meeting.code;
     var node = el('li', { class: 'card' + (isNew ? ' new' : '') + (live ? ' live' : '') }, [
@@ -169,12 +181,8 @@
       meeting.scheduledAt ? el('div', { class: 'meta', text: 'Giờ dự kiến: ' + fmtTime(meeting.scheduledAt) }) : null
     ]);
     var act = el('div', { class: 'act' }, [
-      el('button', { class: 'btn pri sm', text: live ? 'Đang ở phòng này' : 'Vào họp', disabled: !!live, onclick: function () { enterRoom(meeting.code, meeting.title); } }),
-      el('button', { class: 'btn sm', text: 'Sao chép link', onclick: function () { copy(meeting.url); } })
+      el('button', { class: 'btn pri sm', text: live ? 'Đang ở phòng này' : 'Vào họp', disabled: !!live, onclick: function () { enterRoom(meeting.code, meeting.title); } })
     ]);
-    if (meeting.allowGuests && meeting.guestUrl) {
-      act.insertBefore(el('button', { class: 'btn sm', text: 'Sao chép link khách', title: 'Link cho người ngoài công ty, không cần tài khoản', onclick: function () { copy(meeting.guestUrl, 'Đã sao chép link cho khách.'); } }), act.lastChild);
-    }
     var remove = el('button', { class: 'btn sm', text: 'Thu hồi', title: 'Thu hồi link: không ai vào được bằng link này nữa' });
     remove.addEventListener('click', function () {
       if (remove.getAttribute('data-sure') !== '1') { remove.setAttribute('data-sure', '1'); remove.textContent = 'Xác nhận?'; setTimeout(function () { remove.removeAttribute('data-sure'); remove.textContent = 'Thu hồi'; }, 4000); return; }
@@ -199,7 +207,8 @@
     });
     node.appendChild(el('label', { class: 'guest', for: 'guest-' + meeting.id, style: 'margin-top:8px' }, [toggle,
       el('span', {}, [el('strong', { text: 'Cho khách tham gia' }), el('small', { text: 'Người ngoài công ty vào bằng link riêng, không cần tài khoản.' })])]));
-    if (meeting.allowGuests && meeting.guestUrl) node.appendChild(el('div', { class: 'gurl', text: meeting.guestUrl }));
+    node.appendChild(linkRow('Link nội bộ', 'nhân viên, đăng nhập ERP', meeting.url, 'Đã sao chép link nội bộ.', false));
+    if (meeting.allowGuests && meeting.guestUrl) node.appendChild(linkRow('Link cho khách', 'người ngoài, không cần tài khoản', meeting.guestUrl, 'Đã sao chép link cho khách.', true));
     node.appendChild(act);
     return node;
   }
