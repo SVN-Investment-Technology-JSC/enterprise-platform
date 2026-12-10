@@ -16,6 +16,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { PoolClient } from 'pg';
 import { callPreviewExcerpt } from './call-message.js';
+import { locationView, type StoredLocation } from './chat-location.js';
 
 /** Phần của `pg` mà kho cần: chạy được cả trên pool lẫn client trong giao dịch. */
 export type ChatDb = Pick<PoolClient, 'query'>;
@@ -799,6 +800,7 @@ interface MessageRow {
   client_id: string | null;
   system_event: ChatSystemEvent | null;
   call_meta: ChatCallMeta | null;
+  location_meta: StoredLocation | null;
   is_edited: boolean;
   is_deleted: boolean;
   created_at: Date;
@@ -812,7 +814,7 @@ interface MessageRow {
 
 const MESSAGE_SELECT = `
   SELECT m.id, m.conversation_id, m.sender_id, m.kind, m.body, m.mentions, m.reply_to_id, m.client_id,
-         m.system_event, m.call_meta, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
+         m.system_event, m.call_meta, m.location_meta, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
          r.id AS r_id, r.sender_id AS r_sender_id, r.body AS r_body, r.is_deleted AS r_is_deleted,
          (SELECT count(*) FROM chat_schema.attachments ra WHERE ra.message_id = r.id) AS r_attachments
     FROM chat_schema.messages m
@@ -1021,6 +1023,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     reactions: row.is_deleted ? [] : (reactionsOf.get(row.id) ?? []),
     systemEvent: row.system_event ?? null,
     ...(row.call_meta ? { call: row.call_meta } : {}),
+    ...(row.location_meta && !row.is_deleted ? { location: locationView(row.location_meta, new Date()) } : {}),
     clientId: row.client_id,
     isEdited: row.is_edited,
     isDeleted: row.is_deleted,
@@ -1123,6 +1126,8 @@ export async function insertMessage(
     readonly id?: string;
     /** Chỉ truyền khi doanh nghiệp đã có cột `has_link` (migration 0029). */
     readonly hasLink?: boolean;
+    /** Tin chia sẻ vị trí (migration 0047); chỉ truyền khi gửi vị trí. */
+    readonly locationMeta?: StoredLocation;
   },
 ): Promise<{ id: string; createdAt: string }> {
   const columns = ['conversation_id', 'sender_id', 'kind', 'body', 'mentions', 'reply_to_id', 'client_id', 'system_event'];
@@ -1146,6 +1151,11 @@ export async function insertMessage(
     values.push(input.hasLink);
     columns.push('has_link');
     placeholders.push(`$${values.length}::boolean`);
+  }
+  if (input.locationMeta) {
+    values.push(JSON.stringify(input.locationMeta));
+    columns.push('location_meta');
+    placeholders.push(`$${values.length}::jsonb`);
   }
   const result = await db.query<{ id: string; created_at: Date }>(
     `INSERT INTO chat_schema.messages (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING id, created_at`,

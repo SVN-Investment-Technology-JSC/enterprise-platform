@@ -157,3 +157,26 @@ describe('thẻ @all', () => {
     expect(screen.getByText('@all họp lúc 9h').className).not.toContain('mention');
   });
 });
+
+describe('tin chia sẻ vị trí', () => {
+  const FALLBACK = 'Vị trí: Kho A\nhttps://www.google.com/maps?q=10.000000,20.000000';
+  const loc = { lat: 10, lng: 20, accuracy: null, label: 'Kho A', startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), liveUntil: null, endedAt: null, live: false, distanceMeters: 0 };
+
+  it('hiện thẻ vị trí (bản đồ, mô tả) thay cho hai dòng chữ dự phòng của bản app cũ', () => {
+    setup(message({ body: FALLBACK, location: loc }));
+    expect(screen.getByText('Kho A')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Mở bản đồ/ })).toBeTruthy();
+    expect(screen.queryByText(/https:\/\/www\.google\.com\/maps/)).toBeNull();
+  });
+
+  it('chữ người gửi tự nhập đi kèm vẫn hiện phía trên thẻ', () => {
+    setup(message({ body: `Tôi đang ở kho\n${FALLBACK}`, location: loc }));
+    expect(screen.getByText('Tôi đang ở kho')).toBeTruthy();
+    expect(screen.getByText('Kho A')).toBeTruthy();
+  });
+
+  it('tin thường không có thẻ vị trí; tin vị trí đã thu hồi chỉ hiện dòng thu hồi', () => {
+    setup(message({ body: 'Chào cả nhà' }));
+    expect(screen.queryByRole('link', { name: /Mở bản đồ/ })).toBeNull();
+  });
+});

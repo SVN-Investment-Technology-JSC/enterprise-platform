@@ -25,6 +25,7 @@ import {
   isChatReaction,
   type ChatAttachmentPreview,
   type ChatAttachmentUrl,
+  type ChatLocationTrailResponse,
   type ChatConversationList,
   type ChatConversationView,
   type ChatMessagePage,
@@ -47,6 +48,7 @@ import {
   type SendChatMessageRequest,
   type SendChatMessageResponse,
   type UpdateChatConversationRequest,
+  type UpdateChatLocationRequest,
   type UpdateChatMessageRequest,
 } from '@enterprise-platform/contracts-chat';
 import {
@@ -73,6 +75,30 @@ import { writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMen
 import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import * as store from './chat.store.js';
+import {
+  buildStaticMapUrl,
+  clampMapSize,
+  clampScale,
+  clampZoom,
+  mapProviderOf,
+  type MapProvider,
+} from './chat-static-map.js';
+import {
+  appendPoint,
+  applyLocationUpdate,
+  buildStoredLocation,
+  cleanAccuracy,
+  cleanCoordinates,
+  insertFirstPoint,
+  isLiveNow,
+  lastPoint,
+  listPoints,
+  locationFallbackBody,
+  locationView,
+  lockLocationMessage,
+  saveLocation,
+  shouldRecordPoint,
+} from './chat-location.js';
 import type { ChatDb, ConversationRecord, MembershipRecord, SharedCursor } from './chat.store.js';
 
 const toHttp = (error: OfficePreviewError) => new HttpException(error.message, error.httpStatus);
@@ -217,7 +243,18 @@ function storageSafe(name: string): string {
  * Chat nội bộ của core: mọi người dùng doanh nghiệp đều dùng được, không cần bật phân hệ nào. Mọi thay đổi ghi
  * tín hiệu vào outbox cùng giao dịch (`core.chat.changed`, chỉ mang id); realtime-api chuyển tới trình duyệt.
  */
+/** Ảnh bản đồ trả cho client. */
+export interface StaticMapImage {
+  readonly body: Uint8Array;
+  readonly contentType: string;
+}
+
+const STATIC_MAP_MAX_BYTES = 2 * 1024 * 1024;
+const MAP_LIMIT_PER_MINUTE = 120;
+
 export class ChatService {
+  private readonly mapWindows = new Map<string, { start: number; count: number }>();
+
   /** Id cuộc chung toàn công ty theo tenant (khỏi ghi DB ở mỗi lần tải danh sách). */
   private readonly companyIds = new Map<string, string>();
   /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
@@ -238,6 +275,8 @@ export class ChatService {
     private readonly newId: () => string = randomUUID,
     /** Chuyển .doc/.xls/.ppt… sang PDF để xem trước; vắng hoặc tắt (không đặt OFFICE_PREVIEW_URL) thì tệp chỉ tải về. */
     private readonly officePreview?: OfficePreviewConverter,
+    /** Gọi Google Static Maps (thay được khi thử nghiệm). */
+    private readonly staticMapFetch: (url: string, init: { signal: AbortSignal }) => Promise<Response> = (url, init) => fetch(url, init),
   ) {}
 
   /* ----------------------------- Cuộc trò chuyện ----------------------------- */
@@ -783,7 +822,12 @@ export class ChatService {
   async send(principal: TenantUserPrincipal, conversationId: string, input: SendChatMessageRequest): Promise<SendChatMessageResponse> {
     this.throttleSend(principal.tenantId, principal.userId);
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
-    const body = cleanBody(input?.body);
+    // Tin vị trí: kiểm toạ độ trước; chữ dự phòng (cho bản app cũ) tự dựng nếu người gửi không nhập gì.
+    const sharedLocation = input?.location ? buildStoredLocation(input.location, this.now()) : null;
+    const typedBody = cleanBody(input?.body);
+    const body = sharedLocation
+      ? [typedBody, locationFallbackBody({ lat: sharedLocation.stored.lat, lng: sharedLocation.stored.lng, label: sharedLocation.stored.label, live: sharedLocation.live })].filter(Boolean).join('\n')
+      : typedBody;
     const attachmentIds = uuidList(input?.attachmentIds, 'Tệp đính kèm');
     if (!body && attachmentIds.length === 0) throw new BadRequestException('Nhập nội dung tin nhắn.');
     if (attachmentIds.length > CHAT_MAX_ATTACHMENTS_PER_MESSAGE) {
@@ -808,6 +852,10 @@ export class ChatService {
           if (duplicate) return { messageId: duplicate, droppedMentions: [] as string[] };
         }
       }
+      // Chia sẻ trực tiếp gửi tín hiệu cho cả cuộc mỗi vài giây: không cho ở cuộc chung toàn công ty (hàng trăm người).
+      if (sharedLocation?.live && access.conversation.kind === 'company') {
+        throw new BadRequestException('Chia sẻ vị trí trực tiếp chỉ dùng trong chat 1-1 hoặc nhóm, không dùng ở cuộc chung toàn công ty.');
+      }
       if (replyToId) {
         const parent = await store.findMessage(db, replyToId);
         if (!parent || parent.conversationId !== id || parent.kind !== 'text') throw new BadRequestException('Tin được trả lời không còn trong cuộc trò chuyện.');
@@ -827,7 +875,9 @@ export class ChatService {
         systemEvent: null,
         ...(newMessageId ? { id: newMessageId } : {}),
         ...(features.hasLink ? { hasLink: store.bodyHasLink(body) } : {}),
+        ...(sharedLocation ? { locationMeta: sharedLocation.stored } : {}),
       });
+      if (sharedLocation?.live) await insertFirstPoint(db, created.id, sharedLocation.stored);
       const attached = await store.attachToMessage(db, { messageId: created.id, conversationId: id, uploadedBy: principal.userId, attachmentIds });
       if (attached !== attachmentIds.length) throw new BadRequestException('Có tệp đính kèm chưa tải lên xong hoặc không thuộc cuộc trò chuyện này.');
       if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
@@ -889,6 +939,7 @@ export class ChatService {
     const requestedMentions = uuidList(input?.mentions, 'Người được nhắc');
     await this.databases.transaction(principal.tenantId, async (db) => {
       const message = await this.ownMessage(db, principal, id);
+      if ((await lockLocationMessage(db, id))?.stored) throw new ConflictException('Tin chia sẻ vị trí không sửa được. Hãy thu hồi và gửi lại.');
       const ageMinutes = (this.now().getTime() - Date.parse(message.createdAt)) / 60_000;
       if (ageMinutes > CHAT_EDIT_WINDOW_MINUTES) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
       const access = await this.requireAccess(db, principal, message.conversationId, true);
@@ -1172,6 +1223,131 @@ export class ChatService {
    * Quyền vào một cuộc trò chuyện: cuộc chung toàn công ty là của mọi người; 1-1 và nhóm phải đang là thành viên.
    * Người ngoài nhận "không tìm thấy" để không lộ cuộc trò chuyện có tồn tại.
    */
+  /* ---------------------------- Bản đồ kiểu Google ---------------------------- */
+
+  /** Client hỏi dùng bản đồ nào: `google` khi đã đặt `GOOGLE_MAPS_API_KEY` (ảnh lấy qua máy chủ), không thì `osm` (client tự vẽ ô OpenStreetMap). */
+  mapConfig(): { readonly provider: MapProvider } {
+    return { provider: mapProviderOf(process.env) };
+  }
+
+  /** Ảnh bản đồ quanh một toạ độ (xem trước ở hộp chia sẻ vị trí trước khi gửi). */
+  async staticMapAt(principal: TenantUserPrincipal, query: { lat?: unknown; lng?: unknown; zoom?: unknown; w?: unknown; h?: unknown; scale?: unknown }): Promise<StaticMapImage> {
+    const { lat, lng } = cleanCoordinates(Number(query.lat), Number(query.lng));
+    const size = clampMapSize(query.w, query.h);
+    return this.fetchStaticMap(principal, { ...size, scale: clampScale(query.scale), marker: { lat, lng }, zoom: clampZoom(query.zoom, 17) });
+  }
+
+  /** Ảnh bản đồ của một tin vị trí: ghim ở vị trí mới nhất, kèm đường đã đi nếu là chia sẻ trực tiếp. Thành viên của cuộc mới xem được. */
+  async staticMapOfMessage(
+    principal: TenantUserPrincipal,
+    conversationId: string,
+    messageId: string,
+    query: { w?: unknown; h?: unknown; scale?: unknown },
+  ): Promise<StaticMapImage> {
+    const cid = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const mid = uuid(messageId, 'Mã tin nhắn');
+    const loaded = await this.databases.transaction(principal.tenantId, async (db) => {
+      await this.requireAccess(db, principal, cid, false);
+      const message = await lockLocationMessage(db, mid);
+      if (!message || message.conversationId !== cid || !message.stored || message.isDeleted) throw new NotFoundException('Không tìm thấy tin chia sẻ vị trí.');
+      return { stored: message.stored, points: message.stored.liveUntil ? await listPoints(db, mid) : [] };
+    });
+    const size = clampMapSize(query.w, query.h);
+    return this.fetchStaticMap(principal, { ...size, scale: clampScale(query.scale), marker: { lat: loaded.stored.lat, lng: loaded.stored.lng }, path: loaded.points });
+  }
+
+  private async fetchStaticMap(principal: TenantUserPrincipal, request: Parameters<typeof buildStaticMapUrl>[0]): Promise<StaticMapImage> {
+    const key = process.env['GOOGLE_MAPS_API_KEY']?.trim();
+    if (!key) throw new NotFoundException('Chưa cấu hình bản đồ Google.');
+    this.throttleMap(principal.tenantId, principal.userId);
+    let response: Response;
+    try {
+      response = await this.staticMapFetch(buildStaticMapUrl(request, key), { signal: AbortSignal.timeout(8_000) });
+    } catch {
+      // Không ghi lỗi gốc: địa chỉ yêu cầu chứa khoá.
+      throw new ServiceUnavailableException('Chưa tải được bản đồ, vui lòng thử lại.');
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!response.ok || !contentType.startsWith('image/')) throw new ServiceUnavailableException('Chưa tải được bản đồ, vui lòng thử lại.');
+    const body = new Uint8Array(await response.arrayBuffer());
+    if (body.byteLength > STATIC_MAP_MAX_BYTES) throw new ServiceUnavailableException('Chưa tải được bản đồ, vui lòng thử lại.');
+    return { body, contentType };
+  }
+
+  /** Tối đa 120 ảnh bản đồ mỗi phút cho một người (chống lạm dụng khoá Google). */
+  private throttleMap(tenantId: string, userId: string): void {
+    const now = this.now().getTime();
+    const key = `${tenantId}:${userId.toLowerCase()}`;
+    const current = this.mapWindows.get(key);
+    if (!current || now - current.start >= 60_000) {
+      if (this.mapWindows.size >= 5_000) this.mapWindows.clear();
+      this.mapWindows.set(key, { start: now, count: 1 });
+      return;
+    }
+    current.count += 1;
+    if (current.count > MAP_LIMIT_PER_MINUTE) throw new HttpException('Bạn xem bản đồ quá nhanh. Vui lòng chờ một chút.', HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  /* ------------------------ Vị trí / hành trình trực tiếp ------------------------ */
+
+  /**
+   * Người gửi báo vị trí mới khi đang chia sẻ trực tiếp. Chỉ người gửi, chỉ khi còn hạn và chưa dừng; đến quá dày thì bỏ qua êm (không lỗi). Ghi thêm
+   * điểm hành trình khi đã đi đủ xa hoặc đã lâu, rồi báo `location.updated` cho cả cuộc để người xem tải lại tin.
+   */
+  async updateLiveLocation(
+    principal: TenantUserPrincipal,
+    conversationId: string,
+    messageId: string,
+    input: UpdateChatLocationRequest,
+  ): Promise<{ readonly live: boolean }> {
+    const cid = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const mid = uuid(messageId, 'Mã tin nhắn');
+    const { lat, lng } = cleanCoordinates(input?.lat, input?.lng);
+    const accuracy = cleanAccuracy(input?.accuracy);
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      const access = await this.requireAccess(db, principal, cid, false);
+      const message = await lockLocationMessage(db, mid);
+      if (!message || message.conversationId !== cid || !message.stored || message.isDeleted) throw new NotFoundException('Không tìm thấy tin chia sẻ vị trí.');
+      if (message.senderId.toLowerCase() !== principal.userId.toLowerCase()) throw new ForbiddenException('Chỉ người chia sẻ mới cập nhật được vị trí.');
+      const now = this.now();
+      const outcome = applyLocationUpdate(message.stored, { lat, lng, accuracy }, now);
+      if (outcome.kind !== 'updated') return { live: isLiveNow(outcome.stored, now) };
+      await saveLocation(db, mid, outcome.stored);
+      const last = await lastPoint(db, mid);
+      if (shouldRecordPoint(last, { lat, lng }, now)) await appendPoint(db, mid, (last?.seq ?? -1) + 1, { lat, lng, accuracy }, now);
+      await this.signalMembers(db, principal, access.conversation, mid, 'location.updated');
+      return { live: true };
+    });
+  }
+
+  /** Người gửi dừng chia sẻ trực tiếp (hoặc người gửi thu hồi tin thì tự dừng). Gọi lại khi đã dừng thì không làm gì. */
+  async stopLiveLocation(principal: TenantUserPrincipal, conversationId: string, messageId: string): Promise<ChatMessageView> {
+    const cid = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const mid = uuid(messageId, 'Mã tin nhắn');
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      const access = await this.requireAccess(db, principal, cid, false);
+      const message = await lockLocationMessage(db, mid);
+      if (!message || message.conversationId !== cid || !message.stored || message.isDeleted) throw new NotFoundException('Không tìm thấy tin chia sẻ vị trí.');
+      if (message.senderId.toLowerCase() !== principal.userId.toLowerCase()) throw new ForbiddenException('Chỉ người chia sẻ mới dừng được.');
+      if (message.stored.endedAt || !message.stored.liveUntil) return;
+      await saveLocation(db, mid, { ...message.stored, endedAt: this.now().toISOString() });
+      await this.signalMembers(db, principal, access.conversation, mid, 'location.updated');
+    });
+    return this.loadMessage(principal, mid);
+  }
+
+  /** Hành trình của một lần chia sẻ trực tiếp (các điểm theo thứ tự) kèm vị trí hiện tại. Mọi thành viên của cuộc xem được. */
+  async locationTrail(principal: TenantUserPrincipal, conversationId: string, messageId: string): Promise<ChatLocationTrailResponse> {
+    const cid = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const mid = uuid(messageId, 'Mã tin nhắn');
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      await this.requireAccess(db, principal, cid, false);
+      const message = await lockLocationMessage(db, mid);
+      if (!message || message.conversationId !== cid || !message.stored || message.isDeleted) throw new NotFoundException('Không tìm thấy tin chia sẻ vị trí.');
+      return { points: await listPoints(db, mid), location: locationView(message.stored, this.now()) };
+    });
+  }
+
   private async requireAccess(db: ChatDb, principal: TenantUserPrincipal, conversationId: string, lock = false): Promise<Access> {
     const conversation = await store.findConversation(db, conversationId, lock);
     if (!conversation) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');

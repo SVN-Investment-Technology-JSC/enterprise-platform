@@ -7,6 +7,7 @@ import type {
   MarkChatReadRequest,
   ReactChatMessageRequest,
   SendChatMessageRequest,
+  UpdateChatLocationRequest,
   SetChatGroupAvatarRequest,
   UpdateChatConversationRequest,
   UpdateChatMessageRequest,
@@ -17,6 +18,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -214,6 +216,56 @@ export class ChatController {
   async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
     const principal = await this.writer(request);
     return this.chat.send(principal, id, body);
+  }
+
+  /** Bản đồ dùng cho thẻ vị trí: `google` (ảnh qua máy chủ) hoặc `osm`. */
+  @Get('map-config')
+  @Header('Cache-Control', 'private, max-age=300')
+  async mapConfig(@Req() request: Request) {
+    await this.access.principal(request);
+    return this.chat.mapConfig();
+  }
+
+  /** Ảnh bản đồ kiểu Google quanh một toạ độ (xem trước khi gửi vị trí). */
+  @Get('static-map')
+  async staticMap(@Req() request: Request, @Res() response: Response, @Query() query: Record<string, string>) {
+    const image = await this.chat.staticMapAt(await this.access.principal(request), query ?? {});
+    response.set({ 'Content-Type': image.contentType, 'Cache-Control': 'private, max-age=3600' }).send(Buffer.from(image.body));
+  }
+
+  /** Ảnh bản đồ của một tin vị trí (kèm hành trình nếu chia sẻ trực tiếp). `v` trong địa chỉ là dấu thời gian cập nhật để trình duyệt tải lại khi vị trí đổi. */
+  @Get('conversations/:id/messages/:messageId/map')
+  async messageMap(
+    @Req() request: Request,
+    @Res() response: Response,
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Query() query: Record<string, string>,
+  ) {
+    const image = await this.chat.staticMapOfMessage(await this.access.principal(request), id, messageId, query ?? {});
+    response.set({ 'Content-Type': image.contentType, 'Cache-Control': 'private, max-age=60' }).send(Buffer.from(image.body));
+  }
+
+  /** Người gửi báo vị trí mới khi đang chia sẻ trực tiếp. */
+  @Post('conversations/:id/messages/:messageId/location')
+  @HttpCode(200)
+  async updateLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string, @Body() body: UpdateChatLocationRequest) {
+    const principal = await this.writer(request);
+    return this.chat.updateLiveLocation(principal, id, messageId, body);
+  }
+
+  /** Người gửi dừng chia sẻ trực tiếp. */
+  @Post('conversations/:id/messages/:messageId/location/stop')
+  @HttpCode(200)
+  async stopLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const principal = await this.writer(request);
+    return { message: await this.chat.stopLiveLocation(principal, id, messageId) };
+  }
+
+  /** Hành trình của lần chia sẻ vị trí trực tiếp. */
+  @Get('conversations/:id/messages/:messageId/location/trail')
+  async locationTrail(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    return this.chat.locationTrail(await this.access.principal(request), id, messageId);
   }
 
   @Post('conversations/:id/read')

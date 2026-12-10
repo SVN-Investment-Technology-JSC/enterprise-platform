@@ -13,6 +13,8 @@ import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-plat
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';
+import { LocationCard } from './location/location-card';
+import { typedTextOfLocationMessage } from './location/location-model';
 import { useMeetingOpener } from './call/call-button';
 import { meetingCodeFromHref } from './call/meeting-link';
 import { canEdit, clockTime, splitBody, type DeliveryStatus, type NameOf } from './chat-model';
@@ -304,7 +306,14 @@ function BubbleImpl(props: BubbleProps) {
                   {message.replyTo.isDeleted ? 'Tin nhắn đã được thu hồi' : message.replyTo.excerpt || 'Tệp đính kèm'}
                 </button>
               ) : null}
-              {message.body ? <Body message={message} me={me} nameOf={nameOf} /> : null}
+              {message.location ? (
+                <>
+                  {typedTextOfLocationMessage(message.body) ? <div>{typedTextOfLocationMessage(message.body)}</div> : null}
+                  <LocationCard message={message} mine={mine} />
+                </>
+              ) : message.body ? (
+                <Body message={message} me={me} nameOf={nameOf} />
+              ) : null}
               {message.isEdited ? <span className={styles.edited}>(đã sửa)</span> : null}
               {props.renderAttachments ? (
                 props.renderAttachments(message, Boolean(pending))

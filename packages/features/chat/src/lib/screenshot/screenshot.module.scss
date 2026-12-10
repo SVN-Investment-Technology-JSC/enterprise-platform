@@ -1,0 +1,205 @@
+/* Soạn ảnh chụp màn hình trong chat (web và trợ lý máy tính). Tự chứa: không phụ thuộc kiểu của chat. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  background: rgba(2, 6, 23, 0.92);
+  color: #e2e8f0;
+  font-size: 14px;
+}
+
+.topBar,
+.bottomBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(15, 23, 42, 0.96);
+}
+
+.topBar {
+  min-height: 52px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.bottomBar {
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 10px;
+  border-right: 1px solid rgba(148, 163, 184, 0.25);
+
+  &:last-child {
+    border-right: 0;
+  }
+}
+
+.hint {
+  margin: 0;
+  color: #cbd5e1;
+}
+
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #e2e8f0;
+  cursor: pointer;
+
+  svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  &:hover:not(:disabled) {
+    background: rgba(148, 163, 184, 0.2);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+}
+
+.toolOn {
+  border-color: #60a5fa;
+  background: rgba(37, 99, 235, 0.35);
+}
+
+.swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid rgba(148, 163, 184, 0.5);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatchOn {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px #2563eb;
+}
+
+.dot {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.area {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 4px;
+  overflow: hidden;
+}
+
+.stage {
+  position: relative;
+  flex: none;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
+}
+
+.canvas {
+  display: block;
+  /* Chạm / bút vẽ không cuộn trang. */
+  touch-action: none;
+  background: #0f172a;
+}
+
+.textInput {
+  position: absolute;
+  min-width: 120px;
+  padding: 0 2px;
+  border: 1px dashed #60a5fa;
+  background: rgba(15, 23, 42, 0.25);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  outline: none;
+}
+
+.ghost,
+.primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+.ghost {
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: transparent;
+  color: #e2e8f0;
+
+  &:hover:not(:disabled) {
+    background: rgba(148, 163, 184, 0.2);
+  }
+}
+
+.primary {
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #fff;
+
+  &:hover:not(:disabled) {
+    background: #1d4ed8;
+  }
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+/* Điện thoại / khung hẹp: thanh công cụ cuộn ngang thay vì xuống nhiều dòng; nút dưới gọn lại. */
+@media (max-width: 640px) {
+  .topBar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .group {
+    flex: none;
+  }
+
+  .bottomBar {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .ghost,
+  .primary {
+    padding: 0 10px;
+  }
+}

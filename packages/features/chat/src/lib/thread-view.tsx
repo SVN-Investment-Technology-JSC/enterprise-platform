@@ -8,6 +8,7 @@ import {
   type ChatMessageView,
   type ChatPinnedMessageView,
   type ChatReaction,
+  type SendChatLocation,
 } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contracts-realtime';
 import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
@@ -29,6 +30,7 @@ import { CallCardView } from './call/call-card';
 import { ConversationAvatar } from './conversation-avatar';
 import { ConversationInfoPanel } from './conversation-info';
 import { ForwardDialog } from './forward-dialog';
+import { liveLocation } from './location/live-location';
 import { GroupInfoDialog } from './group-dialog';
 import { flashMessage } from './jump-to-message';
 import { MessageBubble } from './message-bubble';
@@ -517,6 +519,26 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     [id, loadLatest, myId, nameOf],
   );
 
+  /**
+   * Gửi vị trí (tĩnh hoặc chia sẻ trực tiếp). Chia sẻ trực tiếp: máy chủ trả tin kèm hạn, từ đây trang này theo dõi vị trí và báo lên máy chủ cho tới khi
+   * hết hạn hoặc bấm dừng. Lỗi được ném lại để hộp chia sẻ hiện ngay trong hộp.
+   */
+  const sendLocation = useCallback(
+    async (location: SendChatLocation) => {
+      const result = await chatApi.send(id, { body: '', location, clientId: newClientId() });
+      atBottom.current = true;
+      setMessages((current) => mergeMessages(current, [result.message]));
+      setSharedVersion((value) => value + 1);
+      const live = result.message.location;
+      if (live?.live && live.liveUntil) {
+        const started = liveLocation().start({ conversationId: id, messageId: result.message.id, liveUntil: live.liveUntil });
+        if (!started) setError('Thiết bị này không theo dõi được vị trí nên không cập nhật vị trí trực tiếp.');
+      }
+      void loadLatest();
+    },
+    [id, loadLatest],
+  );
+
   const saveEdit = async (message: ChatMessageView, body: string, mentions: string[]) => {
     const updated = await chatApi.edit(message.id, { body, mentions });
     setMessages((current) => mergeMessages(current, [updated]));
@@ -841,6 +863,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           onSubmit={(request) => send(request)}
           onSaveEdit={saveEdit}
           onTyping={onTyping}
+          onSendLocation={sendLocation}
+          allowLiveLocation={conversation.kind !== 'company'}
           draftKind="chat"
           onRestoreContext={(context) => {
             if (context.editing) {

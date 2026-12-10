@@ -22,6 +22,7 @@ import type { ApnsVoipSender } from './apns-voip.js';
 import { isCallPushEnabled, logFcmBootStatus } from './fcm-config.js';
 import {
   clearVoipTokens,
+  setApnsSandbox,
   fcmTableReady,
   fcmTokensOf,
   markFcmFailed,
@@ -346,6 +347,8 @@ export class FcmPushDispatcher {
       readonly now?: () => number;
       /** APNs VoIP (iPhone tắt hẳn app). Không có thì cuộc gọi iOS đi bằng gói alert của FCM như trước. */
       readonly voip?: ApnsVoipSender | null;
+      /** Ghi một dòng cho mỗi lần gửi VoIP (để dò cuộc gọi iPhone không đổ chuông). Mặc định `console`. */
+      readonly logger?: Pick<Console, 'info' | 'warn'>;
     } = {},
   ) {}
 
@@ -462,13 +465,29 @@ export class FcmPushDispatcher {
     }
     const sent: string[] = [];
     const invalid: string[] = [];
+    const toSandbox: string[] = [];
+    const toProduction: string[] = [];
+    const logger = this.options.logger ?? console;
     for (const result of results) {
+      const env = result.sandbox ? 'sandbox' : 'production';
       if (result.success) {
         sent.push(result.id);
         viaVoip.add(result.id);
-      } else if (result.invalidToken) invalid.push(result.id);
+        if (result.environmentChanged) (result.sandbox ? toSandbox : toProduction).push(result.id);
+        logger.info(`[push] VoIP call ${message.callId} → thiết bị ${result.id}: OK (${env}${result.environmentChanged ? ', đã đổi môi trường' : ''})`);
+      } else {
+        if (result.invalidToken) invalid.push(result.id);
+        logger.warn(
+          `[push] VoIP call ${message.callId} → thiết bị ${result.id}: lỗi ${result.errorCode ?? '?'} (${env})${result.invalidToken ? ', bỏ token VoIP, gửi FCM thay' : ', gửi FCM thay'}`,
+        );
+      }
     }
-    await Promise.allSettled([markFcmSent(db, sent), clearVoipTokens(db, invalid)]);
+    await Promise.allSettled([
+      markFcmSent(db, sent),
+      clearVoipTokens(db, invalid),
+      setApnsSandbox(db, toSandbox, true),
+      setApnsSandbox(db, toProduction, false),
+    ]);
     return { sent: sent.length, removed: 0, failed: results.length - sent.length };
   }
 

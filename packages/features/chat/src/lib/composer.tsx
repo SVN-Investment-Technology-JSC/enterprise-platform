@@ -9,6 +9,7 @@ import {
   type ChatAttachmentView,
   type ChatMessageView,
   type ChatPerson,
+  type SendChatLocation,
 } from '@enterprise-platform/contracts-chat';
 import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shared-ui';
 import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
@@ -32,6 +33,8 @@ import {
   type NameOf,
 } from './chat-model';
 import styles from './chat.module.scss';
+import { LocationButton } from './location/location-button';
+import { ScreenshotButton } from './screenshot/screenshot-button';
 import { EmojiPicker } from './emoji-picker';
 import { UserAvatar } from './user-avatar';
 import { fetchWorkDocumentFile } from './work-forward';
@@ -84,6 +87,10 @@ export interface ComposerProps {
   readonly onSubmit: (value: ComposerSubmit) => Promise<void> | void;
   readonly onSaveEdit: (message: ChatMessageView, body: string, mentions: string[]) => Promise<void> | void;
   readonly onTyping: (typing: boolean) => void;
+  /** Có thì hiện nút "Chia sẻ vị trí" (chat nội bộ; trao đổi công việc không có). Gửi xong hộp tự đóng; lỗi ném ra để hộp báo. */
+  readonly onSendLocation?: (location: SendChatLocation) => Promise<void> | void;
+  /** Cho chia sẻ vị trí TRỰC TIẾP (không dùng ở cuộc chung toàn công ty). */
+  readonly allowLiveLocation?: boolean;
   /**
    * Cách tải một tệp lên (mặc định: tệp chat của cuộc này). Trao đổi công việc tải tệp lên kho tài liệu của dự án và trả về
    * `id` của tài liệu làm `id` đính kèm.
@@ -787,6 +794,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         >
           <Paperclip aria-hidden="true" />
         </button>
+        {props.onSendLocation ? (
+          <LocationButton className={styles.iconButton} disabled={Boolean(editing)} allowLive={props.allowLiveLocation ?? false} onSend={props.onSendLocation} />
+        ) : null}
+        <ScreenshotButton className={styles.iconButton} disabled={attachBlocked} title={attachDisabledReason ?? undefined} onPick={(file) => upload([file])} />
         <input
           ref={imageInput}
           type="file"
