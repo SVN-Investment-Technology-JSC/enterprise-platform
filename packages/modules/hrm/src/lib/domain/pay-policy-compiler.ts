@@ -400,6 +400,28 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
       sources: sourcesOf(item.id),
     });
   }
+  // Trừ theo chấm công: số tiền × biến công của cả kỳ (đã chốt ở bảng công), tính một lần cho kỳ. Không có vi phạm thì bằng 0.
+  for (const item of itemOrder.filter((i) => isMonthly(i.id) && lastLine(i.id).method === 'ATTENDANCE_PENALTY')) {
+    const p = lastLine(item.id).params as Record<string, unknown>;
+    const amount = param(`L_${item.code}_AMOUNT`, p['amount']);
+    const basis = p['basis'];
+    const quantity =
+      basis === 'ABSENCE_UNAUTHORIZED_HOURS'
+        ? `${ref('ABSENCE_UNAUTHORIZED_MINUTES')} / 60`
+        : basis === 'ABSENT_UNAUTHORIZED_DAYS'
+          ? ref('ABSENT_UNAUTHORIZED_DAYS')
+          : ref('LATE_EARLY_EXCESS_TIMES');
+    components.push({
+      code: item.code,
+      type: payItemComponentType(item.category),
+      name: item.name,
+      formula: `${amount} * ${quantity}`,
+      role: 'LINE',
+      payItemId: item.id,
+      explanation: explainPayLine(lastLine(item.id), items),
+      sources: sourcesOf(item.id),
+    });
+  }
   const pitItems = itemOrder.filter((item) => isMonthly(item.id) && lastLine(item.id).method === 'PIT_PROGRESSIVE');
   if (pitItems.length > 1) throw new Error('Chỉ được có một khoản thuế TNCN lũy tiến trong kỳ');
   let taxableIncomeCode: string | null = null;

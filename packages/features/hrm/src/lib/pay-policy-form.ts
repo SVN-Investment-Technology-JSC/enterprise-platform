@@ -79,6 +79,19 @@ export const PARAM_FIELDS: Readonly<Record<HrmPayPolicyMethod, readonly ParamFie
   ],
   KPI: [{ key: 'amount', label: 'Số tiền khi đạt 100% KPI', kind: 'money', hint: '%KPI nhập mỗi kỳ lương' }],
   ACTUAL_INPUT: [{ key: 'required', label: 'Bắt buộc nhập mỗi kỳ', kind: 'bool' }],
+  ATTENDANCE_PENALTY: [
+    { key: 'amount', label: 'Số tiền trừ', kind: 'money' },
+    {
+      key: 'basis',
+      label: 'Trừ theo',
+      kind: 'choice',
+      options: [
+        { value: 'LATE_EARLY_EXCESS_TIMES', label: 'Mỗi lần đi trễ / về sớm vượt hạn mức' },
+        { value: 'ABSENCE_UNAUTHORIZED_HOURS', label: 'Mỗi giờ vắng không phép' },
+        { value: 'ABSENT_UNAUTHORIZED_DAYS', label: 'Mỗi ngày vắng không phép cả ca' },
+      ],
+    },
+  ],
   OT_PAY: [
     {
       key: 'hourly',
@@ -146,6 +159,8 @@ export function defaultParams(method: HrmPayPolicyMethod | ''): ParamDraft {
       return { amount: '', maxLateTimes: '', maxLateMinutes: '', maxUnpaidLeaveDays: '', minWorkdays: '', prorate: 'NONE' };
     case 'ACTUAL_INPUT':
       return { required: false };
+    case 'ATTENDANCE_PENALTY':
+      return { amount: '', basis: 'LATE_EARLY_EXCESS_TIMES' };
     case 'OT_PAY':
       return { hourly: 'FROM_SALARY', hourlyAmount: '' };
     case 'INSURANCE':
