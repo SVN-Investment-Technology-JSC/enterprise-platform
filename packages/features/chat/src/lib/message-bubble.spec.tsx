@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { CHAT_MENTION_ALL_ID, type ChatMessageView } from '@enterprise-platform/contracts-chat';
 import { MessageBubble, bubblePropsEqual, type BubbleProps } from './message-bubble';
 
+jest.mock('./stickers/lottie-loader', () => ({ loadStickerJson: jest.fn(async () => null), loadLottiePlayer: jest.fn(async () => ({})) }));
 jest.mock('./chat-api', () => ({ chatApi: { people: jest.fn(async () => ({ people: [] })) } }));
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -178,5 +179,68 @@ describe('tin chia sẻ vị trí', () => {
   it('tin thường không có thẻ vị trí; tin vị trí đã thu hồi chỉ hiện dòng thu hồi', () => {
     setup(message({ body: 'Chào cả nhà' }));
     expect(screen.queryByRole('link', { name: /Mở bản đồ/ })).toBeNull();
+  });
+});
+
+describe('tin nhãn dán', () => {
+  const sticker = (over: Partial<ChatMessageView> = {}) => message({ body: '[Nhãn dán]', sticker: 'noto-1f602', ...over });
+
+  it('hiện nhãn dán lớn không khung và giờ gửi, không hiện chữ dự phòng của bản app cũ', () => {
+    setup(sticker());
+    expect(screen.getByRole('img', { name: 'Nhãn dán' })).toBeTruthy();
+    expect(screen.queryByText('[Nhãn dán]')).toBeNull();
+    expect(document.querySelector('[data-sticker="noto-1f602"]')).not.toBeNull();
+    expect(document.querySelector('[class*="stickerBubble"]')).not.toBeNull();
+    expect(document.querySelector('[class*="stickerTime"]')).not.toBeNull();
+  });
+
+  it('vẫn trả lời, thả cảm xúc, chuyển tiếp và ghim như tin thường; không có Sửa, Sao chép nội dung, Tạo việc', () => {
+    const onForward = jest.fn();
+    const onPin = jest.fn();
+    const onCopy = jest.fn();
+    const onCreateTask = jest.fn();
+    const view = sticker({ senderId: ME });
+    const onReact = jest.fn();
+    render(
+      <MessageBubble
+        message={view}
+        me={ME}
+        mine
+        first
+        last
+        showSender
+        nameOf={() => 'Bạn'}
+        onReply={jest.fn()}
+        onEdit={jest.fn()}
+        onRecall={jest.fn()}
+        onReact={onReact}
+        onForward={onForward}
+        onPin={onPin}
+        onCopy={onCopy}
+        onCreateTask={onCreateTask}
+      />,
+    );
+    expect(screen.queryByLabelText('Sửa tin')).toBeNull();
+    expect(screen.getByLabelText('Trả lời')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Thả tim'));
+    expect(onReact).toHaveBeenCalledWith(view, 'love');
+    fireEvent.click(screen.getByLabelText('Thêm'));
+    expect(screen.getByRole('menuitem', { name: 'Chuyển tiếp' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Ghim tin nhắn' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Sao chép nội dung' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Tạo việc' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Sửa tin' })).toBeNull();
+  });
+
+  it('trả lời một tin: vẫn hiện trích dẫn phía trên nhãn dán', () => {
+    setup(sticker({ replyTo: { id: 'r1', senderId: ME, excerpt: 'Tin gốc', isDeleted: false, hasAttachments: false } }));
+    expect(screen.getByText('Tin gốc', { exact: false })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Nhãn dán' })).toBeTruthy();
+  });
+
+  it('đã thu hồi thì chỉ còn dòng thu hồi, không còn nhãn dán', () => {
+    setup(sticker({ isDeleted: true, body: '', sticker: undefined }));
+    expect(screen.getByText('Tin nhắn đã được thu hồi')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'Nhãn dán' })).toBeNull();
   });
 });

@@ -2,6 +2,7 @@
 
 import {
   CHAT_COMPANY_TITLE,
+  CHAT_STICKER_FALLBACK_BODY,
   type ChatAttachmentView,
   type ChatConversationView,
   type ChatMemberView,
@@ -479,7 +480,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
         conversationId: id,
         senderId: myId,
         kind: 'text',
-        body: request.body,
+        body: request.sticker ? CHAT_STICKER_FALLBACK_BODY : request.body,
+        ...(request.sticker ? { sticker: request.sticker } : {}),
         mentions: request.mentions,
         replyTo: request.replyTo
           ? { id: request.replyTo.id, senderId: request.replyTo.senderId, excerpt: request.replyTo.body, isDeleted: false, hasAttachments: request.replyTo.attachments.length > 0 }
@@ -498,7 +500,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       setReplyTo(null);
       try {
         const result = await chatApi.send(id, {
-          body: request.body,
+          body: request.sticker ? '' : request.body,
+          ...(request.sticker ? { sticker: request.sticker } : {}),
           mentions: request.mentions,
           replyToId: request.replyTo?.id ?? null,
           attachmentIds: request.attachments.map((attachment) => attachment.id),
@@ -864,6 +867,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           onSaveEdit={saveEdit}
           onTyping={onTyping}
           onSendLocation={sendLocation}
+          onSendSticker={(stickerId, reply) => send({ body: '', mentions: [], attachments: [], replyTo: reply, sticker: stickerId })}
           allowLiveLocation={conversation.kind !== 'company'}
           draftKind="chat"
           onRestoreContext={(context) => {

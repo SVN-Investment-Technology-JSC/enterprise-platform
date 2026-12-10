@@ -19,7 +19,9 @@ import {
   CHAT_SEARCH_PAGE_SIZE,
   CHAT_SHARED_KINDS,
   CHAT_SHARED_PAGE_SIZE,
+  CHAT_STICKER_FALLBACK_BODY,
   directChatKey,
+  isChatStickerId,
   isChatAllowedType,
   isChatImageType,
   isChatReaction,
@@ -181,6 +183,13 @@ function cleanBody(value: unknown): string {
   const body = typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '';
   if (body.length > CHAT_MAX_BODY_LENGTH) throw new BadRequestException(`Tin nhắn tối đa ${CHAT_MAX_BODY_LENGTH} ký tự.`);
   return body;
+}
+
+/** Id nhãn dán gửi lên: vắng thì null; có mà không nằm trong danh sách của contracts-chat thì 400. */
+function cleanSticker(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (!isChatStickerId(value)) throw new BadRequestException('Nhãn dán không hợp lệ.');
+  return value;
 }
 
 /** Tên tệp an toàn để làm khoá trong kho và để tải về: bỏ đường dẫn, ký tự điều khiển, giới hạn độ dài. */
@@ -705,7 +714,11 @@ export class ChatService {
     const messages: ChatMessageView[] = [];
     for (const target of targets) {
       const attachmentIds = await this.copyAttachments(principal, source, target);
-      const sent = await this.send(principal, target, { body: source.body, mentions: [], attachmentIds });
+      const sent = await this.send(
+        principal,
+        target,
+        source.sticker ? { body: '', sticker: source.sticker } : { body: source.body, mentions: [], attachmentIds },
+      );
       messages.push(sent.message);
     }
     return { messages };
@@ -824,11 +837,17 @@ export class ChatService {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     // Tin vị trí: kiểm toạ độ trước; chữ dự phòng (cho bản app cũ) tự dựng nếu người gửi không nhập gì.
     const sharedLocation = input?.location ? buildStoredLocation(input.location, this.now()) : null;
-    const typedBody = cleanBody(input?.body);
-    const body = sharedLocation
-      ? [typedBody, locationFallbackBody({ lat: sharedLocation.stored.lat, lng: sharedLocation.stored.lng, label: sharedLocation.stored.label, live: sharedLocation.live })].filter(Boolean).join('\n')
-      : typedBody;
+    // Tin nhãn dán: id phải nằm trong danh sách của contracts-chat; chữ dự phòng cho bản app cũ; không kèm tệp hay vị trí.
+    const stickerId = cleanSticker(input?.sticker);
+    if (stickerId && input?.location) throw new BadRequestException('Tin nhãn dán không kèm vị trí.');
+    const typedBody = stickerId ? '' : cleanBody(input?.body);
+    const body = stickerId
+      ? CHAT_STICKER_FALLBACK_BODY
+      : sharedLocation
+        ? [typedBody, locationFallbackBody({ lat: sharedLocation.stored.lat, lng: sharedLocation.stored.lng, label: sharedLocation.stored.label, live: sharedLocation.live })].filter(Boolean).join('\n')
+        : typedBody;
     const attachmentIds = uuidList(input?.attachmentIds, 'Tệp đính kèm');
+    if (stickerId && attachmentIds.length > 0) throw new BadRequestException('Tin nhãn dán không kèm tệp đính kèm.');
     if (!body && attachmentIds.length === 0) throw new BadRequestException('Nhập nội dung tin nhắn.');
     if (attachmentIds.length > CHAT_MAX_ATTACHMENTS_PER_MESSAGE) {
       throw new BadRequestException(`Mỗi tin gửi kèm tối đa ${CHAT_MAX_ATTACHMENTS_PER_MESSAGE} tệp.`);
@@ -876,6 +895,7 @@ export class ChatService {
         ...(newMessageId ? { id: newMessageId } : {}),
         ...(features.hasLink ? { hasLink: store.bodyHasLink(body) } : {}),
         ...(sharedLocation ? { locationMeta: sharedLocation.stored } : {}),
+        ...(stickerId ? { stickerId } : {}),
       });
       if (sharedLocation?.live) await insertFirstPoint(db, created.id, sharedLocation.stored);
       const attached = await store.attachToMessage(db, { messageId: created.id, conversationId: id, uploadedBy: principal.userId, attachmentIds });
@@ -939,6 +959,7 @@ export class ChatService {
     const requestedMentions = uuidList(input?.mentions, 'Người được nhắc');
     await this.databases.transaction(principal.tenantId, async (db) => {
       const message = await this.ownMessage(db, principal, id);
+      if (await store.isStickerMessage(db, id)) throw new ConflictException('Nhãn dán không sửa được. Hãy thu hồi và gửi lại.');
       if ((await lockLocationMessage(db, id))?.stored) throw new ConflictException('Tin chia sẻ vị trí không sửa được. Hãy thu hồi và gửi lại.');
       const ageMinutes = (this.now().getTime() - Date.parse(message.createdAt)) / 60_000;
       if (ageMinutes > CHAT_EDIT_WINDOW_MINUTES) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);

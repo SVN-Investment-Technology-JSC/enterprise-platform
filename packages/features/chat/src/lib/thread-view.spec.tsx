@@ -26,6 +26,8 @@ jest.mock('./chat-context', () => ({
   }),
 }));
 
+jest.mock('./stickers/lottie-loader', () => ({ loadStickerJson: jest.fn(async () => null), loadLottiePlayer: jest.fn(async () => ({})) }));
+
 jest.mock('./chat-api', () => ({
   chatApi: {
     messages: jest.fn(),
@@ -35,6 +37,7 @@ jest.mock('./chat-api', () => ({
     setGroupAvatar: jest.fn(),
     attachmentUrl: jest.fn(),
     upload: jest.fn(),
+    send: jest.fn(),
     people: jest.fn(async () => ({ people: [] })),
     presence: jest.fn(async () => ({ online: [], lastSeen: {} })),
   },
@@ -447,5 +450,38 @@ describe('ThreadView: hỏi lại dự phòng khi không có tín hiệu realtim
       await Promise.resolve();
     });
     expect(api.messages.mock.calls.length).toBe(before);
+  });
+});
+
+describe('ThreadView: gửi nhãn dán', () => {
+  const sticker = (over: Partial<ChatMessageView> = {}): ChatMessageView => ({ ...imageMessage, id: 'm-stk', body: '[Nhãn dán]', sticker: 'noto-1f44d', attachments: [], senderId: ME, ...over });
+
+  it('bấm nhãn dán trong bảng gửi sticker (không gửi chữ) và tin hiện ngay dạng nhãn dán', async () => {
+    api.send.mockResolvedValue({ message: sticker(), droppedMentions: [] });
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    expect(await screen.findByText('Ảnh hội thảo')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Emoji và nhãn dán'));
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Gửi nhãn dán' })[0]);
+    });
+    expect(api.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: '', sticker: expect.stringMatching(/^noto-/), mentions: [], attachmentIds: [] }));
+    await waitFor(() => expect(document.querySelector('[data-sticker]')).not.toBeNull());
+  });
+
+  it('gửi lỗi: báo lỗi và cho gửi lại', async () => {
+    api.send.mockRejectedValueOnce(new Error('Mạng lỗi'));
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    expect(await screen.findByText('Ảnh hội thảo')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Emoji và nhãn dán'));
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Gửi nhãn dán' })[0]);
+    });
+    expect(await screen.findByText('Mạng lỗi')).toBeTruthy();
+    api.send.mockResolvedValue({ message: sticker(), droppedMentions: [] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Gửi lại' }));
+    });
+    expect(api.send).toHaveBeenCalledTimes(2);
+    expect(api.send.mock.calls[1][1]).toMatchObject({ body: '', sticker: expect.stringMatching(/^noto-/) });
   });
 });

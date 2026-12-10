@@ -801,6 +801,7 @@ interface MessageRow {
   system_event: ChatSystemEvent | null;
   call_meta: ChatCallMeta | null;
   location_meta: StoredLocation | null;
+  sticker_id: string | null;
   is_edited: boolean;
   is_deleted: boolean;
   created_at: Date;
@@ -814,7 +815,7 @@ interface MessageRow {
 
 const MESSAGE_SELECT = `
   SELECT m.id, m.conversation_id, m.sender_id, m.kind, m.body, m.mentions, m.reply_to_id, m.client_id,
-         m.system_event, m.call_meta, m.location_meta, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
+         m.system_event, m.call_meta, m.location_meta, m.sticker_id, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
          r.id AS r_id, r.sender_id AS r_sender_id, r.body AS r_body, r.is_deleted AS r_is_deleted,
          (SELECT count(*) FROM chat_schema.attachments ra WHERE ra.message_id = r.id) AS r_attachments
     FROM chat_schema.messages m
@@ -829,6 +830,12 @@ export interface MessageRecord {
   readonly mentions: readonly string[];
   readonly isDeleted: boolean;
   readonly createdAt: string;
+}
+
+/** Tin này là tin nhãn dán (không sửa được). */
+export async function isStickerMessage(db: ChatDb, id: string): Promise<boolean> {
+  const result = await db.query<{ sticker_id: string | null }>(`SELECT sticker_id FROM chat_schema.messages WHERE id = $1`, [id]);
+  return Boolean(result.rows[0]?.sticker_id);
 }
 
 export async function findMessage(db: ChatDb, id: string, lock = false): Promise<MessageRecord | null> {
@@ -1024,6 +1031,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     systemEvent: row.system_event ?? null,
     ...(row.call_meta ? { call: row.call_meta } : {}),
     ...(row.location_meta && !row.is_deleted ? { location: locationView(row.location_meta, new Date()) } : {}),
+    ...(row.sticker_id && !row.is_deleted ? { sticker: row.sticker_id } : {}),
     clientId: row.client_id,
     isEdited: row.is_edited,
     isDeleted: row.is_deleted,
@@ -1128,6 +1136,8 @@ export async function insertMessage(
     readonly hasLink?: boolean;
     /** Tin chia sẻ vị trí (migration 0047); chỉ truyền khi gửi vị trí. */
     readonly locationMeta?: StoredLocation;
+    /** Tin nhãn dán (migration 0048); chỉ truyền khi gửi nhãn dán. */
+    readonly stickerId?: string;
   },
 ): Promise<{ id: string; createdAt: string }> {
   const columns = ['conversation_id', 'sender_id', 'kind', 'body', 'mentions', 'reply_to_id', 'client_id', 'system_event'];
@@ -1156,6 +1166,11 @@ export async function insertMessage(
     values.push(JSON.stringify(input.locationMeta));
     columns.push('location_meta');
     placeholders.push(`$${values.length}::jsonb`);
+  }
+  if (input.stickerId) {
+    values.push(input.stickerId);
+    columns.push('sticker_id');
+    placeholders.push(`$${values.length}::text`);
   }
   const result = await db.query<{ id: string; created_at: Date }>(
     `INSERT INTO chat_schema.messages (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING id, created_at`,
@@ -1207,7 +1222,7 @@ export async function updateMessageBody(
  */
 export async function recallMessage(db: ChatDb, id: string, withHasLink = false): Promise<string[]> {
   await db.query(
-    `UPDATE chat_schema.messages SET body = '', mentions = '{}', is_deleted = true${withHasLink ? ', has_link = false' : ''}, updated_at = now() WHERE id = $1`,
+    `UPDATE chat_schema.messages SET body = '', mentions = '{}', sticker_id = NULL, is_deleted = true${withHasLink ? ', has_link = false' : ''}, updated_at = now() WHERE id = $1`,
     [id],
   );
   await db.query(`DELETE FROM chat_schema.reactions WHERE message_id = $1`, [id]);
