@@ -159,12 +159,23 @@ describe('CallController: gọi đi', () => {
     expect(rooms[0]!.connected?.media).toMatchObject({ micOn: false, cameraOn: false });
   });
 
-  it('máy chủ từ chối (đang bận...): trả về trạng thái rảnh và báo đúng lý do', async () => {
+  it('người nhận đang bận: hiện màn máy bận (không tắt lặng lẽ), không vào phòng', async () => {
     const { controller, rooms } = setup({ invite: async () => ({ ok: false, error: 'busy', message: 'Người này đang trong một cuộc gọi khác.' }) });
     controller.beginStart(CONV, 'audio', 'Bình');
     await controller.confirmPreview({ micOn: true, cameraOn: false });
+    expect(controller.getSnapshot().phase).toBe('ended');
+    expect(controller.getSnapshot().ended).toEqual({ text: 'Người này đang trong một cuộc gọi khác.', reason: 'busy' });
+    expect(rooms).toHaveLength(0);
+    controller.dismissEnded();
     expect(controller.getSnapshot().phase).toBe('idle');
-    expect(controller.getSnapshot().error).toBe('Người này đang trong một cuộc gọi khác.');
+  });
+
+  it('máy chủ từ chối vì lý do khác: trả về trạng thái rảnh và báo đúng lý do', async () => {
+    const { controller, rooms } = setup({ invite: async () => ({ ok: false, error: 'forbidden', message: 'Bạn không thuộc cuộc trò chuyện này.' }) });
+    controller.beginStart(CONV, 'audio', 'Bình');
+    await controller.confirmPreview({ micOn: true, cameraOn: false });
+    expect(controller.getSnapshot().phase).toBe('idle');
+    expect(controller.getSnapshot().error).toBe('Bạn không thuộc cuộc trò chuyện này.');
     expect(rooms).toHaveLength(0);
   });
 
