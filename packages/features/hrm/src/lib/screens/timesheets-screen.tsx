@@ -8,6 +8,7 @@ import type {
   HrmTimesheetBoard,
 } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from '../hrm-api';
+import { useHrmPermissions } from '../hrm-permissions';
 import { downloadStyledXlsx } from '../hrm-xlsx';
 import { currentMonthVn, formatMonthVn, isMonthKey } from '../hrm-timesheet-format';
 import { Badge } from '../ui/badge';
@@ -387,6 +388,7 @@ function MonthCloseDialog({
 }
 
 export default function TimesheetsScreen() {
+  const { can } = useHrmPermissions();
   const [month, setMonth] = useState(() => currentMonthVn());
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -563,7 +565,8 @@ export default function TimesheetsScreen() {
 
   const state = board?.month.state ?? 'OPEN';
   const canViewAll = board?.canViewAll ?? false;
-  const absentDays = useAbsentDayCounts(month, canViewAll, reloadKey);
+  // Danh sách ngày vắng cả ca đòi quyền tính công (như chốt công): không gọi khi không có quyền.
+  const absentDays = useAbsentDayCounts(month, canViewAll && can('hrm.timesheet.calculate'), reloadKey);
   const stamp = board ? monthStateTimestamp(board.month) : '';
 
   return (

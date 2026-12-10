@@ -20,4 +20,11 @@ describe('AbsenceSuggestions: nút Tạo đơn vắng mặt ngay trên ngày cô
     rerender(<AbsenceSuggestions day={day({})} />);
     expect(container.textContent).toBe('');
   });
+  it('không có quyền tạo đơn (cho mình hoặc tạo hộ) thì không hiện nút nào', () => {
+    const { container } = render(
+      <AbsenceSuggestions canCreate={false} day={day({ absenceSuggestions: [{ kind: 'ABSENT', from: '07:30', to: '11:30' }] })} />,
+    );
+    expect(container.textContent).toBe('');
+    expect(screen.queryByRole('link')).toBeNull();
+  });
 });

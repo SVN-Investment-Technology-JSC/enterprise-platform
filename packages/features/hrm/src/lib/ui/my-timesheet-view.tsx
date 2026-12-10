@@ -26,6 +26,7 @@ import {
   DayBands,
   PunchTimeline,
 } from './board-day-detail';
+import { useHrmPermissions } from '../hrm-permissions';
 import { AbsenceSuggestions } from './absence-suggestions';
 import { DayRequestList } from './day-request-list';
 import { MonthRequestsPanel } from './employee-month-view';
@@ -435,6 +436,7 @@ export function MyDayPanel({
   today: string;
   onOpenFull: () => void;
 }) {
+  const { can } = useHrmPermissions();
   if (!day) {
     return (
       <p className="p-4 text-xs text-slate-500">
@@ -524,7 +526,7 @@ export function MyDayPanel({
       )}
 
       <DayBands day={day} />
-      <AbsenceSuggestions day={day} />
+      <AbsenceSuggestions day={day} canCreate={can('hrm.self.request')} />
       {requestCount > 0 && <DayRequestList day={day} canViewAll={false} />}
       <DayAnomalies day={day} />
       <ShiftInfo day={day} />

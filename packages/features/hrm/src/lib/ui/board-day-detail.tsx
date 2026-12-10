@@ -445,9 +445,19 @@ interface DayPanelProps {
 
 /** Nội dung chi tiết một ngày kèm nút điều chỉnh công; dùng trong ngăn kéo và nhúng dưới lịch tháng. */
 function DayPanelBody({ employee, day, canViewAll = false, month, adjustable = false, onAdjusted }: DayPanelProps) {
-  // Xem bảng công của người khác (có quyền xem tất cả): nút tạo đơn đi theo luồng tạo hộ.
-  const suggestions = <AbsenceSuggestions day={day} employeeId={canViewAll ? employee.employeeId : undefined} />;
   const { can } = useHrmPermissions();
+  // Xem bảng công của người khác (có quyền xem tất cả): nút tạo đơn đi theo luồng tạo hộ, cần quyền tạo hộ; tự tạo cần quyền gửi đơn.
+  const suggestions = (
+    <AbsenceSuggestions
+      day={day}
+      employeeId={canViewAll ? employee.employeeId : undefined}
+      canCreate={
+        canViewAll
+          ? can('hrm.request.create.behalf') || can('hrm.request.create.behalf.all') || can('hrm.manage')
+          : can('hrm.self.request')
+      }
+    />
+  );
   const [adjusting, setAdjusting] = useState<HrmAction | null>(null);
   const showAdjust = Boolean(adjustable && month && can('hrm.timesheet.adjust') && day.scheduledMinutes > 0);
 
