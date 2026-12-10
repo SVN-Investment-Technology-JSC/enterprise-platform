@@ -3357,10 +3357,6 @@ div.sharedRow {
   box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
 }
 
-.workProjectFilter {
-  min-width: 0;
-}
-
 /* Vùng danh sách: chiếm hết chỗ còn lại dưới bộ lọc và CUỘN; cuộn tới cuối thì tự tải thêm (xem work-inbox-list.tsx). */
 .workListBox {
   --work-row-height: 80px;
