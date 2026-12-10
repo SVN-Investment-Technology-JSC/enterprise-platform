@@ -57,7 +57,7 @@ function localPoint(event: { clientX: number; clientY: number }, canvas: HTMLCan
 }
 
 /**
- * Soạn ảnh chụp màn hình: bước 1 kéo chọn vùng cần lấy (mặc định cả màn hình, Enter để lấy luôn), bước 2 vẽ chú thích (bút, khung, mũi tên, tô sáng, chữ,
+ * Soạn ảnh chụp màn hình: bước 1 kéo chọn vùng cần lấy (thả chuột là sang bước 2 luôn; Enter / Tiếp tục lấy cả màn hình), bước 2 vẽ chú thích (bút, khung, mũi tên, tô sáng, chữ,
  * làm mờ để che thông tin nhạy cảm), hoàn tác / làm lại; xong thì Gửi vào tin nhắn, Sao chép vào bộ nhớ đệm (dán ở đâu tuỳ ý) hoặc Tải về.
  */
 export function ScreenshotEditor({ source, onCancel, onSend, exporter = exportScenePng }: ScreenshotEditorProps) {
@@ -360,10 +360,23 @@ export function ScreenshotEditor({ source, onCancel, onSend, exporter = exportSc
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const current = drag.current;
     drag.current = null;
     if (!current) return;
+    if (current.kind === 'select') {
+      // Kéo chọn vùng xong là sang bước chú thích luôn (kiểu Lightshot/Zalo); chỉ bấm một cái (vùng li ti) thì trở về cả ảnh và ở lại bước chọn.
+      const canvas = canvasRef.current;
+      const end = canvas ? toSource(localPoint(event, canvas)) : current.from;
+      const fixed = clampRect(rectFromPoints(current.from, end), source.width, source.height);
+      if (fixed.w >= MIN_CROP && fixed.h >= MIN_CROP) {
+        setCrop(fixed);
+        setPhase('edit');
+      } else {
+        setCrop({ x: 0, y: 0, w: source.width, h: source.height });
+      }
+      return;
+    }
     if (current.kind === 'draw') {
       setDraft((shape) => {
         if (shape && isMeaningful(shape)) setShapes((list) => [...list, shape]);
@@ -376,6 +389,14 @@ export function ScreenshotEditor({ source, onCancel, onSend, exporter = exportSc
       const fixed = clampRect(rect, source.width, source.height);
       return fixed.w < MIN_CROP || fixed.h < MIN_CROP ? { x: 0, y: 0, w: source.width, h: source.height } : fixed;
     });
+  };
+
+  // Hệ điều hành huỷ lượt kéo (mất chuột, cửa sổ khác giành): bỏ nét đang vẽ / vùng đang kéo, không tự sang bước sau.
+  const onPointerCancel = () => {
+    const current = drag.current;
+    drag.current = null;
+    setDraft(null);
+    if (current?.kind === 'select') setCrop({ x: 0, y: 0, w: source.width, h: source.height });
   };
 
   const cursor = phase === 'crop' ? 'crosshair' : tool === 'text' ? 'text' : 'crosshair';
@@ -442,7 +463,7 @@ export function ScreenshotEditor({ source, onCancel, onSend, exporter = exportSc
             </div>
           </>
         ) : (
-          <p className={styles.hint}>Kéo để chọn vùng cần chụp (mặc định là cả màn hình). Enter để tiếp tục.</p>
+          <p className={styles.hint}>Kéo để chọn vùng cần chụp, thả chuột là sang bước chú thích. Enter hoặc Tiếp tục để lấy cả khung hình.</p>
         )}
       </div>
 
@@ -456,7 +477,7 @@ export function ScreenshotEditor({ source, onCancel, onSend, exporter = exportSc
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
+            onPointerCancel={onPointerCancel}
             onDoubleClick={() => phase === 'crop' && confirmCrop()}
           />
           {text ? (

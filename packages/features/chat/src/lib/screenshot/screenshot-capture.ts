@@ -15,6 +15,15 @@ const isDismissed = (error: unknown): boolean => {
   return name === 'NotAllowedError' || name === 'AbortError';
 };
 
+/** Tuỳ chọn của `getDisplayMedia`: chỉ hình, gợi ý chọn cả màn hình (các khoá lạ trình duyệt cũ bỏ qua). */
+export const DISPLAY_OPTIONS = {
+  video: { displaySurface: 'monitor' },
+  audio: false,
+  selfBrowserSurface: 'exclude',
+  monitorTypeSurfaces: 'include',
+  surfaceSwitching: 'exclude',
+} as DisplayMediaStreamOptions;
+
 /** Chờ khung hình thật đầu tiên (một số trình duyệt trả khung đen nếu vẽ ngay khi mới phát). */
 function firstFrame(video: HTMLVideoElement): Promise<void> {
   return new Promise((resolve) => {
@@ -37,7 +46,8 @@ export async function captureScreen(): Promise<Capture | null> {
   if (!screenCaptureSupported()) throw new Error('Trình duyệt này chưa hỗ trợ chụp màn hình.');
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    // Gợi ý hộp chọn mở sẵn ở "Toàn màn hình" (Chrome/Edge) và không gợi ý chính thẻ này: bớt một bước chọn. Trình duyệt không hiểu thì bỏ qua.
+    stream = await navigator.mediaDevices.getDisplayMedia(DISPLAY_OPTIONS);
   } catch (error) {
     if (isDismissed(error)) return null;
     throw error;

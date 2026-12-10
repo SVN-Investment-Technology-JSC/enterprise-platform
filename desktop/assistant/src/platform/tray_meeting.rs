@@ -294,6 +294,8 @@ impl App {
                 Some(BridgeMessage::SessionExpired) => self.meeting_session_expired(),
                 Some(BridgeMessage::OpenExternal(url)) => self.open_external(url),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
+                // Ô soạn tin trong phòng họp (nếu có nút cắt ảnh): lớp cắt màn hình của app, ảnh gửi lại trang họp.
+                Some(BridgeMessage::Screenshot { id }) => self.start_screenshot(Some(crate::platform::shot::ShotOrigin { remote: Remote::Meeting, id })),
                 _ => {}
             },
             RemoteRequest::Popup(url) => {

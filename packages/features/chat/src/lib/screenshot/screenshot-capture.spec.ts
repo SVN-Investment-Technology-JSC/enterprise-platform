@@ -39,10 +39,13 @@ describe('chụp màn hình', () => {
   it('lấy một khung hình rồi dừng mọi luồng (không để biểu tượng đang chia sẻ nằm lại), kể cả khi lỗi', async () => {
     const stop = jest.fn();
     const stream = { getTracks: () => [{ stop }, { stop }] } as unknown as MediaStream;
-    setMediaDevices({ getDisplayMedia: jest.fn().mockResolvedValue(stream) });
+    const getDisplayMedia = jest.fn().mockResolvedValue(stream);
+    setMediaDevices({ getDisplayMedia });
     jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     // Khung hình 0x0 (chưa có hình): lỗi rõ ràng và vẫn dừng luồng.
     await expect(captureScreen()).rejects.toThrow('Không lấy được hình');
     expect(stop).toHaveBeenCalledTimes(2);
+    // Hộp chọn mở sẵn ở "Toàn màn hình", không lấy tiếng.
+    expect(getDisplayMedia).toHaveBeenCalledWith(expect.objectContaining({ video: expect.objectContaining({ displaySurface: 'monitor' }), audio: false }));
   });
 });

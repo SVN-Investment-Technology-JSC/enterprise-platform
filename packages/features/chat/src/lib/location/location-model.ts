@@ -2,15 +2,15 @@ import type { ChatLocationMeta, ChatLocationPoint } from '@enterprise-platform/c
 
 /**
  * Chia sẻ vị trí / hành trình trong chat (web và trợ lý máy tính): phần thuần, không phụ thuộc React hay trình duyệt.
- * Bản đồ dựng từ ô OpenStreetMap (Web Mercator, ô 256 điểm): đổi toạ độ ↔ điểm ảnh, chọn mức phóng vừa các điểm của hành trình.
+ * Bản đồ dựng từ ô CARTO Voyager (dữ liệu OpenStreetMap) (Web Mercator, ô 256 điểm): đổi toạ độ ↔ điểm ảnh, chọn mức phóng vừa các điểm của hành trình.
  */
 
 export const TILE_SIZE = 256;
 export const MIN_ZOOM = 2;
 export const MAX_ZOOM = 18;
-/** Gốc ô bản đồ (chính sách dùng OSM: ghi công và không tải hàng loạt, chỉ tải ô đang xem). */
-export const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-export const MAP_ATTRIBUTION = '© OpenStreetMap';
+/** Ô bản đồ kiểu Google (CARTO Voyager, dữ liệu OpenStreetMap): chỉ tải ô đang xem, không tải hàng loạt, ghi công ở góc bản đồ. */
+export const TILE_URL = 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
+export const MAP_ATTRIBUTION = '© OpenStreetMap, © CARTO';
 
 export interface LatLng {
   readonly lat: number;

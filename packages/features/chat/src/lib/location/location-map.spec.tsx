@@ -22,15 +22,15 @@ describe('chọn bản đồ: Google qua máy chủ hay OpenStreetMap', () => {
     render(<LocationMap marker={marker} width={260} height={150} googleSrc={GOOGLE_SRC} />);
     await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toBe(GOOGLE_SRC));
     expect(document.querySelectorAll('img')).toHaveLength(1);
-    expect(document.body.innerHTML).not.toContain('tile.openstreetmap.org');
+    expect(document.body.innerHTML).not.toContain('basemaps.cartocdn.com');
     expect(document.body.innerHTML).not.toContain('maps.googleapis.com');
   });
 
   it('máy chủ báo osm: vẽ ô OpenStreetMap kèm ghi công', async () => {
     mockConfig.mockResolvedValue({ provider: 'osm' });
     render(<LocationMap marker={marker} width={260} height={150} googleSrc={GOOGLE_SRC} />);
-    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://tile.openstreetmap.org/'));
-    expect(screen.getByText('© OpenStreetMap')).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://basemaps.cartocdn.com/rastertiles/voyager/'));
+    expect(screen.getByText('© OpenStreetMap, © CARTO')).toBeTruthy();
   });
 
   it('trong lúc chờ máy chủ trả lời không nháy OpenStreetMap: khung rỗng đang tải', () => {
@@ -49,13 +49,13 @@ describe('chọn bản đồ: Google qua máy chủ hay OpenStreetMap', () => {
       return found;
     });
     fireEvent.error(image);
-    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://tile.openstreetmap.org/'));
+    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://basemaps.cartocdn.com/rastertiles/voyager/'));
   });
 
   it('không có googleSrc (ví dụ bản đồ chỉ cần vẽ ô): luôn dùng OpenStreetMap, không hỏi máy chủ kiểu khác', async () => {
     mockConfig.mockResolvedValue({ provider: 'google' });
     render(<LocationMap marker={marker} width={260} height={150} />);
-    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://tile.openstreetmap.org/'));
+    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://basemaps.cartocdn.com/rastertiles/voyager/'));
   });
 
   it('mapConfig lỗi (máy chủ cũ): dùng OpenStreetMap; kết quả được nhớ, chỉ hỏi một lần', async () => {

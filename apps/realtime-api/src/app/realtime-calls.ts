@@ -394,6 +394,22 @@ export class RealtimeCalls {
     }
     if (ringing.length === 0) {
       await this.store.releaseUser(tenantId, principal.userId, callId);
+      // Ai cũng đang bận: vẫn ghi thẻ cuộc gọi "máy bận" vào hội thoại (người gọi thấy "Người nhận đang bận", người bận thấy và được báo
+      // "Cuộc gọi nhỡ") thay vì lặng lẽ bỏ qua.
+      this.logEnded(tenantId, {
+        callId,
+        conversationId,
+        media,
+        initiatorId: principal.userId,
+        hostId: principal.userId,
+        mode: 'pair',
+        status: 'ended',
+        participants: participants.map((p): CallParticipant => (p.status === 'joined' ? { userId: p.userId, status: 'left', joinedAt: startedAt, leftAt: startedAt } : p)),
+        maxParticipants,
+        startedAt,
+        endedAt: startedAt,
+        endReason: 'busy',
+      });
       return fail('busy', invitees.length === 1 ? 'Người này đang trong một cuộc gọi khác.' : 'Mọi người đều đang bận.');
     }
 

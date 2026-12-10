@@ -28,6 +28,11 @@ pub fn info(owner: Option<HWND>, text: &str) {
 /// Hộp "Lưu thành" của Windows. `suggested`: đường dẫn WebView2 đề xuất (thư mục Downloads + tên tệp từ máy chủ).
 /// Trả đường dẫn người dùng chọn, hoặc `None` nếu bấm Huỷ (huỷ tải).
 pub fn save_as(owner: Option<HWND>, suggested: &Path) -> Option<PathBuf> {
+    save_as_titled(owner, suggested, "Lưu tệp tải về")
+}
+
+/// Như `save_as` nhưng tự đặt tiêu đề hộp (ví dụ "Lưu ảnh cắt màn hình").
+pub fn save_as_titled(owner: Option<HWND>, suggested: &Path, title: &str) -> Option<PathBuf> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -42,7 +47,7 @@ pub fn save_as(owner: Option<HWND>, suggested: &Path) -> Option<PathBuf> {
                 let _ = dialog.SetFolder(&folder);
             }
         }
-        let _ = dialog.SetTitle(&HSTRING::from("Lưu tệp tải về"));
+        let _ = dialog.SetTitle(&HSTRING::from(title));
         dialog.Show(owner).ok()?;
         let item = dialog.GetResult().ok()?;
         let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;

@@ -196,6 +196,8 @@ pub enum Command {
     SetRailWidth(f64),
     /// Lưu cỡ biểu tượng và cỡ chữ của thanh điều hướng (mức đã kẹp).
     SetRailLook { icon: u8, font: u8 },
+    /// Cài đặt "Phím tắt cắt màn hình": tổ hợp mới (đã kiểm bằng `shot::Hotkey::parse`; vắng = giữ phím cũ) và bật/tắt.
+    SetScreenshotHotkey { combo: Option<String>, enabled: bool },
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
@@ -320,6 +322,9 @@ pub struct Snapshot {
     pub rail_font_level: u8,
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác" (mặc định bật).
     pub bubble_always_on_top: bool,
+    /// Phím tắt cắt màn hình (chuỗi chuẩn, ví dụ `Ctrl+Alt+A`) và có bật không. Đăng ký được hay không do app báo riêng (`screenshotHotkeyStatus`).
+    pub screenshot_hotkey: String,
+    pub screenshot_hotkey_enabled: bool,
     pub now_secs: u64,
     /// Chưa đọc của chat: số do trang chat báo (cùng nguồn với web); trang chưa báo thì đếm theo thông báo chat trên máy.
     pub chat_unread: ChatUnreadView,
@@ -686,6 +691,8 @@ fn snapshot(state: &State) -> Snapshot {
         rail_icon_level: crate::panel::clamp_rail_level(state.settings.rail_icon_level),
         rail_font_level: crate::panel::clamp_rail_level(state.settings.rail_font_level),
         bubble_always_on_top: state.settings.bubble_always_on_top,
+        screenshot_hotkey: state.settings.screenshot_hotkey().label(),
+        screenshot_hotkey_enabled: state.settings.screenshot_hotkey_enabled,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
         badge_total: {
@@ -1379,6 +1386,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 | BridgeMessage::Call { .. }
                 // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
                 | BridgeMessage::Meeting { .. }
+                | BridgeMessage::Screenshot { .. }
                 | BridgeMessage::Log { .. } => {}
                 // `open-in-window` chỉ có nghĩa với trang chi tiết ở cửa sổ riêng (platform xử lý); từ trang chat thì bỏ và ghi nhật ký.
                 BridgeMessage::OpenInWindow { .. } => log::warn("bỏ tin open-in-window: không phải từ cửa sổ chi tiết"),
@@ -1470,6 +1478,11 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             }
             Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
             Command::SetRailWidth(width) => state.settings.rail_width = Some(crate::panel::clamp_rail(Some(width))),
+            Command::SetScreenshotHotkey { combo, enabled } => {
+                if let Err(error) = state.settings.set_screenshot_hotkey(combo.as_deref(), enabled) {
+                    crate::log::warn(&format!("bỏ phím tắt cắt màn hình không hợp lệ: {}", error.message()));
+                }
+            }
             Command::SetRailLook { icon, font } => {
                 state.settings.rail_icon_level = Some(crate::panel::clamp_rail_level(Some(icon)));
                 state.settings.rail_font_level = Some(crate::panel::clamp_rail_level(Some(font)));
@@ -1767,6 +1780,8 @@ mod tests {
         for key in ["linked", "connected", "accountName", "link", "unreadTotal", "categories", "pausedUntil", "paused", "autostart", "nowSecs"] {
             assert!(value.get(key).is_some(), "thiếu {key}");
         }
+        // Cài đặt "Cắt màn hình" (mục 5o): trang Cài đặt đọc đúng hai tên này.
+        assert_eq!((value["screenshotHotkey"].as_str(), value["screenshotHotkeyEnabled"].as_bool()), (Some(crate::shot::DEFAULT_HOTKEY), Some(true)));
         let category = &value["categories"][2];
         assert_eq!((category["id"].as_str(), category["label"].as_str()), (Some("work_chat"), Some("Chat công việc")));
         for key in ["unread", "alert", "items"] {

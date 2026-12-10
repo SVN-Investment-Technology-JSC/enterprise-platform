@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Cắt màn hình · SVN ERP</title>
+<!--
+  Lớp cắt màn hình của trợ lý (mục 5o của docs/desktop-assistant.md). App chụp cả màn hình ảo (mọi màn hình, điểm ảnh vật lý) rồi mở trang này trong
+  một cửa sổ phủ kín màn hình ảo, luôn trên cùng, không viền. Trang:
+    - nạp khung ảnh đã đóng băng từ `/frame.bmp` (giao thức riêng `svnshot` của app, cùng gốc với trang), vẽ 1 điểm ảnh khung = 1 điểm ảnh màn hình;
+    - kéo thả chọn vùng (hiện cỡ theo điểm ảnh; bấm một cái = cả màn hình đang trỏ), thả chuột là hiện thanh công cụ ngay cạnh vùng chọn;
+    - chú thích: bút, mũi tên, khung, chữ, tô sáng, làm mờ, màu, độ dày, hoàn tác;
+    - Sao chép (Enter, Ctrl+C) / Gửi vào chat (chỉ khi mở từ ô soạn tin) / Lưu (Ctrl+S): xuất PNG đúng vùng rồi `POST /action/<việc>?x=&y=&w=&h=` cho app;
+    - Esc, chuột phải, nút ✕: huỷ (`window.ipc.postMessage({cmd:'cancel'})`).
+  App gọi lại `window.shot.fail(message)` (không làm được, trang mở khoá để thử lại) hoặc `window.shot.resume()` (người dùng huỷ hộp Lưu).
+  Không có mạng, không tải gì ngoài app; mọi toạ độ của vùng chọn và nét vẽ tính theo ĐIỂM ẢNH CỦA KHUNG (đổi tỉ lệ cửa sổ không làm lệch).
+-->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; -webkit-user-select: none; user-select: none;
+    font: 13px/1.3 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  [hidden] { display: none !important; }
+  canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+  #ui { cursor: crosshair; }
+  #ui.move { cursor: move; }
+  .pill { position: fixed; padding: 8px 14px; border-radius: 999px; background: rgba(17, 24, 39, .88); color: #fff; pointer-events: none;
+    white-space: nowrap; box-shadow: 0 4px 18px rgba(0, 0, 0, .35); transform: translateX(-50%); }
+  .size { position: fixed; padding: 2px 6px; border-radius: 4px; background: rgba(17, 24, 39, .88); color: #fff;
+    font: 600 12px/1.4 ui-monospace, Consolas, monospace; pointer-events: none; white-space: nowrap; }
+  .bar { position: fixed; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 10px; background: #fff; color: #111827;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .35), 0 0 0 1px rgba(0, 0, 0, .06); }
+  .bar button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px;
+    min-width: 32px; padding: 0 7px; border-radius: 7px; cursor: pointer; color: #374151; font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .bar button:hover { background: #f3f4f6; }
+  .bar button:focus-visible { box-shadow: 0 0 0 2px #93c5fd; }
+  .bar button[aria-pressed="true"] { background: #e0e7ff; color: #1d4ed8; }
+  .bar button:disabled { opacity: .4; cursor: default; background: none; }
+  .bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .bar .sep { width: 1px; height: 22px; background: #e5e7eb; margin: 0 3px; }
+  .bar button.primary { background: #2563eb; color: #fff; }
+  .bar button.primary:hover { background: #1d4ed8; }
+  .bar button.sw { min-width: 22px; padding: 0; }
+  .bar button.sw span { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
+  .bar button.sw[aria-pressed="true"] { background: none; box-shadow: inset 0 0 0 2px #2563eb; }
+  .bar .dot { border-radius: 50%; background: currentColor; }
+  .text { position: fixed; min-width: 60px; margin: 0; border: 1px dashed #2563eb; background: rgba(255, 255, 255, .1); outline: none; padding: 0 2px;
+    font-weight: 600; font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.25; }
+</style>
+</head>
+<body>
+<canvas id="base" aria-hidden="true"></canvas>
+<canvas id="ui" aria-label="Kéo để chọn vùng cần cắt"></canvas>
+<div id="hint" class="pill" hidden></div>
+<div id="size" class="size" hidden></div>
+<div id="bar" class="bar" role="toolbar" aria-label="Công cụ cắt màn hình" hidden></div>
+<div id="msg" class="pill" role="status" hidden></div>
+<script>
+(function () {
+  'use strict';
+  var INFO = window.__SHOT || {};
+  var W = INFO.width | 0, H = INFO.height | 0;
+  var MONITORS = Array.isArray(INFO.monitors) && INFO.monitors.length ? INFO.monitors : [{ x: 0, y: 0, w: W, h: H, scale: 1, primary: true }];
+  var CAN_SEND = INFO.canSend === true;
+  var COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#2563eb', '#111827', '#ffffff'];
+  var WIDTHS = [2, 4, 7];             // độ dày nét, điểm CSS (đổi sang điểm ảnh khung khi vẽ)
+  var TEXT_SIZES = [16, 22, 30];      // cỡ chữ, điểm CSS
+  var MIN_SELECTION = 4;              // kéo ngắn hơn chừng này (điểm ảnh) là "bấm một cái"
+  var HANDLE = 5;                     // nửa cạnh ô kéo đổi cỡ, điểm CSS
+  var MOSAIC = 12;                    // cạnh ô làm mờ, điểm ảnh khung
+
+  // ---------- Phần thuần (trang kiểm thử gọi qua window.__shotTest) ----------
+
+  function normRect(a, b) {
+    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+  }
+
+  /** Vùng (điểm ảnh khung, số thực) → điểm ảnh nguyên: trái/trên làm tròn xuống, phải/dưới làm tròn lên, kẹp vào khung. Rỗng → null. */
+  function snapRect(r, fw, fh) {
+    var x0 = Math.max(0, Math.min(fw, Math.floor(Math.min(r.x, r.x + r.w))));
+    var y0 = Math.max(0, Math.min(fh, Math.floor(Math.min(r.y, r.y + r.h))));
+    var x1 = Math.max(0, Math.min(fw, Math.ceil(Math.max(r.x, r.x + r.w))));
+    var y1 = Math.max(0, Math.min(fh, Math.ceil(Math.max(r.y, r.y + r.h))));
+    return x1 - x0 >= 1 && y1 - y0 >= 1 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  }
+
+  /** Vùng theo điểm CSS → điểm ảnh khung (cùng công thức `Layout::css_to_pixels` của app). */
+  function toPixels(css, cssW, cssH, fw, fh) {
+    if (!(cssW > 0 && cssH > 0)) return null;
+    var kx = fw / cssW, ky = fh / cssH;
+    return snapRect({ x: css.x * kx, y: css.y * ky, w: css.w * kx, h: css.h * ky }, fw, fh);
+  }
+
+  function monitorAt(monitors, x, y) {
+    for (var i = 0; i < monitors.length; i++) {
+      var m = monitors[i];
+      if (x >= m.x && x < m.x + m.w && y >= m.y && y < m.y + m.h) return m;
+    }
+    return null;
+  }
+
+  /** Màn hình gần điểm nhất (điểm rơi vào khoảng trống giữa các màn hình có cỡ khác nhau). */
+  function nearestMonitor(monitors, x, y) {
+    var best = null, bestD = Infinity;
+    monitors.forEach(function (m) {
+      var dx = Math.max(m.x - x, 0, x - (m.x + m.w - 1)), dy = Math.max(m.y - y, 0, y - (m.y + m.h - 1));
+      var d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = m; }
+    });
+    return best;
+  }
+
+  /**
+   * Chỗ thanh công cụ (điểm CSS): ngay dưới vùng chọn, canh mép phải; không đủ chỗ thì phía trên; vẫn không đủ thì nằm trong vùng chọn ở góc dưới phải.
+   * Luôn nằm trọn trong `area` (màn hình chứa góc dưới phải của vùng chọn) để không rơi vào khoảng trống giữa hai màn hình.
+   */
+  function placeBar(sel, bar, area, gap) {
+    gap = gap == null ? 8 : gap;
+    var x = sel.x + sel.w - bar.w;
+    var y = sel.y + sel.h + gap;
+    if (y + bar.h > area.y + area.h - gap) {
+      y = sel.y - gap - bar.h;
+      if (y < area.y + gap) y = sel.y + sel.h - gap - bar.h;
+    }
+    x = Math.max(area.x + gap, Math.min(x, area.x + area.w - gap - bar.w));
+    y = Math.max(area.y + gap, Math.min(y, area.y + area.h - gap - bar.h));
+    return { x: Math.round(x), y: Math.round(y) };
+  }
+
+  /** Ô kéo đổi cỡ dưới con trỏ (toạ độ khung; `tol` = nửa cạnh ô, điểm ảnh khung). */
+  function handleAt(sel, p, tol) {
+    if (!sel) return null;
+    var xs = { w: sel.x, c: sel.x + sel.w / 2, e: sel.x + sel.w }, ys = { n: sel.y, c: sel.y + sel.h / 2, s: sel.y + sel.h };
+    var names = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      var hx = name.indexOf('w') >= 0 ? xs.w : name.indexOf('e') >= 0 ? xs.e : xs.c;
+      var hy = name.indexOf('n') >= 0 ? ys.n : name.indexOf('s') >= 0 ? ys.s : ys.c;
+      if (Math.abs(p.x - hx) <= tol && Math.abs(p.y - hy) <= tol) return name;
+    }
+    return null;
+  }
+
+  function inside(sel, p) {
+    return !!sel && p.x >= sel.x && p.x <= sel.x + sel.w && p.y >= sel.y && p.y <= sel.y + sel.h;
+  }
+
+  /** Kéo ô `handle` tới `p`: vùng mới (cạnh đối diện đứng yên). */
+  function resizeRect(start, handle, p) {
+    var left = start.x, top = start.y, right = start.x + start.w, bottom = start.y + start.h;
+    if (handle.indexOf('w') >= 0) left = p.x;
+    if (handle.indexOf('e') >= 0) right = p.x;
+    if (handle.indexOf('n') >= 0) top = p.y;
+    if (handle.indexOf('s') >= 0) bottom = p.y;
+    return normRect({ x: left, y: top }, { x: right, y: bottom });
+  }
+
+  function arrowHead(a, b, size) {
+    var angle = Math.atan2(b.y - a.y, b.x - a.x), spread = Math.PI / 7;
+    return [
+      { x: b.x - size * Math.cos(angle - spread), y: b.y - size * Math.sin(angle - spread) },
+      { x: b.x - size * Math.cos(angle + spread), y: b.y - size * Math.sin(angle + spread) }
+    ];
+  }
+
+  function meaningful(shape) {
+    if (shape.kind === 'pen') return shape.points.length >= 2;
+    if (shape.kind === 'text') return !!shape.text.trim();
+    return Math.hypot(shape.b.x - shape.a.x, shape.b.y - shape.a.y) >= 4;
+  }
+
+  // ---------- Trạng thái và vẽ ----------
+
+  var base = document.getElementById('base');
+  var ui = document.getElementById('ui');
+  var hintEl = document.getElementById('hint');
+  var sizeEl = document.getElementById('size');
+  var barEl = document.getElementById('bar');
+  var msgEl = document.getElementById('msg');
+  base.width = ui.width = Math.max(1, W);
+  base.height = ui.height = Math.max(1, H);
+  var bctx = base.getContext('2d');
+  var uctx = ui.getContext('2d');
+
+  var state = {
+    ready: false,
+    sel: null,          // vùng chọn (điểm ảnh khung, nguyên)
+    drag: null,         // { kind: 'select'|'move'|'resize'|'draw', ... }
+    tool: null,         // null = chỉnh vùng chọn; 'pen'|'arrow'|'rect'|'text'|'highlight'|'mosaic'
+    color: COLORS[0],
+    widthIndex: 1,
+    shapes: [],
+    draft: null,
+    text: null,         // { at: điểm khung, input }
+    busy: false,
+    pointer: { x: INFO.cursor ? INFO.cursor.x : 0, y: INFO.cursor ? INFO.cursor.y : 0 }
+  };
+
+  function kx() { return W / (window.innerWidth || W || 1); }
+  function ky() { return H / (window.innerHeight || H || 1); }
+  function toFrame(event) {
+    return { x: Math.max(0, Math.min(W, event.clientX * kx())), y: Math.max(0, Math.min(H, event.clientY * ky())) };
+  }
+  function toCss(r) { return { x: r.x / kx(), y: r.y / ky(), w: r.w / kx(), h: r.h / ky() }; }
+  function strokePx() { return WIDTHS[state.widthIndex] * kx(); }
+
+  function post(command) {
+    try { if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify(command)); } catch (e) { /* app đang đóng lớp phủ */ }
+  }
+  function log(message) { post({ cmd: 'log', message: String(message).slice(0, 300) }); }
+
+  function drawShape(ctx, shape) {
+    ctx.save();
+    switch (shape.kind) {
+      case 'pen':
+        ctx.beginPath();
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.strokeStyle = shape.color; ctx.lineWidth = shape.width;
+        ctx.moveTo(shape.points[0].x, shape.points[0].y);
+        for (var i = 1; i < shape.points.length; i++) ctx.lineTo(shape.points[i].x, shape.points[i].y);
+        ctx.stroke();
+        break;
+      case 'rect':
+        var r = normRect(shape.a, shape.b);
+        ctx.strokeStyle = shape.color; ctx.lineWidth = shape.width; ctx.lineJoin = 'round';
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        break;
+      case 'arrow':
+        var head = arrowHead(shape.a, shape.b, Math.max(12, shape.width * 4));
+        ctx.strokeStyle = ctx.fillStyle = shape.color; ctx.lineWidth = shape.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(shape.a.x, shape.a.y); ctx.lineTo(shape.b.x, shape.b.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(shape.b.x, shape.b.y); ctx.lineTo(head[0].x, head[0].y); ctx.lineTo(head[1].x, head[1].y); ctx.closePath(); ctx.fill();
+        break;
+      case 'highlight':
+        var h = normRect(shape.a, shape.b);
+        ctx.globalAlpha = 0.35; ctx.fillStyle = shape.color;
+        ctx.fillRect(h.x, h.y, h.w, h.h);
+        break;
+      case 'text':
+        ctx.font = '600 ' + shape.size + 'px "Segoe UI", system-ui, sans-serif';
+        ctx.textBaseline = 'top'; ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.max(2, shape.size / 8);
+        ctx.strokeStyle = shape.color === '#ffffff' ? '#111827' : '#ffffff';
+        ctx.fillStyle = shape.color;
+        shape.text.split('\n').forEach(function (line, index) {
+          var y = shape.at.y + index * shape.size * 1.25;
+          ctx.strokeText(line, shape.at.x, y);
+          ctx.fillText(line, shape.at.x, y);
+        });
+        break;
+      case 'mosaic':
+        var m = snapRect(normRect(shape.a, shape.b), W, H);
+        if (!m) break;
+        var small = document.createElement('canvas');
+        small.width = Math.max(1, Math.ceil(m.w / MOSAIC));
+        small.height = Math.max(1, Math.ceil(m.h / MOSAIC));
+        var sctx = small.getContext('2d');
+        if (!sctx) break;
+        sctx.drawImage(base, m.x, m.y, m.w, m.h, 0, 0, small.width, small.height);
+        ctx.beginPath(); ctx.rect(m.x, m.y, m.w, m.h); ctx.clip();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(small, 0, 0, small.width, small.height, m.x, m.y, small.width * MOSAIC, small.height * MOSAIC);
+        break;
+    }
+    ctx.restore();
+  }
+
+  var frameRequested = false;
+  function render() {
+    frameRequested = false;
+    if (!uctx) return;
+    uctx.clearRect(0, 0, W, H);
+    uctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    uctx.fillRect(0, 0, W, H);
+    var sel = state.sel;
+    if (sel) {
+      uctx.clearRect(sel.x, sel.y, sel.w, sel.h);
+      uctx.save();
+      uctx.beginPath(); uctx.rect(sel.x, sel.y, sel.w, sel.h); uctx.clip();
+      state.shapes.forEach(function (shape) { drawShape(uctx, shape); });
+      if (state.draft) drawShape(uctx, state.draft);
+      uctx.restore();
+      var line = Math.max(1, Math.round(1.5 * kx()));
+      uctx.strokeStyle = '#3b82f6'; uctx.lineWidth = line;
+      uctx.strokeRect(sel.x - line / 2, sel.y - line / 2, sel.w + line, sel.h + line);
+      if (!state.tool && !(state.drag && state.drag.kind === 'select')) {
+        var s = HANDLE * kx();
+        uctx.fillStyle = '#ffffff';
+        [[sel.x, sel.y], [sel.x + sel.w / 2, sel.y], [sel.x + sel.w, sel.y], [sel.x + sel.w, sel.y + sel.h / 2], [sel.x + sel.w, sel.y + sel.h],
+          [sel.x + sel.w / 2, sel.y + sel.h], [sel.x, sel.y + sel.h], [sel.x, sel.y + sel.h / 2]].forEach(function (c) {
+          uctx.fillRect(c[0] - s, c[1] - s, s * 2, s * 2);
+          uctx.strokeRect(c[0] - s, c[1] - s, s * 2, s * 2);
+        });
+      }
+    }
+    layoutChrome();
+  }
+  function schedule() {
+    if (frameRequested) return;
+    frameRequested = true;
+    (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(render);
+  }
+
+  /** Vùng (điểm CSS) của màn hình chứa điểm khung `p`. */
+  function monitorCss(p) {
+    var m = monitorAt(MONITORS, p.x, p.y) || nearestMonitor(MONITORS, p.x, p.y) || { x: 0, y: 0, w: W, h: H };
+    return toCss(m);
+  }
+
+  function layoutChrome() {
+    var sel = state.sel;
+    hintEl.hidden = !state.ready || !!sel;
+    if (!hintEl.hidden) {
+      var area = monitorCss(state.pointer);
+      hintEl.style.left = (area.x + area.w / 2) + 'px';
+      hintEl.style.top = (area.y + 24) + 'px';
+    }
+    sizeEl.hidden = !sel;
+    if (sel) {
+      var css = toCss(sel);
+      sizeEl.textContent = sel.w + ' × ' + sel.h;
+      sizeEl.style.left = Math.max(2, css.x) + 'px';
+      sizeEl.style.top = (css.y >= 26 ? css.y - 24 : css.y + 4) + 'px';
+    }
+    var showBar = !!sel && !(state.drag && state.drag.kind !== 'draw');
+    barEl.hidden = !showBar;
+    if (showBar) {
+      var cssSel = toCss(sel);
+      var areaBar = monitorCss({ x: sel.x + sel.w - 1, y: sel.y + sel.h - 1 });
+      var at = placeBar(cssSel, { w: barEl.offsetWidth || 560, h: barEl.offsetHeight || 40 }, areaBar, 8);
+      barEl.style.left = at.x + 'px';
+      barEl.style.top = at.y + 'px';
+    }
+    ui.className = !state.tool && sel && inside(sel, state.pointer) && !state.drag ? 'move' : '';
+  }
+
+  // ---------- Thanh công cụ ----------
+
+  var ICON = {
+    pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    arrow: '<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',
+    rect: '<rect x="4" y="4" width="16" height="16" rx="2"/>',
+    text: '<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>',
+    highlight: '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
+    mosaic: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>',
+    undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+    save: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+    send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'
+  };
+  var TOOLS = [['pen', 'Bút vẽ'], ['arrow', 'Mũi tên'], ['rect', 'Khung chữ nhật'], ['text', 'Chữ'], ['highlight', 'Tô sáng'], ['mosaic', 'Làm mờ (che thông tin)']];
+
+  function button(label, icon, onClick, extra) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.title = (extra && extra.title) || label;
+    b.setAttribute('aria-label', label);
+    if (icon) b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[icon] + '</svg>';
+    if (extra && extra.text) b.appendChild(document.createTextNode(extra.text));
+    if (extra && extra.className) b.className = extra.className;
+    b.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+    b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); onClick(); });
+    return b;
+  }
+  function sep() { var s = document.createElement('span'); s.className = 'sep'; return s; }
+
+  function buildBar() {
+    barEl.innerHTML = '';
+    TOOLS.forEach(function (t) {
+      var b = button(t[1], t[0], function () { commitText(); state.tool = state.tool === t[0] ? null : t[0]; buildBar(); schedule(); });
+      b.setAttribute('aria-pressed', String(state.tool === t[0]));
+      barEl.appendChild(b);
+    });
+    barEl.appendChild(sep());
+    COLORS.forEach(function (c) {
+      var b = button('Màu ' + c, null, function () { state.color = c; if (state.text) state.text.input.style.color = c; buildBar(); }, { className: 'sw' });
+      var dot = document.createElement('span');
+      dot.style.background = c;
+      b.appendChild(dot);
+      b.setAttribute('aria-pressed', String(state.color === c));
+      barEl.appendChild(b);
+    });
+    var widthNames = ['mảnh', 'vừa', 'dày'];
+    var wb = button('Nét ' + widthNames[state.widthIndex] + ' (bấm để đổi)', null, function () { state.widthIndex = (state.widthIndex + 1) % WIDTHS.length; buildBar(); });
+    var d = document.createElement('span');
+    d.className = 'dot';
+    d.style.width = d.style.height = (WIDTHS[state.widthIndex] + 4) + 'px';
+    wb.appendChild(d);
+    barEl.appendChild(wb);
+    var undo = button('Hoàn tác', 'undo', undoShape, { title: 'Hoàn tác (Ctrl+Z)' });
+    undo.disabled = state.shapes.length === 0;
+    barEl.appendChild(undo);
+    barEl.appendChild(sep());
+    barEl.appendChild(button('Lưu', 'save', function () { act('save'); }, { title: 'Lưu thành tệp (Ctrl+S)' }));
+    if (CAN_SEND) barEl.appendChild(button('Gửi vào chat', 'send', function () { act('send'); }, { title: 'Gửi vào cuộc trò chuyện đang mở', text: 'Gửi' }));
+    barEl.appendChild(button('Sao chép', 'copy', function () { act('copy'); }, { title: 'Sao chép ảnh (Enter hoặc Ctrl+C) rồi dán ở đâu cũng được', text: 'Sao chép', className: 'primary' }));
+    barEl.appendChild(button('Huỷ', 'close', cancel, { title: 'Huỷ (Esc hoặc chuột phải)' }));
+    Array.prototype.forEach.call(barEl.querySelectorAll('button'), function (b) { b.disabled = b.disabled || state.busy; });
+    layoutChrome();
+  }
+
+  function undoShape() {
+    if (state.shapes.length === 0) return;
+    state.shapes.pop();
+    buildBar();
+    schedule();
+  }
+
+  // ---------- Chữ ----------
+
+  function commitText() {
+    var text = state.text;
+    if (!text) return;
+    state.text = null;
+    var value = text.input.value;
+    text.input.remove();
+    if (value.trim()) {
+      state.shapes.push({ kind: 'text', color: text.color, size: text.size, at: text.at, text: value });
+      buildBar();
+    }
+    schedule();
+  }
+  function startText(at) {
+    commitText();
+    var input = document.createElement('input');
+    input.className = 'text';
+    input.setAttribute('aria-label', 'Nhập chữ');
+    var size = TEXT_SIZES[state.widthIndex] * kx();
+    input.style.left = (at.x / kx()) + 'px';
+    input.style.top = (at.y / ky()) + 'px';
+    input.style.fontSize = TEXT_SIZES[state.widthIndex] + 'px';
+    input.style.color = state.color;
+    input.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); commitText(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); input.value = ''; commitText(); }
+    });
+    input.addEventListener('blur', function () { setTimeout(commitText, 0); });
+    document.body.appendChild(input);
+    state.text = { at: at, input: input, color: state.color, size: size };
+    input.focus();
+  }
+
+  // ---------- Chuột ----------
+
+  ui.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  ui.addEventListener('mousedown', function (e) {
+    if (!state.ready || state.busy) return;
+    if (e.button === 2) { e.preventDefault(); cancel(); return; }
+    if (e.button !== 0) return;
+    e.preventDefault();
+    var p = toFrame(e);
+    state.pointer = p;
+    var sel = state.sel;
+    if (sel && state.tool) {
+      if (!inside(sel, p)) return;
+      if (state.tool === 'text') { startText(p); return; }
+      commitText();
+      var width = strokePx();
+      state.draft = state.tool === 'pen' ? { kind: 'pen', color: state.color, width: width, points: [p] }
+        : state.tool === 'mosaic' ? { kind: 'mosaic', a: p, b: p }
+        : state.tool === 'highlight' ? { kind: 'highlight', color: state.color, a: p, b: p }
+        : { kind: state.tool, color: state.color, width: width, a: p, b: p };
+      state.drag = { kind: 'draw' };
+      schedule();
+      return;
+    }
+    commitText();
+    var handle = sel ? handleAt(sel, p, (HANDLE + 3) * kx()) : null;
+    if (handle) state.drag = { kind: 'resize', handle: handle, start: sel };
+    else if (sel && inside(sel, p)) state.drag = { kind: 'move', from: p, start: sel };
+    else { state.drag = { kind: 'select', from: p }; state.sel = null; }
+    schedule();
+  });
+  window.addEventListener('mousemove', function (e) {
+    var p = toFrame(e);
+    state.pointer = p;
+    var drag = state.drag;
+    if (!drag) { if (!state.sel) layoutChrome(); else if (!state.tool) layoutChrome(); return; }
+    if (drag.kind === 'select') {
+      var r = normRect(drag.from, p);
+      state.sel = r.w >= MIN_SELECTION || r.h >= MIN_SELECTION ? snapRect(r, W, H) : null;
+    } else if (drag.kind === 'resize') {
+      state.sel = snapRect(resizeRect(drag.start, drag.handle, p), W, H) || drag.start;
+    } else if (drag.kind === 'move') {
+      var s = drag.start;
+      var x = Math.round(Math.max(0, Math.min(W - s.w, s.x + p.x - drag.from.x)));
+      var y = Math.round(Math.max(0, Math.min(H - s.h, s.y + p.y - drag.from.y)));
+      state.sel = { x: x, y: y, w: s.w, h: s.h };
+    } else if (drag.kind === 'draw' && state.draft) {
+      if (state.draft.kind === 'pen') state.draft.points.push(p);
+      else state.draft.b = p;
+    }
+    schedule();
+  });
+  window.addEventListener('mouseup', function (e) {
+    var drag = state.drag;
+    if (!drag || e.button !== 0) return;
+    state.drag = null;
+    var p = toFrame(e);
+    if (drag.kind === 'select') {
+      var r = normRect(drag.from, p);
+      if (r.w < MIN_SELECTION && r.h < MIN_SELECTION) {
+        // Chỉ bấm một cái: lấy cả màn hình đang trỏ.
+        var m = monitorAt(MONITORS, p.x, p.y) || nearestMonitor(MONITORS, p.x, p.y);
+        state.sel = m ? { x: m.x, y: m.y, w: m.w, h: m.h } : { x: 0, y: 0, w: W, h: H };
+      } else {
+        state.sel = snapRect(r, W, H);
+      }
+      if (state.sel && (state.sel.w < 2 || state.sel.h < 2)) state.sel = null;
+      if (state.sel) buildBar();
+    } else if (drag.kind === 'draw') {
+      var shape = state.draft;
+      state.draft = null;
+      if (shape && meaningful(shape)) { state.shapes.push(shape); buildBar(); }
+    } else {
+      buildBar();
+    }
+    schedule();
+  });
+
+  // ---------- Bàn phím ----------
+
+  window.addEventListener('keydown', function (e) {
+    if (state.text && e.target === state.text.input) return;
+    var ctrl = e.ctrlKey || e.metaKey;
+    if (e.key === 'Escape') { e.preventDefault(); cancel(); return; }
+    if (!state.sel || state.busy) return;
+    if (e.key === 'Enter' || (ctrl && (e.key === 'c' || e.key === 'C'))) { e.preventDefault(); act('copy'); }
+    else if (ctrl && (e.key === 's' || e.key === 'S')) { e.preventDefault(); act('save'); }
+    else if (ctrl && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undoShape(); }
+  }, true);
+
+  // ---------- Xuất ảnh và gửi app ----------
+
+  function showMessage(text, ms) {
+    msgEl.textContent = text;
+    msgEl.hidden = !text;
+    var area = state.sel ? monitorCss({ x: state.sel.x + state.sel.w / 2, y: state.sel.y + state.sel.h / 2 }) : monitorCss(state.pointer);
+    msgEl.style.left = (area.x + area.w / 2) + 'px';
+    msgEl.style.top = (area.y + area.h - 72) + 'px';
+    clearTimeout(showMessage.timer);
+    if (ms) showMessage.timer = setTimeout(function () { msgEl.hidden = true; }, ms);
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    buildBar();
+  }
+
+  /** Ảnh PNG đúng vùng chọn (điểm ảnh khung) kèm mọi nét vẽ. */
+  function exportPng(sel) {
+    return new Promise(function (resolve) {
+      var canvas = document.createElement('canvas');
+      canvas.width = sel.w;
+      canvas.height = sel.h;
+      var ctx = canvas.getContext('2d');
+      if (!ctx) { resolve(null); return; }
+      ctx.drawImage(base, sel.x, sel.y, sel.w, sel.h, 0, 0, sel.w, sel.h);
+      ctx.save();
+      ctx.translate(-sel.x, -sel.y);
+      ctx.beginPath(); ctx.rect(sel.x, sel.y, sel.w, sel.h); ctx.clip();
+      state.shapes.forEach(function (shape) { drawShape(ctx, shape); });
+      ctx.restore();
+      canvas.toBlob(function (blob) { resolve(blob); }, 'image/png');
+    });
+  }
+
+  var LABELS = { copy: 'Đang chép ảnh…', send: 'Đang gửi vào chat…', save: 'Đang lưu…' };
+  function act(kind) {
+    if (state.busy || !state.sel) return;
+    if (kind === 'send' && !CAN_SEND) return;
+    commitText();
+    var sel = state.sel;
+    setBusy(true);
+    showMessage(LABELS[kind]);
+    exportPng(sel).then(function (blob) {
+      if (!blob) throw new Error('không xuất được ảnh');
+      var url = '/action/' + kind + '?x=' + sel.x + '&y=' + sel.y + '&w=' + sel.w + '&h=' + sel.h;
+      return fetch(url, { method: 'POST', body: blob, headers: { 'Content-Type': 'image/png' } });
+    }).then(function (response) {
+      if (!response || !response.ok) throw new Error('app không nhận ảnh (' + (response ? response.status : '?') + ')');
+      // App làm tiếp (chép / gửi / hộp Lưu) rồi đóng lớp phủ, hoặc gọi lại fail/resume.
+    }).catch(function (error) {
+      log('lớp cắt màn hình: ' + (error && error.message ? error.message : error));
+      setBusy(false);
+      showMessage('Không xử lý được ảnh, vui lòng thử lại.', 3000);
+    });
+  }
+
+  function cancel() {
+    if (state.text) { state.text.input.value = ''; commitText(); }
+    post({ cmd: 'cancel' });
+  }
+
+  window.shot = {
+    fail: function (message) { setBusy(false); showMessage(message || 'Không xử lý được ảnh, vui lòng thử lại.', 3500); },
+    resume: function () { setBusy(false); showMessage('', 0); }
+  };
+
+  // ---------- Nạp khung ảnh ----------
+
+  function decode(blob) {
+    if (typeof createImageBitmap === 'function') return createImageBitmap(blob);
+    return new Promise(function (resolve, reject) {
+      var image = new Image();
+      image.onload = function () { resolve(image); };
+      image.onerror = function () { reject(new Error('không đọc được khung ảnh')); };
+      image.src = URL.createObjectURL(blob);
+    });
+  }
+
+  function start() {
+    hintEl.textContent = 'Kéo để chọn vùng cần cắt · Bấm một cái: cả màn hình · Esc: huỷ';
+    fetch('/frame.bmp').then(function (response) {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return response.blob();
+    }).then(decode).then(function (image) {
+      if (bctx) bctx.drawImage(image, 0, 0);
+      if (image && typeof image.close === 'function') image.close();
+      state.ready = true;
+      render();
+      post({ cmd: 'ready', cssWidth: window.innerWidth, cssHeight: window.innerHeight, dpr: window.devicePixelRatio || 1 });
+    }).catch(function (error) {
+      log('lớp cắt màn hình không nạp được khung ảnh: ' + (error && error.message ? error.message : error));
+      post({ cmd: 'cancel' });
+    });
+  }
+
+  window.addEventListener('resize', schedule);
+  window.__shotTest = {
+    normRect: normRect, snapRect: snapRect, toPixels: toPixels, placeBar: placeBar, handleAt: handleAt, resizeRect: resizeRect,
+    monitorAt: monitorAt, nearestMonitor: nearestMonitor, state: state, act: act, render: render
+  };
+  if (W > 0 && H > 0) start();
+  else post({ cmd: 'cancel' });
+})();
+</script>
+</body>
+</html>

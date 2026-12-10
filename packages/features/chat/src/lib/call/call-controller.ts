@@ -438,6 +438,11 @@ export class CallController {
       ack = intent.kind === 'start' ? await this.deps.api.invite(intent.conversationId, intent.media) : await this.deps.api.accept(intent.call.callId);
     }
     if (!ack.ok) {
+      // Gọi đi mà máy bận: hiện màn "máy bận" như điện thoại (máy chủ đã ghi thẻ cuộc gọi và báo nhỡ cho người bận), không tắt lặng lẽ.
+      if (intent.kind === 'start' && ack.error === 'busy') {
+        this.set({ phase: 'ended', ended: { text: ack.message || 'Người nhận đang bận.', reason: 'busy' }, call: null, meeting: null });
+        return;
+      }
       this.set({ phase: 'idle', meeting: null });
       return this.fail(ack.message);
     }

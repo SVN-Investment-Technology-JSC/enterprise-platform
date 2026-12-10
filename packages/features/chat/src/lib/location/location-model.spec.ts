@@ -53,7 +53,7 @@ describe('chiếu bản đồ và ô OpenStreetMap', () => {
     const origin = project(view.center, 16);
     const x = Math.floor(origin.x / TILE_SIZE);
     const y = Math.floor(origin.y / TILE_SIZE);
-    expect(tiles.map((tile) => tile.url)).toContain(`https://tile.openstreetmap.org/16/${x}/${y}.png`);
+    expect(tiles.map((tile) => tile.url)).toContain(`https://basemaps.cartocdn.com/rastertiles/voyager/16/${x}/${y}.png`);
     const minLeft = Math.min(...tiles.map((tile) => tile.left));
     const maxRight = Math.max(...tiles.map((tile) => tile.left + TILE_SIZE));
     expect(minLeft).toBeLessThanOrEqual(0);

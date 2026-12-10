@@ -41,10 +41,6 @@ function GuestLinkField({ meeting, id }: { readonly meeting: Meeting; readonly i
       <div className={styles.meetingLink}>
         <input id={id} readOnly value={meeting.guestUrl} onFocus={(event) => event.currentTarget.select()} />
       </div>
-      <span className={styles.fieldHint}>
-        Khách mở link, nhập tên rồi vào họp ngay trên trình duyệt (máy tính hay điện thoại), không cần tài khoản hay cài ứng dụng. Khách chỉ vào được khi có
-        người trong công ty đang ở trong phòng.
-      </span>
       <div className={styles.meetingActions}>
         <button type="button" className={styles.ghost} onClick={() => void copyGuestLink(meeting)}>
           <UserPlus aria-hidden="true" size={16} /> Sao chép lời mời cho khách
@@ -61,7 +57,6 @@ function GuestToggle({ checked, disabled, onChange, id }: { readonly checked: bo
       <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
       <span>
         <strong>Cho khách tham gia</strong>
-        <small>Người ngoài công ty vào bằng link riêng, không cần tài khoản.</small>
       </span>
     </label>
   );
@@ -101,7 +96,6 @@ function CreatedView({ meeting, onEnter, onAnother }: { readonly meeting: Meetin
         <div className={styles.meetingLink}>
           <input id="meeting-link-url" readOnly value={meeting.url} onFocus={(event) => event.currentTarget.select()} />
         </div>
-        <span className={styles.fieldHint}>Mọi người cùng công ty đã đăng nhập mở link này là vào họp được, không cần mời trước.</span>
       </div>
       <GuestLinkField meeting={meeting} id="meeting-guest-url" />
       <div className={styles.meetingActions}>
@@ -185,7 +179,6 @@ function CreateForm({ api, onCreated }: { readonly api: MeetingApi; readonly onC
         <div className={styles.field}>
           <label htmlFor="meeting-time">Giờ dự kiến (không bắt buộc)</label>
           <DateTimePickerInput id="meeting-time" aria-label="Giờ dự kiến" value={scheduledAt} onChange={setScheduledAt} height={38} />
-          <span className={styles.fieldHint}>Chỉ để hiển thị, cuộc họp mở được bất cứ lúc nào.</span>
         </div>
         <div className={styles.field}>
           <label htmlFor="meeting-description">Mô tả (không bắt buộc)</label>
@@ -345,7 +338,7 @@ export function MeetingDialog({ onClose, api = defaultApi, initialTab = 'create'
   };
 
   return (
-    <Shell labelId="chat-meeting" title="Họp bằng link" description="Tạo link để mọi người trong công ty (và khách nếu bạn cho phép) vào họp, như Zoom hoặc Meet." onClose={onClose}>
+    <Shell labelId="chat-meeting" title="Họp bằng link" onClose={onClose}>
       <div className={styles.meetingTabs} role="tablist" aria-label="Họp bằng link">
         <button type="button" role="tab" aria-selected={tab === 'create'} className={tab === 'create' ? `${styles.tab} ${styles.tabActive}` : styles.tab} onClick={() => setTab('create')}>
           Tạo cuộc họp
