@@ -498,6 +498,15 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
     lateMinutes: outcome.lateMinutes,
     earlyLeaveMinutes: outcome.earlyMinutes,
     ...(outcome.absence ? { absence: outcome.absence } : {}),
+    ...(outcome.suggestedAbsences.length
+      ? {
+          absenceSuggestions: outcome.suggestedAbsences.map((r) => ({
+            kind: r.kind,
+            from: localHm(new Date(r.startMs).toISOString(), timezone) ?? '',
+            to: localHm(new Date(r.endMs).toISOString(), timezone) ?? '',
+          })),
+        }
+      : {}),
     ...(outcome.gapMinutes > 0 || outcome.absentMinutes > 0
       ? {
           gapMinutes: outcome.gapMinutes,

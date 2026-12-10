@@ -650,7 +650,8 @@ export function CreateRequestForm({
   const [absenceTo, setAbsenceTo] = useState(start.endTime ?? '08:30');
   const [absenceShift, setAbsenceShift] = useState<AbsenceShiftHours | null>(null);
   useEffect(() => {
-    if (selectedCatalogId !== 'absence' || !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) return;
+    // Tạo hộ: bảng công tải về là của người đang đăng nhập, không phải của nhân viên được làm hộ; máy chủ kiểm ca khi gửi.
+    if (selectedCatalogId !== 'absence' || onBehalf || !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) return;
     let live = true;
     hrmFetch<{ data: HrmTimesheetBoard }>(`/timesheet-board?${new URLSearchParams({ month: fromDate.slice(0, 7), self: '1' })}`)
       .then((res) => {
@@ -666,7 +667,20 @@ export function CreateRequestForm({
     return () => {
       live = false;
     };
-  }, [selectedCatalogId, fromDate]);
+  }, [selectedCatalogId, fromDate, onBehalf]);
+
+  // Gợi ý lý do hay dùng gần đây nhất cho đơn vắng mặt (lưu trên máy này); chỉ điền khi người dùng chưa chọn.
+  const absenceReasonDefaulted = useRef(false);
+  useEffect(() => {
+    if (selectedCatalogId !== 'absence' || reasonId || absenceReasonDefaulted.current || !catalogReasons.choices.length) return;
+    absenceReasonDefaulted.current = true;
+    try {
+      const last = window.localStorage.getItem('hrm.absence.lastReasonId');
+      if (last && catalogReasons.choices.some((choice) => choice.id === last)) setReasonId(last);
+    } catch {
+      // không có localStorage: bỏ qua gợi ý
+    }
+  }, [selectedCatalogId, reasonId, catalogReasons.choices]);
 
   // Salary advance state
   const [requestedAmount, setRequestedAmount] = useState(start.requestedAmount ?? '5000000');
@@ -1705,6 +1719,11 @@ export function CreateRequestForm({
         if (problem) {
           notifyFormError('Thời gian không hợp lệ', problem);
           return;
+        }
+        try {
+          if (!saveAsDraft && reasonId) window.localStorage.setItem('hrm.absence.lastReasonId', reasonId);
+        } catch {
+          // bỏ qua
         }
         res = await persistRequest(hrmApiUrl('/absence-requests'), {
           method: 'POST',

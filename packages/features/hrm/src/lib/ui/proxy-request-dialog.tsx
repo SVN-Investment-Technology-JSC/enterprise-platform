@@ -7,7 +7,7 @@ import { hrmFetch } from '../hrm-api';
 import { leaveBalancesOf, type LeaveTypeItem, type ShiftItem } from '../request-form-model';
 import type { LinkableProject } from '../workspace-projects';
 import { Button } from './button';
-import { CreateRequestForm, type RequestFormResult, type RequestKind } from './create-request-form';
+import { CreateRequestForm, type RequestFormInitial, type RequestFormResult, type RequestKind } from './create-request-form';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './dialog';
 import { useCloseGuard } from './use-close-guard';
 
@@ -37,6 +37,8 @@ export interface ProxyRequestDialogProps {
   readonly projects: LinkableProject[];
   /** Loại đơn máy chủ báo người dùng tạo hộ được (có phạm vi khác rỗng). Bỏ trống: hiện đủ các loại. */
   readonly kinds?: readonly ProxyKind[];
+  /** Mở sẵn loại đơn, nhân viên và giá trị điền sẵn của form (từ nút "Tạo đơn vắng mặt" ở bảng công); người dùng vẫn nhập lý do tạo hộ. */
+  readonly preset?: { readonly kind: ProxyKind; readonly employeeId: string; readonly initial: RequestFormInitial };
   readonly onSubmitted: (result: RequestFormResult) => void | Promise<void>;
   readonly onAbandoned: (message: string) => void | Promise<void>;
 }
@@ -52,7 +54,11 @@ export function ProxyRequestDialog(props: ProxyRequestDialogProps) {
     () => (kinds ? PROXY_KIND_OPTIONS.filter((o) => kinds.includes(o.value)) : PROXY_KIND_OPTIONS),
     [kinds],
   );
-  const [kind, setKind] = useState<ProxyKind>(kindOptions[0]?.value ?? 'leave');
+  const [kind, setKind] = useState<ProxyKind>(props.preset?.kind ?? kindOptions[0]?.value ?? 'leave');
+  // Đổi preset (mở từ nút khác) thì đặt lại loại đơn.
+  useEffect(() => {
+    if (props.preset) setKind(props.preset.kind);
+  }, [props.preset]);
   const [employeeId, setEmployeeId] = useState('');
   const [reason, setReason] = useState('');
   const [step, setStep] = useState<'pick' | 'form'>('pick');
@@ -83,7 +89,12 @@ export function ProxyRequestDialog(props: ProxyRequestDialogProps) {
     setError('');
     setEmployeeId('');
     hrmFetch<{ data: Candidate[] }>(`/request-proxy/candidates?${new URLSearchParams({ kind, q: '' })}`)
-      .then((res) => live && setCandidates(res.data))
+      .then((res) => {
+        if (!live) return;
+        setCandidates(res.data);
+        const wanted = props.preset;
+        if (wanted && wanted.kind === kind && res.data.some((c) => c.employeeId === wanted.employeeId)) setEmployeeId(wanted.employeeId);
+      })
       .catch((e: unknown) => {
         if (!live) return;
         setCandidates([]);
@@ -210,6 +221,7 @@ export function ProxyRequestDialog(props: ProxyRequestDialogProps) {
           <CreateRequestForm
             key={`${kind}:${selected.employeeId}`}
             kind={kind as RequestKind}
+            initial={props.preset && props.preset.kind === kind && props.preset.employeeId === selected.employeeId ? props.preset.initial : undefined}
             title={`${kindOption.title} hộ ${selected.fullName}`}
             customType={null}
             data={{

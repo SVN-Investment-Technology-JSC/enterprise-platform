@@ -110,7 +110,7 @@ import {
   type RequestFormInitial,
   type RequestKind,
 } from '../ui/create-request-form';
-import { absenceRangeLength, absenceTimeOf, absenceTreatmentLabel } from '../absence-model';
+import { absencePresetFromQuery, absenceRangeLength, absenceTimeOf, absenceTreatmentLabel } from '../absence-model';
 import { isHiddenRequestKind, requestShareLinks, splitEmployeeLabel } from '../hrm-approval-kinds';
 import { leaveBalancesOf, type LeaveTypeItem, type ShiftItem } from '../request-form-model';
 import { TripDayLinesPanel } from '../ui/trip-day-lines-panel';
@@ -1450,6 +1450,33 @@ export default function RequestsPage() {
     // Chỉ chạy một lần (adjustHandled) khi danh sách đơn có dữ liệu.
   }, [requestsList]);
 
+  // `?new=absence&date=&from=&to=[&employee=]` từ nút "Tạo đơn vắng mặt" ở bảng công: mở form đã điền sẵn ngày và khoảng giờ vắng
+  // (của chính mình, hoặc theo luồng tạo hộ khi `employee` là nhân viên khác). Không tự gửi đơn; người dùng chọn lý do rồi gửi.
+  const presetHandled = useRef(false);
+  const [proxyPreset, setProxyPreset] = useState<
+    { kind: ProxyKind; employeeId: string; initial: RequestFormInitial } | undefined
+  >(undefined);
+  useEffect(() => {
+    if (presetHandled.current || !profile.id) return;
+    const preset = absencePresetFromQuery(window.location.search);
+    if (!preset) return;
+    presetHandled.current = true;
+    const url = new URL(window.location.href);
+    for (const key of ['new', 'date', 'from', 'to', 'employee']) url.searchParams.delete(key);
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    const initial: RequestFormInitial = {
+      fromDate: preset.date,
+      toDate: preset.date,
+      startTime: preset.from,
+      endTime: preset.to,
+    };
+    if (preset.employeeId && preset.employeeId !== profile.id) {
+      setProxyPreset({ kind: 'absence', employeeId: preset.employeeId, initial });
+      setIsProxyOpen(true);
+    } else handleOpenCreateForType('absence', 'Đơn vắng mặt', null, initial);
+    // Chỉ chạy một lần (presetHandled) khi đã biết hồ sơ của mình.
+  }, [profile.id]);
+
   // Gửi đơn xong: đóng form, dọn URL query cũ, tải lại danh sách và đưa người dùng tới đơn vừa gửi (tháng hiện tại, nhóm chờ duyệt).
   const handleRequestSubmitted = async (result?: { id?: string }) => {
     setIsCreateModalOpen(false);
@@ -2186,6 +2213,7 @@ export default function RequestsPage() {
           shifts={shiftsList}
           projects={workspaceProjects}
           kinds={proxyKinds}
+          preset={proxyPreset}
           onSubmitted={handleProxySubmitted}
           onAbandoned={handleProxyAbandoned}
         />

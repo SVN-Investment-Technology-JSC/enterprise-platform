@@ -8,6 +8,7 @@ import { earlyMinutesBefore, lateMinutesAfter } from './attendance-calculation.j
 import {
   splitAbsences,
   uncoveredGapMinutes,
+  uncoveredRanges,
   workedWithAbsences,
   type AbsenceBreakdown,
   type AbsenceInterval,
@@ -108,6 +109,11 @@ export interface DayOutcome {
   gapMinutes: number;
   absentMinutes: number;
   absentDays: number;
+  /**
+   * Khoảng giờ trong ca chưa có đơn phủ để gợi ý "Tạo đơn vắng mặt": đi trễ (sau ân hạn), về sớm (sau ân hạn), khoảng trống giữa
+   * ca, hoặc cả ca không chấm công. Rỗng khi không có.
+   */
+  suggestedAbsences: { startMs: number; endMs: number; kind: 'LATE' | 'EARLY' | 'GAP' | 'ABSENT' }[];
 }
 
 const MINUTE = 60000;
@@ -359,7 +365,28 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
     }
   }
 
+  // Gợi ý khoảng vắng cần đơn: cùng điều kiện với vắng không phép, nhưng đi trễ / về sớm chỉ gợi ý khi vượt ân hạn.
+  let suggestedAbsences: DayOutcome['suggestedAbsences'] = [];
+  if (
+    input.shift &&
+    input.sessions &&
+    !off &&
+    !holiday &&
+    scheduled > 0 &&
+    !hasTrip &&
+    !input.hasOt &&
+    !fullyCovered &&
+    !covered.wholeDay &&
+    input.anomalies.length === 0 &&
+    (input.sessions.length > 0 || input.evaluateAbsent !== false)
+  ) {
+    suggestedAbsences = uncoveredRanges(input.shift, input.sessions, covered.intervals).filter(
+      (r) => (r.kind === 'LATE' ? late > 0 : r.kind === 'EARLY' ? early > 0 : true) && r.endMs > r.startMs,
+    );
+  }
+
   return {
+    suggestedAbsences,
     gapMinutes,
     absentMinutes,
     absentDays,

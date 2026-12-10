@@ -66,9 +66,11 @@ export function absenceWindowProblem(
   const b = timeToMinutes(to);
   if (a === null) return 'Nhập giờ bắt đầu vắng (HH:mm).';
   if (b === null) return 'Nhập giờ kết thúc vắng (HH:mm).';
-  if (b <= a) return 'Giờ kết thúc phải sau giờ bắt đầu.';
   const s = timeToMinutes(shift?.start);
   const e = timeToMinutes(shift?.end);
+  // Ca qua đêm (giờ kết thúc ca không sau giờ bắt đầu): giờ trước giờ bắt đầu ca là của sáng hôm sau; kiểm đủ ở máy chủ.
+  if (s !== null && e !== null && e <= s) return b === a ? 'Giờ kết thúc phải khác giờ bắt đầu.' : null;
+  if (b <= a) return 'Giờ kết thúc phải sau giờ bắt đầu.';
   if (s !== null && e !== null && e > s) {
     if (a < s || b > e) return `Khoảng vắng phải nằm trong ca làm việc (${shift?.start} - ${shift?.end}).`;
     if (absenceShiftMinutes(from, to, shift) <= 0) return 'Khoảng vắng nằm trọn trong giờ nghỉ giữa ca nên không cần đơn.';
@@ -106,7 +108,7 @@ export function absencePayload(input: {
   return {
     employeeId: input.employeeId,
     fromAt: `${input.date}T${input.from}`,
-    toAt: `${input.date}T${input.to}`,
+    toAt: `${absenceEndDate(input.date, input.from, input.to)}T${input.to}`,
     reasonId: input.reasonId,
     ...(description ? { description } : {}),
     ...(onBehalf ? { onBehalfReason: onBehalf } : {}),
@@ -124,4 +126,54 @@ export function absenceTimeOf(iso: string | null | undefined): string {
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(date);
+}
+
+/** Một khoảng vắng chưa có đơn (cùng hình với `HrmBoardDay.absenceSuggestions`). */
+export interface AbsenceSuggestion {
+  readonly kind: 'LATE' | 'EARLY' | 'GAP' | 'ABSENT';
+  readonly from: string;
+  readonly to: string;
+}
+
+const SUGGESTION_KIND_LABEL: Record<AbsenceSuggestion['kind'], string> = {
+  LATE: 'đi trễ',
+  EARLY: 'về sớm',
+  GAP: 'ra ngoài giữa ca',
+  ABSENT: 'cả ca',
+};
+
+/** "đi trễ 07:30 – 08:30". */
+export function absenceSuggestionLabel(item: AbsenceSuggestion): string {
+  return `${SUGGESTION_KIND_LABEL[item.kind]} ${item.from} – ${item.to}`;
+}
+
+/**
+ * Đường dẫn mở form đơn vắng mặt điền sẵn: `/requests?new=absence&date=&from=&to=`; có `employee` thì mở luồng tạo hộ cho nhân viên đó.
+ * Mobile dùng cùng dữ liệu `absenceSuggestions` của ngày công để làm nút tương tự.
+ */
+export function absenceSuggestionHref(date: string, item: AbsenceSuggestion, employeeId?: string): string {
+  const query = new URLSearchParams({ new: 'absence', date, from: item.from, to: item.to });
+  if (employeeId) query.set('employee', employeeId);
+  return `/requests?${query.toString()}`;
+}
+
+/** Đọc `?new=absence&date=&from=&to=&employee=` từ chuỗi truy vấn; null nếu không phải yêu cầu tạo đơn vắng mặt hợp lệ. */
+export function absencePresetFromQuery(search: string): { date: string; from: string; to: string; employeeId: string } | null {
+  const q = new URLSearchParams(search);
+  if (q.get('new') !== 'absence') return null;
+  const date = q.get('date') ?? '';
+  const from = q.get('from') ?? '';
+  const to = q.get('to') ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || timeToMinutes(from) === null || timeToMinutes(to) === null) return null;
+  return { date, from, to, employeeId: q.get('employee') ?? '' };
+}
+
+/** Ngày của giờ kết thúc: cùng ngày công, hoặc ngày kế tiếp khi giờ kết thúc không sau giờ bắt đầu (ca qua đêm). */
+export function absenceEndDate(date: string, from: string, to: string): string {
+  const a = timeToMinutes(from);
+  const b = timeToMinutes(to);
+  if (a === null || b === null || b > a) return date;
+  const next = new Date(`${date}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
 }

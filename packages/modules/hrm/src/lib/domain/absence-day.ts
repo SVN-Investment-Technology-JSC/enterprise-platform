@@ -140,6 +140,42 @@ export function uncoveredGapMinutes(
 }
 
 /**
+ * Các khoảng giờ làm việc trong ca CHƯA được phủ (không chấm công, không nghỉ / công tác / vắng mặt): gợi ý tạo đơn vắng mặt.
+ * Mỗi khoảng kèm loại: LATE (trước lần vào đầu tiên), EARLY (sau lần ra cuối cùng), GAP (giữa hai phiên chấm công), ABSENT (cả
+ * ngày không chấm công). Giờ nghỉ giữa ca được cắt ra khỏi khoảng.
+ */
+export interface UncoveredRange extends AbsenceInterval {
+  kind: 'LATE' | 'EARLY' | 'GAP' | 'ABSENT';
+}
+
+export function uncoveredRanges(
+  shift: AbsenceShiftSpan,
+  sessions: readonly AbsenceInterval[],
+  otherCovered: readonly AbsenceInterval[],
+): UncoveredRange[] {
+  const work: AbsenceInterval[] =
+    shift.breakStartMs != null && shift.breakEndMs != null
+      ? subtractIntervals([{ startMs: shift.startMs, endMs: shift.endMs }], [{ startMs: shift.breakStartMs, endMs: shift.breakEndMs }])
+      : [{ startMs: shift.startMs, endMs: shift.endMs }];
+  const clipped = clipTo(mergeAbsenceIntervals(sessions), shift.startMs, shift.endMs);
+  const covered = mergeAbsenceIntervals([...clipped, ...clipTo(mergeAbsenceIntervals(otherCovered), shift.startMs, shift.endMs)]);
+  const open = subtractIntervals(work, covered);
+  const firstStart = clipped.length ? clipped[0].startMs : null;
+  const lastEnd = clipped.length ? clipped[clipped.length - 1].endMs : null;
+  return open.map((i) => {
+    const kind: UncoveredRange['kind'] =
+      firstStart === null || lastEnd === null
+        ? 'ABSENT'
+        : i.endMs <= firstStart
+          ? 'LATE'
+          : i.startMs >= lastEnd
+            ? 'EARLY'
+            : 'GAP';
+    return { ...i, kind };
+  });
+}
+
+/**
  * Phút làm việc thực tế của ngày có đơn vắng mặt: giờ chấm công trong ca TRỪ mọi đoạn vắng, rồi cộng lại đoạn tính công.
  * `actualMinutes` là phần chấm công thật nằm ngoài các đoạn vắng; `workMinutes` là phần đoạn tính công cộng vào.
  */

@@ -7,6 +7,7 @@ import { formatDateVn, formatMinutes, weekdayVn } from '../hrm-timesheet-format'
 import { hrmFetch } from '../hrm-api';
 import { useHrmPermissions } from '../hrm-permissions';
 import { Button } from './button';
+import { AbsenceSuggestions } from './absence-suggestions';
 import { DayRequestList } from './day-request-list';
 import { HrmActionDialog, type HrmAction } from './hrm-action-dialog';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './sheet';
@@ -445,6 +446,8 @@ interface DayPanelProps {
 
 /** Nội dung chi tiết một ngày kèm nút điều chỉnh công; dùng trong ngăn kéo và nhúng dưới lịch tháng. */
 function DayPanelBody({ employee, day, canViewAll = false, month, adjustable = false, onAdjusted }: DayPanelProps) {
+  // Xem bảng công của người khác (có quyền xem tất cả): nút tạo đơn đi theo luồng tạo hộ.
+  const suggestions = <AbsenceSuggestions day={day} employeeId={canViewAll ? employee.employeeId : undefined} />;
   const { can } = useHrmPermissions();
   const [adjusting, setAdjusting] = useState<HrmAction | null>(null);
   const showAdjust = Boolean(adjustable && month && can('hrm.timesheet.adjust') && day.scheduledMinutes > 0);
@@ -486,6 +489,7 @@ function DayPanelBody({ employee, day, canViewAll = false, month, adjustable = f
   return (
     <>
       <BoardDayContent day={day} canViewAll={canViewAll} />
+      {suggestions}
       {showAdjust && (
         <Button type="button" variant="outline" onClick={openAdjust}>
           Điều chỉnh công ngày này

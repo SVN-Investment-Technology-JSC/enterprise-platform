@@ -352,3 +352,29 @@ describe('ca qua nửa đêm (22:00-06:00, nghỉ 01:00-02:00): mốc tuyệt đ
     expect(dayOf({ ...night, sessions: [] })).toMatchObject({ absentMinutes: 420, absentDays: 1 });
   });
 });
+
+describe('gợi ý khoảng vắng cần tạo đơn', () => {
+  const morning = { start: [7, 30] as [number, number], end: [11, 30] as [number, number] };
+  const ranges = (r: ReturnType<typeof dayOf>) =>
+    r.suggestedAbsences.map((s) => [s.kind, new Date(s.startMs).toISOString().slice(11, 16), new Date(s.endMs).toISOString().slice(11, 16)]);
+
+  it('đi trễ: từ giờ bắt đầu ca tới giờ chấm vào; về sớm: từ giờ ra tới hết ca', () => {
+    expect(ranges(dayOf({ ...morning, sessions: [[[8, 30], [10, 30]]] }))).toEqual([
+      ['LATE', '00:30', '01:30'],
+      ['EARLY', '03:30', '04:30'],
+    ]);
+  });
+  it('khoảng trống giữa ca và cả ca không chấm công', () => {
+    expect(ranges(dayOf({ ...morning, sessions: [[[7, 30], [9, 0]], [[10, 0], [11, 30]]] }))).toEqual([['GAP', '02:00', '03:00']]);
+    expect(ranges(dayOf({ ...morning, sessions: [] }))).toEqual([['ABSENT', '00:30', '04:30']]);
+  });
+  it('trong ân hạn, đã có đơn phủ hoặc ngày chưa kết thúc: không gợi ý', () => {
+    expect(dayOf({ ...morning, grace: 5, sessions: [[[7, 33], [11, 30]]] }).suggestedAbsences).toEqual([]);
+    expect(dayOf({ ...morning, sessions: [[[8, 30], [11, 30]]], absences: [absence([7, 30], [8, 30], { paid: false })] }).suggestedAbsences).toEqual([]);
+    expect(dayOf({ ...morning, sessions: [], evaluateAbsent: false }).suggestedAbsences).toEqual([]);
+  });
+  it('giờ nghỉ giữa ca không được gợi ý', () => {
+    const r = dayOf({ start: [8, 0], end: [17, 0], brk: [[12, 0], [13, 0]], sessions: [[[8, 0], [11, 0]], [[14, 0], [17, 0]]] });
+    expect(ranges(r)).toEqual([['GAP', '04:00', '05:00'], ['GAP', '06:00', '07:00']]);
+  });
+});

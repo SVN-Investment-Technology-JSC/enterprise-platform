@@ -3304,6 +3304,13 @@ export interface HrmBoardDay {
   readonly absentMinutes?: number;
   /** Phần ngày vắng không phép cả ca (1 = cả ca, 0,5 = nửa ca); thiếu khi 0. */
   readonly absentDays?: number;
+  /**
+   * Khoảng giờ vắng chưa có đơn phủ, dùng làm gợi ý "Tạo đơn vắng mặt" (form điền sẵn ngày công + từ giờ + đến giờ, người dùng chỉ
+   * chọn lý do). `from`/`to` là HH:mm giờ địa phương; `to` nhỏ hơn hoặc bằng `from` nghĩa là sang ngày hôm sau (ca qua đêm).
+   * `kind`: LATE trước lần chấm vào đầu (đã quá ân hạn), EARLY sau lần chấm ra cuối (quá ân hạn), GAP giữa hai phiên chấm công,
+   * ABSENT cả ca không chấm công. Thiếu khi không có gợi ý (ngày đã đủ, chưa kết thúc, đã có đơn phủ, tháng đã khoá).
+   */
+  readonly absenceSuggestions?: readonly { readonly kind: 'LATE' | 'EARLY' | 'GAP' | 'ABSENT'; readonly from: string; readonly to: string }[];
   readonly otMinutes: number;
   /** Mã bất thường: MISSING_CHECK_IN, MISSING_CHECK_OUT, NO_SHIFT, ... (xem calculateAttendance). */
   readonly anomalies: readonly string[];
