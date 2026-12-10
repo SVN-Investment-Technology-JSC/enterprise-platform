@@ -27,6 +27,7 @@ import { buildPortfolio, buildProjectHealth, buildRevenueCollection, buildStaffi
 import { buildProjectDetail } from './builders-project.js';
 import { buildMyProgressLog, buildMyTasks, buildMyWorkload } from './builders-staff.js';
 import { allCatalogItems, catalogItem, isReportKey } from './report-catalog.js';
+import { recordWorkspaceAudit } from '../workspace-audit.js';
 import type {
   Day,
   ExtrasResult,
@@ -135,7 +136,7 @@ export class ReportCenterService {
     const settings = await this.savedSettings(actor.tenantId);
     const items = allCatalogItems().filter((item) => this.permitted(actor, item, access, settings.get(item.key)));
     const canSeeMoney = actor.isTenantAdmin || (actor.canReadFinance !== false && (seesAllProjects(actor) || access.level !== 'self'));
-    return { items, canSeeMoney };
+    return { items, canSeeMoney, canExport: actor.isTenantAdmin || actor.canExportReports !== false };
   }
 
   async settings(actor: WorkspaceActor): Promise<ReportCenterSettingsView> {
@@ -175,10 +176,21 @@ export class ReportCenterService {
     rawFormat: string,
     accessToken?: string,
   ): Promise<{ readonly body: Buffer; readonly contentType: string; readonly fileName: string }> {
+    // Xuất tệp là quyền riêng với xem trên màn hình (`workspace.report.export`); cờ vắng (lời gọi nội bộ, test) không chặn.
+    if (!actor.isTenantAdmin && actor.canExportReports === false) {
+      throw new ReportForbiddenError('Bạn không có quyền xuất tệp báo cáo.');
+    }
     const format = REPORT_EXPORT_FORMATS.find((candidate) => candidate === rawFormat);
     if (!format) throw new WorkspaceValidationError('Định dạng xuất phải là xlsx, pdf hoặc csv.');
     const document = await this.run(actor, rawKey, params, accessToken);
     const body = await this.renderers[format](document);
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'report.export',
+      entityType: 'report',
+      entityId: rawKey,
+      summary: { format, params },
+    });
     return { body, contentType: CONTENT_TYPES[format], fileName: `${safeFileName(document.fileName)}.${format}` };
   }
 

@@ -24,6 +24,7 @@ import {
   type ProjectAccess,
   type ProjectService,
 } from './project.service.js';
+import { recordWorkspaceAudit } from './workspace-audit.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
@@ -40,10 +41,9 @@ const MONEY_LIMIT = 1e16;
 /**
  * Tài chính dự án.
  *
- * **Quyền chặn ở tầng application, không thêm quyền nền tảng.** Hiện mọi
- * tenant-user được cấp cùng một bộ quyền Workspace, nên thêm một quyền
- * `workspace.finance.read` cũng không phân biệt được ai với ai. Chốt chặn thật
- * là `project_members.role`: chỉ `owner`, `manager` và quản trị viên tenant.
+ * **Hai lớp quyền.** Quyền tenant `workspace.finance.read` (xem) và `workspace.finance.write` (sửa, ghi chi phí) ở màn
+ * Phân quyền, VÀ vai trong dự án (`project_members.role`): chỉ `owner`, `manager`, quản trị dự án và quản trị tenant.
+ * Cả hai lớp cùng phải đủ ở mọi đường lộ tiền: chi tiết dự án, danh sách dự án, báo cáo, sổ chi phí.
  */
 export class FinanceService {
   constructor(
@@ -67,6 +67,7 @@ export class FinanceService {
    */
   async detailWithFinance(actor: WorkspaceActor, projectId: string): Promise<ProjectSummary> {
     const summary = await this.projects.detail(actor, projectId);
+    if (!tenantFinanceReadable(actor)) return summary;
     const access = await this.projects.access(actor, projectId);
     if (!canSeeFinance(access)) return summary;
     return { ...summary, finance: await this.compute(actor, projectId) };
@@ -81,6 +82,8 @@ export class FinanceService {
     query: Parameters<ProjectService['list']>[1],
   ): Promise<Paged<ProjectSummary>> {
     const page = await this.projects.list(actor, query);
+    // Thiếu `workspace.finance.read`: bỏ hẳn giá trị hợp đồng khỏi danh sách (không báo lỗi, danh sách vẫn dùng được).
+    if (!tenantFinanceReadable(actor)) return page;
     const visible = page.items.filter(
       (project) => seesAllProjects(actor) || project.myPermissions?.includes('project.update_all'),
     );
@@ -105,6 +108,7 @@ export class FinanceService {
     projectId: string,
     input: UpdateProjectFinanceRequest,
   ): Promise<ProjectFinance> {
+    requireTenantFinanceWrite(actor);
     const access = await this.projects.access(actor, projectId);
     requireFinanceAccess(access);
     assertProjectWritable(access.project);
@@ -125,7 +129,19 @@ export class FinanceService {
       );
     }
 
+    // Giá trị tiền trước khi sửa, chỉ các trường được đổi, để nhật ký có "trước" và "sau".
+    const before = (await this.store.finance.inputs(actor.tenantId, [projectId])).get(projectId);
     await this.store.finance.updateProject(actor.tenantId, projectId, patch);
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'project.finance.update',
+      entityType: 'project',
+      entityId: projectId,
+      summary: {
+        before: Object.fromEntries(Object.keys(patch).map((key) => [key, before?.[key as keyof typeof before] ?? null])),
+        after: patch,
+      },
+    });
     return this.compute(actor, projectId);
   }
 
@@ -141,6 +157,7 @@ export class FinanceService {
     workItemId: string,
     input: UpdateWorkItemCostRequest,
   ): Promise<ProjectFinance> {
+    requireTenantFinanceWrite(actor);
     const item = await this.store.workItem.findById(actor.tenantId, workItemId);
     if (!item) throw new WorkItemNotFoundError(workItemId);
     const access = await this.projects.access(actor, item.projectId);
@@ -167,6 +184,13 @@ export class FinanceService {
     }
 
     await this.store.finance.updateItem(actor.tenantId, workItemId, patch);
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'work_item.cost.update',
+      entityType: 'work_item',
+      entityId: workItemId,
+      summary: { projectId: item.projectId, after: patch },
+    });
     return this.compute(actor, item.projectId);
   }
 
@@ -181,6 +205,7 @@ export class FinanceService {
     workItemId: string,
     input: CreateCostEntryRequest,
   ): Promise<{ entry: CostEntry; finance: ProjectFinance }> {
+    requireTenantFinanceWrite(actor);
     const item = await this.store.workItem.findById(actor.tenantId, workItemId);
     if (!item) throw new WorkItemNotFoundError(workItemId);
     const access = await this.projects.access(actor, item.projectId);
@@ -211,6 +236,7 @@ export class FinanceService {
   }
 
   async costEntriesForWorkItem(actor: WorkspaceActor, workItemId: string): Promise<CostEntryList> {
+    requireTenantFinanceRead(actor);
     const item = await this.store.workItem.findById(actor.tenantId, workItemId);
     if (!item) throw new WorkItemNotFoundError(workItemId);
     requireFinanceAccess(await this.projects.access(actor, item.projectId));
@@ -224,6 +250,7 @@ export class FinanceService {
   }
 
   async costEntriesForProject(actor: WorkspaceActor, projectId: string): Promise<CostEntryList> {
+    requireTenantFinanceRead(actor);
     requireFinanceAccess(await this.projects.access(actor, projectId));
     return {
       items: await this.store.finance.listCostEntries(
@@ -255,8 +282,18 @@ export function canSeeFinance(access: ProjectAccess): boolean {
   return hasProjectRole(access, 'manager');
 }
 
+/** Người gọi có quyền tenant xem tài chính không. Cờ vắng (lời gọi nội bộ, test) là có; guard luôn đặt giá trị thật. */
+export function tenantFinanceReadable(actor: WorkspaceActor): boolean {
+  return actor.isTenantAdmin || actor.canReadFinance !== false;
+}
+
 function requireTenantFinanceRead(actor: WorkspaceActor): void {
-  if (!actor.isTenantAdmin && actor.canReadFinance === false) {
+  if (!tenantFinanceReadable(actor)) throw new FinanceForbiddenError();
+}
+
+/** Sửa tài chính cần `workspace.finance.write` (kéo theo xem), ngoài vai chủ nhiệm/quản lý dự án. */
+function requireTenantFinanceWrite(actor: WorkspaceActor): void {
+  if (!actor.isTenantAdmin && (actor.canWriteFinance === false || actor.canReadFinance === false)) {
     throw new FinanceForbiddenError();
   }
 }

@@ -22,6 +22,11 @@ export interface ProcedureActor {
   canDeleteDefinitions?: boolean;
   canPublish: boolean;
   canCreateInstances: boolean;
+  /**
+   * Tạo hồ sơ HỘ người khác (`procedure.instance.create_on_behalf`): hồ sơ ghi người kia làm người khởi tạo. Vắng thì
+   * không chặn (lời gọi nội bộ, test); guard luôn đặt giá trị thật. `override` vẫn tạo hộ được.
+   */
+  canCreateOnBehalf?: boolean;
   canExportInstances?: boolean;
   canReadAllInstances?: boolean;
   canReverseInstances?: boolean;

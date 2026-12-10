@@ -233,6 +233,10 @@ export interface MyWorkViewProps {
    * tra tin nhắn trong danh sách nhắc tên rồi mở luôn khung trao đổi của việc hay dự án chứa nó.
    */
   readonly target?: string;
+  /** Được tạo việc, dự án (`workspace.task.write`). Mặc định bật; server kiểm lại. Tắt thì ẩn nút "Tạo mới". */
+  readonly canWriteTasks?: boolean;
+  /** Được tạo dự án (`workspace.project.create`). Mặc định bật; tắt thì menu "Tạo mới" chỉ còn "Công việc mới". */
+  readonly canCreateProjects?: boolean;
 }
 
 /** Bọc store riêng để bộ nhớ đệm và trạng thái xem nằm ngoài vòng đời của trang. */
@@ -256,7 +260,7 @@ export function MyWorkView(props: MyWorkViewProps = {}) {
   );
 }
 
-function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
+function MyWorkBody({ onOpen, onOpenTask, target, canWriteTasks = true, canCreateProjects = true }: MyWorkViewProps) {
   const directory = useDirectory();
   const {
     ui,
@@ -782,10 +786,12 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
               <RefreshCw size={15} />
             </button>
           </Tooltip>
-          <CreateMenu
-            onNewProject={() => setProjectFormOpen(true)}
-            onNewWorkItem={openNewWorkItem}
-          />
+          {canWriteTasks ? (
+            <CreateMenu
+              onNewProject={canCreateProjects ? () => setProjectFormOpen(true) : undefined}
+              onNewWorkItem={openNewWorkItem}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -2001,7 +2007,8 @@ function CreateMenu({
   onNewProject,
   onNewWorkItem,
 }: {
-  onNewProject: () => void;
+  /** Vắng (không có quyền tạo dự án) thì menu không có mục "Dự án mới". */
+  onNewProject?: () => void;
   onNewWorkItem: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -2042,17 +2049,19 @@ function CreateMenu({
       </button>
       {open ? (
         <div className={styles.createMenuList} role="menu">
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.createMenuItem}
-            onClick={() => {
-              setOpen(false);
-              onNewProject();
-            }}
-          >
-            Dự án mới
-          </button>
+          {onNewProject ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.createMenuItem}
+              onClick={() => {
+                setOpen(false);
+                onNewProject();
+              }}
+            >
+              Dự án mới
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"

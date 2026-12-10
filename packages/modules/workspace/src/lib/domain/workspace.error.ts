@@ -401,6 +401,14 @@ export class ReportTimeoutError extends WorkspaceError {
   }
 }
 
+/** Thiếu quyền tenant (action ở màn Phân quyền) cho một thao tác. `message` nói rõ việc bị chặn. */
+export class WorkspaceActionForbiddenError extends WorkspaceError {
+  constructor(message: string) {
+    super('WORKSPACE_ACTION_FORBIDDEN', message, 403);
+    Object.setPrototypeOf(this, WorkspaceActionForbiddenError.prototype);
+  }
+}
+
 /**
  * Người gọi không được xem hoặc sửa số liệu tài chính.
  *
@@ -411,7 +419,7 @@ export class FinanceForbiddenError extends WorkspaceError {
   constructor() {
     super(
       'FINANCE_FORBIDDEN',
-      'Chỉ chủ nhiệm và quản lý dự án được xem hoặc sửa số liệu tài chính.',
+      'Chỉ chủ nhiệm và quản lý dự án có quyền tài chính được xem hoặc sửa số liệu tài chính.',
       403,
     );
     Object.setPrototypeOf(this, FinanceForbiddenError.prototype);

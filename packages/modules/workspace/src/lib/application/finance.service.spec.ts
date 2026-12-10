@@ -249,3 +249,64 @@ describe('FinanceService — giá trị hợp đồng ở danh sách dự án', 
     expect(contractValues).not.toHaveBeenCalled();
   });
 });
+
+describe('FinanceService — quyền tenant workspace.finance.read / write', () => {
+  /** Người này là chủ nhiệm dự án nhưng quản trị đã gỡ quyền tenant về tài chính. */
+  const gated = (flags: Partial<WorkspaceActor>): WorkspaceActor => ({ ...actor(), ...flags });
+
+  it('thiếu finance.read: chi tiết dự án không còn trường finance dù là quản lý', async () => {
+    const { store } = makeStore('manager');
+    const detail = await service(store).detailWithFinance(gated({ canReadFinance: false }), 'p1');
+    expect('finance' in detail).toBe(false);
+    expect(JSON.stringify(detail)).not.toContain('contractValue');
+  });
+
+  it('thiếu finance.read: danh sách dự án bỏ giá trị hợp đồng, không truy vấn tiền', async () => {
+    const contractValues = jest.fn(async () => new Map([['p1', 1]]));
+    const list = jest.fn(async () => ({ items: [{ id: 'p1', myPermissions: ['project.update_all'] }], total: 1, page: 1, pageSize: 20 }));
+    const finance = new FinanceService(
+      { finance: { contractValues } } as unknown as WorkspaceStore,
+      { list } as unknown as ProjectService,
+    );
+    const result = await finance.listWithContractValue(gated({ canReadFinance: false }), {});
+    expect(JSON.stringify(result)).not.toContain('contractValue');
+    expect(contractValues).not.toHaveBeenCalled();
+  });
+
+  it('thiếu finance.read: sổ chi phí và GET finance bị 403', async () => {
+    const { store } = makeStore('manager', {});
+    const denied = gated({ canReadFinance: false });
+    await expect(service(store).costEntriesForProject(denied, 'p1')).rejects.toMatchObject({ code: 'FINANCE_FORBIDDEN' });
+    await expect(service(store).costEntriesForWorkItem(denied, 'w1')).rejects.toMatchObject({ code: 'FINANCE_FORBIDDEN' });
+    await expect(service(store).forProject(denied, 'p1')).rejects.toMatchObject({ code: 'FINANCE_FORBIDDEN' });
+  });
+
+  it('có finance.read nhưng thiếu finance.write: xem được, không sửa được', async () => {
+    const { store, projectWrites, itemWrites, entryWrites } = makeStore('manager', {});
+    const reader = gated({ canReadFinance: true, canWriteFinance: false });
+    await expect(service(store).forProject(reader, 'p1')).resolves.toMatchObject({ projectId: 'p1' });
+    await expect(service(store).updateProject(reader, 'p1', { budget: 1 })).rejects.toMatchObject({ code: 'FINANCE_FORBIDDEN' });
+    await expect(service(store).updateItemCost(reader, 'w1', { estimatedCost: 1 })).rejects.toMatchObject({ code: 'FINANCE_FORBIDDEN' });
+    await expect(service(store).addCostEntry(reader, 'w1', { amount: 1, note: 'x' })).rejects.toMatchObject({ code: 'FINANCE_FORBIDDEN' });
+    expect([...projectWrites, ...itemWrites, ...entryWrites]).toHaveLength(0);
+  });
+
+  it('đủ finance.read + finance.write và là quản lý: sửa được như trước', async () => {
+    const { store, projectWrites } = makeStore('manager', {});
+    await service(store).updateProject(gated({ canReadFinance: true, canWriteFinance: true }), 'p1', { budget: 5 });
+    expect(projectWrites).toEqual([{ budget: 5 }]);
+  });
+
+  it('đủ quyền tenant nhưng chỉ là thành viên dự án: vẫn bị chặn bởi vai', async () => {
+    const { store } = makeStore('member', {});
+    await expect(
+      service(store).updateProject(gated({ canReadFinance: true, canWriteFinance: true }), 'p1', { budget: 5 }),
+    ).rejects.toMatchObject({ code: 'FINANCE_FORBIDDEN' });
+  });
+
+  it('cờ vắng (lời gọi nội bộ, test cũ) không bị chặn thêm', async () => {
+    const { store, projectWrites } = makeStore('manager', {});
+    await service(store).updateProject(actor(), 'p1', { budget: 7 });
+    expect(projectWrites).toEqual([{ budget: 7 }]);
+  });
+});

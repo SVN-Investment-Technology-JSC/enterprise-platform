@@ -112,6 +112,8 @@ export interface ReportCenterCatalog {
   readonly items: readonly ReportCenterCatalogItem[];
   /** Người gọi có quyền xem số liệu tài chính dự án (ít nhất ở một dự án trong phạm vi). */
   readonly canSeeMoney: boolean;
+  /** Người gọi được xuất tệp báo cáo (`workspace.report.export`). Vắng (server cũ) là được. */
+  readonly canExport?: boolean;
 }
 
 /* ------------------------------------------------------------------ tài liệu báo cáo */

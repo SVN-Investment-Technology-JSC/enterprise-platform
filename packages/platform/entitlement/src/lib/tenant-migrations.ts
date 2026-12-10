@@ -161,6 +161,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0041-inventory-cost-read-grant', path: 'tenant/core/0041-inventory-cost-read-grant.sql' },
   // Cấp sẵn quyền xem giá vốn và công nợ CRM cho người lập đơn / xem báo cáo trước khi API bắt đầu che.
   { version: '0042-crm-cost-receivable-grant', path: 'tenant/core/0042-crm-cost-receivable-grant.sql' },
+  // Cấp sẵn quyền tài chính/khách hàng/tạo dự án/xoá việc của Workspace và xem số tiền/tạo hộ của Quy trình trước khi API thực thi.
+  { version: '0043-workspace-procedure-rbac-grants', path: 'tenant/core/0043-workspace-procedure-rbac-grants.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -1001,6 +1003,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0049-document-explorer-indexes', path: 'tenant/workspace/0049-document-explorer-indexes.sql' },
     // Xoá mềm dự án đã huỷ: cột deleted_at/deleted_by/delete_reason + nhật ký xoá/khôi phục.
     { version: '0050-project-soft-delete', path: 'tenant/workspace/0050-project-soft-delete.sql' },
+    // Nhật ký hành động nhạy cảm của Workspace (tài chính, thành viên/chủ nhiệm, khách hàng/hợp đồng, cài đặt, xuất báo cáo).
+    { version: '0051-workspace-audit-log', path: 'tenant/workspace/0051-workspace-audit-log.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

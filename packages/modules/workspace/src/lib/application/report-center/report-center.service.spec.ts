@@ -267,6 +267,22 @@ describe('xuất tệp', () => {
     expect(renderers.pdf).not.toHaveBeenCalled();
   });
 
+  it('thiếu workspace.report.export: không xuất được dù xem được; có quyền thì xuất và ghi nhật ký', async () => {
+    const { service, renderers, store } = setup({ level: 'managed', scopeProjectIds: ['p-1'], managedIds: ['p-1'] });
+    const record = jest.fn(async () => undefined);
+    (store as unknown as { audit: { record: typeof record } }).audit = { record };
+    await expect(
+      service.export(actor({ canExportReports: false }), 'project-detail', { projectId: 'p-1' }, 'xlsx', 'token'),
+    ).rejects.toBeInstanceOf(ReportForbiddenError);
+    expect(renderers.xlsx).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+    await service.export(actor({ canExportReports: true }), 'project-detail', { projectId: 'p-1' }, 'xlsx', 'token');
+    expect(record).toHaveBeenCalledWith(
+      't1',
+      expect.objectContaining({ action: 'report.export', entityType: 'report', entityId: 'project-detail' }),
+    );
+  });
+
   it('tên tệp an toàn: bỏ dấu và ký tự lạ', () => {
     expect(safeFileName('Báo cáo/../Đỗ Thị "Ngọc"')).toBe('Baocao..DoThiNgoc');
     expect(safeFileName('')).toBe('BaoCao');

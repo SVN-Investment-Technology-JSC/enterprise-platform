@@ -296,6 +296,8 @@ export interface ProjectsListViewProps {
   readonly canDeleteDocuments?: boolean;
   /** Quản trị: có nút Thùng rác dự án (dự án đã huỷ rồi xoá, khôi phục được). */
   readonly canViewProjectTrash?: boolean;
+  /** Được tạo dự án (`workspace.project.create` và quyền ghi). Mặc định bật; tắt thì ẩn nút "Tạo dự án". Server kiểm lại. */
+  readonly canCreateProjects?: boolean;
   /**
    * Id người đang đăng nhập: khoá bộ nhớ đệm danh sách (mở lại trang thì hiện ngay bản trước của đúng người này rồi làm
    * mới ngầm). Vắng thì không dùng bộ nhớ đệm.
@@ -325,6 +327,7 @@ export function ProjectsListView({
   canWriteDocuments = true,
   canDeleteDocuments = false,
   canViewProjectTrash = false,
+  canCreateProjects = true,
   currentUserId,
 }: ProjectsListViewProps) {
   // Trang này bị gỡ khỏi cây giao diện khi mở một dự án: lấy lại nhóm đang mở, tab, bộ lọc, cách sắp xếp của lần trước
@@ -1078,9 +1081,11 @@ export function ProjectsListView({
                 <Trash2 size={15} /> Thùng rác
               </button>
             ) : null}
-            <button type="button" className={styles.buttonPrimary} onClick={() => setCreateOpen(true)}>
-              <Plus size={15} /> Tạo dự án
-            </button>
+            {canCreateProjects ? (
+              <button type="button" className={styles.buttonPrimary} onClick={() => setCreateOpen(true)}>
+                <Plus size={15} /> Tạo dự án
+              </button>
+            ) : null}
           </>
         );
         return actionsSlot ? (

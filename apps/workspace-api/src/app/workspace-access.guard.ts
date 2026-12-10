@@ -128,6 +128,12 @@ export class WorkspaceAccessGuard implements CanActivate {
       canDeleteDocuments,
       canReadDocuments,
       canReadFinance,
+      canWriteFinance: tenantAdmin || tenantActionHeld(held, 'workspace.finance.write'),
+      canManageProcedureLink: tenantAdmin || tenantActionHeld(held, 'procedure.definition.manage'),
+      canExportReports: tenantAdmin || tenantActionHeld(held, 'workspace.report.export'),
+      canCreateProjects: tenantAdmin || tenantActionHeld(held, 'workspace.project.create'),
+      canWriteCustomers: tenantAdmin || tenantActionHeld(held, 'workspace.customer.write'),
+      canDeleteCustomers: tenantAdmin || tenantActionHeld(held, 'workspace.customer.delete'),
       canAdminProjects: tenantActionHeld(held, 'workspace.project.admin'),
       canViewAllReports: tenantActionHeld(held, 'workspace.report.all'),
     };

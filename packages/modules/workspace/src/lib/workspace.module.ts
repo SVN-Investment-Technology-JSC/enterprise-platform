@@ -165,8 +165,9 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     },
     {
       provide: ProjectReportGroupService,
-      useFactory: (store: WorkspaceStore) => new ProjectReportGroupService(store),
-      inject: [WORKSPACE_STORE],
+      useFactory: (store: WorkspaceStore, roles: ProjectRoleService) =>
+        new ProjectReportGroupService(store, undefined, roles),
+      inject: [WORKSPACE_STORE, ProjectRoleService],
     },
     {
       provide: ProjectCodeService,
@@ -396,8 +397,8 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     },
     {
       provide: ContractService,
-      useFactory: (store: WorkspaceStore) => new ContractService(store),
-      inject: [WORKSPACE_STORE],
+      useFactory: (store: WorkspaceStore, projects: ProjectService) => new ContractService(store, projects),
+      inject: [WORKSPACE_STORE, ProjectService],
     },
     // Đối tượng liên quan: kho và cổng riêng, không đụng WorkspaceStore hay con trỏ Quy trình.
     {

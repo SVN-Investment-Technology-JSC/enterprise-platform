@@ -90,6 +90,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'procedure.instance.delete',
   'procedure.instance.read_sensitive',
   'procedure.instance.override',
+  'procedure.instance.create_on_behalf',
   // Dự án & Công việc
   'workspace.project.delete',
   'workspace.report.all',
@@ -97,6 +98,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'workspace.work_item.delete',
   'workspace.document.delete',
   'workspace.project.admin',
+  'workspace.customer.delete',
+  'workspace.report.export',
   // Hồ sơ & Tài liệu
   'shared.trash.purge',
   'shared.nas.delete',
@@ -307,6 +310,9 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
       'workspace.task.write',
       'workspace.project.create',
       'workspace.finance.read',
+      'workspace.finance.write',
+      'workspace.customer.write',
+      'workspace.report.export',
       'workspace.document.read',
       'workspace.document.write',
     ],

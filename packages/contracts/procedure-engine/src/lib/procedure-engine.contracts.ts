@@ -576,6 +576,11 @@ export interface ProcedureRuntimeAuthorization {
    * vai A), quản trị can thiệp hồ sơ, hoặc người submit khi chưa có nút C/A nào pass.
    */
   canDelete?: boolean;
+  /**
+   * Được huỷ hiệu lực hồ sơ này (server tính theo `procedure.instance.reverse` và, với hồ sơ gắn Workspace theo cài đặt
+   * `engineReverseWho`, vai A). Giao diện hiện nút "Huỷ hiệu lực" theo cờ này, không theo quyền override.
+   */
+  canReverse?: boolean;
   /** Được đổi công việc liên kết trong dự án Workspace; cùng người được xoá đơn. */
   canRelinkWorkspace?: boolean;
   /** Được bổ sung tài liệu: người tham gia đơn trừ người chỉ có vai I (người xem). */
@@ -710,6 +715,8 @@ export interface ProcedureInstance {
   initiatorPositionId?: string;
   /** Khoá: 'process:<code>' hoặc 'step:<definitionStepId>:<code>'. */
   attributeValues?: Record<string, ProcedureAttributeValueRecord>;
+  /** Server đã che số tiền (thuộc tính "Số tiền", số tiền phiếu Tài chính) vì người xem thiếu `procedure.instance.read_sensitive`. */
+  sensitiveRedacted?: boolean;
   /** Đường đi thực tế; đoạn đã bị trả về qua vẫn nằm đây, đánh dấu supersededAt. */
   path?: ProcedurePathEntry[];
   decisions?: ProcedureGatewayDecision[];
