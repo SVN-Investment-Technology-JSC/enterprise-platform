@@ -31,6 +31,8 @@ export class HrmPayrollSodController {
         : {
             separateCalcFinalize: false,
             separateFinalizePublish: false,
+            requireReview: false,
+            separateCalcApprove: false,
             enforced: false,
           },
     };
@@ -41,7 +43,12 @@ export class HrmPayrollSodController {
   async put(
     @Req() req: Request,
     @Body()
-    body: { separateCalcFinalize?: boolean; separateFinalizePublish?: boolean },
+    body: {
+      separateCalcFinalize?: boolean;
+      separateFinalizePublish?: boolean;
+      requireReview?: boolean;
+      separateCalcApprove?: boolean;
+    },
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
@@ -49,12 +56,15 @@ export class HrmPayrollSodController {
     );
     if (
       typeof body?.separateCalcFinalize !== 'boolean' ||
-      typeof body?.separateFinalizePublish !== 'boolean'
+      typeof body?.separateFinalizePublish !== 'boolean' ||
+      !['boolean', 'undefined'].includes(typeof body?.requireReview) ||
+      !['boolean', 'undefined'].includes(typeof body?.separateCalcApprove)
     )
       throw new BadRequestException('Cấu hình phân tách nhiệm vụ không hợp lệ');
-    await hrmTransaction(pool, async (db) => {
+    const saved = await hrmTransaction(pool, async (db) => {
       if (!(await payrollSodReady(db)))
         throw new BadRequestException('Chưa áp dụng migration 0026');
+      const before = await loadPayrollSod(db, tenantId);
       await db.query(
         `INSERT INTO hrm_schema.payroll_sod_settings(tenant_id,separate_calc_finalize,separate_finalize_publish,updated_by,updated_at)
          VALUES($1,$2,$3,$4,now())
@@ -66,11 +76,26 @@ export class HrmPayrollSodController {
           principal.userId,
         ],
       );
+      // Hai cờ của 0104: bỏ trống thì giữ giá trị hiện tại (client cũ chỉ gửi hai cờ đầu).
+      const requireReview = body.requireReview ?? before.requireReview ?? true;
+      const separateCalcApprove = body.separateCalcApprove ?? before.separateCalcApprove ?? true;
+      await db.query(
+        `UPDATE hrm_schema.payroll_sod_settings SET require_review=$2,separate_calc_approve=$3 WHERE tenant_id=$1`,
+        [tenantId, requireReview, separateCalcApprove],
+      );
       await db.query(
         `INSERT INTO hrm_schema.audit_log (tenant_id,actor_id,action,entity_id,detail) VALUES ($1,$2,'PAYROLL_SOD_CONFIGURED',$1,$3)`,
-        [tenantId, principal.userId, JSON.stringify(body)],
+        [tenantId, principal.userId, JSON.stringify({ ...body, requireReview, separateCalcApprove, before })],
       );
+      return { requireReview, separateCalcApprove };
     });
-    return { data: { ...body, enforced: true } };
+    return {
+      data: {
+        separateCalcFinalize: body.separateCalcFinalize,
+        separateFinalizePublish: body.separateFinalizePublish,
+        ...saved,
+        enforced: true,
+      },
+    };
   }
 }

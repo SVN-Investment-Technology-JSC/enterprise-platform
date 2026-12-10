@@ -56,7 +56,7 @@ describe('form quyết định nhân sự theo quyền xem lương', () => {
   it('không có hrm.salary.read: không hiện phần lương, không hỏi ngạch lương, vẫn lưu được phần khác', async () => {
     mockGranted = ['hrm.appointment.manage'];
     render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={decision} />);
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('radio', { name: /Thay đổi lương/ })).toBeNull();
     expect(screen.queryByText('Lương cơ bản')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith('d1', expect.objectContaining({ version: 3 })));
@@ -69,11 +69,33 @@ describe('form quyết định nhân sự theo quyền xem lương', () => {
   it('có hrm.salary.read: phần lương như cũ và vẫn phải nhập đủ', async () => {
     mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
     render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={decision} />);
-    expect(screen.getByRole('checkbox')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /Thay đổi lương/ }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText('Lương cơ bản')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Nhập lương cơ bản hợp lệ.');
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(mockHrmFetch.mock.calls.map(([path]) => path)).toContain('/salary-grades');
+  });
+});
+
+describe('form quyết định nhân sự: mặc định an toàn', () => {
+  it('tạo mới: giữ nguyên lương và chỉ ghi nhận lịch sử là mặc định', () => {
+    mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
+    render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} initialEmployeeId="e1" />);
+    expect(screen.getByRole('radio', { name: /Giữ nguyên lương/ }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: /Chỉ ghi nhận vào lịch sử/ }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: /Áp dụng khi đến ngày hiệu lực/ }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Ghi nhận quyết định' })).toBeTruthy();
+  });
+
+  it('chọn "Áp dụng" đổi nút lưu thành lập quyết định chờ duyệt; sửa thì không đổi được cách lưu', () => {
+    mockGranted = ['hrm.appointment.manage'];
+    const view = render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} initialEmployeeId="e1" />);
+    fireEvent.click(screen.getByRole('radio', { name: /Áp dụng khi đến ngày hiệu lực/ }));
+    expect(screen.getByRole('button', { name: 'Lập quyết định' })).toBeTruthy();
+    expect(screen.getByText(/hợp đồng lao động không bị thay đổi/)).toBeTruthy();
+    view.unmount();
+    render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={decision} />);
+    expect((screen.getByRole('radio', { name: /Áp dụng khi đến ngày hiệu lực/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

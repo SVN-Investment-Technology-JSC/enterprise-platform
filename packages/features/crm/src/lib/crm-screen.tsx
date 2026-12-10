@@ -39,32 +39,36 @@ import {
 } from './crm-nav.model';
 import { CrmInventoryButton, CrmSectionSwitcher } from './crm-sidebar';
 import styles from './crm.module.scss';
-import { ActivityPanel } from './activities/activity-panel';
 import { CrmAntdProvider } from './components/crm-ui';
 import { CrmDataProvider } from './crm-context';
 import { CrmDashboard } from './dashboard/dashboard-page';
-import { CustomerDetail } from './customers/customer-detail';
-import { CustomerList } from './customers/customer-list';
-import { LeadsPage } from './leads/leads-page';
-import { OpportunitiesPage } from './opportunities/opportunities-page';
-import { QuoteEditor } from './quotes/quote-editor';
-import { NewQuoteScreen, QuotesPage } from './quotes/quotes-page';
-import { CrmSettingsPage } from './settings/crm-settings';
-import { ContractDetail } from './contracts/contract-detail';
-import { ContractsPage } from './contracts/contracts-page';
-import { OrderDetail } from './orders/order-detail';
-import { OrdersPage } from './orders/orders-page';
-import { CustomerLedger } from './receivables/customer-ledger';
-import { ReceivablesPage } from './receivables/receivables-page';
-import { WarrantyDetail } from './warranty/warranty-detail';
-import { WarrantyPage } from './warranty/warranty-page';
-import { ReportsPage } from './reports/reports-page';
 import { PriceListSyncBanner } from './pricing/price-list-sync-banner';
 import salesStyles from './sales.module.scss';
 import { AppIcon } from '@enterprise-platform/shared-ui';
 import { PageHeader } from './ui';
-import { TasksPage } from './tasks/tasks-page';
 import { parseQuoteSub } from './tasks/tasks.model';
+import { lazyView } from './lazy-view';
+
+// Màn hình chỉ tải khi được mở lần đầu (cách dùng không đổi so với import tĩnh).
+const ActivityPanel = lazyView(() => import('./activities/activity-panel'), 'ActivityPanel');
+const CustomerDetail = lazyView(() => import('./customers/customer-detail'), 'CustomerDetail');
+const CustomerList = lazyView(() => import('./customers/customer-list'), 'CustomerList');
+const LeadsPage = lazyView(() => import('./leads/leads-page'), 'LeadsPage');
+const OpportunitiesPage = lazyView(() => import('./opportunities/opportunities-page'), 'OpportunitiesPage');
+const QuoteEditor = lazyView(() => import('./quotes/quote-editor'), 'QuoteEditor');
+const NewQuoteScreen = lazyView(() => import('./quotes/quotes-page'), 'NewQuoteScreen');
+const QuotesPage = lazyView(() => import('./quotes/quotes-page'), 'QuotesPage');
+const CrmSettingsPage = lazyView(() => import('./settings/crm-settings'), 'CrmSettingsPage');
+const ContractDetail = lazyView(() => import('./contracts/contract-detail'), 'ContractDetail');
+const ContractsPage = lazyView(() => import('./contracts/contracts-page'), 'ContractsPage');
+const OrderDetail = lazyView(() => import('./orders/order-detail'), 'OrderDetail');
+const OrdersPage = lazyView(() => import('./orders/orders-page'), 'OrdersPage');
+const CustomerLedger = lazyView(() => import('./receivables/customer-ledger'), 'CustomerLedger');
+const ReceivablesPage = lazyView(() => import('./receivables/receivables-page'), 'ReceivablesPage');
+const WarrantyDetail = lazyView(() => import('./warranty/warranty-detail'), 'WarrantyDetail');
+const WarrantyPage = lazyView(() => import('./warranty/warranty-page'), 'WarrantyPage');
+const ReportsPage = lazyView(() => import('./reports/reports-page'), 'ReportsPage');
+const TasksPage = lazyView(() => import('./tasks/tasks-page'), 'TasksPage');
 
 const ICONS: Record<CrmView, ReactNode> = {
   overview: <AppIcon slot="nav.dashboard" fallback={LayoutDashboard} size={16} />,

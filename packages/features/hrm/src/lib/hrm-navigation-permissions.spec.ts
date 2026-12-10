@@ -28,7 +28,7 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleHrefs(actions)).toEqual(['/', '/my-work', '/requests', '/profile']);
     expect(visibleLabels(actions)).not.toContain('Giám sát chấm công');
     expect(visibleTabs(actions, '/my-work' as HrmHubPath)).toEqual(['timesheet', 'leave']);
-    expect(visibleTabs(actions, '/profile')).toEqual(['profile', 'payslips', 'career']);
+    expect(visibleTabs(actions, '/profile')).toEqual(['profile', 'salary', 'payslips', 'career']);
   });
 
   it('a department head adds the approval inbox and the team personnel decisions', () => {
@@ -40,7 +40,7 @@ describe('HRM sidebar visibility per sample role', () => {
     // Quyền xem quyết định nhân sự theo đơn vị mở mục Nhân sự nhưng chỉ có tab Quyết định nhân sự (không có hồ sơ cả công ty).
     expect(labels).toContain('Nhân sự');
     expect(visibleTabs(actions, '/employees')).toEqual(['decisions']);
-    for (const hidden of ['Bảng công', 'Phép năm', 'Báo cáo', 'Cấu hình']) expect(labels).not.toContain(hidden);
+    for (const hidden of ['Bảng công', 'Phép năm', 'Tiền lương', 'Báo cáo', 'Cấu hình']) expect(labels).not.toContain(hidden);
     expect(groupTitles(actions)).toEqual(['TỔNG QUAN', 'CÁ NHÂN', 'QUẢN LÝ']);
   });
 
@@ -51,24 +51,24 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleTabs(actions, '/settings')).toEqual(expect.arrayContaining(['time', 'schedules', 'shifts']));
     expect(visibleTabs(actions, '/leave')).toContain('balances');
     expect(visibleTabs(actions, '/settings')).toContain('time');
-    expect(visibleTabs(actions, '/settings')).not.toContain('payroll');
+    expect(visibleHrefs(actions)).not.toContain('/payroll');
     expect(visibleTabs(actions, '/settings')).not.toContain('permissions');
     expect(visibleTabs(actions, '/employees')).not.toContain('employees');
   });
 
-  it('C&B sees salary configuration but not scheduling', () => {
+  it('C&B có mọi thứ về lương ở mục Tiền lương (trừ tạm ứng), không còn phải vào Cấu hình', () => {
     const actions = actionsOf('comp-ben');
     expect(visibleTabs(actions, '/employees')).toContain('employees');
-    expect(visibleTabs(actions, '/settings')).toContain('payroll');
-    expect(visibleTabs(actions, '/settings')).not.toContain('permissions');
+    expect(visibleTabs(actions, '/payroll')).toEqual(['runs', 'salaries', 'policies', 'setup']);
+    expect(visibleHrefs(actions)).not.toContain('/settings');
     expect(visibleTabs(actions, '/timekeeping')).not.toContain('data');
-    expect(visibleTabs(actions, '/settings')).not.toContain('schedules');
   });
 
   it('HR profile staff see the HR tabs but neither payroll nor the approval inbox (profile corrections are hidden)', () => {
     const actions = actionsOf('hr-profile');
     expect(visibleTabs(actions, '/employees')).toEqual(expect.arrayContaining(['employees', 'decisions']));
     expect(visibleLabels(actions)).not.toContain('Đơn từ cần xử lý');
+    expect(visibleHrefs(actions)).not.toContain('/payroll');
     expect(visibleTabs(actions, '/settings')).not.toContain('schedules');
     expect(visibleTabs(actions, '/settings')).not.toContain('permissions');
   });
@@ -83,13 +83,42 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleTabs(employee, '/employees')).toEqual([]);
   });
 
-  it('payroll roles no longer get payroll pages; timesheet tabs follow their permissions', () => {
+  it('vai trò lương thấy đúng tab của Tiền lương theo quyền', () => {
     const approver = actionsOf('payroll-approver');
+    expect(visibleTabs(approver, '/payroll')).toEqual(['runs']);
     expect(visibleTabs(approver, '/timekeeping')).toContain('timesheets');
-    expect(visibleTabs(approver, '/settings')).not.toContain('payroll');
+    expect(visibleTabs(actionsOf('payroll-accountant'), '/payroll')).toEqual(['runs', 'advances']);
+    // Trưởng phòng nhân sự xem mức lương (không sửa), không thấy bảng lương; Thiết lập chỉ để xem ngạch bậc lương.
+    expect(visibleTabs(actionsOf('hr-head'), '/payroll')).toEqual(['salaries', 'setup']);
     const salaryOnly = expandTenantActions(['hrm.salary.read']);
-    expect(visibleTabs(salaryOnly, '/settings')).toEqual(['payroll']);
+    // Quyền xem lương thấy Thiết lập (chỉ mục Ngạch bậc lương, chế độ xem) như khi ngạch bậc còn ở Cấu hình.
+    expect(visibleTabs(salaryOnly, '/payroll')).toEqual(['salaries', 'setup']);
+    expect(visibleHrefs(salaryOnly)).not.toContain('/settings');
     expect(visibleHrefs(salaryOnly)).not.toContain('/timekeeping');
+    // Quyền xem lương theo đơn vị (cấp thêm cho trưởng bộ phận) mở tab Mức lương nhân viên.
+    expect(visibleTabs(expandTenantActions([...actionsOf('department-head'), 'hrm.salary.read.unit']), '/payroll')).toEqual([
+      'salaries',
+    ]);
+    // Quản lý lương: mức lương và ngạch bậc (Thiết lập); chỉ cấu hình công thức: Thiết lập.
+    expect(visibleTabs(expandTenantActions(['hrm.salary.manage']), '/payroll')).toEqual(['salaries', 'setup']);
+    // Quyền chính sách lương mở mục Tiền lương, chỉ tab Chính sách lương (không thấy bảng lương hay mức lương).
+    const policyOnly = expandTenantActions(['hrm.payroll.policy.read']);
+    expect(visibleHrefs(policyOnly)).toContain('/payroll');
+    expect(visibleTabs(policyOnly, '/payroll')).toEqual(['policies']);
+    expect(visibleTabs(expandTenantActions(['hrm.payroll.policy.manage']), '/payroll')).toEqual(['policies']);
+    // Cấu hình lương kéo theo xem chính sách (quyền bao hàm có sẵn).
+    expect(visibleTabs(expandTenantActions(['hrm.payroll.configure']), '/payroll')).toEqual(['policies', 'setup']);
+  });
+
+  it('Tiền lương gồm các tab theo thứ tự đã chốt', () => {
+    expect(HRM_HUBS['/payroll'].map((t) => [t.id, t.label])).toEqual([
+      ['runs', 'Bảng lương'],
+      ['salaries', 'Mức lương nhân viên'],
+      ['policies', 'Chính sách lương'],
+      ['advances', 'Tạm ứng'],
+      ['setup', 'Thiết lập'],
+    ]);
+    expect(HRM_HUBS['/profile'].find((t) => t.id === 'salary')).toMatchObject({ label: 'Mức lương', permissions: ['hrm.self.salary'] });
   });
 
   it('the HRM administrator sees every menu item and every tab', () => {
@@ -171,7 +200,6 @@ describe('request reasons and approval configuration tabs', () => {
       ['shifts', 'Danh mục ca'],
       ['standard-work', 'Công chuẩn'],
       ['auto-attendance', 'Chấm công tự động'],
-      ['payroll', 'Lương'],
       ['request-reasons', 'Loại đơn và lý do'],
       ['request-quota', 'Hạn mức đơn'],
       ['request-time-rules', 'Quy tắc thời gian đơn'],

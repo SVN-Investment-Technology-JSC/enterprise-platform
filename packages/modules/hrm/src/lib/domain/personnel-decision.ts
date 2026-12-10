@@ -64,6 +64,12 @@ export interface DecisionShape {
   readonly toSalaryStepId?: string | null;
   readonly toSalaryType?: 'GROSS' | 'NET' | null;
   readonly toBaseSalary?: number | null;
+  /** Ngày bắt đầu hiệu lực (YYYY-MM-DD); các mốc khác so với ngày này. */
+  readonly effectiveDate?: string;
+  /** Hiệu lực đến (tuỳ chọn). */
+  readonly effectiveTo?: string | null;
+  /** Ngày áp dụng lương mới (tuỳ chọn, chỉ khi đổi lương). */
+  readonly salaryEffectiveDate?: string | null;
 }
 
 /** Trả về các lỗi nghiệp vụ theo thứ tự hiển thị; rỗng là hợp lệ. */
@@ -89,7 +95,39 @@ export function decisionShapeErrors(input: DecisionShape): string[] {
   ) {
     errors.push('Cần bật "Thay đổi lương" để nhập thông tin lương mới.');
   }
+  const start = input.effectiveDate;
+  if (start && input.effectiveTo && input.effectiveTo < start)
+    errors.push('Ngày hiệu lực đến không được trước ngày hiệu lực.');
+  if (input.salaryEffectiveDate) {
+    if (!input.salaryChanged) errors.push('Ngày áp dụng lương chỉ dùng khi có thay đổi lương.');
+    else if (start && input.salaryEffectiveDate < start)
+      errors.push('Ngày áp dụng lương mới không được trước ngày hiệu lực.');
+  }
   return errors;
+}
+
+/**
+ * Ngày bắt đầu áp dụng mức lương mới của quyết định: ngày áp dụng lương riêng nếu có, không thì ngày hiệu lực.
+ * Lương có thời gian áp dụng độc lập với chức vụ (5.3).
+ */
+export function salaryStartDate(input: {
+  readonly effectiveDate: string;
+  readonly salaryEffectiveDate?: string | null;
+}): string {
+  return input.salaryEffectiveDate || input.effectiveDate;
+}
+
+/** Năm dùng để cấp số quyết định: theo ngày ban hành, chưa có thì theo ngày hiệu lực. */
+export function decisionNumberYear(input: {
+  readonly effectiveDate: string;
+  readonly issueDate?: string | null;
+}): number {
+  return Number((input.issueDate || input.effectiveDate).slice(0, 4));
+}
+
+/** Quyết định đã duyệt áp dụng có được thực hiện hôm nay không: chỉ khi đã đến ngày hiệu lực (giờ Việt Nam). */
+export function isDecisionDue(effectiveDate: string, today: string): boolean {
+  return effectiveDate <= today;
 }
 
 /** Số quyết định kế tiếp theo năm, ví dụ QDNS-2026-0007. */

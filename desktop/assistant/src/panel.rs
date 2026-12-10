@@ -14,6 +14,17 @@ use crate::geometry::{scaled, Rect};
 pub const TAB_BAR_LOGICAL: f64 = 44.0;
 /// Bề rộng thanh điều hướng trái (biểu tượng + nhãn: Thông báo / Chat nội bộ / Công việc / Trợ lý AI), luôn cao trọn cửa sổ.
 pub const RAIL_LOGICAL: f64 = 72.0;
+/// Người dùng kéo mép phải thanh điều hướng để đổi bề rộng trong khoảng này (logic). Hẹp hơn 70 thì thanh chỉ còn biểu tượng (giao diện tự ẩn nhãn).
+pub const RAIL_MIN_LOGICAL: f64 = 56.0;
+pub const RAIL_MAX_LOGICAL: f64 = 120.0;
+
+/// Bề rộng thanh điều hướng hợp lệ (logic): giá trị lạ / ngoài khoảng thì kéo về khoảng cho phép, không có thì mặc định.
+pub fn clamp_rail(width: Option<f64>) -> f64 {
+    match width {
+        Some(w) if w.is_finite() => w.round().clamp(RAIL_MIN_LOGICAL, RAIL_MAX_LOGICAL),
+        _ => RAIL_LOGICAL,
+    }
+}
 /// Cột danh sách thông báo bên trái trang xử lý ở cửa sổ làm việc lớn (danh sách | nội dung).
 pub const SIDE_LIST_LOGICAL: f64 = 340.0;
 /// Cửa sổ rộng từ chừng này (logic) thì trang xử lý hiện cạnh cột danh sách; hẹp hơn thì trang phủ phần thân như trước.
@@ -42,12 +53,45 @@ pub enum Tab {
     Meetings,
     /// Lịch biểu của tôi (trang web nhúng `chat::CALENDAR_PAGE`): xem lịch tuần/tháng, lịch điều xe theo quyền, tạo sự kiện. Chỉ hiện khi người dùng có Lịch biểu.
     Calendar,
-    /// Đơn từ (trang web nhúng `chat::REQUESTS_PAGE`): tạo đơn nghỉ phép, tăng ca, giải trình, công tác; xem đơn của tôi. Chỉ hiện khi người dùng có phân hệ Nhân sự.
+    /// Nhân sự (cả phân hệ web nhúng `chat::HRM_PAGE`: đơn từ, chấm công, nghỉ phép, duyệt đơn...). Khoá `requests` giữ như cũ để cài đặt đã lưu không hỏng. Chỉ hiện khi người dùng có phân hệ Nhân sự.
     Requests,
+    /// Dự án & Công việc (trang web nhúng `chat::PROJECTS_PAGE`: cả phân hệ Dự án, có thanh tab chuyển màn). Chỉ hiện khi người dùng có phân hệ này.
+    Projects,
+    /// Quy trình (trang web nhúng `chat::PROCEDURES_PAGE`): hồ sơ, việc cần tôi xử lý, thiết kế quy trình theo quyền. Chỉ hiện khi người dùng có phân hệ này.
+    Procedures,
+    /// Mạng nội bộ (trang web nhúng `chat::SOCIAL_PAGE`): bảng tin, nhóm, bài viết. Chỉ hiện khi người dùng có phân hệ này.
+    Social,
+    /// Văn thư (trang web nhúng `chat::CORRESPONDENCE_PAGE`): công văn đến/đi, việc cần xử lý, kho lưu trữ. Chỉ hiện khi người dùng có phân hệ này.
+    Correspondence,
+    /// Kinh doanh (trang web nhúng `chat::CRM_PAGE`): khách hàng, cơ hội, báo giá, hợp đồng, đơn bán, công nợ, bảo hành theo quyền như web. Chỉ hiện khi người dùng có phân hệ này.
+    Crm,
+    /// Tài chính (trang web nhúng `chat::FINANCE_PAGE`): tổng quan, phiếu thu, phiếu chi, tài khoản, báo cáo theo quyền như web. Chỉ hiện khi người dùng có phân hệ này.
+    Finance,
+    /// Kho & Tài sản (trang web nhúng `chat::INVENTORY_PAGE`). Chỉ hiện khi người dùng có phân hệ này.
+    Inventory,
+    /// Bảo trì (trang web nhúng `chat::MAINTENANCE_PAGE`). Chỉ hiện khi người dùng có phân hệ này.
+    Maintenance,
 }
 
-/// Mọi khu theo thứ tự mặc định của thanh điều hướng trái (người dùng đổi được: `crate::nav`).
-pub const ALL_TABS: [Tab; 8] = [Tab::Notification, Tab::Internal, Tab::Work, Tab::Calendar, Tab::Meetings, Tab::Requests, Tab::Documents, Tab::Assistant];
+/// Mọi khu theo thứ tự mặc định của thanh điều hướng trái (người dùng đổi được: `crate::nav`). Trợ lý AI LUÔN ở cuối (`crate::nav::resolve` ép lại).
+pub const ALL_TABS: [Tab; 16] = [
+    Tab::Notification,
+    Tab::Internal,
+    Tab::Work,
+    Tab::Projects,
+    Tab::Procedures,
+    Tab::Calendar,
+    Tab::Meetings,
+    Tab::Requests,
+    Tab::Documents,
+    Tab::Correspondence,
+    Tab::Crm,
+    Tab::Finance,
+    Tab::Inventory,
+    Tab::Maintenance,
+    Tab::Social,
+    Tab::Assistant,
+];
 
 impl Tab {
     pub fn parse(text: &str) -> Option<Tab> {
@@ -60,6 +104,14 @@ impl Tab {
             "meetings" => Some(Tab::Meetings),
             "calendar" => Some(Tab::Calendar),
             "requests" => Some(Tab::Requests),
+            "projects" => Some(Tab::Projects),
+            "procedures" => Some(Tab::Procedures),
+            "social" => Some(Tab::Social),
+            "correspondence" => Some(Tab::Correspondence),
+            "crm" => Some(Tab::Crm),
+            "finance" => Some(Tab::Finance),
+            "inventory" => Some(Tab::Inventory),
+            "maintenance" => Some(Tab::Maintenance),
             _ => None,
         }
     }
@@ -70,13 +122,18 @@ impl Tab {
             Tab::Internal => Some(ChatTab::Internal),
             Tab::Work => Some(ChatTab::Work),
             Tab::Assistant => Some(ChatTab::Assistant),
-            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests => None,
+            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance => None,
         }
     }
 
-    /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ.
+    /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư.
     pub fn is_tool(self) -> bool {
-        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests)
+        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance)
+    }
+
+    /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ, Văn thư. Đường dẫn ở `chat::module_page`.
+    pub fn is_module(self) -> bool {
+        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Requests)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -86,6 +143,16 @@ impl Tab {
             ChatTab::Assistant => Tab::Assistant,
         }
     }
+}
+
+/// Khu cần tạo sẵn ở nền kế tiếp: duyệt theo thứ tự thanh điều hướng của người dùng, chỉ khu là WebView riêng mà người này CÓ; dừng (`None`) khi đã tạo đủ `max` khu
+/// hoặc không còn khu nào chưa tạo. `has` cho biết khu đã có WebView chưa.
+pub fn next_prewarm(order: &[Tab], panel: &Panel, has: impl Fn(Tab) -> bool, max: usize) -> Option<Tab> {
+    let candidates: Vec<Tab> = order.iter().copied().filter(|tab| tab.is_tool() && panel.available(*tab)).collect();
+    if candidates.iter().filter(|tab| has(**tab)).count() >= max {
+        return None;
+    }
+    candidates.into_iter().find(|tab| !has(*tab))
 }
 
 /// Trạng thái phần chat của khung (để trang nội bộ hiện thẻ thay thế khi chưa hiện được trang chat).
@@ -165,6 +232,19 @@ pub struct Panel {
     pub calendar: bool,
     /// Người này có phân hệ Nhân sự (script chèn báo): hiện khu "Đơn từ".
     pub requests: bool,
+    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ (script chèn báo): hiện khu tương ứng.
+    pub projects: bool,
+    pub procedures: bool,
+    pub social: bool,
+    /// Người này có phân hệ Văn thư (script chèn báo): hiện khu "Văn thư".
+    pub correspondence: bool,
+    /// Người này có phân hệ Kinh doanh (script chèn báo): hiện khu "Kinh doanh".
+    pub crm: bool,
+    /// Người này có phân hệ Tài chính (script chèn báo): hiện khu "Tài chính".
+    pub finance: bool,
+    /// Người này có phân hệ Kho & Tài sản / Bảo trì (script chèn báo).
+    pub inventory: bool,
+    pub maintenance: bool,
 }
 
 impl Default for Panel {
@@ -181,6 +261,14 @@ impl Default for Panel {
             meetings: false,
             calendar: false,
             requests: false,
+            projects: false,
+            procedures: false,
+            social: false,
+            correspondence: false,
+            crm: false,
+            finance: false,
+            inventory: false,
+            maintenance: false,
         }
     }
 }
@@ -266,6 +354,14 @@ impl Panel {
             Tab::Meetings => self.meetings,
             Tab::Calendar => self.calendar,
             Tab::Requests => self.requests,
+            Tab::Projects => self.projects,
+            Tab::Procedures => self.procedures,
+            Tab::Social => self.social,
+            Tab::Correspondence => self.correspondence,
+            Tab::Crm => self.crm,
+            Tab::Finance => self.finance,
+            Tab::Inventory => self.inventory,
+            Tab::Maintenance => self.maintenance,
         }
     }
 
@@ -281,6 +377,14 @@ impl Panel {
             Tab::Meetings => self.meetings,
             Tab::Calendar => self.calendar,
             Tab::Requests => self.requests,
+            Tab::Projects => self.projects,
+            Tab::Procedures => self.procedures,
+            Tab::Social => self.social,
+            Tab::Correspondence => self.correspondence,
+            Tab::Crm => self.crm,
+            Tab::Finance => self.finance,
+            Tab::Inventory => self.inventory,
+            Tab::Maintenance => self.maintenance,
             _ => false,
         };
         allowed && !self.settings_open && !self.modal && *chat == ChatView::Ready
@@ -309,11 +413,16 @@ pub struct Layout {
 /// Thanh điều hướng (`rail`, rộng `RAIL_LOGICAL` + `side_w`) luôn ở mép trái, cao trọn cửa sổ; mọi thứ còn lại nằm bên phải nó.
 /// `side_w` > 0: cửa sổ làm việc lớn, cột danh sách thông báo nằm ngay sau thanh điều hướng (trong cùng trang nội bộ đó).
 pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, side_w: i32) -> Layout {
+    layout_with_rail(client, scale, top_inset, body_shown, side_w, RAIL_LOGICAL)
+}
+
+/// Như `layout` nhưng thanh điều hướng rộng `rail_logical` (người dùng kéo đổi bề rộng; xem `clamp_rail`).
+pub fn layout_with_rail(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, side_w: i32, rail_logical: f64) -> Layout {
     let (w, h) = (client.0.max(1), client.1.max(1));
     let top = top_inset.clamp(0, h - 1);
     let full_h = h - top;
     // Thanh điều hướng không bao giờ chiếm quá nửa cửa sổ (cửa sổ bé bất thường vẫn còn chỗ cho phần chính).
-    let rail_w = (scaled(RAIL_LOGICAL, scale) + side_w.max(0)).min(w / 2);
+    let rail_w = (scaled(clamp_rail(Some(rail_logical)), scale) + side_w.max(0)).min(w / 2);
     let rail = Rect::new(0, top, rail_w, full_h);
     let (x0, rest) = (rail_w, (w - rail_w).max(1));
     let bar = scaled(TAB_BAR_LOGICAL, scale).min(full_h);
@@ -349,6 +458,14 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 "meetings": panel.meetings,
                 "calendar": panel.calendar,
                 "requests": panel.requests,
+                "projects": panel.projects,
+                "procedures": panel.procedures,
+                "social": panel.social,
+                "correspondence": panel.correspondence,
+                "crm": panel.crm,
+                "finance": panel.finance,
+                "inventory": panel.inventory,
+                "maintenance": panel.maintenance,
                 "version": version,
             }),
         );
@@ -408,6 +525,55 @@ mod tests {
         assert_eq!(e.open_chat, Some(target));
         assert_eq!(panel.tab, Tab::Work);
         assert!(panel.visible);
+    }
+
+    #[test]
+    fn tao_san_khu_theo_thu_tu_thanh_dieu_huong_chi_khu_co_quyen_va_co_tran() {
+        let mut panel = Panel::default();
+        panel.calendar = true;
+        panel.projects = true;
+        panel.requests = true;
+        panel.documents = true;
+        panel.meetings = true;
+        let order = [Tab::Notification, Tab::Projects, Tab::Procedures, Tab::Calendar, Tab::Meetings, Tab::Requests, Tab::Documents, Tab::Assistant];
+        let mut made: Vec<Tab> = Vec::new();
+        while let Some(tab) = next_prewarm(&order, &panel, |t| made.contains(&t), 4) {
+            made.push(tab);
+        }
+        // Thông báo, Quy trình (không có quyền) và Trợ lý AI (không phải khu WebView riêng) bị bỏ qua; dừng ở 4 khu.
+        assert_eq!(made, vec![Tab::Projects, Tab::Calendar, Tab::Meetings, Tab::Requests]);
+        // Khu đã tạo sẵn (người dùng bấm trước) tính vào trần, không tạo lại.
+        assert_eq!(next_prewarm(&order, &panel, |t| t == Tab::Projects, 4), Some(Tab::Calendar));
+        assert_eq!(next_prewarm(&order, &Panel::default(), |_| false, 4), None, "chưa có quyền khu nào");
+    }
+
+    #[test]
+    fn khu_du_an_quy_trinh_mang_noi_bo_hien_theo_quyen_va_la_khu_web() {
+        let mut panel = Panel::default();
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Requests] {
+            assert!(tab.is_tool() && tab.is_module() && tab.chat().is_none(), "{tab:?}");
+            let effect = panel.handle(PanelEvent::SelectTab(tab));
+            assert_eq!(effect.need_tool, Some(tab), "{tab:?}: cần tạo WebView khu");
+            assert!(!panel.tool_shown(&ChatView::Ready) && !panel.available(tab), "{tab:?}: chưa có quyền");
+        }
+        panel.procedures = true;
+        assert!(panel.available(Tab::Procedures) && !panel.available(Tab::Projects) && !panel.available(Tab::Social));
+        panel.handle(PanelEvent::SelectTab(Tab::Procedures));
+        assert!(panel.tool_shown(&ChatView::Ready) && !panel.tool_shown(&ChatView::Loading));
+        panel.handle(PanelEvent::SelectTab(Tab::Projects));
+        assert!(!panel.tool_shown(&ChatView::Ready), "Dự án không dùng chung cờ với Quy trình");
+        panel.projects = true;
+        panel.social = true;
+        panel.correspondence = true;
+        panel.crm = true;
+        panel.finance = true;
+        let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
+        assert_eq!((&value["panel"]["projects"], &value["panel"]["procedures"], &value["panel"]["social"], &value["panel"]["correspondence"], &value["panel"]["crm"], &value["panel"]["finance"]), (&true.into(), &true.into(), &true.into(), &true.into(), &true.into(), &true.into()));
+        for key in ["projects", "procedures", "social", "correspondence", "crm", "finance", "inventory", "maintenance"] {
+            assert!(Tab::parse(key).is_some_and(|tab| tab.is_module()), "{key}");
+        }
+        assert!(!Tab::Calendar.is_module() && !Tab::Assistant.is_module());
+        assert_eq!(*crate::panel::ALL_TABS.last().unwrap(), Tab::Assistant, "Trợ lý AI luôn cuối mặc định");
     }
 
     #[test]
@@ -511,6 +677,13 @@ mod tests {
         // Khung bé bất thường: không âm, không panic; điều hướng không quá nửa cửa sổ.
         let l = layout((0, 0), 1.0, 10, true, 0);
         assert!(l.internal.w >= 1 && l.internal.h >= 0);
+        // Thanh kéo rộng / hẹp: phần chính lùi theo; giá trị lạ về khoảng cho phép.
+        let wide = layout_with_rail((420, 640), 1.0, 0, true, 0, 110.0);
+        assert_eq!((wide.rail.w, wide.internal.x, wide.internal.w), (110, 110, 310));
+        assert_eq!(layout_with_rail((420, 640), 2.0, 0, false, 0, 10.0).rail.w, 112, "dưới tối thiểu 56 → 56 logic × 2");
+        assert_eq!(clamp_rail(Some(f64::NAN)), RAIL_LOGICAL);
+        assert_eq!(clamp_rail(Some(500.0)), RAIL_MAX_LOGICAL);
+        assert_eq!(clamp_rail(None), RAIL_LOGICAL);
         let l = layout((100, 300), 1.0, 0, true, 340);
         assert_eq!(l.rail.w, 50);
     }

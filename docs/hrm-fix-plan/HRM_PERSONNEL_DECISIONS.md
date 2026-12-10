@@ -11,6 +11,24 @@
 
 Một quyết định nhân sự (QĐ) gộp chức danh mới và thay đổi lương dưới cùng một số quyết định và một ngày hiệu lực.
 
+Quy trình lương từ đầu đến cuối (mức lương, chính sách, bảng lương, phiếu lương) và quyền liên quan: [hướng dẫn Tiền lương](../hrm-tien-luong-huong-dan.md).
+
+## Mở rộng 2026-12 (giai đoạn 1): mốc ngày, cách lưu, quá trình công tác
+
+- Migration HRM `0100`: `issue_date` (ngày ban hành), `effective_to` (hiệu lực đến, tuỳ chọn), `salary_effective_date`
+  (ngày áp dụng lương mới; NULL = bằng `effective_date`). Dữ liệu cũ để NULL, giao diện hiện "—".
+- `POST personnel-decisions` nhận thêm `mode`: `RECORD` (mặc định, như cũ: chỉ ghi lịch sử, trạng thái RECORDED) hoặc
+  `APPLY` (bản nháp DRAFT → duyệt → áp dụng đúng ngày hiệu lực bằng worker có sẵn). `APPLY` có đổi lương cần quyền xem lương.
+- Số quyết định lấy năm theo `issue_date`, chưa có thì theo `effective_date`.
+- Lương: mặc định giữ nguyên (`salaryChanged=false`). Đổi lương thì hồ sơ lương mới bắt đầu từ `salary_effective_date`
+  (không có thì ngày hiệu lực). Quyết định không tạo hay sửa hợp đồng.
+- Hết `effective_to` không tự khôi phục chức danh cũ; API trả `expired` để giao diện hiện "Đã hết hiệu lực".
+- `career-events` gồm cả quyết định APPLIED; tham số tuỳ chọn `include=pending,salary` thêm quyết định chờ hiệu lực
+  (APPROVED, APPLY_PENDING) và mốc lương (chỉ khi người xem được xem lương của người đó). Không gửi `include` thì dữ liệu
+  như cũ cho ứng dụng di động (trừ việc có thêm quyết định đã áp dụng).
+- `GET employees/:id/career-events`: `hrm.career.read`, hoặc `hrm.career.read.unit` với nhân viên thuộc cấp, hoặc chính
+  mình. Drawer nhân viên có tab "Quá trình công tác".
+
 ## Phạm vi đã làm
 - Loại QĐ: `APPOINT`, `PROMOTE`, `TRANSFER`, `CONCURRENT`, `DISMISS`, `CHANGE_MANAGER`.
 - Luồng: `DRAFT -> APPROVED -> APPLIED`. Lỗi giữa chừng chuyển `APPLY_PENDING` và thử lại được.

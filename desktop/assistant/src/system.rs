@@ -103,6 +103,12 @@ pub fn desktop_shortcut_plan(update: bool, created_before: bool, exists: bool) -
     }
 }
 
+/// Toast hết giờ popup thì Windows cất vào Trung tâm thông báo; bấm từ đó không tới được app (không có bộ kích hoạt COM) nên phải dọn đi.
+/// Chỉ dọn khi không còn toast nào đang hiện: `latest_expiry` là lúc toast MỚI NHẤT hết giờ popup. Dọn sớm hơn sẽ xoá nhầm toast vừa hiện.
+pub fn toast_history_clear_due(now_ms: u64, latest_expiry_ms: u64) -> bool {
+    now_ms + 1_000 >= latest_expiry_ms
+}
+
 /// Tên tệp shortcut ngoài Desktop.
 pub const DESKTOP_SHORTCUT: &str = "SVN ERP.lnk";
 /// Tệp đánh dấu "đã tạo shortcut Desktop" trong thư mục dữ liệu của app.
@@ -119,6 +125,15 @@ mod tests {
 
     fn win(major: u32, build: u32, display: &str) -> WindowsVersion {
         WindowsVersion { major, minor: 0, build, ubr: 0, display: display.into(), server: false }
+    }
+
+    #[test]
+    fn don_trung_tam_thong_bao_chi_khi_het_toast_dang_hien() {
+        // Toast cũ hết giờ lúc 25_000 nhưng đã có toast mới (hết giờ lúc 40_000): chưa dọn.
+        assert!(!toast_history_clear_due(25_000, 40_000));
+        // Toast mới nhất hết giờ (cho phép lệch 1 giây): dọn.
+        assert!(toast_history_clear_due(39_500, 40_000));
+        assert!(toast_history_clear_due(41_000, 40_000));
     }
 
     #[test]

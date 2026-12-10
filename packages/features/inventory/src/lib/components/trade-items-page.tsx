@@ -437,7 +437,7 @@ export function TradeItemsPage({
               <QrCode size={14} />
               In mã QR{checked.size > 0 ? ` (${checked.size})` : ''}
             </Button>
-            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" disabled={filtered.length === 0} onClick={() => exportTradeItems(filtered)}>
+            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" disabled={filtered.length === 0} onClick={() => void exportTradeItems(filtered)}>
               <Download size={14} />
               Xuất Excel
             </Button>

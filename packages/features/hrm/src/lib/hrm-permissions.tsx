@@ -151,6 +151,8 @@ export const hrmPagePermissions: Record<string, HrmAction[]> = {
   // Điều động nhân viên: trang riêng ở nhóm Quản lý, chỉ người có quyền lập lệnh điều động.
   '/secondments': ['hrm.secondment.manage'],
   '/leave': hubPagePermissions('/leave'),
+  // Tiền lương: bảng lương, mức lương nhân viên, tạm ứng và thiết lập lương (cấu hình lương không còn nằm trong Cấu hình).
+  '/payroll': hubPagePermissions('/payroll'),
   '/timekeeping': hubPagePermissions('/timekeeping'),
   '/reports': hubPagePermissions('/reports'),
   // Hệ thống

@@ -100,7 +100,10 @@ export function FormulaTab({
   onEditFormula,
   onEditOt,
   onEnd,
+  only,
 }: {
+  /** Chỉ hiện một phần: `PAYROLL` công thức lương (kèm dòng thời gian), `OT` quy định tăng ca. Mặc định hiện cả hai. */
+  only?: 'PAYROLL' | 'OT';
   versions: Version[];
   canManage: boolean;
   onNewFormula: () => void;
@@ -198,8 +201,13 @@ export function FormulaTab({
   ];
 
   return (
-    <div className="grid grid-cols-1 items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_300px]">
+    <div
+      className={
+        only === 'OT' ? 'grid grid-cols-1 items-start gap-4' : 'grid grid-cols-1 items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_300px]'
+      }
+    >
       <div className="min-w-0 space-y-4">
+        {only !== 'OT' ? (
         <SettingsSection
           icon={Calculator}
           title="Công thức lương"
@@ -222,7 +230,9 @@ export function FormulaTab({
             renderExpanded={(v) => <VersionDetails v={v} lock={editLockReason(v, versions)} />}
           />
         </SettingsSection>
+        ) : null}
 
+        {only !== 'PAYROLL' ? (
         <SettingsSection
           icon={Clock}
           tone="amber"
@@ -246,8 +256,10 @@ export function FormulaTab({
             renderExpanded={(v) => <VersionDetails v={v} lock={editLockReason(v, versions)} />}
           />
         </SettingsSection>
+        ) : null}
       </div>
 
+      {only !== 'OT' ? (
       <SettingsSection
         icon={GitBranch}
         tone="violet"
@@ -255,6 +267,7 @@ export function FormulaTab({
       >
         <PayrollVersionTimeline versions={versions} />
       </SettingsSection>
+      ) : null}
     </div>
   );
 }

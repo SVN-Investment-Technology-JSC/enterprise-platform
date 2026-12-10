@@ -61,7 +61,15 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Documents => "Tài liệu",
         Tab::Meetings => "Họp bằng link",
         Tab::Calendar => "Lịch",
-        Tab::Requests => "Đơn từ",
+        Tab::Requests => "Nhân sự",
+        Tab::Projects => "Dự án",
+        Tab::Procedures => "Quy trình",
+        Tab::Social => "Mạng nội bộ",
+        Tab::Correspondence => "Văn thư",
+        Tab::Crm => "Kinh doanh",
+        Tab::Finance => "Tài chính",
+        Tab::Inventory => "Kho & Tài sản",
+        Tab::Maintenance => "Bảo trì",
     }
 }
 
@@ -76,6 +84,14 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Meetings => "/dashboard",
         Tab::Calendar => "/calendar",
         Tab::Requests => "/modules/hrm",
+        Tab::Projects => "/modules/workspace",
+        Tab::Procedures => "/modules/procedure",
+        Tab::Social => "/modules/social",
+        Tab::Correspondence => "/modules/correspondence",
+        Tab::Crm => "/modules/crm",
+        Tab::Finance => "/modules/finance",
+        Tab::Inventory => "/modules/inventory",
+        Tab::Maintenance => "/modules/maintenance",
     }
 }
 
@@ -107,7 +123,15 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Documents => "folder",
         Tab::Meetings => "video",
         Tab::Calendar => "calendar",
-        Tab::Requests => "fileText",
+        Tab::Requests => "users",
+        Tab::Projects => "folderKanban",
+        Tab::Procedures => "workflow",
+        Tab::Social => "newspaper",
+        Tab::Correspondence => "stamp",
+        Tab::Crm => "handshake",
+        Tab::Finance => "landmark",
+        Tab::Inventory => "package",
+        Tab::Maintenance => "wrench",
     }
 }
 

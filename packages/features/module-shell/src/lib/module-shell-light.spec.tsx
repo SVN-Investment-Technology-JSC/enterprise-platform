@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentType, ReactNode } from 'react';
 import { ModuleShell } from './module-shell';
 import type { ModuleNavItem } from './module-shell.types';
@@ -9,6 +9,8 @@ import type { ModuleNavItem } from './module-shell.types';
 let mockDesktop = false;
 jest.mock('@enterprise-platform/feature-chat', () => ({
   ChatLauncher: () => <div data-testid="chat-launcher" />,
+}));
+jest.mock('@enterprise-platform/feature-chat/user-avatar', () => ({
   UserAvatar: () => null,
 }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -125,10 +127,10 @@ describe('ModuleShell light: chế độ nhúng trong khung xử lý của trợ
     mockDesktop = false;
   });
 
-  it('web thường: có thanh bên, nút chat nổi và bậc Trang chủ', () => {
+  it('web thường: có thanh bên, nút chat nổi và bậc Trang chủ', async () => {
     shell({ crumbs: ['Chi tiết'] });
     expect(screen.getByRole('navigation', { name: 'Điều hướng Thử' })).toBeTruthy();
-    expect(screen.getByTestId('chat-launcher')).toBeTruthy();
+    expect(await screen.findByTestId('chat-launcher')).toBeTruthy();
   });
 
   it('trong trợ lý: không thanh bên, không nút chat nổi, breadcrumb không có Trang chủ (về /dashboard là ra trình duyệt)', () => {
@@ -153,5 +155,24 @@ describe('ModuleShell light: chế độ nhúng trong khung xử lý của trợ
     mockDesktop = false;
     shell({ embedTabs: true });
     expect(screen.getAllByRole('tablist')).toHaveLength(1);
+  });
+
+  it('khu phân hệ của trợ lý (?tabs=1): dải tab hiện không cần prop embedTabs, và nhớ trong phiên khi đổi màn làm mất truy vấn', () => {
+    mockDesktop = true;
+    window.sessionStorage.clear();
+    window.history.pushState({}, '', '/modules/workspace?desktop=1&tabs=1');
+    shell();
+    expect(within(screen.getByRole('tablist')).getAllByRole('tab')).toHaveLength(2);
+    cleanup();
+    // Đổi màn trong module: địa chỉ không còn `tabs=1` nhưng khu vẫn cần dải tab.
+    window.history.pushState({}, '', '/modules/workspace?desktop=1');
+    shell();
+    expect(screen.getByRole('tablist')).toBeTruthy();
+    cleanup();
+    // Trang xử lý mở từ thông báo (WebView khác, chưa có `tabs=1` trong phiên): không dải tab.
+    window.sessionStorage.clear();
+    shell();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    window.history.pushState({}, '', '/');
   });
 });

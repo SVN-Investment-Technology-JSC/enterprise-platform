@@ -42,7 +42,7 @@ export const CHAT_PAGE_SIZE = 30;
 export const CHAT_MAX_PAGE_SIZE = 100;
 export const CHAT_MAX_GROUP_MEMBERS = 200;
 export const CHAT_MAX_ATTACHMENTS_PER_MESSAGE = 10;
-export const CHAT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const CHAT_MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 /** Ảnh đại diện nhóm (tải từ máy hoặc chọn từ ảnh đã gửi): PNG/JPEG/WebP/GIF, tối đa 5 MB. */
 export const CHAT_GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 /** Tin "đã nhận", "đã xem" chỉ phát tín hiệu cho nhóm nhỏ; cuộc chung toàn công ty xem lại khi mở. */

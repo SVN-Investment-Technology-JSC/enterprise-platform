@@ -10,7 +10,6 @@ import type {
 import { SearchableSelect, formatDate } from '@enterprise-platform/shared-ui';
 import { Download, FileSpreadsheet, ListFilter, Search, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
 import { describeError } from '../maintenance-messages';
 import { uniqueMembers } from '../members';
 import { isProcedureUsable, publishedProcedureOptions, selectableProcedures } from '../procedure-options';
@@ -479,7 +478,9 @@ export function MaintenanceMatrixBoard({
     today: localToday(),
   });
 
-  const downloadImportTemplate = () => {
+  // Thư viện Excel nặng, chỉ tải khi người dùng tải mẫu hoặc chọn tệp.
+  const downloadImportTemplate = async () => {
+    const XLSX = await import('xlsx');
     const today = formatDate(localToday());
     const sampleRows = [
       {
@@ -523,8 +524,9 @@ export function MaintenanceMatrixBoard({
     const file = input.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (loadEvent) => {
+    reader.onload = async (loadEvent) => {
       try {
+        const XLSX = await import('xlsx');
         const workbook = XLSX.read(loadEvent.target?.result, { type: 'array' });
         const sheetName = workbook.SheetNames[0];
         if (!sheetName) {
@@ -842,7 +844,7 @@ export function MaintenanceMatrixBoard({
                   className="flex cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm hover:bg-slate-100"
                   onClick={() => {
                     setExcelMenuOpen(false);
-                    downloadImportTemplate();
+                    void downloadImportTemplate();
                   }}
                 >
                   <Download className="size-4" /> Tải file mẫu

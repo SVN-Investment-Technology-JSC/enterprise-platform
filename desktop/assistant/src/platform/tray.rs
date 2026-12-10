@@ -155,6 +155,9 @@ struct App {
     proxy: EventLoopProxy<UserEvent>,
     icon_path: Option<std::path::PathBuf>,
     tray: Option<TrayIcon>,
+    /// Lần thử dựng lại biểu tượng khay kế tiếp (lúc đăng nhập Explorer có thể chưa sẵn sàng) và số lần đã thử.
+    tray_retry_at: Option<Instant>,
+    tray_attempts: u32,
     tray_menu: Menu,
     tray_menus: TrayMenus,
     bubble_menus: BubbleMenus,
@@ -165,6 +168,8 @@ struct App {
     runtime: RuntimeState,
     dot: bool,
     was_linked: bool,
+    /// Icon phân hệ của web cho thanh điều hướng (đã lọc, `brand_icons::clean`); gửi kèm ảnh chụp trạng thái cho trang nội bộ.
+    brand_icons: Option<serde_json::Value>,
     /// Quyết định rung biểu tượng khi số chưa đọc tăng.
     shake: ShakeGate,
     last_quiet_seq: u64,
@@ -173,6 +178,8 @@ struct App {
     chat_error: Option<String>,
     /// Hẹn giờ: lưu cỡ khung sau khi kéo đổi cỡ; kiểm khung nằm trong màn hình sau khi kéo đi.
     save_size_at: Option<Instant>,
+    /// Hẹn giờ tạo sẵn khu tiếp theo (`prewarm_step`).
+    prewarm_at: Option<Instant>,
     keep_visible_at: Option<Instant>,
     /// Đang tự đặt chỗ/cỡ khung (bỏ qua sự kiện Resized/Moved do chính app gây ra).
     placing: bool,
@@ -219,7 +226,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance => DragPeer::Chat,
     }
 }
 
@@ -233,6 +240,17 @@ struct PanelAnim {
 
 /// Khoảng giữa hai khung hình của hiệu ứng (~60 hình/giây; bộ hẹn giờ của Windows có thể thưa hơn, hiệu ứng tính theo thời gian thật).
 const ANIM_FRAME: Duration = Duration::from_millis(15);
+/// Tạo sẵn các khu (Lịch, Họp, Dự án...) ở nền để bấm vào là hiện ngay thay vì chờ tạo WebView + nạp trang: lần đầu sau khi khung đăng nhập xong chờ chừng này,
+/// rồi mỗi khu cách nhau (khung đang ẩn vào khay: nhanh; khung đang hiện: thưa hơn để không giật lúc người dùng thao tác).
+const PREWARM_FIRST: Duration = Duration::from_secs(3);
+const PREWARM_HIDDEN_GAP: Duration = Duration::from_secs(2);
+const PREWARM_VISIBLE_GAP: Duration = Duration::from_secs(8);
+/// Tối đa số khu tạo sẵn (theo thứ tự thanh điều hướng của người dùng, khu hay dùng ở trên): mỗi khu thêm một tiến trình vẽ chừng 60–120 MB, nên không tạo hết;
+/// khu còn lại tạo khi bấm lần đầu như cũ.
+const PREWARM_MAX: usize = 4;
+/// Thử dựng lại biểu tượng khay khi lần đầu lỗi: cách nhau bấy nhiêu, tối đa bấy nhiêu lần (khoảng 1 phút).
+const TRAY_RETRY_GAP: Duration = Duration::from_secs(3);
+const TRAY_RETRY_MAX: u32 = 20;
 
 impl App {
     fn snapshot(&self) -> Snapshot {
@@ -316,10 +334,14 @@ impl App {
         self.panel.modal = snapshot.switch_request.is_some();
         let view = self.chat_view(&snapshot);
         if let Some(window) = &self.panel_window {
+            window.set_rail_logical(snapshot.rail_width);
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
                 let maximized = window.mode() == WindowMode::Maximized;
-                let payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
+                let mut payload = ui_payload(value, &self.panel, maximized, &view, window.case_ready(), APP_VERSION);
+                if let (Some(icons), Some(object)) = (&self.brand_icons, payload.as_object_mut()) {
+                    object.insert("brandIcons".into(), icons.clone());
+                }
                 let json = payload.to_string();
                 window.push(&json);
             }
@@ -971,7 +993,16 @@ impl App {
                     Tab::Meetings if self.panel.meetings => Some(erp_assistant::workwin::MEETINGS_PAGE),
                     // Lịch / Đơn từ: khoá cửa sổ là đường dẫn trang web nhúng (cửa sổ riêng nạp thẳng trang đó).
                     Tab::Calendar if self.panel.calendar => Some(erp_assistant::chat::CALENDAR_PAGE),
-                    Tab::Requests if self.panel.requests => Some(erp_assistant::chat::REQUESTS_PAGE),
+                    Tab::Requests if self.panel.requests => erp_assistant::chat::module_page(tab),
+                    // Dự án / Quy trình / Mạng nội bộ / Văn thư: cả phân hệ web nhúng (có dải tab chuyển màn) trong cửa sổ riêng.
+                    Tab::Projects if self.panel.projects => erp_assistant::chat::module_page(tab),
+                    Tab::Procedures if self.panel.procedures => erp_assistant::chat::module_page(tab),
+                    Tab::Social if self.panel.social => erp_assistant::chat::module_page(tab),
+                    Tab::Correspondence if self.panel.correspondence => erp_assistant::chat::module_page(tab),
+                    Tab::Crm if self.panel.crm => erp_assistant::chat::module_page(tab),
+                    Tab::Finance if self.panel.finance => erp_assistant::chat::module_page(tab),
+                    Tab::Inventory if self.panel.inventory => erp_assistant::chat::module_page(tab),
+                    Tab::Maintenance if self.panel.maintenance => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1021,6 +1052,18 @@ impl App {
             UiCommand::SetWorkWindowsForTab(tab, value) => self.core.send(Command::SetWorkWindowsForTab(tab, value)),
             UiCommand::SetNav { order, hidden } => self.core.send(Command::SetNav { order, hidden }),
             UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
+            // Kéo mép phải thanh điều hướng: dàn lại khung ngay theo bề rộng mới; thả chuột thì lưu cài đặt.
+            UiCommand::RailWidth { width, commit } => {
+                let view = self.chat_view(&self.snapshot());
+                if let Some(window) = &self.panel_window {
+                    if window.set_rail_logical(f64::from(width)) {
+                        window.relayout(&self.panel, &view);
+                    }
+                }
+                if commit {
+                    self.core.send(Command::SetRailWidth(f64::from(width)));
+                }
+            }
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
             UiCommand::Search(category, query) => self.core.send(Command::Search(category, query)),
             // Bấm phải một mục ở thanh điều hướng: menu chuột phải (Mở, Mở trên trình duyệt, Đánh dấu đã đọc).
@@ -1091,7 +1134,7 @@ impl App {
         match request {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 // Lịch / Đơn từ là trang web: hết phiên thì cùng đường xin phiên mới của khung chat (xong thì nạp lại hai trang, `reload_web_tools`).
-                Some(BridgeMessage::SessionExpired) if matches!(kind, Remote::Calendar | Remote::Requests) => self.on_tool_session_expired(),
+                Some(BridgeMessage::SessionExpired) if kind.is_web_tool() => self.on_tool_session_expired(),
                 Some(BridgeMessage::Meeting { code }) => self.open_meeting(target, &code),
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
                 // Kéo một tệp Kho NAS ra khỏi Explorer: chuyển cho chat, họp, chat công việc để thả vào ô soạn.
@@ -1112,7 +1155,7 @@ impl App {
             RemoteRequest::External(url) => self.open_external(url),
             RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
             RemoteRequest::SessionExpired => {
-                if matches!(kind, Remote::Calendar | Remote::Requests) {
+                if kind.is_web_tool() {
                     self.on_tool_session_expired();
                 }
             }
@@ -1141,7 +1184,7 @@ impl App {
             self.on_work_remote(target, kind, serial, request);
             return;
         }
-        if matches!(kind, Remote::Docs | Remote::Meet | Remote::Calendar | Remote::Requests) {
+        if matches!(kind, Remote::Docs | Remote::Meet) || kind.is_web_tool() {
             self.on_tool_remote(target, kind, request);
             return;
         }
@@ -1176,6 +1219,8 @@ impl App {
                             self.reload_waiting_meeting();
                             self.reload_waiting_works();
                             self.push_work_windows();
+                            // Khung đã đăng nhập xong: tạo sẵn các khu ở nền (khu theo quyền do script chèn báo sau đó, nên mỗi bước kiểm lại).
+                            self.prewarm_at = Some(Instant::now() + PREWARM_FIRST);
                         }
                     }
                     // Trang chat báo tenant có phân hệ Trợ lý hay không: hiện/ẩn tab Trợ lý AI (mất quyền khi đang ở tab đó thì về Chat nội bộ).
@@ -1216,6 +1261,33 @@ impl App {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
                         self.refresh();
+                        return;
+                    }
+                    // Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư: người này có phân hệ hay không (mất quyền khi đang ở khu đó thì về Chat nội bộ).
+                    BridgeMessage::Module { tab, available } => {
+                        let (tab, available) = (*tab, *available);
+                        match tab {
+                            Tab::Projects => self.panel.projects = available,
+                            Tab::Procedures => self.panel.procedures = available,
+                            Tab::Correspondence => self.panel.correspondence = available,
+                            Tab::Crm => self.panel.crm = available,
+                            Tab::Finance => self.panel.finance = available,
+                            Tab::Inventory => self.panel.inventory = available,
+                            Tab::Maintenance => self.panel.maintenance = available,
+                            _ => self.panel.social = available,
+                        }
+                        if !available && self.panel.tab == tab {
+                            self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
+                        }
+                        self.refresh();
+                        return;
+                    }
+                    // Icon phân hệ của web (đã lọc): đổi thì vẽ lại thanh điều hướng.
+                    BridgeMessage::BrandIcons(icons) => {
+                        if self.brand_icons.as_ref() != Some(icons) {
+                            self.brand_icons = Some(icons.clone());
+                            self.refresh();
+                        }
                         return;
                     }
                     BridgeMessage::Requests { available } => {
@@ -1340,17 +1412,69 @@ impl App {
         }
     }
 
+    /// Dựng biểu tượng khay. Lỗi (Explorer chưa sẵn sàng lúc đăng nhập, phiên từ xa...) KHÔNG làm app thoát: ghi nhật ký rồi thử lại sau
+    /// `TRAY_RETRY_GAP`, tối đa `TRAY_RETRY_MAX` lần; biểu tượng nổi và thông báo vẫn chạy trong lúc đó.
+    fn create_tray(&mut self) {
+        self.tray_retry_at = None;
+        self.tray_attempts += 1;
+        let built = TrayIconBuilder::new()
+            .with_menu(Box::new(self.tray_menu.clone()))
+            .with_menu_on_left_click(false)
+            .with_tooltip("SVN ERP · trợ lý")
+            .with_icon(tray_icon_image(false))
+            .build();
+        match built {
+            Ok(tray) => {
+                if self.tray_attempts > 1 {
+                    log::info(&format!("khay: dựng được biểu tượng ở lần thử {}", self.tray_attempts));
+                }
+                self.tray = Some(tray);
+                self.dot = false;
+            }
+            Err(error) => {
+                log::warn(&format!("khay: không dựng được biểu tượng (lần {}): {error}", self.tray_attempts));
+                if self.tray_attempts < TRAY_RETRY_MAX {
+                    self.tray_retry_at = Some(Instant::now() + TRAY_RETRY_GAP);
+                }
+            }
+        }
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
         if self.anim.is_some() {
             return Some(Instant::now() + ANIM_FRAME);
         }
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
-        [self.save_size_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
+        [self.tray_retry_at, self.save_size_at, self.prewarm_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at)].into_iter().flatten().min()
+    }
+
+    /// Tạo sẵn MỘT khu (WebView + nạp trang, ở nền, không hiện) rồi hẹn bước kế. Chỉ các khu người dùng CÓ (đã được báo quyền), theo thứ tự thanh điều hướng, tối đa
+    /// `PREWARM_MAX` khu đã tạo. Chưa liên kết / chưa có WebView2 / khung chat chưa sẵn sàng thì thôi (lần sẵn sàng sau sẽ hẹn lại).
+    fn prewarm_step(&mut self) {
+        self.prewarm_at = None;
+        if !self.core.is_linked() || !matches!(self.runtime, erp_assistant::system::RuntimeState::Ready(_)) {
+            return;
+        }
+        let snapshot = self.snapshot();
+        let order: Vec<Tab> = snapshot.nav_order.iter().filter_map(|key| Tab::parse(key)).collect();
+        let visible = self.panel_window.as_ref().is_some_and(|w| w.is_visible());
+        let Some(window) = self.panel_window.as_mut() else { return };
+        let Some(tab) = erp_assistant::panel::next_prewarm(&order, &self.panel, |tab| window.has_tool(tab), PREWARM_MAX) else { return };
+        if window.ensure_tool(tab) {
+            log::info(&format!("khung: tạo sẵn khu {tab:?} ở nền"));
+            // Khu vừa tạo không phải khu đang chọn thì phải ẩn ngay (dàn lại), kẻo chồng lên khu đang xem.
+            self.refresh();
+        }
+        let gap = if visible { PREWARM_VISIBLE_GAP } else { PREWARM_HIDDEN_GAP };
+        self.prewarm_at = Some(Instant::now() + gap);
     }
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         self.step_anim();
+        if self.tray_retry_at.is_some_and(|at| at <= Instant::now()) {
+            self.create_tray();
+        }
         self.layout_timers();
         self.meeting_timers();
         self.work_timers();
@@ -1362,6 +1486,9 @@ impl App {
         let now = Instant::now();
         if self.save_size_at.is_some_and(|at| at <= now) {
             self.flush_size();
+        }
+        if self.prewarm_at.is_some_and(|at| at <= now) {
+            self.prewarm_step();
         }
         if self.keep_visible_at.is_some_and(|at| at <= now) {
             self.keep_visible_at = None;
@@ -1606,6 +1733,8 @@ pub fn run() {
         proxy: proxy.clone(),
         icon_path,
         tray: None,
+        tray_retry_at: None,
+        tray_attempts: 0,
         tray_menu,
         tray_menus,
         bubble_menus,
@@ -1616,11 +1745,13 @@ pub fn run() {
         runtime: runtime_state,
         dot: false,
         was_linked: true,
+        brand_icons: None,
         shake: ShakeGate::default(),
         last_quiet_seq: 0,
         chat_focused: false,
         chat_error: None,
         save_size_at: None,
+        prewarm_at: None,
         keep_visible_at: None,
         placing: false,
         expected_size: None,
@@ -1656,15 +1787,7 @@ pub fn run() {
         };
         match event {
             Event::NewEvents(StartCause::Init) => {
-                state.tray = Some(
-                    TrayIconBuilder::new()
-                        .with_menu(Box::new(state.tray_menu.clone()))
-                        .with_menu_on_left_click(false)
-                        .with_tooltip("SVN ERP · trợ lý")
-                        .with_icon(tray_icon_image(false))
-                        .build()
-                        .expect("không dựng được biểu tượng khay"),
-                );
+                state.create_tray();
                 state.create_bubble();
                 state.hook = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
                 if matches!(state.runtime, RuntimeState::Missing(_)) {

@@ -36,25 +36,28 @@ import {
   loadLabelSettings,
 } from './workspace-api';
 import { applyLabelSettings } from './workspace-labels';
-import { DocumentPanel } from './components/document-panel';
 import { MyWorkView } from './components/my-work-view';
 import { QuickSearch, type QuickSearchTarget } from './components/quick-search';
-import { ReportsHub } from './components/reports-hub';
-import { ProjectGroupSettings } from './components/project-group-settings';
-import { ProjectReportGroupSettings } from './components/project-report-group-settings';
-import { ProjectCodeSettings } from './components/project-code-settings';
-import { CustomReportSettings } from './components/custom-report-settings';
-import { ReportCenterSettings } from './components/report-center/report-center-settings';
-import { LabelSettings } from './components/label-settings';
-import { GeneralSettings } from './components/general-settings';
-import { ProjectRoleSettings } from './components/project-role-settings';
-import { TagSettings } from './components/tag-settings';
-import { ProjectsView } from './components/projects-view';
-import { ProjectsListView } from './components/projects-list-view';
 import { QUICK_PROJECT_PARAM } from './components/use-quick-project';
-import { CustomersView } from './components/customers-view';
-import { StandaloneTasksView } from './components/standalone-tasks-view';
 import styles from './workspace.module.scss';
+import { lazyView } from './lazy-view';
+
+// Màn hình chỉ tải khi được mở lần đầu (cách dùng không đổi so với import tĩnh).
+const DocumentPanel = lazyView(() => import('./components/document-panel'), 'DocumentPanel');
+const ReportsHub = lazyView(() => import('./components/reports-hub'), 'ReportsHub');
+const ProjectGroupSettings = lazyView(() => import('./components/project-group-settings'), 'ProjectGroupSettings');
+const ProjectReportGroupSettings = lazyView(() => import('./components/project-report-group-settings'), 'ProjectReportGroupSettings');
+const ProjectCodeSettings = lazyView(() => import('./components/project-code-settings'), 'ProjectCodeSettings');
+const CustomReportSettings = lazyView(() => import('./components/custom-report-settings'), 'CustomReportSettings');
+const ReportCenterSettings = lazyView(() => import('./components/report-center/report-center-settings'), 'ReportCenterSettings');
+const LabelSettings = lazyView(() => import('./components/label-settings'), 'LabelSettings');
+const GeneralSettings = lazyView(() => import('./components/general-settings'), 'GeneralSettings');
+const ProjectRoleSettings = lazyView(() => import('./components/project-role-settings'), 'ProjectRoleSettings');
+const TagSettings = lazyView(() => import('./components/tag-settings'), 'TagSettings');
+const ProjectsView = lazyView(() => import('./components/projects-view'), 'ProjectsView');
+const ProjectsListView = lazyView(() => import('./components/projects-list-view'), 'ProjectsListView');
+const CustomersView = lazyView(() => import('./components/customers-view'), 'CustomersView');
+const StandaloneTasksView = lazyView(() => import('./components/standalone-tasks-view'), 'StandaloneTasksView');
 
 /**
  * Bốn khu vực của module.

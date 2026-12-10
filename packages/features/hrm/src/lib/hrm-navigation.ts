@@ -11,8 +11,10 @@ import {
   Sliders,
   UserCircle,
   Users,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
+import type { HrmAction } from '@enterprise-platform/contracts-identity';
 
 export interface NavItem {
   id: string;
@@ -56,6 +58,7 @@ export const hrmNavigationSections: NavSection[] = [
       { id: 'secondments', label: 'Điều động', icon: ArrowRightLeft, href: '/secondments' },
       { id: 'timekeeping', label: 'Bảng công', icon: CalendarClock, href: '/timekeeping' },
       { id: 'leave', label: 'Phép năm', icon: CalendarDays, href: '/leave' },
+      { id: 'payroll', label: 'Tiền lương', icon: Wallet, href: '/payroll' },
       { id: 'reports', label: 'Báo cáo', icon: FileBarChart, href: '/reports' },
     ],
   },
@@ -148,25 +151,36 @@ export function resolveTimeSettingsTab(
 }
 
 /**
- * Tab của trang Lương (/payroll/settings). Tab hiển thị khi người dùng có BẤT KỲ quyền nào trong
- * `permissions`; tab mặc định là tab đầu tiên được phép.
+ * Các mục của tab Tiền lương → Thiết lập (cấu hình một lần, ít khi sửa). Mục hiện khi có BẤT KỲ quyền trong `permissions`.
+ * Mục "Nâng cao" (công thức tự gõ, tham số riêng từng người) luôn thu gọn khi mở trang.
  */
-export const PAYROLL_SETTINGS_TABS = [
-  { id: 'formula', label: 'Công thức', permissions: ['hrm.payroll.configure'] },
-  { id: 'employee-params', label: 'Tham số nhân viên', permissions: ['hrm.payroll.configure'] },
-  { id: 'grades', label: 'Ngạch và bậc', permissions: ['hrm.salary.read', 'hrm.salary.manage'] },
-  { id: 'profiles', label: 'Hồ sơ lương', permissions: ['hrm.salary.read', 'hrm.salary.manage'] },
+export const PAYROLL_SETUP_SECTIONS = [
+  { id: 'grades', label: 'Ngạch bậc lương', permissions: ['hrm.salary.read'] },
   { id: 'trip-allowance', label: 'Công tác phí', permissions: ['hrm.payroll.configure'] },
-  { id: 'sod', label: 'Tách nhiệm vụ', permissions: ['hrm.payroll.configure'] },
-] as const;
+  { id: 'overtime', label: 'Hệ số tăng ca', permissions: ['hrm.payroll.configure'] },
+  { id: 'sod', label: 'Duyệt và tách nhiệm vụ tính, duyệt, chốt, phát hành', permissions: ['hrm.payroll.configure'] },
+  { id: 'advanced', label: 'Nâng cao: công thức lương và tham số riêng', permissions: ['hrm.payroll.configure'] },
+] as const satisfies readonly { id: string; label: string; permissions: readonly HrmAction[] }[];
 
-export type PayrollSettingsTabId = (typeof PAYROLL_SETTINGS_TABS)[number]['id'];
+export type PayrollSetupSectionId = (typeof PAYROLL_SETUP_SECTIONS)[number]['id'];
 
-export function resolvePayrollSettingsTab(
-  tab: string | null,
-  allowed: readonly string[],
-) {
-  return tab && allowed.includes(tab) ? tab : allowed[0] || '';
+/** Tab cũ của "Cấu hình → Lương" (gồm id cũ hơn `policies`, `inputs`) → mục tương ứng ở Tiền lương → Thiết lập. */
+const LEGACY_PAYROLL_SETTINGS_SECTIONS: Record<string, PayrollSetupSectionId> = {
+  formula: 'advanced',
+  policies: 'advanced',
+  'employee-params': 'advanced',
+  inputs: 'advanced',
+  grades: 'grades',
+  'trip-allowance': 'trip-allowance',
+  sod: 'sod',
+};
+
+/**
+ * Đích chuyển hướng của liên kết cũ `/settings?view=payroll&tab=<tab>` và `/payroll/settings?tab=<tab>`: lương đã gom về mục
+ * Tiền lương. Tab "Hồ sơ lương" sang Mức lương nhân viên, các tab cấu hình sang Thiết lập (mở đúng mục).
+ */
+export function legacyPayrollSettingsPath(tab?: string | null): string {
+  if (tab === 'profiles') return '/payroll?view=salaries';
+  const section = tab ? LEGACY_PAYROLL_SETTINGS_SECTIONS[tab] : undefined;
+  return section ? `/payroll?view=setup&section=${section}` : '/payroll?view=setup';
 }
-
-

@@ -42,10 +42,10 @@ describe('forwardWorkMessage (chuyển tiếp chat công việc sang chat nội 
     expect(send).toHaveBeenCalledWith('c2', { body: 'Xem giúp', attachmentIds: ['att-d1.pdf', 'att-d2.pdf'] });
   });
 
-  it('tin chỉ có tệp thì gửi không chữ; tệp đã xoá hoặc quá 25 MB bị bỏ qua và báo tên', async () => {
+  it('tin chỉ có tệp thì gửi không chữ; tệp đã xoá hoặc quá 100 MB bị bỏ qua và báo tên', async () => {
     info.mockImplementation(async (id: string) => {
       if (id === 'gone') return doc(id, { unavailable: true, fileName: 'Đã xoá.pdf' });
-      if (id === 'big') return doc(id, { sizeBytes: 26 * 1024 * 1024, fileName: 'Lớn.zip' });
+      if (id === 'big') return doc(id, { sizeBytes: 101 * 1024 * 1024, fileName: 'Lớn.zip' });
       return doc(id);
     });
     const result = await forwardWorkMessage({ body: '', documentIds: ['ok', 'gone', 'big'], fallbackBody: 'fb', conversationIds: ['c1'] });
@@ -83,10 +83,10 @@ describe('fetchWorkDocumentFile (tài liệu kéo thả vào ô soạn chat nộ
     expect(result.name).toBe('Báo cáo Q1.pdf');
   });
 
-  it('đã xoá, mất quyền, quá 25 MB hoặc tải lỗi: không có tệp nhưng vẫn trả tên để báo', async () => {
+  it('đã xoá, mất quyền, quá 100 MB hoặc tải lỗi: không có tệp nhưng vẫn trả tên để báo', async () => {
     info.mockResolvedValue(doc('x', { unavailable: true, fileName: 'Đã xoá.pdf' }));
     expect(await fetchWorkDocumentFile('x')).toEqual({ file: null, name: 'Đã xoá.pdf' });
-    info.mockResolvedValue(doc('big', { sizeBytes: 26 * 1024 * 1024, fileName: 'Lớn.zip' }));
+    info.mockResolvedValue(doc('big', { sizeBytes: 101 * 1024 * 1024, fileName: 'Lớn.zip' }));
     expect(await fetchWorkDocumentFile('big')).toEqual({ file: null, name: 'Lớn.zip' });
     info.mockResolvedValue(doc('err', { fileName: 'Lỗi.pdf' }));
     fetchMock.mockRejectedValue(new Error('mất mạng'));

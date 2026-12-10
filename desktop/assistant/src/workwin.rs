@@ -58,6 +58,19 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
     if let Some(titles) = tool_page_titles(path) {
         return titles;
     }
+    if let Some(tab) = crate::chat::module_tab_of_page(path) {
+        return match tab {
+            crate::panel::Tab::Projects => ("Dự án", "Dự án & Công việc"),
+            crate::panel::Tab::Procedures => ("Quy trình", "Hồ sơ & Quy trình"),
+            crate::panel::Tab::Correspondence => ("Văn thư", "Công văn đến & đi"),
+            crate::panel::Tab::Crm => ("Kinh doanh", "Khách hàng & Bán hàng"),
+            crate::panel::Tab::Inventory => ("Kho & Tài sản", "Tồn kho, tài sản & cấp phát"),
+            crate::panel::Tab::Maintenance => ("Bảo trì", "Kế hoạch & lịch sử bảo trì"),
+            crate::panel::Tab::Finance => ("Tài chính", "Phiếu thu, phiếu chi & báo cáo"),
+            crate::panel::Tab::Requests => ("Nhân sự", "Nhân sự & Công"),
+            _ => ("Mạng nội bộ", "Bảng tin & Nhóm"),
+        };
+    }
     if work_id_of_path(path).is_some() {
         return ("Công việc", "Chi tiết công việc");
     }

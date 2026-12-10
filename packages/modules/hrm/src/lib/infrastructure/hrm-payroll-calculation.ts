@@ -7,6 +7,15 @@ import {
 } from '../domain/payroll-formula.js';
 import { displayDate, isoDate, resolvePolicy } from './hrm-time.js';
 import { dayCapacityUnits, resolveStandardWork, standardWorkSetting } from '../domain/standard-workdays.js';
+import { PAYROLL_TIMESHEET_INPUT_NAMES, payrollTimesheetInputs } from '../domain/payroll-timesheet-facts.js';
+import { loadPayrollTimesheetFactsBatch } from './hrm-payroll-timesheet-facts.js';
+import { payrollSettledDeductionStatus } from '../domain/payroll-run-workflow.js';
+import {
+  calculatePolicyEmployee,
+  loadPolicyPayrollContext,
+  PAY_POLICY_CALCULATION_VERSION,
+  payrollPolicyModeEnabled,
+} from './hrm-payroll-policy-calculation.js';
 
 const vnd = (n: number) =>
   `${new Intl.NumberFormat('vi-VN').format(Math.round(n))} VND`;
@@ -64,6 +73,8 @@ export const payrollSystemInputs = [
   'MANUAL_DEDUCTIONS',
   'REGISTERED_DEPENDENT_COUNT',
   'TRIP_ALLOWANCE_AMOUNT',
+  // GĐ4: số liệu từ bảng công đã khoá (ngày nghỉ theo nhóm tính lương, lần đi muộn/về sớm...); chỉ thêm biến.
+  ...PAYROLL_TIMESHEET_INPUT_NAMES,
 ];
 
 /**
@@ -120,10 +131,13 @@ export async function calculatePayroll(
   );
   const run = result.rows[0];
   if (!run) throw new NotFoundException('Không tìm thấy lần tính lương');
-  if (['FINALIZED', 'APPROVED', 'CANCELLED'].includes(run.status))
+  if (['FINALIZED', 'APPROVED', 'IN_REVIEW', 'CANCELLED'].includes(run.status))
     throw new BadRequestException(
-      'Lần lương đã duyệt/chốt không được tính lại',
+      'Lần lương đang chờ duyệt, đã duyệt hoặc đã chốt không được tính lại',
     );
+  // Lần điều chỉnh sau chốt: tạm ứng/thu hồi phép đã trừ ở bản chốt được tính lại y như cũ để chênh lệch không hoàn
+  // lại hay trừ lần hai; lịch mới chưa trừ (SCHEDULED) để cho kỳ sau. Đường chính sách dùng cùng quy tắc.
+  const settledStatus = payrollSettledDeductionStatus(run.run_kind);
   if (run.timesheet_status !== 'LOCKED')
     throw new BadRequestException('Cần bảng công đã khóa');
   const from = isoDate(run.from_date),
@@ -152,10 +166,44 @@ export async function calculatePayroll(
     ).rows[0]?.standard ?? 0,
   );
   const overtimeSnapshot = readOvertimeCompSnapshot(run.overtime_snapshot);
+  // Số liệu công đã khoá (biến GĐ4), đọc một lượt cho cả lần tính.
+  const timesheetFacts = await loadPayrollTimesheetFactsBatch(
+    db,
+    tenant,
+    run.timesheet_period_id,
+    employees.rows.map((e) => e.employee_id),
+  );
+  // Tenant có phân công chính sách lương ACTIVE: mọi nhân viên tính theo chính sách; không thì công thức cũ.
+  const policyContext = (await payrollPolicyModeEnabled(db, tenant))
+    ? await loadPolicyPayrollContext(db, tenant, {
+        timesheetPeriodId: run.timesheet_period_id,
+        from,
+        to,
+        employeeIds: employees.rows.map((e) => e.employee_id),
+        facts: timesheetFacts,
+        periodStandardMinutes: periodStandard,
+      })
+    : null;
   const employeeErrors: { employee: string; message: string }[] = [];
   for (const employee of employees.rows) {
     const employeeId = employee.employee_id;
     try {
+    if (policyContext) {
+      await calculatePolicyEmployee(
+        db,
+        policyContext,
+        {
+          id: runId,
+          payroll_period_id: run.payroll_period_id,
+          timesheet_period_id: run.timesheet_period_id,
+          run_kind: run.run_kind ?? null,
+        },
+        employee,
+        overtimeSnapshot,
+        negativePayrollMessage,
+      );
+      continue;
+    }
     const policy = await resolvePolicy(db, tenant, 'PAYROLL', from, employeeId),
       endPolicy = await resolvePolicy(db, tenant, 'PAYROLL', to, employeeId);
     if (!policy && !endPolicy)
@@ -248,8 +296,8 @@ export async function calculatePayroll(
         standardMinutes;
     }
     const advances = await db.query(
-      `SELECT COALESCE(sum(d.scheduled_amount),0) AS due FROM hrm_schema.salary_advance_deductions d JOIN hrm_schema.salary_advance_requests a ON a.id=d.advance_request_id AND a.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.payroll_period_id=$2 AND a.employee_id=$3 AND d.status='SCHEDULED'`,
-      [tenant, run.payroll_period_id, employeeId],
+      `SELECT COALESCE(sum(d.scheduled_amount),0) AS due FROM hrm_schema.salary_advance_deductions d JOIN hrm_schema.salary_advance_requests a ON a.id=d.advance_request_id AND a.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.payroll_period_id=$2 AND a.employee_id=$3 AND d.status=$4`,
+      [tenant, run.payroll_period_id, employeeId, settledStatus],
     );
     const manual = await db.query(
       `SELECT item_type,amount FROM hrm_schema.payroll_items WHERE tenant_id=$1 AND payroll_run_id=$2 AND employee_id=$3 AND source_type='MANUAL_ADJUSTMENT'`,
@@ -257,8 +305,8 @@ export async function calculatePayroll(
     );
     // Thu hồi phép dùng vượt khi nghỉ việc: cộng vào khấu trừ khác của kỳ.
     const leaveRecoveries = await db.query(
-      `SELECT id,excess_days,recovery_amount FROM hrm_schema.leave_settlements WHERE tenant_id=$1 AND payroll_period_id=$2 AND employee_id=$3 AND status='SCHEDULED' ORDER BY id`,
-      [tenant, run.payroll_period_id, employeeId],
+      `SELECT id,excess_days,recovery_amount FROM hrm_schema.leave_settlements WHERE tenant_id=$1 AND payroll_period_id=$2 AND employee_id=$3 AND status=$4 ORDER BY id`,
+      [tenant, run.payroll_period_id, employeeId, settledStatus],
     );
     const leaveRecoveryDue =
       Math.round(
@@ -341,6 +389,7 @@ export async function calculatePayroll(
         manual.rows
           .filter((r) => deductions.includes(r.item_type))
           .reduce((n, r) => n + Number(r.amount), 0) + leaveRecoveryDue,
+      ...payrollTimesheetInputs(timesheetFacts.get(employeeId)!.totals),
     };
     let calculated: ReturnType<typeof evaluatePayroll>;
     try {
@@ -461,8 +510,8 @@ export async function calculatePayroll(
   if (employeeErrors.length) throw aggregatedError(employeeErrors);
   const fingerprint = await timesheetFingerprint(db, tenant, run.timesheet_period_id);
   const updated = await db.query(
-    `UPDATE hrm_schema.payroll_runs SET status='CALCULATED',calculation_version='HRM_FORMULA_V1',calculated_at=now(),timesheet_fingerprint=$3,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
-    [tenant, runId, fingerprint],
+    `UPDATE hrm_schema.payroll_runs SET status='CALCULATED',calculation_version=$4,calculated_at=now(),timesheet_fingerprint=$3,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+    [tenant, runId, fingerprint, policyContext ? PAY_POLICY_CALCULATION_VERSION : 'HRM_FORMULA_V1'],
   );
   return updated.rows[0];
 }

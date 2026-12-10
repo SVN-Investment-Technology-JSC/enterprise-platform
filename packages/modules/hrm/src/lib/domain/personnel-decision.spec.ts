@@ -1,10 +1,13 @@
 import {
   type DecisionShape,
+  decisionNumberYear,
   decisionShapeErrors,
   isAssigningType,
+  isDecisionDue,
   needsCoreAction,
   nextDecisionNumber,
   replacesPrimaryPosition,
+  salaryStartDate,
 } from './personnel-decision.js';
 
 const base: DecisionShape = {
@@ -95,5 +98,44 @@ describe('personnel-decision: số quyết định', () => {
         'QD-TAY-5',
       ]),
     ).toBe('QDNS-2026-0010');
+  });
+});
+
+describe('personnel-decision: các mốc ngày (ban hành, hiệu lực từ/đến, áp dụng lương)', () => {
+  const dated: DecisionShape = { ...base, effectiveDate: '2026-12-16' };
+
+  it('hiệu lực đến không được trước hiệu lực từ; bằng hoặc sau thì hợp lệ', () => {
+    expect(decisionShapeErrors({ ...dated, effectiveTo: '2026-12-15' })).toEqual([
+      'Ngày hiệu lực đến không được trước ngày hiệu lực.',
+    ]);
+    expect(decisionShapeErrors({ ...dated, effectiveTo: '2026-12-16' })).toEqual([]);
+    expect(decisionShapeErrors({ ...dated, effectiveTo: null })).toEqual([]);
+  });
+
+  it('ngày áp dụng lương chỉ dùng khi đổi lương và không trước hiệu lực từ', () => {
+    expect(decisionShapeErrors({ ...dated, salaryEffectiveDate: '2027-01-01' })).toEqual([
+      'Ngày áp dụng lương chỉ dùng khi có thay đổi lương.',
+    ]);
+    const salary = { ...dated, salaryChanged: true, toBaseSalary: 20_000_000, toSalaryType: 'GROSS' as const };
+    expect(decisionShapeErrors({ ...salary, salaryEffectiveDate: '2026-12-01' })).toEqual([
+      'Ngày áp dụng lương mới không được trước ngày hiệu lực.',
+    ]);
+    expect(decisionShapeErrors({ ...salary, salaryEffectiveDate: '2027-01-01' })).toEqual([]);
+  });
+
+  it('lương mới bắt đầu từ ngày áp dụng lương, không có thì từ ngày hiệu lực', () => {
+    expect(salaryStartDate({ effectiveDate: '2026-12-16' })).toBe('2026-12-16');
+    expect(salaryStartDate({ effectiveDate: '2026-12-16', salaryEffectiveDate: null })).toBe('2026-12-16');
+    expect(salaryStartDate({ effectiveDate: '2026-12-16', salaryEffectiveDate: '2027-01-01' })).toBe('2027-01-01');
+  });
+
+  it('số quyết định cấp theo năm ban hành, chưa có ngày ban hành thì theo năm hiệu lực', () => {
+    expect(decisionNumberYear({ effectiveDate: '2027-01-05', issueDate: '2026-12-20' })).toBe(2026);
+    expect(decisionNumberYear({ effectiveDate: '2027-01-05', issueDate: null })).toBe(2027);
+  });
+
+  it('quyết định hẹn ngày chỉ đến hạn khi tới ngày hiệu lực', () => {
+    expect(isDecisionDue('2027-01-01', '2026-12-10')).toBe(false);
+    expect(isDecisionDue('2026-12-10', '2026-12-10')).toBe(true);
   });
 });

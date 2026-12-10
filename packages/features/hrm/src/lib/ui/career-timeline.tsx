@@ -44,6 +44,33 @@ export function groupCareerLanes(events: readonly HrmCareerEvent[]): CareerLane[
     .sort((a, b) => b.steps[0].effectiveDate.localeCompare(a.steps[0].effectiveDate));
 }
 
+const SOURCE_LABELS: Record<HrmCareerEvent['source'], string> = {
+  DECISION: 'Quyết định',
+  CONTRACT: 'Hợp đồng',
+  SALARY: 'Lương',
+};
+
+const SOURCE_TONES: Record<HrmCareerEvent['source'], string> = {
+  DECISION: 'text-blue-800 border-blue-300 bg-blue-50',
+  CONTRACT: 'text-slate-600 border-slate-300',
+  SALARY: 'text-violet-800 border-violet-300 bg-violet-50',
+};
+
+function eventHeading(ev: HrmCareerEvent): string {
+  if (ev.source === 'SALARY') {
+    const amount = ev.baseSalary != null ? `${Number(ev.baseSalary).toLocaleString('vi-VN')} đ` : '';
+    return `${ev.title}${amount ? `: ${amount}` : ''}${ev.salaryType ? ` (${ev.salaryType === 'NET' ? 'Net' : 'Gross'})` : ''}`;
+  }
+  return `${ev.title}${ev.positionName ? `: ${ev.positionName}` : ''}`;
+}
+
+/** Khoảng ngày: hợp đồng, mốc lương luôn có "đến"; quyết định chỉ khi có hiệu lực đến. */
+function eventRange(ev: HrmCareerEvent): string {
+  if (ev.source === 'DECISION')
+    return `${formatDate(ev.effectiveDate)}${ev.effectiveTo ? ` - ${formatDate(ev.effectiveTo)}` : ''}`;
+  return `${formatDate(ev.effectiveDate)} - ${ev.endDate ? formatDate(ev.endDate) : 'Hiện tại'}`;
+}
+
 function EventCard({ ev, tone }: { ev: HrmCareerEvent; tone: 'main' | 'lane' | 'revoke' }) {
   const isDecision = ev.source === 'DECISION';
   const isEnd = isDecision && ev.kind === 'DISMISS';
@@ -61,18 +88,22 @@ function EventCard({ ev, tone }: { ev: HrmCareerEvent; tone: 'main' | 'lane' | '
             <Briefcase
               className={`size-3.5 ${tone === 'revoke' ? 'text-rose-600' : tone === 'lane' ? 'text-amber-600' : 'text-[#021E73]'}`}
             />
-            {ev.title}
-            {ev.positionName ? `: ${ev.positionName}` : ''}
+            {eventHeading(ev)}
           </h4>
-          <Badge
-            variant="outline"
-            className={`text-[10px] font-semibold ${
-              isDecision ? 'text-blue-800 border-blue-300 bg-blue-50' : 'text-slate-600 border-slate-300'
-            }`}
-          >
-            {isDecision ? 'Quyết định' : 'Hợp đồng'}
+          <Badge variant="outline" className={`text-[10px] font-semibold ${SOURCE_TONES[ev.source] ?? SOURCE_TONES.CONTRACT}`}>
+            {SOURCE_LABELS[ev.source] ?? 'Hợp đồng'}
           </Badge>
-          {isDecision && tone === 'main' && !isEnd && (
+          {ev.pending && (
+            <Badge variant="outline" className="text-[10px] font-semibold text-amber-800 border-amber-300 bg-amber-50">
+              Chờ hiệu lực
+            </Badge>
+          )}
+          {ev.expired && (
+            <Badge variant="outline" className="text-[10px] font-semibold text-slate-600 border-slate-300 bg-slate-100">
+              Đã hết hiệu lực
+            </Badge>
+          )}
+          {isDecision && tone === 'main' && !isEnd && !ev.pending && (
             <Badge variant="outline" className="text-[10px] font-semibold text-emerald-800 border-emerald-300 bg-emerald-50">
               Thay thế chức danh chính
             </Badge>
@@ -81,12 +112,12 @@ function EventCard({ ev, tone }: { ev: HrmCareerEvent; tone: 'main' | 'lane' | '
         </div>
         <div className="flex items-center gap-1 text-xs font-semibold text-blue-700">
           <Calendar className="size-3 text-slate-400" />
-          <span>
-            {formatDate(ev.effectiveDate)}
-            {!isDecision ? ` - ${ev.endDate ? formatDate(ev.endDate) : 'Hiện tại'}` : ''}
-          </span>
+          <span>{eventRange(ev)}</span>
         </div>
       </div>
+      {isDecision && ev.issueDate && (
+        <p className="mb-1.5 text-[11px] text-slate-500">Ngày ban hành: {formatDate(ev.issueDate)}</p>
+      )}
       {ev.unitName && (
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600 font-medium">
           <span className="flex items-center gap-1">

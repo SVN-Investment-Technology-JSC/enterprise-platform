@@ -1,0 +1,131 @@
+import type { HrmBoardDayStatus } from '@enterprise-platform/contracts-hrm';
+import {
+  leavePayrollCategory,
+  PAYROLL_TIMESHEET_INPUT_NAMES,
+  payrollTimesheetInputs,
+  summarizePayrollTimesheet,
+  type PayrollLeaveFact,
+  type PayrollTimesheetDay,
+} from './payroll-timesheet-facts';
+import { PAY_POLICY_RESERVED_NAMES } from './pay-policy';
+import { payrollSystemInputs } from '../infrastructure/hrm-payroll-calculation';
+
+const day = (date: string, status: HrmBoardDayStatus, over: Partial<PayrollTimesheetDay> = {}): PayrollTimesheetDay => ({
+  date,
+  status,
+  scheduledMinutes: 480,
+  workedMinutes: 480,
+  paidMinutes: 480,
+  workdayUnits: 1,
+  lateMinutes: 0,
+  earlyLeaveMinutes: 0,
+  otMinutes: 0,
+  weightedOtMinutes: 0,
+  leaves: [],
+  ...over,
+});
+const leave = (category: PayrollLeaveFact['category'], days = 1, paidMinutes = 0): PayrollLeaveFact => ({
+  requestId: `r-${category}-${days}`,
+  category,
+  days,
+  paidMinutes,
+});
+
+describe('leavePayrollCategory: nhóm tính lương của loại nghỉ', () => {
+  it('để trống thì suy từ cờ cũ: phép năm > nghỉ bù > có lương > không lương', () => {
+    expect(leavePayrollCategory({ isAnnual: true, paid: true })).toBe('ANNUAL');
+    expect(leavePayrollCategory({ compOff: true, paid: true })).toBe('COMP_OFF');
+    expect(leavePayrollCategory({ paid: true })).toBe('PAID_PERSONAL');
+    expect(leavePayrollCategory({ paid: false })).toBe('UNPAID');
+    expect(leavePayrollCategory({ payrollCategory: null, paid: false })).toBe('UNPAID');
+  });
+
+  it('đã chọn thì dùng giá trị chọn (vd nghỉ chế độ BHXH, cờ cũ chỉ là không lương)', () => {
+    expect(leavePayrollCategory({ payrollCategory: 'SOCIAL_INSURANCE', paid: false })).toBe('SOCIAL_INSURANCE');
+    expect(leavePayrollCategory({ payrollCategory: 'UNPAID', paid: true })).toBe('UNPAID');
+  });
+
+  it('giá trị lạ thì bỏ qua, suy từ cờ', () => {
+    expect(leavePayrollCategory({ payrollCategory: 'XYZ', isAnnual: true })).toBe('ANNUAL');
+  });
+});
+
+describe('summarizePayrollTimesheet: biến GĐ4 từ bảng công đã khoá', () => {
+  it('ngày nghỉ tách theo nhóm tính lương; ngày nửa phép năm nửa không lương tách đúng hai nhóm', () => {
+    const totals = summarizePayrollTimesheet([
+      day('2026-12-01', 'ANNUAL_LEAVE', { workedMinutes: 0, leaves: [leave('ANNUAL', 1, 480)] }),
+      day('2026-12-02', 'PAID_LEAVE', { workedMinutes: 0, leaves: [leave('PAID_PERSONAL', 1, 480)] }),
+      day('2026-12-03', 'UNPAID_LEAVE', { workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, leaves: [leave('UNPAID')] }),
+      day('2026-12-04', 'UNPAID_LEAVE', { workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, leaves: [leave('SOCIAL_INSURANCE')] }),
+      day('2026-12-07', 'ANNUAL_LEAVE', {
+        workedMinutes: 0,
+        paidMinutes: 240,
+        workdayUnits: 0.5,
+        leaves: [leave('ANNUAL', 0.5, 240), leave('UNPAID', 0.5, 0)],
+      }),
+      day('2026-12-08', 'PAID_LEAVE', { workedMinutes: 0, leaves: [leave('COMP_OFF', 1, 480)] }),
+    ]);
+    expect(totals.ANNUAL_LEAVE_DAYS).toBe(1.5);
+    expect(totals.PAID_PERSONAL_LEAVE_DAYS).toBe(1);
+    expect(totals.UNPAID_LEAVE_DAYS).toBe(1.5);
+    expect(totals.SOCIAL_INSURANCE_LEAVE_DAYS).toBe(1);
+    expect(totals.compOffLeaveDays).toBe(1);
+    expect(totals.PAID_LEAVE_MINUTES).toBe(480 + 480 + 240 + 480);
+  });
+
+  it('chỉ đếm ngày nghỉ ở ngày Bảng công xếp là ngày nghỉ (đơn rơi vào ngày lễ/bất thường/công tác không đếm)', () => {
+    const totals = summarizePayrollTimesheet([
+      day('2026-12-01', 'HOLIDAY', { leaves: [leave('ANNUAL')] }),
+      day('2026-12-02', 'ABNORMAL', { paidMinutes: 0, workdayUnits: 0, leaves: [leave('ANNUAL')] }),
+      day('2026-12-03', 'TRIP', { leaves: [leave('UNPAID')] }),
+    ]);
+    expect(totals.ANNUAL_LEAVE_DAYS).toBe(0);
+    expect(totals.UNPAID_LEAVE_DAYS).toBe(0);
+    expect(totals.TRIP_DAYS).toBe(1);
+    expect(totals.ABNORMAL_DAYS).toBe(1);
+    expect(totals.abnormalZeroDays).toBe(1);
+  });
+
+  it('dòng nghỉ đã khoá nhưng đơn không còn duyệt: giữ phân loại của Bảng công (1 ngày)', () => {
+    expect(summarizePayrollTimesheet([day('2026-12-01', 'PAID_LEAVE')]).PAID_PERSONAL_LEAVE_DAYS).toBe(1);
+  });
+
+  it('không tính trùng: phút nghỉ có lương nằm TRONG phút hưởng lương, không vượt phút hưởng lương của ngày', () => {
+    const days = [
+      ...Array.from({ length: 20 }, (_, i) => day(`2026-12-${String(i + 1).padStart(2, '0')}`, 'PRESENT')),
+      day('2026-12-21', 'PAID_LEAVE', { workedMinutes: 0, paidMinutes: 480, leaves: [leave('PAID_PERSONAL', 1, 480)] }),
+      // Dữ liệu lệch: đơn ghi 600 phút có lương nhưng bảng công chỉ trả 480 (tối đa bằng ca).
+      day('2026-12-22', 'ANNUAL_LEAVE', { workedMinutes: 0, paidMinutes: 480, leaves: [leave('ANNUAL', 1, 600)] }),
+    ];
+    const totals = summarizePayrollTimesheet(days);
+    const paidMinutes = days.reduce((n, d) => n + d.paidMinutes, 0);
+    expect(paidMinutes).toBe(22 * 480);
+    expect(totals.PAID_LEAVE_MINUTES).toBe(960);
+    expect(totals.PAID_LEAVE_MINUTES).toBeLessThanOrEqual(paidMinutes);
+    expect(totals.ACTUAL_WORK_MINUTES).toBe(20 * 480);
+    // Công hưởng lương (22) = 20 ngày làm + 2 ngày nghỉ có lương, KHÔNG phải 22 + 2.
+    expect(days.reduce((n, d) => n + d.workdayUnits, 0)).toBe(22);
+  });
+
+  it('lần đi muộn / về sớm = số ngày có phút đi muộn / về sớm; phút lễ có lương', () => {
+    const totals = summarizePayrollTimesheet([
+      day('2026-12-01', 'LATE', { lateMinutes: 10 }),
+      day('2026-12-02', 'LATE_EARLY', { lateMinutes: 5, earlyLeaveMinutes: 20 }),
+      day('2026-12-03', 'EARLY_LEAVE', { earlyLeaveMinutes: 15 }),
+      day('2026-12-04', 'HOLIDAY', { workedMinutes: 0, paidMinutes: 480 }),
+      day('2026-12-05', 'OFF', { scheduledMinutes: 0, workedMinutes: 0, paidMinutes: 0, workdayUnits: 0 }),
+    ]);
+    expect(totals.LATE_TIMES).toBe(2);
+    expect(totals.EARLY_TIMES).toBe(2);
+    expect(totals.HOLIDAY_PAID_MINUTES).toBe(480);
+  });
+
+  it('biến mới có trong biến hệ thống của bảng lương và đã được chặn làm mã khoản lương', () => {
+    const inputs = payrollTimesheetInputs(summarizePayrollTimesheet([]));
+    expect(Object.keys(inputs).sort()).toEqual([...PAYROLL_TIMESHEET_INPUT_NAMES].sort());
+    for (const name of PAYROLL_TIMESHEET_INPUT_NAMES) {
+      expect(payrollSystemInputs).toContain(name);
+      expect(PAY_POLICY_RESERVED_NAMES).toContain(name);
+    }
+  });
+});

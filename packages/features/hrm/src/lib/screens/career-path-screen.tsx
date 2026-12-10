@@ -6,11 +6,13 @@ import { hrmFetch } from '../hrm-api';
 import { CareerTimeline } from '../ui/career-timeline';
 import { HubTabsSlot } from '../ui/hrm-tab-hub';
 import { careerPathSteps } from '../career-path-model';
+import { myCareerEventsPath } from '../hrm-career-api';
 
 /**
  * Lộ trình thăng tiến của chính mình: chuỗi chức danh theo thời gian (bổ nhiệm, thăng chức, điều chuyển) và dòng thời gian đầy đủ
- * gồm quyết định nhân sự đã ghi nhận và hợp đồng. Chỉ xem; dữ liệu là `GET /my-profile/career-events` (quyền `hrm.self.read`),
- * nên nhân viên nào cũng xem được lộ trình của riêng mình mà không cần quyền nhân sự.
+ * gồm quyết định nhân sự đã ghi nhận hoặc đã áp dụng, quyết định chờ hiệu lực, hợp đồng và (khi có `hrm.self.salary`) mốc lương.
+ * Chỉ xem; dữ liệu là `GET /my-profile/career-events` (quyền `hrm.self.read`), nên nhân viên nào cũng xem được lộ trình của riêng
+ * mình mà không cần quyền nhân sự.
  */
 export default function CareerPathScreen() {
   const [events, setEvents] = useState<HrmCareerEvent[]>([]);
@@ -19,7 +21,7 @@ export default function CareerPathScreen() {
 
   useEffect(() => {
     let alive = true;
-    hrmFetch<{ data: HrmCareerEvent[] }>('/my-profile/career-events')
+    hrmFetch<{ data: HrmCareerEvent[] }>(myCareerEventsPath())
       .then((payload) => alive && setEvents(payload?.data ?? []))
       .catch(() => alive && setError('Không tải được lộ trình thăng tiến. Vui lòng thử lại.'))
       .finally(() => alive && setLoading(false));

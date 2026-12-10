@@ -24,7 +24,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
+import type { WorkBook } from 'xlsx';
 import type { MovementKind, MovementLineItem } from './movement-form';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
@@ -847,8 +847,9 @@ export function ExcelImportDialog({
     );
 
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
+        const XLSX = await import('xlsx');
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array' });
         const sheetList = workbook.SheetNames;
@@ -856,7 +857,7 @@ export function ExcelImportDialog({
         if (sheetList.length > 0) {
           const firstSheet = sheetList[0];
           setSelectedSheet(firstSheet);
-          parseSheetData(workbook, firstSheet);
+          parseSheetData(XLSX, workbook, firstSheet);
         }
       } catch (err) {
         alert('Không thể đọc file Excel. Vui lòng kiểm tra lại định dạng tệp!');
@@ -866,7 +867,7 @@ export function ExcelImportDialog({
   };
 
   // Trích xuất mảng 2 chiều từ Sheet
-  const parseSheetData = (workbook: XLSX.WorkBook, sheetName: string) => {
+  const parseSheetData = (XLSX: typeof import('xlsx'), workbook: WorkBook, sheetName: string) => {
     const worksheet = workbook.Sheets[sheetName];
     if (!worksheet) return;
     const jsonRows = XLSX.utils.sheet_to_json<any[]>(worksheet, {
@@ -996,7 +997,8 @@ export function ExcelImportDialog({
   };
 
   // Tạo tệp mẫu Excel chuẩn có sẵn đầy đủ 16 cột theo Phương án A
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
+    const XLSX = await import('xlsx');
     const wsData = [
       [
         'Mã hàng hóa (SKU)',
@@ -1605,7 +1607,7 @@ export function ExcelImportDialog({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleDownloadTemplate();
+                        void handleDownloadTemplate();
                       }}
                     >
                       <Download size={14} />

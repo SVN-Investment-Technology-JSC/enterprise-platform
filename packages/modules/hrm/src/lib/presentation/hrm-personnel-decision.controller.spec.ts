@@ -194,3 +194,46 @@ describe('phạm vi xem quyết định nhân sự theo đơn vị (hrm.appointm
     expect(held).not.toContain('hrm.appointment.read');
   });
 });
+
+describe('cách lưu khi tạo quyết định (mode)', () => {
+  const recordFlag = () => jest.mocked(decisions.createDecision).mock.calls.at(-1)?.[4];
+  const manager = ['hrm.appointment.manage'];
+
+  it('không gửi mode: chỉ ghi nhận lịch sử như cũ', async () => {
+    await controllerFor(manager).create(req, { decisionType: 'PROMOTE' } as never);
+    expect(recordFlag()).toBe(true);
+  });
+
+  it('mode RECORD: chỉ ghi nhận; mode APPLY: lập bản nháp đi qua luồng duyệt và áp dụng', async () => {
+    await controllerFor(manager).create(req, { mode: 'RECORD' } as never);
+    expect(recordFlag()).toBe(true);
+    await controllerFor(manager).create(req, { mode: 'APPLY' } as never);
+    expect(recordFlag()).toBe(false);
+  });
+
+  it('mode lạ bị từ chối, không ghi gì', async () => {
+    jest.mocked(decisions.createDecision).mockClear();
+    await expect(controllerFor(manager).create(req, { mode: 'NOW' } as never)).rejects.toMatchObject({ status: 400 });
+    expect(decisions.createDecision).not.toHaveBeenCalled();
+  });
+
+  it('APPLY có đổi lương cần quyền xem lương; giữ lương thì không cần', async () => {
+    jest.mocked(decisions.createDecision).mockClear();
+    await expect(
+      controllerFor(manager).create(req, { mode: 'APPLY', salaryChanged: true } as never),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(decisions.createDecision).not.toHaveBeenCalled();
+    await controllerFor(manager).create(req, { mode: 'APPLY', salaryChanged: false } as never);
+    expect(recordFlag()).toBe(false);
+    await controllerFor([...manager, 'hrm.salary.read']).create(req, { mode: 'APPLY', salaryChanged: true } as never);
+    expect(recordFlag()).toBe(false);
+  });
+
+  it('ngày áp dụng lương là dữ liệu lương: người không xem được lương nhận null', async () => {
+    jest.mocked(decisions.loadDecision).mockResolvedValue({ ...row, salary_effective_date: '2027-01-01' } as never);
+    expect((await controllerFor(['hrm.appointment.read']).get(req, 'd1')).data).toMatchObject({ salaryEffectiveDate: null });
+    expect((await controllerFor(['hrm.appointment.read', 'hrm.salary.read']).get(req, 'd1')).data).toMatchObject({
+      salaryEffectiveDate: '2027-01-01',
+    });
+  });
+});

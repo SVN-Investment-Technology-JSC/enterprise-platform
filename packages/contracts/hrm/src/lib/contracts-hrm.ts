@@ -2,6 +2,9 @@
 // HRM Contracts (Phase 1 — 23 Tables & API Specifications)
 // Source specs: D:\HRM\DOCX_md\P2_S3_HRM_API.md & HRM_Lược đồ ERD.md
 // ============================================================================
+import type { HrmLeavePayrollCategory } from './contracts-hrm-payroll-inputs.js';
+
+import type { HrmPayrollRunKind, HrmPayslipKind, HrmPayslipLine } from './contracts-hrm-payroll-review.js';
 
 // ----------------------------------------------------------------------------
 // 1. Common Response & Meta Types
@@ -392,10 +395,13 @@ export interface HrmCareerHistoryItem {
   readonly note?: string | null;
 }
 
-/** Một sự kiện trong "Lịch sử bổ nhiệm và công tác": quyết định đã ghi nhận hoặc mốc hợp đồng. */
+/**
+ * Một sự kiện trong "Lịch sử bổ nhiệm và công tác": quyết định (đã ghi nhận hoặc đã áp dụng), mốc hợp đồng, hoặc mốc
+ * thay đổi lương (`SALARY`, chỉ trả khi người xem có quyền xem lương của người đó và yêu cầu `include=salary`).
+ */
 export interface HrmCareerEvent {
   readonly id: string;
-  readonly source: 'DECISION' | 'CONTRACT';
+  readonly source: 'DECISION' | 'CONTRACT' | 'SALARY';
   /** Loại quyết định hoặc loại hợp đồng (mã). */
   readonly kind: string;
   readonly title: string;
@@ -409,6 +415,19 @@ export interface HrmCareerEvent {
   readonly laneId?: string | null;
   /** Quyết định kiêm nhiệm mà sự kiện này nối tiếp trong cùng nhánh. */
   readonly replacesId?: string | null;
+  /** Quyết định: trạng thái (RECORDED, APPLIED, hoặc APPROVED/APPLY_PENDING khi chờ hiệu lực). */
+  readonly status?: HrmPersonnelDecisionStatus | null;
+  /** Quyết định: ngày ban hành; null với dữ liệu cũ. */
+  readonly issueDate?: string | null;
+  /** Quyết định: hiệu lực đến (tuỳ chọn). */
+  readonly effectiveTo?: string | null;
+  /** Quyết định đã duyệt nhưng chưa áp dụng (chưa đến ngày hiệu lực hoặc đang chờ thử lại): "Chờ hiệu lực". */
+  readonly pending?: boolean;
+  /** Quyết định có hiệu lực đến trước hôm nay: "Đã hết hiệu lực" (không tự khôi phục chức vụ cũ). */
+  readonly expired?: boolean;
+  /** Mốc lương: mức lương cơ bản và loại lương. */
+  readonly baseSalary?: number | null;
+  readonly salaryType?: 'GROSS' | 'NET' | null;
 }
 
 /** Kiêm nhiệm đang giữ (chưa bị thay thế hay bãi nhiệm): chọn để thay thế hoặc bãi nhiệm. */
@@ -1066,6 +1085,11 @@ export interface HrmLeaveType {
    * chặn vượt số dư); false khi tenant tự quản lý quỹ ngoài hệ thống (không tính, không chặn, người duyệt quyết định).
    */
   readonly compOffManaged?: boolean;
+  /**
+   * Nhóm tính lương (chỉ dùng khi tính lương, không đổi luật phép). null = tự động theo cờ: phép năm, nghỉ bù,
+   * có lương (việc riêng có lương), còn lại nghỉ không lương.
+   */
+  readonly payrollCategory?: HrmLeavePayrollCategory | null;
   readonly deductBalance?: boolean;
   readonly negativeLimit?: number;
   readonly id: string;
@@ -1084,6 +1108,8 @@ export interface HrmLeaveType {
 }
 
 export interface CreateLeaveTypeRequest {
+  /** Nhóm tính lương; null = tự động theo loại nghỉ. */
+  readonly payrollCategory?: HrmLeavePayrollCategory | null;
   readonly deductBalance?: boolean;
   readonly negativeLimit?: number;
   readonly code: string;
@@ -1098,6 +1124,8 @@ export interface CreateLeaveTypeRequest {
 }
 
 export interface UpdateLeaveTypeRequest {
+  /** Nhóm tính lương; null = tự động theo loại nghỉ. */
+  readonly payrollCategory?: HrmLeavePayrollCategory | null;
   readonly deductBalance?: boolean;
   readonly negativeLimit?: number;
   readonly name?: string;
@@ -1998,6 +2026,12 @@ export interface HrmEmployeeSalaryProfile {
   readonly status: HrmEmployeeSalaryStatus;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** Chỉ trả cho người xem lương của nhân viên khác (không trả khi nhân viên tự xem). */
+  readonly createdBy?: string | null;
+  readonly cancelledAt?: string | null;
+  readonly cancelReason?: string | null;
+  /** Hồ sơ sinh ra từ quyết định nhân sự (nếu có). */
+  readonly sourceDecisionId?: string | null;
 }
 
 export interface CreateEmployeeSalaryProfileRequest {
@@ -2131,6 +2165,10 @@ export interface HrmPayrollRun {
   readonly finalizedBy?: string | null;
   readonly finalizedAt?: string | null;
   readonly calculatedAt?: string | null;
+  readonly runKind?: HrmPayrollRunKind;
+  readonly adjustsRunId?: string | null;
+  readonly submittedBy?: string | null;
+  readonly submittedAt?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -2211,6 +2249,11 @@ export interface HrmPayslip {
   readonly fileId?: string | null;
   readonly snapshotJson: Record<string, unknown>;
   readonly createdAt: string;
+  /** Chỉ có ở GET my-payslips: các dòng của phiếu đã lọc dữ liệu nội bộ. */
+  readonly lines?: readonly HrmPayslipLine[];
+  readonly kind?: HrmPayslipKind;
+  /** Phiếu điều chỉnh: phiếu của bản chốt trước mà phiếu này điều chỉnh. */
+  readonly adjustsPayslipId?: string | null;
 }
 
 // ----------------------------------------------------------------------------
@@ -2569,6 +2612,14 @@ export interface HrmPersonnelDecision {
   readonly employeeName?: string | null;
   readonly employeeCode?: string | null;
   readonly effectiveDate: string;
+  /** Ngày ban hành (ký); null với dữ liệu cũ. */
+  readonly issueDate?: string | null;
+  /** Hiệu lực đến (tuỳ chọn). Hết hạn không tự khôi phục chức vụ cũ. */
+  readonly effectiveTo?: string | null;
+  /** Ngày áp dụng lương mới; null = bằng ngày hiệu lực. */
+  readonly salaryEffectiveDate?: string | null;
+  /** Đã quá ngày hiệu lực đến (tính theo giờ Việt Nam): giao diện hiện "Đã hết hiệu lực". */
+  readonly expired?: boolean;
   readonly reason: string;
   readonly replacesDecisionId?: string | null;
   readonly fromPositionName?: string | null;
@@ -2624,10 +2675,23 @@ export interface CreateHrmPersonnelDecisionPayload {
   readonly toSalaryType?: 'GROSS' | 'NET' | null;
   readonly toBaseSalary?: number | null;
   readonly attachmentId?: string | null;
+  /** Ngày ban hành (ký); bỏ trống được. Số quyết định cấp theo năm của ngày này, không có thì theo ngày hiệu lực. */
+  readonly issueDate?: string | null;
+  /** Hiệu lực đến (tuỳ chọn), không trước ngày hiệu lực. */
+  readonly effectiveTo?: string | null;
+  /** Ngày áp dụng lương mới khi khác ngày hiệu lực (chỉ khi đổi lương), không trước ngày hiệu lực. */
+  readonly salaryEffectiveDate?: string | null;
+  /**
+   * Cách lưu. `RECORD` (mặc định, như cũ): chỉ ghi lịch sử công tác. `APPLY`: lập bản nháp chờ duyệt; duyệt xong,
+   * đến ngày hiệu lực hệ thống mới cập nhật chức vụ (và lương nếu có đổi lương). Không tạo hay sửa hợp đồng.
+   */
+  readonly mode?: HrmPersonnelDecisionMode;
 }
 
+export type HrmPersonnelDecisionMode = 'RECORD' | 'APPLY';
+
 export type UpdateHrmPersonnelDecisionPayload = Partial<
-  Omit<CreateHrmPersonnelDecisionPayload, 'employeeId' | 'decisionType'>
+  Omit<CreateHrmPersonnelDecisionPayload, 'employeeId' | 'decisionType' | 'mode'>
 > & { readonly version: number };
 
 /**

@@ -348,6 +348,8 @@ pub enum PageLogLevel {
 /// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeMessage {
+    /// Icon phân hệ của web (Brand Studio) cho thanh điều hướng, ĐÃ LỌC SẠCH (`crate::brand_icons::clean`): `{<vị trí>: {key, viewBox, rootAttrs, defs, children}}`.
+    BrandIcons(Value),
     Unread { internal: u32, work: u32 },
     Active { target: ChatTarget, visible: bool },
     OpenExternal(String),
@@ -374,6 +376,9 @@ pub enum BridgeMessage {
     Calendar { available: bool },
     /// Người này có phân hệ Nhân sự (đơn từ) hay không (`{type:'requests', available}`, do `ui/chat-inject.js` gửi): app hiện/ẩn khu "Đơn từ".
     Requests { available: bool },
+    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư / Tài chính hay không (`{type:'projects'|'procedures'|'social'|'correspondence'|'crm'|'finance'|'inventory'|'maintenance', available}`, do `ui/chat-inject.js` gửi):
+    /// app hiện/ẩn khu tương ứng (`tab` luôn là một khu `Tab::is_module`).
+    Module { tab: crate::panel::Tab, available: bool },
     /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
     Call { state: CallBridgeState, from: Option<String> },
     /// Trang ghi một dòng chẩn đoán vào nhật ký của app (xem trước tệp lỗi, kéo thả...): đã bỏ ký tự điều khiển, cắt 300 ký tự. Trang
@@ -410,18 +415,25 @@ const MAX_UNREAD: u64 = 1_000_000;
 
 /// Đọc tin của trang (chuỗi JSON). Sai dạng, quá dài, loại lạ thì `None` (bỏ qua, không panic).
 pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
-    if json_text.len() > 8192 {
+    // Tin icon phân hệ lớn hơn (tối đa `brand_icons::MAX_MESSAGE_BYTES`); mọi tin khác vẫn tối đa 8 KB.
+    if json_text.len() > crate::brand_icons::MAX_MESSAGE_BYTES {
         return None;
     }
     let mut value: Value = serde_json::from_str(json_text).ok()?;
     // `postMessage("chuỗi JSON")` cũng được chấp nhận (trang cũ hoặc qua `window.ipc`).
     if let Value::String(inner) = &value {
-        if inner.len() > 8192 {
+        if inner.len() > crate::brand_icons::MAX_MESSAGE_BYTES {
             return None;
         }
         value = serde_json::from_str(inner).ok()?;
     }
     let object = value.as_object()?;
+    if object.get("type").and_then(Value::as_str) == Some("brand-icons") {
+        return crate::brand_icons::clean(object.get("icons")?).map(BridgeMessage::BrandIcons);
+    }
+    if json_text.len() > 8192 {
+        return None;
+    }
     let count = |key: &str| object.get(key).and_then(Value::as_u64).filter(|n| *n <= MAX_UNREAD).map(|n| n as u32);
     let id = |key: &str| match object.get(key) {
         None | Some(Value::Null) => Some(None),
@@ -458,6 +470,9 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
         "meetings" => BridgeMessage::Meetings { available: object.get("available")?.as_bool()? },
         "calendar" => BridgeMessage::Calendar { available: object.get("available")?.as_bool()? },
         "requests" => BridgeMessage::Requests { available: object.get("available")?.as_bool()? },
+        kind @ ("projects" | "procedures" | "social" | "correspondence" | "crm" | "finance" | "inventory" | "maintenance") => {
+            BridgeMessage::Module { tab: crate::panel::Tab::parse(kind)?, available: object.get("available")?.as_bool()? }
+        }
         "work-detail" => BridgeMessage::WorkDetail {
             work_item_id: match object.get("workItemId") {
                 None | Some(Value::Null) => None,
@@ -543,7 +558,54 @@ pub const CASE_PREFIX: &str = "/modules/procedure/desktop/xu-ly/";
 pub const CALENDAR_PAGE: &str = "/desktop/lich?embed=1";
 /// - Đơn từ: tạo đơn (nghỉ phép, tăng ca, giải trình công, công tác...) và xem đơn của tôi.
 pub const REQUESTS_PAGE: &str = "/modules/hrm/desktop/don-tu?embed=1";
-/// - Công văn: xem và xử lý công văn đi/đến của Văn thư; nằm TRONG khu Tài liệu (thẻ "Công văn" của `ui/explorer.js`, khung con `iframe`).
+/// - Dự án, Quy trình, Mạng nội bộ: CẢ MỘT phân hệ của web mở nhúng (`desktop=1`: không thanh bên/chat nổi); `tabs=1` bật dải tab ngang để chuyển màn của phân hệ
+///   (web `ModuleShellLight`), vì trang nhúng không có thanh bên. Quyền xem và ghi do máy chủ kiểm như trên web.
+pub const PROJECTS_PAGE: &str = "/modules/workspace?desktop=1&tabs=1";
+pub const PROCEDURES_PAGE: &str = "/modules/procedure?desktop=1&tabs=1";
+pub const SOCIAL_PAGE: &str = "/modules/social?desktop=1&tabs=1";
+/// - Nhân sự (khu `Tab::Requests`, khoá `requests` giữ nguyên để cài đặt đã lưu không hỏng): cả phân hệ Nhân sự & Công (Đơn từ, chấm công, nghỉ phép, duyệt đơn, hồ sơ...) theo quyền như web.
+pub const HRM_PAGE: &str = "/modules/hrm?desktop=1&tabs=1";
+/// - Văn thư: cả phân hệ Văn thư (công văn đến/đi, kho lưu trữ, báo cáo); khu Tài liệu không còn thẻ "Công văn" riêng.
+pub const CORRESPONDENCE_PAGE: &str = "/modules/correspondence?desktop=1&tabs=1";
+/// - Kinh doanh: cả phân hệ Khách hàng & Bán hàng (khách hàng, cơ hội, báo giá, hợp đồng, đơn bán, công nợ, bảo hành) theo quyền như web; khoá phân hệ trong danh mục là `crm`.
+pub const CRM_PAGE: &str = "/modules/crm?desktop=1&tabs=1";
+/// - Kho & Tài sản, Bảo trì: cả phân hệ theo quyền như web; khoá phân hệ trong danh mục là `inventory` / `maintenance`.
+pub const INVENTORY_PAGE: &str = "/modules/inventory?desktop=1&tabs=1";
+pub const MAINTENANCE_PAGE: &str = "/modules/maintenance?desktop=1&tabs=1";
+/// - Tài chính: cả phân hệ Tài chính (tổng quan, phiếu thu, phiếu chi, tài khoản, báo cáo) theo quyền như web; khoá phân hệ trong danh mục là `finance`.
+pub const FINANCE_PAGE: &str = "/modules/finance?desktop=1&tabs=1";
+
+/// Trang nhúng của khu phân hệ (`Tab::is_module`); khu khác `None`.
+pub fn module_page(tab: crate::panel::Tab) -> Option<&'static str> {
+    use crate::panel::Tab;
+    match tab {
+        Tab::Projects => Some(PROJECTS_PAGE),
+        Tab::Procedures => Some(PROCEDURES_PAGE),
+        Tab::Social => Some(SOCIAL_PAGE),
+        Tab::Correspondence => Some(CORRESPONDENCE_PAGE),
+        Tab::Crm => Some(CRM_PAGE),
+        Tab::Finance => Some(FINANCE_PAGE),
+        Tab::Inventory => Some(INVENTORY_PAGE),
+        Tab::Maintenance => Some(MAINTENANCE_PAGE),
+        Tab::Requests => Some(HRM_PAGE),
+        _ => None,
+    }
+}
+
+/// Khu phân hệ ứng với một đường dẫn trang nhúng (đúng một trong bốn trang trên, bỏ truy vấn/neo): dùng đặt tiêu đề cửa sổ riêng.
+pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
+    use crate::panel::Tab;
+    let key = |page: &str| page.split(['?', '#']).next().unwrap_or(page).to_owned();
+    let (before, _) = path.split_once('#').unwrap_or((path, ""));
+    let (bare, query) = before.split_once('?').unwrap_or((before, ""));
+    // Chỉ trang có `tabs=1` (trang của khu); trang cùng phân hệ mở từ thông báo (không có `tabs=1`) vẫn đặt tên theo loại thông báo.
+    if !query.split('&').any(|part| part == "tabs=1") {
+        return None;
+    }
+    let bare = bare.trim_end_matches('/');
+    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
+}
+/// - Công văn: xem và xử lý công văn đi/đến của Văn thư; trang mở từ thông báo; khu Tài liệu không còn thẻ này (đã có khu Văn thư).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
 /// - Tùy chọn nhận thông báo (theo phân hệ và loại; backend dùng chung toàn hệ thống): trang riêng mở trong CỬA SỔ RIÊNG từ nút "Tùy chọn" của khu
 ///   Thông báo và mục Cài đặt (lệnh giao diện `noticePrefs`), không có khu trong khung.
@@ -1144,10 +1206,37 @@ mod tests {
     }
 
     #[test]
+    fn tin_icon_phan_he_duoc_loc_va_duoc_lon_hon_8kb() {
+        let path = "M0 0".repeat(3000);
+        let text = serde_json::json!({ "type": "brand-icons", "icons": {
+            "module.hrm": { "iconId": "i1", "version": 2, "model": { "viewBox": "0 0 24 24", "rootAttrs": {}, "defs": [], "children": [{ "tag": "path", "attrs": { "d": path, "onload": "x" } }] } },
+            "khac": { "model": {} }
+        } })
+        .to_string();
+        assert!(text.len() > 8192);
+        let Some(BridgeMessage::BrandIcons(icons)) = parse_bridge(&text) else { panic!("phải nhận tin icon") };
+        assert_eq!(icons["module.hrm"]["key"], "i1:2");
+        assert!(icons["module.hrm"]["children"][0]["attrs"].get("onload").is_none());
+        assert!(icons.get("khac").is_none());
+        // Tin loại khác vẫn tối đa 8 KB.
+        let big = serde_json::json!({ "type": "open-external", "url": "x".repeat(9000) }).to_string();
+        assert!(parse_bridge(&big).is_none());
+    }
+
+    #[test]
     fn script_chen_khop_hop_dong_duong_dan_va_bao_quyen() {
-        // Thẻ Công văn của `explorer.js` nhúng đúng trang `LETTERS_PAGE` (hai chỗ phải khớp nhau).
+        // Khu Tài liệu chỉ là Kho NAS: công văn đã có khu Văn thư riêng ở thanh bên nên không còn thẻ Công văn trong `explorer.js`.
+        // Script chèn tải icon phân hệ của web đúng các vị trí app nhận (`brand_icons::SLOTS`).
+        let inject_js = include_str!("../ui/chat-inject.js");
+        for slot in crate::brand_icons::SLOTS {
+            assert!(inject_js.contains(&format!("'{slot}'")), "chat-inject.js thiếu vị trí icon {slot}");
+        }
+        let index = include_str!("../ui/index.src.html");
+        for slot in crate::brand_icons::SLOTS {
+            assert!(index.contains(&format!("'{slot}'")), "thanh điều hướng không dùng vị trí icon {slot}");
+        }
         let explorer = include_str!("../ui/explorer.js");
-        assert!(explorer.contains(&format!("var LETTERS_PAGE = '{LETTERS_PAGE}';")), "explorer.js lệch hợp đồng LETTERS_PAGE");
+        assert!(!explorer.contains("LETTERS_PAGE") && !explorer.contains("secLetters"), "explorer.js còn thẻ Công văn thừa");
         // Script chèn vào trang chat báo đủ quyền cho các khu theo quyền: mỗi loại tin khớp `parse_bridge`.
         let inject = include_str!("../ui/chat-inject.js");
         for kind in ["documents", "meetings", "calendar", "requests"] {
@@ -1170,6 +1259,16 @@ mod tests {
         assert_eq!(parse_bridge(r#"{"type":"meetings"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"calendar","available":true}"#), Some(BridgeMessage::Calendar { available: true }));
         assert_eq!(parse_bridge(r#"{"type":"requests","available":false}"#), Some(BridgeMessage::Requests { available: false }));
+        assert_eq!(parse_bridge(r#"{"type":"projects","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Projects, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"procedures","available":false}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Procedures, available: false }));
+        assert_eq!(parse_bridge(r#"{"type":"social","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Social, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"social"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"correspondence","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Correspondence, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"crm","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Crm, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"inventory","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Inventory, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"maintenance","available":false}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Maintenance, available: false }));
+        assert_eq!(parse_bridge(r#"{"type":"finance","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Finance, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"social","available":"yes"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"calendar"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"requests","available":"yes"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"meetings","available":1}"#), None);
@@ -1304,5 +1403,70 @@ mod tests {
         assert!(script.contains("if(!Array.isArray(c))") && script.contains("c.indexOf(n)<0"), "{script}");
         assert!(!script.contains('\n') && script.starts_with("(function(){") && script.ends_with("})();"));
         assert!(CAPABILITIES.contains(&"open-in-window"));
+    }
+}
+
+#[cfg(test)]
+mod module_tabs_tests {
+    use super::*;
+    use crate::panel::Tab;
+
+    const BASE: &str = "https://erp.svndts.com";
+
+    #[test]
+    fn khu_phan_he_co_trang_nhung_dung_hop_dong() {
+        assert_eq!(module_page(Tab::Projects), Some("/modules/workspace?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Procedures), Some("/modules/procedure?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Social), Some("/modules/social?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Correspondence), Some("/modules/correspondence?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Crm), Some("/modules/crm?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Finance), Some("/modules/finance?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Inventory), Some("/modules/inventory?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Maintenance), Some("/modules/maintenance?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Requests), Some("/modules/hrm?desktop=1&tabs=1"));
+        for tab in crate::panel::ALL_TABS {
+            assert_eq!(module_page(tab).is_some(), tab.is_module(), "{tab:?}");
+            assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar), "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn trang_phan_he_o_lai_trong_khung_va_mo_duoc_o_cua_so_rieng() {
+        use crate::chat::Navigation;
+        use crate::route::page_navigation;
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Requests] {
+            let page = module_page(tab).unwrap();
+            let url = crate::workwin::page_url(BASE, page).expect("địa chỉ hợp lệ");
+            assert_eq!(page_navigation(BASE, &url), Navigation::Allow, "{tab:?}: điều hướng trong phân hệ ở lại khung");
+            assert_eq!(module_tab_of_page(page), Some(tab));
+            // Đi vào màn con của phân hệ (đổi màn, mở bản ghi) vẫn ở lại khung.
+            let deeper = format!("{BASE}{}/projects?desktop=1&tabs=1#x", page.split('?').next().unwrap());
+            assert_eq!(page_navigation(BASE, &deeper), Navigation::Allow, "{deeper}");
+        }
+        // Trang cùng phân hệ mở từ thông báo (không `tabs=1`) không phải trang của khu: tiêu đề vẫn theo loại thông báo.
+        assert_eq!(module_tab_of_page("/modules/workspace?desktop=1#tasks/1"), None);
+        assert_eq!(module_tab_of_page("/modules/hrm/requests?request=1&desktop=1"), None);
+        assert_eq!(module_tab_of_page("/modules/hrm?desktop=1"), None);
+    }
+
+    #[test]
+    fn cua_so_rieng_co_tieu_de_dung() {
+        assert_eq!(crate::workwin::titles(PROJECTS_PAGE), ("Dự án", "Dự án & Công việc"));
+        assert_eq!(crate::workwin::titles(PROCEDURES_PAGE), ("Quy trình", "Hồ sơ & Quy trình"));
+        assert_eq!(crate::workwin::titles(SOCIAL_PAGE), ("Mạng nội bộ", "Bảng tin & Nhóm"));
+        assert_eq!(crate::workwin::titles(CORRESPONDENCE_PAGE), ("Văn thư", "Công văn đến & đi"));
+        assert_eq!(crate::workwin::titles(CRM_PAGE), ("Kinh doanh", "Khách hàng & Bán hàng"));
+        assert_eq!(crate::workwin::titles(INVENTORY_PAGE), ("Kho & Tài sản", "Tồn kho, tài sản & cấp phát"));
+        assert_eq!(crate::workwin::titles(MAINTENANCE_PAGE), ("Bảo trì", "Kế hoạch & lịch sử bảo trì"));
+        assert_eq!(crate::workwin::titles(FINANCE_PAGE), ("Tài chính", "Phiếu thu, phiếu chi & báo cáo"));
+        assert_eq!(crate::workwin::titles(HRM_PAGE), ("Nhân sự", "Nhân sự & Công"));
+    }
+
+    #[test]
+    fn script_chen_bao_du_cac_khu_phan_he() {
+        let inject = include_str!("../ui/chat-inject.js");
+        for line in ["report('projects', has('workspace'))", "report('procedures', has('procedure-engine'))", "report('social', has('social'))", "report('correspondence', has('correspondence'))", "report('crm', has('crm'))", "report('finance', has('finance'))", "report('inventory', has('inventory'))", "report('maintenance', has('maintenance'))"] {
+            assert!(inject.contains(line), "chat-inject.js thiếu: {line}");
+        }
     }
 }

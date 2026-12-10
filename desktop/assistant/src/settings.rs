@@ -64,6 +64,8 @@ pub struct Settings {
     pub nav_order: Vec<String>,
     /// Các khu người dùng ẩn khỏi thanh điều hướng trái (mã khu). Luôn còn ít nhất một khu hiện (`crate::nav::resolve`).
     pub nav_hidden: Vec<String>,
+    /// Bề rộng thanh điều hướng trái (logic) người dùng kéo; trống = mặc định (`panel::RAIL_LOGICAL`). Đọc qua `panel::clamp_rail`.
+    pub rail_width: Option<f64>,
 }
 
 /// Mã khu dùng làm khoá trong tệp cài đặt (cùng mã với trang nội bộ).
@@ -78,6 +80,14 @@ pub fn tab_key(tab: crate::panel::Tab) -> &'static str {
         Tab::Meetings => "meetings",
         Tab::Calendar => "calendar",
         Tab::Requests => "requests",
+        Tab::Projects => "projects",
+        Tab::Procedures => "procedures",
+        Tab::Social => "social",
+        Tab::Correspondence => "correspondence",
+        Tab::Crm => "crm",
+        Tab::Finance => "finance",
+        Tab::Inventory => "inventory",
+        Tab::Maintenance => "maintenance",
     }
 }
 
@@ -104,6 +114,7 @@ impl Default for Settings {
             bubble_always_on_top: true,
             nav_order: Vec::new(),
             nav_hidden: Vec::new(),
+            rail_width: None,
         }
     }
 }
@@ -283,10 +294,10 @@ mod tests {
         assert!(old.nav_order.is_empty() && old.nav_hidden.is_empty());
         assert_eq!(old.nav().order, crate::panel::ALL_TABS.to_vec());
         assert!(old.nav().hidden.is_empty());
-        // Người dùng đưa Tài liệu lên đầu, ẩn Trợ lý AI và một mã rác: lưu đã làm sạch (đủ tám khu), đọc lại đúng.
+        // Người dùng đưa Tài liệu lên đầu, ẩn Trợ lý AI và một mã rác: lưu đã làm sạch (đủ mười sáu khu), đọc lại đúng.
         let mut settings = Settings::default();
         settings.set_nav(&["documents".to_owned(), "bogus".to_owned(), "internal".to_owned()], &["assistant".to_owned(), "nope".to_owned()]);
-        assert_eq!(settings.nav_order.len(), 8);
+        assert_eq!(settings.nav_order.len(), 16);
         assert_eq!(settings.nav_order[0], "documents");
         assert_eq!(settings.nav_hidden, vec!["assistant".to_owned()]);
         settings.save(&path).unwrap();
@@ -300,7 +311,7 @@ mod tests {
         let all: Vec<String> = crate::panel::ALL_TABS.iter().map(|t| tab_key(*t).to_owned()).collect();
         let mut hide_all = loaded;
         hide_all.set_nav(&[], &all);
-        assert_eq!(hide_all.nav_hidden.len(), 7);
+        assert_eq!(hide_all.nav_hidden.len(), crate::panel::ALL_TABS.len() - 1);
     }
 
     #[test]

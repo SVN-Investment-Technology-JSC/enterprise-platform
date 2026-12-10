@@ -1,6 +1,7 @@
 'use client';
 
-import { ChatLauncher, UserAvatar } from '@enterprise-platform/feature-chat';
+import { UserAvatar } from '@enterprise-platform/feature-chat/user-avatar';
+import { LazyChatLauncher } from './lazy-chat-launcher';
 import {
   AppIcon,
   DesktopAssistantInvite,
@@ -49,6 +50,31 @@ const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 480;
 const SIDEBAR_WIDTH_STORAGE = 'ep-sidebar-width:';
 
+/** Khoá nhớ "khu này cần dải tab" trong phiên của WebView (đổi màn trong module có thể làm mất `?tabs=1` trên địa chỉ). */
+const EMBED_TABS_STORAGE = 'ep-desktop-embed-tabs';
+
+/**
+ * Trợ lý máy tính mở CẢ MỘT phân hệ (Dự án, Quy trình, Mạng nội bộ) ở khu riêng bằng `?desktop=1&tabs=1`: trang nhúng không có thanh bên, nên các
+ * màn của phân hệ hiện thành dải tab ngang (`EmbedTabs`). Trang xử lý mở từ thông báo (`?desktop=1`, không `tabs=1`) giữ nguyên, không dải tab.
+ * Chỉ có nghĩa khi đang ở chế độ nhúng; mở bằng trình duyệt thường thì luôn `false`.
+ */
+function useEmbedTabsRequested(desktop: boolean): boolean {
+  const [requested, setRequested] = useState(false);
+  useEffect(() => {
+    if (!desktop) return;
+    let asked = false;
+    try {
+      asked = new URLSearchParams(window.location.search).get('tabs') === '1';
+      if (asked) window.sessionStorage.setItem(EMBED_TABS_STORAGE, '1');
+      else asked = window.sessionStorage.getItem(EMBED_TABS_STORAGE) === '1';
+    } catch {
+      // sessionStorage bị chặn: chỉ theo địa chỉ hiện tại.
+    }
+    setRequested(asked);
+  }, [desktop]);
+  return requested;
+}
+
 /**
  * Khung sáng: thanh bên trắng có khối người dùng và các mục điều hướng; không
  * có thanh trên.
@@ -68,6 +94,7 @@ export function ModuleShellLight<TViewId extends string = string>(
   const { principal, loggingOut, logoutError, logout } = useShellSession();
   // Trang mở trong khung xử lý của trợ lý máy tính: không thanh bên, không nút chat nổi/lời mời; app vẽ khung của nó (mục 6 hợp đồng).
   const desktop = useDesktopEmbed();
+  const tabsRequested = useEmbedTabsRequested(desktop);
   const hideNavigation = props.hideNavigation || desktop;
   const canGoBack = useCanGoBack();
   const collapsed = Boolean(props.collapsible && props.collapsed);
@@ -390,7 +417,7 @@ export function ModuleShellLight<TViewId extends string = string>(
               : undefined
           }
         >
-          {desktop && props.embedTabs ? <EmbedTabs nav={props.nav} view={props.view} onChange={props.onViewChange} label={props.title} /> : null}
+          {desktop && (props.embedTabs || tabsRequested) ? <EmbedTabs nav={props.nav} view={props.view} onChange={props.onViewChange} label={props.title} /> : null}
           {props.hideBreadcrumb && !props.actions ? null : (
           <div className={styles.head}>
             {canGoBack ? (
@@ -467,7 +494,7 @@ export function ModuleShellLight<TViewId extends string = string>(
         <>
           {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
           {/* Ngăn Trợ lý nằm trong thanh bên: thanh bên thu gọn hay ẩn thì không có chỗ mở. */}
-          <ChatLauncher onCreateTask={collapsed || hideNavigation ? undefined : createTask} renderUnread={renderUnread} />
+          <LazyChatLauncher onCreateTask={collapsed || hideNavigation ? undefined : createTask} renderUnread={renderUnread} />
           <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
             {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
             <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />

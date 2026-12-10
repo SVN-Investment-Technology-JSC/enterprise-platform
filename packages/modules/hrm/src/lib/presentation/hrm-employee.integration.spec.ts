@@ -654,6 +654,8 @@ integration('HRM employee PostgreSQL integration', () => {
       );
       const ctx = {
         getContext: async () => ({ pool, tenantId: t, principal: { userId } }),
+        // Xem bảng lương kiểm phạm vi qua has(): người chạy thử có toàn quyền.
+        has: () => true,
         resolveEmployee: async () => ({ employeeId: e }),
         getProxyRequestContext: async function (this: any, req: any, requested?: string) {
 
