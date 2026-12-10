@@ -143,7 +143,7 @@ export function AbsentDaysDialog({
     {
       key: 'pick',
       label: 'Chọn',
-      width: 64,
+      width: 60,
       min: 56,
       sortValue: (r) => (selected.has(r.id) ? 1 : 0),
       render: (r) =>
@@ -158,21 +158,31 @@ export function AbsentDaysDialog({
         ) : null,
     },
     { key: 'date', label: 'Ngày', width: 100, sortValue: (r) => r.date, render: (r) => formatDateVn(r.date) },
-    { key: 'name', label: 'Nhân viên', width: 200, sortValue: (r) => r.employeeName, render: (r) => <span className="font-semibold">{r.employeeName}</span> },
-    { key: 'dept', label: 'Phòng ban', width: 160, sortValue: (r) => r.departmentName ?? '', render: (r) => r.departmentName ?? '' },
-    { key: 'shift', label: 'Ca', width: 130, sortValue: (r) => r.shiftName ?? '', render: (r) => r.shiftName ?? '' },
-    { key: 'minutes', label: 'Phút vắng', width: 90, align: 'right', sortValue: (r) => r.absentMinutes, render: (r) => r.absentMinutes },
+    {
+      key: 'name',
+      label: 'Nhân viên',
+      width: 260,
+      sortValue: (r) => r.employeeName,
+      render: (r) => (
+        <span>
+          <span className="font-semibold">{r.employeeName}</span>
+          {r.departmentName ? <span className="ml-1.5 text-slate-400">{r.departmentName}</span> : null}
+        </span>
+      ),
+    },
+    { key: 'shift', label: 'Ca', width: 110, sortValue: (r) => r.shiftName ?? '', render: (r) => r.shiftName ?? '' },
+    { key: 'minutes', label: 'Phút', width: 70, align: 'right', sortValue: (r) => r.absentMinutes, render: (r) => r.absentMinutes },
     {
       key: 'status',
       label: 'Trạng thái',
-      width: 130,
+      width: 120,
       sortValue: (r) => STATUS_LABEL[r.status],
       render: (r) => <StatusPill tone={r.status === 'PENDING' ? 'amber' : r.status === 'CONFIRMED' ? 'red' : 'green'}>{STATUS_LABEL[r.status]}</StatusPill>,
     },
     {
       key: 'actions',
       label: 'Xử lý',
-      width: 300,
+      width: 280,
       sortValue: () => 0,
       render: (r) => (
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

@@ -217,11 +217,11 @@ export default function PayPoliciesScreen() {
   ];
 
   const itemColumns: SortableColumn<HrmPayItem>[] = [
-    { key: 'name', label: 'Khoản', width: 220, sortValue: (i) => i.name, render: (i) => <span className="font-semibold">{i.name}</span> },
+    { key: 'name', label: 'Khoản', width: 200, sortValue: (i) => i.name, render: (i) => <span className="font-semibold">{i.name}</span> },
     {
       key: 'category',
       label: 'Loại',
-      width: 190,
+      width: 150,
       sortValue: (i) => HRM_PAY_ITEM_CATEGORY_LABELS[i.category],
       render: (i) => (
         <span>
@@ -230,12 +230,12 @@ export default function PayPoliciesScreen() {
         </span>
       ),
     },
-    { key: 'taxable', label: 'Chịu thuế', width: 100, sortValue: (i) => Number(i.taxable), render: (i) => (i.taxable ? 'Có' : 'Không') },
-    { key: 'insurable', label: 'Tính bảo hiểm', width: 120, sortValue: (i) => Number(i.insurable), render: (i) => (i.insurable ? 'Có' : 'Không') },
+    { key: 'taxable', label: 'Chịu thuế', width: 90, sortValue: (i) => Number(i.taxable), render: (i) => (i.taxable ? 'Có' : 'Không') },
+    { key: 'insurable', label: 'Tính bảo hiểm', width: 110, sortValue: (i) => Number(i.insurable), render: (i) => (i.insurable ? 'Có' : 'Không') },
     {
       key: 'status',
       label: 'Trạng thái',
-      width: 120,
+      width: 110,
       sortValue: (i) => i.status,
       render: (i) => <StatusPill tone={i.status === 'ACTIVE' ? 'green' : 'slate'}>{i.status === 'ACTIVE' ? 'Đang dùng' : 'Ngừng dùng'}</StatusPill>,
     },

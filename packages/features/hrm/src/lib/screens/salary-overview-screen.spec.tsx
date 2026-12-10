@@ -280,10 +280,10 @@ describe('Mức lương nhân viên: bảng danh sách', () => {
     fireEvent.click(within(await screen.findByRole('listbox')).getByText('Tất cả trạng thái'));
     await within(table).findByText('Trần Thị Bình');
     expect(within(table).getByTestId('total-col:LUONG_CO_BAN').textContent).toBe('32.000.000');
-    fireEvent.change(screen.getByPlaceholderText(/Tìm theo tên/), { target: { value: 'nv002' } });
+    fireEvent.change(screen.getByPlaceholderText(/Tìm tên hoặc mã/), { target: { value: 'nv002' } });
     await waitFor(() => expect(within(table).queryByText('Nguyễn Văn An')).toBeNull());
     expect(within(table).getByTestId('total-col:LUONG_CO_BAN').textContent).toBe('20.000.000');
-    fireEvent.change(screen.getByPlaceholderText(/Tìm theo tên/), { target: { value: 'binh' } });
+    fireEvent.change(screen.getByPlaceholderText(/Tìm tên hoặc mã/), { target: { value: 'binh' } });
     expect(within(table).getByText('Trần Thị Bình')).toBeTruthy();
   });
 
@@ -467,7 +467,7 @@ describe('Mức lương nhân viên: nhập thẳng trong bảng', () => {
     mockActions.add('hrm.payroll.policy.manage');
     columnConfig.columns = columnConfig.columns.filter((c) => c.kind !== 'INPUT');
     render(<SalaryOverviewScreen />);
-    expect(await screen.findByText(/Chưa có khoản phụ cấp nào để nhập\. Bấm Thêm khoản/)).toBeTruthy();
+    expect(await screen.findByText(/Chưa có khoản phụ cấp để nhập\. Bấm Thêm khoản/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Thêm khoản/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Thêm khoản lương' });
     fireEvent.change(within(dialog).getByPlaceholderText(/Phụ cấp xăng xe/), { target: { value: 'Phụ cấp xăng xe' } });

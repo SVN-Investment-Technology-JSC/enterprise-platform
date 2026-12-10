@@ -157,8 +157,7 @@ export default function PayrollSetupScreen() {
     advanced: () => (
       <div className="space-y-4">
         <InfoNote tone="amber">
-          Công thức tự gõ áp dụng cho toàn công ty và mọi kỳ lương mới. Sửa sai có thể làm sai lương của tất cả nhân viên; hãy
-          tạo phiên bản mới có ngày hiệu lực và chạy thử trước khi áp dụng.
+          Áp dụng cho toàn công ty và mọi kỳ lương mới: tạo phiên bản có ngày hiệu lực và chạy thử trước.
         </InfoNote>
         <FormulaTab {...formulaProps} only="PAYROLL" />
         <PayrollInputsPanel employees={employees} parse={parameters} />
@@ -171,7 +170,6 @@ export default function PayrollSetupScreen() {
       <PageTitle
         withTabs
         title="Thiết lập lương"
-        description="Cấu hình một lần, ít khi sửa. Bấm vào từng mục để mở."
         actions={
           can('hrm.audit.read') ? (
             <Button type="button" variant="outline" onClick={() => setHistoryOpen(true)} className="h-9 gap-1.5 px-3 text-xs font-semibold">

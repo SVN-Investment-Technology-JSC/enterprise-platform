@@ -69,8 +69,8 @@ export const grid = (n: number | null | undefined): string => (n === null || n =
 
 /** Dựng toàn bộ cột của lưới theo mẫu cột. Cột theo tháng (chưa dùng ở bảng này) bị bỏ qua. */
 export function buildGridColumns(columns: readonly HrmSalaryColumnDef[]): GridColumn[] {
-  const dept: GridColumn = { id: 'dept', label: 'Phòng ban', group: 'Nhân viên', width: 150, sort: (r) => r.departmentName ?? '', text: (r) => r.departmentName ?? '' };
-  const position: GridColumn = { id: 'position', label: 'Chức danh', group: 'Nhân viên', width: 150, sort: (r) => r.positionName ?? '', text: (r) => r.positionName ?? '' };
+  const dept: GridColumn = { id: 'dept', label: 'Phòng ban', group: 'Nhân viên', width: 140, sort: (r) => r.departmentName ?? '', text: (r) => r.departmentName ?? '' };
+  const position: GridColumn = { id: 'position', label: 'Chức danh', group: 'Nhân viên', width: 140, sort: (r) => r.positionName ?? '', text: (r) => r.positionName ?? '' };
   const type: GridColumn = {
     id: 'type', label: 'Loại lương', group: 'Lương', width: 90,
     sort: (r) => r.current?.salaryType ?? '', text: (r) => (r.current ? (SALARY_TYPE_SHORT[r.current.salaryType] ?? r.current.salaryType) : ''),
@@ -89,7 +89,7 @@ export function buildGridColumns(columns: readonly HrmSalaryColumnDef[]): GridCo
       };
     });
   return [
-    { id: 'name', label: 'Nhân viên', group: 'Nhân viên', width: 190, pinned: true, sticky: true, sort: (r) => r.fullName, text: (r) => r.fullName },
+    { id: 'name', label: 'Nhân viên', group: 'Nhân viên', width: 210, pinned: true, sticky: true, sort: (r) => r.fullName, text: (r) => r.fullName },
     dept,
     position,
     type,

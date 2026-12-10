@@ -110,7 +110,9 @@ export default function SalaryOverviewScreen() {
   }, [load]);
   useEffect(() => {
     try {
-      setHidden(readHiddenColumns(window.localStorage));
+      // Màn hẹp, chưa từng chọn cột: ẩn Phòng ban, Chức danh (đã có bộ lọc) để cột tiền hiện ngay.
+      if (window.localStorage.getItem(HIDDEN_COLUMNS_KEY) === null) setHidden(window.innerWidth < 1100 ? ['dept', 'position'] : []);
+      else setHidden(readHiddenColumns(window.localStorage));
     } catch {
       /* không có localStorage thì hiện đủ cột */
     }
@@ -349,27 +351,27 @@ export default function SalaryOverviewScreen() {
       <PageTitle withTabs title="Mức lương nhân viên" />
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="relative min-w-[200px] flex-1 basis-56">
+        <label className="relative min-w-[180px] flex-1 basis-48">
           <span className="sr-only">Tìm nhân viên</span>
           <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
             value={filters.search}
             onChange={(e) => setFilter('search', e.target.value)}
-            placeholder="Tìm theo tên hoặc mã nhân viên..."
+            placeholder="Tìm tên hoặc mã nhân viên"
             className="h-9 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-sm outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
           />
         </label>
-        <div className="w-44">
+        <div className="w-[calc(50%-4px)] sm:w-40">
           <SearchableSelect height={36} value={filters.unitId} clearable={false} options={unitOptions} placeholder="Phòng ban" onChange={(v) => setFilter('unitId', v || ALL)} />
         </div>
-        <div className="w-44">
+        <div className="w-[calc(50%-4px)] sm:w-40">
           <SearchableSelect height={36} value={filters.position} clearable={false} options={positions} placeholder="Chức danh" onChange={(v) => setFilter('position', v || ALL)} />
         </div>
-        <div className="w-36">
+        <div className="w-[calc(50%-4px)] sm:w-32">
           <SearchableSelect height={36} value={filters.salaryType} clearable={false} options={TYPE_OPTIONS} placeholder="Loại lương" onChange={(v) => setFilter('salaryType', v || ALL)} />
         </div>
-        <div className="w-44">
+        <div className="w-[calc(50%-4px)] sm:w-40">
           <SearchableSelect height={36} value={filters.status} clearable={false} options={STATUS_OPTIONS} placeholder="Trạng thái" onChange={(v) => setFilter('status', v || 'ACTIVE')} />
         </div>
       </div>
@@ -400,8 +402,8 @@ export default function SalaryOverviewScreen() {
         ) : null}
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative" ref={menuRef}>
-            <Button size="sm" variant="outline" className="h-9 text-[13px]" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
-              <Columns3 /> Cột
+            <Button size="sm" variant="outline" className="h-9 text-[13px]" aria-label="Cột" title="Ẩn hiện cột" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+              <Columns3 /> <span className="hidden lg:inline">Cột</span>
             </Button>
             {menuOpen ? (
               <div role="menu" aria-label="Ẩn hiện cột" className="absolute right-0 z-50 mt-1 max-h-80 w-60 overflow-y-auto rounded-md border border-slate-200 bg-white p-2 shadow-lg">
@@ -417,18 +419,18 @@ export default function SalaryOverviewScreen() {
             ) : null}
           </div>
           {canManage && canAddItem ? (
-            <Button size="sm" variant="outline" className="h-9 text-[13px]" onClick={() => setItemOpen(true)}>
-              <Plus /> Thêm khoản
+            <Button size="sm" variant="outline" className="h-9 text-[13px]" aria-label="Thêm khoản" title="Thêm khoản phụ cấp" onClick={() => setItemOpen(true)}>
+              <Plus /> <span className="hidden lg:inline">Thêm khoản</span>
             </Button>
           ) : null}
           {canConfigure && config ? (
-            <Button size="sm" variant="outline" className="h-9 text-[13px]" onClick={() => setColumnsOpen(true)}>
-              <SlidersHorizontal /> Cấu hình cột
+            <Button size="sm" variant="outline" className="h-9 text-[13px]" aria-label="Cấu hình cột" title="Cấu hình cột" onClick={() => setColumnsOpen(true)}>
+              <SlidersHorizontal /> <span className="hidden lg:inline">Cấu hình cột</span>
             </Button>
           ) : null}
           {canExport ? (
-            <Button size="sm" variant="outline" className="h-9 text-[13px]" disabled={!visible.length} onClick={exportExcel}>
-              <Download /> Xuất Excel
+            <Button size="sm" variant="outline" className="h-9 text-[13px]" aria-label="Xuất Excel" title="Xuất Excel" disabled={!visible.length} onClick={exportExcel}>
+              <Download /> <span className="hidden lg:inline">Xuất Excel</span>
             </Button>
           ) : null}
         </span>
@@ -439,12 +441,12 @@ export default function SalaryOverviewScreen() {
           {error}
         </InfoNote>
       ) : null}
-      {meta?.truncated ? <InfoNote tone="amber">Chỉ hiện {meta.total} nhân viên đầu tiên; lọc bớt để xem người còn lại.</InfoNote> : null}
+      {meta?.truncated ? <InfoNote tone="amber" className="!px-2.5 !py-1.5">Chỉ hiện {meta.total} nhân viên đầu; lọc bớt để xem tiếp.</InfoNote> : null}
       {canManage && !loading && !policyMode && hasAllowanceColumn ? (
-        <InfoNote tone="amber">Công ty đang tính lương theo công thức cũ: phụ cấp nhập ở đây cộng thẳng vào thu nhập và thực lĩnh, chưa tính thuế và bảo hiểm.</InfoNote>
+        <InfoNote tone="amber" className="!px-2.5 !py-1.5">Tính lương theo công thức cũ: phụ cấp cộng vào thu nhập và thực lĩnh, chưa tính thuế, bảo hiểm.</InfoNote>
       ) : null}
       {canManage && !loading && !hasAllowanceColumn ? (
-        <InfoNote tone="amber">Chưa có khoản phụ cấp nào để nhập{canAddItem ? '. Bấm Thêm khoản để tạo.' : '; nhờ người quản lý chính sách lương thêm khoản.'}</InfoNote>
+        <InfoNote tone="amber" className="!px-2.5 !py-1.5">Chưa có khoản phụ cấp để nhập{canAddItem ? '. Bấm Thêm khoản để tạo.' : '; nhờ người quản lý chính sách lương thêm.'}</InfoNote>
       ) : null}
       {notice ? (
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-900">
