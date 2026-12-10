@@ -88,8 +88,12 @@ describe('luật manage bao hàm quyền hẹp', () => {
 
   it('quyền hẹp không kéo ngược lên manage', () => {
     expect(tenantActionHeld(['inventory.read'], 'inventory.manage')).toBe(false);
+    // Quyền ghi kéo theo quyền xem (để vào được Kho) nhưng không kéo ngược lên quản lý hay giá vốn.
     expect(
       tenantActionHeld(['inventory.transaction.write'], 'inventory.read'),
+    ).toBe(true);
+    expect(
+      tenantActionHeld(['inventory.transaction.write'], 'inventory.manage'),
     ).toBe(false);
   });
 

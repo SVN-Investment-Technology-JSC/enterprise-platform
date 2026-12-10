@@ -157,6 +157,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0039-fcm-voip-token', path: 'tenant/core/0039-fcm-voip-token.sql' },
   // Quyền ghi âm cuộc gọi: cấp sẵn cho mọi vai trò hiện có để giữ hành vi cũ.
   { version: '0040-chat-call-record-permission', path: 'tenant/core/0040-chat-call-record-permission.sql' },
+  // Cấp sẵn quyền xem giá vốn Kho cho người đang vào được Kho trước khi API bắt đầu che giá.
+  { version: '0041-inventory-cost-read-grant', path: 'tenant/core/0041-inventory-cost-read-grant.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -236,6 +238,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0012-reason-require-project', path: 'tenant/finance/0012-reason-require-project.sql' },
     { version: '0013-ledger-posting-cycle', path: 'tenant/finance/0013-ledger-posting-cycle.sql' },
     { version: '0014-procedure-voucher-defaults', path: 'tenant/finance/0014-procedure-voucher-defaults.sql' },
+    // Nhật ký thay đổi cấu hình tiền (khoá sổ, tự duyệt, gán quy trình duyệt, số dư đầu kỳ).
+    { version: '0015-config-log', path: 'tenant/finance/0015-config-log.sql' },
   ],
   hrm: [
     { version: '0001-hrm', path: 'tenant/hrm/0001-hrm.sql' },

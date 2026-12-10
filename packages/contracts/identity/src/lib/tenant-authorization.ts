@@ -421,7 +421,7 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.read',
     group: 'Tài chính · Truy cập',
-    label: 'Vào Tài chính, xem toàn bộ phiếu, tài khoản và báo cáo',
+    label: 'Vào Tài chính và xem TOÀN BỘ phiếu thu, chi, chuyển tiền, số dư tài khoản và báo cáo (không có quyền này thì chỉ thấy phiếu của mình)',
   },
   {
     key: 'finance.receipt.create',
@@ -466,26 +466,31 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.settings.manage',
     group: 'Tài chính · Cấu hình',
-    label: 'Cấu hình danh mục lý do, quy trình duyệt và khoá sổ',
+    label: 'Cấu hình danh mục lý do, nhóm đối tượng, bắt buộc phân bổ dự án (đã gồm quyền cấu hình duyệt tiền bên dưới; khoá sổ là quyền riêng)',
+  },
+  {
+    key: 'finance.settings.approval',
+    group: 'Tài chính · Cấu hình',
+    label: 'Cấu hình duyệt tiền: gán quy trình duyệt cho từng loại phiếu và cho phép người lập tự duyệt phiếu của mình',
   },
   {
     key: 'finance.manage',
     group: 'Tài chính · Quản trị',
-    label: 'Toàn quyền nghiệp vụ Tài chính trong tenant',
+    label: 'Quản trị Tài chính: gồm xem toàn bộ, lập, duyệt, tài khoản, báo cáo và cấu hình; KHÔNG gồm xoá, đảo chứng từ, khoá sổ và xử lý phiếu có nguồn (cấp riêng)',
   },
 ] as const;
 export type FinanceAction = (typeof FINANCE_PERMISSION_ACTIONS)[number]['key'];
 
 export const TENANT_PERMISSION_ACTIONS = [
   ...HRM_PERMISSION_ACTIONS,
-  { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ' },
-  { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết' },
-  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, đơn giá nhập và giá trị tồn kho' },
-  { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Xem kho và tài sản' },
+  { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ (dùng kèm quyền duyệt chứng từ kho)' },
+  { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết (dùng kèm quyền quản lý kho)' },
+  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, đơn giá nhập, giá trị tồn và chênh lệch kiểm kê (không có quyền này thì các cột giá bị ẩn)' },
+  { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Vào Kho & Tài sản, xem tồn kho, chứng từ, thiết bị (không gồm giá vốn)' },
   {
     key: 'inventory.manage',
     group: 'Kho & Tài sản',
-    label: 'Quản lý kho, tài sản và cấu hình (bao gồm giao dịch)',
+    label: 'Quản lý kho, tài sản, danh mục và cấu hình; đã gồm nhập xuất, kiểm kê, duyệt chứng từ, chất lượng và xem giá vốn (không gồm xoá vĩnh viễn và đảo chứng từ)',
   },
   {
     key: 'inventory.transaction.write',
@@ -517,7 +522,7 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Bảo trì',
     label: 'Xem lịch và hồ sơ bảo trì',
   },
-  { key: 'maintenance.schedule.delete', group: 'Bảo trì', label: 'Xoá lịch và gỡ kế hoạch bảo trì' },
+  { key: 'maintenance.schedule.delete', group: 'Bảo trì', label: 'Xoá lịch và gỡ kế hoạch bảo trì (dùng kèm quyền quản lý bảo trì)' },
   { key: 'maintenance.occurrence.override', group: 'Bảo trì', label: 'Đóng tay phiếu bảo trì' },
   { key: 'maintenance.attachment.delete', group: 'Bảo trì', label: 'Xoá tệp đính kèm phiếu bảo trì' },
   {
@@ -878,6 +883,12 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
   'inventory.cost.read': ['inventory.read'],
+  // Quyền ghi và duyệt của Kho đều cần vào được Kho (Kho không có cổng `module.access`, guard hỏi `inventory.read`).
+  'inventory.transaction.write': ['inventory.read'],
+  'inventory.stocktake.create': ['inventory.read'],
+  'inventory.stocktake.approve': ['inventory.read'],
+  'inventory.document.approve': ['inventory.read'],
+  'inventory.quality.write': ['inventory.read'],
   'inventory.manage': [
     'inventory.read',
     'inventory.cost.read',
@@ -894,6 +905,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'maintenance.schedule.delete': ['maintenance.read'],
   'maintenance.occurrence.override': ['maintenance.read'],
   'maintenance.attachment.delete': ['maintenance.read'],
+  'maintenance.occurrence.manage': ['maintenance.read'],
   'maintenance.manage': ['maintenance.read', 'maintenance.occurrence.manage'],
   'workspace.manage': [
     'workspace.read',
@@ -915,6 +927,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'workspace.document.delete': ['workspace.read', 'workspace.document.read'],
   'workspace.project.admin': ['workspace.read', 'workspace.task.write'],
   // Các quyền đảo, xoá, khoá sổ và xử lý phiếu nguồn phải được cấp riêng.
+  // Cấu hình duyệt tiền tách riêng (gán quy trình duyệt, cho phép tự duyệt) nhưng người đang giữ quyền cấu hình cũ vẫn có.
+  'finance.settings.manage': ['finance.settings.approval'],
   'finance.manage': FINANCE_PERMISSION_ACTIONS.map((a) => a.key as string).filter(
     (key) => key !== 'finance.manage',
   ),
