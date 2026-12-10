@@ -5,6 +5,15 @@
  */
 import { dayWorkUnits } from './standard-workdays.js';
 import { earlyMinutesBefore, lateMinutesAfter } from './attendance-calculation.js';
+import {
+  splitAbsences,
+  workedWithAbsences,
+  type AbsenceBreakdown,
+  type AbsenceInterval,
+  type DayAbsenceInput,
+} from './absence-day.js';
+
+export type { AbsenceBreakdown, DayAbsenceInput } from './absence-day.js';
 
 /** Khoảng thời gian [startMs, endMs) mà đơn nghỉ hoặc công tác đã duyệt bao phủ (đơn có từ ngày giờ đến ngày giờ). */
 export interface CoveredInterval {
@@ -61,6 +70,10 @@ export interface DayOutcomeInput {
   hasOt?: boolean;
   /** Mọi sự kiện chấm công của ngày đều do chấm công tự động sinh: đơn nghỉ/công tác đã duyệt chèn lên phần tự động. */
   autoOnly?: boolean;
+  /** Đoạn vắng mặt TRONG ca của đơn vắng mặt đã duyệt (xem absence-day.ts). */
+  absences?: readonly DayAbsenceInput[];
+  /** Các phiên chấm công vào-ra của ngày; cần khi có đơn vắng mặt để trừ/cộng đoạn vắng vào phút làm việc. */
+  sessions?: readonly AbsenceInterval[];
 }
 
 export interface DayOutcome {
@@ -75,6 +88,13 @@ export interface DayOutcome {
   fullyCovered: boolean;
   /** Số công của ngày: theo phút được trả lương, nhưng ngày công tác lấy theo đăng ký của phiếu (cả ngày 1, nửa ngày 0,5). */
   workdayUnits: number;
+  /**
+   * Phút làm việc của ngày để lưu: bằng `workedMinutes` đầu vào khi không có đơn vắng mặt; khi có thì đã trừ đoạn vắng không
+   * tính công và cộng đoạn vắng tính công.
+   */
+  workedMinutes: number;
+  /** Phút vắng có phép theo từng nhóm; null khi ngày không có đơn vắng mặt trong ca. */
+  absence: AbsenceBreakdown | null;
 }
 
 const MINUTE = 60000;
@@ -193,7 +213,14 @@ export function remoteShareOf(
 
 export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
   const { off, holiday, scheduledMinutes: scheduled } = input;
-  const covered = coveredMinutesOf(input.shift, scheduled, input.leaves, input.trips);
+  // Đơn vắng mặt chỉ có nghĩa ở ngày làm việc có ca: tính như khoảng được đơn bao phủ (đi trễ / về sớm tính từ giờ kết thúc đơn).
+  const absences = !off && !holiday && input.shift ? (input.absences ?? []) : [];
+  const covered = coveredMinutesOf(
+    input.shift,
+    scheduled,
+    [...input.leaves, ...absences.map((a) => ({ days: 0, paidMinutes: 0, interval: a.interval }))],
+    input.trips,
+  );
   const hasLeave = input.leaves.length > 0;
   const hasTrip = input.trips.length > 0;
   const legacy = input.leaves.some((l) => l.legacy);
@@ -204,16 +231,36 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
     : 0;
 
   // Chấm công tự động chỉ giữ phần ca chưa được nghỉ/công tác bao phủ: nghỉ không lương hay công tác chèn lên giờ tự động.
-  const workedMinutes = input.autoOnly
+  let workedMinutes = input.autoOnly
     ? Math.min(input.workedMinutes, Math.max(0, scheduled - covered.minutes))
     : input.workedMinutes;
+  let savedWorked = input.workedMinutes;
+  let absence: AbsenceBreakdown | null = null;
+  let absencePaidOnly = 0;
+  if (absences.length && input.shift) {
+    const span = input.shift;
+    const split = splitAbsences(span, absences);
+    absence = split.breakdown;
+    absencePaidOnly = split.breakdown.paidMinutes;
+    if (input.sessions) {
+      const worked = workedWithAbsences(span, input.sessions, absences);
+      const actual = input.autoOnly
+        ? Math.min(worked.actualMinutes, Math.max(0, scheduled - covered.minutes))
+        : worked.actualMinutes;
+      workedMinutes = actual + worked.workMinutes;
+      savedWorked = worked.actualMinutes + worked.workMinutes;
+    } else {
+      workedMinutes = Math.min(scheduled, workedMinutes + split.breakdown.workMinutes);
+      savedWorked = workedMinutes;
+    }
+  }
   let paid = off
     ? 0
     : holiday
       ? input.holidayPaid
         ? scheduled
         : 0
-      : Math.min(scheduled, workedMinutes + leavePaid + tripMinutes);
+      : Math.min(scheduled, workedMinutes + leavePaid + tripMinutes + absencePaidOnly);
   if (!Number.isFinite(paid)) paid = 0;
 
   const fullyCovered = !off && !holiday && scheduled > 0 && covered.minutes >= scheduled;
@@ -280,5 +327,7 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
     lateMinutes: late,
     earlyMinutes: early,
     fullyCovered,
+    workedMinutes: savedWorked,
+    absence,
   };
 }

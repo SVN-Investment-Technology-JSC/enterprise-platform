@@ -1,0 +1,140 @@
+/**
+ * Vắng mặt một khoảng giờ TRONG ca (đơn vắng mặt đã duyệt): quy tắc thuần, không đọc DB.
+ *
+ * Mỗi đoạn vắng có hai cờ lấy từ lý do của đơn:
+ *  - `countsAsWork` (tính công): đoạn vẫn được tính là đã làm việc (ví dụ đi việc công ty) nên cộng vào phút làm việc và phút trả lương;
+ *  - `paid` (có lương): đoạn không tính công nhưng vẫn được trả lương (vắng có phép hưởng lương). `countsAsWork` luôn kéo theo có lương.
+ * Ba nhóm: tính công (có lương), không tính công + có lương, không tính công + không lương.
+ *
+ * Mọi số phút là phút làm việc trong ca (đã trừ giờ nghỉ trưa), chỉ phần giao với ca mới tính.
+ */
+
+/** Khoảng [startMs, endMs). */
+export interface AbsenceInterval {
+  startMs: number;
+  endMs: number;
+}
+
+/** Phần của ca cần để đo phút làm việc. */
+export interface AbsenceShiftSpan {
+  startMs: number;
+  endMs: number;
+  breakStartMs: number | null;
+  breakEndMs: number | null;
+}
+
+export interface DayAbsenceInput {
+  interval: AbsenceInterval;
+  /** Có lương. Đoạn tính công luôn có lương dù cờ này ghi gì. */
+  paid: boolean;
+  /** Tính công: đoạn vắng vẫn được tính là đã làm việc. */
+  countsAsWork: boolean;
+}
+
+export interface AbsenceBreakdown {
+  /** Tính công (có lương). */
+  workMinutes: number;
+  /** Không tính công, có lương. */
+  paidMinutes: number;
+  /** Không tính công, không lương. */
+  unpaidMinutes: number;
+  /** Tổng vắng có phép = ba nhóm trên. */
+  authorizedMinutes: number;
+}
+
+const MINUTE = 60000;
+
+export function mergeAbsenceIntervals(list: readonly AbsenceInterval[]): AbsenceInterval[] {
+  const sorted = list
+    .filter((i) => i.endMs > i.startMs)
+    .map((i) => ({ ...i }))
+    .sort((a, b) => a.startMs - b.startMs);
+  const out: AbsenceInterval[] = [];
+  for (const i of sorted) {
+    const last = out[out.length - 1];
+    if (last && i.startMs <= last.endMs) last.endMs = Math.max(last.endMs, i.endMs);
+    else out.push(i);
+  }
+  return out;
+}
+
+/** a trừ b (cả hai đã hợp, sắp theo đầu). */
+function subtractIntervals(a: readonly AbsenceInterval[], b: readonly AbsenceInterval[]): AbsenceInterval[] {
+  const out: AbsenceInterval[] = [];
+  for (const i of a) {
+    let cursor = i.startMs;
+    for (const cut of b) {
+      if (cut.endMs <= cursor) continue;
+      if (cut.startMs >= i.endMs) break;
+      if (cut.startMs > cursor) out.push({ startMs: cursor, endMs: cut.startMs });
+      cursor = Math.max(cursor, cut.endMs);
+      if (cursor >= i.endMs) break;
+    }
+    if (cursor < i.endMs) out.push({ startMs: cursor, endMs: i.endMs });
+  }
+  return out;
+}
+
+function clipTo(list: readonly AbsenceInterval[], startMs: number, endMs: number): AbsenceInterval[] {
+  return list
+    .map((i) => ({ startMs: Math.max(i.startMs, startMs), endMs: Math.min(i.endMs, endMs) }))
+    .filter((i) => i.endMs > i.startMs);
+}
+
+/** Tổng phút làm việc (trong ca, đã trừ giờ nghỉ trưa) của các khoảng. */
+export function shiftWorkMinutes(shift: AbsenceShiftSpan, list: readonly AbsenceInterval[]): number {
+  let ms = 0;
+  for (const i of clipTo(mergeAbsenceIntervals(list), shift.startMs, shift.endMs)) {
+    ms += i.endMs - i.startMs;
+    if (shift.breakStartMs != null && shift.breakEndMs != null)
+      ms -= Math.max(0, Math.min(i.endMs, shift.breakEndMs) - Math.max(i.startMs, shift.breakStartMs));
+  }
+  return Math.max(0, Math.round(ms / MINUTE));
+}
+
+/**
+ * Chia các đoạn vắng của ngày thành ba nhóm không chồng nhau, nhóm ưu tiên cao thắng khi các đoạn chồng giờ:
+ * tính công, rồi không tính công + có lương, rồi không tính công + không lương.
+ */
+export function splitAbsences(
+  shift: AbsenceShiftSpan,
+  absences: readonly DayAbsenceInput[],
+): { work: AbsenceInterval[]; paid: AbsenceInterval[]; unpaid: AbsenceInterval[]; breakdown: AbsenceBreakdown } {
+  const inShift = (pick: (a: DayAbsenceInput) => boolean) =>
+    clipTo(mergeAbsenceIntervals(absences.filter(pick).map((a) => a.interval)), shift.startMs, shift.endMs);
+  const work = inShift((a) => a.countsAsWork);
+  const paid = subtractIntervals(
+    inShift((a) => !a.countsAsWork && a.paid),
+    work,
+  );
+  const unpaid = subtractIntervals(
+    inShift((a) => !a.countsAsWork && !a.paid),
+    mergeAbsenceIntervals([...work, ...paid]),
+  );
+  const workMinutes = shiftWorkMinutes(shift, work);
+  const paidMinutes = shiftWorkMinutes(shift, paid);
+  const unpaidMinutes = shiftWorkMinutes(shift, unpaid);
+  return {
+    work,
+    paid,
+    unpaid,
+    breakdown: { workMinutes, paidMinutes, unpaidMinutes, authorizedMinutes: workMinutes + paidMinutes + unpaidMinutes },
+  };
+}
+
+/**
+ * Phút làm việc thực tế của ngày có đơn vắng mặt: giờ chấm công trong ca TRỪ mọi đoạn vắng, rồi cộng lại đoạn tính công.
+ * `actualMinutes` là phần chấm công thật nằm ngoài các đoạn vắng; `workMinutes` là phần đoạn tính công cộng vào.
+ */
+export function workedWithAbsences(
+  shift: AbsenceShiftSpan,
+  sessions: readonly AbsenceInterval[],
+  absences: readonly DayAbsenceInput[],
+): { actualMinutes: number; workMinutes: number; minutes: number } {
+  const split = splitAbsences(shift, absences);
+  const all = mergeAbsenceIntervals([...split.work, ...split.paid, ...split.unpaid]);
+  const base = clipTo(mergeAbsenceIntervals(sessions), shift.startMs, shift.endMs);
+  const actualMinutes = shiftWorkMinutes(shift, subtractIntervals(base, all));
+  const workMinutes = split.breakdown.workMinutes;
+  return { actualMinutes, workMinutes, minutes: actualMinutes + workMinutes };
+}
