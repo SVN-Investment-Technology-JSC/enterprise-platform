@@ -168,7 +168,7 @@ export function ReportCenter() {
   }, []);
 
   const active = catalog?.items.find((item) => item.key === activeKey);
-  if (active) return <ReportRunner key={active.key} item={active} onBack={() => setActiveKey(undefined)} canExport={catalog.canExport !== false} />;
+  if (active) return <ReportRunner key={active.key} item={active} onBack={() => setActiveKey(undefined)} canExport={catalog?.canExport !== false} />;
 
   if (!catalog) {
     return error ? (
