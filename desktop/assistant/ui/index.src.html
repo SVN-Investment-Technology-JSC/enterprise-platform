@@ -27,7 +27,7 @@
     --shadow-sm: 0 1px 2px rgb(16 24 40 / 6%);
     --shadow-pop: 0 10px 28px rgb(16 24 40 / 16%), 0 2px 6px rgb(16 24 40 / 8%);
     --font: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;
-    --bar-h: 44px; --rail-w: 72px;
+    --bar-h: 44px; --rail-w: 72px; --ri: 22px; --rf: 10.5px;
     --ease: cubic-bezier(.2, .8, .2, 1);
   }
   * { box-sizing: border-box; }
@@ -76,17 +76,17 @@
   .rail.tight .rail-logo { width: 28px; height: 28px; margin: 1px 0 2px; }
   .rail.tight .rail-items, .rail.tight .rail-dock { gap: 0; }
   .rail.tight .nav { padding: 2px 0 1px; gap: 1px; }
-  .rail.tight .nav svg.i { width: 18px; height: 18px; }
-  .rail.tight .nav .lbl { font-size: 10px; }
+  .rail.tight .nav svg.i { width: calc(var(--ri) - 4px); height: calc(var(--ri) - 4px); }
+  .rail.tight .nav .lbl { font-size: calc(var(--rf) - .5px); }
   .rail.icons .nav .lbl, .rail.narrow .nav .lbl { display: none; }
   .rail.icons .nav, .rail.narrow .nav { padding: 6px 0; }
   .rail.icons .nav .count, .rail.narrow .nav .count { top: 0; }
   .rail.narrow .rail-logo { width: 28px; height: 28px; }
-  .rail.wide .nav .lbl { font-size: 11.5px; }
+  .rail.wide .nav .lbl { font-size: calc(var(--rf) + 1px); }
   /* Icon phân hệ của web (Brand Studio): ô màu riêng, không nhận nét/màu của icon nét mảnh. */
-  svg.bi { width: 22px; height: 22px; flex: none; border-radius: 6px; }
-  .rail.tight .nav svg.bi { width: 20px; height: 20px; }
-  .rail.icons .nav svg.bi, .rail.narrow .nav svg.bi { width: 22px; height: 22px; }
+  svg.bi { width: var(--ri); height: var(--ri); flex: none; border-radius: 6px; }
+  .rail.tight .nav svg.bi { width: calc(var(--ri) - 2px); height: calc(var(--ri) - 2px); }
+  .rail.icons .nav svg.bi, .rail.narrow .nav svg.bi { width: var(--ri); height: var(--ri); }
   .navrow svg.bi { width: 20px; height: 20px; }
   /* Đã gọn mà còn dư chỗ: giãn đều các khu thay vì dồn lên trên để trống một khoảng lớn (chỉ khi không phải cuộn). */
   .rail.spread .rail-items { flex: 1 1 auto; justify-content: space-evenly; }
@@ -94,18 +94,18 @@
   /* Mức gọn thứ hai (nhiều khu, cửa sổ mặc định): icon và nhãn nhỏ hơn nữa nhưng vẫn giữ nhãn. */
   .rail.tighter .rail-logo { width: 24px; height: 24px; margin: 0 0 1px; }
   .rail.tighter .nav { padding: 2px 0 1px; gap: 0; }
-  .rail.tighter .nav svg.i, .rail.tighter .nav svg.bi { width: 17px; height: 17px; }
-  .rail.tighter .nav .lbl { font-size: 9.5px; line-height: 1.15; }
+  .rail.tighter .nav svg.i, .rail.tighter .nav svg.bi { width: calc(var(--ri) - 5px); height: calc(var(--ri) - 5px); }
+  .rail.tighter .nav .lbl { font-size: calc(var(--rf) - 1px); line-height: 1.15; }
   .rail.tighter .nav .count { top: -1px; }
   /* Khung thấp (mặc định 640): thu khoảng cách để đủ 11 khu mà ít phải cuộn. */
-  @media (max-height: 720px) { .nav { padding: 3px 0 2px; gap: 1px; } .nav svg.i { width: 18px; height: 18px; } .rail-logo { width: 32px; height: 32px; margin-bottom: 2px; } .rail-items { gap: 0; } .rail { padding-top: 4px; padding-bottom: 4px; } }
+  @media (max-height: 720px) { .nav { padding: 3px 0 2px; gap: 1px; } .nav svg.i { width: calc(var(--ri) - 4px); height: calc(var(--ri) - 4px); } .rail-logo { width: 32px; height: 32px; margin-bottom: 2px; } .rail-items { gap: 0; } .rail { padding-top: 4px; padding-bottom: 4px; } }
   .rail-dock { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 5px; flex: none; }
   .nav { position: relative; width: 100%; border: 0; background: transparent; border-radius: var(--r-md); padding: 7px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--text-sub); font-size: var(--fs-xs); font-weight: 500; line-height: 1.2; transition: background .12s, color .12s; }
-  .nav svg.i { width: 20px; height: 20px; }
+  .nav svg.i { width: calc(var(--ri) - 2px); height: calc(var(--ri) - 2px); }
   .nav:hover { background: var(--hover); color: var(--text); }
   .nav[aria-selected="true"] { background: var(--surface); color: var(--brand); box-shadow: var(--shadow-sm); }
   .nav[aria-selected="true"]::before { content: ''; position: absolute; left: -5px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
-  .nav .lbl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; letter-spacing: -.1px; }
+  .nav .lbl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--rf); letter-spacing: -.1px; }
   .nav .count { position: absolute; top: 3px; left: calc(50% + 4px); }
   .count { background: var(--danger); color: #fff; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--rail-bg); }
 
@@ -791,6 +791,18 @@
   // ---- bề rộng thanh (kéo mép phải) và tự gọn theo chiều cao ----
   var RAIL_DEFAULT = 72, RAIL_MIN = 56, RAIL_MAX = 120;
   var railWidth = RAIL_DEFAULT, railDrag = null, railPostFrame = 0;
+  // Cỡ biểu tượng và cỡ chữ của thanh do người dùng chọn (Cài đặt → Menu bên trái): mức 0 nhỏ · 1 vừa (mặc định) · 2 lớn · 3 rất lớn.
+  var ICON_PX = [18, 22, 26, 30], FONT_PX = [9.5, 10.5, 12, 13.5];
+  var LEVEL_NAMES = ['Nhỏ', 'Vừa', 'Lớn', 'Rất lớn'];
+  var railIconLevel = 1, railFontLevel = 1;
+  function levelOf(value) { var n = Math.round(Number(value)); return isFinite(n) ? Math.max(0, Math.min(3, n)) : 1; }
+  function applyRailLook(icon, font) {
+    railIconLevel = levelOf(icon); railFontLevel = levelOf(font);
+    var root = document.documentElement.style;
+    root.setProperty('--ri', ICON_PX[railIconLevel] + 'px');
+    root.setProperty('--rf', FONT_PX[railFontLevel] + 'px');
+    fitRail();
+  }
   function clampRail(w) { return Math.max(RAIL_MIN, Math.min(RAIL_MAX, Math.round(w))); }
   /** Chọn mức gọn nhỏ nhất vẫn chứa đủ các khu: bình thường → `tight` → `icons`; vẫn thiếu chỗ thì cuộn (mờ mép, `syncRailMore`). */
   function fitRail() {
@@ -799,12 +811,30 @@
     rail.classList.toggle('narrow', railWidth < 70);
     rail.classList.toggle('wide', railWidth >= 96);
     rail.classList.remove('tight', 'tighter', 'icons', 'spread');
+    // Người dùng chọn cỡ lớn thì GIỮ cỡ đó: không tự thu nhỏ khi thiếu chỗ (chỉ cuộn, mờ mép), để chọn "Lớn" không bị tự hoàn lại.
+    var userBig = railIconLevel > 1 || railFontLevel > 1;
+    if (userBig) { widenForLabels(); syncRailMore(); return; }
     if (box.scrollHeight > box.clientHeight + 1) rail.classList.add('tight');
     // Thanh hẹp đã chỉ còn biểu tượng: bỏ qua mức `tighter` (chỉ để giữ nhãn), tránh nút quá nhỏ khó bấm.
     if (railWidth >= 70 && box.scrollHeight > box.clientHeight + 1) rail.classList.add('tighter');
     if (box.scrollHeight > box.clientHeight + 1) { rail.classList.remove('tighter'); rail.classList.add('icons'); }
     if (rail.classList.contains('tight') && !rail.classList.contains('icons') && box.scrollHeight <= box.clientHeight + 1) rail.classList.add('spread');
     syncRailMore();
+  }
+  /** Chữ lớn mà nhãn bị cắt (…) thì nới thanh vừa đủ (không bao giờ tự thu hẹp; người dùng vẫn kéo hẹp lại được, nhãn khi đó cắt chữ và có tooltip). */
+  var widenGuard = 0;
+  function widenForLabels() {
+    if (railDrag || railWidth < 70 || widenGuard > 2) return;
+    var over = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('#rail .nav .lbl'), function (label) {
+      if (label.offsetParent !== null && label.scrollWidth > label.clientWidth + 1) over = Math.max(over, label.scrollWidth - label.clientWidth);
+    });
+    if (over <= 0) { widenGuard = 0; return; }
+    var next = clampRail(railWidth + over + 4);
+    if (next === railWidth) return;
+    widenGuard += 1;
+    applyRailWidth(next);
+    postRailWidth(true);
   }
   function applyRailWidth(w) {
     railWidth = clampRail(w);
@@ -1459,6 +1489,20 @@
   function renderNavGroup() {
     var group = el('div', { class: 'group', id: 'navGroup' }, [el('h2', { text: 'Menu bên trái' })]);
     group.appendChild(el('div', { class: 'row-note', text: 'Bật khu bạn hay dùng và đưa lên trên. Khu đã ẩn vẫn mở được từ thông báo và khay hệ thống.' }));
+    // Cỡ biểu tượng và cỡ chữ của thanh: mỗi người một mức (máy độ phân giải cao thường cần lớn hơn); thanh bên trái đổi ngay.
+    [['icon', 'Cỡ biểu tượng', 'railIconLevel'], ['font', 'Cỡ chữ', 'railFontLevel']].forEach(function (spec) {
+      var current = levelOf(state[spec[2]]);
+      var seg = el('div', { class: 'seg', role: 'radiogroup', id: 'railLook-' + spec[0], 'aria-label': spec[1] + ' của thanh bên trái' });
+      LEVEL_NAMES.forEach(function (name, level) {
+        seg.appendChild(el('button', { role: 'radio', id: 'railLook-' + spec[0] + '-' + level, 'aria-checked': String(current === level), text: name, onclick: function () {
+          if (current === level) return;
+          state[spec[2]] = level;
+          post({ cmd: 'railLook', icon: levelOf(state.railIconLevel), font: levelOf(state.railFontLevel) });
+          renderSettings();
+        } }));
+      });
+      group.appendChild(el('div', { class: 'row winrow' }, [el('label', { text: spec[1] }), seg]));
+    });
     var list = availableTabs();
     var shownCount = list.filter(function (t) { return !navHidden(t.id); }).length;
     list.forEach(function (t, i) {
@@ -1758,6 +1802,7 @@
       if (MODE === 'work') { renderWork(snapshot); return; }
       if (!snapshot || typeof snapshot !== 'object' || MODE === 'menu') return;
       state = normalize(snapshot);
+      if (MODE === 'rail' && (levelOf(snapshot.railIconLevel) !== railIconLevel || levelOf(snapshot.railFontLevel) !== railFontLevel)) { widenGuard = 0; applyRailLook(snapshot.railIconLevel, snapshot.railFontLevel); }
       if (MODE === 'rail' && !railDrag && typeof snapshot.railWidth === 'number' && clampRail(snapshot.railWidth) !== railWidth) applyRailWidth(snapshot.railWidth);
       adoptPanel();
       render();
@@ -1813,6 +1858,7 @@
     if (command.cmd === 'setWorkWindowsForTab') { m.workWindowsByTab = m.workWindowsByTab || {}; m.workWindowsByTab[command.tab] = command.value; }
     if (command.cmd === 'setBubbleAlwaysOnTop') m.bubbleAlwaysOnTop = command.enabled;
     if (command.cmd === 'setNav') { m.navOrder = command.order; m.navHidden = command.hidden; }
+    if (command.cmd === 'railLook') { m.railIconLevel = command.icon; m.railFontLevel = command.font; }
     if (command.cmd === 'railWidth') { if (command.commit) m.railWidth = command.width; return; }
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' };
@@ -1888,6 +1934,8 @@
     if (params.get('maximized') === '1' || params.get('large') === '1') m.panel.maximized = true;
     if (params.get('tab')) m.panel.tab = params.get('tab');
     if (params.get('rail')) m.railWidth = Number(params.get('rail'));
+    if (params.get('ri')) m.railIconLevel = Number(params.get('ri'));
+    if (params.get('rf')) m.railFontLevel = Number(params.get('rf'));
     mockPush();
   } else {
     post({ cmd: 'ready' });
