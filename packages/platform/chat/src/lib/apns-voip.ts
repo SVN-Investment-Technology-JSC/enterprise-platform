@@ -40,6 +40,10 @@ export interface ApnsSendResult {
   readonly errorCode?: string;
   /** Token VoIP không còn dùng được: nơi gọi phải bỏ token này. */
   readonly invalidToken: boolean;
+  /** Máy chủ APNs đã dùng cho kết quả này (`true` = sandbox). */
+  readonly sandbox?: boolean;
+  /** Token thuộc môi trường ngược với cái máy báo lên (vd. app cài từ Xcode báo production nhưng token là sandbox) và đã gửi được ở môi trường kia: nơi gọi nên lưu lại `sandbox`. */
+  readonly environmentChanged?: boolean;
 }
 
 export interface ApnsVoipSender {
@@ -187,10 +191,24 @@ export function apnsVoipSender(config: ApnsVoipConfig, options: ApnsSenderOption
       }
     });
 
+  /**
+   * APNs trả `BadDeviceToken` khi token gửi nhầm máy chủ (token sandbox gửi production hay ngược lại). Máy không tự biết chắc môi trường của mình
+   * (app cài thẳng từ Xcode bằng hồ sơ development nhưng chạy Release), nên thử lại một lần ở máy chủ kia trước khi coi token là hỏng.
+   */
+  const sendWithFallback = async (target: ApnsVoipTarget, body: string, message: FcmCallMessagePayload): Promise<ApnsSendResult> => {
+    const first = await sendOne(target, body, message);
+    if (first.success || first.errorCode !== 'BadDeviceToken') return { ...first, sandbox: target.sandbox };
+    const other = await sendOne({ ...target, sandbox: !target.sandbox }, body, message);
+    if (other.success) return { ...other, sandbox: !target.sandbox, environmentChanged: true };
+    // Máy chủ kia lỗi tạm (mạng, 5xx): chưa chắc token hỏng, giữ lại token.
+    if (!other.invalidToken) return { ...first, invalidToken: false, sandbox: target.sandbox };
+    return { ...first, sandbox: target.sandbox };
+  };
+
   return {
     async sendIncoming(targets, message) {
       const body = JSON.stringify(apnsVoipPayload(message));
-      return Promise.all(targets.map((target) => sendOne(target, body, message)));
+      return Promise.all(targets.map((target) => sendWithFallback(target, body, message)));
     },
   };
 }
