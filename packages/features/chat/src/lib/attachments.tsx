@@ -1,11 +1,12 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
-import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, Minus, Plus, X } from 'lucide-react';
+import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewAction, type PreviewFile } from '@enterprise-platform/shared-ui';
+import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, Minus, Plus, Reply, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -187,11 +188,11 @@ export function opensPreview(attachment: Pick<ChatAttachmentView, 'fileName' | '
  * lỗi hiện lời giải thích + nút Tải về chứ KHÔNG tự tải xuống (trong trợ lý máy tính, tự tải xuống là bật hộp Lưu ngay khi bấm). Riêng tệp nén (zip, rar, 7z) tải thẳng về máy. `siblings` là các tệp
  * cùng tin để bấm mũi tên chuyển tệp.
  */
-export function useChatFilePreview(): {
+export function useChatFilePreview(actions?: readonly PreviewAction[]): {
   readonly preview: ReactNode;
   readonly open: (attachment: ChatAttachmentView, siblings?: readonly ChatAttachmentView[]) => void;
 } {
-  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile, { convertOffice: true });
+  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile, { convertOffice: true, ...(actions ? { actions } : {}) });
   const open = useCallback(
     (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment]) => {
       if (!opensPreview(attachment)) {
@@ -333,11 +334,16 @@ export function ImageLightbox({
   attachment,
   onClose,
   onSetGroupAvatar,
+  onReply,
+  onForward,
 }: {
   url: string;
   attachment: ChatAttachmentView;
   onClose: () => void;
   onSetGroupAvatar?: SetGroupAvatar;
+  /** Trả lời / chuyển tiếp TIN chứa ảnh ngay trong màn xem ảnh (như Zalo); bấm xong đóng màn xem. */
+  onReply?: () => void;
+  onForward?: () => void;
 }) {
   const frame = useRef<HTMLDivElement | null>(null);
   const zoom = useImageZoom(frame);
@@ -394,6 +400,33 @@ export function ImageLightbox({
             </button>
           </Popconfirm>
         ) : null}
+        {onReply ? (
+          <button
+            type="button"
+            className={styles.lightboxAction}
+            onClick={() => {
+              onClose();
+              onReply();
+            }}
+          >
+            <Reply aria-hidden="true" /> Trả lời
+          </button>
+        ) : null}
+        {onForward ? (
+          <button
+            type="button"
+            className={styles.lightboxAction}
+            onClick={() => {
+              onClose();
+              onForward();
+            }}
+          >
+            <Forward aria-hidden="true" /> Chuyển tiếp
+          </button>
+        ) : null}
+        <button type="button" className={styles.lightboxAction} onClick={() => void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined)}>
+          <Download aria-hidden="true" /> Tải về
+        </button>
         <button type="button" className={`${styles.iconButton} ${styles.lightboxClose}`} aria-label="Đóng" onClick={onClose}>
           <X aria-hidden="true" />
         </button>
@@ -416,13 +449,25 @@ export function ImageLightbox({
 export function MessageAttachments({
   attachments,
   onSetGroupAvatar,
+  onReply,
+  onForward,
 }: {
   attachments: readonly ChatAttachmentView[];
   /** Chỉ truyền với ảnh trong nhóm: hiện "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
   onSetGroupAvatar?: SetGroupAvatar;
+  /** Trả lời / chuyển tiếp tin chứa ảnh/tệp: hiện sẵn nút có chữ trong màn xem ảnh và khung xem tệp. */
+  onReply?: () => void;
+  onForward?: () => void;
 }) {
   const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
-  const { preview: filePreview, open: openFilePreview } = useChatFilePreview();
+  const actions = useMemo<readonly PreviewAction[]>(
+    () => [
+      ...(onReply ? [{ key: 'reply', label: 'Trả lời', icon: <Reply size={14} aria-hidden />, onSelect: () => onReply(), closes: true }] : []),
+      ...(onForward ? [{ key: 'forward', label: 'Chuyển tiếp', icon: <Forward size={14} aria-hidden />, onSelect: () => onForward(), closes: true }] : []),
+    ],
+    [onReply, onForward],
+  );
+  const { preview: filePreview, open: openFilePreview } = useChatFilePreview(actions);
   const images = attachments.filter((attachment) => attachment.isImage);
   const files = attachments.filter((attachment) => !attachment.isImage);
   if (attachments.length === 0) return null;
@@ -461,7 +506,14 @@ export function MessageAttachments({
         </div>
       ) : null}
       {preview ? (
-        <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
+        <ImageLightbox
+          url={preview.url}
+          attachment={preview.attachment}
+          onClose={() => setPreview(null)}
+          onSetGroupAvatar={onSetGroupAvatar}
+          {...(onReply ? { onReply } : {})}
+          {...(onForward ? { onForward } : {})}
+        />
       ) : null}
       {filePreview}
     </>

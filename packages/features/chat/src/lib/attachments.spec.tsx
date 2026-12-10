@@ -124,3 +124,49 @@ describe('MessageAttachments: tệp đính kèm trong tin nhắn', () => {
     }
   });
 });
+
+describe('Màn xem ảnh / xem tệp: nút Trả lời, Chuyển tiếp có chữ hiện sẵn (như Zalo)', () => {
+  const IMG: ChatAttachmentView = { id: 'i1', fileName: 'bang-tinh.png', contentType: 'image/png', sizeBytes: 1000, isImage: true };
+  beforeEach(() => {
+    jest.clearAllMocks();
+    urlOf.mockImplementation(async (id: string) => ({ url: `https://kho.test/${id}`, expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+  });
+
+  it('xem ảnh: có Trả lời, Chuyển tiếp, Tải về; bấm Trả lời thì đóng màn xem rồi gọi trả lời tin', async () => {
+    const onReply = jest.fn();
+    const onForward = jest.fn();
+    render(<MessageAttachments attachments={[IMG]} onReply={onReply} onForward={onForward} />);
+    const thumb = screen.getByRole('button', { name: 'Xem ảnh bang-tinh.png' });
+    await waitFor(() => expect(thumb.querySelector('img')).not.toBeNull());
+    fireEvent.click(thumb);
+    const viewer = await screen.findByRole('dialog', { name: 'Xem ảnh' });
+    expect(within(viewer).getByRole('button', { name: /Tải về/ })).toBeTruthy();
+    fireEvent.click(within(viewer).getByRole('button', { name: /Chuyển tiếp/ }));
+    expect(onForward).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'Xem ảnh' })).toBeNull();
+    fireEvent.click(thumb);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Xem ảnh' })).getByRole('button', { name: /Trả lời/ }));
+    expect(onReply).toHaveBeenCalledTimes(1);
+  });
+
+  it('không truyền trả lời / chuyển tiếp (ví dụ tin đang gửi) thì không có hai nút đó', async () => {
+    render(<MessageAttachments attachments={[IMG]} />);
+    const thumb = screen.getByRole('button', { name: 'Xem ảnh bang-tinh.png' });
+    await waitFor(() => expect(thumb.querySelector('img')).not.toBeNull());
+    fireEvent.click(thumb);
+    const viewer = await screen.findByRole('dialog', { name: 'Xem ảnh' });
+    expect(within(viewer).queryByRole('button', { name: /Trả lời/ })).toBeNull();
+    expect(within(viewer).queryByRole('button', { name: /Chuyển tiếp/ })).toBeNull();
+  });
+
+  it('xem tệp: khung xem tệp có nút Trả lời và Chuyển tiếp', async () => {
+    const onForward = jest.fn();
+    previewOf?.mockResolvedValue?.(undefined);
+    render(<MessageAttachments attachments={[PDF]} onReply={jest.fn()} onForward={onForward} />);
+    fireEvent.click(screen.getByRole('button', { name: `Mở ${PDF.fileName}` }));
+    const forward = await screen.findByRole('button', { name: 'Chuyển tiếp' });
+    fireEvent.click(forward);
+    expect(onForward).toHaveBeenCalledTimes(1);
+  });
+});
+
