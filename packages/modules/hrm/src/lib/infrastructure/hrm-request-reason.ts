@@ -145,7 +145,8 @@ export async function resolveRequestReason(
     throw new BadRequestException(`Chọn lý do cho đơn ${label.toLowerCase()}. Lý do là danh mục cấu hình, không nhập tự do.`);
   const row = (
     await db.query(
-      `SELECT id, code, name, paid, counts_as_work, requires_description, active, rate_multiplier
+      `SELECT id, code, name, paid, COALESCE((to_jsonb(request_reasons)->>'counts_as_work')::boolean, false) AS counts_as_work,
+              requires_description, active, rate_multiplier
          FROM hrm_schema.request_reasons
         WHERE tenant_id = $1 AND id = $2 AND kind = $3 AND deleted_at IS NULL`,
       [tenantId, reasonId, kind],

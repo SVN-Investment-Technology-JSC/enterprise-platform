@@ -112,7 +112,7 @@ function createFake() {
     }
     if (sql.startsWith('INSERT INTO hrm_schema.request_reasons')) {
       if (sql.includes('unnest(')) {
-        const [tenant, kind, codes, names, descriptions, requires, sorts] = params as [
+        const [tenant, kind, codes, names, descriptions, requires, sorts, paids, counts] = params as [
           string,
           string,
           string[],
@@ -120,6 +120,8 @@ function createFake() {
           string[],
           boolean[],
           number[],
+          boolean[],
+          boolean[],
         ];
         const created = codes
           .map((code, i) => ({ code, i }))
@@ -132,6 +134,8 @@ function createFake() {
               description: descriptions[i],
               requires_description: requires[i],
               sort_order: sorts[i],
+              paid: paids[i],
+              counts_as_work: counts[i],
             }),
           );
         return result(created.map((r) => ({ id: r.id })));
@@ -585,7 +589,7 @@ describe('HrmRequestReasonController: xóa lý do', () => {
 });
 
 describe('HrmRequestReasonController: tạo lý do mặc định', () => {
-  it('tenant chưa có lý do nào: tạo đủ danh sách mặc định cho 4 loại đơn, có lương', async () => {
+  it('tenant chưa có lý do nào: tạo đủ danh sách mặc định cho các loại đơn có danh mục', async () => {
     const { controller, fake } = build();
     const result = await controller.createDefaults(req);
     expect(result.data.created).toBe(DEFAULT_REQUEST_REASONS.length);
@@ -597,8 +601,10 @@ describe('HrmRequestReasonController: tạo lý do mặc định', () => {
           .sort(),
       );
     }
-    expect(fake.live().every((r) => r.paid)).toBe(true);
-    expect(fake.live().filter((r) => r.requires_description).map((r) => r.name)).toEqual(['Khác', 'Khác', 'Khác', 'Khác']);
+    // Mọi lý do mặc định có lương, trừ các lý do vắng mặt không lương (cấu hình riêng của đơn vắng mặt).
+    expect(fake.live().filter((r) => r.kind !== 'ABSENCE').every((r) => r.paid)).toBe(true);
+    expect(fake.live().filter((r) => r.kind === 'ABSENCE').some((r) => !r.paid)).toBe(true);
+    expect(fake.live().filter((r) => r.requires_description).map((r) => r.name)).toEqual(['Khác', 'Khác', 'Khác', 'Khác', 'Khác']);
     expect(fake.audit).toHaveLength(1);
     expect(fake.audit[0]).toMatchObject({
       action: 'REQUEST_REASON_DEFAULTS_CREATED',

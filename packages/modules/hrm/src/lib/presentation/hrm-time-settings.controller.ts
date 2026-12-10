@@ -26,6 +26,7 @@ import {
 } from '../infrastructure/hrm-lifecycle.js';
 import { isoDate } from '../infrastructure/hrm-time.js';
 import { publishPolicyVersion } from '../infrastructure/hrm-policy-versions.js';
+import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import {
   LATE_EARLY_CONFIG_KEY,
   lateEarlyAllowedOf,
@@ -238,6 +239,7 @@ export class HrmTimeSettingsController {
    * hiệu lực từ `effectiveFrom`; các cấu hình khác của chính sách giữ nguyên. `allowedPerMonth` null = không giới hạn.
    * Chỉ cung cấp số lần vượt cho tính lương (LATE_EARLY_EXCESS_TIMES); tiền phạt do công ty đặt trong chính sách lương.
    */
+  @RequirePermission('hrm.time.configure')
   @Put('late-early')
   async lateEarly(
     @Req() req: Request,

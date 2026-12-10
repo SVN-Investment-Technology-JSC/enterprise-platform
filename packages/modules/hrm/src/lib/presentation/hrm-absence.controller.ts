@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
+import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
@@ -53,6 +54,7 @@ export class HrmAbsenceController {
     private readonly approvals: HrmApprovalPolicyService = new HrmApprovalPolicyService(),
   ) {}
 
+  @RequirePermission('hrm.read')
   @Post('absence-requests')
   async create(
     @Req() req: Request,
@@ -139,6 +141,7 @@ export class HrmAbsenceController {
     };
   }
 
+  @RequirePermission('hrm.read')
   @Get('absence-requests')
   async list(
     @Req() req: Request,
@@ -201,6 +204,7 @@ export class HrmAbsenceController {
     };
   }
 
+  @RequirePermission('hrm.read')
   @Post('absence-requests/:id/approve')
   async approve(@Req() req: Request, @Param('id') id: string) {
     const { pool, tenantId, principal } = await this.ctx.approverContext(req, 'hrm.request.approve', 'absence', id);
@@ -212,6 +216,7 @@ export class HrmAbsenceController {
     return { data: mapAbsence(row) };
   }
 
+  @RequirePermission('hrm.read')
   @Post('absence-requests/:id/reject')
   async reject(@Req() req: Request, @Param('id') id: string, @Body('reason') reason?: string) {
     const { pool, tenantId, principal } = await this.ctx.approverContext(req, 'hrm.request.approve', 'absence', id);
@@ -230,6 +235,7 @@ export class HrmAbsenceController {
     return { data: mapAbsence(res.rows[0]), meta: { requestId: req.headers['x-request-id'] as string } };
   }
 
+  @RequirePermission('hrm.read')
   @Post('absence-requests/:id/cancel')
   async cancel(@Req() req: Request, @Param('id') id: string) {
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.request.approve');
@@ -249,6 +255,7 @@ export class HrmAbsenceController {
     return { data: mapAbsence(res.rows[0]), meta: { requestId: req.headers['x-request-id'] as string } };
   }
 
+  @RequirePermission('hrm.read')
   @Get('absence-requests/:id')
   async get(@Req() req: Request, @Param('id') id: string) {
     const { pool, tenantId } = await this.ctx.scoped(req, 'hrm.request.read', undefined, approverPermissions('absence'));

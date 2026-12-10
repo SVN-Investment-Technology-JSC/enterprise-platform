@@ -163,7 +163,7 @@ beforeEach(() => {
 });
 
 describe('GET /approval-config', () => {
-  it('luôn đủ 7 loại hệ thống và dòng loại tuỳ chỉnh, mặc định quản lý trực tiếp khi chưa có cấu hình', async () => {
+  it('luôn đủ 8 loại hệ thống và dòng loại tuỳ chỉnh, mặc định quản lý trực tiếp khi chưa có cấu hình', async () => {
     const { controller, ctx } = build();
     const { data } = await controller.getConfig(req);
     expect(ctx.getContext).toHaveBeenCalledWith(req, 'hrm.automation.manage');
@@ -173,6 +173,7 @@ describe('GET /approval-config', () => {
       ['business_trip', 'Công tác'],
       ['shift_change', 'Đổi ca'],
       ['correction', 'Giải trình công'],
+      ['absence', 'Vắng mặt'],
       ['advance', 'Ứng lương'],
       ['profile_correction', 'Đính chính hồ sơ'],
       ['custom', 'Loại đơn tuỳ chỉnh'],
@@ -210,6 +211,7 @@ describe('GET /approval-config', () => {
       'Công tác',
       'Đổi ca',
       'Giải trình công',
+      'Vắng mặt',
       'Ứng lương',
       'Đính chính hồ sơ',
       'Loại đơn tuỳ chỉnh',
@@ -291,7 +293,7 @@ describe('PUT /approval-config', () => {
     });
     expect(ctx.procedureAvailable).toHaveBeenCalledTimes(1); // chỉ để dựng phản hồi, không để kiểm tra lưu
     expect(listDefinitions).not.toHaveBeenCalled();
-    expect(result.data.items).toHaveLength(8);
+    expect(result.data.items).toHaveLength(9);
     expect(client.query.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['BEGIN', 'COMMIT']));
   });
 

@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { absenceTableReady } from './hrm-absence-schema.js';
 import { localMinutesOfDay } from './hrm-leave-day-preview.js';
 import { resolvePolicy, shiftForDate } from './hrm-time.js';
 import { addDays, enumerateDates, localHm, zonedMs } from './hrm-timesheet-board.js';
@@ -171,6 +172,14 @@ export async function assertNoRequestOverlap(
 ): Promise<void> {
   const newFrom = input.fromAt ? Date.parse(input.fromAt) : NaN;
   const newTo = input.toAt ? Date.parse(input.toAt) : NaN;
+  const absenceUnion = (await absenceTableReady(db, tenant))
+    ? `UNION ALL
+       SELECT 'absence', to_char(work_date,'YYYY-MM-DD'), to_char(work_date,'YYYY-MM-DD'), status, false,
+              to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at'
+         FROM hrm_schema.absence_requests ab
+        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
+          AND work_date BETWEEN $3::date AND $4::date`
+    : '';
   const found = await db.query(
     // from_at/to_at đọc qua to_jsonb để truy vấn vẫn chạy trên tenant chưa có migration 0047.
     `SELECT kind, from_date, to_date, status, allow_ot, from_at, to_at FROM (
@@ -193,13 +202,7 @@ export async function assertNoRequestOverlap(
         WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
           AND daterange(work_date, work_date + CASE WHEN end_time<=start_time THEN 2 ELSE 1 END,'[)')
               && daterange($3::date,$4::date + 1,'[)')
-       UNION ALL
-       SELECT 'absence', to_char(work_date,'YYYY-MM-DD'), to_char(work_date,'YYYY-MM-DD'), status, false,
-              to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at'
-         FROM hrm_schema.absence_requests ab
-        WHERE to_regclass('hrm_schema.absence_requests') IS NOT NULL
-          AND tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
-          AND work_date BETWEEN $3::date AND $4::date
+       ${absenceUnion}
      ) r ORDER BY from_date`,
     [tenant, employeeId, input.fromDate, input.toDate, options.excludeRequestId ?? null],
   );

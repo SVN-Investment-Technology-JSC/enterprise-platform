@@ -62,7 +62,7 @@ describe('danh sách "tôi tạo hộ"', () => {
   });
 
   it('chỉ xác nhận người tạo hộ với đúng loại đơn tạo hộ được phép', async () => {
-    expect(Object.keys(PROXY_LIST_TABLES).sort()).toEqual(['business_trip', 'correction', 'leave', 'ot']);
+    expect(Object.keys(PROXY_LIST_TABLES).sort()).toEqual(['absence', 'business_trip', 'correction', 'leave', 'ot']);
     const calls: Call[] = [];
     const ok = await isCreatedOnBehalfBy(fakeDb([{ '?column?': 1 }], calls) as never, 't1', 'leave', '11111111-1111-4111-8111-111111111111', 'u1');
     expect(ok).toBe(true);

@@ -36,6 +36,7 @@ import {
   pickPolicyVersion,
   type ResolvableVersion,
 } from './hrm-time.js';
+import { absenceTableReady } from './hrm-absence-schema.js';
 import { workScheduleTableExists } from './hrm-shift-resolution.js';
 import { resolveRuleDays, type RuleDay } from './hrm-work-schedule-resolve.js';
 
@@ -720,6 +721,15 @@ export function remoteShareOfDay(
   return remoteShareOf(shift, day.scheduledMinutes, intervals);
 }
 
+/** Đơn vắng mặt (mọi trạng thái trừ huỷ) trong truy vấn "mọi đơn từ dính tới từng ngày"; chỉ ghép khi tenant đã có bảng. */
+const ABSENCE_REQUESTS_UNION = `UNION ALL
+             SELECT 'ABSENCE', ab.id, ab.employee_id, ab.status, ab.reason_name, ab.duration_minutes,
+                    to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at', ab.reason_name, ab.reason, ab.created_at, NULL::numeric, NULL::text,
+                    NULL::timestamptz, NULL::timestamptz, NULL::boolean, ab.work_date
+               FROM hrm_schema.absence_requests ab
+              WHERE ab.tenant_id=$1 AND ab.employee_id = ANY($2::uuid[]) AND ab.status IN ('APPROVED','PENDING','REJECTED')
+                AND ab.work_date BETWEEN $3::date AND $4::date`;
+
 /** Số truy vấn tối đa của loadBoard (không phụ thuộc số ngày / số nhân viên). */
 export const LOAD_BOARD_MAX_QUERIES = 18;
 
@@ -734,6 +744,7 @@ export async function loadBoard(
   const locked = Boolean(input.lockedPeriodId);
 
   const scheduleReady = await workScheduleTableExists(db, tenant);
+  const absenceReady = await absenceTableReady(db, tenant);
   const [
     peopleRes,
     calendarRes,
@@ -866,7 +877,7 @@ export async function loadBoard(
         )
       : empty(),
     // Đơn vắng mặt đã duyệt (ảnh hưởng phút làm việc, đi trễ / về sớm của ngày).
-    ids.length && !locked
+    ids.length && !locked && absenceReady
       ? db.query(
           `SELECT id, employee_id, to_char(work_date,'YYYY-MM-DD') AS work_date, to_jsonb(a)->>'from_at' AS from_at, to_jsonb(a)->>'to_at' AS to_at,
                   reason_name, paid, counts_as_work
@@ -923,13 +934,7 @@ export async function loadBoard(
                CROSS JOIN LATERAL generate_series(sc.from_date, sc.to_date, interval '1 day') g
               WHERE sc.tenant_id=$1 AND x.employee_id = ANY($2::uuid[]) AND sc.status IN ('APPROVED','PENDING','PEER_CONFIRMED','REJECTED')
                 AND sc.from_date <= $4::date AND sc.to_date >= $3::date
-             UNION ALL
-             SELECT 'ABSENCE', ab.id, ab.employee_id, ab.status, ab.reason_name, ab.duration_minutes,
-                    to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at', ab.reason_name, ab.reason, ab.created_at, NULL::numeric, NULL::text,
-                    NULL::timestamptz, NULL::timestamptz, NULL::boolean, ab.work_date
-               FROM hrm_schema.absence_requests ab
-              WHERE ab.tenant_id=$1 AND ab.employee_id = ANY($2::uuid[]) AND ab.status IN ('APPROVED','PENDING','REJECTED')
-                AND ab.work_date BETWEEN $3::date AND $4::date
+             ${absenceReady ? ABSENCE_REQUESTS_UNION : ''}
              UNION ALL
              SELECT 'CUSTOM', q.id, q.employee_id, q.status, q.type_name, q.duration_minutes,
                     to_jsonb(q)->>'from_at', to_jsonb(q)->>'to_at', q.reason_name, q.reason, q.created_at, NULL::numeric, NULL::text,

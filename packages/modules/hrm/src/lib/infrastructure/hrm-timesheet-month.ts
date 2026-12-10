@@ -8,6 +8,7 @@ import type {
 } from '@enterprise-platform/contracts-hrm';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { absenceTableReady } from './hrm-absence-schema.js';
 import { lifecycleAudit } from './hrm-lifecycle.js';
 import { isoDate } from './hrm-time.js';
 import { loadBoard } from './hrm-timesheet-board.js';
@@ -148,6 +149,7 @@ export async function pendingRequestBlockers(
   tenant: string,
   range: MonthRange,
 ): Promise<HrmMonthCloseBlocker[]> {
+  const absenceReady = await absenceTableReady(db, tenant);
   const res = await db.query(
     `SELECT
        (SELECT count(*) FROM hrm_schema.leave_requests WHERE tenant_id=$1 AND status='PENDING' AND from_date<=$3::date AND to_date>=$2::date)::int AS leaves,
@@ -155,7 +157,7 @@ export async function pendingRequestBlockers(
        (SELECT count(*) FROM hrm_schema.business_trip_requests WHERE tenant_id=$1 AND status='PENDING' AND from_date<=$3::date AND to_date>=$2::date)::int AS trips,
        (SELECT count(*) FROM hrm_schema.shift_change_requests WHERE tenant_id=$1 AND status IN ('PENDING','PEER_CONFIRMED') AND from_date<=$3::date AND to_date>=$2::date)::int AS shift_changes,
        (SELECT count(*) FROM hrm_schema.attendance_corrections WHERE tenant_id=$1 AND status='PENDING' AND request_date BETWEEN $2::date AND $3::date)::int AS corrections,
-       (SELECT count(*) FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND status='PENDING' AND work_date BETWEEN $2::date AND $3::date)::int AS absences`,
+       ${absenceReady ? `(SELECT count(*) FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND status='PENDING' AND work_date BETWEEN $2::date AND $3::date)::int` : '0'} AS absences`,
     [tenant, range.from, range.to],
   );
   const row = res.rows[0] ?? {};
