@@ -8,6 +8,7 @@ import {
   boardDayTooltip,
   boardStatusLabel,
   buildBoardCsv,
+  buildBoardRows,
   buildBoardSheet,
   formatDateTimeVn,
   formatUnits,
@@ -231,5 +232,31 @@ describe('làm việc từ xa (ON) ở bảng công', () => {
     const board = { calendar: [{ date: '2026-09-02', weekday: 3, kind: 'WORK' as const, holidayName: null }] };
     const emp = { employeeId: 'e1', employeeCode: 'NV1', employeeName: 'An', departmentName: null, positionName: null, days: { '2026-09-02': remoteDay() }, totals: {} as never };
     expect(buildBoardCsv(board, [emp])).toContain('ON');
+  });
+});
+
+describe('xuất bảng công: cột vắng mặt, đi trễ, về sớm', () => {
+  it('có cột vắng có phép (tính công / có lương / không lương), vắng không phép, trễ, sớm, số lần', () => {
+    const totals = {
+      workdayUnits: 1, workedMinutes: 480, paidMinutes: 480, lateMinutes: 15, earlyLeaveMinutes: 5, otMinutes: 0,
+      lateDays: 2, earlyLeaveDays: 1, abnormalDays: 0, absentDays: 0, annualLeaveDays: 0, paidLeaveDays: 0,
+      unpaidLeaveDays: 0, tripDays: 0, offDays: 0, holidayDays: 0,
+      absenceWorkMinutes: 60, absencePaidMinutes: 30, absenceUnpaidMinutes: 90, absenceAuthorizedMinutes: 180, absenceUnauthorizedMinutes: 140,
+    };
+    const emp = { employeeId: 'e', employeeCode: 'NV1', employeeName: 'An', departmentName: null, positionName: null, days: {}, totals } as never;
+    const rows = buildBoardRows({ calendar: [] }, [emp]);
+    const header = rows[0] as string[];
+    const body = rows[1] as string[];
+    const at = (label: string) => body[header.indexOf(label)];
+    expect(at('Vắng có phép - tính công (giờ)')).toBe('1');
+    expect(at('Vắng có phép - có lương (giờ)')).toBe('0.5');
+    expect(at('Vắng có phép - không lương (giờ)')).toBe('1.5');
+    expect(at('Vắng không phép (giờ)')).toBe('2.33');
+    expect(at('Đi trễ (phút)')).toBe('15');
+    expect(at('Về sớm (phút)')).toBe('5');
+    expect(at('Số lần đi trễ + về sớm')).toBe('3');
+    const sheet = buildBoardSheet({ calendar: [] }, [emp], '2026-11');
+    expect(sheet.rows[1].join('|')).toContain('Vắng có phép (giờ)');
+    expect(sheet.rows[3]).toContain(2.33);
   });
 });

@@ -550,9 +550,9 @@ describe('TimesheetsScreen', () => {
     const headers = within(screen.getByRole('table', { name: 'Bảng công theo tháng' }))
       .getAllByRole('columnheader')
       .map((h) => h.textContent);
-    for (const label of ['Công', 'Thiếu', 'P', 'KP', '!', 'TC']) expect(headers).toContain(label);
+    for (const label of ['Công', 'Thiếu', 'P', 'KP', 'VM', 'VK', '!', 'TC']) expect(headers).toContain(label);
     const row = screen.getByTestId('board-row');
-    expect(within(row).getAllByRole('cell').slice(-6).map((c) => c.textContent)).toEqual(['20', '0', '1', '0', '1', '1.5']);
+    expect(within(row).getAllByRole('cell').slice(-8).map((c) => c.textContent)).toEqual(['20', '0', '1', '0', '', '0,25', '1', '1.5']);
   });
 
   it('bấm tên nhân viên mở bảng công cả tháng của người đó; bấm một ngày trong đó hiện chi tiết ngày ngay bên dưới, không mở thêm ngăn kéo', async () => {

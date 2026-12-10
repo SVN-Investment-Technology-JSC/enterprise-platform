@@ -302,6 +302,9 @@ export interface BoardTotalColumn {
   readonly value: (t: HrmBoardTotals, emp: HrmBoardEmployee) => string;
 }
 
+/** Giờ thập phân (90 phút là 1,5) để cộng được trong Excel. */
+const hoursOf = (minutes: number | undefined) => Math.round(((minutes ?? 0) / 60) * 100) / 100;
+
 export const BOARD_TOTAL_COLUMNS: readonly BoardTotalColumn[] = [
   { key: 'units', label: 'Công', value: (_t, emp) => formatUnits(employeeActualUnits(emp)) },
   { key: 'shortfall', label: 'Công thiếu (đi trễ, về sớm)', value: (_t, emp) => formatUnits(employeeShortfall(emp)) },
@@ -312,6 +315,13 @@ export const BOARD_TOTAL_COLUMNS: readonly BoardTotalColumn[] = [
   { key: 'unpaid', label: 'Không lương', value: (t) => formatUnits(t.unpaidLeaveDays) },
   { key: 'trip', label: 'Công tác', value: (t) => formatUnits(t.tripDays) },
   { key: 'ot', label: 'OT', value: (t) => formatUnits(otCoefficient(t.otMinutes)) },
+  { key: 'absenceWork', label: 'Vắng có phép - tính công (giờ)', value: (t) => String(hoursOf(t.absenceWorkMinutes)) },
+  { key: 'absencePaid', label: 'Vắng có phép - có lương (giờ)', value: (t) => String(hoursOf(t.absencePaidMinutes)) },
+  { key: 'absenceUnpaid', label: 'Vắng có phép - không lương (giờ)', value: (t) => String(hoursOf(t.absenceUnpaidMinutes)) },
+  { key: 'unauthorized', label: 'Vắng không phép (giờ)', value: (t) => String(hoursOf(t.absenceUnauthorizedMinutes)) },
+  { key: 'late', label: 'Đi trễ (phút)', value: (t) => String(t.lateMinutes) },
+  { key: 'early', label: 'Về sớm (phút)', value: (t) => String(t.earlyLeaveMinutes) },
+  { key: 'lateEarlyTimes', label: 'Số lần đi trễ + về sớm', value: (t) => String(t.lateDays + t.earlyLeaveDays) },
 ];
 
 /** Cột đồ thị gọn trong lưới (giá trị ngắn). */
@@ -374,6 +384,23 @@ const SHEET_TOTAL_GROUPS: readonly SheetTotalGroup[] = [
   },
   { label: 'Công tác', subs: [{ label: 'Công tác', value: (t) => t.tripDays }] },
   { label: 'Tăng ca', subs: [{ label: 'Số giờ', value: (t) => otCoefficient(t.otMinutes) }] },
+  {
+    label: 'Vắng có phép (giờ)',
+    subs: [
+      { label: 'Tính công', value: (t) => hoursOf(t.absenceWorkMinutes) },
+      { label: 'Có lương', value: (t) => hoursOf(t.absencePaidMinutes) },
+      { label: 'Không lương', value: (t) => hoursOf(t.absenceUnpaidMinutes) },
+    ],
+  },
+  { label: 'Vắng không phép (giờ)', subs: [{ label: 'Vắng không phép', value: (t) => hoursOf(t.absenceUnauthorizedMinutes) }] },
+  {
+    label: 'Đi trễ, về sớm',
+    subs: [
+      { label: 'Trễ (phút)', value: (t) => t.lateMinutes },
+      { label: 'Sớm (phút)', value: (t) => t.earlyLeaveMinutes },
+      { label: 'Số lần', value: (t) => t.lateDays + t.earlyLeaveDays },
+    ],
+  },
 ];
 
 export interface BoardSheet {
