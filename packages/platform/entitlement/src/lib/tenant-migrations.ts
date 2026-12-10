@@ -701,6 +701,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0104-hrm-payroll-review-adjustment',
       path: 'tenant/hrm/0104-hrm-payroll-review-adjustment.sql',
     },
+    {
+      version: '0105-hrm-request-comment-edited',
+      path: 'tenant/hrm/0105-hrm-request-comment-edited.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

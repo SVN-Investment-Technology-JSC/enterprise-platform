@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Loader2, MessageSquare, Paperclip, Send, X } from 'lucide-react';
+import { FileText, Loader2, MessageSquare, Paperclip, Pencil, Send, X } from 'lucide-react';
 import type { HrmMentionCandidate, HrmRequestComment } from '@enterprise-platform/contracts-hrm';
 import { useRealtimeNotificationsOptional, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { HrmApiError, hrmFetch } from '../../hrm-api';
@@ -102,6 +102,9 @@ export function RequestThread({
   const listRef = useRef<HTMLUListElement | null>(null);
   const inputContainerRef = useRef<HTMLDivElement | null>(null);
   const [flashId, setFlashId] = useState('');
+  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState('');
   const center = useRealtimeNotificationsOptional();
   const latestNotificationId = center?.notifications[0]?.id;
 
@@ -272,6 +275,33 @@ export function RequestThread({
     }
   }
 
+  /** Sửa ý kiến của chính mình (mọi trạng thái đơn). Giữ lại những người đã được nhắc mà tên còn trong nội dung. */
+  async function saveEdit() {
+    if (!editing || editBusy) return;
+    const body = editing.draft.trim();
+    const original = comments.find((c) => c.id === editing.id);
+    if (!body || !original) return;
+    setEditBusy(true);
+    setEditError('');
+    try {
+      await hrmFetch(`/request-comments/${encodeURIComponent(editing.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          kind,
+          requestId,
+          body,
+          mentionUserIds: original.mentions.filter((m) => body.includes(`@${m.name}`)).map((m) => m.userId),
+        }),
+      });
+      setEditing(null);
+      await load(true);
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : 'Không lưu được chỉnh sửa.');
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
   return (
     <section aria-label="Trao đổi về đơn" className="space-y-2">
       <h3 className="flex items-center gap-1.5 text-[14px] font-bold text-slate-900">
@@ -309,6 +339,25 @@ export function RequestThread({
                     <span className="font-semibold text-slate-900">{c.authorName}</span>
                     {decision ? <span className={`rounded-full px-1.5 py-0.5 text-[12px] font-semibold ${decision.className}`}>{decision.label}</span> : null}
                     <span className="text-slate-400">{timeText(c.createdAt)}</span>
+                    {c.editedAt ? (
+                      <em className="text-[12px] text-slate-400" title={`Sửa lúc ${timeText(c.editedAt)}`}>
+                        đã sửa
+                      </em>
+                    ) : null}
+                    {c.mine && c.kind === 'COMMENT' && editing?.id !== c.id ? (
+                      <button
+                        type="button"
+                        aria-label="Sửa trao đổi"
+                        title="Sửa"
+                        className="ml-auto rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        onClick={() => {
+                          setEditError('');
+                          setEditing({ id: c.id, draft: c.body });
+                        }}
+                      >
+                        <Pencil className="size-3" />
+                      </button>
+                    ) : null}
                     {flashId === c.id ? (
                       <span className="rounded-full bg-[#ffc90a] px-1.5 py-0.5 text-[12px] font-semibold text-[#1a1a1a]">
                         Tin nhắn từ thông báo
@@ -316,9 +365,44 @@ export function RequestThread({
                     ) : null}
                   </p>
                   <div className={`mt-0.5 rounded-lg px-2.5 py-1.5 text-[13px] ${c.kind === 'DECISION' ? 'border border-slate-200 bg-white' : 'bg-slate-50'}`}>
-                    <p className="whitespace-pre-wrap break-words">
-                      <CommentBody comment={c} />
-                    </p>
+                    {editing?.id === c.id ? (
+                      <div className="space-y-1.5">
+                        <textarea
+                          aria-label="Sửa nội dung trao đổi"
+                          rows={3}
+                          maxLength={4000}
+                          autoFocus
+                          value={editing.draft}
+                          onChange={(e) => setEditing({ id: c.id, draft: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === 'Escape') setEditing(null);
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              void saveEdit();
+                            }
+                          }}
+                          className="w-full resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[13px] outline-none focus:border-[#d9ab00] focus:ring-2 focus:ring-[#d9ab00]/30"
+                        />
+                        {editError ? (
+                          <p role="alert" className="text-xs font-semibold text-red-700">
+                            {editError}
+                          </p>
+                        ) : null}
+                        <div className="flex justify-end gap-1.5">
+                          <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-[12px]" disabled={editBusy} onClick={() => setEditing(null)}>
+                            Huỷ
+                          </Button>
+                          <Button type="button" size="sm" className="h-7 px-2.5 text-[12px]" disabled={editBusy || !editing.draft.trim()} onClick={() => void saveEdit()}>
+                            {editBusy ? <Loader2 className="size-3 animate-spin" /> : 'Lưu'}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words">
+                        <CommentBody comment={c} />
+                      </p>
+                    )}
                     {c.attachments && c.attachments.length > 0 ? (
                       <div className="mt-2 space-y-1.5 border-t border-slate-200/60 pt-1.5">
                         {c.attachments.map((att) => (
