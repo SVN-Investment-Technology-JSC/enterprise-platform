@@ -69,7 +69,7 @@ describe('LocationCard: thẻ vị trí trong tin', () => {
     expect(screen.queryByRole('button', { name: /Hành trình/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Dừng chia sẻ/ })).toBeNull();
     // Máy chủ chưa cấu hình Google (mapConfig lỗi/không có) thì tự vẽ ô OpenStreetMap.
-    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://tile.openstreetmap.org/'));
+    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://basemaps.cartocdn.com/rastertiles/voyager/'));
   });
 
   it('tin của mình: không có "Chỉ đường" tới chính mình', () => {
