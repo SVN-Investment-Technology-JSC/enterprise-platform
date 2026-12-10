@@ -359,6 +359,12 @@ integration('Lịch biểu của core (PostgreSQL)', () => {
       expect(scope.people[0]).toMatchObject({ relation: 'SELF', positionName: 'Nhân viên Kinh doanh', unitName: 'Khối Kinh doanh' });
     });
 
+    it('canCreate theo quyền tạo lịch: người chỉ xem thì false (giao diện ẩn nút Tạo lịch), người tạo được thì true', async () => {
+      expect((await calendar.scope(only('nv', ['core.calendar.read']))).canCreate).toBe(false);
+      expect((await calendar.scope(only('nv', ['core.calendar.create']))).canCreate).toBe(true);
+      expect((await calendar.scope(nv)).canCreate).toBe(true);
+    });
+
     it('quản lý có chính mình, cấp dưới (theo chuỗi) và thành viên đơn vị mình làm trưởng', async () => {
       const scope = await calendar.scope(tp);
       expect(scope.people[0]).toMatchObject({ userId: ids.tp, relation: 'SELF' });

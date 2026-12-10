@@ -13,6 +13,7 @@ import type { QueryResultRow } from 'pg';
 import { conflict, invalid, notFound } from '../domain/finance.error.js';
 import { isValidDate } from '../domain/voucher.rules.js';
 import { dateOnly, optStr, type Db } from './finance.database.js';
+import { logConfigChange } from './config-log.store.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
 const CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/;
@@ -201,6 +202,7 @@ export async function loadSettings(db: Db, tenantId: string): Promise<FinanceSet
 export async function saveSettings(db: Db, tenantId: string, actorId: string, input: SaveFinanceSettingsRequest): Promise<FinanceSettings> {
   if (input.booksLockedUntil !== undefined && input.booksLockedUntil !== null && !isValidDate(input.booksLockedUntil))
     throw invalid('Ngày khoá sổ không hợp lệ.');
+  const before = await loadSettings(db, tenantId);
   let defaultsJson: string | null = null;
   if (input.procedureVoucherDefaults !== undefined) {
     const merged = { ...(await loadSettings(db, tenantId)).procedureVoucherDefaults };
@@ -228,5 +230,14 @@ export async function saveSettings(db: Db, tenantId: string, actorId: string, in
        updated_by=EXCLUDED.updated_by, updated_at=now()`,
     [tenantId, input.booksLockedUntil ?? null, input.allowSelfApproval ?? null, input.requireAllocation ?? null, actorId, input.booksLockedUntil !== undefined, defaultsJson],
   );
-  return loadSettings(db, tenantId);
+  const after = await loadSettings(db, tenantId);
+  // Khoá sổ, tự duyệt, bắt buộc phân bổ, mặc định phiếu quy trình: mỗi lần đổi để lại giá trị cũ và mới.
+  const view = (s: FinanceSettings) => ({
+    booksLockedUntil: s.booksLockedUntil ?? null,
+    allowSelfApproval: s.allowSelfApproval,
+    requireAllocation: s.requireAllocation,
+    procedureVoucherDefaults: s.procedureVoucherDefaults,
+  });
+  await logConfigChange(db, tenantId, actorId, 'settings', 'finance.settings', view(before), view(after));
+  return after;
 }

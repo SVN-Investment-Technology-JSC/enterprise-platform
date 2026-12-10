@@ -99,7 +99,10 @@ export function dashboardCards(dashboard: SalesDashboard, capabilities: CrmCapab
   const { kpis } = dashboard;
   const salesView: CrmView = canOpenReports(capabilities) ? 'reports' : 'orders';
   const margin = kpis.marginPercent;
-  return [
+  const profit = kpis.profit;
+  const receivables = kpis.receivables;
+  // Lợi nhuận (cần `crm.quote.cost.read`) và công nợ (cần `crm.receivable.read`) vắng với người không có quyền: bỏ thẻ tương ứng.
+  const cards: (DashboardCard | null)[] = [
     {
       key: 'revenue',
       label: 'Doanh thu',
@@ -108,19 +111,21 @@ export function dashboardCards(dashboard: SalesDashboard, capabilities: CrmCapab
       delta: formatDelta(kpis.revenue.changePercent, '%'),
       view: salesView,
     },
-    {
-      key: 'profit',
-      label: 'Lợi nhuận gộp',
-      value: formatVndCompact(kpis.profit.value),
-      title: fullMoney(kpis.profit.value),
-      delta: formatDelta(kpis.profit.changePercent, '%'),
-      hint:
-        margin.value === null
-          ? 'Biên lợi nhuận: chưa có doanh thu'
-          : `Biên ${formatRate(margin.value)}${margin.changePoints === null || margin.changePoints === 0 ? '' : ` (${margin.changePoints > 0 ? '+' : ''}${ONE_DECIMAL.format(margin.changePoints)} điểm)`}`,
-      danger: kpis.profit.value < 0,
-      view: salesView,
-    },
+    !profit || !margin
+      ? null
+      : {
+          key: 'profit',
+          label: 'Lợi nhuận gộp',
+          value: formatVndCompact(profit.value),
+          title: fullMoney(profit.value),
+          delta: formatDelta(profit.changePercent, '%'),
+          hint:
+            margin.value === null
+              ? 'Biên lợi nhuận: chưa có doanh thu'
+              : `Biên ${formatRate(margin.value)}${margin.changePoints === null || margin.changePoints === 0 ? '' : ` (${margin.changePoints > 0 ? '+' : ''}${ONE_DECIMAL.format(margin.changePoints)} điểm)`}`,
+          danger: profit.value < 0,
+          view: salesView,
+        },
     {
       key: 'newOrders',
       label: 'Đơn bán mới',
@@ -152,17 +157,19 @@ export function dashboardCards(dashboard: SalesDashboard, capabilities: CrmCapab
           : 'Chưa có dự án bán hàng đóng trong kỳ',
       view: 'opportunities',
     },
-    {
-      key: 'receivables',
-      label: 'Công nợ phải thu',
-      value: formatVndCompact(kpis.receivables.balance),
-      title: fullMoney(kpis.receivables.balance),
-      hint: kpis.receivables.overdue
-        ? `Quá hạn ${formatVndCompact(kpis.receivables.overdue)} · ${formatCount(kpis.receivables.overdueCustomers)} khách`
-        : 'Không có khoản quá hạn',
-      danger: kpis.receivables.overdue > 0,
-      view: 'receivables',
-    },
+    !receivables
+      ? null
+      : {
+          key: 'receivables',
+          label: 'Công nợ phải thu',
+          value: formatVndCompact(receivables.balance),
+          title: fullMoney(receivables.balance),
+          hint: receivables.overdue
+            ? `Quá hạn ${formatVndCompact(receivables.overdue)} · ${formatCount(receivables.overdueCustomers)} khách`
+            : 'Không có khoản quá hạn',
+          danger: receivables.overdue > 0,
+          view: 'receivables',
+        },
     {
       key: 'pendingQuotes',
       label: 'Báo giá chờ duyệt',
@@ -171,6 +178,7 @@ export function dashboardCards(dashboard: SalesDashboard, capabilities: CrmCapab
       view: 'quotes',
     },
   ];
+  return cards.filter((card): card is DashboardCard => card !== null);
 }
 
 /** Trang mở khi bấm một mục "Cần chú ý"; id của mục là đoạn hash thứ hai. */

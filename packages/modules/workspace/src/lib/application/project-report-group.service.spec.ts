@@ -155,41 +155,49 @@ describe('buildReportGroups — kiểm tra danh sách', () => {
 });
 
 describe('canSetProjectReportGroup — ai được đổi nhóm báo cáo của dự án', () => {
-  const someone = { userId: 'u9', isTenantAdmin: false, canAdminProjects: false };
+  const someone = { userId: 'u9', isTenantAdmin: false, canAdminProjects: false, canManage: false };
   const target = { createdBy: 'creator', ownerUserId: 'owner' };
 
-  it('quản trị tenant và người giữ workspace.project.admin luôn được', () => {
+  it('quản trị tenant, người giữ workspace.project.admin và workspace.manage luôn được', () => {
     expect(canSetProjectReportGroup({ ...someone, isTenantAdmin: true }, target, undefined)).toBe(true);
     expect(canSetProjectReportGroup({ ...someone, canAdminProjects: true }, target, undefined)).toBe(true);
+    expect(canSetProjectReportGroup({ ...someone, canManage: true }, target, undefined)).toBe(true);
   });
 
-  it('mọi thành viên, kể cả người xem, được', () => {
-    for (const role of ['owner', 'manager', 'member', 'viewer', 'custom_role'] as ProjectRole[]) {
+  it('chủ nhiệm và quản lý được; thành viên thường và người xem thì không', () => {
+    for (const role of ['owner', 'manager'] as ProjectRole[]) {
       expect(canSetProjectReportGroup(someone, target, role)).toBe(true);
+    }
+    for (const role of ['member', 'viewer'] as ProjectRole[]) {
+      expect(canSetProjectReportGroup(someone, target, role)).toBe(false);
     }
   });
 
-  it('người tạo hoặc chủ nhiệm dù không còn trong danh sách thành viên vẫn được; người ngoài thì không', () => {
-    expect(canSetProjectReportGroup({ ...someone, userId: 'creator' }, target, undefined)).toBe(true);
-    expect(canSetProjectReportGroup({ ...someone, userId: 'owner' }, target, undefined)).toBe(true);
+  it('vai tuỳ biến có quyền cập nhật toàn bộ dự án thì được', () => {
+    expect(canSetProjectReportGroup(someone, target, 'custom_role', ['project.update_all'])).toBe(true);
+    expect(canSetProjectReportGroup(someone, target, 'custom_role', ['project.update_related'])).toBe(false);
+  });
+
+  it('người tạo dự án đã rời dự án, và người ngoài, không đổi được', () => {
+    expect(canSetProjectReportGroup({ ...someone, userId: 'creator' }, target, undefined)).toBe(false);
     expect(canSetProjectReportGroup(someone, target, undefined)).toBe(false);
   });
 });
 
 describe('ProjectReportGroupService.setForProject', () => {
-  it('thành viên gán nhóm có trong danh mục; store nhận đúng id', async () => {
-    const { service, calls } = setup({ project: project(), role: 'viewer' });
+  it('quản lý gán nhóm có trong danh mục; store nhận đúng id', async () => {
+    const { service, calls } = setup({ project: project(), role: 'manager' });
     const saved = await service.setForProject(plain, 'p1', { reportGroupId: 'g-tn' });
     expect(saved.reportGroupId).toBe('g-tn');
     expect(calls).toEqual([{ op: 'setReportGroup', args: ['t1', 'p1', 'g-tn'] }]);
   });
 
   it('null bỏ nhóm; không đổi gì thì không ghi', async () => {
-    const { service, calls } = setup({ project: project({ reportGroupId: 'g-dv' }), role: 'member' });
+    const { service, calls } = setup({ project: project({ reportGroupId: 'g-dv' }), role: 'manager' });
     await service.setForProject(plain, 'p1', { reportGroupId: null });
     expect(calls).toEqual([{ op: 'setReportGroup', args: ['t1', 'p1', null] }]);
 
-    const same = setup({ project: project({ reportGroupId: 'g-dv' }), role: 'member' });
+    const same = setup({ project: project({ reportGroupId: 'g-dv' }), role: 'manager' });
     expect((await same.service.setForProject(plain, 'p1', { reportGroupId: 'g-dv' })).reportGroupId).toBe('g-dv');
     expect(same.calls).toEqual([]);
   });
@@ -203,10 +211,18 @@ describe('ProjectReportGroupService.setForProject', () => {
     ).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it('người tạo không là thành viên và quản trị tenant vẫn đổi được', async () => {
+  it('thành viên thường, người xem và người tạo đã rời dự án: 403; quản trị tenant vẫn đổi được', async () => {
+    for (const role of ['member', 'viewer'] as ProjectRole[]) {
+      const denied = setup({ project: project(), role });
+      await expect(denied.service.setForProject(plain, 'p1', { reportGroupId: 'g-dv' })).rejects.toMatchObject({
+        statusCode: 403,
+      });
+      expect(denied.calls).toEqual([]);
+    }
     const creator = setup({ project: project() });
-    await creator.service.setForProject({ ...plain, userId: 'creator' }, 'p1', { reportGroupId: 'g-dv' });
-    expect(creator.calls).toHaveLength(1);
+    await expect(
+      creator.service.setForProject({ ...plain, userId: 'creator' }, 'p1', { reportGroupId: 'g-dv' }),
+    ).rejects.toMatchObject({ statusCode: 403 });
     const tenantAdmin = setup({ project: project() });
     await tenantAdmin.service.setForProject(admin, 'p1', { reportGroupId: 'g-dv' });
     expect(tenantAdmin.calls).toHaveLength(1);
@@ -224,7 +240,7 @@ describe('ProjectReportGroupService.setForProject', () => {
   it('dự án đã lưu trữ vẫn đổi được nhóm báo cáo (để báo cáo năm gom đúng lĩnh vực)', async () => {
     const { service, calls } = setup({
       project: project({ archivedAt: '2026-10-01T00:00:00.000Z' }),
-      role: 'member',
+      role: 'manager',
     });
     await service.setForProject(plain, 'p1', { reportGroupId: 'g-dv' });
     expect(calls).toHaveLength(1);

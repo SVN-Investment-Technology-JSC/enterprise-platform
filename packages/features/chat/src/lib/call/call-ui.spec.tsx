@@ -232,6 +232,7 @@ describe('CallWindow', () => {
       recordingSupported: true,
       recording: { status: 'idle', startedAt: null },
       recordingSave: null,
+      recordingBy: [],
       ...over,
     }) as CallSnapshot;
   const controller = () =>
@@ -289,6 +290,14 @@ describe('CallWindow', () => {
     cleanup();
     render(<CallWindow snapshot={snapshot({ recordingSave: { fileName: 'a.webm', durationMs: 1_000, size: 10, step: 'choose', busy: false } })} controller={c} />);
     expect(screen.getByRole('button', { name: 'Ghi âm' }).getAttribute('title')).toMatch(/lưu hoặc bỏ bản ghi âm trước/);
+  });
+
+  it('người khác đang ghi âm: mọi người trong cuộc thấy banner có tên người ghi; không ai ghi thì không có banner', () => {
+    const c = controller();
+    const { rerender } = render(<CallWindow snapshot={snapshot()} controller={c} />);
+    expect(screen.queryByText(/đang ghi âm cuộc/)).toBeNull();
+    rerender(<CallWindow snapshot={snapshot({ recordingBy: ['peer', 'third'] })} controller={c} />);
+    expect(screen.getByRole('status').textContent).toMatch(/Bình, Chi đang ghi âm cuộc gọi này\./);
   });
 
   it('không còn tính năng giơ tay: không có nút Giơ tay/Hạ tay, không có biểu tượng bàn tay ở khung hình hay danh sách người tham gia', () => {

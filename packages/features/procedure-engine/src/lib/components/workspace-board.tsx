@@ -1249,7 +1249,7 @@ export function WorkspaceBoard({
       ) : null}
 
       {/* Huỷ hiệu lực: hồ sơ đã hoàn thành hoặc đã từ chối, chỉ Quản trị viên Quy trình */}
-      {canReverse &&
+      {(canReverse || selected.authorization?.canReverse === true) &&
       onReverse &&
       !isProcedureHistoryInstance(selected) &&
       (selected.status === 'completed' || selected.status === 'rejected') ? (

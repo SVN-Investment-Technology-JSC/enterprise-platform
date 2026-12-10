@@ -265,6 +265,8 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
     { id: 'fleet', label: 'Điều xe', icon: Car },
   ];
   const canDispatch = scope.canDispatch === true || scope.canManage;
+  // Bản máy chủ cũ không trả `canCreate`: giữ nguyên (hiện nút), máy chủ vẫn từ chối khi người không có quyền lưu.
+  const canCreate = scope.canCreate !== false;
   const openDispatch = (dispatch: CalendarDispatch | null, defaults: Partial<DispatchDefaults> = {}) => {
     const startDate = defaults.startDate ?? toYmd(anchor);
     setDispatchForm({ dispatch, defaults: { startDate, startTime: defaults.startTime ?? settings.dayStart, endTime: defaults.endTime ?? settings.dayEnd, vehicleId: defaults.vehicleId } });
@@ -297,6 +299,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
               sources={sources}
               typeIds={prefs.typeIds}
               canManage={scope.canManage}
+              canCreate={canCreate}
               onViewChange={(next: CalendarViewKind) => patchPrefs({ view: next })}
               onToday={() => setAnchor(today)}
               onStep={step}
@@ -318,7 +321,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
             <div className={styles.viewArea} aria-busy={loadedItems.loading}>
               {loadedItems.loading ? <span className={styles.busy}><Loader2 size={14} className={ui.spin} aria-hidden /> Đang tải...</span> : null}
               {view === 'month' ? (
-                <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
+                <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate={canCreate} onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
               ) : view === 'agenda' ? (
                 <AgendaView items={items} anchor={anchor} today={today} showSubject={showSubject} onOpenItem={openItem} />
               ) : (
@@ -329,7 +332,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
                   dayStart={settings.dayStart}
                   dayEnd={settings.dayEnd}
                   showSubject={showSubject}
-                  canCreate
+                  canCreate={canCreate}
                   onOpenItem={openItem}
                   onCreateAt={createAt}
                 />
@@ -393,7 +396,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
           day={dayList}
           items={dayItems}
           showSubject={showSubject}
-          canCreate
+          canCreate={canCreate}
           onOpenItem={(item) => {
             setDayList(null);
             openItem(item);

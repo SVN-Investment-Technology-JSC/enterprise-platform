@@ -18,6 +18,9 @@ export class ChatAliasController {
 
   @Put(':userId')
   async set(@Req() request: Request, @Param('userId') userId: string, @Body() body: unknown) {
-    return this.aliases.set(await this.access.principal(request), userId, body);
+    const principal = await this.access.principal(request);
+    // Request ghi từ trình duyệt phải có mã CSRF (app di động dùng Bearer nên được miễn), như các controller chat khác.
+    this.access.requireCsrf(request);
+    return this.aliases.set(principal, userId, body);
   }
 }

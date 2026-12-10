@@ -147,6 +147,8 @@ export interface CalendarScope {
   readonly canBookRooms: boolean;
   /** Điều xe được (`core.calendar.fleet.dispatch` hoặc quyền cấu hình). Bản cũ không có trường này. */
   readonly canDispatch?: boolean;
+  /** Tạo lịch được (`core.calendar.create`). Bản cũ không có trường này: coi như được, máy chủ vẫn từ chối khi lưu. */
+  readonly canCreate?: boolean;
   readonly people: readonly CalendarPerson[];
 }
 
@@ -442,7 +444,8 @@ export function calendarEventLink(eventId: string, occurrenceStart?: string | nu
  * - view_team: xem lịch cấp dưới (chuỗi báo cáo) và thành viên các đơn vị mình làm trưởng.
  * - view_all: xem lịch của mọi người. Bao hàm view_team và read.
  * - event.manage: sửa, xoá lịch do người khác tạo (không xem được lịch riêng tư của người khác).
- * - settings: cấu hình Lịch biểu (`CalendarScope.canManage`), gồm khai báo xe và tài xế.
+ * - settings: cấu hình Lịch biểu (`CalendarScope.canManage`); đã gồm `fleet.dispatch` và `fleet.manage`.
+ * - fleet.manage: khai báo xe và tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác).
  * - fleet.dispatch: điều xe (tạo, sửa, huỷ lịch điều xe). Ai có `read` cũng xem được lịch điều xe.
  * Bao hàm: view_all ⊃ view_team ⊃ read; create, room.book, event.manage, settings ⊃ read.
  */
@@ -455,6 +458,7 @@ export const CALENDAR_PERMISSION_ACTIONS = [
   'core.calendar.event.manage',
   'core.calendar.settings',
   'core.calendar.fleet.dispatch',
+  'core.calendar.fleet.manage',
 ] as const;
 
 // ---------------------------------------------------------------- điều xe

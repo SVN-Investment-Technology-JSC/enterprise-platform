@@ -162,6 +162,7 @@ export interface InventoryWorkspace {
     canReverseDocuments?: boolean;
     canCreateStocktake?: boolean;
     canApproveStocktake?: boolean;
+    canReadCost?: boolean;
   };
   readonly warehouses: Warehouse[];
   readonly materials: Material[];

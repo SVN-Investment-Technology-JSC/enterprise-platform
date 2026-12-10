@@ -43,7 +43,7 @@ export class ChatController {
 
   @Get('conversations')
   async conversations(@Req() request: Request) {
-    return this.chat.conversations(await this.access.principal(request));
+    return this.chat.conversations(await this.access.authorizedPrincipal(request));
   }
 
   @Get('unread')
@@ -53,7 +53,7 @@ export class ChatController {
 
   @Get('conversations/company')
   async company(@Req() request: Request) {
-    return this.chat.company(await this.access.principal(request));
+    return this.chat.company(await this.access.authorizedPrincipal(request));
   }
 
   /** "Đánh dấu đã đọc tất cả" của chính người gọi. Route tĩnh, đặt trước các route `conversations/:id/...`. */
@@ -78,12 +78,12 @@ export class ChatController {
 
   @Get('conversations/:id')
   async conversation(@Req() request: Request, @Param('id') id: string) {
-    return this.chat.conversation(await this.access.principal(request), id);
+    return this.chat.conversation(await this.access.authorizedPrincipal(request), id);
   }
 
   @Patch('conversations/:id')
   async update(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatConversationRequest) {
-    const principal = await this.writer(request);
+    const principal = await this.managerWriter(request);
     return this.chat.updateConversation(principal, id, body);
   }
 
@@ -140,13 +140,13 @@ export class ChatController {
 
   @Put('conversations/:id/avatar')
   async setAvatar(@Req() request: Request, @Param('id') id: string, @Body() body: SetChatGroupAvatarRequest) {
-    const principal = await this.writer(request);
+    const principal = await this.managerWriter(request);
     return this.chat.setGroupAvatar(principal, id, body?.attachmentId);
   }
 
   @Delete('conversations/:id/avatar')
   async removeAvatar(@Req() request: Request, @Param('id') id: string) {
-    const principal = await this.writer(request);
+    const principal = await this.managerWriter(request);
     return this.chat.removeGroupAvatar(principal, id);
   }
 
@@ -192,7 +192,7 @@ export class ChatController {
     @Query('before') before?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.chat.messages(await this.access.principal(request), id, { before, limit });
+    return this.chat.messages(await this.access.authorizedPrincipal(request), id, { before, limit });
   }
 
   /**
@@ -290,6 +290,16 @@ export class ChatController {
   @Get('attachments/:id/preview')
   async attachmentPreview(@Req() request: Request, @Param('id') id: string) {
     return this.chat.attachmentPreview(await this.access.principal(request), id);
+  }
+
+  /**
+   * Các route chạm cuộc chung toàn công ty (xem `canManage`, đổi tên, ảnh) cần quyền `core.chat.company.manage`. Token không
+   * mang quyền nên phải giải lại từ DB (kết quả được cache 30 giây); các route chat còn lại không cần quyền nên giữ `principal`.
+   */
+  private async managerWriter(request: Request) {
+    const principal = await this.access.authorizedPrincipal(request);
+    this.access.requireCsrf(request);
+    return principal;
   }
 
   private async writer(request: Request) {

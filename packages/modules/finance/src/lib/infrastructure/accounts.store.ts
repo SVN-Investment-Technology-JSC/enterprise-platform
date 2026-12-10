@@ -10,6 +10,7 @@ import type { QueryResultRow } from 'pg';
 import { conflict, invalid, notFound } from '../domain/finance.error.js';
 import { isValidDate } from '../domain/voucher.rules.js';
 import { dateOnly, iso, num, optStr, type Db } from './finance.database.js';
+import { logConfigChange } from './config-log.store.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
 
@@ -190,6 +191,21 @@ export async function saveAccount(
         openingBalance ?? null, input.openingDate ?? null,
         input.allowNegative === undefined ? null : input.allowNegative, input.isActive === undefined ? null : input.isActive, values.note,
       ],
+    );
+    // Số dư đầu kỳ, ngày bắt đầu, cho phép số âm, ngừng sử dụng: đổi các giá trị này làm đổi số dư cả sổ nên để lại giá trị cũ và mới.
+    await logConfigChange(
+      db,
+      tenantId,
+      actorId,
+      'account',
+      `${values.code} (${id})`,
+      { openingBalance: num(current.opening_balance), openingDate: dateOnly(current.opening_date), allowNegative: Boolean(current.allow_negative), isActive: Boolean(current.is_active) },
+      {
+        openingBalance: openingBalance ?? num(current.opening_balance),
+        openingDate: input.openingDate ?? dateOnly(current.opening_date),
+        allowNegative: input.allowNegative === undefined ? Boolean(current.allow_negative) : input.allowNegative,
+        isActive: input.isActive === undefined ? Boolean(current.is_active) : input.isActive,
+      },
     );
     // Cho phép số âm bị tắt trong khi số dư đã âm: không chặn việc tắt, nhưng phiếu chi sau đó sẽ không qua.
     return id;

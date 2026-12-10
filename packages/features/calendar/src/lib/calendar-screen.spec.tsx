@@ -524,3 +524,21 @@ describe('Lỗi tải', () => {
     expect(await screen.findByRole('grid', { name: 'Lịch tháng' })).toBeTruthy();
   });
 });
+
+describe('Quyền tạo lịch', () => {
+  it('máy chủ báo canCreate=false (chỉ có quyền xem): ẩn nút "Tạo lịch" ở thanh công cụ', async () => {
+    const fake = fakeApi({ scope: jest.fn(async () => ({ ...SCOPE_STAFF, canCreate: false })) });
+    await setup(fake);
+    expect(screen.queryByRole('button', { name: /Tạo lịch/ })).toBeNull();
+  });
+
+  it('canCreate=true hoặc máy chủ cũ không trả trường này: vẫn hiện nút (hành vi cũ)', async () => {
+    await setup(fakeApi({ scope: jest.fn(async () => ({ ...SCOPE_STAFF, canCreate: true })) }));
+    expect(screen.getByRole('button', { name: /Tạo lịch/ })).toBeTruthy();
+  });
+
+  it('máy chủ cũ không có trường canCreate: vẫn hiện nút', async () => {
+    await setup(fakeApi());
+    expect(screen.getByRole('button', { name: /Tạo lịch/ })).toBeTruthy();
+  });
+});

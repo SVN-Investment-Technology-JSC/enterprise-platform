@@ -351,6 +351,13 @@ export function WorkspaceScreen() {
     status.capabilities.canReadDocuments ||
     status.capabilities.canWriteDocuments ||
     status.capabilities.isTenantAdmin;
+  /**
+   * Được GHI tài liệu (tải lên, tạo thư mục): quyền `workspace.document.write`, không lấy từ quyền xem. Người chỉ có
+   * `workspace.document.read` xem và tải về được nhưng không thấy nút ghi (server vẫn kiểm lại). Server cũ chưa trả
+   * `capabilities` thì giữ như trước.
+   */
+  const canWriteDocs =
+    !status?.capabilities || status.capabilities.canWriteDocuments || status.capabilities.isTenantAdmin;
   const nav = NAV.filter((item) => item.id !== 'documents' || canSeeDocuments).map((item) =>
     item.id === 'my-work' && attention > 0 ? { ...item, badge: attention } : item,
   );
@@ -360,6 +367,11 @@ export function WorkspaceScreen() {
   const canDelete = Boolean(status?.capabilities?.canDeleteDocuments);
   /** Tenant bật Bán hàng: màn khách hàng chỉ đọc (D1); server cũng chặn ghi. */
   const customersManagedByCrm = Boolean(status?.capabilities?.customersManagedByCrm);
+  // Quyền ghi theo server (`capabilities`); server cũ chưa trả thì giữ như trước (không ẩn). Server vẫn kiểm lại mọi lời gọi.
+  const canWriteTasks = status?.capabilities?.canWriteTasks !== false;
+  const canWriteCustomers = canWriteTasks && status?.capabilities?.canWriteCustomers !== false;
+  const canDeleteCustomers = canWriteTasks && status?.capabilities?.canDeleteCustomers !== false;
+  const canCreateProjects = canWriteTasks && status?.capabilities?.canCreateProjects !== false;
 
   /** Đang mở một dự án cụ thể (ở mục Dự án hoặc Khách hàng): công tắc khu vực nằm trong thẻ dự án thay vì hàng tiêu đề riêng. */
   const inOpenProject = (view === 'projects' || view === 'customers') && Boolean(urlProjectId);
@@ -427,20 +439,24 @@ export function WorkspaceScreen() {
           </button>
         ) : view === 'documents' && canSeeDocuments && !provisioning ? (
           <>
-            <button
-              type="button"
-              className={styles.buttonGhost}
-              onClick={() => setDocumentRequest({ kind: 'folder', nonce: Date.now() })}
-            >
-              <FolderPlus size={15} /> Thư mục
-            </button>
-            <button
-              type="button"
-              className={styles.buttonPrimary}
-              onClick={() => setDocumentRequest({ kind: 'upload', nonce: Date.now() })}
-            >
-              <Upload size={15} /> Tải lên
-            </button>
+            {canWriteDocs ? (
+              <>
+                <button
+                  type="button"
+                  className={styles.buttonGhost}
+                  onClick={() => setDocumentRequest({ kind: 'folder', nonce: Date.now() })}
+                >
+                  <FolderPlus size={15} /> Thư mục
+                </button>
+                <button
+                  type="button"
+                  className={styles.buttonPrimary}
+                  onClick={() => setDocumentRequest({ kind: 'upload', nonce: Date.now() })}
+                >
+                  <Upload size={15} /> Tải lên
+                </button>
+              </>
+            ) : null}
           </>
         ) : undefined
       }
@@ -469,7 +485,13 @@ export function WorkspaceScreen() {
       {!labelsReady ? (
         <p className={styles.muted}>Đang tải…</p>
       ) : view === 'my-work' && !provisioning ? (
-        <MyWorkView onOpen={openInProject} onOpenTask={openTask} target={sub} />
+        <MyWorkView
+          onOpen={openInProject}
+          onOpenTask={openTask}
+          target={sub}
+          canWriteTasks={canWriteTasks}
+          canCreateProjects={canCreateProjects}
+        />
       ) : view === 'tasks' && !provisioning ? (
         <StandaloneTasksView
           focusTaskId={sub}
@@ -507,13 +529,15 @@ export function WorkspaceScreen() {
                     scopeProjectId={urlProjectId}
                     onOpenProject={openProject}
                     customersReadOnly={customersManagedByCrm}
+                    canWriteCustomers={canWriteCustomers}
+                    canDeleteCustomers={canDeleteCustomers}
                   />
                 ) : undefined
               }
               canDelete={canDelete}
               canCancelProjects={status?.capabilities?.canCancelProjects}
               canReverseWorkItems={status?.capabilities?.canReverseWorkItems}
-              canWriteDocuments={canSeeDocuments}
+              canWriteDocuments={canWriteDocs}
               notificationTarget={sub}
               onOpenProjectChange={onOpenProjectChange}
               onOpenProject={openProject}
@@ -526,14 +550,20 @@ export function WorkspaceScreen() {
               onOpenProject={openProject}
               onOpenWorkItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)}
               actionsSlot={listActionsSlot}
-              canWriteDocuments={canSeeDocuments}
+              canCreateProjects={canCreateProjects}
+              canWriteDocuments={canWriteDocs}
               canDeleteDocuments={canDelete}
               canViewProjectTrash={Boolean(
                 status?.capabilities?.isTenantAdmin || status?.capabilities?.canAdminProjects,
               )}
             />
           ) : (
-            <CustomersView onOpenProject={openProject} customersReadOnly={customersManagedByCrm} />
+            <CustomersView
+              onOpenProject={openProject}
+              customersReadOnly={customersManagedByCrm}
+              canWriteCustomers={canWriteCustomers}
+              canDeleteCustomers={canDeleteCustomers}
+            />
           )}
         </>
       ) : view === 'reports' && !provisioning ? (
@@ -548,7 +578,7 @@ export function WorkspaceScreen() {
         // Trang Tài liệu không giới hạn theo dự án: hiện cả kho cấp đơn vị
         // lẫn tài liệu của những dự án người dùng tham gia.
         <DocumentPanel
-          canWrite
+          canWrite={Boolean(canWriteDocs)}
           canDelete={canDelete}
           currentUserId={me}
           focusDocumentId={sub}

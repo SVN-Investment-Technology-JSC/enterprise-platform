@@ -185,6 +185,7 @@ import type {
   ProjectTimelineQuery,
   WorkItemProgressRow,
   WorkItemReopenNotice,
+  WorkspaceAuditEntry,
   WorkspaceSchemaStatus,
   WorkspaceStore,
 } from '../application/workspace-store.port.js';
@@ -6521,6 +6522,18 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           [name],
         );
       });
+    },
+  };
+
+  /** Nhật ký hành động nhạy cảm, chỉ ghi thêm (bảng `workspace_audit_log`, migration 0051). */
+  readonly audit = {
+    record: async (tenantId: string, entry: WorkspaceAuditEntry): Promise<void> => {
+      const pool = await this.poolFor(tenantId);
+      await pool.query(
+        `INSERT INTO workspace_schema.workspace_audit_log (actor_id, action, entity_type, entity_id, summary)
+         VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        [entry.actorUserId, entry.action, entry.entityType, entry.entityId ?? null, JSON.stringify(entry.summary ?? {})],
+      );
     },
   };
 

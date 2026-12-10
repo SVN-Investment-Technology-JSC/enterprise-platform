@@ -155,6 +155,14 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0038-home-hero-prefs', path: 'tenant/core/0038-home-hero-prefs.sql' },
   // Token VoIP (PushKit) của iOS để đổ chuông cuộc gọi khi app tắt hẳn.
   { version: '0039-fcm-voip-token', path: 'tenant/core/0039-fcm-voip-token.sql' },
+  // Quyền ghi âm cuộc gọi: cấp sẵn cho mọi vai trò hiện có để giữ hành vi cũ.
+  { version: '0040-chat-call-record-permission', path: 'tenant/core/0040-chat-call-record-permission.sql' },
+  // Cấp sẵn quyền xem giá vốn Kho cho người đang vào được Kho trước khi API bắt đầu che giá.
+  { version: '0041-inventory-cost-read-grant', path: 'tenant/core/0041-inventory-cost-read-grant.sql' },
+  // Cấp sẵn quyền xem giá vốn và công nợ CRM cho người lập đơn / xem báo cáo trước khi API bắt đầu che.
+  { version: '0042-crm-cost-receivable-grant', path: 'tenant/core/0042-crm-cost-receivable-grant.sql' },
+  // Cấp sẵn quyền tài chính/khách hàng/tạo dự án/xoá việc của Workspace và xem số tiền/tạo hộ của Quy trình trước khi API thực thi.
+  { version: '0043-workspace-procedure-rbac-grants', path: 'tenant/core/0043-workspace-procedure-rbac-grants.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -234,6 +242,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0012-reason-require-project', path: 'tenant/finance/0012-reason-require-project.sql' },
     { version: '0013-ledger-posting-cycle', path: 'tenant/finance/0013-ledger-posting-cycle.sql' },
     { version: '0014-procedure-voucher-defaults', path: 'tenant/finance/0014-procedure-voucher-defaults.sql' },
+    // Nhật ký thay đổi cấu hình tiền (khoá sổ, tự duyệt, gán quy trình duyệt, số dư đầu kỳ).
+    { version: '0015-config-log', path: 'tenant/finance/0015-config-log.sql' },
   ],
   hrm: [
     { version: '0001-hrm', path: 'tenant/hrm/0001-hrm.sql' },
@@ -1013,6 +1023,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0049-document-explorer-indexes', path: 'tenant/workspace/0049-document-explorer-indexes.sql' },
     // Xoá mềm dự án đã huỷ: cột deleted_at/deleted_by/delete_reason + nhật ký xoá/khôi phục.
     { version: '0050-project-soft-delete', path: 'tenant/workspace/0050-project-soft-delete.sql' },
+    // Nhật ký hành động nhạy cảm của Workspace (tài chính, thành viên/chủ nhiệm, khách hàng/hợp đồng, cài đặt, xuất báo cáo).
+    { version: '0051-workspace-audit-log', path: 'tenant/workspace/0051-workspace-audit-log.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

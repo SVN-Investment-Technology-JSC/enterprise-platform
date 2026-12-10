@@ -1047,3 +1047,20 @@ $ok: #22c55e;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.recBanner {
+  top: 48px;
+  background: rgba(185, 28, 28, 0.95);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+
+  svg {
+    width: 14px;
+    height: 14px;
+    fill: #fff;
+    color: #fff;
+  }
+}

@@ -79,6 +79,10 @@ export interface CustomersViewProps {
    * (không thêm, sửa, xoá khách). Hợp đồng vẫn quản lý ở Workspace như cũ.
    */
   readonly customersReadOnly?: boolean;
+  /** Được tạo, sửa khách hàng và hợp đồng (`workspace.customer.write`). Mặc định bật; server kiểm lại. */
+  readonly canWriteCustomers?: boolean;
+  /** Được xoá khách hàng và hợp đồng (`workspace.customer.delete`). Mặc định bật; server kiểm lại. */
+  readonly canDeleteCustomers?: boolean;
 }
 
 /** Trang Bán hàng, nơi tạo và sửa khách hàng khi tenant bật phân hệ này. */
@@ -100,6 +104,8 @@ export function CustomersView({
   scopeProjectId,
   onOpenProject,
   customersReadOnly = false,
+  canWriteCustomers = true,
+  canDeleteCustomers = true,
 }: CustomersViewProps = {}) {
   const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
   const [listLoaded, setListLoaded] = useState(false);
@@ -311,7 +317,7 @@ export function CustomersView({
       <section className={styles.taskListPane} aria-label="Danh sách khách hàng">
         {customersReadOnly ? <CrmManagedNotice /> : null}
         <div className={styles.taskListHead}>
-          {customersReadOnly ? null : (
+          {customersReadOnly || !canWriteCustomers ? null : (
           <button
             type="button"
             className={styles.buttonPrimary}
@@ -410,8 +416,9 @@ export function CustomersView({
                   {selectedSummary?.projectCount ?? 0} dự án
                 </p>
               </div>
-              {customersReadOnly ? null : (
+              {customersReadOnly || (!canWriteCustomers && !canDeleteCustomers) ? null : (
               <div className={styles.rowActions}>
+                {canWriteCustomers ? (
                 <button
                   type="button"
                   className={styles.buttonGhost}
@@ -419,6 +426,8 @@ export function CustomersView({
                 >
                   <Pencil size={15} /> Sửa
                 </button>
+                ) : null}
+                {canDeleteCustomers ? (
                 <Confirm
                   title="Bạn có chắc chắn muốn xoá khách hàng này?"
                   description="Chỉ xoá được khi khách hàng chưa có hợp đồng và dự án nào."
@@ -430,6 +439,7 @@ export function CustomersView({
                     <Trash2 size={15} /> Xoá
                   </button>
                 </Confirm>
+                ) : null}
               </div>
               )}
             </header>
@@ -443,6 +453,7 @@ export function CustomersView({
               <h3 className={styles.subHeading}>Hợp đồng</h3>
               <div className={styles.rowActions}>
                 <ResetColumnLayoutButton order={columns} sizing={sizing} />
+                {canWriteCustomers ? (
                 <button
                   type="button"
                   className={styles.buttonSmall}
@@ -450,6 +461,7 @@ export function CustomersView({
                 >
                   <Plus size={14} /> Thêm hợp đồng
                 </button>
+                ) : null}
               </div>
             </div>
 
@@ -532,6 +544,7 @@ export function CustomersView({
                           {columns.order.map((id) => cells[id])}
                           <td>
                             <div className={styles.rowActions}>
+                              {canWriteCustomers ? (
                               <Tooltip content="Sửa">
                                 <button
                                   type="button"
@@ -542,6 +555,8 @@ export function CustomersView({
                                   <Pencil size={15} />
                                 </button>
                               </Tooltip>
+                              ) : null}
+                              {canDeleteCustomers ? (
                               <Confirm
                                 title="Bạn có chắc chắn muốn xoá hợp đồng này?"
                                 description="Hợp đồng bị xoá hẳn, không hoàn tác được."
@@ -557,6 +572,7 @@ export function CustomersView({
                                   </Tooltip>
                                 </span>
                               </Confirm>
+                              ) : null}
                             </div>
                           </td>
                         </tr>

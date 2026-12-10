@@ -413,6 +413,33 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect((await app.settings(admin2)).procedureVoucherDefaults).toEqual(empty);
   });
 
+  it('cấu hình duyệt tiền có quyền riêng finance.settings.approval; quyền cấu hình cũ đã bao hàm; đổi cấu hình để lại nhật ký trước/sau', async () => {
+    const approvalOnly = actor('Người cấu hình duyệt', ['finance.settings.approval']);
+    const settingsOnly = actor('Người cấu hình chung', ['finance.settings.manage']);
+    // Chỉ quyền duyệt tiền: bật/tắt tự duyệt được, nhưng không đụng cấu hình chung (bắt buộc phân bổ).
+    await app.saveSettings(approvalOnly, { allowSelfApproval: true });
+    await rejects(app.saveSettings(approvalOnly, { requireAllocation: true }), 'FINANCE_FORBIDDEN');
+    // Người chỉ có quyền duyệt cũng không có quyền cấu hình chung và không bật được khi không có quyền duyệt tiền.
+    await rejects(app.saveSettings(accountant, { allowSelfApproval: false }), 'FINANCE_FORBIDDEN');
+    // Quyền cấu hình cũ bao hàm quyền duyệt tiền nên người đang giữ vẫn làm được (tương thích ngược).
+    await app.saveSettings(settingsOnly, { allowSelfApproval: false });
+    await app.saveSettings(admin2, { requireAllocation: true });
+    await app.saveSettings(admin2, { requireAllocation: false });
+    await app.saveApprovalBinding(approvalOnly, 'RECEIPT', { mode: 'DIRECT' });
+    await rejects(app.saveApprovalBinding(accountant, 'RECEIPT', { mode: 'DIRECT' }), 'FINANCE_FORBIDDEN');
+    await expect(app.approvalBindings(settingsOnly)).resolves.toBeDefined();
+    const log = (await pool.query(`SELECT scope, subject, before_data, after_data, actor_id FROM finance_schema.config_log WHERE tenant_id=$1 AND scope='settings' ORDER BY created_at, id`, [tenantId])).rows;
+    expect(log.map((r) => r.after_data)).toEqual(expect.arrayContaining([{ allowSelfApproval: true }, { allowSelfApproval: false }, { requireAllocation: true }]));
+    const first = log.find((r) => r.actor_id === approvalOnly.userId);
+    expect(first.before_data).toEqual({ allowSelfApproval: false });
+    expect(first.after_data).toEqual({ allowSelfApproval: true });
+    // Lưu lại đúng giá trị cũ không sinh dòng nhật ký thừa.
+    const count = log.length;
+    await app.saveSettings(admin2, { requireAllocation: false });
+    const again = (await pool.query(`SELECT count(*)::int AS n FROM finance_schema.config_log WHERE tenant_id=$1 AND scope='settings'`, [tenantId])).rows[0];
+    expect(again.n).toBe(count);
+  });
+
   it('tài khoản đã có bút toán vẫn đổi được số dư đầu kỳ (đồng bộ tay từ MISA); không đổi được ngày bắt đầu sử dụng hay loại tài khoản; không ngừng dùng khi còn phiếu chờ duyệt', async () => {
     const before = await app.account(admin2, accountA);
     const opening = before.openingBalance as number;
@@ -430,6 +457,12 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     // Trả lại đúng số cũ để không ảnh hưởng các kiểm tra khác dùng accountA về sau.
     await app.saveAccount(admin2, accountA, { code: 'VCB-01', name: 'Vietcombank chính', accountType: 'BANK', bankName: 'Vietcombank (VCB)', accountNumber: '0011000123456', openingBalance: opening });
     expect(await balance(accountA)).toBe(before.balance);
+    // Mỗi lần đổi số dư đầu kỳ để lại nhật ký giá trị cũ và mới (chỉ ghi trường đã đổi).
+    const accountLog = (await pool.query(`SELECT before_data, after_data FROM finance_schema.config_log WHERE tenant_id=$1 AND scope='account' ORDER BY created_at, id`, [tenantId])).rows;
+    expect(accountLog.slice(-2).map((r) => [r.before_data, r.after_data])).toEqual([
+      [{ openingBalance: opening }, { openingBalance: opening + 500_000 }],
+      [{ openingBalance: opening + 500_000 }, { openingBalance: opening }],
+    ]);
 
     await rejects(
       app.saveAccount(admin2, accountA, { code: 'VCB-01', name: 'Vietcombank chính', accountType: 'BANK', bankName: 'Vietcombank (VCB)', accountNumber: '0011000123456', openingDate: '2026-02-01' }),

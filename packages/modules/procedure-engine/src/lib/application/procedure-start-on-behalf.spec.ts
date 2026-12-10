@@ -152,4 +152,40 @@ describe('Tạo đơn hộ (người submit khác người tạo)', () => {
       }),
     ).rejects.toMatchObject({ code: 'validation' });
   });
+  it('thiếu quyền tạo hộ (procedure.instance.create_on_behalf): không tạo hộ được, tự tạo vẫn được; override vẫn tạo hộ', async () => {
+    const { application, definitionId } = await setup();
+    const noProxy = { ...employee, canCreateOnBehalf: false };
+    await expect(
+      application.startInstance(noProxy, {
+        workspaceLink: TEST_WORKSPACE_LINK,
+        definitionId,
+        title: 'Tạm ứng',
+        idempotencyKey: 'kq1',
+        submitterUserId: outsider.userId,
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden', message: expect.stringContaining('hộ người khác') });
+    const own = await application.startInstance(noProxy, {
+      workspaceLink: TEST_WORKSPACE_LINK,
+      definitionId,
+      title: 'Tạm ứng',
+      idempotencyKey: 'kq2',
+    });
+    expect(own.initiatedBy).toBe(employee.userId);
+    const byAdmin = await application.startInstance({ ...admin, canCreateOnBehalf: false }, {
+      workspaceLink: TEST_WORKSPACE_LINK,
+      definitionId,
+      title: 'Tạm ứng',
+      idempotencyKey: 'kq3',
+      submitterUserId: employee.userId,
+    });
+    expect(byAdmin.initiatedBy).toBe(employee.userId);
+    const granted = await application.startInstance({ ...employee, canCreateOnBehalf: true }, {
+      workspaceLink: TEST_WORKSPACE_LINK,
+      definitionId,
+      title: 'Tạm ứng',
+      idempotencyKey: 'kq4',
+      submitterUserId: outsider.userId,
+    });
+    expect(granted.createdOnBehalfBy?.userId).toBe(employee.userId);
+  });
 });

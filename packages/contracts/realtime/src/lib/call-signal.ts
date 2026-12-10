@@ -200,6 +200,12 @@ export function callRoomName(tenantId: string, callId: string): string {
 /** Dữ liệu trao đổi qua kênh dữ liệu LiveKit (chat trong cuộc gọi). Không lưu ở đâu: chỉ người đang trong cuộc thấy, cuộc gọi hết là mất. */
 export const CALL_CHAT_TOPIC = 'ep.call.chat';
 /**
+ * Tín hiệu "đang ghi âm": người bắt đầu ghi gửi `{ recording: true }` cho cả phòng (gửi lại khi có người mới vào) và `{ recording: false }`
+ * khi dừng, để MỌI người trong cuộc thấy banner "X đang ghi âm". Người gửi lấy từ danh tính LiveKit (không tin trường khai trong nội dung).
+ * Bản app cũ không biết kênh này nên bỏ qua; chỉ là tín hiệu thông báo, không phải biện pháp chặn ghi âm (quyền ghi do máy chủ kiểm).
+ */
+export const CALL_RECORDING_TOPIC = 'ep.call.recording';
+/**
  * Kênh byte stream LiveKit chở tệp gửi trong chat cuộc gọi (trực tiếp giữa các trình duyệt trong phòng, KHÔNG qua kho lưu trữ của máy chủ
  * và không tạo bản ghi nào). Thuộc tính của stream: {@link CALL_FILE_ATTR_ID} là id tin do người gửi đặt.
  */

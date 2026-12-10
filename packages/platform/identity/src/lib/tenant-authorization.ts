@@ -9,6 +9,7 @@ import {
   TENANT_ADMIN_ROLE,
   TENANT_PERMISSION_ACTIONS,
   expandTenantActions,
+  isHighRiskTenantAction,
   tenantModulePermissions,
   tenantModulesForActions,
   type TenantAuthorization,
@@ -24,6 +25,27 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+
+/**
+ * Các action cần có để sửa người dùng, theo trường được gửi: tên và email cần `core.users.update`; mật khẩu cần
+ * `core.users.password.reset`; trạng thái (khoá, mở khoá) cần `core.users.status.manage`. Người giữ `core.users.update`
+ * đã có sẵn hai quyền sau qua bảng bao hàm nên hành vi cũ không đổi. Gửi rỗng thì vẫn đòi `core.users.update`.
+ */
+export function requiredActionsForUserUpdate(input: {
+  fullName?: unknown;
+  email?: unknown;
+  password?: unknown;
+  status?: unknown;
+  systemRole?: unknown;
+}): string[] {
+  const needed = new Set<string>();
+  if (input.fullName !== undefined || input.email !== undefined || input.systemRole !== undefined)
+    needed.add('core.users.update');
+  if (input.password !== undefined) needed.add('core.users.password.reset');
+  if (input.status !== undefined) needed.add('core.users.status.manage');
+  if (!needed.size) needed.add('core.users.update');
+  return [...needed];
+}
 
 /** Hồ sơ người dùng đang hoạt động, đọc cùng lượt kiểm tra revision. */
 export interface TenantAccessUser {
@@ -356,7 +378,8 @@ export class TenantAuthorizationService {
     tenantId: string,
     actorId: string,
     operation: (client: PostgresClient) => Promise<T>,
-    requiredAction?: string,
+    /** Một khoá hoặc danh sách khoá: giữ MỘT trong số đó là đủ (kiểm trên bảng gán thô, chưa bung bao hàm). */
+    requiredAction?: string | readonly string[],
   ): Promise<T> {
     try {
       return await this.database(tenantId, (pool) =>
@@ -375,10 +398,10 @@ export class TenantAuthorizationService {
               EXISTS (SELECT 1 FROM core_schema.user_roles ur
                 JOIN core_schema.role_permissions rp ON rp.role_id=ur.role_id
                 JOIN core_schema.permission_actions pa ON pa.permission_id=rp.permission_id
-                WHERE ur.user_id=u.id AND pa.action_key=$2)
+                WHERE ur.user_id=u.id AND pa.action_key=ANY($2::text[]))
               OR EXISTS (SELECT 1 FROM core_schema.user_permission_grants g
-                WHERE g.user_id=u.id AND g.action_key=$2))`,
-                  [actorId, requiredAction],
+                WHERE g.user_id=u.id AND g.action_key=ANY($2::text[])))`,
+                  [actorId, typeof requiredAction === 'string' ? [requiredAction] : [...requiredAction]],
                 )
               ).rowCount
             )
@@ -423,6 +446,42 @@ export class TenantAuthorizationService {
     if (targetAdmin && !(await this.isAdmin(client, actorId)))
       throw new ForbiddenException(
         'Chỉ quản trị tenant được sửa tài khoản quản trị.',
+      );
+  }
+  /** Quyền hiệu lực (đã bung bao hàm) của một người dùng, đọc trong cùng giao dịch. Quản trị tenant mang `tenant.manage`. */
+  async effectiveActionsFor(client: PostgresClient, userId: string): Promise<string[]> {
+    if (await this.isAdmin(client, userId)) return ['tenant.manage', ...actionKeys];
+    const rows = (
+      await client.query<{ key: string }>(
+        `SELECT pa.action_key AS key FROM core_schema.user_roles ur
+           JOIN core_schema.role_permissions rp ON rp.role_id=ur.role_id
+           JOIN core_schema.permission_actions pa ON pa.permission_id=rp.permission_id WHERE ur.user_id=$1
+         UNION
+         SELECT g.action_key AS key FROM core_schema.user_permission_grants g WHERE g.user_id=$1`,
+        [userId],
+      )
+    ).rows
+      .map((r) => r.key)
+      .filter((k) => actionKeys.has(k));
+    return expandTenantActions(rows);
+  }
+
+  /**
+   * Chặn leo thang: người không phải quản trị tenant không được đổi mật khẩu, email hay trạng thái của người khác đang
+   * giữ quyền RỦI RO CAO (`isHighRiskTenantAction`) mà mình không có (đặt mật khẩu cho kế toán trưởng rồi đăng nhập là
+   * chiếm quyền). Quyền thường (xem, tạo, sửa) không tính để nhân sự vẫn hỗ trợ được nhân viên.
+   * Đổi chính mình thì bỏ qua; quản trị tenant bỏ qua; đích là quản trị tenant đã do `protectAdmin` chặn.
+   */
+  async assertNotHigherPrivilege(client: PostgresClient, userId: string, actorId: string) {
+    if (userId === actorId || (await this.isAdmin(client, actorId))) return;
+    const [actor, target] = await Promise.all([
+      this.effectiveActionsFor(client, actorId),
+      this.effectiveActionsFor(client, userId),
+    ]);
+    const held = new Set(actor);
+    if (target.some((action) => isHighRiskTenantAction(action) && !held.has(action)))
+      throw new ForbiddenException(
+        'Bạn không được đổi mật khẩu, email hay khoá tài khoản của người có quyền cao hơn mình.',
       );
   }
   async assertAdminRemains(client: PostgresClient) {

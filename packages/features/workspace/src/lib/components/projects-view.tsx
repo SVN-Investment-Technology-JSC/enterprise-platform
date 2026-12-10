@@ -830,9 +830,9 @@ export function ProjectsView({
   const canCancelProject = serverCanCancel ?? (canOwn && canCancelProjects);
   // Xoá hẳn công việc trong dự án do VAI trong dự án quyết định (`work_item.delete`: mặc định chủ nhiệm, tenant bật thêm cho
   // vai khác như Quản lý) — không cần cờ riêng ở cấp tenant, và quản trị tenant không đi tắt nếu không giữ vai đó.
-  // Nhóm báo cáo: mọi thành viên (vai nào cũng được), người tạo và quản trị đều đổi được, kể cả dự án đã lưu trữ. Ai mở
-  // được chi tiết dự án đều thuộc một trong các diện đó (người ngoài đã nhận 403), server vẫn kiểm lại.
-  const canChangeReportGroup = Boolean(detail);
+  // Nhóm báo cáo: chủ nhiệm, vai có quyền cập nhật toàn bộ dự án (mặc định quản lý) và quản trị đổi được, kể cả dự án đã
+  // lưu trữ. Thành viên thường và người xem không đổi (server kiểm lại).
+  const canChangeReportGroup = Boolean(detail) && grantedPermissions.has('project.update_all');
 
   /**
    * Kéo tiến độ của hồ sơ quy trình về công việc, mỗi lần mở công việc đó.

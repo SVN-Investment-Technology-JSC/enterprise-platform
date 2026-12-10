@@ -29,6 +29,7 @@ import {
 import { closeWithoutPosting, lockVoucherRow, notificationFacts, postApproval, type Decider } from './voucher-workflow.js';
 import { notifyNeedsAttention } from './finance-notification-events.js';
 import { addEvent, type Row } from './vouchers.store.js';
+import { logConfigChange } from './config-log.store.js';
 
 type R = QueryResultRow & Record<string, unknown>;
 
@@ -96,6 +97,7 @@ export async function saveBinding(
     warnings = startStepWarnings(definition);
     name = definition.name;
   }
+  const previous = await bindingFor(db, tenantId, kind);
   await db.query(
     `INSERT INTO finance_schema.approval_bindings (tenant_id, kind, mode, procedure_definition_id, procedure_definition_name, updated_by, updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,now())
@@ -103,7 +105,11 @@ export async function saveBinding(
        procedure_definition_name=EXCLUDED.procedure_definition_name, updated_by=EXCLUDED.updated_by, updated_at=now()`,
     [tenantId, kind, input.mode, definitionId, name, actorId],
   );
-  return { binding: await bindingFor(db, tenantId, kind), warnings };
+  const binding = await bindingFor(db, tenantId, kind);
+  const view = (b: { mode?: unknown; procedureDefinitionId?: unknown; procedureDefinitionName?: unknown } | null | undefined) =>
+    b ? { mode: b.mode ?? null, procedureDefinitionId: b.procedureDefinitionId ?? null, procedureDefinitionName: b.procedureDefinitionName ?? null } : null;
+  await logConfigChange(db, tenantId, actorId, 'approval_binding', kind, view(previous), view(binding));
+  return { binding, warnings };
 }
 
 /* ------------------------------ Liên kết lần gửi ------------------------------ */
