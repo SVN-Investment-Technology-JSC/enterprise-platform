@@ -6,6 +6,8 @@ import {
   type CorrectionPunchKind,
 } from '../hrm-correction-sessions';
 import { HrmCorrectionPunches } from './hrm-correction-punches';
+import { AbsenceTimeFields } from './absence-time-fields';
+import { absencePayload, absenceWindowProblem, type AbsenceShiftHours } from '../absence-model';
 
 import {
   AlertCircle,
@@ -135,6 +137,7 @@ export type RequestKind =
   | 'business_trip'
   | 'shift_change'
   | 'correction'
+  | 'absence'
   | 'advance'
   | 'profile_correction'
   | 'custom';
@@ -146,6 +149,7 @@ const ENGINE_KIND: Record<string, RequestKind> = {
   BUSINESS_TRIP: 'business_trip',
   SHIFT_CHANGE: 'shift_change',
   ATTENDANCE_CORRECTION: 'correction',
+  ABSENCE: 'absence',
   ADVANCE: 'advance',
   PROFILE_CORRECTION: 'profile_correction',
 };
@@ -209,6 +213,14 @@ export function requestCatalogOf(
       id: 'correction' as RequestKind,
       title: 'Đơn giải trình / Bổ sung công',
       tag: 'Bù công / Giải trình',
+      tagColor: 'rose',
+      balanceLabel: '',
+      iconBg: 'bg-rose-100 text-rose-700',
+    },
+    {
+      id: 'absence' as RequestKind,
+      title: 'Đơn vắng mặt',
+      tag: 'Vắng một khoảng giờ trong ca',
       tagColor: 'rose',
       balanceLabel: '',
       iconBg: 'bg-rose-100 text-rose-700',
@@ -632,6 +644,29 @@ export function CreateRequestForm({
     if (correctionKind && !correctionTimeTouched.current && correctionTime === previous[correctionKind])
       setCorrectionTime(correctionDefaults[correctionKind]);
   }, [correctionDefaults, correctionKind, correctionTime]);
+
+  // Đơn vắng mặt: ngày (dùng chung ô `fromDate`), từ giờ, đến giờ; ca của ngày để báo sớm khoảng ngoài ca.
+  const [absenceFrom, setAbsenceFrom] = useState(start.startTime ?? '07:30');
+  const [absenceTo, setAbsenceTo] = useState(start.endTime ?? '08:30');
+  const [absenceShift, setAbsenceShift] = useState<AbsenceShiftHours | null>(null);
+  useEffect(() => {
+    if (selectedCatalogId !== 'absence' || !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) return;
+    let live = true;
+    hrmFetch<{ data: HrmTimesheetBoard }>(`/timesheet-board?${new URLSearchParams({ month: fromDate.slice(0, 7), self: '1' })}`)
+      .then((res) => {
+        if (!live) return;
+        const day = res.data.employees[0]?.days[fromDate];
+        setAbsenceShift(
+          day?.shiftStart && day?.shiftEnd
+            ? { start: day.shiftStart, end: day.shiftEnd, breakStart: day.shiftBreakStart ?? null, breakEnd: day.shiftBreakEnd ?? null }
+            : null,
+        );
+      })
+      .catch(() => live && setAbsenceShift(null));
+    return () => {
+      live = false;
+    };
+  }, [selectedCatalogId, fromDate]);
 
   // Salary advance state
   const [requestedAmount, setRequestedAmount] = useState(start.requestedAmount ?? '5000000');
@@ -1662,6 +1697,31 @@ export function CreateRequestForm({
             requestDate: fromDate,
             punches,
             ...reasonPayload('correction', reasonId, description),
+            attributes: dynamicValues,
+          }),
+        });
+      } else if (selectedCatalogId === 'absence') {
+        const problem = saveAsDraft ? null : absenceWindowProblem(fromDate, absenceFrom, absenceTo, absenceShift);
+        if (problem) {
+          notifyFormError('Thời gian không hợp lệ', problem);
+          return;
+        }
+        res = await persistRequest(hrmApiUrl('/absence-requests'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-csrf-token': csrfToken(),
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            ...absencePayload({
+              employeeId,
+              date: fromDate,
+              from: absenceFrom,
+              to: absenceTo,
+              reasonId,
+              description,
+            }),
             attributes: dynamicValues,
           }),
         });
@@ -3219,6 +3279,23 @@ export function CreateRequestForm({
               disabled={isSubmitting}
             />
           </>
+        )}
+
+        {/* FORM: VẮNG MẶT MỘT KHOẢNG GIỜ TRONG CA */}
+        {selectedCatalogId === 'absence' && (
+          <AbsenceTimeFields
+            date={fromDate}
+            from={absenceFrom}
+            to={absenceTo}
+            shift={absenceShift}
+            disabled={isSubmitting}
+            onChange={(next) => {
+              setFromDate(next.date);
+              setToDate(next.date);
+              setAbsenceFrom(next.from);
+              setAbsenceTo(next.to);
+            }}
+          />
         )}
 
         {/* FORM 6: TẠM ỨNG LƯƠNG */}
