@@ -1607,6 +1607,50 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 }
 
+.inputField {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+}
+
+.inputMirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 7px 0;
+  color: $text;
+  font: inherit;
+  line-height: 20px;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  white-space: pre-wrap;
+  word-break: normal;
+}
+
+/* Chỉ đổi MÀU (không đậm, không đệm): bề rộng chữ phải đúng bằng chữ trong ô nhập thật, nếu không con trỏ lệch khỏi chữ. */
+.mirrorMention {
+  color: $link;
+}
+
+.mirrorMentionAll {
+  color: var(--ept-warning-800, #92400e);
+}
+
+/* Ô nhập có lớp tô màu: chữ thật trong suốt (con trỏ vẫn hiện), chữ nhìn thấy là của lớp tô phía sau. */
+.inputBox textarea.inputWithMirror {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  caret-color: $text;
+  color: transparent;
+}
+
+.inputBox textarea.inputWithMirror::selection {
+  background: color-mix(in srgb, var(--ept-info-600, #2563eb) 28%, transparent);
+  color: transparent;
+}
+
 .dropping {
   border-color: $accent-strong;
   background: var(--ept-primary-50, #fffbea);
