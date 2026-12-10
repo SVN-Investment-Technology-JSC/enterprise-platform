@@ -1,5 +1,6 @@
 import {
   canSee,
+  systemBranchIds,
   folderRoles,
   shareActive,
   shareMatches,
@@ -159,5 +160,34 @@ describe('canSee', () => {
     expect(canSee({ ...base, canReadConfidential: true }, doc('confidential'), 'viewer')).toBe(true);
     expect(canSee({ ...base, canReadConfidential: true }, doc('restricted'), 'viewer')).toBe(true);
     expect(canSee({ ...base, canReadConfidential: true }, doc('confidential'), undefined)).toBe(false);
+  });
+
+  it('thư mục hệ thống: tài liệu Mật không tự mở cho quản trị kho hay quản lý thư mục, chỉ quản trị tenant, quyền xem mật, người tạo', () => {
+    const manager = { ...base, canManage: true };
+    expect(canSee(manager, doc('confidential'), 'manager', true)).toBe(false);
+    expect(canSee(base, doc('confidential'), 'manager', true)).toBe(false);
+    // Nội bộ và Hạn chế trong thư mục hệ thống vẫn như thường.
+    expect(canSee(manager, doc('internal'), 'manager', true)).toBe(true);
+    expect(canSee(manager, doc('restricted'), 'manager', true)).toBe(true);
+    // Có quyền xem mật, là người tạo, hay quản trị tenant thì thấy.
+    expect(canSee({ ...manager, canReadConfidential: true }, doc('confidential'), 'manager', true)).toBe(true);
+    expect(canSee({ ...base, canReadConfidential: true }, doc('confidential'), 'viewer', true)).toBe(true);
+    expect(canSee(manager, doc('confidential', 'u'), 'manager', true)).toBe(true);
+    expect(canSee({ ...base, isTenantAdmin: true }, doc('confidential'), 'manager', true)).toBe(true);
+    // Thư mục thường không đổi: quản trị kho vẫn thấy tài liệu Mật.
+    expect(canSee(manager, doc('confidential'), 'manager', false)).toBe(true);
+  });
+});
+
+describe('systemBranchIds', () => {
+  it('thư mục gốc hệ thống và mọi thư mục con thuộc nhánh hệ thống, thư mục khác thì không', () => {
+    const folders: AccessFolder[] = [
+      { id: 'vt', name: 'Văn thư', createdBy: 'admin', isActive: true, systemModule: 'correspondence' },
+      { id: 'vt-2026', parentId: 'vt', name: '2026', createdBy: 'admin', isActive: true },
+      { id: 'vt-2026-in', parentId: 'vt-2026', name: 'Đến', createdBy: 'admin', isActive: true },
+      { id: 'hc', name: 'Hành chính', createdBy: 'admin', isActive: true },
+      { id: 'hc-1', parentId: 'hc', name: 'Mẫu', createdBy: 'admin', isActive: true },
+    ];
+    expect([...systemBranchIds(folders)].sort()).toEqual(['vt', 'vt-2026', 'vt-2026-in']);
   });
 });

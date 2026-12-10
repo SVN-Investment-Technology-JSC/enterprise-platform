@@ -30,8 +30,12 @@ export const SOCIAL_PERMISSIONS = [
   'social.post.write',
   /** Sửa/xoá bài và bình luận của người khác, ghim bài, dùng @all. */
   'social.post.moderate',
-  /** Quản lý chuyên mục. */
+  /** Quản trị Mạng nội bộ: chuyên mục, cài đặt, và quyền như quản trị mọi nhóm đã thấy được. */
   'social.manage',
+  /** Quản lý chuyên mục (con của `social.manage`). */
+  'social.topic.manage',
+  /** Đổi cài đặt Mạng nội bộ, như duyệt mọi bài lên Tường (con của `social.manage`). */
+  'social.settings.manage',
 ] as const;
 export type SocialPermission = (typeof SOCIAL_PERMISSIONS)[number];
 
@@ -561,6 +565,8 @@ export interface SocialAttachmentStatusResponse {
 }
 
 export interface SocialMe {
+  /** Quản trị tenant: bật tắt "chỉ người được cấp quyền mới xem, đăng bài". */
+  readonly canConfigureAccess?: boolean;
   readonly canAdminGroups?: boolean;
   readonly canReadDirectory?: boolean;
   readonly user: SocialUserRef;
@@ -961,18 +967,26 @@ export interface SocialInboxCounts {
 
 export const SOCIAL_SETTING_KEYS = {
   wallRequireApproval: 'wall.requireApproval',
+  enforceMemberPermissions: 'access.enforceMemberPermissions',
 } as const;
 export type SocialSettingKey = (typeof SOCIAL_SETTING_KEYS)[keyof typeof SOCIAL_SETTING_KEYS];
 
 export interface SocialSettings {
   /** Bài trên Tường công ty của người không phải moderator cần duyệt. Mặc định `false`. */
   readonly wallRequireApproval: boolean;
+  /**
+   * Mạng nội bộ mở cho mọi thành viên của tenant (xem, đăng bài, bình luận) dù chưa được cấp quyền. Bật cờ này thì
+   * `social.read` và `social.post.write` mới có tác dụng thật: người thiếu quyền không xem hay đăng được. Mặc định
+   * `false` (giữ như trước); chỉ quản trị tenant đổi. Trước khi bật, cấp `social.read` và `social.post.write` cho vai trò.
+   */
+  readonly enforceMemberPermissions?: boolean;
 }
 
 export const SOCIAL_DEFAULT_SETTINGS: SocialSettings = { wallRequireApproval: false };
 
 export interface UpdateSocialSettingsRequest {
   readonly wallRequireApproval?: boolean;
+  readonly enforceMemberPermissions?: boolean;
 }
 
 /** Tối đa người nhận thông báo gắn trong một sự kiện bài nhóm. */

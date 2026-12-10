@@ -1,5 +1,6 @@
 import {
   DEFAULT_CORRESPONDENCE_SETTINGS,
+  LEDGER_VIEW_LIMIT,
   LETTER_DIRECTIONS,
   LETTER_STAGES,
   LETTER_STAGE_LABELS,
@@ -74,6 +75,7 @@ export class LetterQueries extends CorrespondenceCore {
         canExportLedger: actor.canExportLedger === true || actor.isTenantAdmin,
         canConfigure: actor.canConfigure || actor.isTenantAdmin,
         canManageDelegations: actor.canManageDelegations === true || actor.isTenantAdmin,
+        canAssignClerks: this.canAssignClerks(actor),
       },
     };
   }
@@ -150,6 +152,9 @@ export class LetterQueries extends CorrespondenceCore {
     if (box === 'tracking') {
       visible = visible.filter((row) => Boolean(row.dueOn)).sort((left, right) => (left.dueOn ?? '').localeCompare(right.dueOn ?? ''));
     }
+    if (forExport) {
+      await this.audit(actor, 'ledger.export', `Xuất danh sách công văn (${visible.length} dòng, ngăn ${box})`, { box, rows: visible.length });
+    }
     return this.summaries(actor, viewer, catalog, visible);
   }
 
@@ -213,6 +218,16 @@ export class LetterQueries extends CorrespondenceCore {
    * Văn thư, người xem báo cáo, quản trị xem được.
    */
   async ledger(original: CorrespondenceActor, directionValue: unknown, yearValue?: unknown, forExport = false): Promise<LetterSummary[]> {
+    return (await this.ledgerResult(original, directionValue, yearValue, forExport)).items;
+  }
+
+  /** Như `ledger` kèm cờ `truncated`: sổ có nhiều dòng hơn mức người không có quyền xuất sổ được xem. */
+  async ledgerResult(
+    original: CorrespondenceActor,
+    directionValue: unknown,
+    yearValue?: unknown,
+    forExport = false,
+  ): Promise<{ readonly items: LetterSummary[]; readonly truncated: boolean }> {
     if (forExport) this.requireLedgerExport(original);
     const actor = await this.effective(original);
     if (!actor.canReadReports && !actor.canRegister && !actor.canPublish && !actor.canArchive && !actor.isTenantAdmin) {
@@ -223,7 +238,9 @@ export class LetterQueries extends CorrespondenceCore {
     if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new CorrespondenceValidationError('Năm không hợp lệ.');
     const viewer = await this.viewer(actor);
     const catalog = await this.catalogMap(actor.tenantId);
-    const rows = (await this.store.listLetters(actor.tenantId, { visibleTo: this.visibility(viewer), direction, year, limit: REPORT_LIMIT })).filter((row) =>
+    // Người không có quyền xuất sổ chỉ xem được tối đa LEDGER_VIEW_LIMIT dòng đầu: gọi thẳng API không lấy được cả sổ lớn.
+    const mayDump = original.isTenantAdmin || original.canExportLedger === true;
+    const fetched = (await this.store.listLetters(actor.tenantId, { visibleTo: this.visibility(viewer), direction, year, limit: REPORT_LIMIT })).filter((row) =>
       canViewLetter(viewer, facts(row, catalog)),
     );
     const order = (row: Row) =>
@@ -232,7 +249,17 @@ export class LetterQueries extends CorrespondenceCore {
         : row.outgoingNo
           ? `0|${row.publishedOn ?? ''}|${row.outgoingNo.padStart(16, '0')}`
           : `1|${row.receivedOn}|${String(row.seq).padStart(8, '0')}`;
-    return this.summaries(actor, viewer, catalog, [...rows].sort((left, right) => order(left).localeCompare(order(right))));
+    const sorted = [...fetched].sort((left, right) => order(left).localeCompare(order(right)));
+    const rows = mayDump ? sorted : sorted.slice(0, LEDGER_VIEW_LIMIT);
+    const truncated = rows.length < sorted.length;
+    if (forExport) {
+      await this.audit(original, 'ledger.export', `Xuất sổ công văn ${direction === 'incoming' ? 'đến' : 'đi'} năm ${year} (${rows.length} dòng)`, {
+        direction,
+        year,
+        rows: rows.length,
+      });
+    }
+    return { items: await this.summaries(actor, viewer, catalog, rows), truncated };
   }
 
   private requireLedgerExport(actor: CorrespondenceActor): void {

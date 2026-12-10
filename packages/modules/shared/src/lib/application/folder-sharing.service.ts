@@ -22,6 +22,7 @@ import {
   type FolderAccessService,
   type ShareRecord,
 } from './folder-access.js';
+import { recordAdminLog } from './admin-log.js';
 import { nodePath, type OrganizationNode, type OrganizationReader, type OrganizationSnapshot } from './organization.port.js';
 import type { SharedActor } from './shared-actor.js';
 import type { SharedStore, TenantPerson } from './shared-store.port.js';
@@ -69,7 +70,17 @@ export class FolderSharingService {
       people,
       snapshot,
     });
+    const before = shares.filter((share) => share.folderId === folder.id);
     await this.store.shares.replace(actor.tenantId, folder.id, actor.userId, grants);
+    const brief = (items: readonly SharedShareGrant[]) =>
+      items.map((item) => ({ type: item.principalType, id: item.principalId, role: item.role, expiresOn: item.expiresOn }));
+    await recordAdminLog(this.store, actor, {
+      action: 'folder.share',
+      entityType: 'folder',
+      entityId: folder.id,
+      summary: `Đổi chia sẻ thư mục “${folder.name}” (${before.length} → ${grants.length} đối tượng)`,
+      details: { before: brief(before), after: brief(grants) },
+    });
     // Không kiểm quyền lại: người vừa sửa có thể đã tự bỏ quyền Quản lý của mình.
     return this.describe(actor, folder);
   }

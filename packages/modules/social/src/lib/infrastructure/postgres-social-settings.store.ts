@@ -42,23 +42,30 @@ export class PostgresSocialSettingsStore implements SocialSettingsPort {
       );
       const byKey = new Map(result.rows.map((row) => [row.key, row.value]));
       const approval = byKey.get(SOCIAL_SETTING_KEYS.wallRequireApproval);
+      const enforce = byKey.get(SOCIAL_SETTING_KEYS.enforceMemberPermissions);
       return {
         wallRequireApproval:
           typeof approval === 'boolean' ? approval : SOCIAL_DEFAULT_SETTINGS.wallRequireApproval,
+        ...(enforce === true ? { enforceMemberPermissions: true } : {}),
       };
     });
   }
 
   async update(tenantId: string, patch: UpdateSocialSettingsRequest, userId: string): Promise<SocialSettings> {
     await this.run(tenantId, async (pool) => {
-      if (patch.wallRequireApproval !== undefined) {
-        await pool.query(
-          `INSERT INTO social_schema.settings (key, value, updated_by)
+      const upsert = `INSERT INTO social_schema.settings (key, value, updated_by)
            VALUES ($1, $2::jsonb, $3)
            ON CONFLICT (key) DO UPDATE
-             SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-          [SOCIAL_SETTING_KEYS.wallRequireApproval, JSON.stringify(patch.wallRequireApproval), userId],
-        );
+             SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+      if (patch.wallRequireApproval !== undefined) {
+        await pool.query(upsert, [SOCIAL_SETTING_KEYS.wallRequireApproval, JSON.stringify(patch.wallRequireApproval), userId]);
+      }
+      if (patch.enforceMemberPermissions !== undefined) {
+        await pool.query(upsert, [
+          SOCIAL_SETTING_KEYS.enforceMemberPermissions,
+          JSON.stringify(patch.enforceMemberPermissions),
+          userId,
+        ]);
       }
     });
     return this.get(tenantId);

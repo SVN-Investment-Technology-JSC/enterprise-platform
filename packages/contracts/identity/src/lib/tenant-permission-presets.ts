@@ -106,9 +106,15 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'shared.folder.share',
   'shared.document.confidential',
   'shared.storage.configure',
+  'shared.manage',
+  'shared.document.delete',
   // Mạng nội bộ
   'social.group.admin',
   'social.directory.read',
+  'social.post.moderate',
+  'social.manage',
+  'social.topic.manage',
+  'social.settings.manage',
   // Kinh doanh
   'crm.quote.delete',
   'crm.order.cancel.returned',
@@ -135,6 +141,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'correspondence.letter.delete',
   'correspondence.ledger.export',
   'correspondence.delegation.manage',
+  'correspondence.config',
+  'correspondence.letter.confidential',
 ]);
 
 export function tenantActionTier(key: string): TenantActionTier {
