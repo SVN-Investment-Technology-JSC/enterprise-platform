@@ -15,6 +15,7 @@ import {
   Plus,
   Search,
   Settings2,
+  UserX,
   WandSparkles,
   type LucideIcon,
 } from 'lucide-react';
@@ -53,6 +54,7 @@ export const REQUEST_REASON_KINDS: readonly {
 }[] = [
   { kind: 'OVERTIME', label: 'Làm thêm giờ' },
   { kind: 'BUSINESS_TRIP', label: 'Công tác' },
+  { kind: 'ABSENCE', label: 'Vắng mặt' },
   { kind: 'ATTENDANCE_CORRECTION', label: 'Giải trình công' },
   { kind: 'SHIFT_CHANGE', label: 'Đổi ca' },
 ];
@@ -70,7 +72,7 @@ const PAID_OPTIONS = [
 ];
 
 
-/** Các trường của form thêm/sửa lý do; `paid` chỉ có với làm thêm giờ, mã chỉ nhập khi thêm mới. */
+/** Các trường của form thêm/sửa lý do; `paid` có với làm thêm giờ và vắng mặt, `countsAsWork` chỉ vắng mặt, mã chỉ nhập khi thêm mới. */
 export function reasonFormFields(
   kind: HrmRequestReasonKind,
   row?: HrmRequestReason,
@@ -98,6 +100,24 @@ export function reasonFormFields(
       colSpan: 2,
       optional: true,
     },
+    ...(kind === 'ABSENCE'
+      ? [
+          {
+            key: 'countsAsWork',
+            label: 'Tính công (tính công luôn có lương)',
+            options: YES_NO,
+            value: String(row?.countsAsWork ?? false),
+            required: true,
+          },
+          {
+            key: 'paid',
+            label: 'Hưởng lương',
+            options: PAID_OPTIONS,
+            value: String(row?.paid ?? false),
+            required: true,
+          },
+        ]
+      : []),
     ...(kind === 'OVERTIME'
       ? [
           {
@@ -157,6 +177,13 @@ export function reasonPayload(
     ...(creating && code ? { code } : {}),
     name: values.name.trim(),
     description: values.description?.trim() || null,
+    ...(kind === 'ABSENCE'
+      ? {
+          // Tính công kéo theo có lương: bật tính công thì gửi có lương.
+          countsAsWork: values.countsAsWork === 'true',
+          paid: values.countsAsWork === 'true' ? true : values.paid === 'true',
+        }
+      : {}),
     ...(kind === 'OVERTIME'
       ? {
           paid: values.paid === 'true',
@@ -191,6 +218,7 @@ const ENTRY_STYLE: Record<string, { icon: LucideIcon; tone: KitTone }> = {
   [LEAVE_CODE]: { icon: CalendarDays, tone: 'blue' },
   OVERTIME: { icon: Clock, tone: 'violet' },
   BUSINESS_TRIP: { icon: Briefcase, tone: 'green' },
+  ABSENCE: { icon: UserX, tone: 'orange' },
   SHIFT_CHANGE: { icon: ArrowLeftRight, tone: 'blue' },
   ATTENDANCE_CORRECTION: { icon: FileText, tone: 'amber' },
   ADVANCE: { icon: Banknote, tone: 'orange' },
@@ -571,6 +599,30 @@ export default function RequestReasonsScreen() {
       cardLabel: true,
       cell: (r) => <span className="font-mono text-[12px] text-slate-600">{r.code}</span>,
     },
+    ...(kind === 'ABSENCE'
+      ? [
+          {
+            key: 'countsAsWork',
+            header: 'Tính công',
+            width: '6.5rem',
+            cardLabel: true,
+            cell: (r: HrmRequestReason) => (
+              <StatusPill tone={r.countsAsWork ? 'green' : 'slate'}>{r.countsAsWork ? 'Tính công' : 'Không tính công'}</StatusPill>
+            ),
+          },
+          {
+            key: 'paid',
+            header: 'Hưởng lương',
+            width: '6.5rem',
+            cardLabel: true,
+            cell: (r: HrmRequestReason) => (
+              <StatusPill tone={r.paid || r.countsAsWork ? 'green' : 'amber'}>
+                {r.paid || r.countsAsWork ? 'Có lương' : 'Không lương'}
+              </StatusPill>
+            ),
+          } satisfies DataColumn<HrmRequestReason>,
+        ]
+      : []),
     ...(kind === 'OVERTIME'
       ? [
           {
@@ -1162,6 +1214,10 @@ export default function RequestReasonsScreen() {
                   </InfoNote>
                 ) : kind === 'OVERTIME' ? (
                   <InfoNote tone="blue">OT không lương được ghi nhận nhưng không tính tiền OT.</InfoNote>
+                ) : kind === 'ABSENCE' ? (
+                  <InfoNote tone="blue">
+                    Tính công: khoảng vắng vẫn tính công và có lương. Không tính công: khoảng vắng bị trừ khỏi giờ làm, có lương hay không theo cấu hình.
+                  </InfoNote>
                 ) : null
               ) : null}
             </div>

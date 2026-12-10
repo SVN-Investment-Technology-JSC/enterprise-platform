@@ -18,6 +18,7 @@ import {
   type ReasonedRequestKind,
   type RequestReasonChoice,
 } from '../request-reason-form';
+import { absenceTreatmentLabel } from '../absence-model';
 import { Button } from './button';
 
 export interface ReasonCatalogState {
@@ -147,9 +148,10 @@ export function RequestReasonSection({
       choices.map((choice) => ({
         value: choice.id,
         label: choice.name,
-        description: choice.description ?? undefined,
+        // Đơn vắng mặt: dòng phụ là cách tính của lý do (tính công / có lương), người làm đơn thấy trước hệ quả.
+        description: kind === 'absence' ? absenceTreatmentLabel(choice) : (choice.description ?? undefined),
       })),
-    [choices],
+    [choices, kind],
   );
 
   return (

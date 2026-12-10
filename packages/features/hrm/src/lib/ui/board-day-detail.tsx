@@ -304,6 +304,38 @@ export function BoardDayContent({
           testId="kpi-early"
         />
       </div>
+      {day.absence || day.lateMinutes + day.earlyLeaveMinutes > 0 ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="day-absence">
+          <Kpi
+            label="Vắng có phép"
+            value={String(day.absence?.authorizedMinutes ?? 0)}
+            unit="phút"
+            tone={day.absence?.authorizedMinutes ? 'normal' : 'muted'}
+            testId="kpi-absence"
+          />
+          <Kpi
+            label="Tính công"
+            value={String(day.absence?.workMinutes ?? 0)}
+            unit="phút"
+            tone={day.absence?.workMinutes ? 'normal' : 'muted'}
+            testId="kpi-absence-work"
+          />
+          <Kpi
+            label="Có lương / không lương"
+            value={`${day.absence?.paidMinutes ?? 0} / ${day.absence?.unpaidMinutes ?? 0}`}
+            unit="phút"
+            tone={day.absence && day.absence.paidMinutes + day.absence.unpaidMinutes > 0 ? 'normal' : 'muted'}
+            testId="kpi-absence-pay"
+          />
+          <Kpi
+            label="Vắng không phép"
+            value={String(day.lateMinutes + day.earlyLeaveMinutes)}
+            unit="phút"
+            tone={day.lateMinutes + day.earlyLeaveMinutes > 0 ? 'bad' : 'muted'}
+            testId="kpi-unauthorized"
+          />
+        </div>
+      ) : null}
 
       <section className="rounded-xl border border-slate-200 bg-white p-3" aria-label="Ca làm việc và giờ chấm công">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

@@ -105,12 +105,13 @@ export function boardCellText(day: HrmBoardDay | undefined): string {
   return formatUnits(day.workdayUnits);
 }
 
-/** Dấu nhỏ cạnh ô khi có trễ/sớm/bất thường. */
+/** Dấu nhỏ cạnh ô khi có trễ/sớm/vắng có phép (V)/bất thường. */
 export function boardCellMarkers(day: HrmBoardDay | undefined): string {
   if (!day) return '';
   let marker = '';
   if (day.lateMinutes > 0) marker += 'T';
   if (day.earlyLeaveMinutes > 0) marker += 'S';
+  if (day.absence && day.absence.authorizedMinutes > 0) marker += 'V';
   if (day.anomalies.length > 0 || day.status === 'ABNORMAL') marker += '!';
   return marker;
 }
@@ -139,6 +140,7 @@ const SOURCE_KIND_LABEL: Record<HrmDaySource['kind'], string> = {
   TRIP: 'Đơn công tác',
   CORRECTION: 'Đơn giải trình công',
   SHIFT_CHANGE: 'Đơn đổi ca',
+  ABSENCE: 'Đơn vắng mặt',
 };
 const SOURCE_APPROVAL_TYPE: Record<HrmDaySource['kind'], string> = {
   LEAVE: 'leave',
@@ -146,6 +148,7 @@ const SOURCE_APPROVAL_TYPE: Record<HrmDaySource['kind'], string> = {
   TRIP: 'business_trip',
   CORRECTION: 'correction',
   SHIFT_CHANGE: 'shift_change',
+  ABSENCE: 'absence',
 };
 
 /** Tên loại đơn của một nguồn tác động tới ngày công. */
@@ -256,6 +259,16 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   lines.push(`Công: ${formatUnits(day.workdayUnits)}`);
   if (day.lateMinutes > 0) lines.push(`Đi trễ: ${day.lateMinutes} phút`);
   if (day.earlyLeaveMinutes > 0) lines.push(`Về sớm: ${day.earlyLeaveMinutes} phút`);
+  if (day.absence && day.absence.authorizedMinutes > 0) {
+    const a = day.absence;
+    const parts = [
+      a.workMinutes > 0 ? `tính công ${a.workMinutes}` : '',
+      a.paidMinutes > 0 ? `có lương ${a.paidMinutes}` : '',
+      a.unpaidMinutes > 0 ? `không lương ${a.unpaidMinutes}` : '',
+    ].filter(Boolean);
+    lines.push(`Vắng có phép: ${a.authorizedMinutes} phút (${parts.join(', ')})`);
+  }
+  if (day.lateMinutes + day.earlyLeaveMinutes > 0) lines.push(`Vắng không phép: ${day.lateMinutes + day.earlyLeaveMinutes} phút`);
   if (day.otMinutes > 0) lines.push(`OT: ${formatMinutes(day.otMinutes)}`);
   if (day.anomalies.length > 0) lines.push(day.anomalies.map(anomalyLabel).join('; '));
   if (day.requests?.some((r) => r.status === 'PENDING'))

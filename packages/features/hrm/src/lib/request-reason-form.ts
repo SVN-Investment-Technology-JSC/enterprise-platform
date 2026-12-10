@@ -16,13 +16,15 @@ export type ReasonedRequestKind =
   | 'ot'
   | 'business_trip'
   | 'shift_change'
-  | 'correction';
+  | 'correction'
+  | 'absence';
 
 const CATALOG_KIND: Record<string, HrmRequestReasonKind> = {
   ot: 'OVERTIME',
   business_trip: 'BUSINESS_TRIP',
   shift_change: 'SHIFT_CHANGE',
   correction: 'ATTENDANCE_CORRECTION',
+  absence: 'ABSENCE',
 };
 
 export function isReasonedRequestKind(
@@ -46,6 +48,8 @@ export interface RequestReasonChoice {
   /** Diễn giải cho người chọn (danh mục lý do); loại nghỉ không có. */
   description: string | null;
   paid: boolean;
+  /** Tính công (chỉ lý do đơn vắng mặt): khoảng vắng vẫn tính công, kéo theo có lương. */
+  countsAsWork?: boolean;
   requiresDescription: boolean;
   /** Chỉ lý do nghỉ phép năm trừ quỹ phép. */
   deductBalance: boolean;
@@ -64,6 +68,7 @@ export function choiceFromCatalogReason(
     name: reason.name,
     description: reason.description?.trim() ? reason.description.trim() : null,
     paid: reason.paid !== false,
+    countsAsWork: reason.countsAsWork === true,
     requiresDescription: reason.requiresDescription === true,
     deductBalance: false,
     rateMultiplier: reason.rateMultiplier ?? null,

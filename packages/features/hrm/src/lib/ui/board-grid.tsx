@@ -36,9 +36,14 @@ const TOTAL_COLUMNS = [
   { key: 'lateEarly', label: 'Thiếu', title: 'Công thiếu do đi trễ, về sớm' },
   { key: 'leave', label: 'P', title: 'Số ngày nghỉ có đơn (phép năm, nghỉ có lương, không lương)' },
   { key: 'absent', label: 'KP', title: 'Số ngày nghỉ không phép' },
+  { key: 'absence', label: 'VM', title: 'Số giờ vắng mặt có phép (đơn vắng mặt đã duyệt)' },
+  { key: 'unauthorized', label: 'VK', title: 'Số giờ vắng không phép (đi trễ, về sớm chưa có đơn vắng mặt)' },
   { key: 'abnormal', label: '!', title: 'Số ngày bất thường (quên chấm vào hoặc ra) cần xử lý' },
   { key: 'ot', label: 'TC', title: 'Số giờ tăng ca đã duyệt (thập phân, 30 phút = 0.5)' },
 ] as const;
+
+/** Số giờ thập phân để vừa ô hẹp: 90 phút là 1,5. */
+const hoursText = (minutes: number) => String(Math.round((minutes / 60) * 100) / 100).replace('.', ',');
 
 function totalCell(key: (typeof TOTAL_COLUMNS)[number]['key'], employee: HrmBoardEmployee) {
   const t = compactTotals(employee);
@@ -51,6 +56,10 @@ function totalCell(key: (typeof TOTAL_COLUMNS)[number]['key'], employee: HrmBoar
       return { text: formatUnits(t.leaveDays), bad: false };
     case 'absent':
       return { text: formatUnits(t.absentDays), bad: t.absentDays > 0 };
+    case 'absence':
+      return { text: t.absenceAuthorizedMinutes ? hoursText(t.absenceAuthorizedMinutes) : '', bad: false };
+    case 'unauthorized':
+      return { text: t.absenceUnauthorizedMinutes ? hoursText(t.absenceUnauthorizedMinutes) : '', bad: t.absenceUnauthorizedMinutes > 0 };
     case 'abnormal':
       return { text: t.abnormalDays ? String(t.abnormalDays) : '', bad: t.abnormalDays > 0 };
     case 'ot':
