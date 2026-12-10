@@ -41,7 +41,7 @@ describe('mã lý do tự sinh từ tên', () => {
 });
 
 describe('lý do mặc định', () => {
-  it('đủ 4 loại đơn, mã hợp lệ và duy nhất trong từng loại', () => {
+  it('đủ các loại đơn có danh mục, mã hợp lệ và duy nhất trong từng loại', () => {
     for (const kind of REQUEST_REASON_KINDS) {
       const items = DEFAULT_REQUEST_REASONS.filter((d) => d.kind === kind);
       expect(items.length).toBeGreaterThan(0);
@@ -70,8 +70,35 @@ describe('lý do mặc định', () => {
         sortOrder: Number(m[6]),
       }),
     );
-    expect(seed).toHaveLength(DEFAULT_REQUEST_REASONS.length);
-    expect(DEFAULT_REQUEST_REASONS.map((d) => ({ ...d }))).toEqual(seed);
+    const base = DEFAULT_REQUEST_REASONS.filter((d) => d.kind !== 'ABSENCE');
+    expect(seed).toHaveLength(base.length);
+    expect(base.map((d) => ({ ...d }))).toEqual(seed);
+  });
+  it('lý do đơn vắng mặt khớp phần seed trong migration 0106 và tính công luôn kéo theo có lương', () => {
+    const sql = readFileSync(
+      resolve(__dirname, '../../../../../../migrations/tenant/hrm/0106-hrm-absence-requests.sql'),
+      'utf8',
+    ).replace(/\r\n/g, '\n');
+    const seed = [
+      ...sql.matchAll(/\('(ABS_\w+)',\s*'([^']+)',\s*'([^']+)',\s*(true|false),\s*(true|false),\s*(true|false),\s*(\d+)\)/g),
+    ].map((m) => ({
+      kind: 'ABSENCE',
+      code: m[1],
+      name: m[2],
+      description: m[3],
+      requiresDescription: m[6] === 'true',
+      sortOrder: Number(m[7]),
+      paid: m[4] === 'true',
+      countsAsWork: m[5] === 'true',
+    }));
+    const defaults = DEFAULT_REQUEST_REASONS.filter((d) => d.kind === 'ABSENCE');
+    expect(seed.length).toBeGreaterThanOrEqual(4);
+    expect(defaults.map((d) => ({ ...d }))).toEqual(seed);
+    for (const reason of defaults) if (reason.countsAsWork) expect(reason.paid).toBe(true);
+    // Đủ ba nhóm: tính công, không tính công có lương, không tính công không lương.
+    expect(defaults.some((d) => d.countsAsWork)).toBe(true);
+    expect(defaults.some((d) => !d.countsAsWork && d.paid)).toBe(true);
+    expect(defaults.some((d) => !d.countsAsWork && !d.paid)).toBe(true);
   });
 });
 

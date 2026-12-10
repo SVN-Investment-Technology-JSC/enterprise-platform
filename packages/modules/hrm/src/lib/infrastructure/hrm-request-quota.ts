@@ -17,6 +17,7 @@ const SYSTEM_TYPE_CODE: Readonly<Record<Exclude<HrmRequestKind, 'custom'>, strin
   correction: 'ATTENDANCE_CORRECTION',
   advance: 'ADVANCE',
   profile_correction: 'PROFILE_CORRECTION',
+  absence: 'ABSENCE',
 };
 
 export function quotaTypeCode(kind: HrmRequestKind, row: Record<string, unknown>): string | null {
@@ -49,6 +50,7 @@ const MONTH_DATE_SQL: Readonly<Record<HrmRequestKind, string>> = {
   correction: 'request_date',
   advance: 'request_date',
   profile_correction: `(created_at AT TIME ZONE ${TZ})::date`,
+  absence: 'work_date',
   custom: `COALESCE((from_at AT TIME ZONE ${TZ})::date, (to_at AT TIME ZONE ${TZ})::date, (created_at AT TIME ZONE ${TZ})::date)`,
 };
 

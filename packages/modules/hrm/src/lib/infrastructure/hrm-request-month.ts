@@ -32,6 +32,7 @@ export function requestDateRange(kind: HrmRequestKind, row: Record<string, unkno
       to = dayOf(row.to_date, false) ?? from;
       break;
     case 'ot':
+    case 'absence':
       from = to = dayOf(row.work_date, false);
       break;
     case 'correction':

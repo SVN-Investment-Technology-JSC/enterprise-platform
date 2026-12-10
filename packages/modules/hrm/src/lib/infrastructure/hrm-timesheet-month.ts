@@ -129,6 +129,7 @@ const PENDING_LABELS: readonly [keyof PendingCounts, string][] = [
   ['trips', 'đơn công tác'],
   ['shiftChanges', 'đơn đổi ca'],
   ['corrections', 'đơn giải trình công'],
+  ['absences', 'đơn vắng mặt'],
   ['customs', 'đơn thuộc loại đơn tuỳ chỉnh'],
 ];
 interface PendingCounts {
@@ -137,6 +138,7 @@ interface PendingCounts {
   trips: number;
   shiftChanges: number;
   corrections: number;
+  absences: number;
   customs: number;
 }
 
@@ -152,7 +154,8 @@ export async function pendingRequestBlockers(
        (SELECT count(*) FROM hrm_schema.ot_requests WHERE tenant_id=$1 AND status='PENDING' AND work_date BETWEEN $2::date AND $3::date)::int AS ots,
        (SELECT count(*) FROM hrm_schema.business_trip_requests WHERE tenant_id=$1 AND status='PENDING' AND from_date<=$3::date AND to_date>=$2::date)::int AS trips,
        (SELECT count(*) FROM hrm_schema.shift_change_requests WHERE tenant_id=$1 AND status IN ('PENDING','PEER_CONFIRMED') AND from_date<=$3::date AND to_date>=$2::date)::int AS shift_changes,
-       (SELECT count(*) FROM hrm_schema.attendance_corrections WHERE tenant_id=$1 AND status='PENDING' AND request_date BETWEEN $2::date AND $3::date)::int AS corrections`,
+       (SELECT count(*) FROM hrm_schema.attendance_corrections WHERE tenant_id=$1 AND status='PENDING' AND request_date BETWEEN $2::date AND $3::date)::int AS corrections,
+       (SELECT count(*) FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND status='PENDING' AND work_date BETWEEN $2::date AND $3::date)::int AS absences`,
     [tenant, range.from, range.to],
   );
   const row = res.rows[0] ?? {};
@@ -162,6 +165,7 @@ export async function pendingRequestBlockers(
     trips: Number(row.trips ?? 0),
     shiftChanges: Number(row.shift_changes ?? 0),
     corrections: Number(row.corrections ?? 0),
+    absences: Number(row.absences ?? 0),
     customs: await pendingCustomRequestCount(db, tenant, range.from, range.to),
   };
   return PENDING_LABELS.filter(([k]) => counts[k] > 0).map(([k, name]) => ({

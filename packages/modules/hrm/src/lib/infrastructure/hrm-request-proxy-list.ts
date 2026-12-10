@@ -13,6 +13,7 @@ export const PROXY_LIST_TABLES: Readonly<Record<ProxyKind, string>> = {
   ot: 'ot_requests',
   business_trip: 'business_trip_requests',
   correction: 'attendance_corrections',
+  absence: 'absence_requests',
 };
 
 /** Tối đa số chủ đơn được đồng bộ kết quả quy trình mỗi lần tải danh sách. */

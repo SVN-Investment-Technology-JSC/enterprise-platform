@@ -12,10 +12,10 @@ import {
 } from './hrm-request-types';
 
 describe('loại đơn hệ thống', () => {
-  it('có đúng 7 loại, mã và engine không trùng, mỗi engine hệ thống đúng một loại', () => {
-    expect(SYSTEM_REQUEST_TYPES).toHaveLength(7);
-    expect(new Set(SYSTEM_REQUEST_TYPES.map((t) => t.code)).size).toBe(7);
-    expect(new Set(SYSTEM_REQUEST_TYPES.map((t) => t.engine)).size).toBe(7);
+  it('có đúng 8 loại, mã và engine không trùng, mỗi engine hệ thống đúng một loại', () => {
+    expect(SYSTEM_REQUEST_TYPES).toHaveLength(8);
+    expect(new Set(SYSTEM_REQUEST_TYPES.map((t) => t.code)).size).toBe(8);
+    expect(new Set(SYSTEM_REQUEST_TYPES.map((t) => t.engine)).size).toBe(8);
     expect(SYSTEM_REQUEST_TYPES.map((t) => t.engine).sort()).toEqual(
       REQUEST_ENGINES.filter((e) => e !== 'GENERIC').sort(),
     );
@@ -31,6 +31,7 @@ describe('loại đơn hệ thống', () => {
       ATTENDANCE_CORRECTION: 'correction',
       ADVANCE: 'advance',
       PROFILE_CORRECTION: 'profile_correction',
+      ABSENCE: 'absence',
       GENERIC: 'custom',
     });
   });
@@ -42,15 +43,15 @@ describe('loại đơn hệ thống', () => {
     expect(() => requireTypeCode('leave')).toThrow(BadRequestException);
   });
 
-  it('khớp phần seed 7 loại trong migration 0047 (mã, tên, engine, cách nhập thời gian, thứ tự)', () => {
-    const sql = readFileSync(
-      resolve(process.cwd(), '../../../migrations/tenant/hrm/0047-hrm-request-types.sql'),
-      'utf8',
-    );
+  it('khớp phần seed các loại trong migration 0047 (7 loại) và 0106 (Vắng mặt): mã, tên, engine, cách nhập thời gian, thứ tự', () => {
+    const read = (file: string) =>
+      readFileSync(resolve(process.cwd(), `../../../migrations/tenant/hrm/${file}`), 'utf8');
     const rows = [
-      ...sql.matchAll(
-        /\('([A-Z_]+)',\s+'([^']+)',\s+'([^']+)',\s+'([A-Z_]+)',\s+'([A-Z_]+)',\s+(\d+)\)/g,
-      ),
+      ...[read('0047-hrm-request-types.sql'), read('0106-hrm-absence-requests.sql')].flatMap((sql) => [
+        ...sql.matchAll(
+          /\('([A-Z_]+)',\s+'([^']+)',\s+'([^']+)',\s+'([A-Z_]+)',\s+'([A-Z_]+)',\s+(\d+)\)/g,
+        ),
+      ]),
     ];
     expect(rows).toHaveLength(SYSTEM_REQUEST_TYPES.length);
     for (const [, code, name, description, engine, timeMode, sort] of rows) {

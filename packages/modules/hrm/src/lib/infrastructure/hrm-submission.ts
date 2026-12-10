@@ -47,6 +47,7 @@ const REASON_CATALOG_KINDS: ReadonlySet<HrmRequestKind> = new Set([
   'business_trip',
   'correction',
   'shift_change',
+  'absence',
 ]);
 
 type Submission = Omit<HrmSubmission, 'requestId' | 'revision'> & {

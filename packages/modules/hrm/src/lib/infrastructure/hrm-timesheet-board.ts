@@ -1,4 +1,5 @@
 import type {
+  HrmBoardAbsence,
   HrmBoardCalendarDay,
   HrmBoardDay,
   HrmDaySource,
@@ -165,6 +166,15 @@ export interface BoardLeaveInput {
   interval?: CoveredInterval | null;
 }
 
+/** Một đoạn vắng mặt của đơn vắng mặt ĐÃ DUYỆT trong ngày. */
+export interface BoardAbsenceInput {
+  requestId: string;
+  reasonName: string | null;
+  paid: boolean;
+  countsAsWork: boolean;
+  interval: CoveredInterval;
+}
+
 export interface BoardOtInput {
   id?: string;
   approvedMinutes: number;
@@ -193,6 +203,8 @@ export interface BoardDayInput {
   shift: BoardShiftDef | null;
   events: readonly Punch[];
   leaves: readonly BoardLeaveInput[];
+  /** Đơn vắng mặt đã duyệt rơi vào ngày (xem domain/absence-day.ts). */
+  absences?: readonly BoardAbsenceInput[];
   tripIds: readonly string[];
   /** Khoảng công tác theo từng đơn trong tripIds (cùng thứ tự); null/thiếu = cả ngày. */
   tripIntervals?: readonly (CoveredInterval | null)[];
@@ -238,6 +250,17 @@ const ANOMALY_NAMES: Record<string, string> = {
   MISSING_OUT: 'MISSING_CHECK_OUT',
   OUT_WITHOUT_IN: 'MISSING_CHECK_IN',
 };
+
+/** Vắng mặt đã lưu trong snapshot tính công của ngày (chỉ có khi ngày có đơn vắng mặt). */
+export function storedAbsence(value: unknown): HrmBoardAbsence | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  const num = (x: unknown) => Math.max(0, Number(x) || 0);
+  const workMinutes = num(v.workMinutes);
+  const paidMinutes = num(v.paidMinutes);
+  const unpaidMinutes = num(v.unpaidMinutes);
+  return { workMinutes, paidMinutes, unpaidMinutes, authorizedMinutes: workMinutes + paidMinutes + unpaidMinutes };
+}
 
 function emptyDay(
   date: string,
@@ -383,6 +406,8 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
     hasOt: input.ot.length > 0,
     autoOnly: hasAuto,
     trips: tripInputs,
+    absences: (input.absences ?? []).map((a) => ({ interval: a.interval, paid: a.paid, countsAsWork: a.countsAsWork })),
+    sessions: calc.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
   });
   const paid = outcome.paidMinutes;
   const issues = outcome.issues.map((a) => ANOMALY_NAMES[a] ?? a);
@@ -401,6 +426,7 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
   else if (leave) status = leaveStatus(leave);
   else if (future) status = 'FUTURE';
   else if (!shift) status = 'NO_SCHEDULE';
+  else if (!hasEvents && outcome.absence) status = paid > 0 ? 'PRESENT' : 'ABSENT';
   else if (!hasEvents) status = isToday ? 'FUTURE' : 'ABSENT';
   else status = lateEarlyStatus(outcome.lateMinutes, outcome.earlyMinutes);
 
@@ -423,6 +449,16 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
       .map((o) => ({ kind: 'OT' as const, id: o.id as string, minutes: o.approvedMinutes, label: null })),
     ...(input.correctionIds ?? []).map((id) => ({ kind: 'CORRECTION' as const, id, minutes: null, label: null })),
     ...(input.shiftChangeIds ?? []).map((id) => ({ kind: 'SHIFT_CHANGE' as const, id, minutes: null, label: null })),
+    ...(outcome.absence
+      ? (input.absences ?? []).map((a) => ({
+          kind: 'ABSENCE' as const,
+          id: a.requestId,
+          minutes: window
+            ? coveredMinutesOf(boundsOfWindow(window), scheduled, [{ days: 0, paidMinutes: 0, interval: a.interval }], []).minutes
+            : null,
+          label: a.reasonName,
+        }))
+      : []),
   ];
 
   const kind: HrmBoardDayKind = holiday
@@ -444,11 +480,12 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
     checkIn: localHm(calc.firstIn, timezone),
     checkOut: localHm(calc.lastOut, timezone),
     scheduledMinutes: off ? 0 : scheduled,
-    workedMinutes: calc.workedMinutes,
+    workedMinutes: outcome.workedMinutes,
     paidMinutes: paid,
     workdayUnits: outcome.workdayUnits,
     lateMinutes: outcome.lateMinutes,
     earlyLeaveMinutes: outcome.earlyMinutes,
+    ...(outcome.absence ? { absence: outcome.absence } : {}),
     otMinutes,
     anomalies: issues,
     leave,
@@ -480,6 +517,11 @@ export function sumBoardTotals(days: readonly HrmBoardDay[]): HrmBoardTotals {
     otMinutes: 0,
     lateDays: 0,
     earlyLeaveDays: 0,
+    absenceWorkMinutes: 0,
+    absencePaidMinutes: 0,
+    absenceUnpaidMinutes: 0,
+    absenceAuthorizedMinutes: 0,
+    absenceUnauthorizedMinutes: 0,
     abnormalDays: 0,
     unscheduledDays: 0,
     absentDays: 0,
@@ -499,6 +541,14 @@ export function sumBoardTotals(days: readonly HrmBoardDay[]): HrmBoardTotals {
     t.otMinutes += d.otMinutes;
     if (d.lateMinutes > 0) t.lateDays++;
     if (d.earlyLeaveMinutes > 0) t.earlyLeaveDays++;
+    if (d.absence) {
+      t.absenceWorkMinutes += d.absence.workMinutes;
+      t.absencePaidMinutes += d.absence.paidMinutes;
+      t.absenceUnpaidMinutes += d.absence.unpaidMinutes;
+      t.absenceAuthorizedMinutes += d.absence.authorizedMinutes;
+    }
+    // Vắng không phép = phần trễ + sớm không được đơn vắng mặt phủ (đã trừ phần đơn phủ và ân hạn).
+    t.absenceUnauthorizedMinutes += d.lateMinutes + d.earlyLeaveMinutes;
     if (d.status === 'ABNORMAL') t.abnormalDays++;
     else if (d.status === 'NO_SCHEDULE' && d.anomalies.includes('NO_SHIFT')) t.unscheduledDays++;
     else if (d.status === 'ABSENT') t.absentDays++;
@@ -697,6 +747,7 @@ export async function loadBoard(
     storedRes,
     correctionRes,
     shiftChangeRes,
+    absenceRes,
     requestsRes,
   ] = await Promise.all([
     ids.length
@@ -814,7 +865,18 @@ export async function loadBoard(
           [tenant, ids, from, to],
         )
       : empty(),
-    // Mọi đơn từ dính tới từng ngày (đã duyệt, chờ duyệt, từ chối) để mở xem từ ô công; một truy vấn cho cả năm loại đơn.
+    // Đơn vắng mặt đã duyệt (ảnh hưởng phút làm việc, đi trễ / về sớm của ngày).
+    ids.length && !locked
+      ? db.query(
+          `SELECT id, employee_id, to_char(work_date,'YYYY-MM-DD') AS work_date, to_jsonb(a)->>'from_at' AS from_at, to_jsonb(a)->>'to_at' AS to_at,
+                  reason_name, paid, counts_as_work
+             FROM hrm_schema.absence_requests a
+            WHERE tenant_id=$1 AND employee_id = ANY($2::uuid[]) AND status='APPROVED' AND work_date BETWEEN $3::date AND $4::date
+            ORDER BY from_at, id`,
+          [tenant, ids, from, to],
+        )
+      : empty(),
+    // Mọi đơn từ dính tới từng ngày (đã duyệt, chờ duyệt, từ chối) để mở xem từ ô công; một truy vấn cho mọi loại đơn.
     ids.length
       ? db.query(
           `SELECT kind, id, employee_id, status, label, minutes, from_at, to_at, reason_name, description, created_at, ot_rate, trip_type, punch_in, punch_out, remote,
@@ -861,6 +923,13 @@ export async function loadBoard(
                CROSS JOIN LATERAL generate_series(sc.from_date, sc.to_date, interval '1 day') g
               WHERE sc.tenant_id=$1 AND x.employee_id = ANY($2::uuid[]) AND sc.status IN ('APPROVED','PENDING','PEER_CONFIRMED','REJECTED')
                 AND sc.from_date <= $4::date AND sc.to_date >= $3::date
+             UNION ALL
+             SELECT 'ABSENCE', ab.id, ab.employee_id, ab.status, ab.reason_name, ab.duration_minutes,
+                    to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at', ab.reason_name, ab.reason, ab.created_at, NULL::numeric, NULL::text,
+                    NULL::timestamptz, NULL::timestamptz, NULL::boolean, ab.work_date
+               FROM hrm_schema.absence_requests ab
+              WHERE ab.tenant_id=$1 AND ab.employee_id = ANY($2::uuid[]) AND ab.status IN ('APPROVED','PENDING','REJECTED')
+                AND ab.work_date BETWEEN $3::date AND $4::date
              UNION ALL
              SELECT 'CUSTOM', q.id, q.employee_id, q.status, q.type_name, q.duration_minutes,
                     to_jsonb(q)->>'from_at', to_jsonb(q)->>'to_at', q.reason_name, q.reason, q.created_at, NULL::numeric, NULL::text,
@@ -1000,6 +1069,21 @@ export async function loadBoard(
     });
     tripsByEmployee.set(r.employee_id, list);
   }
+  const absencesByDay = new Map<string, BoardAbsenceInput[]>();
+  for (const r of absenceRes.rows) {
+    const interval = intervalOfIso(r.from_at, r.to_at);
+    if (!interval) continue;
+    const k = key(r.employee_id, r.work_date);
+    const list = absencesByDay.get(k) ?? [];
+    list.push({
+      requestId: r.id,
+      reasonName: r.reason_name ?? null,
+      paid: r.paid === true || r.counts_as_work === true,
+      countsAsWork: r.counts_as_work === true,
+      interval,
+    });
+    absencesByDay.set(k, list);
+  }
   const correctionsByDay = new Map<string, string[]>();
   for (const r of correctionRes.rows) {
     const k = key(r.employee_id, r.work_date);
@@ -1111,6 +1195,7 @@ export async function loadBoard(
         shift: resolved.shiftId ? (shifts.get(resolved.shiftId) ?? null) : null,
         events: eventsByDay.get(k) ?? [],
         leaves: leavesByDay.get(k) ?? [],
+        absences: absencesByDay.get(k) ?? [],
         tripIds: dayTrips.map((t) => t.id),
         tripIntervals: dayTrips.map((t) => t.interval),
         tripLabels: dayTrips.map((t) => t.label),
@@ -1247,6 +1332,7 @@ export function storedDay(
     workdayUnits: Number(row.workday_units ?? 0),
     lateMinutes: late,
     earlyLeaveMinutes: early,
+    ...(storedAbsence(snapshot.absence) ? { absence: storedAbsence(snapshot.absence) as HrmBoardAbsence } : {}),
     otMinutes: Number(row.ot_minutes ?? 0),
     anomalies,
     leave,

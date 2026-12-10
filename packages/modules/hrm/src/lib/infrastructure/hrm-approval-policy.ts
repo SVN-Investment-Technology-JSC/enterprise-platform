@@ -68,6 +68,7 @@ export const HRM_APPROVE_PERMISSIONS: Readonly<
   correction: APPROVE_KEYS,
   advance: APPROVE_KEYS,
   profile_correction: APPROVE_KEYS,
+  absence: APPROVE_KEYS,
   custom: APPROVE_KEYS,
 };
 
