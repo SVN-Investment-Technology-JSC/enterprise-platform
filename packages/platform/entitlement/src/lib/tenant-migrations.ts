@@ -165,6 +165,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0043-workspace-procedure-rbac-grants', path: 'tenant/core/0043-workspace-procedure-rbac-grants.sql' },
   // Cấp sẵn social.read và social.post.write cho mọi vai trò hiện có, trước khi quản trị tenant có thể bật "chỉ người được cấp quyền".
   { version: '0044-social-member-permissions-grant', path: 'tenant/core/0044-social-member-permissions-grant.sql' },
+  // Cấp sẵn hrm.request.approve cho cấp trên gián tiếp theo sơ đồ tổ chức, trước khi các route "Việc cần xử lý" đòi quyền duyệt.
+  { version: '0045-hrm-request-approve-skip-level-grant', path: 'tenant/core/0045-hrm-request-approve-skip-level-grant.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

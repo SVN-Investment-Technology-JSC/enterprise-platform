@@ -12,7 +12,7 @@ import type { Request } from 'express';
 import type { ExecuteTaskActionDto } from '@enterprise-platform/contracts-task-approval';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
-import { HrmTaskApprovalService } from '../application/hrm-task-approval.service.js';
+import { HrmTaskApprovalService, parseHrmTaskId } from '../application/hrm-task-approval.service.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 
 @UseInterceptors(HrmMissingSchemaInterceptor)
@@ -22,6 +22,16 @@ export class HrmTaskApprovalController {
     private readonly ctx: HrmContextService,
     private readonly taskService: HrmTaskApprovalService,
   ) {}
+
+  /**
+   * Xem chi tiết và duyệt/từ chối một đơn qua ngăn kéo tác vụ cần cùng quyền như các route duyệt thường:
+   * `hrm.request.approve` (hoặc `.approve.all`), hoặc được giao đúng đơn đó (người duyệt theo quy trình/chức danh dự phòng).
+   * Phạm vi cấp dưới, cấm tự duyệt do `assertCanDecide` trong service vẫn kiểm tiếp.
+   */
+  private approver(req: Request, taskId: string) {
+    const { kind, id } = parseHrmTaskId(taskId);
+    return this.ctx.approverContext(req, 'hrm.request.approve', kind, id);
+  }
 
   /**
    * Lấy danh sách tác vụ phê duyệt HRM đang chờ xử lý của người dùng hiện tại
@@ -62,7 +72,7 @@ export class HrmTaskApprovalController {
     @Param('kind') kind: string,
     @Param('id') id: string,
   ) {
-    const { tenantId, principal } = await this.ctx.getContext(req, 'hrm.read');
+    const { tenantId, principal } = await this.approver(req, `hrm:${kind}:${id}`);
     const task = await this.taskService.getTaskDetail(
       tenantId,
       principal.userId,
@@ -81,7 +91,7 @@ export class HrmTaskApprovalController {
     @Req() req: Request,
     @Param('taskId') taskId: string,
   ) {
-    const { tenantId, principal } = await this.ctx.getContext(req, 'hrm.read');
+    const { tenantId, principal } = await this.approver(req, taskId);
     const task = await this.taskService.getTaskDetail(
       tenantId,
       principal.userId,
@@ -102,7 +112,7 @@ export class HrmTaskApprovalController {
     @Param('id') id: string,
     @Body() body: ExecuteTaskActionDto,
   ) {
-    const { tenantId, principal } = await this.ctx.getContext(req, 'hrm.read');
+    const { tenantId, principal } = await this.approver(req, `hrm:${kind}:${id}`);
     const result = await this.taskService.executeAction(
       tenantId,
       principal.userId,
@@ -123,7 +133,7 @@ export class HrmTaskApprovalController {
     @Param('taskId') taskId: string,
     @Body() body: ExecuteTaskActionDto,
   ) {
-    const { tenantId, principal } = await this.ctx.getContext(req, 'hrm.read');
+    const { tenantId, principal } = await this.approver(req, taskId);
     const result = await this.taskService.executeAction(
       tenantId,
       principal.userId,

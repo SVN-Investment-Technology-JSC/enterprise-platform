@@ -130,6 +130,7 @@ export const ATTENDANCE_MONITOR_PERMISSIONS: HrmAction[] = [
   'hrm.attendance.read',
   'hrm.timesheet.read',
   'hrm.request.approve',
+  'hrm.attendance.read.unit',
 ];
 
 export const hrmPagePermissions: Record<string, HrmAction[]> = {

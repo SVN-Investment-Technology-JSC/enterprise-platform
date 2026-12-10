@@ -1,4 +1,5 @@
 import {
+  canSetContractSalary,
   insertContract,
   mapContract as mapContractRecord,
 } from '../infrastructure/hrm-contracts.js';
@@ -66,7 +67,10 @@ import {
   redactContractSalary,
   redactProfileSalary,
 } from '../infrastructure/hrm-salary-visibility.js';
-import { redactSensitiveProfile } from '../infrastructure/hrm-profile-visibility.js';
+import {
+  redactSensitiveDependent,
+  redactSensitiveProfile,
+} from '../infrastructure/hrm-profile-visibility.js';
 
 @Controller('v1')
 export class HrmEmployeeController {
@@ -1698,12 +1702,13 @@ export class HrmEmployeeController {
     @Req() req: Request,
     @Param('employeeId') employeeId: string,
   ) {
-    const { pool, tenantId } = await this.ctx.getRequestContext(
+    const context = await this.ctx.getRequestContext(
       req,
       employeeId,
       'hrm.employee.read',
       'hrm.self.read',
     );
+    const { pool, tenantId } = context;
     requireUuid(employeeId, 'Nhân viên');
     const res = await pool.query(
       `SELECT * FROM hrm_schema.employee_family_members
@@ -1711,8 +1716,19 @@ export class HrmEmployeeController {
        ORDER BY created_at ASC`,
       [tenantId, employeeId],
     );
+    // CCCD, SĐT của thân nhân: chính chủ hồ sơ hoặc người có `hrm.employee.sensitive` mới thấy (như số CCCD của nhân viên).
+    const owner = await pool.query(
+      'SELECT user_id FROM core_schema.employees WHERE tenant_id = $1 AND id = $2',
+      [tenantId, employeeId],
+    );
+    const seesSensitive =
+      owner.rows[0]?.user_id === context.principal.userId ||
+      this.ctx.has(context, 'hrm.employee.sensitive');
     return {
-      data: res.rows.map((r) => this.mapDependent(r)),
+      data: res.rows.map((r) => {
+        const dependent = this.mapDependent(r);
+        return seesSensitive ? dependent : redactSensitiveDependent(dependent);
+      }),
       meta: { requestId: req.headers['x-request-id'] as string },
     };
   }
@@ -1830,8 +1846,12 @@ export class HrmEmployeeController {
       req,
       'hrm.employee.manage',
     );
+    // Thiếu `hrm.salary.manage`: lập được hợp đồng nhưng không đặt được mức lương.
+    const input = canSetContractSalary(principal.permissions)
+      ? body
+      : { ...body, baseSalary: null };
     const row = await hrmTransaction(pool, (db) =>
-      insertContract(db, tenantId, employeeId, principal.userId, body),
+      insertContract(db, tenantId, employeeId, principal.userId, input),
     );
     return { data: this.mapContract(row) };
   }

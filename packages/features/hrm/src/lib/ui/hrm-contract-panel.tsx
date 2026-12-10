@@ -7,6 +7,7 @@ import type { HrmEmploymentContract } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from '../hrm-api';
 import { STAGED_NOTICE, type HrmStageChange } from './hrm-staged-change';
 import { Button } from './button';
+import { useHrmPermissions } from '../hrm-permissions';
 import {
   HrmActionDialog,
   type HrmAction,
@@ -54,7 +55,7 @@ function todayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function fields(row?: HrmEmploymentContract): ActionField[] {
+function fields(row?: HrmEmploymentContract, withSalary = true): ActionField[] {
   return [
     {
       key: 'contractCode',
@@ -91,24 +92,29 @@ function fields(row?: HrmEmploymentContract): ActionField[] {
       optional: true,
       value: row?.effectiveTo || '',
     },
-    {
-      key: 'baseSalary',
-      label: 'Mức lương thỏa thuận (VNĐ)',
-      type: 'number',
-      min: 0,
-      optional: true,
-      value: row?.baseSalary ?? '',
-    },
+    // Mức lương chỉ người có `hrm.salary.manage` nhập được (máy chủ cũng bỏ qua khi thiếu quyền này).
+    ...(withSalary
+      ? [
+          {
+            key: 'baseSalary',
+            label: 'Mức lương thỏa thuận (VNĐ)',
+            type: 'number' as const,
+            min: 0,
+            optional: true,
+            value: row?.baseSalary ?? '',
+          },
+        ]
+      : []),
   ];
 }
 
-function payload(v: Record<string, string>) {
-  return {
-    ...Object.fromEntries(
-      Object.entries(v).map(([k, value]) => [k, value.trim() || null]),
-    ),
-    baseSalary: v.baseSalary ? Number(v.baseSalary) : null,
-  };
+function payload(v: Record<string, string>, withSalary = true) {
+  const rest = Object.fromEntries(
+    Object.entries(v)
+      .filter(([k]) => withSalary || k !== 'baseSalary')
+      .map(([k, value]) => [k, value.trim() || null]),
+  );
+  return withSalary ? { ...rest, baseSalary: v.baseSalary ? Number(v.baseSalary) : null } : rest;
 }
 
 export function HrmContractPanel({
@@ -129,6 +135,8 @@ export function HrmContractPanel({
   stagedCodes?: string[];
 }) {
   const [action, setAction] = useState<HrmAction | null>(null);
+  const { can } = useHrmPermissions();
+  const canSetSalary = can('hrm.salary.manage');
   const [loading, setLoading] = useState(false);
   const [contracts, setContracts] = useState<HrmEmploymentContract[]>(rows || []);
   const onChangedRef = useRef(onChanged);
@@ -198,14 +206,14 @@ export function HrmContractPanel({
     setAction({
       title: row ? 'Cập nhật hợp đồng' : 'Thêm hợp đồng lao động',
       columns: 2,
-      fields: fields(row),
+      fields: fields(row, canSetSalary),
       submit: async (v) => {
         assertCodeFree(v['contractCode'] ?? '', row?.id);
         await command(
           row ? `/contracts/${row.id}` : `/employees/${employeeId}/contracts`,
           row ? 'PATCH' : 'POST',
           {
-            ...payload(v),
+            ...payload(v, canSetSalary),
             status: 'ACTIVE',
             ...(row ? { expectedUpdatedAt: row.updatedAt } : {}),
           },
@@ -245,14 +253,18 @@ export function HrmContractPanel({
           optional: true,
           value: row.effectiveTo || '',
         },
-        {
-          key: 'baseSalary',
-          label: 'Mức lương mới (nếu điều chỉnh)',
-          type: 'number',
-          min: 0,
-          optional: true,
-          value: row.baseSalary ?? '',
-        },
+        ...(canSetSalary
+          ? [
+              {
+                key: 'baseSalary',
+                label: 'Mức lương mới (nếu điều chỉnh)',
+                type: 'number' as const,
+                min: 0,
+                optional: true,
+                value: row.baseSalary ?? '',
+              },
+            ]
+          : []),
         {
           key: 'reason',
           label: 'Lý do & Nội dung thay đổi',
@@ -271,7 +283,7 @@ export function HrmContractPanel({
           `/contracts/${row.id}/amendments`,
           'POST',
           {
-            ...payload(v),
+            ...payload(v, canSetSalary),
             contractType: 'AMENDMENT',
             expectedUpdatedAt: row.updatedAt,
           },
@@ -449,7 +461,7 @@ export function HrmContractPanel({
                         <>
                           {!r.parentContractId && (
                             <Button
-                              permission="hrm.employee.manage"
+                              permission="hrm.contract.manage"
                               size="xs"
                               variant="outline"
                               className="h-6 text-[14px] px-2 text-blue-700 border-slate-200 hover:bg-blue-50"
@@ -459,7 +471,7 @@ export function HrmContractPanel({
                             </Button>
                           )}
                           <Button
-                            permission="hrm.employee.manage"
+                            permission="hrm.contract.manage"
                             size="xs"
                             variant="outline"
                             className="h-6 text-[14px] px-2 text-rose-700 border-slate-200 hover:bg-rose-50"
@@ -472,7 +484,7 @@ export function HrmContractPanel({
                       {r.status === 'DRAFT' && (
                         <>
                           <Button
-                            permission="hrm.employee.manage"
+                            permission="hrm.contract.manage"
                             size="xs"
                             variant="outline"
                             className="h-6 text-[14px] px-2"
@@ -500,7 +512,7 @@ export function HrmContractPanel({
                             }}
                           >
                             <Button
-                              permission="hrm.employee.manage"
+                              permission="hrm.contract.manage"
                               size="xs"
                               className="h-6 text-[14px] px-2 bg-emerald-600 hover:bg-emerald-700 text-white"
                             >
@@ -527,7 +539,7 @@ export function HrmContractPanel({
                             }}
                           >
                             <Button
-                              permission="hrm.employee.manage"
+                              permission="hrm.contract.manage"
                               size="xs"
                               variant="outline"
                               className="h-6 text-[14px] px-2 text-slate-500 hover:text-rose-600"

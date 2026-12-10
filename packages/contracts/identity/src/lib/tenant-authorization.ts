@@ -38,7 +38,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.employee.read.unit',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem hồ sơ nhân viên trong đơn vị được quản lý',
+    label: 'Xem hồ sơ nhân viên trong đơn vị được quản lý (chưa có hiệu lực)',
   },
   {
     key: 'hrm.employee.deactivate',
@@ -48,12 +48,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.employee.export',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xuất danh sách hồ sơ nhân viên',
+    label: 'Xuất danh sách hồ sơ nhân viên (chưa có hiệu lực)',
   },
   {
     key: 'hrm.contract.read',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem hợp đồng lao động nhân viên',
+    label: 'Xem hợp đồng lao động nhân viên (chưa có hiệu lực; hiện cần quyền xem hồ sơ nhân viên)',
   },
   {
     key: 'hrm.contract.manage',
@@ -168,7 +168,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.attendance.export',
     group: 'Nhân sự & Công · Ca và công',
-    label: 'Xuất dữ liệu chấm công',
+    label: 'Xuất dữ liệu chấm công (chưa có hiệu lực)',
   },
   {
     key: 'hrm.attendance.import',
@@ -193,7 +193,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.leave.manage',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Cấu hình, tích, chuyển và điều chỉnh quỹ phép',
+    label: 'Cấu hình phép năm, loại nghỉ, loại đơn, lý do, hạn mức và điều chỉnh số dư phép',
   },
   {
     key: 'hrm.comp_off.view',
@@ -238,7 +238,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.request.manage',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Tạo đơn thay nhân viên',
+    label: 'Thao tác thay nhân viên: tạo, rút đơn, tải chứng từ',
   },
   {
     key: 'hrm.request.create.behalf',
@@ -273,7 +273,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.read.unit',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Xem bảng công tổng hợp của đơn vị mình',
+    label: 'Xem bảng công tổng hợp của đơn vị mình (chưa có hiệu lực)',
   },
   {
     key: 'hrm.timesheet.calculate',
@@ -288,7 +288,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.lock',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Khóa bảng công',
+    label: 'Khóa bảng công (chỉ có tác dụng ở màn kỳ công cũ; chốt công tháng hiện cần quyền Tạo kỳ và tính bảng công)',
   },
   {
     key: 'hrm.timesheet.reopen',
@@ -373,12 +373,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.automation.manage',
     group: 'Nhân sự & Công · Vận hành HRM',
-    label: 'Cấu hình lịch chạy tích phép',
+    label: 'Cấu hình quy trình duyệt đơn và tự động tích phép',
   },
   {
     key: 'hrm.integration.manage',
     group: 'Nhân sự & Công · Vận hành HRM',
-    label: 'Cấu hình kết nối và theo dõi tích hợp',
+    label: 'Ngoại lệ tự duyệt, người duyệt cuối cùng, kết nối quy trình và đồng bộ',
   },
   {
     key: 'hrm.audit.read',
@@ -403,7 +403,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.role.manage',
     group: 'Nhân sự & Công · Quản trị',
-    label: 'Xem và đồng bộ vai trò mẫu phân quyền HRM',
+    label: 'Xem và đồng bộ vai trò mẫu phân quyền HRM (chưa có hiệu lực; việc này do quản trị tenant làm)',
   },
   {
     key: 'hrm.manage',
