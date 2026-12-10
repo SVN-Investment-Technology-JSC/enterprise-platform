@@ -74,6 +74,23 @@ Ghi chú: đơn vắng không phủ liền từ đầu ca (ví dụ 08:00–09:0
 - Ngày vắng cả ca của nhân viên có dòng công điều chỉnh tay vẫn vào danh sách xác nhận (HR xác nhận hoặc xử lý như các ngày khác).
 **Lưu ý khi deploy**: chạy migration `0106-hrm-absence-requests` và `0107-hrm-absent-day-confirmations` (chạy lại được). 0106: bảng đơn, cột `request_reasons.counts_as_work`, loại đơn hệ thống Vắng mặt, binding duyệt DIRECT, lý do mặc định cho tenant chưa có lý do Vắng mặt. 0107: bảng `absent_day_confirmations`; đổi cờ cũ `counts_as_work` của lý do vắng mặt về bằng `paid`; xoá diễn giải mặc định cũ (chỉ khi chưa bị sửa tay). **Lý do đã sửa tay** vẫn giữ tên, cờ có lương và mô tả; lý do "Khám bệnh" cũ (không tính công, có lương) nay có lương như cũ nhưng không còn bị trừ khỏi giờ làm. Đơn vắng mặt đã duyệt từ trước (nếu có) tính theo `paid || countsAsWork`. Tenant mới tạo loại đơn khi đọc lần đầu, lý do mặc định bằng nút "Tạo lý do mặc định". Cần quyền: dùng sẵn `hrm.request.*`, `hrm.timesheet.calculate` (xác nhận ngày vắng cả ca); không thêm quyền mới. Sau deploy nên bấm "Tính công" lại tháng đang mở để có danh sách ngày vắng và số liệu mới (tháng đã khoá giữ nguyên).
 
+## Quyền (RBAC)
+
+Đơn vắng mặt dùng chung khoá quyền của mọi loại đơn (nghỉ, tăng ca, công tác, giải trình công cũng không có khoá riêng theo loại), nên **không thêm khoá mới và không cần migration cấp quyền**. Bảng đối chiếu:
+
+| Hành động | Quyền | Mặc định cấp cho |
+|---|---|---|
+| Gửi đơn vắng mặt của mình, rút đơn | `hrm.self.request` | Mọi vai trò HRM (nhóm quyền cá nhân) |
+| Xem đơn của mình | `hrm.self.read` | Mọi vai trò HRM |
+| Xem đơn mọi người, báo cáo đơn | `hrm.request.read`, `hrm.report.view` | Không vai trò nào mặc định (cấp đích danh); chấm công viên có `hrm.report.view` |
+| Duyệt / từ chối / đảo duyệt | `hrm.request.approve` (trong phạm vi: cấp dưới, đơn được giao đích danh) và `hrm.request.approve.all` | Trưởng bộ phận, chấm công viên (`approve`); quản trị HRM |
+| Tạo hộ nhân viên | `hrm.request.create.behalf` (+ cấu hình phạm vi ở "Cấu hình tạo đơn hộ"), `.all` | Không mặc định; cấp đích danh |
+| Xem, xác nhận, mở lại ngày vắng cả ca; chốt đơn từ, tính và chốt công | `hrm.timesheet.calculate` | Chấm công viên, quản trị HRM |
+| Hạn mức đi trễ / về sớm, ngưỡng vắng nửa ca (`PUT /v1/time-settings/late-early`) | `hrm.time.configure` | Chấm công viên, quản trị HRM |
+| Mục Vắng mặt ở "Loại đơn và lý do" (lý do, cờ Có lương) | `hrm.leave.manage` | Chấm công viên, quản trị HRM |
+
+Xác nhận ngày vắng cả ca **cố ý dùng chung** `hrm.timesheet.calculate` với chốt công: người chốt công bị chặn khi còn ngày chờ xác nhận nên phải xác nhận được; tách khoá riêng sẽ làm kẹt chốt công. Quản lý đơn vị (preset "Quản lý đơn vị") chỉ có `hrm.request.approve` trong phạm vi, không có quyền xem đơn toàn tenant. Chat (cài đặt Ẩn trạng thái đã xem, nhãn dán, chia sẻ vị trí) là dữ liệu của chính người dùng, không cần quyền phân hệ; họp bằng link cần tính năng gói `feature.meeting_link` (bật khách cần tính năng này, tắt khách luôn được; link khách đã tạo ngừng vào được khi gói mất tính năng).
+
 ## Hợp đồng cho mobile
 
 Quyền: dùng chung `hrm.read` / `hrm.self.request` (tạo), `hrm.request.approve` (duyệt), `hrm.request.create.behalf` (tạo hộ). Kind: `absence`. Engine loại đơn: `ABSENCE` (code `ABSENCE`, thời gian `RANGE_DATETIME`). Danh mục lý do: `GET /v1/request-reasons?kind=ABSENCE&active=true` → mỗi lý do có `paid`; `countsAsWork` luôn bằng `paid` (giữ cho tương thích, **mobile chỉ dùng `paid`**: nhãn "Có lương" / "Không lương", không hiện "Tính công").

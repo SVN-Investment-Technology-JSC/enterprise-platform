@@ -198,7 +198,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.time.configure',
     group: 'Nhân sự & Công · Ca và công',
-    label: 'Cấu hình công, IP, GPS, lịch nghỉ',
+    label: 'Cấu hình công, IP, GPS, lịch nghỉ, hạn mức đi trễ / về sớm và ngưỡng vắng nửa ca',
   },
   {
     key: 'hrm.leave.read',
@@ -208,7 +208,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.leave.manage',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Cấu hình phép năm, loại nghỉ, loại đơn, lý do, hạn mức và điều chỉnh số dư phép',
+    label: 'Cấu hình phép năm, loại nghỉ, loại đơn, lý do (kể cả lý do vắng mặt), hạn mức và điều chỉnh số dư phép',
   },
   {
     key: 'hrm.comp_off.view',
@@ -258,12 +258,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.request.create.behalf',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Tạo đơn nghỉ phép, tăng ca, công tác, giải trình công hộ nhân viên trong phạm vi được cấu hình',
+    label: 'Tạo đơn nghỉ phép, tăng ca, công tác, giải trình công, vắng mặt hộ nhân viên trong phạm vi được cấu hình',
   },
   {
     key: 'hrm.request.create.behalf.all',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Tạo đơn nghỉ phép, tăng ca, công tác, giải trình công hộ mọi nhân viên (không giới hạn phạm vi)',
+    label: 'Tạo đơn nghỉ phép, tăng ca, công tác, giải trình công, vắng mặt hộ mọi nhân viên (không giới hạn phạm vi)',
   },
   {
     key: 'hrm.request.proxy.configure',
@@ -293,7 +293,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.calculate',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Tạo kỳ và tính bảng công',
+    label: 'Tạo kỳ, tính và chốt bảng công; xác nhận ngày vắng cả ca',
   },
   {
     key: 'hrm.timesheet.adjust',
@@ -303,7 +303,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.lock',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Khóa bảng công (chỉ có tác dụng ở màn kỳ công cũ; chốt công tháng hiện cần quyền Tạo kỳ và tính bảng công)',
+    label: 'Khóa bảng công (chỉ có tác dụng ở màn kỳ công cũ; chốt công tháng hiện cần quyền Tạo kỳ, tính và chốt bảng công)',
   },
   {
     key: 'hrm.timesheet.reopen',
