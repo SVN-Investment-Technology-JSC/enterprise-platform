@@ -76,6 +76,76 @@ export interface HrmSalaryOverviewResponse {
   readonly meta: HrmSalaryOverviewMeta;
 }
 
+// ---- Mẫu cột của bảng lương ----
+
+/** Cách lấy giá trị của cột: gõ tay, lấy từ dữ liệu hệ thống, hoặc tính bằng công thức (chỉ đọc). */
+export const HRM_SALARY_COLUMN_KINDS = ['INPUT', 'SYSTEM', 'FORMULA'] as const;
+export type HrmSalaryColumnKind = (typeof HRM_SALARY_COLUMN_KINDS)[number];
+export const HRM_SALARY_COLUMN_KIND_LABELS: Readonly<Record<HrmSalaryColumnKind, string>> = {
+  INPUT: 'Tự nhập',
+  SYSTEM: 'Hệ thống',
+  FORMULA: 'Công thức',
+};
+
+/**
+ * Phạm vi của cột: `EMPLOYEE` là số cố định theo nhân viên (bảng Mức lương nhân viên); `MONTH` là số nhập mỗi kỳ, dành cho
+ * lưới bảng lương tháng (chưa hiển thị ở bảng Mức lương nhân viên).
+ */
+export const HRM_SALARY_COLUMN_SCOPES = ['EMPLOYEE', 'MONTH'] as const;
+export type HrmSalaryColumnScope = (typeof HRM_SALARY_COLUMN_SCOPES)[number];
+export const HRM_SALARY_COLUMN_SCOPE_LABELS: Readonly<Record<HrmSalaryColumnScope, string>> = {
+  EMPLOYEE: 'Theo nhân viên',
+  MONTH: 'Theo tháng',
+};
+
+/** Nguồn dữ liệu hệ thống của cột "Hệ thống". */
+export const HRM_SALARY_SYSTEM_SOURCES = ['BASE_SALARY', 'FIXED_ALLOWANCE_TOTAL', 'INSURANCE_BASE', 'DEPENDENT_COUNT'] as const;
+export type HrmSalarySystemSource = (typeof HRM_SALARY_SYSTEM_SOURCES)[number];
+export const HRM_SALARY_SYSTEM_SOURCE_LABELS: Readonly<Record<HrmSalarySystemSource, string>> = {
+  BASE_SALARY: 'Lương cơ bản',
+  FIXED_ALLOWANCE_TOTAL: 'Tổng phụ cấp cố định',
+  INSURANCE_BASE: 'Cơ sở đóng bảo hiểm',
+  DEPENDENT_COUNT: 'Số người phụ thuộc',
+};
+
+export interface HrmSalaryColumnDef {
+  /** Từ khoá dùng trong công thức: chữ hoa, số, gạch dưới, bắt đầu bằng chữ; duy nhất trong mẫu. */
+  readonly key: string;
+  readonly title: string;
+  readonly group: string;
+  readonly scope: HrmSalaryColumnScope;
+  readonly kind: HrmSalaryColumnKind;
+  /** Cột `SYSTEM`: nguồn dữ liệu. */
+  readonly source: HrmSalarySystemSource | null;
+  /** Cột `INPUT` (theo nhân viên): khoản phụ cấp mà số nhập được ghi vào. */
+  readonly payItemId: string | null;
+  /** Cột `FORMULA`: công thức, dùng từ khoá của các cột đứng trước, + - * / ( ), IF, MIN, MAX, ROUND, SUM. */
+  readonly formula: string | null;
+}
+
+export interface HrmSalaryColumnConfig {
+  /** 0 khi chưa lưu lần nào (mẫu mặc định sinh từ dữ liệu hiện có). */
+  readonly version: number;
+  readonly isDefault: boolean;
+  readonly updatedAt: string | null;
+  readonly columns: readonly HrmSalaryColumnDef[];
+}
+
+/** `PUT /v1/salary-table/columns` (quyền `hrm.payroll.configure`). */
+export interface SaveHrmSalaryColumnsPayload {
+  readonly columns: readonly HrmSalaryColumnDef[];
+}
+
+/** `POST /v1/salary-table/columns/test`: thử một công thức với số mẫu (từ khoá → số). */
+export interface TestHrmSalaryFormulaPayload {
+  readonly formula: string;
+  readonly variables: Readonly<Record<string, number>>;
+}
+export interface HrmSalaryFormulaTestResult {
+  readonly value: number | null;
+  readonly error: string | null;
+}
+
 /**
  * Một khoản phụ cấp / thu nhập thêm đang áp cho nhân viên hôm nay theo chính sách lương (mỗi khoản lương một dòng).
  * `monthlyAmount` có giá trị khi số tiền mỗi tháng xác định được ngay (cố định theo tháng, hoặc tỷ lệ trên lương hồ sơ);
@@ -116,6 +186,10 @@ export interface HrmSalaryTableRow {
   readonly lastChangedAt: string | null;
   /** true: nhân viên có ngoại lệ riêng tạo ở mục chính sách lương nâng cao; chưa nhập phụ cấp trong bảng được. */
   readonly ownLocked: boolean;
+  /** Giá trị các cột của mẫu cột (theo từ khoá), tính ở máy chủ nên lưới và công thức luôn cùng một nguồn số. */
+  readonly values: Readonly<Record<string, number | null>>;
+  /** Lỗi tính công thức theo từ khoá cột (chỉ có khi công thức lỗi ở dòng này). */
+  readonly valueErrors?: Readonly<Record<string, string>>;
 }
 
 export interface HrmSalaryTableMeta {
@@ -129,6 +203,8 @@ export interface HrmSalaryTableMeta {
   readonly allowanceItems: readonly { readonly id: string; readonly name: string }[];
   /** true: tenant đang tính lương theo chính sách nên nhập phụ cấp trong bảng có hiệu lực; false: ô phụ cấp chỉ đọc. */
   readonly policyMode: boolean;
+  /** Mẫu cột đang dùng (đã lưu hoặc mặc định sinh từ dữ liệu hiện có). */
+  readonly columns: HrmSalaryColumnConfig;
 }
 
 /** `PUT /v1/salary-table/allowances` (quyền `hrm.salary.manage`): đặt số phụ cấp riêng cho từng nhân viên từ một ngày. */

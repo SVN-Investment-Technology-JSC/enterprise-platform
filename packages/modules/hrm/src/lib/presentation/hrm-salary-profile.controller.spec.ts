@@ -57,6 +57,9 @@ describe('HrmSalaryProfileController – khai báo quyền', () => {
     expect(declared('cancel')).toBe('hrm.salary.manage');
     expect(declared('table')).toBe('hrm.read');
     expect(declared('saveAllowances')).toBe('hrm.salary.manage');
+    expect(declared('columns')).toBe('hrm.read');
+    expect(declared('saveColumns')).toBe('hrm.payroll.configure');
+    expect(declared('testColumn')).toBe('hrm.payroll.configure');
   });
 
   it('các route hồ sơ lương cũ đã khai báo quyền', () => {

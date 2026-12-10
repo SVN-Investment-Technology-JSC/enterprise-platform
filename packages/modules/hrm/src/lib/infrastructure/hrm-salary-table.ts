@@ -1,5 +1,8 @@
 import type {
+  HrmPayItem,
   HrmPayPolicyLine,
+  HrmSalaryColumnConfig,
+  HrmSalaryColumnDef,
   HrmPayPolicyMethod,
   HrmSalaryOverviewAmount,
   HrmSalaryTableMeta,
@@ -9,7 +12,16 @@ import type {
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import { candidatesOnDate, resolvePayLines, type ResolvedPayLine } from '../domain/pay-policy.js';
-import { PERSONAL_POLICY_MARK, buildSalaryAllowances, insuranceBaseOf } from '../domain/salary-table.js';
+import {
+  PERSONAL_POLICY_MARK,
+  buildSalaryAllowances,
+  computeSalaryColumnValues,
+  defaultSalaryColumns,
+  evaluateSalaryFormula,
+  insuranceBaseOf,
+  validateSalaryColumns,
+} from '../domain/salary-table.js';
+import { lifecycleAudit } from './hrm-lifecycle.js';
 import {
   addPayPolicyVersion,
   createPayPolicy,
@@ -49,6 +61,96 @@ const pick = (alias: string, where: string, order: string) => `LEFT JOIN LATERAL
          WHERE p.tenant_id = d.tenant_id AND p.employee_id = d.employee_id AND ${where}
          ORDER BY ${order} LIMIT 1
       ) ${alias} ON true`;
+
+// ---- Mẫu cột (lưu theo tenant ở hrm_schema.policies loại GENERAL + policy_versions, mỗi lần lưu là một phiên bản) ----
+
+const COLUMN_POLICY_CODE = 'SALARY_TABLE_COLUMNS';
+
+/** Mẫu cột hiện hành; chưa lưu lần nào thì sinh mặc định từ các khoản phụ cấp đang dùng. */
+export async function loadSalaryColumnConfig(
+  db: Db,
+  tenantId: string,
+  items: readonly HrmPayItem[],
+): Promise<HrmSalaryColumnConfig> {
+  const { rows } = await db.query(
+    `SELECT v.version_no, v.config_json, v.created_at
+       FROM hrm_schema.policy_versions v JOIN hrm_schema.policies p ON p.id = v.policy_id
+      WHERE p.tenant_id=$1 AND p.code=$2 AND v.status='ACTIVE'
+      ORDER BY v.version_no DESC LIMIT 1`,
+    [tenantId, COLUMN_POLICY_CODE],
+  );
+  const saved = rows[0] as { version_no: number; config_json: { columns?: HrmSalaryColumnDef[] }; created_at: string | Date } | undefined;
+  if (saved && Array.isArray(saved.config_json?.columns) && saved.config_json.columns.length)
+    return {
+      version: Number(saved.version_no),
+      isDefault: false,
+      updatedAt: new Date(saved.created_at).toISOString(),
+      columns: saved.config_json.columns,
+    };
+  return {
+    version: 0,
+    isDefault: true,
+    updatedAt: null,
+    columns: defaultSalaryColumns(items.filter((item) => item.status === 'ACTIVE' && item.category === 'ALLOWANCE')),
+  };
+}
+
+/** Lưu mẫu cột thành phiên bản mới (phiên bản trước chuyển SUPERSEDED), ghi nhật ký. Chạy trong transaction của bên gọi. */
+export async function saveSalaryColumnConfig(
+  db: PoolClient,
+  tenantId: string,
+  actorId: string,
+  input: unknown,
+  items: readonly HrmPayItem[],
+): Promise<HrmSalaryColumnConfig> {
+  let columns: HrmSalaryColumnDef[];
+  try {
+    columns = validateSalaryColumns(input, new Map(items.map((item) => [item.id, item])));
+  } catch (error) {
+    throw new BadRequestException({ code: 'HRM_INVALID_INPUT', message: error instanceof Error ? error.message : 'Mẫu cột không hợp lệ' });
+  }
+  const policy = await db.query(
+    `INSERT INTO hrm_schema.policies (tenant_id, code, name, policy_type, created_by)
+     VALUES ($1,$2,'Mẫu cột bảng mức lương','GENERAL',$3)
+     ON CONFLICT (tenant_id, code) DO UPDATE SET updated_at=now() RETURNING id`,
+    [tenantId, COLUMN_POLICY_CODE, actorId],
+  );
+  const policyId = policy.rows[0].id as string;
+  const latest = await db.query(
+    'SELECT coalesce(max(version_no),0)::int AS n FROM hrm_schema.policy_versions WHERE policy_id=$1',
+    [policyId],
+  );
+  const version = Number(latest.rows[0].n) + 1;
+  await db.query(`UPDATE hrm_schema.policy_versions SET status='SUPERSEDED' WHERE policy_id=$1 AND status='ACTIVE'`, [policyId]);
+  await db.query(
+    `INSERT INTO hrm_schema.policy_versions (policy_id, version_no, effective_from, config_json, status, created_by)
+     VALUES ($1,$2,CURRENT_DATE,$3::jsonb,'ACTIVE',$4)`,
+    [policyId, version, JSON.stringify({ columns }), actorId],
+  );
+  await lifecycleAudit(db, tenantId, actorId, 'SALARY_TABLE_COLUMNS_SAVED', policyId, { after: { version, columns } });
+  return { version, isDefault: false, updatedAt: new Date().toISOString(), columns };
+}
+
+/** Thử một công thức với số mẫu bằng đúng engine dùng để tính cột. */
+export function testSalaryFormula(
+  formula: unknown,
+  variables: unknown,
+): { value: number | null; error: string | null } {
+  if (typeof formula !== 'string' || !formula.trim()) return { value: null, error: 'Nhập công thức.' };
+  const vars = variables && typeof variables === 'object' && !Array.isArray(variables) ? (variables as Record<string, unknown>) : {};
+  try {
+    return {
+      value: evaluateSalaryFormula(formula, (name) => {
+        const v = vars[name];
+        if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`Chưa có số mẫu cho từ khoá "${name}".`);
+        return v;
+      }),
+      error: null,
+    };
+  } catch (error) {
+    return { value: null, error: error instanceof Error ? error.message : 'Công thức không hợp lệ' };
+  }
+}
 
 /**
  * Bảng "Mức lương nhân viên": mỗi nhân viên một dòng với mức lương hôm nay, thay đổi sắp tới, phụ cấp đang áp (gộp chính sách
@@ -90,6 +192,7 @@ export async function listSalaryTable(
   const categories = new Map(items.map((item) => [item.id, item.category]));
   const defs = new Map(items.map((item) => [item.id, item]));
   const used = new Set<string>();
+  const config = await loadSalaryColumnConfig(db, tenantId, items);
   let policyMode = false;
   const out: HrmSalaryTableRow[] = list.map((row) => {
     const id = String(row.employee_id);
@@ -108,6 +211,15 @@ export async function listSalaryTable(
     const { allowances, fixedTotal } = buildSalaryAllowances(lines, categories, base, personalPolicyIds);
     for (const a of allowances) used.add(a.payItemId);
     const changed = row.last_changed_at;
+    const dependentCount = Number(row.dependent_count ?? 0);
+    const insuranceBase = insuranceBaseOf(lines, base);
+    const computed = computeSalaryColumnValues(config.columns, {
+      base,
+      fixedAllowanceTotal: fixedTotal,
+      insuranceBase,
+      dependentCount,
+      allowances,
+    });
     return {
       employeeId: id,
       employeeCode: (row.employee_code as string | null) ?? null,
@@ -120,10 +232,12 @@ export async function listSalaryTable(
       upcoming: amountOf('nxt', row),
       allowances,
       fixedAllowanceTotal: fixedTotal,
-      insuranceBase: insuranceBaseOf(lines, base),
-      dependentCount: Number(row.dependent_count ?? 0),
+      insuranceBase,
+      dependentCount,
       lastChangedAt: changed ? new Date(changed as string | Date).toISOString() : null,
       ownLocked,
+      values: computed.values,
+      ...(Object.keys(computed.errors).length ? { valueErrors: computed.errors } : {}),
     };
   });
   const allowanceItems = items
@@ -140,6 +254,7 @@ export async function listSalaryTable(
       units: [...units].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
       allowanceItems,
       policyMode,
+      columns: config,
     },
   };
 }

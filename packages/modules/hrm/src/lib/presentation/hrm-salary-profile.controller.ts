@@ -2,9 +2,13 @@ import type {
   CancelEmployeeSalaryProfileRequest,
   HrmEmployeePayrollHistory,
   HrmSalaryOverviewResponse,
+  HrmSalaryColumnConfig,
+  HrmSalaryFormulaTestResult,
   HrmSalaryTableAllowanceResult,
   HrmSalaryTableResponse,
+  SaveHrmSalaryColumnsPayload,
   SaveHrmSalaryTableAllowancesPayload,
+  TestHrmSalaryFormulaPayload,
 } from '@enterprise-platform/contracts-hrm';
 import {
   BadRequestException,
@@ -30,7 +34,14 @@ import {
   loadMySalary,
   salaryToday,
 } from '../infrastructure/hrm-salary-profiles.js';
-import { applySalaryTableAllowances, listSalaryTable } from '../infrastructure/hrm-salary-table.js';
+import { listPayItems } from '../infrastructure/hrm-pay-policies.js';
+import {
+  applySalaryTableAllowances,
+  listSalaryTable,
+  loadSalaryColumnConfig,
+  saveSalaryColumnConfig,
+  testSalaryFormula,
+} from '../infrastructure/hrm-salary-table.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { requireDate, requireUuid } from '../infrastructure/hrm-validation.js';
 
@@ -120,6 +131,39 @@ export class HrmSalaryProfileController {
       data: result.rows,
       meta: { ...result.meta, scope: employeeIds ? 'unit' : 'company', ...meta(req) },
     };
+  }
+
+  /** Mẫu cột của bảng (đã lưu hoặc mặc định). Cùng quyền xem lương như bảng. */
+  @Get('salary-table/columns')
+  @RequirePermission('hrm.read')
+  async columns(@Req() req: Request): Promise<{ data: HrmSalaryColumnConfig; meta: { requestId: string } }> {
+    const { context } = await salaryViewScope(this.ctx, req);
+    const items = await listPayItems(context.pool, context.tenantId);
+    return { data: await loadSalaryColumnConfig(context.pool, context.tenantId, items), meta: meta(req) };
+  }
+
+  /** Lưu mẫu cột thành phiên bản mới (cần quyền cấu hình lương). */
+  @Put('salary-table/columns')
+  @RequirePermission('hrm.payroll.configure')
+  async saveColumns(
+    @Req() req: Request,
+    @Body() body: SaveHrmSalaryColumnsPayload,
+  ): Promise<{ data: HrmSalaryColumnConfig; meta: { requestId: string } }> {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.payroll.configure');
+    const items = await listPayItems(pool, tenantId);
+    const data = await hrmTransaction(pool, (db) => saveSalaryColumnConfig(db, tenantId, principal.userId, body?.columns, items));
+    return { data, meta: meta(req) };
+  }
+
+  /** Thử công thức với số mẫu, cùng engine tính cột. */
+  @Post('salary-table/columns/test')
+  @RequirePermission('hrm.payroll.configure')
+  async testColumn(
+    @Req() req: Request,
+    @Body() body: TestHrmSalaryFormulaPayload,
+  ): Promise<{ data: HrmSalaryFormulaTestResult; meta: { requestId: string } }> {
+    await this.ctx.getContext(req, 'hrm.payroll.configure');
+    return { data: testSalaryFormula(body?.formula, body?.variables), meta: meta(req) };
   }
 
   /**

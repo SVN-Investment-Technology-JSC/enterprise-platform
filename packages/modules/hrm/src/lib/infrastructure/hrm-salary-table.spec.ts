@@ -197,3 +197,49 @@ describe('applySalaryTableAllowances', () => {
     await expect(run(db, [{ payItemId: PHONE, amount: -5 }])).rejects.toThrow(/không hợp lệ/);
   });
 });
+
+describe('mẫu cột: lưu và thử công thức', () => {
+  it('chưa lưu: mặc định từ khoản phụ cấp đang dùng; đã lưu: lấy phiên bản đang hiệu lực', async () => {
+    const { loadSalaryColumnConfig } = await import('./hrm-salary-table');
+    const items = [{ id: PHONE, code: 'DIEN_THOAI', name: 'Điện thoại', category: 'ALLOWANCE', status: 'ACTIVE' }] as never;
+    const empty = await loadSalaryColumnConfig({ query: jest.fn(async () => ({ rows: [] })) } as never, T, items);
+    expect(empty).toMatchObject({ version: 0, isDefault: true });
+    expect(empty.columns.some((c) => c.payItemId === PHONE)).toBe(true);
+    const saved = await loadSalaryColumnConfig(
+      { query: jest.fn(async () => ({ rows: [{ version_no: 3, created_at: '2026-12-01T00:00:00Z', config_json: { columns: [{ key: 'A' }] } }] })) } as never,
+      T,
+      items,
+    );
+    expect(saved).toMatchObject({ version: 3, isDefault: false });
+  });
+
+  it('lưu: kiểm trước, tăng phiên bản, phiên bản cũ thành SUPERSEDED, ghi nhật ký', async () => {
+    const { saveSalaryColumnConfig } = await import('./hrm-salary-table');
+    const calls: string[] = [];
+    const db = {
+      query: jest.fn(async (sql: string) => {
+        calls.push(sql.replace(/\s+/g, ' ').slice(0, 60));
+        if (/INSERT INTO hrm_schema.policies/.test(sql)) return { rows: [{ id: 'pol' }] };
+        if (/max\(version_no\)/.test(sql)) return { rows: [{ n: 2 }] };
+        return { rows: [] };
+      }),
+    } as never;
+    const items = [{ id: PHONE, code: 'X', name: 'Điện thoại', category: 'ALLOWANCE', status: 'ACTIVE' }] as never;
+    const cols = [
+      { key: 'LUONG', title: 'Lương', group: 'Lương', scope: 'EMPLOYEE', kind: 'SYSTEM', source: 'BASE_SALARY', payItemId: null, formula: null },
+      { key: 'DT', title: 'Điện thoại', group: 'Phụ cấp', scope: 'EMPLOYEE', kind: 'INPUT', source: null, payItemId: PHONE, formula: null },
+    ];
+    const saved = await saveSalaryColumnConfig(db, T, 'u1', cols, items);
+    expect(saved.version).toBe(3);
+    expect(calls.some((c) => /SET status='SUPERSEDED'/.test(c))).toBe(true);
+    await expect(saveSalaryColumnConfig(db, T, 'u1', [{ ...cols[0], key: 'x' }], items)).rejects.toThrow(/từ khoá/);
+  });
+
+  it('thử công thức: ra số, hoặc báo lỗi tiếng Việt (thiếu số mẫu, công thức sai)', async () => {
+    const { testSalaryFormula } = await import('./hrm-salary-table');
+    expect(testSalaryFormula('SUM(A, B) * 2', { A: 1, B: 2 })).toEqual({ value: 6, error: null });
+    expect(testSalaryFormula('A + C', { A: 1 }).error).toMatch(/số mẫu.*"C"/);
+    expect(testSalaryFormula('A +', { A: 1 }).error).toBeTruthy();
+    expect(testSalaryFormula('', {}).error).toMatch(/Nhập công thức/);
+  });
+});

@@ -1,6 +1,13 @@
 import type { HrmPayItemCategory } from '@enterprise-platform/contracts-hrm';
 import type { ResolvedPayLine } from './pay-policy';
-import { buildSalaryAllowances, insuranceBaseOf, isAllowanceLine } from './salary-table';
+import {
+  buildSalaryAllowances,
+  computeSalaryColumnValues,
+  defaultSalaryColumns,
+  insuranceBaseOf,
+  isAllowanceLine,
+  validateSalaryColumns,
+} from './salary-table';
 
 const source = (policyId = 'p-shared') => ({
   scopeType: 'COMPANY' as const,
@@ -104,5 +111,62 @@ describe('insuranceBaseOf', () => {
     expect(insuranceBaseOf([line('bhxh', 'INSURANCE', { percent: 8, base: 'FIXED', baseAmount: 5_000_000 })], 12_000_000)).toBe(5_000_000);
     expect(insuranceBaseOf([line('phone', 'FIXED_MONTHLY', { amount: 1 })], 12_000_000)).toBeNull();
     expect(insuranceBaseOf([line('bhxh', 'INSURANCE', { percent: 8, base: 'BASE_SALARY' })], null)).toBeNull();
+  });
+});
+
+describe('mẫu cột', () => {
+  const items = new Map<string, { name: string; category: HrmPayItemCategory }>([
+    ['i-phone', { name: 'Điện thoại', category: 'ALLOWANCE' }],
+    ['i-lunch', { name: 'Ăn trưa', category: 'ALLOWANCE' }],
+    ['i-ot', { name: 'Tăng ca', category: 'OVERTIME' }],
+  ]);
+  const col = (o: Record<string, unknown>) => ({ title: 'T', group: 'G', scope: 'EMPLOYEE', source: null, payItemId: null, formula: null, ...o });
+  const base = col({ key: 'LUONG', kind: 'SYSTEM', source: 'BASE_SALARY' });
+  const phone = col({ key: 'DIEN_THOAI', kind: 'INPUT', payItemId: 'i-phone' });
+
+  it('mẫu mặc định: lương cơ bản, mỗi phụ cấp một cột, tổng và bảo hiểm; hợp lệ với bộ kiểm', () => {
+    const cols = defaultSalaryColumns([{ id: 'i-phone', code: 'DIEN_THOAI', name: 'Điện thoại' }, { id: 'i-lunch', code: 'AN_TRUA', name: 'Ăn trưa' }]);
+    expect(cols.map((c) => c.key)).toEqual(['LUONG_CO_BAN', 'DIEN_THOAI', 'AN_TRUA', 'TONG_PHU_CAP', 'TONG_THU_NHAP', 'CO_SO_BAO_HIEM', 'SO_NGUOI_PHU_THUOC']);
+    expect(cols[3].formula).toBe('DIEN_THOAI + AN_TRUA');
+    expect(validateSalaryColumns(cols, items)).toHaveLength(7);
+    expect(defaultSalaryColumns([]).find((c) => c.key === 'TONG_PHU_CAP')?.formula).toBe('0');
+  });
+
+  it('kiểm: từ khoá sai/trùng, khoản không hợp lệ, công thức dùng cột đứng sau', () => {
+    expect(() => validateSalaryColumns([col({ key: 'abc', kind: 'SYSTEM', source: 'BASE_SALARY' })], items)).toThrow(/từ khoá/);
+    expect(() => validateSalaryColumns([base, base], items)).toThrow(/bị trùng/);
+    expect(() => validateSalaryColumns([col({ key: 'IF', kind: 'SYSTEM', source: 'BASE_SALARY' })], items)).toThrow(/trùng tên hàm/);
+    expect(() => validateSalaryColumns([col({ key: 'X', kind: 'INPUT', payItemId: 'i-ot' })], items)).toThrow(/chọn khoản phụ cấp/);
+    expect(() => validateSalaryColumns([phone, col({ key: 'KHAC', kind: 'INPUT', payItemId: 'i-phone' })], items)).toThrow(/đã có ở cột khác/);
+    expect(() => validateSalaryColumns([col({ key: 'T', kind: 'FORMULA', formula: 'LUONG + 1' }), base], items)).toThrow(/đứng sau/);
+    expect(() => validateSalaryColumns([col({ key: 'T', kind: 'FORMULA', formula: 'LUONG +' }), base], items)).toThrow();
+    expect(() => validateSalaryColumns([base, col({ key: 'T', kind: 'FORMULA', formula: 'LUONG * 2 $' })], items)).toThrow(/Ký hiệu/);
+    expect(() => validateSalaryColumns([], items)).toThrow(/ít nhất một cột/);
+  });
+
+  it('cột theo tháng được lưu (chừa chỗ cho bảng lương tháng) nhưng cột theo nhân viên không dùng được nó trong công thức', () => {
+    const month = col({ key: 'THUONG', kind: 'INPUT', scope: 'MONTH' });
+    expect(validateSalaryColumns([base, month, col({ key: 'T', kind: 'FORMULA', scope: 'MONTH', formula: 'LUONG + THUONG' })], items)).toHaveLength(3);
+    expect(() => validateSalaryColumns([base, month, col({ key: 'T', kind: 'FORMULA', formula: 'LUONG + THUONG' })], items)).toThrow(/theo tháng/);
+  });
+
+  it('tính giá trị: lương, phụ cấp cố định, công thức với SUM/IF/ROUND, ô trống tính là 0, lỗi theo từng ô', () => {
+    const cols = validateSalaryColumns(
+      [
+        base,
+        phone,
+        col({ key: 'LUNCH', kind: 'INPUT', payItemId: 'i-lunch' }),
+        col({ key: 'TONG', kind: 'FORMULA', formula: 'SUM(LUONG, DIEN_THOAI, LUNCH)' }),
+        col({ key: 'TL', kind: 'FORMULA', formula: 'ROUND(TONG / 3, 0)' }),
+        col({ key: 'CHIA', kind: 'FORMULA', formula: 'LUONG / (DIEN_THOAI - 300000)' }),
+        col({ key: 'IFX', kind: 'FORMULA', formula: 'IF(LUNCH > 0, 1, 2)' }),
+      ],
+      items,
+    );
+    const allowances = [{ payItemId: 'i-phone', method: 'FIXED_MONTHLY', monthlyAmount: 300_000, rate: null, percent: null, own: false }];
+    const { values, errors } = computeSalaryColumnValues(cols, { base: 10_000_000, fixedAllowanceTotal: 300_000, insuranceBase: null, dependentCount: 0, allowances });
+    expect(values).toMatchObject({ LUONG: 10_000_000, DIEN_THOAI: 300_000, LUNCH: null, TONG: 10_300_000, TL: 3_433_333, CHIA: null, IFX: 2 });
+    expect(errors.CHIA).toMatch(/chia cho 0/);
+    expect(computeSalaryColumnValues(cols, { base: null, fixedAllowanceTotal: 0, insuranceBase: null, dependentCount: 0, allowances: [] }).values.TONG).toBe(0);
   });
 });
