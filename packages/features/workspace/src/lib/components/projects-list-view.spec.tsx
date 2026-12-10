@@ -4,6 +4,7 @@ import { listAllProjects, listProjectReportGroups } from '../workspace-api';
 import { downloadProjectReportXlsx, downloadProjectsXlsx } from '../project-export-xlsx';
 import { PROJECT_CELL_WRAP_STORAGE_KEY } from '../project-cell-wrap';
 import type { ProjectReportSheet } from '../project-report-export';
+import { resetProjectListMemoryForTests } from '../project-list-memory';
 import { ProjectsListView, projectPageUrl } from './projects-list-view';
 
 jest.mock('../workspace-api', () => ({
@@ -145,6 +146,52 @@ describe('bảng dự án: xuống dòng hay gọn một dòng', () => {
     const table = await renderList();
     const cell = within(table).getByText('1');
     expect(cell.className).toContain('numeric');
+  });
+});
+
+describe('ô tìm kiếm (thay nút "Lọc sâu")', () => {
+  const OTHER = 'Bảo trì hệ thống điện mặt trời Tân An';
+
+  // Ô tìm được nhớ trong phiên: dọn để ca sau không bị lọc sẵn.
+  afterEach(() => resetProjectListMemoryForTests());
+
+  it('không còn nút "Lọc sâu"; có ô tìm và nút "Tìm theo"', async () => {
+    await renderList();
+    expect(screen.queryByRole('button', { name: /Lọc sâu/ })).toBeNull();
+    expect(screen.getByLabelText('Tìm dự án')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Tìm theo/ })).toBeTruthy();
+  });
+
+  it('gõ chữ lọc ngay danh sách (không phân biệt dấu), Enter tìm liền, nút xoá trả đủ dự án', async () => {
+    listAll.mockResolvedValue([project({ reportGroupId: 'g-tn' }), project({ id: 'p-2', code: '26/704/', name: OTHER, reportGroupId: 'g-tn' })]);
+    await renderList();
+    expect(screen.getByText(OTHER)).toBeTruthy();
+    const box = screen.getByLabelText('Tìm dự án');
+    fireEvent.change(box, { target: { value: 'bao tri' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByText(LONG_NAME)).toBeNull());
+    expect(screen.getByText(OTHER)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá tìm kiếm' }));
+    await waitFor(() => expect(screen.getByText(LONG_NAME)).toBeTruthy());
+    expect(screen.getByText(OTHER)).toBeTruthy();
+  });
+
+  it('"Tìm theo": chỉ tìm trong trường đã chọn; luôn còn ít nhất một trường', async () => {
+    listAll.mockResolvedValue([project({ reportGroupId: 'g-tn' }), project({ id: 'p-2', code: '26/704/', name: OTHER, reportGroupId: 'g-tn' })]);
+    await renderList();
+    fireEvent.click(screen.getByRole('button', { name: /Tìm theo/ }));
+    const panel = screen.getByRole('dialog', { name: 'Chọn trường để tìm' });
+    // Bỏ hết trừ "Mã dự án": tìm theo tên không còn thấy.
+    for (const label of ['Tên dự án', 'Mô tả', 'Khách hàng', 'Chủ nhiệm', 'Nhãn']) fireEvent.click(within(panel).getByText(label));
+    const box = screen.getByLabelText('Tìm dự án');
+    fireEvent.change(box, { target: { value: 'bao tri' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByText(OTHER)).toBeNull());
+    // Trường cuối cùng không bỏ chọn được nữa: bấm vào vẫn còn tìm được theo mã.
+    fireEvent.click(within(panel).getByText('Mã dự án'));
+    fireEvent.change(box, { target: { value: '704' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByText(OTHER)).toBeTruthy());
   });
 });
 

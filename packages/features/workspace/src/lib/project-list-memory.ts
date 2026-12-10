@@ -9,6 +9,7 @@
 import { parseColumnSort, type ProjectColumnSort } from './project-column-sort';
 import { NO_CREATED_RANGE, parseCreatedRange, type CreatedRange } from './project-created-range';
 import { EMPTY_PROJECT_FILTER, type ProjectFilter } from './project-filter.model';
+import { EMPTY_PROJECT_SEARCH, parseProjectSearch, type ProjectSearch } from './project-search.model';
 
 const STORAGE_KEY = 'workspace.projects-list.v1';
 
@@ -30,7 +31,10 @@ export interface ProjectListMemory {
   readonly customerFilter: string;
   /** Sắp xếp theo cột đang bấm trên tiêu đề; vắng là dự án tạo mới nhất lên đầu. */
   readonly columnSort?: ProjectColumnSort;
+  /** Bộ lọc nhiều điều kiện cũ (nút "Lọc sâu" đã bỏ khỏi trang Dự án): chỉ giữ cho khớp dạng lưu cũ, danh sách KHÔNG còn áp dụng. */
   readonly projectFilter: ProjectFilter;
+  /** Ô tìm kiếm (chữ đang tìm và các trường "Tìm theo"). */
+  readonly search: ProjectSearch;
   /** Lọc nhanh theo ngày tạo (nút "Ngày tạo"). */
   readonly createdRange?: CreatedRange;
 }
@@ -43,6 +47,7 @@ const DEFAULTS: ProjectListMemory = {
   tagFilter: '',
   customerFilter: '',
   projectFilter: EMPTY_PROJECT_FILTER,
+  search: EMPTY_PROJECT_SEARCH,
   createdRange: NO_CREATED_RANGE,
 };
 
@@ -72,6 +77,7 @@ function parse(raw: string | null): Stored {
         customerFilter: text(list.customerFilter),
         columnSort: parseColumnSort(list.columnSort),
         projectFilter: { ...EMPTY_PROJECT_FILTER, ...(list.projectFilter ?? {}) },
+        search: parseProjectSearch(list.search),
         createdRange: parseCreatedRange(list.createdRange),
       },
       opened:

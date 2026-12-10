@@ -11,12 +11,18 @@ import {
   type Tag,
   type UpdateProjectRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { Building2, ChevronDown, ChevronRight, Download, FolderInput, ListFilter, Plus, RefreshCw, Tag as TagIcon, MoreHorizontal, TextWrap, Trash2 } from 'lucide-react';
+import { Building2, ChevronDown, ChevronRight, Download, FolderInput, ListFilter, Plus, RefreshCw, Search, Tag as TagIcon, MoreHorizontal, TextWrap, Trash2, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
 import { ReorderableTh, ResetColumnLayoutButton } from './reorderable-th';
-import { matchProjectFilter, type ProjectFilter } from '../project-filter.model';
+import {
+  PROJECT_SEARCH_FIELDS,
+  PROJECT_SEARCH_LABELS,
+  PROJECT_SEARCH_MAX_LENGTH,
+  matchProjectSearch,
+  type ProjectSearchField,
+} from '../project-search.model';
 import {
   DEFAULT_PROJECT_TAB_ID,
   countProjectTabs,
@@ -74,6 +80,8 @@ import {
   projectStatusKeys,
 } from '../workspace-labels';
 import styles from '../workspace.module.scss';
+import { Checkbox } from '../ui/checkbox';
+import { Input } from '../ui/input';
 import { ErrorToast } from './error-toast';
 import { Choice } from './choice';
 import { ChipButton, ChipSelect, GroupCounts } from './inline-cells';
@@ -87,7 +95,6 @@ import { tagColor, useTags } from './use-tags';
 import { ConfirmBox } from './confirm-box';
 import { ProjectTrashDialog } from './project-trash-dialog';
 import { Tooltip } from './tooltip';
-import { ProjectFilterButton } from './project-filter-panel';
 import { ProjectTabBar } from './project-tab-bar';
 import { ProjectTabsDialog } from './project-tabs-dialog';
 import { useMyProjectLoad } from './use-my-project-load';
@@ -390,8 +397,34 @@ export function ProjectsListView({
   const [typeFilter, setTypeFilter] = useState(memory.typeFilter);
   const [tagFilter, setTagFilter] = useState(memory.tagFilter);
   const [customerFilter, setCustomerFilter] = useState(memory.customerFilter);
-  /** Bộ lọc nhiều điều kiện từ nút "Lọc sâu"; chạy chồng lên các ô lọc nhanh. */
-  const [projectFilter, setProjectFilter] = useState<ProjectFilter>(memory.projectFilter);
+  /** Ô tìm kiếm: `searchDraft` là chữ đang gõ (hiện ngay), vào bộ lọc sau 300ms hoặc khi bấm Enter; `searchFields` là các trường "Tìm theo". */
+  const [searchDraft, setSearchDraft] = useState(memory.search.q);
+  const [searchQuery, setSearchQuery] = useState(memory.search.q);
+  const [searchFields, setSearchFields] = useState<readonly ProjectSearchField[]>(memory.search.fields);
+  const [searchPanelOpen, setSearchPanelOpen] = useState(false);
+  const searchBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (searchDraft === searchQuery) return undefined;
+    const timer = window.setTimeout(() => setSearchQuery(searchDraft), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchDraft, searchQuery]);
+  useEffect(() => {
+    if (!searchPanelOpen) return undefined;
+    const close = (event: MouseEvent) => {
+      if (!searchBox.current?.contains(event.target as Node)) setSearchPanelOpen(false);
+    };
+    document.addEventListener('mousedown', close, true);
+    return () => document.removeEventListener('mousedown', close, true);
+  }, [searchPanelOpen]);
+  const toggleSearchField = (field: ProjectSearchField) => {
+    const has = searchFields.includes(field);
+    if (has && searchFields.length === 1) return;
+    setSearchFields(PROJECT_SEARCH_FIELDS.filter((value) => (value === field ? !has : searchFields.includes(value))));
+  };
+  const clearSearch = () => {
+    setSearchDraft('');
+    setSearchQuery('');
+  };
   /** Lọc nhanh theo ngày tạo (nút "Ngày tạo"); chạy chồng lên các bộ lọc khác. */
   const [createdRange, setCreatedRange] = useState<CreatedRange>(memory.createdRange ?? NO_CREATED_RANGE);
   const directory = useDirectory();
@@ -440,10 +473,11 @@ export function ProjectsListView({
       tagFilter,
       customerFilter,
       columnSort,
-      projectFilter,
+      projectFilter: memory.projectFilter,
+      search: { q: searchQuery, fields: searchFields },
       createdRange,
     });
-  }, [scope, activeTab.id, expanded, statusFilter, typeFilter, tagFilter, customerFilter, columnSort, projectFilter, createdRange]);
+  }, [scope, activeTab.id, expanded, statusFilter, typeFilter, tagFilter, customerFilter, columnSort, memory.projectFilter, searchQuery, searchFields, createdRange]);
   /** Dự án đang được lưu sau khi sửa trên bảng: khoá ô của dòng đó cho tới khi xong. */
   const [savingProject, setSavingProject] = useState<string>();
   const toggleGroup = (type: string) =>
@@ -669,6 +703,16 @@ export function ProjectsListView({
     return (id?: string) => (id ? byId.get(id) : undefined);
   }, [customers]);
 
+  /** Tra tên khách hàng, người, nhãn cho ô tìm kiếm. */
+  const searchContext = useMemo(
+    () => ({
+      customerName: (id: string | undefined) => customerOf(id)?.name ?? '',
+      personName: (id: string) => directory.nameOf(id),
+      tagName: (id: string) => tags.find(id)?.name ?? '',
+    }),
+    [customerOf, directory, tags],
+  );
+
   /** Dữ liệu về người xem để xét vai trò: id, đơn vị trong danh bạ, số việc còn mở được giao theo dự án. */
   const viewer = currentUserId ? directory.find(currentUserId) : undefined;
   const workLoad = useMyProjectLoad(currentUserId, loadTick);
@@ -712,9 +756,9 @@ export function ProjectsListView({
         if (tagFilter && !(project.tagIds ?? []).includes(tagFilter)) return false;
         if (customerFilter && (project.customerId ?? '') !== customerFilter) return false;
         if (!matchCreatedRange(project.createdAt, createdRange, today)) return false;
-        return matchProjectFilter(project, projectFilter, { today, orgNodes: directory.orgNodes });
+        return matchProjectSearch(project, { q: searchQuery, fields: searchFields }, searchContext);
       }),
-    [inTab, statusFilter, typeFilter, tagFilter, customerFilter, createdRange, projectFilter, directory.orgNodes],
+    [inTab, statusFilter, typeFilter, tagFilter, customerFilter, createdRange, searchQuery, searchFields, searchContext],
   );
 
   // Quay về từ một dự án: mở nhóm chứa nó (nếu người dùng đã thu gọn) rồi đưa dòng đó vào giữa khung nhìn. Dấu "Vừa xem"
@@ -1106,6 +1150,75 @@ export function ProjectsListView({
                 onSelect={selectTab}
                 onCustomize={() => setTabsOpen(true)}
               />
+              <div className={styles.timelinePanelBox}>
+                <div className={styles.mwSearchBox} role="search">
+                  <Search size={14} aria-hidden className={styles.mwSearchIcon} />
+                  <Input
+                    type="text"
+                    value={searchDraft}
+                    maxLength={PROJECT_SEARCH_MAX_LENGTH}
+                    placeholder="Tìm theo mã, tên, mô tả, khách hàng, người…"
+                    aria-label="Tìm dự án"
+                    className="pl-8 pr-7"
+                    onChange={(event) => setSearchDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        setSearchQuery(searchDraft);
+                      } else if (event.key === 'Escape') {
+                        clearSearch();
+                      }
+                    }}
+                  />
+                  {searchDraft ? (
+                    <button type="button" className={styles.mwSearchClear} aria-label="Xoá tìm kiếm" onClick={clearSearch}>
+                      <X size={13} aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <div ref={searchBox} className={styles.timelinePanelBox}>
+                <button
+                  type="button"
+                  className={
+                    searchFields.length < PROJECT_SEARCH_FIELDS.length || searchPanelOpen
+                      ? styles.timelineToggleOn
+                      : styles.timelineToggle
+                  }
+                  aria-haspopup="dialog"
+                  aria-expanded={searchPanelOpen}
+                  onClick={() => setSearchPanelOpen((value) => !value)}
+                >
+                  Tìm theo
+                  {searchFields.length < PROJECT_SEARCH_FIELDS.length ? (
+                    <span className={styles.countBadge}>{searchFields.length}</span>
+                  ) : null}
+                </button>
+                {searchPanelOpen ? (
+                  <div
+                    className={`${styles.timelinePanel} ${styles.timelinePanelLeft} ${styles.mwSearchPanel}`}
+                    role="dialog"
+                    aria-label="Chọn trường để tìm"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.stopPropagation();
+                        setSearchPanelOpen(false);
+                      }
+                    }}
+                  >
+                    {PROJECT_SEARCH_FIELDS.map((field) => (
+                      <label key={field} className={styles.mwSearchField}>
+                        <Checkbox
+                          checked={searchFields.includes(field)}
+                          disabled={searchFields.length === 1 && searchFields.includes(field)}
+                          onCheckedChange={() => toggleSearchField(field)}
+                        />
+                        {PROJECT_SEARCH_LABELS[field]}
+                      </label>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
               <div ref={panelBox} className={styles.timelinePanelBox}>
                 <button
                   type="button"
@@ -1196,7 +1309,6 @@ export function ProjectsListView({
                 ) : null}
               </div>
               <ProjectCreatedRangeButton value={createdRange} onChange={setCreatedRange} />
-              <ProjectFilterButton filter={projectFilter} onChange={setProjectFilter} />
               <button
                 type="button"
                 className={wrapCells ? styles.timelineToggleOn : styles.timelineToggle}
