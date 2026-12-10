@@ -11,6 +11,7 @@ import { ConfigHistoryDrawer } from '../ui/config-history-drawer';
 import { PageTitle } from '../ui/page-title';
 import { InfoNote, SectionTabs, StatusPill, kitPanelProps } from '../ui/settings-kit';
 import { LocationCard } from '../ui/time-settings/location-card';
+import { LateEarlyCard } from '../ui/time-settings/late-early-card';
 import { SitesPanel } from '../ui/time-settings/list-panels';
 import { SiteDialog, emptySiteForm, type SiteFormState } from '../ui/time-settings/site-dialog';
 import {
@@ -240,6 +241,21 @@ export default function TimeSettingsScreen() {
     }
   }
 
+  async function saveLateEarly(next: { allowedPerMonth: number | null; effectiveFrom: string; reason: string }) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await hrmFetch('/time-settings/late-early', { method: 'PUT', body: JSON.stringify(next) });
+      setMessage('Đã lưu hạn mức đi trễ, về sớm.');
+      void load(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không lưu được hạn mức');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const meta = activeTab ? SECTION_META[activeTab] : null;
   const activeSites = data.sites.filter((s) => s.active).length;
   const location = data.location ?? DEFAULT_LOCATION;
@@ -326,6 +342,13 @@ export default function TimeSettingsScreen() {
                 busy={busy}
                 activeSites={activeSites}
                 onSave={(next) => void saveLocation(next)}
+              />
+              <LateEarlyCard
+                key={`${data.lateEarly?.allowedPerMonth ?? 'null'}-${data.lateEarly?.effectiveFrom ?? ''}`}
+                value={data.lateEarly ?? { allowedPerMonth: null, effectiveFrom: null }}
+                canConfigure={can('hrm.time.configure')}
+                busy={busy}
+                onSave={(next) => void saveLateEarly(next)}
               />
               <SitesPanel
                 rows={data.sites}

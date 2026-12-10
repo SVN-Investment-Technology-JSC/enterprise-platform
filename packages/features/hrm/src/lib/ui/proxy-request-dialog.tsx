@@ -17,8 +17,9 @@ export const PROXY_KIND_OPTIONS: readonly { value: ProxyKind; label: string; tit
   { value: 'ot', label: 'Tăng ca', title: 'Đơn làm thêm giờ' },
   { value: 'business_trip', label: 'Công tác', title: 'Đơn công tác' },
   { value: 'correction', label: 'Giải trình công', title: 'Đơn giải trình công' },
+  { value: 'absence', label: 'Vắng mặt', title: 'Đơn vắng mặt' },
 ];
-export type ProxyKind = 'leave' | 'ot' | 'business_trip' | 'correction';
+export type ProxyKind = 'leave' | 'ot' | 'business_trip' | 'correction' | 'absence';
 
 export const MAX_PROXY_REASON = 500;
 
