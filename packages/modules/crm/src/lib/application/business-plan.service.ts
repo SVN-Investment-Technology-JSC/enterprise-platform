@@ -21,6 +21,7 @@ import {
 import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, optionalText } from '../domain/fields.js';
 import { evaluatePlanApproval } from '../domain/quote-approval-policy.js';
+import { isCostMissing } from '../domain/quote-version.js';
 import type { BusinessPlanRecord, BusinessPlanStore, PlanAttachment, PlanLineRecord } from './business-plan-store.port.js';
 import { canViewQuoteCost, requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
@@ -51,6 +52,7 @@ const basisOf = (version: QuoteVersion): PlanBasis => ({
   quoteDiscountAmount: version.totals.discountAmount,
   revenue: version.totals.netAmount + version.totals.shippingAmount,
   goodsCost: version.totals.estCost,
+  costMissing: !version.costHidden && version.lines.some(isCostMissing),
 });
 
 const costLinesOf = (lines: readonly { kind: BusinessPlanCostLine['kind']; amount: number }[]) =>

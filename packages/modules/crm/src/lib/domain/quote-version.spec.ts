@@ -7,9 +7,46 @@ const BT = '22222222-2222-4222-8222-222222222222';
 
 describe('giá vốn và lợi nhuận', () => {
   it('TC-QUO-03: giá vốn dòng bằng giá bình quân của Kho × số lượng', () => {
-    expect(costLine({ lineAmount: 9_500_000, quantity: 10 }, 800_000)).toEqual({ estUnitCost: 800_000, estCost: 8_000_000, margin: 15.79 });
-    expect(costLine({ lineAmount: 1000, quantity: 3 }, 333.3333)).toEqual({ estUnitCost: 333.3333, estCost: 1000, margin: 0 });
-    expect(costLine({ lineAmount: 0, quantity: 1 }, null)).toEqual({ estUnitCost: null, estCost: 0, margin: null });
+    expect(costLine({ lineAmount: 9_500_000, quantity: 10 }, 800_000)).toEqual({ estUnitCost: 800_000, estCost: 8_000_000, margin: 15.79, costMissing: false });
+    expect(costLine({ lineAmount: 1000, quantity: 3 }, 333.3333)).toEqual({ estUnitCost: 333.3333, estCost: 1000, margin: 0, costMissing: false });
+    expect(costLine({ lineAmount: 0, quantity: 1 }, null)).toEqual({ estUnitCost: null, estCost: 0, margin: null, costMissing: true });
+  });
+
+  it('E-03: hàng hoá chưa có giá vốn thì biên chưa xác định (không phải 100%), dịch vụ thì vẫn tính', () => {
+    expect(costLine({ lineAmount: 1_000_000, quantity: 1 }, null, 'MATERIAL')).toEqual({
+      estUnitCost: null,
+      estCost: 0,
+      margin: null,
+      costMissing: true,
+    });
+    expect(costLine({ lineAmount: 1_000_000, quantity: 1 }, null, 'SERVICE')).toMatchObject({ margin: 100, costMissing: false });
+  });
+
+  it('E-03: báo giá còn dòng thiếu giá vốn thì biên cả báo giá là null', () => {
+    const priced = priceQuote({
+      date: '2026-10-27',
+      customerId: null,
+      customerGroupId: null,
+      priceListId: 'l',
+      lines: [{ materialId: CAP, quantity: 1, unit: 'Cái' }],
+      priceLists: [
+        {
+          id: 'l',
+          code: 'BG',
+          isStandard: true,
+          validFrom: '2026-01-01',
+          validTo: null,
+          status: 'ACTIVE',
+          items: [{ materialId: CAP, unit: 'Cái', price: 1_000_000, vatRate: 10 }],
+        },
+      ],
+      policies: [],
+      discountCapPercent: 10,
+      shipping: null,
+    });
+    const missing = costLine(priced.lines[0], null, 'MATERIAL');
+    expect(quoteTotals(priced.totals, [missing], 0).marginPercent).toBeNull();
+    expect(quoteTotals(priced.totals, [costLine(priced.lines[0], 600_000, 'MATERIAL')], 0).marginPercent).toBe(40);
   });
 
   it('TC-QUO-04: phí vận chuyển là dòng dịch vụ VAT 10%, vào tổng; chi phí bên bán chịu trừ vào lợi nhuận', () => {

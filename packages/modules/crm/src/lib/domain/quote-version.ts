@@ -22,12 +22,26 @@ export interface LineCost {
   readonly estUnitCost: number | null;
   readonly estCost: number;
   readonly margin: number | null;
+  /** Hàng hoá chưa có giá vốn trong Kho: giá vốn tính là 0 nhưng biên không được coi là 100%. */
+  readonly costMissing: boolean;
 }
 
-/** Giá vốn và biên của một dòng; giá vốn chưa biết thì tính là 0 (chính sách duyệt bắt riêng). */
-export function costLine(line: Pick<PricedLine, 'lineAmount' | 'quantity'>, estUnitCost: number | null): LineCost {
+/** Dòng dịch vụ không có giá vốn kho là bình thường; chỉ hàng hoá thiếu giá vốn mới là "chưa có giá vốn". */
+export const isCostMissing = (line: { estUnitCost: number | null; materialKind?: string }): boolean =>
+  line.estUnitCost === null && line.materialKind !== 'SERVICE';
+
+/**
+ * Giá vốn và biên của một dòng. Giá vốn hàng hoá chưa biết thì tính là 0 (chính sách duyệt bắt riêng), còn biên để
+ * `null` (chưa xác định) thay vì 100%.
+ */
+export function costLine(
+  line: Pick<PricedLine, 'lineAmount' | 'quantity'>,
+  estUnitCost: number | null,
+  materialKind?: string,
+): LineCost {
   const estCost = estUnitCost === null ? 0 : roundVnd(estUnitCost * line.quantity);
-  return { estUnitCost, estCost, margin: computeMargin(line.lineAmount, estCost) };
+  const costMissing = isCostMissing({ estUnitCost, materialKind });
+  return { estUnitCost, estCost, margin: costMissing ? null : computeMargin(line.lineAmount, estCost), costMissing };
 }
 
 /** Tổng báo giá từ tổng của engine giá, giá vốn từng dòng và chi phí vận chuyển bên bán chịu. */
@@ -46,7 +60,8 @@ export function quoteTotals(pricing: PricingTotals, costs: readonly LineCost[], 
     totalAmount: pricing.totalAmount,
     estCost,
     profit: revenue - estCost,
-    marginPercent: computeMargin(revenue, estCost),
+    // Còn dòng hàng chưa có giá vốn thì lợi nhuận và biên của cả báo giá chưa đủ căn cứ: không báo 100%.
+    marginPercent: costs.some((cost) => cost.costMissing) ? null : computeMargin(revenue, estCost),
     discountPercent,
   };
 }

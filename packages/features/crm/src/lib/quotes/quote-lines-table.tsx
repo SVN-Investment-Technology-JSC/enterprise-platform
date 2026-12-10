@@ -36,6 +36,7 @@ import {
   type DataColumn,
   type SortState,
 } from '../ui';
+import { isLineCostMissing } from './quote.model';
 import styles from './quote-workspace.module.scss';
 
 const quantityText = (value: number | null) => (value === null ? '' : value.toLocaleString('vi-VN', { maximumFractionDigits: 3 }));
@@ -198,9 +199,18 @@ function lineColumns(
       title: 'Biên',
       key: 'margin',
       dataIndex: 'margin',
-      width: 90,
+      width: 130,
       ...NUMERIC_COLUMN,
-      render: (value: number | null) => (value === null ? <Dash /> : <span className={styles.num}>{formatPercent(value)}</span>),
+      render: (value: number | null, row) =>
+        isLineCostMissing(row) ? (
+          <span className={styles.costWarning} title="Kho chưa có giá vốn nên chưa tính được biên của dòng này.">
+            Chưa có giá vốn
+          </span>
+        ) : value === null ? (
+          <Dash />
+        ) : (
+          <span className={styles.num}>{formatPercent(value)}</span>
+        ),
     },
     actionsColumn<QuoteLine>(
       (row) =>

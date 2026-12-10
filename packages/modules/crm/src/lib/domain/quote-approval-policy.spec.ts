@@ -58,6 +58,11 @@ describe('ngưỡng phê duyệt báo giá', () => {
     expect(evaluate([line(0, { estUnitCost: null, materialKind: 'SERVICE' })])).toEqual([]);
   });
 
+  it('E-03: thiếu giá vốn làm biên null thì chỉ báo COST_UNKNOWN, không báo "doanh thu bằng 0"', () => {
+    expect(evaluate([line(0, { estUnitCost: null })], 'staff', null).map((reason) => reason.code)).toEqual(['COST_UNKNOWN']);
+    expect(evaluate([line(0)], 'staff', null).map((reason) => reason.code)).toEqual(['MARGIN_BELOW_MIN']);
+  });
+
   it('bình quân cả báo giá vượt hạn mức khi không dòng nào vượt (giá ghi đè cao hơn giá gốc kéo lệch)', () => {
     const reasons = evaluateQuoteApproval({
       settings: DEFAULT_QUOTE_APPROVAL_SETTINGS,
