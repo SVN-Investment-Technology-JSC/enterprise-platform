@@ -4019,6 +4019,36 @@ div.sharedRow {
   }
 }
 
+.meetingGuestToggle {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+  background: var(--ept-neutral-50, #f8fafc);
+  cursor: pointer;
+
+  input {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    accent-color: var(--ept-info-600, #2563eb);
+  }
+
+  span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  small {
+    color: var(--ept-neutral-500, #64748b);
+  }
+}
+
 /* Tab "Dự án & Công việc" gom theo dự án: dòng dự án + các trao đổi con thụt vào. */
 .workGroup {
   display: flex;

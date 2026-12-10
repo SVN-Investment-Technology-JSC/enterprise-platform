@@ -167,6 +167,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0044-social-member-permissions-grant', path: 'tenant/core/0044-social-member-permissions-grant.sql' },
   // Cấp sẵn hrm.request.approve cho cấp trên gián tiếp theo sơ đồ tổ chức, trước khi các route "Việc cần xử lý" đòi quyền duyệt.
   { version: '0045-hrm-request-approve-skip-level-grant', path: 'tenant/core/0045-hrm-request-approve-skip-level-grant.sql' },
+  { version: '0046-chat-meeting-guests', path: 'tenant/core/0046-chat-meeting-guests.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

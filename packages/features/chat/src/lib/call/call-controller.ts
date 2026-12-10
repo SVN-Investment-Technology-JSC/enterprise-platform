@@ -245,7 +245,7 @@ export class CallController {
       unreadChat: 0,
       isHost: false,
       meeting: null,
-      nameOf: deps.nameOf,
+      nameOf: this.withGuests(deps.nameOf),
       recordingSupported: Boolean(deps.recording),
       recording: RECORDING_IDLE,
       recordingSave: null,
@@ -272,7 +272,17 @@ export class CallController {
   }
 
   setNameResolver(nameOf: (userId: string) => string): void {
-    this.set({ nameOf });
+    this.set({ nameOf: this.withGuests(nameOf) });
+  }
+
+  /** Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)", còn lại theo danh bạ. */
+  private withGuests(resolve: (userId: string) => string): (userId: string) => string {
+    return (userId) => {
+      const guests = this.snapshotValue?.call?.guests;
+      const name = guests && Object.prototype.hasOwnProperty.call(guests, userId) ? guests[userId] : undefined;
+      if (!name) return resolve(userId);
+      return userId === this.deps.me ? name : `${name} (Khách)`;
+    };
   }
 
   dispose(): void {

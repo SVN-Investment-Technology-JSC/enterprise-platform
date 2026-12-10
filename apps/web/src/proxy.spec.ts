@@ -47,6 +47,16 @@ describe('proxy route guard', () => {
     expect(run('/call?start=x', 'ep_refresh=r').headers.get('location')).toBeNull();
   });
 
+  it('link họp cho KHÁCH (/meet/<mã>?org=<uuid>): không có phiên vẫn vào thẳng trang (không bị đẩy sang đăng nhập / mời mở app)', () => {
+    const org = 'cccccccc-0000-4000-8000-000000000001';
+    expect(run(`/meet/k3m9x2tq7d4h?org=${org}`).headers.get('location')).toBeNull();
+    // org sai dạng hoặc thiếu: như link thường (về đăng nhập).
+    expect(new URL(run('/meet/k3m9x2tq7d4h?org=abc').headers.get('location') as string).pathname).toBe('/login');
+    expect(new URL(run(`/meet/k3m9x2tq7d4h/x?org=${org}`).headers.get('location') as string).pathname).toBe('/login');
+    // Chỉ trang họp: tham số org ở trang khác không mở khoá gì.
+    expect(run(`/dashboard?org=${org}`).headers.get('location')).toBe('http://localhost/login');
+  });
+
   it('trang họp bằng link (/meet/<mã>): chưa đăng nhập thì về /login nhớ đúng link; còn refresh token hoặc có phiên thì cho vào', () => {
     const meet = new URL(run('/meet/k7m2x9qp4t').headers.get('location') as string);
     expect(meet.pathname).toBe('/login');

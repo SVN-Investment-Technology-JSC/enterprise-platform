@@ -24,12 +24,17 @@ export interface Meeting {
   readonly createdBy: string;
   readonly scheduledAt?: string;
   readonly createdAt?: string;
+  /** Khách (người ngoài, không tài khoản) được vào bằng {@link Meeting.guestUrl}. */
+  readonly allowGuests?: boolean;
+  /** Link dành cho khách; máy chủ chỉ trả cho người tạo khi đang bật cho khách. */
+  readonly guestUrl?: string;
 }
 
 export interface CreateMeetingRequest {
   readonly title: string;
   readonly scheduledAt?: string;
   readonly description?: string;
+  readonly allowGuests?: boolean;
 }
 
 export interface MeetingJoin {
@@ -56,6 +61,8 @@ export interface MeetingApi {
   byCode(code: string): Promise<Meeting>;
   remove(id: string): Promise<void>;
   join(code: string): Promise<MeetingJoin>;
+  /** Bật/tắt cho khách vào họp (chỉ người tạo). */
+  setGuests?(id: string, allowGuests: boolean): Promise<Meeting>;
 }
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.length > 0 ? value : undefined);
@@ -71,6 +78,7 @@ export function asMeeting(value: unknown, origin = typeof window === 'undefined'
   const description = str(item['description']);
   const scheduledAt = str(item['scheduledAt']);
   const createdAt = str(item['createdAt']);
+  const guestUrl = str(item['guestUrl']);
   return {
     id,
     code,
@@ -80,6 +88,8 @@ export function asMeeting(value: unknown, origin = typeof window === 'undefined'
     ...(description ? { description } : {}),
     ...(scheduledAt ? { scheduledAt } : {}),
     ...(createdAt ? { createdAt } : {}),
+    ...(typeof item['allowGuests'] === 'boolean' ? { allowGuests: item['allowGuests'] } : {}),
+    ...(guestUrl ? { guestUrl } : {}),
   };
 }
 
@@ -166,6 +176,11 @@ export const meetingApi: MeetingApi = {
   async remove(id) {
     await http(`${MEETINGS_API_ROOT}/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
+  async setGuests(id, allowGuests) {
+    const meeting = asMeeting(await http(`${MEETINGS_API_ROOT}/${encodeURIComponent(id)}`, json('PATCH', { allowGuests })));
+    if (!meeting) throw new MeetingApiError('Máy chủ trả về dữ liệu cuộc họp không hợp lệ.', 502);
+    return meeting;
+  },
   async join(code) {
     let ack = await sendJoin(code);
     for (let attempt = 0; attempt < JOIN_RETRIES && !ack.ok && ack.error === 'unavailable'; attempt += 1) {
@@ -178,3 +193,130 @@ export const meetingApi: MeetingApi = {
     return joined;
   },
 };
+
+/* ------------------------------ Khách (người ngoài, không tài khoản) ------------------------------ */
+
+/** Đường của realtime-api cho khách: xem trước, xin phiên (cookie `ep_meet_guest`), đọc phiên, rời phiên. */
+export const MEETING_GUEST_API_ROOT = '/api/realtime/v1/meetings/guest';
+/** Khách vào khi phòng chưa có người trong công ty: chờ rồi thử lại, mỗi lần cách nhau ngần này (tối đa {@link GUEST_WAIT_MAX_MS}). */
+const GUEST_WAIT_RETRY_MS = 4_000;
+const GUEST_WAIT_MAX_MS = 30 * 60_000;
+
+export interface MeetingGuestSession {
+  readonly guestId: string;
+  readonly name: string;
+  readonly code: string;
+  readonly org: string;
+}
+
+/** Gọi đường của khách: KHÔNG dùng `authFetch` (khách không có phiên để làm mới), cookie khách vẫn đi kèm vì cùng gốc. */
+async function guestHttp(path: string, init: RequestInit = {}): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init });
+  } catch {
+    throw new MeetingApiError('Chưa kết nối được máy chủ, vui lòng kiểm tra mạng rồi thử lại.', 0);
+  }
+  if (!response.ok) {
+    let message = 'Không thực hiện được, vui lòng thử lại.';
+    try {
+      const body = (await response.json()) as { message?: unknown };
+      const text = Array.isArray(body.message) ? body.message[0] : body.message;
+      if (typeof text === 'string' && text) message = text;
+    } catch {
+      // Giữ câu mặc định.
+    }
+    throw new MeetingApiError(message, response.status);
+  }
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function asGuestSession(value: unknown): MeetingGuestSession | null {
+  if (!value || typeof value !== 'object') return null;
+  const item = value as Record<string, unknown>;
+  const guestId = str(item['guestId']);
+  const name = str(item['name']);
+  const code = str(item['code']);
+  const org = str(item['org']);
+  return guestId && name && code && org ? { guestId, name, code, org } : null;
+}
+
+export const meetingGuestApi = {
+  /** Tên cuộc họp (để hiện trước khi khách nhập tên). Không có / không cho khách: 404. */
+  async preview(org: string, code: string): Promise<{ readonly title: string; readonly code: string }> {
+    const body = (await guestHttp(`${MEETING_GUEST_API_ROOT}/preview?${new URLSearchParams({ org, code })}`)) as Record<string, unknown> | undefined;
+    const title = str(body?.['title']);
+    if (!title) throw new MeetingApiError('Cuộc họp không tồn tại, đã đóng hoặc không cho khách tham gia.', 404);
+    return { title, code: str(body?.['code']) ?? code };
+  },
+  /** Phiên khách đang có (tải lại trang), không có thì `null`. */
+  async session(): Promise<MeetingGuestSession | null> {
+    try {
+      return asGuestSession(((await guestHttp(`${MEETING_GUEST_API_ROOT}/session`)) as { session?: unknown } | undefined)?.session);
+    } catch {
+      return null;
+    }
+  },
+  /** Xin (hoặc đổi tên) phiên khách cho một cuộc họp. */
+  async join(org: string, code: string, name: string): Promise<{ readonly session: MeetingGuestSession; readonly title: string }> {
+    const body = (await guestHttp(MEETING_GUEST_API_ROOT, json('POST', { org, code, name }))) as Record<string, unknown> | undefined;
+    const session = asGuestSession(body?.['session']);
+    const title = str((body?.['meeting'] as Record<string, unknown> | undefined)?.['title']);
+    if (!session || !title) throw new MeetingApiError('Máy chủ trả về dữ liệu không hợp lệ.', 502);
+    return { session, title };
+  },
+  async leave(): Promise<void> {
+    await guestHttp(MEETING_GUEST_API_ROOT, { method: 'DELETE' }).catch(() => undefined);
+  },
+};
+
+/**
+ * `MeetingApi` cho trang của KHÁCH: cuộc họp đã biết (tên lấy từ lúc xin phiên), vào phòng bằng cùng sự kiện socket `meeting.join` (máy chủ nhận ra
+ * socket khách). Phòng chưa có người trong công ty (`not_started`) thì chờ và thử lại; `onWaiting` báo giao diện hiện "đang chờ người tổ chức".
+ */
+export function createGuestMeetingApi(
+  meeting: Meeting,
+  hooks: { readonly onWaiting?: (waiting: boolean) => void; readonly cancelled?: () => boolean; readonly wait?: (ms: number) => Promise<void> } = {},
+): MeetingApi {
+  const wait = hooks.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const unsupported = async (): Promise<never> => {
+    throw new MeetingApiError('Khách không dùng được chức năng này.', 403);
+  };
+  return {
+    create: unsupported,
+    mine: async () => [],
+    remove: unsupported,
+    async byCode(code) {
+      if (code.toLowerCase() !== meeting.code.toLowerCase()) throw new MeetingApiError('Cuộc họp không tồn tại hoặc bạn không có quyền.', 404);
+      return meeting;
+    },
+    async join(code) {
+      const started = Date.now();
+      let ack = await sendJoin(code);
+      try {
+        for (let attempt = 0; !ack.ok; attempt += 1) {
+          const waiting = ack.error === 'not_started';
+          const offline = ack.error === 'unavailable' && attempt < JOIN_RETRIES;
+          if ((!waiting && !offline) || hooks.cancelled?.() || Date.now() - started > GUEST_WAIT_MAX_MS) break;
+          if (waiting) hooks.onWaiting?.(true);
+          await wait(waiting ? GUEST_WAIT_RETRY_MS : JOIN_RETRY_MS);
+          if (hooks.cancelled?.()) break;
+          ack = await sendJoin(code);
+        }
+      } finally {
+        hooks.onWaiting?.(false);
+      }
+      if (!ack.ok) {
+        const message = hooks.cancelled?.() ? 'Đã huỷ vào cuộc họp.' : ack.message || 'Không vào được cuộc họp.';
+        throw new MeetingApiError(message, STATUS_OF[ack.error] ?? 0);
+      }
+      const joined = asJoin({ call: ack.call });
+      if (!joined) throw new MeetingApiError('Máy chủ trả về dữ liệu phòng họp không hợp lệ.', 502);
+      return joined;
+    },
+  };
+}

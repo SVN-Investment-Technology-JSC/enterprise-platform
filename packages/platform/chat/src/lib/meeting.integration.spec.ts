@@ -192,6 +192,47 @@ integration('Họp bằng link (PostgreSQL)', () => {
     expect((await service.byCode(binh, meeting.code)).id).toBe(meeting.id);
   });
 
+  it('khách: tạo có "cho khách" thì người tạo nhận link khách (kèm mã công ty), người khác không; tra nội bộ theo công ty + mã', async () => {
+    codes = ['gggggggggg01'];
+    const meeting = await service.create(an, { title: 'Họp với đối tác', allowGuests: true });
+    expect(meeting.allowGuests).toBe(true);
+    expect(meeting.guestUrl).toBe(`https://erp.test/meet/${meeting.code}?org=${TENANT_A}`);
+    const seenByOther = await service.byCode(binh, meeting.code);
+    expect(seenByOther.allowGuests).toBe(true);
+    expect(seenByOther.guestUrl).toBeUndefined();
+    expect(await service.guestLookup(TENANT_A.toUpperCase(), meeting.code.toUpperCase())).toEqual({
+      id: meeting.id,
+      code: meeting.code,
+      title: 'Họp với đối tác',
+      createdBy: ids.an,
+      tenantId: TENANT_A,
+    });
+    for (const [tenant, code] of [['khong-phai-uuid', meeting.code], [TENANT_A, 'sai'], [TENANT_A, 'zzzzzzzzzzzz']]) {
+      expect((await status(service.guestLookup(tenant, code))).status).toBe(404);
+    }
+  });
+
+  it('khách: mặc định tắt; chỉ người tạo bật/tắt được; tắt hoặc thu hồi thì tra cho khách 404', async () => {
+    codes = ['gggggggggg02'];
+    const meeting = await service.create(an, { title: 'Nội bộ' });
+    expect(meeting.allowGuests).toBe(false);
+    expect(meeting.guestUrl).toBeUndefined();
+    expect((await status(service.guestLookup(TENANT_A, meeting.code))).status).toBe(404);
+    expect((await status(service.update(binh, meeting.id, { allowGuests: true }))).status).toBe(404);
+    expect((await status(service.update(an, meeting.id, { allowGuests: 'có' }))).status).toBe(400);
+    expect((await status(service.update(an, meeting.id, {}))).status).toBe(400);
+    const opened = await service.update(an, meeting.id, { allowGuests: true });
+    expect(opened.guestUrl).toContain('?org=');
+    expect((await service.guestLookup(TENANT_A, meeting.code)).id).toBe(meeting.id);
+    expect((await service.update(an, meeting.id, { allowGuests: false })).allowGuests).toBe(false);
+    expect((await status(service.guestLookup(TENANT_A, meeting.code))).status).toBe(404);
+    await service.update(an, meeting.id, { allowGuests: true });
+    await service.revoke(an, meeting.id);
+    expect((await status(service.guestLookup(TENANT_A, meeting.code))).status).toBe(404);
+    expect((await status(service.update(an, meeting.id, { allowGuests: true }))).status).toBe(404);
+    expect((await status(service.create(an, { title: 'x', allowGuests: 'yes' }))).status).toBe(400);
+  });
+
   it('giới hạn tần suất: 10 lần tạo mỗi phút, 60 lần tra mỗi phút, qua phút mới thì được lại', async () => {
     clock += 120_000;
     const limited = principal(randomUUID(), TENANT_A, 'Nhanh');

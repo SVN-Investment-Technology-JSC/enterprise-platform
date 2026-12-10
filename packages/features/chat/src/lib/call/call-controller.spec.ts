@@ -796,6 +796,23 @@ describe('CallController: họp bằng link', () => {
     expect(calls).toEqual(['token:call-1', 'moderate:call-1:user-peer:mute', 'moderate:call-1:user-peer:kick', 'end:call-1:all']);
   });
 
+  it('khách trong phòng (call.guests): tên khách tự đặt kèm "(Khách)", người trong công ty vẫn theo danh bạ', async () => {
+    const GUEST = 'dddddddd-0000-4000-8000-000000000001';
+    const api = fakeMeetings({
+      join: async () => ({ call: room({ guests: { [GUEST]: 'Chị Lan' }, participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'joined' }, { userId: GUEST, status: 'joined' }] }) }),
+    });
+    const { controller } = setup({}, api);
+    await controller.beginMeeting(meeting.code);
+    await controller.confirmPreview({ micOn: false, cameraOn: false });
+    const { nameOf } = controller.getSnapshot();
+    expect(nameOf(GUEST)).toBe('Chị Lan (Khách)');
+    expect(nameOf(PEER)).toBe('Bình');
+    // Danh bạ đổi (tải xong) vẫn giữ tên khách.
+    controller.setNameResolver(() => 'Danh bạ');
+    expect(controller.getSnapshot().nameOf(GUEST)).toBe('Chị Lan (Khách)');
+    expect(controller.getSnapshot().nameOf(PEER)).toBe('Danh bạ');
+  });
+
   it('cuộc họp không có / không quyền: trả mã lỗi, không mở màn xem trước', async () => {
     const api = fakeMeetings({ byCode: async () => { throw new MeetingApiError('x', 404); } });
     const { controller } = setup({}, api);

@@ -55,6 +55,11 @@ export interface CallState {
   readonly meeting?: CallMeetingRef;
   /** Người bị chủ phòng mời ra: không tự vào lại bằng link trong phiên họp này (phòng đóng khi hết người thì xoá danh sách). Chỉ ở cuộc họp. */
   readonly kicked?: readonly string[];
+  /**
+   * KHÁCH đang/đã ở trong phòng họp (người ngoài vào bằng link khách, không có tài khoản): `userId` (mã khách ngẫu nhiên) -> tên khách tự đặt.
+   * Khách không làm chủ phòng, không mời ai, không ghi âm; phòng chỉ mở khi có người trong công ty, và đóng khi người trong công ty cuối cùng rời.
+   */
+  readonly guests?: Readonly<Record<string, string>>;
   readonly media: CallMedia;
   /** Người bấm gọi. */
   readonly initiatorId: string;
@@ -156,6 +161,8 @@ export const CALL_ERROR_CODES = [
   'unavailable',
   /** Tính năng (gọi, họp bằng link, ghi âm) bị tắt theo gói của công ty; `message` nói rõ và gợi ý liên hệ nâng gói. */
   'feature_disabled',
+  /** Khách vào họp khi phòng chưa có người trong công ty: chờ rồi thử lại (giao diện tự thử lại). */
+  'not_started',
 ] as const;
 export type CallErrorCode = (typeof CALL_ERROR_CODES)[number];
 

@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { isChatHostQuiet } from '../desktop-notify';
 import { usePeople } from '../people-directory';
 import { callApi } from './call-api';
-import { meetingApi } from './meeting-api';
+import { meetingApi, type MeetingApi } from './meeting-api';
 import { CallController, type CallSnapshot } from './call-controller';
 import { browserRecordingDeps } from './call-recorder';
 import { createLiveKitCallRoom } from './call-room';
@@ -158,7 +158,21 @@ function useLauncher(enabled: boolean, controller: CallController, snapshot: Cal
  * Nhà cung cấp cuộc gọi của một trang: giữ một {@link CallController}, nối với tín hiệu realtime (`call.incoming`, `call.state`), hỏi máy chủ
  * có bật tính năng gọi không. Cuộc gọi KHÔNG ghi gì vào hội thoại (chat trong cuộc gọi cũng không lưu). Đặt trong `ChatProvider` (cần người dùng hiện tại).
  */
-export function CallProvider({ me, mode = 'embedded', children }: { readonly me: string; readonly mode?: CallMode; readonly children: ReactNode }) {
+export function CallProvider({
+  me,
+  mode = 'embedded',
+  children,
+  meetingApi: meetingApiOverride,
+  guest = false,
+}: {
+  readonly me: string;
+  readonly mode?: CallMode;
+  readonly children: ReactNode;
+  /** Thay đường tra/vào cuộc họp (trang của khách dùng {@link createGuestMeetingApi}). */
+  readonly meetingApi?: MeetingApi;
+  /** KHÁCH vào họp (không tài khoản): không ghi âm, không nhặt chuông. */
+  readonly guest?: boolean;
+}) {
   const { byId } = usePeople();
   const names = useRef(byId);
   names.current = byId;
@@ -169,14 +183,14 @@ export function CallProvider({ me, mode = 'embedded', children }: { readonly me:
       new CallController({
         me,
         api: callApi,
-        meetingApi,
+        meetingApi: meetingApiOverride ?? meetingApi,
         createRoom: createLiveKitCallRoom,
         nameOf,
         inAssistant: isChatHostQuiet() || Boolean(getDesktopHost()),
         // Trang phân hệ (launcher) không chạy cuộc gọi nên không cần ghi âm.
-        ...(mode !== 'launcher' ? { recording: browserRecordingDeps() } : {}),
+        ...(mode !== 'launcher' && !guest ? { recording: browserRecordingDeps() } : {}),
       }),
-    [me, mode, nameOf],
+    [me, mode, nameOf, meetingApiOverride, guest],
   );
   useEffect(() => () => controller.dispose(), [controller]);
 
@@ -198,7 +212,7 @@ export function CallProvider({ me, mode = 'embedded', children }: { readonly me:
   }, [controller, connected]);
 
   // Lỡ tín hiệu `call.incoming` (tab ngủ, mất socket, vừa mở trang): hỏi máy chủ cuộc nào đang đổ chuông. Cửa sổ cuộc gọi riêng không đổ chuông.
-  useRingingPickup(controller, mode !== 'window', connected);
+  useRingingPickup(controller, mode !== 'window' && !guest, connected);
 
   useRealtimeEvent('call.incoming', (event) => {
     // Cửa sổ cuộc gọi không đổ chuông (người dùng đang ở trong cuộc gọi; máy chủ đã báo bận cho người gọi khác).

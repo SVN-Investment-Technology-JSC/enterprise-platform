@@ -2,8 +2,10 @@ import {
   MEETING_DESCRIPTION_MAX_LENGTH,
   MEETING_EXPIRY_DAYS,
   MEETING_TITLE_MAX_LENGTH,
+  meetingGuestPath,
   meetingPath,
   normalizeMeetingCode,
+  type MeetingGuestLookup,
   type MeetingListResponse,
   type MeetingView,
 } from '@enterprise-platform/contracts-chat';
@@ -75,6 +77,13 @@ export function cleanMeetingDescription(value: unknown): string | null {
   return description;
 }
 
+/** Cờ cho khách: chỉ nhận đúng `true`/`false`; vắng thì `undefined` (giữ mặc định). */
+export function cleanAllowGuests(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'boolean') throw new BadRequestException('Tuỳ chọn cho khách tham gia không hợp lệ.');
+  return value;
+}
+
 export function cleanScheduledAt(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') throw new BadRequestException('Giờ dự kiến không hợp lệ.');
@@ -93,6 +102,8 @@ export function cleanScheduledAt(value: unknown): string | null {
 export class MeetingService {
   private readonly createLimit: RateLimiter;
   private readonly lookupLimit: RateLimiter;
+  /** Tra cuộc họp cho khách (đường nội bộ của realtime-api): theo công ty, để một công ty bị dò mã không làm nghẽn công ty khác. */
+  private readonly guestLookupLimit: RateLimiter;
 
   constructor(
     private readonly databases: ChatDatabases,
@@ -103,6 +114,7 @@ export class MeetingService {
     // 10 cuộc họp mới mỗi phút; 60 lần tra/vào mỗi phút cho mỗi người (người dùng thật mở vài link; dò mã bị chặn).
     this.createLimit = new RateLimiter(10, 60_000, now);
     this.lookupLimit = new RateLimiter(60, 60_000, now);
+    this.guestLookupLimit = new RateLimiter(300, 60_000, now);
   }
 
   async create(principal: TenantUserPrincipal, input: unknown): Promise<MeetingView> {
@@ -110,14 +122,15 @@ export class MeetingService {
     const title = cleanMeetingTitle(body['title']);
     const description = cleanMeetingDescription(body['description']);
     const scheduledAt = cleanScheduledAt(body['scheduledAt']);
+    const allowGuests = cleanAllowGuests(body['allowGuests']) === true;
     if (!this.createLimit.allow(principal.userId)) throw tooMany('Bạn tạo cuộc họp quá nhanh, vui lòng thử lại sau ít phút.');
     const pool = await this.databases.pool(principal.tenantId);
     try {
       void store.sweepMeetings(pool).catch(() => undefined);
       for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt += 1) {
         try {
-          const record = await store.insertMeeting(pool, { code: this.newCode(), title, description, scheduledAt, createdBy: principal.userId });
-          return this.view(record, principal.userId);
+          const record = await store.insertMeeting(pool, { code: this.newCode(), title, description, scheduledAt, createdBy: principal.userId, allowGuests });
+          return this.view(record, principal.userId, principal.tenantId);
         } catch (error) {
           if (!store.isUniqueViolation(error)) throw error;
         }
@@ -134,7 +147,7 @@ export class MeetingService {
     const pool = await this.databases.pool(principal.tenantId);
     try {
       const records = await store.liveMeetingsOf(pool, principal.userId);
-      return { items: records.map((record) => this.view(record, principal.userId)) };
+      return { items: records.map((record) => this.view(record, principal.userId, principal.tenantId)) };
     } catch (error) {
       if (store.isMissingMeetingTable(error)) return { items: [] };
       throw error;
@@ -154,7 +167,7 @@ export class MeetingService {
       const record = await store.liveMeetingByCode(pool, code);
       if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
       const touched = await store.touchMeeting(pool, record.id).catch(() => null);
-      return this.view(touched ? { ...record, lastUsedAt: touched } : record, principal.userId);
+      return this.view(touched ? { ...record, lastUsedAt: touched } : record, principal.userId, principal.tenantId);
     } catch (error) {
       if (store.isMissingMeetingTable(error)) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
       throw error;
@@ -174,7 +187,51 @@ export class MeetingService {
     }
   }
 
-  private view(record: store.MeetingRecord, viewerId: string): MeetingView {
+  /** Bật/tắt cho khách vào họp (chỉ người tạo). Người khác, không có, hết hạn: cùng một 404. Tắt thì khách mới không vào được nữa. */
+  async update(principal: TenantUserPrincipal, id: unknown, input: unknown): Promise<MeetingView> {
+    if (typeof id !== 'string' || !UUID.test(id)) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+    const body = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+    const allowGuests = cleanAllowGuests(body['allowGuests']);
+    if (allowGuests === undefined) throw new BadRequestException('Thiếu tuỳ chọn cho khách tham gia.');
+    const pool = await this.databases.pool(principal.tenantId);
+    try {
+      const record = await store.setMeetingGuests(pool, id.toLowerCase(), principal.userId, allowGuests);
+      if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+      return this.view(record, principal.userId, principal.tenantId);
+    } catch (error) {
+      if (store.isMissingMeetingTable(error)) throw unavailable();
+      throw error;
+    }
+  }
+
+  /**
+   * Cuộc họp khách được vào (đường NỘI BỘ, realtime-api gọi bằng `x-service-token`): còn hạn VÀ đang cho khách. Mọi lý do khác (công ty không có,
+   * mã sai, tắt khách, hết hạn, thu hồi, DB chưa chạy migration) đều là 404 chung. Khách vào cũng là "dùng" nên gia hạn 30 ngày.
+   */
+  async guestLookup(rawTenantId: unknown, rawCode: unknown): Promise<MeetingGuestLookup> {
+    const code = normalizeMeetingCode(rawCode);
+    if (typeof rawTenantId !== 'string' || !UUID.test(rawTenantId) || !code) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+    const tenantId = rawTenantId.toLowerCase();
+    if (!this.guestLookupLimit.allow(tenantId)) throw tooMany('Có quá nhiều lượt vào họp, vui lòng thử lại sau ít phút.');
+    let pool: Awaited<ReturnType<ChatDatabases['pool']>>;
+    try {
+      pool = await this.databases.pool(tenantId);
+    } catch {
+      throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+    }
+    try {
+      const record = await store.liveGuestMeetingByCode(pool, code);
+      if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+      void store.touchMeeting(pool, record.id).catch(() => null);
+      return { id: record.id, code: record.code, title: record.title, createdBy: record.createdBy, tenantId };
+    } catch (error) {
+      if (store.isMissingMeetingTable(error)) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+      throw error;
+    }
+  }
+
+  private view(record: store.MeetingRecord, viewerId: string, tenantId: string): MeetingView {
+    const isOwner = record.createdBy.toLowerCase() === viewerId.toLowerCase();
     return {
       id: record.id,
       code: record.code,
@@ -188,7 +245,10 @@ export class MeetingService {
       createdAt: record.createdAt,
       lastUsedAt: record.lastUsedAt,
       expiresAt: new Date(Date.parse(record.lastUsedAt) + MEETING_EXPIRY_DAYS * DAY_MS).toISOString(),
-      isOwner: record.createdBy.toLowerCase() === viewerId.toLowerCase(),
+      isOwner,
+      allowGuests: record.allowGuests,
+      // Link khách chỉ đưa cho người tạo: người khác cùng công ty mở link thường vẫn vào được nhưng không tự phát tán link cho người ngoài.
+      ...(record.allowGuests && isOwner ? { guestUrl: `${this.baseUrl}${meetingGuestPath(record.code, tenantId)}` } : {}),
     };
   }
 }

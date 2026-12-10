@@ -34,6 +34,28 @@ export function meetingPath(code: string): string {
   return `/meet/${code}`;
 }
 
+/**
+ * Tham số mã công ty trên link KHÁCH: `/meet/<mã>?org=<id công ty>`. Khách không có phiên đăng nhập nên link phải nói cuộc họp thuộc công ty nào
+ * (mỗi công ty một DB). Người trong công ty mở link này vẫn vào như link thường (tham số bị bỏ qua).
+ */
+export const MEETING_GUEST_ORG_PARAM = 'org';
+/** Tên hiển thị của khách: 1-{@link MEETING_GUEST_NAME_MAX_LENGTH} ký tự. */
+export const MEETING_GUEST_NAME_MAX_LENGTH = 60;
+
+/** Đường dẫn tương đối của link khách. */
+export function meetingGuestPath(code: string, tenantId: string): string {
+  return `${meetingPath(code)}?${MEETING_GUEST_ORG_PARAM}=${encodeURIComponent(tenantId)}`;
+}
+
+/** Tên khách: gọn khoảng trắng, bỏ ký tự điều khiển; `null` nếu rỗng hoặc quá dài. */
+export function cleanMeetingGuestName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const name = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!name || name.length > MEETING_GUEST_NAME_MAX_LENGTH) return null;
+  return name;
+}
+
 /** Một cuộc họp (`POST /api/platform/v1/meetings`, `GET .../mine`, `GET .../by-code/:code`). */
 export interface MeetingView {
   readonly id: string;
@@ -57,6 +79,10 @@ export interface MeetingView {
   readonly expiresAt: string;
   /** `true` nếu người gọi API là người tạo (được thu hồi). */
   readonly isOwner: boolean;
+  /** Khách (người ngoài, không tài khoản) được vào họp qua trình duyệt bằng {@link MeetingView.guestUrl}. */
+  readonly allowGuests: boolean;
+  /** Link dành cho khách (`url` kèm `?org=<id công ty>`); chỉ có khi `allowGuests`. */
+  readonly guestUrl?: string;
 }
 
 export interface CreateMeetingRequest {
@@ -65,6 +91,25 @@ export interface CreateMeetingRequest {
   readonly description?: string | null;
   /** ISO 8601 (có múi giờ); không đặt thì họp ngay/khi nào cũng được. */
   readonly scheduledAt?: string | null;
+  /** Cho khách không có tài khoản vào họp (mặc định `false`). */
+  readonly allowGuests?: boolean;
+}
+
+/** `PATCH /api/platform/v1/meetings/:id` (chỉ người tạo): bật/tắt cho khách vào họp. */
+export interface UpdateMeetingRequest {
+  readonly allowGuests: boolean;
+}
+
+/**
+ * Cuộc họp mà khách được vào (đường NỘI BỘ realtime-api hỏi core: `GET /api/platform/internal/v1/meetings/guest/:tenantId/:code`, cần
+ * `x-service-token`). Chỉ trả khi cuộc họp còn hạn VÀ đang cho khách; mọi lý do khác là 404.
+ */
+export interface MeetingGuestLookup {
+  readonly id: string;
+  readonly code: string;
+  readonly title: string;
+  readonly createdBy: string;
+  readonly tenantId: string;
 }
 
 /** `GET /api/platform/v1/meetings/mine`: cuộc họp CÒN HẠN do chính người gọi tạo, mới nhất trước; chưa diễn ra (có giờ dự kiến sắp tới) lên đầu. */
