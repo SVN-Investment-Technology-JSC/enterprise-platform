@@ -54,9 +54,13 @@ describe('loại đơn hệ thống', () => {
       ]),
     ];
     expect(rows).toHaveLength(SYSTEM_REQUEST_TYPES.length);
-    for (const [, code, name, description, engine, timeMode, sort] of rows) {
+    // Migration 0107 rút gọn diễn giải của loại Vắng mặt (chỉ khi chưa bị sửa); mã mới dùng bản rút gọn.
+    const absenceDescription = /SET description = '([^']+)'\s+WHERE upper\(code\) = 'ABSENCE'/.exec(read('0107-hrm-absent-day-confirmations.sql'))?.[1];
+    expect(absenceDescription).toBeDefined();
+    for (const [, code, name, seeded, engine, timeMode, sort] of rows) {
       const type = SYSTEM_REQUEST_TYPES.find((t) => t.code === code);
       expect(type).toBeDefined();
+      const description = code === 'ABSENCE' ? absenceDescription : seeded;
       expect({ name, description, engine, timeMode, sortOrder: Number(sort) }).toEqual({
         name: type!.name,
         description: type!.description,

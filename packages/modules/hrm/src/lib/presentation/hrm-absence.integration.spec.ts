@@ -494,4 +494,37 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     ).rejects.toThrow();
     expect(again === null || typeof again.data.id === 'string').toBe(true);
   });
+  it('cấu hình vắng nửa ca: tắt mặc định; bật thì đi trễ quá ngưỡng bị trừ phần chấm công của nửa ca đầu', async () => {
+    const settings = new HrmTimeSettingsController(ctx());
+    // Ngày 09/12 (thứ Tư) có ca sáng 07:30-11:30, vào 08:30 (trễ 60 phút), ra 11:30.
+    const shiftId = (await pool.query(`SELECT id FROM hrm_schema.shift_definitions WHERE tenant_id=$1 AND code='SANG'`, [tenantId])).rows[0].id;
+    await pool.query(
+      `INSERT INTO hrm_schema.employee_work_days (tenant_id,employee_id,work_date,day_type,shift_id,source) VALUES ($1,$2,'2026-12-09','SHIFT',$3,'MANUAL')`,
+      [tenantId, employeeId, shiftId],
+    );
+    await punch('2026-12-09', 'IN', '08:30');
+    await punch('2026-12-09', 'OUT', '11:30');
+    const dec = parseMonth('2026-12');
+    const dayOf = async () =>
+      (await tx((db) => loadBoard(db, tenantId, { from: dec.from, to: dec.to, employeeIds: [employeeId], today: TODAY }))).employees[0].days['2026-12-09'];
+    // Mặc định tắt: giữ nguyên số liệu như trước.
+    const off = await dayOf();
+    expect(off).toMatchObject({ lateMinutes: 60, workedMinutes: 180 });
+    expect(off.halfDayAbsent).toBeUndefined();
+    const saved = (await settings.lateEarly(req, {
+      allowedPerMonth: null,
+      lateAsHalfDayAfterMinutes: 30,
+      earlyAsHalfDayAfterMinutes: null,
+      effectiveFrom: '2026-12-02',
+      reason: 'Bật vắng nửa ca',
+    } as any)) as any;
+    expect(saved.data).toMatchObject({ lateAsHalfDayAfterMinutes: 30, earlyAsHalfDayAfterMinutes: null });
+    // Nửa ca đầu 07:30-09:30: chấm 08:30-09:30 = 60 phút bị tính vắng không phép, không được trả lương.
+    const on = await dayOf();
+    expect(on.halfDayAbsent).toEqual({ late: true, early: false, extraMinutes: 60 });
+    expect(on.workdayUnits).toBeLessThan(off.workdayUnits);
+    await expect(
+      settings.lateEarly(req, { allowedPerMonth: null, lateAsHalfDayAfterMinutes: -5, effectiveFrom: '2026-12-03', reason: 'Sai' } as any),
+    ).rejects.toThrow();
+  });
 });
