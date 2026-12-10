@@ -403,10 +403,10 @@ export class HrmRequestReasonController {
         .query(
           `INSERT INTO hrm_schema.request_reasons
              (tenant_id, kind, code, name, description, paid, requires_description, active, sort_order, rate_multiplier, counts_as_work)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+           VALUES ($1::uuid, $2::text, $3, $4, $5, $6, $7, $8,
              COALESCE($9::int,
                (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM hrm_schema.request_reasons
-                 WHERE tenant_id = $1 AND kind = $2 AND deleted_at IS NULL)), $10::numeric, $11)
+                 WHERE tenant_id = $1::uuid AND kind = $2::text AND deleted_at IS NULL)), $10::numeric, $11)
            RETURNING id`,
           [
             tenantId,
