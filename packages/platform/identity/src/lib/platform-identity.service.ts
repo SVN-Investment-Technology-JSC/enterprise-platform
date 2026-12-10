@@ -897,7 +897,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
       const profileJoin = hasHrmProfiles
         ? `LEFT JOIN hrm_schema.employee_profiles ep ON ep.employee_id = e.id AND ep.deleted_at IS NULL`
         : '';
-      const [nodeTypes, nodes, assignments, trees, formerUsers] = await Promise.all([
+      const [nodeTypes, nodes, assignments, trees, formerUsers, unplacedUsers] = await Promise.all([
         pool.query(`SELECT id, code AS key, name, category, created_at AS "createdAt" FROM core_schema.organization_node_types WHERE deleted_at IS NULL AND is_active = true ORDER BY sort_order, name`),
         pool.query(`SELECT n.id, n.tree_id AS "treeId", n.code, n.name, n.category, n.node_type_id AS "typeId", n.head_position_id AS "headPositionId", n.reports_to_position_id AS "reportsToPositionId", COALESCE(nt.name, CASE WHEN n.category = 'position' THEN 'Chức danh' ELSE 'Đơn vị' END) AS "typeName", COALESCE(n.category, nt.category, 'unit') AS "typeCategory", n.parent_id AS "parentId", n.sort_order AS "sortOrder", n.created_at AS "createdAt", n.updated_at AS "updatedAt" FROM core_schema.organization_nodes n LEFT JOIN core_schema.organization_node_types nt ON nt.id = n.node_type_id WHERE n.deleted_at IS NULL ORDER BY n.sort_order, n.name`),
         pool.query(`
@@ -922,6 +922,17 @@ export class PlatformIdentityService implements OnModuleDestroy {
           ${profileJoin}
           WHERE NOT (u.status = 'active' AND u.is_active = true)
           ORDER BY u.id
+        `),
+        // Người đang làm nhưng chưa được xếp vào sơ đồ tổ chức (tenant chưa dựng sơ đồ, tài khoản quản trị...): không
+        // có ở `members`, nên các module không tra được tên và ô chọn người trống.
+        pool.query<{ userId: string; displayName: string; email: string }>(`
+          SELECT u.id AS "userId", COALESCE(NULLIF(btrim(u.full_name), ''), u.email) AS "displayName", u.email
+          FROM core_schema.users u
+          WHERE u.status = 'active' AND u.is_active = true
+            AND NOT EXISTS (
+              SELECT 1 FROM core_schema.organization_node_assignments a
+              WHERE a.user_id = u.id AND a.deleted_at IS NULL AND a.status = 'active')
+          ORDER BY u.full_name, u.id
         `),
       ]);
       // Người được bổ nhiệm vào node CHỨC DANH, nên `unitId` ở đây là id node
@@ -1022,7 +1033,33 @@ export class PlatformIdentityService implements OnModuleDestroy {
           employeeCode: user.employeeCode ?? undefined,
           inactive: true as const,
         })),
+        // Chỉ để hiện tên và chọn người; không có phạm vi, chức danh hay quan hệ báo cáo.
+        otherMembers: unplacedUsers.rows,
         membershipSubjects,
+      };
+    });
+  }
+
+  /**
+   * Tên hiển thị tối thiểu của mọi người dùng trong tenant (đang làm lẫn đã nghỉ) để các màn hiện tên thay cho mã.
+   * Chỉ id và tên: không email, vai trò hay quyền.
+   */
+  async tenantUserNames(tenantId: string): Promise<{ people: { userId: string; displayName: string; inactive?: true }[] }> {
+    return this.withTenantCoreDatabase(tenantId, async (pool) => {
+      const result = await pool.query<{ userId: string; displayName: string | null; active: boolean }>(
+        `SELECT u.id AS "userId",
+                COALESCE(NULLIF(btrim(u.full_name), ''), NULLIF(btrim(e.full_name), ''), u.email) AS "displayName",
+                (u.status = 'active' AND u.is_active = true) AS active
+           FROM core_schema.users u
+           LEFT JOIN LATERAL (
+             SELECT full_name FROM core_schema.employees WHERE user_id = u.id AND deleted_at IS NULL LIMIT 1
+           ) e ON true
+          ORDER BY u.full_name, u.id`,
+      );
+      return {
+        people: result.rows
+          .filter((row) => row.displayName)
+          .map((row) => ({ userId: row.userId, displayName: row.displayName as string, ...(row.active ? {} : { inactive: true as const }) })),
       };
     });
   }

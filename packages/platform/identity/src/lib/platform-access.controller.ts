@@ -337,6 +337,16 @@ export class PlatformAccessController {
     return this.identity.tenantMembers(principal.tenantId);
   }
 
+  /**
+   * Tên của mọi người dùng trong tổ chức (chỉ id và tên, không email hay quyền) cho mọi tài khoản của tenant, để các
+   * màn Kho, CRM, Tài chính hiện tên thay cho mã khi người xem không có quyền xem danh bạ hay Workspace chưa bật.
+   */
+  @Get('v1/user-names')
+  async userNames(@Req() request: Request) {
+    const principal = await this.tenantUser(request);
+    return this.identity.tenantUserNames(principal.tenantId);
+  }
+
   @Get('v1/tenant-users')
   async coreUsers(@Req() request: Request) {
     const principal = await this.tenantAction(request, 'core.users.read');

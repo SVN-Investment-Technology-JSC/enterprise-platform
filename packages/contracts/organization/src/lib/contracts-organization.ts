@@ -127,6 +127,8 @@ export interface TenantOrganizationSnapshot {
   readonly members: readonly OrganizationMember[];
   /** Chỉ để tra tên; không phải thành viên. Bản cũ của Tenant Core không có trường này. */
   readonly formerMembers?: readonly OrganizationFormerMember[];
+  /** Người đang làm nhưng chưa xếp vào sơ đồ tổ chức: chỉ để hiện tên và chọn người, không có phạm vi hay chức danh. */
+  readonly otherMembers?: readonly { readonly userId: string; readonly displayName: string; readonly email?: string }[];
   readonly trees?: readonly OrganizationTreeInfo[];
   readonly membershipSubjects: Readonly<
     Record<

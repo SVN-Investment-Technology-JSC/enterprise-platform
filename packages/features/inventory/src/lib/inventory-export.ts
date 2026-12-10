@@ -8,6 +8,7 @@ import type {
 import { resolveTrackingMode } from '@enterprise-platform/contracts-inventory';
 import type { WorkSheet } from 'xlsx';
 import type { InventoryLedgerRow } from './inventory-api';
+import { loadUserNames, userLabel } from './user-names';
 import {
   ASSET_STATUS_LABEL,
   TRANSACTION_TYPE_LABEL,
@@ -370,6 +371,8 @@ export async function exportLedgerToExcel(params: {
   warehouseById: ReadonlyMap<string, string>;
 }): Promise<void> {
   const { rows, materialById, warehouseById } = params;
+  // Cột "Người thực hiện" ghi tên người dùng, không ghi mã (danh bạ lỗi thì "Người dùng khác").
+  const userNames = await loadUserNames();
 
   const exportData = rows.map((entry, idx) => {
     const mat = entry.materialId ? materialById.get(entry.materialId) : undefined;
@@ -390,7 +393,7 @@ export async function exportLedgerToExcel(params: {
       'Thành tiền (VNĐ)': totalCost,
       'Số sê-ri': entry.serialNumber ?? '',
       'Chứng từ tham chiếu': entry.referenceId ? `${entry.referenceType ?? ''} ${entry.referenceId}`.trim() : '',
-      'Người thực hiện': entry.createdBy,
+      'Người thực hiện': userLabel(userNames, entry.createdBy, ''),
       'Ghi chú': entry.note ?? '',
     };
   });
