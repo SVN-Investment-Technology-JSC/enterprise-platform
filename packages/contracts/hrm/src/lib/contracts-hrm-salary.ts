@@ -76,6 +76,80 @@ export interface HrmSalaryOverviewResponse {
   readonly meta: HrmSalaryOverviewMeta;
 }
 
+/**
+ * Một khoản phụ cấp / thu nhập thêm đang áp cho nhân viên hôm nay theo chính sách lương (mỗi khoản lương một dòng).
+ * `monthlyAmount` có giá trị khi số tiền mỗi tháng xác định được ngay (cố định theo tháng, hoặc tỷ lệ trên lương hồ sơ);
+ * `null` khi phụ thuộc số công, giờ, KPI, điều kiện chấm công hoặc nhập từng kỳ.
+ */
+export interface HrmSalaryTableAllowance {
+  readonly payItemId: string;
+  readonly method: string;
+  readonly monthlyAmount: number | null;
+  /** Đơn giá của cách tính (mỗi công, mỗi giờ, theo %KPI, khi đạt điều kiện); null khi không có. */
+  readonly rate: number | null;
+  /** Tỷ lệ (%) khi tính theo tỷ lệ; null khi không phải. */
+  readonly percent: number | null;
+  /** true: nhập riêng cho nhân viên này trong bảng; false: lấy từ chính sách chung (công ty, nhóm, phòng ban, chức vụ). */
+  readonly own: boolean;
+}
+
+/** Một dòng của `GET /v1/salary-table`: một nhân viên với mức lương, phụ cấp và thông tin lương liên quan. */
+export interface HrmSalaryTableRow {
+  readonly employeeId: string;
+  readonly employeeCode: string | null;
+  readonly fullName: string;
+  readonly departmentId: string | null;
+  readonly departmentName: string | null;
+  readonly positionName: string | null;
+  readonly employmentStatus: string | null;
+  readonly current: HrmSalaryOverviewAmount | null;
+  readonly upcoming: HrmSalaryOverviewAmount | null;
+  /** Khoản phụ cấp / thu nhập thêm đang áp dụng (không gồm lương hồ sơ, tăng ca, bảo hiểm, thuế, khoản trừ). */
+  readonly allowances: readonly HrmSalaryTableAllowance[];
+  /** Tổng các khoản có `monthlyAmount`. */
+  readonly fixedAllowanceTotal: number;
+  /** Mức lương dùng tính bảo hiểm theo chính sách đang áp (đã áp trần); null khi chưa có khoản bảo hiểm. */
+  readonly insuranceBase: number | null;
+  /** Số người phụ thuộc đã đăng ký còn hiệu lực hôm nay (cùng cách đếm của bảng lương). */
+  readonly dependentCount: number;
+  /** Thời điểm nhập lần thay đổi lương gần nhất (ISO); null khi chưa có hồ sơ lương. */
+  readonly lastChangedAt: string | null;
+  /** true: nhân viên có ngoại lệ riêng tạo ở mục chính sách lương nâng cao; chưa nhập phụ cấp trong bảng được. */
+  readonly ownLocked: boolean;
+}
+
+export interface HrmSalaryTableMeta {
+  readonly total: number;
+  /** true khi danh sách bị cắt ở giới hạn của máy chủ. */
+  readonly truncated: boolean;
+  readonly scope: 'company' | 'unit';
+  readonly asOf: string;
+  readonly units: readonly { readonly id: string; readonly name: string }[];
+  /** Khoản phụ cấp đang có áp dụng cho ít nhất một nhân viên trong danh sách, theo thứ tự hiển thị. */
+  readonly allowanceItems: readonly { readonly id: string; readonly name: string }[];
+  /** true: tenant đang tính lương theo chính sách nên nhập phụ cấp trong bảng có hiệu lực; false: ô phụ cấp chỉ đọc. */
+  readonly policyMode: boolean;
+}
+
+/** `PUT /v1/salary-table/allowances` (quyền `hrm.salary.manage`): đặt số phụ cấp riêng cho từng nhân viên từ một ngày. */
+export interface SaveHrmSalaryTableAllowancesPayload {
+  readonly effectiveFrom: string;
+  /** `amount: null` bỏ phần nhập riêng (quay về chính sách chung). Tối đa 500 thay đổi. */
+  readonly changes: readonly { readonly employeeId: string; readonly payItemId: string; readonly amount: number | null }[];
+}
+
+export interface HrmSalaryTableAllowanceResult {
+  readonly employeeId: string;
+  readonly payItemId: string;
+  readonly status: 'SAVED' | 'UNCHANGED' | 'FAILED';
+  readonly message: string | null;
+}
+
+export interface HrmSalaryTableResponse {
+  readonly data: readonly HrmSalaryTableRow[];
+  readonly meta: HrmSalaryTableMeta;
+}
+
 /** `POST /v1/salary-profiles/:id/cancel` (quyền `hrm.salary.manage`). */
 export interface CancelEmployeeSalaryProfileRequest {
   readonly reason: string;

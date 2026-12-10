@@ -63,6 +63,7 @@ import {
   type PayPolicyVersionFacts,
   type ResolvedPayLine,
 } from '../domain/pay-policy.js';
+import { PERSONAL_POLICY_MARK } from '../domain/salary-table.js';
 import { lifecycleAudit, timestamp } from './hrm-lifecycle.js';
 import { invalidatePayrollRange } from './hrm-payroll-lifecycle.js';
 import { displayDate, isoDate } from './hrm-time.js';
@@ -145,7 +146,7 @@ function mapVersion(row: Record<string, any>, items: ReadonlyMap<string, PayItem
   };
 }
 
-function mapAssignment(row: Record<string, any>): HrmPayPolicyAssignment {
+export function mapAssignment(row: Record<string, any>): HrmPayPolicyAssignment {
   return {
     id: row.id,
     policyId: row.policy_id,
@@ -170,7 +171,7 @@ const SCOPE_LABEL_SQL = `CASE a.scope_type
     ELSE (SELECT n.name FROM core_schema.organization_nodes n WHERE n.id=a.scope_ref)
   END`;
 
-const ASSIGNMENT_SELECT = `SELECT a.*, p.name AS policy_name, ${SCOPE_LABEL_SQL} AS scope_label
+export const ASSIGNMENT_SELECT = `SELECT a.*, p.name AS policy_name, ${SCOPE_LABEL_SQL} AS scope_label
   FROM hrm_schema.pay_policy_assignments a JOIN hrm_schema.pay_policies p ON p.id=a.policy_id AND p.tenant_id=a.tenant_id`;
 
 const SCOPE_ORDER = `array_position(ARRAY['EMPLOYEE','POSITION','UNIT','GROUP','COMPANY']::text[], a.scope_type::text)`;
@@ -191,7 +192,8 @@ async function itemDefs(db: PayDb, tenantId: string) {
 }
 
 export async function listPayPolicies(db: PayDb, tenantId: string, policyId?: string): Promise<HrmPayPolicy[]> {
-  const filter = policyId ? ' AND id=$2' : '';
+  // Chính sách cá nhân do bảng "Mức lương nhân viên" tự tạo (mỗi người một cái) không hiện ở danh sách chính sách.
+  const filter = policyId ? ' AND id=$2' : ` AND description IS DISTINCT FROM '${PERSONAL_POLICY_MARK}'`;
   const args = policyId ? [tenantId, policyId] : [tenantId];
   const policies = await db.query(
     `SELECT * FROM hrm_schema.pay_policies WHERE tenant_id=$1${filter} ORDER BY status, name, id`,
@@ -236,7 +238,7 @@ export async function getPayPolicy(db: PayDb, tenantId: string, policyId: string
 
 export async function listPayPolicyAssignments(db: PayDb, tenantId: string): Promise<HrmPayPolicyAssignment[]> {
   const { rows } = await db.query(
-    `${ASSIGNMENT_SELECT} WHERE a.tenant_id=$1 ORDER BY (a.status='ACTIVE') DESC, ${SCOPE_ORDER}, a.effective_from DESC, a.id`,
+    `${ASSIGNMENT_SELECT} WHERE a.tenant_id=$1 AND p.description IS DISTINCT FROM '${PERSONAL_POLICY_MARK}' ORDER BY (a.status='ACTIVE') DESC, ${SCOPE_ORDER}, a.effective_from DESC, a.id`,
     [tenantId],
   );
   return rows.map(mapAssignment);
@@ -1217,4 +1219,133 @@ export async function previewPayPolicy(
     })),
     warnings: [...warnings],
   };
+}
+
+/**
+ * Như `loadEmployeePayFacts` nhưng cho nhiều nhân viên trong MỘT ngày bằng một loạt truy vấn chung (không truy vấn theo từng
+ * người). Dùng cho danh sách mức lương: gộp chính sách của ngày `date` cho mọi nhân viên bằng `candidatesOnDate`.
+ */
+export async function loadPayFactsForEmployees(
+  db: PayDb,
+  tenantId: string,
+  employeeIds: readonly string[],
+  date: string,
+): Promise<{ facts: Map<string, EmployeePayFacts>; items: HrmPayItem[]; personalPolicyIds: ReadonlySet<string> }> {
+  const items = await listPayItems(db, tenantId);
+  const personal = await db.query('SELECT id FROM hrm_schema.pay_policies WHERE tenant_id=$1 AND description=$2', [
+    tenantId,
+    PERSONAL_POLICY_MARK,
+  ]);
+  const personalPolicyIds = new Set<string>(personal.rows.map((row) => row.id as string));
+  const facts = new Map<string, EmployeePayFacts>();
+  if (!employeeIds.length) return { facts, items, personalPolicyIds };
+  const positions = await db.query(
+    `SELECT ce.id AS employee_id, n.id, n.name, n.category, n.parent_id, a.is_primary,
+            to_char(a.start_date,'YYYY-MM-DD') AS start_date, to_char(a.end_date,'YYYY-MM-DD') AS end_date
+       FROM core_schema.employees ce
+       JOIN core_schema.organization_node_assignments a
+         ON (a.employee_id = ce.id OR a.user_id = ce.user_id) AND a.deleted_at IS NULL AND a.status = 'active'
+       JOIN core_schema.organization_nodes n ON n.id = a.node_id AND n.deleted_at IS NULL
+      WHERE ce.id = ANY($1::uuid[]) AND (a.start_date IS NULL OR a.start_date <= $2::date) AND (a.end_date IS NULL OR a.end_date >= $2::date)
+      ORDER BY a.is_primary DESC, a.created_at, a.id`,
+    [employeeIds, date],
+  );
+  const positionsBy = new Map<string, EmployeePayFacts['positions'][number][]>();
+  for (const row of positions.rows) {
+    const list = positionsBy.get(row.employee_id as string) ?? [];
+    list.push({
+      nodeId: row.id as string,
+      name: row.name as string,
+      isPosition: row.category === 'position',
+      parentId: (row.parent_id as string | null) ?? null,
+      isPrimary: Boolean(row.is_primary),
+      startDate: (row.start_date as string | null) ?? null,
+      endDate: (row.end_date as string | null) ?? null,
+    });
+    positionsBy.set(row.employee_id as string, list);
+  }
+  const startUnits = [
+    ...new Set(
+      [...positionsBy.values()].flat().map((p) => (p.isPosition ? p.parentId : p.nodeId)).filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const units = startUnits.length
+    ? await db.query(
+        `WITH RECURSIVE up AS (
+           SELECT id, parent_id, name, 0 AS depth FROM core_schema.organization_nodes WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+           UNION ALL
+           SELECT n.id, n.parent_id, n.name, up.depth + 1 FROM core_schema.organization_nodes n JOIN up ON n.id = up.parent_id
+            WHERE n.deleted_at IS NULL AND up.depth < 30
+         ) SELECT DISTINCT id, parent_id, name FROM up`,
+        [startUnits],
+      )
+    : { rows: [] as Record<string, any>[] };
+  const unitMap = new Map<string, OrgUnitFact>(
+    units.rows.map((row) => [row.id, { id: row.id, parentId: row.parent_id ?? null, name: row.name }]),
+  );
+  const groups = await db.query(
+    `SELECT m.employee_id, m.group_id, to_char(m.effective_from,'YYYY-MM-DD') AS effective_from, to_char(m.effective_to,'YYYY-MM-DD') AS effective_to
+       FROM hrm_schema.payroll_employee_group_members m
+       JOIN hrm_schema.payroll_employee_groups g ON g.id = m.group_id AND g.tenant_id = m.tenant_id AND g.status = 'ACTIVE'
+      WHERE m.tenant_id = $1 AND m.employee_id = ANY($2::uuid[]) AND m.effective_from <= $3::date AND (m.effective_to IS NULL OR m.effective_to >= $3::date)`,
+    [tenantId, employeeIds, date],
+  );
+  const groupsBy = new Map<string, EmployeePayFacts['groups'][number][]>();
+  for (const row of groups.rows) {
+    const list = groupsBy.get(row.employee_id as string) ?? [];
+    list.push({
+      groupId: row.group_id as string,
+      effectiveFrom: row.effective_from as string,
+      effectiveTo: (row.effective_to as string | null) ?? null,
+    });
+    groupsBy.set(row.employee_id as string, list);
+  }
+  const assignments = await db.query(
+    `${ASSIGNMENT_SELECT}
+      WHERE a.tenant_id = $1 AND a.status = 'ACTIVE' AND p.status = 'ACTIVE'
+        AND a.effective_from <= $2::date AND (a.effective_to IS NULL OR a.effective_to >= $2::date)`,
+    [tenantId, date],
+  );
+  const policyIds = [...new Set(assignments.rows.map((row) => row.policy_id as string))];
+  const versions = policyIds.length
+    ? await db.query(
+        `SELECT * FROM hrm_schema.pay_policy_versions
+          WHERE tenant_id = $1 AND policy_id = ANY($2::uuid[]) AND effective_from <= $3::date AND (effective_to IS NULL OR effective_to >= $3::date)
+          ORDER BY version_no`,
+        [tenantId, policyIds, date],
+      )
+    : { rows: [] as Record<string, any>[] };
+  const versionsOf = (policyId: string): PayPolicyVersionFacts[] =>
+    versions.rows
+      .filter((v) => v.policy_id === policyId)
+      .map((v) => ({
+        id: v.id,
+        versionNo: Number(v.version_no),
+        effectiveFrom: isoDate(v.effective_from),
+        effectiveTo: dateOrNull(v.effective_to),
+        lines: storedLines(v.lines),
+      }));
+  const candidates: PayAssignmentCandidate[] = assignments.rows.map((row) => {
+    const a = mapAssignment(row);
+    return {
+      assignmentId: a.id,
+      policyId: a.policyId,
+      policyName: a.policyName,
+      scopeType: a.scopeType,
+      scopeRef: a.scopeRef,
+      scopeLabel: a.scopeLabel,
+      effectiveFrom: a.effectiveFrom,
+      effectiveTo: a.effectiveTo,
+      versions: versionsOf(a.policyId),
+    };
+  });
+  for (const id of employeeIds)
+    facts.set(id, {
+      employeeId: id,
+      positions: positionsBy.get(id) ?? [],
+      units: unitMap,
+      groups: groupsBy.get(id) ?? [],
+      assignments: candidates,
+    });
+  return { facts, items, personalPolicyIds };
 }
