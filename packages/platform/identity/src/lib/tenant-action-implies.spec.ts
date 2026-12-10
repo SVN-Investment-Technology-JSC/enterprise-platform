@@ -243,4 +243,13 @@ describe('quyền HRM mở rộng: quá trình công tác, lương, chính sách
     expect(has(['hrm.salary.read'], 'hrm.salary.read.unit')).toBe(true);
     expect(has(['hrm.salary.manage'], 'hrm.salary.read.unit')).toBe(true);
   });
+
+  it('xuất Excel bảng mức lương: cần xem được nhưng không mở rộng phạm vi xem và không kéo theo bảng lương tháng', () => {
+    expect(has(['hrm.salary.export'], 'hrm.salary.read.unit')).toBe(true);
+    expect(has(['hrm.salary.export'], 'hrm.salary.read')).toBe(false);
+    expect(has(['hrm.salary.export'], 'hrm.salary.manage')).toBe(false);
+    expect(has(['hrm.salary.export'], 'hrm.payroll.read')).toBe(false);
+    expect(has(['hrm.salary.read'], 'hrm.salary.export')).toBe(false);
+    expect(has(['hrm.salary.manage'], 'hrm.salary.export')).toBe(false);
+  });
 });

@@ -67,6 +67,7 @@ export default function SalaryOverviewScreen() {
   const { can } = useHrmPermissions();
   const canManage = can('hrm.salary.manage');
   const canConfigure = can('hrm.payroll.configure');
+  const canExport = can('hrm.salary.export');
   const [rows, setRows] = useState<HrmSalaryTableRow[]>([]);
   const [meta, setMeta] = useState<HrmSalaryTableMeta | null>(null);
   const [config, setConfig] = useState<HrmSalaryColumnConfig | null>(null);
@@ -417,9 +418,11 @@ export default function SalaryOverviewScreen() {
               <SlidersHorizontal /> Cấu hình cột
             </Button>
           ) : null}
-          <Button size="sm" variant="outline" className="h-9 text-[13px]" disabled={!visible.length} onClick={exportExcel}>
-            <Download /> Xuất Excel
-          </Button>
+          {canExport ? (
+            <Button size="sm" variant="outline" className="h-9 text-[13px]" disabled={!visible.length} onClick={exportExcel}>
+              <Download /> Xuất Excel
+            </Button>
+          ) : null}
         </span>
       </div>
 

@@ -318,12 +318,17 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.salary.read',
     group: 'Nhân sự & Công · Tiền lương',
-    label: 'Xem ngạch bậc và mức lương nhân viên',
+    label: 'Xem ngạch bậc, bảng mức lương và phụ cấp của mọi nhân viên',
   },
   {
     key: 'hrm.salary.manage',
     group: 'Nhân sự & Công · Tiền lương',
-    label: 'Quản lý mức lương và ngạch bậc',
+    label: 'Sửa mức lương, ngạch bậc; nhập lương và phụ cấp ngay trên bảng mức lương, gán cho nhiều người',
+  },
+  {
+    key: 'hrm.salary.export',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Xuất Excel bảng mức lương nhân viên',
   },
   {
     key: 'hrm.salary.read.unit',
@@ -348,7 +353,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.payroll.configure',
     group: 'Nhân sự & Công · Tiền lương',
-    label: 'Cấu hình công thức, thuế, bảo hiểm và tham số',
+    label: 'Cấu hình công thức, thuế, bảo hiểm, tham số và cột bảng mức lương',
   },
   {
     key: 'hrm.payroll.calculate',
@@ -1228,6 +1233,7 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.policy.manage': ['hrm.policy.view'],
       'hrm.advance.disburse': ['hrm.advance.read'],
       'hrm.salary.read': ['hrm.salary.read.unit'],
+      'hrm.salary.export': ['hrm.salary.read.unit'],
       'hrm.salary.manage': ['hrm.salary.read', 'hrm.salary.read.unit'],
       'hrm.career.read': ['hrm.career.read.unit'],
       'hrm.payroll.policy.manage': ['hrm.payroll.policy.read'],

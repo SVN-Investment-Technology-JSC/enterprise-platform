@@ -333,8 +333,13 @@ describe('Mức lương nhân viên: bảng danh sách', () => {
     expect(within(table).getByRole('button', { name: /Lương cơ bản/ }).closest('th')?.className).toContain('sticky');
   });
 
-  it('xuất Excel đúng cột đang hiển thị và dòng tổng', async () => {
+  it('xuất Excel đúng cột đang hiển thị và dòng tổng; chỉ người có quyền xuất mới thấy nút', async () => {
     mockActions.add('hrm.salary.read');
+    const viewer = render(<SalaryOverviewScreen />);
+    await screen.findByText('Nguyễn Văn An');
+    expect(screen.queryByRole('button', { name: /Xuất Excel/ })).toBeNull();
+    viewer.unmount();
+    mockActions.add('hrm.salary.export');
     render(<SalaryOverviewScreen />);
     await screen.findByText('Nguyễn Văn An');
     fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
@@ -360,6 +365,8 @@ describe('Mức lương nhân viên: nhập thẳng trong bảng', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Thay đổi lương' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Cấu hình cột/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Xuất Excel/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Gán cho nhiều người/ })).toBeNull();
   });
 
   it('gõ số vào ô phụ cấp (tự thêm dấu chấm), Enter lưu: một ngoại lệ cấp nhân viên từ ngày chọn; hoàn tác trả về chính sách chung', async () => {
