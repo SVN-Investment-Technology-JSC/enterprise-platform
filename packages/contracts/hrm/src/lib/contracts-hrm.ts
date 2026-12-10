@@ -3294,9 +3294,16 @@ export interface HrmBoardDay {
   readonly earlyLeaveMinutes: number;
   /**
    * Vắng mặt có phép theo đơn vắng mặt đã duyệt; thiếu khi ngày không có đơn. `lateMinutes` / `earlyLeaveMinutes` đã tính từ giờ
-   * kết thúc / bắt đầu của đơn phủ liền đầu / cuối ca. Vắng mặt KHÔNG phép của ngày = `lateMinutes + earlyLeaveMinutes`.
+   * kết thúc / bắt đầu của đơn phủ liền đầu / cuối ca. Vắng mặt KHÔNG phép của ngày = `lateMinutes + earlyLeaveMinutes
+   * + gapMinutes + absentMinutes`.
    */
   readonly absence?: HrmBoardAbsence;
+  /** Khoảng trống giữa ca khi chấm nhiều lần ra / vào mà không có đơn (phút); thiếu khi 0. */
+  readonly gapMinutes?: number;
+  /** Ngày có ca, không chấm công, không đơn phủ: phút ca vắng không phép; thiếu khi 0. */
+  readonly absentMinutes?: number;
+  /** Phần ngày vắng không phép cả ca (1 = cả ca, 0,5 = nửa ca); thiếu khi 0. */
+  readonly absentDays?: number;
   readonly otMinutes: number;
   /** Mã bất thường: MISSING_CHECK_IN, MISSING_CHECK_OUT, NO_SHIFT, ... (xem calculateAttendance). */
   readonly anomalies: readonly string[];
@@ -3339,6 +3346,8 @@ export interface HrmBoardTotals {
   readonly absenceAuthorizedMinutes?: number;
   /** Vắng không phép (phút) = tổng đi trễ + về sớm không được đơn vắng mặt phủ. */
   readonly absenceUnauthorizedMinutes?: number;
+  /** Số ngày vắng không phép cả ca (không chấm công, không đơn phủ); thiếu = 0. */
+  readonly absentUnauthorizedDays?: number;
   readonly abnormalDays: number;
   /** Ngày làm việc đã qua nhưng chưa có ca: chưa phải lỗi chấm công nhưng vẫn chặn chốt công. */
   readonly unscheduledDays?: number;

@@ -210,3 +210,145 @@ describe('đơn vắng mặt: biên', () => {
     expect(resolveDayOutcome({ ...base, off: false, shift: null })).toMatchObject({ paidMinutes: 0, absence: null });
   });
 });
+
+/** Tính một ngày từ danh sách phiên chấm công [giờ vào, giờ ra] (giờ, phút; giờ có thể > 24 cho ca qua đêm). */
+function dayOf(opts: {
+  start: [number, number];
+  end: [number, number];
+  brk?: [[number, number], [number, number]];
+  sessions: [[number, number], [number, number]][];
+  absences?: DayAbsenceInput[];
+  grace?: number;
+  evaluateAbsent?: boolean;
+}) {
+  const [bs, be] = opts.brk ?? [null, null];
+  const shift: DayShiftBounds = {
+    startMs: at(...opts.start),
+    endMs: at(...opts.end),
+    breakStartMs: bs ? at(...bs) : null,
+    breakEndMs: be ? at(...be) : null,
+    graceLateMinutes: opts.grace ?? 0,
+    graceEarlyMinutes: opts.grace ?? 0,
+  };
+  const punches: Punch[] = opts.sessions.flatMap(([a, b], i) => [
+    { id: `i${i}`, kind: 'IN' as const, at: iso(at(...a)) },
+    { id: `o${i}`, kind: 'OUT' as const, at: iso(at(...b)) },
+  ]);
+  const calc = calculateAttendance(punches, {
+    start: iso(shift.startMs),
+    end: iso(shift.endMs),
+    breakStart: bs ? iso(at(...bs)) : null,
+    breakEnd: be ? iso(at(...be)) : null,
+    breakMinutes: bs && be ? (at(...be) - at(...bs)) / 60000 : 0,
+    graceLateMinutes: opts.grace ?? 0,
+    graceEarlyMinutes: opts.grace ?? 0,
+  });
+  return resolveDayOutcome({
+    off: false,
+    holiday: false,
+    holidayPaid: false,
+    shift,
+    scheduledMinutes: calc.scheduledMinutes,
+    workedMinutes: calc.workedMinutes,
+    lateMinutes: calc.lateMinutes,
+    earlyMinutes: calc.earlyMinutes,
+    firstInMs: calc.firstIn ? Date.parse(calc.firstIn) : null,
+    lastOutMs: calc.lastOut ? Date.parse(calc.lastOut) : null,
+    anomalies: calc.anomalies,
+    leaves: [],
+    trips: [],
+    absences: opts.absences ?? [],
+    sessions: calc.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
+    evaluateAbsent: opts.evaluateAbsent,
+  });
+}
+
+describe('vắng không phép ngoài trễ / sớm: khoảng trống giữa ca và ngày vắng cả ca', () => {
+  const morning = { start: [7, 30] as [number, number], end: [11, 30] as [number, number] };
+
+  it('chấm nhiều lần ra / vào, không có đơn: khoảng trống giữa ca là vắng không phép (không phải trễ hay sớm)', () => {
+    const r = dayOf({ ...morning, sessions: [[[7, 30], [9, 0]], [[10, 0], [11, 30]]] });
+    expect(r).toMatchObject({ gapMinutes: 60, lateMinutes: 0, earlyMinutes: 0, absentMinutes: 0, workedMinutes: 180 });
+  });
+
+  it('có đơn vắng mặt phủ đúng khoảng trống thì không còn vắng không phép', () => {
+    const r = dayOf({
+      ...morning,
+      sessions: [[[7, 30], [9, 0]], [[10, 0], [11, 30]]],
+      absences: [absence([9, 0], [10, 0], { paid: false })],
+    });
+    expect(r.gapMinutes).toBe(0);
+    expect(r.absence?.unpaidMinutes).toBe(60);
+  });
+
+  it('khoảng trống trùng giờ nghỉ giữa ca không tính', () => {
+    const r = dayOf({
+      start: [8, 0],
+      end: [17, 0],
+      brk: [[12, 0], [13, 0]],
+      sessions: [[[8, 0], [12, 0]], [[13, 0], [17, 0]]],
+    });
+    expect(r.gapMinutes).toBe(0);
+  });
+
+  it('ngày có ca, không chấm công, không đơn: vắng không phép cả ca (1 ngày)', () => {
+    const r = dayOf({ ...morning, sessions: [] });
+    expect(r).toMatchObject({ absentMinutes: 240, absentDays: 1, gapMinutes: 0, paidMinutes: 0 });
+  });
+
+  it('ngày chưa kết thúc (evaluateAbsent = false) hoặc đã có đơn vắng cả ca thì không kết luận vắng', () => {
+    expect(dayOf({ ...morning, sessions: [], evaluateAbsent: false })).toMatchObject({ absentMinutes: 0, absentDays: 0 });
+    expect(dayOf({ ...morning, sessions: [], absences: [absence([7, 30], [11, 30], { paid: true })] })).toMatchObject({ absentMinutes: 0 });
+  });
+
+  it('có đơn vắng nửa ca và không chấm công: nửa ca còn lại là vắng không phép (0,5 ngày)', () => {
+    const r = dayOf({ ...morning, sessions: [], absences: [absence([7, 30], [9, 30], { paid: true })] });
+    expect(r).toMatchObject({ absentMinutes: 120, absentDays: 0.5 });
+  });
+
+  it('ngày bình thường không có số liệu vắng không phép mới (hồi quy)', () => {
+    expect(dayOf({ ...morning, sessions: [[[7, 30], [11, 30]]] })).toMatchObject({ gapMinutes: 0, absentMinutes: 0, absentDays: 0 });
+  });
+});
+
+describe('ca qua nửa đêm (22:00-06:00, nghỉ 01:00-02:00): mốc tuyệt đối, ngày công là ngày bắt đầu ca', () => {
+  const night = { start: [22, 0] as [number, number], end: [30, 0] as [number, number], brk: [[25, 0], [26, 0]] as [[number, number], [number, number]] };
+
+  it('đơn vắng 22:00-23:00: vào 23:05 trễ 5 phút tính từ giờ kết thúc đơn; giờ làm trừ đoạn vắng và giờ nghỉ', () => {
+    const r = dayOf({ ...night, sessions: [[[23, 5], [30, 0]]], absences: [absence([22, 0], [23, 0], { paid: false })] });
+    expect(r.lateMinutes).toBe(5);
+    expect(r.absence).toEqual({ workMinutes: 0, paidMinutes: 0, unpaidMinutes: 60, authorizedMinutes: 60 });
+    // 23:05 -> 06:00 là 415 phút, trừ 60 phút nghỉ giữa ca.
+    expect(r.workedMinutes).toBe(355);
+  });
+
+  it('không có đơn: trễ 65 phút như cách tính cũ', () => {
+    expect(dayOf({ ...night, sessions: [[[23, 5], [30, 0]]] }).lateMinutes).toBe(65);
+  });
+
+  it('đơn vắng qua nửa đêm 23:30-00:30 tính đủ 60 phút; đơn không phủ liền từ đầu ca nên trễ vẫn tính từ giờ bắt đầu ca', () => {
+    const r = dayOf({ ...night, sessions: [[[24, 31], [30, 0]]], absences: [absence([23, 30], [24, 30], { paid: true })] });
+    expect(r.absence).toEqual({ workMinutes: 0, paidMinutes: 60, unpaidMinutes: 0, authorizedMinutes: 60 });
+    expect(r.lateMinutes).toBe(151);
+  });
+
+  it('đơn vắng phủ đầu ca tới 00:30 và vào 00:31: trễ 1 phút', () => {
+    const r = dayOf({ ...night, sessions: [[[24, 31], [30, 0]]], absences: [absence([22, 0], [24, 30], { paid: false })] });
+    expect(r.lateMinutes).toBe(1);
+  });
+
+  it('đơn vắng cuối ca 05:00-06:00 (ngày sau): về 04:55 là sớm 5 phút', () => {
+    const r = dayOf({ ...night, sessions: [[[22, 0], [28, 55]]], absences: [absence([29, 0], [30, 0], { paid: false })] });
+    expect(r.earlyMinutes).toBe(5);
+  });
+
+  it('đơn vắng đè lên giờ nghỉ giữa ca chỉ tính phần ngoài giờ nghỉ', () => {
+    const r = dayOf({ ...night, sessions: [[[22, 0], [30, 0]]], absences: [absence([24, 30], [25, 30], { paid: false })] });
+    expect(r.absence?.unpaidMinutes).toBe(30);
+  });
+
+  it('khoảng trống giữa ca đêm và ngày vắng cả ca đêm', () => {
+    expect(dayOf({ ...night, sessions: [[[22, 0], [24, 0]], [[27, 0], [30, 0]]] }).gapMinutes).toBe(120);
+    expect(dayOf({ ...night, sessions: [] })).toMatchObject({ absentMinutes: 420, absentDays: 1 });
+  });
+});

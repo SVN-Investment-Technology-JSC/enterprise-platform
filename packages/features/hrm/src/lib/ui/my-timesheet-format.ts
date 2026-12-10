@@ -470,7 +470,7 @@ export function compactTotals(employee: HrmBoardEmployee): CompactTotals {
     abnormalDays: t.abnormalDays,
     otMinutes: t.otMinutes,
     absenceAuthorizedMinutes: t.absenceAuthorizedMinutes ?? 0,
-    absenceUnauthorizedMinutes: t.lateMinutes + t.earlyLeaveMinutes,
+    absenceUnauthorizedMinutes: t.absenceUnauthorizedMinutes ?? t.lateMinutes + t.earlyLeaveMinutes,
   };
 }
 

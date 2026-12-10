@@ -23,6 +23,9 @@ export interface TimesheetSource {
   label: string | null;
 }
 
+/** Hôm nay (YYYY-MM-DD) theo múi giờ của chính sách chấm công. */
+const localToday = (timezone: string) => new Date().toLocaleDateString('en-CA', { timeZone: timezone });
+
 const nextDay = (date: string) =>
   new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 
@@ -214,6 +217,8 @@ export async function calculateTimesheet(
           return interval ? [{ interval, paid: r.paid === true || r.counts_as_work === true, countsAsWork: r.counts_as_work === true }] : [];
         }),
         sessions: calculation.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
+        // Ngày chưa kết thúc chưa thể kết luận vắng không phép.
+        evaluateAbsent: day.date < localToday(timezone),
       });
       const leaveMinutes = leaves.rows.reduce(
         (sum, r) => sum + Number(r.paid_minutes),
@@ -312,6 +317,16 @@ export async function calculateTimesheet(
         tripIds: trips.rows.map((r) => r.id),
         otIds: ots.rows.map((r) => r.id),
         policyVersionId: policy?.id || null,
+        // Vắng không phép ngoài trễ / sớm (khoảng trống giữa ca, ngày không chấm công): chỉ ghi khi có, để ngày bình thường giữ snapshot cũ.
+        ...(outcome.gapMinutes > 0 || outcome.absentMinutes > 0
+          ? {
+              unauthorized: {
+                gapMinutes: outcome.gapMinutes,
+                absentMinutes: outcome.absentMinutes,
+                absentDays: outcome.absentDays,
+              },
+            }
+          : {}),
         // Chỉ ghi khi ngày có đơn vắng mặt đã duyệt, để ngày không có đơn giữ nguyên snapshot như trước.
         ...(outcome.absence
           ? {

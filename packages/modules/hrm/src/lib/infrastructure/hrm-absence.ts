@@ -46,26 +46,28 @@ export async function resolveAbsenceWindow(
   // Bỏ phần giây: bảng công tính theo phút.
   const fromMs = Math.floor(range.fromMs / MINUTE) * MINUTE;
   const toMs = Math.floor(range.toMs / MINUTE) * MINUTE;
-  if (toMs <= fromMs) throw new BadRequestException('Đến giờ phải sau từ giờ ít nhất một phút.');
-  const workDate = localDateOf(fromMs, timezone);
-  if (localDateOf(toMs - 1, timezone) !== workDate)
-    throw new BadRequestException('Đơn vắng mặt chỉ trong một ngày; vắng nhiều ngày hãy dùng đơn nghỉ phép.');
+  if (toMs <= fromMs) throw new BadRequestException('Giờ về phải sau giờ đi.');
   const days = await loadRequestShiftDays(db as PoolClient, tenant, employeeId, fromMs, toMs, timezone);
-  const day = days.find((d) => d.date === workDate);
-  const display = workDate.split('-').reverse().join('/');
-  if (!day || day.kind === 'NO_SHIFT')
-    throw new BadRequestException(`Ngày ${display} chưa có ca làm việc nên không tạo được đơn vắng mặt.`);
-  if (day.kind === 'OFF') throw new BadRequestException(`Ngày ${display} là ngày nghỉ, không cần đơn vắng mặt.`);
-  if (day.kind === 'HOLIDAY') throw new BadRequestException(`Ngày ${display} là ngày lễ, không cần đơn vắng mặt.`);
-  if (day.startMs === null || day.endMs === null) throw new BadRequestException(`Ngày ${display} chưa có ca làm việc.`);
-  if (fromMs < day.startMs || toMs > day.endMs)
+  const startDate = localDateOf(fromMs, timezone);
+  const display = startDate.split('-').reverse().join('/');
+  // Ngày công = ngày bắt đầu ca; ca qua nửa đêm có đoạn vắng sau 00:00 vẫn thuộc ngày bắt đầu ca. Đoạn phải nằm trọn trong MỘT ca.
+  const workDays = days.filter((d) => d.kind === 'WORK' && d.startMs !== null && d.endMs !== null);
+  const inside = workDays.find((d) => fromMs >= (d.startMs as number) && toMs <= (d.endMs as number));
+  if (!inside) {
+    const touching = workDays.find((d) => overlapMs(fromMs, toMs, d.startMs as number, d.endMs as number) > 0);
+    if (!touching)
+      throw new BadRequestException(`Ngày ${display} không có ca làm việc (ngày nghỉ, lễ hoặc chưa phân ca) nên không tạo được đơn vắng mặt.`);
+    const range = `${hm(touching.startMs as number, timezone)} - ${hm(touching.endMs as number, timezone)}`;
     throw new BadRequestException(
-      `Khoảng vắng phải nằm trong ca làm việc (${hm(day.startMs, timezone)} - ${hm(day.endMs, timezone)}).`,
+      `Khoảng vắng có phần nằm ngoài ca làm việc (${range}); phần ngoài ca không được tính, hãy chọn khoảng giờ trong ca.`,
     );
+  }
+  const day = inside;
+  const workDate = day.date;
   const breakMs =
     day.breakStartMs !== null && day.breakEndMs !== null ? overlapMs(fromMs, toMs, day.breakStartMs, day.breakEndMs) : 0;
   const shiftMinutes = Math.round((toMs - fromMs - breakMs) / MINUTE);
-  if (shiftMinutes <= 0) throw new BadRequestException('Khoảng vắng nằm trọn trong giờ nghỉ trưa nên không cần đơn.');
+  if (shiftMinutes <= 0) throw new BadRequestException('Khoảng vắng nằm trọn trong giờ nghỉ giữa ca nên không cần đơn.');
   return { timezone, workDate, fromMs, toMs, durationMinutes: Math.round((toMs - fromMs) / MINUTE), shiftMinutes };
 }
 

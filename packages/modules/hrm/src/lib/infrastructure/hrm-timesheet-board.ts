@@ -252,6 +252,16 @@ const ANOMALY_NAMES: Record<string, string> = {
   OUT_WITHOUT_IN: 'MISSING_CHECK_IN',
 };
 
+/** Vắng không phép ngoài trễ / sớm đã lưu trong snapshot (chỉ có khi > 0). */
+export function storedUnauthorized(value: unknown): { gapMinutes: number; absentMinutes: number; absentDays: number } | Record<string, never> {
+  if (!value || typeof value !== 'object') return {};
+  const v = value as Record<string, unknown>;
+  const num = (x: unknown) => Math.max(0, Number(x) || 0);
+  const gapMinutes = num(v.gapMinutes);
+  const absentMinutes = num(v.absentMinutes);
+  return gapMinutes > 0 || absentMinutes > 0 ? { gapMinutes, absentMinutes, absentDays: num(v.absentDays) } : {};
+}
+
 /** Vắng mặt đã lưu trong snapshot tính công của ngày (chỉ có khi ngày có đơn vắng mặt). */
 export function storedAbsence(value: unknown): HrmBoardAbsence | null {
   if (!value || typeof value !== 'object') return null;
@@ -407,6 +417,7 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
     hasOt: input.ot.length > 0,
     autoOnly: hasAuto,
     trips: tripInputs,
+    evaluateAbsent: !future && !isToday,
     absences: (input.absences ?? []).map((a) => ({ interval: a.interval, paid: a.paid, countsAsWork: a.countsAsWork })),
     sessions: calc.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
   });
@@ -487,6 +498,13 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
     lateMinutes: outcome.lateMinutes,
     earlyLeaveMinutes: outcome.earlyMinutes,
     ...(outcome.absence ? { absence: outcome.absence } : {}),
+    ...(outcome.gapMinutes > 0 || outcome.absentMinutes > 0
+      ? {
+          gapMinutes: outcome.gapMinutes,
+          absentMinutes: outcome.absentMinutes,
+          absentDays: outcome.absentDays,
+        }
+      : {}),
     otMinutes,
     anomalies: issues,
     leave,
@@ -523,6 +541,7 @@ export function sumBoardTotals(days: readonly HrmBoardDay[]): HrmBoardTotals {
     absenceUnpaidMinutes: 0,
     absenceAuthorizedMinutes: 0,
     absenceUnauthorizedMinutes: 0,
+    absentUnauthorizedDays: 0,
     abnormalDays: 0,
     unscheduledDays: 0,
     absentDays: 0,
@@ -549,7 +568,8 @@ export function sumBoardTotals(days: readonly HrmBoardDay[]): HrmBoardTotals {
       t.absenceAuthorizedMinutes += d.absence.authorizedMinutes;
     }
     // Vắng không phép = phần trễ + sớm không được đơn vắng mặt phủ (đã trừ phần đơn phủ và ân hạn).
-    t.absenceUnauthorizedMinutes += d.lateMinutes + d.earlyLeaveMinutes;
+    t.absenceUnauthorizedMinutes += d.lateMinutes + d.earlyLeaveMinutes + (d.gapMinutes ?? 0) + (d.absentMinutes ?? 0);
+    t.absentUnauthorizedDays += d.absentDays ?? 0;
     if (d.status === 'ABNORMAL') t.abnormalDays++;
     else if (d.status === 'NO_SCHEDULE' && d.anomalies.includes('NO_SHIFT')) t.unscheduledDays++;
     else if (d.status === 'ABSENT') t.absentDays++;
@@ -561,6 +581,7 @@ export function sumBoardTotals(days: readonly HrmBoardDay[]): HrmBoardTotals {
     else if (d.status === 'HOLIDAY') t.holidayDays++;
   }
   t.workdayUnits = round2(t.workdayUnits);
+  t.absentUnauthorizedDays = round2(t.absentUnauthorizedDays);
   t.annualLeaveDays = round2(t.annualLeaveDays);
   t.paidLeaveDays = round2(t.paidLeaveDays);
   t.unpaidLeaveDays = round2(t.unpaidLeaveDays);
@@ -1338,6 +1359,7 @@ export function storedDay(
     lateMinutes: late,
     earlyLeaveMinutes: early,
     ...(storedAbsence(snapshot.absence) ? { absence: storedAbsence(snapshot.absence) as HrmBoardAbsence } : {}),
+    ...storedUnauthorized(snapshot.unauthorized),
     otMinutes: Number(row.ot_minutes ?? 0),
     anomalies,
     leave,

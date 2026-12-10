@@ -57,7 +57,8 @@ export const PAYROLL_SYSTEM_INPUTS: readonly { code: string; label: string }[] =
   { code: 'ABSENCE_PAID_MINUTES', label: 'Phút vắng mặt có phép, không tính công, có lương (đã nằm trong PAID_MINUTES)' },
   { code: 'ABSENCE_UNPAID_MINUTES', label: 'Phút vắng mặt có phép, không tính công, không lương' },
   { code: 'ABSENCE_AUTHORIZED_MINUTES', label: 'Tổng phút vắng mặt có phép (ba nhóm trên)' },
-  { code: 'ABSENCE_UNAUTHORIZED_MINUTES', label: 'Phút vắng mặt không phép (phần trễ, sớm không được đơn vắng mặt phủ)' },
+  { code: 'ABSENCE_UNAUTHORIZED_MINUTES', label: 'Phút vắng mặt không phép (trễ, sớm, khoảng trống giữa ca, ngày vắng cả ca; phần không được đơn phủ)' },
+  { code: 'ABSENT_UNAUTHORIZED_DAYS', label: 'Số ngày vắng không phép cả ca (có ca, không chấm công, không đơn nghỉ, công tác, vắng mặt)' },
   { code: 'LATE_EARLY_TIMES', label: 'Tổng số lần đi muộn và về sớm' },
   { code: 'LATE_EARLY_EXCESS_TIMES', label: 'Số lần đi muộn và về sớm vượt hạn mức mỗi kỳ (0 khi không giới hạn)' },
 ];

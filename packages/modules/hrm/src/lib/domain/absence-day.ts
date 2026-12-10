@@ -123,6 +123,23 @@ export function splitAbsences(
 }
 
 /**
+ * Khoảng trống giữa ca: phút ca nằm GIỮA lần chấm vào đầu tiên và lần chấm ra cuối cùng mà không có chấm công và cũng không
+ * được nghỉ / công tác / vắng mặt phủ (nhân viên ra rồi vào lại không đơn). Phần trước lần vào đầu (đi trễ) và sau lần ra cuối
+ * (về sớm) không tính ở đây; giờ nghỉ giữa ca không tính. Không có phiên chấm công thì 0.
+ */
+export function uncoveredGapMinutes(
+  shift: AbsenceShiftSpan,
+  sessions: readonly AbsenceInterval[],
+  otherCovered: readonly AbsenceInterval[],
+): number {
+  const clipped = clipTo(mergeAbsenceIntervals(sessions), shift.startMs, shift.endMs);
+  if (!clipped.length) return 0;
+  const span = { startMs: clipped[0].startMs, endMs: clipped[clipped.length - 1].endMs };
+  const covered = clipTo(mergeAbsenceIntervals([...clipped, ...otherCovered]), span.startMs, span.endMs);
+  return Math.max(0, shiftWorkMinutes(shift, [span]) - shiftWorkMinutes(shift, covered));
+}
+
+/**
  * Phút làm việc thực tế của ngày có đơn vắng mặt: giờ chấm công trong ca TRỪ mọi đoạn vắng, rồi cộng lại đoạn tính công.
  * `actualMinutes` là phần chấm công thật nằm ngoài các đoạn vắng; `workMinutes` là phần đoạn tính công cộng vào.
  */

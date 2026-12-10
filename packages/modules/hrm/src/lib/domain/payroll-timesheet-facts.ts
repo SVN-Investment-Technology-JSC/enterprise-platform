@@ -29,7 +29,8 @@ export const PAYROLL_TIMESHEET_INPUTS = {
   ABSENCE_PAID_MINUTES: 'Phút vắng mặt có phép, không tính công, có lương (đã nằm trong PAID_MINUTES)',
   ABSENCE_UNPAID_MINUTES: 'Phút vắng mặt có phép, không tính công, không lương',
   ABSENCE_AUTHORIZED_MINUTES: 'Tổng phút vắng mặt có phép (ba nhóm trên)',
-  ABSENCE_UNAUTHORIZED_MINUTES: 'Phút vắng mặt không phép (= LATE_MINUTES + EARLY_MINUTES, phần không được đơn vắng mặt phủ)',
+  ABSENCE_UNAUTHORIZED_MINUTES: 'Phút vắng mặt không phép (trễ + sớm + khoảng trống giữa ca + ngày vắng cả ca, phần không được đơn phủ)',
+  ABSENT_UNAUTHORIZED_DAYS: 'Số ngày vắng không phép cả ca (có ca, không chấm công, không đơn nghỉ / công tác / vắng mặt)',
   LATE_EARLY_TIMES: 'Tổng số lần đi muộn và về sớm (LATE_TIMES + EARLY_TIMES)',
   LATE_EARLY_EXCESS_TIMES: 'Số lần đi muộn và về sớm vượt hạn mức mỗi kỳ (0 khi không giới hạn)',
 } as const;
@@ -86,6 +87,10 @@ export interface PayrollTimesheetDay {
     readonly paidMinutes: number;
     readonly unpaidMinutes: number;
   };
+  /** Vắng không phép ngoài trễ / sớm (calculation_snapshot.unauthorized); thiếu khi ngày không có. */
+  readonly gapMinutes?: number;
+  readonly absentMinutes?: number;
+  readonly absentDays?: number;
 }
 
 /** Tuỳ chọn tính tổng: hạn mức số lần đi muộn + về sớm mỗi kỳ (null hoặc thiếu = không giới hạn). */
@@ -131,6 +136,7 @@ export function summarizePayrollTimesheet(
     ABSENCE_UNPAID_MINUTES: 0,
     ABSENCE_AUTHORIZED_MINUTES: 0,
     ABSENCE_UNAUTHORIZED_MINUTES: 0,
+    ABSENT_UNAUTHORIZED_DAYS: 0,
     LATE_EARLY_TIMES: 0,
     LATE_EARLY_EXCESS_TIMES: 0,
     compOffLeaveDays: 0,
@@ -148,7 +154,12 @@ export function summarizePayrollTimesheet(
     if (day.lateMinutes > 0) t.LATE_TIMES++;
     if (day.earlyLeaveMinutes > 0) t.EARLY_TIMES++;
     // Vắng không phép = phần đi trễ + về sớm còn lại sau khi trừ phần đơn vắng mặt phủ và ân hạn của ca.
-    t.ABSENCE_UNAUTHORIZED_MINUTES += Math.max(0, Number(day.lateMinutes || 0)) + Math.max(0, Number(day.earlyLeaveMinutes || 0));
+    t.ABSENCE_UNAUTHORIZED_MINUTES +=
+      Math.max(0, Number(day.lateMinutes || 0)) +
+      Math.max(0, Number(day.earlyLeaveMinutes || 0)) +
+      Math.max(0, Number(day.gapMinutes || 0)) +
+      Math.max(0, Number(day.absentMinutes || 0));
+    t.ABSENT_UNAUTHORIZED_DAYS += Math.max(0, Number(day.absentDays || 0));
     if (day.absence) {
       t.ABSENCE_WORK_MINUTES += Math.max(0, Number(day.absence.workMinutes || 0));
       t.ABSENCE_PAID_MINUTES += Math.max(0, Number(day.absence.paidMinutes || 0));

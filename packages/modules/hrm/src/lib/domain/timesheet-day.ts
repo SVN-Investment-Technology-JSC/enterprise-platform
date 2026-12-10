@@ -7,6 +7,7 @@ import { dayWorkUnits } from './standard-workdays.js';
 import { earlyMinutesBefore, lateMinutesAfter } from './attendance-calculation.js';
 import {
   splitAbsences,
+  uncoveredGapMinutes,
   workedWithAbsences,
   type AbsenceBreakdown,
   type AbsenceInterval,
@@ -72,6 +73,11 @@ export interface DayOutcomeInput {
   autoOnly?: boolean;
   /** Đoạn vắng mặt TRONG ca của đơn vắng mặt đã duyệt (xem absence-day.ts). */
   absences?: readonly DayAbsenceInput[];
+  /**
+   * Xét vắng không phép của ngày (khoảng trống giữa ca, ngày không chấm công). Mặc định xét; bảng công đặt false với ngày
+   * chưa tới hoặc hôm nay (chưa hết ngày, chưa thể kết luận vắng).
+   */
+  evaluateAbsent?: boolean;
   /** Các phiên chấm công vào-ra của ngày; cần khi có đơn vắng mặt để trừ/cộng đoạn vắng vào phút làm việc. */
   sessions?: readonly AbsenceInterval[];
 }
@@ -95,6 +101,13 @@ export interface DayOutcome {
   workedMinutes: number;
   /** Phút vắng có phép theo từng nhóm; null khi ngày không có đơn vắng mặt trong ca. */
   absence: AbsenceBreakdown | null;
+  /**
+   * Vắng không phép ngoài đi trễ / về sớm: khoảng trống giữa ca (có chấm công nhưng ra rồi vào lại, không có đơn) và ngày có ca
+   * không chấm công, không có đơn phủ. `absentDays` là phần ngày vắng (1 = cả ca, 0,5 = nửa ca). Cả hai bằng 0 ở ngày bình thường.
+   */
+  gapMinutes: number;
+  absentMinutes: number;
+  absentDays: number;
 }
 
 const MINUTE = 60000;
@@ -319,7 +332,37 @@ export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
     workdayUnits = Math.max(workdayUnits, tripUnits);
   }
 
+  // Vắng không phép ngoài trễ / sớm. Chỉ xét ngày làm việc có ca, không công tác / làm thêm giờ, chưa được nghỉ / vắng phủ cả ca,
+  // chấm công không có bất thường (thiếu chấm vào / ra thì ngày đã là bất thường, xử lý ở đó).
+  let gapMinutes = 0;
+  let absentMinutes = 0;
+  let absentDays = 0;
+  if (
+    input.shift &&
+    input.sessions &&
+    input.evaluateAbsent !== false &&
+    !off &&
+    !holiday &&
+    scheduled > 0 &&
+    !hasTrip &&
+    !input.hasOt &&
+    !fullyCovered &&
+    !covered.wholeDay &&
+    input.anomalies.length === 0
+  ) {
+    if (input.sessions.length === 0) {
+      absentMinutes = Math.max(0, scheduled - covered.minutes);
+      absentDays = Math.round((absentMinutes / scheduled) * 100) / 100;
+    } else {
+      const span = input.shift;
+      gapMinutes = uncoveredGapMinutes(span, input.sessions, covered.intervals);
+    }
+  }
+
   return {
+    gapMinutes,
+    absentMinutes,
+    absentDays,
     paidMinutes: paid,
     workdayUnits,
     issues: kept,

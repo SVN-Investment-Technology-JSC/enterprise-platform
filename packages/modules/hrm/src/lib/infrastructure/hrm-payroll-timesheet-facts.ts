@@ -172,6 +172,9 @@ export async function loadPayrollTimesheetFactsBatch(
       otMinutes: Number(row.ot_minutes || 0),
       weightedOtMinutes: Number(snapshot.weightedOtMinutes || 0),
       leaves: dayLeaves.map((l) => l.fact),
+      ...(board.gapMinutes || board.absentMinutes
+        ? { gapMinutes: board.gapMinutes ?? 0, absentMinutes: board.absentMinutes ?? 0, absentDays: board.absentDays ?? 0 }
+        : {}),
       ...(board.absence
         ? {
             absence: {

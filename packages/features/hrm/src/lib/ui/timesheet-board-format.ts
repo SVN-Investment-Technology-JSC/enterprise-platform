@@ -246,6 +246,11 @@ export function formatDayNumber(date: string): number {
   return Number(date.slice(8, 10));
 }
 
+/** Phút vắng không phép của ngày: trễ + sớm + khoảng trống giữa ca + ca vắng không chấm công. */
+export function dayUnauthorizedMinutes(day: HrmBoardDay): number {
+  return day.lateMinutes + day.earlyLeaveMinutes + (day.gapMinutes ?? 0) + (day.absentMinutes ?? 0);
+}
+
 /** Văn bản tooltip của một ô ngày. */
 export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   if (!day) return '';
@@ -268,7 +273,8 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
     ].filter(Boolean);
     lines.push(`Vắng có phép: ${a.authorizedMinutes} phút (${parts.join(', ')})`);
   }
-  if (day.lateMinutes + day.earlyLeaveMinutes > 0) lines.push(`Vắng không phép: ${day.lateMinutes + day.earlyLeaveMinutes} phút`);
+  const unauthorized = dayUnauthorizedMinutes(day);
+  if (unauthorized > 0) lines.push(`Vắng không phép: ${unauthorized} phút`);
   if (day.otMinutes > 0) lines.push(`OT: ${formatMinutes(day.otMinutes)}`);
   if (day.anomalies.length > 0) lines.push(day.anomalies.map(anomalyLabel).join('; '));
   if (day.requests?.some((r) => r.status === 'PENDING'))

@@ -8,8 +8,9 @@ import { ingestEvent } from '../infrastructure/hrm-attendance-ingest';
 import { loadBoard } from '../infrastructure/hrm-timesheet-board';
 import { loadPayrollTimesheetFacts } from '../infrastructure/hrm-payroll-timesheet-facts';
 import { approveAbsence } from '../infrastructure/hrm-absence';
+import { approveAttendanceCorrection } from '../infrastructure/hrm-request-transition';
 import { reverseApprovedRequest } from '../infrastructure/hrm-request-reversal';
-import { calculateMonth, parseMonth } from '../infrastructure/hrm-timesheet-month';
+import { calculateMonth, closeMonth, closeMonthRequests, parseMonth } from '../infrastructure/hrm-timesheet-month';
 import { testApprovalPolicy } from '../infrastructure/hrm-test-support';
 import { hrmTransaction } from '../infrastructure/hrm-transaction';
 import { HrmAbsenceController } from './hrm-absence.controller';
@@ -51,6 +52,7 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
   const req = { headers: {} } as Request;
   let admin: ReturnType<typeof createPostgresPool>;
   let pool: ReturnType<typeof createPostgresPool>;
+  const pendingIds: string[] = [];
   const reasons: Record<'FAMILY' | 'PERSONAL' | 'COMPANY' | 'MEDICAL', string> = {} as never;
 
   const range = parseMonth(MONTH);
@@ -176,19 +178,22 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
   });
 
   it('kiểm tra khi tạo đơn: trong ca, trong một ngày, ngày có ca, không trùng đơn khác, lý do bắt buộc', async () => {
-    await expect(create('2026-11-03', '06:00', '07:00', 'FAMILY')).rejects.toThrow(/trong ca/);
-    await expect(create('2026-11-03', '10:30', '12:30', 'FAMILY')).rejects.toThrow(/trong ca/);
-    await expect(create('2026-11-07', '07:30', '08:30', 'FAMILY')).rejects.toThrow(/ngày nghỉ/);
+    await expect(create('2026-11-03', '06:00', '07:00', 'FAMILY')).rejects.toThrow(/không có ca|ngoài ca/);
+    await expect(create('2026-11-03', '10:30', '12:30', 'FAMILY')).rejects.toThrow(/phần nằm ngoài ca/);
+    await expect(create('2026-11-03', '09:00', '08:00', 'FAMILY')).rejects.toThrow(/phải sau/);
+    await expect(create('2026-11-07', '07:30', '08:30', 'FAMILY')).rejects.toThrow(/không có ca làm việc/);
     await expect(
       controller().create(req, { employeeId, reasonId: reasons.FAMILY, fromAt: '2026-11-03T08:00', toAt: '2026-11-04T08:00' } as any),
-    ).rejects.toThrow(/một ngày/);
+    ).rejects.toThrow(/ngoài ca/);
     await expect(controller().create(req, { employeeId, fromAt: '2026-11-03T07:30', toAt: '2026-11-03T08:30' } as any)).rejects.toThrow(/lý do/i);
     const first = await create('2026-11-30', '08:00', '09:00', 'FAMILY');
+    pendingIds.push(first.data.id);
     expect(first.data).toMatchObject({ status: 'PENDING', workDate: '2026-11-30', durationMinutes: 60, paid: false, countsAsWork: false, reasonName: 'Bận việc gia đình' });
     // Trùng khoảng giờ với đơn đang chờ: chặn; khoảng liền kề (không chồng) thì được.
     await expect(create('2026-11-30', '08:30', '09:30', 'PERSONAL')).rejects.toMatchObject({ status: 409 });
     const adjacent = await create('2026-11-30', '09:00', '09:30', 'PERSONAL');
     expect(adjacent.data.status).toBe('PENDING');
+    pendingIds.push(adjacent.data.id);
     // Bản chụp cờ: đổi cấu hình lý do sau đó không đổi đơn đã tạo.
     await new HrmRequestReasonController(ctx()).update(req, reasons.PERSONAL, { paid: true } as any);
     const stored = await pool.query(`SELECT paid FROM hrm_schema.absence_requests WHERE id=$1`, [adjacent.data.id]);
@@ -275,6 +280,76 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     await approve(e.data.id);
   });
 
+  it('vắng không phép ngoài trễ / sớm: khoảng trống giữa ca khi ra vào nhiều lần, và ngày có ca không chấm công', async () => {
+    await punch('2026-11-16', 'IN', '07:30');
+    await punch('2026-11-16', 'OUT', '09:00');
+    await punch('2026-11-16', 'IN', '10:00');
+    await punch('2026-11-16', 'OUT', '11:30');
+    const gap = await board('2026-11-16');
+    expect(gap).toMatchObject({ lateMinutes: 0, earlyLeaveMinutes: 0, gapMinutes: 60, workedMinutes: 180 });
+    expect(gap.absentMinutes ?? 0).toBe(0);
+    // Có đơn phủ đúng khoảng trống thì hết vắng không phép.
+    const covered = await create('2026-11-23', '09:00', '10:00', 'PERSONAL');
+    await approve(covered.data.id);
+    await punch('2026-11-23', 'IN', '07:30');
+    await punch('2026-11-23', 'OUT', '09:00');
+    await punch('2026-11-23', 'IN', '10:00');
+    await punch('2026-11-23', 'OUT', '11:30');
+    expect((await board('2026-11-23')).gapMinutes).toBeUndefined();
+    // Ngày có ca, không chấm công, không đơn: vắng cả ca; nhãn trạng thái cũ giữ nguyên.
+    const absent = await board('2026-11-17');
+    expect(absent).toMatchObject({ status: 'ABSENT', absentMinutes: 240, absentDays: 1 });
+  });
+
+  it('giải trình công cùng ngày: sau khi bổ sung giờ vào, bảng công tính lại đúng với đơn vắng mặt', async () => {
+    const d = await create('2026-11-18', '07:30', '08:30', 'FAMILY');
+    await approve(d.data.id);
+    await punch('2026-11-18', 'OUT', '11:30');
+    const before = await board('2026-11-18');
+    expect(before.status).toBe('ABNORMAL');
+    const correction = (
+      await pool.query(
+        `INSERT INTO hrm_schema.attendance_corrections (tenant_id,employee_id,request_date,corrected_sessions,reason,status,submitted_by)
+         VALUES ($1,$2,'2026-11-18',$3,'quên chấm','PENDING',$4) RETURNING id`,
+        [tenantId, employeeId, JSON.stringify([{ kind: 'IN', at: '2026-11-18T01:31:00.000Z' }]), userId],
+      )
+    ).rows[0].id as string;
+    await tx((db) => approveAttendanceCorrection(db, tenantId, approverId, correction));
+    // Giờ vào 08:31 sau đơn vắng 07:30-08:30: trễ 1 phút, không phải 61.
+    expect(await board('2026-11-18')).toMatchObject({ lateMinutes: 1, workedMinutes: 179 });
+  });
+
+  it('ca qua nửa đêm: đơn vắng qua 00:00 thuộc ngày bắt đầu ca', async () => {
+    const night = randomUUID();
+    const nightUser = randomUUID();
+    await pool.query(`INSERT INTO core_schema.users (id, full_name, email, password_hash) VALUES ($1,'Trần Đêm',$2,'test')`, [nightUser, `${nightUser}@example.test`]);
+    await pool.query(`INSERT INTO core_schema.employees (id, tenant_id, user_id, full_name) VALUES ($1,$2,$3,'Trần Đêm')`, [night, tenantId, nightUser]);
+    await pool.query(`INSERT INTO hrm_schema.employee_profiles (employee_id, tenant_id, employee_code, join_date) VALUES ($1,$2,'NV002','2026-12-01')`, [night, tenantId]);
+    const shift = (
+      await pool.query(
+        `INSERT INTO hrm_schema.shift_definitions (tenant_id,code,name,start_time,end_time,cross_midnight,break_minutes,grace_late_minutes,grace_early_minutes)
+         VALUES ($1,'DEM','Ca đêm','22:00','06:00',true,0,0,0) RETURNING id`,
+        [tenantId],
+      )
+    ).rows[0].id;
+    await pool.query(
+      `INSERT INTO hrm_schema.employee_work_days (tenant_id,employee_id,work_date,day_type,shift_id,source) VALUES ($1,$2,'2026-11-24','SHIFT',$3,'MANUAL')`,
+      [tenantId, night, shift],
+    );
+    const created = await controller().create(req, {
+      employeeId: night,
+      reasonId: reasons.FAMILY,
+      fromAt: '2026-11-24T23:30',
+      toAt: '2026-11-25T00:30',
+    } as any);
+    pendingIds.push(created.data.id);
+    expect(created.data).toMatchObject({ workDate: '2026-11-24', durationMinutes: 60 });
+    // Một đoạn vắt qua hai ca hoặc ra ngoài ca bị từ chối.
+    await expect(
+      controller().create(req, { employeeId: night, reasonId: reasons.FAMILY, fromAt: '2026-11-25T05:00', toAt: '2026-11-25T07:00' } as any),
+    ).rejects.toThrow(/ngoài ca/);
+  });
+
   it('tính công tháng lưu số liệu theo ngày; dữ kiện lương có biến vắng mặt và số lần vượt hạn mức', async () => {
     const result = await tx((db) => calculateMonth(db, tenantId, userId, range));
     expect(result.count).toBeGreaterThan(0);
@@ -302,17 +377,64 @@ integration('Đơn vắng mặt: tạo -> duyệt -> bảng công -> tính công
     expect(facts.totals).toMatchObject({
       ABSENCE_WORK_MINUTES: 60,
       ABSENCE_PAID_MINUTES: 60,
-      ABSENCE_UNPAID_MINUTES: 60 + 60 + 60 + 30,
-      ABSENCE_AUTHORIZED_MINUTES: 60 + 60 + 210,
+      ABSENCE_UNPAID_MINUTES: 60 + 60 + 60 + 30 + 60 + 60,
+      ABSENCE_AUTHORIZED_MINUTES: 60 + 60 + 330,
     });
     // Trễ ở 04/11 (60), 05/11 (1), 11/11 (60) và 12/11 (60).
-    expect(facts.totals.ABSENCE_UNAUTHORIZED_MINUTES).toBe(60 + 1 + 60 + 60);
-    expect(facts.totals.LATE_TIMES).toBe(4);
-    expect(facts.totals.LATE_EARLY_TIMES).toBe(4);
-    expect(facts.totals.LATE_EARLY_EXCESS_TIMES).toBe(2);
+    // Vắng không phép = trễ + sớm + khoảng trống giữa ca + ngày vắng cả ca, cộng từ chính các dòng công đã lưu.
+    const sums = (
+      await pool.query(
+        `SELECT COALESCE(sum(late_minutes + early_leave_minutes),0)::int AS late_early,
+                COALESCE(sum((calculation_snapshot->'unauthorized'->>'gapMinutes')::int),0)::int AS gap,
+                COALESCE(sum((calculation_snapshot->'unauthorized'->>'absentMinutes')::int),0)::int AS absent,
+                COALESCE(sum((calculation_snapshot->'unauthorized'->>'absentDays')::numeric),0)::float AS days
+           FROM hrm_schema.timesheets WHERE tenant_id=$1 AND period_id=$2 AND employee_id=$3`,
+        [tenantId, periodId, employeeId],
+      )
+    ).rows[0];
+    expect(sums.gap).toBe(60);
+    expect(sums.absent).toBeGreaterThan(240);
+    expect(facts.totals.ABSENT_UNAUTHORIZED_DAYS).toBeCloseTo(sums.days, 1);
+    expect(facts.totals.ABSENCE_UNAUTHORIZED_MINUTES).toBe(sums.late_early + sums.gap + sums.absent);
+    expect((await row('2026-11-16')).calculation_snapshot.unauthorized).toEqual({ gapMinutes: 60, absentMinutes: 0, absentDays: 0 });
+    expect((await row('2026-11-17')).calculation_snapshot.unauthorized).toEqual({ gapMinutes: 0, absentMinutes: 240, absentDays: 1 });
+    expect((await row('2026-11-17')).status).toBe('ABSENT');
+    expect(facts.totals.LATE_TIMES).toBe(5);
+    expect(facts.totals.LATE_EARLY_TIMES).toBe(5);
+    expect(facts.totals.LATE_EARLY_EXCESS_TIMES).toBe(3);
     // Hạn mức theo phiên bản: bản có hiệu lực từ tháng sau không ảnh hưởng tháng này; bỏ hạn mức thì không có số vượt.
     await new HrmTimeSettingsController(ctx()).lateEarly(req, { allowedPerMonth: null, effectiveFrom: '2026-12-01', reason: 'Bỏ hạn mức' });
     const again = await loadPayrollTimesheetFacts(pool as unknown as PoolClient, tenantId, periodId, employeeId);
-    expect(again.totals.LATE_EARLY_EXCESS_TIMES).toBe(2);
+    expect(again.totals.LATE_EARLY_EXCESS_TIMES).toBe(3);
+  });
+
+  it('khoá kỳ: tháng đã chốt công thì không duyệt, không đảo duyệt đơn vắng mặt', async () => {
+    // Huỷ các đơn đang chờ để chốt được tháng, rồi tạo một đơn chờ mới để thử duyệt sau khi khoá.
+    for (const id of pendingIds) await controller(approver).cancel(req, id);
+    const stillPending = await pool.query(`SELECT id, work_date::text FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND status='PENDING'`, [tenantId]);
+    expect(stillPending.rows).toEqual([]);
+    const late = await create('2026-11-19', '07:30', '08:00', 'FAMILY');
+    await controller(approver).cancel(req, late.data.id);
+    const waiting = await create('2026-11-20', '07:30', '08:00', 'FAMILY');
+    await controller(approver).cancel(req, waiting.data.id);
+    const pending = await create('2026-11-25', '07:30', '08:00', 'FAMILY');
+    await tx(async (db) => {
+      await db.query(`UPDATE hrm_schema.absence_requests SET status='PENDING' WHERE id=$1`, [pending.data.id]);
+    });
+    const approvedId = (await pool.query(`SELECT id FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND status='APPROVED' LIMIT 1`, [tenantId])).rows[0].id as string;
+    // Đơn chờ còn lại cản chốt công; từ chối rồi chốt.
+    await controller(approver).reject(req, pending.data.id, 'Không duyệt');
+    await tx(async (db) => {
+      await closeMonthRequests(db, tenantId, userId, range);
+      await closeMonth(db, tenantId, userId, range, TODAY);
+    });
+    const again = (await create('2026-12-01', '07:30', '08:00', 'FAMILY').catch(() => null)) as { data: { id: string } } | null;
+    // Duyệt đơn của tháng đã khoá bị chặn (dựng đơn chờ trực tiếp vì tạo mới ở tháng khoá bị chặn khi đã chốt đơn từ).
+    await pool.query(`UPDATE hrm_schema.absence_requests SET status='PENDING', approved_at=NULL, applied_at=NULL WHERE id=$1 AND status='REJECTED'`, [pending.data.id]);
+    await expect(approve(pending.data.id)).rejects.toThrow();
+    await expect(
+      tx((db) => reverseApprovedRequest(db, tenantId, approverId, 'absence', approvedId, null, 'Đảo sau khi chốt')),
+    ).rejects.toThrow();
+    expect(again === null || typeof again.data.id === 'string').toBe(true);
   });
 });

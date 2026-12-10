@@ -19,6 +19,7 @@ import {
   boardStatusCellClass,
   boardStatusLabel,
   dayKindLabel,
+  dayUnauthorizedMinutes,
   formatUnits,
   leaveDescription,
   REMOTE_ON_HALF_SYMBOL,
@@ -304,7 +305,7 @@ export function BoardDayContent({
           testId="kpi-early"
         />
       </div>
-      {day.absence || day.lateMinutes + day.earlyLeaveMinutes > 0 ? (
+      {day.absence || dayUnauthorizedMinutes(day) > 0 ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="day-absence">
           <Kpi
             label="Vắng có phép"
@@ -329,9 +330,9 @@ export function BoardDayContent({
           />
           <Kpi
             label="Vắng không phép"
-            value={String(day.lateMinutes + day.earlyLeaveMinutes)}
+            value={String(dayUnauthorizedMinutes(day))}
             unit="phút"
-            tone={day.lateMinutes + day.earlyLeaveMinutes > 0 ? 'bad' : 'muted'}
+            tone={dayUnauthorizedMinutes(day) > 0 ? 'bad' : 'muted'}
             testId="kpi-unauthorized"
           />
         </div>
