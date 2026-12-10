@@ -178,6 +178,16 @@ services:
       # Xem trước tệp Office đời cũ (.doc, .xls, .ppt...) bằng cách chuyển sang PDF ở service `office-preview` (docs/office-preview.md).
       # Đặt OFFICE_PREVIEW_URL rỗng trên Coolify để TẮT (tệp vẫn tải về như cũ); không đặt thì dùng service nội bộ dưới đây.
       OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
+      # Địa chỉ web người dùng mở; dùng cho liên kết đặt lại mật khẩu và liên kết trong thư (thiếu thì liên kết trỏ về localhost).
+      WEB_APP_URL: ${WEB_APP_URL:-https://erp.svndts.com}
+      # Thư hệ thống qua SMTP (docs/smtp.md). Thiếu SMTP_HOST hoặc SMTP_FROM là tắt; kiểm bằng nút gửi thư thử ở cổng quản trị,
+      # mục Thư điện tử. SMTP_SECURE trống thì tự chọn theo cổng (465: TLS ngay; còn lại: STARTTLS bắt buộc).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     depends_on:
       migrator:
         condition: service_completed_successfully

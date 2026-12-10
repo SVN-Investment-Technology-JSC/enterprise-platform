@@ -266,6 +266,9 @@
     },
     {
       "path": "./apps/correspondence-web"
+    },
+    {
+      "path": "./packages/adapters/mail"
     }
   ]
 }

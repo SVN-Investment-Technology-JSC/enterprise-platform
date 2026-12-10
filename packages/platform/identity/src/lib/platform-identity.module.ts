@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { SmtpMailer } from '@enterprise-platform/adapter-mail';
 import { TenantDeletionService } from '@enterprise-platform/platform-tenancy/deletion';
 import { TenantDeletionController } from './tenant-deletion.controller.js';
 import { PlatformAccessController } from './platform-access.controller.js';
 import { PlatformIdentityController } from './platform-identity.controller.js';
+import { PlatformMailController } from './platform-mail.controller.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
 import { TenantLimitsController } from './tenant-limits.controller.js';
 import { TenantLimitsService } from './tenant-limits.js';
@@ -33,6 +35,7 @@ function platformPool(name: string, max: number) {
     TenantDeletionController,
     TenantLimitsController,
     TenantLimitsAdminController,
+    PlatformMailController,
     DesktopDevicesController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
@@ -97,6 +100,10 @@ function platformPool(name: string, max: number) {
     inject: [TenantLimitsService, TenantUsageService],
     useFactory: (limits: TenantLimitsService, usage: TenantUsageService) =>
       new UsageOverviewService(platformPool('usage-overview-api', 2), limits, usage),
+  }, {
+    // Thư hệ thống qua SMTP, cấu hình bằng biến SMTP_* (docs/smtp.md); chưa cấu hình thì chỗ gửi thư báo lỗi rõ ràng.
+    provide: SmtpMailer,
+    useFactory: () => new SmtpMailer(),
   }],
   exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService, TenantLimitGate],
 })
