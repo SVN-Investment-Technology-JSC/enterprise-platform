@@ -18,6 +18,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -215,6 +216,34 @@ export class ChatController {
   async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
     const principal = await this.writer(request);
     return this.chat.send(principal, id, body);
+  }
+
+  /** Bản đồ dùng cho thẻ vị trí: `google` (ảnh qua máy chủ) hoặc `osm`. */
+  @Get('map-config')
+  @Header('Cache-Control', 'private, max-age=300')
+  async mapConfig(@Req() request: Request) {
+    await this.access.principal(request);
+    return this.chat.mapConfig();
+  }
+
+  /** Ảnh bản đồ kiểu Google quanh một toạ độ (xem trước khi gửi vị trí). */
+  @Get('static-map')
+  async staticMap(@Req() request: Request, @Res() response: Response, @Query() query: Record<string, string>) {
+    const image = await this.chat.staticMapAt(await this.access.principal(request), query ?? {});
+    response.set({ 'Content-Type': image.contentType, 'Cache-Control': 'private, max-age=3600' }).send(Buffer.from(image.body));
+  }
+
+  /** Ảnh bản đồ của một tin vị trí (kèm hành trình nếu chia sẻ trực tiếp). `v` trong địa chỉ là dấu thời gian cập nhật để trình duyệt tải lại khi vị trí đổi. */
+  @Get('conversations/:id/messages/:messageId/map')
+  async messageMap(
+    @Req() request: Request,
+    @Res() response: Response,
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Query() query: Record<string, string>,
+  ) {
+    const image = await this.chat.staticMapOfMessage(await this.access.principal(request), id, messageId, query ?? {});
+    response.set({ 'Content-Type': image.contentType, 'Cache-Control': 'private, max-age=60' }).send(Buffer.from(image.body));
   }
 
   /** Người gửi báo vị trí mới khi đang chia sẻ trực tiếp. */

@@ -4,6 +4,7 @@ import { CHAT_LOCATION_LABEL_MAX, CHAT_LOCATION_LIVE_MINUTES, type SendChatLocat
 import { Loader2, MapPin, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { LocationMap } from './location-map';
+import { pointMapUrl } from './map-provider';
 import { coordinatesText } from './location-model';
 import styles from './location.module.scss';
 
@@ -122,7 +123,7 @@ export function LocationDialog({
 
         {state.kind === 'ready' ? (
           <>
-            <LocationMap marker={state.fix} width={mapWidth} height={260} zoom={17} label="Vị trí hiện tại của bạn" />
+            <LocationMap marker={state.fix} width={mapWidth} height={260} zoom={17} label="Vị trí hiện tại của bạn" googleSrc={pointMapUrl(state.fix.lat, state.fix.lng, 17, mapWidth, 260)} />
             <p className={styles.muted}>
               <MapPin aria-hidden="true" className={styles.inlineIcon} /> {coordinatesText(state.fix)}
               {state.fix.accuracy ? ` · sai số khoảng ${Math.round(state.fix.accuracy)} m` : ''}

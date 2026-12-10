@@ -1,7 +1,8 @@
 'use client';
 
 import { MapPin } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useMapProvider } from './map-provider';
 import { fitView, MAP_ATTRIBUTION, tilesFor, toPixel, TILE_SIZE, type LatLng } from './location-model';
 import styles from './location.module.scss';
 
@@ -21,6 +22,7 @@ export function LocationMap({
   height,
   zoom,
   label,
+  googleSrc,
 }: {
   readonly marker: LatLng;
   readonly track?: readonly LatLng[];
@@ -29,7 +31,14 @@ export function LocationMap({
   /** Cố định mức phóng (vắng thì tự vừa các điểm). */
   readonly zoom?: number;
   readonly label?: string;
+  /**
+   * Địa chỉ ảnh bản đồ kiểu Google (lấy qua máy chủ ERP, khoá nằm ở máy chủ). Khi máy chủ có cấu hình Google thì dùng ảnh này; không thì (hoặc ảnh lỗi) tự vẽ
+   * bằng ô OpenStreetMap như cũ.
+   */
+  readonly googleSrc?: string;
 }) {
+  const provider = useMapProvider();
+  const [googleFailed, setGoogleFailed] = useState(false);
   const view = useMemo(() => {
     const fitted = fitView([marker, ...track], width, height, { single: zoom ?? 16 });
     return zoom && track.length === 0 ? { ...fitted, zoom } : fitted;
@@ -38,6 +47,18 @@ export function LocationMap({
   const pin = toPixel(marker, view);
   const path = useMemo(() => track.map((point) => toPixel(point, view)).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '), [track, view]);
   const start = track.length > 1 ? toPixel(track[0]!, view) : null;
+
+  if (googleSrc && provider === undefined) {
+    // Chờ máy chủ cho biết dùng bản đồ nào (tránh nháy OpenStreetMap rồi đổi sang Google).
+    return <div className={styles.map} style={{ width, height }} role="img" aria-label={label ?? 'Bản đồ vị trí'} aria-busy="true" />;
+  }
+  if (googleSrc && provider === 'google' && !googleFailed) {
+    return (
+      <div className={styles.map} style={{ width, height }} role="img" aria-label={label ?? 'Bản đồ vị trí'}>
+        <img src={googleSrc} alt="" width={width} height={height} draggable={false} className={styles.googleImage} onError={() => setGoogleFailed(true)} />
+      </div>
+    );
+  }
 
   return (
     <div className={styles.map} style={{ width, height }} role="img" aria-label={label ?? 'Bản đồ vị trí'}>

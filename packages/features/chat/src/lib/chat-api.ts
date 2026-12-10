@@ -96,6 +96,8 @@ export const chatApi = {
   messages: (id: string, before?: string) =>
     request<ChatMessagePage>(`${conversation(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   send: (id: string, body: SendChatMessageRequest) => request<SendChatMessageResponse>(`${conversation(id)}/messages`, json('POST', body)),
+  /** Bản đồ dùng cho thẻ vị trí: `google` (ảnh kiểu Google Maps lấy qua máy chủ) hoặc `osm` (client tự vẽ ô OpenStreetMap). */
+  mapConfig: () => request<{ provider: 'google' | 'osm' }>(`${CHAT_API_ROOT}/map-config`),
   /** Chia sẻ vị trí trực tiếp: người gửi báo vị trí mới (máy chủ bỏ qua lần đến dưới 5 giây). `live: false` = đã hết hạn hoặc đã dừng. */
   updateLocation: (conversationId: string, messageId: string, body: UpdateChatLocationRequest) =>
     request<{ live: boolean }>(`${conversation(conversationId)}/messages/${encodeURIComponent(messageId)}/location`, json('POST', body)),

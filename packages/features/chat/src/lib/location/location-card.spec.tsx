@@ -2,6 +2,7 @@
 import type { ChatLocationMeta, ChatMessageView } from '@enterprise-platform/contracts-chat';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LocationCard } from './location-card';
+import { resetMapProviderForTest } from './map-provider';
 
 jest.mock('./location.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 const mockStop = jest.fn();
@@ -51,13 +52,14 @@ const message = (loc: ChatLocationMeta): ChatMessageView => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetMapProviderForTest();
   mockManager.isSharing.mockReturnValue(false);
   mockTrail.mockResolvedValue({ points: [], location: location() });
 });
 afterEach(cleanup);
 
 describe('LocationCard: thẻ vị trí trong tin', () => {
-  it('vị trí tĩnh của người khác: bản đồ, mô tả, toạ độ, Mở bản đồ + Chỉ đường; không có Hành trình / Dừng', () => {
+  it('vị trí tĩnh của người khác: bản đồ, mô tả, toạ độ, Mở bản đồ + Chỉ đường; không có Hành trình / Dừng', async () => {
     render(<LocationCard message={message(location())} mine={false} />);
     expect(screen.getByText('Văn phòng Hà Nội')).toBeTruthy();
     expect(screen.getByText('Vị trí đã gửi')).toBeTruthy();
@@ -66,8 +68,8 @@ describe('LocationCard: thẻ vị trí trong tin', () => {
     expect(screen.getByRole('link', { name: /Chỉ đường/ }).getAttribute('href')).toContain('destination=21.028500,105.854200');
     expect(screen.queryByRole('button', { name: /Hành trình/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Dừng chia sẻ/ })).toBeNull();
-    expect(document.querySelectorAll('img').length).toBeGreaterThan(0);
-    expect(document.querySelector('img')?.getAttribute('src')).toContain('https://tile.openstreetmap.org/');
+    // Máy chủ chưa cấu hình Google (mapConfig lỗi/không có) thì tự vẽ ô OpenStreetMap.
+    await waitFor(() => expect(document.querySelector('img')?.getAttribute('src')).toContain('https://tile.openstreetmap.org/'));
   });
 
   it('tin của mình: không có "Chỉ đường" tới chính mình', () => {

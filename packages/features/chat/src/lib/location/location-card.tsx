@@ -5,6 +5,7 @@ import { ExternalLink, Navigation, Route, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { chatApi } from '../chat-api';
 import { LocationMap } from './location-map';
+import { messageMapUrl } from './map-provider';
 import { LocationTrailDialog } from './location-trail-dialog';
 import { coordinatesText, directionsLink, formatDistance, googleMapsLink, locationStatus } from './location-model';
 import { liveLocation, useIsSharing } from './live-location';
@@ -39,7 +40,13 @@ export function LocationCard({ message, mine }: { readonly message: ChatMessageV
 
   return (
     <div className={styles.card}>
-      <LocationMap marker={point} width={CARD_WIDTH} height={CARD_HEIGHT} label={location.label ?? 'Vị trí đã chia sẻ'} />
+      <LocationMap
+        marker={point}
+        width={CARD_WIDTH}
+        height={CARD_HEIGHT}
+        label={location.label ?? 'Vị trí đã chia sẻ'}
+        googleSrc={messageMapUrl(message.conversationId, message.id, CARD_WIDTH, CARD_HEIGHT, location.updatedAt)}
+      />
       <div className={styles.cardBody}>
         <strong className={styles.cardTitle}>{location.label ?? (location.liveUntil ? 'Vị trí trực tiếp' : 'Vị trí đã chia sẻ')}</strong>
         <span className={isLive ? `${styles.status} ${styles.statusLive}` : styles.status}>{locationStatus(location, now)}</span>

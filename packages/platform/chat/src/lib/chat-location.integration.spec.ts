@@ -196,4 +196,39 @@ integration('Chia sẻ vị trí trong chat (PostgreSQL)', () => {
     expect(recalled?.location).toBeUndefined();
     await rejects(chat.locationTrail(binh, direct.id, sent.message.id), 404);
   });
+
+  it('bản đồ Google của tin vị trí: ghim ở vị trí mới nhất kèm đường đi (trực tiếp); chỉ thành viên xem; tin tĩnh không có đường', async () => {
+    const saved = process.env['GOOGLE_MAPS_API_KEY'];
+    process.env['GOOGLE_MAPS_API_KEY'] = 'KEY-TEST';
+    try {
+      const requested: string[] = [];
+      const maps = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, storage, () => clock, undefined, undefined, (async (url: string) => {
+        requested.push(url);
+        return { ok: true, headers: { get: () => 'image/png' }, arrayBuffer: async () => new ArrayBuffer(4) } as unknown as Response;
+      }) as never);
+      const direct = await chat.openDirect(an, ids.binh);
+      const live = await chat.send(an, direct.id, { body: '', location: { lat: 10, lng: 20, liveMinutes: 15 } });
+      tick(10);
+      await chat.updateLiveLocation(an, direct.id, live.message.id, { lat: 10.001, lng: 20.001 });
+      const image = await maps.staticMapOfMessage(binh, direct.id, live.message.id, { w: 300, h: 200 });
+      expect(image.contentType).toBe('image/png');
+      const url = new URL(requested[0]!);
+      expect(url.searchParams.get('path')).toMatch(/^color:0x2563ebff\|weight:5\|enc:/);
+      expect(url.searchParams.getAll('markers').at(-1)).toBe('color:red|10.001000,20.001000');
+      expect(url.searchParams.get('key')).toBe('KEY-TEST');
+
+      const fixed = await chat.send(an, direct.id, { body: '', location: { lat: 5, lng: 6 } });
+      await maps.staticMapOfMessage(an, direct.id, fixed.message.id, {});
+      const fixedUrl = new URL(requested[1]!);
+      expect(fixedUrl.searchParams.get('path')).toBeNull();
+      expect(fixedUrl.searchParams.get('center')).toBe('5.000000,6.000000');
+
+      await rejects(maps.staticMapOfMessage(chi, direct.id, live.message.id, {}), 404);
+      const text = await chat.send(an, direct.id, { body: 'xin chào' });
+      await rejects(maps.staticMapOfMessage(an, direct.id, text.message.id, {}), 404);
+    } finally {
+      if (saved === undefined) delete process.env['GOOGLE_MAPS_API_KEY'];
+      else process.env['GOOGLE_MAPS_API_KEY'] = saved;
+    }
+  });
 });

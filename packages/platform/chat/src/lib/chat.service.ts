@@ -76,6 +76,14 @@ import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import * as store from './chat.store.js';
 import {
+  buildStaticMapUrl,
+  clampMapSize,
+  clampScale,
+  clampZoom,
+  mapProviderOf,
+  type MapProvider,
+} from './chat-static-map.js';
+import {
   appendPoint,
   applyLocationUpdate,
   buildStoredLocation,
@@ -235,7 +243,18 @@ function storageSafe(name: string): string {
  * Chat nội bộ của core: mọi người dùng doanh nghiệp đều dùng được, không cần bật phân hệ nào. Mọi thay đổi ghi
  * tín hiệu vào outbox cùng giao dịch (`core.chat.changed`, chỉ mang id); realtime-api chuyển tới trình duyệt.
  */
+/** Ảnh bản đồ trả cho client. */
+export interface StaticMapImage {
+  readonly body: Uint8Array;
+  readonly contentType: string;
+}
+
+const STATIC_MAP_MAX_BYTES = 2 * 1024 * 1024;
+const MAP_LIMIT_PER_MINUTE = 120;
+
 export class ChatService {
+  private readonly mapWindows = new Map<string, { start: number; count: number }>();
+
   /** Id cuộc chung toàn công ty theo tenant (khỏi ghi DB ở mỗi lần tải danh sách). */
   private readonly companyIds = new Map<string, string>();
   /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
@@ -256,6 +275,8 @@ export class ChatService {
     private readonly newId: () => string = randomUUID,
     /** Chuyển .doc/.xls/.ppt… sang PDF để xem trước; vắng hoặc tắt (không đặt OFFICE_PREVIEW_URL) thì tệp chỉ tải về. */
     private readonly officePreview?: OfficePreviewConverter,
+    /** Gọi Google Static Maps (thay được khi thử nghiệm). */
+    private readonly staticMapFetch: (url: string, init: { signal: AbortSignal }) => Promise<Response> = (url, init) => fetch(url, init),
   ) {}
 
   /* ----------------------------- Cuộc trò chuyện ----------------------------- */
@@ -1202,6 +1223,71 @@ export class ChatService {
    * Quyền vào một cuộc trò chuyện: cuộc chung toàn công ty là của mọi người; 1-1 và nhóm phải đang là thành viên.
    * Người ngoài nhận "không tìm thấy" để không lộ cuộc trò chuyện có tồn tại.
    */
+  /* ---------------------------- Bản đồ kiểu Google ---------------------------- */
+
+  /** Client hỏi dùng bản đồ nào: `google` khi đã đặt `GOOGLE_MAPS_API_KEY` (ảnh lấy qua máy chủ), không thì `osm` (client tự vẽ ô OpenStreetMap). */
+  mapConfig(): { readonly provider: MapProvider } {
+    return { provider: mapProviderOf(process.env) };
+  }
+
+  /** Ảnh bản đồ quanh một toạ độ (xem trước ở hộp chia sẻ vị trí trước khi gửi). */
+  async staticMapAt(principal: TenantUserPrincipal, query: { lat?: unknown; lng?: unknown; zoom?: unknown; w?: unknown; h?: unknown; scale?: unknown }): Promise<StaticMapImage> {
+    const { lat, lng } = cleanCoordinates(Number(query.lat), Number(query.lng));
+    const size = clampMapSize(query.w, query.h);
+    return this.fetchStaticMap(principal, { ...size, scale: clampScale(query.scale), marker: { lat, lng }, zoom: clampZoom(query.zoom, 17) });
+  }
+
+  /** Ảnh bản đồ của một tin vị trí: ghim ở vị trí mới nhất, kèm đường đã đi nếu là chia sẻ trực tiếp. Thành viên của cuộc mới xem được. */
+  async staticMapOfMessage(
+    principal: TenantUserPrincipal,
+    conversationId: string,
+    messageId: string,
+    query: { w?: unknown; h?: unknown; scale?: unknown },
+  ): Promise<StaticMapImage> {
+    const cid = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const mid = uuid(messageId, 'Mã tin nhắn');
+    const loaded = await this.databases.transaction(principal.tenantId, async (db) => {
+      await this.requireAccess(db, principal, cid, false);
+      const message = await lockLocationMessage(db, mid);
+      if (!message || message.conversationId !== cid || !message.stored || message.isDeleted) throw new NotFoundException('Không tìm thấy tin chia sẻ vị trí.');
+      return { stored: message.stored, points: message.stored.liveUntil ? await listPoints(db, mid) : [] };
+    });
+    const size = clampMapSize(query.w, query.h);
+    return this.fetchStaticMap(principal, { ...size, scale: clampScale(query.scale), marker: { lat: loaded.stored.lat, lng: loaded.stored.lng }, path: loaded.points });
+  }
+
+  private async fetchStaticMap(principal: TenantUserPrincipal, request: Parameters<typeof buildStaticMapUrl>[0]): Promise<StaticMapImage> {
+    const key = process.env['GOOGLE_MAPS_API_KEY']?.trim();
+    if (!key) throw new NotFoundException('Chưa cấu hình bản đồ Google.');
+    this.throttleMap(principal.tenantId, principal.userId);
+    let response: Response;
+    try {
+      response = await this.staticMapFetch(buildStaticMapUrl(request, key), { signal: AbortSignal.timeout(8_000) });
+    } catch {
+      // Không ghi lỗi gốc: địa chỉ yêu cầu chứa khoá.
+      throw new ServiceUnavailableException('Chưa tải được bản đồ, vui lòng thử lại.');
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!response.ok || !contentType.startsWith('image/')) throw new ServiceUnavailableException('Chưa tải được bản đồ, vui lòng thử lại.');
+    const body = new Uint8Array(await response.arrayBuffer());
+    if (body.byteLength > STATIC_MAP_MAX_BYTES) throw new ServiceUnavailableException('Chưa tải được bản đồ, vui lòng thử lại.');
+    return { body, contentType };
+  }
+
+  /** Tối đa 120 ảnh bản đồ mỗi phút cho một người (chống lạm dụng khoá Google). */
+  private throttleMap(tenantId: string, userId: string): void {
+    const now = this.now().getTime();
+    const key = `${tenantId}:${userId.toLowerCase()}`;
+    const current = this.mapWindows.get(key);
+    if (!current || now - current.start >= 60_000) {
+      if (this.mapWindows.size >= 5_000) this.mapWindows.clear();
+      this.mapWindows.set(key, { start: now, count: 1 });
+      return;
+    }
+    current.count += 1;
+    if (current.count > MAP_LIMIT_PER_MINUTE) throw new HttpException('Bạn xem bản đồ quá nhanh. Vui lòng chờ một chút.', HttpStatus.TOO_MANY_REQUESTS);
+  }
+
   /* ------------------------ Vị trí / hành trình trực tiếp ------------------------ */
 
   /**

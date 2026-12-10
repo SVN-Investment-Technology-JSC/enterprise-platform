@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { chatApi } from '../chat-api';
 import { useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { LocationMap } from './location-map';
+import { messageMapUrl } from './map-provider';
 import { coordinatesText, formatDistance, formatDuration, googleMapsLink, locationStatus, simplify } from './location-model';
 import styles from './location.module.scss';
 
@@ -90,7 +91,12 @@ export function LocationTrailDialog({
             <X aria-hidden="true" />
           </button>
         </div>
-        <LocationMap marker={{ lat: location.lat, lng: location.lng }} track={track} width={mapWidth} height={TRAIL_HEIGHT} label="Hành trình đã đi" />
+        <LocationMap marker={{ lat: location.lat, lng: location.lng }} track={track}
+          width={mapWidth}
+          height={TRAIL_HEIGHT}
+          label="Hành trình đã đi"
+          googleSrc={messageMapUrl(conversationId, messageId, mapWidth, TRAIL_HEIGHT, `${location.updatedAt}.${points.length}`)}
+        />
         {loading ? <p className={styles.muted}>Đang tải hành trình…</p> : null}
         {error ? (
           <p role="alert" className={styles.error}>
