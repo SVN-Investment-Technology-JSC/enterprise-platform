@@ -379,6 +379,35 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
       'crm.order.write',
       'crm.contract.write',
       'crm.report.read',
+      // Báo cáo công nợ và lợi nhuận cần quyền riêng; gói quản lý vẫn xem đủ như trước.
+      'crm.receivable.read',
+    ],
+  },
+  {
+    id: 'crm-view',
+    label: 'Chỉ xem (không giá vốn, công nợ)',
+    moduleName: 'Kinh doanh',
+    actionKeys: ['crm.read'],
+  },
+  {
+    id: 'crm-receivable',
+    label: 'Kế toán công nợ',
+    moduleName: 'Kinh doanh',
+    // `crm.read.all` vì công nợ lọc theo phạm vi chủ phụ trách khách: kế toán công nợ cần thấy khách của mọi nhân viên.
+    actionKeys: ['crm.read.all', 'crm.receivable.read', 'crm.receivable.write', 'crm.receivable.adjustment.approve', 'crm.report.read'],
+  },
+  {
+    id: 'crm-director',
+    label: 'Giám đốc kinh doanh',
+    moduleName: 'Kinh doanh',
+    actionKeys: [
+      'crm.read.all',
+      'crm.quote.approve',
+      'crm.quote.cost.read',
+      'crm.order.credit.approve',
+      'crm.customer.credit.write',
+      'crm.receivable.read',
+      'crm.report.read',
     ],
   },
   {

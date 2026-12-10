@@ -32,8 +32,9 @@ integration('Bán hàng: dashboard Tổng quan (PostgreSQL)', () => {
     displayName: 'Người dùng',
     ...extra,
   });
-  const nv1 = actor(NV1);
-  const ql = actor(QL, { canManage: true, canReadAll: true, canApproveQuote: true });
+  // Có giá vốn và công nợ để kiểm các con số; che dữ liệu khi thiếu quyền kiểm riêng ở sales-dashboard.service.spec.
+  const nv1 = actor(NV1, { canViewQuoteCost: true, canReadReceivable: true });
+  const ql = actor(QL, { canManage: true, canReadAll: true, canApproveQuote: true, canViewQuoteCost: true, canReadReceivable: true });
   const sql = (text: string, values: unknown[] = []) => handle.pool.query(text, values);
   const ids = new Map<string, string>();
   /** Thời điểm `hh:00` giờ Việt Nam của ngày `date`. */
@@ -187,7 +188,7 @@ integration('Bán hàng: dashboard Tổng quan (PostgreSQL)', () => {
     const { kpis } = dashboard;
     expect(kpis.revenue).toEqual({ value: 1_500_000, previous: 400_000, changePercent: 275 });
     expect(kpis.profit).toEqual({ value: 600_000, previous: 200_000, changePercent: 200 });
-    expect(kpis.marginPercent.value).toBe(40);
+    expect(kpis.marginPercent?.value).toBe(40);
     expect(kpis.newOrders).toEqual({ value: 1, previous: 1, changePercent: 0 });
     expect(kpis.winRate).toMatchObject({ value: 50, won: 1, lost: 1 });
     expect(kpis.pipeline).toEqual({ count: 1, value: 10_000_000, weightedValue: 5_000_000 });
@@ -221,7 +222,7 @@ integration('Bán hàng: dashboard Tổng quan (PostgreSQL)', () => {
     expect(dashboard.scope).toBe('all');
     const { kpis } = dashboard;
     expect(kpis.revenue.value).toBe(3_500_000);
-    expect(kpis.profit.value).toBe(1_100_000);
+    expect(kpis.profit?.value).toBe(1_100_000);
     // Đơn tạo 23:30 ngày 31/3 giờ Việt Nam vẫn tính vào tháng 3.
     expect(kpis.newOrders.value).toBe(3);
     expect(kpis.winRate).toMatchObject({ value: 66.67, won: 2, lost: 1 });
@@ -252,7 +253,7 @@ integration('Bán hàng: dashboard Tổng quan (PostgreSQL)', () => {
     const [mine, all] = await Promise.all([service.dashboard(nv1, { period: 'year' }), service.dashboard(ql, { period: 'year' })]);
     expect(mine.kpis.revenue.value).toBeLessThanOrEqual(all.kpis.revenue.value);
     expect(mine.kpis.pipeline.value).toBeLessThanOrEqual(all.kpis.pipeline.value);
-    expect(mine.kpis.receivables.balance).toBeLessThanOrEqual(all.kpis.receivables.balance);
+    expect(mine.kpis.receivables!.balance).toBeLessThanOrEqual(all.kpis.receivables!.balance);
     expect(mine.kpis.pendingQuotes.count).toBeLessThanOrEqual(all.kpis.pendingQuotes.count);
   });
 

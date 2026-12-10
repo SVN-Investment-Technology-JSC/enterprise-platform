@@ -14,6 +14,9 @@ const actor = (extra: Partial<CrmActor> = {}): CrmActor => ({
   userId: 'nv-1',
   displayName: 'Nhân viên',
   canReadReport: true,
+  // Mặc định có quyền xem giá vốn và công nợ; test che dữ liệu đặt về false.
+  canViewQuoteCost: true,
+  canReadReceivable: true,
   ...extra,
 });
 
@@ -101,5 +104,33 @@ describe('SalesReportService', () => {
     const report = await service.receivables(actor(), {});
     expect(report.totals).toEqual({ revenue: 1_500, collected: 400, adjusted: -100, balance: 1_000, uncollectedRevenue: 1_100, overdueAmount: 100 });
     expect(report.asOf).toBe('2026-10-28');
+  });
+
+  describe('quyền xem báo cáo không gồm giá vốn và công nợ', () => {
+    it('người xem báo cáo nhưng không có quyền xem giá vốn: có doanh thu, không có giá vốn, lợi nhuận, biên (cả dòng và tổng)', async () => {
+      const service = new SalesReportService(fakeStore(), scopes, settings, NOW);
+      const report = await service.sales(actor({ canViewQuoteCost: false }), { groupBy: 'owner' });
+      expect(report.totals.revenue).toBe(2_000_000);
+      expect(report.totals).not.toHaveProperty('costAmount');
+      expect(report.totals).not.toHaveProperty('profit');
+      expect(report.totals).not.toHaveProperty('marginPercent');
+      expect(report.rows[0]).not.toHaveProperty('profit');
+      expect(report.rows[0]).toMatchObject({ revenue: 2_000_000 });
+    });
+
+    it('có quyền xem giá vốn (kể cả qua lập báo giá hoặc quản lý) vẫn thấy đủ', async () => {
+      const service = new SalesReportService(fakeStore(), scopes, settings, NOW);
+      for (const extra of [{ canViewQuoteCost: true }, { canViewQuoteCost: false, canWriteQuote: true }, { canViewQuoteCost: false, canManage: true }]) {
+        const report = await service.sales(actor(extra), { groupBy: 'owner' });
+        expect(report.totals.profit).toBe(400_000);
+      }
+    });
+
+    it('báo cáo công nợ cần crm.receivable.read; quản trị tenant luôn xem được', async () => {
+      const service = new SalesReportService(fakeStore(), scopes, settings, NOW);
+      await expect(service.receivables(actor({ canReadReceivable: false }), {})).rejects.toMatchObject({ statusCode: 403 });
+      await expect(service.receivables(actor({ canReadReceivable: false, isTenantAdmin: true }), {})).resolves.toBeDefined();
+      await expect(service.receivables(actor(), {})).resolves.toBeDefined();
+    });
   });
 });

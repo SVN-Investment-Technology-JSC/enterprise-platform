@@ -159,6 +159,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0040-chat-call-record-permission', path: 'tenant/core/0040-chat-call-record-permission.sql' },
   // Cấp sẵn quyền xem giá vốn Kho cho người đang vào được Kho trước khi API bắt đầu che giá.
   { version: '0041-inventory-cost-read-grant', path: 'tenant/core/0041-inventory-cost-read-grant.sql' },
+  // Cấp sẵn quyền xem giá vốn và công nợ CRM cho người lập đơn / xem báo cáo trước khi API bắt đầu che.
+  { version: '0042-crm-cost-receivable-grant', path: 'tenant/core/0042-crm-cost-receivable-grant.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
