@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { WorkMessageAttachments, isOfficeDocument, workDocumentHref } from './work-attachments';
+import { singleImageBox, SINGLE_IMAGE_MAX_HEIGHT, SINGLE_IMAGE_MAX_WIDTH } from './attachments';
 import { workAttachmentInfo, workAttachmentUrl } from './work-chat-attachments';
 
 jest.mock('./work-chat-attachments', () => ({
@@ -28,6 +29,30 @@ describe('WorkMessageAttachments (tệp đính kèm trong chat công việc)', (
     const grids = container.querySelectorAll('[class*="images"]');
     expect(grids).toHaveLength(1);
     expect(grids[0]?.className).not.toContain('imagesSingle');
+  });
+
+  it('ảnh ĐƠN hiện trọn theo tỉ lệ thật (không cắt): khung đổi theo kích thước ảnh sau khi tải; nhiều ảnh vẫn là lưới ô cắt gọn', async () => {
+    info.mockImplementation(async (id: string) => image(id));
+    const { container } = render(<WorkMessageAttachments documentIds={['wide']} />);
+    const img = (await waitFor(() => {
+      const found = container.querySelector('img');
+      if (!found) throw new Error('chưa có ảnh');
+      return found;
+    })) as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { value: 1200 });
+    Object.defineProperty(img, 'naturalHeight', { value: 400 });
+    fireEvent.load(img);
+    const box = container.querySelector('[class*="imageThumbFull"]') as HTMLElement;
+    expect(box).not.toBeNull();
+    expect(box.style.width).toBe(`${SINGLE_IMAGE_MAX_WIDTH}px`);
+    expect(box.style.aspectRatio).toBe('3');
+  });
+
+  it('khung ảnh đơn: ảnh ngang rộng tối đa, ảnh dọc cao tối đa (bề ngang co lại), tỉ lệ lạ bị kẹp', () => {
+    expect(singleImageBox(2)).toEqual({ width: SINGLE_IMAGE_MAX_WIDTH, aspectRatio: '2' });
+    expect(singleImageBox(0.5)).toEqual({ width: Math.round(SINGLE_IMAGE_MAX_HEIGHT * 0.5), aspectRatio: '0.5' });
+    expect(singleImageBox(0.01).aspectRatio).toBe('0.2');
+    expect(singleImageBox(Number.NaN).aspectRatio).toBe(`${4 / 3}`);
   });
 
   it('một ảnh hiện lớn (imagesSingle); ảnh lẫn tệp: ảnh trong lưới, tệp thành thẻ riêng', async () => {

@@ -13,6 +13,7 @@ import {
   type ReactNode,
   type RefCallback,
   type RefObject,
+  type SyntheticEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
@@ -99,12 +100,43 @@ export function useInView<T extends Element>(): [RefCallback<T>, boolean] {
   return [setNode, seen];
 }
 
-function ImageThumb({ attachment, onOpen }: { attachment: ChatAttachmentView; onOpen: (url: string) => void }) {
+/** Khung ảnh ĐƠN lớn nhất trong tin (px): ảnh hiện trọn, theo đúng tỉ lệ thật, không cắt (như Zalo). */
+export const SINGLE_IMAGE_MAX_WIDTH = 320;
+export const SINGLE_IMAGE_MAX_HEIGHT = 420;
+/** Tỉ lệ rộng/cao của ảnh đã tải (theo id tệp), để vẽ lại luồng tin không bị nhảy khung. */
+const imageRatios = new Map<string, number>();
+
+/** Kích thước khung cho ảnh đơn theo tỉ lệ thật: vừa trong {@link SINGLE_IMAGE_MAX_WIDTH} x {@link SINGLE_IMAGE_MAX_HEIGHT}. */
+export function singleImageBox(ratio: number): { readonly width: number; readonly aspectRatio: string } {
+  const safe = Number.isFinite(ratio) && ratio > 0 ? Math.min(Math.max(ratio, 0.2), 5) : 4 / 3;
+  const width = Math.round(Math.min(SINGLE_IMAGE_MAX_WIDTH, SINGLE_IMAGE_MAX_HEIGHT * safe));
+  return { width, aspectRatio: `${safe}` };
+}
+
+/**
+ * Ảnh đơn hiện TRỌN (không cắt) theo tỉ lệ thật; nhiều ảnh thì xếp lưới ô vuông vức như cũ. Tỉ lệ đo khi ảnh tải xong và nhớ theo id tệp.
+ * Dùng chung cho chat và trao đổi công việc.
+ */
+export function useFittedImage(id: string, single: boolean) {
+  const [ratio, setRatio] = useState<number | undefined>(() => imageRatios.get(id));
+  const onLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = event.currentTarget;
+    if (!naturalWidth || !naturalHeight) return;
+    const next = naturalWidth / naturalHeight;
+    imageRatios.set(id, next);
+    setRatio(next);
+  };
+  if (!single) return { className: styles.imageThumb, style: undefined, onLoad: undefined };
+  return { className: `${styles.imageThumb} ${styles.imageThumbFull}`, style: singleImageBox(ratio ?? 4 / 3), onLoad };
+}
+
+function ImageThumb({ attachment, onOpen, single }: { attachment: ChatAttachmentView; onOpen: (url: string) => void; single: boolean }) {
   const [ref, inView] = useInView<HTMLButtonElement>();
   const url = useAttachmentUrl(attachment.id, inView);
+  const fit = useFittedImage(attachment.id, single);
   return (
-    <button ref={ref} type="button" className={styles.imageThumb} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${attachment.fileName}`}>
-      {url ? <img src={url} alt={attachment.fileName} loading="lazy" /> : null}
+    <button ref={ref} type="button" className={fit.className} style={fit.style} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${attachment.fileName}`}>
+      {url ? <img src={url} alt={attachment.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
     </button>
   );
 }
@@ -399,7 +431,7 @@ export function MessageAttachments({
       {images.length > 0 ? (
         <div className={images.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
           {images.map((attachment) => (
-            <ImageThumb key={attachment.id} attachment={attachment} onOpen={(url) => setPreview({ url, attachment })} />
+            <ImageThumb key={attachment.id} attachment={attachment} single={images.length === 1} onOpen={(url) => setPreview({ url, attachment })} />
           ))}
         </div>
       ) : null}

@@ -1280,7 +1280,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .imagesSingle {
-  grid-template-columns: minmax(0, 260px);
+  grid-template-columns: minmax(0, max-content);
 }
 
 .imageThumb {
@@ -1297,6 +1297,16 @@ $danger: var(--ept-danger-500, #dc2626);
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+}
+
+/* Ảnh ĐƠN trong tin: khung theo đúng tỉ lệ ảnh (rộng/tỉ lệ đặt từ mã), hiện trọn ảnh không cắt, co theo bề rộng bong bóng trên điện thoại. */
+.imageThumbFull {
+  max-width: 100%;
+  height: auto;
+
+  img {
+    object-fit: contain;
   }
 }
 
