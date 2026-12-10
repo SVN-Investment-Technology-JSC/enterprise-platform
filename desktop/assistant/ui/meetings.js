@@ -30,6 +30,8 @@
     '.card{padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff}.card.new{border-color:var(--accent);background:#fffbea}.card.live{border-color:var(--live);box-shadow:0 0 0 1px var(--live) inset}',
     '.title{font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta{color:var(--mute);font-size:12px;margin-top:2px}',
     '.act{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.err{margin:2px 0 0;color:var(--danger);white-space:pre-wrap;font-size:12px}.empty{padding:16px;text-align:center;color:var(--mute)}',
+    'label.guest{display:flex;gap:8px;align-items:flex-start;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}label.guest input{width:auto;margin:2px 0 0;flex:none}label.guest strong{display:block;font-size:12.5px}label.guest small{display:block;color:var(--mute);font-size:11.5px;margin-top:1px}',
+    '.gurl{margin-top:6px;padding:6px 8px;border:1px dashed var(--line);border-radius:8px;background:var(--soft);font-size:11.5px;color:var(--sub);word-break:break-all}',
     '.link{border:0;background:transparent;color:#1d4ed8;padding:0;font-size:12px;text-align:left}.link:hover{text-decoration:underline}',
     '.rhead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:#fff}.rhead .t{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.live-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--live);margin-right:6px}',
@@ -102,10 +104,11 @@
   function asMeeting(v) {
     if (!v || typeof v !== 'object' || !v.id || !v.code || !v.title) return null;
     return { id: String(v.id), code: String(v.code), title: String(v.title), scheduledAt: v.scheduledAt,
-      url: typeof v.url === 'string' && v.url ? v.url : location.origin + '/meet/' + encodeURIComponent(v.code) };
+      url: typeof v.url === 'string' && v.url ? v.url : location.origin + '/meet/' + encodeURIComponent(v.code),
+      allowGuests: v.allowGuests === true, guestUrl: typeof v.guestUrl === 'string' && v.guestUrl ? v.guestUrl : '' };
   }
-  function copy(text) {
-    var done = function () { toast('Đã sao chép link.'); };
+  function copy(text, what) {
+    var done = function () { toast(what || 'Đã sao chép link.'); };
     function fallback() {
       var area = el('textarea', { style: 'position:fixed;opacity:0' }); area.value = text; document.body.appendChild(area); area.select();
       try { document.execCommand('copy'); done(); } catch (e) { toast('Không sao chép được.', true); } area.remove();
@@ -169,6 +172,9 @@
       el('button', { class: 'btn pri sm', text: live ? 'Đang ở phòng này' : 'Vào họp', disabled: !!live, onclick: function () { enterRoom(meeting.code, meeting.title); } }),
       el('button', { class: 'btn sm', text: 'Sao chép link', onclick: function () { copy(meeting.url); } })
     ]);
+    if (meeting.allowGuests && meeting.guestUrl) {
+      act.insertBefore(el('button', { class: 'btn sm', text: 'Sao chép link khách', title: 'Link cho người ngoài công ty, không cần tài khoản', onclick: function () { copy(meeting.guestUrl, 'Đã sao chép link cho khách.'); } }), act.lastChild);
+    }
     var remove = el('button', { class: 'btn sm', text: 'Thu hồi', title: 'Thu hồi link: không ai vào được bằng link này nữa' });
     remove.addEventListener('click', function () {
       if (remove.getAttribute('data-sure') !== '1') { remove.setAttribute('data-sure', '1'); remove.textContent = 'Xác nhận?'; setTimeout(function () { remove.removeAttribute('data-sure'); remove.textContent = 'Thu hồi'; }, 4000); return; }
@@ -180,6 +186,20 @@
       }).catch(function (e) { toast(msg(e, 'Không thu hồi được.'), true); });
     });
     act.appendChild(remove);
+    var toggle = el('input', { type: 'checkbox', id: 'guest-' + meeting.id });
+    toggle.checked = meeting.allowGuests === true;
+    toggle.addEventListener('change', function () {
+      var want = toggle.checked; toggle.disabled = true;
+      api('/' + encodeURIComponent(meeting.id), { method: 'PATCH', body: JSON.stringify({ allowGuests: want }) }).then(function (updated) {
+        var m = asMeeting(updated);
+        S.mine = S.mine.map(function (x) { return x.id === meeting.id ? (m ? Object.assign({}, x, { allowGuests: m.allowGuests, guestUrl: m.guestUrl }) : Object.assign({}, x, { allowGuests: want })) : x; });
+        renderList();
+        toast(want ? 'Đã cho khách tham gia. Gửi link khách để mời.' : 'Đã tắt cho khách: khách không vào thêm được nữa.');
+      }).catch(function (e) { toggle.checked = !want; toggle.disabled = false; toast(msg(e, 'Không đổi được cài đặt khách.'), true); });
+    });
+    node.appendChild(el('label', { class: 'guest', for: 'guest-' + meeting.id, style: 'margin-top:8px' }, [toggle,
+      el('span', {}, [el('strong', { text: 'Cho khách tham gia' }), el('small', { text: 'Người ngoài công ty vào bằng link riêng, không cần tài khoản.' })])]));
+    if (meeting.allowGuests && meeting.guestUrl) node.appendChild(el('div', { class: 'gurl', text: meeting.guestUrl }));
     node.appendChild(act);
     return node;
   }
@@ -211,7 +231,10 @@
     var descBtn = el('button', { type: 'button', class: 'link', text: '+ Thêm mô tả', onclick: function () { desc.hidden = !desc.hidden; descBtn.textContent = desc.hidden ? '+ Thêm mô tả' : '− Bỏ mô tả'; if (!desc.hidden) desc.focus(); } });
     formError = el('p', { class: 'err' });
     submit = el('button', { class: 'btn pri', text: 'Tạo cuộc họp' });
-    var form = el('form', { class: 'new' }, [titleInput, el('div', { class: 'two' }, [when, submit]), descBtn, desc, formError]);
+    var guestBox = el('input', { type: 'checkbox', id: 'newGuests' });
+    var guestLabel = el('label', { class: 'guest', for: 'newGuests' }, [guestBox,
+      el('span', {}, [el('strong', { text: 'Cho khách tham gia' }), el('small', { text: 'Người ngoài công ty vào bằng link riêng, không cần tài khoản.' })])]);
+    var form = el('form', { class: 'new' }, [titleInput, el('div', { class: 'two' }, [when, submit]), descBtn, desc, guestLabel, formError]);
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
       var name = titleInput.value.trim(); if (!name) { formError.textContent = 'Nhập tên cuộc họp.'; return; }
@@ -219,10 +242,11 @@
       var body = { title: name };
       if (when.value && !isNaN(Date.parse(when.value))) body.scheduledAt = new Date(when.value).toISOString();
       if (desc.value.trim()) body.description = desc.value.trim();
+      if (guestBox.checked) body.allowGuests = true;
       api('', { method: 'POST', body: JSON.stringify(body) }).then(function (created) {
         var m = asMeeting(created); if (!m) throw { message: 'Máy chủ trả về dữ liệu cuộc họp không hợp lệ.' };
         S.created = m; S.mine = [m].concat(S.mine.filter(function (x) { return x.id !== m.id; }));
-        titleInput.value = ''; when.value = ''; desc.value = ''; desc.hidden = true; descBtn.textContent = '+ Thêm mô tả';
+        titleInput.value = ''; when.value = ''; guestBox.checked = false; desc.value = ''; desc.hidden = true; descBtn.textContent = '+ Thêm mô tả';
         renderList(); toast('Đã tạo cuộc họp.');
       }).catch(function (e) { formError.textContent = msg(e, 'Không tạo được cuộc họp.'); }).then(function () { submit.disabled = false; });
     });
