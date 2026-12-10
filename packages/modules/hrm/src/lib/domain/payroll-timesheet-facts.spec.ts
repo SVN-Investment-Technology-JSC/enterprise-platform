@@ -129,3 +129,54 @@ describe('summarizePayrollTimesheet: biến GĐ4 từ bảng công đã khoá', 
     }
   });
 });
+
+describe('summarizePayrollTimesheet: đơn vắng mặt và hạn mức đi muộn / về sớm', () => {
+  const days = [
+    // Có đơn vắng 07:30-08:30 (không lương), vào 08:31: trễ 1 phút sau khi trừ phần đơn phủ.
+    day('2026-12-01', 'LATE', { workedMinutes: 179, paidMinutes: 179, lateMinutes: 1, absence: { workMinutes: 0, paidMinutes: 0, unpaidMinutes: 60 } }),
+    // Đi việc công ty giữa ca (tính công) và khám bệnh (có lương, không tính công) cùng ngày.
+    day('2026-12-02', 'PRESENT', { absence: { workMinutes: 60, paidMinutes: 30, unpaidMinutes: 0 } }),
+    // Không có đơn: vắng không phép = trễ + sớm.
+    day('2026-12-03', 'LATE_EARLY', { lateMinutes: 60, earlyLeaveMinutes: 15 }),
+    day('2026-12-04', 'EARLY_LEAVE', { earlyLeaveMinutes: 5 }),
+    day('2026-12-05', 'PRESENT'),
+  ];
+
+  it('cộng phút vắng có phép theo nhóm, tổng có phép, và vắng không phép = trễ + sớm còn lại', () => {
+    const totals = summarizePayrollTimesheet(days);
+    expect(totals.ABSENCE_WORK_MINUTES).toBe(60);
+    expect(totals.ABSENCE_PAID_MINUTES).toBe(30);
+    expect(totals.ABSENCE_UNPAID_MINUTES).toBe(60);
+    expect(totals.ABSENCE_AUTHORIZED_MINUTES).toBe(150);
+    expect(totals.ABSENCE_UNAUTHORIZED_MINUTES).toBe(1 + 60 + 15 + 5);
+  });
+
+  it('LATE_EARLY_TIMES cộng lần trễ và lần sớm; vượt hạn mức chỉ khi có hạn mức', () => {
+    const none = summarizePayrollTimesheet(days);
+    expect(none.LATE_TIMES).toBe(2);
+    expect(none.EARLY_TIMES).toBe(2);
+    expect(none.LATE_EARLY_TIMES).toBe(4);
+    expect(none.LATE_EARLY_EXCESS_TIMES).toBe(0);
+    expect(summarizePayrollTimesheet(days, { lateEarlyAllowedPerPeriod: null }).LATE_EARLY_EXCESS_TIMES).toBe(0);
+    expect(summarizePayrollTimesheet(days, { lateEarlyAllowedPerPeriod: 3 }).LATE_EARLY_EXCESS_TIMES).toBe(1);
+    expect(summarizePayrollTimesheet(days, { lateEarlyAllowedPerPeriod: 4 }).LATE_EARLY_EXCESS_TIMES).toBe(0);
+    expect(summarizePayrollTimesheet(days, { lateEarlyAllowedPerPeriod: 0 }).LATE_EARLY_EXCESS_TIMES).toBe(4);
+  });
+
+  it('hồi quy: kỳ không có đơn vắng mặt giữ nguyên các biến cũ, biến vắng mặt có phép bằng 0', () => {
+    const plain = [day('2026-12-01', 'LATE', { lateMinutes: 10 }), day('2026-12-02', 'PRESENT')];
+    const totals = summarizePayrollTimesheet(plain);
+    expect(totals).toMatchObject({
+      LATE_TIMES: 1,
+      EARLY_TIMES: 0,
+      ACTUAL_WORK_MINUTES: 960,
+      ABSENCE_WORK_MINUTES: 0,
+      ABSENCE_PAID_MINUTES: 0,
+      ABSENCE_UNPAID_MINUTES: 0,
+      ABSENCE_AUTHORIZED_MINUTES: 0,
+      ABSENCE_UNAUTHORIZED_MINUTES: 10,
+      LATE_EARLY_TIMES: 1,
+      LATE_EARLY_EXCESS_TIMES: 0,
+    });
+  });
+});

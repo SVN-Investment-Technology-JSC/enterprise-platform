@@ -27,6 +27,11 @@ import {
 import { isoDate } from '../infrastructure/hrm-time.js';
 import { publishPolicyVersion } from '../infrastructure/hrm-policy-versions.js';
 import {
+  LATE_EARLY_CONFIG_KEY,
+  lateEarlyAllowedOf,
+  parseLateEarlyAllowed,
+} from '../domain/late-early-policy.js';
+import {
   buildHolidayDraft,
   cloneHolidayYear,
   selectHolidaysToSave,
@@ -127,6 +132,11 @@ export class HrmTimeSettingsController {
           assignments: siteAssignments.rows.filter((a) => a.site_id === s.id),
         })),
         units: units.rows.map((u) => ({ id: u.id, parentId: u.parent_id ?? null, code: u.code, name: u.name })),
+        // Hạn mức số lần đi muộn + về sớm mỗi tháng của chính sách chấm công đang hiệu lực (null = không giới hạn).
+        lateEarly: {
+          allowedPerMonth: lateEarlyAllowedOf(policyNow?.config_json),
+          effectiveFrom: policyNow ? isoDate(policyNow.effective_from) : null,
+        },
         location: {
           locationCheck: location.requireGps,
           maxGpsAccuracyMeters: location.maxGpsAccuracyMeters,
@@ -216,6 +226,42 @@ export class HrmTimeSettingsController {
           ...row,
           effective_from: isoDate(row.effective_from),
           effective_to: row.effective_to ? isoDate(row.effective_to) : null,
+          closed: result.closed,
+          warnings: result.warnings,
+        },
+      };
+    });
+  }
+
+  /**
+   * Hạn mức số lần đi muộn + về sớm mỗi tháng (cộng chung hai loại). Lưu thành phiên bản mới của chính sách chấm công, có
+   * hiệu lực từ `effectiveFrom`; các cấu hình khác của chính sách giữ nguyên. `allowedPerMonth` null = không giới hạn.
+   * Chỉ cung cấp số lần vượt cho tính lương (LATE_EARLY_EXCESS_TIMES); tiền phạt do công ty đặt trong chính sách lương.
+   */
+  @Put('late-early')
+  async lateEarly(
+    @Req() req: Request,
+    @Body() body: { allowedPerMonth?: number | null; effectiveFrom: string; reason: string },
+  ) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.time.configure');
+    const date = requireDate(body.effectiveFrom, 'effectiveFrom');
+    const reason = requireText(body.reason, 'Lý do thay đổi', 2000);
+    const parsed = parseLateEarlyAllowed(body.allowedPerMonth);
+    if ('error' in parsed) throw new BadRequestException(parsed.error);
+    return hrmTransaction(pool, async (db) => {
+      const result = await publishPolicyVersion(db, tenantId, 'ATTENDANCE', {
+        effectiveFrom: date,
+        reason,
+        actorId: principal.userId,
+        defaultCode: 'ATTENDANCE_DEFAULT',
+        defaultName: 'Quy định chấm công',
+        inherit: true,
+        config: { [LATE_EARLY_CONFIG_KEY]: parsed.value },
+      });
+      return {
+        data: {
+          allowedPerMonth: parsed.value,
+          effectiveFrom: isoDate(result.version.effective_from),
           closed: result.closed,
           warnings: result.warnings,
         },

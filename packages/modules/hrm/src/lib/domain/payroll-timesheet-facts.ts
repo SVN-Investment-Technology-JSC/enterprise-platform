@@ -24,6 +24,14 @@ export const PAYROLL_TIMESHEET_INPUTS = {
   EARLY_TIMES: 'Số lần về sớm',
   ABNORMAL_DAYS: 'Số ngày bất thường',
   TRIP_DAYS: 'Số ngày công tác',
+  // Đơn vắng mặt (docs/hrm-don-vang-mat.md): phút vắng trong ca theo nhóm; LATE_*/EARLY_* đã trừ phần đơn vắng mặt phủ.
+  ABSENCE_WORK_MINUTES: 'Phút vắng mặt tính công (có đơn, tính công và có lương, đã nằm trong WORKED_MINUTES và PAID_MINUTES)',
+  ABSENCE_PAID_MINUTES: 'Phút vắng mặt có phép, không tính công, có lương (đã nằm trong PAID_MINUTES)',
+  ABSENCE_UNPAID_MINUTES: 'Phút vắng mặt có phép, không tính công, không lương',
+  ABSENCE_AUTHORIZED_MINUTES: 'Tổng phút vắng mặt có phép (ba nhóm trên)',
+  ABSENCE_UNAUTHORIZED_MINUTES: 'Phút vắng mặt không phép (= LATE_MINUTES + EARLY_MINUTES, phần không được đơn vắng mặt phủ)',
+  LATE_EARLY_TIMES: 'Tổng số lần đi muộn và về sớm (LATE_TIMES + EARLY_TIMES)',
+  LATE_EARLY_EXCESS_TIMES: 'Số lần đi muộn và về sớm vượt hạn mức mỗi kỳ (0 khi không giới hạn)',
 } as const;
 export type PayrollTimesheetInput = keyof typeof PAYROLL_TIMESHEET_INPUTS;
 export const PAYROLL_TIMESHEET_INPUT_NAMES = Object.keys(PAYROLL_TIMESHEET_INPUTS) as PayrollTimesheetInput[];
@@ -72,6 +80,17 @@ export interface PayrollTimesheetDay {
   /** Phút tăng ca đã nhân hệ số (calculation_snapshot.weightedOtMinutes). */
   readonly weightedOtMinutes: number;
   readonly leaves: readonly PayrollLeaveFact[];
+  /** Vắng mặt có phép của ngày (calculation_snapshot.absence); thiếu khi ngày không có đơn vắng mặt đã duyệt. */
+  readonly absence?: {
+    readonly workMinutes: number;
+    readonly paidMinutes: number;
+    readonly unpaidMinutes: number;
+  };
+}
+
+/** Tuỳ chọn tính tổng: hạn mức số lần đi muộn + về sớm mỗi kỳ (null hoặc thiếu = không giới hạn). */
+export interface PayrollTimesheetOptions {
+  readonly lateEarlyAllowedPerPeriod?: number | null;
 }
 
 export type PayrollTimesheetTotals = Record<PayrollTimesheetInput, number> & {
@@ -91,7 +110,10 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
  * - Phút nghỉ có lương: phần phút nghỉ có lương nằm trong phút hưởng lương của ngày (không vượt phút hưởng lương).
  * - Lần đi muộn / về sớm: số ngày có phút đi muộn / về sớm (như `lateDays` / `earlyLeaveDays` của Bảng công).
  */
-export function summarizePayrollTimesheet(days: readonly PayrollTimesheetDay[]): PayrollTimesheetTotals {
+export function summarizePayrollTimesheet(
+  days: readonly PayrollTimesheetDay[],
+  options: PayrollTimesheetOptions = {},
+): PayrollTimesheetTotals {
   const t = {
     ACTUAL_WORK_MINUTES: 0,
     PAID_LEAVE_MINUTES: 0,
@@ -104,6 +126,13 @@ export function summarizePayrollTimesheet(days: readonly PayrollTimesheetDay[]):
     EARLY_TIMES: 0,
     ABNORMAL_DAYS: 0,
     TRIP_DAYS: 0,
+    ABSENCE_WORK_MINUTES: 0,
+    ABSENCE_PAID_MINUTES: 0,
+    ABSENCE_UNPAID_MINUTES: 0,
+    ABSENCE_AUTHORIZED_MINUTES: 0,
+    ABSENCE_UNAUTHORIZED_MINUTES: 0,
+    LATE_EARLY_TIMES: 0,
+    LATE_EARLY_EXCESS_TIMES: 0,
     compOffLeaveDays: 0,
     abnormalZeroDays: 0,
   };
@@ -118,6 +147,13 @@ export function summarizePayrollTimesheet(days: readonly PayrollTimesheetDay[]):
     t.ACTUAL_WORK_MINUTES += Number(day.workedMinutes || 0);
     if (day.lateMinutes > 0) t.LATE_TIMES++;
     if (day.earlyLeaveMinutes > 0) t.EARLY_TIMES++;
+    // Vắng không phép = phần đi trễ + về sớm còn lại sau khi trừ phần đơn vắng mặt phủ và ân hạn của ca.
+    t.ABSENCE_UNAUTHORIZED_MINUTES += Math.max(0, Number(day.lateMinutes || 0)) + Math.max(0, Number(day.earlyLeaveMinutes || 0));
+    if (day.absence) {
+      t.ABSENCE_WORK_MINUTES += Math.max(0, Number(day.absence.workMinutes || 0));
+      t.ABSENCE_PAID_MINUTES += Math.max(0, Number(day.absence.paidMinutes || 0));
+      t.ABSENCE_UNPAID_MINUTES += Math.max(0, Number(day.absence.unpaidMinutes || 0));
+    }
     if (day.status === 'ABNORMAL') {
       t.ABNORMAL_DAYS++;
       if (day.scheduledMinutes > 0 && !(day.paidMinutes > 0)) t.abnormalZeroDays++;
@@ -137,6 +173,11 @@ export function summarizePayrollTimesheet(days: readonly PayrollTimesheetDay[]):
       for (const leave of day.leaves) t[leaveDayField[leave.category]] += Number(leave.days || 0);
     }
   }
+  t.ABSENCE_AUTHORIZED_MINUTES = t.ABSENCE_WORK_MINUTES + t.ABSENCE_PAID_MINUTES + t.ABSENCE_UNPAID_MINUTES;
+  t.LATE_EARLY_TIMES = t.LATE_TIMES + t.EARLY_TIMES;
+  const allowed = options.lateEarlyAllowedPerPeriod;
+  t.LATE_EARLY_EXCESS_TIMES =
+    typeof allowed === 'number' && Number.isFinite(allowed) && allowed >= 0 ? Math.max(0, t.LATE_EARLY_TIMES - Math.floor(allowed)) : 0;
   for (const key of Object.keys(t) as (keyof typeof t)[]) t[key] = round2(t[key]);
   return t;
 }
