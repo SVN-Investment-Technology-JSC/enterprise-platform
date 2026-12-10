@@ -146,12 +146,20 @@ describe('ProcedureInstanceDrawer', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('chỉ quản trị override mới thấy quyền huỷ hiệu lực', async () => {
+  it('nút huỷ hiệu lực theo quyền máy chủ tính (`authorization.canReverse`), không suy từ quyền override', async () => {
+    mocked.loadProcedureInstance.mockResolvedValue(
+      instance({ authorization: { canReverse: true } as ProcedureInstance['authorization'] }),
+    );
+    await open();
+    expect(boardProps.current?.canReverse).toBe(true);
+  });
+
+  it('có quyền override nhưng máy chủ không cấp huỷ hiệu lực thì không thấy nút', async () => {
     mocked.loadProcedureInstance.mockResolvedValue(
       instance({ authorization: { isOverride: true } as ProcedureInstance['authorization'] }),
     );
     await open();
-    expect(boardProps.current?.canReverse).toBe(true);
+    expect(boardProps.current?.canReverse).toBe(false);
   });
 
   it('bấm lớp phủ không đóng drawer (tránh mất dữ liệu đang điền); chỉ nút đóng mới đóng', async () => {
