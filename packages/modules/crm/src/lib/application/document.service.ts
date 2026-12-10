@@ -481,7 +481,8 @@ export class DocumentTypeService {
   }
 }
 
-function canReadInternalDocument(actor: CrmActor): boolean {
+/** Đọc, tải tài liệu có đối tượng xem nội bộ: `crm.document.internal.read` (quản trị tenant, người ghi tài liệu và quản trị bán hàng đã có sẵn qua quyền bao hàm). */
+export function canReadInternalDocument(actor: CrmActor): boolean {
   if (actor.isTenantAdmin || actor.canReadInternalDocument === true) return true;
   return actor.canReadInternalDocument === undefined && (actor.canWriteDocument || actor.canManage);
 }

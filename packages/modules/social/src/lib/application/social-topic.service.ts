@@ -4,7 +4,7 @@ import type {
   SocialTopic,
   UpdateSocialTopicRequest,
 } from '@enterprise-platform/contracts-social';
-import { mayManage, mayRead } from '../domain/social-principal.js';
+import { mayManageTopics, mayRead } from '../domain/social-principal.js';
 import { normalizeTopicName, requireUuid } from '../domain/social-rules.js';
 import { SocialForbiddenError, SocialTopicNotFoundError, SocialValidationError } from '../domain/social.error.js';
 import type { SocialActor } from './social-actor.js';
@@ -14,14 +14,14 @@ function view(row: TopicRow): SocialTopic {
   return { id: row.id, name: row.name, isActive: row.isActive, postCount: row.postCount };
 }
 
-/** Chuyên mục của bảng tin. Ai đọc được thì xem được; quản lý cần `social.manage`. */
+/** Chuyên mục của bảng tin. Ai đọc được thì xem được; quản lý cần `social.topic.manage` (hoặc `social.manage`). */
 export class SocialTopicService {
   constructor(private readonly store: SocialStore) {}
 
   /** Người quản lý thấy cả chuyên mục đã ngừng dùng; người khác chỉ thấy chuyên mục đang dùng. */
   async list(actor: SocialActor): Promise<{ items: SocialTopic[] }> {
     if (!mayRead(actor)) throw new SocialForbiddenError();
-    const rows = await this.store.topics.list(actor.tenantId, mayManage(actor));
+    const rows = await this.store.topics.list(actor.tenantId, mayManageTopics(actor));
     return { items: rows.map(view) };
   }
 
@@ -58,7 +58,7 @@ export class SocialTopicService {
   }
 
   private assertManage(actor: SocialActor): void {
-    if (!mayManage(actor)) throw new SocialForbiddenError('Bạn không có quyền quản lý chuyên mục.');
+    if (!mayManageTopics(actor)) throw new SocialForbiddenError('Bạn không có quyền quản lý chuyên mục.');
   }
 
   private async require(actor: SocialActor, topicId: string): Promise<SocialTopic> {

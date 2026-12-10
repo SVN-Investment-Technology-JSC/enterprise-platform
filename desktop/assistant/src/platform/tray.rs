@@ -1053,6 +1053,7 @@ impl App {
             UiCommand::SetNav { order, hidden } => self.core.send(Command::SetNav { order, hidden }),
             UiCommand::SetBubbleAlwaysOnTop(enabled) => self.core.send(Command::SetBubbleAlwaysOnTop(enabled)),
             // Kéo mép phải thanh điều hướng: dàn lại khung ngay theo bề rộng mới; thả chuột thì lưu cài đặt.
+            UiCommand::RailLook { icon, font } => self.core.send(Command::SetRailLook { icon, font }),
             UiCommand::RailWidth { width, commit } => {
                 let view = self.chat_view(&self.snapshot());
                 if let Some(window) = &self.panel_window {

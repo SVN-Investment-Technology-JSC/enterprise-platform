@@ -354,7 +354,12 @@ export class FinanceApplication {
     if (input.booksLockedUntil !== undefined) {
       requirePermission(actor, 'finance.books.lock', 'Bạn không có quyền khoá hoặc mở sổ Tài chính.');
     }
-    if (input.booksLockedUntil === undefined || input.allowSelfApproval !== undefined || input.requireAllocation !== undefined || input.procedureVoucherDefaults !== undefined) {
+    // Cho phép người lập tự duyệt phiếu của mình là quyết định về duyệt tiền, nên cần quyền cấu hình duyệt riêng
+    // (`finance.settings.manage` đã bao hàm quyền này nên người đang cấu hình vẫn làm được).
+    if (input.allowSelfApproval !== undefined) {
+      requirePermission(actor, 'finance.settings.approval', 'Bạn không có quyền bật hoặc tắt việc tự duyệt phiếu.');
+    }
+    if (input.requireAllocation !== undefined || input.procedureVoucherDefaults !== undefined || (input.booksLockedUntil === undefined && input.allowSelfApproval === undefined)) {
       requirePermission(actor, 'finance.settings.manage', 'Bạn không có quyền cấu hình Tài chính.');
     }
     return this.database.transaction(actor.tenantId, (db) => saveSettings(db, actor.tenantId, actor.userId, input));
@@ -1093,19 +1098,19 @@ export class FinanceApplication {
 
   /** Cấu hình duyệt theo loại phiếu. */
   async approvalBindings(actor: FinanceActor): Promise<FinanceApprovalBinding[]> {
-    requirePermission(actor, 'finance.settings.manage', 'Bạn không có quyền cấu hình quy trình duyệt.');
+    requirePermission(actor, 'finance.settings.approval', 'Bạn không có quyền cấu hình quy trình duyệt.');
     return listBindings(await this.database.pool(actor.tenantId), actor.tenantId);
   }
 
   async saveApprovalBinding(actor: FinanceActor, kind: FinanceVoucherKind, input: SaveFinanceApprovalBindingRequest): Promise<SaveFinanceApprovalBindingResponse> {
-    requirePermission(actor, 'finance.settings.manage', 'Bạn không có quyền cấu hình quy trình duyệt.');
+    requirePermission(actor, 'finance.settings.approval', 'Bạn không có quyền cấu hình quy trình duyệt.');
     const pool = await this.database.pool(actor.tenantId);
     return saveBinding(pool, actor.tenantId, actor.userId, kind, input);
   }
 
   /** Các quy trình đã công bố để chọn, theo quyền Procedure của chính người cấu hình. */
   async procedureDefinitions(actor: FinanceActor, session: ForwardedSession) {
-    requirePermission(actor, 'finance.settings.manage', 'Bạn không có quyền cấu hình quy trình duyệt.');
+    requirePermission(actor, 'finance.settings.approval', 'Bạn không có quyền cấu hình quy trình duyệt.');
     return listPublishedProcedures(session, actor.tenantId);
   }
 

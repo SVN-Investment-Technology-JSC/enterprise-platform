@@ -44,7 +44,7 @@ export class LetterQueriesController extends CorrespondenceHttp {
     @Query('year') year?: string,
     @Query('purpose') purpose?: string,
   ) {
-    return this.execute(async () => ({ items: await this.service.ledger(this.actor(request), direction, year, purpose === 'export') }));
+    return this.execute(() => this.service.ledgerResult(this.actor(request), direction, year, purpose === 'export'));
   }
 
   @Get('letters')

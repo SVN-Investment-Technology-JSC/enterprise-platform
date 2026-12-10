@@ -32,6 +32,7 @@ import type {
   AttachmentRecord,
   CatalogUpsert,
   CommentRecord,
+  ConfigAuditEntry,
   CorrespondenceStore,
   HistoryInsert,
   HistoryRecord,
@@ -207,6 +208,16 @@ export class PostgresCorrespondenceStore implements CorrespondenceStore {
          VALUES ($1, $2::jsonb, $3, now())
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
         [SETTINGS_KEY, JSON.stringify(settings), userId],
+      );
+    });
+  }
+
+  recordAudit(tenantId: string, entry: ConfigAuditEntry): Promise<void> {
+    return this.run(tenantId, async (pool) => {
+      await pool.query(
+        `INSERT INTO correspondence_schema.config_audit (user_id, kind, summary, details)
+         VALUES ($1, $2, $3, $4::jsonb)`,
+        [entry.userId, entry.kind.slice(0, 60), entry.summary.slice(0, 500), JSON.stringify(entry.details ?? {})],
       );
     });
   }

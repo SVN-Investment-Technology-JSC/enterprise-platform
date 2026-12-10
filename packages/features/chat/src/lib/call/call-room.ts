@@ -42,6 +42,8 @@ export interface CallRoomHandlers {
   /** Danh sách người, người đang nói, trạng thái mic/camera... đổi. */
   readonly onChange: () => void;
   readonly onChat: (message: CallChatMessage) => void;
+  /** `from` (danh tính do LiveKit xác định) bắt đầu hoặc dừng ghi âm cuộc gọi trên máy mình. Tuỳ chọn: bên không quan tâm thì bỏ qua. */
+  readonly onRecordingSignal?: (from: string, recording: boolean) => void;
   /**
    * Có một tệp đang tới (stream byte của chat tệp) từ `from` (danh tính do LiveKit xác định, không phải do người gửi khai). Trả `false` để
    * bỏ qua tệp (không thuộc cuộc, quá lớn, loại cấm, hết bộ nhớ...): phòng không đọc stream đó.
@@ -73,6 +75,8 @@ export interface CallRoom {
   setScreenShare(on: boolean): Promise<boolean>;
   switchDevice(kind: CallDeviceKind, deviceId: string): Promise<void>;
   sendChat(message: CallChatMessage): Promise<void>;
+  /** Báo cả phòng mình đang (hoặc thôi) ghi âm để mọi người thấy banner. Tuỳ chọn (phòng giả trong kiểm thử có thể bỏ qua). */
+  sendRecordingSignal?(recording: boolean): Promise<void>;
   /**
    * Gửi tệp tới mọi người trong phòng qua byte stream (không qua máy chủ lưu trữ). `messageId` là id tin do người gửi đặt (người nhận ghép thành `<người gửi>:<messageId>`). Ném lỗi nếu gửi dở;
    * `onProgress` nhận 0..1.
@@ -133,6 +137,10 @@ class LazyCallRoom implements CallRoom {
 
   sendFile(transfer: { readonly messageId: string; readonly file: File }, onProgress: (progress: number) => void): Promise<void> {
     return this.need().sendFile(transfer, onProgress);
+  }
+
+  sendRecordingSignal(recording: boolean): Promise<void> {
+    return this.real?.sendRecordingSignal?.(recording) ?? Promise.resolve();
   }
 
   audioTracks(): MediaStreamTrack[] {

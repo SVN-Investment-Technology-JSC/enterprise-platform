@@ -127,6 +127,8 @@ integration('Bán hàng GĐ7: báo cáo (PostgreSQL)', () => {
     canWriteOpportunity: true,
     canWriteOrder: true,
     canReadReport: true,
+    canViewQuoteCost: true,
+    canReadReceivable: true,
     ...extra,
   });
   const ql = actor(QL, { canManage: true, canReadAll: true });

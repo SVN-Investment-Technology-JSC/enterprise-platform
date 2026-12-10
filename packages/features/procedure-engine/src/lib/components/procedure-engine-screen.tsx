@@ -695,7 +695,7 @@ export function ProcedureEngineScreen() {
           groups={activeGroups}
           handoffTitle={handoffTitle}
           handoff={adjustment?.handoff}
-          canReverse={workspace.permissions.canOverrideActions}
+          canReverse={workspace.permissions.canReverseInstances === true}
           onReverse={reverse}
           onDeleteInstance={removeInstance}
           onRelinkWorkspace={relinkWorkspace}

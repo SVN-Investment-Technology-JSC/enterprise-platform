@@ -10,8 +10,11 @@ import {
   CustomerCodeConflictError,
   CustomerManagedByCrmError,
   CustomerNotFoundError,
+  WorkspaceActionForbiddenError,
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
+import { withVisibleValue } from './contract.service.js';
+import { recordWorkspaceAudit } from './workspace-audit.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { CustomerUpdateModel, CustomerWriteModel, WorkspaceStore } from './workspace-store.port.js';
 
@@ -19,7 +22,8 @@ import type { CustomerUpdateModel, CustomerWriteModel, WorkspaceStore } from './
  * Khách hàng chủ quản của dự án.
  *
  * Không có khái niệm thành viên hay phạm vi như dự án: ai dùng được Workspace
- * cũng đọc và quản lý được danh mục khách hàng của tenant. Mã khách hàng là
+ * cũng ĐỌC được danh mục khách hàng của tenant; tạo/sửa cần `workspace.customer.write`, xoá cần
+ * `workspace.customer.delete`, giá trị hợp đồng cần `workspace.finance.read`. Mã khách hàng là
  * định danh người dùng đọc nên phải duy nhất trong tenant; không xoá được khách
  * hàng khi còn hợp đồng hoặc dự án trỏ tới.
  *
@@ -53,11 +57,14 @@ export class CustomerService {
   ): Promise<{ customer: Customer; contracts: readonly Contract[] }> {
     const customer = await this.store.customer.findById(actor.tenantId, customerId);
     if (!customer) throw new CustomerNotFoundError();
-    const contracts = await this.store.contract.listByCustomer(actor.tenantId, customerId);
+    const contracts = (await this.store.contract.listByCustomer(actor.tenantId, customerId)).map((contract) =>
+      withVisibleValue(actor, contract),
+    );
     return { customer, contracts };
   }
 
   async create(actor: WorkspaceActor, input: CreateCustomerRequest): Promise<Customer> {
+    requireCustomerWrite(actor);
     await this.assertManagedHere(actor.tenantId);
     const code = requireCode(input.code, 'Mã khách hàng');
     const name = requireText(input.name, 'Tên khách hàng', 200);
@@ -68,7 +75,15 @@ export class CustomerService {
     if (existing) throw new CustomerCodeConflictError(code);
 
     const model: CustomerWriteModel = { code, name, note: optionalText(input.note) };
-    return this.store.customer.create(actor.tenantId, actor.userId, model);
+    const created = await this.store.customer.create(actor.tenantId, actor.userId, model);
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'customer.create',
+      entityType: 'customer',
+      entityId: created.id,
+      summary: { code, name },
+    });
+    return created;
   }
 
   async update(
@@ -76,6 +91,7 @@ export class CustomerService {
     customerId: string,
     input: UpdateCustomerRequest,
   ): Promise<Customer> {
+    requireCustomerWrite(actor);
     await this.assertManagedHere(actor.tenantId);
     const existing = await this.store.customer.findById(actor.tenantId, customerId);
     if (!existing) throw new CustomerNotFoundError();
@@ -85,11 +101,22 @@ export class CustomerService {
     if (body.name !== undefined) patch.name = requireText(body.name, 'Tên khách hàng', 200);
     if (body.note !== undefined) patch.note = optionalText(body.note);
 
-    return this.store.customer.update(actor.tenantId, customerId, patch);
+    const updated = await this.store.customer.update(actor.tenantId, customerId, patch);
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'customer.update',
+      entityType: 'customer',
+      entityId: customerId,
+      summary: { before: { name: existing.name }, after: patch },
+    });
+    return updated;
   }
 
   /** Xoá khách hàng: chỉ khi không còn hợp đồng và không còn dự án trỏ tới. */
   async remove(actor: WorkspaceActor, customerId: string): Promise<void> {
+    if (!actor.isTenantAdmin && actor.canDeleteCustomers === false) {
+      throw new WorkspaceActionForbiddenError('Bạn không có quyền xoá khách hàng.');
+    }
     await this.assertManagedHere(actor.tenantId);
     const existing = await this.store.customer.findById(actor.tenantId, customerId);
     if (!existing) throw new CustomerNotFoundError();
@@ -104,6 +131,20 @@ export class CustomerService {
       );
     }
     await this.store.customer.remove(actor.tenantId, customerId);
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'customer.delete',
+      entityType: 'customer',
+      entityId: customerId,
+      summary: { code: existing.code, name: existing.name },
+    });
+  }
+}
+
+/** Tạo/sửa khách hàng cần `workspace.customer.write` (cờ vắng, vd lời gọi nội bộ và test, không chặn). */
+function requireCustomerWrite(actor: WorkspaceActor): void {
+  if (!actor.isTenantAdmin && actor.canWriteCustomers === false) {
+    throw new WorkspaceActionForbiddenError('Bạn không có quyền tạo hoặc sửa khách hàng.');
   }
 }
 

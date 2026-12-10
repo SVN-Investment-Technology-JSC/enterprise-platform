@@ -99,6 +99,7 @@ export function CorrespondenceScreen({ desktop = false }: { readonly desktop?: b
   const drawerId = view === 'letters' ? sub : undefined;
   const canConfigure = Boolean(capabilities?.canConfigure || capabilities?.isTenantAdmin);
   const canManageDelegations = Boolean(capabilities?.canManageDelegations || capabilities?.isTenantAdmin);
+  const canAssignClerks = capabilities?.canAssignClerks === undefined ? canConfigure : Boolean(capabilities.canAssignClerks || capabilities.isTenantAdmin);
   const canOpenSettings = canConfigure || canManageDelegations;
   // Văn thư hay bộ phận tổng hợp (xem báo cáo) theo dõi, đôn đốc.
   const canTrack = Boolean(capabilities?.canRegister || capabilities?.canReadReports || capabilities?.isTenantAdmin);
@@ -195,7 +196,7 @@ export function CorrespondenceScreen({ desktop = false }: { readonly desktop?: b
       }
     >
       {!status || provisioning || !config ? null : shown === 'settings' && canOpenSettings ? (
-        <ConfigView config={config} directory={directory} canConfigure={canConfigure} canManageDelegations={canManageDelegations} onChanged={reloadConfig} />
+        <ConfigView config={config} directory={directory} canConfigure={canConfigure} canManageDelegations={canManageDelegations} canAssignClerks={canAssignClerks} onChanged={reloadConfig} />
       ) : shown === 'overview' ? (
         overview ? (
           <OverviewView

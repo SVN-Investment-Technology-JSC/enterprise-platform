@@ -67,6 +67,7 @@ export class CorrespondenceAccessGuard implements CanActivate {
       canExportLedger: can('correspondence.ledger.export'),
       canConfigure: can('correspondence.config'),
       canManageDelegations: can('correspondence.delegation.manage'),
+      canManage: can('correspondence.manage'),
     };
     return true;
   }

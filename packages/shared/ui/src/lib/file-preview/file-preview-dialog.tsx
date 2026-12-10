@@ -267,6 +267,20 @@ function ownsArrowKeys(target: EventTarget | null): boolean {
   );
 }
 
+/** Nút thao tác thêm ở đầu khung xem tệp (ví dụ chat: Trả lời, Chuyển tiếp tin chứa tệp). `closes`: bấm xong đóng khung. */
+export interface PreviewAction {
+  readonly key: string;
+  readonly label: string;
+  readonly icon?: ReactNode;
+  readonly onSelect: (file: PreviewFile) => void;
+  readonly closes?: boolean;
+}
+
+/** Tuỳ chọn của {@link useFilePreview}: như {@link PreviewOptions} và thêm các nút thao tác ở đầu khung. */
+export interface UseFilePreviewOptions extends PreviewOptions {
+  readonly actions?: readonly PreviewAction[];
+}
+
 export interface FilePreviewDialogProps {
   readonly files: readonly PreviewFile[];
   readonly index: number;
@@ -285,6 +299,8 @@ export interface FilePreviewDialogProps {
    * báo chưa bật hay chuyển lỗi thì hiện lời báo kèm nút Tải về (không tự tải xuống). Không bật thì các loại đó vẫn báo tải về.
    */
   readonly convertOffice?: boolean;
+  /** Nút thao tác thêm (hiện cạnh nút Tải về, có chữ để thấy ngay). */
+  readonly actions?: readonly PreviewAction[];
 }
 
 /**
@@ -298,7 +314,7 @@ export interface FilePreviewDialogProps {
  * Tệp không đi qua dịch vụ xem trước bên ngoài nào. Esc đóng; mũi tên trái/phải chuyển tệp trong cùng danh sách; trên
  * di động khung phủ toàn màn hình.
  */
-export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolveTicket, onDownload, convertOffice }: FilePreviewDialogProps) {
+export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolveTicket, onDownload, convertOffice, actions }: FilePreviewDialogProps) {
   const file = files[index];
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -484,6 +500,22 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
           >
             {maximized ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
           </button>
+          {actions?.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              className={styles.btn}
+              title={action.label}
+              aria-label={action.label}
+              onClick={() => {
+                action.onSelect(file);
+                if (action.closes) onClose();
+              }}
+            >
+              {action.icon}
+              <span className={styles.btnLabel}>{action.label}</span>
+            </button>
+          ))}
           {onDownload ? (
             <button type="button" className={styles.btn} title="Tải tệp về máy" aria-label="Tải về" onClick={() => void onDownload(file)}>
               <Download size={14} aria-hidden />
@@ -717,7 +749,7 @@ function PreviewBody({
 export function useFilePreview(
   resolveTicket: ResolvePreviewTicket,
   onDownload?: (file: PreviewFile) => void | Promise<void>,
-  options?: PreviewOptions,
+  options?: UseFilePreviewOptions,
 ): {
   readonly preview: ReactNode;
   readonly openPreview: (files: readonly PreviewFile[], fileId: string) => void;
@@ -740,6 +772,7 @@ export function useFilePreview(
         resolveTicket={resolveTicket}
         onDownload={onDownload}
         convertOffice={options?.convertOffice}
+        actions={options?.actions}
       />
     ) : null,
   };

@@ -16,6 +16,8 @@ export interface AccessFolder {
   readonly name: string;
   readonly createdBy: string;
   readonly isActive: boolean;
+  /** Chỉ thư mục gốc do phân hệ khác quản lý (Văn thư, Hợp đồng...) mới có; cả nhánh bên dưới thuộc phân hệ đó. */
+  readonly systemModule?: string;
 }
 
 /** Một dòng chia sẻ đã lưu. */
@@ -114,6 +116,26 @@ export interface FolderAccess {
   /** Mọi thư mục, kể cả thư mục trong Thùng rác. */
   readonly folders: readonly AccessFolder[];
   roleOf(folderId: string | undefined): SharedFolderRole | undefined;
+  /** Thư mục nằm trong nhánh do phân hệ khác quản lý (thư mục hệ thống): độ mật tài liệu trong đó theo phân hệ đó. */
+  isSystem(folderId: string | undefined): boolean;
+}
+
+/** Các thư mục thuộc nhánh hệ thống (gốc có `systemModule` và mọi thư mục con). */
+export function systemBranchIds(folders: readonly AccessFolder[]): Set<string> {
+  const byId = new Map(folders.map((folder) => [folder.id, folder]));
+  const system = new Set<string>();
+  for (const folder of folders) {
+    let current: AccessFolder | undefined = folder;
+    // Cây tối đa 6 cấp; chặn vòng lặp nếu dữ liệu hỏng.
+    for (let guard = 0; current && guard < 16; guard += 1) {
+      if (current.systemModule) {
+        system.add(folder.id);
+        break;
+      }
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+  }
+  return system;
 }
 
 /** Ghi trong thư mục: quyền Sửa trở lên ở thư mục, và quyền ghi của phân hệ. */
@@ -140,12 +162,26 @@ export function canShare(actor: SharedActor, role: SharedFolderRole | undefined)
  *
  * Quản trị kho thấy hết; không vào được thư mục thì không thấy gì trong đó,
  * kể cả tài liệu chính mình tạo.
+ *
+ * Ngoại lệ: tài liệu Mật nằm trong thư mục hệ thống (do Văn thư, Hợp đồng... quản lý) chỉ quản trị tenant, người
+ * có `shared.document.confidential` hoặc chính người tạo thấy: `shared.manage` và quyền Quản lý thư mục không tự mở
+ * công văn mật qua kho. Người xem công văn mật dùng chính phân hệ Văn thư.
  */
 export function canSee(
   actor: SharedActor,
   document: { readonly confidentiality: SharedConfidentiality; readonly createdBy: string },
   role: SharedFolderRole | undefined,
+  systemFolder = false,
 ): boolean {
+  if (actor.isTenantAdmin) return true;
+  if (
+    systemFolder &&
+    document.confidentiality === 'confidential' &&
+    actor.canReadConfidential !== true &&
+    document.createdBy !== actor.userId
+  ) {
+    return false;
+  }
   if (isSharedManager(actor)) return true;
   if (!role) return false;
   if (actor.canReadConfidential === true) return true;
@@ -181,12 +217,15 @@ export class FolderAccessService {
 
   async forActor(actor: SharedActor): Promise<FolderAccess> {
     const folders = await this.store.folders.skeleton(actor.tenantId);
+    const system = systemBranchIds(folders);
+    const isSystem = (folderId: string | undefined) => Boolean(folderId && system.has(folderId));
     if (isSharedManager(actor)) {
       const ids = new Set(folders.map((folder) => folder.id));
       return {
         everything: true,
         folders,
         roleOf: (folderId) => (folderId && ids.has(folderId) ? 'manager' : undefined),
+        isSystem,
       };
     }
     const shares = await this.store.shares.list(actor.tenantId);
@@ -202,6 +241,7 @@ export class FolderAccessService {
       everything: false,
       folders,
       roleOf: (folderId) => (folderId ? roles.get(folderId) : undefined),
+      isSystem,
     };
   }
 

@@ -674,10 +674,26 @@ export class PostgresSocialStore implements SocialStore {
         readonly attachmentIds?: readonly string[];
         readonly uploaderId?: string;
         readonly events: readonly SocialOutboxEvent[];
+        /** Người kiểm duyệt đang sửa bình luận của người khác: lưu bản cũ kèm người sửa (bảng `comment_edits`). */
+        readonly editedByOther?: string;
       },
     ): Promise<void> =>
       this.run(tenantId, (pool) =>
         inTransaction(pool, async (client) => {
+          if (patch.editedByOther) {
+            // Lưu bản cũ trước khi ghi đè. Bảng chưa có (migration chưa chạy) thì bỏ qua, không làm hỏng việc sửa.
+            await client.query('SAVEPOINT comment_edit_history');
+            try {
+              await client.query(
+                `INSERT INTO social_schema.comment_edits (comment_id, edited_by, previous_body)
+                 SELECT id, $2, body FROM social_schema.comments WHERE id = $1 AND deleted_at IS NULL`,
+                [commentId, patch.editedByOther],
+              );
+              await client.query('RELEASE SAVEPOINT comment_edit_history');
+            } catch {
+              await client.query('ROLLBACK TO SAVEPOINT comment_edit_history');
+            }
+          }
           const result = await client.query(
             `UPDATE social_schema.comments SET body = $2, edited_at = now()
               WHERE id = $1 AND deleted_at IS NULL`,

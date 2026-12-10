@@ -6,6 +6,8 @@ import {
   type SocialMe,
   type SocialPendingTab,
   type SocialPost,
+  type SocialSettings,
+  type UpdateSocialSettingsRequest,
 } from '@enterprise-platform/contracts-social';
 import { Check, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -107,7 +109,7 @@ export function PendingView({
   }
 
   const canModerate = me.permissions.includes('social.post.moderate');
-  const canManage = me.permissions.includes('social.manage');
+  const canManageSettings = me.permissions.includes('social.manage') || me.permissions.includes('social.settings.manage');
   const tabs: readonly {
     readonly value: Tab;
     readonly label: string;
@@ -154,7 +156,8 @@ export function PendingView({
         </div>
       </div>
 
-      {tab === 'review' && canManage ? <ApprovalSetting /> : null}
+      {tab === 'review' && canManageSettings ? <ApprovalSetting /> : null}
+      {tab === 'review' && me.canConfigureAccess ? <MemberAccessSetting /> : null}
 
       {tab === 'review' ? (
         <ReviewList onDecided={refreshCounts} />
@@ -169,8 +172,49 @@ export function PendingView({
   );
 }
 
-/** Công tắc "Bài trên Tường công ty cần duyệt" (chỉ `social.manage`). */
+const readApproval = (settings: SocialSettings) => settings.wallRequireApproval;
+const patchApproval = (value: boolean): UpdateSocialSettingsRequest => ({ wallRequireApproval: value });
+const readMemberAccess = (settings: SocialSettings) => settings.enforceMemberPermissions === true;
+const patchMemberAccess = (value: boolean): UpdateSocialSettingsRequest => ({ enforceMemberPermissions: value });
+
+/** Công tắc "Bài trên Tường công ty cần duyệt" (`social.settings.manage` hoặc `social.manage`). */
 function ApprovalSetting() {
+  return (
+    <SettingSwitch
+      title="Bài trên Tường công ty cần duyệt"
+      description="Không áp dụng cho bài trong nhóm và bài của kiểm duyệt viên."
+      read={readApproval}
+      toPatch={patchApproval}
+    />
+  );
+}
+
+/**
+ * Công tắc "Chỉ người được cấp quyền mới xem và đăng bài" (chỉ quản trị tenant). Tắt là mặc định: mọi thành viên xem, đăng
+ * bài được. Bật thì quyền "Xem bảng tin" và "Đăng bài, bình luận và phản ứng" ở màn Phân quyền mới có tác dụng.
+ */
+function MemberAccessSetting() {
+  return (
+    <SettingSwitch
+      title="Chỉ người được cấp quyền mới xem và đăng bài"
+      description="Tắt: mọi thành viên xem và đăng bài được. Bật: cần quyền Xem bảng tin và Đăng bài trong Phân quyền; cấp quyền cho vai trò trước khi bật."
+      read={readMemberAccess}
+      toPatch={patchMemberAccess}
+    />
+  );
+}
+
+function SettingSwitch({
+  title,
+  description,
+  read,
+  toPatch,
+}: {
+  readonly title: string;
+  readonly description: string;
+  readonly read: (settings: SocialSettings) => boolean;
+  readonly toPatch: (value: boolean) => UpdateSocialSettingsRequest;
+}) {
   const [value, setValue] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -178,7 +222,7 @@ function ApprovalSetting() {
   useEffect(() => {
     let alive = true;
     loadSettings()
-      .then((settings) => alive && setValue(settings.wallRequireApproval))
+      .then((settings) => alive && setValue(read(settings)))
       .catch(
         (cause) =>
           alive && setError(errorMessage(cause, 'Không tải được cài đặt.')),
@@ -186,15 +230,15 @@ function ApprovalSetting() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [read]);
 
   const toggle = async () => {
     if (value === undefined) return;
     setBusy(true);
     setError(undefined);
     try {
-      const next = await updateSettings({ wallRequireApproval: !value });
-      setValue(next.wallRequireApproval);
+      const next = await updateSettings(toPatch(!value));
+      setValue(read(next));
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được cài đặt.'));
     } finally {
@@ -205,10 +249,8 @@ function ApprovalSetting() {
   return (
     <div className={extras.settingBox}>
       <div className={extras.settingText}>
-        <strong>Bài trên Tường công ty cần duyệt</strong>
-        <span>
-          Không áp dụng cho bài trong nhóm và bài của kiểm duyệt viên.
-        </span>
+        <strong>{title}</strong>
+        <span>{description}</span>
         {error ? (
           <span role="alert" style={{ color: 'var(--ep-danger)' }}>
             {error}
@@ -220,7 +262,7 @@ function ApprovalSetting() {
         role="switch"
         className={extras.switch}
         aria-checked={value === true}
-        aria-label="Bài trên Tường công ty cần duyệt"
+        aria-label={title}
         disabled={busy || value === undefined}
         onClick={() => void toggle()}
       />

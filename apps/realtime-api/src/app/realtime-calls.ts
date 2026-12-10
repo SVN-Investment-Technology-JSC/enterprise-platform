@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { normalizeMeetingCode } from '@enterprise-platform/contracts-chat';
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+
+const recordingLog = new Logger('CallRecording');
+
+/** Quyền ghi âm cuộc gọi và cuộc họp (khai báo ở registry quyền của tenant). */
+const CALL_RECORD_ACTION = 'core.chat.call.record';
 import {
   CALL_DEFAULT_MAX_PARTICIPANTS,
   CALL_HEARTBEAT_TTL_MS,
@@ -27,6 +33,7 @@ import {
   type RealtimeServerEvent,
 } from '@enterprise-platform/contracts-realtime';
 import type { CallDirectoryClient, CallEndedPort, CallMediaAdmin, CallPushPort, CallRingDevices, MeetingDirectoryClient } from './realtime-call-ports';
+import type { MeetingGuest, MeetingGuestDirectory, MeetingGuestLookup } from './realtime-meeting-guests';
 import type { CallTenantLimits } from './realtime-tenant-limits';
 import type { CoreChatTypingRecipientsClient } from './realtime-core-chat-typing';
 import type { CallStore } from './realtime-call-store';
@@ -73,6 +80,8 @@ export interface RealtimeCallsOptions {
   readonly meetings?: MeetingDirectoryClient;
   /** Hạn mức theo gói (trần số người, bật/tắt gọi, họp bằng link, ghi âm). Vắng thì không có hạn mức riêng của tenant (như trước). */
   readonly limits?: CallTenantLimits;
+  /** Tra cuộc họp KHÁCH được vào (đường nội bộ của core). Vắng thì khách không vào được (người trong công ty không ảnh hưởng). */
+  readonly guestMeetings?: MeetingGuestDirectory;
 }
 
 const fail = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
@@ -122,8 +131,11 @@ function settle(call: CallState, at: string): CallState {
   if (call.status === 'ended') return call;
   let current = call;
   const joined = current.participants.filter((p) => p.status === 'joined');
-  if (joined.length > 0 && statusOf(current, current.hostId) !== 'joined') {
-    current = { ...current, hostId: joined[0]!.userId };
+  // Khách không bao giờ làm chủ phòng; phòng họp chỉ còn khách (người trong công ty cuối cùng đã rời) thì đóng cho tất cả.
+  const staff = joined.filter((p) => !isGuest(current, p.userId));
+  if (current.meeting && joined.length > 0 && staff.length === 0) return finish(current, 'hangup', at);
+  if (staff.length > 0 && (statusOf(current, current.hostId) !== 'joined' || isGuest(current, current.hostId))) {
+    current = { ...current, hostId: staff[0]!.userId };
   }
   const invited = countOf(current, 'invited');
   if (joined.length === 0) return finish(current, 'hangup', at);
@@ -151,6 +163,11 @@ function cancelReasonForOthers(after: CallState, next: CallParticipantStatus | u
     if (after.endReason === 'hangup' || after.endReason === 'host_ended') return 'ended';
   }
   return next === 'missed' ? 'timeout' : 'ended';
+}
+
+/** Người này là KHÁCH (vào bằng link khách, không có tài khoản) của phòng họp. */
+function isGuest(call: CallState, userId: string): boolean {
+  return Boolean(call.guests && Object.prototype.hasOwnProperty.call(call.guests, userId));
 }
 
 function parseUuid(value: unknown): string | undefined {
@@ -183,6 +200,7 @@ export class RealtimeCalls {
   private readonly endedPort: CallEndedPort | undefined;
   private readonly meetingDirectory: MeetingDirectoryClient | undefined;
   private readonly tenantLimits: CallTenantLimits | undefined;
+  private readonly guestDirectory: MeetingGuestDirectory | undefined;
   private readonly joinLog = new Map<string, number[]>();
   /** Hẹn giờ chuông (chỉ replica nhận lệnh giữ; replica chết thì dấu bận hết hạn và người nhận tự thấy chuông tắt). */
   private readonly ringTimers = new Map<string, Set<() => void>>();
@@ -211,6 +229,78 @@ export class RealtimeCalls {
     this.endedPort = options.ended;
     this.meetingDirectory = options.meetings;
     this.tenantLimits = options.limits;
+    this.guestDirectory = options.guestMeetings;
+  }
+
+  /** Khách vào họp được không (đã cấu hình đường tra cuộc họp cho khách). */
+  get guestsEnabled(): boolean {
+    return this.enabled && Boolean(this.guestDirectory);
+  }
+
+  /**
+   * Tra cuộc họp khách được vào (core, đường nội bộ). Dùng lúc cấp phiên khách và mỗi lần khách vào phòng, để tắt "cho khách" / thu hồi link có
+   * hiệu lực ngay. Tính năng họp bằng link bị tắt theo gói thì coi như không có.
+   */
+  async guestMeeting(tenantId: string, rawCode: unknown): Promise<MeetingGuestLookup | Extract<CallAck, { ok: false }>> {
+    if (!this.guestsEnabled || !this.guestDirectory) return fail('not_supported', 'Khách chưa vào họp được trên hệ thống này.') as Extract<CallAck, { ok: false }>;
+    const code = normalizeMeetingCode(rawCode);
+    if (!code) return { ok: false, reason: 'not_found' };
+    const denied = await this.featureDenied(tenantId, 'feature.meeting_link');
+    if (denied) return { ok: false, reason: 'not_found' };
+    try {
+      return await this.guestDirectory.lookup(tenantId, code);
+    } catch {
+      return { ok: false, reason: 'unavailable' };
+    }
+  }
+
+  /**
+   * KHÁCH vào phòng họp (socket `meeting.join` từ một phiên khách). Thẻ khách đã gắn với đúng một cuộc họp; mã gửi lên phải khớp. Khách KHÔNG mở
+   * phòng: phòng chưa có người trong công ty thì trả `not_started` (giao diện chờ rồi thử lại). Tên khách ghi vào `call.guests` để mọi người thấy.
+   */
+  async joinMeetingAsGuest(guest: MeetingGuest, socketId: string, raw: unknown, emit: CallEmitter): Promise<CallAck> {
+    if (!this.enabled) return fail('not_supported', 'Tính năng gọi chưa được bật.');
+    const code = normalizeMeetingCode(objectOf(raw)['code']);
+    if (!code || code !== guest.code) return fail('not_found', MEETING_JOIN_NOT_FOUND_MESSAGE);
+    const { tenantId, guestId: userId } = guest;
+    if (!this.allowJoin(userId)) return fail('rate_limited', 'Bạn vào họp quá nhanh, vui lòng thử lại sau ít phút.');
+    const lookup = await this.guestMeeting(tenantId, code);
+    if (!lookup.ok) {
+      if ('error' in lookup) return lookup;
+      if (lookup.reason === 'rate_limited') return fail('rate_limited', 'Có quá nhiều lượt vào họp, vui lòng thử lại sau ít phút.');
+      if (lookup.reason === 'unavailable') return fail('unavailable', 'Chưa kiểm tra được cuộc họp, vui lòng thử lại.');
+      return fail('not_found', MEETING_JOIN_NOT_FOUND_MESSAGE);
+    }
+    if (lookup.meeting.id !== guest.meetingId) return fail('not_found', MEETING_JOIN_NOT_FOUND_MESSAGE);
+    const notStarted = fail('not_started', 'Cuộc họp chưa bắt đầu. Bạn sẽ được vào ngay khi người tổ chức mở phòng.');
+    const callId = await this.store.meetingRoom(tenantId, guest.meetingId);
+    if (!callId) return notStarted;
+    if ((await this.store.claimUser(tenantId, userId, callId, CALL_HEARTBEAT_TTL_MS)) !== null) {
+      return fail('busy', 'Bạn đang ở trong cuộc họp này ở một cửa sổ khác.');
+    }
+    const at = new Date(this.now()).toISOString();
+    const outcome = await this.store.mutate<CallAck>(tenantId, callId, (call) => {
+      if (!call || call.status === 'ended' || !call.meeting || call.meeting.id !== guest.meetingId) return { result: notStarted };
+      if (call.kicked?.includes(userId)) return { result: fail('forbidden', 'Bạn đã bị chủ phòng mời ra khỏi cuộc họp này.') };
+      const staffHere = call.participants.some((p) => p.status === 'joined' && !isGuest(call, p.userId));
+      if (!staffHere) return { result: notStarted };
+      if (statusOf(call, userId) === 'joined') return { result: { ok: true, call } as CallAck };
+      const active = call.participants.filter((p) => p.status === 'joined' || p.status === 'invited').length;
+      if (active >= call.maxParticipants) return { result: fail('too_many', `Cuộc họp đã đủ ${call.maxParticipants} người.`) };
+      const next: CallState = {
+        ...call,
+        guests: { ...(call.guests ?? {}), [userId]: guest.name },
+        participants: [...call.participants.filter((p) => p.userId !== userId), { userId, status: 'joined', joinedAt: at }],
+      };
+      return { next, result: { ok: true, call: next } as CallAck };
+    });
+    if (!outcome.ok) {
+      await this.store.releaseUser(tenantId, userId, callId);
+      return outcome;
+    }
+    this.track(socketId, { tenantId, callId, userId });
+    await this.broadcastState(tenantId, outcome.call, emit);
+    return outcome;
   }
 
   get settings() {
@@ -244,8 +334,14 @@ export class RealtimeCalls {
   async authorizeRecording(principal: TenantUserPrincipal, callId: string): Promise<{ readonly ok: true } | Extract<CallAck, { ok: false }>> {
     const allowed = await this.authorizeToken(principal, callId);
     if (!allowed.ok) return allowed;
+    // Ghi âm là ghi lại giọng nói của đồng nghiệp nên cần quyền riêng (migration core 0040 đã cấp sẵn cho mọi vai trò hiện có).
+    if (!isTenantAdmin(principal.roles) && !tenantActionHeld(principal.permissions ?? [], CALL_RECORD_ACTION))
+      return fail('forbidden', 'Bạn chưa được cấp quyền ghi âm cuộc gọi. Hãy liên hệ quản trị viên.');
     const denied = await this.featureDenied(principal.tenantId, 'feature.call_recording');
-    return denied && !denied.ok ? denied : { ok: true };
+    if (denied && !denied.ok) return denied;
+    // Nhật ký máy chủ: ai bắt đầu ghi cuộc nào, lúc nào (chưa vào bảng audit của công ty vì realtime-api không chạm DB công ty).
+    recordingLog.log(JSON.stringify({ event: 'call.recording.start', tenantId: principal.tenantId, userId: principal.userId, callId, at: new Date().toISOString() }));
+    return { ok: true };
   }
 
   async invite(
@@ -686,6 +782,7 @@ export class RealtimeCalls {
     // Chuyển quyền chủ phòng.
     const outcome = await this.store.mutate(tenantId, callId, (current) => {
       if (!current || current.status === 'ended' || statusOf(current, target) !== 'joined') return { result: fail('ended', 'Không chuyển được quyền chủ phòng.') };
+      if (isGuest(current, target)) return { result: fail('forbidden', 'Không chuyển quyền chủ phòng cho khách.') };
       const next: CallState = { ...current, hostId: target };
       return { next, result: { ok: true, call: next } as CallAck };
     });

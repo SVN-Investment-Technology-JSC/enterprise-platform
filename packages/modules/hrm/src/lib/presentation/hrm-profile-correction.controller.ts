@@ -34,6 +34,7 @@ import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { lockEmployee } from '../infrastructure/hrm-time.js';
 import { rejectionNote, requireDate, requireText } from '../infrastructure/hrm-validation.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
+import { redactProfileCorrectionRow } from '../infrastructure/hrm-profile-visibility.js';
 
 @Controller('v1/profile-corrections')
 export class HrmProfileCorrectionController {
@@ -87,12 +88,24 @@ export class HrmProfileCorrectionController {
         ...progress.params,
       ],
     );
+    // Giá trị CCCD, MST, BHXH cũ/mới chỉ cho chủ đơn, người duyệt (có quyền hoặc được giao) và người có
+    // `hrm.employee.sensitive`; người chỉ có `hrm.request.read` thấy đơn nhưng các giá trị này bị che.
+    const sees =
+      this.ctx.has({ principal }, 'hrm.employee.sensitive') ||
+      approverPermissions('profile_correction').some((p) => this.ctx.has({ principal }, p)) ||
+      (await this.ctx.assignedKinds({ pool, tenantId, principal })).includes('profile_correction');
+    const ownEmployeeId = sees
+      ? undefined
+      : await this.ctx
+          .resolveEmployee(pool, tenantId, principal.userId)
+          .then((own) => own.employeeId)
+          .catch(() => undefined);
     return {
       data: await attachProcedureLinkInfo(
         pool,
         tenantId,
         'profile_correction',
-        result.rows.map((r) => ({
+        result.rows.map((row) => (sees || row.employee_id === ownEmployeeId ? row : redactProfileCorrectionRow(row))).map((r) => ({
           ...r,
           employeeId: r.employee_id,
           createdAt: r.created_at

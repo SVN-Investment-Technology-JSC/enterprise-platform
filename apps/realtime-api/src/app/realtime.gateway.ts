@@ -41,7 +41,8 @@ import { RealtimeSocialRooms } from './realtime-social-rooms';
 import type { DeviceIdentity, RealtimeAuthClient } from './realtime-runtime';
 import { REALTIME_AUTH_CLIENT } from './realtime-tokens';
 import { RealtimeMetrics } from './realtime-health';
-import { verifiedSocketPrincipal } from './realtime-recovery-security';
+import { verifiedSocketGuest, verifiedSocketPrincipal } from './realtime-recovery-security';
+import { guestAsPrincipal, MEETING_GUEST_TTL_MS, MeetingGuestTokens, type MeetingGuest } from './realtime-meeting-guests';
 
 export const REALTIME_SOCKET_PATH = '/realtime/socket.io';
 export const REALTIME_RECOVERY_MS = 2 * 60_000;
@@ -159,6 +160,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private readonly authenticatedSockets = new Set<string>();
   /** Socket của trợ lý máy tính: tách hẳn khỏi socket web (không vào phòng của web, không tính trực tuyến, không gửi sự kiện). */
   private readonly assistantSockets = new Map<string, ReturnType<typeof setTimeout> | undefined>();
+  /** Socket của KHÁCH vào họp: chỉ vào phòng cá nhân của mã khách, chỉ dùng 3 lệnh họp; hẹn giờ ngắt khi thẻ khách hết hạn. */
+  private readonly guestSockets = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
     @Inject(REALTIME_AUTH_CLIENT)
@@ -172,6 +175,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @Optional() private readonly coreChatTyping?: RealtimeCoreChatTyping,
     @Optional() private readonly presence?: RealtimePresence,
     @Optional() private readonly calls?: RealtimeCalls,
+    @Optional() @Inject(MeetingGuestTokens) private readonly guestTokens?: MeetingGuestTokens | null,
   ) {
     this.presence?.attach((tenantId, event) => this.emitRoomEvent(tenantRoom(tenantId), event));
   }
@@ -190,8 +194,21 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       return;
     }
     const cookieHeader = headerText(client.handshake.headers.cookie);
+    let principal: TenantUserPrincipal;
     try {
-      const principal = verifiedSocketPrincipal(client.request) ?? await this.auth.authenticate(cookieHeader);
+      principal = verifiedSocketPrincipal(client.request) ?? await this.auth.authenticate(cookieHeader);
+    } catch {
+      // Không có phiên đăng nhập: khách vào họp (thẻ ký gắn một cuộc họp) hoặc từ chối.
+      const guest = verifiedSocketGuest(client.request) ?? this.guestTokens?.fromCookie(cookieHeader);
+      if (guest && this.calls?.guestsEnabled) {
+        await this.handleGuestConnection(client, guest);
+        return;
+      }
+      this.metrics.authFailed('session');
+      client.disconnect(true);
+      return;
+    }
+    try {
       if (!client.connected) return;
       await client.join(userRoom(principal.tenantId, principal.userId));
       await client.join(sessionRoom(principal.sessionId));
@@ -220,6 +237,28 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       this.metrics.authFailed('session');
       client.disconnect(true);
     }
+  }
+
+  /**
+   * KHÁCH vào họp: không vào phòng công ty, phiên, trực tuyến; chỉ vào phòng cá nhân của mã khách (để nhận `call.state` của cuộc họp). Hết hạn thẻ
+   * thì ngắt (khách nhập tên lại). Không tính trực tuyến, không xác thực lại định kỳ (thẻ tự hết hạn, không có phiên để thu hồi).
+   */
+  private async handleGuestConnection(client: Socket, guest: MeetingGuest): Promise<void> {
+    if (!client.connected) return;
+    await client.join(userRoom(guest.tenantId, guest.guestId));
+    if (!client.connected) return;
+    client.data.guest = guest;
+    const remaining = Math.max(1_000, Math.min(MEETING_GUEST_TTL_MS, guest.expiresAt - Date.now()));
+    const timer = setTimeout(() => client.disconnect(true), remaining);
+    timer.unref?.();
+    this.guestSockets.set(client.id, timer);
+    this.metrics.socketConnected();
+    this.server.local.to(client.id).emit('session.ready', {
+      sessionId: `guest:${guest.guestId}`,
+      tenantId: guest.tenantId,
+      userId: guest.guestId,
+      guest: true,
+    });
   }
 
   /**
@@ -360,6 +399,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   /** Vào họp bằng link (xem `RealtimeCalls.joinMeeting`): ack là trạng thái phòng; thẻ LiveKit xin ở `POST calls/:callId/token`. */
   @SubscribeMessage(CALL_MEETING_JOIN_CLIENT_EVENT)
   async handleMeetingJoin(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const guest = this.guestOf(client);
+    if (guest) return this.guestCallAction((calls) => calls.joinMeetingAsGuest(guest, client.id, body, this.callEmitter()));
     return this.callAction(client, (calls, principal) =>
       calls.joinMeeting(principal, client.id, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
     );
@@ -377,6 +418,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   @SubscribeMessage(CALL_END_CLIENT_EVENT)
   async handleCallEnd(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const guest = this.guestOf(client);
+    if (guest) return this.guestCallAction((calls) => calls.end(guestAsPrincipal(guest), body, this.callEmitter()));
     return this.callAction(client, (calls, principal) => calls.end(principal, body, this.callEmitter()));
   }
 
@@ -394,7 +437,24 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   @SubscribeMessage(CALL_HEARTBEAT_CLIENT_EVENT)
   async handleCallHeartbeat(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const guest = this.guestOf(client);
+    if (guest) return this.guestCallAction((calls) => calls.heartbeat(guestAsPrincipal(guest), body));
     return this.callAction(client, (calls, principal) => calls.heartbeat(principal, body));
+  }
+
+  /** Khách của socket này (chỉ khi socket là socket khách, không phải người dùng đăng nhập). */
+  private guestOf(client: Socket): MeetingGuest | undefined {
+    if (!this.guestSockets.has(client.id) || this.authenticatedSockets.has(client.id)) return undefined;
+    return client.data?.guest as MeetingGuest | undefined;
+  }
+
+  private async guestCallAction(run: (calls: RealtimeCalls) => Promise<CallAck>): Promise<CallAck> {
+    if (!this.calls?.guestsEnabled) return { ok: false, error: 'not_supported', message: 'Khách chưa vào họp được trên hệ thống này.' };
+    try {
+      return await run(this.calls);
+    } catch {
+      return { ok: false, error: 'unavailable', message: 'Chưa xử lý được cuộc họp, vui lòng thử lại.' };
+    }
   }
 
   private async callAction(
@@ -542,6 +602,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     void this.presence?.disconnected(client.id).catch(() => undefined);
     this.revalidator.unwatch(client);
     if (this.authenticatedSockets.delete(client.id)) {
+      this.metrics.socketDisconnected();
+    }
+    const guestTimer = this.guestSockets.get(client.id);
+    if (guestTimer !== undefined) {
+      clearTimeout(guestTimer);
+      this.guestSockets.delete(client.id);
       this.metrics.socketDisconnected();
     }
     if (this.assistantSockets.has(client.id)) {

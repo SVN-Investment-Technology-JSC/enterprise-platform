@@ -194,6 +194,8 @@ pub enum Command {
     SetBubbleAlwaysOnTop(bool),
     /// Lưu bề rộng thanh điều hướng trái (logic, đã kẹp khoảng) khi người dùng thả chuột.
     SetRailWidth(f64),
+    /// Lưu cỡ biểu tượng và cỡ chữ của thanh điều hướng (mức đã kẹp).
+    SetRailLook { icon: u8, font: u8 },
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
@@ -313,6 +315,9 @@ pub struct Snapshot {
     pub nav_hidden: Vec<String>,
     /// Bề rộng thanh điều hướng trái (logic) đã kẹp khoảng: trang dùng để vẽ thanh đúng cỡ (nhãn ẩn khi hẹp).
     pub rail_width: f64,
+    /// Mức cỡ biểu tượng / cỡ chữ của thanh điều hướng (0–3, mặc định 1): trang đổi ra điểm ảnh.
+    pub rail_icon_level: u8,
+    pub rail_font_level: u8,
     /// Cài đặt "Biểu tượng nổi luôn nằm trên các cửa sổ khác" (mặc định bật).
     pub bubble_always_on_top: bool,
     pub now_secs: u64,
@@ -678,6 +683,8 @@ fn snapshot(state: &State) -> Snapshot {
         nav_order: state.settings.nav().order_keys(),
         nav_hidden: state.settings.nav().hidden_keys(),
         rail_width: crate::panel::clamp_rail(state.settings.rail_width),
+        rail_icon_level: crate::panel::clamp_rail_level(state.settings.rail_icon_level),
+        rail_font_level: crate::panel::clamp_rail_level(state.settings.rail_font_level),
         bubble_always_on_top: state.settings.bubble_always_on_top,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
@@ -1463,6 +1470,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             }
             Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
             Command::SetRailWidth(width) => state.settings.rail_width = Some(crate::panel::clamp_rail(Some(width))),
+            Command::SetRailLook { icon, font } => {
+                state.settings.rail_icon_level = Some(crate::panel::clamp_rail_level(Some(icon)));
+                state.settings.rail_font_level = Some(crate::panel::clamp_rail_level(Some(font)));
+            }
             Command::CheckUpdate => {
                 if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
                     state.update.state = "checking";

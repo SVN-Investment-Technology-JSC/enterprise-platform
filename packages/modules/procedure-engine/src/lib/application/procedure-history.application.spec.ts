@@ -135,6 +135,12 @@ describe('Hồ sơ lịch sử 1Office (chỉ xem, ngoài máy chạy quy trình
     expect(none.counts).toEqual({ running: 0, completed: 0, cancelled: 0, total: 0 });
   });
 
+  it('người có read_all (không phải override) cũng đọc được toàn bộ lịch sử', async () => {
+    const { application } = setup();
+    const reader = { ...outsider, canReadAllInstances: true };
+    expect((await application.listHistory(reader)).items.map((item) => item.id)).toEqual(['h3', 'h2', 'h1']);
+  });
+
   it('phân trang, sắp xếp, lọc ngày theo giờ Việt Nam, tìm theo mã', async () => {
     const { application } = setup();
     const first = await application.listHistory(admin, { limit: 2, offset: 0, sort: 'oldest' });

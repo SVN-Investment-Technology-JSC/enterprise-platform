@@ -1,5 +1,6 @@
 import { CHAT_MENTION_ALL_ID, type ChatMemberView, type ChatMessageView, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import {
+  composerSegments,
   applyMention,
   canEdit,
   dateTimeLabel,
@@ -299,5 +300,37 @@ describe('thẻ cuộc gọi trong dải tin', () => {
     expect(mergeMessages([a], [same])[0]).toBe(a);
     const changed = callMessage({ call: { ...callData, durationSeconds: 9, answeredAt: 'x' } });
     expect(mergeMessages([a], [changed])[0]).toBe(changed);
+  });
+});
+
+describe('composerSegments (tô xanh tên được nhắc trong ô soạn)', () => {
+  const picked = new Map([
+    ['u1', 'Nguyễn Văn An'],
+    ['u2', 'An'],
+  ]);
+
+  it('chỉ tô người đã chọn, dò tên dài trước', () => {
+    const segments = composerSegments('Chào @Nguyễn Văn An và @An nhé', picked, false);
+    expect(segments.filter((s) => s.kind === 'mention').map((s) => [s.text, s.userId])).toEqual([
+      ['@Nguyễn Văn An', 'u1'],
+      ['@An', 'u2'],
+    ]);
+    expect(segments.map((s) => s.text).join('')).toBe('Chào @Nguyễn Văn An và @An nhé');
+  });
+
+  it('chữ gõ tay chưa chọn từ danh sách thì không tô', () => {
+    const segments = composerSegments('Xin @Bình xem giúp', picked, false);
+    expect(segments.every((s) => s.kind === 'text')).toBe(true);
+  });
+
+  it('@all chỉ tô khi nhóm cho phép và đứng riêng', () => {
+    expect(composerSegments('Cả nhà @all nhé', new Map(), true).some((s) => s.kind === 'mention' && s.text.toLowerCase() === '@all')).toBe(true);
+    expect(composerSegments('Cả nhà @all nhé', new Map(), false).every((s) => s.kind === 'text')).toBe(true);
+    expect(composerSegments('mail@allhands.vn', new Map(), true).every((s) => s.kind === 'text')).toBe(true);
+  });
+
+  it('ghép lại đúng nội dung gốc, kể cả xuống dòng', () => {
+    const text = 'Dòng 1 @An\n\nDòng 3';
+    expect(composerSegments(text, picked, false).map((s) => s.text).join('')).toBe(text);
   });
 });

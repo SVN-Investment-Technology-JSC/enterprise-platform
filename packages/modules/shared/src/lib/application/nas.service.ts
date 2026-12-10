@@ -39,6 +39,7 @@ import {
   suggestLinks,
   type NasAccountRecord,
 } from './nas-rules.js';
+import { recordAdminLog } from './admin-log.js';
 import { isSharedManager, type SharedActor } from './shared-actor.js';
 import type { NasConnectionRow, SharedStore } from './shared-store.port.js';
 import type { ExternalStorageAdmin } from './storage-router.port.js';
@@ -177,6 +178,21 @@ export class NasService {
     );
     if (!saved) throw new SharedStorageSettingsConflictError();
     this.logger.log(`Tenant ${actor.tenantId}: kết nối NAS ${enabled ? 'bật' : 'tắt'} (${credentials.baseUrl}, ${shares.length} thư mục) bởi ${actor.userId}.`);
+    // Không ghi mật khẩu: chỉ địa chỉ, tài khoản, thư mục ánh xạ, và có đổi mật khẩu hay không.
+    await recordAdminLog(this.store, actor, {
+      action: 'nas.save_connection',
+      entityType: 'nas',
+      summary: `Lưu kết nối NAS (${enabled ? 'bật' : 'tắt'}, ${credentials.baseUrl}, ${shares.length} thư mục)`,
+      details: {
+        enabled,
+        baseUrl: credentials.baseUrl,
+        username: credentials.username,
+        shares: shares.map((share) => share.name),
+        syncMinutes,
+        passwordChanged: typeof input?.password === 'string' && input.password.length > 0,
+        before: current ? { enabled: current.enabled, baseUrl: current.baseUrl, username: current.username } : null,
+      },
+    });
     if (enabled) {
       await this.syncTenant(actor.tenantId).catch((error) =>
         this.logger.warn(`Đồng bộ NAS sau khi lưu hỏng: ${error instanceof Error ? error.message : String(error)}`),
@@ -226,6 +242,13 @@ export class NasService {
     if (!(await this.store.nas.linkAccount(actor.tenantId, name, target))) {
       throw new SharedNasNotFoundError(`Không thấy tài khoản NAS ${name}; đồng bộ lại rồi thử.`);
     }
+    await recordAdminLog(this.store, actor, {
+      action: 'nas.link_account',
+      entityType: 'nas',
+      entityId: name,
+      summary: target ? `Ghép tài khoản NAS “${name}” với một nhân sự ERP` : `Bỏ ghép tài khoản NAS “${name}”`,
+      details: { account: name, erpUserId: target },
+    });
     return this.accounts(actor);
   }
 

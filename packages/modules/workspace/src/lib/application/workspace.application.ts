@@ -35,6 +35,22 @@ export interface WorkspaceActor {
    */
   readonly canDeleteDocuments: boolean;
   readonly canReadFinance?: boolean;
+  /** Sửa tài chính dự án và ghi chi phí (`workspace.finance.write`). Vắng thì không chặn (lời gọi nội bộ, test). */
+  readonly canWriteFinance?: boolean;
+  /**
+   * Đổi ai được huỷ hiệu lực, xoá, đổi quy trình hồ sơ Quy trình gắn công việc (các cài đặt `engine*`) cần quyền quản
+   * trị Workspace (`workspace.manage`) hoặc thiết kế quy trình (`procedure.definition.manage`), hoặc là quản trị tenant.
+   * Vắng thì không chặn.
+   */
+  readonly canManageProcedureLink?: boolean;
+  /** Xuất tệp báo cáo Trung tâm báo cáo (`workspace.report.export`). Vắng thì không chặn. */
+  readonly canExportReports?: boolean;
+  /** Tạo và nhân bản dự án (`workspace.project.create`). Vắng thì không chặn. */
+  readonly canCreateProjects?: boolean;
+  /** Tạo, sửa khách hàng và hợp đồng (`workspace.customer.write`). Vắng thì không chặn. */
+  readonly canWriteCustomers?: boolean;
+  /** Xoá khách hàng và hợp đồng (`workspace.customer.delete`). Vắng thì không chặn. */
+  readonly canDeleteCustomers?: boolean;
   readonly canReadDocuments?: boolean;
   /**
    * Được xem và thao tác mọi dự án như thành viên có đủ quyền, kể cả dự án mình không tham gia
@@ -72,6 +88,11 @@ export interface WorkspaceStatus {
     readonly canWriteDocuments: boolean;
     readonly canDeleteDocuments: boolean;
     readonly canReadFinance?: boolean;
+    readonly canWriteFinance?: boolean;
+    readonly canExportReports?: boolean;
+    readonly canCreateProjects?: boolean;
+    readonly canWriteCustomers?: boolean;
+    readonly canDeleteCustomers?: boolean;
     readonly canReadDocuments?: boolean;
     readonly canAdminProjects: boolean;
     readonly canViewAllReports?: boolean;
@@ -114,6 +135,11 @@ export class WorkspaceApplication {
         canWriteDocuments: actor.canWriteDocuments,
         canDeleteDocuments: actor.canDeleteDocuments,
         canReadFinance: actor.isTenantAdmin || actor.canReadFinance === true,
+        canWriteFinance: actor.isTenantAdmin || actor.canWriteFinance === true,
+        canExportReports: actor.isTenantAdmin || actor.canExportReports === true,
+        canCreateProjects: actor.canWriteTasks && (actor.isTenantAdmin || actor.canCreateProjects === true),
+        canWriteCustomers: actor.canWriteTasks && (actor.isTenantAdmin || actor.canWriteCustomers === true),
+        canDeleteCustomers: actor.canWriteTasks && (actor.isTenantAdmin || actor.canDeleteCustomers === true),
         canReadDocuments: actor.isTenantAdmin || actor.canReadDocuments === true,
         canAdminProjects: actor.canAdminProjects === true,
         canViewAllReports: actor.isTenantAdmin || actor.canAdminProjects === true || actor.canViewAllReports === true,

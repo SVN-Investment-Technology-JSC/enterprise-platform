@@ -219,6 +219,11 @@ export interface WorkspaceStatus {
     readonly canDeleteDocuments: boolean;
     readonly canReadDocuments?: boolean;
     readonly canReadFinance?: boolean;
+    readonly canWriteFinance?: boolean;
+    readonly canExportReports?: boolean;
+    readonly canCreateProjects?: boolean;
+    readonly canWriteCustomers?: boolean;
+    readonly canDeleteCustomers?: boolean;
     /** Giữ `workspace.project.admin`: thấy mọi dự án; được mở Thùng rác dự án và khôi phục dự án. */
     readonly canAdminProjects?: boolean;
     /** Tenant bật Bán hàng: khách hàng do Bán hàng quản lý (D1). Vắng (server cũ) là không. */

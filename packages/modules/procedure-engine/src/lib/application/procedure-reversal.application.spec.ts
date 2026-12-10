@@ -149,6 +149,17 @@ describe('Huỷ hiệu lực hồ sơ', () => {
     ).rejects.toMatchObject({ code: 'conflict' });
   });
 
+  it('cờ authorization.canReverse theo quyền reverse của người xem, không theo override', async () => {
+    const { application } = setup();
+    const done = await completed(application);
+    const flag = async (actor: ProcedureActor) =>
+      (await application.getWorkspace(actor)).instances.find((item) => item.id === done.id)?.authorization?.canReverse;
+    expect(await flag({ ...employee, canReverseInstances: false })).toBe(false);
+    expect(await flag({ ...approver, isOverride: true, canReverseInstances: false })).toBe(false);
+    expect(await flag({ ...employee, canReverseInstances: true })).toBe(true);
+    expect(await flag(admin)).toBe(true);
+  });
+
   it('hồ sơ điều chỉnh liên kết với hồ sơ gốc đã huỷ hiệu lực', async () => {
     const { application } = setup();
     const done = await completed(application);

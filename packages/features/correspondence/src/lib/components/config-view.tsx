@@ -62,12 +62,14 @@ export function ConfigView({
   directory,
   canConfigure = true,
   canManageDelegations = true,
+  canAssignClerks = true,
   onChanged,
 }: {
   readonly config: CorrespondenceConfig;
   readonly directory?: CorrespondenceDirectory;
   readonly canConfigure?: boolean;
   readonly canManageDelegations?: boolean;
+  readonly canAssignClerks?: boolean;
   readonly onChanged: () => void;
 }) {
   const [tab, setTab] = useState<ConfigTab>(canConfigure ? 'workflows' : 'register');
@@ -94,12 +96,13 @@ export function ConfigView({
             directory={directory}
             canConfigure={canConfigure}
             canManageDelegations={canManageDelegations}
+            canAssignClerks={canAssignClerks}
             onSaved={() => onChanged()}
           />
           <RegisterManager config={config} onChanged={onChanged} />
         </>
       ) : tab === 'catalog' ? (
-        <CatalogManager config={config} directory={directory} onChanged={onChanged} />
+        <CatalogManager config={config} directory={directory} canLowerRestricted={canAssignClerks} onChanged={onChanged} />
       ) : tab === 'workflows' ? (
         <WorkflowManager config={config} directory={directory} onChanged={onChanged} />
       ) : (
@@ -409,10 +412,13 @@ function RegisterDialog({
 function CatalogManager({
   config,
   directory,
+  canLowerRestricted = true,
   onChanged,
 }: {
   readonly config: CorrespondenceConfig;
   readonly directory?: CorrespondenceDirectory;
+  /** Bỏ cờ mật của độ mật đang có cần quản trị văn thư; người cấu hình thường không bỏ được. */
+  readonly canLowerRestricted?: boolean;
   readonly onChanged: () => void;
 }) {
   const [editing, setEditing] = useState<{ kind: CatalogKind; item?: CatalogItem }>();
@@ -505,6 +511,7 @@ function CatalogManager({
           item={editing.item}
           workflows={config.workflows}
           directory={directory}
+          lockRestricted={!canLowerRestricted && editing.item?.restricted === true}
           onClose={() => setEditing(undefined)}
           onSaved={() => {
             setEditing(undefined);
@@ -521,6 +528,7 @@ function CatalogDialog({
   item,
   workflows,
   directory,
+  lockRestricted = false,
   onClose,
   onSaved,
 }: {
@@ -528,6 +536,7 @@ function CatalogDialog({
   readonly item?: CatalogItem;
   readonly workflows: readonly Workflow[];
   readonly directory?: CorrespondenceDirectory;
+  readonly lockRestricted?: boolean;
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }) {
@@ -688,8 +697,8 @@ function CatalogDialog({
           ) : null}
           {kind === 'confidentiality' ? (
             <label className={styles.checkRow}>
-              <input type="checkbox" checked={form.restricted} onChange={(event) => set('restricted', event.target.checked)} /> Chỉ người
-              liên quan và người có quyền xem công văn mật thấy
+              <input type="checkbox" checked={form.restricted} disabled={lockRestricted} onChange={(event) => set('restricted', event.target.checked)} /> Chỉ người
+              liên quan và người có quyền xem công văn mật thấy{lockRestricted ? ' (chỉ quản trị văn thư bỏ được cờ này)' : ''}
             </label>
           ) : null}
         </CheckGroup>

@@ -53,17 +53,17 @@ export interface DashboardRate {
 export interface DashboardKpis {
   /** Doanh thu sau chiết khấu, chưa VAT, theo ngày giao (`sales_facts`). */
   readonly revenue: DashboardMetric;
-  /** Lợi nhuận gộp = doanh thu − giá vốn thực tế. */
-  readonly profit: DashboardMetric;
-  readonly marginPercent: DashboardRate;
+  /** Lợi nhuận gộp = doanh thu − giá vốn thực tế. Vắng khi người xem không có `crm.quote.cost.read`. */
+  readonly profit?: DashboardMetric;
+  readonly marginPercent?: DashboardRate;
   /** Đơn bán tạo trong kỳ, trừ Nháp và Đã huỷ. */
   readonly newOrders: DashboardMetric;
   /** Thắng / (thắng + thua) của cơ hội đóng trong kỳ. */
   readonly winRate: DashboardRate & { readonly won: number; readonly lost: number };
   /** Cơ hội đang mở tại hôm nay (không theo kỳ). */
   readonly pipeline: { readonly count: number; readonly value: number; readonly weightedValue: number };
-  /** Công nợ phải thu của khách trong phạm vi tại hôm nay. */
-  readonly receivables: { readonly balance: number; readonly overdue: number; readonly overdueCustomers: number };
+  /** Công nợ phải thu của khách trong phạm vi tại hôm nay. Vắng khi người xem không có `crm.receivable.read`. */
+  readonly receivables?: { readonly balance: number; readonly overdue: number; readonly overdueCustomers: number };
   /** Báo giá đang chờ duyệt trong phạm vi tại hôm nay; giá trị là tổng tiền sau chiết khấu chưa VAT. */
   readonly pendingQuotes: { readonly count: number; readonly value: number };
 }
@@ -107,7 +107,8 @@ export interface DashboardTopCustomer {
   readonly code: string;
   readonly name: string;
   readonly revenue: number;
-  readonly profit: number;
+  /** Vắng khi người xem không có `crm.quote.cost.read`. */
+  readonly profit?: number;
   readonly orderCount: number;
 }
 
@@ -117,7 +118,8 @@ export interface DashboardTopProduct {
   readonly name: string;
   readonly quantity: number;
   readonly revenue: number;
-  readonly profit: number;
+  /** Vắng khi người xem không có `crm.quote.cost.read`. */
+  readonly profit?: number;
 }
 
 export const DASHBOARD_ATTENTION_KINDS = [

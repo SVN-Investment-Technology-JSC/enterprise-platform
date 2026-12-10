@@ -136,12 +136,30 @@ describe('Trao đổi trong hồ sơ — nhắc tên và làm mới', () => {
     });
   });
 
-  it('getChatAccess: hồ sơ đã kết thúc vẫn cho đọc nhưng không cho gửi tin', async () => {
+  it('getChatAccess: hồ sơ đã hoàn thành vẫn mở trao đổi tiếp', async () => {
     const { application, instance } = await running();
     await application.applyAction(employee, instance.id, { action: 'complete', idempotencyKey: 'k1' });
-    await application.applyAction(approver, instance.id, { action: 'approve', idempotencyKey: 'k2' });
+    const done = await application.applyAction(approver, instance.id, { action: 'approve', idempotencyKey: 'k2' });
+    expect(done.status).toBe('completed');
     await expect(application.getChatAccess(employee, instance.id)).resolves.toEqual({
-      canComment: false,
+      canComment: true,
     });
+    // Gửi tin sau khi hoàn thành: được ghi vào hồ sơ, người tham gia thấy ngay.
+    const after = await application.postComment(employee, instance.id, { body: 'Cảm ơn, em hỏi thêm một việc', idempotencyKey: 'after-done' });
+    expect(after.activity[0]).toMatchObject({ action: 'comment', comment: 'Cảm ơn, em hỏi thêm một việc' });
+    expect(after.authorization?.canComment).toBe(true);
+    // Người ngoài hồ sơ vẫn không vào được.
+    await expect(application.getChatAccess(outsider, instance.id)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('hồ sơ đã huỷ: đọc được lịch sử nhưng không gửi thêm tin', async () => {
+    const { application, instance } = await running();
+    await application.applyAction(admin, instance.id, { action: 'cancel', idempotencyKey: 'cx1' });
+    const cancelled = await application.getInstance(employee, instance.id);
+    expect(cancelled.status).toBe('cancelled');
+    await expect(application.getChatAccess(employee, instance.id)).resolves.toEqual({ canComment: false });
+    await expect(
+      application.postComment(employee, instance.id, { body: 'Còn ai đó không', idempotencyKey: 'after-cancel' }),
+    ).rejects.toMatchObject({ code: 'conflict' });
   });
 });

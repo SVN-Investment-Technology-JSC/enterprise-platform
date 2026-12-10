@@ -19,7 +19,7 @@ jest.mock('./call-window', () => ({ CallWindow: () => <div>cửa sổ cuộc g�
 jest.mock('./call-prejoin', () => ({ CallPreJoin: () => <div>xem trước</div> }));
 
 const snapshot = (over: Partial<CallSnapshot> = {}) =>
-  ({ enabled: true, phase: 'idle', incoming: null, preview: null, error: null, notice: null, ended: null, nameOf: () => 'Bình', recording: { status: 'idle', startedAt: null }, recordingSave: null, ...over }) as unknown as CallSnapshot;
+  ({ enabled: true, phase: 'idle', incoming: null, preview: null, error: null, notice: null, ended: null, nameOf: () => 'Bình', recording: { status: 'idle', startedAt: null }, recordingSave: null, recordingBy: [], ...over }) as unknown as CallSnapshot;
 const controller = () => ({ dismissError: jest.fn(), beginAccept: jest.fn(), decline: jest.fn(), cancelPreview: jest.fn(), confirmPreview: jest.fn(), dismissEnded: jest.fn(), saveRecording: jest.fn(), askDiscardRecording: jest.fn(), discardRecording: jest.fn() });
 
 beforeEach(() => {

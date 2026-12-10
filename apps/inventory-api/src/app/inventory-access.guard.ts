@@ -20,9 +20,12 @@ interface InventoryRequest extends Request {
  * cả hai vào `inventory.manage` buộc phải cấp quyền quản lý cho mọi thủ kho.
  */
 function requiredInventoryPermission(request: Request): string | undefined {
+  const path = request.path;
+  // Danh sách người có thể vào tổ kiểm đếm (họ tên, email, mã nhân viên, phòng ban, ai có quyền Kho) là danh bạ nhân sự:
+  // chỉ người lập đợt kiểm kê cần, nên không mở cho mọi người chỉ có quyền xem kho.
+  if (request.method === 'GET' && /\/auditor-candidates\/?$/.test(path)) return 'inventory.stocktake.create';
   if (request.method === 'GET') return undefined;
 
-  const path = request.path;
   // Đổi trạng thái chất lượng lô, serial (Cách ly, Lỗi, Chờ kiểm định): quyền
   // riêng của người kiểm định, không đi theo quyền ghi phát sinh tồn kho.
   if (/\/(lots|serials)\/[^/]+\/quality\/?$/.test(path)) {

@@ -11,6 +11,7 @@ import { roundVnd } from '../domain/pricing-engine.js';
 import { addDays } from '../domain/receivables.js';
 import { percentOf, salesFigures } from '../domain/sales-report.js';
 import type { SalesSettingsStore } from './contract-store.port.js';
+import { canViewQuoteCost } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
 import { vietnamToday } from './pricing.service.js';
@@ -20,6 +21,37 @@ import type { DashboardPeriodFigures, SalesDashboardStore } from './sales-dashbo
 export function dashboardScopeLevel(scope: CrmDataScope): DashboardScopeLevel {
   if (scope.kind === 'all') return 'all';
   return scope.userIds.length > 1 ? 'team' : 'mine';
+}
+
+/**
+ * Mở được Tổng quan không có nghĩa là được xem lợi nhuận (`crm.quote.cost.read`) và công nợ (`crm.receivable.read`): hai nhóm này
+ * có quyền riêng. Trường bị che được BỎ khỏi câu trả lời (giao diện bỏ thẻ, cột tương ứng); danh sách công nợ quá hạn trả rỗng.
+ */
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+export function maskDashboard(dashboard: SalesDashboard, allow: { cost: boolean; receivables: boolean }): SalesDashboard {
+  if (allow.cost && allow.receivables) return dashboard;
+  const kpis: Mutable<SalesDashboard['kpis']> = { ...dashboard.kpis };
+  if (!allow.cost) {
+    delete kpis.profit;
+    delete kpis.marginPercent;
+  }
+  if (!allow.receivables) delete kpis.receivables;
+  const withoutProfit = <T extends { profit?: number }>(rows: readonly T[]): T[] =>
+    allow.cost
+      ? [...rows]
+      : rows.map((row) => {
+          const copy: Mutable<T> = { ...row };
+          delete copy.profit;
+          return copy;
+        });
+  return {
+    ...dashboard,
+    kpis,
+    topCustomers: withoutProfit(dashboard.topCustomers),
+    topProducts: withoutProfit(dashboard.topProducts),
+    attention: allow.receivables ? dashboard.attention : { ...dashboard.attention, overdueReceivables: { total: 0, items: [] } },
+  };
 }
 
 /**
@@ -67,7 +99,7 @@ export class SalesDashboardService {
     // Phễu đã đủ dòng theo cấu hình luồng (kể cả giai đoạn 0 cơ hội), store trả đúng thứ tự.
     const pipeline = stages;
 
-    return {
+    const full: SalesDashboard = {
       period,
       range,
       previous,
@@ -104,5 +136,6 @@ export class SalesDashboardService {
       },
       contractExpiringDays,
     };
+    return maskDashboard(full, { cost: canViewQuoteCost(actor), receivables: actor.canReadReceivable === true || actor.isTenantAdmin });
   }
 }

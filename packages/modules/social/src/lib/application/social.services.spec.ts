@@ -95,6 +95,8 @@ class FakeStore implements SocialStore {
   mentionsByComment = new Map<string, string[]>();
   reactions_ = new Map<string, SocialReactionType>(); // `${postId}|${userId}`
   topics_ = new Map<string, { id: string; name: string; isActive: boolean }>();
+  /** Bản cũ bình luận do người khác (kiểm duyệt) sửa. */
+  commentEdits: { commentId: string; by: string; previousBody: string }[] = [];
   events: SocialOutboxEvent[] = [];
   private tick = 0;
 
@@ -304,6 +306,9 @@ class FakeStore implements SocialStore {
     },
     update: async (_t, id, patch) => {
       const comment = this.comments_.find((c) => c.id === id);
+      if (comment && patch.editedByOther) {
+        this.commentEdits.push({ commentId: id, by: patch.editedByOther, previousBody: comment.body });
+      }
       if (comment) {
         comment.body = patch.body;
         comment.editedAt = this.stamp();
@@ -865,6 +870,16 @@ describe('bình luận', () => {
     expect(roots.items).toHaveLength(1);
     expect(roots.items[0]).toMatchObject({ deleted: true, body: '', replyCount: 1 });
     await expectCode(comments.update(bob, root.id, { body: 'x' }), 'COMMENT_NOT_FOUND');
+  });
+
+  it('MX-03: kiểm duyệt sửa bình luận của người khác thì lưu bản cũ và người sửa; tác giả tự sửa thì không', async () => {
+    const { posts, comments, store } = setup();
+    const post = await posts.create(alice, { bodyHtml: '<p>x</p>' });
+    const root = await comments.create(bob, post.id, { body: 'bản gốc' });
+    await comments.update(bob, root.id, { body: 'tự sửa' });
+    expect(store.commentEdits).toEqual([]);
+    await comments.update(moderator, root.id, { body: 'kiểm duyệt sửa' });
+    expect(store.commentEdits).toEqual([{ commentId: root.id, by: CAROL, previousBody: 'tự sửa' }]);
   });
 
   it('người chỉ đọc không bình luận được; bình luận rỗng bị từ chối', async () => {

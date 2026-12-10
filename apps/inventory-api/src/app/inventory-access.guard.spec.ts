@@ -145,4 +145,20 @@ describe('inventory module capabilities', () => {
     const status = setup(['inventory.read'], '/requisitions/status', 'GET');
     await expect(status.guard.canActivate(status.context)).resolves.toBe(true);
   });
+  it('danh sách người vào tổ kiểm đếm chỉ mở cho người lập đợt kiểm kê (hoặc quản lý kho), không mở cho người chỉ xem kho', async () => {
+    const reader = setup(['inventory.read'], '/auditor-candidates', 'GET');
+    await expect(reader.guard.canActivate(reader.context)).rejects.toMatchObject({ status: 403 });
+    const counter = setup(['inventory.read', 'inventory.stocktake.create'], '/auditor-candidates', 'GET');
+    await expect(counter.guard.canActivate(counter.context)).resolves.toBe(true);
+    const manager = setup(['inventory.read', 'inventory.manage', 'inventory.stocktake.create'], '/auditor-candidates', 'GET');
+    await expect(manager.guard.canActivate(manager.context)).resolves.toBe(true);
+  });
+  it('cờ xem giá vốn: có inventory.cost.read hoặc quản trị thì true, người chỉ xem kho thì false', async () => {
+    const reader = setup(['inventory.read'], '/materials', 'GET');
+    await reader.guard.canActivate(reader.context);
+    expect(reader.request.inventoryActor).toMatchObject({ canReadCost: false });
+    const costReader = setup(['inventory.read', 'inventory.cost.read'], '/materials', 'GET');
+    await costReader.guard.canActivate(costReader.context);
+    expect(costReader.request.inventoryActor).toMatchObject({ canReadCost: true });
+  });
 });

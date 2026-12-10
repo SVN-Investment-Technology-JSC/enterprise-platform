@@ -46,6 +46,7 @@ import type {
   NasConnectionInput,
   NasConnectionRow,
   NasGroupRecord,
+  SharedAdminLogEntry,
   SharedStore,
   StorageSettingsInput,
   StorageSettingsRow,
@@ -202,6 +203,24 @@ export class PostgresSharedStore implements SharedStore {
     }
   }
 
+  readonly adminLog = {
+    record: (tenantId: string, userId: string, entry: SharedAdminLogEntry) =>
+      this.run(tenantId, async (pool) => {
+        await pool.query(
+          `INSERT INTO shared_schema.admin_log (actor_id, action, entity_type, entity_id, summary, details)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+          [
+            userId,
+            entry.action.slice(0, 60),
+            entry.entityType.slice(0, 40),
+            entry.entityId?.slice(0, 120) ?? null,
+            entry.summary.slice(0, 500),
+            JSON.stringify(entry.details ?? {}),
+          ],
+        );
+      }),
+  };
+
   readonly diagnostics = {
     schemaStatus: async (tenantId: string) => {
       const pool = await this.poolFor(tenantId);
@@ -273,13 +292,15 @@ export class PostgresSharedStore implements SharedStore {
           name: string;
           created_by: string;
           is_active: boolean;
-        }>(`SELECT id, parent_id, name, created_by, is_active FROM shared_schema.folders`);
+          system_module: string | null;
+        }>(`SELECT id, parent_id, name, created_by, is_active, system_module FROM shared_schema.folders`);
         return result.rows.map((row) => ({
           id: row.id,
           parentId: row.parent_id ?? undefined,
           name: row.name,
           createdBy: row.created_by,
           isActive: row.is_active,
+          ...(row.system_module ? { systemModule: row.system_module } : {}),
         }));
       }),
 

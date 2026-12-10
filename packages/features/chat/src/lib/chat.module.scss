@@ -1280,7 +1280,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .imagesSingle {
-  grid-template-columns: minmax(0, 260px);
+  grid-template-columns: minmax(0, max-content);
 }
 
 .imageThumb {
@@ -1297,6 +1297,16 @@ $danger: var(--ept-danger-500, #dc2626);
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+}
+
+/* Ảnh ĐƠN trong tin: khung theo đúng tỉ lệ ảnh (rộng/tỉ lệ đặt từ mã), hiện trọn ảnh không cắt, co theo bề rộng bong bóng trên điện thoại. */
+.imageThumbFull {
+  max-width: 100%;
+  height: auto;
+
+  img {
+    object-fit: contain;
   }
 }
 
@@ -1605,6 +1615,50 @@ $danger: var(--ept-danger-500, #dc2626);
     line-height: 20px;
     resize: none;
   }
+}
+
+.inputField {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+}
+
+.inputMirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 7px 0;
+  color: $text;
+  font: inherit;
+  line-height: 20px;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  white-space: pre-wrap;
+  word-break: normal;
+}
+
+/* Chỉ đổi MÀU (không đậm, không đệm): bề rộng chữ phải đúng bằng chữ trong ô nhập thật, nếu không con trỏ lệch khỏi chữ. */
+.mirrorMention {
+  color: $link;
+}
+
+.mirrorMentionAll {
+  color: var(--ept-warning-800, #92400e);
+}
+
+/* Ô nhập có lớp tô màu: chữ thật trong suốt (con trỏ vẫn hiện), chữ nhìn thấy là của lớp tô phía sau. */
+.inputBox textarea.inputWithMirror {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  caret-color: $text;
+  color: transparent;
+}
+
+.inputBox textarea.inputWithMirror::selection {
+  background: color-mix(in srgb, var(--ept-info-600, #2563eb) 28%, transparent);
+  color: transparent;
 }
 
 .dropping {
@@ -3313,10 +3367,6 @@ div.sharedRow {
   box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
 }
 
-.workProjectFilter {
-  min-width: 0;
-}
-
 /* Vùng danh sách: chiếm hết chỗ còn lại dưới bộ lọc và CUỘN; cuộn tới cuối thì tự tải thêm (xem work-inbox-list.tsx). */
 .workListBox {
   --work-row-height: 80px;
@@ -3976,6 +4026,36 @@ div.sharedRow {
   small {
     color: var(--ept-neutral-500, #64748b);
     overflow-wrap: anywhere;
+  }
+}
+
+.meetingGuestToggle {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+  background: var(--ept-neutral-50, #f8fafc);
+  cursor: pointer;
+
+  input {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    accent-color: var(--ept-info-600, #2563eb);
+  }
+
+  span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  small {
+    color: var(--ept-neutral-500, #64748b);
   }
 }
 

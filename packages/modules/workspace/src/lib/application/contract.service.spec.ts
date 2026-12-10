@@ -206,3 +206,63 @@ describe('ContractService.remove', () => {
     await expect(service.remove(actor, randomUUID())).rejects.toMatchObject({ statusCode: 404 });
   });
 });
+
+describe('ContractService — quyền tenant', () => {
+  const asActor = (flags: Partial<WorkspaceActor>): WorkspaceActor => ({ ...actor, ...flags });
+
+  it('thiếu customer.write: không tạo, không sửa được', async () => {
+    const { store, customerId } = makeStore();
+    const service = new ContractService(store);
+    const denied = asActor({ canWriteCustomers: false });
+    await expect(service.create(denied, { customerId, code: 'HD1', name: 'HĐ' })).rejects.toMatchObject({
+      code: 'WORKSPACE_ACTION_FORBIDDEN',
+      statusCode: 403,
+    });
+    const created = await service.create(actor, { customerId, code: 'HD1', name: 'HĐ' });
+    await expect(service.update(denied, created.id, { name: 'Đổi tên' })).rejects.toMatchObject({
+      code: 'WORKSPACE_ACTION_FORBIDDEN',
+    });
+  });
+
+  it('thiếu customer.delete: không xoá được; có thì xoá được', async () => {
+    const { store, customerId, contracts } = makeStore();
+    const service = new ContractService(store);
+    const created = await service.create(actor, { customerId, code: 'HD1', name: 'HĐ' });
+    await expect(service.remove(asActor({ canDeleteCustomers: false }), created.id)).rejects.toMatchObject({
+      code: 'WORKSPACE_ACTION_FORBIDDEN',
+    });
+    expect(contracts.size).toBe(1);
+    await service.remove(asActor({ canDeleteCustomers: true }), created.id);
+    expect(contracts.size).toBe(0);
+  });
+
+  it('thiếu finance.read: danh sách và kết quả ghi không lộ giá trị; sửa không xoá mất giá trị cũ', async () => {
+    const { store, customerId } = makeStore();
+    const service = new ContractService(store);
+    const created = await service.create(actor, { customerId, code: 'HD1', name: 'HĐ', value: 5_000_000 });
+    const blind = asActor({ canReadFinance: false });
+    const listed = await service.listByCustomer(blind, customerId);
+    expect(listed[0]).not.toHaveProperty('value');
+    // Ô giá trị bị ẩn nên giao diện gửi trống: không được hiểu là "xoá giá trị".
+    const updated = await service.update(blind, created.id, { name: 'Tên mới', value: '' as never });
+    expect(updated).not.toHaveProperty('value');
+    const full = await service.listByCustomer(actor, customerId);
+    expect(full[0]).toMatchObject({ name: 'Tên mới', value: 5_000_000 });
+    // Tạo mới khi không thấy tiền: giá trị gửi lên bị bỏ qua.
+    const second = await service.create(blind, { customerId, code: 'HD2', name: 'HĐ 2', value: 9 });
+    expect(second).not.toHaveProperty('value');
+  });
+
+  it('gắn hợp đồng vào dự án mình không thấy: bị chặn; gửi lại dự án cũ thì không kiểm lại', async () => {
+    const { store, customerId, projectId } = makeStore();
+    const access = jest.fn().mockRejectedValue(Object.assign(new Error('no'), { code: 'PROJECT_FORBIDDEN' }));
+    const service = new ContractService(store, { access });
+    await expect(service.create(actor, { customerId, code: 'HD1', name: 'HĐ', projectId })).rejects.toMatchObject({
+      code: 'PROJECT_FORBIDDEN',
+    });
+    const open = new ContractService(store);
+    const created = await open.create(actor, { customerId, code: 'HD3', name: 'HĐ', projectId });
+    await service.update(actor, created.id, { projectId, name: 'x' });
+    expect(access).toHaveBeenCalledTimes(1);
+  });
+});

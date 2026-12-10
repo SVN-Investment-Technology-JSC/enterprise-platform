@@ -2,7 +2,7 @@
 
 import { toast } from '@enterprise-platform/shared-ui';
 import { DateTimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Copy, ExternalLink, Send, Trash2, Video } from 'lucide-react';
+import { Copy, ExternalLink, Send, Trash2, UserPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { chatApi } from '../chat-api';
 import { useChat } from '../chat-context';
@@ -23,6 +23,48 @@ type Tab = 'create' | 'mine';
 async function copyLink(meeting: Meeting): Promise<void> {
   if (await copyText(meeting.url)) toast.success('Đã sao chép link cuộc họp.');
   else toast.error('Không sao chép được, hãy chọn và chép link thủ công.');
+}
+
+/** Sao chép link KHÁCH (người ngoài, không tài khoản). */
+async function copyGuestLink(meeting: Meeting): Promise<void> {
+  if (!meeting.guestUrl) return;
+  if (await copyText(meetingShareText(meeting.title, meeting.guestUrl, meeting.scheduledAt))) toast.success('Đã sao chép lời mời cho khách.');
+  else toast.error('Không sao chép được, hãy chọn và chép link thủ công.');
+}
+
+/** Khối link dành cho khách: ô link + nút sao chép lời mời. */
+function GuestLinkField({ meeting, id }: { readonly meeting: Meeting; readonly id: string }) {
+  if (!meeting.guestUrl) return null;
+  return (
+    <div className={styles.field}>
+      <label htmlFor={id}>Link cho khách (người ngoài công ty)</label>
+      <div className={styles.meetingLink}>
+        <input id={id} readOnly value={meeting.guestUrl} onFocus={(event) => event.currentTarget.select()} />
+      </div>
+      <span className={styles.fieldHint}>
+        Khách mở link, nhập tên rồi vào họp ngay trên trình duyệt (máy tính hay điện thoại), không cần tài khoản hay cài ứng dụng. Khách chỉ vào được khi có
+        người trong công ty đang ở trong phòng.
+      </span>
+      <div className={styles.meetingActions}>
+        <button type="button" className={styles.ghost} onClick={() => void copyGuestLink(meeting)}>
+          <UserPlus aria-hidden="true" size={16} /> Sao chép lời mời cho khách
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Ô chọn "Cho khách tham gia". */
+function GuestToggle({ checked, disabled, onChange, id }: { readonly checked: boolean; readonly disabled?: boolean; readonly onChange: (value: boolean) => void; readonly id: string }) {
+  return (
+    <label htmlFor={id} className={styles.meetingGuestToggle}>
+      <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+      <span>
+        <strong>Cho khách tham gia</strong>
+        <small>Người ngoài công ty vào bằng link riêng, không cần tài khoản.</small>
+      </span>
+    </label>
+  );
 }
 
 /** Hộp chọn hội thoại để đăng link họp thành một tin (dùng lại hộp "Chuyển tiếp"). */
@@ -61,6 +103,7 @@ function CreatedView({ meeting, onEnter, onAnother }: { readonly meeting: Meetin
         </div>
         <span className={styles.fieldHint}>Mọi người cùng công ty đã đăng nhập mở link này là vào họp được, không cần mời trước.</span>
       </div>
+      <GuestLinkField meeting={meeting} id="meeting-guest-url" />
       <div className={styles.meetingActions}>
         <button type="button" className={styles.ghost} onClick={() => void copyLink(meeting)}>
           <Copy aria-hidden="true" size={16} /> Sao chép link
@@ -84,6 +127,7 @@ function CreateForm({ api, onCreated }: { readonly api: MeetingApi; readonly onC
   const [title, setTitle] = useState('');
   const [scheduledAt, setScheduledAt] = useState('');
   const [description, setDescription] = useState('');
+  const [allowGuests, setAllowGuests] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,7 +147,12 @@ function CreateForm({ api, onCreated }: { readonly api: MeetingApi; readonly onC
     setError(null);
     try {
       const note = description.trim();
-      const meeting = await api.create({ title: name, ...(time ? { scheduledAt: time.toISOString() } : {}), ...(note ? { description: note } : {}) });
+      const meeting = await api.create({
+        title: name,
+        ...(time ? { scheduledAt: time.toISOString() } : {}),
+        ...(note ? { description: note } : {}),
+        ...(allowGuests ? { allowGuests: true } : {}),
+      });
       onCreated(meeting);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : 'Không tạo được cuộc họp.');
@@ -148,6 +197,7 @@ function CreateForm({ api, onCreated }: { readonly api: MeetingApi; readonly onC
             onChange={(event) => setDescription(event.target.value)}
           />
         </div>
+        <GuestToggle id="meeting-allow-guests" checked={allowGuests} onChange={setAllowGuests} />
         {error ? (
           <p className={styles.formError} role="alert">
             {error}
@@ -169,6 +219,21 @@ function MyMeetings({ api, onEnter }: { readonly api: MeetingApi; readonly onEnt
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [sending, setSending] = useState<Meeting | null>(null);
+  const [toggling, setToggling] = useState<string | null>(null);
+
+  const setGuests = async (meeting: Meeting, allowGuests: boolean) => {
+    if (!api.setGuests || toggling) return;
+    setToggling(meeting.id);
+    try {
+      const updated = await api.setGuests(meeting.id, allowGuests);
+      setItems((current) => (current ?? []).map((item) => (item.id === meeting.id ? updated : item)));
+      toast.success(allowGuests ? 'Đã cho khách tham gia. Gửi link cho khách để mời.' : 'Đã tắt cho khách: khách không vào thêm được nữa.');
+    } catch (cause) {
+      toast.error(cause instanceof Error && cause.message ? cause.message : 'Không đổi được tuỳ chọn cho khách.');
+    } finally {
+      setToggling(null);
+    }
+  };
 
   const load = useCallback(() => {
     setError(null);
@@ -215,6 +280,15 @@ function MyMeetings({ api, onEnter }: { readonly api: MeetingApi; readonly onEnt
                 {when}
               </small>
               <small>{meeting.url}</small>
+              {mineOwn && api.setGuests ? (
+                <GuestToggle
+                  id={`meeting-guests-${meeting.id}`}
+                  checked={meeting.allowGuests === true}
+                  disabled={toggling === meeting.id}
+                  onChange={(value) => void setGuests(meeting, value)}
+                />
+              ) : null}
+              {mineOwn ? <GuestLinkField meeting={meeting} id={`meeting-guest-url-${meeting.id}`} /> : null}
               <div className={styles.meetingActions}>
                 <button type="button" className={styles.ghost} onClick={() => void copyLink(meeting)}>
                   <Copy aria-hidden="true" size={16} /> Sao chép
@@ -271,7 +345,7 @@ export function MeetingDialog({ onClose, api = defaultApi, initialTab = 'create'
   };
 
   return (
-    <Shell labelId="chat-meeting" title="Họp bằng link" description="Tạo link để mọi người trong công ty vào họp, như Zoom hoặc Meet." onClose={onClose}>
+    <Shell labelId="chat-meeting" title="Họp bằng link" description="Tạo link để mọi người trong công ty (và khách nếu bạn cho phép) vào họp, như Zoom hoặc Meet." onClose={onClose}>
       <div className={styles.meetingTabs} role="tablist" aria-label="Họp bằng link">
         <button type="button" role="tab" aria-selected={tab === 'create'} className={tab === 'create' ? `${styles.tab} ${styles.tabActive}` : styles.tab} onClick={() => setTab('create')}>
           Tạo cuộc họp

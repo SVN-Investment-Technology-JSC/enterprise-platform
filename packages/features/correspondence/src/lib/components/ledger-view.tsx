@@ -1,6 +1,6 @@
 'use client';
 
-import type { LetterDirection, LetterSummary } from '@enterprise-platform/contracts-correspondence';
+import { LEDGER_VIEW_LIMIT, type LetterDirection, type LetterSummary } from '@enterprise-platform/contracts-correspondence';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { FileSpreadsheet, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -133,6 +133,11 @@ export function LedgerView({
       {error ? (
         <p role="alert" className={styles.alert}>
           {error}
+        </p>
+      ) : null}
+      {!canExportLedger && letters && letters.length >= LEDGER_VIEW_LIMIT ? (
+        <p className={styles.hint}>
+          Chỉ hiện {LEDGER_VIEW_LIMIT.toLocaleString('vi-VN')} dòng đầu của sổ. Người có quyền xuất sổ xem được đủ.
         </p>
       ) : null}
       <div ref={wrapRef} className={styles.ledgerWrap}>

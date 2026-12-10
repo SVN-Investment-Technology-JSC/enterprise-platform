@@ -2,6 +2,14 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 const DESKTOP_ASSISTANT_PATH = '/account/desktop-assistant';
 
+const MEETING_GUEST_PATH = /^\/meet\/[A-Za-z0-9-]{6,40}\/?$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** `/meet/<mã>?org=<uuid>`: link họp dành cho khách. */
+export function isGuestMeetingLink(pathname: string, search: URLSearchParams): boolean {
+  return MEETING_GUEST_PATH.test(pathname) && UUID.test(search.get('org') ?? '');
+}
+
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const protectedPlatformRoute = pathname === '/platform' || pathname.startsWith('/platform/');
@@ -13,6 +21,9 @@ export function proxy(request: NextRequest) {
   // Cửa sổ trợ lý mở lại sau thời gian dài: access token (cookie ngắn hạn) đã hết nhưng còn refresh token thì cho vào để trang tự làm
   // mới phiên, không đẩy sang trang đăng nhập bên trong cửa sổ của app. Không đổi gì về token hay cách làm mới phiên.
   if (desktopRoute && !request.cookies.has('ep_access') && request.cookies.has('ep_refresh')) return NextResponse.next();
+  // Link họp cho KHÁCH (`/meet/<mã>?org=<id công ty>`): người ngoài không có tài khoản vào họp ngay trên trình duyệt (máy tính hay điện thoại),
+  // không bị đẩy sang trang đăng nhập (trang đăng nhập trên điện thoại còn mời mở app). Trang tự kiểm cuộc họp có cho khách không.
+  if (isGuestMeetingLink(pathname, request.nextUrl.searchParams)) return NextResponse.next();
   if (!request.cookies.has('ep_access')) {
     if (protectedPlatformRoute) return NextResponse.redirect(new URL('/login/admin', request.url));
     if (protectedTenantRoute) {

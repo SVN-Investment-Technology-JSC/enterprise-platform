@@ -40,6 +40,35 @@ describe('Procedure capability mapping', () => {
   });
 });
 
+describe('Quyền xem số tiền và tạo hồ sơ hộ', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+  async function actorFor(permissions: string[], roles: string[] = []) {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({
+      allowed: true, database: { tenantId: 'tenant' },
+      principal: { tenantId: 'tenant', userId: 'user', membershipId: 'user', permissions, roles },
+    }) });
+    const guard = new ProcedureAccessGuard(
+      { register: jest.fn() } as unknown as TenantDatabaseRegistry,
+      { load: jest.fn(async () => ({ membershipSubjects: {}, units: [], members: [] })) } as unknown as TenantOrganizationContextClient,
+    );
+    const request = { method: 'GET', path: '/api/procedure/v1/workspace', headers: { authorization: 'Bearer token' }, procedureActor: undefined as ProcedureActor | undefined };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    await guard.canActivate(context);
+    return request.procedureActor;
+  }
+
+  it('read_sensitive và create_on_behalf là quyền riêng; override không kéo theo; quản trị tenant luôn có', async () => {
+    expect(await actorFor(['procedure.instance.create'])).toMatchObject({ canReadSensitive: false, canCreateOnBehalf: false });
+    expect(await actorFor(['procedure.instance.override'])).toMatchObject({ canReadSensitive: false, canCreateOnBehalf: false });
+    expect(await actorFor(['procedure.instance.read_sensitive', 'procedure.instance.create_on_behalf'])).toMatchObject({
+      canReadSensitive: true,
+      canCreateOnBehalf: true,
+    });
+    expect(await actorFor([], ['tenant-admin'])).toMatchObject({ canReadSensitive: true, canCreateOnBehalf: true });
+  });
+});
+
 describe('Route nội bộ của Quy trình', () => {
   const originalToken = process.env['INTERNAL_SERVICE_TOKEN'];
   afterEach(() => {

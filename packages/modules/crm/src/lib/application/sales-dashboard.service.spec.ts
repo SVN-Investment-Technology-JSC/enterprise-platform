@@ -13,6 +13,9 @@ const actor = (extra: Partial<CrmActor> = {}): CrmActor => ({
   tenantId: TENANT,
   userId: 'nv-1',
   displayName: 'Nhân viên',
+  // Mặc định có quyền xem giá vốn và công nợ (người dùng thấy đủ như trước); test che dữ liệu đặt hai cờ này về false.
+  canViewQuoteCost: true,
+  canReadReceivable: true,
   ...extra,
 });
 
@@ -127,5 +130,47 @@ describe('SalesDashboardService', () => {
     expect(dashboardScopeLevel({ kind: 'all' })).toBe('all');
     expect(dashboardScopeLevel({ kind: 'users', userIds: ['a'] })).toBe('mine');
     expect(dashboardScopeLevel({ kind: 'users', userIds: ['a', 'b'] })).toBe('team');
+  });
+
+  describe('che theo quyền riêng của lợi nhuận và công nợ', () => {
+    const scopes = { resolve: jest.fn(async () => mine) };
+    const service = () => new SalesDashboardService(fakeStore(), scopes, settings, NOW);
+
+    it('có đủ quyền: có lợi nhuận, biên và công nợ như trước', async () => {
+      const { kpis, topCustomers, attention } = await service().dashboard(actor(), {});
+      expect(kpis.profit).toBeDefined();
+      expect(kpis.marginPercent).toBeDefined();
+      expect(kpis.receivables).toBeDefined();
+      expect(topCustomers.every((row) => row.profit !== undefined)).toBe(true);
+      expect(attention.overdueReceivables.total).toBeGreaterThanOrEqual(0);
+    });
+
+    it('chỉ có crm.read: không có lợi nhuận, biên, công nợ; doanh thu, đơn, phễu, báo giá chờ duyệt vẫn có', async () => {
+      const { kpis, topCustomers, topProducts, attention } = await service().dashboard(actor({ canViewQuoteCost: false, canReadReceivable: false }), {});
+      expect(kpis.profit).toBeUndefined();
+      expect(kpis.marginPercent).toBeUndefined();
+      expect(kpis.receivables).toBeUndefined();
+      expect(kpis.revenue.value).toBe(2_000_000);
+      expect(kpis.pipeline.count).toBeGreaterThanOrEqual(0);
+      expect(kpis.pendingQuotes).toBeDefined();
+      expect(topCustomers.every((row) => !('profit' in row))).toBe(true);
+      expect(topProducts.every((row) => !('profit' in row))).toBe(true);
+      expect(attention.overdueReceivables).toEqual({ total: 0, items: [] });
+    });
+
+    it('quyền xem giá vốn và quyền xem công nợ độc lập nhau; quản lý/quản trị có cả hai', async () => {
+      const costOnly = await service().dashboard(actor({ canReadReceivable: false }), {});
+      expect(costOnly.kpis.profit).toBeDefined();
+      expect(costOnly.kpis.receivables).toBeUndefined();
+      const receivableOnly = await service().dashboard(actor({ canViewQuoteCost: false }), {});
+      expect(receivableOnly.kpis.profit).toBeUndefined();
+      expect(receivableOnly.kpis.receivables).toBeDefined();
+      // Quản lý (crm.manage) có giá vốn nhờ canViewQuoteCost() và công nợ nhờ cờ do guard tính từ quyền bao hàm.
+      const manager = await service().dashboard(actor({ canViewQuoteCost: false, canManage: true, canReadReceivable: true }), {});
+      expect(manager.kpis.profit).toBeDefined();
+      const admin = await service().dashboard(actor({ canViewQuoteCost: false, canReadReceivable: false, isTenantAdmin: true }), {});
+      expect(admin.kpis.profit).toBeDefined();
+      expect(admin.kpis.receivables).toBeDefined();
+    });
   });
 });

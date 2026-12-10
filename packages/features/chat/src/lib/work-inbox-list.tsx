@@ -1,6 +1,6 @@
 'use client';
 
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { toast } from '@enterprise-platform/shared-ui';
 import { AtSign, BellOff, Briefcase, CheckCheck, ChevronDown, ChevronRight, ExternalLink, FolderOpen, Pin } from 'lucide-react';
 import { ChatSearchBox } from './chat-search-box';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -13,10 +13,9 @@ import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
 import { useDraftTexts } from './chat-draft-react';
 import { ConversationRow } from './conversation-row';
 import { usePeople } from './people-directory';
-import { workChatApi } from './work-chat-api';
 import { useWorkInboxGroupPager } from './work-inbox-group-pager';
 import { channelsOf, flattenGroups, GROUP_CHILD_STEP, projectOfChannel, visibleChildren } from './work-inbox-groups';
-import { workItemLabel, workItemQualifiedLabel, workItemUrl, projectUrl, type WorkInboxFilter, type WorkInboxGroup, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
+import { workItemLabel, workItemQualifiedLabel, workItemUrl, projectUrl, type WorkInboxFilter, type WorkInboxGroup, type WorkInboxItem } from './work-chat-types';
 
 const FILTERS: readonly { readonly id: WorkInboxFilter; readonly label: string; readonly title: string }[] = [
   { id: 'all', label: 'Tất cả', title: 'Mọi trao đổi' },
@@ -46,7 +45,6 @@ export function WorkInboxList() {
   const drafts = useDraftTexts(me.userId, 'work');
   const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
   const [confirmingReadAll, setConfirmingReadAll] = useState(false);
-  const [projects, setProjects] = useState<readonly WorkInboxProject[]>([]);
   const { byId } = usePeople();
   const box = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -64,18 +62,6 @@ export function WorkInboxList() {
   const { remember } = work;
   useEffect(() => remember(allChannels), [allChannels, remember]);
   const nameOf = (userId: string) => byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng';
-
-  // Dự án có trao đổi (ô lọc): tải một lần khi mở tab, và tải lại khi chưa có dự án nào mà hộp thư vừa có dữ liệu.
-  useEffect(() => {
-    let alive = true;
-    void workChatApi
-      .inboxProjects()
-      .then((list) => alive && setProjects(list))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // Cuộn gần cuối thì tải trang kế. Quan sát một "mốc" ở đáy danh sách; môi trường không có IntersectionObserver thì tải theo sự kiện cuộn.
   const { hasMore, loadMore } = pager;
@@ -294,21 +280,6 @@ export function WorkInboxList() {
             </button>
           ))}
         </div>
-        {projects.length > 1 ? (
-          <div className={styles.workProjectFilter}>
-            <SearchableSelect
-              options={projects.map((project) => ({ value: project.id, label: `${project.code} · ${project.name}` }))}
-              value={pager.projectId}
-              placeholder="Tất cả dự án"
-              searchPlaceholder="Tìm dự án..."
-              emptyText="Không có dự án phù hợp"
-              height={32}
-              searchInDropdown
-              dropdownMinWidth={260}
-              onChange={(value) => pager.setProjectId(value)}
-            />
-          </div>
-        ) : null}
       </div>
       <div ref={box} className={styles.workListBox} role="list" aria-busy={pager.fetching || undefined} tabIndex={-1}>
         {pager.loading ? <p className={styles.emptyList}>Đang tải…</p> : null}
