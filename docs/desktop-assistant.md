@@ -992,3 +992,11 @@ Khi một đơn từ, hồ sơ/bước quy trình hoặc công việc đã xong,
 `assistant.notice.removed` với dữ liệu `{ ids: string[], occurredAt }` (`ids` = đúng `Notice.id` đã giao, mục Thông báo). App (`realtime.rs` → `Event::NoticesRemoved`, `engine.rs`, `NoticeStore::remove`) gỡ các mục đó khỏi kho cục bộ
 (đĩa + bộ nhớ): mục chưa đọc bị gỡ thì số chưa đọc và huy hiệu giảm, id không có thì bỏ qua, nhận lại thì không làm gì. Kiểm dạng: tối đa 200 id, mỗi id ≤ 64 ký tự. Giới hạn: app tắt hoặc mất mạng đúng lúc gỡ sẽ không biết,
 mục cũ nằm trong kho cục bộ đến khi bị cuộn quá giới hạn 200 mục mỗi khu (chưa có bước đối chiếu lúc kết nối lại).
+
+### 5p. Tự tải lại khi máy chủ có bản web mới
+
+Cửa sổ chat của trợ lý (WebView2) mở cả ngày nên sau mỗi lần deploy vẫn chạy JS cũ cho tới khi thoát ra vào lại. Trang chat giờ tự tải lại:
+
+- **Mã bản dựng**: `apps/web/next.config.js` tạo `BUILD_ID` một lần lúc cấu hình (ưu tiên env `BUILD_ID`/`GITHUB_SHA`/`SOURCE_COMMIT`, không có thì thời gian + ngẫu nhiên), dùng cho `generateBuildId` và `env.NEXT_PUBLIC_BUILD_ID`. Giá trị được thay thẳng vào mã lúc build (JS trình duyệt và route handler cùng một mã; đã kiểm bằng `next build --webpack` standalone, chạy `node server.js` với `BUILD_ID` khác vẫn trả mã lúc build).
+- **`GET /api/web-build`** (`apps/web/src/app/api/web-build/route.ts`): công khai, `Cache-Control: no-store`, chỉ trả `{ "id": "..." }`. Không nằm trong matcher của `proxy.ts`; nginx cho qua `location /` về web.
+- **Phía trình duyệt** (`packages/features/chat`, `use-web-build-reload.ts` + `web-build-reload.ts`, gắn bằng `ReloadOnNewBuild` trong `DesktopChat` và `ChatLauncher`): hỏi mã mỗi ~10 phút và khi cửa sổ hiện/lấy lại focus (cách nhau tối thiểu 1 phút). Mã khác mã nhúng VÀ người dùng đang rảnh thì `location.reload()`. Bận = có ô soạn (`textarea`, kể cả trả lời/sửa tin) đang có chữ, ô soạn có tệp đang tải lên hoặc chờ gửi (`holdReload`), đang trong/đang đổ chuông cuộc gọi. Bận thì hoãn và thử lại mỗi phút (không hỏi lại máy chủ). Tối đa một lần tải lại do hook mỗi 30 phút mỗi tab (`sessionStorage`; không dùng được kho này thì không tải lại). Lỗi mạng/HTTP bỏ qua êm; không hiện chữ gì. App module riêng (không có `NEXT_PUBLIC_BUILD_ID`) tự tắt.
