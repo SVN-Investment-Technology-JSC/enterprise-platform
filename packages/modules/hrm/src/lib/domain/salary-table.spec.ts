@@ -1,6 +1,7 @@
 import type { HrmPayItemCategory } from '@enterprise-platform/contracts-hrm';
 import type { ResolvedPayLine } from './pay-policy';
 import {
+  allocateEmployeeAllowances,
   buildSalaryAllowances,
   computeSalaryColumnValues,
   defaultSalaryColumns,
@@ -168,5 +169,39 @@ describe('mẫu cột', () => {
     expect(values).toMatchObject({ LUONG: 10_000_000, DIEN_THOAI: 300_000, LUNCH: null, TONG: 10_300_000, TL: 3_433_333, CHIA: null, IFX: 2 });
     expect(errors.CHIA).toMatch(/chia cho 0/);
     expect(computeSalaryColumnValues(cols, { base: null, fixedAllowanceTotal: 0, insuranceBase: null, dependentCount: 0, allowances: [] }).values.TONG).toBe(0);
+  });
+});
+
+describe('allocateEmployeeAllowances (phụ cấp riêng khi công ty chưa dùng chính sách)', () => {
+  const fixed = (payItemId: string, amount: number, prorate = 'NONE') => ({ payItemId, method: 'FIXED_MONTHLY', params: { amount, prorate } });
+  const days = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'].map((date) => ({ date, scheduledMinutes: 480 }));
+
+  it('đủ kỳ thì bằng đúng số tiền hàng tháng; mỗi khoản một số', () => {
+    const out = allocateEmployeeAllowances([{ from: '2026-01-01', to: null, lines: [fixed('a', 300_000), fixed('b', 100_000)] }], days);
+    expect(Object.fromEntries(out)).toEqual({ a: 300_000, b: 100_000 });
+  });
+  it('bắt đầu giữa kỳ hoặc đổi số giữa kỳ: chia theo phút theo ca của từng ngày, ngày không ca không tính', () => {
+    const half = allocateEmployeeAllowances([{ from: '2026-11-04', to: null, lines: [fixed('a', 400_000)] }], days);
+    expect(half.get('a')).toBe(200_000);
+    const change = allocateEmployeeAllowances(
+      [
+        { from: '2026-01-01', to: '2026-11-03', lines: [fixed('a', 400_000)] },
+        { from: '2026-11-04', to: null, lines: [fixed('a', 800_000)] },
+      ],
+      [...days, { date: '2026-11-06', scheduledMinutes: 0 }],
+    );
+    expect(change.get('a')).toBe(600_000);
+  });
+  it('bỏ qua cách tính khác cố định theo tháng, số 0 và kỳ không có phút theo ca', () => {
+    const out = allocateEmployeeAllowances(
+      [{ from: '2026-01-01', to: null, lines: [{ payItemId: 'p', method: 'PER_WORKDAY', params: { amount: 30_000 } }, fixed('w', 5, 'WORKED'), fixed('z', 0)] }],
+      days,
+    );
+    expect(out.size).toBe(0);
+    expect(allocateEmployeeAllowances([{ from: '2026-01-01', to: null, lines: [fixed('a', 1)] }], []).size).toBe(0);
+  });
+  it('làm tròn 2 chữ số thập phân', () => {
+    const out = allocateEmployeeAllowances([{ from: '2026-01-01', to: '2026-11-02', lines: [fixed('a', 1000)] }], [...days.slice(0, 3)]);
+    expect(out.get('a')).toBe(333.33);
   });
 });

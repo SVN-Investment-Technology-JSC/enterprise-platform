@@ -88,6 +88,7 @@ const resignedRow = tableRow({
   allowances: [],
   values: { LUONG_CO_BAN: 20_000_000, DIEN_THOAI: null, TONG_THU_NHAP: 20_000_000, SO_NGUOI_PHU_THUOC: 0 },
 });
+const originalColumns = [...columnConfig.columns];
 let tableRows: unknown[] = [];
 let policyMode = true;
 
@@ -188,6 +189,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   tableRows = [tableRow(), resignedRow];
   policyMode = true;
+  columnConfig.columns = [...originalColumns];
   fetchMock.mockImplementation((async (path: string, init?: { method?: string }) => {
     if (path === '/salary-table')
       return {
@@ -206,6 +208,8 @@ beforeEach(() => {
     if (path === '/salary-table/allowances')
       return { data: [{ employeeId: EMP, payItemId: PHONE_ITEM, status: 'SAVED', message: null }] };
     if (path === '/salary-table/columns/test') return { data: { value: 6, error: null } };
+    if (path === '/pay-items' && init?.method === 'POST')
+      return { data: { id: 'pi-new', code: 'PHU_CAP_XANG_XE', name: 'Phụ cấp xăng xe', category: 'ALLOWANCE', taxable: true, insurable: false, sortOrder: 0, status: 'ACTIVE', systemKey: null, createdAt: '', updatedAt: '' } };
     if (path === '/salary-table/columns') return { data: { ...columnConfig, version: 1, isDefault: false } };
     if (path === `/employees/${EMP}/salary-profiles` && init?.method === 'POST')
       return { data: { ...profiles[0], id: 'p-new', baseSalary: 13_000_000 } };
@@ -443,15 +447,43 @@ describe('Mức lương nhân viên: nhập thẳng trong bảng', () => {
     expect((screen.getByLabelText('Điện thoại của Nguyễn Văn An') as HTMLInputElement).value).toBe('450.000');
   });
 
-  it('công ty chưa dùng chính sách lương: ô phụ cấp chỉ đọc, kèm một dòng giải thích; lương cơ bản vẫn sửa được', async () => {
+  it('công ty chưa dùng chính sách lương: vẫn nhập được phụ cấp cho từng nhân viên, kèm một dòng nói rõ cách tính', async () => {
     policyMode = false;
     mockActions.add('hrm.salary.read');
     mockActions.add('hrm.salary.manage');
     render(<SalaryOverviewScreen />);
-    await screen.findByText('Nguyễn Văn An');
-    expect(screen.queryByLabelText('Điện thoại của Nguyễn Văn An')).toBeNull();
-    expect(screen.getByLabelText('Lương cơ bản của Nguyễn Văn An')).toBeTruthy();
-    expect(await screen.findByText(/chưa dùng chính sách lương/)).toBeTruthy();
+    const input = await phoneInput();
+    expect(await screen.findByText(/công thức cũ/)).toBeTruthy();
+    expect(screen.queryByText(/Bấm Thêm khoản/)).toBeNull();
+    fireEvent.change(input, { target: { value: '450000' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(callsTo('/salary-table/allowances', 'PUT')).toHaveLength(1));
+    expect(body(callsTo('/salary-table/allowances', 'PUT')[0]).changes).toEqual([{ employeeId: EMP, payItemId: PHONE_ITEM, amount: 450_000 }]);
+  });
+
+  it('chưa có khoản phụ cấp trong danh mục: báo ngắn; người quản lý chính sách tạo khoản ngay trong hộp ngắn và bảng tải lại', async () => {
+    mockActions.add('hrm.salary.read');
+    mockActions.add('hrm.salary.manage');
+    mockActions.add('hrm.payroll.policy.manage');
+    columnConfig.columns = columnConfig.columns.filter((c) => c.kind !== 'INPUT');
+    render(<SalaryOverviewScreen />);
+    expect(await screen.findByText(/Chưa có khoản phụ cấp nào để nhập\. Bấm Thêm khoản/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Thêm khoản/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm khoản lương' });
+    fireEvent.change(within(dialog).getByPlaceholderText(/Phụ cấp xăng xe/), { target: { value: 'Phụ cấp xăng xe' } });
+    const before = tableCalls().length;
+    fireEvent.click(within(dialog).getByRole('button', { name: /Lưu/ }));
+    await waitFor(() => expect(callsTo('/pay-items', 'POST')).toHaveLength(1));
+    await waitFor(() => expect(tableCalls().length).toBeGreaterThan(before));
+  });
+
+  it('người chỉ có quyền sửa lương (không quản lý chính sách) không có nút Thêm khoản; chưa có khoản thì nhờ người quản lý', async () => {
+    mockActions.add('hrm.salary.read');
+    mockActions.add('hrm.salary.manage');
+    columnConfig.columns = columnConfig.columns.filter((c) => c.kind !== 'INPUT');
+    render(<SalaryOverviewScreen />);
+    expect(await screen.findByText(/nhờ người quản lý chính sách lương/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Thêm khoản/ })).toBeNull();
   });
 
   it('nhân viên có ngoại lệ riêng ở mục nâng cao: ô phụ cấp của người đó chỉ đọc', async () => {

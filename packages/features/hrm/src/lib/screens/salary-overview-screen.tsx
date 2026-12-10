@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Columns3, Download, Search, SlidersHorizontal } from 'lucide-react';
+import { Columns3, Download, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { HrmSalaryColumnConfig, HrmSalaryTableMeta, HrmSalaryTableRow } from '@enterprise-platform/contracts-hrm';
 import { SearchableSelect, parseVnNumber } from '@enterprise-platform/shared-ui';
@@ -28,6 +28,7 @@ import { DatePickerInput } from '../ui/date-picker-input';
 import { EmployeeSalaryRecord } from '../ui/employee-salary-record';
 import { PageTitle } from '../ui/page-title';
 import { SalaryBulkDialog, type BulkOp } from '../ui/salary-bulk-dialog';
+import { PayItemDialog } from '../ui/pay-policy/catalog-dialogs';
 import { SalaryChangeDialog } from '../ui/salary-change-dialog';
 import { SalaryColumnsDialog } from '../ui/salary-columns-dialog';
 import { SalaryGrid, cellKey, type CellState } from '../ui/salary-grid';
@@ -68,6 +69,7 @@ export default function SalaryOverviewScreen() {
   const canManage = can('hrm.salary.manage');
   const canConfigure = can('hrm.payroll.configure');
   const canExport = can('hrm.salary.export');
+  const canAddItem = can('hrm.payroll.policy.manage');
   const [rows, setRows] = useState<HrmSalaryTableRow[]>([]);
   const [meta, setMeta] = useState<HrmSalaryTableMeta | null>(null);
   const [config, setConfig] = useState<HrmSalaryColumnConfig | null>(null);
@@ -83,6 +85,7 @@ export default function SalaryOverviewScreen() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [itemOpen, setItemOpen] = useState(false);
   const [changeFor, setChangeFor] = useState<HrmSalaryTableRow | null>(null);
   const [openName, setOpenName] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
@@ -264,7 +267,7 @@ export default function SalaryOverviewScreen() {
   const onRevert = (row: HrmSalaryTableRow, col: { id: string }) => setCell(cellKey(row.employeeId, col.id), null);
 
   const onPasteBlock = (row: HrmSalaryTableRow, col: { id: string }, text: string) => {
-    const editable = columns.filter((c) => c.edit && (c.edit.kind === 'base' || policyMode));
+    const editable = columns.filter((c) => c.edit);
     const startCol = editable.findIndex((c) => c.id === col.id);
     const startRow = visible.findIndex((r) => r.employeeId === row.employeeId);
     if (startCol < 0 || startRow < 0) return;
@@ -288,7 +291,7 @@ export default function SalaryOverviewScreen() {
   };
 
   const bulkTargets = columns
-    .filter((c) => c.edit && (c.edit.kind === 'base' || policyMode))
+    .filter((c) => c.edit)
     .map((c) => ({ id: c.id, label: c.label, base: c.edit?.kind === 'base' }));
   const applyBulk = (colId: string, op: BulkOp) => {
     setBulkOpen(false);
@@ -413,6 +416,11 @@ export default function SalaryOverviewScreen() {
               </div>
             ) : null}
           </div>
+          {canManage && canAddItem ? (
+            <Button size="sm" variant="outline" className="h-9 text-[13px]" onClick={() => setItemOpen(true)}>
+              <Plus /> Thêm khoản
+            </Button>
+          ) : null}
           {canConfigure && config ? (
             <Button size="sm" variant="outline" className="h-9 text-[13px]" onClick={() => setColumnsOpen(true)}>
               <SlidersHorizontal /> Cấu hình cột
@@ -433,7 +441,10 @@ export default function SalaryOverviewScreen() {
       ) : null}
       {meta?.truncated ? <InfoNote tone="amber">Chỉ hiện {meta.total} nhân viên đầu tiên; lọc bớt để xem người còn lại.</InfoNote> : null}
       {canManage && !loading && !policyMode && hasAllowanceColumn ? (
-        <InfoNote tone="amber">Công ty chưa dùng chính sách lương nên ô phụ cấp chỉ để xem.</InfoNote>
+        <InfoNote tone="amber">Công ty đang tính lương theo công thức cũ: phụ cấp nhập ở đây cộng thẳng vào thu nhập và thực lĩnh, chưa tính thuế và bảo hiểm.</InfoNote>
+      ) : null}
+      {canManage && !loading && !hasAllowanceColumn ? (
+        <InfoNote tone="amber">Chưa có khoản phụ cấp nào để nhập{canAddItem ? '. Bấm Thêm khoản để tạo.' : '; nhờ người quản lý chính sách lương thêm khoản.'}</InfoNote>
       ) : null}
       {notice ? (
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-900">
@@ -474,7 +485,7 @@ export default function SalaryOverviewScreen() {
         }
         onToggleAll={(checked) => setSelected(checked ? new Set(visible.map((r) => r.employeeId)) : new Set())}
         canEdit={canManage}
-        canEditAllowance={policyMode}
+        canEditAllowance
         cells={cells}
         onDraft={onDraft}
         onCommit={onCommit}
@@ -495,6 +506,24 @@ export default function SalaryOverviewScreen() {
           onSaved={() => {
             setColumnsOpen(false);
             void load(true);
+          }}
+        />
+      ) : null}
+      {itemOpen ? (
+        <PayItemDialog
+          item={null}
+          onClose={() => setItemOpen(false)}
+          onSaved={(item) => {
+            setItemOpen(false);
+            // Mẫu cột đã lưu không tự có khoản mới: thêm cột nhập cho khoản vừa tạo (người có quyền cấu hình cột).
+            const saved = config && !config.isDefault && canConfigure && (item.category === 'ALLOWANCE' || item.category === 'EARNING');
+            const append = saved
+              ? salaryApi.saveColumns([
+                  ...config.columns,
+                  { key: `PC_${item.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`, title: item.name, group: 'Phụ cấp', scope: 'EMPLOYEE', kind: 'INPUT', source: null, payItemId: item.id, formula: null },
+                ])
+              : Promise.resolve(null);
+            void append.catch(() => toast.error('Đã tạo khoản nhưng chưa thêm được cột; thêm trong Cấu hình cột.')).finally(() => void load(true));
           }}
         />
       ) : null}

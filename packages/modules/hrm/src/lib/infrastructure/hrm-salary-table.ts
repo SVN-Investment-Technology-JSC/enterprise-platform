@@ -293,14 +293,14 @@ export async function applySalaryTableAllowances(
     PERSONAL_POLICY_MARK,
   ]);
   const personalIds = new Set<string>(personal.rows.map((r) => r.id as string));
-  // Chỉ nhập được khi tenant đã tính lương theo chính sách; không thì thêm phân công sẽ chuyển cả tenant sang chế độ mới.
+  // Công ty đã dùng chính sách lương: số nhập là một dòng chính sách cấp Nhân viên. Chưa dùng (công thức cũ): vẫn lưu cùng cách, nhưng
+  // phân công cá nhân KHÔNG bật chế độ chính sách (xem payrollPolicyModeEnabled) và bảng lương cộng riêng phần phụ cấp của người này.
   const anyStandard = await db.query(
     `SELECT 1 FROM hrm_schema.pay_policy_assignments a JOIN hrm_schema.pay_policies p ON p.id=a.policy_id AND p.tenant_id=a.tenant_id
       WHERE a.tenant_id=$1 AND a.status='ACTIVE' AND p.description IS DISTINCT FROM $2 LIMIT 1`,
     [tenantId, PERSONAL_POLICY_MARK],
   );
-  if (!anyStandard.rowCount)
-    throw fail('Công ty chưa dùng chính sách lương nên chưa nhập phụ cấp trong bảng được.');
+  const policyMode = Boolean(anyStandard.rowCount);
   const { facts, items } = await loadEmployeePayFacts(db, tenantId, employeeId, effectiveFrom, effectiveFrom);
   const itemById = new Map(items.map((item) => [item.id, item]));
   for (const change of changes) {
@@ -313,7 +313,8 @@ export async function applySalaryTableAllowances(
   // Chính sách chung (không tính phần nhập riêng) phải có dòng cho nhân viên: không thì phần nhập riêng thành chính sách duy nhất.
   const shared = { ...facts, assignments: facts.assignments.filter((a) => !personalIds.has(a.policyId)) };
   const sharedLines = resolvePayLines(candidatesOnDate(shared, effectiveFrom).levels, effectiveFrom).lines;
-  if (!sharedLines.length) throw fail('Nhân viên chưa có chính sách lương nào áp dụng nên chưa nhập phụ cấp được.');
+  if (policyMode && !sharedLines.length)
+    throw fail('Nhân viên chưa có chính sách lương nào áp dụng nên chưa nhập phụ cấp được.');
   const foreign = shared.assignments.some(
     (a) => a.scopeType === 'EMPLOYEE' && a.scopeRef === employeeId && (a.effectiveTo === null || a.effectiveTo >= effectiveFrom),
   );

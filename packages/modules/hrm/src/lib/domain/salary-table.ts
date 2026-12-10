@@ -249,3 +249,42 @@ export function computeSalaryColumnValues(
   }
   return { values, errors };
 }
+
+// ---- Phụ cấp riêng của nhân viên khi công ty chưa dùng chính sách lương (chế độ công thức cũ) ----
+
+/** Khoảng ngày có hiệu lực của một phiên bản chính sách cá nhân (đã giao với khoảng ngày của phân công). */
+export interface EmployeeAllowanceWindow {
+  readonly from: string;
+  readonly to: string | null;
+  readonly lines: readonly { readonly payItemId: string; readonly method: string; readonly params: Readonly<Record<string, unknown>> }[];
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Tiền phụ cấp riêng của nhân viên trong một kỳ: mỗi khoản "Cố định theo tháng" (không theo công) lấy số tiền của phiên bản có hiệu lực
+ * từng ngày, chia theo phút theo ca của ngày đó trên tổng phút theo ca của kỳ (đúng cách engine chính sách chia đoạn ngày), nên đủ
+ * một tháng thì bằng đúng số tiền hàng tháng. Các cách tính khác không áp dụng ở chế độ này (bỏ qua).
+ */
+export function allocateEmployeeAllowances(
+  windows: readonly EmployeeAllowanceWindow[],
+  days: readonly { readonly date: string; readonly scheduledMinutes: number }[],
+): Map<string, number> {
+  const total = days.reduce((n, d) => n + Math.max(0, d.scheduledMinutes), 0);
+  const sums = new Map<string, number>();
+  if (!total) return sums;
+  for (const day of days) {
+    const minutes = Math.max(0, day.scheduledMinutes);
+    if (!minutes) continue;
+    const window = [...windows]
+      .filter((w) => w.from <= day.date && (w.to === null || w.to >= day.date))
+      .sort((a, b) => b.from.localeCompare(a.from))[0];
+    if (!window) continue;
+    for (const line of window.lines) {
+      const amount = num(line.params['amount']);
+      if (line.method !== 'FIXED_MONTHLY' || line.params['prorate'] === 'WORKED' || amount === null || amount <= 0) continue;
+      sums.set(line.payItemId, (sums.get(line.payItemId) ?? 0) + (amount * minutes) / total);
+    }
+  }
+  return new Map([...sums].map(([id, value]) => [id, round2(value)] as [string, number]).filter(([, v]) => v > 0));
+}

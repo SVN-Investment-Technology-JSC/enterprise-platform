@@ -94,16 +94,20 @@ describe('lineWithAmount', () => {
 });
 
 describe('applySalaryTableAllowances', () => {
-  it('chưa dùng chính sách lương: từ chối, không tạo gì (không chuyển tenant sang chế độ chính sách)', async () => {
-    const { db } = setup({ standard: false });
-    await expect(run(db, [{ payItemId: PHONE, amount: 1 }])).rejects.toBeInstanceOf(ConflictException);
-    expect(createPayPolicy).not.toHaveBeenCalled();
-    expect(createPayPolicyAssignment).not.toHaveBeenCalled();
+  it('công ty chưa dùng chính sách lương (công thức cũ): vẫn nhập được, tạo chính sách cá nhân với dòng cố định theo tháng', async () => {
+    const { db } = setup({ standard: false, assignments: [] });
+    const result = await run(db, [{ payItemId: LUNCH, amount: 45_000 }]);
+    expect(result.get(LUNCH)).toBe('SAVED');
+    expect(jest.mocked(createPayPolicy).mock.calls[0][3].lines).toEqual([
+      { payItemId: LUNCH, method: 'FIXED_MONTHLY', params: { amount: 45_000, prorate: 'NONE' } },
+    ]);
+    expect(createPayPolicyAssignment).toHaveBeenCalledWith(db, T, 'u1', expect.objectContaining({ scopeType: 'EMPLOYEE', scopeRef: E }));
   });
 
-  it('nhân viên chưa có chính sách nào áp dụng: từ chối', async () => {
+  it('công ty đã dùng chính sách nhưng nhân viên chưa có chính sách nào áp dụng: từ chối', async () => {
     const { db } = setup({ assignments: [] });
     await expect(run(db, [{ payItemId: PHONE, amount: 1 }])).rejects.toThrow(/chưa có chính sách lương nào/);
+    expect(createPayPolicy).not.toHaveBeenCalled();
   });
 
   it('nhân viên có ngoại lệ riêng ở nâng cao: từ chối', async () => {
