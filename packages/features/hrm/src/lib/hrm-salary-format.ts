@@ -18,8 +18,6 @@ export const SALARY_PROFILE_STATUS_LABELS: Record<string, string> = {
 };
 
 export interface SalaryProfileForm {
-  salaryGradeId: string;
-  salaryStepId: string;
   salaryType: string;
   baseSalary: string;
   effectiveFrom: string;
@@ -27,8 +25,6 @@ export interface SalaryProfileForm {
 }
 
 export interface SalaryProfilePayload {
-  salaryGradeId: string | null;
-  salaryStepId: string | null;
   salaryType: 'GROSS' | 'NET';
   baseSalary: number;
   currency: 'VND';
@@ -49,13 +45,9 @@ export function buildSalaryProfilePayload(
     return { ok: false, error: 'Chọn ngày hiệu lực.' };
   if (form.changeReason.trim().length < 2)
     return { ok: false, error: 'Nhập căn cứ thay đổi (tối thiểu 2 ký tự).' };
-  if (form.salaryStepId && !form.salaryGradeId)
-    return { ok: false, error: 'Chọn ngạch trước khi chọn bậc.' };
   return {
     ok: true,
     body: {
-      salaryGradeId: form.salaryGradeId || null,
-      salaryStepId: form.salaryStepId || null,
       salaryType: form.salaryType === 'NET' ? 'NET' : 'GROSS',
       baseSalary: base,
       currency: 'VND',

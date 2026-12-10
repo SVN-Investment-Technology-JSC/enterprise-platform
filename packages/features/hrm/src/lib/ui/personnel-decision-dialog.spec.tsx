@@ -4,6 +4,7 @@ import type { HrmPersonnelDecision } from '@enterprise-platform/contracts-hrm';
 import { PersonnelDecisionDialog } from './personnel-decision-dialog';
 
 let mockGranted: string[] = [];
+let mockContext: unknown = null;
 const mockHrmFetch = jest.fn();
 const mockUpdate = jest.fn();
 
@@ -17,7 +18,7 @@ jest.mock('../hrm-api', () => ({
 jest.mock('../hrm-personnel-decisions-api', () => ({
   createPersonnelDecision: jest.fn(),
   updatePersonnelDecision: (...args: unknown[]) => mockUpdate(...args),
-  useAppointmentContext: () => ({ data: null, loading: false, error: '' }),
+  useAppointmentContext: () => ({ data: mockContext, loading: false, error: '' }),
   useOpenConcurrent: () => ({ data: [], loading: false, error: '' }),
 }));
 jest.mock('./date-picker-input', () => ({ DatePickerInput: () => null }));
@@ -44,16 +45,13 @@ const decision = {
 } as HrmPersonnelDecision;
 
 beforeEach(() => {
+  mockContext = null;
   mockUpdate.mockReset().mockResolvedValue(decision);
-  // Như máy chủ: danh mục ngạch lương chỉ mở cho người xem được lương.
-  mockHrmFetch.mockReset().mockImplementation(async (path: string) => {
-    if (path === '/salary-grades' && !mockGranted.includes('hrm.salary.read')) throw new Error('Không có quyền');
-    return { data: [] };
-  });
+  mockHrmFetch.mockReset().mockImplementation(async () => ({ data: [] }));
 });
 
 describe('form quyết định nhân sự theo quyền xem lương', () => {
-  it('không có hrm.salary.read: không hiện phần lương, không hỏi ngạch lương, vẫn lưu được phần khác', async () => {
+  it('không có hrm.salary.read: không hiện phần lương, vẫn lưu được phần khác', async () => {
     mockGranted = ['hrm.appointment.manage'];
     render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={decision} />);
     expect(screen.queryByRole('radio', { name: /Thay đổi lương/ })).toBeNull();
@@ -61,7 +59,7 @@ describe('form quyết định nhân sự theo quyền xem lương', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith('d1', expect.objectContaining({ version: 3 })));
     // Quyền có thể vừa được cấp mà form chưa biết: thân gửi đi không được đụng tới phần lương đã lưu.
-    for (const key of ['salaryChanged', 'toSalaryGradeId', 'toSalaryStepId', 'toSalaryType', 'toBaseSalary'])
+    for (const key of ['salaryChanged', 'toSalaryType', 'toBaseSalary'])
       expect(mockUpdate.mock.calls[0][1]).not.toHaveProperty(key);
     expect(mockHrmFetch.mock.calls.map(([path]) => path)).toEqual(['/positions']);
   });
@@ -74,7 +72,9 @@ describe('form quyết định nhân sự theo quyền xem lương', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Nhập lương cơ bản hợp lệ.');
     expect(mockUpdate).not.toHaveBeenCalled();
-    expect(mockHrmFetch.mock.calls.map(([path]) => path)).toContain('/salary-grades');
+    // Lương chỉ theo số: không còn ô ngạch, bậc và không gọi danh mục ngạch lương.
+    expect(screen.queryByText(/Ngạch/)).toBeNull();
+    expect(mockHrmFetch.mock.calls.map(([path]) => path)).not.toContain('/salary-grades');
   });
 });
 
@@ -97,5 +97,25 @@ describe('form quyết định nhân sự: mặc định an toàn', () => {
     view.unmount();
     render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={decision} />);
     expect((screen.getByRole('radio', { name: /Áp dụng khi đến ngày hiệu lực/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('form quyết định nhân sự: tăng lương theo %', () => {
+  it('có mức hiện tại: nhập % thì lương mới tự tính, không có ô ngạch bậc; chưa có mức hiện tại thì ẩn ô %', () => {
+    mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
+    mockContext = { salary: { baseSalary: 10_000_000, salaryType: 'GROSS' }, hasAccount: true };
+    const view = render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} initialEmployeeId="e1" />);
+    fireEvent.click(screen.getByRole('radio', { name: /Thay đổi lương/ }));
+    expect(screen.queryByText(/Ngạch|Bậc lương/)).toBeNull();
+    expect(screen.getByTestId('salary-current').textContent).toContain('10.000.000');
+    fireEvent.change(screen.getByLabelText('Tăng theo phần trăm'), { target: { value: '5' } });
+    expect((screen.getByLabelText('Lương cơ bản mới') as HTMLInputElement).value).toBe('10.500.000');
+    expect((screen.getByLabelText('Tăng thêm số tiền') as HTMLInputElement).value).toBe('500.000');
+    view.unmount();
+    mockContext = { salary: null, hasAccount: true };
+    render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} initialEmployeeId="e1" />);
+    fireEvent.click(screen.getByRole('radio', { name: /Thay đổi lương/ }));
+    expect(screen.queryByTestId('salary-raise-fields')).toBeNull();
+    expect(screen.getByLabelText('Lương cơ bản mới')).toBeTruthy();
   });
 });

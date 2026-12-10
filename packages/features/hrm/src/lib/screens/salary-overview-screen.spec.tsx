@@ -153,7 +153,6 @@ beforeEach(() => {
         meta: { page: 1, pageSize: 30, total: 1, scope: 'company', asOf: localToday(), units: [{ id: 'd1', name: 'Phòng Kế toán' }] },
       };
     if (path === `/employees/${EMP}/salary-profiles`) return { data: profiles };
-    if (path === '/salary-grades') return { data: [] };
     if (path.startsWith('/salary-profiles/')) return { data: { cancelledId: 'p2', reopenedId: 'p1' } };
     if (path === `/employees/${EMP}/payroll-history`) return { data: { scope: 'company', months: payrollMonths } };
     if (path.startsWith(`/employees/${EMP}/variable-inputs/year?year=`)) {
@@ -258,6 +257,55 @@ describe('Mức lương nhân viên', () => {
       changeReason: 'Điều chỉnh theo thị trường',
       effectiveFrom: shift(1),
     });
+  });
+});
+
+describe('Thay đổi lương: tăng theo %', () => {
+  async function openDialog() {
+    mockActions.add('hrm.salary.read');
+    mockActions.add('hrm.salary.manage');
+    mockQuery = new URLSearchParams(`view=salaries&employee=${EMP}`);
+    render(<SalaryOverviewScreen />);
+    const history = await screen.findByTestId('salary-history');
+    await within(history).findByText('Tăng lương định kỳ');
+    fireEvent.click(within(history).getByRole('button', { name: /Thay đổi lương/ }));
+    return screen.findByRole('dialog', { name: 'Thay đổi lương' });
+  }
+
+  it('không còn ô ngạch, bậc; hiện mức hiện tại, nhập % thì mức mới tự tính, gõ mức mới thì % tự cập nhật, gửi không kèm ngạch bậc', async () => {
+    const dialog = await openDialog();
+    expect(within(dialog).queryByText(/Ngạch|Bậc lương/)).toBeNull();
+    expect(within(dialog).getByTestId('salary-current').textContent).toContain('15.000.000');
+    const pct = within(dialog).getByLabelText('Tăng theo phần trăm') as HTMLInputElement;
+    const delta = within(dialog).getByLabelText('Tăng thêm số tiền') as HTMLInputElement;
+    const amount = within(dialog).getByLabelText('Mức lương mới') as HTMLInputElement;
+    fireEvent.change(pct, { target: { value: '10' } });
+    expect(amount.value).toBe('16.500.000');
+    expect(delta.value).toBe('1.500.000');
+    // Sửa ngược: gõ mức mới thì % và số tiền tăng tự cập nhật.
+    fireEvent.change(amount, { target: { value: '15450000' } });
+    expect(amount.value).toBe('15.450.000');
+    expect(pct.value).toBe('3');
+    expect(delta.value).toBe('450.000');
+    fireEvent.change(within(dialog).getByPlaceholderText(/Tăng lương định kỳ/), { target: { value: 'Tăng 3%' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu thay đổi lương' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/employees/${EMP}/salary-profiles`, expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([p, init]) => p === `/employees/${EMP}/salary-profiles` && init?.method === 'POST');
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body).toMatchObject({ baseSalary: 15_450_000, changeReason: 'Tăng 3%' });
+    expect(body).not.toHaveProperty('salaryGradeId');
+    expect(body).not.toHaveProperty('salaryStepId');
+    expect(fetchMock).not.toHaveBeenCalledWith('/salary-grades');
+  });
+
+  it('% có phần thập phân (dấu phẩy) và số âm đều tính đúng', async () => {
+    const dialog = await openDialog();
+    const pct = within(dialog).getByLabelText('Tăng theo phần trăm') as HTMLInputElement;
+    const amount = within(dialog).getByLabelText('Mức lương mới') as HTMLInputElement;
+    fireEvent.change(pct, { target: { value: '2,5' } });
+    expect(amount.value).toBe('15.375.000');
+    fireEvent.change(pct, { target: { value: '-10' } });
+    expect(amount.value).toBe('13.500.000');
   });
 });
 
@@ -404,7 +452,9 @@ describe('Mức lương của tôi', () => {
     expect(within(screen.getByRole('region', { name: 'Thay đổi sắp tới' })).getByText(/Chưa có thay đổi/)).toBeTruthy();
     const table = screen.getByRole('table', { name: 'Lịch sử lương của tôi' });
     expect(within(table).getByText(/9\.000\.000/)).toBeTruthy();
-    expect(within(table).getByText('Ngạch A · bậc 1')).toBeTruthy();
+    // Mức lương theo số: bảng không còn cột ngạch, bậc dù hồ sơ cũ còn lưu.
+    expect(within(table).queryByText(/Ngạch A/)).toBeNull();
+    expect(within(table).queryByRole('columnheader', { name: /Ngạch/ })).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith('/my-salary');
   });
 });

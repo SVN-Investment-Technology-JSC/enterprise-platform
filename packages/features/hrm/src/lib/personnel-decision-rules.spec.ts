@@ -47,13 +47,17 @@ describe('personnel decision rules', () => {
     ).toEqual([]);
   });
 
-  it('requires a new salary when salary changes; grade and step are optional (step needs grade)', () => {
+  it('requires a new salary when salary changes; salary is just the amount (no grade or step)', () => {
     const changed = { ...base, decisionType: 'DISMISS' as const, salaryChanged: true };
     expect(validateDecisionForm(changed, { hasAccount: true })).toEqual(['Nhập lương cơ bản hợp lệ.']);
     expect(validateDecisionForm({ ...changed, toBaseSalary: '20000000' }, { hasAccount: true })).toEqual([]);
-    expect(
-      validateDecisionForm({ ...changed, toBaseSalary: '20000000', toSalaryStepId: 's1' }, { hasAccount: true }),
-    ).toEqual(['Chọn ngạch lương.']);
+  });
+
+  it('salary payload carries only the amount: no grade or step keys', () => {
+    const payload = buildDecisionPayload({ ...base, decisionType: 'DISMISS', salaryChanged: true, toBaseSalary: '20000000' });
+    expect(payload.toBaseSalary).toBe(20_000_000);
+    expect(payload).not.toHaveProperty('toSalaryGradeId');
+    expect(payload).not.toHaveProperty('toSalaryStepId');
   });
 
   it('builds a payload without any manager or subordinate fields', () => {

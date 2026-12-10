@@ -155,7 +155,6 @@ export function resolveTimeSettingsTab(
  * Mục "Nâng cao" (công thức tự gõ, tham số riêng từng người) luôn thu gọn khi mở trang.
  */
 export const PAYROLL_SETUP_SECTIONS = [
-  { id: 'grades', label: 'Ngạch bậc lương', permissions: ['hrm.salary.read'] },
   { id: 'trip-allowance', label: 'Công tác phí', permissions: ['hrm.payroll.configure'] },
   { id: 'overtime', label: 'Hệ số tăng ca', permissions: ['hrm.payroll.configure'] },
   { id: 'sod', label: 'Duyệt và tách nhiệm vụ tính, duyệt, chốt, phát hành', permissions: ['hrm.payroll.configure'] },
@@ -170,7 +169,6 @@ const LEGACY_PAYROLL_SETTINGS_SECTIONS: Record<string, PayrollSetupSectionId> = 
   policies: 'advanced',
   'employee-params': 'advanced',
   inputs: 'advanced',
-  grades: 'grades',
   'trip-allowance': 'trip-allowance',
   sod: 'sod',
 };
