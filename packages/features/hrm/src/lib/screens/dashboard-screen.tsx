@@ -253,6 +253,11 @@ export default function HrmDashboardPage() {
             <HeroBanner displayName={permissions.displayName} />
             <KpiStrip data={my} hasShift={hasShift} />
           </div>
+          {my.notice && !my.loading ? (
+            <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
+              {my.notice}
+            </p>
+          ) : null}
           {my.error && !my.loading ? (
             <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
               {my.error}

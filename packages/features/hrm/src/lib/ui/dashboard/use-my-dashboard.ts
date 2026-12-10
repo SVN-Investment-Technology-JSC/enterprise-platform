@@ -7,7 +7,7 @@ import type {
   HrmPayslip,
   HrmTimesheetBoard,
 } from '@enterprise-platform/contracts-hrm';
-import { hrmFetch } from '../../hrm-api';
+import { HrmApiError, hrmFetch } from '../../hrm-api';
 import { todayVn } from '../../hrm-timesheet-format';
 
 export interface AnnualBalance {
@@ -27,6 +27,11 @@ export interface MyDashboardData {
   readonly annual: AnnualBalance | null;
   readonly payslips: readonly HrmPayslip[] | null;
   readonly error: string;
+  /**
+   * Tài khoản chưa có hồ sơ nhân viên (chưa liên kết hoặc HRM chưa khởi tạo hồ sơ): không phải lỗi hệ thống nên
+   * hiện thông báo trung tính thay cho dòng lỗi đỏ.
+   */
+  readonly notice: string;
 }
 
 const EMPTY: Omit<MyDashboardData, 'today' | 'monthKey'> = {
@@ -36,14 +41,34 @@ const EMPTY: Omit<MyDashboardData, 'today' | 'monthKey'> = {
   annual: null,
   payslips: null,
   error: '',
+  notice: '',
 };
 
-export async function loadBoard(month: string): Promise<HrmTimesheetBoard | null> {
+/** Mã lỗi của máy chủ khi tài khoản chưa có hồ sơ nhân viên để tính bảng công. */
+export const NO_EMPLOYEE_CODES: readonly string[] = ['HRM_EMPLOYEE_NOT_FOUND', 'HRM_PROFILE_NOT_INITIALIZED'];
+
+const NO_EMPLOYEE_TEXT = 'Tài khoản chưa liên kết hồ sơ nhân viên nên chưa có bảng công. Vui lòng liên hệ bộ phận Nhân sự.';
+
+export interface MyBoardResult {
+  readonly board: HrmTimesheetBoard | null;
+  /** Thông báo trung tính khi tài khoản chưa có hồ sơ nhân viên. */
+  readonly notice: string;
+}
+
+/** Tải bảng công của chính mình; tách "chưa có hồ sơ nhân viên" (không phải lỗi) khỏi lỗi thật. */
+export async function loadMyBoard(month: string): Promise<MyBoardResult> {
   try {
-    return (await hrmFetch<{ data: HrmTimesheetBoard }>(`/timesheet-board?${new URLSearchParams({ month, self: '1' })}`)).data;
-  } catch {
-    return null;
+    const result = await hrmFetch<{ data: HrmTimesheetBoard }>(`/timesheet-board?${new URLSearchParams({ month, self: '1' })}`);
+    return { board: result.data, notice: '' };
+  } catch (e) {
+    if (e instanceof HrmApiError && e.code && NO_EMPLOYEE_CODES.includes(e.code))
+      return { board: null, notice: e.code === 'HRM_EMPLOYEE_NOT_FOUND' ? NO_EMPLOYEE_TEXT : e.message };
+    return { board: null, notice: '' };
   }
+}
+
+export async function loadBoard(month: string): Promise<HrmTimesheetBoard | null> {
+  return (await loadMyBoard(month)).board;
 }
 
 /**
@@ -66,7 +91,7 @@ export function useMyDashboard(options: {
       return;
     }
     let live = true;
-    const boardJob = loadBoard(monthKey);
+    const boardJob = loadMyBoard(monthKey);
 
     const annualJob = (async (): Promise<AnnualBalance | null> => {
       try {
@@ -97,7 +122,7 @@ export function useMyDashboard(options: {
         )
       : Promise.resolve(null);
 
-    void Promise.all([boardJob, annualJob, slipJob]).then(([current, annual, payslips]) => {
+    void Promise.all([boardJob, annualJob, slipJob]).then(([{ board: current, notice }, annual, payslips]) => {
       if (!live) return;
       setState({
         loading: false,
@@ -105,7 +130,8 @@ export function useMyDashboard(options: {
         calendar: current?.calendar ?? [],
         annual,
         payslips,
-        error: current ? '' : 'Không tải được bảng công của bạn.',
+        error: current || notice ? '' : 'Không tải được bảng công của bạn.',
+        notice,
       });
     });
     return () => {
