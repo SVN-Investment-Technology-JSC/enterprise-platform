@@ -11,6 +11,12 @@ import {
 } from './chat-refresh-plan';
 
 describe('planListRefresh', () => {
+  it('chính mình đọc ở thiết bị khác: làm mới đúng cuộc đó (số chưa đọc đồng bộ web, app, trợ lý)', () => {
+    expect(planListRefresh('read', true, true)).toBe('conversation');
+    expect(planListRefresh('read', false, true)).toBe('none');
+    expect(planListRefresh('read', true, false)).toBe('none');
+  });
+
   it('đã đọc, đã nhận, cảm xúc không làm đổi danh sách: không làm mới gì', () => {
     for (const change of ['read', 'delivered', 'reaction.changed']) {
       expect(planListRefresh(change, true)).toBe('none');

@@ -383,7 +383,7 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       if (signal.change === 'prefs.changed' && Date.now() - lastSelfPrefsAt.current < SELF_PREFS_ECHO_MS) return;
       // Chỉ làm mới đúng phần bị ảnh hưởng: "đã đọc", "đã nhận", cảm xúc không đổi dòng nào; tin mới chỉ cần cuộc đó.
       const known = state.current.conversations.some((item) => item.id === signal.conversationId);
-      const plan = planListRefresh(signal.change, known);
+      const plan = planListRefresh(signal.change, known, signal.actorUserId.toLowerCase() === me.userId.toLowerCase());
       if (plan === 'none') return;
       if (plan === 'conversation' && signal.conversationId) scheduleRefresh(signal.conversationId);
       else scheduleRefresh();
