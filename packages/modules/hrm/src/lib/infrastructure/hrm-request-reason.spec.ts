@@ -41,7 +41,7 @@ describe('mã lý do tự sinh từ tên', () => {
 });
 
 describe('lý do mặc định', () => {
-  it('đủ 4 loại đơn, mã hợp lệ và duy nhất trong từng loại', () => {
+  it('đủ các loại đơn có danh mục, mã hợp lệ và duy nhất trong từng loại', () => {
     for (const kind of REQUEST_REASON_KINDS) {
       const items = DEFAULT_REQUEST_REASONS.filter((d) => d.kind === kind);
       expect(items.length).toBeGreaterThan(0);
@@ -70,8 +70,29 @@ describe('lý do mặc định', () => {
         sortOrder: Number(m[6]),
       }),
     );
-    expect(seed).toHaveLength(DEFAULT_REQUEST_REASONS.length);
-    expect(DEFAULT_REQUEST_REASONS.map((d) => ({ ...d }))).toEqual(seed);
+    const base = DEFAULT_REQUEST_REASONS.filter((d) => d.kind !== 'ABSENCE');
+    expect(seed).toHaveLength(base.length);
+    expect(base.map((d) => ({ ...d }))).toEqual(seed);
+  });
+  it('lý do vắng mặt mặc định chỉ phân biệt có lương / không lương, không mô tả, khớp tên và thứ tự seed migration 0106', () => {
+    const sql = readFileSync(
+      resolve(__dirname, '../../../../../../migrations/tenant/hrm/0106-hrm-absence-requests.sql'),
+      'utf8',
+    ).replace(/\r\n/g, '\n');
+    const seed = [...sql.matchAll(/\('(ABS_\w+)',\s*'([^']+)',\s*'[^']+',\s*(true|false),\s*(true|false),\s*(true|false),\s*(\d+)\)/g)].map((m) => ({
+      code: m[1],
+      name: m[2],
+      requiresDescription: m[5] === 'true',
+      sortOrder: Number(m[6]),
+    }));
+    const defaults = DEFAULT_REQUEST_REASONS.filter((d) => d.kind === 'ABSENCE');
+    expect(defaults.map(({ code, name, requiresDescription, sortOrder }) => ({ code, name, requiresDescription, sortOrder }))).toEqual(seed);
+    for (const reason of defaults) {
+      expect(reason.description).toBe('');
+      expect(reason.countsAsWork ?? false).toBe(reason.paid ?? true);
+    }
+    expect(defaults.filter((d) => d.paid).map((d) => d.code)).toEqual(['ABS_COMPANY', 'ABS_MEDICAL']);
+    expect(defaults.filter((d) => !d.paid).length).toBeGreaterThan(0);
   });
 });
 

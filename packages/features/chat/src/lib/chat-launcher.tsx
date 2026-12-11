@@ -10,6 +10,7 @@ import { CallProvider } from './call/call-context';
 import { ChatProvider, useChat, type ChatProviderOptions } from './chat-context';
 import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
+import { ReloadOnNewBuild } from './reload-on-new-build';
 import styles from './chat.module.scss';
 import {
   LAUNCHER_DRAG_THRESHOLD,
@@ -207,6 +208,7 @@ export function ChatLauncher({ onCreateTask, renderUnread }: Pick<ChatProviderOp
         <CallProvider me={me.userId} mode="launcher">
           <LauncherButton />
           <CallLayer />
+          <ReloadOnNewBuild />
         </CallProvider>
       </ChatProvider>
     </ChatBoundary>

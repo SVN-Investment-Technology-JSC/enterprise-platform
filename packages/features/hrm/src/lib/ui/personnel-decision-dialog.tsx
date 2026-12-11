@@ -1,13 +1,11 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Info, Loader2 } from 'lucide-react';
+import { Info, Loader2 } from 'lucide-react';
 import type {
   HrmJobDescriptionItem,
   HrmPersonnelDecision,
   HrmPersonnelDecisionMode,
   HrmPersonnelDecisionType,
-  HrmSalaryGrade,
-  HrmSalaryGradeStep,
 } from '@enterprise-platform/contracts-hrm';
 import {
   SearchableSelect,
@@ -37,6 +35,7 @@ import {
   type DecisionFormState,
 } from '../personnel-decision-rules';
 import { Button } from './button';
+import { SalaryRaiseFields, useSalaryRaise } from './salary-raise-fields';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './dialog';
 import { DatePickerInput } from './date-picker-input';
 import { toast } from './toast';
@@ -183,11 +182,8 @@ export function PersonnelDecisionDialog({
   const [form, setForm] = useState<DecisionFormState>(emptyDecisionForm());
   const [employees, setEmployees] = useState<SearchableSelectOption[]>([]);
   const [positions, setPositions] = useState<HrmJobDescriptionItem[]>([]);
-  const [grades, setGrades] = useState<HrmSalaryGrade[]>([]);
-  const [steps, setSteps] = useState<HrmSalaryGradeStep[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
-  const [showSalaryDetails, setShowSalaryDetails] = useState(false);
 
   // Trạng thái ban đầu của lần mở này (ngày ban hành điền sẵn hôm nay khi tạo mới; tính lại mỗi lần mở).
   const initialForm = useMemo(
@@ -202,7 +198,6 @@ export function PersonnelDecisionDialog({
   useEffect(() => {
     if (!open) return;
     setShowErrors(false);
-    setShowSalaryDetails(Boolean(initialForm.toSalaryGradeId));
     setForm(initialForm);
   }, [open, initialForm]);
 
@@ -213,13 +208,11 @@ export function PersonnelDecisionDialog({
     void Promise.all([
       hrmEmployeeOptions(),
       hrmFetch<{ data: HrmJobDescriptionItem[] }>('/positions'),
-      seesSalary ? hrmFetch<{ data: HrmSalaryGrade[] }>('/salary-grades') : { data: [] },
     ])
-      .then(([e, p, g]) => {
+      .then(([e, p]) => {
         if (!active) return;
         setEmployees(e);
         setPositions(p.data ?? []);
-        setGrades((g.data ?? []).filter((x) => x.status === 'ACTIVE'));
       })
       .catch((err) =>
         toast.error(
@@ -229,28 +222,7 @@ export function PersonnelDecisionDialog({
     return () => {
       active = false;
     };
-  }, [open, seesSalary]);
-
-  // Bậc lương lọc theo ngạch.
-  useEffect(() => {
-    if (!open || !form.toSalaryGradeId) {
-      setSteps([]);
-      return;
-    }
-    let active = true;
-    void hrmFetch<{ data: HrmSalaryGradeStep[] }>(
-      `/salary-grades/${form.toSalaryGradeId}/steps`,
-    )
-      .then((r) => {
-        if (active) setSteps(r.data ?? []);
-      })
-      .catch(() => {
-        if (active) setSteps([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, form.toSalaryGradeId]);
+  }, [open]);
 
   const context = useAppointmentContext(open ? form.employeeId : null);
   const openConcurrent = useOpenConcurrent(open ? form.employeeId : null, decision?.id);
@@ -278,21 +250,6 @@ export function PersonnelDecisionDialog({
         })),
     [positions],
   );
-  const gradeOptions = useMemo<SearchableSelectOption[]>(
-    () =>
-      grades.map((g) => ({ value: g.id, label: g.name, badge: g.code })),
-    [grades],
-  );
-  const stepOptions = useMemo<SearchableSelectOption[]>(
-    () =>
-      steps
-        .filter((s) => s.status === 'ACTIVE')
-        .map((s) => ({
-          value: s.id,
-          label: `Bậc ${s.stepNo} - ${formatMoney(s.baseSalary)}`,
-        })),
-    [steps],
-  );
   const submitted = seesSalary ? form : { ...form, salaryChanged: false };
   const applying = form.mode === 'APPLY';
   const errors = validateDecisionForm(
@@ -304,6 +261,13 @@ export function PersonnelDecisionDialog({
   function patch(p: Partial<DecisionFormState>) {
     setForm((f) => ({ ...f, ...p }));
   }
+
+  const raise = useSalaryRaise(
+    ctx?.salary?.baseSalary,
+    form.toBaseSalary,
+    (v) => patch({ toBaseSalary: v }),
+    `${open}-${form.employeeId}-${decision?.id ?? ''}`,
+  );
 
   function changeType(t: HrmPersonnelDecisionType) {
     patch({
@@ -325,17 +289,6 @@ export function PersonnelDecisionDialog({
       salaryChanged: changed,
       // Loại lương mặc định theo hồ sơ lương hiện tại.
       toSalaryType: changed && ctx?.salary?.salaryType === 'NET' ? 'NET' : form.toSalaryType,
-    });
-  }
-
-  function changeStep(stepId: string) {
-    const step = steps.find((s) => s.id === stepId);
-    patch({
-      toSalaryStepId: stepId,
-      toBaseSalary:
-        step && Number(step.baseSalary) > 0
-          ? String(step.baseSalary)
-          : form.toBaseSalary,
     });
   }
 
@@ -574,6 +527,12 @@ export function PersonnelDecisionDialog({
               />
               {form.salaryChanged && (
                 <div className="space-y-3">
+                  <SalaryRaiseFields
+                    raise={raise}
+                    gridClassName="sm:grid-cols-3"
+                    labelClassName={labelCls}
+                    inputClassName={inputCls}
+                  />
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <Field label="Lương cơ bản mới (đ)">
                       <VnNumberInput
@@ -582,7 +541,7 @@ export function PersonnelDecisionDialog({
                         maxDecimals={0}
                         value={form.toBaseSalary}
                         placeholder={ctx?.salary ? `Đang ${formatMoney(ctx.salary.baseSalary)}` : 'Ví dụ 15.000.000'}
-                        onChange={(v) => patch({ toBaseSalary: v })}
+                        onChange={(v) => raise.edit('base', v)}
                       />
                     </Field>
                     <Field label="Ngày áp dụng lương" hint="Mặc định bằng ngày hiệu lực.">
@@ -602,43 +561,6 @@ export function PersonnelDecisionDialog({
                       />
                     </Field>
                   </div>
-                  <button
-                    type="button"
-                    aria-expanded={showSalaryDetails}
-                    onClick={() => setShowSalaryDetails((v) => !v)}
-                    className="flex items-center gap-1 text-[12px] font-semibold text-blue-700 hover:underline"
-                  >
-                    <ChevronDown className={`size-3.5 transition ${showSalaryDetails ? '' : '-rotate-90'}`} />
-                    Ngạch, bậc lương (tuỳ chọn)
-                  </button>
-                  {showSalaryDetails && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Field label="Ngạch lương">
-                        <SearchableSelect
-                          options={gradeOptions}
-                          value={form.toSalaryGradeId}
-                          placeholder="Chọn ngạch"
-                          clearable
-                          onChange={(v) =>
-                            patch({
-                              toSalaryGradeId: v,
-                              toSalaryStepId: '',
-                            })
-                          }
-                        />
-                      </Field>
-                      <Field label="Bậc lương" hint="Chọn bậc sẽ điền sẵn lương cơ bản theo bậc.">
-                        <SearchableSelect
-                          options={stepOptions}
-                          value={form.toSalaryStepId}
-                          disabled={!form.toSalaryGradeId}
-                          placeholder="Chọn bậc"
-                          clearable
-                          onChange={changeStep}
-                        />
-                      </Field>
-                    </div>
-                  )}
                 </div>
               )}
             </section>

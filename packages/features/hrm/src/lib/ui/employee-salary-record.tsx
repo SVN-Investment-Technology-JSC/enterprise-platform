@@ -207,7 +207,7 @@ export function EmployeeSalaryRecord({
   const canInputs = any(['hrm.payroll.read', 'hrm.payroll.read.unit', 'hrm.payroll.input']);
   const [inputsForbidden, setInputsForbidden] = useState(false);
   const [months, setMonths] = useState<HrmEmployeePayrollMonth[]>([]);
-  const [scope, setScope] = useState<'company' | 'unit'>('company');
+  const [, setScope] = useState<'company' | 'unit'>('company');
   const [loading, setLoading] = useState(canPayroll);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState('');
@@ -248,7 +248,7 @@ export function EmployeeSalaryRecord({
   return (
     <div className="space-y-5 @container" data-testid="employee-salary-record">
       {canSalary ? (
-        <Section icon={Wallet} title="Mức lương" description="Mức đang áp dụng theo ngày và lịch sử thay đổi.">
+        <Section icon={Wallet} title="Mức lương">
           <SalaryHistoryPanel employeeId={employeeId} employeeName={employeeName} manage={manage} onChanged={onChanged} />
         </Section>
       ) : null}
@@ -258,11 +258,6 @@ export function EmployeeSalaryRecord({
           icon={CalendarRange}
           title="Bảng lương theo tháng"
           testId="employee-payroll-months"
-          description={
-            scope === 'unit'
-              ? 'Chỉ các tháng đã chốt lương. Bấm một tháng để xem các khoản.'
-              : 'Mỗi tháng là lần tính đã chốt, hoặc lần tính mới nhất nếu tháng chưa chốt. Bấm một tháng để xem các khoản.'
-          }
         >
           {error ? (
             <InfoNote tone="red" role="alert">
@@ -300,7 +295,6 @@ export function EmployeeSalaryRecord({
           icon={Gift}
           title="Thưởng và phát sinh theo tháng"
           testId="employee-bonus-section"
-          description="%KPI và số tiền thực tế (thưởng, phát sinh) của từng tháng theo chính sách lương đang áp dụng."
         >
           {bonusSlot ?? (
             <>

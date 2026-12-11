@@ -50,6 +50,7 @@ const shiftContext = {
 const OTHER_APPROVAL_LISTS = {
   '/business-trip-requests': { data: [] },
   '/attendance-corrections': { data: [] },
+  '/absence-requests': { data: [] },
   '/custom-requests': { data: [] },
 };
 
@@ -117,6 +118,7 @@ describe('HrmDashboardPage', () => {
         '/ot-requests?forApproval=1',
         '/business-trip-requests?forApproval=1',
         '/attendance-corrections?forApproval=1',
+        '/absence-requests?forApproval=1',
         '/custom-requests?forApproval=1',
       ].sort(),
     );

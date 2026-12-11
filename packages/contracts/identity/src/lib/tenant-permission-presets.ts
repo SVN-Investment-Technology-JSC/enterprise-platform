@@ -16,6 +16,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'hrm.employee.link-account',
   'hrm.employee.deactivate',
   'hrm.employee.export',
+  'hrm.salary.export',
   'hrm.custody.manage',
   'hrm.appointment.read',
   'hrm.appointment.read.unit',

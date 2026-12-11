@@ -208,16 +208,16 @@ function build(permissions: string[] = MANAGE) {
 }
 
 describe('HrmRequestTypeController: danh sách', () => {
-  it('lần đọc đầu tạo đủ 7 loại hệ thống; chỉ trả loại đang bật theo thứ tự hiển thị', async () => {
+  it('lần đọc đầu tạo đủ 8 loại hệ thống; chỉ trả loại đang bật theo thứ tự hiển thị', async () => {
     const { controller, fake } = build(READ_ONLY);
     const result = await controller.list(req);
     expect(result.data.map((t) => t.code)).toEqual(SYSTEM_REQUEST_TYPES.map((t) => t.code));
     expect(result.data.every((t) => t.isSystem)).toBe(true);
     expect(result.data.find((t) => t.code === 'OVERTIME')).toMatchObject({ engine: 'OVERTIME', kind: 'ot' });
-    expect(fake.live()).toHaveLength(7);
+    expect(fake.live()).toHaveLength(8);
     // Gọi lại không tạo trùng.
     await controller.list(req);
-    expect(fake.live()).toHaveLength(7);
+    expect(fake.live()).toHaveLength(8);
   });
 
   it('loại đã ngừng không hiện ở danh sách người làm đơn nhưng hiện ở danh sách quản trị', async () => {
@@ -233,7 +233,7 @@ describe('HrmRequestTypeController: danh sách', () => {
     const custom = fake.add({ code: 'RA_NGOAI', name: 'Xin ra ngoài trong giờ', sort_order: 90 });
     fake.add({ code: 'CU', name: 'Loại cũ', active: false, sort_order: 95 });
     expect((await controller.list(req, 'GENERIC')).data.map((t) => t.id)).toEqual([custom.id]);
-    expect((await controller.list(req, '')).data).toHaveLength(8);
+    expect((await controller.list(req, '')).data).toHaveLength(9);
     await expect(controller.list(req, 'generic')).rejects.toBeInstanceOf(BadRequestException);
   });
 
@@ -266,7 +266,7 @@ describe('HrmRequestTypeController: tạo loại đơn', () => {
     expect(result.data.fields).toHaveLength(1);
     expect(fake.audit.map((a) => a.action)).toEqual(['REQUEST_TYPE_CREATED']);
     // Loại hệ thống đã được tạo kèm theo; loại mới xếp sau cùng.
-    expect(fake.live()).toHaveLength(8);
+    expect(fake.live()).toHaveLength(9);
     expect(result.data.sortOrder).toBeGreaterThan(70);
   });
 

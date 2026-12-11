@@ -200,6 +200,29 @@ describe('compilePayPolicy: từng cách tính', () => {
     expect(r.compiled.variableInputs[0]).toMatchObject({ name: 'INPUT_BONUS', kind: 'ACTUAL', required: true });
   });
 
+  it('ATTENDANCE_PENALTY: trừ theo số lần trễ / sớm vượt hạn mức, giờ vắng không phép, ngày vắng cả ca; không vi phạm thì 0', () => {
+    const base = [line('i-base', 'FIXED_MONTHLY', { amount: 10_000_000, prorate: 'NONE' })];
+    const excess = run(
+      [{ lines: [...base, line('i-union', 'ATTENDANCE_PENALTY', { amount: 50_000, basis: 'LATE_EARLY_EXCESS_TIMES' })] }],
+      { LATE_EARLY_EXCESS_TIMES: 3 },
+    );
+    expect(excess.amount('UNION_FEE')).toBe(150_000);
+    const hours = run(
+      [{ lines: [...base, line('i-union', 'ATTENDANCE_PENALTY', { amount: 30_000, basis: 'ABSENCE_UNAUTHORIZED_HOURS' })] }],
+      { ABSENCE_UNAUTHORIZED_MINUTES: 150 },
+    );
+    expect(hours.amount('UNION_FEE')).toBe(75_000);
+    const days = run(
+      [{ lines: [...base, line('i-union', 'ATTENDANCE_PENALTY', { amount: 300_000, basis: 'ABSENT_UNAUTHORIZED_DAYS' })] }],
+      { ABSENT_UNAUTHORIZED_DAYS: 1.5 },
+    );
+    expect(days.amount('UNION_FEE')).toBe(450_000);
+    const none = run([{ lines: [...base, line('i-union', 'ATTENDANCE_PENALTY', { amount: 50_000, basis: 'LATE_EARLY_EXCESS_TIMES' })] }], {
+      LATE_EARLY_EXCESS_TIMES: 0,
+    });
+    expect(none.amount('UNION_FEE')).toBe(0);
+  });
+
   it('OT_PAY: đơn giá từ lương hồ sơ hoặc cố định, nhân phần OT được tính lương khi có trần nghỉ bù', () => {
     const fromSalary = run(
       [{ lines: [line('i-ot', 'OT_PAY', { hourly: 'FROM_SALARY' })], facts: { weightedOtMinutes: 1056 } }],

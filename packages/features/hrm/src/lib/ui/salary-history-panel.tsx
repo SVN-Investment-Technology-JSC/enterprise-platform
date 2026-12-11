@@ -1,9 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus, Undo2 } from 'lucide-react';
-import type { HrmEmployeeSalaryProfile, HrmSalaryGrade } from '@enterprise-platform/contracts-hrm';
+import type { HrmEmployeeSalaryProfile } from '@enterprise-platform/contracts-hrm';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
-import { hrmFetch } from '../hrm-api';
 import { currentSalaryProfile, latestSalaryProfile, localToday, salaryApi } from '../hrm-salary-api';
 import { SALARY_TYPE_LABELS, formatMoneyVnd } from '../hrm-salary-format';
 import { formatDateVn } from '../personnel-decision-rules';
@@ -41,9 +40,7 @@ export function SalaryHistoryPanel({
 }) {
   const { can } = useHrmPermissions();
   const canManage = manage && can('hrm.salary.manage');
-  const canGrades = can('hrm.salary.read');
   const [rows, setRows] = useState<Profile[]>([]);
-  const [grades, setGrades] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [changing, setChanging] = useState(false);
@@ -66,17 +63,6 @@ export function SalaryHistoryPanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!canGrades) return;
-    let alive = true;
-    hrmFetch<{ data: HrmSalaryGrade[] }>('/salary-grades')
-      .then((result) => alive && setGrades(new Map((result.data ?? []).map((g) => [g.id, g.name]))))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [canGrades]);
 
   const current = currentSalaryProfile(rows, today);
   const latest = latestSalaryProfile(rows);
@@ -140,17 +126,6 @@ export function SalaryHistoryPanel({
       sortValue: (r) => SALARY_TYPE_LABELS[r.salaryType] ?? r.salaryType,
       render: (r) => SALARY_TYPE_LABELS[r.salaryType] ?? r.salaryType,
     },
-    ...(canGrades
-      ? [
-          {
-            key: 'grade',
-            label: 'Ngạch',
-            width: 130,
-            sortValue: (r: Profile) => (r.salaryGradeId ? grades.get(r.salaryGradeId) ?? '' : ''),
-            render: (r: Profile) => (r.salaryGradeId ? grades.get(r.salaryGradeId) ?? 'Ngạch đã chọn' : '----'),
-          },
-        ]
-      : []),
     {
       key: 'reason',
       label: 'Lý do',

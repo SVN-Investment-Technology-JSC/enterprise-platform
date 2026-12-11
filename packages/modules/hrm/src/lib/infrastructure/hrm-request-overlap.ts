@@ -1,15 +1,17 @@
 import { ConflictException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { absenceTableReady } from './hrm-absence-schema.js';
 import { localMinutesOfDay } from './hrm-leave-day-preview.js';
 import { resolvePolicy, shiftForDate } from './hrm-time.js';
 import { addDays, enumerateDates, localHm, zonedMs } from './hrm-timesheet-board.js';
 
-export type OverlapRequestKind = 'leave' | 'business_trip' | 'ot';
+export type OverlapRequestKind = 'leave' | 'business_trip' | 'ot' | 'absence';
 
 const KIND_LABEL: Record<OverlapRequestKind, string> = {
   leave: 'nghỉ phép',
   business_trip: 'công tác',
   ot: 'làm thêm giờ',
+  absence: 'vắng mặt',
 };
 const STATUS_LABEL: Record<string, string> = {
   PENDING: 'đang chờ duyệt',
@@ -148,6 +150,8 @@ const vnDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.sl
  *   `shiftOf` thì công tác bận theo khoảng giờ ghi trên đơn ở từng ngày (`tripBusyWindows`); đơn thiếu giờ cụ thể thì cả ngày
  *   bận. Trường `allow_ot` không còn miễn trừ.
  * - OT <-> OT cùng ngày do kiểm tra trùng giờ ở `validateOt` đảm nhiệm (nhiều đơn OT một ngày được phép).
+ * - Vắng mặt (một khoảng giờ trong ca) <-> vắng mặt, nghỉ phép: chặn khi hai khoảng giờ chồng nhau (nghỉ không có giờ thì chặn theo
+ *   ngày). Vắng mặt <-> công tác: chặn khi khoảng vắng chạm giờ bận của công tác (cùng cách với OT). Vắng mặt <-> OT: không chặn.
  * - Khi đơn mới và đơn cũ ĐỀU có giờ cụ thể (`fromAt`/`toAt`) thì chỉ chặn khi hai khoảng giờ thực sự chồng nhau
  *   (nghỉ sáng và nghỉ chiều cùng ngày không chồng); thiếu giờ ở một trong hai bên thì giữ quy tắc theo ngày.
  * Gọi trong giao dịch đã khóa nhân viên.
@@ -168,6 +172,14 @@ export async function assertNoRequestOverlap(
 ): Promise<void> {
   const newFrom = input.fromAt ? Date.parse(input.fromAt) : NaN;
   const newTo = input.toAt ? Date.parse(input.toAt) : NaN;
+  const absenceUnion = (await absenceTableReady(db, tenant))
+    ? `UNION ALL
+       SELECT 'absence', to_char(work_date,'YYYY-MM-DD'), to_char(work_date,'YYYY-MM-DD'), status, false,
+              to_jsonb(ab)->>'from_at', to_jsonb(ab)->>'to_at'
+         FROM hrm_schema.absence_requests ab
+        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
+          AND work_date BETWEEN $3::date AND $4::date`
+    : '';
   const found = await db.query(
     // from_at/to_at đọc qua to_jsonb để truy vấn vẫn chạy trên tenant chưa có migration 0047.
     `SELECT kind, from_date, to_date, status, allow_ot, from_at, to_at FROM (
@@ -190,6 +202,7 @@ export async function assertNoRequestOverlap(
         WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
           AND daterange(work_date, work_date + CASE WHEN end_time<=start_time THEN 2 ELSE 1 END,'[)')
               && daterange($3::date,$4::date + 1,'[)')
+       ${absenceUnion}
      ) r ORDER BY from_date`,
     [tenant, employeeId, input.fromDate, input.toDate, options.excludeRequestId ?? null],
   );
@@ -204,6 +217,42 @@ export async function assertNoRequestOverlap(
   }[]) {
     // OT với OT: do kiểm tra trùng giờ lo.
     if (input.kind === 'ot' && row.kind === 'ot') continue;
+    // Vắng mặt nằm trong ca, OT ngoài ca: không chặn nhau.
+    if ((input.kind === 'absence' && row.kind === 'ot') || (input.kind === 'ot' && row.kind === 'absence')) continue;
+    // Vắng mặt và công tác: so khoảng vắng với giờ bận của công tác ở từng ngày (cùng cách với OT).
+    if (
+      (input.kind === 'absence' && row.kind === 'business_trip') ||
+      (input.kind === 'business_trip' && row.kind === 'absence')
+    ) {
+      const absenceRow = input.kind === 'absence'
+        ? { fromDate: input.fromDate, toDate: input.toDate, from: newFrom, to: newTo }
+        : {
+            fromDate: row.from_date,
+            toDate: row.to_date,
+            from: row.from_at ? Date.parse(row.from_at) : NaN,
+            to: row.to_at ? Date.parse(row.to_at) : NaN,
+          };
+      const trip =
+        input.kind === 'business_trip'
+          ? { from_date: input.fromDate, to_date: input.toDate, from_at: input.fromAt, to_at: input.toAt }
+          : row;
+      const blocks = options.shiftOf
+        ? await tripBlocksOtByShift(trip, absenceRow, options.shiftOf)
+        : tripBlocksOt(trip, absenceRow, options);
+      if (!blocks) continue;
+    } else if (input.kind === 'absence' || row.kind === 'absence') {
+      // Vắng mặt với vắng mặt hoặc nghỉ phép: chặn khi khoảng giờ chồng nhau; thiếu giờ ở một bên thì chặn theo ngày.
+      const oldFrom = row.from_at ? Date.parse(row.from_at) : NaN;
+      const oldTo = row.to_at ? Date.parse(row.to_at) : NaN;
+      if (
+        Number.isFinite(newFrom) &&
+        Number.isFinite(newTo) &&
+        Number.isFinite(oldFrom) &&
+        Number.isFinite(oldTo) &&
+        !(oldFrom < newTo && newFrom < oldTo)
+      )
+        continue;
+    } else
     // OT và công tác: so khoảng giờ OT với giờ bận của công tác ở từng ngày (không dùng khoảng liên tục nhiều ngày).
     if (
       (input.kind === 'ot' && row.kind === 'business_trip') ||
@@ -242,6 +291,10 @@ export async function assertNoRequestOverlap(
       row.from_date === row.to_date
         ? vnDate(row.from_date)
         : `${vnDate(row.from_date)} - ${vnDate(row.to_date)}`;
+    if (input.kind === 'absence' || row.kind === 'absence')
+      throw new ConflictException(
+        `Đã có đơn ${KIND_LABEL[row.kind]} ${STATUS_LABEL[row.status] ?? row.status.toLowerCase()} (${range}) trùng khoảng giờ với đơn ${KIND_LABEL[input.kind]} này; chọn khoảng giờ khác hoặc huỷ đơn kia trước`,
+      );
     throw new ConflictException(
       `Đã có đơn ${KIND_LABEL[row.kind]} ${STATUS_LABEL[row.status] ?? row.status.toLowerCase()} (${range}) trùng với đơn ${KIND_LABEL[input.kind]} này; nghỉ phép, công tác và làm thêm giờ ảnh hưởng bảng lương nên không được chồng ngày`,
     );

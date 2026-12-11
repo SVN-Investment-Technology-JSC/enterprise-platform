@@ -395,6 +395,7 @@ describe('Đơn từ của tôi', () => {
     // Mỗi loại đơn tạo hộ được được hỏi thêm một lần danh sách "tôi tạo hộ" (không kèm employee_id); còn lại lọc theo mình.
     const proxyCalls = listCalls.filter((c) => c.url.includes('createdOnBehalfByMe=1'));
     expect(proxyCalls.map((c) => c.url.split('?')[0].split('/').pop()).sort()).toEqual([
+      'absence-requests',
       'attendance-corrections',
       'business-trip-requests',
       'leave-requests',

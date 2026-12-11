@@ -65,10 +65,12 @@ describe('loại đơn và danh mục lý do', () => {
       name: 'Theo yêu cầu công việc',
       description: 'Làm thêm theo tiến độ dự án',
       paid: true,
+      countsAsWork: false,
       requiresDescription: false,
       deductBalance: false,
       rateMultiplier: null,
     });
+    expect(choiceFromCatalogReason(catalogReason({ countsAsWork: true, paid: true }))).toMatchObject({ countsAsWork: true });
     expect(choiceFromCatalogReason(catalogReason({ rateMultiplier: 2.5 })).rateMultiplier).toBe(2.5);
     expect(
       choiceFromCatalogReason(catalogReason({ description: null, paid: false, requiresDescription: true })),

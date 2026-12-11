@@ -15,6 +15,7 @@ import {
   Plus,
   Search,
   Settings2,
+  UserX,
   WandSparkles,
   type LucideIcon,
 } from 'lucide-react';
@@ -53,6 +54,7 @@ export const REQUEST_REASON_KINDS: readonly {
 }[] = [
   { kind: 'OVERTIME', label: 'Làm thêm giờ' },
   { kind: 'BUSINESS_TRIP', label: 'Công tác' },
+  { kind: 'ABSENCE', label: 'Vắng mặt' },
   { kind: 'ATTENDANCE_CORRECTION', label: 'Giải trình công' },
   { kind: 'SHIFT_CHANGE', label: 'Đổi ca' },
 ];
@@ -70,7 +72,7 @@ const PAID_OPTIONS = [
 ];
 
 
-/** Các trường của form thêm/sửa lý do; `paid` chỉ có với làm thêm giờ, mã chỉ nhập khi thêm mới. */
+/** Các trường của form thêm/sửa lý do; `paid` có với làm thêm giờ và vắng mặt, mã chỉ nhập khi thêm mới. */
 export function reasonFormFields(
   kind: HrmRequestReasonKind,
   row?: HrmRequestReason,
@@ -82,7 +84,7 @@ export function reasonFormFields(
       value: row?.name ?? '',
       required: true,
     },
-    ...(row
+    ...(row || kind === 'ABSENCE'
       ? []
       : [
           {
@@ -91,13 +93,28 @@ export function reasonFormFields(
             optional: true,
           },
         ]),
-    {
-      key: 'description',
-      label: 'Diễn giải (hướng dẫn cho người chọn lý do, không phải Mô tả của đơn)',
-      value: row?.description ?? '',
-      colSpan: 2,
-      optional: true,
-    },
+    ...(kind === 'ABSENCE'
+      ? []
+      : [
+          {
+            key: 'description',
+            label: 'Diễn giải (hướng dẫn cho người chọn lý do, không phải Mô tả của đơn)',
+            value: row?.description ?? '',
+            colSpan: 2 as const,
+            optional: true,
+          },
+        ]),
+    ...(kind === 'ABSENCE'
+      ? [
+          {
+            key: 'paid',
+            label: 'Hưởng lương',
+            options: PAID_OPTIONS,
+            value: String(row?.paid ?? false),
+            required: true,
+          },
+        ]
+      : []),
     ...(kind === 'OVERTIME'
       ? [
           {
@@ -157,6 +174,7 @@ export function reasonPayload(
     ...(creating && code ? { code } : {}),
     name: values.name.trim(),
     description: values.description?.trim() || null,
+    ...(kind === 'ABSENCE' ? { paid: values.paid === 'true' } : {}),
     ...(kind === 'OVERTIME'
       ? {
           paid: values.paid === 'true',
@@ -191,6 +209,7 @@ const ENTRY_STYLE: Record<string, { icon: LucideIcon; tone: KitTone }> = {
   [LEAVE_CODE]: { icon: CalendarDays, tone: 'blue' },
   OVERTIME: { icon: Clock, tone: 'violet' },
   BUSINESS_TRIP: { icon: Briefcase, tone: 'green' },
+  ABSENCE: { icon: UserX, tone: 'orange' },
   SHIFT_CHANGE: { icon: ArrowLeftRight, tone: 'blue' },
   ATTENDANCE_CORRECTION: { icon: FileText, tone: 'amber' },
   ADVANCE: { icon: Banknote, tone: 'orange' },
@@ -560,7 +579,7 @@ export default function RequestReasonsScreen() {
       cell: (r) => (
         <span className="block min-w-0">
           <span className="block font-semibold text-slate-900">{r.name}</span>
-          {r.description ? <span className="block text-[12px] text-slate-500">{r.description}</span> : null}
+          {r.description && kind !== 'ABSENCE' ? <span className="block text-[12px] text-slate-500">{r.description}</span> : null}
         </span>
       ),
     },
@@ -571,6 +590,19 @@ export default function RequestReasonsScreen() {
       cardLabel: true,
       cell: (r) => <span className="font-mono text-[12px] text-slate-600">{r.code}</span>,
     },
+    ...(kind === 'ABSENCE'
+      ? [
+          {
+            key: 'paid',
+            header: 'Hưởng lương',
+            width: '6.5rem',
+            cardLabel: true,
+            cell: (r: HrmRequestReason) => (
+              <StatusPill tone={r.paid ? 'green' : 'amber'}>{r.paid ? 'Có lương' : 'Không lương'}</StatusPill>
+            ),
+          } satisfies DataColumn<HrmRequestReason>,
+        ]
+      : []),
     ...(kind === 'OVERTIME'
       ? [
           {

@@ -22,6 +22,7 @@ import type { Request } from 'express';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
+import { listAbsentDays, setAbsentDayStatus } from '../infrastructure/hrm-absent-day.js';
 import { loadBoard } from '../infrastructure/hrm-timesheet-board.js';
 import {
   boardFlagsOf,
@@ -311,6 +312,62 @@ export class HrmTimesheetBoardController {
         return { ...(await monthCloseState(db, tenantId, range, undefined, { lockBlockers: false })), result };
       }),
     };
+  }
+
+  /** Ngày vắng cả ca (có ca, không chấm công, không đơn phủ) của tháng và số lượng theo trạng thái; `status` lọc danh sách, `employeeId` lọc nhân viên. */
+  @RequirePermission('hrm.timesheet.calculate')
+  @Get('timesheet-months/:month/absent-days')
+  async absentDays(
+    @Req() req: Request,
+    @Param('month') month: string,
+    @Query('status') status?: string,
+    @Query('employeeId') employeeId?: string,
+  ): Promise<{ data: Awaited<ReturnType<typeof listAbsentDays>> }> {
+    const range = parseMonth(month);
+    const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.timesheet.calculate');
+    return {
+      data: await listAbsentDays(pool, tenantId, range, {
+        status: status && status !== 'ALL' ? status : undefined,
+        employeeId: employeeId ? requireUuid(employeeId, 'employeeId') : undefined,
+      }),
+    };
+  }
+
+  /** Xác nhận ngày vắng cả ca: vắng thật, không lương, không phép. Body: `ids` (các dòng chọn) hoặc `all: true` (mọi dòng đang chờ của tháng). */
+  @RequirePermission('hrm.timesheet.calculate')
+  @Post('timesheet-months/:month/absent-days/confirm')
+  async confirmAbsentDays(
+    @Req() req: Request,
+    @Param('month') month: string,
+    @Body() body: { ids?: string[]; all?: boolean },
+  ): Promise<{ data: { updated: number } }> {
+    return this.changeAbsentDays(req, month, body, 'CONFIRM');
+  }
+
+  /** Mở lại ngày vắng đã xác nhận (về chờ xác nhận); chỉ khi tháng chưa chốt công. */
+  @RequirePermission('hrm.timesheet.calculate')
+  @Post('timesheet-months/:month/absent-days/reopen')
+  async reopenAbsentDays(
+    @Req() req: Request,
+    @Param('month') month: string,
+    @Body() body: { ids?: string[] },
+  ): Promise<{ data: { updated: number } }> {
+    return this.changeAbsentDays(req, month, { ids: body?.ids }, 'REOPEN');
+  }
+
+  private async changeAbsentDays(
+    req: Request,
+    month: string,
+    body: { ids?: string[]; all?: boolean } | undefined,
+    action: 'CONFIRM' | 'REOPEN',
+  ): Promise<{ data: { updated: number } }> {
+    const range = parseMonth(month);
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.timesheet.calculate');
+    const ids = Array.isArray(body?.ids) ? body.ids.map((id) => requireUuid(id, 'ids')) : [];
+    const updated = await writeTransaction(pool, (db) =>
+      setAbsentDayStatus(db, tenantId, principal.userId, range, action, { ids, all: action === 'CONFIRM' && body?.all === true }),
+    );
+    return { data: { updated } };
   }
 
   /** Điều chỉnh công một ngày (số công hoặc phút công hưởng lương) với căn cứ bắt buộc; chỉ khi tháng đã tính công, chưa chốt. */

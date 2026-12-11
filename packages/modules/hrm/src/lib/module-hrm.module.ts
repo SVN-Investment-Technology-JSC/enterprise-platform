@@ -10,6 +10,7 @@ import { HrmContextService } from './infrastructure/hrm-context.service.js';
 import { HrmRequestProxyService } from './infrastructure/hrm-request-proxy.js';
 import { HrmRequestProxyController } from './presentation/hrm-request-proxy.controller.js';
 import { HrmAttendanceController } from './presentation/hrm-attendance.controller.js';
+import { HrmAbsenceController } from './presentation/hrm-absence.controller.js';
 import { HrmDashboardController } from './presentation/hrm-dashboard.controller.js';
 import { HrmEmployeeController } from './presentation/hrm-employee.controller.js';
 import { HrmLeaveController } from './presentation/hrm-leave.controller.js';
@@ -103,6 +104,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmShiftController,
     HrmWorkScheduleController,
     HrmAttendanceController,
+    HrmAbsenceController,
     HrmLeaveController,
     HrmAnnualLeavePolicyController,
     HrmCompOffController,

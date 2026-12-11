@@ -96,17 +96,17 @@ describe('HRM navigation', () => {
   });
 
   it('Thiết lập lương: các mục theo thứ tự đã chốt, mục Nâng cao ở cuối', () => {
-    expect(PAYROLL_SETUP_SECTIONS.map((s) => s.id)).toEqual(['grades', 'trip-allowance', 'overtime', 'sod', 'advanced']);
-    expect(PAYROLL_SETUP_SECTIONS.find((s) => s.id === 'grades')?.permissions).toEqual(['hrm.salary.read']);
-    for (const s of PAYROLL_SETUP_SECTIONS.filter((x) => x.id !== 'grades'))
-      expect(s.permissions).toEqual(['hrm.payroll.configure']);
+    expect(PAYROLL_SETUP_SECTIONS.map((s) => s.id)).toEqual(['trip-allowance', 'overtime', 'sod', 'advanced']);
+    // Mức lương theo số kế toán nhập: không còn mục Ngạch bậc lương.
+    for (const s of PAYROLL_SETUP_SECTIONS) expect(s.permissions).toEqual(['hrm.payroll.configure']);
   });
 
   it('liên kết cũ của Cấu hình → Lương chuyển về Tiền lương, mở đúng mục', () => {
     expect(legacyPayrollSettingsPath(null)).toBe('/payroll?view=setup');
     expect(legacyPayrollSettingsPath('khong-ro')).toBe('/payroll?view=setup');
     expect(legacyPayrollSettingsPath('profiles')).toBe('/payroll?view=salaries');
-    expect(legacyPayrollSettingsPath('grades')).toBe('/payroll?view=setup&section=grades');
+    // Tab Ngạch bậc cũ không còn: về đầu trang Thiết lập.
+    expect(legacyPayrollSettingsPath('grades')).toBe('/payroll?view=setup');
     expect(legacyPayrollSettingsPath('trip-allowance')).toBe('/payroll?view=setup&section=trip-allowance');
     expect(legacyPayrollSettingsPath('sod')).toBe('/payroll?view=setup&section=sod');
     for (const tab of ['formula', 'employee-params', 'policies', 'inputs'])

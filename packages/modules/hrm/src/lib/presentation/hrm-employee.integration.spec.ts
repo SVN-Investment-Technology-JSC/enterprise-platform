@@ -177,6 +177,8 @@ integration('HRM employee PostgreSQL integration', () => {
     await migrate('hrm/0082-hrm-leave-request-groups.sql');
     await migrate('hrm/0084-hrm-ot-request-groups.sql');
     await migrate('hrm/0085-hrm-shift-punch-block.sql');
+    // Phụ cấp riêng từng nhân viên (công thức cũ) đọc pay_policy_assignments / pay_policies / pay_items.
+    await migrate('hrm/0102-hrm-pay-policies.sql');
     const ctx = {
       getContext: async () => ({ pool, tenantId, principal: { userId } }),
       getProxyRequestContext: async function (this: any, req: any, requested?: string) {

@@ -65,7 +65,7 @@ export function appliedRangeFilter(
   if (kind === 'leave' || kind === 'business_trip' || kind === 'shift_change') {
     if (from) parts.push(`${q}.to_date >= ${from}::date`);
     if (to) parts.push(`${q}.from_date <= ${to}::date`);
-  } else if (kind === 'ot') {
+  } else if (kind === 'ot' || kind === 'absence') {
     if (from) parts.push(`${q}.work_date >= ${from}::date`);
     if (to) parts.push(`${q}.work_date <= ${to}::date`);
   } else if (kind === 'correction') {

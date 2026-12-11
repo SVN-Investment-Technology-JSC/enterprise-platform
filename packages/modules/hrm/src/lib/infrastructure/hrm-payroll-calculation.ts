@@ -10,6 +10,7 @@ import { dayCapacityUnits, resolveStandardWork, standardWorkSetting } from '../d
 import { PAYROLL_TIMESHEET_INPUT_NAMES, payrollTimesheetInputs } from '../domain/payroll-timesheet-facts.js';
 import { loadPayrollTimesheetFactsBatch } from './hrm-payroll-timesheet-facts.js';
 import { payrollSettledDeductionStatus } from '../domain/payroll-run-workflow.js';
+import { loadEmployeeAllowanceExtras } from './hrm-employee-allowances.js';
 import {
   calculatePolicyEmployee,
   loadPolicyPayrollContext,
@@ -415,11 +416,23 @@ export async function calculatePayroll(
           .filter((c) => types.includes(c.type))
           .reduce((n, c) => n + c.amount, 0) * 100,
       ) / 100;
+    // Phụ cấp riêng của chính nhân viên này (nhập trong bảng Mức lương nhân viên) khi công ty chưa dùng chính sách lương:
+    // cộng thẳng vào thu nhập và thực lĩnh, KHÔNG đổi công thức, thuế, bảo hiểm hay kết quả của người khác. Không có thì bằng 0.
+    const extras = await loadEmployeeAllowanceExtras(
+      db,
+      tenant,
+      employeeId,
+      from,
+      to,
+      rows.rows.map((r) => ({ date: isoDate(r.work_date), scheduledMinutes: Number(r.scheduled_minutes || 0) })),
+    );
+    const extraTotal = Math.round(extras.reduce((n, e) => n + e.amount, 0) * 100) / 100;
     const gross =
         total(['EARNING', 'ALLOWANCE', 'OVERTIME']) +
-        Number(input.MANUAL_EARNINGS),
+        Number(input.MANUAL_EARNINGS) +
+        extraTotal,
       deduction = total(deductions) + Number(input.MANUAL_DEDUCTIONS),
-      net = total(['NET_PAY']);
+      net = total(['NET_PAY']) + extraTotal;
     if (Math.abs(gross - deduction - net) > 0.011)
       throw new BadRequestException(
         'NET_PAY không khớp tổng thu nhập trừ khấu trừ',
@@ -465,6 +478,20 @@ export async function calculatePayroll(
           }),
         ],
       );
+    for (const extra of extras)
+      await db.query(
+        `INSERT INTO hrm_schema.payroll_items (tenant_id,payroll_run_id,employee_id,item_code,item_type,description,amount,source_type,source_id,calculation_snapshot) VALUES ($1,$2,$3,$4,'ALLOWANCE',$5,$6,'EMPLOYEE_ALLOWANCE',$7,$8)`,
+        [
+          tenant,
+          runId,
+          employeeId,
+          extra.code,
+          extra.name,
+          extra.amount,
+          extra.payItemId,
+          JSON.stringify({ employeeAllowance: true, taxed: false, insured: false }),
+        ],
+      );
     for (const recovery of leaveRecoveries.rows)
       await db.query(
         `INSERT INTO hrm_schema.payroll_items (tenant_id,payroll_run_id,employee_id,item_code,item_type,description,quantity,rate,amount,source_type,source_id) VALUES ($1,$2,$3,'LEAVE_RECOVERY','OTHER_DEDUCTION',$4,$5,$6,$7,'LEAVE_RECOVERY',$8)`,
@@ -488,7 +515,7 @@ export async function calculatePayroll(
         runId,
         employeeId,
         gross,
-        total(['ALLOWANCE']),
+        total(['ALLOWANCE']) + extraTotal,
         total(['OVERTIME']),
         total(['STATUTORY_DEDUCTION']),
         total(['TAX_DEDUCTION']),

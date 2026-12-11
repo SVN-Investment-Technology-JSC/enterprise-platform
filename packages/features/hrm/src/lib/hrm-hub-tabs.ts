@@ -46,7 +46,7 @@ export const HRM_HUBS = {
   ],
   /**
    * Tiền lương: mọi thứ về lương ở một chỗ. Bảng lương (kỳ, tính, chốt, phát hành, chi trả), mức lương từng nhân viên theo thời
-   * gian, tạm ứng và phần thiết lập một lần (ngạch bậc, công tác phí, hệ số tăng ca, tách nhiệm vụ, công thức nâng cao).
+   * gian, tạm ứng và phần thiết lập một lần (công tác phí, hệ số tăng ca, tách nhiệm vụ, công thức nâng cao).
    */
   '/payroll': [
     {
@@ -68,8 +68,7 @@ export const HRM_HUBS = {
     { id: 'salaries', label: 'Mức lương nhân viên', permissions: ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage'] },
     { id: 'policies', label: 'Chính sách lương', permissions: ['hrm.payroll.policy.read', 'hrm.payroll.policy.manage'] },
     { id: 'advances', label: 'Tạm ứng', permissions: ['hrm.advance.read', 'hrm.advance.disburse'] },
-    // hrm.salary.read: chỉ thấy mục "Ngạch bậc lương" ở chế độ xem (các mục khác vẫn theo quyền riêng của mục).
-    { id: 'setup', label: 'Thiết lập', permissions: ['hrm.payroll.configure', 'hrm.salary.manage', 'hrm.salary.read'] },
+    { id: 'setup', label: 'Thiết lập', permissions: ['hrm.payroll.configure'] },
   ],
 
   '/settings': [

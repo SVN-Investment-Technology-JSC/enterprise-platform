@@ -26,6 +26,7 @@ import { CallLayer } from './call/call-layer';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
 import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { ChatPanel } from './chat-panel';
+import { ReloadOnNewBuild } from './reload-on-new-build';
 import styles from './desktop-chat.module.scss';
 
 const toChatTab = (tab: DesktopChatTab): ChatTab => (tab === 'work' ? 'work' : tab === 'assistant' ? 'assistant' : 'messages');
@@ -204,6 +205,7 @@ function DesktopChatReady({
           <CallProvider me={me.userId}>
             <ChatPanel variant="page" tabs={!location.embed} />
             <CallLayer />
+            <ReloadOnNewBuild />
           </CallProvider>
         </ChatProvider>
       </NotificationProvider>

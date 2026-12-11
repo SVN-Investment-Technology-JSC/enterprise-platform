@@ -5,7 +5,7 @@ import type { HrmPayrollOverview } from '@enterprise-platform/contracts-hrm';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { payrollRunsApi } from '../hrm-payroll-runs-api';
 import { useHrmPermissions } from '../hrm-permissions';
-import { payrollMonthText, periodListRow, PAYROLL_RUN_STEPS, type PeriodListRow } from '../payroll-run-model';
+import { payrollMonthText, periodListRow, type PeriodListRow } from '../payroll-run-model';
 import { Button } from '../ui/button';
 import { PageTitle } from '../ui/page-title';
 import { SortableTable, type SortableColumn } from '../ui/my-leave/sortable-table';
@@ -31,44 +31,44 @@ const columns: SortableColumn<PeriodListRow>[] = [
   {
     key: 'month',
     label: 'Tháng',
-    width: 130,
+    width: 100,
     sortValue: (r) => r.month,
     render: (r) => <span className="font-semibold text-blue-800">{payrollMonthText(r.month)}</span>,
   },
   {
     key: 'status',
     label: 'Trạng thái',
-    width: 190,
+    width: 130,
     sortValue: (r) => r.statusLabel,
     render: (r) => <StatusPill tone={r.statusTone}>{r.statusLabel}</StatusPill>,
   },
   {
     key: 'employees',
     label: 'Số người',
-    width: 90,
+    width: 80,
     align: 'right',
     sortValue: (r) => r.employeeCount,
     render: (r) => (r.employeeCount ? r.employeeCount.toLocaleString('vi-VN') : '—'),
   },
   {
     key: 'net',
-    label: 'Tổng thực lĩnh',
-    width: 150,
+    label: 'Thực lĩnh',
+    width: 130,
     align: 'right',
     sortValue: (r) => r.totalNet,
     render: (r) => <span className="font-semibold text-emerald-700">{money(r.totalNet)}</span>,
   },
   {
     key: 'people',
-    label: 'Người tính / duyệt / chốt',
-    width: 300,
+    label: 'Tính / duyệt / chốt',
+    width: 220,
     sortValue: people,
     render: (r) => <span className="text-slate-600">{people(r) || '—'}</span>,
   },
   {
     key: 'adjustments',
     label: 'Điều chỉnh',
-    width: 100,
+    width: 90,
     align: 'right',
     sortValue: (r) => r.adjustments,
     render: (r) => (r.adjustments ? `${r.adjustments} lần` : '—'),
@@ -137,11 +137,6 @@ export default function PayrollRunsScreen() {
       <PageTitle
         withTabs
         title="Bảng lương theo tháng"
-        description={
-          overview?.scope === 'unit'
-            ? 'Các tháng đã chốt lương của nhân viên thuộc phạm vi bạn quản lý.'
-            : 'Mỗi tháng đi lần lượt: ' + PAYROLL_RUN_STEPS.map((s) => s.label).join(' → ') + '. Bấm một tháng để làm tiếp.'
-        }
         actions={
           <>
             {years.length > 1 ? (
@@ -173,11 +168,7 @@ export default function PayrollRunsScreen() {
         <EmptyPanel
           icon={overview.scope === 'unit' ? Wallet : ClipboardCheck}
           title={overview.scope === 'unit' ? 'Chưa có tháng nào đã chốt lương' : 'Chưa có bảng lương nào'}
-          description={
-            overview.scope === 'unit'
-              ? 'Bảng lương hiện ở đây sau khi kế toán chốt.'
-              : 'Khoá bảng công của tháng ở mục Bảng công, rồi bấm "Lập bảng lương tháng…" để bắt đầu.'
-          }
+          description={overview.scope === 'unit' ? undefined : 'Khoá bảng công tháng rồi bấm "Lập bảng lương tháng…".'}
           action={
             canCreate ? (
               <Button size="sm" className="bg-blue-600 text-white hover:bg-blue-700" onClick={() => setCreating(true)}>

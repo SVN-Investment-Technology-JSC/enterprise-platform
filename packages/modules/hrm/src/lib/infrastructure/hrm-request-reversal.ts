@@ -71,7 +71,7 @@ async function requestSubTypeCode(db: PoolClient, tenant: string, kind: HrmReque
       (await db.query('SELECT code FROM hrm_schema.leave_types WHERE tenant_id=$1 AND id=$2', [tenant, row.leave_type_id]))
         .rows[0] as { code?: string } | undefined
     )?.code;
-  if (kind === 'ot' || kind === 'business_trip' || kind === 'correction')
+  if (kind === 'ot' || kind === 'business_trip' || kind === 'correction' || kind === 'absence')
     return requestReasonCode(db, tenant, row.reason_id);
   return undefined;
 }
@@ -97,6 +97,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   business_trip: 'công tác',
   correction: 'giải trình công',
   advance: 'tạm ứng',
+  absence: 'vắng mặt',
 };
 
 /**
@@ -123,7 +124,7 @@ export async function reverseApprovedRequest(
   reason: string,
   options: ReverseOptions = {},
 ): Promise<RequestReversal> {
-  if (!['leave', 'ot', 'business_trip', 'correction', 'advance'].includes(kind))
+  if (!['leave', 'ot', 'business_trip', 'correction', 'advance', 'absence'].includes(kind))
     throw new BadRequestException(
       'Đổi ca và hồ sơ đã áp dụng cần lập đơn điều chỉnh mới, giữ lịch sử phê duyệt cũ.',
     );
@@ -261,7 +262,7 @@ export async function reverseApprovedRequest(
   else if (reopen) {
     // Bỏ kết quả duyệt cũ; đổi `updated_at` nên các lượt duyệt cũ (direct_approval_decisions theo phiên bản) hết hiệu lực.
     const extra =
-      kind === 'correction'
+      kind === 'correction' || kind === 'absence'
         ? ',applied_at=NULL'
         : kind === 'advance'
           ? ',approved_amount=0'
@@ -376,7 +377,7 @@ export const HRM_REQUEST_REOPENED = 'hrm.request.reopened';
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SYSTEM_ACTOR = '00000000-0000-0000-0000-000000000000';
-const REVERSIBLE_KINDS = new Set(['leave', 'ot', 'business_trip', 'correction', 'advance']);
+const REVERSIBLE_KINDS = new Set(['leave', 'ot', 'business_trip', 'correction', 'advance', 'absence']);
 
 /** Mời người gửi đơn lập đơn mới, form điền sẵn từ đơn đã huỷ hiệu lực. */
 export const HRM_REQUEST_ADJUSTMENT_REQUESTED = 'hrm.request.adjustment_requested';
@@ -392,6 +393,7 @@ const REQUEST_LABELS: Readonly<Record<string, string>> = {
   business_trip: 'Đơn công tác',
   correction: 'Đơn giải trình công',
   advance: 'Đơn tạm ứng',
+  absence: 'Đơn vắng mặt',
 };
 
 export function hrmAdjustmentLaunchUrl(kind: string, requestId: string): string {

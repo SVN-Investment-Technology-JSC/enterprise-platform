@@ -381,7 +381,7 @@ describe('HrmRequestProxyService', () => {
 
     it('quyền không giới hạn: đủ mọi loại đơn', async () => {
       for (const permission of ['hrm.request.create.behalf.all', 'hrm.manage', 'tenant.manage'])
-        expect(await proxyService().capabilities(actorCtx([permission]))).toEqual(['leave', 'ot', 'business_trip', 'correction']);
+        expect(await proxyService().capabilities(actorCtx([permission]))).toEqual(['leave', 'ot', 'business_trip', 'correction', 'absence']);
     });
   });
 });

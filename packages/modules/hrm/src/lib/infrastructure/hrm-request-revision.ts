@@ -41,6 +41,7 @@ export const NOT_REVISABLE_REASON: Readonly<Partial<Record<HrmRequestKind, strin
   profile_correction:
     'Đơn đính chính hồ sơ là thông tin cá nhân do chính nhân viên khai báo và được đối chiếu với hồ sơ lúc gửi; người duyệt không sửa thay.',
   custom: 'Đơn tuỳ chỉnh có biểu mẫu riêng theo từng loại đơn nên chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.',
+  absence: 'Đơn vắng mặt chưa sửa trực tiếp được; hãy từ chối hoặc huỷ đơn để người nộp tạo lại với khoảng giờ đúng.',
 };
 
 export function isRevisableKind(kind: HrmRequestKind): boolean {

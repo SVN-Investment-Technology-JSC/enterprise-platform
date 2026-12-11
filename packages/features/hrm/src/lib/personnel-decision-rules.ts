@@ -100,8 +100,6 @@ export interface DecisionFormState {
   /** Kiêm nhiệm / Bãi nhiệm: kiêm nhiệm được nối tiếp (thay thế hoặc chấm dứt). */
   replacesDecisionId: string;
   salaryChanged: boolean;
-  toSalaryGradeId: string;
-  toSalaryStepId: string;
   toSalaryType: 'GROSS' | 'NET';
   toBaseSalary: string;
   /** Ngày áp dụng lương mới; trống = bằng hiệu lực từ. */
@@ -122,8 +120,6 @@ export function emptyDecisionForm(employeeId = '', issueDate = ''): DecisionForm
     toPositionNodeId: '',
     replacesDecisionId: '',
     salaryChanged: false,
-    toSalaryGradeId: '',
-    toSalaryStepId: '',
     toSalaryType: 'GROSS',
     toBaseSalary: '',
     salaryEffectiveDate: '',
@@ -142,8 +138,6 @@ export function decisionToForm(d: HrmPersonnelDecision): DecisionFormState {
     toPositionNodeId: d.toPositionNodeId ?? '',
     replacesDecisionId: d.replacesDecisionId ?? '',
     salaryChanged: d.salaryChanged,
-    toSalaryGradeId: d.toSalaryGradeId ?? '',
-    toSalaryStepId: d.toSalaryStepId ?? '',
     toSalaryType: d.toSalaryType ?? 'GROSS',
     toBaseSalary: d.toBaseSalary != null ? String(d.toBaseSalary) : '',
     salaryEffectiveDate: d.salaryEffectiveDate?.slice(0, 10) ?? '',
@@ -184,8 +178,6 @@ export function validateDecisionForm(
   if (form.mode === 'APPLY' && form.decisionType === 'REVOKE')
     errors.push('Bãi nhiệm chỉ ghi nhận vào lịch sử công tác.');
   if (form.salaryChanged) {
-    // Ngạch, bậc là tuỳ chọn (thu gọn); chọn bậc thì phải có ngạch.
-    if (form.toSalaryStepId && !form.toSalaryGradeId) errors.push('Chọn ngạch lương.');
     if (!form.toSalaryType) errors.push('Chọn loại lương.');
     const base = Number(form.toBaseSalary);
     if (!form.toBaseSalary || !Number.isFinite(base) || base <= 0)
@@ -221,8 +213,6 @@ export function buildDecisionPayload(
         : null,
     ...(withSalary && {
       salaryChanged: form.salaryChanged,
-      toSalaryGradeId: form.salaryChanged ? form.toSalaryGradeId : null,
-      toSalaryStepId: form.salaryChanged ? form.toSalaryStepId : null,
       toSalaryType: form.salaryChanged ? form.toSalaryType : null,
       toBaseSalary: form.salaryChanged ? Number(form.toBaseSalary) : null,
       // Chỉ gửi khi khác hiệu lực từ; trống nghĩa là lương mới áp dụng cùng ngày hiệu lực.

@@ -508,7 +508,7 @@ describe('Bảng lương: xem theo đơn vị (hrm.payroll.read.unit)', () => {
     mockAllowed = new Set(['hrm.payroll.read.unit']);
     setup(overviewOf([runOf({ status: 'FINALIZED', finalizedAt: '2026-12-05T00:00:00Z' })], 'unit'));
     render(<PayrollRunsScreen />);
-    expect(await screen.findByText('Các tháng đã chốt lương của nhân viên thuộc phạm vi bạn quản lý.')).toBeTruthy();
+    expect(screen.queryByText(/Mỗi tháng đi lần lượt/)).toBeNull();
     await openPeriod();
     expect(await screen.findByTestId('payroll-unit-results')).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Các bước lập bảng lương' })).toBeNull();

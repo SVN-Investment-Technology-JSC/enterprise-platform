@@ -37,6 +37,7 @@ import {
   type StandardWorkSetting,
 } from '../domain/standard-workdays.js';
 import { payrollOvertimeInputs, type OvertimeCompSnapshot } from './hrm-overtime-month.js';
+import { PERSONAL_POLICY_MARK } from '../domain/salary-table.js';
 import { loadEmployeePayFacts } from './hrm-pay-policies.js';
 import { loadPayrollTimesheetFactsBatch, type PayrollTimesheetFacts } from './hrm-payroll-timesheet-facts.js';
 import { loadMonthVariableInputs, type StoredVariableInput } from './hrm-payroll-variable-inputs.js';
@@ -53,9 +54,11 @@ export { PAY_POLICY_CALCULATION_VERSION };
 export async function payrollPolicyModeEnabled(db: Db, tenantId: string): Promise<boolean> {
   const ready = await db.query(`SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`);
   if (!ready.rows[0]?.ready) return false;
+  // Chính sách cá nhân do bảng "Mức lương nhân viên" tự tạo (phụ cấp riêng từng người) không bật chế độ chính sách cho cả công ty.
   const res = await db.query(
-    `SELECT 1 FROM hrm_schema.pay_policy_assignments WHERE tenant_id=$1 AND status='ACTIVE' LIMIT 1`,
-    [tenantId],
+    `SELECT 1 FROM hrm_schema.pay_policy_assignments a JOIN hrm_schema.pay_policies p ON p.id=a.policy_id AND p.tenant_id=a.tenant_id
+      WHERE a.tenant_id=$1 AND a.status='ACTIVE' AND p.description IS DISTINCT FROM $2 LIMIT 1`,
+    [tenantId, PERSONAL_POLICY_MARK],
   );
   return Boolean(res.rowCount);
 }

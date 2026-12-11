@@ -35,7 +35,7 @@ import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { requireText, requireUuid } from '../infrastructure/hrm-validation.js';
 
 /**
- * Danh mục LÝ DO ĐƠN (cố định 4 loại đơn: làm thêm giờ, công tác, giải trình công, đổi ca).
+ * Danh mục LÝ DO ĐƠN (cố định 5 loại đơn: làm thêm giờ, công tác, giải trình công, đổi ca, vắng mặt).
  *
  * Phân biệt hai khái niệm, đừng nhầm:
  *  - LÝ DO (file này): mục trong danh mục cấu hình, người làm đơn chỉ CHỌN (reasonId trên đơn).
@@ -53,6 +53,7 @@ const USAGE_COUNT_SQL = `(CASE r.kind
     WHEN 'BUSINESS_TRIP' THEN (SELECT count(*) FROM hrm_schema.business_trip_requests x WHERE x.tenant_id = r.tenant_id AND x.reason_id = r.id)
     WHEN 'ATTENDANCE_CORRECTION' THEN (SELECT count(*) FROM hrm_schema.attendance_corrections x WHERE x.tenant_id = r.tenant_id AND x.reason_id = r.id)
     WHEN 'SHIFT_CHANGE' THEN (SELECT count(*) FROM hrm_schema.shift_change_requests x WHERE x.tenant_id = r.tenant_id AND x.reason_id = r.id)
+    WHEN 'ABSENCE' THEN (SELECT count(*) FROM hrm_schema.absence_requests x WHERE x.tenant_id = r.tenant_id AND x.reason_id = r.id)
     ELSE (SELECT count(*) FROM hrm_schema.custom_requests x WHERE x.tenant_id = r.tenant_id AND x.reason_id = r.id) END)::int`;
 const REASON_SELECT = `SELECT r.*, ${USAGE_COUNT_SQL} AS usage_count FROM hrm_schema.request_reasons r`;
 
@@ -71,6 +72,7 @@ function mapReason(row: Row): HrmRequestReason {
     name: row.name,
     description: row.description ?? null,
     paid: row.paid !== false,
+    countsAsWork: row.counts_as_work === true,
     requiresDescription: row.requires_description === true,
     rateMultiplier: row.rate_multiplier == null ? null : Number(row.rate_multiplier),
     active: Boolean(row.active),
@@ -146,11 +148,24 @@ function optionalSortOrder(value: unknown): number | undefined {
 }
 
 /**
- * Chỉ làm thêm giờ mới có "không lương" (OT không lương không sinh công làm thêm và tiền). Với công tác, giải trình
- * công, đổi ca, lương không phụ thuộc lý do nên `paid` luôn true dù client gửi gì, để dữ liệu không mâu thuẫn.
+ * Chỉ làm thêm giờ và vắng mặt mới có "không lương" (OT không lương không sinh công làm thêm và tiền; khoảng vắng không lương
+ * không được trả). Với công tác, giải trình công, đổi ca, lương không phụ thuộc lý do nên `paid` luôn true dù client gửi gì, để
+ * dữ liệu không mâu thuẫn.
  */
 function effectivePaid(kind: string, paid: boolean | undefined): boolean {
-  return kind === 'OVERTIME' ? (paid ?? true) : true;
+  return kind === 'OVERTIME' || kind === 'ABSENCE' ? (paid ?? true) : true;
+}
+
+/**
+ * Lý do vắng mặt chỉ phân biệt CÓ LƯƠNG / KHÔNG LƯƠNG. Cột `counts_as_work` giữ để tương thích và luôn bằng `paid` (loại đơn khác
+ * luôn false); trường `countsAsWork` client gửi lên bị bỏ qua.
+ */
+function absenceFlags(
+  kind: string,
+  paid: boolean | undefined,
+): { paid: boolean | undefined; counts: boolean | undefined } {
+  const nextPaid = effectivePaid(kind, paid);
+  return { paid: paid === undefined ? undefined : nextPaid, counts: kind === 'ABSENCE' && paid !== undefined ? nextPaid : kind === 'ABSENCE' ? undefined : false };
 }
 
 /**
@@ -231,6 +246,7 @@ function snapshot(row: Row) {
     name: row.name,
     description: row.description ?? null,
     paid: row.paid !== false,
+    countsAsWork: row.counts_as_work === true,
     requiresDescription: row.requires_description === true,
     rateMultiplier: row.rate_multiplier == null ? null : Number(row.rate_multiplier),
     active: Boolean(row.active),
@@ -288,10 +304,10 @@ export class HrmRequestReasonController {
         const defaults = DEFAULT_REQUEST_REASONS.filter((d) => d.kind === kind);
         const inserted = await db.query(
           `INSERT INTO hrm_schema.request_reasons
-             (tenant_id, kind, code, name, description, paid, requires_description, sort_order)
-           SELECT $1, $2, d.code, d.name, d.description, true, d.requires_description, d.sort_order
-             FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::int[])
-                  AS d(code, name, description, requires_description, sort_order)
+             (tenant_id, kind, code, name, description, paid, counts_as_work, requires_description, sort_order)
+           SELECT $1, $2, d.code, d.name, d.description, d.paid, d.counts_as_work, d.requires_description, d.sort_order
+             FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::int[], $8::boolean[], $9::boolean[])
+                  AS d(code, name, description, requires_description, sort_order, paid, counts_as_work)
            ON CONFLICT DO NOTHING
            RETURNING id`,
           [
@@ -302,6 +318,8 @@ export class HrmRequestReasonController {
             defaults.map((d) => d.description),
             defaults.map((d) => d.requiresDescription),
             defaults.map((d) => d.sortOrder),
+            defaults.map((d) => d.paid ?? true),
+            defaults.map((d) => d.countsAsWork ?? false),
           ],
         );
         if (inserted.rowCount) createdByKind[kind] = inserted.rowCount;
@@ -333,6 +351,7 @@ export class HrmRequestReasonController {
     const name = requireText(input.name, 'Tên lý do', 255);
     const description = optionalExplanation(input.description);
     const paid = effectivePaid(kind, optionalBoolean(input.paid, 'Có lương'));
+    const countsAsWork = kind === 'ABSENCE' && paid;
     const requiresDescription =
       optionalBoolean(input.requiresDescription, 'Bắt buộc mô tả') ?? false;
     const active = optionalBoolean(input.active, 'Đang sử dụng') ?? true;
@@ -367,11 +386,11 @@ export class HrmRequestReasonController {
       const inserted = await db
         .query(
           `INSERT INTO hrm_schema.request_reasons
-             (tenant_id, kind, code, name, description, paid, requires_description, active, sort_order, rate_multiplier)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+             (tenant_id, kind, code, name, description, paid, requires_description, active, sort_order, rate_multiplier, counts_as_work)
+           VALUES ($1::uuid, $2::text, $3, $4, $5, $6, $7, $8,
              COALESCE($9::int,
                (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM hrm_schema.request_reasons
-                 WHERE tenant_id = $1 AND kind = $2 AND deleted_at IS NULL)), $10::numeric)
+                 WHERE tenant_id = $1::uuid AND kind = $2::text AND deleted_at IS NULL)), $10::numeric, $11)
            RETURNING id`,
           [
             tenantId,
@@ -384,6 +403,7 @@ export class HrmRequestReasonController {
             active,
             sortOrder ?? null,
             rateMultiplier,
+            countsAsWork,
           ],
         )
         .catch(rethrowDuplicate);
@@ -447,13 +467,16 @@ export class HrmRequestReasonController {
       if (rateMultiplier !== undefined && rateMultiplier !== null && before.kind !== 'OVERTIME')
         throw new BadRequestException('Chỉ lý do của đơn làm thêm giờ mới có hệ số.');
       // Đổi `paid` chỉ ảnh hưởng đơn tạo sau đó: đơn cũ đã lưu bản chụp paid lúc tạo.
-      const nextPaid = paid === undefined ? undefined : effectivePaid(before.kind, paid);
+      const flags = absenceFlags(before.kind, paid);
+      const nextPaid = flags.paid;
+      const nextCounts = flags.counts;
       await db
         .query(
           `UPDATE hrm_schema.request_reasons SET
              name = COALESCE($3, name),
              description = CASE WHEN $4::boolean THEN $5 ELSE description END,
              paid = COALESCE($6, paid),
+             counts_as_work = COALESCE($12, counts_as_work),
              requires_description = COALESCE($7, requires_description),
              active = COALESCE($8, active),
              sort_order = COALESCE($9::int, sort_order),
@@ -472,6 +495,7 @@ export class HrmRequestReasonController {
             sortOrder ?? null,
             rateMultiplier !== undefined,
             rateMultiplier ?? null,
+            nextCounts ?? null,
           ],
         )
         .catch(rethrowDuplicate);

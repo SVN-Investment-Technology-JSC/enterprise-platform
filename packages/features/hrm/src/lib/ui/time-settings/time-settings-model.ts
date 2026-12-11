@@ -30,6 +30,15 @@ export interface LocationSettings {
   configured: boolean;
 }
 
+/** Hạn mức số lần đi trễ + về sớm mỗi tháng của chính sách chấm công đang hiệu lực; null = không giới hạn. */
+export interface LateEarlySettings {
+  allowedPerMonth: number | null;
+  /** Đi trễ / về sớm quá N phút tính vắng nửa ca không phép; null = tắt. */
+  lateAsHalfDayAfterMinutes?: number | null;
+  earlyAsHalfDayAfterMinutes?: number | null;
+  effectiveFrom: string | null;
+}
+
 export type Settings = {
   calendar: {
     id: string;
@@ -53,6 +62,7 @@ export type Settings = {
   }[];
   units?: UnitOption[];
   location?: LocationSettings;
+  lateEarly?: LateEarlySettings;
   holidayStatus?: {
     year: number;
     count: number;

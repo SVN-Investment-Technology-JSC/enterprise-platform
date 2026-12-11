@@ -66,6 +66,7 @@ const REASON_KINDS: readonly HrmRequestKind[] = [
   'business_trip',
   'shift_change',
   'correction',
+  'absence',
   'custom',
 ];
 
@@ -73,11 +74,11 @@ export const HRM_FIELD_CATALOG: readonly HrmFieldDefinition[] = [
   // Trường form
   { key: 'form.from_date', label: 'Từ ngày', group: 'form', valueType: 'date', kinds: ['leave', 'business_trip', 'shift_change'] },
   { key: 'form.to_date', label: 'Đến ngày', group: 'form', valueType: 'date', kinds: ['leave', 'business_trip', 'shift_change'] },
-  { key: 'form.work_date', label: 'Ngày làm việc', group: 'form', valueType: 'date', kinds: ['ot'] },
+  { key: 'form.work_date', label: 'Ngày làm việc', group: 'form', valueType: 'date', kinds: ['ot', 'absence'] },
   { key: 'form.request_date', label: 'Ngày giải trình', group: 'form', valueType: 'date', kinds: ['correction'] },
   // Thời gian "từ ngày giờ đến ngày giờ" (ISO UTC) của đơn có giờ cụ thể.
-  { key: 'form.from_at', label: 'Từ ngày giờ', group: 'form', valueType: 'text', kinds: ['leave', 'ot', 'business_trip', 'custom'] },
-  { key: 'form.to_at', label: 'Đến ngày giờ', group: 'form', valueType: 'text', kinds: ['leave', 'ot', 'business_trip', 'custom'] },
+  { key: 'form.from_at', label: 'Từ ngày giờ', group: 'form', valueType: 'text', kinds: ['leave', 'ot', 'business_trip', 'absence', 'custom'] },
+  { key: 'form.to_at', label: 'Đến ngày giờ', group: 'form', valueType: 'text', kinds: ['leave', 'ot', 'business_trip', 'absence', 'custom'] },
   { key: 'form.type_code', label: 'Loại đơn (mã)', group: 'form', valueType: 'text', kinds: ['custom'] },
   { key: 'form.type_name', label: 'Loại đơn (tên)', group: 'form', valueType: 'text', kinds: ['custom'] },
   // Lý do là danh mục cấu hình: `form.reason` là TÊN lý do (đơn nghỉ: tên loại nghỉ), `form.reason_code` là mã (đơn nghỉ: mã loại nghỉ),
@@ -252,6 +253,9 @@ export function formFieldValues(
       break;
     case 'shift_change':
       values['form.change_type'] = row.change_type;
+      break;
+    case 'absence':
+      if (row.work_date) values['form.work_date'] = isoDate(row.work_date);
       break;
     case 'custom':
       Object.assign(values, {

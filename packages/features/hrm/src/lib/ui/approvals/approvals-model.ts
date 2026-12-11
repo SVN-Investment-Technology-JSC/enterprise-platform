@@ -171,6 +171,8 @@ export const kindChip = (kind: string): string => {
       return 'bg-emerald-50 text-emerald-700';
     case 'ATTENDANCE':
       return 'bg-blue-50 text-[#2563eb]';
+    case 'ABSENCE':
+      return 'bg-rose-50 text-rose-700';
     case 'SHIFT_CHANGE':
       return 'bg-teal-50 text-teal-700';
     case 'ADVANCE':

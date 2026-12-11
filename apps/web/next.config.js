@@ -2,9 +2,21 @@
 
 const path = require('node:path');
 
+/**
+ * Mã định danh bản dựng, tạo MỘT lần lúc cấu hình được nạp để lúc build nhúng cùng một giá trị vào JS trình duyệt lẫn mã máy chủ
+ * (`env` bên dưới được thay thẳng vào mã lúc build, `node server.js` không tính lại). Trang chat mở lâu so mã này với
+ * `/api/web-build` để tự tải lại khi máy chủ có bản mới (docs/desktop-assistant.md).
+ */
+const BUILD_ID =
+  [process.env.BUILD_ID, process.env.GITHUB_SHA, process.env.SOURCE_COMMIT]
+    .map((value) => value?.trim())
+    .find(Boolean) ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   agentRules: false,
+  generateBuildId: async () => BUILD_ID,
+  env: { NEXT_PUBLIC_BUILD_ID: BUILD_ID },
   // Next 16 chặn request dev đến từ origin khác localhost. Không khai báo thì
   // mở trang qua IP LAN sẽ không hydrate được và form rơi về submit GET thuần.
   allowedDevOrigins: [

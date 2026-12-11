@@ -48,32 +48,6 @@ afterAll(() => {
   window.getComputedStyle = nativeGetComputedStyle;
 });
 
-const grade = {
-  id: 'g1',
-  tenantId: 't1',
-  code: 'GR-ENG',
-  name: 'Ngạch kỹ sư',
-  description: null,
-  status: 'ACTIVE',
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
-};
-const step = {
-  id: 's1',
-  tenantId: 't1',
-  salaryGradeId: 'g1',
-  stepNo: 1,
-  minSalary: 15000000,
-  midSalary: 18500000,
-  maxSalary: 22000000,
-  baseSalary: 18000000,
-  effectiveFrom: '2026-01-01',
-  effectiveTo: null,
-  status: 'ACTIVE',
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
-};
-
 const SOD = { requireReview: true, separateCalcApprove: false, separateCalcFinalize: false, separateFinalizePublish: true, enforced: true };
 let sod: Record<string, boolean> = { ...SOD };
 
@@ -103,8 +77,6 @@ beforeEach(() => {
   sod = { ...SOD };
   fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
     if (path === '/payroll-configuration') return { data: [] };
-    if (path === '/salary-grades') return { data: [grade] };
-    if (path === '/salary-grades/g1/steps') return { data: [step] };
     if (path === '/payroll-sod-settings') {
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
@@ -136,24 +108,21 @@ describe('PayrollSetupScreen: các mục theo quyền', () => {
     expect(within(section('Hệ số tăng ca')).queryByText('Công thức lương')).toBeNull();
   });
 
-  it('chỉ có quyền xem lương (hrm.salary.read): chỉ thấy Ngạch bậc lương ở chế độ xem, không có nút ghi', async () => {
-    grant('hrm.salary.read');
-    render(<PayrollSetupScreen />);
-    expect(sectionNames()).toEqual(['Ngạch bậc lương']);
-    expect((await screen.findAllByText('GR-ENG')).length).toBeTruthy();
-    expect(await screen.findByText(/18\.000\.000/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Thêm ngạch/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Thêm bậc lương/ })).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalledWith('/payroll-configuration');
-    expect(fetchMock).not.toHaveBeenCalledWith('/payroll-sod-settings');
-  });
-
-  it('quản lý lương thấy Ngạch bậc lương (mở sẵn) và không gọi API công thức', async () => {
+  it('chỉ có quyền xem hoặc quản lý lương (hrm.salary.*): không có mục nào, không còn Ngạch bậc lương', async () => {
     grant('hrm.salary.read', 'hrm.salary.manage');
     render(<PayrollSetupScreen />);
-    expect(sectionNames()).toEqual(['Ngạch bậc lương']);
-    expect((await screen.findAllByText('GR-ENG')).length).toBeTruthy();
+    expect(sectionNames()).toEqual([]);
+    expect(screen.getByRole('alert').textContent).toContain('không có quyền');
+    expect(fetchMock).not.toHaveBeenCalledWith('/salary-grades');
     expect(fetchMock).not.toHaveBeenCalledWith('/payroll-configuration');
+  });
+
+  it('quyền cấu hình lương không còn mục Ngạch bậc lương và không gọi danh mục ngạch', async () => {
+    grant('hrm.salary.read', 'hrm.payroll.configure');
+    render(<PayrollSetupScreen />);
+    expect(sectionNames()).not.toContain('Ngạch bậc lương');
+    await waitFor(() => expect(expandedOf('Công tác phí')).toBe('true'));
+    expect(fetchMock).not.toHaveBeenCalledWith('/salary-grades');
   });
 
   it('liên kết cũ mở đúng mục (?section=advanced) kể cả mục Nâng cao', async () => {
@@ -193,26 +162,6 @@ describe('công chuẩn trong phiên bản công thức lương', () => {
     fireEvent.change(days, { target: { value: '26' } });
     expect(screen.getByTestId('standard-work-config').textContent).toContain('công chuẩn cố định');
     expect((days as HTMLInputElement).value).toBe('26');
-  });
-});
-
-describe('Ngạch bậc lương', () => {
-  it('ẩn nút ghi khi chỉ có quyền xem (vào Thiết lập nhờ quyền cấu hình) và hiện bậc lương', async () => {
-    grant('hrm.salary.read', 'hrm.payroll.configure');
-    render(<PayrollSetupScreen />);
-    expect((await screen.findAllByText('GR-ENG')).length).toBeTruthy();
-    expect(await screen.findByText(/18\.000\.000/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Thêm ngạch/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Thêm bậc lương/ })).toBeNull();
-  });
-
-  it('cho tạo ngạch và bậc khi có hrm.salary.manage', async () => {
-    grant('hrm.salary.read', 'hrm.salary.manage');
-    render(<PayrollSetupScreen />);
-    await screen.findAllByText('GR-ENG');
-    expect(screen.getByRole('button', { name: /Thêm ngạch/ })).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: /Thêm bậc lương/ }));
-    expect(await screen.findByRole('dialog', { name: /Thêm bậc lương cho ngạch GR-ENG/ })).toBeTruthy();
   });
 });
 

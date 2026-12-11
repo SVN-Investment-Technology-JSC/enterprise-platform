@@ -42,7 +42,7 @@ const mockApi = {
 const mockAssistant = { available: false };
 jest.mock('./assistant-pane', () => ({ useAssistantAvailable: () => mockAssistant.available }));
 // Cuộc gọi có spec riêng; ở đây chỉ cần khung chat đứng được khi có/không có nhà cung cấp cuộc gọi.
-jest.mock('./call/call-context', () => ({ CallProvider: ({ children }: { children: unknown }) => children }));
+jest.mock('./call/call-context', () => ({ CallProvider: ({ children }: { children: unknown }) => children, useCall: () => null }));
 jest.mock('./call/call-layer', () => ({ CallLayer: () => null }));
 jest.mock('./chat-api', () => {
   class ChatApiError extends Error {
