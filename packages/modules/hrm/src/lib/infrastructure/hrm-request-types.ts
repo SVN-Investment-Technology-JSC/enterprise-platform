@@ -12,8 +12,8 @@ import { REQUEST_REASON_CODE_PATTERN } from './hrm-request-reason.js';
 
 /**
  * Loại đơn là CẤU HÌNH (hrm_schema.request_reason_categories, migration 0047):
- *  - 7 loại hệ thống, mỗi loại một engine có sẵn (nghỉ phép, làm thêm giờ, công tác, đổi ca, giải trình công,
- *    tạm ứng lương, đính chính hồ sơ): không xoá, không đổi engine, được đổi tên/mô tả/bật tắt/thứ tự.
+ *  - 8 loại hệ thống, mỗi loại một engine có sẵn (nghỉ phép, làm thêm giờ, công tác, đổi ca, giải trình công,
+ *    tạm ứng lương, đính chính hồ sơ, vắng mặt): không xoá, không đổi engine, được đổi tên/mô tả/bật tắt/thứ tự.
  *  - Loại do quản trị tạo luôn là engine GENERIC (bảng custom_requests): chỉ ghi nhận và duyệt, không đụng
  *    bảng công, phép, lương. Nghỉ có lương/không lương tiếp tục cấu hình bằng lý do nghỉ (leave_types).
  */
@@ -25,6 +25,7 @@ export const REQUEST_ENGINES: readonly HrmRequestEngine[] = [
   'ATTENDANCE_CORRECTION',
   'ADVANCE',
   'PROFILE_CORRECTION',
+  'ABSENCE',
   'GENERIC',
 ];
 
@@ -37,6 +38,7 @@ export const ENGINE_REQUEST_KIND: Readonly<Record<HrmRequestEngine, HrmRequestKi
   ATTENDANCE_CORRECTION: 'correction',
   ADVANCE: 'advance',
   PROFILE_CORRECTION: 'profile_correction',
+  ABSENCE: 'absence',
   GENERIC: 'custom',
 };
 
@@ -67,13 +69,15 @@ export interface SystemRequestType {
 }
 
 /**
- * 7 loại hệ thống. Cùng nội dung với phần seed trong migration 0047-hrm-request-types.sql (có test đối chiếu);
+ * 8 loại hệ thống. Cùng nội dung với phần seed trong migration 0047-hrm-request-types.sql (7 loại đầu) và
+ * 0106-hrm-absence-requests.sql (Vắng mặt), có test đối chiếu;
  * `ensureSystemRequestTypes` dùng danh sách này cho tenant mới. Mã trùng `request_reasons.kind` đang dùng.
  */
 export const SYSTEM_REQUEST_TYPES: readonly SystemRequestType[] = [
   { code: 'LEAVE', name: 'Nghỉ phép', description: 'Nghỉ phép năm, nghỉ ốm, việc riêng, nghỉ không lương theo lý do nghỉ đã cấu hình.', engine: 'LEAVE', timeMode: 'RANGE_DATETIME', sortOrder: 10 },
   { code: 'OVERTIME', name: 'Làm thêm giờ', description: 'Đăng ký làm thêm ngoài ca theo hệ số của chính sách làm thêm.', engine: 'OVERTIME', timeMode: 'RANGE_DATETIME', sortOrder: 20 },
   { code: 'BUSINESS_TRIP', name: 'Công tác', description: 'Công tác thực địa, hội thảo, hỗ trợ dự án kèm phụ cấp công tác.', engine: 'BUSINESS_TRIP', timeMode: 'RANGE_DATETIME', sortOrder: 30 },
+  { code: 'ABSENCE', name: 'Vắng mặt', description: 'Vắng mặt một khoảng giờ trong ca', engine: 'ABSENCE', timeMode: 'RANGE_DATETIME', sortOrder: 35 },
   { code: 'SHIFT_CHANGE', name: 'Đổi ca', description: 'Hoán đổi ca với đồng nghiệp hoặc chuyển sang ca khác trong khoảng ngày chọn.', engine: 'SHIFT_CHANGE', timeMode: 'DATE_RANGE', sortOrder: 40 },
   { code: 'ATTENDANCE_CORRECTION', name: 'Giải trình công', description: 'Giải trình quên chấm công, lỗi thiết bị, bổ sung giờ vào ra thực tế.', engine: 'ATTENDANCE_CORRECTION', timeMode: 'SINGLE_DATE', sortOrder: 50 },
   { code: 'ADVANCE', name: 'Tạm ứng lương', description: 'Đề nghị tạm ứng một phần lương, hoàn trả bằng khấu trừ các kỳ lương sau.', engine: 'ADVANCE', timeMode: 'NONE', sortOrder: 60 },
@@ -121,7 +125,7 @@ export function isSystemRequestTypeCode(code: string): boolean {
 type Queryable = Pick<PoolClient, 'query'>;
 type Row = Record<string, any>;
 
-/** Tạo 7 loại hệ thống cho tenant chưa có loại hệ thống nào (idempotent); trả số loại vừa tạo. */
+/** Tạo các loại hệ thống cho tenant chưa có loại hệ thống nào (idempotent); trả số loại vừa tạo. */
 export async function ensureSystemRequestTypes(db: Queryable, tenantId: string): Promise<number> {
   const present = await db.query(
     `SELECT count(*)::int AS n FROM hrm_schema.request_reason_categories

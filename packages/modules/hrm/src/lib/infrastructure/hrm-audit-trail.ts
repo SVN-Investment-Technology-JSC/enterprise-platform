@@ -182,7 +182,7 @@ const vn = (col: string) => `to_char(${col},'DD/MM/YYYY')`;
 const range = (from: string, to: string) =>
   `${vn(from)}||CASE WHEN ${to}<>${from} THEN ' - '||${vn(to)} ELSE '' END`;
 const kindLabel = (col: string) =>
-  `CASE ${col} WHEN 'leave' THEN 'Đơn nghỉ' WHEN 'ot' THEN 'Tăng ca' WHEN 'shift_change' THEN 'Đổi ca' WHEN 'business_trip' THEN 'Công tác' WHEN 'correction' THEN 'Giải trình công' WHEN 'advance' THEN 'Tạm ứng' WHEN 'profile' THEN 'Điều chỉnh hồ sơ' WHEN 'custom' THEN 'Đơn tuỳ chỉnh' ELSE ${col} END`;
+  `CASE ${col} WHEN 'leave' THEN 'Đơn nghỉ' WHEN 'ot' THEN 'Tăng ca' WHEN 'shift_change' THEN 'Đổi ca' WHEN 'business_trip' THEN 'Công tác' WHEN 'correction' THEN 'Giải trình công' WHEN 'absence' THEN 'Vắng mặt' WHEN 'advance' THEN 'Tạm ứng' WHEN 'profile' THEN 'Điều chỉnh hồ sơ' WHEN 'custom' THEN 'Đơn tuỳ chỉnh' ELSE ${col} END`;
 
 /**
  * Mỗi dòng: [loại đối tượng, bảng, biểu thức nhãn]. entity_id là UUID duy nhất
@@ -195,6 +195,7 @@ const ENTITY_SOURCES: [string, string, string][] = [
   ['Đơn công tác', 'hrm_schema.business_trip_requests x', `${emp('x.employee_id')}||' · '||${range('x.from_date', 'x.to_date')}`],
   ['Đơn đổi ca', 'hrm_schema.shift_change_requests x', `${emp('x.employee_id')}||' · '||${range('x.from_date', 'x.to_date')}`],
   ['Giải trình công', 'hrm_schema.attendance_corrections x', `${emp('x.employee_id')}||' · '||${vn('x.request_date')}`],
+  ['Đơn vắng mặt', 'hrm_schema.absence_requests x', `${emp('x.employee_id')}||' · '||${vn('x.work_date')}`],
   ['Đơn tạm ứng lương', 'hrm_schema.salary_advance_requests x', `${emp('x.employee_id')}||' · '||${vn('x.request_date')}`],
   ['Điều chỉnh hồ sơ', 'hrm_schema.profile_corrections x', `${emp('x.employee_id')}`],
   ['Bản nháp đơn', 'hrm_schema.request_drafts x', `${kindLabel('x.request_kind')}||' · '||${emp('x.employee_id')}`],

@@ -1,5 +1,11 @@
 import {
+  explainHrmPayPolicyLine,
+  HRM_ATTENDANCE_PENALTY_BASES,
+  HRM_PAY_POLICY_METHOD_CATEGORY,
+} from '@enterprise-platform/contracts-hrm';
+import {
   explainPayLine,
+  MONTHLY_PAY_METHODS,
   isReservedPayItemCode,
   monthRange,
   payLinesKey,
@@ -330,5 +336,14 @@ describe('mã khoản và tiện ích ngày', () => {
     expect(rangesOverlap('2026-01-01', null, '2027-01-01', '2027-02-01')).toBe(true);
     expect(rangesOverlap('2026-01-01', '2026-12-31', '2027-01-01', null)).toBe(false);
     expect(rangesOverlap('2026-01-01', '2026-12-31', '2026-12-31', '2026-12-31')).toBe(true);
+  });
+});
+
+describe('ATTENDANCE_PENALTY: trừ theo chấm công', () => {
+  it('kiểm tra thông số và chỉ hợp lệ với khoản khấu trừ khác', () => {
+    expect(HRM_ATTENDANCE_PENALTY_BASES).toContain('LATE_EARLY_EXCESS_TIMES');
+    expect(MONTHLY_PAY_METHODS).toContain('ATTENDANCE_PENALTY');
+    expect(HRM_PAY_POLICY_METHOD_CATEGORY.ATTENDANCE_PENALTY).toBe('DEDUCTION');
+    expect(explainHrmPayPolicyLine({ method: 'ATTENDANCE_PENALTY', params: { amount: 50000, basis: 'LATE_EARLY_EXCESS_TIMES' } })).toContain('vượt hạn mức');
   });
 });

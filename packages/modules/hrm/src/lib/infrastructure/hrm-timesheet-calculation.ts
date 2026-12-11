@@ -9,6 +9,8 @@ import {
   type DayTripInput,
 } from '../domain/timesheet-day.js';
 import { applyScheduleDayKind } from '../domain/work-schedule.js';
+import { halfDayRuleOf } from '../domain/late-early-policy.js';
+import { syncAbsentDayConfirmations } from './hrm-absent-day.js';
 import { generateAutoAttendance } from './hrm-auto-attendance.js';
 import { dayTripAllowance, loadActiveRates } from './hrm-trip-allowance.js';
 import { zonedMs } from './hrm-timesheet-board.js';
@@ -17,11 +19,14 @@ import { isEmployedOn, loadTimesheetInputs } from './hrm-timesheet-inputs.js';
 
 /** Một đơn tác động tới ngày công (lưu ở timesheets.sources để truy vết từ ô công về đơn gốc). */
 export interface TimesheetSource {
-  kind: 'LEAVE' | 'OT' | 'TRIP' | 'CORRECTION' | 'SHIFT_CHANGE';
+  kind: 'LEAVE' | 'OT' | 'TRIP' | 'CORRECTION' | 'SHIFT_CHANGE' | 'ABSENCE';
   id: string;
   minutes: number | null;
   label: string | null;
 }
+
+/** Hôm nay (YYYY-MM-DD) theo múi giờ của chính sách chấm công. */
+const localToday = (timezone: string) => new Date().toLocaleDateString('en-CA', { timeZone: timezone });
 
 const nextDay = (date: string) =>
   new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
@@ -153,6 +158,7 @@ export async function calculateTimesheet(
       const correctionRows = { rows: inputs.correctionIds(employee.employee_id, day.date).map((cid) => ({ cid })) };
       const shiftChangeRows = { rows: inputs.shiftChanges(employee.employee_id, day.date) };
       const ots = { rows: inputs.ots(employee.employee_id, day.date) };
+      const absenceRows = inputs.absences(employee.employee_id, day.date);
       // Tăng ca tính theo khoảng thời gian ĐÃ DUYỆT trong đơn (từ ngày giờ đến ngày giờ, kể cả qua nửa đêm), không phụ thuộc
       // giờ chấm ra: ví dụ 22:00 đến 02:00 hôm sau là 4 giờ. Đơn chọn lý do không lương (paid=false) vẫn là đơn hợp lệ
       // nhưng không cộng vào ot_minutes nên không sinh tiền tăng ca. Đơn cũ chưa có paid tính là có lương.
@@ -208,6 +214,14 @@ export async function calculateTimesheet(
         trips: tripInputs,
         hasOt: ots.rows.length > 0,
         autoOnly: punches.some((p) => p.auto),
+        absences: absenceRows.flatMap((r) => {
+          const interval = intervalOf(r.from_at, r.to_at);
+          return interval ? [{ interval, paid: r.paid === true || r.counts_as_work === true, countsAsWork: r.counts_as_work === true }] : [];
+        }),
+        sessions: calculation.sessions.map((s) => ({ startMs: Date.parse(s.start), endMs: Date.parse(s.end) })),
+        // Ngày chưa kết thúc chưa thể kết luận vắng không phép.
+        evaluateAbsent: day.date < localToday(timezone),
+        halfDay: halfDayRuleOf(policy?.config_json),
       });
       const leaveMinutes = leaves.rows.reduce(
         (sum, r) => sum + Number(r.paid_minutes),
@@ -276,6 +290,16 @@ export async function calculateTimesheet(
           minutes: null,
           label: null,
         })),
+        ...(outcome.absence
+          ? absenceRows.map((r) => ({
+              kind: 'ABSENCE' as const,
+              id: String(r.id),
+              minutes: shift
+                ? coveredMinutesOf(boundsOf(shift.window), scheduled, [{ days: 0, paidMinutes: 0, interval: intervalOf(r.from_at, r.to_at) }], []).minutes
+                : null,
+              label: (r.reason_name as string | null) ?? null,
+            }))
+          : []),
       ];
       const snapshot = {
         ...calculation,
@@ -296,6 +320,30 @@ export async function calculateTimesheet(
         tripIds: trips.rows.map((r) => r.id),
         otIds: ots.rows.map((r) => r.id),
         policyVersionId: policy?.id || null,
+        // Vắng không phép ngoài trễ / sớm (khoảng trống giữa ca, ngày không chấm công): chỉ ghi khi có, để ngày bình thường giữ snapshot cũ.
+        ...(outcome.gapMinutes > 0 || outcome.absentMinutes > 0
+          ? {
+              unauthorized: {
+                gapMinutes: outcome.gapMinutes,
+                absentMinutes: outcome.absentMinutes,
+                absentDays: outcome.absentDays,
+              },
+            }
+          : {}),
+        // Vắng nửa ca do đi trễ / về sớm quá ngưỡng cấu hình: chỉ ghi khi xảy ra.
+        ...(outcome.halfDay ? { halfDay: outcome.halfDay } : {}),
+        // Chỉ ghi khi ngày có đơn vắng mặt đã duyệt, để ngày không có đơn giữ nguyên snapshot như trước.
+        ...(outcome.absence
+          ? {
+              absence: {
+                workMinutes: outcome.absence.workMinutes,
+                paidMinutes: outcome.absence.paidMinutes,
+                unpaidMinutes: outcome.absence.unpaidMinutes,
+                unauthorizedMinutes: outcome.lateMinutes + outcome.earlyMinutes,
+              },
+              absenceIds: absenceRows.map((r) => r.id),
+            }
+          : {}),
       };
       rowsToSave.push([
         tenant,
@@ -307,7 +355,7 @@ export async function calculateTimesheet(
         leaves.rows[0]?.id || null,
         trips.rows[0]?.id || null,
         off ? 0 : scheduled,
-        calculation.workedMinutes,
+        outcome.workedMinutes,
         paid,
         otMinutes,
         outcome.lateMinutes,
@@ -325,6 +373,7 @@ export async function calculateTimesheet(
     `UPDATE hrm_schema.timesheet_periods SET calculated_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2`,
     [tenant, periodId],
   );
+  await syncAbsentDayConfirmations(db, tenant, periodId);
   const totals = await db.query(
     `SELECT count(*)::int AS count,count(*) FILTER(WHERE status='ABNORMAL')::int AS abnormal FROM hrm_schema.timesheets WHERE tenant_id=$1 AND period_id=$2`,
     [tenant, periodId],

@@ -55,6 +55,11 @@ describe('HrmSalaryProfileController – khai báo quyền', () => {
     expect(declared('mySalary')).toBe('hrm.self.salary');
     expect(declared('overview')).toBe('hrm.read');
     expect(declared('cancel')).toBe('hrm.salary.manage');
+    expect(declared('table')).toBe('hrm.read');
+    expect(declared('saveAllowances')).toBe('hrm.salary.manage');
+    expect(declared('columns')).toBe('hrm.read');
+    expect(declared('saveColumns')).toBe('hrm.payroll.configure');
+    expect(declared('testColumn')).toBe('hrm.payroll.configure');
   });
 
   it('các route hồ sơ lương cũ đã khai báo quyền', () => {
@@ -112,6 +117,67 @@ describe('GET salary-overview theo phạm vi', () => {
       expect(error.getResponse()).toMatchObject({ statusCode: 403, code: 'PERMISSION_DENIED' });
       expect(query).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('bảng mức lương: salary-table và cấu hình cột', () => {
+  const UID = '33333333-3333-4333-8333-333333333333';
+  const PHONE = '44444444-4444-4444-8444-444444444444';
+  const make = (permissions: readonly string[]) => {
+    const { ctx, query } = setup(permissions);
+    return { controller: new HrmSalaryProfileController(ctx as never), query };
+  };
+  const forbidden = async (promise: Promise<unknown>) => {
+    const error = await promise.catch((e) => e);
+    expect(error).toBeInstanceOf(ForbiddenException);
+  };
+
+  it('xem bảng theo phạm vi: toàn công ty với salary.read, nhân viên thuộc cấp với salary.read.unit, còn lại 403', async () => {
+    const company = make(template('comp-ben'));
+    const result = await company.controller.table(req);
+    expect(result.meta.scope).toBe('company');
+    expect(result.meta.columns.isDefault).toBe(true);
+    expect(company.query.mock.calls[0][1][1]).toBeNull();
+    const unit = make(expandTenantActions(['hrm.self.read', 'hrm.salary.read.unit']));
+    expect((await unit.controller.table(req)).meta.scope).toBe('unit');
+    expect(unit.query.mock.calls[0][1][1]).toEqual([TEAM]);
+    for (const permissions of [template('employee'), template('department-head'), template('payroll-approver'), expandTenantActions(['hrm.salary.export'])])
+      if (!permissions.includes('hrm.salary.read.unit')) {
+        const denied = make(permissions);
+        await forbidden(denied.controller.table(req));
+        expect(denied.query).not.toHaveBeenCalled();
+      }
+  });
+
+  it('nhập phụ cấp trong bảng: chỉ hrm.salary.manage; người chỉ xem lương hoặc chỉ xuất Excel bị 403 và không chạm CSDL', async () => {
+    const payload = { effectiveFrom: '2026-12-10', changes: [{ employeeId: UID, payItemId: PHONE, amount: 300_000 }] };
+    for (const permissions of [expandTenantActions(['hrm.salary.read']), expandTenantActions(['hrm.salary.export']), template('hr-head'), template('payroll-accountant')]) {
+      const denied = make(permissions);
+      await forbidden(denied.controller.saveAllowances(req, payload));
+      expect(denied.query).not.toHaveBeenCalled();
+    }
+  });
+
+  it('nhập phụ cấp: kiểm dữ liệu vào (ngày, số thay đổi, mã) trước khi ghi', async () => {
+    const manager = make(expandTenantActions(['hrm.salary.manage']));
+    await expect(manager.controller.saveAllowances(req, { effectiveFrom: 'abc', changes: [] } as never)).rejects.toBeDefined();
+    await expect(manager.controller.saveAllowances(req, { effectiveFrom: '2026-12-10', changes: [] })).rejects.toMatchObject({ response: { code: 'HRM_INVALID_INPUT' } });
+    await expect(
+      manager.controller.saveAllowances(req, { effectiveFrom: '2026-12-10', changes: [{ employeeId: 'x', payItemId: PHONE, amount: 1 }] }),
+    ).rejects.toMatchObject({ response: { code: 'HRM_INVALID_INPUT' } });
+  });
+
+  it('cấu hình cột: xem cùng quyền xem lương; lưu và thử công thức chỉ hrm.payroll.configure', async () => {
+    const viewer = make(expandTenantActions(['hrm.self.read', 'hrm.salary.read.unit']));
+    expect((await viewer.controller.columns(req)).data.isDefault).toBe(true);
+    for (const permissions of [expandTenantActions(['hrm.salary.manage']), template('hr-head'), template('payroll-accountant'), template('employee')]) {
+      const denied = make(permissions);
+      await forbidden(denied.controller.saveColumns(req, { columns: [] }));
+      await forbidden(denied.controller.testColumn(req, { formula: '1+1', variables: {} }));
+    }
+    await forbidden(make(template('employee')).controller.columns(req));
+    const configurer = make(template('comp-ben'));
+    expect((await configurer.controller.testColumn(req, { formula: 'SUM(A, B)', variables: { A: 1, B: 2 } })).data).toEqual({ value: 3, error: null });
   });
 });
 

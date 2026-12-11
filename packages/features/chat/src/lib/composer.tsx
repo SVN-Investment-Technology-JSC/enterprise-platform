@@ -20,6 +20,7 @@ import { chatApi } from './chat-api';
 import { COMPOSER_DROP_ATTR } from './thread-drop';
 import { decideDraftSync, messageRefOf, type DraftKind, type DraftMessageRef } from './chat-draft';
 import { useChatDraftStore } from './chat-draft-react';
+import { holdReload } from './web-build-reload';
 import {
   applyMention,
   composerSegments,
@@ -677,6 +678,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   };
 
   const uploading = files.some((file) => file.state === 'uploading');
+  // Tệp đang tải lên hoặc đã đính kèm chờ gửi: trang không được tự tải lại (mất tệp).
+  const holdsFiles = files.length > 0;
+  useEffect(() => (holdsFiles ? holdReload() : undefined), [holdsFiles]);
   const ready = files.filter((file) => file.state === 'done' && file.attachment);
   // Tin chỉ có tệp được để trống chữ (kể cả khi sửa: xoá hết chữ nhưng vẫn còn tệp).
   const hasKeptFiles = Boolean(editing && editing.attachments.length > 0);

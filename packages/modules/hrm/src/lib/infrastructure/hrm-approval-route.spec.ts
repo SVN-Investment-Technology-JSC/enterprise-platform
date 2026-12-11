@@ -92,7 +92,7 @@ describe('nạp lý do theo loại đơn', () => {
       'Giải trình công · Quên chấm công',
       'Loại đơn tuỳ chỉnh · Xin xác nhận',
     ]);
-    expect(items.filter((i) => !i.reasonCode)).toHaveLength(8);
+    expect(items.filter((i) => !i.reasonCode)).toHaveLength(9);
     expect(items.filter((i) => ['advance', 'profile_correction'].includes(i.requestKind)).every((i) => !i.reasonCode)).toBe(true);
     // chỉ lý do còn dùng và chưa xóa được nạp
     const sql = db.query.mock.calls.map((c) => String(c[0])).join(' | ');

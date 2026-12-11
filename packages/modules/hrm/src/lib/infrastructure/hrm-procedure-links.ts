@@ -40,6 +40,7 @@ export const HRM_REQUEST_TABLES: Readonly<Record<HrmRequestKind, string>> = {
   correction: 'attendance_corrections',
   advance: 'salary_advance_requests',
   profile_correction: 'profile_corrections',
+  absence: 'absence_requests',
   custom: 'custom_requests',
 };
 const aliases: Readonly<Record<string, HrmRequestKind>> = {
@@ -51,6 +52,7 @@ const aliases: Readonly<Record<string, HrmRequestKind>> = {
   ADVANCE: 'advance',
   PROFILE: 'profile_correction',
   CUSTOM: 'custom',
+  ABSENCE: 'absence',
 };
 export function normalizeHrmRequestKind(kind: string): HrmRequestKind {
   const canonical = Object.hasOwn(aliases, kind) ? aliases[kind] : kind;

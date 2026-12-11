@@ -193,26 +193,27 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
   describe('loại đơn cấu hình', () => {
     const controller = () => new HrmRequestTypeController(ctx());
 
-    it('lần đọc đầu có đủ 7 loại hệ thống và loại Làm việc từ xa mặc định; tạo, sửa, xoá loại tự tạo', async () => {
+    it('lần đọc đầu có đủ 8 loại hệ thống và loại Làm việc từ xa mặc định; tạo, sửa, xoá loại tự tạo', async () => {
       const first = await controller().list(req);
       expect(first.data.map((t) => t.code)).toEqual([
         'LEAVE',
         'OVERTIME',
         'BUSINESS_TRIP',
+        'ABSENCE',
         'SHIFT_CHANGE',
         'ATTENDANCE_CORRECTION',
         'ADVANCE',
         'PROFILE_CORRECTION',
         'REMOTE',
       ]);
-      expect((await controller().list(req)).data).toHaveLength(8);
+      expect((await controller().list(req)).data).toHaveLength(9);
 
       const created = await controller().create(req, {
         name: 'Xin xác nhận công tác',
         fields: [{ key: 'noi_nhan', label: 'Nơi nhận', type: 'text', required: true }],
       });
       expect(created.data).toMatchObject({ code: 'XIN_XAC_NHAN_CONG_TAC', engine: 'GENERIC', kind: 'custom' });
-      expect((await controller().listForManage(req)).data).toHaveLength(9);
+      expect((await controller().listForManage(req)).data).toHaveLength(10);
 
       const updated = await controller().update(req, created.data.id, {
         expectedUpdatedAt: created.data.updatedAt,
@@ -229,7 +230,7 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
       await controller().update(req, created.data.id, { expectedUpdatedAt: updated.data.updatedAt, active: false });
       const removed = await controller().remove(req, created.data.id);
       expect(removed.data).toMatchObject({ deleted: true });
-      expect((await controller().listForManage(req)).data).toHaveLength(8);
+      expect((await controller().listForManage(req)).data).toHaveLength(9);
     });
   });
 

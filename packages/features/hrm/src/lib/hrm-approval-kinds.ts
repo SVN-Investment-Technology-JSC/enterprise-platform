@@ -10,6 +10,7 @@ export type ApprovalKind =
   | 'BUSINESS_TRIP'
   | 'SHIFT_CHANGE'
   | 'ATTENDANCE'
+  | 'ABSENCE'
   | 'PROFILE'
   | 'ADVANCE'
   | 'CUSTOM';
@@ -70,6 +71,15 @@ export const APPROVAL_SOURCES: readonly ApprovalSource[] = [
     typeKey: 'correction',
     label: 'Giải trình công',
     path: 'attendance-corrections',
+    permission: 'hrm.request.approve',
+    permissionAll: 'hrm.request.approve.all',
+    readPermissions: ['hrm.request.read', 'hrm.request.manage'],
+  },
+  {
+    kind: 'ABSENCE',
+    typeKey: 'absence',
+    label: 'Vắng mặt',
+    path: 'absence-requests',
     permission: 'hrm.request.approve',
     permissionAll: 'hrm.request.approve.all',
     readPermissions: ['hrm.request.read', 'hrm.request.manage'],
@@ -184,6 +194,7 @@ const TYPE_ALIASES: Record<string, ApprovalKind> = {
   shift: 'SHIFT_CHANGE',
   correction: 'ATTENDANCE',
   attendance: 'ATTENDANCE',
+  absence: 'ABSENCE',
   profile_correction: 'PROFILE',
   'profile-correction': 'PROFILE',
   profile: 'PROFILE',

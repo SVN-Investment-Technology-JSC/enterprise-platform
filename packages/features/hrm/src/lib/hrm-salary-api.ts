@@ -6,7 +6,13 @@ import type {
   HrmMySalary,
   HrmPayrollVariableInputsSaveResult,
   HrmSalaryOverviewMeta,
+  HrmSalaryColumnConfig,
+  HrmSalaryColumnDef,
+  HrmSalaryFormulaTestResult,
   HrmSalaryOverviewRow,
+  HrmSalaryTableAllowanceResult,
+  HrmSalaryTableMeta,
+  HrmSalaryTableRow,
   SaveHrmPayrollVariableInputsPayload,
 } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from './hrm-api';
@@ -39,6 +45,21 @@ export function salaryOverviewPath(params: SalaryOverviewParams): string {
 export const salaryApi = {
   overview: (params: SalaryOverviewParams) =>
     hrmFetch<{ data: HrmSalaryOverviewRow[]; meta: HrmSalaryOverviewMeta }>(salaryOverviewPath(params)),
+  /** Bảng Mức lương nhân viên: mọi nhân viên trong phạm vi quyền, kèm phụ cấp, cột tính và mẫu cột. */
+  table: () => hrmFetch<{ data: HrmSalaryTableRow[]; meta: HrmSalaryTableMeta }>('/salary-table'),
+  /** Nhập phụ cấp theo nhân viên từ ngày `effectiveFrom` (`amount: null` bỏ phần nhập riêng). */
+  saveAllowances: (effectiveFrom: string, changes: { employeeId: string; payItemId: string; amount: number | null }[]) =>
+    hrmFetch<{ data: HrmSalaryTableAllowanceResult[] }>('/salary-table/allowances', {
+      method: 'PUT',
+      body: JSON.stringify({ effectiveFrom, changes }),
+    }),
+  saveColumns: (columns: readonly HrmSalaryColumnDef[]) =>
+    hrmFetch<{ data: HrmSalaryColumnConfig }>('/salary-table/columns', { method: 'PUT', body: JSON.stringify({ columns }) }),
+  testFormula: (formula: string, variables: Record<string, number>) =>
+    hrmFetch<{ data: HrmSalaryFormulaTestResult }>('/salary-table/columns/test', {
+      method: 'POST',
+      body: JSON.stringify({ formula, variables }),
+    }),
   mine: () => hrmFetch<{ data: HrmMySalary }>('/my-salary'),
   profiles: (employeeId: string) =>
     hrmFetch<{ data: HrmEmployeeSalaryProfile[] }>(`/employees/${employeeId}/salary-profiles`),

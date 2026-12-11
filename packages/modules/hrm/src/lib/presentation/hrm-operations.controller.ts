@@ -234,6 +234,7 @@ export class HrmOperationsController {
       correction: 'attendance_corrections',
       advance: 'salary_advance_requests',
       profile_correction: 'profile_corrections',
+      absence: 'absence_requests',
       custom: 'custom_requests',
     };
     const table = tables[kind];
@@ -338,6 +339,7 @@ export class HrmOperationsController {
       ot: 'hrm.request.approve',
       business_trip: 'hrm.request.approve',
       correction: 'hrm.request.approve',
+      absence: 'hrm.request.approve',
       advance: 'hrm.request.approve',
     };
     const permission = permissions[kind];
@@ -426,7 +428,7 @@ export class HrmOperationsController {
       ? 'current_step_name,current_assignee_name'
       : 'NULL::text AS current_step_name,NULL::text AS current_assignee_name';
     const result = await pool.query(
-      `SELECT id,CASE request_kind WHEN 'leave' THEN 'LEAVE' WHEN 'ot' THEN 'OT' WHEN 'shift_change' THEN 'SHIFT_CHANGE' WHEN 'business_trip' THEN 'BUSINESS_TRIP' WHEN 'correction' THEN 'ATTENDANCE' WHEN 'advance' THEN 'ADVANCE' WHEN 'custom' THEN 'CUSTOM' ELSE 'PROFILE' END AS request_kind,request_id,revision,instance_id,instance_code,sync_status AS status,attempts,last_error,created_at,updated_at,applied_at,${progressColumns} FROM hrm_schema.procedure_links WHERE tenant_id=$1 AND ${progress.sql} AND ($2::uuid IS NULL OR employee_id=$2 OR (request_kind='shift_change' AND EXISTS(SELECT 1 FROM hrm_schema.shift_change_requests r WHERE r.tenant_id=$1 AND r.id=request_id AND r.swap_with_employee_id=$2))) ORDER BY created_at DESC LIMIT 1000`,
+      `SELECT id,CASE request_kind WHEN 'leave' THEN 'LEAVE' WHEN 'ot' THEN 'OT' WHEN 'shift_change' THEN 'SHIFT_CHANGE' WHEN 'business_trip' THEN 'BUSINESS_TRIP' WHEN 'correction' THEN 'ATTENDANCE' WHEN 'absence' THEN 'ABSENCE' WHEN 'advance' THEN 'ADVANCE' WHEN 'custom' THEN 'CUSTOM' ELSE 'PROFILE' END AS request_kind,request_id,revision,instance_id,instance_code,sync_status AS status,attempts,last_error,created_at,updated_at,applied_at,${progressColumns} FROM hrm_schema.procedure_links WHERE tenant_id=$1 AND ${progress.sql} AND ($2::uuid IS NULL OR employee_id=$2 OR (request_kind='shift_change' AND EXISTS(SELECT 1 FROM hrm_schema.shift_change_requests r WHERE r.tenant_id=$1 AND r.id=request_id AND r.swap_with_employee_id=$2))) ORDER BY created_at DESC LIMIT 1000`,
       [tenantId, employeeId, ...progress.params],
     );
     return {
@@ -516,7 +518,7 @@ export class HrmOperationsController {
     const employeeId = all
       ? null
       : (await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId)).employeeId;
-    const kinds = ['leave', 'ot', 'shift_change', 'business_trip', 'correction', 'advance', 'custom'] as const;
+    const kinds = ['leave', 'ot', 'shift_change', 'business_trip', 'correction', 'absence', 'advance', 'custom'] as const;
     const lists = await Promise.all(
       kinds.map(async (kind) => {
         try {
@@ -566,7 +568,7 @@ export class HrmOperationsController {
     const employeeId = all
       ? null
       : (await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId)).employeeId;
-    const kinds = ['leave', 'ot', 'shift_change', 'business_trip', 'correction', 'advance', 'custom', 'profile_correction'] as const;
+    const kinds = ['leave', 'ot', 'shift_change', 'business_trip', 'correction', 'absence', 'advance', 'custom', 'profile_correction'] as const;
     const shared: DirectSummaryShared = {};
     const lists = await Promise.all(
       kinds.map(async (kind) => {
@@ -701,13 +703,13 @@ export class HrmOperationsController {
         : null,
       integration
         ? pool.query(
-            `SELECT DISTINCT ON (request_kind, sub_type_code) id,CASE request_kind WHEN 'leave' THEN 'LEAVE' WHEN 'ot' THEN 'OT' WHEN 'shift_change' THEN 'SHIFT_CHANGE' WHEN 'business_trip' THEN 'BUSINESS_TRIP' WHEN 'correction' THEN 'ATTENDANCE' WHEN 'advance' THEN 'ADVANCE' WHEN 'custom' THEN 'CUSTOM' ELSE 'PROFILE' END AS request_kind,request_kind AS kind,sub_type_code,procedure_definition_id AS definition_id,mode,configuration_status,(mode='PROCEDURE') AS enabled,updated_at FROM hrm_schema.request_procedure_bindings WHERE tenant_id=$1 AND is_active ORDER BY request_kind,sub_type_code NULLS FIRST,created_at ASC,id ASC`,
+            `SELECT DISTINCT ON (request_kind, sub_type_code) id,CASE request_kind WHEN 'leave' THEN 'LEAVE' WHEN 'ot' THEN 'OT' WHEN 'shift_change' THEN 'SHIFT_CHANGE' WHEN 'business_trip' THEN 'BUSINESS_TRIP' WHEN 'correction' THEN 'ATTENDANCE' WHEN 'absence' THEN 'ABSENCE' WHEN 'advance' THEN 'ADVANCE' WHEN 'custom' THEN 'CUSTOM' ELSE 'PROFILE' END AS request_kind,request_kind AS kind,sub_type_code,procedure_definition_id AS definition_id,mode,configuration_status,(mode='PROCEDURE') AS enabled,updated_at FROM hrm_schema.request_procedure_bindings WHERE tenant_id=$1 AND is_active ORDER BY request_kind,sub_type_code NULLS FIRST,created_at ASC,id ASC`,
             [tenantId],
           )
         : null,
       integration
         ? pool.query(
-            `SELECT l.id,CASE l.request_kind WHEN 'leave' THEN 'LEAVE' WHEN 'ot' THEN 'OT' WHEN 'shift_change' THEN 'SHIFT_CHANGE' WHEN 'business_trip' THEN 'BUSINESS_TRIP' WHEN 'correction' THEN 'ATTENDANCE' WHEN 'advance' THEN 'ADVANCE' WHEN 'custom' THEN 'CUSTOM' ELSE 'PROFILE' END AS request_kind,l.request_id,l.definition_id,l.definition_version_id,l.instance_id,l.instance_code,l.sync_status AS status,l.attempts,l.last_error,l.legacy_link_id,l.attempted_at,l.created_at,l.updated_at,l.applied_at,
+            `SELECT l.id,CASE l.request_kind WHEN 'leave' THEN 'LEAVE' WHEN 'ot' THEN 'OT' WHEN 'shift_change' THEN 'SHIFT_CHANGE' WHEN 'business_trip' THEN 'BUSINESS_TRIP' WHEN 'correction' THEN 'ATTENDANCE' WHEN 'absence' THEN 'ABSENCE' WHEN 'advance' THEN 'ADVANCE' WHEN 'custom' THEN 'CUSTOM' ELSE 'PROFILE' END AS request_kind,l.request_id,l.definition_id,l.definition_version_id,l.instance_id,l.instance_code,l.sync_status AS status,l.attempts,l.last_error,l.legacy_link_id,l.attempted_at,l.created_at,l.updated_at,l.applied_at,
               COALESCE((SELECT jsonb_agg(jsonb_build_object('instanceId',c.instance_id,'sourceType',c.source_type,'sourceId',c.source_id) ORDER BY c.instance_id::text,c.source_type,c.source_id::text) FROM hrm_schema.procedure_correlations c WHERE c.tenant_id=l.tenant_id AND c.link_id=l.id),'[]'::jsonb) AS related_instances
             ,(SELECT ed.employee_code||' · '||ed.full_name FROM hrm_schema.employee_directory ed WHERE ed.tenant_id=l.tenant_id AND ed.employee_id=l.employee_id) AS employee_label,l.title
             FROM hrm_schema.procedure_links l WHERE l.tenant_id=$1 ORDER BY l.created_at DESC LIMIT 200`,

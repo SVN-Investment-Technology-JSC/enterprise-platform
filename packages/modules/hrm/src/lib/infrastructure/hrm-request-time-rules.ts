@@ -37,6 +37,7 @@ export const TIME_RULE_KINDS: readonly HrmRequestKind[] = [
   'correction',
   'advance',
   'profile_correction',
+  'absence',
   'custom',
 ];
 

@@ -4,6 +4,7 @@ import {
   type ChatPushMessage,
   type CoreChatMessagePayload,
 } from './contracts-chat.js';
+import { CHAT_STICKER_FALLBACK_BODY } from './contracts-chat-stickers.js';
 
 /**
  * Dựng thông báo cho tin chat nội bộ từ payload của sự kiện `core.chat.message`. Phần thuần (không import thư viện gửi đẩy)
@@ -46,8 +47,10 @@ export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: str
       ? ''
       : ` · ${payload.conversationKind === 'company' ? (payload.conversationTitle?.trim() || CHAT_COMPANY_TITLE) : (payload.conversationTitle ?? 'Nhóm')}`;
   const mentioned = payload.mentionedUserIds.includes(recipientId.toLowerCase());
+  // Tin nhãn dán: body dự phòng cho app cũ là "[Nhãn dán]"; thông báo nói tự nhiên hơn.
+  const excerpt = payload.excerpt === CHAT_STICKER_FALLBACK_BODY ? 'Đã gửi một nhãn dán' : payload.excerpt;
   const content =
-    payload.excerpt ||
+    excerpt ||
     (payload.hasImage
       ? payload.attachmentCount > 1
         ? `Đã gửi ${payload.attachmentCount} ảnh`

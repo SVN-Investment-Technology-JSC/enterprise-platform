@@ -73,6 +73,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       'hrm.appointment.read',
       'hrm.appointment.approve',
       'hrm.salary.read',
+      'hrm.salary.export',
       // Hành chính nhân sự sửa đơn đã duyệt của mọi nhân viên khi có thay đổi; tenant tự thêm / bớt quyền này cho vai trò khác.
       'hrm.request.edit_approved',
     ],
@@ -116,6 +117,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       'hrm.payroll.configure',
       'hrm.salary.read',
       'hrm.salary.manage',
+      'hrm.salary.export',
       'hrm.employee.read',
       'hrm.dependent.read',
       'hrm.payroll.read',

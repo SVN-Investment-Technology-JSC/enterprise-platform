@@ -2,14 +2,24 @@ import type {
   CancelEmployeeSalaryProfileRequest,
   HrmEmployeePayrollHistory,
   HrmSalaryOverviewResponse,
+  HrmSalaryColumnConfig,
+  HrmSalaryFormulaTestResult,
+  HrmSalaryTableAllowanceResult,
+  HrmSalaryTableResponse,
+  SaveHrmSalaryColumnsPayload,
+  SaveHrmSalaryTableAllowancesPayload,
+  TestHrmSalaryFormulaPayload,
 } from '@enterprise-platform/contracts-hrm';
 import {
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
   Get,
+  HttpException,
   Param,
   Post,
+  Put,
   Query,
   Req,
 } from '@nestjs/common';
@@ -24,8 +34,16 @@ import {
   loadMySalary,
   salaryToday,
 } from '../infrastructure/hrm-salary-profiles.js';
+import { listPayItems } from '../infrastructure/hrm-pay-policies.js';
+import {
+  applySalaryTableAllowances,
+  listSalaryTable,
+  loadSalaryColumnConfig,
+  saveSalaryColumnConfig,
+  testSalaryFormula,
+} from '../infrastructure/hrm-salary-table.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
-import { requireUuid } from '../infrastructure/hrm-validation.js';
+import { requireDate, requireUuid } from '../infrastructure/hrm-validation.js';
 
 type HrmContext = Awaited<ReturnType<HrmContextService['getContext']>>;
 
@@ -98,6 +116,98 @@ export class HrmSalaryProfileController {
       data: result.rows,
       meta: { ...result.meta, scope: employeeIds ? 'unit' : 'company', ...meta(req) },
     };
+  }
+
+  /**
+   * Bảng "Mức lương nhân viên": mỗi nhân viên một dòng, mức lương hôm nay, thay đổi sắp tới, phụ cấp đang áp, cơ sở đóng bảo
+   * hiểm, người phụ thuộc. Phạm vi như `salary-overview` (toàn công ty hoặc nhân viên thuộc cấp).
+   */
+  @Get('salary-table')
+  @RequirePermission('hrm.read')
+  async table(@Req() req: Request): Promise<HrmSalaryTableResponse & { meta: { requestId: string } }> {
+    const { context, employeeIds } = await salaryViewScope(this.ctx, req);
+    const result = await listSalaryTable(context.pool, context.tenantId, { employeeIds, today: salaryToday() });
+    return {
+      data: result.rows,
+      meta: { ...result.meta, scope: employeeIds ? 'unit' : 'company', ...meta(req) },
+    };
+  }
+
+  /** Mẫu cột của bảng (đã lưu hoặc mặc định). Cùng quyền xem lương như bảng. */
+  @Get('salary-table/columns')
+  @RequirePermission('hrm.read')
+  async columns(@Req() req: Request): Promise<{ data: HrmSalaryColumnConfig; meta: { requestId: string } }> {
+    const { context } = await salaryViewScope(this.ctx, req);
+    const items = await listPayItems(context.pool, context.tenantId);
+    return { data: await loadSalaryColumnConfig(context.pool, context.tenantId, items), meta: meta(req) };
+  }
+
+  /** Lưu mẫu cột thành phiên bản mới (cần quyền cấu hình lương). */
+  @Put('salary-table/columns')
+  @RequirePermission('hrm.payroll.configure')
+  async saveColumns(
+    @Req() req: Request,
+    @Body() body: SaveHrmSalaryColumnsPayload,
+  ): Promise<{ data: HrmSalaryColumnConfig; meta: { requestId: string } }> {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.payroll.configure');
+    const items = await listPayItems(pool, tenantId);
+    const data = await hrmTransaction(pool, (db) => saveSalaryColumnConfig(db, tenantId, principal.userId, body?.columns, items));
+    return { data, meta: meta(req) };
+  }
+
+  /** Thử công thức với số mẫu, cùng engine tính cột. */
+  @Post('salary-table/columns/test')
+  @RequirePermission('hrm.payroll.configure')
+  async testColumn(
+    @Req() req: Request,
+    @Body() body: TestHrmSalaryFormulaPayload,
+  ): Promise<{ data: HrmSalaryFormulaTestResult; meta: { requestId: string } }> {
+    await this.ctx.getContext(req, 'hrm.payroll.configure');
+    return { data: testSalaryFormula(body?.formula, body?.variables), meta: meta(req) };
+  }
+
+  /**
+   * Nhập phụ cấp ngay trong bảng: mỗi số là một dòng chính sách cấp Nhân viên (số tiền cố định, có hiệu lực theo ngày) nên đi vào
+   * bảng lương đúng như ngoại lệ chính sách. Mỗi nhân viên một transaction: lỗi của người này không chặn người khác.
+   */
+  @Put('salary-table/allowances')
+  @RequirePermission('hrm.salary.manage')
+  async saveAllowances(
+    @Req() req: Request,
+    @Body() body: SaveHrmSalaryTableAllowancesPayload,
+  ): Promise<{ data: HrmSalaryTableAllowanceResult[]; meta: { requestId: string } }> {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.salary.manage');
+    const effectiveFrom = requireDate(body?.effectiveFrom, 'Ngày áp dụng');
+    const changes = body?.changes;
+    if (!Array.isArray(changes) || !changes.length || changes.length > 500)
+      throw new BadRequestException({ code: 'HRM_INVALID_INPUT', message: 'Gửi từ 1 đến 500 thay đổi.' });
+    const byEmployee = new Map<string, { payItemId: string; amount: number | null }[]>();
+    for (const change of changes) {
+      const amount = change?.amount === null || change?.amount === undefined ? null : Number(change.amount);
+      if (amount !== null && !Number.isFinite(amount))
+        throw new BadRequestException({ code: 'HRM_INVALID_INPUT', message: 'Số tiền không hợp lệ.' });
+      const employeeId = requireUuid(change?.employeeId, 'Mã nhân viên');
+      const payItemId = requireUuid(change?.payItemId, 'Khoản phụ cấp');
+      const list = byEmployee.get(employeeId) ?? [];
+      list.push({ payItemId, amount });
+      byEmployee.set(employeeId, list);
+    }
+    const results: HrmSalaryTableAllowanceResult[] = [];
+    for (const [employeeId, list] of byEmployee) {
+      try {
+        const done = await hrmTransaction(pool, (db) =>
+          applySalaryTableAllowances(db, tenantId, principal.userId, employeeId, list, effectiveFrom),
+        );
+        for (const change of list)
+          results.push({ employeeId, payItemId: change.payItemId, status: done.get(change.payItemId) ?? 'UNCHANGED', message: null });
+      } catch (error) {
+        if (!(error instanceof HttpException)) throw error;
+        const response = error.getResponse() as { message?: string | string[] };
+        const message = Array.isArray(response?.message) ? response.message.join('; ') : (response?.message ?? error.message);
+        for (const change of list) results.push({ employeeId, payItemId: change.payItemId, status: 'FAILED', message });
+      }
+    }
+    return { data: results, meta: meta(req) };
   }
 
   /**

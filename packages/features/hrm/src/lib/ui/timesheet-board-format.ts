@@ -10,6 +10,7 @@ import type {
   HrmDaySource,
   HrmDayRequest,
 } from '@enterprise-platform/contracts-hrm';
+import { absenceTimeOf } from '../absence-model';
 import { buildCsv } from '../hrm-csv';
 import { formatMinutes } from '../hrm-timesheet-format';
 import { employeeActualUnits, employeeShortfall, otCoefficient } from './board-shortfall';
@@ -105,12 +106,13 @@ export function boardCellText(day: HrmBoardDay | undefined): string {
   return formatUnits(day.workdayUnits);
 }
 
-/** Dấu nhỏ cạnh ô khi có trễ/sớm/bất thường. */
+/** Dấu nhỏ cạnh ô khi có trễ/sớm/vắng có phép (V)/bất thường. */
 export function boardCellMarkers(day: HrmBoardDay | undefined): string {
   if (!day) return '';
   let marker = '';
   if (day.lateMinutes > 0) marker += 'T';
   if (day.earlyLeaveMinutes > 0) marker += 'S';
+  if (day.absence && day.absence.authorizedMinutes > 0) marker += 'V';
   if (day.anomalies.length > 0 || day.status === 'ABNORMAL') marker += '!';
   return marker;
 }
@@ -139,6 +141,7 @@ const SOURCE_KIND_LABEL: Record<HrmDaySource['kind'], string> = {
   TRIP: 'Đơn công tác',
   CORRECTION: 'Đơn giải trình công',
   SHIFT_CHANGE: 'Đơn đổi ca',
+  ABSENCE: 'Đơn vắng mặt',
 };
 const SOURCE_APPROVAL_TYPE: Record<HrmDaySource['kind'], string> = {
   LEAVE: 'leave',
@@ -146,6 +149,7 @@ const SOURCE_APPROVAL_TYPE: Record<HrmDaySource['kind'], string> = {
   TRIP: 'business_trip',
   CORRECTION: 'correction',
   SHIFT_CHANGE: 'shift_change',
+  ABSENCE: 'absence',
 };
 
 /** Tên loại đơn của một nguồn tác động tới ngày công. */
@@ -243,6 +247,14 @@ export function formatDayNumber(date: string): number {
   return Number(date.slice(8, 10));
 }
 
+/** Phút vắng không phép của ngày: trễ + sớm + khoảng trống giữa ca + ca vắng không chấm công. */
+export function dayUnauthorizedMinutes(day: HrmBoardDay): number {
+  return day.lateMinutes + day.earlyLeaveMinutes + (day.gapMinutes ?? 0) + (day.absentMinutes ?? 0) + (day.halfDayAbsent?.extraMinutes ?? 0);
+}
+
+/** Ngày có ca mà không chấm công, không đơn nào phủ: không lương và không phép. */
+export const ABSENT_DAY_LABEL = 'Nghỉ không lương · không phép';
+
 /** Văn bản tooltip của một ô ngày. */
 export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   if (!day) return '';
@@ -256,6 +268,18 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   lines.push(`Công: ${formatUnits(day.workdayUnits)}`);
   if (day.lateMinutes > 0) lines.push(`Đi trễ: ${day.lateMinutes} phút`);
   if (day.earlyLeaveMinutes > 0) lines.push(`Về sớm: ${day.earlyLeaveMinutes} phút`);
+  if (day.absence && day.absence.authorizedMinutes > 0) {
+    const a = day.absence;
+    const parts = [
+      a.paidMinutes > 0 ? `có lương ${a.paidMinutes}` : '',
+      a.unpaidMinutes > 0 ? `không lương ${a.unpaidMinutes}` : '',
+    ].filter(Boolean);
+    lines.push(`Vắng có phép: ${a.authorizedMinutes} phút (${parts.join(', ')})`);
+  }
+  const unauthorized = dayUnauthorizedMinutes(day);
+  if (unauthorized > 0) lines.push(`Vắng không phép: ${unauthorized} phút`);
+  if ((day.absentDays ?? 0) > 0) lines.push(ABSENT_DAY_LABEL);
+  if (day.halfDayAbsent) lines.push(`Vắng nửa ca không phép: ${day.halfDayAbsent.late ? 'trễ quá ngưỡng' : ''}${day.halfDayAbsent.late && day.halfDayAbsent.early ? ', ' : ''}${day.halfDayAbsent.early ? 'sớm quá ngưỡng' : ''}`);
   if (day.otMinutes > 0) lines.push(`OT: ${formatMinutes(day.otMinutes)}`);
   if (day.anomalies.length > 0) lines.push(day.anomalies.map(anomalyLabel).join('; '));
   if (day.requests?.some((r) => r.status === 'PENDING'))
@@ -283,6 +307,9 @@ export interface BoardTotalColumn {
   readonly value: (t: HrmBoardTotals, emp: HrmBoardEmployee) => string;
 }
 
+/** Giờ thập phân (90 phút là 1,5) để cộng được trong Excel. */
+const hoursOf = (minutes: number | undefined) => Math.round(((minutes ?? 0) / 60) * 100) / 100;
+
 export const BOARD_TOTAL_COLUMNS: readonly BoardTotalColumn[] = [
   { key: 'units', label: 'Công', value: (_t, emp) => formatUnits(employeeActualUnits(emp)) },
   { key: 'shortfall', label: 'Công thiếu (đi trễ, về sớm)', value: (_t, emp) => formatUnits(employeeShortfall(emp)) },
@@ -293,6 +320,12 @@ export const BOARD_TOTAL_COLUMNS: readonly BoardTotalColumn[] = [
   { key: 'unpaid', label: 'Không lương', value: (t) => formatUnits(t.unpaidLeaveDays) },
   { key: 'trip', label: 'Công tác', value: (t) => formatUnits(t.tripDays) },
   { key: 'ot', label: 'OT', value: (t) => formatUnits(otCoefficient(t.otMinutes)) },
+  { key: 'absencePaid', label: 'Vắng có phép - có lương (giờ)', value: (t) => String(hoursOf(t.absencePaidMinutes)) },
+  { key: 'absenceUnpaid', label: 'Vắng có phép - không lương (giờ)', value: (t) => String(hoursOf(t.absenceUnpaidMinutes)) },
+  { key: 'unauthorized', label: 'Vắng không phép (giờ)', value: (t) => String(hoursOf(t.absenceUnauthorizedMinutes)) },
+  { key: 'late', label: 'Đi trễ (phút)', value: (t) => String(t.lateMinutes) },
+  { key: 'early', label: 'Về sớm (phút)', value: (t) => String(t.earlyLeaveMinutes) },
+  { key: 'lateEarlyTimes', label: 'Số lần đi trễ + về sớm', value: (t) => String(t.lateDays + t.earlyLeaveDays) },
 ];
 
 /** Cột đồ thị gọn trong lưới (giá trị ngắn). */
@@ -355,6 +388,22 @@ const SHEET_TOTAL_GROUPS: readonly SheetTotalGroup[] = [
   },
   { label: 'Công tác', subs: [{ label: 'Công tác', value: (t) => t.tripDays }] },
   { label: 'Tăng ca', subs: [{ label: 'Số giờ', value: (t) => otCoefficient(t.otMinutes) }] },
+  {
+    label: 'Vắng có phép (giờ)',
+    subs: [
+      { label: 'Có lương', value: (t) => hoursOf(t.absencePaidMinutes) },
+      { label: 'Không lương', value: (t) => hoursOf(t.absenceUnpaidMinutes) },
+    ],
+  },
+  { label: 'Vắng không phép (giờ)', subs: [{ label: 'Vắng không phép', value: (t) => hoursOf(t.absenceUnauthorizedMinutes) }] },
+  {
+    label: 'Đi trễ, về sớm',
+    subs: [
+      { label: 'Trễ (phút)', value: (t) => t.lateMinutes },
+      { label: 'Sớm (phút)', value: (t) => t.earlyLeaveMinutes },
+      { label: 'Số lần', value: (t) => t.lateDays + t.earlyLeaveDays },
+    ],
+  },
 ];
 
 export interface BoardSheet {
@@ -458,9 +507,20 @@ export function dayRequestKindLabel(request: HrmDayRequest): string {
   return request.kind === 'CUSTOM' ? (request.label ?? 'Đơn tuỳ chỉnh') : sourceKindLabel(request.kind);
 }
 
+/** "Vắng 07:30–08:30 · Bận việc gia đình · có phép, không lương" (nhãn ngắn của đơn vắng mặt ở ngày công). */
+export function absenceDayLabel(request: Pick<HrmDayRequest, 'fromAt' | 'toAt' | 'label' | 'reasonName' | 'absenceTreatment'>): string {
+  const time = (iso?: string | null) => absenceTimeOf(iso);
+  const from = time(request.fromAt);
+  const to = time(request.toAt);
+  const treatment =
+    request.absenceTreatment === 'PAID' ? 'có phép, có lương' : request.absenceTreatment === 'UNPAID' ? 'có phép, không lương' : 'có phép';
+  return ['Vắng' + (from && to ? ` ${from}–${to}` : ''), request.reasonName ?? request.label ?? '', treatment].filter(Boolean).join(' · ');
+}
+
 /** Mô tả ngắn một đơn: "Đơn nghỉ: Phép năm (4 giờ hưởng lương)". */
 export function dayRequestSummary(request: HrmDayRequest): string {
   if (request.kind === 'CUSTOM') return dayRequestKindLabel(request);
+  if (request.kind === 'ABSENCE') return absenceDayLabel(request);
   return sourceSummary({ kind: request.kind, id: request.id, minutes: request.minutes, label: request.label });
 }
 

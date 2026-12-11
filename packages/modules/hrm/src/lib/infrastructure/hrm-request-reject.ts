@@ -9,7 +9,7 @@ export const REQUEST_NOT_PENDING = 'HRM_REQUEST_NOT_PENDING';
  */
 export async function throwWhyNotRejectable(
   db: Pick<PoolClient, 'query'>,
-  table: 'ot_requests' | 'attendance_corrections' | 'shift_change_requests',
+  table: 'ot_requests' | 'attendance_corrections' | 'shift_change_requests' | 'absence_requests',
   tenantId: string,
   id: string,
   notFound: { code: string; message: string },

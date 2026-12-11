@@ -6,23 +6,26 @@ import type { PoolClient } from 'pg';
  *  - Lý do: chọn từ danh mục, có "có lương / không lương" (`paid`) và có thể bắt buộc mô tả (`requiresDescription`).
  *  - Mô tả: văn bản tự do bổ sung (cột `reason` cũ của bảng đơn, API gọi là `description`).
  * Đơn nghỉ dùng loại nghỉ (leave_types) làm lý do nên không đi qua danh mục này.
+ * Lý do của đơn vắng mặt (ABSENCE) chỉ phân biệt có lương / không lương (`countsAsWork` giữ để tương thích, luôn bằng `paid`).
  */
 export const REQUEST_REASON_KINDS = [
   'OVERTIME',
   'BUSINESS_TRIP',
   'ATTENDANCE_CORRECTION',
   'SHIFT_CHANGE',
+  'ABSENCE',
 ] as const;
 export type RequestReasonKind = (typeof REQUEST_REASON_KINDS)[number];
 
 /** Loại đơn HRM (request_kind của binding duyệt) tương ứng với từng loại danh mục. */
 export const REQUEST_REASON_KIND_TO_REQUEST_KIND: Readonly<
-  Record<RequestReasonKind, 'ot' | 'business_trip' | 'correction' | 'shift_change'>
+  Record<RequestReasonKind, 'ot' | 'business_trip' | 'correction' | 'shift_change' | 'absence'>
 > = {
   OVERTIME: 'ot',
   BUSINESS_TRIP: 'business_trip',
   ATTENDANCE_CORRECTION: 'correction',
   SHIFT_CHANGE: 'shift_change',
+  ABSENCE: 'absence',
 };
 
 export const REQUEST_REASON_KIND_LABELS: Readonly<Record<RequestReasonKind, string>> = {
@@ -30,6 +33,7 @@ export const REQUEST_REASON_KIND_LABELS: Readonly<Record<RequestReasonKind, stri
   BUSINESS_TRIP: 'Công tác',
   ATTENDANCE_CORRECTION: 'Giải trình công',
   SHIFT_CHANGE: 'Đổi ca',
+  ABSENCE: 'Vắng mặt',
 };
 
 export function isRequestReasonKind(value: unknown): value is RequestReasonKind {
@@ -47,6 +51,10 @@ export interface DefaultRequestReason {
   readonly description: string;
   readonly requiresDescription: boolean;
   readonly sortOrder: number;
+  /** Mặc định true (OT, đơn vắng mặt cấu hình được). */
+  readonly paid?: boolean;
+  /** Tính công; chỉ lý do đơn vắng mặt. */
+  readonly countsAsWork?: boolean;
 }
 
 /**
@@ -65,6 +73,12 @@ export const DEFAULT_REQUEST_REASONS: readonly DefaultRequestReason[] = [
   { kind: 'SHIFT_CHANGE', code: 'SC_PERSONAL', name: 'Việc cá nhân', description: 'Đổi ca vì việc cá nhân', requiresDescription: false, sortOrder: 10 },
   { kind: 'SHIFT_CHANGE', code: 'SC_WORK', name: 'Theo yêu cầu công việc', description: 'Đổi ca theo yêu cầu công việc', requiresDescription: false, sortOrder: 20 },
   { kind: 'SHIFT_CHANGE', code: 'SC_OTHER', name: 'Khác', description: 'Lý do khác, cần mô tả cụ thể', requiresDescription: true, sortOrder: 90 },
+  // Vắng mặt: chỉ phân biệt có lương / không lương (đi việc công ty, khám bệnh có lương); không mô tả.
+  { kind: 'ABSENCE', code: 'ABS_COMPANY', name: 'Đi việc công ty', description: '', requiresDescription: false, sortOrder: 10, paid: true, countsAsWork: true },
+  { kind: 'ABSENCE', code: 'ABS_FAMILY', name: 'Bận việc gia đình', description: '', requiresDescription: false, sortOrder: 20, paid: false, countsAsWork: false },
+  { kind: 'ABSENCE', code: 'ABS_PERSONAL', name: 'Việc cá nhân', description: '', requiresDescription: false, sortOrder: 30, paid: false, countsAsWork: false },
+  { kind: 'ABSENCE', code: 'ABS_MEDICAL', name: 'Khám bệnh', description: '', requiresDescription: false, sortOrder: 40, paid: true, countsAsWork: true },
+  { kind: 'ABSENCE', code: 'ABS_OTHER', name: 'Khác', description: '', requiresDescription: true, sortOrder: 90, paid: false, countsAsWork: false },
 ];
 
 /** Mã lý do hợp lệ: chữ in hoa, số, gạch dưới; bắt đầu bằng chữ cái; 2-50 ký tự (cột code là varchar(50)). */
@@ -107,6 +121,8 @@ export interface ResolvedRequestReason {
   readonly code: string;
   readonly name: string;
   readonly paid: boolean;
+  /** Tính công (chỉ đơn vắng mặt); true kéo theo paid = true. */
+  readonly countsAsWork: boolean;
   readonly requiresDescription: boolean;
   /** Hệ số tăng ca của lý do (OT); null = theo chính sách OT. */
   readonly rateMultiplier: number | null;
@@ -129,7 +145,8 @@ export async function resolveRequestReason(
     throw new BadRequestException(`Chọn lý do cho đơn ${label.toLowerCase()}. Lý do là danh mục cấu hình, không nhập tự do.`);
   const row = (
     await db.query(
-      `SELECT id, code, name, paid, requires_description, active, rate_multiplier
+      `SELECT id, code, name, paid, COALESCE((to_jsonb(request_reasons)->>'counts_as_work')::boolean, false) AS counts_as_work,
+              requires_description, active, rate_multiplier
          FROM hrm_schema.request_reasons
         WHERE tenant_id = $1 AND id = $2 AND kind = $3 AND deleted_at IS NULL`,
       [tenantId, reasonId, kind],
@@ -145,6 +162,7 @@ export async function resolveRequestReason(
     code: row.code as string,
     name: row.name as string,
     paid: row.paid !== false,
+    countsAsWork: row.paid !== false && row.counts_as_work === true,
     requiresDescription: row.requires_description === true,
     rateMultiplier: row.rate_multiplier == null ? null : Number(row.rate_multiplier),
   };

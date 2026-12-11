@@ -13,14 +13,14 @@ import {
 import { requireText, requireUuid } from './hrm-validation.js';
 
 /**
- * Tạo đơn hộ nhân viên. Chỉ áp cho nghỉ phép, tăng ca, công tác, giải trình công. Mục "Cấu hình tạo đơn hộ" (bảng
+ * Tạo đơn hộ nhân viên. Chỉ áp cho nghỉ phép, tăng ca, công tác, giải trình công, vắng mặt. Mục "Cấu hình tạo đơn hộ" (bảng
  * request_proxy_rules) là DANH SÁCH ĐƯỢC PHÉP: người tạo hộ phải có quyền `hrm.request.create.behalf` VÀ có ít nhất một
  * dòng cấu hình đang bật áp cho mình với loại đơn đó (dòng không chỉ định người = mọi người có quyền tạo hộ); nhân viên
  * được chọn phải nằm trong phạm vi của các dòng đó. Không có dòng nào áp thì bị chặn (không còn mặc định "cấp dưới").
  * Chỉ `hrm.request.create.behalf.all` (cấp đích danh), `hrm.manage` và `tenant.manage` được tạo hộ không cần cấu hình.
  * `hrm.request.manage` (quyền duyệt/quản lý đơn) KHÔNG còn mặc nhiên cho tạo hộ.
  */
-export const PROXY_KINDS = ['leave', 'ot', 'business_trip', 'correction'] as const;
+export const PROXY_KINDS = ['leave', 'ot', 'business_trip', 'correction', 'absence'] as const;
 export type ProxyKind = (typeof PROXY_KINDS)[number];
 
 export const PROXY_SCOPE_TYPES = ['SUBORDINATES', 'SAME_UNIT', 'UNIT_LIST', 'EMPLOYEE_LIST', 'ALL'] as const;
@@ -349,6 +349,7 @@ const KIND_LABELS: Readonly<Record<ProxyKind, string>> = {
   ot: 'làm thêm giờ',
   business_trip: 'công tác',
   correction: 'giải trình công',
+  absence: 'vắng mặt',
 };
 
 /**
@@ -359,7 +360,7 @@ export async function recordOnBehalfCreation(
   db: PoolClient,
   input: {
     tenantId: string;
-    table: 'leave_requests' | 'ot_requests' | 'business_trip_requests' | 'attendance_corrections';
+    table: 'leave_requests' | 'ot_requests' | 'business_trip_requests' | 'attendance_corrections' | 'absence_requests';
     kind: ProxyKind;
     requestId: string;
     employeeId: string;

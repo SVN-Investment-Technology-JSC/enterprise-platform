@@ -3,8 +3,6 @@
 import { useState } from 'react';
 import type {
   HrmEmployeeProfile,
-  HrmSalaryGrade,
-  HrmSalaryGradeStep,
   HrmJobDescriptionItem,
 } from '@enterprise-platform/contracts-hrm';
 import { Popconfirm, formatDate } from '@enterprise-platform/shared-ui';
@@ -397,111 +395,6 @@ export function CatalogRemoval({
   );
 }
 
-export function SalaryStepActions({
-  step,
-  onChanged,
-}: {
-  step: HrmSalaryGradeStep;
-  onChanged: Changed;
-}) {
-  const [action, setAction] = useState<HrmAction | null>(null);
-  const path = `/salary-grades/${step.salaryGradeId}/steps/${step.id}`;
-  const edit = () =>
-    setAction({
-      title: `Cập nhật bậc ${step.stepNo}`,
-      fields: [
-        {
-          key: 'minSalary',
-          label: 'Lương tối thiểu',
-          type: 'number',
-          min: 0,
-          value: step.minSalary,
-        },
-        {
-          key: 'midSalary',
-          label: 'Lương trung vị',
-          type: 'number',
-          min: 0,
-          value: step.midSalary,
-        },
-        {
-          key: 'maxSalary',
-          label: 'Lương tối đa',
-          type: 'number',
-          min: 0,
-          value: step.maxSalary,
-        },
-        {
-          key: 'baseSalary',
-          label: 'Lương cơ bản',
-          type: 'number',
-          min: 0,
-          value: step.baseSalary,
-        },
-        {
-          key: 'effectiveFrom',
-          label: 'Hiệu lực từ',
-          type: 'date',
-          value: step.effectiveFrom,
-        },
-        {
-          key: 'effectiveTo',
-          label: 'Hiệu lực đến',
-          type: 'date',
-          value: step.effectiveTo || '',
-          optional: true,
-        },
-      ],
-      submit: async (values) => {
-        await hrmFetch(path, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            ...values,
-            minSalary: Number(values.minSalary),
-            midSalary: Number(values.midSalary),
-            maxSalary: Number(values.maxSalary),
-            baseSalary: Number(values.baseSalary),
-            effectiveTo: values.effectiveTo || null,
-            expectedUpdatedAt: step.updatedAt,
-          }),
-        });
-        await onChanged();
-      },
-    });
-  return (
-    <div className="flex items-center gap-1">
-      <span className="text-xs">
-        {step.status === 'ACTIVE' ? 'Đang dùng' : 'Đã ngừng'}
-      </span>
-      <Button
-        permission="hrm.salary.manage"
-        size="sm"
-        variant="outline"
-        onClick={edit}
-      >
-        Sửa
-      </Button>
-      <CatalogStatusAction
-        path={path}
-        version={step.updatedAt}
-        active={step.status === 'ACTIVE'}
-        permission="hrm.salary.manage"
-        onChanged={onChanged}
-      />
-      <CatalogRemoval
-        path={path}
-        version={step.updatedAt}
-        label={`bậc ${step.stepNo}`}
-        permission="hrm.salary.manage"
-        onChanged={onChanged}
-      />
-      {action && (
-        <HrmActionDialog action={action} onClose={() => setAction(null)} />
-      )}
-    </div>
-  );
-}
-
 function CatalogStatusAction({
   path,
   version,
@@ -554,38 +447,6 @@ function CatalogStatusAction({
         {active ? 'Ngừng' : 'Kích hoạt'}
       </Button>
     </Popconfirm>
-  );
-}
-
-export function GradeLifecycleActions({
-  grade,
-  onChanged,
-  className,
-}: {
-  grade: HrmSalaryGrade;
-  onChanged: Changed;
-  className?: string;
-}) {
-  return (
-    <span
-      className={className || 'inline-flex items-center gap-1.5'}
-      onClick={(event) => event.stopPropagation()}
-    >
-      <CatalogStatusAction
-        path={`/salary-grades/${grade.id}`}
-        version={grade.updatedAt}
-        active={grade.status === 'ACTIVE'}
-        permission="hrm.salary.manage"
-        onChanged={onChanged}
-      />
-      <CatalogRemoval
-        path={`/salary-grades/${grade.id}`}
-        version={grade.updatedAt}
-        label={grade.code}
-        permission="hrm.salary.manage"
-        onChanged={onChanged}
-      />
-    </span>
   );
 }
 

@@ -13,6 +13,6 @@ describe('seedHrmDirectBindings', () => {
     expect(sql).toContain('NOT EXISTS');
     expect(sql).toContain('sub_type_code IS NULL');
     expect(values).toEqual(['tenant-1', [...HRM_REQUEST_KINDS]]);
-    expect(HRM_REQUEST_KINDS).toHaveLength(7);
+    expect(HRM_REQUEST_KINDS).toHaveLength(8);
   });
 });

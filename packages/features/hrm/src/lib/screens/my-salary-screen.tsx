@@ -9,9 +9,6 @@ import { PageTitle } from '../ui/page-title';
 import { InfoNote } from '../ui/settings-kit';
 import { SortableTable, type SortableColumn } from '../ui/my-leave/sortable-table';
 
-const gradeText = (e: HrmSalaryEntry) =>
-  e.gradeName ? `${e.gradeName}${e.stepNo ? ` · bậc ${e.stepNo}` : ''}` : '----';
-
 const columns: SortableColumn<HrmSalaryEntry>[] = [
   {
     key: 'from',
@@ -41,13 +38,6 @@ const columns: SortableColumn<HrmSalaryEntry>[] = [
     width: 130,
     sortValue: (e) => SALARY_TYPE_LABELS[e.salaryType] ?? e.salaryType,
     render: (e) => SALARY_TYPE_LABELS[e.salaryType] ?? e.salaryType,
-  },
-  {
-    key: 'grade',
-    label: 'Ngạch, bậc',
-    width: 150,
-    sortValue: (e) => gradeText(e),
-    render: (e) => gradeText(e),
   },
   {
     key: 'reason',
@@ -100,7 +90,6 @@ export default function MySalaryScreen() {
               <p className="mt-1 font-mono text-2xl font-bold text-blue-700">{formatMoneyVnd(current.baseSalary)}</p>
               <p className="mt-0.5 text-[13px] text-slate-600">
                 {SALARY_TYPE_LABELS[current.salaryType] ?? current.salaryType} · áp dụng từ {formatDateVn(current.effectiveFrom)}
-                {current.gradeName ? ` · ${gradeText(current)}` : ''}
               </p>
             </>
           ) : (

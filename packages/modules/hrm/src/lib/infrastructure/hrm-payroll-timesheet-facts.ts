@@ -11,7 +11,10 @@ import {
   type PayrollTimesheetDay,
   type PayrollTimesheetTotals,
 } from '../domain/payroll-timesheet-facts.js';
+import { absentDayStatuses } from './hrm-absent-day.js';
+import { lateEarlyAllowedOf } from '../domain/late-early-policy.js';
 import { mapShiftRow, storedDay, type BoardLeaveInput, type BoardShiftDef } from './hrm-timesheet-board.js';
+import { pickPolicyVersion, type ResolvableVersion } from './hrm-time.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -20,6 +23,37 @@ export interface PayrollTimesheetFacts {
   /** Các ngày có dòng bảng công trong kỳ, theo thứ tự ngày. */
   readonly days: readonly PayrollTimesheetDay[];
   readonly totals: PayrollTimesheetTotals;
+}
+
+/**
+ * Hạn mức số lần đi muộn + về sớm mỗi tháng của từng nhân viên, theo chính sách chấm công hiệu lực vào `onDate` (ngày cuối kỳ
+ * công). Nhân viên có chính sách riêng (employeeIds) thì dùng chính sách đó; chính sách xung đột hoặc thiếu = không giới hạn.
+ */
+export async function loadLateEarlyAllowance(
+  db: Db,
+  tenant: string,
+  onDate: string,
+  employeeIds: readonly string[],
+): Promise<Map<string, number | null>> {
+  const result = new Map<string, number | null>();
+  const versions = await db.query(
+    `SELECT v.id, v.config_json, v.version_no, to_char(v.effective_from,'YYYY-MM-DD') AS effective_from, to_char(v.effective_to,'YYYY-MM-DD') AS effective_to, p.code AS policy_code
+       FROM hrm_schema.policy_versions v JOIN hrm_schema.policies p ON p.id=v.policy_id
+      WHERE p.tenant_id=$1 AND p.policy_type='ATTENDANCE' AND p.status='ACTIVE' AND v.status IN ('ACTIVE','SUPERSEDED')
+        AND v.effective_from<=$2::date AND (v.effective_to IS NULL OR v.effective_to>=$2::date)
+      ORDER BY v.effective_from DESC, v.version_no DESC`,
+    [tenant, onDate],
+  );
+  for (const id of employeeIds) {
+    let allowed: number | null = null;
+    try {
+      allowed = lateEarlyAllowedOf(pickPolicyVersion(versions.rows as ResolvableVersion[], 'ATTENDANCE', onDate, id)?.config_json);
+    } catch {
+      allowed = null; // chính sách xung đột: không giới hạn, lỗi chính sách đã báo ở bảng công
+    }
+    result.set(id, allowed);
+  }
+  return result;
 }
 
 /**
@@ -52,6 +86,10 @@ export async function loadPayrollTimesheetFactsBatch(
   const dates = rows.rows.map((r) => r.work_date as string).sort();
   const from = dates[0];
   const to = dates[dates.length - 1];
+  // Hạn mức lần đi muộn + về sớm theo chính sách hiệu lực vào ngày cuối kỳ công.
+  const allowance = await loadLateEarlyAllowance(db, tenant, to, ids);
+  // Ngày vắng cả ca chỉ tính khi nhân sự đã xác nhận; kỳ cũ chưa có dòng xác nhận nào thì tính như trước.
+  const absentStatus = await absentDayStatuses(db, tenant, ids, from, to);
   // Cùng nguồn đơn nghỉ với màn Bảng công (loadBoard), thêm nhóm tính lương của loại nghỉ.
   const leaves = await db.query(
     `SELECT r.id AS request_id, r.employee_id, to_char(d.work_date,'YYYY-MM-DD') AS work_date, d.quantity, d.paid_minutes,
@@ -137,12 +175,36 @@ export async function loadPayrollTimesheetFactsBatch(
       otMinutes: Number(row.ot_minutes || 0),
       weightedOtMinutes: Number(snapshot.weightedOtMinutes || 0),
       leaves: dayLeaves.map((l) => l.fact),
+      ...(board.halfDayAbsent ? { halfDay: board.halfDayAbsent } : {}),
+      ...(board.gapMinutes || board.absentMinutes
+        ? (() => {
+            const status = absentStatus.get(key(employeeId, date));
+            const counted = !status || status === 'CONFIRMED';
+            return {
+              gapMinutes: board.gapMinutes ?? 0,
+              absentMinutes: counted ? (board.absentMinutes ?? 0) : 0,
+              absentDays: counted ? (board.absentDays ?? 0) : 0,
+            };
+          })()
+        : {}),
+      ...(board.absence
+        ? {
+            absence: {
+              paidMinutes: board.absence.paidMinutes,
+              unpaidMinutes: board.absence.unpaidMinutes,
+            },
+          }
+        : {}),
     });
     daysByEmployee.set(employeeId, list);
   }
   for (const id of ids) {
     const days = daysByEmployee.get(id) ?? [];
-    result.set(id, { employeeId: id, days, totals: summarizePayrollTimesheet(days) });
+    result.set(id, {
+      employeeId: id,
+      days,
+      totals: summarizePayrollTimesheet(days, { lateEarlyAllowedPerPeriod: allowance.get(id) ?? null }),
+    });
   }
   return result;
 }

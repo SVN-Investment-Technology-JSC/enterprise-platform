@@ -13,7 +13,7 @@ import { toast } from '../ui/toast';
 import { useCloseGuard } from '../ui/use-close-guard';
 
 export type ProxyScopeType = 'SUBORDINATES' | 'SAME_UNIT' | 'UNIT_LIST' | 'EMPLOYEE_LIST' | 'ALL';
-export type ProxyRuleKind = 'leave' | 'ot' | 'business_trip' | 'correction';
+export type ProxyRuleKind = 'leave' | 'ot' | 'business_trip' | 'correction' | 'absence';
 
 export interface ProxyRuleView {
   id: string;
@@ -35,7 +35,7 @@ interface UnitOption {
   name: string;
 }
 
-export const KIND_LABEL: Record<ProxyRuleKind, string> = { leave: 'Nghỉ phép', ot: 'Tăng ca', business_trip: 'Công tác', correction: 'Giải trình công' };
+export const KIND_LABEL: Record<ProxyRuleKind, string> = { leave: 'Nghỉ phép', ot: 'Tăng ca', business_trip: 'Công tác', correction: 'Giải trình công', absence: 'Vắng mặt' };
 export const SCOPE_LABEL: Record<ProxyScopeType, string> = {
   SUBORDINATES: 'Cấp dưới theo sơ đồ tổ chức',
   SAME_UNIT: 'Cùng đơn vị với người tạo hộ',
@@ -59,7 +59,7 @@ const emptyDraft = (): Draft => ({
   id: null,
   name: '',
   granteeEmployeeId: '',
-  requestKinds: ['leave', 'ot', 'business_trip', 'correction'],
+  requestKinds: ['leave', 'ot', 'business_trip', 'correction', 'absence'],
   scopeType: 'SUBORDINATES',
   unitIds: [],
   employeeIds: [],

@@ -11,6 +11,7 @@ import {
   Inbox,
   Umbrella,
   UserCog,
+  UserX,
   Wallet,
   XCircle,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ const VISUALS: Record<string, KindVisual> = {
   OT: { icon: Clock3, circle: 'bg-violet-100 text-violet-600', active: 'border-violet-300 bg-violet-50' },
   BUSINESS_TRIP: { icon: Briefcase, circle: 'bg-emerald-100 text-emerald-600', active: 'border-emerald-300 bg-emerald-50' },
   ATTENDANCE: { icon: Code, circle: 'bg-blue-100 text-blue-600', active: 'border-blue-300 bg-blue-50' },
+  ABSENCE: { icon: UserX, circle: 'bg-rose-100 text-rose-600', active: 'border-rose-300 bg-rose-50' },
   SHIFT_CHANGE: { icon: ArrowLeftRight, circle: 'bg-teal-100 text-teal-600', active: 'border-teal-300 bg-teal-50' },
   ADVANCE: { icon: Wallet, circle: 'bg-amber-100 text-amber-600', active: 'border-amber-300 bg-amber-50' },
   PROFILE: { icon: UserCog, circle: 'bg-slate-200 text-slate-600', active: 'border-slate-300 bg-slate-100' },

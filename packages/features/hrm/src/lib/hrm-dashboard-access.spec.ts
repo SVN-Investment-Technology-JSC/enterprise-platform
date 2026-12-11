@@ -38,6 +38,7 @@ describe('dashboardPlan', () => {
       'OT',
       'BUSINESS_TRIP',
       'ATTENDANCE',
+      'ABSENCE',
       'CUSTOM',
     ]);
     expect(plan.endpoints).toEqual([
@@ -46,6 +47,7 @@ describe('dashboardPlan', () => {
       '/ot-requests?forApproval=1',
       '/business-trip-requests?forApproval=1',
       '/attendance-corrections?forApproval=1',
+      '/absence-requests?forApproval=1',
       '/custom-requests?forApproval=1',
     ]);
   });
@@ -62,6 +64,7 @@ describe('dashboardPlan', () => {
         'OT',
         'BUSINESS_TRIP',
         'ATTENDANCE',
+        'ABSENCE',
         'CUSTOM',
       ]);
     }

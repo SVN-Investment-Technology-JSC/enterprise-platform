@@ -283,9 +283,9 @@ const PAGES: readonly PageItem[] = [
     label: 'Thiết lập lương',
     href: '/payroll?view=setup',
     group: 'Trang',
-    keywords: 'Ngạch bậc, công tác phí, hệ số tăng ca, công thức lương',
+    keywords: 'Công tác phí, hệ số tăng ca, công thức lương',
     icon: TrendingUp,
-    permissions: ['hrm.payroll.configure', 'hrm.salary.manage'],
+    permissions: ['hrm.payroll.configure'],
   },
 
   // Cấu hình & Hệ thống

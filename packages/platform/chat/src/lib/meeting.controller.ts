@@ -1,7 +1,7 @@
 import { TenantCoreAccess, TenantLimitGate } from '@enterprise-platform/platform-identity';
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Optional, Param, Patch, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Inject, NotFoundException, Optional, Param, Patch, Post, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
-import { MeetingService } from './meeting.service.js';
+import { MEETING_NOT_FOUND_MESSAGE, MeetingService } from './meeting.service.js';
 
 /**
  * Họp bằng link (docs/meeting-link-api.md). Mọi người dùng doanh nghiệp đều dùng được, không cần quyền phân hệ nào; ghi (tạo, thu hồi) cần mã CSRF.
@@ -45,12 +45,16 @@ export class MeetingController {
     return this.meetings.revoke(await this.writer(request), id);
   }
 
-  /** Bật/tắt cho khách vào họp (chỉ người tạo). Bật cần `feature.meeting_link` như khi tạo. */
+  /**
+   * Bật/tắt cho khách vào họp (chỉ người tạo). BẬT cần `feature.meeting_link` như khi tạo; TẮT luôn được phép để người tạo thu lại quyền
+   * vào của khách kể cả khi gói đã mất tính năng này.
+   */
   @Patch('v1/meetings/:id')
   @Header('Cache-Control', 'no-store')
   async update(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const principal = await this.writer(request);
-    await this.limits?.assertFeature(principal.tenantId, 'feature.meeting_link');
+    const enabling = typeof body === 'object' && body !== null && (body as Record<string, unknown>)['allowGuests'] === true;
+    if (enabling) await this.limits?.assertFeature(principal.tenantId, 'feature.meeting_link');
     return this.meetings.update(principal, id, body);
   }
 
@@ -63,6 +67,13 @@ export class MeetingController {
   async guest(@Req() request: Request, @Param('tenantId') tenantId: string, @Param('code') code: string) {
     const expected = process.env['INTERNAL_SERVICE_TOKEN'];
     if (!expected || request.headers['x-service-token'] !== expected) throw new UnauthorizedException('Service identity không hợp lệ.');
+    // Gói đã mất `feature.meeting_link` thì link khách cũ cũng không vào được nữa (404 chung như mọi lý do khác).
+    try {
+      await this.limits?.assertFeature(tenantId, 'feature.meeting_link');
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+      throw error;
+    }
     return this.meetings.guestLookup(tenantId, code);
   }
 

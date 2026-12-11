@@ -44,5 +44,11 @@ export function approvalDetail(
   if (kind === 'business_trip' && row.from_date && row.to_date)
     return dayRangeText(row.from_date, row.to_date, row.days_count);
   if (kind === 'correction' && row.request_date) return dayText(row.request_date);
+  if (kind === 'absence' && row.work_date && row.from_at && row.to_at) {
+    const time = (value: unknown) =>
+      new Date(value as string).toLocaleTimeString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
+    const total = minutesText(Number(row.duration_minutes) || 0);
+    return `${dayText(row.work_date)}, ${time(row.from_at)}–${time(row.to_at)}${total ? ` (${total})` : ''}`;
+  }
   return undefined;
 }

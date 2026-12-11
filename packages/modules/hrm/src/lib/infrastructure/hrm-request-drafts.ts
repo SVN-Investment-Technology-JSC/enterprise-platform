@@ -50,6 +50,7 @@ const REASON_DESCRIPTION_KINDS: readonly string[] = [
   'business_trip',
   'shift_change',
   'correction',
+  'absence',
   'custom',
 ];
 

@@ -2,6 +2,7 @@
  * Hàm thuần cho danh sách "Đơn từ cần xử lý" dạng thẻ: tóm tắt một dòng của từng loại đơn, nhãn trạng thái, số đơn theo
  * loại (chip lọc nhanh), sắp xếp và các chip bộ lọc đang bật.
  */
+import { absenceRangeLength, absenceTreatmentLabel } from '../../absence-model';
 import { formatRequestPeriod } from '../../request-time-format';
 import { leaveGroupSummary } from '../../leave-group-view';
 import { otRequestView } from '../../ot-request-view';
@@ -108,6 +109,14 @@ export function rowSummary(r: Row, now: Date = new Date()): RowSummary {
       more: '',
       quantity: Number.isFinite(days) && days > 0 ? `${numberText(days)} ngày` : '',
       extra: typeof r.destination === 'string' ? r.destination.trim() : '',
+    };
+  } else if (kind === 'ABSENCE') {
+    const minutes = Number(r.durationMinutes);
+    parts = {
+      when: compactPeriodText(formatRequestPeriod(r), now),
+      more: '',
+      quantity: Number.isFinite(minutes) && minutes > 0 ? absenceRangeLength(minutes) : '',
+      extra: absenceTreatmentLabel({ paid: r.paid === true, countsAsWork: r.countsAsWork === true }),
     };
   } else if (kind === 'ADVANCE') {
     const amount = Number(r.requestedAmount);
