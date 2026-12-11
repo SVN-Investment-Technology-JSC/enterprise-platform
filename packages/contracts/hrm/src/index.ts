@@ -12,5 +12,6 @@ export * from './lib/contracts-hrm-secondment.js';
 export * from './lib/contracts-hrm-post-approval-edit.js';
 export * from './lib/contracts-hrm-salary.js';
 export * from './lib/contracts-hrm-pay-policy.js';
+export * from './lib/pay-formula.js';
 export * from './lib/contracts-hrm-payroll-review.js';
 export * from './lib/contracts-hrm-payroll-inputs.js';

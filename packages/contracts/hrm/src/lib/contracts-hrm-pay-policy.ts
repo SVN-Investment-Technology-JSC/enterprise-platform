@@ -7,6 +7,8 @@
  * Mức trên chỉ ghi đè khoản nó khai; khai `NONE` ("Không áp dụng") để bỏ một khoản.
  */
 
+import { describePayFormula } from './pay-formula.js';
+
 export const HRM_PAY_ITEM_CATEGORIES = ['EARNING', 'ALLOWANCE', 'OVERTIME', 'INSURANCE', 'TAX', 'DEDUCTION'] as const;
 export type HrmPayItemCategory = (typeof HRM_PAY_ITEM_CATEGORIES)[number];
 
@@ -33,6 +35,7 @@ export const HRM_PAY_POLICY_METHODS = [
   'ACTUAL_INPUT',
   'OT_PAY',
   'ATTENDANCE_PENALTY',
+  'FORMULA',
   'INSURANCE',
   'PIT_PROGRESSIVE',
   'NONE',
@@ -59,6 +62,7 @@ export const HRM_PAY_POLICY_METHOD_LABELS: Readonly<Record<HrmPayPolicyMethod, s
   ACTUAL_INPUT: 'Nhập số tiền thực tế',
   OT_PAY: 'Tăng ca theo hệ số đã duyệt',
   ATTENDANCE_PENALTY: 'Trừ theo chấm công (trễ / sớm vượt hạn mức, vắng không phép)',
+  FORMULA: 'Công thức tự nhập (từ biến chấm công, lương)',
   INSURANCE: 'Bảo hiểm bắt buộc (khấu trừ)',
   PIT_PROGRESSIVE: 'Thuế TNCN lũy tiến',
   NONE: 'Không áp dụng',
@@ -138,6 +142,10 @@ export interface HrmPayParamsActualInput {
   /** true: thiếu số nhập của kỳ thì báo lỗi; false: thiếu thì tính 0. */
   readonly required: boolean;
 }
+export interface HrmPayParamsFormula {
+  /** Biểu thức dùng biến của bảng công, lương hoặc mã khoản lương khác; xem `HRM_PAY_FORMULA_VARIABLES`. Tính một lần cho cả kỳ. */
+  readonly expression: string;
+}
 export interface HrmPayParamsOtPay {
   /** FROM_SALARY: đơn giá giờ = lương hồ sơ / giờ chuẩn kỳ. FIXED: nhập đơn giá giờ. */
   readonly hourly: 'FROM_SALARY' | 'FIXED';
@@ -170,6 +178,7 @@ export type HrmPayPolicyParams =
   | HrmPayParamsAttendanceRule
   | HrmPayParamsKpi
   | HrmPayParamsActualInput
+  | HrmPayParamsFormula
   | HrmPayParamsOtPay
   | HrmPayParamsInsurance
   | HrmPayParamsPit
@@ -456,6 +465,8 @@ const MONTHLY_NOTE = 'tính một lần cho cả kỳ theo dòng hiệu lực ng
 export function explainHrmPayPolicyLine(
   line: Pick<HrmPayPolicyLine, 'method' | 'params'>,
   itemName?: (payItemId: string) => string | undefined,
+  /** Tên khoản theo mã khoản (công thức tự nhập gọi khoản khác bằng mã). */
+  itemNameByCode?: (code: string) => string | undefined,
 ): string {
   const p = (line.params ?? {}) as Record<string, unknown>;
   const worked = 'công hưởng lương / công chuẩn';
@@ -499,6 +510,8 @@ export function explainHrmPayPolicyLine(
       const basis = HRM_ATTENDANCE_PENALTY_BASIS_LABELS[p['basis'] as HrmAttendancePenaltyBasis] ?? '…';
       return `${vnd(p['amount'])} ${basis}; ${MONTHLY_NOTE}`;
     }
+    case 'FORMULA':
+      return `${present(p['expression']) ? describePayFormula(String(p['expression']), itemNameByCode) : 'Chưa nhập công thức'}; ${MONTHLY_NOTE}`;
     case 'INSURANCE': {
       const base = p['base'] === 'FIXED' ? vnd(p['baseAmount']) : 'mức lương hồ sơ';
       const cap = present(p['cap']) ? ` (mức đóng tối đa ${vnd(p['cap'])})` : '';

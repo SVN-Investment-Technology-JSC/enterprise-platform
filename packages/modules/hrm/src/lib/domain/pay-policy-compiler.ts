@@ -422,6 +422,28 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
       sources: sourcesOf(item.id),
     });
   }
+  // Công thức tự nhập: biến chấm công, lương của cả kỳ hoặc khoản lương khác (gọi bằng mã). Khoản được gọi mà nhân viên này không
+  // có dòng nào (hoặc bị "Không áp dụng") coi như 0 để công thức không lỗi vì khác chính sách.
+  const lineCodes = new Set(itemOrder.map((item) => item.code));
+  const allItemCodes = new Set(input.items.map((item) => item.code));
+  for (const item of itemOrder.filter((i) => isMonthly(i.id) && lastLine(i.id).method === 'FORMULA')) {
+    const expression = String((lastLine(item.id).params as Record<string, unknown>)['expression'] ?? '');
+    const formula = expression.replace(/[A-Z][A-Z0-9_]*/g, (name, offset: number) => {
+      if (expression.slice(offset + name.length).trimStart().startsWith('(')) return name;
+      if (allItemCodes.has(name) && !lineCodes.has(name)) return '0';
+      return ref(name);
+    });
+    components.push({
+      code: item.code,
+      type: payItemComponentType(item.category),
+      name: item.name,
+      formula,
+      role: 'LINE',
+      payItemId: item.id,
+      explanation: explainPayLine(lastLine(item.id), items),
+      sources: sourcesOf(item.id),
+    });
+  }
   const pitItems = itemOrder.filter((item) => isMonthly(item.id) && lastLine(item.id).method === 'PIT_PROGRESSIVE');
   if (pitItems.length > 1) throw new Error('Chỉ được có một khoản thuế TNCN lũy tiến trong kỳ');
   let taxableIncomeCode: string | null = null;

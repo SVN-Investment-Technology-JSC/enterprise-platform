@@ -68,6 +68,14 @@ describe('pay-policy-form', () => {
     });
   });
 
+  it('công thức: chuẩn hoá khoảng trắng khi gửi, báo thiếu khi chưa nhập, diễn giải đọc được', () => {
+    const item = { id: 'i1', code: 'PC_A', name: 'Phụ cấp A' };
+    const draft = { key: 'k', payItemId: 'i1', method: 'FORMULA' as const, params: { expression: '  BASE_SALARY  * 5 / 100 ' } };
+    expect(lineToPayload(draft)).toEqual({ payItemId: 'i1', method: 'FORMULA', params: { expression: 'BASE_SALARY * 5 / 100' } });
+    expect(explainDraft({ ...draft, params: { expression: 'PC_A * 2' } }, [item])).toContain('[Phụ cấp A] × 2');
+    expect(draftErrors([{ ...draft, params: { expression: ' ' } }], [item])).toEqual(['Khoản "Phụ cấp A": nhập công thức']);
+  });
+
   it('dòng đã lưu → nháp → payload giữ nguyên', () => {
     const line = { payItemId: 'lunch', method: 'FIXED_MONTHLY' as const, params: { amount: 500000, prorate: 'WORKED' } };
     expect(lineToPayload(draftFromLine(line))).toEqual(line);

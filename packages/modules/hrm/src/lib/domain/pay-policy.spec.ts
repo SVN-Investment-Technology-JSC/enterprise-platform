@@ -41,6 +41,24 @@ const ITEMS = new Map(
 const validate = (lines: unknown) => validatePayPolicyLines(lines, ITEMS);
 const one = (payItemId: string, method: string, params: Record<string, unknown> = {}) => validate([{ payItemId, method, params }])[0];
 
+describe('FORMULA: kiểm tra thông số', () => {
+  const items = new Map([
+    ['a', { id: 'a', code: 'ALLOW_A', name: 'Phụ cấp A', category: 'ALLOWANCE' as const, taxable: true, insurable: false }],
+    ['b', { id: 'b', code: 'DEDUCT_B', name: 'Trừ B', category: 'DEDUCTION' as const, taxable: false, insurable: false }],
+  ]);
+  const check = (expression: unknown) => validatePayPolicyLines([{ payItemId: 'b', method: 'FORMULA', params: { expression } }], items);
+  it('chuẩn hoá khoảng trắng và nhận biến hệ thống, mã khoản khác', () => {
+    expect(check('  BASE_SALARY   *  5 /100 + ALLOW_A  ')[0].params).toEqual({ expression: 'BASE_SALARY * 5 /100 + ALLOW_A' });
+  });
+  it('từ chối công thức rỗng, biến lạ, cú pháp sai, tự gọi chính khoản và công thức quá dài', () => {
+    expect(() => check('')).toThrow(/nhập công thức/);
+    expect(() => check('LUONG_LA * 2')).toThrow(/chưa có biến "LUONG_LA"/);
+    expect(() => check('BASE_SALARY +')).toThrow();
+    expect(() => check('DEDUCT_B + 1')).toThrow(/tự gọi chính khoản/);
+    expect(() => check(`BASE_SALARY${' + 1'.repeat(200)}`)).toThrow(/tối đa/);
+  });
+});
+
 describe('validatePayPolicyLines', () => {
   it('chuẩn hoá thông số từng cách tính và bỏ khoá lạ', () => {
     expect(one('base', 'SALARY_PROFILE', { prorate: 'NONE', foo: 1 }).params).toEqual({ prorate: 'NONE' });
@@ -83,7 +101,7 @@ describe('validatePayPolicyLines', () => {
 
   it.each([
     [[{ payItemId: 'x', method: 'KPI' }], 'Dòng 1: chọn khoản lương'],
-    [[{ payItemId: 'lunch', method: 'FORMULA' }], 'chọn cách tính'],
+    [[{ payItemId: 'lunch', method: 'CUSTOM' }], 'chọn cách tính'],
     [[{ payItemId: 'lunch', method: 'PER_WORKDAY', params: { amount: -1 } }], 'Khoản "Phụ cấp ăn trưa": Số tiền phải là số tiền không âm'],
     [[{ payItemId: 'lunch', method: 'PER_WORKDAY', params: { amount: 1.234 } }], 'tối đa 2 chữ số thập phân'],
     [[{ payItemId: 'lunch', method: 'PER_HOUR', params: { amount: 1, basis: 'X' } }], 'Loại giờ không hợp lệ'],

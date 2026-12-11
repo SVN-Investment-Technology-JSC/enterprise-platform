@@ -55,6 +55,7 @@ const UNIT: Record<string, string> = {
   KPI: 'x KPI',
   ATTENDANCE_RULE: 'có điều kiện',
   ACTUAL_INPUT: 'nhập mỗi kỳ',
+  FORMULA: 'công thức',
 };
 /** Hậu tố giải thích số của ô phụ cấp ("/công"); rỗng khi là số cố định theo tháng. */
 export function allowanceUnit(a: HrmSalaryTableAllowance | undefined): string {

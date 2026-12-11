@@ -223,6 +223,23 @@ describe('compilePayPolicy: từng cách tính', () => {
     expect(none.amount('UNION_FEE')).toBe(0);
   });
 
+  it('FORMULA: tính một lần cho cả kỳ từ biến chấm công, lương và khoản lương khác; khoản không áp dụng coi như 0', () => {
+    const base = [line('i-base', 'FIXED_MONTHLY', { amount: 10_000_000, prorate: 'NONE' })];
+    const formula = (expression: string) => line('i-union', 'FORMULA', { expression });
+    // Lương hồ sơ chia công chuẩn × công hưởng lương, trừ 50.000 mỗi lần trễ / sớm vượt hạn mức.
+    const r = run(
+      [{ lines: [...base, formula('MAX(0, BASE_SALARY / STANDARD_WORKDAYS * WORKDAY_UNITS - 50000 * LATE_EARLY_EXCESS_TIMES)')] }],
+      { STANDARD_WORKDAYS: 22, LATE_EARLY_EXCESS_TIMES: 3 },
+    );
+    expect(r.amount('UNION_FEE')).toBe(10_000_000 - 150_000);
+    // Gọi khoản khác bằng mã: nhân viên có khoản thì lấy số của khoản, không có thì 0.
+    const called = run([{ lines: [...base, formula('BASE_PAY * 5 / 100')] }]);
+    expect(called.amount('UNION_FEE')).toBe(500_000);
+    const missing = run([{ lines: [...base, formula('LUNCH * 5 / 100 + 7')] }]);
+    expect(missing.amount('UNION_FEE')).toBe(7);
+    expect(called.compiled.components.find((c) => c.code === 'UNION_FEE')?.explanation).toContain('[BASE_PAY]');
+  });
+
   it('OT_PAY: đơn giá từ lương hồ sơ hoặc cố định, nhân phần OT được tính lương khi có trần nghỉ bù', () => {
     const fromSalary = run(
       [{ lines: [line('i-ot', 'OT_PAY', { hourly: 'FROM_SALARY' })], facts: { weightedOtMinutes: 1056 } }],

@@ -23,6 +23,7 @@ import {
 } from '../../pay-policy-form';
 import { Button } from '../button';
 import { Input } from '../input';
+import { PayFormulaEditor } from './pay-formula-editor';
 import { SettingsSwitch } from '../settings-kit';
 
 const NEW_ITEM = '__new__';
@@ -299,12 +300,13 @@ export function PayLinesEditor({
               />
             </div>
             <div className="space-y-2">
-              {fields.length === 0 ? (
+              {fields.length === 0 || fields.every((field) => field.kind === 'formula') ? (
                 <span className="flex h-9 items-center text-[13px] text-slate-400">
-                  {line.method === 'NONE' ? 'Bỏ khoản này cho đối tượng được áp dụng' : 'Không cần thông số'}
+                  {line.method === 'NONE' ? 'Bỏ khoản này cho đối tượng được áp dụng' : line.method === 'FORMULA' ? 'Nhập công thức bên dưới' : 'Không cần thông số'}
                 </span>
               ) : null}
               {fields
+                .filter((field) => field.kind !== 'formula')
                 .filter((field) => !field.when || line.params[field.when.key] === field.when.value)
                 .map((field) => (
                   <label key={field.key} className="block space-y-1 text-[12px] font-semibold text-slate-600">
@@ -339,6 +341,17 @@ export function PayLinesEditor({
                 </button>
               ) : null}
             </div>
+            {line.method === 'FORMULA' ? (
+              <div className="@3xl:col-span-full">
+                <PayFormulaEditor
+                  value={typeof line.params['expression'] === 'string' ? line.params['expression'] : ''}
+                  items={items}
+                  selfItemId={line.payItemId}
+                  disabled={readOnly}
+                  onChange={(expression) => update(line.key, { params: { ...line.params, expression } })}
+                />
+              </div>
+            ) : null}
           </div>
         );
       })}
