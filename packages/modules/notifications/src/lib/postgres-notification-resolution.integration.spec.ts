@@ -117,6 +117,7 @@ integration('Đóng thông báo cần xử lý khi việc đã xong (PostgreSQL)
         entityId: group.entityId,
         ...(group.kinds ? { kinds: group.kinds } : {}),
         ...(group.keepCurrentEvent ? { exceptEventId: event.id } : {}),
+        ...(group.userIds ? { userIds: group.userIds } : {}),
         notAfter: event.occurredAt,
       });
       removed += result.removed;
@@ -192,6 +193,21 @@ integration('Đóng thông báo cần xử lý khi việc đã xong (PostgreSQL)
     const before = await store.summary(users.binh);
     await expect(close(approved)).resolves.toEqual({ removed: 0 });
     expect(await store.summary(users.binh)).toEqual(before);
+  });
+
+  it('đơn cần tất cả cùng duyệt: người duyệt phần mình chỉ mất thông báo của chính mình, người còn lại vẫn giữ', async () => {
+    const requestId = randomUUID();
+    await deliver(approvalRequested(requestId));
+    const anBefore = await unreadOf(users.an);
+    const binhBefore = await unreadOf(users.binh);
+    await expect(close(envelope('hrm.approval.part-done', { requestId, userIds: [users.an] }))).resolves.toEqual({ removed: 1 });
+    expect(await unreadOf(users.an)).toBe(anBefore - 1);
+    expect(await unreadOf(users.binh)).toBe(binhBefore);
+    const left = await pool.query(`SELECT user_id FROM notification_schema.notifications WHERE source_id LIKE $1 ORDER BY user_id`, [`${requestId}:%`]);
+    expect(left.rows.map((row) => row.user_id)).not.toContain(users.an);
+    expect(left.rows.map((row) => row.user_id)).toContain(users.binh);
+    // Đơn xong sau đó: thông báo còn lại của người khác cũng biến mất.
+    await expect(close(statusChanged(requestId, 'APPROVED'))).resolves.toEqual({ removed: left.rowCount });
   });
 
   it('đơn từ chối hoặc huỷ cũng đóng thông báo; đơn chỉ đổi sang trạng thái chưa xong thì không', async () => {

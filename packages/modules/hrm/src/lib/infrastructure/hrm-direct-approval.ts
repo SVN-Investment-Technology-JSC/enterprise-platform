@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import type { Pool } from 'pg';
 import {
@@ -11,8 +11,9 @@ import {
   type DirectBinding,
   type Queryable,
 } from './hrm-approval-policy.js';
-import { actingManagerOf, HRM_REQUEST_DATE_SQL, loadOrgFacts, managerUserIdsOf, type OrgFacts } from './hrm-chief-fallback.js';
+import { HRM_REQUEST_DATE_SQL, loadOrgFacts, managerUserIdsOf, type OrgFacts } from './hrm-chief-fallback.js';
 import { directApprovalSchemaReady } from './hrm-direct-approval-schema.js';
+import { notifyApprovalPartDone } from './hrm-approval-notification.js';
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { hrmTransaction } from './hrm-transaction.js';
 import { appliedRangeFilter, type AppliedRange } from './hrm-applied-range.js';
@@ -37,6 +38,8 @@ const PENDING = ['PENDING', 'PEER_CONFIRMED'];
 
 /** Mã lỗi 409 khi người đã duyệt phần của mình bấm duyệt lại (đơn còn chờ người khác). Mobile hiện đúng `message`. */
 export const ALREADY_APPROVED_BY_ME = 'HRM_ALREADY_APPROVED_BY_ME';
+/** Người không giữ suất duyệt nào của đơn "tất cả cùng duyệt" (vd cấp trên của quản lý trực tiếp) bấm duyệt. */
+export const NOT_A_DIRECT_APPROVER = 'HRM_NOT_A_DIRECT_APPROVER';
 /** Mã lỗi 409 khi rút lại duyệt mà người gọi không có lượt duyệt nào đang hiệu lực trên đơn. */
 export const NO_MY_APPROVAL_TO_WITHDRAW = 'HRM_NO_MY_APPROVAL_TO_WITHDRAW';
 
@@ -108,18 +111,14 @@ export async function actorDirectSlots(
   facts: OrgFacts,
   employeeId: string,
   actorUserId: string,
-  isManagerByScope: () => Promise<boolean>,
   onDate?: string,
 ): Promise<DirectSlotKey[]> {
   const slots: DirectSlotKey[] = [];
   if (binding.source === 'POSITION') {
     if (binding.approverPositionId && (await actorHoldsPosition(db, actorUserId, binding.approverPositionId)))
       slots.push('PRIMARY');
-  } else if (
-    managerUserIdsOf(facts, employeeId, onDate).includes(actorUserId) ||
-    // Lệnh điều động đang hiệu lực vào ngày của đơn: chuỗi quản lý cũ không duyệt thay QLTT.
-    (!actingManagerOf(facts, employeeId, onDate) && (await isManagerByScope()))
-  ) {
+  } else if (managerUserIdsOf(facts, employeeId, onDate).includes(actorUserId)) {
+    // Suất quản lý trực tiếp chỉ của đúng quản lý trực tiếp (hoặc QLTT theo lệnh điều động); cấp trên không duyệt thay suất này.
     slots.push('PRIMARY');
   }
   if (binding.fallbackPositionId && (await actorHoldsPosition(db, actorUserId, binding.fallbackPositionId)))
@@ -190,16 +189,25 @@ export async function recordDirectApproval(
       facts,
       state.employee_id,
       actorUserId,
-      () => input.isManagerByScope(state.employee_user_id),
       state.request_date ?? undefined,
     );
     let target = mine.filter((slot) => !before.has(slot));
     let override = false;
     if (!target.length) {
       if (slots.every((slot) => before.has(slot))) return { status: 'complete' } as const;
-      if (!mine.length || input.approveAll) {
+      if (input.approveAll) {
         target = slots.filter((slot) => !before.has(slot));
         override = true;
+      } else if (!mine.length) {
+        // Không giữ suất nào (vd cấp trên của quản lý trực tiếp): không được duyệt thay, chỉ người duyệt toàn công ty mới duyệt thay.
+        const waiting = slots
+          .filter((slot) => !before.has(slot))
+          .map((slot) => directSlotLabel(facts, binding, slot, state.employee_id, state.request_date ?? undefined));
+        throw new ForbiddenException({
+          code: NOT_A_DIRECT_APPROVER,
+          message: `Đơn này cần ${waiting.join(', ')} duyệt; bạn không thuộc người duyệt của đơn.`,
+          waitingFor: waiting,
+        });
       } else {
         const waiting = slots
           .filter((slot) => !before.has(slot))
@@ -233,6 +241,8 @@ export async function recordDirectApproval(
     // Chỉ hoàn tác được những suất do lần này ghi thật sự (ON CONFLICT DO NOTHING có thể không ghi vì người khác vừa ghi).
     const written: DirectApprovalWritten = { version: state.version, slots: target.filter((slot) => !before.has(slot)) };
     if (!waiting.length) return { status: 'complete', written } as const;
+    // Đã duyệt phần mình, đơn còn chờ người khác: xoá thông báo "cần phê duyệt" của riêng người này.
+    if (written.slots.length) await notifyApprovalPartDone(db, { tenantId, requestId, requestKind: kind, userId: actorUserId });
     return {
       status: 'partial',
       written,

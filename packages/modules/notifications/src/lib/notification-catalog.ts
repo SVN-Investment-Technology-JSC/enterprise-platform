@@ -273,6 +273,7 @@ const PROCEDURE_INSTANCE_ENTITY = 'procedure_instance';
 const HRM_REQUEST_ENTITY = 'hrm_request';
 const WORK_ITEM_ENTITY = 'workspace_work_item';
 const TASK_ENTITY = 'workspace_task';
+const FINANCE_VOUCHER_ENTITY = 'finance_voucher';
 
 /**
  * Việc giao lẻ: loại thông báo (đuôi `workspace.standalone-task.<loại>`) nào là việc người nhận phải làm. Các loại còn lại
@@ -1521,6 +1522,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceType: 'finance_approval',
       // Phiếu bị từ chối rồi gửi lại phải báo lại; khoá chỉ theo voucherId sẽ bị ràng buộc duy nhất nuốt mất.
       sourceId: `${id(payload, 'voucherId')}:${event.id}`,
+      data: pendingAction(FINANCE_VOUCHER_ENTITY, id(payload, 'voucherId'), 'approval', event.id),
     }),
   }),
   // Kết quả xử lý phiếu (duyệt, từ chối, huỷ, đảo sổ) báo cho người lập; không báo chính người vừa thao tác.
@@ -2249,6 +2251,19 @@ function resolveEntity(
   return entityId ? [{ entity, entityId, ...options }] : [];
 }
 
+/** Như `resolveEntity` nhưng chỉ cho những người trong `payload.userIds` (đã làm xong phần mình). */
+function resolveEntityFor(
+  payload: Payload,
+  entity: string,
+  key: string,
+  options?: Pick<NotificationResolution, 'kinds'>,
+): readonly NotificationResolution[] {
+  const raw = payload['userIds'];
+  const userIds = Array.isArray(raw) ? raw.filter((value): value is string => typeof value === 'string' && value.trim() !== '') : [];
+  if (userIds.length === 0) return [];
+  return resolveEntity(payload, entity, key, options).map((group) => ({ ...group, userIds }));
+}
+
 /**
  * Việc xong thì thông báo "cần xử lý" của nó biến khỏi chuông của MỌI người nhận. Người dùng có thể xử lý đơn, hồ sơ, công việc
  * mà không mở thông báo (mở thẳng trang, người duyệt khác xử lý thay), nên thông báo cũ để lại sẽ gây nhầm và trùng. Chỉ xoá
@@ -2264,6 +2279,27 @@ export const DEFAULT_NOTIFICATION_RESOLUTIONS: readonly NotificationResolutionRu
     module: 'hrm',
     when: (payload) => HRM_REQUEST_CLOSED.has(text(payload, 'status', '')),
     resolutions: (payload) => resolveEntity(payload, HRM_REQUEST_ENTITY, 'requestId'),
+  },
+  {
+    // Đơn cần tất cả cùng duyệt: người này đã duyệt phần mình, đơn còn chờ người khác. Chỉ xoá thông báo của chính họ.
+    eventType: 'hrm.approval.part-done',
+    version: 1,
+    module: 'hrm',
+    resolutions: (payload) => resolveEntityFor(payload, HRM_REQUEST_ENTITY, 'requestId', { kinds: ['approval'] }),
+  },
+  {
+    // Phiếu thu, chi, chuyển tiền đã được xử lý (duyệt, từ chối, huỷ, đảo sổ): người duyệt khác không còn phiếu để duyệt.
+    eventType: 'finance.voucher.status-changed',
+    version: 1,
+    module: 'finance',
+    resolutions: (payload) => resolveEntity(payload, FINANCE_VOUCHER_ENTITY, 'voucherId', { kinds: ['approval'] }),
+  },
+  {
+    // Bước quy trình cần nhiều người: người này đã duyệt / xác nhận phần mình, bước còn chờ người khác. Chỉ xoá của chính họ.
+    eventType: 'procedure.step.acted',
+    version: 1,
+    module: 'procedure',
+    resolutions: (payload) => resolveEntityFor(payload, PROCEDURE_INSTANCE_ENTITY, 'instanceId', { kinds: ['assignment', 'sla'] }),
   },
   {
     // Hồ sơ kết thúc (hoàn tất, từ chối, huỷ, xoá, huỷ hiệu lực): mọi thông báo đến lượt, đầu việc, nhắc hạn của hồ sơ.

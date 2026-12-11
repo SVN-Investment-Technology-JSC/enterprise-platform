@@ -717,6 +717,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0107-hrm-absent-day-confirmations',
       path: 'tenant/hrm/0107-hrm-absent-day-confirmations.sql',
     },
+    {
+      version: '0108-hrm-notification-pending-backfill',
+      path: 'tenant/hrm/0108-hrm-notification-pending-backfill.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

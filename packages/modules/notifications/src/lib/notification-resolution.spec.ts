@@ -201,6 +201,49 @@ describe('luật đóng thông báo cần xử lý khi việc xong', () => {
     });
   });
 
+  describe('xong phần của mình (việc còn chờ người khác)', () => {
+    it('đơn cần tất cả cùng duyệt: chỉ xoá thông báo cần duyệt của người vừa duyệt', () => {
+      const rule = resolutions.find('hrm.approval.part-done', 1);
+      expect(rule?.module).toBe('hrm');
+      expect(rule?.resolutions({ requestId: 'req-1', userIds: ['u-1'] })).toEqual([
+        { entity: 'hrm_request', entityId: 'req-1', kinds: ['approval'], userIds: ['u-1'] },
+      ]);
+    });
+
+    it('bước quy trình nhiều người: chỉ xoá đến lượt / nhắc hạn của người vừa duyệt', () => {
+      const rule = resolutions.find('procedure.step.acted', 1);
+      expect(rule?.module).toBe('procedure');
+      expect(rule?.resolutions({ instanceId: 'ins-1', userIds: ['u-1', 'u-2'] })).toEqual([
+        { entity: 'procedure_instance', entityId: 'ins-1', kinds: ['assignment', 'sla'], userIds: ['u-1', 'u-2'] },
+      ]);
+    });
+
+    it('thiếu người hoặc thiếu id thì không xoá gì (không bao giờ xoá của mọi người)', () => {
+      for (const type of ['hrm.approval.part-done', 'procedure.step.acted']) {
+        const rule = resolutions.find(type, 1);
+        expect(rule?.resolutions({ requestId: 'x', instanceId: 'x' })).toEqual([]);
+        expect(rule?.resolutions({ requestId: 'x', instanceId: 'x', userIds: [] })).toEqual([]);
+        expect(rule?.resolutions({ userIds: ['u-1'] })).toEqual([]);
+      }
+    });
+  });
+
+  describe('phiếu thu chi', () => {
+    it('thông báo "có phiếu cần phê duyệt" mang dấu phiếu; phiếu được xử lý thì xoá của mọi người duyệt', async () => {
+      const approval = await template('finance.approval.requested', {
+        voucherId: 'v-1',
+        approvalPermissions: ['finance.receipt.approve'],
+        summary: 'Phiếu thu PT-1 đang chờ bạn phê duyệt.',
+      });
+      expect(approval.data).toEqual(pendingAction('finance_voucher', 'v-1', 'approval', EVENT_ID));
+      const rule = resolutions.find('finance.voucher.status-changed', 1);
+      expect(rule?.module).toBe('finance');
+      expect(rule?.resolutions({ voucherId: 'v-1', status: 'APPROVED' })).toEqual([
+        { entity: 'finance_voucher', entityId: 'v-1', kinds: ['approval'] },
+      ]);
+    });
+  });
+
   it('mọi dấu `pendingAction` trong chính sách trỏ tới bản ghi mà một luật đóng được', async () => {
     // Loại bản ghi của dấu phải có ít nhất một luật xoá nó, kẻo thông báo cần xử lý nằm mãi.
     const closable = new Set(
@@ -211,9 +254,10 @@ describe('luật đóng thông báo cần xử lý khi việc xong', () => {
           { workItemId: 'x' },
           { taskId: 'x' },
           { requestId: 'x', status: 'APPROVED' },
+          { voucherId: 'x', status: 'APPROVED' },
         ].flatMap((payload) => (rule.when?.(payload) ?? true ? rule.resolutions(payload).map((item) => item.entity) : [])),
       ),
     );
-    expect([...closable].sort()).toEqual(['hrm_request', 'procedure_instance', 'workspace_task', 'workspace_work_item']);
+    expect([...closable].sort()).toEqual(['finance_voucher', 'hrm_request', 'procedure_instance', 'workspace_task', 'workspace_work_item']);
   });
 });

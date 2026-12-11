@@ -96,7 +96,11 @@ export interface NotificationResolveInput {
    * xoá thông báo của lượt việc mới hơn (vd. hồ sơ đã mở lại và giao lại).
    */
   readonly notAfter?: string;
+  /** Chỉ xoá thông báo của những người này (đã làm xong phần mình); thiếu thì xoá của mọi người nhận. */
+  readonly userIds?: readonly string[];
 }
+
+const RESOLVE_USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface NotificationResolveResult {
   /** Thông báo vừa bị xoá khỏi danh sách (mọi người nhận cộng lại). */
@@ -501,6 +505,13 @@ export class PostgresNotificationStore {
     if (input.exceptEventId) {
       params.push(input.exceptEventId);
       conditions.push(`data->>'${PENDING_ACTION_KEYS.eventId}' IS DISTINCT FROM $${params.length}::text`);
+    }
+    if (input.userIds) {
+      const userIds = input.userIds.filter((id) => RESOLVE_USER_ID.test(id));
+      // Danh sách người rỗng (hoặc toàn id hỏng): không có gì của ai để xoá.
+      if (userIds.length === 0) return { removed: 0, users: 0 };
+      params.push(userIds);
+      conditions.push(`user_id = ANY($${params.length}::uuid[])`);
     }
     const match = conditions.join(' AND ');
 
