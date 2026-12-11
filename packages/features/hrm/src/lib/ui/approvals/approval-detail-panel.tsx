@@ -482,7 +482,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
                     disabled={props.busy}
                     onClick={() => setRevising(true)}
                     title="Sửa thông tin của đơn; sau khi sửa mọi người duyệt phải duyệt lại"
-                    className="h-12 w-full border-slate-300 text-[15px] font-semibold text-slate-700 sm:h-11"
+                    className="h-12 w-full sm:w-auto sm:grow sm:basis-0 border-slate-300 text-[15px] font-semibold text-slate-700 sm:h-11"
                   >
                     Chỉnh sửa
                   </Button>
@@ -493,7 +493,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
                     disabled={props.busy}
                     onClick={props.onWithdraw}
                     title="Xóa lượt duyệt của bạn để duyệt lại hoặc từ chối"
-                    className="h-12 w-full border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
+                    className="h-12 w-full sm:w-auto sm:grow sm:basis-0 border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
                   >
                     Rút lại duyệt của tôi
                   </Button>
@@ -518,7 +518,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
                   disabled={props.busy}
                   onClick={props.onEditApproved}
                   title="Sửa nội dung đơn đã duyệt (kèm lý do); đơn giữ trạng thái đã duyệt, không cần duyệt lại"
-                  className="h-12 w-full border-indigo-300 text-[15px] font-semibold text-indigo-800 hover:bg-indigo-50 sm:h-11"
+                  className="h-12 w-full sm:w-auto sm:grow sm:basis-0 border-indigo-300 text-[15px] font-semibold text-indigo-800 hover:bg-indigo-50 sm:h-11"
                 >
                   Chỉnh sửa
                 </Button>
@@ -529,7 +529,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
                   disabled={props.busy}
                   onClick={props.onReverse}
                   title="Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt"
-                  className="h-12 w-full border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
+                  className="h-12 w-full sm:w-auto sm:grow sm:basis-0 border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
                 >
                   Hoàn duyệt
                 </Button>
