@@ -622,9 +622,9 @@ export function ChatPanel({
         </div>
       ) : (
         <p className={styles.panelHint}>
-          {instance.status === 'running'
+          {instance.status === 'running' || instance.status === 'completed' || instance.status === 'rejected'
             ? 'Bạn không có mặt trong hồ sơ này nên chỉ đọc được.'
-            : 'Hồ sơ đã kết thúc — chỉ đọc lại được lịch sử trao đổi.'}
+            : 'Hồ sơ đã huỷ — chỉ đọc lại được lịch sử trao đổi.'}
         </p>
       )}
     </article>

@@ -51,12 +51,12 @@ export interface SalesFigures {
   /** Doanh thu sau chiết khấu, chưa VAT. */
   readonly revenue: number;
   readonly vatAmount: number;
-  /** Giá vốn thực tế theo chứng từ xuất kho. */
-  readonly costAmount: number;
-  /** Lợi nhuận gộp = doanh thu − giá vốn thực tế. */
-  readonly profit: number;
-  /** Biên lợi nhuận (%), 2 chữ số; doanh thu 0 thì `null`. */
-  readonly marginPercent: number | null;
+  /** Giá vốn thực tế theo chứng từ xuất kho. Vắng khi người xem không có `crm.quote.cost.read`. */
+  readonly costAmount?: number;
+  /** Lợi nhuận gộp = doanh thu − giá vốn thực tế. Vắng khi người xem không có `crm.quote.cost.read`. */
+  readonly profit?: number;
+  /** Biên lợi nhuận (%), 2 chữ số; doanh thu 0 thì `null`. Vắng khi người xem không có `crm.quote.cost.read`. */
+  readonly marginPercent?: number | null;
   /** Số đơn có dòng giao trong nhóm. */
   readonly orderCount: number;
 }

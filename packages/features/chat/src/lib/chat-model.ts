@@ -88,6 +88,24 @@ export function mentionIdsOf(text: string, picked: ReadonlyMap<string, string>, 
   return allowAll && CHAT_MENTION_ALL_PATTERN.test(text) ? [...ids, CHAT_MENTION_ALL_ID] : ids;
 }
 
+/**
+ * Tách nội dung ĐANG SOẠN thành chữ thường và lời nhắc để tô xanh ngay trong ô nhập. Chỉ người đã chọn từ danh sách gợi ý (`picked`)
+ * và `@all` (khi nhóm cho phép) mới tô; chữ gõ tay "@abc" chưa chọn thì để nguyên. Liên kết không tách ra (ô nhập chỉ cần tô tên).
+ */
+export function composerSegments(
+  text: string,
+  picked: ReadonlyMap<string, string>,
+  allowAll: boolean,
+): { readonly kind: 'text' | 'mention'; readonly text: string; readonly userId: string }[] {
+  const mentioned = [...picked.entries()].map(([id, name]) => ({ id, name }));
+  if (allowAll) mentioned.push({ id: CHAT_MENTION_ALL_ID, name: '' });
+  return splitBody(text, mentioned).map((segment) =>
+    segment.kind === 'mention'
+      ? { kind: 'mention' as const, text: segment.text, userId: segment.userId }
+      : { kind: 'text' as const, text: segment.text, userId: '' },
+  );
+}
+
 /** Chỉ giữ người còn "@Họ Tên" trong nội dung (người dùng có thể đã xoá lời nhắc). */
 export function keptMentions(text: string, picked: ReadonlyMap<string, string>): string[] {
   return [...picked.entries()].filter(([, name]) => text.includes(`@${name}`)).map(([id]) => id);

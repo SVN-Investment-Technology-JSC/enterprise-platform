@@ -43,7 +43,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.employee.read.unit',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem hồ sơ nhân viên trong đơn vị được quản lý',
+    label: 'Xem hồ sơ nhân viên trong đơn vị được quản lý (chưa có hiệu lực)',
   },
   {
     key: 'hrm.employee.deactivate',
@@ -53,12 +53,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.employee.export',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xuất danh sách hồ sơ nhân viên',
+    label: 'Xuất danh sách hồ sơ nhân viên (chưa có hiệu lực)',
   },
   {
     key: 'hrm.contract.read',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem hợp đồng lao động nhân viên',
+    label: 'Xem hợp đồng lao động nhân viên (chưa có hiệu lực; hiện cần quyền xem hồ sơ nhân viên)',
   },
   {
     key: 'hrm.contract.manage',
@@ -183,7 +183,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.attendance.export',
     group: 'Nhân sự & Công · Ca và công',
-    label: 'Xuất dữ liệu chấm công',
+    label: 'Xuất dữ liệu chấm công (chưa có hiệu lực)',
   },
   {
     key: 'hrm.attendance.import',
@@ -208,7 +208,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.leave.manage',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Cấu hình, tích, chuyển và điều chỉnh quỹ phép',
+    label: 'Cấu hình phép năm, loại nghỉ, loại đơn, lý do, hạn mức và điều chỉnh số dư phép',
   },
   {
     key: 'hrm.comp_off.view',
@@ -253,7 +253,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.request.manage',
     group: 'Nhân sự & Công · Phép và đơn',
-    label: 'Tạo đơn thay nhân viên',
+    label: 'Thao tác thay nhân viên: tạo, rút đơn, tải chứng từ',
   },
   {
     key: 'hrm.request.create.behalf',
@@ -288,7 +288,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.read.unit',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Xem bảng công tổng hợp của đơn vị mình',
+    label: 'Xem bảng công tổng hợp của đơn vị mình (chưa có hiệu lực)',
   },
   {
     key: 'hrm.timesheet.calculate',
@@ -303,7 +303,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.timesheet.lock',
     group: 'Nhân sự & Công · Bảng công',
-    label: 'Khóa bảng công',
+    label: 'Khóa bảng công (chỉ có tác dụng ở màn kỳ công cũ; chốt công tháng hiện cần quyền Tạo kỳ và tính bảng công)',
   },
   {
     key: 'hrm.timesheet.reopen',
@@ -428,12 +428,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.automation.manage',
     group: 'Nhân sự & Công · Vận hành HRM',
-    label: 'Cấu hình lịch chạy tích phép',
+    label: 'Cấu hình quy trình duyệt đơn và tự động tích phép',
   },
   {
     key: 'hrm.integration.manage',
     group: 'Nhân sự & Công · Vận hành HRM',
-    label: 'Cấu hình kết nối và theo dõi tích hợp',
+    label: 'Ngoại lệ tự duyệt, người duyệt cuối cùng, kết nối quy trình và đồng bộ',
   },
   {
     key: 'hrm.audit.read',
@@ -458,7 +458,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.role.manage',
     group: 'Nhân sự & Công · Quản trị',
-    label: 'Xem và đồng bộ vai trò mẫu phân quyền HRM',
+    label: 'Xem và đồng bộ vai trò mẫu phân quyền HRM (chưa có hiệu lực; việc này do quản trị tenant làm)',
   },
   {
     key: 'hrm.manage',
@@ -476,7 +476,7 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.read',
     group: 'Tài chính · Truy cập',
-    label: 'Vào Tài chính, xem toàn bộ phiếu, tài khoản và báo cáo',
+    label: 'Vào Tài chính và xem TOÀN BỘ phiếu thu, chi, chuyển tiền, số dư tài khoản và báo cáo (không có quyền này thì chỉ thấy phiếu của mình)',
   },
   {
     key: 'finance.receipt.create',
@@ -521,26 +521,31 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.settings.manage',
     group: 'Tài chính · Cấu hình',
-    label: 'Cấu hình danh mục lý do, quy trình duyệt và khoá sổ',
+    label: 'Cấu hình danh mục lý do, nhóm đối tượng, bắt buộc phân bổ dự án (đã gồm quyền cấu hình duyệt tiền bên dưới; khoá sổ là quyền riêng)',
+  },
+  {
+    key: 'finance.settings.approval',
+    group: 'Tài chính · Cấu hình',
+    label: 'Cấu hình duyệt tiền: gán quy trình duyệt cho từng loại phiếu và cho phép người lập tự duyệt phiếu của mình',
   },
   {
     key: 'finance.manage',
     group: 'Tài chính · Quản trị',
-    label: 'Toàn quyền nghiệp vụ Tài chính trong tenant',
+    label: 'Quản trị Tài chính: gồm xem toàn bộ, lập, duyệt, tài khoản, báo cáo và cấu hình; KHÔNG gồm xoá, đảo chứng từ, khoá sổ và xử lý phiếu có nguồn (cấp riêng)',
   },
 ] as const;
 export type FinanceAction = (typeof FINANCE_PERMISSION_ACTIONS)[number]['key'];
 
 export const TENANT_PERMISSION_ACTIONS = [
   ...HRM_PERMISSION_ACTIONS,
-  { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ' },
-  { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết' },
-  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, đơn giá nhập và giá trị tồn kho' },
-  { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Xem kho và tài sản' },
+  { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ (dùng kèm quyền duyệt chứng từ kho)' },
+  { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết (dùng kèm quyền quản lý kho)' },
+  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, đơn giá nhập, giá trị tồn và chênh lệch kiểm kê (không có quyền này thì các cột giá bị ẩn)' },
+  { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Vào Kho & Tài sản, xem tồn kho, chứng từ, thiết bị (không gồm giá vốn)' },
   {
     key: 'inventory.manage',
     group: 'Kho & Tài sản',
-    label: 'Quản lý kho, tài sản và cấu hình (bao gồm giao dịch)',
+    label: 'Quản lý kho, tài sản, danh mục và cấu hình; đã gồm nhập xuất, kiểm kê, duyệt chứng từ, chất lượng và xem giá vốn (không gồm xoá vĩnh viễn và đảo chứng từ)',
   },
   {
     key: 'inventory.transaction.write',
@@ -572,7 +577,7 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Bảo trì',
     label: 'Xem lịch và hồ sơ bảo trì',
   },
-  { key: 'maintenance.schedule.delete', group: 'Bảo trì', label: 'Xoá lịch và gỡ kế hoạch bảo trì' },
+  { key: 'maintenance.schedule.delete', group: 'Bảo trì', label: 'Xoá lịch và gỡ kế hoạch bảo trì (dùng kèm quyền quản lý bảo trì)' },
   { key: 'maintenance.occurrence.override', group: 'Bảo trì', label: 'Đóng tay phiếu bảo trì' },
   { key: 'maintenance.attachment.delete', group: 'Bảo trì', label: 'Xoá tệp đính kèm phiếu bảo trì' },
   {
@@ -593,7 +598,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   {
     key: 'procedure.definition.manage',
     group: 'Quy trình',
-    label: 'Thiết kế quy trình, phân vai RACI và cấu hình',
+    label: 'Thiết kế quy trình, phân vai RACI và mọi cài đặt (gồm danh mục ngoại lệ phê duyệt, nhóm quy trình)',
   },
   { key: 'procedure.definition.delete', group: 'Quy trình', label: 'Xoá định nghĩa quy trình' },
   {
@@ -606,111 +611,159 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Quy trình',
     label: 'Khởi tạo hồ sơ (vẫn kiểm tra vai S)',
   },
+  {
+    key: 'procedure.instance.create_on_behalf',
+    group: 'Quy trình',
+    label: 'Tạo hồ sơ hộ người khác (ghi người khởi tạo là người đó)',
+  },
   { key: 'procedure.instance.export', group: 'Quy trình', label: 'Xuất danh sách hồ sơ quy trình' },
   { key: 'procedure.instance.read_all', group: 'Quy trình', label: 'Xem toàn bộ hồ sơ toàn tenant (chỉ đọc)' },
   { key: 'procedure.instance.reverse', group: 'Quy trình', label: 'Huỷ hiệu lực hồ sơ đã hoàn tất hoặc bị từ chối' },
   { key: 'procedure.instance.delete', group: 'Quy trình', label: 'Xoá hồ sơ quy trình' },
-  { key: 'procedure.instance.read_sensitive', group: 'Quy trình', label: 'Xem thông tin tài chính và tiền tệ trên hồ sơ' },
+  {
+    key: 'procedure.instance.read_sensitive',
+    group: 'Quy trình',
+    label: 'Xem số tiền trên hồ sơ (người không có quyền này chỉ thấy khi trực tiếp tham gia hồ sơ)',
+  },
   {
     key: 'procedure.instance.override',
     group: 'Quy trình',
-    label: 'Can thiệp hồ sơ vượt phân vai RACI, xóa hồ sơ',
+    label: 'Can thiệp hồ sơ vượt phân vai RACI: xem mọi hồ sơ, duyệt/hoàn tất/từ chối/trả/huỷ thay, xoá tệp, ủy quyền thay (xoá hồ sơ cần quyền "Xoá hồ sơ quy trình")',
   },
-  { key: 'core.users.read', group: 'Người dùng', label: 'Xem người dùng' },
-  { key: 'core.users.create', group: 'Người dùng', label: 'Tạo người dùng' },
-  { key: 'core.users.update', group: 'Người dùng', label: 'Sửa người dùng' },
-  { key: 'core.users.delete', group: 'Người dùng', label: 'Xóa người dùng' },
-  { key: 'core.organization.read', group: 'Tổ chức', label: 'Xem tổ chức' },
+  {
+    key: 'core.users.read',
+    group: 'Hệ thống · Người dùng',
+    label: 'Xem danh sách người dùng, vai trò và quyền được gán',
+  },
+  { key: 'core.users.create', group: 'Hệ thống · Người dùng', label: 'Tạo người dùng mới' },
+  {
+    key: 'core.users.update',
+    group: 'Hệ thống · Người dùng',
+    label: 'Sửa tên, email, đặt lại mật khẩu, khoá và mở khoá tài khoản (đã gồm hai quyền riêng bên dưới)',
+  },
+  {
+    key: 'core.users.password.reset',
+    group: 'Hệ thống · Người dùng',
+    label: 'Đặt lại mật khẩu của người khác (không áp dụng cho người có quyền cao hơn mình)',
+  },
+  {
+    key: 'core.users.status.manage',
+    group: 'Hệ thống · Người dùng',
+    label: 'Khoá hoặc mở khoá tài khoản người dùng (không áp dụng cho người có quyền cao hơn mình)',
+  },
+  { key: 'core.users.delete', group: 'Hệ thống · Người dùng', label: 'Xóa người dùng' },
+  { key: 'core.organization.read', group: 'Hệ thống · Tổ chức', label: 'Xem sơ đồ tổ chức' },
   {
     key: 'core.organization.create',
-    group: 'Tổ chức',
-    label: 'Tạo dữ liệu tổ chức',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Tạo đơn vị, chức danh; gán người vào chức danh (đã gồm quyền gán người)',
   },
   {
     key: 'core.organization.update',
-    group: 'Tổ chức',
-    label: 'Sửa dữ liệu tổ chức',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Sửa đơn vị, chức danh; đổi quản lý trực tiếp, vì đổi chuỗi duyệt đơn (đã gồm quyền gán người)',
+  },
+  {
+    key: 'core.organization.assign',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Gán người vào chức danh, kết thúc phân công và đổi quản lý trực tiếp (ảnh hưởng chuỗi duyệt đơn)',
   },
   {
     key: 'core.organization.delete',
-    group: 'Tổ chức',
-    label: 'Xóa dữ liệu tổ chức',
+    group: 'Hệ thống · Tổ chức',
+    label: 'Xóa đơn vị, chức danh',
   },
   // Giao diện hệ thống (font, màu, cỡ chữ, bảng… dùng chung cho cả công ty). Quản trị tenant luôn có; vai trò khác được cấp đích danh.
   {
     key: 'core.appearance.manage',
-    group: 'Giao diện hệ thống',
-    label: 'Xem và đổi giao diện hệ thống: font, màu, cỡ chữ, bảng, biểu tượng',
+    group: 'Hệ thống · Giao diện',
+    label: 'Đổi giao diện chung cả công ty: font, màu, cỡ chữ, bảng, biểu tượng, khối chào Trang chủ',
   },
   // Lịch biểu là chức năng chung của core (không phải phân hệ): các action core.calendar.* không ánh xạ vào phân hệ nào.
   // Mặc định vai trò "Nhân viên mặc định" có read, create, room.book, view_team (migration core 0021); các quyền còn lại do quản trị cấp.
   {
     key: 'core.calendar.read',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Xem Lịch biểu: lịch của mình, lịch được mời và lịch phòng họp',
   },
   {
     key: 'core.calendar.create',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Tạo, sửa, xoá lịch của chính mình (gồm mời người, lịch lặp)',
   },
   {
     key: 'core.calendar.room.book',
-    group: 'Lịch biểu',
-    label: 'Đặt phòng họp (khi cấu hình không mở đặt phòng cho mọi người)',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Đặt phòng họp khi Lịch biểu đang giới hạn người được đặt (cần thêm quyền tạo lịch)',
   },
   {
     key: 'core.calendar.fleet.dispatch',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Điều xe: xếp, sửa, huỷ lịch điều xe (xem lịch điều xe chỉ cần quyền xem Lịch biểu)',
   },
   {
     key: 'core.calendar.view_team',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Xem lịch cấp dưới và thành viên các đơn vị mình làm trưởng',
   },
   {
     key: 'core.calendar.view_all',
-    group: 'Lịch biểu',
+    group: 'Hệ thống · Lịch biểu',
     label: 'Xem lịch của mọi người trong tổ chức',
   },
   {
     key: 'core.calendar.event.manage',
-    group: 'Lịch biểu',
-    label: 'Sửa, xoá lịch do người khác tạo',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Mở chi tiết, sửa và xoá lịch do người khác tạo (kể cả lịch riêng tư)',
   },
   {
     key: 'core.calendar.settings',
-    group: 'Lịch biểu',
-    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế và điều xe',
+  },
+  {
+    key: 'core.calendar.fleet.manage',
+    group: 'Hệ thống · Lịch biểu',
+    label: 'Khai báo xe và tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác)',
   },
   // Chat nội bộ là chức năng chung của core. Cuộc chung toàn công ty (mọi người đều là thành viên) không có "chủ nhóm", nên đổi ảnh
   // đại diện và tên của nó là quyền riêng, cấp cho quản trị. Nhóm thường vẫn theo luật của nhóm (thành viên đổi được).
   {
     key: 'core.chat.company.manage',
-    group: 'Chat nội bộ',
+    group: 'Hệ thống · Chat nội bộ',
     label: 'Quản lý cuộc trò chuyện chung toàn công ty: đổi ảnh đại diện và tên',
+  },
+  // Ghi âm là ghi lại giọng nói của đồng nghiệp nên cần cấp riêng. Migration core 0040 cấp sẵn cho mọi vai trò và người dùng
+  // đang dùng được chat hôm nay để không ai mất khả năng; quản trị tự gỡ khỏi vai trò không nên ghi.
+  {
+    key: 'core.chat.call.record',
+    group: 'Hệ thống · Chat nội bộ',
+    label: 'Ghi âm cuộc gọi và cuộc họp trên máy mình (mọi người trong cuộc được báo đang ghi âm)',
   },
   { key: 'workspace.read', group: 'Dự án & Công việc', label: 'Xem dự án, công việc và tài liệu' },
   { key: 'workspace.manage', group: 'Dự án & Công việc', label: 'Quản trị dự án, công việc và tài liệu' },
   { key: 'workspace.task.write', group: 'Dự án & Công việc', label: 'Ghi dự án và công việc' },
   { key: 'workspace.document.write', group: 'Dự án & Công việc', label: 'Ghi tài liệu' },
   { key: 'workspace.document.delete', group: 'Dự án & Công việc', label: 'Xoá và lưu trữ tài liệu' },
-  { key: 'workspace.project.create', group: 'Dự án & Công việc', label: 'Tạo dự án mới' },
+  { key: 'workspace.project.create', group: 'Dự án & Công việc', label: 'Tạo và nhân bản dự án' },
+  { key: 'workspace.finance.write', group: 'Dự án & Công việc', label: 'Sửa tài chính dự án (giá trị hợp đồng, ngân sách, chi phí)' },
+  { key: 'workspace.report.export', group: 'Dự án & Công việc', label: 'Xuất tệp báo cáo (Trung tâm báo cáo)' },
+  { key: 'workspace.customer.write', group: 'Dự án & Công việc', label: 'Tạo, sửa khách hàng và hợp đồng' },
+  { key: 'workspace.customer.delete', group: 'Dự án & Công việc', label: 'Xoá khách hàng và hợp đồng' },
   {
     key: 'workspace.project.admin',
     group: 'Dự án & Công việc',
-    label: 'Xem và thao tác toàn bộ dự án',
+    label: 'Xem và thao tác toàn bộ dự án, xem mọi tài liệu và trao đổi (số tiền cần thêm quyền xem tài chính)',
   },
   { key: 'workspace.project.delete', group: 'Dự án & Công việc', label: 'Huỷ dự án' },
   {
     key: 'workspace.report.all',
     group: 'Dự án & Công việc',
-    label: 'Xem và xuất báo cáo riêng của toàn bộ dự án',
+    label: 'Xem báo cáo riêng của toàn bộ dự án (không phải chủ nhiệm/quản lý dự án)',
   },
   { key: 'workspace.work_item.reverse', group: 'Dự án & Công việc', label: 'Huỷ hiệu lực công việc và đơn từ' },
-  { key: 'workspace.work_item.delete', group: 'Dự án & Công việc', label: 'Xoá hẳn công việc' },
-  { key: 'workspace.finance.read', group: 'Dự án & Công việc', label: 'Xem tài chính và giá trị hợp đồng dự án' },
+  { key: 'workspace.work_item.delete', group: 'Dự án & Công việc', label: 'Xoá hẳn công việc (chưa áp dụng: quyền xoá công việc do vai trong dự án quyết định, xem Cài đặt > Vai trò dự án)' },
+  { key: 'workspace.finance.read', group: 'Dự án & Công việc', label: 'Xem tài chính, giá trị hợp đồng dự án và hợp đồng khách hàng' },
   { key: 'workspace.document.read', group: 'Dự án & Công việc', label: 'Xem và tải tài liệu kho chung' },
   ...FINANCE_PERMISSION_ACTIONS,
   { key: 'finance.receipt.delete', group: 'Tài chính · Phiếu thu', label: 'Xoá hoặc huỷ phiếu thu chưa ghi sổ' },
@@ -729,15 +782,15 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ' },
   { key: 'finance.transfer.reverse', group: 'Tài chính · Chuyển tiền', label: 'Đảo phiếu chuyển tiền đã ghi sổ' },
   { key: 'shared.read', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu công ty' },
-  { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu công ty' },
+  { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu: thấy mọi thư mục và tài liệu Mật (trừ công văn mật trong thư mục hệ thống như Văn thư), dựng thư mục gốc, xem cấu hình kho; không gồm xoá, chia sẻ, tải xuống' },
   { key: 'shared.document.write', group: 'Hồ sơ & Tài liệu', label: 'Tải lên và sửa tài liệu công ty' },
-  { key: 'shared.trash.purge', group: 'Hồ sơ & Tài liệu', label: 'Xoá vĩnh viễn trong Thùng rác' },
-  { key: 'shared.nas.delete', group: 'Hồ sơ & Tài liệu', label: 'Xoá tệp và thư mục trên Kho NAS' },
+  { key: 'shared.trash.purge', group: 'Hồ sơ & Tài liệu', label: 'Xoá vĩnh viễn trong Thùng rác (cần kèm Quản trị kho và Lưu trữ, xoá tài liệu)' },
+  { key: 'shared.nas.delete', group: 'Hồ sơ & Tài liệu', label: 'Xoá tệp và thư mục trên Kho NAS (cần kèm quyền tải lên, sửa tài liệu và tài khoản NAS có quyền ghi)' },
   { key: 'shared.folder.share', group: 'Hồ sơ & Tài liệu', label: 'Chia sẻ và phân quyền thư mục' },
-  { key: 'shared.document.download', group: 'Hồ sơ & Tài liệu', label: 'Tải xuống tệp tài liệu' },
-  { key: 'shared.document.confidential', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu mật toàn kho' },
-  { key: 'shared.storage.configure', group: 'Hồ sơ & Tài liệu', label: 'Cấu hình kho lưu trữ ngoài và kết nối NAS' },
-  { key: 'shared.document.delete', group: 'Hồ sơ & Tài liệu', label: 'Lưu trữ và xoá tài liệu công ty' },
+  { key: 'shared.document.download', group: 'Hồ sơ & Tài liệu', label: 'Tải xuống tệp tài liệu (xem trước PDF, ảnh vẫn được không cần quyền này)' },
+  { key: 'shared.document.confidential', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu mật trong các thư mục mình được vào (và tài liệu Mật của thư mục hệ thống như Văn thư)' },
+  { key: 'shared.storage.configure', group: 'Hồ sơ & Tài liệu', label: 'Cấu hình kho lưu trữ ngoài và kết nối NAS, chuyển lô tệp (cần kèm Quản trị kho để mở màn cấu hình)' },
+  { key: 'shared.document.delete', group: 'Hồ sơ & Tài liệu', label: 'Lưu trữ, xoá tài liệu công ty; xem Thùng rác và khôi phục' },
   { key: 'correspondence.read', group: 'Văn thư', label: 'Xem công văn mình liên quan (được giao, được trình, phòng mình)' },
   { key: 'correspondence.letter.read-all', group: 'Văn thư', label: 'Xem mọi công văn (trừ công văn mật)' },
   { key: 'correspondence.letter.confidential', group: 'Văn thư', label: 'Xem công văn mật' },
@@ -754,47 +807,49 @@ export const TENANT_PERMISSION_ACTIONS = [
   },
   { key: 'correspondence.letter.publish', group: 'Văn thư', label: 'Đánh số, ban hành công văn đi và theo dõi gửi' },
   { key: 'correspondence.letter.archive', group: 'Văn thư', label: 'Hoàn tất và lưu trữ công văn đến' },
-  { key: 'correspondence.ledger.export', group: 'Văn thư', label: 'Xuất sổ công văn ra Excel' },
-  { key: 'correspondence.report.read', group: 'Văn thư', label: 'Xem báo cáo văn thư' },
+  { key: 'correspondence.ledger.export', group: 'Văn thư', label: 'Xuất sổ công văn ra Excel (không có quyền này chỉ xem tối đa 1.000 dòng đầu của sổ)' },
+  { key: 'correspondence.report.read', group: 'Văn thư', label: 'Xem báo cáo, sổ theo dõi và đôn đốc văn thư' },
   {
     key: 'correspondence.config',
     group: 'Văn thư',
-    label: 'Cấu hình văn thư: danh mục, quy trình duyệt, người duyệt, sổ và đánh số',
+    label: 'Cấu hình văn thư: danh mục, quy trình duyệt, người duyệt, sổ và đánh số (đổi người làm văn thư và bỏ cờ mật của độ mật cần Quản trị văn thư)',
   },
-  { key: 'correspondence.delegation.manage', group: 'Văn thư', label: 'Quản lý ủy quyền duyệt công văn' },
+  { key: 'correspondence.delegation.manage', group: 'Văn thư', label: 'Quản lý ủy quyền duyệt công văn (không tự ủy quyền cho mình thay người khác)' },
   { key: 'correspondence.letter.mention-confidential', group: 'Văn thư', label: 'Nhắc tên để chia sẻ công văn mật' },
-  { key: 'correspondence.letter.revoke', group: 'Văn thư', label: 'Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất' },
+  { key: 'correspondence.letter.revoke', group: 'Văn thư', label: 'Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất (cần kèm quyền lưu trữ của luồng đến hoặc ban hành của luồng đi)' },
   { key: 'correspondence.letter.delete', group: 'Văn thư', label: 'Xoá công văn đã huỷ' },
-  { key: 'correspondence.manage', group: 'Văn thư', label: 'Quản trị văn thư: toàn quyền nghiệp vụ và cấu hình' },
-  { key: 'social.read', group: 'Mạng nội bộ', label: 'Xem bảng tin và bài viết' },
-  { key: 'social.post.write', group: 'Mạng nội bộ', label: 'Đăng bài, bình luận và phản ứng' },
-  { key: 'social.post.moderate', group: 'Mạng nội bộ', label: 'Kiểm duyệt bài viết và bình luận' },
+  { key: 'correspondence.manage', group: 'Văn thư', label: 'Quản trị văn thư: nghiệp vụ, cấu hình, chỉ định người làm văn thư, bỏ cờ mật (chưa gồm xuất sổ, thu hồi, xoá công văn huỷ, nhắc tên công văn mật, quyền lãnh đạo)' },
+  { key: 'social.read', group: 'Mạng nội bộ', label: 'Xem bảng tin và bài viết (mặc định mọi thành viên xem được; có tác dụng khi quản trị tenant bật "chỉ người được cấp quyền")' },
+  { key: 'social.post.write', group: 'Mạng nội bộ', label: 'Đăng bài, bình luận và phản ứng (mặc định mọi thành viên làm được; có tác dụng khi quản trị tenant bật "chỉ người được cấp quyền")' },
+  { key: 'social.post.moderate', group: 'Mạng nội bộ', label: 'Kiểm duyệt: duyệt, từ chối bài, xử lý báo cáo, sửa, xoá, ghim nội dung của người khác, @tất cả (bản cũ bình luận bị sửa được lưu)' },
   { key: 'social.group.admin', group: 'Mạng nội bộ', label: 'Quản trị mọi nhóm, kể cả nhóm riêng tư' },
-  { key: 'social.manage', group: 'Mạng nội bộ', label: 'Quản lý chuyên mục' },
+  { key: 'social.manage', group: 'Mạng nội bộ', label: 'Quản trị Mạng nội bộ: chuyên mục, cài đặt duyệt bài, quyền như quản trị mọi nhóm đã thấy được, và kiểm duyệt' },
+  { key: 'social.topic.manage', group: 'Mạng nội bộ', label: 'Quản lý chuyên mục Mạng nội bộ' },
+  { key: 'social.settings.manage', group: 'Mạng nội bộ', label: 'Đổi cài đặt Mạng nội bộ (duyệt mọi bài lên Tường)' },
   { key: 'social.directory.read', group: 'Mạng nội bộ', label: 'Xem hồ sơ đồng nghiệp, danh bạ và lịch sinh nhật' },
-  { key: 'crm.read', group: 'Kinh doanh', label: 'Xem CRM trong phạm vi dữ liệu của mình' },
+  { key: 'crm.read', group: 'Kinh doanh', label: 'Vào Kinh doanh; xem khách, cơ hội, báo giá, đơn của mình và của cấp dưới (không gồm giá vốn, công nợ, tài liệu nội bộ)' },
   { key: 'crm.order.cancel.returned', group: 'Kinh doanh', label: 'Huỷ đơn đã xuất kho và yêu cầu nhập trả' },
   { key: 'crm.order.close', group: 'Kinh doanh', label: 'Đóng đơn bán bằng tay' },
   { key: 'crm.quote.delete', group: 'Kinh doanh', label: 'Xoá báo giá nháp hoặc chờ duyệt' },
   { key: 'crm.customer.credit.write', group: 'Kinh doanh', label: 'Thay đổi hạn mức tín dụng và hạn thanh toán' },
   { key: 'crm.order.credit.approve', group: 'Kinh doanh', label: 'Duyệt vượt hạn mức công nợ đơn bán' },
   { key: 'crm.receivable.adjustment.approve', group: 'Kinh doanh', label: 'Duyệt và huỷ điều chỉnh công nợ' },
-  { key: 'crm.read.all', group: 'Kinh doanh', label: 'Xem toàn bộ dữ liệu CRM' },
+  { key: 'crm.read.all', group: 'Kinh doanh', label: 'Xem dữ liệu của MỌI người phụ trách (khách, cơ hội, báo giá, đơn, hợp đồng); không gồm giá vốn và công nợ (cấp riêng)' },
   {
     key: 'crm.opportunity.write',
     group: 'Kinh doanh',
-    label: 'Quản lý khách hàng, lead, cơ hội và hoạt động của mình',
+    label: 'Tạo và sửa khách hàng, lead, cơ hội, hoạt động, hồ sơ thầu, liên hệ (trong phạm vi xem của mình)',
   },
   { key: 'crm.quote.write', group: 'Kinh doanh', label: 'Lập báo giá' },
   { key: 'crm.quote.approve', group: 'Kinh doanh', label: 'Duyệt báo giá' },
-  { key: 'crm.quote.cost.read', group: 'Kinh doanh', label: 'Xem giá vốn và lợi nhuận của báo giá, phương án kinh doanh' },
+  { key: 'crm.quote.cost.read', group: 'Kinh doanh', label: 'Xem giá vốn, lợi nhuận, biên: ở báo giá, phương án kinh doanh, chi tiết đơn, danh mục hàng, báo cáo doanh thu và Tổng quan (không có quyền này thì các số này bị ẩn)' },
   { key: 'crm.order.write', group: 'Kinh doanh', label: 'Lập và xác nhận đơn bán' },
   { key: 'crm.contract.write', group: 'Kinh doanh', label: 'Quản lý hợp đồng' },
-  { key: 'crm.receivable.read', group: 'Kinh doanh', label: 'Xem sổ công nợ và phiếu thu khách hàng' },
+  { key: 'crm.receivable.read', group: 'Kinh doanh', label: 'Xem công nợ phải thu: sổ công nợ, phiếu thu, báo cáo công nợ, thẻ công nợ ở Tổng quan và lịch sử tiền trong dòng thời gian khách' },
   { key: 'crm.receivable.write', group: 'Kinh doanh', label: 'Thu tiền và điều chỉnh công nợ' },
   { key: 'crm.warranty.write', group: 'Kinh doanh', label: 'Xử lý bảo hành và đổi trả' },
-  { key: 'crm.report.read', group: 'Kinh doanh', label: 'Xem báo cáo CRM' },
-  { key: 'crm.document.internal.read', group: 'Kinh doanh', label: 'Xem và tải tài liệu nội bộ CRM' },
+  { key: 'crm.report.read', group: 'Kinh doanh', label: 'Vào mục Báo cáo CRM (doanh thu, chuyển đổi, cảnh báo, chào thầu); lợi nhuận cần thêm quyền xem giá vốn, báo cáo công nợ cần thêm quyền xem công nợ' },
+  { key: 'crm.document.internal.read', group: 'Kinh doanh', label: 'Xem và tải tài liệu CRM có đối tượng xem nội bộ, kể cả khi tài liệu đó được đính kèm vào báo giá' },
   {
     key: 'crm.document.write',
     group: 'Kinh doanh',
@@ -804,7 +859,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   {
     key: 'crm.manage',
     group: 'Kinh doanh',
-    label: 'Quản trị bán hàng: bảng giá, chính sách, nhóm khách hàng, hạn mức và cấu hình',
+    label: 'Quản trị bán hàng: bảng giá, chính sách chiết khấu, khuyến mãi, nhóm khách, luồng bán hàng, ngưỡng duyệt, cấu hình; đã gồm xem toàn bộ dữ liệu, công nợ, giá vốn, tài liệu nội bộ và ghi tài liệu',
   },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
@@ -883,10 +938,27 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.room.book': ['core.calendar.read'],
   'core.calendar.fleet.dispatch': ['core.calendar.read'],
   'core.calendar.event.manage': ['core.calendar.read'],
-  'core.calendar.settings': ['core.calendar.read'],
+  'core.calendar.settings': ['core.calendar.read', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage'],
+  'core.calendar.fleet.manage': ['core.calendar.read'],
+  // Người dùng và Tổ chức: mọi quyền ghi đều cần xem được màn hình (menu và trang gác bằng quyền xem).
+  'core.users.create': ['core.users.read'],
+  'core.users.update': ['core.users.read', 'core.users.password.reset', 'core.users.status.manage'],
+  'core.users.password.reset': ['core.users.read'],
+  'core.users.status.manage': ['core.users.read'],
+  'core.users.delete': ['core.users.read'],
+  'core.organization.create': ['core.organization.read', 'core.organization.assign'],
+  'core.organization.update': ['core.organization.read', 'core.organization.assign'],
+  'core.organization.assign': ['core.organization.read'],
+  'core.organization.delete': ['core.organization.read'],
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
   'inventory.cost.read': ['inventory.read'],
+  // Quyền ghi và duyệt của Kho đều cần vào được Kho (Kho không có cổng `module.access`, guard hỏi `inventory.read`).
+  'inventory.transaction.write': ['inventory.read'],
+  'inventory.stocktake.create': ['inventory.read'],
+  'inventory.stocktake.approve': ['inventory.read'],
+  'inventory.document.approve': ['inventory.read'],
+  'inventory.quality.write': ['inventory.read'],
   'inventory.manage': [
     'inventory.read',
     'inventory.cost.read',
@@ -900,15 +972,21 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'procedure.instance.reverse': ['procedure.access'],
   'procedure.instance.delete': ['procedure.access'],
   'procedure.instance.read_sensitive': ['procedure.access'],
+  'procedure.instance.create_on_behalf': ['procedure.access'],
   'maintenance.schedule.delete': ['maintenance.read'],
   'maintenance.occurrence.override': ['maintenance.read'],
   'maintenance.attachment.delete': ['maintenance.read'],
+  'maintenance.occurrence.manage': ['maintenance.read'],
   'maintenance.manage': ['maintenance.read', 'maintenance.occurrence.manage'],
   'workspace.manage': [
     'workspace.read',
     'workspace.task.write',
     'workspace.document.write',
     'workspace.finance.read',
+    'workspace.finance.write',
+    'workspace.customer.write',
+    'workspace.project.create',
+    'workspace.report.export',
     'workspace.document.read',
   ],
   // Xem và thao tác mọi dự án (kể cả dự án mình không là thành viên): cần xem được module và ghi
@@ -919,11 +997,21 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'workspace.work_item.reverse': ['workspace.read'],
   'workspace.work_item.delete': ['workspace.read'],
   'workspace.finance.read': ['workspace.read'],
+  // Sửa tài chính dự án gồm xem. Các quyền ghi này đứng cùng `workspace.task.write` (guard vẫn đòi quyền ghi để gọi API
+  // ghi), nên không kéo theo nó. Xoá khách hàng/hợp đồng (`workspace.customer.delete`) cố ý không do `workspace.manage`
+  // kéo theo: cấp đích danh, như xoá tài liệu.
+  'workspace.finance.write': ['workspace.read', 'workspace.finance.read'],
+  'workspace.customer.write': ['workspace.read'],
+  'workspace.report.export': ['workspace.read'],
+  'workspace.customer.delete': ['workspace.read'],
+  'workspace.project.create': ['workspace.read'],
   'workspace.document.read': ['workspace.read'],
   'workspace.document.write': ['workspace.read', 'workspace.document.read'],
   'workspace.document.delete': ['workspace.read', 'workspace.document.read'],
   'workspace.project.admin': ['workspace.read', 'workspace.task.write'],
   // Các quyền đảo, xoá, khoá sổ và xử lý phiếu nguồn phải được cấp riêng.
+  // Cấu hình duyệt tiền tách riêng (gán quy trình duyệt, cho phép tự duyệt) nhưng người đang giữ quyền cấu hình cũ vẫn có.
+  'finance.settings.manage': ['finance.settings.approval'],
   'finance.manage': FINANCE_PERMISSION_ACTIONS.map((a) => a.key as string).filter(
     (key) => key !== 'finance.manage',
   ),
@@ -968,7 +1056,16 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'correspondence.delegation.manage': ['correspondence.read'],
   // Mạng nội bộ: đăng bài hay kiểm duyệt cũng xem được bảng tin; kiểm duyệt gồm quyền đăng.
   'social.group.admin': ['social.read'],
-  'social.manage': ['social.read', 'social.post.write', 'social.post.moderate', 'social.directory.read'],
+  'social.manage': [
+    'social.read',
+    'social.post.write',
+    'social.post.moderate',
+    'social.directory.read',
+    'social.topic.manage',
+    'social.settings.manage',
+  ],
+  'social.topic.manage': ['social.read'],
+  'social.settings.manage': ['social.read'],
   'social.directory.read': ['social.read'],
   'social.post.moderate': ['social.read', 'social.post.write'],
   'social.post.write': ['social.read'],
@@ -1008,6 +1105,19 @@ export function tenantActionHeld(
   return Object.entries(TENANT_ACTION_IMPLIES).some(
     ([manager, implied]) => held.includes(manager) && implied.includes(action),
   );
+}
+
+/**
+ * Các khoá mà việc giữ MỘT trong số đó là đủ để có `action`: chính nó và mọi action quản lý bao hàm nó.
+ * Dùng khi phải kiểm thẳng trên bảng gán quyền thô (chưa bung `TENANT_ACTION_IMPLIES`), ví dụ trong giao dịch ghi.
+ */
+export function tenantActionAcceptors(action: string): string[] {
+  return [
+    action,
+    ...Object.entries(TENANT_ACTION_IMPLIES)
+      .filter(([, implied]) => implied.includes(action))
+      .map(([manager]) => manager),
+  ];
 }
 
 /**

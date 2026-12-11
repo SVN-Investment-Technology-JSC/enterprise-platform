@@ -1,6 +1,7 @@
 import {
   CORRESPONDENCE_EVENTS,
   DEFAULT_CORRESPONDENCE_SETTINGS,
+  LEDGER_VIEW_LIMIT,
   type CatalogItem,
   type CorrespondenceSettings,
   type Register,
@@ -69,7 +70,7 @@ const financeHead = actor('u-fin-head', { canCreateOutgoing: true });
 const lawyer = actor('u-lawyer');
 const legalHead = actor('u-legal-head');
 const outsider = actor('u-outsider');
-const configurer = actor('u-config', { canConfigure: true, canManageDelegations: true });
+const configurer = actor('u-config', { canConfigure: true, canManageDelegations: true, canManage: true });
 
 const organization: OrganizationSnapshot = {
   nodes: [
@@ -131,6 +132,7 @@ function fakeStore() {
   const comments: (CommentRecord & { letterId: string })[] = [];
   const history = new Map<string, HistoryRecord[]>();
   const outbox: OutboxEvent[] = [];
+  const audits: { userId: string; kind: string; summary: string; details?: Record<string, unknown> }[] = [];
   const counters = new Map<string, number>();
   let catalog = catalogSeed();
   const workflows: Workflow[] = [
@@ -292,6 +294,9 @@ function fakeStore() {
     settings: async () => settings,
     saveSettings: async (_tenant, _user, value) => {
       settings = value;
+    },
+    recordAudit: async (_tenant, entry) => {
+      audits.push({ ...entry });
     },
     catalog: async () =>
       catalog.map((item) => ({
@@ -457,6 +462,7 @@ function fakeStore() {
     assignments,
     workflows,
     outbox,
+    audits,
     history,
     setSettings: (value: Partial<CorrespondenceSettings>) => {
       settings = { ...settings, ...value };
@@ -2159,5 +2165,140 @@ describe('flowOf', () => {
       { seq: 2, name: 'B', status: 'skipped' },
     ]);
     expect(nodes.map((node) => node.state)).toEqual(['done', 'done', 'todo', 'todo']);
+  });
+});
+
+describe('Chặn tự nâng quyền và đường lấy số lượng lớn (VT-01, VT-02, VT-03, VT-04, VT-09)', () => {
+  const configOnly = actor('u-outsider', { canConfigure: true });
+  const manager = actor('u-manage', { canConfigure: true, canManageDelegations: true, canManage: true });
+  const admin = actor('u-admin', { isTenantAdmin: true });
+  const delegator = actor('u-lawyer', { canManageDelegations: true });
+
+  it('VT-01: người chỉ có cấu hình không đổi được danh sách người làm văn thư; quản trị văn thư và quản trị tenant đổi được, có nhật ký', async () => {
+    const { service, audits } = setup();
+    await expect(service.saveSettings(configOnly, { ...DEFAULT_CORRESPONDENCE_SETTINGS, clerkUserIds: ['u-outsider'] })).rejects.toThrow(
+      'Chỉ quản trị văn thư hoặc quản trị tenant mới đổi được danh sách người làm văn thư.',
+    );
+    const saved = await service.saveSettings(manager, { ...DEFAULT_CORRESPONDENCE_SETTINGS, clerkUserIds: ['u-lawyer'] });
+    expect(saved.clerkUserIds).toEqual(['u-lawyer']);
+    expect(audits).toEqual([expect.objectContaining({ userId: 'u-manage', kind: 'settings.clerks', details: { before: [], after: ['u-lawyer'] } })]);
+    // Lưu lại mà không đổi danh sách (cách giao diện luôn gửi cả cấu hình): người cấu hình vẫn lưu được mục khác.
+    const again = await service.saveSettings(configOnly, { ...saved, incomingSuffix: 'CVD' });
+    expect(again).toMatchObject({ clerkUserIds: ['u-lawyer'], incomingSuffix: 'CVD' });
+    await expect(service.saveSettings(configOnly, { ...saved, clerkUserIds: [] })).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
+    const byAdmin = await service.saveSettings(admin, { ...saved, clerkUserIds: ['u-lawyer', 'u-clerk'] });
+    expect(byAdmin.clerkUserIds).toEqual(['u-lawyer', 'u-clerk']);
+    expect(audits.map((entry) => entry.kind)).toEqual(['settings.clerks', 'settings', 'settings.clerks', 'settings']);
+    expect((await service.status(manager)).capabilities.canAssignClerks).toBe(true);
+    expect((await service.status(configOnly)).capabilities.canAssignClerks).toBe(false);
+  });
+
+  it('VT-01: bỏ cờ mật của độ mật đang có chỉ quản trị làm được; thêm nhanh độ mật cần quyền cấu hình', async () => {
+    const { service, audits } = setup();
+    const confidential = (await service.config(configOnly)).catalog.find((item) => item.kind === 'confidentiality' && item.code === 'confidential');
+    expect(confidential?.restricted).toBe(true);
+    const lowered = { kind: 'confidentiality' as const, code: 'confidential', name: 'Mật', restricted: false };
+    await expect(service.saveCatalogItem(configOnly, confidential?.id, lowered)).rejects.toThrow('Chỉ quản trị văn thư hoặc quản trị tenant mới bỏ được cờ mật');
+    // Giữ nguyên cờ mật (sửa tên) thì người cấu hình vẫn làm được.
+    await expect(service.saveCatalogItem(configOnly, confidential?.id, { ...lowered, name: 'Mật (nội bộ)', restricted: true })).resolves.toMatchObject({ restricted: true });
+    const done = await service.saveCatalogItem(manager, confidential?.id, lowered);
+    expect(done.restricted).toBe(false);
+    expect(audits.at(-1)).toMatchObject({ userId: 'u-manage', kind: 'catalog.confidentiality', summary: expect.stringContaining('cờ mật tắt') });
+    await expect(service.quickAddCatalogItem(clerk, { kind: 'confidentiality', name: 'Bí mật mới' })).rejects.toThrow('Thêm độ mật mới cần quyền cấu hình văn thư.');
+    await expect(service.quickAddCatalogItem(clerk, { kind: 'urgency', name: 'Hoả tốc' })).resolves.toMatchObject({ name: 'Hoả tốc' });
+    await expect(service.quickAddCatalogItem(configOnly, { kind: 'confidentiality', name: 'Bí mật mới' })).resolves.toMatchObject({ name: 'Bí mật mới' });
+  });
+
+  it('VT-02: không tự ủy quyền cho mình thay người khác; ủy quyền của chính mình và ủy quyền đã có không bị chặn; quản trị tenant được', async () => {
+    const { service, audits } = setup();
+    const range = { fromDate: '2026-11-10', toDate: '2026-11-15' };
+    await expect(
+      service.saveSettings(delegator, {
+        ...DEFAULT_CORRESPONDENCE_SETTINGS,
+        delegations: [{ fromUserId: 'u-leader', toUserId: 'u-lawyer', ...range }],
+      }),
+    ).rejects.toThrow('Không thể tự ủy quyền cho chính mình thay người khác.');
+    // Văn thư đặt ủy quyền giữa hai người khác: việc bình thường.
+    const saved = await service.saveSettings(delegator, {
+      ...DEFAULT_CORRESPONDENCE_SETTINGS,
+      delegations: [{ fromUserId: 'u-leader', toUserId: 'u-leader-2', ...range }],
+    });
+    expect(saved.delegations).toHaveLength(1);
+    expect(audits.at(-1)).toMatchObject({ userId: 'u-lawyer', kind: 'settings.delegations' });
+    // Người ủy quyền tự đặt: được (ủy quyền việc của chính mình).
+    const mine = actor('u-leader', { canManageDelegations: true });
+    const withOwn = await service.saveSettings(mine, {
+      ...saved,
+      delegations: [...saved.delegations, { fromUserId: 'u-leader', toUserId: 'u-leader-2', fromDate: '2026-12-01', toDate: '2026-12-05' }],
+    });
+    expect(withOwn.delegations).toHaveLength(2);
+    // Quản trị tenant được đặt cả khi người nhận là chính mình.
+    await expect(
+      service.saveSettings(actor('u-leader-2', { isTenantAdmin: true }), {
+        ...withOwn,
+        delegations: [...withOwn.delegations, { fromUserId: 'u-leader', toUserId: 'u-leader-2', fromDate: '2026-12-10', toDate: '2026-12-12' }],
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('VT-03: người không có quyền xuất sổ chỉ nhận tối đa 1.000 dòng; có quyền xuất thì nhận đủ và có nhật ký', async () => {
+    const { service, audits } = setup();
+    for (let index = 0; index < LEDGER_VIEW_LIMIT + 3; index += 1) await service.create(clerk, intake);
+    expect(await service.ledger(clerk, 'incoming', 2026)).toHaveLength(LEDGER_VIEW_LIMIT);
+    expect((await service.ledgerResult(clerk, 'incoming', 2026)).truncated).toBe(true);
+    const exporter = { ...clerk, canExportLedger: true };
+    const full = await service.ledgerResult(exporter, 'incoming', 2026, true);
+    expect(full.items).toHaveLength(LEDGER_VIEW_LIMIT + 3);
+    expect(full.truncated).toBe(false);
+    expect(audits.at(-1)).toMatchObject({ userId: 'u-clerk', kind: 'ledger.export', details: { direction: 'incoming', year: 2026, rows: LEDGER_VIEW_LIMIT + 3 } });
+    // Bỏ cờ xuất không đi vòng được: vẫn cắt ở mức xem.
+    expect((await service.ledgerResult(clerk, 'incoming', 2026, false)).items).toHaveLength(LEDGER_VIEW_LIMIT);
+    expect(((await service.ledgerResult(admin, 'incoming', 2026, false))).items).toHaveLength(LEDGER_VIEW_LIMIT + 3);
+  }, 60_000);
+
+  it('VT-04: cấu hình "mật chỉ người liên quan" bỏ việc cả phòng được giao tự thấy công văn mật; mặc định tắt thì như trước', async () => {
+    const { service, setSettings } = setup();
+    const letter = await dispatched(service, { confidentiality: 'confidential' });
+    const visible = async (viewer: ReturnType<typeof actor>) => {
+      try {
+        await service.detail(viewer, letter.id);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // Mặc định: cả phòng Kế toán (không chỉ định người xử lý) thấy.
+    expect(await visible(accountant)).toBe(true);
+    setSettings({ restrictedHandlersOnly: true });
+    expect(await visible(accountant)).toBe(false);
+    expect(await visible(financeHead)).toBe(true);
+    expect(await visible(lawyer)).toBe(true);
+    expect(await visible(legalHead)).toBe(true);
+    expect(await visible(clerk)).toBe(true);
+    expect(await visible(outsider)).toBe(false);
+    // Công văn thường không bị ảnh hưởng.
+    const plain = await dispatched(service);
+    await expect(service.detail(accountant, plain.id)).resolves.toBeDefined();
+  });
+
+  it('VT-04: tắt chế độ "mật chỉ người liên quan" sau khi bật cần quản trị văn thư; bật thì người cấu hình làm được', async () => {
+    const { service, audits } = setup();
+    const on = await service.saveSettings(configOnly, { ...DEFAULT_CORRESPONDENCE_SETTINGS, restrictedHandlersOnly: true });
+    expect(on.restrictedHandlersOnly).toBe(true);
+    expect(audits.at(-1)).toMatchObject({ kind: 'settings.restricted_view' });
+    await expect(service.saveSettings(configOnly, { ...on, restrictedHandlersOnly: false })).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
+    const off = await service.saveSettings(manager, { ...on, restrictedHandlersOnly: false });
+    expect(off.restrictedHandlersOnly).toBeUndefined();
+  });
+
+  it('VT-09: lỗi ghi nhật ký không làm hỏng việc cấu hình', async () => {
+    const fake = setup();
+    const failing = new CorrespondenceService(
+      { ...fake.store, recordAudit: async () => Promise.reject(new Error('mất bảng')) },
+      fake.files,
+      { snapshot: async () => organization },
+      () => TODAY,
+    );
+    await expect(failing.saveSettings(manager, { ...DEFAULT_CORRESPONDENCE_SETTINGS, clerkUserIds: ['u-lawyer'] })).resolves.toMatchObject({ clerkUserIds: ['u-lawyer'] });
   });
 });

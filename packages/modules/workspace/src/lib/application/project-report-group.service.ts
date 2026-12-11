@@ -12,7 +12,8 @@ import {
   ProjectNotFoundError,
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
-import { seesAllProjects } from './project.service.js';
+import type { ProjectRoleService } from './project-role.service.js';
+import { hasProjectRole, seesAllProjects, type ProjectAccess } from './project.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
@@ -35,6 +36,8 @@ export class ProjectReportGroupService {
     private readonly store: WorkspaceStore,
     /** Sinh id cho nhóm mới; test truyền hàm cố định. */
     private readonly newId: () => string = randomUUID,
+    /** Quyền của vai dự án (vai tuỳ biến). Vắng (test) thì dùng quyền mặc định của bốn vai hệ thống. */
+    private readonly roles?: Pick<ProjectRoleService, 'permissionsOf'>,
   ) {}
 
   async list(actor: WorkspaceActor): Promise<ProjectReportGroupList> {
@@ -80,7 +83,8 @@ export class ProjectReportGroupService {
     const project = await this.store.project.findById(actor.tenantId, projectId);
     if (!project) throw new ProjectNotFoundError(projectId);
     const role = await this.store.member.roleOf(actor.tenantId, projectId, actor.userId);
-    if (!canSetProjectReportGroup(actor, project, role)) throw new ProjectForbiddenError();
+    const permissions = role && this.roles ? await this.roles.permissionsOf(actor.tenantId, role) : undefined;
+    if (!canSetProjectReportGroup(actor, project, role, permissions)) throw new ProjectForbiddenError();
 
     const reportGroupId = value === null ? null : value.trim() || null;
     if (reportGroupId !== null) {
@@ -100,17 +104,23 @@ export function canEditReportGroups(actor: Pick<WorkspaceActor, 'canManage' | 'i
 }
 
 /**
- * Ai được đổi nhóm báo cáo của một dự án: người tạo, chủ nhiệm, mọi thành viên (vai nào cũng được, kể cả người xem),
- * quản trị tenant và người giữ `workspace.project.admin`. Người ngoài dự án thì không.
+ * Ai được đổi nhóm báo cáo của một dự án: chủ nhiệm và vai có quyền cập nhật toàn bộ dự án (mặc định quản lý), người
+ * quản trị Workspace (`workspace.manage`), quản trị tenant và người giữ `workspace.project.admin`. Nhóm này quyết định dự
+ * án gom vào lĩnh vực nào trong báo cáo doanh thu nên thành viên thường, người chỉ xem và người đã rời dự án (dù từng tạo
+ * nó) không đổi được. Dự án đã lưu trữ vẫn đổi được.
  */
 export function canSetProjectReportGroup(
-  actor: Pick<WorkspaceActor, 'userId' | 'isTenantAdmin' | 'canAdminProjects'>,
+  actor: Pick<WorkspaceActor, 'userId' | 'isTenantAdmin' | 'canAdminProjects'> & { readonly canManage?: boolean },
   project: Pick<Project, 'createdBy' | 'ownerUserId'>,
   role: ProjectRole | undefined,
+  permissions?: ProjectAccess['permissions'],
 ): boolean {
-  if (seesAllProjects(actor)) return true;
-  if (role) return true;
-  return project.createdBy === actor.userId || project.ownerUserId === actor.userId;
+  if (seesAllProjects(actor) || actor.canManage === true) return true;
+  if (!role) return false;
+  return hasProjectRole(
+    { project: project as Project, role, isTenantAdmin: false, canAdminProjects: false, permissions },
+    'manager',
+  );
 }
 
 /** Id nhóm của dự án nếu còn trong danh mục; id lạ (nhóm đã xoá) hay rỗng là chưa phân nhóm. */

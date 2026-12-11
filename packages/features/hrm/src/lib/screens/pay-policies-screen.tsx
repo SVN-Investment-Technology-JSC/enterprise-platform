@@ -16,6 +16,7 @@ import { payPolicyApi } from '../hrm-pay-policy-api';
 import { useHrmPermissions } from '../hrm-permissions';
 import { currentMonth, sortAssignmentsByPriority, viDate } from '../pay-policy-form';
 import { Button } from '../ui/button';
+import { PageTitle } from '../ui/page-title';
 import { MonthStepper } from '../ui/month-stepper';
 import { SortableTable, type SortableColumn } from '../ui/my-leave/sortable-table';
 import { AssignmentDialog } from '../ui/pay-policy/assignment-dialog';
@@ -236,36 +237,34 @@ export default function PayPoliciesScreen() {
 
   return (
     <div className="space-y-4 @container" data-testid="pay-policies-screen">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] font-bold text-slate-900">Chính sách lương</h1>
-          <p className="max-w-[80ch] text-[13px] text-slate-500">
-            Cấu hình một lần: chọn khoản và cách tính có sẵn, áp cho toàn công ty, nhóm, phòng ban, chức vụ hoặc từng người. Hằng
-            tháng bảng lương tự lấy theo đây.
-          </p>
-        </div>
-        {canManage ? (
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" className="h-9" onClick={() => setDialog({ kind: 'template' })}>
-              <Wand2 className="mr-1 size-4" /> Tạo nhanh từ mẫu
-            </Button>
-            <Button size="sm" variant="outline" className="h-9" onClick={() => setDialog({ kind: 'policy', policy: null })}>
-              <Plus className="mr-1 size-4" /> Tạo chính sách
-            </Button>
-            <Button size="sm" variant="outline" className="h-9" onClick={() => setDialog({ kind: 'exception' })}>
-              <UserCog className="mr-1 size-4" /> Ngoại lệ cho một nhân viên
-            </Button>
-            <Button
-              size="sm"
-              className="h-9 bg-blue-600 font-semibold text-white hover:bg-blue-700"
-              disabled={!policies.length}
-              onClick={() => setDialog({ kind: 'assign', assignment: null })}
-            >
-              Áp dụng chính sách
-            </Button>
-          </div>
-        ) : null}
-      </div>
+      <PageTitle
+        withTabs
+        title="Chính sách lương"
+        description="Cấu hình một lần: chọn khoản và cách tính có sẵn, áp cho toàn công ty, nhóm, phòng ban, chức vụ hoặc từng người. Hằng tháng bảng lương tự lấy theo đây."
+        actions={
+          canManage ? (
+            <>
+              <Button size="sm" variant="outline" className="h-9" onClick={() => setDialog({ kind: 'template' })}>
+                <Wand2 className="mr-1 size-4" /> Tạo nhanh từ mẫu
+              </Button>
+              <Button size="sm" variant="outline" className="h-9" onClick={() => setDialog({ kind: 'policy', policy: null })}>
+                <Plus className="mr-1 size-4" /> Tạo chính sách
+              </Button>
+              <Button size="sm" variant="outline" className="h-9" onClick={() => setDialog({ kind: 'exception' })}>
+                <UserCog className="mr-1 size-4" /> Ngoại lệ cho một nhân viên
+              </Button>
+              <Button
+                size="sm"
+                className="h-9 bg-blue-600 font-semibold text-white hover:bg-blue-700"
+                disabled={!policies.length}
+                onClick={() => setDialog({ kind: 'assign', assignment: null })}
+              >
+                Áp dụng chính sách
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
 
       {error ? (
         <InfoNote tone="red" role="alert">

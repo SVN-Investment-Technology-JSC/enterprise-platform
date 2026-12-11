@@ -37,7 +37,7 @@ import { ApprovalFooter } from '../ui/approvals/approval-footer';
 import { useIsNarrow, useTableFit } from '../ui/approvals/use-table-fit';
 import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
 import { directApprovalsView, parseDirectApprovals, type DirectApprovalEntry } from '../ui/approvals/use-direct-approvals';
-import { progressLabelOf, waitingNotice } from '../ui/approvals/approval-progress';
+import { isPartlyApproved, progressLabelOf, waitingNotice } from '../ui/approvals/approval-progress';
 import { briefItems, groupFirst } from '../ui/approvals/approval-brief';
 import { kindCounts, nextSort, sortApprovals, type ApprovalSortKey, type ApprovalSortState } from '../ui/approvals/approval-list-model';
 import {
@@ -611,10 +611,11 @@ function ApprovalsContent() {
   /** Tiến độ của dòng ở bảng: "1/2 đã duyệt" và, khi tôi đã duyệt, "Bạn đã duyệt, đang chờ <tên>". */
   const progressOf = (r: Row) => {
     if (!isPendingStatus(r.status)) return null;
-    const headline = progressLabelOf(summaryOf(r));
+    const summary = summaryOf(r);
+    const headline = progressLabelOf(summary);
     const mine = myPartDone(r);
     if (!headline && !mine) return null;
-    return { headline, note: mine ? waitingNotice(directApprovals.waitingFor(r.source.kind, r.id)) : null };
+    return { headline, partial: isPartlyApproved(summary), note: mine ? waitingNotice(directApprovals.waitingFor(r.source.kind, r.id)) : null };
   };
   const openRow = (r: Row, revise = false) => {
     setDetailKey(r.key);
@@ -778,6 +779,7 @@ function ApprovalsContent() {
                     onToggleSelect={(checked) => setSelected((prev) => (checked ? [...prev, r.key] : prev.filter((k) => k !== r.key)))}
                     onApprove={() => approveFromRow(r)}
                     onReject={() => askReject(r)}
+                    partlyApproved={progressOf(r)?.partial === true}
                   />
                 ))}
               </ul>

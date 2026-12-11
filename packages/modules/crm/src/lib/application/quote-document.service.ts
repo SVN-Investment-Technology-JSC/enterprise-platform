@@ -12,6 +12,7 @@ import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationErr
 import { isUuid, normalizeSearch } from '../domain/fields.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScopeService } from './data-scope.js';
+import { canReadInternalDocument } from './document.service.js';
 import type { DocumentStorage, DocumentStore } from './document-store.port.js';
 import type { QuoteDocumentStore } from './quote-document-store.port.js';
 
@@ -26,7 +27,8 @@ const REFERENCE_NOT_FOUND = 'Không tìm thấy tài liệu đính kèm.';
  *   đọc được theo phạm vi dữ liệu (ngoài phạm vi: không thấy, không đính kèm được, 404 như không có).
  * - Đính kèm cần `crm.document.write` và báo giá trong phạm vi đọc (cùng điều kiện tải tài liệu lên báo giá). Không nhân
  *   bản file: chỉ lưu liên kết; tải xuống ký URL theo object của tài liệu nguồn (300 giây).
- * - Xem danh sách và tải xuống tài liệu đã đính kèm: ai đọc được báo giá (đính kèm là chủ ý chia sẻ cùng báo giá).
+ * - Xem danh sách và tải xuống tài liệu đã đính kèm: ai đọc được báo giá (đính kèm là chủ ý chia sẻ cùng báo giá), TRỪ tài liệu có
+ *   đối tượng xem nội bộ: chỉ người có `crm.document.internal.read` thấy và tải (đính kèm không mở quyền này).
  *   Xoá tài liệu nguồn thì liên kết mất theo.
  */
 export class QuoteDocumentService {
@@ -68,6 +70,8 @@ export class QuoteDocumentService {
       const documents = await this.documents.listDocuments(actor.tenantId, { entityType: source.entityType, entityId: source.entityId });
       for (const document of documents) {
         if (document.currentVersionNo === null) continue;
+        // Tài liệu nội bộ chỉ người có `crm.document.internal.read` thấy; đính kèm vào báo giá không mở quyền này.
+        if (document.audience === 'internal' && !canReadInternalDocument(actor)) continue;
         if (search && !`${document.name} ${document.fileName ?? ''}`.toLowerCase().includes(search)) continue;
         result.push({ document, source, attached: attached.has(document.id) });
       }
@@ -83,6 +87,7 @@ export class QuoteDocumentService {
       const document = await this.documents.findDocument(actor.tenantId, reference.documentId);
       const source = await this.store.sourceOfDocument(actor.tenantId, reference.documentId);
       if (!document || !source) continue;
+      if (document.audience === 'internal' && !canReadInternalDocument(actor)) continue;
       result.push({ id: reference.id, document, source, createdAt: reference.createdAt, createdBy: reference.createdBy });
     }
     return result;
@@ -94,7 +99,7 @@ export class QuoteDocumentService {
     const documentId = typeof request?.documentId === 'string' ? request.documentId.toLowerCase() : '';
     if (!isUuid(documentId)) throw new CrmValidationError('DOCUMENT_REQUIRED', 'Vui lòng chọn tài liệu cần đính kèm.');
     const document = await this.documents.findDocument(actor.tenantId, documentId);
-    if (!document) throw new CrmNotFoundError(DOCUMENT_NOT_FOUND);
+    if (!document || (document.audience === 'internal' && !canReadInternalDocument(actor))) throw new CrmNotFoundError(DOCUMENT_NOT_FOUND);
     if (document.entityType === 'quote' && document.entityId === quoteId.toLowerCase()) {
       throw new CrmConflictError('DOCUMENT_ALREADY_ON_QUOTE', 'Tài liệu này đã thuộc báo giá, không cần đính kèm lại.');
     }
@@ -126,6 +131,8 @@ export class QuoteDocumentService {
     await this.requireQuote(actor, quoteId);
     const reference = isUuid(referenceId) ? await this.store.findReference(actor.tenantId, quoteId, referenceId) : undefined;
     if (!reference) throw new CrmNotFoundError(REFERENCE_NOT_FOUND);
+    const target = await this.documents.findDocument(actor.tenantId, reference.documentId);
+    if (target?.audience === 'internal' && !canReadInternalDocument(actor)) throw new CrmForbiddenError('Bạn không có quyền xem tài liệu nội bộ.');
     const stored = await this.documents.findDownloadVersion(actor.tenantId, reference.documentId, versionNo);
     if (!stored) throw new CrmNotFoundError('Tài liệu chưa có phiên bản tải lên xong hoặc không có phiên bản này.');
     return {

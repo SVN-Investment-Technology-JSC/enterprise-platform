@@ -130,3 +130,25 @@ describe('dashboard.model', () => {
     expect(Array.from({ length: 31 }, (_, index) => showBucketLabel(index, 31)).filter(Boolean)).toHaveLength(11);
   });
 });
+
+describe('thẻ chỉ số khi thiếu quyền xem lợi nhuận hoặc công nợ', () => {
+  it('máy chủ bỏ lợi nhuận/biên (không có crm.quote.cost.read): không có thẻ Lợi nhuận gộp, các thẻ khác còn', () => {
+    const { profit: _profit, marginPercent: _margin, ...rest } = dashboard().kpis;
+    const keys = dashboardCards({ ...dashboard(), kpis: rest }, CRM_NO_CAPABILITIES).map((card) => card.key);
+    expect(keys).not.toContain('profit');
+    expect(keys).toEqual(expect.arrayContaining(['revenue', 'newOrders', 'pipeline', 'winRate', 'receivables', 'pendingQuotes']));
+  });
+
+  it('máy chủ bỏ công nợ (không có crm.receivable.read): không có thẻ Công nợ phải thu', () => {
+    const { receivables: _receivables, ...rest } = dashboard().kpis;
+    const keys = dashboardCards({ ...dashboard(), kpis: rest }, CRM_NO_CAPABILITIES).map((card) => card.key);
+    expect(keys).not.toContain('receivables');
+    expect(keys).toContain('profit');
+  });
+
+  it('đủ cả hai: đủ thẻ như trước', () => {
+    expect(dashboardCards(dashboard(), CRM_NO_CAPABILITIES).map((card) => card.key)).toEqual(
+      expect.arrayContaining(['profit', 'receivables']),
+    );
+  });
+});

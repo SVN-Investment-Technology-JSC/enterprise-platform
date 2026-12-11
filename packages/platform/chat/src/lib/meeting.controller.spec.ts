@@ -20,6 +20,8 @@ describe('MeetingController', () => {
       mine: jest.fn().mockResolvedValue({ items: [] }),
       byCode: jest.fn().mockResolvedValue({ id: 'm' }),
       revoke: jest.fn().mockResolvedValue({ id: 'm', revoked: true }),
+      update: jest.fn().mockResolvedValue({ id: 'm', allowGuests: true }),
+      guestLookup: jest.fn().mockResolvedValue({ id: 'm' }),
     };
     return { access, meetings, controller: new MeetingController(access as never, meetings as never) };
   }
@@ -62,5 +64,35 @@ describe('MeetingController', () => {
 
     await new MeetingController(access as never, meetings as never).create(request, { title: 'y' });
     expect(meetings.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('bật/tắt khách (PATCH) là thao tác ghi: qua CSRF và kiểm feature.meeting_link trước khi chạm dịch vụ', async () => {
+    const failing = make(true);
+    await expect(failing.controller.update(request, 'id', { allowGuests: true })).rejects.toThrow('csrf');
+    expect(failing.meetings.update).not.toHaveBeenCalled();
+    const { access, meetings } = make();
+    const assertFeature = jest.fn().mockResolvedValue(undefined);
+    await new MeetingController(access as never, meetings as never, { assertFeature }).update(request, 'id', { allowGuests: true });
+    expect(assertFeature).toHaveBeenCalledWith('t', 'feature.meeting_link');
+    expect(meetings.update).toHaveBeenCalledWith(principal, 'id', { allowGuests: true });
+  });
+
+  it('đường nội bộ tra cuộc họp cho khách: bắt buộc x-service-token khớp INTERNAL_SERVICE_TOKEN; thiếu biến môi trường thì từ chối hết', async () => {
+    const saved = process.env['INTERNAL_SERVICE_TOKEN'];
+    try {
+      const { meetings, controller } = make();
+      const withToken = (token?: string) => ({ headers: token === undefined ? {} : { 'x-service-token': token } }) as unknown as Request;
+      delete process.env['INTERNAL_SERVICE_TOKEN'];
+      await expect(controller.guest(withToken('bất kỳ'), 't', 'c')).rejects.toMatchObject({ status: 401 });
+      process.env['INTERNAL_SERVICE_TOKEN'] = 'svc-secret';
+      await expect(controller.guest(withToken(), 't', 'c')).rejects.toMatchObject({ status: 401 });
+      await expect(controller.guest(withToken('sai'), 't', 'c')).rejects.toMatchObject({ status: 401 });
+      expect(meetings.guestLookup).not.toHaveBeenCalled();
+      await controller.guest(withToken('svc-secret'), 't', 'c');
+      expect(meetings.guestLookup).toHaveBeenCalledWith('t', 'c');
+    } finally {
+      if (saved === undefined) delete process.env['INTERNAL_SERVICE_TOKEN'];
+      else process.env['INTERNAL_SERVICE_TOKEN'] = saved;
+    }
   });
 });

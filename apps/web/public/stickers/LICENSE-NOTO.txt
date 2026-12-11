@@ -1,0 +1,6 @@
+Nhãn dán chat: Noto Emoji Animation
+Tác giả: Google LLC. Giấy phép: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+Nguồn: https://googlefonts.github.io/noto-emoji-animation/
+Tệp tải bằng tools/chat/download-noto-stickers.mjs từ https://fonts.gstatic.com/s/e/notoemoji/latest/<mã>/lottie.json.
+Các tệp trong stickers/noto/ là dữ liệu hoạt ảnh Lottie (JSON), giữ nguyên nội dung gốc. Danh sách mã: tools/chat/noto-stickers.manifest.json.

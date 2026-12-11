@@ -24,10 +24,21 @@ import { addDays } from '../domain/receivables.js';
 import { conversionSteps, resolvePeriod, salesFigures, tenderWinRate } from '../domain/sales-report.js';
 import { roundVnd } from '../domain/pricing-engine.js';
 import type { SalesSettingsStore } from './contract-store.port.js';
+import { canViewQuoteCost } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScopeService } from './data-scope.js';
 import { vietnamToday } from './pricing.service.js';
 import type { SalesReportStore } from './sales-report-store.port.js';
+
+/** Bỏ giá vốn, lợi nhuận, biên khỏi số liệu bán hàng khi người xem không được xem giá vốn. */
+export function hideCostFigures<T extends { costAmount?: number; profit?: number; marginPercent?: number | null }>(figures: T, canSeeCost: boolean): T {
+  if (canSeeCost) return figures;
+  const rest: { -readonly [K in keyof T]: T[K] } = { ...figures };
+  delete rest.costAmount;
+  delete rest.profit;
+  delete rest.marginPercent;
+  return rest;
+}
 
 /** Xem báo cáo Bán hàng: `crm.report.read` (quản trị tenant luôn có). */
 export function requireReportReader(actor: CrmActor): void {
@@ -71,12 +82,14 @@ export class SalesReportService {
       },
       SALES_REPORT_MAX_ROWS,
     );
+    // Giá vốn, lợi nhuận, biên là dữ liệu có quyền riêng (`crm.quote.cost.read`): báo cáo cho xem doanh thu không kèm theo.
+    const figures = (raw: Parameters<typeof salesFigures>[0]) => hideCostFigures(salesFigures(raw), canViewQuoteCost(actor));
     return {
       ...period,
       groupBy,
-      rows: result.rows.map((row) => ({ key: row.key, code: row.code, label: row.label ?? '', ...salesFigures(row.figures) })),
+      rows: result.rows.map((row) => ({ key: row.key, code: row.code, label: row.label ?? '', ...figures(row.figures) })),
       truncated: result.truncated,
-      totals: salesFigures(result.totals),
+      totals: figures(result.totals),
     };
   }
 
@@ -139,6 +152,8 @@ export class SalesReportService {
   /** Công nợ theo khách, đơn quá hạn, doanh thu chưa thu (RPT-07, TC-RPT-07). */
   async receivables(actor: CrmActor, query: ReceivableReportQuery): Promise<ReceivableReport> {
     requireReportReader(actor);
+    // Công nợ có quyền riêng (`crm.receivable.read`): quyền xem báo cáo không đủ để thấy công nợ từng khách.
+    if (!actor.canReadReceivable && !actor.isTenantAdmin) throw new CrmForbiddenError('Bạn không có quyền xem công nợ phải thu.');
     const asOf = this.today();
     const scope = await this.scopes.resolve(actor);
     const { customers, overdueOrders } = await this.store.receivables(actor.tenantId, scope, {

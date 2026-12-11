@@ -88,8 +88,12 @@ describe('luật manage bao hàm quyền hẹp', () => {
 
   it('quyền hẹp không kéo ngược lên manage', () => {
     expect(tenantActionHeld(['inventory.read'], 'inventory.manage')).toBe(false);
+    // Quyền ghi kéo theo quyền xem (để vào được Kho) nhưng không kéo ngược lên quản lý hay giá vốn.
     expect(
       tenantActionHeld(['inventory.transaction.write'], 'inventory.read'),
+    ).toBe(true);
+    expect(
+      tenantActionHeld(['inventory.transaction.write'], 'inventory.manage'),
     ).toBe(false);
   });
 
@@ -102,7 +106,7 @@ describe('luật manage bao hàm quyền hẹp', () => {
       (a) => tenantActionTier(a.key) === 'basic',
     ).length;
     expect(basicCount).toBeGreaterThanOrEqual(80);
-    expect(basicCount).toBeLessThanOrEqual(120);
+    expect(basicCount).toBeLessThanOrEqual(130);
     for (const preset of TENANT_MODULE_PRESETS) {
       expect(preset.actionKeys.length).toBeGreaterThan(0);
       for (const key of preset.actionKeys) expect(catalog.has(key)).toBe(true);
@@ -146,14 +150,15 @@ describe('quyền Lịch biểu', () => {
     'core.calendar.event.manage',
     'core.calendar.settings',
     'core.calendar.fleet.dispatch',
+    'core.calendar.fleet.manage',
   ];
   const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.calendar.'));
 
-  it('đủ 8 action, cùng nhóm "Lịch biểu", nhãn tiếng Việt có dấu, không trùng khoá', () => {
+  it('đủ 9 action, cùng nhóm "Hệ thống · Lịch biểu", nhãn tiếng Việt có dấu, không trùng khoá', () => {
     expect(entries.map((a) => a.key).sort()).toEqual([...CALENDAR].sort());
     expect(new Set(entries.map((a) => a.key)).size).toBe(entries.length);
     for (const entry of entries) {
-      expect(entry.group).toBe('Lịch biểu');
+      expect(entry.group).toBe('Hệ thống · Lịch biểu');
       expect(entry.label).toMatch(/[ạảãàáâấầẩẫậăắằẳẵặẹẻẽèéêếềểễệịỉĩìíọỏõòóôốồổỗộơớờởỡợụủũùúưứừửữựỳỷỹýđ]/i);
       expect(entry.label).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
     }
@@ -166,7 +171,7 @@ describe('quyền Lịch biểu', () => {
     expect(tenantActionHeld(['core.calendar.view_all'], 'core.calendar.read')).toBe(true);
     expect(tenantActionHeld(['core.calendar.view_team'], 'core.calendar.read')).toBe(true);
     expect(tenantActionHeld(['core.calendar.view_team'], 'core.calendar.view_all')).toBe(false);
-    for (const key of ['core.calendar.create', 'core.calendar.room.book', 'core.calendar.event.manage', 'core.calendar.settings', 'core.calendar.fleet.dispatch']) {
+    for (const key of ['core.calendar.create', 'core.calendar.room.book', 'core.calendar.event.manage', 'core.calendar.settings', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) {
       expect(expandTenantActions([key])).toContain('core.calendar.read');
       expect(tenantActionHeld([key], 'core.calendar.read')).toBe(true);
     }
@@ -180,7 +185,11 @@ describe('quyền Lịch biểu', () => {
     expect(tenantActionHeld(['core.calendar.read'], 'core.calendar.create')).toBe(false);
     expect(tenantActionHeld(['core.calendar.create'], 'core.calendar.room.book')).toBe(false);
     expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.settings')).toBe(false);
-    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.dispatch')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.fleet.manage'], 'core.calendar.fleet.dispatch')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.fleet.manage')).toBe(false);
+    // Quyền cấu hình Lịch biểu đã gồm điều xe và khai báo xe: khớp code trước đây (settings ngầm điều được xe), nay minh bạch trên màn Phân quyền.
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.dispatch')).toBe(true);
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.manage')).toBe(true);
   });
 
   it('core.calendar.* không ánh xạ vào phân hệ nào (không cần cổng vào phân hệ)', () => {
@@ -192,7 +201,7 @@ describe('quyền Giao diện hệ thống', () => {
   it('có đúng một action core.appearance.manage, nhóm riêng, nhãn tiếng Việt; chỉ quản trị mới có sẵn', () => {
     const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.appearance.'));
     expect(entries.map((a) => a.key)).toEqual(['core.appearance.manage']);
-    expect(entries[0]?.group).toBe('Giao diện hệ thống');
+    expect(entries[0]?.group).toBe('Hệ thống · Giao diện');
     expect(tenantActionHeld(['core.calendar.settings'], 'core.appearance.manage')).toBe(false);
     expect(tenantActionHeld(['core.appearance.manage'], 'core.appearance.manage')).toBe(true);
   });

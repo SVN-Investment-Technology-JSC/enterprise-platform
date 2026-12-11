@@ -1,5 +1,4 @@
 import { assertQuotaOnApprove, assertQuotaOnCreate } from './hrm-request-quota.js';
-import { assertRequestWithinMonth } from './hrm-request-month.js';
 import { assertRequestTiming } from './hrm-request-time-rules.js';
 import { attachRequestToOverlappingTrips } from './hrm-request-project-links.js';
 import { applyLeaveDelta, ensureLeaveBalance } from './hrm-leave-balance.js';
@@ -666,7 +665,6 @@ export async function createLeaveGroup(
       await db.query(`UPDATE hrm_schema.leave_requests SET group_id=$3 WHERE tenant_id=$1 AND id=$2`, [tenant, row.id, leader.id]);
       row = { ...row, group_id: leader.id };
       if (opts.afterCreate) row = await opts.afterCreate(row);
-      assertRequestWithinMonth('leave', row);
       await assertQuotaOnCreate(db, tenant, 'leave', row);
       await assertRequestTiming(db, tenant, 'leave', row);
       await attachRequestToOverlappingTrips(db, {

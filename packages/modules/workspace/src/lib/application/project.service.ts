@@ -43,6 +43,7 @@ import {
   type UpdateProjectRequest,
   type WorkItemStatus,
 } from '@enterprise-platform/contracts-workspace';
+import { recordWorkspaceAudit } from './workspace-audit.js';
 import {
   ProjectArchivedError,
   ProjectCodeConflictError,
@@ -51,6 +52,7 @@ import {
   ProjectNotFoundError,
   ProjectPermissionForbiddenError,
   ProjectRoleForbiddenError,
+  WorkspaceActionForbiddenError,
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
 import { projectProgress } from '../domain/progress.rules.js';
@@ -389,6 +391,11 @@ export class ProjectService {
   }
 
   async create(actor: WorkspaceActor, input: CreateProjectRequest): Promise<Project> {
+    // Quyền tạo dự án riêng với quyền ghi công việc nói chung (`workspace.project.create`). Cờ vắng (lời gọi nội bộ, test)
+    // thì không chặn; guard luôn đặt giá trị thật.
+    if (!actor.isTenantAdmin && actor.canCreateProjects === false) {
+      throw new WorkspaceActionForbiddenError('Bạn không có quyền tạo dự án.');
+    }
     const name = requireText(input.name, 'Tên dự án', 180);
     assertDateOrder(input.startDate, input.endDate);
     const projectType = (await this.resolveGroup(actor, input.projectType)) ?? undefined;
@@ -714,6 +721,17 @@ export class ProjectService {
         changes[field] = value;
       }
       const current = await this.procedureLinkSettings(actor.tenantId);
+      // Các cài đặt `engine*` quyết định ai được huỷ hiệu lực, xoá, đổi quy trình hồ sơ bên Quy trình. Người giữ
+      // `workspace.manage` hoặc `procedure.definition.manage` (hoặc quản trị tenant) đổi được như trước; cờ
+      // `canManageProcedureLink` do guard tính. Chỉ chặn khi giá trị THẬT SỰ đổi (gửi lại giá trị cũ thì qua).
+      const engineChanged = Object.entries(changes).some(
+        ([field, value]) => field.startsWith('engine') && current[field as keyof ProcedureLinkSettings] !== value,
+      );
+      if (engineChanged && !actor.isTenantAdmin && actor.canManageProcedureLink === false) {
+        throw new WorkspaceActionForbiddenError(
+          'Đổi người được huỷ hiệu lực, xoá hay đổi quy trình của hồ sơ cần quyền quản trị Workspace hoặc thiết kế quy trình.',
+        );
+      }
       await this.store.settings.set(
         actor.tenantId,
         PROCEDURE_LINK_KEY,
@@ -753,6 +771,13 @@ export class ProjectService {
         actor.userId,
       );
     }
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'settings.archive.save',
+      entityType: 'settings',
+      entityId: 'project-archive-settings',
+      summary: { input },
+    });
     return this.archiveSettings(actor);
   }
 
@@ -1019,6 +1044,15 @@ export class ProjectService {
 
     const current = await this.store.member.list(actor.tenantId, projectId);
 
+    // Đổi người giữ vai chủ nhiệm qua danh sách thành viên cũng là đổi chủ nhiệm: cùng luật với `update` (chỉ chủ
+    // nhiệm hiện tại, quản trị tenant hoặc quản trị dự án), kẻo quản lý dự án tự gán mình làm chủ nhiệm.
+    const currentOwners = new Set(
+      current.filter((member) => member.role === 'owner').map((member) => member.userId),
+    );
+    if (currentOwners.size > 0 && !currentOwners.has(owners[0].userId)) {
+      requireProjectRole(access, 'owner');
+    }
+
     // Người mới thêm phải có trong tổ chức. Chỉ kiểm người MỚI: một thành
     // viên cũ đã rời tổ chức vẫn giữ được trong danh sách cho tới khi bàn
     // giao xong việc của họ.
@@ -1046,7 +1080,19 @@ export class ProjectService {
       }
     }
 
-    return this.store.member.replaceAll(actor.tenantId, projectId, actor.userId, members);
+    const saved = await this.store.member.replaceAll(actor.tenantId, projectId, actor.userId, members);
+    await recordWorkspaceAudit(this.store, actor.tenantId, {
+      actorUserId: actor.userId,
+      action: 'project.members.set',
+      entityType: 'project',
+      entityId: projectId,
+      summary: {
+        before: current.map((member) => ({ userId: member.userId, role: member.role })),
+        after: members.map((member) => ({ userId: member.userId, role: member.role })),
+        ownerChanged: !currentOwners.has(owners[0].userId),
+      },
+    });
+    return saved;
   }
 
   /**

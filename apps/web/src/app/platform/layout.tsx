@@ -17,21 +17,22 @@ export default async function PlatformLayout({
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
 
   let principal: AuthenticatedPrincipal | undefined;
+  let authServiceUnreachable = false;
   try {
     const meResponse = await fetch(`${api}/api/auth/v1/me`, {
       headers: { cookie: cookieHeader },
       cache: 'no-store',
     });
-    if (meResponse.ok) {
-      principal = (await meResponse.json()) as AuthenticatedPrincipal;
-      if (principal.kind !== 'platform-admin') {
-        redirect('/dashboard');
-      }
-    } else {
-      redirect('/login/admin');
-    }
+    if (meResponse.ok) principal = (await meResponse.json()) as AuthenticatedPrincipal;
   } catch {
-    // Development fallback without auth service
+    authServiceUnreachable = true;
+  }
+  // `redirect()` ném lỗi đặc biệt của Next nên phải gọi NGOÀI try/catch; trước đây catch rỗng nuốt mất lệnh chuyển hướng và
+  // khung quản trị vẫn dựng cho người không phải quản trị nền tảng. Chỉ bản phát triển không có dịch vụ xác thực mới được bỏ qua.
+  if (!principal) {
+    if (!authServiceUnreachable || process.env.NODE_ENV === 'production') redirect('/login/admin');
+  } else if (principal.kind !== 'platform-admin') {
+    redirect('/dashboard');
   }
 
   const displayName = principal?.displayName ?? 'Platform Admin';

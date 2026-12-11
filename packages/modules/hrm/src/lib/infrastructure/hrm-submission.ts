@@ -1,6 +1,5 @@
 import { assertQuotaOnCreate } from './hrm-request-quota.js';
 import { assertRequestTiming } from './hrm-request-time-rules.js';
-import { assertRequestWithinMonth } from './hrm-request-month.js';
 import type { Pool, PoolClient } from 'pg';
 import type {
   HrmProcedureLink,
@@ -157,7 +156,6 @@ export async function submitHrmRequest(
         actorId: input.initiatedBy,
         newRequestId: row.id as string,
       }, input.replaces);
-    if (row.status !== 'DRAFT') assertRequestWithinMonth(input.kind as HrmRequestKind, row);
     if (row.status !== 'DRAFT') await assertQuotaOnCreate(db, input.tenantId, input.kind as HrmRequestKind, row);
     if (row.status !== 'DRAFT') await assertRequestTiming(db, input.tenantId, input.kind as HrmRequestKind, row);
     if (draft) {

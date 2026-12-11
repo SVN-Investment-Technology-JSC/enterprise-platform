@@ -128,6 +128,17 @@ export class WorkspaceAccessGuard implements CanActivate {
       canDeleteDocuments,
       canReadDocuments,
       canReadFinance,
+      canWriteFinance: tenantAdmin || tenantActionHeld(held, 'workspace.finance.write'),
+      // Người đổi được cài đặt Workspace (`workspace.manage`) hoặc thiết kế quy trình (`procedure.definition.manage`)
+      // đều đổi được các mục `engine*`, như trước nhóm 4: chỉ người chẳng có quyền nào trong hai quyền đó mới bị chặn.
+      canManageProcedureLink:
+        tenantAdmin ||
+        tenantActionHeld(held, 'workspace.manage') ||
+        tenantActionHeld(held, 'procedure.definition.manage'),
+      canExportReports: tenantAdmin || tenantActionHeld(held, 'workspace.report.export'),
+      canCreateProjects: tenantAdmin || tenantActionHeld(held, 'workspace.project.create'),
+      canWriteCustomers: tenantAdmin || tenantActionHeld(held, 'workspace.customer.write'),
+      canDeleteCustomers: tenantAdmin || tenantActionHeld(held, 'workspace.customer.delete'),
       canAdminProjects: tenantActionHeld(held, 'workspace.project.admin'),
       canViewAllReports: tenantActionHeld(held, 'workspace.report.all'),
     };

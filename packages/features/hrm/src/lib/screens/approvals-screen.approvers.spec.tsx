@@ -95,6 +95,9 @@ describe('ApprovalsScreen: người duyệt chỉ hiện ở panel chi tiết, c
     // Bảng chỉ có tiến độ "1/2 đã duyệt" dưới chip trạng thái, không liệt kê từng người (xem ở chi tiết).
     expect(row.textContent).not.toMatch(/Nguyễn A|Trần B|Chờ:/);
     expect(within(row).getByTestId('approval-progress-l1').textContent).toBe('1/2 đã duyệt');
+    // Đã có người duyệt (1/2) nhưng chưa đủ: chip là "Đang duyệt" (xanh dương), không phải "Chờ duyệt" của đơn chưa ai duyệt.
+    expect(within(row).getByText('Đang duyệt')).toBeTruthy();
+    expect(within(row).queryByText('Chờ duyệt')).toBeNull();
     expect(screen.queryByTestId('approver-col-l1')).toBeNull();
     expect(screen.queryByTestId('approver-col-l2')).toBeNull();
     expect(screen.queryByTestId('approver-cell')).toBeNull();

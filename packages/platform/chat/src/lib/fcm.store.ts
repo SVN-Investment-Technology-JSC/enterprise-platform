@@ -188,6 +188,12 @@ export async function clearVoipTokens(db: ChatDb, ids: readonly string[]): Promi
   await db.query(`UPDATE core_schema.fcm_device_tokens SET voip_token = NULL, apns_sandbox = false WHERE id = ANY($1::uuid[])`, [ids]);
 }
 
+/** Lưu lại môi trường APNs đúng của token VoIP (sau khi gửi được ở máy chủ kia). */
+export async function setApnsSandbox(db: ChatDb, ids: readonly string[], sandbox: boolean): Promise<void> {
+  if (ids.length === 0) return;
+  await db.query(`UPDATE core_schema.fcm_device_tokens SET apns_sandbox = $2 WHERE id = ANY($1::uuid[]) AND voip_token IS NOT NULL`, [ids, sandbox]);
+}
+
 export async function markFcmSent(db: ChatDb, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   await db.query(

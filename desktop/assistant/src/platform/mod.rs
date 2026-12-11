@@ -12,6 +12,7 @@ mod menu;
 mod panel;
 mod runtime;
 mod shortcut;
+mod shot;
 mod toast;
 mod tray;
 mod webview;
@@ -136,6 +137,14 @@ pub enum UserEvent {
     ChatError(String),
     /// Tải tệp xong (đường dẫn, thành công).
     Downloaded(Option<PathBuf>, bool),
+    /// Phím tắt cắt màn hình (`WM_HOTKEY`, mục 5o).
+    Hotkey,
+    /// Luồng chụp màn hình xong (khung ảnh BMP hoặc lỗi).
+    ShotCaptured(Box<shot::Captured>),
+    /// Lệnh của trang lớp cắt màn hình (sẵn sàng, huỷ, nhật ký).
+    ShotUi(erp_assistant::shot::ShotCommand),
+    /// Trang lớp cắt màn hình gửi ảnh PNG đã cắt cho một việc (chép / gửi vào chat / lưu), kèm vùng cắt trang báo.
+    ShotAction(erp_assistant::shot::ShotAction, Option<(i64, i64, i64, i64)>, Vec<u8>),
     /// Cài WebView2 Runtime xong (phiên bản) hoặc lỗi (lý do).
     RuntimeInstalled(Result<String, String>),
     /// Bộ cài bản mới đã kiểm: chạy rồi thoát.

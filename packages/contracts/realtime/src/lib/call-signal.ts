@@ -55,6 +55,11 @@ export interface CallState {
   readonly meeting?: CallMeetingRef;
   /** Người bị chủ phòng mời ra: không tự vào lại bằng link trong phiên họp này (phòng đóng khi hết người thì xoá danh sách). Chỉ ở cuộc họp. */
   readonly kicked?: readonly string[];
+  /**
+   * KHÁCH đang/đã ở trong phòng họp (người ngoài vào bằng link khách, không có tài khoản): `userId` (mã khách ngẫu nhiên) -> tên khách tự đặt.
+   * Khách không làm chủ phòng, không mời ai, không ghi âm; phòng chỉ mở khi có người trong công ty, và đóng khi người trong công ty cuối cùng rời.
+   */
+  readonly guests?: Readonly<Record<string, string>>;
   readonly media: CallMedia;
   /** Người bấm gọi. */
   readonly initiatorId: string;
@@ -156,6 +161,8 @@ export const CALL_ERROR_CODES = [
   'unavailable',
   /** Tính năng (gọi, họp bằng link, ghi âm) bị tắt theo gói của công ty; `message` nói rõ và gợi ý liên hệ nâng gói. */
   'feature_disabled',
+  /** Khách vào họp khi phòng chưa có người trong công ty: chờ rồi thử lại (giao diện tự thử lại). */
+  'not_started',
 ] as const;
 export type CallErrorCode = (typeof CALL_ERROR_CODES)[number];
 
@@ -199,6 +206,12 @@ export function callRoomName(tenantId: string, callId: string): string {
 
 /** Dữ liệu trao đổi qua kênh dữ liệu LiveKit (chat trong cuộc gọi). Không lưu ở đâu: chỉ người đang trong cuộc thấy, cuộc gọi hết là mất. */
 export const CALL_CHAT_TOPIC = 'ep.call.chat';
+/**
+ * Tín hiệu "đang ghi âm": người bắt đầu ghi gửi `{ recording: true }` cho cả phòng (gửi lại khi có người mới vào) và `{ recording: false }`
+ * khi dừng, để MỌI người trong cuộc thấy banner "X đang ghi âm". Người gửi lấy từ danh tính LiveKit (không tin trường khai trong nội dung).
+ * Bản app cũ không biết kênh này nên bỏ qua; chỉ là tín hiệu thông báo, không phải biện pháp chặn ghi âm (quyền ghi do máy chủ kiểm).
+ */
+export const CALL_RECORDING_TOPIC = 'ep.call.recording';
 /**
  * Kênh byte stream LiveKit chở tệp gửi trong chat cuộc gọi (trực tiếp giữa các trình duyệt trong phòng, KHÔNG qua kho lưu trữ của máy chủ
  * và không tạo bản ghi nào). Thuộc tính của stream: {@link CALL_FILE_ATTR_ID} là id tin do người gửi đặt.

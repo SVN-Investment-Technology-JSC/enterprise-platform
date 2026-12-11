@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { expandTenantActions, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { PlatformAccessController } from './platform-access.controller.js';
 import type { PlatformIdentityService } from './platform-identity.service.js';
 jest.mock('./platform-identity.service.js', () => ({
@@ -142,7 +142,8 @@ describe('Tenant authorization API gates', () => {
     ).toEqual(['tenant-a', 'user']);
   });
   it('gates legacy organization update and assignment independently', async () => {
-    principal = { ...principal, permissions: ['core.organization.create'] };
+    // Quyền hiệu lực của người thật đã bung bao hàm: `create` gồm `assign` (gán người), nhưng không gồm `update`.
+    principal = { ...principal, permissions: expandTenantActions(['core.organization.create']) };
     await expect(
       controller.createOrganizationResource(request, 'core', {
         action: 'update-node',
@@ -165,6 +166,94 @@ describe('Tenant authorization API gates', () => {
     ]);
     expect(await controller.moduleCatalog(request)).toEqual({
       modules: [{ key: 'procedure-engine' }],
+    });
+  });
+
+  describe('sửa người dùng theo quyền từng trường', () => {
+    const update = (body: Record<string, unknown>) => controller.updateCoreUser(request, 'u1', body);
+    beforeEach(() => {
+      (identity as unknown as { updateCoreUser: jest.Mock }).updateCoreUser = jest.fn(async () => ({ id: 'u1' }));
+    });
+    const as = (...keys: string[]) => {
+      principal = { ...principal, permissions: expandTenantActions(keys) };
+    };
+
+    it('quyền cũ core.users.update vẫn sửa được tên, mật khẩu và trạng thái (đã bao hàm hai quyền con)', async () => {
+      as('core.users.update');
+      await update({ fullName: 'B' });
+      await update({ password: 'mat-khau-moi' });
+      await update({ status: 'disabled' });
+      await update({ fullName: 'B', password: 'mat-khau-moi', status: 'active' });
+      expect((identity as unknown as { updateCoreUser: jest.Mock }).updateCoreUser).toHaveBeenCalledTimes(4);
+    });
+
+    it('chỉ có password.reset: đặt lại mật khẩu được, nhưng không sửa tên hay khoá tài khoản', async () => {
+      as('core.users.password.reset');
+      await update({ password: 'mat-khau-moi' });
+      await expect(update({ fullName: 'B' })).rejects.toMatchObject({ status: 403 });
+      await expect(update({ status: 'disabled' })).rejects.toMatchObject({ status: 403 });
+      await expect(update({ password: 'x-y-z-123', status: 'disabled' })).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('chỉ có status.manage: khoá/mở khoá được, nhưng không đổi mật khẩu', async () => {
+      as('core.users.status.manage');
+      await update({ status: 'disabled' });
+      await expect(update({ password: 'mat-khau-moi' })).rejects.toMatchObject({ status: 403 });
+      await expect(update({ email: 'x@y.test' })).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('không có quyền sửa người dùng (chỉ xem hoặc chỉ tạo/xoá) thì 403 và không gọi service', async () => {
+      for (const keys of [['core.users.read'], ['core.users.create'], ['core.users.delete']]) {
+        as(...keys);
+        await expect(update({ password: 'mat-khau-moi' })).rejects.toMatchObject({ status: 403 });
+        await expect(update({ fullName: 'B' })).rejects.toMatchObject({ status: 403 });
+      }
+      expect((identity as unknown as { updateCoreUser: jest.Mock }).updateCoreUser).not.toHaveBeenCalled();
+    });
+
+    it('quản trị tenant luôn được', async () => {
+      principal = { ...principal, roles: ['tenant-admin'], permissions: [] };
+      await update({ password: 'mat-khau-moi', status: 'disabled', fullName: 'B' });
+      expect((identity as unknown as { updateCoreUser: jest.Mock }).updateCoreUser).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('gán người vào chức danh', () => {
+    const assign = () => controller.createOrganizationResource(request, 'core', { action: 'assign-user' });
+    const endAssignment = () => controller.createOrganizationResource(request, 'core', { action: 'delete-assignment' });
+    const as = (...keys: string[]) => {
+      principal = { ...principal, permissions: expandTenantActions(keys) };
+    };
+
+    it('create và update cũ vẫn gán được (đã bao hàm core.organization.assign); chỉ delete hoặc chỉ read thì không gán', async () => {
+      as('core.organization.create');
+      await assign();
+      as('core.organization.update');
+      await assign();
+      as('core.organization.assign');
+      await assign();
+      as('core.organization.delete');
+      await expect(assign()).rejects.toMatchObject({ status: 403 });
+      as('core.organization.read');
+      await expect(assign()).rejects.toMatchObject({ status: 403 });
+      expect(identity.mutateCoreOrganization).toHaveBeenCalledTimes(3);
+    });
+
+    it('kết thúc phân công nhận quyền xoá như trước hoặc quyền gán người', async () => {
+      as('core.organization.delete');
+      await endAssignment();
+      as('core.organization.assign');
+      await endAssignment();
+      as('core.organization.create');
+      await endAssignment();
+      as('core.organization.read');
+      await expect(endAssignment()).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('truyền id người thao tác cho nhật ký', async () => {
+      as('core.organization.assign');
+      await assign();
+      expect(identity.mutateCoreOrganization).toHaveBeenCalledWith('tenant-a', { action: 'assign-user' }, 'user');
     });
   });
 });

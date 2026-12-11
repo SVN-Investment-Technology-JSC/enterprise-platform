@@ -16,6 +16,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { PoolClient } from 'pg';
 import { callPreviewExcerpt } from './call-message.js';
+import { locationView, type StoredLocation } from './chat-location.js';
 
 /** Phần của `pg` mà kho cần: chạy được cả trên pool lẫn client trong giao dịch. */
 export type ChatDb = Pick<PoolClient, 'query'>;
@@ -799,6 +800,8 @@ interface MessageRow {
   client_id: string | null;
   system_event: ChatSystemEvent | null;
   call_meta: ChatCallMeta | null;
+  location_meta: StoredLocation | null;
+  sticker_id: string | null;
   is_edited: boolean;
   is_deleted: boolean;
   created_at: Date;
@@ -812,7 +815,7 @@ interface MessageRow {
 
 const MESSAGE_SELECT = `
   SELECT m.id, m.conversation_id, m.sender_id, m.kind, m.body, m.mentions, m.reply_to_id, m.client_id,
-         m.system_event, m.call_meta, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
+         m.system_event, m.call_meta, m.location_meta, m.sticker_id, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
          r.id AS r_id, r.sender_id AS r_sender_id, r.body AS r_body, r.is_deleted AS r_is_deleted,
          (SELECT count(*) FROM chat_schema.attachments ra WHERE ra.message_id = r.id) AS r_attachments
     FROM chat_schema.messages m
@@ -827,6 +830,12 @@ export interface MessageRecord {
   readonly mentions: readonly string[];
   readonly isDeleted: boolean;
   readonly createdAt: string;
+}
+
+/** Tin này là tin nhãn dán (không sửa được). */
+export async function isStickerMessage(db: ChatDb, id: string): Promise<boolean> {
+  const result = await db.query<{ sticker_id: string | null }>(`SELECT sticker_id FROM chat_schema.messages WHERE id = $1`, [id]);
+  return Boolean(result.rows[0]?.sticker_id);
 }
 
 export async function findMessage(db: ChatDb, id: string, lock = false): Promise<MessageRecord | null> {
@@ -1021,6 +1030,8 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     reactions: row.is_deleted ? [] : (reactionsOf.get(row.id) ?? []),
     systemEvent: row.system_event ?? null,
     ...(row.call_meta ? { call: row.call_meta } : {}),
+    ...(row.location_meta && !row.is_deleted ? { location: locationView(row.location_meta, new Date()) } : {}),
+    ...(row.sticker_id && !row.is_deleted ? { sticker: row.sticker_id } : {}),
     clientId: row.client_id,
     isEdited: row.is_edited,
     isDeleted: row.is_deleted,
@@ -1123,6 +1134,10 @@ export async function insertMessage(
     readonly id?: string;
     /** Chỉ truyền khi doanh nghiệp đã có cột `has_link` (migration 0029). */
     readonly hasLink?: boolean;
+    /** Tin chia sẻ vị trí (migration 0047); chỉ truyền khi gửi vị trí. */
+    readonly locationMeta?: StoredLocation;
+    /** Tin nhãn dán (migration 0048); chỉ truyền khi gửi nhãn dán. */
+    readonly stickerId?: string;
   },
 ): Promise<{ id: string; createdAt: string }> {
   const columns = ['conversation_id', 'sender_id', 'kind', 'body', 'mentions', 'reply_to_id', 'client_id', 'system_event'];
@@ -1146,6 +1161,16 @@ export async function insertMessage(
     values.push(input.hasLink);
     columns.push('has_link');
     placeholders.push(`$${values.length}::boolean`);
+  }
+  if (input.locationMeta) {
+    values.push(JSON.stringify(input.locationMeta));
+    columns.push('location_meta');
+    placeholders.push(`$${values.length}::jsonb`);
+  }
+  if (input.stickerId) {
+    values.push(input.stickerId);
+    columns.push('sticker_id');
+    placeholders.push(`$${values.length}::text`);
   }
   const result = await db.query<{ id: string; created_at: Date }>(
     `INSERT INTO chat_schema.messages (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING id, created_at`,
@@ -1197,7 +1222,7 @@ export async function updateMessageBody(
  */
 export async function recallMessage(db: ChatDb, id: string, withHasLink = false): Promise<string[]> {
   await db.query(
-    `UPDATE chat_schema.messages SET body = '', mentions = '{}', is_deleted = true${withHasLink ? ', has_link = false' : ''}, updated_at = now() WHERE id = $1`,
+    `UPDATE chat_schema.messages SET body = '', mentions = '{}', sticker_id = NULL, is_deleted = true${withHasLink ? ', has_link = false' : ''}, updated_at = now() WHERE id = $1`,
     [id],
   );
   await db.query(`DELETE FROM chat_schema.reactions WHERE message_id = $1`, [id]);
@@ -1221,15 +1246,29 @@ export async function setReaction(db: ChatDb, messageId: string, userId: string,
   );
 }
 
-/** Mốc đã đọc/đã nhận để hiện "đã nhận", "đã xem". Cuộc chung: những người đã đọc gần nhất (tối đa 200). */
-export async function memberWatermarks(db: ChatDb, conversationId: string, kind: ChatConversationKind): Promise<ChatMemberView[]> {
+/**
+ * Mốc đã đọc/đã nhận để hiện "đã nhận", "đã xem". Cuộc chung: những người đã đọc gần nhất (tối đa 200).
+ * `viewerId` là người đang xem: thành viên KHÁC đã bật "Ẩn trạng thái đã xem" (migration 0049, `hideReceipts` = bảng đã có) bị bỏ mốc đọc
+ * (`lastReadAt` = null) ngay trong truy vấn, nên mốc đọc thật không bao giờ rời máy chủ; mốc đã nhận giữ nguyên nên bên gửi thấy "Đã nhận".
+ * (Không thể thay mốc đọc bằng mốc đã nhận: giao diện coi "mốc đọc >= giờ tin" là "đã xem".) Cuộc chung: người đã ẩn không có trong danh sách người đã đọc.
+ * Chính người đó vẫn thấy mốc của mình.
+ */
+export async function memberWatermarks(
+  db: ChatDb,
+  conversationId: string,
+  kind: ChatConversationKind,
+  options: { readonly viewerId: string; readonly hideReceipts: boolean },
+): Promise<ChatMemberView[]> {
+  const hidden = options.hideReceipts ? `(s.hide_read_receipts IS TRUE AND m.user_id <> $2::uuid)` : 'false';
+  const join = options.hideReceipts ? 'LEFT JOIN chat_schema.user_settings s ON s.user_id = m.user_id' : '';
   const result = await db.query<MemberRow>(
-    kind === 'company'
-      ? `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND last_read_at IS NOT NULL
-          ORDER BY last_read_at DESC LIMIT 200`
-      : `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND left_at IS NULL
-          ORDER BY joined_at, user_id`,
-    [conversationId],
+    `SELECT m.user_id, m.role, m.joined_at, m.left_at,
+            CASE WHEN ${hidden} THEN NULL ELSE m.last_read_at END AS last_read_at,
+            m.last_delivered_at, m.muted, m.cleared_at
+       FROM chat_schema.members m ${join}
+      WHERE m.conversation_id = $1 AND ${kind === 'company' ? `m.last_read_at IS NOT NULL AND NOT ${hidden}` : 'm.left_at IS NULL'}
+      ORDER BY ${kind === 'company' ? 'last_read_at DESC NULLS LAST, m.user_id LIMIT 200' : 'm.joined_at, m.user_id'}`,
+    options.hideReceipts ? [conversationId, options.viewerId] : [conversationId],
   );
   return result.rows.map((row) => ({
     userId: row.user_id,
@@ -1484,4 +1523,25 @@ export async function listLinkMessages(
     [input.conversationId, input.clearedAt, input.before, input.limit],
   );
   return result.rows.map((row) => ({ id: row.id, senderId: row.sender_id, body: row.body, createdAt: iso(row.created_at) }));
+}
+
+/* ------------------------- Cài đặt chat theo người (migration 0049) ------------------------- */
+
+/** Doanh nghiệp đã có bảng cài đặt chat (migration 0049)? Kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
+export async function hasUserSettingsTable(db: ChatDb): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(`SELECT to_regclass('chat_schema.user_settings') IS NOT NULL AS ready`);
+  return Boolean(result.rows[0]?.ready);
+}
+
+export async function readUserSettings(db: ChatDb, userId: string): Promise<{ hideReadReceipts: boolean }> {
+  const result = await db.query<{ hide_read_receipts: boolean }>(`SELECT hide_read_receipts FROM chat_schema.user_settings WHERE user_id = $1`, [userId]);
+  return { hideReadReceipts: Boolean(result.rows[0]?.hide_read_receipts) };
+}
+
+export async function writeUserSettings(db: ChatDb, userId: string, settings: { readonly hideReadReceipts: boolean }): Promise<void> {
+  await db.query(
+    `INSERT INTO chat_schema.user_settings (user_id, hide_read_receipts) VALUES ($1, $2)
+     ON CONFLICT (user_id) DO UPDATE SET hide_read_receipts = EXCLUDED.hide_read_receipts, updated_at = now()`,
+    [userId, settings.hideReadReceipts],
+  );
 }

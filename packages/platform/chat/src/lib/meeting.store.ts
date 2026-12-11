@@ -2,9 +2,10 @@ import { randomBytes } from 'node:crypto';
 import { MEETING_CODE_ALPHABET, MEETING_CODE_LENGTH, MEETING_EXPIRY_DAYS, MEETING_LIST_LIMIT } from '@enterprise-platform/contracts-chat';
 import type { ChatDb } from './chat.store.js';
 
-/** Bảng cuộc họp (migration core 0037) chưa có: lỗi `undefined_table` của Postgres. */
+/** Bảng cuộc họp (migration core 0037) hoặc cột mới (0046 `allow_guests`) chưa có: lỗi `undefined_table` / `undefined_column` của Postgres. */
 export function isMissingMeetingTable(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: string }).code === '42P01';
+  const code = typeof error === 'object' && error !== null ? (error as { code?: string }).code : undefined;
+  return code === '42P01' || code === '42703';
 }
 
 /** Vi phạm chỉ mục duy nhất (trùng mã). */
@@ -33,6 +34,7 @@ export interface MeetingRecord {
   readonly createdByName: string;
   readonly createdAt: string;
   readonly lastUsedAt: string;
+  readonly allowGuests: boolean;
 }
 
 interface MeetingRow {
@@ -45,9 +47,10 @@ interface MeetingRow {
   created_by_name: string | null;
   created_at: Date;
   last_used_at: Date;
+  allow_guests: boolean | null;
 }
 
-const COLUMNS = `m.id, m.code, m.title, m.description, m.scheduled_at, m.created_by, m.created_at, m.last_used_at,
+const COLUMNS = `m.id, m.code, m.title, m.description, m.scheduled_at, m.created_by, m.created_at, m.last_used_at, m.allow_guests,
   COALESCE(NULLIF(btrim(u.full_name), ''), u.email, 'Người dùng') AS created_by_name`;
 const FROM = `chat_schema.meetings m LEFT JOIN core_schema.users u ON u.id = m.created_by`;
 /** Còn hiệu lực: chưa thu hồi và dùng lần cuối chưa quá {@link MEETING_EXPIRY_DAYS} ngày. */
@@ -64,19 +67,34 @@ function recordOf(row: MeetingRow): MeetingRecord {
     createdByName: row.created_by_name?.trim() || 'Người dùng',
     createdAt: row.created_at.toISOString(),
     lastUsedAt: row.last_used_at.toISOString(),
+    allowGuests: row.allow_guests === true,
   };
 }
 
 /** Thêm một cuộc họp; trùng mã thì ném lỗi 23505 để nơi gọi sinh mã khác. */
 export async function insertMeeting(
   db: ChatDb,
-  input: { readonly code: string; readonly title: string; readonly description: string | null; readonly scheduledAt: string | null; readonly createdBy: string },
+  input: {
+    readonly code: string;
+    readonly title: string;
+    readonly description: string | null;
+    readonly scheduledAt: string | null;
+    readonly createdBy: string;
+    readonly allowGuests?: boolean;
+  },
 ): Promise<MeetingRecord> {
-  const inserted = await db.query<{ id: string }>(
-    `INSERT INTO chat_schema.meetings (code, title, description, scheduled_at, created_by)
-     VALUES ($1, $2, $3, $4::timestamptz, $5) RETURNING id`,
-    [input.code, input.title, input.description, input.scheduledAt, input.createdBy],
-  );
+  // Không bật khách thì không đụng cột mới: DB công ty chưa chạy migration 0046 vẫn tạo được cuộc họp thường.
+  const inserted = input.allowGuests
+    ? await db.query<{ id: string }>(
+        `INSERT INTO chat_schema.meetings (code, title, description, scheduled_at, created_by, allow_guests)
+         VALUES ($1, $2, $3, $4::timestamptz, $5, true) RETURNING id`,
+        [input.code, input.title, input.description, input.scheduledAt, input.createdBy],
+      )
+    : await db.query<{ id: string }>(
+        `INSERT INTO chat_schema.meetings (code, title, description, scheduled_at, created_by)
+         VALUES ($1, $2, $3, $4::timestamptz, $5) RETURNING id`,
+        [input.code, input.title, input.description, input.scheduledAt, input.createdBy],
+      );
   const result = await db.query<MeetingRow>(`SELECT ${COLUMNS} FROM ${FROM} WHERE m.id = $1`, [inserted.rows[0]!.id]);
   return recordOf(result.rows[0]!);
 }
@@ -84,6 +102,23 @@ export async function insertMeeting(
 /** Cuộc họp CÒN HIỆU LỰC theo mã (đã chuẩn hoá), không thì `null`. */
 export async function liveMeetingByCode(db: ChatDb, code: string): Promise<MeetingRecord | null> {
   const result = await db.query<MeetingRow>(`SELECT ${COLUMNS} FROM ${FROM} WHERE m.code = $1 AND ${LIVE}`, [code]);
+  return result.rows[0] ? recordOf(result.rows[0]) : null;
+}
+
+/** Cuộc họp CÒN HIỆU LỰC theo mã mà khách được vào (`allow_guests`), không thì `null`. */
+export async function liveGuestMeetingByCode(db: ChatDb, code: string): Promise<MeetingRecord | null> {
+  const result = await db.query<MeetingRow>(`SELECT ${COLUMNS} FROM ${FROM} WHERE m.code = $1 AND m.allow_guests AND ${LIVE}`, [code]);
+  return result.rows[0] ? recordOf(result.rows[0]) : null;
+}
+
+/** Bật/tắt cho khách: chỉ người tạo, chỉ khi còn hiệu lực. Trả bản ghi mới, không có quyền / không có thì `null`. */
+export async function setMeetingGuests(db: ChatDb, id: string, userId: string, allowGuests: boolean): Promise<MeetingRecord | null> {
+  const updated = await db.query<{ id: string }>(
+    `UPDATE chat_schema.meetings m SET allow_guests = $3 WHERE m.id = $1 AND m.created_by = $2 AND ${LIVE} RETURNING m.id`,
+    [id, userId, allowGuests],
+  );
+  if (!updated.rows[0]) return null;
+  const result = await db.query<MeetingRow>(`SELECT ${COLUMNS} FROM ${FROM} WHERE m.id = $1`, [id]);
   return result.rows[0] ? recordOf(result.rows[0]) : null;
 }
 

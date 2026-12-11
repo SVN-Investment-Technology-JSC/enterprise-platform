@@ -4,7 +4,7 @@ import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { downloadFromUrl, isOfficeConvertible, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { Download, Eye } from 'lucide-react';
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { fileIcon, ImageLightbox } from './attachments';
+import { fileIcon, ImageLightbox, useFittedImage } from './attachments';
 import { formatBytes } from './chat-model';
 import styles from './chat.module.scss';
 import {
@@ -107,11 +107,12 @@ async function downloadIn(info: WorkAttachmentInfo): Promise<void> {
 /** Tệp xem trước được trong khung (kể cả Office đời cũ qua bản PDF); loại khác (tệp nén...) bấm là tải thẳng về máy. */
 const canView = (info: WorkAttachmentInfo): boolean => Boolean(previewKindOf(info.fileName, info.contentType, { convertOffice: true }));
 
-function ImageThumb({ info, onOpen }: { info: WorkAttachmentInfo; onOpen: (url: string) => void }) {
+function ImageThumb({ info, onOpen, single }: { info: WorkAttachmentInfo; onOpen: (url: string) => void; single: boolean }) {
   const url = useImageUrl(info);
+  const fit = useFittedImage(info.id, single);
   return (
-    <button type="button" className={styles.imageThumb} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${info.fileName}`}>
-      {url ? <img src={url} alt={info.fileName} loading="lazy" /> : null}
+    <button type="button" className={fit.className} style={fit.style} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${info.fileName}`}>
+      {url ? <img src={url} alt={info.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
     </button>
   );
 }
@@ -195,7 +196,7 @@ export function WorkMessageAttachments({ documentIds }: { documentIds: readonly 
       {images.length > 0 ? (
         <div className={images.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
           {images.map((info) => (
-            <ImageThumb key={info.id} info={info} onOpen={(url) => setPreview({ url, info })} />
+            <ImageThumb key={info.id} info={info} single={images.length === 1} onOpen={(url) => setPreview({ url, info })} />
           ))}
         </div>
       ) : null}

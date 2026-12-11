@@ -89,20 +89,22 @@ export interface Sheet {
 
 export function salesSheet(report: SalesReport, personName: (userId: string) => string): Sheet {
   const dimension = SALES_REPORT_DIMENSION_LABELS[report.groupBy];
+  // Giá vốn, lợi nhuận, biên vắng khi người xem không có `crm.quote.cost.read`: bảng xuất không có các cột này.
+  const withCost = report.totals.profit !== undefined;
+  const cost = (costAmount: number | undefined, profit: number | undefined, margin: number | null | undefined) =>
+    withCost ? [costAmount ?? null, profit ?? null, margin ?? null] : [];
   return {
     name: 'Doanh thu',
     rows: [
-      [`Doanh thu, lợi nhuận theo ${dimension.toLowerCase()} từ ${day(report.from)} đến ${day(report.to)}`],
-      [dimension, 'Mã', 'Sản lượng', 'Doanh thu (chưa VAT)', 'VAT', 'Giá vốn thực tế', 'Lợi nhuận gộp', 'Biên lợi nhuận (%)', 'Số đơn'],
+      [`Doanh thu${withCost ? ', lợi nhuận' : ''} theo ${dimension.toLowerCase()} từ ${day(report.from)} đến ${day(report.to)}`],
+      [dimension, 'Mã', 'Sản lượng', 'Doanh thu (chưa VAT)', 'VAT', ...(withCost ? ['Giá vốn thực tế', 'Lợi nhuận gộp', 'Biên lợi nhuận (%)'] : []), 'Số đơn'],
       ...report.rows.map((row) => [
         salesRowLabel(report.groupBy, row, personName),
         row.code,
         row.quantity,
         row.revenue,
         row.vatAmount,
-        row.costAmount,
-        row.profit,
-        row.marginPercent,
+        ...cost(row.costAmount, row.profit, row.marginPercent),
         row.orderCount,
       ]),
       [
@@ -111,9 +113,7 @@ export function salesSheet(report: SalesReport, personName: (userId: string) => 
         report.totals.quantity,
         report.totals.revenue,
         report.totals.vatAmount,
-        report.totals.costAmount,
-        report.totals.profit,
-        report.totals.marginPercent,
+        ...cost(report.totals.costAmount, report.totals.profit, report.totals.marginPercent),
         report.totals.orderCount,
       ],
     ],

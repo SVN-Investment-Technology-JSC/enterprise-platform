@@ -46,6 +46,7 @@ import {
 import { STOCK_DOCUMENT_STATUS_LABEL, STOCK_DOCUMENT_TYPE_LABEL } from '../stock-document.model';
 import { DocumentStatusBadge, errorMessage } from './stock-document-parts';
 import { useUserLabel } from '../user-names';
+import { useInventoryPermissions } from '../inventory-permissions';
 import { Button } from '../ui/button';
 
 type ReportView = 'WAREHOUSE' | 'LOT' | 'SERIAL' | 'MOVEMENTS' | 'APPROVALS';
@@ -364,6 +365,13 @@ const INITIAL_STOCK_FILTERS: StockFilters = {
 /** Tiêu đề cột "Chờ kiểm định": tên đầy đủ (kèm "không đạt") nằm ở chú thích và thanh số liệu, để tiêu đề cột không cao quá hai dòng. */
 const BLOCKED_HEADER = <span title={STOCK_QUANTITY_LABEL.blocked}>Chờ kiểm định</span>;
 
+/** Cột giá vốn / thành tiền theo giá vốn: bị bỏ khỏi bảng khi người xem không có `inventory.cost.read` (API cũng đã bỏ các trường này). */
+const COST_COLUMN_KEYS: ReadonlySet<string> = new Set(['avgCost', 'stockValue', 'unitCost', 'value', 'valueIn', 'valueOut', 'costAmount', 'differenceValue']);
+
+export function visibleReportColumns<TRow>(columns: readonly DataColumn<TRow>[], canReadCost: boolean): readonly DataColumn<TRow>[] {
+  return canReadCost ? columns : columns.filter((column) => !COST_COLUMN_KEYS.has(column.key));
+}
+
 const WAREHOUSE_COLUMNS: readonly DataColumn<StockReportWarehouseRow>[] = [
   {
     key: 'warehouse',
@@ -466,6 +474,7 @@ function StockReportView({
   warehouses: readonly Warehouse[];
   catalog?: InventoryTradeCatalog;
 }) {
+  const { canReadCost } = useInventoryPermissions();
   const categoryOptions = useMemo(() => categoryFilterOptions(catalog), [catalog]);
   const warehouseChoices = useMemo(() => warehouseOptions(warehouses), [warehouses]);
   const [filters, setFilters] = useState<StockFilters>(INITIAL_STOCK_FILTERS);
@@ -592,7 +601,7 @@ function StockReportView({
           className="min-h-0 flex-1"
           tableId="inventory.reports.warehouse"
           aria-label="Tồn theo kho"
-          columns={WAREHOUSE_COLUMNS}
+          columns={visibleReportColumns(WAREHOUSE_COLUMNS, canReadCost)}
           rows={report?.groupBy === 'WAREHOUSE' ? report.rows : []}
           rowKey={(row) => `${row.warehouseId}:${row.materialId}`}
           empty="Không có dòng tồn nào khớp bộ lọc."
@@ -603,7 +612,7 @@ function StockReportView({
           className="min-h-0 flex-1"
           tableId="inventory.reports.lot"
           aria-label="Tồn theo lô"
-          columns={LOT_COLUMNS}
+          columns={visibleReportColumns(LOT_COLUMNS, canReadCost)}
           rows={report?.groupBy === 'LOT' ? report.rows : []}
           rowKey={(row) => `${row.lotId}:${row.warehouseId}`}
           empty="Không có lô nào khớp bộ lọc."
@@ -614,7 +623,7 @@ function StockReportView({
           className="min-h-0 flex-1"
           tableId="inventory.reports.serial"
           aria-label="Tồn theo serial"
-          columns={SERIAL_COLUMNS}
+          columns={visibleReportColumns(SERIAL_COLUMNS, canReadCost)}
           rows={report?.groupBy === 'SERIAL' ? report.rows : []}
           rowKey={(row) => row.serialId}
           empty="Không có serial nào khớp bộ lọc."
@@ -795,6 +804,7 @@ function MovementReportView({
   onView: (view: ReportView) => void;
   warehouses: readonly Warehouse[];
 }) {
+  const { canReadCost } = useInventoryPermissions();
   const [period, setPeriod] = useState<PeriodFilters>(initialPeriod);
   const [category, setCategory] = useState('');
   const [docType, setDocType] = useState('');
@@ -910,7 +920,7 @@ function MovementReportView({
           className="min-h-0 flex-1"
           tableId="inventory.reports.movements"
           aria-label="Bút toán chi tiết"
-          columns={LINE_COLUMNS}
+          columns={visibleReportColumns(LINE_COLUMNS, canReadCost)}
           rows={report?.lines ?? []}
           rowKey={(line) => line.transactionId}
           loading={waiting}
@@ -926,7 +936,7 @@ function MovementReportView({
           className="min-h-0 flex-1"
           tableId="inventory.reports.movement-summary"
           aria-label="Tổng theo nhóm"
-          columns={SUMMARY_COLUMNS}
+          columns={visibleReportColumns(SUMMARY_COLUMNS, canReadCost)}
           rows={report?.summary ?? []}
           rowKey={(row) => row.category}
           loading={waiting}
@@ -937,7 +947,7 @@ function MovementReportView({
           className="min-h-0 flex-1"
           tableId="inventory.reports.movement-breakdown"
           aria-label="Theo loại chứng từ và kho"
-          columns={BREAKDOWN_COLUMNS}
+          columns={visibleReportColumns(BREAKDOWN_COLUMNS, canReadCost)}
           rows={report?.breakdown ?? []}
           rowKey={(row) => `${row.category}:${row.docType ?? ''}:${row.warehouseCode}`}
           loading={waiting}
@@ -1006,6 +1016,7 @@ function ApprovalReportView({
   onView: (view: ReportView) => void;
   warehouses: readonly Warehouse[];
 }) {
+  const { canReadCost } = useInventoryPermissions();
   const [period, setPeriod] = useState<PeriodFilters>(initialPeriod);
   const [docType, setDocType] = useState('');
   const [status, setStatus] = useState('');
@@ -1096,7 +1107,7 @@ function ApprovalReportView({
         className="min-h-0 flex-1"
         tableId="inventory.reports.approvals"
         aria-label="Lịch sử duyệt"
-        columns={APPROVAL_COLUMNS}
+        columns={visibleReportColumns(APPROVAL_COLUMNS, canReadCost)}
         rows={report?.rows ?? []}
         rowKey={(row) => row.documentId}
         loading={loading || (!report && !error)}

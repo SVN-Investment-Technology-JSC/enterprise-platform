@@ -63,6 +63,7 @@ export class ProcedureAccessGuard implements CanActivate {
       canDeleteDefinitions: held.includes('procedure.definition.delete'),
       canPublish: held.includes('procedure.definition.publish'),
       canCreateInstances: held.includes('procedure.instance.create'),
+      canCreateOnBehalf: can('procedure.instance.create_on_behalf'),
       canExportInstances: held.includes('procedure.instance.export'),
       canReadAllInstances: can('procedure.instance.read_all'),
       canReverseInstances: can('procedure.instance.reverse'),

@@ -236,6 +236,8 @@ export class SocialCommentService {
       mentionUserIds,
       ...(input.attachmentIds !== undefined ? { attachmentIds: desiredIds, uploaderId: actor.userId } : {}),
       events,
+      // Người kiểm duyệt sửa bình luận của người khác: lưu bản cũ và người sửa (xem bảng `comment_edits`).
+      ...(row.authorId !== actor.userId ? { editedByOther: actor.userId } : {}),
     });
     if (input.attachmentIds !== undefined && this.commentAttachments) {
       // Tệp bị gỡ khỏi bình luận thì xoá khỏi kho ngay.

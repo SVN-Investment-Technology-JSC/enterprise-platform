@@ -56,6 +56,8 @@ export interface CorrespondenceActor {
   readonly canReadReports: boolean;
   readonly canConfigure: boolean;
   readonly canManageDelegations?: boolean;
+  /** Quản trị văn thư (`correspondence.manage`): chỉ định người làm văn thư, hạ độ mật, tắt "mật chỉ người liên quan". */
+  readonly canManage?: boolean;
 }
 
 /* ---------------------------------------------------------------- bản ghi */
@@ -406,11 +408,25 @@ export interface WorkflowUpsert {
   readonly conditions: LetterCondition | null;
 }
 
+/** Một dòng nhật ký cấu hình / xuất sổ: ai làm gì, tóm tắt và chi tiết trước/sau. */
+export interface ConfigAuditEntry {
+  readonly userId: string;
+  /** `settings.clerks`, `settings.delegations`, `settings.restricted_view`, `settings`, `catalog`, `workflow`, `register`, `ledger.export`... */
+  readonly kind: string;
+  readonly summary: string;
+  readonly details?: Record<string, unknown>;
+}
+
 export interface CorrespondenceStore {
   tablesReady(tenantId: string): Promise<boolean>;
 
   settings(tenantId: string): Promise<CorrespondenceSettings>;
   saveSettings(tenantId: string, userId: string, settings: CorrespondenceSettings): Promise<void>;
+  /**
+   * Nhật ký thay đổi cấu hình và xuất sổ (chỉ ghi thêm, bảng `config_audit`). Lỗi ghi không làm hỏng thao tác chính
+   * (bên gọi nuốt lỗi và cảnh báo); store chưa có bảng thì bỏ qua.
+   */
+  recordAudit(tenantId: string, entry: ConfigAuditEntry): Promise<void>;
 
   catalog(tenantId: string): Promise<CatalogItem[]>;
   saveCatalogItem(tenantId: string, userId: string, id: string | undefined, input: CatalogUpsert): Promise<CatalogItem>;

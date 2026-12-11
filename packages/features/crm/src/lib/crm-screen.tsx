@@ -159,6 +159,13 @@ export function CrmScreen() {
     hidden: !status || !pages.includes(page) || !sectionViews.includes(page.id),
   }));
 
+  // Trang nhúng trong trợ lý máy tính không có thanh bên lẫn bộ chuyển phần (`navSwitcher`): dải tab phải có ĐỦ mọi trang người dùng được thấy
+  // (cả Quản lý khách hàng, Bán hàng, Giao dịch), không lọc theo phần đang chọn.
+  const embedNav: readonly ModuleNavItem<CrmView>[] = nav.map((item) => ({
+    ...item,
+    hidden: !status || !pages.some((page) => page.id === item.id),
+  }));
+
   return (
     <ModuleShell<CrmView>
       moduleKey="crm"
@@ -171,6 +178,7 @@ export function CrmScreen() {
       collapsible
       collapsed={railCollapsed}
       onCollapsedChange={setRailCollapsed}
+      embedNav={embedNav}
       navSwitcher={
         status ? (
           <CrmSectionSwitcher

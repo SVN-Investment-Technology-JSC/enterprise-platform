@@ -53,6 +53,15 @@
   min-width: 0;
 }
 
+.sep {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--ept-neutral-200, #e5e7eb);
+}
+
 .badge {
   min-width: 18px;
   padding: 0 6px;

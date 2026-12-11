@@ -172,12 +172,16 @@ export class CustomerTimelineService {
       ? await this.customers.getCustomer(actor.tenantId, scope, customerId)
       : undefined;
     if (!customer) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
-    return this.timeline.customerTimeline(
+    const page = await this.timeline.customerTimeline(
       actor.tenantId,
       scope,
       customerId,
       decodeCursor(query.cursor),
       pageLimit(query.limit),
     );
+    // Số tiền nợ, lần thu, điều chỉnh công nợ là dữ liệu của `crm.receivable.read`: mở được khách không có nghĩa là xem được chúng.
+    // Lọc sau khi lấy trang (con trỏ giữ nguyên) nên trang có thể ngắn hơn, vẫn đi tiếp được.
+    if (actor.canReadReceivable === true || actor.isTenantAdmin) return page;
+    return { ...page, items: page.items.filter((entry) => entry.kind !== 'receivable') };
   }
 }

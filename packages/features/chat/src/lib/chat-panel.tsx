@@ -5,6 +5,7 @@ import { BellRing, Bot, Briefcase, CheckCircle2, Maximize2, MessageCircle, Minim
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AssistantPane, useAssistantAvailable } from './assistant-pane';
 import { useChat } from './chat-context';
+import { refreshServerSettings, setHideReadReceipts, useServerChatSettings } from './chat-server-settings';
 import styles from './chat.module.scss';
 import { ConversationList } from './conversation-list';
 import { requestDesktopPermission, updateChatSettings, useChatSettings } from './desktop-notify';
@@ -49,12 +50,15 @@ function NotificationBar() {
   );
 }
 
-function SettingsPopover({ onClose }: { onClose: () => void }) {
+/** `accountOnly`: chỉ cài đặt theo tài khoản (trang chat riêng/trợ lý: thông báo do ứng dụng tự lo nên không có mục thông báo trình duyệt). */
+function SettingsPopover({ onClose, accountOnly = false }: { onClose: () => void; accountOnly?: boolean }) {
   const { settings, permission } = useChatSettings();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) onClose();
+      const target = event.target as Element;
+      // Bấm đúng nút bánh răng khi hộp đang mở: để nút tự đóng hộp (không đóng trước rồi nút mở lại).
+      if (ref.current && !ref.current.contains(target) && !target.closest?.('button[aria-label="Cài đặt chat"]')) onClose();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -70,9 +74,16 @@ function SettingsPopover({ onClose }: { onClose: () => void }) {
     };
   }, [onClose]);
   const desktopOn = settings.desktop && permission === 'granted';
+  const server = useServerChatSettings();
+  // Cài đặt theo tài khoản (ẩn trạng thái đã xem) lấy từ máy chủ mỗi lần mở hộp.
+  useEffect(() => {
+    void refreshServerSettings();
+  }, []);
   return (
     <div ref={ref} className={`${styles.popover} ${styles.settings}`} role="dialog" aria-label="Cài đặt chat">
       <p className={styles.settingsTitle}>Cài đặt chat</p>
+      {accountOnly ? null : (
+      <>
       <div className={styles.toggleRow}>
         <span>
           Thông báo Windows
@@ -105,6 +116,25 @@ function SettingsPopover({ onClose }: { onClose: () => void }) {
           onClick={() => updateChatSettings({ sound: !settings.sound })}
         />
       </div>
+      </>
+      )}
+      <div className={styles.toggleRow}>
+        <span>Ẩn trạng thái đã xem</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={server.settings.hideReadReceipts}
+          aria-label="Ẩn trạng thái đã xem"
+          className={styles.switch}
+          disabled={!server.loaded || server.saving}
+          onClick={() => void setHideReadReceipts(!server.settings.hideReadReceipts)}
+        />
+      </div>
+      {server.error ? (
+        <p className={styles.settingsError} role="alert">
+          {server.error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -280,7 +310,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         className={[styles.body, (workTab ? activeWorkId : active) ? styles.bodyThreadOpen : '', styles.bodyResizable].filter(Boolean).join(' ')}
         style={{ '--chat-list-w': `${listWidth}px` } as CSSProperties}
       >
-        {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} />}
+        {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} onOpenSettings={page ? () => setSettingsOpen((value) => !value) : undefined} />}
         <ListResizer width={listWidth} onChange={setListWidth} defaultWidth={defaultListWidth} />
         {workTab ? (
           activeWorkId ? (
@@ -307,6 +337,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         )}
       </div>
       )}
+      {page && settingsOpen ? <SettingsPopover accountOnly onClose={() => setSettingsOpen(false)} /> : null}
       {creating ? (
         <CreateGroupDialog
           me={me.userId}

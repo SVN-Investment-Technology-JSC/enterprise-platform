@@ -96,6 +96,51 @@ describe('workspace module capabilities', () => {
     expect(plain.request.workspaceActor).toMatchObject({ canViewAllReports: false });
   });
 
+  it('quyền tài chính, khách hàng, tạo dự án tách riêng: ghi công việc không kéo theo; manage kéo theo (trừ xoá khách hàng)', async () => {
+    const plain = setup(['workspace.read', 'workspace.task.write'], '/projects');
+    await plain.guard.canActivate(plain.context);
+    expect(plain.request.workspaceActor).toMatchObject({
+      canWriteTasks: true,
+      canReadFinance: false,
+      canWriteFinance: false,
+      canCreateProjects: false,
+      canWriteCustomers: false,
+      canDeleteCustomers: false,
+    });
+    const granted = setup(
+      ['workspace.read', 'workspace.task.write', 'workspace.finance.write', 'workspace.project.create', 'workspace.customer.write'],
+      '/projects',
+    );
+    await granted.guard.canActivate(granted.context);
+    expect(granted.request.workspaceActor).toMatchObject({
+      canReadFinance: true,
+      canWriteFinance: true,
+      canCreateProjects: true,
+      canWriteCustomers: true,
+      canDeleteCustomers: false,
+    });
+    const manage = setup(['workspace.manage'], '/projects');
+    await manage.guard.canActivate(manage.context);
+    expect(manage.request.workspaceActor).toMatchObject({
+      canWriteFinance: true,
+      canCreateProjects: true,
+      canWriteCustomers: true,
+      canDeleteCustomers: false,
+    });
+  });
+
+  it('đổi cài đặt engine* của liên kết Quy trình: workspace.manage HOẶC procedure.definition.manage đều được (sửa lùi QT-06)', async () => {
+    const plain = setup(['workspace.read', 'workspace.task.write'], '/projects');
+    await plain.guard.canActivate(plain.context);
+    expect(plain.request.workspaceActor).toMatchObject({ canManageProcedureLink: false });
+    const manage = setup(['workspace.manage'], '/projects');
+    await manage.guard.canActivate(manage.context);
+    expect(manage.request.workspaceActor).toMatchObject({ canManageProcedureLink: true });
+    const designer = setup(['workspace.read', 'workspace.task.write', 'procedure.definition.manage'], '/projects');
+    await designer.guard.canActivate(designer.context);
+    expect(designer.request.workspaceActor).toMatchObject({ canManageProcedureLink: true });
+  });
+
   it('xóa tài liệu được phép khi cấp đích danh hoặc là quản trị tenant', async () => {
     const granted = setup(['workspace.read', 'workspace.document.delete'], '/documents/1', 'DELETE');
     await expect(granted.guard.canActivate(granted.context)).resolves.toBe(true);

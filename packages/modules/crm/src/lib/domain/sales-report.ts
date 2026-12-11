@@ -44,8 +44,11 @@ export interface RawFigures {
   readonly orderCount: number;
 }
 
+/** Số liệu đủ giá vốn, lợi nhuận, biên (trước khi che theo quyền xem giá vốn). */
+export type FullSalesFigures = SalesFigures & { readonly costAmount: number; readonly profit: number; readonly marginPercent: number | null };
+
 /** Lợi nhuận gộp = doanh thu − giá vốn thực tế; biên theo engine giá (2 chữ số). */
-export function salesFigures(raw: RawFigures): SalesFigures {
+export function salesFigures(raw: RawFigures): FullSalesFigures {
   const revenue = roundVnd(raw.revenue);
   const costAmount = roundVnd(raw.costAmount);
   return {

@@ -1047,3 +1047,95 @@ $ok: #22c55e;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.recBanner {
+  top: 48px;
+  background: rgba(185, 28, 28, 0.95);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+
+  svg {
+    width: 14px;
+    height: 14px;
+    fill: #fff;
+    color: #fff;
+  }
+}
+
+/* ------------------------------------------------------------ khách vào họp (người ngoài, không tài khoản) */
+.guestForm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+
+  label {
+    font-size: 13px;
+    font-weight: 600;
+    color: $ink;
+  }
+
+  input {
+    width: 100%;
+    height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--ept-neutral-300, #cbd5e1);
+    border-radius: 10px;
+    background: #fff;
+    color: $ink;
+    /* 16px: Safari trên iPhone không tự phóng to trang khi chạm vào ô nhập. */
+    font: inherit;
+    font-size: 16px;
+
+    &:focus {
+      border-color: $accent;
+      outline: 2px solid rgba(37, 99, 235, 0.25);
+    }
+  }
+}
+
+.guestHint {
+  margin: 0;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.guestTitle {
+  font-size: 17px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.guestActions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+
+  .btn {
+    width: 100%;
+    height: 44px;
+  }
+}
+
+.guestLink {
+  color: $accent;
+  font-size: 13px;
+  text-decoration: underline;
+}
+
+.guestWaiting {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.72);
+}

@@ -7,6 +7,7 @@ import { payrollRunsApi } from '../hrm-payroll-runs-api';
 import { useHrmPermissions } from '../hrm-permissions';
 import { payrollMonthText, periodListRow, PAYROLL_RUN_STEPS, type PeriodListRow } from '../payroll-run-model';
 import { Button } from '../ui/button';
+import { PageTitle } from '../ui/page-title';
 import { SortableTable, type SortableColumn } from '../ui/my-leave/sortable-table';
 import { CreatePayrollMonthDialog } from '../ui/payroll-run/create-month-dialog';
 import { PayrollPeriodDetail } from '../ui/payroll-run/period-detail';
@@ -133,33 +134,34 @@ export default function PayrollRunsScreen() {
 
   return (
     <div className="space-y-3 @container" data-testid="payroll-runs-screen">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="min-w-0">
-          <h2 className="text-lg font-bold text-slate-900">Bảng lương theo tháng</h2>
-          <p className="text-[12px] leading-relaxed text-slate-500">
-            {overview?.scope === 'unit'
-              ? 'Các tháng đã chốt lương của nhân viên thuộc phạm vi bạn quản lý.'
-              : 'Mỗi tháng đi lần lượt: ' + PAYROLL_RUN_STEPS.map((s) => s.label).join(' → ') + '. Bấm một tháng để làm tiếp.'}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {years.length > 1 ? (
-            <div className="w-40">
-              <SearchableSelect height={34} value={year} onChange={(v) => setYear(v || '')} options={years} placeholder="Mọi năm" />
-            </div>
-          ) : null}
-          {canCreate ? (
-            <Button
-              size="sm"
-              className="h-9 bg-blue-600 text-[13px] font-semibold text-white hover:bg-blue-700"
-              onClick={() => setCreating(true)}
-            >
-              <CalendarPlus className="size-4" />
-              Lập bảng lương tháng…
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      <PageTitle
+        withTabs
+        title="Bảng lương theo tháng"
+        description={
+          overview?.scope === 'unit'
+            ? 'Các tháng đã chốt lương của nhân viên thuộc phạm vi bạn quản lý.'
+            : 'Mỗi tháng đi lần lượt: ' + PAYROLL_RUN_STEPS.map((s) => s.label).join(' → ') + '. Bấm một tháng để làm tiếp.'
+        }
+        actions={
+          <>
+            {years.length > 1 ? (
+              <div className="w-40">
+                <SearchableSelect height={34} value={year} onChange={(v) => setYear(v || '')} options={years} placeholder="Mọi năm" />
+              </div>
+            ) : null}
+            {canCreate ? (
+              <Button
+                size="sm"
+                className="h-9 bg-blue-600 text-[13px] font-semibold text-white hover:bg-blue-700"
+                onClick={() => setCreating(true)}
+              >
+                <CalendarPlus className="size-4" />
+                Lập bảng lương tháng…
+              </Button>
+            ) : null}
+          </>
+        }
+      />
 
       {error ? (
         <InfoNote tone="red" role="alert">
