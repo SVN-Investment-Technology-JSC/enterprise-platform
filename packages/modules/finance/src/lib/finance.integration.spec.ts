@@ -584,6 +584,12 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: 'huỷ bctc' })).total).toBe(0);
     // Ký tự đặc biệt của LIKE được hiểu theo nghĩa đen.
     expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: '%' })).total).toBe(0);
+    // Cùng một ô tìm kiếm còn khớp số tiền (có hoặc không dấu phân cách hàng nghìn).
+    for (const term of ['111.000', '111000', '111,000']) {
+      const byAmount = await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: term });
+      expect(byAmount.items.map((r) => r.voucherId)).toContain(keep.id);
+      expect(byAmount.items.some((r) => r.voucherId === gone.id)).toBe(false);
+    }
   });
 
   it('đính kèm chứng từ: tải lên bằng URL ký sẵn, phải xác nhận mới hiện trên phiếu; sai định dạng/kích thước bị chặn', async () => {

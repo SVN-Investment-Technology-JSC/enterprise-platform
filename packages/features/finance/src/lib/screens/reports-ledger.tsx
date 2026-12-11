@@ -134,7 +134,7 @@ export function LedgerReport({ from, to, accountId }: { from: string; to: string
               aria-label="Tìm trong báo cáo"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Tìm mã phiếu, nội dung"
+              placeholder="Tìm mã phiếu, nội dung, số tiền"
               className="h-8 w-full rounded-lg border border-slate-200 bg-white pr-2 pl-8 text-sm outline-none focus-visible:border-accent-strong focus-visible:ring-2 focus-visible:ring-accent-soft"
             />
           </div>
