@@ -767,9 +767,11 @@ export interface FinanceLedgerReportQuery {
   to: string;
   /** Bỏ trống: tồn quỹ toàn công ty (chuyển tiền nội bộ không hiện vì tổng không đổi). */
   accountId?: string;
-  /** Vị trí dòng bắt đầu (tải thêm khi cuộn). */
+  /** Vị trí dòng bắt đầu của trang. */
   offset?: number;
   limit?: number;
+  /** Tìm chung theo mã phiếu và nội dung (không phân biệt hoa thường). */
+  search?: string;
 }
 
 /** Một dòng báo cáo thu chi: một bút toán sổ cái kèm tồn quỹ sau bút toán. */
@@ -798,9 +800,12 @@ export interface FinanceLedgerReport {
   to: string;
   /** Dư đầu kỳ = số dư đầu kỳ tài khoản + bút toán trước ngày bắt đầu. */
   openingBalance: number;
+  /** Tồn quỹ cuối kỳ (cả kỳ, không phụ thuộc ô tìm kiếm). */
   closingBalance: number;
+  /** Cộng phát sinh của các dòng khớp tìm kiếm (không tìm: cả kỳ). */
   totalReceipts: number;
   totalPayments: number;
+  /** Số dòng khớp tìm kiếm (để cắt trang). */
   total: number;
   offset: number;
   items: FinanceLedgerReportRow[];

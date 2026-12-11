@@ -559,6 +559,33 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect(limited).toMatchObject({ receiptCount: null, totalReceipts: null, totalPayments: null });
   });
 
+  it('báo cáo thu chi: phiếu đã huỷ (đảo sổ) biến mất khỏi sổ và phân tích; tìm chung theo mã phiếu và nội dung, cắt trang vẫn đúng tồn quỹ', async () => {
+    const before = await app.ledgerReport(approver, { from: '2026-01-01', to: today, limit: 1000 });
+    const beforeSummary = await app.report(approver, { from: '2026-01-01', to: today });
+    const keep = await post(receipt({ accountId: accountA, content: 'Thu giữ lại BCTC', lines: [line('Thu', 1, 111_000)] }));
+    const gone = await post(receipt({ accountId: accountA, content: 'Thu sẽ huỷ BCTC', lines: [line('Thu', 1, 222_000)] }));
+    await app.reverse(reverser, gone.id, 'Lập nhầm');
+    const after = await app.ledgerReport(approver, { from: '2026-01-01', to: today, limit: 1000 });
+    expect(after.items.some((r) => r.voucherId === gone.id)).toBe(false);
+    expect(after.items.some((r) => r.voucherId === keep.id)).toBe(true);
+    expect(after.total).toBe(before.total + 1);
+    expect(after.totalReceipts).toBe(before.totalReceipts + 111_000);
+    // Phiếu huỷ không còn trong số phiếu của báo cáo phân tích; tiền thu chỉ tăng đúng phiếu giữ lại.
+    const afterSummary = await app.report(approver, { from: '2026-01-01', to: today });
+    expect(afterSummary.totals.receiptCount).toBe(beforeSummary.totals.receiptCount + 1);
+    expect(afterSummary.totals.receipts).toBe(beforeSummary.totals.receipts + 111_000);
+    // Tìm chung: theo mã phiếu hoặc nội dung, không phân biệt hoa thường; tổng chỉ cộng các dòng khớp, tồn quỹ giữ nguyên.
+    const byContent = await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: 'giữ lại bctc' });
+    expect(byContent.items.map((r) => r.voucherId)).toEqual([keep.id]);
+    expect(byContent).toMatchObject({ total: 1, totalReceipts: 111_000, totalPayments: 0, closingBalance: after.closingBalance, openingBalance: after.openingBalance });
+    expect(byContent.items[0].balanceAfter).toBe(after.items.find((r) => r.voucherId === keep.id)?.balanceAfter);
+    const byCode = await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: keep.code });
+    expect(byCode.items.map((r) => r.voucherId)).toEqual([keep.id]);
+    expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: 'huỷ bctc' })).total).toBe(0);
+    // Ký tự đặc biệt của LIKE được hiểu theo nghĩa đen.
+    expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: '%' })).total).toBe(0);
+  });
+
   it('đính kèm chứng từ: tải lên bằng URL ký sẵn, phải xác nhận mới hiện trên phiếu; sai định dạng/kích thước bị chặn', async () => {
     const voucher = await app.createVoucher(accountant, receipt({ content: 'Phiếu có chứng từ' }));
     const ok = { fileName: 'hoa-don-001.pdf', contentType: 'application/pdf', sizeBytes: 120_000 };

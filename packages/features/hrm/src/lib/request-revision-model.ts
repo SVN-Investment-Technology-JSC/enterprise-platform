@@ -33,6 +33,19 @@ export function notRevisableNote(kind: string | null | undefined): string {
   }
 }
 
+/** Sáng hôm sau của ca làm thêm qua đêm: NONE làm việc bình thường, HALF nghỉ nửa ngày, FULL nghỉ cả ngày. */
+export type RevisionNextDayRest = 'NONE' | 'HALF' | 'FULL';
+
+const NEXT_DAY_REST_VALUES: readonly RevisionNextDayRest[] = ['NONE', 'HALF', 'FULL'];
+
+/** Một khoảng của đơn làm thêm nhiều khoảng; `id` là id dòng đơn của khoảng. */
+export interface RevisionRangeForm {
+  id: string;
+  fromAt: string;
+  toAt: string;
+  nextDayRest: RevisionNextDayRest;
+}
+
 export interface RevisionForm {
   /** Nghỉ phép, làm thêm giờ, công tác: YYYY-MM-DDTHH:mm (giờ địa phương). */
   fromAt: string;
@@ -49,6 +62,10 @@ export interface RevisionForm {
   destination: string;
   leaveTypeId: string;
   requestedShiftId: string;
+  /** Làm thêm giờ một khoảng: ngày hôm sau (chưa khai báo tính là làm việc bình thường). */
+  nextDayRest: RevisionNextDayRest;
+  /** Làm thêm giờ nhiều khoảng: từng khoảng theo thứ tự thời gian (thời gian và ngày hôm sau sửa riêng). Rỗng với đơn khác. */
+  ranges: RevisionRangeForm[];
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -77,6 +94,32 @@ function currentPunch(raw: Record<string, unknown>): { kind: 'IN' | 'OUT'; at: s
   return null;
 }
 
+const restOf = (value: unknown): RevisionNextDayRest =>
+  NEXT_DAY_REST_VALUES.includes(value as RevisionNextDayRest) ? (value as RevisionNextDayRest) : 'NONE';
+
+/**
+ * Mốc từ / đến của một dòng đơn OT: theo mốc tuyệt đối; đơn cũ chỉ có ngày và giờ thì dựng từ ngày làm và giờ bắt đầu / kết thúc
+ * (kết thúc không sau bắt đầu nghĩa là sang ngày hôm sau).
+ */
+function otWindowOf(raw: Record<string, unknown>): { fromAt: string; toAt: string } {
+  const fromAt = localDateTimeOf(raw.fromAt);
+  if (fromAt) return { fromAt, toAt: localDateTimeOf(raw.toAt) };
+  if (!raw.workDate || !raw.startTime) return { fromAt: '', toAt: '' };
+  const date = day(raw, 'workDate');
+  const start = str(raw, 'startTime').slice(0, 5);
+  const end = str(raw, 'endTime').slice(0, 5);
+  const next = new Date(`${date}T00:00:00Z`);
+  if (end <= start) next.setUTCDate(next.getUTCDate() + 1);
+  return { fromAt: `${date}T${start}`, toAt: `${next.toISOString().slice(0, 10)}T${end}` };
+}
+
+/** Các khoảng của đơn làm thêm nhiều khoảng (chỉ khoảng chính có `groupRanges`); đơn một khoảng trả rỗng. */
+function otRangesOf(raw: Record<string, unknown>): RevisionRangeForm[] {
+  const list = Array.isArray(raw.groupRanges) ? (raw.groupRanges as Record<string, unknown>[]) : [];
+  if (list.length < 2) return [];
+  return list.map((g) => ({ id: str(g, 'id'), ...otWindowOf(g), nextDayRest: restOf(g.nextDayRest) }));
+}
+
 /** Giá trị ban đầu của biểu mẫu sửa từ dữ liệu đơn (danh sách đơn của API). */
 export function initialRevisionForm(kind: RevisionKind, raw: Record<string, unknown>): RevisionForm {
   const punch = kind === 'correction' ? currentPunch(raw) : null;
@@ -84,15 +127,7 @@ export function initialRevisionForm(kind: RevisionKind, raw: Record<string, unkn
   // Đơn OT cũ không có mốc tuyệt đối: dựng từ ngày làm và giờ bắt đầu / kết thúc (qua nửa đêm thì sang ngày hôm sau).
   let fromAt = localDateTimeOf(raw.fromAt);
   let toAt = localDateTimeOf(raw.toAt);
-  if (!fromAt && kind === 'ot' && raw.workDate && raw.startTime) {
-    const date = day(raw, 'workDate');
-    const start = str(raw, 'startTime').slice(0, 5);
-    const end = str(raw, 'endTime').slice(0, 5);
-    fromAt = `${date}T${start}`;
-    const next = new Date(`${date}T00:00:00Z`);
-    if (end <= start) next.setUTCDate(next.getUTCDate() + 1);
-    toAt = `${next.toISOString().slice(0, 10)}T${end}`;
-  }
+  if (!fromAt && kind === 'ot') ({ fromAt, toAt } = otWindowOf(raw));
   if (!fromAt && (kind === 'leave' || kind === 'business_trip') && raw.fromDate) {
     fromAt = `${day(raw, 'fromDate')}T08:00`;
     toAt = `${day(raw, 'toDate') || day(raw, 'fromDate')}T17:00`;
@@ -110,6 +145,8 @@ export function initialRevisionForm(kind: RevisionKind, raw: Record<string, unkn
     destination: str(raw, 'destination'),
     leaveTypeId: str(raw, 'leaveTypeId'),
     requestedShiftId: str(raw, 'requestedShiftId'),
+    nextDayRest: kind === 'ot' ? restOf(raw.nextDayRest) : 'NONE',
+    ranges: kind === 'ot' ? otRangesOf(raw) : [],
   };
 }
 
@@ -134,7 +171,24 @@ export function revisionPayload(
     if (form.punchKind !== initial.punchKind || form.punchTime !== initial.punchTime)
       out.punches = [{ kind: form.punchKind, at: punchIso(form.punchDate, form.punchTime) }];
   }
-  if (kind === 'ot' || kind === 'business_trip' || kind === 'leave') {
+  if (kind === 'ot' && initial.ranges.length) {
+    // Đơn nhiều khoảng: thời gian và ngày hôm sau gửi theo từng khoảng, chỉ khoảng nào đã đổi.
+    const ranges: Record<string, unknown>[] = [];
+    form.ranges.forEach((range, index) => {
+      const before = initial.ranges.find((r) => r.id === range.id);
+      if (!before) return;
+      const entry: Record<string, unknown> = { id: range.id };
+      if (range.fromAt !== before.fromAt || range.toAt !== before.toAt) {
+        if (!range.fromAt || !range.toAt) throw new Error(`Khoảng ${index + 1}: nhập đủ từ ngày giờ và đến ngày giờ.`);
+        if (range.toAt <= range.fromAt) throw new Error(`Khoảng ${index + 1}: đến ngày giờ phải sau từ ngày giờ.`);
+        entry.fromAt = range.fromAt;
+        entry.toAt = range.toAt;
+      }
+      if (range.nextDayRest !== before.nextDayRest) entry.nextDayRest = range.nextDayRest;
+      if (Object.keys(entry).length > 1) ranges.push(entry);
+    });
+    if (ranges.length) out.ranges = ranges;
+  } else if (kind === 'ot' || kind === 'business_trip' || kind === 'leave') {
     if (form.fromAt !== initial.fromAt || form.toAt !== initial.toAt) {
       if (!form.fromAt || !form.toAt) throw new Error('Nhập đủ từ ngày giờ và đến ngày giờ.');
       if (form.toAt <= form.fromAt) throw new Error('Đến ngày giờ phải sau từ ngày giờ.');
@@ -142,6 +196,7 @@ export function revisionPayload(
       out.toAt = form.toAt;
     }
   }
+  if (kind === 'ot' && !initial.ranges.length && form.nextDayRest !== initial.nextDayRest) out.nextDayRest = form.nextDayRest;
   if (kind === 'shift_change') {
     if (form.fromDate !== initial.fromDate || form.toDate !== initial.toDate) {
       if (!form.fromDate || !form.toDate) throw new Error('Nhập đủ từ ngày và đến ngày.');

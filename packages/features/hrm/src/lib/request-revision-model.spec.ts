@@ -23,6 +23,61 @@ describe('sửa đơn / gửi lại đơn bị trả lại: hàm thuần', () =>
     expect(form).toMatchObject({ fromAt: '2027-01-04T22:00', toAt: '2027-01-05T02:00', reasonId: 'r1' });
   });
 
+  it('đơn OT một khoảng: Ngày hôm sau lấy từ đơn (chưa khai báo là làm việc bình thường), đổi thì chỉ gửi nextDayRest', () => {
+    const raw = { fromAt: '2027-01-04T22:00', toAt: '2027-01-05T04:00', reasonId: 'r1' };
+    const initial = initialRevisionForm('ot', raw);
+    expect(initial).toMatchObject({ nextDayRest: 'NONE', ranges: [] });
+    expect(initialRevisionForm('ot', { ...raw, nextDayRest: 'HALF' }).nextDayRest).toBe('HALF');
+    expect(revisionPayload('ot', initial, initial)).toEqual({});
+    expect(revisionPayload('ot', initial, { ...initial, nextDayRest: 'FULL' })).toEqual({ nextDayRest: 'FULL' });
+    // Loại đơn khác không có Ngày hôm sau.
+    expect(initialRevisionForm('leave', { ...raw, nextDayRest: 'FULL' }).nextDayRest).toBe('NONE');
+  });
+
+  it('đơn OT nhiều khoảng: dựng từng khoảng, gửi theo id và chỉ khoảng đã đổi', () => {
+    const range = (id: string, day: string, nextDayRest?: string) => ({
+      id,
+      workDate: day,
+      startTime: '17:30:00',
+      endTime: '20:30:00',
+      fromAt: null,
+      toAt: null,
+      ...(nextDayRest ? { nextDayRest } : {}),
+    });
+    const raw = {
+      fromAt: '2026-12-10T17:30',
+      toAt: '2026-12-10T20:30',
+      groupRanges: [range('a', '2026-12-10', 'NONE'), range('b', '2026-12-11', 'FULL'), range('c', '2026-12-12')],
+    };
+    const initial = initialRevisionForm('ot', raw);
+    // Đơn cũ không có mốc tuyệt đối: dựng từ ngày làm và giờ; chưa khai báo là làm việc bình thường.
+    expect(initial.ranges).toEqual([
+      { id: 'a', fromAt: '2026-12-10T17:30', toAt: '2026-12-10T20:30', nextDayRest: 'NONE' },
+      { id: 'b', fromAt: '2026-12-11T17:30', toAt: '2026-12-11T20:30', nextDayRest: 'FULL' },
+      { id: 'c', fromAt: '2026-12-12T17:30', toAt: '2026-12-12T20:30', nextDayRest: 'NONE' },
+    ]);
+    expect(revisionPayload('ot', initial, initial)).toEqual({});
+    const form = {
+      ...initial,
+      // Thời gian cấp đơn không được gửi với đơn nhiều khoảng, dù có bị đổi.
+      fromAt: '2026-12-10T18:00',
+      ranges: initial.ranges.map((r) =>
+        r.id === 'b' ? { ...r, toAt: '2026-12-11T21:00' } : r.id === 'c' ? { ...r, nextDayRest: 'HALF' as const } : r,
+      ),
+    };
+    expect(revisionPayload('ot', initial, form)).toEqual({
+      ranges: [
+        { id: 'b', fromAt: '2026-12-11T17:30', toAt: '2026-12-11T21:00' },
+        { id: 'c', nextDayRest: 'HALF' },
+      ],
+    });
+    expect(() =>
+      revisionPayload('ot', initial, { ...initial, ranges: initial.ranges.map((r) => (r.id === 'b' ? { ...r, toAt: '2026-12-11T17:00' } : r)) }),
+    ).toThrow('Khoảng 2: đến ngày giờ phải sau');
+    // Lý do và mô tả dùng chung cho cả nhóm vẫn gửi ở cấp đơn.
+    expect(revisionPayload('ot', initial, { ...initial, description: 'mới' })).toEqual({ description: 'mới' });
+  });
+
   it('chỉ gửi trường đã đổi; không đổi gì thì rỗng', () => {
     const raw = { fromAt: '2027-01-04T18:00', toAt: '2027-01-04T19:00', reasonId: 'r1', description: 'Triển khai', destination: 'Hà Nội' };
     const initial = initialRevisionForm('business_trip', raw);
