@@ -20,7 +20,7 @@ const NEXT_MORNING_OPTIONS = [
   { value: 'HALF', label: 'Nghỉ nửa ngày' },
 ] as const;
 
-/** Sáng hôm sau của ca qua đêm: làm việc bình thường, nghỉ cả ngày hoặc nghỉ nửa ngày. */
+/** Ngày hôm sau của ca qua đêm: làm việc bình thường, nghỉ cả ngày hoặc nghỉ nửa ngày. */
 export type NextMorning = 'WORK' | 'FULL' | 'HALF';
 
 /**
@@ -61,7 +61,7 @@ export function OvertimeTimeRange({
   startTime?: string;
   endTime?: string;
   idPrefix?: string;
-  /** Sáng hôm sau có đi làm việc không; ô chọn chỉ hiện khi khoảng qua đêm và có hàm `onMorningWorkedChange`. */
+  /** Ngày hôm sau có đi làm việc không; ô chọn chỉ hiện khi khoảng qua đêm và có hàm `onMorningWorkedChange`. */
   morningWorked?: boolean;
   onMorningWorkedChange?: (value: boolean) => void;
   /** Chỉ nghỉ nửa ngày sáng hôm sau (khi `morningWorked` là false): ca đêm tối đa 4 giờ. */
@@ -136,7 +136,7 @@ export function OvertimeTimeRange({
         </label>
         {onMorningWorkedChange && (
           <label className="block w-48 space-y-1">
-            {compact ? <span className="sr-only">Sáng hôm sau</span> : caption('Sáng hôm sau')}
+            {compact ? <span className="sr-only">Ngày hôm sau</span> : caption('Ngày hôm sau')}
             <SearchableSelect
               options={NEXT_MORNING_OPTIONS}
               value={morning}

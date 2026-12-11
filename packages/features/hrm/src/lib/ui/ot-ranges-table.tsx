@@ -47,7 +47,7 @@ export function OtRangesTable({ view }: { view: OtRequestView }) {
             scope="col"
             className="whitespace-normal break-words py-1 font-semibold"
           >
-            Sáng hôm sau
+            Ngày hôm sau
           </th>
         </tr>
       </thead>
@@ -97,7 +97,7 @@ export function OtRangesTable({ view }: { view: OtRequestView }) {
 }
 
 /**
- * Thời gian của đơn làm thêm cho màn "Đơn của tôi": một khoảng hiện dòng "từ -> đến · số giờ" và "Sáng hôm sau" nếu qua đêm;
+ * Thời gian của đơn làm thêm cho màn "Đơn của tôi": một khoảng hiện dòng "từ -> đến · số giờ" và "Ngày hôm sau" nếu qua đêm;
  * nhiều khoảng hiện bảng gọn.
  */
 export function OtPeriodDetail({ view }: { view: OtRequestView }) {
@@ -110,12 +110,12 @@ export function OtPeriodDetail({ view }: { view: OtRequestView }) {
       data-testid="ot-period-detail"
     >
       {only.periodText} · {only.hoursLabel}
-      {only.crossesMidnight ? (
+      {only.nextDayRestLabel !== '—' ? (
         <span
           className="block font-normal text-slate-600"
           data-testid="ot-next-day-rest"
         >
-          Sáng hôm sau:{' '}
+          Ngày hôm sau:{' '}
           {only.nextDayRest
             ? OT_NEXT_DAY_REST_LABELS[only.nextDayRest]
             : OT_NEXT_DAY_REST_UNKNOWN}

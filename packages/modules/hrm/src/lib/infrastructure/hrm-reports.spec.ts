@@ -46,8 +46,8 @@ describe('cột báo cáo', () => {
     expect(Object.keys(HRM_ASSISTANT_READS.overtime.columns).filter((key) => !keys.includes(key))).toEqual([]);
   });
 
-  it('báo cáo làm thêm có cột Sáng hôm sau và tính giờ đơn chưa duyệt theo số phút đăng ký', async () => {
-    expect(REPORT_COLUMNS.overtime.find((c) => c.key === 'nextDay')).toMatchObject({ label: 'Sáng hôm sau', defaultOn: true });
+  it('báo cáo làm thêm có cột Ngày hôm sau và tính giờ đơn chưa duyệt theo số phút đăng ký', async () => {
+    expect(REPORT_COLUMNS.overtime.find((c) => c.key === 'nextDay')).toMatchObject({ label: 'Ngày hôm sau', defaultOn: true });
     const calls: string[] = [];
     const db = { query: jest.fn(async (sql: string) => (calls.push(sql), { rows: [] })) };
     await loadReport(db as never, 'tenant-1', 'overtime', parseReportFilters({ from: '2026-11-01', to: '2026-11-30' }));

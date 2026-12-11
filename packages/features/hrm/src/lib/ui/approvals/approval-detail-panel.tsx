@@ -75,8 +75,8 @@ function OtTimeFields({ view }: { view: ReturnType<typeof otRequestView> }) {
         <Field label="Tổng thời gian làm thêm">
           <span data-testid="ot-total">{view.totalLabel}</span>
         </Field>
-        {only?.crossesMidnight ? (
-          <Field label="Sáng hôm sau">
+        {only && only.nextDayRestLabel !== '—' ? (
+          <Field label="Ngày hôm sau">
             <span data-testid="ot-next-day-rest">{only.nextDayRest ? OT_NEXT_DAY_REST_LABELS[only.nextDayRest] : OT_NEXT_DAY_REST_UNKNOWN}</span>
           </Field>
         ) : null}
