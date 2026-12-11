@@ -20,6 +20,7 @@ const KIND_LABELS: Record<string, string> = {
   business_trip: 'Công tác',
   shift_change: 'Đổi ca',
   correction: 'Giải trình công',
+  absence: 'Vắng mặt',
   advance: 'Ứng lương',
   profile_correction: 'Sửa hồ sơ',
   custom: 'Đơn tuỳ chỉnh',

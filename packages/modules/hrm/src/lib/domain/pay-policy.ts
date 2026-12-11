@@ -10,6 +10,7 @@
  */
 import {
   explainHrmPayPolicyLine,
+  HRM_ATTENDANCE_PENALTY_BASES,
   HRM_PAY_ITEM_CATEGORIES,
   HRM_PAY_POLICY_METHOD_CATEGORY,
   HRM_PAY_POLICY_METHOD_LABELS,
@@ -43,7 +44,7 @@ export const PAY_POLICY_MAX_BRACKETS = 10;
 const MAX_MONEY = 9_000_000_000_000;
 
 /** Cách tính một lần cho cả kỳ (không chia đoạn ngày). */
-export const MONTHLY_PAY_METHODS: readonly HrmPayPolicyMethod[] = ['INSURANCE', 'PIT_PROGRESSIVE', 'ACTUAL_INPUT'];
+export const MONTHLY_PAY_METHODS: readonly HrmPayPolicyMethod[] = ['INSURANCE', 'PIT_PROGRESSIVE', 'ACTUAL_INPUT', 'ATTENDANCE_PENALTY'];
 
 /**
  * Tên biến/thành phần mà mã khoản lương không được trùng: biến hệ thống của bảng lương, khoản tự động,
@@ -89,6 +90,15 @@ export const PAY_POLICY_RESERVED_NAMES: readonly string[] = [
   'EARLY_TIMES',
   'ABNORMAL_DAYS',
   'TRIP_DAYS',
+  'ABSENCE_PAID_MINUTES',
+  'ABSENCE_UNPAID_MINUTES',
+  'ABSENCE_AUTHORIZED_MINUTES',
+  'ABSENCE_UNAUTHORIZED_MINUTES',
+  'ABSENT_UNAUTHORIZED_DAYS',
+  'HALF_DAY_ABSENT_TIMES',
+  'UNPAID_DAYS_TOTAL',
+  'LATE_EARLY_TIMES',
+  'LATE_EARLY_EXCESS_TIMES',
 ];
 const RESERVED_PREFIXES = ['L_', 'SEG', 'KPI_', 'INPUT_', 'X_'];
 
@@ -222,6 +232,11 @@ function validateParams(
         fail(name, 'cần ít nhất một điều kiện chấm công');
       return params;
     }
+    case 'ATTENDANCE_PENALTY':
+      return {
+        amount: money(p['amount'], name, 'Số tiền trừ'),
+        basis: oneOf(p['basis'], [...HRM_ATTENDANCE_PENALTY_BASES], name, 'Tính trừ theo', 'LATE_EARLY_EXCESS_TIMES'),
+      };
     case 'ACTUAL_INPUT':
       if (p['required'] !== undefined && typeof p['required'] !== 'boolean')
         fail(name, 'ô "Bắt buộc nhập" phải là có hoặc không');

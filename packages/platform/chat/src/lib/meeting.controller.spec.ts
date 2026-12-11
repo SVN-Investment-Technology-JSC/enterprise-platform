@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import type { Request } from 'express';
 import { MeetingController } from './meeting.controller.js';
 
@@ -75,6 +76,38 @@ describe('MeetingController', () => {
     await new MeetingController(access as never, meetings as never, { assertFeature }).update(request, 'id', { allowGuests: true });
     expect(assertFeature).toHaveBeenCalledWith('t', 'feature.meeting_link');
     expect(meetings.update).toHaveBeenCalledWith(principal, 'id', { allowGuests: true });
+  });
+
+  it('tắt cho khách luôn được phép dù gói mất tính năng; bật thì phải qua cổng feature.meeting_link', async () => {
+    const { access, meetings } = make();
+    const forbidden = Object.assign(new Error('Tính năng họp bằng link chưa bật'), { status: 403 });
+    const assertFeature = jest.fn().mockRejectedValue(forbidden);
+    const blocked = new MeetingController(access as never, meetings as never, { assertFeature });
+    await expect(blocked.update(request, 'id', { allowGuests: true })).rejects.toMatchObject({ status: 403 });
+    expect(meetings.update).not.toHaveBeenCalled();
+    await blocked.update(request, 'id', { allowGuests: false });
+    expect(assertFeature).toHaveBeenCalledTimes(1);
+    expect(meetings.update).toHaveBeenCalledWith(principal, 'id', { allowGuests: false });
+  });
+
+  it('link khách của gói đã mất feature.meeting_link không còn vào được (404 chung)', async () => {
+    const saved = process.env['INTERNAL_SERVICE_TOKEN'];
+    try {
+      process.env['INTERNAL_SERVICE_TOKEN'] = 'svc-secret';
+      const { access, meetings } = make();
+      const request = { headers: { 'x-service-token': 'svc-secret' } } as unknown as Request;
+      const off = new MeetingController(access as never, meetings as never, {
+        assertFeature: jest.fn().mockRejectedValue(new ForbiddenException('tắt')),
+      });
+      await expect(off.guest(request, 't', 'c')).rejects.toMatchObject({ status: 404 });
+      expect(meetings.guestLookup).not.toHaveBeenCalled();
+      const on = new MeetingController(access as never, meetings as never, { assertFeature: jest.fn().mockResolvedValue(undefined) });
+      await on.guest(request, 't', 'c');
+      expect(meetings.guestLookup).toHaveBeenCalledWith('t', 'c');
+    } finally {
+      if (saved === undefined) delete process.env['INTERNAL_SERVICE_TOKEN'];
+      else process.env['INTERNAL_SERVICE_TOKEN'] = saved;
+    }
   });
 
   it('đường nội bộ tra cuộc họp cho khách: bắt buộc x-service-token khớp INTERNAL_SERVICE_TOKEN; thiếu biến môi trường thì từ chối hết', async () => {

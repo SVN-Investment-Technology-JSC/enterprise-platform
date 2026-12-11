@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, Clock, History, Layers, Plane, ShieldCheck, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Clock, History, Plane, ShieldCheck, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { hrmFetch, hrmEmployeeOptions } from '../hrm-api';
 import { toast } from '../ui/toast';
 import { Button } from '../ui/button';
@@ -12,7 +12,6 @@ import { PayrollOtDialog } from '../ui/payroll-ot-dialog';
 import { PayrollInputsPanel } from '../ui/payroll-inputs-panel';
 import { PayrollSodCard } from '../ui/payroll-sod-card';
 import { TripAllowancePanel } from '../ui/trip-allowance-panel';
-import { SalaryGradesPanel } from '../ui/salary-grades-panel';
 import { FormulaTab } from '../ui/payroll-settings/formula-tab';
 import { FormulaEditorDialog, type FormulaEditorMode } from '../ui/payroll-settings/formula-editor-dialog';
 import { parameters, type Version } from '../ui/payroll-settings/types';
@@ -20,7 +19,6 @@ import { useHrmPermissions } from '../hrm-permissions';
 import { PAYROLL_SETUP_SECTIONS, type PayrollSetupSectionId } from '../hrm-navigation';
 
 const SECTION_META: Record<PayrollSetupSectionId, { icon: LucideIcon; description: string }> = {
-  grades: { icon: Layers, description: 'Khung lương theo ngạch và bậc; chọn nhanh khi đổi lương cho nhân viên.' },
   'trip-allowance': { icon: Plane, description: 'Mức phụ cấp đi công tác theo ngày, khu vực.' },
   overtime: { icon: Clock, description: 'Hệ số làm thêm ngày thường, ngày nghỉ, ngày lễ, ca đêm và giới hạn giờ, theo mốc hiệu lực.' },
   sod: {
@@ -51,7 +49,7 @@ function requestedSection(): string | null {
 }
 
 /**
- * Tiền lương → Thiết lập: những gì cấu hình một lần rồi ít khi sửa, gom trên một trang theo từng mục thu gọn được: ngạch bậc,
+ * Tiền lương → Thiết lập: những gì cấu hình một lần rồi ít khi sửa, gom trên một trang theo từng mục thu gọn được:
  * công tác phí, hệ số tăng ca, tách nhiệm vụ. Công thức tự gõ và tham số riêng nằm ở mục "Nâng cao", luôn thu gọn khi mở trang.
  * Dùng lại nguyên các thành phần cũ; mỗi mục chỉ tải dữ liệu khi được mở.
  */
@@ -153,15 +151,13 @@ export default function PayrollSetupScreen() {
   };
 
   const content: Record<PayrollSetupSectionId, () => ReactNode> = {
-    grades: () => <SalaryGradesPanel />,
     'trip-allowance': () => <TripAllowancePanel />,
     overtime: () => <FormulaTab {...formulaProps} only="OT" />,
     sod: () => <PayrollSodCard />,
     advanced: () => (
       <div className="space-y-4">
         <InfoNote tone="amber">
-          Công thức tự gõ áp dụng cho toàn công ty và mọi kỳ lương mới. Sửa sai có thể làm sai lương của tất cả nhân viên; hãy
-          tạo phiên bản mới có ngày hiệu lực và chạy thử trước khi áp dụng.
+          Áp dụng cho toàn công ty và mọi kỳ lương mới: tạo phiên bản có ngày hiệu lực và chạy thử trước.
         </InfoNote>
         <FormulaTab {...formulaProps} only="PAYROLL" />
         <PayrollInputsPanel employees={employees} parse={parameters} />
@@ -174,7 +170,6 @@ export default function PayrollSetupScreen() {
       <PageTitle
         withTabs
         title="Thiết lập lương"
-        description="Cấu hình một lần, ít khi sửa. Bấm vào từng mục để mở."
         actions={
           can('hrm.audit.read') ? (
             <Button type="button" variant="outline" onClick={() => setHistoryOpen(true)} className="h-9 gap-1.5 px-3 text-xs font-semibold">

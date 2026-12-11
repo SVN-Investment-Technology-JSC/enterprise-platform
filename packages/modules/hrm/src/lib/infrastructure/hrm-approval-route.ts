@@ -44,6 +44,7 @@ export const APPROVAL_ROUTE_KINDS: readonly {
   { kind: 'business_trip', label: 'Công tác' },
   { kind: 'shift_change', label: 'Đổi ca' },
   { kind: 'correction', label: 'Giải trình công' },
+  { kind: 'absence', label: 'Vắng mặt' },
   { kind: 'advance', label: 'Ứng lương' },
   { kind: 'profile_correction', label: 'Đính chính hồ sơ' },
   // Mỗi loại đơn do quản trị tạo (engine GENERIC) là một "lý do" của dòng này: sub_type_code = mã loại.

@@ -30,6 +30,7 @@ const KIND_ALIASES: Readonly<Record<string, HrmRequestKind>> = {
   'profile-correction': 'profile_correction',
   profile: 'profile_correction',
   custom: 'custom',
+  absence: 'absence',
 };
 
 export function normalizeRequestKind(value: unknown): HrmRequestKind {
@@ -47,6 +48,7 @@ const KIND_LABELS: Readonly<Record<HrmRequestKind, string>> = {
   correction: 'giải trình công',
   advance: 'tạm ứng lương',
   profile_correction: 'đính chính hồ sơ',
+  absence: 'vắng mặt',
   custom: 'đề nghị',
 };
 

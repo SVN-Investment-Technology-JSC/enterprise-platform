@@ -138,6 +138,7 @@ export const REQUEST_KIND_LABEL: Record<HrmDayRequest['kind'], string> = {
   TRIP: 'Công tác',
   CORRECTION: 'Giải trình công',
   SHIFT_CHANGE: 'Đổi ca',
+  ABSENCE: 'Vắng mặt',
   CUSTOM: 'Đơn khác',
 };
 

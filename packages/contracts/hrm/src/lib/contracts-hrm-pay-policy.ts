@@ -32,10 +32,20 @@ export const HRM_PAY_POLICY_METHODS = [
   'KPI',
   'ACTUAL_INPUT',
   'OT_PAY',
+  'ATTENDANCE_PENALTY',
   'INSURANCE',
   'PIT_PROGRESSIVE',
   'NONE',
 ] as const;
+
+/** Cơ sở tính của khoản trừ theo chấm công (`ATTENDANCE_PENALTY`): biến công của kỳ nhân với số tiền. */
+export const HRM_ATTENDANCE_PENALTY_BASES = ['LATE_EARLY_EXCESS_TIMES', 'ABSENCE_UNAUTHORIZED_HOURS', 'ABSENT_UNAUTHORIZED_DAYS'] as const;
+export type HrmAttendancePenaltyBasis = (typeof HRM_ATTENDANCE_PENALTY_BASES)[number];
+export const HRM_ATTENDANCE_PENALTY_BASIS_LABELS: Readonly<Record<HrmAttendancePenaltyBasis, string>> = {
+  LATE_EARLY_EXCESS_TIMES: 'mỗi lần đi trễ / về sớm vượt hạn mức',
+  ABSENCE_UNAUTHORIZED_HOURS: 'mỗi giờ vắng không phép',
+  ABSENT_UNAUTHORIZED_DAYS: 'mỗi ngày vắng không phép cả ca',
+};
 export type HrmPayPolicyMethod = (typeof HRM_PAY_POLICY_METHODS)[number];
 
 export const HRM_PAY_POLICY_METHOD_LABELS: Readonly<Record<HrmPayPolicyMethod, string>> = {
@@ -48,6 +58,7 @@ export const HRM_PAY_POLICY_METHOD_LABELS: Readonly<Record<HrmPayPolicyMethod, s
   KPI: 'Theo KPI',
   ACTUAL_INPUT: 'Nhập số tiền thực tế',
   OT_PAY: 'Tăng ca theo hệ số đã duyệt',
+  ATTENDANCE_PENALTY: 'Trừ theo chấm công (trễ / sớm vượt hạn mức, vắng không phép)',
   INSURANCE: 'Bảo hiểm bắt buộc (khấu trừ)',
   PIT_PROGRESSIVE: 'Thuế TNCN lũy tiến',
   NONE: 'Không áp dụng',
@@ -58,6 +69,7 @@ export const HRM_PAY_POLICY_METHOD_CATEGORY: Readonly<Partial<Record<HrmPayPolic
   INSURANCE: 'INSURANCE',
   PIT_PROGRESSIVE: 'TAX',
   OT_PAY: 'OVERTIME',
+  ATTENDANCE_PENALTY: 'DEDUCTION',
 };
 
 /** Mức áp dụng, theo thứ tự ưu tiên từ cao xuống thấp. */
@@ -483,6 +495,10 @@ export function explainHrmPayPolicyLine(
       return p['hourly'] === 'FIXED'
         ? `${vnd(p['hourlyAmount'])}/giờ × giờ tăng ca đã nhân hệ số`
         : 'Lương hồ sơ / giờ chuẩn kỳ × giờ tăng ca đã nhân hệ số';
+    case 'ATTENDANCE_PENALTY': {
+      const basis = HRM_ATTENDANCE_PENALTY_BASIS_LABELS[p['basis'] as HrmAttendancePenaltyBasis] ?? '…';
+      return `${vnd(p['amount'])} ${basis}; ${MONTHLY_NOTE}`;
+    }
     case 'INSURANCE': {
       const base = p['base'] === 'FIXED' ? vnd(p['baseAmount']) : 'mức lương hồ sơ';
       const cap = present(p['cap']) ? ` (mức đóng tối đa ${vnd(p['cap'])})` : '';

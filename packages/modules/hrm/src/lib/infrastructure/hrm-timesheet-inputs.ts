@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { absenceTableReady } from './hrm-absence-schema.js';
 import { isoDate, pickPolicyVersion, shiftOf, type ResolvableVersion } from './hrm-time.js';
 import {
   workScheduleTableExists,
@@ -47,6 +48,8 @@ export interface PunchRow {
 export type LeaveRow = Record<string, any>;
 export type TripRow = Record<string, any>;
 export type OtRow = Record<string, any>;
+/** Đơn vắng mặt đã duyệt: id, from_at, to_at, paid, counts_as_work, reason_name. */
+export type AbsenceRow = Record<string, any>;
 
 export interface DayContext {
   readonly shift: ReturnType<typeof shiftOf> | null;
@@ -67,6 +70,8 @@ export interface TimesheetInputs {
   trips(employeeId: string, date: string): TripRow[];
   shiftChanges(employeeId: string, date: string): { id: string }[];
   ots(employeeId: string, date: string): OtRow[];
+  /** Đơn vắng mặt ĐÃ DUYỆT của ngày (đơn chờ duyệt, từ chối, huỷ không có ở đây). */
+  absences(employeeId: string, date: string): AbsenceRow[];
 }
 
 const SHIFT_TIME_COLUMNS = `
@@ -290,6 +295,19 @@ export async function loadTimesheetInputs(
   );
   for (const r of ots.rows) pushTo(otMap, key(r.employee_id, r.the_date), r);
 
+  const absenceMap = new Map<string, AbsenceRow[]>();
+  if (await absenceTableReady(db, tenant)) {
+    const absences = await db.query(
+      `SELECT id, employee_id, to_char(work_date,'YYYY-MM-DD') AS the_date, to_jsonb(a)->>'from_at' AS from_at, to_jsonb(a)->>'to_at' AS to_at,
+              paid, counts_as_work, reason_name
+         FROM hrm_schema.absence_requests a
+        WHERE tenant_id=$1 AND employee_id = ANY($2::uuid[]) AND work_date BETWEEN $3::date AND $4::date AND status='APPROVED'
+        ORDER BY from_at, id`,
+      [tenant, employeeIds, from, to],
+    );
+    for (const r of absences.rows) pushTo(absenceMap, key(r.employee_id, r.the_date), r);
+  }
+
   return {
     policy: (date, employeeId) => (policyCache.has(key(employeeId, date)) ? policyCache.get(key(employeeId, date)) : policy(date, employeeId)),
     dayContext,
@@ -301,5 +319,6 @@ export async function loadTimesheetInputs(
     trips: (e, d) => tripMap.get(key(e, d)) ?? [],
     shiftChanges: (e, d) => shiftChangeMap.get(key(e, d)) ?? [],
     ots: (e, d) => otMap.get(key(e, d)) ?? [],
+    absences: (e, d) => absenceMap.get(key(e, d)) ?? [],
   };
 }

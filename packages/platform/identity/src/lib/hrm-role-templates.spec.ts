@@ -31,6 +31,23 @@ describe('HRM role templates', () => {
     expect(has('payroll-accountant', 'hrm.payroll.finalize')).toBe(false);
   });
 
+  it('bảng mức lương: nhập số cần salary.manage, cấu hình cột cần payroll.configure, xuất Excel là quyền riêng; vai trò chi trả/chốt lương không tự có', () => {
+    const has = (key: string, a: string) => HRM_ROLE_TEMPLATES.find((t) => t.key === key)?.actions.includes(a);
+    expect(has('comp-ben', 'hrm.salary.manage')).toBe(true);
+    expect(has('comp-ben', 'hrm.payroll.configure')).toBe(true);
+    expect(has('comp-ben', 'hrm.salary.export')).toBe(true);
+    expect(has('hr-head', 'hrm.salary.read')).toBe(true);
+    expect(has('hr-head', 'hrm.salary.export')).toBe(true);
+    expect(has('hr-head', 'hrm.salary.manage')).toBe(false);
+    for (const key of ['payroll-approver', 'payroll-accountant', 'timekeeper']) {
+      expect(has(key, 'hrm.salary.manage')).toBe(false);
+      expect(has(key, 'hrm.payroll.configure')).toBe(false);
+    }
+    // Phạm vi duyệt đơn không đổi: không vai trò nào ngoài chấm công viên được cấp duyệt đơn qua đợt này.
+    expect(has('hr-head', 'hrm.request.approve')).toBe(false);
+    expect(has('comp-ben', 'hrm.request.approve')).toBe(false);
+  });
+
   it('generates stable distinct ids', () => {
     expect(hrmTemplateId('role', 'employee')).toBe(hrmTemplateId('role', 'employee'));
     expect(hrmTemplateId('role', 'employee')).not.toBe(hrmTemplateId('permission', 'employee'));

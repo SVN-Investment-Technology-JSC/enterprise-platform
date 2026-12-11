@@ -124,6 +124,7 @@ const kinds = [
   { value: 'SHIFT_CHANGE', label: 'Đổi ca' },
   { value: 'BUSINESS_TRIP', label: 'Công tác' },
   { value: 'ATTENDANCE', label: 'Giải trình công' },
+  { value: 'ABSENCE', label: 'Vắng mặt' },
   { value: 'ADVANCE', label: 'Tạm ứng' },
   { value: 'PROFILE', label: 'Điều chỉnh hồ sơ' },
   { value: 'CUSTOM', label: 'Đơn tuỳ chỉnh' },

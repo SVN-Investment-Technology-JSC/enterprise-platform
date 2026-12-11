@@ -133,9 +133,9 @@ describe('ApprovalsScreen: tải dữ liệu', () => {
     setup({ lists: { 'leave-requests': [leave], 'ot-requests': [ot] } });
     render(<ApprovalsScreen />);
     // Năm loại đang dùng (nghỉ phép, OT, công tác, giải trình công, loại tuỳ chỉnh), mỗi loại đúng một lần gọi (không còn lượt nạp lịch sử).
-    await waitFor(() => expect(listPaths().length).toBe(5));
+    await waitFor(() => expect(listPaths().length).toBe(6));
     await screen.findByTestId('approval-row-l1');
-    expect(listPaths().length).toBe(5);
+    expect(listPaths().length).toBe(6);
     for (const p of listPaths()) expect(p).toContain('forApproval=1');
     expect(listPaths().some((p) => p.startsWith('/business-trip-requests'))).toBe(true);
     // Đổi ca, tạm ứng, đính chính hồ sơ bị ẩn: có quyền duyệt vẫn không gọi danh sách.
@@ -927,9 +927,10 @@ describe('ApprovalsScreen: không còn "Quá hạn", liên kết sâu, bộ lọ
       'stat-card-OT',
       'stat-card-BUSINESS_TRIP',
       'stat-card-ATTENDANCE',
+      'stat-card-ABSENCE',
       'stat-card-CUSTOM',
     ]);
-    expect(cards.map((c) => c.textContent)).toEqual(['3Chờ tôi duyệt', '2Nghỉ phép', '1Tăng ca', '0Công tác', '0Giải trình công', '0Đơn tuỳ chỉnh']);
+    expect(cards.map((c) => c.textContent)).toEqual(['3Chờ tôi duyệt', '2Nghỉ phép', '1Tăng ca', '0Công tác', '0Giải trình công', '0Vắng mặt', '0Đơn tuỳ chỉnh']);
     expect(screen.getByTestId('stat-card-ALL').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('stat-card-OT'));
     await waitFor(() => expect(screen.queryByTestId('approval-row-l1')).toBeNull());

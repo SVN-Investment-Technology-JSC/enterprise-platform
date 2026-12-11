@@ -487,6 +487,33 @@ describe('TimesheetsScreen', () => {
     expect(within(screen.getByLabelText('Ca làm việc và giờ chấm công')).getByText('Trễ 15p')).toBeTruthy();
   });
 
+  it('nút Ngày vắng cả ca và lời gọi danh sách ngày vắng chỉ có khi người dùng có quyền tính công (hrm.timesheet.calculate)', async () => {
+    const absentCalls = () => fetchMock.mock.calls.map((c) => String(c[0])).filter((path) => path.includes('/absent-days'));
+    const withAbsent = (board: HrmTimesheetBoard) =>
+      fetchMock.mockImplementation((async (path: string) => {
+        if (path.startsWith('/timesheet-board')) return { data: serveBoard(board, path) };
+        if (path.includes('/close-state')) return closeState();
+        if (path.includes('/absent-days'))
+          return { data: { rows: [], counts: { PENDING: 2, CONFIRMED: 0, RESOLVED: 0 } } };
+        return { data: {} };
+      }) as never);
+    // Chỉ xem bảng công (không có quyền tính công): không gọi danh sách ngày vắng, không có nút.
+    mockAllowed = ['hrm.timesheet.read'];
+    withAbsent(makeBoard('OPEN', true));
+    const view = render(<TimesheetsScreen />);
+    await screen.findAllByTestId('board-day-header');
+    expect(absentCalls()).toEqual([]);
+    expect(screen.queryByText(/Ngày vắng cả ca/)).toBeNull();
+    view.unmount();
+    // Có quyền tính công: gọi danh sách và hiện nút kèm số ngày chờ xác nhận.
+    fetchMock.mockReset();
+    mockAllowed = ALL;
+    withAbsent(makeBoard('OPEN', true));
+    render(<TimesheetsScreen />);
+    expect(await screen.findByText(/Ngày vắng cả ca \(2\)/)).toBeTruthy();
+    expect(absentCalls().length).toBeGreaterThan(0);
+  });
+
   it('bộ lọc nhanh đếm và lọc nhân viên: đi trễ, bất thường, vắng không phép, đơn chờ duyệt', async () => {
     const quiet = plain(employee('e2', 'NV002', 'Trần Thị Bình'));
     const absent = plain(
@@ -550,9 +577,9 @@ describe('TimesheetsScreen', () => {
     const headers = within(screen.getByRole('table', { name: 'Bảng công theo tháng' }))
       .getAllByRole('columnheader')
       .map((h) => h.textContent);
-    for (const label of ['Công', 'Thiếu', 'P', 'KP', '!', 'TC']) expect(headers).toContain(label);
+    for (const label of ['Công', 'Thiếu', 'P', 'KP', 'VM', 'VK', '!', 'TC']) expect(headers).toContain(label);
     const row = screen.getByTestId('board-row');
-    expect(within(row).getAllByRole('cell').slice(-6).map((c) => c.textContent)).toEqual(['20', '0', '1', '0', '1', '1.5']);
+    expect(within(row).getAllByRole('cell').slice(-8).map((c) => c.textContent)).toEqual(['20', '0', '1', '0', '', '0,25', '1', '1.5']);
   });
 
   it('bấm tên nhân viên mở bảng công cả tháng của người đó; bấm một ngày trong đó hiện chi tiết ngày ngay bên dưới, không mở thêm ngăn kéo', async () => {

@@ -9,7 +9,7 @@ export type HrmReportKind = 'requests' | 'leave-usage' | 'leave' | 'overtime' | 
 export const HRM_REPORT_KINDS: readonly HrmReportKind[] = ['requests', 'leave-usage', 'leave', 'overtime', 'business-trips'];
 
 /** Loại đơn dùng để lọc báo cáo tổng hợp đơn từ. */
-export type HrmReportRequestKind = 'leave' | 'ot' | 'business_trip' | 'shift_change' | 'correction';
+export type HrmReportRequestKind = 'leave' | 'ot' | 'business_trip' | 'shift_change' | 'correction' | 'absence';
 
 export const HRM_REPORT_REQUEST_KINDS: readonly HrmReportRequestKind[] = [
   'leave',
@@ -17,6 +17,7 @@ export const HRM_REPORT_REQUEST_KINDS: readonly HrmReportRequestKind[] = [
   'business_trip',
   'shift_change',
   'correction',
+  'absence',
 ];
 
 export interface HrmReportColumn {

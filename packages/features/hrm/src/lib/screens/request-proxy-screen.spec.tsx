@@ -98,7 +98,7 @@ describe('RequestProxyScreen', () => {
       expect(String(post?.[0])).toBe('/request-proxy/rules');
       expect(JSON.parse(String((post?.[1] as RequestInit).body))).toMatchObject({
         name: 'Mặc định cho trưởng nhóm',
-        requestKinds: ['leave', 'ot', 'business_trip', 'correction'],
+        requestKinds: ['leave', 'ot', 'business_trip', 'correction', 'absence'],
         scopeType: 'SUBORDINATES',
         granteeEmployeeId: null,
         active: true,
@@ -112,7 +112,7 @@ describe('RequestProxyScreen', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Thêm cấu hình/ }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Tên cấu hình'), { target: { value: 'A' } });
-    for (const label of ['Nghỉ phép', 'Tăng ca', 'Công tác', 'Giải trình công']) fireEvent.click(within(dialog).getByLabelText(label));
+    for (const label of ['Nghỉ phép', 'Tăng ca', 'Công tác', 'Giải trình công', 'Vắng mặt']) fireEvent.click(within(dialog).getByLabelText(label));
     expect((within(dialog).getByRole('button', { name: /Lưu cấu hình/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(dialog).getByRole('alert').textContent).toMatch(/loại đơn/);
   });

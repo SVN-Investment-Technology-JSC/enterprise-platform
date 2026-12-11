@@ -88,19 +88,19 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleTabs(approver, '/payroll')).toEqual(['runs']);
     expect(visibleTabs(approver, '/timekeeping')).toContain('timesheets');
     expect(visibleTabs(actionsOf('payroll-accountant'), '/payroll')).toEqual(['runs', 'advances']);
-    // Trưởng phòng nhân sự xem mức lương (không sửa), không thấy bảng lương; Thiết lập chỉ để xem ngạch bậc lương.
-    expect(visibleTabs(actionsOf('hr-head'), '/payroll')).toEqual(['salaries', 'setup']);
+    // Trưởng phòng nhân sự xem mức lương (không sửa), không thấy bảng lương và Thiết lập.
+    expect(visibleTabs(actionsOf('hr-head'), '/payroll')).toEqual(['salaries']);
     const salaryOnly = expandTenantActions(['hrm.salary.read']);
-    // Quyền xem lương thấy Thiết lập (chỉ mục Ngạch bậc lương, chế độ xem) như khi ngạch bậc còn ở Cấu hình.
-    expect(visibleTabs(salaryOnly, '/payroll')).toEqual(['salaries', 'setup']);
+    // Quyền xem lương chỉ thấy Mức lương nhân viên; Thiết lập cần quyền cấu hình lương.
+    expect(visibleTabs(salaryOnly, '/payroll')).toEqual(['salaries']);
     expect(visibleHrefs(salaryOnly)).not.toContain('/settings');
     expect(visibleHrefs(salaryOnly)).not.toContain('/timekeeping');
     // Quyền xem lương theo đơn vị (cấp thêm cho trưởng bộ phận) mở tab Mức lương nhân viên.
     expect(visibleTabs(expandTenantActions([...actionsOf('department-head'), 'hrm.salary.read.unit']), '/payroll')).toEqual([
       'salaries',
     ]);
-    // Quản lý lương: mức lương và ngạch bậc (Thiết lập); chỉ cấu hình công thức: Thiết lập.
-    expect(visibleTabs(expandTenantActions(['hrm.salary.manage']), '/payroll')).toEqual(['salaries', 'setup']);
+    // Quản lý lương: chỉ Mức lương nhân viên; Thiết lập chỉ cho người cấu hình lương.
+    expect(visibleTabs(expandTenantActions(['hrm.salary.manage']), '/payroll')).toEqual(['salaries']);
     // Quyền chính sách lương mở mục Tiền lương, chỉ tab Chính sách lương (không thấy bảng lương hay mức lương).
     const policyOnly = expandTenantActions(['hrm.payroll.policy.read']);
     expect(visibleHrefs(policyOnly)).toContain('/payroll');

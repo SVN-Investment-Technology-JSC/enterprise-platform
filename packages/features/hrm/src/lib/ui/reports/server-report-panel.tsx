@@ -43,6 +43,7 @@ const REQUEST_KIND_OPTIONS: { value: HrmReportRequestKind; label: string }[] = [
   { value: 'business_trip', label: 'Đơn công tác' },
   { value: 'shift_change', label: 'Đơn đổi ca' },
   { value: 'correction', label: 'Đơn giải trình công' },
+  { value: 'absence', label: 'Đơn vắng mặt' },
 ];
 
 export interface ServerReportPanelProps {

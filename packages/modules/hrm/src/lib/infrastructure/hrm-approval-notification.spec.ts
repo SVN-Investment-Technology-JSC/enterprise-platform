@@ -45,6 +45,7 @@ describe('approvalRequestedEvent', () => {
       leave: 'hrm.request.approve',
       ot: 'hrm.request.approve',
       business_trip: 'hrm.request.approve',
+      absence: 'hrm.request.approve',
       shift_change: 'hrm.request.approve',
       correction: 'hrm.request.approve',
       advance: 'hrm.request.approve',

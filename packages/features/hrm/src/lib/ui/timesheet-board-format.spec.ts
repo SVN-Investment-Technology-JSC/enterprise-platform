@@ -8,6 +8,8 @@ import {
   boardDayTooltip,
   boardStatusLabel,
   buildBoardCsv,
+  buildBoardRows,
+  absenceDayLabel,
   buildBoardSheet,
   formatDateTimeVn,
   formatUnits,
@@ -231,5 +233,48 @@ describe('làm việc từ xa (ON) ở bảng công', () => {
     const board = { calendar: [{ date: '2026-09-02', weekday: 3, kind: 'WORK' as const, holidayName: null }] };
     const emp = { employeeId: 'e1', employeeCode: 'NV1', employeeName: 'An', departmentName: null, positionName: null, days: { '2026-09-02': remoteDay() }, totals: {} as never };
     expect(buildBoardCsv(board, [emp])).toContain('ON');
+  });
+});
+
+describe('xuất bảng công: cột vắng mặt, đi trễ, về sớm', () => {
+  it('có cột vắng có lương / không lương, vắng không phép, trễ, sớm, số lần', () => {
+    const totals = {
+      workdayUnits: 1, workedMinutes: 480, paidMinutes: 480, lateMinutes: 15, earlyLeaveMinutes: 5, otMinutes: 0,
+      lateDays: 2, earlyLeaveDays: 1, abnormalDays: 0, absentDays: 0, annualLeaveDays: 0, paidLeaveDays: 0,
+      unpaidLeaveDays: 0, tripDays: 0, offDays: 0, holidayDays: 0,
+      absencePaidMinutes: 30, absenceUnpaidMinutes: 90, absenceAuthorizedMinutes: 180, absenceUnauthorizedMinutes: 140,
+    };
+    const emp = { employeeId: 'e', employeeCode: 'NV1', employeeName: 'An', departmentName: null, positionName: null, days: {}, totals } as never;
+    const rows = buildBoardRows({ calendar: [] }, [emp]);
+    const header = rows[0] as string[];
+    const body = rows[1] as string[];
+    const at = (label: string) => body[header.indexOf(label)];
+    expect(at('Vắng có phép - có lương (giờ)')).toBe('0.5');
+    expect(at('Vắng có phép - không lương (giờ)')).toBe('1.5');
+    expect(at('Vắng không phép (giờ)')).toBe('2.33');
+    expect(at('Đi trễ (phút)')).toBe('15');
+    expect(at('Về sớm (phút)')).toBe('5');
+    expect(at('Số lần đi trễ + về sớm')).toBe('3');
+    const sheet = buildBoardSheet({ calendar: [] }, [emp], '2026-11');
+    expect(sheet.rows[1].join('|')).toContain('Vắng có phép (giờ)');
+    expect(sheet.rows[3]).toContain(2.33);
+  });
+});
+
+describe('nhãn ngày vắng cả ca và vắng nửa ca', () => {
+  it('tooltip ghi Nghỉ không lương · không phép cho ngày vắng cả ca và nửa ca khi trễ/sớm quá ngưỡng', () => {
+    const base = { date: '2026-11-17', status: 'ABSENT', workdayUnits: 0, lateMinutes: 0, earlyLeaveMinutes: 0, otMinutes: 0, anomalies: [] } as never;
+    expect(boardDayTooltip({ ...(base as object), absentMinutes: 240, absentDays: 1 } as never)).toContain('Nghỉ không lương · không phép');
+    const half = boardDayTooltip({ ...(base as object), status: 'LATE', lateMinutes: 50, halfDayAbsent: { late: true, early: false, extraMinutes: 90 } } as never);
+    expect(half).toContain('Vắng nửa ca không phép: trễ quá ngưỡng');
+    expect(half).toContain('Vắng không phép: 140 phút');
+  });
+});
+
+describe('nhãn ngắn của đơn vắng mặt ở ngày công', () => {
+  it('ghi giờ, lý do và cách tính', () => {
+    const base = { fromAt: '2026-11-03T00:30:00.000Z', toAt: '2026-11-03T01:30:00.000Z', reasonName: 'Bận việc gia đình', label: null };
+    expect(absenceDayLabel({ ...base, absenceTreatment: 'UNPAID' })).toBe('Vắng 07:30–08:30 · Bận việc gia đình · có phép, không lương');
+    expect(absenceDayLabel({ ...base, absenceTreatment: 'PAID' })).toBe('Vắng 07:30–08:30 · Bận việc gia đình · có phép, có lương');
   });
 });

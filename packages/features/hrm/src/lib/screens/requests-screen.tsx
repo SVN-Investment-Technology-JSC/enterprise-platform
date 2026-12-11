@@ -110,6 +110,7 @@ import {
   type RequestFormInitial,
   type RequestKind,
 } from '../ui/create-request-form';
+import { absencePresetFromQuery, correctionPresetFromQuery, absenceRangeLength, absenceTimeOf, absenceTreatmentLabel } from '../absence-model';
 import { isHiddenRequestKind, requestShareLinks, splitEmployeeLabel } from '../hrm-approval-kinds';
 import { leaveBalancesOf, type LeaveTypeItem, type ShiftItem } from '../request-form-model';
 import { TripDayLinesPanel } from '../ui/trip-day-lines-panel';
@@ -585,6 +586,7 @@ export default function RequestsPage() {
         tripRes,
         shiftChangeRes,
         corrRes,
+        absenceRes,
         advRes,
         profileRes,
         customRes,
@@ -617,6 +619,12 @@ export default function RequestsPage() {
           }),
           '/attendance-corrections',
         ),
+        withProxyCreated(
+          fetch(hrmApiUrl(`/absence-requests${empQuery}`), {
+            credentials: 'same-origin',
+          }),
+          '/absence-requests',
+        ).catch(() => null),
         fetch(hrmApiUrl(`/salary-advance-requests${empQuery}`), {
           credentials: 'same-origin',
         }),
@@ -962,6 +970,46 @@ export default function RequestsPage() {
         }
       }
 
+      // 4.5b Absence Requests: vắng một khoảng giờ trong ca
+      if (absenceRes?.ok) {
+        const payload = await absenceRes.json();
+        for (const item of payload.data || []) {
+          const isApproved = item.status === 'APPROVED';
+          const wfStatus = isApproved
+            ? 'APPROVED'
+            : item.status === 'REJECTED' || item.status === 'CANCELLED'
+              ? 'REJECTED'
+              : 'PENDING_APPROVAL';
+          const reqStatus = isApproved
+            ? 'APPROVED'
+            : item.status === 'CANCELLED'
+              ? 'CANCELLED'
+              : item.status === 'REJECTED'
+                ? 'REJECTED'
+                : 'PENDING';
+          const from = absenceTimeOf(item.fromAt);
+          const to = absenceTimeOf(item.toAt);
+          mergedList.push({
+            id: item.id,
+            code: `ABS-${item.id.slice(0, 8).toUpperCase()}`,
+            kind: 'absence',
+            typeName: 'Đơn vắng mặt',
+            category: 'Chấm công',
+            createdAt: item.createdAt ? formatDateTime(item.createdAt) : '----',
+            rawCreatedAt: item.createdAt,
+            createdTimeMs: item.createdAt ? new Date(item.createdAt).getTime() : 0,
+            effectiveDate: item.workDate ? `${formatDate(item.workDate)} ${from} - ${to}` : '----',
+            duration: `${absenceRangeLength(Number(item.durationMinutes) || 0)} · ${absenceTreatmentLabel(item)}`,
+            ...requestReasonView(item),
+            approver: approverFallbackLabel(item.approvedBy, wfStatus === 'PENDING_APPROVAL', nameLookup),
+            workflowStatus: wfStatus,
+            requestStatus: reqStatus,
+            statusText: isApproved ? 'Đã duyệt' : wfStatus === 'REJECTED' ? 'Đã từ chối' : 'Chờ phê duyệt',
+            rawDetails: item,
+          });
+        }
+      }
+
       // 4.6 Salary Advance Requests
       if (advRes.ok) {
         const payload = await advRes.json();
@@ -1278,6 +1326,7 @@ export default function RequestsPage() {
       { value: 'ot', label: 'Làm thêm giờ (OT)' },
       { value: 'business_trip', label: 'Công tác' },
       { value: 'correction', label: 'Bổ sung công' },
+      { value: 'absence', label: 'Vắng mặt' },
       ...(requestsList.some((item) => item.kind === 'custom')
         ? [{ value: 'custom', label: 'Loại đơn tuỳ chỉnh' }]
         : []),
@@ -1400,6 +1449,36 @@ export default function RequestsPage() {
     if (original) void openAdjustment(original);
     // Chỉ chạy một lần (adjustHandled) khi danh sách đơn có dữ liệu.
   }, [requestsList]);
+
+  // `?new=absence&date=&from=&to=[&employee=]` từ nút "Tạo đơn vắng mặt" ở bảng công: mở form đã điền sẵn ngày và khoảng giờ vắng
+  // (của chính mình, hoặc theo luồng tạo hộ khi `employee` là nhân viên khác). Không tự gửi đơn; người dùng chọn lý do rồi gửi.
+  const presetHandled = useRef(false);
+  const [proxyPreset, setProxyPreset] = useState<
+    { kind: ProxyKind; employeeId: string; initial: RequestFormInitial } | undefined
+  >(undefined);
+  useEffect(() => {
+    if (presetHandled.current || !profile.id) return;
+    const absence = absencePresetFromQuery(window.location.search);
+    const correction = absence ? null : correctionPresetFromQuery(window.location.search);
+    if (!absence && !correction) return;
+    presetHandled.current = true;
+    const url = new URL(window.location.href);
+    for (const key of ['new', 'date', 'from', 'to', 'employee']) url.searchParams.delete(key);
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    const preset = absence ?? { ...correction!, from: undefined, to: undefined };
+    const initial: RequestFormInitial = {
+      fromDate: preset.date,
+      toDate: preset.date,
+      ...(absence ? { startTime: absence.from, endTime: absence.to } : {}),
+    };
+    const kind: ProxyKind = absence ? 'absence' : 'correction';
+    if (preset.employeeId && preset.employeeId !== profile.id) {
+      setProxyPreset({ kind, employeeId: preset.employeeId, initial });
+      setIsProxyOpen(true);
+    } else if (absence) handleOpenCreateForType('absence', 'Đơn vắng mặt', null, initial);
+    else handleOpenCreateForType('correction', 'Đơn giải trình / Bổ sung công', null, initial);
+    // Chỉ chạy một lần (presetHandled) khi đã biết hồ sơ của mình.
+  }, [profile.id]);
 
   // Gửi đơn xong: đóng form, dọn URL query cũ, tải lại danh sách và đưa người dùng tới đơn vừa gửi (tháng hiện tại, nhóm chờ duyệt).
   const handleRequestSubmitted = async (result?: { id?: string }) => {
@@ -2137,6 +2216,7 @@ export default function RequestsPage() {
           shifts={shiftsList}
           projects={workspaceProjects}
           kinds={proxyKinds}
+          preset={proxyPreset}
           onSubmitted={handleProxySubmitted}
           onAbandoned={handleProxyAbandoned}
         />
@@ -2618,6 +2698,14 @@ export default function RequestsPage() {
                 {selectedRequest?.kind === 'correction' && (
                   <div className="flex justify-between">
                     <span>Mốc giờ đề xuất:</span>
+                    <strong className="text-slate-800">
+                      {selectedRequest.duration}
+                    </strong>
+                  </div>
+                )}
+                {selectedRequest?.kind === 'absence' && (
+                  <div className="flex justify-between">
+                    <span>Thời lượng:</span>
                     <strong className="text-slate-800">
                       {selectedRequest.duration}
                     </strong>

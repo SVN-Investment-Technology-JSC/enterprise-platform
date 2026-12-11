@@ -299,6 +299,36 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
       console.warn('[HrmTaskApproval] Error fetching advance tasks:', err?.message || err);
     }
 
+    // 6b. Absence Requests
+    try {
+      const scope = await this.approvals.listFilter(
+        { pool, tenantId, principal: actorPrincipal },
+        'absence',
+        'ab',
+        2,
+        { decidableOnly: true, shared },
+      );
+      const res = await pool.query(
+        `SELECT ab.id, ab.employee_id, ab.work_date, ab.from_at, ab.to_at, ab.duration_minutes, ab.reason, ab.reason_name,
+                ab.paid, ab.counts_as_work, ab.status, ab.created_at,
+                ab.created_on_behalf, ab.on_behalf_by_name, ab.on_behalf_reason, ab.submitted_by,
+                ed.full_name, ed.employee_code, ed.department_name, ed.position_name, ed.user_id, ed.work_email,
+                COALESCE(ab.procedure_instance_id, pl.instance_id) as link_instance_id
+           FROM hrm_schema.absence_requests ab
+           LEFT JOIN hrm_schema.employee_directory ed ON ed.employee_id = ab.employee_id
+           LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = ab.tenant_id AND pl.request_kind = 'absence' AND pl.request_id = ab.id
+          WHERE ab.tenant_id = $1 AND ab.status = 'PENDING' AND ${scope.sql}
+          ORDER BY ab.created_at DESC LIMIT $${scope.params.length + 2}`,
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
+      );
+
+      for (const row of res.rows) {
+        tasks.push(this.mapAbsenceToTask(row, tenantId));
+      }
+    } catch (err: any) {
+      console.warn('[HrmTaskApproval] Error fetching absence tasks:', err?.message || err);
+    }
+
     // 7. Custom Requests
     try {
       const scope = await this.approvals.listFilter(
@@ -390,6 +420,8 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         return this.mapBusinessTripToTask(row, tenantId);
       case 'correction':
         return this.mapCorrectionToTask(row, tenantId);
+      case 'absence':
+        return this.mapAbsenceToTask(row, tenantId);
       case 'shift_change':
         return this.mapShiftChangeToTask(row, tenantId);
       case 'advance':
@@ -850,6 +882,93 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
                 ]
               : []),
             ...(row.description ? [{ key: 'description', label: 'Mô tả chi tiết', value: row.description }] : []),
+          ],
+        },
+        timeline: {
+          title: 'Tiến trình phê duyệt',
+          steps: [
+            {
+              stepId: 'step-1',
+              stepName: createdOnBehalf ? 'Nộp đơn (Tạo hộ)' : 'Nộp đơn',
+              status: 'COMPLETED',
+              actedAt: formatIsoDate(row.created_at),
+              assigneeName: createdOnBehalf && row.on_behalf_by_name
+                ? `${row.on_behalf_by_name} (Tạo hộ cho ${row.full_name})`
+                : row.full_name,
+            },
+            {
+              stepId: 'step-2',
+              stepName: isWorkflow ? 'Quy trình phê duyệt (PE)' : 'Trưởng bộ phận phê duyệt',
+              status: resolved.step2Status,
+              actedAt: row.approved_at ? formatIsoDate(row.approved_at) : row.rejected_at ? formatIsoDate(row.rejected_at) : undefined,
+            },
+          ],
+        },
+      },
+    };
+  }
+
+  private mapAbsenceToTask(row: Record<string, any>, tenantId: string): UniversalTaskDto {
+    const isWorkflow = Boolean(row.link_instance_id);
+    const createdOnBehalf = row.created_on_behalf === true;
+    const submitter = createdOnBehalf
+      ? {
+          userId: row.submitted_by || undefined,
+          fullName: row.on_behalf_by_name || 'Người tạo hộ',
+        }
+      : undefined;
+    const onBehalfReason = createdOnBehalf ? (row.on_behalf_reason || undefined) : undefined;
+    const resolved = resolveStatusAndActions(row.status);
+    const minutes = Number(row.duration_minutes || 0);
+    const treatment = row.paid === true || row.counts_as_work === true ? 'Có lương' : 'Không lương';
+
+    return {
+      taskId: `hrm:absence:${row.id}`,
+      tenantId,
+      sourceModule: 'hrm',
+      entityType: 'ABSENCE_REQUEST',
+      entityId: row.id,
+      title: `Đơn vắng mặt · ${row.full_name}`,
+      code: `VM-${row.id.slice(0, 8).toUpperCase()}`,
+      requester: {
+        userId: row.user_id || '',
+        fullName: row.full_name,
+        departmentName: row.department_name,
+        positionName: row.position_name,
+      },
+      createdOnBehalf,
+      submitter,
+      onBehalfReason,
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+      priority: 'NORMAL',
+      approvalMode: isWorkflow ? 'WORKFLOW' : 'LOCAL',
+      approvalOwner: isWorkflow ? 'procedure' : 'hrm',
+      workflowInstanceId: row.link_instance_id || undefined,
+      status: resolved.status,
+      availableActions: resolved.availableActions,
+      version: row.revision != null ? Number(row.revision) : undefined,
+      detailUrl: `/modules/hrm/approvals?type=absence&request=${row.id}`,
+      blocks: {
+        summary: {
+          items: [
+            { label: 'Ngày vắng', value: formatIsoDate(row.work_date) },
+            { label: 'Khung giờ', value: `${formatIsoTime(row.from_at)} – ${formatIsoTime(row.to_at)}` },
+            { label: 'Thời lượng', value: `${minutes} phút` },
+            { label: 'Cách tính', value: treatment },
+            ...(createdOnBehalf
+              ? [
+                  { label: 'Hình thức nộp', value: 'Đơn tạo hộ' },
+                  { label: 'Người tạo hộ', value: row.on_behalf_by_name || '—' },
+                  ...(row.on_behalf_reason ? [{ label: 'Lý do tạo hộ', value: row.on_behalf_reason }] : []),
+                ]
+              : []),
+          ],
+        },
+        attributes: {
+          title: 'Chi tiết vắng mặt',
+          items: [
+            { key: 'reason', label: 'Lý do', value: row.reason_name || '—' },
+            ...(row.reason ? [{ key: 'description', label: 'Mô tả', value: row.reason }] : []),
           ],
         },
         timeline: {

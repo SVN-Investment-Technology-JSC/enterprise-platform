@@ -15,6 +15,7 @@ export const HRM_APPROVAL_PERMISSIONS: Readonly<Record<HrmRequestKind, string>> 
   correction: 'hrm.request.approve',
   advance: 'hrm.request.approve',
   profile_correction: 'hrm.request.approve',
+  absence: 'hrm.request.approve',
   custom: 'hrm.request.approve',
 };
 
@@ -26,6 +27,7 @@ const REQUEST_LABELS: Readonly<Record<HrmRequestKind, string>> = {
   correction: 'chỉnh sửa chấm công',
   advance: 'tạm ứng lương',
   profile_correction: 'chỉnh sửa hồ sơ',
+  absence: 'vắng mặt',
   custom: 'đề nghị',
 };
 

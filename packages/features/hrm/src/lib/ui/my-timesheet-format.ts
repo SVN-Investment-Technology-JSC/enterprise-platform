@@ -24,13 +24,14 @@ export const REQUEST_LETTERS: Record<RequestKind, { letter: string; label: strin
   TRIP: { letter: 'CT', label: 'Công tác' },
   CORRECTION: { letter: 'GT', label: 'Giải trình công' },
   SHIFT_CHANGE: { letter: 'ĐC', label: 'Đổi ca' },
+  ABSENCE: { letter: 'VM', label: 'Vắng mặt có phép' },
   CUSTOM: { letter: 'KH', label: 'Đơn khác' },
 };
 
 /** Nghỉ không phép không phải đơn từ: ký hiệu KP hiện ở ô ngày vắng không có đơn nghỉ. */
 export const ABSENT_LETTER = { letter: 'KP', label: 'Nghỉ không phép' } as const;
 
-const LETTER_ORDER: readonly RequestKind[] = ['LEAVE', 'TRIP', 'OT', 'CORRECTION', 'SHIFT_CHANGE', 'CUSTOM'];
+const LETTER_ORDER: readonly RequestKind[] = ['LEAVE', 'TRIP', 'OT', 'CORRECTION', 'ABSENCE', 'SHIFT_CHANGE', 'CUSTOM'];
 
 export interface DayLetter {
   readonly kind: RequestKind | 'ABSENT';
@@ -265,6 +266,22 @@ export function myMonthStats(employee: HrmBoardEmployee): MyStat[] {
     { key: 'late', label: 'Đi trễ', value: `${t.lateDays} ngày`, hint: `${t.lateMinutes} phút`, alert: t.lateDays > 0 },
     { key: 'early', label: 'Về sớm', value: `${t.earlyLeaveDays} ngày`, hint: `${t.earlyLeaveMinutes} phút`, alert: t.earlyLeaveDays > 0 },
     { key: 'absent', label: 'Nghỉ không phép (KP)', value: days(t.absentDays), alert: t.absentDays > 0 },
+    {
+      key: 'absence',
+      label: 'Vắng có phép (VM)',
+      value: formatMinutes(t.absenceAuthorizedMinutes ?? 0),
+      hint: absenceBreakdownText(t),
+      optional: true,
+      zero: (t.absenceAuthorizedMinutes ?? 0) === 0,
+    },
+    {
+      key: 'unauthorized',
+      label: 'Vắng không phép',
+      value: formatMinutes(t.absenceUnauthorizedMinutes ?? 0),
+      alert: (t.absenceUnauthorizedMinutes ?? 0) > 0,
+      optional: true,
+      zero: (t.absenceUnauthorizedMinutes ?? 0) === 0,
+    },
     { key: 'ot', label: 'Tăng ca (TC)', value: formatMinutes(t.otMinutes), hint: 'Đã duyệt' },
     { key: 'abnormal', label: 'Bất thường', value: days(t.abnormalDays), hint: 'Quên chấm vào hoặc ra', alert: t.abnormalDays > 0, optional: true, zero: t.abnormalDays === 0 },
     { key: 'annual', label: 'Phép năm (P)', value: days(t.annualLeaveDays), optional: true, zero: t.annualLeaveDays === 0 },
@@ -274,6 +291,22 @@ export function myMonthStats(employee: HrmBoardEmployee): MyStat[] {
     { key: 'unscheduled', label: 'Chưa có ca', value: `${t.unscheduledDays ?? 0} ngày`, alert: (t.unscheduledDays ?? 0) > 0, optional: true, zero: (t.unscheduledDays ?? 0) === 0 },
     { key: 'pending', label: 'Đơn chờ duyệt', value: String(pending), alert: pending > 0, optional: true, zero: pending === 0 },
   ];
+}
+
+/** "Có lương 1 giờ · Không lương 30 phút"; chỉ các nhóm có phút. Rỗng khi không có vắng mặt có phép. */
+export function absenceBreakdownText(
+  absence: { workMinutes?: number; paidMinutes?: number; unpaidMinutes?: number } | { absenceWorkMinutes?: number; absencePaidMinutes?: number; absenceUnpaidMinutes?: number } | null | undefined,
+): string {
+  if (!absence) return '';
+  const a = absence as Record<string, number | undefined>;
+  const paid = a.paidMinutes ?? a.absencePaidMinutes ?? 0;
+  const unpaid = a.unpaidMinutes ?? a.absenceUnpaidMinutes ?? 0;
+  return [
+    paid > 0 ? `Có lương ${formatMinutes(paid)}` : '',
+    unpaid > 0 ? `Không lương ${formatMinutes(unpaid)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export type MyKpiKey = 'units' | 'late' | 'early' | 'leave' | 'absent' | 'ot';
@@ -392,6 +425,7 @@ export const REQUEST_DOT_CLASS: Record<RequestKind, string> = {
   OT: 'bg-violet-500',
   CORRECTION: 'bg-amber-500',
   SHIFT_CHANGE: 'bg-teal-500',
+  ABSENCE: 'bg-rose-500',
   CUSTOM: 'bg-slate-400',
 };
 
@@ -409,6 +443,9 @@ export interface CompactTotals {
   readonly absentDays: number;
   readonly abnormalDays: number;
   readonly otMinutes: number;
+  /** Phút vắng có phép (đơn vắng mặt đã duyệt) và vắng không phép (trễ + sớm chưa được đơn phủ). */
+  readonly absenceAuthorizedMinutes: number;
+  readonly absenceUnauthorizedMinutes: number;
 }
 
 /** Tổng hợp gọn cho một dòng của lưới: chỉ những chỉ số cần nhìn ngay. */
@@ -429,6 +466,8 @@ export function compactTotals(employee: HrmBoardEmployee): CompactTotals {
     absentDays: t.absentDays,
     abnormalDays: t.abnormalDays,
     otMinutes: t.otMinutes,
+    absenceAuthorizedMinutes: t.absenceAuthorizedMinutes ?? 0,
+    absenceUnauthorizedMinutes: t.absenceUnauthorizedMinutes ?? t.lateMinutes + t.earlyLeaveMinutes,
   };
 }
 
@@ -671,5 +710,6 @@ export const REQUEST_BOX_CLASS: Record<RequestKind, string> = {
   OT: 'bg-violet-100 text-violet-700',
   CORRECTION: 'bg-amber-100 text-amber-800',
   SHIFT_CHANGE: 'bg-teal-100 text-teal-700',
+  ABSENCE: 'bg-rose-100 text-rose-700',
   CUSTOM: 'bg-slate-200 text-slate-700',
 };

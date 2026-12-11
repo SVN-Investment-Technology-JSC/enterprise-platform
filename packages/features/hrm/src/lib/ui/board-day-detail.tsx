@@ -7,6 +7,8 @@ import { formatDateVn, formatMinutes, weekdayVn } from '../hrm-timesheet-format'
 import { hrmFetch } from '../hrm-api';
 import { useHrmPermissions } from '../hrm-permissions';
 import { Button } from './button';
+import { AbsenceSuggestions } from './absence-suggestions';
+import { ABSENT_DAY_LABEL } from './timesheet-board-format';
 import { DayRequestList } from './day-request-list';
 import { HrmActionDialog, type HrmAction } from './hrm-action-dialog';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './sheet';
@@ -19,6 +21,7 @@ import {
   boardStatusCellClass,
   boardStatusLabel,
   dayKindLabel,
+  dayUnauthorizedMinutes,
   formatUnits,
   leaveDescription,
   REMOTE_ON_HALF_SYMBOL,
@@ -304,6 +307,36 @@ export function BoardDayContent({
           testId="kpi-early"
         />
       </div>
+      {day.absence || dayUnauthorizedMinutes(day) > 0 ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" data-testid="day-absence">
+          <Kpi
+            label="Vắng có phép"
+            value={String(day.absence?.authorizedMinutes ?? 0)}
+            unit="phút"
+            tone={day.absence?.authorizedMinutes ? 'normal' : 'muted'}
+            testId="kpi-absence"
+          />
+          <Kpi
+            label="Có lương / không lương"
+            value={`${day.absence?.paidMinutes ?? 0} / ${day.absence?.unpaidMinutes ?? 0}`}
+            unit="phút"
+            tone={day.absence && day.absence.paidMinutes + day.absence.unpaidMinutes > 0 ? 'normal' : 'muted'}
+            testId="kpi-absence-pay"
+          />
+          <Kpi
+            label="Vắng không phép"
+            value={String(dayUnauthorizedMinutes(day))}
+            unit="phút"
+            tone={dayUnauthorizedMinutes(day) > 0 ? 'bad' : 'muted'}
+            testId="kpi-unauthorized"
+          />
+          {(day.absentDays ?? 0) > 0 ? (
+            <p className="col-span-full text-xs font-semibold text-red-700" data-testid="absent-day-label">
+              {ABSENT_DAY_LABEL}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <section className="rounded-xl border border-slate-200 bg-white p-3" aria-label="Ca làm việc và giờ chấm công">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -413,6 +446,18 @@ interface DayPanelProps {
 /** Nội dung chi tiết một ngày kèm nút điều chỉnh công; dùng trong ngăn kéo và nhúng dưới lịch tháng. */
 function DayPanelBody({ employee, day, canViewAll = false, month, adjustable = false, onAdjusted }: DayPanelProps) {
   const { can } = useHrmPermissions();
+  // Xem bảng công của người khác (có quyền xem tất cả): nút tạo đơn đi theo luồng tạo hộ, cần quyền tạo hộ; tự tạo cần quyền gửi đơn.
+  const suggestions = (
+    <AbsenceSuggestions
+      day={day}
+      employeeId={canViewAll ? employee.employeeId : undefined}
+      canCreate={
+        canViewAll
+          ? can('hrm.request.create.behalf') || can('hrm.request.create.behalf.all') || can('hrm.manage')
+          : can('hrm.self.request')
+      }
+    />
+  );
   const [adjusting, setAdjusting] = useState<HrmAction | null>(null);
   const showAdjust = Boolean(adjustable && month && can('hrm.timesheet.adjust') && day.scheduledMinutes > 0);
 
@@ -453,6 +498,7 @@ function DayPanelBody({ employee, day, canViewAll = false, month, adjustable = f
   return (
     <>
       <BoardDayContent day={day} canViewAll={canViewAll} />
+      {suggestions}
       {showAdjust && (
         <Button type="button" variant="outline" onClick={openAdjust}>
           Điều chỉnh công ngày này

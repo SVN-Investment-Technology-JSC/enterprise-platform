@@ -19,10 +19,11 @@ export const HRM_REQUEST_KINDS = [
   'correction',
   'advance',
   'profile_correction',
+  'absence',
 ] as const;
 
 /**
- * Seed 7 binding DIRECT cho tenant vừa được cấp module HRM (idempotent: chỉ thêm
+ * Seed 8 binding DIRECT cho tenant vừa được cấp module HRM (idempotent: chỉ thêm
  * loại đơn chưa có binding mặc định đang hiệu lực). Chạy sau migration HRM, trên
  * database của chính tenant. Để cùng file vì worker chạy thẳng `.ts` (xem chú thích
  * ở `migrationsFor`).

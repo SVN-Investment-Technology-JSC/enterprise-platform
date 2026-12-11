@@ -25,6 +25,7 @@ import {
 } from './hrm-profile-documents.js';
 import { isPunchList, legacySinglePunches } from '../domain/correction-punches.js';
 import { transitionLeave } from './hrm-leave-operations.js';
+import { approveAbsence } from './hrm-absence.js';
 import { approveOvertimeGroup, cascadeOvertimeGroupStatus } from './hrm-overtime.js';
 import { approveShiftChange } from './hrm-shift-change.js';
 import {
@@ -399,10 +400,13 @@ export async function applyHrmRequestResult(
           ref.requestId,
         );
         return;
+      case 'absence':
+        await approveAbsence(db, ref.tenantId, actorId, ref.requestId);
+        return;
     }
   }
   await lockEmployee(db, ref.tenantId, row.employee_id);
-  if (['ot', 'shift_change', 'business_trip', 'correction'].includes(kind)) {
+  if (['ot', 'shift_change', 'business_trip', 'correction', 'absence'].includes(kind)) {
     const from = isoDate(row.work_date || row.from_date || row.request_date),
       to = isoDate(row.to_date || row.work_date || row.request_date);
     await assertOpenRange(db, ref.tenantId, from, to);

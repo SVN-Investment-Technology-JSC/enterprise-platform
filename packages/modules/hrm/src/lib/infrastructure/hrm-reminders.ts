@@ -25,7 +25,7 @@ import { dayKindOf } from './hrm-time.js';
 import { addDays, loadBoard } from './hrm-timesheet-board.js';
 import { ABNORMAL_LABELS, employedEmployeeIds, findMonthPeriods, monthInfoOf, parseMonth } from './hrm-timesheet-month.js';
 
-const REMINDED_KINDS: readonly HrmRequestKind[] = ['leave', 'ot', 'business_trip', 'correction', 'custom'];
+const REMINDED_KINDS: readonly HrmRequestKind[] = ['leave', 'ot', 'business_trip', 'correction', 'absence', 'custom'];
 /** Có đơn gửi từ chừng này ngày trước thì mới nhắc. */
 const WAIT_DAYS = 2;
 const RUN_INTERVAL_MS = 30 * 60_000;
