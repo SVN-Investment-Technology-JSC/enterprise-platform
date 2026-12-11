@@ -46,7 +46,7 @@ import { waitingNotice } from './approval-progress';
 import type { ApprovalSummaryView } from '../../approver-status-view';
 import { OnBehalfName } from '../on-behalf-name';
 import { requestProjectName } from '../request-project-info';
-import { OT_NEXT_DAY_REST_UNKNOWN, OT_NEXT_DAY_REST_LABELS, otRequestView } from '../../ot-request-view';
+import { otRequestView } from '../../ot-request-view';
 import { OtRangesTable } from '../ot-ranges-table';
 import { approvalFactFields, useApprovalFacts } from './use-approval-facts';
 
@@ -63,26 +63,8 @@ function Field({ label, children, wide = false }: { label: string; children: Rea
   );
 }
 
-/** Thời gian của đơn làm thêm: một khoảng hiện dòng chữ + sáng hôm sau; nhiều khoảng hiện bảng gọn từng khoảng và tổng giờ. */
+/** Thời gian của đơn làm thêm: một khoảng hay nhiều khoảng đều hiện cùng dạng bảng từng khoảng và tổng giờ. */
 function OtTimeFields({ view }: { view: ReturnType<typeof otRequestView> }) {
-  if (!view.multi) {
-    const only = view.ranges[0];
-    return (
-      <>
-        <Field label="Thời gian" wide>
-          <span data-testid="ot-period">{readable(only?.periodText || '—')}</span>
-        </Field>
-        <Field label="Tổng thời gian làm thêm">
-          <span data-testid="ot-total">{view.totalLabel}</span>
-        </Field>
-        {only && only.nextDayRestLabel !== '—' ? (
-          <Field label="Ngày hôm sau">
-            <span data-testid="ot-next-day-rest">{only.nextDayRest ? OT_NEXT_DAY_REST_LABELS[only.nextDayRest] : OT_NEXT_DAY_REST_UNKNOWN}</span>
-          </Field>
-        ) : null}
-      </>
-    );
-  }
   return (
     <>
       <Field label="Số khoảng làm thêm">{view.count}</Field>
