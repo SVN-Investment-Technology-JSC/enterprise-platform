@@ -12,8 +12,8 @@ const CONV = '11111111-1111-4111-8111-111111111111';
 const MEETING = 'bbbbbbbb-0000-4000-8000-000000000001';
 const CODE = 'k3m9x2tq7d4h';
 const U = Array.from({ length: 6 }, (_, n) => `aaaaaaaa-0000-4000-8000-00000000000${n + 1}`);
-const principal = (userId: string): TenantUserPrincipal =>
-  ({ tenantId: T, userId, sessionId: `s-${userId}`, displayName: userId }) as unknown as TenantUserPrincipal;
+const principal = (userId: string, permissions: readonly string[] = ['core.chat.call.record'], roles: readonly string[] = ['tenant-user']): TenantUserPrincipal =>
+  ({ tenantId: T, userId, sessionId: `s-${userId}`, displayName: userId, permissions, roles }) as unknown as TenantUserPrincipal;
 
 interface LimitsSetup {
   readonly ceiling?: number;
@@ -141,6 +141,9 @@ describe('Tính năng theo gói ở cuộc gọi và họp', () => {
     expect(await on.s.calls.authorizeRecording(principal(U[0]!), on.callId)).toEqual({ ok: true });
     const failing = await start(fakeLimits({ failing: true }));
     expect(await failing.s.calls.authorizeRecording(principal(U[0]!), failing.callId)).toEqual({ ok: true });
+    // Ghi âm cần quyền riêng `core.chat.call.record`: không có thì bị chặn dù đang trong cuộc; quản trị tenant luôn được.
+    expect(await on.s.calls.authorizeRecording(principal(U[0]!, []), on.callId)).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(await on.s.calls.authorizeRecording(principal(U[0]!, [], ['tenant-admin']), on.callId)).toEqual({ ok: true });
     // Người chưa nhận máy (còn là "invited") thì chưa được ghi.
     expect(await on.s.calls.authorizeRecording(principal(U[1]!), on.callId)).toMatchObject({ ok: false, error: 'forbidden' });
   });

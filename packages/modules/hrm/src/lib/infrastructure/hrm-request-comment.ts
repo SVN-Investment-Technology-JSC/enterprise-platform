@@ -77,24 +77,23 @@ export interface RequestOwner {
   readonly status?: string;
 }
 
-/** Đơn đã huỷ/rút: luồng trao đổi đóng hẳn. */
+/**
+ * Đơn đã huỷ/rút: luồng trao đổi đóng hẳn. Đơn ĐÃ DUYỆT / TỪ CHỐI / HOÀN TẤT vẫn MỞ: người trong đơn trao đổi tiếp được sau khi có
+ * kết quả (ví dụ hỏi lại lý do, nhắc việc sau duyệt); các trạng thái đó không còn khoá trao đổi.
+ */
 const THREAD_CLOSED = new Set(['CANCELLED']);
-/** Đơn đã có kết quả cuối: chỉ còn ý kiến kèm quyết định (ghi ngay sau khi duyệt), không trao đổi thêm. */
-const THREAD_FINALIZED = new Set(['APPROVED', 'REJECTED', 'DISBURSED', 'REPAID']);
 
-/** Luồng trao đổi chỉ đọc khi đơn đã huỷ/rút hoặc đã hoàn tất xử lý. */
+/** Luồng trao đổi chỉ đọc khi đơn đã huỷ/rút. */
 export function isThreadClosed(status: string | undefined): boolean {
-  return status !== undefined && (THREAD_CLOSED.has(status) || THREAD_FINALIZED.has(status));
+  return status !== undefined && THREAD_CLOSED.has(status);
 }
 
-export function assertThreadOpen(status: string | undefined, commentKind: 'COMMENT' | 'DECISION'): void {
+export function assertThreadOpen(status: string | undefined, _commentKind: 'COMMENT' | 'DECISION'): void {
   if (status === undefined) return;
-  if (THREAD_CLOSED.has(status) || (THREAD_FINALIZED.has(status) && commentKind !== 'DECISION'))
+  if (THREAD_CLOSED.has(status))
     throw new ConflictException({
       code: 'HRM_COMMENT_CLOSED',
-      message: THREAD_CLOSED.has(status)
-        ? 'Đơn đã huỷ hoặc rút nên không thể trao đổi thêm.'
-        : 'Đơn đã hoàn tất xử lý nên không thể trao đổi thêm.',
+      message: 'Đơn đã huỷ hoặc rút nên không thể trao đổi thêm.',
     });
 }
 
@@ -191,6 +190,7 @@ export interface CommentRow {
   mention_user_ids: string[];
   attachments?: CommentAttachment[];
   created_at: Date | string;
+  edited_at?: Date | string | null;
 }
 
 export async function listComments(
@@ -203,7 +203,7 @@ export async function listComments(
   let rows: CommentRow[];
   try {
     const res = await db.query(
-      `SELECT id, request_kind, request_id, author_user_id, author_name, kind, decision, body, mention_user_ids, attachments, created_at
+      `SELECT id, request_kind, request_id, author_user_id, author_name, kind, decision, body, mention_user_ids, attachments, created_at, edited_at
          FROM hrm_schema.request_comments
         WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 AND deleted_at IS NULL
         ORDER BY created_at, id`,
@@ -245,6 +245,7 @@ export async function listComments(
     mentions: (r.mention_user_ids ?? []).map((userId) => ({ userId, name: names.get(userId) ?? 'Người dùng' })),
     attachments: Array.isArray(r.attachments) ? r.attachments : [],
     createdAt: new Date(r.created_at).toISOString(),
+    editedAt: r.edited_at ? new Date(r.edited_at).toISOString() : null,
     mine: r.author_user_id === viewerUserId,
   }));
 }
@@ -496,4 +497,85 @@ export async function searchMentionCandidates(
 export function assertCanWrite(access: ThreadAccess | null): asserts access is ThreadAccess {
   if (!access)
     throw new ForbiddenException({ code: 'HRM_COMMENT_FORBIDDEN', message: 'Bạn không có quyền xem hoặc trao đổi trên đơn này.' });
+}
+
+export interface EditCommentInput {
+  readonly tenantId: string;
+  readonly kind: HrmRequestKind;
+  readonly requestId: string;
+  readonly commentId: string;
+  readonly actor: CommentActor & { readonly name: string };
+  readonly owner: RequestOwner;
+  readonly body: string;
+  readonly mentionUserIds: readonly string[];
+}
+
+/**
+ * Người viết sửa lại ý kiến / trao đổi của CHÍNH MÌNH (kind = COMMENT). Ý kiến kèm quyết định (DECISION) là dấu vết duyệt nên không sửa.
+ * Giữ nguyên chỗ trong luồng và tệp đính kèm, đánh dấu `edited_at`. Nội dung không đổi thì không làm gì. Chỉ người MỚI được nhắc nhận
+ * thông báo nhắc tên (người đã được nhắc từ trước không bị báo lại).
+ */
+export async function editComment(db: Queryable, input: EditCommentInput) {
+  if (!UUID.test(input.commentId))
+    throw new NotFoundException({ code: 'HRM_NOT_FOUND', message: 'Không tìm thấy trao đổi.' });
+  const found = await db.query(
+    `SELECT id, author_user_id, kind, body, mention_user_ids
+       FROM hrm_schema.request_comments
+      WHERE tenant_id=$1 AND id=$2 AND request_kind=$3 AND request_id=$4 AND deleted_at IS NULL
+      FOR UPDATE`,
+    [input.tenantId, input.commentId, input.kind, input.requestId],
+  );
+  const row = found.rows[0] as
+    | { id: string; author_user_id: string; kind: string; body: string; mention_user_ids: string[] | null }
+    | undefined;
+  if (!row) throw new NotFoundException({ code: 'HRM_NOT_FOUND', message: 'Không tìm thấy trao đổi.' });
+  if (row.author_user_id !== input.actor.userId)
+    throw new ForbiddenException({ code: 'HRM_FORBIDDEN', message: 'Chỉ người viết mới sửa được trao đổi của mình.' });
+  if (row.kind !== 'COMMENT')
+    throw new ForbiddenException({
+      code: 'HRM_FORBIDDEN',
+      message: 'Ý kiến kèm quyết định duyệt là dấu vết xử lý đơn nên không sửa được.',
+    });
+  const before = row.mention_user_ids ?? [];
+  const sameMentions =
+    before.length === input.mentionUserIds.length && input.mentionUserIds.every((id) => before.includes(id));
+  if (row.body === input.body && sameMentions) return { id: row.id, changed: false, editedAt: null as string | null };
+  const updated = await db.query(
+    `UPDATE hrm_schema.request_comments
+        SET body=$3, mention_user_ids=$4::uuid[], edited_at=now()
+      WHERE tenant_id=$1 AND id=$2
+  RETURNING edited_at`,
+    [input.tenantId, input.commentId, input.body, input.mentionUserIds],
+  );
+  const editedAt = new Date((updated.rows[0] as { edited_at: Date | string }).edited_at).toISOString();
+  const added = input.mentionUserIds.filter((id) => !before.includes(id));
+  if (added.length) {
+    const label = KIND_LABELS[input.kind];
+    const who = input.actor.name || 'Một người dùng';
+    const ownerMentioned = Boolean(input.owner.userId && added.includes(input.owner.userId));
+    const others = added.filter((id) => id !== input.owner.userId);
+    const common = {
+      requestId: input.requestId,
+      requestKind: input.kind,
+      commentId: input.commentId,
+      actorUserId: input.actor.userId,
+      summary: `${who} trao đổi về đơn ${label} của ${input.owner.employeeName}: ${excerpt(input.body)}`,
+    };
+    const linkQuery = `request=${encodeURIComponent(input.requestId)}&comment=${encodeURIComponent(input.commentId)}`;
+    const base = { tenantId: input.tenantId, source: 'hrm', correlationId: input.requestId } as const;
+    const emit = (mentionedUserIds: string[], deepLink: string) =>
+      insertEvent(
+        db,
+        createIntegrationEvent({
+          ...base,
+          id: randomUUID(),
+          type: 'hrm.request.comment.mentioned',
+          version: 1,
+          payload: { ...common, mentionedUserIds, deepLink },
+        }),
+      );
+    if (ownerMentioned && input.owner.userId) await emit([input.owner.userId], `/modules/hrm/requests?${linkQuery}`);
+    if (others.length) await emit(others, `/modules/hrm/approvals?${linkQuery}`);
+  }
+  return { id: row.id, changed: true, editedAt };
 }

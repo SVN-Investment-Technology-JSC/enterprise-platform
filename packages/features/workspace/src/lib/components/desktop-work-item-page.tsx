@@ -70,7 +70,8 @@ export function workItemLoadMessage(cause: unknown): string {
 function documentCapabilities(status: api.WorkspaceStatus | undefined): { write: boolean; delete: boolean } {
   const capabilities = status?.capabilities;
   return {
-    write: !capabilities || Boolean(capabilities.canReadDocuments || capabilities.canWriteDocuments || capabilities.isTenantAdmin),
+    // Ghi tài liệu lấy từ quyền ghi, không từ quyền đọc (người chỉ đọc không thấy nút tải lên); server vẫn kiểm lại.
+    write: !capabilities || Boolean(capabilities.canWriteDocuments || capabilities.isTenantAdmin),
     delete: Boolean(capabilities?.canDeleteDocuments),
   };
 }

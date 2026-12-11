@@ -20,6 +20,7 @@ import {
 } from '../domain/shared.error.js';
 import { sharedObjectStorage } from './company-document.service.js';
 import { SHARED_SYSTEM_USER_ID } from './filing.service.js';
+import { recordAdminLog } from './admin-log.js';
 import { isSharedManager, type SharedActor } from './shared-actor.js';
 import type { AssistantScopeFolder, DocumentRow, SharedStore } from './shared-store.port.js';
 import { singleStorage, type SharedStorageRouter } from './storage-router.port.js';
@@ -126,6 +127,13 @@ export class AssistantIndexService {
     if (!folder?.isActive) throw new SharedFolderNotFoundError(folderId);
     const updated = await this.store.folders.setAssistantReadable(actor.tenantId, folderId, input.readable);
     if (!updated) throw new SharedFolderNotFoundError(folderId);
+    await recordAdminLog(this.store, actor, {
+      action: 'assistant.readable',
+      entityType: 'folder',
+      entityId: folderId,
+      summary: `${input.readable ? 'Cho' : 'Thôi cho'} Trợ lý đọc thư mục “${folder.name}”`,
+      details: { readable: input.readable },
+    });
     // Quản trị kho là Quản lý ở mọi thư mục.
     return { ...updated, access: 'manager' };
   }

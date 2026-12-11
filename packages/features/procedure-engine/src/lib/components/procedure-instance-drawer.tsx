@@ -350,7 +350,7 @@ export function ProcedureInstanceDrawer({
               instances={[instance]}
               initialInstanceId={instance.id}
               canCreateInstances={false}
-              canReverse={instance.authorization?.isOverride === true}
+              canReverse={instance.authorization?.canReverse === true}
               materialCatalog={materialCatalog}
               assetCatalog={assetCatalog}
               attachments={attachments}

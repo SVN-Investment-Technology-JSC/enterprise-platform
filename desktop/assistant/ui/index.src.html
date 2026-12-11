@@ -27,7 +27,7 @@
     --shadow-sm: 0 1px 2px rgb(16 24 40 / 6%);
     --shadow-pop: 0 10px 28px rgb(16 24 40 / 16%), 0 2px 6px rgb(16 24 40 / 8%);
     --font: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;
-    --bar-h: 44px; --rail-w: 72px;
+    --bar-h: 44px; --rail-w: 72px; --ri: 22px; --rf: 10.5px;
     --ease: cubic-bezier(.2, .8, .2, 1);
   }
   * { box-sizing: border-box; }
@@ -76,17 +76,17 @@
   .rail.tight .rail-logo { width: 28px; height: 28px; margin: 1px 0 2px; }
   .rail.tight .rail-items, .rail.tight .rail-dock { gap: 0; }
   .rail.tight .nav { padding: 2px 0 1px; gap: 1px; }
-  .rail.tight .nav svg.i { width: 18px; height: 18px; }
-  .rail.tight .nav .lbl { font-size: 10px; }
+  .rail.tight .nav svg.i { width: calc(var(--ri) - 4px); height: calc(var(--ri) - 4px); }
+  .rail.tight .nav .lbl { font-size: calc(var(--rf) - .5px); }
   .rail.icons .nav .lbl, .rail.narrow .nav .lbl { display: none; }
   .rail.icons .nav, .rail.narrow .nav { padding: 6px 0; }
   .rail.icons .nav .count, .rail.narrow .nav .count { top: 0; }
   .rail.narrow .rail-logo { width: 28px; height: 28px; }
-  .rail.wide .nav .lbl { font-size: 11.5px; }
+  .rail.wide .nav .lbl { font-size: calc(var(--rf) + 1px); }
   /* Icon phân hệ của web (Brand Studio): ô màu riêng, không nhận nét/màu của icon nét mảnh. */
-  svg.bi { width: 22px; height: 22px; flex: none; border-radius: 6px; }
-  .rail.tight .nav svg.bi { width: 20px; height: 20px; }
-  .rail.icons .nav svg.bi, .rail.narrow .nav svg.bi { width: 22px; height: 22px; }
+  svg.bi { width: var(--ri); height: var(--ri); flex: none; border-radius: 6px; }
+  .rail.tight .nav svg.bi { width: calc(var(--ri) - 2px); height: calc(var(--ri) - 2px); }
+  .rail.icons .nav svg.bi, .rail.narrow .nav svg.bi { width: var(--ri); height: var(--ri); }
   .navrow svg.bi { width: 20px; height: 20px; }
   /* Đã gọn mà còn dư chỗ: giãn đều các khu thay vì dồn lên trên để trống một khoảng lớn (chỉ khi không phải cuộn). */
   .rail.spread .rail-items { flex: 1 1 auto; justify-content: space-evenly; }
@@ -94,18 +94,18 @@
   /* Mức gọn thứ hai (nhiều khu, cửa sổ mặc định): icon và nhãn nhỏ hơn nữa nhưng vẫn giữ nhãn. */
   .rail.tighter .rail-logo { width: 24px; height: 24px; margin: 0 0 1px; }
   .rail.tighter .nav { padding: 2px 0 1px; gap: 0; }
-  .rail.tighter .nav svg.i, .rail.tighter .nav svg.bi { width: 17px; height: 17px; }
-  .rail.tighter .nav .lbl { font-size: 9.5px; line-height: 1.15; }
+  .rail.tighter .nav svg.i, .rail.tighter .nav svg.bi { width: calc(var(--ri) - 5px); height: calc(var(--ri) - 5px); }
+  .rail.tighter .nav .lbl { font-size: calc(var(--rf) - 1px); line-height: 1.15; }
   .rail.tighter .nav .count { top: -1px; }
   /* Khung thấp (mặc định 640): thu khoảng cách để đủ 11 khu mà ít phải cuộn. */
-  @media (max-height: 720px) { .nav { padding: 3px 0 2px; gap: 1px; } .nav svg.i { width: 18px; height: 18px; } .rail-logo { width: 32px; height: 32px; margin-bottom: 2px; } .rail-items { gap: 0; } .rail { padding-top: 4px; padding-bottom: 4px; } }
+  @media (max-height: 720px) { .nav { padding: 3px 0 2px; gap: 1px; } .nav svg.i { width: calc(var(--ri) - 4px); height: calc(var(--ri) - 4px); } .rail-logo { width: 32px; height: 32px; margin-bottom: 2px; } .rail-items { gap: 0; } .rail { padding-top: 4px; padding-bottom: 4px; } }
   .rail-dock { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 5px; flex: none; }
   .nav { position: relative; width: 100%; border: 0; background: transparent; border-radius: var(--r-md); padding: 7px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--text-sub); font-size: var(--fs-xs); font-weight: 500; line-height: 1.2; transition: background .12s, color .12s; }
-  .nav svg.i { width: 20px; height: 20px; }
+  .nav svg.i { width: calc(var(--ri) - 2px); height: calc(var(--ri) - 2px); }
   .nav:hover { background: var(--hover); color: var(--text); }
   .nav[aria-selected="true"] { background: var(--surface); color: var(--brand); box-shadow: var(--shadow-sm); }
   .nav[aria-selected="true"]::before { content: ''; position: absolute; left: -5px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
-  .nav .lbl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; letter-spacing: -.1px; }
+  .nav .lbl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--rf); letter-spacing: -.1px; }
   .nav .count { position: absolute; top: 3px; left: calc(50% + 4px); }
   .count { background: var(--danger); color: #fff; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--rail-bg); }
 
@@ -298,6 +298,17 @@
   .shortcuts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: var(--fs-md); color: var(--text-sub); padding: 6px 0; }
   .shortcuts kbd { font: 600 var(--fs-sm) var(--font); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; background: var(--surface); color: var(--text); white-space: nowrap; }
   .shortcuts kbd { align-self: start; justify-self: start; }
+  /* Cắt màn hình (mục 5o): ô bắt phím tắt + trạng thái đăng ký. */
+  .hotkey-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .hotkey-row > span { flex: 1 1 120px; min-width: 0; }
+  .hotkey { min-width: 120px; font: 600 var(--fs-md) var(--font); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-md); padding: 5px 12px; background: var(--surface); color: var(--text); text-align: center; }
+  .hotkey:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+  .hotkey.capturing { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 3px var(--brand-ring); }
+  .hotkey:disabled { opacity: .5; cursor: not-allowed; }
+  .hotkey-row .ghost { padding: 5px 10px; font-size: var(--fs-md); }
+  .hotkey-status { font-size: var(--fs-sm); color: var(--text-muted); margin: 0 0 6px; overflow-wrap: anywhere; }
+  .hotkey-status.bad { color: var(--danger-text); }
+  .hotkey-status.warn { color: var(--warn-text); }
   /* Khung rất hẹp: phím tắt xếp dọc (phím trên, mô tả dưới) thay vì ép mô tả vào cột hẹp ngắt từng chữ. */
   @media (max-width: 340px) { .shortcuts { grid-template-columns: 1fr; gap: 2px 0; } .shortcuts span { margin-bottom: 8px; } }
   .sep { border-top: 1px solid var(--line); margin: 8px 0 2px; }
@@ -518,6 +529,7 @@
     alert: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'),
     download: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>'),
     monitor: svg('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'),
+    scissors: svg('<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>'),
     check: svg('<path d="M20 6 9 17l-5-5"/>'),
     power: svg('<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'),
     keyboard: svg('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>'),
@@ -791,6 +803,18 @@
   // ---- bề rộng thanh (kéo mép phải) và tự gọn theo chiều cao ----
   var RAIL_DEFAULT = 72, RAIL_MIN = 56, RAIL_MAX = 120;
   var railWidth = RAIL_DEFAULT, railDrag = null, railPostFrame = 0;
+  // Cỡ biểu tượng và cỡ chữ của thanh do người dùng chọn (Cài đặt → Menu bên trái): mức 0 nhỏ · 1 vừa (mặc định) · 2 lớn · 3 rất lớn.
+  var ICON_PX = [18, 22, 26, 30], FONT_PX = [9.5, 10.5, 12, 13.5];
+  var LEVEL_NAMES = ['Nhỏ', 'Vừa', 'Lớn', 'Rất lớn'];
+  var railIconLevel = 1, railFontLevel = 1;
+  function levelOf(value) { var n = Math.round(Number(value)); return isFinite(n) ? Math.max(0, Math.min(3, n)) : 1; }
+  function applyRailLook(icon, font) {
+    railIconLevel = levelOf(icon); railFontLevel = levelOf(font);
+    var root = document.documentElement.style;
+    root.setProperty('--ri', ICON_PX[railIconLevel] + 'px');
+    root.setProperty('--rf', FONT_PX[railFontLevel] + 'px');
+    fitRail();
+  }
   function clampRail(w) { return Math.max(RAIL_MIN, Math.min(RAIL_MAX, Math.round(w))); }
   /** Chọn mức gọn nhỏ nhất vẫn chứa đủ các khu: bình thường → `tight` → `icons`; vẫn thiếu chỗ thì cuộn (mờ mép, `syncRailMore`). */
   function fitRail() {
@@ -799,12 +823,30 @@
     rail.classList.toggle('narrow', railWidth < 70);
     rail.classList.toggle('wide', railWidth >= 96);
     rail.classList.remove('tight', 'tighter', 'icons', 'spread');
+    // Người dùng chọn cỡ lớn thì GIỮ cỡ đó: không tự thu nhỏ khi thiếu chỗ (chỉ cuộn, mờ mép), để chọn "Lớn" không bị tự hoàn lại.
+    var userBig = railIconLevel > 1 || railFontLevel > 1;
+    if (userBig) { widenForLabels(); syncRailMore(); return; }
     if (box.scrollHeight > box.clientHeight + 1) rail.classList.add('tight');
     // Thanh hẹp đã chỉ còn biểu tượng: bỏ qua mức `tighter` (chỉ để giữ nhãn), tránh nút quá nhỏ khó bấm.
     if (railWidth >= 70 && box.scrollHeight > box.clientHeight + 1) rail.classList.add('tighter');
     if (box.scrollHeight > box.clientHeight + 1) { rail.classList.remove('tighter'); rail.classList.add('icons'); }
     if (rail.classList.contains('tight') && !rail.classList.contains('icons') && box.scrollHeight <= box.clientHeight + 1) rail.classList.add('spread');
     syncRailMore();
+  }
+  /** Chữ lớn mà nhãn bị cắt (…) thì nới thanh vừa đủ (không bao giờ tự thu hẹp; người dùng vẫn kéo hẹp lại được, nhãn khi đó cắt chữ và có tooltip). */
+  var widenGuard = 0;
+  function widenForLabels() {
+    if (railDrag || railWidth < 70 || widenGuard > 2) return;
+    var over = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('#rail .nav .lbl'), function (label) {
+      if (label.offsetParent !== null && label.scrollWidth > label.clientWidth + 1) over = Math.max(over, label.scrollWidth - label.clientWidth);
+    });
+    if (over <= 0) { widenGuard = 0; return; }
+    var next = clampRail(railWidth + over + 4);
+    if (next === railWidth) return;
+    widenGuard += 1;
+    applyRailWidth(next);
+    postRailWidth(true);
   }
   function applyRailWidth(w) {
     railWidth = clampRail(w);
@@ -1431,6 +1473,107 @@
     return el('div', { class: 'row' }, [el('label', { for: id, text: label }), el('span', { class: 'switch' }, [input, el('span')])]);
   }
 
+  // ---- Cài đặt "Cắt màn hình" (mục 5o): bật/tắt phím tắt toàn cục, ô bắt phím (app tạm nhả phím tắt khi ô mở), mặc định, cắt ngay. ----
+  var SHOT_DEFAULT = 'Ctrl+Alt+A';
+  var shotCapture = null; // ô bắt phím đang mở: { message }
+
+  /** Sự kiện phím → tổ hợp `Ctrl+Alt+Shift+Win+<phím>` (cùng luật với app, `shot::Hotkey::parse`): { combo } | { error } | { pending } (mới có phím bổ trợ). */
+  function hotkeyFromEvent(event) {
+    var code = event.code || '';
+    var key = null;
+    if (/^Key[A-Z]$/.test(code)) key = code.slice(3);
+    else if (/^Digit[0-9]$/.test(code)) key = code.slice(5);
+    else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) key = code;
+    else if (code === 'PrintScreen' || code === 'Insert' || code === 'Pause') key = code;
+    var mods = [];
+    if (event.ctrlKey) mods.push('Ctrl');
+    if (event.altKey) mods.push('Alt');
+    if (event.shiftKey) mods.push('Shift');
+    if (event.metaKey) mods.push('Win');
+    if (!key) return { pending: mods.join(' + ') };
+    var strong = event.ctrlKey || event.altKey || event.metaKey;
+    var bare = key === 'PrintScreen' || key === 'Pause' || /^F(1[3-9]|2[0-4])$/.test(key);
+    if (!strong && !bare) return { error: 'Phím này cần kèm Ctrl, Alt hoặc Win để không chiếm mất phím khi gõ chữ.' };
+    var combo = mods.concat([key]).join('+');
+    if (combo === 'Alt+F4' || combo === 'Win+L') return { error: 'Tổ hợp này dành cho Windows, hãy chọn tổ hợp khác.' };
+    return { combo: combo };
+  }
+  function startShotCapture() {
+    if (shotCapture) return;
+    shotCapture = { message: '' };
+    post({ cmd: 'hotkeyCapture', active: true });
+    renderSettings();
+    var box = $('shotHotkeyBox');
+    if (box) box.focus();
+  }
+  function endShotCapture() {
+    if (!shotCapture) return;
+    shotCapture = null;
+    post({ cmd: 'hotkeyCapture', active: false });
+    renderSettings();
+  }
+  function saveShotHotkey(combo) {
+    state.screenshotHotkey = combo;
+    state.screenshotHotkeyEnabled = true;
+    post({ cmd: 'setScreenshotHotkey', combo: combo, enabled: true });
+  }
+  function onShotKey(event) {
+    if (!shotCapture) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === 'keydown' && event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) { endShotCapture(); return; }
+    // PrintScreen: Windows chỉ báo khi nhả phím.
+    if (event.type === 'keyup' && event.code !== 'PrintScreen') return;
+    var result = hotkeyFromEvent(event);
+    var box = $('shotHotkeyBox');
+    if (result.combo) {
+      saveShotHotkey(result.combo);
+      endShotCapture();
+      return;
+    }
+    shotCapture.message = result.error || '';
+    if (box) box.textContent = result.pending ? result.pending + ' + …' : 'Bấm tổ hợp phím mới…';
+    var note = $('shotHotkeyStatus');
+    if (note && result.error) { note.textContent = result.error; note.className = 'hotkey-status bad'; }
+  }
+  document.addEventListener('keydown', onShotKey, true);
+  document.addEventListener('keyup', onShotKey, true);
+
+  function renderShotGroup() {
+    var combo = state.screenshotHotkey || SHOT_DEFAULT;
+    var enabled = state.screenshotHotkeyEnabled !== false;
+    var status = state.screenshotHotkeyStatus || {};
+    var group = el('div', { class: 'group', id: 'shotGroup' }, [el('h2', { text: 'Cắt màn hình' })]);
+    group.appendChild(toggle('shotHotkeyOn', 'Phím tắt cắt màn hình ở bất kỳ đâu', enabled, function (value) {
+      state.screenshotHotkeyEnabled = value;
+      post({ cmd: 'setScreenshotHotkey', enabled: value });
+      renderSettings();
+    }));
+    var box = el('button', {
+      class: 'hotkey' + (shotCapture ? ' capturing' : ''), id: 'shotHotkeyBox', type: 'button', disabled: !enabled,
+      'aria-label': 'Phím tắt cắt màn hình: ' + combo + '. Bấm để đổi', title: 'Bấm rồi nhấn tổ hợp phím mới (Esc để thôi)',
+      text: shotCapture ? 'Bấm tổ hợp phím mới…' : combo.split('+').join(' + '),
+      onclick: function () { if (shotCapture) endShotCapture(); else startShotCapture(); },
+      onblur: function () { setTimeout(function () { if (shotCapture && document.activeElement !== $('shotHotkeyBox')) endShotCapture(); }, 0); }
+    });
+    var row = el('div', { class: 'hotkey-row' }, [el('span', { text: 'Tổ hợp phím' }), box]);
+    if (combo !== SHOT_DEFAULT) row.appendChild(el('button', { class: 'ghost', id: 'shotHotkeyDefault', type: 'button', disabled: !enabled, text: 'Mặc định', onclick: function () { saveShotHotkey(SHOT_DEFAULT); renderSettings(); } }));
+    group.appendChild(row);
+    var text, tone = '';
+    if (shotCapture && shotCapture.message) { text = shotCapture.message; tone = ' bad'; }
+    else if (shotCapture) text = 'Nhấn tổ hợp mới, ví dụ Ctrl + Alt + A. Esc để thôi.';
+    else if (!enabled) text = 'Đang tắt. Vẫn cắt được bằng nút cắt ảnh ở ô soạn tin hoặc mục "Cắt màn hình" ở khay hệ thống.';
+    else if (status.error) { text = status.error; tone = ' bad'; }
+    else if (status.conflict) { text = 'Đang dùng ' + combo.split('+').join(' + ') + '. Lưu ý: ' + status.conflict; tone = ' warn'; }
+    else text = 'Bấm ' + combo.split('+').join(' + ') + ' ở bất kỳ đâu: kéo chọn vùng, chú thích, rồi Sao chép (Enter) và dán (Ctrl + V).';
+    group.appendChild(el('p', { class: 'hotkey-status' + tone, id: 'shotHotkeyStatus', role: 'status', text: text }));
+    group.appendChild(el('button', { class: 'row-btn', id: 'shotNowBtn', type: 'button', onclick: function () { post({ cmd: 'screenshot' }); } }, [
+      el('span', { html: ICONS.scissors, style: 'display:contents' }),
+      el('span', { text: 'Cắt màn hình ngay' })
+    ]));
+    return group;
+  }
+
   // ---- Cài đặt "Menu bên trái": khu nào hiện ở thanh điều hướng và thứ tự (khu hay dùng đưa lên trên). App làm sạch và lưu (`setNav`). ----
   function saveNav(order, hidden) {
     var keys = order.map(function (t) { return t.id; });
@@ -1459,6 +1602,20 @@
   function renderNavGroup() {
     var group = el('div', { class: 'group', id: 'navGroup' }, [el('h2', { text: 'Menu bên trái' })]);
     group.appendChild(el('div', { class: 'row-note', text: 'Bật khu bạn hay dùng và đưa lên trên. Khu đã ẩn vẫn mở được từ thông báo và khay hệ thống.' }));
+    // Cỡ biểu tượng và cỡ chữ của thanh: mỗi người một mức (máy độ phân giải cao thường cần lớn hơn); thanh bên trái đổi ngay.
+    [['icon', 'Cỡ biểu tượng', 'railIconLevel'], ['font', 'Cỡ chữ', 'railFontLevel']].forEach(function (spec) {
+      var current = levelOf(state[spec[2]]);
+      var seg = el('div', { class: 'seg', role: 'radiogroup', id: 'railLook-' + spec[0], 'aria-label': spec[1] + ' của thanh bên trái' });
+      LEVEL_NAMES.forEach(function (name, level) {
+        seg.appendChild(el('button', { role: 'radio', id: 'railLook-' + spec[0] + '-' + level, 'aria-checked': String(current === level), text: name, onclick: function () {
+          if (current === level) return;
+          state[spec[2]] = level;
+          post({ cmd: 'railLook', icon: levelOf(state.railIconLevel), font: levelOf(state.railFontLevel) });
+          renderSettings();
+        } }));
+      });
+      group.appendChild(el('div', { class: 'row winrow' }, [el('label', { text: spec[1] }), seg]));
+    });
     var list = availableTabs();
     var shownCount = list.filter(function (t) { return !navHidden(t.id); }).length;
     list.forEach(function (t, i) {
@@ -1524,6 +1681,7 @@
       el('span', { text: 'Tạo lại shortcut SVN ERP ngoài Desktop' })
     ]));
     box.appendChild(general);
+    box.appendChild(renderShotGroup());
     box.appendChild(renderNavGroup());
     // Cửa sổ chi tiết công việc/thông báo (mục 5k) và biểu tượng nổi (mục 5d). Mặc định: tự thu nhỏ khi bấm tab; biểu tượng nổi luôn trên cùng (bật).
     var windows = el('div', { class: 'group' }, [el('h2', { text: 'Cửa sổ' })]);
@@ -1549,7 +1707,7 @@
     box.appendChild(windows);
     var keys = el('div', { class: 'group' }, [el('h2', { text: 'Phím tắt' })]);
     var grid = el('div', { class: 'shortcuts' });
-    [['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…8', 'Các khu ở thanh bên trái, theo thứ tự đang hiện'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
+    [[state.screenshotHotkeyEnabled !== false ? (state.screenshotHotkey || SHOT_DEFAULT).split('+').join(' ') : 'Cắt màn hình', state.screenshotHotkeyEnabled !== false ? 'Cắt màn hình ở bất kỳ đâu (đổi ở mục Cắt màn hình)' : 'Phím tắt đang tắt (bật ở mục Cắt màn hình)'], ['Ctrl K, Ctrl F', 'Tìm trong danh sách'], ['Esc', 'Xoá ô tìm, đóng hộp chọn hoặc cài đặt'], ['Alt 1…8', 'Các khu ở thanh bên trái, theo thứ tự đang hiện'], ['Ctrl ,', 'Mở cài đặt'], ['Alt ←', 'Quay lại danh sách khi đang xử lý'], ['↑ ↓, Enter', 'Đi giữa các thông báo và mở'], ['Nhấp đúp tiêu đề', 'Phóng to / Khôi phục cửa sổ'], ['Win ↑ / Win ↓', 'Phóng to, khôi phục, thu nhỏ (Windows)'], ['Alt F4', 'Đóng: ẩn vào khay, trợ lý vẫn chạy']].forEach(function (row) {
       grid.appendChild(el('kbd', { text: row[0] }));
       grid.appendChild(el('span', { text: row[1] }));
     });
@@ -1574,6 +1732,8 @@
     app.appendChild(el('button', { class: 'danger', id: 'quitBtn', onclick: function () { post({ cmd: 'quit' }); } }, [el('span', { html: ICONS.power, style: 'display:contents' }), el('span', { text: 'Thoát trợ lý' })]));
     box.appendChild(app);
     box.scrollTop = scrollTop;
+    // Ô bắt phím đang mở mà trang vừa vẽ lại (app đẩy trạng thái mới): giữ focus ở ô để Esc / bấm ra ngoài vẫn đóng được.
+    if (shotCapture && $('shotHotkeyBox')) $('shotHotkeyBox').focus({ preventScroll: true });
   }
 
   var UPDATE_BUSY = { checking: true, downloading: true, installing: true };
@@ -1758,6 +1918,7 @@
       if (MODE === 'work') { renderWork(snapshot); return; }
       if (!snapshot || typeof snapshot !== 'object' || MODE === 'menu') return;
       state = normalize(snapshot);
+      if (MODE === 'rail' && (levelOf(snapshot.railIconLevel) !== railIconLevel || levelOf(snapshot.railFontLevel) !== railFontLevel)) { widenGuard = 0; applyRailLook(snapshot.railIconLevel, snapshot.railFontLevel); }
       if (MODE === 'rail' && !railDrag && typeof snapshot.railWidth === 'number' && clampRail(snapshot.railWidth) !== railWidth) applyRailWidth(snapshot.railWidth);
       adoptPanel();
       render();
@@ -1812,7 +1973,14 @@
     if (command.cmd === 'setWorkWindowsOnTabSwitch') m.workWindowsOnTabSwitch = command.value;
     if (command.cmd === 'setWorkWindowsForTab') { m.workWindowsByTab = m.workWindowsByTab || {}; m.workWindowsByTab[command.tab] = command.value; }
     if (command.cmd === 'setBubbleAlwaysOnTop') m.bubbleAlwaysOnTop = command.enabled;
+    if (command.cmd === 'setScreenshotHotkey') {
+      if (command.combo) m.screenshotHotkey = command.combo;
+      m.screenshotHotkeyEnabled = command.enabled;
+      m.screenshotHotkeyStatus = { registered: command.enabled, error: command.combo === 'Ctrl+Alt+S' ? 'Ctrl+Alt+S đang được Windows hoặc ứng dụng khác dùng. Hãy chọn tổ hợp khác.' : null, conflict: null, 'default': 'Ctrl+Alt+A' };
+    }
+    if (command.cmd === 'hotkeyCapture' || command.cmd === 'screenshot') return;
     if (command.cmd === 'setNav') { m.navOrder = command.order; m.navHidden = command.hidden; }
+    if (command.cmd === 'railLook') { m.railIconLevel = command.icon; m.railFontLevel = command.font; }
     if (command.cmd === 'railWidth') { if (command.commit) m.railWidth = command.width; return; }
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' };
@@ -1888,6 +2056,8 @@
     if (params.get('maximized') === '1' || params.get('large') === '1') m.panel.maximized = true;
     if (params.get('tab')) m.panel.tab = params.get('tab');
     if (params.get('rail')) m.railWidth = Number(params.get('rail'));
+    if (params.get('ri')) m.railIconLevel = Number(params.get('ri'));
+    if (params.get('rf')) m.railFontLevel = Number(params.get('rf'));
     mockPush();
   } else {
     post({ cmd: 'ready' });

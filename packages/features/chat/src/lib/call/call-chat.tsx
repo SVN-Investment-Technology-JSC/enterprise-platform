@@ -4,7 +4,7 @@ import { downloadFromUrl, useDocumentDrop, useFilePreview, type PreviewFile } fr
 import { Download, File as FileIcon, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideoCamera, Paperclip, Smile } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent } from 'react';
 import { formatBytes, namePastedFile } from '../chat-model';
-import { EmojiPicker } from '../emoji-picker';
+import { EmojiPicker, EMOJI_TOGGLE_ATTR } from '../emoji-picker';
 import styles from './call.module.scss';
 import type { CallController, CallSnapshot } from './call-controller';
 import { extensionOf } from './call-files';
@@ -148,7 +148,7 @@ export function ChatPanel({ snapshot, controller }: { snapshot: CallSnapshot; co
             aria-pressed={emoji}
             title="Chèn biểu tượng cảm xúc"
             // Bấm nút khi bảng đang mở: để nút tự đóng bảng, đừng để thao tác "bấm ra ngoài" đóng trước rồi nút mở lại.
-            onMouseDown={(event) => event.stopPropagation()}
+            {...{ [EMOJI_TOGGLE_ATTR]: '' }}
             onClick={() => setEmoji((open) => !open)}
           >
             <Smile aria-hidden="true" />

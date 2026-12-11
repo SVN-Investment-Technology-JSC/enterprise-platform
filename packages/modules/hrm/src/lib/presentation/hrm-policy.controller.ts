@@ -28,7 +28,10 @@ import {
 } from '../infrastructure/hrm-policy-versions.js';
 import { requireDate } from '../infrastructure/hrm-validation.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 
+/** Mọi route chính sách đòi `hrm.manage` (handler kiểm lại bằng getContext). */
+@RequirePermission('hrm.manage')
 @Controller('v1/policies')
 export class HrmPolicyController {
   constructor(private readonly ctx: HrmContextService) {}

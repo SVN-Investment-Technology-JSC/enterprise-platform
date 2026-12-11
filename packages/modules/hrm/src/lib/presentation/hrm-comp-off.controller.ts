@@ -117,7 +117,8 @@ export class HrmCompOffController {
 
   /** Nhân viên (hoặc người lập hộ) khai giờ dự kiến trước chuyến đi hoặc giờ thực tế sau chuyến đi. */
   @Put('business-trip-requests/:id/day-lines')
-  @RequirePermission('hrm.self.request')
+  // Cổng vào là `hrm.read`: handler cho cả người tạo hộ và người có `hrm.request.manage`, rộng hơn `hrm.self.request`.
+  @RequirePermission('hrm.read')
   async saveTripDayLines(@Req() req: Request, @Param('id') id: string, @Body() body: SaveHrmTripDayLinesRequest) {
     const tripId = requireUuid(id, 'Đơn công tác');
     const probe = await this.ctx.getContext(req, 'hrm.read');
@@ -142,7 +143,7 @@ export class HrmCompOffController {
 
   /** Xem trước phân loại làm thêm / ca đêm khi lập đơn: tự xem của mình, hoặc người có quyền tạo hộ. */
   @Post('overtime-comp/classify-preview')
-  @RequirePermission('hrm.self.request')
+  @RequirePermission('hrm.read')
   async classifyPreview(@Req() req: Request, @Body() body: PreviewHrmOvertimeClassifyRequest) {
     const { pool, tenantId, employeeId } = await this.ctx.getRequestContextOrProxy(
       req,
@@ -229,7 +230,7 @@ export class HrmCompOffController {
 
   /** Số dư khả dụng cho form đơn nghỉ: của mình, hoặc của người được tạo hộ. */
   @Get('comp-off/availability')
-  @RequirePermission('hrm.self.request')
+  @RequirePermission('hrm.read')
   async availability(@Req() req: Request, @Query('employeeId') employeeId?: string, @Query('date') date?: string) {
     const { pool, tenantId, employeeId: target } = await this.ctx.getRequestContextOrProxy(
       req,

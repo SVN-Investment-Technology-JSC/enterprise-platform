@@ -12,11 +12,17 @@ import type { CoreChatChange } from '@enterprise-platform/contracts-chat';
  */
 export type ListRefreshPlan = 'none' | 'conversation' | 'full';
 
-export function planListRefresh(change: CoreChatChange | string, conversationKnown: boolean): ListRefreshPlan {
+export function planListRefresh(change: CoreChatChange | string, conversationKnown: boolean, byMe = false): ListRefreshPlan {
   switch (change) {
     case 'read':
+      // CHÍNH MÌNH đọc ở thiết bị khác (web, app, trợ lý): số chưa đọc của cuộc đó đổi, phải làm mới đúng cuộc đó để mọi nơi đồng bộ.
+      // Người khác đọc thì danh sách của mình không đổi dòng nào.
+      return byMe && conversationKnown ? 'conversation' : 'none';
     case 'delivered':
     case 'reaction.changed':
+      return 'none';
+    case 'location.updated':
+      // Vị trí trực tiếp đổi liên tục: chỉ khung tin đang mở tải lại tin đó, danh sách hội thoại không đổi dòng nào.
       return 'none';
     case 'message.created':
       // Cuộc chưa có trong danh sách (cuộc mới, hoặc đang ẩn rồi có tin mới) vẫn lấy riêng được: máy chủ trả đúng cuộc đó.

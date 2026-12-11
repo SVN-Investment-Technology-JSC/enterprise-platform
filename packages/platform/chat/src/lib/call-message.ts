@@ -156,7 +156,12 @@ export function callPreviewExcerpt(meta: ChatCallMeta, viewerId: string): string
   }
 }
 
-/** Những người cần báo "Cuộc gọi nhỡ": được mời, hết chuông hoặc người gọi huỷ mà không nhận và không tự từ chối. */
+/**
+ * Những người cần báo "Cuộc gọi nhỡ": được mời, hết chuông hoặc người gọi huỷ mà không nhận và không tự từ chối; và người đang bận ở
+ * cuộc gọi khác lúc được gọi (máy bận: người đó không nghe chuông nên phải được báo nhỡ để gọi lại).
+ */
 export function missedCallRecipients(call: CallEndedPayload): string[] {
-  return call.participants.filter((p) => p.userId !== call.initiatorId && p.status === 'missed').map((p) => p.userId);
+  return call.participants
+    .filter((p) => p.userId !== call.initiatorId && (p.status === 'missed' || p.status === 'busy'))
+    .map((p) => p.userId);
 }

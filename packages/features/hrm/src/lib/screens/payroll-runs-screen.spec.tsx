@@ -8,6 +8,13 @@ import type {
 } from '@enterprise-platform/contracts-hrm';
 import { HrmApiError, hrmFetch } from '../hrm-api';
 import PayrollRunsScreen from './payroll-runs-screen';
+import { HrmTabHub } from '../ui/hrm-tab-hub';
+import { HRM_HUBS } from '../hrm-hub-tabs';
+
+jest.mock('next/navigation', () => ({
+  usePathname: () => '/payroll',
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 let mockAllowed = new Set<string>();
 jest.mock('../hrm-permissions', () => ({
@@ -244,6 +251,16 @@ describe('Bảng lương: danh sách kỳ theo tháng', () => {
     render(<PayrollRunsScreen />);
     expect(await screen.findByText('Chưa có bảng lương nào')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Lập bảng lương tháng/ })).toBeNull();
+  });
+
+  it('trong trang Tiền lương, tab Bảng lương (tab mặc định) vẫn hiện thanh tab đủ để vào Thiết lập', async () => {
+    mockAllowed = new Set([...ALL, 'hrm.payroll.configure']);
+    setup({ scope: 'company', periods: [] });
+    const tabs = HRM_HUBS['/payroll'].map((tab) => ({ ...tab, Screen: tab.id === 'runs' ? PayrollRunsScreen : () => null }));
+    render(<HrmTabHub tabs={tabs} tabsInHeader />);
+    expect(await screen.findByText('Chưa có bảng lương nào')).toBeTruthy();
+    const tablist = screen.getByRole('tablist');
+    expect(within(tablist).getByRole('tab', { name: 'Thiết lập' }).getAttribute('href')).toBe('/payroll?view=setup');
   });
 
   it('lập bảng lương tháng: chỉ chọn tháng công đã khoá, tạo kỳ và lần tính trong một thao tác', async () => {

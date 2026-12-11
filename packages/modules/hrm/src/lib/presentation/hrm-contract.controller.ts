@@ -12,6 +12,7 @@ import {
 import type { Request } from 'express';
 import type { CreateEmploymentContractRequest } from '@enterprise-platform/contracts-hrm';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import {
   lockLifecycleRow,
@@ -19,6 +20,7 @@ import {
   lifecycleAudit,
 } from '../infrastructure/hrm-lifecycle.js';
 import {
+  canSetContractSalary,
   contractEmployee,
   contractInput,
   insertContract,
@@ -44,6 +46,8 @@ function visible(
     : redactContractSalary(contract);
 }
 
+/** Mọi route đều đòi `hrm.contract.manage` (handler kiểm lại bằng getContext). */
+@RequirePermission('hrm.contract.manage')
 @Controller('v1')
 export class HrmContractController {
   constructor(private readonly ctx: HrmContextService) {}
@@ -78,6 +82,8 @@ export class HrmContractController {
         const changes = contractInput(
           body as unknown as Record<string, unknown>,
         );
+        // Thiếu `hrm.salary.manage`: bỏ mức lương khỏi thay đổi, giữ giá trị đã lưu.
+        if (!canSetContractSalary(principal.permissions)) delete changes.base_salary;
         validateContract({ ...before, ...changes });
         const row = await updateLifecycleRow(
           db,
@@ -92,7 +98,18 @@ export class HrmContractController {
           principal.userId,
           'CONTRACT_DRAFT_UPDATED',
           id,
-          { fields: Object.keys(changes) },
+          {
+            fields: Object.keys(changes),
+            ...('base_salary' in changes &&
+            Number(changes.base_salary ?? NaN) !== Number(before.base_salary ?? NaN)
+              ? {
+                  baseSalary: {
+                    before: before.base_salary == null ? null : Number(before.base_salary),
+                    after: changes.base_salary == null ? null : Number(changes.base_salary),
+                  },
+                }
+              : {}),
+          },
         );
         return { data: visible(principal, row) };
       });
@@ -271,12 +288,19 @@ export class HrmContractController {
         throw new BadRequestException(
           'Phụ lục không được có hiệu lực trước hợp đồng gốc',
         );
+      // Thiếu `hrm.salary.manage`: phụ lục giữ nguyên mức lương của hợp đồng gốc, không đặt mức khác.
+      const amendment = canSetContractSalary(principal.permissions)
+        ? body
+        : {
+            ...body,
+            baseSalary: parent.base_salary == null ? null : Number(parent.base_salary),
+          };
       const row = await insertContract(
         db,
         tenantId,
         parent.employee_id,
         principal.userId,
-        body,
+        amendment,
         id,
       );
       await lifecycleAudit(

@@ -126,13 +126,23 @@ export function rowSummary(r: Row, now: Date = new Date()): RowSummary {
 }
 
 /** Chip trạng thái của một dòng: "Chờ duyệt", "Đã duyệt", "Từ chối", "Đã hủy phê duyệt"...; lý do hủy phê duyệt ở tooltip. */
-export function rowStatusChip(r: Pick<Row, 'status' | 'reversalReason'>): { label: string; tone: string; title?: string } {
+export function rowStatusChip(
+  r: Pick<Row, 'status' | 'reversalReason'>,
+  partlyApproved = false,
+): { label: string; tone: string; title?: string } {
+  // Đơn chờ duyệt đã có người duyệt nhưng chưa đủ: "Đang duyệt" màu xanh dương, khác "Chờ duyệt" (cam, chưa ai duyệt).
+  if (partlyApproved && r.status === 'PENDING') {
+    return { label: PARTLY_APPROVED_LABEL, tone: PARTLY_APPROVED_TONE, title: 'Đã có người duyệt, còn chờ người duyệt còn lại' };
+  }
   return {
     label: states[r.status] || r.status,
     tone: statusTone(r.status),
     ...(r.reversalReason ? { title: `Lý do: ${r.reversalReason}` } : {}),
   };
 }
+
+export const PARTLY_APPROVED_LABEL = 'Đang duyệt';
+export const PARTLY_APPROVED_TONE = 'bg-blue-50 text-blue-700';
 
 /** Số đơn theo loại (khoá `source.kind`) của danh sách đưa vào. */
 export function kindCounts(rows: readonly Pick<Row, 'source'>[]): Record<string, number> {

@@ -3554,6 +3554,8 @@ export interface HrmRequestComment {
   /** Tệp đính kèm trong tin nhắn trao đổi. */
   readonly attachments?: readonly HrmCommentAttachment[];
   readonly createdAt: string;
+  /** Lần sửa gần nhất của chính người viết; null/thiếu = chưa sửa. */
+  readonly editedAt?: string | null;
   /** Bình luận của chính người đang xem. */
   readonly mine: boolean;
 }

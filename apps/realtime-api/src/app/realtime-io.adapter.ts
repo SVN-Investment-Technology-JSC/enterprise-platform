@@ -7,6 +7,7 @@ import type { RealtimeAuthClient } from './realtime-runtime';
 import { RealtimeOriginPolicy } from './realtime.gateway';
 import { secureRealtimeRecovery } from './realtime-recovery-security';
 import { RealtimeMetrics } from './realtime-health';
+import type { MeetingGuestTokens } from './realtime-meeting-guests';
 
 export class RedisStreamsIoAdapter extends IoAdapter {
   constructor(
@@ -15,6 +16,7 @@ export class RedisStreamsIoAdapter extends IoAdapter {
     private readonly auth: RealtimeAuthClient,
     private readonly origins: RealtimeOriginPolicy,
     private readonly metrics: RealtimeMetrics,
+    private readonly guests: MeetingGuestTokens | null = null,
   ) {
     super(app);
   }
@@ -31,7 +33,7 @@ export class RedisStreamsIoAdapter extends IoAdapter {
         onlyPlaintext: true,
       }),
     );
-    secureRealtimeRecovery(server, this.auth, this.origins, this.metrics);
+    secureRealtimeRecovery(server, this.auth, this.origins, this.metrics, this.guests);
     return server;
   }
 }

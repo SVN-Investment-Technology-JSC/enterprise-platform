@@ -1,11 +1,12 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
-import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, Minus, Plus, X } from 'lucide-react';
+import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewAction, type PreviewFile } from '@enterprise-platform/shared-ui';
+import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, Minus, Plus, Reply, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -13,6 +14,7 @@ import {
   type ReactNode,
   type RefCallback,
   type RefObject,
+  type SyntheticEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
@@ -99,12 +101,43 @@ export function useInView<T extends Element>(): [RefCallback<T>, boolean] {
   return [setNode, seen];
 }
 
-function ImageThumb({ attachment, onOpen }: { attachment: ChatAttachmentView; onOpen: (url: string) => void }) {
+/** Khung ảnh ĐƠN lớn nhất trong tin (px): ảnh hiện trọn, theo đúng tỉ lệ thật, không cắt (như Zalo). */
+export const SINGLE_IMAGE_MAX_WIDTH = 320;
+export const SINGLE_IMAGE_MAX_HEIGHT = 420;
+/** Tỉ lệ rộng/cao của ảnh đã tải (theo id tệp), để vẽ lại luồng tin không bị nhảy khung. */
+const imageRatios = new Map<string, number>();
+
+/** Kích thước khung cho ảnh đơn theo tỉ lệ thật: vừa trong {@link SINGLE_IMAGE_MAX_WIDTH} x {@link SINGLE_IMAGE_MAX_HEIGHT}. */
+export function singleImageBox(ratio: number): { readonly width: number; readonly aspectRatio: string } {
+  const safe = Number.isFinite(ratio) && ratio > 0 ? Math.min(Math.max(ratio, 0.2), 5) : 4 / 3;
+  const width = Math.round(Math.min(SINGLE_IMAGE_MAX_WIDTH, SINGLE_IMAGE_MAX_HEIGHT * safe));
+  return { width, aspectRatio: `${safe}` };
+}
+
+/**
+ * Ảnh đơn hiện TRỌN (không cắt) theo tỉ lệ thật; nhiều ảnh thì xếp lưới ô vuông vức như cũ. Tỉ lệ đo khi ảnh tải xong và nhớ theo id tệp.
+ * Dùng chung cho chat và trao đổi công việc.
+ */
+export function useFittedImage(id: string, single: boolean) {
+  const [ratio, setRatio] = useState<number | undefined>(() => imageRatios.get(id));
+  const onLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = event.currentTarget;
+    if (!naturalWidth || !naturalHeight) return;
+    const next = naturalWidth / naturalHeight;
+    imageRatios.set(id, next);
+    setRatio(next);
+  };
+  if (!single) return { className: styles.imageThumb, style: undefined, onLoad: undefined };
+  return { className: `${styles.imageThumb} ${styles.imageThumbFull}`, style: singleImageBox(ratio ?? 4 / 3), onLoad };
+}
+
+function ImageThumb({ attachment, onOpen, single }: { attachment: ChatAttachmentView; onOpen: (url: string) => void; single: boolean }) {
   const [ref, inView] = useInView<HTMLButtonElement>();
   const url = useAttachmentUrl(attachment.id, inView);
+  const fit = useFittedImage(attachment.id, single);
   return (
-    <button ref={ref} type="button" className={styles.imageThumb} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${attachment.fileName}`}>
-      {url ? <img src={url} alt={attachment.fileName} loading="lazy" /> : null}
+    <button ref={ref} type="button" className={fit.className} style={fit.style} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${attachment.fileName}`}>
+      {url ? <img src={url} alt={attachment.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
     </button>
   );
 }
@@ -155,11 +188,11 @@ export function opensPreview(attachment: Pick<ChatAttachmentView, 'fileName' | '
  * lỗi hiện lời giải thích + nút Tải về chứ KHÔNG tự tải xuống (trong trợ lý máy tính, tự tải xuống là bật hộp Lưu ngay khi bấm). Riêng tệp nén (zip, rar, 7z) tải thẳng về máy. `siblings` là các tệp
  * cùng tin để bấm mũi tên chuyển tệp.
  */
-export function useChatFilePreview(): {
+export function useChatFilePreview(actions?: readonly PreviewAction[]): {
   readonly preview: ReactNode;
   readonly open: (attachment: ChatAttachmentView, siblings?: readonly ChatAttachmentView[]) => void;
 } {
-  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile, { convertOffice: true });
+  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile, { convertOffice: true, ...(actions ? { actions } : {}) });
   const open = useCallback(
     (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment]) => {
       if (!opensPreview(attachment)) {
@@ -301,11 +334,16 @@ export function ImageLightbox({
   attachment,
   onClose,
   onSetGroupAvatar,
+  onReply,
+  onForward,
 }: {
   url: string;
   attachment: ChatAttachmentView;
   onClose: () => void;
   onSetGroupAvatar?: SetGroupAvatar;
+  /** Trả lời / chuyển tiếp TIN chứa ảnh ngay trong màn xem ảnh (như Zalo); bấm xong đóng màn xem. */
+  onReply?: () => void;
+  onForward?: () => void;
 }) {
   const frame = useRef<HTMLDivElement | null>(null);
   const zoom = useImageZoom(frame);
@@ -362,6 +400,33 @@ export function ImageLightbox({
             </button>
           </Popconfirm>
         ) : null}
+        {onReply ? (
+          <button
+            type="button"
+            className={styles.lightboxAction}
+            onClick={() => {
+              onClose();
+              onReply();
+            }}
+          >
+            <Reply aria-hidden="true" /> Trả lời
+          </button>
+        ) : null}
+        {onForward ? (
+          <button
+            type="button"
+            className={styles.lightboxAction}
+            onClick={() => {
+              onClose();
+              onForward();
+            }}
+          >
+            <Forward aria-hidden="true" /> Chuyển tiếp
+          </button>
+        ) : null}
+        <button type="button" className={styles.lightboxAction} onClick={() => void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined)}>
+          <Download aria-hidden="true" /> Tải về
+        </button>
         <button type="button" className={`${styles.iconButton} ${styles.lightboxClose}`} aria-label="Đóng" onClick={onClose}>
           <X aria-hidden="true" />
         </button>
@@ -384,13 +449,25 @@ export function ImageLightbox({
 export function MessageAttachments({
   attachments,
   onSetGroupAvatar,
+  onReply,
+  onForward,
 }: {
   attachments: readonly ChatAttachmentView[];
   /** Chỉ truyền với ảnh trong nhóm: hiện "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
   onSetGroupAvatar?: SetGroupAvatar;
+  /** Trả lời / chuyển tiếp tin chứa ảnh/tệp: hiện sẵn nút có chữ trong màn xem ảnh và khung xem tệp. */
+  onReply?: () => void;
+  onForward?: () => void;
 }) {
   const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
-  const { preview: filePreview, open: openFilePreview } = useChatFilePreview();
+  const actions = useMemo<readonly PreviewAction[]>(
+    () => [
+      ...(onReply ? [{ key: 'reply', label: 'Trả lời', icon: <Reply size={14} aria-hidden />, onSelect: () => onReply(), closes: true }] : []),
+      ...(onForward ? [{ key: 'forward', label: 'Chuyển tiếp', icon: <Forward size={14} aria-hidden />, onSelect: () => onForward(), closes: true }] : []),
+    ],
+    [onReply, onForward],
+  );
+  const { preview: filePreview, open: openFilePreview } = useChatFilePreview(actions);
   const images = attachments.filter((attachment) => attachment.isImage);
   const files = attachments.filter((attachment) => !attachment.isImage);
   if (attachments.length === 0) return null;
@@ -399,7 +476,7 @@ export function MessageAttachments({
       {images.length > 0 ? (
         <div className={images.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
           {images.map((attachment) => (
-            <ImageThumb key={attachment.id} attachment={attachment} onOpen={(url) => setPreview({ url, attachment })} />
+            <ImageThumb key={attachment.id} attachment={attachment} single={images.length === 1} onOpen={(url) => setPreview({ url, attachment })} />
           ))}
         </div>
       ) : null}
@@ -429,7 +506,14 @@ export function MessageAttachments({
         </div>
       ) : null}
       {preview ? (
-        <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
+        <ImageLightbox
+          url={preview.url}
+          attachment={preview.attachment}
+          onClose={() => setPreview(null)}
+          onSetGroupAvatar={onSetGroupAvatar}
+          {...(onReply ? { onReply } : {})}
+          {...(onForward ? { onForward } : {})}
+        />
       ) : null}
       {filePreview}
     </>

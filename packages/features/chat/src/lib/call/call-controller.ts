@@ -139,6 +139,8 @@ export interface CallSnapshot {
   readonly recording: RecordingState;
   /** Bản ghi đã dừng, chờ lưu; `null` nếu không có. */
   readonly recordingSave: RecordingSaveView | null;
+  /** Những NGƯỜI KHÁC trong phòng đang ghi âm (theo tín hiệu của họ); giao diện hiện banner để mọi người biết. */
+  readonly recordingBy: readonly string[];
 }
 
 export interface CallDeps {
@@ -210,6 +212,10 @@ export class CallController {
   /** Tên dùng đặt tên tệp, chốt lúc bắt đầu ghi. */
   private recordingTitle = '';
   private recordingStartedAt = 0;
+  /** Người khác đang ghi âm (tín hiệu `onRecordingSignal`), lọc theo người còn trong phòng ở `syncRoom`. */
+  private readonly recorders = new Set<string>();
+  /** Những người đang trong phòng lúc mình báo "đang ghi âm" gần nhất; có người mới vào thì báo lại để họ cũng thấy banner. */
+  private recordingSignalledTo = new Set<string>();
 
   constructor(private readonly deps: CallDeps) {
     this.now = deps.now ?? Date.now;
@@ -239,10 +245,11 @@ export class CallController {
       unreadChat: 0,
       isHost: false,
       meeting: null,
-      nameOf: deps.nameOf,
+      nameOf: this.withGuests(deps.nameOf),
       recordingSupported: Boolean(deps.recording),
       recording: RECORDING_IDLE,
       recordingSave: null,
+      recordingBy: [],
     };
   }
 
@@ -265,7 +272,17 @@ export class CallController {
   }
 
   setNameResolver(nameOf: (userId: string) => string): void {
-    this.set({ nameOf });
+    this.set({ nameOf: this.withGuests(nameOf) });
+  }
+
+  /** Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)", còn lại theo danh bạ. */
+  private withGuests(resolve: (userId: string) => string): (userId: string) => string {
+    return (userId) => {
+      const guests = this.snapshotValue?.call?.guests;
+      const name = guests && Object.prototype.hasOwnProperty.call(guests, userId) ? guests[userId] : undefined;
+      if (!name) return resolve(userId);
+      return userId === this.deps.me ? name : `${name} (Khách)`;
+    };
   }
 
   dispose(): void {
@@ -421,6 +438,11 @@ export class CallController {
       ack = intent.kind === 'start' ? await this.deps.api.invite(intent.conversationId, intent.media) : await this.deps.api.accept(intent.call.callId);
     }
     if (!ack.ok) {
+      // Gọi đi mà máy bận: hiện màn "máy bận" như điện thoại (máy chủ đã ghi thẻ cuộc gọi và báo nhỡ cho người bận), không tắt lặng lẽ.
+      if (intent.kind === 'start' && ack.error === 'busy') {
+        this.set({ phase: 'ended', ended: { text: ack.message || 'Người nhận đang bận.', reason: 'busy' }, call: null, meeting: null });
+        return;
+      }
       this.set({ phase: 'idle', meeting: null });
       return this.fail(ack.message);
     }
@@ -458,7 +480,8 @@ export class CallController {
     void this.stopRecording(false);
     this.cleanupRoom();
     void this.deps.api.end(call.callId);
-    this.set({ phase: 'idle', call: null, participants: [], meeting: null });
+    this.recorders.clear();
+    this.set({ phase: 'idle', call: null, participants: [], meeting: null, recordingBy: [] });
     this.fail(message);
   }
 
@@ -580,7 +603,8 @@ export class CallController {
 
   private endLocal(ended: CallEndedView, call: CallState): void {
     this.cleanup();
-    this.set({ phase: 'ended', ended, call, participants: [], connection: 'disconnected' });
+    this.recorders.clear();
+    this.set({ phase: 'ended', ended, call, participants: [], connection: 'disconnected', recordingBy: [] });
     this.showNotice(null);
   }
 
@@ -886,6 +910,14 @@ export class CallController {
     this.set({ recording: nextRecordingState(this.snapshotValue.recording, event) });
   }
 
+  /** Báo cả phòng mình bắt đầu/thôi ghi âm (banner cho mọi người). Lỗi gửi không làm hỏng việc ghi. */
+  private signalRecording(recording: boolean): void {
+    const room = this.room;
+    if (!room?.sendRecordingSignal) return;
+    this.recordingSignalledTo = new Set(recording ? this.snapshotValue.participants.map((participant) => participant.identity) : []);
+    void room.sendRecordingSignal(recording).catch(() => undefined);
+  }
+
   /** Tên đặt cho tệp: tên cuộc họp, người kia (gọi 1-1) hoặc "cuộc gọi nhóm". */
   private recordingTitleOf(): string {
     const s = this.snapshotValue;
@@ -941,6 +973,7 @@ export class CallController {
     this.recordingTitle = this.recordingTitleOf();
     this.recordingStartedAt = at;
     this.recordingEvent({ type: 'started', at });
+    this.signalRecording(true);
   }
 
   /**
@@ -960,6 +993,7 @@ export class CallController {
       return;
     }
     this.recordingEvent({ type: 'stop' });
+    this.signalRecording(false);
     let result: Awaited<ReturnType<RecorderHandle['stop']>>;
     try {
       result = await recorder.stop();
@@ -1035,6 +1069,12 @@ export class CallController {
         // Tin chữ thôi: tệp chỉ đi qua byte stream (onFile*), tin trên kênh chat không được tự khai có tệp.
         this.pushChat({ id: message.id, from: message.from, text: message.text, at: message.at }, undefined, true);
       },
+      onRecordingSignal: (from, recording) => {
+        if (from === this.deps.me) return;
+        if (recording) this.recorders.add(from);
+        else this.recorders.delete(from);
+        this.set({ recordingBy: [...this.recorders] });
+      },
       onFileStart: (file) => this.acceptIncomingFile(file),
       onFileProgress: (id, progress) => {
         if (this.snapshotValue.chatFiles[id]?.status === 'receiving') this.updateFile(id, { progress });
@@ -1063,8 +1103,20 @@ export class CallController {
       cameraOn: room.cameraEnabled,
       screenOn: room.screenEnabled,
     });
+    // Người đã ra khỏi phòng thì thôi tính là đang ghi âm.
+    const present = new Set(this.snapshotValue.participants.map((participant) => participant.identity));
+    const stillRecording = [...this.recorders].filter((identity) => present.has(identity));
+    if (stillRecording.length !== this.recorders.size) {
+      this.recorders.clear();
+      for (const identity of stillRecording) this.recorders.add(identity);
+      this.set({ recordingBy: stillRecording });
+    }
     // Người vào/ra, bật/tắt mic: cập nhật bộ trộn của bản ghi đang chạy (vào lại phòng cũng vậy).
-    if (this.snapshotValue.recording.status === 'recording') this.recorder?.sync();
+    if (this.snapshotValue.recording.status === 'recording') {
+      this.recorder?.sync();
+      // Có người mới vào sau khi mình bắt đầu ghi: báo lại để họ cũng biết.
+      if ([...present].some((identity) => identity !== this.deps.me && !this.recordingSignalledTo.has(identity))) this.signalRecording(true);
+    }
   }
 
   /** Mất kết nối hẳn với LiveKit: thử vào lại vài lần nếu cuộc gọi còn; bị mời ra / phòng đã đóng thì dừng. */

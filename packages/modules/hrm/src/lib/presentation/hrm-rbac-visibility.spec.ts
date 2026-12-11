@@ -7,7 +7,7 @@ import {
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Request } from 'express';
 import { approverPermissions } from '../infrastructure/hrm-approval-policy';
-import { redactSensitiveProfile, redactSensitiveRow } from '../infrastructure/hrm-profile-visibility';
+import { redactSensitiveDependent, redactSensitiveProfile, redactSensitiveRow } from '../infrastructure/hrm-profile-visibility';
 import { HrmAttendanceController } from './hrm-attendance.controller';
 import { HrmEmployeeController } from './hrm-employee.controller';
 import { HrmLeaveController } from './hrm-leave.controller';
@@ -16,6 +16,7 @@ import { HrmRequestController } from './hrm-request.controller';
 import { HrmSalaryController } from './hrm-salary.controller';
 import { HrmTimesheetController } from './hrm-timesheet.controller';
 
+jest.mock('../infrastructure/hrm-procedure-link-info.js', () => ({ attachProcedureLinkInfo: async (_p: unknown, _t: unknown, _k: unknown, rows: unknown[]) => rows }));
 jest.mock('../infrastructure/hrm-context.service.js', () => ({ HrmContextService: class {} }));
 jest.mock('../infrastructure/hrm-procedure-bridge.service.js', () => ({ HrmProcedureBridgeService: class {} }));
 jest.mock('@enterprise-platform/platform-identity', () => ({ PlatformIdentityService: class {} }));
@@ -155,6 +156,88 @@ describe('che dữ liệu nhạy cảm của hồ sơ', () => {
     expect(full.data.map((p) => p.identityCardNumber)).toEqual(['0123', '0456']);
     const own = await make('u2', false).listEmployees(req);
     expect(own.data.map((p) => p.identityCardNumber)).toEqual([null, '0456']);
+  });
+});
+
+describe('che CCCD, SĐT của thân nhân và ngày cấp/hết hạn CCCD (NS-06)', () => {
+  const dependentRow = (id: string) => ({
+    id, tenant_id: 't', employee_id: 'e1', full_name: 'Con ' + id, relationship: 'CHILD', date_of_birth: '2015-01-01',
+    phone: '090' + id, identity_card_number: '0123' + id, is_dependent: true, created_at: '2024-01-01T00:00:00Z', updated_at: '2024-01-01T00:00:00Z',
+  });
+
+  it('hàm che: bỏ CCCD và SĐT thân nhân, giữ tên và quan hệ; hồ sơ che cả thân nhân nhúng và ngày cấp/hết hạn CCCD', () => {
+    expect(redactSensitiveDependent({ fullName: 'A', relationship: 'CHILD', phone: '1', identityCardNumber: '2' })).toEqual({
+      fullName: 'A', relationship: 'CHILD', phone: null, identityCardNumber: null,
+    });
+    const out = redactSensitiveProfile({
+      fullName: 'A', identityCardIssuedDate: '2020-01-01', identityCardExpiryDate: '2030-01-01',
+      dependents: [{ fullName: 'B', phone: '1', identityCardNumber: '2' }],
+    });
+    expect(out).toMatchObject({ fullName: 'A', identityCardIssuedDate: null, identityCardExpiryDate: null, dependents: [{ fullName: 'B', phone: null, identityCardNumber: null }] });
+  });
+
+  it('GET employees/:id/dependents: chỉ chính chủ hoặc người có hrm.employee.sensitive thấy CCCD, SĐT thân nhân', async () => {
+    const pool = {
+      query: jest.fn(async (sql: string) =>
+        sql.includes('core_schema.employees') ? { rows: [{ user_id: 'owner' }] } : { rows: [dependentRow('1'), dependentRow('2')] },
+      ),
+    };
+    const make = (userId: string, sensitive: boolean) => {
+      const controller = Object.create(HrmEmployeeController.prototype) as HrmEmployeeController;
+      const context = { pool, tenantId: 't', principal: { userId, permissions: ['hrm.employee.read'] } };
+      Object.assign(controller, {
+        ctx: {
+          getRequestContext: jest.fn(async () => context),
+          has: (_c: unknown, permission: string) => (permission === 'hrm.employee.sensitive' ? sensitive : false),
+        },
+      });
+      return controller;
+    };
+    const id = '11111111-1111-4111-8111-111111111111';
+    const hidden = await make('reader', false).getEmployeeDependents(req, id);
+    expect(hidden.data.map((d) => [d.identityCardNumber, d.phone, d.fullName])).toEqual([[null, null, 'Con 1'], [null, null, 'Con 2']]);
+    const full = await make('hr', true).getEmployeeDependents(req, id);
+    expect(full.data.map((d) => d.identityCardNumber)).toEqual(['01231', '01232']);
+    const own = await make('owner', false).getEmployeeDependents(req, id);
+    expect(own.data.map((d) => d.phone)).toEqual(['0901', '0902']);
+  });
+});
+
+describe('danh sách đơn điều chỉnh hồ sơ che giá trị định danh cho người chỉ có hrm.request.read (NS-06)', () => {
+  const rows = [
+    { id: 'c1', employee_id: 'e-own', status: 'PENDING', changes: { taxCode: '111', gender: 'M' }, previous_values: { taxCode: '000', gender: 'F' }, created_at: '2026-12-01T00:00:00Z' },
+    { id: 'c2', employee_id: 'e-other', status: 'PENDING', changes: { identityCardNumber: '2', socialInsuranceNumber: '3', dateOfBirth: '1990-01-01' }, previous_values: { identityCardNumber: '1', socialInsuranceNumber: '0', dateOfBirth: '1989-01-01' }, created_at: '2026-12-01T00:00:00Z' },
+  ];
+  const make = (permissions: string[], assigned: string[] = []) => {
+    const pool = { query: jest.fn(async () => ({ rows })) };
+    const principal = { userId: 'u', permissions };
+    const controller = Object.create(HrmProfileCorrectionController.prototype) as HrmProfileCorrectionController;
+    Object.assign(controller, {
+      ctx: {
+        scoped: jest.fn(async () => ({ pool, tenantId: 't', principal, employeeId: undefined })),
+        has: (c: { principal: { permissions: string[] } }, p: string) => c.principal.permissions.includes(p),
+        assignedKinds: jest.fn(async () => assigned),
+        resolveEmployee: jest.fn(async () => ({ employeeId: 'e-own' })),
+      },
+    });
+    return controller;
+  };
+  const seen = async (c: HrmProfileCorrectionController) => (await c.list(req)).data as unknown as { id: string; changes: Record<string, unknown>; previous_values: Record<string, unknown> }[];
+
+  it('chỉ có hrm.request.read: đơn của người khác bị che CCCD/MST/BHXH cũ và mới, đơn của mình và trường khác giữ nguyên', async () => {
+    const [own, other] = await seen(make(['hrm.request.read']));
+    expect(own.changes).toEqual({ taxCode: '111', gender: 'M' });
+    expect(other.changes).toEqual({ identityCardNumber: null, socialInsuranceNumber: null, dateOfBirth: '1990-01-01' });
+    expect(other.previous_values).toEqual({ identityCardNumber: null, socialInsuranceNumber: null, dateOfBirth: '1989-01-01' });
+  });
+
+  it.each([
+    ['có hrm.employee.sensitive', ['hrm.request.read', 'hrm.employee.sensitive'], []],
+    ['có hrm.request.approve', ['hrm.request.read', 'hrm.request.approve'], []],
+    ['là người duyệt được giao dù thiếu quyền', ['hrm.request.read'], ['profile_correction']],
+  ])('%s: thấy đủ giá trị', async (_n, permissions, assigned) => {
+    const [, other] = await seen(make(permissions, assigned));
+    expect(other.changes).toMatchObject({ identityCardNumber: '2', socialInsuranceNumber: '3' });
   });
 });
 

@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ChatPanel } from './call-chat';
 import type { CallChatFileState, CallController, CallSnapshot } from './call-controller';
-import { emojiOf } from '../emoji-palette';
 
 const nameOf = (id: string) => ({ me: 'Tôi', peer: 'Bình' })[id] ?? 'Người dùng';
 const fileMessage = (id: string, from: string, name: string, type: string, size = 2048) => ({ id, from, text: '', at: 'now', file: { id, name, size, type } });
@@ -24,7 +23,7 @@ function setup(chat: CallSnapshot['chat'] = [], chatFiles: CallSnapshot['chatFil
 }
 
 const input = () => screen.getByLabelText('Tin nhắn trong cuộc gọi') as HTMLInputElement;
-const SMILE = emojiOf(0x1f600);
+const SMILE = String.fromCodePoint(0x1f600);
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -41,20 +40,20 @@ describe('chat trong cuộc gọi: biểu tượng cảm xúc', () => {
     input().setSelectionRange(1, 3);
     fireEvent.click(toggle);
     const picker = screen.getByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' });
-    fireEvent.click(within(picker).getByText(SMILE));
+    fireEvent.click(await within(picker).findByText(SMILE));
     expect(input().value).toBe(`a${SMILE}d`);
     await waitFor(() => expect(input().selectionStart).toBe(1 + SMILE.length));
     // Bảng vẫn mở để chọn tiếp: chèn tại con trỏ mới.
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' })).getByText(SMILE));
+    fireEvent.click((await within(screen.getByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' })).findAllByText(SMILE))[0]);
     expect(input().value).toBe(`a${SMILE}${SMILE}d`);
   });
 
-  it('chèn vào đầu và cuối khi con trỏ ở đó', () => {
+  it('chèn vào đầu và cuối khi con trỏ ở đó', async () => {
     setup();
     fireEvent.change(input(), { target: { value: 'xin' } });
     input().setSelectionRange(0, 0);
     fireEvent.click(screen.getByRole('button', { name: 'Chèn biểu tượng cảm xúc' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' })).getByText(SMILE));
+    fireEvent.click(await within(screen.getByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' })).findByText(SMILE));
     expect(input().value).toBe(`${SMILE}xin`);
   });
 
@@ -63,10 +62,10 @@ describe('chat trong cuộc gọi: biểu tượng cảm xúc', () => {
     const toggle = screen.getByRole('button', { name: 'Chèn biểu tượng cảm xúc' });
     fireEvent.click(toggle);
     expect(screen.queryByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' })).not.toBeNull();
-    fireEvent.mouseDown(document.body);
+    fireEvent.pointerDown(document.body);
     expect(screen.queryByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' })).toBeNull();
     fireEvent.click(toggle);
-    fireEvent.mouseDown(toggle);
+    fireEvent.pointerDown(toggle);
     fireEvent.click(toggle);
     expect(screen.queryByRole('dialog', { name: 'Chọn biểu tượng cảm xúc' })).toBeNull();
     fireEvent.click(toggle);

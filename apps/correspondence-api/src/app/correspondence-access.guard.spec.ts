@@ -70,7 +70,14 @@ describe('CorrespondenceAccessGuard', () => {
       canReadReports: true,
       canConfigure: true,
       canDirect: false,
+      canManage: true,
     });
+  });
+
+  it('chỉ quyền cấu hình thì không phải quản trị văn thư (không đổi được người làm văn thư, không bỏ cờ mật)', async () => {
+    const { guard, context, request } = setup(allowed(['correspondence.config']));
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.correspondenceActor).toMatchObject({ canConfigure: true, canManage: false, canManageDelegations: false });
   });
 
   it('quyền xóa công văn cấp riêng và không mở phạm vi xem toàn bộ', async () => {

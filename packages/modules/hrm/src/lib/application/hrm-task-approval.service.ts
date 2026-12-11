@@ -16,6 +16,14 @@ import { applyHrmRequestResult } from '../infrastructure/hrm-request-transition.
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { HRM_REQUEST_TABLES, normalizeHrmRequestKind } from '../infrastructure/hrm-procedure-links.js';
 
+/** Tách mã tác vụ ("hrm:loại:id", "loại:id" hoặc "id") thành loại đơn chuẩn và mã đơn. */
+export function parseHrmTaskId(taskId: string): { kind: ReturnType<typeof normalizeHrmRequestKind>; id: string } {
+  const parts = taskId.split(':');
+  const kind = parts.length === 3 ? parts[1] : parts.length === 2 ? parts[0] : 'leave';
+  const id = parts.length === 3 ? parts[2] : parts.length === 2 ? parts[1] : parts[0];
+  return { kind: normalizeHrmRequestKind(kind), id };
+}
+
 const VN_DATE = new Intl.DateTimeFormat('vi-VN', {
   day: '2-digit',
   month: '2-digit',

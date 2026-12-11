@@ -10,6 +10,7 @@ import type { ObjectStorageManagementPort } from '@enterprise-platform/adapter-s
 import type { SharedFolder } from '@enterprise-platform/contracts-shared';
 import type { Pool } from 'pg';
 import { AssistantIndexService } from '../application/assistant-index.service.js';
+import { systemBranchIds } from '../application/folder-access.js';
 import { SHARED_SYSTEM_USER_ID } from '../application/filing.service.js';
 import type { DocumentInsert, FolderInsert } from '../application/shared-store.port.js';
 import { singleStorage } from '../application/storage-router.port.js';
@@ -118,6 +119,32 @@ integration('Kho tài liệu công ty: xoá, Thùng rác, khôi phục (PostgreS
   it('migration mới nhất chạy lại được mà không lỗi', async () => {
     const file = (await readdir(MIGRATIONS)).filter((name) => name.endsWith('.sql')).sort().at(-1)!;
     await expect(pool.query(await readFile(resolve(MIGRATIONS, file), 'utf8'))).resolves.toBeDefined();
+  });
+
+  it('TL-04: nhật ký quản trị ghi vào admin_log; thư mục gốc hệ thống mang systemModule trong skeleton', async () => {
+    await store.adminLog.record(TENANT, alice, {
+      action: 'folder.share',
+      entityType: 'folder',
+      entityId: 'f-1',
+      summary: 'Đổi chia sẻ thư mục “Hợp đồng” (0 → 1 đối tượng)',
+      details: { after: [{ type: 'everyone', role: 'viewer' }] },
+    });
+    await store.adminLog.record(TENANT, bob, { action: 'storage.save', entityType: 'storage', summary: 'Lưu kho lưu trữ ngoài' });
+    const rows = (
+      await pool.query<{ actor_id: string; action: string; entity_id: string | null; details: Record<string, unknown> }>(
+        `SELECT actor_id, action, entity_id, details FROM shared_schema.admin_log ORDER BY action`,
+      )
+    ).rows;
+    expect(rows.map((row) => row.action)).toEqual(['folder.share', 'storage.save']);
+    expect(rows[0]).toMatchObject({ actor_id: alice, entity_id: 'f-1', details: { after: [{ type: 'everyone', role: 'viewer' }] } });
+    expect(rows[1]).toMatchObject({ actor_id: bob, entity_id: null, details: {} });
+
+    const root = await store.folders.createSystemRoot(TENANT, alice, 'finance', 'Tài chính (hệ thống)');
+    const child = await folder('2026', root);
+    const skeleton = await store.folders.skeleton(TENANT);
+    expect(skeleton.find((item) => item.id === root.id)?.systemModule).toBe('finance');
+    expect(skeleton.find((item) => item.id === child.id)?.systemModule).toBeUndefined();
+    expect(systemBranchIds(skeleton).has(child.id)).toBe(true);
   });
 
   it('thư mục gốc của phân hệ: tìm theo mã phân hệ, tìm con theo tên, đi ngược về gốc', async () => {

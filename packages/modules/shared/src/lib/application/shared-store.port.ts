@@ -216,7 +216,28 @@ export interface AssistantIndexDocumentQuery {
   readonly limit: number;
 }
 
+/** Một dòng nhật ký quản trị của Tài liệu chung: ai đổi gì, trên đối tượng nào. */
+export interface SharedAdminLogEntry {
+  /** Loại thao tác: `folder.create`, `folder.rename`, `folder.move`, `folder.delete`, `folder.share`, `document.confidentiality`... */
+  readonly action: string;
+  /** `folder`, `document`, `storage`, `nas`, `assistant`. */
+  readonly entityType: string;
+  readonly entityId?: string;
+  /** Một câu mô tả cho người đọc nhật ký. */
+  readonly summary: string;
+  /** Chi tiết trước/sau, nhỏ gọn (không chứa bí mật). */
+  readonly details?: Record<string, unknown>;
+}
+
 export interface SharedStore {
+  /**
+   * Nhật ký quản trị (chỉ ghi thêm, bảng `admin_log`): chia sẻ thư mục, đổi độ mật tài liệu, tạo/đổi tên/chuyển/xoá thư mục,
+   * cấu hình kho ngoài và NAS, bật Trợ lý đọc thư mục. Bên gọi bắt lỗi (xem `recordAdminLog`).
+   */
+  readonly adminLog: {
+    record(tenantId: string, userId: string, entry: SharedAdminLogEntry): Promise<void>;
+  };
+
   readonly diagnostics: {
     schemaStatus(tenantId: string): Promise<{ schemaExists: boolean; tablesReady: boolean }>;
   };

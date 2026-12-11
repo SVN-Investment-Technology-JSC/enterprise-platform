@@ -315,6 +315,8 @@ function SalesTab({ filters, nameOf, today }: { filters: Filters; nameOf: (userI
   const dimension = data?.groupBy ?? groupBy;
   const maxRevenue = Math.max(0, ...(data?.rows ?? []).map((row) => row.revenue));
   const keyed = useMemo<KeyedSalesRow[] | undefined>(() => data?.rows.map((row) => ({ ...row, rowId: row.key ?? '(trống)' })), [data]);
+  // Giá vốn, lợi nhuận, biên vắng khi người xem không có `crm.quote.cost.read`: bỏ các cột và thẻ tương ứng.
+  const costShown = !data || data.totals.profit !== undefined;
   const columns = useMemo<DataColumn<KeyedSalesRow>[]>(
     () => [
       {
@@ -340,12 +342,16 @@ function SalesTab({ filters, nameOf, today }: { filters: Filters; nameOf: (userI
           </span>
         ),
       },
-      { title: 'Giá vốn thực tế', dataIndex: 'costAmount', width: 160, align: 'right', render: moneyRender },
-      { title: 'Lợi nhuận gộp', dataIndex: 'profit', width: 160, align: 'right', render: moneyRender },
-      { title: 'Biên', dataIndex: 'marginPercent', width: 120, align: 'right', render: (value: number | null) => <span className={report.number}>{percentText(value)}</span> },
+      ...(costShown
+        ? ([
+            { title: 'Giá vốn thực tế', dataIndex: 'costAmount', width: 160, align: 'right', render: moneyRender },
+            { title: 'Lợi nhuận gộp', dataIndex: 'profit', width: 160, align: 'right', render: moneyRender },
+            { title: 'Biên', dataIndex: 'marginPercent', width: 120, align: 'right', render: (value: number | null) => <span className={report.number}>{percentText(value)}</span> },
+          ] as DataColumn<KeyedSalesRow>[])
+        : []),
       { title: 'Số đơn', dataIndex: 'orderCount', width: 100, align: 'right', render: (value: number) => <NumberCell value={value} /> },
     ],
-    [dimension, maxRevenue, nameOf],
+    [dimension, maxRevenue, nameOf, costShown],
   );
   const table = useReportTable(keyed, columns);
   return (
@@ -353,9 +359,13 @@ function SalesTab({ filters, nameOf, today }: { filters: Filters; nameOf: (userI
       {data ? (
         <StatGrid aria-label="Tổng doanh thu, lợi nhuận">
           <Stat label="Doanh thu (chưa VAT)" value={formatMoney(data.totals.revenue)} tone="info" />
-          <Stat label="Giá vốn thực tế" value={formatMoney(data.totals.costAmount)} />
-          <Stat label="Lợi nhuận gộp" value={formatMoney(data.totals.profit)} tone={data.totals.profit < 0 ? 'danger' : 'success'} />
-          <Stat label="Biên lợi nhuận" value={percentText(data.totals.marginPercent)} />
+          {data.totals.profit !== undefined ? (
+            <>
+              <Stat label="Giá vốn thực tế" value={formatMoney(data.totals.costAmount ?? 0)} />
+              <Stat label="Lợi nhuận gộp" value={formatMoney(data.totals.profit)} tone={data.totals.profit < 0 ? 'danger' : 'success'} />
+              <Stat label="Biên lợi nhuận" value={percentText(data.totals.marginPercent ?? null)} />
+            </>
+          ) : null}
           <Stat label="Sản lượng" value={data.totals.quantity.toLocaleString('vi-VN')} />
           <Stat label="Số đơn" value={data.totals.orderCount.toLocaleString('vi-VN')} />
         </StatGrid>
@@ -406,9 +416,9 @@ function SalesTab({ filters, nameOf, today }: { filters: Filters; nameOf: (userI
                       { content: 'Tổng cộng' },
                       right(<NumberCell value={data.totals.quantity} />),
                       right(moneyRender(data.totals.revenue)),
-                      right(moneyRender(data.totals.costAmount)),
-                      right(moneyRender(data.totals.profit)),
-                      right(percentText(data.totals.marginPercent)),
+                      ...(costShown
+                        ? [right(moneyRender(data.totals.costAmount ?? 0)), right(moneyRender(data.totals.profit ?? 0)), right(percentText(data.totals.marginPercent ?? null))]
+                        : []),
                       right(<NumberCell value={data.totals.orderCount} />),
                     ]}
                   />

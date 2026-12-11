@@ -20,6 +20,8 @@ import { ensureAliases, getAliasSnapshot, resolvePersonName } from './contact-al
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
 import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, setChatHostQuiet, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
+import { invalidateServerSettings } from './chat-server-settings';
+import { describeStop, liveLocation } from './location/live-location';
 import { ensurePeople, usePeople } from './people-directory';
 import { useWorkInbox, type WorkInboxState } from './work-inbox';
 
@@ -334,6 +336,18 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     return () => clearTimeout(timer.current);
   }, [refresh]);
 
+  // Chia sẻ vị trí trực tiếp đang dở (trang vừa tải lại, cửa sổ trợ lý mở lại): nối lại các lần còn hạn; báo khi một lần bị dừng không do người dùng bấm.
+  useEffect(() => {
+    const manager = liveLocation();
+    manager.resume();
+    return manager.subscribe((event) => {
+      if (event.type === 'stopped') {
+        const text = describeStop(event);
+        if (text) toast.info(text);
+      } else if (event.type === 'error') toast.error(event.message);
+    });
+  }, []);
+
   // Cuộc gọi kết thúc: danh sách hội thoại làm mới để dòng cuối hiện "Cuộc gọi nhỡ"/"Cuộc gọi video" (thẻ do máy chủ ghi chậm một nhịp).
   const callEndTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(
@@ -365,12 +379,15 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       }
       if (signal.change === 'members.changed') void ensurePeople();
       // Tên gợi nhớ cũng đi theo `prefs.changed`: tải lại (vài dòng) để thiết bị khác của mình thấy ngay.
-      if (signal.change === 'prefs.changed') void ensureAliases(true);
+      if (signal.change === 'prefs.changed') {
+        void ensureAliases(true);
+        invalidateServerSettings();
+      }
       // Tuỳ chọn đổi từ thiết bị khác của mình: tải lại danh sách; do chính mình vừa đổi (đã cập nhật ngay) thì bỏ qua.
       if (signal.change === 'prefs.changed' && Date.now() - lastSelfPrefsAt.current < SELF_PREFS_ECHO_MS) return;
       // Chỉ làm mới đúng phần bị ảnh hưởng: "đã đọc", "đã nhận", cảm xúc không đổi dòng nào; tin mới chỉ cần cuộc đó.
       const known = state.current.conversations.some((item) => item.id === signal.conversationId);
-      const plan = planListRefresh(signal.change, known);
+      const plan = planListRefresh(signal.change, known, signal.actorUserId.toLowerCase() === me.userId.toLowerCase());
       if (plan === 'none') return;
       if (plan === 'conversation' && signal.conversationId) scheduleRefresh(signal.conversationId);
       else scheduleRefresh();

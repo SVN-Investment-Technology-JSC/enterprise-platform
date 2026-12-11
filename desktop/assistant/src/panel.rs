@@ -18,6 +18,15 @@ pub const RAIL_LOGICAL: f64 = 72.0;
 pub const RAIL_MIN_LOGICAL: f64 = 56.0;
 pub const RAIL_MAX_LOGICAL: f64 = 120.0;
 
+/// Số mức cỡ biểu tượng / cỡ chữ của thanh điều hướng (0 = nhỏ, 1 = vừa = mặc định, 2 = lớn, 3 = rất lớn; giao diện đổi mức ra điểm ảnh).
+pub const RAIL_LEVELS: u8 = 4;
+pub const RAIL_LEVEL_DEFAULT: u8 = 1;
+
+/// Mức cỡ hợp lệ: giá trị lạ / ngoài khoảng về trong khoảng, không có thì mặc định.
+pub fn clamp_rail_level(level: Option<u8>) -> u8 {
+    level.map_or(RAIL_LEVEL_DEFAULT, |l| l.min(RAIL_LEVELS - 1))
+}
+
 /// Bề rộng thanh điều hướng hợp lệ (logic): giá trị lạ / ngoài khoảng thì kéo về khoảng cho phép, không có thì mặc định.
 pub fn clamp_rail(width: Option<f64>) -> f64 {
     match width {
@@ -684,6 +693,7 @@ mod tests {
         assert_eq!(clamp_rail(Some(f64::NAN)), RAIL_LOGICAL);
         assert_eq!(clamp_rail(Some(500.0)), RAIL_MAX_LOGICAL);
         assert_eq!(clamp_rail(None), RAIL_LOGICAL);
+        assert_eq!((clamp_rail_level(None), clamp_rail_level(Some(2)), clamp_rail_level(Some(9))), (RAIL_LEVEL_DEFAULT, 2, RAIL_LEVELS - 1));
         let l = layout((100, 300), 1.0, 0, true, 340);
         assert_eq!(l.rail.w, 50);
     }

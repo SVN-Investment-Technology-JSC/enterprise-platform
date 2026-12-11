@@ -190,7 +190,7 @@ export function ComposerDialog({
   onClose,
   onSaved,
 }: ComposerDialogProps) {
-  const canManageTopics = me.permissions.includes('social.manage');
+  const canManageTopics = me.permissions.includes('social.manage') || me.permissions.includes('social.topic.manage');
   // Chuyên mục tạo nhanh trong hộp này (danh sách `topics` của nơi cha chưa kịp tải lại).
   const [createdTopics, setCreatedTopics] = useState<readonly SocialTopic[]>([]);
   const canModerate = me.permissions.includes('social.post.moderate');

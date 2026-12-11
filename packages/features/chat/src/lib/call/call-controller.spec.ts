@@ -37,6 +37,10 @@ class FakeRoom implements CallRoom {
   connected: { url: string; token: string; media: unknown } | null = null;
   disconnected = false;
   sent: unknown[] = [];
+  /** Tín hiệu "đang ghi âm" đã gửi cho cả phòng. */
+  recordingSignals: boolean[] = [];
+  /** Người khác đang có mặt trong phòng (ngoài mình). */
+  others: string[] = [];
   files: { messageId: string; file: File }[] = [];
   failFile = false;
   failMic = false;
@@ -66,6 +70,9 @@ class FakeRoom implements CallRoom {
   async sendChat(message: unknown) {
     this.sent.push(message);
   }
+  async sendRecordingSignal(recording: boolean) {
+    this.recordingSignals.push(recording);
+  }
   async sendFile(transfer: { messageId: string; file: File }, onProgress: (progress: number) => void) {
     if (this.failFile) throw new Error('đứt');
     onProgress(0.5);
@@ -76,7 +83,10 @@ class FakeRoom implements CallRoom {
     return this.tracks;
   }
   participants(): CallParticipantView[] {
-    return [{ identity: ME, name: 'Tôi', isLocal: true, speaking: false, micOn: this.micEnabled, cameraOn: this.cameraEnabled, screenOn: false }];
+    return [
+      { identity: ME, name: 'Tôi', isLocal: true, speaking: false, micOn: this.micEnabled, cameraOn: this.cameraEnabled, screenOn: false },
+      ...this.others.map((identity) => ({ identity, name: identity, isLocal: false, speaking: false, micOn: true, cameraOn: false, screenOn: false })),
+    ];
   }
   activeSpeakers() {
     return [];
@@ -149,12 +159,23 @@ describe('CallController: gọi đi', () => {
     expect(rooms[0]!.connected?.media).toMatchObject({ micOn: false, cameraOn: false });
   });
 
-  it('máy chủ từ chối (đang bận...): trả về trạng thái rảnh và báo đúng lý do', async () => {
+  it('người nhận đang bận: hiện màn máy bận (không tắt lặng lẽ), không vào phòng', async () => {
     const { controller, rooms } = setup({ invite: async () => ({ ok: false, error: 'busy', message: 'Người này đang trong một cuộc gọi khác.' }) });
     controller.beginStart(CONV, 'audio', 'Bình');
     await controller.confirmPreview({ micOn: true, cameraOn: false });
+    expect(controller.getSnapshot().phase).toBe('ended');
+    expect(controller.getSnapshot().ended).toEqual({ text: 'Người này đang trong một cuộc gọi khác.', reason: 'busy' });
+    expect(rooms).toHaveLength(0);
+    controller.dismissEnded();
     expect(controller.getSnapshot().phase).toBe('idle');
-    expect(controller.getSnapshot().error).toBe('Người này đang trong một cuộc gọi khác.');
+  });
+
+  it('máy chủ từ chối vì lý do khác: trả về trạng thái rảnh và báo đúng lý do', async () => {
+    const { controller, rooms } = setup({ invite: async () => ({ ok: false, error: 'forbidden', message: 'Bạn không thuộc cuộc trò chuyện này.' }) });
+    controller.beginStart(CONV, 'audio', 'Bình');
+    await controller.confirmPreview({ micOn: true, cameraOn: false });
+    expect(controller.getSnapshot().phase).toBe('idle');
+    expect(controller.getSnapshot().error).toBe('Bạn không thuộc cuộc trò chuyện này.');
     expect(rooms).toHaveLength(0);
   });
 
@@ -786,6 +807,23 @@ describe('CallController: họp bằng link', () => {
     expect(calls).toEqual(['token:call-1', 'moderate:call-1:user-peer:mute', 'moderate:call-1:user-peer:kick', 'end:call-1:all']);
   });
 
+  it('khách trong phòng (call.guests): tên khách tự đặt kèm "(Khách)", người trong công ty vẫn theo danh bạ', async () => {
+    const GUEST = 'dddddddd-0000-4000-8000-000000000001';
+    const api = fakeMeetings({
+      join: async () => ({ call: room({ guests: { [GUEST]: 'Chị Lan' }, participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'joined' }, { userId: GUEST, status: 'joined' }] }) }),
+    });
+    const { controller } = setup({}, api);
+    await controller.beginMeeting(meeting.code);
+    await controller.confirmPreview({ micOn: false, cameraOn: false });
+    const { nameOf } = controller.getSnapshot();
+    expect(nameOf(GUEST)).toBe('Chị Lan (Khách)');
+    expect(nameOf(PEER)).toBe('Bình');
+    // Danh bạ đổi (tải xong) vẫn giữ tên khách.
+    controller.setNameResolver(() => 'Danh bạ');
+    expect(controller.getSnapshot().nameOf(GUEST)).toBe('Chị Lan (Khách)');
+    expect(controller.getSnapshot().nameOf(PEER)).toBe('Danh bạ');
+  });
+
   it('cuộc họp không có / không quyền: trả mã lỗi, không mở màn xem trước', async () => {
     const api = fakeMeetings({ byCode: async () => { throw new MeetingApiError('x', 404); } });
     const { controller } = setup({}, api);
@@ -919,10 +957,12 @@ describe('CallController: ghi âm (chỉ trên máy người ghi)', () => {
     expect(recorder.tracks()).toEqual([track]);
     ctx.rooms[0]!.handlers.onChange();
     expect(recorder.syncs).toBeGreaterThan(0);
-    // Không gửi gì cho người khác (không có tín hiệu "đang ghi âm").
+    // Không chen vào chat; nhưng báo cả phòng mình đang ghi âm để mọi người thấy banner.
     expect(ctx.rooms[0]!.sent).toEqual([]);
+    expect(ctx.rooms[0]!.recordingSignals).toEqual([true]);
 
     await ctx.controller.stopRecording();
+    expect(ctx.rooms[0]!.recordingSignals).toEqual([true, false]);
     expect(recorder.stopped).toBe(true);
     expect(ctx.saves).toHaveLength(1);
     expect(ctx.saves[0]).toMatchObject({ mime: 'audio/webm', ext: 'webm', size: 3 });
@@ -930,6 +970,37 @@ describe('CallController: ghi âm (chỉ trên máy người ghi)', () => {
     expect(ctx.controller.getSnapshot().recording.status).toBe('idle');
     expect(ctx.controller.getSnapshot().recordingSave).toBeNull();
     expect(ctx.controller.getSnapshot().notice).toBe('Đã lưu bản ghi âm về máy.');
+  });
+
+  it('có người mới vào phòng khi đang ghi: báo lại để họ cũng thấy banner (không báo lặp khi không có người mới)', async () => {
+    const ctx = withRecording(['saved']);
+    await inCall(ctx);
+    await ctx.controller.startRecording();
+    const room = ctx.rooms[0]!;
+    room.handlers.onChange();
+    expect(room.recordingSignals).toEqual([true]);
+    room.others = [PEER];
+    room.handlers.onChange();
+    room.handlers.onChange();
+    expect(room.recordingSignals).toEqual([true, true]);
+  });
+
+  it('người khác ghi âm: hiện trong recordingBy; họ dừng hoặc rời phòng thì mất; tín hiệu của chính mình bị bỏ qua', async () => {
+    const ctx = withRecording(['saved']);
+    await inCall(ctx);
+    const room = ctx.rooms[0]!;
+    room.others = [PEER];
+    room.handlers.onChange();
+    room.handlers.onRecordingSignal?.(PEER, true);
+    expect(ctx.controller.getSnapshot().recordingBy).toEqual([PEER]);
+    room.handlers.onRecordingSignal?.(ME, true);
+    expect(ctx.controller.getSnapshot().recordingBy).toEqual([PEER]);
+    room.handlers.onRecordingSignal?.(PEER, false);
+    expect(ctx.controller.getSnapshot().recordingBy).toEqual([]);
+    room.handlers.onRecordingSignal?.(PEER, true);
+    room.others = [];
+    room.handlers.onChange();
+    expect(ctx.controller.getSnapshot().recordingBy).toEqual([]);
   });
 
   it('huỷ hộp chọn nơi lưu thì hỏi lại "Bỏ bản ghi âm này?"; Lưu thì mở lại hộp; Bỏ thì xoá khỏi bộ nhớ', async () => {

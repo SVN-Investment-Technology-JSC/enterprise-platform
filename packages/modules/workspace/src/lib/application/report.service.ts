@@ -106,7 +106,8 @@ export class ReportService {
     // Bộ lọc người của quản lý cũng thu hẹp hai bảng này về người đó.
     const personOnly = analytics.userId;
 
-    const canSeeFinance = scope.level !== 'self';
+    // Thiếu `workspace.finance.read` thì không truy vấn tiền, như mức `self` (cờ vắng, vd lời gọi nội bộ, là không chặn).
+    const canSeeFinance = scope.level !== 'self' && (actor.isTenantAdmin || actor.canReadFinance !== false);
 
     const [mine, projectProgress, workload, overdue, financeInputs, numbers, performance, groups] =
       await this.withTimeout([

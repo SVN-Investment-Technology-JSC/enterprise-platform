@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, Req, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseInterceptors } from '@nestjs/common';
 import type { Request } from 'express';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
@@ -8,6 +8,7 @@ import {
   assertCanWrite,
   assertThreadOpen,
   createComment,
+  editComment,
   isThreadClosed,
   listComments,
   loadRequestOwner,
@@ -124,5 +125,37 @@ export class HrmRequestCommentController {
       });
     });
     return { data: created };
+  }
+
+  /** Người viết sửa lại ý kiến / trao đổi của chính mình (xem `editComment`). Sửa được ở mọi trạng thái đơn (đang chờ, đã duyệt, hoàn tất, huỷ): chỉ viết MỚI mới bị khoá khi đơn huỷ. */
+  @RequirePermission('hrm.self.read')
+  @Patch('request-comments/:id')
+  async edit(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() body: { kind?: string; requestId?: string; body?: string; mentionUserIds?: string[] },
+  ) {
+    const c = await this.access(req, body?.kind, body?.requestId);
+    const text = validateCommentBody(body?.body);
+    const me = await this.ctx.resolveEmployee(c.pool, c.tenantId, c.principal.userId).catch(() => null);
+    const result = await hrmTransaction(c.pool, async (db) => {
+      const allowed = await mentionableUserIds(db, c.tenantId, c.kind, c.requestId, c.owner);
+      const mentions = await validMentions(db, c.tenantId, c.principal.userId, body?.mentionUserIds, allowed);
+      return editComment(db, {
+        tenantId: c.tenantId,
+        kind: c.kind,
+        requestId: c.requestId,
+        commentId: id,
+        actor: {
+          userId: c.principal.userId,
+          permissions: c.principal.permissions,
+          name: me?.fullName ?? c.principal.displayName ?? 'Người dùng',
+        },
+        owner: c.owner,
+        body: text,
+        mentionUserIds: mentions,
+      });
+    });
+    return { data: result };
   }
 }

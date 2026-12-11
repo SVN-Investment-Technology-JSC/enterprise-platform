@@ -36,6 +36,7 @@ export function CalendarToolbar({
   sources,
   typeIds,
   canManage,
+  canCreate = true,
   onViewChange,
   onToday,
   onStep,
@@ -55,6 +56,8 @@ export function CalendarToolbar({
   readonly sources: readonly CalendarSource[];
   readonly typeIds: readonly string[];
   readonly canManage: boolean;
+  /** Ẩn nút "Tạo lịch" khi người xem không có quyền tạo (mặc định hiện, như bản cũ). */
+  readonly canCreate?: boolean;
   readonly onViewChange: (view: CalendarViewKind) => void;
   readonly onToday: () => void;
   readonly onStep: (direction: -1 | 1) => void;
@@ -126,9 +129,11 @@ export function CalendarToolbar({
             <Settings size={16} aria-hidden /> Cài đặt
           </button>
         ) : null}
-        <button type="button" className={ui.btnPrimary} onClick={onCreate}>
-          <Plus size={16} aria-hidden /> Tạo lịch
-        </button>
+        {canCreate ? (
+          <button type="button" className={ui.btnPrimary} onClick={onCreate}>
+            <Plus size={16} aria-hidden /> Tạo lịch
+          </button>
+        ) : null}
       </div>
     </div>
   );

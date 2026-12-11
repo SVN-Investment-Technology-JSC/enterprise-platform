@@ -28,12 +28,15 @@ export function SettingsView({
   directory,
   canConfigure = true,
   canManageDelegations = true,
+  canAssignClerks = true,
   onSaved,
 }: {
   readonly settings: CorrespondenceSettings;
   readonly directory?: CorrespondenceDirectory;
   readonly canConfigure?: boolean;
   readonly canManageDelegations?: boolean;
+  /** Quản trị văn thư hoặc quản trị tenant: đổi người làm văn thư, tắt chế độ công văn mật chỉ người liên quan. */
+  readonly canAssignClerks?: boolean;
   readonly onSaved: (next: CorrespondenceSettings) => void;
 }) {
   const [form, setForm] = useState({ ...settings, defaultDueDays: String(settings.defaultDueDays) });
@@ -50,6 +53,7 @@ export function SettingsView({
     JSON.stringify(form.unitCodes ?? []) !== JSON.stringify(settings.unitCodes ?? []) ||
     form.dispatchMode !== settings.dispatchMode ||
     form.clerkUserIds.join() !== settings.clerkUserIds.join() ||
+    (form.restrictedHandlersOnly === true) !== (settings.restrictedHandlersOnly === true) ||
     JSON.stringify(form.delegations ?? []) !== JSON.stringify(settings.delegations ?? []);
   useBeforeUnloadGuard(dirty);
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((current) => ({ ...current, [key]: value }));
@@ -68,6 +72,7 @@ export function SettingsView({
         defaultDueDays: Number(form.defaultDueDays),
         dispatchMode: form.dispatchMode,
         clerkUserIds: form.clerkUserIds,
+        restrictedHandlersOnly: form.restrictedHandlersOnly === true,
         delegations: form.delegations ?? [],
         orgCode: (form.orgCode ?? '').trim(),
         unitCodes: (form.unitCodes ?? []).filter((item) => item.unitId && item.code.trim()).map((item) => ({ ...item, code: item.code.trim() })),
@@ -97,7 +102,7 @@ export function SettingsView({
             options={people.filter((person) => !form.clerkUserIds.includes(person.userId)).map((person) => ({ value: person.userId, label: person.name }))}
             value=""
             placeholder={form.clerkUserIds.length >= MAX_CLERKS ? `Đã đủ ${MAX_CLERKS} người` : 'Tìm và thêm người làm văn thư'}
-            disabled={form.clerkUserIds.length >= MAX_CLERKS}
+            disabled={!canAssignClerks || form.clerkUserIds.length >= MAX_CLERKS}
             emptyText="Không còn người nào để thêm."
             onChange={(value) => value && set('clerkUserIds', [...form.clerkUserIds, value])}
           />
@@ -106,14 +111,32 @@ export function SettingsView({
               {form.clerkUserIds.map((userId) => (
                 <span key={userId} className={styles.unitChip}>
                   {nameOf.get(userId) ?? 'Người dùng không còn hoạt động'}
-                  <button type="button" aria-label="Bỏ" onClick={() => set('clerkUserIds', form.clerkUserIds.filter((item) => item !== userId))}>
+                  <button type="button" aria-label="Bỏ" disabled={!canAssignClerks} onClick={() => set('clerkUserIds', form.clerkUserIds.filter((item) => item !== userId))}>
                     <X size={12} />
                   </button>
                 </span>
               ))}
             </div>
           ) : null}
-          <span className={styles.hint}>Bỏ trống là mọi người có quyền văn thư.</span>
+          <span className={styles.hint}>
+            Bỏ trống là mọi người có quyền văn thư.{' '}
+            {canAssignClerks ? 'Người làm văn thư tự có quyền tiếp nhận, ban hành, lưu trữ và xem công văn.' : 'Chỉ quản trị văn thư hoặc quản trị tenant được đổi danh sách này.'}
+          </span>
+        </SelectField>
+        <SelectField label="Công văn mật">
+          <label className={styles.checkRow}>
+            <input
+              type="checkbox"
+              checked={form.restrictedHandlersOnly === true}
+              disabled={form.restrictedHandlersOnly === true && !canAssignClerks}
+              onChange={(event) => set('restrictedHandlersOnly', event.target.checked)}
+            />
+            <span>Chỉ hiện cho người liên quan trực tiếp</span>
+          </label>
+          <span className={styles.hint}>
+            Bật: công văn mật không hiện cho cả phòng ban được giao hay cả phòng soạn thảo, chỉ trưởng phòng, người xử lý được chỉ định, người soạn và người duyệt.
+            Tắt đi sau khi bật cần quản trị văn thư.
+          </span>
         </SelectField>
         <Field label="Ký hiệu cơ quan">
           <input value={form.orgCode ?? ''} maxLength={20} placeholder="Ví dụ: SVN" onChange={(event) => set('orgCode', event.target.value)} />

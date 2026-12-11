@@ -507,24 +507,17 @@ describe('WorkInboxList: cuộn vô hạn, tìm kiếm và lọc', () => {
     await waitFor(() => expect(rowCount()).toBe(14));
   });
 
-  it('lọc theo dự án chỉ hiện khi có từ 2 dự án; chọn dự án gửi projectId', async () => {
+  it('không còn ô lọc "Tất cả dự án": chỉ dùng ô tìm phía trên, gõ tên hoặc mã dự án là lọc', async () => {
     mockItems = many(12);
     mockInboxProjects.mockResolvedValue([
       { id: 'pa', code: 'DA-A', name: 'Tư vấn PPA' },
       { id: 'pb', code: 'DA-B', name: 'Kho vận' },
     ]);
     await mount();
-    const select = await screen.findByLabelText('Lọc theo dự án');
-    fireEvent.change(select, { target: { value: 'pb' } });
-    await waitFor(() => expect(rowCount()).toBe(7));
-    expect(mockInboxGroups).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 'pb', page: 1 }));
-  });
-
-  it('một dự án thì không hiện ô lọc theo dự án', async () => {
-    mockItems = many(3);
-    mockInboxProjects.mockResolvedValue([{ id: 'pa', code: 'DA-A', name: 'Tư vấn PPA' }]);
-    await mount();
     expect(screen.queryByLabelText('Lọc theo dự án')).toBeNull();
+    expect(screen.queryByText('Tất cả dự án')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'Kho vận' } });
+    await waitFor(() => expect(mockInboxGroups).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'Kho vận' })));
   });
 
   it('ghim một dòng cập nhật ngay trên danh sách đang xem rồi gọi đổi tuỳ chọn; ẩn thì dòng biến mất', async () => {

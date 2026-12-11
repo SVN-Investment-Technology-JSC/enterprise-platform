@@ -298,12 +298,14 @@ export function EmployeeLifecycleActions({
     });
   if (layout === 'menu') {
     const canManage = can('hrm.employee.manage');
+    // Máy chủ đòi `hrm.employee.deactivate` cho việc ngừng nhân viên (khác quyền sửa hồ sơ).
+    const canDeactivate = can('hrm.employee.deactivate');
     return (
       <>
         <RowMenu
           items={[
             { key: 'edit', label: 'Sửa hồ sơ', onSelect: edit, hidden: inactive || !canManage },
-            { key: 'deactivate', label: 'Ngừng nhân viên', onSelect: deactivate, hidden: inactive || !canManage, tone: 'danger' },
+            { key: 'deactivate', label: 'Ngừng nhân viên', onSelect: deactivate, hidden: inactive || !canDeactivate, tone: 'danger' },
             ...extraItems,
           ]}
         />
@@ -326,7 +328,7 @@ export function EmployeeLifecycleActions({
             </Button>
           )}
           <Button
-            permission="hrm.employee.manage"
+            permission="hrm.employee.deactivate"
             size="sm"
             variant="outline"
             onClick={deactivate}

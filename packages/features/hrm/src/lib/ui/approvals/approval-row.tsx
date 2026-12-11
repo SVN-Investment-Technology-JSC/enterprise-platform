@@ -22,6 +22,8 @@ export interface ApprovalRowProps {
   onToggleSelect: (checked: boolean) => void;
   onApprove: () => void | Promise<void>;
   onReject: () => void;
+  /** Đơn nhiều người duyệt đã có người duyệt nhưng chưa đủ: chip hiện "Đang duyệt". */
+  partlyApproved?: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface ApprovalRowProps {
 export function ApprovalRow(props: ApprovalRowProps) {
   const { row: r, active, canAct, selectable, selected, busy } = props;
   const summary = rowSummary(r);
-  const status = rowStatusChip(r);
+  const status = rowStatusChip(r, props.partlyApproved === true);
   const content = rowContent(r);
   const onKeyDown = (e: KeyboardEvent<HTMLLIElement>) => {
     if (e.target !== e.currentTarget) return;
