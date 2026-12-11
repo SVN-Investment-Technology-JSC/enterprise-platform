@@ -86,7 +86,6 @@ function fakePool() {
     full_name: 'Nhan vien',
     join_date: '2024-01-01',
     employment_status: 'OFFICIAL',
-    salary_grade_name: 'Ngach 5',
     created_at: '2024-01-01',
     updated_at: '2024-01-01',
   });
@@ -196,11 +195,6 @@ describe('HRM permission matrix: who can open what', () => {
       allowed: ['hrNoSalary', 'hrSalary', 'admin'],
     },
     {
-      action: 'view salary grades (hrm.salary.read)',
-      run: (ctx) => new HrmSalaryController(ctx, {} as never).listGrades(req),
-      allowed: ['hrSalary', 'admin'],
-    },
-    {
       action: 'view payroll periods (hrm.payroll.read)',
       run: (ctx) => new HrmPayrollController(ctx).listPeriods(req),
       allowed: ['hrSalary', 'admin'],
@@ -231,20 +225,9 @@ describe('HRM permission matrix: salary fields in employee payloads', () => {
         ),
       );
       const visible = canSeeSalary.includes(role);
-      expect(data.salaryGrade).toEqual(visible ? 'Ngach 5' : null);
       expect(data.contracts[0].baseSalary).toEqual(visible ? 20000000 : null);
       expect(data.contracts[0].issuedSnapshot).toEqual(
         visible ? { baseSalary: 20000000 } : null,
-      );
-    });
-    it(`${role}: /employees list ${canSeeSalary.includes(role) ? 'includes' : 'omits'} salaryGrade for others`, async () => {
-      const ctx = new StubContext(ROLES[role], fakePool());
-      const data = bodyOf(
-        await new HrmEmployeeController(ctx).listEmployees(req),
-      );
-      const other = data.find((p: any) => p.employeeId === OTHER_EMPLOYEE);
-      expect(other.salaryGrade).toEqual(
-        canSeeSalary.includes(role) ? 'Ngach 5' : null,
       );
     });
     it(`${role}: contracts endpoint ${canSeeSalary.includes(role) ? 'includes' : 'omits'} baseSalary`, async () => {
@@ -269,7 +252,7 @@ describe('HRM permission matrix: salary fields in employee payloads', () => {
         OWN_EMPLOYEE,
       ),
     );
-    expect(profile.salaryGrade).toBe('Ngach 5');
+    expect(profile).not.toHaveProperty('salaryGrade');
     const contracts = bodyOf(
       await new HrmEmployeeController(ctx).getEmployeeContracts(
         req,

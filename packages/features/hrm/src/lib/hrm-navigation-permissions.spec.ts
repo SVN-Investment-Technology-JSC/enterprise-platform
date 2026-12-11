@@ -58,8 +58,8 @@ describe('HRM sidebar visibility per sample role', () => {
 
   it('C&B có mọi thứ về lương ở mục Tiền lương (trừ tạm ứng), không còn phải vào Cấu hình', () => {
     const actions = actionsOf('comp-ben');
-    expect(visibleTabs(actions, '/employees')).toContain('employees');
-    expect(visibleTabs(actions, '/payroll')).toEqual(['runs', 'salaries', 'policies', 'setup']);
+    expect(visibleTabs(actions, '/employees')).toEqual(expect.arrayContaining(['employees', 'salaries']));
+    expect(visibleTabs(actions, '/payroll')).toEqual(['runs', 'policies', 'setup']);
     expect(visibleHrefs(actions)).not.toContain('/settings');
     expect(visibleTabs(actions, '/timekeeping')).not.toContain('data');
   });
@@ -88,19 +88,19 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleTabs(approver, '/payroll')).toEqual(['runs']);
     expect(visibleTabs(approver, '/timekeeping')).toContain('timesheets');
     expect(visibleTabs(actionsOf('payroll-accountant'), '/payroll')).toEqual(['runs', 'advances']);
-    // Trưởng phòng nhân sự xem mức lương (không sửa), không thấy bảng lương và Thiết lập.
-    expect(visibleTabs(actionsOf('hr-head'), '/payroll')).toEqual(['salaries']);
+    // Trưởng phòng nhân sự xem mức lương (không sửa) ở mục Nhân sự, không thấy bảng lương và Thiết lập.
+    expect(visibleTabs(actionsOf('hr-head'), '/payroll')).toEqual([]);
+    expect(visibleTabs(actionsOf('hr-head'), '/employees')).toContain('salaries');
     const salaryOnly = expandTenantActions(['hrm.salary.read']);
-    // Quyền xem lương chỉ thấy Mức lương nhân viên; Thiết lập cần quyền cấu hình lương.
-    expect(visibleTabs(salaryOnly, '/payroll')).toEqual(['salaries']);
+    // Quyền xem lương chỉ thấy Mức lương (ở Nhân sự); Thiết lập cần quyền cấu hình lương.
+    expect(visibleTabs(salaryOnly, '/employees')).toEqual(['salaries']);
+    expect(visibleTabs(salaryOnly, '/payroll')).toEqual([]);
     expect(visibleHrefs(salaryOnly)).not.toContain('/settings');
     expect(visibleHrefs(salaryOnly)).not.toContain('/timekeeping');
-    // Quyền xem lương theo đơn vị (cấp thêm cho trưởng bộ phận) mở tab Mức lương nhân viên.
-    expect(visibleTabs(expandTenantActions([...actionsOf('department-head'), 'hrm.salary.read.unit']), '/payroll')).toEqual([
-      'salaries',
-    ]);
-    // Quản lý lương: chỉ Mức lương nhân viên; Thiết lập chỉ cho người cấu hình lương.
-    expect(visibleTabs(expandTenantActions(['hrm.salary.manage']), '/payroll')).toEqual(['salaries']);
+    // Quyền xem lương theo đơn vị (cấp thêm cho trưởng bộ phận) mở tab Mức lương.
+    expect(visibleTabs(expandTenantActions([...actionsOf('department-head'), 'hrm.salary.read.unit']), '/employees')).toContain('salaries');
+    // Quản lý lương: chỉ Mức lương; Thiết lập chỉ cho người cấu hình lương.
+    expect(visibleTabs(expandTenantActions(['hrm.salary.manage']), '/employees')).toEqual(['salaries']);
     // Quyền chính sách lương mở mục Tiền lương, chỉ tab Chính sách lương (không thấy bảng lương hay mức lương).
     const policyOnly = expandTenantActions(['hrm.payroll.policy.read']);
     expect(visibleHrefs(policyOnly)).toContain('/payroll');
@@ -113,12 +113,19 @@ describe('HRM sidebar visibility per sample role', () => {
   it('Tiền lương gồm các tab theo thứ tự đã chốt', () => {
     expect(HRM_HUBS['/payroll'].map((t) => [t.id, t.label])).toEqual([
       ['runs', 'Bảng lương'],
-      ['salaries', 'Mức lương nhân viên'],
       ['policies', 'Chính sách lương'],
       ['advances', 'Tạm ứng'],
       ['setup', 'Thiết lập'],
     ]);
     expect(HRM_HUBS['/profile'].find((t) => t.id === 'salary')).toMatchObject({ label: 'Mức lương', permissions: ['hrm.self.salary'] });
+  });
+
+  it('Mức lương nằm trong mục Nhân sự, sau Quyết định nhân sự', () => {
+    expect(HRM_HUBS['/employees'].map((t) => [t.id, t.label])).toEqual([
+      ['employees', 'Nhân viên'],
+      ['decisions', 'Quyết định nhân sự'],
+      ['salaries', 'Mức lương'],
+    ]);
   });
 
   it('the HRM administrator sees every menu item and every tab', () => {

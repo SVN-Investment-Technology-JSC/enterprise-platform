@@ -33,23 +33,17 @@ export function redactProfileSalary(
 ): HrmEmployeeProfile {
   return {
     ...profile,
-    salaryGrade: null,
     contracts: profile.contracts?.map(redactContractSalary),
   };
 }
 
-/** Bỏ lương, ngạch, bậc trước và sau; vẫn cho biết quyết định có đổi lương. */
+/** Bỏ lương trước và sau; vẫn cho biết quyết định có đổi lương. */
 export function redactDecisionSalary(
   decision: HrmPersonnelDecision,
 ): HrmPersonnelDecision {
   return {
     ...decision,
-    fromSalaryGradeId: null,
-    fromSalaryStepId: null,
     fromBaseSalary: null,
-    toSalaryGradeId: null,
-    toSalaryStepId: null,
-    toSalaryType: null,
     toBaseSalary: null,
     salaryEffectiveDate: null,
   };
@@ -62,9 +56,6 @@ export function keepDecisionSalary(
   return {
     ...body,
     salaryChanged: undefined,
-    toSalaryGradeId: undefined,
-    toSalaryStepId: undefined,
-    toSalaryType: undefined,
     toBaseSalary: undefined,
     salaryEffectiveDate: undefined,
   };

@@ -203,15 +203,14 @@ describe('loadMySalary', () => {
   });
 
   it('chỉ đọc hồ sơ của đúng nhân viên, bỏ hồ sơ đã huỷ và không trả trường nội bộ', async () => {
-    const query = jest.fn(async () => ({ rows: [{ ...rows[1], created_by: 'u-x', cancel_reason: 'x', grade_name: 'Ngạch A', step_no: 2 }] }));
+    const query = jest.fn(async () => ({ rows: [{ ...rows[1], created_by: 'u-x', cancel_reason: 'x', salary_type: 'NET' }] }));
     const result = await loadMySalary({ query } as any, TENANT, EMP, '2026-12-10');
     const [sql, params] = query.mock.calls[0] as unknown as [string, unknown[]];
     expect(params).toEqual([TENANT, EMP]);
     expect(sql).toContain("p.status <> 'CANCELLED'");
     expect(Object.keys(result.current ?? {}).sort()).toEqual(
-      ['baseSalary', 'changeReason', 'currency', 'effectiveFrom', 'effectiveTo', 'gradeName', 'salaryType', 'stepNo'].sort(),
+      ['baseSalary', 'changeReason', 'currency', 'effectiveFrom', 'effectiveTo'].sort(),
     );
-    expect(result.current).toMatchObject({ gradeName: 'Ngạch A', stepNo: 2 });
   });
 
   it('chưa có hồ sơ lương thì trả rỗng', async () => {
@@ -258,7 +257,7 @@ describe('listSalaryOverview', () => {
     expect(sql).toContain('ORDER BY cur.base_salary DESC NULLS LAST');
     expect(result.rows[0]).toMatchObject({
       fullName: 'Nguyễn Văn A',
-      current: { profileId: 'p2', baseSalary: 12_000_000, salaryType: 'NET', effectiveFrom: '2026-12-01' },
+      current: { profileId: 'p2', baseSalary: 12_000_000, effectiveFrom: '2026-12-01' },
       upcoming: null,
     });
     expect(result.meta).toMatchObject({ page: 2, pageSize: 20, total: 7, units: [{ id: 'd1', name: 'Kế toán' }] });

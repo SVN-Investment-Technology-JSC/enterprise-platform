@@ -23,7 +23,7 @@ const config: HrmSalaryColumnDef[] = [
 ];
 const row = (o: Partial<HrmSalaryTableRow>): HrmSalaryTableRow => ({
   employeeId: 'e1', employeeCode: 'NV1', fullName: 'An', departmentId: 'd1', departmentName: 'KT', positionName: 'Kế toán', employmentStatus: 'OFFICIAL',
-  current: { profileId: 'p', baseSalary: 10_000_000, salaryType: 'GROSS', currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null }, upcoming: null,
+  current: { profileId: 'p', baseSalary: 10_000_000, currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null }, upcoming: null,
   allowances: [{ payItemId: 'pi', method: 'FIXED_MONTHLY', monthlyAmount: 500_000, rate: null, percent: null, own: true }],
   fixedAllowanceTotal: 500_000, insuranceBase: null, dependentCount: 0, lastChangedAt: null, ownLocked: false,
   values: { LUONG: 10_000_000, PC: 500_000, TONG: 10_500_000 }, ...o,
@@ -32,7 +32,7 @@ const row = (o: Partial<HrmSalaryTableRow>): HrmSalaryTableRow => ({
 describe('buildGridColumns', () => {
   it('cột cố định + cột theo mẫu; cột theo tháng chưa hiện; không có cột mã; chỉ cột lương cơ bản và Nhân viên dính trái', () => {
     const cols = buildGridColumns(config);
-    expect(cols.map((c) => c.label)).toEqual(['Nhân viên', 'Phòng ban', 'Chức danh', 'Loại lương', 'Lương cơ bản', 'Điện thoại', 'Tổng', 'Hiệu lực từ', 'Thay đổi sắp tới', 'Cập nhật gần nhất']);
+    expect(cols.map((c) => c.label)).toEqual(['Nhân viên', 'Phòng ban', 'Chức danh', 'Lương cơ bản', 'Điện thoại', 'Tổng', 'Hiệu lực từ', 'Thay đổi sắp tới', 'Cập nhật gần nhất']);
     expect(cols.filter((c) => c.sticky).map((c) => c.id)).toEqual(['name', 'col:LUONG']);
     expect(cols.find((c) => c.id === 'col:PC')?.edit).toEqual({ kind: 'allowance', payItemId: 'pi' });
     expect(cols.find((c) => c.id === 'col:LUONG')?.edit).toEqual({ kind: 'base' });
@@ -40,7 +40,7 @@ describe('buildGridColumns', () => {
     expect(cols.find((c) => c.id === 'col:TONG')?.edit).toBeUndefined();
   });
   it('nhóm gộp: cột liền nhau cùng nhóm thành một ô', () => {
-    expect(groupSpans(buildGridColumns(config).slice(0, 5))).toEqual([{ group: 'Nhân viên', span: 3 }, { group: 'Lương', span: 2 }]);
+    expect(groupSpans(buildGridColumns(config).slice(0, 4))).toEqual([{ group: 'Nhân viên', span: 3 }, { group: 'Lương', span: 1 }]);
   });
   it('số hiển thị của ô phụ cấp: số hàng tháng, hoặc đơn giá kèm hậu tố', () => {
     expect(allowanceValue({ payItemId: 'x', method: 'PER_WORKDAY', monthlyAmount: null, rate: 30_000, percent: null, own: false })).toBe(30_000);
@@ -53,15 +53,13 @@ describe('buildGridColumns', () => {
 describe('lọc, sắp xếp, tổng, xuất', () => {
   const rows = [
     row({}),
-    row({ employeeId: 'e2', employeeCode: 'NV2', fullName: 'Đặng Bình', departmentId: 'd2', employmentStatus: 'RESIGNED', current: { profileId: 'q', baseSalary: 8_000_000, salaryType: 'NET', currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null }, allowances: [], values: { LUONG: 8_000_000, PC: null, TONG: 8_000_000 } }),
+    row({ employeeId: 'e2', employeeCode: 'NV2', fullName: 'Đặng Bình', departmentId: 'd2', employmentStatus: 'RESIGNED', current: { profileId: 'q', baseSalary: 8_000_000, currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null }, allowances: [], values: { LUONG: 8_000_000, PC: null, TONG: 8_000_000 } }),
     row({ employeeId: 'e3', fullName: 'Chi', employeeCode: 'NV3', current: null, allowances: [], values: { LUONG: null, PC: null, TONG: 0 } }),
   ];
   const cols = buildGridColumns(config);
-  it('mặc định chỉ người đang làm việc; lọc trạng thái, loại lương, phòng ban; tìm không dấu theo tên hoặc mã', () => {
+  it('mặc định chỉ người đang làm việc; lọc trạng thái, phòng ban; tìm không dấu theo tên hoặc mã', () => {
     expect(filterSalaryRows(rows, DEFAULT_SALARY_FILTERS).map((r) => r.employeeId)).toEqual(['e1', 'e3']);
     expect(filterSalaryRows(rows, { ...DEFAULT_SALARY_FILTERS, status: 'ALL' })).toHaveLength(3);
-    expect(filterSalaryRows(rows, { ...DEFAULT_SALARY_FILTERS, status: 'ALL', salaryType: 'NET' }).map((r) => r.employeeId)).toEqual(['e2']);
-    expect(filterSalaryRows(rows, { ...DEFAULT_SALARY_FILTERS, status: 'ALL', salaryType: 'NONE' }).map((r) => r.employeeId)).toEqual(['e3']);
     expect(filterSalaryRows(rows, { ...DEFAULT_SALARY_FILTERS, status: 'ALL', unitId: 'd2' })).toHaveLength(1);
     expect(filterSalaryRows(rows, { ...DEFAULT_SALARY_FILTERS, status: 'ALL', search: 'dang binh' })).toHaveLength(1);
     expect(filterSalaryRows(rows, { ...DEFAULT_SALARY_FILTERS, status: 'ALL', search: 'nv3' })).toHaveLength(1);

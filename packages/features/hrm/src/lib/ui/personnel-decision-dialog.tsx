@@ -30,6 +30,7 @@ import {
   formSalaryStartDate,
   formatMoney,
   isPositionChanging,
+  isSalaryOnly,
   showsTargetPosition,
   validateDecisionForm,
   type DecisionFormState,
@@ -45,11 +46,6 @@ const typeOptions: SearchableSelectOption[] = DECISION_TYPES.map((t) => ({
   value: t,
   label: DECISION_TYPE_LABELS[t],
 }));
-
-const salaryTypeOptions: SearchableSelectOption[] = [
-  { value: 'GROSS', label: 'Gross' },
-  { value: 'NET', label: 'Net' },
-];
 
 const labelCls = 'block text-xs font-semibold text-slate-700 space-y-1';
 const inputCls =
@@ -272,10 +268,12 @@ export function PersonnelDecisionDialog({
   function changeType(t: HrmPersonnelDecisionType) {
     patch({
       decisionType: t,
+      // Điều chỉnh lương luôn đổi lương và phải duyệt để áp dụng.
+      ...(isSalaryOnly(t) ? { salaryChanged: true, mode: 'APPLY' as const } : isSalaryOnly(form.decisionType) ? { salaryChanged: false } : {}),
       toPositionNodeId: showsTargetPosition(t) ? form.toPositionNodeId : '',
       replacesDecisionId: t === 'CONCURRENT' || t === 'REVOKE' ? form.replacesDecisionId : '',
       // Bãi nhiệm chỉ ghi nhận lịch sử.
-      mode: t === 'REVOKE' ? 'RECORD' : form.mode,
+      ...(t === 'REVOKE' ? { mode: 'RECORD' as const } : {}),
     });
   }
 
@@ -285,11 +283,7 @@ export function PersonnelDecisionDialog({
   }
 
   function changeSalary(changed: boolean) {
-    patch({
-      salaryChanged: changed,
-      // Loại lương mặc định theo hồ sơ lương hiện tại.
-      toSalaryType: changed && ctx?.salary?.salaryType === 'NET' ? 'NET' : form.toSalaryType,
-    });
+    patch({ salaryChanged: changed });
   }
 
   const targetPosition = positions.find(
@@ -343,6 +337,7 @@ export function PersonnelDecisionDialog({
   });
 
   const salaryStart = formSalaryStartDate(form);
+  const salaryOnly = isSalaryOnly(form.decisionType);
 
   return (
     <Dialog
@@ -364,7 +359,7 @@ export function PersonnelDecisionDialog({
           <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
             <Field label="Loại quyết định">
               <SearchableSelect
-                options={typeOptions}
+                options={seesSalary ? typeOptions : typeOptions.filter((o) => o.value !== 'SALARY_ADJUST')}
                 value={form.decisionType}
                 disabled={editing}
                 onChange={(v) => changeType(v as HrmPersonnelDecisionType)}
@@ -508,6 +503,7 @@ export function PersonnelDecisionDialog({
           {seesSalary && (
             <section className="space-y-3 rounded-lg border border-slate-200 p-3" aria-label="Lương">
               <h4 className="text-[12px] font-bold uppercase text-slate-700">Lương</h4>
+              {!salaryOnly && (
               <ChoiceGroup
                 label="Lương"
                 value={form.salaryChanged ? 'CHANGE' : 'KEEP'}
@@ -525,6 +521,7 @@ export function PersonnelDecisionDialog({
                   },
                 ]}
               />
+              )}
               {form.salaryChanged && (
                 <div className="space-y-3">
                   <SalaryRaiseFields
@@ -533,7 +530,7 @@ export function PersonnelDecisionDialog({
                     labelClassName={labelCls}
                     inputClassName={inputCls}
                   />
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Lương cơ bản mới (đ)">
                       <VnNumberInput
                         aria-label="Lương cơ bản mới"
@@ -544,20 +541,11 @@ export function PersonnelDecisionDialog({
                         onChange={(v) => raise.edit('base', v)}
                       />
                     </Field>
-                    <Field label="Ngày áp dụng lương" hint="Mặc định bằng ngày hiệu lực.">
+                    <Field label="Ngày áp dụng lương">
                       <DatePickerInput
                         height={38}
                         value={salaryStart}
                         onChange={(v) => patch({ salaryEffectiveDate: v === form.effectiveDate ? '' : v })}
-                      />
-                    </Field>
-                    <Field label="Loại lương">
-                      <SearchableSelect
-                        options={salaryTypeOptions}
-                        value={form.toSalaryType}
-                        onChange={(v) =>
-                          patch({ toSalaryType: v === 'NET' ? 'NET' : 'GROSS' })
-                        }
                       />
                     </Field>
                   </div>
@@ -585,7 +573,7 @@ export function PersonnelDecisionDialog({
               onChange={changeMode}
               options={MODE_OPTIONS.map((option) => ({
                 ...option,
-                disabled: option.value === 'APPLY' && form.decisionType === 'REVOKE',
+                disabled: (option.value === 'APPLY' && form.decisionType === 'REVOKE') || (option.value === 'RECORD' && salaryOnly),
               }))}
             />
             <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-slate-600">
@@ -611,22 +599,26 @@ export function PersonnelDecisionDialog({
                 </tr>
               </thead>
               <tbody>
-                <CompareRow
-                  label="Chức danh"
-                  before={ctx?.positionName ?? '----'}
-                  after={afterPosition}
-                  changed={afterPosition !== (ctx?.positionName ?? '----')}
-                />
-                <CompareRow
-                  label="Đơn vị"
-                  before={ctx?.unitName ?? '----'}
-                  after={
-                    showsTargetPosition(form.decisionType)
-                      ? (targetPosition?.unit?.name ?? '----')
-                      : (ctx?.unitName ?? '----')
-                  }
-                  changed={showsTargetPosition(form.decisionType)}
-                />
+                {!salaryOnly && (
+                  <>
+                    <CompareRow
+                      label="Chức danh"
+                      before={ctx?.positionName ?? '----'}
+                      after={afterPosition}
+                      changed={afterPosition !== (ctx?.positionName ?? '----')}
+                    />
+                    <CompareRow
+                      label="Đơn vị"
+                      before={ctx?.unitName ?? '----'}
+                      after={
+                        showsTargetPosition(form.decisionType)
+                          ? (targetPosition?.unit?.name ?? '----')
+                          : (ctx?.unitName ?? '----')
+                      }
+                      changed={showsTargetPosition(form.decisionType)}
+                    />
+                  </>
+                )}
                 {seesSalary && (
                   <CompareRow
                     label="Lương cơ bản"

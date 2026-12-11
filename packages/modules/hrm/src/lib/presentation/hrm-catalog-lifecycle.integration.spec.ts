@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import type { Request } from 'express';
 import { HrmEmployeeController } from './hrm-employee.controller';
-import { HrmSalaryController } from './hrm-salary.controller';
 import type { HrmContextService } from '../infrastructure/hrm-context.service';
 import type { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service';
 import { submitHrmRequest } from '../infrastructure/hrm-submission';
@@ -98,17 +97,6 @@ integration('HRM catalog lifecycle PostgreSQL integration', () => {
     }
   }, 30_000);
 
-  const salary = (tenant = tenantId) =>
-    new HrmSalaryController(
-      {
-        getContext: async () => ({
-          pool,
-          tenantId: tenant,
-          principal: { userId },
-        }),
-      } as unknown as HrmContextService,
-      {} as HrmProcedureBridgeService,
-    );
   it('preserves JD authorities, rejects stale edits and protects an assigned position', async () => {
     const tree = randomUUID(),
       type = randomUUID(),
@@ -258,33 +246,6 @@ integration('HRM catalog lifecycle PostgreSQL integration', () => {
       before.updatedAt,
     );
   });
-  it('validates salary grade creation and reports duplicate codes as conflicts', async () => {
-    const s = salary();
-    await expect(
-      s.createGrade(req, { code: ' ', name: 'Invalid' }),
-    ).rejects.toMatchObject({ status: 400 });
-    await expect(
-      s.createGrade(req, {
-        code: 'BAD-STATUS',
-        name: 'Invalid',
-        status: 'OTHER',
-      } as any),
-    ).rejects.toMatchObject({ status: 400 });
-    const created = (
-      await s.createGrade(req, { code: 'UNIQUE', name: 'Unique grade' })
-    ).data;
-    await expect(
-      s.createGrade(req, { code: 'UNIQUE', name: 'Duplicate' }),
-    ).rejects.toMatchObject({ status: 409 });
-    expect(
-      (
-        await pool.query(
-          "SELECT count(*)::int AS count FROM hrm_schema.audit_log WHERE entity_id=$1 AND action='SALARY_GRADE_CREATED'",
-          [created.id],
-        )
-      ).rows[0].count,
-    ).toBe(1);
-  });
   it('rejects stale profile writes and preserves the winning edit', async () => {
     const before = (await controller.getMyProfile(req)).data;
     const first = await controller.updateEmployeeProfile(req, userId, {
@@ -357,33 +318,6 @@ integration('HRM catalog lifecycle PostgreSQL integration', () => {
       ).rows[0].detail.reason,
     ).toBe('End employment for lifecycle test');
   });
-  it('rejects concurrent grade edits and prevents a foreign tenant from attaching steps', async () => {
-    const s = salary();
-    const grade = (await s.createGrade(req, { code: 'G1', name: 'Grade one' }))
-      .data;
-    const results = await Promise.allSettled([
-      s.updateGrade(req, grade.id, {
-        name: 'Winner A',
-        expectedUpdatedAt: grade.updatedAt,
-      } as any),
-      s.updateGrade(req, grade.id, {
-        name: 'Winner B',
-        expectedUpdatedAt: grade.updatedAt,
-      } as any),
-    ]);
-    expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
-    expect(results.filter((x) => x.status === 'rejected')).toHaveLength(1);
-    await expect(
-      salary(randomUUID()).createGradeStep(req, grade.id, {
-        stepNo: 1,
-        minSalary: 1,
-        midSalary: 2,
-        maxSalary: 3,
-        baseSalary: 2,
-        effectiveFrom: '2026-01-01',
-      }),
-    ).rejects.toMatchObject({ status: 404 });
-  });
   it('blocks new HRM submissions after deactivation without disabling the ERP login', async () => {
     const create = jest.fn(async () => ({
       id: randomUUID(),
@@ -421,56 +355,5 @@ integration('HRM catalog lifecycle PostgreSQL integration', () => {
         (x) => x.employeeId === userId,
       ),
     ).toBe(false);
-  });
-  it('allows removal of unused catalog rows but protects referenced salary history', async () => {
-    const s = salary();
-    const grade = (
-      await s.createGrade(req, { code: 'G2', name: 'Historical grade' })
-    ).data;
-    const step = (
-      await s.createGradeStep(req, grade.id, {
-        stepNo: 1,
-        minSalary: 100,
-        midSalary: 200,
-        maxSalary: 300,
-        baseSalary: 200,
-        effectiveFrom: '2026-01-01',
-      })
-    ).data;
-    const changed = (
-      await (s as any).updateGradeStep(req, grade.id, step.id, {
-        baseSalary: 250,
-        expectedUpdatedAt: step.updatedAt,
-      })
-    ).data;
-    await expect(
-      (s as any).updateGradeStep(req, grade.id, step.id, {
-        baseSalary: 260,
-        expectedUpdatedAt: step.updatedAt,
-      }),
-    ).rejects.toMatchObject({ status: 409 });
-    await pool.query(
-      "INSERT INTO hrm_schema.employee_salary_profiles (tenant_id,employee_id,salary_grade_id,salary_step_id,effective_from) VALUES ($1,$2,$3,$4,'2026-01-01')",
-      [tenantId, userId, grade.id, step.id],
-    );
-    await expect(
-      (s as any).deleteGradeStep(req, grade.id, step.id, {
-        expectedUpdatedAt: changed.updatedAt,
-      }),
-    ).rejects.toMatchObject({ status: 409 });
-    await expect(
-      (s as any).deleteGrade(req, grade.id, {
-        expectedUpdatedAt: grade.updatedAt,
-      }),
-    ).rejects.toMatchObject({ status: 409 });
-    const unused = (
-      await s.createGrade(req, { code: 'UNUSED', name: 'Unused' })
-    ).data;
-    await (s as any).deleteGrade(req, unused.id, {
-      expectedUpdatedAt: unused.updatedAt,
-    });
-    expect((await s.listGrades(req)).data.some((x) => x.id === unused.id)).toBe(
-      false,
-    );
   });
 });

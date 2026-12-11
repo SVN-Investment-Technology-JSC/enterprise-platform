@@ -90,7 +90,6 @@ const position = {
   positionCode: 'KS',
   positionName: 'Kỹ sư',
   unit: { id: 'u1', name: 'Sản xuất' },
-  salaryGrade: null,
   jdStatus: 'NOT_CONFIGURED',
   responsibilities: [],
   requirements: [],

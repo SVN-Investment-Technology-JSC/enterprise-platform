@@ -1,5 +1,3 @@
-import type { HrmSalaryType } from './contracts-hrm.js';
-
 /**
  * Mức lương theo thời gian (hồ sơ lương `employee_salary_profiles`). Mức "đang hiệu lực" luôn tính theo NGÀY: hồ sơ chưa huỷ
  * có `effectiveFrom <= hôm nay` và (`effectiveTo` trống hoặc `>= hôm nay`), không phải bản ghi ACTIVE mới nhất (bản ghi ACTIVE
@@ -9,13 +7,9 @@ import type { HrmSalaryType } from './contracts-hrm.js';
 /** Một mức lương trong lịch sử, dạng nhân viên được xem (không có trường nội bộ). */
 export interface HrmSalaryEntry {
   readonly baseSalary: number;
-  readonly salaryType: HrmSalaryType;
   readonly currency: string;
   readonly effectiveFrom: string;
   readonly effectiveTo: string | null;
-  /** Tên ngạch và số bậc (nếu hồ sơ có gán). */
-  readonly gradeName: string | null;
-  readonly stepNo: number | null;
   /** Căn cứ thay đổi do bộ phận lương ghi. */
   readonly changeReason: string | null;
 }
@@ -36,7 +30,6 @@ export interface HrmSalaryOverviewAmount {
   /** Mã hồ sơ lương (để mở lịch sử, không hiển thị). */
   readonly profileId: string;
   readonly baseSalary: number;
-  readonly salaryType: HrmSalaryType;
   readonly currency: string;
   readonly effectiveFrom: string;
   readonly effectiveTo: string | null;

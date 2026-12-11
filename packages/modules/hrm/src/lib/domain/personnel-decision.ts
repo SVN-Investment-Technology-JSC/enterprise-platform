@@ -13,6 +13,7 @@ export const DECISION_TYPES = [
   'CONCURRENT',
   'DISMISS',
   'REVOKE',
+  'SALARY_ADJUST',
 ] as const;
 /**
  * Loại `CHANGE_MANAGER` không còn được tạo mới; chỉ còn trong dữ liệu cũ (bảng vẫn cho phép giá trị này)
@@ -34,6 +35,11 @@ const ASSIGNING_TYPES: readonly DecisionType[] = [
 /** Loại chỉ ghi nhận lịch sử, không áp dụng sang Core: bãi nhiệm một chức danh kiêm nhiệm. */
 export function isRecordOnlyType(type: DecisionType): boolean {
   return type === 'REVOKE';
+}
+
+/** Điều chỉnh lương: chỉ đổi mức lương, không đụng chức danh. */
+export function isSalaryOnlyType(type: DecisionType): boolean {
+  return type === 'SALARY_ADJUST';
 }
 
 /** Loại cần chọn một chức danh làm đối tượng (giao mới hoặc bãi nhiệm). */
@@ -60,9 +66,6 @@ export interface DecisionShape {
   readonly employeeId: string;
   readonly toPositionNodeId?: string | null;
   readonly salaryChanged: boolean;
-  readonly toSalaryGradeId?: string | null;
-  readonly toSalaryStepId?: string | null;
-  readonly toSalaryType?: 'GROSS' | 'NET' | null;
   readonly toBaseSalary?: number | null;
   /** Ngày bắt đầu hiệu lực (YYYY-MM-DD); các mốc khác so với ngày này. */
   readonly effectiveDate?: string;
@@ -80,19 +83,12 @@ export function decisionShapeErrors(input: DecisionShape): string[] {
     errors.push(isRecordOnlyType(type) ? 'Cần chọn chức danh kiêm nhiệm bị bãi nhiệm.' : 'Cần chọn chức danh được bổ nhiệm.');
   if (!takesPositionTarget(type) && input.toPositionNodeId)
     errors.push('Loại quyết định này không đổi chức danh.');
+  if (isSalaryOnlyType(type) && !input.salaryChanged) errors.push('Cần nhập mức lương mới.');
   if (input.salaryChanged) {
     const salary = input.toBaseSalary;
     if (salary === null || salary === undefined || !Number.isFinite(salary) || salary < 0 || salary > 1e12)
       errors.push('Mức lương mới không hợp lệ.');
-    if (input.toSalaryType !== 'GROSS' && input.toSalaryType !== 'NET')
-      errors.push('Cần chọn loại lương (GROSS hoặc NET).');
-    if (input.toSalaryStepId && !input.toSalaryGradeId)
-      errors.push('Chọn bậc lương thì phải chọn ngạch lương.');
-  } else if (
-    input.toSalaryGradeId ||
-    input.toSalaryStepId ||
-    input.toBaseSalary !== null && input.toBaseSalary !== undefined
-  ) {
+  } else if (input.toBaseSalary !== null && input.toBaseSalary !== undefined) {
     errors.push('Cần bật "Thay đổi lương" để nhập thông tin lương mới.');
   }
   const start = input.effectiveDate;

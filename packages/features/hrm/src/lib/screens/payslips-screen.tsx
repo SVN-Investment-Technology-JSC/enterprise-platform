@@ -32,7 +32,6 @@ type Snapshot = {
   salaryProfiles?: {
     baseSalary: number;
     currency: string;
-    salaryType: string;
     effectiveFrom: string;
     effectiveTo: string | null;
   }[];
@@ -266,12 +265,12 @@ export default function PayslipsScreen() {
                 )}
               </div>
 
-              {/* Salary Grade Segments / Bậc lương áp dụng */}
+              {/* Mức lương áp dụng trong kỳ */}
               {Array.isArray(snapshot.salaryProfiles) && snapshot.salaryProfiles.length > 0 && (
                 <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
-                      Bậc lương & Mức đóng áp dụng trong kỳ ({snapshot.salaryProfiles.length} giai đoạn)
+                      Mức lương áp dụng trong kỳ ({snapshot.salaryProfiles.length} giai đoạn)
                     </span>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -282,7 +281,7 @@ export default function PayslipsScreen() {
                       >
                         <div>
                           <div className="font-semibold text-slate-900 font-mono">
-                            {Number(sp.baseSalary).toLocaleString('vi-VN')} {sp.currency} ({sp.salaryType})
+                            {Number(sp.baseSalary).toLocaleString('vi-VN')} {sp.currency}
                           </div>
                           <div className="text-[12px] text-slate-500 mt-0.5">
                             Hiệu lực: {formatDate(sp.effectiveFrom)} → {sp.effectiveTo ? formatDate(sp.effectiveTo) : 'Hiện tại'}

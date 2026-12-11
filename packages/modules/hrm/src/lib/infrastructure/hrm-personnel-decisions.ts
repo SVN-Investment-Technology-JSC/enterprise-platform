@@ -22,6 +22,7 @@ import {
   isAssigningType,
   isDecisionDue,
   isRecordOnlyType,
+  isSalaryOnlyType,
   needsCoreAction,
   nextDecisionNumber,
   replacesPrimaryPosition,
@@ -106,8 +107,6 @@ export function mapDecision(row: Row): HrmPersonnelDecision {
     fromUnitName: row.from_unit_name ?? null,
     fromManagerEmployeeId: row.from_manager_employee_id ?? null,
     fromManagerName: row.from_manager_name ?? null,
-    fromSalaryGradeId: row.from_salary_grade_id ?? null,
-    fromSalaryStepId: row.from_salary_step_id ?? null,
     fromBaseSalary: num(row.from_base_salary),
     toPositionNodeId: row.to_position_node_id ?? null,
     toPositionName: row.to_position_name ?? null,
@@ -119,9 +118,6 @@ export function mapDecision(row: Row): HrmPersonnelDecision {
     subordinateTargetEmployeeId: row.subordinate_target_employee_id ?? null,
     subordinateTargetName: row.subordinate_target_name ?? null,
     salaryChanged: row.salary_changed === true,
-    toSalaryGradeId: row.to_salary_grade_id ?? null,
-    toSalaryStepId: row.to_salary_step_id ?? null,
-    toSalaryType: row.to_salary_type ?? null,
     toBaseSalary: num(row.to_base_salary),
     attachmentId: row.attachment_id ?? null,
     replacesDecisionId: row.replaces_decision_id ?? null,
@@ -505,9 +501,9 @@ async function currentPosition(
 
 async function currentSalary(db: Queryable, tenantId: string, employeeId: string) {
   const result = await db.query(
-    `SELECT salary_grade_id, salary_step_id, salary_type, base_salary
+    `SELECT base_salary
        FROM hrm_schema.employee_salary_profiles
-      WHERE tenant_id = $1 AND employee_id = $2 AND status = 'ACTIVE'
+      WHERE tenant_id = $1 AND employee_id = $2 AND status <> 'CANCELLED'
         AND effective_from <= ${TODAY_SQL} AND (effective_to IS NULL OR effective_to >= ${TODAY_SQL})
       ORDER BY effective_from DESC LIMIT 1`,
     [tenantId, employeeId],
@@ -678,14 +674,7 @@ export async function loadAppointmentContext(
     positionName: position?.name ?? null,
     unitName: position?.unitName ?? null,
     manager,
-    salary: salary
-      ? {
-          salaryGradeId: salary.salary_grade_id ?? null,
-          salaryStepId: salary.salary_step_id ?? null,
-          salaryType: salary.salary_type,
-          baseSalary: Number(salary.base_salary),
-        }
-      : null,
+    salary: salary ? { baseSalary: Number(salary.base_salary) } : null,
     hasAccount: !!employee.user_id,
   };
 }
@@ -703,9 +692,6 @@ interface DecisionInput {
   toPositionNodeId: string | null;
   replacesDecisionId: string | null;
   salaryChanged: boolean;
-  toSalaryGradeId: string | null;
-  toSalaryStepId: string | null;
-  toSalaryType: 'GROSS' | 'NET' | null;
   toBaseSalary: number | null;
   attachmentId: string | null;
   issueDate: string | null;
@@ -761,9 +747,6 @@ function normalizeInput(
     decisionNo: rawNo ? requireText(rawNo, 'Số quyết định', 50) : null,
     toPositionNodeId: optionalUuid(pick('toPositionNodeId', null), 'Chức danh'),
     salaryChanged,
-    toSalaryGradeId: salaryChanged ? optionalUuid(pick('toSalaryGradeId', null), 'Ngạch lương') : null,
-    toSalaryStepId: salaryChanged ? optionalUuid(pick('toSalaryStepId', null), 'Bậc lương') : null,
-    toSalaryType: salaryChanged ? (pick('toSalaryType', null) as 'GROSS' | 'NET' | null) : null,
     toBaseSalary: salaryChanged && rawSalary !== null && rawSalary !== undefined ? Number(rawSalary) : null,
     attachmentId: optionalUuid(pick('attachmentId', null), 'Tệp đính kèm'),
     replacesDecisionId: optionalUuid(pick('replacesDecisionId', null), 'Kiêm nhiệm nối tiếp'),
@@ -826,20 +809,8 @@ async function prepareDecision(
       throw new BadRequestException('Nhân viên đang giữ chức danh này');
   }
 
-  if (input.toSalaryGradeId) {
-    const grade = await db.query(
-      `SELECT 1 FROM hrm_schema.salary_grades WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL AND status = 'ACTIVE'`,
-      [tenantId, input.toSalaryGradeId],
-    );
-    if (!grade.rowCount) throw new BadRequestException('Ngạch lương không thuộc tenant');
-  }
-  if (input.toSalaryStepId) {
-    const step = await db.query(
-      `SELECT 1 FROM hrm_schema.salary_grade_steps WHERE tenant_id = $1 AND id = $2 AND salary_grade_id = $3 AND deleted_at IS NULL AND status = 'ACTIVE'`,
-      [tenantId, input.toSalaryStepId, input.toSalaryGradeId],
-    );
-    if (!step.rowCount) throw new BadRequestException('Bậc lương không khớp ngạch');
-  }
+  if (record && isSalaryOnlyType(input.decisionType))
+    throw new BadRequestException('Quyết định điều chỉnh lương phải được duyệt để áp dụng vào mức lương.');
 
   const overview = await loadReportingOverview(db, tenantId, input.employeeId);
   const salary = await currentSalary(db, tenantId, input.employeeId);
@@ -906,20 +877,19 @@ export async function createDecision(
         `INSERT INTO hrm_schema.personnel_decisions (
            tenant_id, decision_no, decision_type, employee_id, effective_date, reason,
            from_position_node_id, from_position_name, from_unit_name, from_manager_employee_id,
-           from_salary_grade_id, from_salary_step_id, from_base_salary,
+           from_base_salary,
            to_position_node_id, to_position_name, to_unit_name,
-           salary_changed, to_salary_grade_id, to_salary_step_id, to_salary_type, to_base_salary,
+           salary_changed, to_base_salary,
            attachment_id, created_by, status, replaces_decision_id,
            issue_date, effective_to, salary_effective_date)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
          RETURNING id`,
         [
           tenantId, decisionNo, input.decisionType, input.employeeId, input.effectiveDate, input.reason,
           prepared.fromPositionNodeId, prepared.fromPositionName, prepared.fromUnitName, prepared.fromManagerEmployeeId,
-          prepared.fromSalary?.salary_grade_id ?? null, prepared.fromSalary?.salary_step_id ?? null,
           prepared.fromSalary?.base_salary ?? null,
           input.toPositionNodeId, prepared.toPositionName, prepared.toUnitName,
-          input.salaryChanged, input.toSalaryGradeId, input.toSalaryStepId, input.toSalaryType, input.toBaseSalary,
+          input.salaryChanged, input.toBaseSalary,
           input.attachmentId, actorId, record ? 'RECORDED' : 'DRAFT', input.replacesDecisionId,
           input.issueDate, input.effectiveTo, input.salaryEffectiveDate,
         ],
@@ -947,9 +917,6 @@ function inputFromRow(row: Row): DecisionInput {
     decisionNo: row.decision_no,
     toPositionNodeId: row.to_position_node_id ?? null,
     salaryChanged: row.salary_changed === true,
-    toSalaryGradeId: row.to_salary_grade_id ?? null,
-    toSalaryStepId: row.to_salary_step_id ?? null,
-    toSalaryType: row.to_salary_type ?? null,
     toBaseSalary: num(row.to_base_salary),
     attachmentId: row.attachment_id ?? null,
     replacesDecisionId: row.replaces_decision_id ?? null,
@@ -992,19 +959,18 @@ export async function updateDraft(
         `UPDATE hrm_schema.personnel_decisions SET
            effective_date=$3, reason=$4,
            from_position_node_id=$5, from_position_name=$6, from_unit_name=$7, from_manager_employee_id=$8,
-           from_salary_grade_id=$9, from_salary_step_id=$10, from_base_salary=$11,
-           to_position_node_id=$12, to_position_name=$13, to_unit_name=$14,
-           salary_changed=$15, to_salary_grade_id=$16, to_salary_step_id=$17, to_salary_type=$18, to_base_salary=$19,
-           attachment_id=$20, replaces_decision_id=$21,
-           issue_date=$22, effective_to=$23, salary_effective_date=$24, version=version+1, updated_at=now()
+           from_base_salary=$9,
+           to_position_node_id=$10, to_position_name=$11, to_unit_name=$12,
+           salary_changed=$13, to_base_salary=$14,
+           attachment_id=$15, replaces_decision_id=$16,
+           issue_date=$17, effective_to=$18, salary_effective_date=$19, version=version+1, updated_at=now()
          WHERE tenant_id=$1 AND id=$2`,
         [
           tenantId, id, input.effectiveDate, input.reason,
           prepared.fromPositionNodeId, prepared.fromPositionName, prepared.fromUnitName, prepared.fromManagerEmployeeId,
-          prepared.fromSalary?.salary_grade_id ?? null, prepared.fromSalary?.salary_step_id ?? null,
           prepared.fromSalary?.base_salary ?? null,
           input.toPositionNodeId, prepared.toPositionName, prepared.toUnitName,
-          input.salaryChanged, input.toSalaryGradeId, input.toSalaryStepId, input.toSalaryType, input.toBaseSalary,
+          input.salaryChanged, input.toBaseSalary,
           input.attachmentId, input.replacesDecisionId,
           input.issueDate, input.effectiveTo, input.salaryEffectiveDate,
         ],
@@ -1241,19 +1207,18 @@ async function applySalaryStep(db: PoolClient, tenantId: string, d: Row) {
   );
   await db.query(
     `INSERT INTO hrm_schema.employee_salary_profiles
-       (tenant_id, employee_id, salary_grade_id, salary_step_id, salary_type, base_salary,
-        currency, change_reason, effective_from, status, approved_by)
-     VALUES ($1,$2,$3,$4,$5,$6,'VND',$7,$8,'ACTIVE',$9)`,
+       (tenant_id, employee_id, salary_type, base_salary,
+        currency, change_reason, effective_from, status, approved_by, created_by, source_decision_id)
+     VALUES ($1,$2,'GROSS',$3,'VND',$4,$5,'ACTIVE',$6,$7,$8)`,
     [
       tenantId,
       employeeId,
-      d.to_salary_grade_id,
-      d.to_salary_step_id,
-      d.to_salary_type,
       d.to_base_salary,
       `Theo ${d.decision_no}: ${d.reason}`.slice(0, 2000),
       effective,
       d.approved_by,
+      d.created_by ?? null,
+      d.id,
     ],
   );
 }

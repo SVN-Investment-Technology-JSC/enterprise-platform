@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { CalendarClock, Wallet } from 'lucide-react';
 import type { HrmMySalary, HrmSalaryEntry } from '@enterprise-platform/contracts-hrm';
 import { salaryApi } from '../hrm-salary-api';
-import { SALARY_TYPE_LABELS, formatMoneyVnd } from '../hrm-salary-format';
+import { formatMoneyVnd } from '../hrm-salary-format';
 import { formatDateVn } from '../personnel-decision-rules';
 import { PageTitle } from '../ui/page-title';
 import { InfoNote } from '../ui/settings-kit';
@@ -31,13 +31,6 @@ const columns: SortableColumn<HrmSalaryEntry>[] = [
     align: 'right',
     sortValue: (e) => e.baseSalary,
     render: (e) => <span className="font-mono font-bold text-blue-700">{formatMoneyVnd(e.baseSalary)}</span>,
-  },
-  {
-    key: 'type',
-    label: 'Loại',
-    width: 130,
-    sortValue: (e) => SALARY_TYPE_LABELS[e.salaryType] ?? e.salaryType,
-    render: (e) => SALARY_TYPE_LABELS[e.salaryType] ?? e.salaryType,
   },
   {
     key: 'reason',
@@ -89,7 +82,7 @@ export default function MySalaryScreen() {
             <>
               <p className="mt-1 font-mono text-2xl font-bold text-blue-700">{formatMoneyVnd(current.baseSalary)}</p>
               <p className="mt-0.5 text-[13px] text-slate-600">
-                {SALARY_TYPE_LABELS[current.salaryType] ?? current.salaryType} · áp dụng từ {formatDateVn(current.effectiveFrom)}
+                Áp dụng từ {formatDateVn(current.effectiveFrom)}
               </p>
             </>
           ) : (

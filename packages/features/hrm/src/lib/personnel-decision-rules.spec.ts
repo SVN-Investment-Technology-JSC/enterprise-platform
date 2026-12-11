@@ -53,6 +53,19 @@ describe('personnel decision rules', () => {
     expect(validateDecisionForm({ ...changed, toBaseSalary: '20000000' }, { hasAccount: true })).toEqual([]);
   });
 
+  it('điều chỉnh lương: chỉ nhập mức mới, không cần chức danh, phải lập để duyệt', () => {
+    const adjust = { ...base, decisionType: 'SALARY_ADJUST' as const, salaryChanged: true, mode: 'APPLY' as const };
+    expect(DECISION_TYPES).toContain('SALARY_ADJUST');
+    expect(validateDecisionForm(adjust, { hasAccount: false })).toEqual(['Nhập lương cơ bản hợp lệ.']);
+    expect(validateDecisionForm({ ...adjust, toBaseSalary: '20000000' }, { hasAccount: false })).toEqual([]);
+    expect(validateDecisionForm({ ...adjust, toBaseSalary: '20000000', mode: 'RECORD' })).toEqual(['Điều chỉnh lương phải lập để duyệt và áp dụng.']);
+    expect(validateDecisionForm({ ...adjust, toBaseSalary: '20000000', salaryChanged: false })).toContain('Nhập mức lương mới.');
+    const payload = buildDecisionPayload({ ...adjust, toBaseSalary: '20000000' });
+    expect(payload).toMatchObject({ decisionType: 'SALARY_ADJUST', salaryChanged: true, toBaseSalary: 20_000_000, toPositionNodeId: null });
+    expect(payload).not.toHaveProperty('toSalaryType');
+    expect(applyStepLabels({ decisionType: 'SALARY_ADJUST', managerMode: 'KEEP', subordinateMode: 'KEEP' })).toEqual([['salary', 'Lương']]);
+  });
+
   it('salary payload carries only the amount: no grade or step keys', () => {
     const payload = buildDecisionPayload({ ...base, decisionType: 'DISMISS', salaryChanged: true, toBaseSalary: '20000000' });
     expect(payload.toBaseSalary).toBe(20_000_000);

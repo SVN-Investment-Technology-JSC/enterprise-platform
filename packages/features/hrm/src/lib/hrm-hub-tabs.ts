@@ -26,6 +26,7 @@ export const HRM_HUBS = {
   '/employees': [
     { id: 'employees', label: 'Nhân viên', permissions: ['hrm.employee.read'] },
     { id: 'decisions', label: 'Quyết định nhân sự', permissions: ['hrm.appointment.read', 'hrm.appointment.read.unit'] },
+    { id: 'salaries', label: 'Mức lương', permissions: ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage'] },
   ],
   '/leave': [
     { id: 'balances', label: 'Quỹ phép năm', permissions: ['hrm.leave.read'] },
@@ -45,8 +46,7 @@ export const HRM_HUBS = {
     { id: 'timesheet', label: 'Bảng chấm công', permissions: ['hrm.report.view'] },
   ],
   /**
-   * Tiền lương: mọi thứ về lương ở một chỗ. Bảng lương (kỳ, tính, chốt, phát hành, chi trả), mức lương từng nhân viên theo thời
-   * gian, tạm ứng và phần thiết lập một lần (công tác phí, hệ số tăng ca, tách nhiệm vụ, công thức nâng cao).
+   * Tiền lương: bảng lương (kỳ, tính, chốt, phát hành, chi trả), chính sách lương, tạm ứng và phần thiết lập một lần (công tác phí, hệ số tăng ca, tách nhiệm vụ, công thức nâng cao).
    */
   '/payroll': [
     {
@@ -65,7 +65,6 @@ export const HRM_HUBS = {
         'hrm.payroll.export',
       ],
     },
-    { id: 'salaries', label: 'Mức lương nhân viên', permissions: ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage'] },
     { id: 'policies', label: 'Chính sách lương', permissions: ['hrm.payroll.policy.read', 'hrm.payroll.policy.manage'] },
     { id: 'advances', label: 'Tạm ứng', permissions: ['hrm.advance.read', 'hrm.advance.disburse'] },
     { id: 'setup', label: 'Thiết lập', permissions: ['hrm.payroll.configure'] },

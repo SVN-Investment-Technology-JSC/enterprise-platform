@@ -15,6 +15,7 @@ export const DECISION_TYPE_LABELS: Record<HrmPersonnelDecisionType, string> = {
   DISMISS: 'Miễn nhiệm',
   REVOKE: 'Bãi nhiệm',
   CHANGE_MANAGER: 'Đổi quản lý trực tiếp',
+  SALARY_ADJUST: 'Điều chỉnh lương',
 };
 
 export const DECISION_STATUS_LABELS: Record<
@@ -48,9 +49,9 @@ export const DECISION_STATUS_TONES: Record<
  * với quyết định cũ còn mang chúng.
  */
 export function applyStepLabels(
-  d: Pick<HrmPersonnelDecision, 'managerMode' | 'subordinateMode'>,
+  d: Pick<HrmPersonnelDecision, 'managerMode' | 'subordinateMode'> & Partial<Pick<HrmPersonnelDecision, 'decisionType'>>,
 ): [string, string][] {
-  const steps: [string, string][] = [['core', 'Chức danh (Core)']];
+  const steps: [string, string][] = d.decisionType === 'SALARY_ADJUST' ? [] : [['core', 'Chức danh (Core)']];
   if (d.managerMode !== 'KEEP') steps.push(['manager', 'Quản lý trực tiếp (cũ)']);
   if (d.subordinateMode === 'REASSIGN') steps.push(['subordinates', 'Cấp dưới (cũ)']);
   steps.push(['salary', 'Lương']);
@@ -65,6 +66,7 @@ export const DECISION_TYPES: HrmPersonnelDecisionType[] = [
   'CONCURRENT',
   'DISMISS',
   'REVOKE',
+  'SALARY_ADJUST',
 ];
 export const DECISION_STATUSES = Object.keys(
   DECISION_STATUS_LABELS,
@@ -79,6 +81,11 @@ const POSITION_TYPES: readonly HrmPersonnelDecisionType[] = [
 /** Loại quyết định có đổi chức danh (cần chức danh mới và tài khoản liên kết). */
 export function isPositionChanging(type: HrmPersonnelDecisionType): boolean {
   return POSITION_TYPES.includes(type);
+}
+
+/** Điều chỉnh lương: chỉ đổi mức lương, luôn phải duyệt để áp dụng. */
+export function isSalaryOnly(type: HrmPersonnelDecisionType): boolean {
+  return type === 'SALARY_ADJUST';
 }
 
 /** Có chọn một chức danh làm đối tượng: giao chức danh mới hoặc bãi nhiệm chức danh kiêm nhiệm. */
@@ -100,7 +107,6 @@ export interface DecisionFormState {
   /** Kiêm nhiệm / Bãi nhiệm: kiêm nhiệm được nối tiếp (thay thế hoặc chấm dứt). */
   replacesDecisionId: string;
   salaryChanged: boolean;
-  toSalaryType: 'GROSS' | 'NET';
   toBaseSalary: string;
   /** Ngày áp dụng lương mới; trống = bằng hiệu lực từ. */
   salaryEffectiveDate: string;
@@ -120,7 +126,6 @@ export function emptyDecisionForm(employeeId = '', issueDate = ''): DecisionForm
     toPositionNodeId: '',
     replacesDecisionId: '',
     salaryChanged: false,
-    toSalaryType: 'GROSS',
     toBaseSalary: '',
     salaryEffectiveDate: '',
     mode: 'RECORD',
@@ -138,7 +143,6 @@ export function decisionToForm(d: HrmPersonnelDecision): DecisionFormState {
     toPositionNodeId: d.toPositionNodeId ?? '',
     replacesDecisionId: d.replacesDecisionId ?? '',
     salaryChanged: d.salaryChanged,
-    toSalaryType: d.toSalaryType ?? 'GROSS',
     toBaseSalary: d.toBaseSalary != null ? String(d.toBaseSalary) : '',
     salaryEffectiveDate: d.salaryEffectiveDate?.slice(0, 10) ?? '',
     mode: d.status === 'RECORDED' ? 'RECORD' : 'APPLY',
@@ -177,8 +181,10 @@ export function validateDecisionForm(
   }
   if (form.mode === 'APPLY' && form.decisionType === 'REVOKE')
     errors.push('Bãi nhiệm chỉ ghi nhận vào lịch sử công tác.');
+  if (isSalaryOnly(form.decisionType) && form.mode !== 'APPLY')
+    errors.push('Điều chỉnh lương phải lập để duyệt và áp dụng.');
+  if (isSalaryOnly(form.decisionType) && !form.salaryChanged) errors.push('Nhập mức lương mới.');
   if (form.salaryChanged) {
-    if (!form.toSalaryType) errors.push('Chọn loại lương.');
     const base = Number(form.toBaseSalary);
     if (!form.toBaseSalary || !Number.isFinite(base) || base <= 0)
       errors.push('Nhập lương cơ bản hợp lệ.');
@@ -213,7 +219,6 @@ export function buildDecisionPayload(
         : null,
     ...(withSalary && {
       salaryChanged: form.salaryChanged,
-      toSalaryType: form.salaryChanged ? form.toSalaryType : null,
       toBaseSalary: form.salaryChanged ? Number(form.toBaseSalary) : null,
       // Chỉ gửi khi khác hiệu lực từ; trống nghĩa là lương mới áp dụng cùng ngày hiệu lực.
       salaryEffectiveDate:
@@ -239,6 +244,7 @@ export function decisionTargetText(
   d: Pick<HrmPersonnelDecision, 'decisionType' | 'toPositionName' | 'toUnitName' | 'fromPositionName'>,
 ): string {
   if (d.decisionType === 'DISMISS') return `Miễn nhiệm: ${d.fromPositionName ?? '----'}`;
+  if (d.decisionType === 'SALARY_ADJUST') return 'Điều chỉnh lương';
   const position = d.toPositionName ?? '----';
   return d.toUnitName ? `${position} · ${d.toUnitName}` : position;
 }

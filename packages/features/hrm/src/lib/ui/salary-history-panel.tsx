@@ -4,7 +4,7 @@ import { Loader2, Plus, Undo2 } from 'lucide-react';
 import type { HrmEmployeeSalaryProfile } from '@enterprise-platform/contracts-hrm';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { currentSalaryProfile, latestSalaryProfile, localToday, salaryApi } from '../hrm-salary-api';
-import { SALARY_TYPE_LABELS, formatMoneyVnd } from '../hrm-salary-format';
+import { formatMoneyVnd } from '../hrm-salary-format';
 import { formatDateVn } from '../personnel-decision-rules';
 import { useHrmPermissions } from '../hrm-permissions';
 import { Button } from './button';
@@ -120,11 +120,16 @@ export function SalaryHistoryPanel({
       ),
     },
     {
-      key: 'type',
-      label: 'Loại',
-      width: 120,
-      sortValue: (r) => SALARY_TYPE_LABELS[r.salaryType] ?? r.salaryType,
-      render: (r) => SALARY_TYPE_LABELS[r.salaryType] ?? r.salaryType,
+      key: 'source',
+      label: 'Nguồn',
+      width: 150,
+      sortValue: (r) => r.sourceDecisionNo ?? '',
+      render: (r) => (
+        <span className="text-slate-700">
+          {r.sourceDecisionNo ? `Quyết định ${r.sourceDecisionNo}` : 'Điều chỉnh tay'}
+          {r.createdByName ? <span className="block text-[12px] text-slate-500">{r.createdByName}</span> : null}
+        </span>
+      ),
     },
     {
       key: 'reason',
@@ -194,7 +199,7 @@ export function SalaryHistoryPanel({
             <>
               <p className="mt-0.5 font-mono text-lg font-bold text-blue-700">{formatMoneyVnd(current.baseSalary)}</p>
               <p className="text-[12px] text-slate-600">
-                {SALARY_TYPE_LABELS[current.salaryType] ?? current.salaryType} · từ {formatDateVn(current.effectiveFrom)}
+                Từ {formatDateVn(current.effectiveFrom)}{current.sourceDecisionNo ? ` · QĐ ${current.sourceDecisionNo}` : ''}
               </p>
             </>
           ) : (

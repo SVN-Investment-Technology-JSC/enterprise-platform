@@ -630,16 +630,20 @@ export default function PersonnelDecisionsScreen() {
                       </tr>
                     </thead>
                     <tbody>
-                      <DetailRow
-                        label="Chức danh"
-                        before={detail.fromPositionName ?? '----'}
-                        after={detail.toPositionName ?? detail.fromPositionName ?? '----'}
-                      />
-                      <DetailRow
-                        label="Đơn vị"
-                        before={detail.fromUnitName ?? '----'}
-                        after={detail.toUnitName ?? detail.fromUnitName ?? '----'}
-                      />
+                      {detail.decisionType !== 'SALARY_ADJUST' && (
+                        <>
+                          <DetailRow
+                            label="Chức danh"
+                            before={detail.fromPositionName ?? '----'}
+                            after={detail.toPositionName ?? detail.fromPositionName ?? '----'}
+                          />
+                          <DetailRow
+                            label="Đơn vị"
+                            before={detail.fromUnitName ?? '----'}
+                            after={detail.toUnitName ?? detail.fromUnitName ?? '----'}
+                          />
+                        </>
+                      )}
                       {detail.managerMode !== 'KEEP' && (
                         <DetailRow
                           label="Quản lý (cũ)"
@@ -652,7 +656,7 @@ export default function PersonnelDecisionsScreen() {
                         before={formatMoney(detail.fromBaseSalary)}
                         after={
                           detail.salaryChanged && detail.toBaseSalary != null
-                            ? `${formatMoney(detail.toBaseSalary)} (${detail.toSalaryType ?? ''})${
+                            ? `${formatMoney(detail.toBaseSalary)}${
                                 detail.salaryEffectiveDate ? ` từ ${formatDateVn(detail.salaryEffectiveDate)}` : ''
                               }`
                             : detail.salaryChanged

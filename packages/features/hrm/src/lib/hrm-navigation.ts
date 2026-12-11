@@ -178,7 +178,7 @@ const LEGACY_PAYROLL_SETTINGS_SECTIONS: Record<string, PayrollSetupSectionId> = 
  * Tiền lương. Tab "Hồ sơ lương" sang Mức lương nhân viên, các tab cấu hình sang Thiết lập (mở đúng mục).
  */
 export function legacyPayrollSettingsPath(tab?: string | null): string {
-  if (tab === 'profiles') return '/payroll?view=salaries';
+  if (tab === 'profiles') return '/employees?view=salaries';
   const section = tab ? LEGACY_PAYROLL_SETTINGS_SECTIONS[tab] : undefined;
   return section ? `/payroll?view=setup&section=${section}` : '/payroll?view=setup';
 }

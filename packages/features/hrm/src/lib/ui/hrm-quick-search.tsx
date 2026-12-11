@@ -250,8 +250,8 @@ const PAGES: readonly PageItem[] = [
   {
     id: 'salaries',
     slot: 'sidebar.hrm.payroll',
-    label: 'Mức lương nhân viên',
-    href: '/payroll?view=salaries',
+    label: 'Mức lương',
+    href: '/employees?view=salaries',
     group: 'Trang',
     keywords: 'Đổi lương, tăng lương, lịch sử lương',
     icon: TrendingUp,

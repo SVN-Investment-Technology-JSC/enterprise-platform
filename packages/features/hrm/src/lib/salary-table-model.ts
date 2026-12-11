@@ -7,7 +7,6 @@ import type { SortValue } from './my-leave-model';
  * Thuần hàm, không phụ thuộc giao diện.
  */
 
-export const SALARY_TYPE_SHORT: Record<string, string> = { GROSS: 'Gross', NET: 'Net' };
 
 export const EMPLOYMENT_STATUS_LABELS: Record<string, string> = {
   PROBATION: 'Thử việc',
@@ -71,10 +70,6 @@ export const grid = (n: number | null | undefined): string => (n === null || n =
 export function buildGridColumns(columns: readonly HrmSalaryColumnDef[]): GridColumn[] {
   const dept: GridColumn = { id: 'dept', label: 'Phòng ban', group: 'Nhân viên', width: 140, sort: (r) => r.departmentName ?? '', text: (r) => r.departmentName ?? '' };
   const position: GridColumn = { id: 'position', label: 'Chức danh', group: 'Nhân viên', width: 140, sort: (r) => r.positionName ?? '', text: (r) => r.positionName ?? '' };
-  const type: GridColumn = {
-    id: 'type', label: 'Loại lương', group: 'Lương', width: 90,
-    sort: (r) => r.current?.salaryType ?? '', text: (r) => (r.current ? (SALARY_TYPE_SHORT[r.current.salaryType] ?? r.current.salaryType) : ''),
-  };
   const configured = columns
     .filter((c) => c.scope === 'EMPLOYEE')
     .map((c): GridColumn => {
@@ -92,7 +87,6 @@ export function buildGridColumns(columns: readonly HrmSalaryColumnDef[]): GridCo
     { id: 'name', label: 'Nhân viên', group: 'Nhân viên', width: 210, pinned: true, sticky: true, sort: (r) => r.fullName, text: (r) => r.fullName },
     dept,
     position,
-    type,
     ...configured,
     {
       id: 'from', label: 'Hiệu lực từ', group: 'Hiệu lực', width: 110,
@@ -127,12 +121,11 @@ export interface SalaryFilters {
   readonly search: string;
   readonly unitId: string;
   readonly position: string;
-  readonly salaryType: string;
   /** `ACTIVE` = đang làm việc (chưa nghỉ), `ALL`, hoặc một trạng thái. */
   readonly status: string;
 }
 
-export const DEFAULT_SALARY_FILTERS: SalaryFilters = { search: '', unitId: '', position: '', salaryType: '', status: 'ACTIVE' };
+export const DEFAULT_SALARY_FILTERS: SalaryFilters = { search: '', unitId: '', position: '', status: 'ACTIVE' };
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/đ/g, 'd');
 
@@ -142,7 +135,6 @@ export function filterSalaryRows(rows: readonly HrmSalaryTableRow[], f: SalaryFi
     if (q && !fold(r.fullName).includes(q) && !fold(r.employeeCode ?? '').includes(q)) return false;
     if (f.unitId && r.departmentId !== f.unitId) return false;
     if (f.position && (r.positionName ?? '') !== f.position) return false;
-    if (f.salaryType && (r.current?.salaryType ?? 'NONE') !== f.salaryType) return false;
     if (f.status === 'ACTIVE') return !['RESIGNED', 'TERMINATED'].includes(r.employmentStatus ?? '');
     if (f.status && f.status !== 'ALL') return r.employmentStatus === f.status;
     return true;

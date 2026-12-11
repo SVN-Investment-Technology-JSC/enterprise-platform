@@ -35,16 +35,11 @@ const row = {
   effective_date: '2026-12-01',
   reason: 'Hoàn thành tốt nhiệm vụ',
   from_position_name: 'Nhân viên',
-  from_salary_grade_id: 'g1',
-  from_salary_step_id: 's1',
   from_base_salary: '15000000',
   to_position_name: 'Trưởng nhóm',
   manager_mode: 'KEEP',
   subordinate_mode: 'KEEP',
   salary_changed: true,
-  to_salary_grade_id: 'g2',
-  to_salary_step_id: 's2',
-  to_salary_type: 'GROSS',
   to_base_salary: '22000000',
   version: 1,
   created_at: '2026-12-01T00:00:00Z',
@@ -52,16 +47,11 @@ const row = {
 };
 const full = decisions.mapDecision(row);
 const salary = {
-  fromSalaryGradeId: 'g1',
-  fromSalaryStepId: 's1',
   fromBaseSalary: 15_000_000,
-  toSalaryGradeId: 'g2',
-  toSalaryStepId: 's2',
-  toSalaryType: 'GROSS',
   toBaseSalary: 22_000_000,
 };
 const hidden = Object.fromEntries(Object.keys(salary).map((key) => [key, null]));
-const currentSalary = { salaryGradeId: 'g1', salaryStepId: 's1', salaryType: 'GROSS', baseSalary: 15_000_000 };
+const currentSalary = { baseSalary: 15_000_000 };
 
 function controllerFor(permissions: readonly string[]) {
   const context = { pool: {}, tenantId: 't', principal: { userId: 'u1', permissions } };
@@ -98,7 +88,7 @@ beforeEach(() => {
 describe('lương trong quyết định nhân sự chỉ trả cho người xem được lương', () => {
   const both = ['hrm.appointment.read', 'hrm.appointment.manage', 'hrm.appointment.approve'];
 
-  it.each(Object.entries(routes))('%s: người không có hrm.salary.read không nhận số lương, ngạch, bậc', async (_name, call) => {
+  it.each(Object.entries(routes))('%s: người không có hrm.salary.read không nhận số lương', async (_name, call) => {
     const { data } = await call(controllerFor(both));
     expect(data).toMatchObject({ ...hidden, decisionNo: 'QDNS-2026-0001', toPositionName: 'Trưởng nhóm', salaryChanged: true });
   });
@@ -122,7 +112,7 @@ describe('lương trong quyết định nhân sự chỉ trả cho người xem 
 });
 
 describe('sửa quyết định có phần lương', () => {
-  const body = { version: 1, reason: 'Bổ sung căn cứ', salaryChanged: false, toSalaryGradeId: null, toSalaryStepId: null, toSalaryType: null, toBaseSalary: null };
+  const body = { version: 1, reason: 'Bổ sung căn cứ', salaryChanged: false, toBaseSalary: null };
   const saved = () => jest.mocked(decisions.updateDraft).mock.calls[0][4];
 
   it('người không xem được lương sửa phần khác; phần lương đã lưu giữ nguyên', async () => {

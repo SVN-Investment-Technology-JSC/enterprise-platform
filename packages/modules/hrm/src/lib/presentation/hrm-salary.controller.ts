@@ -8,8 +8,6 @@ import {
   type DraftSubmission,
 } from '../infrastructure/hrm-request-drafts.js';
 import {
-  lockLifecycleRow,
-  updateLifecycleRow,
   lifecycleAudit,
   timestamp,
   assertLifecycleVersion,
@@ -19,21 +17,14 @@ import { submitHrmRequest } from '../infrastructure/hrm-submission.js';
 import type {
   CreateEmployeeSalaryProfileRequest,
   CreateSalaryAdvanceRequestPayload,
-  CreateSalaryGradeRequest,
-  CreateSalaryGradeStepRequest,
   DisburseSalaryAdvancePayload,
   HrmEmployeeSalaryProfile,
   HrmSalaryAdvanceDeduction,
   HrmSalaryAdvanceRequest,
-  HrmSalaryGrade,
-  HrmSalaryGradeStep,
-  UpdateSalaryGradeRequest,
-  UpdateSalaryGradeStepRequest,
 } from '@enterprise-platform/contracts-hrm';
 import {
   BadRequestException,
   ConflictException,
-  Delete,
   Body,
   Controller,
   Get,
@@ -69,370 +60,6 @@ export class HrmSalaryController {
   ) {}
 
   // --------------------------------------------------------------------------
-  // Salary Grades & Steps (P2_S3_HRM_API.md § 21)
-  // --------------------------------------------------------------------------
-
-  @Get('salary-grades')
-  async listGrades(@Req() req: Request) {
-    const { pool, tenantId } = await this.ctx.getContext(
-      req,
-      'hrm.salary.read',
-    );
-    const res = await pool.query(
-      `SELECT * FROM hrm_schema.salary_grades WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY code ASC`,
-      [tenantId],
-    );
-    return {
-      data: res.rows.map(this.mapGrade),
-      meta: {
-        total: res.rows.length,
-        requestId: req.headers['x-request-id'] as string,
-      },
-    };
-  }
-
-  @Post('salary-grades')
-  async createGrade(
-    @Req() req: Request,
-    @Body() body: CreateSalaryGradeRequest,
-  ) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(
-      req,
-      'hrm.salary.manage',
-    );
-    const code = requireText(body.code, 'Mã ngạch', 50);
-    const name = requireText(body.name, 'Tên ngạch', 255);
-    if (
-      body.status !== undefined &&
-      !['ACTIVE', 'INACTIVE'].includes(body.status)
-    )
-      throw new BadRequestException('Trạng thái ngạch không hợp lệ');
-    const row = await hrmTransaction(pool, async (db) => {
-      const res = await db.query(
-        `INSERT INTO hrm_schema.salary_grades (tenant_id, code, name, description, status)
-       VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, code) DO NOTHING RETURNING *`,
-        [
-          tenantId,
-          code,
-          name,
-          body.description || null,
-          body.status || 'ACTIVE',
-        ],
-      );
-      if (!res.rows[0])
-        throw new ConflictException(
-          'Mã ngạch đã tồn tại hoặc đã được lưu trong lịch sử. Chọn mã khác.',
-        );
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'SALARY_GRADE_CREATED',
-        res.rows[0].id,
-        { code },
-      );
-      return res.rows[0];
-    });
-    return {
-      data: this.mapGrade(row),
-      meta: { requestId: req.headers['x-request-id'] as string },
-    };
-  }
-
-  @Patch('salary-grades/:id')
-  async updateGrade(
-    @Req() req: Request,
-    @Param('id') id: string,
-    @Body() body: UpdateSalaryGradeRequest,
-  ) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(
-      req,
-      'hrm.salary.manage',
-    );
-    if (body.name !== undefined) requireText(body.name, 'name');
-    if (
-      body.status !== undefined &&
-      !['ACTIVE', 'INACTIVE'].includes(body.status)
-    )
-      throw new BadRequestException('Trạng thái ngạch không hợp lệ');
-    const row = await hrmTransaction(pool, async (db) => {
-      await lockLifecycleRow(
-        db,
-        'salary_grades',
-        tenantId,
-        id,
-        body.expectedUpdatedAt,
-      );
-      const result = await updateLifecycleRow(
-        db,
-        'salary_grades',
-        tenantId,
-        id,
-        { name: body.name, description: body.description, status: body.status },
-      );
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'SALARY_GRADE_UPDATED',
-        id,
-        body,
-      );
-      return result;
-    });
-    return { data: this.mapGrade(row) };
-  }
-
-  @Delete('salary-grades/:id')
-  async deleteGrade(
-    @Req() req: Request,
-    @Param('id') id: string,
-    @Body() body: { expectedUpdatedAt: string },
-  ) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(
-      req,
-      'hrm.salary.manage',
-    );
-    await hrmTransaction(pool, async (db) => {
-      await lockLifecycleRow(
-        db,
-        'salary_grades',
-        tenantId,
-        id,
-        body.expectedUpdatedAt,
-      );
-      const refs = await db.query(
-        'SELECT EXISTS(SELECT 1 FROM hrm_schema.salary_grade_steps WHERE tenant_id=$1 AND salary_grade_id=$2 AND deleted_at IS NULL) OR EXISTS(SELECT 1 FROM hrm_schema.employee_salary_profiles WHERE tenant_id=$1 AND salary_grade_id=$2) OR EXISTS(SELECT 1 FROM hrm_schema.position_profiles WHERE tenant_id=$1 AND salary_grade_id=$2) AS used',
-        [tenantId, id],
-      );
-      if (refs.rows[0].used)
-        throw new ConflictException(
-          'Ngạch đã có bậc hoặc được sử dụng. Chọn ngừng hoạt động để giữ lịch sử.',
-        );
-      await updateLifecycleRow(db, 'salary_grades', tenantId, id, {
-        deleted_at: new Date(),
-        status: 'INACTIVE',
-      });
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'SALARY_GRADE_DELETED',
-        id,
-        {},
-      );
-    });
-    return { data: { deleted: true } };
-  }
-
-  @Get('salary-grades/:gradeId/steps')
-  async listGradeSteps(@Req() req: Request, @Param('gradeId') gradeId: string) {
-    const { pool, tenantId } = await this.ctx.getContext(
-      req,
-      'hrm.salary.read',
-    );
-    const res = await pool.query(
-      `SELECT * FROM hrm_schema.salary_grade_steps WHERE tenant_id = $1 AND salary_grade_id = $2 AND deleted_at IS NULL ORDER BY step_no ASC`,
-      [tenantId, gradeId],
-    );
-    return {
-      data: res.rows.map(this.mapStep),
-      meta: {
-        total: res.rows.length,
-        requestId: req.headers['x-request-id'] as string,
-      },
-    };
-  }
-
-  @Post('salary-grades/:gradeId/steps')
-  async createGradeStep(
-    @Req() req: Request,
-    @Param('gradeId') gradeId: string,
-    @Body() body: CreateSalaryGradeStepRequest,
-  ) {
-    const { pool, tenantId } = await this.ctx.getContext(
-      req,
-      'hrm.salary.manage',
-    );
-    requireUuid(gradeId, 'gradeId');
-    this.validateStep(body);
-    const res = await hrmTransaction(pool, async (db) => {
-      const grade = await db.query(
-        "SELECT id FROM hrm_schema.salary_grades WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL AND status='ACTIVE' FOR SHARE",
-        [tenantId, gradeId],
-      );
-      if (!grade.rowCount)
-        throw new NotFoundException(
-          'Ngạch không tồn tại hoặc đã ngừng hoạt động',
-        );
-      return db.query(
-        `INSERT INTO hrm_schema.salary_grade_steps (
-        tenant_id, salary_grade_id, step_no, min_salary, mid_salary, max_salary, base_salary, effective_from, effective_to
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      RETURNING *`,
-        [
-          tenantId,
-          gradeId,
-          body.stepNo,
-          body.minSalary,
-          body.midSalary,
-          body.maxSalary,
-          body.baseSalary,
-          body.effectiveFrom,
-          body.effectiveTo || null,
-        ],
-      );
-    });
-    return {
-      data: this.mapStep(res.rows[0]),
-      meta: { requestId: req.headers['x-request-id'] as string },
-    };
-  }
-
-  @Patch('salary-grades/:gradeId/steps/:id')
-  async updateGradeStep(
-    @Req() req: Request,
-    @Param('gradeId') gradeId: string,
-    @Param('id') id: string,
-    @Body() body: UpdateSalaryGradeStepRequest,
-  ) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(
-      req,
-      'hrm.salary.manage',
-    );
-    requireUuid(gradeId, 'gradeId');
-    const row = await hrmTransaction(pool, async (db) => {
-      const before = await lockLifecycleRow(
-        db,
-        'salary_grade_steps',
-        tenantId,
-        id,
-        body.expectedUpdatedAt,
-      );
-      if (before.salary_grade_id !== gradeId)
-        throw new NotFoundException('Bậc không thuộc ngạch đã chọn');
-      const used = await db.query(
-        'SELECT 1 FROM hrm_schema.employee_salary_profiles WHERE tenant_id=$1 AND salary_step_id=$2 LIMIT 1',
-        [tenantId, id],
-      );
-      if (
-        used.rowCount &&
-        Object.keys(body).some(
-          (k) => k !== 'expectedUpdatedAt' && k !== 'status',
-        )
-      )
-        throw new ConflictException(
-          'Bậc đã sử dụng; tạo bậc mới để giữ lịch sử lương',
-        );
-      if (
-        body.status !== undefined &&
-        !['ACTIVE', 'INACTIVE'].includes(body.status)
-      )
-        throw new BadRequestException('Trạng thái bậc không hợp lệ');
-      this.validateStep({ ...this.mapStep(before), ...body });
-      const updated = await updateLifecycleRow(
-        db,
-        'salary_grade_steps',
-        tenantId,
-        id,
-        {
-          min_salary: body.minSalary,
-          mid_salary: body.midSalary,
-          max_salary: body.maxSalary,
-          base_salary: body.baseSalary,
-          effective_from: body.effectiveFrom,
-          effective_to: body.effectiveTo,
-          status: body.status,
-        },
-      );
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'SALARY_STEP_UPDATED',
-        id,
-        body,
-      );
-      return updated;
-    });
-    return { data: this.mapStep(row) };
-  }
-
-  @Delete('salary-grades/:gradeId/steps/:id')
-  async deleteGradeStep(
-    @Req() req: Request,
-    @Param('gradeId') gradeId: string,
-    @Param('id') id: string,
-    @Body() body: { expectedUpdatedAt: string },
-  ) {
-    const { pool, tenantId, principal } = await this.ctx.getContext(
-      req,
-      'hrm.salary.manage',
-    );
-    requireUuid(gradeId, 'gradeId');
-    await hrmTransaction(pool, async (db) => {
-      const before = await lockLifecycleRow(
-        db,
-        'salary_grade_steps',
-        tenantId,
-        id,
-        body.expectedUpdatedAt,
-      );
-      if (before.salary_grade_id !== gradeId)
-        throw new NotFoundException('Bậc không thuộc ngạch đã chọn');
-      const used = await db.query(
-        'SELECT 1 FROM hrm_schema.employee_salary_profiles WHERE tenant_id=$1 AND salary_step_id=$2 LIMIT 1',
-        [tenantId, id],
-      );
-      if (used.rowCount)
-        throw new ConflictException(
-          'Bậc đã sử dụng. Chọn ngừng hoạt động để giữ lịch sử.',
-        );
-      await updateLifecycleRow(db, 'salary_grade_steps', tenantId, id, {
-        deleted_at: new Date(),
-        status: 'INACTIVE',
-      });
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'SALARY_STEP_DELETED',
-        id,
-        {},
-      );
-    });
-    return { data: { deleted: true } };
-  }
-
-  private validateStep(body: CreateSalaryGradeStepRequest) {
-    if (!Number.isInteger(body.stepNo) || body.stepNo < 1)
-      throw new BadRequestException('Số bậc phải là số nguyên dương');
-    for (const value of [
-      body.minSalary,
-      body.midSalary,
-      body.maxSalary,
-      body.baseSalary,
-    ])
-      if (!Number.isFinite(value) || value < 0)
-        throw new BadRequestException('Mức lương phải là số không âm');
-    if (
-      body.minSalary > body.midSalary ||
-      body.midSalary > body.maxSalary ||
-      body.baseSalary < body.minSalary ||
-      body.baseSalary > body.maxSalary
-    )
-      throw new BadRequestException(
-        'Cần min ≤ mid ≤ max và lương cơ bản trong khoảng min–max',
-      );
-    requireDate(body.effectiveFrom, 'effectiveFrom');
-    if (
-      body.effectiveTo != null &&
-      requireDate(body.effectiveTo, 'effectiveTo') < body.effectiveFrom
-    )
-      throw new BadRequestException('Ngày kết thúc phải từ ngày bắt đầu');
-  }
-
-  // --------------------------------------------------------------------------
   // Employee Salary Profiles (P2_S3_HRM_API.md § 22)
   // --------------------------------------------------------------------------
 
@@ -446,10 +73,15 @@ export class HrmSalaryController {
       req,
       employeeId,
     );
+    // Kèm số quyết định nguồn và tên người nhập để lịch sử lương đọc ngay được.
     const res = await pool.query(
-      `SELECT * FROM hrm_schema.employee_salary_profiles
-       WHERE tenant_id = $1 AND employee_id = $2
-       ORDER BY effective_from DESC`,
+      `SELECT p.*, d.decision_no AS source_decision_no,
+              (SELECT e.full_name FROM core_schema.employees e
+                WHERE e.tenant_id = p.tenant_id AND e.user_id = p.created_by AND e.deleted_at IS NULL LIMIT 1) AS created_by_name
+         FROM hrm_schema.employee_salary_profiles p
+         LEFT JOIN hrm_schema.personnel_decisions d ON d.id = p.source_decision_id AND d.tenant_id = p.tenant_id
+        WHERE p.tenant_id = $1 AND p.employee_id = $2
+        ORDER BY p.effective_from DESC, p.created_at DESC`,
       [tenantId, employeeId],
     );
     return {
@@ -539,38 +171,19 @@ export class HrmSalaryController {
         throw new BadRequestException(
           'Ngày hiệu lực phải sau hồ sơ lương đã lưu',
         );
-      if (body.salaryGradeId) {
-        const grade = await db.query(
-          `SELECT id FROM hrm_schema.salary_grades WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL AND status='ACTIVE' FOR SHARE`,
-          [tenantId, body.salaryGradeId],
-        );
-        if (!grade.rowCount)
-          throw new BadRequestException('Ngạch lương không thuộc tenant');
-      }
-      if (body.salaryStepId) {
-        const step = await db.query(
-          `SELECT id FROM hrm_schema.salary_grade_steps WHERE tenant_id=$1 AND id=$2 AND salary_grade_id=$3 AND deleted_at IS NULL AND status='ACTIVE' FOR SHARE`,
-          [tenantId, body.salaryStepId, body.salaryGradeId],
-        );
-        if (!step.rowCount)
-          throw new BadRequestException('Bậc lương không khớp ngạch');
-      }
       const superseded = await db.query(
         `UPDATE hrm_schema.employee_salary_profiles SET status='SUPERSEDED',effective_to=$3::date-1,updated_at=now() WHERE tenant_id=$1 AND employee_id=$2 AND (effective_to IS NULL OR effective_to>=$3::date) AND status='ACTIVE' RETURNING id`,
         [tenantId, employeeId, body.effectiveFrom],
       );
       const inserted = await db.query(
         `INSERT INTO hrm_schema.employee_salary_profiles (
-        tenant_id, employee_id, salary_grade_id, salary_step_id, salary_type, base_salary,
+        tenant_id, employee_id, salary_type, base_salary,
         currency, change_reason, effective_from, effective_to, status, created_by
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ACTIVE', $11)
+      ) VALUES ($1, $2, 'GROSS', $3, $4, $5, $6, $7, 'ACTIVE', $8)
       RETURNING *`,
         [
           tenantId,
           employeeId,
-          body.salaryGradeId || null,
-          body.salaryStepId || null,
-          body.salaryType || 'NET',
           body.baseSalary,
           body.currency || 'VND',
           body.changeReason || null,
@@ -590,9 +203,6 @@ export class HrmSalaryController {
           employeeId,
           after: {
             base_salary: Number(created.base_salary),
-            salary_type: created.salary_type,
-            salary_grade_id: created.salary_grade_id ?? null,
-            salary_step_id: created.salary_step_id ?? null,
             effective_from: isoDate(created.effective_from),
             effective_to: created.effective_to ? isoDate(created.effective_to) : null,
             change_reason: created.change_reason ?? null,
@@ -1049,37 +659,6 @@ export class HrmSalaryController {
     };
   }
 
-  private mapGrade(row: Record<string, unknown>): HrmSalaryGrade {
-    return {
-      id: row.id as string,
-      tenantId: row.tenant_id as string,
-      code: row.code as string,
-      name: row.name as string,
-      description: row.description as string | null,
-      status: row.status as any,
-      createdAt: String(row.created_at),
-      updatedAt: timestamp(row.updated_at),
-    };
-  }
-
-  private mapStep(row: Record<string, unknown>): HrmSalaryGradeStep {
-    return {
-      id: row.id as string,
-      tenantId: row.tenant_id as string,
-      salaryGradeId: row.salary_grade_id as string,
-      status: (row.status as 'ACTIVE' | 'INACTIVE') || 'ACTIVE',
-      stepNo: Number(row.step_no),
-      minSalary: Number(row.min_salary),
-      midSalary: Number(row.mid_salary),
-      maxSalary: Number(row.max_salary),
-      baseSalary: Number(row.base_salary),
-      effectiveFrom: isoDate(row.effective_from),
-      effectiveTo: row.effective_to ? isoDate(row.effective_to) : null,
-      createdAt: String(row.created_at),
-      updatedAt: timestamp(row.updated_at),
-    };
-  }
-
   /**
    * Ai được đọc hồ sơ lương của một nhân viên: chính mình (`hrm.self.read`, như trước), người có `hrm.salary.read`, hoặc người có
    * `hrm.salary.read.unit` với nhân viên thuộc cấp. `internal`: được thấy người tạo, thông tin huỷ (không áp cho tự xem).
@@ -1120,9 +699,6 @@ export class HrmSalaryController {
       id: row.id as string,
       tenantId: row.tenant_id as string,
       employeeId: row.employee_id as string,
-      salaryGradeId: row.salary_grade_id as string | null,
-      salaryStepId: row.salary_step_id as string | null,
-      salaryType: row.salary_type as any,
       baseSalary: Number(row.base_salary),
       currency: String(row.currency || 'VND'),
       changeReason: row.change_reason as string | null,
@@ -1140,6 +716,8 @@ export class HrmSalaryController {
       cancelledAt: row.cancelled_at ? timestamp(row.cancelled_at) : null,
       cancelReason: (row.cancel_reason as string | null) ?? null,
       sourceDecisionId: (row.source_decision_id as string | null) ?? null,
+      sourceDecisionNo: (row.source_decision_no as string | null) ?? null,
+      createdByName: (row.created_by_name as string | null) ?? null,
     };
   }
 

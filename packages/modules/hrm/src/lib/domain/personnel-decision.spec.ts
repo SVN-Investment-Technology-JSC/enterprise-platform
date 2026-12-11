@@ -53,34 +53,23 @@ describe('personnel-decision: decisionShapeErrors', () => {
     ).toContain('Loại quyết định này không đổi chức danh.');
   });
 
-  it('thay đổi lương cần mức lương và loại lương hợp lệ', () => {
+  it('thay đổi lương cần mức lương hợp lệ', () => {
     const salary: DecisionShape = { ...base, salaryChanged: true };
-    expect(decisionShapeErrors(salary)).toEqual([
-      'Mức lương mới không hợp lệ.',
-      'Cần chọn loại lương (GROSS hoặc NET).',
-    ]);
-    expect(
-      decisionShapeErrors({ ...salary, toBaseSalary: 25_000_000, toSalaryType: 'GROSS' }),
-    ).toEqual([]);
-    expect(
-      decisionShapeErrors({
-        ...salary,
-        toBaseSalary: -1,
-        toSalaryType: 'NET',
-      })[0],
-    ).toBe('Mức lương mới không hợp lệ.');
+    expect(decisionShapeErrors(salary)).toEqual(['Mức lương mới không hợp lệ.']);
+    expect(decisionShapeErrors({ ...salary, toBaseSalary: 25_000_000 })).toEqual([]);
+    expect(decisionShapeErrors({ ...salary, toBaseSalary: -1 })[0]).toBe('Mức lương mới không hợp lệ.');
   });
 
-  it('bậc lương phải đi kèm ngạch; không nhập lương khi chưa bật thay đổi lương', () => {
-    expect(
-      decisionShapeErrors({
-        ...base,
-        salaryChanged: true,
-        toBaseSalary: 1,
-        toSalaryType: 'NET',
-        toSalaryStepId: 'step',
-      }),
-    ).toContain('Chọn bậc lương thì phải chọn ngạch lương.');
+  it('điều chỉnh lương: không đổi chức danh, bắt buộc có mức lương mới', () => {
+    const adjust: DecisionShape = { ...base, decisionType: 'SALARY_ADJUST', toPositionNodeId: null, salaryChanged: false };
+    expect(decisionShapeErrors(adjust)).toContain('Cần nhập mức lương mới.');
+    expect(decisionShapeErrors({ ...adjust, salaryChanged: true, toBaseSalary: 20_000_000 })).toEqual([]);
+    expect(decisionShapeErrors({ ...adjust, salaryChanged: true, toBaseSalary: 20_000_000, toPositionNodeId: 'node' })).toContain(
+      'Loại quyết định này không đổi chức danh.',
+    );
+  });
+
+  it('không nhập lương khi chưa bật thay đổi lương', () => {
     expect(decisionShapeErrors({ ...base, toBaseSalary: 5 })).toContain(
       'Cần bật "Thay đổi lương" để nhập thông tin lương mới.',
     );
