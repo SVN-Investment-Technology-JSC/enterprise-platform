@@ -6,12 +6,15 @@ import type { HrmPostApprovalEditPreview } from '@enterprise-platform/contracts-
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { hrmFetch } from '../hrm-api';
 import { CORRECTION_DEFAULT_TIME } from '../hrm-correction-sessions';
+import { OT_NEXT_DAY_REST_LABELS } from '../ot-request-view';
 import {
   initialRevisionForm,
   notRevisableNote,
   revisionKindOf,
   revisionPayload,
   type RevisionForm,
+  type RevisionNextDayRest,
+  type RevisionRangeForm,
 } from '../request-revision-model';
 import { formatMoneyInput, parseMoneyInput, postApprovalKindOf } from '../post-approval-edit-model';
 import { Button } from './button';
@@ -29,6 +32,12 @@ import { Input } from './input';
 import { useRequestReasonCatalog } from './request-reason-fields';
 
 type Option = { value: string; label: string };
+
+/** Lựa chọn "Ngày hôm sau" của đơn làm thêm giờ, cùng nhãn với màn duyệt và form tạo đơn. */
+const OT_NEXT_DAY_REST_OPTIONS: Option[] = (['NONE', 'HALF', 'FULL'] as const).map((value) => ({
+  value,
+  label: OT_NEXT_DAY_REST_LABELS[value],
+}));
 
 export interface RequestRevisionDialogProps {
   open: boolean;
@@ -150,6 +159,14 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
 
   const patch = (next: Partial<RevisionForm>) =>
     setForm((current) => (current ? { ...current, ...next } : current));
+
+  /** Đơn làm thêm nhiều khoảng: sửa riêng một khoảng. */
+  const patchRange = (id: string, next: Partial<RevisionRangeForm>) =>
+    setForm((current) =>
+      current
+        ? { ...current, ranges: current.ranges.map((range) => (range.id === id ? { ...range, ...next } : range)) }
+        : current,
+    );
 
   /** Nội dung đã đổi (chỉ các trường khác ban đầu); ném lỗi tiếng Việt khi nhập chưa hợp lệ. */
   const buildFields = (): Record<string, unknown> => {
@@ -339,7 +356,52 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
                 </div>
               ) : null}
 
-              {kind === 'ot' || kind === 'business_trip' || kind === 'leave' ? (
+              {kind === 'ot' && form.ranges.length ? (
+                <div className="space-y-2" data-testid="revision-ot-ranges">
+                  <Label>Các khoảng làm thêm ({form.ranges.length} khoảng)</Label>
+                  {form.ranges.map((range, index) => (
+                    <div
+                      key={range.id}
+                      data-testid="revision-ot-range"
+                      className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-3"
+                    >
+                      <div>
+                        <Label>Khoảng {index + 1}: từ ngày giờ</Label>
+                        <DateTimeInput
+                          aria-label={`Khoảng ${index + 1}: từ ngày giờ`}
+                          value={range.fromAt}
+                          disabled={disabled}
+                          onChange={(v) => patchRange(range.id, { fromAt: v })}
+                        />
+                      </div>
+                      <div>
+                        <Label>Khoảng {index + 1}: đến ngày giờ</Label>
+                        <DateTimeInput
+                          aria-label={`Khoảng ${index + 1}: đến ngày giờ`}
+                          value={range.toAt}
+                          disabled={disabled}
+                          onChange={(v) => patchRange(range.id, { toAt: v })}
+                        />
+                      </div>
+                      <label className="block">
+                        <Label>Ngày hôm sau</Label>
+                        <SearchableSelect
+                          height={36}
+                          options={OT_NEXT_DAY_REST_OPTIONS}
+                          value={range.nextDayRest}
+                          onChange={(value) =>
+                            value && patchRange(range.id, { nextDayRest: value as RevisionNextDayRest })
+                          }
+                          clearable={false}
+                          searchInDropdown
+                          hideDropdownSearch
+                          disabled={disabled}
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              ) : kind === 'ot' || kind === 'business_trip' || kind === 'leave' ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <Label>Từ ngày giờ</Label>
@@ -359,6 +421,21 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
                       onChange={(v) => patch({ toAt: v })}
                     />
                   </div>
+                  {kind === 'ot' ? (
+                    <label className="block sm:col-span-2">
+                      <Label>Ngày hôm sau</Label>
+                      <SearchableSelect
+                        height={36}
+                        options={OT_NEXT_DAY_REST_OPTIONS}
+                        value={form.nextDayRest}
+                        onChange={(value) => value && patch({ nextDayRest: value as RevisionNextDayRest })}
+                        clearable={false}
+                        searchInDropdown
+                        hideDropdownSearch
+                        disabled={disabled}
+                      />
+                    </label>
+                  ) : null}
                 </div>
               ) : null}
 

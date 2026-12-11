@@ -63,11 +63,6 @@ export function OtRangesTable({ view }: { view: OtRequestView }) {
             </td>
             <td className="whitespace-normal break-words py-1.5 pr-2 tabular-nums text-slate-900">
               {g.fromTime} - {g.toTime}
-              {g.crossesMidnight ? (
-                <span className="block text-[11px] text-slate-500">
-                  (hôm sau)
-                </span>
-              ) : null}
             </td>
             <td className="whitespace-normal break-words py-1.5 pr-2 text-right tabular-nums text-slate-900">
               {g.hoursLabel}

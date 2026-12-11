@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, UnprocessableEntityException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import {
@@ -62,6 +62,8 @@ const REVISION_FIELDS = [
   'attachmentFileId',
   'requestedShiftId',
   'duration',
+  'nextDayRest',
+  'ranges',
 ] as const;
 
 /** Nội dung gửi lên có đổi trường nào của đơn không (gửi lại chỉ kèm ghi chú thì không). */
@@ -139,6 +141,22 @@ const text = (value: unknown): string => {
 
 const hhmm = (value: unknown): string => (value ? String(value).slice(0, 5) : '(trống)');
 
+/** Nhãn "Ngày hôm sau" của đơn làm thêm giờ; chưa khai báo (cột trống) tính như đi làm bình thường. */
+const NEXT_DAY_REST_LABEL: Readonly<Record<string, string>> = {
+  NONE: 'Làm việc bình thường',
+  HALF: 'Nghỉ nửa ngày',
+  FULL: 'Nghỉ cả ngày',
+};
+const nextDayRestText = (value: unknown): string => NEXT_DAY_REST_LABEL[String(value ?? 'NONE')] ?? NEXT_DAY_REST_LABEL.NONE;
+
+type NextDayRest = 'NONE' | 'HALF' | 'FULL';
+
+/** Giá trị "Ngày hôm sau" gửi lên khi sửa; sai thì từ chối cả lần sửa. */
+function parseNextDayRest(value: unknown): NextDayRest {
+  if (value === 'NONE' || value === 'HALF' || value === 'FULL') return value;
+  throw new BadRequestException('Ngày hôm sau chỉ nhận làm việc bình thường, nghỉ nửa ngày hoặc nghỉ cả ngày.');
+}
+
 /** Khoảng thời gian của đơn để ghi nhật ký: theo mốc giờ nếu có, không thì theo ngày (và giờ với đơn OT cũ). */
 function periodOf(kind: HrmRequestKind, row: Record<string, unknown>): string {
   if (row.from_at && row.to_at) return `${formatDateTimeVn(row.from_at)} - ${formatDateTimeVn(row.to_at)}`;
@@ -166,6 +184,7 @@ export function describeRequest(
       return [
         { field: 'period', label: 'Thời gian', value: periodOf(kind, row) },
         { field: 'plannedMinutes', label: 'Số phút', value: text(row.planned_minutes) },
+        { field: 'nextDayRest', label: 'Ngày hôm sau', value: nextDayRestText(row.next_day_rest) },
         { field: 'reasonName', label: 'Lý do', value: text(row.reason_name) },
         { field: 'description', label: 'Mô tả', value: text(row.reason) },
       ];
@@ -362,7 +381,10 @@ async function reviseOvertime(db: PoolClient, input: RevisionInput): Promise<Rec
     });
   const employeeId = String(row.employee_id);
   const window = newWindow(body);
-  const nextDayRest = (row.next_day_rest as OtCreateInput['nextDayRest']) ?? 'NONE';
+  const restChanged = has(body, 'nextDayRest');
+  const nextDayRest: NextDayRest = restChanged
+    ? parseNextDayRest(body.nextDayRest)
+    : ((row.next_day_rest as NextDayRest | null | undefined) ?? 'NONE');
   const otInput: OtCreateInput = window
     ? { employeeId, ...window, nextDayRest }
     : row.from_at
@@ -401,16 +423,108 @@ async function reviseOvertime(db: PoolClient, input: RevisionInput): Promise<Rec
     prepared.rule.policyId,
     reasonRate != null ? 'REASON' : 'POLICY',
   ];
+  // Cột next_day_rest chỉ đụng khi người sửa đổi "Ngày hôm sau" (tenant chưa có cột vẫn sửa được các trường khác).
+  if (restChanged) params.push(nextDayRest);
+  const restSql = restChanged ? `,next_day_rest=$${params.length}` : '';
   const set = `work_date=$3,start_time=$4,end_time=$5,planned_minutes=$6,ot_type=$7,ot_rate_multiplier=$8,reason=$9,reason_id=$10,
-    reason_name=$11,paid=$12,policy_version_id=$13,rate_source=$14,updated_at=now()`;
+    reason_name=$11,paid=$12,policy_version_id=$13,rate_source=$14${restSql},updated_at=now()`;
   return (
     prepared.fromAt
       ? await db.query(
-          `UPDATE hrm_schema.ot_requests SET ${set},from_at=$15,to_at=$16 WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+          `UPDATE hrm_schema.ot_requests SET ${set},from_at=$${params.length + 1},to_at=$${params.length + 2} WHERE tenant_id=$1 AND id=$2 RETURNING *`,
           [...params, prepared.fromAt, prepared.toAt],
         )
       : await db.query(`UPDATE hrm_schema.ot_requests SET ${set} WHERE tenant_id=$1 AND id=$2 RETURNING *`, params)
   ).rows[0];
+}
+
+/** Khoảng sửa của đơn nhiều khoảng: `id` là id dòng đơn của khoảng; trường không gửi giữ giá trị cũ. */
+interface RevisionRange {
+  readonly fromAt?: string;
+  readonly toAt?: string;
+  readonly nextDayRest?: NextDayRest;
+}
+
+/** Đọc `ranges` gửi lên (mỗi phần tử `{ id, fromAt?, toAt?, nextDayRest? }`); sai hình dạng thì từ chối cả lần sửa. */
+function parseRevisionRanges(value: unknown): Map<string, RevisionRange> {
+  if (!Array.isArray(value) || value.length === 0) throw new BadRequestException('Danh sách khoảng làm thêm cần sửa không hợp lệ.');
+  const out = new Map<string, RevisionRange>();
+  for (const [index, item] of value.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item))
+      throw new BadRequestException(`Khoảng làm thêm ${index + 1} không hợp lệ.`);
+    const r = item as Record<string, unknown>;
+    const id = requireUuid(r.id, `Khoảng làm thêm ${index + 1}`);
+    if (out.has(id)) throw new BadRequestException('Mỗi khoảng làm thêm chỉ được gửi một lần.');
+    const window = newWindow(r);
+    out.set(id, {
+      ...(window ?? {}),
+      ...(has(r, 'nextDayRest') ? { nextDayRest: parseNextDayRest(r.nextDayRest) } : {}),
+    });
+  }
+  return out;
+}
+
+/** Lỗi của một khoảng trong đơn nhiều khoảng: thêm "Khoảng n:" để người sửa biết khoảng nào sai. */
+function labelRangeError(error: unknown, label: string): unknown {
+  if (!(error instanceof HttpException)) return error;
+  const response = error.getResponse();
+  const raw = typeof response === 'string' ? response : ((response as { message?: unknown }).message ?? error.message);
+  const message = `${label}: ${Array.isArray(raw) ? raw.join('; ') : String(raw)}`;
+  return new HttpException(typeof response === 'string' ? message : { ...(response as object), message }, error.getStatus());
+}
+
+/** Nhãn của dòng thay đổi theo khoảng: chỉ các trường riêng của từng khoảng mới kèm "Khoảng n". */
+const PER_RANGE_FIELDS = new Set(['period', 'plannedMinutes', 'nextDayRest']);
+
+/**
+ * Sửa đơn làm thêm NHIỀU KHOẢNG đang chờ duyệt: các khoảng cùng nhóm được sửa trong CÙNG giao dịch của người gọi, nên một
+ * khoảng không hợp lệ thì không khoảng nào đổi. Thời gian và "Ngày hôm sau" gửi theo từng khoảng (`ranges`), lý do và mô tả
+ * dùng chung cho cả nhóm (như khi tạo đơn). Chưa cho thêm hay bớt khoảng; muốn vậy phải từ chối đơn để người nộp gửi lại.
+ */
+async function reviseOvertimeGroup(db: PoolClient, input: RevisionInput): Promise<RevisionResult> {
+  const { row, body, tenantId } = input;
+  if (has(body, 'fromAt') || has(body, 'toAt') || has(body, 'nextDayRest'))
+    throw new BadRequestException('Đơn làm thêm nhiều khoảng: gửi thời gian và ngày hôm sau theo từng khoảng trong "ranges".');
+  const members = (
+    await db.query(
+      `SELECT * FROM hrm_schema.ot_requests WHERE tenant_id=$1 AND group_id=$2 ORDER BY work_date, start_time, id FOR UPDATE`,
+      [tenantId, row.group_id],
+    )
+  ).rows as Record<string, unknown>[];
+  if (members.some((m) => !['PENDING', 'PEER_CONFIRMED'].includes(String(m.status))))
+    throw new ConflictException({
+      code: 'HRM_REQUEST_NOT_PENDING',
+      message: 'Có khoảng làm thêm của đơn đã kết thúc nên không sửa được.',
+    });
+  const ranges = has(body, 'ranges') ? parseRevisionRanges(body.ranges) : new Map<string, RevisionRange>();
+  for (const id of ranges.keys())
+    if (!members.some((m) => m.id === id)) throw new BadRequestException('Khoảng làm thêm không thuộc đơn này.');
+  const changes: RevisionChange[] = [];
+  let leader: Record<string, unknown> | undefined;
+  for (const [index, member] of members.entries()) {
+    const range = ranges.get(String(member.id));
+    const memberBody: Record<string, unknown> = {
+      ...(range?.fromAt && range.toAt ? { fromAt: range.fromAt, toAt: range.toAt } : {}),
+      ...(range?.nextDayRest ? { nextDayRest: range.nextDayRest } : {}),
+      ...(has(body, 'description') ? { description: body.description } : {}),
+      ...(has(body, 'reasonId') ? { reasonId: body.reasonId } : {}),
+    };
+    const before = describeRequest('ot', member);
+    let updated: Record<string, unknown>;
+    try {
+      updated = await reviseOvertime(db, { ...input, row: member, body: memberBody, allowGroupMember: true });
+      await assertSubmissionRules(db, tenantId, 'ot', member, updated, input.postApproval);
+    } catch (error) {
+      throw labelRangeError(error, `Khoảng làm thêm ${index + 1}`);
+    }
+    if (member.id === row.id) leader = updated;
+    for (const change of diffDescribed(before, describeRequest('ot', updated))) {
+      // Lý do và mô tả dùng chung cho cả nhóm: ghi một lần (ở khoảng đầu), không lặp theo từng khoảng.
+      if (index > 0 && !PER_RANGE_FIELDS.has(change.field)) continue;
+      changes.push(PER_RANGE_FIELDS.has(change.field) ? { ...change, label: `Khoảng ${index + 1} - ${change.label}` } : change);
+    }
+  }
+  return { row: leader ?? row, changes };
 }
 
 async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise<Record<string, unknown>> {
@@ -653,6 +767,8 @@ async function assertSubmissionRules(
 export async function reviseRequest(db: PoolClient, input: RevisionInput): Promise<RevisionResult> {
   if (!isRevisableKind(input.kind))
     throw new BadRequestException(NOT_REVISABLE_REASON[input.kind] ?? 'Loại đơn này chưa sửa trực tiếp được.');
+  // Đơn làm thêm nhiều khoản đang chờ duyệt: sửa cả nhóm cùng lúc. Sửa sau duyệt (allowGroupMember) vẫn sửa từng khoản.
+  if (input.kind === 'ot' && input.row.group_id && !input.allowGroupMember) return reviseOvertimeGroup(db, input);
   const before = describeRequest(input.kind, input.row, await namesOf(db, input.tenantId, input.kind, input.row));
   let row: Record<string, unknown>;
   switch (input.kind) {
