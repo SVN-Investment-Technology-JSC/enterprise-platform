@@ -11,6 +11,27 @@ jest.mock('next/navigation', () => ({
 
 jest.mock('./session-recovery', () => ({ SessionRecovery: () => null }));
 
+/** Ô Turnstile giả: có mã ngay khi vẽ, và mỗi lần làm mới thì cấp mã mới (`token-1`, `token-2`...). */
+const mockTurnstileResets = jest.fn();
+let mockTokenSeq = 0;
+jest.mock('./login/turnstile-widget', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  type Props = { onToken: (token: string | undefined) => void };
+  return {
+    TurnstileWidget: React.forwardRef<{ reset(): void }, Props>(function FakeTurnstile({ onToken }, ref) {
+      React.useImperativeHandle(ref, () => ({
+        reset() {
+          mockTurnstileResets();
+          onToken(undefined);
+          onToken(`token-${++mockTokenSeq}`);
+        },
+      }));
+      React.useEffect(() => onToken(`token-${++mockTokenSeq}`), []);
+      return null;
+    }),
+  };
+});
+
 describe('LoginForm', () => {
   beforeEach(() => {
     replace.mockReset();
@@ -113,6 +134,38 @@ describe('LoginForm', () => {
     ));
     expect(replace).not.toHaveBeenCalled();
     expect((screen.getByRole('button', { name: 'Đăng nhập' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('ô Turnstile: gửi kèm mã; đăng nhập lỗi thì xin mã mới và lần gửi sau dùng mã mới (mã chỉ dùng một lần)', async () => {
+    mockTokenSeq = 0;
+    mockTurnstileResets.mockReset();
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        text: jest.fn().mockResolvedValue(JSON.stringify({ message: 'Email hoặc mật khẩu không đúng.' })),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        text: jest.fn().mockResolvedValue(JSON.stringify({ redirectTo: '/dashboard' })),
+      });
+    global.fetch = fetchMock;
+    render(<LoginForm portal="tenant" captcha={{ provider: 'turnstile', siteKey: 'site-key', action: 'login' }} />);
+
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'admin@savina.com' } });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'wrong-pass' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Email hoặc mật khẩu không đúng.'));
+    expect(mockTurnstileResets).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'valid-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+
+    const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(bodies[0]).toMatchObject({ email: 'admin@savina.com', portal: 'tenant', captchaToken: 'token-1' });
+    expect(bodies[1]).toMatchObject({ password: 'valid-password', captchaToken: 'token-2' });
   });
 
   it('toggles password visibility when toggle button is clicked', () => {
