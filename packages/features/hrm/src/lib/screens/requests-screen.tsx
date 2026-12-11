@@ -756,7 +756,7 @@ export default function RequestsPage() {
             createdTimeMs,
             // Chữ đầy đủ (dùng khi xuất Excel); màn chi tiết hiện bảng gọn từng khoảng.
             effectiveDate: otView.ranges
-              .map((g) => `${g.periodText} · ${g.hoursLabel}${g.crossesMidnight ? ` · Sáng hôm sau: ${g.nextDayRestLabel}` : ''}`)
+              .map((g) => `${g.periodText} · ${g.hoursLabel}${g.nextDayRestLabel !== '—' ? ` · Ngày hôm sau: ${g.nextDayRestLabel}` : ''}`)
               .join('\n'),
             duration: otView.totalMinutes > 0 ? `${formatOtHours(otView.totalMinutes)}${otView.multi ? ` (${otView.count} khoảng)` : ''}` : '----',
             ...requestReasonView(item),

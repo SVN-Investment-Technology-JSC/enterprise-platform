@@ -277,13 +277,13 @@ describe('ApprovalsScreen: đơn làm thêm giờ hiển thị theo giờ', () =
     expect(rows).toHaveLength(5);
     expect(within(panel).getByTestId('ot-ranges-total').textContent).toBe('42 giờ');
     const cells = (i: number) => within(rows[i]).getAllByRole('cell').map((c) => c.textContent);
-    expect(cells(0)).toEqual(['T5 26/11', '17:00 - 03:00(hôm sau)', '10 giờ', 'Đi làm']);
+    expect(cells(0)).toEqual(['T5 26/11', '17:00 - 03:00(hôm sau)', '10 giờ', 'Làm việc bình thường']);
     expect(cells(1)).toEqual(['T6 27/11', '17:00 - 00:00(hôm sau)', '7 giờ', 'Nghỉ cả ngày']);
-    expect(cells(2)).toEqual(['T7 28/11', '16:00 - 23:00', '7 giờ', '—']);
+    expect(cells(2)).toEqual(['T7 28/11', '16:00 - 23:00', '7 giờ', 'Làm việc bình thường']);
     expect(cells(3)).toEqual(['CN 29/11', '17:00 - 04:00(hôm sau)', '11 giờ', 'Nghỉ nửa ngày']);
   });
 
-  it('đơn một khoảng qua đêm: hiện "Sáng hôm sau"; API cũ chưa trả nextDayRest thì "Chưa khai báo (mặc định: đi làm)"', async () => {
+  it('đơn một khoảng qua đêm: hiện "Ngày hôm sau"; API cũ chưa trả nextDayRest thì "Chưa khai báo (mặc định: làm việc bình thường)"', async () => {
     mockActions = ['hrm.request.approve'];
     const base = {
       ...ot,
@@ -301,10 +301,10 @@ describe('ApprovalsScreen: đơn làm thêm giờ hiển thị theo giờ', () =
     expect(within(panel).getByTestId('ot-total').textContent).toBe('10 giờ');
     fireEvent.click(screen.getByTestId('approval-row-o-old'));
     panel = await screen.findByLabelText('Chi tiết đơn');
-    expect(within(panel).getByTestId('ot-next-day-rest').textContent).toBe('Chưa khai báo (mặc định: đi làm)');
+    expect(within(panel).getByTestId('ot-next-day-rest').textContent).toBe('Chưa khai báo (mặc định: làm việc bình thường)');
     fireEvent.click(screen.getByTestId('approval-row-o-day'));
     panel = await screen.findByLabelText('Chi tiết đơn');
-    expect(within(panel).queryByText('Sáng hôm sau')).toBeNull();
+    expect(within(panel).queryByText('Ngày hôm sau')).toBeNull();
     expect(within(panel).getByTestId('ot-total').textContent).toBe('2 giờ');
   });
 

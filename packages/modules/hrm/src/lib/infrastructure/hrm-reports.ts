@@ -109,7 +109,7 @@ export const REPORT_COLUMNS: Record<HrmReportKind, readonly HrmReportColumn[]> =
     col('endDate', 'Đến ngày', true, 'date'),
     col('description', 'Mô tả'),
     col('windows', 'Thời gian làm thêm'),
-    col('nextDay', 'Sáng hôm sau'),
+    col('nextDay', 'Ngày hôm sau'),
     col('hours', 'Số giờ làm thêm'),
     col('totalHours', 'Tổng số giờ', true, 'number'),
     // Phân loại theo chính sách làm thêm (ca đã ghi khi duyệt); trống khi tháng chưa bật quy tắc hoặc đơn chưa được phân loại.
