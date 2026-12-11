@@ -635,8 +635,14 @@ export async function listVouchers(
   if (search) {
     params.push(`%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     const p = `$${params.length}`;
+    // Ô tìm chỉ gồm chữ số, dấu chấm, phẩy ("1.500.000" hay "1500000"): khớp thêm phần nguyên của số tiền phiếu.
+    let amountMatch = '';
+    if (/^[0-9.,\s]+$/.test(search)) {
+      params.push(`%${search.replace(/[^0-9]/g, '')}%`);
+      amountMatch = `OR trunc(v.total_amount)::numeric::text LIKE $${params.length}`;
+    }
     where.push(
-      `(v.code ILIKE ${p} OR v.draft_code ILIKE ${p} OR v.official_code ILIKE ${p} OR v.content ILIKE ${p} OR v.counterparty_name ILIKE ${p} OR v.created_by_name ILIKE ${p} OR r.name ILIKE ${p}
+      `(v.code ILIKE ${p} ${amountMatch} OR v.draft_code ILIKE ${p} OR v.official_code ILIKE ${p} OR v.content ILIKE ${p} OR v.counterparty_name ILIKE ${p} OR v.created_by_name ILIKE ${p} OR r.name ILIKE ${p}
         OR v.alloc_project_code ILIKE ${p} OR v.alloc_project_name ILIKE ${p}
         OR EXISTS (SELECT 1 FROM finance_schema.voucher_sources s WHERE s.voucher_id = v.id
                     AND (s.instance_code ILIKE ${p} OR s.snapshot->>'requestedByName' ILIKE ${p})))`,

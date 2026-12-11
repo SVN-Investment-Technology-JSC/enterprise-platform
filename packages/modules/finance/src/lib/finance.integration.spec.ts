@@ -249,6 +249,8 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     const before = { a: await balance(accountA), c: await balance(cash) };
     const done = await post(transfer(1_000_000, accountA, cash));
     expect(done.status).toBe('APPROVED');
+    // Ô tìm chung của danh sách khớp cả số tiền chuyển.
+    expect((await app.listVouchers(approver, { kind: 'TRANSFER', search: '1.000.000' })).items.map((v) => v.id)).toContain(done.id);
     expect(await balance(accountA)).toBe(before.a! - 1_000_000);
     expect(await balance(cash)).toBe(before.c! + 1_000_000);
 
@@ -584,6 +586,10 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: 'huỷ bctc' })).total).toBe(0);
     // Ký tự đặc biệt của LIKE được hiểu theo nghĩa đen.
     expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: '%' })).total).toBe(0);
+    // Danh sách phiếu thu cũng tìm chung theo số tiền (có hoặc không dấu phân cách).
+    for (const term of ['111.000', '111000', '111,000'])
+      expect((await app.listVouchers(approver, { kind: 'RECEIPT', search: term })).items.map((v) => v.id)).toContain(keep.id);
+    expect((await app.listVouchers(approver, { kind: 'RECEIPT', search: '111001' })).items.map((v) => v.id)).not.toContain(keep.id);
     // Cùng một ô tìm kiếm còn khớp số tiền (có hoặc không dấu phân cách hàng nghìn).
     for (const term of ['111.000', '111000', '111,000']) {
       const byAmount = await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: term });
