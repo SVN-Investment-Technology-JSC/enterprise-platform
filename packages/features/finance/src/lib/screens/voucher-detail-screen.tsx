@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Ban, BookCheck, Check, Copy, CornerUpLeft, Lock, Paperclip, Pencil, RefreshCw, Send, Undo2, UserCheck, X } from 'lucide-react';
+import { Ban, BookCheck, Check, Copy, CornerUpLeft, Link2, Lock, Paperclip, Pencil, RefreshCw, Send, Undo2, UserCheck, X } from 'lucide-react';
 import {
   MODULE_EMBED_MESSAGE,
   postModuleEmbedMessage,
@@ -34,6 +34,7 @@ import { useFinancePermissions } from '../finance-permissions';
 import { Button } from '../ui/button';
 import { EmptyState, ErrorBanner, StatusBadge } from '../ui/form-parts';
 import { NoteView } from '../ui/note-view';
+import { EditApprovedDialog, LinkProjectDialog } from '../ui/voucher-post-approval-dialogs';
 
 /** Màu nhãn trạng thái phiếu ở tiêu đề popup của bên chủ (chỉ hai trạng thái hiển thị: Nháp, Đã duyệt). */
 const STATUS_TONE: Record<FinanceVoucher['status'], ModuleEmbedBadgeTone> = {
@@ -317,6 +318,8 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const { capabilities } = useFinancePermissions();
   const canDuplicate = Boolean(capabilities?.[kind === 'RECEIPT' ? 'receipt' : kind === 'PAYMENT' ? 'payment' : 'transfer']?.create);
 
@@ -502,6 +505,18 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
         // Có quyền duyệt nhưng chưa duyệt ghi sổ được ngay: nút mờ kèm lý do (thiếu thông tin, không tự duyệt, qua quy trình...).
         <Button type="button" disabled title={can.approveBlockedReason} aria-label={`Duyệt ghi sổ: ${can.approveBlockedReason}`}>
           <BookCheck aria-hidden /> Duyệt ghi sổ
+        </Button>
+      ) : null}
+      {can.canLinkProject ? (
+        // Phiếu thu, chi đã duyệt: gắn / đổi dự án hạch toán nội bộ, không phải huỷ phiếu rồi lập lại.
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setLinkOpen(true)}>
+          <Link2 aria-hidden /> Liên kết dự án
+        </Button>
+      ) : null}
+      {can.canEditApproved ? (
+        // Chỉ người đã duyệt phiếu: sửa nội dung, diễn giải sau duyệt (có lịch sử).
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setEditOpen(true)}>
+          <Pencil aria-hidden /> Chỉnh sửa
         </Button>
       ) : null}
       {canDuplicate ? (
@@ -745,6 +760,8 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
           {actionBar}
         </footer>
       ) : null}
+      <LinkProjectDialog open={linkOpen} voucher={voucher} onOpenChange={setLinkOpen} onSaved={(saved) => { setVoucher(saved); postModuleEmbedMessage(MODULE_EMBED_MESSAGE.changed); }} />
+      <EditApprovedDialog open={editOpen} voucher={voucher} onOpenChange={setEditOpen} onSaved={(saved) => { setVoucher(saved); postModuleEmbedMessage(MODULE_EMBED_MESSAGE.changed); }} />
     </div>
   );
 }

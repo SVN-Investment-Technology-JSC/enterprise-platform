@@ -286,6 +286,12 @@ export interface PermissionInput {
   canCreate: boolean;
   canApprove: boolean;
   canReverse?: boolean;
+  /** Loại phiếu (chuyển tiền không có hạch toán dự án). */
+  kind?: string;
+  /** Người có quyền Tài chính trên loại phiếu này được liên kết dự án sau duyệt. */
+  canLinkProject?: boolean;
+  /** Người đã duyệt phiếu (null: không rõ). */
+  decidedBy?: string | null;
   canDelete?: boolean;
   allowSelfApproval: boolean;
   approvalMode: FinanceApprovalMode;
@@ -310,6 +316,8 @@ export function computeVoucherPermissions(input: PermissionInput): FinanceVouche
       canReject: false,
       canCancel: false,
       canReverse: false,
+      canLinkProject: false,
+      canEditApproved: false,
       canDelete: false,
       canRetryProcedure: false,
       sourced,
@@ -337,6 +345,8 @@ export function computeVoucherPermissions(input: PermissionInput): FinanceVouche
     // Huỷ = xoá phiếu chưa ghi sổ; phiếu đã ghi sổ thì đảo bút toán rồi ẩn (cần quyền đảo).
     canCancel: (input.canDelete === true && (editableDraftLike || pending) && (owner || (input.canApprove && input.status !== 'DRAFT'))) || (posted && input.canReverse === true),
     canReverse: posted && input.canReverse === true,
+    canLinkProject: posted && input.kind !== 'TRANSFER' && input.canLinkProject === true,
+    canEditApproved: posted && (input.decidedBy ?? null) !== null && input.decidedBy === input.actorId,
     canDelete: input.canDelete === true && (input.status === 'DRAFT' || editablePending) && owner,
     // Nơi gọi (có thông tin liên kết quy trình) bật cờ này sau khi tính.
     canRetryProcedure: false,

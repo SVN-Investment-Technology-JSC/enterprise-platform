@@ -15,6 +15,8 @@ import type {
   FinanceBulkApproveRequest,
   SaveFinanceListColumnsRequest,
   FinanceDecisionRequest,
+  LinkFinanceVoucherProjectRequest,
+  EditApprovedFinanceVoucherRequest,
   FinancePostSourcedRequest,
   FinanceProcedureActionRequest,
   FinanceReturnSourceRequest,
@@ -305,6 +307,20 @@ export class FinanceController {
   @HttpCode(200)
   reverse(@Req() request: FinanceRequest, @Param('id') id: string, @Body() body: FinanceDecisionRequest) {
     return this.run(() => this.app.reverse(this.actor(request), id, body?.note));
+  }
+
+  /** Liên kết (đổi) dự án hạch toán của phiếu đã duyệt. */
+  @Post('vouchers/:id/link-project')
+  @HttpCode(200)
+  linkProject(@Req() request: FinanceRequest, @Param('id') id: string, @Body() body: LinkFinanceVoucherProjectRequest) {
+    return this.run(() => this.app.linkVoucherProject(this.actor(request), id, body));
+  }
+
+  /** Người đã duyệt phiếu sửa nội dung, diễn giải sau khi duyệt. */
+  @Post('vouchers/:id/edit-approved')
+  @HttpCode(200)
+  editApproved(@Req() request: FinanceRequest, @Param('id') id: string, @Body() body: EditApprovedFinanceVoucherRequest) {
+    return this.run(() => this.app.editApprovedVoucher(this.actor(request), id, body));
   }
 
   /* Đính kèm chứng từ */

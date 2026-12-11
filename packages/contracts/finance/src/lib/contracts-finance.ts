@@ -437,6 +437,21 @@ export interface FinanceLinkedWorkItem {
   projectId: string;
 }
 
+/** Liên kết (đổi) dự án hạch toán nội bộ của phiếu đã duyệt. Dự án do Workspace tra, không nhận mã tên từ client. */
+export interface LinkFinanceVoucherProjectRequest {
+  projectId: string;
+  note?: string;
+  revision?: number;
+}
+
+/** Sửa nội dung, diễn giải của phiếu đã duyệt (không đổi số tiền, tài khoản, ngày). Chỉ người đã duyệt phiếu. */
+export interface EditApprovedFinanceVoucherRequest {
+  content?: string;
+  lines?: { id: string; description: string }[];
+  note?: string;
+  revision?: number;
+}
+
 export interface FinanceVoucherPermissions {
   canEdit: boolean;
   canSubmit: boolean;
@@ -445,6 +460,10 @@ export interface FinanceVoucherPermissions {
   canCancel: boolean;
   /** Huỷ phiếu đã ghi sổ (đảo bút toán). */
   canReverse: boolean;
+  /** Phiếu đã duyệt (không từ hồ sơ quy trình): liên kết / đổi dự án hạch toán nội bộ; người có quyền Tài chính trên loại phiếu. */
+  canLinkProject?: boolean;
+  /** Phiếu đã duyệt (không từ hồ sơ quy trình): sửa nội dung, diễn giải; chỉ người đã duyệt phiếu này. */
+  canEditApproved?: boolean;
   canDelete: boolean;
   /** Phiếu duyệt qua quy trình đang kẹt (chưa tạo được hồ sơ hoặc chưa ghi sổ được): được bấm thử lại/áp lại. */
   canRetryProcedure: boolean;
