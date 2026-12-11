@@ -1288,6 +1288,12 @@ export interface CorrespondenceSettings {
   readonly orgCode?: string;
   /** Ký hiệu đơn vị trong số văn bản (`{donvi}`); đơn vị chưa đặt thì lấy chữ cái đầu của tên. */
   readonly unitCodes?: readonly { readonly unitId: string; readonly code: string }[];
+  /**
+   * Công văn mật chỉ hiện cho người liên quan trực tiếp: người tiếp nhận, người soạn, trưởng phòng được giao,
+   * người xử lý được chỉ định, người duyệt (không hiện cho cả phòng ban được giao hay cả phòng soạn thảo).
+   * Mặc định tắt (giữ như trước: cả phòng ban thấy). Tắt đi sau khi bật cần quản trị văn thư.
+   */
+  readonly restrictedHandlersOnly?: boolean;
 }
 
 export interface Delegation {
@@ -1300,6 +1306,12 @@ export interface Delegation {
 }
 
 export const MAX_CLERKS = 10;
+
+/**
+ * Số dòng tối đa của sổ theo dõi trả cho người KHÔNG có quyền xuất sổ (`correspondence.ledger.export`); người có
+ * quyền xuất và quản trị tenant nhận tới 10.000 dòng. Gọi thẳng API không đi vòng được quyền xuất sổ.
+ */
+export const LEDGER_VIEW_LIMIT = 1000;
 export const MAX_DELEGATIONS = 50;
 
 /** Ủy quyền đang có hiệu lực vào ngày `on`. */
@@ -1342,6 +1354,8 @@ export interface CorrespondenceCapabilities {
   readonly canReadReports: boolean;
   readonly canConfigure: boolean;
   readonly canManageDelegations?: boolean;
+  /** Đổi được danh sách người làm văn thư và hạ độ mật: quản trị tenant hoặc `correspondence.manage`. */
+  readonly canAssignClerks?: boolean;
 }
 
 export interface CorrespondenceStatus {

@@ -535,6 +535,16 @@ export interface SaveSourceTransport {
   readonly destination?: string | null;
 }
 
+/** Một dòng nhật ký hành động nhạy cảm của Workspace. `summary` là tóm tắt trước/sau, nhỏ, không chứa dữ liệu thừa. */
+export interface WorkspaceAuditEntry {
+  readonly actorUserId: string;
+  /** Mã hành động dạng `entity.verb`, ví dụ `project.finance.update`, `project.members.set`, `report.export`. */
+  readonly action: string;
+  readonly entityType: string;
+  readonly entityId?: string;
+  readonly summary?: Readonly<Record<string, unknown>>;
+}
+
 export interface WorkspaceStore {
   readonly diagnostics: {
     schemaStatus(tenantId: string): Promise<WorkspaceSchemaStatus>;
@@ -1631,6 +1641,13 @@ export interface WorkspaceStore {
     set(tenantId: string, key: string, value: unknown, actorUserId: string): Promise<void>;
     /** Những mức ưu tiên trong `priorities` đang được công việc hay việc ngoài dự án dùng. */
     prioritiesInUse(tenantId: string, priorities: readonly string[]): Promise<readonly string[]>;
+  };
+  /**
+   * Nhật ký hành động nhạy cảm (chỉ ghi thêm, bảng `workspace_audit_log`). Tuỳ chọn để các store giả trong test không phải
+   * cài; xem `recordWorkspaceAudit`: lỗi ghi nhật ký không làm hỏng thao tác chính.
+   */
+  readonly audit?: {
+    record(tenantId: string, entry: WorkspaceAuditEntry): Promise<void>;
   };
   /**
    * Phương tiện di chuyển của công việc và lịch họp. Xe công ty chỉ được GIỮ ở HRM: lựa chọn và sự kiện

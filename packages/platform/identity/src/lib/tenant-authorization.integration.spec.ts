@@ -153,7 +153,10 @@ integration('Tenant RBAC PostgreSQL integration', () => {
     expect(named.roleNames?.[`custom-${r.id}`]).toBe('Read role');
     expect(named.roleNames?.[`custom-${t.id}`]).toBe('Edit role');
     const warm = await service.resolve('a', userId);
+    // `core.organization.update` bao hàm xem tổ chức và gán người vào chức danh.
     expect(warm.permissions.sort()).toEqual([
+      'core.organization.assign',
+      'core.organization.read',
       'core.organization.update',
       'core.users.read',
       'procedure.access',

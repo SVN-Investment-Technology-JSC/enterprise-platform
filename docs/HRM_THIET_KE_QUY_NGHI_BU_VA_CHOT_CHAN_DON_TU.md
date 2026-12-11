@@ -324,7 +324,7 @@ Không còn tham số "quy tắc cuối tuần": thứ 7 và chủ nhật theo p
 
 ## 9. Chốt chặn đơn từ
 
-Đã có: hạn mức đơn theo ngày ghi trong đơn (`REQUEST_MONTHLY_QUOTA_EXCEEDED`), chặn đơn vượt tháng (`REQUEST_CROSSES_MONTH`), khóa bảng công chặn tạo đơn của tháng đó.
+Đã có: hạn mức đơn theo ngày ghi trong đơn (`REQUEST_MONTHLY_QUOTA_EXCEEDED`), khóa bảng công chặn tạo đơn của tháng đó (kiểm trên CẢ khoảng ngày). Từ 2026-12-10 đơn được kéo dài qua nhiều tháng trong MỘT đơn: đã bỏ chốt chặn `REQUEST_CROSSES_MONTH`; bảng công và lương tính theo từng ngày nên tự chia về đúng tháng, hạn mức đơn tính ở tháng bắt đầu của đơn.
 
 Còn lại, làm thành việc riêng:
 - Tách `requests_closed_at` (hạn nhận đơn) khỏi trạng thái khóa kỳ công; kiểm riêng quyền tạo, sửa, duyệt, tính lại, mở lại.

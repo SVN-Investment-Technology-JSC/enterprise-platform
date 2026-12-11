@@ -136,6 +136,22 @@ describe('RealtimeCalls: báo cuộc gọi đã kết thúc (core.call.ended)', 
     expect(statusOf(s.ended[0]!.payload, U.binh)?.status).toBe('declined');
   });
 
+  it('gọi người đang bận (1-1): người gọi nhận lỗi busy, vẫn ghi thẻ cuộc gọi máy bận để hai bên thấy (người bận được báo nhỡ)', async () => {
+    const t = setup();
+    t.conversations.set(CONV, { audience: 'members', userIds: [U.binh] });
+    await t.store.claimUser(T, U.binh, 'other', 600_000);
+    const ack = await t.calls.invite(principal(U.an), 's', 'c', { conversationId: CONV, media: 'video' }, t.emit);
+    expect(ack).toMatchObject({ ok: false, error: 'busy' });
+    expect(t.ended).toHaveLength(1);
+    const payload = t.ended[0]!.payload;
+    expect(payload).toMatchObject({ conversationId: CONV, initiatorId: U.an, media: 'video', endReason: 'busy' });
+    expect(statusOf(payload, U.binh)?.status).toBe('busy');
+    expect(statusOf(payload, U.an)?.status).toBe('left');
+    expect(payload.answeredAt).toBeUndefined();
+    // Người gọi không bị giữ bận: gọi lại được ngay khi người kia rảnh.
+    expect(await t.store.userCall(T, U.an)).toBeNull();
+  });
+
   it('một người nhận, một người nhỡ: giữ trạng thái cuối từng người; mọi người bận được ghi busy', async () => {
     const s = setup();
     const callId = await start(s, [U.binh, U.chi]);

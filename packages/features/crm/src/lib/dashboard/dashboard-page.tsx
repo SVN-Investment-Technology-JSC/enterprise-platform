@@ -270,7 +270,7 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
                 tableId="crm.dashboard.top-customers"
                 aria-label="Khách hàng doanh thu cao nhất"
                 rowKey="customerId"
-                columns={CUSTOMER_COLUMNS}
+                columns={dashboard.kpis.profit ? CUSTOMER_COLUMNS : CUSTOMER_COLUMNS.filter((column) => column.dataIndex !== 'profit')}
                 rows={topCustomers}
                 clientSort
                 noun="khách hàng"
@@ -283,7 +283,7 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
                 tableId="crm.dashboard.top-products"
                 aria-label="Sản phẩm doanh thu cao nhất"
                 rowKey="materialId"
-                columns={PRODUCT_COLUMNS}
+                columns={dashboard.kpis.profit ? PRODUCT_COLUMNS : PRODUCT_COLUMNS.filter((column) => column.dataIndex !== 'profit')}
                 rows={topProducts}
                 clientSort
                 noun="sản phẩm"
@@ -294,7 +294,7 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
 
           <h2 className={styles.sectionTitle}>Cần chú ý</h2>
           <div className={styles.attentionGrid}>
-            {DASHBOARD_ATTENTION_KINDS.map((kind) => (
+            {DASHBOARD_ATTENTION_KINDS.filter((kind) => kind !== 'overdueReceivables' || dashboard.kpis.receivables).map((kind) => (
               <AttentionPanel
                 key={kind}
                 kind={kind}

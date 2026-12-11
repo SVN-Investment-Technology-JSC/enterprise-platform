@@ -5,11 +5,18 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import type { RealtimeAuthClient } from './realtime-runtime';
 import type { RealtimeOriginPolicy } from './realtime.gateway';
 import type { RealtimeMetrics } from './realtime-health';
+import type { MeetingGuest, MeetingGuestTokens } from './realtime-meeting-guests';
 
 const verifiedRequests = new WeakMap<IncomingMessage, TenantUserPrincipal>();
+const verifiedGuests = new WeakMap<IncomingMessage, MeetingGuest>();
 
 export function verifiedSocketPrincipal(request: IncomingMessage): TenantUserPrincipal | undefined {
   return verifiedRequests.get(request);
+}
+
+/** Khách vào họp (thẻ `ep_meet_guest` hợp lệ, không có phiên đăng nhập) đã được kiểm ở lượt bắt tay. */
+export function verifiedSocketGuest(request: IncomingMessage): MeetingGuest | undefined {
+  return verifiedGuests.get(request);
 }
 
 /** Khoá thiết bị trong tiêu đề `Authorization: Bearer ...` của lượt nâng cấp websocket (chỉ trợ lý máy tính dùng). */
@@ -26,6 +33,8 @@ export function secureRealtimeRecovery(
   auth: RealtimeAuthClient,
   origins: RealtimeOriginPolicy,
   metrics: Pick<RealtimeMetrics, 'authFailed'>,
+  /** Phiên khách vào họp; vắng/null thì không nhận khách (như trước). */
+  guests?: Pick<MeetingGuestTokens, 'fromCookie'> | null,
 ): void {
   const context = new AsyncLocalStorage<TenantUserPrincipal>();
   server.engine.opts.allowRequest = (request, done) => {
@@ -48,6 +57,13 @@ export function secureRealtimeRecovery(
       verifiedRequests.set(request, principal);
       done(null, true);
     }, () => {
+      // Không có phiên đăng nhập: chỉ còn khách vào họp (thẻ ký, gắn một cuộc họp). Khách không có khôi phục phiên socket (không vào `context`).
+      const guest = guests?.fromCookie(request.headers.cookie);
+      if (guest) {
+        verifiedGuests.set(request, guest);
+        done(null, true);
+        return;
+      }
       metrics.authFailed('session');
       done('Session is not active.', false);
     });

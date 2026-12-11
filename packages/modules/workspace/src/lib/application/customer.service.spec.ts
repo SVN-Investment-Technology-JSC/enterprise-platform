@@ -194,3 +194,41 @@ describe('CustomerService khi tenant bật Bán hàng (D1)', () => {
     await expect(service.remove(actor, created.id)).resolves.toBeUndefined();
   });
 });
+
+describe('CustomerService — quyền tenant', () => {
+  const base: WorkspaceActor = {
+    tenantId: 't1',
+    userId: 'u1',
+    displayName: 'U',
+    isTenantAdmin: false,
+    canManage: false,
+    canWriteTasks: true,
+    canWriteDocuments: false,
+    canDeleteDocuments: false,
+  };
+
+  it('thiếu customer.write: không tạo, không sửa; thiếu customer.delete: không xoá', async () => {
+    const service = new CustomerService({} as WorkspaceStore);
+    await expect(
+      service.create({ ...base, canWriteCustomers: false }, { code: 'KH', name: 'A' }),
+    ).rejects.toMatchObject({ code: 'WORKSPACE_ACTION_FORBIDDEN', statusCode: 403 });
+    await expect(service.update({ ...base, canWriteCustomers: false }, 'x', { name: 'B' })).rejects.toMatchObject({
+      code: 'WORKSPACE_ACTION_FORBIDDEN',
+    });
+    await expect(service.remove({ ...base, canDeleteCustomers: false }, 'x')).rejects.toMatchObject({
+      code: 'WORKSPACE_ACTION_FORBIDDEN',
+    });
+  });
+
+  it('chi tiết khách hàng bỏ giá trị hợp đồng khi thiếu finance.read', async () => {
+    const store = {
+      customer: { findById: async () => ({ id: 'c1', code: 'KH', name: 'A' }) },
+      contract: { listByCustomer: async () => [{ id: 'h1', code: 'HD', name: 'HĐ', value: 10 }] },
+    } as unknown as WorkspaceStore;
+    const service = new CustomerService(store);
+    const blind = await service.detail({ ...base, canReadFinance: false }, 'c1');
+    expect(blind.contracts[0]).not.toHaveProperty('value');
+    const seen = await service.detail({ ...base, canReadFinance: true }, 'c1');
+    expect(seen.contracts[0]).toHaveProperty('value', 10);
+  });
+});

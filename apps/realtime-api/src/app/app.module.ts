@@ -15,6 +15,8 @@ import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, Noo
 import { RealtimeCalls } from './realtime-calls';
 import { PlatformCallTenantLimits } from './realtime-tenant-limits';
 import { RealtimeCallsController } from './realtime-calls.controller';
+import { RealtimeMeetingGuestController } from './realtime-meeting-guest.controller';
+import { HttpMeetingGuestDirectory, MeetingGuestTokens, meetingGuestSecret } from './realtime-meeting-guests';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
@@ -65,7 +67,7 @@ function allowedOrigins(): readonly string[] {
 
 @Module({
   imports: [],
-  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController],
+  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController, RealtimeMeetingGuestController],
   providers: [
     {
       provide: REALTIME_PLATFORM_POOL,
@@ -109,6 +111,14 @@ function allowedOrigins(): readonly string[] {
       inject: [REALTIME_AUTH_CLIENT, REALTIME_STORE_REGISTRY],
       useFactory: (auth: RealtimeAuthClient, stores: RealtimeStoreRegistry) =>
         new DefaultRealtimeRequestContextResolver(auth, stores),
+    },
+    {
+      // Thẻ phiên khách vào họp (ký HMAC). Không có khoá (thiếu INTERNAL_SERVICE_TOKEN / MEETING_GUEST_SECRET) thì null: tắt khách.
+      provide: MeetingGuestTokens,
+      useFactory: () => {
+        const secret = meetingGuestSecret(process.env);
+        return secret ? new MeetingGuestTokens(secret) : null;
+      },
     },
     {
       provide: RealtimeOriginPolicy,
@@ -161,6 +171,10 @@ function allowedOrigins(): readonly string[] {
             ringDevices: { desktopOnline: (tenantId, userId) => presence.hasDesktopCalls(tenantId, userId) },
             // Họp bằng link: cuộc họp bền nằm ở core API (DB công ty); mỗi lần vào đều hỏi lại bằng cookie của người vào.
             meetings: new HttpMeetingDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
+            // Khách vào họp (người ngoài, không tài khoản): tra cuộc họp ở đường nội bộ của core bằng mã dịch vụ. Thiếu mã dịch vụ thì tắt khách.
+            ...(process.env.INTERNAL_SERVICE_TOKEN && meetingGuestSecret(process.env)
+              ? { guestMeetings: new HttpMeetingGuestDirectory(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333', process.env.INTERNAL_SERVICE_TOKEN) }
+              : {}),
             // Hạn mức theo gói: trần số người trong phòng (chỉ thu hẹp), bật/tắt gọi, họp bằng link, ghi âm. Hỏi Platform (cache 30 giây), lỗi thì cho qua.
             limits: new PlatformCallTenantLimits(),
             // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`

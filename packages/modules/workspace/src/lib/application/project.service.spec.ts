@@ -25,6 +25,7 @@ function makeStore() {
   const current: ProjectMember[] = [
     { id: 'm1', projectId: 'p1', userId: 'owner', role: 'owner', joinedAt: '' },
     { id: 'm2', projectId: 'p1', userId: 'old', role: 'member', joinedAt: '' },
+    { id: 'm3', projectId: 'p1', userId: 'quan-ly', role: 'manager', joinedAt: '' },
   ];
   const store = {
     project: { findById: async () => ({ id: 'p1' }) as never },
@@ -116,6 +117,51 @@ describe('ProjectService.setMembers — đối chiếu danh bạ tổ chức', (
         { userId: 'nguoi-la', role: 'member' },
       ],
     });
+    expect(saved).toHaveLength(1);
+  });
+});
+
+describe('ProjectService.setMembers — đổi chủ nhiệm', () => {
+  const manager: WorkspaceActor = { ...owner, userId: 'quan-ly', displayName: 'quan-ly' };
+  const swap = [
+    { userId: 'owner', role: 'manager' as const },
+    { userId: 'quan-ly', role: 'owner' as const },
+    { userId: 'old', role: 'member' as const },
+  ];
+
+  it('quản lý tự gán mình làm chủ nhiệm: từ chối, không ghi', async () => {
+    const { store, saved } = makeStore();
+    const service = new ProjectService(store, directory(['owner', 'quan-ly', 'old']));
+    await expect(service.setMembers(manager, 'p1', { members: swap })).rejects.toMatchObject({
+      code: 'PROJECT_ROLE_FORBIDDEN',
+    });
+    expect(saved).toHaveLength(0);
+  });
+
+  it('quản lý vẫn sửa được danh sách khi không đổi chủ nhiệm', async () => {
+    const { store, saved } = makeStore();
+    const service = new ProjectService(store, directory(['owner', 'quan-ly', 'old', 'moi']));
+    await service.setMembers(manager, 'p1', {
+      members: [
+        { userId: 'owner', role: 'owner' },
+        { userId: 'quan-ly', role: 'manager' },
+        { userId: 'moi', role: 'member' },
+      ],
+    });
+    expect(saved).toHaveLength(1);
+  });
+
+  it('chủ nhiệm hiện tại chuyển chủ nhiệm cho người khác: được', async () => {
+    const { store, saved } = makeStore();
+    const service = new ProjectService(store, directory(['owner', 'quan-ly', 'old']));
+    await service.setMembers(owner, 'p1', { members: swap });
+    expect(saved).toHaveLength(1);
+  });
+
+  it('quản trị dự án đổi chủ nhiệm: được', async () => {
+    const { store, saved } = makeStore();
+    const service = new ProjectService(store, directory(['owner', 'quan-ly', 'old']));
+    await service.setMembers({ ...owner, userId: 'ngoai', canAdminProjects: true }, 'p1', { members: swap });
     expect(saved).toHaveLength(1);
   });
 });
@@ -384,6 +430,51 @@ describe('ProjectService.autoArchiveIfDone — tự đóng hồ sơ khi mọi vi
   });
 });
 
+describe('ProjectService.saveArchiveSettings — cài đặt engine* cần quyền thiết kế quy trình', () => {
+  const makeSettings = () => {
+    const saved: { key: string; value: unknown }[] = [];
+    const store = {
+      settings: {
+        get: async (_t: string, key: string) => (key === 'procedure_link' ? { engineReverseWho: 'admin_only' } : undefined),
+        set: async (_t: string, key: string, value: unknown) => {
+          saved.push({ key, value });
+        },
+      },
+    } as unknown as WorkspaceStore;
+    return { service: new ProjectService(store), saved };
+  };
+  // Cờ `canManageProcedureLink` do guard tính (workspace.manage HOẶC procedure.definition.manage HOẶC quản trị tenant);
+  // `false` là người chẳng có quyền nào trong số đó.
+  const manager: WorkspaceActor = { ...owner, canManage: true, canManageProcedureLink: false };
+
+  it('người không có quyền quản trị Workspace lẫn thiết kế quy trình đổi "ai được huỷ hiệu lực hồ sơ": bị chặn', async () => {
+    const { service, saved } = makeSettings();
+    await expect(
+      service.saveArchiveSettings(manager, { procedureLink: { engineReverseWho: 'admin_or_approver' } }),
+    ).rejects.toMatchObject({ code: 'WORKSPACE_ACTION_FORBIDDEN', statusCode: 403 });
+    expect(saved).toEqual([]);
+  });
+
+  it('gửi lại giá trị cũ hoặc đổi mục khác engine*: vẫn được', async () => {
+    const { service, saved } = makeSettings();
+    await service.saveArchiveSettings(manager, {
+      procedureLink: { engineReverseWho: 'admin_only', onCompletedWorkItem: 'review' },
+    });
+    expect(saved).toHaveLength(1);
+  });
+
+  it('có quyền thiết kế quy trình hoặc quản trị tenant: đổi được', async () => {
+    const { service, saved } = makeSettings();
+    await service.saveArchiveSettings({ ...manager, canManageProcedureLink: true }, {
+      procedureLink: { engineReverseWho: 'admin_or_approver' },
+    });
+    await service.saveArchiveSettings({ ...manager, isTenantAdmin: true }, {
+      procedureLink: { engineReverseWho: 'admin_or_approver' },
+    });
+    expect(saved).toHaveLength(2);
+  });
+});
+
 describe('workspace.project.admin — xem và thao tác mọi dự án', () => {
   const outsider: WorkspaceActor = { ...owner, userId: 'outsider', canAdminProjects: false };
   const projectAdmin: WorkspaceActor = { ...outsider, canAdminProjects: true };
@@ -419,5 +510,41 @@ describe('workspace.project.admin — xem và thao tác mọi dự án', () => {
       ],
     });
     expect(saved).toHaveLength(1);
+  });
+});
+
+describe('ProjectService.create — quyền workspace.project.create', () => {
+  const created: unknown[] = [];
+  const store = {
+    project: {
+      findByCode: async () => undefined,
+      create: async (_tenant: string, _user: string, input: unknown) => {
+        created.push(input);
+        return { id: 'p9' } as never;
+      },
+    },
+  } as unknown as WorkspaceStore;
+  const input = { code: 'DA-9', name: 'Dự án mới', progressMethod: 'avg_tasks' } as never;
+
+  beforeEach(() => {
+    created.length = 0;
+  });
+
+  it('thiếu project.create: 403, không ghi', async () => {
+    await expect(
+      new ProjectService(store).create({ ...owner, canCreateProjects: false }, input),
+    ).rejects.toMatchObject({ code: 'WORKSPACE_ACTION_FORBIDDEN', statusCode: 403 });
+    expect(created).toHaveLength(0);
+  });
+
+  it('có project.create: tạo được', async () => {
+    await new ProjectService(store).create({ ...owner, canCreateProjects: true }, input);
+    expect(created).toHaveLength(1);
+  });
+
+  it('quản trị tenant luôn tạo được; cờ vắng (lời gọi nội bộ, test cũ) không chặn', async () => {
+    await new ProjectService(store).create({ ...owner, isTenantAdmin: true, canCreateProjects: false }, input);
+    await new ProjectService(store).create(owner, input);
+    expect(created).toHaveLength(2);
   });
 });

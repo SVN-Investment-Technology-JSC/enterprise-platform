@@ -13,6 +13,9 @@ import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-plat
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';
+import styles2 from './emoji-sticker.module.scss';
+import { LocationCard } from './location/location-card';
+import { typedTextOfLocationMessage } from './location/location-model';
 import { useMeetingOpener } from './call/call-button';
 import { meetingCodeFromHref } from './call/meeting-link';
 import { canEdit, clockTime, splitBody, type DeliveryStatus, type NameOf } from './chat-model';
@@ -21,6 +24,7 @@ import { DeleteConversationDialog } from './conversation-dialogs';
 import { ConversationMenu } from './conversation-menu';
 import type { MenuItemSpec } from './conversation-prefs';
 import { FILLED_REACTIONS, QUICK_REACTION, REACTION_ICONS } from './reaction-icons';
+import { StickerMessage } from './stickers/sticker-message';
 import { UserAvatar } from './user-avatar';
 
 export interface BubbleProps {
@@ -172,7 +176,8 @@ function BubbleImpl(props: BubbleProps) {
   const recalled = message.isDeleted;
   const myReaction = message.reactions.find((group) => group.userIds.some((id) => id.toLowerCase() === me.toLowerCase()))?.reaction;
   const imagesOnly = !recalled && !message.body && message.attachments.length > 0 && message.attachments.every((a) => a.isImage) && !message.replyTo;
-  const editable = mine && !recalled && canEdit(message, props.editWindowMinutes ?? CHAT_EDIT_WINDOW_MINUTES);
+  const sticker = recalled ? undefined : message.sticker;
+  const editable = mine && !recalled && !sticker && canEdit(message, props.editWindowMinutes ?? CHAT_EDIT_WINDOW_MINUTES);
   const pending = status?.kind === 'sending' || status?.kind === 'failed';
   const canReact = !recalled && !pending;
   // Thả nhanh (nút tim, bấm đúp): đang thả đúng cảm xúc đó thì bỏ, không thì đổi sang nó.
@@ -198,7 +203,7 @@ function BubbleImpl(props: BubbleProps) {
       },
       { id: 'reply', label: 'Trả lời', onSelect: () => props.onReply(message) },
     ];
-    if (props.onCopy && message.body) items.push({ id: 'copy', label: 'Sao chép nội dung', onSelect: () => props.onCopy?.(message) });
+    if (props.onCopy && message.body && !message.sticker) items.push({ id: 'copy', label: 'Sao chép nội dung', onSelect: () => props.onCopy?.(message) });
     if (props.onForward) items.push({ id: 'forward', label: 'Chuyển tiếp', onSelect: () => props.onForward?.(message) });
     if (props.onPin) {
       items.push({
@@ -207,7 +212,7 @@ function BubbleImpl(props: BubbleProps) {
         onSelect: () => props.onPin?.(message, !props.pinned),
       });
     }
-    if (props.onCreateTask && message.kind === 'text' && message.body)
+    if (props.onCreateTask && message.kind === 'text' && message.body && !message.sticker)
       items.push({ id: 'task', label: 'Tạo việc', onSelect: () => props.onCreateTask?.(message) });
     if (editable) items.push({ id: 'edit', label: 'Sửa tin', onSelect: () => props.onEdit(message) });
     items.push(...(props.extraMenuItems?.(message) ?? []));
@@ -282,6 +287,7 @@ function BubbleImpl(props: BubbleProps) {
             mine && !recalled ? styles.bubbleMine : '',
             recalled ? styles.bubbleRecalled : '',
             imagesOnly ? styles.bubbleImagesOnly : '',
+            sticker ? styles2.stickerBubble : '',
           ]
             .filter(Boolean)
             .join(' ')}
@@ -304,12 +310,26 @@ function BubbleImpl(props: BubbleProps) {
                   {message.replyTo.isDeleted ? 'Tin nhắn đã được thu hồi' : message.replyTo.excerpt || 'Tệp đính kèm'}
                 </button>
               ) : null}
-              {message.body ? <Body message={message} me={me} nameOf={nameOf} /> : null}
+              {sticker ? (
+                <StickerMessage stickerId={sticker} mine={mine} createdAt={message.createdAt} />
+              ) : message.location ? (
+                <>
+                  {typedTextOfLocationMessage(message.body) ? <div>{typedTextOfLocationMessage(message.body)}</div> : null}
+                  <LocationCard message={message} mine={mine} />
+                </>
+              ) : message.body ? (
+                <Body message={message} me={me} nameOf={nameOf} />
+              ) : null}
               {message.isEdited ? <span className={styles.edited}>(đã sửa)</span> : null}
               {props.renderAttachments ? (
                 props.renderAttachments(message, Boolean(pending))
               ) : (
-                <MessageAttachments attachments={message.attachments} onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar} />
+                <MessageAttachments
+                  attachments={message.attachments}
+                  onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar}
+                  {...(pending ? {} : { onReply: () => props.onReply(message) })}
+                  {...(!pending && props.onForward ? { onForward: () => props.onForward?.(message) } : {})}
+                />
               )}
             </>
           )}
@@ -346,7 +366,7 @@ function BubbleImpl(props: BubbleProps) {
             title={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
             onClick={quickReact}
           >
-            <Heart aria-hidden="true" className={myReaction === QUICK_REACTION ? styles.reactionFilled : undefined} />
+            {myReaction === QUICK_REACTION ? <REACTION_ICONS.love aria-hidden="true" /> : <Heart aria-hidden="true" />}
           </button>
           <button type="button" className={styles.iconButton} aria-label="Thả cảm xúc" title="Thả cảm xúc khác" onClick={() => setPicking((value) => !value)}>
             <SmilePlus aria-hidden="true" />

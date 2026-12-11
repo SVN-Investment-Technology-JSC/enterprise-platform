@@ -168,6 +168,17 @@ pub fn desktop_dir() -> Option<PathBuf> {
     }
 }
 
+/// Thư mục Ảnh (Pictures) của người dùng (đúng cả khi OneDrive chuyển hướng).
+pub fn pictures_dir() -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::FOLDERID_Pictures;
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok()?;
+        let text = path.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(path.0 as *const _));
+        text.filter(|t| !t.is_empty() && std::path::Path::new(t).is_dir()).map(PathBuf::from)
+    }
+}
+
 /// Windows có bật hiệu ứng ("Hiệu ứng hoạt hình", SPI_GETCLIENTAREAANIMATION) không. Không đọc được thì coi là bật.
 pub fn animations_enabled() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};

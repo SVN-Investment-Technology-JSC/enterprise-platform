@@ -4,6 +4,9 @@ export * from './lib/stock-document.model';
 export * from './lib/stock-movement.model';
 export * from './lib/inventory-overview.model';
 export { InventoryOverview } from './lib/components/inventory-overview';
+/** Ẩn cột giá vốn trong báo cáo kho khi không có quyền xem giá vốn (dùng ở test của inventory-web). */
+export { visibleReportColumns } from './lib/components/inventory-reports';
+export type { DataColumn } from './lib/ui/data-table';
 export { TradeItemsPage } from './lib/components/trade-items-page';
 export { WarehouseStockTab } from './lib/components/warehouse-stock-tab';
 export { SerialHub } from './lib/components/serial-hub';

@@ -181,3 +181,41 @@ describe('MeetingButton', () => {
     expect(render(<MeetingButton />).container.textContent).toBe('');
   });
 });
+
+describe('MeetingDialog: khách (người ngoài, không tài khoản)', () => {
+  const guestMeeting: Meeting = { ...meeting, allowGuests: true, guestUrl: 'https://erp.svndts.com/meet/k7m2x9qp4t?org=cccccccc-0000-4000-8000-000000000001' };
+
+  it('tạo có tích "Cho khách tham gia": gửi allowGuests, hiện link khách và nút sao chép lời mời cho khách', async () => {
+    const create = jest.fn(async () => guestMeeting);
+    render(<MeetingDialog onClose={jest.fn()} api={fakeApi({ create })} />);
+    fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: 'Họp với đối tác' } });
+    fireEvent.click(screen.getByLabelText(/Cho khách tham gia/));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo cuộc họp' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ title: 'Họp với đối tác', allowGuests: true }));
+    expect((await screen.findByLabelText('Link cho khách (người ngoài công ty)') as HTMLInputElement).value).toBe(guestMeeting.guestUrl);
+    mockCopy.mockResolvedValue(true);
+    fireEvent.click(screen.getByRole('button', { name: /Sao chép lời mời cho khách/ }));
+    await waitFor(() => expect(mockCopy).toHaveBeenCalledWith(expect.stringContaining(guestMeeting.guestUrl!)));
+  });
+
+  it('không tích thì không gửi allowGuests và không có link khách', async () => {
+    const create = jest.fn(async () => meeting);
+    render(<MeetingDialog onClose={jest.fn()} api={fakeApi({ create })} />);
+    fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: 'Nội bộ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo cuộc họp' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ title: 'Nội bộ' }));
+    await screen.findByLabelText('Link cuộc họp');
+    expect(screen.queryByLabelText('Link cho khách (người ngoài công ty)')).toBeNull();
+  });
+
+  it('Cuộc họp của tôi: người tạo bật/tắt cho khách; người khác không thấy ô này', async () => {
+    const setGuests = jest.fn(async () => guestMeeting);
+    render(<MeetingDialog onClose={jest.fn()} api={fakeApi({ setGuests })} initialTab="mine" />);
+    const toggles = await screen.findAllByLabelText(/Cho khách tham gia/);
+    expect(toggles).toHaveLength(1);
+    fireEvent.click(toggles[0]!);
+    await waitFor(() => expect(setGuests).toHaveBeenCalledWith('m1', true));
+    expect(await screen.findByLabelText('Link cho khách (người ngoài công ty)')).toBeTruthy();
+    expect(mockToast.success).toHaveBeenCalled();
+  });
+});

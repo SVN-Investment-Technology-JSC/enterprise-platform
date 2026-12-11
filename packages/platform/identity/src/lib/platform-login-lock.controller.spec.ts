@@ -40,7 +40,8 @@ describe('Mở khoá đăng nhập bị giới hạn (quản trị)', () => {
       email: 'admin@a.test',
       displayName: 'Admin A',
       roles: ['tenant-user'],
-      permissions: ['core.users.update'],
+      // Quyền hiệu lực đã bung bao hàm: `core.users.update` gồm `status.manage` (khoá, mở khoá tài khoản).
+      permissions: ['core.users.update', 'core.users.status.manage'],
       ...overrides,
     }) as AuthenticatedPrincipal;
   const block = (email: string) => {

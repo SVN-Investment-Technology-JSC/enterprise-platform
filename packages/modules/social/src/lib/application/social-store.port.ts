@@ -244,6 +244,8 @@ export interface SocialStore {
         readonly attachmentIds?: readonly string[];
         readonly uploaderId?: string;
         readonly events: readonly SocialOutboxEvent[];
+        /** Người kiểm duyệt đang sửa bình luận của người khác: store lưu bản cũ kèm người sửa. */
+        readonly editedByOther?: string;
       },
     ): Promise<void>;
     softDelete(tenantId: string, commentId: string, userId: string): Promise<void>;

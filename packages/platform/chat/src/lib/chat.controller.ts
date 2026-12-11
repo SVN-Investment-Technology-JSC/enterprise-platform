@@ -7,9 +7,11 @@ import type {
   MarkChatReadRequest,
   ReactChatMessageRequest,
   SendChatMessageRequest,
+  UpdateChatLocationRequest,
   SetChatGroupAvatarRequest,
   UpdateChatConversationRequest,
   UpdateChatMessageRequest,
+  UpdateChatSettingsRequest,
 } from '@enterprise-platform/contracts-chat';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
@@ -17,6 +19,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -43,7 +46,7 @@ export class ChatController {
 
   @Get('conversations')
   async conversations(@Req() request: Request) {
-    return this.chat.conversations(await this.access.principal(request));
+    return this.chat.conversations(await this.access.authorizedPrincipal(request));
   }
 
   @Get('unread')
@@ -53,7 +56,7 @@ export class ChatController {
 
   @Get('conversations/company')
   async company(@Req() request: Request) {
-    return this.chat.company(await this.access.principal(request));
+    return this.chat.company(await this.access.authorizedPrincipal(request));
   }
 
   /** "Đánh dấu đã đọc tất cả" của chính người gọi. Route tĩnh, đặt trước các route `conversations/:id/...`. */
@@ -78,12 +81,12 @@ export class ChatController {
 
   @Get('conversations/:id')
   async conversation(@Req() request: Request, @Param('id') id: string) {
-    return this.chat.conversation(await this.access.principal(request), id);
+    return this.chat.conversation(await this.access.authorizedPrincipal(request), id);
   }
 
   @Patch('conversations/:id')
   async update(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatConversationRequest) {
-    const principal = await this.writer(request);
+    const principal = await this.managerWriter(request);
     return this.chat.updateConversation(principal, id, body);
   }
 
@@ -140,13 +143,13 @@ export class ChatController {
 
   @Put('conversations/:id/avatar')
   async setAvatar(@Req() request: Request, @Param('id') id: string, @Body() body: SetChatGroupAvatarRequest) {
-    const principal = await this.writer(request);
+    const principal = await this.managerWriter(request);
     return this.chat.setGroupAvatar(principal, id, body?.attachmentId);
   }
 
   @Delete('conversations/:id/avatar')
   async removeAvatar(@Req() request: Request, @Param('id') id: string) {
-    const principal = await this.writer(request);
+    const principal = await this.managerWriter(request);
     return this.chat.removeGroupAvatar(principal, id);
   }
 
@@ -192,7 +195,7 @@ export class ChatController {
     @Query('before') before?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.chat.messages(await this.access.principal(request), id, { before, limit });
+    return this.chat.messages(await this.access.authorizedPrincipal(request), id, { before, limit });
   }
 
   /**
@@ -214,6 +217,67 @@ export class ChatController {
   async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
     const principal = await this.writer(request);
     return this.chat.send(principal, id, body);
+  }
+
+  /** Bản đồ dùng cho thẻ vị trí: `google` (ảnh qua máy chủ) hoặc `osm`. */
+  @Get('map-config')
+  @Header('Cache-Control', 'private, max-age=300')
+  async mapConfig(@Req() request: Request) {
+    await this.access.principal(request);
+    return this.chat.mapConfig();
+  }
+
+  /** Ảnh bản đồ kiểu Google quanh một toạ độ (xem trước khi gửi vị trí). */
+  @Get('static-map')
+  async staticMap(@Req() request: Request, @Res() response: Response, @Query() query: Record<string, string>) {
+    const image = await this.chat.staticMapAt(await this.access.principal(request), query ?? {});
+    response.set({ 'Content-Type': image.contentType, 'Cache-Control': 'private, max-age=3600' }).send(Buffer.from(image.body));
+  }
+
+  /** Ảnh bản đồ của một tin vị trí (kèm hành trình nếu chia sẻ trực tiếp). `v` trong địa chỉ là dấu thời gian cập nhật để trình duyệt tải lại khi vị trí đổi. */
+  @Get('conversations/:id/messages/:messageId/map')
+  async messageMap(
+    @Req() request: Request,
+    @Res() response: Response,
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Query() query: Record<string, string>,
+  ) {
+    const image = await this.chat.staticMapOfMessage(await this.access.principal(request), id, messageId, query ?? {});
+    response.set({ 'Content-Type': image.contentType, 'Cache-Control': 'private, max-age=60' }).send(Buffer.from(image.body));
+  }
+
+  /** Người gửi báo vị trí mới khi đang chia sẻ trực tiếp. */
+  @Post('conversations/:id/messages/:messageId/location')
+  @HttpCode(200)
+  async updateLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string, @Body() body: UpdateChatLocationRequest) {
+    const principal = await this.writer(request);
+    return this.chat.updateLiveLocation(principal, id, messageId, body);
+  }
+
+  /** Người gửi dừng chia sẻ trực tiếp. */
+  @Post('conversations/:id/messages/:messageId/location/stop')
+  @HttpCode(200)
+  async stopLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const principal = await this.writer(request);
+    return { message: await this.chat.stopLiveLocation(principal, id, messageId) };
+  }
+
+  /** Hành trình của lần chia sẻ vị trí trực tiếp. */
+  @Get('conversations/:id/messages/:messageId/location/trail')
+  async locationTrail(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    return this.chat.locationTrail(await this.access.principal(request), id, messageId);
+  }
+
+  /** Cài đặt chat của chính người gọi (ví dụ "Ẩn trạng thái đã xem"). */
+  @Get('settings')
+  async settings(@Req() request: Request) {
+    return this.chat.getSettings(await this.access.principal(request));
+  }
+
+  @Put('settings')
+  async updateSettings(@Req() request: Request, @Body() body: UpdateChatSettingsRequest) {
+    return this.chat.updateSettings(await this.writer(request), body);
   }
 
   @Post('conversations/:id/read')
@@ -290,6 +354,16 @@ export class ChatController {
   @Get('attachments/:id/preview')
   async attachmentPreview(@Req() request: Request, @Param('id') id: string) {
     return this.chat.attachmentPreview(await this.access.principal(request), id);
+  }
+
+  /**
+   * Các route chạm cuộc chung toàn công ty (xem `canManage`, đổi tên, ảnh) cần quyền `core.chat.company.manage`. Token không
+   * mang quyền nên phải giải lại từ DB (kết quả được cache 30 giây); các route chat còn lại không cần quyền nên giữ `principal`.
+   */
+  private async managerWriter(request: Request) {
+    const principal = await this.access.authorizedPrincipal(request);
+    this.access.requireCsrf(request);
+    return principal;
   }
 
   private async writer(request: Request) {

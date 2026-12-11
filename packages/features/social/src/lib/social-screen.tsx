@@ -156,7 +156,7 @@ export function SocialScreen() {
 
   const permissions = me?.permissions;
   const canPost = Boolean(permissions?.includes('social.post.write'));
-  const canManage = Boolean(permissions?.includes('social.manage'));
+  const canManage = Boolean(permissions?.includes('social.manage') || permissions?.includes('social.topic.manage'));
   const tabs = useMemo(() => visibleTabs(permissions ?? [], counts, me?.canReadDirectory === true), [permissions, counts, me?.canReadDirectory]);
   const topicId = route.name === 'feed' || route.name === 'wall' ? route.topicId : undefined;
   const currentTopic = topics.find((topic) => topic.id === topicId);

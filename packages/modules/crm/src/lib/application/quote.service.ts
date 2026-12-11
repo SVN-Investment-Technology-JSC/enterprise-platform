@@ -665,7 +665,8 @@ export class QuoteService {
         tradeCategory: material.tradeCategory ?? null,
         salePrice: material.salePrice ?? null,
         vatRate: material.vatRate ?? null,
-        avgCost: material.avgCost ?? null,
+        // Giá vốn bình quân chỉ cho người xem được giá vốn báo giá (`crm.quote.cost.read`).
+        avgCost: canViewQuoteCost(actor) ? (material.avgCost ?? null) : null,
         totalAvailable: material.totalAvailable ?? null,
         availableByWarehouse: material.availableByWarehouse ?? null,
       })),

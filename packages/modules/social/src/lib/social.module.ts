@@ -497,6 +497,6 @@ import { SOCIAL_DISCOVERY_CONTROLLERS, SOCIAL_DISCOVERY_PROVIDERS } from './soci
       inject: [ORGANIZATION_DIRECTORY],
     },
   ],
-  exports: [SocialAttachmentService, SocialSchedulerService, TenantDatabaseRegistry, PostgresPoolRegistry],
+  exports: [SocialAttachmentService, SocialSchedulerService, TenantDatabaseRegistry, PostgresPoolRegistry, SOCIAL_SETTINGS],
 })
 export class SocialModule {}

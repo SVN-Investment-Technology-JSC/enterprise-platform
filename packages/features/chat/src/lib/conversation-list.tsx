@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
-import { AtSign, BellOff, CheckCheck, Pin, UsersRound } from 'lucide-react';
+import { AtSign, BellOff, CheckCheck, Pin, Settings, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState } from 'react';
 import { chatApi } from './chat-api';
@@ -35,10 +35,13 @@ export function ConversationList({
   people,
   nameOf,
   onCreateGroup,
+  onOpenSettings,
 }: {
   people: readonly ChatPerson[];
   nameOf: NameOf;
   onCreateGroup: () => void;
+  /** Có thì hiện nút bánh răng "Cài đặt chat" (trang chat riêng và trợ lý không có tiêu đề nổi chứa nút này). */
+  onOpenSettings?: () => void;
 }) {
   const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
   const drafts = useDraftTexts(me.userId, 'chat');
@@ -158,6 +161,11 @@ export function ConversationList({
         <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
           <UsersRound aria-hidden="true" />
         </button>
+        {onOpenSettings ? (
+          <button type="button" className={styles.iconButton} aria-label="Cài đặt chat" title="Cài đặt chat" onClick={onOpenSettings} style={{ width: 36, height: 36 }}>
+            <Settings aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
       <div className={styles.list} role="list">
         {!loaded ? <p className={styles.emptyList}>Đang tải…</p> : null}

@@ -8,11 +8,13 @@ import {
   type ChatAttachmentView,
   type ChatConversationList,
   type ChatConversationView,
+  type ChatLocationTrailResponse,
   type ChatMessagePage,
   type ChatMessageSearchPage,
   type ChatMessageView,
   type ChatPinList,
   type ChatReadAllResponse,
+  type ChatSettings,
   type ChatReaction,
   type ChatSharedKind,
   type ChatSharedPage,
@@ -23,6 +25,7 @@ import {
   type PeopleDirectory,
   type PeopleOrganization,
   type SendChatMessageRequest,
+  type UpdateChatLocationRequest,
   type SetChatGroupAvatarRequest,
   type SendChatMessageResponse,
   type UpdateChatConversationRequest,
@@ -94,6 +97,19 @@ export const chatApi = {
   messages: (id: string, before?: string) =>
     request<ChatMessagePage>(`${conversation(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   send: (id: string, body: SendChatMessageRequest) => request<SendChatMessageResponse>(`${conversation(id)}/messages`, json('POST', body)),
+  /** Bản đồ dùng cho thẻ vị trí: `google` (ảnh kiểu Google Maps lấy qua máy chủ) hoặc `osm` (client tự vẽ ô OpenStreetMap). */
+  mapConfig: () => request<{ provider: 'google' | 'osm' }>(`${CHAT_API_ROOT}/map-config`),
+  /** Chia sẻ vị trí trực tiếp: người gửi báo vị trí mới (máy chủ bỏ qua lần đến dưới 5 giây). `live: false` = đã hết hạn hoặc đã dừng. */
+  updateLocation: (conversationId: string, messageId: string, body: UpdateChatLocationRequest) =>
+    request<{ live: boolean }>(`${conversation(conversationId)}/messages/${encodeURIComponent(messageId)}/location`, json('POST', body)),
+  stopLocation: (conversationId: string, messageId: string) =>
+    request<{ message: ChatMessageView }>(`${conversation(conversationId)}/messages/${encodeURIComponent(messageId)}/location/stop`, { method: 'POST' }),
+  /** Hành trình (các điểm theo thứ tự) và vị trí hiện tại của một lần chia sẻ trực tiếp. */
+  locationTrail: (conversationId: string, messageId: string) =>
+    request<ChatLocationTrailResponse>(`${conversation(conversationId)}/messages/${encodeURIComponent(messageId)}/location/trail`),
+  /** Cài đặt chat của chính mình (ví dụ "Ẩn trạng thái đã xem"). */
+  settings: () => request<ChatSettings>(`${CHAT_API_ROOT}/settings`),
+  updateSettings: (settings: ChatSettings) => request<ChatSettings>(`${CHAT_API_ROOT}/settings`, json('PUT', settings)),
   /** "Đánh dấu đã đọc tất cả": mọi cuộc của mình trong một lệnh; trả số cuộc vừa chuyển sang đã đọc (0 nếu bấm lặp trong vài giây). */
   readAll: () => request<ChatReadAllResponse>(`${CHAT_API_ROOT}/conversations/read-all`, { method: 'POST' }),
   markRead: (id: string, messageId: string) => request<ChatConversationView>(`${conversation(id)}/read`, json('POST', { messageId })),

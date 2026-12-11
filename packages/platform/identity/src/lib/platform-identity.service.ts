@@ -56,7 +56,8 @@ import {
 import { actingManagerOn, listActingManagers, parseActingManagerCommand, upsertActingManager, vietnamToday } from './acting-managers.js';
 import { retryOnConnectionError } from './retry-on-connection-error.js';
 import { tenantSlugFromEmail } from './tenant-login.js';
-import { TenantAuthorizationService, uuid } from './tenant-authorization.js';
+import { TenantAuthorizationService, requiredActionsForUserUpdate, uuid } from './tenant-authorization.js';
+import { tenantActionAcceptors } from '@enterprise-platform/contracts-identity';
 import {
   appendSessionRevokedEvent,
   revokeTenantUserSessions,
@@ -1159,10 +1160,31 @@ export class PlatformIdentityService implements OnModuleDestroy {
    * Phải là chức danh, cùng sơ đồ tổ chức, không trỏ vào chính nó và không tạo
    * vòng — một vòng khiến chuỗi quản lý không bao giờ lên tới gốc.
    */
+  /**
+   * Ghi nhật ký thay đổi cây tổ chức ảnh hưởng chuỗi duyệt (gán người, đổi "báo cáo cho") vào `authorization_audit`.
+   * Chạy sau khi ghi, ngoài giao dịch của thao tác; lỗi ghi nhật ký không được làm hỏng thao tác đã xong.
+   */
+  private async auditOrganization(
+    pool: Pick<PostgresClient, 'query'>,
+    actorId: string | undefined,
+    operation: string,
+    subjectId: string,
+    before: unknown,
+    after: unknown,
+  ): Promise<void> {
+    if (!actorId || !/^[0-9a-f-]{36}$/i.test(subjectId)) return;
+    try {
+      await this.authorization.audit(pool as PostgresClient, actorId, operation, subjectId, before, after);
+    } catch {
+      /* Nhật ký là phụ trợ. */
+    }
+  }
+
   async setPositionReportsTo(
     tenantId: string,
     positionId: string,
     reportsToPositionId: string | null,
+    actorId?: string,
   ): Promise<{ id: string; reportsToPositionId: string | null }> {
     return this.withTenantCoreDatabase(tenantId, async (pool) => {
       const target = reportsToPositionId?.trim() || null;
@@ -1201,6 +1223,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
         `UPDATE core_schema.organization_nodes SET reports_to_position_id = $2, updated_at = now() WHERE id = $1`,
         [positionId, target],
       );
+      await this.auditOrganization(pool, actorId, 'org.reports_to.update', positionId, { reportsToPositionId: position.reportsTo }, { reportsToPositionId: target });
       return { id: positionId, reportsToPositionId: target };
     });
   }
@@ -1635,6 +1658,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
   async mutateCoreOrganization(
     tenantId: string,
     input: { action?: string; id?: string; data?: Record<string, unknown> },
+    actorId?: string,
   ): Promise<unknown> {
     const data = input.data ?? {};
     const action = input.action;
@@ -1853,7 +1877,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
           );
           employeeId = empRes.rows[0]?.id;
         }
-        return (
+        const created = (
           await pool.query(
             `INSERT INTO core_schema.organization_node_assignments (id,node_id,user_id,employee_id,is_primary,start_date,end_date,note,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,node_id AS "nodeId",user_id AS "userId",employee_id AS "employeeId",is_primary AS "isPrimary",start_date AS "startDate",end_date AS "endDate",note,status`,
             [
@@ -1869,6 +1893,8 @@ export class PlatformIdentityService implements OnModuleDestroy {
             ],
           )
         ).rows[0];
+        await this.auditOrganization(pool, actorId, 'org.assignment.create', id, null, created);
+        return created;
       }
       if (action === 'update-assignment') {
         const id = required(input.id, 'Bổ nhiệm');
@@ -1908,6 +1934,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
             organizationAssignmentStatus(data.status),
           ],
         );
+        await this.auditOrganization(pool, actorId, 'org.assignment.update', id, current.rows[0], result.rows[0]);
         return result.rows[0];
       }
       if (action === 'delete-tree') {
@@ -1932,10 +1959,12 @@ export class PlatformIdentityService implements OnModuleDestroy {
         return { status: 'deleted' };
       }
       if (action === 'delete-assignment') {
-        await pool.query(
-          'DELETE FROM core_schema.organization_node_assignments WHERE id=$1',
-          [required(input.id, 'Bổ nhiệm')],
+        const assignmentId = required(input.id, 'Bổ nhiệm');
+        const removed = await pool.query(
+          'DELETE FROM core_schema.organization_node_assignments WHERE id=$1 RETURNING node_id AS "nodeId", user_id AS "userId"',
+          [assignmentId],
         );
+        await this.auditOrganization(pool, actorId, 'org.assignment.delete', assignmentId, removed.rows[0] ?? null, null);
         return { status: 'deleted' };
       }
       throw new BadRequestException('Thao tác tổ chức không hợp lệ.');
@@ -2071,6 +2100,15 @@ export class PlatformIdentityService implements OnModuleDestroy {
     try {
       const result = await this.authorization.mutate(tenantId, actorId, async (pool) => {
         await this.authorization.protectAdmin(pool, userId, actorId);
+        // Đổi mật khẩu, email, trạng thái của người đang giữ quyền rủi ro cao mà người gọi không có là leo thang đặc quyền.
+        if (email !== undefined || status !== undefined || input.password)
+          await this.authorization.assertNotHigherPrivilege(pool, userId, actorId);
+        const before = (
+          await pool.query<{ fullName: string; email: string; status: string }>(
+            'SELECT full_name AS "fullName", email, status FROM core_schema.users WHERE id = $1',
+            [userId],
+          )
+        ).rows[0];
         if (status === 'active') {
           // Mở lại tài khoản đang khoá chiếm thêm một suất người dùng; giữ nguyên tài khoản đang hoạt động thì không tính.
           const current = await pool.query<{ status: string; is_active: boolean }>(
@@ -2098,8 +2136,23 @@ export class PlatformIdentityService implements OnModuleDestroy {
           ],
         );
         await this.authorization.assertAdminRemains(pool);
+        if (result.rows[0] && before)
+          // Không ghi mật khẩu; chỉ ghi có đổi hay không.
+          await this.authorization.audit(
+            pool,
+            actorId,
+            'user.update',
+            userId,
+            { fullName: before.fullName, email: before.email, status: before.status },
+            {
+              fullName: result.rows[0].fullName,
+              email: result.rows[0].email,
+              status: result.rows[0].status,
+              passwordChanged: !!input.password,
+            },
+          );
         return result;
-      }, 'core.users.update');
+      }, requiredActionsForUserUpdate(input).flatMap(tenantActionAcceptors));
       if (!result.rows[0])
         throw new NotFoundException('Không tìm thấy người dùng.');
       if (status === 'disabled' || input.password) {
@@ -2135,8 +2188,15 @@ export class PlatformIdentityService implements OnModuleDestroy {
     uuid(userId);
     const result = await this.authorization.mutate(tenantId, actorId, async (pool) => {
       await this.authorization.protectAdmin(pool, userId, actorId);
+      const before = (
+        await pool.query<{ fullName: string; email: string; status: string }>(
+          'SELECT full_name AS "fullName", email, status FROM core_schema.users WHERE id = $1',
+          [userId],
+        )
+      ).rows[0];
       const result = await pool.query('DELETE FROM core_schema.users WHERE id = $1', [userId]);
       await this.authorization.assertAdminRemains(pool);
+      if (result.rowCount && before) await this.authorization.audit(pool, actorId, 'user.delete', userId, before, null);
       return result;
     }, 'core.users.delete');
     if (!result.rowCount)

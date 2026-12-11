@@ -391,6 +391,9 @@ pub enum BridgeMessage {
     /// (`{type:'open-in-window', url:'<đường dẫn tương đối>'}`). `url` là dữ liệu của trang (KHÔNG tin cậy): app kiểm bằng `workwin::in_window_page` và
     /// dựng lại địa chỉ đầy đủ trên gốc ERP; sai thì bỏ + ghi nhật ký. Chỉ cửa sổ công việc/trang xử lý nhận; nơi khác bỏ + ghi nhật ký.
     OpenInWindow { url: String },
+    /// Nút cắt ảnh ở ô soạn tin (`{type:'screenshot', id}`, chỉ khi app báo khả năng `screenshot`): app ẩn cửa sổ của trang, chụp màn hình và mở lớp cắt
+    /// màn hình (mục 5o) thay cho hộp chọn màn hình của `getDisplayMedia`; kết quả gửi lại đúng trang bằng `{type:'screenshot-result', id, ...}`.
+    Screenshot { id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -402,7 +405,7 @@ pub enum CallBridgeState {
 
 /// Khả năng của app báo cho MỌI trang từ xa (`window.__ASSISTANT_CAPS`, mảng chuỗi, mở rộng được): trang đọc cờ để biết app có hiểu tin mới không và
 /// dùng đường dự phòng khi app cũ chưa có (ví dụ `open-in-window`, nếu thiếu thì trang gửi `open-external`).
-pub const CAPABILITIES: &[&str] = &["open-in-window"];
+pub const CAPABILITIES: &[&str] = &["open-in-window", "screenshot"];
 
 /// Script khởi tạo đặt `window.__ASSISTANT_CAPS`: chỉ THÊM các khả năng còn thiếu vào mảng đã có (không ghi đè, không đổi hành vi nào khác).
 pub fn capabilities_script() -> String {
@@ -504,6 +507,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             (url.len() <= 2048).then_some(())?;
             BridgeMessage::OpenInWindow { url: url.to_owned() }
         }
+        "screenshot" => BridgeMessage::Screenshot { id: object.get("id")?.as_str().filter(|id| crate::shot::valid_request_id(id))?.to_owned() },
         "meeting" => BridgeMessage::Meeting { code: crate::meeting::normalize(object.get("code")?.as_str()?)? },
         "log" => BridgeMessage::Log {
             level: match object.get("level").and_then(Value::as_str) {
@@ -958,6 +962,14 @@ mod tests {
             mask_queries(&format!("Xem trước lỗi: {SIGNED} (HTTP 403)")),
             "Xem trước lỗi: https://minio-erp.savinatestinghub.com/erp-documents/a/bao-cao.pdf ?… (HTTP 403)"
         );
+    }
+
+    #[test]
+    fn tin_cat_man_hinh_tu_trang_chat() {
+        assert_eq!(parse_bridge(r#"{"type":"screenshot","id":"shot-1"}"#), Some(BridgeMessage::Screenshot { id: "shot-1".into() }));
+        assert_eq!(parse_bridge(r#"{"type":"screenshot"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"screenshot","id":"<script>"}"#), None);
+        assert!(capabilities_script().contains("'screenshot'"), "trang biết app chụp được màn hình");
     }
 
     #[test]

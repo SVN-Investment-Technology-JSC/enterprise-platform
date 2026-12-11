@@ -6,6 +6,15 @@ export function progressLabelOf(summary: ApprovalSummaryView | null | undefined)
   return `${Math.min(summary.approvedCount, summary.requiredCount)}/${summary.requiredCount} đã duyệt`;
 }
 
+/**
+ * Đơn nhiều người duyệt đã có ít nhất một người duyệt nhưng chưa đủ ("1/2 đã duyệt"): hiện là "Đang duyệt" (màu khác) để phân biệt
+ * với đơn chưa ai duyệt ("0/2", vẫn là "Chờ duyệt"). Đơn một người duyệt hoặc chưa có dữ liệu thì không tính.
+ */
+export function isPartlyApproved(summary: ApprovalSummaryView | null | undefined): boolean {
+  if (!summary || summary.approvers.length < 2 || summary.requiredCount < 2) return false;
+  return summary.approvedCount >= 1 && summary.approvedCount < summary.requiredCount;
+}
+
 /** Tên những người còn thiếu từ nhãn suất ("Chức danh (Tên)" thành "Tên"). */
 export function waitingNames(waitingFor: readonly string[]): string {
   return waitingFor.map((label) => personNameOf(label)).filter(Boolean).join(', ');

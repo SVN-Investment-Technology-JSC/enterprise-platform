@@ -36,6 +36,11 @@ export interface LetterViewer {
   readonly clerkOnDuty: boolean;
   /** Văn thư hay bộ phận tổng hợp: theo dõi, đôn đốc việc giải quyết công văn. */
   readonly canTrack?: boolean;
+  /**
+   * Cấu hình "công văn mật chỉ hiện cho người liên quan trực tiếp": công văn mật không hiện cho cả phòng ban được giao
+   * hay cả phòng soạn thảo, chỉ cho trưởng phòng, người xử lý được chỉ định, người soạn.
+   */
+  readonly restrictedHandlersOnly?: boolean;
 }
 
 export interface StepFacts {
@@ -159,9 +164,17 @@ export function waitsOnCurrentStep(viewer: LetterViewer, letter: LetterFacts): b
   );
 }
 
-/** Người tiếp nhận, người soạn, người được giao hay đã làm một bước, người thuộc phòng ban xử lý, người được nhắc tên. */
+/**
+ * Người tiếp nhận, người soạn, người được giao hay đã làm một bước, người thuộc phòng ban xử lý, người được nhắc tên.
+ * Công văn mật khi cấu hình "chỉ người liên quan trực tiếp" bật: phòng ban được giao và phòng soạn thảo không tự động
+ * thấy, chỉ trưởng phòng, người xử lý được chỉ định, người đã gửi kết quả, người soạn.
+ */
 export function involves(viewer: LetterViewer, letter: LetterFacts): boolean {
-  if (letter.receivedBy === viewer.userId || isAuthorSide(viewer, letter)) return true;
+  const sealed = viewer.restrictedHandlersOnly === true && letter.restricted;
+  if (letter.receivedBy === viewer.userId) return true;
+  if (sealed ? letter.authorUserId === viewer.userId || Boolean(letter.authorUnitId && viewer.headUnitIds.has(letter.authorUnitId)) : isAuthorSide(viewer, letter)) {
+    return true;
+  }
   if (letter.mentionedUserIds.includes(viewer.userId)) return true;
   if (letter.revokeApproverIds?.includes(viewer.userId)) return true;
   if (letter.addressedUserId === viewer.userId) return true;
@@ -175,7 +188,9 @@ export function involves(viewer: LetterViewer, letter: LetterFacts): boolean {
   }
   return letter.assignments.some(
     (assignment) =>
-      memberOf(viewer, assignment.unitId) || assignment.submittedBy === viewer.userId || assignment.handlerUserId === viewer.userId,
+      (sealed ? viewer.headUnitIds.has(assignment.unitId) : memberOf(viewer, assignment.unitId)) ||
+      assignment.submittedBy === viewer.userId ||
+      assignment.handlerUserId === viewer.userId,
   );
 }
 

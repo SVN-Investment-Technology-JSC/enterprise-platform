@@ -9,6 +9,9 @@ const APPLE_TEAM_ID = 'W689RPSPTX';
 /** Đường dẫn web mở được bằng app. Đổi ở đây thì cả bản cũ (`paths`) lẫn bản mới (`components`) đổi theo. */
 export const APP_LINK_PATHS = ['/modules/*', '/chat/*', '/calendar*', '/dashboard*', '/meet/*'] as const;
 
+/** iOS: KHÔNG mở app cho link họp của khách (có tham số `org`). Luật loại trừ phải đứng trước luật `/meet/*`. */
+export const GUEST_MEETING_EXCLUDE = { '/': '/meet/*', '?': { org: '?*' }, exclude: true, comment: 'Link khách vào họp: mở trên trình duyệt' } as const;
+
 export function appleAppSiteAssociation() {
   const appId = `${APPLE_TEAM_ID}.${APP_BUNDLE_ID}`;
   return {
@@ -18,8 +21,10 @@ export function appleAppSiteAssociation() {
         {
           appID: appId,
           appIDs: [appId],
+          // Link KHÁCH (`/meet/<mã>?org=...`) mở trên trình duyệt kể cả máy có cài app: khách họp ngay không cần đăng nhập. Bản `paths` cũ (iOS 12)
+          // không lọc được theo tham số nên chỉ có ở `components`.
           paths: [...APP_LINK_PATHS],
-          components: APP_LINK_PATHS.map((path) => ({ '/': path })),
+          components: [GUEST_MEETING_EXCLUDE, ...APP_LINK_PATHS.map((path) => ({ '/': path }))],
         },
       ],
     },

@@ -271,10 +271,10 @@ describe('luồng trao đổi theo trạng thái đơn', () => {
     expect(() => assertThreadOpen('CANCELLED', 'DECISION')).toThrow(ConflictException);
   });
 
-  it('đơn đã hoàn tất chỉ còn nhận ý kiến kèm quyết định', () => {
+  it('đơn đã duyệt/từ chối/hoàn tất vẫn mở trao đổi tiếp (bình luận thường lẫn ý kiến quyết định)', () => {
     for (const status of ['APPROVED', 'REJECTED', 'DISBURSED', 'REPAID']) {
-      expect(isThreadClosed(status)).toBe(true);
-      expect(() => assertThreadOpen(status, 'COMMENT')).toThrow(ConflictException);
+      expect(isThreadClosed(status)).toBe(false);
+      expect(() => assertThreadOpen(status, 'COMMENT')).not.toThrow();
       expect(() => assertThreadOpen(status, 'DECISION')).not.toThrow();
     }
   });

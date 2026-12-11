@@ -65,7 +65,8 @@ const voipSender = (result: (id: string) => Partial<ApnsSendResult> = () => ({})
   return sender;
 };
 
-const options = (voip: ApnsVoipSender | null) => ({ callPushEnabled: true, now: () => NOW, voip });
+const quiet = { info: jest.fn(), warn: jest.fn() };
+const options = (voip: ApnsVoipSender | null, logger: Pick<Console, 'info' | 'warn'> = quiet) => ({ callPushEnabled: true, now: () => NOW, voip, logger });
 
 describe('FcmPushDispatcher: cuộc gọi đến qua APNs VoIP khi app iPhone tắt hẳn', () => {
   it('iPhone có token VoIP: đi APNs VoIP (đúng sandbox), KHÔNG gửi thêm gói alert của FCM cho máy đó; Android vẫn data-only FCM', async () => {
@@ -112,6 +113,26 @@ describe('FcmPushDispatcher: cuộc gọi đến qua APNs VoIP khi app iPhone t�
     await new FcmPushDispatcher(fcm, options(voip)).handleCallIncoming(db as never, incoming());
     expect(queries.some((q) => q.sql.includes('SET voip_token = NULL') && JSON.stringify(q.params).includes('ios-voip'))).toBe(true);
     expect(jest.mocked(fcm.sendCallEachForMulticast!).mock.calls[0]?.[0]).toEqual([IOS_VOIP.token]);
+  });
+
+  it('token gửi được ở môi trường kia (app cài từ Xcode): lưu lại apns_sandbox, không gửi FCM, ghi log từng máy', async () => {
+    const { db, queries } = makeDb([{ ...IOS_VOIP, apns_sandbox: false }]);
+    const fcm = fcmSender();
+    const logger = { info: jest.fn(), warn: jest.fn() };
+    const voip = voipSender(() => ({ sandbox: true, environmentChanged: true }));
+    await new FcmPushDispatcher(fcm, options(voip, logger)).handleCallIncoming(db as never, incoming());
+    const update = queries.find((q) => q.sql.includes('SET apns_sandbox = $2'));
+    expect(update?.params).toEqual([['ios-voip'], true]);
+    expect(fcm.sendCallEachForMulticast).not.toHaveBeenCalled();
+    expect(String(logger.info.mock.calls[0]?.[0])).toContain('ios-voip: OK (sandbox, đã đổi môi trường)');
+  });
+
+  it('APNs lỗi: ghi log lý do để dò', async () => {
+    const { db } = makeDb([IOS_VOIP]);
+    const logger = { info: jest.fn(), warn: jest.fn() };
+    const voip = voipSender(() => ({ success: false, errorCode: 'BadDeviceToken', invalidToken: true, sandbox: true }));
+    await new FcmPushDispatcher(fcmSender(), options(voip, logger)).handleCallIncoming(db as never, incoming());
+    expect(String(logger.warn.mock.calls[0]?.[0])).toContain('lỗi BadDeviceToken (sandbox), bỏ token VoIP');
   });
 
   it('không có bộ gửi FCM nhưng có APNs: iPhone vẫn đổ chuông', async () => {

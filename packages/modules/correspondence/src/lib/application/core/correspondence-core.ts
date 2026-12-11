@@ -462,6 +462,20 @@ export abstract class CorrespondenceCore {
     return rule;
   }
 
+  /** Quản trị văn thư: quản trị tenant hoặc `correspondence.manage` (chỉ định người làm văn thư, hạ độ mật). */
+  protected canAssignClerks(actor: CorrespondenceActor): boolean {
+    return actor.isTenantAdmin || actor.canManage === true;
+  }
+
+  /** Ghi nhật ký cấu hình / xuất sổ; lỗi ghi chỉ cảnh báo, không làm hỏng thao tác đã thành công. */
+  protected async audit(actor: CorrespondenceActor, kind: string, summary: string, details?: Record<string, unknown>): Promise<void> {
+    try {
+      await this.store.recordAudit(actor.tenantId, { userId: actor.userId, kind, summary, ...(details ? { details } : {}) });
+    } catch (error) {
+      this.logger.warn(`Không ghi được nhật ký văn thư (${kind}): ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   protected requireConfigure(actor: CorrespondenceActor): void {
     if (!actor.canConfigure && !actor.isTenantAdmin) throw new CorrespondenceForbiddenError('Bạn không có quyền cấu hình văn thư.');
   }
@@ -1059,6 +1073,7 @@ export abstract class CorrespondenceCore {
       clerkOnDuty: settings.clerkUserIds.length === 0 || settings.clerkUserIds.includes(actor.userId),
       // Văn thư hay bộ phận tổng hợp (xem báo cáo) theo dõi, đôn đốc.
       canTrack: actor.canRegister || actor.canReadReports || admin,
+      restrictedHandlersOnly: settings.restrictedHandlersOnly === true,
     };
   }
 

@@ -92,6 +92,21 @@ fn on_dismissed(reason: Option<ToastDismissalReason>) {
     }
 }
 
+/// Toast ngắn chỉ để báo (không có việc khi bấm): "Đã chép ảnh, bấm Ctrl+V để dán"...
+pub fn notice(icon: Option<&Path>, title: &str, text: &str) {
+    note_shown(&Duration::Short);
+    let mut toast = Toast::new(APP_ID).title(title).text1(text).duration(Duration::Short).on_dismissed(|reason| {
+        on_dismissed(reason);
+        Ok(())
+    });
+    if let Some(icon) = icon {
+        toast = toast.icon(icon, IconCrop::Square, APP_NAME);
+    }
+    if let Err(error) = toast.show() {
+        log::warn(&format!("không hiện được thông báo Windows: {error}"));
+    }
+}
+
 /// Toast "Đã tải xong" sau khi lưu tệp từ khung chat; bấm vào thì mở tệp bằng ứng dụng mặc định của Windows.
 pub fn downloaded(icon: Option<&Path>, path: &Path) {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

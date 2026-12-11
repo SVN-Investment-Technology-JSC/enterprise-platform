@@ -46,11 +46,13 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
   {
     key: 'hr-profile',
     name: 'HRM - Nhân sự (hồ sơ)',
-    description: 'Quản lý hồ sơ nhân viên, liên kết tài khoản, người phụ thuộc.',
+    description: 'Quản lý hồ sơ nhân viên, hợp đồng lao động, ngừng nhân viên, liên kết tài khoản, người phụ thuộc.',
     actions: [
       ...SELF_ACTIONS,
       'hrm.employee.read',
       'hrm.employee.manage',
+      'hrm.employee.deactivate',
+      'hrm.contract.manage',
       'hrm.employee.link-account',
       'hrm.custody.manage',
       'hrm.appointment.read',

@@ -162,6 +162,8 @@ services:
       <<: [*database-environment, *tenant-deletion-environment]
       PORT: '3333'
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?}
+      # Bản đồ kiểu Google cho thẻ vị trí / hành trình trong chat (Google Static Maps API). Để trống: dùng bản đồ OpenStreetMap. Khoá chỉ nằm ở máy chủ.
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
       # Lịch biểu lấy nghỉ phép, công tác, sinh nhật, ngày lễ từ HRM qua route nội bộ (cần service token ở trên).
       HRM_API_URL: http://hrm-api:3339/api/hrm
       INVENTORY_INTERNAL_API_URL: http://inventory-api:3336/api/inventory

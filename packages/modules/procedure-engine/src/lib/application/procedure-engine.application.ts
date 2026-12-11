@@ -78,6 +78,7 @@ import {
   holdsProcedureRole,
   linkedWorkItemId,
   isProcedureParticipant,
+  procedureCommentsOpen,
   canStartWithAssignment,
   matchesProcedureAssignment,
   runtimeStages,
@@ -85,6 +86,7 @@ import {
   hasFinishedOwnApproval,
   type ProcedureActor,
 } from '../domain/procedure-authorization.js';
+import { redactSensitiveForActor } from '../domain/procedure-sensitive.js';
 import {
   isApproverStage,
   openSlots,
@@ -2550,6 +2552,9 @@ export class ProcedureEngineApplication {
       if (!actor.canCreateInstances && !actor.isOverride) {
         throw new ProcedureEngineError('forbidden', 'Bạn chưa được quyền tạo đơn.');
       }
+      if (actor.canCreateOnBehalf === false && !actor.isOverride) {
+        throw new ProcedureEngineError('forbidden', 'Bạn chưa được quyền tạo đơn hộ người khác.');
+      }
       try {
         // Tên lấy từ sơ đồ tổ chức, không tin tên trình duyệt gửi lên.
         submitter = (await this.initiatorActors?.resolve(actor.tenantId, onBehalfOf)) ?? undefined;
@@ -4140,10 +4145,10 @@ export class ProcedureEngineApplication {
           'Chỉ người có mặt trong hồ sơ mới gửi được trao đổi.',
         );
       }
-      if (instance.status !== 'running') {
+      if (!procedureCommentsOpen(instance.status)) {
         throw new ProcedureEngineError(
           'conflict',
-          'Hồ sơ đã kết thúc — chỉ đọc lại được lịch sử trao đổi.',
+          'Hồ sơ đã huỷ — chỉ đọc lại được lịch sử trao đổi.',
         );
       }
 
@@ -4302,7 +4307,8 @@ export class ProcedureEngineApplication {
     const empty = { running: 0, completed: 0, cancelled: 0, total: 0 };
     if (!this.store.listHistory) return { items: [], total: 0, offset, limit, counts: empty };
     const rows = await this.store.listHistory(actor.tenantId, {
-      participantId: actor.isOverride ? undefined : actor.userId,
+      // `read_all` đọc cả lịch sử 1Office, như `getWorkspace` và `isProcedureParticipant`.
+      participantId: actor.isOverride || actor.canReadAllInstances === true ? undefined : actor.userId,
       status: query.status === 'all' ? undefined : query.status,
       query: text || undefined,
       startedFrom: query.from ? vietnamDayStart(query.from, 'from') : undefined,
@@ -4366,7 +4372,7 @@ export class ProcedureEngineApplication {
   ): Promise<{ readonly canComment: boolean }> {
     const found = await this.participantInstance(actor, instanceId);
     // Hồ sơ lịch sử chỉ đọc: vào phòng để xem được, nhưng không gửi trao đổi.
-    return { canComment: found.kind === 'engine' && found.instance.status === 'running' };
+    return { canComment: found.kind === 'engine' && procedureCommentsOpen(found.instance.status) };
   }
 
   /**
@@ -4924,21 +4930,38 @@ export class ProcedureEngineApplication {
     );
   }
 
+  /**
+   * Người gọi huỷ hiệu lực được hồ sơ này không: cùng luật với `reverseInstance` (quyền `procedure.instance.reverse`; hồ sơ
+   * gắn Workspace và cài đặt `engineReverseWho = admin_or_approver` thì người giữ vai A cũng được), để giao diện hiện nút
+   * theo từng hồ sơ thay vì đoán từ quyền override.
+   */
+  private canReverseInstance(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+    if (actor.canReverseInstances === true || (actor.canReverseInstances === undefined && actor.isOverride)) return true;
+    return (
+      isWorkspaceLinkedInstance(instance) &&
+      this.lastLinkSettings.get(actor.tenantId)?.engineReverseWho === 'admin_or_approver' &&
+      holdsProcedureRole(instance, actor, 'A')
+    );
+  }
+
   private withAuthorization(
     instance: ProcedureInstance,
     actor: ProcedureActor,
   ): ProcedureInstance {
     // Dấu vết trao đổi đã xoá chỉ nằm trong state; cờ sửa/xoá của từng trao đổi tính theo người xem trên bản sao.
-    const { deletedComments: _auditTrail, ...visible } = instance;
+    const { deletedComments: _auditTrail, ...visible } = redactSensitiveForActor(instance, actor);
     return {
       ...visible,
       activity: withCommentPermissions(instance, actor, this.clock.now().getTime()),
       sourceSummary: instance.sourceSummary ?? null,
-      authorization: deriveProcedureAuthorization(
-        instance,
-        actor,
-        this.lastLinkSettings.get(actor.tenantId)?.engineDeleteLinkedWho,
-      ),
+      authorization: {
+        ...deriveProcedureAuthorization(
+          instance,
+          actor,
+          this.lastLinkSettings.get(actor.tenantId)?.engineDeleteLinkedWho,
+        ),
+        canReverse: this.canReverseInstance(instance, actor),
+      },
     };
   }
 

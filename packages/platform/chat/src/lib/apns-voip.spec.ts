@@ -104,7 +104,7 @@ describe('JWT, header, payload', () => {
 });
 
 /** Phiên HTTP/2 giả: ghi lại máy chủ và yêu cầu, trả phản hồi theo kịch bản. */
-function fakeHttp2(replies: Array<{ status: number; reason?: string }> | ((path: string) => { status: number; reason?: string })) {
+function fakeHttp2(replies: Array<{ status: number; reason?: string }> | ((path: string, host: string) => { status: number; reason?: string })) {
   const requests: Array<{ host: string; headers: Record<string, string>; body: string }> = [];
   const hosts: string[] = [];
   let index = 0;
@@ -119,7 +119,7 @@ function fakeHttp2(replies: Array<{ status: number; reason?: string }> | ((path:
       stream.close = () => undefined;
       stream.end = (body: string) => {
         requests.push({ host, headers, body });
-        const reply = typeof replies === 'function' ? replies(headers[':path'] as string) : (replies[index++] ?? { status: 200 });
+        const reply = typeof replies === 'function' ? replies(headers[':path'] as string, host) : (replies[index++] ?? { status: 200 });
         setImmediate(() => {
           stream.emit('response', { ':status': reply.status });
           if (reply.reason) stream.emit('data', JSON.stringify({ reason: reply.reason }));
@@ -171,7 +171,12 @@ describe('apnsVoipSender', () => {
   });
 
   it('410 / BadDeviceToken báo token hỏng; 503 là lỗi tạm (không đánh dấu hỏng)', async () => {
-    const http2 = fakeHttp2([{ status: 410, reason: 'Unregistered' }, { status: 400, reason: 'BadDeviceToken' }, { status: 503, reason: 'ServiceUnavailable' }]);
+    const replies: Record<string, { status: number; reason?: string }> = {
+      x: { status: 410, reason: 'Unregistered' },
+      y: { status: 400, reason: 'BadDeviceToken' },
+      z: { status: 503, reason: 'ServiceUnavailable' },
+    };
+    const http2 = fakeHttp2((path) => replies[path.slice(-1)] ?? { status: 200 });
     const sender = apnsVoipSender(config, { connect: http2.connect, now: () => NOW });
     const results = await sender.sendIncoming(
       ['x', 'y', 'z'].map((id) => ({ id, voipToken: id.repeat(64), sandbox: false })),
@@ -182,6 +187,25 @@ describe('apnsVoipSender', () => {
       [false, true, 'BadDeviceToken'],
       [false, false, 'ServiceUnavailable'],
     ]);
+  });
+
+  it('BadDeviceToken: thử lại ở máy chủ kia; gửi được thì báo đổi môi trường', async () => {
+    // Token sandbox (app cài từ Xcode) nhưng máy báo production.
+    const http2 = fakeHttp2((_path, host) => (host === APNS_SANDBOX_HOST ? { status: 200 } : { status: 400, reason: 'BadDeviceToken' }));
+    const sender = apnsVoipSender(config, { connect: http2.connect, now: () => NOW });
+    const [result] = await sender.sendIncoming([{ id: 'a', voipToken: 'aa'.repeat(32), sandbox: false }], message);
+    expect(result).toMatchObject({ id: 'a', success: true, invalidToken: false, sandbox: true, environmentChanged: true });
+    expect(http2.requests.map((r) => r.host)).toEqual([APNS_PRODUCTION_HOST, APNS_SANDBOX_HOST]);
+  });
+
+  it('BadDeviceToken ở cả hai máy chủ: token hỏng; máy chủ kia lỗi tạm thì giữ token', async () => {
+    const bad = fakeHttp2(() => ({ status: 400, reason: 'BadDeviceToken' }));
+    const [both] = await apnsVoipSender(config, { connect: bad.connect, now: () => NOW }).sendIncoming([{ id: 'a', voipToken: 'aa'.repeat(32), sandbox: true }], message);
+    expect(both).toMatchObject({ success: false, invalidToken: true, errorCode: 'BadDeviceToken', sandbox: true });
+    expect(both?.environmentChanged).toBeUndefined();
+    const flaky = fakeHttp2((_path, host) => (host === APNS_SANDBOX_HOST ? { status: 400, reason: 'BadDeviceToken' } : { status: 503, reason: 'ServiceUnavailable' }));
+    const [kept] = await apnsVoipSender(config, { connect: flaky.connect, now: () => NOW }).sendIncoming([{ id: 'a', voipToken: 'aa'.repeat(32), sandbox: true }], message);
+    expect(kept).toMatchObject({ success: false, invalidToken: false });
   });
 
   it('lỗi mạng khi mở kết nối không ném ra ngoài', async () => {

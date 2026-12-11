@@ -228,7 +228,7 @@ describe('callResultFor và callPreviewExcerpt: mọi tổ hợp theo góc nhìn
 });
 
 describe('missedCallRecipients', () => {
-  it('chỉ người được mời có trạng thái cuối missed; không người gọi, không người đã nhận/từ chối/bận', () => {
+  it('người được mời có trạng thái cuối missed và người đang bận (máy bận); không người gọi, không người đã nhận/từ chối', () => {
     const call = ended({
       participants: [
         { userId: AN, status: 'left', joinedAt: START },
@@ -238,7 +238,7 @@ describe('missedCallRecipients', () => {
         { userId: '55555555-5555-4555-8555-555555555555', status: 'left', joinedAt: START },
       ],
     });
-    expect(missedCallRecipients(call)).toEqual([BINH]);
+    expect(missedCallRecipients(call)).toEqual([BINH, DUNG]);
     expect(missedCallRecipients(answered)).toEqual([]);
   });
 });

@@ -97,6 +97,12 @@ export interface ModuleShellProps<TViewId extends string = string> {
    */
   readonly embedTabs?: boolean;
   /**
+   * Chỉ kiểu `light`: mục dùng riêng cho dải tab của khu nhúng trong trợ lý máy tính; không khai thì dùng `nav`. Dành cho module có thanh bên
+   * lọc mục theo "phần" (ví dụ CRM: Quản lý khách hàng / Bán hàng) và bộ chuyển phần (`navSwitcher`) không có trong trang nhúng: truyền ở đây
+   * ĐỦ các mục để mọi màn của module đều mở được từ dải tab. Ngoài trợ lý không đổi gì.
+   */
+  readonly embedNav?: readonly ModuleNavItem<TViewId>[];
+  /**
    * Chỉ kiểu `light`: các bậc thêm vào cuối breadcrumb, sau tên trang — ví dụ
    * tên dự án đang mở: "Không gian làm việc › Dự án › SCADA nhà máy Tân Ân".
    */

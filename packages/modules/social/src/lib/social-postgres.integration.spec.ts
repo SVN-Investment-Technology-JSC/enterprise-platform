@@ -9,6 +9,7 @@ import {
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ATTACHMENT_STORAGE } from './application/attachment-storage.port.js';
 import { ORGANIZATION_DIRECTORY } from './application/organization-directory.port.js';
+import { SOCIAL_SETTINGS, type SocialSettingsPort } from './application/ports/social-settings.port.js';
 import { PEOPLE_PROFILE } from './application/ports/people-profile.port.js';
 import { HttpOrgStructure } from './infrastructure/http-org-structure.js';
 import type { SocialActor } from './application/social-actor.js';
@@ -50,6 +51,7 @@ const MIGRATIONS = [
   'tenant/social/0009-social-post-topics.sql',
   'tenant/social/0010-social-more-reactions.sql',
   'tenant/social/0011-social-bookmark-folders.sql',
+  'tenant/social/0012-social-comment-edits.sql',
 ];
 
 function actor(tenantId: string, userId: string, over: Partial<SocialActor> = {}): SocialActor {
@@ -197,6 +199,40 @@ integration('Mạng nội bộ P2/P3 trên PostgreSQL thật', () => {
         topicIds: Array.from({ length: 6 }, () => randomUUID()),
       }),
     ).rejects.toBeInstanceOf(SocialValidationError);
+  });
+
+  it('MX-03: kiểm duyệt sửa bình luận của người khác thì lưu bản cũ vào comment_edits; tác giả tự sửa thì không; xoá bình luận xoá luôn lịch sử', async () => {
+    const post = await publishing.create(actor(tenantId, alice), { bodyHtml: '<p>Bài có bình luận</p>' });
+    const comment = await comments.create(actor(tenantId, bob), post.id, { body: 'Bình luận gốc' });
+    await comments.update(actor(tenantId, bob), comment.id, { body: 'Bình luận tự sửa' });
+    const edits = () =>
+      pool.query<{ edited_by: string; previous_body: string }>(
+        `SELECT edited_by, previous_body FROM social_schema.comment_edits WHERE comment_id = $1 ORDER BY edited_at`,
+        [comment.id],
+      );
+    expect((await edits()).rows).toEqual([]);
+    await comments.update(actor(tenantId, carol, { canModerate: true }), comment.id, { body: 'Kiểm duyệt đã sửa' });
+    expect((await edits()).rows).toEqual([{ edited_by: carol, previous_body: 'Bình luận tự sửa' }]);
+    const current = await pool.query<{ body: string }>(`SELECT body FROM social_schema.comments WHERE id = $1`, [comment.id]);
+    expect(current.rows[0]?.body).toBe('Kiểm duyệt đã sửa');
+    await pool.query(`DELETE FROM social_schema.comments WHERE id = $1`, [comment.id]);
+    expect((await edits()).rows).toEqual([]);
+  });
+
+  it('MX-01: cài đặt enforceMemberPermissions mặc định tắt, bật rồi đọc lại đúng, không đụng wallRequireApproval', async () => {
+    const settings = moduleRef.get<SocialSettingsPort>(SOCIAL_SETTINGS);
+    expect(await settings.get(tenantId)).toEqual({ wallRequireApproval: false });
+    expect(await settings.update(tenantId, { enforceMemberPermissions: true }, alice)).toEqual({
+      wallRequireApproval: false,
+      enforceMemberPermissions: true,
+    });
+    expect(await settings.update(tenantId, { wallRequireApproval: true }, alice)).toEqual({
+      wallRequireApproval: true,
+      enforceMemberPermissions: true,
+    });
+    expect(await settings.update(tenantId, { enforceMemberPermissions: false, wallRequireApproval: false }, alice)).toEqual({
+      wallRequireApproval: false,
+    });
   });
 
   it('xoá bài xoá luôn dòng và object của tệp bài lẫn tệp bình luận (kể cả poster và bản gốc video)', async () => {

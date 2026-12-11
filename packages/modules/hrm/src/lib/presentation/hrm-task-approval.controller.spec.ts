@@ -53,12 +53,10 @@ function setupController() {
     displayName: 'Trần Quản Lý',
     email: 'manager@example.com',
   };
+  const context = { tenantId: 't-pilot', principal, pool: {} };
   const ctx = {
-    getContext: jest.fn(async () => ({
-      tenantId: 't-pilot',
-      principal,
-      pool: {},
-    })),
+    getContext: jest.fn(async () => context),
+    approverContext: jest.fn(async () => context),
   };
 
   const taskService = {
@@ -265,5 +263,43 @@ describe('HrmTaskApprovalService - Logic & Rules Enforcement', () => {
         idempotencyKey: 'idemp-3',
       }),
     ).rejects.toThrow(ConflictException);
+  });
+
+  describe('quyền duyệt qua ngăn kéo tác vụ (NS-01)', () => {
+    it('chi tiết và hành động đều đi qua approverContext với hrm.request.approve, đúng loại đơn và mã đơn', async () => {
+      const { controller, ctx } = setupController();
+      await controller.getTaskDetail(req, 'leave', 'req-1');
+      await controller.getTaskDetailByTaskId(req, 'hrm:correction:req-2');
+      await controller.executeTaskAction(req, 'ot', 'req-3', { action: 'APPROVE' });
+      await controller.executeTaskActionByTaskId(req, 'hrm:business_trip:req-4', { action: 'APPROVE' });
+      expect(ctx.approverContext.mock.calls.map((c: any[]) => c.slice(1))).toEqual([
+        ['hrm.request.approve', 'leave', 'req-1'],
+        ['hrm.request.approve', 'correction', 'req-2'],
+        ['hrm.request.approve', 'ot', 'req-3'],
+        ['hrm.request.approve', 'business_trip', 'req-4'],
+      ]);
+    });
+
+    it('người chỉ có hrm.read (không được giao đơn): bị chặn 403, không xem và không duyệt được', async () => {
+      const { controller, ctx, taskService } = setupController();
+      ctx.approverContext.mockRejectedValue(new ForbiddenException({ code: 'ACCESS_DENIED' }));
+      await expect(controller.getTaskDetail(req, 'leave', 'req-1')).rejects.toThrow(ForbiddenException);
+      await expect(controller.getTaskDetailByTaskId(req, 'hrm:leave:req-1')).rejects.toThrow(ForbiddenException);
+      await expect(controller.executeTaskAction(req, 'leave', 'req-1', { action: 'APPROVE' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(
+        controller.executeTaskActionByTaskId(req, 'hrm:leave:req-1', { action: 'REJECT', reason: 'x' }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(taskService.getTaskDetail).not.toHaveBeenCalled();
+      expect(taskService.executeAction).not.toHaveBeenCalled();
+    });
+
+    it('danh sách tác vụ chờ vẫn chỉ cần hrm.read (phạm vi do service lọc)', async () => {
+      const { controller, ctx } = setupController();
+      await controller.getPendingTasks(req);
+      expect(ctx.getContext).toHaveBeenCalledWith(req, 'hrm.read');
+      expect(ctx.approverContext).not.toHaveBeenCalled();
+    });
   });
 });

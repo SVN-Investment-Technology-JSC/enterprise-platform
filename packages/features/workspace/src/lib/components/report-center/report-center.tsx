@@ -19,7 +19,16 @@ import styles from './report-center.module.scss';
 const messageOf = (cause: unknown, fallback: string): string => (cause as { message?: string } | null)?.message ?? fallback;
 
 /** Một báo cáo đang mở: form tham số, kết quả xem trước và các nút xuất. */
-function ReportRunner({ item, onBack }: { readonly item: ReportCenterCatalogItem; readonly onBack: () => void }) {
+function ReportRunner({
+  item,
+  onBack,
+  canExport = true,
+}: {
+  readonly item: ReportCenterCatalogItem;
+  readonly onBack: () => void;
+  /** Được xuất tệp (`workspace.report.export`); tắt thì ẩn nút xuất và in (bản in đi qua cùng đường xuất PDF). */
+  readonly canExport?: boolean;
+}) {
   const [form, setForm] = useState<ReportFormState>(() => emptyForm(item.key));
   const [doc, setDoc] = useState<ReportDocument>();
   const [loading, setLoading] = useState(false);
@@ -106,18 +115,22 @@ function ReportRunner({ item, onBack }: { readonly item: ReportCenterCatalogItem
           <button type="button" className={styles.actionButton} aria-label="Tải lại" disabled={blocked !== undefined} onClick={() => void reload()}>
             <RefreshCw size={14} /> Tải lại
           </button>
-          <button type="button" className={`${styles.actionButton} ${styles.primary}`} disabled={disabled} onClick={() => void download('xlsx')}>
-            <FileSpreadsheet size={14} /> Xuất Excel
-          </button>
-          <button type="button" className={`${styles.actionButton} ${styles.primary}`} disabled={disabled} onClick={() => void download('pdf')}>
-            <FileText size={14} /> Xuất PDF
-          </button>
-          <button type="button" className={styles.actionButton} disabled={disabled} onClick={() => void download('csv')}>
-            <Table2 size={14} /> CSV
-          </button>
-          <button type="button" className={styles.actionButton} disabled={disabled} onClick={() => void print()}>
-            <Printer size={14} /> In
-          </button>
+          {canExport ? (
+            <>
+              <button type="button" className={`${styles.actionButton} ${styles.primary}`} disabled={disabled} onClick={() => void download('xlsx')}>
+                <FileSpreadsheet size={14} /> Xuất Excel
+              </button>
+              <button type="button" className={`${styles.actionButton} ${styles.primary}`} disabled={disabled} onClick={() => void download('pdf')}>
+                <FileText size={14} /> Xuất PDF
+              </button>
+              <button type="button" className={styles.actionButton} disabled={disabled} onClick={() => void download('csv')}>
+                <Table2 size={14} /> CSV
+              </button>
+              <button type="button" className={styles.actionButton} disabled={disabled} onClick={() => void print()}>
+                <Printer size={14} /> In
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
       <ReportParamsForm item={item} form={form} onChange={(patch) => setForm((current) => ({ ...current, ...patch }))} />
@@ -155,7 +168,7 @@ export function ReportCenter() {
   }, []);
 
   const active = catalog?.items.find((item) => item.key === activeKey);
-  if (active) return <ReportRunner key={active.key} item={active} onBack={() => setActiveKey(undefined)} />;
+  if (active) return <ReportRunner key={active.key} item={active} onBack={() => setActiveKey(undefined)} canExport={catalog?.canExport !== false} />;
 
   if (!catalog) {
     return error ? (

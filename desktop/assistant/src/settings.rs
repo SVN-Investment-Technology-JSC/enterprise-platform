@@ -66,6 +66,13 @@ pub struct Settings {
     pub nav_hidden: Vec<String>,
     /// Bề rộng thanh điều hướng trái (logic) người dùng kéo; trống = mặc định (`panel::RAIL_LOGICAL`). Đọc qua `panel::clamp_rail`.
     pub rail_width: Option<f64>,
+    /// Mức cỡ biểu tượng và cỡ chữ của thanh điều hướng trái (0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn); trống = vừa. Đọc qua `panel::clamp_rail_level`.
+    pub rail_icon_level: Option<u8>,
+    pub rail_font_level: Option<u8>,
+    /// Phím tắt toàn cục mở lớp cắt màn hình (chuỗi chuẩn `shot::Hotkey::label`, ví dụ `Ctrl+Alt+A`); hỏng thì dùng mặc định (`shot::hotkey_or_default`).
+    pub screenshot_hotkey: String,
+    /// Bật/tắt phím tắt cắt màn hình. Mặc định BẬT (tệp cũ chưa có trường này cũng bật).
+    pub screenshot_hotkey_enabled: bool,
 }
 
 /// Mã khu dùng làm khoá trong tệp cài đặt (cùng mã với trang nội bộ).
@@ -115,6 +122,10 @@ impl Default for Settings {
             nav_order: Vec::new(),
             nav_hidden: Vec::new(),
             rail_width: None,
+            rail_icon_level: None,
+            rail_font_level: None,
+            screenshot_hotkey: crate::shot::DEFAULT_HOTKEY.to_owned(),
+            screenshot_hotkey_enabled: true,
         }
     }
 }
@@ -180,6 +191,20 @@ impl Settings {
         }
     }
 
+    /// Phím tắt cắt màn hình đang lưu (đã làm sạch; chuỗi hỏng → mặc định).
+    pub fn screenshot_hotkey(&self) -> crate::shot::Hotkey {
+        crate::shot::hotkey_or_default(&self.screenshot_hotkey)
+    }
+
+    /// Đổi phím tắt cắt màn hình: chỉ nhận tổ hợp hợp lệ (lưu dạng chuẩn); `combo` vắng thì chỉ bật/tắt. Trả lỗi để trang hiện.
+    pub fn set_screenshot_hotkey(&mut self, combo: Option<&str>, enabled: bool) -> Result<(), crate::shot::HotkeyError> {
+        if let Some(combo) = combo {
+            self.screenshot_hotkey = crate::shot::Hotkey::parse(combo)?.label();
+        }
+        self.screenshot_hotkey_enabled = enabled;
+        Ok(())
+    }
+
     /// Tạm dừng thêm `secs` giây kể từ `now`.
     pub fn pause_for(&mut self, now_secs: u64, secs: u64) {
         self.paused_until = Some(now_secs.saturating_add(secs));
@@ -204,6 +229,24 @@ mod tests {
         assert!(settings.is_paused(1_000));
         assert!(settings.is_paused(4_599));
         assert!(!settings.is_paused(4_600));
+    }
+
+    #[test]
+    fn co_icon_va_co_chu_thanh_trai_luu_doc_lai_va_tep_cu_la_muc_vua() {
+        let dir = fsutil::temp_dir("settings-rail-look");
+        let path = dir.join("settings.json");
+        std::fs::write(&path, br#"{"autostart": true}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!((old.rail_icon_level, old.rail_font_level), (None, None), "tệp cũ chưa có trường");
+        assert_eq!(crate::panel::clamp_rail_level(old.rail_icon_level), crate::panel::RAIL_LEVEL_DEFAULT);
+        let mut settings = Settings::default();
+        settings.rail_icon_level = Some(3);
+        settings.rail_font_level = Some(2);
+        settings.save(&path).unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!((loaded.rail_icon_level, loaded.rail_font_level), (Some(3), Some(2)));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"railIconLevel\"") && text.contains("\"railFontLevel\""), "{text}");
     }
 
     #[test]
@@ -312,6 +355,33 @@ mod tests {
         let mut hide_all = loaded;
         hide_all.set_nav(&[], &all);
         assert_eq!(hide_all.nav_hidden.len(), crate::panel::ALL_TABS.len() - 1);
+    }
+
+    #[test]
+    fn phim_tat_cat_man_hinh_mac_dinh_luu_doc_lai_va_tep_cu() {
+        let dir = fsutil::temp_dir("settings-shot");
+        let path = dir.join("settings.json");
+        // Tệp cũ chưa có trường: phím mặc định, đang bật.
+        std::fs::write(&path, br#"{"autostart": true}"#).unwrap();
+        let old = Settings::load(&path);
+        assert!(old.screenshot_hotkey_enabled);
+        assert_eq!(old.screenshot_hotkey().label(), crate::shot::DEFAULT_HOTKEY);
+        // Đổi phím (lưu dạng chuẩn), tắt, lưu rồi đọc lại.
+        let mut settings = Settings::default();
+        settings.set_screenshot_hotkey(Some("shift + ctrl + q"), false).unwrap();
+        assert_eq!(settings.screenshot_hotkey, "Ctrl+Shift+Q");
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"screenshotHotkey\": \"Ctrl+Shift+Q\"") && text.contains("\"screenshotHotkeyEnabled\": false"), "{text}");
+        assert_eq!(Settings::load(&path), settings);
+        // Phím sai: không đổi gì; chỉ bật/tắt thì giữ phím.
+        assert_eq!(settings.set_screenshot_hotkey(Some("Q"), true), Err(crate::shot::HotkeyError::NeedModifier));
+        assert_eq!((settings.screenshot_hotkey.as_str(), settings.screenshot_hotkey_enabled), ("Ctrl+Shift+Q", false));
+        settings.set_screenshot_hotkey(None, true).unwrap();
+        assert_eq!((settings.screenshot_hotkey.as_str(), settings.screenshot_hotkey_enabled), ("Ctrl+Shift+Q", true));
+        // Tệp sửa tay hỏng: dùng mặc định.
+        std::fs::write(&path, br#"{"screenshotHotkey": "Alt+F4"}"#).unwrap();
+        assert_eq!(Settings::load(&path).screenshot_hotkey().label(), crate::shot::DEFAULT_HOTKEY);
     }
 
     #[test]

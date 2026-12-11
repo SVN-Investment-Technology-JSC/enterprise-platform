@@ -35,7 +35,7 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
   ],
   hrm: [
     { label: 'Bàn làm việc', hint: 'Tổng quan', path: '/', anyOf: ['hrm.self.read', 'hrm.dashboard.read'] },
-    { label: 'Giám sát chấm công', hint: 'Tổng quan', path: '/attendance-monitor', anyOf: ['hrm.attendance.read', 'hrm.timesheet.read', 'hrm.request.approve'] },
+    { label: 'Giám sát chấm công', hint: 'Tổng quan', path: '/attendance-monitor', anyOf: ['hrm.attendance.read', 'hrm.timesheet.read', 'hrm.request.approve', 'hrm.attendance.read.unit'] },
     { label: 'Đơn từ cần xử lý', hint: 'Tổng quan', path: '/approvals', anyOf: ['hrm.request.approve', 'hrm.request.approve.all', 'hrm.request.read', 'hrm.request.manage', 'hrm.advance.read'] },
     { label: 'Công của tôi', hint: 'Cá nhân', path: '/my-work', anyOf: ['hrm.self.read', 'hrm.self.leave'] },
     { label: 'Bảng công', hint: 'Công của tôi', path: '/my-work?view=timesheet', anyOf: ['hrm.self.read'] },

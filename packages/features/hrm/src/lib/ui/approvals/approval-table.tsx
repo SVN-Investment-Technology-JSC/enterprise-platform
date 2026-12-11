@@ -82,7 +82,7 @@ export interface ApprovalTableProps {
   canWithdraw?: (r: Row) => boolean;
   onWithdraw?: (r: Row) => void;
   /** Tiến độ duyệt của dòng: "1/2 đã duyệt" và dòng báo "Bạn đã duyệt, đang chờ ...". */
-  progressOf?: (r: Row) => { headline: string | null; note: string | null } | null;
+  progressOf?: (r: Row) => { headline: string | null; note: string | null; partial?: boolean } | null;
   /** Chỉnh sửa đơn đã duyệt (không truyền thì ẩn mục menu). */
   canEditApproved?: (r: Row) => boolean;
   onEditApproved?: (r: Row) => void;
@@ -254,7 +254,8 @@ export function ApprovalTable(props: ApprovalTableProps) {
 
 function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
   const summary = rowSummary(r);
-  const status = rowStatusChip(r);
+  const progress = props.progressOf?.(r) ?? null;
+  const status = rowStatusChip(r, progress?.partial === true);
   const content = rowContent(r);
   const selectable = props.isSelectable(r);
   const act = props.canAct(r);
@@ -267,7 +268,6 @@ function TableRow({ row: r, ...props }: ApprovalTableProps & { row: Row }) {
     ...(props.canWithdraw?.(r) && props.onWithdraw ? [{ key: 'withdraw', label: 'Rút lại duyệt của tôi', run: () => props.onWithdraw?.(r) }] : []),
     ...(props.canReverse(r) ? [{ key: 'reverse', label: 'Hoàn duyệt', run: () => props.onReverse(r) }] : []),
   ];
-  const progress = props.progressOf?.(r) ?? null;
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') {

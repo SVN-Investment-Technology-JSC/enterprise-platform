@@ -43,8 +43,11 @@ function fakeDatabase() {
     }
     if (text.includes('FROM core_schema.users u WHERE u.id=$1')) {
       // Kiểm requiredAction của người không phải admin: vai trò hoặc quyền bổ sung.
-      const [id, action] = params as [string, string];
-      const ok = state.users.has(id) && ((state.roleActions.get(id) ?? []).includes(action) || userGrants(id).has(action));
+      // requiredAction chuyển thành mảng khoá chấp nhận (`= ANY($2)`): giữ một trong các khoá là đủ.
+      const [id, actions] = params as [string, string[]];
+      const ok =
+        state.users.has(id) &&
+        actions.some((action) => (state.roleActions.get(id) ?? []).includes(action) || userGrants(id).has(action));
       return { rows: ok ? [{}] : [], rowCount: ok ? 1 : 0 };
     }
     if (text.includes("r.key='tenant-admin'")) {

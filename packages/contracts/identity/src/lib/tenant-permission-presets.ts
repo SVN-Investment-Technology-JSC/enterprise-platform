@@ -98,6 +98,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'procedure.instance.delete',
   'procedure.instance.read_sensitive',
   'procedure.instance.override',
+  'procedure.instance.create_on_behalf',
   // Dự án & Công việc
   'workspace.project.delete',
   'workspace.report.all',
@@ -105,15 +106,23 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'workspace.work_item.delete',
   'workspace.document.delete',
   'workspace.project.admin',
+  'workspace.customer.delete',
+  'workspace.report.export',
   // Hồ sơ & Tài liệu
   'shared.trash.purge',
   'shared.nas.delete',
   'shared.folder.share',
   'shared.document.confidential',
   'shared.storage.configure',
+  'shared.manage',
+  'shared.document.delete',
   // Mạng nội bộ
   'social.group.admin',
   'social.directory.read',
+  'social.post.moderate',
+  'social.manage',
+  'social.topic.manage',
+  'social.settings.manage',
   // Kinh doanh
   'crm.quote.delete',
   'crm.order.cancel.returned',
@@ -123,16 +132,42 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'crm.receivable.adjustment.approve',
   'crm.document.delete',
   'crm.document.internal.read',
+  // Hệ thống (xoá, đặt lại mật khẩu, cấu hình dùng chung)
+  'core.users.delete',
+  'core.users.password.reset',
+  'core.users.status.manage',
+  'core.organization.assign',
+  'core.organization.delete',
+  'core.appearance.manage',
+  'core.calendar.view_all',
+  'core.calendar.event.manage',
+  'core.calendar.settings',
+  'core.calendar.fleet.manage',
   // Văn thư
   'correspondence.letter.mention-confidential',
   'correspondence.letter.revoke',
   'correspondence.letter.delete',
   'correspondence.ledger.export',
   'correspondence.delegation.manage',
+  'correspondence.config',
+  'correspondence.letter.confidential',
 ]);
 
 export function tenantActionTier(key: string): TenantActionTier {
   return TENANT_ADVANCED_ACTION_KEYS.has(key) ? 'advanced' : 'basic';
+}
+
+/**
+ * Quyền rủi ro cao: nhóm "nâng cao" cộng mọi quyền quản lý, duyệt, xoá, xem dữ liệu nhạy cảm. Dùng để chặn leo thang:
+ * người không phải quản trị tenant không được đổi mật khẩu, email hay khoá tài khoản của người giữ quyền rủi ro cao
+ * mà mình không có (quyền thường như xem, tạo, sửa thì không tính, để nhân sự vẫn hỗ trợ được nhân viên thường).
+ */
+export function isHighRiskTenantAction(key: string): boolean {
+  return (
+    key === 'tenant.manage' ||
+    tenantActionTier(key) === 'advanced' ||
+    /(^|\.)(manage|approve|delete|sensitive)(\.|$)/.test(key)
+  );
 }
 
 export interface TenantModulePreset {
@@ -293,6 +328,9 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
       'workspace.task.write',
       'workspace.project.create',
       'workspace.finance.read',
+      'workspace.finance.write',
+      'workspace.customer.write',
+      'workspace.report.export',
       'workspace.document.read',
       'workspace.document.write',
     ],
@@ -365,6 +403,35 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
       'crm.order.write',
       'crm.contract.write',
       'crm.report.read',
+      // Báo cáo công nợ và lợi nhuận cần quyền riêng; gói quản lý vẫn xem đủ như trước.
+      'crm.receivable.read',
+    ],
+  },
+  {
+    id: 'crm-view',
+    label: 'Chỉ xem (không giá vốn, công nợ)',
+    moduleName: 'Kinh doanh',
+    actionKeys: ['crm.read'],
+  },
+  {
+    id: 'crm-receivable',
+    label: 'Kế toán công nợ',
+    moduleName: 'Kinh doanh',
+    // `crm.read.all` vì công nợ lọc theo phạm vi chủ phụ trách khách: kế toán công nợ cần thấy khách của mọi nhân viên.
+    actionKeys: ['crm.read.all', 'crm.receivable.read', 'crm.receivable.write', 'crm.receivable.adjustment.approve', 'crm.report.read'],
+  },
+  {
+    id: 'crm-director',
+    label: 'Giám đốc kinh doanh',
+    moduleName: 'Kinh doanh',
+    actionKeys: [
+      'crm.read.all',
+      'crm.quote.approve',
+      'crm.quote.cost.read',
+      'crm.order.credit.approve',
+      'crm.customer.credit.write',
+      'crm.receivable.read',
+      'crm.report.read',
     ],
   },
   {
@@ -396,6 +463,37 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     label: 'Quản trị',
     moduleName: 'Văn thư',
     actionKeys: ['correspondence.manage'],
+  },
+  // Hệ thống: người dùng, tổ chức, lịch biểu (chỉ là gói chọn nhanh; không tự gán cho ai)
+  {
+    id: 'core-users',
+    label: 'Quản lý tài khoản',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.users.read', 'core.users.create', 'core.users.update'],
+  },
+  {
+    id: 'core-organization',
+    label: 'Quản lý sơ đồ tổ chức',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.organization.read', 'core.organization.create', 'core.organization.update'],
+  },
+  {
+    id: 'core-calendar-staff',
+    label: 'Lịch: nhân viên',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.room.book'],
+  },
+  {
+    id: 'core-calendar-lead',
+    label: 'Lịch: trưởng đơn vị',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.room.book', 'core.calendar.view_team'],
+  },
+  {
+    id: 'core-calendar-fleet',
+    label: 'Lịch: điều phối xe',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.fleet.dispatch'],
   },
 ];
 

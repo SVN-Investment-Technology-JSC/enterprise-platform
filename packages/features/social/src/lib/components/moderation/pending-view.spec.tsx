@@ -66,6 +66,27 @@ describe('pendingInitialTab', () => {
   });
 });
 
+describe('PendingView: công tắc cài đặt (MX-01, MX-02)', () => {
+  it('chỉ người có social.settings.manage thấy công tắc duyệt bài; chỉ quản trị tenant thấy công tắc quyền xem, đăng bài', async () => {
+    mockLoadMe.mockResolvedValue({ permissions: ['social.post.moderate'] });
+    const first = render(<PendingView tab="moderation" />);
+    await screen.findByRole('tab', { name: /Cần duyệt/ });
+    expect(screen.queryByRole('switch')).toBeNull();
+    first.unmount();
+
+    mockLoadMe.mockResolvedValue({ permissions: ['social.post.moderate', 'social.settings.manage'] });
+    const second = render(<PendingView tab="moderation" />);
+    await screen.findByRole('switch', { name: 'Bài trên Tường công ty cần duyệt' });
+    expect(screen.queryByRole('switch', { name: /Chỉ người được cấp quyền/ })).toBeNull();
+    second.unmount();
+
+    mockLoadMe.mockResolvedValue({ permissions: ['social.post.moderate', 'social.manage'], canConfigureAccess: true });
+    render(<PendingView tab="moderation" />);
+    await screen.findByRole('switch', { name: 'Chỉ người được cấp quyền mới xem và đăng bài' });
+    expect(screen.getByRole('switch', { name: 'Bài trên Tường công ty cần duyệt' })).toBeTruthy();
+  });
+});
+
 describe('PendingView: thẻ Báo cáo vi phạm', () => {
   it('liên kết ?tab=reports&report=<id> mở thẻ Báo cáo vi phạm, tô và cuộn tới đúng báo cáo', async () => {
     mockLoadMe.mockResolvedValue(moderator);

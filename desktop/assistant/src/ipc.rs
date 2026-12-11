@@ -76,6 +76,8 @@ pub enum UiCommand {
     SetBubbleAlwaysOnTop(bool),
     /// Kéo mép phải thanh điều hướng: bề rộng mới (logic). `commit` = thả chuột (lưu cài đặt); trong lúc kéo chỉ dàn lại khung.
     RailWidth { width: u16, commit: bool },
+    /// Cài đặt cỡ biểu tượng và cỡ chữ của thanh điều hướng (mức 0–3, đã kẹp).
+    RailLook { icon: u8, font: u8 },
     /// Nút Thu nhỏ: thu khung xuống thanh tác vụ; app vẫn chạy.
     Minimize,
     /// Bấm phải một mục ở thanh điều hướng: `{cmd:'navMenu', tab, x, y}` (toạ độ màn hình vật lý của chỗ bấm) → app mở menu chuột phải.
@@ -84,6 +86,13 @@ pub enum UiCommand {
     MenuPick(usize),
     /// Trang menu: đóng menu (Esc, bấm ra ngoài).
     MenuClose,
+    /// Cài đặt "Phím tắt cắt màn hình": `{cmd:'setScreenshotHotkey', combo?:'Ctrl+Alt+A', enabled}`. `combo` đã chuẩn hoá (`shot::Hotkey`); sai dạng thì
+    /// cả lệnh bị bỏ (trang tự kiểm trước và hiện lỗi).
+    SetScreenshotHotkey { combo: Option<String>, enabled: bool },
+    /// Ô bắt phím đang mở (`true`) / đã đóng: app tạm nhả phím tắt toàn cục để người dùng bấm lại được chính tổ hợp đó trong ô.
+    HotkeyCapture(bool),
+    /// Nút "Cắt màn hình ngay" trong Cài đặt.
+    Screenshot,
 }
 
 /// Số mục tối đa của menu chuột phải (chỉ số lớn hơn là rác).
@@ -139,6 +148,10 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
             UiCommand::SetNav { order: tabs("order")?, hidden: tabs("hidden")? }
         }
         "setBubbleAlwaysOnTop" => UiCommand::SetBubbleAlwaysOnTop(value.get("enabled")?.as_bool()?),
+        "railLook" => UiCommand::RailLook {
+            icon: crate::panel::clamp_rail_level(u8::try_from(value.get("icon")?.as_u64()?.min(255)).ok()),
+            font: crate::panel::clamp_rail_level(u8::try_from(value.get("font")?.as_u64()?.min(255)).ok()),
+        },
         "railWidth" => UiCommand::RailWidth {
             width: crate::panel::clamp_rail(Some(value.get("width")?.as_f64()?)) as u16,
             commit: value.get("commit").and_then(Value::as_bool).unwrap_or(false),
@@ -152,6 +165,15 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         }
         "menuPick" => UiCommand::MenuPick(value.get("index")?.as_u64().filter(|i| *i < MAX_MENU_ITEMS)? as usize),
         "menuClose" => UiCommand::MenuClose,
+        "setScreenshotHotkey" => UiCommand::SetScreenshotHotkey {
+            combo: match value.get("combo") {
+                None | Some(Value::Null) => None,
+                Some(raw) => Some(crate::shot::Hotkey::parse(raw.as_str()?).ok()?.label()),
+            },
+            enabled: value.get("enabled")?.as_bool()?,
+        },
+        "hotkeyCapture" => UiCommand::HotkeyCapture(value.get("active")?.as_bool()?),
+        "screenshot" => UiCommand::Screenshot,
         "search" => {
             let text = value.get("text").and_then(Value::as_str).unwrap_or("");
             let text: String = text.chars().filter(|c| !c.is_control()).take(MAX_QUERY).collect();
@@ -169,6 +191,23 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lenh_phim_tat_cat_man_hinh() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":"alt+ctrl+a","enabled":true}"#),
+            Some(UiCommand::SetScreenshotHotkey { combo: Some("Ctrl+Alt+A".into()), enabled: true })
+        );
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"setScreenshotHotkey","enabled":false}"#),
+            Some(UiCommand::SetScreenshotHotkey { combo: None, enabled: false })
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":"A","enabled":true}"#), None, "tổ hợp chiếm phím gõ");
+        assert_eq!(parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":7,"enabled":true}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"setScreenshotHotkey","combo":"Ctrl+Alt+A"}"#), None, "thiếu enabled");
+        assert_eq!(parse_ui_command(r#"{"cmd":"hotkeyCapture","active":true}"#), Some(UiCommand::HotkeyCapture(true)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"screenshot"}"#), Some(UiCommand::Screenshot));
+    }
 
     #[test]
     fn doc_cac_lenh_hop_le() {
@@ -235,6 +274,9 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"railWidth","width":96.4,"commit":true}"#), Some(UiCommand::RailWidth { width: 96, commit: true }));
         assert_eq!(parse_ui_command(r#"{"cmd":"railWidth","width":9999}"#), Some(UiCommand::RailWidth { width: crate::panel::RAIL_MAX_LOGICAL as u16, commit: false }));
         assert_eq!(parse_ui_command(r#"{"cmd":"railWidth"}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"railLook","icon":2,"font":0}"#), Some(UiCommand::RailLook { icon: 2, font: 0 }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"railLook","icon":99,"font":7}"#), Some(UiCommand::RailLook { icon: 3, font: 3 }));
+        assert_eq!(parse_ui_command(r#"{"cmd":"railLook","icon":1}"#), None);
         // Lệnh tách/gộp cửa sổ đã bỏ: app không còn nhận.
         assert_eq!(parse_ui_command(r#"{"cmd":"detach","tab":"internal"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"attach","tab":"internal"}"#), None);
