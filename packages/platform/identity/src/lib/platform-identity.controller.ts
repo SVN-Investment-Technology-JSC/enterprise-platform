@@ -1,9 +1,13 @@
-import type { AuthenticatedPrincipal, LoginRequest } from '@enterprise-platform/contracts-identity';
+import { LOGIN_CAPTCHA_ACTION, type AuthenticatedPrincipal, type LoginOptionsResponse, type LoginRequest } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Optional, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { AuthRateLimiter, defaultAuthRateLimiter } from './auth-rate-limiter.js';
+import { TurnstileService } from './turnstile.service.js';
+
+/** Turnstile tắt: dùng khi dựng controller không qua module (test cũ). */
+const turnstileOff = new TurnstileService({ config: null });
 
 /** Khoá ngẫu nhiên theo tiến trình để băm mật khẩu vừa thử thành dấu vân tay ngắn (chỉ giữ ~1 giây trong bộ nhớ, để loại request gửi đôi). */
 const FINGERPRINT_KEY = randomBytes(16);
@@ -23,10 +27,18 @@ export class PlatformIdentityController {
   constructor(
     private readonly identity: PlatformIdentityService,
     @Optional() private readonly limiter: AuthRateLimiter = defaultAuthRateLimiter,
+    @Optional() private readonly captcha: TurnstileService = turnstileOff,
   ) {}
 
   private clientIp(request?: Request) {
     return request?.ip ?? request?.socket?.remoteAddress ?? 'unknown';
+  }
+
+  /** Trang đăng nhập web hỏi trước khi vẽ form: có cần ô Turnstile không và site key nào. */
+  @Get('login-options')
+  loginOptions(): LoginOptionsResponse {
+    const siteKey = this.captcha.siteKey;
+    return { captcha: siteKey ? { provider: 'turnstile', siteKey, action: LOGIN_CAPTCHA_ACTION } : null };
   }
 
   @Post('login')
@@ -38,6 +50,19 @@ export class PlatformIdentityController {
   ) {
     const ip = this.clientIp(request);
     this.limiter.assertAllowed('login', ip, input?.email);
+    try {
+      const agent = request?.headers?.['user-agent'];
+      await this.captcha.check({
+        token: input?.captchaToken,
+        ip,
+        action: LOGIN_CAPTCHA_ACTION,
+        client: `${String(input?.portal ?? '')}; ${typeof agent === 'string' ? agent.slice(0, 120) : ''}`,
+      });
+    } catch (error) {
+      // Chỉ đếm theo IP: lỗi xác minh không được tính vào email, kẻo ai cũng khoá được tài khoản người khác mà không cần giải ô xác minh.
+      if (error instanceof ForbiddenException) this.limiter.recordFailure('login', ip);
+      throw error;
+    }
     let session: Awaited<ReturnType<PlatformIdentityService['login']>>;
     try {
       session = await this.identity.login(input);

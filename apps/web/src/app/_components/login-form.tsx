@@ -1,14 +1,24 @@
 'use client';
 
-import { defaultLoginTheme, type LoginPortal, type LoginResponse, type LoginThemeResponse } from '@enterprise-platform/contracts-identity';
+import {
+  defaultLoginTheme,
+  type LoginCaptchaOptions,
+  type LoginPortal,
+  type LoginResponse,
+  type LoginThemeResponse,
+} from '@enterprise-platform/contracts-identity';
 import { DesktopAssistantLoginInvite, OpenInAppPrompt } from '@enterprise-platform/shared-ui';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { LoginBrand, LoginScreen } from './login/login-screen';
 import { MobileAppLinks } from './login/mobile-app-links';
 import styles from './login/login-screen.module.css';
+import { TurnstileWidget, type TurnstileHandle } from './login/turnstile-widget';
 import { SessionRecovery } from './session-recovery';
+
+/** Bấm đăng nhập khi ô Turnstile chưa có mã (vừa mở trang): chờ tối đa chừng này rồi gửi, có mã hay không do API quyết định. */
+const CAPTCHA_WAIT_MS = 5_000;
 
 interface LoginFormProps {
   portal: LoginPortal;
@@ -23,6 +33,8 @@ interface LoginFormProps {
   theme?: LoginThemeResponse;
   /** Bản xem trước trong trang cấu hình: không gọi gì, không chạy hiệu ứng phiên, chiều cao cố định, không thao tác được. */
   previewHeight?: number;
+  /** Ô Cloudflare Turnstile (máy chủ đọc từ API ở mỗi lần mở trang); vắng hoặc `null` thì không có ô xác minh. */
+  captcha?: LoginCaptchaOptions | null;
 }
 
 /** Chỉ quay lại đúng trang liên kết trợ lý (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác). */
@@ -66,7 +78,7 @@ function useAssistantSessionExpired(enabled: boolean): void {
   }, [enabled]);
 }
 
-export function LoginForm({ portal, eyebrow, title, assistantInvite = false, theme: themeProp, previewHeight }: LoginFormProps) {
+export function LoginForm({ portal, eyebrow, title, assistantInvite = false, theme: themeProp, previewHeight, captcha }: LoginFormProps) {
   const router = useRouter();
   const preview = previewHeight !== undefined;
   useAssistantSessionExpired(!preview);
@@ -79,6 +91,24 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
+  const captchaOptions = preview ? null : (captcha ?? null);
+  const captchaWidget = useRef<TurnstileHandle>(null);
+  const captchaToken = useRef<string | undefined>(undefined);
+  const captchaWaiters = useRef<Array<(token: string | undefined) => void>>([]);
+
+  const receiveCaptchaToken = useCallback((token: string | undefined) => {
+    captchaToken.current = token;
+    if (token) for (const resolve of captchaWaiters.current.splice(0)) resolve(token);
+  }, []);
+
+  /** Mã cho lần gửi này. Ô xác minh thường có mã sau khoảng một giây kể từ lúc mở trang. */
+  function nextCaptchaToken(): Promise<string | undefined> {
+    if (!captchaOptions || captchaToken.current) return Promise.resolve(captchaToken.current);
+    return new Promise((resolve) => {
+      captchaWaiters.current.push(resolve);
+      window.setTimeout(() => resolve(captchaToken.current), CAPTCHA_WAIT_MS);
+    });
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,11 +116,14 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
     setBusy(true);
     setError(undefined);
     try {
+      const captchaValue = await nextCaptchaToken();
+      // Mã chỉ dùng được một lần, kể cả khi đăng nhập không thành công.
+      captchaToken.current = undefined;
       const response = await fetch('/api/auth/v1/login', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, password, portal }),
+        body: JSON.stringify({ email, password, portal, ...(captchaValue ? { captchaToken: captchaValue } : {}) }),
       });
       if (response.status >= 500) {
         throw new Error('Dịch vụ đăng nhập tạm thời chưa sẵn sàng. Vui lòng thử lại sau.');
@@ -119,6 +152,7 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Đăng nhập không thành công.');
+      captchaWidget.current?.reset();
     } finally {
       setBusy(false);
     }
@@ -225,19 +259,29 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
               </div>
             ) : null}
 
-            <button type="submit" disabled={busy} className={styles['submit']}>
-              {busy ? (
-                <>
-                  <Loader2 size={20} className={styles['spin']} aria-hidden />
-                  <span>Đang xác minh…</span>
-                </>
-              ) : (
-                <>
-                  <span>Đăng nhập</span>
-                  <ArrowRight size={20} aria-hidden />
-                </>
-              )}
-            </button>
+            <div className={styles['actions']}>
+              {captchaOptions ? (
+                <TurnstileWidget
+                  ref={captchaWidget}
+                  siteKey={captchaOptions.siteKey}
+                  action={captchaOptions.action}
+                  onToken={receiveCaptchaToken}
+                />
+              ) : null}
+              <button type="submit" disabled={busy} className={styles['submit']}>
+                {busy ? (
+                  <>
+                    <Loader2 size={20} className={styles['spin']} aria-hidden />
+                    <span>Đang xác minh…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Đăng nhập</span>
+                    <ArrowRight size={20} aria-hidden />
+                  </>
+                )}
+              </button>
+            </div>
           </form>
 
           {isPlatform ? null : <MobileAppLinks />}

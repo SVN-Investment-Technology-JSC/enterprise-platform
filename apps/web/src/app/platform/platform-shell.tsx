@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Layers,
   LogIn,
+  Mail,
   Palette,
   Phone,
   ReceiptText,
@@ -36,6 +37,7 @@ export type PlatformView =
   | 'brand-slots'
   | 'login-theme'
   | 'data-import'
+  | 'mail'
   | 'billing'
   | 'reports';
 
@@ -61,6 +63,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },
   { id: 'login-theme', label: 'Giao diện đăng nhập', href: '/platform/login-theme', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LogIn },
   { id: 'data-import', label: 'Nhập dữ liệu', href: '/platform/data-import', group: 'Dữ liệu & Tích hợp', icon: FileUp },
+  { id: 'mail', label: 'Thư điện tử', href: '/platform/mail', group: 'Dữ liệu & Tích hợp', icon: Mail },
   { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
   { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
 ];
@@ -108,6 +111,7 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/brand-studio')) return 'brand-studio';
     if (pathname.startsWith('/platform/tenants')) return 'tenants';
     if (pathname.startsWith('/platform/data-import')) return 'data-import';
+    if (pathname.startsWith('/platform/mail')) return 'mail';
     if (pathname.startsWith('/platform/plans')) return 'plans';
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';

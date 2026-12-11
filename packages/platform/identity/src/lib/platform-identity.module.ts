@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { SmtpMailer } from '@enterprise-platform/adapter-mail';
 import { TenantDeletionService } from '@enterprise-platform/platform-tenancy/deletion';
 import { TenantDeletionController } from './tenant-deletion.controller.js';
 import { PlatformAccessController } from './platform-access.controller.js';
 import { PlatformIdentityController } from './platform-identity.controller.js';
+import { PlatformMailController } from './platform-mail.controller.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
 import { TenantLimitsController } from './tenant-limits.controller.js';
 import { TenantLimitsService } from './tenant-limits.js';
@@ -18,6 +20,7 @@ import { UsageOverviewService } from './tenant-usage-overview.js';
 import { TenantCoreAccess } from './tenant-core-access.js';
 import { DesktopDevicesController } from './desktop-devices.controller.js';
 import { DesktopDevicesService } from './desktop-devices.js';
+import { TurnstileService } from './turnstile.service.js';
 
 function platformPool(name: string, max: number) {
   return createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
@@ -33,9 +36,14 @@ function platformPool(name: string, max: number) {
     TenantDeletionController,
     TenantLimitsController,
     TenantLimitsAdminController,
+    PlatformMailController,
     DesktopDevicesController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
+    // Cloudflare Turnstile ở form đăng nhập, cấu hình bằng biến TURNSTILE_* (docs/turnstile.md).
+    provide: TurnstileService,
+    useFactory: () => new TurnstileService(),
+  }, {
     // Trợ lý máy tính: thiết bị đã liên kết (bảng riêng, không đụng phiên của web/mobile).
     provide: DesktopDevicesService,
     useFactory: () => new DesktopDevicesService(createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
@@ -97,6 +105,10 @@ function platformPool(name: string, max: number) {
     inject: [TenantLimitsService, TenantUsageService],
     useFactory: (limits: TenantLimitsService, usage: TenantUsageService) =>
       new UsageOverviewService(platformPool('usage-overview-api', 2), limits, usage),
+  }, {
+    // Thư hệ thống qua SMTP, cấu hình bằng biến SMTP_* (docs/smtp.md); chưa cấu hình thì chỗ gửi thư báo lỗi rõ ràng.
+    provide: SmtpMailer,
+    useFactory: () => new SmtpMailer(),
   }],
   exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService, TenantLimitGate],
 })

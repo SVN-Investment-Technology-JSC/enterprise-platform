@@ -172,6 +172,12 @@ services:
       AUTH_COOKIE_SECURE: 'true'
       AUTH_PRIVATE_KEY: ${AUTH_PRIVATE_KEY:?}
       AUTH_PUBLIC_KEY: ${AUTH_PUBLIC_KEY:?}
+      # Cloudflare Turnstile ở form đăng nhập (docs/turnstile.md). Thiếu site key hoặc secret là tắt. Mặc định chạy thử (kiểm mã,
+      # ghi log, không chặn); chỉ đặt TURNSTILE_ENFORCE=true khi app mobile và tích hợp đăng nhập bằng mật khẩu đã gửi kèm mã.
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_EXPECTED_HOSTNAMES: ${TURNSTILE_EXPECTED_HOSTNAMES:-}
+      TURNSTILE_ENFORCE: ${TURNSTILE_ENFORCE:-false}
       # Thông báo đẩy của chat (báo tin cả khi đã đóng tab ERP). Không bắt buộc: bỏ trống thì mỗi công ty tự sinh cặp
       # khoá VAPID lưu trong DB. Đặt thì dùng chung cho mọi công ty, cùng một cặp với worker.
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
@@ -180,6 +186,16 @@ services:
       # Xem trước tệp Office đời cũ (.doc, .xls, .ppt...) bằng cách chuyển sang PDF ở service `office-preview` (docs/office-preview.md).
       # Đặt OFFICE_PREVIEW_URL rỗng trên Coolify để TẮT (tệp vẫn tải về như cũ); không đặt thì dùng service nội bộ dưới đây.
       OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
+      # Địa chỉ web người dùng mở; dùng cho liên kết đặt lại mật khẩu và liên kết trong thư (thiếu thì liên kết trỏ về localhost).
+      WEB_APP_URL: ${WEB_APP_URL:-https://erp.svndts.com}
+      # Thư hệ thống qua SMTP (docs/smtp.md). Thiếu SMTP_HOST hoặc SMTP_FROM là tắt; kiểm bằng nút gửi thư thử ở cổng quản trị,
+      # mục Thư điện tử. SMTP_SECURE trống thì tự chọn theo cổng (465: TLS ngay; còn lại: STARTTLS bắt buộc).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     depends_on:
       migrator:
         condition: service_completed_successfully
