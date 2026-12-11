@@ -408,9 +408,10 @@ export class FinanceController {
     @Query('accountId') accountId?: string,
     @Query('offset') offset?: string,
     @Query('limit') limit?: string,
+    @Query('search') search?: string,
   ) {
     return this.run(() =>
-      this.app.ledgerReport(this.actor(request), { from, to, accountId: accountId || undefined, offset: int(offset), limit: int(limit) }),
+      this.app.ledgerReport(this.actor(request), { from, to, accountId: accountId || undefined, offset: int(offset), limit: int(limit), search: search || undefined }),
     );
   }
 

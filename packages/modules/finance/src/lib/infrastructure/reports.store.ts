@@ -49,7 +49,8 @@ export async function financeReport(db: Db, tenantId: string, query: FinanceRepo
   const scope = `
     l.tenant_id = $1 AND l.posted_date BETWEEN $2::date AND $3::date
     AND ($4::uuid IS NULL OR l.account_id = $4::uuid)
-    AND ($5::uuid IS NULL OR v.alloc_project_id = $5::uuid)`;
+    AND ($5::uuid IS NULL OR v.alloc_project_id = $5::uuid)
+    AND v.status <> 'CANCELLED'`;
   const from = `FROM finance_schema.ledger_entries l JOIN finance_schema.vouchers v ON v.id = l.voucher_id`;
 
   const totalsRow = (
@@ -124,7 +125,7 @@ export async function financeReport(db: Db, tenantId: string, query: FinanceRepo
               COALESCE(-SUM(l.amount) FILTER (WHERE v.kind='TRANSFER' AND l.amount < 0),0) AS transfers_out
          FROM finance_schema.accounts a
          LEFT JOIN finance_schema.ledger_entries l ON l.account_id = a.id AND l.posted_date BETWEEN $2::date AND $3::date
-         LEFT JOIN finance_schema.vouchers v ON v.id = l.voucher_id
+         LEFT JOIN finance_schema.vouchers v ON v.id = l.voucher_id AND v.status <> 'CANCELLED'
         WHERE a.tenant_id = $1 AND ($4::uuid IS NULL OR a.id = $4::uuid)
         GROUP BY a.id, a.name, a.opening_balance, a.account_type
         ORDER BY a.account_type, a.name`,
@@ -186,12 +187,19 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
   const limit = Math.min(Math.max(Math.trunc(query.limit ?? 60), 1), LEDGER_REPORT_MAX_LIMIT);
   const offset = Math.max(Math.trunc(query.offset ?? 0), 0);
   // PostgreSQL từ chối tham số truyền thừa, nên mỗi truy vấn chỉ nhận đúng các tham số nó dùng; $4 luôn là tài khoản.
+  // Phiếu đã huỷ (cả bút toán ghi sổ lẫn bút toán đảo, tổng bằng 0) không hiện trong báo cáo.
   const scope = `
     l.tenant_id = $1
+    AND v.status <> 'CANCELLED'
     AND ($4::uuid IS NULL OR l.account_id = $4::uuid)
     AND ($4::uuid IS NOT NULL OR v.kind <> 'TRANSFER')`;
+  // Tìm kiếm chung theo mã phiếu và nội dung; $5 là mẫu ILIKE (null: không tìm).
+  const matches = `($5::text IS NULL OR v.code ILIKE $5::text OR v.content ILIKE $5::text)`;
+  const search = (query.search ?? '').trim().slice(0, 200);
+  const pattern = search ? `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   const joined = `FROM finance_schema.ledger_entries l JOIN finance_schema.vouchers v ON v.id = l.voucher_id`;
   const base = [tenantId, query.from, query.to, query.accountId ?? null];
+  const withPattern = [...base, pattern];
 
   const accountOpening = (
     await db.query(
@@ -204,28 +212,31 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
   ).rows[0] as Row;
   const openingBalance = roundMoney(num(accountOpening.n) + num(before.n));
 
+  // Cộng phát sinh cả kỳ (để ra tồn quỹ cuối kỳ) và riêng phần khớp ô tìm kiếm (để cắt trang và cộng cuối bảng).
   const totals = (
     await db.query(
-      `SELECT count(*) AS n,
+      `SELECT count(*) FILTER (WHERE ${matches}) AS n,
               COALESCE(SUM(l.amount) FILTER (WHERE v.kind = 'RECEIPT' OR (v.kind = 'TRANSFER' AND l.amount > 0)), 0) AS receipts,
-              COALESCE(-SUM(l.amount) FILTER (WHERE v.kind = 'PAYMENT' OR (v.kind = 'TRANSFER' AND l.amount < 0)), 0) AS payments
+              COALESCE(-SUM(l.amount) FILTER (WHERE v.kind = 'PAYMENT' OR (v.kind = 'TRANSFER' AND l.amount < 0)), 0) AS payments,
+              COALESCE(SUM(l.amount) FILTER (WHERE ${matches} AND (v.kind = 'RECEIPT' OR (v.kind = 'TRANSFER' AND l.amount > 0))), 0) AS m_receipts,
+              COALESCE(-SUM(l.amount) FILTER (WHERE ${matches} AND (v.kind = 'PAYMENT' OR (v.kind = 'TRANSFER' AND l.amount < 0))), 0) AS m_payments
          ${joined} WHERE ${scope} AND l.posted_date BETWEEN $2::date AND $3::date`,
-      base,
+      withPattern,
     )
   ).rows[0] as Row;
-  const totalReceipts = roundMoney(num(totals.receipts));
-  const totalPayments = roundMoney(num(totals.payments));
+  const periodReceipts = roundMoney(num(totals.receipts));
+  const periodPayments = roundMoney(num(totals.payments));
 
   const rows = (
     await db.query(
       `SELECT * FROM (
          SELECT l.id, l.seq, l.voucher_id, l.account_id, l.posted_date, l.amount, l.is_reversal, v.code AS voucher_code, v.kind AS voucher_kind,
                 v.content, ${CREATED_BY_NAME_SQL} AS created_by_name, v.created_at, a.name AS account_name,
-                $5::numeric + SUM(l.amount) OVER (ORDER BY l.posted_date, l.seq) AS balance_after
+                $6::numeric + SUM(l.amount) OVER (ORDER BY l.posted_date, l.seq) AS balance_after
            ${joined} JOIN finance_schema.accounts a ON a.id = l.account_id
           WHERE ${scope} AND l.posted_date BETWEEN $2::date AND $3::date
-       ) x ORDER BY x.posted_date, x.seq LIMIT $6 OFFSET $7`,
-      [...base, openingBalance, limit, offset],
+       ) x WHERE ${matches.replace(/v\./g, 'x.').replace('x.code', 'x.voucher_code')} ORDER BY x.posted_date, x.seq LIMIT $7 OFFSET $8`,
+      [...base, pattern, openingBalance, limit, offset],
     )
   ).rows as Row[];
 
@@ -233,9 +244,9 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
     from: query.from,
     to: query.to,
     openingBalance,
-    closingBalance: roundMoney(openingBalance + totalReceipts - totalPayments),
-    totalReceipts,
-    totalPayments,
+    closingBalance: roundMoney(openingBalance + periodReceipts - periodPayments),
+    totalReceipts: roundMoney(num(totals.m_receipts)),
+    totalPayments: roundMoney(num(totals.m_payments)),
     total: num(totals.n),
     offset,
     items: rows.map((row) => {

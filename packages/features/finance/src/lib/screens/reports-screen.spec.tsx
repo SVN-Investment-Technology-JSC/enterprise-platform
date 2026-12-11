@@ -74,6 +74,14 @@ function renderAnalysis() {
   fireEvent.click(screen.getByRole('tab', { name: 'Phân tích' }));
 }
 
+beforeAll(() => {
+  // antd (Pagination, Select) cần matchMedia; jsdom không có. Màn rộng: khớp mọi truy vấn min-width.
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({ matches: /min-width/.test(query), media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, onchange: null, dispatchEvent: () => false }),
+  });
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   fetchMock.mockImplementation(async (path: string) => {
@@ -82,7 +90,7 @@ beforeEach(() => {
     if (path.startsWith('/reports/summary')) return report as never;
     if (path.startsWith('/reports/ledger')) {
       const offset = Number(new URLSearchParams(path.split('?')[1]).get('offset') ?? 0);
-      const limit = Number(new URLSearchParams(path.split('?')[1]).get('limit') ?? 60);
+      const limit = Number(new URLSearchParams(path.split('?')[1]).get('limit') ?? 20);
       return ledgerPage(offset, Math.min(limit, 111 - offset), 111) as never;
     }
     throw new Error(`route lạ ${path}`);
@@ -165,7 +173,7 @@ describe('Báo cáo thu chi', () => {
     render(<ReportsScreen />);
     const month = periodPresets(todayVn())[0];
     const ledger = await screen.findByRole('region', { name: 'Báo cáo thu chi dạng sổ' });
-    await waitFor(() => expect(ledgerPaths()[0]).toContain(`from=${month.from}&to=${month.to}&offset=0&limit=60`));
+    await waitFor(() => expect(ledgerPaths()[0]).toContain(`from=${month.from}&to=${month.to}&offset=0&limit=20`));
     expect(within(ledger).getByRole('heading').textContent).toMatch(/^Báo cáo thu chi từ \d{2}\/\d{2}\/\d{4} đến \d{2}\/\d{2}\/\d{4}$/);
     for (const name of ['STT', 'Nội dung', 'Mã chứng từ', 'Người tạo', 'Ngày tạo', 'Ngày hạch toán', 'Tài khoản', 'Phát sinh thu', 'Phát sinh chi', 'Tồn quỹ'])
       expect(within(ledger).getByRole('columnheader', { name })).toBeTruthy();
@@ -177,15 +185,23 @@ describe('Báo cáo thu chi', () => {
     expect(within(rows[2]).getAllByText('14/10/2026')).toHaveLength(2); // ngày tạo và ngày hạch toán
   });
 
-  it('chỉ tải 60 dòng đầu; "Hiện tất cả" tải nốt phần còn lại và hiện dòng cộng phát sinh', async () => {
+  it('cắt trang theo máy chủ: 20 dòng đầu, sang trang 2 gọi offset=20, có thanh Cộng phát sinh', async () => {
     render(<ReportsScreen />);
-    expect((await screen.findByText(/Đang hiện 60\/111 dòng, kéo xuống để tải thêm/)).textContent).toBeTruthy();
-    expect(screen.queryByText('Cộng phát sinh')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Hiện tất cả' }));
-    expect(await screen.findByText('Đã hiện tất cả 111 dòng.')).toBeTruthy();
-    expect(ledgerPaths().some((p) => p.includes('offset=60&limit=51'))).toBe(true);
-    expect(screen.getByText('Cộng phát sinh')).toBeTruthy();
-    expect(screen.getByText('PT-2610-0111')).toBeTruthy();
+    expect((await screen.findByText('Hiển thị 1-20 / 111 dòng')).textContent).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Cộng phát sinh' })).toBeTruthy();
+    expect(screen.queryByText('PT-2610-0021')).toBeNull();
+    fireEvent.click(screen.getByTitle('2'));
+    expect(await screen.findByText('Hiển thị 21-40 / 111 dòng')).toBeTruthy();
+    expect(ledgerPaths().some((p) => p.includes('offset=20&limit=20'))).toBe(true);
+    expect(screen.getByText('PT-2610-0021')).toBeTruthy();
+  });
+
+  it('ô tìm chung gửi search sau khi ngừng gõ và về trang 1', async () => {
+    render(<ReportsScreen />);
+    await screen.findByText('PT-2610-0001');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Tìm trong báo cáo' }), { target: { value: 'PT_1742' } });
+    await waitFor(() => expect(ledgerPaths().some((p) => p.includes('search=PT_1742') && p.includes('offset=0'))).toBe(true));
+    expect(await screen.findByRole('group', { name: 'Cộng phát sinh (kết quả tìm kiếm)' })).toBeTruthy();
   });
 
   it('lọc theo tài khoản gửi accountId; Export tải đủ dòng gồm dư đầu kỳ và cộng phát sinh', async () => {
