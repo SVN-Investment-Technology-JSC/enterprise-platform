@@ -24,6 +24,7 @@ import { ContextMenuPopup } from '@enterprise-platform/shared-ui/context-menu';
 import { CrmDialog, StatusPill } from '../components/crm-ui';
 import { formatPercent } from '../pricing/pricing.model';
 import salesStyles from '../sales.module.scss';
+import { isCostUnknown } from './quote.model';
 import {
   Card,
   CodeCell,
@@ -192,7 +193,7 @@ function lineColumns(
       width: 150,
       ...NUMERIC_COLUMN,
       render: (_: unknown, row) =>
-        row.estUnitCost === null && row.materialKind !== 'SERVICE' ? <span className={salesStyles.muted}>Chưa có</span> : <MoneyCell value={row.estCost} />,
+        isCostUnknown(row) ? <span className={salesStyles.muted}>Chưa có</span> : <MoneyCell value={row.estCost} />,
     },
     {
       title: 'Biên',
@@ -200,7 +201,7 @@ function lineColumns(
       dataIndex: 'margin',
       width: 90,
       ...NUMERIC_COLUMN,
-      render: (value: number | null) => (value === null ? <Dash /> : <span className={styles.num}>{formatPercent(value)}</span>),
+      render: (value: number | null, row) => (value === null || isCostUnknown(row) ? <Dash /> : <span className={styles.num}>{formatPercent(value)}</span>),
     },
     actionsColumn<QuoteLine>(
       (row) =>

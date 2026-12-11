@@ -1,5 +1,5 @@
 import { CRM_NO_CAPABILITIES } from '@enterprise-platform/contracts-crm';
-import { canDeleteQuote, isQuoteExpired, quoteActions, signed } from './quote.model';
+import { canDeleteQuote, hasUnknownCost, isCostUnknown, isQuoteExpired, quoteActions, signed } from './quote.model';
 
 const writer = { ...CRM_NO_CAPABILITIES, canWriteQuote: true };
 const lead = { ...writer, canApproveQuote: true };
@@ -64,5 +64,21 @@ describe('isQuoteExpired', () => {
     expect(isQuoteExpired({ status: 'SENT', validUntil: '2026-11-02' }, '2026-11-02')).toBe(false);
     expect(isQuoteExpired({ status: 'ACCEPTED', validUntil: '2026-11-01' }, '2026-11-02')).toBe(false);
     expect(isQuoteExpired({ status: 'DRAFT', validUntil: null }, '2026-11-02')).toBe(false);
+  });
+});
+
+describe('giá vốn chưa biết', () => {
+  it('chỉ dòng hàng thật chưa có giá vốn mới là chưa biết; dịch vụ và dòng đã có giá vốn thì không', () => {
+    expect(isCostUnknown({ estUnitCost: null, materialKind: 'STOCK' })).toBe(true);
+    expect(isCostUnknown({ estUnitCost: null, materialKind: 'SERVICE' })).toBe(false);
+    expect(isCostUnknown({ estUnitCost: 0, materialKind: 'STOCK' })).toBe(false);
+    expect(isCostUnknown({ estUnitCost: 500_000, materialKind: 'STOCK' })).toBe(false);
+  });
+
+  it('báo giá có một dòng chưa biết giá vốn thì cả báo giá chưa đủ giá vốn', () => {
+    const known = { estUnitCost: 1, materialKind: 'STOCK' };
+    expect(hasUnknownCost([known, known])).toBe(false);
+    expect(hasUnknownCost([known, { estUnitCost: null, materialKind: 'STOCK' }])).toBe(true);
+    expect(hasUnknownCost([])).toBe(false);
   });
 });
