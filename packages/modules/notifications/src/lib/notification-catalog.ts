@@ -411,37 +411,6 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
   }),
   directPolicy({
-    // Bước chạy chế độ "một trong số những người duyệt là đủ": một người vừa duyệt nên những người duyệt còn lại của pha
-    // không cần duyệt nữa. Quy trình chỉ đưa vào payload các suất chưa có quyết định (người gán thẳng + chức danh/đơn vị
-    // để giải bằng sơ đồ tổ chức) và đã loại suất của người vừa duyệt; `actorUserId` loại thêm chính người đó.
-    // Khoá nguồn theo lượt duyệt (`approvalId`) nên một người nhận chỉ có một thông báo dù sự kiện được giao lại.
-    eventType: 'procedure.approval.not_required',
-    module: 'procedure',
-    category: 'assignment',
-    priority: 'informational',
-    recipients: {
-      kind: 'procedure-assignments',
-      userFields: ['assigneeUserIds'],
-      assignmentsField: 'assignments',
-    },
-    actorField: 'actorUserId',
-    template: ({ payload }) => {
-      const subject = procedureCase(payload);
-      const isRequest = text(payload, 'sourceType', '') === 'hrm_request';
-      const noun = isRequest ? 'Đơn' : 'Hồ sơ';
-      // Tiêu đề đơn HRM thường đã mở đầu bằng "Đơn …": không lặp chữ.
-      const named = subject.toLocaleLowerCase('vi').startsWith(noun.toLocaleLowerCase('vi')) ? subject : `${noun} ${subject}`;
-      const actor = text(payload, 'actorName', 'người duyệt khác');
-      return {
-        title: 'Không cần duyệt nữa',
-        body: `${named} đã được ${actor} duyệt; bạn không cần duyệt nữa.`,
-        deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
-        sourceType: 'procedure_instance',
-        sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:approval-not-required:${id(payload, 'approvalId')}`,
-      };
-    },
-  }),
-  directPolicy({
     eventType: 'procedure.instance.completed',
     module: 'procedure',
     category: 'result',

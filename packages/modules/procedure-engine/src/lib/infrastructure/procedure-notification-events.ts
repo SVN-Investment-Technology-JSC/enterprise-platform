@@ -9,8 +9,6 @@ import {
   type ProcedureInstanceReversedPayload,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MAX_MENTION_RECIPIENTS } from '../domain/procedure-mentions.js';
-import { isApproverStage, requiresAllApprovers, stageSlots } from '../domain/procedure-approval.js';
-import { isFinanceStep } from '../domain/procedure-finance-step.js';
 import { buildCompletionDetails, resolveFinalActorId } from '../domain/procedure-progress.js';
 
 export interface ProcedureNotificationEvent {
@@ -21,7 +19,6 @@ export interface ProcedureNotificationEvent {
     | 'procedure.mention.created'
     | typeof PROCEDURE_COMMENT_DELETED
     | 'procedure.subtask.assigned'
-    | typeof PROCEDURE_APPROVAL_NOT_REQUIRED
     | typeof PROCEDURE_INSTANCE_RELINKED
     | typeof PROCEDURE_INSTANCE_REVERSED
     | typeof PROCEDURE_INSTANCE_REOPENED
@@ -389,85 +386,11 @@ export function procedureSubtaskAssignmentEvents(
   return events;
 }
 
-/** Người duyệt còn lại của một pha "một người là đủ" không cần duyệt nữa vì người khác vừa duyệt. */
-export const PROCEDURE_APPROVAL_NOT_REQUIRED = 'procedure.approval.not_required';
-
-const RESOLVING_ACTIONS: readonly string[] = ['approve', 'complete'];
-
-/**
- * Báo những người duyệt CÒN LẠI của một pha R/C/A chạy chế độ "một trong số những người duyệt là đủ" (`any`) khi một
- * người vừa duyệt làm pha đó đóng: "Đơn … đã được X duyệt; bạn không cần duyệt nữa".
- *
- * - Chỉ khi pha có từ 2 người duyệt (suất) và lượt duyệt MỚI (so với bản trước) chính là lượt đóng pha: bản trước pha đó
- *   đang là pha hiện tại của bước, bản sau thì không còn. Chế độ `all` không báo (người còn lại vẫn phải duyệt).
- * - Người nhận: các suất chưa có quyết định của pha đó — người gán thẳng ghi ở `assigneeUserIds`, chức danh / đơn vị ghi ở
- *   `assignments` để worker giải bằng sơ đồ tổ chức. Không gồm suất của người vừa duyệt; `actorUserId` loại thêm chính
- *   người đó (họ có thể cũng giữ chức danh của suất khác).
- * - Mỗi lượt duyệt một sự kiện, khoá theo mục nhật ký (`approvalId`), nên giao lại sự kiện không tạo thông báo trùng.
- * - Bước Tài chính không tính: người ghi sổ phiếu không "duyệt", và việc "đến lượt ghi sổ" của các kế toán còn lại đã được
- *   gỡ khi hồ sơ sang lượt mới hoặc kết thúc.
- * - Nội dung chỉ mang tiêu đề hồ sơ / đơn, tên bước và tên người duyệt; không chép dữ liệu của đơn.
+/*
+ * Không còn thông báo "không cần duyệt nữa": khi một người duyệt xong và pha đóng, những người duyệt còn lại KHÔNG nhận thêm thông báo
+ * nào. Thông báo "Đến lượt bạn xử lý" của họ được gỡ tự động khi hồ sơ sang lượt mới hoặc kết thúc (quy tắc gỡ theo
+ * `procedure.assignment.created` và `procedure.instance.completed` ở module thông báo).
  */
-export function procedureApprovalNotRequiredEvents(
-  prior: ProcedureInstance | undefined,
-  instance: ProcedureInstance,
-): readonly ProcedureNotificationEvent[] {
-  if (!prior) return [];
-  const known = new Set(prior.activity.map((entry) => entry.id));
-  const events: ProcedureNotificationEvent[] = [];
-  for (const entry of instance.activity) {
-    if (known.has(entry.id) || !RESOLVING_ACTIONS.includes(entry.action) || !entry.stepInstanceId) continue;
-    if (entry.actorId === PROCEDURE_SYSTEM_ACTOR_ID) continue;
-    const before = prior.steps.find((step) => step.id === entry.stepInstanceId);
-    const step = instance.steps.find((candidate) => candidate.id === entry.stepInstanceId);
-    const role = before?.currentRoleStage;
-    if (!before || !step || !isApproverStage(role) || prior.currentStepId !== before.id) continue;
-    if (isFinanceStep(step)) continue;
-    // Pha vừa đóng: bước đã rời vị trí hoặc đã sang pha khác.
-    const closed = instance.currentStepId !== step.id || step.currentRoleStage !== role || step.status === 'completed';
-    if (!closed || requiresAllApprovers(step, role)) continue;
-    const slots = stageSlots(step, role);
-    if (slots.length < 2) continue;
-    const decisions = (step.stageDecisions ?? []).filter((decision) => decision.role === role);
-    const decided = new Set(decisions.flatMap((decision) => decision.slotIds));
-    const remaining = slots.filter((slot) => !decided.has(slot.id));
-    if (!remaining.length) continue;
-    const byId = new Map(step.assignments.map((assignment) => [assignment.id, assignment]));
-    const assigneeUserIds = new Set<string>();
-    const assignments: { subjectType: string; subjectId: string; role: string }[] = [];
-    for (const slot of remaining) {
-      for (const assignmentId of slot.assignmentIds) {
-        const assignment = byId.get(assignmentId);
-        if (!assignment || !assignment.subjectId) continue;
-        if (assignment.subjectType === 'everyone' || assignment.subjectType === 'initiator_manager') continue;
-        if (assignment.subjectType === 'user') assigneeUserIds.add(assignment.subjectId);
-        else assignments.push({ subjectType: assignment.subjectType, subjectId: assignment.subjectId, role });
-      }
-    }
-    assigneeUserIds.delete(entry.actorId);
-    if (!assigneeUserIds.size && !assignments.length) continue;
-    events.push({
-      type: PROCEDURE_APPROVAL_NOT_REQUIRED,
-      aggregateType: 'procedure-instance',
-      aggregateId: instance.id,
-      payload: {
-        instanceId: instance.id,
-        instanceCode: instance.code,
-        title: instance.title,
-        ...(instance.sourceType ? { sourceType: instance.sourceType } : {}),
-        stepInstanceId: step.id,
-        stepName: step.name,
-        role,
-        approvalId: entry.id,
-        actorName: entry.actorName,
-        actorUserId: entry.actorId,
-        assigneeUserIds: [...assigneeUserIds],
-        assignments,
-      },
-    });
-  }
-  return events;
-}
 
 /** Vai đang đến lượt ở bước hiện tại; vắng khi hồ sơ không có bước đang chạy. */
 function currentStage(instance: ProcedureInstance): string | undefined {
@@ -494,7 +417,6 @@ export function procedureNotificationEvents(
     events.push(...procedureMentionEvents(prior, instance));
     events.push(...procedureCommentDeletedEvents(prior, instance));
     events.push(...procedureStepProcessedEvents(prior, instance, previous));
-    events.push(...procedureApprovalNotRequiredEvents(prior, instance));
     events.push(...procedureRelinkedEvents(prior, instance));
     events.push(...procedureSubtaskAssignmentEvents(prior, instance));
     // Báo người giữ vai đang đến lượt mỗi khi tới lượt vai mới, kể cả đổi vai trong cùng một bước.
