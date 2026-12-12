@@ -14,6 +14,7 @@ import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney, personName } from '../sales.model';
 import styles from '../sales.module.scss';
 import { crmReturnPath, procedureHrefOf } from '../tasks/tasks.model';
+import { hasUnknownCost } from './quote.model';
 import { ApprovalPanel, Callout, EmptyState, FlowList, Steps } from '../ui';
 import { isPlanConflict, isPlanInProcedure, planActions, planConflictMessage, planReasons } from './business-plan.model';
 import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgressSteps } from './quote-approval.model';
@@ -113,7 +114,7 @@ export function QuoteApprovalPanels({
     const pending = version.status === 'PENDING';
     const facts = [
       { label: 'Tổng cộng', value: formatMoney(version.totals.totalAmount) },
-      ...(version.costHidden || version.totals.marginPercent === null
+      ...(version.costHidden || version.totals.marginPercent === null || hasUnknownCost(version.lines)
         ? []
         : [{ label: 'Biên lợi nhuận', value: formatPercent(version.totals.marginPercent) }]),
       { label: 'Chiết khấu', value: formatPercent(version.totals.discountPercent) },

@@ -3,6 +3,7 @@
 import type { QuoteVersion } from '@enterprise-platform/contracts-crm';
 import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
+import { hasUnknownCost } from './quote.model';
 import local from './quote-workspace.module.scss';
 
 /**
@@ -11,6 +12,7 @@ import local from './quote-workspace.module.scss';
  */
 export function QuoteTotals({ version }: { version: QuoteVersion }) {
   const { totals, form } = version;
+  const costIncomplete = hasUnknownCost(version.lines);
   const row = (label: string, value: number, key = label) => (
     <div key={key} className={local.totalsRow}>
       <dt>{label}</dt>
@@ -42,10 +44,15 @@ export function QuoteTotals({ version }: { version: QuoteVersion }) {
             <dt>Lợi nhuận ước tính</dt>
             <dd className={totals.profit < 0 ? local.danger : undefined}>
               {formatMoney(totals.profit)}
-              {totals.marginPercent === null ? '' : ` (biên ${formatPercent(totals.marginPercent)})`}
+              {totals.marginPercent === null || costIncomplete ? '' : ` (biên ${formatPercent(totals.marginPercent)})`}
             </dd>
           </div>
         </dl>
+      )}
+      {version.costHidden || !costIncomplete ? null : (
+        <p className={local.costWarning} role="status">
+          Còn dòng hàng chưa có giá vốn từ Kho nên lợi nhuận ước tính chưa đầy đủ, chưa tính được biên.
+        </p>
       )}
     </div>
   );

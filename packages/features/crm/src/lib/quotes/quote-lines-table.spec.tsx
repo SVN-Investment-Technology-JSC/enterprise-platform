@@ -97,6 +97,14 @@ describe('QuoteLinesTable (P3C4-04)', () => {
     expect(table.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('dòng chưa có giá vốn: cột giá vốn ghi "Chưa có" và cột biên để trống, không hiện 100%', () => {
+    setup({ lines: [fixtureLine({ estUnitCost: null, estCost: 0, margin: 100 })] });
+    const cells = within(row(1)).getAllByRole('cell');
+    expect(within(row(1)).getByText('Chưa có')).toBeTruthy();
+    expect(row(1).textContent).not.toContain('100');
+    expect(cells.length).toBeGreaterThan(0);
+  });
+
   it('TC-QW-12: bấm đúp dòng 2 mở sửa đúng dòng 2', () => {
     const { onEdit } = setup();
     fireEvent.doubleClick(row(2));

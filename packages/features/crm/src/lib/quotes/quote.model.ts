@@ -3,6 +3,7 @@ import {
   QUOTE_STATUS_TRANSITIONS,
   type CrmCapabilities,
   type QuoteDetail,
+  type QuoteLine,
   type QuoteStatus,
 } from '@enterprise-platform/contracts-crm';
 
@@ -76,4 +77,17 @@ const OPEN_STATUSES: readonly QuoteStatus[] = ['DRAFT', 'PENDING', 'APPROVED', '
 /** Báo giá còn mở mà hạn hiệu lực (`YYYY-MM-DD`) đã qua ngày `today`: tô đỏ ngày ở danh sách. */
 export function isQuoteExpired(quote: { readonly status: QuoteStatus; readonly validUntil: string | null }, today: string): boolean {
   return Boolean(quote.validUntil && OPEN_STATUSES.includes(quote.status) && quote.validUntil < today);
+}
+
+/**
+ * Dòng hàng chưa có giá vốn từ Kho (dịch vụ không cần giá vốn). Giá vốn tính là 0 cho các dòng này
+ * nên biên của chúng và của cả báo giá sẽ ra 100%, không phản ánh thực tế.
+ */
+export function isCostUnknown(line: Pick<QuoteLine, 'estUnitCost' | 'materialKind'>): boolean {
+  return line.estUnitCost === null && line.materialKind !== 'SERVICE';
+}
+
+/** Có ít nhất một dòng chưa có giá vốn: biên lợi nhuận của báo giá chỉ là con số tạm, không dùng để quyết định. */
+export function hasUnknownCost(lines: readonly Pick<QuoteLine, 'estUnitCost' | 'materialKind'>[]): boolean {
+  return lines.some(isCostUnknown);
 }

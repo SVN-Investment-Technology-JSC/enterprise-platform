@@ -699,6 +699,13 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   }
 }
 
+.costWarning {
+  margin: 6px 0 0;
+  color: var(--ep-warning, var(--ept-warning-700, #b45309));
+  font-size: var(--fs-caption, 12px);
+  text-align: right;
+}
+
 .totalsGrand {
   margin-top: 4px;
   padding-top: 6px;
