@@ -300,7 +300,7 @@ export function MaterialPicker({
         rows={rows}
         clientSort
         loading={catalog.loading}
-        scrollY={320}
+        scrollY="clamp(160px, 38vh, 320px)"
         noun="mặt hàng"
         rowClassName={(row) => (picked.has(row.id) ? local.rowPicked : '')}
         rowSelection={{

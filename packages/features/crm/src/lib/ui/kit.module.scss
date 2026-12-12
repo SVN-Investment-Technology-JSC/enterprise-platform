@@ -1018,6 +1018,10 @@
   display: flex;
   flex-direction: column;
   width: min(560px, 100%);
+
+  /* Hộp rộng (1080px) không được rộng hơn khung nhìn, và bảng bên trong tự cuộn ngang thay vì đẩy hộp ra ngoài. */
+  min-width: 0;
+  max-width: 100%;
   max-height: calc(100vh - 48px);
   border-radius: 12px;
   background: #ffffff;
@@ -1143,6 +1147,7 @@
   flex-direction: column;
   gap: 18px;
   min-height: 0;
+  min-width: 0;
   padding: 18px 20px;
   overflow-y: auto;
 
