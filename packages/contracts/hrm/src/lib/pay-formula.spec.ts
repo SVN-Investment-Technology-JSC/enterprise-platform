@@ -6,7 +6,7 @@ import {
   describePayFormula,
   payFormulaNames,
   previewPayFormula,
-} from './pay-formula';
+} from './pay-formula.js';
 
 describe('danh mục biến công thức lương', () => {
   it('mỗi biến có nhóm hợp lệ, tên viết hoa và không trùng', () => {
