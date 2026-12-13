@@ -408,7 +408,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.payroll.policy.manage',
     group: 'Nhân sự & Công · Tiền lương',
-    label: 'Tạo, sửa chính sách lương, khoản lương, nhóm nhân viên và phạm vi áp dụng',
+    label: 'Tạo, sửa chính sách lương, khoản lương (kể cả công thức tự nhập), nhóm nhân viên và phạm vi áp dụng',
   },
   {
     key: 'hrm.payroll.input',
