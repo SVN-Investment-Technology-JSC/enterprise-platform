@@ -88,7 +88,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.appointment.read',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem quyết định bổ nhiệm, điều chuyển toàn tenant',
+    label: 'Xem quyết định nhân sự (bổ nhiệm, điều chuyển, điều chỉnh lương) toàn tenant',
   },
   {
     key: 'hrm.appointment.read.unit',
@@ -98,12 +98,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.appointment.manage',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Lập, sửa và hủy quyết định nhân sự',
+    label: 'Lập, sửa và hủy quyết định nhân sự; quyết định có đổi lương cần thêm quyền xem mức lương',
   },
   {
     key: 'hrm.appointment.approve',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Duyệt và áp dụng quyết định nhân sự',
+    label: 'Duyệt và áp dụng quyết định nhân sự, kể cả quyết định điều chỉnh lương',
   },
   {
     key: 'hrm.career.read',
@@ -317,22 +317,22 @@ export const HRM_PERMISSION_ACTIONS = [
   },
   {
     key: 'hrm.salary.read',
-    group: 'Nhân sự & Công · Tiền lương',
-    label: 'Xem ngạch bậc, bảng mức lương và phụ cấp của mọi nhân viên',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem mức lương, phụ cấp và lịch sử lương của mọi nhân viên (Nhân sự → Mức lương)',
   },
   {
     key: 'hrm.salary.manage',
-    group: 'Nhân sự & Công · Tiền lương',
-    label: 'Sửa mức lương, ngạch bậc; nhập lương và phụ cấp ngay trên bảng mức lương, gán cho nhiều người',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Điều chỉnh tay mức lương, phụ cấp trên bảng Mức lương, gán cho nhiều người',
   },
   {
     key: 'hrm.salary.export',
-    group: 'Nhân sự & Công · Tiền lương',
-    label: 'Xuất Excel bảng mức lương nhân viên',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xuất Excel bảng Mức lương nhân viên',
   },
   {
     key: 'hrm.salary.read.unit',
-    group: 'Nhân sự & Công · Tiền lương',
+    group: 'Nhân sự & Công · Nhân sự',
     label: 'Xem mức lương của nhân viên thuộc cấp (theo sơ đồ tổ chức)',
   },
   {

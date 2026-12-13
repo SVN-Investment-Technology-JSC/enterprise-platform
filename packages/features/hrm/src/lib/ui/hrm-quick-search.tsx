@@ -189,6 +189,15 @@ const PAGES: readonly PageItem[] = [
     permissions: ['hrm.appointment.read'],
   },
   {
+    id: 'salaries',
+    label: 'Mức lương',
+    href: '/employees?view=salaries',
+    group: 'Trang',
+    keywords: 'Đổi lương, tăng lương, lịch sử lương, điều chỉnh lương',
+    icon: TrendingUp,
+    permissions: ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.salary.manage'],
+  },
+  {
     id: 'secondments',
     slot: 'custom.reassignment',
     label: 'Điều động nhân viên',
@@ -246,16 +255,6 @@ const PAGES: readonly PageItem[] = [
     keywords: 'Kỳ lương, tính lương, chốt lương',
     icon: TrendingUp,
     permissions: ['hrm.payroll.read'],
-  },
-  {
-    id: 'salaries',
-    slot: 'sidebar.hrm.payroll',
-    label: 'Mức lương',
-    href: '/employees?view=salaries',
-    group: 'Trang',
-    keywords: 'Đổi lương, tăng lương, lịch sử lương',
-    icon: TrendingUp,
-    permissions: ['hrm.salary.read', 'hrm.salary.read.unit'],
   },
   {
     id: 'pay_policies',
