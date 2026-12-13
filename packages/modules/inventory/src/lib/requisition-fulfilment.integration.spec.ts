@@ -40,6 +40,7 @@ integration('Cấp vật tư theo yêu cầu Quy trình trên PostgreSQL (ISS-BE
   };
 
   const procedures: ProcedureInstanceReader = {
+    listPurchaseOrders: async () => [],
     async instanceState(_tenant, instanceId) {
       const code = [...instances.entries()].find(([, id]) => id === instanceId)?.[0];
       return code ? { instanceId, instanceCode: code, status: 'completed' } : null;

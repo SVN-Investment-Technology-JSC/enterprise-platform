@@ -578,6 +578,18 @@ export class StockDocumentService {
     return loadSupplierPolicy(this.inventory.settings, tenantId);
   }
 
+  /**
+   * Dòng chứng từ đã chuẩn hoá như khi lập chứng từ (số lượng, chiều, đơn giá, lô, serial) và đã áp luật nhà cung cấp
+   * của lô: cho luồng tạo chứng từ ngoài service này (nhập mua theo hồ sơ Quy trình) dùng cùng một luật.
+   */
+  async prepareLines(
+    tenantId: string,
+    docType: StockDocumentType,
+    lines: readonly StockDocumentLineInput[],
+  ): Promise<StockDocumentLineDraft[]> {
+    return this.withSupplierPolicy(tenantId, normalizeLines(docType, lines));
+  }
+
   private async withSupplierPolicy(
     tenantId: string,
     lines: StockDocumentLineDraft[],

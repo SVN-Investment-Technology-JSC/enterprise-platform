@@ -354,12 +354,21 @@ export class ProcedureEngineController {
     );
   }
 
-  /** Kho đọc mọi đơn vật tư xuất kho để thủ kho xử lý (chỉ đọc, service token). */
+  /**
+   * Kho đọc mọi đơn vật tư xuất kho để thủ kho xử lý (chỉ đọc, service token). `?kind=purchase`: đơn mua để Kho
+   * nhập mua theo hồ sơ (kèm cờ đã đủ người duyệt); mặc định và mọi giá trị khác là đơn xuất như trước.
+   */
   @Get('internal/material-orders')
-  internalIssueMaterialOrders(@Req() request: { headers: Record<string, unknown> }) {
+  internalIssueMaterialOrders(
+    @Req() request: { headers: Record<string, unknown> },
+    @Query('kind') kind?: string,
+  ) {
     const tenantId = this.internalTenant(request);
     return this.execute(async () => ({
-      items: await this.procedures.listIssueMaterialOrdersForService(tenantId),
+      items:
+        kind === 'purchase'
+          ? await this.procedures.listPurchaseMaterialOrdersForService(tenantId)
+          : await this.procedures.listIssueMaterialOrdersForService(tenantId),
     }));
   }
 

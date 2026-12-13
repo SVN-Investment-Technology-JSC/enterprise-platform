@@ -145,6 +145,17 @@ describe('inventory module capabilities', () => {
     const status = setup(['inventory.read'], '/requisitions/status', 'GET');
     await expect(status.guard.canActivate(status.context)).resolves.toBe(true);
   });
+  it('nhập mua theo hồ sơ Quy trình cần quyền ghi phát sinh, không cần quyền quản lý; xem danh sách là quyền đọc', async () => {
+    const keeper = setup(['inventory.read', 'inventory.transaction.write'], '/v1/purchase-receipts/HS-MUA-001/receive');
+    await expect(keeper.guard.canActivate(keeper.context)).resolves.toBe(true);
+    const basic = setup(['inventory.read'], '/v1/purchase-receipts/HS-MUA-001/receive');
+    await expect(basic.guard.canActivate(basic.context)).rejects.toMatchObject({
+      status: 403,
+      response: { message: 'Bạn không có quyền ghi phát sinh tồn kho.' },
+    });
+    const list = setup(['inventory.read'], '/v1/purchase-receipts', 'GET');
+    await expect(list.guard.canActivate(list.context)).resolves.toBe(true);
+  });
   it('danh sách người vào tổ kiểm đếm chỉ mở cho người lập đợt kiểm kê (hoặc quản lý kho), không mở cho người chỉ xem kho', async () => {
     const reader = setup(['inventory.read'], '/auditor-candidates', 'GET');
     await expect(reader.guard.canActivate(reader.context)).rejects.toMatchObject({ status: 403 });

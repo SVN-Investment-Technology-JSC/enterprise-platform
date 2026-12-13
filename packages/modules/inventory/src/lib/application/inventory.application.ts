@@ -1348,6 +1348,14 @@ export class InventoryApplication {
     return policy.resolve(raw);
   }
 
+  /** Nhà cung cấp của phiếu nhập (nhập mua theo hồ sơ Quy trình): chuẩn hoá và kiểm tên theo danh mục nhà cung cấp. */
+  async supplierCounterparty(
+    actor: InventoryActor,
+    input: { name: string; address?: string; documentNumber?: string },
+  ): Promise<MovementCounterparty | undefined> {
+    return this.normalizeCounterpartyChecked(actor, { type: 'SUPPLIER', ...input });
+  }
+
   /** Như `normalizeCounterparty`, và với loại nhà cung cấp thì kiểm tên theo danh mục. */
   private async normalizeCounterpartyChecked(
     actor: InventoryActor,

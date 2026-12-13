@@ -18,6 +18,8 @@ import {
   PROCEDURE_SYSTEM_ACTOR_ID,
   type ProcedureInventoryStockIssuedPayload,
   type ProcedureIssueMaterialOrder,
+  type ProcedurePurchaseMaterialOrder,
+  procedureApprovalsComplete,
   type CreateProcedureInstanceResponse,
   type ApplyProcedureActionRequest,
   type ProcedureStageDecision,
@@ -88,6 +90,7 @@ import {
 } from '../domain/procedure-authorization.js';
 import { redactSensitiveForActor } from '../domain/procedure-sensitive.js';
 import {
+  buildApprovalSummary,
   isApproverStage,
   openSlots,
   recordStageDecision,
@@ -3067,7 +3070,33 @@ export class ProcedureEngineApplication {
    * workspace; Kho tự kiểm quyền của người xem. Mới nhất trước.
    */
   async listIssueMaterialOrdersForService(tenantId: string): Promise<ProcedureIssueMaterialOrder[]> {
+    return this.listMaterialOrdersForService(tenantId, 'issue');
+  }
+
+  /**
+   * Mọi đơn mua của tenant cho Kho nhập mua theo hồ sơ (service token, chỉ đọc): cùng dạng đơn xuất, thêm cờ hồ sơ
+   * mua đã đủ người duyệt. Đơn xuất không đổi gì (`listIssueMaterialOrdersForService`).
+   */
+  async listPurchaseMaterialOrdersForService(tenantId: string): Promise<ProcedurePurchaseMaterialOrder[]> {
     const state = await this.store.read(tenantId);
+    const byCode = new Map(
+      state.instances.filter((item) => !item.deletion).map((item) => [item.code, item] as const),
+    );
+    return (await this.listMaterialOrdersForService(tenantId, 'purchase', state)).map((order) => {
+      const child = order.orderCode ? byCode.get(order.orderCode) : undefined;
+      return {
+        ...order,
+        approvalsComplete: child ? procedureApprovalsComplete(child.status, buildApprovalSummary(child)) : false,
+      };
+    });
+  }
+
+  private async listMaterialOrdersForService(
+    tenantId: string,
+    kind: 'issue' | 'purchase',
+    loaded?: ProcedureTenantState,
+  ): Promise<ProcedureIssueMaterialOrder[]> {
+    const state = loaded ?? (await this.store.read(tenantId));
     const byCode = new Map(
       state.instances.filter((item) => !item.deletion).map((item) => [item.code, item] as const),
     );
@@ -3075,7 +3104,7 @@ export class ProcedureEngineApplication {
     for (const parent of state.instances) {
       if (parent.deletion) continue;
       for (const order of parent.materialOrders ?? []) {
-        if (order.kind !== 'issue') continue;
+        if (order.kind !== kind) continue;
         const child = byCode.get(order.code);
         items.push({
           orderCode: order.code,

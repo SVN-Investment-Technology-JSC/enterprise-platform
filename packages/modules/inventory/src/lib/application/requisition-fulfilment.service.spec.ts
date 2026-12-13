@@ -136,6 +136,7 @@ function setup(options: {
   const state: ProcedureInstanceState | null =
     options.state === undefined ? { instanceId: INSTANCE_ID, instanceCode: ORDER, status: 'completed' } : options.state;
   const procedures: ProcedureInstanceReader = {
+    listPurchaseOrders: async () => [],
     instanceState: jest.fn(async () => state),
     listIssueOrders: jest.fn(async () => options.orders ?? []),
   };
