@@ -174,12 +174,12 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
     expect(mockThreadMounts).toBe(1);
   });
 
-  it('bố cục co giãn theo bề ngang thật bằng CSS: một cột dưới 560px, 240px tới 720px, 300px từ 721px, giới hạn bề rộng đọc từ 1100px', () => {
+  it('bố cục co giãn theo bề ngang thật bằng CSS: một cột dưới 560px, 240px tới 720px, 300px từ 721px, không ép cột 880px căn giữa khi phóng to', () => {
     const scss = readFileSync(join(__dirname, 'chat.module.scss'), 'utf8');
     const page = scss.slice(scss.indexOf('Trang chat riêng (/desktop/chat)'));
     expect(page).toMatch(/@media \(min-width: 560px\) and \(max-width: 720px\)[\s\S]*grid-template-columns: 240px/);
     expect(page).toMatch(/@media \(min-width: 721px\)[\s\S]*grid-template-columns: 300px/);
-    expect(page).toMatch(/@media \(min-width: 1100px\)[\s\S]*880px/);
+    expect(page).not.toMatch(/calc\(\(100% - 880px\) \/ 2\)/);
   });
 
   it('chọn một công việc ở tab công việc thì mở luồng của nó', () => {

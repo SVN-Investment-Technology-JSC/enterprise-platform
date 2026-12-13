@@ -3656,7 +3656,7 @@ div.sharedRow {
  * - dưới 560px: một cột (quy tắc màn hẹp của khung nổi ở trên): danh sách → bấm vào đoạn → nút quay lại;
  * - 560–720px: hai cột, danh sách hẹp 240px;
  * - từ 721px: hai cột, danh sách 300px;
- * - từ 1100px: khung chat rộng ra nhưng dải tin và ô soạn giữ bề rộng đọc thoải mái (tối đa ~880px, căn giữa).
+ * - từ 1100px: dải tin và ô soạn giãn kín bề ngang khung (không còn ép cột ~880px căn giữa: phóng to cửa sổ thì khung chat phải theo).
  */
 @media (max-width: 720px) {
   .panelPage {
@@ -3792,14 +3792,6 @@ div.sharedRow {
 
   .panel:not(.panelPage) .bodySingle .listResizer {
     display: none;
-  }
-}
-
-@media (min-width: 1100px) {
-  .panelPage .messages,
-  .panelPage .composer {
-    padding-right: max(14px, calc((100% - 880px) / 2));
-    padding-left: max(14px, calc((100% - 880px) / 2));
   }
 }
 
