@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Headers, Inject, Query, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Headers, Inject, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { PostgresAssistantInbox, type AssistantCategory } from './realtime-assistant';
 
 const CATEGORIES: readonly AssistantCategory[] = ['notification', 'chat', 'work_chat'];
@@ -33,5 +33,33 @@ export class RealtimeAssistantController {
       return this.inbox.listOlder(identity.tenantId, identity.userId, before || undefined, category as AssistantCategory | undefined, Number(limit) || 30);
     }
     return this.inbox.list(identity.tenantId, identity.userId, after, Number(limit) || 100);
+  }
+
+  /** Trợ lý báo đã đọc: `{ ids?: string[]; category?: 'notification'|'chat'|'work_chat' }` (tối đa 200 mã). */
+  @Post('notices/read')
+  @HttpCode(200)
+  async markRead(@Headers('authorization') authorization: string | undefined, @Body() body: { ids?: unknown; category?: unknown } | undefined) {
+    const identity = await this.identify(authorization);
+    const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === 'string') : [];
+    const category = body?.category;
+    if (category !== undefined && !CATEGORIES.includes(category as AssistantCategory)) throw new BadRequestException('category không hợp lệ.');
+    if (ids.length === 0 && category === undefined) throw new BadRequestException('Cần ids hoặc category.');
+    const updated = await this.inbox.markRead(identity.tenantId, identity.userId, { ids, category: category as AssistantCategory | undefined });
+    return { updated };
+  }
+
+  /** Máy hỏi trạng thái các mục đang giữ: `{ ids: string[] }` → `{ read: string[]; removed: string[] }`. */
+  @Post('notices/state')
+  @HttpCode(200)
+  async state(@Headers('authorization') authorization: string | undefined, @Body() body: { ids?: unknown } | undefined) {
+    const identity = await this.identify(authorization);
+    const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === 'string') : [];
+    return this.inbox.stateOf(identity.tenantId, identity.userId, ids);
+  }
+
+  private async identify(authorization: string | undefined) {
+    const token = authorization?.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+    if (!token || !this.auth.authenticateDevice) throw new UnauthorizedException();
+    return this.auth.authenticateDevice(token);
   }
 }

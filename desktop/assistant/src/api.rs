@@ -9,6 +9,16 @@ use crate::model::{valid_link, Category, Notice, APP_VERSION};
 use crate::secret::Secret;
 use crate::update::{parse_latest, Latest};
 
+/// Số mã tối đa mỗi lần báo đã đọc / hỏi trạng thái (khớp `STATE_LIMIT` của server).
+pub const STATE_BATCH: usize = 200;
+
+/// Trạng thái server của các mục máy đang giữ.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoticeState {
+    pub read: Vec<String>,
+    pub removed: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRequest {
     pub device_code: String,
@@ -333,6 +343,48 @@ impl Api {
             url.push_str(&percent_encode(after));
         }
         self.get_notices(device_token, &url)
+    }
+
+    /// `POST …/notices/read` `{ids}` hoặc `{category}`: báo server các mục đã đọc trong trợ lý (đọc rồi thì lần mở sau không hiện lại là chưa đọc).
+    pub fn mark_read(&self, device_token: &str, ids: &[String], category: Option<Category>) -> Result<(), ApiError> {
+        let url = format!("{}/api/realtime/v1/desktop/notices/read", self.base);
+        let body = match category {
+            Some(category) => json!({ "category": category.as_str() }),
+            None => json!({ "ids": ids.iter().take(STATE_BATCH).collect::<Vec<_>>() }),
+        };
+        let response = self
+            .agent
+            .post(&url)
+            .header("Authorization", format!("Bearer {device_token}"))
+            .send_json(&body)
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        match Self::map_status(response.status().as_u16()) {
+            None => Ok(()),
+            Some(error) => Err(error),
+        }
+    }
+
+    /// `POST …/notices/state` `{ids}` (tối đa `STATE_BATCH` mã) → mục server coi là đã đọc và mục không còn trong hộp (đã gỡ).
+    pub fn notices_state(&self, device_token: &str, ids: &[String]) -> Result<NoticeState, ApiError> {
+        let url = format!("{}/api/realtime/v1/desktop/notices/state", self.base);
+        let response = self
+            .agent
+            .post(&url)
+            .header("Authorization", format!("Bearer {device_token}"))
+            .send_json(&json!({ "ids": ids.iter().take(STATE_BATCH).collect::<Vec<_>>() }))
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        let (status, value) = Self::read(response)?;
+        if let Some(error) = Self::map_status(status) {
+            return Err(error);
+        }
+        let list = |key: &str| -> Vec<String> {
+            value
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_str).take(STATE_BATCH).map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        Ok(NoticeState { read: list("read"), removed: list("removed") })
     }
 
     /// `GET …/notices?before=<id>&category=<mục>&limit=<n>`: trang CŨ HƠN của một mục (cũ → mới); `has_more` = còn cũ hơn nữa.

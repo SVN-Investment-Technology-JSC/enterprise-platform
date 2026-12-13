@@ -34,6 +34,12 @@ struct Srv {
     ws_connects: usize,
     ws_uris: Vec<String>,
     ws_auths: Vec<Value>,
+    /// `POST …/notices/read`: thân của từng lần báo đã đọc.
+    read_posts: Vec<Value>,
+    /// `POST …/notices/state`: trả `read`/`removed` này (lọc theo mã máy hỏi); hỏi bao nhiêu lần.
+    state_read: Vec<String>,
+    state_removed: Vec<String>,
+    state_calls: usize,
     /// Tiêu đề `Authorization` của từng lượt nâng cấp websocket (máy chủ thật kiểm nó TRƯỚC gói `connect`).
     ws_bearers: Vec<Option<String>>,
     /// Số lượt nâng cấp bị từ chối vì thiếu/sai khoá ở tiêu đề (giống allowRequest của realtime-api).
@@ -340,6 +346,18 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
                 let end = (start + srv.page_size).min(srv.missed.len());
                 (200, json!({"items": srv.missed[start..end].to_vec(), "hasMore": end < srv.missed.len()}))
             }
+        }
+        ("POST", "/api/realtime/v1/desktop/notices/read") => {
+            let mut srv = state.lock().unwrap();
+            srv.read_posts.push(body.clone());
+            (200, json!({"updated": 1}))
+        }
+        ("POST", "/api/realtime/v1/desktop/notices/state") => {
+            let mut srv = state.lock().unwrap();
+            srv.state_calls += 1;
+            let asked: Vec<String> = body["ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            let keep = |list: &[String]| list.iter().filter(|id| asked.contains(id)).cloned().collect::<Vec<_>>();
+            (200, json!({"read": keep(&srv.state_read), "removed": keep(&srv.state_removed)}))
         }
         ("DELETE", "/api/auth/v1/desktop/devices/self") => {
             let mut srv = state.lock().unwrap();
@@ -1803,4 +1821,50 @@ fn muc_da_co_tren_may_thanh_da_doc_khi_server_bao_va_tom_tat_chi_dem_moi_chua_do
     harness.core().send(Command::Realtime(erp_assistant::realtime::Event::Notice(serde_json::from_value(notice_seq(3, "chat")).unwrap())));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(harness.core().snapshot().categories.iter().find(|c| c.id == "chat").unwrap().unread, 3);
+}
+
+#[test]
+fn doc_trong_tro_ly_bao_len_server_theo_ma_va_theo_ca_muc() {
+    let server = Server::start(|_| {});
+    let harness = Harness::with_token(&server, "read-up", Some(TOKEN));
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    server.notice("n-1", "chat", true);
+    server.notice("n-2", "chat", true);
+    server.notice("n-3", "work_chat", true);
+    wait_until("nhận", 5, || harness.core().unread_total() == 3);
+    let chat = harness.core().snapshot().categories.iter().find(|c| c.id == "chat").unwrap().items[0].id.clone();
+    harness.core().send(Command::MarkRead(chat.clone()));
+    wait_until("báo theo mã", 5, || server.state.lock().unwrap().read_posts.iter().any(|b| b["ids"] == json!([chat])));
+    // Đọc lại mục đã đọc: không báo thêm.
+    harness.core().send(Command::MarkRead(chat));
+    harness.core().send(Command::MarkAll(Category::WorkChat));
+    wait_until("báo cả mục", 5, || server.state.lock().unwrap().read_posts.iter().any(|b| b["category"] == "work_chat"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(server.state.lock().unwrap().read_posts.len(), 2, "mỗi lần đổi trạng thái báo đúng một lần");
+}
+
+#[test]
+fn khoi_dong_dong_bo_da_doc_tu_web_go_muc_server_khong_con_va_bao_len_muc_da_doc_o_may() {
+    let server = Server::start(|srv| {
+        // c1 đã đọc trên web; c3 không còn trong hộp (việc đã xong); c0 máy đã đọc nhưng server chưa biết.
+        srv.state_read = vec!["c1".into()];
+        srv.state_removed = vec!["c3".into()];
+    });
+    let dir = std::env::temp_dir().join(format!("erp-assistant-e2e-state-{}-{}", std::process::id(), erp_assistant::clock::now_millis()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = erp_assistant::store::NoticeStore::new();
+    for i in 0..5 {
+        store.insert(serde_json::from_value(notice_seq(i, "chat")).unwrap(), 1);
+    }
+    store.mark_read("c0");
+    store.set_cursor("c4");
+    store.save(&dir.join("notices.json")).unwrap();
+    let harness = Harness::start(&server, dir, Some(TOKEN));
+    wait_until("đồng bộ trạng thái", 10, || {
+        let snapshot = harness.core().snapshot();
+        let chat = snapshot.categories.iter().find(|c| c.id == "chat").unwrap();
+        chat.unread == 2 && !chat.items.iter().any(|i| i.id == "c3")
+    });
+    assert!(server.state.lock().unwrap().state_calls >= 1);
+    wait_until("báo mục đã đọc ở máy", 5, || server.state.lock().unwrap().read_posts.iter().any(|b| b["ids"] == json!(["c0"])));
 }
