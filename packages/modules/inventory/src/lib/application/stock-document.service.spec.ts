@@ -300,7 +300,7 @@ describe('StockDocumentService', () => {
     expect(store.posts).toBe(1);
   });
 
-  it('người lập không tự duyệt; bật allowSelfApproval thì được (TC-INV-04)', async () => {
+  it('người lập được tự duyệt, không cần bật cài đặt (Posotec, 2026-12-13)', async () => {
     const self = actor('manager', { canApproveDocuments: true });
     const draft = await service.create(self, {
       docType: 'ISSUE_OTHER',
@@ -308,11 +308,7 @@ describe('StockDocumentService', () => {
       lines: [{ materialCode: 'VT', quantity: 1 }],
     });
     await service.submit(self, draft.id);
-    const error = await rejection(service.approve(self, draft.id));
-    expect([error.statusCode, error.message]).toEqual([403, 'Không được tự duyệt chứng từ do mình lập.']);
-
-    const permissive = new StockDocumentService(store, settingsStore(true));
-    const approved = await permissive.approve(self, draft.id);
+    const approved = await service.approve(self, draft.id);
     expect(approved.status).toBe('APPROVED');
   });
 
@@ -376,7 +372,7 @@ describe('StockDocumentService', () => {
     expect(store.posts).toBe(2);
   });
 
-  it('đảo chứng từ cần quyền duyệt và khác người lập gốc, trừ khi cho tự duyệt (ISS-BE-006)', async () => {
+  it('đảo chứng từ cần quyền duyệt và quyền đảo; người lập gốc cũng đảo được (ISS-BE-006)', async () => {
     const byClerk = await service.create(clerk, { docType: 'RECEIPT_SALES_RETURN', warehouseCode: 'KHO', lines: [{ materialCode: 'VT', quantity: 1 }] });
     await service.post(clerk, byClerk.id);
     const denied = await rejection(service.reverse(clerk, byClerk.id));
@@ -390,16 +386,8 @@ describe('StockDocumentService', () => {
 
     const byManager = await service.create(manager, { docType: 'RECEIPT_SALES_RETURN', warehouseCode: 'KHO', lines: [{ materialCode: 'VT', quantity: 1 }] });
     await service.post(manager, byManager.id);
-    const self = await rejection(service.reverse(manager, byManager.id));
-    expect([self.statusCode, self.code, self.message]).toEqual([
-      403,
-      'STOCK_DOCUMENT_SELF_REVERSAL',
-      'Bạn không được đảo chứng từ do chính mình lập.',
-    ]);
-    expect(store.documents.has(`${byManager.id}-r`)).toBe(false);
-
-    const permissive = new StockDocumentService(store, settingsStore(true));
-    expect((await permissive.reverse(manager, byManager.id)).document.reversesDocumentId).toBe(byManager.id);
+    // Người lập chứng từ gốc cũng đảo được (có quyền đảo); người khác cũng đảo được.
+    expect((await service.reverse(manager, byManager.id)).document.reversesDocumentId).toBe(byManager.id);
     expect((await service.reverse(manager, byClerk.id)).document.reversesDocumentId).toBe(byClerk.id);
   });
 

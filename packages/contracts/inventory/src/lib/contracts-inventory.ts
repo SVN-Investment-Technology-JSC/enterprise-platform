@@ -2116,6 +2116,41 @@ export interface StockDocument {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lines: readonly StockDocumentLine[];
+  /** Nhật ký xử lý đầy đủ (chỉ có khi xem chi tiết một chứng từ), cũ trước mới sau. */
+  readonly events?: readonly StockDocumentEvent[];
+}
+
+export const STOCK_DOCUMENT_EVENT_ACTIONS = [
+  'CREATED',
+  'UPDATED',
+  'SUBMITTED',
+  'APPROVED',
+  'REJECTED',
+  'POSTED',
+  'CANCELLED',
+  'REVERSED',
+] as const;
+export type StockDocumentEventAction = (typeof STOCK_DOCUMENT_EVENT_ACTIONS)[number];
+
+export const STOCK_DOCUMENT_EVENT_LABELS: Readonly<Record<StockDocumentEventAction, string>> = {
+  CREATED: 'Lập',
+  UPDATED: 'Sửa',
+  SUBMITTED: 'Gửi duyệt',
+  APPROVED: 'Duyệt',
+  REJECTED: 'Từ chối',
+  POSTED: 'Ghi sổ',
+  CANCELLED: 'Huỷ',
+  REVERSED: 'Đảo',
+};
+
+/** Một dòng nhật ký xử lý chứng từ kho (chỉ ghi thêm). */
+export interface StockDocumentEvent {
+  readonly action: StockDocumentEventAction;
+  readonly actorId?: string;
+  /** Người duyệt cũng là người lập chứng từ (được phép, ghi rõ để kiểm soát). */
+  readonly selfApproved: boolean;
+  readonly note?: string;
+  readonly occurredAt: string;
 }
 
 export interface StockDocumentLineInput {

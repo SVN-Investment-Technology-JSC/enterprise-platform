@@ -146,7 +146,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     expect((await documents.get(clerk, draft.id)).status).toBe('DRAFT');
   });
 
-  it('TC-INV-03, TC-INV-04: nhập khác chỉ đổi tồn sau khi người khác duyệt; bật cài đặt thì tự duyệt được', async () => {
+  it('TC-INV-03, TC-INV-04: nhập khác chỉ đổi tồn sau khi được duyệt; người lập được tự duyệt, nhật ký ghi rõ tự duyệt', async () => {
     const before = await onHand('KHO-C', 'VT-1');
     const draft = await documents.create(keeper, {
       docType: 'RECEIPT_OTHER',
@@ -157,18 +157,15 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     await documents.submit(keeper, draft.id);
     expect(await onHand('KHO-C', 'VT-1')).toEqual(before);
 
-    const self = await rejection(documents.approve(keeper, draft.id));
-    expect([self.statusCode, self.message]).toEqual([403, 'Không được tự duyệt chứng từ do mình lập.']);
-
-    await app.updateSetting(admin, 'documents.approval', { value: { allowSelfApproval: true }, reason: 'Kiểm thử cho phép tự duyệt' });
-    try {
-      await documents.approve(keeper, draft.id);
-    } finally {
-      await app.updateSetting(admin, 'documents.approval', { value: { allowSelfApproval: false }, reason: 'Kiểm thử trả về chặn tự duyệt' });
-    }
+    // Người lập tự duyệt được (Posotec, 2026-12-13): không cần cài đặt riêng, nhưng để lại dấu vết trong nhật ký.
+    await documents.approve(keeper, draft.id);
     expect(await onHand('KHO-C', 'VT-1')).toEqual(before);
     await documents.post(keeper, draft.id);
     expect((await onHand('KHO-C', 'VT-1')).quantity).toBe(before.quantity + 10);
+    const events = (await documents.get(keeper, draft.id)).events ?? [];
+    expect(events.map((event) => event.action)).toEqual(['CREATED', 'SUBMITTED', 'APPROVED', 'POSTED']);
+    expect(events.find((event) => event.action === 'APPROVED')).toMatchObject({ actorId: keeper.userId, selfApproved: true });
+    expect(events.find((event) => event.action === 'CREATED')?.selfApproved).toBe(false);
   });
 
   it('ISS-BE-006: tenant chọn "không áp dụng" thì nhập khác ghi sổ ngay; trả về mặc định thì lại phải duyệt', async () => {
@@ -521,7 +518,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     expect((await onHand('KHO-C', 'VT-3')).quantity).toBe(before.quantity + 2);
   });
 
-  it('ISS-BE-006: người lập chứng từ gốc không tự đảo; người duyệt khác đảo được, tồn về như cũ', async () => {
+  it('ISS-BE-006: người lập chứng từ gốc cũng đảo được (ghi rõ tự đảo); tồn về như cũ, không đảo hai lần', async () => {
     const before = await onHand('KHO-C', 'VT-1');
     const draft = await documents.create(keeper, {
       docType: 'RECEIPT_OTHER',
@@ -533,18 +530,13 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     await documents.post(keeper, draft.id);
     expect((await onHand('KHO-C', 'VT-1')).quantity).toBe(before.quantity + 3);
 
-    const self = await rejection(documents.reverse(keeper, draft.id));
-    expect([self.statusCode, self.code, self.message]).toEqual([
-      403,
-      'STOCK_DOCUMENT_SELF_REVERSAL',
-      'Bạn không được đảo chứng từ do chính mình lập.',
-    ]);
-    expect((await onHand('KHO-C', 'VT-1')).quantity).toBe(before.quantity + 3);
-
-    const reversal = await documents.reverse(admin, draft.id);
-    expect(reversal.document).toMatchObject({ status: 'POSTED', reversesDocumentId: draft.id, createdBy: admin.userId });
+    const reversal = await documents.reverse(keeper, draft.id);
+    expect(reversal.document).toMatchObject({ status: 'POSTED', reversesDocumentId: draft.id, createdBy: keeper.userId });
     expect(await onHand('KHO-C', 'VT-1')).toEqual(before);
     expect((await rejection(documents.reverse(admin, draft.id))).statusCode).toBe(409);
+    const events = (await documents.get(keeper, draft.id)).events ?? [];
+    expect(events.at(-1)).toMatchObject({ action: 'REVERSED', actorId: keeper.userId, selfApproved: true });
+    expect(events.at(-1)?.note).toContain(reversal.document.code);
   });
 
   it('TC-INV-25: sổ kho và chứng từ đã ghi sổ chặn UPDATE, DELETE ở DB', async () => {
