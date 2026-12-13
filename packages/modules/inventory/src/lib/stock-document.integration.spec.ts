@@ -108,6 +108,23 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     expect(await ledgerCount(draft.id)).toBe(3);
   });
 
+  it('E-06: số chứng từ tuần tự theo loại và tháng, không trùng khi tạo song song', async () => {
+    const make = (docType: 'RECEIPT_PURCHASE' | 'ISSUE_SALES', documentDate: string) =>
+      documents.create(clerk, {
+        docType,
+        warehouseCode: 'KHO-B',
+        documentDate,
+        lines: [{ materialCode: 'VT-1', quantity: 1, unitCost: 1000 }],
+      });
+    const parallel = await Promise.all(Array.from({ length: 8 }, () => make('RECEIPT_PURCHASE', '2031-03-15')));
+    const codes = parallel.map((draft) => draft.code).sort();
+    expect(codes).toEqual(Array.from({ length: 8 }, (_, index) => `PN-2031-03-${String(index + 1).padStart(4, '0')}`));
+    // Loại khác và tháng khác đánh số riêng, đều bắt đầu từ 0001.
+    expect((await make('ISSUE_SALES', '2031-03-20')).code).toBe('PX-2031-03-0001');
+    expect((await make('RECEIPT_PURCHASE', '2031-04-01')).code).toBe('PN-2031-04-0001');
+    expect((await make('RECEIPT_PURCHASE', '2031-03-31')).code).toBe('PN-2031-03-0009');
+  });
+
   it('TC-INV-02: dòng thứ ba vượt tồn thì 409, không dòng nào được ghi', async () => {
     const before = await Promise.all(['VT-1', 'VT-2', 'VT-3'].map((code) => onHand('KHO-A', code)));
     const draft = await documents.create(clerk, {

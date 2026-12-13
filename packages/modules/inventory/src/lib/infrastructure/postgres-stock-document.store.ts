@@ -90,8 +90,33 @@ function codePrefix(docType: StockDocumentType): string {
   return docType.startsWith('RECEIPT_') ? 'PN' : 'PX';
 }
 
-function newDocumentCode(docType: StockDocumentType): string {
-  return `${codePrefix(docType)}-${Date.now()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+/** Số chứng từ đọc được: `PN-2026-12-0001` (<tiền tố>-<năm>-<tháng>-<4 số>), định dạng từ tiền tố, kỳ và số thứ tự. */
+export function formatDocumentCode(prefix: string, period: string, sequence: number): string {
+  return `${prefix}-${period.slice(0, 4)}-${period.slice(4, 6)}-${String(sequence).padStart(4, '0')}`;
+}
+
+/**
+ * Cấp số chứng từ kế tiếp của loại (`PN`, `PX`, `PC`, `PDC`) theo tháng của ngày chứng từ, đánh lại từ 0001 mỗi tháng.
+ * Bộ đếm là một dòng bảng tăng trong CÙNG giao dịch tạo chứng từ: dòng bị khoá tới hết giao dịch nên hai người tạo
+ * song song cùng loại và tháng xếp hàng, không lấy trùng số; giao dịch lùi thì số cũng lùi.
+ */
+export async function nextDocumentCode(
+  client: Queryable,
+  docType: StockDocumentType,
+  documentDate: string | undefined,
+): Promise<string> {
+  const prefix = codePrefix(docType);
+  const row = (
+    await client.query<Row>(
+      `INSERT INTO inventory_schema.document_counters (prefix, period, last_value)
+       VALUES ($1, to_char(COALESCE($2::date, CURRENT_DATE), 'YYYYMM'), 1)
+       ON CONFLICT (prefix, period)
+       DO UPDATE SET last_value = inventory_schema.document_counters.last_value + 1
+       RETURNING period, last_value`,
+      [prefix, documentDate ?? null],
+    )
+  ).rows[0];
+  return formatDocumentCode(prefix, str(row.period), num(row.last_value));
 }
 
 /**
@@ -844,7 +869,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
        ON CONFLICT (idempotency_key) DO NOTHING
        RETURNING id`,
       [
-        newDocumentCode(input.docType),
+        await nextDocumentCode(client, input.docType, input.documentDate),
         input.docType,
         warehouseId,
         targetId,
