@@ -9,6 +9,7 @@ import {
 } from '@enterprise-platform/adapter-database';
 import type { Pool } from 'pg';
 import { isPendingStockMovement, type PendingStockMovement } from '@enterprise-platform/contracts-inventory';
+import type { InventoryActor, InventoryApplication } from './application/inventory.application.js';
 
 /**
  * DB Postgres dùng một lần cho integration test của Kho, theo mẫu
@@ -19,8 +20,8 @@ import { isPendingStockMovement, type PendingStockMovement } from '@enterprise-p
 export const INVENTORY_TEST_ADMIN_URL = process.env['INVENTORY_TEST_ADMIN_URL'];
 
 /**
- * Chứng từ nguồn giả để nhập mua, xuất dự án ghi sổ thẳng khi dựng dữ liệu test:
- * không nguồn thì hai loại này phải qua duyệt (ISS-BE-006).
+ * Chứng từ nguồn giả (chỉ để tham chiếu). Nhập mua, xuất dự án có nguồn KHÔNG còn ghi sổ
+ * thẳng (ISS-BE-006): dựng tồn cho test thì dùng `seedReceive` (đường số dư đầu kỳ tin cậy).
  */
 export function purchaseSource(): { referenceType: string; referenceId: string } {
   return { referenceType: 'purchase_order', referenceId: randomUUID() };
@@ -48,6 +49,65 @@ export function posted<T>(value: T | PendingStockMovement): T {
 
 export function documentSource(sourceType = 'purchase_order'): { sourceType: string; sourceId: string } {
   return { sourceType, sourceId: randomUUID() };
+}
+
+/**
+ * Dựng tồn cho test: nhập mua qua đường số dư đầu kỳ (đường tin cậy `opening_balance`, không qua
+ * duyệt), thay cho nhập mua kèm nguồn giả vốn không còn miễn duyệt (ISS-BE-006).
+ */
+export function seedReceive(
+  app: Pick<InventoryApplication, 'receiveStock'>,
+  actor: InventoryActor,
+  input: Omit<Parameters<InventoryApplication['receiveStock']>[1], 'referenceType' | 'referenceId'>,
+): ReturnType<InventoryApplication['receiveStock']> {
+  return app.receiveStock(
+    actor,
+    { ...input, referenceType: 'OPENING_BALANCE', referenceId: randomUUID() },
+    { origin: 'opening_balance' },
+  );
+}
+
+/**
+ * Bộ test không kiểm luật duyệt chứng từ: tenant chọn "Không áp dụng" duyệt (cấu hình thật của sản phẩm),
+ * cho cả tenant hoặc chỉ một số nhóm (`RECEIPT`, `ISSUE`...), để chứng từ nhập/xuất có nguồn ghi sổ ngay
+ * như dữ liệu dựng sẵn cần.
+ */
+export async function waiveApproval(
+  app: Pick<InventoryApplication, 'updateSetting'>,
+  admin: InventoryActor,
+  groups?: readonly ('RECEIPT' | 'ISSUE' | 'TRANSFER' | 'ADJUSTMENT')[],
+): Promise<void> {
+  const value = groups?.length
+    ? { allowSelfApproval: false, mode: 'FIXED_APPROVER', overrides: Object.fromEntries(groups.map((group) => [group, 'NOT_APPLICABLE'])) }
+    : { allowSelfApproval: false, mode: 'NOT_APPLICABLE' };
+  await app.updateSetting(admin, 'documents.approval', { value, reason: 'Bộ test không kiểm luật duyệt chứng từ' } as never);
+}
+
+/**
+ * Xuất nhanh (đường `/issues`) ghi sổ ngay như khi tenant không áp dụng duyệt phiếu xuất: bật "Không áp dụng"
+ * cho nhóm phiếu xuất trong lúc gọi rồi trả chính sách duyệt về mặc định. Dùng cho test kiểm hành vi ghi sổ của
+ * đường xuất nhanh (tồn khả dụng, lô, serial); nguồn gửi kèm không còn miễn duyệt (ISS-BE-006).
+ */
+export async function issueWaived(
+  app: Pick<InventoryApplication, 'updateSetting' | 'issueStock'>,
+  admin: InventoryActor,
+  actor: InventoryActor,
+  input: Parameters<InventoryApplication['issueStock']>[1],
+): ReturnType<InventoryApplication['issueStock']> {
+  await waiveApproval(app, admin, ['ISSUE']);
+  try {
+    return await app.issueStock(actor, input);
+  } finally {
+    await app.updateSetting(admin, 'documents.approval', {
+      value: { allowSelfApproval: false },
+      reason: 'Trả chính sách duyệt về mặc định sau bước xuất',
+    } as never);
+  }
+}
+
+/** Đơn giá nhập mặc định cho `seedReceive`: hàng có giá vốn mới xuất bán được (ISSUE_ZERO_COST). */
+export function costedSeed(): { unitCost: number } {
+  return { unitCost: 1000 };
 }
 
 function workspaceRoot(): string {

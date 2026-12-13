@@ -459,7 +459,7 @@ export class InventoryApplication {
         note: input.note?.trim() || actionNote,
         createdBy: actor.userId,
         lines,
-      }, { autoPickSerials: true });
+      }, { autoPickSerials: true, origin: 'asset_install' });
       // Hai lần gọi cùng khoá chạy song song: bên thua nhận chứng từ của bên thắng,
       // đơn vị lắp của mình không có bút toán nào nên dọn đi.
       if (idempotency && posted.document.sourceId !== unit.unitId) {

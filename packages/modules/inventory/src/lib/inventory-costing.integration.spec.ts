@@ -8,7 +8,7 @@ import { InventoryApplication, type InventoryActor } from './application/invento
 import { StockDocumentService } from './application/stock-document.service.js';
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, purchaseSource, documentSource } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, documentSource, seedReceive, waiveApproval } from './inventory-test-support.js';
 
 const run = promisify(execFile);
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
@@ -94,6 +94,7 @@ integration('Giá vốn bình quân trên PostgreSQL (INV-09, INV-10, D4, D6)', 
     const documentStore = new PostgresStockDocumentStore(database.references, database.pools);
     app = new InventoryApplication(store, documentStore);
     documents = new StockDocumentService(documentStore, store);
+    await waiveApproval(app, admin);
     for (const code of ['KHO-A', 'KHO-B']) {
       await app.createWarehouse(admin, { code, name: `Kho ${code}` });
     }
@@ -229,7 +230,7 @@ integration('Giá vốn bình quân trên PostgreSQL (INV-09, INV-10, D4, D6)', 
   it('nhập không ghi đơn giá giữ nguyên bình quân', async () => {
     const code = await material('GV0');
     await receive('KHO-A', code, 10, 50_000);
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-A', materialCode: code, quantity: 5 });
+    await seedReceive(app, clerk, { warehouseCode: 'KHO-A', materialCode: code, quantity: 5 });
     expect(await balance('KHO-A', code)).toEqual({ quantity: 15, avgCost: 50_000 });
   });
 
@@ -243,7 +244,7 @@ integration('Giá vốn bình quân trên PostgreSQL (INV-09, INV-10, D4, D6)', 
     expect([receipt.statusCode, receipt.code]).toEqual([400, 'SERVICE_MATERIAL_NOT_STOCKED']);
     expect(receipt.message).toMatch(/^Mặt hàng dịch vụ không quản lý tồn/);
 
-    const legacy = await rejection(app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-A', materialCode: code, quantity: 1 }));
+    const legacy = await rejection(seedReceive(app, clerk, { warehouseCode: 'KHO-A', materialCode: code, quantity: 1 }));
     expect(legacy.statusCode).toBe(400);
     const reservation = await rejection(
       app.createStockReservation(clerk, {

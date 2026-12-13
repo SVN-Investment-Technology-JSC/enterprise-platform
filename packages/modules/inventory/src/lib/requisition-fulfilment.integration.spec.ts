@@ -7,7 +7,7 @@ import { RequisitionFulfilmentService } from './application/requisition-fulfilme
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { PostgresTraceabilityStore } from './infrastructure/postgres-traceability.store.js';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, purchaseSource } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, seedReceive } from './inventory-test-support.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
 
@@ -76,8 +76,7 @@ integration('Cấp vật tư theo yêu cầu Quy trình trên PostgreSQL (ISS-BE
       unit: 'Cái',
       isSerialized: Boolean(serials),
     });
-    await app.receiveStock(admin, {
-      ...purchaseSource(),
+    await seedReceive(app, admin, {
       warehouseCode: warehouse,
       materialCode: code,
       quantity,

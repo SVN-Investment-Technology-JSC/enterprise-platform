@@ -6,7 +6,7 @@ import { StockDocumentService } from './application/stock-document.service.js';
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { isPendingStockMovement } from '@enterprise-platform/contracts-inventory';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, projectSource, costedPurchaseSource, documentSource, posted } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, posted, seedReceive, costedSeed, issueWaived } from './inventory-test-support.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
 
@@ -73,9 +73,9 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     for (const code of ['VT-1', 'VT-2', 'VT-3']) {
       await app.createMaterial(admin, { code, name: `Vật tư ${code}`, category: 'CONSUMABLE', unit: 'Cái' });
     }
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-1', quantity: 100, unitCost: 1000 });
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 50 });
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-3', quantity: 5 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-A', materialCode: 'VT-1', quantity: 100, unitCost: 1000 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 50 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-A', materialCode: 'VT-3', quantity: 5 });
   }, 120_000);
 
   afterAll(async () => {
@@ -323,8 +323,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
   });
 
   it('TC-REG-01: API cũ nhập, xuất, điều chuyển giữ response, bút toán có document_id', async () => {
-    const receipt = posted(await app.receiveStock(clerk, { ...costedPurchaseSource(),
-      warehouseCode: 'KHO-B',
+    const receipt = posted(await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-B',
       materialCode: 'VT-1',
       quantity: 4,
       unitCost: 1500,
@@ -333,7 +332,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     expect(receipt).toMatchObject({ type: 'IMPORT', quantity: 4, unitCost: 1500, note: 'Nhập lẻ', workflowStatus: 'APPROVED' });
     expect(receipt.documentId).toBeDefined();
 
-    const issue = await app.issueStock(clerk, { ...projectSource(), warehouseCode: 'KHO-B', materialCode: 'VT-1', quantity: 1 });
+    const issue = await issueWaived(app, admin, clerk, { warehouseCode: 'KHO-B', materialCode: 'VT-1', quantity: 1 });
     expect(issue).toMatchObject({ type: 'EXPORT', quantity: -1 });
 
     const moved = await app.transferStock(clerk, {
@@ -354,13 +353,13 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     expect(moved.in.documentId).toBe(moved.out.documentId);
 
     const legacyError = await rejection(
-      app.issueStock(clerk, { ...projectSource(), warehouseCode: 'KHO-B', materialCode: 'VT-1', quantity: 100_000 }),
+      issueWaived(app, admin, clerk, { warehouseCode: 'KHO-B', materialCode: 'VT-1', quantity: 100_000 }),
     );
     expect([legacyError.statusCode, legacyError.code]).toEqual([400, 'INSUFFICIENT_STOCK']);
   });
 
   it('xuất tự do không lấy phần đã giữ: kiểm theo tồn khả dụng', async () => {
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-C', materialCode: 'VT-3', quantity: 20 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-C', materialCode: 'VT-3', quantity: 20 });
     await app.createStockReservation(clerk, {
       warehouseCode: 'KHO-C',
       referenceType: 'test',
@@ -369,10 +368,11 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     });
     const draft = await documents.create(clerk, {
       docType: 'ISSUE_PROJECT',
-      ...documentSource(),
       warehouseCode: 'KHO-C',
       lines: [{ materialCode: 'VT-3', quantity: 10 }],
     });
+    await documents.submit(clerk, draft.id);
+    await documents.approve(admin, draft.id);
     const error = await rejection(documents.post(clerk, draft.id));
     expect([error.statusCode, error.code]).toEqual([409, 'INSUFFICIENT_AVAILABLE_STOCK']);
     expect(await onHand('KHO-C', 'VT-3')).toEqual({ quantity: 20, reserved: 15 });
@@ -406,8 +406,8 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
   });
 
   it('điều chuyển ngược chiều đồng thời không khoá chéo (khoá theo thứ tự warehouse_id, material_id)', async () => {
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-B', materialCode: 'VT-2', quantity: 50 });
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-C', materialCode: 'VT-2', quantity: 50 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-B', materialCode: 'VT-2', quantity: 50 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-C', materialCode: 'VT-2', quantity: 50 });
     const total = async () =>
       (await onHand('KHO-B', 'VT-2')).quantity + (await onHand('KHO-C', 'VT-2')).quantity;
     const before = await total();
@@ -429,10 +429,11 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     const before = await onHand('KHO-B', 'VT-3');
     const draft = await documents.create(clerk, {
       docType: 'RECEIPT_PURCHASE',
-      ...documentSource(),
       warehouseCode: 'KHO-B',
       lines: [{ materialCode: 'VT-3', quantity: 7, unitCost: 500 }],
     });
+    await documents.submit(clerk, draft.id);
+    await documents.approve(admin, draft.id);
     await documents.post(clerk, draft.id);
     const edit = await rejection(
       documents.update(clerk, draft.id, { lines: [{ materialCode: 'VT-3', quantity: 70 }] }),
@@ -530,7 +531,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
   });
 
   it('TC-INV-25: sổ kho và chứng từ đã ghi sổ chặn UPDATE, DELETE ở DB', async () => {
-    const receipt = posted(await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 1 }));
+    const receipt = posted(await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 1 }));
     await expect(
       pool.query(`UPDATE inventory_schema.inventory_transactions SET quantity = 999 WHERE id = $1`, [receipt.id]),
     ).rejects.toThrow(/Sổ kho chỉ ghi thêm/);

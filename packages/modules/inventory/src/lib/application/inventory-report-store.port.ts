@@ -60,7 +60,7 @@ export interface StockApprovalFilter {
   readonly warehouseCode?: string;
   /** Loại luôn phải duyệt. */
   readonly docTypes: readonly StockDocumentType[];
-  /** Loại chỉ phải duyệt khi không có chứng từ nguồn (ISS-BE-006): chỉ lấy chứng từ không nguồn. */
+  /** Nhập mua, xuất dự án (ISS-BE-006): lấy mọi chứng từ trừ chứng từ đi đường tin cậy (`TRUSTED_SOURCE_TYPES`). */
   readonly sourceLessDocTypes: readonly StockDocumentType[];
   readonly status?: StockDocumentStatus;
 }
