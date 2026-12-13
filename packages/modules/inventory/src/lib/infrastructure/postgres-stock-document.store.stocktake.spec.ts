@@ -39,6 +39,7 @@ function fakePool(setup: Setup) {
       if (/SELECT id, code, kind FROM inventory_schema\.materials\s+WHERE code = ANY/.test(text)) {
         return { rows: [{ id: MATERIAL_ID, code: 'VT-A', kind: 'STOCK' }] };
       }
+      if (/INSERT INTO inventory_schema\.document_counters/.test(text)) return { rows: [{ period: '202611', last_value: 1 }] };
       if (/INSERT INTO inventory_schema\.stock_documents/.test(text)) return { rows: [{ id: DOCUMENT_ID }] };
       if (/FROM inventory_schema\.stock_documents d\s+JOIN inventory_schema\.warehouses w/.test(text)) {
         return {
