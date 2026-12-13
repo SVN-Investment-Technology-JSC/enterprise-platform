@@ -491,7 +491,7 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.receipt.approve',
     group: 'Tài chính · Phiếu thu',
-    label: 'Duyệt, từ chối và huỷ phiếu thu',
+    label: 'Duyệt, từ chối và huỷ phiếu thu; liên kết dự án cho phiếu thu đã duyệt',
   },
   {
     key: 'finance.payment.create',
@@ -501,7 +501,7 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.payment.approve',
     group: 'Tài chính · Phiếu chi',
-    label: 'Duyệt, từ chối và huỷ phiếu chi',
+    label: 'Duyệt, từ chối và huỷ phiếu chi; liên kết dự án cho phiếu chi đã duyệt',
   },
   {
     key: 'finance.transfer.create',
@@ -783,8 +783,8 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Ghi sổ phiếu chi, phiếu thu của quy trình dù không được giao ở bước Lập phiếu',
   },
   { key: 'finance.books.lock', group: 'Tài chính · Cấu hình', label: 'Khoá và mở kỳ sổ Tài chính' },
-  { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ' },
-  { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ' },
+  { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ; liên kết dự án cho phiếu thu đã duyệt' },
+  { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ; liên kết dự án cho phiếu chi đã duyệt' },
   { key: 'finance.transfer.reverse', group: 'Tài chính · Chuyển tiền', label: 'Đảo phiếu chuyển tiền đã ghi sổ' },
   { key: 'shared.read', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu công ty' },
   { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu: thấy mọi thư mục và tài liệu Mật (trừ công văn mật trong thư mục hệ thống như Văn thư), dựng thư mục gốc, xem cấu hình kho; không gồm xoá, chia sẻ, tải xuống' },
