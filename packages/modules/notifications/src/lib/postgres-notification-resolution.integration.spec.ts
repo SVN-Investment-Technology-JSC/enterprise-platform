@@ -37,7 +37,7 @@ integration('Đóng thông báo cần xử lý khi việc đã xong (PostgreSQL)
     adminUrl.pathname = `/${databaseName}`;
     pool = new Pool({ connectionString: adminUrl.toString() });
     const root = resolve(__dirname, '../../../../..');
-    for (const path of ['migrations/tenant/core/0001-core-schema.sql', 'migrations/tenant/core/0008-notifications.sql']) {
+    for (const path of ['migrations/tenant/core/0001-core-schema.sql', 'migrations/tenant/core/0008-notifications.sql', 'migrations/tenant/core/0050-notification-pending-resolutions.sql']) {
       await pool.query(await readFile(resolve(root, path), 'utf8'));
     }
     for (const [key, id] of Object.entries(users)) {
@@ -437,4 +437,52 @@ integration('Đóng thông báo cần xử lý khi việc đã xong (PostgreSQL)
     expect(update?.data).toMatchObject({ summary: { unreadCount: known.unreadCount - 1 }, removedNotificationIds: [expect.any(String)] });
     expect(sync.summary.unreadCount).toBe(known.unreadCount - 1);
   });
+
+  describe('sự kiện "việc xong" tới trước hoặc cùng lúc với sự kiện "cần xử lý" (sự cố 14/12/2026)', () => {
+    const pendingOf = async (ref: string) =>
+      (await pool.query<{ user_id: string }>(`SELECT user_id FROM notification_schema.notifications WHERE data->>'pendingRef' = $1`, [ref])).rows.map(
+        (row) => row.user_id,
+      );
+
+    it('đơn đã duyệt được xử lý TRƯỚC sự kiện cần duyệt (phát bù đảo thứ tự): không tạo thông báo cần duyệt nào', async () => {
+      const requestId = randomUUID();
+      const requested = approvalRequested(requestId);
+      const approved = statusChanged(requestId, 'APPROVED');
+      await deliver(approved);
+      await deliver(requested);
+      expect(await pendingOf(`hrm_request:${requestId}`)).toEqual([]);
+      // Đơn mở lại sau đó (huỷ phê duyệt) và lại cần duyệt: sự kiện MỚI hơn dấu nên vẫn tạo.
+      await deliver(approvalRequested(requestId));
+      expect((await pendingOf(`hrm_request:${requestId}`)).sort()).toEqual([users.an, users.binh, users.dung].sort());
+    });
+
+    it('hai sự kiện của cùng đơn chạy song song nhiều lần: không bao giờ còn thông báo cần duyệt sót', async () => {
+      for (let round = 0; round < 8; round += 1) {
+        const requestId = randomUUID();
+        const requested = approvalRequested(requestId);
+        const approved = statusChanged(requestId, 'APPROVED');
+        await Promise.all([deliver(requested), deliver(approved)]);
+        expect(await pendingOf(`hrm_request:${requestId}`)).toEqual([]);
+      }
+    });
+
+    it('đơn cần tất cả cùng duyệt: dấu "đã duyệt phần mình" chỉ chặn thông báo của chính người đó', async () => {
+      const requestId = randomUUID();
+      const requested = approvalRequested(requestId);
+      const partDone = envelope('hrm.approval.part-done', { requestId, userIds: [users.an] });
+      await deliver(partDone);
+      await deliver(requested);
+      expect((await pendingOf(`hrm_request:${requestId}`)).sort()).toEqual([users.binh, users.dung].sort());
+    });
+
+    it('hồ sơ sang lượt mới được xử lý trước lượt cũ: lượt cũ tới muộn không tạo thông báo, lượt mới vẫn còn', async () => {
+      const instanceId = randomUUID();
+      const stepOne = envelope('procedure.assignment.created', { instanceId, stepInstanceId: 'b1', title: 'Hồ sơ · b1', assigneeUserIds: [users.an], assignments: [], actorUserId: users.chi });
+      const stepTwo = envelope('procedure.assignment.created', { instanceId, stepInstanceId: 'b2', title: 'Hồ sơ · b2', assigneeUserIds: [users.binh], assignments: [], actorUserId: users.chi });
+      await deliver(stepTwo);
+      await deliver(stepOne);
+      expect(await pendingOf(`procedure_instance:${instanceId}`)).toEqual([users.binh]);
+    });
+  });
 });
+

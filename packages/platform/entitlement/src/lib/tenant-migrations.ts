@@ -171,6 +171,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0047-chat-locations', path: 'tenant/core/0047-chat-locations.sql' },
   { version: '0048-chat-stickers', path: 'tenant/core/0048-chat-stickers.sql' },
   { version: '0049-chat-user-settings', path: 'tenant/core/0049-chat-user-settings.sql' },
+  { version: '0050-notification-pending-resolutions', path: 'tenant/core/0050-notification-pending-resolutions.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
