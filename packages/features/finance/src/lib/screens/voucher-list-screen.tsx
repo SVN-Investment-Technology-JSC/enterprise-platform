@@ -606,7 +606,7 @@ export default function VoucherListScreen({ kind }: { kind: FinanceVoucherKind }
                   setSearch(event.target.value);
                   setPage(1);
                 }}
-                placeholder="Tìm mã phiếu, nội dung, người tạo"
+                placeholder="Tìm mã phiếu, nội dung, người tạo, số tiền"
                 className="h-8 w-full rounded-lg border border-slate-200 bg-white pr-2 pl-8 text-sm outline-none focus-visible:border-accent-strong focus-visible:ring-2 focus-visible:ring-accent-soft"
               />
             </div>
