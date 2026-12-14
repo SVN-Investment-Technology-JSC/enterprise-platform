@@ -1017,6 +1017,11 @@ export interface TransferStockRequest {
  */
 export interface MovementBatchRequest {
   readonly kind: 'receipt' | 'issue';
+  /**
+   * Bỏ trống: nhập khác / xuất khác. `RECEIPT_PURCHASE` (nhập mua hàng) và `ISSUE_PROJECT` (xuất cho dự án) dùng cho
+   * màn Xuất/nhập kho để nhiều vật tư của một lần thao tác nằm trên một chứng từ.
+   */
+  readonly docType?: 'RECEIPT_PURCHASE' | 'ISSUE_PROJECT';
   readonly counterparty?: MovementCounterparty;
   readonly lines: readonly {
     readonly warehouseCode: string;
@@ -1025,6 +1030,10 @@ export interface MovementBatchRequest {
     readonly unitCost?: number;
     readonly note?: string;
     readonly serials?: readonly string[];
+    /** Lô nhận vào (phiếu nhập). Một dòng chỉ ghi lô hoặc serial. */
+    readonly lot?: StockDocumentLotInput;
+    /** Phân bổ lô khi xuất (phiếu xuất). */
+    readonly lots?: readonly LotAllocationInput[];
   }[];
 }
 

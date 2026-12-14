@@ -177,4 +177,61 @@ describe('InventoryApplication phiếu nhập/xuất nhiều dòng', () => {
     ).rejects.toThrow();
     expect(documents.createAndPost).not.toHaveBeenCalled();
   });
+
+  it('màn Xuất/nhập kho: nhiều vật tư xuất cho dự án nằm trên MỘT chứng từ ISSUE_PROJECT', async () => {
+    const { app, calls } = setup();
+
+    await app.recordMovementLines(actor, {
+      kind: 'issue',
+      docType: 'ISSUE_PROJECT',
+      lines: [
+        { ...line, quantity: 1 },
+        { ...line, materialCode: 'M2', quantity: 2, lots: [{ lotNo: 'L1', quantity: 1 }, { lotNo: 'L2', quantity: 1 }] },
+      ],
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].input.docType).toBe('ISSUE_PROJECT');
+    expect(calls[0].input.lines).toEqual([
+      { materialCode: 'M1', quantity: 1, direction: 'OUT', unitCost: 0 },
+      { materialCode: 'M2', quantity: 1, direction: 'OUT', unitCost: 0, lot: { lotNo: 'L1' } },
+      { materialCode: 'M2', quantity: 1, direction: 'OUT', unitCost: 0, lot: { lotNo: 'L2' } },
+    ]);
+  });
+
+  it('nhập mua hàng nhiều vật tư là MỘT chứng từ RECEIPT_PURCHASE, mang giá và lô của từng dòng', async () => {
+    const { app, calls } = setup();
+
+    await app.recordMovementLines(actor, {
+      kind: 'receipt',
+      docType: 'RECEIPT_PURCHASE',
+      lines: [
+        { ...line, unitCost: 5 },
+        { ...line, materialCode: 'M2', quantity: 4, unitCost: 7, lot: { lotNo: 'L9' } },
+      ],
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].input.docType).toBe('RECEIPT_PURCHASE');
+    expect(calls[0].input.lines).toEqual([
+      { materialCode: 'M1', quantity: 3, direction: 'IN', unitCost: 5 },
+      expect.objectContaining({ materialCode: 'M2', quantity: 4, direction: 'IN', unitCost: 7, lot: expect.objectContaining({ lotNo: 'L9' }) }),
+    ]);
+  });
+
+  it('loại chứng từ không khớp loại phiếu, hoặc một dòng ghi cả lô lẫn serial, bị từ chối', async () => {
+    const { app, documents } = setup();
+
+    await expect(
+      app.recordMovementLines(actor, { kind: 'issue', docType: 'RECEIPT_PURCHASE', lines: [line] }),
+    ).rejects.toThrow('Loại chứng từ không khớp với loại phiếu.');
+    await expect(
+      app.recordMovementLines(actor, {
+        kind: 'receipt',
+        docType: 'RECEIPT_PURCHASE',
+        lines: [{ ...line, materialCode: 'SR1', quantity: 1, serials: ['S1'], lot: { lotNo: 'L1' } }],
+      }),
+    ).rejects.toThrow('một dòng chỉ ghi lô hoặc serial');
+    expect(documents.createAndPost).not.toHaveBeenCalled();
+  });
 });

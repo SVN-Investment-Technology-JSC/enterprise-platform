@@ -1274,6 +1274,11 @@ export class InventoryApplication {
     actor: InventoryActor,
     input: {
       kind: 'receipt' | 'issue';
+      /**
+       * Loại chứng từ. Bỏ trống: nhập khác / xuất khác. Màn Xuất/nhập kho khai `RECEIPT_PURCHASE` (nhập mua hàng) hoặc
+       * `ISSUE_PROJECT` (xuất cho dự án) để nhiều vật tư của một lần thao tác nằm trên MỘT chứng từ như đường một dòng cũ.
+       */
+      docType?: 'RECEIPT_PURCHASE' | 'ISSUE_PROJECT';
       /** Nơi nhập đến từ / nơi xuất đi đến, áp cho mọi dòng của phiếu. */
       counterparty?: MovementCounterparty;
       lines: readonly {
@@ -1284,6 +1289,10 @@ export class InventoryApplication {
         note?: string;
         /** Serial của dòng, số phần tử bằng số lượng; bắt buộc với hàng theo serial (ISS-BE-005). */
         serials?: readonly string[];
+        /** Lô nhận vào (phiếu nhập): tạo lô mới hoặc cộng vào lô cùng số lô. Một dòng chỉ ghi lô hoặc serial. */
+        lot?: StockDocumentLotInput;
+        /** Phân bổ lô khi xuất (phiếu xuất): tách thành nhiều dòng cùng một chứng từ. */
+        lots?: readonly LotAllocationInput[];
       }[];
     },
   ): Promise<PostedStockDocument> {
@@ -1293,6 +1302,13 @@ export class InventoryApplication {
     }
     if (input.kind !== 'receipt' && input.kind !== 'issue') {
       throw new InventoryError('VALIDATION', 'Loại phiếu không hợp lệ.');
+    }
+    const docType =
+      input.docType ?? (input.kind === 'receipt' ? ('RECEIPT_OTHER' as const) : ('ISSUE_OTHER' as const));
+    const allowed =
+      input.kind === 'receipt' ? ['RECEIPT_OTHER', 'RECEIPT_PURCHASE'] : ['ISSUE_OTHER', 'ISSUE_PROJECT'];
+    if (!allowed.includes(docType)) {
+      throw new InventoryError('VALIDATION', 'Loại chứng từ không khớp với loại phiếu.');
     }
     for (const line of input.lines) this.requirePositive(line.quantity);
     // Một phiếu một kho. Nạp nhiều kho một lần đi đường nhập Excel hàng loạt, không phải phiếu.
@@ -1306,6 +1322,11 @@ export class InventoryApplication {
       ...line,
       serials: normalizeLineSerials(line.serials, line.quantity, index + 1),
     }));
+    for (const [index, line] of withSerials.entries()) {
+      if (line.serials && (line.lot || line.lots?.length)) {
+        throw new InventoryError('VALIDATION', `Dòng ${index + 1}: một dòng chỉ ghi lô hoặc serial, không ghi cả hai.`);
+      }
+    }
     assertSerialsUniqueAcrossLines(withSerials);
     // Một dòng hàng serial thiếu serial thì 400 ngay, không tạo chứng từ nào.
     await this.requireSerialsForTracked(actor, withSerials);
@@ -1314,20 +1335,59 @@ export class InventoryApplication {
     return this.postLegacyDocument(
       actor,
       {
-        docType: receipt ? 'RECEIPT_OTHER' : 'ISSUE_OTHER',
+        docType,
         warehouseCode: input.lines[0].warehouseCode,
         note: note || undefined,
         createdBy: actor.userId,
-        lines: withSerials.map((line) => ({
-          materialCode: line.materialCode,
-          quantity: line.quantity,
-          direction: receipt ? ('IN' as const) : ('OUT' as const),
-          unitCost: receipt ? (line.unitCost ?? 0) : 0,
-          ...(line.serials ? { serials: line.serials } : {}),
-        })),
+        lines: await this.movementDocumentLines(actor, receipt, withSerials),
       },
       { counterparty },
     );
+  }
+
+  /** Dòng chứng từ của phiếu nhiều dòng: nhập mang lô/serial, xuất tách theo phân bổ lô như đường một dòng cũ. */
+  private async movementDocumentLines(
+    actor: InventoryActor,
+    receipt: boolean,
+    lines: readonly {
+      materialCode: string;
+      quantity: number;
+      unitCost?: number;
+      serials?: readonly string[];
+      lot?: StockDocumentLotInput;
+      lots?: readonly LotAllocationInput[];
+    }[],
+  ): Promise<StockDocumentLineDraft[]> {
+    const drafts: StockDocumentLineDraft[] = [];
+    for (const line of lines) {
+      if (receipt) {
+        const normalizedLot = normalizeLotInput(line.lot, 'IN');
+        const lot = normalizedLot?.supplier
+          ? { ...normalizedLot, supplier: await this.resolveSupplierName(actor, normalizedLot.supplier) }
+          : normalizedLot;
+        drafts.push({
+          materialCode: line.materialCode,
+          quantity: line.quantity,
+          direction: 'IN',
+          unitCost: line.unitCost ?? 0,
+          ...(line.serials ? { serials: line.serials } : {}),
+          ...(lot ? { lot } : {}),
+        });
+      } else if (line.serials) {
+        drafts.push({ materialCode: line.materialCode, quantity: line.quantity, direction: 'OUT', unitCost: 0, serials: line.serials });
+      } else {
+        for (const part of splitByLots(line.quantity, line.lots)) {
+          drafts.push({
+            materialCode: line.materialCode,
+            quantity: part.quantity,
+            direction: 'OUT',
+            unitCost: 0,
+            ...(part.lotNo ? { lot: { lotNo: part.lotNo } } : {}),
+          });
+        }
+      }
+    }
+    return drafts;
   }
 
   /**
