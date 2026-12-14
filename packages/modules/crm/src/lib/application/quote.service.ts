@@ -1072,8 +1072,16 @@ export class QuoteService {
     const records: QuoteLineRecord[] = priced.lines.map((pricedLine, index) => {
       const line = lines[index];
       const material = known.get(line.materialId);
+      const catalogCost = material?.avgCost ?? null;
+      // Kho trả giá bình quân 0 cho hàng chưa từng nhập kho: với hàng hoá đó là "chưa có giá vốn", không phải giá vốn 0.
       const unitCost =
-        line.materialKind === 'SERVICE' ? (material?.avgCost ?? null) : material ? (material.avgCost ?? null) : line.previousUnitCost;
+        line.materialKind === 'SERVICE'
+          ? catalogCost
+          : material
+            ? catalogCost !== null && catalogCost > 0
+              ? catalogCost
+              : null
+            : line.previousUnitCost;
       const cost = costLine(pricedLine, unitCost, line.materialKind);
       return {
         id: line.id,
