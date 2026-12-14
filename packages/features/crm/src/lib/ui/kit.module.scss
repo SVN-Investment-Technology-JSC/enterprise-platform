@@ -1002,6 +1002,8 @@
   inset: 0;
   z-index: 1000;
   display: grid;
+  /* Cột lưới không được nở theo bảng rộng bên trong: hộp luôn co theo màn hình. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 24px 16px;
   background: rgb(15 23 42 / 45%);
@@ -1018,7 +1020,10 @@
   display: flex;
   flex-direction: column;
   width: min(560px, 100%);
+  max-width: 100%;
+  min-width: 0;
   max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
   border-radius: 12px;
   background: #ffffff;
   box-shadow: 0 24px 48px rgb(15 23 42 / 18%);

@@ -43,7 +43,7 @@ import { assertCustomerTransition, assertQuoteTransition, planQuoteEdit, type Qu
 import { evaluateQuoteApproval, quoteRoleTier } from '../domain/quote-approval-policy.js';
 import { normalizeManualQuoteCode } from '../domain/quote-code.js';
 import { applyQuoteAdjustments } from '../domain/quote-totals.js';
-import { compareQuoteVersions, costLine, quoteTotals } from '../domain/quote-version.js';
+import { compareQuoteVersions, costLine, isCostMissing, quoteTotals } from '../domain/quote-version.js';
 import { computeNearestSuperiorUserIds } from '../domain/reporting-line.js';
 import { assertOwnerInScope, canViewQuoteCost } from './crm-access.js';
 import type { QuoteBusinessPlans } from './business-plan.service.js';
@@ -1074,7 +1074,7 @@ export class QuoteService {
       const material = known.get(line.materialId);
       const unitCost =
         line.materialKind === 'SERVICE' ? (material?.avgCost ?? null) : material ? (material.avgCost ?? null) : line.previousUnitCost;
-      const cost = costLine(pricedLine, unitCost);
+      const cost = costLine(pricedLine, unitCost, line.materialKind);
       return {
         id: line.id,
         lineNo: index + 1,
@@ -1111,7 +1111,12 @@ export class QuoteService {
     });
     const totals = quoteTotals(
       adjusted.totals,
-      records.map((record) => ({ estUnitCost: record.estUnitCost, estCost: record.estCost, margin: record.margin })),
+      records.map((record) => ({
+        estUnitCost: record.estUnitCost,
+        estCost: record.estCost,
+        margin: record.margin,
+        costMissing: isCostMissing(record),
+      })),
       shipping.cost,
     );
     return {

@@ -98,6 +98,25 @@ describe('HttpOrganizationScope', () => {
 });
 
 describe('parsePeople', () => {
+  it('E-05: người chưa xếp vào sơ đồ tổ chức (otherMembers) vẫn có tên, không trùng người đã có', async () => {
+    const { parsePeople } = await import('./http-organization-scope.js');
+    expect(
+      parsePeople({
+        members: [{ userId: 'u1', displayName: 'Nguyễn A', unitId: 'p1' }],
+        otherMembers: [
+          { userId: 'u1', displayName: 'Trùng A' },
+          { userId: 'u5', displayName: 'Quản trị Posotec' },
+          { userId: 'u6', email: 'kho@posotec.vn' },
+          { userId: 'u7' },
+        ],
+      }),
+    ).toEqual([
+      { userId: 'u6', displayName: 'kho@posotec.vn' },
+      { userId: 'u1', displayName: 'Nguyễn A' },
+      { userId: 'u5', displayName: 'Quản trị Posotec' },
+    ]);
+  });
+
   it('một dòng mỗi người, tên rơi về email rồi id, sắp theo tên', async () => {
     const { parsePeople } = await import('./http-organization-scope.js');
     expect(

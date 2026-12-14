@@ -69,6 +69,22 @@ function setup(patch: Partial<Parameters<typeof QuoteLinesTable>[0]> = {}) {
 const row = (lineNo: number) => screen.getByRole('row', { name: new RegExp(`^Dòng ${lineNo}:`) });
 const menuItems = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent?.trim());
 
+describe('E-03: dòng chưa có giá vốn', () => {
+  it('hàng hoá chưa có giá vốn: biên ghi "Chưa có giá vốn", không phải 100%; có giá vốn thì hiện biên', () => {
+    setup({
+      lines: [
+        fixtureLine({ id: 'm1', lineNo: 1, materialCode: 'VT-A', estUnitCost: null, estCost: 0, margin: null }),
+        fixtureLine({ id: 'm2', lineNo: 2, materialCode: 'VT-B', margin: 22.2 }),
+        fixtureLine({ id: 'm3', lineNo: 3, materialCode: 'DV-C', materialKind: 'SERVICE', estUnitCost: null, estCost: 0, margin: 100 }),
+      ],
+    });
+    expect(within(row(1)).getByText('Chưa có giá vốn')).toBeTruthy();
+    expect(within(row(1)).queryByText(/100/)).toBeNull();
+    expect(within(row(2)).queryByText('Chưa có giá vốn')).toBeNull();
+    expect(within(row(3)).queryByText('Chưa có giá vốn')).toBeNull();
+  });
+});
+
 describe('QuoteLinesTable (P3C4-04)', () => {
   it('menu theo quyền sửa: Nháp có Thêm / Hiệu chỉnh / Chèn / Xoá; không còn Nháp chỉ có Xem', () => {
     expect(lineMenuItems(true)).toEqual(['add', 'edit', 'insert', 'remove']);

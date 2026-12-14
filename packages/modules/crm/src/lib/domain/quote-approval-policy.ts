@@ -104,7 +104,10 @@ export function evaluateQuoteApproval(input: ApprovalPolicyInput): QuoteApproval
   }
   if (input.lines.length) {
     if (input.marginPercent === null) {
-      reasons.push({ code: 'MARGIN_BELOW_MIN', message: 'Không xác định được biên lợi nhuận (doanh thu bằng 0).' });
+      // Thiếu giá vốn đã có lý do COST_UNKNOWN riêng ở từng dòng; chỉ báo "doanh thu bằng 0" khi đúng là vậy.
+      if (!reasons.some((reason) => reason.code === 'COST_UNKNOWN')) {
+        reasons.push({ code: 'MARGIN_BELOW_MIN', message: 'Không xác định được biên lợi nhuận (doanh thu bằng 0).' });
+      }
     } else if (scaled(input.marginPercent, MARGIN_SCALE) < scaled(input.settings.minMarginPercent, MARGIN_SCALE)) {
       reasons.push({
         code: 'MARGIN_BELOW_MIN',
