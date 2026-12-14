@@ -70,12 +70,15 @@ export interface RecordingFormat {
   readonly extension: string;
 }
 
-/** Thứ tự ưu tiên: Opus trong WebM (Chrome, Edge, WebView2, Firefox), rồi AAC trong MP4 (Safari), rồi Opus trong Ogg. */
+/**
+ * Thứ tự ưu tiên: AAC trong MP4 (.m4a: nghe được ngay trên Windows, iPhone, Android, Zalo, Zoom... không cần cài thêm; Chrome/Edge/WebView2
+ * từ bản 126 và Safari ghi được), rồi Opus trong WebM (trình duyệt cũ hơn, Firefox: Windows không mở được nếu chưa cài codec), rồi Opus trong Ogg.
+ */
 const FORMAT_CANDIDATES: readonly RecordingFormat[] = [
-  { mimeType: 'audio/webm;codecs=opus', extension: 'webm' },
-  { mimeType: 'audio/webm', extension: 'webm' },
   { mimeType: 'audio/mp4;codecs=mp4a.40.2', extension: 'm4a' },
   { mimeType: 'audio/mp4', extension: 'm4a' },
+  { mimeType: 'audio/webm;codecs=opus', extension: 'webm' },
+  { mimeType: 'audio/webm', extension: 'webm' },
   { mimeType: 'audio/ogg;codecs=opus', extension: 'ogg' },
 ];
 
