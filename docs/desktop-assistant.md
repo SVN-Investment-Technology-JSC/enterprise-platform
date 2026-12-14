@@ -228,6 +228,24 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
   Vắng `read` = chưa đọc. App: mục mới về mà `read: true` thì ghi là đã đọc, KHÔNG tính vào chưa đọc, KHÔNG bắn toast.
 - Mục bù về qua `GET notices` (không qua socket) nên không bao giờ có `alert`.
 
+### 3c. Đồng bộ trạng thái đã đọc / đã gỡ (hai chiều)
+
+Trước đây app chỉ đọc cục bộ nên đọc trong trợ lý không tới server, còn mục đã đọc/đã gỡ trên web không cập nhật lại (mục cũ chỉ bù phần MỚI sau `after`).
+
+```
+POST B/api/realtime/v1/desktop/notices/read     { "ids": ["<id>", ...≤200] }  hoặc  { "category": "notification|chat|work_chat" }
+→ 200 { "updated": n }        // đặt read_at trong hộp trợ lý (không chạm chuông của web)
+
+POST B/api/realtime/v1/desktop/notices/state    { "ids": ["<id>", ...≤200] }
+→ 200 { "read": ["<id>"...], "removed": ["<id>"...] }
+```
+
+- `read`: server coi là đã đọc (đọc trong trợ lý hoặc đọc ở chuông của web). `removed`: không còn trong hộp (việc xong, chuông đã xoá, hoặc đã dọn
+  quá hạn). Công ty chưa chạy migration: trả rỗng, KHÔNG bao giờ bảo app gỡ.
+- App: đọc / mở / "đọc tất cả" / xử lý hồ sơ trong khung thì báo `notices/read` (mỗi mục báo một lần). Sau MỖI lần bù thông báo thành công (khởi động,
+  nối lại mạng) app hỏi `notices/state` theo lô 200 mã đang giữ: `read` thì đánh dấu đã đọc, `removed` thì gỡ khỏi kho, mục đã đọc ở máy mà server
+  chưa biết thì báo lên. Chỉ một chiều "chưa đọc → đã đọc" ở máy; lỗi mạng hoặc server cũ (404) chỉ ghi nhật ký, lần đồng bộ sau bù lại.
+
 ## 4. Cửa sổ danh sách (app)
 
 - **Tải dần khi cuộn** (dữ liệu nhiều vẫn mượt): mỗi tab chỉ vẽ một "cửa sổ" 30 mục mới nhất. Kéo gần cuối thì giao diện gửi `{cmd:"more",category}`;

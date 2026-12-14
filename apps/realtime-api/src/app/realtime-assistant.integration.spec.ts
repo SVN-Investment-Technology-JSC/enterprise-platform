@@ -242,4 +242,37 @@ integration('Trợ lý: thông báo chuông CŨ và trạng thái đã đọc (c
     expect(await inbox.removeBySource('t', who, [])).toBe(0);
     expect((await inbox.list('t', neighbour, undefined, 100)).items.some((item) => item.title === 'Việc của người khác')).toBe(true);
   });
+
+  it('trợ lý báo đã đọc rồi hỏi trạng thái: đọc theo mã hoặc cả mục, chỉ của người đó; mục không còn trong hộp báo là đã gỡ', async () => {
+    const who = randomUUID();
+    const notice = (key: string, over: Partial<DraftNotice> = {}): DraftNotice => ({
+      id: stableUuid(key),
+      category: 'chat',
+      title: `Tin ${key}`,
+      body: 'Nội dung',
+      link: '/dashboard#chat/x',
+      occurredAt: new Date().toISOString(),
+      ...over,
+    });
+    await pool.query('INSERT INTO core_schema.users (id) VALUES ($1)', [who]);
+    const a = notice('read-a');
+    const b = notice('read-b');
+    const c = notice('read-c', { category: 'work_chat' });
+    for (const item of [a, b, c]) await inbox.add('t', who, item);
+    await inbox.add('t', neighbour, a);
+    const ids = [a.id, b.id, c.id];
+
+    expect(await inbox.stateOf('t', who, ids)).toEqual({ read: [], removed: [] });
+    expect(await inbox.markRead('t', who, { ids: [a.id] })).toBe(1);
+    expect(await inbox.markRead('t', who, { ids: [a.id] })).toBe(0);
+    expect((await inbox.stateOf('t', who, ids)).read).toEqual([a.id]);
+    // Cả mục chat: chỉ b, không đụng c (work_chat) và không đụng người khác.
+    expect(await inbox.markRead('t', who, { category: 'chat' })).toBe(1);
+    expect((await inbox.stateOf('t', who, ids)).read.sort()).toEqual([a.id, b.id].sort());
+    expect((await inbox.stateOf('t', neighbour, [a.id])).read).toEqual([]);
+    // Mã lạ / không phải uuid: bỏ qua; mã không còn trong hộp: báo đã gỡ.
+    const gone = randomUUID();
+    expect(await inbox.stateOf('t', who, [c.id, gone, 'khong-phai-uuid'])).toEqual({ read: [], removed: [gone] });
+    expect(await inbox.markRead('t', who, { ids: ['khong-phai-uuid'] })).toBe(0);
+  });
 });
