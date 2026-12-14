@@ -119,6 +119,7 @@ import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platf
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
+import { isStalePush, pushMaxAgeMs } from './push-age';
 
 try {
   process.loadEnvFile?.('.env');
@@ -227,6 +228,8 @@ const crmConsumer = new RabbitMqConsumer(
 // Thông báo đẩy (Web Push trình duyệt + FCM di động) của chat nội bộ core và các thông báo nghiệp vụ ERP.
 const CHAT_PUSH_QUEUE = 'core.chat.push.v1';
 const FCM_PUSH_QUEUE = 'core.fcm.push.v1';
+/** Tin chat cũ hơn mức này (worker vừa chạy lại, relay phát bù) thì không gửi thông báo đẩy nữa. */
+const PUSH_MAX_AGE_MS = pushMaxAgeMs(process.env.WORKER_PUSH_MAX_AGE_MS);
 const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
@@ -392,6 +395,7 @@ void chatPushConsumer
             return;
           }
           if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
+            if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
             await chatPush.handleWorkspace(pool, event.type, event.payload);
             return;
           }
@@ -405,6 +409,7 @@ void chatPushConsumer
             await fcmPush.handleChatRecall(pool, event.payload);
             return;
           }
+          if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
           await chatPush.handle(pool, event.payload);
           await fcmPush.handleChatMessage(pool, event.payload);
         });
