@@ -207,6 +207,8 @@ export const HRM_PAY_FORMULA_VARIABLES: readonly HrmPayFormulaVariable[] = [
   v('Khác', 'TRIP_DAYS', 'Số ngày công tác', 'ngày'),
   v('Khác', 'MEAL_DAYS', 'Số ngày được tính cơm ca', 'ngày'),
   v('Khác', 'REGISTERED_DEPENDENT_COUNT', 'Số người phụ thuộc đã đăng ký', 'người'),
+  v('Khác', 'BONUS_AMOUNT', 'Tiền thưởng theo quyết định khen thưởng', 'đ'),
+  v('Khác', 'PENALTY_AMOUNT', 'Tiền phạt theo quyết định kỷ luật', 'đ'),
 ];
 
 /** Tên hợp lệ khác bộ máy vẫn cấp (trùng nghĩa biến đã có), không hiện trong bảng chọn. */

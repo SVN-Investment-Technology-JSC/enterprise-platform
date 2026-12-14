@@ -42,6 +42,8 @@ import { PERSONAL_POLICY_MARK } from '../domain/salary-table.js';
 import { loadEmployeePayFacts } from './hrm-pay-policies.js';
 import { loadPayrollTimesheetFactsBatch, type PayrollTimesheetFacts } from './hrm-payroll-timesheet-facts.js';
 import { loadMonthVariableInputs, type StoredVariableInput } from './hrm-payroll-variable-inputs.js';
+import { decisionAmountIssues, type DecisionPayrollAmount } from '../domain/personnel-decision.js';
+import { loadDecisionPayrollAmounts, NO_DECISION_AMOUNT } from './hrm-decision-payroll.js';
 import { isoDate } from './hrm-time.js';
 
 type Db = Pick<PoolClient, 'query'>;
@@ -91,6 +93,8 @@ export interface PolicyPayrollContext {
   readonly standardSetting: StandardWorkSetting;
   readonly facts: ReadonlyMap<string, PayrollTimesheetFacts>;
   readonly variableInputs: ReadonlyMap<string, ReadonlyMap<string, StoredVariableInput>>;
+  /** Tiền khen thưởng / kỷ luật theo quyết định đã áp dụng trong kỳ (BONUS_AMOUNT / PENALTY_AMOUNT); thiếu = 0. */
+  readonly decisionAmounts?: ReadonlyMap<string, DecisionPayrollAmount>;
 }
 
 /** Nạp một lần cho cả lần tính / bước kiểm tra. */
@@ -127,6 +131,7 @@ export async function loadPolicyPayrollContext(
     standardSetting: await payrollStandardSetting(db, tenantId, month),
     facts: input.facts ?? (await loadPayrollTimesheetFactsBatch(db, tenantId, input.timesheetPeriodId, input.employeeIds)),
     variableInputs: await loadMonthVariableInputs(db, tenantId, month, input.employeeIds),
+    decisionAmounts: await loadDecisionPayrollAmounts(db, tenantId, input.from, input.to, input.employeeIds),
   };
 }
 
@@ -271,6 +276,12 @@ export async function preparePolicyEmployee(
       else if (value === null && v.required)
         error('MISSING_REQUIRED_INPUT', `Thiếu số tiền bắt buộc của khoản "${v.payItemName}" tháng ${vnMonth(ctx.month)}`);
     }
+    if (compiled)
+      for (const message of decisionAmountIssues(
+        ctx.decisionAmounts?.get(employeeId),
+        compiled.components.map((c) => c.formula),
+      ))
+        error('POLICY_INVALID', message);
   }
   return { ...base, standard, segments, items, compiled, variables, salaryProfiles };
 }
@@ -377,6 +388,7 @@ export async function calculatePolicyEmployee(
   // Khoản trừ theo bậc số lần (đi muộn theo khung phút, quên chấm công): tính từ thứ tự các ngày đã khoá.
   const penalties = compiled.computedInputs.map((c) => ({ ...c, result: tieredPenalty(days, c.params) }));
   const penaltyInputs = Object.fromEntries(penalties.map((p) => [p.name, p.result.amount]));
+  const decisionAmount = ctx.decisionAmounts?.get(employeeId) ?? NO_DECISION_AMOUNT;
   // Biến hệ thống tính giống công thức cũ (cùng tên, cùng nghĩa), cộng biến công GĐ4, tham số dòng, số liệu đoạn, số nhập tháng.
   const input: Record<string, number> = {
     REGISTERED_DEPENDENT_COUNT: dependents.rowCount || 0,
@@ -398,6 +410,8 @@ export async function calculatePolicyEmployee(
     MANUAL_EARNINGS: manualEarnings,
     LEAVE_RECOVERY_DUE: leaveRecoveryDue,
     MANUAL_DEDUCTIONS: manualDeductions,
+    BONUS_AMOUNT: decisionAmount.bonus,
+    PENALTY_AMOUNT: decisionAmount.penalty,
     ...payrollTimesheetInputs(totals),
     ...compiled.paramInputs,
     ...penaltyInputs,
@@ -512,6 +526,8 @@ export async function calculatePolicyEmployee(
     variableInputs: prepared.variables,
     // Từng lần bị trừ của khoản trừ theo bậc (ngày, số phút muộn, lần thứ mấy, số tiền) để giải thích trên phiếu lương.
     penalties: penalties.map((p) => ({ payItemId: p.payItemId, payItemName: p.payItemName, amount: p.result.amount, events: p.result.events })),
+    // Quyết định khen thưởng / kỷ luật đã đưa tiền vào kỳ (BONUS_AMOUNT / PENALTY_AMOUNT).
+    decisionAmounts: decisionAmount,
     timesheet: { totals, days: days.length },
   };
   await db.query(

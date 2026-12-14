@@ -42,6 +42,8 @@ export const PAYROLL_SYSTEM_INPUTS: readonly { code: string; label: string }[] =
   { code: 'MANUAL_DEDUCTIONS', label: 'Khoản trừ điều chỉnh tay trong kỳ (gồm thu hồi phép)' },
   { code: 'REGISTERED_DEPENDENT_COUNT', label: 'Số người phụ thuộc đã đăng ký' },
   { code: 'TRIP_ALLOWANCE_AMOUNT', label: 'Công tác phí của kỳ (mức theo hình thức công tác x ngày công tác, đã chốt theo bảng công)' },
+  { code: 'BONUS_AMOUNT', label: 'Tiền thưởng của quyết định khen thưởng đã áp dụng, chọn "Cộng vào kỳ lương", hiệu lực trong kỳ' },
+  { code: 'PENALTY_AMOUNT', label: 'Tiền phạt của quyết định kỷ luật đã áp dụng, chọn "Trừ vào kỳ lương", hiệu lực trong kỳ' },
   { code: 'ACTUAL_WORK_MINUTES', label: 'Phút làm thực tế (bằng WORKED_MINUTES)' },
   { code: 'PAID_LEAVE_MINUTES', label: 'Phút nghỉ có lương, cộng mọi loại (đã nằm trong PAID_MINUTES, không cộng thêm)' },
   { code: 'ANNUAL_LEAVE_DAYS', label: 'Số ngày nghỉ phép năm' },

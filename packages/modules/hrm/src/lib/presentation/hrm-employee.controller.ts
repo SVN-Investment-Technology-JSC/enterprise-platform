@@ -14,6 +14,7 @@ import {
   lifecycleAudit,
   timestamp,
 } from '../infrastructure/hrm-lifecycle.js';
+import { deactivateEmployeeProfile } from '../infrastructure/hrm-decision-effects.js';
 import type { Pool, PoolClient } from 'pg';
 import { listCareerEvents, loadDirectManager } from '../infrastructure/hrm-personnel-decisions.js';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
@@ -1238,48 +1239,16 @@ export class HrmEmployeeController {
     );
     const date = requireDate(body.effectiveDate, 'effectiveDate'),
       reason = requireText(body.reason, 'reason', 2000);
+    // Cùng luật với quyết định chấm dứt HĐLĐ (hrm-decision-effects.ts).
     const row = await hrmTransaction(pool, async (db) => {
-      await lockEmployee(db, tenantId, employeeId);
-      const before = await lockLifecycleRow(
-        db,
-        'employee_profiles',
-        tenantId,
-        employeeId,
-        body.expectedUpdatedAt,
-      );
-      if (['RESIGNED', 'TERMINATED'].includes(before.employment_status))
-        throw new ConflictException('Nhân viên đã ngừng hoạt động');
       const today = (await db.query('SELECT CURRENT_DATE AS today')).rows[0]
         .today;
-      if (date < isoDate(before.join_date) || date > isoDate(today))
-        throw new BadRequestException(
-          'Ngày ngừng phải từ ngày vào làm đến hôm nay',
-        );
-      const updated = await updateLifecycleRow(
-        db,
-        'employee_profiles',
-        tenantId,
-        employeeId,
-        {
-          employment_status: 'RESIGNED',
-          inactive_from: date,
-          inactive_reason: reason,
-          updated_by: principal.userId,
-        },
-      );
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'EMPLOYEE_DEACTIVATED',
-        employeeId,
-        {
-          effectiveDate: date,
-          reason,
-          previousStatus: before.employment_status,
-        },
-      );
-      return updated;
+      return deactivateEmployeeProfile(db, tenantId, principal.userId, employeeId, {
+        effectiveDate: date,
+        reason,
+        today: isoDate(today),
+        expectedUpdatedAt: body.expectedUpdatedAt,
+      });
     });
     return { data: this.mapProfile(row) };
   }

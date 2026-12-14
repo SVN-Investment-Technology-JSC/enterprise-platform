@@ -25,6 +25,8 @@ import {
   DECISION_STATUS_TONES,
   DECISION_TYPES,
   DECISION_TYPE_LABELS,
+  decisionFormLabel,
+  decisionPeopleText,
   decisionRowActions,
   decisionStats,
   decisionTargetText,
@@ -33,6 +35,8 @@ import {
   groupDecisionsByUnit,
   formatDateVn,
   formatMoney,
+  isMemberType,
+  payrollModeLabel,
 } from '../personnel-decision-rules';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -143,7 +147,7 @@ export default function PersonnelDecisionsScreen() {
       (d) =>
         (!unitFilter || decisionUnitOf(d) === unitFilter) &&
         (!q ||
-          `${d.decisionNo} ${d.employeeCode ?? ''} ${d.employeeName ?? ''} ${d.reason}`
+          `${d.decisionNo} ${d.employeeCode ?? ''} ${d.employeeName ?? ''} ${(d.members ?? []).map((m) => `${m.employeeName ?? ''} ${m.employeeCode ?? ''}`).join(' ')} ${d.reason}`
             .toLocaleLowerCase('vi')
             .includes(q)),
     );
@@ -184,7 +188,7 @@ export default function PersonnelDecisionsScreen() {
   }
 
   function renderActions(d: HrmPersonnelDecision) {
-    const a = decisionRowActions(d.status, perms);
+    const a = decisionRowActions(d.status, perms, d.decisionType);
     const busy = busyId === d.id;
     return (
       <div className="flex flex-wrap items-center gap-1.5">
@@ -233,8 +237,12 @@ export default function PersonnelDecisionsScreen() {
         )}
         {a.cancel && (
           <Popconfirm
-            title="Hủy quyết định nháp?"
-            description="Quyết định bị hủy sẽ không thể phục hồi."
+            title={d.status === 'APPLIED' ? 'Hủy quyết định đã áp dụng?' : 'Hủy quyết định nháp?'}
+            description={
+              d.status === 'APPLIED' && d.payrollMode === 'PAYROLL'
+                ? 'Tiền của quyết định được gỡ khỏi kỳ lương (kỳ chưa chốt); bảng lương kỳ đó cần tính lại.'
+                : 'Quyết định bị hủy sẽ không thể phục hồi.'
+            }
             okText="Hủy quyết định"
             cancelText="Giữ lại"
             onConfirm={() => run(d, 'cancel', 'Đã hủy quyết định')}
@@ -280,12 +288,12 @@ export default function PersonnelDecisionsScreen() {
       key: 'employee',
       label: 'Nhân viên',
       width: 170,
-      sortValue: (d) => d.employeeName ?? '',
-      render: (d) => <span className="font-semibold text-slate-900">{d.employeeName ?? '----'}</span>,
+      sortValue: (d) => decisionPeopleText(d),
+      render: (d) => <span className="font-semibold text-slate-900">{decisionPeopleText(d)}</span>,
     },
     {
       key: 'target',
-      label: 'Chức vụ / đơn vị mới',
+      label: 'Nội dung',
       width: 220,
       sortValue: (d) => decisionTargetText(d),
       render: (d) => decisionTargetText(d),
@@ -600,7 +608,7 @@ export default function PersonnelDecisionsScreen() {
                   <span className="font-mono text-xs font-bold text-blue-700">{detail.decisionNo}</span>
                 </div>
                 <SheetTitle className="text-base font-bold">
-                  {DECISION_TYPE_LABELS[detail.decisionType]} · {detail.employeeName ?? detail.employeeId}
+                  {DECISION_TYPE_LABELS[detail.decisionType]} · {decisionPeopleText(detail)}
                 </SheetTitle>
                 <SheetDescription className="text-xs">
                   Hiệu lực từ {formatDateVn(detail.effectiveDate)}
@@ -619,6 +627,48 @@ export default function PersonnelDecisionsScreen() {
                     </p>
                   )}
                 </section>
+                {isMemberType(detail.decisionType) && (
+                  <section>
+                    <h4 className="mb-1 text-[12px] font-bold uppercase text-slate-700">
+                      {decisionFormLabel(detail.decisionType, detail.decisionForm) ?? 'Hình thức'}
+                      {detail.payrollMode ? ` · ${payrollModeLabel(detail.decisionType, detail.payrollMode)}` : ''}
+                    </h4>
+                    <table className="w-full text-left" aria-label="Người trong quyết định">
+                      <thead>
+                        <tr className="text-[12px] uppercase text-slate-400">
+                          <th className="pb-1">Nhân viên</th>
+                          <th className="pb-1">Chức danh · đơn vị</th>
+                          <th className="pb-1 text-right">Số tiền</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(detail.members ?? []).map((m) => (
+                          <tr key={m.employeeId} className="border-b border-slate-100 last:border-0">
+                            <td className="py-1.5 pr-2 font-semibold text-slate-800">
+                              {m.employeeName ?? '----'}
+                              {m.employeeCode ? <span className="ml-1 font-normal text-slate-500">{m.employeeCode}</span> : null}
+                            </td>
+                            <td className="py-1.5 pr-2 text-slate-600">
+                              {[m.positionName, m.unitName].filter(Boolean).join(' · ') || '----'}
+                            </td>
+                            <td className="py-1.5 text-right font-semibold">{m.amount != null ? formatMoney(m.amount) : '----'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      {detail.totalAmount != null && (
+                        <tfoot>
+                          <tr className="font-bold">
+                            <td className="pt-1.5" colSpan={2}>
+                              Tổng ({detail.members?.length ?? 0} người)
+                            </td>
+                            <td className="pt-1.5 text-right">{formatMoney(detail.totalAmount)}</td>
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </section>
+                )}
+                {!isMemberType(detail.decisionType) && (
                 <section>
                   <h4 className="mb-1 text-[12px] font-bold uppercase text-slate-700">Trước / Sau</h4>
                   <table className="w-full text-left">
@@ -671,9 +721,24 @@ export default function PersonnelDecisionsScreen() {
                           after={`Chuyển cho ${detail.subordinateTargetName ?? '----'}`}
                         />
                       )}
+                      {(detail.allowanceChanges ?? []).map((c) => (
+                        <DetailRow
+                          key={c.payItemId}
+                          label={c.payItemName ?? 'Phụ cấp'}
+                          before={c.fromAmount != null ? formatMoney(c.fromAmount) : 'Chưa có'}
+                          after={
+                            c.toAmount != null
+                              ? formatMoney(c.toAmount)
+                              : (detail.allowanceChanges ?? []).some((x) => x.toAmount != null) || c.fromAmount != null
+                                ? 'Bỏ khoản'
+                                : 'Có thay đổi'
+                          }
+                        />
+                      ))}
                     </tbody>
                   </table>
                 </section>
+                )}
                 <section>
                   <h4 className="mb-1 text-[12px] font-bold uppercase text-slate-700">
                     Tiến độ áp dụng (số lần thử: {detail.applyAttempts})

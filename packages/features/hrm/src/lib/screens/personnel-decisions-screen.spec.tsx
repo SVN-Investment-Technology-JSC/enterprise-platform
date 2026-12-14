@@ -155,7 +155,7 @@ describe('Cột ngày và nhãn hiệu lực', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Danh sách' }));
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);
     expect(headers).toEqual(
-      expect.arrayContaining(['Số QĐ', 'Loại', 'Nhân viên', 'Chức vụ / đơn vị mới', 'Ngày ban hành', 'Hiệu lực từ', 'Hiệu lực đến', 'Trạng thái']),
+      expect.arrayContaining(['Số QĐ', 'Loại', 'Nhân viên', 'Nội dung', 'Ngày ban hành', 'Hiệu lực từ', 'Hiệu lực đến', 'Trạng thái']),
     );
     const row = (no: string) => screen.getByText(no).closest('tr') as HTMLElement;
     expect(row('QD-101').textContent).toContain('20/09/2026');
