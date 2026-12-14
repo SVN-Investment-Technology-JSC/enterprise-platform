@@ -13,9 +13,6 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
-      "path": "../../platform/report/tsconfig.lib.json"
-    },
-    {
       "path": "../../contracts/workspace/tsconfig.lib.json"
     },
     {

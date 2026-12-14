@@ -67,7 +67,7 @@ function setup(permissions: string[], fixture: Partial<Fixture> = {}) {
     if (sql.includes('SELECT id FROM hrm_schema.timesheets WHERE')) return rows(fx.lines);
     if (sql.includes('AS shift_changes')) return rows([{ leaves: 0, ots: 0, trips: 0, shift_changes: 0, corrections: 0, ...fx.pending }]);
     if (sql.includes('ORDER BY d.employee_code, d.employee_id')) {
-      const list = (params[3] ? [params[3] as string] : fx.employees.length ? fx.employees : [ME, OTHER]).map((id) => ({ employee_id: id }));
+      const list = (Array.isArray(params[3]) ? (params[3] as string[]) : fx.employees.length ? fx.employees : [ME, OTHER]).map((id) => ({ employee_id: id }));
       return rows(list);
     }
     if (sql.includes('FROM hrm_schema.employee_profiles')) return rows(fx.employees.map((id) => ({ employee_id: id })));
@@ -76,6 +76,7 @@ function setup(permissions: string[], fixture: Partial<Fixture> = {}) {
       return rows(
         (params[1] as string[]).map((id) => ({ employee_id: id, employee_code: id.slice(-2), full_name: 'NV', department_name: null, position_name: null, join_date: '2019-01-01', inactive_from: null })),
       );
+    if (sql.includes('core_schema.data_scope_grants')) return rows([{ grants: 0, unit_ids: [] }]);
     if (sql.includes('WITH RECURSIVE'))
       return rows(
         (params[1] as string[]).flatMap((e) => [{ employee_id: e, date: '2020-01-02', day_type: 'SHIFT', shift_id: 'shift-1', rule_id: 'r', scope_type: 'COMPANY' }]),
@@ -120,7 +121,7 @@ describe('GET /timesheet-board: phạm vi do server quyết định', () => {
     const { controller, calls } = setup(['hrm.timesheet.read']);
     await controller.board(req, PAST, OTHER, 'Nguyễn Đức', '2', '999');
     const list = calls.find((c) => c.sql.includes('ORDER BY d.employee_code, d.employee_id'))!;
-    expect(list.params[3]).toBe(OTHER);
+    expect(list.params[3]).toEqual([OTHER]);
     expect(list.params[4]).toBe('nguyen duc');
     // trang 2 của danh sách 1 người (employee_id) với page_size bị chặn ở 200: rỗng, nhưng tổng vẫn đúng
     const { data } = await controller.board(req, PAST, OTHER, 'Nguyễn Đức', '2', '999');
@@ -134,7 +135,7 @@ describe('GET /timesheet-board: phạm vi do server quyết định', () => {
     expect(data.canViewAll).toBe(false);
     expect(data.employees.map((e) => e.employeeId)).toEqual([ME]);
     const list = calls.find((c) => c.sql.includes('ORDER BY d.employee_code, d.employee_id'))!;
-    expect(list.params[3]).toBe(ME);
+    expect(list.params[3]).toEqual([ME]);
     expect(list.params[4]).toBeNull();
     // chính mình được phép xin rõ ràng
     await expect(controller.board(req, PAST, ME)).resolves.toBeDefined();
@@ -146,7 +147,7 @@ describe('GET /timesheet-board: phạm vi do server quyết định', () => {
     expect(data.canViewAll).toBe(false);
     expect(data.employees.map((e) => e.employeeId)).toEqual([ME]);
     const list = calls.find((c) => c.sql.includes('ORDER BY d.employee_code, d.employee_id'))!;
-    expect(list.params[3]).toBe(ME);
+    expect(list.params[3]).toEqual([ME]);
     expect(list.params[4]).toBeNull();
     await expect(controller.board(req, PAST, OTHER, undefined, undefined, undefined, 'true')).rejects.toBeInstanceOf(ForbiddenException);
     await expect(controller.board(req, PAST, ME, undefined, undefined, undefined, 'true')).resolves.toBeDefined();
@@ -156,7 +157,7 @@ describe('GET /timesheet-board: phạm vi do server quyết định', () => {
     const { controller, calls } = setup(['hrm.timesheet.read', 'hrm.self.read']);
     const { data } = await controller.myDays(req, PAST);
     expect(data.map((day) => day.date)).toEqual(Array.from({ length: 31 }, (_, i) => `2020-01-${String(i + 1).padStart(2, '0')}`));
-    expect(calls.find((c) => c.sql.includes('ORDER BY d.employee_code, d.employee_id'))?.params[3]).toBe(ME);
+    expect(calls.find((c) => c.sql.includes('ORDER BY d.employee_code, d.employee_id'))?.params[3]).toEqual([ME]);
     expect((await controller.myDays(req, FUTURE)).data).toEqual([]);
   });
 

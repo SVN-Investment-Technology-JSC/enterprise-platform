@@ -14,7 +14,8 @@ import {
 import type { Request } from 'express';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
-import { HrmContextService, employeeScopeParam } from '../infrastructure/hrm-context.service.js';
+import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
 import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';

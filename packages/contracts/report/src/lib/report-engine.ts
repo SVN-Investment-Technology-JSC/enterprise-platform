@@ -11,7 +11,7 @@ import {
   type ReportResultColumn,
   type ReportSourceDescriptor,
   type ReportSourceModule,
-} from '@enterprise-platform/contracts-report';
+} from './report-contracts.js';
 
 /** Một trường của nguồn: `sql` là biểu thức trên các bảng ở `from` (do phân hệ viết, không bao giờ lấy từ người dùng). */
 export interface ReportSourceField {

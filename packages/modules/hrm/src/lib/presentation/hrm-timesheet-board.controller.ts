@@ -20,7 +20,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
-import { HrmContextService, employeeScopeParam } from '../infrastructure/hrm-context.service.js';
+import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
 import { listAbsentDays, setAbsentDayStatus } from '../infrastructure/hrm-absent-day.js';
 import { loadBoard } from '../infrastructure/hrm-timesheet-board.js';

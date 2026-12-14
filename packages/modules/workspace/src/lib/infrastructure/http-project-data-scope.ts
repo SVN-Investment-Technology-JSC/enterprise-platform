@@ -1,6 +1,17 @@
 import type { ProjectBranchScope, ProjectDataScopeReader } from '../application/project-data-scope.port.js';
 
 /**
+ * Gốc API phạm vi: biến riêng nếu có, không thì suy từ `TENANT_CORE_ORGANIZATION_CONTEXT_URL` (cùng máy chủ Platform mà
+ * danh bạ đang dùng), cuối cùng là máy chủ cục bộ.
+ */
+export function defaultDataScopeRoot(env: NodeJS.ProcessEnv = process.env): string {
+  if (env['TENANT_CORE_DATA_SCOPE_URL']) return env['TENANT_CORE_DATA_SCOPE_URL'];
+  const organization = env['TENANT_CORE_ORGANIZATION_CONTEXT_URL'];
+  if (organization?.includes('/organization-contexts')) return organization.replace(/\/organization-contexts\/?$/, '/data-scopes');
+  return 'http://localhost:3333/api/platform/internal/v1/data-scopes';
+}
+
+/**
  * Hỏi Tenant Core phạm vi xem dự án theo nhánh (`/internal/v1/data-scopes/:tenantId/users/:userId?area=workspace.project`),
  * cùng `x-service-token` với danh bạ. Giữ 15 giây. Lỗi hay hết giờ thì coi như KHÔNG có phạm vi (đóng lại, không mở rộng).
  */
@@ -8,8 +19,7 @@ export class HttpProjectDataScope implements ProjectDataScopeReader {
   private readonly cache = new Map<string, { at: number; value: Promise<ProjectBranchScope | null> }>();
 
   constructor(
-    private readonly root: string = process.env['TENANT_CORE_DATA_SCOPE_URL'] ??
-      'http://localhost:3333/api/platform/internal/v1/data-scopes',
+    private readonly root: string = defaultDataScopeRoot(),
     private readonly serviceToken: string = process.env['INTERNAL_SERVICE_TOKEN'] ?? '',
     private readonly fetcher: typeof fetch = fetch,
     private readonly ttlMs = 15_000,

@@ -4,7 +4,7 @@ import {
   describeReportSource,
   ReportQueryError,
   type ReportRunContext,
-} from '@enterprise-platform/platform-report/engine';
+} from '@enterprise-platform/contracts-report/engine';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, Post, Req } from '@nestjs/common';
 import { DirectoryService } from '../application/directory.service.js';
 import { ProjectService, seesAllProjects } from '../application/project.service.js';

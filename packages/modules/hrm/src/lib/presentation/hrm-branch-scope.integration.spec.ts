@@ -210,6 +210,11 @@ integration('phạm vi xem theo nhánh trong HRM (PostgreSQL)', () => {
       { decidableOnly: true },
     );
     expect(decidable.sql).toBe('FALSE');
+    // Tạm ứng (liên quan lương) và sửa hồ sơ không mở theo nhánh.
+    for (const kind of ['advance', 'profile_correction'] as const) {
+      const scope = await policy().listFilter({ pool, tenantId, principal: { userId: y.userId, permissions: STAFF } }, kind, 'r', 1);
+      expect(scope.params.some((p) => Array.isArray(p) && p.includes(an.employeeId))).toBe(false);
+    }
   });
 
   it('tăng ca, nghỉ phép, vắng mặt: cùng phạm vi nhánh', async () => {

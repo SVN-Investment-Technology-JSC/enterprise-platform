@@ -57,19 +57,19 @@
       "path": "../../packages/shared/brand-icon"
     },
     {
+      "path": "../../packages/features/report"
+    },
+    {
       "path": "../../packages/features/module-shell"
+    },
+    {
+      "path": "../../packages/features/hrm"
     },
     {
       "path": "../../packages/features/chat"
     },
     {
       "path": "../../packages/features/calendar"
-    },
-    {
-      "path": "../../packages/contracts/chat"
-    },
-    {
-      "path": "../../packages/features/hrm"
     },
     {
       "path": "../../packages/contracts/tenancy"
@@ -85,6 +85,9 @@
     },
     {
       "path": "../../packages/contracts/data-import"
+    },
+    {
+      "path": "../../packages/contracts/chat"
     }
   ]
 }

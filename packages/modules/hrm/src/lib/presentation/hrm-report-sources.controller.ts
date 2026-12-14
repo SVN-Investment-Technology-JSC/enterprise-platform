@@ -4,7 +4,7 @@ import {
   ReportQueryError,
   runReportQuery,
   type ReportRunContext,
-} from '@enterprise-platform/platform-report/engine';
+} from '@enterprise-platform/contracts-report/engine';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import type { Pool } from 'pg';

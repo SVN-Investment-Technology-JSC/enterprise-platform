@@ -30,7 +30,6 @@
     "@enterprise-platform/contracts-task-approval": "workspace:*",
     "@enterprise-platform/platform-data-scope": "workspace:*",
     "@enterprise-platform/platform-identity": "workspace:*",
-    "@enterprise-platform/platform-report": "workspace:*",
     "@nestjs/common": "^11.2.1",
     "jose": "^6.2.9",
     "rxjs": "^7.8.0"

@@ -58,7 +58,8 @@ import {
   isoDate,
   isoTime,
 } from '../infrastructure/hrm-time.js';
-import { HrmContextService, employeeScopeParam } from '../infrastructure/hrm-context.service.js';
+import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import { markOnBehalf } from '../infrastructure/hrm-request-proxy.js';
 import { attachProxyOwners, proxyCreatedScope } from '../infrastructure/hrm-request-proxy-list.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';

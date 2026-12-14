@@ -1,5 +1,5 @@
 import type { ReportQuery, ReportResult } from '@enterprise-platform/contracts-report';
-import type { ReportRunContext, ReportSourceDefinition } from '@enterprise-platform/platform-report/engine';
+import type { ReportRunContext, ReportSourceDefinition } from '@enterprise-platform/contracts-report/engine';
 import type {
   CalendarEvent,
   ChatChannel,

@@ -426,7 +426,6 @@ export function DataScopePanel() {
         ),
       },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 

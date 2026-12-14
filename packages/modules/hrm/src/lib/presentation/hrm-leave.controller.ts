@@ -96,7 +96,8 @@ import {
   areSimilarLeaveNames,
   rethrowDuplicateLeaveCode,
 } from '../infrastructure/hrm-leave-merge.js';
-import { HrmContextService, employeeScopeParam } from '../infrastructure/hrm-context.service.js';
+import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import {
   employeeEntitlement,
   enrichLeaveBalances,

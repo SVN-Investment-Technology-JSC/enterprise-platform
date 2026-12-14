@@ -1,5 +1,5 @@
 import type { DataScopeArea } from '@enterprise-platform/contracts-identity';
-import type { ReportSourceDefinition, ReportSourceField } from '@enterprise-platform/platform-report/engine';
+import type { ReportSourceDefinition, ReportSourceField } from '@enterprise-platform/contracts-report/engine';
 
 /**
  * Nguồn dữ liệu HRM cho Báo cáo tuỳ biến. Mọi nguồn nối `hrm_schema.employee_directory d` để có mã, tên, đơn vị, chức danh

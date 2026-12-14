@@ -89,7 +89,8 @@ import { attachProxyOwners, isCreatedOnBehalfBy, proxyCreatedScope } from '../in
 import { nextDayRestOf, otGroupRangesView, withOtMinutes } from '../infrastructure/hrm-ot-view.js';
 import { businessTripDetails } from '../infrastructure/hrm-trip-details.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
-import { HrmContextService, employeeScopeParam } from '../infrastructure/hrm-context.service.js';
+import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
 

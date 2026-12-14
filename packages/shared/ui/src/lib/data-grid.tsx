@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import styles from './data-grid.module.css';
 
 export interface DataGridColumn<Row> {
   readonly key: string;
@@ -89,16 +90,16 @@ export function DataGrid<Row>({
 
   return (
     <div
-      className={['overflow-auto rounded-lg border border-slate-200 bg-white', className].filter(Boolean).join(' ')}
+      className={[styles.wrap, className].filter(Boolean).join(' ')}
       style={maxHeight !== undefined ? { maxHeight } : undefined}
     >
-      <table className="w-full border-collapse text-[13px] text-slate-800" style={{ tableLayout: 'fixed' }}>
+      <table className={styles.table}>
         <colgroup>
           {columns.map((column) => (
             <col key={column.key} style={{ width: widths[column.key] ?? column.width }} />
           ))}
         </colgroup>
-        <thead className="sticky top-0 z-[1] bg-slate-50">
+        <thead className={styles.head}>
           <tr>
             {columns.map((column) => {
               const active = sort?.key === column.key;
@@ -108,30 +109,30 @@ export function DataGrid<Row>({
                   key={column.key}
                   scope="col"
                   aria-sort={active ? (sort?.dir === 1 ? 'ascending' : 'descending') : undefined}
-                  className="relative border-b border-slate-200 px-2.5 py-2 text-left align-bottom text-[12px] font-bold text-slate-600"
+                  className={styles.th}
                   style={{ textAlign: column.align ?? 'left' }}
                 >
                   {sortable ? (
                     <button
                       type="button"
                       onClick={() => toggleSort(column.key)}
-                      className="inline-flex cursor-pointer items-center gap-1 whitespace-normal break-words text-left hover:text-slate-900"
+                      className={styles.sortButton}
                       title="Bấm để sắp xếp"
                     >
                       {column.title}
-                      <span aria-hidden className={active ? 'text-blue-600' : 'text-slate-300'}>
+                      <span aria-hidden className={active ? styles.sortIconActive : styles.sortIcon}>
                         {active && sort?.dir === -1 ? '▼' : '▲'}
                       </span>
                     </button>
                   ) : (
-                    <span className="whitespace-normal break-words">{column.title}</span>
+                    <span className={styles.title}>{column.title}</span>
                   )}
                   <span
                     role="separator"
                     aria-orientation="vertical"
                     title="Kéo để đổi bề ngang cột"
                     onMouseDown={(event) => startResize(column.key, event)}
-                    className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-blue-200"
+                    className={styles.resizer}
                   />
                 </th>
               );
@@ -141,7 +142,7 @@ export function DataGrid<Row>({
         <tbody>
           {sorted.length === 0 ? (
             <tr>
-              <td colSpan={columns.length} className="px-3 py-6 text-center text-slate-500">
+              <td colSpan={columns.length} className={styles.empty}>
                 {empty}
               </td>
             </tr>
@@ -150,16 +151,12 @@ export function DataGrid<Row>({
               <tr
                 key={rowKey(row)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={[
-                  'border-b border-slate-100 last:border-b-0',
-                  onRowClick ? 'cursor-pointer hover:bg-blue-50/60' : '',
-                  rowClassName?.(row) ?? '',
-                ].join(' ')}
+                className={[styles.row, onRowClick ? styles.clickable : '', rowClassName?.(row) ?? ''].filter(Boolean).join(' ')}
               >
                 {columns.map((column) => (
                   <td
                     key={column.key}
-                    className="whitespace-normal break-words px-2.5 py-2 align-top"
+                    className={styles.td}
                     style={{ textAlign: column.align ?? 'left' }}
                   >
                     {column.render ? column.render(row) : (column.sortValue?.(row) ?? '')}

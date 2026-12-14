@@ -1387,6 +1387,9 @@ importers:
       '@enterprise-platform/feature-module-shell':
         specifier: workspace:*
         version: link:../../packages/features/module-shell
+      '@enterprise-platform/feature-report':
+        specifier: workspace:*
+        version: link:../../packages/features/report
       '@enterprise-platform/shared-brand-icon':
         specifier: workspace:*
         version: link:../../packages/shared/brand-icon
@@ -2202,12 +2205,12 @@ importers:
 
   packages/features/report:
     dependencies:
-      '@enterprise-platform/contracts-calendar':
+      '@enterprise-platform/contracts-report':
         specifier: workspace:*
-        version: link:../../contracts/calendar
-      '@enterprise-platform/contracts-realtime':
+        version: link:../../contracts/report
+      '@enterprise-platform/feature-module-shell':
         specifier: workspace:*
-        version: link:../../contracts/realtime
+        version: link:../module-shell
       '@enterprise-platform/shared-ui':
         specifier: workspace:*
         version: link:../../shared/ui
@@ -2217,6 +2220,9 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
+      xlsx-js-style:
+        specifier: 1.2.0
+        version: 1.2.0
 
   packages/features/shared:
     dependencies:
@@ -2457,9 +2463,6 @@ importers:
       '@enterprise-platform/platform-identity':
         specifier: workspace:*
         version: link:../../platform/identity
-      '@enterprise-platform/platform-report':
-        specifier: workspace:*
-        version: link:../../platform/report
       '@nestjs/common':
         specifier: ^11.2.1
         version: 11.2.1(reflect-metadata@0.2.2)(rxjs@7.8.1)
@@ -2653,9 +2656,6 @@ importers:
       '@enterprise-platform/contracts-workspace':
         specifier: workspace:*
         version: link:../../contracts/workspace
-      '@enterprise-platform/platform-report':
-        specifier: workspace:*
-        version: link:../../platform/report
       '@nestjs/common':
         specifier: ^11.2.1
         version: 11.2.1(reflect-metadata@0.2.2)(rxjs@7.8.1)

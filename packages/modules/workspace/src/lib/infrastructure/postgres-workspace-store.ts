@@ -1,5 +1,5 @@
 import type { ReportQuery, ReportResult } from '@enterprise-platform/contracts-report';
-import { runReportQuery, type Queryable as ReportQueryable, type ReportRunContext, type ReportSourceDefinition } from '@enterprise-platform/platform-report/engine';
+import { runReportQuery, type Queryable as ReportQueryable, type ReportRunContext, type ReportSourceDefinition } from '@enterprise-platform/contracts-report/engine';
 import {
   PostgresPoolRegistry,
   TenantDatabaseRegistry,

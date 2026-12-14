@@ -1085,6 +1085,12 @@ export class HttpHrmOrgScopeResolver implements HrmOrgScopePort {
 }
 
 /** Dịch vụ Nest bọc các hàm thuần để controller dùng chung. */
+/**
+ * Loại đơn mở cho phạm vi xem theo nhánh: các đơn đang dùng về thời gian, công tác, chấm công. Không gồm tạm ứng (liên
+ * quan lương), sửa hồ sơ (thông tin cá nhân) và đổi ca (không dùng).
+ */
+export const BRANCH_VISIBLE_KINDS: ReadonlySet<HrmRequestKind> = new Set(['leave', 'ot', 'business_trip', 'absence', 'correction', 'custom']);
+
 @Injectable()
 export class HrmApprovalPolicyService {
   private readonly orgScope: HrmOrgScopePort;
@@ -1196,7 +1202,7 @@ export class HrmApprovalPolicyService {
     options: { decidableOnly?: boolean; shared?: DirectScopeShared } = {},
   ) {
     const base = await this.listFilterBase(ctx, kind, alias, firstParam, options.decidableOnly);
-    if (!options.decidableOnly) {
+    if (!options.decidableOnly && BRANCH_VISIBLE_KINDS.has(kind)) {
       // Phạm vi xem đơn theo nhánh (cấp ở màn Phân quyền): được THẤY thêm đơn của nhân sự trong nhánh ở các tab xem
       // (Đã xử lý, Tất cả). Không vào "chờ tôi duyệt" (decidableOnly) và không cho duyệt: assertCanDecide vẫn kiểm riêng.
       const branch = await branchEmployeeIds(ctx.pool as DataScopeQueryable, ctx.tenantId, ctx.principal.userId, 'hrm.request');

@@ -10,11 +10,6 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
-    "./engine": {
-      "types": "./src/lib/report-engine.ts",
-      "import": "./src/lib/report-engine.ts",
-      "default": "./src/lib/report-engine.ts"
-    },
     "./package.json": "./package.json"
   },
   "nx": {

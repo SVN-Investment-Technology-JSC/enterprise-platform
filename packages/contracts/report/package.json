@@ -13,13 +13,19 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./engine": {
+      "@enterprise-platform/source": "./src/engine.ts",
+      "types": "./dist/engine.d.ts",
+      "import": "./dist/engine.js",
+      "default": "./dist/engine.js"
     }
   },
   "nx": {
     "name": "contracts-report",
     "tags": [
       "type:contract",
-      "scope:report"
+      "scope:shared"
     ]
   },
   "dependencies": {

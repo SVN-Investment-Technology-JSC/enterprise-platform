@@ -1,4 +1,4 @@
-import type { ReportSourceDefinition } from '@enterprise-platform/platform-report/engine';
+import type { ReportSourceDefinition } from '@enterprise-platform/contracts-report/engine';
 
 /**
  * Nguồn Dự án và Công việc cho Báo cáo tuỳ biến. Phạm vi lọc trên dự án `p` (xem `WorkspaceReportSourcesController`):

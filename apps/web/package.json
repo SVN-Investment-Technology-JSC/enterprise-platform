@@ -7,7 +7,9 @@
     "targets": {
       "typecheck": {
         "executor": "nx:run-commands",
-        "dependsOn": ["^typecheck"],
+        "dependsOn": [
+          "^typecheck"
+        ],
         "options": {
           "cwd": "apps/web",
           "command": "tsc --noEmit -p tsconfig.json"
@@ -36,16 +38,17 @@
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
     "@base-ui/react": "^1.7.0",
+    "@enterprise-platform/contracts-chat": "workspace:*",
     "@enterprise-platform/contracts-data-import": "workspace:*",
     "@enterprise-platform/contracts-identity": "workspace:*",
     "@enterprise-platform/contracts-organization": "workspace:*",
     "@enterprise-platform/contracts-task-approval": "workspace:*",
     "@enterprise-platform/contracts-tenancy": "workspace:*",
-    "@enterprise-platform/feature-hrm": "workspace:*",
-    "@enterprise-platform/contracts-chat": "workspace:*",
     "@enterprise-platform/feature-calendar": "workspace:*",
     "@enterprise-platform/feature-chat": "workspace:*",
+    "@enterprise-platform/feature-hrm": "workspace:*",
     "@enterprise-platform/feature-module-shell": "workspace:*",
+    "@enterprise-platform/feature-report": "workspace:*",
     "@enterprise-platform/shared-brand-icon": "workspace:*",
     "@enterprise-platform/shared-ui": "workspace:*",
     "@reduxjs/toolkit": "^2.12.0",

@@ -1,5 +1,5 @@
-import { resolveReportPeriod } from '@enterprise-platform/contracts-report';
-import { buildReportQuery, describeReportSource, ReportQueryError, type ReportSourceDefinition } from './report-engine';
+import { resolveReportPeriod } from './report-contracts.js';
+import { buildReportQuery, describeReportSource, ReportQueryError, type ReportSourceDefinition } from './report-engine.js';
 
 const source: ReportSourceDefinition = {
   key: 'test.trips',
