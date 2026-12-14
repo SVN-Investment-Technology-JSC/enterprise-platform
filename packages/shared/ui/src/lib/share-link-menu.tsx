@@ -2,7 +2,8 @@
 
 import { Link2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { ShareLinkButton, absoluteErpLink, copyTextToClipboard } from './share-link-button';
+import { ShareLinkButton, absoluteErpLink, copyTextToClipboard, shareButtonClass } from './share-link-button';
+import styles from './share-link.module.css';
 import { toast } from './sonner';
 
 export interface ShareLinkOption {
@@ -42,27 +43,27 @@ export function ShareLinkMenu({ links, className }: { readonly links: readonly S
   if (links.length === 1) return <ShareLinkButton path={first.path} className={className} label={null} />;
 
   return (
-    <div ref={root} className="relative inline-block">
+    <div ref={root} className={styles.menuRoot}>
       <button
         type="button"
-        className={className ?? 'inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] font-semibold text-slate-700 hover:bg-slate-50'}
+        className={shareButtonClass(className, 'Chia sẻ')}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Chia sẻ link"
         title="Sao chép link để gửi người xử lý"
         onClick={() => setOpen((value) => !value)}
       >
-        <Link2 size={14} aria-hidden="true" />
+        <Link2 size={15} aria-hidden="true" />
         Chia sẻ
       </button>
       {open ? (
-        <div role="menu" className="absolute right-0 z-30 mt-1 min-w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+        <div role="menu" className={styles.menu}>
           {links.map((link) => (
             <button
               key={link.path}
               type="button"
               role="menuitem"
-              className="block w-full rounded-md px-3 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50"
+              className={styles.menuItem}
               onClick={async () => {
                 setOpen(false);
                 const ok = await copyTextToClipboard(absoluteErpLink(link.path));
