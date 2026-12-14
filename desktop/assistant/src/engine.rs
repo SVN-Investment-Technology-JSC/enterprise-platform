@@ -379,6 +379,8 @@ struct State {
     loading_more: HashSet<Category>,
     /// Số chưa đọc trang chat báo (nội bộ, công việc); `None` khi trang chưa báo.
     chat_unread: Option<(u32, u32)>,
+    /// Tin chat (nội bộ, công việc) MỚI tới qua socket trong lần chạy này khi trang chat chưa báo số: cộng vào số trang chat báo lần trước.
+    chat_new_since_start: (u32, u32),
     /// Đoạn chat đang mở trong trang chat và trang có đang hiện không (tin `active`).
     chat_active: Option<ChatTarget>,
     chat_page_visible: bool,
@@ -429,6 +431,7 @@ impl State {
             server_more: HashMap::new(),
             loading_more: HashSet::new(),
             chat_unread: None,
+            chat_new_since_start: (0, 0),
             chat_active: None,
             chat_page_visible: false,
             chat_focused: false,
@@ -446,7 +449,11 @@ impl State {
     fn chat_unread_view(&self) -> ChatUnreadView {
         match self.chat_unread {
             Some((internal, work)) => ChatUnreadView { internal: internal as usize, work: work as usize, live: true },
-            None => ChatUnreadView { internal: self.store.unread(Category::Chat), work: self.store.unread(Category::WorkChat), live: false },
+            // Trang chat của lần chạy này chưa báo số: dùng số trang chat báo lần trước (0 nếu chưa từng), KHÔNG đếm kho cục bộ.
+            None => {
+                let (internal, work) = self.settings.chat_unread_last.unwrap_or((0, 0));
+                ChatUnreadView { internal: (internal + self.chat_new_since_start.0) as usize, work: (work + self.chat_new_since_start.1) as usize, live: false }
+            }
         }
     }
 
@@ -983,8 +990,10 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     state.store.clear();
     state.settings.account_name = None;
     state.settings.account_id = None;
+    state.settings.chat_unread_last = None;
     state.pending_switch = None;
     state.chat_unread = None;
+    state.chat_new_since_start = (0, 0);
     state.chat_active = None;
     state.chat_page_visible = false;
     state.session_failures = [0; 2];
@@ -1310,6 +1319,11 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 if is_new {
                     state.store.set_cursor(&notice.id);
                     state.grow_window(notice.category, 1);
+                    match notice.category {
+                        Category::Chat => state.chat_new_since_start.0 += 1,
+                        Category::WorkChat => state.chat_new_since_start.1 += 1,
+                        Category::Notification => {}
+                    }
                 }
                 let chat_target = ChatTab::of_category(notice.category).and_then(|_| chat::target_from_link(&notice.link));
                 // Người dùng đang đọc đúng đoạn chat này trong khung (khung hiện + được chọn): không báo trùng.
@@ -1363,6 +1377,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::Bridge(message) => match message {
                 BridgeMessage::Unread { internal, work } => {
                     state.chat_unread = Some((internal, work));
+                    state.chat_new_since_start = (0, 0);
+                    state.settings.chat_unread_last = Some((internal, work));
                     // Trang chat đã đăng nhập và chạy được: thôi đếm lần xin phiên thất bại.
                     state.session_failures[0] = 0;
                 }
