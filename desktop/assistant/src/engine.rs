@@ -194,6 +194,8 @@ pub enum Command {
     SetBubbleAlwaysOnTop(bool),
     /// Lưu bề rộng thanh điều hướng trái (logic, đã kẹp khoảng) khi người dùng thả chuột.
     SetRailWidth(f64),
+    /// Lưu bố cục chia khung (đã làm sạch).
+    SetSplit(crate::split::Split),
     /// Lưu cỡ biểu tượng và cỡ chữ của thanh điều hướng (mức đã kẹp).
     SetRailLook { icon: u8, font: u8 },
     /// Cài đặt "Phím tắt cắt màn hình": tổ hợp mới (đã kiểm bằng `shot::Hotkey::parse`; vắng = giữ phím cũ) và bật/tắt.
@@ -1478,6 +1480,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             }
             Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
             Command::SetRailWidth(width) => state.settings.rail_width = Some(crate::panel::clamp_rail(Some(width))),
+            Command::SetSplit(mut split) => {
+                split.sanitize(|_| true);
+                state.settings.split = split;
+            }
             Command::SetScreenshotHotkey { combo, enabled } => {
                 if let Err(error) = state.settings.set_screenshot_hotkey(combo.as_deref(), enabled) {
                     crate::log::warn(&format!("bỏ phím tắt cắt màn hình không hợp lệ: {}", error.message()));

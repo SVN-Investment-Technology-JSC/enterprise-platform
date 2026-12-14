@@ -93,6 +93,24 @@ pub enum UiCommand {
     HotkeyCapture(bool),
     /// Nút "Cắt màn hình ngay" trong Cài đặt.
     Screenshot,
+    /// Kéo một khu từ thanh điều hướng vào vùng hiển thị để chia khung (`crate::split`): `{cmd:'splitDrag', tab, phase:'start'|'move'|'end'|'cancel', x, y}`,
+    /// toạ độ màn hình vật lý của con trỏ (như `navMenu`).
+    SplitDrag { tab: Tab, phase: DragPhase, at: (i32, i32) },
+    /// Nút đóng (X) trên tiêu đề khung thứ `index`.
+    SplitClose(usize),
+    /// Nút "Bố cục": chọn bố cục có sẵn.
+    SplitPreset(crate::split::Preset),
+    /// Kéo thanh giữa hai khung trên thanh tiêu đề: tỉ lệ mới (phần vạn, cộng lại ~10000). `commit` = thả chuột.
+    SplitWeights { weights: Vec<u16>, commit: bool },
+}
+
+/// Giai đoạn của một lần kéo khu vào vùng hiển thị.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragPhase {
+    Start,
+    Move,
+    End,
+    Cancel,
 }
 
 /// Số mục tối đa của menu chuột phải (chỉ số lớn hơn là rác).
@@ -165,6 +183,27 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         }
         "menuPick" => UiCommand::MenuPick(value.get("index")?.as_u64().filter(|i| *i < MAX_MENU_ITEMS)? as usize),
         "menuClose" => UiCommand::MenuClose,
+        "splitDrag" => UiCommand::SplitDrag {
+            tab: Tab::parse(value.get("tab")?.as_str()?).filter(|tab| crate::split::splittable(*tab))?,
+            phase: match value.get("phase")?.as_str()? {
+                "start" => DragPhase::Start,
+                "move" => DragPhase::Move,
+                "end" => DragPhase::End,
+                "cancel" => DragPhase::Cancel,
+                _ => return None,
+            },
+            at: crate::menu::valid_point(value.get("x")?.as_f64()?, value.get("y")?.as_f64()?)?,
+        },
+        "splitClose" => UiCommand::SplitClose(value.get("index")?.as_u64().filter(|i| (*i as usize) < crate::split::MAX_PANES)? as usize),
+        "splitPreset" => UiCommand::SplitPreset(crate::split::Preset::parse(value.get("preset")?.as_str()?)?),
+        "splitWeights" => {
+            let items = value.get("weights")?.as_array().filter(|items| (2..=crate::split::MAX_PANES).contains(&items.len()))?;
+            let weights = items
+                .iter()
+                .map(|item| item.as_f64().filter(|w| w.is_finite() && *w > 0.0).map(|w| (w * 10_000.0).round().clamp(1.0, 10_000.0) as u16))
+                .collect::<Option<Vec<u16>>>()?;
+            UiCommand::SplitWeights { weights, commit: value.get("commit").and_then(Value::as_bool).unwrap_or(false) }
+        }
         "setScreenshotHotkey" => UiCommand::SetScreenshotHotkey {
             combo: match value.get("combo") {
                 None | Some(Value::Null) => None,
@@ -344,4 +383,24 @@ mod tests {
         }
         assert_eq!(parse_ui_command(&format!(r#"{{"cmd":"open","id":"{}"}}"#, "a".repeat(5000))), None);
     }
+
+    #[test]
+    fn lenh_chia_khung() {
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"splitDrag","tab":"projects","phase":"move","x":1200.4,"y":300}"#),
+            Some(UiCommand::SplitDrag { tab: Tab::Projects, phase: DragPhase::Move, at: (1200, 300) })
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"splitDrag","tab":"notification","phase":"start","x":1,"y":1}"#), None, "Thông báo không chia được");
+        assert_eq!(parse_ui_command(r#"{"cmd":"splitDrag","tab":"work","phase":"fly","x":1,"y":1}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"splitClose","index":1}"#), Some(UiCommand::SplitClose(1)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"splitClose","index":3}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"splitPreset","preset":"wide_right"}"#), Some(UiCommand::SplitPreset(crate::split::Preset::WideRight)));
+        assert_eq!(
+            parse_ui_command(r#"{"cmd":"splitWeights","weights":[0.25,0.75],"commit":true}"#),
+            Some(UiCommand::SplitWeights { weights: vec![2500, 7500], commit: true })
+        );
+        assert_eq!(parse_ui_command(r#"{"cmd":"splitWeights","weights":[1]}"#), None);
+        assert_eq!(parse_ui_command(r#"{"cmd":"splitWeights","weights":[0.5,-1]}"#), None);
+    }
+
 }

@@ -181,7 +181,7 @@ pub enum ChatView {
 }
 
 /// Việc người dùng/hệ thống làm với khung.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PanelEvent {
     /// Nút Đóng (X), Alt+F4, lệnh "collapse" của trang nội bộ, hoặc bấm biểu tượng khi khung đang nằm trên: ẩn khung vào khay.
     Collapse,
@@ -196,6 +196,14 @@ pub enum PanelEvent {
     OpenCase(String),
     /// Nút "Quay lại", tin `back`/`case-done` của trang hồ sơ, hoặc trang hồ sơ lỗi: về danh sách thông báo.
     CloseCase,
+    /// Kéo khu từ thanh điều hướng thả vào vùng hiển thị (`crate::split`): chia thêm khung bên trái/phải của khung `index`, hoặc thay khung đó.
+    SplitDrop { tab: Tab, index: usize, side: crate::split::Side },
+    /// Nút đóng (X) trên tiêu đề khung `index`.
+    SplitClose(usize),
+    /// Chọn bố cục có sẵn; `candidates` là thứ tự thanh điều hướng (khu người dùng có) để lấp khung còn thiếu.
+    SplitPreset { preset: crate::split::Preset, candidates: Vec<Tab> },
+    /// Kéo thanh giữa hai khung: tỉ lệ mới. `commit` = thả chuột (lưu cài đặt).
+    SplitWeights { weights: Vec<f64>, commit: bool },
 }
 
 /// Việc app cần làm sau một sự kiện.
@@ -217,9 +225,13 @@ pub struct PanelEffect {
     pub open_case: Option<String>,
     /// Đóng trang hồ sơ (về danh sách).
     pub close_case: bool,
+    /// Các khu đang là khung chia (tạo WebView cho khu nào chưa có).
+    pub need_panes: Vec<Tab>,
+    /// Bố cục chia khung đổi: lưu vào cài đặt.
+    pub save_split: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Panel {
     /// Khung đang hiện (kể cả đang thu nhỏ xuống thanh tác vụ); `false` = đã ẩn vào khay.
     pub visible: bool,
@@ -254,6 +266,8 @@ pub struct Panel {
     /// Người này có phân hệ Kho & Tài sản / Bảo trì (script chèn báo).
     pub inventory: bool,
     pub maintenance: bool,
+    /// Các khung đang chia của vùng hiển thị (`crate::split`).
+    pub split: crate::split::Split,
 }
 
 impl Default for Panel {
@@ -278,6 +292,7 @@ impl Default for Panel {
             finance: false,
             inventory: false,
             maintenance: false,
+            split: crate::split::Split::default(),
         }
     }
 }
@@ -304,6 +319,11 @@ impl Panel {
                 effect.show = true;
                 effect.need_chat = self.tab.chat().is_some();
                 effect.need_tool = Some(self.tab).filter(|tab| tab.is_tool());
+                // Mở lại khung đang chia: mọi khung cần trang của nó.
+                if self.split.active(self.tab) {
+                    effect.need_panes = self.split.panes.clone();
+                    effect.need_chat |= self.split.panes.iter().any(|pane| pane.chat().is_some());
+                }
                 self.visible = true;
             }
             PanelEvent::OpenChat(target) => {
@@ -321,7 +341,11 @@ impl Panel {
                 if tab == Tab::Notification && self.tab == Tab::Notification && self.case.take().is_some() {
                     effect.close_case = true;
                 }
-                effect.relayout = self.tab != tab || self.settings_open || effect.close_case;
+                // Đang chia khung: khu chưa có khung thì thay khung đang chọn (đã có thì chỉ chọn khung đó).
+                let before = self.split.clone();
+                self.split.select(self.tab, tab);
+                effect.save_split = self.split != before;
+                effect.relayout = self.tab != tab || self.settings_open || effect.close_case || effect.save_split;
                 self.tab = tab;
                 self.settings_open = false;
                 if let Some(chat) = tab.chat() {
@@ -350,8 +374,61 @@ impl Panel {
                     effect.relayout = true;
                 }
             }
+            PanelEvent::SplitDrop { tab, index, side } => {
+                if !self.available(tab) {
+                    return effect;
+                }
+                let before = self.split.clone();
+                if let Some(focus) = self.split.drop(self.tab, tab, index, side) {
+                    self.focus_pane(focus, &mut effect);
+                    effect.save_split = self.split != before;
+                }
+            }
+            PanelEvent::SplitClose(index) => {
+                let closed = self.split.panes.get(index).copied();
+                if let Some(next) = self.split.close(index) {
+                    if closed == Some(self.tab) || !self.split.panes.is_empty() && !self.split.active(self.tab) {
+                        self.focus_pane(next, &mut effect);
+                    }
+                    effect.relayout = true;
+                    effect.save_split = true;
+                }
+            }
+            PanelEvent::SplitPreset { preset, candidates } => {
+                let candidates: Vec<Tab> = candidates.into_iter().filter(|tab| self.available(*tab)).collect();
+                let before = self.split.clone();
+                let focus = self.split.preset(self.tab, preset, &candidates);
+                self.focus_pane(focus, &mut effect);
+                effect.save_split = self.split != before;
+                effect.relayout = true;
+            }
+            PanelEvent::SplitWeights { weights, commit } => {
+                if self.split.set_weights(&weights) {
+                    effect.relayout = true;
+                }
+                effect.save_split = commit;
+            }
         }
         effect
+    }
+
+    /// Chọn khu `tab` sau một thao tác chia khung: đóng cài đặt, mở chat/tạo WebView cho mọi khung.
+    fn focus_pane(&mut self, tab: Tab, effect: &mut PanelEffect) {
+        effect.relayout = true;
+        self.tab = tab;
+        self.settings_open = false;
+        effect.need_panes = self.split.panes.clone();
+        if let Some(chat) = tab.chat() {
+            effect.need_chat = true;
+            effect.open_chat = Some(ChatTarget::tab(chat));
+        }
+        if let Some(chat) = self.split.panes.iter().find_map(|pane| pane.chat()) {
+            effect.need_chat = true;
+            if effect.open_chat.is_none() {
+                effect.open_chat = Some(ChatTarget::tab(chat));
+            }
+        }
+        effect.need_tool = Some(tab).filter(|tab| tab.is_tool());
     }
 
     /// Người dùng có khu này không (khu theo quyền/phân hệ do script chèn báo; Thông báo, Chat nội bộ, Trao đổi công việc luôn có).
@@ -381,7 +458,24 @@ impl Panel {
 
     /// Khu Tài liệu/Họp/Lịch/Đơn từ có đang chiếm phần thân khung không (đúng tab, không mở cài đặt, người dùng có khu đó, trang chat đã chạy vì nó là nơi báo quyền).
     pub fn tool_shown(&self, chat: &ChatView) -> bool {
-        let allowed = match self.tab {
+        self.tab.is_tool() && self.pane_shown(self.tab, chat)
+    }
+
+    /// Đang chia khung và hiện được (khu đang chọn là một khung, không mở cài đặt/hộp xác nhận).
+    pub fn split_shown(&self) -> bool {
+        self.split.active(self.tab) && !self.settings_open && !self.modal
+    }
+
+    /// Trang của khu `tab` hiện được trong một khung không (chat: trang chat đã sẵn sàng; phân hệ: người dùng có khu đó và trang chat đã chạy
+    /// vì nó là nơi báo quyền). Không xét khu nào đang được chọn.
+    pub fn pane_shown(&self, tab: Tab, chat: &ChatView) -> bool {
+        if self.settings_open || self.modal || *chat != ChatView::Ready {
+            return false;
+        }
+        if tab.chat().is_some() {
+            return tab != Tab::Assistant || self.assistant;
+        }
+        let allowed = match tab {
             Tab::Documents => self.documents,
             Tab::Meetings => self.meetings,
             Tab::Calendar => self.calendar,
@@ -396,7 +490,7 @@ impl Panel {
             Tab::Maintenance => self.maintenance,
             _ => false,
         };
-        allowed && !self.settings_open && !self.modal && *chat == ChatView::Ready
+        allowed
     }
 
     /// Trang xử lý hồ sơ có đang chiếm phần thân khung không (tab Thông báo, đang mở hồ sơ, trang đã sẵn sàng).
@@ -462,6 +556,9 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                     "shown": panel.case_shown(case_ready),
                     "kind": crate::route::kind_of(&crate::route::browser_link(id)).1,
                 })),
+                // Chia khung (`crate::split`): các khung trái → phải, tỉ lệ, đang hiện chia không. Vùng từng khung (để vẽ tiêu đề + nút đóng)
+                // do app thêm ở `splitView`.
+                "split": { "panes": panel.split.panes, "weights": panel.split.weights, "active": panel.split_shown() },
                 "assistant": panel.assistant,
                 "documents": panel.documents,
                 "meetings": panel.meetings,
@@ -734,4 +831,59 @@ mod tests {
         let v = serde_json::to_value(ChatView::Unavailable { installing: true, message: "x".into() }).unwrap();
         assert_eq!(v, serde_json::json!({"state": "unavailable", "installing": true, "message": "x"}));
     }
+    #[test]
+    fn chia_khung_tha_dong_va_bo_cuc() {
+        use crate::split::{Preset, Side};
+        let mut panel = Panel { visible: true, tab: Tab::Internal, projects: true, inventory: true, ..Panel::default() };
+        let effect = panel.handle(PanelEvent::SplitDrop { tab: Tab::Projects, index: 0, side: Side::Right });
+        assert_eq!(panel.split.panes, vec![Tab::Internal, Tab::Projects]);
+        assert_eq!(panel.tab, Tab::Projects);
+        assert!(effect.relayout && effect.save_split);
+        assert_eq!(effect.need_tool, Some(Tab::Projects));
+        assert_eq!(effect.need_panes, vec![Tab::Internal, Tab::Projects]);
+        assert!(effect.need_chat, "khung chat cần trang chat");
+        assert!(panel.split_shown());
+
+        // Khu người dùng không có: không làm gì.
+        let effect = panel.handle(PanelEvent::SplitDrop { tab: Tab::Finance, index: 0, side: Side::Left });
+        assert!(!effect.relayout && panel.split.panes.len() == 2);
+
+        // Bấm khu khác trên thanh trái: thay khung đang chọn.
+        let effect = panel.handle(PanelEvent::SelectTab(Tab::Inventory));
+        assert_eq!(panel.split.panes, vec![Tab::Internal, Tab::Inventory]);
+        assert!(effect.save_split);
+        // Thông báo: tạm hiện cả vùng, giữ các khung.
+        panel.handle(PanelEvent::SelectTab(Tab::Notification));
+        assert!(!panel.split_shown() && panel.split.panes.len() == 2);
+        panel.handle(PanelEvent::SelectTab(Tab::Internal));
+        assert!(panel.split_shown());
+
+        // Đóng khung đang chọn: chọn khung còn lại, hết chia.
+        let effect = panel.handle(PanelEvent::SplitClose(0));
+        assert_eq!(panel.tab, Tab::Inventory);
+        assert!(panel.split.panes.is_empty() && effect.save_split);
+
+        // Bố cục có sẵn từ một khung.
+        panel.handle(PanelEvent::SplitPreset { preset: Preset::WideLeft, candidates: vec![Tab::Notification, Tab::Internal, Tab::Finance, Tab::Projects] });
+        assert_eq!(panel.split.panes, vec![Tab::Inventory, Tab::Internal], "bỏ khu người dùng không có");
+        assert_eq!(panel.split.weights, vec![0.6667, 0.3333]);
+        let effect = panel.handle(PanelEvent::SplitWeights { weights: vec![1.0, 1.0], commit: false });
+        assert!(effect.relayout && !effect.save_split);
+        let effect = panel.handle(PanelEvent::SplitWeights { weights: vec![1.0, 1.0], commit: true });
+        assert!(!effect.relayout && effect.save_split);
+        // Mở cài đặt: không hiện chia.
+        panel.handle(PanelEvent::Settings(true));
+        assert!(!panel.split_shown());
+    }
+
+    #[test]
+    fn khung_hien_duoc_theo_quyen_va_trang_chat() {
+        let panel = Panel { projects: true, ..Panel::default() };
+        assert!(panel.pane_shown(Tab::Projects, &ChatView::Ready));
+        assert!(!panel.pane_shown(Tab::Finance, &ChatView::Ready));
+        assert!(panel.pane_shown(Tab::Internal, &ChatView::Ready));
+        assert!(!panel.pane_shown(Tab::Assistant, &ChatView::Ready), "Trợ lý AI chỉ khi tenant có");
+        assert!(!panel.pane_shown(Tab::Projects, &ChatView::Loading));
+    }
+
 }
