@@ -135,6 +135,11 @@ export interface NotificationResolution {
    * kế), và sự kiện được giao lại không được xoá thông báo của chính nó.
    */
   readonly keepCurrentEvent?: boolean;
+  /**
+   * Chỉ xoá thông báo của những người này: họ đã làm xong PHẦN CỦA MÌNH (duyệt phần mình khi đơn cần nhiều người duyệt) nhưng
+   * việc vẫn còn chờ người khác, nên thông báo của người khác được giữ.
+   */
+  readonly userIds?: readonly string[];
 }
 
 export interface NotificationResolutionRule {

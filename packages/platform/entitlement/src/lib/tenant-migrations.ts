@@ -718,6 +718,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       path: 'tenant/hrm/0107-hrm-absent-day-confirmations.sql',
     },
     {
+      version: '0108-hrm-notification-pending-backfill',
+      path: 'tenant/hrm/0108-hrm-notification-pending-backfill.sql',
+    },
+    {
       version: '0109-hrm-salary-decision-drop-grades',
       path: 'tenant/hrm/0109-hrm-salary-decision-drop-grades.sql',
     },

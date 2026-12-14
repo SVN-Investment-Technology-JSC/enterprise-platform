@@ -178,6 +178,7 @@ export class NotificationProcessor {
         entityId: group.entityId,
         ...(group.kinds ? { kinds: group.kinds } : {}),
         ...(group.keepCurrentEvent ? { exceptEventId: event.id } : {}),
+        ...(group.userIds ? { userIds: group.userIds } : {}),
         notAfter: event.occurredAt,
       });
       removed += result.removed;

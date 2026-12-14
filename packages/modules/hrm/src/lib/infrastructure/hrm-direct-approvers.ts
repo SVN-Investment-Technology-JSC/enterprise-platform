@@ -48,12 +48,17 @@ export async function approvalAudienceOf(
       assigned: [
         ...new Set([
           ...primary,
-          ...(timeRule.escalateAfterDays === null ? fallbackHolderUserIds(facts, binding.fallbackPositionId, employeeId) : []),
+          // "Tất cả cùng duyệt": người dự phòng là người duyệt ngang hàng, duyệt được ngay nên báo ngay.
+          ...(timeRule.escalateAfterDays === null || binding.approvalMode === 'ALL'
+            ? fallbackHolderUserIds(facts, binding.fallbackPositionId, employeeId)
+            : []),
         ]),
       ],
       // Chỉ định chức danh thì cấp trên giữ quyền duyệt bị loại khỏi danh sách và không duyệt được (xem `positionExcluded`),
       // nên cũng không báo cho họ.
-      superiors: binding.source === 'POSITION' ? [] : superiorUserIdsOf(facts, employeeId, onDate),
+      // "Tất cả cùng duyệt": chỉ người giữ suất mới duyệt được (cấp trên không duyệt thay), nên không báo cấp trên.
+      superiors:
+        binding.source === 'POSITION' || binding.approvalMode === 'ALL' ? [] : superiorUserIdsOf(facts, employeeId, onDate),
     };
   } catch {
     return { assigned: [], superiors: [] };

@@ -141,3 +141,34 @@ export async function notifyApproversOfDirectRequest(
     ],
   );
 }
+
+/**
+ * Người duyệt đã duyệt phần của mình nhưng đơn còn chờ người khác (chế độ tất cả cùng duyệt): worker thông báo xoá thông báo
+ * "cần phê duyệt" của đơn này khỏi chuông của RIÊNG người đó; người còn lại vẫn giữ thông báo của họ. Ghi cùng transaction
+ * với lượt duyệt.
+ */
+export async function notifyApprovalPartDone(
+  db: Queryable,
+  input: { readonly tenantId: string; readonly requestId: string; readonly requestKind: HrmRequestKind; readonly userId: string },
+): Promise<void> {
+  const event = createIntegrationEvent({
+    id: randomUUID(),
+    type: 'hrm.approval.part-done',
+    version: 1,
+    tenantId: input.tenantId,
+    source: 'hrm',
+    correlationId: input.requestId,
+    payload: {
+      requestId: input.requestId,
+      requestKind: input.requestKind,
+      userIds: [input.userId],
+      actorUserId: input.userId,
+    },
+  });
+  await db.query(
+    `INSERT INTO integration_schema.outbox_events
+       (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
+     VALUES ($1, 'hrm-request', $2, $3, $4, $5::jsonb, $6)`,
+    [event.id, event.correlationId, event.type, event.version, JSON.stringify(event), event.occurredAt],
+  );
+}

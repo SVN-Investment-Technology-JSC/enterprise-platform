@@ -281,6 +281,30 @@ integration('Duyệt trực tiếp nhiều người: một người là đủ / 
     ]);
   });
 
+  it('quản lý trực tiếp + dự phòng, tất cả cùng duyệt: cấp trên của quản lý không duyệt thay suất quản lý trực tiếp', async () => {
+    await setRoute({ requestKind: 'leave', mode: 'DIRECT', directApprover: 'DIRECT_MANAGER', fallbackPositionId: pos.x, directApprovalMode: 'ALL' });
+    const leave = await mk();
+    // Giám đốc khối (cấp trên của Trưởng phòng, có quyền duyệt cấp dưới) không giữ suất nào: bị chặn, đơn chưa có lượt nào.
+    await expect(recordDirectApprovalFor(policy, who(user.d, ['hrm.request.approve']), leave, 'leave')).rejects.toMatchObject({
+      response: { code: 'HRM_NOT_A_DIRECT_APPROVER' },
+    });
+    expect(await q(`SELECT 1 FROM hrm_schema.direct_approval_decisions WHERE request_id=$1`, [leave])).toEqual([]);
+    // Đúng quản lý trực tiếp giữ suất PRIMARY, người giữ chức danh dự phòng giữ suất FALLBACK.
+    expect((await recordDirectApprovalFor(policy, who(user.m, ['hrm.request.approve']), leave, 'leave')).partial?.data.partial).toBe(true);
+    expect((await recordDirectApprovalFor(policy, who(user.x), leave, 'leave')).partial).toBeNull();
+    const rows = await q(`SELECT slot, user_id, override FROM hrm_schema.direct_approval_decisions WHERE request_id=$1 ORDER BY slot`, [leave]);
+    expect(rows).toEqual([
+      { slot: 'FALLBACK', user_id: user.x, override: false },
+      { slot: 'PRIMARY', user_id: user.m, override: false },
+    ]);
+    // Người duyệt phần mình mà đơn còn chờ: có sự kiện xoá thông báo của riêng người đó.
+    const events = await q(
+      `SELECT payload->'payload'->'userIds' AS users FROM integration_schema.outbox_events WHERE event_type='hrm.approval.part-done' AND aggregate_id=$1`,
+      [leave],
+    );
+    expect(events).toEqual([{ users: [user.m] }]);
+  });
+
   it('mặc định một người là đủ: không ghi lượt nào, đi thẳng như cũ', async () => {
     await setRoute({ requestKind: 'leave', mode: 'DIRECT', directApprover: 'POSITION', approverPositionId: pos.h, fallbackPositionId: pos.x });
     const leave = await mk();
