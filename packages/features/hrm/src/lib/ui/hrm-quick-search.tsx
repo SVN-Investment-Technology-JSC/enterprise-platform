@@ -184,7 +184,7 @@ const PAGES: readonly PageItem[] = [
     label: 'Quyết định nhân sự',
     href: '/employees?view=decisions',
     group: 'Trang',
-    keywords: 'Bổ nhiệm, điều chuyển',
+    keywords: 'Bổ nhiệm, điều chuyển, khen thưởng, kỷ luật, tiếp nhận, chấm dứt hợp đồng, nghỉ việc, thôi việc, phụ cấp',
     icon: FilePlus,
     permissions: ['hrm.appointment.read'],
   },

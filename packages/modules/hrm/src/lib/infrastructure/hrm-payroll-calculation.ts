@@ -11,6 +11,8 @@ import { PAYROLL_TIMESHEET_INPUT_NAMES, payrollTimesheetInputs } from '../domain
 import { loadPayrollTimesheetFactsBatch } from './hrm-payroll-timesheet-facts.js';
 import { payrollSettledDeductionStatus } from '../domain/payroll-run-workflow.js';
 import { loadEmployeeAllowanceExtras } from './hrm-employee-allowances.js';
+import { loadDecisionPayrollAmounts, NO_DECISION_AMOUNT } from './hrm-decision-payroll.js';
+import { decisionAmountIssues } from '../domain/personnel-decision.js';
 import {
   calculatePolicyEmployee,
   loadPolicyPayrollContext,
@@ -74,6 +76,9 @@ export const payrollSystemInputs = [
   'MANUAL_DEDUCTIONS',
   'REGISTERED_DEPENDENT_COUNT',
   'TRIP_ALLOWANCE_AMOUNT',
+  // Tiền khen thưởng / kỷ luật của quyết định nhân sự đã áp dụng có ngày hiệu lực trong kỳ (hrm-decision-payroll.ts).
+  'BONUS_AMOUNT',
+  'PENALTY_AMOUNT',
   // GĐ4: số liệu từ bảng công đã khoá (ngày nghỉ theo nhóm tính lương, lần đi muộn/về sớm...); chỉ thêm biến.
   ...PAYROLL_TIMESHEET_INPUT_NAMES,
 ];
@@ -185,6 +190,10 @@ export async function calculatePayroll(
         periodStandardMinutes: periodStandard,
       })
     : null;
+  // Tiền khen thưởng / kỷ luật theo quyết định đã áp dụng (đường chính sách nạp trong policyContext).
+  const decisionAmounts = policyContext
+    ? new Map()
+    : await loadDecisionPayrollAmounts(db, tenant, from, to, employees.rows.map((e) => e.employee_id));
   const employeeErrors: { employee: string; message: string }[] = [];
   for (const employee of employees.rows) {
     const employeeId = employee.employee_id;
@@ -350,6 +359,10 @@ export async function calculatePayroll(
       throw new BadRequestException(
         `Chưa cấu hình mức công tác phí cho hình thức ${missingRate.join(', ')}; cấu hình mức rồi tính lại công và lương.`,
       );
+    const decisionAmount = decisionAmounts.get(employeeId) ?? NO_DECISION_AMOUNT;
+    const decisionIssues = decisionAmountIssues(decisionAmount, components.map((c) => c.formula));
+    if (decisionIssues.length)
+      throw new BadRequestException(`${beneficiary?.full_name ?? employeeId}: ${decisionIssues.join('; ')}.`);
     const hasTripAllowance = rows.rows.some((r) => Number(r.calculation_snapshot?.tripAllowanceAmount || 0) > 0);
     if (hasTripAllowance && !components.some((c) => String(c.formula ?? '').includes('TRIP_ALLOWANCE_AMOUNT')))
       throw new BadRequestException(
@@ -390,6 +403,8 @@ export async function calculatePayroll(
         manual.rows
           .filter((r) => deductions.includes(r.item_type))
           .reduce((n, r) => n + Number(r.amount), 0) + leaveRecoveryDue,
+      BONUS_AMOUNT: decisionAmount.bonus,
+      PENALTY_AMOUNT: decisionAmount.penalty,
       ...payrollTimesheetInputs(timesheetFacts.get(employeeId)!.totals),
     };
     let calculated: ReturnType<typeof evaluatePayroll>;

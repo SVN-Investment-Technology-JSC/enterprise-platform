@@ -75,6 +75,9 @@ export const PAY_POLICY_RESERVED_NAMES: readonly string[] = [
   'MANUAL_DEDUCTIONS',
   'REGISTERED_DEPENDENT_COUNT',
   'TRIP_ALLOWANCE_AMOUNT',
+  // Tiền khen thưởng / kỷ luật của quyết định nhân sự đã áp dụng trong kỳ
+  'BONUS_AMOUNT',
+  'PENALTY_AMOUNT',
   // Khoản tự động
   'TRIP_ALLOWANCE',
   'ADVANCE_DEDUCTION',
