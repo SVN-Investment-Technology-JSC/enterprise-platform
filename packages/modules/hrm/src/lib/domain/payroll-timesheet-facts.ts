@@ -34,6 +34,12 @@ export const PAYROLL_TIMESHEET_INPUTS = {
   UNPAID_DAYS_TOTAL: 'Tổng ngày không lương = UNPAID_LEAVE_DAYS + ABSENT_UNAUTHORIZED_DAYS (không cộng thêm hai biến này nữa)',
   LATE_EARLY_TIMES: 'Tổng số lần đi muộn và về sớm (LATE_TIMES + EARLY_TIMES)',
   LATE_EARLY_EXCESS_TIMES: 'Số lần đi muộn và về sớm vượt hạn mức mỗi kỳ (0 khi không giới hạn)',
+  // Tăng ca tách theo loại ngày (như 1Office): ngày lễ = ngày Bảng công xếp HOLIDAY; ngày nghỉ = ngày không có ca (OFF, chưa
+  // có lịch); còn lại là ngày thường. Phút THỰC TẾ (chưa nhân hệ số) để chính sách nhân hệ số theo loại ngày.
+  OT_WEEKDAY_MINUTES: 'Phút tăng ca ngày thường (chưa nhân hệ số)',
+  OT_RESTDAY_MINUTES: 'Phút tăng ca ngày nghỉ tuần (chưa nhân hệ số)',
+  OT_HOLIDAY_MINUTES: 'Phút tăng ca ngày lễ (chưa nhân hệ số)',
+  MEAL_DAYS: 'Số ngày được tính cơm ca: ngày có ca và có đi làm (không tính ngày nghỉ phép, công tác, ngày nghỉ, lễ); nửa ngày tính 0,5',
 } as const;
 export type PayrollTimesheetInput = keyof typeof PAYROLL_TIMESHEET_INPUTS;
 export const PAYROLL_TIMESHEET_INPUT_NAMES = Object.keys(PAYROLL_TIMESHEET_INPUTS) as PayrollTimesheetInput[];
@@ -108,6 +114,22 @@ export type PayrollTimesheetTotals = Record<PayrollTimesheetInput, number> & {
 };
 
 const LEAVE_STATUSES: readonly HrmBoardDayStatus[] = ['ANNUAL_LEAVE', 'PAID_LEAVE', 'UNPAID_LEAVE'];
+/** Ngày nghỉ tuần: không có ca (tăng ca ngày này tính hệ số ngày nghỉ). */
+const REST_STATUSES: readonly HrmBoardDayStatus[] = ['OFF', 'NO_SCHEDULE'];
+/** Ngày có ca và có đi làm (được tính cơm ca); ngày nghỉ phép nửa ngày vẫn có trạng thái đi làm nếu có chấm công. */
+const WORK_STATUSES: readonly HrmBoardDayStatus[] = ['PRESENT', 'LATE', 'EARLY_LEAVE', 'LATE_EARLY', 'ABNORMAL'];
+
+/** Loại ngày của phút tăng ca: lễ, nghỉ tuần (không có ca) hoặc ngày thường. */
+export function otDayKind(status: HrmBoardDayStatus): 'HOLIDAY' | 'REST' | 'WEEKDAY' {
+  if (status === 'HOLIDAY') return 'HOLIDAY';
+  return REST_STATUSES.includes(status) ? 'REST' : 'WEEKDAY';
+}
+
+/** Phần ngày được tính cơm ca: 1 trừ số ngày nghỉ có đơn của ngày; 0 khi không có ca, không đi làm hoặc không phải ngày làm. */
+export function mealDayFraction(day: PayrollTimesheetDay): number {
+  if (!WORK_STATUSES.includes(day.status) || !(Number(day.scheduledMinutes) > 0) || !(Number(day.workedMinutes) > 0)) return 0;
+  return Math.max(0, 1 - day.leaves.reduce((n, l) => n + Math.max(0, Number(l.days || 0)), 0));
+}
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
@@ -142,6 +164,10 @@ export function summarizePayrollTimesheet(
     UNPAID_DAYS_TOTAL: 0,
     LATE_EARLY_TIMES: 0,
     LATE_EARLY_EXCESS_TIMES: 0,
+    OT_WEEKDAY_MINUTES: 0,
+    OT_RESTDAY_MINUTES: 0,
+    OT_HOLIDAY_MINUTES: 0,
+    MEAL_DAYS: 0,
     compOffLeaveDays: 0,
     abnormalZeroDays: 0,
   };
@@ -174,6 +200,14 @@ export function summarizePayrollTimesheet(
       if (day.scheduledMinutes > 0 && !(day.paidMinutes > 0)) t.abnormalZeroDays++;
     }
     if (day.status === 'TRIP') t.TRIP_DAYS++;
+    const ot = Math.max(0, Number(day.otMinutes || 0));
+    if (ot > 0) {
+      const kind = otDayKind(day.status);
+      if (kind === 'HOLIDAY') t.OT_HOLIDAY_MINUTES += ot;
+      else if (kind === 'REST') t.OT_RESTDAY_MINUTES += ot;
+      else t.OT_WEEKDAY_MINUTES += ot;
+    }
+    t.MEAL_DAYS += mealDayFraction(day);
     if (day.status === 'HOLIDAY') t.HOLIDAY_PAID_MINUTES += Math.max(0, Number(day.paidMinutes || 0));
     if (day.status !== 'OFF' && day.status !== 'HOLIDAY' && day.leaves.length) {
       const leavePaid = day.leaves.reduce((n, l) => n + Math.max(0, Number(l.paidMinutes || 0)), 0);

@@ -27,6 +27,7 @@ import {
 import { resolveEmployeePaySegments, type PayLineSource } from '../domain/pay-policy.js';
 import { buildPolicyPaySegments, type PolicySegmentsResult, type SalaryProfileFact } from '../domain/payroll-policy-segments.js';
 import { payrollTimesheetInputs, summarizePayrollTimesheet } from '../domain/payroll-timesheet-facts.js';
+import { tieredPenalty } from '../domain/attendance-penalty-tiers.js';
 import { evaluatePayroll } from '../domain/payroll-formula.js';
 import { payrollSettledDeductionStatus } from '../domain/payroll-run-workflow.js';
 import {
@@ -373,6 +374,9 @@ export async function calculatePolicyEmployee(
   const manualDeductions =
     manual.rows.filter((r) => DEDUCTION_TYPES.includes(r.item_type)).reduce((n, r) => n + Number(r.amount), 0) + leaveRecoveryDue;
   const variableValues = Object.fromEntries(prepared.variables.map((v) => [v.name, v.value ?? 0]));
+  // Khoản trừ theo bậc số lần (đi muộn theo khung phút, quên chấm công): tính từ thứ tự các ngày đã khoá.
+  const penalties = compiled.computedInputs.map((c) => ({ ...c, result: tieredPenalty(days, c.params) }));
+  const penaltyInputs = Object.fromEntries(penalties.map((p) => [p.name, p.result.amount]));
   // Biến hệ thống tính giống công thức cũ (cùng tên, cùng nghĩa), cộng biến công GĐ4, tham số dòng, số liệu đoạn, số nhập tháng.
   const input: Record<string, number> = {
     REGISTERED_DEPENDENT_COUNT: dependents.rowCount || 0,
@@ -396,6 +400,7 @@ export async function calculatePolicyEmployee(
     MANUAL_DEDUCTIONS: manualDeductions,
     ...payrollTimesheetInputs(totals),
     ...compiled.paramInputs,
+    ...penaltyInputs,
     ...buildSegmentInputs(segments.segments.map((s) => s.facts)),
     ...variableValues,
   };
@@ -505,6 +510,8 @@ export async function calculatePolicyEmployee(
       excluded: s.excluded.map((line) => ({ payItemId: line.payItemId, source: line.source })),
     })),
     variableInputs: prepared.variables,
+    // Từng lần bị trừ của khoản trừ theo bậc (ngày, số phút muộn, lần thứ mấy, số tiền) để giải thích trên phiếu lương.
+    penalties: penalties.map((p) => ({ payItemId: p.payItemId, payItemName: p.payItemName, amount: p.result.amount, events: p.result.events })),
     timesheet: { totals, days: days.length },
   };
   await db.query(
