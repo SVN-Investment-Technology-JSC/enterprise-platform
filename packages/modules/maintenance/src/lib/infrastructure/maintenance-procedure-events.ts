@@ -162,8 +162,8 @@ async function stepChanged(
     `UPDATE maintenance_schema.occurrences
         SET procedure_step_name = COALESCE($2::varchar, procedure_step_name),
             procedure_assignee_label = $3::varchar,
-            procedure_status = $4,
-            procedure_rejection_reason = CASE WHEN $4 = 'running' THEN NULL ELSE procedure_rejection_reason END,
+            procedure_status = $4::varchar,
+            procedure_rejection_reason = CASE WHEN $4::varchar = 'running' THEN NULL ELSE procedure_rejection_reason END,
             procedure_last_sequence = GREATEST(procedure_last_sequence, $5::bigint),
             procedure_updated_at = now()
       WHERE id = $1`,
