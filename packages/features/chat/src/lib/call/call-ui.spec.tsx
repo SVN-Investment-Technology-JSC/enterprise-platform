@@ -272,6 +272,39 @@ describe('CallWindow', () => {
     expect(['toggleMic', 'toggleCamera', 'toggleScreen', 'hangup'].map((name) => c[name]!.mock.calls.length)).toEqual([1, 1, 1, 1]);
   });
 
+  it('nút Toàn màn hình: có khi trình duyệt hỗ trợ, bấm thì vào toàn màn hình, đang toàn màn hình thì thành Thoát; không hỗ trợ thì ẩn', async () => {
+    const c = controller();
+    const { unmount } = render(<CallWindow snapshot={snapshot()} controller={c} />);
+    expect(screen.queryByRole('button', { name: 'Toàn màn hình' })).toBeNull();
+    unmount();
+
+    let element: Element | null = null;
+    const request = jest.fn(async () => {
+      element = document.documentElement;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    const exit = jest.fn(async () => {
+      element = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, get: () => true });
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => element });
+    Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit });
+    Object.defineProperty(document.documentElement, 'requestFullscreen', { configurable: true, value: request });
+    try {
+      render(<CallWindow snapshot={snapshot()} controller={c} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Toàn màn hình' }));
+      expect(request).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Thoát toàn màn hình' })).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'Thoát toàn màn hình' }));
+      expect(exit).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Toàn màn hình' })).toBeTruthy());
+    } finally {
+      for (const key of ['fullscreenEnabled', 'fullscreenElement', 'exitFullscreen']) delete (document as unknown as Record<string, unknown>)[key];
+      delete (document.documentElement as unknown as Record<string, unknown>)['requestFullscreen'];
+    }
+  });
+
   it('nút Ghi âm: bấm là ghi; đang ghi thì thành Dừng ghi kèm đồng hồ (cả ở thanh thu nhỏ); không hỗ trợ / chờ lưu thì tắt', () => {
     const c = controller();
     const { rerender } = render(<CallWindow snapshot={snapshot()} controller={c} />);

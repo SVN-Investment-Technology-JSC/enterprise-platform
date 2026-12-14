@@ -1906,6 +1906,7 @@ pub fn run() {
                 UserEvent::MeetingUi(command) => state.on_meeting_ui(command),
                 UserEvent::WorkUi(serial, command) => state.on_work_ui(serial, command),
                 UserEvent::MeetingBusy { token, busy } => state.on_meeting_busy(token, busy),
+                UserEvent::MeetingFullscreen(on) => state.on_meeting_fullscreen(on),
                 UserEvent::OpenMeeting(code) => state.open_meeting(target, &code),
                 UserEvent::Forwarded(forwarded) => match forwarded {
                     StartupAction::Link { code } => state.core.send(Command::LinkWithCode { code: Secret::new(code), quiet: false }),
