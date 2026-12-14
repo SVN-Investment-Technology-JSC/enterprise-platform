@@ -1177,7 +1177,7 @@ fn so_chua_doc_chat_lay_tu_trang_huy_hieu_cong_ca_ba() {
     server.notice("n-1", "notification", false);
     chat_notice(&server, "c-1", "chat", "/dashboard#chat/c-9");
     wait_until("có hai mục", 5, || harness.core().unread_total() == 2);
-    // Trang chat chưa báo: đếm theo thông báo chat trên máy.
+    // Trang chat chưa báo: số trang chat báo lần trước (chưa từng: 0) cộng tin chat MỚI tới trong lần chạy này; không đếm kho cục bộ.
     let snapshot = harness.core().snapshot();
     assert_eq!((snapshot.chat_unread.internal, snapshot.chat_unread.work, snapshot.badge_total), (1, 0, 2));
     harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 4, work: 2 }));
@@ -1867,4 +1867,31 @@ fn khoi_dong_dong_bo_da_doc_tu_web_go_muc_server_khong_con_va_bao_len_muc_da_doc
     });
     assert!(server.state.lock().unwrap().state_calls >= 1);
     wait_until("báo mục đã đọc ở máy", 5, || server.state.lock().unwrap().read_posts.iter().any(|b| b["ids"] == json!(["c0"])));
+}
+
+#[test]
+fn mo_app_chua_tai_xong_chat_khong_dem_lai_kho_cu_thanh_99_ma_dung_so_chat_bao_lan_truoc() {
+    // Kho cục bộ có 150 tin chat chưa đọc (đã đọc ở web/điện thoại nhưng không tới trợ lý); lần trước trang chat báo 3 chưa đọc.
+    let server = Server::start(|_| {});
+    let dir = std::env::temp_dir().join(format!("erp-assistant-e2e-badge-{}-{}", std::process::id(), erp_assistant::clock::now_millis()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = erp_assistant::store::NoticeStore::new();
+    for i in 0..150 {
+        store.insert(serde_json::from_value(notice_seq(i, "chat")).unwrap(), 1);
+    }
+    store.set_cursor("c149");
+    store.save(&dir.join("notices.json")).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"chatUnreadLast":[3,1]}"#).unwrap();
+    let harness = Harness::start(&server, dir, Some(TOKEN));
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    std::thread::sleep(Duration::from_millis(600));
+    let snapshot = harness.core().snapshot();
+    assert_eq!((snapshot.chat_unread.internal, snapshot.chat_unread.work, snapshot.chat_unread.live), (3, 1, false), "số lần trước, không phải 150");
+    assert_eq!(snapshot.badge_total, 4);
+    // Có tin chat mới tới trước khi trang chat báo: cộng thêm 1.
+    server.notice("m-new", "chat", true);
+    wait_until("cộng tin mới", 5, || harness.core().snapshot().badge_total == 5);
+    // Trang chat báo số thật: thay hẳn.
+    harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 0, work: 0 }));
+    wait_until("số thật", 3, || harness.core().snapshot().badge_total == 0);
 }

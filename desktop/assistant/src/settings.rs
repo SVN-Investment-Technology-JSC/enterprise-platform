@@ -66,6 +66,11 @@ pub struct Settings {
     pub nav_hidden: Vec<String>,
     /// Bề rộng thanh điều hướng trái (logic) người dùng kéo; trống = mặc định (`panel::RAIL_LOGICAL`). Đọc qua `panel::clamp_rail`.
     pub rail_width: Option<f64>,
+    /// Số chưa đọc (chat nội bộ, chat công việc) do TRANG CHAT báo lần gần nhất. Dùng làm số trên biểu tượng cho tới khi trang chat của lần
+    /// chạy này báo số mới: mở app mà trang chat chưa tải xong thì không đếm lại các mục chat trong kho cục bộ (kho giữ tới 14 ngày thông
+    /// báo, phần đã đọc ở web/điện thoại không tới trợ lý nên đếm lại sẽ ra "99+" rồi tụt về số thật khi chat tải xong).
+    #[serde(default)]
+    pub chat_unread_last: Option<(u32, u32)>,
     /// Bố cục chia khung của vùng hiển thị (`crate::split`): các khung và tỉ lệ; trống = không chia. Đọc lại qua `Split::sanitize`.
     #[serde(default)]
     pub split: crate::split::Split,
@@ -125,6 +130,7 @@ impl Default for Settings {
             nav_order: Vec::new(),
             nav_hidden: Vec::new(),
             rail_width: None,
+            chat_unread_last: None,
             split: crate::split::Split::default(),
             rail_icon_level: None,
             rail_font_level: None,
