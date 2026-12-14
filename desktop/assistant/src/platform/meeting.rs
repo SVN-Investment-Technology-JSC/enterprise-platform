@@ -11,7 +11,7 @@ use erp_assistant::winctl::{mode_change, zoom_action, ModeChange, WindowMode, Zo
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::{Window, WindowBuilder, WindowId};
+use tao::window::{Fullscreen, Window, WindowBuilder, WindowId};
 use windows::Win32::Foundation::HWND;
 use wry::{WebContext, WebView};
 
@@ -31,6 +31,8 @@ pub struct MeetingWindow {
     pub needs_reload: bool,
     pinned: std::cell::Cell<bool>,
     seen_mode: std::cell::Cell<WindowMode>,
+    /// Trang họp đang toàn màn hình: cửa sổ phủ kín màn hình, ẩn thanh tiêu đề.
+    fullscreen: std::cell::Cell<bool>,
     base: String,
 }
 
@@ -69,6 +71,7 @@ impl MeetingWindow {
             needs_reload: false,
             pinned: std::cell::Cell::new(false),
             seen_mode: std::cell::Cell::new(WindowMode::Normal),
+            fullscreen: std::cell::Cell::new(false),
             base: base.to_owned(),
         })
     }
@@ -107,9 +110,28 @@ impl MeetingWindow {
         if self.window.is_minimized() {
             return;
         }
+        if self.fullscreen.get() {
+            let size = self.window.inner_size();
+            let _ = self.chrome.set_visible(false);
+            let _ = self.content.set_bounds(webview::bounds(Rect::new(0, 0, size.width.max(1) as i32, size.height.max(1) as i32)));
+            return;
+        }
         let (chrome, body) = regions(&self.window);
+        let _ = self.chrome.set_visible(true);
         let _ = self.chrome.set_bounds(webview::bounds(chrome));
         let _ = self.content.set_bounds(webview::bounds(body));
+    }
+
+    /// Trang họp vào/thoát toàn màn hình: phủ kín màn hình đang chứa cửa sổ (không viền, ẩn thanh tiêu đề) hoặc về cỡ cũ.
+    pub fn set_fullscreen(&self, on: bool) {
+        if self.fullscreen.replace(on) == on {
+            return;
+        }
+        self.window.set_fullscreen(on.then(|| Fullscreen::Borderless(None)));
+        self.relayout();
+        if on {
+            self.window.set_focus();
+        }
     }
 
     /// Hiện và đưa lên trước (bỏ thu nhỏ, lấy focus).

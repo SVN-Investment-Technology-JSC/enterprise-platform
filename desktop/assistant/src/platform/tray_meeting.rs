@@ -132,6 +132,13 @@ impl App {
         }
     }
 
+    /// Trang họp vào/thoát toàn màn hình.
+    pub(super) fn on_meeting_fullscreen(&mut self, on: bool) {
+        if let Some(window) = self.meeting.as_ref() {
+            window.set_fullscreen(on);
+        }
+    }
+
     /// Trang họp trả lời "đang họp không?".
     pub(super) fn on_meeting_busy(&mut self, token: u64, busy: meeting::Busy) {
         if let Some(outcome) = self.meeting_probe.answer(token, busy) {

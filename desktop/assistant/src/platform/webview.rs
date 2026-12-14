@@ -25,7 +25,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_ERROR_STATUS,
 };
 use webview2_com::{
-    take_pwstr, NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
+    take_pwstr, ContainsFullScreenElementChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
     WebResourceResponseReceivedEventHandler,
 };
 use windows::core::Interface;
@@ -251,6 +251,9 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         })
         .build_as_child(window)
         .map_err(|error| format!("không tạo được WebView của trang từ xa: {error}"))?;
+    if kind == Remote::Meeting {
+        attach_fullscreen(&webview, proxy.clone());
+    }
     attach_bridge(&webview, base, kind, proxy);
     attach_permissions(&webview, base);
     attach_diagnostics(&webview, kind);
@@ -400,6 +403,23 @@ fn attach_permissions(webview: &WebView, base: &str) {
     let mut token = 0i64;
     if let Err(error) = unsafe { core.add_PermissionRequested(&handler, &mut token) } {
         log::warn(&format!("không gắn được xử lý quyền thiết bị: {error}"));
+    }
+}
+
+/// Trang họp bấm "Toàn màn hình" (Fullscreen API): WebView2 tự phóng phần tử ra kín KHUNG, còn cửa sổ thì app phải tự phủ kín màn hình.
+/// Báo về vòng sự kiện để cửa sổ họp vào/thoát chế độ toàn màn hình (Esc trong trang cũng đi qua đây).
+fn attach_fullscreen(webview: &WebView, proxy: EventLoopProxy<UserEvent>) {
+    let core: ICoreWebView2 = webview.webview();
+    let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+        let Some(sender) = sender else { return Ok(()) };
+        let mut full = windows::core::BOOL::default();
+        unsafe { sender.ContainsFullScreenElement(&mut full)? };
+        let _ = proxy.send_event(UserEvent::MeetingFullscreen(full.as_bool()));
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(error) = unsafe { core.add_ContainsFullScreenElementChanged(&handler, &mut token) } {
+        log::warn(&format!("không gắn được xử lý toàn màn hình của trang họp: {error}"));
     }
 }
 
