@@ -10,7 +10,7 @@ import { PostgresInventoryStore } from './infrastructure/postgres-inventory-stor
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { PostgresTraceabilityStore } from './infrastructure/postgres-traceability.store.js';
 import { InventoryController } from './presentation/inventory.controller.js';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, purchaseSource } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, seedReceive } from './inventory-test-support.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
 
@@ -158,7 +158,7 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
 
   it('vật tư thường: lắp, tháo giữ request, response cũ; vẫn kiểm phần đã giữ', async () => {
     const cap = await material('LAP-CAP');
-    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: warehouse, materialCode: cap, quantity: 10, unitCost: 100 });
+    await seedReceive(app, admin, { warehouseCode: warehouse, materialCode: cap, quantity: 10, unitCost: 100 });
 
     const installed = await app.installItem(admin, cap, { warehouseCode: warehouse, quantity: 3 });
     expect(installed).toMatchObject({ type: 'EXPORT', quantity: -3, unitCost: 100, referenceType: 'asset' });
@@ -189,10 +189,10 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
 
   it('giá vốn: lắp theo bình quân hiện tại, tháo về đúng giá lúc lắp', async () => {
     const day = await material('LAP-DAY');
-    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: warehouse, materialCode: day, quantity: 2, unitCost: 100 });
+    await seedReceive(app, admin, { warehouseCode: warehouse, materialCode: day, quantity: 2, unitCost: 100 });
     const installed = await app.installItem(admin, day, { warehouseCode: warehouse, quantity: 1 });
     expect(installed.unitCost).toBe(100);
-    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: warehouse, materialCode: day, quantity: 1, unitCost: 200 });
+    await seedReceive(app, admin, { warehouseCode: warehouse, materialCode: day, quantity: 1, unitCost: 200 });
     expect(await stock(day)).toMatchObject({ quantity: 2, avgCost: 150 });
 
     const unit = await unitOf(installed.referenceId);
@@ -204,7 +204,7 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
 
   it('lắp trước đây chưa ghi giá: tháo theo bình quân hiện tại, bình quân không đổi', async () => {
     const ong = await material('LAP-ONG');
-    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: warehouse, materialCode: ong, quantity: 4, unitCost: 50 });
+    await seedReceive(app, admin, { warehouseCode: warehouse, materialCode: ong, quantity: 4, unitCost: 50 });
     // Lắp theo đường cũ của bản trước: bút toán ghi thẳng sổ cái, giá 0, không chứng từ.
     const unit = await store.item.createInstalledUnit(tenantId, ong);
     if (unit === 'not_found') throw new Error('missing unit');
@@ -224,8 +224,7 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
 
   it('vật tư theo serial: lắp bắt buộc serial, serial Đã xuất; tháo đúng serial về Trong kho, có lịch sử', async () => {
     const may = await material('LAP-MAY', true);
-    await app.receiveStock(admin, { ...purchaseSource(),
-      warehouseCode: warehouse,
+    await seedReceive(app, admin, { warehouseCode: warehouse,
       materialCode: may,
       quantity: 2,
       unitCost: 1000,
@@ -292,9 +291,8 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
 
   it('đường lắp cũ không gửi serial: tự chọn serial Trong kho, Đạt theo thứ tự nhập rồi số serial; tháo, thanh lý tự lấy serial đã lắp', async () => {
     const den = await material('LAP-DEN', true);
-    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: warehouse, materialCode: den, quantity: 1, unitCost: 10, serials: ['AP-0'] });
-    await app.receiveStock(admin, { ...purchaseSource(),
-      warehouseCode: warehouse,
+    await seedReceive(app, admin, { warehouseCode: warehouse, materialCode: den, quantity: 1, unitCost: 10, serials: ['AP-0'] });
+    await seedReceive(app, admin, { warehouseCode: warehouse,
       materialCode: den,
       quantity: 3,
       unitCost: 10,
@@ -370,7 +368,7 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
 
   it('thanh lý một đơn vị đã lắp: nhập về theo giá lúc lắp', async () => {
     const bom = await material('LAP-BOM');
-    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: warehouse, materialCode: bom, quantity: 1, unitCost: 300 });
+    await seedReceive(app, admin, { warehouseCode: warehouse, materialCode: bom, quantity: 1, unitCost: 300 });
     const installed = await app.installItem(admin, bom, { warehouseCode: warehouse, quantity: 1 });
     const unit = await unitOf(installed.referenceId);
 
@@ -382,15 +380,13 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
 
   it('vật tư theo lô: lắp tự chọn lô FEFO, tháo trả về đúng lô; chỉ định lô thì lấy đúng lô', async () => {
     const keo = await material('LAP-KEO');
-    await app.receiveStock(admin, { ...purchaseSource(),
-      warehouseCode: warehouse,
+    await seedReceive(app, admin, { warehouseCode: warehouse,
       materialCode: keo,
       quantity: 5,
       unitCost: 10,
       lot: { lotNo: 'L-XA', expiresOn: shiftDays(60) },
     });
-    await app.receiveStock(admin, { ...purchaseSource(),
-      warehouseCode: warehouse,
+    await seedReceive(app, admin, { warehouseCode: warehouse,
       materialCode: keo,
       quantity: 5,
       unitCost: 10,

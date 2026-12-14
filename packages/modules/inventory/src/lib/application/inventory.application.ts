@@ -459,7 +459,7 @@ export class InventoryApplication {
         note: input.note?.trim() || actionNote,
         createdBy: actor.userId,
         lines,
-      }, { autoPickSerials: true });
+      }, { autoPickSerials: true, origin: 'asset_install' });
       // Hai lần gọi cùng khoá chạy song song: bên thua nhận chứng từ của bên thắng,
       // đơn vị lắp của mình không có bút toán nào nên dọn đi.
       if (idempotency && posted.document.sourceId !== unit.unitId) {
@@ -1346,6 +1346,14 @@ export class InventoryApplication {
     const policy = await (loadPolicy ?? memoizedSupplierPolicy(this.store.settings, actor.tenantId))();
     if (current && policy.sameSupplier(raw, current)) return raw?.trim();
     return policy.resolve(raw);
+  }
+
+  /** Nhà cung cấp của phiếu nhập (nhập mua theo hồ sơ Quy trình): chuẩn hoá và kiểm tên theo danh mục nhà cung cấp. */
+  async supplierCounterparty(
+    actor: InventoryActor,
+    input: { name: string; address?: string; documentNumber?: string },
+  ): Promise<MovementCounterparty | undefined> {
+    return this.normalizeCounterpartyChecked(actor, { type: 'SUPPLIER', ...input });
   }
 
   /** Như `normalizeCounterparty`, và với loại nhà cung cấp thì kiểm tên theo danh mục. */

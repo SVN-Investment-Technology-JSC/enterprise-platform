@@ -74,13 +74,14 @@ describe('máy trạng thái chứng từ kho (TC-SM-11)', () => {
     }
   });
 
-  it('nhập mua, xuất dự án không nguồn cũng phải duyệt; có nguồn thì ghi sổ thẳng (ISS-BE-006)', () => {
+  it('nhập mua, xuất dự án luôn phải duyệt, kể cả khi client gửi mã chứng từ nguồn (ISS-BE-006)', () => {
     for (const docType of ['RECEIPT_PURCHASE', 'ISSUE_PROJECT'] as StockDocumentType[]) {
       expect(documentRequiresApproval({ docType })).toBe(true);
       expect(documentRequiresApproval({ docType, sourceId: '  ' })).toBe(true);
-      expect(documentRequiresApproval({ docType, sourceId: 'src-1' })).toBe(false);
+      // Trước đây một UUID bất kỳ ở ô nguồn là bỏ qua được người duyệt.
+      expect(documentRequiresApproval({ docType, sourceId: '8d0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e11' })).toBe(true);
       expect(canTransition(docType, 'DRAFT', 'POSTED')).toBe(false);
-      expect(canTransition(docType, 'DRAFT', 'POSTED', 'src-1')).toBe(true);
+      expect(canTransition(docType, 'DRAFT', 'POSTED', 'src-1')).toBe(false);
       expect(() => assertTransition({ docType, status: 'DRAFT' }, 'POSTED')).toThrow(
         expect.objectContaining({ statusCode: 409, message: 'Chứng từ này cần được duyệt trước khi ghi sổ.' }),
       );
@@ -183,9 +184,8 @@ describe('mọi đường ghi sổ đều kiểm duyệt (ISS-BE-006)', () => {
     '%s, có nguồn = %s: chưa duyệt thì chặn đúng loại cần duyệt; Đã duyệt thì luôn ghi được',
     (docType, sourced) => {
       const sourceId = sourced ? 'src-1' : undefined;
-      const needsApproval =
-        ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT'].includes(docType) ||
-        (!sourced && ['RECEIPT_PURCHASE', 'ISSUE_PROJECT'].includes(docType));
+      // Có nguồn hay không đều như nhau: nguồn chỉ để tham chiếu.
+      const needsApproval = ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT', 'RECEIPT_PURCHASE', 'ISSUE_PROJECT'].includes(docType);
       expect(blocked(doc({ docType, sourceId }))).toBe(needsApproval);
       expect(blocked(doc({ docType, sourceId, status: 'APPROVED' }))).toBe(false);
     },
@@ -231,6 +231,14 @@ describe('mọi đường ghi sổ đều kiểm duyệt (ISS-BE-006)', () => {
     expect(blocked(doc({ ...requisition, sourceId: undefined }), 'procedure_requisition')).toBe(true);
     expect(blocked(doc({ ...requisition, docType: 'ISSUE_OTHER' }), 'procedure_requisition')).toBe(true);
     expect(blocked(doc({ docType: 'ISSUE_OTHER', sourceType: 'asset', sourceId: 'a' }), 'procedure_requisition')).toBe(true);
+    // Nhập mua theo hồ sơ mua của Quy trình: chỉ phiếu nhập mua có nguồn hồ sơ mua.
+    const purchase = { docType: 'RECEIPT_PURCHASE', sourceType: 'procedure_purchase', sourceId: 'p-1' } as const;
+    expect(blocked(doc(purchase), 'procedure_purchase')).toBe(false);
+    expect(blocked(doc(purchase))).toBe(true);
+    expect(blocked(doc({ ...purchase, sourceId: undefined }), 'procedure_purchase')).toBe(true);
+    expect(blocked(doc({ ...purchase, sourceType: 'purchase_order' }), 'procedure_purchase')).toBe(true);
+    expect(blocked(doc({ ...purchase, docType: 'RECEIPT_OTHER' }), 'procedure_purchase')).toBe(true);
+    expect(blocked(doc(requisition), 'procedure_purchase')).toBe(true);
     // Nguồn lạ (chuỗi do client gửi) không miễn được gì.
     expect(blocked(doc({}), 'client' as never)).toBe(true);
   });

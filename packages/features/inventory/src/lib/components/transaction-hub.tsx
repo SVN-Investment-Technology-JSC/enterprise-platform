@@ -14,6 +14,7 @@ import { ChevronDown, ChevronUp, Eye, FileSpreadsheet } from 'lucide-react';
 import { MovementForm, type MovementInput } from './movement-form';
 import { BatchRequisitionModal } from './batch-requisition-modal';
 import { MaterialRequisitionsCard } from './material-requisitions-card';
+import { PurchaseReceiptsPanel } from './purchase-receipts-panel';
 import { StocktakeHub } from './stocktake-hub';
 import { MovementDetailDrawer } from './movement-detail-drawer';
 import { loadProcedureRequisitions, loadProcedureOptions } from '../inventory-api';
@@ -366,6 +367,15 @@ export function TransactionHub({
             </div>
           ) : null}
         </div>
+      ) : null}
+
+      {activeSubTab === 'ledger' ? (
+        <PurchaseReceiptsPanel
+          workspace={workspace}
+          canWrite={canWriteTransactions}
+          onNotice={onNotice}
+          onReceived={onReload}
+        />
       ) : null}
 
       {activeSubTab === 'stocktake' ? (

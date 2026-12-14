@@ -152,7 +152,7 @@ function ApproverPickers({
 
 function describe(policy: InventoryDocumentApprovalSettings): string {
   const parts = [`Mặc định: ${MODE_LABEL[policy.mode]}`];
-  if (policy.allowSelfApproval) parts.push('cho tự duyệt');
+  if (policy.allowSelfApproval) parts.push('cho tự duyệt kiểm kê');
   for (const group of INVENTORY_APPROVAL_GROUPS) {
     const mode = policy.overrides?.[group];
     if (mode) parts.push(`${INVENTORY_APPROVAL_GROUP_LABEL[group]}: ${MODE_LABEL[mode]}`);
@@ -429,7 +429,7 @@ export function ApprovalPolicySection({
         <header className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="m-0 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800">
             <ShieldAlert size={16} className="text-amber-600" aria-hidden />
-            Chính sách tự duyệt chứng từ
+            Tự duyệt đợt kiểm kê
           </h3>
           <span
             className={
@@ -442,11 +442,12 @@ export function ApprovalPolicySection({
           </span>
         </header>
         <p className="m-0 text-sm leading-normal text-slate-500">
-          Mặc định người lập không được tự duyệt chứng từ của chính mình. Chỉ bật ngoại lệ khi tổ chức không có người duyệt
-          thay thế.
+          Phiếu nhập, xuất, chuyển, điều chỉnh: người lập luôn được tự duyệt, tự đảo; mỗi lần tự duyệt được ghi rõ trong lịch sử
+          xử lý của phiếu. Cài đặt dưới đây chỉ áp cho đợt kiểm kê: mặc định người lập hoặc người gửi duyệt đợt kiểm kê không
+          tự duyệt được.
         </p>
         <div className="flex max-w-md flex-col gap-[0.4rem]">
-          <Label>Tự duyệt chứng từ của chính mình</Label>
+          <Label>Tự duyệt đợt kiểm kê của chính mình</Label>
           <SearchableSelect
             options={SELF_OPTIONS}
             value={self ? 'yes' : 'no'}
@@ -457,7 +458,7 @@ export function ApprovalPolicySection({
         </div>
         {self ? (
           <Note tone="amber">
-            Rủi ro kiểm soát nội bộ: người lập có thể tự duyệt phiếu của mình, mất nguyên tắc phân tách nhiệm vụ.
+            Rủi ro kiểm soát nội bộ: người lập có thể tự duyệt đợt kiểm kê của mình, mất nguyên tắc phân tách nhiệm vụ.
           </Note>
         ) : null}
         <SaveBar
@@ -467,7 +468,7 @@ export function ApprovalPolicySection({
           risky={self}
           confirmTitle={self ? 'Bật ngoại lệ tự duyệt?' : 'Tắt ngoại lệ tự duyệt?'}
           confirmDescription={
-            self ? 'Từ lúc này người lập có thể tự duyệt phiếu của mình.' : 'Từ lúc này người lập không tự duyệt được phiếu của mình.'
+            self ? 'Từ lúc này người lập có thể tự duyệt đợt kiểm kê của mình.' : 'Từ lúc này người lập không tự duyệt được đợt kiểm kê của mình.'
           }
           buttonLabel={self ? 'Bật cho phép tự duyệt' : 'Tắt cho phép tự duyệt'}
           build={() => ({ ...saved, allowSelfApproval: self })}

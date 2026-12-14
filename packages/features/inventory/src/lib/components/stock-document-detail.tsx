@@ -1,11 +1,13 @@
 'use client';
 
-import type {
-  StockDocument,
-  StockDocumentLine,
+import {
+  STOCK_DOCUMENT_EVENT_LABELS,
+  type StockDocument,
+  type StockDocumentEvent,
+  type StockDocumentLine,
 } from '@enterprise-platform/contracts-inventory';
 import { Popconfirm, formatDate, toast } from '@enterprise-platform/shared-ui';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../ui/button';
 import { DataTable, type DataColumn } from '../ui/data-table';
 import { DialogCloseButton } from '../ui/dialog';
@@ -20,6 +22,7 @@ import {
 import {
   approveStockDocument,
   cancelStockDocument,
+  loadStockDocument,
   postStockDocument,
   rejectStockDocument,
   reverseStockDocument,
@@ -268,6 +271,19 @@ export function StockDocumentDetail({
 }) {
   const userName = useUserLabel();
   const posted = document.status === 'POSTED';
+  // Nhật ký đầy đủ chỉ có khi xem chi tiết một chứng từ (danh sách không kèm): tải thêm, lỗi thì dùng các mốc lần gần nhất.
+  const [events, setEvents] = useState<readonly StockDocumentEvent[] | undefined>(document.events);
+  useEffect(() => {
+    let alive = true;
+    setEvents(document.events);
+    loadStockDocument(document.id)
+      .then((full) => alive && setEvents(full.events))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // Tải lại khi chứng từ đổi trạng thái hoặc được sửa (updatedAt đổi).
+  }, [document.id, document.status, document.updatedAt]);
   // Bảng dòng chỉ xem, ngắn nên không phân trang; vẫn sắp xếp mọi cột, kéo co giãn cột, chữ xuống dòng.
   const columns: DataColumn<StockDocumentLine>[] = [
     { key: 'lineNo', header: '#', width: 44, minWidth: 36, align: 'right', sortValue: (line) => line.lineNo, render: (line) => line.lineNo },
@@ -432,7 +448,31 @@ export function StockDocumentDetail({
             className="rounded-lg border border-slate-200"
           />
 
-          <h4 className="mb-2 mt-4 text-sm font-bold text-slate-900">Lịch sử</h4>
+          <h4 className="mb-2 mt-4 text-sm font-bold text-slate-900">Lịch sử xử lý</h4>
+          {events?.length ? (
+            <ol className="m-0 flex list-none flex-col gap-[0.45rem] p-0" aria-label="Nhật ký xử lý chứng từ">
+              {events.map((event, index) => (
+                <li
+                  key={`${event.action}-${event.occurredAt}-${index}`}
+                  className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg border border-slate-200 px-[0.65rem] py-2 text-xs"
+                >
+                  <strong className="text-slate-900">{STOCK_DOCUMENT_EVENT_LABELS[event.action] ?? event.action}</strong>
+                  <span className="text-slate-500">{formatDateTime(event.occurredAt)}</span>
+                  {event.actorId ? (
+                    <span className="text-slate-700" title={event.actorId}>
+                      {userName(event.actorId)}
+                    </span>
+                  ) : null}
+                  {event.selfApproved ? (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                      Người lập tự {event.action === 'REVERSED' ? 'đảo' : 'duyệt'}
+                    </span>
+                  ) : null}
+                  {event.note ? <span className="w-full break-words text-slate-600">{event.note}</span> : null}
+                </li>
+              ))}
+            </ol>
+          ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-[0.6rem]">
             {audit(userName, 'Lập', document.createdBy, document.createdAt)}
             {audit(
@@ -451,6 +491,7 @@ export function StockDocumentDetail({
             {audit(userName, 'Ghi sổ', document.postedBy, document.postedAt)}
             {audit(userName, 'Huỷ', document.cancelledBy, document.cancelledAt)}
           </div>
+          )}
         </SheetBody>
         <SheetFooter className="[&>div]:w-full">
           <DocumentActionBar

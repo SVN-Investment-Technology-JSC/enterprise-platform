@@ -109,7 +109,7 @@ export interface StockDocumentPatch {
  * khi kiểm máy trạng thái trên bản ghi mới nhất.
  */
 export type StockDocumentChange =
-  | { readonly kind: 'update'; readonly patch: StockDocumentPatch }
+  | { readonly kind: 'update'; readonly patch: StockDocumentPatch; /** Người sửa, ghi vào nhật ký. */ readonly actorId?: string }
   | {
       readonly kind: 'transition';
       readonly to: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
