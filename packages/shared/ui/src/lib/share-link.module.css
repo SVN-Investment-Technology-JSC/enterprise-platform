@@ -1,0 +1,101 @@
+/*
+ * Nút "Chia sẻ" dùng chung (ShareLinkButton, ShareLinkMenu). Viết bằng CSS module, không dùng class Tailwind: một số app
+ * (procedure-web, correspondence-web, shell web…) không quét thư mục shared-ui nên class Tailwind ở đây không được sinh,
+ * nút rơi về kiểu mặc định của trình duyệt (nền xám, viền đen, biểu tượng dính chữ).
+ */
+
+/* Bố cục luôn áp dụng, kể cả khi nơi dùng truyền className riêng cho phần màu sắc. */
+.layout {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.layout > svg {
+  flex-shrink: 0;
+}
+
+.button {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 12px;
+  margin: 0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ept-neutral-700, #334155);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  appearance: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.button:hover {
+  background: var(--ept-neutral-50, #f8fafc);
+  border-color: var(--ept-neutral-300, #cbd5e1);
+  color: var(--ept-neutral-900, #0f172a);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--ept-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.button[aria-expanded='true'] {
+  background: var(--ept-neutral-50, #f8fafc);
+  border-color: var(--ept-neutral-300, #cbd5e1);
+}
+
+/* Chỉ có biểu tượng (một link, không chữ): nút vuông cùng chiều cao với nút đóng bên cạnh. */
+.iconOnly {
+  width: 32px;
+  padding: 0;
+}
+
+.menuRoot {
+  position: relative;
+  display: inline-block;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 192px;
+  padding: 4px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.15), 0 8px 10px -6px rgba(15, 23, 42, 0.1);
+}
+
+.menuItem {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ept-neutral-700, #334155);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menuItem:hover,
+.menuItem:focus-visible {
+  background: var(--ept-neutral-50, #f8fafc);
+  outline: none;
+}
