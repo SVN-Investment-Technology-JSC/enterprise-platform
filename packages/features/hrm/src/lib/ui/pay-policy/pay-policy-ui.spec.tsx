@@ -78,6 +78,39 @@ describe('PayLinesEditor', () => {
     expect(methods).toContain('NONE');
   });
 
+  it('công thức: bấm chọn biến và hàm chèn vào ô, hiện cách đọc và kết quả xem thử với số mẫu; công thức sai báo lỗi', () => {
+    render(<Harness initial={[{ key: newLineKey(), payItemId: 'si', method: 'FORMULA', params: { expression: '' } }]} />);
+    const box = screen.getByLabelText('Công thức') as HTMLTextAreaElement;
+    // Biến thuộc nhóm đầu tiên; bấm hai biến và một phép tính.
+    fireEvent.click(screen.getByRole('button', { name: 'Mức lương hồ sơ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chèn ÷' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Công chuẩn của kỳ' }));
+    expect(box.value).toBe('BASE_SALARY / STANDARD_WORKDAYS');
+    expect(screen.getByTestId('pay-formula-reading').textContent).toBe('= [Mức lương hồ sơ] ÷ [Công chuẩn của kỳ]');
+    // Số mẫu có sẵn: 10.000.000 / 26.
+    expect(screen.getByTestId('pay-formula-result').textContent).toContain('384.615,38');
+    fireEvent.change(screen.getByLabelText('Số mẫu: Mức lương hồ sơ'), { target: { value: '13000000' } });
+    expect(screen.getByTestId('pay-formula-result').textContent).toContain('500.000');
+    // Chuyển nhóm: có biến chấm công.
+    fireEvent.click(screen.getByRole('tab', { name: 'Đi muộn, về sớm, vắng' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Số lần đi muộn' }));
+    expect(box.value).toBe('BASE_SALARY / STANDARD_WORKDAYS LATE_TIMES');
+    expect(screen.getByTestId('pay-formula-error').textContent).toBeTruthy();
+    // Khoản lương khác gọi bằng tên, chèn mã; không có chính khoản đang sửa.
+    fireEvent.click(screen.getByRole('tab', { name: 'Khoản lương khác' }));
+    expect(screen.queryByRole('button', { name: 'BHXH' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Phụ cấp ăn trưa' }));
+    expect(box.value).toContain('LUNCH');
+    expect(screen.getByTestId('pay-line-explanation').textContent).toContain('[Phụ cấp ăn trưa]');
+  });
+
+  it('công thức: chỉ xem thì không có bảng chọn biến', () => {
+    render(<Harness readOnly initial={[{ key: newLineKey(), payItemId: 'si', method: 'FORMULA', params: { expression: 'BASE_SALARY * 2' } }]} />);
+    expect((screen.getByLabelText('Công thức') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(screen.queryByRole('tab', { name: 'Lương và công' })).toBeNull();
+    expect(screen.getByTestId('pay-formula-result').textContent).toContain('20.000.000');
+  });
+
   it('chuyên cần: có các ô điều kiện, ô không bắt buộc ghi rõ', () => {
     render(<Harness initial={[{ key: newLineKey(), payItemId: 'lunch', method: 'ATTENDANCE_RULE', params: { amount: '500000', maxLateTimes: '3', prorate: 'NONE' } }]} />);
     expect(screen.getByLabelText('Đi muộn tối đa (lần) (không bắt buộc)')).toBeTruthy();

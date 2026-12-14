@@ -9,6 +9,7 @@
  * - Chia khoảng ngày thành các đoạn liên tiếp có cùng tập dòng (`splitPaySegments`).
  */
 import {
+  checkPayFormula,
   explainHrmPayPolicyLine,
   HRM_ATTENDANCE_PENALTY_BASES,
   HRM_PAY_ITEM_CATEGORIES,
@@ -17,6 +18,7 @@ import {
   HRM_PAY_POLICY_METHODS,
   HRM_PAY_POLICY_SCOPE_LABELS,
   HRM_PAY_POLICY_SCOPE_TYPES,
+  payFormulaNames,
   type HrmPayItemCategory,
   type HrmPayPolicyLine,
   type HrmPayPolicyMethod,
@@ -44,7 +46,7 @@ export const PAY_POLICY_MAX_BRACKETS = 10;
 const MAX_MONEY = 9_000_000_000_000;
 
 /** Cách tính một lần cho cả kỳ (không chia đoạn ngày). */
-export const MONTHLY_PAY_METHODS: readonly HrmPayPolicyMethod[] = ['INSURANCE', 'PIT_PROGRESSIVE', 'ACTUAL_INPUT', 'ATTENDANCE_PENALTY'];
+export const MONTHLY_PAY_METHODS: readonly HrmPayPolicyMethod[] = ['INSURANCE', 'PIT_PROGRESSIVE', 'ACTUAL_INPUT', 'ATTENDANCE_PENALTY', 'FORMULA'];
 
 /**
  * Tên biến/thành phần mà mã khoản lương không được trùng: biến hệ thống của bảng lương, khoản tự động,
@@ -237,6 +239,15 @@ function validateParams(
         amount: money(p['amount'], name, 'Số tiền trừ'),
         basis: oneOf(p['basis'], [...HRM_ATTENDANCE_PENALTY_BASES], name, 'Tính trừ theo', 'LATE_EARLY_EXCESS_TIMES'),
       };
+    case 'FORMULA': {
+      const expression = typeof p['expression'] === 'string' ? p['expression'].replace(/\s+/g, ' ').trim() : '';
+      // Gọi được các khoản lương khác bằng mã (trừ chính khoản này); tên biến hệ thống đã có trong danh mục.
+      const others = [...items.values()].filter((other) => other.id !== line.payItemId).map((other) => other.code);
+      if (payFormulaNames(expression).includes(item.code)) fail(name, 'công thức không được tự gọi chính khoản này');
+      const error = checkPayFormula(expression, others);
+      if (error) fail(name, error.charAt(0).toLowerCase() + error.slice(1));
+      return { expression };
+    }
     case 'ACTUAL_INPUT':
       if (p['required'] !== undefined && typeof p['required'] !== 'boolean')
         fail(name, 'ô "Bắt buộc nhập" phải là có hoặc không');
@@ -326,8 +337,16 @@ export function isPayItemCategory(value: unknown): value is HrmPayItemCategory {
 // ---- Diễn giải ----
 
 /** Một câu tiếng Việt mô tả cách tính của dòng (dùng chung với giao diện, xem contracts). */
-export function explainPayLine(line: HrmPayPolicyLine | PayLine, items?: ReadonlyMap<string, Pick<PayItemDef, 'name'>>): string {
-  return explainHrmPayPolicyLine(line as HrmPayPolicyLine, (id) => items?.get(id)?.name);
+export function explainPayLine(
+  line: HrmPayPolicyLine | PayLine,
+  items?: ReadonlyMap<string, Pick<PayItemDef, 'name'> & Partial<Pick<PayItemDef, 'code'>>>,
+): string {
+  const byCode = items ? new Map([...items.values()].map((item) => [item.code, item.name])) : undefined;
+  return explainHrmPayPolicyLine(
+    line as HrmPayPolicyLine,
+    (id) => items?.get(id)?.name,
+    (code) => byCode?.get(code),
+  );
 }
 
 // ---- Gộp theo thứ tự ưu tiên ----
