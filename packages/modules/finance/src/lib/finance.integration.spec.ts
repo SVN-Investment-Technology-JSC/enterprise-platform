@@ -5,6 +5,7 @@ import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import { financePeriodOf, type SaveFinanceVoucherRequest } from '@enterprise-platform/contracts-finance';
 import type { Pool } from 'pg';
 import { FinanceApplication } from './application/finance.application.js';
+import { linkProjectAfterApproval } from './infrastructure/voucher-post-approval.store.js';
 import type { FinanceActor } from './domain/finance.access.js';
 import { todayVn } from './infrastructure/finance.database.js';
 import { FakeFinanceStorage, TestFinanceDatabase, dropTestDatabase } from './finance-test-support.js';
@@ -584,6 +585,72 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: 'huỷ bctc' })).total).toBe(0);
     // Ký tự đặc biệt của LIKE được hiểu theo nghĩa đen.
     expect((await app.ledgerReport(approver, { from: '2026-01-01', to: today, search: '%' })).total).toBe(0);
+  });
+
+  it('phiếu đã duyệt: người có quyền Tài chính liên kết / đổi dự án (có lịch sử, sổ cái không đổi); chỉ người đã duyệt mới sửa nội dung, diễn giải', async () => {
+    const created = await app.createVoucher(accountant, receipt({ content: 'Thu tiền sai nội dung', lines: [line('Diễn giải sai', 1, 500_000)] }));
+    await app.submit(accountant, created.id);
+    const posted = await app.approve(approver, created.id);
+    const balanceBefore = await balance(accountA);
+    expect(posted.allocation).toBeNull();
+
+    // Cờ nút: người duyệt thấy cả hai; kế toán chỉ có quyền lập thì không thấy nút nào; người có quyền đảo (không phải người duyệt) chỉ thấy liên kết.
+    const seenByApprover = await app.voucher(approver, created.id);
+    expect(seenByApprover.permissions).toMatchObject({ canLinkProject: true, canEditApproved: true });
+    expect((await app.voucher(accountant, created.id)).permissions).toMatchObject({ canLinkProject: false, canEditApproved: false });
+    const other = actor('Kế toán trưởng khác', [...APPROVE_ALL]);
+    expect((await app.voucher(other, created.id)).permissions).toMatchObject({ canLinkProject: true, canEditApproved: false });
+
+    // Sửa sau duyệt: chỉ người đã duyệt; người khác (kể cả có quyền duyệt) bị chặn.
+    await rejects(app.editApprovedVoucher(other, created.id, { content: 'Thu tiền đúng' }), 'FINANCE_FORBIDDEN');
+    await rejects(app.editApprovedVoucher(approver, created.id, {}), 'FINANCE_INVALID', /Không có gì thay đổi/);
+    await rejects(app.editApprovedVoucher(approver, created.id, { content: '   ' }), 'FINANCE_INVALID');
+    const lineId = seenByApprover.lines[0].id as string;
+    const edited = await app.editApprovedVoucher(approver, created.id, {
+      content: 'Thu tiền đúng nội dung',
+      lines: [{ id: lineId, description: 'Diễn giải đúng' }],
+      note: 'Nhập nhầm',
+      revision: seenByApprover.revision,
+    });
+    expect(edited).toMatchObject({ content: 'Thu tiền đúng nội dung', status: 'APPROVED', totalAmount: 500_000 });
+    expect(edited.lines[0].description).toBe('Diễn giải đúng');
+    expect(edited.revision).toBe(seenByApprover.revision + 1);
+    const log = edited.events.at(-1);
+    expect(log?.action).toBe('UPDATED');
+    expect(log?.actorId).toBe(approver.userId);
+    expect(log?.note).toContain('Thu tiền sai nội dung');
+    expect(log?.note).toContain('Diễn giải đúng');
+    expect(log?.note).toContain('Nhập nhầm');
+    // Bản cũ (revision cũ) bị chặn.
+    await rejects(app.editApprovedVoucher(approver, created.id, { content: 'X', revision: seenByApprover.revision }), 'FINANCE_REVISION_CONFLICT');
+    // Số tiền, sổ cái không đổi.
+    expect(await balance(accountA)).toBe(balanceBefore);
+
+    // Liên kết dự án (nơi gọi đã tra Workspace): người có quyền Tài chính; ghi lịch sử, đổi sang dự án khác cũng được.
+    const link = (projectId: string, code: string, name: string) => ({
+      allocation: { type: 'PROJECT' as const, projectId, projectCode: code, projectName: name, workItemId: null, workItemCode: null, workItemTitle: null },
+      relatedProjects: [],
+    });
+    const p1 = randomUUID();
+    const p2 = randomUUID();
+    const rev = edited.revision;
+    await linkProjectAfterApproval(pool, tenantId, other, created.id, link(p1, 'DA001', 'Dự án một'), rev, 'Gắn dự án');
+    const linked = await app.voucher(approver, created.id);
+    expect(linked.allocation).toMatchObject({ projectId: p1, projectCode: 'DA001' });
+    expect(linked.events.at(-1)?.note).toContain('chưa có → DA001 - Dự án một');
+    expect(linked.events.at(-1)?.actorId).toBe(other.userId);
+    await rejects(linkProjectAfterApproval(pool, tenantId, other, created.id, link(p1, 'DA001', 'Dự án một'), undefined, undefined), 'FINANCE_INVALID', /đã liên kết/);
+    await linkProjectAfterApproval(pool, tenantId, other, created.id, link(p2, 'DA002', 'Dự án hai'), undefined, undefined);
+    const moved = await app.voucher(approver, created.id);
+    expect(moved.allocation).toMatchObject({ projectId: p2 });
+    expect(moved.events.at(-1)?.note).toContain('DA001 - Dự án một → DA002 - Dự án hai');
+    expect(moved.revision).toBe(rev + 2);
+    expect(await balance(accountA)).toBe(balanceBefore);
+
+    // Phiếu chưa duyệt không dùng được hai chức năng này.
+    const draft = await app.createVoucher(accountant, receipt({ lines: [line('Nháp', 1, 100_000)] }));
+    await rejects(linkProjectAfterApproval(pool, tenantId, other, draft.id, link(p1, 'DA001', 'Dự án một'), undefined, undefined), 'FINANCE_VOUCHER_STATE');
+    await rejects(app.editApprovedVoucher(approver, draft.id, { content: 'Sửa nháp' }), 'FINANCE_VOUCHER_STATE');
   });
 
   it('đính kèm chứng từ: tải lên bằng URL ký sẵn, phải xác nhận mới hiện trên phiếu; sai định dạng/kích thước bị chặn', async () => {

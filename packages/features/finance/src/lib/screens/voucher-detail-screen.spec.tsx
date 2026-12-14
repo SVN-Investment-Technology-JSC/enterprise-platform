@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { FinanceVoucher } from '@enterprise-platform/contracts-finance';
 import { MODULE_EMBED_MESSAGE } from '@enterprise-platform/feature-module-shell';
 import { financeFetch, financePost } from '../finance-api';
+import { loadWorkspaceProjects } from '../workspace-links';
 import VoucherDetailScreen from './voucher-detail-screen';
 
 const mockPush = jest.fn();
@@ -25,11 +26,16 @@ jest.mock('../finance-permissions', () => ({
   useFinancePermissions: () => ({ loading: false, error: null, capabilities: mockCapabilities, canOpenPage: () => true }),
 }));
 
+jest.mock('../workspace-links', () => ({
+  ...jest.requireActual('../workspace-links'),
+  loadWorkspaceProjects: jest.fn(),
+}));
+
 const fetchMock = financeFetch as jest.MockedFunction<typeof financeFetch>;
 const postMock = financePost as jest.MockedFunction<typeof financePost>;
 
 const noSourced = { canEditSourced: false, canPost: false, canReturnSource: false, canTakeOver: false, canRetryReversal: false };
-const none = { canEdit: false, canSubmit: false, canApprove: false, canReject: false, canCancel: false, canReverse: false, canDelete: false, canRetryProcedure: false, sourced: noSourced };
+const none = { canEdit: false, canSubmit: false, canApprove: false, canReject: false, canCancel: false, canReverse: false, canLinkProject: false, canEditApproved: false, canDelete: false, canRetryProcedure: false, sourced: noSourced };
 
 function voucher(over: Partial<FinanceVoucher> = {}): FinanceVoucher {
   return {
@@ -225,6 +231,50 @@ describe('Chi tiết phiếu', () => {
     await waitFor(() => expect(postMock).toHaveBeenCalledWith('/vouchers/v1/cancel', {}));
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/payments'));
+  });
+
+  it('phiếu đã duyệt: nút Liên kết dự án và Chỉnh sửa chỉ hiện khi máy chủ cho phép', async () => {
+    load(voucher({ status: 'APPROVED', posted: true, permissions: { ...none } }));
+    const { unmount } = render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+    expect(await screen.findByText('Đã ghi sổ tài khoản')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Liên kết dự án/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Chỉnh sửa/ })).toBeNull();
+    unmount();
+    load(voucher({ status: 'APPROVED', posted: true, permissions: { ...none, canLinkProject: true } }));
+    render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+    expect(await screen.findByRole('button', { name: /Liên kết dự án/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Chỉnh sửa/ })).toBeNull();
+  });
+
+  it('Liên kết dự án: mở hộp thoại, hiện dự án hiện tại; chưa chọn dự án thì chưa bấm Liên kết được', async () => {
+    (loadWorkspaceProjects as jest.Mock).mockResolvedValue({ items: [{ id: 'p1', code: 'DA001', name: 'Dự án một', status: 'active' }], truncated: false });
+    load(voucher({ status: 'APPROVED', posted: true, permissions: { ...none, canLinkProject: true } }));
+    render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Liên kết dự án/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Liên kết dự án' })).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Liên kết' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('Chỉnh sửa sau duyệt: người đã duyệt sửa nội dung và diễn giải, gọi /edit-approved', async () => {
+    const base = voucher({ status: 'APPROVED', posted: true, permissions: { ...none, canEditApproved: true } });
+    postMock.mockResolvedValueOnce({ ...base, content: 'Nội dung mới' } as never);
+    load(base);
+    render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Chỉnh sửa/ }));
+    const dialog = await screen.findByRole('dialog');
+    const save = within(dialog).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true); // chưa đổi gì
+    fireEvent.change(within(dialog).getByLabelText('Nội dung'), { target: { value: 'Nội dung mới' } });
+    fireEvent.change(within(dialog).getByLabelText('Diễn giải dòng 1'), { target: { value: 'Giấy in A3' } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith(
+        '/vouchers/v1/edit-approved',
+        expect.objectContaining({ content: 'Nội dung mới', lines: [{ id: 'l1', description: 'Giấy in A3' }] }),
+      ),
+    );
   });
 
   it('phiếu nháp: Huỷ xoá hẳn phiếu ngay (không hộp xác nhận) và về danh sách', async () => {
