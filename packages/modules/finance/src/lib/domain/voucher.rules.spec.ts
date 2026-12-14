@@ -281,6 +281,9 @@ describe('computeVoucherPermissions', () => {
         canReverse: false,
         canDelete: false,
         canRetryProcedure: false,
+        // Liên kết dự án / sửa nội dung sau duyệt cũng không: phiếu do hồ sơ quy trình quản lý.
+        canLinkProject: false,
+        canEditApproved: false,
         sourced: { canEditSourced: false, canPost: false, canReturnSource: false, canTakeOver: false, canRetryReversal: false },
       });
   });
