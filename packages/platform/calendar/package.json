@@ -50,6 +50,7 @@
     "@enterprise-platform/contracts-calendar": "workspace:*",
     "@enterprise-platform/contracts-identity": "workspace:*",
     "@enterprise-platform/contracts-integration": "workspace:*",
+    "@enterprise-platform/platform-data-scope": "workspace:*",
     "@enterprise-platform/platform-identity": "workspace:*",
     "@nestjs/common": "^11.2.1",
     "pg": "^8.23.0"

@@ -229,6 +229,9 @@
       "path": "./packages/platform/calendar"
     },
     {
+      "path": "./packages/platform/data-scope"
+    },
+    {
       "path": "./packages/platform/profile"
     },
     {

@@ -58,7 +58,7 @@ import {
   isoDate,
   isoTime,
 } from '../infrastructure/hrm-time.js';
-import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { HrmContextService, employeeScopeParam } from '../infrastructure/hrm-context.service.js';
 import { markOnBehalf } from '../infrastructure/hrm-request-proxy.js';
 import { attachProxyOwners, proxyCreatedScope } from '../infrastructure/hrm-request-proxy-list.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
@@ -180,7 +180,8 @@ export class HrmAttendanceController {
       pool,
       tenantId,
       employeeId: visibleEmployeeId,
-    } = await this.ctx.scoped(req, 'hrm.attendance.read', employeeId);
+      employeeIds: branchEmployeeIds,
+    } = await this.ctx.scoped(req, 'hrm.attendance.read', employeeId, [], 'hrm.attendance');
     employeeId = visibleEmployeeId;
     const res = await pool.query(
       `SELECT id, tenant_id, employee_id, to_char(work_date, 'YYYY-MM-DD') AS work_date,
@@ -188,11 +189,11 @@ export class HrmAttendanceController {
               note, created_at, updated_at
        FROM hrm_schema.attendances
        WHERE tenant_id = $1
-         AND ($2::uuid IS NULL OR employee_id = $2)
+         AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))
          AND ($3::date IS NULL OR work_date >= $3)
          AND ($4::date IS NULL OR work_date <= $4)
        ORDER BY work_date DESC`,
-      [tenantId, employeeId || null, fromDate || null, toDate || null],
+      [tenantId, employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }), fromDate || null, toDate || null],
     );
     return {
       data: res.rows.map(this.mapAttendance),
@@ -348,7 +349,8 @@ export class HrmAttendanceController {
       pool,
       tenantId,
       employeeId: visibleEmployeeId,
-    } = await this.ctx.scoped(req, 'hrm.attendance.read', employeeId);
+      employeeIds: branchEmployeeIds,
+    } = await this.ctx.scoped(req, 'hrm.attendance.read', employeeId, [], 'hrm.attendance');
     const from = requireDate(fromDate, 'from'),
       to = requireDate(toDate, 'to');
     const page = Number(pageValue),
@@ -366,8 +368,8 @@ export class HrmAttendanceController {
       throw new BadRequestException(
         'Khoảng lọc tối đa 93 ngày; phân trang không hợp lệ.',
       );
-    const params = [tenantId, visibleEmployeeId || null, from, to];
-    const where = `a.tenant_id=$1 AND ($2::uuid IS NULL OR a.employee_id=$2) AND a.work_date BETWEEN $3::date AND $4::date`;
+    const params = [tenantId, employeeScopeParam({ employeeId: visibleEmployeeId, employeeIds: branchEmployeeIds }), from, to];
+    const where = `a.tenant_id=$1 AND ($2::uuid[] IS NULL OR a.employee_id = ANY($2::uuid[])) AND a.work_date BETWEEN $3::date AND $4::date`;
     const [events, count] = await Promise.all([
       pool.query(
         `SELECT a.id,a.employee_id,e.employee_code,e.full_name,to_char(a.work_date,'YYYY-MM-DD') AS work_date,a.occurred_at,a.event_kind,a.source,a.evidence,a.voided_by_correction_id,
@@ -620,13 +622,15 @@ export class HrmAttendanceController {
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
+      employeeIds: branchEmployeeIds,
     } = byMe
-      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined, employeeIds: undefined }
       : await this.ctx.scoped(
           req,
           'hrm.request.read',
           employeeId,
           forApproval === '1' ? approverPermissions('correction') : [],
+          'hrm.request',
         );
     employeeId = visibleEmployeeId;
     if (byMe) forApproval = undefined;
@@ -651,14 +655,14 @@ export class HrmAttendanceController {
     const range = appliedRangeFilter('correction', 'attendance_corrections', 4 + approvalScope.params.length + progress.params.length, applied);
     const filterParams = [
       tenantId,
-      employeeId || null,
+      employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }),
       status || null,
       ...approvalScope.params,
       ...progress.params,
       ...range.params,
     ];
     const whereSql = `tenant_id = $1
-         AND ($2::uuid IS NULL OR employee_id = $2)
+         AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))
          AND ($3::text IS NULL OR status = $3)
          AND ${approvalScope.sql}
          AND ${progress.sql}

@@ -561,6 +561,8 @@ export interface WorkspaceStore {
       tenantId: string,
       options: {
         readonly userId?: string;
+        /** Cùng `userId`: thấy thêm dự án thuộc nhánh được cấp (xem `projectInBranch`). */
+        readonly branch?: { readonly unitIds: readonly string[]; readonly userIds: readonly string[] };
         readonly search?: string;
         readonly status?: ProjectStatus;
         readonly projectType?: string;

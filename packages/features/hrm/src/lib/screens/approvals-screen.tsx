@@ -92,7 +92,7 @@ function ApprovalsContent() {
   const initialTab = normalizeTab(searchParams?.get('tab'));
 
   const permissions = useHrmPermissions(),
-    permissionKey = permissions.actions.join('|');
+    permissionKey = permissions.viewActions.join('|');
   const [rows, setRows] = useState<Row[]>([]),
     [error, setError] = useState(''),
     [panelError, setPanelError] = useState(''),

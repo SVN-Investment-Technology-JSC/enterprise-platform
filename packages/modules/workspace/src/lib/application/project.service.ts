@@ -1,3 +1,9 @@
+import {
+  BRANCH_VIEW_PERMISSIONS,
+  projectInBranch,
+  type ProjectBranchScope,
+  type ProjectDataScopeReader,
+} from './project-data-scope.port.js';
 import { Logger } from '@nestjs/common';
 import {
   AUTO_PROJECT_NOTIFY_MAX,
@@ -267,7 +273,15 @@ export class ProjectService {
     private readonly codes?: ProjectCodeService,
     /** Hạn mức theo gói (`projects_total`, `projects_month`), hỏi Platform trước khi ghi. Để trống thì không chặn (test, worker). */
     private readonly tenantLimits?: TenantLimitsGate,
+    /** Phạm vi xem dự án theo nhánh sơ đồ tổ chức. Để trống thì không có (test, worker). */
+    private readonly dataScopes?: ProjectDataScopeReader,
   ) {}
+
+  /** Phạm vi nhánh của người gọi; không hỏi khi người gọi đã thấy mọi dự án. */
+  private async branchOf(actor: WorkspaceActor): Promise<ProjectBranchScope | null> {
+    if (seesAllProjects(actor) || !this.dataScopes) return null;
+    return this.dataScopes.projectScope(actor.tenantId, actor.userId);
+  }
 
   /**
    * Hỏi hạn mức dự án TRƯỚC khi ghi. `projects_total` đếm dự án chưa xoá, chưa huỷ; `projects_month` đếm dự án tạo trong
@@ -295,7 +309,18 @@ export class ProjectService {
     if (!project) throw new ProjectNotFoundError(projectId);
 
     const role = await this.store.member.roleOf(actor.tenantId, projectId, actor.userId);
-    if (!role && !seesAllProjects(actor)) throw new ProjectForbiddenError();
+    if (!role && !seesAllProjects(actor)) {
+      // Không là thành viên nhưng dự án thuộc nhánh được cấp: chỉ xem (vai viewer, thấy mọi công việc).
+      const branch = await this.branchOf(actor);
+      if (!branch || !projectInBranch(project, branch)) throw new ProjectForbiddenError();
+      return {
+        project,
+        role: 'viewer',
+        isTenantAdmin: actor.isTenantAdmin,
+        canAdminProjects: false,
+        permissions: [...BRANCH_VIEW_PERMISSIONS],
+      };
+    }
 
     const permissions =
       role && this.roles ? await this.roles.permissionsOf(actor.tenantId, role) : undefined;
@@ -326,9 +351,11 @@ export class ProjectService {
       MAX_PAGE_SIZE,
     );
 
+    const branch = await this.branchOf(actor);
     const { items, total } = await this.store.project.list(actor.tenantId, {
       // Quản trị viên tenant và người giữ `workspace.project.admin` bỏ hàng rào thành viên, thấy toàn bộ dự án.
       userId: seesAllProjects(actor) ? undefined : actor.userId,
+      branch: branch ?? undefined,
       search: query.search?.trim() || undefined,
       status: parseStatus(query.status),
       projectType: query.projectType?.trim() || undefined,
@@ -345,6 +372,11 @@ export class ProjectService {
       this.store.project.rollup(actor.tenantId, ids, today),
       this.rolesOf(actor, ids),
     ]);
+    // Dự án chỉ thấy nhờ phạm vi nhánh: vai viewer, chỉ xem.
+    if (branch)
+      for (const project of items)
+        if (!myRoles.has(project.id) && projectInBranch(project, branch))
+          myRoles.set(project.id, { role: 'viewer', permissions: [...BRANCH_VIEW_PERMISSIONS] });
     const byProject = new Map(rollups.map((entry) => [entry.projectId, entry]));
 
     return {

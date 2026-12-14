@@ -96,7 +96,7 @@ import {
   areSimilarLeaveNames,
   rethrowDuplicateLeaveCode,
 } from '../infrastructure/hrm-leave-merge.js';
-import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { HrmContextService, employeeScopeParam } from '../infrastructure/hrm-context.service.js';
 import {
   employeeEntitlement,
   enrichLeaveBalances,
@@ -1521,13 +1521,15 @@ export class HrmLeaveController {
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
+      employeeIds: branchEmployeeIds,
     } = byMe
-      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined, employeeIds: undefined }
       : await this.ctx.scoped(
           req,
           'hrm.request.read',
           employeeId,
           forApproval === '1' ? approverPermissions('leave') : [],
+          'hrm.request',
         );
     employeeId = visibleEmployeeId;
     if (byMe) forApproval = undefined;
@@ -1553,14 +1555,14 @@ export class HrmLeaveController {
     const range = appliedRangeFilter('leave', 'lr', 4 + approvalScope.params.length + progress.params.length, applied);
     const filterParams = [
       tenantId,
-      employeeId || null,
+      employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }),
       status || null,
       ...approvalScope.params,
       ...progress.params,
       ...range.params,
     ];
     const whereSql = `lr.tenant_id = $1
-         AND ($2::uuid IS NULL OR lr.employee_id = $2)
+         AND ($2::uuid[] IS NULL OR lr.employee_id = ANY($2::uuid[]))
          AND ($3::text IS NULL OR lr.status = $3)
          ${hideFollowers}
          AND ${approvalScope.sql}

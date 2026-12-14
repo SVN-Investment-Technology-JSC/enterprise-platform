@@ -2421,6 +2421,9 @@ importers:
       '@enterprise-platform/contracts-task-approval':
         specifier: workspace:*
         version: link:../../contracts/task-approval
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../../platform/data-scope
       '@enterprise-platform/platform-identity':
         specifier: workspace:*
         version: link:../../platform/identity
@@ -2673,6 +2676,9 @@ importers:
       '@enterprise-platform/contracts-integration':
         specifier: workspace:*
         version: link:../../contracts/integration
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../data-scope
       '@enterprise-platform/platform-identity':
         specifier: workspace:*
         version: link:../identity
@@ -2767,6 +2773,22 @@ importers:
         specifier: ^2.2.0
         version: 2.2.0
 
+  packages/platform/data-scope:
+    dependencies:
+      '@enterprise-platform/contracts-identity':
+        specifier: workspace:*
+        version: link:../../contracts/identity
+    devDependencies:
+      '@enterprise-platform/platform-entitlement':
+        specifier: workspace:*
+        version: link:../entitlement
+      '@types/pg':
+        specifier: ^8.21.0
+        version: 8.21.0
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.0
+
   packages/platform/entitlement:
     dependencies:
       '@enterprise-platform/adapter-database':
@@ -2793,6 +2815,9 @@ importers:
       '@enterprise-platform/contracts-tenancy':
         specifier: workspace:*
         version: link:../../contracts/tenancy
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../data-scope
       '@enterprise-platform/platform-entitlement':
         specifier: workspace:*
         version: link:../entitlement

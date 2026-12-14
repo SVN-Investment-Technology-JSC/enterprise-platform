@@ -21,6 +21,9 @@
       "path": "../../platform/identity/tsconfig.lib.json"
     },
     {
+      "path": "../../platform/data-scope/tsconfig.lib.json"
+    },
+    {
       "path": "../../contracts/task-approval/tsconfig.lib.json"
     },
     {

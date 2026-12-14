@@ -1,3 +1,5 @@
+import type { DataScopeQueryable } from '@enterprise-platform/platform-data-scope';
+import { branchEmployeeIds } from './hrm-data-scope.js';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import type { HrmAction } from '@enterprise-platform/contracts-identity';
 import {
@@ -1194,7 +1196,16 @@ export class HrmApprovalPolicyService {
     options: { decidableOnly?: boolean; shared?: DirectScopeShared } = {},
   ) {
     const base = await this.listFilterBase(ctx, kind, alias, firstParam, options.decidableOnly);
-    if (!options.decidableOnly) return base;
+    if (!options.decidableOnly) {
+      // Phạm vi xem đơn theo nhánh (cấp ở màn Phân quyền): được THẤY thêm đơn của nhân sự trong nhánh ở các tab xem
+      // (Đã xử lý, Tất cả). Không vào "chờ tôi duyệt" (decidableOnly) và không cho duyệt: assertCanDecide vẫn kiểm riêng.
+      const branch = await branchEmployeeIds(ctx.pool as DataScopeQueryable, ctx.tenantId, ctx.principal.userId, 'hrm.request');
+      if (!branch) return base;
+      return {
+        sql: `((${base.sql}) OR ${alias}.employee_id = ANY($${firstParam + base.params.length}::uuid[]))`,
+        params: [...base.params, branch] as unknown[],
+      };
+    }
     // Đơn "tất cả phải duyệt" mà người này ĐÃ duyệt phần của mình: chỉ còn chờ người khác, không phải việc của người này.
     let filtered = base;
     const done = await directApprovedByUserRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId);

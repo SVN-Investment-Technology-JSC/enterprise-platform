@@ -678,6 +678,13 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Hệ thống · Tổ chức',
     label: 'Xóa đơn vị, chức danh',
   },
+  // Phạm vi xem theo nhánh sơ đồ tổ chức (bảng core_schema.data_scope_grants): cấp cho người hoặc vai trò quyền XEM dữ liệu
+  // của mọi nhân sự thuộc một nhánh đơn vị (gồm đơn vị con). Quản trị tenant luôn có.
+  {
+    key: 'core.data_scope.manage',
+    group: 'Hệ thống · Phân quyền',
+    label: 'Cấu hình phạm vi xem theo đơn vị (cho người hoặc vai trò xem đơn từ, lịch công tác, chấm công, hồ sơ cơ bản, dự án của cả một nhánh)',
+  },
   // Giao diện hệ thống (font, màu, cỡ chữ, bảng… dùng chung cho cả công ty). Quản trị tenant luôn có; vai trò khác được cấp đích danh.
   {
     key: 'core.appearance.manage',
@@ -866,6 +873,23 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Kinh doanh',
     label: 'Quản trị bán hàng: bảng giá, chính sách chiết khấu, khuyến mãi, nhóm khách, luồng bán hàng, ngưỡng duyệt, cấu hình; đã gồm xem toàn bộ dữ liệu, công nợ, giá vốn, tài liệu nội bộ và ghi tài liệu',
   },
+  // Báo cáo tuỳ biến (phân hệ Báo cáo). Báo cáo luôn chạy bằng quyền của người xem: quyền ở đây chỉ cho vào, tạo,
+  // chia sẻ báo cáo và dùng nguồn dữ liệu; dữ liệu thấy được vẫn do quyền xem của phân hệ gốc quyết định.
+  { key: 'report.access', group: 'Báo cáo', label: 'Vào phân hệ Báo cáo, xem báo cáo của mình và báo cáo được chia sẻ' },
+  { key: 'report.create', group: 'Báo cáo', label: 'Tạo báo cáo; sửa, xoá báo cáo của mình' },
+  { key: 'report.share', group: 'Báo cáo', label: 'Chia sẻ báo cáo cho người, đơn vị, vai trò' },
+  { key: 'report.export', group: 'Báo cáo', label: 'Xuất báo cáo ra Excel' },
+  {
+    key: 'report.manage',
+    group: 'Báo cáo',
+    label: 'Quản lý mọi báo cáo và mẫu hệ thống (đã gồm tạo, chia sẻ, xuất; không gồm nguồn dữ liệu)',
+  },
+  { key: 'report.source.hrm', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Nhân sự, Đơn từ, Chấm công (chỉ thấy phần được xem ở Nhân sự)' },
+  { key: 'report.source.workspace', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Dự án và Công việc (chỉ thấy phần được xem ở Dự án & Công việc)' },
+  { key: 'report.source.finance', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Tài chính (chỉ thấy phần được xem ở Tài chính)' },
+  { key: 'report.source.inventory', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Kho (chỉ thấy phần được xem ở Kho & Tài sản)' },
+  { key: 'report.source.crm', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn CRM (chỉ thấy phần được xem ở CRM)' },
+  { key: 'report.source.maintenance', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Bảo trì (chỉ thấy phần được xem ở Bảo trì)' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {
@@ -1099,6 +1123,18 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'crm.document.internal.read': ['crm.read'],
   'crm.document.write': ['crm.read', 'crm.document.internal.read'],
   'crm.document.delete': ['crm.read'],
+  // Báo cáo: tạo, chia sẻ, xuất đều cần vào được phân hệ; quản lý gồm các quyền thao tác báo cáo nhưng KHÔNG gồm nguồn
+  // dữ liệu (nguồn cấp riêng theo từng phân hệ gốc).
+  'report.create': ['report.access'],
+  'report.share': ['report.access'],
+  'report.export': ['report.access'],
+  'report.manage': ['report.access', 'report.create', 'report.share', 'report.export'],
+  'report.source.hrm': ['report.access'],
+  'report.source.workspace': ['report.access'],
+  'report.source.finance': ['report.access'],
+  'report.source.inventory': ['report.access'],
+  'report.source.crm': ['report.access'],
+  'report.source.maintenance': ['report.access'],
 };
 
 /** Người giữ `held` có `action` không, kể cả khi được bao hàm bởi một action quản lý. */

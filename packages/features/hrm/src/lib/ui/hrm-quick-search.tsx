@@ -592,7 +592,7 @@ export function HrmQuickSearch({ open, onClose, onPick }: HrmQuickSearchProps) {
 
     // 1. Trang & chức năng được cấp quyền
     const allowedPages = PAGES.filter(
-      (page) => !page.permissions || permissions.any(page.permissions),
+      (page) => !page.permissions || permissions.anyView(page.permissions),
     );
     const pageRows = allowedPages
       .filter((page) => !needle || fold(page.label).includes(needle) || fold(page.keywords || '').includes(needle))

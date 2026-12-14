@@ -169,6 +169,11 @@ export interface ScopeInput {
   readonly canViewAll: boolean;
   /** Có quyền xem lịch cấp dưới (`core.calendar.view_team`). Không có thì quản lý cũng chỉ thấy chính mình. */
   readonly canViewTeam?: boolean;
+  /**
+   * Người dùng thuộc nhánh sơ đồ tổ chức mà người xem được cấp phạm vi xem "Đơn từ và lịch công tác" (màn Phân quyền).
+   * Không phụ thuộc `core.calendar.view_team`: phạm vi nhánh được cấp đích danh.
+   */
+  readonly branchUserIds?: ReadonlySet<string>;
   readonly users: readonly OrgUser[];
   readonly org: OrgSnapshot;
 }
@@ -197,7 +202,11 @@ export function buildScopePeople(input: ScopeInput): CalendarPerson[] {
   };
   const byName = (a: CalendarPerson, b: CalendarPerson) => a.name.localeCompare(b.name, 'vi');
   const visible = input.users.filter(
-    (user) => user.userId === input.viewerUserId || input.canViewAll || (mayViewTeam && managed.has(user.userId)),
+    (user) =>
+      user.userId === input.viewerUserId ||
+      input.canViewAll ||
+      (mayViewTeam && managed.has(user.userId)) ||
+      Boolean(input.branchUserIds?.has(user.userId)),
   );
   const people = visible.map(toPerson);
   const self = people.find((person) => person.relation === 'SELF');

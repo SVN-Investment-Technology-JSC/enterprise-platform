@@ -1,3 +1,4 @@
+import { HttpProjectDataScope } from './infrastructure/http-project-data-scope.js';
 import { TENANT_LIMITS_GATE, type TenantLimitsGate } from './application/tenant-limits.port.js';
 import { HttpTenantLimitsGate } from './infrastructure/http-tenant-limits.gate.js';
 import { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
@@ -188,7 +189,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
         groups: ProjectGroupService,
         codes: ProjectCodeService,
         tenantLimits: TenantLimitsGate,
-      ) => new ProjectService(store, directory, roles, groups, codes, tenantLimits),
+      ) => new ProjectService(store, directory, roles, groups, codes, tenantLimits, new HttpProjectDataScope()),
       inject: [
         WORKSPACE_STORE,
         DirectoryService,

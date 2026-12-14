@@ -1,8 +1,10 @@
 import { PostgresPoolRegistry } from '@enterprise-platform/adapter-database';
 import type {
   AuthenticatedPrincipal,
+  DataScopeArea,
   HrmAction,
 } from '@enterprise-platform/contracts-identity';
+import { branchEmployeeIds } from './hrm-data-scope.js';
 import { PlatformIdentityService } from '@enterprise-platform/platform-identity';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import { assignedKindsWithoutPermission, assignedRequestIds } from './hrm-approval-policy.js';
@@ -22,6 +24,16 @@ import { HrmRequestProxyService, requireProxyReason, type ProxyKind } from './hr
 
 /** Thời gian giữ kết quả "được giao duyệt riêng" của một người (ngắn: đơn mới tạo phải hiện nhanh). */
 const ASSIGNED_KINDS_TTL_MS = 10_000;
+
+/**
+ * Tham số lọc nhân viên cho SQL dạng `($n::uuid[] IS NULL OR employee_id = ANY($n::uuid[]))` từ kết quả `scoped`:
+ * một người (`employeeId`), một nhánh (`employeeIds`) hoặc `null` = không giới hạn.
+ */
+export function employeeScopeParam(scope: { employeeId?: string | null; employeeIds?: readonly string[] }): string[] | null {
+  if (scope.employeeId) return [scope.employeeId];
+  if (scope.employeeIds) return [...scope.employeeIds];
+  return null;
+}
 
 @Injectable()
 export class HrmContextService {
@@ -285,7 +297,18 @@ export class HrmContextService {
     permission: HrmAction,
     requestedEmployeeId?: string,
     approverPermissions: readonly HrmAction[] = [],
-  ) {
+    /**
+     * Loại dữ liệu để xét phạm vi xem theo nhánh. Chỉ truyền ở route đã lọc theo `employeeIds` (xem `employeeScopeParam`):
+     * người có phạm vi nhánh nhận `employeeIds` (mình và mọi nhân sự trong nhánh) thay vì chỉ `employeeId` của mình.
+     */
+    area?: DataScopeArea,
+  ): Promise<{
+    principal: AuthenticatedPrincipal;
+    tenantId: string;
+    pool: Pool;
+    employeeId?: string;
+    employeeIds?: string[];
+  }> {
     const context = await this.getContext(request, 'hrm.read');
     if (
       this.has(context, permission) ||
@@ -301,6 +324,17 @@ export class HrmContextService {
       (await this.assignedKinds(context, { fresh: true })).length > 0
     )
       return { ...context, employeeId: requestedEmployeeId };
+    if (area) {
+      const branch = await this.branchScope(context, area);
+      if (branch) {
+        if (requestedEmployeeId) {
+          if (!branch.includes(requestedEmployeeId))
+            throw new ForbiddenException('Nhân viên này nằm ngoài phạm vi bạn được xem');
+          return { ...context, employeeId: requestedEmployeeId };
+        }
+        return { ...context, employeeId: undefined, employeeIds: branch };
+      }
+    }
     await this.getContext(request, 'hrm.self.read');
     const own = await this.resolveEmployee(
       context.pool,
@@ -310,6 +344,17 @@ export class HrmContextService {
     if (requestedEmployeeId && requestedEmployeeId !== own.employeeId)
       throw new ForbiddenException('Chỉ được xem dữ liệu của bản thân');
     return { ...context, employeeId: own.employeeId };
+  }
+
+  /**
+   * Nhân sự người gọi được XEM theo phạm vi nhánh (cấp ở màn Phân quyền) cho loại dữ liệu `area`, gồm cả chính họ.
+   * `null` khi người gọi không có phạm vi nhánh nào cho loại dữ liệu này. Phạm vi chỉ mở quyền đọc.
+   */
+  async branchScope(
+    context: { pool: Pool; tenantId: string; principal: { userId: string } },
+    area: DataScopeArea,
+  ): Promise<string[] | null> {
+    return branchEmployeeIds(context.pool, context.tenantId, context.principal.userId, area);
   }
 
   /**

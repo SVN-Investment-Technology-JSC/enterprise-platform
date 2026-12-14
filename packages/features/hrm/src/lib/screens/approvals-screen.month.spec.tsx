@@ -14,6 +14,13 @@ jest.mock('../hrm-permissions', () => ({
     displayName: '',
     can: (p: string) => p === 'hrm.request.approve',
     any: (list: readonly string[]) => list.includes('hrm.request.approve'),
+    // Không có phạm vi xem theo nhánh: màn hình hiện theo đúng quyền thật.
+    get viewActions() {
+      return this.actions;
+    },
+    get anyView() {
+      return this.any;
+    },
   }),
 }));
 // Tháng hiện tại cố định để test không phụ thuộc ngày chạy.
