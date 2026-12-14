@@ -54,6 +54,10 @@ const MEETINGS: &str = include_str!("../../ui/meetings.js");
 /// Giao diện Explorer của cửa sổ Tài liệu: chỉ chạy ở địa chỉ riêng `workwin::EXPLORER_PAGE` (script tự kiểm), nên chèn cho mọi cửa sổ trang là vô hại.
 const EXPLORER: &str = include_str!("../../ui/explorer.js");
 
+/// Trang phân hệ nằm trong một khung chia (có thể hẹp): hộp thoại / ngăn kéo / bảng chọn không được tràn ra ngoài khung (bị cắt, không bấm
+/// được nút). Chỉ giới hạn kích thước tối đa theo khung, không đổi bố cục khi khung đủ rộng. Cùng với thu phóng trang (`split::zoom_for`).
+const NARROW_FIT: &str = r#"(function(){try{var css='[role="dialog"],[role="alertdialog"],dialog{max-width:calc(100vw - 16px)!important;max-height:calc(100vh - 16px)!important}[role="listbox"],[role="menu"]{max-width:calc(100vw - 16px)!important}';var add=function(){if(document.getElementById('svn-narrow-fit'))return;var s=document.createElement('style');s.id='svn-narrow-fit';s.textContent=css;(document.head||document.documentElement).appendChild(s);};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',add);else add();}catch(e){}})();"#;
+
 /// Script chạy trước mỗi trang từ xa: khả năng của app cho trang (`chat::capabilities_script`) + dấu nhúng của khung xử lý (`Case`, `Page`), script trang chat
 /// (`Chat`), giao diện Explorer (`Page`).
 fn initialization_script(kind: Remote) -> String {
@@ -73,7 +77,9 @@ fn initialization_script(kind: Remote) -> String {
         }
         Remote::Work(_) | Remote::Case => script.push_str(NAS_DROP),
         // Lịch / Đơn từ: trang web nhúng; không cần script riêng (kéo thả tệp Kho NAS chỉ ở chat, họp, công việc).
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance => {}
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance => {
+            script.push_str(NARROW_FIT)
+        }
         // Cửa sổ riêng (kéo icon Tài liệu / Họp ra): cùng giao diện với khu trong khung; mỗi script tự kiểm địa chỉ nên chèn cả hai là vô hại.
         Remote::Page(_) => {
             script.push_str(EXPLORER);

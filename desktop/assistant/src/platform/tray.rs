@@ -731,6 +731,9 @@ impl App {
             DragPhase::End | DragPhase::Cancel => {
                 window.set_dragging(false);
                 self.split_drag = None;
+                // Vùng thả đánh số theo khung đang hiện; đổi sang chỉ số trong danh sách khung.
+                let (_, visible) = window.pane_rects();
+                let hover = hover.map(|(index, side)| (visible.get(index).copied().unwrap_or(index), side));
                 match (phase, hover) {
                     (DragPhase::End, Some((index, side))) => {
                         log::info(&format!("chia khung: thả {tab:?} vào khung {index} ({side:?})"));
@@ -747,9 +750,21 @@ impl App {
         self.panel_cursor = (x, y);
         let Some(window) = &self.panel_window else { return };
         if let Some(index) = self.splitter_drag {
-            let rects = window.pane_rects();
-            if let Some(weights) = erp_assistant::split::drag_weights(&rects, &self.panel.split.weights, index, x, window.scale()) {
-                self.panel_event(target, PanelEvent::SplitWeights { weights, commit: false });
+            let (rects, visible) = window.pane_rects();
+            let all = &self.panel.split.weights;
+            let weights: Vec<f64> = visible.iter().map(|i| all.get(*i).copied().unwrap_or(1.0)).collect();
+            let mins: Vec<f64> = visible.iter().map(|i| self.panel.split.panes.get(*i).map_or(erp_assistant::split::PANE_MIN_LOGICAL, |t| erp_assistant::split::min_logical(*t))).collect();
+            if let Some(next) = erp_assistant::split::drag_weights(&rects, &weights, &mins, index, x, window.scale()) {
+                // Chỉ hai khung kề thanh đổi: giữ tổng tỉ lệ của cặp trong danh sách đầy đủ.
+                let (a, b) = (visible[index - 1], visible[index]);
+                let pair = all[a] + all[b];
+                let sub = next[index - 1] + next[index];
+                let mut full = all.clone();
+                if sub > 0.0 {
+                    full[a] = pair * next[index - 1] / sub;
+                    full[b] = pair * next[index] / sub;
+                }
+                self.panel_event(target, PanelEvent::SplitWeights { weights: full, commit: false });
             }
             return;
         }
