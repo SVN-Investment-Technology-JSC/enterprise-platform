@@ -314,6 +314,8 @@ export function ReportScreen() {
   const [caps, setCaps] = useState<ReportCapabilities>();
   const [options, setOptions] = useState<ReportOptions>({ units: [], people: [], roles: [] });
   const [sources, setSources] = useState<ReportSourceDescriptor[]>([]);
+  // Khối chỉ chạy khi đã biết nguồn nhận bộ lọc nào, để không hỏi một lần thiếu kỳ rồi hỏi lại.
+  const [sourcesReady, setSourcesReady] = useState(false);
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [detail, setDetail] = useState<ReportDetail>();
   const [cloneFrom, setCloneFrom] = useState<ReportDetail>();
@@ -341,7 +343,8 @@ export function ReportScreen() {
         setOptions(opts);
         setSources(srcs);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Không mở được Báo cáo.'));
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Không mở được Báo cáo.'))
+      .finally(() => setSourcesReady(true));
     void loadList();
     return () => window.removeEventListener('popstate', onPop);
   }, [loadList]);
@@ -387,7 +390,7 @@ export function ReportScreen() {
 
   let content: ReactNode;
   if (error && !caps) content = <p className="m-0 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>;
-  else if (!caps) content = <p className="m-0 p-6 text-sm text-slate-500">Đang tải…</p>;
+  else if (!caps || (view.kind !== 'list' && !sourcesReady)) content = <p className="m-0 p-6 text-sm text-slate-500">Đang tải…</p>;
   else if (view.kind === 'view') {
     content = detail ? (
       <ReportViewer
