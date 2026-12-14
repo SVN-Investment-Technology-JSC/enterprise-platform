@@ -49,7 +49,7 @@ function fakeEnv(options: { supported?: (type: string) => boolean } = {}) {
       recorders.push(this);
     }
     get mimeType() {
-      return this.options.mimeType || 'audio/webm;codecs=opus';
+      return this.options.mimeType || 'audio/mp4;codecs=mp4a.40.2';
     }
     start(timeslice: number) {
       this.timeslice = timeslice;
@@ -89,7 +89,7 @@ describe('CallRecorder', () => {
     expect(fake.nodes.map((node) => node.trackId)).toEqual(['mic', 'peer-1']);
     expect(fake.nodes.every((node) => node.connectedTo === fake.destination)).toBe(true);
     expect(fake.recorders[0]!.timeslice).toBe(1_000);
-    expect(fake.recorders[0]!.options.mimeType).toBe('audio/webm;codecs=opus');
+    expect(fake.recorders[0]!.options.mimeType).toBe('audio/mp4;codecs=mp4a.40.2');
     expect(fake.recorders[0]!.stream).toBe(fake.destination.stream);
 
     // Người vào sau: thêm; người ra / luồng đã dừng: gỡ.
@@ -134,23 +134,23 @@ describe('CallRecorder', () => {
     const second = recorder.stop();
     const result = await first;
     expect(await second).toBe(result);
-    expect(result).toMatchObject({ mimeType: 'audio/webm', extension: 'webm', durationMs: 5_000 });
+    expect(result).toMatchObject({ mimeType: 'audio/mp4', extension: 'm4a', durationMs: 5_000 });
     expect(result.blob.size).toBe(7);
-    expect(result.blob.type).toBe('audio/webm');
+    expect(result.blob.type).toBe('audio/mp4');
     expect(fake.context.closed).toBe(true);
     expect(fake.nodes[0]!.disconnected).toBe(true);
     expect(recorder.active).toBe(false);
   });
 
-  it('Safari (chỉ có MP4) ra .m4a; lỗi giữa chừng báo qua onError', async () => {
-    const fake = fakeEnv({ supported: (type) => type.startsWith('audio/mp4') });
+  it('trình duyệt chỉ ghi được WebM (cũ hơn Chrome 126, Firefox) ra .webm; lỗi giữa chừng báo qua onError', async () => {
+    const fake = fakeEnv({ supported: (type) => type.startsWith('audio/webm') });
     const onError = jest.fn();
     const recorder = new CallRecorder(() => [], fake.env, onError);
     await recorder.start();
     fake.recorders[0]!.onerror?.({ error: new Error('hỏng') });
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'hỏng' }));
     const result = await recorder.stop();
-    expect(result).toMatchObject({ mimeType: 'audio/mp4', extension: 'm4a' });
+    expect(result).toMatchObject({ mimeType: 'audio/webm', extension: 'webm' });
   });
 
   it('không tạo được MediaRecorder: ném lỗi và giải phóng AudioContext', async () => {

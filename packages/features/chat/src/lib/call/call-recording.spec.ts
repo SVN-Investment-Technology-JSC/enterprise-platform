@@ -46,7 +46,10 @@ describe('ghi âm: máy trạng thái', () => {
 
 describe('ghi âm: định dạng', () => {
   it('ưu tiên Opus/WebM, rồi AAC/MP4 (Safari), rồi Ogg; không có gì thì để trình duyệt tự chọn', () => {
-    expect(pickRecordingFormat(() => true)).toEqual({ mimeType: 'audio/webm;codecs=opus', extension: 'webm' });
+    // Ưu tiên .m4a (AAC) vì mọi máy đều mở được; WebM chỉ khi trình duyệt không ghi được MP4.
+    expect(pickRecordingFormat(() => true)).toEqual({ mimeType: 'audio/mp4;codecs=mp4a.40.2', extension: 'm4a' });
+    expect(pickRecordingFormat((type) => type.startsWith('audio/webm'))).toEqual({ mimeType: 'audio/webm;codecs=opus', extension: 'webm' });
+    expect(pickRecordingFormat((type) => type === 'audio/webm')).toEqual({ mimeType: 'audio/webm', extension: 'webm' });
     expect(pickRecordingFormat((type) => type.startsWith('audio/mp4'))).toEqual({ mimeType: 'audio/mp4;codecs=mp4a.40.2', extension: 'm4a' });
     expect(pickRecordingFormat((type) => type === 'audio/mp4')).toEqual({ mimeType: 'audio/mp4', extension: 'm4a' });
     expect(pickRecordingFormat((type) => type === 'audio/ogg;codecs=opus')).toEqual({ mimeType: 'audio/ogg;codecs=opus', extension: 'ogg' });
