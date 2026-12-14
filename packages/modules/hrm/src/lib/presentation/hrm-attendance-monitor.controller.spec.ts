@@ -28,6 +28,7 @@ function setup(permissions: string[]) {
     getContext: jest.fn(async () => context),
     has: jest.fn((c: { principal: { permissions: string[] } }, p: string) => c.principal.permissions.includes(p)),
     resolveEmployee: jest.fn(async () => ({ employeeId: 'me', fullName: 'Tôi' })),
+    branchScope: jest.fn(async () => null as string[] | null),
   };
   return { controller: new HrmAttendanceMonitorController(ctx as never), ctx };
 }

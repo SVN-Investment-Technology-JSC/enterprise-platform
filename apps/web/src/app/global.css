@@ -5,6 +5,7 @@
 @import 'shadcn/tailwind.css';
 @import '@xyflow/react/dist/style.css';
 @source '../../../../packages/features/hrm';
+@source '../../../../packages/features/report';
 
 @custom-variant dark (&:is(.dark *));
 

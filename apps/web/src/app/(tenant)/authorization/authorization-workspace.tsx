@@ -31,6 +31,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { toast } from '@/components/ui/sonner';
+import { DataScopePanel } from './data-scope-panel';
 import { cn } from '@/lib/utils';
 import { panelButton } from '../side-panel';
 import {
@@ -501,6 +502,7 @@ export function AuthorizationWorkspace({
           <h1 className="m-0 text-[20px] font-bold tracking-[-0.3px]">Vai trò &amp; Phân quyền</h1>
         </div>
         <div className="flex gap-2">
+          <DataScopePanel />
           <button
             type="button"
             disabled={isRefreshing}

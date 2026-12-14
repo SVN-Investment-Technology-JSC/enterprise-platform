@@ -22,6 +22,8 @@ export interface WorkspaceActor {
   readonly isTenantAdmin: boolean;
   readonly canManage: boolean;
   readonly canWriteTasks: boolean;
+  /** Dùng nguồn Dự án và Công việc trong ứng dụng Báo cáo (`report.source.workspace`). */
+  readonly canUseReportSource?: boolean;
   readonly canCancelProjects?: boolean;
   readonly canDeleteWorkItems?: boolean;
   readonly canReverseWorkItems?: boolean;

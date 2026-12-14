@@ -57,6 +57,7 @@ import { actingManagerOn, listActingManagers, parseActingManagerCommand, upsertA
 import { retryOnConnectionError } from './retry-on-connection-error.js';
 import { tenantSlugFromEmail } from './tenant-login.js';
 import { TenantAuthorizationService, requiredActionsForUserUpdate, uuid } from './tenant-authorization.js';
+import { DataScopeGrantService } from './data-scope-grants.js';
 import { tenantActionAcceptors } from '@enterprise-platform/contracts-identity';
 import {
   appendSessionRevokedEvent,
@@ -126,6 +127,8 @@ export class PlatformIdentityService implements OnModuleDestroy {
    * reset (ECONNRESET) là request bị từ chối với 503.
    */
   readonly authorization = new TenantAuthorizationService((tenantId, operation) => this.withTenantAuthorizationDatabase(tenantId, operation));
+  /** Phạm vi xem theo nhánh sơ đồ tổ chức (bảng core_schema.data_scope_grants). */
+  readonly dataScopes = new DataScopeGrantService(this.authorization, (tenantId, operation) => this.withTenantAuthorizationDatabase(tenantId, operation));
 
   async login(input: LoginRequest): Promise<{
     principal: AuthenticatedPrincipal;

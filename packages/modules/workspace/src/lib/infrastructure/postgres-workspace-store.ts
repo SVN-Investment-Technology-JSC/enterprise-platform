@@ -1,3 +1,5 @@
+import type { ReportQuery, ReportResult } from '@enterprise-platform/contracts-report';
+import { runReportQuery, type Queryable as ReportQueryable, type ReportRunContext, type ReportSourceDefinition } from '@enterprise-platform/contracts-report/engine';
 import {
   PostgresPoolRegistry,
   TenantDatabaseRegistry,
@@ -1268,11 +1270,17 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     },
   };
 
+  readonly reportSource = {
+    run: async (tenantId: string, def: ReportSourceDefinition, query: ReportQuery, ctx: ReportRunContext): Promise<ReportResult> =>
+      runReportQuery((await this.poolFor(tenantId)) as unknown as ReportQueryable, def, query, ctx),
+  };
+
   readonly project = {
     list: async (
       tenantId: string,
       options: {
         userId?: string;
+        branch?: { readonly unitIds: readonly string[]; readonly userIds: readonly string[] };
         search?: string;
         status?: ProjectStatus;
         projectType?: string;
@@ -1291,8 +1299,14 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       // userId rỗng = quản trị viên tenant: bỏ hàng rào thành viên.
       if (options.userId) {
         values.push(options.userId);
-        where.push(`EXISTS (SELECT 1 FROM workspace_schema.project_members m
-                             WHERE m.project_id = p.id AND m.user_id = $${values.length})`);
+        const member = `EXISTS (SELECT 1 FROM workspace_schema.project_members m
+                             WHERE m.project_id = p.id AND m.user_id = $${values.length})`;
+        if (options.branch) {
+          // Phạm vi xem theo nhánh: đơn vị phụ trách trong nhánh; dự án chưa gắn đơn vị thì xét chủ nhiệm.
+          values.push(options.branch.unitIds, options.branch.userIds);
+          where.push(`(${member} OR p.org_unit_id = ANY($${values.length - 1}::uuid[])
+                       OR (p.org_unit_id IS NULL AND p.owner_user_id = ANY($${values.length}::uuid[])))`);
+        } else where.push(member);
       }
       if (options.search) {
         values.push(`%${options.search.trim()}%`);

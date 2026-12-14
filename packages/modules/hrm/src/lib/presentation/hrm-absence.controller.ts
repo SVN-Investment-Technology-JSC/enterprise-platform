@@ -15,6 +15,7 @@ import type { Request } from 'express';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
 import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';
@@ -160,9 +161,10 @@ export class HrmAbsenceController {
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
+      employeeIds: branchEmployeeIds,
     } = byMe
-      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
-      : await this.ctx.scoped(req, 'hrm.request.read', employeeId, forApproval === '1' ? approverPermissions('absence') : []);
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined, employeeIds: undefined }
+      : await this.ctx.scoped(req, 'hrm.request.read', employeeId, forApproval === '1' ? approverPermissions('absence') : [], 'hrm.request');
     employeeId = visibleEmployeeId;
     if (byMe) forApproval = undefined;
     if (employeeId) await syncEmployeeProcedureResults(pool, tenantId, employeeId);
@@ -178,9 +180,9 @@ export class HrmAbsenceController {
       4 + approvalScope.params.length + progress.params.length,
       applied,
     );
-    const filterParams = [tenantId, employeeId || null, status || null, ...approvalScope.params, ...progress.params, ...range.params];
+    const filterParams = [tenantId, employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }), status || null, ...approvalScope.params, ...progress.params, ...range.params];
     const whereSql = `tenant_id = $1
-         AND ($2::uuid IS NULL OR employee_id = $2)
+         AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))
          AND ($3::text IS NULL OR status = $3)
          AND ${approvalScope.sql}
          AND ${progress.sql}
@@ -258,7 +260,7 @@ export class HrmAbsenceController {
   @RequirePermission('hrm.read')
   @Get('absence-requests/:id')
   async get(@Req() req: Request, @Param('id') id: string) {
-    const context = await this.ctx.scoped(req, 'hrm.request.read', undefined, approverPermissions('absence'));
+    const context = await this.ctx.scoped(req, 'hrm.request.read', undefined, approverPermissions('absence'), 'hrm.request');
     const { pool, tenantId, principal, employeeId } = context;
     // Chỉ người có quyền xem đơn toàn tenant đọc mọi đơn; người duyệt chỉ đọc đơn trong phạm vi được giao; còn lại chỉ đơn của chính mình.
     const scope = this.ctx.has(context, 'hrm.request.read')

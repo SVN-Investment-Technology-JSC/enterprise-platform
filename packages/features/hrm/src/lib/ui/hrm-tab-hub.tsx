@@ -28,7 +28,7 @@ function HubInner({
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { any } = useHrmPermissions();
+  const { anyView: any } = useHrmPermissions();
   const visible = tabs.filter((tab) => any(tab.permissions));
   const active = resolveHubTab(visible, searchParams?.get('view') ?? null);
   if (!active) return null;
