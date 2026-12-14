@@ -6,7 +6,6 @@ import type {
   HrmSalaryOverviewMeta,
   HrmSalaryOverviewRow,
   HrmSalaryOverviewSort,
-  HrmSalaryType,
 } from '@enterprise-platform/contracts-hrm';
 import { HRM_SALARY_OVERVIEW_SORTS } from '@enterprise-platform/contracts-hrm';
 import {
@@ -57,8 +56,6 @@ function snapshot(row: Record<string, unknown>) {
     employee_id: row.employee_id,
     base_salary: row.base_salary == null ? null : Number(row.base_salary),
     salary_type: row.salary_type,
-    salary_grade_id: row.salary_grade_id ?? null,
-    salary_step_id: row.salary_step_id ?? null,
     effective_from: row.effective_from ? isoDate(row.effective_from) : null,
     effective_to: row.effective_to ? isoDate(row.effective_to) : null,
     status: row.status,
@@ -169,12 +166,9 @@ function addDays(day: string, delta: number): string {
 function salaryEntry(row: Record<string, unknown>): HrmSalaryEntry {
   return {
     baseSalary: Number(row.base_salary),
-    salaryType: row.salary_type as HrmSalaryType,
     currency: String(row.currency || 'VND'),
     effectiveFrom: isoDate(row.effective_from),
     effectiveTo: row.effective_to ? isoDate(row.effective_to) : null,
-    gradeName: (row.grade_name as string | null) ?? null,
-    stepNo: row.step_no == null ? null : Number(row.step_no),
     changeReason: (row.change_reason as string | null) ?? null,
   };
 }
@@ -190,11 +184,8 @@ export async function loadMySalary(
   today: string,
 ): Promise<HrmMySalary> {
   const { rows } = await db.query(
-    `SELECT p.base_salary, p.salary_type, p.currency, p.effective_from, p.effective_to, p.change_reason,
-            g.name AS grade_name, s.step_no
+    `SELECT p.base_salary, p.salary_type, p.currency, p.effective_from, p.effective_to, p.change_reason
        FROM hrm_schema.employee_salary_profiles p
-       LEFT JOIN hrm_schema.salary_grades g ON g.id = p.salary_grade_id AND g.tenant_id = p.tenant_id
-       LEFT JOIN hrm_schema.salary_grade_steps s ON s.id = p.salary_step_id AND s.tenant_id = p.tenant_id
       WHERE p.tenant_id=$1 AND p.employee_id=$2 AND p.status <> 'CANCELLED'
       ORDER BY p.effective_from DESC, p.created_at DESC`,
     [tenantId, employeeId],
@@ -236,7 +227,6 @@ function amount(prefix: string, row: Record<string, unknown>): HrmSalaryOverview
   return {
     profileId: String(row[`${prefix}_id`]),
     baseSalary: Number(row[`${prefix}_base_salary`]),
-    salaryType: row[`${prefix}_salary_type`] as HrmSalaryType,
     currency: String(row[`${prefix}_currency`] || 'VND'),
     effectiveFrom: isoDate(row[`${prefix}_effective_from`]),
     effectiveTo: row[`${prefix}_effective_to`] ? isoDate(row[`${prefix}_effective_to`]) : null,

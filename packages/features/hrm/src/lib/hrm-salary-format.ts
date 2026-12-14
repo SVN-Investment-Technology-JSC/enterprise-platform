@@ -6,11 +6,6 @@ export function formatMoneyVnd(value: number | string | null | undefined): strin
   return `${n.toLocaleString('vi-VN')} đ`;
 }
 
-export const SALARY_TYPE_LABELS: Record<string, string> = {
-  GROSS: 'Gross (trước thuế)',
-  NET: 'Net (thực nhận)',
-};
-
 export const SALARY_PROFILE_STATUS_LABELS: Record<string, string> = {
   ACTIVE: 'Đang hiệu lực',
   SUPERSEDED: 'Đã thay thế',
@@ -18,14 +13,12 @@ export const SALARY_PROFILE_STATUS_LABELS: Record<string, string> = {
 };
 
 export interface SalaryProfileForm {
-  salaryType: string;
   baseSalary: string;
   effectiveFrom: string;
   changeReason: string;
 }
 
 export interface SalaryProfilePayload {
-  salaryType: 'GROSS' | 'NET';
   baseSalary: number;
   currency: 'VND';
   effectiveFrom: string;
@@ -48,7 +41,6 @@ export function buildSalaryProfilePayload(
   return {
     ok: true,
     body: {
-      salaryType: form.salaryType === 'NET' ? 'NET' : 'GROSS',
       baseSalary: base,
       currency: 'VND',
       effectiveFrom: form.effectiveFrom,

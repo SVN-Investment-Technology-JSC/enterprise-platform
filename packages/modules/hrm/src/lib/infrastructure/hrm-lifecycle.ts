@@ -9,15 +9,11 @@ import { requireUuid } from './hrm-validation.js';
 export type LifecycleTable =
   | 'employee_profiles'
   | 'position_profiles'
-  | 'salary_grades'
-  | 'salary_grade_steps'
   | 'employee_family_members'
   | 'employment_contracts';
 const keys: Record<LifecycleTable, string> = {
   employee_profiles: 'employee_id',
   position_profiles: 'position_id',
-  salary_grades: 'id',
-  salary_grade_steps: 'id',
   employee_family_members: 'id',
   employment_contracts: 'id',
 };

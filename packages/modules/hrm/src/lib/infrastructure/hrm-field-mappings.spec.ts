@@ -358,8 +358,6 @@ describe('ngữ cảnh nhân viên đẩy sang thuộc tính PE', () => {
       query: jest.fn(async (sql: string) => {
         if (sql.includes('core_schema.employees'))
           return { rows: [{ user_id: 'user-nv' }], rowCount: 1 };
-        if (sql.includes('salary_grades'))
-          return { rows: [{ name: 'Bậc 3', code: 'B3' }], rowCount: 1 };
         if (sql.includes('leave_balances'))
           return { rows: [{ remaining: '4.5' }], rowCount: 1 };
         return { rows: [], rowCount: 0 };
@@ -375,11 +373,6 @@ describe('ngữ cảnh nhân viên đẩy sang thuộc tính PE', () => {
         scope: 'process',
       }),
       mapping({
-        hrmField: 'employee.level_code',
-        attributeCode: 'cap_bac',
-        scope: 'process',
-      }),
-      mapping({
         hrmField: 'business.leave_remaining',
         attributeCode: 'phep_con',
         scope: 'step',
@@ -392,11 +385,9 @@ describe('ngữ cảnh nhân viên đẩy sang thuộc tính PE', () => {
       mappings,
     );
     expect(values['employee.department_code']).toBe('KE_TOAN');
-    expect(values['employee.level_code']).toBe('B3');
     expect(values['business.leave_remaining']).toBe(4.5);
     expect(applyFieldMappings({}, values, mappings)).toEqual({
       'process:phong_ban': 'KE_TOAN',
-      'process:cap_bac': 'B3',
       'step:S1:phep_con': 4.5,
     });
 

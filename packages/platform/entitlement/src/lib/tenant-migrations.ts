@@ -717,6 +717,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0107-hrm-absent-day-confirmations',
       path: 'tenant/hrm/0107-hrm-absent-day-confirmations.sql',
     },
+    {
+      version: '0109-hrm-salary-decision-drop-grades',
+      path: 'tenant/hrm/0109-hrm-salary-decision-drop-grades.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

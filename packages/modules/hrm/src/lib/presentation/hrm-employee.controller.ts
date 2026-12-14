@@ -1335,10 +1335,10 @@ export class HrmEmployeeController {
         );
       await this.validatePositionReferences(db, tenantId, body);
       const inserted = await db.query(
-        `INSERT INTO hrm_schema.position_profiles (position_id,tenant_id,salary_grade_id,default_policy_id,description,responsibilities,requirements,authorities,active,created_by,updated_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)
+        `INSERT INTO hrm_schema.position_profiles (position_id,tenant_id,default_policy_id,description,responsibilities,requirements,authorities,active,created_by,updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
          ON CONFLICT (position_id) DO UPDATE SET
-           salary_grade_id=EXCLUDED.salary_grade_id, default_policy_id=EXCLUDED.default_policy_id,
+           default_policy_id=EXCLUDED.default_policy_id,
            description=EXCLUDED.description, responsibilities=EXCLUDED.responsibilities,
            requirements=EXCLUDED.requirements, authorities=EXCLUDED.authorities,
            active=EXCLUDED.active, updated_by=EXCLUDED.updated_by,
@@ -1349,7 +1349,6 @@ export class HrmEmployeeController {
         [
           positionId,
           tenantId,
-          body.salaryGradeId || null,
           body.defaultPolicyId || null,
           body.description || null,
           JSON.stringify(body.responsibilities || []),
@@ -1401,7 +1400,6 @@ export class HrmEmployeeController {
         tenantId,
         positionId,
         {
-          salary_grade_id: body.salaryGradeId,
           default_policy_id: body.defaultPolicyId,
           description: body.description,
           responsibilities:
@@ -1441,7 +1439,6 @@ export class HrmEmployeeController {
     if (body.active !== undefined && typeof body.active !== 'boolean')
       throw new BadRequestException('active phải là boolean');
     for (const [key, table] of [
-      ['salaryGradeId', 'salary_grades'],
       ['defaultPolicyId', 'policies'],
     ] as const) {
       const id = body[key];
@@ -1474,7 +1471,6 @@ export class HrmEmployeeController {
     @Query('search') search?: string,
     @Query('unit_id') unitId?: string,
     @Query('jd_status') jdStatus?: string,
-    @Query('salary_grade_id') salaryGradeId?: string,
   ) {
     const { pool, tenantId } = await this.ctx.getContext(
       req,
@@ -1488,9 +1484,6 @@ export class HrmEmployeeController {
          pos.name as position_name,
          unit.id as unit_id,
          unit.name as unit_name,
-         pp.salary_grade_id,
-         sg.code as salary_grade_code,
-         sg.name as salary_grade_name,
          pp.default_policy_id,
          pp.description as job_purpose,
          pp.responsibilities,
@@ -1509,8 +1502,6 @@ export class HrmEmployeeController {
          ON pp.position_id = pos.id
         AND pp.tenant_id = $1
         AND pp.deleted_at IS NULL
-       LEFT JOIN hrm_schema.salary_grades sg
-         ON sg.id = pp.salary_grade_id
        LEFT JOIN (
          SELECT node_id, count(DISTINCT user_id) as emp_count
          FROM core_schema.organization_node_assignments
@@ -1538,13 +1529,6 @@ export class HrmEmployeeController {
         unit: row.unit_id
           ? { id: row.unit_id as string, name: (row.unit_name as string) || '' }
           : null,
-        salaryGrade: row.salary_grade_id
-          ? {
-              id: row.salary_grade_id as string,
-              code: (row.salary_grade_code as string) || '',
-              name: (row.salary_grade_name as string) || '',
-            }
-          : null,
         defaultPolicyId: (row.default_policy_id as string | null) || null,
         jdStatus: isConfigured ? 'CONFIGURED' : 'NOT_CONFIGURED',
         jobPurpose: (row.job_purpose as string | null) || null,
@@ -1570,15 +1554,6 @@ export class HrmEmployeeController {
     }
     if (jdStatus && jdStatus !== 'ALL') {
       items = items.filter((it) => it.jdStatus === jdStatus);
-    }
-    if (salaryGradeId && salaryGradeId !== 'ALL') {
-      if (salaryGradeId === 'ASSIGNED') {
-        items = items.filter((it) => Boolean(it.salaryGrade));
-      } else if (salaryGradeId === 'UNASSIGNED') {
-        items = items.filter((it) => !it.salaryGrade);
-      } else {
-        items = items.filter((it) => it.salaryGrade?.id === salaryGradeId);
-      }
     }
 
     return {
@@ -2020,12 +1995,6 @@ export class HrmEmployeeController {
       (org?.position_code as string | null) ||
       (row.position_code as string | null) ||
       null;
-    const salaryGrade =
-      (org?.salary_grade_name as string | null) ||
-      (org?.salary_grade_code as string | null) ||
-      (row.salary_grade_name as string | null) ||
-      (row.salary_grade_code as string | null) ||
-      null;
     const directManagerName =
       (org?.direct_manager_name as string | null) || null;
     const directManagerTitle =
@@ -2067,7 +2036,6 @@ export class HrmEmployeeController {
       position: positionName,
       division: divisionName,
       positionCode: positionCode,
-      salaryGrade: salaryGrade,
       directManagerName: directManagerName,
       directManagerTitle: directManagerTitle,
       directManagerEmail: directManagerEmail,
@@ -2119,7 +2087,6 @@ export class HrmEmployeeController {
     return {
       positionId: row.position_id as string,
       tenantId: row.tenant_id as string,
-      salaryGradeId: row.salary_grade_id as string | null,
       defaultPolicyId: row.default_policy_id as string | null,
       description: row.description as string | null,
       responsibilities: (row.responsibilities as string[]) || [],

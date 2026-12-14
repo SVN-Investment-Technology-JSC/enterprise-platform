@@ -29,7 +29,7 @@ let mockQuery = new URLSearchParams('view=salaries');
 const mockReplace = jest.fn();
 jest.mock('next/navigation', () => ({
   useSearchParams: () => mockQuery,
-  usePathname: () => '/payroll',
+  usePathname: () => '/employees',
   useRouter: () => ({ replace: mockReplace, push: jest.fn() }),
 }));
 
@@ -50,8 +50,8 @@ const overviewRow = {
   departmentName: 'Phòng Kế toán',
   positionName: 'Kế toán viên',
   employmentStatus: 'OFFICIAL',
-  current: { profileId: 'p1', baseSalary: 12_000_000, salaryType: 'GROSS', currency: 'VND', effectiveFrom: shift(-30), effectiveTo: null },
-  upcoming: { profileId: 'p2', baseSalary: 15_000_000, salaryType: 'GROSS', currency: 'VND', effectiveFrom: shift(10), effectiveTo: null },
+  current: { profileId: 'p1', baseSalary: 12_000_000, currency: 'VND', effectiveFrom: shift(-30), effectiveTo: null },
+  upcoming: { profileId: 'p2', baseSalary: 15_000_000, currency: 'VND', effectiveFrom: shift(10), effectiveTo: null },
 };
 
 const PHONE_ITEM = 'pi-phone';
@@ -83,7 +83,7 @@ const resignedRow = tableRow({
   employeeCode: 'NV002',
   fullName: 'Trần Thị Bình',
   employmentStatus: 'RESIGNED',
-  current: { profileId: 'p9', baseSalary: 20_000_000, salaryType: 'NET', currency: 'VND', effectiveFrom: shift(-90), effectiveTo: null },
+  current: { profileId: 'p9', baseSalary: 20_000_000, currency: 'VND', effectiveFrom: shift(-90), effectiveTo: null },
   upcoming: null,
   allowances: [],
   values: { LUONG_CO_BAN: 20_000_000, DIEN_THOAI: null, TONG_THU_NHAP: 20_000_000, SO_NGUOI_PHU_THUOC: 0 },
@@ -97,7 +97,7 @@ const profiles = [
     id: 'p2',
     tenantId: 't',
     employeeId: EMP,
-    salaryType: 'GROSS',
+   
     baseSalary: 15_000_000,
     currency: 'VND',
     changeReason: 'Tăng lương định kỳ',
@@ -111,7 +111,7 @@ const profiles = [
     id: 'p1',
     tenantId: 't',
     employeeId: EMP,
-    salaryType: 'GROSS',
+   
     baseSalary: 12_000_000,
     currency: 'VND',
     changeReason: 'Hết thử việc',
@@ -230,11 +230,11 @@ beforeEach(() => {
       return {
         data: {
           asOf: localToday(),
-          current: { baseSalary: 12_000_000, salaryType: 'NET', currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null, gradeName: null, stepNo: null, changeReason: 'Hết thử việc' },
+          current: { baseSalary: 12_000_000, currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null, changeReason: 'Hết thử việc' },
           upcoming: null,
           history: [
-            { baseSalary: 12_000_000, salaryType: 'NET', currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null, gradeName: null, stepNo: null, changeReason: 'Hết thử việc' },
-            { baseSalary: 9_000_000, salaryType: 'NET', currency: 'VND', effectiveFrom: '2025-10-01', effectiveTo: '2025-12-31', gradeName: 'Ngạch A', stepNo: 1, changeReason: null },
+            { baseSalary: 12_000_000, currency: 'VND', effectiveFrom: '2026-01-01', effectiveTo: null, changeReason: 'Hết thử việc' },
+            { baseSalary: 9_000_000, currency: 'VND', effectiveFrom: '2025-10-01', effectiveTo: '2025-12-31', changeReason: null },
           ],
         },
       };
@@ -248,7 +248,7 @@ const callsTo = (path: string, method: string) => fetchMock.mock.calls.filter(([
 const body = (call: unknown[]) => JSON.parse(String((call[1] as { body: string }).body));
 
 describe('Mức lương nhân viên: bảng danh sách', () => {
-  it('một lưới phẳng: nhóm cột gộp, lương cơ bản, phụ cấp, tổng, người phụ thuộc, loại lương, hiệu lực, thay đổi sắp tới; mã nhân viên ở dòng phụ, không có cột Mã', async () => {
+  it('một lưới phẳng: nhóm cột gộp, lương cơ bản, phụ cấp, tổng, người phụ thuộc, hiệu lực, thay đổi sắp tới; mã nhân viên ở dòng phụ, không có cột Mã', async () => {
     mockActions.add('hrm.salary.read');
     render(<SalaryOverviewScreen />);
     const table = await screen.findByTestId('salary-grid');
@@ -259,7 +259,7 @@ describe('Mức lương nhân viên: bảng danh sách', () => {
     );
     expect(headers).not.toContain('Mã');
     expect(within(table).getByText('NV001')).toBeTruthy();
-    expect(within(table).getByText('Gross')).toBeTruthy();
+    expect(headers).not.toContain('Loại lương');
     const row = rowOf(table, 'Nguyễn Văn An');
     expect(within(row).getByText('12.000.000')).toBeTruthy();
     expect(within(row).getByText('300.000')).toBeTruthy();
@@ -303,7 +303,7 @@ describe('Mức lương nhân viên: bảng danh sách', () => {
     expect(order()).toEqual(['Bình', 'An']);
     expect(fetchMock.mock.calls.filter(([p]) => p === '/salary-table')).toHaveLength(1);
     fireEvent.click(within(table).getByText('Nguyễn Văn An'));
-    expect(mockReplace).toHaveBeenCalledWith(`/payroll?view=salaries&employee=${EMP}`, { scroll: false });
+    expect(mockReplace).toHaveBeenCalledWith(`/employees?view=salaries&employee=${EMP}`, { scroll: false });
   });
 
   it('ẩn hiện cột và nhớ lựa chọn', async () => {
@@ -412,7 +412,6 @@ describe('Mức lương nhân viên: nhập thẳng trong bảng', () => {
     expect(callsTo('/salary-table/allowances', 'PUT')).toHaveLength(1);
     expect(body(callsTo(`/employees/${EMP}/salary-profiles`, 'POST')[0])).toMatchObject({
       baseSalary: 13_000_000,
-      salaryType: 'GROSS',
       effectiveFrom: localToday(),
       changeReason: 'Cập nhật trên bảng mức lương',
     });
@@ -611,7 +610,7 @@ describe('Mức lương nhân viên: hồ sơ lương', () => {
     expect(within(history).queryByRole('button', { name: /Huỷ thay đổi/ })).toBeNull();
   });
 
-  it('form đổi lương: ô tiền tự thêm dấu chấm, ghi rõ độc lập với quyết định, gửi đúng dữ liệu', async () => {
+  it('form đổi lương: ô tiền tự thêm dấu chấm, gửi đúng dữ liệu', async () => {
     mockActions.add('hrm.salary.read');
     mockActions.add('hrm.salary.manage');
     mockQuery = new URLSearchParams(`view=salaries&employee=${EMP}`);
@@ -620,7 +619,8 @@ describe('Mức lương nhân viên: hồ sơ lương', () => {
     await within(history).findByText('Tăng lương định kỳ');
     fireEvent.click(within(history).getByRole('button', { name: /Thay đổi lương/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Thay đổi lương' });
-    expect(dialog.textContent).toContain('độc lập với quyết định nhân sự');
+    expect(dialog.textContent).toContain('Quyết định nhân sự');
+    expect(within(dialog).queryByText('Loại lương')).toBeNull();
     const amount = within(dialog).getByLabelText('Mức lương mới') as HTMLInputElement;
     fireEvent.change(amount, { target: { value: '16000000' } });
     expect(amount.value).toBe('16.000.000');
@@ -824,7 +824,7 @@ describe('Mức lương của tôi', () => {
     render(<MySalaryScreen />);
     const current = await screen.findByRole('region', { name: 'Mức lương đang áp dụng' });
     await within(current).findByText(/12\.000\.000/);
-    expect(within(current).getByText(/Net \(thực nhận\)/)).toBeTruthy();
+    expect(within(current).getByText(/Áp dụng từ/)).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Thay đổi sắp tới' })).getByText(/Chưa có thay đổi/)).toBeTruthy();
     const table = screen.getByRole('table', { name: 'Lịch sử lương của tôi' });
     expect(within(table).getByText(/9\.000\.000/)).toBeTruthy();

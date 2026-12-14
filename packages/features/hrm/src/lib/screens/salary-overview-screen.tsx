@@ -42,12 +42,6 @@ const STATUS_OPTIONS = [
   { value: 'ALL', label: 'Tất cả trạng thái' },
   ...Object.entries(EMPLOYMENT_STATUS_LABELS).map(([value, label]) => ({ value, label })),
 ];
-const TYPE_OPTIONS = [
-  { value: ALL, label: 'Mọi loại lương' },
-  { value: 'GROSS', label: 'Gross' },
-  { value: 'NET', label: 'Net' },
-  { value: 'NONE', label: 'Chưa có lương' },
-];
 const SALARY_REASON = 'Cập nhật trên bảng mức lương';
 
 interface Notice {
@@ -222,7 +216,6 @@ export default function SalaryOverviewScreen() {
       for (const item of base) {
         try {
           const created = await salaryApi.create(item.row.employeeId, {
-            salaryType: item.row.current?.salaryType === 'NET' ? 'NET' : 'GROSS',
             baseSalary: item.amount,
             currency: 'VND',
             effectiveFrom: date,
@@ -368,9 +361,6 @@ export default function SalaryOverviewScreen() {
         <div className="w-[calc(50%-4px)] sm:w-40">
           <SearchableSelect height={36} value={filters.position} clearable={false} options={positions} placeholder="Chức danh" onChange={(v) => setFilter('position', v || ALL)} />
         </div>
-        <div className="w-[calc(50%-4px)] sm:w-32">
-          <SearchableSelect height={36} value={filters.salaryType} clearable={false} options={TYPE_OPTIONS} placeholder="Loại lương" onChange={(v) => setFilter('salaryType', v || ALL)} />
-        </div>
         <div className="w-[calc(50%-4px)] sm:w-40">
           <SearchableSelect height={36} value={filters.status} clearable={false} options={STATUS_OPTIONS} placeholder="Trạng thái" onChange={(v) => setFilter('status', v || 'ACTIVE')} />
         </div>
@@ -496,7 +486,7 @@ export default function SalaryOverviewScreen() {
         onOpen={(r) => openEmployee(r)}
         onChangeSalary={(r) => setChangeFor(r)}
         loading={loading && rows.length === 0}
-        empty={filters.search || filters.unitId || filters.position || filters.salaryType ? 'Không có nhân viên phù hợp.' : 'Chưa có nhân viên trong phạm vi xem.'}
+        empty={filters.search || filters.unitId || filters.position ? 'Không có nhân viên phù hợp.' : 'Chưa có nhân viên trong phạm vi xem.'}
       />
 
       {bulkOpen ? <SalaryBulkDialog count={selectedVisible.length} targets={bulkTargets} onApply={applyBulk} onClose={() => setBulkOpen(false)} /> : null}
@@ -533,7 +523,7 @@ export default function SalaryOverviewScreen() {
         <SalaryChangeDialog
           employeeId={changeFor.employeeId}
           employeeName={changeFor.fullName}
-          defaults={{ baseSalary: changeFor.current?.baseSalary ?? null, salaryType: changeFor.current?.salaryType }}
+          defaults={{ baseSalary: changeFor.current?.baseSalary ?? null }}
           onClose={() => setChangeFor(null)}
           onSaved={() => void load(true)}
         />
