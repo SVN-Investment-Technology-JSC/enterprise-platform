@@ -174,6 +174,9 @@ export class NotificationInputError extends Error {
 }
 
 export class PostgresNotificationStore {
+  /** Đã thấy bảng `pending_resolutions` (migration core 0050) trên DB của công ty này. */
+  private pendingResolutionsReady = false;
+
   constructor(private readonly pool: Pool) {}
 
   async process(
@@ -199,6 +202,8 @@ export class PostgresNotificationStore {
       );
       if (!claimed.rowCount) return { status: 'duplicate' };
       if (!effectivePolicy.feedEnabled) return { status: 'suppressed' };
+      // Thông báo "cần xử lý" của một bản ghi mà việc đã xong (lượt xoá chạy trước, kể cả khi hai sự kiện tới gần như cùng lúc): không tạo.
+      if (await this.alreadyResolved(client, event, effectivePolicy.module)) return { status: 'suppressed' };
 
       await this.lockState(client, event.userId);
       const aggregate = effectivePolicy.aggregationKey
@@ -516,6 +521,26 @@ export class PostgresNotificationStore {
     const match = conditions.join(' AND ');
 
     return this.transaction(async (client) => {
+      // Khoá theo bản ghi và ghi dấu "việc đã xong" TRƯỚC khi tìm thông báo để xoá: thông báo cần xử lý của cùng bản ghi đang được
+      // ghi song song phải chờ khoá này, rồi thấy dấu và không tạo nữa (xem `alreadyResolved`).
+      const ref = pendingRef(input.entity, input.entityId);
+      await this.lockPendingRef(client, input.module, ref);
+      if (await this.hasPendingResolutions(client)) {
+        await client.query(
+          `INSERT INTO notification_schema.pending_resolutions (module, ref, kinds, user_ids, except_event_id, not_after)
+           VALUES ($1, $2, $3::text[], $4::uuid[], $5, COALESCE($6::timestamptz, now()))`,
+          [
+            input.module,
+            ref,
+            input.kinds && input.kinds.length > 0 ? [...input.kinds] : null,
+            input.userIds ? input.userIds.filter((id) => RESOLVE_USER_ID.test(id)) : null,
+            input.exceptEventId ?? null,
+            input.notAfter ?? null,
+          ],
+        );
+        // Dấu chỉ cần sống qua lúc sự kiện tồn được phát bù; dọn dấu cũ hơn 30 ngày (ít khi có, rẻ nhờ chỉ mục).
+        await client.query(`DELETE FROM notification_schema.pending_resolutions WHERE created_at < now() - interval '30 days'`);
+      }
       const users = await client.query<{ user_id: string }>(
         `SELECT DISTINCT user_id FROM notification_schema.notifications
           WHERE ${match}
@@ -886,6 +911,43 @@ export class PostgresNotificationStore {
     } finally {
       client.release();
     }
+  }
+
+  /** Khoá giao dịch theo bản ghi của thông báo cần xử lý (cùng khoá ở lượt ghi và lượt xoá). Luôn lấy TRƯỚC khoá `user_state`. */
+  private async lockPendingRef(client: PoolClient, module: string, ref: string): Promise<void> {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`notification-pending:${module}:${ref}`]);
+  }
+
+  /** Công ty đã có bảng dấu "việc đã xong" (migration core 0050) chưa; có rồi thì nhớ, khỏi hỏi lại. */
+  private async hasPendingResolutions(client: PoolClient): Promise<boolean> {
+    if (this.pendingResolutionsReady) return true;
+    const result = await client.query<{ ready: boolean }>(`SELECT to_regclass('notification_schema.pending_resolutions') IS NOT NULL AS ready`);
+    this.pendingResolutionsReady = result.rows[0]?.ready === true;
+    return this.pendingResolutionsReady;
+  }
+
+  /**
+   * Thông báo cần xử lý (`data.pendingRef`) mà bản ghi đã có dấu "việc đã xong" sinh không sớm hơn thông báo này (cùng loại, cùng người
+   * nếu dấu chỉ cho vài người, không phải chính lượt được giữ lại) thì coi như đã xử lý. Giữ khoá theo bản ghi tới hết giao dịch.
+   */
+  private async alreadyResolved(client: PoolClient, event: NotificationEventInput, module: string): Promise<boolean> {
+    const data = (event.data ?? {}) as Record<string, unknown>;
+    const ref = data[PENDING_ACTION_KEYS.ref];
+    if (typeof ref !== 'string' || !ref) return false;
+    await this.lockPendingRef(client, module, ref);
+    if (!(await this.hasPendingResolutions(client))) return false;
+    const kind = typeof data[PENDING_ACTION_KEYS.kind] === 'string' ? (data[PENDING_ACTION_KEYS.kind] as string) : null;
+    const eventId = typeof data[PENDING_ACTION_KEYS.eventId] === 'string' ? (data[PENDING_ACTION_KEYS.eventId] as string) : event.id;
+    const found = await client.query(
+      `SELECT 1 FROM notification_schema.pending_resolutions
+        WHERE module = $1 AND ref = $2 AND not_after >= $3::timestamptz
+          AND (kinds IS NULL OR $4::text = ANY(kinds))
+          AND (user_ids IS NULL OR $5::uuid = ANY(user_ids))
+          AND (except_event_id IS NULL OR except_event_id <> $6)
+        LIMIT 1`,
+      [module, ref, event.occurredAt, kind, event.userId, eventId],
+    );
+    return (found.rowCount ?? 0) > 0;
   }
 
   private async lockState(client: PoolClient, userId: string): Promise<UserStateRow> {
