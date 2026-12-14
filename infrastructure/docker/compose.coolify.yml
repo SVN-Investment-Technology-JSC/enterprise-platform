@@ -550,6 +550,10 @@ services:
       APNS_TEAM_ID: ${APNS_TEAM_ID:-W689RPSPTX}
       APNS_VOIP_TOPIC: ${APNS_VOIP_TOPIC:-com.savina.enterprise.platform.voip}
       WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
+      # Số kết nối DB tối đa của worker cho MỖI công ty, dùng chung cho mọi consumer. Mỗi sự kiện giữ HAI kết nối cùng lúc (hộp đã-xử-lý + việc
+      # của handler) nên 8 kết nối bị 4 sự kiện song song chiếm hết, các consumer khác chờ tới hết hạn (sự cố 14/12: tin chat, thông báo đẩy
+      # chậm cả giờ). Mặc định 32; DB tối đa 300 kết nối.
+      WORKER_MAX_CONNECTIONS_PER_TENANT: ${WORKER_MAX_CONNECTIONS_PER_TENANT:-32}
     depends_on:
       migrator:
         condition: service_completed_successfully

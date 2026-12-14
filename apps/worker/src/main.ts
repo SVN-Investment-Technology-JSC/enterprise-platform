@@ -136,11 +136,12 @@ const platformPool = createPostgresPool(
 );
 // Mỗi sự kiện của consumer dùng HAI kết nối cùng lúc (IdempotentInbox giữ một kết nối trong giao dịch, handler cần thêm kết nối
 // khác), nên số kết nối phải lớn hơn 2 × (số sự kiện xử lý song song); 4 kết nối với prefetch 8 làm cả pool kẹt (4 kết nối
-// "idle in transaction" chờ nhau tới hết hạn) và làm đói luôn relay outbox. Mặc định mới là 8 kết nối cho consumer.
+// "idle in transaction" chờ nhau tới hết hạn) và làm đói luôn relay outbox. Nhiều consumer dùng chung một pool của công ty nên 8 vẫn kẹt khi
+// có hàng trăm sự kiện dồn lại (sự cố 14/12: tin chat và thông báo đẩy chậm cả giờ): mặc định 32 (DB tối đa 300 kết nối).
 const tenantPools = new PostgresPoolRegistry(undefined, {
   maxPools: Number(process.env.WORKER_MAX_TENANT_POOLS ?? 100),
   maxConnectionsPerPool: Number(
-    process.env.WORKER_MAX_CONNECTIONS_PER_TENANT ?? 8,
+    process.env.WORKER_MAX_CONNECTIONS_PER_TENANT ?? 32,
   ),
 });
 // Relay outbox dùng pool RIÊNG (nhỏ): consumer có kẹt kết nối thì tín hiệu realtime của chat vẫn được phát đi.
