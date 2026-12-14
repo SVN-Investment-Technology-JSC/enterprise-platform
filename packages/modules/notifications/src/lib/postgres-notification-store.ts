@@ -173,9 +173,13 @@ export class NotificationInputError extends Error {
   }
 }
 
+/** Tỉ lệ lượt ghi dấu kiêm dọn dấu cũ (dấu chỉ cần sống qua lúc phát bù sự kiện tồn). */
+const CLEANUP_RATE = 0.02;
+
 export class PostgresNotificationStore {
-  /** Đã thấy bảng `pending_resolutions` (migration core 0050) trên DB của công ty này. */
+  /** Đã thấy bảng `pending_resolutions` / `removed_messages` (migration core 0050) trên DB của công ty này. */
   private pendingResolutionsReady = false;
+  private removedMessagesReady = false;
 
   constructor(private readonly pool: Pool) {}
 
@@ -204,6 +208,8 @@ export class PostgresNotificationStore {
       if (!effectivePolicy.feedEnabled) return { status: 'suppressed' };
       // Thông báo "cần xử lý" của một bản ghi mà việc đã xong (lượt xoá chạy trước, kể cả khi hai sự kiện tới gần như cùng lúc): không tạo.
       if (await this.alreadyResolved(client, event, effectivePolicy.module)) return { status: 'suppressed' };
+      // Tin đã bị thu hồi/xoá (lượt gỡ chạy trước, hoặc cùng lúc): không tạo, không gộp thông báo mang nội dung tin đó.
+      if (await this.messageRemoved(client, event, effectivePolicy.module)) return { status: 'suppressed' };
 
       await this.lockState(client, event.userId);
       const aggregate = effectivePolicy.aggregationKey
@@ -339,6 +345,20 @@ export class PostgresNotificationStore {
     const params = [input.module, input.sourceType, input.messageId];
 
     return this.transaction(async (client) => {
+      // Tin bị xoá hẳn: khoá theo tin và ghi dấu TRƯỚC khi tìm thông báo để gỡ; thông báo của tin này đang được ghi song song phải
+      // chờ khoá, rồi thấy dấu và không tạo (xem `messageRemoved`). Thu hồi chỉ đổi chữ (không `remove`) thì không cần dấu.
+      if (input.remove) {
+        await this.lockMessage(client, input.module, input.sourceType, input.messageId);
+        if (await this.hasRemovedMessages(client)) {
+          await client.query(
+            `INSERT INTO notification_schema.removed_messages (module, source_type, message_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+            [input.module, input.sourceType, input.messageId],
+          );
+          if (Math.random() < CLEANUP_RATE) {
+            await client.query(`DELETE FROM notification_schema.removed_messages WHERE created_at < now() - interval '30 days'`);
+          }
+        }
+      }
       const users = await client.query<{ user_id: string }>(
         `SELECT DISTINCT user_id FROM notification_schema.notifications
           WHERE ${match}
@@ -538,8 +558,10 @@ export class PostgresNotificationStore {
             input.notAfter ?? null,
           ],
         );
-        // Dấu chỉ cần sống qua lúc sự kiện tồn được phát bù; dọn dấu cũ hơn 30 ngày (ít khi có, rẻ nhờ chỉ mục).
-        await client.query(`DELETE FROM notification_schema.pending_resolutions WHERE created_at < now() - interval '30 days'`);
+        // Dấu chỉ cần sống qua lúc sự kiện tồn được phát bù; thỉnh thoảng dọn dấu cũ hơn 30 ngày (rẻ nhờ chỉ mục).
+        if (Math.random() < CLEANUP_RATE) {
+          await client.query(`DELETE FROM notification_schema.pending_resolutions WHERE created_at < now() - interval '30 days'`);
+        }
       }
       const users = await client.query<{ user_id: string }>(
         `SELECT DISTINCT user_id FROM notification_schema.notifications
@@ -916,6 +938,32 @@ export class PostgresNotificationStore {
   /** Khoá giao dịch theo bản ghi của thông báo cần xử lý (cùng khoá ở lượt ghi và lượt xoá). Luôn lấy TRƯỚC khoá `user_state`. */
   private async lockPendingRef(client: PoolClient, module: string, ref: string): Promise<void> {
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`notification-pending:${module}:${ref}`]);
+  }
+
+  /** Khoá giao dịch theo một tin (cùng khoá ở lượt ghi thông báo và lượt gỡ tin). Lấy sau khoá bản ghi, trước khoá `user_state`. */
+  private async lockMessage(client: PoolClient, module: string, sourceType: string, messageId: string): Promise<void> {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`notification-message:${module}:${sourceType}:${messageId}`]);
+  }
+
+  private async hasRemovedMessages(client: PoolClient): Promise<boolean> {
+    if (this.removedMessagesReady) return true;
+    const result = await client.query<{ ready: boolean }>(`SELECT to_regclass('notification_schema.removed_messages') IS NOT NULL AS ready`);
+    this.removedMessagesReady = result.rows[0]?.ready === true;
+    return this.removedMessagesReady;
+  }
+
+  /** Thông báo của một tin (`data.messageId`) mà tin đó đã bị gỡ hẳn (dấu `removed_messages` cùng phân hệ, cùng loại nguồn). */
+  private async messageRemoved(client: PoolClient, event: NotificationEventInput, module: string): Promise<boolean> {
+    const data = (event.data ?? {}) as Record<string, unknown>;
+    const messageId = typeof data['messageId'] === 'string' ? data['messageId'].trim() : '';
+    if (!messageId) return false;
+    await this.lockMessage(client, module, event.sourceType, messageId);
+    if (!(await this.hasRemovedMessages(client))) return false;
+    const found = await client.query(
+      `SELECT 1 FROM notification_schema.removed_messages WHERE module = $1 AND source_type = $2 AND message_id = $3`,
+      [module, event.sourceType, messageId],
+    );
+    return (found.rowCount ?? 0) > 0;
   }
 
   /** Công ty đã có bảng dấu "việc đã xong" (migration core 0050) chưa; có rồi thì nhớ, khỏi hỏi lại. */

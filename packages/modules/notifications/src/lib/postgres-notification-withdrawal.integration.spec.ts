@@ -40,7 +40,7 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
     adminUrl.pathname = `/${databaseName}`;
     pool = new Pool({ connectionString: adminUrl.toString() });
     const root = resolve(__dirname, '../../../../..');
-    for (const path of ['migrations/tenant/core/0001-core-schema.sql', 'migrations/tenant/core/0008-notifications.sql']) {
+    for (const path of ['migrations/tenant/core/0001-core-schema.sql', 'migrations/tenant/core/0008-notifications.sql', 'migrations/tenant/core/0050-notification-pending-resolutions.sql']) {
       await pool.query(await readFile(resolve(root, path), 'utf8'));
     }
     for (const [key, id] of Object.entries(users)) {
@@ -279,4 +279,33 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
     expect(events.map((event) => event.event_name)).toEqual(['notification.updated', 'notification.summary-updated']);
     expect(events[1].payload).toEqual({ summary: { unreadCount: 1, lastSequence: sequence + 2 } });
   });
+
+  describe('tin bị xoá hẳn tới trước hoặc cùng lúc với thông báo nhắc (sự cố 14/12/2026)', () => {
+    const remove = (messageId: string) => {
+      if (!rule) throw new Error('core.chat.message.recalled has no withdrawal rule');
+      return store.withdrawByMessage(tenantId, { module: rule.module, sourceType: rule.sourceType, messageId, title: rule.title, body: rule.body, remove: true });
+    };
+    const mentionsOf = async (messageId: string) =>
+      (await pool.query(`SELECT 1 FROM notification_schema.notifications WHERE data->>'messageId' = $1 OR data->'messageIds' ? $1`, [messageId])).rowCount;
+
+    it('thu hồi được xử lý TRƯỚC thông báo nhắc: không tạo thông báo mang nội dung tin đã thu hồi', async () => {
+      const messageId = randomUUID();
+      await remove(messageId);
+      await mention({ messageId, conversationId: randomUUID(), mentioned: [users.binh, users.chi], excerpt: 'nội dung đã thu hồi' });
+      expect(await mentionsOf(messageId)).toBe(0);
+      expect(await allEventPayloads()).not.toContain('nội dung đã thu hồi');
+    });
+
+    it('thu hồi và nhắc chạy song song nhiều lần: không bao giờ còn thông báo của tin đã thu hồi', async () => {
+      for (let round = 0; round < 8; round += 1) {
+        const messageId = randomUUID();
+        await Promise.all([
+          mention({ messageId, conversationId: randomUUID(), mentioned: [users.binh, users.chi], excerpt: `song song ${round}` }),
+          remove(messageId),
+        ]);
+        expect(await mentionsOf(messageId)).toBe(0);
+      }
+    });
+  });
 });
+

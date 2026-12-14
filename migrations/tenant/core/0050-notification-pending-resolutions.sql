@@ -16,3 +16,16 @@ CREATE TABLE IF NOT EXISTS notification_schema.pending_resolutions (
 
 CREATE INDEX IF NOT EXISTS pending_resolutions_ref_idx ON notification_schema.pending_resolutions (module, ref);
 CREATE INDEX IF NOT EXISTS pending_resolutions_created_idx ON notification_schema.pending_resolutions (created_at);
+
+-- Cùng khe như trên ở đường thu hồi/xoá tin: tin chat (lõi, công việc) hay trao đổi hồ sơ bị xoá trong lúc thông báo "nhắc đến
+-- bạn" của tin đó đang được ghi thì thông báo ghi sau nằm lại với nội dung tin đã xoá. Lượt gỡ (luật có `remove`) ghi dấu ở đây;
+-- thông báo của tin đã có dấu thì không tạo, không gộp vào thông báo cũ.
+CREATE TABLE IF NOT EXISTS notification_schema.removed_messages (
+  module text NOT NULL,
+  source_type text NOT NULL,
+  message_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (module, source_type, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS removed_messages_created_idx ON notification_schema.removed_messages (created_at);
