@@ -40,6 +40,7 @@ import { Button } from '../button';
 import { InfoNote, StatusPill } from '../settings-kit';
 import { toast } from '../toast';
 import { EmployeePayrollDrawer } from './employee-drawer';
+import { FinalizeConfirmDialog } from './finalize-confirm-dialog';
 import { InputsStep } from './inputs-step';
 import { PrecheckStep } from './precheck-step';
 import { PayrollResultsTable } from './results-table';
@@ -85,6 +86,7 @@ export function PayrollPeriodDetail({
   const [baseNet, setBaseNet] = useState<Map<string, number> | null>(null);
   const [loadingRun, setLoadingRun] = useState(false);
   const [busy, setBusy] = useState('');
+  const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [error, setError] = useState<{ message: string; details: string[] } | null>(null);
   const [drawer, setDrawer] = useState<{ id: string; name: string; tab: 'explain' | 'record'; withRun: boolean } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -373,26 +375,16 @@ export function PayrollPeriodDetail({
       actions={
         <>
           {can('hrm.payroll.finalize') && !finalized ? (
-            <Popconfirm
-              title="Chốt bảng lương?"
-              description="Sau khi chốt không sửa được; muốn sửa phải mở lần điều chỉnh."
-              okText="Chốt"
-              okType="primary"
+            <Button
+              size="sm"
+              className="h-8 bg-violet-600 text-[13px] font-semibold text-white hover:bg-violet-700"
               disabled={!canFinalize || Boolean(busy)}
-              onConfirm={async () => {
-                await act('finalize', () => payrollRunsApi.finalize(run.id), 'Đã chốt bảng lương', 'finalize');
-              }}
+              title={canFinalize ? undefined : requireReview ? 'Cần duyệt trước khi chốt' : 'Cần tính lương trước khi chốt'}
+              onClick={() => setConfirmFinalize(true)}
             >
-              <Button
-                size="sm"
-                className="h-8 bg-violet-600 text-[13px] font-semibold text-white hover:bg-violet-700"
-                disabled={!canFinalize || Boolean(busy)}
-                title={canFinalize ? undefined : requireReview ? 'Cần duyệt trước khi chốt' : 'Cần tính lương trước khi chốt'}
-              >
-                {spinner('finalize', <Lock className="size-3.5" />)}
-                Chốt bảng lương
-              </Button>
-            </Popconfirm>
+              {spinner('finalize', <Lock className="size-3.5" />)}
+              Chốt bảng lương
+            </Button>
           ) : null}
           {can('hrm.payroll.publish') && finalized ? (
             <Button
@@ -663,6 +655,17 @@ export function PayrollPeriodDetail({
           initialTab={drawer.tab}
           onChanged={() => void onChanged().then(loadRun)}
           onClose={() => setDrawer(null)}
+        />
+      ) : null}
+
+      {confirmFinalize && run ? (
+        <FinalizeConfirmDialog
+          runId={run.id}
+          adjustment={adjustment}
+          onClose={() => setConfirmFinalize(false)}
+          onConfirm={async () => {
+            await act('finalize', () => payrollRunsApi.finalize(run.id), 'Đã chốt bảng lương', 'finalize');
+          }}
         />
       ) : null}
     </div>

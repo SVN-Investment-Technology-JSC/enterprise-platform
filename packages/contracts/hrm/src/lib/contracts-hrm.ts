@@ -1,3 +1,4 @@
+import type { HrmPayslipFeedbackSummary } from './contracts-hrm-payslip-policy.js';
 // ============================================================================
 // HRM Contracts (Phase 1 — 23 Tables & API Specifications)
 // Source specs: D:\HRM\DOCX_md\P2_S3_HRM_API.md & HRM_Lược đồ ERD.md
@@ -2197,6 +2198,8 @@ export interface HrmPayslip {
   readonly kind?: HrmPayslipKind;
   /** Phiếu điều chỉnh: phiếu của bản chốt trước mà phiếu này điều chỉnh. */
   readonly adjustsPayslipId?: string | null;
+  /** Chỉ có ở GET my-payslips: trạng thái trao đổi với HR trên phiếu. */
+  readonly feedback?: HrmPayslipFeedbackSummary | null;
 }
 
 // ----------------------------------------------------------------------------

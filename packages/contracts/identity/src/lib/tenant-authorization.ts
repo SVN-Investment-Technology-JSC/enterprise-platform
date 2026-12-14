@@ -336,6 +336,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Xem mức lương của nhân viên thuộc cấp (theo sơ đồ tổ chức)',
   },
   {
+    key: 'hrm.insurance.read',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem thông tin bảo hiểm của nhân viên (số sổ BHXH, cơ sở đóng bảo hiểm)',
+  },
+  {
     key: 'hrm.dependent.read',
     group: 'Nhân sự & Công · Tiền lương',
     label: 'Xem hồ sơ người phụ thuộc toàn tenant',
@@ -429,6 +434,11 @@ export const HRM_PERMISSION_ACTIONS = [
     key: 'hrm.payroll.reopen',
     group: 'Nhân sự & Công · Tiền lương',
     label: 'Mở lần điều chỉnh cho bảng lương đã chốt (bắt buộc lý do, ghi nhật ký)',
+  },
+  {
+    key: 'hrm.payroll.payslip.reply',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Xem và trả lời trao đổi, khiếu nại của nhân viên trên phiếu lương',
   },
   {
     key: 'hrm.automation.manage',
@@ -1202,8 +1212,9 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.employee.export': ['hrm.employee.read.unit'],
       'hrm.contract.read': ['hrm.employee.read.unit'],
       'hrm.contract.manage': ['hrm.contract.read', 'hrm.employee.read', 'hrm.employee.read.unit'],
-      'hrm.employee.manage': ['hrm.employee.read', 'hrm.employee.sensitive'],
-      'hrm.employee.sensitive': ['hrm.employee.read'],
+      'hrm.employee.manage': ['hrm.employee.read', 'hrm.employee.sensitive', 'hrm.insurance.read'],
+      // Số sổ BHXH vốn nằm trong nhóm dữ liệu nhạy cảm: ai xem được dữ liệu nhạy cảm thì xem được thông tin bảo hiểm.
+      'hrm.employee.sensitive': ['hrm.employee.read', 'hrm.insurance.read'],
       'hrm.employee.link-account': ['hrm.employee.read'],
       'hrm.custody.manage': ['hrm.employee.read'],
       'hrm.appointment.read': ['hrm.appointment.read.unit'],
@@ -1234,7 +1245,7 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.advance.disburse': ['hrm.advance.read'],
       'hrm.salary.read': ['hrm.salary.read.unit'],
       'hrm.salary.export': ['hrm.salary.read.unit'],
-      'hrm.salary.manage': ['hrm.salary.read', 'hrm.salary.read.unit'],
+      'hrm.salary.manage': ['hrm.salary.read', 'hrm.salary.read.unit', 'hrm.insurance.read'],
       'hrm.career.read': ['hrm.career.read.unit'],
       'hrm.payroll.policy.manage': ['hrm.payroll.policy.read'],
       'hrm.payroll.configure': ['hrm.payroll.policy.read'],

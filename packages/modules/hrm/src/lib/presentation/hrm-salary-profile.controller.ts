@@ -43,6 +43,14 @@ import {
   testSalaryFormula,
 } from '../infrastructure/hrm-salary-table.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
+import {
+  assertSalaryRankAllows,
+  excludeHiddenFromScope,
+  loadSalaryRankFilter,
+  SALARY_RANK_DENIED,
+  type SalaryRankFilter,
+} from '../infrastructure/hrm-payslip-policy.js';
+import { redactInsuranceRow } from '../infrastructure/hrm-salary-visibility.js';
 import { requireDate, requireUuid } from '../infrastructure/hrm-validation.js';
 
 type HrmContext = Awaited<ReturnType<HrmContextService['getContext']>>;
@@ -56,17 +64,20 @@ const meta = (req: Request) => ({ requestId: req.headers['x-request-id'] as stri
 export async function salaryViewScope(
   ctx: HrmContextService,
   req: Request,
-): Promise<{ context: HrmContext; employeeIds: readonly string[] | null }> {
+): Promise<{ context: HrmContext; employeeIds: readonly string[] | null; rank: SalaryRankFilter | null }> {
   const context = await ctx.getContext(req, 'hrm.read');
-  if (ctx.has(context, 'hrm.salary.read')) return { context, employeeIds: null };
-  if (!ctx.has(context, 'hrm.salary.read.unit'))
+  const company = ctx.has(context, 'hrm.salary.read');
+  if (!company && !ctx.has(context, 'hrm.salary.read.unit'))
     throw new ForbiddenException({
       statusCode: 403,
       code: 'PERMISSION_DENIED',
       message: 'Bạn không có quyền xem mức lương của nhân viên.',
     });
+  // Luật "chức vụ thấp hơn không xem lương chức vụ cao hơn" (Thiết lập lương); null khi tắt hoặc người xem được miễn.
+  const rank = await loadSalaryRankFilter(context.pool, context.tenantId, context.principal);
+  if (company) return { context, employeeIds: null, rank };
   const own = await ctx.resolveEmployee(context.pool, context.tenantId, context.principal.userId);
-  return { context, employeeIds: await loadTeamEmployeeIds(context.pool, context.tenantId, own.employeeId) };
+  return { context, employeeIds: await loadTeamEmployeeIds(context.pool, context.tenantId, own.employeeId), rank };
 }
 
 /**
@@ -100,9 +111,9 @@ export class HrmSalaryProfileController {
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ): Promise<HrmSalaryOverviewResponse & { meta: { requestId: string } }> {
-    const { context, employeeIds } = await salaryViewScope(this.ctx, req);
+    const { context, employeeIds, rank } = await salaryViewScope(this.ctx, req);
     const result = await listSalaryOverview(context.pool, context.tenantId, {
-      employeeIds,
+      employeeIds: await excludeHiddenFromScope(context.pool, context.tenantId, employeeIds, rank),
       search,
       unitId,
       includeInactive: includeInactive === '1' || includeInactive === 'true',
@@ -125,10 +136,15 @@ export class HrmSalaryProfileController {
   @Get('salary-table')
   @RequirePermission('hrm.read')
   async table(@Req() req: Request): Promise<HrmSalaryTableResponse & { meta: { requestId: string } }> {
-    const { context, employeeIds } = await salaryViewScope(this.ctx, req);
-    const result = await listSalaryTable(context.pool, context.tenantId, { employeeIds, today: salaryToday() });
+    const { context, employeeIds, rank } = await salaryViewScope(this.ctx, req);
+    const result = await listSalaryTable(context.pool, context.tenantId, {
+      employeeIds: await excludeHiddenFromScope(context.pool, context.tenantId, employeeIds, rank),
+      today: salaryToday(),
+    });
+    // Cơ sở đóng bảo hiểm là thông tin bảo hiểm: cần quyền xem bảo hiểm riêng.
+    const insurance = this.ctx.has(context, 'hrm.insurance.read');
     return {
-      data: result.rows,
+      data: insurance ? result.rows : result.rows.map((row) => redactInsuranceRow(row, result.meta.columns.columns)),
       meta: { ...result.meta, scope: employeeIds ? 'unit' : 'company', ...meta(req) },
     };
   }
@@ -193,7 +209,12 @@ export class HrmSalaryProfileController {
       byEmployee.set(employeeId, list);
     }
     const results: HrmSalaryTableAllowanceResult[] = [];
+    const rank = await loadSalaryRankFilter(pool, tenantId, principal);
     for (const [employeeId, list] of byEmployee) {
+      if (rank?.hiddenEmployeeIds.has(employeeId)) {
+        for (const change of list) results.push({ employeeId, payItemId: change.payItemId, status: 'FAILED', message: SALARY_RANK_DENIED });
+        continue;
+      }
       try {
         const done = await hrmTransaction(pool, (db) =>
           applySalaryTableAllowances(db, tenantId, principal.userId, employeeId, list, effectiveFrom),
@@ -223,6 +244,7 @@ export class HrmSalaryProfileController {
   ): Promise<{ data: HrmEmployeePayrollHistory; meta: { requestId: string } }> {
     requireUuid(employeeId, 'Mã nhân viên');
     const context = await this.ctx.getContext(req, 'hrm.read');
+    assertSalaryRankAllows(await loadSalaryRankFilter(context.pool, context.tenantId, context.principal), employeeId);
     const denied = (message: string) =>
       new ForbiddenException({ statusCode: 403, code: 'PERMISSION_DENIED', message });
     let scope: 'company' | 'unit';
@@ -250,6 +272,12 @@ export class HrmSalaryProfileController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.salary.manage');
     requireUuid(id, 'Mã hồ sơ lương');
+    const rank = await loadSalaryRankFilter(pool, tenantId, principal);
+    if (rank) {
+      const owner = (await pool.query(`SELECT employee_id FROM hrm_schema.employee_salary_profiles WHERE tenant_id=$1 AND id=$2`, [tenantId, id]))
+        .rows[0]?.employee_id as string | undefined;
+      if (owner) assertSalaryRankAllows(rank, owner);
+    }
     const result = await hrmTransaction(pool, (db) =>
       cancelSalaryProfile(db, tenantId, principal.userId, id, body?.reason),
     );

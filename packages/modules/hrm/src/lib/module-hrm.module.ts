@@ -5,6 +5,7 @@ import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { HrmAccessGuard } from './infrastructure/hrm-access.guard.js';
 import { HrmInvalidInputInterceptor } from './infrastructure/hrm-invalid-input.interceptor.js';
 import { HrmPayrollSodController } from './presentation/hrm-payroll-sod.controller.js';
+import { HrmPayslipPolicyController } from './presentation/hrm-payslip-policy.controller.js';
 import { HrmApprovalPolicyService } from './infrastructure/hrm-approval-policy.js';
 import { HrmContextService } from './infrastructure/hrm-context.service.js';
 import { HrmRequestProxyService } from './infrastructure/hrm-request-proxy.js';
@@ -77,6 +78,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmSecondmentController,
     HrmTaskApprovalController,
     HrmPayrollSodController,
+    HrmPayslipPolicyController,
     HrmContractController,
     HrmCustodyController,
     HrmDependentController,

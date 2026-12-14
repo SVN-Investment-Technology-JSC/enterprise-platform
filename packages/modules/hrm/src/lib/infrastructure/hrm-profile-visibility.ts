@@ -39,9 +39,13 @@ export function redactSensitiveDependent<T extends object>(dependent: T): T {
   return nullify(dependent, DEPENDENT_CAMEL);
 }
 
-/** Hồ sơ đã map sang camelCase (mapProfile), kể cả thân nhân nhúng trong hồ sơ. */
-export function redactSensitiveProfile<T extends object>(profile: T): T {
-  const redacted = nullify(profile, CAMEL) as T & { dependents?: unknown };
+/**
+ * Hồ sơ đã map sang camelCase (mapProfile), kể cả thân nhân nhúng trong hồ sơ.
+ * `keepInsurance`: người có quyền xem thông tin bảo hiểm (`hrm.insurance.read`) vẫn thấy số sổ BHXH.
+ */
+export function redactSensitiveProfile<T extends object>(profile: T, options: { keepInsurance?: boolean } = {}): T {
+  const keys = options.keepInsurance ? CAMEL.filter((key) => key !== 'socialInsuranceNumber') : CAMEL;
+  const redacted = nullify(profile, keys) as T & { dependents?: unknown };
   if (Array.isArray(redacted.dependents))
     return {
       ...redacted,

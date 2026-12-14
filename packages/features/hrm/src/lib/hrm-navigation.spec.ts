@@ -96,7 +96,7 @@ describe('HRM navigation', () => {
   });
 
   it('Thiết lập lương: các mục theo thứ tự đã chốt, mục Nâng cao ở cuối', () => {
-    expect(PAYROLL_SETUP_SECTIONS.map((s) => s.id)).toEqual(['trip-allowance', 'overtime', 'sod', 'advanced']);
+    expect(PAYROLL_SETUP_SECTIONS.map((s) => s.id)).toEqual(['trip-allowance', 'overtime', 'sod', 'payslip', 'advanced']);
     // Mức lương theo số kế toán nhập: không còn mục Ngạch bậc lương.
     for (const s of PAYROLL_SETUP_SECTIONS) expect(s.permissions).toEqual(['hrm.payroll.configure']);
   });

@@ -71,6 +71,10 @@ describe('HrmSalaryProfileController – khai báo quyền', () => {
   });
 });
 
+/** Bỏ câu kiểm tra bảng cài đặt phiếu lương (luật thứ tự chức vụ, 0110) để lấy truy vấn dữ liệu chính. */
+const dataCalls = (query: jest.Mock) =>
+  query.mock.calls.filter(([sql]: unknown[]) => !String(sql).includes('payroll_policy_settings'));
+
 describe('GET my-salary', () => {
   it('chỉ đọc lương của nhân viên gắn với tài khoản đăng nhập', async () => {
     const { ctx, query } = setup(template('employee'));
@@ -91,7 +95,7 @@ describe('GET salary-overview theo phạm vi', () => {
   const run = async (permissions: readonly string[]) => {
     const { ctx, query } = setup(permissions);
     const result = await new HrmSalaryProfileController(ctx as never).overview(req);
-    return { result, scopeParam: query.mock.calls[0][1][1] };
+    return { result, scopeParam: dataCalls(query)[0][1][1] };
   };
 
   it('hrm.salary.read (C&B, trưởng phòng nhân sự) xem toàn công ty', async () => {
@@ -137,10 +141,10 @@ describe('bảng mức lương: salary-table và cấu hình cột', () => {
     const result = await company.controller.table(req);
     expect(result.meta.scope).toBe('company');
     expect(result.meta.columns.isDefault).toBe(true);
-    expect(company.query.mock.calls[0][1][1]).toBeNull();
+    expect(dataCalls(company.query)[0][1][1]).toBeNull();
     const unit = make(expandTenantActions(['hrm.self.read', 'hrm.salary.read.unit']));
     expect((await unit.controller.table(req)).meta.scope).toBe('unit');
-    expect(unit.query.mock.calls[0][1][1]).toEqual([TEAM]);
+    expect(dataCalls(unit.query)[0][1][1]).toEqual([TEAM]);
     for (const permissions of [template('employee'), template('department-head'), template('payroll-approver'), expandTenantActions(['hrm.salary.export'])])
       if (!permissions.includes('hrm.salary.read.unit')) {
         const denied = make(permissions);

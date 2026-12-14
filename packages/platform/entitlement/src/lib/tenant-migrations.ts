@@ -727,6 +727,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       path: 'tenant/hrm/0109-hrm-salary-decision-drop-grades.sql',
     },
     {
+      version: '0110-hrm-payslip-policy-salary-rank',
+      path: 'tenant/hrm/0110-hrm-payslip-policy-salary-rank.sql',
+    },
+    {
       version: '0111-hrm-decision-reward-discipline-termination',
       path: 'tenant/hrm/0111-hrm-decision-reward-discipline-termination.sql',
     },
