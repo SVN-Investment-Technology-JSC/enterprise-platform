@@ -1,3 +1,5 @@
+import type { ReportQuery, ReportResult } from '@enterprise-platform/contracts-report';
+import { runReportQuery, type Queryable as ReportQueryable, type ReportRunContext, type ReportSourceDefinition } from '@enterprise-platform/platform-report/engine';
 import {
   PostgresPoolRegistry,
   TenantDatabaseRegistry,
@@ -1266,6 +1268,11 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         tablesReady: row?.tables_ready ?? false,
       };
     },
+  };
+
+  readonly reportSource = {
+    run: async (tenantId: string, def: ReportSourceDefinition, query: ReportQuery, ctx: ReportRunContext): Promise<ReportResult> =>
+      runReportQuery((await this.poolFor(tenantId)) as unknown as ReportQueryable, def, query, ctx),
   };
 
   readonly project = {

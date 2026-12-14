@@ -33,6 +33,7 @@ import { HrmShiftController } from './presentation/hrm-shift.controller.js';
 import { HrmWorkScheduleController } from './presentation/hrm-work-schedule.controller.js';
 import { HrmTimesheetController } from './presentation/hrm-timesheet.controller.js';
 import { HrmAttendanceMonitorController } from './presentation/hrm-attendance-monitor.controller.js';
+import { HrmReportSourcesController } from './presentation/hrm-report-sources.controller.js';
 import { HrmTimesheetBoardController } from './presentation/hrm-timesheet-board.controller.js';
 import { HrmTimeSettingsController } from './presentation/hrm-time-settings.controller.js';
 import { HrmRequestQuotaSettingsController } from './presentation/hrm-request-quota-settings.controller.js';
@@ -119,6 +120,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmRequestController,
     HrmTimesheetController,
     HrmTimesheetBoardController,
+    HrmReportSourcesController,
     HrmAttendanceMonitorController,
     HrmSalaryController,
     HrmSalaryProfileController,

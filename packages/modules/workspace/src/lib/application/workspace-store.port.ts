@@ -1,3 +1,5 @@
+import type { ReportQuery, ReportResult } from '@enterprise-platform/contracts-report';
+import type { ReportRunContext, ReportSourceDefinition } from '@enterprise-platform/platform-report/engine';
 import type {
   CalendarEvent,
   ChatChannel,
@@ -546,6 +548,10 @@ export interface WorkspaceAuditEntry {
 }
 
 export interface WorkspaceStore {
+  /** Chạy câu hỏi của Báo cáo tuỳ biến trên một nguồn Workspace, trong phạm vi do tầng ứng dụng tính. */
+  readonly reportSource: {
+    run(tenantId: string, def: ReportSourceDefinition, query: ReportQuery, ctx: ReportRunContext): Promise<ReportResult>;
+  };
   readonly diagnostics: {
     schemaStatus(tenantId: string): Promise<WorkspaceSchemaStatus>;
   };

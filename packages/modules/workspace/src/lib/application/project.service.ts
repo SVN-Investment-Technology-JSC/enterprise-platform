@@ -278,7 +278,7 @@ export class ProjectService {
   ) {}
 
   /** Phạm vi nhánh của người gọi; không hỏi khi người gọi đã thấy mọi dự án. */
-  private async branchOf(actor: WorkspaceActor): Promise<ProjectBranchScope | null> {
+  async branchOf(actor: WorkspaceActor): Promise<ProjectBranchScope | null> {
     if (seesAllProjects(actor) || !this.dataScopes) return null;
     return this.dataScopes.projectScope(actor.tenantId, actor.userId);
   }

@@ -173,6 +173,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0049-chat-user-settings', path: 'tenant/core/0049-chat-user-settings.sql' },
   { version: '0050-notification-pending-resolutions', path: 'tenant/core/0050-notification-pending-resolutions.sql' },
   { version: '0051-data-scope-grants', path: 'tenant/core/0051-data-scope-grants.sql' },
+  { version: '0052-reports', path: 'tenant/core/0052-reports.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

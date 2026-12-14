@@ -7,6 +7,9 @@ import { ProjectService } from '../application/project.service.js';
 import { ProjectForbiddenError } from '../domain/workspace.error.js';
 import type { WorkspaceActor } from '../application/workspace.application.js';
 import { PostgresWorkspaceStore } from './postgres-workspace-store.js';
+import { REPORT_TEMPLATES } from '@enterprise-platform/contracts-report';
+import type { DirectoryService } from '../application/directory.service.js';
+import { WorkspaceReportSourcesController } from '../presentation/report-sources.controller.js';
 
 const adminUrl = process.env.WORKSPACE_TEST_ADMIN_URL;
 const integration = adminUrl ? describe : describe.skip;
@@ -111,5 +114,45 @@ integration('Workspace: xem dự án theo nhánh sơ đồ tổ chức (PostgreS
     expect((await withoutReader.list(actor(y), {})).items).toHaveLength(0);
     const owner = new ProjectService(store, undefined, undefined, undefined, undefined, undefined, reader);
     expect((await owner.list(actor(northOwner), {})).items.map((p) => p.code).sort()).toEqual(['MB-CHUNHIEM', 'MN-DONVI']);
+  });
+
+  describe('nguồn Báo cáo tuỳ biến', () => {
+    const directory = {
+      list: async () => ({
+        degraded: false,
+        people: [{ userId: southOwner, displayName: 'Chủ nhiệm miền Nam', unitNames: [], orgNodeIds: [] }],
+        orgNodes: [{ id: south, name: 'VPĐD miền Nam', kind: 'unit' }],
+      }),
+    } as unknown as DirectoryService;
+    const controller = () =>
+      new WorkspaceReportSourcesController(store, new ProjectService(store, undefined, undefined, undefined, undefined, undefined, reader), directory);
+    const request = (userId: string, extra: Partial<WorkspaceActor> = {}) => ({
+      workspaceActor: { ...actor(userId), canUseReportSource: true, ...extra },
+    });
+
+    it('theo nhánh: thấy dự án miền Nam, tên đơn vị và chủ nhiệm được tra từ danh bạ', async () => {
+      const result = await controller().query(request(y), 'workspace.projects', { columns: ['code', 'unit_name', 'owner_name'] });
+      expect(result.scope).toBe('Dự án bạn tham gia và dự án thuộc nhánh được cấp');
+      expect(result.rows.map((r) => r[0]).sort()).toEqual(['MN-CHUNHIEM', 'MN-DONVI']);
+      expect(result.rows.find((r) => r[0] === 'MN-DONVI')?.[1]).toBe('VPĐD miền Nam');
+      expect(result.rows.find((r) => r[0] === 'MN-CHUNHIEM')?.[2]).toBe('Chủ nhiệm miền Nam');
+    });
+
+    it('không có quyền dùng nguồn thì bị chặn; lọc theo trường tra tên thì báo dùng bộ lọc của trang', async () => {
+      expect(() => controller().list(request(y, { canUseReportSource: false }))).toThrow(/chưa được dùng nguồn/);
+      await expect(
+        controller().query(request(y), 'workspace.projects', { columns: ['code'], filters: [{ field: 'owner_name', op: 'eq', value: 'x' }] }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('mọi khối của mẫu hệ thống (nguồn Workspace) chạy được trên CSDL thật', async () => {
+      const blocks = REPORT_TEMPLATES.flatMap((t) => t.body.blocks).filter((b) => b.source.startsWith('workspace.'));
+      expect(blocks.length).toBeGreaterThan(2);
+      for (const block of blocks) {
+        const result = await controller().query(request(y, { isTenantAdmin: true }), block.source, block.query);
+        expect(result.scope).toBe('Toàn công ty');
+        expect(result.columns.length).toBeGreaterThan(0);
+      }
+    });
   });
 });

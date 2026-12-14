@@ -14,6 +14,8 @@ import { HrmEmployeeController } from './hrm-employee.controller';
 import { HrmLeaveController } from './hrm-leave.controller';
 import { HrmRequestController } from './hrm-request.controller';
 import { HrmTimesheetBoardController } from './hrm-timesheet-board.controller';
+import { HrmReportSourcesController } from './hrm-report-sources.controller';
+import { REPORT_TEMPLATES } from '@enterprise-platform/contracts-report';
 
 jest.mock('@enterprise-platform/platform-identity', () => ({ PlatformIdentityService: class {} }));
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }));
@@ -257,6 +259,55 @@ integration('phạm vi xem theo nhánh trong HRM (PostgreSQL)', () => {
     expect(profile.data.identityCardNumber).not.toBe('079123456789');
     await expect(employees.getEmployeeProfile(req, binh.employeeId)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(new HrmEmployeeController(ctxFor(an)).listEmployees(req)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  describe('nguồn dữ liệu Báo cáo tuỳ biến', () => {
+    const REPORTER = [...STAFF, 'report.source.hrm'];
+    const names = (rows: readonly (readonly unknown[])[]) => new Set(rows.map((r) => r[0]));
+    const whereabouts = { columns: ['employee_name', 'kind'], period: { from: '2026-12-14', to: '2026-12-14' } };
+
+    it('người có phạm vi nhánh: chỉ thấy nhánh miền Nam; nhân viên thường: chỉ của mình; người xem toàn công ty: tất cả', async () => {
+      const branch = await new HrmReportSourcesController(ctxFor(y, REPORTER)).query(req, 'hrm.whereabouts', whereabouts);
+      expect(branch.scope).toBe('Theo nhánh được cấp');
+      expect(names(branch.rows)).toEqual(new Set(['Nguyễn Minh Ý', 'Lê Văn An']));
+      const own = await new HrmReportSourcesController(ctxFor(binh, REPORTER)).query(req, 'hrm.whereabouts', whereabouts);
+      expect(own.scope).toBe('Chỉ của bạn');
+      expect(names(own.rows)).toEqual(new Set(['Trần Thị Bình']));
+      const all = await new HrmReportSourcesController(ctxFor(binh, [...REPORTER, 'hrm.request.read'])).query(req, 'hrm.whereabouts', whereabouts);
+      expect(all.scope).toBe('Toàn công ty');
+      expect(names(all.rows)).toEqual(new Set(['Nguyễn Minh Ý', 'Lê Văn An', 'Trần Thị Bình']));
+    });
+
+    it('lọc Đơn vị của trang và tổng hợp theo đơn vị', async () => {
+      const controller = new HrmReportSourcesController(ctxFor(y, REPORTER));
+      const lab = await controller.query(req, 'hrm.trips', { columns: ['employee_name'], unitIds: [units.lab] });
+      expect(names(lab.rows)).toEqual(new Set(['Lê Văn An']));
+      const grouped = await controller.query(req, 'hrm.trips', { groupBy: ['unit_name'], measures: [{ agg: 'sum', field: 'days' }] });
+      expect(grouped.rows).toEqual(expect.arrayContaining([['Đội thí nghiệm', 3], ['VPĐD miền Nam', 3]]));
+    });
+
+    it('không có quyền dùng nguồn Nhân sự thì bị chặn; câu hỏi sai trả 400', async () => {
+      await expect(new HrmReportSourcesController(ctxFor(y)).list(req)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        new HrmReportSourcesController(ctxFor(y, REPORTER)).query(req, 'hrm.trips', { columns: ['salary'] }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('mọi khối của mẫu hệ thống (nguồn HRM) chạy được trên CSDL thật', async () => {
+      const controller = new HrmReportSourcesController(ctxFor(binh, [...REPORTER, 'hrm.request.read', 'hrm.attendance.read', 'hrm.employee.read']));
+      const blocks = REPORT_TEMPLATES.flatMap((t) => t.body.blocks).filter((b) => b.source.startsWith('hrm.'));
+      expect(blocks.length).toBeGreaterThan(5);
+      for (const block of blocks) {
+        const result = await controller.query(req, block.source, { ...block.query, period: { from: '2026-12-01', to: '2026-12-31' } });
+        expect(result.columns.length).toBeGreaterThan(0);
+      }
+      const today = await controller.query(req, 'hrm.whereabouts', {
+        measures: [{ agg: 'count' }],
+        filters: [{ field: 'kind', op: 'eq', value: 'business_trip' }, { field: 'status', op: 'not_in', value: ['REJECTED', 'CANCELLED'] }],
+        period: { from: '2026-12-14', to: '2026-12-14' },
+      });
+      expect(today.rows).toEqual([[3]]);
+    });
   });
 
   it('năng lực trả loại dữ liệu có phạm vi để giao diện mở danh sách', async () => {

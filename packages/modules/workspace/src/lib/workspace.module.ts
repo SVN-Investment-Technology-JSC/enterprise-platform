@@ -1,3 +1,4 @@
+import { WorkspaceReportSourcesController } from './presentation/report-sources.controller.js';
 import { HttpProjectDataScope } from './infrastructure/http-project-data-scope.js';
 import { TENANT_LIMITS_GATE, type TenantLimitsGate } from './application/tenant-limits.port.js';
 import { HttpTenantLimitsGate } from './infrastructure/http-tenant-limits.gate.js';
@@ -110,6 +111,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     ProjectRefsController,
     WorkspaceChatRemindersController,
     ReportCenterController,
+    WorkspaceReportSourcesController,
   ],
   providers: [
     TenantDatabaseRegistry,
