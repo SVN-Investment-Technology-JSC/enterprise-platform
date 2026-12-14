@@ -198,7 +198,8 @@ export function TemplateDialog({ onClose, onCreated }: { onClose: () => void; on
           <DialogTitle>Tạo nhanh từ mẫu</DialogTitle>
           <DialogDescription>
             Bảng lương chuẩn: lương theo công, cơm ca, tăng ca theo loại ngày, phạt đi muộn / quên chấm công, bảo hiểm, thuế TNCN; gom
-            vào một chính sách. Tắt nhóm nào thì không tạo khoản đó. Sửa được mọi thứ sau khi tạo.
+            vào một chính sách. Thưởng / phạt từ quyết định khen thưởng, kỷ luật tự vào lương. Tắt nhóm nào thì không tạo khoản
+            đó. Sửa được mọi thứ sau khi tạo.
           </DialogDescription>
         </DialogHeader>
 

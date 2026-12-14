@@ -972,6 +972,8 @@ const TEMPLATE_ITEMS: readonly {
   { key: 'BHTN', name: 'BHTN (người lao động)', category: 'INSURANCE', taxable: false, insurable: false },
   { key: 'LATE_PENALTY', name: 'Phạt đi muộn', category: 'DEDUCTION', taxable: false, insurable: false },
   { key: 'MISSING_PUNCH_PENALTY', name: 'Phạt quên chấm công', category: 'DEDUCTION', taxable: false, insurable: false },
+  { key: 'DECISION_BONUS', name: 'Khen thưởng (theo quyết định)', category: 'EARNING', taxable: true, insurable: false },
+  { key: 'DECISION_PENALTY', name: 'Kỷ luật (theo quyết định)', category: 'DEDUCTION', taxable: false, insurable: false },
   { key: 'PIT', name: 'Thuế TNCN', category: 'TAX', taxable: false, insurable: false },
 ];
 
@@ -1021,6 +1023,9 @@ export async function createPayPolicyFromTemplate(
           },
         ]
       : []),
+    // Tiền thưởng / phạt của quyết định khen thưởng, kỷ luật "cộng vào kỳ lương" (0 khi trong kỳ không có quyết định).
+    { key: 'DECISION_BONUS', method: 'FORMULA', params: { expression: 'BONUS_AMOUNT' } },
+    { key: 'DECISION_PENALTY', method: 'FORMULA', params: { expression: 'PENALTY_AMOUNT' } },
     ...(body.insuranceSplit
       ? [
           { key: 'BHXH', method: 'INSURANCE' as const, params: insurance(body.insuranceSplit.social) },
