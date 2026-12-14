@@ -102,7 +102,7 @@ describe('Tenant authorization API gates', () => {
     ).rejects.toMatchObject({ status: 403 });
     expect(identity.authorization.setUserPermissionGrants).not.toHaveBeenCalled();
     await controller.setUserPermissionGrants(request, 'u1', { actionKeys: ['core.users.read'] });
-    expect(identity.authorization.setUserPermissionGrants).toHaveBeenCalledWith('tenant-a', 'user', 'u1', ['core.users.read']);
+    expect(identity.authorization.setUserPermissionGrants).toHaveBeenCalledWith('tenant-a', 'user', 'u1', ['core.users.read'], undefined);
     await controller.userPermissionGrants(request, 'u1');
     expect(identity.authorization.userPermissionGrants).toHaveBeenCalledWith('tenant-a', 'u1');
   });

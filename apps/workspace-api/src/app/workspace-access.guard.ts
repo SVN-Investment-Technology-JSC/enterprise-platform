@@ -4,6 +4,7 @@ import { isTenantAdmin, tenantActionHeld } from '@enterprise-platform/contracts-
 import { ModuleAccess } from '@enterprise-platform/platform-module-access';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
+import { OrganizationScopeReader, projectViewScopeResolver } from './project-view-scope.js';
 
 /** Id của bên gọi dịch vụ; các cột `created_by` là uuid nên không nhận chuỗi tự do. */
 const WORKSPACE_SYSTEM_ACTOR_ID = '00000000-0000-4000-8000-000000000004';
@@ -49,6 +50,7 @@ function requiredWorkspacePermission(request: Request): string | undefined {
 @Injectable()
 export class WorkspaceAccessGuard implements CanActivate {
   private readonly access = new ModuleAccess({ moduleKey: 'workspace' });
+  private readonly organization = new OrganizationScopeReader();
 
   constructor(private readonly databases: TenantDatabaseRegistry) {}
 
@@ -119,6 +121,16 @@ export class WorkspaceAccessGuard implements CanActivate {
       // `system_role` của người dùng được Platform Core nối vào roles; Procedure
       // đã dùng đúng tín hiệu này cho cờ override của nó.
       isTenantAdmin: tenantAdmin,
+      // Quản trị tenant đã thấy toàn bộ; người khác chỉ có khi được cấp `workspace.project.view_scope` kèm phạm vi.
+      resolveProjectViewScope: tenantAdmin
+        ? undefined
+        : projectViewScopeResolver(
+            this.organization,
+            decision.principal.tenantId,
+            decision.principal.userId,
+            held,
+            decision.principal.permissionScopes,
+          ),
       canManage: tenantActionHeld(held, 'workspace.manage'),
       canWriteTasks: tenantActionHeld(held, 'workspace.task.write'),
       canCancelProjects: tenantAdmin || tenantActionHeld(held, 'workspace.project.delete'),

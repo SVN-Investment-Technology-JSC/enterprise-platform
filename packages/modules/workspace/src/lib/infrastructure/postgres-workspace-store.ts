@@ -1273,6 +1273,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       tenantId: string,
       options: {
         userId?: string;
+        viewScope?: { userIds: readonly string[]; unitIds: readonly string[] };
         search?: string;
         status?: ProjectStatus;
         projectType?: string;
@@ -1291,8 +1292,21 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       // userId rỗng = quản trị viên tenant: bỏ hàng rào thành viên.
       if (options.userId) {
         values.push(options.userId);
-        where.push(`EXISTS (SELECT 1 FROM workspace_schema.project_members m
-                             WHERE m.project_id = p.id AND m.user_id = $${values.length})`);
+        const memberOf = `EXISTS (SELECT 1 FROM workspace_schema.project_members m
+                             WHERE m.project_id = p.id AND m.user_id = $${values.length})`;
+        const scope = options.viewScope;
+        const scopeClauses: string[] = [];
+        if (scope && scope.userIds.length > 0) {
+          values.push([...scope.userIds]);
+          scopeClauses.push(`p.owner_user_id = ANY($${values.length}::uuid[])`);
+          scopeClauses.push(`EXISTS (SELECT 1 FROM workspace_schema.project_members sm
+                                      WHERE sm.project_id = p.id AND sm.user_id = ANY($${values.length}::uuid[]))`);
+        }
+        if (scope && scope.unitIds.length > 0) {
+          values.push([...scope.unitIds]);
+          scopeClauses.push(`p.org_unit_id = ANY($${values.length}::uuid[])`);
+        }
+        where.push(scopeClauses.length > 0 ? `(${[memberOf, ...scopeClauses].join(' OR ')})` : memberOf);
       }
       if (options.search) {
         values.push(`%${options.search.trim()}%`);

@@ -8,10 +8,14 @@ import {
   HRM_ROLE_TEMPLATES,
   TENANT_ADMIN_ROLE,
   TENANT_PERMISSION_ACTIONS,
+  TENANT_SCOPABLE_ACTIONS,
+  buildPermissionScopes,
   expandTenantActions,
   isHighRiskTenantAction,
+  parseDataScopeSpec,
   tenantModulePermissions,
   tenantModulesForActions,
+  type DataScopeSpec,
   type TenantAuthorization,
   type TenantAuthorizationAuditEntry,
   type TenantPermission,
@@ -196,7 +200,9 @@ export class TenantAuthorizationService {
             .map((r) => r.key)
             .filter((k) => actionKeys.has(k));
       const effective = expandTenantActions(permissions);
+      const permissionScopes = admin ? undefined : await this.loadPermissionScopes(pool, userId, effective);
       const value: TenantAuthorization = {
+        ...(permissionScopes ? { permissionScopes } : {}),
         roles: ['tenant-user', ...roles.filter((r) => r !== 'tenant-user')],
         roleNames,
         permissions: effective,
@@ -238,13 +244,17 @@ export class TenantAuthorizationService {
   async listRoles(tenantId: string): Promise<TenantRole[]> {
     return this.database(tenantId, async (pool) =>
       (
-        await pool.query<TenantRole & { actionKeys: string[] }>(`SELECT r.id,r.key,r.name,r.description,r.is_system AS "isSystem",
+        await pool.query<
+          Omit<TenantRole, 'permissionScopes'> & { actionKeys: string[]; permissionScopes: unknown }
+        >(`SELECT r.id,r.key,r.name,r.description,r.is_system AS "isSystem",
       ARRAY(SELECT permission_id::text FROM core_schema.role_permissions WHERE role_id=r.id ORDER BY permission_id) AS "permissionIds",
       ARRAY(SELECT DISTINCT pa.action_key FROM core_schema.role_permissions rp JOIN core_schema.permission_actions pa ON pa.permission_id=rp.permission_id WHERE rp.role_id=r.id) AS "actionKeys",
-      ARRAY(SELECT user_id::text FROM core_schema.user_roles WHERE role_id=r.id ORDER BY user_id) AS "userIds"
+      ARRAY(SELECT user_id::text FROM core_schema.user_roles WHERE role_id=r.id ORDER BY user_id) AS "userIds",
+      COALESCE((SELECT jsonb_object_agg(rp.permission_id::text, rp.scope) FROM core_schema.role_permissions rp WHERE rp.role_id=r.id AND rp.scope IS NOT NULL), '{}'::jsonb) AS "permissionScopes"
       FROM core_schema.roles r ORDER BY r.is_system DESC,r.name`)
-      ).rows.map(({ actionKeys, ...role }) => ({
+      ).rows.map(({ actionKeys, permissionScopes, ...role }) => ({
         ...role,
+        permissionScopes: cleanScopeMap(permissionScopes),
         // Chỉ để hiển thị: module được vào là hệ quả của action, không lưu riêng.
         moduleKeys:
           role.key === TENANT_ADMIN_ROLE
@@ -359,12 +369,14 @@ export class TenantAuthorizationService {
         actionKey: string;
         grantedBy: string | null;
         grantedAt: Date | string;
+        scope: unknown;
       }>(
-        `SELECT action_key AS "actionKey", granted_by::text AS "grantedBy", granted_at AS "grantedAt"
+        `SELECT action_key AS "actionKey", granted_by::text AS "grantedBy", granted_at AS "grantedAt", scope
          FROM core_schema.user_permission_grants WHERE user_id=$1 ORDER BY action_key`,
         [userId],
       )
     ).rows.map((r) => ({
+      ...(parseDataScopeSpec(r.scope) ? { scope: parseDataScopeSpec(r.scope) as DataScopeSpec } : {}),
       actionKey: r.actionKey,
       grantedBy: r.grantedBy,
       grantedAt:
@@ -448,6 +460,32 @@ export class TenantAuthorizationService {
         'Chỉ quản trị tenant được sửa tài khoản quản trị.',
       );
   }
+  /**
+   * Phạm vi dữ liệu theo action của một người (vai trò cộng quyền bổ sung). Chỉ đọc khi người đó giữ action nhận phạm vi;
+   * không giữ thì không có trường này và phân hệ theo quy tắc mặc định của nó.
+   */
+  private async loadPermissionScopes(
+    db: Pick<PostgresClient, 'query'>,
+    userId: string,
+    effective: readonly string[],
+  ) {
+    const scopable = [...TENANT_SCOPABLE_ACTIONS].filter((key) => effective.includes(key));
+    if (!scopable.length) return undefined;
+    const rows = (
+      await db.query<{ actionKey: string; scope: unknown }>(
+        `SELECT pa.action_key AS "actionKey", rp.scope FROM core_schema.user_roles ur
+           JOIN core_schema.role_permissions rp ON rp.role_id=ur.role_id
+           JOIN core_schema.permission_actions pa ON pa.permission_id=rp.permission_id
+          WHERE ur.user_id=$1 AND pa.action_key = ANY($2::text[])
+         UNION ALL
+         SELECT g.action_key AS "actionKey", g.scope FROM core_schema.user_permission_grants g
+          WHERE g.user_id=$1 AND g.action_key = ANY($2::text[])`,
+        [userId, scopable],
+      )
+    ).rows;
+    return buildPermissionScopes(rows, TENANT_SCOPABLE_ACTIONS);
+  }
+
   /** Quyền hiệu lực (đã bung bao hàm) của một người dùng, đọc trong cùng giao dịch. Quản trị tenant mang `tenant.manage`. */
   async effectiveActionsFor(client: PostgresClient, userId: string): Promise<string[]> {
     if (await this.isAdmin(client, userId)) return ['tenant.manage', ...actionKeys];
@@ -621,24 +659,42 @@ export class TenantAuthorizationService {
         ON CONFLICT(id) DO UPDATE SET name=$3,description=$4,updated_at=now()`,
         [target, `custom-${target}`, name, description],
       );
+      // Lưu lại phạm vi của từng Permission trước khi xoá để không mất khi chỉ đổi danh sách Permission.
+      const keptScopes = new Map(
+        (
+          await client.query<{ permission_id: string; scope: unknown }>(
+            'SELECT permission_id::text AS permission_id, scope FROM core_schema.role_permissions WHERE role_id=$1',
+            [target],
+          )
+        ).rows.map((r) => [r.permission_id, parseDataScopeSpec(r.scope)] as const),
+      );
+      const sentScopes = parseScopeInput(input.permissionScopes, permissions);
       await client.query(
         'DELETE FROM core_schema.role_permissions WHERE role_id=$1',
         [target],
       );
-      for (const pid of permissions)
+      const savedScopes: Record<string, DataScopeSpec> = {};
+      for (const pid of permissions) {
+        const scope = sentScopes ? (sentScopes.get(pid) ?? null) : (keptScopes.get(pid) ?? null);
+        if (scope) savedScopes[pid] = scope;
         await client.query(
-          'INSERT INTO core_schema.role_permissions VALUES ($1,$2)',
-          [target, pid],
+          'INSERT INTO core_schema.role_permissions(role_id,permission_id,scope) VALUES ($1,$2,$3::jsonb)',
+          [target, pid, scope ? JSON.stringify(scope) : null],
         );
+      }
       await this.audit(
         client,
         actor,
         id ? 'role.update' : 'role.create',
         target,
         before
-          ? { ...before, permissionIds: oldPermissions }
+          ? {
+              ...before,
+              permissionIds: oldPermissions,
+              permissionScopes: Object.fromEntries([...keptScopes].filter(([, v]) => v)),
+            }
           : null,
-        { name, description, permissionIds: permissions },
+        { name, description, permissionIds: permissions, permissionScopes: savedScopes },
       );
       return { id: target };
     });
@@ -777,6 +833,7 @@ export class TenantAuthorizationService {
     actor: string,
     userId: string,
     keys: unknown,
+    scopes?: unknown,
   ): Promise<TenantUserPermissionGrants> {
     uuid(userId);
     const wanted = strings(keys);
@@ -784,6 +841,11 @@ export class TenantAuthorizationService {
       throw new BadRequestException(
         'Danh sách quyền chứa hành động không hợp lệ.',
       );
+    // Phạm vi chỉ có nghĩa với action nhận phạm vi; gửi phạm vi cho action khác là lỗi của người gọi.
+    const sentScopes = parseScopeInput(scopes, wanted);
+    for (const key of sentScopes?.keys() ?? [])
+      if (!TENANT_SCOPABLE_ACTIONS.has(key))
+        throw new BadRequestException('Hành động này không có phạm vi dữ liệu.');
     return this.mutate(tenantId, actor, async (client) => {
       if (
         !(
@@ -824,13 +886,19 @@ export class TenantAuthorizationService {
           'INSERT INTO core_schema.user_permission_grants(user_id,action_key,granted_by) VALUES ($1,$2,$3)',
           [userId, key, actor],
         );
+      // Khoá nào có gửi phạm vi thì ghi (null là theo quy tắc phân hệ); không gửi thì giữ nguyên.
+      for (const [key, scope] of sentScopes ?? [])
+        await client.query(
+          'UPDATE core_schema.user_permission_grants SET scope=$3::jsonb WHERE user_id=$1 AND action_key=$2',
+          [userId, key, scope ? JSON.stringify(scope) : null],
+        );
       await this.audit(
         client,
         actor,
         'user.permissions.replace',
         userId,
         { actionKeys: before },
-        { actionKeys: next },
+        { actionKeys: next, ...(sentScopes ? { scopes: Object.fromEntries(sentScopes) } : {}) },
       );
       return this.readGrants(client, userId);
     });
@@ -926,4 +994,41 @@ export class TenantAuthorizationService {
       return { created, updated, skipped };
     });
   }
+}
+
+/** Lọc bản đồ phạm vi đọc từ DB: bỏ giá trị hỏng (phân hệ sẽ theo quy tắc mặc định thay vì nới ra). */
+function cleanScopeMap(value: unknown): Record<string, DataScopeSpec> {
+  const result: Record<string, DataScopeSpec> = {};
+  if (!value || typeof value !== 'object') return result;
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    const spec = parseDataScopeSpec(raw);
+    if (spec && spec.mode !== 'module_default') result[key] = spec;
+  }
+  return result;
+}
+
+/**
+ * Đọc phạm vi do client gửi: bản đồ khoá (id Permission hoặc khoá action) sang phạm vi. Vắng (`undefined`) trả `undefined`
+ * để bên gọi giữ nguyên giá trị cũ. `null` hoặc `module_default` ghi thành null. Khoá ngoài `allowed` bị bỏ qua; giá trị
+ * sai dạng là lỗi 400.
+ */
+function parseScopeInput(
+  input: unknown,
+  allowed: readonly string[],
+): Map<string, DataScopeSpec | null> | undefined {
+  if (input === undefined) return undefined;
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new BadRequestException('Phạm vi dữ liệu không hợp lệ.');
+  const result = new Map<string, DataScopeSpec | null>();
+  for (const [key, raw] of Object.entries(input as Record<string, unknown>)) {
+    if (!allowed.includes(key)) continue;
+    if (raw === null) {
+      result.set(key, null);
+      continue;
+    }
+    const spec = parseDataScopeSpec(raw);
+    if (!spec) throw new BadRequestException('Phạm vi dữ liệu không hợp lệ.');
+    result.set(key, spec.mode === 'module_default' ? null : spec);
+  }
+  return result;
 }

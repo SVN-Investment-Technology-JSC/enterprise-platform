@@ -33,6 +33,7 @@ import { ApprovalFilterBar } from '../ui/approvals/approval-filter-bar';
 import { ApprovalDetailModal } from '../ui/approvals/approval-detail-modal';
 import { ApprovalStatCards, type ApprovalStatCard } from '../ui/approvals/approval-stat-cards';
 import { ApprovalTable } from '../ui/approvals/approval-table';
+import { ViewScopeRequests } from '../ui/approvals/view-scope-requests';
 import { ApprovalFooter } from '../ui/approvals/approval-footer';
 import { useIsNarrow, useTableFit } from '../ui/approvals/use-table-fit';
 import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
@@ -80,8 +81,39 @@ export default function ApprovalsScreen() {
   // useSearchParams cần ranh giới Suspense để trang vẫn prerender được.
   return (
     <Suspense fallback={null}>
-      <ApprovalsContent />
+      <ApprovalsWithScope />
     </Suspense>
+  );
+}
+
+/** Người được cấp `hrm.request.view_scope` có thêm chế độ "Trong phạm vi xem" (chỉ đọc) bên cạnh màn duyệt. */
+function ApprovalsWithScope() {
+  const permissions = useHrmPermissions();
+  const [mode, setMode] = useState<'approve' | 'scope'>('approve');
+  const canScope = permissions.can('hrm.request.view_scope');
+  if (!canScope) return <ApprovalsContent />;
+  const tab = (value: 'approve' | 'scope', label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mode === value}
+      data-testid={`approvals-mode-${value}`}
+      onClick={() => setMode(value)}
+      className={`h-9 cursor-pointer rounded-lg px-3.5 text-[14px] font-semibold ${
+        mode === value ? 'bg-slate-900 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="mx-auto max-w-[1600px] space-y-3">
+      <div role="tablist" aria-label="Chế độ xem đơn" className="flex gap-2">
+        {tab('approve', 'Cần xử lý')}
+        {tab('scope', 'Trong phạm vi xem')}
+      </div>
+      {mode === 'scope' ? <ViewScopeRequests /> : <ApprovalsContent />}
+    </div>
   );
 }
 

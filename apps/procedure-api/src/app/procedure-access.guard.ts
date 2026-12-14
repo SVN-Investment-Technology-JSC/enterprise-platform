@@ -1,5 +1,12 @@
 import { TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
-import { isTenantAdmin, tenantActionHeld } from '@enterprise-platform/contracts-identity';
+import {
+  concreteDataScope,
+  dataScopeFor,
+  dataScopeOrgFromPayload,
+  isTenantAdmin,
+  tenantActionHeld,
+  type PermissionScopes,
+} from '@enterprise-platform/contracts-identity';
 import { buildProcedureOrgUnits as buildOrgUnits, type ProcedureActor } from '@enterprise-platform/module-procedure-engine';
 import { ModuleAccess } from '@enterprise-platform/platform-module-access';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
@@ -66,6 +73,11 @@ export class ProcedureAccessGuard implements CanActivate {
       canCreateOnBehalf: can('procedure.instance.create_on_behalf'),
       canExportInstances: held.includes('procedure.instance.export'),
       canReadAllInstances: can('procedure.instance.read_all'),
+      // Xem thêm hồ sơ của người thuộc phạm vi (chỉ đọc). Chưa cấu hình phạm vi thì không nới thêm.
+      viewScopeUserIds:
+        tenantAdmin || !held.includes('procedure.instance.view_scope')
+          ? undefined
+          : viewScopeUserIds(decision.principal.userId, decision.principal.permissionScopes, organization),
       canReverseInstances: can('procedure.instance.reverse'),
       canDeleteInstances: can('procedure.instance.delete'),
       canReadSensitive: can('procedure.instance.read_sensitive'),
@@ -79,4 +91,17 @@ export class ProcedureAccessGuard implements CanActivate {
     };
     return true;
   }
+}
+
+/** Người có hồ sơ được xem nhờ `procedure.instance.view_scope`: người trong phạm vi được cấp và chính mình. */
+function viewScopeUserIds(
+  userId: string,
+  scopes: PermissionScopes | undefined,
+  organization: unknown,
+): ReadonlySet<string> | undefined {
+  const resolved = dataScopeFor(scopes ?? {}, 'procedure.instance.view_scope');
+  if (!resolved.all && resolved.sources.length === 0) return undefined;
+  const org = dataScopeOrgFromPayload(organization);
+  if (resolved.all) return new Set(org.members.map((member) => member.userId));
+  return new Set([userId, ...concreteDataScope(resolved, userId, org).userIds]);
 }

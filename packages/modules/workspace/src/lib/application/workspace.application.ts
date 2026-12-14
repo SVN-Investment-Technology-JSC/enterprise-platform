@@ -8,6 +8,15 @@ import { WORKSPACE_STORE, type WorkspaceStore } from './workspace-store.port.js'
  * Tầng application KHÔNG tự đọc JWT và KHÔNG tự quyết định quyền nền tảng —
  * nó chỉ nhận kết quả đã được xác minh.
  */
+/**
+ * Phạm vi dữ liệu để XEM (chỉ đọc) dự án mình không tham gia: người nằm trong phạm vi (cấp dưới, phòng ban...) và đơn
+ * vị trong phạm vi. Do guard tính từ quyền `workspace.project.view_scope` và sơ đồ tổ chức; module không đọc sơ đồ.
+ */
+export interface ProjectViewScope {
+  readonly userIds: ReadonlySet<string>;
+  readonly unitIds: ReadonlySet<string>;
+}
+
 export interface WorkspaceActor {
   readonly tenantId: string;
   readonly userId: string;
@@ -20,6 +29,11 @@ export interface WorkspaceActor {
    * nơi ai cũng chỉ thấy việc của chính mình.
    */
   readonly isTenantAdmin: boolean;
+  /**
+   * Chỉ có khi người này được cấp `workspace.project.view_scope`. Gọi lười (đọc sơ đồ tổ chức) và phải an toàn khi lỗi:
+   * không đọc được thì trả phạm vi rỗng, không nới thêm.
+   */
+  readonly resolveProjectViewScope?: () => Promise<ProjectViewScope>;
   readonly canManage: boolean;
   readonly canWriteTasks: boolean;
   readonly canCancelProjects?: boolean;

@@ -29,6 +29,11 @@ export interface ProcedureActor {
   canCreateOnBehalf?: boolean;
   canExportInstances?: boolean;
   canReadAllInstances?: boolean;
+  /**
+   * Hồ sơ do những người này khởi tạo thì người gọi được XEM (chỉ đọc), từ `procedure.instance.view_scope` kèm phạm vi
+   * dữ liệu (cấp dưới, phòng ban...). Guard tính từ sơ đồ tổ chức; vắng nghĩa là không có phạm vi xem thêm.
+   */
+  viewScopeUserIds?: ReadonlySet<string>;
   canReverseInstances?: boolean;
   canDeleteInstances?: boolean;
   canReadSensitive?: boolean;
@@ -203,6 +208,20 @@ export function isProcedureParticipant(
 ): boolean {
   // Đơn đã xoá biến mất với mọi người, kể cả quản trị: đây là cửa chung của mọi lần đọc đơn.
   if (instance.deletion) return false;
+  return isDirectProcedureParticipant(instance, actor) || isInProcedureViewScope(instance, actor);
+}
+
+/** Hồ sơ do người trong phạm vi xem khởi tạo (`procedure.instance.view_scope`). Chỉ cho đọc. */
+export function isInProcedureViewScope(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+  return actor.viewScopeUserIds?.has(instance.initiatedBy) === true;
+}
+
+/** Người gọi chỉ xem được hồ sơ nhờ phạm vi xem, không tham gia hồ sơ: không được bình luận hay thao tác. */
+export function isProcedureViewOnly(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+  return !instance.deletion && isInProcedureViewScope(instance, actor) && !isDirectProcedureParticipant(instance, actor);
+}
+
+function isDirectProcedureParticipant(instance: ProcedureInstance, actor: ProcedureActor): boolean {
   if (actor.isOverride || actor.canReadAllInstances === true) return true;
   if (instance.initiatedBy === actor.userId) return true;
   // Người bị bỏ pha theo ngoại lệ (assignment đã chuyển khỏi `assignments`, bản gốc ở `exceptionOriginalAssignments`)
@@ -655,7 +674,10 @@ export function deriveProcedureAuthorization(
     mySubtaskIds,
     canReadFeed: isProcedureParticipant(instance, actor),
     // Trao đổi còn mở sau khi hồ sơ hoàn thành hoặc bị từ chối (người trong hồ sơ trao đổi tiếp được); chỉ khoá khi huỷ hoặc huỷ hiệu lực.
-    canComment: procedureCommentsOpen(instance.status) && isProcedureParticipant(instance, actor),
+    canComment:
+      procedureCommentsOpen(instance.status) &&
+      isProcedureParticipant(instance, actor) &&
+      !isProcedureViewOnly(instance, actor),
     // Nhập thuộc tính là một phần của việc làm bước, nên đi cùng quyền hành động
     // ở pha hiện tại chứ không mở cho mọi người trong hồ sơ.
     editableAttributeKeys:

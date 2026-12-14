@@ -23,6 +23,7 @@ integration('Tenant RBAC PostgreSQL integration', () => {
   let defaultUserRoleMigration: string;
   let moduleAccessMigration: string;
   let userGrantsMigration: string;
+  let dataScopeMigration: string;
   beforeAll(async () => {
     const databaseUrl = process.env.RBAC_TEST_ADMIN_URL;
     if (!databaseUrl) throw new Error('RBAC_TEST_ADMIN_URL is required');
@@ -67,6 +68,13 @@ integration('Tenant RBAC PostgreSQL integration', () => {
       ),
       'utf8',
     );
+    dataScopeMigration = await readFile(
+      resolve(
+        process.cwd(),
+        '../../../migrations/tenant/core/0051-permission-data-scope.sql',
+      ),
+      'utf8',
+    );
     const compatibility = await readFile(
       resolve(
         process.cwd(),
@@ -97,6 +105,8 @@ integration('Tenant RBAC PostgreSQL integration', () => {
       await pool.query(defaultUserRoleMigration);
       await pool.query(moduleAccessMigration);
       await pool.query(userGrantsMigration);
+      await pool.query(dataScopeMigration);
+      await pool.query(dataScopeMigration); // Chạy lại được.
       await pool.query(compatibility); // Already-normalized DB is also a no-op.
     }
     service = new TenantAuthorizationService(async (tenant, operation) => {
@@ -386,6 +396,56 @@ integration('Tenant RBAC PostgreSQL integration', () => {
       [userId],
     );
     expect(audit.rowCount).toBeGreaterThanOrEqual(3);
+  });
+  it('phạm vi dữ liệu: gán theo vai trò, giữ khi đổi tên, ngoại lệ theo người, hợp các lần cấp', async () => {
+    const actor = (await service.resolve('a', adminId)).roles.includes('tenant-admin') ? adminId : secondAdmin;
+    const KEY = 'workspace.project.view_scope';
+    const spec = { mode: 'sources', sources: [{ kind: 'reports' }, { kind: 'own_unit' }] } as const;
+    const replica = new TenantAuthorizationService(async (tenant, operation) => operation(required(pools.get(tenant))));
+    await service.assignRoles('a', actor, userId, []);
+    await service.setUserPermissionGrants('a', actor, userId, []);
+
+    const viewer = await service.savePermission('a', actor, { name: 'Xem dự án theo phạm vi', actionKeys: [KEY] });
+    const role = await service.saveRole('a', actor, { name: 'Tầng giữa', permissionIds: [viewer.id], permissionScopes: { [viewer.id]: spec } });
+    await service.assignRoles('a', actor, userId, [role.id]);
+
+    // Quyền hiệu lực mang đúng phạm vi của vai trò; quyền hẹp kéo theo vẫn có.
+    const first = await replica.resolve('a', userId);
+    expect(first.permissions).toEqual(expect.arrayContaining([KEY, 'workspace.read']));
+    expect(first.permissionScopes?.[KEY]).toEqual([spec]);
+    expect((await service.listRoles('a')).find((r) => r.id === role.id)?.permissionScopes).toEqual({ [viewer.id]: spec });
+
+    // Đổi tên vai trò mà không gửi phạm vi: phạm vi giữ nguyên (đường lưu xoá rồi chèn lại không được làm mất nó).
+    await service.saveRole('a', actor, { name: 'Tầng giữa (đổi tên)', permissionIds: [viewer.id] }, role.id);
+    expect((await replica.resolve('a', userId)).permissionScopes?.[KEY]).toEqual([spec]);
+
+    // Phạm vi sai dạng bị từ chối và không ghi gì.
+    for (const bad of [{ [viewer.id]: { mode: 'everything' } }, { [viewer.id]: { mode: 'sources', sources: [] } }, 'all'])
+      await expect(
+        service.saveRole('a', actor, { name: 'Tầng giữa', permissionIds: [viewer.id], permissionScopes: bad }, role.id),
+      ).rejects.toMatchObject({ status: 400 });
+    expect((await replica.resolve('a', userId)).permissionScopes?.[KEY]).toEqual([spec]);
+
+    // Ngoại lệ theo người: hợp với phạm vi của vai trò; action không nhận phạm vi thì từ chối.
+    await expect(
+      service.setUserPermissionGrants('a', actor, userId, ['core.users.read'], { 'core.users.read': { mode: 'all' } }),
+    ).rejects.toMatchObject({ status: 400 });
+    const exception = { mode: 'sources', sources: [{ kind: 'units', unitIds: ['00000000-0000-4000-8000-0000000000aa'] }] } as const;
+    const granted = await service.setUserPermissionGrants('a', actor, userId, [KEY], { [KEY]: exception });
+    expect(granted.grants.find((g) => g.actionKey === KEY)?.scope).toEqual(exception);
+    expect((await replica.resolve('a', userId)).permissionScopes?.[KEY]).toEqual(expect.arrayContaining([spec, exception]));
+    // Gửi lại danh sách khoá mà không gửi phạm vi: phạm vi cũ giữ nguyên.
+    expect((await service.setUserPermissionGrants('a', actor, userId, [KEY])).grants[0]?.scope).toEqual(exception);
+
+    // Đặt về theo quy tắc phân hệ (null) và bỏ khỏi vai trò: không còn phạm vi nào nới ra.
+    await service.setUserPermissionGrants('a', actor, userId, [KEY], { [KEY]: null });
+    await service.saveRole('a', actor, { name: 'Tầng giữa', permissionIds: [viewer.id], permissionScopes: { [viewer.id]: null } }, role.id);
+    expect((await replica.resolve('a', userId)).permissionScopes?.[KEY]).toEqual([{ mode: 'module_default' }, { mode: 'module_default' }]);
+
+    // Quản trị tenant đã có toàn quyền nên không có bản đồ phạm vi.
+    expect((await replica.resolve('a', actor)).permissionScopes).toBeUndefined();
+    await service.assignRoles('a', actor, userId, []);
+    await service.setUserPermissionGrants('a', actor, userId, []);
   });
   it('đọc lịch sử phân quyền của người dùng: mới nhất trước, có tên người thao tác', async () => {
     const actor = (await service.resolve('a', adminId)).roles.includes('tenant-admin') ? adminId : secondAdmin;

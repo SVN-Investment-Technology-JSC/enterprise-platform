@@ -280,6 +280,30 @@ export class HrmContextService {
    * các quyền duyệt được đọc, và danh sách khi đó bị giới hạn theo phạm vi cấp dưới bởi bộ lọc duyệt của handler.
    * Quyền duyệt tự nó KHÔNG cho đọc toàn tenant.
    */
+  /**
+   * Như `scoped` cho danh sách đơn nhưng thêm nhánh người chỉ giữ `hrm.request.view_scope`: không giới hạn theo nhân viên
+   * (`employeeId` giữ nguyên) và đánh dấu `viewScopeOnly` để handler thay bằng bộ lọc phạm vi (`viewScopeFilter`).
+   * Chỉ dùng cho danh sách đã áp bộ lọc đó; các nơi khác vẫn gọi `scoped` và người này chỉ thấy dữ liệu của mình.
+   */
+  async scopedForList(
+    request: Request,
+    permission: HrmAction,
+    requestedEmployeeId?: string,
+    approverPermissions: readonly HrmAction[] = [],
+  ) {
+    const context = await this.getContext(request, 'hrm.read');
+    if (
+      !this.has(context, permission) &&
+      !approverPermissions.some((p) => this.has(context, p)) &&
+      this.has(context, 'hrm.request.view_scope' as HrmAction)
+    )
+      return { ...context, employeeId: requestedEmployeeId, viewScopeOnly: true as boolean };
+    return {
+      ...(await this.scoped(request, permission, requestedEmployeeId, approverPermissions)),
+      viewScopeOnly: false as boolean,
+    };
+  }
+
   async scoped(
     request: Request,
     permission: HrmAction,

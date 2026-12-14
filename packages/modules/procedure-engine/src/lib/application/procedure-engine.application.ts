@@ -80,6 +80,7 @@ import {
   holdsProcedureRole,
   linkedWorkItemId,
   isProcedureParticipant,
+  isProcedureViewOnly,
   procedureCommentsOpen,
   canStartWithAssignment,
   matchesProcedureAssignment,
@@ -1579,7 +1580,7 @@ export class ProcedureEngineApplication {
     if (reason.length > 1000) {
       throw new ProcedureEngineError('validation', 'Lý do xoá đơn tối đa 1000 ký tự.');
     }
-    if (!target || !isProcedureParticipant(target, actor)) {
+    if (!target || !isProcedureParticipant(target, actor) || isProcedureViewOnly(target, actor)) {
       throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
     }
     const deleteMode = linkSettings.engineDeleteLinkedWho;
@@ -1652,7 +1653,7 @@ export class ProcedureEngineApplication {
       const instance = state.instances.find((candidate) => candidate.id === instanceId);
       if (!instance || instance.deletion) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
       // Cùng thông điệp với danh sách tệp và xem trước.
-      if (!isProcedureParticipant(instance, actor)) {
+      if (!isProcedureParticipant(instance, actor) || isProcedureViewOnly(instance, actor)) {
         throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
       }
       if (!context.db) throw new ProcedureEngineError('conflict', 'Chưa hỗ trợ xoá tài liệu trên hệ thống này.');
@@ -1752,7 +1753,7 @@ export class ProcedureEngineApplication {
     const parentId = input.parentId?.trim() || undefined;
     const instance = await this.store.transaction(actor.tenantId, (state) => {
       const target = state.instances.find((candidate) => candidate.id === instanceId);
-      if (!target || !isProcedureParticipant(target, actor)) {
+      if (!target || !isProcedureParticipant(target, actor) || isProcedureViewOnly(target, actor)) {
         throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
       }
       if (!canRelinkProcedureWorkspace(target, actor)) {
@@ -4168,7 +4169,7 @@ export class ProcedureEngineApplication {
       const key = `comment:${input.idempotencyKey.trim()}`;
       if (state.idempotency[key]) return instance;
 
-      if (!isProcedureParticipant(instance, actor)) {
+      if (!isProcedureParticipant(instance, actor) || isProcedureViewOnly(instance, actor)) {
         throw new ProcedureEngineError(
           'forbidden',
           'Chỉ người có mặt trong hồ sơ mới gửi được trao đổi.',

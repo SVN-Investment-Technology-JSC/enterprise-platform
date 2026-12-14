@@ -120,6 +120,8 @@ export interface ProjectAccess {
    * mặc định của vai hệ thống.
    */
   readonly permissions?: readonly ProjectPermission[];
+  /** Người gọi chỉ XEM dự án này nhờ phạm vi dữ liệu (không phải thành viên): vai `viewer` ảo, chỉ đọc. */
+  readonly viaViewScope?: boolean;
 }
 
 /** Phần của `ProjectAccess` quyết định quyền. */
@@ -295,7 +297,20 @@ export class ProjectService {
     if (!project) throw new ProjectNotFoundError(projectId);
 
     const role = await this.store.member.roleOf(actor.tenantId, projectId, actor.userId);
-    if (!role && !seesAllProjects(actor)) throw new ProjectForbiddenError();
+    if (!role && !seesAllProjects(actor)) {
+      if (await this.inViewScope(actor, project)) {
+        // Chỉ đọc: quyền cố định của vai xem, không theo cấu hình vai của tenant (có thể đã nới).
+        return {
+          project,
+          role: 'viewer',
+          isTenantAdmin: false,
+          canAdminProjects: false,
+          permissions: [...DEFAULT_ROLE_PERMISSIONS.viewer],
+          viaViewScope: true,
+        };
+      }
+      throw new ProjectForbiddenError();
+    }
 
     const permissions =
       role && this.roles ? await this.roles.permissionsOf(actor.tenantId, role) : undefined;
@@ -306,6 +321,17 @@ export class ProjectService {
       canAdminProjects: actor.canAdminProjects === true,
       permissions,
     };
+  }
+
+  /** Dự án nằm trong phạm vi xem của người gọi: chủ nhiệm hay thành viên thuộc phạm vi, hoặc dự án của đơn vị trong phạm vi. */
+  private async inViewScope(actor: WorkspaceActor, project: Project): Promise<boolean> {
+    if (!actor.resolveProjectViewScope) return false;
+    const scope = await actor.resolveProjectViewScope();
+    if (scope.userIds.size === 0 && scope.unitIds.size === 0) return false;
+    if (project.orgUnitId && scope.unitIds.has(project.orgUnitId)) return true;
+    if (scope.userIds.has(project.ownerUserId)) return true;
+    const members = await this.store.member.list(actor.tenantId, project.id);
+    return members.some((member) => scope.userIds.has(member.userId));
   }
 
   async list(
@@ -326,9 +352,16 @@ export class ProjectService {
       MAX_PAGE_SIZE,
     );
 
+    const viewScope =
+      !seesAllProjects(actor) && actor.resolveProjectViewScope
+        ? await actor.resolveProjectViewScope()
+        : undefined;
     const { items, total } = await this.store.project.list(actor.tenantId, {
       // Quản trị viên tenant và người giữ `workspace.project.admin` bỏ hàng rào thành viên, thấy toàn bộ dự án.
       userId: seesAllProjects(actor) ? undefined : actor.userId,
+      viewScope: viewScope
+        ? { userIds: [...viewScope.userIds], unitIds: [...viewScope.unitIds] }
+        : undefined,
       search: query.search?.trim() || undefined,
       status: parseStatus(query.status),
       projectType: query.projectType?.trim() || undefined,
@@ -1172,7 +1205,13 @@ export class ProjectService {
     };
     for (const projectId of projectIds) {
       const role = held.get(projectId);
-      if (!role && !seesAllProjects(actor)) continue;
+      if (!role && !seesAllProjects(actor)) {
+        // Dự án có mặt ở danh sách mà không là thành viên thì chỉ có thể do phạm vi xem: vai xem ảo, chỉ đọc.
+        if (actor.resolveProjectViewScope) {
+          roles.set(projectId, { role: 'viewer', permissions: [...DEFAULT_ROLE_PERMISSIONS.viewer] });
+        }
+        continue;
+      }
       roles.set(projectId, { role, permissions: await permissionsFor(role) });
     }
     return roles;

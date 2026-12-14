@@ -726,9 +726,9 @@ export class PlatformAccessController {
   }
 
   @Put('v1/tenant-users/:id/permission-grants')
-  async setUserPermissionGrants(@Req() request: Request, @Param('id') id: string, @Body() input: { actionKeys?: unknown }) {
+  async setUserPermissionGrants(@Req() request: Request, @Param('id') id: string, @Body() input: { actionKeys?: unknown; actionScopes?: unknown }) {
     const p = await this.tenantManager(request); this.requireCsrf(request);
-    return this.identity.authorization.setUserPermissionGrants(p.tenantId, p.userId, id, input?.actionKeys);
+    return this.identity.authorization.setUserPermissionGrants(p.tenantId, p.userId, id, input?.actionKeys, input?.actionScopes);
   }
 
   private async principal(request: Request): Promise<AuthenticatedPrincipal> {

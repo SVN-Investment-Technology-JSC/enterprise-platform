@@ -1521,9 +1521,10 @@ export class HrmLeaveController {
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
+      viewScopeOnly,
     } = byMe
-      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
-      : await this.ctx.scoped(
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined, viewScopeOnly: false }
+      : await this.ctx.scopedForList(
           req,
           'hrm.request.read',
           employeeId,
@@ -1534,7 +1535,9 @@ export class HrmLeaveController {
     if (employeeId) await syncEmployeeProcedureResults(pool, tenantId, employeeId);
     const approvalScope = byMe
       ? await proxyCreatedScope(pool, tenantId, principal.userId, 'leave_requests', 'lr', 4)
-      : forApproval === '1'
+      : viewScopeOnly
+        ? await this.approvals.viewScopeFilter({ pool, tenantId, principal }, 'lr', 4)
+        : forApproval === '1'
         ? await this.approvals.listFilter(
             { pool, tenantId, principal },
             'leave',
