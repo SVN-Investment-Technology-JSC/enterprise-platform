@@ -223,6 +223,12 @@ struct App {
     shot: Option<super::shot::Overlay>,
     shot_pending: Option<super::shot::Session>,
     shot_deadline: Option<Instant>,
+    /// Đang kéo một khu từ thanh điều hướng vào vùng hiển thị (`crate::split`): khu và vùng thả đang trỏ.
+    split_drag: Option<(Tab, Option<(usize, erp_assistant::split::Side)>)>,
+    /// Đang kéo thanh giữa hai khung (chỉ số khung bên phải thanh); toạ độ con trỏ gần nhất trong vùng khách của khung.
+    splitter_drag: Option<usize>,
+    panel_cursor: (i32, i32),
+    splitter_hover: bool,
 }
 
 /// Trang từ xa → vai trò trong lượt kéo tài liệu.
@@ -355,6 +361,7 @@ impl App {
                 }
                 if let Some(object) = payload.as_object_mut() {
                     object.insert("screenshotHotkeyStatus".into(), self.hotkey_status(&snapshot));
+                    object.insert("splitView".into(), window.split_view(&self.panel, self.split_drag));
                 }
                 let json = payload.to_string();
                 window.push(&json);
@@ -616,6 +623,15 @@ impl App {
                 }
             }
         }
+        // Chia khung: tạo WebView cho mọi khung chưa có (chat đã lo ở trên qua `need_chat`).
+        for tab in effect.need_panes.iter().copied().filter(|tab| tab.is_tool() && Some(*tab) != effect.need_tool) {
+            if let Some(window) = self.panel_window.as_mut() {
+                window.ensure_tool(tab);
+            }
+        }
+        if effect.save_split {
+            self.core.send(Command::SetSplit(self.panel.split.clone()));
+        }
         if effect.close_case {
             if let Some(window) = &mut self.panel_window {
                 window.close_case();
@@ -696,6 +712,62 @@ impl App {
         }
         let effect = self.panel.handle(event);
         self.apply(effect);
+    }
+
+    /// Kéo một khu từ thanh điều hướng vào vùng hiển thị: bắt đầu thì trang nội bộ phủ vùng hiển thị và vẽ vùng thả; con trỏ di chuyển thì
+    /// đổi vùng đang trỏ; thả thì chia/thay khung (`crate::split`), thả ngoài vùng thì thôi.
+    fn on_split_drag(&mut self, target: &EventLoopWindowTarget<UserEvent>, tab: Tab, phase: erp_assistant::ipc::DragPhase, at: (i32, i32)) {
+        use erp_assistant::ipc::DragPhase;
+        let Some(window) = &self.panel_window else { return };
+        let hover = window.client_point(at).and_then(|(x, y)| erp_assistant::split::drop_zone(&window.drop_rects(), x, y));
+        match phase {
+            DragPhase::Start | DragPhase::Move => {
+                let changed = window.set_dragging(true) || self.split_drag.map(|(_, h)| h) != Some(hover);
+                self.split_drag = Some((tab, hover));
+                if changed {
+                    self.refresh();
+                }
+            }
+            DragPhase::End | DragPhase::Cancel => {
+                window.set_dragging(false);
+                self.split_drag = None;
+                match (phase, hover) {
+                    (DragPhase::End, Some((index, side))) => {
+                        log::info(&format!("chia khung: thả {tab:?} vào khung {index} ({side:?})"));
+                        self.panel_event(target, PanelEvent::SplitDrop { tab, index, side });
+                    }
+                    _ => self.refresh(),
+                }
+            }
+        }
+    }
+
+    /// Chuột trong vùng khách của khung (phần không có WebView, tức thanh kéo giữa hai khung): đổi con trỏ, kéo để đổi tỉ lệ hai khung kề.
+    fn on_panel_cursor(&mut self, target: &EventLoopWindowTarget<UserEvent>, x: i32, y: i32) {
+        self.panel_cursor = (x, y);
+        let Some(window) = &self.panel_window else { return };
+        if let Some(index) = self.splitter_drag {
+            let rects = window.pane_rects();
+            if let Some(weights) = erp_assistant::split::drag_weights(&rects, &self.panel.split.weights, index, x, window.scale()) {
+                self.panel_event(target, PanelEvent::SplitWeights { weights, commit: false });
+            }
+            return;
+        }
+        let hover = window.splitter_at(x, y).is_some();
+        if hover != self.splitter_hover {
+            self.splitter_hover = hover;
+            window.set_cursor_resize(hover);
+        }
+    }
+
+    fn on_panel_mouse(&mut self, target: &EventLoopWindowTarget<UserEvent>, pressed: bool) {
+        let Some(window) = &self.panel_window else { return };
+        if pressed {
+            self.splitter_drag = window.splitter_at(self.panel_cursor.0, self.panel_cursor.1);
+        } else if self.splitter_drag.take().is_some() {
+            let weights = self.panel.split.weights.clone();
+            self.panel_event(target, PanelEvent::SplitWeights { weights, commit: true });
+        }
     }
 
     /// Ghi chỗ + cỡ khung (logic) cho màn hình/DPI hiện tại. CHỈ khi cửa sổ đang hiện ở trạng thái thường: phóng to là cả vùng làm việc, thu
@@ -1088,6 +1160,17 @@ impl App {
             UiCommand::SetScreenshotHotkey { combo, enabled } => self.set_screenshot_hotkey(combo, enabled),
             UiCommand::HotkeyCapture(active) => self.set_hotkey_capture(active),
             UiCommand::Screenshot => self.start_screenshot(None),
+            UiCommand::SplitDrag { tab, phase, at } => self.on_split_drag(target, tab, phase, at),
+            UiCommand::SplitClose(index) => self.panel_event(target, PanelEvent::SplitClose(index)),
+            UiCommand::SplitPreset(preset) => {
+                let settings = self.core.settings();
+                let candidates = erp_assistant::nav::resolve(&settings.nav_order, &settings.nav_hidden).order;
+                self.panel_event(target, PanelEvent::SplitPreset { preset, candidates });
+            }
+            UiCommand::SplitWeights { weights, commit } => {
+                let weights = weights.iter().map(|w| f64::from(*w) / 10_000.0).collect();
+                self.panel_event(target, PanelEvent::SplitWeights { weights, commit });
+            }
         }
     }
 
@@ -1763,6 +1846,9 @@ pub fn run() {
     };
     let mut panel = Panel::default();
     panel.pinned = pinned;
+    // Bố cục chia khung đã lưu (làm sạch lại; khu người dùng không có thì không hiện cho tới khi trang chat báo quyền).
+    panel.split = core.settings().split;
+    panel.split.sanitize(|_| true);
     let app = App {
         core,
         base_url,
@@ -1812,6 +1898,10 @@ pub fn run() {
         shot: None,
         shot_pending: None,
         shot_deadline: None,
+        split_drag: None,
+        splitter_drag: None,
+        panel_cursor: (0, 0),
+        splitter_hover: false,
     };
     let _primary = primary; // giữ mutex tới khi thoát
     let mut app = Some(app);
@@ -1887,6 +1977,10 @@ pub fn run() {
                             state.keep_visible_at = Some(Instant::now() + Duration::from_millis(400));
                             state.save_size_at = Some(Instant::now() + Duration::from_millis(600));
                         }
+                    }
+                    WindowEvent::CursorMoved { position, .. } => state.on_panel_cursor(target, position.x.round() as i32, position.y.round() as i32),
+                    WindowEvent::MouseInput { state: button_state, button: tao::event::MouseButton::Left, .. } => {
+                        state.on_panel_mouse(target, button_state == tao::event::ElementState::Pressed)
                     }
                     WindowEvent::Focused(focused) => {
                         state.update_chat_focus();

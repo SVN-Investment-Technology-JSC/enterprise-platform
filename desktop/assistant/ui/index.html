@@ -343,9 +343,9 @@
   .modal .buttons button[disabled] { opacity: .6; cursor: default; filter: none; }
   body.modal-open .titlebar, body.modal-open .rail { opacity: .55; }
   /* ---- cửa sổ họp riêng (chế độ `meeting`, mục 5n): chỉ thanh tiêu đề + bộ ba nút cửa sổ; phần thân là trang `/meet/<mã>` do app đặt bên dưới ---- */
-  body[data-mode="meeting"] .rail, body[data-mode="meeting"] .content, body[data-mode="meeting"] .modal, body[data-mode="meeting"] #openWeb, body[data-mode="meeting"] #tbActions > .tb-sep { display: none !important; }
+  body[data-mode="meeting"] .rail, body[data-mode="meeting"] .content, body[data-mode="meeting"] .modal, body[data-mode="meeting"] #openWeb, body[data-mode="meeting"] #layoutBtn, body[data-mode="meeting"] #tbActions > .tb-sep { display: none !important; }
   /* ---- cửa sổ công việc riêng (chế độ `work`, mục 5k): như cửa sổ họp, chỉ thanh tiêu đề + bộ ba nút; thân là trang chi tiết công việc ---- */
-  body[data-mode="work"] .rail, body[data-mode="work"] .content, body[data-mode="work"] .modal, body[data-mode="work"] #openWeb, body[data-mode="work"] #tbActions > .tb-sep { display: none !important; }
+  body[data-mode="work"] .rail, body[data-mode="work"] .content, body[data-mode="work"] .modal, body[data-mode="work"] #openWeb, body[data-mode="work"] #layoutBtn, body[data-mode="work"] #tbActions > .tb-sep { display: none !important; }
   /* ---- menu chuột phải (chế độ `menu`: một cửa sổ bật nhỏ riêng của app; thước khớp `src/menu.rs`) ---- */
   .ctx { display: none; }
   body[data-mode="menu"] { background: var(--surface); }
@@ -368,6 +368,35 @@
   .view.enter { animation: view-in .16s ease-out; }
   @keyframes view-in { from { opacity: 0; transform: translateY(3px); } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+  /* ---- Chia khung (crate::split): tiêu đề từng khung trên thanh tiêu đề, hàng chọn bố cục, lớp vùng thả khi kéo khu vào ---- */
+  .titlebar { position: relative; }
+  .split-heads { position: absolute; top: 0; left: 0; height: var(--bar-h); display: none; }
+  body.split-on .split-heads { display: block; }
+  body.split-on #tbIcon, body.split-on .tb-text { visibility: hidden; }
+  .split-head { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border-right: 1px solid var(--line-strong); font-size: var(--fs-md); color: var(--text-sub); cursor: pointer; min-width: 0; background: var(--surface); }
+  .split-head:hover { background: var(--hover); }
+  .split-head.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--brand); }
+  .split-head.on .tb-icon { color: var(--brand); }
+  .split-head .tb-icon { color: var(--text-muted); }
+  .split-head .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; font-weight: 600; }
+  .split-head .x { width: 26px; height: 26px; border-radius: var(--r-sm); display: grid; place-items: center; border: 0; background: none; color: var(--text-muted); cursor: pointer; flex: none; }
+  .split-head .x:hover { background: var(--danger-soft); color: var(--danger-text); }
+  .layout-row { position: absolute; top: 0; right: 0; height: var(--bar-h); display: none; align-items: center; gap: 6px; padding: 0 10px; background: var(--surface); box-shadow: -8px 0 12px rgb(255 255 255 / 92%); z-index: 5; }
+  body.layout-open .layout-row { display: flex; }
+  .layout-row .lbl { font-size: var(--fs-sm); color: var(--text-muted); margin-right: 2px; white-space: nowrap; }
+  .lp { width: 38px; height: 26px; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); cursor: pointer; }
+  .lp:hover { border-color: var(--brand); }
+  .lp i { flex: 1; background: var(--ctl-hover); border-radius: 2px; }
+  .lp:hover i { background: var(--brand-soft); }
+  .drop-layer { position: fixed; inset: 0; z-index: 60; background: rgb(15 23 42 / 28%); display: none; }
+  .drop-layer.on { display: block; }
+  .drop-zone { position: absolute; display: flex; gap: 6px; padding: 6px; }
+  .drop-part { flex: 1 1 auto; border: 2px dashed var(--brand); border-radius: var(--r-md); background: rgb(243 248 254 / 92%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--brand-strong); font-weight: 600; font-size: var(--fs-md); text-align: center; padding: 8px; min-width: 0; }
+  .drop-part.side { flex: 0 0 28%; }
+  .drop-part.hot { background: var(--brand-soft); border-style: solid; box-shadow: 0 0 0 3px var(--brand-ring); }
+  .drop-part.off { opacity: .4; }
+  .drop-title { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: var(--surface); padding: 6px 14px; border-radius: 999px; box-shadow: var(--shadow-pop); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; z-index: 1; }
 </style>
 </head>
 <body data-mode="main">
@@ -379,6 +408,7 @@
   <button class="nav" id="railSettings" title="Cài đặt (Ctrl+,)" aria-label="Cài đặt" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="lbl">Cài đặt</span></button>
   <div class="rail-grip" id="railGrip" role="separator" aria-orientation="vertical" aria-label="Kéo để đổi bề rộng thanh điều hướng" title="Kéo để đổi bề rộng · bấm đúp để về mặc định" tabindex="0"></div>
 </nav>
+<div class="drop-layer" id="dropLayer" aria-live="polite"></div>
 <div class="ctx" id="ctx" role="menu" aria-label="Menu"><div class="ctx-title" id="ctxTitle"></div><div id="ctxItems"></div></div>
 <div class="main" id="main">
   <header class="titlebar" id="bar">
@@ -387,11 +417,14 @@
     <div class="tb-text"><h1 class="tb-title" id="tbTitle">Thông báo</h1><span class="tb-sub" id="tbSub"></span></div>
     <div class="drag" aria-hidden="true"></div>
     <div class="actions" id="tbActions">
+      <button class="icon-btn" id="layoutBtn" type="button" title="Bố cục: chia vùng hiển thị thành nhiều khung" aria-label="Bố cục" aria-expanded="false"></button>
       <button class="icon-btn" id="openWeb" title="Mở trên trình duyệt" aria-label="Mở trên trình duyệt"></button>
       <span class="tb-sep" aria-hidden="true"></span>
       <button class="icon-btn" id="pinBtn" aria-pressed="false" hidden></button>
     </div>
     <span class="tb-sep" aria-hidden="true"></span>
+    <div class="split-heads" id="splitHeads" role="tablist" aria-label="Các khung đang mở"></div>
+    <div class="layout-row" id="layoutRow" role="group" aria-label="Chọn bố cục"></div>
     <div class="win-ctl" id="winCtl" role="group" aria-label="Điều khiển cửa sổ">
       <button class="wbtn" id="minBtn" type="button"></button>
       <button class="wbtn" id="zoomBtn" type="button"></button>
@@ -535,6 +568,7 @@
     restore: svg('<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/>'),
     minimize: svg('<path d="M5 12h14"/>'),
     close: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
+    layout: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/>'),
     pin: svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'),
     external: svg('<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
     alert: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'),
@@ -928,31 +962,51 @@
         event.preventDefault();
         openMenuAt(event, { cmd: 'navMenu', tab: t.id });
       });
-      // Kéo icon Họp / Tài liệu ra xa thanh điều hướng một đoạn thì tách thành cửa sổ riêng (như kéo tab trình duyệt ra thành cửa sổ mới).
-      if (t.detach) {
+      // Kéo icon một khu (trừ Thông báo) thả vào vùng hiển thị bên phải: vùng đó chia thêm khung, hoặc thay khung đang có (`crate::split`).
+      // Con trỏ bị giữ ở trang này suốt lúc kéo nên trang báo toạ độ màn hình cho app; app tính vùng thả và vẽ lớp vùng thả ở trang chính.
+      if (t.id !== 'notification') {
         button.addEventListener('pointerdown', function (event) {
           if (event.button !== 0) return;
-          var x0 = event.clientX, y0 = event.clientY, done = false;
+          var x0 = event.clientX, y0 = event.clientY, started = false, frame = 0, last = null;
+          var ratio = function () { return window.devicePixelRatio || 1; };
+          var at = function (ev) { return { x: Math.round(ev.screenX * ratio()), y: Math.round(ev.screenY * ratio()) }; };
           dragged = false;
+          function send(phase, ev) { var p = at(ev); post({ cmd: 'splitDrag', tab: t.id, phase: phase, x: p.x, y: p.y }); }
           function move(ev) {
-            if (done) return;
-            if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 36) return;
-            done = true; dragged = true;
-            cleanup();
-            post({ cmd: 'detachTool', tab: t.id });
+            if (!started) {
+              if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 14) return;
+              started = true; dragged = true;
+              document.body.classList.add('split-dragging');
+              send('start', ev);
+              return;
+            }
+            last = ev;
+            if (!frame) frame = requestAnimationFrame(function () { frame = 0; if (last) send('move', last); });
           }
+          function finish(ev, phase) {
+            cleanup();
+            if (!started) return;
+            document.body.classList.remove('split-dragging');
+            send(phase, ev);
+          }
+          function up(ev) { finish(ev, 'end'); }
+          function cancel(ev) { finish(ev, 'cancel'); }
+          function key(ev) { if (ev.key === 'Escape') finish({ screenX: 0, screenY: 0 }, 'cancel'); }
           function cleanup() {
+            if (frame) { cancelAnimationFrame(frame); frame = 0; }
             window.removeEventListener('pointermove', move, true);
-            window.removeEventListener('pointerup', cleanup, true);
-            window.removeEventListener('pointercancel', cleanup, true);
+            window.removeEventListener('pointerup', up, true);
+            window.removeEventListener('pointercancel', cancel, true);
+            window.removeEventListener('keydown', key, true);
             try { button.releasePointerCapture(event.pointerId); } catch (e) { /* chưa bắt */ }
           }
           window.addEventListener('pointermove', move, true);
-          window.addEventListener('pointerup', cleanup, true);
-          window.addEventListener('pointercancel', cleanup, true);
+          window.addEventListener('pointerup', up, true);
+          window.addEventListener('pointercancel', cancel, true);
+          window.addEventListener('keydown', key, true);
           try { button.setPointerCapture(event.pointerId); } catch (e) { /* không bắt được thì vẫn theo dõi ở cửa sổ */ }
         });
-        button.setAttribute('title', t.full + ' (kéo ra để mở cửa sổ riêng)');
+        button.setAttribute('title', t.full + ' (kéo sang vùng bên phải để chia khung)');
       }
       navButtons[t.id] = { button: button, count: count, index: index, icon: button.firstChild };
       host.appendChild(button);
@@ -1065,6 +1119,91 @@
     setButton('closeBtn', 'close', 'Đóng');
   }
 
+  // ---- chia khung (crate::split) ----
+  var layoutOpen = false;
+  var PRESETS = [
+    { id: 'single', label: 'Một khung', parts: [1] },
+    { id: 'halves', label: 'Hai khung bằng nhau', parts: [1, 1] },
+    { id: 'wide_right', label: 'Hai khung, bên phải rộng hơn', parts: [1, 2] },
+    { id: 'wide_left', label: 'Hai khung, bên trái rộng hơn', parts: [2, 1] },
+    { id: 'thirds', label: 'Ba khung', parts: [1, 1, 1] }
+  ];
+  function splitViewOf() { return state && state.splitView && typeof state.splitView === 'object' ? state.splitView : null; }
+  function renderSplit(view) {
+    var sv = splitViewOf();
+    var p = panelOf();
+    var heads = sv && Array.isArray(sv.heads) ? sv.heads : [];
+    var on = heads.length >= 2 && !!(p && p.split && p.split.active === true) && view !== 'settings';
+    document.body.classList.toggle('split-on', on);
+    var box = $('splitHeads');
+    box.textContent = '';
+    if (on) {
+      var actions = $('tbActions').getBoundingClientRect();
+      var limit = (actions.left || window.innerWidth) - 6;
+      heads.forEach(function (h, i) {
+        var def = tabDef(h.tab);
+        if (!def || !h.rect) return;
+        var left = Math.max(0, Number(h.rect.x) || 0);
+        var width = Math.max(48, Math.min(Number(h.rect.w) || 0, limit - left));
+        var selected = h.tab === tab;
+        box.appendChild(el('div', {
+          class: 'split-head' + (selected ? ' on' : ''), role: 'tab', 'aria-selected': String(selected), title: def.full,
+          style: 'left:' + left + 'px;width:' + width + 'px',
+          onclick: function () { post({ cmd: 'tab', tab: h.tab }); }
+        }, [
+          el('span', { class: 'tb-icon', html: ICONS[def.icon] }),
+          el('span', { class: 'nm', text: def.full }),
+          el('button', { class: 'x', type: 'button', title: 'Đóng khung', 'aria-label': 'Đóng khung ' + def.full, html: ICONS.close, onclick: function (ev) { ev.stopPropagation(); post({ cmd: 'splitClose', index: i }); } })
+        ]));
+      });
+    }
+    var btn = $('layoutBtn');
+    btn.hidden = !(state && state.linked) || view === 'settings';
+    btn.innerHTML = ICONS.layout;
+    btn.setAttribute('aria-expanded', String(layoutOpen));
+    renderLayoutRow();
+    renderDropLayer(sv);
+  }
+  function renderLayoutRow() {
+    document.body.classList.toggle('layout-open', layoutOpen);
+    var row = $('layoutRow');
+    row.textContent = '';
+    if (!layoutOpen) return;
+    row.appendChild(el('span', { class: 'lbl', text: 'Bố cục' }));
+    PRESETS.forEach(function (preset) {
+      var parts = preset.parts.map(function (n) { return el('i', { style: 'flex:' + n }); });
+      row.appendChild(el('button', { class: 'lp', type: 'button', title: preset.label, 'aria-label': preset.label, onclick: function () {
+        layoutOpen = false;
+        post({ cmd: 'splitPreset', preset: preset.id });
+        render();
+      } }, parts));
+    });
+    row.appendChild(el('button', { class: 'icon-btn', type: 'button', title: 'Đóng', 'aria-label': 'Đóng chọn bố cục', html: ICONS.close, onclick: function () { layoutOpen = false; render(); } }));
+  }
+  function renderDropLayer(sv) {
+    var layer = $('dropLayer');
+    var drag = sv && sv.drag && typeof sv.drag === 'object' ? sv.drag : null;
+    layer.classList.toggle('on', !!drag);
+    layer.textContent = '';
+    if (!drag) return;
+    var def = tabDef(drag.tab);
+    var hover = Array.isArray(drag.hover) ? drag.hover : null;
+    layer.appendChild(el('div', { class: 'drop-title', text: 'Thả để mở ' + (def ? def.full : 'khu này') }));
+    (Array.isArray(sv.zones) ? sv.zones : []).forEach(function (z, i) {
+      var r = z && z.rect;
+      if (!r) return;
+      var target = z.tab ? tabDef(z.tab) : null;
+      var zone = el('div', { class: 'drop-zone', style: 'left:' + r.x + 'px;top:' + r.y + 'px;width:' + r.w + 'px;height:' + r.h + 'px' });
+      [['left', 'Chia bên trái'], ['replace', target ? 'Thay khung ' + target.full : 'Mở ở đây'], ['right', 'Chia bên phải']].forEach(function (part) {
+        var side = part[0] !== 'replace';
+        var off = side && (sv.full === true || !target);
+        var hot = !!hover && hover[0] === i && hover[1] === part[0];
+        zone.appendChild(el('div', { class: 'drop-part' + (side ? ' side' : '') + (hot ? ' hot' : '') + (off ? ' off' : ''), text: off && sv.full === true ? 'Đã đủ 3 khung' : part[1] }));
+      });
+      layer.appendChild(zone);
+    });
+  }
+
   // ---- cửa sổ họp riêng: app đẩy {meeting:{maximized, pinned}} (không có ảnh chụp thông báo) ----
   function renderMeeting(data) {
     var m = data && typeof data === 'object' && data.meeting && typeof data.meeting === 'object' ? data.meeting : {};
@@ -1124,6 +1263,7 @@
       return;
     }
     renderTitle(view);
+    renderSplit(view);
     document.body.setAttribute('data-view', view);
     var enterView = view !== lastView;
     lastView = view;
@@ -1813,6 +1953,8 @@
     next.focus();
     next.scrollIntoView({ block: 'nearest' });
   });
+  $('layoutBtn').addEventListener('click', function () { layoutOpen = !layoutOpen; render(); });
+  document.addEventListener('keydown', function (event) { if (event.key === 'Escape' && layoutOpen) { layoutOpen = false; render(); } });
   $('openWeb').addEventListener('click', function () {
     var inCase = MODE === 'main' && !!openCase();
     post({ cmd: inCase || tab !== 'notification' ? 'openInBrowser' : 'openWeb' });
@@ -2066,6 +2208,18 @@
     if (params.get('settings') === '1') m.panel.settingsOpen = true;
     if (params.get('maximized') === '1' || params.get('large') === '1') m.panel.maximized = true;
     if (params.get('tab')) m.panel.tab = params.get('tab');
+    // Mô phỏng chia khung: ?split=1 (hai khung: Chat nội bộ | Kho), ?split=drag (đang kéo Dự án vào, trỏ mép phải khung Kho).
+    if (params.get('split')) {
+      var w = Math.max(700, window.innerWidth - 80);
+      m.panel.tab = 'inventory'; m.panel.chatShown = true;
+      m.panel.split = { panes: ['internal', 'inventory'], weights: [0.4, 0.6], active: true };
+      var left = Math.round((w - 6) * 0.4);
+      m.splitView = { heads: [{ tab: 'internal', rect: { x: 0, y: 44, w: left, h: 500 } }, { tab: 'inventory', rect: { x: left + 6, y: 44, w: w - left - 6, h: 500 } }], zones: [], full: false, drag: null };
+      if (params.get('split') === 'drag') {
+        m.splitView.zones = [{ tab: 'internal', rect: { x: 0, y: 44, w: left, h: 560 } }, { tab: 'inventory', rect: { x: left + 6, y: 44, w: w - left - 6, h: 560 } }];
+        m.splitView.drag = { tab: 'projects', hover: [1, 'right'] };
+      }
+    }
     if (params.get('rail')) m.railWidth = Number(params.get('rail'));
     if (params.get('ri')) m.railIconLevel = Number(params.get('ri'));
     if (params.get('rf')) m.railFontLevel = Number(params.get('rf'));

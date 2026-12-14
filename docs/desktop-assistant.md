@@ -1018,3 +1018,19 @@ Cửa sổ chat của trợ lý (WebView2) mở cả ngày nên sau mỗi lần 
 - **Mã bản dựng**: `apps/web/next.config.js` tạo `BUILD_ID` một lần lúc cấu hình (ưu tiên env `BUILD_ID`/`GITHUB_SHA`/`SOURCE_COMMIT`, không có thì thời gian + ngẫu nhiên), dùng cho `generateBuildId` và `env.NEXT_PUBLIC_BUILD_ID`. Giá trị được thay thẳng vào mã lúc build (JS trình duyệt và route handler cùng một mã; đã kiểm bằng `next build --webpack` standalone, chạy `node server.js` với `BUILD_ID` khác vẫn trả mã lúc build).
 - **`GET /api/web-build`** (`apps/web/src/app/api/web-build/route.ts`): công khai, `Cache-Control: no-store`, chỉ trả `{ "id": "..." }`. Không nằm trong matcher của `proxy.ts`; nginx cho qua `location /` về web.
 - **Phía trình duyệt** (`packages/features/chat`, `use-web-build-reload.ts` + `web-build-reload.ts`, gắn bằng `ReloadOnNewBuild` trong `DesktopChat` và `ChatLauncher`): hỏi mã mỗi ~10 phút và khi cửa sổ hiện/lấy lại focus (cách nhau tối thiểu 1 phút). Mã khác mã nhúng VÀ người dùng đang rảnh thì `location.reload()`. Bận = có ô soạn (`textarea`, kể cả trả lời/sửa tin) đang có chữ, ô soạn có tệp đang tải lên hoặc chờ gửi (`holdReload`), đang trong/đang đổ chuông cuộc gọi. Bận thì hoãn và thử lại mỗi phút (không hỏi lại máy chủ). Tối đa một lần tải lại do hook mỗi 30 phút mỗi tab (`sessionStorage`; không dùng được kho này thì không tải lại). Lỗi mạng/HTTP bỏ qua êm; không hiện chữ gì. App module riêng (không có `NEXT_PUBLIC_BUILD_ID`) tự tắt.
+
+### 5p. Chia khung trong một cửa sổ (`src/split.rs`)
+
+Thanh điều hướng bên trái là menu phân hệ, phần bên phải là vùng hiển thị. Không mở thêm cửa sổ:
+- **Kéo** icon một khu (trừ Thông báo) thả vào vùng hiển thị: thả mép trái / mép phải (30% mỗi bên) của một khung thì chia thêm khung ở phía đó,
+  thả giữa thì thay khung đó. Trang thanh điều hướng giữ con trỏ suốt lúc kéo và gửi `{cmd:'splitDrag', tab, phase:'start'|'move'|'end'|'cancel', x, y}`
+  (toạ độ màn hình vật lý); app ẩn tạm các trang từ xa, cho trang nội bộ phủ vùng hiển thị và vẽ vùng thả (`splitView.zones`, `splitView.drag`).
+- **Bấm** icon: mở vào khung đang chọn (khu đã có khung thì chỉ chọn khung đó). Chọn Thông báo thì tạm hiện cả vùng, quay lại một khung thì các khung hiện lại.
+- Thanh tiêu đề hiện tên từng khung (`splitView.heads`, vị trí theo khung) kèm nút đóng: `{cmd:'splitClose', index}`. Còn một khung thì hết chia.
+- Nút **Bố cục**: một khung, hai khung bằng nhau, hai khung 1:2 / 2:1, ba khung (`{cmd:'splitPreset', preset}`); thiếu khung thì lấp bằng khu kế tiếp
+  theo thứ tự thanh điều hướng.
+- **Kéo thanh giữa** hai khung (dải 6px lộ nền cửa sổ, app bắt chuột ở cửa sổ cha) để đổi độ rộng; thả chuột thì lưu. Trang cũng có thể gửi
+  `{cmd:'splitWeights', weights:[...], commit}`.
+- Tối đa 3 khung; mỗi khung tối thiểu 300px (logic), cửa sổ hẹp hơn thì chỉ hiện khung đang chọn. Chat nội bộ / chat công việc / Trợ lý AI dùng
+  chung một trang chat nên chỉ một khung chat. Bố cục lưu ở cài đặt (`split: {panes, weights}`), mở lại trợ lý hiện như cũ.
+
