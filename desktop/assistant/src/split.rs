@@ -12,8 +12,54 @@ use crate::panel::Tab;
 
 /// Số khung tối đa cạnh nhau (mỗi khung là một WebView, ~150–300 MB RAM).
 pub const MAX_PANES: usize = 3;
-/// Bề rộng tối thiểu (logic) của một khung; cửa sổ hẹp tới mức không đủ chỗ thì chỉ hiện khung đang chọn.
-pub const PANE_MIN_LOGICAL: f64 = 300.0;
+/// Bề rộng tối thiểu (logic) của khung chat (trang chat tự chuyển một cột dưới 560px).
+pub const PANE_MIN_LOGICAL: f64 = 360.0;
+/// Bề rộng tối thiểu (logic) của khung phân hệ (bảng, biểu mẫu cần chỗ hơn chat).
+pub const MODULE_MIN_LOGICAL: f64 = 600.0;
+/// Bề ngang (CSS px) mà trang phân hệ được thiết kế tối thiểu: khung phân hệ hẹp hơn thì thu nhỏ trang (zoom) để trang vẫn thấy đủ chỗ
+/// này, không vỡ bố cục; không thu nhỏ dưới `MODULE_ZOOM_MIN`.
+pub const MODULE_DESIGN_WIDTH: f64 = 960.0;
+pub const MODULE_ZOOM_MIN: f64 = 0.85;
+/// Chiều cao (logic) dải tiêu đề của mỗi khung (tên khu + nút đóng), nằm ngay trên khung đó.
+pub const PANE_HEAD_LOGICAL: f64 = 34.0;
+
+/// Bề rộng tối thiểu (logic) của khung chứa khu `tab`.
+pub fn min_logical(tab: Tab) -> f64 {
+    if tab.chat().is_some() {
+        PANE_MIN_LOGICAL
+    } else {
+        MODULE_MIN_LOGICAL
+    }
+}
+
+/// Mức thu phóng cho trang của khu `tab` khi khung rộng `css_width` (logic): chat giữ 1; phân hệ hẹp hơn bề ngang thiết kế thì thu nhỏ vừa đủ.
+pub fn zoom_for(tab: Tab, css_width: f64) -> f64 {
+    if tab.chat().is_some() || !(css_width > 0.0) || css_width >= MODULE_DESIGN_WIDTH {
+        return 1.0;
+    }
+    ((css_width / MODULE_DESIGN_WIDTH).max(MODULE_ZOOM_MIN) * 100.0).round() / 100.0
+}
+
+/// Cửa sổ không đủ chỗ cho mọi khung (mỗi khung tối thiểu theo khu): bỏ tạm các khung xa khung đang chọn nhất cho tới khi vừa. Trả chỉ số
+/// các khung còn hiện (theo thứ tự trái → phải); khung đang chọn luôn còn.
+pub fn fit_panes(panes: &[Tab], focus: Tab, body_w: i32, scale: f64) -> Vec<usize> {
+    let gap = scaled(GAP_LOGICAL, scale);
+    let focus_at = panes.iter().position(|p| *p == focus).unwrap_or(0);
+    let mut kept: Vec<usize> = (0..panes.len()).collect();
+    loop {
+        let need: i32 = kept.iter().map(|i| scaled(min_logical(panes[*i]), scale)).sum::<i32>() + gap * (kept.len() as i32 - 1).max(0);
+        if need <= body_w || kept.len() <= 1 {
+            return kept;
+        }
+        let far = kept.iter().enumerate().filter(|(_, i)| **i != focus_at).max_by_key(|(_, i)| (i.abs_diff(focus_at), **i)).map(|(at, _)| at);
+        match far {
+            Some(at) => {
+                kept.remove(at);
+            }
+            None => return kept,
+        }
+    }
+}
 /// Bề rộng (logic) của thanh kéo giữa hai khung.
 pub const GAP_LOGICAL: f64 = 6.0;
 /// Phần trăm bề ngang của một khung tính là "mép" khi thả (dưới mức này: chia bên trái; trên 1 − mức này: chia bên phải; giữa: thay khung).
@@ -304,26 +350,27 @@ fn normalize(weights: &[f64]) -> Vec<f64> {
     weights.iter().map(|w| (w / total * 10_000.0).round() / 10_000.0).collect()
 }
 
-/// Vùng (vật lý) của từng khung trong `body`, chừa thanh kéo giữa các khung. `None` khi không đủ chỗ cho mỗi khung tối thiểu `PANE_MIN_LOGICAL`.
-pub fn pane_rects(body: Rect, weights: &[f64], scale: f64) -> Option<Vec<Rect>> {
+/// Vùng (vật lý) của từng khung trong `body`, chừa thanh kéo giữa các khung; `mins` là bề rộng tối thiểu (logic) của từng khung.
+/// `None` khi không đủ chỗ (xem `fit_panes` để bỏ bớt khung trước).
+pub fn pane_rects(body: Rect, weights: &[f64], mins: &[f64], scale: f64) -> Option<Vec<Rect>> {
     let n = weights.len();
-    if n == 0 {
+    if n == 0 || mins.len() != n {
         return None;
     }
     let gap = scaled(GAP_LOGICAL, scale);
-    let min = scaled(PANE_MIN_LOGICAL, scale);
+    let min: Vec<i32> = mins.iter().map(|m| scaled(*m, scale)).collect();
     let avail = body.w - gap * (n as i32 - 1);
-    if avail < min * n as i32 {
+    if avail < min.iter().sum::<i32>() {
         return None;
     }
     let total: f64 = weights.iter().sum::<f64>().max(f64::EPSILON);
     let mut widths: Vec<i32> = weights.iter().map(|w| ((w / total) * f64::from(avail)).round() as i32).collect();
-    // Khung nào dưới mức tối thiểu thì nâng lên, lấy phần thiếu từ khung rộng nhất.
+    // Khung nào dưới mức tối thiểu thì nâng lên, lấy phần thiếu từ khung còn dư nhiều nhất.
     for _ in 0..n {
-        let Some(small) = widths.iter().position(|w| *w < min) else { break };
-        let need = min - widths[small];
-        widths[small] = min;
-        if let Some((big, _)) = widths.iter().enumerate().filter(|(i, _)| *i != small).max_by_key(|(_, w)| **w) {
+        let Some(small) = (0..n).find(|i| widths[*i] < min[*i]) else { break };
+        let need = min[small] - widths[small];
+        widths[small] = min[small];
+        if let Some(big) = (0..n).filter(|i| *i != small).max_by_key(|i| widths[*i] - min[*i]) {
             widths[big] -= need;
         }
     }
@@ -354,15 +401,18 @@ pub fn splitter_at(rects: &[Rect], x: i32, y: i32, slack: i32) -> Option<usize> 
 }
 
 /// Tỉ lệ mới khi kéo thanh `index` (giữa khung `index - 1` và `index`) tới toạ độ `x`: chỉ hai khung kề thanh đổi cỡ, giữ tối thiểu mỗi khung.
-pub fn drag_weights(rects: &[Rect], weights: &[f64], index: usize, x: i32, scale: f64) -> Option<Vec<f64>> {
-    if index == 0 || index >= rects.len() || rects.len() != weights.len() {
+pub fn drag_weights(rects: &[Rect], weights: &[f64], mins: &[f64], index: usize, x: i32, scale: f64) -> Option<Vec<f64>> {
+    if index == 0 || index >= rects.len() || rects.len() != weights.len() || mins.len() != weights.len() {
         return None;
     }
     let (left, right) = (rects[index - 1], rects[index]);
     let gap = right.x - left.right();
     let pair = left.w + right.w;
-    let min = scaled(PANE_MIN_LOGICAL, scale).min(pair / 2);
-    let new_left = (x - gap / 2 - left.x).clamp(min, pair - min);
+    let (min_l, min_r) = (scaled(mins[index - 1], scale), scaled(mins[index], scale));
+    if min_l + min_r > pair {
+        return None;
+    }
+    let new_left = (x - gap / 2 - left.x).clamp(min_l, pair - min_r);
     let total: f64 = weights[index - 1] + weights[index];
     let mut next = weights.to_vec();
     next[index - 1] = total * f64::from(new_left) / f64::from(pair.max(1));
@@ -485,29 +535,35 @@ mod tests {
     #[test]
     fn vung_khung_chia_theo_ti_le_chua_thanh_keo_va_toi_thieu() {
         let body = Rect::new(100, 50, 1206, 600);
-        let rects = pane_rects(body, &[1.0, 2.0], 1.0).unwrap();
+        let mins = [300.0, 300.0];
+        let rects = pane_rects(body, &[1.0, 2.0], &mins, 1.0).unwrap();
         assert_eq!(rects, vec![Rect::new(100, 50, 400, 600), Rect::new(506, 50, 800, 600)]);
         assert_eq!(rects[1].right(), body.right());
-        // Tỉ lệ cực nhỏ: khung vẫn tối thiểu 300.
-        let rects = pane_rects(body, &[0.05, 1.0], 1.0).unwrap();
-        assert_eq!(rects[0].w, 300);
+        // Tỉ lệ cực nhỏ: khung vẫn tối thiểu theo khu (chat 360, phân hệ 600).
+        let rects = pane_rects(body, &[0.05, 1.0], &[PANE_MIN_LOGICAL, MODULE_MIN_LOGICAL], 1.0).unwrap();
+        assert_eq!(rects[0].w, 360);
         assert_eq!(rects[1].right(), body.right());
-        assert_eq!(pane_rects(Rect::new(0, 0, 900, 600), &[1.0, 1.0, 1.0], 1.0), None, "không đủ chỗ cho 3 khung 300");
-        assert!(pane_rects(Rect::new(0, 0, 1800, 600), &[1.0, 1.0, 1.0], 1.5).is_some());
+        let rects = pane_rects(body, &[1.0, 0.05], &[PANE_MIN_LOGICAL, MODULE_MIN_LOGICAL], 1.0).unwrap();
+        assert_eq!(rects[1].w, 600);
+        assert_eq!(pane_rects(Rect::new(0, 0, 900, 600), &[1.0, 1.0, 1.0], &[300.0; 3], 1.0), None, "không đủ chỗ cho 3 khung 300");
+        assert!(pane_rects(Rect::new(0, 0, 1800, 600), &[1.0, 1.0, 1.0], &[300.0; 3], 1.5).is_some());
     }
 
     #[test]
     fn keo_thanh_giua_doi_ti_le_hai_khung_ke() {
         let body = Rect::new(0, 0, 1206, 600);
         let weights = [0.5, 0.5];
-        let rects = pane_rects(body, &weights, 1.0).unwrap();
+        let mins = [300.0, 300.0];
+        let rects = pane_rects(body, &weights, &mins, 1.0).unwrap();
         assert_eq!(splitter_at(&rects, rects[0].right() + 2, 100, 3), Some(1));
         assert_eq!(splitter_at(&rects, 50, 100, 3), None);
-        let next = drag_weights(&rects, &weights, 1, 403, 1.0).unwrap();
+        let next = drag_weights(&rects, &weights, &mins, 1, 403, 1.0).unwrap();
         assert_eq!(next, vec![0.3333, 0.6667]);
-        let clamped = drag_weights(&rects, &weights, 1, 10, 1.0).unwrap();
+        let clamped = drag_weights(&rects, &weights, &mins, 1, 10, 1.0).unwrap();
         assert_eq!(clamped[0], 0.25, "không nhỏ hơn 300 / 1200");
-        assert_eq!(drag_weights(&rects, &weights, 0, 10, 1.0), None);
+        let clamped = drag_weights(&rects, &weights, &[360.0, 600.0], 1, 1100, 1.0).unwrap();
+        assert_eq!(clamped[1], 0.5, "khung phân hệ không hẹp hơn 600");
+        assert_eq!(drag_weights(&rects, &weights, &mins, 0, 10, 1.0), None);
     }
 
     #[test]
@@ -527,4 +583,26 @@ mod tests {
         assert_eq!(serde_json::from_str::<Split>(&json).unwrap(), s);
         assert_eq!(serde_json::from_str::<Split>("{}").unwrap(), Split::default());
     }
+
+    #[test]
+    fn cua_so_hep_bo_tam_khung_xa_khung_dang_chon() {
+        let panes = [Tab::Internal, Tab::Projects, Tab::Inventory];
+        // 360 + 600 + 600 + 2 thanh 6 = 1572.
+        assert_eq!(fit_panes(&panes, Tab::Projects, 1572, 1.0), vec![0, 1, 2]);
+        assert_eq!(fit_panes(&panes, Tab::Projects, 1300, 1.0), vec![0, 1], "bỏ khung xa nhất (bên phải khi cách đều)");
+        assert_eq!(fit_panes(&panes, Tab::Internal, 1300, 1.0), vec![0, 1]);
+        assert_eq!(fit_panes(&panes, Tab::Inventory, 1300, 1.0), vec![1, 2]);
+        assert_eq!(fit_panes(&panes, Tab::Inventory, 700, 1.0), vec![2], "còn đúng khung đang chọn");
+    }
+
+    #[test]
+    fn thu_phong_trang_phan_he_khi_khung_hep() {
+        assert_eq!(zoom_for(Tab::Internal, 400.0), 1.0, "chat tự co theo khung");
+        assert_eq!(zoom_for(Tab::Inventory, 1200.0), 1.0);
+        assert_eq!(zoom_for(Tab::Inventory, 864.0), 0.9);
+        assert_eq!(zoom_for(Tab::Inventory, 600.0), MODULE_ZOOM_MIN, "không thu nhỏ quá mức đọc được");
+        assert_eq!(min_logical(Tab::Work), PANE_MIN_LOGICAL);
+        assert_eq!(min_logical(Tab::Finance), MODULE_MIN_LOGICAL);
+    }
+
 }

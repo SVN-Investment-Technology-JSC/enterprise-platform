@@ -360,12 +360,15 @@
 
   /* ---- Chia khung (crate::split): tiêu đề từng khung trên thanh tiêu đề, hàng chọn bố cục, lớp vùng thả khi kéo khu vào ---- */
   .titlebar { position: relative; }
-  .split-heads { position: absolute; top: 0; left: 0; height: var(--bar-h); display: none; }
+  /* Dải tiêu đề của từng khung: nằm ngay dưới thanh tiêu đề cửa sổ, mỗi khung một ô đúng bề ngang khung đó (không phải dải tab). */
+  .split-heads { position: fixed; top: var(--bar-h); left: 0; right: 0; height: var(--pane-head, 34px); display: none; background: var(--line-strong); z-index: 4; }
   body.split-on .split-heads { display: block; }
-  body.split-on #tbIcon, body.split-on .tb-text { visibility: hidden; }
-  .split-head { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border-right: 1px solid var(--line-strong); font-size: var(--fs-md); color: var(--text-sub); cursor: pointer; min-width: 0; background: var(--surface); }
+  .split-head { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; font-size: var(--fs-md); color: var(--text-sub); cursor: pointer; min-width: 0; background: var(--bg); border-bottom: 1px solid var(--line-strong); border-top: 2px solid transparent; }
   .split-head:hover { background: var(--hover); }
-  .split-head.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--brand); }
+  .split-head.on { color: var(--text); background: var(--surface); border-top-color: var(--brand); }
+  .split-gap { position: absolute; top: 0; height: 100%; cursor: col-resize; touch-action: none; }
+  .split-gap:hover, .split-gap.drag { background: var(--brand-soft); }
+  .split-hidden { flex: none; font-size: var(--fs-xs); color: var(--warn-text); background: var(--warn-soft); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
   .split-head.on .tb-icon { color: var(--brand); }
   .split-head .tb-icon { color: var(--text-muted); }
   .split-head .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; font-weight: 600; }
@@ -397,6 +400,7 @@
   <button class="nav" id="railSettings" title="Cài đặt (Ctrl+,)" aria-label="Cài đặt" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="lbl">Cài đặt</span></button>
   <div class="rail-grip" id="railGrip" role="separator" aria-orientation="vertical" aria-label="Kéo để đổi bề rộng thanh điều hướng" title="Kéo để đổi bề rộng · bấm đúp để về mặc định" tabindex="0"></div>
 </nav>
+<div class="split-heads" id="splitHeads" aria-label="Các khung đang mở"></div>
 <div class="drop-layer" id="dropLayer" aria-live="polite"></div>
 <div class="ctx" id="ctx" role="menu" aria-label="Menu"><div class="ctx-title" id="ctxTitle"></div><div id="ctxItems"></div></div>
 <div class="main" id="main">
@@ -412,7 +416,6 @@
       <button class="icon-btn" id="pinBtn" aria-pressed="false" hidden></button>
     </div>
     <span class="tb-sep" aria-hidden="true"></span>
-    <div class="split-heads" id="splitHeads" role="tablist" aria-label="Các khung đang mở"></div>
     <div class="layout-row" id="layoutRow" role="group" aria-label="Chọn bố cục"></div>
     <div class="win-ctl" id="winCtl" role="group" aria-label="Điều khiển cửa sổ">
       <button class="wbtn" id="minBtn" type="button"></button>
@@ -1127,23 +1130,59 @@
     var box = $('splitHeads');
     box.textContent = '';
     if (on) {
-      var actions = $('tbActions').getBoundingClientRect();
-      var limit = (actions.left || window.innerWidth) - 6;
+      document.documentElement.style.setProperty('--pane-head', (Number(sv.headH) || 34) + 'px');
+      var minOf = function (id) { return id === 'internal' || id === 'work' || id === 'assistant' ? 360 : 600; };
       heads.forEach(function (h, i) {
         var def = tabDef(h.tab);
         if (!def || !h.rect) return;
-        var left = Math.max(0, Number(h.rect.x) || 0);
-        var width = Math.max(48, Math.min(Number(h.rect.w) || 0, limit - left));
         var selected = h.tab === tab;
-        box.appendChild(el('div', {
-          class: 'split-head' + (selected ? ' on' : ''), role: 'tab', 'aria-selected': String(selected), title: def.full,
-          style: 'left:' + left + 'px;width:' + width + 'px',
-          onclick: function () { post({ cmd: 'tab', tab: h.tab }); }
-        }, [
+        var last = i === heads.length - 1;
+        var kids = [
           el('span', { class: 'tb-icon', html: ICONS[def.icon] }),
-          el('span', { class: 'nm', text: def.full }),
-          el('button', { class: 'x', type: 'button', title: 'Đóng khung', 'aria-label': 'Đóng khung ' + def.full, html: ICONS.close, onclick: function (ev) { ev.stopPropagation(); post({ cmd: 'splitClose', index: i }); } })
-        ]));
+          el('span', { class: 'nm', text: def.full })
+        ];
+        if (last && Number(sv.hidden) > 0) kids.push(el('span', { class: 'split-hidden', title: 'Cửa sổ hẹp: tạm ẩn khung xa khung đang chọn. Nới cửa sổ để hiện lại.', text: 'Ẩn ' + sv.hidden + ' khung' }));
+        kids.push(el('button', { class: 'x', type: 'button', title: 'Đóng khung này', 'aria-label': 'Đóng khung ' + def.full, html: ICONS.close, onclick: function (ev) { ev.stopPropagation(); post({ cmd: 'splitClose', index: h.index }); } }));
+        box.appendChild(el('div', {
+          class: 'split-head' + (selected ? ' on' : ''), title: def.full,
+          style: 'left:' + h.rect.x + 'px;width:' + h.rect.w + 'px',
+          onclick: function () { if (!selected) post({ cmd: 'tab', tab: h.tab }); }
+        }, kids));
+        if (i === 0) return;
+        // Thanh kéo giữa hai khung (phần trên dải tiêu đề; phần dưới do app bắt ở cửa sổ): kéo để đổi độ rộng hai khung kề.
+        var prev = heads[i - 1];
+        var gapLeft = prev.rect.x + prev.rect.w, gapW = Math.max(2, h.rect.x - gapLeft);
+        var gap = el('div', { class: 'split-gap', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Kéo để đổi độ rộng hai khung', style: 'left:' + gapLeft + 'px;width:' + gapW + 'px' });
+        gap.addEventListener('pointerdown', function (event) {
+          if (event.button !== 0) return;
+          var weights = (p.split.weights || []).slice();
+          var a = prev.index, b = h.index;
+          if (weights.length < 2 || weights[a] == null || weights[b] == null) return;
+          var pairPx = prev.rect.w + h.rect.w, pairW = weights[a] + weights[b];
+          var minA = minOf(prev.tab), minB = minOf(h.tab);
+          if (minA + minB > pairPx) return;
+          gap.classList.add('drag');
+          try { gap.setPointerCapture(event.pointerId); } catch (e) { /* vẫn theo dõi */ }
+          var next = weights;
+          function move(ev) {
+            var left = Math.min(Math.max(ev.clientX - prev.rect.x - gapW / 2, minA), pairPx - minB);
+            next = weights.slice();
+            next[a] = pairW * left / pairPx;
+            next[b] = pairW - next[a];
+            post({ cmd: 'splitWeights', weights: next, commit: false });
+          }
+          function up() {
+            gap.classList.remove('drag');
+            gap.removeEventListener('pointermove', move);
+            gap.removeEventListener('pointerup', up);
+            gap.removeEventListener('pointercancel', up);
+            post({ cmd: 'splitWeights', weights: next, commit: true });
+          }
+          gap.addEventListener('pointermove', move);
+          gap.addEventListener('pointerup', up);
+          gap.addEventListener('pointercancel', up);
+        });
+        box.appendChild(gap);
       });
     }
     var btn = $('layoutBtn');
@@ -2203,7 +2242,7 @@
       m.panel.tab = 'inventory'; m.panel.chatShown = true;
       m.panel.split = { panes: ['internal', 'inventory'], weights: [0.4, 0.6], active: true };
       var left = Math.round((w - 6) * 0.4);
-      m.splitView = { heads: [{ tab: 'internal', rect: { x: 0, y: 44, w: left, h: 500 } }, { tab: 'inventory', rect: { x: left + 6, y: 44, w: w - left - 6, h: 500 } }], zones: [], full: false, drag: null };
+      m.splitView = { headH: 34, hidden: 0, heads: [{ index: 0, tab: 'internal', rect: { x: 0, y: 44, w: left, h: 500 } }, { index: 1, tab: 'inventory', rect: { x: left + 6, y: 44, w: w - left - 6, h: 500 } }], zones: [], full: false, drag: null };
       if (params.get('split') === 'drag') {
         m.splitView.zones = [{ tab: 'internal', rect: { x: 0, y: 44, w: left, h: 560 } }, { tab: 'inventory', rect: { x: left + 6, y: 44, w: w - left - 6, h: 560 } }];
         m.splitView.drag = { tab: 'projects', hover: [1, 'right'] };

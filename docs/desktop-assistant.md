@@ -1008,11 +1008,16 @@ Thanh điều hướng bên trái là menu phân hệ, phần bên phải là v�
   thả giữa thì thay khung đó. Trang thanh điều hướng giữ con trỏ suốt lúc kéo và gửi `{cmd:'splitDrag', tab, phase:'start'|'move'|'end'|'cancel', x, y}`
   (toạ độ màn hình vật lý); app ẩn tạm các trang từ xa, cho trang nội bộ phủ vùng hiển thị và vẽ vùng thả (`splitView.zones`, `splitView.drag`).
 - **Bấm** icon: mở vào khung đang chọn (khu đã có khung thì chỉ chọn khung đó). Chọn Thông báo thì tạm hiện cả vùng, quay lại một khung thì các khung hiện lại.
-- Thanh tiêu đề hiện tên từng khung (`splitView.heads`, vị trí theo khung) kèm nút đóng: `{cmd:'splitClose', index}`. Còn một khung thì hết chia.
+- Mỗi khung có **dải tiêu đề riêng ngay trên khung đó** (cao 34px, do trang nội bộ vẽ theo `splitView.heads`; thanh tiêu đề cửa sổ giữ nguyên,
+  không biến thành dải tab) gồm tên khu và nút đóng `{cmd:'splitClose', index}`. Còn một khung thì hết chia.
+- **Không vỡ giao diện khi khung hẹp:** khung chat tối thiểu 360px (trang chat tự chuyển một cột), khung phân hệ tối thiểu 600px. Khung phân hệ
+  hẹp hơn 960px thì app thu nhỏ trang (zoom WebView2, không dưới 85%) để trang vẫn thấy đủ bề ngang thiết kế; trang phân hệ được chèn CSS giới
+  hạn hộp thoại / bảng chọn trong khung. Cửa sổ không đủ chỗ cho mọi khung thì tạm ẩn khung xa khung đang chọn nhất (dải tiêu đề báo "Ẩn N khung"),
+  nới cửa sổ thì hiện lại.
 - Nút **Bố cục**: một khung, hai khung bằng nhau, hai khung 1:2 / 2:1, ba khung (`{cmd:'splitPreset', preset}`); thiếu khung thì lấp bằng khu kế tiếp
   theo thứ tự thanh điều hướng.
 - **Kéo thanh giữa** hai khung (dải 6px lộ nền cửa sổ, app bắt chuột ở cửa sổ cha) để đổi độ rộng; thả chuột thì lưu. Trang cũng có thể gửi
   `{cmd:'splitWeights', weights:[...], commit}`.
-- Tối đa 3 khung; mỗi khung tối thiểu 300px (logic), cửa sổ hẹp hơn thì chỉ hiện khung đang chọn. Chat nội bộ / chat công việc / Trợ lý AI dùng
+- Tối đa 3 khung. Chat nội bộ / chat công việc / Trợ lý AI dùng
   chung một trang chat nên chỉ một khung chat. Bố cục lưu ở cài đặt (`split: {panes, weights}`), mở lại trợ lý hiện như cũ.
 

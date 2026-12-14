@@ -9,7 +9,7 @@ use erp_assistant::chat::{open_message, visibility_message, ChatTarget};
 use erp_assistant::geometry::{scaled, Rect};
 use erp_assistant::log;
 use erp_assistant::panel::{layout, layout_with_rail, side_width, ChatView, Panel, Tab};
-use erp_assistant::split::{pane_rects, splitter_at, Side};
+use erp_assistant::split::{fit_panes, min_logical, pane_rects, splitter_at, zoom_for, Side, PANE_HEAD_LOGICAL};
 use erp_assistant::winctl::{mode_change, page_visible, zoom_action, ModeChange, WindowMode, ZoomAction};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
@@ -42,6 +42,10 @@ pub struct PanelWindow {
     pane_rects: std::cell::RefCell<Vec<Rect>>,
     /// Đang kéo một khu từ thanh điều hướng vào: ẩn các trang từ xa, trang nội bộ phủ cả vùng hiển thị để vẽ vùng thả.
     dragging: std::cell::Cell<bool>,
+    /// Chỉ số (trong `panel.split.panes`) các khung đang hiện ở lần dàn gần nhất (cửa sổ hẹp thì bỏ tạm khung xa khung đang chọn).
+    visible_panes: std::cell::RefCell<Vec<usize>>,
+    /// Mức thu phóng đã đặt cho trang của từng khu (để chỉ gọi WebView2 khi đổi).
+    zooms: std::cell::RefCell<std::collections::HashMap<Tab, f64>>,
     chat: Option<WebView>,
     /// Trang xử lý hồ sơ (giai đoạn 2), tạo khi mở hồ sơ lần đầu.
     case: Option<WebView>,
@@ -108,6 +112,8 @@ impl PanelWindow {
             body_rect: std::cell::Cell::new(Rect::new(0, 0, 1, 1)),
             pane_rects: std::cell::RefCell::new(Vec::new()),
             dragging: std::cell::Cell::new(false),
+            visible_panes: std::cell::RefCell::new(Vec::new()),
+            zooms: std::cell::RefCell::new(std::collections::HashMap::new()),
             chat: None,
             case: None,
             case_ready: false,
@@ -301,10 +307,21 @@ impl PanelWindow {
         // Khu nào chiếm vùng nào: chia khung (`crate::split`) thì mỗi khung một vùng; cửa sổ quá hẹp cho các khung thì chỉ khung đang chọn.
         let mut assign: Vec<(Tab, Rect)> = Vec::new();
         let mut panes: Vec<Rect> = Vec::new();
+        let mut visible: Vec<usize> = Vec::new();
+        // Mỗi khung có dải tiêu đề riêng (tên khu + nút đóng) ngay trên khung, do trang nội bộ vẽ: trang nội bộ cao thêm dải đó.
+        let mut head = 0;
         if panel.split_shown() {
-            match pane_rects(body, &panel.split.weights, scale) {
+            visible = fit_panes(&panel.split.panes, panel.tab, body.w, scale);
+            let tabs: Vec<Tab> = visible.iter().map(|i| panel.split.panes[*i]).collect();
+            let weights: Vec<f64> = visible.iter().map(|i| panel.split.weights.get(*i).copied().unwrap_or(1.0)).collect();
+            let mins: Vec<f64> = tabs.iter().map(|t| min_logical(*t)).collect();
+            if tabs.len() >= 2 {
+                head = scaled(PANE_HEAD_LOGICAL, scale).min(body.h / 4);
+            }
+            let content = Rect::new(body.x, body.y + head, body.w, (body.h - head).max(1));
+            match pane_rects(content, &weights, &mins, scale) {
                 Some(rects) => {
-                    for (tab, rect) in panel.split.panes.iter().zip(rects.iter()) {
+                    for (tab, rect) in tabs.iter().zip(rects.iter()) {
                         if panel.pane_shown(*tab, chat) && self.has_view(*tab) {
                             assign.push((*tab, *rect));
                         }
@@ -312,20 +329,41 @@ impl PanelWindow {
                     panes = rects;
                 }
                 None => {
+                    head = 0;
+                    visible.clear();
                     if panel.pane_shown(panel.tab, chat) && self.has_view(panel.tab) {
                         assign.push((panel.tab, body));
                     }
                 }
             }
+            if visible.len() < 2 {
+                head = 0;
+                panes.clear();
+            }
         } else if (panel.chat_shown(chat) && self.chat.is_some()) || (panel.tool_shown(chat) && self.has_view(panel.tab)) {
             assign.push((panel.tab, body));
+        }
+        *self.visible_panes.borrow_mut() = visible;
+        // Trang phân hệ trong khung hẹp: thu nhỏ vừa đủ để bố cục của trang không vỡ (chat tự co theo khung). Không chia: về 100%.
+        let split_on = !panes.is_empty();
+        for (tab, rect) in &assign {
+            let zoom = if split_on { zoom_for(*tab, f64::from(rect.w) / scale) } else { 1.0 };
+            let changed = self.zooms.borrow().get(tab).copied().unwrap_or(1.0) != zoom;
+            if changed {
+                let view = if tab.chat().is_some() { self.chat.as_ref() } else { self.tool_view(*tab) };
+                if let Some(view) = view {
+                    let _ = view.zoom(zoom);
+                    self.zooms.borrow_mut().insert(*tab, zoom);
+                }
+            }
         }
         *self.pane_rects.borrow_mut() = panes;
         let dragging = self.dragging.get();
         let body_shown = !dragging && (!assign.is_empty() || case_shown);
         let l = layout_with_rail(self.size(), scale, self.inset(), body_shown, self.side_w.get(), self.rail_logical.get());
         let _ = self.rail.set_bounds(webview::bounds(l.rail));
-        let _ = self.internal.set_bounds(webview::bounds(l.internal));
+        let internal = if body_shown { Rect::new(l.internal.x, l.internal.y, l.internal.w, l.internal.h + head) } else { l.internal };
+        let _ = self.internal.set_bounds(webview::bounds(internal));
         let rect_of = |tab: Tab| -> Option<Rect> { if dragging { None } else { assign.iter().find(|(t, _)| *t == tab).map(|(_, r)| *r) } };
         let chat_rect = if dragging { None } else { assign.iter().find(|(t, _)| t.chat().is_some()).map(|(_, r)| *r) };
         let case_rect = (case_shown && !dragging).then_some(body);
@@ -413,9 +451,9 @@ impl PanelWindow {
         splitter_at(&self.pane_rects.borrow(), x, y, slack)
     }
 
-    /// Vùng các khung đang chia (để tính tỉ lệ khi kéo thanh giữa).
-    pub fn pane_rects(&self) -> Vec<Rect> {
-        self.pane_rects.borrow().clone()
+    /// Vùng các khung đang hiện (để tính tỉ lệ khi kéo thanh giữa) cùng chỉ số của chúng trong `panel.split.panes`.
+    pub fn pane_rects(&self) -> (Vec<Rect>, Vec<usize>) {
+        (self.pane_rects.borrow().clone(), self.visible_panes.borrow().clone())
     }
 
     pub fn scale(&self) -> f64 {
@@ -439,21 +477,33 @@ impl PanelWindow {
             "h": (f64::from(r.h) / scale).round(),
         });
         let panes = self.pane_rects.borrow();
-        let heads: Vec<serde_json::Value> = if panel.split_shown() {
-            panel.split.panes.iter().zip(panes.iter()).map(|(tab, rect)| serde_json::json!({ "tab": tab, "rect": logical(rect) })).collect()
+        let visible = self.visible_panes.borrow();
+        let heads: Vec<serde_json::Value> = if panel.split_shown() && !panes.is_empty() {
+            visible
+                .iter()
+                .zip(panes.iter())
+                .map(|(index, rect)| serde_json::json!({ "index": index, "tab": panel.split.panes.get(*index), "rect": logical(rect) }))
+                .collect()
         } else {
             Vec::new()
         };
+        let hidden = if panel.split_shown() && !panes.is_empty() { panel.split.panes.len().saturating_sub(visible.len()) } else { 0 };
         let zones: Vec<serde_json::Value> = match drag {
             Some(_) => {
                 let rects = if panes.is_empty() { vec![body] } else { panes.clone() };
-                let tabs: Vec<Option<Tab>> = if panes.is_empty() { vec![Some(panel.tab).filter(|t| erp_assistant::split::splittable(*t))] } else { panel.split.panes.iter().copied().map(Some).collect() };
+                let tabs: Vec<Option<Tab>> = if panes.is_empty() {
+                    vec![Some(panel.tab).filter(|t| erp_assistant::split::splittable(*t))]
+                } else {
+                    visible.iter().map(|i| panel.split.panes.get(*i).copied()).collect()
+                };
                 rects.iter().zip(tabs).map(|(rect, tab)| serde_json::json!({ "tab": tab, "rect": logical(rect) })).collect()
             }
             None => Vec::new(),
         };
         serde_json::json!({
             "heads": heads,
+            "headH": PANE_HEAD_LOGICAL,
+            "hidden": hidden,
             "zones": zones,
             "full": panel.split.panes.len() >= erp_assistant::split::MAX_PANES,
             "drag": drag.map(|(tab, hover)| serde_json::json!({ "tab": tab, "hover": hover.map(|(index, side)| serde_json::json!([index, side])) })),
