@@ -1,3 +1,4 @@
+import type { DataScopeSpec, PermissionScopes } from './data-scope.js';
 /** Supported application actions; tenant admins compose these into permissions. */
 export const HRM_PERMISSION_ACTIONS = [
   {
@@ -249,6 +250,11 @@ export const HRM_PERMISSION_ACTIONS = [
     key: 'hrm.request.read',
     group: 'Nhân sự & Công · Phép và đơn',
     label: 'Xem đơn nghiệp vụ toàn tenant',
+  },
+  {
+    key: 'hrm.request.view_scope',
+    group: 'Nhân sự & Công · Phép và đơn',
+    label: 'Xem (chỉ đọc) đơn nghỉ phép, tăng ca của người thuộc phạm vi dữ liệu được cấp (cấp dưới, phòng ban...)',
   },
   {
     key: 'hrm.request.manage',
@@ -623,6 +629,11 @@ export const TENANT_PERMISSION_ACTIONS = [
   },
   { key: 'procedure.instance.export', group: 'Quy trình', label: 'Xuất danh sách hồ sơ quy trình' },
   { key: 'procedure.instance.read_all', group: 'Quy trình', label: 'Xem toàn bộ hồ sơ toàn tenant (chỉ đọc)' },
+  {
+    key: 'procedure.instance.view_scope',
+    group: 'Quy trình',
+    label: 'Xem (chỉ đọc) hồ sơ của người thuộc phạm vi dữ liệu được cấp (cấp dưới, phòng ban...)',
+  },
   { key: 'procedure.instance.reverse', group: 'Quy trình', label: 'Huỷ hiệu lực hồ sơ đã hoàn tất hoặc bị từ chối' },
   { key: 'procedure.instance.delete', group: 'Quy trình', label: 'Xoá hồ sơ quy trình' },
   {
@@ -760,6 +771,11 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Dự án & Công việc',
     label: 'Xem và thao tác toàn bộ dự án, xem mọi tài liệu và trao đổi (số tiền cần thêm quyền xem tài chính)',
   },
+  {
+    key: 'workspace.project.view_scope',
+    group: 'Dự án & Công việc',
+    label: 'Xem (chỉ đọc) dự án mình không tham gia nhưng thuộc phạm vi dữ liệu được cấp (cấp dưới, phòng ban...)',
+  },
   { key: 'workspace.project.delete', group: 'Dự án & Công việc', label: 'Huỷ dự án' },
   {
     key: 'workspace.report.all',
@@ -876,6 +892,8 @@ export interface TenantPermission {
   roleIds: string[];
 }
 export interface TenantRole {
+  /** Phạm vi gán cho từng Permission của vai trò (khoá là id Permission); Permission không có khoá là theo quy tắc phân hệ. */
+  permissionScopes?: Record<string, DataScopeSpec>;
   id: string;
   key: string;
   name: string;
@@ -887,6 +905,8 @@ export interface TenantRole {
 }
 /** Quyền hạn gán thẳng cho người dùng, ngoài vai trò. */
 export interface TenantUserPermissionGrant {
+  /** Phạm vi của quyền bổ sung; vắng là theo quy tắc phân hệ. Chỉ có nghĩa với action trong `TENANT_SCOPABLE_ACTIONS`. */
+  scope?: DataScopeSpec;
   actionKey: string;
   grantedBy: string | null;
   grantedAt: string;
@@ -909,6 +929,11 @@ export interface TenantAuthorizationAuditEntry {
   after: unknown;
 }
 export interface TenantAuthorization {
+  /**
+   * Phạm vi dữ liệu theo action cho các action trong `TENANT_SCOPABLE_ACTIONS`. Vắng hoặc thiếu khoá thì phân hệ theo
+   * quy tắc mặc định của riêng nó (không bao giờ là toàn công ty). Quản trị tenant không có (đã có `tenant.manage`).
+   */
+  permissionScopes?: PermissionScopes;
   roles: string[];
   /** Tên hiển thị theo khóa vai trò (vai trò tự tạo có khóa `custom-<uuid>` nên không tự đọc được). */
   roleNames?: Record<string, string>;
@@ -974,6 +999,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
     'inventory.quality.write',
   ],
   'procedure.instance.read_all': ['procedure.access'],
+  'procedure.instance.view_scope': ['procedure.access'],
   'procedure.instance.reverse': ['procedure.access'],
   'procedure.instance.delete': ['procedure.access'],
   'procedure.instance.read_sensitive': ['procedure.access'],
@@ -997,6 +1023,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // Xem và thao tác mọi dự án (kể cả dự án mình không là thành viên): cần xem được module và ghi
   // công việc. Cố ý không gồm quyền tài liệu, `workspace.project.create` hay `workspace.manage`.
   'workspace.project.delete': ['workspace.read'],
+  'workspace.project.view_scope': ['workspace.read'],
   // Báo cáo riêng của tenant (Báo cáo Savina...) lấy mọi dự án, không bị thu hẹp theo vai trong dự án. Chỉ đọc: không cho sửa dự án.
   'workspace.report.all': ['workspace.read'],
   'workspace.work_item.reverse': ['workspace.read'],
@@ -1100,6 +1127,17 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'crm.document.write': ['crm.read', 'crm.document.internal.read'],
   'crm.document.delete': ['crm.read'],
 };
+
+/**
+ * Action nhận phạm vi dữ liệu khi gán cho vai trò hoặc người dùng (xem `data-scope.ts`). Chỉ những action này mới có
+ * phạm vi; mọi action khác không kèm phạm vi và giữ nguyên cách kiểm quyền cũ. Thêm action mới vào đây khi một phân hệ
+ * bắt đầu dùng phạm vi, đồng thời thêm vào `TENANT_PERMISSION_ACTIONS`.
+ */
+export const TENANT_SCOPABLE_ACTIONS: ReadonlySet<string> = new Set([
+  'workspace.project.view_scope',
+  'hrm.request.view_scope',
+  'procedure.instance.view_scope',
+]);
 
 /** Người giữ `held` có `action` không, kể cả khi được bao hàm bởi một action quản lý. */
 export function tenantActionHeld(

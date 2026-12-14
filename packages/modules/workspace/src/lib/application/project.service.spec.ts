@@ -548,3 +548,75 @@ describe('ProjectService.create — quyền workspace.project.create', () => {
     expect(created).toHaveLength(2);
   });
 });
+
+describe('workspace.project.view_scope — xem chỉ đọc dự án mình không tham gia', () => {
+  const project = { id: 'p1', code: 'DA-1', name: 'DA', ownerUserId: 'owner', orgUnitId: 'unit-a' };
+  const base: WorkspaceActor = {
+    tenantId: 't1',
+    userId: 'assistant',
+    displayName: 'Trợ lý',
+    isTenantAdmin: false,
+    canManage: false,
+    canWriteTasks: true,
+    canWriteDocuments: false,
+    canDeleteDocuments: false,
+  };
+  const scope = (userIds: string[], unitIds: string[]) => async () => ({
+    userIds: new Set(userIds),
+    unitIds: new Set(unitIds),
+  });
+  const listed: unknown[] = [];
+  const store = {
+    project: {
+      findById: async () => project,
+      list: async (_t: string, options: unknown) => {
+        listed.push(options);
+        return { items: [], total: 0 };
+      },
+      rollup: async () => [],
+    },
+    member: {
+      roleOf: async () => undefined,
+      list: async () => [{ userId: 'staff' }],
+      rolesIn: async () => new Map(),
+    },
+  } as unknown as WorkspaceStore;
+
+  it('không được cấp phạm vi: vẫn bị chặn như trước', async () => {
+    await expect(new ProjectService(store).access(base, 'p1')).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('thành viên dự án nằm trong phạm vi: xem được, chỉ đọc, không có quyền ghi', async () => {
+    const access = await new ProjectService(store).access(
+      { ...base, resolveProjectViewScope: scope(['staff'], []) },
+      'p1',
+    );
+    expect(access.viaViewScope).toBe(true);
+    expect(hasProjectPermission(access, 'project.view_all')).toBe(true);
+    expect(hasProjectPermission(access, 'work_item.create' as never)).toBe(false);
+    expect(hasProjectRole(access, 'member')).toBe(false);
+  });
+
+  it('dự án thuộc đơn vị trong phạm vi: xem được dù không ai trong phạm vi tham gia', async () => {
+    const empty = { ...store, member: { ...store.member, list: async () => [] } } as unknown as WorkspaceStore;
+    const access = await new ProjectService(empty).access(
+      { ...base, resolveProjectViewScope: scope([], ['unit-a']) },
+      'p1',
+    );
+    expect(access.viaViewScope).toBe(true);
+  });
+
+  it('dự án ngoài phạm vi: vẫn bị chặn', async () => {
+    await expect(
+      new ProjectService(store).access({ ...base, resolveProjectViewScope: scope(['ai-do'], ['unit-z']) }, 'p1'),
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('danh sách chuyển phạm vi xuống store; quản trị tenant không bị lọc', async () => {
+    listed.length = 0;
+    await new ProjectService(store).list({ ...base, resolveProjectViewScope: scope(['staff'], ['unit-a']) }, {});
+    await new ProjectService(store).list({ ...base, isTenantAdmin: true }, {});
+    expect(listed[0]).toMatchObject({ userId: 'assistant', viewScope: { userIds: ['staff'], unitIds: ['unit-a'] } });
+    expect(listed[1]).toMatchObject({ userId: undefined, viewScope: undefined });
+  });
+});

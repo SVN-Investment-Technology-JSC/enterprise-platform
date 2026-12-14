@@ -1,5 +1,6 @@
 import { createApi, type BaseQueryFn } from '@reduxjs/toolkit/query/react';
 import type {
+  DataScopeSpec,
   TenantAuthorizationAuditEntry,
   TenantPermission,
   TenantRole,
@@ -171,12 +172,12 @@ export const tenantApi = createApi({
     }),
     setUserGrants: build.mutation<
       TenantUserPermissionGrants,
-      { id: string; actionKeys: string[] }
+      { id: string; actionKeys: string[]; actionScopes?: Record<string, DataScopeSpec> }
     >({
-      query: ({ id, actionKeys }) => ({
+      query: ({ id, actionKeys, actionScopes }) => ({
         path: `tenant-users/${id}/permission-grants`,
         method: 'PUT',
-        body: { actionKeys },
+        body: actionScopes ? { actionKeys, actionScopes } : { actionKeys },
       }),
       invalidatesTags: (_r, _e, { id }) => [
         { type: 'Grants', id },

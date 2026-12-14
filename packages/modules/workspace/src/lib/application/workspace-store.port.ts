@@ -561,6 +561,8 @@ export interface WorkspaceStore {
       tenantId: string,
       options: {
         readonly userId?: string;
+        /** Ngoài dự án mình là thành viên: dự án có thành viên hay chủ nhiệm trong `userIds`, hoặc thuộc đơn vị trong `unitIds`. */
+        readonly viewScope?: { readonly userIds: readonly string[]; readonly unitIds: readonly string[] };
         readonly search?: string;
         readonly status?: ProjectStatus;
         readonly projectType?: string;

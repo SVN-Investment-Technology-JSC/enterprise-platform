@@ -15,6 +15,8 @@ export interface TenantUserPrincipal extends PrincipalBase {
   /** Tên hiển thị theo khóa vai trò, để giao diện không phải in khóa `custom-<uuid>`. */
   readonly roleNames?: Readonly<Record<string, string>>;
   readonly moduleKeys?: readonly string[];
+  /** Phạm vi dữ liệu theo action (xem `TenantAuthorization.permissionScopes`). */
+  readonly permissionScopes?: import('./data-scope.js').PermissionScopes;
   readonly authorizationRevision?: string;
   readonly kind: 'tenant-user';
   readonly tenantId: string;

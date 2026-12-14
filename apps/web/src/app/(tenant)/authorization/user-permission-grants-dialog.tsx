@@ -2,11 +2,15 @@
 
 import {
   TENANT_PERMISSION_ACTIONS,
+  TENANT_SCOPABLE_ACTIONS,
+  type DataScopeSpec,
   type TenantRole,
   type TenantPermission,
   type TenantUserPermissionGrant,
 } from '@enterprise-platform/contracts-identity';
-import { useMemo, useState } from 'react';
+import type { TenantOrganizationSnapshot } from '@enterprise-platform/contracts-organization';
+import { useEffect, useMemo, useState } from 'react';
+import { authFetch } from '@enterprise-platform/shared-ui';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import {
   Dialog,
@@ -18,6 +22,8 @@ import {
 import { toast } from '@/components/ui/sonner';
 import { useGetUserGrantsQuery, useGetUsersQuery, useSetUserGrantsMutation } from '@/store/tenant-api';
 import { searchText } from './authorization-client';
+import { DataScopeEditor, type ScopeOption } from './data-scope-editor';
+import { DEFAULT_SCOPE, describeScope, isEmptyScope, sameScope } from './data-scope-draft';
 import {
   actionLock,
   buildRoleSections,
@@ -94,6 +100,33 @@ function GrantsBody({
   const loadError = loaded ? '' : error?.message ?? '';
   const [query, setQuery] = useState('');
   const [openRoles, setOpenRoles] = useState<ReadonlySet<string>>(new Set());
+  // Nhóm trong mục "Chưa gắn vào vai trò nào": mặc định gập, mở theo từng nhóm hoặc mở/gập tất cả.
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set());
+  // Phạm vi dữ liệu của các quyền có thể giới hạn; chỉ có giá trị sau khi người dùng chỉnh, trước đó lấy theo bản đã lưu.
+  const [scopeEdits, setScopeEdits] = useState<Readonly<Record<string, DataScopeSpec>>>({});
+  const [organization, setOrganization] = useState<TenantOrganizationSnapshot>();
+  useEffect(() => {
+    let alive = true;
+    void authFetch('/api/platform/v1/tenant-organization/snapshot', { credentials: 'same-origin', cache: 'no-store' })
+      .then((r) => (r.ok ? (r.json() as Promise<TenantOrganizationSnapshot>) : undefined))
+      .then((snapshot) => alive && setOrganization(snapshot))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const unitOptions = useMemo<ScopeOption[]>(
+    () =>
+      (organization?.units ?? [])
+        .filter((u) => u.typeCategory !== 'position')
+        .map((u) => ({ value: u.id, label: u.name }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'vi')),
+    [organization],
+  );
+  const peopleOptions = useMemo<ScopeOption[]>(
+    () => (users ?? []).map((u) => ({ value: u.id, label: u.fullName })).sort((a, b) => a.label.localeCompare(b.label, 'vi')),
+    [users],
+  );
 
   const sources = useMemo(() => buildRoleSources(selectedRoles, permissions), [selectedRoles, permissions]);
   const sections = useMemo(() => buildRoleSections(roles, permissions), [roles, permissions]);
@@ -104,14 +137,28 @@ function GrantsBody({
   );
   const savedKeys = loaded?.actionKeys ?? [];
   const diff = diffGrants(savedKeys, draft);
+  const unitName = (id: string) => unitOptions.find((o) => o.value === id)?.label ?? id;
+  const savedScope = (key: string): DataScopeSpec | undefined => grantInfo.get(key)?.scope;
+  const scopeOf = (key: string): DataScopeSpec | undefined => scopeEdits[key] ?? savedScope(key);
+  const scopeKeys = [...draft].filter((k) => TENANT_SCOPABLE_ACTIONS.has(k));
+  const scopesChanged = scopeKeys.some((k) => !sameScope(scopeOf(k), savedScope(k)));
+  // Quyền có phạm vi mà chưa chọn gì thì chỉ theo quy tắc cũ của module (không xem thêm được gì): bắt chọn.
+  const scopeMissing = scopeKeys.some((k) => isEmptyScope(scopeOf(k)));
   const q = searchText(query.trim());
   const matches = (a: GrantableAction) =>
     !q || searchText(`${a.label} ${a.key} ${a.group}`).includes(q);
 
   async function save() {
-    if (saving || !loaded || !diff.changed) return;
+    if (saving || !loaded || scopeMissing || !(diff.changed || scopesChanged)) return;
     try {
-      await saveGrants({ id: userId, actionKeys: [...draft] }).unwrap();
+      const actionScopes = Object.fromEntries(
+        scopeKeys.map((k) => [k, scopeOf(k) ?? ({ mode: 'module_default' } as DataScopeSpec)]),
+      );
+      await saveGrants({
+        id: userId,
+        actionKeys: [...draft],
+        ...(scopeKeys.length > 0 ? { actionScopes } : {}),
+      }).unwrap();
       toast.success(`Đã cập nhật quyền bổ sung cho nhân sự "${userName}".`);
       onClose();
     } catch (cause) {
@@ -138,7 +185,12 @@ function GrantsBody({
             className="mt-0.5 size-4 shrink-0 accent-[#ea580c]"
             checked={checked}
             disabled={disabled}
-            onChange={() => setEdited(toggleGrant(draft, action.key))}
+            onChange={() => {
+              // Vừa tích một quyền có phạm vi: chọn sẵn phương án đầu ("Phòng ban của mình") để không bị bỏ trống.
+              if (!checked && TENANT_SCOPABLE_ACTIONS.has(action.key) && isEmptyScope(scopeOf(action.key)))
+                setScopeEdits((cur) => ({ ...cur, [action.key]: DEFAULT_SCOPE }));
+              setEdited(toggleGrant(draft, action.key));
+            }}
           />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex flex-wrap items-center gap-1.5">
@@ -158,8 +210,25 @@ function GrantsBody({
                 {info.grantedAt ? ` ngày ${new Date(info.grantedAt).toLocaleDateString('vi-VN')}` : ''}
               </span>
             ) : null}
+            {checked && TENANT_SCOPABLE_ACTIONS.has(action.key) ? (
+              <span className="text-[12px] font-medium text-slate-700" data-testid={`scope-summary-${action.key}`}>
+                {describeScope(scopeOf(action.key), unitName, (id) => nameById.get(id) ?? id)}
+              </span>
+            ) : null}
           </span>
         </label>
+        {checked && TENANT_SCOPABLE_ACTIONS.has(action.key) ? (
+          <div className="pb-1.5 pl-9 pr-2.5">
+            <DataScopeEditor
+              actionKey={action.key}
+              spec={scopeOf(action.key)}
+              units={unitOptions}
+              people={peopleOptions}
+              disabled={saving}
+              onChange={(spec) => setScopeEdits((cur) => ({ ...cur, [action.key]: spec }))}
+            />
+          </div>
+        ) : null}
       </li>
     );
   };
@@ -254,25 +323,68 @@ function GrantsBody({
             </section>
 
             <section className="flex flex-col gap-2">
-              <h3 className="m-0 text-[14px] font-bold text-[#18181b]">Chưa gắn vào vai trò nào</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="m-0 text-[14px] font-bold text-[#18181b]">Chưa gắn vào vai trò nào</h3>
+                {visibleGroups.length > 0 && !q ? (
+                  <button
+                    type="button"
+                    data-testid="grant-groups-toggle-all"
+                    className="ml-auto cursor-pointer text-[12px] font-semibold text-blue-700 hover:underline"
+                    onClick={() =>
+                      setOpenGroups(
+                        openGroups.size >= visibleGroups.length ? new Set() : new Set(visibleGroups.map((g) => g.group)),
+                      )
+                    }
+                  >
+                    {openGroups.size >= visibleGroups.length ? 'Thu gọn tất cả' : 'Mở tất cả'}
+                  </button>
+                ) : null}
+              </div>
               {visibleGroups.length === 0 ? (
                 <p className="m-0 text-slate-500">Không có quyền phù hợp.</p>
               ) : (
-                visibleGroups.map((g) => (
-                  <div key={g.group} className="rounded-md border border-[#eef0f3]">
-                    <div className="border-b border-[#eef0f3] bg-[#fafbfc] px-3 py-1.5 text-[12px] font-bold tracking-[0.3px] text-slate-600">
-                      {g.group}
+                visibleGroups.map((g) => {
+                  const expanded = q ? true : openGroups.has(g.group);
+                  const picked = g.actions.filter((a) => draft.has(a.key)).length;
+                  return (
+                    <div key={g.group} className="overflow-hidden rounded-md border border-[#eef0f3]">
+                      <button
+                        type="button"
+                        data-testid={`grant-group-${g.group}`}
+                        aria-expanded={expanded}
+                        className="flex w-full cursor-pointer items-center gap-2 bg-[#fafbfc] px-3 py-1.5 text-left text-[12px] font-bold tracking-[0.3px] text-slate-600 hover:bg-[#f4f6f9]"
+                        onClick={() =>
+                          setOpenGroups((cur) => {
+                            const next = new Set(cur);
+                            if (next.has(g.group)) next.delete(g.group);
+                            else next.add(g.group);
+                            return next;
+                          })
+                        }
+                      >
+                        {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                        <span>{g.group}</span>
+                        <span className="ml-auto font-normal text-slate-500">
+                          {picked > 0 ? `${picked} đã chọn / ` : ''}
+                          {g.actions.length} quyền
+                        </span>
+                      </button>
+                      {expanded ? <ul className="m-0 list-none border-t border-[#eef0f3] p-1.5">{g.shown.map(renderRow)}</ul> : null}
                     </div>
-                    <ul className="m-0 list-none p-1.5">{g.shown.map(renderRow)}</ul>
-                  </div>
-                ))
+                  );
+                })
               )}
             </section>
           </div>
         )}
       </div>
 
-      <div className="flex shrink-0 justify-end gap-3 border-t border-[#e5e7eb] px-6 py-4">
+      <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[#e5e7eb] px-6 py-4">
+        {scopeMissing ? (
+          <p role="status" data-testid="scope-missing-hint" className="m-0 mr-auto text-[13px] font-medium text-red-700">
+            Chọn ít nhất một phạm vi cho quyền đã tích.
+          </p>
+        ) : null}
         <button type="button" className={BTN_SECONDARY} onClick={onClose} disabled={saving}>
           Hủy
         </button>
@@ -280,7 +392,7 @@ function GrantsBody({
           type="button"
           data-testid="save-permission-grants"
           className={BTN_PRIMARY}
-          disabled={saving || !loaded || !diff.changed}
+          disabled={saving || !loaded || scopeMissing || !(diff.changed || scopesChanged)}
           onClick={() => void save()}
         >
           {saving ? 'Đang lưu…' : 'Lưu quyền bổ sung'}

@@ -1,5 +1,11 @@
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
-import type { HrmAction } from '@enterprise-platform/contracts-identity';
+import {
+  concreteDataScope,
+  dataScopeFor,
+  dataScopeOrgFromPayload,
+  type HrmAction,
+  type PermissionScopes,
+} from '@enterprise-platform/contracts-identity';
 import {
   ConflictException,
   ForbiddenException,
@@ -1210,6 +1216,38 @@ export class HrmApprovalPolicyService {
     return {
       sql: `(${filtered.sql}) AND NOT (${alias}.id = ANY($${firstParam + filtered.params.length}::uuid[]))`,
       params: [...filtered.params, covered] as unknown[],
+    };
+  }
+
+  /**
+   * Điều kiện SQL "đơn của người thuộc phạm vi xem" cho người giữ `hrm.request.view_scope`: nhân viên đứng đơn nằm trong
+   * phạm vi được cấp (cấp dưới, phòng ban...) hoặc chính người gọi. Chỉ đọc; không cấp quyền duyệt. Không đọc được sơ đồ
+   * tổ chức thì chỉ còn đơn của chính mình, không nới.
+   */
+  async viewScopeFilter(
+    ctx: {
+      pool: Queryable;
+      tenantId: string;
+      principal: { userId: string; permissionScopes?: PermissionScopes };
+    },
+    alias: string,
+    firstParam: number,
+  ) {
+    const resolved = dataScopeFor(ctx.principal.permissionScopes ?? {}, 'hrm.request.view_scope');
+    const userIds = new Set<string>([ctx.principal.userId]);
+    if (resolved.all) return { sql: 'TRUE', params: [] as unknown[] };
+    try {
+      const snapshot = await this.orgScope.orgSnapshot?.(ctx.tenantId);
+      if (snapshot) {
+        const scope = concreteDataScope(resolved, ctx.principal.userId, dataScopeOrgFromPayload(snapshot));
+        for (const id of scope.userIds) userIds.add(id);
+      }
+    } catch {
+      // Sơ đồ tổ chức không đọc được: chỉ đơn của chính mình.
+    }
+    return {
+      sql: `${alias}.employee_id IN (SELECT ce.id FROM core_schema.employees ce WHERE ce.tenant_id = ${alias}.tenant_id AND ce.user_id = ANY($${firstParam}::uuid[]))`,
+      params: [[...userIds]] as unknown[],
     };
   }
 
