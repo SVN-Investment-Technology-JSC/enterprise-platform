@@ -68,7 +68,10 @@ import {
   canSeeSalaryFields,
   redactContractSalary,
   redactProfileSalary,
+  canSeeEmployeeSalary,
+  canSeeInsurance,
 } from '../infrastructure/hrm-salary-visibility.js';
+import { loadSalaryRankFilter } from '../infrastructure/hrm-payslip-policy.js';
 import {
   redactSensitiveDependent,
   redactSensitiveProfile,
@@ -146,12 +149,17 @@ export class HrmEmployeeController {
       [...args, pageSize, (page - 1) * pageSize],
     );
     const seesSensitive = this.ctx.has(context, 'hrm.employee.sensitive');
+    const keepInsurance = canSeeInsurance(context.principal.permissions, false);
+    // Chức vụ thấp hơn không xem lương chức vụ cao hơn (Thiết lập lương).
+    const rank = seesSalary ? await loadSalaryRankFilter(pool, tenantId, context.principal) : null;
     return {
       data: rows.rows.map((row) => {
         const isSelf = row.user_id === context.principal.userId;
         const profile = this.mapProfile(row);
-        const visible = seesSensitive || isSelf ? profile : redactSensitiveProfile(profile);
-        return seesSalary || isSelf ? visible : redactProfileSalary(visible);
+        const visible = seesSensitive || isSelf ? profile : redactSensitiveProfile(profile, { keepInsurance });
+        return canSeeEmployeeSalary(context.principal.permissions, isSelf, rank, String(row.employee_id))
+          ? visible
+          : redactProfileSalary(visible);
       }),
       meta: { page, pageSize, total: count.rows[0].total },
     };
@@ -840,9 +848,12 @@ export class HrmEmployeeController {
     );
     const isSelf = res.rows[0].user_id === context.principal.userId;
     const visible =
-      isSelf || this.ctx.has(context, 'hrm.employee.sensitive') ? profile : redactSensitiveProfile(profile);
+      isSelf || this.ctx.has(context, 'hrm.employee.sensitive')
+        ? profile
+        : redactSensitiveProfile(profile, { keepInsurance: canSeeInsurance(context.principal.permissions, false) });
+    const rank = isSelf ? null : await loadSalaryRankFilter(pool, tenantId, context.principal);
     return {
-      data: canSeeSalaryFields(context.principal.permissions, isSelf)
+      data: canSeeEmployeeSalary(context.principal.permissions, isSelf, rank, employeeId)
         ? visible
         : redactProfileSalary(visible),
       meta: { requestId: req.headers['x-request-id'] as string },
@@ -1831,9 +1842,12 @@ export class HrmEmployeeController {
       'SELECT user_id FROM core_schema.employees WHERE tenant_id = $1 AND id = $2',
       [tenantId, employeeId],
     );
-    const seesSalary = canSeeSalaryFields(
+    const isOwner = owner.rows[0]?.user_id === context.principal.userId;
+    const seesSalary = canSeeEmployeeSalary(
       context.principal.permissions,
-      owner.rows[0]?.user_id === context.principal.userId,
+      isOwner,
+      isOwner ? null : await loadSalaryRankFilter(pool, tenantId, context.principal),
+      employeeId,
     );
     const res = await pool.query(
       `SELECT * FROM hrm_schema.employment_contracts

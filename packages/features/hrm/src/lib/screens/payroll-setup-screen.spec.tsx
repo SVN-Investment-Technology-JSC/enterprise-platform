@@ -96,6 +96,7 @@ describe('PayrollSetupScreen: các mục theo quyền', () => {
       'Công tác phí',
       'Hệ số tăng ca',
       'Duyệt và tách nhiệm vụ tính, duyệt, chốt, phát hành',
+      'Phiếu lương, chốt lương và quyền xem lương',
       'Nâng cao: công thức lương và tham số riêng',
     ]);
     await waitFor(() => expect(expandedOf('Công tác phí')).toBe('true'));

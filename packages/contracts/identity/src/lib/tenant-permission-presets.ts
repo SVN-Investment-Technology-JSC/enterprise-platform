@@ -67,6 +67,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'hrm.payroll.input',
   'hrm.payroll.submit',
   'hrm.salary.read.unit',
+  'hrm.insurance.read',
+  'hrm.payroll.payslip.reply',
   'hrm.automation.manage',
   'hrm.integration.manage',
   'hrm.audit.read',

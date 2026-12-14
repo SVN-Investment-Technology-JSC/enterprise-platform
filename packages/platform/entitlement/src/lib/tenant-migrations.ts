@@ -726,6 +726,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0109-hrm-salary-decision-drop-grades',
       path: 'tenant/hrm/0109-hrm-salary-decision-drop-grades.sql',
     },
+    {
+      version: '0110-hrm-payslip-policy-salary-rank',
+      path: 'tenant/hrm/0110-hrm-payslip-policy-salary-rank.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

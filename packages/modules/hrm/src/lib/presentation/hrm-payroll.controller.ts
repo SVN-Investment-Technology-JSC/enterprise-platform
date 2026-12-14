@@ -73,6 +73,9 @@ import {
 } from '../infrastructure/hrm-payroll-review.js';
 import { payrollViewScope } from '../infrastructure/hrm-payroll-scope.js';
 import { listPayrollOverview } from '../infrastructure/hrm-payroll-overview.js';
+import { assertReopenWindow, loadPayslipPolicy } from '../infrastructure/hrm-payslip-policy.js';
+import { feedbackSummaries } from '../infrastructure/hrm-payslip-feedback.js';
+import { keepRecentMonths, withoutHiddenItems } from '../domain/payslip-policy.js';
 
 @Controller('v1')
 export class HrmPayrollController {
@@ -756,9 +759,11 @@ export class HrmPayrollController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.payroll.reopen');
     requireUuid(runId, 'Lần tính lương');
-    const row = await hrmTransaction(pool, (db) =>
-      openPayrollAdjustmentRun(db, tenantId, runId, principal.userId, body?.reason),
-    );
+    const row = await hrmTransaction(pool, async (db) => {
+      // Hạn mở điều chỉnh sau chốt (Thiết lập → Phiếu lương và chốt lương).
+      await assertReopenWindow(db, tenantId, runId);
+      return openPayrollAdjustmentRun(db, tenantId, runId, principal.userId, body?.reason);
+    });
     return { data: this.mapRun(row) };
   }
 
@@ -1192,18 +1197,30 @@ export class HrmPayrollController {
       principal.userId,
     );
     const result = await pool.query(
-      `SELECT * FROM hrm_schema.payslips WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PUBLISHED','VIEWED','DOWNLOADED') ORDER BY issued_at DESC`,
+      `SELECT s.*,to_char(p.to_date,'YYYY-MM') AS period_month
+         FROM hrm_schema.payslips s
+         JOIN hrm_schema.payroll_runs r ON r.tenant_id=s.tenant_id AND r.id=s.payroll_run_id
+         JOIN hrm_schema.payroll_periods p ON p.tenant_id=r.tenant_id AND p.id=r.payroll_period_id
+        WHERE s.tenant_id=$1 AND s.employee_id=$2 AND s.status IN ('PUBLISHED','VIEWED','DOWNLOADED') ORDER BY s.issued_at DESC`,
       [tenantId, employee.employeeId],
     );
+    // Cài đặt phiếu lương: chỉ N tháng gần nhất, ẩn các khoản được chọn (tổng giữ nguyên), kèm trạng thái trao đổi với HR.
+    const policy = await loadPayslipPolicy(pool, tenantId);
+    const rows = keepRecentMonths(result.rows, policy.payslipHistoryMonths, (row) => String(row.period_month ?? ''));
+    const feedback = await feedbackSummaries(pool, tenantId, rows as { id: string; published_at: unknown; feedback_status?: unknown }[]);
     return {
-      data: result.rows.map((row) => {
-        const snapshot = (row.snapshot_json as Record<string, unknown>) || {};
+      data: rows.map((row) => {
+        const snapshot = withoutHiddenItems(
+          (row.snapshot_json as Record<string, unknown>) || {},
+          policy.payslipHiddenItemCodes,
+        );
         return {
           ...this.mapPayslip(row),
           snapshotJson: sanitizePayslipSnapshot(snapshot),
           lines: payslipLines(snapshot),
           kind: snapshot.kind === 'ADJUSTMENT' ? 'ADJUSTMENT' : 'REGULAR',
           adjustsPayslipId: (snapshot.adjustsPayslipId as string | undefined) ?? null,
+          feedback: feedback.get(row.id as string) ?? null,
         } satisfies HrmPayslip;
       }),
     };

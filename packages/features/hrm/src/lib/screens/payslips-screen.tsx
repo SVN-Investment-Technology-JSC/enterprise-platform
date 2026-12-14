@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Printer, Calendar, AlertTriangle, UserCheck, ArrowDownRight, ArrowUpRight, FilePen } from 'lucide-react';
+import { Printer, Calendar, AlertTriangle, UserCheck, ArrowDownRight, ArrowUpRight, FilePen, MessageSquareText } from 'lucide-react';
 import type { HrmPayslip, HrmPayslipLine } from '@enterprise-platform/contracts-hrm';
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { hrmFetch } from '../hrm-api';
@@ -14,6 +14,7 @@ import {
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { HubTabsSlot } from '../ui/hrm-tab-hub';
+import { feedbackStatusText, PayslipFeedbackPanel } from '../ui/payslip-feedback-panel';
 
 type Snapshot = {
   period?: {
@@ -104,6 +105,8 @@ export default function PayslipsScreen() {
   const [rows, setRows] = useState<HrmPayslip[]>([]);
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
+  // Khung trao đổi với HR: mở khi bấm nút trên phiếu hoặc khi phiếu đã có trao đổi.
+  const [chatFor, setChatFor] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -218,6 +221,11 @@ export default function PayslipsScreen() {
                       <Calendar className="size-3 text-slate-400" />
                       {formatDate(r.issuedAt)}
                     </span>
+                    {r.feedback?.status ? (
+                      <span className={`mt-0.5 block text-[12px] ${r.feedback.status === 'OPEN' ? 'text-amber-700' : 'text-emerald-700'}`}>
+                        {feedbackStatusText(r.feedback.status, 'EMPLOYEE')}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })
@@ -250,6 +258,18 @@ export default function PayslipsScreen() {
                     </p>
                   </div>
                 </div>
+                {current && (current.feedback?.canSend || (current.feedback?.count ?? 0) > 0) ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setChatFor(current.id)}
+                    className="h-8 gap-1.5 text-xs print:hidden sm:order-last"
+                  >
+                    <MessageSquareText className="size-3.5" />
+                    Trao đổi với HR
+                  </Button>
+                ) : null}
                 {current && (
                   <div className="text-right">
                     <span className="text-xs font-bold text-slate-900 block">{current.payslipNo}</span>
@@ -401,6 +421,25 @@ export default function PayslipsScreen() {
               )}
             </article>
           )}
+
+          {current && snapshot?.total && (chatFor === current.id || (current.feedback?.count ?? 0) > 0) ? (
+            <div className="mt-4">
+              <PayslipFeedbackPanel
+                payslipId={current.id}
+                side="EMPLOYEE"
+                autoFocus={chatFor === current.id}
+                onChanged={(thread) =>
+                  setRows((list) =>
+                    list.map((r) =>
+                      r.id === thread.payslipId
+                        ? { ...r, feedback: { status: thread.status, count: thread.count, deadline: thread.deadline, canSend: thread.canSend } }
+                        : r,
+                    ),
+                  )
+                }
+              />
+            </div>
+          ) : null}
 
           {!snapshot && rows.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-white p-12 text-xs text-slate-400 text-center">

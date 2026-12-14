@@ -49,6 +49,7 @@ import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
 import { salaryViewScope } from './hrm-salary-profile.controller.js';
+import { assertSalaryRankAllows, loadSalaryRankFilter } from '../infrastructure/hrm-payslip-policy.js';
 import { salaryToday } from '../infrastructure/hrm-salary-profiles.js';
 
 @Controller('v1')
@@ -99,12 +100,13 @@ export class HrmSalaryController {
     @Req() req: Request,
     @Param('employeeId') employeeId: string,
   ) {
-    const { pool, tenantId } = await this.ctx.getRequestContext(
+    const { pool, tenantId, principal } = await this.ctx.getRequestContext(
       req,
       employeeId,
       'hrm.salary.read',
       'hrm.self.read',
     );
+    assertSalaryRankAllows(await loadSalaryRankFilter(pool, tenantId, principal), employeeId);
     // Mức đang hiệu lực HÔM NAY theo khoảng ngày (không theo status ACTIVE: tạo thay đổi lương có ngày áp dụng tương lai đã
     // chuyển hồ sơ hiện dùng sang SUPERSEDED dù nó vẫn áp dụng tới ngày trước ngày áp dụng mới).
     const res = await pool.query(
@@ -137,6 +139,7 @@ export class HrmSalaryController {
       req,
       'hrm.salary.manage',
     );
+    assertSalaryRankAllows(await loadSalaryRankFilter(pool, tenantId, principal), employeeId);
 
     requireDate(body.effectiveFrom, 'effectiveFrom');
     requireText(body.changeReason, 'changeReason', 2000);
@@ -665,6 +668,8 @@ export class HrmSalaryController {
    */
   private async salaryProfileReader(req: Request, employeeId: string) {
     const context = await this.ctx.getContext(req, 'hrm.read');
+    // Chức vụ thấp hơn không xem lương chức vụ cao hơn (khi bật trong Thiết lập lương); chính chủ không bị ẩn.
+    assertSalaryRankAllows(await loadSalaryRankFilter(context.pool, context.tenantId, context.principal), employeeId);
     if (
       !this.ctx.has(context, 'hrm.salary.read') &&
       this.ctx.has(context, 'hrm.salary.read.unit')

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, Clock, History, Plane, ShieldCheck, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Clock, History, Plane, ReceiptText, ShieldCheck, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { hrmFetch, hrmEmployeeOptions } from '../hrm-api';
 import { toast } from '../ui/toast';
 import { Button } from '../ui/button';
@@ -11,6 +11,7 @@ import { InfoNote } from '../ui/settings-kit';
 import { PayrollOtDialog } from '../ui/payroll-ot-dialog';
 import { PayrollInputsPanel } from '../ui/payroll-inputs-panel';
 import { PayrollSodCard } from '../ui/payroll-sod-card';
+import { PayslipPolicyCard } from '../ui/payslip-policy-card';
 import { TripAllowancePanel } from '../ui/trip-allowance-panel';
 import { FormulaTab } from '../ui/payroll-settings/formula-tab';
 import { FormulaEditorDialog, type FormulaEditorMode } from '../ui/payroll-settings/formula-editor-dialog';
@@ -25,6 +26,11 @@ const SECTION_META: Record<PayrollSetupSectionId, { icon: LucideIcon; descriptio
     icon: ShieldCheck,
     description: 'Bắt buộc duyệt trước khi chốt; người tính, người duyệt, người chốt và người phát hành là những người khác nhau.',
   },
+  payslip: {
+    icon: ReceiptText,
+    description:
+      'Nhân viên trao đổi với nhân sự trên phiếu, số tháng được xem, khoản ẩn trên phiếu; hạn mở điều chỉnh, cảnh báo khi chốt; chức vụ thấp không xem lương chức vụ cao.',
+  },
   advanced: {
     icon: SlidersHorizontal,
     description:
@@ -37,6 +43,8 @@ const HISTORY_PREFIXES = [
   'PAYROLL_CONFIGURATION_',
   'PAYROLL_INPUT_',
   'PAYROLL_SOD_',
+  'PAYSLIP_POLICY_',
+  'POSITION_RANKS_',
   'SALARY_',
   'TRIP_ALLOWANCE_',
   'POLICY_VERSION_',
@@ -154,6 +162,7 @@ export default function PayrollSetupScreen() {
     'trip-allowance': () => <TripAllowancePanel />,
     overtime: () => <FormulaTab {...formulaProps} only="OT" />,
     sod: () => <PayrollSodCard />,
+    payslip: () => <PayslipPolicyCard />,
     advanced: () => (
       <div className="space-y-4">
         <InfoNote tone="amber">
