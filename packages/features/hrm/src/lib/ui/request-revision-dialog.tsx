@@ -363,7 +363,7 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
                     <div
                       key={range.id}
                       data-testid="revision-ot-range"
-                      className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-3"
+                      className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2"
                     >
                       <div>
                         <Label>Khoảng {index + 1}: từ ngày giờ</Label>
@@ -383,7 +383,7 @@ export function RequestRevisionDialog(props: RequestRevisionDialogProps) {
                           onChange={(v) => patchRange(range.id, { toAt: v })}
                         />
                       </div>
-                      <label className="block">
+                      <label className="block sm:col-span-2">
                         <Label>Ngày hôm sau</Label>
                         <SearchableSelect
                           height={36}
