@@ -102,15 +102,18 @@ const SERIALS_REQUIRED: ReadonlySet<StockDocumentType> = new Set<StockDocumentTy
   'RECEIPT_SALES_RETURN',
 ]);
 
-/** Nhập mua, xuất dự án không có chứng từ nguồn cũng phải duyệt (ISS-BE-006, như server). */
-const APPROVAL_REQUIRED_WITHOUT_SOURCE: ReadonlySet<StockDocumentType> = new Set<StockDocumentType>([
+/**
+ * Nhập mua, xuất dự án cũng phải duyệt, kể cả khi có chứng từ nguồn (ISS-BE-006, như server): nguồn chỉ để tham
+ * chiếu. Phiếu do server tạo theo hồ sơ Quy trình (cấp vật tư, nhập mua) ghi sổ luôn ở server, không qua nút này.
+ */
+const APPROVAL_REQUIRED_WITH_SOURCE: ReadonlySet<StockDocumentType> = new Set<StockDocumentType>([
   'RECEIPT_PURCHASE',
   'ISSUE_PROJECT',
 ]);
 
-export function requiresApproval(docType: StockDocumentType, sourceId?: string): boolean {
-  if (APPROVAL_REQUIRED.has(docType)) return true;
-  return APPROVAL_REQUIRED_WITHOUT_SOURCE.has(docType) && !sourceId?.trim();
+/** `sourceId` giữ lại cho chỗ gọi cũ; không còn ảnh hưởng tới kết quả. */
+export function requiresApproval(docType: StockDocumentType, _sourceId?: string): boolean {
+  return APPROVAL_REQUIRED.has(docType) || APPROVAL_REQUIRED_WITH_SOURCE.has(docType);
 }
 
 export function requiresSerials(docType: StockDocumentType): boolean {

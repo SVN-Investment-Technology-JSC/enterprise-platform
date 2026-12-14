@@ -121,6 +121,8 @@ pub enum UserEvent {
     WorkUi(u32, UiCommand),
     /// Trang họp trả lời "đang họp không?" (`meeting::BUSY_PROBE_JS`) cho lượt hỏi số `token`.
     MeetingBusy { token: u64, busy: erp_assistant::meeting::Busy },
+    /// Trang họp vào/thoát toàn màn hình (nút toàn màn hình của trang, Fullscreen API): cửa sổ họp phủ kín màn hình / về như cũ.
+    MeetingFullscreen(bool),
     /// Mở cửa sổ họp riêng cho mã họp (toast họp, thông báo, liên kết ERP).
     OpenMeeting(String),
     /// Lệnh từ trang của cửa sổ menu chuột phải (`ready`, chọn mục, đóng).

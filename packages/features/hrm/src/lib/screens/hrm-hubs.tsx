@@ -67,6 +67,7 @@ const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
   '/employees': {
     employees: EmployeesScreen,
     decisions: PersonnelDecisionsScreen,
+    salaries: SalaryOverviewScreen,
   },
   '/leave': { balances: LeaveBalancesScreen, adjustments: LeaveAdjustmentHistoryScreen, 'comp-off': CompOffScreen },
   '/timekeeping': {
@@ -83,7 +84,6 @@ const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
   },
   '/payroll': {
     runs: PayrollRunsScreen,
-    salaries: SalaryOverviewScreen,
     policies: PayPoliciesScreen,
     advances: AdvancesScreen,
     setup: PayrollSetupScreen,

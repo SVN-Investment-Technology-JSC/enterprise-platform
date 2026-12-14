@@ -84,6 +84,10 @@ import type {
   StorageLocationInput,
   StorageLocationQuery,
   WarehouseLocationLevels,
+  PurchaseReceiptListResponse,
+  PurchaseReceiptOrder,
+  ReceivePurchaseRequest,
+  ReceivePurchaseResult,
 } from '@enterprise-platform/contracts-inventory';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
@@ -416,6 +420,23 @@ export function fulfilRequisition(
   input: FulfilRequisitionRequest,
 ): Promise<FulfilRequisitionResult> {
   return request<FulfilRequisitionResult>(`/requisitions/${encodeURIComponent(orderCode)}/fulfil`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/**
+ * Hồ sơ mua của Quy trình chờ nhập kho (`GET /purchase-receipts`): Kho đọc bằng service token nên mọi thủ kho thấy đủ;
+ * server đã bỏ hồ sơ đã nhập đủ và hồ sơ đã đóng. Lỗi thì ném ra để màn báo cho thủ kho.
+ */
+export async function loadPurchaseReceipts(): Promise<PurchaseReceiptOrder[]> {
+  const response = await request<PurchaseReceiptListResponse>('/purchase-receipts', { cache: 'no-store' });
+  return [...(response.items ?? [])];
+}
+
+/** Nhập mua theo hồ sơ: một lần gọi là một phiếu nhập mua ghi sổ ngay; cùng `receiptKey` gọi lại không nhập hai lần. */
+export function receivePurchase(orderCode: string, input: ReceivePurchaseRequest): Promise<ReceivePurchaseResult> {
+  return request<ReceivePurchaseResult>(`/purchase-receipts/${encodeURIComponent(orderCode)}/receive`, {
     method: 'POST',
     body: JSON.stringify(input),
   });

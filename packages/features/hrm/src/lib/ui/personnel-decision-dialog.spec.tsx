@@ -59,7 +59,7 @@ describe('form quyết định nhân sự theo quyền xem lương', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith('d1', expect.objectContaining({ version: 3 })));
     // Quyền có thể vừa được cấp mà form chưa biết: thân gửi đi không được đụng tới phần lương đã lưu.
-    for (const key of ['salaryChanged', 'toSalaryType', 'toBaseSalary'])
+    for (const key of ['salaryChanged', 'toBaseSalary'])
       expect(mockUpdate.mock.calls[0][1]).not.toHaveProperty(key);
     expect(mockHrmFetch.mock.calls.map(([path]) => path)).toEqual(['/positions']);
   });
@@ -97,6 +97,19 @@ describe('form quyết định nhân sự: mặc định an toàn', () => {
     view.unmount();
     render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={decision} />);
     expect((screen.getByRole('radio', { name: /Áp dụng khi đến ngày hiệu lực/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('form quyết định nhân sự: điều chỉnh lương', () => {
+  it('chỉ có ô mức lương mới và ngày áp dụng: không chọn giữ/đổi lương, không loại lương, không chức danh', () => {
+    mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
+    const adjust = { ...decision, decisionType: 'SALARY_ADJUST', status: 'DRAFT', toBaseSalary: 20_000_000 } as HrmPersonnelDecision;
+    render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={adjust} />);
+    expect(screen.getByLabelText('Lương cơ bản mới')).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /Giữ nguyên lương/ })).toBeNull();
+    expect(screen.queryByText('Loại lương')).toBeNull();
+    expect(screen.queryByText('Chức danh mới')).toBeNull();
+    expect((screen.getByRole('radio', { name: /Chỉ ghi nhận vào lịch sử/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

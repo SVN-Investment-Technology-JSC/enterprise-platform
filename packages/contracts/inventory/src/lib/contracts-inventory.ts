@@ -2116,6 +2116,41 @@ export interface StockDocument {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lines: readonly StockDocumentLine[];
+  /** Nhật ký xử lý đầy đủ (chỉ có khi xem chi tiết một chứng từ), cũ trước mới sau. */
+  readonly events?: readonly StockDocumentEvent[];
+}
+
+export const STOCK_DOCUMENT_EVENT_ACTIONS = [
+  'CREATED',
+  'UPDATED',
+  'SUBMITTED',
+  'APPROVED',
+  'REJECTED',
+  'POSTED',
+  'CANCELLED',
+  'REVERSED',
+] as const;
+export type StockDocumentEventAction = (typeof STOCK_DOCUMENT_EVENT_ACTIONS)[number];
+
+export const STOCK_DOCUMENT_EVENT_LABELS: Readonly<Record<StockDocumentEventAction, string>> = {
+  CREATED: 'Lập',
+  UPDATED: 'Sửa',
+  SUBMITTED: 'Gửi duyệt',
+  APPROVED: 'Duyệt',
+  REJECTED: 'Từ chối',
+  POSTED: 'Ghi sổ',
+  CANCELLED: 'Huỷ',
+  REVERSED: 'Đảo',
+};
+
+/** Một dòng nhật ký xử lý chứng từ kho (chỉ ghi thêm). */
+export interface StockDocumentEvent {
+  readonly action: StockDocumentEventAction;
+  readonly actorId?: string;
+  /** Người duyệt cũng là người lập chứng từ (được phép, ghi rõ để kiểm soát). */
+  readonly selfApproved: boolean;
+  readonly note?: string;
+  readonly occurredAt: string;
 }
 
 export interface StockDocumentLineInput {
@@ -2320,6 +2355,101 @@ export interface RequisitionListItem {
 /** `GET /v1/requisitions`: yêu cầu còn mở, mới nhất trước. */
 export interface RequisitionListResponse {
   readonly items: readonly RequisitionListItem[];
+}
+
+// ---------------------------------------------------------------- Nhập mua theo hồ sơ mua của Quy trình
+
+/**
+ * Nguồn của phiếu nhập mua theo hồ sơ mua của Quy trình; `sourceId` là id hồ sơ mua. Phiếu đi đường tin cậy
+ * `procedure_purchase`: server đã kiểm hồ sơ còn, đúng mã, đã đủ người duyệt và số nhận không vượt số mua còn lại,
+ * nên ghi sổ thẳng, không qua duyệt kho lần nữa.
+ */
+export const PROCEDURE_PURCHASE_SOURCE_TYPE = 'procedure_purchase';
+
+/** Khoá chống lặp của một lần nhập (mỗi lần nhập một khoá do client sinh, nhận nhiều đợt thì nhiều khoá). */
+export function procedurePurchaseReceiptKey(orderCode: string, receiptKey: string): string {
+  return `procedure-purchase:${orderCode}:${receiptKey}`;
+}
+
+/** OPEN: chưa nhận gì; PARTIAL: đã nhận một phần; RECEIVED: đã nhận đủ mọi dòng. */
+export type PurchaseReceiptStatus = 'OPEN' | 'PARTIAL' | 'RECEIVED';
+
+export interface PurchaseReceiptOrderLine {
+  readonly materialCode: string;
+  readonly materialName?: string;
+  readonly unit?: string;
+  /** Số lượng mua trên hồ sơ. */
+  readonly ordered: number;
+  /** Đã nhập (cộng các phiếu nhập đã ghi sổ của hồ sơ, trừ phần đã đảo). */
+  readonly received: number;
+  /** Còn phải nhập, không âm. */
+  readonly remaining: number;
+}
+
+export interface PurchaseReceiptDocumentRef {
+  readonly id: string;
+  readonly code: string;
+  readonly status: StockDocumentStatus;
+  readonly postedAt?: string;
+}
+
+/** Một hồ sơ mua của Quy trình chờ Kho nhập (đọc bằng service token nên mọi thủ kho đều thấy). */
+export interface PurchaseReceiptOrder {
+  /** Mã hồ sơ mua bên Quy trình. */
+  readonly orderCode: string;
+  readonly instanceId: string;
+  readonly title: string;
+  /** Trạng thái hồ sơ mua bên Quy trình. */
+  readonly procedureStatus: string;
+  /** Đã qua phê duyệt (hoàn thành, hoặc đủ người duyệt dù còn bước sau như chi tiền): mới nhập được. */
+  readonly approvalsComplete: boolean;
+  readonly createdAt: string;
+  readonly parentInstanceId: string;
+  readonly parentCode: string;
+  readonly status: PurchaseReceiptStatus;
+  readonly lines: readonly PurchaseReceiptOrderLine[];
+  readonly documents: readonly PurchaseReceiptDocumentRef[];
+}
+
+/** `GET /v1/purchase-receipts`: hồ sơ mua còn phải nhập (mới nhất trước); `?all=1` gồm cả hồ sơ đã nhập đủ. */
+export interface PurchaseReceiptListResponse {
+  readonly items: readonly PurchaseReceiptOrder[];
+}
+
+export interface ReceivePurchaseLine {
+  readonly materialCode: string;
+  readonly quantity: number;
+  /** Đơn giá theo hoá đơn nhà cung cấp (≥ 0); cập nhật giá vốn bình quân. */
+  readonly unitCost: number;
+  readonly serials?: readonly string[];
+  readonly lot?: StockDocumentLotInput;
+  readonly note?: string;
+}
+
+/** `POST /v1/purchase-receipts/:orderCode/receive`: một lần nhập (một phiếu nhập mua), nhận nhiều đợt được. */
+export interface ReceivePurchaseRequest {
+  /** Id hồ sơ mua bên Quy trình; server hỏi lại hồ sơ còn, đúng mã, đã đủ người duyệt. */
+  readonly instanceId: string;
+  /** Khoá chống lặp của lần nhập này (UUID do client sinh): bấm lại hoặc mạng lỗi gửi lại không nhập hai lần. */
+  readonly receiptKey: string;
+  readonly warehouseCode: string;
+  readonly documentDate?: string;
+  readonly supplierName: string;
+  readonly supplierAddress?: string;
+  /** Số hoá đơn / chứng từ gốc của nhà cung cấp. */
+  readonly invoiceNumber?: string;
+  readonly note?: string;
+  readonly lines: readonly ReceivePurchaseLine[];
+}
+
+export interface ReceivePurchaseResult {
+  readonly orderCode: string;
+  readonly instanceId: string;
+  readonly document: PurchaseReceiptDocumentRef;
+  /** Hồ sơ sau lần nhập này (số đã nhận, còn lại). */
+  readonly order: Pick<PurchaseReceiptOrder, 'status' | 'lines'>;
+  /** Gọi lại cùng khoá cùng nội dung: trả phiếu đã có, không nhập thêm. */
+  readonly replayed: boolean;
 }
 
 // ============================================================================

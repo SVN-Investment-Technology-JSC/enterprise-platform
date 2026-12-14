@@ -27,6 +27,7 @@ import {
   stockQuantities,
   type MovementGroup,
 } from '../domain/inventory-report.js';
+import { TRUSTED_SOURCE_TYPES } from '../domain/stock-document-policy.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
 
@@ -400,7 +401,8 @@ export class PostgresInventoryReportStore implements InventoryReportStore {
     const where = new Where();
     where.add(
       `(d.doc_type = ANY(${where.param(filter.docTypes)}::text[])
-        OR (d.doc_type = ANY(${where.param(filter.sourceLessDocTypes)}::text[]) AND d.source_id IS NULL))`,
+        OR (d.doc_type = ANY(${where.param(filter.sourceLessDocTypes)}::text[])
+            AND (d.source_type IS NULL OR d.source_type <> ALL(${where.param([...TRUSTED_SOURCE_TYPES])}::text[]))))`,
     );
     where.add(`d.document_date BETWEEN ${where.param(filter.fromDate)}::date AND ${where.param(filter.toDate)}::date`);
     if (filter.warehouseCode) where.add(`w.code = ${where.param(filter.warehouseCode)}`);

@@ -18,6 +18,7 @@ import {
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { formatDateTime, formatNumber } from '../inventory-labels';
 import { cn } from '../ui/cn';
+import { useUserLabel } from '../user-names';
 import { DataTable, type DataColumn } from '../ui/data-table';
 
 const STATUS_CONFIG: Record<
@@ -68,6 +69,7 @@ export function MaterialStocktakePanel(props: {
   unit?: string;
 }) {
   const { stocktakeState, unit = '' } = props;
+  const userName = useUserLabel();
 
   if (stocktakeState === 'loading') {
     return (
@@ -267,7 +269,7 @@ export function MaterialStocktakePanel(props: {
                 <ShieldCheck size={12} /> Người phê duyệt:
               </span>
               <span className="break-words text-right text-slate-800 [&_code]:rounded [&_code]:border [&_code]:border-slate-300 [&_code]:bg-white [&_code]:px-[5px] [&_code]:py-px [&_code]:font-mono [&_code]:text-xs [&_code]:text-blue-600 [&_strong]:text-slate-900">
-                {session.approvedBy} {session.approvedAt ? `· ${formatDateTime(session.approvedAt)}` : ''}
+                {userName(session.approvedBy)} {session.approvedAt ? `· ${formatDateTime(session.approvedAt)}` : ''}
               </span>
             </div>
           ) : null}

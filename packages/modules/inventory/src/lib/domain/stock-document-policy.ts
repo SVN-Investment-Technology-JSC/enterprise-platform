@@ -56,29 +56,41 @@ export function requiresApproval(docType: StockDocumentType): boolean {
 }
 
 /**
- * Nhập mua, xuất dự án chỉ ghi sổ thẳng khi có chứng từ nguồn (đơn mua, dự án,
- * tài sản); không nguồn thì như nhập khác, xuất khác: phải qua người duyệt (ISS-BE-006).
+ * Nhập mua, xuất dự án phải qua người duyệt như nhập khác, xuất khác (ISS-BE-006).
+ *
+ * Trước đây có `sourceId` là ghi sổ thẳng, nhưng server không kiểm mã đó: ai gọi API
+ * với một UUID bất kỳ cũng bỏ qua được người duyệt. Nay chứng từ nguồn chỉ để tham
+ * chiếu; miễn duyệt chỉ qua đường tin cậy do server tự khai (`POSTING_ORIGINS`:
+ * cấp vật tư và nhập mua theo hồ sơ Quy trình đã kiểm hồ sơ), hoặc khi tenant chọn
+ * không áp dụng duyệt. Danh sách riêng vẫn giữ để báo cáo lịch sử duyệt bỏ chứng từ
+ * đi đường tin cậy.
  */
 const APPROVAL_REQUIRED_WITHOUT_SOURCE: ReadonlySet<StockDocumentType> = new Set<StockDocumentType>([
   'RECEIPT_PURCHASE',
   'ISSUE_PROJECT',
 ]);
 
-/** Loại chứng từ chỉ phải duyệt khi không có chứng từ nguồn (nhập mua, xuất dự án). */
+/** Loại chứng từ phải duyệt trừ khi đi đường tin cậy của server (nhập mua, xuất dự án). */
 export function requiresApprovalWithoutSource(docType: StockDocumentType): boolean {
   return APPROVAL_REQUIRED_WITHOUT_SOURCE.has(docType);
 }
 
-/** Chứng từ cụ thể có phải qua bước duyệt trước khi ghi sổ không (xét cả chứng từ nguồn). */
+/**
+ * Chứng từ cụ thể có phải qua bước duyệt trước khi ghi sổ không. Chứng từ nguồn không
+ * còn miễn duyệt (xem `APPROVAL_REQUIRED_WITHOUT_SOURCE`); đường tin cậy xét riêng ở
+ * `isExemptOrigin`.
+ */
 export function documentRequiresApproval(
-  document: Pick<StockDocument, 'docType' | 'sourceId'>,
+  document: Pick<StockDocument, 'docType'> & Partial<Pick<StockDocument, 'sourceId'>>,
   approvalWaived = false,
 ): boolean {
   // Tenant chọn không áp dụng bước duyệt (cài đặt `documents.approval.mode = NOT_APPLICABLE`): không chứng từ nào phải duyệt.
   if (approvalWaived) return false;
-  if (APPROVAL_REQUIRED.has(document.docType)) return true;
-  return APPROVAL_REQUIRED_WITHOUT_SOURCE.has(document.docType) && !document.sourceId?.trim();
+  return APPROVAL_REQUIRED.has(document.docType) || APPROVAL_REQUIRED_WITHOUT_SOURCE.has(document.docType);
 }
+
+/** Nguồn chứng từ của đường tin cậy (cấp vật tư, nhập mua theo Quy trình, số dư đầu kỳ): không vào lịch sử duyệt. */
+export const TRUSTED_SOURCE_TYPES: readonly string[] = ['procedure_instance', 'procedure_purchase', 'asset', 'OPENING_BALANCE'];
 
 /**
  * Đường ghi sổ được miễn bước duyệt vì đã có bước kiểm riêng (Q1). Bên gọi khai
@@ -92,6 +104,8 @@ export const POSTING_ORIGINS = [
   'opening_balance',
   'reversal',
   'procedure_requisition',
+  'procedure_purchase',
+  'asset_install',
 ] as const;
 export type PostingOrigin = (typeof POSTING_ORIGINS)[number];
 
@@ -119,6 +133,16 @@ const ORIGIN_APPLIES: Readonly<Record<PostingOrigin, (document: PostableDocument
   procedure_requisition: (document) =>
     document.docType === 'ISSUE_PROJECT' &&
     document.sourceType === 'procedure_instance' &&
+    Boolean(document.sourceId),
+  // Lắp vật tư vào thiết bị (hoặc xuất làm thiết bị gốc): nguồn là đơn vị lắp do chính server
+  // vừa tạo trên cây tài sản, không lấy từ request.
+  asset_install: (document) =>
+    document.docType === 'ISSUE_PROJECT' && document.sourceType === 'asset' && Boolean(document.sourceId),
+  // Nhập mua theo hồ sơ mua của Quy trình: service đã hỏi lại Quy trình rằng hồ sơ còn,
+  // đúng mã và đã đủ người duyệt, và số nhận không vượt số mua còn lại.
+  procedure_purchase: (document) =>
+    document.docType === 'RECEIPT_PURCHASE' &&
+    document.sourceType === 'procedure_purchase' &&
     Boolean(document.sourceId),
 };
 
@@ -151,8 +175,8 @@ export function isIssueType(docType: StockDocumentType): boolean {
 
 /**
  * Chuyển có hợp lệ với loại chứng từ không. Khác sơ đồ thuần ở một chỗ: Nháp →
- * Đã ghi sổ chỉ dành cho loại có nguồn đã duyệt; ba loại phải duyệt thì phải đi
- * qua Chờ duyệt, Đã duyệt.
+ * Đã ghi sổ chỉ dành cho loại không phải duyệt (hoặc tenant không áp dụng duyệt); loại
+ * phải duyệt thì đi qua Chờ duyệt, Đã duyệt, trừ đường tin cậy (`isExemptOrigin`).
  */
 export function canTransition(
   docType: StockDocumentType,

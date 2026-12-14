@@ -17,6 +17,7 @@ export interface ProcedureNotificationEvent {
   readonly type:
     | 'procedure.assignment.created'
     | 'procedure.step.processed'
+    | 'procedure.step.acted'
     | 'procedure.instance.completed'
     | 'procedure.mention.created'
     | typeof PROCEDURE_COMMENT_DELETED
@@ -475,6 +476,35 @@ function currentStage(instance: ProcedureInstance): string | undefined {
 }
 
 /**
+ * Người vừa duyệt / xác nhận phần của mình mà hồ sơ vẫn ở đúng lượt đó (còn chờ người khác cùng vai): báo để xoá thông báo
+ * "đến lượt bạn" của RIÊNG những người này. Sang lượt mới thì `procedure.assignment.created` đã xoá thông báo của lượt cũ.
+ */
+export function procedureStepActedEvents(
+  prior: ProcedureInstance | undefined,
+  instance: ProcedureInstance,
+): readonly ProcedureNotificationEvent[] {
+  if (!prior || prior.status !== 'running' || instance.status !== 'running' || turnChanged(prior, instance)) return [];
+  const known = new Set(prior.activity.map((entry) => entry.id));
+  const userIds = [
+    ...new Set(
+      instance.activity
+        .filter((entry) => !known.has(entry.id) && (entry.action === 'approve' || entry.action === 'complete'))
+        .map((entry) => entry.actorId)
+        .filter((id): id is string => typeof id === 'string' && id !== '' && id !== PROCEDURE_SYSTEM_ACTOR_ID),
+    ),
+  ];
+  if (userIds.length === 0) return [];
+  return [
+    {
+      type: 'procedure.step.acted',
+      aggregateType: 'procedure-instance',
+      aggregateId: instance.id,
+      payload: { instanceId: instance.id, userIds },
+    },
+  ];
+}
+
+/**
  * Hồ sơ vừa đến lượt một vai mới: sang bước khác, hoặc vẫn bước đó nhưng sang vai kế tiếp (vd Kế toán kiểm tra (R) xong
  * thì tới Kế toán trưởng duyệt (A)), hoặc bị trả / hoàn duyệt về đúng vai trước trong cùng bước.
  */
@@ -497,6 +527,7 @@ export function procedureNotificationEvents(
     events.push(...procedureApprovalNotRequiredEvents(prior, instance));
     events.push(...procedureRelinkedEvents(prior, instance));
     events.push(...procedureSubtaskAssignmentEvents(prior, instance));
+    events.push(...procedureStepActedEvents(prior, instance));
     // Báo người giữ vai đang đến lượt mỗi khi tới lượt vai mới, kể cả đổi vai trong cùng một bước.
     if (instance.status === 'running' && instance.currentStepId && turnChanged(prior, instance)) {
       const step = instance.steps.find(

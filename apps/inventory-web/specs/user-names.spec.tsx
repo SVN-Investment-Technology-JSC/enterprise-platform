@@ -54,15 +54,16 @@ describe('userLabel', () => {
     expect(userLabel(names, 'Thủ kho')).toBe('Thủ kho');
   });
 
-  it('id không tra được thì rút còn 8 ký tự đầu, rỗng thì hiện dấu gạch', () => {
-    expect(userLabel(names, '11111111-2222-3333-4444-555555555555')).toBe('11111111');
+  it('id không tra được thì "Người dùng khác" (không hiện mã), chưa nạp xong thì "…", rỗng thì hiện dấu gạch', () => {
+    expect(userLabel(names, '11111111-2222-3333-4444-555555555555')).toBe('Người dùng khác');
+    expect(userLabel(names, '11111111-2222-3333-4444-555555555555', '—', false)).toBe('…');
     expect(userLabel(names, undefined)).toBe('—');
     expect(userLabel(names, '  ', 'Hệ thống')).toBe('Hệ thống');
   });
 });
 
 describe('loadUserNames', () => {
-  it('đọc danh bạ Workspace một lần cho cả phiên', async () => {
+  it('đọc danh bạ Workspace và danh sách tên nền tảng một lần cho cả phiên', async () => {
     mockAuthFetch.mockResolvedValue({
       ok: true,
       json: async () => ({ people: [{ userId: USER_ID, displayName: 'Nguyễn Văn An' }, { userId: 'x' }] }),
@@ -71,14 +72,37 @@ describe('loadUserNames', () => {
     await loadUserNames();
     expect(first.get(USER_ID)).toBe('Nguyễn Văn An');
     expect(first.has('x')).toBe(false);
-    expect(mockAuthFetch).toHaveBeenCalledTimes(1);
-    expect(mockAuthFetch.mock.calls[0][0]).toBe('/api/workspace/v1/directory');
+    expect(mockAuthFetch).toHaveBeenCalledTimes(2);
+    expect(mockAuthFetch.mock.calls.map((call) => call[0]).sort()).toEqual([
+      '/api/platform/v1/user-names',
+      '/api/workspace/v1/directory',
+    ]);
   });
 
-  it('lỗi thì trả danh bạ rỗng và lần sau thử lại', async () => {
-    mockAuthFetch.mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({}) });
+  it('E-05: Workspace không dùng được (không quyền, chưa bật) thì lấy tên từ danh sách tên của nền tảng', async () => {
+    const OTHER = 'aaaaaaaa-1111-4222-8333-444444444444';
+    mockAuthFetch.mockImplementation(async (path: string) =>
+      path === '/api/workspace/v1/directory'
+        ? { ok: false, status: 403, json: async () => ({}) }
+        : {
+            ok: true,
+            json: async () => ({
+              people: [
+                { userId: OTHER, displayName: 'Trần Thị Thu' },
+                { userId: USER_ID, displayName: 'Nguyễn Văn An', inactive: true },
+              ],
+            }),
+          },
+    );
+    const names = await loadUserNames();
+    expect(names.get(OTHER)).toBe('Trần Thị Thu');
+    expect(names.get(USER_ID)).toBe('Nguyễn Văn An');
+  });
+
+  it('lỗi cả hai thì trả danh bạ rỗng và lần sau thử lại', async () => {
+    mockAuthFetch.mockResolvedValue({ ok: false, status: 403, json: async () => ({}) });
     expect((await loadUserNames()).size).toBe(0);
-    mockAuthFetch.mockResolvedValueOnce({
+    mockAuthFetch.mockResolvedValue({
       ok: true,
       json: async () => ({ people: [{ userId: USER_ID, displayName: 'Nguyễn Văn An' }] }),
     });
@@ -99,11 +123,12 @@ describe('Lịch sử xuất nhập: người thực hiện', () => {
     expect(screen.queryByText(USER_ID)).toBeNull();
   });
 
-  it('không có danh bạ thì hiện id rút gọn, không để lộ cả chuỗi dài', async () => {
+  it('không tra được tên thì "Người dùng khác", không để lộ mã', async () => {
     mockAuthFetch.mockRejectedValue(new Error('offline'));
     render(<MaterialHistorySection material={material} warehouses={WAREHOUSES} />);
-    await waitFor(() => expect(screen.getByText('fe5f4c6c')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Người dùng khác')).toBeTruthy());
     expect(screen.queryByText(USER_ID)).toBeNull();
+    expect(screen.queryByText('fe5f4c6c')).toBeNull();
   });
 
   it('số phiếu luôn là mã giao dịch; số hóa đơn nhập tay hiện dòng dưới khi có', async () => {

@@ -66,6 +66,9 @@ pub struct Settings {
     pub nav_hidden: Vec<String>,
     /// Bề rộng thanh điều hướng trái (logic) người dùng kéo; trống = mặc định (`panel::RAIL_LOGICAL`). Đọc qua `panel::clamp_rail`.
     pub rail_width: Option<f64>,
+    /// Bố cục chia khung của vùng hiển thị (`crate::split`): các khung và tỉ lệ; trống = không chia. Đọc lại qua `Split::sanitize`.
+    #[serde(default)]
+    pub split: crate::split::Split,
     /// Mức cỡ biểu tượng và cỡ chữ của thanh điều hướng trái (0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn); trống = vừa. Đọc qua `panel::clamp_rail_level`.
     pub rail_icon_level: Option<u8>,
     pub rail_font_level: Option<u8>,
@@ -122,6 +125,7 @@ impl Default for Settings {
             nav_order: Vec::new(),
             nav_hidden: Vec::new(),
             rail_width: None,
+            split: crate::split::Split::default(),
             rail_icon_level: None,
             rail_font_level: None,
             screenshot_hotkey: crate::shot::DEFAULT_HOTKEY.to_owned(),

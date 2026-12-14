@@ -12,6 +12,7 @@ import type {
   StockDocumentListQuery,
   StockDocumentLotInput,
   StockDocumentPage,
+  StockDocumentEventAction,
   StockDocumentType,
   TransactionType,
 } from '@enterprise-platform/contracts-inventory';
@@ -90,8 +91,33 @@ function codePrefix(docType: StockDocumentType): string {
   return docType.startsWith('RECEIPT_') ? 'PN' : 'PX';
 }
 
-function newDocumentCode(docType: StockDocumentType): string {
-  return `${codePrefix(docType)}-${Date.now()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+/** Số chứng từ đọc được: `PN-2026-12-0001` (<tiền tố>-<năm>-<tháng>-<4 số>), định dạng từ tiền tố, kỳ và số thứ tự. */
+export function formatDocumentCode(prefix: string, period: string, sequence: number): string {
+  return `${prefix}-${period.slice(0, 4)}-${period.slice(4, 6)}-${String(sequence).padStart(4, '0')}`;
+}
+
+/**
+ * Cấp số chứng từ kế tiếp của loại (`PN`, `PX`, `PC`, `PDC`) theo tháng của ngày chứng từ, đánh lại từ 0001 mỗi tháng.
+ * Bộ đếm là một dòng bảng tăng trong CÙNG giao dịch tạo chứng từ: dòng bị khoá tới hết giao dịch nên hai người tạo
+ * song song cùng loại và tháng xếp hàng, không lấy trùng số; giao dịch lùi thì số cũng lùi.
+ */
+export async function nextDocumentCode(
+  client: Queryable,
+  docType: StockDocumentType,
+  documentDate: string | undefined,
+): Promise<string> {
+  const prefix = codePrefix(docType);
+  const row = (
+    await client.query<Row>(
+      `INSERT INTO inventory_schema.document_counters (prefix, period, last_value)
+       VALUES ($1, to_char(COALESCE($2::date, CURRENT_DATE), 'YYYYMM'), 1)
+       ON CONFLICT (prefix, period)
+       DO UPDATE SET last_value = inventory_schema.document_counters.last_value + 1
+       RETURNING period, last_value`,
+      [prefix, documentDate ?? null],
+    )
+  ).rows[0];
+  return formatDocumentCode(prefix, str(row.period), num(row.last_value));
 }
 
 /**
@@ -172,6 +198,38 @@ const TRANSITION_COLUMNS = {
   REJECTED: ['rejected_by', 'rejected_at'],
   CANCELLED: ['cancelled_by', 'cancelled_at'],
 } as const;
+
+const TRANSITION_EVENT: Readonly<Record<keyof typeof TRANSITION_COLUMNS, StockDocumentEventAction>> = {
+  PENDING: 'SUBMITTED',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED',
+};
+
+/** Ghi một dòng nhật ký xử lý chứng từ (bảng chỉ ghi thêm), trong cùng transaction với thay đổi. */
+async function recordDocumentEvent(
+  client: Queryable,
+  documentId: string,
+  action: StockDocumentEventAction,
+  actorId: string | null | undefined,
+  options: { readonly note?: string | null; readonly selfApproved?: boolean } = {},
+): Promise<void> {
+  await client.query(
+    `INSERT INTO inventory_schema.stock_document_events (document_id, action, actor_id, self_approved, note)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [documentId, action, actorId && UUID_PATTERN.test(actorId) ? actorId : null, options.selfApproved === true, options.note?.trim() || null],
+  );
+}
+
+/** Ghi chú nhật ký cho đường ghi sổ tin cậy (không qua người duyệt). */
+const ORIGIN_NOTE: Readonly<Partial<Record<string, string>>> = {
+  procedure_requisition: 'Ghi sổ theo yêu cầu cấp vật tư đã duyệt ở Quy trình.',
+  procedure_purchase: 'Ghi sổ theo hồ sơ mua đã duyệt ở Quy trình.',
+  asset_install: 'Ghi sổ khi lắp vật tư vào thiết bị.',
+  opening_balance: 'Ghi sổ số dư đầu kỳ.',
+  stocktake: 'Ghi sổ theo đợt kiểm kê đã duyệt.',
+  reversal: 'Ghi sổ chứng từ đảo.',
+};
 
 /** Một lần cộng hoặc trừ tồn khi ghi sổ, kèm bút toán sinh ra cho nó. */
 interface Movement {
@@ -374,7 +432,25 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
 
   async get(tenantId: string, key: string): Promise<StockDocument | null> {
     const pool = await this.poolFor(tenantId);
-    return this.load(pool, key, false);
+    const document = await this.load(pool, key, false);
+    if (!document) return null;
+    const events = await pool.query<Row>(
+      `SELECT action, actor_id, self_approved, note, occurred_at
+         FROM inventory_schema.stock_document_events
+        WHERE document_id = $1
+        ORDER BY occurred_at, id`,
+      [document.id],
+    );
+    return {
+      ...document,
+      events: events.rows.map((row) => ({
+        action: str(row.action) as StockDocumentEventAction,
+        ...(opt(row.actor_id) ? { actorId: opt(row.actor_id) } : {}),
+        selfApproved: row.self_approved === true,
+        ...(opt(row.note) ? { note: opt(row.note) } : {}),
+        occurredAt: iso(row.occurred_at),
+      })),
+    };
   }
 
   async findByIdempotencyPrefixes(
@@ -463,6 +539,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
       let transactions: InventoryTransaction[] = [];
       if (change.kind === 'update') {
         await this.applyPatch(client, current, change.patch);
+        await recordDocumentEvent(client, current.id, 'UPDATED', change.actorId);
       } else if (change.kind === 'transition') {
         const [byColumn, atColumn] = TRANSITION_COLUMNS[change.to];
         const updated = await client.query<Row>(
@@ -474,6 +551,10 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
           RETURNING ${atColumn} AS changed_at`,
           [current.id, change.to, change.actorId, change.reason ?? null],
         );
+        await recordDocumentEvent(client, current.id, TRANSITION_EVENT[change.to], change.actorId, {
+          note: change.reason ?? null,
+          selfApproved: change.to === 'APPROVED' && change.actorId === current.createdBy,
+        });
         if (change.to === 'PENDING') {
           await writeInventoryOutbox(
             client as PoolClient,
@@ -541,6 +622,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
             WHERE id = $1`,
           [id, postedBy],
         );
+        await recordDocumentEvent(client, id, 'SUBMITTED', postedBy);
         await writeInventoryOutbox(
           client as PoolClient,
           tenantId,
@@ -673,6 +755,10 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
       if (!reversal) throw new StockDocumentNotFoundError(id);
       const transactions = await this.postLocked(client, tenantId, reversal, actorId, {
         origin: 'reversal',
+      });
+      await recordDocumentEvent(client, original.id, 'REVERSED', actorId, {
+        note: `Đảo bằng chứng từ ${reversal.code}`,
+        selfApproved: actorId === original.createdBy,
       });
       const document = await this.load(client, id, false);
       if (!document) throw new StockDocumentNotFoundError(id);
@@ -844,7 +930,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
        ON CONFLICT (idempotency_key) DO NOTHING
        RETURNING id`,
       [
-        newDocumentCode(input.docType),
+        await nextDocumentCode(client, input.docType, input.documentDate),
         input.docType,
         warehouseId,
         targetId,
@@ -868,6 +954,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
     }
     const id = str(inserted.rows[0].id);
     await this.insertLines(client, id, input.lines, materials);
+    await recordDocumentEvent(client, id, 'CREATED', input.createdBy);
     return id;
   }
 
@@ -1445,6 +1532,9 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
       RETURNING posted_at`,
       [document.id, postedBy],
     );
+    await recordDocumentEvent(client, document.id, 'POSTED', postedBy, {
+      note: options.origin ? (ORIGIN_NOTE[options.origin] ?? null) : null,
+    });
     await tracking.record(client, postedBy, options.returnToStock ? 'RETURN' : undefined);
 
     // T1-27: sự kiện xuất kho, nhập trả trong cùng transaction với ghi sổ.

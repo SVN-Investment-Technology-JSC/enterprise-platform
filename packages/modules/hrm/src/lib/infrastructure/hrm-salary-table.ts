@@ -7,7 +7,6 @@ import type {
   HrmSalaryOverviewAmount,
   HrmSalaryTableMeta,
   HrmSalaryTableRow,
-  HrmSalaryType,
 } from '@enterprise-platform/contracts-hrm';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
@@ -48,7 +47,6 @@ const amountOf = (prefix: string, row: Record<string, unknown>): HrmSalaryOvervi
   return {
     profileId: String(row[`${prefix}_id`]),
     baseSalary: Number(row[`${prefix}_base_salary`]),
-    salaryType: row[`${prefix}_salary_type`] as HrmSalaryType,
     currency: String(row[`${prefix}_currency`] || 'VND'),
     effectiveFrom: isoDate(row[`${prefix}_effective_from`]),
     effectiveTo: row[`${prefix}_effective_to`] ? isoDate(row[`${prefix}_effective_to`]) : null,

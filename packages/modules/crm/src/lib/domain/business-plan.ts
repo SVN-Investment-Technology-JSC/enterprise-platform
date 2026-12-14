@@ -37,6 +37,8 @@ export interface PlanBasis {
   readonly revenue: number;
   /** Giá vốn ước tính của hàng cộng chi phí vận chuyển bên bán chịu. */
   readonly goodsCost: number;
+  /** Còn dòng hàng hoá chưa có giá vốn: giá vốn đang thiếu nên tỷ suất chưa xác định (không báo 100%). */
+  readonly costMissing?: boolean;
 }
 
 const toBig = (value: number): bigint => BigInt(roundVnd(value));
@@ -76,7 +78,7 @@ export function computeBusinessPlan(basis: PlanBasis, lines: readonly PlanCostLi
     extraCostTotal: Number(extra),
     totalCost: Number(totalCost),
     profit: Number(profit),
-    marginPercent: computeMargin(Number(revenue), Number(totalCost)),
+    marginPercent: basis.costMissing ? null : computeMargin(Number(revenue), Number(totalCost)),
     discountPercent: gross > 0n ? discountPercent(discount, gross) : 0,
   };
 }

@@ -25,7 +25,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_ERROR_STATUS,
 };
 use webview2_com::{
-    take_pwstr, NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
+    take_pwstr, ContainsFullScreenElementChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
     WebResourceResponseReceivedEventHandler,
 };
 use windows::core::Interface;
@@ -54,6 +54,10 @@ const MEETINGS: &str = include_str!("../../ui/meetings.js");
 /// Giao diện Explorer của cửa sổ Tài liệu: chỉ chạy ở địa chỉ riêng `workwin::EXPLORER_PAGE` (script tự kiểm), nên chèn cho mọi cửa sổ trang là vô hại.
 const EXPLORER: &str = include_str!("../../ui/explorer.js");
 
+/// Trang phân hệ nằm trong một khung chia (có thể hẹp): hộp thoại / ngăn kéo / bảng chọn không được tràn ra ngoài khung (bị cắt, không bấm
+/// được nút). Chỉ giới hạn kích thước tối đa theo khung, không đổi bố cục khi khung đủ rộng. Cùng với thu phóng trang (`split::zoom_for`).
+const NARROW_FIT: &str = r#"(function(){try{var css='[role="dialog"],[role="alertdialog"],dialog{max-width:calc(100vw - 16px)!important;max-height:calc(100vh - 16px)!important}[role="listbox"],[role="menu"]{max-width:calc(100vw - 16px)!important}';var add=function(){if(document.getElementById('svn-narrow-fit'))return;var s=document.createElement('style');s.id='svn-narrow-fit';s.textContent=css;(document.head||document.documentElement).appendChild(s);};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',add);else add();}catch(e){}})();"#;
+
 /// Script chạy trước mỗi trang từ xa: khả năng của app cho trang (`chat::capabilities_script`) + dấu nhúng của khung xử lý (`Case`, `Page`), script trang chat
 /// (`Chat`), giao diện Explorer (`Page`).
 fn initialization_script(kind: Remote) -> String {
@@ -73,7 +77,9 @@ fn initialization_script(kind: Remote) -> String {
         }
         Remote::Work(_) | Remote::Case => script.push_str(NAS_DROP),
         // Lịch / Đơn từ: trang web nhúng; không cần script riêng (kéo thả tệp Kho NAS chỉ ở chat, họp, công việc).
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance => {}
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance => {
+            script.push_str(NARROW_FIT)
+        }
         // Cửa sổ riêng (kéo icon Tài liệu / Họp ra): cùng giao diện với khu trong khung; mỗi script tự kiểm địa chỉ nên chèn cả hai là vô hại.
         Remote::Page(_) => {
             script.push_str(EXPLORER);
@@ -251,6 +257,9 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
         })
         .build_as_child(window)
         .map_err(|error| format!("không tạo được WebView của trang từ xa: {error}"))?;
+    if kind == Remote::Meeting {
+        attach_fullscreen(&webview, proxy.clone());
+    }
     attach_bridge(&webview, base, kind, proxy);
     attach_permissions(&webview, base);
     attach_diagnostics(&webview, kind);
@@ -400,6 +409,23 @@ fn attach_permissions(webview: &WebView, base: &str) {
     let mut token = 0i64;
     if let Err(error) = unsafe { core.add_PermissionRequested(&handler, &mut token) } {
         log::warn(&format!("không gắn được xử lý quyền thiết bị: {error}"));
+    }
+}
+
+/// Trang họp bấm "Toàn màn hình" (Fullscreen API): WebView2 tự phóng phần tử ra kín KHUNG, còn cửa sổ thì app phải tự phủ kín màn hình.
+/// Báo về vòng sự kiện để cửa sổ họp vào/thoát chế độ toàn màn hình (Esc trong trang cũng đi qua đây).
+fn attach_fullscreen(webview: &WebView, proxy: EventLoopProxy<UserEvent>) {
+    let core: ICoreWebView2 = webview.webview();
+    let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender: Option<ICoreWebView2>, _| {
+        let Some(sender) = sender else { return Ok(()) };
+        let mut full = windows::core::BOOL::default();
+        unsafe { sender.ContainsFullScreenElement(&mut full)? };
+        let _ = proxy.send_event(UserEvent::MeetingFullscreen(full.as_bool()));
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(error) = unsafe { core.add_ContainsFullScreenElementChanged(&handler, &mut token) } {
+        log::warn(&format!("không gắn được xử lý toàn màn hình của trang họp: {error}"));
     }
 }
 

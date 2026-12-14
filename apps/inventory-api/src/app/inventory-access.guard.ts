@@ -51,6 +51,10 @@ function requiredInventoryPermission(request: Request): string | undefined {
   if (/\/requisitions\/[^/]+\/fulfil\/?$/.test(path)) {
     return 'inventory.transaction.write';
   }
+  // Nhập mua theo hồ sơ mua đã duyệt của Quy trình: việc của thủ kho như cấp vật tư. Xem danh sách là GET (quyền đọc).
+  if (/\/purchase-receipts\/[^/]+\/receive\/?$/.test(path)) {
+    return 'inventory.transaction.write';
+  }
 
   // Kiểm kê kho: duyệt, trả về đếm lại, ghi sổ cân kho là quyền của người duyệt;
   // lập đợt, ghi số đếm, gửi duyệt, huỷ là quyền của người kiểm kê.

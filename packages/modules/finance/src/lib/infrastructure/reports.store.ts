@@ -193,13 +193,18 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
     AND v.status <> 'CANCELLED'
     AND ($4::uuid IS NULL OR l.account_id = $4::uuid)
     AND ($4::uuid IS NOT NULL OR v.kind <> 'TRANSFER')`;
-  // Tìm kiếm chung theo mã phiếu và nội dung; $5 là mẫu ILIKE (null: không tìm).
-  const matches = `($5::text IS NULL OR v.code ILIKE $5::text OR v.content ILIKE $5::text)`;
+  // Tìm kiếm chung theo mã phiếu, nội dung và số tiền; $5 là mẫu ILIKE (null: không tìm), $6 là mẫu số tiền (chỉ khi ô tìm
+  // kiếm toàn chữ số, dấu chấm, phẩy: "1.500.000" và "1500000" cùng khớp phần nguyên của số tiền).
+  const matchesOn = (code: string, content: string, amount: string) =>
+    `($5::text IS NULL OR ${code} ILIKE $5::text OR ${content} ILIKE $5::text OR ($6::text IS NOT NULL AND trunc(abs(${amount}))::numeric::text LIKE $6::text))`;
+  const matches = matchesOn('v.code', 'v.content', 'l.amount');
   const search = (query.search ?? '').trim().slice(0, 200);
   const pattern = search ? `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
+  const digits = /^[\d.,\s]+$/.test(search) ? search.replace(/\D/g, '') : '';
+  const amountPattern = digits ? `%${digits}%` : null;
   const joined = `FROM finance_schema.ledger_entries l JOIN finance_schema.vouchers v ON v.id = l.voucher_id`;
   const base = [tenantId, query.from, query.to, query.accountId ?? null];
-  const withPattern = [...base, pattern];
+  const withPattern = [...base, pattern, amountPattern];
 
   const accountOpening = (
     await db.query(
@@ -232,11 +237,11 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
       `SELECT * FROM (
          SELECT l.id, l.seq, l.voucher_id, l.account_id, l.posted_date, l.amount, l.is_reversal, v.code AS voucher_code, v.kind AS voucher_kind,
                 v.content, ${CREATED_BY_NAME_SQL} AS created_by_name, v.created_at, a.name AS account_name,
-                $6::numeric + SUM(l.amount) OVER (ORDER BY l.posted_date, l.seq) AS balance_after
+                $7::numeric + SUM(l.amount) OVER (ORDER BY l.posted_date, l.seq) AS balance_after
            ${joined} JOIN finance_schema.accounts a ON a.id = l.account_id
           WHERE ${scope} AND l.posted_date BETWEEN $2::date AND $3::date
-       ) x WHERE ${matches.replace(/v\./g, 'x.').replace('x.code', 'x.voucher_code')} ORDER BY x.posted_date, x.seq LIMIT $7 OFFSET $8`,
-      [...base, pattern, openingBalance, limit, offset],
+       ) x WHERE ${matchesOn('x.voucher_code', 'x.content', 'x.amount')} ORDER BY x.posted_date, x.seq LIMIT $8 OFFSET $9`,
+      [...base, pattern, amountPattern, openingBalance, limit, offset],
     )
   ).rows as Row[];
 

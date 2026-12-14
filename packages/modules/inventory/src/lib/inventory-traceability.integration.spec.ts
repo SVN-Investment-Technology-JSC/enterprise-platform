@@ -10,7 +10,7 @@ import { todayInVietnam } from './domain/traceability-policy.js';
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { PostgresTraceabilityStore } from './infrastructure/postgres-traceability.store.js';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, projectSource, costedPurchaseSource, documentSource } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, seedReceive, costedSeed, issueWaived } from './inventory-test-support.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
 
@@ -67,11 +67,15 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     lines: StockDocumentLineInput[],
     extra: { targetWarehouseCode?: string; sourceType?: string; sourceId?: string } = {},
   ) {
-    // Nhập mua, xuất dự án ghi sổ thẳng cần chứng từ nguồn (ISS-BE-006).
-    const source = docType === 'RECEIPT_PURCHASE' || docType === 'ISSUE_PROJECT' ? documentSource() : {};
+    // Nhập mua, xuất dự án phải qua người duyệt, kể cả khi có chứng từ nguồn (ISS-BE-006).
+    const needsApproval = docType === 'RECEIPT_PURCHASE' || docType === 'ISSUE_PROJECT';
     // Nhập kèm đơn giá mặc định để hàng có giá vốn: xuất bán hàng giá vốn 0 bị chặn (ISSUE_ZERO_COST).
     const costed = docType === 'RECEIPT_PURCHASE' ? lines.map((line) => ({ unitCost: 1000, ...line })) : lines;
-    const draft = await documents.create(clerk, { docType, warehouseCode, lines: costed, ...source, ...extra });
+    const draft = await documents.create(clerk, { docType, warehouseCode, lines: costed, ...extra });
+    if (needsApproval) {
+      await documents.submit(clerk, draft.id);
+      await documents.approve(admin, draft.id);
+    }
     return documents.post(clerk, draft.id);
   }
 
@@ -217,8 +221,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     expect((await app.listSerials(admin, lap)).length).toBe(2);
 
     // Nhập kho kiểu cũ (POST v1/receipts) mang sê-ri theo cùng phiếu.
-    await app.receiveStock(clerk, { ...costedPurchaseSource(),
-      warehouseCode: 'QA-KHO-HN',
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN',
       materialCode: lap,
       quantity: 2,
       unitCost: 1000,
@@ -227,7 +230,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     expect(await inStock()).toBe(3);
     expect(await stock(lap)).toMatchObject({ quantity: 3 });
     const mismatch = await rejection(
-      app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: lap, quantity: 2, serials: ['SN-KHAI-04'] }),
+      seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: lap, quantity: 2, serials: ['SN-KHAI-04'] }),
     );
     expect([mismatch.statusCode, mismatch.code]).toEqual([400, 'VALIDATION']);
     expect(await stock(lap)).toMatchObject({ quantity: 3 });
@@ -268,7 +271,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
       'Dòng 1: serial SN003 không ở trạng thái Trong kho, Đạt (đang Cách ly).',
     ]);
     const otherMaterial = await material('QA-KHO-MAY', true);
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: otherMaterial, quantity: 1, serials: ['SN-MAY-1'] });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: otherMaterial, quantity: 1, serials: ['SN-MAY-1'] });
     const wrongMaterial = await rejection(
       post('ISSUE_SALES', 'QA-KHO-HN', [{ materialCode: otherMaterial, quantity: 1, serials: ['SN001'] }]),
     );
@@ -383,8 +386,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
   it('TC-INV-07: nhập có lô lưu lô và hạn dùng ở server; nhập thêm cùng số lô cộng vào lô', async () => {
     const muc = await material('QA-KHO-MUC');
-    await app.receiveStock(clerk, { ...costedPurchaseSource(),
-      warehouseCode: 'QA-KHO-HN',
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN',
       materialCode: muc,
       quantity: 20,
       lot: { lotNo: 'l01', expiresOn: '2026-12-31', certificateNo: 'CO-01' },
@@ -445,8 +447,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
       post('ISSUE_SALES', 'QA-KHO-HN', [{ materialCode: muc, quantity: 11, lot: { lotNo: 'L02' } }]),
     );
     expect([over.statusCode, over.code]).toEqual([409, 'LOT_INSUFFICIENT_STOCK']);
-    await app.issueStock(clerk, { ...projectSource(),
-      warehouseCode: 'QA-KHO-HN',
+    await issueWaived(app, admin, clerk, { warehouseCode: 'QA-KHO-HN',
       materialCode: muc,
       quantity: 4,
       lots: [{ lotNo: 'L02', quantity: 4 }],
@@ -456,7 +457,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     // Hàng đều thuộc lô: xuất không ghi lô bị từ chối, phải chọn lô.
     const unlotted = await rejection(
-      app.issueStock(clerk, { ...projectSource(), warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 1 }),
+      issueWaived(app, admin, clerk, { warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 1 }),
     );
     expect(unlotted.code).toBe('LOT_REQUIRED');
 
@@ -500,7 +501,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     expect(await stock(muc)).toMatchObject({ quantity: 30, blocked: 30, available: 0 });
 
     // Xuất tự do và giữ hàng đều tôn trọng khả dụng mới.
-    const issue = await rejection(app.issueStock(clerk, { ...projectSource(), warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 1 }));
+    const issue = await rejection(issueWaived(app, admin, clerk, { warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 1 }));
     expect(issue.statusCode).toBe(400);
     const reserve = await rejection(
       app.createStockReservation(clerk, {
@@ -585,7 +586,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     );
     // Hàng vào kho bằng đường không kèm serial (như nhập qua API).
     const lap = await material('QA-KHO-ASSIGN');
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: lap, quantity: 2 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: lap, quantity: 2 });
     expect(await traced.serialCoverage(admin, lap)).toEqual([
       expect.objectContaining({ warehouseCode: 'QA-KHO-HN', quantity: 2, serialized: 0, unassigned: 2 }),
     ]);
@@ -625,8 +626,8 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
       new PostgresTraceabilityStore(database.references, database.pools),
     );
     const x = await material('QA-KHO-EN');
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: x, quantity: 3 });
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-LOI', materialCode: x, quantity: 2 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: x, quantity: 3 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-LOI', materialCode: x, quantity: 2 });
     const mode = async () =>
       (await pool.query(`SELECT tracking_mode, is_serialized FROM inventory_schema.materials WHERE code = $1`, [x])).rows[0];
     expect(await mode()).toMatchObject({ tracking_mode: 'NONE', is_serialized: false });
@@ -714,13 +715,13 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
       new PostgresTraceabilityStore(database.references, database.pools),
     );
     const empty = await material('QA-KHO-EN0');
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: empty, quantity: 2 });
-    await app.issueStock(clerk, { ...projectSource(), warehouseCode: 'QA-KHO-HN', materialCode: empty, quantity: 2 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: empty, quantity: 2 });
+    await issueWaived(app, admin, clerk, { warehouseCode: 'QA-KHO-HN', materialCode: empty, quantity: 2 });
     await traced.enableSerialTracking(admin, { materialCode: empty, assignments: [] });
     expect((await app.getMaterial(admin, empty)).trackingMode).toBe('SERIAL');
 
     const held = await material('QA-KHO-EN1');
-    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: held, quantity: 2 });
+    await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: held, quantity: 2 });
     await pool.query(
       `UPDATE inventory_schema.material_inventory SET quantity_reserved = 1
         WHERE material_id = (SELECT id FROM inventory_schema.materials WHERE code = $1)`,
@@ -827,7 +828,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     it('BE066-05: nháp trên lô có sẵn chưa có hạn dùng không đổi lô; ghi sổ mới điền hạn dùng', async () => {
       const muc = await material('QA-BE066');
-      await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 3, lot: { lotNo: 'LO-OLD' } });
+      await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 3, lot: { lotNo: 'LO-OLD' } });
       const draft = await receiptDraft(muc, 2, { lotNo: 'LO-OLD', expiresOn: '2028-03-31' });
       const [before] = await lots.list(clerk, muc);
       expect(before.expiresOn).toBeUndefined();
@@ -840,8 +841,8 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     it('BE066-06: hạn dùng xung đột trả 409 lúc lưu nháp và lúc ghi sổ', async () => {
       const muc = await material('QA-BE066');
-      await app.receiveStock(clerk, {
-        ...costedPurchaseSource(),
+      await seedReceive(app, clerk, {
+        ...costedSeed(),
         warehouseCode: 'QA-KHO-HN',
         materialCode: muc,
         quantity: 1,
@@ -852,8 +853,8 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
       // Nháp hợp lệ lúc lưu, nhưng lô cùng số được ghi sổ trước với hạn khác.
       const draft = await receiptDraft(muc, 1, { lotNo: 'LO-SAU', expiresOn: '2027-06-30' });
-      await app.receiveStock(clerk, {
-        ...costedPurchaseSource(),
+      await seedReceive(app, clerk, {
+        ...costedSeed(),
         warehouseCode: 'QA-KHO-HN',
         materialCode: muc,
         quantity: 1,
@@ -880,8 +881,8 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     it('BE066-09: tạo và ghi sổ ngay (createAndPost) vẫn tạo lô lúc ghi sổ', async () => {
       const muc = await material('QA-BE066');
-      const received = await app.receiveStock(clerk, {
-        ...costedPurchaseSource(),
+      const received = await seedReceive(app, clerk, {
+        ...costedSeed(),
         warehouseCode: 'QA-KHO-HN',
         materialCode: muc,
         quantity: 8,
@@ -908,7 +909,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     it('BE066-11: dòng nháp cũ đã có lot_id, không có lot_draft vẫn ghi sổ bình thường', async () => {
       const muc = await material('QA-BE066');
-      await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 1, lot: { lotNo: 'LO-CU' } });
+      await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: muc, quantity: 1, lot: { lotNo: 'LO-CU' } });
       const lot = await lotId(muc, 'LO-CU');
       const draft = await receiptDraft(muc, 3, { lotNo: 'LO-CU' });
       // Giả lập dòng tạo trước migration 0026: chỉ có lot_id.
@@ -936,18 +937,18 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     it('BE005-03, BE005-05, BE005-06: nhập thiếu serial, lệch số lượng, số lượng lẻ đều 400; tồn không đổi', async () => {
       const sr = await material('QA-KHO-SR', true);
-      const none = await rejection(app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 1 }));
+      const none = await rejection(seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 1 }));
       expect([none.statusCode, none.code, none.message]).toEqual([
         400,
         'SERIALS_REQUIRED',
         `Dòng 1: ${sr} theo dõi theo serial; nhập đủ 1 serial (đang có 0).`,
       ]);
       const fewer = await rejection(
-        app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 3, serials: ['A1', 'A2'] }),
+        seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 3, serials: ['A1', 'A2'] }),
       );
       expect(fewer.statusCode).toBe(400);
       const fraction = await rejection(
-        app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 1.5, serials: ['A1'] }),
+        seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 1.5, serials: ['A1'] }),
       );
       expect(fraction.statusCode).toBe(400);
       expect(await stock(sr)).toMatchObject({ quantity: 0 });
@@ -987,7 +988,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
       const sr = await material('QA-KHO-SR', true);
       await post('RECEIPT_PURCHASE', 'QA-KHO-HN', [{ materialCode: sr, quantity: 3, serials: ['C1', 'C2', 'C3'] }]);
 
-      await app.issueStock(clerk, { ...projectSource(), warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 1, serials: ['C1'] });
+      await issueWaived(app, admin, clerk, { warehouseCode: 'QA-KHO-HN', materialCode: sr, quantity: 1, serials: ['C1'] });
       expect(await serialRow(sr, 'C1')).toMatchObject({ stock_state: 'ISSUED', warehouse_code: null });
 
       const noSerial = await rejection(
@@ -1042,7 +1043,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     it('BE005-21: chặn bật theo dõi serial khi tồn chưa có serial; hết tồn thì bật bằng enableSerialTracking', async () => {
       const plain = await material('QA-KHO-BAT');
-      await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'QA-KHO-HN', materialCode: plain, quantity: 10 });
+      await seedReceive(app, clerk, { ...costedSeed(), warehouseCode: 'QA-KHO-HN', materialCode: plain, quantity: 10 });
       const blocked = await rejection(app.updateMaterial(admin, plain, { isSerialized: true }));
       expect([blocked.statusCode, blocked.code]).toEqual([409, 'SERIALIZATION_STOCK_MISMATCH']);
       expect(blocked.message).toMatch(/^Vật tư đang có tồn chưa có serial \(kho QA-KHO-HN tồn 10, 0 serial Trong kho\)/);
@@ -1056,7 +1057,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
       );
       expect((rows[0] as { n: number }).n).toBe(0);
 
-      await app.issueStock(clerk, { ...projectSource(), warehouseCode: 'QA-KHO-HN', materialCode: plain, quantity: 10 });
+      await issueWaived(app, admin, clerk, { warehouseCode: 'QA-KHO-HN', materialCode: plain, quantity: 10 });
       // Đường sửa vật tư vẫn chặn vì mặt hàng đã có bút toán; bật serial đi qua enableSerialTracking.
       expect((await rejection(app.updateMaterial(admin, plain, { isSerialized: true }))).message).toMatch(/không đổi được cách theo dõi/);
       const traced = new InventoryApplication(

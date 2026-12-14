@@ -88,7 +88,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.appointment.read',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Xem quyết định bổ nhiệm, điều chuyển toàn tenant',
+    label: 'Xem quyết định nhân sự (bổ nhiệm, điều chuyển, điều chỉnh lương) toàn tenant',
   },
   {
     key: 'hrm.appointment.read.unit',
@@ -98,12 +98,12 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.appointment.manage',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Lập, sửa và hủy quyết định nhân sự',
+    label: 'Lập, sửa và hủy quyết định nhân sự; quyết định có đổi lương cần thêm quyền xem mức lương',
   },
   {
     key: 'hrm.appointment.approve',
     group: 'Nhân sự & Công · Nhân sự',
-    label: 'Duyệt và áp dụng quyết định nhân sự',
+    label: 'Duyệt và áp dụng quyết định nhân sự, kể cả quyết định điều chỉnh lương',
   },
   {
     key: 'hrm.career.read',
@@ -317,22 +317,22 @@ export const HRM_PERMISSION_ACTIONS = [
   },
   {
     key: 'hrm.salary.read',
-    group: 'Nhân sự & Công · Tiền lương',
-    label: 'Xem ngạch bậc, bảng mức lương và phụ cấp của mọi nhân viên',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem mức lương, phụ cấp và lịch sử lương của mọi nhân viên (Nhân sự → Mức lương)',
   },
   {
     key: 'hrm.salary.manage',
-    group: 'Nhân sự & Công · Tiền lương',
-    label: 'Sửa mức lương, ngạch bậc; nhập lương và phụ cấp ngay trên bảng mức lương, gán cho nhiều người',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Điều chỉnh tay mức lương, phụ cấp trên bảng Mức lương, gán cho nhiều người',
   },
   {
     key: 'hrm.salary.export',
-    group: 'Nhân sự & Công · Tiền lương',
-    label: 'Xuất Excel bảng mức lương nhân viên',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xuất Excel bảng Mức lương nhân viên',
   },
   {
     key: 'hrm.salary.read.unit',
-    group: 'Nhân sự & Công · Tiền lương',
+    group: 'Nhân sự & Công · Nhân sự',
     label: 'Xem mức lương của nhân viên thuộc cấp (theo sơ đồ tổ chức)',
   },
   {
@@ -408,7 +408,7 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.payroll.policy.manage',
     group: 'Nhân sự & Công · Tiền lương',
-    label: 'Tạo, sửa chính sách lương, khoản lương, nhóm nhân viên và phạm vi áp dụng',
+    label: 'Tạo, sửa chính sách lương, khoản lương (kể cả công thức tự nhập), nhóm nhân viên và phạm vi áp dụng',
   },
   {
     key: 'hrm.payroll.input',
@@ -491,7 +491,7 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.receipt.approve',
     group: 'Tài chính · Phiếu thu',
-    label: 'Duyệt, từ chối và huỷ phiếu thu',
+    label: 'Duyệt, từ chối và huỷ phiếu thu; liên kết dự án cho phiếu thu đã duyệt',
   },
   {
     key: 'finance.payment.create',
@@ -501,7 +501,7 @@ export const FINANCE_PERMISSION_ACTIONS = [
   {
     key: 'finance.payment.approve',
     group: 'Tài chính · Phiếu chi',
-    label: 'Duyệt, từ chối và huỷ phiếu chi',
+    label: 'Duyệt, từ chối và huỷ phiếu chi; liên kết dự án cho phiếu chi đã duyệt',
   },
   {
     key: 'finance.transfer.create',
@@ -783,8 +783,8 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Ghi sổ phiếu chi, phiếu thu của quy trình dù không được giao ở bước Lập phiếu',
   },
   { key: 'finance.books.lock', group: 'Tài chính · Cấu hình', label: 'Khoá và mở kỳ sổ Tài chính' },
-  { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ' },
-  { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ' },
+  { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ; liên kết dự án cho phiếu thu đã duyệt' },
+  { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ; liên kết dự án cho phiếu chi đã duyệt' },
   { key: 'finance.transfer.reverse', group: 'Tài chính · Chuyển tiền', label: 'Đảo phiếu chuyển tiền đã ghi sổ' },
   { key: 'shared.read', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu công ty' },
   { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu: thấy mọi thư mục và tài liệu Mật (trừ công văn mật trong thư mục hệ thống như Văn thư), dựng thư mục gốc, xem cấu hình kho; không gồm xoá, chia sẻ, tải xuống' },

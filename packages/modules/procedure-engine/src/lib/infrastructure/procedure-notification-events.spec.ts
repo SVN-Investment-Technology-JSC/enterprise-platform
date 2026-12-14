@@ -444,6 +444,52 @@ describe('procedureNotificationEvents', () => {
   });
 });
 
+describe('procedureStepActedEvents (xong phần của mình, bước còn chờ người khác)', () => {
+  const STEP = '50000000-0000-4000-8000-000000000003';
+  const ME = '50000000-0000-4000-8000-000000000007';
+  const OTHER = '50000000-0000-4000-8000-000000000008';
+  const two = (patch: Partial<ProcedureInstance> = {}) => {
+    const base = instance();
+    return instance({
+      steps: [
+        {
+          ...base.steps[0],
+          assignments: [
+            { id: 'a1', role: 'A', subjectType: 'user', subjectId: ME },
+            { id: 'a2', role: 'A', subjectType: 'user', subjectId: OTHER },
+          ],
+        },
+      ],
+      ...patch,
+    });
+  };
+  const approve = (id: string, actorId: string, action = 'approve') =>
+    ({ id, action, actorId, actorName: 'X', summary: '', createdAt: '2026-10-01T09:00:00.000Z', stepInstanceId: STEP }) as ProcedureInstance['activity'][number];
+  const acted = (before: ProcedureInstance, after: ProcedureInstance) =>
+    procedureNotificationEvents([before], [after]).filter((event) => event.type === 'procedure.step.acted');
+
+  it('một người duyệt phần mình, bước vẫn chờ người kia: báo để xoá thông báo của riêng người đó', () => {
+    const before = two();
+    const after = two({ activity: [approve('act-1', ME)] });
+    expect(acted(before, after)).toEqual([
+      {
+        type: 'procedure.step.acted',
+        aggregateType: 'procedure-instance',
+        aggregateId: before.id,
+        payload: { instanceId: before.id, userIds: [ME] },
+      },
+    ]);
+  });
+
+  it('sang lượt mới, trả lại, hồ sơ kết thúc hay không có thao tác mới: không phát (đã có luật đóng khác)', () => {
+    const before = two({ activity: [approve('act-1', ME)] });
+    expect(acted(before, two({ activity: [approve('act-1', ME)] }))).toEqual([]);
+    expect(acted(before, two({ status: 'completed', activity: [approve('act-2', OTHER), approve('act-1', ME)] }))).toEqual([]);
+    expect(acted(two(), two({ activity: [approve('act-1', ME, 'return')] }))).toEqual([]);
+    expect(acted(two(), two({ currentStepId: null as never, activity: [approve('act-1', ME)] }))).toEqual([]);
+  });
+});
+
 describe('procedureMentionEvents (thông báo "bạn được nhắc")', () => {
   const activity = (id: string, extra: Record<string, unknown> = {}) => ({
     id,

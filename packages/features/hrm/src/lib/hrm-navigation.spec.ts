@@ -104,7 +104,7 @@ describe('HRM navigation', () => {
   it('liên kết cũ của Cấu hình → Lương chuyển về Tiền lương, mở đúng mục', () => {
     expect(legacyPayrollSettingsPath(null)).toBe('/payroll?view=setup');
     expect(legacyPayrollSettingsPath('khong-ro')).toBe('/payroll?view=setup');
-    expect(legacyPayrollSettingsPath('profiles')).toBe('/payroll?view=salaries');
+    expect(legacyPayrollSettingsPath('profiles')).toBe('/employees?view=salaries');
     // Tab Ngạch bậc cũ không còn: về đầu trang Thiết lập.
     expect(legacyPayrollSettingsPath('grades')).toBe('/payroll?view=setup');
     expect(legacyPayrollSettingsPath('trip-allowance')).toBe('/payroll?view=setup&section=trip-allowance');

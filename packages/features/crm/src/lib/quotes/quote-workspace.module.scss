@@ -403,6 +403,13 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   color: var(--ep-danger, var(--ept-danger-600, #b91c1c));
 }
 
+.costWarning {
+  margin: 0;
+  color: var(--ept-warning-700, #b45309);
+  font-size: var(--fs-caption, 12px);
+  font-weight: 600;
+}
+
 .readOnlyNote {
   display: flex;
   align-items: center;

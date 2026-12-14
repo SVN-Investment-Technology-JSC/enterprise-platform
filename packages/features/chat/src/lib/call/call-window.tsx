@@ -9,6 +9,8 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Maximize,
+  Minimize,
   Minimize2,
   Maximize2,
   MonitorUp,
@@ -229,6 +231,25 @@ function AddPeopleDialog({ snapshot, controller, onClose }: { snapshot: CallSnap
   );
 }
 
+/**
+ * Toàn màn hình (Fullscreen API) cho cuộc họp/cuộc gọi: trình duyệt phủ kín màn hình; trong trợ lý máy tính, cửa sổ họp cũng phủ kín theo
+ * (app nghe sự kiện toàn màn hình của WebView2). Esc hoặc bấm lại để thoát. Trình duyệt không hỗ trợ thì không hiện nút.
+ */
+export function useFullscreen(): { supported: boolean; active: boolean; toggle: () => void } {
+  const supported = typeof document !== 'undefined' && document.fullscreenEnabled === true && typeof document.documentElement.requestFullscreen === 'function';
+  const [active, setActive] = useState(() => typeof document !== 'undefined' && Boolean(document.fullscreenElement));
+  useEffect(() => {
+    const sync = () => setActive(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const toggle = () => {
+    const done = document.fullscreenElement ? document.exitFullscreen?.() : document.documentElement.requestFullscreen?.();
+    void done?.catch(() => toast.error('Không bật được chế độ toàn màn hình.'));
+  };
+  return { supported, active, toggle };
+}
+
 /** Cửa sổ cuộc gọi toàn màn hình (thu nhỏ được thành thanh nhỏ để dùng tiếp trang). */
 /** `standalone`: chạy trong cửa sổ cuộc gọi riêng (không thu nhỏ; đóng cửa sổ là rời cuộc gọi, trình duyệt hỏi xác nhận). */
 export function CallWindow({ snapshot, controller, standalone = false }: { snapshot: CallSnapshot; controller: CallController; standalone?: boolean }) {
@@ -236,6 +257,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  const fullscreen = useFullscreen();
   const call = snapshot.call;
   const elapsed = useElapsed(call?.answeredAt);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
@@ -326,6 +348,11 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
         <button type="button" className={styles.ctl} aria-label={layout === 'grid' ? 'Chuyển sang chế độ diễn giả' : 'Chuyển sang chế độ lưới'} title={layout === 'grid' ? 'Chế độ diễn giả' : 'Chế độ lưới'} onClick={() => controller.setLayout(layout === 'grid' ? 'speaker' : 'grid')}>
           {layout === 'grid' ? <Presentation aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
         </button>
+        {fullscreen.supported ? (
+          <button type="button" className={`${styles.ctl} ${fullscreen.active ? styles.ctlOn : ''}`} aria-pressed={fullscreen.active} aria-label={fullscreen.active ? 'Thoát toàn màn hình' : 'Toàn màn hình'} title={fullscreen.active ? 'Thoát toàn màn hình (Esc)' : 'Toàn màn hình'} onClick={fullscreen.toggle}>
+            {fullscreen.active ? <Minimize aria-hidden="true" /> : <Maximize aria-hidden="true" />}
+          </button>
+        ) : null}
         {standalone ? null : (
           <button type="button" className={styles.ctl} aria-label="Thu nhỏ cuộc gọi" title="Thu nhỏ cuộc gọi để dùng tiếp trang" onClick={() => setMinimized(true)}>
             <Minimize2 aria-hidden="true" />

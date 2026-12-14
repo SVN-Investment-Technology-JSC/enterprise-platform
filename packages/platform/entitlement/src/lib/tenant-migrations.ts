@@ -717,6 +717,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0107-hrm-absent-day-confirmations',
       path: 'tenant/hrm/0107-hrm-absent-day-confirmations.sql',
     },
+    {
+      version: '0108-hrm-notification-pending-backfill',
+      path: 'tenant/hrm/0108-hrm-notification-pending-backfill.sql',
+    },
+    {
+      version: '0109-hrm-salary-decision-drop-grades',
+      path: 'tenant/hrm/0109-hrm-salary-decision-drop-grades.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },
@@ -795,6 +803,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0029-stocktake-location-sync', path: 'tenant/inventory/0029-stocktake-location-sync.sql' },
     { version: '0030-approval-policy-log', path: 'tenant/inventory/0030-approval-policy-log.sql' },
     { version: '0031-normalize-asset-status', path: 'tenant/inventory/0031-normalize-asset-status.sql' },
+    { version: '0032-stock-document-numbering', path: 'tenant/inventory/0032-stock-document-numbering.sql' },
+    { version: '0033-stock-document-events', path: 'tenant/inventory/0033-stock-document-events.sql' },
     // 0007-drop-legacy-assets CỐ Ý chưa có mặt: bảng cũ là đường lui duy nhất
     // của lượt gộp 0006, chỉ đăng ký sau khi bản gộp chạy ổn một chu kỳ vận hành.
   ],

@@ -1387,7 +1387,7 @@ export function EmployeeDetailDialog({
                     <div className="space-y-3">
                       <EmployeeSalaryRecord employeeId={employee.employeeId} employeeName={employee.fullName || 'Nhân viên'} />
                       <Link
-                        href={`/payroll?view=salaries&employee=${employee.employeeId}`}
+                        href={`/employees?view=salaries&employee=${employee.employeeId}`}
                         className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-[13px] font-semibold text-blue-700 hover:bg-slate-50"
                       >
                         {can('hrm.salary.manage') ? 'Đổi lương ở mục Tiền lương' : 'Mở trong mục Tiền lương'}

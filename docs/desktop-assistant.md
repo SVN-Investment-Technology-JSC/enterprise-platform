@@ -228,6 +228,24 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
   Vắng `read` = chưa đọc. App: mục mới về mà `read: true` thì ghi là đã đọc, KHÔNG tính vào chưa đọc, KHÔNG bắn toast.
 - Mục bù về qua `GET notices` (không qua socket) nên không bao giờ có `alert`.
 
+### 3c. Đồng bộ trạng thái đã đọc / đã gỡ (hai chiều)
+
+Trước đây app chỉ đọc cục bộ nên đọc trong trợ lý không tới server, còn mục đã đọc/đã gỡ trên web không cập nhật lại (mục cũ chỉ bù phần MỚI sau `after`).
+
+```
+POST B/api/realtime/v1/desktop/notices/read     { "ids": ["<id>", ...≤200] }  hoặc  { "category": "notification|chat|work_chat" }
+→ 200 { "updated": n }        // đặt read_at trong hộp trợ lý (không chạm chuông của web)
+
+POST B/api/realtime/v1/desktop/notices/state    { "ids": ["<id>", ...≤200] }
+→ 200 { "read": ["<id>"...], "removed": ["<id>"...] }
+```
+
+- `read`: server coi là đã đọc (đọc trong trợ lý hoặc đọc ở chuông của web). `removed`: không còn trong hộp (việc xong, chuông đã xoá, hoặc đã dọn
+  quá hạn). Công ty chưa chạy migration: trả rỗng, KHÔNG bao giờ bảo app gỡ.
+- App: đọc / mở / "đọc tất cả" / xử lý hồ sơ trong khung thì báo `notices/read` (mỗi mục báo một lần). Sau MỖI lần bù thông báo thành công (khởi động,
+  nối lại mạng) app hỏi `notices/state` theo lô 200 mã đang giữ: `read` thì đánh dấu đã đọc, `removed` thì gỡ khỏi kho, mục đã đọc ở máy mà server
+  chưa biết thì báo lên. Chỉ một chiều "chưa đọc → đã đọc" ở máy; lỗi mạng hoặc server cũ (404) chỉ ghi nhật ký, lần đồng bộ sau bù lại.
+
 ## 4. Cửa sổ danh sách (app)
 
 - **Tải dần khi cuộn** (dữ liệu nhiều vẫn mượt): mỗi tab chỉ vẽ một "cửa sổ" 30 mục mới nhất. Kéo gần cuối thì giao diện gửi `{cmd:"more",category}`;
@@ -1000,3 +1018,24 @@ Cửa sổ chat của trợ lý (WebView2) mở cả ngày nên sau mỗi lần 
 - **Mã bản dựng**: `apps/web/next.config.js` tạo `BUILD_ID` một lần lúc cấu hình (ưu tiên env `BUILD_ID`/`GITHUB_SHA`/`SOURCE_COMMIT`, không có thì thời gian + ngẫu nhiên), dùng cho `generateBuildId` và `env.NEXT_PUBLIC_BUILD_ID`. Giá trị được thay thẳng vào mã lúc build (JS trình duyệt và route handler cùng một mã; đã kiểm bằng `next build --webpack` standalone, chạy `node server.js` với `BUILD_ID` khác vẫn trả mã lúc build).
 - **`GET /api/web-build`** (`apps/web/src/app/api/web-build/route.ts`): công khai, `Cache-Control: no-store`, chỉ trả `{ "id": "..." }`. Không nằm trong matcher của `proxy.ts`; nginx cho qua `location /` về web.
 - **Phía trình duyệt** (`packages/features/chat`, `use-web-build-reload.ts` + `web-build-reload.ts`, gắn bằng `ReloadOnNewBuild` trong `DesktopChat` và `ChatLauncher`): hỏi mã mỗi ~10 phút và khi cửa sổ hiện/lấy lại focus (cách nhau tối thiểu 1 phút). Mã khác mã nhúng VÀ người dùng đang rảnh thì `location.reload()`. Bận = có ô soạn (`textarea`, kể cả trả lời/sửa tin) đang có chữ, ô soạn có tệp đang tải lên hoặc chờ gửi (`holdReload`), đang trong/đang đổ chuông cuộc gọi. Bận thì hoãn và thử lại mỗi phút (không hỏi lại máy chủ). Tối đa một lần tải lại do hook mỗi 30 phút mỗi tab (`sessionStorage`; không dùng được kho này thì không tải lại). Lỗi mạng/HTTP bỏ qua êm; không hiện chữ gì. App module riêng (không có `NEXT_PUBLIC_BUILD_ID`) tự tắt.
+
+### 5p. Chia khung trong một cửa sổ (`src/split.rs`)
+
+Thanh điều hướng bên trái là menu phân hệ, phần bên phải là vùng hiển thị. Không mở thêm cửa sổ:
+- **Kéo** icon một khu (trừ Thông báo) thả vào vùng hiển thị: thả mép trái / mép phải (30% mỗi bên) của một khung thì chia thêm khung ở phía đó,
+  thả giữa thì thay khung đó. Trang thanh điều hướng giữ con trỏ suốt lúc kéo và gửi `{cmd:'splitDrag', tab, phase:'start'|'move'|'end'|'cancel', x, y}`
+  (toạ độ màn hình vật lý); app ẩn tạm các trang từ xa, cho trang nội bộ phủ vùng hiển thị và vẽ vùng thả (`splitView.zones`, `splitView.drag`).
+- **Bấm** icon: mở vào khung đang chọn (khu đã có khung thì chỉ chọn khung đó). Chọn Thông báo thì tạm hiện cả vùng, quay lại một khung thì các khung hiện lại.
+- Mỗi khung có **dải tiêu đề riêng ngay trên khung đó** (cao 34px, do trang nội bộ vẽ theo `splitView.heads`; thanh tiêu đề cửa sổ giữ nguyên,
+  không biến thành dải tab) gồm tên khu và nút đóng `{cmd:'splitClose', index}`. Còn một khung thì hết chia.
+- **Không vỡ giao diện khi khung hẹp:** khung chat tối thiểu 360px (trang chat tự chuyển một cột), khung phân hệ tối thiểu 600px. Khung phân hệ
+  hẹp hơn 960px thì app thu nhỏ trang (zoom WebView2, không dưới 85%) để trang vẫn thấy đủ bề ngang thiết kế; trang phân hệ được chèn CSS giới
+  hạn hộp thoại / bảng chọn trong khung. Cửa sổ không đủ chỗ cho mọi khung thì tạm ẩn khung xa khung đang chọn nhất (dải tiêu đề báo "Ẩn N khung"),
+  nới cửa sổ thì hiện lại.
+- Nút **Bố cục**: một khung, hai khung bằng nhau, hai khung 1:2 / 2:1, ba khung (`{cmd:'splitPreset', preset}`); thiếu khung thì lấp bằng khu kế tiếp
+  theo thứ tự thanh điều hướng.
+- **Kéo thanh giữa** hai khung (dải 6px lộ nền cửa sổ, app bắt chuột ở cửa sổ cha) để đổi độ rộng; thả chuột thì lưu. Trang cũng có thể gửi
+  `{cmd:'splitWeights', weights:[...], commit}`.
+- Tối đa 3 khung. Chat nội bộ / chat công việc / Trợ lý AI dùng
+  chung một trang chat nên chỉ một khung chat. Bố cục lưu ở cài đặt (`split: {panes, weights}`), mở lại trợ lý hiện như cũ.
+

@@ -2,9 +2,9 @@
 import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { VnNumberInput } from '@enterprise-platform/shared-ui';
 import { salaryApi } from '../hrm-salary-api';
-import { SALARY_TYPE_LABELS, buildSalaryProfilePayload } from '../hrm-salary-format';
+import { buildSalaryProfilePayload } from '../hrm-salary-format';
 import { Button } from './button';
 import { DatePickerInput } from './date-picker-input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './dialog';
@@ -14,14 +14,8 @@ import { InfoNote } from './settings-kit';
 import { toast } from './toast';
 import { useCloseGuard } from './use-close-guard';
 
-const SALARY_TYPE_OPTIONS = [
-  { value: 'GROSS', label: SALARY_TYPE_LABELS.GROSS },
-  { value: 'NET', label: SALARY_TYPE_LABELS.NET },
-];
-
 export interface SalaryChangeDefaults {
   readonly baseSalary?: number | null;
-  readonly salaryType?: string;
 }
 
 /** Ngày mai theo giờ máy: thay đổi lương thường áp dụng từ một ngày sắp tới. */
@@ -50,7 +44,6 @@ export function SalaryChangeDialog({
 }) {
   const initial = {
     baseSalary: defaults?.baseSalary != null ? String(defaults.baseSalary) : '',
-    salaryType: defaults?.salaryType === 'NET' ? 'NET' : 'GROSS',
     effectiveFrom: tomorrow(),
     changeReason: '',
   };
@@ -87,13 +80,11 @@ export function SalaryChangeDialog({
       <DialogContent className="max-h-[90dvh] max-w-lg space-y-4 overflow-y-auto bg-white p-5 @container sm:p-6">
         <DialogHeader>
           <DialogTitle>Thay đổi lương</DialogTitle>
-          <DialogDescription>
-            {employeeName}. Mức cũ tự kết thúc vào ngày trước ngày áp dụng; tháng có thay đổi được tính theo từng khoảng.
-          </DialogDescription>
+          <DialogDescription>{employeeName}</DialogDescription>
         </DialogHeader>
 
         <InfoNote tone="blue">
-          Đổi lương ở đây độc lập với quyết định nhân sự. Nếu đổi lương kèm thăng chức hoặc điều chuyển, hãy tạo ở{' '}
+          Điều chỉnh tay, có lưu lịch sử. Đổi lương theo quyết định: tạo ở{' '}
           <Link href="/employees?view=decisions" className="font-semibold text-blue-700 underline">
             Quyết định nhân sự
           </Link>
@@ -123,16 +114,6 @@ export function SalaryChangeDialog({
           <div>
             <span className="mb-1 block font-semibold text-slate-700">Áp dụng từ ngày *</span>
             <DatePickerInput height={40} value={form.effectiveFrom} onChange={(v: string) => set('effectiveFrom', v)} />
-          </div>
-          <div>
-            <span className="mb-1 block font-semibold text-slate-700">Loại lương</span>
-            <SearchableSelect
-              height={40}
-              value={form.salaryType}
-              clearable={false}
-              options={SALARY_TYPE_OPTIONS}
-              onChange={(v) => set('salaryType', v || 'GROSS')}
-            />
           </div>
           <label className="block font-semibold text-slate-700 @sm:col-span-2">
             Lý do thay đổi *

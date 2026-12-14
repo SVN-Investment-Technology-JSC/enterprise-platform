@@ -30,6 +30,8 @@ import {
   type FinanceReport,
   type FinanceLedgerReport,
   type FinanceLedgerReportQuery,
+  type LinkFinanceVoucherProjectRequest,
+  type EditApprovedFinanceVoucherRequest,
   type FinanceReportQuery,
   type FinanceSettings,
   type FinanceVoucher,
@@ -119,6 +121,7 @@ import { financeDashboard, financeLedgerReport, financeReport } from '../infrast
 import { loadListColumns, saveListColumns } from '../infrastructure/user-preferences.store.js';
 import { fetchWorkspaceWorkItem, listWorkspaceProjects, listWorkspaceWorkItems, projectFinanceAccess } from '../infrastructure/workspace-api.js';
 import { resolveWorkspaceLinks } from '../infrastructure/workspace-links.js';
+import { editApprovedVoucher, linkProjectAfterApproval } from '../infrastructure/voucher-post-approval.store.js';
 import {
   DEFAULT_CANCEL_NOTE,
   PROCEDURE_BOUND_REASON,
@@ -470,6 +473,9 @@ export class FinanceApplication {
       canCreate: canCreate(actor, kind),
       canApprove: approver,
       canReverse: canReverse(actor, kind),
+      kind,
+      canLinkProject: canApprove(actor, kind) || canReverse(actor, kind) || can(actor, 'finance.manage'),
+      decidedBy: optStr(row.decided_by),
       canDelete: canDeleteVoucher(actor, kind),
       allowSelfApproval: settings.allowSelfApproval,
       approvalMode: summary.approvalMode,
@@ -644,6 +650,40 @@ export class FinanceApplication {
       const link = await startProcedureForLink(pool, actor.tenantId, linkId);
       if (link.instanceId) await reconcileLink(pool, actor.tenantId, linkId).catch(() => undefined);
     }
+    return this.voucher(actor, id);
+  }
+
+  /**
+   * Liên kết (đổi) dự án hạch toán nội bộ của phiếu thu, chi đã duyệt, không từ hồ sơ quy trình. Người có quyền Tài chính trên loại
+   * phiếu (duyệt, đảo hoặc quản trị Tài chính). Không đụng sổ cái; ghi lịch sử, không cần huỷ phiếu rồi lập lại.
+   */
+  async linkVoucherProject(actor: FinanceActor, id: string, input: LinkFinanceVoucherProjectRequest): Promise<FinanceVoucher> {
+    const projectId = typeof input?.projectId === 'string' ? input.projectId.trim() : '';
+    if (!projectId) throw invalid('Cần chọn dự án.');
+    const pool = await this.database.pool(actor.tenantId);
+    const kind = await this.kindOf(pool, actor.tenantId, id);
+    if (!kind) throw notFound('phiếu');
+    if (!(canApprove(actor, kind) || canReverse(actor, kind) || can(actor, 'finance.manage'))) throw forbidden('Bạn không có quyền liên kết dự án cho phiếu này.');
+    // Hỏi Workspace NGOÀI giao dịch (không giữ kết nối DB lúc chờ mạng).
+    const stored = await loadStoredLinks(pool, actor.tenantId, id);
+    const links = await resolveWorkspaceLinks(actor.tenantId, { allocation: { type: 'PROJECT', projectId, workItemId: null }, relatedProjectIds: [] }, stored);
+    await this.database.transaction(actor.tenantId, (db) => linkProjectAfterApproval(db, actor.tenantId, actor, id, links, input.revision, input.note));
+    return this.voucher(actor, id);
+  }
+
+  /** Sửa nội dung, diễn giải của phiếu đã duyệt: chỉ người đã duyệt phiếu (kiểm lại trong giao dịch). */
+  async editApprovedVoucher(actor: FinanceActor, id: string, input: EditApprovedFinanceVoucherRequest): Promise<FinanceVoucher> {
+    const pool = await this.database.pool(actor.tenantId);
+    const kind = await this.kindOf(pool, actor.tenantId, id);
+    if (!kind) throw notFound('phiếu');
+    await this.database.transaction(actor.tenantId, (db) =>
+      editApprovedVoucher(db, actor.tenantId, actor, id, {
+        ...(input?.content !== undefined ? { content: String(input.content) } : {}),
+        ...(Array.isArray(input?.lines) ? { lines: input.lines.map((line) => ({ id: String(line?.id ?? ''), description: String(line?.description ?? '') })) } : {}),
+        ...(input?.note !== undefined ? { note: String(input.note) } : {}),
+        ...(typeof input?.revision === 'number' ? { revision: input.revision } : {}),
+      }),
+    );
     return this.voucher(actor, id);
   }
 

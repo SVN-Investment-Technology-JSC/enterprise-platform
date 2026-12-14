@@ -33,8 +33,6 @@ import {
 } from '../domain/traceability-policy.js';
 import {
   assertEditable,
-  assertNotSelfApproval,
-  assertNotSelfReversal,
   assertReversible,
   assertTransition,
   isIssueType,
@@ -153,6 +151,7 @@ export class StockDocumentService {
       );
       return {
         kind: 'update',
+        actorId: actor.userId,
         patch: {
           warehouseCode,
           targetWarehouseCode,
@@ -190,10 +189,9 @@ export class StockDocumentService {
   async approve(actor: InventoryActor, key: string): Promise<StockDocument> {
     requireApprover(actor);
     await this.assertAssignedApprover(actor, key);
-    const allowSelfApproval = await this.allowSelfApproval(actor.tenantId);
+    // Người lập chứng từ được tự duyệt (Posotec, 2026-12-13): không còn chặn; nhật ký chứng từ ghi `selfApproved`.
     const result = await this.documents.change(actor.tenantId, key, (current) => {
       assertTransition(current, 'APPROVED');
-      assertNotSelfApproval(current, actor.userId, allowSelfApproval);
       return { kind: 'transition', to: 'APPROVED', actorId: actor.userId };
     });
     return result.document;
@@ -240,17 +238,16 @@ export class StockDocumentService {
   /**
    * Sửa sai chứng từ đã ghi sổ: chứng từ đảo tham chiếu gốc, ghi sổ ngay; gốc giữ
    * nguyên. Đảo là quyết định của người duyệt (ISS-BE-006, Q2 = a): cần quyền duyệt
-   * và quyền đảo chứng từ kho. Người đảo phải khác người lập chứng từ gốc, trừ khi cài đặt cho tự duyệt.
+   * và quyền đảo chứng từ kho. Người lập chứng từ gốc cũng được đảo.
    */
   async reverse(actor: InventoryActor, key: string): Promise<PostedStockDocument> {
     requireApprover(actor);
     if (actor.canReverseDocuments !== true) {
       throw new InventoryError('FORBIDDEN', 'Bạn không có quyền đảo chứng từ kho.', 403);
     }
-    const allowSelfApproval = await this.allowSelfApproval(actor.tenantId);
+    // Người lập cũng được tự đảo chứng từ của mình; nhật ký chứng từ ghi `selfApproved`.
     return this.documents.reverse(actor.tenantId, key, actor.userId, (original) => {
       assertReversible(original);
-      assertNotSelfReversal(original, actor.userId, allowSelfApproval);
     });
   }
 
@@ -578,6 +575,18 @@ export class StockDocumentService {
     return loadSupplierPolicy(this.inventory.settings, tenantId);
   }
 
+  /**
+   * Dòng chứng từ đã chuẩn hoá như khi lập chứng từ (số lượng, chiều, đơn giá, lô, serial) và đã áp luật nhà cung cấp
+   * của lô: cho luồng tạo chứng từ ngoài service này (nhập mua theo hồ sơ Quy trình) dùng cùng một luật.
+   */
+  async prepareLines(
+    tenantId: string,
+    docType: StockDocumentType,
+    lines: readonly StockDocumentLineInput[],
+  ): Promise<StockDocumentLineDraft[]> {
+    return this.withSupplierPolicy(tenantId, normalizeLines(docType, lines));
+  }
+
   private async withSupplierPolicy(
     tenantId: string,
     lines: StockDocumentLineDraft[],
@@ -622,14 +631,6 @@ export class StockDocumentService {
       ? normalizeInventorySetting('documents.approval', stored.value)
       : INVENTORY_SETTINGS_DEFAULTS['documents.approval'];
     return (docType) => approvalModeFor(value, docType) === 'NOT_APPLICABLE';
-  }
-
-  private async allowSelfApproval(tenantId: string): Promise<boolean> {
-    const stored = await this.inventory.settings.get(tenantId, 'documents.approval');
-    const value = stored
-      ? normalizeInventorySetting('documents.approval', stored.value)
-      : INVENTORY_SETTINGS_DEFAULTS['documents.approval'];
-    return value.allowSelfApproval;
   }
 }
 

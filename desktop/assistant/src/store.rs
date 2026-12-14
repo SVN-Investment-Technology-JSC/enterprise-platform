@@ -149,6 +149,16 @@ impl NoticeStore {
         self.items.iter().filter(|item| !item.read).count()
     }
 
+    /// Mã mọi mục đang giữ kèm trạng thái đã đọc cục bộ (để đối chiếu với server khi khởi động).
+    pub fn ids_with_read(&self) -> Vec<(String, bool)> {
+        self.items.iter().map(|item| (item.notice.id.clone(), item.read)).collect()
+    }
+
+    /// Mã các mục chưa đọc của một mục thông báo.
+    pub fn unread_ids(&self, category: Category) -> Vec<String> {
+        self.items.iter().filter(|item| item.notice.category == category && !item.read).map(|item| item.notice.id.clone()).collect()
+    }
+
     /// `true` nếu mục đang chưa đọc và vừa được đánh dấu.
     pub fn mark_read(&mut self, id: &str) -> bool {
         match self.items.iter_mut().find(|item| item.notice.id == id) {

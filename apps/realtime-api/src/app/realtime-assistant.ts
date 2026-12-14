@@ -510,6 +510,59 @@ export class PostgresAssistantInbox implements AssistantInbox {
     }
   }
 
+  /**
+   * Trợ lý báo người dùng đã đọc: đánh dấu `read_at` trong hộp (theo mã, hoặc cả một mục). Chỉ chạm hộp riêng của trợ lý, không
+   * chạm chuông của web. Trả số mục vừa đổi; công ty chưa chạy migration 0034/0035 thì 0.
+   */
+  async markRead(tenantId: string, userId: string, target: { ids?: readonly string[]; category?: AssistantCategory }): Promise<number> {
+    const ids = [...new Set(target.ids ?? [])].filter((id) => UUID.test(id)).slice(0, STATE_LIMIT);
+    if (ids.length === 0 && !target.category) return 0;
+    const pool = await this.pool(tenantId);
+    try {
+      const result = await pool.query(
+        `UPDATE core_schema.desktop_notices SET read_at = now()
+          WHERE user_id = $1::uuid AND read_at IS NULL
+            AND (id = ANY($2::uuid[]) OR ($3::text IS NOT NULL AND category = $3))`,
+        [userId, ids, target.category ?? null],
+      );
+      return result.rowCount ?? 0;
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === '42703' || code === '42P01') return 0;
+      throw error;
+    }
+  }
+
+  /**
+   * Máy hỏi trạng thái hiện tại của các mục đang giữ (tối đa 200 mã): `read` = server coi là đã đọc (đọc trong trợ lý hoặc trên chuông
+   * của web), `removed` = không còn trong hộp (việc đã xong và chuông đã xoá, hoặc đã dọn quá hạn) nên máy gỡ khỏi danh sách.
+   * Chưa có hộp (chưa chạy migration): trả rỗng, không bao giờ bảo máy gỡ.
+   */
+  async stateOf(tenantId: string, userId: string, ids: readonly string[]): Promise<{ read: string[]; removed: string[] }> {
+    const wanted = [...new Set(ids)].filter((id) => UUID.test(id)).slice(0, STATE_LIMIT);
+    if (wanted.length === 0) return { read: [], removed: [] };
+    const pool = await this.pool(tenantId);
+    return this.withReadFallback(tenantId, async () => {
+      try {
+        const readExpr = this.legacy.has(tenantId) ? 'false' : '(d.read_at IS NOT NULL OR n.read_at IS NOT NULL)';
+        const rows = await pool.query<{ id: string; read: boolean }>(
+          `SELECT d.id::text AS id, ${readExpr} AS read FROM ${this.from(tenantId)} WHERE d.user_id = $1::uuid AND d.id = ANY($2::uuid[])`,
+          [userId, wanted],
+        );
+        const present = new Set(rows.rows.map((row) => row.id.toLowerCase()));
+        return {
+          read: rows.rows.filter((row) => row.read).map((row) => row.id),
+          removed: wanted.filter((id) => !present.has(id.toLowerCase())),
+        };
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01' && !/notification_schema/.test((error as { message?: string }).message ?? '')) {
+          return { read: [], removed: [] };
+        }
+        throw error;
+      }
+    });
+  }
+
   private async sweep(pool: Pick<Pool, 'query'>, userId: string): Promise<void> {
     await pool.query(
       `DELETE FROM core_schema.desktop_notices
@@ -540,6 +593,9 @@ interface Row {
   occurred_at: Date | string;
   seq: string;
 }
+
+/** Số mã tối đa trong một lần báo đã đọc / hỏi trạng thái. */
+export const STATE_LIMIT = 200;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

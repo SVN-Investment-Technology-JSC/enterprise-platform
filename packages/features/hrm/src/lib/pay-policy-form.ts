@@ -16,7 +16,7 @@ import {
  * diễn giải trực tiếp khi gõ. Ô tiền lưu dạng chuỗi số (VnNumberInput), đổi sang số khi gửi.
  */
 
-export type ParamKind = 'money' | 'percent' | 'count' | 'decimal' | 'choice' | 'bool' | 'payItem' | 'brackets';
+export type ParamKind = 'money' | 'percent' | 'count' | 'decimal' | 'choice' | 'bool' | 'payItem' | 'brackets' | 'formula';
 
 export interface ParamField {
   readonly key: string;
@@ -92,6 +92,7 @@ export const PARAM_FIELDS: Readonly<Record<HrmPayPolicyMethod, readonly ParamFie
       ],
     },
   ],
+  FORMULA: [{ key: 'expression', label: 'Công thức', kind: 'formula' }],
   OT_PAY: [
     {
       key: 'hourly',
@@ -161,6 +162,8 @@ export function defaultParams(method: HrmPayPolicyMethod | ''): ParamDraft {
       return { required: false };
     case 'ATTENDANCE_PENALTY':
       return { amount: '', basis: 'LATE_EARLY_EXCESS_TIMES' };
+    case 'FORMULA':
+      return { expression: '' };
     case 'OT_PAY':
       return { hourly: 'FROM_SALARY', hourlyAmount: '' };
     case 'INSURANCE':
@@ -219,6 +222,7 @@ export function lineToPayload(draft: LineDraft): HrmPayPolicyLine {
     if (field.when && draft.params[field.when.key] !== field.when.value) continue;
     const value = draft.params[field.key];
     if (field.kind === 'choice' || field.kind === 'payItem') params[field.key] = value;
+    else if (field.kind === 'formula') params[field.key] = text(value).replace(/\s+/g, ' ').trim();
     else if (field.kind === 'bool') params[field.key] = value === true;
     else if (field.kind === 'brackets')
       params[field.key] = ((value as BracketDraft[] | undefined) ?? []).map((b, index, all) => ({
@@ -250,10 +254,14 @@ export function draftErrors(lines: readonly LineDraft[], items: readonly Pick<Hr
 }
 
 /** Diễn giải trực tiếp của dòng nháp (cùng câu chữ với máy chủ). */
-export function explainDraft(draft: LineDraft, items: readonly Pick<HrmPayItem, 'id' | 'name'>[]): string {
+export function explainDraft(draft: LineDraft, items: readonly (Pick<HrmPayItem, 'id' | 'name'> & Partial<Pick<HrmPayItem, 'code'>>)[]): string {
   if (!draft.method) return 'Chọn cách tính';
   const line = lineToPayload(draft);
-  return explainHrmPayPolicyLine(line, (id) => items.find((i) => i.id === id)?.name);
+  return explainHrmPayPolicyLine(
+    line,
+    (id) => items.find((i) => i.id === id)?.name,
+    (code) => items.find((i) => i.code === code)?.name,
+  );
 }
 
 /** Sắp phân công theo thứ tự ưu tiên (Nhân viên trước, Toàn công ty sau), rồi ngày bắt đầu mới nhất trước. */

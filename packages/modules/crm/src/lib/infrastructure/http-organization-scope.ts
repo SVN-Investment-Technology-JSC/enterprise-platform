@@ -134,6 +134,16 @@ export function parsePeople(payload: unknown): CrmPerson[] {
     if (!userId || people.has(userId)) continue;
     people.set(userId, { userId, displayName: text(member?.['displayName']) ?? text(member?.['email']) ?? userId });
   }
+  // Người đang làm nhưng chưa xếp vào sơ đồ tổ chức (tenant chưa dựng sơ đồ, tài khoản quản trị): vẫn hiện tên và
+  // chọn được, thay vì "Người dùng khác". Tenant Core bản cũ không có trường này.
+  const others = Array.isArray(root?.['otherMembers']) ? (root['otherMembers'] as unknown[]) : [];
+  for (const entry of others) {
+    const member = asRecord(entry);
+    const userId = text(member?.['userId']);
+    if (!userId || people.has(userId)) continue;
+    const displayName = text(member?.['displayName']) ?? text(member?.['email']);
+    if (displayName) people.set(userId, { userId, displayName });
+  }
   return [...people.values()].sort((left, right) => left.displayName.localeCompare(right.displayName, 'vi'));
 }
 

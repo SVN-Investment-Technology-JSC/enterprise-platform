@@ -161,6 +161,8 @@ pub enum Command {
     ConfirmSwitch(bool),
     Missed(Vec<Notice>),
     CatchUpDone { ok: bool },
+    /// Trạng thái server của các mục máy đang giữ (nội bộ, sau lần bù thông báo): đánh dấu đã đọc và gỡ mục server không còn.
+    ServerState { read: Vec<String>, removed: Vec<String> },
     /// Cuộn gần cuối danh sách của một mục: nới cửa sổ thêm `PAGE` mục, và lấy trang cũ hơn từ server nếu máy hết mục.
     More(Category),
     /// Ô tìm/bộ lọc của danh sách một mục (mục 4b): tìm cục bộ trong kho của máy; điều kiện rỗng = bỏ lọc.
@@ -194,6 +196,8 @@ pub enum Command {
     SetBubbleAlwaysOnTop(bool),
     /// Lưu bề rộng thanh điều hướng trái (logic, đã kẹp khoảng) khi người dùng thả chuột.
     SetRailWidth(f64),
+    /// Lưu bố cục chia khung (đã làm sạch).
+    SetSplit(crate::split::Split),
     /// Lưu cỡ biểu tượng và cỡ chữ của thanh điều hướng (mức đã kẹp).
     SetRailLook { icon: u8, font: u8 },
     /// Cài đặt "Phím tắt cắt màn hình": tổ hợp mới (đã kiểm bằng `shot::Hotkey::parse`; vắng = giữ phím cũ) và bật/tắt.
@@ -1182,6 +1186,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let mut open_meeting: Option<String> = None;
     let mut autostart: Option<bool> = None;
     let mut revoke = false;
+    // Báo server các mục vừa đọc (ids) hoặc cả một mục (category) để lần mở sau và máy khác thấy đã đọc.
+    let mut read_sync: Option<(Vec<String>, Option<Category>)> = None;
     {
         let mut state = inner.lock();
         match command {
@@ -1196,13 +1202,27 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                         NoticeRoute::Browser => open = link_url(&inner.cfg.base_url, &item.notice.link),
                     }
                 }
-                state.store.mark_read(&id);
+                if state.store.mark_read(&id) {
+                    read_sync = Some((vec![id], None));
+                }
             }
             Command::MarkRead(id) => {
-                state.store.mark_read(&id);
+                if state.store.mark_read(&id) {
+                    read_sync = Some((vec![id], None));
+                }
             }
             Command::MarkAll(category) => {
-                state.store.mark_all_read(category);
+                if state.store.mark_all_read(category) > 0 {
+                    read_sync = Some((Vec::new(), Some(category)));
+                }
+            }
+            Command::ServerState { read, removed } => {
+                for id in &read {
+                    state.store.mark_read(id);
+                }
+                if !removed.is_empty() {
+                    state.store.remove(&removed);
+                }
             }
             Command::SetAlert(category, enabled) => state.settings.set_alert(category, enabled),
             Command::PauseSecs(secs) => state.settings.pause_for(now, secs.min(14 * 86_400)),
@@ -1402,8 +1422,14 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                         })
                         .map(|item| item.notice.id.clone())
                         .collect();
+                    let mut changed = Vec::new();
                     for id in ids {
-                        state.store.mark_read(&id);
+                        if state.store.mark_read(&id) {
+                            changed.push(id);
+                        }
+                    }
+                    if !changed.is_empty() {
+                        read_sync = Some((changed, None));
                     }
                     log::info(&format!("đã xử lý hồ sơ trong khung ({})", action.unwrap_or_default()));
                 }
@@ -1478,6 +1504,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             }
             Command::SetBubbleAlwaysOnTop(enabled) => state.settings.bubble_always_on_top = enabled,
             Command::SetRailWidth(width) => state.settings.rail_width = Some(crate::panel::clamp_rail(Some(width))),
+            Command::SetSplit(mut split) => {
+                split.sanitize(|_| true);
+                state.settings.split = split;
+            }
             Command::SetScreenshotHotkey { combo, enabled } => {
                 if let Err(error) = state.settings.set_screenshot_hotkey(combo.as_deref(), enabled) {
                     crate::log::warn(&format!("bỏ phím tắt cắt màn hình không hợp lệ: {}", error.message()));
@@ -1502,6 +1532,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     }
     if revoke {
         inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+    }
+    if let Some((ids, category)) = read_sync {
+        spawn_mark_read(inner.clone(), ids, category);
     }
     if let Some(enabled) = autostart {
         inner.deps.platform.set_autostart(enabled);
@@ -1638,7 +1671,68 @@ fn spawn_catch_up(inner: Arc<Inner>, mut after: Option<String>) {
             }
         }
         inner.send(Command::CatchUpDone { ok });
+        if ok {
+            sync_state(&inner, &token).await;
+        }
     });
+}
+
+/// Báo server các mục vừa đọc trong trợ lý. Lỗi (mất mạng, server cũ chưa có đường này) chỉ ghi nhật ký: lần đồng bộ sau
+/// `sync_state` sẽ báo bù những mục đã đọc cục bộ mà server chưa biết.
+fn spawn_mark_read(inner: Arc<Inner>, ids: Vec<String>, category: Option<Category>) {
+    tokio::spawn(async move {
+        let Some(token) = inner.deps.tokens.load() else { return };
+        let batches: Vec<Vec<String>> = if category.is_some() { vec![Vec::new()] } else { ids.chunks(api::STATE_BATCH).map(<[String]>::to_vec).collect() };
+        for batch in batches {
+            let api = inner.api.clone();
+            let page_token = token.clone();
+            match tokio::task::spawn_blocking(move || api.mark_read(&page_token, &batch, category)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(ApiError::Unauthorized)) => {
+                    inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+                    return;
+                }
+                Ok(Err(error)) => {
+                    log::warn(&format!("không báo được trạng thái đã đọc: {error}"));
+                    return;
+                }
+                Err(_) => return,
+            }
+        }
+    });
+}
+
+/// Đồng bộ trạng thái đã đọc/đã gỡ với server sau mỗi lần bù thông báo (khởi động, nối lại mạng): hỏi từng lô 200 mục đang giữ;
+/// mục server báo đã đọc (đọc trên web) thì đánh dấu đã đọc, mục server không còn thì gỡ; mục đã đọc cục bộ mà server chưa biết thì báo lên.
+async fn sync_state(inner: &Arc<Inner>, token: &str) {
+    let local: Vec<(String, bool)> = inner.lock().store.ids_with_read();
+    for chunk in local.chunks(api::STATE_BATCH) {
+        let ids: Vec<String> = chunk.iter().map(|(id, _)| id.clone()).collect();
+        let api = inner.api.clone();
+        let page_token = token.to_owned();
+        let state = match tokio::task::spawn_blocking(move || api.notices_state(&page_token, &ids)).await {
+            Ok(Ok(state)) => state,
+            Ok(Err(ApiError::Unauthorized)) => {
+                inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+                return;
+            }
+            Ok(Err(error)) => {
+                log::warn(&format!("không đồng bộ được trạng thái đã đọc: {error}"));
+                return;
+            }
+            Err(_) => return,
+        };
+        // Đã đọc ở máy nhưng server chưa biết (lần trước mất mạng): báo lên.
+        let behind: Vec<String> = chunk.iter().filter(|(id, read)| *read && !state.read.contains(id) && !state.removed.contains(id)).map(|(id, _)| id.clone()).collect();
+        if !behind.is_empty() {
+            let api = inner.api.clone();
+            let page_token = token.to_owned();
+            let _ = tokio::task::spawn_blocking(move || api.mark_read(&page_token, &behind, None)).await;
+        }
+        if !state.read.is_empty() || !state.removed.is_empty() {
+            inner.send(Command::ServerState { read: state.read, removed: state.removed });
+        }
+    }
 }
 
 /// Lấy một trang mục cũ hơn từ server rồi gửi kết quả về bộ điều phối (kể cả khi lỗi, để gỡ cờ "đang tải").

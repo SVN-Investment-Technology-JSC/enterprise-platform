@@ -300,7 +300,7 @@ describe('StockDocumentService', () => {
     expect(store.posts).toBe(1);
   });
 
-  it('người lập không tự duyệt; bật allowSelfApproval thì được (TC-INV-04)', async () => {
+  it('người lập được tự duyệt, không cần bật cài đặt (Posotec, 2026-12-13)', async () => {
     const self = actor('manager', { canApproveDocuments: true });
     const draft = await service.create(self, {
       docType: 'ISSUE_OTHER',
@@ -308,11 +308,7 @@ describe('StockDocumentService', () => {
       lines: [{ materialCode: 'VT', quantity: 1 }],
     });
     await service.submit(self, draft.id);
-    const error = await rejection(service.approve(self, draft.id));
-    expect([error.statusCode, error.message]).toEqual([403, 'Không được tự duyệt chứng từ do mình lập.']);
-
-    const permissive = new StockDocumentService(store, settingsStore(true));
-    const approved = await permissive.approve(self, draft.id);
+    const approved = await service.approve(self, draft.id);
     expect(approved.status).toBe('APPROVED');
   });
 
@@ -342,11 +338,10 @@ describe('StockDocumentService', () => {
   });
 
   it('chứng từ đã ghi sổ: sửa trả 409, huỷ trả 409, chỉ đảo được (TC-INV-22, TC-INV-23)', async () => {
+    // Loại không phải duyệt để ghi sổ thẳng (nhập mua có nguồn nay cũng phải duyệt, xem ISS-BE-006).
     const draft = await service.create(clerk, {
-      docType: 'RECEIPT_PURCHASE',
+      docType: 'RECEIPT_SALES_RETURN',
       warehouseCode: 'KHO',
-      sourceType: 'purchase_order',
-      sourceId: '8d0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e11',
       lines: [{ materialCode: 'VT', quantity: 2 }],
     });
     await service.post(clerk, draft.id);
@@ -360,8 +355,12 @@ describe('StockDocumentService', () => {
     expect(store.documents.get(draft.id)?.status).toBe('POSTED');
   });
 
-  it('nhập mua, xuất dự án không nguồn không ghi sổ thẳng từ Nháp; có nguồn thì được (ISS-BE-006)', async () => {
+  it('nhập mua, xuất dự án không ghi sổ thẳng từ Nháp, kể cả khi gửi mã chứng từ nguồn (ISS-BE-006)', async () => {
+    const source = { sourceType: 'purchase_order', sourceId: '8d0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e11' };
     for (const docType of ['RECEIPT_PURCHASE', 'ISSUE_PROJECT'] as const) {
+      const sourced = await service.create(clerk, { docType, warehouseCode: 'KHO', ...source, lines: [{ materialCode: 'VT', quantity: 1 }] });
+      expect((await rejection(service.post(clerk, sourced.id))).statusCode).toBe(409);
+      expect(store.documents.get(sourced.id)?.status).toBe('DRAFT');
       const draft = await service.create(clerk, { docType, warehouseCode: 'KHO', lines: [{ materialCode: 'VT', quantity: 1 }] });
       const error = await rejection(service.post(clerk, draft.id));
       expect([error.statusCode, error.message]).toEqual([409, 'Chứng từ này cần được duyệt trước khi ghi sổ.']);
@@ -373,9 +372,8 @@ describe('StockDocumentService', () => {
     expect(store.posts).toBe(2);
   });
 
-  it('đảo chứng từ cần quyền duyệt và khác người lập gốc, trừ khi cho tự duyệt (ISS-BE-006)', async () => {
-    const source = { sourceType: 'purchase_order', sourceId: '8d0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e11' };
-    const byClerk = await service.create(clerk, { docType: 'RECEIPT_PURCHASE', warehouseCode: 'KHO', ...source, lines: [{ materialCode: 'VT', quantity: 1 }] });
+  it('đảo chứng từ cần quyền duyệt và quyền đảo; người lập gốc cũng đảo được (ISS-BE-006)', async () => {
+    const byClerk = await service.create(clerk, { docType: 'RECEIPT_SALES_RETURN', warehouseCode: 'KHO', lines: [{ materialCode: 'VT', quantity: 1 }] });
     await service.post(clerk, byClerk.id);
     const denied = await rejection(service.reverse(clerk, byClerk.id));
     expect([denied.statusCode, denied.message]).toEqual([403, 'Bạn không có quyền duyệt chứng từ kho.']);
@@ -386,18 +384,10 @@ describe('StockDocumentService', () => {
       message: 'Bạn không có quyền đảo chứng từ kho.',
     });
 
-    const byManager = await service.create(manager, { docType: 'RECEIPT_PURCHASE', warehouseCode: 'KHO', ...source, lines: [{ materialCode: 'VT', quantity: 1 }] });
+    const byManager = await service.create(manager, { docType: 'RECEIPT_SALES_RETURN', warehouseCode: 'KHO', lines: [{ materialCode: 'VT', quantity: 1 }] });
     await service.post(manager, byManager.id);
-    const self = await rejection(service.reverse(manager, byManager.id));
-    expect([self.statusCode, self.code, self.message]).toEqual([
-      403,
-      'STOCK_DOCUMENT_SELF_REVERSAL',
-      'Bạn không được đảo chứng từ do chính mình lập.',
-    ]);
-    expect(store.documents.has(`${byManager.id}-r`)).toBe(false);
-
-    const permissive = new StockDocumentService(store, settingsStore(true));
-    expect((await permissive.reverse(manager, byManager.id)).document.reversesDocumentId).toBe(byManager.id);
+    // Người lập chứng từ gốc cũng đảo được (có quyền đảo); người khác cũng đảo được.
+    expect((await service.reverse(manager, byManager.id)).document.reversesDocumentId).toBe(byManager.id);
     expect((await service.reverse(manager, byClerk.id)).document.reversesDocumentId).toBe(byClerk.id);
   });
 

@@ -57,12 +57,12 @@ describe('Nút chứng từ theo trạng thái và quyền (mục 5.6)', () => {
     expect(availableDocumentActions({ docType: 'ISSUE_SALES', status: 'DRAFT' }, approver)).toEqual([]);
   });
 
-  it('Nháp nhập mua, xuất dự án: không nguồn thì Gửi duyệt, có nguồn thì Ghi sổ (ISS-BE-006)', () => {
+  it('Nháp nhập mua, xuất dự án: luôn Gửi duyệt, kể cả khi có chứng từ nguồn (ISS-BE-006)', () => {
     for (const docType of ['RECEIPT_PURCHASE', 'ISSUE_PROJECT'] as const) {
       expect(availableDocumentActions({ docType, status: 'DRAFT' }, writer)).toEqual(['edit', 'submit', 'cancel']);
       expect(availableDocumentActions({ docType, status: 'DRAFT', sourceId: 'src' }, writer)).toEqual([
         'edit',
-        'post',
+        'submit',
         'cancel',
       ]);
     }

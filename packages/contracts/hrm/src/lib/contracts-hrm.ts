@@ -93,72 +93,6 @@ export interface CreatePolicyVersionRequest {
 }
 
 // ----------------------------------------------------------------------------
-// 3. Foundation: Salary Grades & Steps
-// ----------------------------------------------------------------------------
-
-export interface HrmSalaryGrade {
-  readonly id: string;
-  readonly tenantId: string;
-  readonly code: string;
-  readonly name: string;
-  readonly description?: string | null;
-  readonly status: 'ACTIVE' | 'INACTIVE';
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
-
-export interface HrmSalaryGradeStep {
-  readonly status: 'ACTIVE' | 'INACTIVE';
-  readonly id: string;
-  readonly tenantId: string;
-  readonly salaryGradeId: string;
-  readonly stepNo: number;
-  readonly minSalary: number;
-  readonly midSalary: number;
-  readonly maxSalary: number;
-  readonly baseSalary: number;
-  readonly effectiveFrom: string;
-  readonly effectiveTo?: string | null;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
-
-export interface CreateSalaryGradeRequest {
-  readonly code: string;
-  readonly name: string;
-  readonly description?: string;
-  readonly status?: 'ACTIVE' | 'INACTIVE';
-}
-
-export interface UpdateSalaryGradeRequest {
-  readonly expectedUpdatedAt?: string;
-  readonly name?: string;
-  readonly description?: string;
-  readonly status?: 'ACTIVE' | 'INACTIVE';
-}
-
-export interface CreateSalaryGradeStepRequest {
-  readonly stepNo: number;
-  readonly minSalary: number;
-  readonly midSalary: number;
-  readonly maxSalary: number;
-  readonly baseSalary: number;
-  readonly effectiveFrom: string;
-  readonly effectiveTo?: string | null;
-}
-
-export interface UpdateSalaryGradeStepRequest {
-  readonly status?: 'ACTIVE' | 'INACTIVE';
-  readonly expectedUpdatedAt?: string;
-  readonly minSalary?: number;
-  readonly midSalary?: number;
-  readonly maxSalary?: number;
-  readonly baseSalary?: number;
-  readonly effectiveFrom?: string;
-  readonly effectiveTo?: string | null;
-}
-
-// ----------------------------------------------------------------------------
 // 4. Profiles: Employee Profile & Position Profile
 // ----------------------------------------------------------------------------
 
@@ -295,7 +229,6 @@ export interface HrmEmployeeProfile {
   readonly team?: string | null;
   readonly location?: string | null;
   readonly positionCode?: string | null;
-  readonly salaryGrade?: string | null;
   readonly appointmentDecisionNo?: string | null;
   readonly directManagerName?: string | null;
   readonly directManagerTitle?: string | null;
@@ -556,11 +489,6 @@ export interface HrmJobDescriptionItem {
     readonly id: string;
     readonly name: string;
   } | null;
-  readonly salaryGrade?: {
-    readonly id: string;
-    readonly code: string;
-    readonly name: string;
-  } | null;
   readonly defaultPolicyId?: string | null;
   readonly jdStatus: 'CONFIGURED' | 'NOT_CONFIGURED';
   readonly jobPurpose?: string | null;
@@ -575,7 +503,6 @@ export interface HrmPositionProfile {
   readonly authorities?: readonly string[];
   readonly positionId: string;
   readonly tenantId: string;
-  readonly salaryGradeId?: string | null;
   readonly defaultPolicyId?: string | null;
   readonly description?: string | null;
   readonly responsibilities: readonly (string | HrmResponsibilityItem)[];
@@ -586,7 +513,6 @@ export interface HrmPositionProfile {
 }
 
 export interface CreatePositionProfileRequest {
-  readonly salaryGradeId?: string | null;
   readonly defaultPolicyId?: string | null;
   readonly description?: string | null;
   readonly responsibilities?: readonly (string | HrmResponsibilityItem)[];
@@ -597,7 +523,6 @@ export interface CreatePositionProfileRequest {
 
 export interface UpdatePositionProfileRequest {
   readonly expectedUpdatedAt?: string;
-  readonly salaryGradeId?: string | null;
   readonly defaultPolicyId?: string | null;
   readonly description?: string | null;
   readonly responsibilities?: readonly (string | HrmResponsibilityItem)[];
@@ -2024,9 +1949,8 @@ export interface HrmEmployeeSalaryProfile {
   readonly id: string;
   readonly tenantId: string;
   readonly employeeId: string;
-  readonly salaryGradeId?: string | null;
-  readonly salaryStepId?: string | null;
-  readonly salaryType: HrmSalaryType;
+  /** Không còn phân biệt Gross/Net khi nhập; chỉ còn ở dữ liệu cũ. */
+  readonly salaryType?: HrmSalaryType;
   readonly baseSalary: number;
   readonly currency: string;
   readonly changeReason?: string | null;
@@ -2042,12 +1966,13 @@ export interface HrmEmployeeSalaryProfile {
   readonly cancelReason?: string | null;
   /** Hồ sơ sinh ra từ quyết định nhân sự (nếu có). */
   readonly sourceDecisionId?: string | null;
+  /** Số quyết định nguồn (để hiện trong lịch sử lương). */
+  readonly sourceDecisionNo?: string | null;
+  /** Tên người nhập thay đổi lương. */
+  readonly createdByName?: string | null;
 }
 
 export interface CreateEmployeeSalaryProfileRequest {
-  readonly salaryGradeId?: string | null;
-  readonly salaryStepId?: string | null;
-  readonly salaryType?: HrmSalaryType;
   readonly baseSalary: number;
   readonly currency?: string;
   readonly changeReason?: string;
@@ -2597,7 +2522,9 @@ export type HrmPersonnelDecisionType =
   /** Bãi nhiệm: chấm dứt một chức danh kiêm nhiệm; chỉ ghi nhận lịch sử. */
   | 'REVOKE'
   /** Chỉ còn trong dữ liệu cũ; không tạo mới được nữa. */
-  | 'CHANGE_MANAGER';
+  | 'CHANGE_MANAGER'
+  /** Điều chỉnh lương: chỉ đổi mức lương, không đổi chức danh. */
+  | 'SALARY_ADJUST';
 
 export type HrmPersonnelDecisionStatus =
   | 'DRAFT'
@@ -2638,8 +2565,6 @@ export interface HrmPersonnelDecision {
   readonly fromUnitName?: string | null;
   readonly fromManagerEmployeeId?: string | null;
   readonly fromManagerName?: string | null;
-  readonly fromSalaryGradeId?: string | null;
-  readonly fromSalaryStepId?: string | null;
   readonly fromBaseSalary?: number | null;
   readonly toPositionNodeId?: string | null;
   readonly toPositionName?: string | null;
@@ -2651,9 +2576,6 @@ export interface HrmPersonnelDecision {
   readonly subordinateTargetEmployeeId?: string | null;
   readonly subordinateTargetName?: string | null;
   readonly salaryChanged: boolean;
-  readonly toSalaryGradeId?: string | null;
-  readonly toSalaryStepId?: string | null;
-  readonly toSalaryType?: 'GROSS' | 'NET' | null;
   readonly toBaseSalary?: number | null;
   readonly attachmentId?: string | null;
   readonly createdBy?: string | null;
@@ -2682,9 +2604,6 @@ export interface CreateHrmPersonnelDecisionPayload {
   readonly replacesDecisionId?: string | null;
   /** Bật khi quyết định thay đổi lương; các trường `toSalary*` khi đó là bắt buộc. */
   readonly salaryChanged?: boolean;
-  readonly toSalaryGradeId?: string | null;
-  readonly toSalaryStepId?: string | null;
-  readonly toSalaryType?: 'GROSS' | 'NET' | null;
   readonly toBaseSalary?: number | null;
   readonly attachmentId?: string | null;
   /** Ngày ban hành (ký); bỏ trống được. Số quyết định cấp theo năm của ngày này, không có thì theo ngày hiệu lực. */
@@ -2737,9 +2656,6 @@ export interface HrmAppointmentContext {
     readonly employeeCode?: string | null;
   } | null;
   readonly salary?: {
-    readonly salaryGradeId?: string | null;
-    readonly salaryStepId?: string | null;
-    readonly salaryType: 'GROSS' | 'NET';
     readonly baseSalary: number;
   } | null;
   /** Nhân viên đã liên kết tài khoản — điều kiện để bổ nhiệm vào chức danh ở Core. */

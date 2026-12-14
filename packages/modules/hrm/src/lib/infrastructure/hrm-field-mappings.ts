@@ -107,8 +107,6 @@ export const HRM_FIELD_CATALOG: readonly HrmFieldDefinition[] = [
   { key: 'employee.position_id', label: 'Chức danh (id)', group: 'employee', valueType: 'text' },
   { key: 'employee.position_code', label: 'Chức danh (mã)', group: 'employee', valueType: 'text' },
   { key: 'employee.position_name', label: 'Chức danh (tên)', group: 'employee', valueType: 'text' },
-  { key: 'employee.level_code', label: 'Cấp bậc (mã ngạch lương)', group: 'employee', valueType: 'text' },
-  { key: 'employee.level', label: 'Cấp bậc (tên ngạch lương)', group: 'employee', valueType: 'text' },
   { key: 'employee.contract_type', label: 'Loại hợp đồng', group: 'employee', valueType: 'text' },
   { key: 'employee.manager_id', label: 'Người quản lý (id nhân viên)', group: 'employee', valueType: 'text' },
   { key: 'employee.manager_name', label: 'Người quản lý (tên)', group: 'employee', valueType: 'text' },
@@ -736,7 +734,6 @@ export async function resolveFieldValues(
         [source.tenantId, source.employeeId],
       )
     ).rows[0]?.user_id as string | undefined;
-    let positionId: string | undefined;
     if (
       user &&
       [...needed].some((k) =>
@@ -747,7 +744,6 @@ export async function resolveFieldValues(
         source.tenantId,
         user,
       );
-      positionId = org.positionId;
       Object.assign(values, {
         'employee.department_id': org.departmentId,
         'employee.department_code': org.departmentCode,
@@ -758,21 +754,6 @@ export async function resolveFieldValues(
         'employee.manager_id': org.managerEmployeeId,
         'employee.manager_name': org.managerName,
       });
-    }
-    if (
-      (needed.has('employee.level') || needed.has('employee.level_code')) &&
-      positionId
-    ) {
-      const grade = (
-        await db.query(
-          `SELECT g.name,g.code FROM hrm_schema.position_profiles p
-             JOIN hrm_schema.salary_grades g ON g.id=p.salary_grade_id
-            WHERE p.tenant_id=$1 AND p.position_id=$2`,
-          [source.tenantId, positionId],
-        )
-      ).rows[0];
-      values['employee.level'] = grade?.name;
-      values['employee.level_code'] = grade?.code;
     }
     if (needed.has('employee.contract_type')) {
       values['employee.contract_type'] = (

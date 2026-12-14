@@ -1,4 +1,4 @@
-import type { CreateProcedureDefinitionRequest } from '@enterprise-platform/contracts-procedure-engine';
+import { procedureApprovalsComplete, type CreateProcedureDefinitionRequest } from '@enterprise-platform/contracts-procedure-engine';
 import type { ProcedureActor } from '../domain/procedure-authorization.js';
 import { InMemoryProcedureStore } from '../infrastructure/in-memory-procedure-store.js';
 import { ProcedureInventoryEvents } from './inventory-issue-events.js';
@@ -80,7 +80,7 @@ async function setup() {
       { code: find(gone.id)?.code ?? '', kind: 'issue', createdAt: '2026-11-21T03:00:00.000Z', lines: [] },
     ];
   });
-  return { application, store, parent, child, gone };
+  return { application, store, parent, child, purchase, gone };
 }
 
 describe('Đơn vật tư xuất kho cho Kho (thủ kho xử lý toàn bộ yêu cầu)', () => {
@@ -102,6 +102,38 @@ describe('Đơn vật tư xuất kho cho Kho (thủ kho xử lý toàn bộ yêu
       assetCode: 'TBA-01',
     });
     expect(items[0].instanceId).toBeUndefined();
+  });
+});
+
+describe('Đơn mua cho Kho nhập mua theo hồ sơ (?kind=purchase)', () => {
+  it('chỉ liệt kê đơn mua, kèm cờ đã đủ người duyệt; đơn xuất vẫn như cũ', async () => {
+    const { application, store, parent, purchase } = await setup();
+    const items = await application.listPurchaseMaterialOrdersForService(TENANT);
+    expect(items.map((item) => item.orderCode)).toEqual([purchase.code]);
+    expect(items[0]).toMatchObject({
+      orderCode: purchase.code,
+      instanceId: purchase.id,
+      instanceStatus: 'running',
+      parentInstanceId: parent.id,
+      approvalsComplete: false,
+    });
+    await store.transaction(TENANT, (state) => {
+      const instance = state.instances.find((item) => item.id === purchase.id);
+      if (instance) instance.status = 'completed';
+    });
+    expect((await application.listPurchaseMaterialOrdersForService(TENANT))[0].approvalsComplete).toBe(true);
+    expect((await application.listIssueMaterialOrdersForService(TENANT)).map((item) => item.orderCode)).not.toContain(purchase.code);
+  });
+
+  it('đã qua phê duyệt: hoàn thành, hoặc đang chạy mà đủ người duyệt bắt buộc', () => {
+    expect(procedureApprovalsComplete('completed', undefined)).toBe(true);
+    expect(procedureApprovalsComplete('running', { approvedCount: 2, requiredCount: 2 })).toBe(true);
+    expect(procedureApprovalsComplete('running', { approvedCount: 1, requiredCount: 2 })).toBe(false);
+    // Không có bước duyệt nào thì chưa coi là đã duyệt khi hồ sơ còn chạy.
+    expect(procedureApprovalsComplete('running', { approvedCount: 0, requiredCount: 0 })).toBe(false);
+    for (const status of ['cancelled', 'rejected', 'reversed']) {
+      expect(procedureApprovalsComplete(status, { approvedCount: 2, requiredCount: 2 })).toBe(false);
+    }
   });
 });
 

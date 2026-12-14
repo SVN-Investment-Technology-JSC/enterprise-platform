@@ -18,6 +18,8 @@ export {
   BatchRequisitionModal,
   parseSerialText,
 } from './lib/components/batch-requisition-modal';
+export { PurchaseReceiveModal } from './lib/components/purchase-receive-modal';
+export { PurchaseReceiptsPanel } from './lib/components/purchase-receipts-panel';
 export { AssetDetail, assetLocationChain } from './lib/components/asset-detail';
 export { BulkReturnToStockDialog } from './lib/components/bulk-return-dialog';
 export { FormError, useFormSubmit } from './lib/components/form-error';

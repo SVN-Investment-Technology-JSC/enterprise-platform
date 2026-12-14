@@ -49,12 +49,14 @@ import {
 import { PostgresStorageLocationStore } from './infrastructure/postgres-storage-location.store.js';
 import { StorageLocationController } from './presentation/storage-location.controller.js';
 import { RequisitionFulfilmentService } from './application/requisition-fulfilment.service.js';
+import { PurchaseReceiptService } from './application/purchase-receipt.service.js';
 import {
   PROCEDURE_INSTANCE_READER,
   type ProcedureInstanceReader,
 } from './application/procedure-instance-reader.port.js';
 import { HttpProcedureInstanceReader } from './infrastructure/http-procedure-instance.reader.js';
 import { RequisitionController } from './presentation/requisition.controller.js';
+import { PurchaseReceiptController } from './presentation/purchase-receipt.controller.js';
 import { LinkableController } from './presentation/linkable.controller.js';
 import { InventoryInsightService } from './application/inventory-insight.service.js';
 import {
@@ -81,6 +83,7 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
     StockMovementController,
     StorageLocationController,
     RequisitionController,
+    PurchaseReceiptController,
     LinkableController,
   ],
   providers: [
@@ -213,6 +216,18 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
       ) => new RequisitionFulfilmentService(documents, store, inventory, procedures),
       inject: [STOCK_DOCUMENT_STORE, INVENTORY_STORE, InventoryApplication, PROCEDURE_INSTANCE_READER],
     },
+    // Nhập mua theo hồ sơ mua của Quy trình: cùng đường hỏi Quy trình như cấp vật tư.
+    {
+      provide: PurchaseReceiptService,
+      useFactory: (
+        documents: StockDocumentStore,
+        store: InventoryStore,
+        inventory: InventoryApplication,
+        stockDocuments: StockDocumentService,
+        procedures: ProcedureInstanceReader,
+      ) => new PurchaseReceiptService(documents, store, inventory, stockDocuments, procedures),
+      inject: [STOCK_DOCUMENT_STORE, INVENTORY_STORE, InventoryApplication, StockDocumentService, PROCEDURE_INSTANCE_READER],
+    },
   ],
   exports: [
     InventoryApplication,
@@ -226,6 +241,7 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
     StockMovementService,
     StorageLocationService,
     RequisitionFulfilmentService,
+    PurchaseReceiptService,
     AssetDocumentService,
     TenantDatabaseRegistry,
     PostgresPoolRegistry,

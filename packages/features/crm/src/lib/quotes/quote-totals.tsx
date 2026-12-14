@@ -3,6 +3,7 @@
 import type { QuoteVersion } from '@enterprise-platform/contracts-crm';
 import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
+import { countMissingCostLines } from './quote.model';
 import local from './quote-workspace.module.scss';
 
 /**
@@ -11,6 +12,7 @@ import local from './quote-workspace.module.scss';
  */
 export function QuoteTotals({ version }: { version: QuoteVersion }) {
   const { totals, form } = version;
+  const missingCost = countMissingCostLines(version.lines);
   const row = (label: string, value: number, key = label) => (
     <div key={key} className={local.totalsRow}>
       <dt>{label}</dt>
@@ -40,11 +42,20 @@ export function QuoteTotals({ version }: { version: QuoteVersion }) {
           {row('Giá vốn ước tính (gồm vận chuyển bên bán chịu)', totals.estCost)}
           <div className={local.totalsRow}>
             <dt>Lợi nhuận ước tính</dt>
-            <dd className={totals.profit < 0 ? local.danger : undefined}>
-              {formatMoney(totals.profit)}
-              {totals.marginPercent === null ? '' : ` (biên ${formatPercent(totals.marginPercent)})`}
-            </dd>
+            {missingCost ? (
+              <dd className={local.costWarning}>Chưa đủ giá vốn để tính biên</dd>
+            ) : (
+              <dd className={totals.profit < 0 ? local.danger : undefined}>
+                {formatMoney(totals.profit)}
+                {totals.marginPercent === null ? '' : ` (biên ${formatPercent(totals.marginPercent)})`}
+              </dd>
+            )}
           </div>
+          {missingCost ? (
+            <p role="status" className={local.costWarning}>
+              {missingCost} dòng hàng chưa có giá vốn trong Kho nên chưa tính được biên. Vẫn gửi được báo giá.
+            </p>
+          ) : null}
         </dl>
       )}
     </div>

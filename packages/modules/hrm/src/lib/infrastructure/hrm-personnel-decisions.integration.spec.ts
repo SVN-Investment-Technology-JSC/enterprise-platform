@@ -100,6 +100,7 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       'core/0002-organization-soft-delete.sql',
       'core/0004-organization-category.sql',
       'core/0006-employees.sql',
+      'core/0007-org-hrm-bridge.sql',
       'core/0009-assignment-source-decision.sql',
       '0001-integration.sql',
       'hrm/0001-hrm.sql',
@@ -133,6 +134,8 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       'hrm/0061-hrm-personnel-decision-revoke.sql',
       'hrm/0062-hrm-personnel-decision-chain.sql',
       'hrm/0100-hrm-decision-dates.sql',
+      'hrm/0101-hrm-salary-profile-audit.sql',
+      'hrm/0109-hrm-salary-decision-drop-grades.sql',
     ])
       await migrate(path);
     await pool.query(
@@ -173,7 +176,6 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
 
     const created = await draft(employee.id, {
       salaryChanged: true,
-      toSalaryType: 'NET',
       toBaseSalary: 22000000,
     });
     expect(created.status).toBe('DRAFT');
@@ -646,7 +648,6 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       issueDate: '2026-12-10',
       reason: 'Thăng chức từ năm sau',
       salaryChanged: true,
-      toSalaryType: 'NET',
       toBaseSalary: 30_000_000,
     });
     expect(created).toMatchObject({ status: 'DRAFT', issueDate: '2026-12-10', effectiveTo: null, expired: false });
@@ -717,7 +718,6 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       effectiveDate: '2026-01-02',
       reason: 'Thăng chức, lương mới từ tháng sau',
       salaryChanged: true,
-      toSalaryType: 'GROSS',
       toBaseSalary: 25_000_000,
       salaryEffectiveDate: '2026-02-01',
     });
@@ -746,6 +746,28 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
     ]);
   });
 
+  it('điều chỉnh lương: không đổi chức danh, duyệt xong sinh mức lương mới nối với quyết định nguồn; không lập kiểu chỉ ghi nhận', async () => {
+    const employee = await person('Chỉ đổi lương');
+    await withSalary(employee.id);
+    const base = { decisionType: 'SALARY_ADJUST', employeeId: employee.id, effectiveDate: '2026-02-01', reason: 'Tăng lương định kỳ', salaryChanged: true, toBaseSalary: 18_000_000 };
+    await expect(createDecision(pool, tenantId, hrUser, { ...base, toPositionNodeId: posLead } as never)).rejects.toMatchObject({
+      response: { code: 'HRM_INVALID_INPUT' },
+    });
+    await expect(createDecision(pool, tenantId, hrUser, base as never, true)).rejects.toThrow(/được duyệt/);
+    const created = await createDecision(pool, tenantId, hrUser, base as never);
+    expect(created).toMatchObject({ decisionType: 'SALARY_ADJUST', toPositionNodeId: null, fromBaseSalary: 15_000_000, toBaseSalary: 18_000_000 });
+    const commandsBefore = core.commands.length;
+    const applied = await approveDecision(pool, tenantId, approverUser, created.id, { org: core });
+    expect(applied).toMatchObject({ status: 'APPLIED', appliedSteps: { salary: true } });
+    expect(core.commands.length).toBe(commandsBefore);
+    expect(await salaryRows(employee.id)).toEqual([
+      { base_salary: 15_000_000, status: 'SUPERSEDED', effective_from: '2025-01-01', effective_to: '2026-01-31' },
+      { base_salary: 18_000_000, status: 'ACTIVE', effective_from: '2026-02-01', effective_to: null },
+    ]);
+    const source = await pool.query(`SELECT source_decision_id FROM hrm_schema.employee_salary_profiles WHERE employee_id = $1 AND status = 'ACTIVE'`, [employee.id]);
+    expect(source.rows[0].source_decision_id).toBe(created.id);
+  });
+
   it('mốc ngày sai bị từ chối: hiệu lực đến hoặc ngày áp dụng lương trước ngày hiệu lực', async () => {
     const employee = await person('Sai ngày');
     await expect(
@@ -755,7 +777,6 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       draft(employee.id, {
         effectiveDate: '2026-03-01',
         salaryChanged: true,
-        toSalaryType: 'NET',
         toBaseSalary: 1,
         salaryEffectiveDate: '2026-02-01',
       }),

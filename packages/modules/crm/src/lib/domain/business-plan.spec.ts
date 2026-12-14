@@ -41,6 +41,11 @@ describe('computeBusinessPlan (TC-BP-01, TC-BP-02, TC-BP-13)', () => {
     expect(figures.discountAmount).toBe(discounting ? 423_000 : 300_000);
   });
 
+  it('E-03: còn hàng chưa có giá vốn thì tỷ suất chưa xác định, không báo 100%', () => {
+    expect(computeBusinessPlan({ ...basis, goodsCost: 0, costMissing: true }, []).marginPercent).toBeNull();
+    expect(computeBusinessPlan({ ...basis, goodsCost: 0, costMissing: false }, []).marginPercent).toBe(100);
+  });
+
   it('chi phí bằng 0: lợi nhuận bằng doanh thu trừ giá vốn', () => {
     const figures = computeBusinessPlan(basis, []);
     expect(figures).toMatchObject({ extraCostTotal: 0, totalCost: 8_000_000, profit: 1_700_000, marginPercent: 17.53, discountPercent: 3 });
