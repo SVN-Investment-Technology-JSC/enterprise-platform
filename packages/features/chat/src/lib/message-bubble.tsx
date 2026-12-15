@@ -5,6 +5,7 @@ import {
   CHAT_MENTION_ALL_ID,
   CHAT_REACTIONS,
   CHAT_REACTION_LABELS,
+  type ChatAttachmentView,
   type ChatMessageView,
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
@@ -13,6 +14,7 @@ import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-plat
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';
+import { downloadAttachments } from './download-attachments';
 import styles2 from './emoji-sticker.module.scss';
 import { LocationCard } from './location/location-card';
 import { typedTextOfLocationMessage } from './location/location-model';
@@ -59,6 +61,11 @@ export interface BubbleProps {
   readonly onForward?: (message: ChatMessageView) => void;
   readonly onPin?: (message: ChatMessageView, pin: boolean) => void;
   readonly onCreateTask?: (message: ChatMessageView) => void;
+  /**
+   * Tải MỘT tệp/ảnh của tin về máy (đúng đường của nút "Tải về" trong khung xem). Có thì tin có tệp đính kèm sẽ có mục "Tải xuống" (và
+   * "Tải xuống tất cả (N tệp)" khi nhiều tệp) trong menu; lỗi thì ném ra để hiện thông báo.
+   */
+  readonly onDownloadAttachment?: (attachment: ChatAttachmentView) => Promise<void>;
   /** Bấm avatar hoặc tên người gửi (người khác) để nhắn riêng 1-1 với họ; vắng thì avatar không bấm được. */
   readonly onOpenDirect?: (userId: string) => void;
   /** Mục thêm vào menu chuột phải của tin (ví dụ "Nhắc về tin này"); đặt sau các mục chuẩn, trước mục xoá. */
@@ -167,10 +174,15 @@ function StatusLine({ status, nameOf, onRetry }: { status: DeliveryStatus; nameO
   );
 }
 
+/** Mã tệp/ảnh đính kèm dưới con trỏ chuột phải (ô ảnh, thẻ tệp mang `data-attachment-id`); ngoài tệp thì `undefined`. */
+function attachmentIdAt(target: EventTarget | null): string | undefined {
+  return target instanceof Element ? (target.closest('[data-attachment-id]')?.getAttribute('data-attachment-id') ?? undefined) : undefined;
+}
+
 function BubbleImpl(props: BubbleProps) {
   const { message, me, mine, first, last, showSender, nameOf, status } = props;
   const [picking, setPicking] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; attachmentId?: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const deleteMode = props.deleteMode ?? 'recall';
   const recalled = message.isDeleted;
@@ -188,8 +200,11 @@ function BubbleImpl(props: BubbleProps) {
   const hasMenu = true;
   const removeLabel = deleteMode === 'delete' ? 'Xoá tin nhắn' : 'Thu hồi';
 
-  /** Menu "…" và chuột phải: mọi thao tác của tin (nhanh ở thanh công cụ, đủ ở đây). */
-  const menuItems = useMemo<MenuItemSpec[]>(() => {
+  /**
+   * Menu "…" và chuột phải: mọi thao tác của tin (nhanh ở thanh công cụ, đủ ở đây). `attachmentId`: tệp/ảnh đang trỏ chuột phải vào
+   * (nếu có) để "Tải xuống" tải đúng tệp đó; không trỏ vào tệp nào mà tin nhiều tệp thì chỉ có "Tải xuống tất cả".
+   */
+  const menuItemsFor = useMemo(() => (attachmentId?: string): MenuItemSpec[] => {
     const items: MenuItemSpec[] = [
       {
         id: 'react',
@@ -205,6 +220,13 @@ function BubbleImpl(props: BubbleProps) {
     ];
     if (props.onCopy && message.body && !message.sticker) items.push({ id: 'copy', label: 'Sao chép nội dung', onSelect: () => props.onCopy?.(message) });
     if (props.onForward) items.push({ id: 'forward', label: 'Chuyển tiếp', onSelect: () => props.onForward?.(message) });
+    const download = props.onDownloadAttachment;
+    const files = message.attachments;
+    if (download && files.length > 0 && !message.isDeleted) {
+      const pointed = files.length > 1 ? files.find((file) => file.id === attachmentId) : files[0];
+      if (pointed) items.push({ id: 'download', label: 'Tải xuống', onSelect: () => void downloadAttachments([pointed], download) });
+      if (files.length > 1) items.push({ id: 'download-all', label: `Tải xuống tất cả (${files.length} tệp)`, onSelect: () => void downloadAttachments(files, download) });
+    }
     if (props.onPin) {
       items.push({
         id: 'pin',
@@ -219,12 +241,12 @@ function BubbleImpl(props: BubbleProps) {
     if (mine) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- các hàm xử lý do nơi dùng truyền vào, đổi theo mỗi lần vẽ
-  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
+  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.onDownloadAttachment, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     if (!hasMenu || recalled || pending) return;
     // Có menu chung của ứng dụng: góp mục của tin vào đó; chữ đang bôi đen thì menu chung tự có "Sao chép" đứng đầu.
     if (event.type === 'contextmenu' && isContextMenuRootActive()) {
-      addContextMenuSection(event, () => ({ id: 'message', title: 'Tin nhắn', items: menuItems }));
+      addContextMenuSection(event, () => ({ id: 'message', title: 'Tin nhắn', items: menuItemsFor(attachmentIdAt(event.target)) }));
       return;
     }
     // Đang bôi đen chữ thì để trình duyệt hiện menu sao chép của nó.
@@ -233,7 +255,7 @@ function BubbleImpl(props: BubbleProps) {
     // Nút "…" và phím Menu / Shift+F10 (sự kiện không có toạ độ chuột) mở ngay dưới tin; chuột phải mở tại con trỏ.
     const keyboard = event.type === 'contextmenu' && event.clientX === 0 && event.clientY === 0;
     const rect = event.type === 'contextmenu' && !keyboard ? null : event.currentTarget.getBoundingClientRect();
-    setMenu(rect ? { x: rect.left + (keyboard ? 24 : 0), y: rect.bottom + 4 } : { x: event.clientX, y: event.clientY });
+    setMenu(rect ? { x: rect.left + (keyboard ? 24 : 0), y: rect.bottom + 4 } : { x: event.clientX, y: event.clientY, attachmentId: attachmentIdAt(event.target) });
   };
 
   return (
@@ -410,7 +432,7 @@ function BubbleImpl(props: BubbleProps) {
         </div>
       ) : null}
 
-      {menu ? <ConversationMenu x={menu.x} y={menu.y} items={menuItems} label="Thao tác với tin nhắn" onClose={() => setMenu(null)} /> : null}
+      {menu ? <ConversationMenu x={menu.x} y={menu.y} items={menuItemsFor(menu.attachmentId)} label="Thao tác với tin nhắn" onClose={() => setMenu(null)} /> : null}
       {confirming ? (
         <DeleteConversationDialog
           title={deleteMode === 'delete' ? 'Xoá tin nhắn này?' : 'Thu hồi tin nhắn?'}
@@ -460,7 +482,7 @@ function BubbleImpl(props: BubbleProps) {
 /** Props là hàm xử lý/vẽ thêm: so theo "có hay không" (xem {@link bubblePropsEqual}). */
 const HANDLER_PROPS = new Set<keyof BubbleProps>([
   'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin', 'onCreateTask',
-  'onOpenDirect', 'extraMenuItems', 'renderAttachments',
+  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments',
 ]);
 
 /**

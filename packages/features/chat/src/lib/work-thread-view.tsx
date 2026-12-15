@@ -20,7 +20,7 @@ import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
 import { ThreadSearch, type SearchPage } from './thread-search';
-import { WorkMessageAttachments } from './work-attachments';
+import { WorkMessageAttachments, downloadWorkAttachment } from './work-attachments';
 import { attachmentIdsOf, mergeWork, toThreadMessage, withReader, workDeliveryStatus } from './work-chat-adapter';
 import { workChatApi } from './work-chat-api';
 import { isChatHostQuiet } from './desktop-notify';
@@ -597,6 +597,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                 onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
                 onCopy={(target) => void copyMessageBody(target.body)}
                 onOpenDirect={openDirect ? (userId) => void openDirect(userId) : undefined}
+                onDownloadAttachment={downloadWorkAttachment}
                 onForward={setForwarding}
                 onPin={(target, pin) => void pinMessage(target, pin)}
                 onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId ? 'tôi' : nameOf(target.senderId), subtitle)))}
