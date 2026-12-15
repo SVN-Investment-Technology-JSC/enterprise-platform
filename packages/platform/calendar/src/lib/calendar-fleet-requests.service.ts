@@ -1,11 +1,16 @@
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { isTenantAdmin, tenantActionAcceptors, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import {
   fleetRequestPriorityRank,
+  FLEET_PERMISSION_LIST_ACTION,
   FLEET_REQUEST_PRIORITIES,
   type ApproveCalendarFleetRequest,
   type ApproveCalendarFleetRequestsBatch,
   type CalendarDispatch,
+  type CalendarFleetPermissionHolder,
+  type CalendarFleetPermissionHolders,
   type CalendarFleetPerson,
+  type FleetPermissionList,
+  type SetCalendarFleetPermissionRequest,
   type CalendarFleetRequest,
   type CalendarFleetRequestBusy,
   type CalendarFleetRequestNoticeKind,
@@ -21,7 +26,7 @@ import {
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { CalendarDatabases } from './calendar.service.js';
 import { writeFleetRequestEvent } from './calendar-events.js';
-import { requestPayloads, REQUEST_APPROVER_PERMISSIONS, type RequestAudiences, type RequestDecisionDetail } from './calendar-fleet-request-notices.js';
+import { requestPayloads, type RequestAudiences, type RequestDecisionDetail } from './calendar-fleet-request-notices.js';
 import * as requests from './calendar-fleet-requests.store.js';
 import { held, parseDispatchProjects, type CalendarFleetService } from './calendar-fleet.service.js';
 import * as fleetStore from './calendar-fleet.store.js';
@@ -44,7 +49,16 @@ function conflict(code: string, message: string): never {
   throw new ConflictException({ statusCode: 409, code, message });
 }
 
-/** Người giữ quyền duyệt (đã gồm điều xe, cấu hình và quản trị tenant). */
+/**
+ * Phần của dịch vụ phân quyền (identity) mà màn cấu hình dùng: liệt kê người giữ quyền và cấp, gỡ MỘT quyền bổ sung gán thẳng. Chính là
+ * `TenantAuthorizationService` (cùng đường với màn Phân quyền: chỉ quản trị tenant, ghi `authorization_audit`, đổi revision).
+ */
+export interface FleetAuthorizationPort {
+  actionHolders(tenantId: string, actions: readonly string[]): Promise<{ userId: string; name: string; roles: string[]; directKeys: string[] }[]>;
+  grantUserAction(tenantId: string, actorId: string, userId: string, action: string, grant: boolean): Promise<unknown>;
+}
+
+/** Người giữ quyền duyệt (đã gồm cấu hình Lịch biểu và quản trị tenant; KHÔNG gồm quyền điều chỉnh lịch). */
 export function canApproveFleet(principal: TenantUserPrincipal): boolean {
   return held(principal, 'core.calendar.fleet.approve');
 }
@@ -66,6 +80,7 @@ export class CalendarFleetRequestService {
   constructor(
     private readonly databases: CalendarDatabases,
     private readonly fleet: CalendarFleetService,
+    private readonly authorization: FleetAuthorizationPort | null = null,
   ) {}
 
   private reader(principal: TenantUserPrincipal): void {
@@ -84,19 +99,9 @@ export class CalendarFleetRequestService {
   /* ------------------------------ cấu hình ------------------------------ */
 
   private async describeSettings(db: fleetStore.FleetDb, raw: requests.RawFleetSettings | null): Promise<CalendarFleetRequestSettings> {
-    if (!raw) return { available: false, enabled: false, approvers: [], notifyUsers: [], bossUsers: [], approversWithoutPermission: [] };
-    const everyone = [...new Set([...raw.approverUserIds, ...raw.notifyUserIds, ...raw.bossUserIds])];
-    const people = await requests.peopleByIds(db, everyone);
-    const named = (ids: readonly string[]): CalendarFleetPerson[] => ids.flatMap((id) => (people.has(id) ? [people.get(id) as CalendarFleetPerson] : []));
-    const holders = await requests.holdersAmong(db, raw.approverUserIds, REQUEST_APPROVER_PERMISSIONS);
-    return {
-      available: true,
-      enabled: raw.enabled,
-      approvers: named(raw.approverUserIds),
-      notifyUsers: named(raw.notifyUserIds),
-      bossUsers: named(raw.bossUserIds),
-      approversWithoutPermission: raw.approverUserIds.filter((id) => people.has(id) && !holders.has(id)),
-    };
+    if (!raw) return { available: false, enabled: false, notifyUsers: [] };
+    const people = await requests.peopleByIds(db, raw.notifyUserIds);
+    return { available: true, enabled: raw.enabled, notifyUsers: raw.notifyUserIds.flatMap((id) => (people.has(id) ? [people.get(id) as CalendarFleetPerson] : [])) };
   }
 
   async settings(principal: TenantUserPrincipal): Promise<CalendarFleetRequestSettings> {
@@ -111,23 +116,58 @@ export class CalendarFleetRequestService {
     return this.databases.transaction(principal.tenantId, async (db) => {
       const current = await requests.readSettings(db);
       if (!current) conflict('FLEET_REQUESTS_UNAVAILABLE', 'Cơ sở dữ liệu chưa cập nhật cho tính năng đăng ký xe. Liên hệ quản trị hệ thống.');
-      const pick = async (key: string, label: string, fallback: readonly string[]): Promise<string[]> => {
-        if (body[key] === undefined) return [...fallback];
-        const ids = uuidList(body[key], label, MAX_PEOPLE);
-        const found = await requests.peopleByIds(db, ids);
-        if (found.size !== ids.length) fail(`${label}: có người không tồn tại hoặc đã nghỉ.`);
-        return ids;
-      };
       const base = current as requests.RawFleetSettings;
-      const next: requests.RawFleetSettings = {
-        enabled: bool(body['enabled'], base.enabled),
-        approverUserIds: await pick('approverUserIds', 'Người phụ trách duyệt xe', base.approverUserIds),
-        notifyUserIds: await pick('notifyUserIds', 'Người nhận thông báo đăng ký mới', base.notifyUserIds),
-        bossUserIds: await pick('bossUserIds', 'Người nhận khi cần báo lãnh đạo', base.bossUserIds),
-      };
+      let notifyUserIds = [...base.notifyUserIds];
+      if (body['notifyUserIds'] !== undefined) {
+        notifyUserIds = uuidList(body['notifyUserIds'], 'Người nhận thông báo đăng ký mới', MAX_PEOPLE);
+        const found = await requests.peopleByIds(db, notifyUserIds);
+        if (found.size !== notifyUserIds.length) fail('Người nhận thông báo đăng ký mới: có người không tồn tại hoặc đã nghỉ.');
+      }
+      // Cột người phụ trách duyệt và người nhận khi "cần báo lãnh đạo" của bản cũ không còn dùng: giữ nguyên giá trị đã lưu, không ghi đè.
+      const next: requests.RawFleetSettings = { ...base, enabled: bool(body['enabled'], base.enabled), notifyUserIds };
       await requests.writeSettings(db, next);
       return this.describeSettings(db, next);
     });
+  }
+
+  /* ----------------- người giữ quyền duyệt và điều chỉnh (cấu hình) ----------------- */
+
+  /**
+   * Hai danh sách của tab Cài đặt, Duyệt xe: người giữ quyền Duyệt đăng ký xe và Điều chỉnh lịch điều xe. Nguồn thật là Phân quyền: theo vai trò
+   * (chỉ đọc, kèm tên vai trò), gán thẳng, hoặc gán thẳng quyền Cấu hình Lịch biểu. Quản trị tenant luôn có nên không liệt kê.
+   */
+  async permissionHolders(principal: TenantUserPrincipal): Promise<CalendarFleetPermissionHolders> {
+    this.configurer(principal);
+    const port = this.authorizationPort();
+    const list = async (which: FleetPermissionList): Promise<CalendarFleetPermissionHolder[]> => {
+      const target = FLEET_PERMISSION_LIST_ACTION[which];
+      const rows = await port.actionHolders(principal.tenantId, tenantActionAcceptors(target));
+      return rows.map((row) => ({ userId: row.userId.toLowerCase(), name: row.name, direct: row.directKeys.includes(target), roles: row.roles, viaSettings: row.directKeys.includes('core.calendar.settings') }));
+    };
+    const [approve, adjust] = await Promise.all([list('approve'), list('adjust')]);
+    return { canGrant: isTenantAdmin(principal.roles), approve, adjust };
+  }
+
+  /**
+   * Cấp hoặc gỡ quyền Duyệt đăng ký xe hoặc Điều chỉnh lịch điều xe cho MỘT người dưới dạng quyền bổ sung gán thẳng (đúng đường của màn Phân quyền:
+   * chỉ quản trị tenant, ghi audit, đổi revision). Không có cơ chế cấp quyền riêng: vai trò của người đó không bị đụng tới.
+   */
+  async setPermission(principal: TenantUserPrincipal, request: SetCalendarFleetPermissionRequest): Promise<CalendarFleetPermissionHolders> {
+    this.configurer(principal);
+    if (!isTenantAdmin(principal.roles)) forbidden('Cần quản trị phân quyền để thay đổi.');
+    const body = (request ?? {}) as unknown as Record<string, unknown>;
+    const which = body['list'];
+    if (which !== 'approve' && which !== 'adjust') fail('Danh sách không hợp lệ.');
+    const userId = uuid(body['userId'], 'Người dùng');
+    if (typeof body['grant'] !== 'boolean') fail('Chọn cấp hay gỡ quyền.');
+    const port = this.authorizationPort();
+    await port.grantUserAction(principal.tenantId, principal.userId, userId, FLEET_PERMISSION_LIST_ACTION[which as FleetPermissionList], body['grant'] as boolean);
+    return this.permissionHolders(principal);
+  }
+
+  private authorizationPort(): FleetAuthorizationPort {
+    if (!this.authorization) conflict('FLEET_PERMISSIONS_UNAVAILABLE', 'Chưa kết nối được dịch vụ phân quyền.');
+    return this.authorization as FleetAuthorizationPort;
   }
 
   /* ------------------------------- đọc ------------------------------- */
@@ -221,7 +261,7 @@ export class CalendarFleetRequestService {
 
   private async audiences(db: fleetStore.FleetDb): Promise<RequestAudiences> {
     const raw = await requests.readSettings(db);
-    return { approverUserIds: raw?.approverUserIds ?? [], notifyUserIds: raw?.notifyUserIds ?? [], bossUserIds: raw?.bossUserIds ?? [] };
+    return { notifyUserIds: raw?.notifyUserIds ?? [] };
   }
 
   private async tell(
@@ -263,7 +303,6 @@ export class CalendarFleetRequestService {
       priority: priorityRaw as FleetRequestPriority,
       projects: parseDispatchProjects(body['projects']),
       preferredVehicleId: preferred,
-      notifyBoss: bool(body['notifyBoss'], false),
       notifyUserIds,
       note: text(body['note'], 'Ghi chú', { max: 2000 }),
     };
@@ -358,7 +397,7 @@ export class CalendarFleetRequestService {
       requesterUserId: existing.requesterUserId,
       projects: existing.projects,
       note: note ? note.slice(0, 2000) : null,
-    });
+    }, existing.id);
     await requests.decideRequest(db, requestId, { status: 'APPROVED', by: principal.userId, note: null, dispatchId: dispatch.id });
     const approved = (await requests.getRequest(db, requestId)) as CalendarFleetRequest;
     await this.tell(db, principal, 'approved', approved, { vehicleName: dispatch.vehicleName, plateNo: dispatch.plateNo, driverName: dispatch.driverName });

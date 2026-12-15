@@ -7,14 +7,9 @@ import {
   type CoreCalendarFleetRequestPayload,
 } from '@enterprise-platform/contracts-calendar';
 
-/** Những người được báo ngoài người duyệt: cấu hình của luồng duyệt cộng người đăng ký chọn thêm. */
+/** Người nhận mọi đăng ký mới (chỉ để biết) cấu hình trong cài đặt luồng duyệt. Người duyệt không lưu ở đây: họ là người giữ quyền duyệt. */
 export interface RequestAudiences {
-  /** Người phụ trách duyệt xe trong cấu hình: nhận mỗi đăng ký mới (cùng người giữ quyền duyệt). */
-  readonly approverUserIds: readonly string[];
-  /** Người nhận mỗi đăng ký mới (chỉ để biết). */
   readonly notifyUserIds: readonly string[];
-  /** Người nhận khi đăng ký chọn "cần báo lãnh đạo". */
-  readonly bossUserIds: readonly string[];
 }
 
 export interface RequestDecisionDetail {
@@ -24,7 +19,7 @@ export interface RequestDecisionDetail {
   readonly reason?: string | null;
 }
 
-/** Quyền nhận thông báo "có đăng ký xe mới": người giữ quyền duyệt hoặc quyền rộng hơn đã gồm nó (điều xe, cấu hình). */
+/** Quyền nhận thông báo "có đăng ký xe mới": người giữ quyền duyệt hoặc quyền rộng hơn đã gồm nó (cấu hình Lịch biểu). Người chỉ điều chỉnh lịch thì không. */
 export const REQUEST_APPROVER_PERMISSIONS: readonly string[] = tenantActionAcceptors('core.calendar.fleet.approve');
 
 const dedupe = (ids: readonly string[]): string[] => {
@@ -39,19 +34,17 @@ const dedupe = (ids: readonly string[]): string[] => {
   return out;
 };
 
-/** Người được báo thêm (không phải người duyệt): lãnh đạo khi đăng ký chọn "cần báo", và người đăng ký chọn thêm. */
+/** Người được báo thêm (không phải người duyệt): người đăng ký chọn thêm cho chuyến này, và (khi có đăng ký mới) người nhận mọi đăng ký trong cấu hình. */
 function informedOnRequest(request: CalendarFleetRequest, audiences: RequestAudiences, includeAlwaysNotified: boolean): string[] {
-  return dedupe([
-    ...(includeAlwaysNotified ? audiences.notifyUserIds : []),
-    ...(request.notifyBoss ? audiences.bossUserIds : []),
-    ...request.notifyUsers.map((person) => person.userId),
-  ]).filter((id) => id.toLowerCase() !== request.requesterUserId.toLowerCase());
+  return dedupe([...(includeAlwaysNotified ? audiences.notifyUserIds : []), ...request.notifyUsers.map((person) => person.userId)]).filter(
+    (id) => id.toLowerCase() !== request.requesterUserId.toLowerCase(),
+  );
 }
 
 /**
  * Các thông báo cần phát cho một bước của đăng ký xe. Chỉ trả nhóm có người nhận; người thao tác bị loại ở bộ thông báo (`actorUserId`).
- * - submitted: người duyệt (cấu hình + người giữ quyền duyệt), và người được báo (`informed`) không trùng người duyệt đã chỉ định;
- * - approved: người đăng ký, và người được báo (lãnh đạo, người chọn thêm);
+ * - submitted: người giữ quyền duyệt, và người được báo (`informed`: người nhận mọi đăng ký, người đăng ký chọn thêm);
+ * - approved: người đăng ký, và người được báo thêm cho chuyến này (không gồm người nhận mọi đăng ký mới);
  * - rejected, returned: người đăng ký;
  * - withdrawn: người duyệt.
  */
@@ -87,10 +80,9 @@ export function requestPayloads(
   });
   const out: CoreCalendarFleetRequestPayload[] = [];
   if (kind === 'submitted' || kind === 'withdrawn') {
-    out.push(base('approver', dedupe(audiences.approverUserIds), REQUEST_APPROVER_PERMISSIONS));
+    out.push(base('approver', [], REQUEST_APPROVER_PERMISSIONS));
     if (kind === 'submitted') {
-      const approvers = new Set(audiences.approverUserIds.map((id) => id.toLowerCase()));
-      const informed = informedOnRequest(request, audiences, true).filter((id) => !approvers.has(id.toLowerCase()));
+      const informed = informedOnRequest(request, audiences, true);
       if (informed.length > 0) out.push(base('informed', informed, []));
     }
   } else {

@@ -35,24 +35,29 @@ const request = (extra: Partial<CalendarFleetRequest> = {}): CalendarFleetReques
   updatedAt: '2026-12-15T00:00:00.000Z',
   ...extra,
 });
-const audiences: RequestAudiences = { approverUserIds: [approver], notifyUserIds: [boss], bossUserIds: [boss] };
+const audiences: RequestAudiences = { notifyUserIds: [boss] };
 
 describe('thông báo đăng ký xe', () => {
-  it('người duyệt nhận theo quyền duyệt (và quyền rộng hơn) cộng người chỉ định', () => {
-    expect([...REQUEST_APPROVER_PERMISSIONS].sort()).toEqual(['core.calendar.fleet.approve', 'core.calendar.fleet.dispatch', 'core.calendar.settings']);
+  it('người duyệt nhận theo quyền duyệt (và cấu hình Lịch biểu), không gồm quyền điều chỉnh lịch', () => {
+    expect([...REQUEST_APPROVER_PERMISSIONS].sort()).toEqual(['core.calendar.fleet.approve', 'core.calendar.settings']);
     const [approverNotice] = requestPayloads('submitted', request(), audiences, actor);
-    expect(approverNotice).toMatchObject({ audience: 'approver', recipientUserIds: [approver], recipientPermissions: REQUEST_APPROVER_PERMISSIONS, projects: ['DA01'] });
+    expect(approverNotice).toMatchObject({ audience: 'approver', recipientUserIds: [], recipientPermissions: REQUEST_APPROVER_PERMISSIONS, projects: ['DA01'] });
   });
 
-  it('đăng ký mới: người nhận mọi đăng ký được báo; chỉ khi chọn "báo lãnh đạo" thì thêm lãnh đạo; người chỉ định duyệt không bị báo hai lần; không báo chính người đăng ký', () => {
-    const plain = requestPayloads('submitted', request(), { approverUserIds: [approver], notifyUserIds: [friend], bossUserIds: [boss] }, actor);
-    expect(plain.map((p) => [p.audience, p.recipientUserIds])).toEqual([['approver', [approver]], ['informed', [friend]]]);
-    const withBoss = requestPayloads('submitted', request({ notifyBoss: true, notifyUsers: [{ userId: requester, name: 'An' }, { userId: boss, name: 'Sếp' }] }), { approverUserIds: [approver, friend], notifyUserIds: [friend], bossUserIds: [boss] }, actor);
-    expect(withBoss.map((p) => [p.audience, p.recipientUserIds])).toEqual([['approver', [approver, friend]], ['informed', [boss]]]);
+  it('đăng ký mới: người nhận mọi đăng ký và người được báo riêng đều nhận, không trùng, không báo chính người đăng ký', () => {
+    const plain = requestPayloads('submitted', request(), { notifyUserIds: [friend] }, actor);
+    expect(plain.map((p) => [p.audience, p.recipientUserIds])).toEqual([['approver', []], ['informed', [friend]]]);
+    const chosen = requestPayloads('submitted', request({ notifyUsers: [{ userId: requester, name: 'An' }, { userId: boss, name: 'Sếp' }, { userId: friend, name: 'Bạn' }] }), { notifyUserIds: [friend] }, actor);
+    expect(chosen.map((p) => [p.audience, p.recipientUserIds])).toEqual([['approver', []], ['informed', [friend, boss]]]);
   });
 
-  it('duyệt: người đăng ký, và người được báo khi đăng ký chọn; từ chối/trả lại: chỉ người đăng ký kèm lý do; rút: người duyệt', () => {
-    const approved = requestPayloads('approved', request({ notifyBoss: true }), audiences, { userId: approver, name: 'Duyệt' }, { plateNo: '51A-1', vehicleName: 'Innova', driverName: 'Tài' });
+  it('cờ "cần báo lãnh đạo" của đăng ký cũ không còn tác dụng thông báo (không lỗi)', () => {
+    const old = requestPayloads('submitted', request({ notifyBoss: true }), { notifyUserIds: [] }, actor);
+    expect(old.map((p) => p.audience)).toEqual(['approver']);
+  });
+
+  it('duyệt: người đăng ký, và người được báo thêm cho chuyến (không gồm người nhận mọi đăng ký); từ chối/trả lại: chỉ người đăng ký kèm lý do; rút: người duyệt', () => {
+    const approved = requestPayloads('approved', request({ notifyUsers: [{ userId: boss, name: 'Sếp' }] }), { notifyUserIds: [friend] }, { userId: approver, name: 'Duyệt' }, { plateNo: '51A-1', vehicleName: 'Innova', driverName: 'Tài' });
     expect(approved.map((p) => [p.audience, p.recipientUserIds])).toEqual([['requester', [requester]], ['informed', [boss]]]);
     expect(approved[0]).toMatchObject({ plateNo: '51A-1', driverName: 'Tài', deepLink: `/calendar?fleetRequest=${request().id}` });
     expect(requestPayloads('approved', request(), audiences, actor).map((p) => p.audience)).toEqual(['requester']);
