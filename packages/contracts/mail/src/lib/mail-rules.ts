@@ -9,6 +9,15 @@ export const MAIL_DEFAULT_MAX_ATTACHMENT_MB = 20;
 export const MAIL_ABSOLUTE_MAX_ATTACHMENT_MB = 50;
 export const MAIL_MAX_ATTACHMENT_FILES = 10;
 export const MAIL_MAX_SIGNATURE = 4000;
+export const MAIL_DEFAULT_MAX_ACCOUNTS = 10;
+export const MAIL_MAX_ACCOUNTS_LIMIT = 20;
+/** Số kết nối IMAP đồng thời tối đa mỗi người (mỗi hộp thư một kết nối; vượt thì đóng kết nối nhàn rỗi lâu nhất). */
+export const MAIL_MAX_SESSIONS_PER_USER = 3;
+export const MAIL_ACCOUNT_COLORS = ['#2563eb', '#0f766e', '#b45309', '#7c3aed', '#be123c', '#475569'] as const;
+
+export function isMailColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+}
 
 const EMAIL = /^[^\s@<>()[\],;:"\\]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
@@ -66,6 +75,9 @@ export function mailSettingsProblem(input: SaveMailServerSettingsRequest): strin
   if (input.emailDomain && !isMailDomain(input.emailDomain)) return 'Tên miền email không hợp lệ (ví dụ congty.vn).';
   const servername = input.tlsServername?.trim() ?? '';
   if (servername && !HOST.test(servername)) return 'Tên máy chủ trong chứng chỉ chỉ gồm tên miền.';
+  if (!Number.isInteger(input.maxAccountsPerUser) || input.maxAccountsPerUser < 1 || input.maxAccountsPerUser > MAIL_MAX_ACCOUNTS_LIMIT) {
+    return `Số hộp thư tối đa mỗi người phải từ 1 đến ${MAIL_MAX_ACCOUNTS_LIMIT}.`;
+  }
   if (!Number.isFinite(input.maxAttachmentMb) || input.maxAttachmentMb < 1 || input.maxAttachmentMb > MAIL_ABSOLUTE_MAX_ATTACHMENT_MB) {
     return `Dung lượng tệp đính kèm tối đa phải từ 1 đến ${MAIL_ABSOLUTE_MAX_ATTACHMENT_MB} MB.`;
   }

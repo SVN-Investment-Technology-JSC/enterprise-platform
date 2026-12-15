@@ -6,6 +6,7 @@ import {
   type MailFlagAction,
   type MailFolder,
   type MailListFilter,
+  type MailSearchScope,
   type MailListItem,
   type MailListResult,
   type MailMessageDetail,
@@ -38,6 +39,13 @@ const FLAG: Readonly<Record<MailFlagAction, { add: boolean; flag: string }>> = {
   flag: { add: true, flag: '\\Flagged' },
   unflag: { add: false, flag: '\\Flagged' },
 };
+
+/** Ngày YYYY-MM-DD hợp lệ thì trả về Date (đầu ngày, giờ máy chủ); ngược lại bỏ qua. */
+function parseDay(value: string | undefined): Date | undefined {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
 
 const uidRange = (uids: readonly number[]): string => {
   const list = [...new Set(uids)].filter((uid) => Number.isInteger(uid) && uid > 0);
@@ -121,12 +129,14 @@ const LIST_QUERY = { uid: true, flags: true, envelope: true, bodyStructure: true
  */
 export async function listMessages(
   client: ImapFlow,
-  input: { folder: string; filter?: MailListFilter; q?: string; page?: number; pageSize?: number },
-): Promise<MailListResult> {
+  input: { folder: string; filter?: MailListFilter; q?: string; scope?: MailSearchScope; since?: string; before?: string; page?: number; pageSize?: number },
+): Promise<Omit<MailListResult, 'accountId'>> {
   const pageSize = Math.min(MAIL_MAX_PAGE_SIZE, Math.max(1, Math.floor(input.pageSize ?? MAIL_PAGE_SIZE)));
   const page = Math.max(1, Math.floor(input.page ?? 1));
   const filter = input.filter ?? 'all';
   const q = (input.q ?? '').trim().slice(0, 200);
+  const since = parseDay(input.since);
+  const before = parseDay(input.before);
   return inFolder(
     client,
     input.folder,
@@ -135,7 +145,7 @@ export async function listMessages(
       if (!mailbox) return { folder: input.folder, total: 0, page, pageSize, items: [] };
       let items: MailListItem[] = [];
       let total: number;
-      if (filter === 'all' && !q) {
+      if (filter === 'all' && !q && !since && !before) {
         total = mailbox.exists;
         const last = total - (page - 1) * pageSize;
         if (last >= 1) {
@@ -147,7 +157,16 @@ export async function listMessages(
         const criteria: Record<string, unknown> = {};
         if (filter === 'unread') criteria.seen = false;
         if (filter === 'starred') criteria.flagged = true;
-        if (q) criteria.or = [{ subject: q }, { from: q }, { to: q }, { body: q }];
+        if (q) {
+          const scope = input.scope ?? 'all';
+          if (scope === 'from') criteria.from = q;
+          else if (scope === 'to') criteria.to = q;
+          else if (scope === 'subject') criteria.subject = q;
+          else if (scope === 'body') criteria.body = q;
+          else criteria.or = [{ subject: q }, { from: q }, { to: q }, { body: q }];
+        }
+        if (since) criteria.since = since;
+        if (before) criteria.before = before;
         if (Object.keys(criteria).length === 0) criteria.all = true;
         let uids = ((await client.search(criteria, { uid: true })) || []) as number[];
         if (filter === 'attachments') {

@@ -37,6 +37,10 @@ export interface MailServerSettings {
   readonly usernameMode: MailUsernameMode;
   /** Tổng dung lượng tệp đính kèm tối đa của một thư, MB. */
   readonly maxAttachmentMb: number;
+  /** Số hộp thư tối đa mỗi người (giới hạn mềm). */
+  readonly maxAccountsPerUser: number;
+  /** Cho người dùng nhập máy chủ riêng cho một hộp thư (email khác tên miền hoặc hosting khác). Mặc định tắt: mọi hộp thư dùng máy chủ chung. */
+  readonly allowServerOverride: boolean;
   /** Lưu bản sao thư đã gửi vào thư mục Đã gửi. Tắt nếu máy chủ SMTP của hosting đã tự lưu (tránh trùng hai bản). */
   readonly saveSentCopy: boolean;
   readonly updatedAt: string | null;
@@ -57,11 +61,29 @@ export interface MailTestPart {
 
 export type MailAccountStatus = 'ok' | 'auth_failed' | 'error';
 
+/** Máy chủ riêng của một hộp thư (chỉ khi quản trị cho phép ghi đè). */
+export interface MailAccountServerOverride {
+  readonly imap: MailEndpointSettings;
+  readonly smtp: MailEndpointSettings;
+  readonly tlsServername: string;
+  readonly allowInvalidCertificate: boolean;
+}
+
 export interface MailAccountInfo {
+  readonly id: string;
   readonly email: string;
   readonly username: string;
   readonly displayName: string;
   readonly signature: string;
+  /** Màu nhận diện hộp thư (mã #rrggbb). */
+  readonly color: string;
+  /** Hộp thư mặc định khi soạn thư mới. */
+  readonly isDefault: boolean;
+  readonly sortOrder: number;
+  /** Báo thư mới của hộp thư này. */
+  readonly notify: boolean;
+  /** Hộp thư dùng máy chủ riêng thay vì máy chủ chung. */
+  readonly customServer: boolean;
   readonly status: MailAccountStatus;
   /** Lý do lỗi gần nhất (tiếng Việt), rỗng khi ổn. */
   readonly lastError: string;
@@ -70,17 +92,27 @@ export interface MailAccountInfo {
 
 /** Nối hộp thư của chính mình. `password` chỉ đi một chiều từ trình duyệt lên máy chủ, mã hoá rồi mới ghi. */
 export interface ConnectMailAccountRequest {
+  /** Sửa hộp thư đã có (đổi mật khẩu, tên, màu...); bỏ trống là thêm hộp thư mới. */
+  readonly id?: string;
   readonly email: string;
   /** Để trống thì dùng chính email. */
   readonly username?: string;
   /** Bắt buộc lần đầu; khi nối lại để trống thì giữ mật khẩu cũ. */
   readonly password?: string;
   readonly displayName?: string;
+  readonly color?: string;
+  /** Chỉ có tác dụng khi quản trị cho phép ghi đè máy chủ. */
+  readonly serverOverride?: MailAccountServerOverride | null;
 }
 
+/** Cài đặt riêng của một hộp thư (không đụng tới mật khẩu). */
 export interface UpdateMailProfileRequest {
-  readonly displayName: string;
-  readonly signature: string;
+  readonly displayName?: string;
+  readonly signature?: string;
+  readonly color?: string;
+  readonly isDefault?: boolean;
+  readonly notify?: boolean;
+  readonly sortOrder?: number;
 }
 
 export interface MailCapabilities {
@@ -98,7 +130,8 @@ export interface MailStatus {
   readonly capabilities: MailCapabilities;
   readonly notReady: MailNotReady | null;
   readonly notReadyMessage: string;
-  readonly account: MailAccountInfo | null;
+  /** Mọi hộp thư của người này (đã sắp theo thứ tự); rỗng là chưa nối hộp thư nào. */
+  readonly accounts: readonly MailAccountInfo[];
   /** Email công ty gợi ý khi người dùng nối lần đầu (từ tên miền cấu hình). */
   readonly emailDomain: string;
   readonly usernameMode: MailUsernameMode;
@@ -109,6 +142,8 @@ export interface MailLimits {
   readonly maxAttachmentMb: number;
   readonly maxRecipients: number;
   readonly pageSize: number;
+  readonly maxAccounts: number;
+  readonly allowServerOverride: boolean;
 }
 
 export type MailFolderRole = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive' | 'other';
@@ -144,15 +179,23 @@ export interface MailListItem {
 
 export type MailListFilter = 'all' | 'unread' | 'starred' | 'attachments';
 
+/** Tìm trong: mọi trường, người gửi, người nhận, chủ đề hoặc nội dung. */
+export type MailSearchScope = 'all' | 'from' | 'to' | 'subject' | 'body';
+
 export interface MailListQuery {
   readonly folder: string;
   readonly filter?: MailListFilter;
   readonly q?: string;
+  readonly scope?: MailSearchScope;
+  /** Ngày YYYY-MM-DD: chỉ lấy thư từ ngày này (gồm) tới `before` (không gồm). */
+  readonly since?: string;
+  readonly before?: string;
   readonly page?: number;
   readonly pageSize?: number;
 }
 
 export interface MailListResult {
+  readonly accountId: string;
   readonly folder: string;
   readonly total: number;
   readonly page: number;
@@ -201,12 +244,14 @@ export interface MailMessageRef {
 }
 
 export interface MailFlagRequest {
+  readonly accountId?: string;
   readonly folder: string;
   readonly uids: readonly number[];
   readonly action: MailFlagAction;
 }
 
 export interface MailMoveRequest {
+  readonly accountId?: string;
   readonly folder: string;
   readonly uids: readonly number[];
   /** Thư mục đích; bỏ trống nghĩa là chuyển vào Thùng rác (xoá hẳn nếu đang ở Thùng rác). */
@@ -215,6 +260,8 @@ export interface MailMoveRequest {
 
 /** Nội dung soạn thư gửi lên (phần tệp đính kèm đi kèm multipart, không nằm ở đây). */
 export interface ComposeMailRequest {
+  /** Hộp thư gửi đi ("Gửi từ"); bỏ trống là hộp thư mặc định. */
+  readonly accountId?: string;
   readonly to: readonly string[];
   readonly cc?: readonly string[];
   readonly bcc?: readonly string[];
@@ -229,11 +276,13 @@ export interface ComposeMailRequest {
 }
 
 export interface MailSendResult {
+  readonly accountId: string;
   readonly messageId: string;
   readonly savedToSent: boolean;
 }
 
 export interface MailDraftResult {
+  readonly accountId: string;
   readonly folder: string;
   readonly uid: number | null;
 }
@@ -246,6 +295,8 @@ export interface CoreMailReceivedPayload {
   readonly actorUserId: string | null;
   /** Số thư mới chưa đọc từ lần báo trước. */
   readonly count: number;
+  readonly accountId: string;
+  readonly accountEmail: string;
   readonly latestUid: number;
   readonly fromName: string;
   readonly subject: string;

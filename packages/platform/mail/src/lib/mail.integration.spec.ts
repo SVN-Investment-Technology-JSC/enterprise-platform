@@ -42,6 +42,8 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
       usernameMode: 'local',
       allowInvalidCertificate: true,
       maxAttachmentMb: 5,
+      maxAccountsPerUser: 2,
+      allowServerOverride: false,
       saveSentCopy: true,
     });
   });
@@ -58,13 +60,13 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
 
   it('mật khẩu sai báo lỗi tiếng Việt và không lưu tài khoản', async () => {
     await expect(service.connectAccount(alice, { email: 'alice@erp.test', password: 'sai-mat-khau' })).rejects.toMatchObject({ code: 'MAIL_AUTH_FAILED' });
-    expect(await store.account('t1', 'alice')).toBeNull();
+    expect(await store.accounts('t1', 'alice')).toEqual([]);
   });
 
   it('nối hộp thư, gửi thư, liệt kê, đọc, đánh dấu, tìm, chuyển và xoá', async () => {
     await service.connectAccount(alice, { email: 'alice@erp.test', password: 'alice-pass' });
     await service.connectAccount(bob, { email: 'bob@erp.test', password: 'bob-pass' });
-    const stored = await store.account('t1', 'alice');
+    const [stored] = await store.accounts('t1', 'alice');
     expect(stored?.passwordCipher).not.toContain('alice-pass');
 
     const sent = await service.send(
@@ -105,7 +107,7 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
     const sentList = await service.list(alice, { folder: 'Sent' }).catch(() => undefined);
     if (sentList) expect(sentList.total).toBeGreaterThanOrEqual(0);
 
-    const poll = await service.poll(bob, 'INBOX');
+    const poll = await service.poll(bob, undefined, 'INBOX');
     expect(poll.total).toBe(1);
 
     await service.move(bob, { folder: 'INBOX', uids: [item.uid] });
@@ -115,6 +117,63 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
   it('chỉ đọc được hộp thư của chính mình', async () => {
     const list = await service.list(alice, { folder: 'INBOX' });
     expect(list.items.every((item) => item.from?.address !== 'bob@erp.test')).toBe(true);
+  });
+  describe('nhiều hộp thư mỗi người', () => {
+    const carol = principal('carol');
+    let first = '';
+    let second = '';
+
+    it('thêm hộp thứ hai bằng máy chủ chung, hộp đầu là mặc định, giới hạn số hộp', async () => {
+      const a = await service.connectAccount(carol, { email: 'alice@erp.test', password: 'alice-pass', displayName: 'Hộp 1' });
+      const b = await service.connectAccount(carol, { email: 'bob@erp.test', password: 'bob-pass', displayName: 'Hộp 2' });
+      first = a.id;
+      second = b.id;
+      expect(a.isDefault).toBe(true);
+      expect(b.isDefault).toBe(false);
+      expect(a.color).not.toBe(b.color);
+      const status = await service.status(carol);
+      expect(status.accounts.map((account) => account.email)).toEqual(['alice@erp.test', 'bob@erp.test']);
+      await expect(service.connectAccount(carol, { email: 'admin@erp.test', password: 'admin-pass' })).rejects.toThrow('tối đa 2');
+      await expect(service.connectAccount(carol, { email: 'alice@erp.test', password: 'alice-pass' })).rejects.toThrow('tối đa 2');
+    });
+
+    it('mỗi hộp đọc đúng dữ liệu của mình; chọn hộp gửi đi bằng SMTP của hộp đó', async () => {
+      const fromSecond = await service.send(carol, { accountId: second, to: ['alice@erp.test'], subject: 'Từ hộp 2', html: '<p>x</p>' }, []);
+      expect(fromSecond.accountId).toBe(second);
+      let inbox = await service.list(carol, { account: first, folder: 'INBOX' });
+      for (let i = 0; i < 20 && !inbox.items.some((item) => item.subject === 'Từ hộp 2'); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        inbox = await service.list(carol, { account: first, folder: 'INBOX' });
+      }
+      const mail = inbox.items.find((item) => item.subject === 'Từ hộp 2');
+      expect(mail?.from?.address).toBe('bob@erp.test');
+      expect(inbox.accountId).toBe(first);
+      const other = await service.list(carol, { account: second, folder: 'INBOX' });
+      expect(other.items.some((item) => item.subject === 'Từ hộp 2')).toBe(false);
+      const badge = await service.poll(carol, first, 'INBOX');
+      expect(badge.unseen).toBeGreaterThanOrEqual(1);
+    });
+
+    it('người khác không dùng được mã hộp thư của carol', async () => {
+      await expect(service.list(alice, { account: second, folder: 'INBOX' })).rejects.toMatchObject({ code: 'MAIL_NO_ACCOUNT' });
+      await expect(service.disconnectAccount(alice, second)).resolves.toBeUndefined();
+      expect((await service.status(carol)).accounts).toHaveLength(2);
+    });
+
+    it('xoá một hộp không ảnh hưởng hộp còn lại; hộp còn lại thành mặc định', async () => {
+      await service.disconnectAccount(carol, first);
+      const status = await service.status(carol);
+      expect(status.accounts).toHaveLength(1);
+      expect(status.accounts[0]).toMatchObject({ id: second, isDefault: true });
+      await expect(service.list(carol, { account: first, folder: 'INBOX' })).rejects.toMatchObject({ code: 'MAIL_NO_ACCOUNT' });
+      expect((await service.list(carol, { folder: 'INBOX' })).accountId).toBe(second);
+    });
+
+    it('đổi tên, màu, chữ ký, mặc định riêng từng hộp', async () => {
+      const updated = await service.updateProfile(carol, second, { displayName: 'Kinh doanh', color: '#7c3aed', signature: '<p>Trân trọng</p>', notify: false });
+      expect(updated).toMatchObject({ displayName: 'Kinh doanh', color: '#7c3aed', notify: false, signature: '<p>Trân trọng</p>' });
+      await expect(service.updateProfile(alice, second, { displayName: 'x' })).rejects.toMatchObject({ code: 'MAIL_NOT_FOUND' });
+    });
   });
 });
 

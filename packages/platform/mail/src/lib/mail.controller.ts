@@ -79,53 +79,71 @@ export class MailController {
     return this.mail.testSettings(await this.writer(request), body);
   }
 
-  @Put('account')
+  /** Thêm hộp thư mới, hoặc sửa mật khẩu/thông tin đăng nhập của hộp đã có (body có `id`). */
+  @Post('accounts')
+  @HttpCode(200)
   async connect(@Req() request: Request, @Body() body: unknown) {
     return this.mail.connectAccount(await this.writer(request), body);
   }
 
-  @Put('account/profile')
-  async profile(@Req() request: Request, @Body() body: unknown) {
-    return this.mail.updateProfile(await this.writer(request), body);
+  @Put('accounts/:id')
+  async profile(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    return this.mail.updateProfile(await this.writer(request), id, body);
   }
 
-  @Delete('account')
+  @Delete('accounts/:id')
   @HttpCode(204)
-  async disconnect(@Req() request: Request) {
-    await this.mail.disconnectAccount(await this.writer(request));
+  async disconnect(@Req() request: Request, @Param('id') id: string) {
+    await this.mail.disconnectAccount(await this.writer(request), id);
   }
 
   @Get('folders')
-  async folders(@Req() request: Request) {
-    return { folders: await this.mail.folders(await this.reader(request)) };
+  async folders(@Req() request: Request, @Query('account') account?: string) {
+    return { accountId: account ?? null, folders: await this.mail.folders(await this.reader(request), account) };
   }
 
   @Get('poll')
-  async poll(@Req() request: Request, @Query('folder') folder?: string) {
-    return this.mail.poll(await this.reader(request), folder);
+  async poll(@Req() request: Request, @Query('account') account?: string, @Query('folder') folder?: string) {
+    return this.mail.poll(await this.reader(request), account, folder);
   }
 
   @Get('messages')
   async list(
     @Req() request: Request,
+    @Query('account') account?: string,
     @Query('folder') folder?: string,
     @Query('filter') filter?: string,
     @Query('q') q?: string,
+    @Query('scope') scope?: string,
+    @Query('since') since?: string,
+    @Query('before') before?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
-    return this.mail.list(await this.reader(request), { folder, filter, q, page, pageSize });
+    return this.mail.list(await this.reader(request), { account, folder, filter, q, scope, since, before, page, pageSize });
   }
 
   @Get('messages/:uid')
   async read(
     @Req() request: Request,
     @Param('uid') uid: string,
+    @Query('account') account?: string,
     @Query('folder') folder?: string,
     @Query('images') images?: string,
     @Query('peek') peek?: string,
   ) {
-    return this.mail.read(await this.reader(request), { folder, uid: Number(uid), images: images === '1', peek: peek === '1' });
+    return this.mail.read(await this.reader(request), { account, folder, uid: Number(uid), images: images === '1', peek: peek === '1' });
+  }
+
+  @Get('messages/:uid/raw')
+  async raw(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Param('uid') uid: string, @Query('account') account?: string, @Query('folder') folder?: string) {
+    const data = await this.mail.raw(await this.reader(request), { account, folder, uid: Number(uid) });
+    response.setHeader('Content-Type', 'message/rfc822');
+    response.setHeader('Content-Disposition', `attachment; filename="thu-${Number(uid) || 0}.eml"`);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('Content-Length', String(data.length));
+    return new StreamableFile(data);
   }
 
   @Get('messages/:uid/attachments/:part')
@@ -134,9 +152,10 @@ export class MailController {
     @Res({ passthrough: true }) response: Response,
     @Param('uid') uid: string,
     @Param('part') part: string,
+    @Query('account') account?: string,
     @Query('folder') folder?: string,
   ) {
-    const file = await this.mail.attachment(await this.reader(request), { folder, uid: Number(uid), part });
+    const file = await this.mail.attachment(await this.reader(request), { account, folder, uid: Number(uid), part });
     const name = safeFileName(file.filename);
     response.setHeader('Content-Type', RISKY_TYPES.test(file.contentType) ? 'application/octet-stream' : file.contentType || 'application/octet-stream');
     response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);

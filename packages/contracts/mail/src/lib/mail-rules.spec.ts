@@ -20,6 +20,8 @@ const valid: SaveMailServerSettingsRequest = {
   usernameMode: 'email',
   allowInvalidCertificate: false,
   maxAttachmentMb: 20,
+  maxAccountsPerUser: 10,
+  allowServerOverride: false,
   saveSentCopy: true,
 };
 
@@ -48,6 +50,7 @@ describe('mail rules', () => {
     expect(mailSettingsProblem({ ...valid, smtp: { ...valid.smtp, host: 'https://mail.x.vn/' } })).toContain('SMTP');
     expect(mailSettingsProblem({ ...valid, imap: { ...valid.imap, port: 70000 } })).toContain('Cổng');
     expect(mailSettingsProblem({ ...valid, maxAttachmentMb: 500 })).toContain('MB');
+    expect(mailSettingsProblem({ ...valid, maxAccountsPerUser: 0 })).toContain('hộp thư');
     expect(mailSettingsProblem({ ...valid, tlsServername: 'a b' })).toContain('chứng chỉ');
   });
 

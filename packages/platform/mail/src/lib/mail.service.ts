@@ -1,6 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import {
   MAIL_ABSOLUTE_MAX_ATTACHMENT_MB,
+  MAIL_ACCOUNT_COLORS,
+  isMailColor,
+  mailSettingsProblem as settingsProblem,
   MAIL_MAX_ATTACHMENT_FILES,
   MAIL_MAX_RECIPIENTS,
   MAIL_MAX_SIGNATURE,
@@ -12,6 +16,7 @@ import {
   type ComposeMailRequest,
   type ConnectMailAccountRequest,
   type MailAccountInfo,
+  type MailAccountServerOverride,
   type MailDraftResult,
   type MailFlagRequest,
   type MailFolder,
@@ -20,6 +25,7 @@ import {
   type MailMessageDetail,
   type MailMoveRequest,
   type MailNotReady,
+  type MailSearchScope,
   type MailSendResult,
   type MailServerSettings,
   type MailSettingsTestResult,
@@ -34,6 +40,7 @@ import {
   explainMailError,
   mailForbidden,
   mailInvalid,
+  mailNotFound,
   mailNotReady,
 } from './mail-errors.js';
 import { MailHostBlocked, MailHostPolicy } from './mail-host-policy.js';
@@ -57,7 +64,7 @@ import { ImapSessions, createImapClient, type ImapConnection } from './mail-imap
 import { probeImap, probeSmtp } from './mail-probe.js';
 import { MailSecrets } from './mail-secrets.js';
 import { buildMessage, createSmtpTransport, sendRaw, singleLine, type OutgoingAttachment, type SmtpConnection } from './mail-smtp.js';
-import { MailStore, type MailAccountRow, type MailDatabases, type MailStorePort } from './mail-store.js';
+import { MailStore, type MailAccountRow, type MailDatabases, type MailStorePort, type ProfilePatch } from './mail-store.js';
 
 export interface MailServiceOptions {
   readonly sessions?: ImapSessions;
@@ -81,6 +88,7 @@ export interface UploadedFile {
 
 interface MailContext {
   readonly key: string;
+  readonly owner: string;
   readonly settings: MailServerSettings;
   readonly account: MailAccountRow;
   readonly imap: ImapConnection;
@@ -88,6 +96,7 @@ interface MailContext {
 }
 
 interface NormalizedCompose {
+  readonly accountId?: string;
   readonly to: string[];
   readonly cc: string[];
   readonly bcc: string[];
@@ -96,6 +105,13 @@ interface NormalizedCompose {
   readonly replyTo?: ComposeMailRequest['replyTo'];
   readonly forwardOf?: ComposeMailRequest['forwardOf'];
   readonly replaceDraft?: ComposeMailRequest['replaceDraft'];
+}
+
+interface ServerView {
+  readonly imap: { host: string; port: number; security: 'ssl' | 'starttls' };
+  readonly smtp: { host: string; port: number; security: 'ssl' | 'starttls' };
+  readonly tlsServername: string;
+  readonly allowInvalidCertificate: boolean;
 }
 
 const NO_ACCOUNT = 'Bạn chưa nối hộp thư. Nhập mật khẩu hộp thư của bạn ở phần Tài khoản.';
@@ -107,14 +123,26 @@ function held(principal: Pick<TenantUserPrincipal, 'permissions' | 'roles'>, act
 
 function toInfo(row: MailAccountRow): MailAccountInfo {
   return {
+    id: row.id,
     email: row.email,
     username: row.username,
     displayName: row.displayName,
     signature: row.signature,
+    color: row.color,
+    isDefault: row.isDefault,
+    sortOrder: row.sortOrder,
+    notify: row.notify,
+    customServer: row.serverOverride !== null,
     status: row.status,
     lastError: row.lastError,
     lastCheckedAt: row.lastCheckedAt,
   };
+}
+
+/** Hộp thư được chọn: theo mã, không có mã thì hộp mặc định (hoặc hộp đầu tiên). */
+function pickAccount(accounts: readonly MailAccountRow[], accountId: string | undefined): MailAccountRow | undefined {
+  if (accountId) return accounts.find((account) => account.id === accountId);
+  return accounts.find((account) => account.isDefault) ?? accounts[0];
 }
 
 const isFolderPath = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 500;
@@ -158,26 +186,26 @@ export class MailService {
     if (!canUse && !canConfigure) throw mailForbidden('Bạn chưa được dùng Mail. Liên hệ quản trị để được cấp quyền.');
     const base = {
       capabilities: { canUse: canUse || canConfigure, canConfigure },
-      limits: { maxAttachmentMb: 20, maxRecipients: MAIL_MAX_RECIPIENTS, pageSize: MAIL_PAGE_SIZE },
+      limits: { maxAttachmentMb: 20, maxRecipients: MAIL_MAX_RECIPIENTS, pageSize: MAIL_PAGE_SIZE, maxAccounts: 10, allowServerOverride: false },
     };
     let settings: MailServerSettings;
-    let account: MailAccountRow | null = null;
+    let accounts: MailAccountRow[] = [];
     try {
       settings = await this.settings(principal.tenantId);
-      account = await this.store.account(principal.tenantId, principal.userId);
+      accounts = await this.store.accounts(principal.tenantId, principal.userId);
     } catch (error) {
       if (error instanceof MailFailure && error.code === 'MAIL_NOT_READY') {
-        return { ...base, notReady: 'schema', notReadyMessage: error.message, account: null, emailDomain: '', usernameMode: 'email' };
+        return { ...base, notReady: 'schema', notReadyMessage: error.message, accounts: [], emailDomain: '', usernameMode: 'email' };
       }
       throw error;
     }
     const notReady = this.notReady(settings);
     return {
       ...base,
-      limits: { ...base.limits, maxAttachmentMb: settings.maxAttachmentMb },
+      limits: { ...base.limits, maxAttachmentMb: settings.maxAttachmentMb, maxAccounts: settings.maxAccountsPerUser, allowServerOverride: settings.allowServerOverride },
       notReady: notReady?.kind ?? null,
       notReadyMessage: notReady?.message ?? '',
-      account: account ? toInfo(account) : null,
+      accounts: accounts.map(toInfo),
       emailDomain: settings.emailDomain,
       usernameMode: settings.usernameMode,
     };
@@ -251,6 +279,8 @@ export class MailService {
       usernameMode: value.usernameMode === 'local' ? 'local' : 'email',
       allowInvalidCertificate: value.allowInvalidCertificate === true,
       maxAttachmentMb: Number(value.maxAttachmentMb ?? 20),
+      maxAccountsPerUser: Number(value.maxAccountsPerUser ?? 10),
+      allowServerOverride: value.allowServerOverride === true,
       saveSentCopy: value.saveSentCopy !== false,
     };
     const problem = mailSettingsProblem(settings);
@@ -289,27 +319,37 @@ export class MailService {
 
   // ---------------------------------------------------------------- tài khoản
 
+  /**
+   * Thêm hộp thư mới, hoặc (có `id`) đổi mật khẩu và thông tin đăng nhập của hộp thư đã có. Thử đăng nhập IMAP và SMTP đúng một lần
+   * bằng kết nối riêng; sai thì dừng và báo, không lưu.
+   */
   async connectAccount(principal: TenantUserPrincipal, input: unknown): Promise<MailAccountInfo> {
     this.requireUse(principal);
     const body = (input ?? {}) as Partial<ConnectMailAccountRequest>;
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (!isMailAddress(email)) throw mailInvalid('Nhập địa chỉ email của hộp thư (ví dụ ten@congty.vn).');
     const settings = await this.settings(principal.tenantId);
-    const defaultUsername = settings.usernameMode === 'local' ? email.slice(0, email.lastIndexOf('@')) : email;
-    const username = (typeof body.username === 'string' && body.username.trim() ? body.username.trim() : defaultUsername).slice(0, 254);
-    const displayName = (typeof body.displayName === 'string' ? singleLine(body.displayName) : principal.displayName).slice(0, 200);
     const notReady = this.notReady(settings);
     if (notReady) throw mailNotReady(notReady.message);
-    const existing = await this.store.account(principal.tenantId, principal.userId);
+    const accounts = await this.store.accounts(principal.tenantId, principal.userId);
+    const existing = body.id ? accounts.find((account) => account.id === body.id) : undefined;
+    if (body.id && !existing) throw mailNotFound('Không tìm thấy hộp thư cần sửa.');
+    if (!existing && accounts.length >= settings.maxAccountsPerUser) throw mailInvalid(`Mỗi người tối đa ${settings.maxAccountsPerUser} hộp thư.`);
+    const override = settings.allowServerOverride ? this.normalizeOverride(body.serverOverride === undefined ? existing?.serverOverride : body.serverOverride) : null;
+    const defaultUsername = settings.usernameMode === 'local' ? email.slice(0, email.lastIndexOf('@')) : email;
+    const username = (typeof body.username === 'string' && body.username.trim() ? body.username.trim() : existing && existing.email === email ? existing.username : defaultUsername).slice(0, 254);
+    const displayName = (typeof body.displayName === 'string' && body.displayName.trim() ? singleLine(body.displayName) : (existing?.displayName ?? principal.displayName)).slice(0, 200);
+    const color = isMailColor(body.color) ? body.color : (existing?.color ?? MAIL_ACCOUNT_COLORS[accounts.length % MAIL_ACCOUNT_COLORS.length]!);
+    const id = existing?.id ?? randomUUID();
     let password = typeof body.password === 'string' ? body.password : '';
     if (!password) {
       if (!existing) throw mailInvalid('Nhập mật khẩu hộp thư.');
-      password = this.decrypt(existing, principal.userId);
+      password = this.decrypt(existing);
     }
     if (password.length > 256) throw mailInvalid('Mật khẩu hộp thư quá dài.');
-    const imap = await this.imapConnection(settings, username, password);
-    const smtp = await this.smtpConnection(settings, username, password, email);
-    // Thử đăng nhập đúng MỘT lần mỗi bên bằng kết nối riêng; sai thì dừng và báo, không tự thử lại.
+    const effective = this.effectiveServer(settings, override);
+    const imap = await this.imapConnection(effective, username, password);
+    const smtp = await this.smtpConnection(effective, username, password, email);
     try {
       const client = createImapClient(imap);
       client.on('error', () => undefined);
@@ -330,42 +370,95 @@ export class MailService {
       throw new MailFailure(failure.code, `Nhận thư được nhưng gửi thư (SMTP) lỗi. ${failure.message}`, failure.getStatus());
     }
     const row = await this.store.saveAccount(principal.tenantId, {
+      id,
       userId: principal.userId,
       email,
       username,
-      passwordCipher: this.encrypt(password, principal.userId),
+      passwordCipher: this.encrypt(password, id),
       displayName: displayName || email,
+      color,
+      serverOverride: override,
+      maxAccounts: settings.maxAccountsPerUser,
     });
-    this.sessions.invalidate(`${principal.tenantId}:${principal.userId}`);
+    this.sessions.invalidate(this.sessionKey(principal, id));
     return toInfo(row);
   }
 
-  async updateProfile(principal: TenantUserPrincipal, input: unknown): Promise<MailAccountInfo> {
+  private normalizeOverride(raw: unknown): MailAccountServerOverride | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const value = raw as Record<string, unknown>;
+    const endpoint = (item: unknown) => {
+      const part = (item ?? {}) as Record<string, unknown>;
+      return {
+        host: typeof part.host === 'string' ? part.host.trim().toLowerCase() : '',
+        port: Number(part.port),
+        security: part.security === 'starttls' ? ('starttls' as const) : part.security === 'ssl' ? ('ssl' as const) : ('' as never),
+      };
+    };
+    const override: MailAccountServerOverride = {
+      imap: endpoint(value.imap),
+      smtp: endpoint(value.smtp),
+      tlsServername: typeof value.tlsServername === 'string' ? value.tlsServername.trim().toLowerCase() : '',
+      allowInvalidCertificate: value.allowInvalidCertificate === true,
+    };
+    const problem = settingsProblem({
+      enabled: true,
+      ...override,
+      emailDomain: '',
+      usernameMode: 'email',
+      maxAttachmentMb: 1,
+      maxAccountsPerUser: 1,
+      allowServerOverride: false,
+      saveSentCopy: true,
+    });
+    if (problem) throw mailInvalid(problem);
+    return override;
+  }
+
+  /** Cấu hình máy chủ áp cho một hộp thư: máy chủ riêng (nếu được phép) hoặc máy chủ chung của công ty. */
+  private effectiveServer(settings: MailServerSettings, override: MailAccountServerOverride | null) {
+    if (settings.allowServerOverride && override) return override;
+    return { imap: settings.imap, smtp: settings.smtp, tlsServername: settings.tlsServername, allowInvalidCertificate: settings.allowInvalidCertificate };
+  }
+
+  /** Đổi tên, màu, chữ ký, mặc định, thông báo, thứ tự của một hộp thư (không đụng mật khẩu). */
+  async updateProfile(principal: TenantUserPrincipal, accountId: string, input: unknown): Promise<MailAccountInfo> {
     this.requireUse(principal);
     const body = (input ?? {}) as Partial<UpdateMailProfileRequest>;
-    const signature = typeof body.signature === 'string' ? body.signature : '';
-    if (signature.length > MAIL_MAX_SIGNATURE) throw mailInvalid(`Chữ ký tối đa ${MAIL_MAX_SIGNATURE} ký tự.`);
-    const displayName = typeof body.displayName === 'string' ? singleLine(body.displayName).slice(0, 200) : '';
-    const row = await this.store.updateProfile(principal.tenantId, principal.userId, displayName, signature);
-    if (!row) throw new MailFailure('MAIL_NO_ACCOUNT', NO_ACCOUNT, 409);
+    const patch: ProfilePatch = {
+      ...(typeof body.displayName === 'string' ? { displayName: singleLine(body.displayName).slice(0, 200) } : {}),
+      ...(typeof body.signature === 'string' ? { signature: body.signature } : {}),
+      ...(isMailColor(body.color) ? { color: body.color } : {}),
+      ...(typeof body.isDefault === 'boolean' ? { isDefault: body.isDefault } : {}),
+      ...(typeof body.notify === 'boolean' ? { notify: body.notify } : {}),
+      ...(Number.isInteger(body.sortOrder) ? { sortOrder: Number(body.sortOrder) } : {}),
+    };
+    if (patch.signature !== undefined && patch.signature.length > MAIL_MAX_SIGNATURE) throw mailInvalid(`Chữ ký tối đa ${MAIL_MAX_SIGNATURE} ký tự.`);
+    const row = await this.store.updateProfile(principal.tenantId, principal.userId, accountId, patch);
+    if (!row) throw mailNotFound('Không tìm thấy hộp thư.');
     return toInfo(row);
   }
 
-  async disconnectAccount(principal: TenantUserPrincipal): Promise<void> {
+  /** Ngắt một hộp thư (xoá mật khẩu đã lưu); các hộp thư khác của người này không bị ảnh hưởng. */
+  async disconnectAccount(principal: TenantUserPrincipal, accountId: string): Promise<void> {
     this.requireUse(principal);
-    this.sessions.invalidate(`${principal.tenantId}:${principal.userId}`);
-    await this.store.deleteAccount(principal.tenantId, principal.userId);
+    this.sessions.invalidate(this.sessionKey(principal, accountId));
+    await this.store.deleteAccount(principal.tenantId, principal.userId, accountId);
   }
 
-  private encrypt(password: string, userId: string): string {
+  private sessionKey(principal: TenantUserPrincipal, accountId: string): string {
+    return `${principal.tenantId}:${principal.userId}:${accountId}`;
+  }
+
+  private encrypt(password: string, accountId: string): string {
     if (!this.secrets) throw mailNotReady('Máy chủ chưa có khoá mã hoá hộp thư (MAIL_SECRET_KEY). Liên hệ quản trị nền tảng.');
-    return this.secrets.encrypt(password, userId);
+    return this.secrets.encrypt(password, accountId);
   }
 
-  private decrypt(account: MailAccountRow, userId: string): string {
+  private decrypt(account: MailAccountRow): string {
     if (!this.secrets) throw mailNotReady('Máy chủ chưa có khoá mã hoá hộp thư (MAIL_SECRET_KEY). Liên hệ quản trị nền tảng.');
     try {
-      return this.secrets.decrypt(account.passwordCipher, userId);
+      return this.secrets.decrypt(account.passwordCipher, account.id);
     } catch {
       throw new MailFailure('MAIL_AUTH_FAILED', 'Không đọc được mật khẩu hộp thư đã lưu. Nhập lại mật khẩu ở phần Tài khoản.', 422);
     }
@@ -373,7 +466,7 @@ export class MailService {
 
   // ---------------------------------------------------------------- kết nối
 
-  private async imapConnection(settings: MailServerSettings, username: string, password: string): Promise<ImapConnection> {
+  private async imapConnection(settings: ServerView, username: string, password: string): Promise<ImapConnection> {
     try {
       return {
         host: await this.address(settings.imap.host),
@@ -389,7 +482,7 @@ export class MailService {
     }
   }
 
-  private async smtpConnection(settings: MailServerSettings, username: string, password: string, email: string): Promise<SmtpConnection> {
+  private async smtpConnection(settings: ServerView, username: string, password: string, email: string): Promise<SmtpConnection> {
     try {
       return {
         host: await this.address(settings.smtp.host),
@@ -406,49 +499,55 @@ export class MailService {
     }
   }
 
-  private async context(principal: TenantUserPrincipal): Promise<MailContext> {
+  private async context(principal: TenantUserPrincipal, accountId?: string): Promise<MailContext> {
     this.requireUse(principal);
     const settings = await this.settings(principal.tenantId);
     const notReady = this.notReady(settings);
     if (notReady) throw mailNotReady(notReady.message);
-    const account = await this.store.account(principal.tenantId, principal.userId);
-    if (!account) throw new MailFailure('MAIL_NO_ACCOUNT', NO_ACCOUNT, 409);
+    const accounts = await this.store.accounts(principal.tenantId, principal.userId);
+    const account = pickAccount(accounts, accountId);
+    if (!account) throw new MailFailure('MAIL_NO_ACCOUNT', accountId ? 'Không tìm thấy hộp thư này.' : NO_ACCOUNT, accountId ? 404 : 409);
     if (account.status === 'auth_failed') {
-      throw new MailFailure('MAIL_AUTH_FAILED', 'Mật khẩu hộp thư không còn đúng. Nhập lại mật khẩu ở phần Tài khoản (hệ thống đã dừng tự thử lại để tránh bị khoá tài khoản).', 422);
+      throw new MailFailure('MAIL_AUTH_FAILED', `Mật khẩu hộp thư ${account.email} không còn đúng. Nhập lại mật khẩu ở phần Tài khoản (hệ thống đã dừng tự thử lại để tránh bị khoá tài khoản).`, 422);
     }
-    const password = this.decrypt(account, principal.userId);
-    const imap = await this.imapConnection(settings, account.username, password);
-    this.touch(principal);
+    const password = this.decrypt(account);
+    const server = this.effectiveServer(settings, account.serverOverride);
+    const imap = await this.imapConnection(server, account.username, password);
+    this.touch(principal, account.id);
     return {
-      key: `${principal.tenantId}:${principal.userId}`,
+      key: this.sessionKey(principal, account.id),
+      owner: `${principal.tenantId}:${principal.userId}`,
       settings,
       account,
       imap,
-      smtp: () => this.smtpConnection(settings, account.username, password, account.email),
+      smtp: () => this.smtpConnection(server, account.username, password, account.email),
     };
   }
 
-  private touch(principal: TenantUserPrincipal): void {
-    const key = `${principal.tenantId}:${principal.userId}`;
-    if ((this.touched.get(key) ?? 0) > this.now() - 30_000) return;
-    this.touched.set(key, this.now());
-    void this.store.touchActive(principal.tenantId, principal.userId).catch(() => undefined);
+  private touch(principal: TenantUserPrincipal, accountId: string): void {
+    if ((this.touched.get(accountId) ?? 0) > this.now() - 30_000) return;
+    this.touched.set(accountId, this.now());
+    void this.store.touchActive(principal.tenantId, accountId).catch(() => undefined);
   }
 
   /** Chạy thao tác IMAP trên kết nối dùng chung của người này; đổi lỗi sang tiếng Việt và ghi trạng thái hộp thư khi cần. */
-  private async imap<T>(principal: TenantUserPrincipal, work: (client: Parameters<Parameters<ImapSessions['withClient']>[2]>[0], context: MailContext) => Promise<T>): Promise<T> {
-    const context = await this.context(principal);
+  private async imap<T>(
+    principal: TenantUserPrincipal,
+    accountId: string | undefined,
+    work: (client: Parameters<Parameters<ImapSessions['withClient']>[2]>[0], context: MailContext) => Promise<T>,
+  ): Promise<T> {
+    const context = await this.context(principal, accountId);
     try {
-      const result = await this.sessions.withClient(context.key, context.imap, (client) => work(client, context));
-      if (context.account.status !== 'ok') void this.store.markStatus(principal.tenantId, principal.userId, 'ok', '').catch(() => undefined);
+      const result = await this.sessions.withClient(context.key, context.imap, (client) => work(client, context), context.owner);
+      if (context.account.status !== 'ok') void this.store.markStatus(principal.tenantId, context.account.id, 'ok', '').catch(() => undefined);
       return result;
     } catch (error) {
       if (error instanceof MailFailure && error.code !== 'MAIL_AUTH_FAILED') throw error;
       const failure = this.explain(error, 'IMAP');
       if (failure.code === 'MAIL_AUTH_FAILED') {
-        await this.store.markStatus(principal.tenantId, principal.userId, 'auth_failed', failure.message);
+        await this.store.markStatus(principal.tenantId, context.account.id, 'auth_failed', failure.message);
       } else if (failure.code === 'MAIL_SERVER_UNREACHABLE' || failure.code === 'MAIL_CERTIFICATE' || failure.code === 'MAIL_TLS_MISMATCH') {
-        if (context.account.status !== 'error') await this.store.markStatus(principal.tenantId, principal.userId, 'error', failure.message).catch(() => undefined);
+        if (context.account.status !== 'error') await this.store.markStatus(principal.tenantId, context.account.id, 'error', failure.message).catch(() => undefined);
       }
       throw failure;
     }
@@ -456,36 +555,49 @@ export class MailService {
 
   // ---------------------------------------------------------------- đọc
 
-  folders(principal: TenantUserPrincipal): Promise<MailFolder[]> {
-    return this.imap(principal, (client) => listFolders(client));
+  folders(principal: TenantUserPrincipal, accountId?: string): Promise<MailFolder[]> {
+    return this.imap(principal, accountId, (client) => listFolders(client));
   }
 
-  list(principal: TenantUserPrincipal, query: { folder?: string; filter?: string; q?: string; page?: string | number; pageSize?: string | number }): Promise<MailListResult> {
+  list(
+    principal: TenantUserPrincipal,
+    query: { account?: string; folder?: string; filter?: string; q?: string; scope?: string; since?: string; before?: string; page?: string | number; pageSize?: string | number },
+  ): Promise<MailListResult> {
     const filter: MailListFilter = query.filter === 'unread' || query.filter === 'starred' || query.filter === 'attachments' ? query.filter : 'all';
-    return this.imap(principal, (client) =>
-      listMessages(client, {
+    return this.imap(principal, query.account, async (client, context) => ({
+      ...(await listMessages(client, {
         folder: isFolderPath(query.folder) ? query.folder : 'INBOX',
         filter,
         q: query.q,
+        scope: ['from', 'to', 'subject', 'body'].includes(String(query.scope)) ? (query.scope as MailSearchScope) : 'all',
+        ...(query.since ? { since: query.since } : {}),
+        ...(query.before ? { before: query.before } : {}),
         page: Number(query.page ?? 1) || 1,
         pageSize: Number(query.pageSize ?? MAIL_PAGE_SIZE) || MAIL_PAGE_SIZE,
-      }),
-    );
+      })),
+      accountId: context.account.id,
+    }));
   }
 
-  read(principal: TenantUserPrincipal, input: { folder?: string; uid: number; images?: boolean; peek?: boolean }): Promise<MailMessageDetail> {
+  read(principal: TenantUserPrincipal, input: { account?: string; folder?: string; uid: number; images?: boolean; peek?: boolean }): Promise<MailMessageDetail> {
     const uid = this.uid(input.uid);
-    return this.imap(principal, (client) =>
+    return this.imap(principal, input.account, (client) =>
       readMessage(client, { folder: this.folder(input.folder), uid, markSeen: !input.peek, allowRemoteImages: input.images === true }),
     );
   }
 
-  attachment(principal: TenantUserPrincipal, input: { folder?: string; uid: number; part: string }): Promise<DownloadedAttachment> {
-    return this.imap(principal, (client) => downloadAttachment(client, { folder: this.folder(input.folder), uid: this.uid(input.uid), part: input.part }));
+  /** Thư gốc dạng .eml để tải về. */
+  async raw(principal: TenantUserPrincipal, input: { account?: string; folder?: string; uid: number }): Promise<Buffer> {
+    const uid = this.uid(input.uid);
+    return this.imap(principal, input.account, (client) => fetchSource(client, this.folder(input.folder), uid));
   }
 
-  async poll(principal: TenantUserPrincipal, folder?: string) {
-    return this.imap(principal, (client) => folderStatus(client, this.folder(folder)));
+  attachment(principal: TenantUserPrincipal, input: { account?: string; folder?: string; uid: number; part: string }): Promise<DownloadedAttachment> {
+    return this.imap(principal, input.account, (client) => downloadAttachment(client, { folder: this.folder(input.folder), uid: this.uid(input.uid), part: input.part }));
+  }
+
+  async poll(principal: TenantUserPrincipal, accountId?: string, folder?: string) {
+    return this.imap(principal, accountId, (client) => folderStatus(client, this.folder(folder)));
   }
 
   // ---------------------------------------------------------------- thao tác
@@ -493,14 +605,14 @@ export class MailService {
   async flag(principal: TenantUserPrincipal, input: unknown): Promise<void> {
     const body = (input ?? {}) as Partial<MailFlagRequest>;
     if (!['seen', 'unseen', 'flag', 'unflag'].includes(String(body.action))) throw mailInvalid('Thao tác không hợp lệ.');
-    await this.imap(principal, (client) =>
+    await this.imap(principal, body.accountId, (client) =>
       setFlags(client, { folder: this.folder(body.folder), uids: this.uids(body.uids), action: body.action as MailFlagRequest['action'] }),
     );
   }
 
   async move(principal: TenantUserPrincipal, input: unknown): Promise<{ deleted: boolean }> {
     const body = (input ?? {}) as Partial<MailMoveRequest>;
-    return this.imap(principal, (client) =>
+    return this.imap(principal, body.accountId, (client) =>
       moveMessages(client, {
         folder: this.folder(body.folder),
         uids: this.uids(body.uids),
@@ -511,16 +623,18 @@ export class MailService {
 
   // ---------------------------------------------------------------- soạn, gửi
 
+  /** Gửi bằng SMTP của CHÍNH hộp thư được chọn ("Gửi từ"); không bao giờ qua SMTP thông báo của hệ thống. */
   async send(principal: TenantUserPrincipal, input: unknown, files: readonly UploadedFile[]): Promise<MailSendResult> {
-    const context = await this.context(principal);
     const compose = this.normalizeCompose(input, false);
+    const context = await this.context(principal, compose.accountId);
+    const accountId = context.account.id;
     this.checkSendRate(principal, compose.to.length + compose.cc.length + compose.bcc.length);
     const attachments = this.attachments(files, context.settings.maxAttachmentMb);
     const headers = compose.replyTo
-      ? await this.imap(principal, (client) => replyHeaders(client, this.folder(compose.replyTo!.folder), this.uid(compose.replyTo!.uid)))
+      ? await this.imap(principal, accountId, (client) => replyHeaders(client, this.folder(compose.replyTo!.folder), this.uid(compose.replyTo!.uid)))
       : undefined;
     const forwarded = compose.forwardOf?.includeAttachments
-      ? await this.imap(principal, async (client) => this.forwardAttachments(await fetchSource(client, this.folder(compose.forwardOf!.folder), this.uid(compose.forwardOf!.uid))))
+      ? await this.imap(principal, accountId, async (client) => this.forwardAttachments(await fetchSource(client, this.folder(compose.forwardOf!.folder), this.uid(compose.forwardOf!.uid))))
       : [];
     const all = [...attachments, ...forwarded];
     this.checkTotalSize(all, context.settings.maxAttachmentMb);
@@ -539,16 +653,16 @@ export class MailService {
       await sendRaw(transport, context.account.email, built);
     } catch (error) {
       const failure = this.explain(error, 'SMTP');
-      if (failure.code === 'MAIL_AUTH_FAILED') await this.store.markStatus(principal.tenantId, principal.userId, 'auth_failed', failure.message);
+      if (failure.code === 'MAIL_AUTH_FAILED') await this.store.markStatus(principal.tenantId, accountId, 'auth_failed', failure.message);
       throw failure;
     } finally {
       transport.close();
     }
-    this.recordSend(principal, built.recipients.length);
+    this.recordSend(principal);
     // Sau khi gửi xong: lưu bản Đã gửi, đánh dấu đã trả lời/chuyển tiếp, xoá bản nháp cũ. Lỗi ở đây không làm hỏng việc đã gửi.
     let savedToSent = false;
     try {
-      await this.imap(principal, async (client) => {
+      await this.imap(principal, accountId, async (client) => {
         if (context.settings.saveSentCopy) {
           const sent = await findFolder(client, 'sent');
           if (sent) {
@@ -563,12 +677,12 @@ export class MailService {
     } catch {
       /* thư đã đi; bỏ qua lỗi dọn dẹp */
     }
-    return { messageId: built.messageId, savedToSent };
+    return { accountId, messageId: built.messageId, savedToSent };
   }
 
   async saveDraft(principal: TenantUserPrincipal, input: unknown, files: readonly UploadedFile[]): Promise<MailDraftResult> {
-    const context = await this.context(principal);
     const compose = this.normalizeCompose(input, true);
+    const context = await this.context(principal, compose.accountId);
     const all = this.attachments(files, context.settings.maxAttachmentMb);
     const built = await buildMessage({
       from: { name: context.account.displayName, address: context.account.email },
@@ -579,12 +693,12 @@ export class MailService {
       html: compose.html,
       attachments: all,
     });
-    return this.imap(principal, async (client) => {
+    return this.imap(principal, context.account.id, async (client) => {
       const folder = await findFolder(client, 'drafts');
       if (!folder) throw mailInvalid('Hộp thư không có thư mục Nháp để lưu.');
       const uid = await appendMessage(client, folder, built.stored, ['\\Draft', '\\Seen']);
       if (compose.replaceDraft) await deleteDraft(client, this.folder(compose.replaceDraft.folder), this.uid(compose.replaceDraft.uid)).catch(() => undefined);
-      return { folder, uid };
+      return { accountId: context.account.id, folder, uid };
     });
   }
 
@@ -618,7 +732,9 @@ export class MailService {
     const replyTo = ref(value.replyTo);
     const forwardOf = ref(value.forwardOf);
     const replaceDraft = ref(value.replaceDraft);
+    const accountId = typeof value.accountId === 'string' && value.accountId ? value.accountId : undefined;
     return {
+      ...(accountId ? { accountId } : {}),
       to,
       cc,
       bcc,
@@ -659,7 +775,7 @@ export class MailService {
     if (recipients > MAIL_MAX_RECIPIENTS) throw mailInvalid(`Mỗi thư tối đa ${MAIL_MAX_RECIPIENTS} người nhận.`);
   }
 
-  private recordSend(principal: TenantUserPrincipal, _recipients: number): void {
+  private recordSend(principal: TenantUserPrincipal): void {
     const key = `${principal.tenantId}:${principal.userId}`;
     const log = this.sendLog.get(key) ?? [];
     log.push(this.now());

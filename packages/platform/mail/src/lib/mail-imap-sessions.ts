@@ -1,6 +1,7 @@
 import { sniName } from './mail-host-policy.js';
 import { createHash } from 'node:crypto';
 import { ImapFlow } from 'imapflow';
+import { MAIL_MAX_SESSIONS_PER_USER } from '@enterprise-platform/contracts-mail';
 import { MailFailure } from './mail-errors.js';
 
 /** Thông số một kết nối IMAP. `host` là địa chỉ IP đã kiểm (xem MailHostPolicy); `servername` để kiểm chứng chỉ TLS. */
@@ -45,6 +46,8 @@ function fingerprint(connection: ImapConnection): string {
 interface Entry {
   readonly client: ImapFlow;
   readonly fingerprint: string;
+  readonly owner: string | undefined;
+  lastUsed: number;
   readonly ready: Promise<void>;
   tail: Promise<unknown>;
   timer: NodeJS.Timeout | undefined;
@@ -62,6 +65,8 @@ export interface ImapSessionsOptions {
   readonly idleMs?: number;
   /** Số kết nối mở tối đa cùng lúc (toàn tiến trình). */
   readonly maxSessions?: number;
+  /** Số kết nối đồng thời tối đa của một người (nhiều hộp thư): vượt thì đóng kết nối nhàn rỗi lâu nhất của người đó. */
+  readonly maxPerOwner?: number;
   readonly now?: () => number;
   readonly connect?: (connection: ImapConnection) => ImapFlow;
 }
@@ -76,12 +81,14 @@ export class ImapSessions {
   private readonly cooldowns = new Map<string, Cooldown>();
   private readonly idleMs: number;
   private readonly maxSessions: number;
+  private readonly maxPerOwner: number;
   private readonly now: () => number;
   private readonly connect: (connection: ImapConnection) => ImapFlow;
 
   constructor(options: ImapSessionsOptions = {}) {
     this.idleMs = options.idleMs ?? 60_000;
     this.maxSessions = options.maxSessions ?? 200;
+    this.maxPerOwner = options.maxPerOwner ?? MAIL_MAX_SESSIONS_PER_USER;
     this.now = options.now ?? Date.now;
     this.connect = options.connect ?? createImapClient;
   }
@@ -91,7 +98,7 @@ export class ImapSessions {
   }
 
   /** Chạy `work` trên kết nối của `key`; lỗi kết nối được ném nguyên bản (nơi gọi đổi sang tiếng Việt). */
-  async withClient<T>(key: string, connection: ImapConnection, work: (client: ImapFlow) => Promise<T>): Promise<T> {
+  async withClient<T>(key: string, connection: ImapConnection, work: (client: ImapFlow) => Promise<T>, owner?: string): Promise<T> {
     const print = fingerprint(connection);
     const cooldown = this.cooldowns.get(key);
     if (cooldown && cooldown.fingerprint === print && cooldown.until > this.now()) {
@@ -103,8 +110,9 @@ export class ImapSessions {
       this.drop(key, entry);
       entry = undefined;
     }
-    if (!entry) entry = this.open(key, connection, print);
+    if (!entry) entry = this.open(key, connection, print, owner);
     const current = entry;
+    current.lastUsed = this.now();
     if (current.timer) clearTimeout(current.timer);
     const run = current.tail.then(async () => {
       await current.ready;
@@ -138,8 +146,9 @@ export class ImapSessions {
     for (const [key, entry] of [...this.entries]) this.drop(key, entry);
   }
 
-  private open(key: string, connection: ImapConnection, print: string): Entry {
+  private open(key: string, connection: ImapConnection, print: string, owner: string | undefined): Entry {
     if (this.entries.size >= this.maxSessions) this.evictIdlest();
+    if (owner) this.evictOwnerOverflow(owner);
     const client = this.connect(connection);
     // Không có bộ nghe 'error' thì lỗi socket làm sập tiến trình.
     client.on('error', () => {
@@ -153,6 +162,8 @@ export class ImapSessions {
     const entry: Entry = {
       client,
       fingerprint: print,
+      owner,
+      lastUsed: this.now(),
       ready: client.connect().catch((error: unknown) => {
         entry.dead = true;
         this.fail(key, print, error);
@@ -190,6 +201,15 @@ export class ImapSessions {
     const { client } = entry;
     if (client.usable) client.logout().catch(() => client.close());
     else client.close();
+  }
+
+  /** Người này đang có đủ kết nối: đóng kết nối dùng lâu nhất để chỗ cho hộp thư mới. */
+  private evictOwnerOverflow(owner: string): void {
+    const mine = [...this.entries].filter(([, entry]) => entry.owner === owner);
+    if (mine.length < this.maxPerOwner) return;
+    mine.sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+    const [key, entry] = mine[0]!;
+    this.drop(key, entry);
   }
 
   private evictIdlest(): void {
