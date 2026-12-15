@@ -1,12 +1,22 @@
 'use client';
 
-import { QUOTE_STATUS_LABELS, type CustomerDetail, type QuoteDetail, type QuoteLine } from '@enterprise-platform/contracts-crm';
+import {
+  QUOTE_STATUS_LABELS,
+  type CustomerDetail,
+  type QuoteDetail,
+  type QuoteLine,
+  type QuoteLineCellValue,
+  type QuoteLineColumn,
+  type QuoteSavedColumn,
+  type SaveQuoteLineColumn,
+} from '@enterprise-platform/contracts-crm';
 import { Popconfirm, SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Building2, CalendarClock, Eye, FolderKanban, GitCompare, RotateCw, Trash2, Wallet } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
 import {
+  addQuoteLine,
   addQuoteLines,
   convertQuote,
   deleteQuote,
@@ -65,6 +75,9 @@ import { QuotePromotionsPanel } from './quote-promotions-panel';
 import { lineErrorsOf } from './quote-line-picker.model';
 import { LineDetailsDialog, LineDialog, MaterialPicker } from './quote-line-dialogs';
 import { QuoteLinesTable } from './quote-lines-table';
+import { QuoteLineColumnsDialog } from './quote-line-columns-dialog';
+import type { FreeLineInput } from './quote-free-line-row';
+import { useMySavedColumns } from './use-my-saved-lines';
 import { QuotePreviewPane, previewLayoutChoice } from './quote-preview-pane';
 import { QUOTE_STATUS_TONE, canDeleteQuote, quoteActions } from './quote.model';
 import { QuoteActionBar, QuoteWorkspace, draftedDetail, generalPatch, sameGeneral, savedGeneral } from './quote-workspace';
@@ -169,6 +182,7 @@ export function QuoteEditor({
   const [editingLine, setEditingLine] = useState<QuoteLine>();
   const [viewingLine, setViewingLine] = useState<QuoteLine>();
   const [declining, setDeclining] = useState(false);
+  const [columnsOpen, setColumnsOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [section, setSection] = useState<QuoteSectionTab>('plan');
@@ -188,6 +202,11 @@ export function QuoteEditor({
   const { organizations } = useSalesOrganizations();
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
   const lookups = useQuoteFormLookups();
+  // Ô của cột thêm nhanh lưu ngay khi rời ô: xếp hàng để hai lần lưu liên tiếp luôn dùng `revision` mới nhất.
+  const detailRef = useRef<QuoteDetail | undefined>(undefined);
+  detailRef.current = detail;
+  const cellQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const savedColumns = useMySavedColumns(Boolean(detail && quoteActions(detail, capabilities, currentUserId).includes('edit')));
   const { lists: priceLists, loaded: priceListsLoaded } = usePriceLists();
   /** Bảng giá vừa chọn đang chờ xác nhận (báo giá đã có dòng thì giá tính lại). */
   const [pendingPriceList, setPendingPriceList] = useState<string | null>(null);
@@ -303,6 +322,67 @@ export function QuoteEditor({
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Thêm một dòng tự do (không có trong danh mục Kho); trả câu lỗi, rỗng là đã thêm. */
+  async function addFreeLine(line: FreeLineInput): Promise<string | undefined> {
+    const current = detailRef.current;
+    if (!current) return 'Báo giá chưa tải xong.';
+    setBusy(true);
+    try {
+      const next = await addQuoteLine(current.id, current.version.versionNo, { revision: current.version.revision, ...line });
+      setViewing(undefined);
+      setDetail(next);
+      detailRef.current = next;
+      toast.success('Đã thêm dòng tự do.');
+      return undefined;
+    } catch (cause) {
+      return quoteFormErrorMessage(cause, 'Không thêm được dòng tự do.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Lưu một ô của cột thêm nhanh ngay khi rời ô; các lần lưu xếp hàng để không lệch `revision`. */
+  function changeCell(line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null): Promise<string | undefined> {
+    const job = cellQueue.current.then(async (): Promise<string | undefined> => {
+      const current = detailRef.current;
+      if (!current) return 'Báo giá chưa tải xong.';
+      try {
+        const next = await updateQuoteVersion(current.id, current.version.versionNo, {
+          revision: current.version.revision,
+          lineCells: { [line.id]: { [column.id]: value } },
+        });
+        detailRef.current = next;
+        setDetail(next);
+        return undefined;
+      } catch (cause) {
+        return quoteFormErrorMessage(cause, 'Không lưu được ô.');
+      }
+    });
+    cellQueue.current = job;
+    return job;
+  }
+
+  /** Lưu cột thêm nhanh vào báo giá rồi (nếu đổi) vào danh sách "Lưu dùng lại" của người dùng; trả câu lỗi, rỗng là xong. */
+  async function saveColumns(columns: SaveQuoteLineColumn[], saved: QuoteSavedColumn[] | undefined): Promise<string | undefined> {
+    const current = detailRef.current;
+    if (!current) return 'Báo giá chưa tải xong.';
+    try {
+      await cellQueue.current;
+      const latest = detailRef.current ?? current;
+      const next = await updateQuoteVersion(latest.id, latest.version.versionNo, { revision: latest.version.revision, lineColumns: columns });
+      detailRef.current = next;
+      setViewing(undefined);
+      setDetail(next);
+    } catch (cause) {
+      return quoteFormErrorMessage(cause, 'Không lưu được cột.');
+    }
+    const problem = saved ? await savedColumns.save(saved) : undefined;
+    setColumnsOpen(false);
+    if (problem) toast.error(`Đã lưu cột vào báo giá, nhưng ${problem.charAt(0).toLowerCase()}${problem.slice(1)}`);
+    else toast.success(saved ? 'Đã lưu cột, báo giá sau của bạn sẽ có sẵn các cột đã tick.' : 'Đã lưu cột.');
+    return undefined;
   }
 
   const version = detail?.version;
@@ -849,6 +929,11 @@ export function QuoteEditor({
           hint: shownDiscountMode === 'ORDER' ? undefined : 'Mẫu báo giá này tính chiết khấu theo dòng.',
           onOpen: openOrderDiscount,
         }}
+        lineColumns={form.lineColumns}
+        taxByOrder={form.taxMode === 'ORDER'}
+        onCellChange={editable ? changeCell : undefined}
+        onManageColumns={editable ? () => setColumnsOpen(true) : undefined}
+        onAddFree={editable ? addFreeLine : undefined}
         onAdd={(search) => setPicking({ search })}
         onInsert={(line) => setPicking({ search: '', beforeLineNo: line.lineNo })}
         onEdit={setEditingLine}
@@ -953,6 +1038,9 @@ export function QuoteEditor({
             }
           }}
         />
+      ) : null}
+      {columnsOpen ? (
+        <QuoteLineColumnsDialog columns={form.lineColumns} saved={savedColumns.columns} onClose={() => setColumnsOpen(false)} onSave={saveColumns} />
       ) : null}
       {pendingPriceList !== null ? (
         <CrmDialog

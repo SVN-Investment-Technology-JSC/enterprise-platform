@@ -221,6 +221,7 @@ function version(
       fees: [],
       customFields: {},
       extraFields: [],
+      lineColumns: [],
       feesAmount: 0,
       organizationId: null,
       organizationName: null,
@@ -824,5 +825,245 @@ describe('QuoteService.remove: xoá báo giá Nháp hoặc Chờ duyệt', () =>
     store['deleteQuote'].mockRejectedValue(new Error('db'));
     await expect(service.remove({ ...seller, canDeleteQuote: true }, QUOTE_ID)).rejects.toThrow('db');
     expect(store['reopenDeletionLinks']).toHaveBeenCalledWith('t1', plan);
+  });
+});
+
+describe('QuoteService: dòng tự do (không có trong danh mục Kho)', () => {
+  const FREE = { revision: 3, freeName: '  Công lắp\u0000 đặt  ', unit: 'Gói', quantity: 2, overrideUnitPrice: 1_500_000 };
+
+  it('thêm dòng tự do: mã giả riêng, loại SERVICE, giá bán là giá nhập, không giá vốn, không ghi đè, không gọi Kho', async () => {
+    const { service, quotes, catalog: kho } = setup(version('DRAFT', 1, []));
+    await service.addLine(seller, QUOTE_ID, '1', FREE);
+    const line = quotes.saveVersion.mock.calls[0][4].lines[0];
+    expect(line.materialId).toMatch(/^00000000-0000-4000-8000-[0-9a-f]{12}$/);
+    expect(line).toMatchObject({
+      materialCode: '',
+      materialName: 'Công lắp đặt',
+      materialKind: 'SERVICE',
+      unit: 'Gói',
+      quantity: 2,
+      priceSource: 'MANUAL',
+      listPrice: 1_500_000,
+      unitPrice: 1_500_000,
+      discountPercent: 0,
+      lineAmount: 3_000_000,
+      vatRate: 10,
+      estUnitCost: null,
+      estCost: 0,
+      margin: null,
+      overridden: false,
+    });
+    expect(kho.calls).toBe(0);
+    // Chỉ có dòng tự do: không có doanh thu có giá vốn nên biên rỗng, không báo lỗi.
+    expect(quotes.saveVersion.mock.calls[0][4].totals).toMatchObject({ netAmount: 3_000_000, profit: 0, marginPercent: null });
+  });
+
+  it('dòng tự do cạnh dòng Kho: doanh thu dòng tự do không vào lợi nhuận, biên chỉ tính dòng có giá vốn', async () => {
+    const { service, quotes } = setup(version('DRAFT', 1, []));
+    await service.addLines(seller, QUOTE_ID, '1', {
+      revision: 3,
+      lines: [{ materialId: CAP, quantity: 10 }, { ...FREE, revision: undefined } as never],
+    });
+    const write = quotes.saveVersion.mock.calls[0][4];
+    // Cáp: 10 triệu, giá vốn 8 triệu (biên 20%); dòng tự do 3 triệu không tính.
+    expect(write.totals).toMatchObject({ netAmount: 13_000_000, estCost: 8_000_000, profit: 2_000_000, marginPercent: 20 });
+  });
+
+  it('dòng tự do thiếu tên, đơn vị, đơn giá hoặc có chiết khấu: 400, không lưu', async () => {
+    const { service, quotes } = setup(version('DRAFT', 1, []));
+    await expect(service.addLine(seller, QUOTE_ID, '1', { ...FREE, freeName: '   ' })).rejects.toMatchObject({ statusCode: 400, code: 'REQUIRED' });
+    await expect(service.addLine(seller, QUOTE_ID, '1', { ...FREE, unit: '' })).rejects.toMatchObject({ code: 'UNIT_REQUIRED' });
+    await expect(service.addLine(seller, QUOTE_ID, '1', { ...FREE, overrideUnitPrice: undefined })).rejects.toMatchObject({ code: 'PRICE_REQUIRED' });
+    await expect(service.addLine(seller, QUOTE_ID, '1', { ...FREE, overrideDiscountPercent: 5 })).rejects.toMatchObject({ code: 'LINE_DISCOUNT_NOT_ALLOWED' });
+    await expect(service.addLine(seller, QUOTE_ID, '1', { ...FREE, freeName: 'x'.repeat(301) })).rejects.toMatchObject({ code: 'TOO_LONG' });
+    await expect(service.addLine(seller, QUOTE_ID, '1', { ...FREE, overrideUnitPrice: -1 })).rejects.toMatchObject({ code: 'INVALID_NUMBER' });
+    expect(quotes.saveVersion).not.toHaveBeenCalled();
+  });
+
+  it('không giả mã dòng tự do qua materialId: Kho không có thì 400', async () => {
+    const { service } = setup(version('DRAFT', 1, []));
+    await expect(
+      service.addLine(seller, QUOTE_ID, '1', { revision: 3, materialId: '00000000-0000-4000-8000-000000000abc', quantity: 1 }),
+    ).rejects.toMatchObject({ code: 'MATERIAL_NOT_FOUND' });
+  });
+
+  it('sửa dòng tự do: đổi tên, đơn vị, số lượng, đơn giá, thuế; giữ mã giả; phiên bản mới giữ mã giả, đổi id dòng', async () => {
+    const free = quoteLine({
+      id: 'free-1',
+      materialId: '00000000-0000-4000-8000-0000000000aa',
+      materialCode: '',
+      materialName: 'Công lắp đặt',
+      materialKind: 'SERVICE',
+      unit: 'Gói',
+      quantity: 2,
+      priceSource: 'MANUAL',
+      overrideUnitPrice: 1_500_000,
+      estUnitCost: null,
+      margin: null,
+    });
+    const edited = setup(version('DRAFT', 1, [free]));
+    await edited.service.updateLine(seller, QUOTE_ID, '1', 'free-1', {
+      revision: 3,
+      materialId: free.materialId,
+      freeName: 'Công lắp đặt tại chỗ',
+      quantity: 3,
+      overrideUnitPrice: 2_000_000,
+      overrideVatRate: 8,
+    });
+    expect(edited.quotes.saveVersion.mock.calls[0][4].lines[0]).toMatchObject({
+      id: 'free-1',
+      materialId: free.materialId,
+      materialName: 'Công lắp đặt tại chỗ',
+      quantity: 3,
+      unitPrice: 2_000_000,
+      lineAmount: 6_000_000,
+      vatRate: 8,
+      margin: null,
+    });
+    const revised = setup(version('APPROVED', 1, [free]));
+    await revised.service.revise(seller, QUOTE_ID, '1', { revision: 3 });
+    const copy = revised.quotes.saveVersion.mock.calls[0][4].lines[0];
+    expect(copy.materialId).toBe(free.materialId);
+    expect(copy.id).not.toBe('free-1');
+    expect(copy).toMatchObject({ unitPrice: 1_500_000, margin: null, estUnitCost: null });
+  });
+
+  it('duyệt: dòng tự do không kéo lý do "có ghi đè giá" hay "chưa có giá vốn"', async () => {
+    const free = quoteLine({
+      id: 'free-1',
+      materialId: '00000000-0000-4000-8000-0000000000aa',
+      materialCode: '',
+      materialName: 'Công lắp đặt',
+      materialKind: 'SERVICE',
+      priceSource: 'MANUAL',
+      overrideUnitPrice: 1_500_000,
+      overridden: false,
+      estUnitCost: null,
+      margin: null,
+      lineAmount: 15_000_000,
+    });
+    const { service, quotes } = setup(version('DRAFT', 1, [free], null, { totals: { ...version('DRAFT', 1, []).totals, netAmount: 15_000_000, marginPercent: null } }));
+    await service.submit(seller, QUOTE_ID, '1', { revision: 3 });
+    // Không vượt ngưỡng nào: duyệt thẳng (biên rỗng vì chỉ có dòng tự do, không báo "không xác định biên").
+    expect(quotes.submit.mock.calls[0][3]).toMatchObject({ outcome: 'APPROVED', reasons: [] });
+  });
+});
+
+describe('QuoteService: cột thêm nhanh của bảng dòng hàng', () => {
+  const line1 = quoteLine({ id: 'line-1', lineNo: 1 });
+  const line2 = quoteLine({ id: 'line-2', lineNo: 2 });
+
+  it('thêm cột và nhập ô: lưu cột (id, tên, kiểu, hiện), giá trị theo id dòng; ô trống bị bỏ', async () => {
+    const { service, quotes } = setup(version('DRAFT', 1, [line1, line2]));
+    await service.updateVersion(seller, QUOTE_ID, '1', {
+      revision: 3,
+      lineColumns: [
+        { id: 'abcd1234', label: '  Bảo hành ', type: 'TEXT' },
+        { id: 'efgh5678', label: 'Chiết khấu thêm', type: 'MONEY', visible: false },
+      ],
+      lineCells: { 'line-1': { abcd1234: '12 tháng', efgh5678: 500_000 }, 'line-2': { abcd1234: '   ' } },
+    });
+    const form = quotes.saveVersion.mock.calls[0][4].form;
+    expect(form.lineColumns).toEqual([
+      { id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true },
+      { id: 'efgh5678', label: 'Chiết khấu thêm', type: 'MONEY', visible: false },
+    ]);
+    expect(form.lineValues).toEqual({ 'line-1': { abcd1234: '12 tháng', efgh5678: 500_000 } });
+  });
+
+  it('kiểm: tối đa 10 cột, tên không trùng, không trùng cột chuẩn, kiểu, giá trị đúng kiểu, dòng và cột phải có', async () => {
+    const { service, quotes } = setup(version('DRAFT', 1, [line1]));
+    const patch = (extra: object) => service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, ...extra } as never);
+    const cols = Array.from({ length: 11 }, (_, index) => ({ label: `Cột ${index}` }));
+    await expect(patch({ lineColumns: cols })).rejects.toMatchObject({ code: 'LINE_COLUMN_LIMIT' });
+    await expect(patch({ lineColumns: [{ label: 'Ghi chú' }, { label: ' ghi  CHÚ ' }] })).rejects.toMatchObject({ code: 'LINE_COLUMN_DUPLICATE' });
+    await expect(patch({ lineColumns: [{ label: 'đơn giá' }] })).rejects.toMatchObject({ code: 'LINE_COLUMN_RESERVED' });
+    await expect(patch({ lineColumns: [{ label: 'x'.repeat(101) }] })).rejects.toMatchObject({ code: 'LINE_COLUMN_INVALID' });
+    await expect(patch({ lineColumns: [{ label: 'Ghi chú', type: 'BOOLEAN' }] })).rejects.toMatchObject({ code: 'LINE_COLUMN_INVALID' });
+    await expect(patch({ lineColumns: [{ id: 'abcd1234', label: 'Số', type: 'NUMBER' }], lineCells: { 'line-1': { abcd1234: 'abc' } } })).rejects.toMatchObject({
+      code: 'LINE_CELL_INVALID',
+    });
+    await expect(patch({ lineColumns: [{ id: 'abcd1234', label: 'Ngày', type: 'DATE' }], lineCells: { 'line-1': { abcd1234: '2026-02-31' } } })).rejects.toMatchObject({
+      code: 'LINE_CELL_INVALID',
+    });
+    await expect(patch({ lineColumns: [{ id: 'abcd1234', label: 'Ngày', type: 'DATE' }], lineCells: { 'dong-la': { abcd1234: '2026-02-01' } } })).rejects.toMatchObject({
+      code: 'LINE_CELL_INVALID',
+    });
+    await expect(patch({ lineColumns: [{ id: 'abcd1234', label: 'Ngày', type: 'DATE' }], lineCells: { 'line-1': { zzzz9999: 'x' } } })).rejects.toMatchObject({
+      code: 'LINE_CELL_INVALID',
+    });
+    await expect(patch({ lineColumns: [{ id: 'abcd1234', label: 'Ghi chú' }], lineCells: { 'line-1': { abcd1234: 'x'.repeat(1001) } } })).rejects.toMatchObject({
+      code: 'LINE_CELL_INVALID',
+    });
+    expect(quotes.saveVersion).not.toHaveBeenCalled();
+  });
+
+  it('ký tự điều khiển bị loại khỏi tên cột và giá trị', async () => {
+    const { service, quotes } = setup(version('DRAFT', 1, [line1]));
+    await service.updateVersion(seller, QUOTE_ID, '1', {
+      revision: 3,
+      lineColumns: [{ id: 'abcd1234', label: 'Ghi\u0000 chú\u0007' }],
+      lineCells: { 'line-1': { abcd1234: 'a\u0000b' } },
+    });
+    const form = quotes.saveVersion.mock.calls[0][4].form;
+    expect(form.lineColumns[0].label).toBe('Ghi chú');
+    expect(form.lineValues).toEqual({ 'line-1': { abcd1234: 'ab' } });
+  });
+
+  it('xoá dòng gỡ ô của dòng; bỏ cột gỡ ô của cột; đổi kiểu cột bỏ ô cũ', async () => {
+    const withCells = (): QuoteVersion => {
+      const base = version('DRAFT', 1, [
+        { ...line1, extraValues: { abcd1234: 'A', efgh5678: 5 } },
+        { ...line2, extraValues: { abcd1234: 'B' } },
+      ]);
+      return {
+        ...base,
+        form: {
+          ...base.form,
+          lineColumns: [
+            { id: 'abcd1234', label: 'Ghi chú', type: 'TEXT', visible: true },
+            { id: 'efgh5678', label: 'Số máy', type: 'NUMBER', visible: true },
+          ],
+        },
+      };
+    };
+    const removed = setup(withCells());
+    await removed.service.removeLine(seller, QUOTE_ID, '1', 'line-1', 3);
+    expect(removed.quotes.saveVersion.mock.calls[0][4].form.lineValues).toEqual({ 'line-2': { abcd1234: 'B' } });
+
+    const dropped = setup(withCells());
+    await dropped.service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineColumns: [{ id: 'abcd1234', label: 'Ghi chú' }] });
+    expect(dropped.quotes.saveVersion.mock.calls[0][4].form.lineValues).toEqual({ 'line-1': { abcd1234: 'A' }, 'line-2': { abcd1234: 'B' } });
+
+    const retyped = setup(withCells());
+    await retyped.service.updateVersion(seller, QUOTE_ID, '1', {
+      revision: 3,
+      lineColumns: [
+        { id: 'abcd1234', label: 'Ghi chú', type: 'DATE' },
+        { id: 'efgh5678', label: 'Số máy', type: 'NUMBER' },
+      ],
+    });
+    expect(retyped.quotes.saveVersion.mock.calls[0][4].form.lineValues).toEqual({ 'line-1': { efgh5678: 5 } });
+  });
+
+  it('phiên bản mới mang cột và ô theo id dòng mới; sửa dòng khác không làm mất ô', async () => {
+    const base = version('APPROVED', 1, [{ ...line1, extraValues: { abcd1234: 'A' } }, line2]);
+    const current: QuoteVersion = { ...base, form: { ...base.form, lineColumns: [{ id: 'abcd1234', label: 'Ghi chú', type: 'TEXT', visible: true }] } };
+    const { service, quotes } = setup(current);
+    await service.revise(seller, QUOTE_ID, '1', { revision: 3 });
+    const write = quotes.saveVersion.mock.calls[0][4];
+    expect(write.form.lineColumns).toHaveLength(1);
+    expect(write.form.lineValues).toEqual({ [write.lines[0].id]: { abcd1234: 'A' } });
+    expect(write.lines[0].id).not.toBe('line-1');
+  });
+
+  it('không gửi lineColumns, lineCells: giữ nguyên cột và ô', async () => {
+    const base = version('DRAFT', 1, [{ ...line1, extraValues: { abcd1234: 'A' } }]);
+    const current: QuoteVersion = { ...base, form: { ...base.form, lineColumns: [{ id: 'abcd1234', label: 'Ghi chú', type: 'TEXT', visible: true }] } };
+    const { service, quotes } = setup(current);
+    await service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, note: 'x' });
+    const form = quotes.saveVersion.mock.calls[0][4].form;
+    expect(form.lineColumns).toHaveLength(1);
+    expect(form.lineValues).toEqual({ 'line-1': { abcd1234: 'A' } });
   });
 });

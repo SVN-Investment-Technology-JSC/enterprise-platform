@@ -339,6 +339,28 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 
+  it('dòng tự do trong báo giá: chuyển thành hợp đồng, đơn như dịch vụ (không giữ kho, không xuất kho), đọc đơn không báo thiếu vật tư', async () => {
+    const created = await quotes.create(nv, { customerId, priceListId });
+    let detail = await quotes.addLine(nv, created.id, 1, { revision: created.version.revision, materialId: CAP, quantity: 2 });
+    detail = await quotes.addLine(nv, created.id, 1, {
+      revision: detail.version.revision,
+      freeName: 'Công lắp đặt tại chỗ',
+      unit: 'Gói',
+      quantity: 1,
+      overrideUnitPrice: 2_000_000,
+      overrideVatRate: 8,
+    });
+    detail = await quotes.submit(nv, created.id, 1, { revision: detail.version.revision });
+    detail = await quotes.send(nv, created.id, 1, { revision: detail.version.revision });
+    const accepted = await quotes.accept(nv, created.id, 1, { revision: detail.version.revision });
+    const result = await conversion.convert(nv, accepted.id);
+    const order = await orders.get(nv, result.orderId);
+    const free = order.lines.find((line) => line.materialCode === '');
+    expect(free).toMatchObject({ materialName: 'Công lắp đặt tại chỗ', materialKind: 'SERVICE', unit: 'Gói', quantity: 1, unitPrice: 2_000_000, vatRate: 8 });
+    expect(free?.materialMissing).not.toBe(true);
+    expect(order.totals.totalAmount).toBe(accepted.version.totals.totalAmount);
+  });
+
   it('TC-QUO-12: báo giá chưa khách chấp nhận không chuyển được', async () => {
     const created = await quotes.create(nv, { customerId });
     await expect(conversion.convert(nv, created.id)).rejects.toMatchObject({ statusCode: 409, code: 'QUOTE_NOT_ACCEPTED' });

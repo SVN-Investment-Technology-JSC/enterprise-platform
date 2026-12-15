@@ -2,7 +2,9 @@ import type {
   CustomFieldDefinition,
   CustomFieldEntityType,
   GeneratedQuoteCode,
+  MyQuoteSavedColumns,
   MyQuoteSavedFields,
+  MyQuoteSavedItems,
   QuoteCodeSettings,
   QuoteLayout,
   QuoteLinePickerSettings,
@@ -11,7 +13,9 @@ import type {
   QuoteType,
   SaveCustomFieldRequest,
   SaveQuoteCodeSettingsRequest,
+  SaveMyQuoteSavedColumnsRequest,
   SaveMyQuoteSavedFieldsRequest,
+  SaveMyQuoteSavedItemsRequest,
   SaveQuoteTemplateLayoutRequest,
   SaveQuoteTemplateRequest,
   SaveQuoteTypeRequest,
@@ -30,7 +34,9 @@ import {
 import { CrmConflictError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, optionalText, requiredText } from '../domain/fields.js';
 import { formatQuoteCodePattern, normalizeQuoteCodePattern } from '../domain/quote-code.js';
+import { normalizeSavedColumns, parseStoredSavedColumns, quoteSavedColumnsSettingKey } from '../domain/line-extras.js';
 import { normalizeSavedFields } from '../domain/saved-fields.js';
+import { normalizeSavedItems, parseStoredSavedItems, quoteSavedItemsSettingKey } from '../domain/saved-items.js';
 import { requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CustomFieldRecord, QuoteFormStore, QuoteTemplateRecord, QuoteTypeRecord } from './quote-form-store.port.js';
@@ -124,6 +130,38 @@ export class QuoteFormService {
     const fields = normalizeSavedFields(request?.fields);
     await this.store.saveUserSavedFields(actor.tenantId, actor.userId, fields);
     return this.mySavedFields(actor);
+  }
+
+  // Cột đã lưu của chính mình ("Lưu dùng lại" cho cột thêm nhanh) -----------------
+
+  /** Cột đã lưu của người đang đăng nhập (chỉ của chính mình). */
+  async mySavedColumns(actor: CrmActor): Promise<MyQuoteSavedColumns> {
+    requireQuoteWriter(actor);
+    const saved = await this.store.userSettingList(actor.tenantId, quoteSavedColumnsSettingKey(actor.userId));
+    return { columns: parseStoredSavedColumns(saved?.value), updatedAt: saved?.updatedAt ?? null };
+  }
+
+  /** Lưu danh sách cột của chính mình (thay toàn bộ); rỗng là xoá hết. Báo giá đã lập không đổi. */
+  async saveMySavedColumns(actor: CrmActor, request: Partial<SaveMyQuoteSavedColumnsRequest> | null | undefined): Promise<MyQuoteSavedColumns> {
+    requireQuoteWriter(actor);
+    const columns = normalizeSavedColumns(request?.columns);
+    await this.store.saveUserSettingList(actor.tenantId, actor.userId, quoteSavedColumnsSettingKey(actor.userId), columns);
+    return this.mySavedColumns(actor);
+  }
+
+  // Dòng tự do đã nhớ của chính mình (gợi ý khi gõ) ---------------------------------
+
+  async mySavedItems(actor: CrmActor): Promise<MyQuoteSavedItems> {
+    requireQuoteWriter(actor);
+    const saved = await this.store.userSettingList(actor.tenantId, quoteSavedItemsSettingKey(actor.userId));
+    return { items: parseStoredSavedItems(saved?.value), updatedAt: saved?.updatedAt ?? null };
+  }
+
+  async saveMySavedItems(actor: CrmActor, request: Partial<SaveMyQuoteSavedItemsRequest> | null | undefined): Promise<MyQuoteSavedItems> {
+    requireQuoteWriter(actor);
+    const items = normalizeSavedItems(request?.items);
+    await this.store.saveUserSettingList(actor.tenantId, actor.userId, quoteSavedItemsSettingKey(actor.userId), items);
+    return this.mySavedItems(actor);
   }
 
   // Loại báo giá --------------------------------------------------------------

@@ -362,3 +362,57 @@ describe('khối "Thông tin bổ sung" tự thêm khi in', () => {
     expect(blocksOf(design.container)).toHaveLength(layout.blocks.length);
   });
 });
+
+describe('cột thêm nhanh của bảng dòng hàng khi in', () => {
+  const columns = [
+    { id: 'aaaa0001', label: 'Bảo hành {{quote.code}}', type: 'TEXT' as const, visible: true },
+    { id: 'aaaa0002', label: 'Phí lắp', type: 'MONEY' as const, visible: true },
+    { id: 'aaaa0003', label: 'Ngày giao', type: 'DATE' as const, visible: true },
+    { id: 'aaaa0004', label: 'Ẩn', type: 'TEXT' as const, visible: false },
+  ];
+  const lines = [
+    fixtureLine({ id: 'a', extraValues: { aaaa0001: FIXTURE_XSS, aaaa0002: 1_500_000, aaaa0003: '2026-12-15', aaaa0004: 'ẩn' } }),
+    fixtureLine({ id: 'b', lineNo: 2 }),
+  ];
+  const withColumns = () => {
+    const base = fixtureVersion({ lines });
+    return fixtureDetail({ ...base, form: { ...base.form, lineColumns: columns } });
+  };
+
+  it('nối vào cuối bảng: tiêu đề, ô định dạng, canh lề cùng kiểu cho tiêu đề và ô, độ rộng tổng 100%, tên cột in nguyên văn', () => {
+    const { container } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail: withColumns(), now })} mode="print" />);
+    const headers = Array.from(container.querySelectorAll('[data-block-type="lineTable"] th'));
+    expect(headers.map((th) => th.textContent)).toEqual([
+      'TT', 'Tên hàng hoá, dịch vụ', 'ĐVT', 'Số lượng', 'Đơn giá', 'VAT (%)', 'Thành tiền', 'Tổng cộng', 'Bảo hành {{quote.code}}', 'Phí lắp', 'Ngày giao',
+    ]);
+    const cells = Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:first-child td')).slice(-3);
+    expect(cells.map((td) => td.textContent)).toEqual([FIXTURE_XSS, '1.500.000', '15/12/2026']);
+    // Dòng không có giá trị: ô trống, vẫn đủ ô.
+    expect(Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:nth-child(2) td')).slice(-3).map((td) => td.textContent)).toEqual(['', '', '']);
+    // Tiêu đề và ô cùng lớp canh lề (số, tiền: phải; ngày: giữa; chữ: trái).
+    const alignOf = (element: Element) => element.className.replace(/\s+/g, ' ').trim();
+    const bodyCells = Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:first-child td')).slice(-3);
+    expect(headers.slice(-3).map(alignOf)).toEqual(bodyCells.map(alignOf));
+    expect(new Set(headers.slice(-3).map(alignOf)).size).toBe(3);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+    expect(widths.slice(-3)).toEqual([10, 10, 10]);
+    // Không sinh thẻ từ dữ liệu.
+    expect(container.querySelector('script, b')).toBeNull();
+    // Cột ẩn không in.
+    expect(container.textContent).not.toContain('ẩn');
+  });
+
+  it('nhiều cột: tổng phần cột thêm nhanh không quá 45%; không có cột thêm nhanh thì bảng y như cũ', () => {
+    const many = Array.from({ length: 10 }, (_, index) => ({ id: `bbbb${String(index).padStart(4, '0')}`, label: `C${index}`, type: 'TEXT' as const, visible: true }));
+    const base = fixtureVersion({ lines });
+    const detail = fixtureDetail({ ...base, form: { ...base.form, lineColumns: many } });
+    const { container, unmount } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail, now })} mode="print" />);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+    expect(widths.slice(-10).reduce((sum, width) => sum + width, 0)).toBeCloseTo(45, 5);
+    unmount();
+    const old = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ lines })), now })} mode="print" />);
+    expect(Array.from(old.container.querySelectorAll('[data-block-type="lineTable"] th')).map((th) => th.textContent)).toHaveLength(8);
+  });
+});

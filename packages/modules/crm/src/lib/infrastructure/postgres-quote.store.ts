@@ -52,6 +52,7 @@ import type {
 } from '../application/quote-store.port.js';
 import { CrmConflictError } from '../domain/crm.error.js';
 import { decodeStoredCustomFields, encodeStoredCustomFields, extraLabelCounts } from '../domain/extra-fields.js';
+import { decodeStoredLineExtras, encodeStoredLineExtras } from '../domain/line-extras.js';
 import { formatQuoteCodePattern, parseQuoteCodePattern, QUOTE_CODE_SETTING_KEY } from '../domain/quote-code.js';
 import {
   canQuoteSystemTransition,
@@ -825,7 +826,9 @@ export async function insertQuote(client: CrmSqlClient, record: NewQuoteRecord, 
       form.quoteTypeId,
       form.discountMode,
       form.taxMode,
-      JSON.stringify(encodeStoredCustomFields(record.customFields ?? {}, record.extraFields)),
+      JSON.stringify(
+        encodeStoredCustomFields(record.customFields ?? {}, record.extraFields, encodeStoredLineExtras(record.lineColumns ?? [], {})),
+      ),
       actorId,
       organization.organizationId,
       sellerJson(organization.seller),
@@ -1337,7 +1340,9 @@ function versionWriteValues(write: QuoteVersionWrite): unknown[] {
     form.orderDiscountTotal,
     form.orderTaxTotal,
     form.feesAmount,
-    JSON.stringify(encodeStoredCustomFields(form.customFields, form.extraFields)),
+    JSON.stringify(
+      encodeStoredCustomFields(form.customFields, form.extraFields, encodeStoredLineExtras(form.lineColumns, form.lineValues)),
+    ),
     form.organizationId,
     sellerJson(form.seller),
     write.priceListId,
@@ -1553,6 +1558,7 @@ function toForm(row: VersionRow, fees: readonly { feeType: string; amount: numbe
     feesAmount: num(row.fees_amount),
     customFields: stored.customFields,
     extraFields: stored.extraFields,
+    lineColumns: decodeStoredLineExtras(row.custom_fields).columns,
     organizationId: row.organization_id,
     organizationName: row.organization_name,
     seller: parseStoredSeller(row.seller),
@@ -1560,6 +1566,8 @@ function toForm(row: VersionRow, fees: readonly { feeType: string; amount: numbe
 }
 
 function toVersion(row: VersionRow, lines: QuoteLine[], fees: readonly { feeType: string; amount: number }[]): QuoteVersion {
+  // Giá trị ô của cột thêm nhanh nằm trong `custom_fields` của phiên bản, theo id dòng (không có cột JSONB ở `quote_lines`).
+  const cells = decodeStoredLineExtras(row.custom_fields).values;
   return {
     id: row.id,
     versionNo: row.version_no,
@@ -1603,7 +1611,7 @@ function toVersion(row: VersionRow, lines: QuoteLine[], fees: readonly { feeType
     createdAt: toIso(row.created_at) ?? '',
     layoutSnapshot: parseStoredQuoteLayout(row.layout_snapshot, `quote_versions ${row.id}`),
     sellerLogo: row.seller_logo || null,
-    lines,
+    lines: lines.map((line) => (cells[line.id] ? { ...line, extraValues: cells[line.id] } : line)),
   };
 }
 

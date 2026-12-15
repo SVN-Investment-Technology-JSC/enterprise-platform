@@ -13,6 +13,7 @@ import type {
   QuoteFee,
   QuoteOrderAmountInput,
   QuoteLine,
+  QuoteLineColumn,
   QuoteSeller,
   QuoteShipping,
   QuoteStatus,
@@ -22,6 +23,7 @@ import type {
 } from '@enterprise-platform/contracts-crm';
 import type { PlanAttachment } from './business-plan-store.port.js';
 import type { KeysetCursor } from '../domain/pagination.js';
+import type { LineCellValues } from '../domain/line-extras.js';
 import type { QuoteEditPlan } from '../domain/quote.js';
 import type { CrmDataScope } from './data-scope.js';
 import type { CrmSourceSummary } from '../domain/procedure-source-summary.js';
@@ -100,6 +102,8 @@ export interface NewQuoteRecord {
   readonly customFields?: QuoteCustomFields;
   /** Trường thêm nhanh đã kiểm. */
   readonly extraFields?: readonly QuoteExtraField[];
+  /** Cột thêm nhanh của bảng dòng hàng đã kiểm (báo giá mới chưa có dòng nên chưa có giá trị ô). */
+  readonly lineColumns?: readonly QuoteLineColumn[];
   /**
    * Tổ chức báo giá đã chọn và thông tin chữ của nó (plan mục 16). Không có (`undefined`, ví dụ báo giá tự tạo khi cơ
    * hội sang giai đoạn Báo giá): store chọn tổ chức mặc định đang bật và chép thông tin của nó.
@@ -134,6 +138,9 @@ export interface QuoteFormInput {
   readonly customFields: QuoteCustomFields;
   /** Trường thêm nhanh của phiên bản (đã kiểm, đúng thứ tự). */
   readonly extraFields: readonly QuoteExtraField[];
+  /** Cột thêm nhanh của bảng dòng hàng (đã kiểm, đúng thứ tự) và giá trị ô theo id dòng rồi id cột (đã gỡ ô của dòng, cột không còn). */
+  readonly lineColumns: readonly QuoteLineColumn[];
+  readonly lineValues: LineCellValues;
   /** Tổ chức báo giá và thông tin chữ của nó (plan mục 16); phiên bản mới chép từ phiên bản trước. */
   readonly organizationId: string | null;
   readonly seller: QuoteSeller | null;

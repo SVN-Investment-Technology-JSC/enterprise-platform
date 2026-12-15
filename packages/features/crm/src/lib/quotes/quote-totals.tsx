@@ -1,6 +1,6 @@
 'use client';
 
-import type { QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { isQuoteFreeLine, type QuoteVersion } from '@enterprise-platform/contracts-crm';
 import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
 import { countMissingCostLines } from './quote.model';
@@ -13,6 +13,7 @@ import local from './quote-workspace.module.scss';
 export function QuoteTotals({ version }: { version: QuoteVersion }) {
   const { totals, form } = version;
   const missingCost = countMissingCostLines(version.lines);
+  const freeLines = version.lines.filter(isQuoteFreeLine).length;
   const row = (label: string, value: number, key = label) => (
     <div key={key} className={local.totalsRow}>
       <dt>{label}</dt>
@@ -54,6 +55,11 @@ export function QuoteTotals({ version }: { version: QuoteVersion }) {
           {missingCost ? (
             <p role="status" className={local.costWarning}>
               {missingCost} dòng hàng chưa có giá vốn trong Kho nên chưa tính được biên. Vẫn gửi được báo giá.
+            </p>
+          ) : null}
+          {freeLines ? (
+            <p role="note" className={local.hint}>
+              {freeLines} dòng tự do không có giá vốn nên không tính vào lợi nhuận và biên.
             </p>
           ) : null}
         </dl>

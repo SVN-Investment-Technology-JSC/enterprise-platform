@@ -9,6 +9,7 @@ import type { BusinessPlanDetail } from './business-plan.js';
 import type { AppliedDiscountPolicy, PriceSource, PricingStatus } from './pricing.js';
 import type { QuotePromotionSnapshot } from './promotions.js';
 import type { CustomFieldValue, QuoteFee, SaveQuoteExtraField, QuoteFormData, QuoteOrderAmountInput } from './quote-form.js';
+import type { QuoteLineExtraValues, SaveQuoteLineCells, SaveQuoteLineColumn } from './quote-line-extras.js';
 import type { QuoteLayout } from './quote-layout.js';
 import type { QuoteSeller } from './sales-organizations.js';
 import type { CrmTaskApprovalTarget } from './tasks.js';
@@ -169,6 +170,8 @@ export interface QuoteLine {
   readonly margin: number | null;
   /** Tồn khả dụng hiện tại ở Kho (đọc lúc xem); rỗng với dịch vụ hoặc khi Kho không trả lời. */
   readonly availableStock: number | null;
+  /** Giá trị các cột thêm nhanh của dòng (`{ [id cột]: giá trị }`, xem `QuoteFormData.lineColumns`); không có ô nào thì không có khoá này. */
+  readonly extraValues?: QuoteLineExtraValues;
 }
 
 export interface QuoteShipping {
@@ -385,6 +388,11 @@ export interface CreateQuoteRequest {
   /** Trường thêm nhanh: thay toàn bộ danh sách (xem `SaveQuoteExtraField`). */
   readonly extraFields?: readonly SaveQuoteExtraField[] | null;
   /**
+   * Cột thêm nhanh của bảng dòng hàng: thay toàn bộ danh sách (xem `SaveQuoteLineColumn`). Không gửi: tự thêm các cột người
+   * lập đã tick "Lưu dùng lại".
+   */
+  readonly lineColumns?: readonly SaveQuoteLineColumn[] | null;
+  /**
    * Tổ chức báo giá (plan mục 16.2). Không gửi: tổ chức mặc định (nếu có). `null`: không chọn. Tổ chức phải đang bật.
    */
   readonly organizationId?: string | null;
@@ -420,6 +428,10 @@ export interface UpdateQuoteVersionRequest {
   readonly customFields?: Readonly<Record<string, CustomFieldValue | null>>;
   /** Trường thêm nhanh: thay toàn bộ danh sách (xem `SaveQuoteExtraField`). */
   readonly extraFields?: readonly SaveQuoteExtraField[] | null;
+  /** Cột thêm nhanh của bảng dòng hàng: thay toàn bộ danh sách (thứ tự mảng là thứ tự hiển thị); `null` hoặc `[]` là bỏ hết cột (và giá trị ô). */
+  readonly lineColumns?: readonly SaveQuoteLineColumn[] | null;
+  /** Giá trị ô của cột thêm nhanh: gộp vào hiện có, chỉ gửi ô cần đổi (`null` hoặc rỗng là xoá ô). Id dòng, id cột không có trong phiên bản: 400. */
+  readonly lineCells?: SaveQuoteLineCells;
   /** Đổi tổ chức (chỉ khi Nháp); `null` là bỏ. Đổi mà không gửi `seller` thì chép thông tin tổ chức mới. */
   readonly organizationId?: string | null;
   /** Sửa thông tin tổ chức riêng cho báo giá; `null` là xoá. */
@@ -428,7 +440,14 @@ export interface UpdateQuoteVersionRequest {
 
 export interface SaveQuoteLineRequest {
   readonly revision: number;
-  readonly materialId: string;
+  /** Mặt hàng trong danh mục Kho. Bỏ trống khi `freeName` có giá trị (dòng tự do). */
+  readonly materialId?: string;
+  /**
+   * Dòng tự do (không lấy từ danh mục Kho): tên hàng hoá, dịch vụ. Có `freeName` thì `unit` và `overrideUnitPrice` bắt buộc,
+   * `overrideDiscountPercent` bị từ chối (giá nhập là giá bán), `overrideVatRate` rỗng là thuế mặc định. Khi sửa dòng tự do,
+   * gửi `freeName` để đổi tên. Dòng tự do không tồn kho, không giá vốn.
+   */
+  readonly freeName?: string | null;
   readonly quantity: number;
   /** Đơn vị bán; mặc định đơn vị trong danh mục Kho. */
   readonly unit?: string | null;

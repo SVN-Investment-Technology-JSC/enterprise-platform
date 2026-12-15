@@ -970,3 +970,125 @@ button.fileMain {
   field-sizing: content;
   max-height: 160px;
 }
+
+// --- Cột thêm nhanh của bảng dòng hàng, dòng tự do ----------------------------
+
+.colBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.colRows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.colRow {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 96px auto;
+  gap: 6px;
+  align-items: center;
+
+  @media (width <= 560px) {
+    grid-template-columns: minmax(0, 1fr) 96px;
+  }
+}
+
+.colFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+// Ô nhập ngay trong bảng dòng hàng (kiểu Excel): gọn, không viền cho tới khi trỏ vào.
+.cellInput {
+  width: 100%;
+  min-width: 60px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+
+  &:hover {
+    border-color: var(--ept-border-default, #d0d5dd);
+  }
+
+  &:focus {
+    border-color: var(--ept-primary-500, #3b82f6);
+    background: var(--ept-surface, #fff);
+    outline: none;
+  }
+}
+
+.cellInputNumeric {
+  text-align: right;
+}
+
+.freeLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px dashed var(--ept-border-default, #d0d5dd);
+  border-radius: 6px;
+  background: var(--ept-surface-muted, #f8fafc);
+}
+
+.freeField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  > span {
+    color: var(--ept-text-secondary, #475467);
+    font-size: var(--fs-caption, 12px);
+  }
+}
+
+.freeName {
+  flex: 1 1 200px;
+}
+
+.freeShort {
+  flex: 0 1 96px;
+}
+
+.freeMoney {
+  flex: 0 1 130px;
+}
+
+.freeActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 2px;
+}
+
+.freeRemember {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-caption, 12px);
+  cursor: pointer;
+}
+
+.freeError {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.cellDate {
+  display: block;
+  min-width: 120px;
+}

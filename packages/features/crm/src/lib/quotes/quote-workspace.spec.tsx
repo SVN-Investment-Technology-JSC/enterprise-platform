@@ -9,6 +9,7 @@ import {
   type PriceListSummary,
   type QuoteDetail,
   type QuoteLayout,
+  type QuoteLineColumn,
   type QuoteTemplate,
   type QuoteVersion,
   type SalesOrganization,
@@ -177,6 +178,7 @@ const mockApi = {
   updateQuoteVersion: jest.fn(),
   quoteAction: jest.fn(),
   addQuoteLines: jest.fn(),
+  addQuoteLine: jest.fn(),
   removeQuoteLine: jest.fn(),
   updateQuoteLine: jest.fn(),
   convertQuote: jest.fn(),
@@ -199,6 +201,10 @@ const mockApi = {
   listPriceLists: jest.fn(),
   getMyQuoteSavedFields: jest.fn(),
   saveMyQuoteSavedFields: jest.fn(),
+  getMyQuoteSavedColumns: jest.fn(),
+  saveMyQuoteSavedColumns: jest.fn(),
+  getMyQuoteSavedItems: jest.fn(),
+  saveMyQuoteSavedItems: jest.fn(),
   listQuoteExtraFieldLabels: jest.fn(),
 };
 jest.mock('../crm-api', () => ({
@@ -210,7 +216,8 @@ jest.mock('../crm-api', () => ({
       'updateQuoteLine', 'convertQuote', 'searchCatalog', 'listQuoteTemplates', 'listQuoteTypes', 'listQuoteCustomFields',
       'generateQuoteCode', 'getQuoteTemplateLayout', 'createQuote', 'listCustomers', 'listOpportunities', 'listQuotes',
       'listSalesOrganizations', 'getSalesOrganization', 'getMyTasks', 'deleteQuote', 'loadQuoteLinePickerSettings', 'listCatalogTradeCategories',
-      'listPriceLists', 'getMyQuoteSavedFields', 'saveMyQuoteSavedFields', 'listQuoteExtraFieldLabels',
+      'listPriceLists', 'getMyQuoteSavedFields', 'saveMyQuoteSavedFields', 'listQuoteExtraFieldLabels', 'addQuoteLine',
+      'getMyQuoteSavedColumns', 'saveMyQuoteSavedColumns', 'getMyQuoteSavedItems', 'saveMyQuoteSavedItems',
     ].map((name) => [name, (...args: unknown[]) => mockApi[name as keyof typeof mockApi](...args)]),
   ),
 }));
@@ -293,6 +300,10 @@ beforeEach(() => {
   mockApi.listPriceLists.mockResolvedValue(PRICE_LISTS);
   mockApi.getMyQuoteSavedFields.mockResolvedValue({ fields: [], updatedAt: null });
   mockApi.saveMyQuoteSavedFields.mockResolvedValue({ fields: [], updatedAt: null });
+  mockApi.getMyQuoteSavedColumns.mockResolvedValue({ columns: [], updatedAt: null });
+  mockApi.saveMyQuoteSavedColumns.mockImplementation(async (body: { columns: unknown[] }) => ({ columns: body.columns, updatedAt: null }));
+  mockApi.getMyQuoteSavedItems.mockResolvedValue({ items: [], updatedAt: null });
+  mockApi.saveMyQuoteSavedItems.mockImplementation(async (body: { items: unknown[] }) => ({ items: body.items, updatedAt: null }));
   mockApi.listQuoteExtraFieldLabels.mockResolvedValue(['Bảo hành']);
 });
 
@@ -1736,5 +1747,192 @@ describe('Trường thêm nhanh và "Lưu dùng lại" trên màn báo giá', ()
     fireEvent.click(within(block).getByRole('button', { name: /Cập nhật thông tin báo giá/ }));
     expect(within(block).queryByRole('button', { name: /Thêm trường/ })).toBeNull();
     expect(within(block).getByText('12 tháng')).toBeTruthy();
+  });
+});
+
+describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
+  const COLUMN: QuoteLineColumn = { id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true };
+  const withColumns = (lines = [fixtureLine({ extraValues: { abcd1234: '12 tháng' } })], columns: QuoteLineColumn[] = [COLUMN], patch: Partial<QuoteVersion> = {}) =>
+    fixtureVersion({ lines, form: { ...fixtureVersion().form, lineColumns: columns }, ...patch });
+  const table = () => screen.getByRole('region', { name: 'Dòng báo giá' }) as HTMLElement;
+
+  it('cột thêm nhanh hiện trong bảng, ô nhập được ngay: rời ô là lưu theo id dòng, id cột, với revision mới nhất', async () => {
+    const saved = withColumns();
+    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail(withColumns([fixtureLine({ extraValues: { abcd1234: '24 tháng' } })], [COLUMN], { revision: 4 })));
+    renderEditor(fixtureDetail(saved));
+    await screen.findByText('Thông tin chung');
+    const cell = screen.getByLabelText('Dòng 1, cột Bảo hành') as HTMLInputElement;
+    expect(cell.value).toBe('12 tháng');
+    fireEvent.change(cell, { target: { value: '24 tháng' } });
+    fireEvent.blur(cell);
+    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, { revision: 3, lineCells: { l1: { abcd1234: '24 tháng' } } }));
+    await waitFor(() => expect((screen.getByLabelText('Dòng 1, cột Bảo hành') as HTMLInputElement).value).toBe('24 tháng'));
+    // Xoá ô: gửi null; không đổi thì không gọi API.
+    mockApi.updateQuoteVersion.mockClear();
+    fireEvent.blur(screen.getByLabelText('Dòng 1, cột Bảo hành'));
+    expect(mockApi.updateQuoteVersion).not.toHaveBeenCalled();
+  });
+
+  it('cột số, tiền: gõ định dạng 10.000, gửi số; số sai không gửi', async () => {
+    const money = { id: 'efgh5678', label: 'Phí lắp', type: 'MONEY' as const, visible: true };
+    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail(withColumns([fixtureLine()], [money], { revision: 4 })));
+    renderEditor(fixtureDetail(withColumns([fixtureLine()], [money])));
+    await screen.findByText('Thông tin chung');
+    const cell = screen.getByLabelText('Dòng 1, cột Phí lắp') as HTMLInputElement;
+    fireEvent.change(cell, { target: { value: '1500000' } });
+    expect(cell.value).toBe('1.500.000');
+    fireEvent.blur(cell);
+    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, { revision: 3, lineCells: { l1: { efgh5678: 1_500_000 } } }));
+  });
+
+  it('cột bị ẩn không hiện trong bảng và không có ô nhập', async () => {
+    renderEditor(fixtureDetail(withColumns([fixtureLine({ extraValues: { abcd1234: 'x' } })], [{ ...COLUMN, visible: false }])));
+    await screen.findByText('Thông tin chung');
+    expect(screen.queryByLabelText('Dòng 1, cột Bảo hành')).toBeNull();
+    expect(within(table()).queryByText('Bảo hành')).toBeNull();
+  });
+
+  it('nút Cột: thêm cột, tick Lưu dùng lại, Lưu gửi lineColumns (giữ id cột cũ) và lưu danh sách dùng lại của người dùng', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail(withColumns([fixtureLine()], [COLUMN], { revision: 4 })));
+    renderEditor(fixtureDetail(withColumns()));
+    await screen.findByText('Thông tin chung');
+    fireEvent.click(screen.getByRole('button', { name: /Cột \(1\)/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cột của bảng dòng hàng' });
+    expect((within(dialog).getByLabelText('Tên cột 1') as HTMLInputElement).value).toBe('Bảo hành');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm cột/ }));
+    fireEvent.change(within(dialog).getByLabelText('Tên cột 2'), { target: { value: 'Giá nhập' } });
+    fireEvent.change(within(dialog).getByLabelText('Kiểu cột 2'), { target: { value: 'MONEY' } });
+    fireEvent.click(within(dialog).getByLabelText('Lưu dùng lại cột 2'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu cột' }));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, {
+        revision: 3,
+        lineColumns: [
+          { id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true },
+          { label: 'Giá nhập', type: 'MONEY', visible: true },
+        ],
+      }),
+    );
+    await waitFor(() => expect(mockApi.saveMyQuoteSavedColumns).toHaveBeenCalledWith({ columns: [{ label: 'Giá nhập', type: 'MONEY' }] }));
+  });
+
+  it('nút Cột: tên trùng cột chuẩn hoặc trùng nhau bị chặn ngay, không gọi API', async () => {
+    renderEditor(fixtureDetail(withColumns([fixtureLine()], [])));
+    await screen.findByText('Thông tin chung');
+    fireEvent.click(screen.getByRole('button', { name: 'Cột' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cột của bảng dòng hàng' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm cột/ }));
+    fireEvent.change(within(dialog).getByLabelText('Tên cột 1'), { target: { value: 'Đơn giá' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu cột' }));
+    expect(await within(dialog).findByText(/là cột có sẵn/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Tên cột 1'), { target: { value: 'Ghi chú' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm cột/ }));
+    fireEvent.change(within(dialog).getByLabelText('Tên cột 2'), { target: { value: ' ghi  CHÚ ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu cột' }));
+    expect(await within(dialog).findByText(/bị trùng/)).toBeTruthy();
+    expect(mockApi.updateQuoteVersion).not.toHaveBeenCalled();
+  });
+
+  it('nút Dòng tự do: gõ tên, ĐVT, số lượng, đơn giá, thuế rồi Thêm gửi addQuoteLine; tick Nhớ lưu gợi ý của người dùng', async () => {
+    const free = fixtureLine({ id: 'l2', lineNo: 2, materialId: '00000000-0000-4000-8000-000000000001', materialCode: '', materialName: 'Công lắp đặt', materialKind: 'SERVICE', estUnitCost: null, margin: null });
+    mockApi.addQuoteLine.mockResolvedValue(fixtureDetail(fixtureVersion({ revision: 4, lines: [fixtureLine(), free] })));
+    renderEditor(fixtureDetail());
+    await screen.findByText('Thông tin chung');
+    fireEvent.click(screen.getByRole('button', { name: 'Dòng tự do' }));
+    const row = await screen.findByRole('group', { name: 'Thêm dòng tự do' });
+    fireEvent.click(within(row).getByRole('button', { name: 'Thêm' }));
+    expect(await within(row).findByText('Vui lòng nhập tên hàng hoá, dịch vụ.')).toBeTruthy();
+    expect(mockApi.addQuoteLine).not.toHaveBeenCalled();
+    fireEvent.change(row.querySelector('[data-free="name"]') as HTMLInputElement, { target: { value: '  Công lắp đặt ' } });
+    fireEvent.change(row.querySelector('[data-free="unit"]') as HTMLInputElement, { target: { value: 'Gói' } });
+    fireEvent.change(row.querySelector('[data-free="quantity"]') as HTMLInputElement, { target: { value: '2' } });
+    fireEvent.change(row.querySelector('[data-free="price"]') as HTMLInputElement, { target: { value: '1500000' } });
+    fireEvent.change(row.querySelector('[data-free="vat"]') as HTMLInputElement, { target: { value: '8' } });
+    fireEvent.click(within(row).getByLabelText('Nhớ'));
+    fireEvent.click(within(row).getByRole('button', { name: 'Thêm' }));
+    await waitFor(() =>
+      expect(mockApi.addQuoteLine).toHaveBeenCalledWith('q1', 1, {
+        revision: 3,
+        freeName: 'Công lắp đặt',
+        unit: 'Gói',
+        quantity: 2,
+        overrideUnitPrice: 1_500_000,
+        overrideVatRate: 8,
+      }),
+    );
+    await waitFor(() =>
+      expect(mockApi.saveMyQuoteSavedItems).toHaveBeenCalledWith({ items: [{ name: 'Công lắp đặt', unit: 'Gói', unitPrice: 1_500_000, vatRate: 8 }] }),
+    );
+    // Dòng tự do hiện thẻ "Dòng tự do", giá vốn "Không có", biên không báo thiếu giá vốn.
+    const freeRow = await screen.findByRole('row', { name: 'Dòng 2: Công lắp đặt' });
+    expect(within(freeRow).getByText('Dòng tự do')).toBeTruthy();
+    // Chính sách đã áp và giá vốn đều "Không có"; biên không báo thiếu giá vốn.
+    expect(within(freeRow).getAllByText('Không có')).toHaveLength(2);
+    expect(within(freeRow).queryByText('Chưa có giá vốn')).toBeNull();
+  });
+
+  it('gõ tên đã nhớ thì tự điền ĐVT, đơn giá, thuế; lỗi từ server hiện ngay trong khung, không mất dữ liệu đã gõ', async () => {
+    mockApi.getMyQuoteSavedItems.mockResolvedValue({ items: [{ name: 'Công lắp đặt', unit: 'Gói', unitPrice: 2_000_000, vatRate: 8 }], updatedAt: null });
+    mockApi.addQuoteLine.mockRejectedValue({ message: 'Vui lòng nhập đơn giá cho dòng tự do.', code: 'PRICE_REQUIRED' });
+    renderEditor(fixtureDetail());
+    await screen.findByText('Thông tin chung');
+    fireEvent.click(screen.getByRole('button', { name: 'Dòng tự do' }));
+    const row = await screen.findByRole('group', { name: 'Thêm dòng tự do' });
+    await waitFor(() => expect(row.querySelector('datalist option')).toBeTruthy());
+    fireEvent.change(row.querySelector('[data-free="name"]') as HTMLInputElement, { target: { value: 'công lắp đặt' } });
+    expect((row.querySelector('[data-free="unit"]') as HTMLInputElement).value).toBe('Gói');
+    expect((row.querySelector('[data-free="price"]') as HTMLInputElement).value).toBe('2.000.000');
+    expect((row.querySelector('[data-free="vat"]') as HTMLInputElement).value).toBe('8');
+    fireEvent.click(within(row).getByRole('button', { name: 'Thêm' }));
+    expect(await within(row).findByText('Vui lòng nhập đơn giá cho dòng tự do.')).toBeTruthy();
+    expect((row.querySelector('[data-free="name"]') as HTMLInputElement).value).toBe('công lắp đặt');
+  });
+
+  it('sửa dòng tự do: hộp sửa có tên, ĐVT, số lượng, đơn giá, thuế (không ghi đè giá); gửi freeName', async () => {
+    const free = fixtureLine({
+      id: 'l2',
+      lineNo: 2,
+      materialId: '00000000-0000-4000-8000-000000000001',
+      materialCode: '',
+      materialName: 'Công lắp đặt',
+      materialKind: 'SERVICE',
+      unit: 'Gói',
+      priceSource: 'MANUAL',
+      overrideUnitPrice: 1_500_000,
+      estUnitCost: null,
+      margin: null,
+    });
+    mockApi.updateQuoteLine.mockResolvedValue(fixtureDetail(fixtureVersion({ revision: 4, lines: [free] })));
+    renderEditor(fixtureDetail(fixtureVersion({ lines: [free] })));
+    await screen.findByText('Thông tin chung');
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa dòng 2' }));
+    const dialog = await screen.findByRole('dialog', { name: /dòng tự do/ });
+    expect(within(dialog).queryByText('Ghi đè giá')).toBeNull();
+    fireEvent.change(within(dialog).getByDisplayValue('Công lắp đặt'), { target: { value: 'Công lắp đặt tại chỗ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteLine).toHaveBeenCalledWith(
+        'q1',
+        1,
+        'l2',
+        expect.objectContaining({ revision: 3, materialId: free.materialId, freeName: 'Công lắp đặt tại chỗ', overrideUnitPrice: 1_500_000, overrideDiscountPercent: null }),
+      ),
+    );
+  });
+
+  it('báo giá không còn Nháp hoặc người chỉ xem: không có nút Cột, Dòng tự do; ô cột chỉ là chữ', async () => {
+    renderEditor(fixtureDetail(withColumns([fixtureLine({ extraValues: { abcd1234: '12 tháng' } })], [COLUMN], { status: 'SENT', versionNo: 2 })));
+    await screen.findByText('Thông tin chung');
+    expect(screen.queryByRole('button', { name: /^Cột/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Dòng tự do' })).toBeNull();
+    expect(screen.queryByLabelText('Dòng 1, cột Bảo hành')).toBeNull();
+    expect(within(table()).getByText('12 tháng')).toBeTruthy();
+  });
+
+  it('ghi chú dưới tổng tiền: dòng tự do không tính vào lợi nhuận và biên', async () => {
+    const free = fixtureLine({ id: 'l2', lineNo: 2, materialId: '00000000-0000-4000-8000-000000000001', materialCode: '', materialKind: 'SERVICE', estUnitCost: null, margin: null });
+    renderEditor(fixtureDetail(fixtureVersion({ lines: [fixtureLine(), free] })));
+    await screen.findByText('Thông tin chung');
+    expect(screen.getByText(/1 dòng tự do không có giá vốn/)).toBeTruthy();
   });
 });

@@ -8,8 +8,8 @@
  * Thêm / Hiệu chỉnh / Chèn / Xoá; `Enter` sửa, `Delete` xoá (có hỏi), mũi tên lên xuống chọn dòng; nút Sửa, Xoá ở cuối
  * dòng. Báo giá không còn Nháp: chỉ xem. Bảng chỉ phát sự kiện; gọi API vẫn do `QuoteEditor` làm.
  */
-import { PRICE_SOURCE_LABELS, type QuoteLine } from '@enterprise-platform/contracts-crm';
-import { Eye, ListPlus, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
+import { PRICE_SOURCE_LABELS, isQuoteFreeLine, type QuoteLine, type QuoteLineCellValue, type QuoteLineColumn } from '@enterprise-platform/contracts-crm';
+import { Columns3, Eye, ListPlus, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   useLayoutEffect,
   useMemo,
@@ -36,6 +36,9 @@ import {
   type DataColumn,
   type SortState,
 } from '../ui';
+import { LineCell } from './quote-line-cell';
+import { QuoteFreeLineRow, type FreeLineInput } from './quote-free-line-row';
+import { cellOf, isNumericColumn } from './quote-line-extras.model';
 import { isLineCostMissing } from './quote.model';
 import styles from './quote-workspace.module.scss';
 
@@ -57,7 +60,7 @@ export function lineMenuItems(editable: boolean): QuoteLineCommand[] {
 
 /** Tên đọc màn hình của một hàng (cũng là cách tìm hàng trong spec). */
 export function lineRowLabel(line: Pick<QuoteLine, 'lineNo' | 'materialCode' | 'materialName'>): string {
-  return `Dòng ${line.lineNo}: ${line.materialCode} ${line.materialName}`;
+  return `Dòng ${line.lineNo}: ${line.materialCode ? `${line.materialCode} ` : ''}${line.materialName}`;
 }
 
 /** Chữ cột "Nguồn giá": "Bảng giá BG-105", "Hợp đồng HĐ-01", "Nhập tay". */
@@ -85,12 +88,14 @@ const MENU_ICONS: Readonly<Record<QuoteLineCommand, ReactNode>> = {
 const COST_COLUMN_KEYS: ReadonlySet<string> = new Set(['cost', 'margin']);
 
 /** Cột bảng dòng hàng (giá vốn, biên chỉ ở cột trái, không vào xem trước). */
-function lineColumns(
+function tableColumns(
   editable: boolean,
   costHidden: boolean,
   onEdit: (line: QuoteLine) => void,
   onView: (line: QuoteLine) => void,
   onRemove: (line: QuoteLine) => void,
+  extra: readonly QuoteLineColumn[] = [],
+  onCell?: (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) => Promise<string | undefined>,
 ): DataColumn<QuoteLine>[] {
   const columns: DataColumn<QuoteLine>[] = [
     // Đủ chỗ cho số dòng 3 chữ số (báo giá dài tới 200 dòng).
@@ -105,8 +110,14 @@ function lineColumns(
         <span className={styles.lineMaterial}>
           <span className={styles.lineMaterialName}>{row.materialName}</span>
           <span className={styles.lineMaterialSub}>
-            <CodeCell value={row.materialCode} />
-            {row.materialKind === 'SERVICE' ? <StatusPill tone="neutral">Dịch vụ</StatusPill> : null}
+            {isQuoteFreeLine(row) ? (
+              <StatusPill tone="info">Dòng tự do</StatusPill>
+            ) : (
+              <>
+                <CodeCell value={row.materialCode} />
+                {row.materialKind === 'SERVICE' ? <StatusPill tone="neutral">Dịch vụ</StatusPill> : null}
+              </>
+            )}
           </span>
         </span>
       ),
@@ -193,7 +204,15 @@ function lineColumns(
       width: 150,
       ...NUMERIC_COLUMN,
       render: (_: unknown, row) =>
-        row.estUnitCost === null && row.materialKind !== 'SERVICE' ? <span className={salesStyles.muted}>Chưa có</span> : <MoneyCell value={row.estCost} />,
+        isQuoteFreeLine(row) ? (
+          <span className={salesStyles.muted} title="Dòng tự do không có giá vốn, không tính vào lợi nhuận và biên của báo giá.">
+            Không có
+          </span>
+        ) : row.estUnitCost === null && row.materialKind !== 'SERVICE' ? (
+          <span className={salesStyles.muted}>Chưa có</span>
+        ) : (
+          <MoneyCell value={row.estCost} />
+        ),
     },
     {
       title: 'Biên',
@@ -212,6 +231,27 @@ function lineColumns(
           <span className={styles.num}>{formatPercent(value)}</span>
         ),
     },
+    ...extra
+      .filter((column) => column.visible)
+      .map(
+        (column): DataColumn<QuoteLine> => ({
+          title: column.label,
+          key: `x:${column.id}`,
+          width: isNumericColumn(column.type) ? 140 : 170,
+          minWidth: 90,
+          ...(isNumericColumn(column.type) ? NUMERIC_COLUMN : {}),
+          sortValue: (row) => cellOf(row, column) ?? null,
+          render: (_: unknown, row) => (
+            <LineCell
+              column={column}
+              value={cellOf(row, column)}
+              editable={editable && Boolean(onCell)}
+              label={`Dòng ${row.lineNo}, cột ${column.label}`}
+              commit={(value) => (onCell ? onCell(row, column, value) : Promise.resolve(undefined))}
+            />
+          ),
+        }),
+      ),
     actionsColumn<QuoteLine>(
       (row) =>
         editable ? (
@@ -291,6 +331,11 @@ export function QuoteLinesTable({
   costHidden = false,
   discount,
   extra,
+  lineColumns = [],
+  taxByOrder = false,
+  onCellChange,
+  onManageColumns,
+  onAddFree,
   onAdd,
   onInsert,
   onEdit,
@@ -315,6 +360,16 @@ export function QuoteLinesTable({
   discount?: { readonly enabled: boolean; readonly hint?: string; readonly onOpen: () => void };
   /** Nút phụ ở đầu thẻ (ví dụ "Tính lại giá"). */
   extra?: ReactNode;
+  /** Cột thêm nhanh của báo giá (chỉ cột đang hiện được vẽ). */
+  lineColumns?: readonly QuoteLineColumn[];
+  /** Mẫu tính thuế theo tổng đơn: khung dòng tự do không nhập thuế suất. */
+  taxByOrder?: boolean;
+  /** Lưu một ô của cột thêm nhanh; trả câu lỗi, rỗng là đã lưu. Không truyền thì ô chỉ xem. */
+  onCellChange?: (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) => Promise<string | undefined>;
+  /** Mở hộp quản lý cột thêm nhanh (nút "Cột"); không truyền thì không có nút. */
+  onManageColumns?: () => void;
+  /** Thêm dòng tự do; trả câu lỗi, rỗng là đã thêm. Không truyền thì không có nút "Dòng tự do". */
+  onAddFree?: (line: FreeLineInput) => Promise<string | undefined>;
   /** Mở chọn mặt hàng, thêm cuối; `search` là chữ tìm sẵn (menu, nút thêm gửi chuỗi rỗng). */
   onAdd: (search: string) => void;
   /** Mở chọn mặt hàng, chèn ngay trên dòng này (`beforeLineNo`). */
@@ -334,6 +389,7 @@ export function QuoteLinesTable({
   const [removing, setRemoving] = useState<QuoteLine>();
   const [removeBusy, setRemoveBusy] = useState(false);
   const [sort, setSort] = useState<SortState | undefined>({ key: 'lineNo', direction: 'asc' });
+  const [freeOpen, setFreeOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canAdd = editable || Boolean(lockedText);
   const addBlocked = Boolean(addBlockedText);
@@ -382,6 +438,8 @@ export function QuoteLinesTable({
     if (line) open(line);
   };
   const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    // Ô nhập trong dòng giữ menu của trình duyệt (dán, sao chép).
+    if ((event.target as HTMLElement).closest('input, textarea')) return;
     const line = lineAt(rowOf(event.target, wrapRef.current, false));
     if (!line) return;
     event.preventDefault();
@@ -452,6 +510,30 @@ export function QuoteLinesTable({
           Sửa % chiết khấu
         </button>
       ) : null}
+      {editable && onManageColumns ? (
+        <button
+          type="button"
+          className={salesStyles.buttonGhost}
+          disabled={busy}
+          title="Thêm cột ngay trong báo giá (tên, kiểu), rồi nhập giá trị từng dòng"
+          onClick={onManageColumns}
+        >
+          {lineColumns.length ? <Columns3 size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}{' '}
+          {lineColumns.length ? `Cột (${lineColumns.length})` : 'Cột'}
+        </button>
+      ) : null}
+      {editable && onAddFree ? (
+        <button
+          type="button"
+          className={salesStyles.buttonGhost}
+          disabled={busy || addBlocked}
+          title={addBlockedText ?? 'Thêm dòng không có trong danh mục Kho: gõ tên, đơn vị, số lượng, đơn giá'}
+          aria-expanded={freeOpen}
+          onClick={() => setFreeOpen(true)}
+        >
+          <Plus size={14} aria-hidden="true" /> Dòng tự do
+        </button>
+      ) : null}
       {canAdd ? (
         <button
           type="button"
@@ -487,6 +569,9 @@ export function QuoteLinesTable({
           {discount.hint}
         </p>
       ) : null}
+      {freeOpen && editable && onAddFree && !addBlocked ? (
+        <QuoteFreeLineRow busy={busy} taxByOrder={taxByOrder} onAdd={onAddFree} onClose={() => setFreeOpen(false)} />
+      ) : null}
       {lockedText ? (
         <p className={styles.locked} role="note">
           <Lock size={14} aria-hidden="true" /> {lockedText}
@@ -505,7 +590,7 @@ export function QuoteLinesTable({
             tableId={QUOTE_LINES_TABLE_ID}
             aria-label="Bảng dòng hàng"
             rowKey="id"
-            columns={lineColumns(editable, costHidden, onEdit, onView, setRemoving)}
+            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, onCellChange)}
             rows={lines}
             clientSort
             sort={sort}
@@ -513,7 +598,7 @@ export function QuoteLinesTable({
             activeRowKey={selectedId}
             onRowClick={(row) => setSelectedId(row.id)}
             noun="dòng"
-            empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục.' : undefined }}
+            empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục, hoặc "Dòng tự do" để gõ trực tiếp.' : undefined }}
           />
         </div>
       )}
@@ -524,7 +609,7 @@ export function QuoteLinesTable({
           open
           danger
           title={`Xoá dòng ${removing.lineNo}?`}
-          subtitle={`${removing.materialCode} ${removing.materialName}`}
+          subtitle={lineRowLabel(removing).replace(/^Dòng \d+: /, '')}
           submitLabel="Xoá"
           submitting={removeBusy}
           onClose={cancelRemove}

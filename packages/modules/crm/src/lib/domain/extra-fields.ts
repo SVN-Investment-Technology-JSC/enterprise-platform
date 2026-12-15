@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
+  QUOTE_LINE_COLUMN_KEY_PREFIX,
+  QUOTE_LINE_VALUE_KEY_PREFIX,
   QUOTE_EXTRA_FIELDS_MAX,
   QUOTE_EXTRA_FIELD_KEY_PREFIX,
   QUOTE_EXTRA_FIELD_LABEL_MAX,
@@ -32,9 +34,9 @@ function fail(code: string, message: string): never {
   throw new CrmValidationError(code, message);
 }
 
-const cleanText = (value: string): string =>
+export const cleanText = (value: string): string =>
   value.normalize('NFC').replace(/\r\n?/g, '\n').replace(CONTROL_CHARS, '');
-const foldLabel = (label: string): string =>
+export const foldLabel = (label: string): string =>
   label.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('vi');
 
 /** Khoá lưu của một trường thêm nhanh. */
@@ -80,6 +82,9 @@ export function decodeStoredCustomFields(raw: unknown): {
       // Khoá `s:...` (chữ ký người lập, tính năng đã bỏ) còn trong dữ liệu cũ: bỏ qua khi đọc, không xoá, không coi là trường.
       if (key.startsWith(LEGACY_KEY_PREFIX)) {
         continue;
+      } else if (key.startsWith(QUOTE_LINE_COLUMN_KEY_PREFIX) || key.startsWith(QUOTE_LINE_VALUE_KEY_PREFIX)) {
+        // Cột thêm nhanh của bảng dòng hàng và giá trị ô: do `line-extras.ts` đọc.
+        continue;
       } else if (key.startsWith(QUOTE_EXTRA_FIELD_KEY_PREFIX)) {
         const stored = parseStoredExtra(value);
         if (stored)
@@ -110,8 +115,9 @@ export function decodeStoredCustomFields(raw: unknown): {
 export function encodeStoredCustomFields(
   customFields: QuoteCustomFields,
   extraFields: readonly QuoteExtraField[] | undefined,
+  lineExtras?: Record<string, unknown>,
 ): Record<string, unknown> {
-  const stored: Record<string, unknown> = { ...customFields };
+  const stored: Record<string, unknown> = { ...customFields, ...lineExtras };
   (extraFields ?? []).forEach((field, order) => {
     stored[extraFieldKey(field.id)] = {
       label: field.label,

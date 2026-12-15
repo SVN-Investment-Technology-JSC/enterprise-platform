@@ -712,11 +712,15 @@ export const generateQuoteCode = () => send<GeneratedQuoteCode>('POST', '/quotes
 import type {
   AddQuoteLinkRequest,
   CustomFieldDefinition,
+  MyQuoteSavedColumns,
   MyQuoteSavedFields,
+  MyQuoteSavedItems,
   QuoteFollower,
   QuoteLink,
   SaveCustomFieldRequest,
+  SaveMyQuoteSavedColumnsRequest,
   SaveMyQuoteSavedFieldsRequest,
+  SaveMyQuoteSavedItemsRequest,
 } from '@enterprise-platform/contracts-crm';
 
 export const listQuoteCustomFields = () =>
@@ -727,6 +731,10 @@ export const updateCustomField = (id: string, body: SaveCustomFieldRequest) =>
 export const listQuoteExtraFieldLabels = () => request<string[]>('/quotes/extra-field-labels', { cache: 'no-store' });
 export const getMyQuoteSavedFields = () => request<MyQuoteSavedFields>('/quote-saved-fields/me', { cache: 'no-store' });
 export const saveMyQuoteSavedFields = (body: SaveMyQuoteSavedFieldsRequest) => send<MyQuoteSavedFields>('PUT', '/quote-saved-fields/me', body);
+export const getMyQuoteSavedColumns = () => request<MyQuoteSavedColumns>('/quote-saved-columns/me', { cache: 'no-store' });
+export const saveMyQuoteSavedColumns = (body: SaveMyQuoteSavedColumnsRequest) => send<MyQuoteSavedColumns>('PUT', '/quote-saved-columns/me', body);
+export const getMyQuoteSavedItems = () => request<MyQuoteSavedItems>('/quote-saved-items/me', { cache: 'no-store' });
+export const saveMyQuoteSavedItems = (body: SaveMyQuoteSavedItemsRequest) => send<MyQuoteSavedItems>('PUT', '/quote-saved-items/me', body);
 export const listQuoteFollowers = (quoteId: string) => request<QuoteFollower[]>(`${quotePath(quoteId)}/followers`, { cache: 'no-store' });
 export const addQuoteFollower = (quoteId: string, userId: string) => send<QuoteFollower>('POST', `${quotePath(quoteId)}/followers`, { userId });
 export const removeQuoteFollower = (quoteId: string, userId: string) =>

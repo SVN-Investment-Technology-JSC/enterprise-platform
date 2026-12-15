@@ -1,11 +1,12 @@
-import type {
-  PricedLine,
-  PricingTotals,
-  QuoteComparison,
-  QuoteLine,
-  QuoteLineDifference,
-  QuoteTotals,
-  QuoteVersion,
+import {
+  isQuoteFreeMaterialId,
+  type PricedLine,
+  type PricingTotals,
+  type QuoteComparison,
+  type QuoteLine,
+  type QuoteLineDifference,
+  type QuoteTotals,
+  type QuoteVersion,
 } from '@enterprise-platform/contracts-crm';
 import { computeMargin, roundVnd } from './pricing-engine.js';
 
@@ -45,9 +46,15 @@ export function costLine(
 }
 
 /** Tổng báo giá từ tổng của engine giá, giá vốn từng dòng và chi phí vận chuyển bên bán chịu. */
-export function quoteTotals(pricing: PricingTotals, costs: readonly LineCost[], shippingCost: number): QuoteTotals {
+export function quoteTotals(
+  pricing: PricingTotals,
+  costs: readonly LineCost[],
+  shippingCost: number,
+  /** Doanh thu của dòng không có giá vốn (dòng tự do): không tính vào lợi nhuận và biên. */
+  excludedRevenue = 0,
+): QuoteTotals {
   const goodsCost = costs.reduce((sum, cost) => sum + cost.estCost, 0);
-  const revenue = pricing.netAmount + pricing.shippingAmount;
+  const revenue = pricing.netAmount + pricing.shippingAmount - excludedRevenue;
   const estCost = goodsCost + roundVnd(shippingCost);
   const discountPercent =
     pricing.grossAmount > 0 ? Math.round((pricing.discountAmount / pricing.grossAmount) * 100 * 10_000) / 10_000 : 0;
@@ -76,7 +83,9 @@ const COMPARED_FIELDS: readonly (keyof ComparedFields)[] = [
   'lineTotal',
 ];
 
-const lineKey = (line: Pick<QuoteLine, 'materialId' | 'unit'>) => `${line.materialId}|${line.unit.trim().toLowerCase()}`;
+/** Dòng Kho khớp theo mặt hàng và đơn vị; dòng tự do (mã giả riêng từng dòng) khớp theo tên và đơn vị. */
+const lineKey = (line: Pick<QuoteLine, 'materialId' | 'materialName' | 'unit'>) =>
+  `${isQuoteFreeMaterialId(line.materialId) ? `free:${line.materialName.trim().toLowerCase()}` : line.materialId}|${line.unit.trim().toLowerCase()}`;
 const pick = (line: QuoteLine): ComparedFields => ({
   quantity: line.quantity,
   unitPrice: line.unitPrice,

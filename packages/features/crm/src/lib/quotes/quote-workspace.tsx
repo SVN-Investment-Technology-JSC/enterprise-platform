@@ -377,6 +377,7 @@ export function blankQuoteDetail(input: BlankQuoteInput): QuoteDetail {
         extraFields: (input.extraFields ?? [])
           .filter((field) => field.value !== undefined && field.value !== null && field.value !== '')
           .map((field, index) => ({ id: field.id ?? `x${index}`, label: field.label, type: field.type ?? 'TEXT', value: field.value ?? '' })),
+        lineColumns: [],
         organizationId: null,
         organizationName: null,
         seller: null,

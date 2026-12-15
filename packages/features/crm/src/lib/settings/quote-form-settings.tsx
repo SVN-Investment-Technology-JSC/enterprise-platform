@@ -675,7 +675,7 @@ function QuoteLinePickerPanel() {
       onSubmit={() => void save()}
       onReset={() => setColumns(saved)}
     >
-      <FormSection hint={`Đang hiện ${columns.length + 2} cột. Cột Mã và Số lượng luôn hiện.`}>
+      <FormSection hint={`Đang hiện ${columns.length + 2} cột. Cột Mã và Số lượng luôn hiện. Muốn thêm cột riêng cho bảng dòng hàng của một báo giá, bấm "Cột" ngay trong báo giá đó, không cần cấu hình ở đây.`}>
         <div className={local.optionGrid}>
           <span className={`${local.optionTileOn} ${local.optionTileLocked}`}>
             <input type="checkbox" checked disabled aria-label="Mã (luôn hiện)" /> Mã (luôn hiện)

@@ -23,8 +23,11 @@ import {
   type QuoteDetail,
   type QuoteExtraField,
   type QuoteLayoutCompanyHeaderBlock,
+  type QuoteLayoutAlign,
   type QuoteLayoutLineColumnKey,
   type QuoteLayoutTotalRowKey,
+  type QuoteLineCellValue,
+  type QuoteLineColumn,
 } from '@enterprise-platform/contracts-crm';
 
 /** Một dòng hàng đã định dạng: mỗi cột của `lineTable` là một chuỗi. */
@@ -33,6 +36,15 @@ export interface QuoteLayoutLineRow {
   /** Nhóm hàng (rỗng khi không có), dùng cho `showGroupByCategory`. */
   readonly category: string;
   readonly cells: Readonly<Record<QuoteLayoutLineColumnKey, string>>;
+  /** Giá trị đã định dạng của cột thêm nhanh theo id cột; thiếu là ô trống. */
+  readonly extras?: Readonly<Record<string, string>>;
+}
+
+/** Cột thêm nhanh của báo giá đang hiện: in thêm ở cuối bảng dòng hàng (mẫu cũ không phải sửa). */
+export interface QuoteLayoutExtraColumn {
+  readonly id: string;
+  readonly label: string;
+  readonly align: QuoteLayoutAlign;
 }
 
 /** Toàn bộ dữ liệu một bản in cần. Mọi chuỗi là chữ thuần, đã chuẩn hoá NFC. */
@@ -55,12 +67,23 @@ export interface QuoteLayoutData {
    * thêm khối "Thông tin bổ sung" (`withQuoteExtraFieldsBlock`), mẫu cũ không phải sửa.
    */
   readonly extraFieldCount?: number;
+  /** Cột thêm nhanh của bảng dòng hàng (cột đang hiện, theo thứ tự); không có thì không thêm cột nào vào bản in. */
+  readonly lineExtraColumns?: readonly QuoteLayoutExtraColumn[];
 }
 
 /** Logo in ở khối Đầu trang công ty: logo tổ chức khi khối bật `logoFromOrganization` và tổ chức có logo, ngược lại logo của khối. */
 export function companyHeaderLogo(block: QuoteLayoutCompanyHeaderBlock, data: Pick<QuoteLayoutData, 'companyLogo'>): string | undefined {
   if (block.logoFromOrganization && data.companyLogo) return data.companyLogo;
   return block.logo;
+}
+
+/** Chữ in của một ô cột thêm nhanh: tiền, số theo vi-VN, ngày dd/mm/yyyy; văn bản giữ nguyên (đã chuẩn hoá NFC). */
+function lineCellText(column: QuoteLineColumn, value: QuoteLineCellValue | undefined): string {
+  if (value === undefined || value === '') return '';
+  if (column.type === 'MONEY') return typeof value === 'number' ? formatQuoteMoney(value) : nfc(String(value));
+  if (column.type === 'NUMBER') return typeof value === 'number' ? formatQuoteNumber(value, 4) : nfc(String(value));
+  if (column.type === 'DATE') return typeof value === 'string' ? formatQuoteDate(value) || nfc(value) : '';
+  return nfc(String(value));
 }
 
 /** Người trong danh sách `people` của `useCrm`; email, điện thoại có thì dùng (danh sách hiện chỉ có tên). */
@@ -199,9 +222,13 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
       extraFieldText(field);
   });
 
+  const lineExtraColumns = (form.lineColumns ?? []).filter((column) => column.visible);
   const lines: QuoteLayoutLineRow[] = version.lines.map((line, index) => ({
     id: line.id,
     category: nfc(line.category),
+    ...(lineExtraColumns.length
+      ? { extras: Object.fromEntries(lineExtraColumns.map((column) => [column.id, lineCellText(column, line.extraValues?.[column.id])])) }
+      : {}),
     cells: {
       index: String(index + 1),
       materialCode: nfc(line.materialCode),
@@ -235,6 +262,16 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     amountInWords: amountInWordsVi(totals.totalAmount),
     companyLogo: version.sellerLogo || null,
     extraFieldCount: extras.length,
+    ...(lineExtraColumns.length
+      ? {
+          lineExtraColumns: lineExtraColumns.map((column) => ({
+            id: column.id,
+            label: nfc(column.label),
+            // Số, tiền canh phải, ngày canh giữa, văn bản canh trái: tiêu đề và ô cùng một kiểu canh lề.
+            align: (column.type === 'NUMBER' || column.type === 'MONEY' ? 'right' : column.type === 'DATE' ? 'center' : 'left') as QuoteLayoutAlign,
+          })),
+        }
+      : {}),
   };
 }
 

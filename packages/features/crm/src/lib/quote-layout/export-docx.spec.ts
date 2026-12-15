@@ -236,3 +236,25 @@ describe('createQuoteDocument: trường thêm nhanh', () => {
     expect(without.xml).not.toContain('Thông tin bổ sung');
   });
 });
+
+describe('createQuoteDocument: cột thêm nhanh của bảng dòng hàng', () => {
+  it('thêm cột cuối bảng với giá trị định dạng, tên cột và giá trị là chữ thuần (thoát ký tự), không đọc {{biến}} trong tên cột', async () => {
+    const base = fixtureVersion({ lines: [fixtureLine({ extraValues: { aaaa0001: '<b>12</b> & tháng', aaaa0002: 1_500_000 } })] });
+    const detail = fixtureDetail({
+      ...base,
+      form: {
+        ...base.form,
+        lineColumns: [
+          { id: 'aaaa0001', label: 'Bảo hành {{quote.code}}', type: 'TEXT', visible: true },
+          { id: 'aaaa0002', label: 'Phí lắp', type: 'MONEY', visible: true },
+        ],
+      },
+    });
+    const { xml } = await documentXml(fixtureFullLayout(), buildQuoteLayoutData({ detail, now }));
+    expect(xml).toContain('Bảo hành {{quote.code}}');
+    expect(xml).toContain('Phí lắp');
+    expect(xml).toContain('&lt;b&gt;12&lt;/b&gt; &amp; tháng');
+    expect(xml).not.toContain('<b>12</b>');
+    expect(xml).toContain('1.500.000');
+  });
+});

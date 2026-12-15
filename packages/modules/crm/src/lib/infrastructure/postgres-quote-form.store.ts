@@ -370,6 +370,32 @@ export class PostgresQuoteFormStore implements QuoteFormStore {
     );
   }
 
+  async userSettingList(tenantId: string, key: string): Promise<{ value: unknown; updatedAt: string | null } | null> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ value: unknown; updated_at: Date | string }>(
+      `SELECT value, updated_at FROM crm_schema.settings WHERE key = $1`,
+      [key],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return { value: row.value, updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null };
+  }
+
+  async saveUserSettingList(tenantId: string, userId: string, key: string, list: readonly unknown[]): Promise<void> {
+    const pool = await this.database.pool(tenantId);
+    if (!list.length) {
+      await pool.query(`DELETE FROM crm_schema.settings WHERE key = $1`, [key]);
+      return;
+    }
+    await pool.query(
+      `INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
+       ON CONFLICT (key) DO UPDATE
+         SET value = EXCLUDED.value, version = crm_schema.settings.version + 1,
+             updated_at = now(), updated_by = EXCLUDED.updated_by`,
+      [key, JSON.stringify(list), userId],
+    );
+  }
+
   // Mã báo giá ----------------------------------------------------------------
 
   async codePattern(tenantId: string): Promise<string | null> {

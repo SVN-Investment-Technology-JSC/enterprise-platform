@@ -24,7 +24,7 @@ import {
   type QuoteLayoutTotalsBlock,
 } from '@enterprise-platform/contracts-crm';
 import { Fragment, type CSSProperties, type ReactNode } from 'react';
-import { companyHeaderLogo, type QuoteLayoutData, type QuoteLayoutLineRow } from './quote-layout.data';
+import { companyHeaderLogo, type QuoteLayoutData, type QuoteLayoutExtraColumn, type QuoteLayoutLineRow } from './quote-layout.data';
 import styles from './quote-layout.module.scss';
 
 export type QuoteLayoutViewMode = 'design' | 'preview' | 'print';
@@ -173,14 +173,48 @@ function FieldGridView({ block, ctx }: { block: QuoteLayoutFieldGridBlock; ctx: 
   );
 }
 
-/** Cột hiện kèm độ rộng đã chuẩn hoá về tổng 100%. */
-export function visibleLineColumns(block: QuoteLayoutLineTableBlock) {
+/** Cột in của bảng dòng hàng: cột của mẫu (`key`) hoặc cột thêm nhanh của báo giá (`extraId`). */
+export interface PrintLineColumn {
+  readonly key: string;
+  readonly extraId?: string;
+  readonly label: string;
+  readonly widthPct: number;
+  readonly align: QuoteLayoutAlign;
+}
+
+/** Phần chiều ngang tối đa cho các cột thêm nhanh (cộng lại), chia đều; các cột của mẫu co lại cho vừa. */
+const EXTRA_COLUMNS_MAX_SHARE_PCT = 45;
+const EXTRA_COLUMN_PCT = 10;
+
+/**
+ * Cột hiện kèm độ rộng đã chuẩn hoá về tổng 100%. Có cột thêm nhanh (`extraColumns`, từ `QuoteLayoutData`) thì chúng được
+ * nối vào cuối: mỗi cột 10%, tổng không quá 45%, các cột của mẫu co lại theo tỉ lệ. Không có cột thêm nhanh thì kết quả
+ * y như trước (mẫu cũ không đổi).
+ */
+export function visibleLineColumns(block: QuoteLayoutLineTableBlock, extraColumns: readonly QuoteLayoutExtraColumn[] = []): PrintLineColumn[] {
   const visible = block.columns.filter((column) => column.visible);
+  const extraShare = Math.min(EXTRA_COLUMNS_MAX_SHARE_PCT, extraColumns.length * EXTRA_COLUMN_PCT);
   const total = visible.reduce((sum, column) => sum + column.widthPct, 0);
-  return visible.map((column) => ({
-    ...column,
-    widthPct: total > 0 ? (column.widthPct / total) * 100 : 100 / visible.length,
+  const own = visible.map((column) => ({
+    key: column.key as string,
+    label: column.label,
+    align: column.align,
+    widthPct: ((total > 0 ? column.widthPct / total : 1 / visible.length) * (100 - extraShare)),
   }));
+  const extras = extraColumns.map((column) => ({
+    key: `x:${column.id}`,
+    extraId: column.id,
+    label: column.label,
+    align: column.align,
+    widthPct: extraShare / extraColumns.length,
+  }));
+  return [...own, ...extras];
+}
+
+/** Chữ in của một ô: cột của mẫu lấy ở `cells`, cột thêm nhanh lấy ở `extras` (thiếu là ô trống). */
+export function lineCellText(line: QuoteLayoutLineRow, column: PrintLineColumn): string {
+  if (column.extraId !== undefined) return line.extras?.[column.extraId] ?? '';
+  return line.cells[column.key as keyof QuoteLayoutLineRow['cells']] ?? '';
 }
 
 /** Dòng hàng kèm dòng nhóm (khi `showGroupByCategory`): chèn tiêu đề nhóm mỗi khi nhóm đổi, không đảo thứ tự dòng. */
@@ -204,7 +238,7 @@ export function lineTableRows(
 }
 
 function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: BlockContext }) {
-  const columns = visibleLineColumns(block);
+  const columns = visibleLineColumns(block, ctx.data.lineExtraColumns);
   const rows = lineTableRows(block, ctx.data.lines);
   return (
     <table className={styles.lineTable}>
@@ -217,7 +251,8 @@ function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: 
         <tr>
           {columns.map((column) => (
             <th key={column.key} className={ALIGN_CLASS[column.align]}>
-              <BoundText text={column.label} mode={ctx.mode} values={ctx.data.values} />
+              {/* Tên cột thêm nhanh là chữ người dùng gõ: in nguyên văn, không đọc `{{...}}` như biến. */}
+              {column.extraId !== undefined ? column.label : <BoundText text={column.label} mode={ctx.mode} values={ctx.data.values} />}
             </th>
           ))}
         </tr>
@@ -237,7 +272,7 @@ function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: 
             <tr key={row.line.id} className={cx(block.zebra && row.stripe && styles.zebraRow)}>
               {columns.map((column) => (
                 <td key={column.key} className={ALIGN_CLASS[column.align]}>
-                  {row.line.cells[column.key]}
+                  {lineCellText(row.line, column)}
                 </td>
               ))}
             </tr>

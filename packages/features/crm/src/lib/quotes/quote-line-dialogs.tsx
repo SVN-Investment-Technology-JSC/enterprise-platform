@@ -7,7 +7,9 @@
 import {
   DEFAULT_QUOTE_LINE_PICKER_COLUMNS,
   PRICE_SOURCE_LABELS,
+  QUOTE_FREE_LINE_NAME_MAX,
   QUOTE_LINE_PICKER_COLUMNS,
+  isQuoteFreeLine,
   type CrmCatalogMaterial,
   type QuoteLine,
   type QuoteLineError,
@@ -323,6 +325,8 @@ export function MaterialPicker({
 
 /** Phần thay đổi khi sửa một dòng. */
 export interface LinePatch {
+  /** Chỉ có ở dòng tự do: tên hàng hoá, dịch vụ. */
+  readonly freeName?: string;
   readonly quantity: number;
   readonly unit: string;
   readonly overrideUnitPrice: number | null;
@@ -350,7 +354,11 @@ function LinePricing({ line, costHidden }: { line: QuoteLine; costHidden?: boole
       <InfoItem label="Tồn khả dụng">
         {line.materialKind === 'SERVICE' ? 'Không quản lý' : line.availableStock === null ? 'Không rõ' : quantityText(line.availableStock)}
       </InfoItem>
-      {costHidden ? null : <InfoItem label="Giá vốn dự kiến">{line.estUnitCost === null && line.materialKind !== 'SERVICE' ? 'Chưa có' : formatMoney(line.estCost)}</InfoItem>}
+      {costHidden ? null : (
+        <InfoItem label="Giá vốn dự kiến">
+          {isQuoteFreeLine(line) ? 'Không có (dòng tự do)' : line.estUnitCost === null && line.materialKind !== 'SERVICE' ? 'Chưa có' : formatMoney(line.estCost)}
+        </InfoItem>
+      )}
     </InfoList>
   );
 }
@@ -386,7 +394,10 @@ export function LineDialog({
   onClose: () => void;
   onSave: (patch: LinePatch) => Promise<void>;
 }) {
-  const [initial] = useState(() => lineTexts(line));
+  const free = isQuoteFreeLine(line);
+  const [initial] = useState(() => ({ ...lineTexts(line), name: line.materialName }));
+  const [name, setName] = useState(initial.name);
+  const [nameError, setNameError] = useState<string>();
   const [quantity, setQuantity] = useState(initial.quantity);
   const [unit, setUnit] = useState(initial.unit);
   const [price, setPrice] = useState(initial.price);
@@ -397,8 +408,14 @@ export function LineDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const dirty =
-    quantity !== initial.quantity || unit !== initial.unit || price !== initial.price || discount !== initial.discount || vat !== initial.vat;
-  const overriding = Boolean(price.trim() || (!lockDiscountOverride && discount.trim()));
+    name !== initial.name ||
+    quantity !== initial.quantity ||
+    unit !== initial.unit ||
+    price !== initial.price ||
+    discount !== initial.discount ||
+    vat !== initial.vat;
+  // Dòng tự do: đơn giá là giá bán, không phải ghi đè nên không cần duyệt.
+  const overriding = !free && Boolean(price.trim() || (!lockDiscountOverride && discount.trim()));
 
   async function save() {
     const amount = parseQuantity(quantity);
@@ -407,7 +424,13 @@ export function LineDialog({
       return setError('Số lượng phải lớn hơn 0.');
     }
     setQuantityError(undefined);
-    if (!lockDiscountOverride && price.trim() && discount.trim()) return setError('Chỉ ghi đè đơn giá hoặc chiết khấu, không ghi đè cả hai.');
+    if (free) {
+      if (!name.trim()) return setNameError('Vui lòng nhập tên hàng hoá, dịch vụ.');
+      if (!unit.trim()) return setError('Vui lòng nhập đơn vị tính.');
+      if (!price.trim() || !Number.isFinite(parseNumber(price) ?? Number.NaN)) return setError('Vui lòng nhập đơn giá.');
+    }
+    setNameError(undefined);
+    if (!free && !lockDiscountOverride && price.trim() && discount.trim()) return setError('Chỉ ghi đè đơn giá hoặc chiết khấu, không ghi đè cả hai.');
     const parsedVat = !lockVatOverride && vat.trim() ? parseVatRate(vat) : undefined;
     if (parsedVat && !parsedVat.ok) return setVatError(parsedVat.error);
     setVatError(undefined);
@@ -415,10 +438,11 @@ export function LineDialog({
     setSaving(true);
     try {
       await onSave({
+        ...(free ? { freeName: name.trim() } : {}),
         quantity: amount,
         unit: unit.trim(),
         overrideUnitPrice: price.trim() ? (parseNumber(price) ?? Number.NaN) : null,
-        overrideDiscountPercent: !lockDiscountOverride && discount.trim() ? (parseNumber(discount) ?? Number.NaN) : null,
+        overrideDiscountPercent: !free && !lockDiscountOverride && discount.trim() ? (parseNumber(discount) ?? Number.NaN) : null,
         overrideVatRate: lockVatOverride ? (line.overrideVatRate ?? null) : parsedVat?.ok ? parsedVat.value : null,
       });
     } finally {
@@ -430,8 +454,8 @@ export function LineDialog({
     <CrmDialog
       open
       wide
-      title={`Dòng ${line.lineNo}: ${line.materialCode}`}
-      subtitle={line.materialName}
+      title={free ? `Dòng ${line.lineNo}: dòng tự do` : `Dòng ${line.lineNo}: ${line.materialCode}`}
+      subtitle={free ? 'Không có trong danh mục Kho: không tồn kho, không giá vốn' : line.materialName}
       submitting={saving}
       dirty={dirty}
       error={error}
@@ -445,7 +469,20 @@ export function LineDialog({
       onClose={onClose}
       onSubmit={() => void save()}
     >
-      <LinePricing line={line} costHidden={costHidden} />
+      {free ? null : <LinePricing line={line} costHidden={costHidden} />}
+      {free ? (
+        <FormSection title="Hàng hoá, dịch vụ">
+          <Field label="Tên hàng hoá, dịch vụ" required error={nameError}>
+            <input
+              className={styles.input}
+              maxLength={QUOTE_FREE_LINE_NAME_MAX}
+              value={name}
+              aria-invalid={nameError ? true : undefined}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Field>
+        </FormSection>
+      ) : null}
       <FormSection title="Số lượng">
         <Field label="Số lượng" required error={quantityError}>
           <VnNumberInput className={styles.input} maxDecimals={3} value={quantity} aria-invalid={quantityError ? true : undefined} onChange={setQuantity} />
@@ -454,6 +491,13 @@ export function LineDialog({
           <input className={styles.input} maxLength={50} value={unit} onChange={(event) => setUnit(event.target.value)} />
         </Field>
       </FormSection>
+      {free ? (
+        <FormSection title="Giá bán">
+          <Field label="Đơn giá" required>
+            <VnNumberInput className={styles.input} maxDecimals={0} value={price} onChange={setPrice} />
+          </Field>
+        </FormSection>
+      ) : (
       <FormSection title="Ghi đè giá" hint="Chỉ ghi đè một trong hai. Ghi đè làm báo giá cần duyệt trước khi gửi khách.">
         <Field label="Ghi đè đơn giá sau CK" hint={`Đơn giá gốc ${formatMoney(line.listPrice)}`}>
           <VnNumberInput className={styles.input} maxDecimals={0} placeholder="Theo bảng giá" value={price} onChange={setPrice} />
@@ -472,12 +516,13 @@ export function LineDialog({
           />
         </Field>
       </FormSection>
+      )}
       <FormSection title="Thuế">
         <Field label="Thuế suất (%)" error={vatError} hint={lockVatOverride ? TAX_BY_ORDER_HINT : `Hiện tại ${formatPercent(line.vatRate)}; sửa không cần duyệt`}>
           <VnNumberInput
             className={styles.input}
             maxDecimals={2}
-            placeholder={lockVatOverride ? undefined : 'Theo bảng giá'}
+            placeholder={lockVatOverride ? undefined : free ? 'Mặc định' : 'Theo bảng giá'}
             value={lockVatOverride ? '' : vat}
             disabled={lockVatOverride}
             aria-invalid={vatError ? true : undefined}
@@ -492,7 +537,7 @@ export function LineDialog({
 /** Xem một dòng của báo giá đã khoá (không còn Nháp hoặc người chỉ có quyền xem). */
 export function LineDetailsDialog({ line, costHidden, onClose }: { line: QuoteLine; costHidden?: boolean; onClose: () => void }) {
   return (
-    <CrmDialog open wide hideCancel title={`Dòng ${line.lineNo}: ${line.materialCode}`} subtitle={`${line.materialName} (chỉ xem)`} submitLabel="Đóng" onClose={onClose} onSubmit={onClose}>
+    <CrmDialog open wide hideCancel title={`Dòng ${line.lineNo}: ${line.materialCode || 'dòng tự do'}`} subtitle={`${line.materialName} (chỉ xem)`} submitLabel="Đóng" onClose={onClose} onSubmit={onClose}>
       <InfoList columns={3}>
         <InfoItem label="Số lượng">{`${quantityText(line.quantity)} ${line.unit}`}</InfoItem>
         <InfoItem label="Ghi đè đơn giá">{line.overrideUnitPrice === null ? null : formatMoney(line.overrideUnitPrice)}</InfoItem>

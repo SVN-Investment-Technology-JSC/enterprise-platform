@@ -24,7 +24,7 @@ import {
 } from '@enterprise-platform/contracts-crm';
 import type * as Docx from 'docx';
 import { QuoteExportError } from './export-error';
-import { isEmbeddedImage, lineTableRows, visibleLineColumns } from './quote-layout-blocks';
+import { isEmbeddedImage, lineCellText, lineTableRows, visibleLineColumns } from './quote-layout-blocks';
 import { companyHeaderLogo, type QuoteLayoutData } from './quote-layout.data';
 import { quoteLayoutPageSize } from './quote-layout-view';
 
@@ -255,14 +255,14 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const lineTable = (block: QuoteLayoutLineTableBlock) => {
-    const columns = visibleLineColumns(block);
+    const columns = visibleLineColumns(block, data.lineExtraColumns);
     if (!columns.length) return [];
     const widths = columns.map((column) => Math.round((contentTwips * column.widthPct) / 100));
     const header = new TableRow({
       tableHeader: true,
       cantSplit: true,
       children: columns.map((column, index) =>
-        cell([paragraph(runs(bind(column.label), { bold: true }), { align: 'center' })], widths[index], {
+        cell([paragraph(runs(column.extraId !== undefined ? column.label : bind(column.label), { bold: true }), { align: 'center' })], widths[index], {
           shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F1F5F9' },
           verticalAlign: VerticalAlignTable.CENTER,
         }),
@@ -284,7 +284,7 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
       return new TableRow({
         cantSplit: true,
         children: columns.map((column, index) =>
-          cell([paragraph(runs(row.line.cells[column.key]), { align: column.align })], widths[index], shading),
+          cell([paragraph(runs(lineCellText(row.line, column)), { align: column.align })], widths[index], shading),
         ),
       });
     });

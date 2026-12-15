@@ -19,8 +19,12 @@ import type {
   QuoteListQuery,
   QuoteCodeSettings,
   QuoteLinePickerSettings,
+  MyQuoteSavedColumns,
   MyQuoteSavedFields,
+  MyQuoteSavedItems,
+  SaveMyQuoteSavedColumnsRequest,
   SaveMyQuoteSavedFieldsRequest,
+  SaveMyQuoteSavedItemsRequest,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -319,6 +323,31 @@ export class QuoteFormController {
   @Put('quote-saved-fields/me')
   saveMySavedFields(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedFieldsRequest>): Promise<MyQuoteSavedFields> {
     return runCrm(() => this.form.saveMySavedFields(crmActor(request), body(payload)));
+  }
+
+  /**
+   * Cột thêm nhanh của bảng dòng hàng mà người đăng nhập đã tick "Lưu dùng lại" (chỉ của chính mình, cần quyền lập báo giá):
+   * `GET` đọc, `PUT` lưu (thay toàn bộ danh sách; rỗng là xoá hết). Báo giá mới tự có sẵn các cột này.
+   */
+  @Get('quote-saved-columns/me')
+  mySavedColumns(@Req() request: CrmRequest): Promise<MyQuoteSavedColumns> {
+    return runCrm(() => this.form.mySavedColumns(crmActor(request)));
+  }
+
+  @Put('quote-saved-columns/me')
+  saveMySavedColumns(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedColumnsRequest>): Promise<MyQuoteSavedColumns> {
+    return runCrm(() => this.form.saveMySavedColumns(crmActor(request), body(payload)));
+  }
+
+  /** Dòng tự do người đăng nhập đã nhớ để gõ nhanh (chỉ của chính mình, cần quyền lập báo giá): `GET` đọc, `PUT` lưu (thay toàn bộ). */
+  @Get('quote-saved-items/me')
+  mySavedItems(@Req() request: CrmRequest): Promise<MyQuoteSavedItems> {
+    return runCrm(() => this.form.mySavedItems(crmActor(request)));
+  }
+
+  @Put('quote-saved-items/me')
+  saveMySavedItems(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedItemsRequest>): Promise<MyQuoteSavedItems> {
+    return runCrm(() => this.form.saveMySavedItems(crmActor(request), body(payload)));
   }
 
   /** Trường tuỳ biến (P2I-06): đọc `crm.read`; thêm, sửa, tắt (`active: false`) chỉ `crm.manage`. */

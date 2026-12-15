@@ -1,6 +1,7 @@
 import {
   BUSINESS_PLAN_APPROVAL_REASON,
   BUSINESS_PLAN_DEVIATION_REASON,
+  isQuoteFreeMaterialId,
   type BusinessPlanDeviationSettings,
   type BusinessPlanFigures,
   type BusinessPlanStatus,
@@ -48,7 +49,10 @@ export function quoteRoleTier(flags: {
 
 export interface ApprovalPolicyLine {
   readonly lineNo: number;
+  /** Mã giả của dòng tự do (`QUOTE_FREE_LINE_ID_PREFIX`) thì dòng không có giá vốn, không tính biên. */
+  readonly materialId?: string;
   readonly materialCode: string;
+  readonly materialName?: string;
   readonly materialKind: string;
   readonly discountPercent: number;
   readonly overridden: boolean;
@@ -75,7 +79,7 @@ export function evaluateQuoteApproval(input: ApprovalPolicyInput): QuoteApproval
   const reasons: QuoteApprovalReason[] = [];
   const limit = input.settings.roleLimits[input.tier];
   const tierLabel = QUOTE_ROLE_TIER_LABELS[input.tier];
-  const label = (line: ApprovalPolicyLine) => `Dòng ${line.lineNo} (${line.materialCode})`;
+  const label = (line: ApprovalPolicyLine) => `Dòng ${line.lineNo} (${line.materialCode || line.materialName || 'dòng tự do'})`;
 
   for (const line of input.lines) {
     if (limit !== null && scaled(line.discountPercent, PERCENT_SCALE) > scaled(limit, PERCENT_SCALE)) {
@@ -102,7 +106,8 @@ export function evaluateQuoteApproval(input: ApprovalPolicyInput): QuoteApproval
       message: `Chiết khấu bình quân cả báo giá vượt hạn mức vai trò ${tierLabel} (${percentText(input.totalDiscountPercent)} > ${percentText(limit)}).`,
     });
   }
-  if (input.lines.length) {
+  // Dòng tự do không có giá vốn nên không vào biên; báo giá chỉ toàn dòng tự do thì không có biên để so với mức tối thiểu.
+  if (input.lines.some((line) => !isQuoteFreeMaterialId(line.materialId))) {
     if (input.marginPercent === null) {
       // Thiếu giá vốn đã có lý do COST_UNKNOWN riêng ở từng dòng; chỉ báo "doanh thu bằng 0" khi đúng là vậy.
       if (!reasons.some((reason) => reason.code === 'COST_UNKNOWN')) {

@@ -7,6 +7,7 @@
  */
 
 import type { QuoteLayout } from './quote-layout.js';
+import type { QuoteLineColumn } from './quote-line-extras.js';
 import type { QuoteSeller } from './sales-organizations.js';
 
 export const QUOTE_ADJUSTMENT_MODES = ['LINE', 'ORDER'] as const;
@@ -120,6 +121,8 @@ export interface QuoteFormData {
   readonly customFields: QuoteCustomFields;
   /** Trường thêm nhanh ngay trong báo giá, theo thứ tự hiển thị; không có thì rỗng `[]`. */
   readonly extraFields: readonly QuoteExtraField[];
+  /** Cột thêm nhanh của bảng dòng hàng (xem `quote-line-extras.ts`), theo thứ tự hiển thị; không có thì rỗng `[]`. */
+  readonly lineColumns: readonly QuoteLineColumn[];
   /** Tổ chức báo giá đã chọn (plan mục 16); rỗng là không chọn (báo giá cũ hoặc người lập bỏ trống). */
   readonly organizationId: string | null;
   readonly organizationName: string | null;
