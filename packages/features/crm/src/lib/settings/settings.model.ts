@@ -10,6 +10,7 @@ export type CrmSettingsTab =
   | 'discount-policies'
   | 'quote-preview'
   | 'approval'
+  | 'approval-flows'
   | 'document-types'
   | 'pipelines'
   | 'quote-forms'
@@ -57,7 +58,24 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
       { id: 'approval', label: 'Duyệt báo giá' },
     ],
   },
+  {
+    id: 'flows',
+    label: 'Phê duyệt',
+    tabs: [{ id: 'approval-flows', label: 'Quy trình duyệt' }],
+  },
 ];
+
+/** Mục chỉ cần quyền xem Quy trình duyệt (`crm.approval_flow.read`), không cần quyền Quản trị bán hàng. */
+export const APPROVAL_FLOW_TABS: readonly CrmSettingsTab[] = ['approval-flows'];
+
+/** Mục người có các quyền này được vào: quản trị bán hàng thấy mọi mục trừ Quy trình duyệt (quyền riêng). */
+export function settingsTabAllowed(
+  tab: CrmSettingsTab,
+  capabilities: { isTenantAdmin: boolean; canManage: boolean; canReadApprovalFlow?: boolean },
+): boolean {
+  if (capabilities.isTenantAdmin) return true;
+  return APPROVAL_FLOW_TABS.includes(tab) ? capabilities.canReadApprovalFlow === true : capabilities.canManage;
+}
 
 const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((group) => group.tabs);
 

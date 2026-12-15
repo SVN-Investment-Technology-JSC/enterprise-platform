@@ -129,7 +129,6 @@ integration('Bán hàng: Quy trình duyệt trong Kinh doanh (PostgreSQL)', () =
     canActivateApprovalFlow: true,
     canDeleteApprovalFlow: true,
   });
-  const tenantAdmin = actor(randomUUID(), { isTenantAdmin: true, canManage: true, canReadAll: true });
 
   const procedure = new FakeProcedure();
   let flows: ApprovalFlowService;
@@ -380,7 +379,7 @@ integration('Bán hàng: Quy trình duyệt trong Kinh doanh (PostgreSQL)', () =
 
   it('trường điều kiện đọc từ dữ liệu: dòng tự do, ghi đè giá, nhóm khách, người phụ trách', async () => {
     const draft = await draftQuote(10);
-    const withOverride = await quotes.updateLine(nv1, draft.id, 1, draft.version.lines[0].id, { revision: draft.version.revision, overrideDiscountPercent: 12 });
+    const withOverride = await quotes.updateLine(nv1, draft.id, 1, draft.version.lines[0].id, { revision: draft.version.revision, quantity: 10, overrideDiscountPercent: 12 });
     await quotes.submit(nv1, draft.id, 1, { revision: withOverride.version.revision });
     const version = (await handle.pool.query<{ id: string }>(`SELECT id FROM crm_schema.quote_versions WHERE quote_id = $1`, [draft.id])).rows[0];
     const values = await loadApprovalFlowAttributes(handle.database, tenantId, 'QUOTE', version.id);

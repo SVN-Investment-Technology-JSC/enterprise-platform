@@ -90,6 +90,7 @@ import {
   organizationIdOf,
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
+import { QuoteApprovalFlowProgress } from '../approval-flows/approval-flow-progress';
 import {
   ApprovalCheckCallout,
   BUSINESS_PLAN_SECTION_ID,
@@ -676,6 +677,7 @@ export function QuoteEditor({
         actions={headerActions}
       />
       <QuoteProgress detail={detail} />
+      <QuoteApprovalFlowProgress detail={detail} />
       <QuoteApprovalPanels
         detail={detail}
         canDecideQuote={actions.includes('approve')}

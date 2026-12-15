@@ -1,0 +1,641 @@
+// Màn Quy trình duyệt của Kinh doanh: danh sách, trình thiết kế sơ đồ (Bắt đầu → điều kiện → bước duyệt → Đã duyệt),
+// hộp sửa bước và điều kiện. Sơ đồ nằm ngang trên màn rộng, tự chuyển thành danh sách dọc (sửa được, không cần kéo thả)
+// trên màn hẹp. Màu theo biến `--ep-*` của khung sáng.
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+// --- Trang thiết kế --------------------------------------------------------------------
+
+.designer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.headTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+
+  h2 {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--ep-text, #18181b);
+    font-size: var(--fs-title, 18px);
+    font-weight: 700;
+  }
+}
+
+.headMeta {
+  color: var(--ep-text-muted, #64748b);
+  font-size: var(--fs-small, 13px);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  font-size: var(--fs-small, 12px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badgeActive {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #15803d;
+}
+
+.badgePaused {
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #b45309;
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ep-border, #e6e9ee);
+}
+
+.tab {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ep-text-sub, #475569);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ep-text, #18181b);
+  }
+}
+
+.tabActive {
+  border-bottom-color: var(--ep-primary, #2563eb);
+  color: var(--ep-primary, #2563eb);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius-lg, 12px);
+  background: var(--ep-surface, #ffffff);
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+
+  @media (width <= 720px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.problems {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--fs-body, 14px);
+}
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: 4px 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--ep-border, #e6e9ee);
+    font-size: var(--fs-body, 14px);
+
+    @media (width <= 560px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
+
+.historyAt {
+  color: var(--ep-text-muted, #64748b);
+}
+
+// --- Sơ đồ -------------------------------------------------------------------------------
+
+.canvasBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas {
+  --flow-line: var(--ep-border-strong, #cbd5e1);
+  --flow-step: #2f7d9b;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-height: 280px;
+  overflow: auto;
+  padding: 24px 16px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius-lg, 12px);
+  background-color: var(--ep-surface-soft, #f8fafc);
+  background-image: radial-gradient(var(--ep-border, #e2e8f0) 1px, transparent 1px);
+  background-size: 18px 18px;
+
+  @media (width <= 860px) {
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
+    padding: 14px 10px;
+  }
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  padding: 10px 18px;
+  border-radius: 9999px;
+  font-weight: 700;
+  white-space: nowrap;
+
+  @media (width <= 860px) {
+    align-self: flex-start;
+  }
+}
+
+.pillStart {
+  background: #ef5b5b;
+  color: #fff;
+}
+
+.pillEnd {
+  background: #16a34a;
+  color: #fff;
+}
+
+// Đoạn nối giữa hai nút, kèm nút "+" thêm nút mới.
+.link {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 36px;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 2px;
+    background: var(--flow-line);
+  }
+
+  @media (width <= 860px) {
+    width: 36px;
+    height: 40px;
+    align-self: flex-start;
+    margin-left: 22px;
+
+    &::before {
+      inset: 0 auto 0 50%;
+      width: 2px;
+      height: auto;
+    }
+  }
+}
+
+.plus {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--ep-border-strong, #cbd5e1);
+  border-radius: 9999px;
+  background: var(--ep-surface, #fff);
+  color: var(--ep-text-sub, #475569);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--ep-primary, #2563eb);
+    color: var(--ep-primary, #2563eb);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+}
+
+.stepCard {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 4px;
+  width: 190px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--ep-radius, 8px);
+  background: var(--flow-step);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 18%);
+
+  &:hover {
+    filter: brightness(1.08);
+  }
+
+  &:focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--ep-primary, #2563eb) 40%, transparent);
+    outline-offset: 2px;
+  }
+
+  @media (width <= 860px) {
+    width: 100%;
+    max-width: 420px;
+  }
+}
+
+.stepCardWarn {
+  background: #b45309;
+}
+
+.stepTitle {
+  display: flex;
+  gap: 6px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.stepNo {
+  opacity: 0.8;
+}
+
+.stepWho {
+  font-size: var(--fs-small, 13px);
+  opacity: 0.92;
+  overflow-wrap: anywhere;
+}
+
+.stepState {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+// Khối điều kiện: các hàng điều kiện xếp dọc, "Không thỏa mãn" đi xuống hàng kế.
+.decision {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 28px;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    top: 38px;
+    bottom: 38px;
+    width: 2px;
+    background: var(--flow-line);
+  }
+
+  &::before {
+    left: 0;
+  }
+
+  &::after {
+    right: 0;
+  }
+
+  @media (width <= 860px) {
+    align-self: stretch;
+    padding: 0 0 0 14px;
+    border-left: 2px solid var(--flow-line);
+
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+}
+
+.decisionTools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  color: var(--ep-text-muted, #64748b);
+  font-size: var(--fs-small, 12px);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    width: 28px;
+    height: 2px;
+    background: var(--flow-line);
+  }
+
+  &::before {
+    left: -28px;
+  }
+
+  &::after {
+    right: -28px;
+  }
+
+  @media (width <= 860px) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 0;
+
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+}
+
+.cond {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  width: 230px;
+  padding: 8px 10px;
+  border: 1px solid #e8d9a0;
+  border-radius: var(--ep-radius, 8px);
+  background: #fffbeb;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    border-color: #d4b24a;
+  }
+
+  @media (width <= 860px) {
+    width: 100%;
+    max-width: 420px;
+  }
+}
+
+.condHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ep-text, #18181b);
+  font-weight: 700;
+}
+
+.condText {
+  color: var(--ep-text-sub, #475569);
+  font-size: var(--fs-small, 13px);
+  overflow-wrap: anywhere;
+}
+
+.condElse {
+  background: var(--ep-surface, #ffffff);
+  border-style: dashed;
+  border-color: var(--ep-border-strong, #cbd5e1);
+  cursor: default;
+}
+
+.branchLink {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  width: 84px;
+  color: #15803d;
+  font-size: 12px;
+
+  &::after {
+    content: '';
+    width: 100%;
+    height: 2px;
+    margin-top: 2px;
+    background: var(--flow-line);
+  }
+
+  @media (width <= 860px) {
+    width: auto;
+    align-items: flex-start;
+    padding-left: 12px;
+
+    &::after {
+      display: none;
+    }
+  }
+}
+
+.branchSteps {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+
+  @media (width <= 860px) {
+    flex-direction: column;
+    align-items: stretch;
+    padding-left: 12px;
+  }
+}
+
+.direct {
+  color: var(--ep-text-muted, #64748b);
+  font-size: var(--fs-small, 13px);
+  font-style: italic;
+}
+
+.elseLabel {
+  align-self: center;
+  color: #b91c1c;
+  font-size: 12px;
+  line-height: 1.4;
+
+  @media (width <= 860px) {
+    align-self: flex-start;
+    padding-left: 12px;
+  }
+}
+
+// --- Hộp sửa bước, điều kiện -------------------------------------------------------------------
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.editRow {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.9fr) minmax(0, 1.6fr) auto;
+  align-items: start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius, 8px);
+  background: var(--ep-surface-soft, #f8fafc);
+
+  @media (width <= 640px) {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    > :first-child {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+.condRow {
+  grid-template-columns: minmax(150px, 1.1fr) minmax(110px, 0.8fr) minmax(0, 1.4fr) auto;
+
+  @media (width <= 760px) {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    > :nth-child(1),
+    > :nth-child(2),
+    > :nth-child(3) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 9999px;
+  background: var(--ep-hover, #eef2f7);
+  font-size: var(--fs-small, 13px);
+
+  button {
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+}
+
+.fallback {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(150px, 0.9fr) minmax(0, 1.6fr);
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--ep-border-strong, #cbd5e1);
+
+  @media (width <= 640px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.hint {
+  color: var(--ep-text-muted, #64748b);
+  font-size: var(--fs-small, 13px);
+}
+
+.radioRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+}
+
+// --- Thanh tiến trình trong chi tiết báo giá ---------------------------------------------------
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius-lg, 12px);
+  background: var(--ep-surface, #ffffff);
+}
+
+.progressHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: var(--fs-body, 14px);
+}
+
+.progressTitle {
+  font-weight: 700;
+}
+
+.progressWait {
+  color: var(--ep-text-sub, #475569);
+}

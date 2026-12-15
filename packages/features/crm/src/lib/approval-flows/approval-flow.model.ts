@@ -298,6 +298,11 @@ export function optionsOfField(field: ApprovalFlowFieldDef, catalog: ApprovalFlo
 
 export { APPROVAL_FLOW_KIND_LABELS };
 
+/** Tên mặc định của luồng mới ("Quy trình duyệt báo giá"). */
+export function defaultFlowName(kind: ApprovalFlowKind): string {
+  return `Quy trình duyệt ${APPROVAL_FLOW_KIND_LABELS[kind].toLowerCase()}`;
+}
+
 // ---------------------------------------------------------------------------
 // Tiến trình duyệt (chi tiết báo giá)
 // ---------------------------------------------------------------------------

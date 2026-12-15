@@ -143,7 +143,7 @@ export const CRM_PAGES: readonly CrmPage[] = [
     id: 'settings',
     label: 'Cấu hình',
     group: 'Quản trị',
-    visible: (capabilities) => capabilities.isTenantAdmin || capabilities.canManage,
+    visible: (capabilities) => capabilities.isTenantAdmin || capabilities.canManage || capabilities.canReadApprovalFlow === true,
   },
 ];
 
@@ -256,6 +256,8 @@ export function crmCapabilityLabels(capabilities: CrmCapabilities): string[] {
     [capabilities.canWriteReceivable, 'Thu tiền, công nợ'],
     [capabilities.canWriteWarranty, 'Xử lý bảo hành'],
     [capabilities.canReadReport, 'Xem báo cáo'],
+    [capabilities.canWriteApprovalFlow === true, 'Cấu hình Quy trình duyệt'],
+    [capabilities.canReadApprovalFlow === true && capabilities.canWriteApprovalFlow !== true, 'Xem Quy trình duyệt'],
   ];
   const held = labels.filter(([on]) => on).map(([, label]) => label);
   return held.length ? held : ['Chỉ xem'];
