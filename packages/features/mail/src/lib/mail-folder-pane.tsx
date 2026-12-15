@@ -1,5 +1,6 @@
 'use client';
 
+import styles from './mail.module.css';
 import type { MailAccountInfo, MailFolder } from '@enterprise-platform/contracts-mail';
 import { Archive, ChevronDown, ChevronRight, FilePlus2, FileText, Folder, Inbox, Layers, Pencil, Send, ShieldAlert, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -16,6 +17,8 @@ const ICONS: Record<string, ReactNode> = {
   trash: <Trash2 size={15} />,
 };
 
+export type FolderContextTarget = { kind: 'all' } | { kind: 'account'; accountId: string } | { kind: 'folder'; accountId: string; folder: MailFolder };
+
 export interface FolderPaneProps {
   readonly accounts: readonly MailAccountInfo[];
   readonly folders: Readonly<Record<string, readonly MailFolder[] | undefined>>;
@@ -29,14 +32,21 @@ export interface FolderPaneProps {
   readonly onDropMessages: (accountId: string, target: string, payload: string) => void;
   /** Quản lý thư mục tuỳ chỉnh: tạo, đổi tên, xoá. */
   readonly onFolderAction: (accountId: string, action: 'create' | 'rename' | 'delete', folder?: MailFolder) => void;
+  /** Chuột phải (hoặc nhấn giữ) trên Tất cả hộp thư, một hộp thư hoặc một thư mục. */
+  readonly onContext: (target: FolderContextTarget, x: number, y: number) => void;
 }
 
-function Row({ active, depth = 0, icon, label, count, color, onClick, onDrop }: { active: boolean; depth?: number; icon: ReactNode; label: string; count?: number; color?: string; onClick: () => void; onDrop?: (payload: string) => void }) {
+function Row({ active, depth = 0, icon, label, count, color, onClick, onDrop, onContext }: { onContext?: (x: number, y: number) => void; active: boolean; depth?: number; icon: ReactNode; label: string; count?: number; color?: string; onClick: () => void; onDrop?: (payload: string) => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
+      onContextMenu={(event) => {
+        if (!onContext) return;
+        event.preventDefault();
+        onContext(event.clientX, event.clientY);
+      }}
       onDragOver={(event) => {
         if (onDrop && event.dataTransfer.types.includes(DRAG_TYPE)) event.preventDefault();
       }}
@@ -60,13 +70,13 @@ function Row({ active, depth = 0, icon, label, count, color, onClick, onDrop }: 
 }
 
 /** Cột thư mục kiểu Outlook: Tất cả hộp thư đến, rồi từng hộp thư (thu gọn/mở rộng) với thư mục hệ thống và cây thư mục tuỳ chỉnh. */
-export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded, onToggle, onSelect, onDropMessages, onFolderAction }: FolderPaneProps) {
+export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded, onToggle, onSelect, onDropMessages, onFolderAction, onContext }: FolderPaneProps) {
   const total = accounts.reduce((sum, account) => sum + (inboxUnseen[account.id] ?? 0), 0);
   return (
-    <nav aria-label="Thư mục" className="flex h-full flex-col gap-0.5 overflow-y-auto p-2">
+    <nav aria-label="Thư mục" className={`${styles.scroll} flex h-full flex-col gap-0.5 p-2`}>
       {accounts.length > 1 ? (
         <>
-          <Row active={view.account === 'all'} icon={<Layers size={15} />} label="Tất cả hộp thư đến" count={total} onClick={() => onSelect('all', 'INBOX')} />
+          <Row active={view.account === 'all'} icon={<Layers size={15} />} label="Tất cả hộp thư đến" count={total} onClick={() => onSelect('all', 'INBOX')} onContext={(x, y) => onContext({ kind: 'all' }, x, y)} />
           <div className="my-1 border-t border-slate-200" />
         </>
       ) : null}
@@ -80,6 +90,10 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
               <button
                 type="button"
                 onClick={() => onToggle(account.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  onContext({ kind: 'account', accountId: account.id }, event.clientX, event.clientY);
+                }}
                 aria-expanded={open}
                 className="flex w-full cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left text-[12px] font-semibold text-slate-600 hover:bg-slate-100"
               >
@@ -102,6 +116,7 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
                       count={node.folder.role === 'drafts' || node.folder.role === 'sent' || node.folder.role === 'trash' ? undefined : node.folder.unseen}
                       onClick={() => onSelect(account.id, node.folder.path)}
                       onDrop={(payload) => onDropMessages(account.id, node.folder.path, payload)}
+                      onContext={(x, y) => onContext({ kind: 'folder', accountId: account.id, folder: node.folder }, x, y)}
                     />
                   ))}
                   <div className="flex items-center justify-between px-2 pb-0.5 pt-2 text-[11px] font-semibold uppercase text-slate-400">
@@ -120,6 +135,7 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
                       count={node.folder.unseen}
                       onClick={() => onSelect(account.id, node.folder.path)}
                       onDrop={(payload) => onDropMessages(account.id, node.folder.path, payload)}
+                      onContext={(x, y) => onContext({ kind: 'folder', accountId: account.id, folder: node.folder }, x, y)}
                     />
                     <span className="absolute right-1 top-1 hidden gap-0.5 group-hover:flex">
                       <button type="button" aria-label={`Đổi tên ${node.label}`} title="Đổi tên" className="cursor-pointer rounded bg-white/90 p-1 text-slate-500 hover:text-slate-900" onClick={() => onFolderAction(account.id, 'rename', node.folder)}>

@@ -2,17 +2,31 @@
 
 import { mailDisplayName, mailFrameDocument, type MailAccountInfo, type MailAddress, type MailMessageDetail } from '@enterprise-platform/contracts-mail';
 import { downloadFromUrl } from '@enterprise-platform/shared-ui';
-import { CalendarCheck, Download, Eye, ImageOff, Paperclip, Search } from 'lucide-react';
+import { ArrowLeft, Ban, CalendarCheck, CornerUpRight, Download, Eye, ImageOff, Link2, Paperclip, Printer, Reply, ReplyAll, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { mailApi } from './mail-api';
+import { MoreMenu } from './mail-menu';
+import styles from './mail.module.css';
 import { fullDate, highlightHtml, isPreviewable, sizeLabel } from './mail-model';
 
-function People({ label, list }: { label: string; list: readonly MailAddress[] }) {
+function People({ label, list, onMenu }: { label: string; list: readonly MailAddress[]; onMenu: (address: string, x: number, y: number) => void }) {
   if (!list.length) return null;
   return (
-    <p className="truncate text-[12px] text-slate-600" title={list.map((item) => `${item.name} <${item.address}>`).join(', ')}>
+    <p className="truncate text-[12px] text-slate-600">
       <span className="text-slate-400">{label} </span>
-      {list.map((item) => mailDisplayName(item)).join(', ')}
+      {list.map((item, index) => (
+        <span
+          key={`${item.address}-${index}`}
+          title={`${item.name} <${item.address}>`.trim()}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            onMenu(item.address, event.clientX, event.clientY);
+          }}
+        >
+          {index > 0 ? ', ' : ''}
+          {mailDisplayName(item)}
+        </span>
+      ))}
     </p>
   );
 }
@@ -28,9 +42,20 @@ export interface ReaderProps {
   readonly onPreview: (file: MailMessageDetail['attachments'][number]) => void;
   readonly onInviteReply: (partstat: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE') => Promise<void>;
   readonly onAddToCalendar: () => Promise<void>;
+  /** Chuột phải trên người gửi/nhận: mở menu địa chỉ. */
+  readonly onPersonMenu: (address: string, x: number, y: number) => void;
+  readonly onReply: () => void;
+  readonly onReplyAll: () => void;
+  readonly onForward: () => void;
+  readonly onBlockSender: () => void;
+  readonly onLinkEntity: () => void;
+  readonly onPrint: () => void;
+  readonly onDownload: () => void;
+  /** Có thì hiện nút quay lại danh sách ở đầu thư (chế độ một cột). */
+  readonly onBack?: (() => void) | undefined;
 }
 
-export function MailReader({ message, account, loading, error, showImages, onShowImages, onPreview, onInviteReply, onAddToCalendar }: ReaderProps) {
+export function MailReader({ message, account, loading, error, showImages, onShowImages, onPreview, onInviteReply, onAddToCalendar, onPersonMenu, onReply, onReplyAll, onForward, onBlockSender, onLinkEntity, onPrint, onDownload, onBack }: ReaderProps) {
   const [find, setFind] = useState('');
   const [showFind, setShowFind] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -49,35 +74,68 @@ export function MailReader({ message, account, loading, error, showImages, onSho
     }
   };
 
-  if (error) return <p role="alert" className="m-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</p>;
-  if (!message) return <div className="grid h-full place-items-center p-6 text-[13px] text-slate-500">{loading ? 'Đang tải thư...' : 'Chọn một thư để đọc'}</div>;
+  const back = onBack ? (
+    <button type="button" aria-label="Về danh sách thư" title="Về danh sách thư" className="flex h-9 w-full shrink-0 cursor-pointer items-center gap-1.5 border-b border-slate-200 px-3 text-[13px] text-blue-700" onClick={onBack}>
+      <ArrowLeft size={15} /> Danh sách thư
+    </button>
+  ) : null;
+  if (error) return (<div className="flex h-full flex-col">{back}<p role="alert" className="m-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</p></div>);
+  if (!message) return (<div className="flex h-full flex-col">{back}<div className="grid min-h-0 flex-1 place-items-center p-6 text-[13px] text-slate-500">{loading ? 'Đang tải thư...' : 'Chọn một thư để đọc'}</div></div>);
   const files = message.attachments.filter((item) => !item.inline);
   const accountId = account?.id ?? '';
   return (
     <article className="flex h-full min-h-0 flex-col" aria-label={message.subject || 'Thư'}>
-      <header className="shrink-0 space-y-1 border-b border-slate-200 px-4 py-3">
-        <h2 className="text-[17px] font-semibold leading-snug text-slate-900">{message.subject || '(không có chủ đề)'}</h2>
-        <div className="flex items-start gap-3">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[14px] font-semibold text-white" style={{ background: account?.color ?? '#475569' }} aria-hidden>
+      {back}
+      <header className={`${styles.scroll} max-h-[55%] shrink-0 space-y-1 border-b border-slate-200 px-3 py-2`}>
+        <div className="flex items-start gap-1">
+          <h2 className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-snug text-slate-900 [overflow-wrap:anywhere]">{message.subject || '(không có chủ đề)'}</h2>
+          <div className="flex shrink-0 items-center gap-0.5" role="toolbar" aria-label="Thao tác với thư">
+            <button type="button" title="Trả lời" aria-label="Trả lời" className="grid h-7 w-7 cursor-pointer place-items-center rounded text-slate-600 hover:bg-slate-200" onClick={onReply}>
+              <Reply size={16} />
+            </button>
+            <button type="button" title="Trả lời tất cả" aria-label="Trả lời tất cả" className="grid h-7 w-7 cursor-pointer place-items-center rounded text-slate-600 hover:bg-slate-200" onClick={onReplyAll}>
+              <ReplyAll size={16} />
+            </button>
+            <button type="button" title="Chuyển tiếp" aria-label="Chuyển tiếp" className="grid h-7 w-7 cursor-pointer place-items-center rounded text-slate-600 hover:bg-slate-200" onClick={onForward}>
+              <CornerUpRight size={16} />
+            </button>
+            <MoreMenu
+              items={[
+                { id: 'find', label: showFind ? 'Ẩn tìm trong thư' : 'Tìm trong thư', icon: <Search size={14} />, onClick: () => setShowFind((value) => !value) },
+                { id: 'print', label: 'In', icon: <Printer size={14} />, onClick: onPrint },
+                { id: 'eml', label: 'Tải .eml', icon: <Download size={14} />, onClick: onDownload },
+                { id: 'link', label: 'Gắn vào hồ sơ', icon: <Link2 size={14} />, onClick: onLinkEntity, separator: true },
+                { id: 'block', label: 'Chặn người gửi', icon: <Ban size={14} />, onClick: onBlockSender, danger: true },
+              ]}
+            />
+          </div>
+        </div>
+        <div className="flex items-start gap-2">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold text-white" style={{ background: account?.color ?? '#475569' }} aria-hidden>
             {(mailDisplayName(message.from) || '?').slice(0, 1).toUpperCase()}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-semibold text-slate-900" title={message.from?.address}>
-              {mailDisplayName(message.from)} <span className="font-normal text-slate-500">&lt;{message.from?.address}&gt;</span>
-            </p>
-            <People label="Đến" list={message.to} />
-            <People label="Cc" list={message.cc} />
-          </div>
-          <div className="flex shrink-0 flex-col items-end gap-1">
-            <time className="text-[12px] text-slate-500">{fullDate(message.date)}</time>
-            <button type="button" aria-label="Tìm trong thư" aria-pressed={showFind} title="Tìm trong thư" className="cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => setShowFind((value) => !value)}>
-              <Search size={14} />
-            </button>
+            <div className="flex items-baseline gap-2">
+              <p
+                className="min-w-0 flex-1 truncate text-[13px] font-semibold text-slate-900"
+                title={message.from?.address}
+                onContextMenu={(event) => {
+                  if (!message.from) return;
+                  event.preventDefault();
+                  onPersonMenu(message.from.address, event.clientX, event.clientY);
+                }}
+              >
+                {mailDisplayName(message.from)} <span className="font-normal text-slate-500">&lt;{message.from?.address}&gt;</span>
+              </p>
+              <time className="shrink-0 text-[12px] text-slate-500">{fullDate(message.date)}</time>
+            </div>
+            <People label="Đến" list={message.to} onMenu={onPersonMenu} />
+            <People label="Cc" list={message.cc} onMenu={onPersonMenu} />
           </div>
         </div>
         {showFind ? (
           <div className="flex items-center gap-2 text-[12px]">
-            <input autoFocus aria-label="Từ cần tìm trong thư" value={find} onChange={(event) => setFind(event.target.value)} placeholder="Tìm trong thư..." className="h-7 w-56 rounded border border-slate-300 px-2 outline-none focus:border-blue-500" />
+            <input autoFocus aria-label="Từ cần tìm trong thư" value={find} onChange={(event) => setFind(event.target.value)} placeholder="Tìm trong thư..." className="h-7 w-full max-w-56 rounded border border-slate-300 px-2 outline-none focus:border-blue-500" />
             <span className="text-slate-500">{find.trim().length >= 2 ? `${highlighted.count} chỗ khớp` : ''}</span>
           </div>
         ) : null}
@@ -113,7 +171,7 @@ export function MailReader({ message, account, loading, error, showImages, onSho
           <ul className="flex flex-wrap gap-1.5 pt-1" aria-label="Tệp đính kèm">
             {files.map((file) => (
               <li key={file.part}>
-                <span className="inline-flex max-w-72 items-center overflow-hidden rounded border border-slate-300 bg-slate-50 text-[12px] text-slate-800">
+                <span className="inline-flex max-w-full items-center overflow-hidden rounded border border-slate-300 bg-slate-50 text-[12px] text-slate-800">
                   {isPreviewable(file.contentType, file.filename) ? (
                     <button type="button" title="Xem trước" className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 px-2 py-1 hover:bg-slate-100" onClick={() => onPreview(file)}>
                       <Paperclip size={12} className="shrink-0 text-slate-500" />
@@ -137,8 +195,8 @@ export function MailReader({ message, account, loading, error, showImages, onSho
           </ul>
         ) : null}
         {message.blockedImages > 0 && !showImages ? (
-          <div className="flex items-center gap-2 rounded bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
-            <ImageOff size={14} /> Đã chặn {message.blockedImages} ảnh từ bên ngoài để tránh theo dõi.
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded bg-amber-50 px-2.5 py-1 text-[12px] text-amber-800">
+            <ImageOff size={14} className="shrink-0" /> <span className="min-w-0">Đã chặn {message.blockedImages} ảnh bên ngoài để tránh theo dõi.</span>
             <button type="button" className="cursor-pointer font-semibold text-blue-700 hover:underline" onClick={onShowImages}>
               Hiện ảnh
             </button>

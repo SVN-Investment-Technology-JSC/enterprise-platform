@@ -139,8 +139,8 @@ export function mailFrameDocument(html: string, allowRemoteImages: boolean): str
   const csp = `default-src 'none'; ${images}; style-src 'unsafe-inline'; font-src 'none'; frame-src 'none'; form-action 'none'`;
   return (
     `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
-    `<base target="_blank"><style>body{margin:0;padding:12px;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1e293b;word-wrap:break-word;overflow-wrap:anywhere}` +
-    `img{max-width:100%;height:auto}img:not([src]){display:none}table{max-width:100%}blockquote{margin:8px 0 8px 4px;padding-left:10px;border-left:3px solid #cbd5e1;color:#475569}` +
-    `a{color:#2563eb}pre{white-space:pre-wrap}</style></head><body>${html}</body></html>`
+    `<base target="_blank"><style>html{overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#cbd5e1 transparent}body{margin:0;padding:10px 12px;font:13.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1e293b;word-wrap:break-word;overflow-wrap:anywhere;overflow-x:hidden}` +
+    `img,video,iframe{max-width:100%;height:auto}img:not([src]){display:none}table{max-width:100%}td,th{max-width:100%}blockquote{margin:8px 0 8px 4px;padding-left:10px;border-left:3px solid #cbd5e1;color:#475569}` +
+    `a{color:#2563eb}pre{white-space:pre-wrap;max-width:100%;overflow-x:auto}</style></head><body>${html}</body></html>`
   );
 }

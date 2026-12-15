@@ -95,9 +95,7 @@ export function addressList(list: readonly { name?: string | undefined; address?
   return out;
 }
 
-/** Vai trò thư mục theo thuộc tính special-use của máy chủ; tên INBOX là hộp thư đến. */
-export function folderRole(path: string, specialUse: string | undefined): MailFolderRole {
-  if (path.toUpperCase() === 'INBOX') return 'inbox';
+function roleFromSpecialUse(specialUse: string | undefined): MailFolderRole | undefined {
   switch ((specialUse ?? '').toLowerCase()) {
     case '\\sent':
       return 'sent';
@@ -111,9 +109,86 @@ export function folderRole(path: string, specialUse: string | undefined): MailFo
     case '\\all':
       return 'archive';
     default:
-      return 'other';
+      return undefined;
   }
 }
+
+/** Tên thư mục gốc không dấu, chỉ còn chữ-số thường ("Thư đã gửi" thành "thudagui", "Sent Items" thành "sentitems"). */
+function foldName(path: string): string {
+  const last = path.split(/[/.\\]/).filter(Boolean).pop() ?? path;
+  return last
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+const NAME_ROLES: Readonly<Record<string, MailFolderRole>> = {
+  draft: 'drafts',
+  drafts: 'drafts',
+  thunhap: 'drafts',
+  nhap: 'drafts',
+  sent: 'sent',
+  sentitems: 'sent',
+  sentmail: 'sent',
+  sentmessages: 'sent',
+  dagui: 'sent',
+  thudagui: 'sent',
+  trash: 'trash',
+  deleted: 'trash',
+  deleteditems: 'trash',
+  deletedmessages: 'trash',
+  bin: 'trash',
+  thungrac: 'trash',
+  junk: 'junk',
+  junkemail: 'junk',
+  junkmail: 'junk',
+  spam: 'junk',
+  bulk: 'junk',
+  bulkmail: 'junk',
+  thurac: 'junk',
+  archive: 'archive',
+  archives: 'archive',
+  luutru: 'archive',
+};
+
+/** Vai trò thư mục: ưu tiên thuộc tính special-use của máy chủ, rồi tới tên quen dùng (Sent Items, Spam, Thư rác...); INBOX là hộp thư đến. */
+export function folderRole(path: string, specialUse: string | undefined): MailFolderRole {
+  if (path.toUpperCase() === 'INBOX') return 'inbox';
+  return roleFromSpecialUse(specialUse) ?? NAME_ROLES[foldName(path)] ?? 'other';
+}
+
+/**
+ * Gán vai trò cho cả danh sách thư mục: mỗi vai trò (trừ hộp thư đến) chỉ một thư mục "chính" (ưu tiên có special-use, rồi tên ngắn hơn);
+ * thư mục trùng vai trò còn lại thành "other" và giữ tên gốc để không có hai "Thư rác" gây nhầm chỗ chuyển thư.
+ */
+export function assignFolderRoles(entries: readonly { path: string; specialUse?: string | undefined }[]): Map<string, MailFolderRole> {
+  const result = new Map<string, MailFolderRole>();
+  const winners = new Map<MailFolderRole, { path: string; special: boolean }>();
+  for (const entry of entries) {
+    const role = folderRole(entry.path, entry.specialUse);
+    if (role === 'inbox' || role === 'other') continue;
+    const special = roleFromSpecialUse(entry.specialUse) !== undefined;
+    const current = winners.get(role);
+    if (!current || (special && !current.special) || (special === current.special && entry.path.length < current.path.length)) winners.set(role, { path: entry.path, special });
+  }
+  for (const entry of entries) {
+    const role = folderRole(entry.path, entry.specialUse);
+    result.set(entry.path, role === 'inbox' || role === 'other' ? role : winners.get(role)?.path === entry.path ? role : 'other');
+  }
+  return result;
+}
+
+/** Tên hiển thị tiếng Việt của thư mục hệ thống; thư mục tự tạo giữ tên gốc. */
+export const FOLDER_ROLE_LABEL: Readonly<Partial<Record<MailFolderRole, string>>> = {
+  inbox: 'Hộp thư đến',
+  drafts: 'Thư nháp',
+  sent: 'Đã gửi',
+  archive: 'Lưu trữ',
+  junk: 'Thư rác',
+  trash: 'Thùng rác',
+};
 
 const ROLE_ORDER: Readonly<Record<MailFolderRole, number>> = { inbox: 0, drafts: 1, sent: 2, archive: 3, junk: 4, trash: 5, other: 6 };
 

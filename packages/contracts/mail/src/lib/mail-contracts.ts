@@ -209,6 +209,8 @@ export interface MailListResult {
   readonly total: number;
   readonly page: number;
   readonly pageSize: number;
+  /** Tổng chỉ là ước lượng (ví dụ lọc "có đính kèm" chỉ xét 500 thư mới nhất). */
+  readonly approximate?: boolean;
   readonly items: readonly MailListItem[];
 }
 

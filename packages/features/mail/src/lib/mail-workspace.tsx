@@ -12,7 +12,7 @@ import {
   type MailTemplate,
 } from '@enterprise-platform/contracts-mail';
 import { FilePreviewDialog, SearchableSelect, authFetch, downloadFromUrl, toast, type PreviewFile } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Menu, Search, X } from 'lucide-react';
+import { Menu, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { mailApi } from './mail-api';
 import { MailCompose, type ComposeJob } from './mail-compose';
@@ -20,11 +20,18 @@ import { MailDialog, buttonClass, inputClass, primaryClass } from './mail-dialog
 import { MailLinkDialog } from './mail-link-dialog';
 import { MailFolderPane } from './mail-folder-pane';
 import { MailListPane, rowKey, type MailRow } from './mail-list-pane';
+import { ContextMenu, type MenuItem } from './mail-menu';
+import { SHORTCUTS, accountMenu, folderMenu, listMenu, messageMenu, personMenu } from './mail-menus';
+import { MailPager } from './mail-pager';
+import { Resizer } from './mail-resizer';
+import { useElementWidth } from './mail-hooks';
+import styles from './mail.module.css';
 import { splitMailAddresses } from '@enterprise-platform/contracts-mail';
-import { forwardSeed, fullDate, isPreviewable, replySeed, type ComposeSeed } from './mail-model';
-import { savePrefs, type MailPrefs } from './mail-prefs';
+import { FOLDER_WIDTH, LIST_WIDTH, clampColumns, forwardSeed, fullDate, isPreviewable, layoutMode, mergeNeed, mergePage, pageCount, replySeed, type ComposeSeed } from './mail-model';
+import { orderQuickActions, savePrefs, type MailPrefs, type QuickId, type QuickStep } from './mail-prefs';
 import { MailReader } from './mail-reader';
 import { MailRibbon } from './mail-ribbon';
+import type { FolderContextTarget } from './mail-folder-pane';
 
 const SCOPES = [
   { value: 'all', label: 'Mọi trường' },
@@ -37,12 +44,12 @@ const SEARCH_ACCOUNTS = [
   { value: 'one', label: 'Hộp thư này' },
   { value: 'every', label: 'Tất cả hộp thư' },
 ];
-const FILTERS: { id: MailListFilter | 'tome'; label: string }[] = [
-  { id: 'all', label: 'Tất cả' },
-  { id: 'unread', label: 'Chưa đọc' },
-  { id: 'starred', label: 'Gắn cờ' },
-  { id: 'attachments', label: 'Có đính kèm' },
-  { id: 'tome', label: 'Gửi cho tôi' },
+const FILTERS: { id: MailListFilter | 'tome'; label: string; title: string }[] = [
+  { id: 'all', label: 'Tất cả', title: 'Tất cả thư' },
+  { id: 'unread', label: 'Chưa đọc', title: 'Thư chưa đọc' },
+  { id: 'starred', label: 'Cờ', title: 'Thư gắn cờ' },
+  { id: 'attachments', label: 'Đính kèm', title: 'Thư có đính kèm' },
+  { id: 'tome', label: 'Gửi cho tôi', title: 'Thư gửi trực tiếp cho tôi' },
 ];
 const POLL_MS = 60_000;
 const UNDO_MS = 8_000;
@@ -58,20 +65,6 @@ interface Composing {
   readonly seed: ComposeSeed & { accountId: string };
 }
 
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 1023px)');
-    const update = () => setNarrow(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  return narrow;
-}
-
-const dateValue = (item: MailRow) => (item.date ? Date.parse(item.date) : 0);
-
 function signatureHtml(signature: string): string {
   return signature.trim() ? `<p></p><div>-- </div>${signature}` : '';
 }
@@ -86,17 +79,28 @@ const pinnedFirst = (list: MailRow[]): MailRow[] => [...list.filter((row) => row
 
 export interface WorkspaceProps {
   readonly status: MailStatus;
-  readonly onSettings: () => void;
+  readonly onSettings: (tab?: 'ui' | 'account' | 'rules' | 'quick') => void;
+  /** Số hộp thư đổi (ngắt kết nối): màn ngoài nạp lại trạng thái. */
+  readonly onAccountsChanged: () => void;
   readonly onServerSettings: () => void;
   readonly prefs: MailPrefs;
   readonly onPrefs: (next: MailPrefs) => void;
 }
 
 /** Màn Mail chính: cột thư mục, danh sách thư, khung đọc, thanh lệnh, soạn thư nổi, thăm dò thư mới. */
-export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onPrefs }: WorkspaceProps) {
+export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerSettings, prefs, onPrefs }: WorkspaceProps) {
   const accounts = status.accounts;
   const multi = accounts.length > 1;
-  const narrow = useNarrow();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(rootRef, 1200);
+  const mode = layoutMode(width);
+  const drawerMode = mode === 'compact' || mode === 'single';
+  const [cols, setCols] = useState({ folder: prefs.folderWidth, list: prefs.listWidth });
+  const listScroll = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
+  const [help, setHelp] = useState(false);
+  const [ruleDraft, setRuleDraft] = useState<{ accountId: string; address: string; moveTo: string; markRead: boolean; flag: boolean } | null>(null);
+  const [folderInfo, setFolderInfo] = useState<MailFolder | null>(null);
   const defaultAccount = accounts.find((account) => account.isDefault) ?? accounts[0]!;
   const initialAccount = prefs.account === 'all' && multi ? 'all' : accounts.some((account) => account.id === prefs.account) ? prefs.account : defaultAccount.id;
   const [view, setView] = useState({ account: initialAccount, folder: prefs.folder });
@@ -105,7 +109,8 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
   const [expanded, setExpanded] = useState<Set<string>>(new Set([initialAccount === 'all' ? defaultAccount.id : initialAccount]));
   const [rows, setRows] = useState<MailRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [approximate, setApproximate] = useState(false);
+  const [pageMap, setPageMap] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState('');
   const [filter, setFilter] = useState<MailListFilter | 'tome'>('all');
@@ -130,7 +135,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
   const [focusTab, setFocusTab] = useState<'focused' | 'other'>('focused');
   const [linking, setLinking] = useState(false);
   const [previewing, setPreviewing] = useState<{ files: PreviewFile[]; index: number } | null>(null);
-  const [folderDialog, setFolderDialog] = useState<{ accountId: string; action: 'create' | 'rename' | 'delete'; folder?: MailFolder } | null>(null);
+  const [folderDialog, setFolderDialog] = useState<{ accountId: string; action: 'create' | 'rename' | 'delete'; folder?: MailFolder; parent?: MailFolder } | null>(null);
   const [folderName, setFolderName] = useState('');
   const nextId = useRef(1);
   const anchor = useRef<string | null>(null);
@@ -200,72 +205,86 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     for (const id of expanded) if (!folders[id]) void loadFolders(id);
   }, [expanded, folders, loadFolders]);
 
-  // ----- nạp danh sách thư
-  const fetchRows = useCallback(
-    async (pageNumber: number): Promise<{ rows: MailRow[]; total: number }> => {
-      const to = filter === 'tome' ? (byId.get(viewAccountId)?.email ?? '') : q.trim();
-      const effectiveScope: MailSearchScope = filter === 'tome' ? 'to' : scope;
-      const base = { folder: view.folder, filter: filter === 'tome' ? ('all' as const) : filter, q: to, scope: effectiveScope, since: since || undefined, before: before || undefined, page: pageNumber, pageSize: 30, preview: prefs.preview ? (1 as const) : undefined };
-      const everywhere = view.account === 'all' || (searchAll && q.trim() !== '');
-      if (everywhere) {
-        const parts = await Promise.all(
-          accounts.map((account) =>
-            mailApi
-              .list({ ...base, account: account.id, folder: view.account === 'all' ? 'INBOX' : view.folder })
-              .then((result) => ({ account, result }))
-              .catch(() => undefined),
-          ),
-        );
-        const merged = parts.flatMap((part) => (part ? part.result.items.map((item) => ({ ...item, accountId: part.account.id })) : []));
-        merged.sort((a, b) => dateValue(b) - dateValue(a));
-        return { rows: merged, total: parts.reduce((sum, part) => sum + (part?.result.total ?? 0), 0) };
-      }
-      const result = await mailApi.list({ ...base, account: viewAccountId });
-      return { rows: pinnedFirst(result.items.map((item) => ({ ...item, accountId: result.accountId }))), total: result.total };
+  // ----- nạp danh sách thư (phân trang đầy đủ; mỗi chế độ xem nhớ trang đang đứng)
+  const pageSize = prefs.pageSize;
+  const everywhere = view.account === 'all' || (searchAll && q.trim() !== '');
+  const viewKey = JSON.stringify([view.account, view.folder, filter, q.trim(), scope, searchAll, since, before]);
+  const page = pageMap[viewKey] ?? 1;
+  const setPage = useCallback(
+    (next: number) => {
+      setPageMap((current) => {
+        const copy = { ...current };
+        if (next <= 1) delete copy[viewKey];
+        else copy[viewKey] = next;
+        return copy;
+      });
+      setSelected(new Set());
+      if (listScroll.current) listScroll.current.scrollTop = 0;
     },
-    [accounts, before, byId, filter, prefs.preview, q, scope, searchAll, since, view.account, view.folder, viewAccountId],
+    [viewKey],
   );
 
-  const everywhere = view.account === 'all' || (searchAll && q.trim() !== '');
+  const fetchRows = useCallback(
+    async (pageNumber: number): Promise<{ rows: MailRow[]; total: number; approximate: boolean }> => {
+      const to = filter === 'tome' ? (byId.get(viewAccountId)?.email ?? '') : q.trim();
+      const effectiveScope: MailSearchScope = filter === 'tome' ? 'to' : scope;
+      const base = { folder: view.folder, filter: filter === 'tome' ? ('all' as const) : filter, q: to, scope: effectiveScope, since: since || undefined, before: before || undefined, preview: prefs.preview ? (1 as const) : undefined };
+      if (everywhere) {
+        // Gộp nhiều hộp theo thời gian: mỗi hộp phải tải đủ `trang x cỡ trang` thư mới nhất của nó, rồi mới cắt đúng trang gộp.
+        const need = mergeNeed(pageNumber, pageSize);
+        const chunk = Math.min(100, need);
+        const chunks = Math.ceil(need / chunk);
+        const parts = await Promise.all(
+          accounts.map(async (account) => {
+            try {
+              const results = await Promise.all(
+                Array.from({ length: chunks }, (_, index) => mailApi.list({ ...base, account: account.id, folder: view.account === 'all' ? 'INBOX' : view.folder, page: index + 1, pageSize: chunk })),
+              );
+              return { account, results };
+            } catch {
+              return undefined;
+            }
+          }),
+        );
+        const lists = parts.map((part) => (part ? part.results.flatMap((result) => result.items.map((item) => ({ ...item, accountId: part.account.id }))) : []));
+        return {
+          rows: mergePage(lists, pageNumber, pageSize),
+          total: parts.reduce((sum, part) => sum + (part?.results[0]?.total ?? 0), 0),
+          approximate: parts.some((part) => part?.results.some((result) => result.approximate)),
+        };
+      }
+      const result = await mailApi.list({ ...base, account: viewAccountId, page: pageNumber, pageSize });
+      return { rows: pinnedFirst(result.items.map((item) => ({ ...item, accountId: result.accountId }))), total: result.total, approximate: result.approximate === true };
+    },
+    [accounts, before, byId, everywhere, filter, pageSize, prefs.preview, q, scope, since, view.account, view.folder, viewAccountId],
+  );
 
   const reload = useCallback(async () => {
     setLoading(true);
     setListError('');
     try {
-      const result = await fetchRows(1);
+      const result = await fetchRows(page);
+      const last = pageCount(result.total, pageSize);
+      if (page > last) {
+        // Trang đang đứng không còn (xoá/chuyển bớt thư): lùi về trang cuối.
+        setPage(last);
+        return;
+      }
       setRows(result.rows);
       setTotal(result.total);
-      setPage(1);
-      setSelected(new Set());
+      setApproximate(result.approximate);
     } catch (error) {
       setListError(error instanceof Error ? error.message : 'Không tải được danh sách thư.');
       setRows([]);
     } finally {
       setLoading(false);
     }
-  }, [fetchRows]);
+  }, [fetchRows, page, pageSize, setPage]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => void reload(), q ? 350 : 0);
     return () => window.clearTimeout(handle);
   }, [reload, q]);
-
-  const loadMore = async () => {
-    setLoading(true);
-    try {
-      const result = await fetchRows(page + 1);
-      // Tất cả hộp thư đến: gộp trang kế của MỌI hộp rồi sắp lại theo thời gian (không trùng).
-      setRows((current) => {
-        const next = [...current, ...result.rows.filter((row) => !current.some((item) => rowKey(item) === rowKey(row)))];
-        return everywhere ? next.sort((a, b) => dateValue(b) - dateValue(a)) : next;
-      });
-      setPage(page + 1);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Không tải thêm được.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   // ----- thăm dò thư mới (chỉ khi đang mở trang), hộp thư đang xem mỗi 60 giây, hộp thư khác chậm hơn
   useEffect(() => {
@@ -387,6 +406,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
   const removeRows = (list: MailRow[]) => {
     const keys = new Set(list.map(rowKey));
     setRows((current) => current.filter((row) => !keys.has(rowKey(row))));
+    setTotal((current) => Math.max(0, current - list.length));
     setSelected(new Set());
     if (activeKey && keys.has(activeKey)) {
       setActiveKey(null);
@@ -445,9 +465,9 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     }
   };
 
-  const openFolderAction = (accountId: string, action: 'create' | 'rename' | 'delete', folder?: MailFolder) => {
+  const openFolderAction = (accountId: string, action: 'create' | 'rename' | 'delete', folder?: MailFolder, parent?: MailFolder) => {
     setFolderName(action === 'rename' ? (folder?.name ?? '') : '');
-    setFolderDialog({ accountId, action, ...(folder ? { folder } : {}) });
+    setFolderDialog({ accountId, action, ...(folder ? { folder } : {}), ...(parent ? { parent } : {}) });
   };
 
   const runFolderAction = async () => {
@@ -457,7 +477,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     try {
       if (action === 'create') {
         if (!name) return;
-        await mailApi.createFolder(accountId, name);
+        await mailApi.createFolder(accountId, folderDialog.parent ? `${folderDialog.parent.path}${folderDialog.parent.delimiter || '/'}${name}` : name);
       } else if (action === 'rename' && folder) {
         if (!name) return;
         // Giữ nguyên phần cha (nếu có) của đường dẫn cũ, chỉ đổi tên cuối.
@@ -513,6 +533,182 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     }
   };
 
+  // ----- thao tác thư mục (menu chuột phải)
+  const markAllRead = async (accountId: string, folder: string) => {
+    try {
+      for (let round = 0; round < 20; round++) {
+        const result = await mailApi.list({ account: accountId, folder, filter: 'unread', page: 1, pageSize: 100 });
+        if (!result.items.length) break;
+        await mailApi.flag(accountId, folder, result.items.map((item) => item.uid), 'seen');
+      }
+      toast.success('Đã đánh dấu tất cả là đã đọc.');
+      void loadFolders(accountId);
+      if (view.account === accountId && view.folder === folder) void reload();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không đánh dấu được.');
+    }
+  };
+
+  const emptyFolder = async (accountId: string, folder: MailFolder) => {
+    if (!window.confirm(`Làm trống ${folder.name}? ${folder.role === 'trash' ? 'Thư bị xoá hẳn, không khôi phục được.' : 'Thư được chuyển vào Thùng rác.'}`)) return;
+    try {
+      for (let round = 0; round < 50; round++) {
+        const result = await mailApi.list({ account: accountId, folder: folder.path, page: 1, pageSize: 100 });
+        if (!result.items.length) break;
+        await mailApi.move(accountId, folder.path, result.items.map((item) => item.uid));
+      }
+      toast.success(`Đã làm trống ${folder.name}.`);
+      void loadFolders(accountId);
+      if (view.account === accountId && view.folder === folder.path) void reload();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không làm trống được.');
+    }
+  };
+
+  const disconnectAccount = async (accountId: string) => {
+    const account = byId.get(accountId);
+    if (!window.confirm(`Ngắt kết nối ${account?.email ?? 'hộp thư này'}? Mật khẩu đã lưu bị xoá; thư vẫn nằm trên máy chủ mail.`)) return;
+    try {
+      await mailApi.disconnect(accountId);
+      onAccountsChanged();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không ngắt kết nối được.');
+    }
+  };
+
+  const openFolderMenu = (target: FolderContextTarget, x: number, y: number) => {
+    if (target.kind === 'all') {
+      setMenu({ x, y, label: 'Tất cả hộp thư đến', items: [{ id: 'refresh', label: 'Làm mới', onClick: () => void reload() }, { id: 'settings', label: 'Cài đặt Mail', onClick: () => onSettings() }] });
+    } else if (target.kind === 'account') {
+      const open = expanded.has(target.accountId) || accounts.length === 1;
+      setMenu({
+        x,
+        y,
+        label: 'Hộp thư',
+        items: accountMenu(open, {
+          refresh: () => void loadFolders(target.accountId),
+          toggle: () => setExpanded((current) => { const next = new Set(current); if (next.has(target.accountId)) next.delete(target.accountId); else next.add(target.accountId); return next; }),
+          settings: () => onSettings('account'),
+          disconnect: () => void disconnectAccount(target.accountId),
+        }),
+      });
+    } else {
+      const { accountId, folder } = target;
+      setMenu({
+        x,
+        y,
+        label: 'Thư mục',
+        items: folderMenu(folder, {
+          markAllRead: () => void markAllRead(accountId, folder.path),
+          refresh: () => void loadFolders(accountId),
+          create: () => openFolderAction(accountId, 'create', undefined, folder),
+          rename: () => openFolderAction(accountId, 'rename', folder),
+          remove: () => openFolderAction(accountId, 'delete', folder),
+          empty: () => void emptyFolder(accountId, folder),
+          properties: () => setFolderInfo(folder),
+        }),
+      });
+    }
+  };
+
+  // ----- bước nhanh
+  const runQuickStep = async (step: QuickStep, list: MailRow[]) => {
+    if (!list.length) return;
+    let moved = false;
+    for (const action of orderQuickActions(step.actions)) {
+      if (moved) break;
+      if (action.kind === 'flag') await setFlag(list, 'flag');
+      else if (action.kind === 'seen') await setFlag(list, 'seen');
+      else if (action.kind === 'category') {
+        if (!list.every((row) => row.categories.includes(action.id))) await setCategory(list, action.id);
+      } else if (action.kind === 'forward') forward(list[0], action.to);
+      else {
+        moved = true;
+        await moveTo(list, action.kind === 'move' ? action.path : action.kind === 'archive' ? 'archive' : 'trash');
+      }
+    }
+    toast.success(`Đã chạy bước nhanh "${step.name}".`);
+  };
+
+  const doQuick = (row: MailRow, id: QuickId) => {
+    if (id === 'delete') void moveTo([row], 'trash');
+    else if (id === 'archive') void moveTo([row], 'archive');
+    else if (id === 'flag') void setFlag([row], row.flagged ? 'unflag' : 'flag');
+    else if (id === 'seen') void setFlag([row], row.seen ? 'unseen' : 'seen');
+    else void setPin([row]);
+  };
+
+  const openMessageMenu = (row: MailRow, x: number, y: number) => {
+    const inSelection = selected.has(rowKey(row));
+    const list = inSelection ? rows.filter((item) => selected.has(rowKey(item))) : [row];
+    if (!inSelection) setSelected(new Set([rowKey(row)]));
+    const accountFolders = folders[row.accountId] ?? [];
+    const role = accountFolders.find((folder) => folder.path === row.folder)?.role ?? '';
+    const one = list.length === 1 ? row : undefined;
+    setMenu({
+      x,
+      y,
+      label: 'Thư',
+      items: messageMenu(list, accountFolders, role, prefs.quickSteps, {
+        reply: (all) => reply(all, one),
+        forward: () => forward(one),
+        seen: (on) => void setFlag(list, on ? 'seen' : 'unseen'),
+        flag: (on) => void setFlag(list, on ? 'flag' : 'unflag'),
+        pin: () => void setPin(list),
+        category: (id) => void setCategory(list, id),
+        move: (path) => void moveTo(list, path),
+        archive: () => void moveTo(list, 'archive'),
+        remove: () => void moveTo(list, 'trash'),
+        junk: (isJunk) => void moveTo(list, isJunk ? 'junk' : accountFolders.find((folder) => folder.role === 'inbox')?.path ?? 'INBOX'),
+        block: () => void blockSender(list),
+        rule: () => row.from && setRuleDraft({ accountId: row.accountId, address: row.from.address, moveTo: '', markRead: false, flag: false }),
+        link: () => {
+          void open(row);
+          setLinking(true);
+        },
+        print: () => {
+          void open(row);
+          window.setTimeout(print, 400);
+        },
+        download: () => downloadFromUrl(mailApi.rawUrl(row.accountId, row.folder, row.uid), `thu-${row.uid}.eml`),
+        openWindow: () => window.open(`/mail?account=${encodeURIComponent(row.accountId)}&folder=${encodeURIComponent(row.folder)}&uid=${row.uid}`, '_blank', 'noopener'),
+        quickStep: (step) => void runQuickStep(step, list),
+      }),
+    });
+  };
+
+  const openPersonMenu = (address: string, x: number, y: number) =>
+    setMenu({
+      x,
+      y,
+      label: address,
+      items: personMenu({
+        copy: () => {
+          void navigator.clipboard?.writeText(address).then(() => toast.success('Đã sao chép địa chỉ.'), () => toast.error('Không sao chép được.'));
+        },
+        compose: () => openCompose({ to: [address], cc: [], subject: '', html: '' }),
+        block: () => {
+          const row = activeRow;
+          if (row) void blockSender([{ ...row, from: { name: '', address } }]);
+        },
+      }),
+    });
+
+  const saveRuleDraft = async () => {
+    if (!ruleDraft) return;
+    try {
+      await mailApi.saveRule(ruleDraft.accountId, {
+        name: `Thư từ ${ruleDraft.address}`,
+        conditions: { from: ruleDraft.address },
+        actions: { ...(ruleDraft.moveTo ? { moveTo: ruleDraft.moveTo } : {}), ...(ruleDraft.markRead ? { markRead: true } : {}), ...(ruleDraft.flag ? { flag: true } : {}) },
+      });
+      toast.success('Đã tạo luật. Luật chạy khi hệ thống quét thư mới; vào Cài đặt Mail → Luật để chạy cho thư hiện có.');
+      setRuleDraft(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không tạo được luật.');
+    }
+  };
+
   // ----- soạn thư
   const openCompose = useCallback(
     (seed: ComposeSeed, accountId?: string) => {
@@ -533,8 +729,8 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     openCompose({ to: [], cc: [], subject: '', html: defaultSignature(signatures[account.id], account.signature, 'new') }, account.id);
   };
 
-  const withDetail = async (action: (message: MailMessageDetail, accountId: string) => void) => {
-    const row = activeRow ?? targets()[0];
+  const withDetail = async (action: (message: MailMessageDetail, accountId: string) => void, given?: MailRow) => {
+    const row = given ?? activeRow ?? targets()[0];
     if (!row) return;
     try {
       const message = detail && activeKey === rowKey(row) ? detail : await mailApi.read(row.accountId, row.folder, row.uid, { peek: true });
@@ -544,16 +740,17 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     }
   };
 
-  const reply = (all: boolean) =>
+  const reply = (all: boolean, row?: MailRow) =>
     void withDetail((message, accountId) => {
       const account = byId.get(accountId)!;
       openCompose(replySeed(message, account.email, all, defaultSignature(signatures[accountId], account.signature, 'reply')), accountId);
-    });
-  const forward = () =>
+    }, row);
+  const forward = (row?: MailRow, to?: string) =>
     void withDetail((message, accountId) => {
       const account = byId.get(accountId)!;
-      openCompose(forwardSeed(message, defaultSignature(signatures[accountId], account.signature, 'reply')), accountId);
-    });
+      const seed = forwardSeed(message, defaultSignature(signatures[accountId], account.signature, 'reply'));
+      openCompose(to ? { ...seed, to: splitMailAddresses(to) } : seed, accountId);
+    }, row);
 
   const print = () =>
     void withDetail((message) => {
@@ -630,40 +827,62 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     }
   }, [accounts, byId, defaultAccount, open, openCompose, signatures]);
 
-  // ----- phím tắt (không kích hoạt khi đang gõ)
+  // ----- phím tắt (không kích hoạt khi đang gõ hoặc đang mở hộp thoại/cửa sổ soạn)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || event.ctrlKey || event.metaKey || event.altKey)) return;
+      if (target && typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
+      if (event.altKey) return;
       const index = rows.findIndex((row) => rowKey(row) === activeKey);
-      if (event.key === 'ArrowDown' || event.key === 'j') {
+      const key = event.key;
+      if (event.ctrlKey || event.metaKey) {
+        const lower = key.toLowerCase();
+        if (lower === 'a') {
+          event.preventDefault();
+          setSelected(new Set(rows.map(rowKey)));
+        } else if (lower === 'r') {
+          event.preventDefault();
+          reply(event.shiftKey);
+        } else if (lower === 'f' && !event.shiftKey) {
+          event.preventDefault();
+          forward();
+        } else if (lower === 'n') {
+          event.preventDefault();
+          newMail();
+        }
+        return;
+      }
+      if (key === 'ArrowDown' || key === 'j') {
         const next = rows[index + 1];
         if (next) {
           event.preventDefault();
           setSelected(new Set([rowKey(next)]));
           void open(next);
         }
-      } else if (event.key === 'ArrowUp' || event.key === 'k') {
+      } else if (key === 'ArrowUp' || key === 'k') {
         const previous = rows[index - 1];
         if (previous) {
           event.preventDefault();
           setSelected(new Set([rowKey(previous)]));
           void open(previous);
         }
-      } else if (event.key === 'Delete' || event.key === '#') void moveTo(targets(), 'trash');
-      else if (event.key === 'n' || event.key === 'c') {
+      } else if (key === 'Delete' || key === 'Backspace' || key === '#') {
+        event.preventDefault();
+        void moveTo(targets(), 'trash');
+      } else if (key === 'n' || key === 'c') {
         event.preventDefault();
         newMail();
-      } else if (event.key === 'r') reply(false);
-      else if (event.key === 'R') reply(true);
-      else if (event.key === 'f') forward();
-      else if (event.key === 'u') void setFlag(targets(), targets().every((row) => row.seen) ? 'unseen' : 'seen');
-      else if (event.key === 's') void setFlag(targets(), targets().every((row) => row.flagged) ? 'unflag' : 'flag');
-      else if (event.key === 'e') void moveTo(targets(), 'archive');
-      else if (event.key === '/') {
+      } else if (key === 'r') reply(false);
+      else if (key === 'R') reply(true);
+      else if (key === 'q') void setFlag(targets(), 'seen');
+      else if (key === 'u') void setFlag(targets(), 'unseen');
+      else if (key === 'f' || key === 's' || key === 'Insert') void setFlag(targets(), targets().every((row) => row.flagged) ? 'unflag' : 'flag');
+      else if (key === 'e') void moveTo(targets(), 'archive');
+      else if (key === '?') setHelp(true);
+      else if (key === '/') {
         event.preventDefault();
         searchInput.current?.focus();
-      } else if (event.key === 'Escape' && narrow) setActiveKey(null);
+      } else if (key === 'Escape' && (mode === 'single' || mode === 'compact')) setActiveKey(null);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -675,6 +894,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     setActiveKey(null);
     setDetail(undefined);
     setDrawer(false);
+    setSelected(new Set());
     setQ('');
     setFilter('all');
   };
@@ -683,16 +903,32 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
   const isFocused = (row: MailRow) => row.pinned || row.flagged || row.answered || row.categories.length > 0 || (row.from ? known.has(row.from.address.toLowerCase()) : false);
   const visibleRows = focusedMode ? rows.filter((row) => (focusTab === 'focused') === isFocused(row)) : rows;
   const chosen = targets();
-  const showReader = prefs.readingPane !== 'off' && !narrow;
   const readerOpen = activeKey !== null;
-  const paneClass = prefs.readingPane === 'bottom' ? 'flex-col' : 'flex-row';
+
+  // Cách xếp khung đọc theo bề rộng thật: rộng = cột phải (hoặc dưới theo cài đặt); vừa/hẹp = nằm dưới danh sách và chỉ hiện khi đã chọn thư;
+  // một cột (<600px) = danh sách HOẶC thư, có nút Quay lại.
+  const paneOff = prefs.readingPane === 'off';
+  const placement: 'side' | 'below' | 'list' | 'reader' =
+    mode === 'single' ? (readerOpen ? 'reader' : 'list') : paneOff ? 'list' : mode === 'wide' && prefs.readingPane === 'right' ? 'side' : readerOpen || mode === 'wide' ? 'below' : 'list';
+  const columns = clampColumns(width, cols.folder, cols.list);
+  const folderWidth = mode === 'wide' || mode === 'medium' ? columns.folder : FOLDER_WIDTH.default;
+
+  const dragFolder = (clientX: number) => {
+    const left = rootRef.current?.getBoundingClientRect().left ?? 0;
+    setCols((current) => ({ ...current, folder: clientX - left }));
+  };
+  const dragList = (clientX: number) => {
+    const left = rootRef.current?.getBoundingClientRect().left ?? 0;
+    setCols((current) => ({ ...current, list: clientX - left - columns.folder }));
+  };
+  const commitCols = () => updatePrefs({ ...prefs, folderWidth: Math.round(columns.folder), listWidth: Math.round(columns.list) });
 
   const listColumn = (
-    <div className={`flex min-h-0 min-w-0 flex-col bg-white ${showReader ? (prefs.readingPane === 'bottom' ? 'h-2/5 border-b border-slate-200' : 'w-[360px] shrink-0 border-r border-slate-200') : 'flex-1'}`}>
-      <div className="shrink-0 space-y-1.5 border-b border-slate-200 p-2">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-white">
+      <div className="shrink-0 space-y-1 border-b border-slate-200 p-2">
         <div className="flex items-center gap-1.5">
-          {narrow ? (
-            <button type="button" aria-label="Thư mục" className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded hover:bg-slate-100" onClick={() => setDrawer(true)}>
+          {drawerMode ? (
+            <button type="button" aria-label="Thư mục" title="Thư mục" className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded hover:bg-slate-100" onClick={() => setDrawer(true)}>
               <Menu size={16} />
             </button>
           ) : null}
@@ -704,7 +940,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
               onChange={(event) => setQ(event.target.value)}
               placeholder="Tìm thư (phím /)"
               aria-label="Tìm thư"
-              className="h-8 w-full rounded border border-slate-300 bg-white pl-8 pr-7 text-[13px] outline-none focus:border-blue-500"
+              className="h-8 w-full min-w-0 rounded border border-slate-300 bg-white pl-8 pr-7 text-[13px] outline-none focus:border-blue-500"
             />
             {q ? (
               <button type="button" aria-label="Xoá tìm kiếm" className="absolute right-1.5 top-1.5 cursor-pointer text-slate-400 hover:text-slate-700" onClick={() => setQ('')}>
@@ -712,8 +948,8 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
               </button>
             ) : null}
           </div>
-          <button type="button" className={`h-8 shrink-0 cursor-pointer rounded px-2 text-[12px] ${advanced ? 'bg-slate-200' : 'hover:bg-slate-100'}`} aria-pressed={advanced} onClick={() => setAdvanced((value) => !value)}>
-            Bộ lọc
+          <button type="button" title="Bộ lọc nâng cao" aria-label="Bộ lọc nâng cao" className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded ${advanced ? 'bg-slate-200' : 'hover:bg-slate-100'}`} aria-pressed={advanced} onClick={() => setAdvanced((value) => !value)}>
+            <SlidersHorizontal size={15} />
           </button>
         </div>
         {advanced ? (
@@ -724,12 +960,12 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
             ) : (
               <span />
             )}
-            <label className="flex items-center gap-1 text-[12px] text-slate-600">
-              Từ ngày
+            <label className="flex min-w-0 items-center gap-1 text-[12px] text-slate-600">
+              <span className="shrink-0">Từ</span>
               <input type="date" value={since} onChange={(event) => setSince(event.target.value)} className="h-7 min-w-0 flex-1 rounded border border-slate-300 px-1 text-[12px]" />
             </label>
-            <label className="flex items-center gap-1 text-[12px] text-slate-600">
-              Đến ngày
+            <label className="flex min-w-0 items-center gap-1 text-[12px] text-slate-600">
+              <span className="shrink-0">Đến</span>
               <input type="date" value={before} onChange={(event) => setBefore(event.target.value)} className="h-7 min-w-0 flex-1 rounded border border-slate-300 px-1 text-[12px]" />
             </label>
           </div>
@@ -743,22 +979,42 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
             ))}
           </div>
         ) : null}
-        <div className="flex gap-1 overflow-x-auto" role="group" aria-label="Lọc nhanh">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Lọc nhanh">
           {FILTERS.map((item) => (
             <button
               key={item.id}
               type="button"
+              title={item.title}
               aria-pressed={filter === item.id}
               onClick={() => setFilter(item.id)}
-              className={`h-6 shrink-0 cursor-pointer rounded-full border px-2.5 text-[12px] ${filter === item.id ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+              className={`h-6 shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-2.5 text-[12px] ${filter === item.id ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
             >
               {item.label}
             </button>
           ))}
+          {selected.size > 1 ? <span className="flex h-6 items-center whitespace-nowrap text-[12px] text-slate-600">Đã chọn {selected.size}</span> : null}
         </div>
-        {selected.size > 1 ? <p className="text-[12px] text-slate-600">Đã chọn {selected.size} thư</p> : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div
+        ref={listScroll}
+        className={`${styles.scroll} min-h-0 flex-1`}
+        onContextMenu={(event) => {
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          setMenu({
+            x: event.clientX,
+            y: event.clientY,
+            label: 'Danh sách thư',
+            items: listMenu(prefs.groupByDate, prefs.preview, {
+              refresh: () => void reload(),
+              selectAll: () => setSelected(new Set(rows.map(rowKey))),
+              toggleGroup: () => updatePrefs({ ...prefs, groupByDate: !prefs.groupByDate }),
+              togglePreview: () => updatePrefs({ ...prefs, preview: !prefs.preview }),
+              filters: () => setAdvanced(true),
+            }),
+          });
+        }}
+      >
         {listError ? (
           <p role="alert" className="m-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">
             {listError}
@@ -778,63 +1034,76 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
           onOpen={onOpen}
           onToggle={toggleSelect}
           onFlag={(row) => void setFlag([row], row.flagged ? 'unflag' : 'flag')}
+          onContext={openMessageMenu}
+          quick={prefs.quick}
+          onQuick={doQuick}
         />
-        {rows.length < total ? (
-          <button type="button" disabled={loading} className="m-2 h-8 w-[calc(100%-1rem)] cursor-pointer rounded border border-slate-300 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-50" onClick={() => void loadMore()}>
-            Tải thêm ({total - rows.length} thư)
-          </button>
-        ) : null}
       </div>
+      <MailPager
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        approximate={approximate}
+        loading={loading}
+        reserveRight={placement !== 'side'}
+        onPage={setPage}
+        onPageSize={(size) => {
+          setPageMap({});
+          updatePrefs({ ...prefs, pageSize: size });
+        }}
+      />
     </div>
   );
 
   const readerColumn = (
-    <div className="min-h-0 min-w-0 flex-1 bg-white">
-      {narrow && readerOpen ? (
-        <button type="button" className="flex h-9 w-full cursor-pointer items-center gap-1.5 border-b border-slate-200 px-3 text-[13px] text-blue-700" onClick={() => setActiveKey(null)}>
-          <ArrowLeft size={15} /> Danh sách thư
-        </button>
-      ) : null}
-      <div className={narrow && readerOpen ? 'h-[calc(100%-2.25rem)]' : 'h-full'}>
-        <MailReader
-          message={detail}
-          account={activeAccount}
-          loading={detailLoading}
-          error={detailError}
-          showImages={showImages}
-          onShowImages={() => activeRow && void open(activeRow, true)}
-          onPreview={(file) => {
-            if (!detail || !activeAccount) return;
-            const files = detail.attachments.filter((item) => !item.inline && isPreviewable(item.contentType, item.filename)).map((item) => ({ id: item.part, fileName: item.filename, contentType: item.contentType, sizeBytes: item.size, part: item.part }));
-            setPreviewing({ files, index: Math.max(0, files.findIndex((item) => item.id === file.part)) });
-          }}
-          onInviteReply={async (partstat) => {
-            if (!detail || !activeAccount) return;
-            try {
-              await mailApi.inviteReply(activeAccount.id, detail.folder, detail.uid, partstat);
-              toast.success(partstat === 'ACCEPTED' ? 'Đã chấp nhận và gửi phản hồi.' : partstat === 'DECLINED' ? 'Đã từ chối và gửi phản hồi.' : 'Đã tạm chấp nhận và gửi phản hồi.');
-            } catch (error) {
-              toast.error(error instanceof Error ? error.message : 'Không gửi được phản hồi.');
-            }
-          }}
-          onAddToCalendar={async () => {
-            const invite = detail?.invite;
-            if (!invite?.start) return;
-            try {
-              const response = await authFetch('/api/platform/v1/calendar/events', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'content-type': 'application/json', 'x-csrf-token': decodeURIComponent(document.cookie.split('; ').find((item) => item.startsWith('ep_csrf='))?.split('=').slice(1).join('=') ?? '') },
-                body: JSON.stringify({ title: invite.summary || 'Cuộc họp', startAt: invite.start, endAt: invite.end ?? new Date(Date.parse(invite.start) + 3_600_000).toISOString(), location: invite.location || null, description: `Lời mời từ ${invite.organizer}`, notify: false }),
-              });
-              if (!response.ok) throw new Error(response.status === 403 ? 'Bạn chưa có quyền tạo lịch ở Lịch biểu.' : 'Không thêm được vào Lịch biểu.');
-              toast.success('Đã thêm vào Lịch biểu.');
-            } catch (error) {
-              toast.error(error instanceof Error ? error.message : 'Không thêm được vào Lịch biểu.');
-            }
-          }}
-        />
-      </div>
+    <div className="h-full min-h-0 min-w-0 flex-1 bg-white">
+      <MailReader
+        message={detail}
+        account={activeAccount}
+        loading={detailLoading}
+        error={detailError}
+        showImages={showImages}
+        onBack={placement === 'reader' ? () => setActiveKey(null) : undefined}
+        onPersonMenu={openPersonMenu}
+        onReply={() => reply(false)}
+        onReplyAll={() => reply(true)}
+        onForward={() => forward()}
+        onBlockSender={() => void blockSender(activeRow ? [activeRow] : chosen)}
+        onLinkEntity={() => setLinking(true)}
+        onPrint={print}
+        onDownload={download}
+        onShowImages={() => activeRow && void open(activeRow, true)}
+        onPreview={(file) => {
+          if (!detail || !activeAccount) return;
+          const files = detail.attachments.filter((item) => !item.inline && isPreviewable(item.contentType, item.filename)).map((item) => ({ id: item.part, fileName: item.filename, contentType: item.contentType, sizeBytes: item.size, part: item.part }));
+          setPreviewing({ files, index: Math.max(0, files.findIndex((item) => item.id === file.part)) });
+        }}
+        onInviteReply={async (partstat) => {
+          if (!detail || !activeAccount) return;
+          try {
+            await mailApi.inviteReply(activeAccount.id, detail.folder, detail.uid, partstat);
+            toast.success(partstat === 'ACCEPTED' ? 'Đã chấp nhận và gửi phản hồi.' : partstat === 'DECLINED' ? 'Đã từ chối và gửi phản hồi.' : 'Đã tạm chấp nhận và gửi phản hồi.');
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Không gửi được phản hồi.');
+          }
+        }}
+        onAddToCalendar={async () => {
+          const invite = detail?.invite;
+          if (!invite?.start) return;
+          try {
+            const response = await authFetch('/api/platform/v1/calendar/events', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json', 'x-csrf-token': decodeURIComponent(document.cookie.split('; ').find((item) => item.startsWith('ep_csrf='))?.split('=').slice(1).join('=') ?? '') },
+              body: JSON.stringify({ title: invite.summary || 'Cuộc họp', startAt: invite.start, endAt: invite.end ?? new Date(Date.parse(invite.start) + 3_600_000).toISOString(), location: invite.location || null, description: `Lời mời từ ${invite.organizer}`, notify: false }),
+            });
+            if (!response.ok) throw new Error(response.status === 403 ? 'Bạn chưa có quyền tạo lịch ở Lịch biểu.' : 'Không thêm được vào Lịch biểu.');
+            toast.success('Đã thêm vào Lịch biểu.');
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Không thêm được vào Lịch biểu.');
+          }
+        }}
+      />
     </div>
   );
 
@@ -856,58 +1125,138 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
       onSelect={select}
       onDropMessages={onDropMessages}
       onFolderAction={openFolderAction}
+      onContext={openFolderMenu}
     />
   );
 
   return (
-    <div className="mail-root flex min-h-0 flex-col bg-white" data-testid="mail-workspace">
+    <div ref={rootRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white" data-testid="mail-workspace" data-layout={mode}>
       <MailRibbon
         hasSelection={chosen.length > 0}
-        hasMessage={!!activeRow || chosen.length === 1}
         canMove={chosen.length > 0}
         folders={folders[chosen[0]?.accountId ?? viewAccountId] ?? viewFolders}
         canConfigure={status.capabilities.canConfigure}
         flagged={chosen.length > 0 && chosen.every((row) => row.flagged)}
         allSeen={chosen.length > 0 && chosen.every((row) => row.seen)}
+        pinned={chosen.length > 0 && chosen.every((row) => row.pinned)}
         onNew={newMail}
         onDelete={() => void moveTo(chosen, 'trash')}
         onArchive={() => void moveTo(chosen, 'archive')}
         onJunk={() => void moveTo(chosen, 'junk')}
         onMove={(path) => void moveTo(chosen, path)}
-        onReply={() => reply(false)}
-        onReplyAll={() => reply(true)}
-        onForward={forward}
         onToggleSeen={() => void setFlag(chosen, chosen.every((row) => row.seen) ? 'unseen' : 'seen')}
-        pinned={chosen.length > 0 && chosen.every((row) => row.pinned)}
-        onPin={() => void setPin(chosen)}
-        onBlockSender={() => void blockSender(chosen)}
-        onLinkEntity={() => setLinking(true)}
-        onCategory={(id) => void setCategory(chosen, id)}
         onToggleFlag={() => void setFlag(chosen, chosen.every((row) => row.flagged) ? 'unflag' : 'flag')}
-        onPrint={print}
-        onDownload={download}
+        onPin={() => void setPin(chosen)}
+        onCategory={(id) => void setCategory(chosen, id)}
         onRefresh={() => {
           void reload();
           void loadFolders(viewAccountId);
         }}
-        onSettings={onSettings}
+        onSettings={() => onSettings()}
         onServerSettings={onServerSettings}
+        steps={prefs.quickSteps}
+        onQuickStep={(step) => void runQuickStep(step, chosen)}
+        onManageSteps={() => onSettings('quick')}
       />
       <div className="flex min-h-0 flex-1">
-        {narrow ? null : <aside className="w-56 shrink-0 border-r border-slate-200 bg-slate-50">{folderPane}</aside>}
-        {narrow && drawer ? (
+        {drawerMode ? null : (
+          <>
+            <aside style={{ width: folderWidth }} className="shrink-0 overflow-hidden border-r border-slate-200 bg-slate-50">
+              {folderPane}
+            </aside>
+            <Resizer label="Độ rộng cột thư mục" onDrag={dragFolder} onNudge={(delta) => setCols((current) => ({ ...current, folder: columns.folder + delta }))} onCommit={commitCols} onReset={() => { setCols((current) => ({ ...current, folder: FOLDER_WIDTH.default })); updatePrefs({ ...prefs, folderWidth: FOLDER_WIDTH.default }); }} />
+          </>
+        )}
+        {drawerMode && drawer ? (
           <div className="fixed inset-0 z-40 bg-slate-900/40" onMouseDown={(event) => event.target === event.currentTarget && setDrawer(false)}>
-            <aside className="h-full w-72 max-w-[85vw] bg-slate-50 shadow-xl">{folderPane}</aside>
+            <aside className="h-full w-72 max-w-[85vw] overflow-hidden bg-slate-50 shadow-xl">{folderPane}</aside>
           </div>
         ) : null}
-        <div className={`flex min-h-0 min-w-0 flex-1 ${showReader ? paneClass : 'flex-col'}`}>
-          {narrow && readerOpen ? readerColumn : listColumn}
-          {showReader ? readerColumn : !narrow && prefs.readingPane === 'off' && readerOpen ? <div className="fixed inset-3 z-30 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-2xl">{readerColumn}</div> : null}
-        </div>
+        {placement === 'side' ? (
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <div style={{ width: columns.list }} className="flex min-h-0 shrink-0 flex-col">
+              {listColumn}
+            </div>
+            <Resizer label="Độ rộng danh sách thư" onDrag={dragList} onNudge={(delta) => setCols((current) => ({ ...current, list: columns.list + delta }))} onCommit={commitCols} onReset={() => { setCols((current) => ({ ...current, list: LIST_WIDTH.default })); updatePrefs({ ...prefs, listWidth: LIST_WIDTH.default }); }} />
+            {readerColumn}
+          </div>
+        ) : placement === 'below' ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className={`flex min-h-0 flex-col border-b border-slate-200 ${readerOpen || mode === 'wide' ? 'h-[45%] min-h-[200px]' : 'flex-1'}`}>{listColumn}</div>
+            {readerColumn}
+          </div>
+        ) : placement === 'reader' ? (
+          readerColumn
+        ) : (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {listColumn}
+            {paneOff && readerOpen ? <div className="fixed inset-3 z-30 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-2xl">{readerColumn}</div> : null}
+          </div>
+        )}
       </div>
+      {menu ? <ContextMenu x={menu.x} y={menu.y} label={menu.label} items={menu.items} onClose={() => setMenu(null)} /> : null}
+      {help ? (
+        <MailDialog title="Phím tắt" onClose={() => setHelp(false)} width={460}>
+          <table className="w-full text-[13px]">
+            <tbody>
+              {SHORTCUTS.map((item) => (
+                <tr key={item.keys} className="border-b border-slate-100 last:border-0">
+                  <td className="py-1 pr-3 font-mono text-[12px] text-slate-700">{item.keys}</td>
+                  <td className="py-1 text-slate-600">{item.label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </MailDialog>
+      ) : null}
+      {folderInfo ? (
+        <MailDialog title="Thuộc tính thư mục" onClose={() => setFolderInfo(null)} width={420}>
+          <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-y-1.5 text-[13px]">
+            <dt className="text-slate-500">Tên</dt>
+            <dd className="truncate">{folderInfo.name}</dd>
+            <dt className="text-slate-500">Đường dẫn</dt>
+            <dd className="break-all">{folderInfo.path}</dd>
+            <dt className="text-slate-500">Tổng số thư</dt>
+            <dd>{folderInfo.total}</dd>
+            <dt className="text-slate-500">Chưa đọc</dt>
+            <dd>{folderInfo.unseen}</dd>
+          </dl>
+        </MailDialog>
+      ) : null}
+      {ruleDraft ? (
+        <MailDialog title="Tạo luật từ thư này" onClose={() => setRuleDraft(null)} width={420}>
+          <div className="space-y-3 text-[13px]">
+            <p>
+              Thư từ <b className="break-all">{ruleDraft.address}</b> sẽ được:
+            </p>
+            <SearchableSelect
+              options={[{ value: '', label: 'Giữ nguyên thư mục' }, { value: 'junk', label: 'Chuyển vào Thư rác' }, { value: 'archive', label: 'Chuyển vào Lưu trữ' }, ...(folders[ruleDraft.accountId] ?? []).filter((folder) => folder.role === 'other').map((folder) => ({ value: folder.path, label: `Chuyển vào ${folder.name}` }))]}
+              value={ruleDraft.moveTo}
+              searchInDropdown
+              hideDropdownSearch
+              height={34}
+              onChange={(value) => setRuleDraft({ ...ruleDraft, moveTo: value })}
+            />
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" checked={ruleDraft.markRead} onChange={(event) => setRuleDraft({ ...ruleDraft, markRead: event.target.checked })} /> Đánh dấu đã đọc
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" checked={ruleDraft.flag} onChange={(event) => setRuleDraft({ ...ruleDraft, flag: event.target.checked })} /> Gắn cờ
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={buttonClass} onClick={() => setRuleDraft(null)}>
+                Huỷ
+              </button>
+              <button type="button" className={primaryClass} disabled={!ruleDraft.moveTo && !ruleDraft.markRead && !ruleDraft.flag} onClick={() => void saveRuleDraft()}>
+                Tạo luật
+              </button>
+            </div>
+          </div>
+        </MailDialog>
+      ) : null}
       {folderDialog ? (
         <MailDialog
-          title={folderDialog.action === 'create' ? 'Thư mục mới' : folderDialog.action === 'rename' ? 'Đổi tên thư mục' : 'Xoá thư mục'}
+          title={folderDialog.action === 'create' ? (folderDialog.parent ? `Thư mục con của ${folderDialog.parent.name}` : 'Thư mục mới') : folderDialog.action === 'rename' ? 'Đổi tên thư mục' : 'Xoá thư mục'}
           onClose={() => setFolderDialog(null)}
           width={400}
         >
@@ -947,9 +1296,10 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
           </button>
         </div>
       ))}
-      {composing.map((item, index) => (
-        <div key={item.id} style={{ transform: `translateX(${-index * 24}px)` }}>
+      <div className={`${styles.dock} pointer-events-none fixed bottom-0 left-0 right-0 flex flex-row-reverse items-end gap-2 px-2 sm:left-auto sm:right-[88px] sm:max-w-[calc(100vw-104px)] sm:px-0`} data-testid="mail-compose-dock">
+      {composing.map((item) => (
           <MailCompose
+            key={item.id}
             seed={item.seed}
             accounts={accounts}
             maxAttachmentMb={status.limits.maxAttachmentMb}
@@ -970,8 +1320,8 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
               if (view.folder !== 'INBOX') void loadFolders(accountId);
             }}
           />
-        </div>
       ))}
+      </div>
     </div>
   );
 }

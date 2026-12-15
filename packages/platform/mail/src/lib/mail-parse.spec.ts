@@ -1,4 +1,4 @@
-import { compareFolders, decodeText, describeParts, folderRole, safeFileName, type MimeNode } from './mail-parse.js';
+import { assignFolderRoles, compareFolders, FOLDER_ROLE_LABEL, decodeText, describeParts, folderRole, safeFileName, type MimeNode } from './mail-parse.js';
 
 const alternative: MimeNode = {
   type: 'multipart/mixed',
@@ -49,6 +49,34 @@ describe('thư mục và tên tệp', () => {
       { role: 'inbox' as const, name: 'I' },
     ].sort(compareFolders);
     expect(sorted.map((f) => f.name)).toEqual(['I', 'T', 'B']);
+  });
+
+  it('nhận vai trò theo tên quen dùng khi máy chủ không khai special-use', () => {
+    expect(folderRole('Drafts', undefined)).toBe('drafts');
+    expect(folderRole('INBOX.Sent', undefined)).toBe('sent');
+    expect(folderRole('Sent Items', undefined)).toBe('sent');
+    expect(folderRole('Deleted Items', undefined)).toBe('trash');
+    expect(folderRole('spam', undefined)).toBe('junk');
+    expect(folderRole('Junk E-mail', undefined)).toBe('junk');
+    expect(folderRole('Archive', undefined)).toBe('archive');
+    expect(folderRole('Thư rác', undefined)).toBe('junk');
+    expect(folderRole('Thùng rác', undefined)).toBe('trash');
+    expect(folderRole('Đã gửi', undefined)).toBe('sent');
+    expect(folderRole('Lưu trữ', undefined)).toBe('archive');
+    // Thư mục tự tạo không bị nhầm.
+    expect(folderRole('Khách hàng/Spam lớn', undefined)).toBe('other');
+    expect(folderRole('Archive/2023', undefined)).toBe('other');
+  });
+
+  it('mỗi vai trò chỉ một thư mục chính, ưu tiên special-use; thư mục trùng giữ tên gốc', () => {
+    const roles = assignFolderRoles([{ path: 'INBOX' }, { path: 'Junk' }, { path: 'Spam', specialUse: '\\Junk' }, { path: 'Archive' }, { path: 'Khach' }]);
+    expect(roles.get('Spam')).toBe('junk');
+    expect(roles.get('Junk')).toBe('other');
+    expect(roles.get('Archive')).toBe('archive');
+    expect(roles.get('Khach')).toBe('other');
+    expect(FOLDER_ROLE_LABEL.junk).toBe('Thư rác');
+    expect(FOLDER_ROLE_LABEL.trash).toBe('Thùng rác');
+    expect(FOLDER_ROLE_LABEL.drafts).toBe('Thư nháp');
   });
 
   it('tên tệp an toàn', () => {

@@ -21,6 +21,8 @@ import {
   compareFolders,
   decodeText,
   describeParts,
+  FOLDER_ROLE_LABEL,
+  assignFolderRoles,
   folderRole,
   hasRealAttachment,
   type MimeNode,
@@ -84,17 +86,20 @@ export async function inFolder<T>(client: ImapFlow, folder: string, work: () => 
 
 export async function listFolders(client: ImapFlow): Promise<MailFolder[]> {
   const entries = await client.list({ statusQuery: { messages: true, unseen: true } });
-  const folders = entries
-    .filter((entry) => !entry.flags.has('\\Noselect') && !entry.flags.has('\\NonExistent'))
-    .slice(0, 200)
-    .map((entry): MailFolder => ({
+  const visible = entries.filter((entry) => !entry.flags.has('\\Noselect') && !entry.flags.has('\\NonExistent')).slice(0, 200);
+  const roles = assignFolderRoles(visible);
+  const folders = visible
+    .map((entry): MailFolder => {
+      const role = roles.get(entry.path) ?? 'other';
+      return {
       path: entry.path,
-      name: entry.path.toUpperCase() === 'INBOX' ? 'Hộp thư đến' : entry.name,
-      role: folderRole(entry.path, entry.specialUse),
+      name: FOLDER_ROLE_LABEL[role] ?? entry.name,
+      role,
       total: entry.status?.messages ?? 0,
       unseen: entry.status?.unseen ?? 0,
       delimiter: entry.delimiter,
-    }));
+      };
+    });
   return folders.sort(compareFolders);
 }
 
@@ -106,7 +111,9 @@ export async function findFolder(client: ImapFlow, role: 'sent' | 'drafts' | 'tr
 
 export async function listFoldersLight(client: ImapFlow): Promise<{ path: string; role: ReturnType<typeof folderRole> }[]> {
   const entries = await client.list();
-  return entries.filter((entry) => !entry.flags.has('\\Noselect')).map((entry) => ({ path: entry.path, role: folderRole(entry.path, entry.specialUse) }));
+  const visible = entries.filter((entry) => !entry.flags.has('\\Noselect'));
+  const roles = assignFolderRoles(visible);
+  return visible.map((entry) => ({ path: entry.path, role: roles.get(entry.path) ?? 'other' }));
 }
 
 function mapListItem(folder: string, message: FetchMessageObject): MailListItem {
@@ -154,6 +161,7 @@ export async function listMessages(
       if (!mailbox) return { folder: input.folder, total: 0, page, pageSize, items: [] };
       let items: MailListItem[] = [];
       let total: number;
+      let approximate = false;
       if (filter === 'all' && !q && !since && !before) {
         total = mailbox.exists;
         const last = total - (page - 1) * pageSize;
@@ -180,6 +188,7 @@ export async function listMessages(
         let uids = ((await client.search(criteria, { uid: true })) || []) as number[];
         if (filter === 'attachments') {
           // Máy chủ không tìm được theo tệp đính kèm: lọc sau khi lấy cấu trúc, trên tối đa 500 thư mới nhất.
+          approximate = uids.length > 500;
           uids = uids.sort((a, b) => b - a).slice(0, 500);
           const messages = uids.length ? await client.fetchAll(uids.join(','), { uid: true, bodyStructure: true }, { uid: true }) : [];
           uids = messages.filter((message) => hasRealAttachment(message.bodyStructure as MimeNode | undefined)).map((message) => message.uid);
@@ -194,7 +203,7 @@ export async function listMessages(
       }
       items.sort((a, b) => b.uid - a.uid);
       if (input.preview) items = await withPreviews(client, items);
-      return { folder: input.folder, total, page, pageSize, items };
+      return { folder: input.folder, total, page, pageSize, items, ...(approximate ? { approximate } : {}) };
     },
     true,
   );

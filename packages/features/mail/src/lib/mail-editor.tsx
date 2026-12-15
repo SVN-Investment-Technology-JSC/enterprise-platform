@@ -262,7 +262,10 @@ export function MailEditor({ value, onChange, onFiles, minHeight = 220, autoFocu
     extensions: [StarterKit.configure({ link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }), TiptapImage.configure({ inline: true, allowBase64: true }), TextStyle, Color, FontSize, Highlight.configure({ multicolor: true }), TextAlign.configure({ types: ['paragraph', 'heading'] }), Table.configure({ resizable: false }), TableRow, TableHeader, TableCell],
     content: value,
     immediatelyRender: false,
-    autofocus: autoFocus ? 'start' : false,
+    // Không dùng autofocus của Tiptap: nó cuộn trang tới con trỏ. Tự focus ở onCreate với scrollIntoView tắt (ProseMirror focus không cuộn).
+    onCreate: ({ editor: instance }) => {
+      if (autoFocus) instance.commands.focus('start', { scrollIntoView: false });
+    },
     editorProps: {
       attributes: { class: 'mail-prose outline-none px-3 py-2 text-[14px] leading-6', 'aria-label': label, style: `min-height:${minHeight}px` },
       handlePaste: (_view, event) => {

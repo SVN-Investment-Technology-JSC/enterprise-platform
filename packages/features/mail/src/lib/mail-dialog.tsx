@@ -23,7 +23,7 @@ export function MailDialog({ title, onClose, children, width = 560 }: { title: s
             <X size={16} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4">{children}</div>
       </div>
     </div>,
     document.body,

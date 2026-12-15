@@ -1,10 +1,11 @@
 'use client';
 
-import { isMailAddress, MAIL_MAX_ATTACHMENT_FILES, type MailAccountInfo, type MailContactSuggestion, type MailSignature, type MailTemplate } from '@enterprise-platform/contracts-mail';
+import { isMailAddress, mailFrameDocument, MAIL_MAX_ATTACHMENT_FILES, type MailAccountInfo, type MailContactSuggestion, type MailSignature, type MailTemplate } from '@enterprise-platform/contracts-mail';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { CalendarClock, FileText, Maximize2, Minimize2, Paperclip, PenLine, Send, Trash2, Users, X } from 'lucide-react';
+import { CalendarClock, Check, FileText, Flag, Maximize2, MailCheck, MoreHorizontal, Minimize2, Paperclip, PenLine, Save, Send, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { mailApi, type ComposePayload } from './mail-api';
+import styles from './mail.module.css';
 import { MailEditor } from './mail-editor';
 import { fileSizeProblem, sizeLabel, type ComposeSeed } from './mail-model';
 import { RecipientInput } from './mail-recipients';
@@ -34,7 +35,7 @@ export interface MailComposeProps {
   readonly onDraftSaved?: (accountId: string) => void;
 }
 
-function FooterMenu({ label, icon, disabled, children }: { label: string; icon: ReactNode; disabled?: boolean; children: (close: () => void) => ReactNode }) {
+function FooterMenu({ label, icon, disabled, iconOnly, children }: { label: string; icon: ReactNode; disabled?: boolean; iconOnly?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -47,9 +48,9 @@ function FooterMenu({ label, icon, disabled, children }: { label: string; icon: 
   }, [open]);
   return (
     <div ref={ref} className="relative">
-      <button type="button" title={label} aria-label={label} disabled={disabled} className="flex h-8 cursor-pointer items-center gap-1 rounded px-2 text-[13px] text-slate-700 hover:bg-slate-200 disabled:cursor-default disabled:opacity-40" onClick={() => setOpen((value) => !value)}>
+      <button type="button" title={label} aria-label={label} disabled={disabled} className="flex h-8 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-2 text-[13px] text-slate-700 hover:bg-slate-200 disabled:cursor-default disabled:opacity-40" onClick={() => setOpen((value) => !value)}>
         {icon}
-        <span className="hidden sm:inline">{label}</span>
+        {iconOnly ? null : <span className="hidden whitespace-nowrap xl:inline">{label}</span>}
       </button>
       {open ? <div className="absolute bottom-9 left-0 z-50 max-h-72 w-60 overflow-y-auto rounded-md border border-slate-200 bg-white p-1 shadow-lg">{children(() => setOpen(false))}</div> : null}
     </div>
@@ -76,6 +77,9 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
   const [showBcc, setShowBcc] = useState(false);
   const [subject, setSubject] = useState(seed.subject);
   const [html, setHtml] = useState(seed.html);
+  /** Phần trích dẫn thư gốc khi trả lời: giữ riêng, thu gọn dưới khung soạn và ghép vào cuối khi gửi/lưu nháp. */
+  const [quote, setQuote] = useState(seed.quote ?? '');
+  const [quoteOpen, setQuoteOpen] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [priority, setPriority] = useState<'normal' | 'high' | 'low'>('normal');
   const [receipt, setReceipt] = useState(false);
@@ -101,7 +105,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
       cc,
       bcc,
       subject,
-      html,
+      html: quote ? html + quote : html,
       priority,
       readReceipt: receipt,
       ...(meeting.on && meeting.start && meeting.end ? { meeting: { summary: subject.trim(), start: new Date(meeting.start).toISOString(), end: new Date(meeting.end).toISOString(), location: meeting.location } } : {}),
@@ -109,7 +113,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
       ...(seed.forwardOf ? { forwardOf: seed.forwardOf } : {}),
       ...(draft.current ? { replaceDraft: draft.current } : {}),
     }),
-    [accountId, to, cc, bcc, subject, html, priority, receipt, meeting, seed.replyTo, seed.forwardOf],
+    [accountId, to, cc, bcc, subject, html, quote, priority, receipt, meeting, seed.replyTo, seed.forwardOf],
   );
 
   const hasContent = to.length + cc.length + bcc.length > 0 || subject.trim() !== '' || files.length > 0 || html.replace(/<[^>]*>/g, '').trim() !== '';
@@ -164,7 +168,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
     return true;
   };
 
-  const job = (): ComposeJob => ({ payload: payload(), files, seed: { ...seed, to, cc, subject, html } });
+  const job = (): ComposeJob => ({ payload: payload(), files, seed: { ...seed, to, cc, subject, html, quote } });
 
   const submit = () => {
     if (validate()) onSend(job());
@@ -230,8 +234,12 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
     <div
       role="dialog"
       aria-label={title}
-      className={`fixed z-40 flex flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-2xl ${
-        maximized ? 'inset-3 sm:inset-6' : minimized ? 'bottom-0 right-3 h-9 w-72' : 'bottom-0 right-0 h-[min(640px,100dvh-24px)] w-full sm:right-6 sm:w-[640px]'
+      className={`pointer-events-auto flex flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-2xl ${
+        maximized
+          ? `fixed inset-3 sm:inset-6 ${styles.full}`
+          : minimized
+            ? 'h-9 w-72 shrink-0'
+            : `fixed inset-0 sm:relative sm:inset-auto sm:h-[min(640px,100dvh-24px)] sm:w-[640px] sm:min-w-[320px] sm:max-w-full sm:shrink ${styles.full}`
       }`}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes('Files')) {
@@ -265,7 +273,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
           <div className="shrink-0">
             {accounts.length > 1 ? (
               <div className="flex items-center gap-2 border-b border-slate-100 px-2 py-1">
-                <span className="w-10 shrink-0 text-[12px] text-slate-500">Từ</span>
+                <span className="w-14 shrink-0 whitespace-nowrap text-[12px] text-slate-500">Từ</span>
                 <SearchableSelect
                   options={accountOptions}
                   value={accountId}
@@ -332,7 +340,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
               />
             ) : null}
             <div className="flex items-center gap-2 border-b border-slate-100 px-2 py-1">
-              <span className="w-10 shrink-0 text-[12px] text-slate-500">Chủ đề</span>
+              <span className="w-14 shrink-0 whitespace-nowrap text-[12px] text-slate-500">Chủ đề</span>
               <input
                 value={subject}
                 aria-label="Chủ đề"
@@ -362,6 +370,19 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
                 touch();
               }}
             />
+            {quote ? (
+              <div className="mt-1 shrink-0">
+                <div className="flex items-center gap-1">
+                  <button type="button" title={quoteOpen ? 'Ẩn thư gốc' : 'Hiện thư gốc (phần trích dẫn)'} aria-label={quoteOpen ? 'Ẩn thư gốc' : 'Hiện thư gốc'} aria-expanded={quoteOpen} className="grid h-5 w-8 cursor-pointer place-items-center rounded bg-slate-200 text-slate-600 hover:bg-slate-300" onClick={() => setQuoteOpen((value) => !value)}>
+                    <MoreHorizontal size={14} />
+                  </button>
+                  <button type="button" title="Bỏ phần trích dẫn thư gốc" aria-label="Bỏ trích dẫn" className="grid h-5 w-5 cursor-pointer place-items-center rounded text-slate-500 hover:bg-slate-200" onClick={() => { setQuote(''); touch(); }}>
+                    <X size={12} />
+                  </button>
+                </div>
+                {quoteOpen ? <iframe title="Thư gốc" sandbox="" referrerPolicy="no-referrer" srcDoc={mailFrameDocument(quote, false)} className="mt-1 h-36 w-full rounded border border-slate-200 bg-white" /> : null}
+              </div>
+            ) : null}
             {files.length ? (
               <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Tệp đính kèm">
                 {files.map((file, index) => (
@@ -377,7 +398,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
               </ul>
             ) : null}
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-slate-200 bg-slate-50 px-2 py-1.5">
             <button
               type="button"
               onClick={submit}
@@ -450,27 +471,26 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
             </FooterMenu>
             <button type="button" aria-pressed={meeting.on} title="Mời họp (đính lời mời lịch)" className={`flex h-8 cursor-pointer items-center gap-1 rounded px-2 text-[13px] ${meeting.on ? 'bg-blue-100 text-blue-800' : 'text-slate-700 hover:bg-slate-200'}`} onClick={() => setMeeting((current) => ({ ...current, on: !current.on }))}>
               <Users size={15} />
-              <span className="hidden sm:inline">Họp</span>
+              <span className="hidden whitespace-nowrap xl:inline">Họp</span>
             </button>
-            <div className="w-40">
-              <SearchableSelect
-                options={PRIORITIES}
-                value={priority}
-                searchInDropdown
-                hideDropdownSearch
-                height={30}
-                onChange={(value) => {
-                  setPriority(value as typeof priority);
-                  touch();
-                }}
-              />
-            </div>
-            <label className="flex cursor-pointer items-center gap-1 text-[12px] text-slate-600" title="Người nhận được hỏi có gửi xác nhận đã đọc hay không">
-              <input type="checkbox" checked={receipt} onChange={(event) => setReceipt(event.target.checked)} /> Yêu cầu xác nhận đã đọc
-            </label>
-            <span className="flex-1" />
-            <button type="button" className="h-8 cursor-pointer rounded px-2 text-[13px] text-slate-700 hover:bg-slate-200" onClick={() => void saveDraft(false)}>
-              Lưu nháp
+            <FooterMenu label="Mức ưu tiên" icon={<Flag size={15} className={priority === 'high' ? 'text-red-600' : priority === 'low' ? 'text-blue-600' : ''} />} iconOnly>
+              {(close) => (
+                <div>
+                  {PRIORITIES.map((option) => (
+                    <button key={option.value} type="button" className={`${menuItem} flex items-center justify-between`} onClick={() => { setPriority(option.value as typeof priority); touch(); close(); }}>
+                      {option.label}
+                      {priority === option.value ? <Check size={13} /> : null}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </FooterMenu>
+            <button type="button" aria-pressed={receipt} title="Yêu cầu xác nhận đã đọc (người nhận được hỏi có gửi xác nhận hay không)" aria-label="Yêu cầu xác nhận đã đọc" className={`grid h-8 w-8 cursor-pointer place-items-center rounded ${receipt ? 'bg-blue-100 text-blue-800' : 'text-slate-700 hover:bg-slate-200'}`} onClick={() => setReceipt((value) => !value)}>
+              <MailCheck size={16} />
+            </button>
+            <span className="min-w-0 flex-1" />
+            <button type="button" title="Lưu nháp" aria-label="Lưu nháp" className="grid h-8 w-8 cursor-pointer place-items-center rounded text-slate-700 hover:bg-slate-200" onClick={() => void saveDraft(false)}>
+              <Save size={16} />
             </button>
             <button type="button" aria-label="Bỏ thư" title="Bỏ thư" className="grid h-8 w-8 cursor-pointer place-items-center rounded text-slate-600 hover:bg-slate-200" onClick={discard}>
               <Trash2 size={16} />

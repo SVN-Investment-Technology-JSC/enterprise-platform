@@ -77,8 +77,9 @@ describe('trả lời và chuyển tiếp', () => {
     expect(seed.to).toEqual(['binh@kh.vn']);
     expect(seed.cc).toEqual([]);
     expect(seed.subject).toBe('Re: Báo giá');
-    expect(seed.html).toContain('<blockquote><p>Xin chào</p></blockquote>');
+    expect(seed.quote).toContain('<blockquote><p>Xin chào</p></blockquote>');
     expect(seed.html).toContain('Chữ ký');
+    expect(seed.html).not.toContain('blockquote');
     expect(seed.replyTo).toEqual({ folder: 'INBOX', uid: 7 });
   });
 
@@ -103,8 +104,8 @@ describe('trả lời và chuyển tiếp', () => {
 
   it('thoát HTML trong tên người gửi khi trích dẫn', () => {
     const seed = replySeed(message({ from: { name: '<b>x</b>', address: 'a@x.vn' } }), 'toi@congty.vn', false);
-    expect(seed.html).not.toContain('<b>x</b>');
-    expect(seed.html).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(seed.quote).not.toContain('<b>x</b>');
+    expect(seed.quote).toContain('&lt;b&gt;x&lt;/b&gt;');
   });
 });
 

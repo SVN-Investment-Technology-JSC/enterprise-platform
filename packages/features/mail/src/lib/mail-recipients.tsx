@@ -65,7 +65,7 @@ export function RecipientInput({ label, value, onChange, suggestions = [], looku
 
   return (
     <div className="relative flex items-start gap-2 border-b border-slate-100 px-2 py-1">
-      <span className="w-10 shrink-0 pt-1.5 text-[12px] text-slate-500">{label}</span>
+      <span className="w-14 shrink-0 whitespace-nowrap pt-1.5 text-[12px] text-slate-500">{label}</span>
       <div className="flex min-h-8 flex-1 flex-wrap items-center gap-1">
         {value.map((item) => (
           <span
@@ -93,10 +93,10 @@ export function RecipientInput({ label, value, onChange, suggestions = [], looku
               commit(pasted);
             }
           }}
-          className="h-7 min-w-32 flex-1 bg-transparent text-[13px] outline-none"
+          className="h-7 min-w-16 flex-1 bg-transparent text-[13px] outline-none"
         />
         {open && options.length ? (
-          <ul role="listbox" aria-label={`Gợi ý ${label}`} className="absolute left-12 top-full z-40 max-h-60 w-80 max-w-[90vw] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg">
+          <ul role="listbox" aria-label={`Gợi ý ${label}`} className="absolute left-16 top-full z-40 max-h-60 w-80 max-w-[90vw] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg">
             {options.map((item) => (
               <li key={`${item.source}:${item.address}`}>
                 <button

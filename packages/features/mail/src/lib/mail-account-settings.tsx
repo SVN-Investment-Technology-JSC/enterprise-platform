@@ -7,7 +7,8 @@ import { useEffect, useState } from 'react';
 import { mailApi } from './mail-api';
 import { MailConnect } from './mail-connect';
 import { Field, MailDialog, buttonClass, inputClass, primaryClass } from './mail-dialog';
-import type { MailPrefs, ReadingPane } from './mail-prefs';
+import { MAX_QUICK, QUICK_IDS, type MailPrefs, type ReadingPane } from './mail-prefs';
+import { QuickStepsPanel } from './mail-quick-steps';
 import { GroupsPanel, RulesPanel, ScheduledPanel, SignaturesPanel, TemplatesPanel, VacationPanel } from './mail-settings-panels';
 
 const PANES = [
@@ -112,10 +113,11 @@ function AccountEditor({ account, status, onChanged }: { account: MailAccountInf
   );
 }
 
-type Tab = 'ui' | 'account' | 'signatures' | 'templates' | 'rules' | 'vacation' | 'groups' | 'scheduled';
+type Tab = 'ui' | 'quick' | 'account' | 'signatures' | 'templates' | 'rules' | 'vacation' | 'groups' | 'scheduled';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'ui', label: 'Giao diện' },
+  { id: 'quick', label: 'Bước nhanh' },
   { id: 'account', label: 'Hộp thư' },
   { id: 'signatures', label: 'Chữ ký' },
   { id: 'templates', label: 'Mẫu thư' },
@@ -149,10 +151,10 @@ export function MailAccountSettingsDialog({
   const account = status.accounts.find((item) => item.id === selected) ?? status.accounts[0];
   const options = status.accounts.map((item) => ({ value: item.id, label: item.email }));
   const canAdd = status.accounts.length < status.limits.maxAccounts;
-  const perAccount = tab === 'account' || tab === 'signatures' || tab === 'rules' || tab === 'vacation';
+  const perAccount = tab === 'quick' || tab === 'account' || tab === 'signatures' || tab === 'rules' || tab === 'vacation';
 
   useEffect(() => {
-    if (tab !== 'rules' || !account) return;
+    if ((tab !== 'rules' && tab !== 'quick') || !account) return;
     void mailApi.folders(account.id).then(setFolders).catch(() => setFolders([]));
   }, [tab, account]);
 
@@ -191,8 +193,26 @@ export function MailAccountSettingsDialog({
                 <input type="checkbox" checked={prefs[key]} onChange={(event) => onPrefs({ ...prefs, [key]: event.target.checked })} /> {label}
               </label>
             ))}
+            <fieldset className="space-y-1 pt-1">
+              <legend className="text-[12px] font-medium text-slate-600">Hành động nhanh khi rê chuột trên dòng thư (tối đa {MAX_QUICK})</legend>
+              {QUICK_IDS.map((item) => {
+                const on = prefs.quick.includes(item.id);
+                return (
+                  <label key={item.id} className="flex cursor-pointer items-center gap-2 text-[13px]">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      disabled={!on && prefs.quick.length >= MAX_QUICK}
+                      onChange={(event) => onPrefs({ ...prefs, quick: event.target.checked ? [...prefs.quick, item.id] : prefs.quick.filter((id) => id !== item.id) })}
+                    />{' '}
+                    {item.label}
+                  </label>
+                );
+              })}
+            </fieldset>
           </section>
         ) : null}
+        {tab === 'quick' ? <QuickStepsPanel prefs={prefs} onPrefs={onPrefs} folders={folders} /> : null}
         {tab === 'account' ? (
           <section className="space-y-3">
             <div className="flex justify-end">

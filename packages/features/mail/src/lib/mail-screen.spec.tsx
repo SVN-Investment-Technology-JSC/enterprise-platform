@@ -283,3 +283,114 @@ describe('MailScreen', () => {
     });
   });
 });
+
+describe('MailScreen: phân trang, menu chuột phải, thao tác nhanh, trả lời không làm trôi trang', () => {
+  it('thanh phân trang: tổng từ máy chủ, Sau/Trước gọi đúng trang, đổi số thư mỗi trang', async () => {
+    mockApi.list.mockImplementation(async (input: { account: string; page?: number; pageSize?: number }) => ({ accountId: input.account, folder: 'INBOX', total: 1234, page: input.page ?? 1, pageSize: input.pageSize ?? 50, items: [item(1), item(2)] }));
+    render(<MailScreen />);
+    await screen.findByText('Chủ đề 1');
+    const pager = within(await screen.findByRole('navigation', { name: 'Phân trang' }));
+    expect(pager.getByText(/1–50 \/ 1\.234/)).toBeTruthy();
+    expect(mockApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 50 }));
+    fireEvent.click(pager.getByRole('button', { name: 'Trang sau' }));
+    await waitFor(() => expect(mockApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 2, pageSize: 50 })));
+    expect(await pager.findByText(/51–100 \/ 1\.234/)).toBeTruthy();
+    fireEvent.click(pager.getByRole('button', { name: '100' }));
+    await waitFor(() => expect(mockApi.list).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 100 })));
+    mockApi.list.mockImplementation(async (input: { account: string }) => ({ accountId: input.account, folder: 'INBOX', total: 2, page: 1, pageSize: 30, items: [item(1), item(2)] }));
+  });
+
+  it('chuột phải trên một thư: đủ mục theo ngữ cảnh; chọn nhiều thì ẩn mục chỉ dành cho một thư và áp cho cả hai', async () => {
+    render(<MailScreen />);
+    const row = (await screen.findByText('Chủ đề 1')).closest('[role="option"]') as HTMLElement;
+    fireEvent.contextMenu(row);
+    let menu = within(await screen.findByRole('menu', { name: 'Thư' }));
+    for (const label of ['Trả lời', 'Trả lời tất cả', 'Chuyển tiếp', 'Đánh dấu chưa đọc', 'Gắn cờ', 'Danh mục', 'Di chuyển', 'Lưu trữ', 'Xoá', 'Báo thư rác', 'Chặn người gửi', 'Tạo luật từ thư này', 'In', 'Tải .eml', 'Mở trong cửa sổ mới']) {
+      expect(menu.getByText(label)).toBeTruthy();
+    }
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Thư' })).toBeNull());
+
+    fireEvent.click((screen.getByText('Chủ đề 2').closest('[role="option"]') as HTMLElement), { ctrlKey: true });
+    fireEvent.contextMenu(row);
+    menu = within(await screen.findByRole('menu', { name: 'Thư' }));
+    expect(menu.queryByText('Trả lời')).toBeNull();
+    expect(menu.queryByText('In')).toBeNull();
+    fireEvent.click(menu.getByText('Xoá'));
+    await waitFor(() => expect(mockApi.move).toHaveBeenCalledWith('a1', 'INBOX', expect.arrayContaining([1, 2]), undefined));
+  });
+
+  it('menu chuột phải có submenu Danh mục và Di chuyển; chuột phải thư mục tự tạo có Đổi tên, Thùng rác có Làm trống', async () => {
+    mockApi.category = jest.fn(async () => undefined);
+    render(<MailScreen />);
+    const row = (await screen.findByText('Chủ đề 1')).closest('[role="option"]') as HTMLElement;
+    fireEvent.contextMenu(row);
+    const menu = within(await screen.findByRole('menu', { name: 'Thư' }));
+    fireEvent.click(menu.getByText('Di chuyển'));
+    expect(await menu.findByText('Khách')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    const nav = await screen.findByRole('navigation', { name: 'Thư mục' });
+    fireEvent.contextMenu(within(nav).getByText('Khách'));
+    const folderMenu = within(await screen.findByRole('menu', { name: 'Thư mục' }));
+    for (const label of ['Đánh dấu tất cả đã đọc', 'Thư mục mới', 'Đổi tên', 'Xoá thư mục', 'Thuộc tính']) expect(folderMenu.getByText(label)).toBeTruthy();
+    expect(folderMenu.queryByText(/Làm trống/)).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.contextMenu(within(nav).getByText('Trash'));
+    const trashMenu = within(await screen.findByRole('menu', { name: 'Thư mục' }));
+    expect(trashMenu.getByText('Làm trống Thùng rác')).toBeTruthy();
+    expect(trashMenu.queryByText('Đổi tên')).toBeNull();
+  });
+
+  it('thao tác nhanh trên dòng thư: nút Xoá và Gắn cờ gọi đúng API chỉ với thư đó', async () => {
+    render(<MailScreen />);
+    const row = (await screen.findByText('Chủ đề 1')).closest('[role="option"]') as HTMLElement;
+    const quick = within(within(row).getByRole('toolbar', { name: 'Thao tác nhanh' }));
+    fireEvent.click(quick.getByRole('button', { name: 'Gắn cờ' }));
+    await waitFor(() => expect(mockApi.flag).toHaveBeenCalledWith('a1', 'INBOX', [1], 'flag'));
+    fireEvent.click(quick.getByRole('button', { name: 'Xoá' }));
+    await waitFor(() => expect(mockApi.move).toHaveBeenCalledWith('a1', 'INBOX', [1], undefined));
+  });
+
+  it('phím tắt: ? mở bảng phím tắt, Ctrl+A chọn cả trang, Q đánh dấu đã đọc', async () => {
+    render(<MailScreen />);
+    await screen.findByText('Chủ đề 1');
+    fireEvent.keyDown(document.body, { key: '?' });
+    expect(await screen.findByRole('dialog', { name: 'Phím tắt' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
+    fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true });
+    expect(await screen.findByText('Đã chọn 2')).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'q' });
+    await waitFor(() => expect(mockApi.flag).toHaveBeenCalledWith('a1', 'INBOX', expect.arrayContaining([1, 2]), 'seen'));
+  });
+
+  it('chọn thư rồi bấm Trả lời: trang ngoài không cuộn/không bị đẩy, vùng cuộn ngoài bị khoá, cửa sổ soạn nằm trong dock, trích dẫn thu gọn và vẫn được gửi kèm', async () => {
+    const holder = document.createElement('div');
+    holder.style.overflowY = 'auto';
+    document.body.appendChild(holder);
+    render(<MailScreen />, { container: holder.appendChild(document.createElement('div')) });
+    const scrollIntoView = jest.fn();
+    window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    fireEvent.click(await screen.findByText('Chủ đề 2'));
+    await screen.findByTitle('Nội dung thư');
+    // Khung Mail khoá vùng cuộn ngoài suốt thời gian mở.
+    expect(holder.style.overflowY).toBe('hidden');
+    holder.scrollTop = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Trả lời' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Re: Chủ đề 2' });
+    expect(screen.getByTestId('mail-compose-dock').contains(dialog)).toBe(true);
+    expect(holder.scrollTop).toBe(0);
+    expect(document.scrollingElement?.scrollTop ?? 0).toBe(0);
+    // Trích dẫn gốc thu gọn: chỉ hiện nút "…", chưa có khung thư gốc.
+    expect(within(dialog).queryByTitle('Thư gốc')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hiện thư gốc' }));
+    expect(within(dialog).getByTitle('Thư gốc').getAttribute('srcdoc')).toContain('Nội dung');
+    // Lưu nháp ghép phần trích dẫn vào cuối thư.
+    mockApi.saveDraft.mockResolvedValue({ accountId: 'a1', uid: 9, folder: 'Drafts' });
+    fireEvent.change(within(dialog).getByLabelText('Chủ đề'), { target: { value: 'Re: Chủ đề 2 (sửa)' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu nháp' }));
+    await waitFor(() => expect(mockApi.saveDraft).toHaveBeenCalled());
+    expect(mockApi.saveDraft.mock.calls[0]![0].html).toContain('<blockquote>');
+    document.body.removeChild(holder);
+  });
+});
