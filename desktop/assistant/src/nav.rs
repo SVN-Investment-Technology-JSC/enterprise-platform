@@ -13,8 +13,8 @@
 use crate::panel::{Tab, ALL_TABS};
 use crate::settings::tab_key;
 
-/// Số mã tối đa chấp nhận mỗi danh sách từ trang nội bộ (rác dài hơn bị bỏ cả lệnh).
-pub const MAX_KEYS: usize = 16;
+/// Số mã tối đa chấp nhận mỗi danh sách từ trang nội bộ (rác dài hơn bị bỏ cả lệnh). Phải LỚN HƠN số khu (`ALL_TABS`, hiện 17): vượt là lệnh lưu menu bị từ chối cả cụm.
+pub const MAX_KEYS: usize = 24;
 
 /// Thứ tự đầy đủ của mọi khu và tập khu bị ẩn, đã làm sạch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,8 +94,8 @@ mod tests {
         assert!(nav.hidden.is_empty());
         assert_eq!(
             nav.order_keys(),
-            keys(&["notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "documents", "correspondence", "crm", "finance", "inventory", "maintenance", "social", "assistant"]),
-            "Thông báo, Chat nội bộ, Trao đổi công việc, Dự án, Quy trình, Lịch, Họp, Nhân sự, Tài liệu, Văn thư, Kinh doanh, Tài chính, Kho, Bảo trì, Mạng nội bộ, Trợ lý AI (luôn cuối)"
+            keys(&["notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "documents", "correspondence", "crm", "finance", "inventory", "maintenance", "reports", "social", "assistant"]),
+            "Thông báo, Chat nội bộ, Trao đổi công việc, Dự án, Quy trình, Lịch, Họp, Nhân sự, Tài liệu, Văn thư, Kinh doanh, Tài chính, Kho, Bảo trì, Báo cáo, Mạng nội bộ, Trợ lý AI (luôn cuối)"
         );
     }
 
@@ -104,7 +104,7 @@ mod tests {
         let nav = resolve(&keys(&["documents", "internal", "bogus", "documents", "notification", "work", "calendar", "meetings", "requests", "assistant"]), &[]);
         assert_eq!(
             nav.order_keys(),
-            keys(&["documents", "correspondence", "crm", "finance", "inventory", "maintenance", "social", "internal", "notification", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"]),
+            keys(&["documents", "correspondence", "crm", "finance", "inventory", "maintenance", "reports", "social", "internal", "notification", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"]),
             "khu mới (Dự án, Quy trình, Văn thư, Tài chính, Mạng nội bộ) chèn đúng chỗ mặc định; Trợ lý AI cuối"
         );
         // Trợ lý AI đứng đầu trong bản lưu vẫn bị đẩy xuống cuối.
@@ -119,17 +119,17 @@ mod tests {
         let nav = resolve(&keys(&["documents", "notification", "internal", "work", "meetings", "assistant"]), &[]);
         assert_eq!(
             nav.order_keys(),
-            keys(&["documents", "correspondence", "crm", "finance", "inventory", "maintenance", "social", "notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"])
+            keys(&["documents", "correspondence", "crm", "finance", "inventory", "maintenance", "reports", "social", "notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "assistant"])
         );
         // Khu mặc định đứng trước không còn trong danh sách đã lưu thì lùi tiếp về trước; không có gì phía trước thì vào ngay trước khu đứng sau.
         let nav = resolve(&keys(&["assistant"]), &[]);
         assert_eq!(nav.order[0], Tab::Notification);
         assert_eq!(*nav.order.last().unwrap(), Tab::Assistant);
-        assert_eq!(nav.order.len(), 16);
+        assert_eq!(nav.order.len(), ALL_TABS.len());
         let nav = resolve(&keys(&["documents", "internal"]), &[]);
         let at = |tab: Tab| nav.order.iter().position(|t| *t == tab).unwrap();
         assert_eq!(nav.order[0], Tab::Documents, "khu thiếu không đẩy khu người dùng đã đặt lên đầu xuống");
-        assert!(nav.order.len() == 16 && at(Tab::Notification) < at(Tab::Internal) && at(Tab::Internal) < at(Tab::Work));
+        assert!(nav.order.len() == ALL_TABS.len() && at(Tab::Notification) < at(Tab::Internal) && at(Tab::Internal) < at(Tab::Work));
     }
 
     #[test]
