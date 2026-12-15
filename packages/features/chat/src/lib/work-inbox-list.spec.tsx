@@ -217,7 +217,7 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect((screen.getByText('DA-1 · Kho vận').closest('button') as HTMLElement).className).not.toContain('itemUnread');
     fireEvent.click(head);
     expect(screen.getByText('CV045 · Thanh toán')).toBeTruthy();
-    // Bấm dòng dự án bung luôn; mũi tên bên phải chỉ để thu lại / bung.
+    // Bấm dòng dự án bung luôn; mũi tên bên phải cũng thu lại / bung.
     const group = document.querySelector('[data-project-id="pa"]') as HTMLElement;
     fireEvent.click(within(group).getByRole('button', { name: 'Thu gọn dự án' }));
     expect(screen.queryByText('CV045 · Thanh toán')).toBeNull();
@@ -229,7 +229,7 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect(await screen.findByText('CV300 · Kho')).toBeTruthy();
   });
 
-  it('bấm dòng dự án bung và mở luôn "Trao đổi chung" của dự án', async () => {
+  it('bấm dòng dự án bung và mở luôn "Trao đổi chung", bấm nữa thì thu lại', async () => {
     mockItems = [
       make({ channelId: 'cp', kind: 'project', workItemId: 'pa', projectId: 'pa', workItemCode: '', workItemTitle: 'Trao đổi chung', projectName: 'Tư vấn PPA' }),
       make({ channelId: 'c1', workItemId: 'w1', projectId: 'pa', workItemCode: 'CV045', workItemTitle: 'Thanh toán' }),
@@ -240,9 +240,13 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     fireEvent.click(screen.getByText('DA-1 · Tư vấn PPA'));
     expect(mockSetActive).toHaveBeenCalledWith('pa');
     expect(screen.getByText('CV045 · Thanh toán')).toBeTruthy();
-    // Bấm lần nữa không thu lại (chỉ mũi tên thu lại).
+    // Bấm lần nữa thì thu lại; bấm tiếp thì bung và mở lại "Trao đổi chung".
+    fireEvent.click(screen.getByText('DA-1 · Tư vấn PPA'));
+    expect(screen.queryByText('CV045 · Thanh toán')).toBeNull();
+    mockSetActive.mockClear();
     fireEvent.click(screen.getByText('DA-1 · Tư vấn PPA'));
     expect(screen.getByText('CV045 · Thanh toán')).toBeTruthy();
+    expect(mockSetActive).toHaveBeenCalledWith('pa');
   });
 
   it('chuột phải TÁCH THEO CẤP: dòng dự án chỉ có menu dự án, dòng công việc chỉ có menu công việc; ↗ cùng cơ chế', async () => {

@@ -304,8 +304,13 @@ export function WorkInboxList() {
                 label={`${group.projectCode} ${group.projectName}`}
                 active={false}
                 className={[styles.item, styles.workGroupHead, groupUnread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
-                // Bấm dòng dự án: bung danh sách công việc con và mở luôn "Trao đổi chung"; thu lại bằng mũi tên bên phải.
+                // Bấm dòng dự án: đang thu thì bung danh sách công việc con và mở luôn "Trao đổi chung"; bấm lần nữa thì thu lại.
+                // Đang tìm kiếm thì danh sách luôn bung, bấm chỉ mở "Trao đổi chung".
                 onOpen={() => {
+                  if (open && !searching) {
+                    toggle(group.projectId);
+                    return;
+                  }
                   setExpanded((current) => (current.has(group.projectId) ? current : new Set(current).add(group.projectId)));
                   if (group.general) setActiveWorkId(group.general.workItemId);
                 }}
