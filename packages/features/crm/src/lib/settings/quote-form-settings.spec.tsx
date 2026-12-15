@@ -101,6 +101,14 @@ describe('QuoteFormSettings: bố cục mẫu', () => {
     mockTemplates.mockResolvedValue(rows);
   });
 
+  it('không còn tab "Trường tuỳ biến" (trường thêm ngay trong báo giá), các tab khác còn nguyên', async () => {
+    mockCapabilities = { ...CRM_NO_CAPABILITIES, canManage: true };
+    await renderTemplates();
+    const tabs = screen.getByRole('tablist', { name: 'Phần cấu hình báo giá' });
+    expect(within(tabs).queryByRole('tab', { name: /Trường tuỳ biến/ })).toBeNull();
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Mẫu báo giá', 'Loại báo giá', 'Mã báo giá', 'Cột khi thêm dòng']);
+  });
+
   it('TC-DS-01, TC-DS-17: cột "Bố cục" ghi "Đã thiết kế" hoặc "Mặc định"', async () => {
     mockCapabilities = { ...CRM_NO_CAPABILITIES, canManage: true };
     const section = await renderTemplates();

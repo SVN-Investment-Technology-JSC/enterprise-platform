@@ -715,15 +715,11 @@ import type {
   MyQuoteSavedFields,
   QuoteFollower,
   QuoteLink,
-  SaveCustomFieldRequest,
   SaveMyQuoteSavedFieldsRequest,
 } from '@enterprise-platform/contracts-crm';
 
 export const listQuoteCustomFields = () =>
   request<CustomFieldDefinition[]>(`/custom-fields${toQuery({ entityType: 'quote' })}`, { cache: 'no-store' });
-export const createCustomField = (body: SaveCustomFieldRequest) => send<CustomFieldDefinition>('POST', '/custom-fields', { entityType: 'quote', ...body });
-export const updateCustomField = (id: string, body: SaveCustomFieldRequest) =>
-  send<CustomFieldDefinition>('PUT', `/custom-fields/${encodeURIComponent(id)}`, { entityType: 'quote', ...body });
 export const listQuoteExtraFieldLabels = () => request<string[]>('/quotes/extra-field-labels', { cache: 'no-store' });
 export const getMyQuoteSavedFields = () => request<MyQuoteSavedFields>('/quote-saved-fields/me', { cache: 'no-store' });
 export const saveMyQuoteSavedFields = (body: SaveMyQuoteSavedFieldsRequest) => send<MyQuoteSavedFields>('PUT', '/quote-saved-fields/me', body);
