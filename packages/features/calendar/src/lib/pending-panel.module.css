@@ -374,6 +374,8 @@
 
 .agendaWait {
   color: var(--ept-warning-700, #b45309);
+  font-size: var(--fs-caption, 12px);
+  line-height: 1.3;
 }
 
 @container daylist (max-width: 719px) {

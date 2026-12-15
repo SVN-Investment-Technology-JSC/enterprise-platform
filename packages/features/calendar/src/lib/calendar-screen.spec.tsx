@@ -645,11 +645,13 @@ describe('Cột Chờ duyệt', () => {
     const dialog = await screen.findByRole('dialog', { name: /11\/12\/2026/ });
     const section = within(dialog).getByRole('region', { name: 'Đơn chờ duyệt trong ngày' });
     expect(within(section).getByText('Chờ duyệt (1)')).toBeTruthy();
-    expect(within(section).getByText(/Nghỉ phép - Nguyễn Văn An/)).toBeTruthy();
-    expect(within(section).getByText('10/12 - 11/12 (2 ngày)')).toBeTruthy();
-    expect(within(section).getByText(/Chờ Hồ Thọ/)).toBeTruthy();
+    expect(within(section).getByText('Nguyễn Văn An')).toBeTruthy();
+    expect(within(section).getByText('Phép năm')).toBeTruthy();
+    expect(within(section).getByText('10/12 - 11/12')).toBeTruthy();
+    expect(within(section).getByText('(2 ngày)')).toBeTruthy();
+    expect(within(section).getByText('Chờ Hồ Thọ')).toBeTruthy();
     expect(within(dialog).queryByText(/Đã duyệt/)).toBeNull();
-    fireEvent.click(within(section).getByText('Phép năm'));
+    fireEvent.click(within(section).getByText('Nguyễn Văn An'));
     expect(navigate).toHaveBeenCalledWith('/modules/hrm/approvals?type=leave&request=p1');
     expect(fake.pending.mock.calls.length).toBe(calls);
   });
