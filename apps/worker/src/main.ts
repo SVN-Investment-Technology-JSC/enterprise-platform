@@ -393,11 +393,13 @@ void chatPushConsumer
         await new IdempotentInbox(pool, CHAT_PUSH_QUEUE).process(event, async () => {
           if (event.type === WORKSPACE_CHAT_MESSAGE_DELETED) {
             await chatPush.handleWorkspaceDeleted(pool, event.payload);
+            await fcmPush.handleWorkspaceDeleted(pool, event.payload);
             return;
           }
           if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
             await chatPush.handleWorkspace(pool, event.type, event.payload);
+            await fcmPush.handleWorkspaceChat(pool, event.type, event.payload);
             return;
           }
           if (event.type === CORE_CHAT_CONVERSATION_READ_EVENT) {

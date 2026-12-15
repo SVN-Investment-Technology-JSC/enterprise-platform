@@ -109,7 +109,7 @@ function pushTopic(conversationId: string): string {
 }
 
 /** Tên hiển thị của người gửi (bảng người dùng của core); không tra được thì "Đồng nghiệp". */
-async function userDisplayName(db: ChatDb, userId: string): Promise<string> {
+export async function userDisplayName(db: ChatDb, userId: string): Promise<string> {
   try {
     const result = await db.query<{ full_name: string | null }>(`SELECT full_name FROM core_schema.users WHERE id = $1::uuid`, [userId]);
     return result.rows[0]?.full_name?.trim() || 'Đồng nghiệp';
