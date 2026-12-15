@@ -253,3 +253,17 @@ describe('quyền HRM mở rộng: quá trình công tác, lương, chính sách
     expect(has(['hrm.salary.manage'], 'hrm.salary.export')).toBe(false);
   });
 });
+
+describe('Báo cáo (ứng dụng lõi) trong ma trận phân quyền', () => {
+  it('mọi quyền report.* nằm ở nhóm "Báo cáo" (nguồn dữ liệu là nhóm con) để quản trị tích gán cho vai trò hoặc người', () => {
+    const reportActions = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('report.'));
+    expect(reportActions.length).toBeGreaterThanOrEqual(11);
+    for (const action of reportActions) expect(action.group === 'Báo cáo' || action.group.startsWith('Báo cáo · ')).toBe(true);
+  });
+
+  it('có gói chọn nhanh cho nhóm Báo cáo, đều gồm report.access (trực tiếp hoặc do report.manage bao hàm)', () => {
+    const presets = TENANT_MODULE_PRESETS.filter((p) => p.moduleName === 'Báo cáo');
+    expect(presets.map((p) => p.id)).toEqual(['report-viewer', 'report-author', 'report-manager']);
+    for (const preset of presets) expect(expandTenantActions(preset.actionKeys)).toContain('report.access');
+  });
+});

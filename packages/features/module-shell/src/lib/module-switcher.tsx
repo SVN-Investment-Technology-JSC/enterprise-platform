@@ -1,8 +1,9 @@
 'use client';
 
 import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
-import { useEffect, useRef, useState } from 'react';
-import { withCoreApps } from './core-apps';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { expandTenantActions, isTenantAdmin } from '@enterprise-platform/contracts-identity';
+import { CORE_APPS, isCoreApp, withCoreApps } from './core-apps';
 import { isLauncherOnlyModule } from './launcher-only-modules';
 import { ModuleLauncherPanel, type LauncherModule } from './module-launcher';
 import { ModuleGridFallback } from './shell-icons';
@@ -12,7 +13,7 @@ import styles from './module-shell-light.module.scss';
  * Danh mục phân hệ dùng chung cho mọi nút chuyển trên trang và nhớ trong phiên (sessionStorage): mở menu là có ngay danh
  * sách cũ, đồng thời tải lại ngầm nếu bản nhớ đã quá `CATALOG_FRESH_MS`. Danh mục ít khi đổi (bật/tắt phân hệ).
  * Giữ cả phân hệ chưa kích hoạt (menu hiện mờ), chỉ bỏ phân hệ chỉ mở từ nút riêng (trợ lý, chat). Ứng dụng lõi
- * (Lịch biểu) được nối vào cuối; ô chuyển không biết quyền của người dùng nên cứ hiện, trang tự báo thiếu quyền.
+ * (Lịch biểu, Báo cáo) được nối vào cuối rồi lọc theo quyền của người dùng khi hiện.
  */
 const CATALOG_KEY = 'module-switcher.catalog.v2';
 const CATALOG_FRESH_MS = 5 * 60_000;
@@ -49,6 +50,32 @@ function loadCatalog(): Promise<readonly LauncherModule[]> {
   return catalogRequest;
 }
 
+/**
+ * Ứng dụng lõi chỉ hiện cho người có quyền xem (cùng luật với thanh bên của Trang chủ: quản trị tenant luôn thấy, còn lại
+ * cần `requiredAction`). Quyền lấy từ `/me`, tải một lần mỗi trang; chưa có hoặc lỗi thì ẩn ứng dụng lõi (trang vẫn tự
+ * chặn ở server nên ẩn nhầm chỉ làm mất lối tắt, không mở quyền).
+ */
+type CoreAppAccess = (requiredAction: string) => boolean;
+const NO_ACCESS: CoreAppAccess = () => false;
+let accessRequest: Promise<CoreAppAccess> | undefined;
+
+function loadCoreAppAccess(): Promise<CoreAppAccess> {
+  accessRequest ??= authFetch('/api/auth/v1/me', { cache: 'no-store' })
+    .then(async (response) => {
+      if (!response.ok) throw new Error(String(response.status));
+      const me = (await response.json()) as { kind?: string; roles?: readonly string[]; permissions?: readonly string[] };
+      if (me.kind === 'platform-admin') return NO_ACCESS;
+      const permissions = me.permissions ?? [];
+      const manage = isTenantAdmin(me.roles) || permissions.includes('tenant.manage');
+      const held = expandTenantActions(permissions);
+      return (requiredAction: string) => manage || held.includes(requiredAction);
+    })
+    .finally(() => {
+      accessRequest = undefined;
+    });
+  return accessRequest;
+}
+
 /** Đang gõ trong ô nhập (hoặc vùng soạn thảo) thì phím G là chữ, không phải phím tắt. */
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -74,6 +101,7 @@ export function ModuleSwitcher({ moduleKey, homeHref, dashboardHref = '/dashboar
   const [open, setOpen] = useState(false);
   const [modules, setModules] = useState<readonly LauncherModule[]>();
   const [failed, setFailed] = useState(false);
+  const [access, setAccess] = useState<CoreAppAccess>();
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Phím tắt G mở menu từ bất kỳ đâu, trừ khi đang gõ chữ hoặc đang mở một hộp thoại.
@@ -113,6 +141,31 @@ export function ModuleSwitcher({ moduleKey, homeHref, dashboardHref = '/dashboar
       window.clearTimeout(timer);
     };
   }, []);
+
+  // Quyền xem ứng dụng lõi: chưa biết thì chưa hiện (tránh chớp rồi mất).
+  useEffect(() => {
+    let active = true;
+    loadCoreAppAccess()
+      .then((allowed) => {
+        if (active) setAccess(() => allowed);
+      })
+      .catch(() => {
+        if (active) setAccess(() => NO_ACCESS);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const visibleModules = useMemo(
+    () =>
+      modules?.filter((module) => {
+        if (!isCoreApp(module.key)) return true;
+        const required = CORE_APPS.find((app) => app.key === module.key)?.requiredAction;
+        return access !== undefined && required !== undefined && access(required);
+      }),
+    [modules, access],
+  );
 
   // Bấm mở trước khi kịp tải ngầm (hoặc lần trước hỏng): tải ngay.
   useEffect(() => {
@@ -156,7 +209,7 @@ export function ModuleSwitcher({ moduleKey, homeHref, dashboardHref = '/dashboar
 
       {open ? (
         <ModuleLauncherPanel
-          modules={modules}
+          modules={visibleModules}
           failed={failed}
           moduleKey={moduleKey}
           homeHref={homeHref}

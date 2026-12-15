@@ -1,4 +1,6 @@
+import { coreAppGlyph } from './core-app-icons';
 import { CORE_APPS, isCoreApp, withCoreApps } from './core-apps';
+import { MODULE_SLOT_MAP } from './module-slots';
 
 describe('ứng dụng lõi', () => {
   it('Lịch biểu là ứng dụng lõi mở /calendar, luôn active, mã LB', () => {
@@ -18,5 +20,15 @@ describe('ứng dụng lõi', () => {
     expect(withCoreApps(modules).map((entry) => entry.key)).toEqual(['hrm', 'crm', 'calendar', 'report']);
     expect(withCoreApps(modules, () => false).map((entry) => entry.key)).toEqual(['hrm', 'crm']);
     expect(withCoreApps([]).map((entry) => entry.key)).toEqual(['calendar', 'report']);
+  });
+
+  it('mỗi ứng dụng lõi có ô icon thương hiệu (để superadmin gán) và hình mặc định khi chưa gán', () => {
+    expect(MODULE_SLOT_MAP.calendar).toBe('module.calendar');
+    expect(MODULE_SLOT_MAP.report).toBe('module.report');
+    for (const app of CORE_APPS) {
+      expect(MODULE_SLOT_MAP[app.key]).toBeDefined();
+      expect(coreAppGlyph(app.key)).toBeTruthy();
+    }
+    expect(coreAppGlyph('hrm')).toBeUndefined();
   });
 });

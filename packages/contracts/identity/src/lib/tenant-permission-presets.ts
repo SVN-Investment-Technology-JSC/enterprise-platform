@@ -498,6 +498,25 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     moduleName: 'Hệ thống',
     actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.fleet.dispatch'],
   },
+  // Báo cáo (ứng dụng lõi): gói chọn nhanh, không gồm nguồn dữ liệu (cấp riêng theo từng phân hệ gốc ở nhóm "Nguồn dữ liệu").
+  {
+    id: 'report-viewer',
+    label: 'Báo cáo: người xem',
+    moduleName: 'Báo cáo',
+    actionKeys: ['report.access'],
+  },
+  {
+    id: 'report-author',
+    label: 'Báo cáo: người lập',
+    moduleName: 'Báo cáo',
+    actionKeys: ['report.access', 'report.create', 'report.share', 'report.export'],
+  },
+  {
+    id: 'report-manager',
+    label: 'Báo cáo: quản lý',
+    moduleName: 'Báo cáo',
+    actionKeys: ['report.manage'],
+  },
 ];
 
 /**

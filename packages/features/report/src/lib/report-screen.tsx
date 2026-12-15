@@ -15,7 +15,7 @@ import {
   type ReportSourceDescriptor,
   type ReportSummary,
 } from '@enterprise-platform/contracts-report';
-import { Popconfirm, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { AppIcon, Popconfirm, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, BarChart3, Copy, Download, Pencil, Plus, Search, Share2, Star, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { reportApi, type ReportOptions } from './report-api';
@@ -484,7 +484,7 @@ export function ReportScreen() {
     <div className="flex min-h-full flex-col gap-3 p-4">
       {view.kind === 'list' && (
         <div className="flex items-center gap-2">
-          <BarChart3 className="size-5 text-blue-700" aria-hidden />
+          <AppIcon slot="module.report" fallback={BarChart3} className="size-5 text-blue-700" />
           <h1 className="m-0 text-[20px] font-bold text-slate-900">Báo cáo</h1>
         </div>
       )}

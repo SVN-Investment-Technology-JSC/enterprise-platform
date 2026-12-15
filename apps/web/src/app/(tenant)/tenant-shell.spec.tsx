@@ -26,8 +26,10 @@ jest.mock('@enterprise-platform/feature-module-shell', () => {
   const actual = jest.requireActual('../../../../../packages/features/module-shell/src/lib/core-apps') as typeof import('../../../../../packages/features/module-shell/src/lib/core-apps');
   const sections = jest.requireActual('../../../../../packages/features/module-shell/src/lib/module-sections') as typeof import('../../../../../packages/features/module-shell/src/lib/module-sections');
   const launcherOnly = jest.requireActual('../../../../../packages/features/module-shell/src/lib/launcher-only-modules') as typeof import('../../../../../packages/features/module-shell/src/lib/launcher-only-modules');
+  const coreIcons = jest.requireActual('../../../../../packages/features/module-shell/src/lib/core-app-icons') as typeof import('../../../../../packages/features/module-shell/src/lib/core-app-icons');
   return {
     ...actual,
+    ...coreIcons,
     ...launcherOnly,
     ...sections,
     ModuleShell: ({ sidebarSections, nav, children, onQuickSearch }: { onQuickSearch?: () => void; sidebarSections: { items: { id: string; label: string; active?: boolean; onSelect: () => void }[] }[]; nav: { id: string; label: string }[]; children: ReactNode }) => (
@@ -104,6 +106,30 @@ describe('TenantShell: ứng dụng lõi Lịch biểu', () => {
 
     renderShell([], true);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Lịch biểu' })).toBeTruthy());
+  });
+});
+
+describe('TenantShell: ứng dụng lõi Báo cáo theo quyền', () => {
+  it('chỉ hiện khi có report.access (quản trị tenant luôn thấy), nằm sau Lịch biểu', async () => {
+    const none = renderShell(['core.calendar.read']);
+    await screen.findByRole('button', { name: 'Lịch biểu' });
+    expect(screen.queryByRole('button', { name: 'Báo cáo' })).toBeNull();
+    none.unmount();
+
+    const granted = renderShell(['core.calendar.read', 'report.access']);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Báo cáo' })).toBeTruthy());
+    const labels = screen.getAllByRole('button').map((button) => button.textContent);
+    expect(labels.indexOf('Lịch biểu')).toBeLessThan(labels.indexOf('Báo cáo'));
+    granted.unmount();
+
+    renderShell([], true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Báo cáo' })).toBeTruthy());
+  });
+
+  it('bấm mở /reports bằng điều hướng trong ứng dụng', async () => {
+    renderShell(['report.access']);
+    fireEvent.click(await screen.findByRole('button', { name: 'Báo cáo' }));
+    expect(push).toHaveBeenCalledWith('/reports');
   });
 });
 
