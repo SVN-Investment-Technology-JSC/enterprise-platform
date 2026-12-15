@@ -54,7 +54,7 @@ Ghi chú:
 |---|---|
 | Xem lịch điều xe, danh mục xe/tài xế | `core.calendar.read` |
 | Khai báo xe, tài xế | `core.calendar.settings` |
-| Xếp, sửa, huỷ lịch điều xe | `core.calendar.fleet.dispatch` hoặc `core.calendar.settings` |
+| Xếp, sửa, huỷ lịch điều xe | (cập nhật 2026-12-15) không theo quyền: đọc cờ `canDispatch` của `scope`; do "Người điều chỉnh lịch điều xe" cấu hình, trống thì chỉ quản trị tenant |
 
 `GET /platform/v1/calendar/scope` trả thêm `canDispatch` (có thể xếp lịch). Bản server cũ không có trường này: coi như `false`.
 
@@ -80,7 +80,7 @@ Thân xếp lịch: `vehicleId`, `driverId?`, `startAt`, `endAt`, `destination?`
 
 ### 2.4 Thông báo "có lịch điều xe mới" (mới)
 - Sự kiện `core.calendar-fleet.dispatched`, khi **xếp mới** (một lịch hoặc một lượt nhiều khoảng = **một thông báo**). Sửa và huỷ **không** phát thông báo.
-- Người nhận: người giữ `core.calendar.fleet.dispatch` hoặc `core.calendar.settings`, cùng quản trị tenant; **trừ người vừa xếp**.
+- Người nhận (cập nhật 2026-12-15): người điều chỉnh đã chọn trong cấu hình Lịch biểu, chưa chọn ai thì quản trị tenant; **trừ người vừa xếp**.
 - Thông báo: module `calendar`, category `calendar`, tiêu đề "`<tên>` vừa xếp lịch điều xe", nội dung "`<xe> <biển số> · <giờ> · Tài xế … · <nơi đến>` (N khoảng thời gian)"; `deepLink` = `/calendar`; `data.eventId` = mã lịch điều xe đầu tiên của lượt. Mobile mở màn Lịch (nên tới tab/khoảng chứa ngày đó nếu làm được).
 - Chỉ có hiệu lực sau khi **worker thông báo** được deploy cùng đợt.
 

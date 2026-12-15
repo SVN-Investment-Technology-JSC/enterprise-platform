@@ -34,9 +34,9 @@ không ánh xạ vào phân hệ nào). Server kiểm đúng action ở từng r
 | `core.calendar.view_team` | Xem lịch cấp dưới (xem bên dưới); không có thì quản lý cũng chỉ thấy chính mình | read |
 | `core.calendar.view_all` | Xem lịch của mọi người trong tổ chức | view_team, read |
 | `core.calendar.event.manage` | Sửa, xoá lịch do người khác tạo (không xem được lịch riêng tư của người khác) | read |
-| `core.calendar.settings` | Cấu hình: loại lịch, phòng họp, công cụ, nguồn tự động, giờ hiển thị, luồng duyệt xe (`CalendarScope.canManage`); chỉnh được hai danh sách người duyệt, người điều chỉnh | read, fleet.dispatch, fleet.request, fleet.manage |
+| `core.calendar.settings` | Cấu hình: loại lịch, phòng họp, công cụ, nguồn tự động, giờ hiển thị, luồng duyệt xe (`CalendarScope.canManage`); chỉnh được hai danh sách người duyệt, người điều chỉnh | read, fleet.dispatch (khoá cũ, không còn tác dụng điều xe), fleet.request, fleet.manage |
 | `core.calendar.fleet.request` | Đăng ký xe: gửi, sửa, huỷ đăng ký của chính mình, xem trạng thái | read |
-| `core.calendar.fleet.dispatch` | Khoá CŨ "Điều xe (cũ)": ẩn ở mức nâng cao, không có trong gói chọn nhanh; chỉ còn là dự phòng khi Lịch biểu chưa chọn người điều chỉnh (xem bên dưới) | read |
+| `core.calendar.fleet.dispatch` | Khoá CŨ "Điều xe (cũ, đã ngưng)": KHÔNG còn tác dụng duyệt hay điều xe; ẩn khỏi màn Vai trò và phân quyền và gói chọn nhanh (`TENANT_RETIRED_ACTION_KEYS`), vẫn là khoá hợp lệ trong dữ liệu để vai trò đang giữ không vỡ | read |
 | `core.calendar.fleet.manage` | Khai báo xe và tài xế | read |
 
 Vai trò "Nhân viên mặc định" (`tenant-user`) có sẵn read, create, room.book, view_team (migration core `0021`); view_all,
@@ -67,7 +67,7 @@ Phạm vi xem (`CalendarScope`), tính ở server từ `core_schema`, không tin
 
 ## Thông báo
 
-Mọi thay đổi ghi outbox cùng transaction (skill `erp-events`): `core.calendar-event.invited|updated|cancelled|responded|reminder` và `core.calendar-fleet.dispatched` (có lịch điều xe mới: báo người giữ quyền `core.calendar.fleet.dispatch` hoặc `core.calendar.settings` cùng quản trị tenant, trừ người vừa xếp lịch)
+Mọi thay đổi ghi outbox cùng transaction (skill `erp-events`): `core.calendar-event.invited|updated|cancelled|responded|reminder` và `core.calendar-fleet.dispatched` (có lịch điều xe mới: báo người điều chỉnh đã chọn trong cấu hình, chưa chọn ai thì quản trị tenant; trừ người vừa xếp lịch)
 (hằng số trong contracts), payload `CoreCalendarEventPayload`. Người nhận: người được mời (invited), người tham gia (updated,
 cancelled), người tạo (responded). Không gửi cho chính người thao tác. Thêm vào `notification-catalog.ts`, nhãn trong
 trung tâm thông báo, deep link `/calendar?event=<id>`. Nhắc trước giờ họp do worker quét định kỳ.
@@ -108,8 +108,8 @@ Vai trò và phân quyền (đã gỡ khoá `core.calendar.fleet.approve`). Ch�
 Server (`fleetAccess`) quyết định:
 - **Duyệt** (xem mọi đăng ký, duyệt, từ chối, trả lại) ⇔ có tên trong "Người duyệt đăng ký xe", hoặc quản trị tenant.
 - **Điều chỉnh** (đổi, huỷ, khôi phục chuyến đã duyệt, điều xe trực tiếp, có lịch sử) ⇔ có tên trong "Người điều chỉnh lịch điều xe (đã duyệt)", hoặc quản trị tenant.
-- Cấu hình Lịch biểu hay vai trò quản lý KHÔNG tự duyệt hay điều chỉnh khi danh sách đã có người. **Dự phòng**: danh sách còn rỗng (công ty chưa cấu hình) thì người giữ khoá cũ `core.calendar.fleet.dispatch` hoặc `core.calendar.settings` làm như trước,
-  để không khoá chức năng của công ty đang dùng; tab hiện dòng cảnh báo cam. Thêm, bớt người có hiệu lực ngay (server đọc cấu hình mỗi lần). `scope` trả `canApproveFleet`, `canDispatch` đã tính sẵn nên web và mobile chỉ cần đọc cờ.
+- Cấu hình Lịch biểu (`core.calendar.settings`), khoá cũ `core.calendar.fleet.dispatch` hay vai trò quản lý KHÔNG tự duyệt hay điều chỉnh. **Danh sách trống = chỉ quản trị tenant** duyệt, điều chỉnh được (không còn dự phòng theo quyền cũ);
+  chưa có bảng cấu hình (`config` null, chưa chạy migration `0053`) cũng chỉ quản trị tenant. Thêm, bớt người có hiệu lực ngay (server đọc cấu hình mỗi lần). `scope` trả `canApproveFleet`, `canDispatch` đã tính sẵn nên web và mobile chỉ cần đọc cờ, không tự suy từ quyền.
 - Thay đổi cấu hình (ai thêm, bớt ai, lúc nào, trước và sau) ghi vào `authorization_audit` (operation `calendar.fleet.settings.update`).
 
 - **Lưu trữ** (migration core `0053`, chỉ thêm bảng): `calendar_fleet_requests` (đăng ký; `status` PENDING, APPROVED, REJECTED, RETURNED, CANCELLED; `dispatch_id` là chuyến tạo khi duyệt)
@@ -123,7 +123,7 @@ Server (`fleetAccess`) quyết định:
 - **Cấu hình** (Cài đặt, tab "Duyệt xe", cần `settings`): bốn phần: Bật đăng ký xe; Người duyệt đăng ký xe; Người điều chỉnh lịch điều xe (đã duyệt); Người nhận thông báo mỗi đăng ký mới (chỉ để biết).
   Tắt luồng thì không nhận đăng ký mới (409 `FLEET_REQUESTS_DISABLED`; đăng ký đang chờ vẫn duyệt được), điều xe trực tiếp không đổi. Mặc định bật, nhưng chưa ai được cấp `fleet.request` thì chưa ai thấy nút.
   Mỗi danh sách là chip người được chọn, thêm bớt được; lưu bằng `PUT fleet/request-settings`. Người đăng ký còn chọn thêm người được báo riêng cho từng chuyến; không còn cờ "cần báo lãnh đạo" (đăng ký cũ có cờ vẫn đọc bình thường, cột `notify_boss` giữ nguyên nhưng bỏ qua).
-- **Thông báo** `core.calendar-fleet.request-notified` (loại "Điều xe", `CoreCalendarFleetRequestPayload`, deep link `/calendar?fleetRequest=<id>`): `submitted` tới người duyệt đã chọn (chưa chọn ai thì dự phòng người giữ khoá cũ dispatch hoặc settings; không còn báo theo vai trò) và người được báo (người nhận mọi đăng ký, người đăng ký chọn thêm); chuyến xếp mới (`dispatched`) tới người điều chỉnh đã chọn;
+- **Thông báo** `core.calendar-fleet.request-notified` (loại "Điều xe", `CoreCalendarFleetRequestPayload`, deep link `/calendar?fleetRequest=<id>`): `submitted` tới người duyệt đã chọn (chưa chọn ai thì chỉ báo quản trị tenant, qua `recipientPermissions` = `tenant.manage`; không báo theo vai trò hay quyền cũ) và người được báo (người nhận mọi đăng ký, người đăng ký chọn thêm); chuyến xếp mới (`dispatched`) tới người điều chỉnh đã chọn (chưa chọn ai thì quản trị tenant);
   `approved` tới người đăng ký và người đăng ký chọn báo thêm cho chuyến này; `rejected`, `returned` tới người đăng ký kèm lý do; `withdrawn` (rút) tới người duyệt. Tài xế nhận
   thông báo chuyến (`trip-notified`, "assigned") như điều xe thường; người đăng ký không nhận thêm thông báo chuyến lúc duyệt (đã có `approved`), vẫn nhận khi chuyến đổi hoặc huỷ.
 - **Quyền xem**: người đăng ký chỉ thấy đăng ký của mình (người được báo mở được đăng ký đó qua liên kết); người duyệt thấy tất cả; chuyến đã duyệt hiện trên lịch theo quy tắc cũ.
