@@ -17,6 +17,13 @@ import { StorageSettingsService } from './application/storage-settings.service.j
 import { HttpOrganizationReader } from './infrastructure/http-organization-reader.js';
 import { HttpPlatformLimits } from './infrastructure/http-platform-limits.js';
 import { PostgresSharedStore } from './infrastructure/postgres-shared-store.js';
+import {
+  devFakeGuardedStore,
+  devFakeNasEnabled,
+  devFakeNasSecrets,
+  devFakeNasSecretsAdmin,
+  lazyDevFakeNasGateway,
+} from './infrastructure/dev-fake-nas.js';
 import { SynologyGateway } from './infrastructure/synology-gateway.js';
 import { TenantStorageRouter } from './infrastructure/tenant-storage-router.js';
 import { SharedAssistantIndexController } from './presentation/shared-assistant-index.controller.js';
@@ -74,7 +81,9 @@ import { SharedController } from './presentation/shared.controller.js';
       // Một thực thể cho cả app: bộ nhớ đệm cấu hình kho ngoài 30 giây nằm trong nó.
       // Kho của nền tảng dựng từ biến môi trường; kho ngoài theo cấu hình của từng tenant.
       provide: TenantStorageRouter,
-      useFactory: (store: SharedStore) => new TenantStorageRouter(store),
+      // Có SHARED_NAS_DEV_FAKE (chỉ dev, production từ chối khởi động) thì thêm khoá ký phiếu tải tệp tạm nếu thiếu.
+      useFactory: (store: SharedStore) =>
+        new TenantStorageRouter(store, devFakeNasEnabled() ? { secrets: devFakeNasSecrets() } : undefined),
       inject: [SHARED_STORE],
     },
     {
@@ -103,13 +112,17 @@ import { SharedController } from './presentation/shared.controller.js';
     {
       // Một thực thể cho cả app: phiên đăng nhập NAS dùng lại giữa các lời gọi nằm trong gateway.
       provide: NasService,
+      // SHARED_NAS_DEV_FAKE=1 (chỉ dev): NAS giả lập trong bộ nhớ, không ghi DB; production từ chối khởi động.
       useFactory: (store: SharedStore, storages: TenantStorageRouter) =>
-        new NasService(store, new SynologyGateway(), storages, storages),
+        devFakeNasEnabled()
+          ? new NasService(devFakeGuardedStore(store), lazyDevFakeNasGateway(), devFakeNasSecretsAdmin(storages), storages)
+          : new NasService(store, new SynologyGateway(), storages, storages),
       inject: [SHARED_STORE, TenantStorageRouter],
     },
     {
       provide: StorageSettingsService,
-      useFactory: (store: SharedStore, storages: TenantStorageRouter) => new StorageSettingsService(store, storages),
+      useFactory: (store: SharedStore, storages: TenantStorageRouter) =>
+        new StorageSettingsService(devFakeNasEnabled() ? devFakeGuardedStore(store) : store, storages),
       inject: [SHARED_STORE, TenantStorageRouter],
     },
   ],

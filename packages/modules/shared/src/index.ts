@@ -14,6 +14,8 @@ export * from './lib/application/nas-rules.js';
 export * from './lib/application/nas-gateway.port.js';
 export * from './lib/application/nas.service.js';
 export * from './lib/infrastructure/synology-gateway.js';
+export * from './lib/infrastructure/dev-fake-nas.js';
+export * from './lib/infrastructure/dev-fake-nas-gateway.js';
 export * from './lib/application/storage-settings.service.js';
 export * from './lib/infrastructure/storage-secrets.js';
 export * from './lib/infrastructure/endpoint-policy.js';
