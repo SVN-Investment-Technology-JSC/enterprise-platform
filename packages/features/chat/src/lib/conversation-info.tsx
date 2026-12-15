@@ -832,7 +832,7 @@ export function ConversationInfoPanel({
               <BoardRow icon={<BarChart3 />} title="Bình chọn" count={openPolls} onClick={() => setDialog('polls')} />
             </Section>
           ) : onOpenReminders ? (
-            <div>
+            <div className={info.looseRow}>
               <BoardRow icon={<AlarmClock />} title="Danh sách nhắc hẹn" onClick={onOpenReminders} />
             </div>
           ) : null}

@@ -551,3 +551,8 @@ $danger: var(--ept-danger-500, #dc2626);
   text-align: left;
   cursor: pointer;
 }
+
+/* Dòng đứng riêng (chat 1-1: Danh sách nhắc hẹn) canh lề cùng các mục có tiêu đề. */
+.looseRow {
+  padding: 4px 8px 0;
+}
