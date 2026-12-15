@@ -483,6 +483,15 @@ export const loadQuoteApprovalProgress = (quoteId: string, versionNo?: number) =
   request<{ progress: ApprovalProgress | null }>(`/quotes/${encodeURIComponent(quoteId)}/approval-progress${toQuery({ versionNo })}`, {
     cache: 'no-store',
   }).then((result) => result.progress ?? null);
+/** Trình duyệt, thu hồi và tiến trình duyệt của hợp đồng bán, đơn bán (Quy trình duyệt của Kinh doanh). */
+export const submitObjectApproval = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  send<ContractDetail | SalesOrderDetail>('POST', `/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/submit-approval`);
+export const withdrawObjectApproval = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  send<ContractDetail | SalesOrderDetail>('POST', `/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/withdraw-approval`);
+export const loadObjectApprovalProgress = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  request<{ progress: ApprovalProgress | null }>(`/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/approval-progress`, {
+    cache: 'no-store',
+  }).then((result) => result.progress ?? null);
 export const loadQuoteApprovalSettings = () =>
   request<QuoteApprovalSettings>('/quote-approval/settings', { cache: 'no-store' });
 export const saveQuoteApprovalSettings = (body: QuoteApprovalSettings) =>

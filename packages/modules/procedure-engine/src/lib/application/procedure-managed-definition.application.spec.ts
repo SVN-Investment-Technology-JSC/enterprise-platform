@@ -205,6 +205,26 @@ describe('Định nghĩa do Kinh doanh quản lý (luồng duyệt)', () => {
     expect(currentName(vip.instance)).toBe('Kế toán kiểm tra');
   });
 
+  it('"Người tạo thuộc đơn vị/chức danh" và "không thuộc": công thức max của thuộc tính 0/1 chọn đúng nhánh', async () => {
+    const { application } = setup();
+    const definition = await publishFlow(application);
+    const small = { 'process:tong_gia_tri': money(10_000_000), 'process:bien_loi_nhuan': num(30), 'process:chiet_khau_binh_quan': num(2) };
+    // Thuộc "Phó phòng" (nút thứ hai của dòng) và đơn nhỏ: duyệt thẳng, sang bước kế toán chung.
+    const member = await submit(application, definition.id, { ...small, 'process:ntt_unittn': num(0), 'process:ntt_pospho': num(1) }, { key: 'org1' });
+    expect(currentName(member.instance)).toBe('Kế toán kiểm tra');
+    // Thuộc đơn vị nhưng đơn từ 25 triệu: nhóm VÀ của nhánh 4 không thỏa, nhánh 5 cần "không thuộc": về nhánh còn lại.
+    const bigger = await submit(application, definition.id, { ...small, 'process:tong_gia_tri': money(25_000_000), 'process:ntt_unittn': num(1), 'process:ntt_pospho': num(0) }, { key: 'org2' });
+    expect(currentName(bigger.instance)).toBe('Quản lý trực tiếp duyệt');
+    // Không thuộc, không phải khách VIP/đại lý, giá trị trong [20 triệu; 30 triệu): nhánh 5 duyệt thẳng.
+    const outside = await submit(application, definition.id, { ...small, 'process:tong_gia_tri': money(25_000_000), 'process:ntt_unittn': num(0), 'process:ntt_pospho': num(0), 'process:nhom_khach_hang': { type: 'select', value: 'grp-xyz' } }, { key: 'org3' });
+    expect(currentName(outside.instance)).toBe('Quản lý trực tiếp duyệt');
+    const outsideNoGroup = await submit(application, definition.id, { ...small, 'process:tong_gia_tri': money(25_000_000), 'process:ntt_unittn': num(0), 'process:ntt_pospho': num(0), 'process:nhom_khach_hang': { type: 'select', value: '__none__' } }, { key: 'org4' });
+    expect(currentName(outsideNoGroup.instance)).toBe('Kế toán kiểm tra');
+    // Không đọc được sơ đồ tổ chức (không có thuộc tính): điều kiện theo đơn vị sai, rơi nhánh còn lại.
+    const unknown = await submit(application, definition.id, small, { key: 'org5' });
+    expect(currentName(unknown.instance)).toBe('Quản lý trực tiếp duyệt');
+  });
+
   it('không nhánh nào thỏa mãn thì vào nhánh "Còn lại": quản lý trực tiếp, hoặc người dự phòng khi không có quản lý', async () => {
     const managers = new FakeManagers();
     managers.result = { chain: [{ positionId: 'pos-tp', positionName: 'Trưởng phòng', holderUserIds: ['u-tp'] }] };

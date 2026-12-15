@@ -61,7 +61,7 @@ export class ContractsController {
     return runCrm(() => this.contracts.savePaymentTerms(crmActor(request), id, body(payload)));
   }
 
-  /** `confirm`, `cancel`, `complete`, `liquidate`. */
+  /** `confirm`, `cancel`, `complete`, `liquidate`, `submit-approval` (trình duyệt), `withdraw-approval` (thu hồi). */
   @Post('contracts/:id/:action')
   act(
     @Req() request: CrmRequest,
@@ -81,6 +81,10 @@ export class ContractsController {
           return this.contracts.complete(actor, id, input);
         case 'liquidate':
           return this.contracts.liquidate(actor, id, input);
+        case 'submit-approval':
+          return this.contracts.submitApproval(actor, id);
+        case 'withdraw-approval':
+          return this.contracts.withdrawApproval(actor, id);
         default:
           return Promise.reject(new CrmNotFoundError());
       }

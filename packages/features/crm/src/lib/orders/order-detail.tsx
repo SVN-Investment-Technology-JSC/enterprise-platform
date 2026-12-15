@@ -33,9 +33,12 @@ import {
   orderAction,
   requestIssueAll,
   saveDelivery,
+  submitObjectApproval,
   updateOrder,
+  withdrawObjectApproval,
   type OrderAction,
 } from '../crm-api';
+import { approvalBlocksConfirm, ObjectApprovalCard } from '../approval-flows/object-approval-card';
 import { CrmReadOnlyScope, readOnlyCapabilities, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import { OrderCreditCallout, OrderReceivableCard } from '../receivables/order-receivable-panel';
@@ -494,7 +497,7 @@ export function OrderDetail({
                 </button>
               ) : null}
               <ActionMenu actions={menu} />
-              {actions.includes('confirm') ? (
+              {actions.includes('confirm') && !approvalBlocksConfirm(order.approval) ? (
                 <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => setConfirming(true)}>
                   Xác nhận đơn
                 </button>
@@ -510,6 +513,15 @@ export function OrderDetail({
       />
 
       <StepsCard steps={orderSteps(order)} aria-label="Các bước của đơn" />
+      <ObjectApprovalCard
+        kind="ORDER"
+        id={order.id}
+        approval={order.approval}
+        canWrite={canWrite && order.status === 'DRAFT'}
+        busy={busy}
+        onSubmit={() => void run(() => submitObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã trình duyệt đơn.')}
+        onWithdraw={() => void run(() => withdrawObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã thu hồi lần trình duyệt.')}
+      />
       <OrderCreditCallout detail={order} onDecided={setDetail} />
       {missingNotice ? (
         <Callout tone="danger" title={MATERIAL_MISSING_LABEL} role="alert">

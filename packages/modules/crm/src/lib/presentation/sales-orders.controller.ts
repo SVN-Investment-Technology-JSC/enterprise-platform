@@ -151,6 +151,10 @@ export class SalesOrdersController {
           return this.orders.cancel(actor, id, input);
         case 'close':
           return this.orders.close(actor, id, input);
+        case 'submit-approval':
+          return this.orders.submitApproval(actor, id);
+        case 'withdraw-approval':
+          return this.orders.withdrawApproval(actor, id);
         default:
           return Promise.reject(new CrmNotFoundError());
       }

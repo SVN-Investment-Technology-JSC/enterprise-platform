@@ -22,6 +22,17 @@ export function requireSalesManager(actor: CrmActor): void {
 }
 
 /**
+ * Sửa ngưỡng duyệt báo giá (hạn mức chiết khấu theo vai, biên tối thiểu, cách so lệch PAKD): ngưỡng là một phần của luồng
+ * duyệt Báo giá nên người có quyền sửa Quy trình duyệt (`crm.approval_flow.write`) sửa được, người quản trị bán hàng
+ * (`crm.manage`) vẫn sửa được như trước.
+ */
+export function requireThresholdEditor(actor: CrmActor): void {
+  if (!actor.canManage && actor.canWriteApprovalFlow !== true) {
+    throw new CrmForbiddenError('Bạn không có quyền sửa ngưỡng duyệt (cần quyền cấu hình Quy trình duyệt hoặc quản trị bán hàng).');
+  }
+}
+
+/**
  * Người phụ trách mới phải nằm trong phạm vi của người giao: nhân viên chỉ giao
  * cho chính mình, trưởng nhóm giao cho mình hoặc cấp dưới. Giao ra ngoài phạm
  * vi thì chính người giao mất quyền thấy bản ghi, nên chặn.

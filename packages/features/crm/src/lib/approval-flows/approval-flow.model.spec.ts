@@ -12,6 +12,8 @@ import {
   describeApprovers,
   describeBranch,
   describeCondition,
+  fieldsOf,
+  optionsOfField,
   insertNode,
   moveBranch,
   moveNode,
@@ -34,8 +36,8 @@ const spec = (): ApprovalFlowSpec => ({
       type: 'decision',
       id: 'd',
       branches: [
-        { id: 'b1', name: 'Lớn', match: 'all', conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000 }], steps: [step('x')] },
-        { id: 'b2', name: 'Nhỏ', match: 'any', conditions: [{ id: 'c2', field: 'bien_loi_nhuan', op: 'lt', value: 10 }], steps: [] },
+        { id: 'b1', name: 'Lớn', groups: [{ id: 'g1', conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000 }] }], steps: [step('x')] },
+        { id: 'b2', name: 'Nhỏ', groups: [{ id: 'g2', conditions: [{ id: 'c2', field: 'bien_loi_nhuan', op: 'lt', value: 10 }] }], steps: [] },
       ],
       otherwise: [step('y')],
     },
@@ -82,9 +84,9 @@ describe('sửa sơ đồ', () => {
     current = moveBranch(current, 'd', 'b2', -1);
     const reordered = current.nodes[1];
     expect(reordered.type === 'decision' && reordered.branches[0].id).toBe('b2');
-    current = replaceBranch(current, 'd', { id: 'b1', name: 'Đã đổi', match: 'all', conditions: [], steps: [] });
+    current = replaceBranch(current, 'd', { id: 'b1', name: 'Đã đổi', groups: [], steps: [] });
     expect(JSON.stringify(current)).toContain('Đã đổi');
-    const single: ApprovalFlowSpec = { nodes: [{ type: 'decision', id: 'd', branches: [{ id: 'only', name: 'n', match: 'all', conditions: [], steps: [] }], otherwise: [] }] };
+    const single: ApprovalFlowSpec = { nodes: [{ type: 'decision', id: 'd', branches: [{ id: 'only', name: 'n', groups: [], steps: [] }], otherwise: [] }] };
     expect(removeBranch(single, 'd', 'only').nodes).toEqual([]);
   });
 
@@ -102,13 +104,27 @@ describe('sửa sơ đồ', () => {
 
 describe('mô tả bằng chữ', () => {
   it('điều kiện số, tiền, danh sách, có/không, khoảng', () => {
-    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'gte', value: 1_500_000_000 })).toBe('Tổng giá trị báo giá ≥ 1.500.000.000 đ');
+    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'gte', value: 1_500_000_000 })).toBe('Giá trị báo giá ≥ 1.500.000.000 đ');
     expect(describeCondition('QUOTE', { id: 'c', field: 'bien_loi_nhuan', op: 'lt', value: 12.5 })).toBe('Biên lợi nhuận < 12,5%');
-    expect(describeCondition('QUOTE', { id: 'c', field: 'nhom_khach_hang', op: 'in', value: ['g1', 'g2'], valueLabels: { g1: 'VIP', g2: 'Lẻ' } })).toBe('Nhóm khách hàng thuộc một trong VIP, Lẻ');
+    expect(describeCondition('QUOTE', { id: 'c', field: 'nhom_khach_hang', op: 'in', value: ['g1', 'g2'], valueLabels: { g1: 'VIP', g2: 'Lẻ' } })).toBe('Nhóm khách hàng thuộc VIP, Lẻ');
     expect(describeCondition('QUOTE', { id: 'c', field: 'co_dong_tu_do', op: 'is', value: true })).toBe('Có dòng hàng tự do: Có');
-    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'between', value: 1_000_000, valueTo: 5_000_000 })).toBe('Tổng giá trị báo giá từ 1.000.000 đ đến dưới 5.000.000 đ');
+    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'between', value: 1_000_000, valueTo: 5_000_000 })).toBe('Giá trị báo giá từ 1.000.000 đ đến dưới 5.000.000 đ');
     expect(describeCondition('QUOTE', { id: 'c', field: 'khong_co', op: 'eq', value: 1 })).toBe('Trường không còn dùng được');
-    expect(describeBranch('QUOTE', { id: 'b', name: 'x', match: 'any', conditions: [{ id: '1', field: 'co_dong_tu_do', op: 'is', value: true }, { id: '2', field: 'co_ghi_de_gia', op: 'is', value: true }], steps: [] })).toContain(' hoặc ');
+    // Nhóm nối "và" trong nhóm, "hoặc" giữa các nhóm.
+    const branch = {
+      id: 'b',
+      name: 'x',
+      groups: [
+        { id: 'g1', conditions: [{ id: '1', field: 'co_dong_tu_do', op: 'is' as const, value: true }, { id: '2', field: 'tong_gia_tri', op: 'lte' as const, value: 1_000_000_000 }] },
+        { id: 'g2', conditions: [{ id: '3', field: 'nguoi_tao_thuoc', op: 'in' as const, value: ['u1'], valueLabels: { u1: 'Công ty › Phòng thí nghiệm' } }] },
+      ],
+      steps: [],
+    };
+    expect(describeBranch('QUOTE', branch)).toBe('(Có dòng hàng tự do: Có và Giá trị báo giá ≤ 1.000.000.000 đ) hoặc (Người tạo thuộc đơn vị/chức danh thuộc Công ty › Phòng thí nghiệm)');
+    expect(describeBranch('QUOTE', { ...branch, groups: [branch.groups[0]] })).toContain(' và ');
+    expect(describeBranch('QUOTE', { ...branch, groups: [] })).toBe('Chưa có điều kiện');
+    expect(describeCondition('QUOTE', { id: 'x', field: 'nhom_khach_hang', op: 'not_in', value: ['a'], valueLabels: { a: 'Lẻ' } })).toBe('Nhóm khách hàng không thuộc Lẻ');
+    expect(describeCondition('CONTRACT', { id: 'x', field: 'loai_hop_dong', op: 'is', value: 'SALE' })).toBe('Loại hợp đồng là SALE');
   });
 
   it('người duyệt: một người, nhiều người một-trong, tất cả, chưa chọn', () => {
@@ -121,11 +137,32 @@ describe('mô tả bằng chữ', () => {
   it('đổi trường và phép so sánh giữ dữ liệu hợp lý', () => {
     const base = { id: 'c', field: 'tong_gia_tri', op: 'between' as const, value: 1, valueTo: 2 };
     expect(changeConditionField('QUOTE', base, 'co_dong_tu_do')).toEqual({ id: 'c', field: 'co_dong_tu_do', op: 'is', value: true });
-    expect(changeConditionField('QUOTE', base, 'nhom_khach_hang').op).toBe('in');
+    expect(changeConditionField('QUOTE', base, 'nhom_khach_hang')).toMatchObject({ op: 'in', value: [] });
+    expect(changeConditionField('QUOTE', base, 'nguoi_tao_thuoc')).toMatchObject({ op: 'in', value: [] });
     expect(changeConditionOperator(base, 'gt')).toEqual({ id: 'c', field: 'tong_gia_tri', op: 'gt', value: 1 });
     const list = changeConditionOperator({ id: 'c', field: 'nhom_khach_hang', op: 'is', value: 'g1' }, 'in');
     expect(list.value).toEqual(['g1']);
     expect(changeConditionOperator({ ...list, op: 'in' }, 'is').value).toBe('g1');
+    // 'không thuộc' cũng là danh sách
+    expect(changeConditionOperator({ id: 'c', field: 'nhom_khach_hang', op: 'is', value: 'g1' }, 'not_in').value).toEqual(['g1']);
+  });
+});
+
+describe('danh mục lựa chọn của trường', () => {
+  const catalog = {
+    people: [{ id: 'u1', name: 'An' }],
+    positions: [],
+    units: [],
+    customerGroups: [{ id: 'g1', name: 'VIP' }],
+    quoteTypes: [{ id: 't1', name: 'Thiết bị' }],
+  };
+  it('trường danh sách lấy từ danh mục hoặc lựa chọn cố định (loại hợp đồng, nguồn đơn)', () => {
+    const field = (kind: 'QUOTE' | 'CONTRACT' | 'ORDER', code: string) => fieldsOf(kind).find((item) => item.code === code) as NonNullable<ReturnType<typeof fieldsOf>[number]>;
+    expect(optionsOfField(field('QUOTE', 'nhom_khach_hang'), catalog)).toEqual([{ value: 'g1', label: 'VIP' }]);
+    expect(optionsOfField(field('QUOTE', 'nguoi_tao'), catalog)).toEqual([{ value: 'u1', label: 'An' }]);
+    expect(optionsOfField(field('CONTRACT', 'loai_hop_dong'), undefined).map((option) => option.value)).toEqual(['SALE', 'FRAMEWORK', 'PRINCIPLE']);
+    expect(optionsOfField(field('ORDER', 'nguon_don'), undefined).map((option) => option.value)).toEqual(['QUOTE', 'CONTRACT', 'DIRECT']);
+    expect(optionsOfField(field('QUOTE', 'tong_gia_tri'), catalog)).toEqual([]);
   });
 });
 

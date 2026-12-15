@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateApprovalFlowSpec } from '@enterprise-platform/contracts-crm';
-import { compileApprovalFlow, selectCodesByField } from './approval-flow-compile.js';
+import { ApprovalFlowCompileError, compileApprovalFlow, orgAttributeCode } from './approval-flow-compile.js';
 import { SAMPLE_QUOTE_FLOW_SPEC } from './approval-flow-sample.js';
 
 const FIXTURE = join(__dirname, '__fixtures__', 'approval-flow-quote.definition.json');
@@ -22,36 +22,67 @@ describe('compileApprovalFlow', () => {
     const compiled = compileApprovalFlow(input);
     expect(compiled.steps[0]).toMatchObject({ key: 'S', order: 1, assignments: [{ role: 'S', subjectType: 'everyone' }] });
     expect(compiled.steps.slice(1).every((step) => step.assignments.every((assignment) => assignment.role === 'A'))).toBe(true);
-    expect(compiled.steps.map((step) => step.order)).toEqual([1, 2, 3, 4, 5]);
+    expect(compiled.steps.map((step) => step.order)).toEqual([1, 2, 3, 4, 5, 6]);
     const [gateway] = compiled.gateways;
     expect(gateway.afterStepId).toBe('S');
     expect(gateway.branches.map((branch) => [branch.label, branch.isDefault])).toEqual([
       ['Giá trị lớn', false],
-      ['Biên thấp hoặc chiết khấu cao', false],
+      ['Biên thấp hoặc chiết khấu cao (nhóm 1)', false],
+      ['Biên thấp hoặc chiết khấu cao (nhóm 2)', false],
       ['Nhóm khách VIP', false],
+      ['Phòng thí nghiệm, đơn nhỏ', false],
+      ['Khách lẻ, không phải miền Nam', false],
       ['Còn lại', true],
     ]);
+    // Nhiều nhóm (HOẶC) tách thành nhiều nhánh, mỗi nhánh một bản sao bước.
+    expect(gateway.branches[1].stepIds).toHaveLength(1);
+    expect(gateway.branches[2].stepIds).toHaveLength(1);
+    expect(gateway.branches[1].stepIds[0]).not.toBe(gateway.branches[2].stepIds[0]);
     // Nhánh không có bước (duyệt thẳng) vẫn hợp lệ; bước chung sau khối điều kiện là điểm hợp.
-    expect(gateway.branches[2].stepIds).toEqual([]);
+    expect(gateway.branches[3].stepIds).toEqual([]);
     expect(compiled.steps.at(-1)).toMatchObject({ name: 'Kế toán kiểm tra', approvalMode: 'all' });
   });
 
-  it('nối điều kiện VÀ/HOẶC và dùng toán tử của Quy trình', () => {
+  it('nhóm là VÀ: mọi dòng của nhóm nằm chung một nhánh; mỗi nhóm HOẶC là một nhánh', () => {
     const [gateway] = compileApprovalFlow(input).gateways;
     expect(gateway.branches[0].condition).toEqual({ combinator: 'and', rules: [expect.objectContaining({ operator: 'gte', value: 1_000_000_000 })] });
-    expect(gateway.branches[1].condition?.combinator).toBe('or');
-    expect(gateway.branches[1].condition?.rules.map((rule) => rule.operator)).toEqual(['lt', 'gt']);
+    expect(gateway.branches[1].condition?.rules.map((rule) => ('operator' in rule ? rule.operator : ''))).toEqual(['lt']);
+    expect(gateway.branches[2].condition?.rules.map((rule) => ('operator' in rule ? rule.operator : ''))).toEqual(['gt']);
+    expect(gateway.branches[4].condition?.combinator).toBe('and');
+    expect(gateway.branches[4].condition?.rules).toHaveLength(2);
+  });
+
+  it('"thuộc đơn vị/chức danh" thành công thức max của các thuộc tính 0/1; "không thuộc" là nhỏ hơn 1', () => {
+    const { gateways, attributes } = compileApprovalFlow(input);
+    const member = gateways[0].branches[4].condition?.rules[0];
+    expect(member).toMatchObject({ kind: 'formula', operator: 'gte', left: `max([${orgAttributeCode('nguoi_tao_thuoc', 'unit-tn')}], [${orgAttributeCode('nguoi_tao_thuoc', 'pos-pho')}])`, right: '1' });
+    const notMember = gateways[0].branches[5].condition?.rules[2];
+    expect(notMember).toMatchObject({ kind: 'formula', operator: 'lt', left: `[${orgAttributeCode('nguoi_tao_thuoc', 'unit-tn')}]` });
+    expect(attributes.filter((attribute) => attribute.code.startsWith('ntt_')).map((attribute) => [attribute.code, attribute.type])).toEqual([
+      ['ntt_unittn', 'number'],
+      ['ntt_pospho', 'number'],
+    ]);
+  });
+
+  it('"không thuộc" của danh sách là không bằng từng giá trị; trong khoảng có cận trên', () => {
+    const rules = compileApprovalFlow(input).gateways[0].branches[5].condition?.rules ?? [];
+    expect(rules.filter((rule) => 'operator' in rule && rule.operator === 'is_not').map((rule) => ('value' in rule ? rule.value : null))).toEqual(['grp-vip', 'grp-dn']);
+    expect(rules.at(-1)).toMatchObject({ operator: 'between', value: 20_000_000, valueTo: 30_000_000 });
   });
 
   it('thuộc tính chỉ gồm trường được dùng; trường danh sách có lựa chọn từ điều kiện', () => {
     const { attributes } = compileApprovalFlow(input);
-    expect(attributes.map((attribute) => [attribute.code, attribute.type])).toEqual([
+    expect(attributes.filter((attribute) => !attribute.code.startsWith('ntt_')).map((attribute) => [attribute.code, attribute.type])).toEqual([
       ['tong_gia_tri', 'money'],
       ['bien_loi_nhuan', 'number'],
       ['chiet_khau_binh_quan', 'number'],
       ['nhom_khach_hang', 'select'],
     ]);
-    expect(attributes[3].options).toEqual([{ code: 'grp-vip', label: 'Khách VIP' }]);
+    expect(attributes.find((attribute) => attribute.code === 'nhom_khach_hang')?.options).toEqual([
+      { code: 'grp-vip', label: 'Khách VIP' },
+      { code: 'grp-dn', label: 'Đại lý' },
+      { code: '__none__', label: '(Chưa có)' },
+    ]);
   });
 
   it('quản lý trực tiếp mang người dự phòng; người duyệt theo chức danh, đơn vị, người', () => {
@@ -66,30 +97,19 @@ describe('compileApprovalFlow', () => {
     expect(byKey['Kế toán kiểm tra']).toMatchObject({ subjectType: 'user', subjectId: 'u-ketoan-1' });
   });
 
-  it('điều kiện đơn vị được mở rộng sang đơn vị con', () => {
+  it('quá nhiều nhánh sau khi tách nhóm HOẶC thì báo lỗi rõ', () => {
+    const group = (id: string) => ({ id, conditions: [{ id: `${id}c`, field: 'co_dong_tu_do', op: 'is' as const, value: true }] });
     const spec = {
       nodes: [
         {
           type: 'decision' as const,
           id: 'd',
-          branches: [
-            {
-              id: 'b',
-              name: 'Miền Nam',
-              match: 'all' as const,
-              conditions: [{ id: 'c', field: 'don_vi_nguoi_phu_trach', op: 'in' as const, value: ['unit-nam'] }],
-              steps: [{ type: 'step' as const, id: 's', name: 'Duyệt', approvers: [{ type: 'user' as const, id: 'u', label: 'U' }], mode: 'any' as const }],
-            },
-          ],
+          branches: [{ id: 'b', name: 'Quá nhiều', groups: Array.from({ length: 20 }, (_, index) => group(`g${index}`)), steps: [] }],
           otherwise: [],
         },
       ],
     };
-    const context = { unitWithDescendants: (id: string) => [id, `${id}-1`, `${id}-2`] };
-    const compiled = compileApprovalFlow({ ...input, spec }, context);
-    expect(compiled.gateways[0].branches[0].condition?.rules[0].value).toEqual(['unit-nam', 'unit-nam-1', 'unit-nam-2']);
-    expect(compiled.attributes[0].options?.map((option) => option.code)).toEqual(['unit-nam', 'unit-nam-1', 'unit-nam-2']);
-    expect([...(selectCodesByField({ ...input, spec }, context).get('don_vi_nguoi_phu_trach') ?? [])]).toEqual(['unit-nam', 'unit-nam-1', 'unit-nam-2']);
+    expect(() => compileApprovalFlow({ ...input, spec })).toThrow(ApprovalFlowCompileError);
   });
 
   it('khối điều kiện ở cuối và khối điều kiện đứng sau bước duyệt đặt cổng sau đúng bước đó', () => {
@@ -97,7 +117,7 @@ describe('compileApprovalFlow', () => {
     const decision = (id: string) => ({
       type: 'decision' as const,
       id,
-      branches: [{ id: `${id}b`, name: 'x', match: 'all' as const, conditions: [{ id: `${id}c`, field: 'co_dong_tu_do', op: 'is' as const, value: true }], steps: [step(`${id}s`)] }],
+      branches: [{ id: `${id}b`, name: 'x', groups: [{ id: `${id}g`, conditions: [{ id: `${id}c`, field: 'co_dong_tu_do', op: 'is' as const, value: true }] }], steps: [step(`${id}s`)] }],
       otherwise: [],
     });
     const spec = { nodes: [step('a'), decision('d1'), step('b'), decision('d2')] };
@@ -114,7 +134,7 @@ describe('validateApprovalFlowSpec', () => {
     const decision = (id: string) => ({
       type: 'decision' as const,
       id,
-      branches: [{ id: `${id}b`, name: 'Nhánh', match: 'all' as const, conditions: [{ id: `${id}c`, field: 'tong_gia_tri', op: 'gt' as const }], steps: [] }],
+      branches: [{ id: `${id}b`, name: 'Nhánh', groups: [{ id: `${id}g`, conditions: [{ id: `${id}c`, field: 'tong_gia_tri', op: 'gt' as const }] }], steps: [] }],
       otherwise: [],
     });
     const issues = validateApprovalFlowSpec('QUOTE', { nodes: [decision('d1'), decision('d2'), { ...step, id: 'x', approvers: [] }] }).map((issue) => issue.message);
@@ -132,7 +152,7 @@ describe('validateApprovalFlowSpec', () => {
   it('trường không thuộc đối tượng bị từ chối', () => {
     const spec = {
       nodes: [
-        { type: 'decision' as const, id: 'd', branches: [{ id: 'b', name: 'n', match: 'all' as const, conditions: [{ id: 'c', field: 'gia_tri_don', op: 'gt' as const, value: 1 }], steps: [step] }], otherwise: [] },
+        { type: 'decision' as const, id: 'd', branches: [{ id: 'b', name: 'n', groups: [{ id: 'g', conditions: [{ id: 'c', field: 'gia_tri_don', op: 'gt' as const, value: 1 }] }], steps: [step] }], otherwise: [] },
       ],
     };
     expect(validateApprovalFlowSpec('QUOTE', spec).some((issue) => issue.message.includes('không còn dùng được'))).toBe(true);

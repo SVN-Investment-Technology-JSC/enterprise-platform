@@ -32,6 +32,9 @@ import {
 import { ORGANIZATION_DIRECTORY, REPORTING_LINE_READER } from './application/organization-scope.port.js';
 import { ApprovalFlowService } from './application/approval-flow.service.js';
 import { ApprovalProgressService } from './application/approval-progress.service.js';
+import { CRM_OBJECT_APPROVAL_STORE, type ObjectApprovalStore } from './application/object-approval.port.js';
+import { ObjectApprovalService } from './application/object-approval.service.js';
+import { PostgresObjectApprovalStore } from './infrastructure/postgres-object-approval.store.js';
 import { CRM_APPROVAL_FLOW_STORE } from './application/approval-flow.port.js';
 import { PostgresApprovalFlowStore } from './infrastructure/postgres-approval-flow.store.js';
 import { ApprovalFlowsController } from './presentation/approval-flows.controller.js';
@@ -489,11 +492,17 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         }),
       inject: [CRM_APPROVAL_FLOW_STORE, CRM_PROCEDURE_CLIENT, CRM_PEOPLE_DIRECTORY, ORGANIZATION_DIRECTORY, CRM_CUSTOMER_GROUP_STORE, CRM_QUOTE_FORM_STORE, CRM_QUOTE_SETTINGS_STORE],
     },
+    store(CRM_OBJECT_APPROVAL_STORE, (database) => new PostgresObjectApprovalStore(database)),
+    {
+      provide: ObjectApprovalService,
+      useFactory: (store: ObjectApprovalStore, links: ApprovalLinks) => new ObjectApprovalService(store, links),
+      inject: [CRM_OBJECT_APPROVAL_STORE, CRM_APPROVAL_LINKS],
+    },
     {
       provide: ApprovalProgressService,
-      useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore) =>
-        new ApprovalProgressService(quotes, procedures, flows),
-      inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE],
+      useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore, contracts: ContractService, orders: SalesOrderService) =>
+        new ApprovalProgressService(quotes, procedures, flows, { CONTRACT: contracts, ORDER: orders }),
+      inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE, ContractService, SalesOrderService],
     },
     {
       provide: QuoteService,
@@ -647,8 +656,9 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         scopes: CrmDataScopeService,
         dispatcher: IntegrationDispatcher,
         quotes: QuoteStore,
-      ) => new ContractService(contracts, customers, catalog, scopes, dispatcher, undefined, quotes),
-      inject: [CRM_CONTRACT_STORE, CRM_CUSTOMER_STORE, CRM_CATALOG_READER, CrmDataScopeService, CRM_INTEGRATION_DISPATCHER, CRM_QUOTE_STORE],
+        approvals: ObjectApprovalService,
+      ) => new ContractService(contracts, customers, catalog, scopes, dispatcher, undefined, quotes, approvals),
+      inject: [CRM_CONTRACT_STORE, CRM_CUSTOMER_STORE, CRM_CATALOG_READER, CrmDataScopeService, CRM_INTEGRATION_DISPATCHER, CRM_QUOTE_STORE, ObjectApprovalService],
     },
     {
       provide: SalesOrderService,
@@ -663,7 +673,8 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         settings: SalesSettingsStore,
         credit: CreditLimitCheck,
         dispatcher: IntegrationDispatcher,
-      ) => new SalesOrderService(orders, contracts, customers, pricing, catalog, scopes, inventory, settings, credit, dispatcher),
+        approvals: ObjectApprovalService,
+      ) => new SalesOrderService(orders, contracts, customers, pricing, catalog, scopes, inventory, settings, credit, dispatcher, undefined, approvals),
       inject: [
         CRM_SALES_ORDER_STORE,
         CRM_CONTRACT_STORE,
@@ -675,6 +686,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         CRM_SALES_SETTINGS_STORE,
         CRM_CREDIT_LIMIT_CHECK,
         CRM_INTEGRATION_DISPATCHER,
+        ObjectApprovalService,
       ],
     },
     {

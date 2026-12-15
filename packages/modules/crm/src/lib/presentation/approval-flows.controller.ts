@@ -72,6 +72,18 @@ export class ApprovalFlowsController {
     await runCrm(() => this.flows.remove(crmActor(request), id));
   }
 
+  /** Tiến trình duyệt của hợp đồng bán (xem được hợp đồng là xem được tiến trình). */
+  @Get('contracts/:id/approval-progress')
+  contractProgress(@Req() request: CrmRequest, @Param('id') id: string): Promise<{ progress: ApprovalProgress | null }> {
+    return runCrm(async () => ({ progress: await this.progress.forObject(crmActor(request), 'CONTRACT', id) }));
+  }
+
+  /** Tiến trình duyệt của đơn bán. */
+  @Get('orders/:id/approval-progress')
+  orderProgress(@Req() request: CrmRequest, @Param('id') id: string): Promise<{ progress: ApprovalProgress | null }> {
+    return runCrm(async () => ({ progress: await this.progress.forObject(crmActor(request), 'ORDER', id) }));
+  }
+
   /** Tiến trình duyệt của báo giá theo luồng duyệt; rỗng khi báo giá không duyệt theo luồng hoặc luồng ẩn sơ đồ. */
   @Get('quotes/:id/approval-progress')
   quoteProgress(@Req() request: CrmRequest, @Param('id') id: string, @Query('versionNo') versionNo?: string): Promise<{ progress: ApprovalProgress | null }> {

@@ -60,6 +60,7 @@ import {
 } from '../domain/sales-order.js';
 import { assertOwnerInScope, requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
+import type { ObjectApprovalService } from './object-approval.service.js';
 import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
 import type { ContractStore, SalesSettingsStore } from './contract-store.port.js';
 import { shortageError } from './contract.service.js';
@@ -168,6 +169,8 @@ export class SalesOrderService {
     private readonly credit: CreditLimitCheck,
     private readonly dispatcher: IntegrationDispatcher,
     private readonly now: () => Date = () => new Date(),
+    /** Duyệt đơn theo Quy trình duyệt của Kinh doanh; rỗng thì đơn không qua duyệt như trước. */
+    private readonly approvals?: ObjectApprovalService,
   ) {
     this.presence = new MaterialPresence(catalog);
   }
@@ -201,7 +204,9 @@ export class SalesOrderService {
     const stored = await this.orders.getOrder(actor.tenantId, access.read, id, this.today());
     if (!stored) throw new CrmNotFoundError(ORDER_NOT_FOUND);
     const detail = await this.present(actor, stored);
-    return branchOnlyOwner(access, stored.ownerUserId) ? { ...detail, readOnly: true } : detail;
+    return branchOnlyOwner(access, stored.ownerUserId)
+      ? { ...detail, readOnly: true, ...(detail.approval ? { approval: { ...detail.approval, canSubmit: false } } : {}) }
+      : detail;
   }
 
   /**
@@ -219,8 +224,36 @@ export class SalesOrderService {
     return this.present(actor, stored);
   }
 
+  /** Kèm tình trạng duyệt (Quy trình duyệt của Kinh doanh); lỗi đọc không chặn màn đơn. */
+  private async withApproval(actor: CrmActor, detail: SalesOrderDetail): Promise<SalesOrderDetail> {
+    if (!this.approvals) return detail;
+    const approval = await this.approvals
+      .info(actor.tenantId, 'ORDER', detail.id, { objectStatus: detail.status, canWrite: actor.canWriteOrder })
+      .catch(() => null);
+    return { ...detail, approval };
+  }
+
+  /** Trình duyệt đơn Nháp theo luồng duyệt Hoạt động (quyền ghi đơn). */
+  async submitApproval(actor: CrmActor, id: string): Promise<SalesOrderDetail> {
+    requireOrderWriter(actor);
+    if (!this.approvals) throw new CrmConflictError('NO_APPROVAL_FLOW', 'Chưa có quy trình duyệt đang hoạt động cho đơn bán.');
+    const order = await this.get(actor, id);
+    if (order.status !== 'DRAFT') throw new CrmConflictError('ORDER_NOT_DRAFT', 'Chỉ trình duyệt được đơn ở trạng thái Nháp.');
+    if (!order.lines.length) throw new CrmValidationError('ORDER_EMPTY', 'Đơn chưa có dòng hàng nào.');
+    await this.approvals.submit(actor, 'ORDER', { id: order.id, code: order.code, customerName: order.customerName });
+    return this.get(actor, id);
+  }
+
+  /** Thu hồi lần trình duyệt đang chờ. */
+  async withdrawApproval(actor: CrmActor, id: string): Promise<SalesOrderDetail> {
+    requireOrderWriter(actor);
+    const order = await this.get(actor, id);
+    await this.approvals?.withdraw(actor, 'ORDER', order.id);
+    return this.get(actor, id);
+  }
+
   private async present(actor: CrmActor, stored: SalesOrderDetail): Promise<SalesOrderDetail> {
-    const detail = await this.withMaterialFlags(actor.tenantId, stored);
+    const detail = await this.withApproval(actor, await this.withMaterialFlags(actor.tenantId, stored));
     // Đơn Nháp từ hợp đồng: dòng vượt số lượng hợp đồng thì cảnh báo (hợp đồng lập từ báo giá đã bị chặn lúc lưu).
     if (detail.contractId && detail.status === 'DRAFT') {
       const contract = await this.contracts.getContract(actor.tenantId, ALL, detail.contractId);
@@ -394,6 +427,8 @@ export class SalesOrderService {
     if (!isOrderEditable(order.status)) {
       throw new CrmConflictError('ORDER_NOT_EDITABLE', 'Chỉ sửa được đơn ở trạng thái Nháp.');
     }
+    // Đang chờ duyệt thì chặn sửa; đã duyệt rồi mà sửa thì lần duyệt hết hiệu lực (phải trình lại).
+    await this.approvals?.onEdit(actor.tenantId, 'ORDER', id);
     // Đơn từ báo giá giữ bảng giá của phiên bản báo giá: `priceListId` gửi kèm bị bỏ qua.
     const priceListRequested = order.source === 'QUOTE' ? undefined : request?.priceListId;
     const repricing =
@@ -482,6 +517,8 @@ export class SalesOrderService {
     let order = await this.get(actor, id);
     let revision = this.expect(order, request?.revision);
     assertOrderTransition(order.status, 'CONFIRMED');
+    // Có luồng duyệt Hoạt động cho đơn bán: chỉ xác nhận được khi lần trình duyệt đã xong (đơn chờ duyệt hạn mức đã qua bước này).
+    if (order.status === 'DRAFT') await this.approvals?.assertConfirmable(actor.tenantId, 'ORDER', id);
     if (order.status === 'CREDIT_PENDING' && this.credit.requestApproval) {
       // Có sổ công nợ (GĐ5): đơn chờ duyệt hạn mức chỉ được xác nhận qua quyết định duyệt.
       throw new CrmConflictError('CREDIT_APPROVAL_PENDING', 'Đơn đang chờ duyệt vượt hạn mức công nợ; chưa xác nhận được.');

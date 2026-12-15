@@ -23,6 +23,11 @@ export interface OrganizationStructure {
   readonly positions: readonly { readonly id: string; readonly name: string; readonly unitId: string | null; readonly unitName: string }[];
   /** Đơn vị trực tiếp của từng người (theo phân công đầu tiên). */
   readonly memberUnits: ReadonlyMap<string, string>;
+  /**
+   * Mọi nút tổ chức mà người "thuộc": chức danh đang giữ, đơn vị của chức danh đó và các đơn vị cha của nó. Dùng cho điều
+   * kiện "Người tạo / Người phụ trách thuộc đơn vị, chức danh".
+   */
+  readonly memberNodes: ReadonlyMap<string, readonly string[]>;
 }
 
 export interface OrganizationDirectory {

@@ -13,8 +13,7 @@ export const SAMPLE_QUOTE_FLOW_SPEC: ApprovalFlowSpec = {
         {
           id: 'b1',
           name: 'Giá trị lớn',
-          match: 'all',
-          conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000_000 }],
+          groups: [{ id: 'g1', conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000_000 }] }],
           steps: [
             {
               type: 'step',
@@ -28,10 +27,9 @@ export const SAMPLE_QUOTE_FLOW_SPEC: ApprovalFlowSpec = {
         {
           id: 'b2',
           name: 'Biên thấp hoặc chiết khấu cao',
-          match: 'any',
-          conditions: [
-            { id: 'c2', field: 'bien_loi_nhuan', op: 'lt', value: 10 },
-            { id: 'c3', field: 'chiet_khau_binh_quan', op: 'gt', value: 15 },
+          groups: [
+            { id: 'g2', conditions: [{ id: 'c2', field: 'bien_loi_nhuan', op: 'lt', value: 10 }] },
+            { id: 'g3', conditions: [{ id: 'c3', field: 'chiet_khau_binh_quan', op: 'gt', value: 15 }] },
           ],
           steps: [
             {
@@ -46,14 +44,47 @@ export const SAMPLE_QUOTE_FLOW_SPEC: ApprovalFlowSpec = {
         {
           id: 'b3',
           name: 'Nhóm khách VIP',
-          match: 'all',
-          conditions: [
+          groups: [
             {
-              id: 'c4',
-              field: 'nhom_khach_hang',
-              op: 'in',
-              value: ['grp-vip'],
-              valueLabels: { 'grp-vip': 'Khách VIP' },
+              id: 'g4',
+              conditions: [
+                {
+                  id: 'c4',
+                  field: 'nhom_khach_hang',
+                  op: 'in',
+                  value: ['grp-vip'],
+                  valueLabels: { 'grp-vip': 'Khách VIP' },
+                },
+              ],
+            },
+          ],
+          steps: [],
+        },
+        {
+          id: 'b4',
+          name: 'Phòng thí nghiệm, đơn nhỏ',
+          groups: [
+            {
+              id: 'g5',
+              conditions: [
+                { id: 'c5', field: 'nguoi_tao_thuoc', op: 'in', value: ['unit-tn', 'pos-pho'], valueLabels: { 'unit-tn': 'Phòng thí nghiệm', 'pos-pho': 'Phó phòng' } },
+                { id: 'c6', field: 'tong_gia_tri', op: 'lt', value: 20_000_000 },
+              ],
+            },
+          ],
+          steps: [],
+        },
+        {
+          id: 'b5',
+          name: 'Khách lẻ, không phải miền Nam',
+          groups: [
+            {
+              id: 'g6',
+              conditions: [
+                { id: 'c7', field: 'nhom_khach_hang', op: 'not_in', value: ['grp-vip', 'grp-dn'], valueLabels: { 'grp-vip': 'Khách VIP', 'grp-dn': 'Đại lý' } },
+                { id: 'c8', field: 'nguoi_tao_thuoc', op: 'not_in', value: ['unit-tn'], valueLabels: { 'unit-tn': 'Phòng thí nghiệm' } },
+                { id: 'c9', field: 'tong_gia_tri', op: 'between', value: 20_000_000, valueTo: 30_000_000 },
+              ],
             },
           ],
           steps: [],

@@ -23,7 +23,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { todayLocalIso } from '../components/dates';
 import { MaterialPickerDialog } from '../components/material-picker';
-import { contractAction, errorMessage, getContract, savePaymentTerms, triggerPaymentTerm, updateContract, type ContractAction } from '../crm-api';
+import { contractAction, errorMessage, getContract, savePaymentTerms, submitObjectApproval, triggerPaymentTerm, updateContract, withdrawObjectApproval, type ContractAction } from '../crm-api';
+import { approvalBlocksConfirm, ObjectApprovalCard } from '../approval-flows/object-approval-card';
 import { CrmReadOnlyScope, labelOptions, readOnlyCapabilities, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import {
@@ -503,7 +504,9 @@ export function ContractDetail({
   ];
 
   // Một nút chính cho bước kế tiếp (Xác nhận, rồi Hoàn thành, rồi Thanh lý); các chuyển trạng thái còn lại vào menu.
-  const primary = actions.includes('confirm') ? 'confirm' : actions.includes('complete') ? 'complete' : actions.includes('liquidate') ? 'liquidate' : undefined;
+  // Có luồng duyệt Hoạt động: chưa duyệt xong thì không xác nhận được (nút Trình duyệt nằm ở khối duyệt bên dưới).
+  const confirmBlocked = approvalBlocksConfirm(current.approval);
+  const primary = actions.includes('confirm') && !confirmBlocked ? 'confirm' : actions.includes('complete') ? 'complete' : actions.includes('liquidate') ? 'liquidate' : undefined;
   const menu: MenuAction[] = [
     ...(actions.includes('complete') && primary !== 'complete'
       ? [{ key: 'complete', label: 'Hoàn thành', icon: <CheckCircle2 size={15} />, disabled: busy, onClick: () => setReasonFor('complete') }]
@@ -593,6 +596,16 @@ export function ContractDetail({
       />
 
       <StepsCard steps={contractSteps(current)} aria-label="Các bước hợp đồng" />
+
+      <ObjectApprovalCard
+        kind="CONTRACT"
+        id={current.id}
+        approval={current.approval}
+        canWrite={capabilities.canWriteContract && current.status === 'DRAFT'}
+        busy={busy}
+        onSubmit={() => void run(() => submitObjectApproval('CONTRACT', current.id) as Promise<ContractDetailData>, 'Đã trình duyệt hợp đồng.')}
+        onWithdraw={() => void run(() => withdrawObjectApproval('CONTRACT', current.id) as Promise<ContractDetailData>, 'Đã thu hồi lần trình duyệt.')}
+      />
 
       {missingNotice ? (
         <Callout tone="danger" title={MATERIAL_MISSING_LABEL} role="alert">

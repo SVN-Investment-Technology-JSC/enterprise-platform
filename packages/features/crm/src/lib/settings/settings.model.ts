@@ -9,7 +9,6 @@ export type CrmSettingsTab =
   | 'price-lists'
   | 'discount-policies'
   | 'quote-preview'
-  | 'approval'
   | 'approval-flows'
   | 'document-types'
   | 'pipelines'
@@ -55,7 +54,6 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     tabs: [
       { id: 'quote-forms', label: 'Mẫu và loại báo giá' },
       { id: 'sales-organizations', label: 'Tổ chức báo giá' },
-      { id: 'approval', label: 'Duyệt báo giá' },
     ],
   },
   {
@@ -79,8 +77,12 @@ export function settingsTabAllowed(
 
 const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((group) => group.tabs);
 
+/** Đoạn hash cũ chuyển sang mục mới: "Duyệt báo giá" nay là thẻ Ngưỡng của Quy trình duyệt. */
+export const LEGACY_SETTINGS_TABS: Readonly<Record<string, CrmSettingsTab>> = { approval: 'approval-flows' };
+
 /** Mục theo đoạn hash; lạ hoặc trống thì về mục chung (đường dẫn cũ vẫn mở đúng). */
 export function settingsTab(value: string | undefined): CrmSettingsTab {
+  if (value && LEGACY_SETTINGS_TABS[value]) return LEGACY_SETTINGS_TABS[value];
   return SETTINGS_TABS.find((tab) => tab.id === value)?.id ?? 'general';
 }
 
