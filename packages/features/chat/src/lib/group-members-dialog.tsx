@@ -18,6 +18,7 @@ import type { MenuItemSpec } from './conversation-prefs';
 import { mayRemoveMember, roleLabel, sortMembers } from './group-model';
 import info from './group-info.module.scss';
 import { DialogFrame } from './group-ui';
+import { GroupMembers } from './group-members';
 import { MemberPicker } from './member-picker';
 import { UserAvatar } from './user-avatar';
 
@@ -164,39 +165,48 @@ export function GroupMembersDialog({
               Thêm thành viên
             </button>
             {notice ? <p className={styles.dialogText}>{notice}</p> : null}
-            <div role="list" aria-label="Thành viên">
-              {shown.map((member) => {
-                const label = roleLabel(member.role);
-                const own = member.userId.toLowerCase() === myId;
-                return (
-                  <div key={member.userId} role="listitem" className={info.memberLine}>
-                    <UserAvatar userId={member.userId} size={34} />
-                    <span className={info.memberLineText}>
-                      <strong>
-                        {nameOf(member.userId)}
-                        {own ? ' (bạn)' : ''}
-                      </strong>
-                      {label ? <small className={info.roleTag}>{label}</small> : null}
-                    </span>
-                    {!own ? (
-                      <button
-                        type="button"
-                        className={styles.iconButton}
-                        aria-label={`Tuỳ chọn ${nameOf(member.userId)}`}
-                        aria-haspopup="menu"
-                        onClick={(event) => {
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          setMenu(menu?.userId === member.userId ? null : { x: rect.right, y: rect.bottom + 4, userId: member.userId });
-                        }}
-                      >
-                        <MoreHorizontal aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })}
-              {shown.length === 0 ? <p className={styles.emptyList}>Không có thành viên nào khớp.</p> : null}
-            </div>
+            {shown.length === 0 ? (
+              <p className={styles.emptyList}>Không có thành viên nào khớp.</p>
+            ) : (
+              <GroupMembers
+                memberIds={shown.map((member) => member.userId)}
+                me={me}
+                nameOf={nameOf}
+                canRemove={false}
+                renderRemove={() => null}
+                renderRow={(userId, position) => {
+                  const role = roleOf(userId);
+                  const label = roleLabel(role);
+                  const own = userId.toLowerCase() === myId;
+                  return (
+                    <div className={info.memberLine}>
+                      <UserAvatar userId={userId} size={34} />
+                      <span className={info.memberLineText}>
+                        <strong>
+                          {nameOf(userId)}
+                          {own ? ' (bạn)' : ''}
+                        </strong>
+                        {label ? <small className={info.roleTag}>{label}</small> : position ? <small>{position}</small> : null}
+                      </span>
+                      {!own ? (
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label={`Tuỳ chọn ${nameOf(userId)}`}
+                          aria-haspopup="menu"
+                          onClick={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            setMenu(menu?.userId === userId ? null : { x: rect.right, y: rect.bottom + 4, userId });
+                          }}
+                        >
+                          <MoreHorizontal aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                }}
+              />
+            )}
           </>
         )}
         {error ? (

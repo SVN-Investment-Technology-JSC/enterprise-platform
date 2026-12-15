@@ -676,6 +676,8 @@ describe('Panel "Thông tin hội thoại" theo bố cục Zalo', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Thành viên nhóm' });
     await waitFor(() => expect(within(dialog).getByText('Phó nhóm')).toBeTruthy());
     expect(within(dialog).getByText('Trưởng nhóm')).toBeTruthy();
+    // Vẫn xem được theo phòng ban như hộp thông tin nhóm cũ.
+    expect(within(dialog).getByRole('tab', { name: 'Theo phòng ban' })).toBeTruthy();
     fireEvent.change(within(dialog).getByRole('searchbox', { name: 'Tìm thành viên' }), { target: { value: 'binh' } });
     expect(within(dialog).queryByText('Nguyễn Văn An')).toBeNull();
     expect(within(dialog).getByText('Trần Bình')).toBeTruthy();
