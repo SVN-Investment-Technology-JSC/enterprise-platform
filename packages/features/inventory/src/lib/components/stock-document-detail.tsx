@@ -247,7 +247,7 @@ function audit(
     <div className="flex flex-col gap-[0.1rem] rounded-lg border border-slate-200 px-[0.65rem] py-2 text-xs [&_span]:text-xs [&_span]:font-bold [&_span]:text-slate-500 [&_small]:text-slate-500">
       <span>{label}</span>
       <strong>{formatDateTime(when)}</strong>
-      {who ? <small title={who}>Người thực hiện: {userName(who)}</small> : null}
+      {who ? <small>Người thực hiện: {userName(who)}</small> : null}
     </div>
   );
 }

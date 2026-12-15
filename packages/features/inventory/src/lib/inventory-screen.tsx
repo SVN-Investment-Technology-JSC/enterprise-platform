@@ -83,7 +83,7 @@ import {
   loadTenantHomePath,
   receiveStock,
   replaceMaterialStorageLocations,
-  issueStock,
+  recordMovementBatch,
   uninstallMaterial,
   saveInventorySetting,
   transferStock,
@@ -98,7 +98,7 @@ import { cn } from './ui/cn';
 import { InventoryPermissionsContext } from './inventory-permissions';
 import { movementHashTarget, movementOutcomeMessage, type MovementHashTarget } from './stock-movement.model';
 import { stockMaterialHashTarget } from './stock-levels.model';
-import { isPendingStockMovement } from '@enterprise-platform/contracts-inventory';
+import { isPendingStockMovement, type MovementBatchRequest } from '@enterprise-platform/contracts-inventory';
 
 type Tab =
   | 'dashboard'
@@ -616,8 +616,36 @@ export function InventoryScreen() {
             }
           : undefined;
 
+      // Một lần thao tác là MỘT chứng từ (mỗi kho một chứng từ vì chứng từ chỉ có một kho), không phải mỗi vật tư một số phiếu.
+      const recordDocuments = async (
+        kind: 'receipt' | 'issue',
+        lines: { warehouseCode: string; line: MovementBatchRequest['lines'][number] }[],
+      ) => {
+        const byWarehouse = new Map<string, MovementBatchRequest['lines'][number][]>();
+        for (const { warehouseCode, line } of lines) {
+          byWarehouse.set(warehouseCode, [...(byWarehouse.get(warehouseCode) ?? []), line]);
+        }
+        const postedLines: MovementBatchRequest['lines'][number][] = [];
+        for (const [, group] of byWarehouse) {
+          const result = await recordMovementBatch({
+            kind,
+            docType: kind === 'receipt' ? 'RECEIPT_PURCHASE' : 'ISSUE_PROJECT',
+            counterparty: movement.counterparty,
+            lines: group,
+          });
+          if (result.document.status !== 'POSTED') {
+            pendingCodes.push(result.document.code);
+          } else {
+            showInLedger(result.transactions);
+            txCodes.push(result.document.code);
+            postedLines.push(...group);
+          }
+        }
+        return postedLines;
+      };
+
       if (movement.kind === 'receipt') {
-        for (const item of lineItems) {
+        const batchLines = lineItems.map((item) => {
           const wh = item.warehouseCode || movement.warehouseCode;
           const itemVat = item.vatRate !== undefined ? item.vatRate : movement.vatRate;
           const itemVatNote = itemVat !== undefined ? `VAT: ${itemVat}%` : '';
@@ -630,33 +658,30 @@ export function InventoryScreen() {
             movement.movementDate ? `Ngày nhận: ${movement.movementDate}` : '',
           ].filter(Boolean).join(' | ');
           const lineFullNote = item.lineNote ? `${lineNoteBase} (${item.lineNote})` : lineNoteBase;
-          // Sê-ri đi cùng phiếu nhập (T8-11): chỉ chứng từ nhập mới đưa sê-ri vào
-          // kho, khai riêng sau phiếu thì sê-ri chưa vào sổ kho. Số sê-ri lệch số
-          // lượng thì server từ chối cả dòng, không ghi nửa vời.
+          // Sê-ri đi cùng phiếu nhập (T8-11): chỉ chứng từ nhập mới đưa sê-ri vào kho, khai riêng sau phiếu thì
+          // sê-ri chưa vào sổ kho. Số sê-ri lệch số lượng thì server từ chối cả chứng từ, không ghi nửa vời.
           const serials = item.serialNumbers ?? [];
-          const result = await receiveStock({
+          return {
             warehouseCode: wh,
-            materialCode: item.materialCode,
-            quantity: item.quantity,
-            unitCost: item.unitCost,
-            note: lineFullNote,
-            lot: receiptLot(item),
-            serials: serials.length > 0 ? [...serials] : undefined,
-            counterparty: movement.counterparty,
-          });
-          if (isPendingStockMovement(result)) {
-            pendingCodes.push(result.document.code);
-          } else {
-            showInLedger([result]);
-            txCodes.push(result.transactionCode);
-            totalSerialsAdded += serials.length;
-          }
-        }
+            line: {
+              warehouseCode: wh,
+              materialCode: item.materialCode,
+              quantity: item.quantity,
+              unitCost: item.unitCost,
+              note: lineFullNote,
+              lot: receiptLot(item),
+              serials: serials.length > 0 ? [...serials] : undefined,
+            },
+          };
+        });
+        const postedLines = await recordDocuments('receipt', batchLines);
+        const postedItems = postedLines.length;
+        totalSerialsAdded = postedLines.reduce((sum, line) => sum + (line.serials?.length ?? 0), 0);
 
         const refText = [...txCodes, ...pendingCodes].join(', ');
         await openOrderFor(movement, refText);
         return movementOutcomeMessage(
-          `Đã nhập kho ${txCodes.length} mặt hàng${
+          `Đã nhập kho ${postedItems} mặt hàng${
             totalSerialsAdded > 0 ? `, đã nhập ${totalSerialsAdded} sê-ri vào kho` : ''
           }`,
           txCodes,
@@ -670,10 +695,11 @@ export function InventoryScreen() {
           movement.movementDate ? `Ngày xuất: ${movement.movementDate}` : '',
         ].filter(Boolean).join(' | ');
 
-        for (const item of lineItems) {
-          const wh = item.warehouseCode || movement.warehouseCode;
-          const lineNote = item.lineNote ? `${fullIssueNote} (${item.lineNote})` : fullIssueNote;
-          if (movement.targetAssetCode) {
+        let postedItems = lineItems.length;
+        if (movement.targetAssetCode) {
+          for (const item of lineItems) {
+            const wh = item.warehouseCode || movement.warehouseCode;
+            const lineNote = item.lineNote ? `${fullIssueNote} (${item.lineNote})` : fullIssueNote;
             const tx = await installItem(item.materialCode, {
               warehouseCode: wh,
               parentCode: movement.targetAssetCode,
@@ -683,24 +709,27 @@ export function InventoryScreen() {
             });
             showInLedger([tx]);
             txCodes.push(tx.transactionCode);
-          } else {
-            const result = await issueStock({
-              warehouseCode: wh,
-              materialCode: item.materialCode,
-              quantity: item.quantity,
-              note: lineNote,
-              lots: lotAllocations(item),
-              // Hàng theo serial phải gửi đủ serial (ISS-BE-005).
-              serials: item.serialNumbers?.length ? [...item.serialNumbers] : undefined,
-              counterparty: movement.counterparty,
-            });
-            if (isPendingStockMovement(result)) {
-              pendingCodes.push(result.document.code);
-            } else {
-              showInLedger([result]);
-              txCodes.push(result.transactionCode);
-            }
           }
+        } else {
+          const postedLines = await recordDocuments(
+            'issue',
+            lineItems.map((item) => {
+              const wh = item.warehouseCode || movement.warehouseCode;
+              return {
+                warehouseCode: wh,
+                line: {
+                  warehouseCode: wh,
+                  materialCode: item.materialCode,
+                  quantity: item.quantity,
+                  note: item.lineNote ? `${fullIssueNote} (${item.lineNote})` : fullIssueNote,
+                  lots: lotAllocations(item),
+                  // Hàng theo serial phải gửi đủ serial (ISS-BE-005).
+                  serials: item.serialNumbers?.length ? [...item.serialNumbers] : undefined,
+                },
+              };
+            }),
+          );
+          postedItems = postedLines.length;
         }
 
         const refText = [...txCodes, ...pendingCodes].join(', ');
@@ -708,7 +737,7 @@ export function InventoryScreen() {
         if (movement.targetAssetCode) {
           return `Đã xuất kho ${lineItems.length} mặt hàng lắp đặt vào ${movement.targetAssetCode} — chứng từ [${refText}]. Số lượng đã được cộng vào "Đang sử dụng".`;
         }
-        return movementOutcomeMessage(`Đã xuất kho ${txCodes.length} mặt hàng`, txCodes, pendingCodes);
+        return movementOutcomeMessage(`Đã xuất kho ${postedItems} mặt hàng`, txCodes, pendingCodes);
       }
 
       // Transfer
