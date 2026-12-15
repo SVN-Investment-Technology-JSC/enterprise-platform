@@ -3,12 +3,17 @@ import { HRM_ROLE_TEMPLATES, expandTenantActions } from '@enterprise-platform/co
 import type { Request } from 'express';
 import * as decisions from '../infrastructure/hrm-personnel-decisions';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
+import { loadSalaryRankFilter, type SalaryRankFilter } from '../infrastructure/hrm-payslip-policy.js';
 import { HrmPersonnelDecisionController } from './hrm-personnel-decision.controller';
 
 jest.mock('../infrastructure/hrm-context.service.js', () => ({ HrmContextService: class {} }));
 jest.mock('@enterprise-platform/platform-identity', () => ({ PlatformIdentityService: class {} }));
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }));
 jest.mock('../infrastructure/hrm-attendance-monitor.js', () => ({ loadTeamEmployeeIds: jest.fn() }));
+jest.mock('../infrastructure/hrm-payslip-policy.js', () => {
+  const actual = jest.requireActual('../infrastructure/hrm-payslip-policy.js');
+  return { ...actual, loadSalaryRankFilter: jest.fn(actual.loadSalaryRankFilter) };
+});
 jest.mock('../infrastructure/hrm-personnel-decisions.js', () => ({
   ...jest.requireActual('../infrastructure/hrm-personnel-decisions.js'),
   listDecisions: jest.fn(),
@@ -228,5 +233,56 @@ describe('cách lưu khi tạo quyết định (mode)', () => {
     expect((await controllerFor(['hrm.appointment.read', 'hrm.salary.read']).get(req, 'd1')).data).toMatchObject({
       salaryEffectiveDate: '2027-01-01',
     });
+  });
+});
+
+describe('phạm vi xem theo nhánh kết hợp luật chức vụ: luật nào che nhiều hơn thì thắng', () => {
+  const DIRECTOR = '44444444-4444-4444-8444-444444444444';
+  const BRANCH_ONLY = '55555555-5555-4555-8555-555555555555';
+  const ME = '33333333-3333-4333-8333-333333333333';
+  const decisionOf = (id: string, employeeId: string) => decisions.mapDecision({ ...row, id, employee_id: employeeId });
+  const rows = [decisionOf('own', EMPLOYEE), decisionOf('director', DIRECTOR), decisionOf('branch', BRANCH_ONLY)];
+  const rank = (hidden: string[]): SalaryRankFilter => ({ hiddenEmployeeIds: new Set(hidden) }) as SalaryRankFilter;
+
+  function viewer(permissions: readonly string[]) {
+    const context = { pool: {}, tenantId: 't', principal: { userId: 'u1', permissions } };
+    return new HrmPersonnelDecisionController({
+      getContext: jest.fn(async () => context),
+      has: (_context: unknown, permission: string) => permissions.includes(permission),
+      resolveEmployee: jest.fn(async () => ({ employeeId: ME })),
+      branchScope: jest.fn(async () => [BRANCH_ONLY]),
+    } as never);
+  }
+  const salaryOf = (list: readonly { id: string; toBaseSalary?: number | null }[]) =>
+    Object.fromEntries(list.map((d) => [d.id, d.toBaseSalary ?? null]));
+
+  beforeEach(() => {
+    jest.mocked(decisions.listDecisions).mockResolvedValue(rows);
+    jest.mocked(loadTeamEmployeeIds).mockResolvedValue([EMPLOYEE, DIRECTOR]);
+    jest.mocked(decisions.loadDecision).mockImplementation(async (_pool, _tenant, id) =>
+      ({ ...row, id: String(id), employee_id: id === 'director' ? DIRECTOR : id === 'branch' ? BRANCH_ONLY : EMPLOYEE }) as never,
+    );
+  });
+  afterEach(() => jest.mocked(loadSalaryRankFilter).mockReset());
+
+  it('có quyền xem lương, không bị luật chức vụ: thấy lương của người trực tiếp, quyết định chỉ thấy nhờ nhánh bị che hết tiền', async () => {
+    jest.mocked(loadSalaryRankFilter).mockResolvedValue(null);
+    const { data } = await viewer(['hrm.appointment.read.unit', 'hrm.salary.read']).list(req);
+    expect(salaryOf(data)).toEqual({ own: 22_000_000, director: 22_000_000, branch: null });
+  });
+
+  it('thêm luật chức vụ: người giữ chức vụ cao hơn cũng bị che, quyết định nhờ nhánh vẫn che', async () => {
+    jest.mocked(loadSalaryRankFilter).mockResolvedValue(rank([DIRECTOR]));
+    const c = viewer(['hrm.appointment.read.unit', 'hrm.salary.read']);
+    expect(salaryOf((await c.list(req)).data)).toEqual({ own: 22_000_000, director: null, branch: null });
+    expect((await c.get(req, 'own')).data).toMatchObject({ toBaseSalary: 22_000_000 });
+    expect((await c.get(req, 'director')).data).toMatchObject({ toBaseSalary: null });
+    expect((await c.get(req, 'branch')).data).toMatchObject({ toBaseSalary: null });
+  });
+
+  it('không có quyền xem lương: che hết, luật chức vụ không được tải', async () => {
+    const { data } = await viewer(['hrm.appointment.read.unit']).list(req);
+    expect(salaryOf(data)).toEqual({ own: null, director: null, branch: null });
+    expect(loadSalaryRankFilter).not.toHaveBeenCalled();
   });
 });
