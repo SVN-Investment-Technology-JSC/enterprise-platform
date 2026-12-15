@@ -887,6 +887,11 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Tải lên, khoá và đổi đối tượng xem tài liệu CRM',
   },
   { key: 'crm.document.delete', group: 'Kinh doanh', label: 'Xoá tài liệu CRM' },
+  // Quy trình duyệt của Kinh doanh (sơ đồ duyệt báo giá, đơn vượt hạn mức). Cấp đích danh: không đi theo `crm.manage`.
+  { key: 'crm.approval_flow.read', group: 'Kinh doanh', label: 'Xem danh sách và sơ đồ Quy trình duyệt của Kinh doanh' },
+  { key: 'crm.approval_flow.write', group: 'Kinh doanh', label: 'Tạo, sửa, nhân bản Quy trình duyệt của Kinh doanh (điều kiện, bước duyệt, người duyệt, người theo dõi)' },
+  { key: 'crm.approval_flow.activate', group: 'Kinh doanh', label: 'Kích hoạt hoặc tạm dừng Quy trình duyệt của Kinh doanh (quyết định ai duyệt báo giá, đơn vượt hạn mức)' },
+  { key: 'crm.approval_flow.delete', group: 'Kinh doanh', label: 'Xoá Quy trình duyệt của Kinh doanh' },
   {
     key: 'crm.manage',
     group: 'Kinh doanh',
@@ -1149,6 +1154,10 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'crm.document.internal.read': ['crm.read'],
   'crm.document.write': ['crm.read', 'crm.document.internal.read'],
   'crm.document.delete': ['crm.read'],
+  'crm.approval_flow.read': ['crm.read'],
+  'crm.approval_flow.write': ['crm.read', 'crm.approval_flow.read'],
+  'crm.approval_flow.activate': ['crm.read', 'crm.approval_flow.read'],
+  'crm.approval_flow.delete': ['crm.read', 'crm.approval_flow.read'],
   // Báo cáo: tạo, chia sẻ, xuất đều cần vào được phân hệ; quản lý gồm các quyền thao tác báo cáo nhưng KHÔNG gồm nguồn
   // dữ liệu (nguồn cấp riêng theo từng phân hệ gốc).
   'report.create': ['report.access'],

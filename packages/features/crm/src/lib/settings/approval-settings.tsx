@@ -426,6 +426,32 @@ function BindingRow({
   }
 
   const hint = APPROVAL_KIND_HINTS[binding.kind];
+  // Có luồng duyệt Hoạt động (Phê duyệt → Quy trình duyệt): luồng quyết định ai duyệt nên không chọn cách duyệt ở đây.
+  if (binding.flowId) {
+    return (
+      <div className={local.binding}>
+        <div className={local.bindingHead}>
+          <h3 className={local.bindingTitle}>
+            {APPROVAL_KIND_LABELS[binding.kind]}
+            {hint ? <HelpTip text={hint} /> : null}
+          </h3>
+        </div>
+        <div className={local.bindingBody}>
+          <Callout
+            tone="info"
+            title={`Đang duyệt theo quy trình “${binding.flowName ?? 'Quy trình duyệt'}”`}
+            actions={
+              <a className={styles.buttonGhost} href={`#settings/approval-flows/${binding.flowId}`}>
+                Mở quy trình duyệt
+              </a>
+            }
+          >
+            Người duyệt do quy trình quyết định. Tạm dừng quy trình để quay về cách duyệt theo ngưỡng.
+          </Callout>
+        </div>
+      </div>
+    );
+  }
   return (
     <form
       noValidate

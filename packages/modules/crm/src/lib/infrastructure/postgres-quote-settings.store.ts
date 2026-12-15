@@ -6,7 +6,10 @@ import {
   type ApprovalMode,
   type QuoteApprovalSettings,
 } from '@enterprise-platform/contracts-crm';
+import type { ActiveApprovalFlowRef } from '../application/approval-flow.port.js';
 import type { QuoteSettingsStore } from '../application/quote-store.port.js';
+import { isApprovalFlowKind } from '@enterprise-platform/contracts-crm';
+import { readActiveApprovalFlow } from './postgres-approval-flow.store.js';
 import { normalizeQuoteApprovalSettings } from '../domain/quote-approval-policy.js';
 import type { CrmDatabase } from './crm.database.js';
 import { toIso } from './sql-helpers.js';
@@ -55,7 +58,11 @@ export class PostgresQuoteSettingsStore implements QuoteSettingsStore {
     const result = await pool.query<BindingRow>(
       `SELECT kind, mode, procedure_definition_id, procedure_definition_name, updated_at FROM crm_schema.approval_bindings`,
     );
-    return APPROVAL_KINDS.map((kind) => toBinding(kind, result.rows.find((row) => row.kind === kind)));
+    return Promise.all(
+      APPROVAL_KINDS.map(async (kind) =>
+        withActiveFlow(isApprovalFlowKind(kind) ? await readActiveApprovalFlow(pool, kind) : undefined, toBinding(kind, result.rows.find((row) => row.kind === kind))),
+      ),
+    );
   }
 
   async binding(tenantId: string, kind: ApprovalKind): Promise<ApprovalBinding> {
@@ -65,7 +72,12 @@ export class PostgresQuoteSettingsStore implements QuoteSettingsStore {
          FROM crm_schema.approval_bindings WHERE kind = $1`,
       [kind],
     );
-    return toBinding(kind, result.rows[0]);
+    return withActiveFlow(isApprovalFlowKind(kind) ? await readActiveApprovalFlow(pool, kind) : undefined, toBinding(kind, result.rows[0]));
+  }
+
+  async activeFlow(tenantId: string, kind: ApprovalKind): Promise<ActiveApprovalFlowRef | undefined> {
+    if (!isApprovalFlowKind(kind)) return undefined;
+    return readActiveApprovalFlow(await this.database.pool(tenantId), kind);
   }
 
   async saveBinding(tenantId: string, binding: Omit<ApprovalBinding, 'updatedAt'>, actorId: string): Promise<void> {
@@ -79,6 +91,22 @@ export class PostgresQuoteSettingsStore implements QuoteSettingsStore {
       [binding.kind, binding.mode, binding.procedureDefinitionId, binding.procedureDefinitionName, actorId],
     );
   }
+}
+
+/**
+ * Luồng duyệt Hoạt động thắng cách duyệt đã lưu: cách duyệt thành "qua Quy trình" với định nghĩa của luồng. Chỉ đổi
+ * giá trị trả về, không ghi bảng `approval_bindings` nên tạm dừng hay xoá luồng thì cách duyệt cũ hiện lại nguyên vẹn.
+ */
+function withActiveFlow(flow: ActiveApprovalFlowRef | undefined, binding: ApprovalBinding): ApprovalBinding {
+  if (!flow) return binding;
+  return {
+    ...binding,
+    mode: 'PROCEDURE',
+    procedureDefinitionId: flow.definitionId,
+    procedureDefinitionName: flow.name,
+    flowId: flow.flowId,
+    flowName: flow.name,
+  };
 }
 
 /** Chưa có dòng nghĩa là duyệt trực tiếp. */

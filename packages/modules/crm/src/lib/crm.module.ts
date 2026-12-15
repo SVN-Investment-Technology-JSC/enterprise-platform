@@ -29,7 +29,12 @@ import {
   type PriceListSyncStore,
   type PricingStore,
 } from './application/pricing-store.port.js';
-import { REPORTING_LINE_READER } from './application/organization-scope.port.js';
+import { ORGANIZATION_DIRECTORY, REPORTING_LINE_READER } from './application/organization-scope.port.js';
+import { ApprovalFlowService } from './application/approval-flow.service.js';
+import { ApprovalProgressService } from './application/approval-progress.service.js';
+import { CRM_APPROVAL_FLOW_STORE } from './application/approval-flow.port.js';
+import { PostgresApprovalFlowStore } from './infrastructure/postgres-approval-flow.store.js';
+import { ApprovalFlowsController } from './presentation/approval-flows.controller.js';
 import {
   CRM_ACTIVITY_STORE,
   CRM_CUSTOMER_GROUP_STORE,
@@ -104,7 +109,8 @@ import {
   type QuoteSettingsStore,
   type QuoteStore,
 } from './application/quote-store.port.js';
-import type { ReportingLineReader } from './application/organization-scope.port.js';
+import type { OrganizationDirectory, ReportingLineReader } from './application/organization-scope.port.js';
+import type { ApprovalFlowStore } from './application/approval-flow.port.js';
 import {
   ApprovalSettingsController,
   InternalInstancesController,
@@ -257,6 +263,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     SalesOrganizationsController,
     QuoteRelationController,
     ApprovalSettingsController,
+    ApprovalFlowsController,
     BusinessPlansController,
     TasksController,
     InternalInstancesController,
@@ -293,6 +300,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     },
     { provide: REPORTING_LINE_READER, useExisting: HttpOrganizationScope },
     { provide: CRM_PEOPLE_DIRECTORY, useExisting: HttpOrganizationScope },
+    { provide: ORGANIZATION_DIRECTORY, useExisting: HttpOrganizationScope },
     // Phạm vi xem theo nhánh (Phân quyền → Phạm vi xem, khu vực `CRM_DATA_SCOPE`): chỉ mở lối đọc.
     { provide: CRM_BRANCH_SCOPE_READER, useFactory: () => new HttpCrmBranchScope() },
     {
@@ -457,9 +465,35 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     store(CRM_QUOTE_SETTINGS_STORE, (database) => new PostgresQuoteSettingsStore(database)),
     {
       provide: CRM_APPROVAL_LINKS,
-      useFactory: (database: CrmDatabase, procedures: ProcedureClient, people: PeopleDirectory) =>
-        new PostgresApprovalLinks(database, procedures, people),
-      inject: [CrmDatabase, CRM_PROCEDURE_CLIENT, CRM_PEOPLE_DIRECTORY],
+      useFactory: (database: CrmDatabase, procedures: ProcedureClient, people: PeopleDirectory, organization: OrganizationDirectory) =>
+        new PostgresApprovalLinks(database, procedures, people, organization),
+      inject: [CrmDatabase, CRM_PROCEDURE_CLIENT, CRM_PEOPLE_DIRECTORY, ORGANIZATION_DIRECTORY],
+    },
+    // Quy trình duyệt của Kinh doanh: luồng lưu ở `crm_schema.settings`, công bố định nghĩa sang module Quy trình.
+    store(CRM_APPROVAL_FLOW_STORE, (database) => new PostgresApprovalFlowStore(database)),
+    {
+      provide: ApprovalFlowService,
+      useFactory: (
+        flows: ApprovalFlowStore,
+        procedures: ProcedureClient,
+        people: PeopleDirectory,
+        organization: OrganizationDirectory,
+        groups: CustomerGroupStore,
+        form: QuoteFormStore,
+        settings: QuoteSettingsStore,
+      ) =>
+        new ApprovalFlowService(flows, procedures, people, organization, {
+          customerGroups: async (tenantId) => (await groups.listGroups(tenantId)).map((group) => ({ id: group.id, name: group.name })),
+          quoteTypes: async (tenantId) => (await form.listTypes(tenantId, false)).map((type) => ({ id: type.id, name: type.name })),
+          quoteApprovalSettings: (tenantId) => settings.approvalSettings(tenantId),
+        }),
+      inject: [CRM_APPROVAL_FLOW_STORE, CRM_PROCEDURE_CLIENT, CRM_PEOPLE_DIRECTORY, ORGANIZATION_DIRECTORY, CRM_CUSTOMER_GROUP_STORE, CRM_QUOTE_FORM_STORE, CRM_QUOTE_SETTINGS_STORE],
+    },
+    {
+      provide: ApprovalProgressService,
+      useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore) =>
+        new ApprovalProgressService(quotes, procedures, flows),
+      inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE],
     },
     {
       provide: QuoteService,

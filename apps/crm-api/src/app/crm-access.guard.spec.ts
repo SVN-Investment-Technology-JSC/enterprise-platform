@@ -108,6 +108,10 @@ describe('CrmAccessGuard', () => {
       canDeleteDocument: false,
       canViewQuoteCost: false,
       canManage: false,
+      canReadApprovalFlow: false,
+      canWriteApprovalFlow: false,
+      canActivateApprovalFlow: false,
+      canDeleteApprovalFlow: false,
     });
   });
 
@@ -142,6 +146,21 @@ describe('CrmAccessGuard', () => {
       canApproveReceivableAdjustment: adjustment,
       canWriteReceivable: false,
     });
+  });
+
+  it('Quy trình duyệt của Kinh doanh: bốn quyền riêng, crm.manage không kéo theo; ghi, kích hoạt, xoá đều kéo theo quyền xem', async () => {
+    const manager = user(['crm.manage']);
+    await expect(manager.guard.canActivate(manager.context)).resolves.toBe(true);
+    expect(manager.request.crmActor).toMatchObject({ canReadApprovalFlow: false, canWriteApprovalFlow: false, canActivateApprovalFlow: false, canDeleteApprovalFlow: false });
+    const writer = user(['crm.approval_flow.write']);
+    await expect(writer.guard.canActivate(writer.context)).resolves.toBe(true);
+    expect(writer.request.crmActor).toMatchObject({ canReadApprovalFlow: true, canWriteApprovalFlow: true, canActivateApprovalFlow: false, canDeleteApprovalFlow: false });
+    const activator = user(['crm.approval_flow.activate']);
+    await expect(activator.guard.canActivate(activator.context)).resolves.toBe(true);
+    expect(activator.request.crmActor).toMatchObject({ canReadApprovalFlow: true, canWriteApprovalFlow: false, canActivateApprovalFlow: true });
+    const deleter = user(['crm.approval_flow.delete']);
+    await expect(deleter.guard.canActivate(deleter.context)).resolves.toBe(true);
+    expect(deleter.request.crmActor).toMatchObject({ canReadApprovalFlow: true, canDeleteApprovalFlow: true, canWriteApprovalFlow: false });
   });
 
   it('quyền tài liệu: crm.document.write và crm.document.delete tách riêng; crm.manage kéo theo ghi, không kéo theo xoá', async () => {

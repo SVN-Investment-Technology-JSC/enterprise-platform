@@ -1,4 +1,5 @@
 import type { ProcedureDefinitionOption } from '@enterprise-platform/contracts-crm';
+import type { ManagedDefinitionRequest, ProcedureStepOverview } from '../application/approval-flow.port.js';
 import type {
   ForwardedSession,
   ProcedureActionableReader,
@@ -160,6 +161,37 @@ export class HttpProcedureClient implements ProcedureClient, ProcedureActionable
     throw procedureUnavailable(await errorMessage(response, `Quy trình trả mã ${response.status}.`));
   }
 
+  /** Dựng và công bố định nghĩa của một luồng duyệt (`POST /v1/internal/managed-definitions`). */
+  async createManagedDefinition(tenantId: string, request: ManagedDefinitionRequest): Promise<{ id: string; code: string; name: string }> {
+    const response = await this.call(this.url('/v1/internal/managed-definitions'), {
+      method: 'POST',
+      headers: { ...this.serviceHeaders(tenantId), 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(20_000),
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      const message = await errorMessage(response, `Quy trình trả mã ${response.status}.`);
+      if ([401, 403, 408, 429].includes(response.status) || response.status >= 500) throw procedureUnavailable(message);
+      throw new CrmError(PROCEDURE_REJECTED, message, 422);
+    }
+    const body = (await response.json().catch(() => ({}))) as { id?: unknown; code?: unknown; name?: unknown };
+    if (typeof body.id !== 'string' || !body.id) throw procedureUnavailable('Quy trình không trả mã định nghĩa.');
+    return { id: body.id, code: typeof body.code === 'string' ? body.code : '', name: typeof body.name === 'string' ? body.name : '' };
+  }
+
+  /** Các bước của hồ sơ (`GET /v1/internal/instances/:id/step-overview`); 404 là `undefined`. Lỗi hạ tầng ném 503. */
+  async stepOverview(tenantId: string, instanceId: string): Promise<ProcedureStepOverview | undefined> {
+    const response = await this.call(this.url(`/v1/internal/instances/${encodeURIComponent(instanceId)}/step-overview`), {
+      headers: this.serviceHeaders(tenantId),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.status === 404) return undefined;
+    if (!response.ok) throw procedureUnavailable(await errorMessage(response, `Quy trình trả mã ${response.status}.`));
+    const body = (await response.json().catch(() => null)) as ProcedureStepOverview | null;
+    if (!body || !Array.isArray(body.steps)) throw procedureUnavailable('Quy trình trả dữ liệu tiến trình không hợp lệ.');
+    return body;
+  }
+
   /**
    * Trong các hồ sơ `ids` (tối đa 100), những hồ sơ người dùng đang được giao xử lý (duyệt, từ chối, trả lại), qua
    * `POST /v1/internal/instances/actionable`.
@@ -186,9 +218,16 @@ export class HttpProcedureClient implements ProcedureClient, ProcedureActionable
       throw new CrmConflictError('PROCEDURE_NOT_PUBLISHED', 'Quy trình không tồn tại hoặc chưa có phiên bản công bố.');
     }
     if (!response.ok) throw procedureUnavailable();
-    const body = (await response.json().catch(() => ({}))) as { id?: unknown; code?: unknown; name?: unknown };
+    const body = (await response.json().catch(() => ({}))) as { id?: unknown; code?: unknown; name?: unknown; managedBy?: unknown };
     if (typeof body.id !== 'string') {
       throw new CrmConflictError('PROCEDURE_NOT_PUBLISHED', 'Quy trình không tồn tại hoặc chưa có phiên bản công bố.');
+    }
+    // Định nghĩa do luồng duyệt của Kinh doanh sinh ra: do luồng quản lý, không gắn tay làm cách duyệt.
+    if (body.managedBy) {
+      throw new CrmConflictError(
+        'PROCEDURE_MANAGED',
+        'Quy trình này do mục Phê duyệt → Quy trình duyệt quản lý; hãy cấu hình luồng ở đó.',
+      );
     }
     return { id: body.id, code: typeof body.code === 'string' ? body.code : '', name: typeof body.name === 'string' ? body.name : '' };
   }

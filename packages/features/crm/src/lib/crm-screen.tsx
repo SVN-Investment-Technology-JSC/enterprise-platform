@@ -407,7 +407,13 @@ function SalesView({
     case 'activities':
       return <ActivitiesPage focusId={sub} />;
     case 'settings':
-      return <CrmSettingsPage tab={sub} onTab={(tab) => navigate('settings', tab === 'general' ? undefined : tab)} />;
+      return (
+        <CrmSettingsPage
+          tab={sub}
+          onTab={(tab) => navigate('settings', tab === 'general' ? undefined : tab)}
+          onOpenFlow={(id) => navigate('settings', id ? `approval-flows/${id}` : 'approval-flows')}
+        />
+      );
     default:
       return <Placeholder page={page} />;
   }

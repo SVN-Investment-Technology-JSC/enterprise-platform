@@ -16,6 +16,9 @@ import {
   PROCEDURE_INVENTORY_SOURCE_TYPE,
   PROCEDURE_COMMENT_SUMMARIES,
   PROCEDURE_SYSTEM_ACTOR_ID,
+  PROCEDURE_MANAGED_CATEGORY,
+  type ProcedureManagedBy,
+  type CreateManagedProcedureDefinitionRequest,
   type ProcedureInventoryStockIssuedPayload,
   type ProcedureIssueMaterialOrder,
   type ProcedurePurchaseMaterialOrder,
@@ -348,6 +351,20 @@ export const AUTO_COMPLETE_SOURCE_TYPES: readonly string[] = [
   'crm_tender_plan',
   'crm_business_plan',
 ];
+/** Người theo dõi do dịch vụ nội bộ gửi: chỉ nhận mã UUID, bỏ trùng, tối đa 50; không có thì không thêm trường. */
+function parseObservers(value: unknown): { observerIds?: string[] } {
+  if (!Array.isArray(value)) return {};
+  const ids = [
+    ...new Set(
+      value
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim().toLowerCase())
+        .filter((item) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(item)),
+    ),
+  ].slice(0, 50);
+  return ids.length ? { observerIds: ids } : {};
+}
+
 /** Người tạo thật khi dịch vụ nội bộ mở hồ sơ thay người khởi tạo; sai hình dạng thì bỏ qua (không chặn khởi tạo). */
 function parseCreatedOnBehalfBy(value: unknown): { userId: string; name: string } | undefined {
   if (!value || typeof value !== 'object') return undefined;
@@ -694,12 +711,13 @@ export class ProcedureEngineApplication {
       },
       // The process matrix is a design artefact: participants execute work orders
       // but can still select published definitions to initiate or link work orders.
+      // Định nghĩa do phân hệ khác quản lý (luồng duyệt của Kinh doanh...) không hiện ở đây: chỉ hồ sơ của chúng hiện.
       definitions: actor.canDesign || actor.canPublish
         ? state.definitions
-            .filter((d) => !d.deletedAt)
+            .filter((d) => !d.deletedAt && !d.managedBy)
             .sort((left, right) => left.name.localeCompare(right.name, 'vi'))
         : state.definitions
-            .filter((d) => d.status === 'published' && !d.deletedAt)
+            .filter((d) => d.status === 'published' && !d.deletedAt && !d.managedBy)
             .sort((left, right) => left.name.localeCompare(right.name, 'vi')),
       instances: visibleInstances,
     };
@@ -713,7 +731,7 @@ export class ProcedureEngineApplication {
     if (!actor.canCreateInstances) return [];
     const state = await this.store.read(actor.tenantId);
     return state.definitions
-      .filter((definition) => definition.status === 'published' && !definition.deletedAt)
+      .filter((definition) => definition.status === 'published' && !definition.deletedAt && !definition.managedBy)
       .filter(
         (definition) =>
           actor.isOverride ||
@@ -1085,11 +1103,13 @@ export class ProcedureEngineApplication {
   async createDefinition(
     actor: ProcedureActor,
     input: CreateProcedureDefinitionRequest,
+    managedBy?: ProcedureManagedBy,
   ): Promise<ProcedureDefinition> {
     this.requireDesigner(actor);
     validateDefinitionDraft(input);
     // Chỉ tạo MỚI mới tính vào `procedure_definitions` (sửa, công bố, mở lại bản nháp, lưu trữ không chiếm thêm suất).
-    await this.tenantLimits?.assertWithinLimit(actor.tenantId, 'procedure_definitions');
+    // Định nghĩa do phân hệ khác quản lý không tính: người dùng không tự tạo ra chúng.
+    if (!managedBy) await this.tenantLimits?.assertWithinLimit(actor.tenantId, 'procedure_definitions');
     return this.store.transaction(actor.tenantId, (state) => {
       const code = input.code.trim().toUpperCase();
       const taken = state.definitions.find((definition) => definition.code === code);
@@ -1135,6 +1155,7 @@ export class ProcedureEngineApplication {
             })),
           })),
         attributes: undefined,
+        ...(managedBy ? { managedBy: { ...managedBy } } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -1185,6 +1206,7 @@ export class ProcedureEngineApplication {
     const value = category?.trim() || undefined;
     return this.store.transaction(actor.tenantId, (state) => {
       const definition = this.requireDefinition(state.definitions, definitionId);
+      this.assertNotManaged(definition);
       definition.category = value;
       return definition;
     });
@@ -1204,6 +1226,7 @@ export class ProcedureEngineApplication {
     const bulkActions = normalizeBulkActions(value);
     return this.store.transaction(actor.tenantId, (state) => {
       const definition = this.requireDefinition(state.definitions, definitionId);
+      this.assertNotManaged(definition);
       if (bulkActions) definition.bulkActions = bulkActions;
       else delete definition.bulkActions;
       definition.updatedAt = this.clock.now().toISOString();
@@ -1219,6 +1242,7 @@ export class ProcedureEngineApplication {
     this.requireDesigner(actor);
     return this.store.transaction(actor.tenantId, (state) => {
       const definition = this.requireDefinition(state.definitions, definitionId);
+      this.assertNotManaged(definition);
       if (definition.status !== 'draft') {
         throw new ProcedureEngineError(
           'conflict',
@@ -1341,6 +1365,7 @@ export class ProcedureEngineApplication {
     this.requireDesigner(actor);
     return this.store.transaction(actor.tenantId, (state) => {
       const definition = this.requireDefinition(state.definitions, definitionId);
+      this.assertNotManaged(definition);
       if (definition.status === 'draft') {
         throw new ProcedureEngineError('conflict', 'Quy trình này đã là bản nháp rồi.');
       }
@@ -1353,6 +1378,7 @@ export class ProcedureEngineApplication {
   async publishDefinition(
     actor: ProcedureActor,
     definitionId: string,
+    options: { readonly allowManaged?: boolean } = {},
   ): Promise<ProcedureDefinition> {
     this.requirePublisher(actor);
 
@@ -1365,6 +1391,7 @@ export class ProcedureEngineApplication {
     if (!draft) {
       throw new ProcedureEngineError('not_found', 'Không tìm thấy quy trình.');
     }
+    if (!options.allowManaged) this.assertNotManaged(draft);
     const resolvedTasks = await this.resolveInventoryTaskTemplates(actor.tenantId, draft);
     const resolvedMaterials = await this.resolveStepMaterials(actor.tenantId, draft);
     await this.requireFinanceCapabilities(actor.tenantId, draft);
@@ -1524,6 +1551,7 @@ export class ProcedureEngineApplication {
     this.requirePublisher(actor);
     return this.store.transaction(actor.tenantId, (state) => {
       const definition = this.requireDefinition(state.definitions, definitionId);
+      this.assertNotManaged(definition);
       if (definition.status === 'archived') {
         throw new ProcedureEngineError(
           'conflict',
@@ -2164,6 +2192,7 @@ export class ProcedureEngineApplication {
     }
     await this.store.transaction(actor.tenantId, (draft) => {
       const definition = this.requireDefinition(draft.definitions, definitionId);
+      this.assertNotManaged(definition);
       if (definition.status === 'archived') {
         const now = this.clock.now().toISOString();
         definition.deletedAt = now;
@@ -3278,6 +3307,100 @@ export class ProcedureEngineApplication {
     });
   }
 
+  /**
+   * Dựng và công bố một định nghĩa do phân hệ khác quản lý (service token; ví dụ luồng duyệt của Kinh doanh). Mỗi lần
+   * phân hệ nguồn đổi sơ đồ là một định nghĩa MỚI (cùng `source` + `ref`, `version` tăng): hồ sơ đang chạy giữ định nghĩa cũ,
+   * hồ sơ mới dùng bản mới. Gọi lại cùng `source`/`ref`/`version` trả lại bản đã có (idempotent). Bản cũ không còn hồ sơ
+   * chạy và đã quá một ngày thì lưu trữ cho gọn. Mọi luật công bố vẫn áp như quy trình người dùng tự dựng.
+   */
+  async createManagedDefinition(
+    tenantId: string,
+    input: CreateManagedProcedureDefinitionRequest,
+  ): Promise<{ id: string; code: string; name: string; version: number }> {
+    const source = input?.source?.trim().toLowerCase();
+    const ref = input?.ref?.trim();
+    if (!source || !/^[a-z][a-z0-9_-]{0,31}$/.test(source)) {
+      throw new ProcedureEngineError('validation', 'source không hợp lệ.');
+    }
+    if (!ref || ref.length > 80) throw new ProcedureEngineError('validation', 'ref là bắt buộc.');
+    if (!Number.isInteger(input.version) || input.version < 1) {
+      throw new ProcedureEngineError('validation', 'version phải là số nguyên dương.');
+    }
+    if (!input.definition || typeof input.definition !== 'object') {
+      throw new ProcedureEngineError('validation', 'Thiếu nội dung định nghĩa.');
+    }
+    const systemActor: ProcedureActor = {
+      tenantId,
+      userId: PROCEDURE_SYSTEM_ACTOR_ID,
+      membershipId: PROCEDURE_SYSTEM_ACTOR_ID,
+      displayName: `Hệ thống (${source})`,
+      canDesign: true,
+      canPublish: true,
+      canCreateInstances: false,
+      isOverride: false,
+      organizationUnitIds: [],
+      positionIds: [],
+    };
+    const existing = (await this.store.read(tenantId)).definitions.find(
+      (item) => item.managedBy?.source === source && item.managedBy.ref === ref && item.managedBy.version === input.version && !item.deletedAt,
+    );
+    let definition = existing;
+    if (!definition) {
+      definition = await this.createDefinition(
+        systemActor,
+        { ...input.definition, category: PROCEDURE_MANAGED_CATEGORY },
+        { source, ref, version: input.version },
+      );
+    }
+    if (definition.status === 'draft') {
+      definition = await this.publishDefinition(systemActor, definition.id, { allowManaged: true });
+    }
+    const created = definition;
+    await this.retireSupersededManaged(tenantId, source, ref, created.id).catch((error) => {
+      this.logger.warn(`Không lưu trữ được bản cũ của ${source}:${ref}: ${errorText(error)}`);
+    });
+    return { id: created.id, code: created.code, name: created.name, version: input.version };
+  }
+
+  /** Lọc giá trị thuộc tính cấp quy trình theo định nghĩa: bỏ khoá lạ và lựa chọn ngoài danh sách (xem `createInstance`). */
+  private async supportedAttributeValues(
+    tenantId: string,
+    definitionId: string,
+    values: Record<string, ProcedureAttributeValue>,
+  ): Promise<Record<string, ProcedureAttributeValue>> {
+    const definition = (await this.store.read(tenantId)).definitions.find((item) => item.id === definitionId);
+    if (!definition) return values;
+    const kept: Record<string, ProcedureAttributeValue> = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (key.startsWith('step:')) {
+        kept[key] = value;
+        continue;
+      }
+      const code = key.startsWith('process:') ? key.slice('process:'.length) : key;
+      const attribute = (definition.attributes ?? []).find((item) => item.code === code);
+      if (!attribute) continue;
+      const raw: unknown = value && typeof value === 'object' && 'value' in value ? (value as { value: unknown }).value : value;
+      if (attribute.type === 'select' && !attribute.options?.some((option) => option.code === raw)) continue;
+      kept[key] = value;
+    }
+    return kept;
+  }
+
+  /** Lưu trữ bản cũ của một định nghĩa do phân hệ khác quản lý: không còn hồ sơ chạy và đã quá một ngày. */
+  private async retireSupersededManaged(tenantId: string, source: string, ref: string, keepId: string): Promise<void> {
+    const cutoff = this.clock.now().getTime() - 24 * 60 * 60 * 1000;
+    await this.store.transaction(tenantId, (state) => {
+      for (const definition of state.definitions) {
+        if (definition.id === keepId || definition.status !== 'published' || definition.deletedAt) continue;
+        if (definition.managedBy?.source !== source || definition.managedBy.ref !== ref) continue;
+        if (Date.parse(definition.updatedAt) > cutoff) continue;
+        if (state.instances.some((item) => item.definitionId === definition.id && item.status === 'running')) continue;
+        definition.status = 'archived';
+        definition.updatedAt = this.clock.now().toISOString();
+      }
+    });
+  }
+
   async createInstance(
     tenantId: string,
     input: CreateProcedureInstanceRequest,
@@ -3302,6 +3425,14 @@ export class ProcedureEngineApplication {
         `autoCompleteInitiatorStep chỉ nhận khi sourceType là ${AUTO_COMPLETE_SOURCE_TYPES.join(', ')}.`,
       );
     }
+
+    // Nguồn Bán hàng (`crm_*`) gửi giá trị suy ra từ chứng từ: thuộc tính không còn trong định nghĩa, hoặc lựa chọn không có
+    // trong danh sách (người phụ trách, nhóm khách chưa được điều kiện nào nhắc tới), được bỏ qua thay vì làm hỏng việc
+    // gửi duyệt. Giá trị bị bỏ là giá trị không điều kiện nào dùng tới nên không đổi nhánh được chọn.
+    const attributeValues =
+      typeof input.sourceType === 'string' && input.sourceType.startsWith('crm_') && input.attributeValues
+        ? await this.supportedAttributeValues(tenantId, input.definitionId, input.attributeValues)
+        : input.attributeValues;
 
     // A service, not a person, is starting this. initiated_by is a uuid column,
     // so the provenance goes to sourceType/sourceId rather than into the actor id.
@@ -3330,10 +3461,11 @@ export class ProcedureEngineApplication {
       assetCode: input.assetCode?.trim() || undefined,
       initiatedBy: input.initiatedBy,
       initiatedByName: input.initiatedByName,
-      attributeValues: input.attributeValues,
+      attributeValues,
       expectedDefinitionSnapshot: input.expectedDefinitionSnapshot,
       autoCompleteInitiatorStep: input.autoCompleteInitiatorStep,
       createdOnBehalfBy: parseCreatedOnBehalfBy(input.createdOnBehalfBy),
+      ...parseObservers(input.observerIds),
     });
 
     const current = instance.steps.find((step) => step.id === instance.currentStepId);
@@ -5945,6 +6077,16 @@ export class ProcedureEngineApplication {
     return check.allowed
       ? undefined
       : `Cảnh báo: ${name} ghi sổ ${payload.code} nhưng không phụ trách bước Tài chính lúc nhận kết quả (${check.reason ?? 'không khớp phân công'}).`;
+  }
+
+  /** Định nghĩa do phân hệ khác quản lý không sửa được ở Quy trình (chỉ phân hệ nguồn tạo bản mới). */
+  private assertNotManaged(definition: ProcedureDefinition): void {
+    if (definition.managedBy) {
+      throw new ProcedureEngineError(
+        'conflict',
+        'Quy trình này do phân hệ khác quản lý (ví dụ Quy trình duyệt của Kinh doanh); hãy chỉnh ở phân hệ đó.',
+      );
+    }
   }
 
   private requireDefinition(

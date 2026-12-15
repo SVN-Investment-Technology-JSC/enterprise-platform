@@ -1,0 +1,218 @@
+{
+  "code": "CRM-QUOTE-11111111-V1",
+  "name": "Duyệt báo giá",
+  "description": "Luồng duyệt do Kinh doanh quản lý (Báo giá), phiên bản 1.",
+  "kind": "process",
+  "steps": [
+    {
+      "key": "S",
+      "order": 1,
+      "name": "Người lập gửi duyệt",
+      "assignments": [
+        {
+          "role": "S",
+          "subjectType": "everyone",
+          "subjectId": "everyone"
+        }
+      ]
+    },
+    {
+      "key": "B1",
+      "order": 2,
+      "name": "Tổng giám đốc duyệt",
+      "assignments": [
+        {
+          "role": "A",
+          "subjectType": "position",
+          "subjectId": "pos-tgd",
+          "subjectLabel": "Tổng giám đốc"
+        }
+      ]
+    },
+    {
+      "key": "B2",
+      "order": 3,
+      "name": "Trưởng đơn vị kinh doanh duyệt",
+      "assignments": [
+        {
+          "role": "A",
+          "subjectType": "organization_unit",
+          "subjectId": "unit-kd",
+          "subjectLabel": "Phòng Kinh doanh"
+        }
+      ]
+    },
+    {
+      "key": "B3",
+      "order": 4,
+      "name": "Quản lý trực tiếp duyệt",
+      "assignments": [
+        {
+          "role": "A",
+          "subjectType": "initiator_manager",
+          "subjectId": "",
+          "subjectLabel": "Quản lý trực tiếp của người lập",
+          "managerFallback": {
+            "subjectType": "user",
+            "subjectId": "u-backup",
+            "subjectLabel": "Người dự phòng"
+          }
+        }
+      ]
+    },
+    {
+      "key": "B4",
+      "order": 5,
+      "name": "Kế toán kiểm tra",
+      "approvalMode": "all",
+      "assignments": [
+        {
+          "role": "A",
+          "subjectType": "user",
+          "subjectId": "u-ketoan-1",
+          "subjectLabel": "Kế toán 1"
+        },
+        {
+          "role": "A",
+          "subjectType": "user",
+          "subjectId": "u-ketoan-2",
+          "subjectLabel": "Kế toán 2"
+        }
+      ]
+    }
+  ],
+  "attributes": [
+    {
+      "id": "",
+      "code": "tong_gia_tri",
+      "name": "Tổng giá trị báo giá",
+      "type": "money",
+      "required": false
+    },
+    {
+      "id": "",
+      "code": "bien_loi_nhuan",
+      "name": "Biên lợi nhuận",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "",
+      "code": "chiet_khau_binh_quan",
+      "name": "Chiết khấu bình quân",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "",
+      "code": "nhom_khach_hang",
+      "name": "Nhóm khách hàng",
+      "type": "select",
+      "required": false,
+      "options": [
+        {
+          "code": "grp-vip",
+          "label": "Khách VIP"
+        }
+      ]
+    }
+  ],
+  "gateways": [
+    {
+      "id": "",
+      "key": "G1",
+      "name": "Điều kiện 1",
+      "type": "exclusive",
+      "afterStepId": "S",
+      "branches": [
+        {
+          "id": "",
+          "key": "G1_N1",
+          "label": "Giá trị lớn",
+          "isDefault": false,
+          "condition": {
+            "combinator": "and",
+            "rules": [
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "tong_gia_tri"
+                },
+                "operator": "gte",
+                "value": 1000000000
+              }
+            ]
+          },
+          "stepIds": [
+            "B1"
+          ]
+        },
+        {
+          "id": "",
+          "key": "G1_N2",
+          "label": "Biên thấp hoặc chiết khấu cao",
+          "isDefault": false,
+          "condition": {
+            "combinator": "or",
+            "rules": [
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "bien_loi_nhuan"
+                },
+                "operator": "lt",
+                "value": 10
+              },
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "chiet_khau_binh_quan"
+                },
+                "operator": "gt",
+                "value": 15
+              }
+            ]
+          },
+          "stepIds": [
+            "B2"
+          ]
+        },
+        {
+          "id": "",
+          "key": "G1_N3",
+          "label": "Nhóm khách VIP",
+          "isDefault": false,
+          "condition": {
+            "combinator": "and",
+            "rules": [
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "nhom_khach_hang"
+                },
+                "operator": "in",
+                "value": [
+                  "grp-vip"
+                ]
+              }
+            ]
+          },
+          "stepIds": []
+        },
+        {
+          "id": "",
+          "key": "G1_CON_LAI",
+          "label": "Còn lại",
+          "isDefault": true,
+          "stepIds": [
+            "B3"
+          ]
+        }
+      ]
+    }
+  ]
+}
