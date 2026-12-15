@@ -255,10 +255,11 @@ export class MailController {
     @Query('scope') scope?: string,
     @Query('since') since?: string,
     @Query('before') before?: string,
+    @Query('preview') preview?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
-    return this.mail.list(await this.reader(request), { account, folder, filter, q, scope, since, before, page, pageSize });
+    return this.mail.list(await this.reader(request), { account, folder, filter, q, scope, since, before, preview: preview === '1', page, pageSize });
   }
 
   @Get('messages/:uid')

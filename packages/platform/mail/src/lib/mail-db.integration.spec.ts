@@ -56,9 +56,11 @@ integration('Mail trên Postgres thật', () => {
 
   it('migration 0057 chạy lại nhiều lần vẫn an toàn', async () => {
     const root = resolve(process.cwd(), '../../../migrations');
-    const sql = await readFile(resolve(root, 'tenant/core/0057-mail-tich-hop.sql'), 'utf8');
-    await pool.query(sql);
-    await pool.query(sql);
+    for (const file of ['tenant/core/0057-mail-tich-hop.sql', 'tenant/core/0058-mail-mo-rong.sql']) {
+      const sql = await readFile(resolve(root, file), 'utf8');
+      await pool.query(sql);
+      await pool.query(sql);
+    }
   });
 
   it('cấu hình máy chủ: chưa có thì rỗng, lưu rồi đọc lại đúng', async () => {
@@ -244,5 +246,55 @@ integration('Mail trên Postgres thật', () => {
     const replies = (await mail.list(carol, { account: aliceMail.id, folder: 'INBOX' })).items.filter((m) => m.subject === 'Bob vắng mặt');
     expect(replies).toHaveLength(1);
     await mail.imapSessions.closeAll();
+  }, 40_000);
+  withServer('tenant mới chạy tới 0057 (chưa có 0058): Mail cơ bản và báo thư mới vẫn chạy, tính năng mở rộng báo chưa sẵn sàng', async () => {
+    const url = new URL(process.env.MAIL_TEST_ADMIN_URL as string);
+    const oldName = `mail_test_old_${randomUUID().replace(/-/g, '')}`;
+    await admin.query(`CREATE DATABASE "${oldName}"`);
+    url.pathname = `/${oldName}`;
+    const oldPool = new Pool({ connectionString: url.toString(), max: 3 });
+    try {
+      const root = resolve(process.cwd(), '../../../migrations');
+      await oldPool.query(await readFile(resolve(root, 'tenant/0001-integration.sql'), 'utf8'));
+      for (const m of TENANT_CORE_MIGRATIONS.filter((item) => item.version !== '0058-mail-mo-rong')) await oldPool.query(await readFile(resolve(root, m.path), 'utf8'));
+      const user = randomUUID();
+      await oldPool.query(`INSERT INTO core_schema.users (id, username, full_name, email, password_hash) VALUES ($1, 'u@old.test', 'U', 'u@old.test', 'x')`, [user]);
+      const oldDatabases = { pool: async () => oldPool };
+      const oldStore = new MailStore(oldDatabases);
+      const host = process.env.MAIL_TEST_HOST as string;
+      await oldStore.saveSettings(tenantId, user, {
+        enabled: true,
+        imap: { host, port: Number(process.env.MAIL_TEST_IMAP_PORT), security: 'ssl' },
+        smtp: { host, port: Number(process.env.MAIL_TEST_SMTP_PORT), security: 'ssl' },
+        emailDomain: 'erp.test',
+        tlsServername: '',
+        usernameMode: 'local',
+        allowInvalidCertificate: true,
+        maxAttachmentMb: 5,
+        maxAccountsPerUser: 3,
+        allowServerOverride: false,
+        saveSentCopy: true,
+      });
+      const id = randomUUID();
+      await oldStore.saveAccount(tenantId, { id, userId: user, email: 'admin@erp.test', username: 'admin', passwordCipher: secrets.encrypt('admin-pass', id), displayName: 'Admin', color: '#2563eb', serverOverride: null, maxAccounts: 3 });
+      const oldMail = new MailService(oldDatabases, { store: oldStore, secrets, policy: new MailHostPolicy(host), sessions: new ImapSessions({ idleMs: 3000 }) });
+      const principal = { kind: 'tenant-user', tenantId, userId: user, email: 'u@old.test', displayName: 'U', roles: [], permissions: ['mail.use'], sessionId: 's', tenantSlug: 't', membershipId: 'm' } as unknown as TenantUserPrincipal;
+      expect((await oldMail.status(principal)).accounts).toHaveLength(1);
+      expect((await oldMail.folders(principal)).length).toBeGreaterThan(0);
+      const extras = new MailExtrasService(oldDatabases, oldMail);
+      await expect(extras.signatures(principal)).rejects.toMatchObject({ code: 'MAIL_NOT_READY' });
+      await expect(extras.templates(principal)).rejects.toMatchObject({ code: 'MAIL_NOT_READY' });
+      await expect(extras.scheduled(principal)).rejects.toMatchObject({ code: 'MAIL_NOT_READY' });
+      const oldWatcher = oldPool as unknown as WatcherPool;
+      expect(await mailScheduledReady(oldWatcher)).toBe(false);
+      await oldPool.query(`UPDATE core_schema.mail_accounts SET last_active_at = now() - interval '5 minutes'`);
+      const first = await sweepMail(oldWatcher, tenantId, { secrets, policy: new MailHostPolicy(host), idleSeconds: 0 });
+      expect(first.checked).toBe(1);
+      expect((await oldStore.accounts(tenantId, user))[0]?.notifiedUidNext).not.toBeNull();
+      await oldMail.imapSessions.closeAll();
+    } finally {
+      await oldPool.end();
+      await admin.query(`DROP DATABASE IF EXISTS "${oldName}" WITH (FORCE)`);
+    }
   }, 40_000);
 });

@@ -11,7 +11,7 @@ mail hosting đang dùng (ví dụ PA Vietnam) qua IMAP/SMTP. ERP **không** là
 | Server | `packages/platform/mail` | NestJS `/api/platform/v1/mail`, chạy trong `apps/api` (cùng `TenantCoreAccess` như Lịch) |
 | Quét thư mới | `packages/platform/mail/src/watcher.ts` | gọi từ `apps/worker` (`processMailJobs`), chạy nền, 120 giây một lượt |
 | Giao diện | `packages/features/mail`, trang `apps/web/src/app/(tenant)/mail` | 3 cột kiểu Outlook, 1 cột trên điện thoại |
-| Dữ liệu | migration core **0057** `0057-mail-tich-hop.sql` | `core_schema.mail_server_settings` (1 dòng/tenant), `core_schema.mail_accounts` (N dòng/người) |
+| Dữ liệu | migration core **0057** `0057-mail-tich-hop.sql` (đã áp ở savina, KHÔNG sửa) và **0058** `0058-mail-mo-rong.sql` (chưa áp) | 0057: `mail_server_settings` (1 dòng/tenant), `mail_accounts` (N dòng/người). 0058: chữ ký, mẫu thư, luật, trả lời tự động, nhóm người nhận, thư hẹn giờ (+ tệp), liên kết nghiệp vụ. Tenant mới chạy tới 0057 vẫn dùng được Mail cơ bản và nhận báo thư mới; các tính năng mở rộng báo chưa sẵn sàng (có test) |
 
 Thư viện: `imapflow` 1.7.8 (MIT), `mailparser` 3.15.5 (MIT), `nodemailer` 10.6.7 (MIT-0), `sanitize-html` (MIT, đã dùng ở Tài chính), Tiptap (MIT, đã dùng ở Tài chính).
 Không dùng `packages/adapters/mail`: gói đó gửi **thư hệ thống** bằng SMTP cấu hình qua biến môi trường (một cấu hình chung, không đính kèm); Mail gửi
@@ -84,7 +84,7 @@ Lỗi: `{ statusCode, code, message }`, `message` là tiếng Việt. Mã: `MAIL
 Kiểu dữ liệu: `packages/contracts/mail/src/lib/mail-contracts.ts`.
 
 ## Triển khai (cấu hình cần nhập, chưa làm gì trên máy chủ)
-1. Chạy migration core 0057 (migrator); **chưa áp ở bất kỳ môi trường nào**.
+1. Migration core 0057 đã áp ở savina; 0058 chưa áp ở đâu (chạy bằng migrator khi user duyệt).
 2. Biến môi trường cho `api` **và** `worker`: `MAIL_SECRET_KEY` (≥ 32 ký tự, khoá mới riêng cho Mail), tuỳ chọn `MAIL_ALLOWED_HOSTS`, `MAIL_SEND_PER_HOUR`, `MAIL_WATCH_INTERVAL_SECONDS`.
 3. Cấp `mail.use` cho vai trò/nhân viên và `mail.settings` cho quản trị ở Phân quyền (web).
 4. Quản trị vào Mail → "Cấu hình máy chủ": tên miền, IMAP (host/cổng/bảo mật), SMTP, mẫu tên đăng nhập, (tuỳ chọn) tên máy chủ trong chứng chỉ, giới hạn → "Kiểm tra kết nối" → Lưu.

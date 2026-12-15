@@ -622,7 +622,7 @@ export class MailService {
 
   list(
     principal: TenantUserPrincipal,
-    query: { account?: string; folder?: string; filter?: string; q?: string; scope?: string; since?: string; before?: string; page?: string | number; pageSize?: string | number },
+    query: { account?: string; folder?: string; filter?: string; q?: string; scope?: string; since?: string; before?: string; preview?: boolean; page?: string | number; pageSize?: string | number },
   ): Promise<MailListResult> {
     const filter: MailListFilter = query.filter === 'unread' || query.filter === 'starred' || query.filter === 'attachments' ? query.filter : 'all';
     return this.imap(principal, query.account, async (client, context) => ({
@@ -633,6 +633,7 @@ export class MailService {
         scope: ['from', 'to', 'subject', 'body'].includes(String(query.scope)) ? (query.scope as MailSearchScope) : 'all',
         ...(query.since ? { since: query.since } : {}),
         ...(query.before ? { before: query.before } : {}),
+        ...(query.preview ? { preview: true } : {}),
         page: Number(query.page ?? 1) || 1,
         pageSize: Number(query.pageSize ?? MAIL_PAGE_SIZE) || MAIL_PAGE_SIZE,
       })),

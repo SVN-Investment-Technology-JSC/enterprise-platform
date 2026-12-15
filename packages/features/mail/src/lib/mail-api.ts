@@ -3,6 +3,20 @@
 import type {
   ConnectMailAccountRequest,
   MailAccountInfo,
+  MailContactGroup,
+  MailContactSuggestion,
+  MailLink,
+  MailRule,
+  MailRulesRunResult,
+  MailScheduledItem,
+  MailSignature,
+  MailTemplate,
+  MailVacation,
+  SaveMailRuleRequest,
+  SaveMailSignatureRequest,
+  SaveMailTemplateRequest,
+  SaveMailContactGroupRequest,
+  CreateMailLinkRequest,
   MailDraftResult,
   MailFlagAction,
   MailFolder,
@@ -98,12 +112,41 @@ export interface ComposePayload {
   html: string;
   priority?: 'high' | 'normal' | 'low';
   readReceipt?: boolean;
+  scheduleAt?: string;
+  meeting?: { summary?: string; start: string; end: string; location?: string };
   replyTo?: { folder: string; uid: number; all?: boolean };
   forwardOf?: { folder: string; uid: number; includeAttachments?: boolean };
   replaceDraft?: { folder: string; uid: number };
 }
 
 export const mailApi = {
+  // chữ ký, mẫu thư, luật, trả lời tự động, nhóm, gợi ý, hẹn giờ, liên kết
+  signatures: async (account?: string) => (await request<{ signatures: MailSignature[] }>(`/signatures${query({ account })}`)).signatures,
+  saveSignature: (account: string, input: SaveMailSignatureRequest) => request<void>(`/accounts/${encodeURIComponent(account)}/signatures`, 'PUT', input),
+  deleteSignature: (id: string) => request<void>(`/signatures/${encodeURIComponent(id)}`, 'DELETE'),
+  templates: async () => (await request<{ templates: MailTemplate[] }>('/templates')).templates,
+  saveTemplate: (input: SaveMailTemplateRequest) => request<void>('/templates', 'PUT', input),
+  deleteTemplate: (id: string) => request<void>(`/templates/${encodeURIComponent(id)}`, 'DELETE'),
+  rules: async (account: string) => (await request<{ rules: MailRule[] }>(`/accounts/${encodeURIComponent(account)}/rules`)).rules,
+  saveRule: (account: string, input: SaveMailRuleRequest) => request<void>(`/accounts/${encodeURIComponent(account)}/rules`, 'PUT', input),
+  deleteRule: (id: string) => request<void>(`/rules/${encodeURIComponent(id)}`, 'DELETE'),
+  runRules: (account: string, folder: string) => request<MailRulesRunResult>(`/accounts/${encodeURIComponent(account)}/rules/run`, 'POST', { folder }),
+  blockSender: (account: string, address: string) => request<void>(`/accounts/${encodeURIComponent(account)}/block`, 'POST', { address }),
+  vacation: (account: string) => request<MailVacation>(`/accounts/${encodeURIComponent(account)}/vacation`),
+  saveVacation: (account: string, input: MailVacation) => request<MailVacation>(`/accounts/${encodeURIComponent(account)}/vacation`, 'PUT', input),
+  groups: async () => (await request<{ groups: MailContactGroup[] }>('/groups')).groups,
+  saveGroup: (input: SaveMailContactGroupRequest) => request<void>('/groups', 'PUT', input),
+  deleteGroup: (id: string) => request<void>(`/groups/${encodeURIComponent(id)}`, 'DELETE'),
+  suggest: async (q: string, account?: string) => (await request<{ suggestions: MailContactSuggestion[] }>(`/suggest${query({ q, account })}`)).suggestions,
+  known: async (account?: string) => (await request<{ addresses: string[] }>(`/known${query({ account })}`)).addresses,
+  scheduled: async () => (await request<{ items: MailScheduledItem[] }>('/scheduled')).items,
+  cancelScheduled: (id: string) => request<void>(`/scheduled/${encodeURIComponent(id)}`, 'DELETE'),
+  link: (input: CreateMailLinkRequest) => request<void>('/links', 'POST', input),
+  links: async (type: string, id: string) => (await request<{ links: MailLink[] }>(`/links${query({ type, id })}`)).links,
+  unlink: (id: string) => request<void>(`/links/${encodeURIComponent(id)}`, 'DELETE'),
+  inviteReply: (account: string, folder: string, uid: number, partstat: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE') =>
+    request<void>(`/messages/${uid}/invite-reply`, 'POST', { accountId: account, folder, partstat }),
+
   status: () => request<MailStatus>('/status'),
   settings: () => request<MailServerSettings>('/settings'),
   saveSettings: (input: SaveMailServerSettingsRequest) => request<MailServerSettings>('/settings', 'PUT', input),
@@ -114,7 +157,7 @@ export const mailApi = {
   disconnect: (id: string) => request<void>(`/accounts/${encodeURIComponent(id)}`, 'DELETE'),
   folders: async (account: string) => (await request<{ folders: MailFolder[] }>(`/folders${query({ account })}`)).folders,
   poll: (account: string, folder: string) => request<{ total: number; unseen: number; uidNext: number; uidValidity: string }>(`/poll${query({ account, folder })}`),
-  list: (input: { account: string; folder: string; filter?: MailListFilter; q?: string; scope?: MailSearchScope; since?: string; before?: string; page?: number; pageSize?: number }) =>
+  list: (input: { account: string; folder: string; filter?: MailListFilter; q?: string; preview?: 1 | undefined; scope?: MailSearchScope; since?: string; before?: string; page?: number; pageSize?: number }) =>
     request<MailListResult>(`/messages${query(input)}`),
   read: (account: string, folder: string, uid: number, options: { images?: boolean; peek?: boolean } = {}) =>
     request<MailMessageDetail>(`/messages/${uid}${query({ account, folder, images: options.images ? 1 : undefined, peek: options.peek ? 1 : undefined })}`),
@@ -126,6 +169,7 @@ export const mailApi = {
   deleteFolder: (account: string, path: string) => request<void>(`/folders${query({ account, path })}`, 'DELETE'),
   send: (payload: ComposePayload, files: readonly File[]) => multipart<MailSendResult>('/send', payload, files),
   saveDraft: (payload: ComposePayload, files: readonly File[]) => multipart<MailDraftResult>('/drafts', payload, files),
+  pin: (account: string, folder: string, uids: readonly number[], on: boolean) => request<void>('/messages/flag', 'POST', { accountId: account, folder, uids, action: on ? 'pin' : 'unpin' }),
   rawUrl: (account: string, folder: string, uid: number) => `${MAIL_BASE}/messages/${uid}/raw${query({ account, folder })}`,
   attachmentUrl: (account: string, folder: string, uid: number, part: string) => `${MAIL_BASE}/messages/${uid}/attachments/${encodeURIComponent(part)}${query({ account, folder })}`,
 };

@@ -57,6 +57,12 @@ export async function mailWatchReady(pool: Db): Promise<boolean> {
   return rows[0]?.ready === true;
 }
 
+/** Đã có migration 0058 (bảng luật, cột trả lời tự động...) chưa. */
+export async function mailExtrasReady(pool: Db): Promise<boolean> {
+  const { rows } = await pool.query<{ ready: boolean }>(`SELECT to_regclass('core_schema.mail_rules') IS NOT NULL AND to_regclass('core_schema.mail_auto_replied') IS NOT NULL AS ready`);
+  return rows[0]?.ready === true;
+}
+
 export interface SweepOptions {
   readonly secrets?: MailSecrets | undefined;
   readonly policy?: MailHostPolicy;
@@ -89,13 +95,15 @@ export async function sweepMail(pool: WatcherPool, tenantId: string, options: Sw
   const settings = settingsRows[0];
   if (!settings || !settings.enabled || !settings.imap_host) return { checked: 0, notified: 0 };
 
+  // Tenant mới chạy tới migration 0057 (chưa có 0058: luật, trả lời tự động...) vẫn được báo thư mới như cũ.
+  const extras = await mailExtrasReady(pool);
   const { rows } = await pool.query<Candidate>(
     `SELECT a.id, a.user_id, a.email, a.username, a.password_cipher, a.server_override, a.notified_uid_validity, a.notified_uid_next, a.status, a.notify, a.display_name,
-            a.vacation_enabled, a.vacation_subject, a.vacation_body, a.vacation_from, a.vacation_until, a.vacation_since_uid
+            ${extras ? 'a.vacation_enabled, a.vacation_subject, a.vacation_body, a.vacation_from, a.vacation_until, a.vacation_since_uid' : "false AS vacation_enabled, '' AS vacation_subject, '' AS vacation_body, NULL::timestamptz AS vacation_from, NULL::timestamptz AS vacation_until, NULL::integer AS vacation_since_uid"}
        FROM core_schema.mail_accounts a
       WHERE a.status IN ('ok', 'error')
-        AND (a.notify OR a.vacation_enabled OR EXISTS (SELECT 1 FROM core_schema.mail_rules r WHERE r.account_id = a.id AND r.enabled))
-        AND (a.last_active_at > now() - interval '3 days' OR (a.vacation_enabled AND (a.vacation_until IS NULL OR a.vacation_until > now())))
+        AND (a.notify${extras ? ' OR a.vacation_enabled OR EXISTS (SELECT 1 FROM core_schema.mail_rules r WHERE r.account_id = a.id AND r.enabled)' : ''})
+        AND (a.last_active_at > now() - interval '3 days'${extras ? ' OR (a.vacation_enabled AND (a.vacation_until IS NULL OR a.vacation_until > now()))' : ''})
         AND (a.last_active_at IS NULL OR a.last_active_at < now() - make_interval(secs => $2))
         AND (a.status = 'ok' OR a.last_checked_at < now() - interval '5 minutes')
       ORDER BY a.last_checked_at NULLS FIRST
@@ -106,7 +114,7 @@ export async function sweepMail(pool: WatcherPool, tenantId: string, options: Sw
   let notified = 0;
   for (const account of rows) {
     try {
-      notified += await checkOne(pool, tenantId, account, settings, secrets, policy, connectClient);
+      notified += await checkOne(pool, tenantId, account, settings, secrets, policy, connectClient, extras);
     } catch (error) {
       const authFailed = (error as { authenticationFailed?: unknown } | null)?.authenticationFailed === true;
       await pool.query(
@@ -202,7 +210,7 @@ async function autoReply(pool: WatcherPool, client: ReturnType<typeof createImap
   }
 }
 
-async function checkOne(pool: WatcherPool, tenantId: string, account: Candidate, settings: SettingsRow, secrets: MailSecrets, policy: MailHostPolicy, connectClient: typeof createImapClient): Promise<number> {
+async function checkOne(pool: WatcherPool, tenantId: string, account: Candidate, settings: SettingsRow, secrets: MailSecrets, policy: MailHostPolicy, connectClient: typeof createImapClient, extras: boolean): Promise<number> {
   const override = settings.allow_server_override ? account.server_override : null;
   const host = override?.imap.host ?? settings.imap_host;
   const connection: ImapConnection = {
@@ -228,7 +236,7 @@ async function checkOne(pool: WatcherPool, tenantId: string, account: Candidate,
     const hasNew = sameBox && account.notified_uid_next !== null && uidNext > account.notified_uid_next;
     if (hasNew && account.notified_uid_next !== null) {
       // 1) Luật tự động chạy trước: thư bị chuyển đi hay đánh dấu đã đọc thì không báo và không trả lời tự động.
-      const { rows: ruleRows } = await pool.query<RuleRow>(
+      const { rows: ruleRows } = !extras ? { rows: [] as RuleRow[] } : await pool.query<RuleRow>(
         `SELECT id, account_id, name, enabled, conditions, actions, stop_processing, sort_order FROM core_schema.mail_rules WHERE account_id = $1 AND enabled ORDER BY sort_order, created_at`,
         [account.id],
       );
