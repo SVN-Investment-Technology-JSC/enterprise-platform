@@ -311,65 +311,6 @@
   white-space: nowrap;
 }
 
-.holderBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border: 1px solid var(--ept-neutral-200, #e5e7eb);
-  border-radius: 10px;
-  min-width: 0;
-}
-
-.holderChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.holderChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 4px 2px 10px;
-  border: 1px solid var(--ept-neutral-200, #e5e7eb);
-  border-radius: 999px;
-  background: #fff;
-  font-size: var(--fs-small, 13px);
-}
-
-.holderChipFixed {
-  padding-right: 10px;
-  background: var(--ept-neutral-50, #f8fafc);
-  color: var(--ept-neutral-600, #475569);
-}
-
-.holderName {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.holderSource {
-  color: var(--ept-neutral-500, #64748b);
-  font-size: var(--fs-caption, 12px);
-}
-
-.holderRemove {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.holderRemove:hover {
-  background: var(--ept-neutral-100, #f1f5f9);
-}
-
 .historyBox {
   padding: 8px 10px;
   border: 1px solid var(--ept-neutral-200, #e5e7eb);
@@ -384,4 +325,10 @@
 
 .historyBox[open] summary {
   margin-bottom: 8px;
+}
+
+.warnLine {
+  margin: 0;
+  color: #b45309;
+  font-size: var(--fs-small, 13px);
 }

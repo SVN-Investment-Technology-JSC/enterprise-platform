@@ -1,7 +1,6 @@
 import type {
   ApproveCalendarFleetRequest,
   CalendarDispatchReasonRequest,
-  SetCalendarFleetPermissionRequest,
   ApproveCalendarFleetRequestsBatch,
   DecideCalendarFleetRequest,
   SaveCalendarFleetRequest,
@@ -181,18 +180,6 @@ export class CalendarController {
   }
 
   /* ---- Đăng ký xe và duyệt (Điều xe). Khai báo `fleet/requests/...` trước `fleet/dispatches/:id`; đường dẫn cố định trước `:id`. ---- */
-
-  /** Người giữ quyền Duyệt đăng ký xe và Điều chỉnh lịch điều xe (cần quyền cấu hình Lịch biểu để xem). */
-  @Get('fleet/permission-holders')
-  async fleetPermissionHolders(@Req() request: Request) {
-    return this.fleetRequests.permissionHolders(await this.access.authorizedPrincipal(request));
-  }
-
-  /** Cấp hoặc gỡ quyền bổ sung gán thẳng (chỉ quản trị tenant): đi đúng đường phân quyền, có audit. */
-  @Put('fleet/permission-holders')
-  async setFleetPermission(@Req() request: Request, @Body() body: SetCalendarFleetPermissionRequest) {
-    return this.fleetRequests.setPermission(await this.writer(request), body);
-  }
 
   @Get('fleet/request-settings')
   async fleetRequestSettings(@Req() request: Request) {

@@ -199,9 +199,7 @@ export function FleetRequestReview({
                   ))}
                 </div>
               </>
-            ) : (
-              <p className={parts.muted}>Không trùng giờ với đăng ký hay chuyến nào khác.</p>
-            )}
+            ) : null}
           </section>
           <section className={parts.reviewCol} data-active={col === 'decide' ? 'true' : 'false'} aria-label="Quyết định">
             {mode === 'idle' ? (

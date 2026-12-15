@@ -738,7 +738,9 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Hệ thống · Lịch biểu',
     label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế và điều xe',
   },
-  // Điều xe (Lịch biểu): DUYỆT đăng ký (approve ⊃ request) và ĐIỀU CHỈNH lịch đã duyệt (dispatch) là hai quyền tách nhau; cấu hình Lịch biểu gồm cả hai.
+  // Điều xe (Lịch biểu): chỉ đăng ký xe (request) và khai báo xe, tài xế (manage) là quyền chung. NGƯỜI DUYỆT đăng ký và NGƯỜI ĐIỀU CHỈNH lịch đã duyệt là cấu hình riêng của
+  // Lịch biểu (Cài đặt, Duyệt xe), không nằm ở phân quyền chung vì không phải ai quản lý cũng được duyệt. Khoá `dispatch` cũ giữ lại để vai trò đang có không mất dữ liệu:
+  // chỉ còn là dự phòng khi Lịch biểu chưa chọn người điều chỉnh (hoặc người duyệt).
   // Không có quyền nào được gán sẵn cho vai trò nào (không migration): quản trị cấp ở Phân quyền hoặc dùng gói chọn nhanh.
   {
     key: 'core.calendar.fleet.request',
@@ -746,14 +748,9 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Đăng ký xe: gửi, sửa, huỷ đăng ký xe của chính mình và xem trạng thái (chưa được tự xếp xe)',
   },
   {
-    key: 'core.calendar.fleet.approve',
-    group: 'Hệ thống · Lịch biểu · Điều xe',
-    label: 'Duyệt đăng ký xe: xem mọi đăng ký, chọn xe và tài xế để duyệt, từ chối, trả lại, giải quyết đăng ký trùng giờ (đã gồm đăng ký xe; không gồm điều chỉnh lịch đã duyệt)',
-  },
-  {
     key: 'core.calendar.fleet.dispatch',
     group: 'Hệ thống · Lịch biểu · Điều xe',
-    label: 'Điều chỉnh lịch điều xe (đã duyệt): đổi xe, tài xế, giờ, điểm đến, huỷ hoặc khôi phục chuyến, thêm chuyến trực tiếp; mọi thay đổi ghi lịch sử kèm lý do (không gồm duyệt đăng ký xe)',
+    label: 'Điều xe (cũ): chỉ còn tác dụng khi Lịch biểu chưa chọn "Người điều chỉnh lịch điều xe"; cấu hình người điều chỉnh ở Lịch biểu, Cài đặt, Duyệt xe',
   },
   {
     key: 'core.calendar.fleet.manage',
@@ -987,16 +984,13 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.view_team': ['core.calendar.read'],
   'core.calendar.create': ['core.calendar.read'],
   'core.calendar.room.book': ['core.calendar.read'],
-  // Điều xe: duyệt đăng ký (approve ⊃ request) KHÁC điều chỉnh lịch đã duyệt (dispatch, khoá cũ giữ nguyên để người đang giữ vẫn điều chỉnh như trước);
-  // không bên nào bao hàm bên kia. Cấu hình Lịch biểu gồm cả hai (bao hàm chỉ một bậc nên liệt kê đủ).
+  // Điều xe: đăng ký xe và quyền khoá cũ `dispatch` chỉ gồm xem lịch; người duyệt, người điều chỉnh do Lịch biểu cấu hình (không phải quyền chung).
   'core.calendar.fleet.request': ['core.calendar.read'],
-  'core.calendar.fleet.approve': ['core.calendar.read', 'core.calendar.fleet.request'],
   'core.calendar.fleet.dispatch': ['core.calendar.read'],
   'core.calendar.event.manage': ['core.calendar.read'],
   'core.calendar.settings': [
     'core.calendar.read',
     'core.calendar.fleet.dispatch',
-    'core.calendar.fleet.approve',
     'core.calendar.fleet.request',
     'core.calendar.fleet.manage',
   ],

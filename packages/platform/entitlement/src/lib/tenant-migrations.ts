@@ -176,6 +176,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0052-reports', path: 'tenant/core/0052-reports.sql' },
   { version: '0053-calendar-fleet-requests', path: 'tenant/core/0053-calendar-fleet-requests.sql' },
   { version: '0054-calendar-fleet-history', path: 'tenant/core/0054-calendar-fleet-history.sql' },
+  { version: '0055-calendar-fleet-adjusters', path: 'tenant/core/0055-calendar-fleet-adjusters.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
