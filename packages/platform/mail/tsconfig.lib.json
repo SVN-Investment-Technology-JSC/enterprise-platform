@@ -32,6 +32,9 @@
     },
     {
       "path": "../identity/tsconfig.lib.json"
+    },
+    {
+      "path": "../entitlement/tsconfig.lib.json"
     }
   ],
   "exclude": [

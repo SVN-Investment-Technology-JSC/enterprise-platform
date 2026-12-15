@@ -104,6 +104,7 @@ pub fn tab_key(tab: crate::panel::Tab) -> &'static str {
         Tab::Inventory => "inventory",
         Tab::Maintenance => "maintenance",
         Tab::Reports => "reports",
+        Tab::Mail => "mail",
     }
 }
 

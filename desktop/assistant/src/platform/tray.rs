@@ -130,6 +130,7 @@ struct TrayMenus {
     show: MenuItem,
     screenshot: MenuItem,
     pause: MenuItem,
+    compose_mail: MenuItem,
     autostart: CheckMenuItem,
     shortcut: MenuItem,
     uninstall: MenuItem,
@@ -244,7 +245,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports | Remote::Mail => DragPeer::Chat,
     }
 }
 
@@ -347,6 +348,8 @@ impl App {
             }
         }
         self.tray_menus.pause.set_enabled(snapshot.linked);
+        // "Thư mới" chỉ bấm được khi đã liên kết và người dùng có quyền Mail (trang chat đã báo `mail` qua `panel.mail`).
+        self.tray_menus.compose_mail.set_enabled(snapshot.linked && self.panel.mail);
         self.tray_menus.pause.set_text(if snapshot.paused { "Báo lại thông báo" } else { "Tạm dừng báo 1 giờ" });
         self.tray_menus.autostart.set_checked(snapshot.autostart);
         // Hộp xác nhận chuyển tài khoản: các trang từ xa nhường chỗ; app KHÔNG tự đổi gì cho tới khi người dùng chọn.
@@ -1107,6 +1110,7 @@ impl App {
                     Tab::Inventory if self.panel.inventory => erp_assistant::chat::module_page(tab),
                     Tab::Maintenance if self.panel.maintenance => erp_assistant::chat::module_page(tab),
                     Tab::Reports if self.panel.reports => erp_assistant::chat::module_page(tab),
+                    Tab::Mail if self.panel.mail => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1396,6 +1400,7 @@ impl App {
                             Tab::Inventory => self.panel.inventory = available,
                             Tab::Maintenance => self.panel.maintenance = available,
                             Tab::Reports => self.panel.reports = available,
+                            Tab::Mail => self.panel.mail = available,
                             _ => self.panel.social = available,
                         }
                         if !available && self.panel.tab == tab {
@@ -1517,6 +1522,8 @@ impl App {
             // "Hiện trợ lý": đưa biểu tượng về mép phải giữa màn hình chính và sổ khung.
             self.keep_bubble_visible(true);
             self.panel_event(target, PanelEvent::Show(None));
+        } else if id == *t.compose_mail.id() {
+            self.open_page_window(target, erp_assistant::chat::MAIL_COMPOSE_PATH);
         } else if id == *t.screenshot.id() {
             self.start_screenshot(None);
         } else if id == *b.open.id() {
@@ -1825,6 +1832,7 @@ pub fn run() {
         show: MenuItem::new("Hiện trợ lý", true, None),
         screenshot: MenuItem::new("Cắt màn hình", true, None),
         pause: MenuItem::new("Tạm dừng báo 1 giờ", false, None),
+        compose_mail: MenuItem::new("Thư mới", false, None),
         autostart: CheckMenuItem::new("Tự chạy khi bật máy", true, true, None),
         shortcut: MenuItem::new("Tạo lại shortcut ngoài Desktop", true, None),
         uninstall: MenuItem::new("Gỡ cài đặt…", true, None),
@@ -1833,6 +1841,7 @@ pub fn run() {
     tray_menu
         .append_items(&[
             &tray_menus.show,
+            &tray_menus.compose_mail,
             &tray_menus.screenshot,
             &PredefinedMenuItem::separator(),
             &tray_menus.pause,

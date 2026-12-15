@@ -37,10 +37,12 @@
     "sanitize-html": "^2.18.1"
   },
   "devDependencies": {
+    "@enterprise-platform/platform-entitlement": "workspace:*",
     "@types/express": "^5.0.6",
     "@types/multer": "^2.2.0",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.21.0",
-    "@types/sanitize-html": "^2.16.2"
+    "@types/sanitize-html": "^2.16.2",
+    "pg": "^8.23.0"
   }
 }

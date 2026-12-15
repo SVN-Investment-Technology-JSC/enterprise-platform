@@ -1081,6 +1081,11 @@ Thanh điều hướng bên trái là menu phân hệ, phần bên phải là v�
 
 
 
-## Mail (ghi chú đợt 2026-12-15)
+## Khu Thư (Mail, đợt 2026-12-15)
 
-Chỉ nối thông báo thư mới và cho phép mở `/mail` nhúng (`route.rs`, `desktop-embed.ts`). **Chưa có khu "Thư" riêng** trong khung trợ lý (Tab, WebView, huy hiệu chưa đọc, nút Thư mới ở khay): làm theo mẫu commit `95d962a6` (khu Báo cáo) khi cần, kèm `nav::MAX_KEYS` và kiểm `cargo check --target x86_64-pc-windows-msvc`.
+Khu "Thư" của khung là ứng dụng lõi `/mail` của web (như khu Báo cáo, mẫu commit `95d962a6`): `Tab::Mail`, `chat::MAIL_PAGE` (`/mail?desktop=1&tabs=1`), `Remote::Mail`, WebView riêng, icon `module.mail`, nằm trong thanh trái, kéo ra thành cửa sổ riêng (`detach`).
+- **Quyền hiển thị**: `ui/chat-inject.js` báo `mail` khi quản trị tenant hoặc có một quyền `mail.*` (`mail.settings` đã gồm `mail.use`), như trang web.
+- **Thông báo thư mới** đi theo đường thông báo chung (`core.mail.received`, ghi rõ hộp thư ở nội dung): toast Windows hiện chủ đề và hộp thư; bấm toast mở đúng thư (`/mail?account=<hộp thư>&uid=<thư>&desktop=1` trong cửa sổ riêng; trang Mail tự mở thư và đúng hộp thư).
+- **Huy hiệu**: số thông báo chưa đọc của loại "Thư" hiện ở bộ lọc loại thông báo (`route::KINDS` có `mail`); **chưa có số huy hiệu riêng trên icon của khu Thư** (muốn có cần app đọc thêm số chưa đọc từ trang Mail).
+- **Thư mới nhanh**: mục "Thư mới" ở menu khay (bấm được khi đã liên kết và có quyền Mail) và ở menu chuột phải của khu Thư mở cửa sổ riêng `/mail?compose=new` với khung soạn thư sẵn.
+- `nav::MAX_KEYS` 24 vẫn đủ (18 khu). Kiểm: `cargo test` (293 + 61), `cargo check --target x86_64-pc-windows-msvc --tests` sạch.

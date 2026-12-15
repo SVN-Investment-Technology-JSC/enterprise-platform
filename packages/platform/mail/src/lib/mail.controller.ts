@@ -20,6 +20,7 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { mailInvalid } from './mail-errors.js';
 import { safeFileName } from './mail-parse.js';
+import { MailExtrasService } from './mail-extras.service.js';
 import { MailService, type UploadedFile } from './mail.service.js';
 
 const UPLOAD = FilesInterceptor('files', 10, { limits: { fileSize: 50 * 1024 * 1024, files: 10, fields: 5 } });
@@ -47,6 +48,7 @@ export class MailController {
   constructor(
     private readonly access: TenantCoreAccess,
     @Inject(MailService) private readonly mail: MailService,
+    @Inject(MailExtrasService) private readonly extras: MailExtrasService,
   ) {}
 
   private async reader(request: Request) {
@@ -97,6 +99,142 @@ export class MailController {
     await this.mail.disconnectAccount(await this.writer(request), id);
   }
 
+  // ---- chữ ký, mẫu thư, luật, trả lời tự động, nhóm, gợi ý, hẹn giờ, liên kết (xem MailExtrasService)
+  @Get('signatures')
+  async signatures(@Req() request: Request, @Query('account') account?: string) {
+    return { signatures: await this.extras.signatures(await this.reader(request), account) };
+  }
+
+  @Put('accounts/:id/signatures')
+  @HttpCode(204)
+  async saveSignature(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    await this.extras.saveSignature(await this.writer(request), id, body);
+  }
+
+  @Delete('signatures/:id')
+  @HttpCode(204)
+  async deleteSignature(@Req() request: Request, @Param('id') id: string) {
+    await this.extras.deleteSignature(await this.writer(request), id);
+  }
+
+  @Get('templates')
+  async templates(@Req() request: Request) {
+    return { templates: await this.extras.templates(await this.reader(request)) };
+  }
+
+  @Put('templates')
+  @HttpCode(204)
+  async saveTemplate(@Req() request: Request, @Body() body: unknown) {
+    await this.extras.saveTemplate(await this.writer(request), body);
+  }
+
+  @Delete('templates/:id')
+  @HttpCode(204)
+  async deleteTemplate(@Req() request: Request, @Param('id') id: string) {
+    await this.extras.deleteTemplate(await this.writer(request), id);
+  }
+
+  @Get('accounts/:id/rules')
+  async rules(@Req() request: Request, @Param('id') id: string) {
+    return { rules: await this.extras.rules(await this.reader(request), id) };
+  }
+
+  @Put('accounts/:id/rules')
+  @HttpCode(204)
+  async saveRule(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    await this.extras.saveRule(await this.writer(request), id, body);
+  }
+
+  @Delete('rules/:id')
+  @HttpCode(204)
+  async deleteRule(@Req() request: Request, @Param('id') id: string) {
+    await this.extras.deleteRule(await this.writer(request), id);
+  }
+
+  @Post('accounts/:id/rules/run')
+  @HttpCode(200)
+  async runRules(@Req() request: Request, @Param('id') id: string, @Body() body: { folder?: string } | undefined) {
+    return this.extras.runRules(await this.writer(request), id, body?.folder);
+  }
+
+  @Post('accounts/:id/block')
+  @HttpCode(204)
+  async block(@Req() request: Request, @Param('id') id: string, @Body() body: { address?: unknown } | undefined) {
+    await this.extras.blockSender(await this.writer(request), id, body?.address);
+  }
+
+  @Get('accounts/:id/vacation')
+  async vacation(@Req() request: Request, @Param('id') id: string) {
+    return this.extras.vacation(await this.reader(request), id);
+  }
+
+  @Put('accounts/:id/vacation')
+  async saveVacation(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    return this.extras.saveVacation(await this.writer(request), id, body);
+  }
+
+  @Get('groups')
+  async groups(@Req() request: Request) {
+    return { groups: await this.extras.groups(await this.reader(request)) };
+  }
+
+  @Put('groups')
+  @HttpCode(204)
+  async saveGroup(@Req() request: Request, @Body() body: unknown) {
+    await this.extras.saveGroup(await this.writer(request), body);
+  }
+
+  @Delete('groups/:id')
+  @HttpCode(204)
+  async deleteGroup(@Req() request: Request, @Param('id') id: string) {
+    await this.extras.deleteGroup(await this.writer(request), id);
+  }
+
+  @Get('suggest')
+  async suggest(@Req() request: Request, @Query('q') q?: string, @Query('account') account?: string) {
+    return { suggestions: await this.extras.suggest(await this.reader(request), q ?? '', account) };
+  }
+
+  @Get('known')
+  async known(@Req() request: Request, @Query('account') account?: string) {
+    return { addresses: await this.extras.known(await this.reader(request), account) };
+  }
+
+  @Get('scheduled')
+  async scheduled(@Req() request: Request) {
+    return { items: await this.extras.scheduled(await this.reader(request)) };
+  }
+
+  @Delete('scheduled/:id')
+  @HttpCode(204)
+  async cancelScheduled(@Req() request: Request, @Param('id') id: string) {
+    await this.extras.cancelScheduled(await this.writer(request), id);
+  }
+
+  @Post('links')
+  @HttpCode(204)
+  async link(@Req() request: Request, @Body() body: unknown) {
+    await this.extras.link(await this.writer(request), body);
+  }
+
+  @Get('links')
+  async links(@Req() request: Request, @Query('type') type?: string, @Query('id') id?: string) {
+    return { links: await this.extras.linksFor(await this.reader(request), type ?? '', id ?? '') };
+  }
+
+  @Delete('links/:id')
+  @HttpCode(204)
+  async unlink(@Req() request: Request, @Param('id') id: string) {
+    await this.extras.unlink(await this.writer(request), id);
+  }
+
+  @Post('messages/:uid/invite-reply')
+  @HttpCode(204)
+  async inviteReply(@Req() request: Request, @Param('uid') uid: string, @Body() body: { accountId?: string; folder?: string; partstat?: string } | undefined) {
+    const partstat = body?.partstat === 'DECLINED' ? 'DECLINED' : body?.partstat === 'TENTATIVE' ? 'TENTATIVE' : 'ACCEPTED';
+    await this.mail.replyToInvite(await this.writer(request), { ...(body?.accountId ? { accountId: body.accountId } : {}), ...(body?.folder ? { folder: body.folder } : {}), uid: Number(uid), partstat });
+  }
+
   @Get('folders')
   async folders(@Req() request: Request, @Query('account') account?: string) {
     return { accountId: account ?? null, folders: await this.mail.folders(await this.reader(request), account) };
@@ -117,10 +255,11 @@ export class MailController {
     @Query('scope') scope?: string,
     @Query('since') since?: string,
     @Query('before') before?: string,
+    @Query('preview') preview?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
-    return this.mail.list(await this.reader(request), { account, folder, filter, q, scope, since, before, page, pageSize });
+    return this.mail.list(await this.reader(request), { account, folder, filter, q, scope, since, before, preview: preview === '1', page, pageSize });
   }
 
   @Get('messages/:uid')
@@ -154,11 +293,14 @@ export class MailController {
     @Param('part') part: string,
     @Query('account') account?: string,
     @Query('folder') folder?: string,
+    @Query('inline') inline?: string,
   ) {
     const file = await this.mail.attachment(await this.reader(request), { account, folder, uid: Number(uid), part });
     const name = safeFileName(file.filename);
     response.setHeader('Content-Type', RISKY_TYPES.test(file.contentType) ? 'application/octet-stream' : file.contentType || 'application/octet-stream');
-    response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+    // Xem trước (inline) chỉ cho loại không chạy được mã: PDF, ảnh (không SVG), văn bản thuần.
+    const viewable = inline === '1' && /^(application\/pdf|image\/(png|jpe?g|gif|webp)|text\/plain)$/i.test(file.contentType);
+    response.setHeader('Content-Disposition', `${viewable ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`);
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('Content-Length', String(file.data.length));
@@ -205,7 +347,11 @@ export class MailController {
   @HttpCode(200)
   @UseInterceptors(UPLOAD)
   async send(@Req() request: Request, @Body() body: Record<string, unknown>, @UploadedFiles() files: UploadedFile[] = []) {
-    return this.mail.send(await this.writer(request), payloadOf(body ?? {}), files ?? []);
+    const principal = await this.writer(request);
+    const payload = payloadOf(body ?? {});
+    // Có giờ hẹn thì lưu ở ERP để worker gửi đúng giờ.
+    if (payload && typeof payload === 'object' && (payload as { scheduleAt?: unknown }).scheduleAt) return this.extras.schedule(principal, payload, files ?? []);
+    return this.mail.send(principal, payload, files ?? []);
   }
 
   @Post('drafts')

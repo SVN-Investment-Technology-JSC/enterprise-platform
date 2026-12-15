@@ -124,6 +124,7 @@ impl App {
         match action {
             MenuAction::Open(tab) => self.on_ui(target, UiCommand::Tab(tab), control_flow),
             MenuAction::MarkAllRead => self.core.send(Command::MarkAll(Category::Notification)),
+            MenuAction::ComposeMail => self.open_page_window(target, erp_assistant::chat::MAIL_COMPOSE_PATH),
             MenuAction::OpenInBrowser(tab) => {
                 if let Some(url) = self.web(browser_path(tab)) {
                     toast::open_url(&url);

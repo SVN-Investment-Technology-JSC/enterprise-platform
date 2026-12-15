@@ -2,14 +2,27 @@
 
 import type { MailStatus } from '@enterprise-platform/contracts-mail';
 import { Mail as MailIcon, Wrench } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFillHeight } from './mail-hooks';
+import styles from './mail.module.css';
 import { MailAccountSettingsDialog } from './mail-account-settings';
 import { mailApi } from './mail-api';
 import { MailConnect } from './mail-connect';
 import { MailDialog, primaryClass } from './mail-dialog';
-import { loadPrefs, DEFAULT_PREFS, type MailPrefs } from './mail-prefs';
+import { loadPrefs, savePrefs, DEFAULT_PREFS, type MailPrefs } from './mail-prefs';
 import { MailServerSettingsDialog } from './mail-server-settings';
 import { MailWorkspace } from './mail-workspace';
+
+/** Khung Mail vừa đúng phần còn lại của cửa sổ dưới thanh của shell: không cuộn trang ngoài, chỉ các vùng bên trong cuộn. */
+function Frame({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFillHeight(ref);
+  return (
+    <div ref={ref} className={styles.frame} data-testid="mail-frame">
+      {children}
+    </div>
+  );
+}
 
 function Centered({ children }: { children: React.ReactNode }) {
   return <div className="grid min-h-[60dvh] place-items-center p-4">{children}</div>;
@@ -21,6 +34,7 @@ export function MailScreen() {
   const [error, setError] = useState('');
   const [prefs, setPrefs] = useState<MailPrefs>(DEFAULT_PREFS);
   const [dialog, setDialog] = useState<'' | 'server' | 'settings' | 'add'>('');
+  const [tab, setTab] = useState<'ui' | 'account' | 'rules' | 'quick' | undefined>();
 
   const refresh = useCallback(async () => {
     try {
@@ -88,7 +102,7 @@ export function MailScreen() {
 
   const broken = status.accounts.filter((account) => account.status === 'auth_failed');
   return (
-    <div className="mail-frame">
+    <Frame>
       {broken.length ? (
         <p role="alert" className="flex items-center gap-2 bg-red-50 px-4 py-1.5 text-[13px] text-red-800">
           Mật khẩu hộp thư {broken.map((account) => account.email).join(', ')} không còn đúng; hệ thống đã dừng tự thử lại.
@@ -101,12 +115,16 @@ export function MailScreen() {
         status={status}
         prefs={prefs}
         onPrefs={setPrefs}
-        onSettings={() => setDialog('settings')}
+        onSettings={(next) => {
+          setTab(next);
+          setDialog('settings');
+        }}
+        onAccountsChanged={() => void refresh()}
         onServerSettings={() => setDialog('server')}
       />
       {serverDialog}
       {dialog === 'settings' ? (
-        <MailAccountSettingsDialog status={status} prefs={prefs} onPrefs={(next) => { setPrefs(next); }} onClose={() => setDialog('')} onChanged={() => void refresh()} onAdd={() => setDialog('add')} />
+        <MailAccountSettingsDialog status={status} prefs={prefs} initialTab={tab} onPrefs={(next) => { setPrefs(next); savePrefs(next); }} onClose={() => setDialog('')} onChanged={() => void refresh()} onAdd={() => setDialog('add')} />
       ) : null}
       {dialog === 'add' ? (
         <MailDialog title="Thêm hộp thư" onClose={() => setDialog('settings')} width={460}>
@@ -120,6 +138,6 @@ export function MailScreen() {
           />
         </MailDialog>
       ) : null}
-    </div>
+    </Frame>
   );
 }

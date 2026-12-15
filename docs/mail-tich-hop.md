@@ -11,7 +11,7 @@ mail hosting đang dùng (ví dụ PA Vietnam) qua IMAP/SMTP. ERP **không** là
 | Server | `packages/platform/mail` | NestJS `/api/platform/v1/mail`, chạy trong `apps/api` (cùng `TenantCoreAccess` như Lịch) |
 | Quét thư mới | `packages/platform/mail/src/watcher.ts` | gọi từ `apps/worker` (`processMailJobs`), chạy nền, 120 giây một lượt |
 | Giao diện | `packages/features/mail`, trang `apps/web/src/app/(tenant)/mail` | 3 cột kiểu Outlook, 1 cột trên điện thoại |
-| Dữ liệu | migration core **0057** `0057-mail-tich-hop.sql` | `core_schema.mail_server_settings` (1 dòng/tenant), `core_schema.mail_accounts` (N dòng/người) |
+| Dữ liệu | migration core **0057** `0057-mail-tich-hop.sql` (đã áp ở savina, KHÔNG sửa) và **0058** `0058-mail-mo-rong.sql` (chưa áp) | 0057: `mail_server_settings` (1 dòng/tenant), `mail_accounts` (N dòng/người). 0058: chữ ký, mẫu thư, luật, trả lời tự động, nhóm người nhận, thư hẹn giờ (+ tệp), liên kết nghiệp vụ. Tenant mới chạy tới 0057 vẫn dùng được Mail cơ bản và nhận báo thư mới; các tính năng mở rộng báo chưa sẵn sàng (có test) |
 
 Thư viện: `imapflow` 1.7.8 (MIT), `mailparser` 3.15.5 (MIT), `nodemailer` 10.6.7 (MIT-0), `sanitize-html` (MIT, đã dùng ở Tài chính), Tiptap (MIT, đã dùng ở Tài chính).
 Không dùng `packages/adapters/mail`: gói đó gửi **thư hệ thống** bằng SMTP cấu hình qua biến môi trường (một cấu hình chung, không đính kèm); Mail gửi
@@ -84,7 +84,7 @@ Lỗi: `{ statusCode, code, message }`, `message` là tiếng Việt. Mã: `MAIL
 Kiểu dữ liệu: `packages/contracts/mail/src/lib/mail-contracts.ts`.
 
 ## Triển khai (cấu hình cần nhập, chưa làm gì trên máy chủ)
-1. Chạy migration core 0057 (migrator); **chưa áp ở bất kỳ môi trường nào**.
+1. Migration core 0057 đã áp ở savina; 0058 chưa áp ở đâu (chạy bằng migrator khi user duyệt).
 2. Biến môi trường cho `api` **và** `worker`: `MAIL_SECRET_KEY` (≥ 32 ký tự, khoá mới riêng cho Mail), tuỳ chọn `MAIL_ALLOWED_HOSTS`, `MAIL_SEND_PER_HOUR`, `MAIL_WATCH_INTERVAL_SECONDS`.
 3. Cấp `mail.use` cho vai trò/nhân viên và `mail.settings` cho quản trị ở Phân quyền (web).
 4. Quản trị vào Mail → "Cấu hình máy chủ": tên miền, IMAP (host/cổng/bảo mật), SMTP, mẫu tên đăng nhập, (tuỳ chọn) tên máy chủ trong chứng chỉ, giới hạn → "Kiểm tra kết nối" → Lưu.
@@ -105,18 +105,27 @@ docker rm -f erp-mail-greenmail
 ```
 (Tài khoản/mật khẩu trong lệnh là dữ liệu giả của GreenMail.) Nếu jest dùng `node_modules` ngoài `.pnpm`, thêm `--transformIgnorePatterns` như trong cấu hình.
 
+## Giao diện web (bố cục, phân trang, menu, phím tắt)
+- **Một khung hình**: khung Mail cao đúng phần còn lại của cửa sổ dưới thanh của shell (đo thật, trừ phần đệm của vùng cuộn chứa nó) và **khoá vùng cuộn ngoài** suốt thời gian màn Mail mở; chỉ danh sách thư, nội dung thư và cây thư mục cuộn (thanh cuộn mảnh, chỉ hiện khi rê chuột, không bao giờ cuộn ngang). Thanh lệnh, thanh lọc, thanh phân trang, đầu thư cố định.
+- **Bố cục theo bề rộng thật của khung** (không theo cửa sổ): `>=1100` ba cột (thư mục | danh sách | khung đọc) có thanh kéo đổi độ rộng, lưu theo trình duyệt, bấm đúp để đặt lại; `900-1099` khung đọc nằm dưới danh sách; `600-899` thư mục thành ngăn kéo, khung đọc dưới danh sách, chỉ hiện khi chọn thư; `<600` một cột, mở thư thì có nút "Danh sách thư".
+- **Thanh lệnh** tự thu theo bề rộng (nhãn không xuống dòng): đủ nhãn, rồi nút phụ chỉ icon, rồi nút phụ vào menu "...". Chỉ giữ thao tác trên thư đang chọn (Thư mới, Xoá, Lưu trữ, Di chuyển, Thư rác, Đã đọc, Cờ, Ghim, Danh mục, Bước nhanh). Trả lời / Trả lời tất cả / Chuyển tiếp là 3 icon ở đầu thư trong khung đọc; In, Tải .eml, Gắn vào hồ sơ, Chặn người gửi, Tìm trong thư nằm trong menu "..." của đầu thư (không lặp ở hai nơi).
+- **Phân trang đầy đủ** (thư mục, tìm kiếm, bộ lọc, "Tất cả hộp thư đến"): Trước/Sau, "51-100 / 1.234", bấm vào để nhảy tới trang, 25/50/100 thư mỗi trang. Tổng lấy từ IMAP (EXISTS hoặc kết quả SEARCH); "~" khi chỉ là ước lượng (lọc "có đính kèm" chỉ xét 500 thư mới nhất). "Tất cả hộp thư đến" gộp đúng thứ tự thời gian: mỗi hộp tải đủ `trang x cỡ trang` thư mới nhất rồi cắt trang gộp (trang càng sâu càng tốn). Mỗi chế độ xem nhớ trang đang đứng. Tổng chưa có bộ nhớ đệm riêng (mỗi lần mở trang đọc lại từ phiên IMAP đang giữ).
+- **Menu chuột phải / nhấn giữ (cảm ứng)**: trên thư (Trả lời..., Danh mục và Di chuyển có menu con, Chặn người gửi, Tạo luật từ thư này, Gắn vào khách hàng/công việc, In, Tải .eml, Mở trong cửa sổ mới, "Không phải thư rác" khi đang ở Thư rác; áp cho mọi thư đang chọn), trên thư mục (Đánh dấu tất cả đã đọc, Thư mục mới, Đổi tên, Xoá, Làm trống Thùng rác/Thư rác, Thuộc tính), trên hộp thư (Làm mới, Cài đặt, Ngắt kết nối), trên người gửi/nhận (Sao chép địa chỉ, Soạn thư mới, Chặn) và trên khoảng trống danh sách. Có phím tắt ở bên phải mục, mũi tên/Enter/Esc, lật vị trí khi sát mép. **Chưa có**: "Thêm vào danh bạ" (chưa có danh bạ ERP gắn với Mail), "Sắp xếp" (máy chủ trả theo UID giảm dần), "Thu gọn/Mở rộng" cho thư mục cha.
+- **Thao tác nhanh trên dòng thư** (rê chuột hoặc dòng đang chọn thay cho ngày giờ): Xoá, Lưu trữ, Cờ, Đã đọc/chưa đọc, Ghim; chọn tối đa 4 ở Cài đặt Mail -> Giao diện. **Bước nhanh** (mức tối thiểu): tối đa 8 bước, mỗi bước tối đa 6 thao tác (chuyển thư mục, lưu trữ, xoá, gắn danh mục, gắn cờ, đã đọc, chuyển tiếp cho người định sẵn). Lưu theo trình duyệt (không đồng bộ giữa máy); chuyển/lưu trữ/xoá chạy sau cùng; chuyển tiếp chỉ mở sẵn thư để bấm Gửi.
+- **Phím tắt** (phím `?` hiện bảng): Ctrl+N/N thư mới, Ctrl+R/R trả lời, Ctrl+Shift+R/Shift+R trả lời tất cả, Ctrl+F chuyển tiếp, Delete/Backspace xoá, E lưu trữ, Q đã đọc, U chưa đọc, Insert/F/S cờ, mũi tên/J/K đổi thư, Ctrl+A chọn cả trang, `/` tìm.
+- **Soạn thư**: cửa sổ nổi nằm trong một dock ở đáy, chừa chỗ cho nút chat nổi của shell (cửa sổ toàn khung/màn hẹp thì nằm trên nút chat), nhiều cửa sổ xếp cạnh nhau, thu nhỏ/phóng to; `<640px` toàn màn hình. Không dùng `autofocus` của Tiptap (nó cuộn trang): focus với `scrollIntoView: false`. Trả lời: con trỏ ở đầu thân trống, phần trích dẫn thư gốc thu gọn sau nút "..." (xem trong khung an toàn, có thể bỏ), ghép vào cuối khi gửi/lưu nháp. Dải dưới: Gửi, Hẹn giờ, Đính kèm, Chữ ký, Mẫu, Họp, Ưu tiên (icon cờ có menu), Xác nhận đã đọc (icon), Lưu nháp, Bỏ. **Chưa có**: kéo cửa sổ soạn tới vị trí khác.
+- **Tên thư mục** hiển thị tiếng Việt theo SPECIAL-USE rồi theo tên quen dùng (Drafts, Sent Items, Deleted Items, Junk E-mail, Spam, Archive...): Thư nháp, Đã gửi, Lưu trữ, Thư rác, Thùng rác. Mỗi vai trò chỉ một thư mục chính (ưu tiên có SPECIAL-USE); thư mục trùng vai trò và thư mục tự tạo giữ tên gốc.
+
 ## Giới hạn đã biết và việc chưa làm
 Không làm giả những gì IMAP/SMTP không có:
 - **Danh mục chuẩn Exchange, hộp thư dùng chung kiểu Exchange, đồng bộ lịch/danh bạ CalDAV/CardDAV**: IMAP không có; PA Vietnam có hỗ trợ CalDAV/CardDAV hay không **chưa xác minh**. Danh mục màu dùng IMAP keyword (`$label1..6`), tên danh mục cố định ở client.
-- **Tab Ưu tiên/Khác (Focused)**: Outlook tính bằng AI phía Exchange; IMAP không có. Chưa làm.
-- **Gửi hẹn giờ** (cần bộ lập lịch phía máy chủ giữ nội dung thư): chưa làm. Đã có **hoàn tác gửi 8 giây** (phía trình duyệt; đóng tab trong 8 giây đó thì thư không đi).
-- **Luật tự động** (ERP áp lúc đồng bộ, hoặc Sieve/ManageSieve nếu hosting hỗ trợ), **trả lời tự động vắng mặt** (Sieve vacation), **chặn người gửi/danh sách thư rác phía ERP**: chưa làm; cần xác minh hosting có Sieve không. "Báo thư rác" hiện chuyển thư vào thư mục Thư rác.
-- **Danh bạ** (gợi ý người nhận từ thư đã gửi/nhận): mới gợi ý từ thư đang hiển thị; chưa có danh bạ nhân sự ERP/khách hàng CRM, nhóm người nhận.
-- **Ghim thư, xem trước nội dung ở danh sách, tab hộp thư đến hợp nhất đầy đủ** (hợp nhất hiện chỉ trang đầu mỗi hộp), **tìm trong thư đang đọc**, **xem trước đính kèm bằng trình xem của ERP** (hiện chỉ tải về), **bảng/cỡ chữ/màu trong trình soạn** (cần thêm tiện ích Tiptap), **mẫu thư**, **nhiều chữ ký mỗi hộp** (hiện 1 chữ ký/hộp), **xác nhận đã đọc** (chỉ *yêu cầu*, người nhận quyết định).
-- **Gắn thư vào nghiệp vụ ERP** (khách hàng/cơ hội/báo giá/công việc, chuyển thư thành công việc, gửi báo giá/hợp đồng đính PDF từ ERP) và **lịch ICS** (nhận lời mời họp → Lịch biểu, tạo lời mời khi soạn): chưa làm.
+- **Tab Ưu tiên/Khác**: xấp xỉ phía ERP (người mình từng gửi thư tới, thư gắn cờ/ghim/có danh mục/đã trả lời), không phải AI của Exchange.
+- **Luật tự động, trả lời tự động vắng mặt, hẹn giờ gửi, chữ ký nhiều mẫu, mẫu thư, nhóm người nhận, ghim, xem trước, lời mời họp (iTIP), gắn thư vào nghiệp vụ**: đã làm (migration `0058-mail-mo-rong.sql`, chưa áp; tenant ở 0057 vẫn chạy, các tính năng này báo "chưa sẵn sàng" êm).
+- **Chưa làm**: tạo công việc từ thư; gửi báo giá/hợp đồng đính PDF từ ERP; gợi ý người nhận từ khách hàng CRM; huy hiệu số thư chưa đọc trên tab icon của trợ lý desktop; thêm vào danh bạ; kéo cửa sổ soạn; bộ nhớ đệm tổng số thư.
 - OAuth (Gmail/Microsoft 365), IMAP IDLE (đang thăm dò), hộp thư dùng chung, chống thư rác phía ERP: giai đoạn sau.
 - Tìm kiếm trên máy chủ GreenMail không khớp chữ có dấu ngoài ASCII; máy chủ thật (Dovecot, Cyrus) thường hỗ trợ — cần thử với hosting thật.
 - Lần đầu mở Mail ở tenant đã chạy migration nhưng chưa có `MAIL_SECRET_KEY` thì Mail báo chưa sẵn sàng.
+- Test tích hợp dùng chung một GreenMail: chạy từng spec một và khởi động lại GreenMail giữa các lần (hai spec song song dùng chung hộp bob sẽ nhiễu nhau).
 
 ## Mobile (Flutter) và trợ lý desktop
 

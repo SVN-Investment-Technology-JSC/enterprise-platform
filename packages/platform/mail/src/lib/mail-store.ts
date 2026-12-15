@@ -17,7 +17,7 @@ export function isMissingMailSchema(error: unknown): boolean {
   return code === '42P01' || code === '42703';
 }
 
-export const MAIL_SCHEMA_MISSING_MESSAGE = 'Mail chưa được bật cho công ty này (hệ thống chưa cập nhật cơ sở dữ liệu). Liên hệ quản trị nền tảng.';
+export const MAIL_SCHEMA_MISSING_MESSAGE = 'Mail (hoặc tính năng này của Mail) chưa sẵn sàng cho công ty này vì hệ thống chưa cập nhật cơ sở dữ liệu. Liên hệ quản trị nền tảng.';
 
 /** Chạy một thao tác DB của Mail; thiếu bảng thì đổi thành 503 tiếng Việt, không vỡ chức năng khác. */
 export async function guardMailSchema<T>(work: () => Promise<T>): Promise<T> {

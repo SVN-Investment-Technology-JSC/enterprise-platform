@@ -47,6 +47,7 @@ import {
   mailNotReady,
 } from './mail-errors.js';
 import { MailHostBlocked, MailHostPolicy } from './mail-host-policy.js';
+import { buildIcs } from './mail-ics.js';
 import {
   addKeyword,
   appendMessage,
@@ -111,6 +112,7 @@ interface NormalizedCompose {
   readonly html: string;
   readonly priority?: 'high' | 'low';
   readonly readReceipt?: boolean;
+  readonly meeting?: { summary: string; start: string; end: string; location: string };
   readonly replyTo?: ComposeMailRequest['replyTo'];
   readonly forwardOf?: ComposeMailRequest['forwardOf'];
   readonly replaceDraft?: ComposeMailRequest['replaceDraft'];
@@ -564,6 +566,54 @@ export class MailService {
     }
   }
 
+  // ---------------------------------------------------------------- dùng cho các dịch vụ mở rộng (luật, hẹn giờ, lời mời họp)
+
+  /** Người này được dùng Mail (nếu không thì ném 403). */
+  assertUse(principal: TenantUserPrincipal): void {
+    this.requireUse(principal);
+  }
+
+  /** Thông tin hộp thư của chính người này (không mở kết nối). Không có thì 404/409. */
+  async resolveAccount(principal: TenantUserPrincipal, accountId?: string): Promise<MailAccountRow> {
+    this.requireUse(principal);
+    const account = pickAccount(await this.store.accounts(principal.tenantId, principal.userId), accountId);
+    if (!account) throw new MailFailure('MAIL_NO_ACCOUNT', accountId ? 'Không tìm thấy hộp thư này.' : NO_ACCOUNT, accountId ? 404 : 409);
+    return account;
+  }
+
+  /** Chạy thao tác IMAP trên kết nối dùng chung của một hộp thư của người này. */
+  runImap<T>(principal: TenantUserPrincipal, accountId: string | undefined, work: (client: Parameters<Parameters<ImapSessions['withClient']>[2]>[0]) => Promise<T>): Promise<T> {
+    return this.imap(principal, accountId, (client) => work(client));
+  }
+
+  /** Phản hồi lời mời họp (iTIP REPLY) tới người tổ chức bằng SMTP của chính hộp thư. */
+  async replyToInvite(principal: TenantUserPrincipal, input: { accountId?: string; folder?: string; uid: number; partstat: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE' }): Promise<void> {
+    const context = await this.context(principal, input.accountId);
+    const message = await this.imap(principal, context.account.id, (client) => readMessage(client, { folder: this.folder(input.folder), uid: this.uid(input.uid), markSeen: false, allowRemoteImages: false }));
+    const invite = message.invite;
+    if (!invite || !invite.start || !invite.end || !invite.organizer || !isMailAddress(invite.organizer)) throw mailInvalid('Thư này không có lời mời họp hợp lệ để phản hồi.');
+    const ics = buildIcs({ uid: invite.uid, summary: invite.summary, start: invite.start, end: invite.end, location: invite.location, organizer: invite.organizer }, 'REPLY', { attendee: context.account.email, partstat: input.partstat });
+    const label = input.partstat === 'ACCEPTED' ? 'Chấp nhận' : input.partstat === 'DECLINED' ? 'Từ chối' : 'Tạm chấp nhận';
+    const built = await buildMessage({
+      from: { name: context.account.displayName, address: context.account.email },
+      to: [invite.organizer],
+      cc: [],
+      bcc: [],
+      subject: `${label}: ${invite.summary}`,
+      html: `<p>${context.account.displayName || context.account.email} ${label.toLowerCase()} lời mời họp "${invite.summary.replace(/</g, '&lt;')}".</p>`,
+      attachments: [],
+      icalEvent: { method: 'REPLY', content: ics },
+    });
+    const transport = this.smtpTransport(await context.smtp());
+    try {
+      await sendRaw(transport, context.account.email, built);
+    } catch (error) {
+      throw this.explain(error, 'SMTP');
+    } finally {
+      transport.close();
+    }
+  }
+
   // ---------------------------------------------------------------- đọc
 
   folders(principal: TenantUserPrincipal, accountId?: string): Promise<MailFolder[]> {
@@ -572,7 +622,7 @@ export class MailService {
 
   list(
     principal: TenantUserPrincipal,
-    query: { account?: string; folder?: string; filter?: string; q?: string; scope?: string; since?: string; before?: string; page?: string | number; pageSize?: string | number },
+    query: { account?: string; folder?: string; filter?: string; q?: string; scope?: string; since?: string; before?: string; preview?: boolean; page?: string | number; pageSize?: string | number },
   ): Promise<MailListResult> {
     const filter: MailListFilter = query.filter === 'unread' || query.filter === 'starred' || query.filter === 'attachments' ? query.filter : 'all';
     return this.imap(principal, query.account, async (client, context) => ({
@@ -583,6 +633,7 @@ export class MailService {
         scope: ['from', 'to', 'subject', 'body'].includes(String(query.scope)) ? (query.scope as MailSearchScope) : 'all',
         ...(query.since ? { since: query.since } : {}),
         ...(query.before ? { before: query.before } : {}),
+        ...(query.preview ? { preview: true } : {}),
         page: Number(query.page ?? 1) || 1,
         pageSize: Number(query.pageSize ?? MAIL_PAGE_SIZE) || MAIL_PAGE_SIZE,
       })),
@@ -615,7 +666,7 @@ export class MailService {
 
   async flag(principal: TenantUserPrincipal, input: unknown): Promise<void> {
     const body = (input ?? {}) as Partial<MailFlagRequest>;
-    if (!['seen', 'unseen', 'flag', 'unflag'].includes(String(body.action))) throw mailInvalid('Thao tác không hợp lệ.');
+    if (!['seen', 'unseen', 'flag', 'unflag', 'pin', 'unpin'].includes(String(body.action))) throw mailInvalid('Thao tác không hợp lệ.');
     await this.imap(principal, body.accountId, (client) =>
       setFlags(client, { folder: this.folder(body.folder), uids: this.uids(body.uids), action: body.action as MailFlagRequest['action'] }),
     );
@@ -679,6 +730,7 @@ export class MailService {
       html: compose.html,
       ...(compose.priority ? { priority: compose.priority } : {}),
       ...(compose.readReceipt ? { readReceipt: true } : {}),
+      ...(compose.meeting ? { icalEvent: { method: 'REQUEST', content: buildIcs({ uid: `${randomUUID()}@erp-mail`, summary: compose.meeting.summary, start: compose.meeting.start, end: compose.meeting.end, location: compose.meeting.location, organizer: context.account.email, attendees: compose.to }, 'REQUEST') } } : {}),
       ...(headers?.messageId ? { inReplyTo: headers.messageId, references: [...headers.references, headers.messageId].slice(-20) } : {}),
       attachments: all,
     });
@@ -767,6 +819,14 @@ export class MailService {
     const forwardOf = ref(value.forwardOf);
     const replaceDraft = ref(value.replaceDraft);
     const accountId = typeof value.accountId === 'string' && value.accountId ? value.accountId : undefined;
+    const rawMeeting = value.meeting as { summary?: unknown; start?: unknown; end?: unknown; location?: unknown } | undefined;
+    let meeting: { summary: string; start: string; end: string; location: string } | undefined;
+    if (rawMeeting && typeof rawMeeting === 'object') {
+      const start = typeof rawMeeting.start === 'string' ? new Date(rawMeeting.start) : new Date(NaN);
+      const end = typeof rawMeeting.end === 'string' ? new Date(rawMeeting.end) : new Date(NaN);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) throw mailInvalid('Giờ họp không hợp lệ (kết thúc phải sau bắt đầu).');
+      meeting = { summary: (typeof rawMeeting.summary === 'string' && rawMeeting.summary.trim() ? singleLine(rawMeeting.summary) : subject || 'Cuộc họp').slice(0, 300), start: start.toISOString(), end: end.toISOString(), location: typeof rawMeeting.location === 'string' ? singleLine(rawMeeting.location).slice(0, 300) : '' };
+    }
     return {
       ...(accountId ? { accountId } : {}),
       to,
@@ -776,6 +836,7 @@ export class MailService {
       html,
       ...(value.priority === 'high' || value.priority === 'low' ? { priority: value.priority } : {}),
       ...(value.readReceipt === true ? { readReceipt: true } : {}),
+      ...(meeting ? { meeting } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(forwardOf ? { forwardOf } : {}),
       ...(replaceDraft ? { replaceDraft: { folder: replaceDraft.folder, uid: replaceDraft.uid } } : {}),

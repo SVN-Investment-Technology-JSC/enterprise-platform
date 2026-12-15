@@ -4,6 +4,7 @@ import {
   MAIL_MAX_PAGE_SIZE,
   MAIL_PAGE_SIZE,
   type MailFlagAction,
+  type MailInvite,
   type MailFolder,
   type MailListFilter,
   type MailSearchScope,
@@ -12,6 +13,7 @@ import {
   type MailMessageDetail,
 } from '@enterprise-platform/contracts-mail';
 import { mailInvalid, mailNotFound } from './mail-errors.js';
+import { parseIcs } from './mail-ics.js';
 import { htmlToPlainText, sanitizeMailHtml } from './mail-html.js';
 import {
   addressList,
@@ -19,6 +21,8 @@ import {
   compareFolders,
   decodeText,
   describeParts,
+  FOLDER_ROLE_LABEL,
+  assignFolderRoles,
   folderRole,
   hasRealAttachment,
   type MimeNode,
@@ -33,11 +37,16 @@ export const MAIL_ATTACHMENT_LIMIT = 50 * 1024 * 1024;
 const INLINE_IMAGE_LIMIT = 1024 * 1024;
 const INLINE_TOTAL_LIMIT = 6 * 1024 * 1024;
 
+/** Từ khoá IMAP đánh dấu thư đã ghim (đồng bộ giữa web, mobile, trợ lý). */
+export const PIN_KEYWORD = 'ErpPinned';
+
 const FLAG: Readonly<Record<MailFlagAction, { add: boolean; flag: string }>> = {
   seen: { add: true, flag: '\\Seen' },
   unseen: { add: false, flag: '\\Seen' },
   flag: { add: true, flag: '\\Flagged' },
   unflag: { add: false, flag: '\\Flagged' },
+  pin: { add: true, flag: PIN_KEYWORD },
+  unpin: { add: false, flag: PIN_KEYWORD },
 };
 
 /** Ngày YYYY-MM-DD hợp lệ thì trả về Date (đầu ngày, giờ máy chủ); ngược lại bỏ qua. */
@@ -47,7 +56,7 @@ function parseDay(value: string | undefined): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
-const uidRange = (uids: readonly number[]): string => {
+export const uidRange = (uids: readonly number[]): string => {
   const list = [...new Set(uids)].filter((uid) => Number.isInteger(uid) && uid > 0);
   if (list.length === 0 || list.length > 500) throw mailInvalid('Chọn từ 1 đến 500 thư.');
   return list.join(',');
@@ -59,7 +68,7 @@ const isNotFound = (error: unknown) => {
 };
 
 /** Mở thư mục (khoá chọn thư mục) rồi chạy; thư mục không có thì báo không tìm thấy. */
-async function inFolder<T>(client: ImapFlow, folder: string, work: () => Promise<T>, readOnly = false): Promise<T> {
+export async function inFolder<T>(client: ImapFlow, folder: string, work: () => Promise<T>, readOnly = false): Promise<T> {
   if (!folder || folder.length > 500) throw mailInvalid('Thư mục không hợp lệ.');
   let lock;
   try {
@@ -77,17 +86,20 @@ async function inFolder<T>(client: ImapFlow, folder: string, work: () => Promise
 
 export async function listFolders(client: ImapFlow): Promise<MailFolder[]> {
   const entries = await client.list({ statusQuery: { messages: true, unseen: true } });
-  const folders = entries
-    .filter((entry) => !entry.flags.has('\\Noselect') && !entry.flags.has('\\NonExistent'))
-    .slice(0, 200)
-    .map((entry): MailFolder => ({
+  const visible = entries.filter((entry) => !entry.flags.has('\\Noselect') && !entry.flags.has('\\NonExistent')).slice(0, 200);
+  const roles = assignFolderRoles(visible);
+  const folders = visible
+    .map((entry): MailFolder => {
+      const role = roles.get(entry.path) ?? 'other';
+      return {
       path: entry.path,
-      name: entry.path.toUpperCase() === 'INBOX' ? 'Hộp thư đến' : entry.name,
-      role: folderRole(entry.path, entry.specialUse),
+      name: FOLDER_ROLE_LABEL[role] ?? entry.name,
+      role,
       total: entry.status?.messages ?? 0,
       unseen: entry.status?.unseen ?? 0,
       delimiter: entry.delimiter,
-    }));
+      };
+    });
   return folders.sort(compareFolders);
 }
 
@@ -97,9 +109,11 @@ export async function findFolder(client: ImapFlow, role: 'sent' | 'drafts' | 'tr
   return folders.find((folder) => folder.role === role)?.path;
 }
 
-async function listFoldersLight(client: ImapFlow): Promise<{ path: string; role: ReturnType<typeof folderRole> }[]> {
+export async function listFoldersLight(client: ImapFlow): Promise<{ path: string; role: ReturnType<typeof folderRole> }[]> {
   const entries = await client.list();
-  return entries.filter((entry) => !entry.flags.has('\\Noselect')).map((entry) => ({ path: entry.path, role: folderRole(entry.path, entry.specialUse) }));
+  const visible = entries.filter((entry) => !entry.flags.has('\\Noselect'));
+  const roles = assignFolderRoles(visible);
+  return visible.map((entry) => ({ path: entry.path, role: roles.get(entry.path) ?? 'other' }));
 }
 
 function mapListItem(folder: string, message: FetchMessageObject): MailListItem {
@@ -117,6 +131,7 @@ function mapListItem(folder: string, message: FetchMessageObject): MailListItem 
     answered: flags.has('\\Answered'),
     draft: flags.has('\\Draft'),
     hasAttachments: hasRealAttachment(message.bodyStructure as MimeNode | undefined),
+    pinned: [...flags].some((flag) => flag.toLowerCase() === PIN_KEYWORD.toLowerCase()),
     categories: [1, 2, 3, 4, 5, 6].filter((id) => [...flags].some((flag) => flag.toLowerCase() === `$label${id}`)),
     size: message.size ?? 0,
   };
@@ -130,7 +145,7 @@ const LIST_QUERY = { uid: true, flags: true, envelope: true, bodyStructure: true
  */
 export async function listMessages(
   client: ImapFlow,
-  input: { folder: string; filter?: MailListFilter; q?: string; scope?: MailSearchScope; since?: string; before?: string; page?: number; pageSize?: number },
+  input: { folder: string; filter?: MailListFilter; q?: string; scope?: MailSearchScope; since?: string; before?: string; page?: number; pageSize?: number; preview?: boolean },
 ): Promise<Omit<MailListResult, 'accountId'>> {
   const pageSize = Math.min(MAIL_MAX_PAGE_SIZE, Math.max(1, Math.floor(input.pageSize ?? MAIL_PAGE_SIZE)));
   const page = Math.max(1, Math.floor(input.page ?? 1));
@@ -146,6 +161,7 @@ export async function listMessages(
       if (!mailbox) return { folder: input.folder, total: 0, page, pageSize, items: [] };
       let items: MailListItem[] = [];
       let total: number;
+      let approximate = false;
       if (filter === 'all' && !q && !since && !before) {
         total = mailbox.exists;
         const last = total - (page - 1) * pageSize;
@@ -172,6 +188,7 @@ export async function listMessages(
         let uids = ((await client.search(criteria, { uid: true })) || []) as number[];
         if (filter === 'attachments') {
           // Máy chủ không tìm được theo tệp đính kèm: lọc sau khi lấy cấu trúc, trên tối đa 500 thư mới nhất.
+          approximate = uids.length > 500;
           uids = uids.sort((a, b) => b - a).slice(0, 500);
           const messages = uids.length ? await client.fetchAll(uids.join(','), { uid: true, bodyStructure: true }, { uid: true }) : [];
           uids = messages.filter((message) => hasRealAttachment(message.bodyStructure as MimeNode | undefined)).map((message) => message.uid);
@@ -185,10 +202,75 @@ export async function listMessages(
         }
       }
       items.sort((a, b) => b.uid - a.uid);
-      return { folder: input.folder, total, page, pageSize, items };
+      if (input.preview) items = await withPreviews(client, items);
+      return { folder: input.folder, total, page, pageSize, items, ...(approximate ? { approximate } : {}) };
     },
     true,
   );
+}
+
+function decodeTransfer(data: Buffer, encoding: string | undefined): Buffer {
+  const kind = (encoding ?? '').toLowerCase();
+  if (kind === 'base64') {
+    const text = data.toString('ascii').replace(/[^A-Za-z0-9+/]/g, '');
+    return Buffer.from(text.slice(0, text.length - (text.length % 4)), 'base64');
+  }
+  if (kind === 'quoted-printable') {
+    const text = data.toString('latin1').replace(/=\r?\n/g, '');
+    const bytes: number[] = [];
+    for (let i = 0; i < text.length; i += 1) {
+      if (text[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 1, i + 3))) {
+        bytes.push(parseInt(text.slice(i + 1, i + 3), 16));
+        i += 2;
+      } else bytes.push(text.charCodeAt(i) & 0xff);
+    }
+    return Buffer.from(bytes);
+  }
+  return data;
+}
+
+/** Vài dòng đầu của thư làm xem trước: tải tối đa ~1 KB của phần văn bản, bỏ dòng trích dẫn và khoảng trắng thừa. */
+async function withPreviews(client: ImapFlow, items: MailListItem[]): Promise<MailListItem[]> {
+  const out: MailListItem[] = [];
+  for (const item of items) {
+    try {
+      const head = await client.fetchOne(String(item.uid), { uid: true, bodyStructure: true }, { uid: true });
+      const parts = head ? describeParts(head.bodyStructure as MimeNode | undefined) : undefined;
+      const part = parts?.text ?? parts?.html;
+      if (!head || !part) {
+        out.push(item);
+        continue;
+      }
+      const node = (function find(n: MimeNode | undefined): MimeNode | undefined {
+        if (!n) return undefined;
+        if ((n.part ?? '1') === part.part && !n.childNodes?.length) return n;
+        for (const child of n.childNodes ?? []) {
+          const found = find(child);
+          if (found) return found;
+        }
+        return undefined;
+      })(head.bodyStructure as MimeNode | undefined);
+      const body = await client.fetchOne(String(item.uid), { uid: true, bodyParts: [{ key: part.part, start: 0, maxLength: 1200 }] }, { uid: true });
+      const raw = body && body.bodyParts?.get(part.part);
+      if (!raw) {
+        out.push(item);
+        continue;
+      }
+      let text = decodeText(decodeTransfer(raw, node?.encoding), part.charset);
+      if (parts?.text === null || parts?.text === undefined) text = htmlToPlainText(text);
+      const preview = text
+        .split(/\r?\n/)
+        .filter((line) => !line.trim().startsWith('>'))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 160);
+      out.push(preview ? { ...item, preview } : item);
+    } catch {
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 async function readAll(stream: NodeJS.ReadableStream, limit: number): Promise<{ data: Buffer; truncated: boolean }> {
@@ -247,6 +329,7 @@ export async function readMessage(
     let text = '';
     let truncated = false;
     let images = new Map<string, string>();
+    let invite: MailInvite | undefined;
     let references: string[] = envelope?.inReplyTo ? [envelope.inReplyTo] : [];
 
     if ((head.size ?? 0) <= MAIL_SOURCE_LIMIT) {
@@ -256,6 +339,8 @@ export async function readMessage(
       html = typeof parsed.html === 'string' ? parsed.html : '';
       text = parsed.text ?? '';
       images = cidImages(parsed);
+      const calendar = (parsed.attachments ?? []).find((attachment) => /^text\/calendar/i.test(attachment.contentType) || /\.ics$/i.test(attachment.filename ?? ''));
+      if (calendar) invite = parseIcs(calendar.content.toString('utf8'));
       references = referencesOf(parsed);
     } else {
       for (const [kind, part] of [
@@ -295,6 +380,8 @@ export async function readMessage(
       attachments: parts.attachments,
       references,
       truncated,
+      ...(invite ? { invite } : {}),
+      pinned: [...(head.flags ?? [])].some((flag) => flag.toLowerCase() === PIN_KEYWORD.toLowerCase()),
     };
   });
 }

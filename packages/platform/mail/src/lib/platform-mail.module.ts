@@ -1,6 +1,7 @@
 import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module, type OnModuleDestroy, Inject } from '@nestjs/common';
 import { MailController } from './mail.controller.js';
+import { MailExtrasService } from './mail-extras.service.js';
 import { MailService } from './mail.service.js';
 
 /**
@@ -16,8 +17,13 @@ import { MailService } from './mail.service.js';
       inject: [TenantCoreAccess],
       useFactory: (access: TenantCoreAccess) => new MailService(access),
     },
+    {
+      provide: MailExtrasService,
+      inject: [TenantCoreAccess, MailService],
+      useFactory: (access: TenantCoreAccess, mail: MailService) => new MailExtrasService(access, mail),
+    },
   ],
-  exports: [MailService],
+  exports: [MailService, MailExtrasService],
 })
 export class PlatformMailModule implements OnModuleDestroy {
   constructor(@Inject(MailService) private readonly mail: MailService) {}

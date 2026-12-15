@@ -22,6 +22,8 @@ describeIf('sweepMail với máy chủ thư giả', () => {
     notified_uid_validity: null as string | null,
     notified_uid_next: null as number | null,
     status: 'ok' as 'ok' | 'error' | 'auth_failed',
+    notify: true,
+    display_name: 'Bob',
   };
 
   const run = async (text: string, values: unknown[] = []) => {
