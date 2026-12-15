@@ -15,12 +15,12 @@ import {
   type EventForm,
 } from './event-form-model';
 
-const base = (): EventForm => ({ ...emptyForm('u-me', SETTINGS, { startDate: '2026-12-01' }), title: 'Họp giao ban' });
+const base = (): EventForm => ({ ...emptyForm('u-me', SETTINGS, { startDate: '2026-12-01', startTime: '09:00', endTime: '10:00' }), title: 'Họp giao ban' });
 
 describe('khởi tạo form', () => {
-  it('mặc định: loại đầu tiên đang bật, chủ trì là mình, nhắc theo cấu hình, 09:00-10:00', () => {
+  it('mặc định: loại đầu tiên đang bật, chủ trì là mình, nhắc theo cấu hình, 07:30-17:00', () => {
     const form = emptyForm('u-me', SETTINGS, { startDate: '2026-12-01' });
-    expect(form).toMatchObject({ typeId: 't-meet', hostIds: ['u-me'], reminders: [15], startTime: '09:00', endTime: '10:00', endDate: '2026-12-01', mode: 'OFFLINE', notify: true });
+    expect(form).toMatchObject({ typeId: 't-meet', hostIds: ['u-me'], reminders: [15], startTime: '07:30', endTime: '17:00', endDate: '2026-12-01', mode: 'OFFLINE', notify: true });
   });
 
   it('nhận phòng và giờ từ ô đã bấm', () => {
@@ -28,11 +28,13 @@ describe('khởi tạo form', () => {
     expect(form).toMatchObject({ roomId: 'r-2', startTime: '14:30', endTime: '15:30' });
   });
 
-  it('suggestStart: hôm nay lấy giờ tròn kế tiếp, ngày khác lấy 09:00', () => {
-    const now = new Date(2026, 11, 1, 14, 20);
-    expect(suggestStart('2026-12-01', now)).toEqual({ startTime: '15:00', endTime: '16:00' });
-    expect(suggestStart('2026-12-02', now)).toEqual({ startTime: '09:00', endTime: '10:00' });
-    expect(suggestStart('2026-12-01', new Date(2026, 11, 1, 23, 10))).toEqual({ startTime: '21:00', endTime: '22:00' });
+  it('suggestStart: luôn 07:30 đến 17:00, không phụ thuộc hôm nay hay giờ hiện tại', () => {
+    expect(suggestStart()).toEqual({ startTime: '07:30', endTime: '17:00' });
+  });
+
+  it('có giờ bắt đầu gợi ý mà không có giờ kết thúc thì kéo dài 1 giờ; có cả hai thì giữ nguyên', () => {
+    expect(emptyForm('u-me', SETTINGS, { startDate: '2026-12-01', startTime: '14:30' })).toMatchObject({ startTime: '14:30', endTime: '15:30' });
+    expect(emptyForm('u-me', SETTINGS, { startDate: '2026-12-01', startTime: '14:30', endTime: '16:00' })).toMatchObject({ startTime: '14:30', endTime: '16:00' });
   });
 });
 

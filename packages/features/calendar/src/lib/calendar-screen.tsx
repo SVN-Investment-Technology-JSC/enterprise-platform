@@ -269,7 +269,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
 
   const openCreate = (defaults?: Partial<FormDefaults>) => {
     const startDate = defaults?.startDate ?? toYmd(view === 'day' || prefs.tab === 'rooms' ? anchor : today);
-    const suggested = suggestStart(startDate, new Date());
+    const suggested = suggestStart();
     setDayList(null);
     setForm({ event: null, defaults: { startDate, startTime: suggested.startTime, endTime: suggested.endTime, ...defaults } });
   };
