@@ -42,17 +42,10 @@ describe('nguồn Điều xe', () => {
   });
 });
 
-describe('cột Chờ duyệt', () => {
-  it('mặc định tắt; chỉ nhận lựa chọn đã lưu từ bản 3; bản trước (mặc định bật) ra tắt', () => {
-    expect(DEFAULT_PREFS.showPending).toBe(false);
-    expect(parsePrefs({}).showPending).toBe(false);
-    expect(parsePrefs({ showPending: true }).showPending).toBe(false);
-    expect(parsePrefs({ v: 2, showPending: true }).showPending).toBe(false);
-    expect(parsePrefs({ v: 3, showPending: true }).showPending).toBe(true);
-    expect(parsePrefs({ v: 3, showPending: 'x' }).showPending).toBe(false);
-    savePrefs({ ...DEFAULT_PREFS, showPending: true });
-    expect(loadPrefs().showPending).toBe(true);
-    window.localStorage.clear();
+describe('cột Chờ duyệt đã gỡ', () => {
+  it('trường showPending đã lưu từ bản trước bị bỏ qua êm, không còn trong lựa chọn', () => {
+    expect(parsePrefs({ v: 3, showPending: true })).not.toHaveProperty('showPending');
+    expect(DEFAULT_PREFS).not.toHaveProperty('showPending');
   });
 });
 
@@ -66,7 +59,7 @@ describe('Điều xe và Phòng họp mặc định xem theo tháng', () => {
   it('lựa chọn tuần lưu từ bản cũ (chưa có v hoặc v nhỏ hơn 4) bị bỏ: ai cũng thấy tháng', () => {
     expect(parsePrefs({ fleetView: 'week', roomsView: 'week' })).toMatchObject({ fleetView: 'month', roomsView: 'month' });
     expect(parsePrefs({ v: 2, fleetView: 'week' }).fleetView).toBe('month');
-    expect(parsePrefs({ v: 3, fleetView: 'week', showPending: true })).toMatchObject({ fleetView: 'month', showPending: true });
+    expect(parsePrefs({ v: 3, fleetView: 'week', showPending: true })).toMatchObject({ fleetView: 'month' });
   });
 
   it('từ v4, lựa chọn tuần và danh sách do người dùng tự chọn được nhớ; lưu rồi đọc lại', () => {

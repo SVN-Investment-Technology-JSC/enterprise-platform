@@ -1,5 +1,5 @@
 import type { CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
-import { approverLabel, groupPending, pendingCountByDay, pendingOnDay, pendingSubtitle, pendingEligible, pendingRangeLabel, safeInternalLink } from './pending-model';
+import { approverLabel, pendingCountByDay, pendingOnDay, pendingSubtitle, pendingRangeLabel, safeInternalLink } from './pending-model';
 
 const item = (over: Partial<CalendarPendingItem>): CalendarPendingItem => ({
   key: 'LEAVE:1',
@@ -18,13 +18,6 @@ const item = (over: Partial<CalendarPendingItem>): CalendarPendingItem => ({
 });
 
 describe('pending-model', () => {
-  it('nhóm theo ngày bắt đầu tăng dần, nhãn có thứ và ngày/tháng', () => {
-    const groups = groupPending([item({ key: 'b', fromDate: '2026-12-14' }), item({ key: 'a', fromDate: '2026-12-10' }), item({ key: 'c', fromDate: '2026-12-10' })]);
-    expect(groups.map((g) => g.label)).toEqual(['T5 10/12', 'T2 14/12']);
-    expect(groups[0]?.items.map((i) => i.key)).toEqual(['a', 'c']);
-    expect(groupPending([])).toEqual([]);
-  });
-
   it('nhãn khoảng ngày: nửa ngày, nhiều ngày, một ngày thì trống', () => {
     expect(pendingRangeLabel(item({ halfDay: true }))).toBe('Nửa ngày');
     expect(pendingRangeLabel(item({ toDate: '2026-12-12' }))).toBe('10/12 - 12/12 (3 ngày)');
@@ -40,12 +33,6 @@ describe('pending-model', () => {
   it('chỉ nhận đường dẫn nội bộ', () => {
     expect(safeInternalLink('/modules/hrm/approvals?x=1')).toBe('/modules/hrm/approvals?x=1');
     for (const bad of ['https://evil.test', '//evil.test', 'javascript:alert(1)', '/\\evil', '', null, undefined]) expect(safeInternalLink(bad)).toBeNull();
-  });
-
-  it('hiện cột khi là quản lý (xem được người khác) hoặc có đơn; nhân viên không có đơn thì ẩn', () => {
-    expect(pendingEligible(1, 0)).toBe(false);
-    expect(pendingEligible(1, 2)).toBe(true);
-    expect(pendingEligible(5, 0)).toBe(true);
   });
 
   it('đơn nhiều ngày hiện ở mọi ngày nó phủ (cả hai đầu), đếm theo ngày', () => {

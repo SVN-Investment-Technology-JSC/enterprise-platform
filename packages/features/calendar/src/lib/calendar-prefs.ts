@@ -26,8 +26,6 @@ export interface CalendarPrefs {
   readonly driverIds: readonly string[];
   readonly fleetView: FleetViewMode;
   readonly roomsView: RoomsViewMode;
-  /** Hiện cột "Chờ duyệt" tổng hợp cạnh lịch. Mặc định TẮT (đơn chờ duyệt xem trong hộp của từng ngày); cột tự ẩn khi không có gì để hiện. */
-  readonly showPending: boolean;
 }
 
 export const PREFS_KEY = 'ep.calendar.prefs.v1';
@@ -36,7 +34,7 @@ export const PREFS_KEY = 'ep.calendar.prefs.v1';
  * 4: tab Điều xe và Phòng họp mặc định xem theo tháng (lựa chọn tuần lưu từ trước bị bỏ, vì chưa phân biệt được ai tự chọn).
  */
 const PREFS_VERSION = 4;
-export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [], driverIds: [], fleetView: 'month', roomsView: 'month', showPending: false };
+export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [], driverIds: [], fleetView: 'month', roomsView: 'month' };
 
 const VIEWS: readonly CalendarViewKind[] = ['month', 'week', 'day', 'agenda'];
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []);
@@ -60,8 +58,6 @@ export function parsePrefs(raw: unknown): CalendarPrefs {
     driverIds: strings(data.driverIds),
     fleetView: keepViews && (data.fleetView === 'week' || data.fleetView === 'list') ? data.fleetView : 'month',
     roomsView: keepViews && data.roomsView === 'week' ? 'week' : 'month',
-    // Chỉ nhận lựa chọn đã lưu từ bản 3 trở đi; bản trước mặc định bật nên bỏ qua.
-    showPending: typeof data.v === 'number' && data.v >= 3 && data.showPending === true,
   };
 }
 

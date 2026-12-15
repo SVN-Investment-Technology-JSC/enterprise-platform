@@ -3,7 +3,7 @@
 import type { CalendarPerson, CalendarSettings, CalendarSource } from '@enterprise-platform/contracts-calendar';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput, MonthPickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { ChevronLeft, ChevronRight, ClipboardClock, Plus, Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Settings } from 'lucide-react';
 import type { CalendarViewKind } from './calendar-layout';
 import { dayTitle, monthTitle, parseYmd, startOfWeek, addDays, formatDateOf, toYmd } from './date-utils';
 import { PeopleFilter } from './people-filter';
@@ -37,7 +37,6 @@ export function CalendarToolbar({
   typeIds,
   canManage,
   canCreate = true,
-  pendingToggle,
   onViewChange,
   onToday,
   onStep,
@@ -59,8 +58,6 @@ export function CalendarToolbar({
   readonly canManage: boolean;
   /** Ẩn nút "Tạo lịch" khi người xem không có quyền tạo (mặc định hiện, như bản cũ). */
   readonly canCreate?: boolean;
-  /** Công tắc "Hiện cột Chờ duyệt"; không truyền (hoặc `null`) thì không hiện công tắc. */
-  readonly pendingToggle?: { readonly on: boolean; readonly count: number; readonly onToggle: () => void } | null;
   readonly onViewChange: (view: CalendarViewKind) => void;
   readonly onToday: () => void;
   readonly onStep: (direction: -1 | 1) => void;
@@ -127,17 +124,6 @@ export function CalendarToolbar({
             onChange={(value) => value && onViewChange(value as CalendarViewKind)}
           />
         </div>
-        {pendingToggle ? (
-          <button
-            type="button"
-            className={`${ui.filterBtn} ${pendingToggle.on ? ui.filterBtnOn : ''}`}
-            aria-pressed={pendingToggle.on}
-            title="Hiện cột Chờ duyệt"
-            onClick={pendingToggle.onToggle}
-          >
-            <ClipboardClock size={15} aria-hidden /> Chờ duyệt ({pendingToggle.count})
-          </button>
-        ) : null}
         {canManage ? (
           <button type="button" className={ui.btnGhost} onClick={onOpenSettings}>
             <Settings size={16} aria-hidden /> Cài đặt

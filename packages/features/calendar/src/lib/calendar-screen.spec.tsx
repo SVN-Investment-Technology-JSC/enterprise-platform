@@ -701,25 +701,18 @@ describe('Quyền tạo lịch', () => {
   });
 });
 
-describe('Cột Chờ duyệt', () => {
+describe('Đơn chờ duyệt (hộp ngày và dấu ở ô ngày)', () => {
   const pendingItems = [
     { key: 'LEAVE:p1', kind: 'LEAVE' as const, requestId: 'p1', subjectUserId: 'u-an', subjectName: 'Nguyễn Văn An', title: 'Phép năm', fromDate: '2026-12-10', toDate: '2026-12-11', halfDay: false, approverNames: ['Hồ Thọ'], color: '#f59e0b', link: '/modules/hrm/approvals?type=leave&request=p1' },
     { key: 'TRIP:p2', kind: 'TRIP' as const, requestId: 'p2', subjectUserId: 'u-binh', subjectName: 'Trần Thị Bình', title: 'Công tác', destination: 'Bình Phước', fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: true, approverNames: [], color: '#2563eb', link: '/modules/hrm/approvals?type=business_trip&request=p2' },
   ];
 
-  const columnOn = () => window.localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 3, showPending: true }));
-
-  it('quản lý thấy cột riêng với tổng số, nhóm theo ngày; lưới lịch KHÔNG có đơn chờ; hỏi API đúng kỳ và người xem', async () => {
-    columnOn();
+  it('không còn cột hay công tắc Chờ duyệt ở ngoài lịch; vẫn tải calendar/pending đúng kỳ và người xem; lưới không có đơn chờ', async () => {
     const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
     await setup(fake);
-    const panel = await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' });
-    expect(within(panel).getByText('(2)')).toBeTruthy();
-    expect(within(panel).getByText('Nguyễn Văn An')).toBeTruthy();
-    expect(within(panel).getByText('T5 10/12')).toBeTruthy();
-    expect(within(panel).getByText('Chờ Hồ Thọ')).toBeTruthy();
-    expect(within(panel).getByText('Nửa ngày')).toBeTruthy();
-    expect(within(panel).getByText('Công tác · Bình Phước')).toBeTruthy();
+    await waitFor(() => expect(fake.pending).toHaveBeenCalled());
+    expect(screen.queryByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Chờ duyệt/ })).toBeNull();
     expect(within(screen.getByRole('grid', { name: 'Lịch tháng' })).queryByText(/Phép năm/)).toBeNull();
     const query = fake.pending.mock.calls[0][0];
     expect(query.from).toBe(at(2026, 11, 30));
@@ -727,62 +720,18 @@ describe('Cột Chờ duyệt', () => {
     expect(query.typeIds).toBeUndefined();
   });
 
-  it('bấm một đơn mở đơn đó (đường dẫn nội bộ)', async () => {
-    columnOn();
-    const navigate = jest.fn();
-    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
-    await setup(fake, { navigate });
-    const panel = await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' });
-    fireEvent.click(within(panel).getByText('Nguyễn Văn An'));
-    expect(navigate).toHaveBeenCalledWith('/modules/hrm/approvals?type=leave&request=p1');
-  });
-
-  it('quản lý không có đơn: cột vẫn hiện với câu "Không có đơn chờ duyệt"', async () => {
-    columnOn();
-    await setup(fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER) }));
-    const panel = await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' });
-    expect(within(panel).getByText('Không có đơn chờ duyệt')).toBeTruthy();
-  });
-
-  it('nhân viên không có đơn nào: ẩn hẳn cả cột lẫn công tắc; có đơn của mình thì hiện', async () => {
-    await setup(fakeApi());
-    expect(screen.queryByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Chờ duyệt/ })).toBeNull();
-  });
-
-  it('nhân viên có đơn chờ của mình thì thấy cột', async () => {
-    columnOn();
-    await setup(fakeApi({ pending: jest.fn(async () => ({ items: [{ ...pendingItems[0], subjectUserId: 'u-me', subjectName: 'Hồ Thọ' }] })) }));
-    expect(await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeTruthy();
-  });
-
-  it('công tắc ẩn/hiện cột và ghi nhớ lựa chọn', async () => {
-    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
-    await setup(fake);
-    const toggle = await screen.findByRole('button', { name: /Chờ duyệt \(2\)/ });
-    // Mặc định tắt: không có cột, công tắc chưa bật.
-    expect(screen.queryByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeNull();
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(toggle);
-    expect(await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeTruthy();
-    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? '{}').showPending).toBe(true));
-    fireEvent.click(screen.getByRole('button', { name: /Chờ duyệt \(2\)/ }));
+  it('lựa chọn đã lưu có showPending (bản trước) bị bỏ qua êm', async () => {
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 3, showPending: true }));
+    await setup(fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) }));
     expect(screen.queryByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeNull();
   });
 
-  it('đổi bộ lọc loại lịch không nạp lại cột Chờ duyệt; bỏ nguồn Nghỉ phép thì gửi sources', async () => {
+  it('bỏ nguồn Nghỉ phép thì gửi sources cho calendar/pending', async () => {
     const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
     window.localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 2, sources: ['EVENT', 'TRIP'] }));
     await setup(fake);
     await waitFor(() => expect(fake.pending).toHaveBeenCalled());
     expect(fake.pending.mock.calls[0][0].sources).toEqual(['EVENT', 'TRIP']);
-  });
-
-  it('lựa chọn đã lưu từ bản trước (bật mặc định) ra tắt', async () => {
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 2, showPending: true }));
-    await setup(fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) }));
-    await screen.findByRole('button', { name: /Chờ duyệt \(2\)/ });
-    expect(screen.queryByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeNull();
   });
 
   it('ô ngày có dấu số đơn chờ; đơn nhiều ngày có dấu ở mọi ngày nó phủ; không có dấu ở ngày khác', async () => {
