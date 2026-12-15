@@ -4,6 +4,7 @@ import type {
   ProcedureStageDecision,
   ProcedureStepApprover,
 } from './procedure-approval-mode.js';
+import type { ProcedureLinkedInstanceRef, ProcedureLinkedOptions } from './procedure-linked.js';
 import type { ProcedureSourceSummary } from './procedure-source-summary.js';
 import type {
   ProcedureAssignmentResolution,
@@ -190,6 +191,8 @@ export interface ProcedureStepDefinition {
   name: string;
   description?: string;
   linkedDefinitionId?: string;
+  /** Cấu hình hồ sơ nối tiếp (người khởi tạo, chép thuộc tính); vắng = "Hệ thống", không chép (hành vi cũ). */
+  linkedOptions?: ProcedureLinkedOptions;
   /** Vật tư bước này cần; thiếu hàng thì bước bị chặn hoàn tất. */
   materials?: ProcedureStepMaterial[];
   /** Cam kết thời gian hoàn thành bước, tính bằng giờ. Bỏ trống = bước không có SLA. */
@@ -323,6 +326,8 @@ export interface ProcedureInstanceStep {
   assignments: ProcedureRaciAssignment[];
   /** Quy trình mở tiếp khi bước này xong; chép từ định nghĩa lúc khởi tạo. */
   linkedDefinitionId?: string;
+  /** Cấu hình hồ sơ nối tiếp; chép từ định nghĩa lúc khởi tạo để sửa quy trình về sau không đổi hồ sơ đang chạy. */
+  linkedOptions?: ProcedureLinkedOptions;
   startedAt?: string;
   completedAt?: string;
   /** Chép lại từ định nghĩa lúc khởi tạo, để hồ sơ đang chạy không đổi luật giữa chừng. */
@@ -669,6 +674,10 @@ export interface ProcedureInstance {
   workspaceProject?: ProcedureWorkspaceProjectRef;
   /** Người tạo đơn hộ cho người khởi tạo (`initiatedBy`); vắng là người khởi tạo tự tạo. */
   createdOnBehalfBy?: { userId: string; name: string };
+  /** Hồ sơ cha đã mở hồ sơ này qua "Quy trình nối tiếp" (`sourceType = 'linked_procedure'`). */
+  linkedFrom?: ProcedureLinkedInstanceRef;
+  /** Các hồ sơ nối tiếp hồ sơ này đã mở, theo thứ tự mở. */
+  linkedChildren?: ProcedureLinkedInstanceRef[];
   /** Thiết bị hồ sơ gắn vào; đầu việc của vai E được nạp theo thiết bị này. */
   assetCode?: string;
   /** Thời gian bắt đầu và kết thúc theo kế hoạch (Thông tin chung) */
@@ -791,6 +800,8 @@ export interface CreateProcedureStepInput {
   name: string;
   description?: string;
   linkedDefinitionId?: string;
+  /** Cấu hình hồ sơ nối tiếp; chỉ có nghĩa khi có `linkedDefinitionId` (không có thì server bỏ). */
+  linkedOptions?: ProcedureLinkedOptions;
   slaHours?: number;
   /** Vật tư bước cần; tên và đơn vị sẽ được server điền lúc công bố. */
   materials?: ProcedureStepMaterial[];
@@ -1173,7 +1184,10 @@ export type ProcedureInstanceSourceType =
   | 'finance_voucher'
   | 'manual'
   | 'maintenance_occurrence'
+  /** Hồ sơ xin vật tư (Kho) mở từ một hồ sơ; sourceId là id hồ sơ cha. Hồ sơ nối tiếp mở trước đợt `linked_procedure` cũng mang giá trị này. */
   | 'auto_from_parent'
+  /** Mở bởi "Quy trình nối tiếp" khi một bước của hồ sơ cha xong; sourceId là id hồ sơ cha. */
+  | 'linked_procedure'
   /** Mở theo yêu cầu của một công việc "Theo quy trình" bên Workspace. */
   | 'workspace_work_item'
   /** Mở theo yêu cầu của một việc ngoài dự án "Theo quy trình" bên Workspace. */

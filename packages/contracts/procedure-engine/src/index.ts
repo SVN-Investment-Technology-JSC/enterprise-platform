@@ -15,3 +15,4 @@ export * from './lib/procedure-decomposition.js';
 export * from './lib/procedure-approval-mode.js';
 export * from './lib/procedure-formula.js';
 export * from './lib/procedure-data-scope.js';
+export * from './lib/procedure-linked.js';

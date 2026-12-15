@@ -1,4 +1,4 @@
-import type { ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
+import { PROCEDURE_SYSTEM_ACTOR_ID, type ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
 import { procedureNotificationEvents } from './procedure-notification-events.js';
 
 function instance(
@@ -88,6 +88,48 @@ describe('procedureNotificationEvents', () => {
         stepInstanceId: '50000000-0000-4000-8000-000000000003',
         assigneeUserIds: ['50000000-0000-4000-8000-000000000007'],
       }),
+    });
+  });
+
+  describe('hồ sơ nối tiếp kế thừa người khởi tạo', () => {
+    const INITIATOR = '50000000-0000-4000-8000-000000000004';
+    const atS = (patch: Partial<ProcedureInstance> = {}) => {
+      const base = instance();
+      return instance({
+        sourceType: 'linked_procedure',
+        sourceId: 'parent',
+        steps: [
+          {
+            ...base.steps[0],
+            currentRoleStage: 'S',
+            assignments: [{ id: 's1', role: 'S', subjectType: 'everyone', subjectId: 'everyone' }],
+          },
+        ],
+        activity: [
+          {
+            id: 'from',
+            action: 'comment',
+            actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+            actorName: 'Hệ thống',
+            summary: 'Nối tiếp từ QT-000',
+            createdAt: '2026-10-01T08:00:00.000Z',
+          },
+        ],
+        ...patch,
+      });
+    };
+    const assigned = (before: ProcedureInstance[], after: ProcedureInstance) =>
+      procedureNotificationEvents(before, [after]).find((event) => event.type === 'procedure.assignment.created');
+
+    it('hệ thống vừa mở hồ sơ, bước đầu là vai S: báo "Đến lượt bạn xử lý" cho người khởi tạo', () => {
+      expect(assigned([], atS())?.payload).toEqual(expect.objectContaining({ assigneeUserIds: [INITIATOR], assignments: [] }));
+    });
+
+    it('không báo khi người khởi tạo là Hệ thống, hồ sơ không phải nối tiếp, hoặc bước S quay lại sau đó', () => {
+      expect(assigned([], atS({ initiatedBy: PROCEDURE_SYSTEM_ACTOR_ID }))).toBeUndefined();
+      expect(assigned([], atS({ sourceType: 'manual', sourceId: undefined }))).toBeUndefined();
+      const known = atS();
+      expect(assigned([{ ...known, currentStepId: 'other' }], known)).toBeUndefined();
     });
   });
 
@@ -290,6 +332,7 @@ describe('procedureNotificationEvents', () => {
           payloads(returned({ sourceType: 'hrm_request' })),
           payloads(returned({ sourceType: 'hrm_secondment' })),
           payloads(returned(CHILD), [parent]),
+          payloads(returned({ id: 'child', sourceType: 'linked_procedure', sourceId: 'parent' }), [parent]),
           payloads(returned(CHILD)),
           ...[
             'CHI LƯƠNG tháng 11', 'Phiếu chi PC-2611-0031 - Lương khối văn phòng', 'Đề Nghị Tăng Lương', 'Thanh Toán Lương Tháng 11',
@@ -298,7 +341,7 @@ describe('procedureNotificationEvents', () => {
           payloads(returned({}, 'Lương tháng 11 chưa khớp')),
           payloads(returned({}, 'Lương Giám đốc đang ghi 45 triệu, sửa lại')),
         ].flat();
-        expect(hidden).toHaveLength(45);
+        expect(hidden).toHaveLength(48);
         expect(hidden.filter(([, reason]) => reason !== undefined)).toEqual([]);
         expect(payloads(returned(CHILD), [instance({ id: 'parent' })])[0]).toEqual([PROCESSED, 'Thiếu báo giá thứ ba']);
         // Tạm ứng chi phí là hồ sơ công việc bình thường.

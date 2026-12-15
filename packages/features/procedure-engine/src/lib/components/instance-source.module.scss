@@ -71,3 +71,12 @@
 .open:hover {
   border-color: var(--ept-info-500, #2563eb);
 }
+
+/* Mã hồ sơ liên kết (nối tiếp) bấm mở ngay trong màn đang đứng. */
+.inlineLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}

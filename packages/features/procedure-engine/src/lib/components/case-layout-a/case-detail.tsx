@@ -18,6 +18,7 @@ import {
   workspaceProjectHref,
   type InstanceWorkspaceProject,
 } from '../instance-source';
+import { LinkedChildrenValue, type LinkedRefOptions } from '../linked-instance-refs';
 import { SlaBadge } from '../sla-badge';
 import { instanceStatusLabel } from '../workspace-board-options';
 import boardStyles from '../workspace-board.module.scss';
@@ -55,6 +56,8 @@ export interface CaseLayoutADetail {
   readonly attachments: readonly ProcedureAttachment[];
   /** Tra chức danh / đơn vị / nhân sự ra người đang giữ (theo sơ đồ tổ chức), để "Người xử lý" hiện tên người. */
   readonly resolveSubject?: SubjectResolver;
+  /** Mở hồ sơ cha/con nối tiếp ngay trong cửa sổ, và danh sách hồ sơ người xem đang thấy. */
+  readonly linkOptions?: LinkedRefOptions;
 }
 
 /**
@@ -245,9 +248,17 @@ export function CaseDetail({ detail }: { detail: CaseLayoutADetail }) {
           <div className={styles.infoItem}>
             <dt>Nguồn</dt>
             <dd>
-              <InstanceSourceValue instance={instance} />
+              <InstanceSourceValue instance={instance} {...detail.linkOptions} />
             </dd>
           </div>
+          {instance.linkedChildren?.length ? (
+            <div className={styles.infoItem}>
+              <dt>Hồ sơ nối tiếp</dt>
+              <dd>
+                <LinkedChildrenValue instance={instance} {...detail.linkOptions} />
+              </dd>
+            </div>
+          ) : null}
         </dl>
 
         <CaseStepper instance={instance} entries={detail.entries} onPick={pick} waitingTitle={waiting?.title} />

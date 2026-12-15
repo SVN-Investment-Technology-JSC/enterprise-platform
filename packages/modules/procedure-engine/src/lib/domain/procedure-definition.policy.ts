@@ -13,6 +13,7 @@ import {
 import { collectApprovalExceptionIssues } from './procedure-approval-exception.js';
 import { validateAttributeDefinitions } from './procedure-attributes.js';
 import { ProcedureEngineError } from './procedure-engine.error.js';
+import { validateLinkedOptionsDraft } from './procedure-linked.js';
 import { FINANCE_STEP_ISSUE_PREFIX, validateStepIntegrationDraft } from './procedure-finance-step.js';
 import {
   collectFlowIssues,
@@ -142,6 +143,7 @@ export function validateDefinitionDraft(
     }
     validateAttributeDefinitions(step.attributes, `bước “${step.name}”`);
     validateStepIntegrationDraft(step);
+    validateLinkedOptionsDraft(step);
   }
   validateAttributeDefinitions(input.attributes, 'quy trình');
   validateGatewaysDraft(input.gateways);
