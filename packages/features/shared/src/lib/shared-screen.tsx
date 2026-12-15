@@ -6,8 +6,11 @@ import {
   type ModuleNavItem,
 } from '@enterprise-platform/feature-module-shell';
 import {
+  SHARED_NAS_LINK_PATH,
   formatBytes,
+  parseNasLink,
   type SharedCapabilities,
+  type SharedNasLinkTarget,
   type SharedStatus,
   type StorageUsage,
 } from '@enterprise-platform/contracts-shared';
@@ -40,11 +43,34 @@ const NO_RIGHTS: SharedCapabilities = {
 };
 
 /**
+ * Liên kết Kho NAS trên thanh địa chỉ (`/modules/shared/nas?share=…&path=…`): đọc một lần khi vào trang. Trang thường (không phải đường dẫn
+ * liên kết) thì không có liên kết và không cần chờ.
+ */
+function readNasLink(): { readonly ready: boolean; readonly target?: SharedNasLinkTarget; readonly invalid?: boolean } {
+  const { pathname, search, origin } = window.location;
+  if (pathname.replace(/\/+$/, '') !== SHARED_NAS_LINK_PATH) return { ready: true };
+  if (search.length <= 1) return { ready: true };
+  const target = parseNasLink(`${pathname}${search}`, origin);
+  return target ? { ready: true, target } : { ready: true, invalid: true };
+}
+
+/**
  * Hệ dùng chung. Phần đầu tiên là Tài liệu công ty — kho tài liệu cấp công ty,
  * tách khỏi tài liệu dự án của Workspace — và trang dung lượng tệp của cả tenant.
  */
-export function SharedScreen() {
-  const { view, sub, navigate } = useHashView<Tab>({ views: VIEWS, fallback: 'library' });
+export function SharedScreen({ initialView = 'library' }: { readonly initialView?: Tab } = {}) {
+  const { view, sub, navigate } = useHashView<Tab>({ views: VIEWS, fallback: initialView });
+  // Liên kết Kho NAS: chỉ đọc sau khi trang chạy ở trình duyệt (không đọc `window` lúc dựng lần đầu để không lệch hydration).
+  const [nasLink, setNasLink] = useState<ReturnType<typeof readNasLink>>({ ready: false });
+  useEffect(() => setNasLink(readNasLink()), []);
+  /** Xử lý xong liên kết: gỡ tham số khỏi thanh địa chỉ (tải lại trang không đưa người dùng về chỗ cũ), giữ nguyên trang Kho NAS. */
+  const nasLinkHandled = useCallback(() => {
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    } catch {
+      // Trình duyệt chặn sửa lịch sử: bỏ qua, liên kết vẫn dùng được.
+    }
+  }, []);
   const [homePath, setHomePath] = useState('/');
   const [me, setMe] = useState('');
   const [status, setStatus] = useState<SharedStatus>();
@@ -173,10 +199,18 @@ export function SharedScreen() {
         </>
       }
     >
-      {provisioning || !status ? null : view === 'storage' && capabilities.canManage ? (
+      {provisioning || !status || !nasLink.ready ? null : view === 'nas' && !status.nasEnabled && (nasLink.target || nasLink.invalid) ? (
+        <p className={styles.notice}>Kho NAS chưa được bật cho công ty của bạn.</p>
+      ) : view === 'nas' && status.nasEnabled && nasLink.invalid ? (
+        <p className={styles.notice}>Liên kết Kho NAS không hợp lệ.</p>
+      ) : view === 'storage' && capabilities.canManage ? (
         <StorageSettings usage={usage} onChanged={reloadUsage} />
       ) : view === 'nas' && status.nasEnabled ? (
-        <NasView canDownload={capabilities.isTenantAdmin || capabilities.canDownloadDocuments === true} />
+        <NasView
+          canDownload={capabilities.isTenantAdmin || capabilities.canDownloadDocuments === true}
+          link={nasLink.target}
+          onLinkHandled={nasLinkHandled}
+        />
       ) : (
         <LibraryView
           capabilities={capabilities}

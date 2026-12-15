@@ -65,6 +65,8 @@ export interface NasGateway {
    * Tìm theo tên (không phân biệt hoa thường, khớp một phần) trong thư mục và mọi thư mục con.
    * `complete=false` khi hết thời gian chờ hoặc còn kết quả ngoài `limit`.
    */
+  /** Thông tin một tệp, thư mục (kiểm tra tồn tại, loại, dung lượng); không có thì `undefined`. Dùng cho liên kết tới tệp, thư mục. */
+  info(credentials: NasCredentials, fullPath: string): Promise<NasListedEntry | undefined>;
   search(
     credentials: NasCredentials,
     folderFullPath: string,

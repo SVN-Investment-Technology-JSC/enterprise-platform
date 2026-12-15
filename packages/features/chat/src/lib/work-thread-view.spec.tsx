@@ -41,6 +41,11 @@ jest.mock('./work-chat-api', () => ({
 }));
 const api = workChatApi as jest.Mocked<typeof workChatApi>;
 
+jest.mock('./nas-link', () => ({
+  ...jest.requireActual('./nas-link'),
+  previewNasLink: jest.fn(async () => ({ status: 'ok', shareLabel: 'SAVINA', name: 'Báo giá.pdf', isDir: false, folderPath: 'HỢP ĐỒNG' })),
+}));
+
 const item: WorkInboxItem = {
   channelId: 'ch1',
   workItemId: 'w1',
@@ -110,6 +115,15 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     render(<WorkThreadView workItemId="x1" item={undefined} onBack={jest.fn()} />);
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(api.thread).toHaveBeenCalledTimes(2);
+  });
+
+  it('liên kết Kho NAS trong trao đổi công việc hiện thành thẻ gọn (cùng bộ vẽ tin với chat nội bộ)', async () => {
+    const link = `${window.location.origin}/modules/shared/nas?share=SAVINA&path=H%E1%BB%A2P%20%C4%90%E1%BB%92NG/B%C3%A1o%20gi%C3%A1.pdf`;
+    api.thread.mockResolvedValue({ messages: [message({ id: 'a1', body: `Anh xem báo giá:\n${link}` })], hasMore: false });
+    render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    const card = await screen.findByRole('link', { name: /Báo giá.pdf/ });
+    expect(card.getAttribute('href')).toBe(link);
+    expect(card.textContent).toContain('SAVINA › HỢP ĐỒNG');
   });
 
   it('hiện đủ công việc và dự án, tải luồng, đánh dấu đã đọc và có lối vào trang công việc', async () => {

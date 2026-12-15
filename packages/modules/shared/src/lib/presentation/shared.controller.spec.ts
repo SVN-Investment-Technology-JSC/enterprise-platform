@@ -50,3 +50,17 @@ describe('SharedController.capacityCheck', () => {
     await expect(controller(ensure).capacityCheck({ sharedActor: actor }, { sizeBytes: 1 })).rejects.toThrow('db down');
   });
 });
+
+describe('SharedController.nasLinkPreview', () => {
+  const build = (linkPreview: jest.Mock) =>
+    new SharedController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, { linkPreview } as never);
+
+  it('chuyển thư mục chia sẻ, đường dẫn của liên kết cho dịch vụ NAS kèm người đang xem', async () => {
+    const linkPreview = jest.fn().mockResolvedValue({ status: 'no_access', message: 'Bạn không có quyền xem mục này.' });
+    await expect(build(linkPreview).nasLinkPreview({ sharedActor: actor }, 'SAVINA', 'A/b.pdf')).resolves.toEqual({
+      status: 'no_access',
+      message: 'Bạn không có quyền xem mục này.',
+    });
+    expect(linkPreview).toHaveBeenCalledWith(actor, 'SAVINA', 'A/b.pdf');
+  });
+});

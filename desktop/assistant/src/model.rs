@@ -19,6 +19,8 @@ pub const MAX_ID: usize = 100;
 pub const MAX_TITLE: usize = 200;
 pub const MAX_BODY: usize = 1000;
 pub const MAX_LINK: usize = 500;
+/// Liên kết Kho NAS (tên thư mục, tệp tiếng Việt mã hoá %) dài hơn: trần riêng.
+pub const MAX_NAS_LINK: usize = 1300;
 
 /// Ba mục thông báo (hợp đồng: `docs/desktop-assistant.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -136,7 +138,7 @@ impl Notice {
 pub fn valid_link(link: &str) -> bool {
     link.starts_with('/')
         && !link.starts_with("//")
-        && link.len() <= MAX_LINK
+        && link.len() <= if crate::route::is_nas_link(link) { MAX_NAS_LINK } else { MAX_LINK }
         && !link.contains('\\')
         && !link.chars().any(char::is_control)
 }
@@ -278,5 +280,14 @@ mod tests {
         assert_eq!(Category::parse("chat"), Some(Category::Chat));
         assert_eq!(Category::parse("Chat"), None);
         assert_eq!(Category::Chat.label(), "Chat nội bộ");
+    }
+
+    #[test]
+    fn lien_ket_kho_nas_duoc_dai_hon_cac_duong_dan_khac() {
+        let long = |prefix: &str, n: usize| format!("{prefix}{}", "a".repeat(n));
+        assert!(!valid_link(&long("/modules/hrm/approvals?x=", MAX_LINK)));
+        assert!(valid_link(&long("/modules/shared/nas?share=SAVINA&path=", MAX_LINK)));
+        assert!(!valid_link(&long("/modules/shared/nas?share=SAVINA&path=", MAX_NAS_LINK)));
+        assert!(link_url("https://erp.svndts.com", &long("/modules/shared/nas?share=S&path=", 700)).is_some());
     }
 }

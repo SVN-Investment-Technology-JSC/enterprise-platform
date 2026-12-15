@@ -169,6 +169,12 @@ export class SharedController {
     return this.execute(() => this.nas.overview(this.actor(request)));
   }
 
+  /** Hỏi nhanh liên kết Kho NAS (thẻ liên kết trong chat, trang mở liên kết). Luôn 200; người không có quyền không thấy gì về mục. */
+  @Get('nas/link-preview')
+  nasLinkPreview(@Req() request: SharedRequest, @Query('share') share?: string, @Query('path') path?: string) {
+    return this.execute(() => this.nas.linkPreview(this.actor(request), share, path));
+  }
+
   @Get('nas/shares/:share/entries')
   nasEntries(
     @Req() request: SharedRequest,

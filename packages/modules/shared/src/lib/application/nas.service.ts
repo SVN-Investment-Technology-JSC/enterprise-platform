@@ -9,6 +9,7 @@ import {
   type SharedNasAccess,
   type SharedNasAccount,
   type SharedNasConnectionSettings,
+  type SharedNasLinkPreview,
   type SharedNasListing,
   type SharedNasSearchResult,
   type SharedNasOverview,
@@ -327,6 +328,67 @@ export class NasService {
     };
   }
 
+  /**
+   * Hỏi nhanh một liên kết Kho NAS (thẻ liên kết trong chat, trang mở liên kết): người xem có được vào thư mục chia sẻ không, mục còn ở đó không,
+   * là tệp hay thư mục. Quyền theo ĐÚNG luật của `list`/`download` (tài khoản NAS ghép với người xem, quyền đọc thư mục chia sẻ); người không có
+   * quyền (hoặc thư mục chia sẻ không được ánh xạ, hoặc chưa ghép tài khoản NAS) nhận cùng một kết quả `no_access`, không kèm tên, loại, dung lượng,
+   * không cho biết mục có tồn tại. Mọi kết quả trả bình thường (không ném lỗi) để thẻ liên kết không sinh lỗi mạng; chỉ đường dẫn sai dạng mới
+   * ném `SharedValidationError`. Không ghi nhật ký, không tải dữ liệu tệp.
+   */
+  async linkPreview(actor: SharedActor, share: unknown, pathValue: unknown): Promise<SharedNasLinkPreview> {
+    if (typeof share !== 'string' || !share || share.length > 255 || share.includes('/') || share.includes('\\')) {
+      throw new SharedValidationError('Liên kết Kho NAS không hợp lệ.');
+    }
+    const path = normalizeNasPath(pathValue);
+    const connection = await this.store.nas.connection(actor.tenantId);
+    if (!connection?.enabled) return { status: 'disabled', message: 'Kho NAS chưa được bật cho công ty của bạn.' };
+    const denied: SharedNasLinkPreview = { status: 'no_access', message: 'Bạn không có quyền xem mục này.' };
+    const mapped = connection.shares.find((item) => item.name === share);
+    if (!mapped) return denied;
+    const account = await this.store.nas.accountForUser(actor.tenantId, actor.userId);
+    if (!account) return denied;
+    const { access } = nasAccess(account, await this.store.nas.rules(actor.tenantId), share);
+    if (access === 'none') return denied;
+    const shareLabel = mapped.label || mapped.name;
+    if (!path) return { status: 'ok', share, shareLabel, path: '', name: shareLabel, isDir: true, folderPath: '' };
+    const credentials = this.decrypt(connection);
+    try {
+      // Mục hệ thống (thư mục chỉ mục, ảnh chụp nhanh) không hiện ở danh sách nên cũng không có liên kết tới.
+      const hidden = path.split('/').some(hiddenNasEntry);
+      const found = hidden ? undefined : await this.infoOrUndefined(credentials, nasFullPath(share, path));
+      if (found) {
+        return {
+          status: 'ok',
+          share,
+          shareLabel,
+          path,
+          name: found.name,
+          isDir: found.isDir,
+          sizeBytes: found.sizeBytes,
+          modifiedAt: found.modifiedAt,
+          folderPath: found.isDir ? path : path.split('/').slice(0, -1).join('/'),
+        };
+      }
+      // Không còn ở vị trí cũ: tìm thư mục cha gần nhất còn tồn tại (người xem đã có quyền vào thư mục chia sẻ nên không lộ gì thêm).
+      let ancestor = path.split('/').slice(0, -1);
+      while (ancestor.length > 0) {
+        const entry = await this.infoOrUndefined(credentials, nasFullPath(share, ancestor.join('/')));
+        if (entry?.isDir) break;
+        ancestor = ancestor.slice(0, -1);
+      }
+      return {
+        status: 'missing',
+        message: 'Tệp hoặc thư mục này không còn ở vị trí cũ.',
+        share,
+        shareLabel,
+        nearestFolder: ancestor.join('/'),
+      };
+    } catch (error) {
+      if (error instanceof SharedNasUnavailableError) return { status: 'unavailable', message: error.message };
+      throw error;
+    }
+  }
+
   /** Tìm tệp, thư mục theo tên trong `path` và mọi thư mục con (như ô tìm kiếm của Windows). */
   async search(actor: SharedActor, share: string, pathValue: unknown, queryValue: unknown): Promise<SharedNasSearchResult> {
     const context = await this.resolve(actor, share, 'read');
@@ -526,6 +588,16 @@ export class NasService {
       );
     }
     return { credentials: this.decrypt(connection), access: access as Exclude<SharedNasAccess, 'none'>, canWrite };
+  }
+
+  /** `gateway.info`; NAS báo "không thấy" bằng lỗi thì cũng coi là không có. */
+  private async infoOrUndefined(credentials: NasCredentials, fullPath: string) {
+    try {
+      return await this.gateway.info(credentials, fullPath);
+    } catch (error) {
+      if (error instanceof SharedNasNotFoundError) return undefined;
+      throw error;
+    }
   }
 
   private erpCanWrite(actor: SharedActor): boolean {

@@ -17,6 +17,8 @@ import { MessageAttachments, type SetGroupAvatar } from './attachments';
 import { downloadAttachments } from './download-attachments';
 import styles2 from './emoji-sticker.module.scss';
 import { LocationCard } from './location/location-card';
+import { NasLinkCard } from './nas-link-card';
+import { parseNasLink } from './nas-link';
 import { typedTextOfLocationMessage } from './location/location-model';
 import { useMeetingOpener } from './call/call-button';
 import { meetingCodeFromHref } from './call/meeting-link';
@@ -120,6 +122,9 @@ function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; n
     if (segment.kind === 'link') {
       const meetingCode = typeof window === 'undefined' ? null : meetingCodeFromHref(segment.href, window.location.origin);
       if (meetingCode) return <MeetingLink key={index} code={meetingCode} href={segment.href} text={segment.text} />;
+      // Liên kết Kho NAS của chính ERP này: thẻ gọn (tên, loại, đường dẫn); tin vẫn lưu nguyên URL.
+      const nasTarget = typeof window === 'undefined' ? undefined : parseNasLink(segment.href, window.location.origin);
+      if (nasTarget) return <NasLinkCard key={index} href={segment.href} target={nasTarget} />;
       return (
         <a key={index} className={styles.messageLink} href={segment.href} target="_blank" rel="noopener noreferrer">
           {segment.text}
