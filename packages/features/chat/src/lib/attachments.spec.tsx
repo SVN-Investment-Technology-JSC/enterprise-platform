@@ -2,7 +2,7 @@
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { chatApi } from './chat-api';
-import { MessageAttachments, opensPreview } from './attachments';
+import { MessageAttachments, downloadChatAttachment, opensPreview } from './attachments';
 
 jest.mock('./chat-api', () => ({ chatApi: { attachmentUrl: jest.fn(), attachmentPreview: jest.fn() } }));
 jest.mock('./chat.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
@@ -167,6 +167,33 @@ describe('Màn xem ảnh / xem tệp: nút Trả lời, Chuyển tiếp có ch�
     const forward = await screen.findByRole('button', { name: 'Chuyển tiếp' });
     fireEvent.click(forward);
     expect(onForward).toHaveBeenCalledTimes(1);
+  });
+
+  it('ảnh và thẻ tệp mang mã tệp (để menu chuột phải biết trỏ vào tệp nào); ảnh mang tên gốc cho "Lưu ảnh"', async () => {
+    const photo: ChatAttachmentView = { id: 'i1', fileName: 'cong-truong.jpg', contentType: 'image/jpeg', sizeBytes: 5, isImage: true };
+    const { container } = render(<MessageAttachments attachments={[photo, PDF]} />);
+    expect(container.querySelector('button[data-attachment-id="i1"]')).not.toBeNull();
+    expect(container.querySelector('button[data-attachment-id="p1"]')).not.toBeNull();
+    const img = await waitFor(() => {
+      const found = container.querySelector('img');
+      if (!found) throw new Error('chưa có ảnh');
+      return found;
+    });
+    expect(img.getAttribute('data-file-name')).toBe('cong-truong.jpg');
+  });
+
+  it('downloadChatAttachment ("Tải xuống" của menu tin) xin URL buộc tải và lưu đúng tên gốc, cùng đường nút Tải về', async () => {
+    const saved: string[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(`${this.href}|${this.download}`);
+    });
+    const fresh = file('dl-1', 'bao-gia.pdf', 'application/pdf');
+    await downloadChatAttachment(fresh);
+    expect(urlOf).toHaveBeenCalledWith('dl-1', true);
+    expect(saved).toEqual(['https://kho.test/dl-1|bao-gia.pdf']);
+    urlOf.mockRejectedValueOnce(new Error('hết hạn'));
+    await expect(downloadChatAttachment(file('dl-2', 'so-lieu.xlsx', 'application/octet-stream'))).rejects.toThrow('hết hạn');
+    click.mockRestore();
   });
 });
 

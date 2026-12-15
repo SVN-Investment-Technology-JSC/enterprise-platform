@@ -17,6 +17,8 @@ import { Notice } from './fields';
 import { effectiveUserIds } from './filter-model';
 import { groupByDay } from './calendar-layout';
 import { itemTarget } from './item-view';
+import { PendingPanel } from './pending-panel';
+import { pendingCountByDay, pendingEligible, pendingOnDay, PENDING_SIDE_MIN_WIDTH } from './pending-model';
 import { MonthView } from './month-view';
 import { DispatchDialog, type DispatchDefaults } from './dispatch-dialog';
 import { FleetView } from './fleet-view';
@@ -25,10 +27,12 @@ import { firstFreeSlot } from './room-model';
 import { SettingsDialog } from './settings-dialog';
 import { TimeGridView } from './time-grid-view';
 import { CalendarToolbar } from './toolbar';
-import { useCalendarItems, useDispatches, useFleet, useRoomBookings } from './use-calendar-data';
+import { useCalendarItems, useCalendarPending, useDispatches, useFleet, useRoomBookings } from './use-calendar-data';
+import { useElementWidth } from './use-container-width';
 import { useIsNarrow } from './use-narrow';
 import styles from './calendar-shell.module.css';
 import ui from './calendar-ui.module.css';
+import pendingStyles from './pending-panel.module.css';
 
 interface DetailTarget {
   readonly eventId: string;
@@ -53,17 +57,19 @@ export interface CalendarScreenProps {
   readonly hideRooms?: boolean;
   /** Nhúng trong khung riêng (trợ lý): chiều cao theo khung thay vì trừ phần đầu trang của web. */
   readonly embedded?: boolean;
+  /** Mở một đường dẫn nội bộ (đơn nghỉ/công tác ở cột Chờ duyệt). Mặc định chuyển trang; test truyền hàm giả. */
+  readonly navigate?: (href: string) => void;
 }
 
 /**
  * Trang Lịch biểu: tab "Lịch" (tháng, tuần, ngày, danh sách) và tab "Phòng họp" (lưới tuần theo phòng); tạo, sửa, xem chi
  * tiết lịch; Cài đặt cho người có quyền quản trị lịch. Quyền xem và che thông tin do máy chủ quyết định.
  */
-export function CalendarScreen({ initialEventId = null, initialOccurrence = null, initialDispatchId = null, api = calendarApi, hideRooms = false, embedded = false }: CalendarScreenProps) {
+export function CalendarScreen({ initialEventId = null, initialOccurrence = null, initialDispatchId = null, api = calendarApi, hideRooms = false, embedded = false, navigate = (href) => window.location.assign(href) }: CalendarScreenProps) {
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
-  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month' }));
+  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month', showPending: false }));
   const [prefsReady, setPrefsReady] = useState(false);
   const [today] = useState(() => startOfDay(new Date()));
   const [anchor, setAnchor] = useState<Date>(today);
@@ -74,6 +80,8 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [dispatchForm, setDispatchForm] = useState<{ readonly dispatch: CalendarDispatch | null; readonly defaults: DispatchDefaults } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState('');
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const { ref: bodyRef, width: bodyWidth } = useElementWidth<HTMLDivElement>();
   const narrow = useIsNarrow();
   const handledLink = useRef<string | null>(null);
   const handledDispatch = useRef<string | null>(null);
@@ -165,6 +173,12 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const loadedItems = useCalendarItems(api, calendarOn, itemsQuery);
   const items = useMemo<DisplayItem[]>(() => mergeItems(loadedItems.data).filter((item) => sources.includes(item.source)), [loadedItems.data, sources]);
 
+  // Cột "Chờ duyệt": cùng kỳ, người xem và nguồn với lưới; không phụ thuộc bộ lọc loại lịch (loại lịch chỉ áp cho lịch EVENT).
+  const pendingQuery = useMemo(() => ({ from: itemsQuery.from, to: itemsQuery.to, userIds: itemsQuery.userIds, sources: itemsQuery.sources }), [itemsQuery.from, itemsQuery.to, itemsQuery.userIds, itemsQuery.sources]);
+  const loadedPending = useCalendarPending(api, calendarOn, pendingQuery);
+
+  const pendingCounts = useMemo(() => pendingCountByDay(loadedPending.data), [loadedPending.data]);
+
   const weekRange = useMemo(() => viewRange('week', anchor), [anchor]);
   const roomsOn = Boolean(scope && settings && prefsReady && prefs.tab === 'rooms');
   const bookings = useRoomBookings(api, roomsOn, weekRange.from, weekRange.to, prefs.roomIds);
@@ -199,6 +213,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
 
   const refresh = () => {
     loadedItems.reload();
+    loadedPending.reload();
     bookings.reload();
     dispatches.reload();
   };
@@ -210,7 +225,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
     }
     const target = itemTarget(item);
     if (target?.kind === 'event') setDetail({ eventId: target.eventId, occurrenceStart: item.occurrenceStart });
-    else if (target?.kind === 'link') window.location.assign(target.href);
+    else if (target?.kind === 'link') navigate(target.href);
   };
 
   const openCreate = (defaults?: Partial<FormDefaults>) => {
@@ -258,6 +273,10 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
     );
   }
 
+  const pendingEligibleNow = pendingEligible(scope.people.length, loadedPending.data.length);
+  const pendingShown = prefs.showPending && pendingEligibleNow;
+  // Vùng lịch hẹp: cột "Chờ duyệt" xuống dưới lưới và thu gọn (bề rộng chưa đo được thì coi là đủ rộng).
+  const pendingStacked = bodyWidth !== null && bodyWidth < PENDING_SIDE_MIN_WIDTH;
   const dayItems = dayList ? (groupByDay(items, viewDays('month', dayList)).get(toYmd(dayList)) ?? []) : [];
   const tabs: readonly { readonly id: CalendarTab; readonly label: string; readonly icon: typeof CalendarDays }[] = [
     { id: 'calendar', label: 'Lịch', icon: CalendarDays },
@@ -300,6 +319,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
               typeIds={prefs.typeIds}
               canManage={scope.canManage}
               canCreate={canCreate}
+              pendingToggle={pendingEligibleNow ? { on: prefs.showPending, count: loadedPending.data.length, onToggle: () => patchPrefs({ showPending: !prefs.showPending }) } : null}
               onViewChange={(next: CalendarViewKind) => patchPrefs({ view: next })}
               onToday={() => setAnchor(today)}
               onStep={step}
@@ -318,25 +338,44 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
                 </button>
               </Notice>
             ) : null}
-            <div className={styles.viewArea} aria-busy={loadedItems.loading}>
-              {loadedItems.loading ? <span className={styles.busy}><Loader2 size={14} className={ui.spin} aria-hidden /> Đang tải...</span> : null}
-              {view === 'month' ? (
-                <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate={canCreate} onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
-              ) : view === 'agenda' ? (
-                <AgendaView items={items} anchor={anchor} today={today} showSubject={showSubject} onOpenItem={openItem} />
-              ) : (
-                <TimeGridView
-                  items={items}
-                  days={viewDays(view, anchor)}
-                  today={today}
-                  dayStart={settings.dayStart}
-                  dayEnd={settings.dayEnd}
-                  showSubject={showSubject}
-                  canCreate={canCreate}
-                  onOpenItem={openItem}
-                  onCreateAt={createAt}
-                />
-              )}
+            <div ref={bodyRef} className={pendingStyles.host}>
+              <div className={pendingStyles.layout}>
+                <div className={pendingStyles.grid}>
+                <div className={styles.viewArea} aria-busy={loadedItems.loading}>
+                  {loadedItems.loading ? <span className={styles.busy}><Loader2 size={14} className={ui.spin} aria-hidden /> Đang tải...</span> : null}
+                  {view === 'month' ? (
+                    <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate={canCreate} pendingCounts={pendingCounts} onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
+                  ) : view === 'agenda' ? (
+                    <AgendaView items={items} anchor={anchor} today={today} showSubject={showSubject} onOpenItem={openItem} />
+                  ) : (
+                    <TimeGridView
+                      items={items}
+                      days={viewDays(view, anchor)}
+                      today={today}
+                      dayStart={settings.dayStart}
+                      dayEnd={settings.dayEnd}
+                      showSubject={showSubject}
+                      canCreate={canCreate}
+                      onOpenItem={openItem}
+                      onCreateAt={createAt}
+                    />
+                  )}
+                </div>
+                </div>
+                {pendingShown ? (
+                  <div className={pendingStyles.side}>
+                    <PendingPanel
+                      items={loadedPending.data}
+                      loading={loadedPending.loading}
+                      error={loadedPending.error}
+                      collapsible={pendingStacked}
+                      open={pendingOpen}
+                      onToggle={() => setPendingOpen((value) => !value)}
+                      onOpen={navigate}
+                    />
+                  </div>
+                ) : null}
+              </div>
             </div>
           </>
         ) : prefs.tab === 'fleet' ? (
@@ -395,12 +434,14 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
         <DayListDialog
           day={dayList}
           items={dayItems}
+          pending={pendingOnDay(loadedPending.data, toYmd(dayList))}
           showSubject={showSubject}
           canCreate={canCreate}
           onOpenItem={(item) => {
             setDayList(null);
             openItem(item);
           }}
+          onOpenPending={navigate}
           onCreate={() => openCreate({ startDate: toYmd(dayList) })}
           onClose={() => setDayList(null)}
         />

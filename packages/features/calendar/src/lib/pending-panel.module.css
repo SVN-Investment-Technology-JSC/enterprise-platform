@@ -1,0 +1,303 @@
+/*
+ * Cột "Chờ duyệt" cạnh lưới lịch. Bố cục theo bề rộng của vùng chứa (không theo màn hình), vì trang còn thanh bên và cột tab:
+ *  - vùng rộng từ 880px: lưới và cột nằm ngang, cột rộng 280-340px, danh sách cuộn riêng;
+ *  - hẹp hơn (và điện thoại): cột xuống dưới lưới, thu gọn thành một khối bấm mở; vùng thân tự cuộn nên lưới không bị ép.
+ * Ngưỡng 880 trùng PENDING_SIDE_MIN_WIDTH trong pending-model.ts.
+ */
+
+.host {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container: calendar-body / inline-size;
+}
+
+.layout {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.grid {
+  display: flex;
+  flex: 1 0 520px;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.side {
+  flex: none;
+  min-width: 0;
+}
+
+@container calendar-body (min-width: 880px) {
+  .layout {
+    flex-direction: row;
+    gap: 12px;
+    overflow: visible;
+  }
+
+  .grid {
+    flex: 1 1 0;
+  }
+
+  .side {
+    display: flex;
+    width: clamp(280px, 28cqw, 340px);
+  }
+}
+
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--ept-neutral-100, #eef0f3);
+  background: var(--ept-neutral-50, #fafbfc);
+  color: #18181b;
+  font: inherit;
+  font-size: var(--fs-body, 14px);
+  font-weight: 700;
+  text-align: left;
+}
+
+.headBtn {
+  width: 100%;
+  cursor: pointer;
+}
+
+.headBtn:hover {
+  background: var(--ept-neutral-100, #f1f5f9);
+}
+
+/* Đang thu gọn: tiêu đề là dòng duy nhất, không kẻ chân. */
+.panel[data-collapsible='true'] .headBtn[aria-expanded='false'] {
+  border-bottom-color: transparent;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  color: var(--ept-warning-700, #b45309);
+}
+
+.chevron {
+  flex: none;
+  color: var(--ept-neutral-500, #64748b);
+  transition: transform 0.15s;
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+}
+
+.spin {
+  flex: none;
+  color: var(--ept-neutral-500, #64748b);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.body {
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 4px 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Khối nằm dưới lưới: danh sách dài thì cuộn riêng, không kéo dài trang. */
+@container calendar-body (max-width: 879px) {
+  .body {
+    flex: none;
+    max-height: min(320px, 45dvh);
+  }
+}
+
+.empty,
+.error {
+  margin: 0;
+  padding: 14px 6px;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: var(--fs-small, 13px);
+  text-align: center;
+}
+
+.error {
+  color: var(--ept-danger-700, #991b1b);
+}
+
+.group {
+  margin-top: 8px;
+}
+
+.groupTitle {
+  margin: 0 0 4px;
+  padding: 0 4px;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: var(--fs-caption, 12px);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Mỗi đơn: viền nét đứt và nền nhạt theo màu nguồn (đơn đã duyệt trên lưới là khối đặc màu). */
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px dashed var(--pending-color, #64748b);
+  border-left-style: solid;
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--pending-color, #64748b) 9%, #fff);
+  color: #18181b;
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pending-color, #64748b) 16%, #fff);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--ept-info-500, #2563eb);
+  outline-offset: 1px;
+}
+
+.row:disabled {
+  cursor: default;
+}
+
+.rowTop,
+.rowBottom {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.person {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.range {
+  flex: none;
+  color: var(--ept-neutral-600, #475569);
+  font-size: var(--fs-caption, 12px);
+  white-space: nowrap;
+}
+
+.kind {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-caption, 12px);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  color: var(--ept-warning-700, #b45309);
+  font-size: var(--fs-caption, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Hộp danh sách của một ngày: mục "Chờ duyệt" tách bạch dưới danh sách đã duyệt. */
+.daySection {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ept-neutral-300, #d1d5db);
+}
+
+.daySectionTitle {
+  margin: 0 0 6px;
+  color: var(--ept-neutral-600, #475569);
+  font-size: var(--fs-small, 13px);
+  font-weight: 700;
+}
+
+.daySection .daySectionTitle {
+  color: var(--ept-warning-700, #b45309);
+}
+
+/* Dấu nhỏ ở ô ngày: có đơn chờ duyệt trong ngày (không chiếm chỗ thanh sự kiện). */
+.dayMark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  margin-left: auto;
+  padding: 0 2px;
+  border: 1px dashed var(--ept-warning-600, #d97706);
+  border-radius: 999px;
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-700, #b45309);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.dayMark:hover {
+  background: var(--ept-primary-100, #fef3c7);
+}

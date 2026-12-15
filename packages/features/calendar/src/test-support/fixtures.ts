@@ -134,6 +134,7 @@ export function fakeApi(overrides: Partial<Record<keyof CalendarApi, unknown>> =
     scope: jest.fn(async () => SCOPE_STAFF),
     peopleTree: jest.fn(async () => PEOPLE_TREE),
     items: jest.fn(async () => ({ items: [] })),
+    pending: jest.fn(async () => ({ items: [] })),
     event: jest.fn(async () => makeEvent()),
     createEvent: jest.fn(async () => makeEvent()),
     updateEvent: jest.fn(async () => makeEvent()),

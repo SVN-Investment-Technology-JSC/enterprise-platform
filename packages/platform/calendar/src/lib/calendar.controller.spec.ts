@@ -44,6 +44,7 @@ describe('CalendarController', () => {
     await controller.scope(request);
     await controller.peopleTree(request);
     await controller.items(request, 'a', 'b');
+    await controller.pending(request, 'a', 'b');
     await controller.roomBookings(request, 'a', 'b');
     await controller.event(request, 'id');
     await controller.settings(request);

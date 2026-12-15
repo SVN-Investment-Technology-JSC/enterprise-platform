@@ -15,6 +15,7 @@ import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contra
 import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowLeft, Bell, BellOff, PanelRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { downloadChatAttachment } from './attachments';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { copyMessageBody } from './clipboard';
@@ -804,6 +805,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 onSetGroupAvatar={canSetAvatar ? setGroupAvatar : undefined}
                 onCopy={(target) => void copyMessageBody(target.body)}
                 onOpenDirect={(userId) => void openDirect(userId)}
+                onDownloadAttachment={downloadChatAttachment}
                 onForward={setForwarding}
                 onPin={(target, pin) => void pinMessage(target, pin)}
                 onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId.toLowerCase() ? 'tôi' : nameOf(target.senderId))))}

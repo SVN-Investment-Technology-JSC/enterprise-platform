@@ -185,7 +185,7 @@ export function isHalfDayTrip(input: {
   );
 }
 
-const minutesBetween = (fromAt: unknown, toAt: unknown): number | null => {
+export const minutesBetween = (fromAt: unknown, toAt: unknown): number | null => {
   const a = fromAt ? Date.parse(String(fromAt)) : NaN;
   const b = toAt ? Date.parse(String(toAt)) : NaN;
   return Number.isFinite(a) && Number.isFinite(b) && b > a
@@ -193,7 +193,7 @@ const minutesBetween = (fromAt: unknown, toAt: unknown): number | null => {
     : null;
 };
 
-const numberOrNull = (value: unknown): number | null => {
+export const numberOrNull = (value: unknown): number | null => {
   if (value === null || value === undefined) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;

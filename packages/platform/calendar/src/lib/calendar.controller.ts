@@ -52,6 +52,18 @@ export class CalendarController {
     return this.calendar.items(await this.access.authorizedPrincipal(request), { from, to, userIds, sources, typeIds });
   }
 
+  /** Cột "Chờ duyệt" cạnh lịch: đơn nghỉ và công tác chưa duyệt của những người đang xem (cùng tham số với `items`). Chỉ đọc. */
+  @Get('pending')
+  async pending(
+    @Req() request: Request,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('userIds') userIds?: string,
+    @Query('sources') sources?: string,
+  ) {
+    return this.calendar.pending(await this.access.authorizedPrincipal(request), { from, to, userIds, sources });
+  }
+
   @Get('rooms/bookings')
   async roomBookings(
     @Req() request: Request,

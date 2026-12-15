@@ -12,6 +12,7 @@ giao diện là trang `/calendar` của `apps/web` (mục "Cá nhân" ở thanh 
 | `packages/features/calendar` (`feature-calendar`) | Màn hình React của trang `/calendar`. |
 | `migrations/tenant/core/0020-calendar.sql` | Bảng trong `core_schema` (tiền tố `calendar_`), như chat đặt ở core. |
 | HRM | Thêm route nội bộ `GET v1/internal/calendar/feed` (service token) trả `HrmCalendarFeed`. |
+| HRM | Route nội bộ `GET v1/internal/calendar/pending` (service token) trả `HrmCalendarPending`: đơn nghỉ, công tác CHƯA duyệt (`PENDING`) cho cột "Chờ duyệt" cạnh lịch; core phơi ra `GET /api/platform/v1/calendar/pending` (cùng phạm vi xem với `items`, không có lý do/nơi đến). |
 
 ## Dữ liệu hiển thị
 

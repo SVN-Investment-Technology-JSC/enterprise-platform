@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen } from '@testing-library/react';
-import { CHAT_MENTION_ALL_ID, type ChatMessageView } from '@enterprise-platform/contracts-chat';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { CHAT_MENTION_ALL_ID, type ChatAttachmentView, type ChatMessageView } from '@enterprise-platform/contracts-chat';
+import { toast } from '@enterprise-platform/shared-ui';
 import { MessageBubble, bubblePropsEqual, type BubbleProps } from './message-bubble';
 
 jest.mock('./stickers/lottie-loader', () => ({ loadStickerJson: jest.fn(async () => null), loadLottiePlayer: jest.fn(async () => ({})) }));
@@ -242,5 +243,132 @@ describe('tin nhãn dán', () => {
     setup(sticker({ isDeleted: true, body: '', sticker: undefined }));
     expect(screen.getByText('Tin nhắn đã được thu hồi')).toBeTruthy();
     expect(screen.queryByRole('img', { name: 'Nhãn dán' })).toBeNull();
+  });
+});
+
+describe('menu chuột phải: Tải xuống tệp đính kèm', () => {
+  const photo = (id: string): ChatAttachmentView => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+  const pdf: ChatAttachmentView = { id: 'f1', fileName: 'Báo giá.pdf', contentType: 'application/pdf', sizeBytes: 10, isImage: false };
+
+  function open(view: ChatMessageView, download: BubbleProps['onDownloadAttachment'] | null, target: 'text' | string = 'text', text = 'Chào cả nhà') {
+    render(
+      <MessageBubble
+        message={view}
+        me={ME}
+        mine={view.senderId === ME}
+        first
+        last
+        showSender
+        nameOf={() => 'Nguyễn Văn An'}
+        onReply={jest.fn()}
+        onEdit={jest.fn()}
+        onRecall={jest.fn()}
+        onReact={jest.fn()}
+        {...(download ? { onDownloadAttachment: download } : {})}
+        renderAttachments={(m) => (
+          <div data-testid="grid">
+            {m.attachments.map((a) => (
+              <button key={a.id} type="button" data-testid={`att-${a.id}`} data-attachment-id={a.id}>
+                {a.fileName}
+              </button>
+            ))}
+          </div>
+        )}
+      />,
+    );
+    fireEvent.contextMenu(target === 'text' ? screen.getByText(text) : screen.getByTestId(`att-${target}`), { clientX: 10, clientY: 10 });
+  }
+  const labels = () => screen.queryAllByRole('menuitem').map((item) => item.textContent ?? '');
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await act(async () => { jest.advanceTimersByTime(500); });
+  };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('tin không có tệp: không có mục Tải xuống', () => {
+    open(message(), jest.fn());
+    expect(labels().some((text) => text.includes('Tải xuống'))).toBe(false);
+  });
+
+  it('nơi dùng không truyền hàm tải: không có mục Tải xuống dù tin có tệp', () => {
+    open(message({ attachments: [photo('a')] }), null);
+    expect(labels().some((text) => text.includes('Tải xuống'))).toBe(false);
+  });
+
+  it('một tệp: "Tải xuống" (không có "tất cả") tải đúng tệp đó, đứng ngay sau Chuyển tiếp và trước Ghim', async () => {
+    const download = jest.fn().mockResolvedValue(undefined);
+    const view = message({ attachments: [pdf] });
+    render(
+      <MessageBubble message={view} me={ME} mine={false} first last showSender nameOf={() => 'An'} onReply={jest.fn()} onEdit={jest.fn()}
+        onRecall={jest.fn()} onReact={jest.fn()} onForward={jest.fn()} onPin={jest.fn()} onDownloadAttachment={download} />,
+    );
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
+    const order = labels();
+    expect(order.findIndex((t) => t === 'Tải xuống')).toBe(order.findIndex((t) => t.includes('Chuyển tiếp')) + 1);
+    expect(order.findIndex((t) => t.includes('Ghim tin nhắn'))).toBe(order.indexOf('Tải xuống') + 1);
+    expect(order.some((t) => t.includes('tất cả'))).toBe(false);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
+    await flush();
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(pdf);
+  });
+
+  it('nhiều ảnh, chuột phải ĐÚNG vào một ảnh: "Tải xuống" tải ảnh đó, thêm "Tải xuống tất cả (3 tệp)"', async () => {
+    const download = jest.fn().mockResolvedValue(undefined);
+    const files = [photo('a'), photo('b'), photo('c')];
+    open(message({ body: 'Chào cả nhà', attachments: files }), download, 'b');
+    expect(labels()).toEqual(expect.arrayContaining(['Tải xuống', 'Tải xuống tất cả (3 tệp)']));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
+    await flush();
+    expect(download.mock.calls.map(([a]) => a.id)).toEqual(['b']);
+  });
+
+  it('nhiều tệp, chuột phải ngoài tệp: chỉ có "Tải xuống tất cả"; tải lần lượt từng tệp, cách nhau, theo đúng thứ tự', async () => {
+    const download = jest.fn().mockResolvedValue(undefined);
+    const files = [photo('a'), photo('b'), pdf];
+    open(message({ attachments: files }), download);
+    expect(labels().filter((t) => t.startsWith('Tải xuống'))).toEqual(['Tải xuống tất cả (3 tệp)']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống tất cả (3 tệp)' }));
+    await act(async () => undefined);
+    expect(download).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(500); });
+    expect(download).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(download.mock.calls.map(([a]) => a.id)).toEqual(['a', 'b', 'f1']);
+  });
+
+  it('chuột phải vào thẻ tệp (không phải ảnh) của tin nhiều tệp cũng tải đúng tệp đó', async () => {
+    const download = jest.fn().mockResolvedValue(undefined);
+    open(message({ attachments: [photo('a'), pdf] }), download, 'f1');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
+    await flush();
+    expect(download.mock.calls.map(([a]) => a.id)).toEqual(['f1']);
+  });
+
+  it('tin đã thu hồi: không mở menu, không có Tải xuống', () => {
+    open(message({ isDeleted: true, body: '', attachments: [photo('a')] }), jest.fn(), 'text', 'Tin nhắn đã được thu hồi');
+    expect(screen.queryAllByRole('menuitem')).toHaveLength(0);
+  });
+
+  it('tải lỗi: báo bằng toast tiếng Việt rõ nghĩa, các tệp sau vẫn được tải', async () => {
+    const error = jest.spyOn(toast, 'error').mockImplementation(() => 1);
+    const download = jest.fn().mockRejectedValueOnce(Object.assign(new Error('x'), { status: 404 })).mockResolvedValue(undefined);
+    open(message({ attachments: [photo('a'), photo('b')] }), download);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống tất cả (2 tệp)' }));
+    await flush();
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledWith('Không tải được 1/2 tệp: tệp đã bị xoá hoặc bạn không còn quyền xem.', expect.anything());
+    error.mockRestore();
+  });
+
+  it('mất mạng khi tải một tệp: báo đúng tên tệp và lý do', async () => {
+    const error = jest.spyOn(toast, 'error').mockImplementation(() => 1);
+    const download = jest.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    open(message({ attachments: [pdf] }), download);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
+    await flush();
+    expect(error).toHaveBeenCalledWith('Không tải được "Báo giá.pdf": mất kết nối mạng, hãy kiểm tra mạng rồi thử lại.', expect.anything());
+    error.mockRestore();
   });
 });

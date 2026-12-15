@@ -41,3 +41,17 @@ describe('nguồn Điều xe', () => {
     expect(DEFAULT_PREFS.sources).toContain('DISPATCH');
   });
 });
+
+describe('cột Chờ duyệt', () => {
+  it('mặc định tắt; chỉ nhận lựa chọn đã lưu từ bản 3; bản trước (mặc định bật) ra tắt', () => {
+    expect(DEFAULT_PREFS.showPending).toBe(false);
+    expect(parsePrefs({}).showPending).toBe(false);
+    expect(parsePrefs({ showPending: true }).showPending).toBe(false);
+    expect(parsePrefs({ v: 2, showPending: true }).showPending).toBe(false);
+    expect(parsePrefs({ v: 3, showPending: true }).showPending).toBe(true);
+    expect(parsePrefs({ v: 3, showPending: 'x' }).showPending).toBe(false);
+    savePrefs({ ...DEFAULT_PREFS, showPending: true });
+    expect(loadPrefs().showPending).toBe(true);
+    window.localStorage.clear();
+  });
+});

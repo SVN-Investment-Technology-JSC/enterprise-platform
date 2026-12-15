@@ -72,3 +72,27 @@ describe('HrmInternalController calendar/feed', () => {
     expect(query).not.toHaveBeenCalled();
   });
 });
+
+describe('HrmInternalController calendar/pending', () => {
+  const request = { headers: { 'x-request-id': 'req-2' } } as unknown as Request;
+
+  it('xác thực dịch vụ trước, rồi trả { data, meta } với đơn nghỉ và công tác chờ duyệt', async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [] });
+    const serviceContext = jest.fn().mockResolvedValue({ tenantId: 't1', pool: { query } });
+    const controller = new HrmInternalController({ serviceContext } as unknown as HrmContextService);
+    const result = await controller.calendarPending(request, '2026-12-01', '2026-12-31', U1);
+    expect(serviceContext).toHaveBeenCalledWith(request);
+    expect(result.data).toEqual({ leaves: [], trips: [] });
+    expect(result.meta).toEqual({ requestId: 'req-2', from: '2026-12-01', to: '2026-12-31' });
+  });
+
+  it('service token sai thì 401 và không chạm DB; tham số sai là 400', async () => {
+    const denied = jest.fn().mockRejectedValue(new UnauthorizedException());
+    await expect(new HrmInternalController({ serviceContext: denied } as unknown as HrmContextService).calendarPending(request, 'x', 'y')).rejects.toBeInstanceOf(UnauthorizedException);
+    const query = jest.fn();
+    const serviceContext = jest.fn().mockResolvedValue({ tenantId: 't1', pool: { query } });
+    const controller = new HrmInternalController({ serviceContext } as unknown as HrmContextService);
+    await expect(controller.calendarPending(request, '2026-12-31', '2026-12-01', U1)).rejects.toMatchObject({ status: 400 });
+    expect(query).not.toHaveBeenCalled();
+  });
+});
