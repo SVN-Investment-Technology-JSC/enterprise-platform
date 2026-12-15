@@ -232,7 +232,13 @@
       "path": "./packages/platform/data-scope"
     },
     {
+      "path": "./packages/platform/mail"
+    },
+    {
       "path": "./packages/platform/report"
+    },
+    {
+      "path": "./packages/contracts/mail"
     },
     {
       "path": "./packages/contracts/report"

@@ -1,0 +1,253 @@
+/**
+ * Hợp đồng ứng dụng lõi Mail (webmail): web và API dùng chung. Thư không được lưu trong ERP; đọc thẳng từ hộp thư
+ * của nhà cung cấp mail hosting qua IMAP/SMTP. Mật khẩu hộp thư không bao giờ có trong bất kỳ kiểu trả ra nào.
+ */
+
+/** Cách bảo mật kết nối: `ssl` là TLS ngay từ đầu (IMAP 993, SMTP 465); `starttls` nâng cấp sau khi nối (SMTP 587, IMAP 143). */
+export const MAIL_SECURITY_MODES = ['ssl', 'starttls'] as const;
+export type MailSecurity = (typeof MAIL_SECURITY_MODES)[number];
+
+export const MAIL_SECURITY_LABELS: Readonly<Record<MailSecurity, string>> = {
+  ssl: 'SSL/TLS',
+  starttls: 'STARTTLS',
+};
+
+export type MailUsernameMode = 'email' | 'local';
+
+export interface MailEndpointSettings {
+  readonly host: string;
+  readonly port: number;
+  readonly security: MailSecurity;
+}
+
+/** Cấu hình máy chủ mail của cả tenant (admin nhập). */
+export interface MailServerSettings {
+  /** Đã có đủ cấu hình để người dùng nối hộp thư. */
+  readonly configured: boolean;
+  readonly enabled: boolean;
+  readonly imap: MailEndpointSettings;
+  readonly smtp: MailEndpointSettings;
+  /** Tên miền email của công ty, chỉ để gợi ý máy chủ `mail.{tên miền}` và điền sẵn khi người dùng nối hộp thư. */
+  readonly emailDomain: string;
+  /** Tên máy chủ trong chứng chỉ TLS khi khác tên máy chủ kết nối (hosting dùng chung); để trống là dùng chính tên máy chủ. */
+  readonly tlsServername: string;
+  /** Bỏ qua kiểm tra chứng chỉ TLS. Mặc định tắt; chỉ bật khi hosting không có chứng chỉ hợp lệ. */
+  readonly allowInvalidCertificate: boolean;
+  /** Tên đăng nhập hộp thư mặc định: `email` là địa chỉ đầy đủ (phổ biến), `local` là phần trước dấu @. Người dùng vẫn sửa được. */
+  readonly usernameMode: MailUsernameMode;
+  /** Tổng dung lượng tệp đính kèm tối đa của một thư, MB. */
+  readonly maxAttachmentMb: number;
+  /** Lưu bản sao thư đã gửi vào thư mục Đã gửi. Tắt nếu máy chủ SMTP của hosting đã tự lưu (tránh trùng hai bản). */
+  readonly saveSentCopy: boolean;
+  readonly updatedAt: string | null;
+}
+
+export type SaveMailServerSettingsRequest = Omit<MailServerSettings, 'configured' | 'updatedAt'>;
+
+export interface MailSettingsTestResult {
+  readonly imap: MailTestPart;
+  readonly smtp: MailTestPart;
+}
+
+export interface MailTestPart {
+  readonly ok: boolean;
+  /** Thông báo tiếng Việt khi lỗi; khi ổn có thể là thông tin ngắn (ví dụ "Kết nối TLS thành công"). */
+  readonly message: string;
+}
+
+export type MailAccountStatus = 'ok' | 'auth_failed' | 'error';
+
+export interface MailAccountInfo {
+  readonly email: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly signature: string;
+  readonly status: MailAccountStatus;
+  /** Lý do lỗi gần nhất (tiếng Việt), rỗng khi ổn. */
+  readonly lastError: string;
+  readonly lastCheckedAt: string | null;
+}
+
+/** Nối hộp thư của chính mình. `password` chỉ đi một chiều từ trình duyệt lên máy chủ, mã hoá rồi mới ghi. */
+export interface ConnectMailAccountRequest {
+  readonly email: string;
+  /** Để trống thì dùng chính email. */
+  readonly username?: string;
+  /** Bắt buộc lần đầu; khi nối lại để trống thì giữ mật khẩu cũ. */
+  readonly password?: string;
+  readonly displayName?: string;
+}
+
+export interface UpdateMailProfileRequest {
+  readonly displayName: string;
+  readonly signature: string;
+}
+
+export interface MailCapabilities {
+  readonly canUse: boolean;
+  readonly canConfigure: boolean;
+}
+
+/**
+ * Vì sao Mail chưa dùng được: `schema` chưa chạy migration của tenant, `key` máy chủ chưa có khoá mã hoá,
+ * `server` admin chưa cấu hình máy chủ mail, `disabled` admin đã tắt.
+ */
+export type MailNotReady = 'schema' | 'key' | 'server' | 'disabled';
+
+export interface MailStatus {
+  readonly capabilities: MailCapabilities;
+  readonly notReady: MailNotReady | null;
+  readonly notReadyMessage: string;
+  readonly account: MailAccountInfo | null;
+  /** Email công ty gợi ý khi người dùng nối lần đầu (từ tên miền cấu hình). */
+  readonly emailDomain: string;
+  readonly usernameMode: MailUsernameMode;
+  readonly limits: MailLimits;
+}
+
+export interface MailLimits {
+  readonly maxAttachmentMb: number;
+  readonly maxRecipients: number;
+  readonly pageSize: number;
+}
+
+export type MailFolderRole = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive' | 'other';
+
+export interface MailFolder {
+  readonly path: string;
+  readonly name: string;
+  readonly role: MailFolderRole;
+  readonly total: number;
+  readonly unseen: number;
+  readonly delimiter: string;
+}
+
+export interface MailAddress {
+  readonly name: string;
+  readonly address: string;
+}
+
+export interface MailListItem {
+  readonly uid: number;
+  readonly folder: string;
+  readonly subject: string;
+  readonly from: MailAddress | null;
+  readonly to: readonly MailAddress[];
+  readonly date: string | null;
+  readonly seen: boolean;
+  readonly flagged: boolean;
+  readonly answered: boolean;
+  readonly draft: boolean;
+  readonly hasAttachments: boolean;
+  readonly size: number;
+}
+
+export type MailListFilter = 'all' | 'unread' | 'starred' | 'attachments';
+
+export interface MailListQuery {
+  readonly folder: string;
+  readonly filter?: MailListFilter;
+  readonly q?: string;
+  readonly page?: number;
+  readonly pageSize?: number;
+}
+
+export interface MailListResult {
+  readonly folder: string;
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly items: readonly MailListItem[];
+}
+
+export interface MailAttachmentInfo {
+  /** Mã phần MIME (IMAP part), dùng để tải. */
+  readonly part: string;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly size: number;
+  /** Ảnh nhúng trong thân thư (cid), không hiện trong danh sách tệp. */
+  readonly inline: boolean;
+}
+
+export interface MailMessageDetail {
+  readonly uid: number;
+  readonly folder: string;
+  readonly messageId: string;
+  readonly subject: string;
+  readonly from: MailAddress | null;
+  readonly to: readonly MailAddress[];
+  readonly cc: readonly MailAddress[];
+  readonly replyTo: readonly MailAddress[];
+  readonly date: string | null;
+  readonly seen: boolean;
+  readonly flagged: boolean;
+  /** HTML đã làm sạch (không script, form, iframe; liên kết an toàn). Rỗng nếu thư chỉ có văn bản thuần. */
+  readonly html: string;
+  /** Văn bản thuần (từ thư hoặc suy từ HTML), dùng trích dẫn khi trả lời. */
+  readonly text: string;
+  /** Số ảnh từ bên ngoài đã bị chặn (theo dõi, quảng cáo); 0 khi không có hoặc đã cho hiện. */
+  readonly blockedImages: number;
+  readonly attachments: readonly MailAttachmentInfo[];
+  readonly references: readonly string[];
+  readonly truncated: boolean;
+}
+
+export type MailFlagAction = 'seen' | 'unseen' | 'flag' | 'unflag';
+
+export interface MailMessageRef {
+  readonly folder: string;
+  readonly uid: number;
+}
+
+export interface MailFlagRequest {
+  readonly folder: string;
+  readonly uids: readonly number[];
+  readonly action: MailFlagAction;
+}
+
+export interface MailMoveRequest {
+  readonly folder: string;
+  readonly uids: readonly number[];
+  /** Thư mục đích; bỏ trống nghĩa là chuyển vào Thùng rác (xoá hẳn nếu đang ở Thùng rác). */
+  readonly target?: string;
+}
+
+/** Nội dung soạn thư gửi lên (phần tệp đính kèm đi kèm multipart, không nằm ở đây). */
+export interface ComposeMailRequest {
+  readonly to: readonly string[];
+  readonly cc?: readonly string[];
+  readonly bcc?: readonly string[];
+  readonly subject: string;
+  readonly html: string;
+  readonly text?: string;
+  /** Trả lời / chuyển tiếp: thư gốc, để đặt In-Reply-To, References và đánh dấu đã trả lời. */
+  readonly replyTo?: MailMessageRef & { readonly all?: boolean };
+  readonly forwardOf?: MailMessageRef & { readonly includeAttachments?: boolean };
+  /** Bản nháp cũ cần thay (xoá sau khi lưu bản mới hoặc gửi). */
+  readonly replaceDraft?: MailMessageRef;
+}
+
+export interface MailSendResult {
+  readonly messageId: string;
+  readonly savedToSent: boolean;
+}
+
+export interface MailDraftResult {
+  readonly folder: string;
+  readonly uid: number | null;
+}
+
+/** Sự kiện outbox báo có thư mới (người nhận là chính chủ hộp thư). */
+export const CORE_MAIL_RECEIVED_EVENT = 'core.mail.received';
+
+export interface CoreMailReceivedPayload {
+  readonly recipientUserIds: readonly string[];
+  readonly actorUserId: string | null;
+  /** Số thư mới chưa đọc từ lần báo trước. */
+  readonly count: number;
+  readonly latestUid: number;
+  readonly fromName: string;
+  readonly subject: string;
+  readonly deepLink: string;
+}
