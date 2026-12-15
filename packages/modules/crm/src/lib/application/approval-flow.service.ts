@@ -13,6 +13,7 @@ import {
   type ApprovalFlowApprover,
   type ApprovalFlowBranch,
   type ApprovalFlowCondition,
+  type ApprovalFlowConditionGroup,
   type ApprovalFlowDecisionNode,
   type ApprovalFlowFallback,
   type ApprovalFlowHistoryEntry,
@@ -26,11 +27,11 @@ import {
   type QuoteApprovalSettings,
   type SaveApprovalFlowRequest,
 } from '@enterprise-platform/contracts-crm';
-import { compileApprovalFlow } from '../domain/approval-flow-compile.js';
+import { ApprovalFlowCompileError, compileApprovalFlow } from '../domain/approval-flow-compile.js';
 import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid } from '../domain/fields.js';
 import type { CrmActor } from './crm-actor.js';
-import { unitWithDescendants, type OrganizationDirectory } from './organization-scope.port.js';
+import type { OrganizationDirectory } from './organization-scope.port.js';
 import type { ApprovalFlowStore, StoredApprovalFlow } from './approval-flow.port.js';
 import type { PeopleDirectory } from './sales-store.port.js';
 import type { ProcedureClient } from './quote-store.port.js';
@@ -96,8 +97,8 @@ function normalizeCondition(kind: ApprovalFlowKind, raw: unknown): ApprovalFlowC
     if (typeof value === 'number' && !Number.isFinite(value)) value = undefined;
   } else if (def?.type === 'boolean') {
     value = typeof rawValue === 'boolean' ? rawValue : undefined;
-  } else if (Array.isArray(rawValue)) {
-    value = rawValue.map((item) => text(item, 64)).filter(Boolean).slice(0, 200);
+  } else if (def?.type === 'org' || Array.isArray(rawValue)) {
+    value = (Array.isArray(rawValue) ? rawValue : []).map((item) => text(item, 64)).filter(Boolean).slice(0, 200);
   } else if (typeof rawValue === 'string' && rawValue) {
     value = rawValue.slice(0, 64);
   }
@@ -119,17 +120,30 @@ function normalizeCondition(kind: ApprovalFlowKind, raw: unknown): ApprovalFlowC
   };
 }
 
+function normalizeGroup(kind: ApprovalFlowKind, raw: unknown): ApprovalFlowConditionGroup {
+  const source = (raw ?? {}) as Record<string, unknown>;
+  return {
+    id: nodeId(source['id']),
+    conditions: (Array.isArray(source['conditions']) ? source['conditions'] : [])
+      .slice(0, APPROVAL_FLOW_LIMITS.conditions + 1)
+      .map((condition) => normalizeCondition(kind, condition)),
+  };
+}
+
 function normalizeBranch(kind: ApprovalFlowKind, raw: unknown): ApprovalFlowBranch {
   const source = (raw ?? {}) as Record<string, unknown>;
-  const conditions = (Array.isArray(source['conditions']) ? source['conditions'] : [])
-    .slice(0, APPROVAL_FLOW_LIMITS.conditions + 1)
-    .map((condition) => normalizeCondition(kind, condition));
+  let groups: unknown[];
+  if (Array.isArray(source['groups'])) groups = source['groups'];
+  else {
+    // Dạng cũ (một danh sách điều kiện kèm VÀ/HOẶC): VÀ là một nhóm, HOẶC là mỗi điều kiện một nhóm.
+    const legacy = Array.isArray(source['conditions']) ? source['conditions'] : [];
+    groups = source['match'] === 'any' ? legacy.map((condition) => ({ conditions: [condition] })) : legacy.length ? [{ conditions: legacy }] : [];
+  }
   const steps = (Array.isArray(source['steps']) ? source['steps'] : []).slice(0, APPROVAL_FLOW_LIMITS.stepsPerBranch + 1).map(normalizeStep);
   return {
     id: nodeId(source['id']),
     name: text(source['name'], 120),
-    match: source['match'] === 'any' ? 'any' : 'all',
-    conditions,
+    groups: groups.slice(0, APPROVAL_FLOW_LIMITS.groups + 1).map((group) => normalizeGroup(kind, group)),
     steps,
   };
 }
@@ -260,7 +274,7 @@ export class ApprovalFlowService {
     ]);
     return {
       people: people.map((person) => ({ id: person.userId, name: person.displayName })),
-      positions: (structure?.positions ?? []).map((position) => ({ id: position.id, name: position.name, unitName: position.unitName })),
+      positions: (structure?.positions ?? []).map((position) => ({ id: position.id, name: position.name, unitName: position.unitName, unitId: position.unitId })),
       units: (structure?.units ?? []).map((unit) => ({ id: unit.id, name: unit.name, parentId: unit.parentId })),
       customerGroups: customerGroups.map((group) => ({ id: group.id, name: group.name })),
       quoteTypes: quoteTypes.map((type) => ({ id: type.id, name: type.name })),
@@ -414,8 +428,7 @@ export class ApprovalFlowService {
               {
                 id: 'b1',
                 name: `Vượt ngưỡng duyệt (${limits}, ghi đè giá, thiếu giá vốn)`.slice(0, 120),
-                match: 'all',
-                conditions: [{ id: 'c1', field: 'vuot_nguong_chinh_sach', op: 'is', value: true }],
+                groups: [{ id: 'g1', conditions: [{ id: 'c1', field: 'vuot_nguong_chinh_sach', op: 'is', value: true }] }],
                 steps: [step('s1', 'Quản lý duyệt')],
               },
             ],
@@ -464,11 +477,13 @@ export class ApprovalFlowService {
     if (!this.procedures.createManagedDefinition) {
       throw new CrmConflictError('PROCEDURE_UNAVAILABLE', 'Chưa kết nối được Quy trình để công bố luồng duyệt.');
     }
-    const structure = await this.organization?.structure(tenantId).catch(() => undefined);
-    const compiled = compileApprovalFlow(
-      { flowId: flow.id, kind: flow.kind, name: flow.name || APPROVAL_FLOW_KIND_LABELS[flow.kind], version: flow.version, spec: flow.spec },
-      structure ? { unitWithDescendants: (unitId) => unitWithDescendants(structure, unitId) } : {},
-    );
+    let compiled;
+    try {
+      compiled = compileApprovalFlow({ flowId: flow.id, kind: flow.kind, name: flow.name || APPROVAL_FLOW_KIND_LABELS[flow.kind], version: flow.version, spec: flow.spec });
+    } catch (error) {
+      if (error instanceof ApprovalFlowCompileError) throw new CrmValidationError('FLOW_TOO_COMPLEX', error.message);
+      throw error;
+    }
     const definition = await this.procedures.createManagedDefinition(tenantId, {
       source: 'crm',
       ref: flow.id,

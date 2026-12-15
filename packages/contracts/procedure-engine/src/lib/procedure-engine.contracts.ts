@@ -1223,6 +1223,10 @@ export type ProcedureInstanceSourceType =
   | 'crm_quote'
   /** Duyệt đơn bán vượt hạn mức công nợ của Bán hàng; sourceId là id lần gửi duyệt. */
   | 'crm_order_credit'
+  /** Duyệt hợp đồng bán theo Quy trình duyệt của Kinh doanh; sourceId là id lần gửi duyệt (`crm_schema.procedure_links`). */
+  | 'crm_contract_approval'
+  /** Duyệt đơn bán theo Quy trình duyệt của Kinh doanh; sourceId là id lần gửi duyệt. */
+  | 'crm_order_approval'
   /** Duyệt phương án chào thầu của Bán hàng; sourceId là id vòng duyệt (`crm_schema.tender_plan_rounds`). */
   | 'crm_tender_plan'
   /** Duyệt phương án kinh doanh (PAKD) trình riêng của Bán hàng; sourceId là id lần gửi duyệt (CRM phase 3, D3-30). */

@@ -23,7 +23,7 @@ import { isUuid, optionalText } from '../domain/fields.js';
 import { evaluatePlanApproval } from '../domain/quote-approval-policy.js';
 import { isCostMissing } from '../domain/quote-version.js';
 import type { BusinessPlanRecord, BusinessPlanStore, PlanAttachment, PlanLineRecord } from './business-plan-store.port.js';
-import { canViewQuoteCost, requireSalesManager } from './crm-access.js';
+import { canViewQuoteCost, requireThresholdEditor } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScopeService } from './data-scope.js';
 import type { ApprovalLinks, EditableQuote, QuoteSettingsStore, QuoteStore } from './quote-store.port.js';
@@ -190,7 +190,7 @@ export class BusinessPlanService implements QuoteBusinessPlans {
   }
 
   async saveDeviationSettings(actor: CrmActor, request: unknown): Promise<BusinessPlanDeviationSettings> {
-    requireSalesManager(actor);
+    requireThresholdEditor(actor);
     const settings = normalizeDeviationSettings(request);
     await this.plans.saveDeviationSettings(actor.tenantId, settings, actor.userId);
     return this.plans.deviationSettings(actor.tenantId);

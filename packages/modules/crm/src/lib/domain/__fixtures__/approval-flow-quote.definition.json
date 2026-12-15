@@ -45,6 +45,19 @@
     {
       "key": "B3",
       "order": 4,
+      "name": "Trưởng đơn vị kinh doanh duyệt",
+      "assignments": [
+        {
+          "role": "A",
+          "subjectType": "organization_unit",
+          "subjectId": "unit-kd",
+          "subjectLabel": "Phòng Kinh doanh"
+        }
+      ]
+    },
+    {
+      "key": "B4",
+      "order": 5,
       "name": "Quản lý trực tiếp duyệt",
       "assignments": [
         {
@@ -61,8 +74,8 @@
       ]
     },
     {
-      "key": "B4",
-      "order": 5,
+      "key": "B5",
+      "order": 6,
       "name": "Kế toán kiểm tra",
       "approvalMode": "all",
       "assignments": [
@@ -85,7 +98,7 @@
     {
       "id": "",
       "code": "tong_gia_tri",
-      "name": "Tổng giá trị báo giá",
+      "name": "Giá trị báo giá",
       "type": "money",
       "required": false
     },
@@ -113,8 +126,30 @@
         {
           "code": "grp-vip",
           "label": "Khách VIP"
+        },
+        {
+          "code": "grp-dn",
+          "label": "Đại lý"
+        },
+        {
+          "code": "__none__",
+          "label": "(Chưa có)"
         }
       ]
+    },
+    {
+      "id": "",
+      "code": "ntt_unittn",
+      "name": "Người tạo thuộc đơn vị/chức danh: Phòng thí nghiệm",
+      "type": "number",
+      "required": false
+    },
+    {
+      "id": "",
+      "code": "ntt_pospho",
+      "name": "Người tạo thuộc đơn vị/chức danh: Phó phòng",
+      "type": "number",
+      "required": false
     }
   ],
   "gateways": [
@@ -127,7 +162,7 @@
       "branches": [
         {
           "id": "",
-          "key": "G1_N1",
+          "key": "G1_N1_1",
           "label": "Giá trị lớn",
           "isDefault": false,
           "condition": {
@@ -150,11 +185,11 @@
         },
         {
           "id": "",
-          "key": "G1_N2",
-          "label": "Biên thấp hoặc chiết khấu cao",
+          "key": "G1_N2_1",
+          "label": "Biên thấp hoặc chiết khấu cao (nhóm 1)",
           "isDefault": false,
           "condition": {
-            "combinator": "or",
+            "combinator": "and",
             "rules": [
               {
                 "id": "",
@@ -164,7 +199,21 @@
                 },
                 "operator": "lt",
                 "value": 10
-              },
+              }
+            ]
+          },
+          "stepIds": [
+            "B2"
+          ]
+        },
+        {
+          "id": "",
+          "key": "G1_N2_2",
+          "label": "Biên thấp hoặc chiết khấu cao (nhóm 2)",
+          "isDefault": false,
+          "condition": {
+            "combinator": "and",
+            "rules": [
               {
                 "id": "",
                 "attribute": {
@@ -177,12 +226,12 @@
             ]
           },
           "stepIds": [
-            "B2"
+            "B3"
           ]
         },
         {
           "id": "",
-          "key": "G1_N3",
+          "key": "G1_N3_1",
           "label": "Nhóm khách VIP",
           "isDefault": false,
           "condition": {
@@ -205,11 +254,86 @@
         },
         {
           "id": "",
+          "key": "G1_N4_1",
+          "label": "Phòng thí nghiệm, đơn nhỏ",
+          "isDefault": false,
+          "condition": {
+            "combinator": "and",
+            "rules": [
+              {
+                "id": "",
+                "kind": "formula",
+                "operator": "gte",
+                "left": "max([ntt_unittn], [ntt_pospho])",
+                "right": "1"
+              },
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "tong_gia_tri"
+                },
+                "operator": "lt",
+                "value": 20000000
+              }
+            ]
+          },
+          "stepIds": []
+        },
+        {
+          "id": "",
+          "key": "G1_N5_1",
+          "label": "Khách lẻ, không phải miền Nam",
+          "isDefault": false,
+          "condition": {
+            "combinator": "and",
+            "rules": [
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "nhom_khach_hang"
+                },
+                "operator": "is_not",
+                "value": "grp-vip"
+              },
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "nhom_khach_hang"
+                },
+                "operator": "is_not",
+                "value": "grp-dn"
+              },
+              {
+                "id": "",
+                "kind": "formula",
+                "operator": "lt",
+                "left": "[ntt_unittn]",
+                "right": "1"
+              },
+              {
+                "id": "",
+                "attribute": {
+                  "scope": "process",
+                  "code": "tong_gia_tri"
+                },
+                "operator": "between",
+                "value": 20000000,
+                "valueTo": 30000000
+              }
+            ]
+          },
+          "stepIds": []
+        },
+        {
+          "id": "",
           "key": "G1_CON_LAI",
           "label": "Còn lại",
           "isDefault": true,
           "stepIds": [
-            "B3"
+            "B4"
           ]
         }
       ]

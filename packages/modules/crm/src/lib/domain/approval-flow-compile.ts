@@ -1,8 +1,10 @@
 import {
   APPROVAL_FLOW_KIND_LABELS,
+  ORG_ATTRIBUTE_PREFIX,
   approvalFlowField,
   type ApprovalFlowApprover,
   type ApprovalFlowBranch,
+  type ApprovalFlowConditionGroup,
   type ApprovalFlowCondition,
   type ApprovalFlowFieldDef,
   type ApprovalFlowKind,
@@ -47,13 +49,24 @@ export interface CompiledAttribute {
   options?: { code: string; label: string }[];
 }
 
-export interface CompiledRule {
+export interface CompiledSimpleRule {
   id: string;
   attribute: { scope: 'process'; code: string };
   operator: string;
   value?: number | string | boolean | string[];
   valueTo?: number;
 }
+
+/** Luật công thức (so sánh hai vế bằng biểu thức số): dùng cho "thuộc đơn vị/chức danh" (1 nếu thuộc, 0 nếu không). */
+export interface CompiledFormulaRule {
+  id: string;
+  kind: 'formula';
+  operator: string;
+  left: string;
+  right: string;
+}
+
+export type CompiledRule = CompiledSimpleRule | CompiledFormulaRule;
 
 export interface CompiledBranch {
   id: string;
@@ -91,20 +104,27 @@ export interface CompileInput {
   readonly spec: ApprovalFlowSpec;
 }
 
-export interface CompileContext {
-  /** Đơn vị và mọi đơn vị con của nó (gồm chính nó); không có thì chỉ dùng đúng đơn vị đã chọn. */
-  readonly unitWithDescendants?: (unitId: string) => readonly string[];
+/** Sơ đồ biên dịch ra quá nhiều nhánh của máy chạy (giới hạn 20 nhánh mỗi điểm rẽ); báo cho người cấu hình rút gọn. */
+export class ApprovalFlowCompileError extends Error {}
+
+/** Số nhánh tối đa của một điểm rẽ ở máy chạy quy trình (gồm nhánh "Còn lại"). */
+export const ENGINE_MAX_BRANCHES = 20;
+
+/** Mã thuộc tính "thuộc nút tổ chức" cho một nút (đơn vị hoặc chức danh) của một trường (người tạo / người phụ trách). */
+export function orgAttributeCode(fieldCode: string, nodeId: string): string {
+  return `${ORG_ATTRIBUTE_PREFIX[fieldCode] ?? 'org_'}${nodeId.replace(/[^A-Za-z0-9]/g, '').slice(0, 40)}`;
 }
 
-/** Mã thuộc tính của trường "Đơn vị của người phụ trách": giá trị lúc chạy là đơn vị TRỰC TIẾP của người phụ trách. */
-export const UNIT_FIELD_CODE = 'don_vi_nguoi_phu_trach';
-
 const START_KEY = 'S';
+
+/** Giá trị gửi cho trường danh sách khi đối tượng chưa có giá trị (khách chưa có nhóm...). */
+export const NO_VALUE_CODE = '__none__';
 
 const ENGINE_TYPE: Readonly<Record<ApprovalFlowFieldDef['type'], CompiledAttribute['type']>> = {
   money: 'money',
   number: 'number',
   boolean: 'boolean',
+  org: 'number',
   select: 'select',
 };
 
@@ -135,32 +155,41 @@ function assignmentOf(approver: ApprovalFlowApprover): CompiledAssignment {
   };
 }
 
-/** Mã lựa chọn của một điều kiện kiểu danh sách (đã mở rộng đơn vị con cho trường đơn vị). */
-function selectCodes(condition: ApprovalFlowCondition, context: CompileContext): string[] {
+/** Mã lựa chọn của một điều kiện kiểu danh sách. */
+function selectCodes(condition: ApprovalFlowCondition): string[] {
   const raw = condition.value;
-  const picked = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' && raw ? [raw] : [];
-  if (condition.field !== UNIT_FIELD_CODE || !context.unitWithDescendants) return picked;
-  return [...new Set(picked.flatMap((unitId) => [unitId, ...context.unitWithDescendants!(unitId)]))];
+  return Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' && raw ? [raw] : [];
 }
 
-function ruleOf(condition: ApprovalFlowCondition, def: ApprovalFlowFieldDef, id: string, context: CompileContext): CompiledRule {
+/** Một dòng điều kiện thành các luật của máy chạy (mọi luật của một dòng đều phải đúng — VÀ). */
+function rulesOf(condition: ApprovalFlowCondition, def: ApprovalFlowFieldDef, id: string): CompiledRule[] {
   const attribute = { scope: 'process' as const, code: condition.field };
-  if (def.type === 'select') {
-    const codes = selectCodes(condition, context);
-    if (condition.op === 'in') return { id, attribute, operator: 'in', value: codes };
-    return { id, attribute, operator: condition.op, value: codes.length === 1 ? codes[0] : (condition.value as string) };
+  if (def.type === 'org') {
+    const vars = selectCodes(condition).map((node) => `[${orgAttributeCode(condition.field, node)}]`);
+    const left = vars.length === 1 ? vars[0] : `max(${vars.join(', ')})`;
+    // Người thuộc nút nào đó thì thuộc tính của nút đó là 1; "thuộc" khi có ít nhất một nút bằng 1, "không thuộc" khi không nút nào.
+    return [{ id, kind: 'formula', operator: condition.op === 'not_in' ? 'lt' : 'gte', left, right: '1' }];
   }
-  if (def.type === 'boolean') return { id, attribute, operator: 'is', value: condition.value === true };
-  return {
-    id,
-    attribute,
-    operator: condition.op,
-    value: Number(condition.value),
-    ...(condition.op === 'between' ? { valueTo: Number(condition.valueTo) } : {}),
-  };
+  if (def.type === 'select') {
+    const codes = selectCodes(condition);
+    if (condition.op === 'in') return [{ id, attribute, operator: 'in', value: codes }];
+    // "Không thuộc": không bằng từng giá trị đã chọn (VÀ).
+    if (condition.op === 'not_in') return codes.map((code) => ({ id, attribute, operator: 'is_not', value: code }));
+    return [{ id, attribute, operator: condition.op, value: codes[0] ?? '' }];
+  }
+  if (def.type === 'boolean') return [{ id, attribute, operator: 'is', value: condition.value === true }];
+  return [
+    {
+      id,
+      attribute,
+      operator: condition.op,
+      value: Number(condition.value),
+      ...(condition.op === 'between' ? { valueTo: Number(condition.valueTo) } : {}),
+    },
+  ];
 }
 
-export function compileApprovalFlow(input: CompileInput, context: CompileContext = {}): CompiledDefinition {
+export function compileApprovalFlow(input: CompileInput): CompiledDefinition {
   const steps: CompiledStep[] = [
     {
       key: START_KEY,
@@ -193,6 +222,15 @@ export function compileApprovalFlow(input: CompileInput, context: CompileContext
   const useField = (kind: ApprovalFlowKind, condition: ApprovalFlowCondition): ApprovalFlowFieldDef => {
     const def = approvalFlowField(kind, condition.field);
     if (!def) throw new Error(`Trường điều kiện “${condition.field}” không hợp lệ.`);
+    if (def.type === 'org') {
+      for (const node of selectCodes(condition)) {
+        const code = orgAttributeCode(def.code, node);
+        if (!attributes.has(code)) {
+          attributes.set(code, { id: '', code, name: `${def.label}: ${condition.valueLabels?.[node] ?? node}`.slice(0, 170), type: 'number', required: false });
+        }
+      }
+      return def;
+    }
     if (!attributes.has(def.code)) {
       attributes.set(def.code, {
         id: '',
@@ -214,28 +252,35 @@ export function compileApprovalFlow(input: CompileInput, context: CompileContext
     gatewayNo += 1;
     const branches: CompiledBranch[] = [];
     node.branches.forEach((branch: ApprovalFlowBranch, branchIndex) => {
-      const rules = branch.conditions.map((condition, ruleIndex) => {
-        const def = useField(input.kind, condition);
-        const rule = ruleOf(condition, def, '', context);
-        if (def.type === 'select') {
-          const labels = optionLabels.get(def.code) ?? new Map<string, string>();
-          for (const code of selectCodes(condition, context)) {
-            labels.set(code, condition.valueLabels?.[code] ?? labels.get(code) ?? code);
+      // Nhiều nhóm (HOẶC): mỗi nhóm thành một nhánh của máy chạy với bản sao các bước của nhánh (máy chạy chỉ cho một nhánh
+      // giữ một bước); hồ sơ đi đúng một nhánh nên chỉ chạy một bản.
+      const groups = branch.groups.filter((group: ApprovalFlowConditionGroup) => group.conditions.length);
+      groups.forEach((group, groupIndex) => {
+        const rules = group.conditions.flatMap((condition) => {
+          const def = useField(input.kind, condition);
+          if (def.type === 'select') {
+            const labels = optionLabels.get(def.code) ?? new Map<string, string>();
+            for (const code of selectCodes(condition)) labels.set(code, condition.valueLabels?.[code] ?? labels.get(code) ?? code);
+            optionLabels.set(def.code, labels);
           }
-          optionLabels.set(def.code, labels);
-        }
-        void ruleIndex;
-        return rule;
-      });
-      branches.push({
-        id: '',
-        key: `G${gatewayNo}_N${branchIndex + 1}`,
-        label: (branch.name?.trim() || `Điều kiện ${branchIndex + 1}`).slice(0, 180),
-        isDefault: false,
-        condition: { combinator: branch.match === 'any' ? 'or' : 'and', rules },
-        stepIds: branch.steps.map(addStep),
+          return rulesOf(condition, def, '');
+        });
+        const base = (branch.name?.trim() || `Điều kiện ${branchIndex + 1}`).slice(0, 170);
+        branches.push({
+          id: '',
+          key: `G${gatewayNo}_N${branchIndex + 1}_${groupIndex + 1}`,
+          label: groups.length > 1 ? `${base} (nhóm ${groupIndex + 1})` : base,
+          isDefault: false,
+          condition: { combinator: 'and', rules },
+          stepIds: branch.steps.map(addStep),
+        });
       });
     });
+    if (branches.length + 1 > ENGINE_MAX_BRANCHES) {
+      throw new ApprovalFlowCompileError(
+        `Điều kiện quá phức tạp: sau khi tách các nhóm HOẶC còn ${branches.length + 1} nhánh (tối đa ${ENGINE_MAX_BRANCHES}). Hãy bớt nhóm điều kiện.`,
+      );
+    }
     branches.push({
       id: '',
       key: `G${gatewayNo}_CON_LAI`,
@@ -255,10 +300,11 @@ export function compileApprovalFlow(input: CompileInput, context: CompileContext
 
   for (const attribute of attributes.values()) {
     if (attribute.type !== 'select') continue;
-    attribute.options = [...(optionLabels.get(attribute.code) ?? new Map<string, string>()).entries()].map(([code, label]) => ({
-      code,
-      label: label.slice(0, 180) || code,
-    }));
+    // Luôn có lựa chọn "chưa có": khách chưa có nhóm, báo giá chưa có loại vẫn thuộc "không thuộc ..." thay vì bị coi là thiếu dữ liệu.
+    attribute.options = [
+      ...[...(optionLabels.get(attribute.code) ?? new Map<string, string>()).entries()].map(([code, label]) => ({ code, label: label.slice(0, 180) || code })),
+      { code: NO_VALUE_CODE, label: '(Chưa có)' },
+    ];
   }
 
   return {
@@ -270,21 +316,4 @@ export function compileApprovalFlow(input: CompileInput, context: CompileContext
     attributes: [...attributes.values()],
     gateways,
   };
-}
-
-/** Mã lựa chọn được phép của từng trường kiểu danh sách (để chỉ gửi giá trị nằm trong danh sách lúc chạy). */
-export function selectCodesByField(input: CompileInput, context: CompileContext = {}): Map<string, Set<string>> {
-  const result = new Map<string, Set<string>>();
-  for (const node of input.spec.nodes) {
-    if (node.type !== 'decision') continue;
-    for (const branch of node.branches) {
-      for (const condition of branch.conditions) {
-        if (approvalFlowField(input.kind, condition.field)?.type !== 'select') continue;
-        const set = result.get(condition.field) ?? new Set<string>();
-        for (const code of selectCodes(condition, context)) set.add(code);
-        result.set(condition.field, set);
-      }
-    }
-  }
-  return result;
 }

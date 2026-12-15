@@ -1,6 +1,7 @@
 import type { PeopleDirectory } from '../application/sales-store.port.js';
 import {
   businessPlanSourceSummary,
+  objectApprovalSourceSummary,
   quoteSourceSummary,
   type CrmSourceSummary,
   type SourcePlanFigures,
@@ -110,6 +111,30 @@ export async function loadSourceSummary(
         .map((reason) => (typeof reason?.message === 'string' ? reason.message : ''))
         .filter(Boolean),
       plan: row.plan_id ? planFigures(row) : null,
+    });
+  }
+  if (sourceType === 'crm_contract_approval' || sourceType === 'crm_order_approval') {
+    const contract = sourceType === 'crm_contract_approval';
+    const row = (
+      await pool.query<{ object_id: string; code: string; customer_name: string; owner_user_id: string; amount: string }>(
+        contract
+          ? `SELECT a.object_id, k.code, c.name AS customer_name, k.owner_user_id, k.value AS amount
+               FROM crm_schema.object_approvals a JOIN crm_schema.contracts k ON k.id = a.object_id
+               JOIN crm_schema.customers c ON c.id = k.customer_id WHERE a.id = $1`
+          : `SELECT a.object_id, o.code, c.name AS customer_name, o.owner_user_id, o.total_amount AS amount
+               FROM crm_schema.object_approvals a JOIN crm_schema.sales_orders o ON o.id = a.object_id
+               JOIN crm_schema.customers c ON c.id = o.customer_id WHERE a.id = $1`,
+        [sourceId],
+      )
+    ).rows[0];
+    if (!row) return null;
+    return objectApprovalSourceSummary({
+      kind: contract ? 'CONTRACT' : 'ORDER',
+      objectId: row.object_id,
+      code: row.code,
+      customerName: row.customer_name,
+      ownerName: await personName(people, tenantId, row.owner_user_id),
+      totalAmount: num(row.amount),
     });
   }
   if (sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE) {

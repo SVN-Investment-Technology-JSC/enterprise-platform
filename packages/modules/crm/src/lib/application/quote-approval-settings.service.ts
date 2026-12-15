@@ -9,7 +9,7 @@ import {
 import { CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid } from '../domain/fields.js';
 import { normalizeQuoteApprovalSettings } from '../domain/quote-approval-policy.js';
-import { requireSalesManager } from './crm-access.js';
+import { requireSalesManager, requireThresholdEditor } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { ForwardedSession, ProcedureClient, QuoteSettingsStore } from './quote-store.port.js';
 
@@ -70,7 +70,7 @@ export class QuoteApprovalSettingsService {
   }
 
   async saveApprovalSettings(actor: CrmActor, request: unknown): Promise<QuoteApprovalSettings> {
-    requireSalesManager(actor);
+    requireThresholdEditor(actor);
     const settings = normalizeQuoteApprovalSettings(request);
     await this.settings.saveApprovalSettings(actor.tenantId, settings, actor.userId);
     return this.settings.approvalSettings(actor.tenantId);

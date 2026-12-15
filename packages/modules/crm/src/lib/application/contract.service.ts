@@ -35,6 +35,7 @@ import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagina
 import { assertPaymentTermsBalanced, normalizePaymentTerms } from '../domain/payment-terms.js';
 import { assertOwnerInScope } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
+import type { ObjectApprovalService } from './object-approval.service.js';
 import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
 import type { QuoteStore } from './quote-store.port.js';
 import type { ContractLineRecord, ContractRecord, ContractStore } from './contract-store.port.js';
@@ -115,6 +116,8 @@ export class ContractService {
     private readonly now: () => Date = () => new Date(),
     /** Đọc báo giá trong phạm vi dữ liệu khi lập hợp đồng gắn báo giá. */
     private readonly quotes?: Pick<QuoteStore, 'getQuote'>,
+    /** Duyệt hợp đồng theo Quy trình duyệt của Kinh doanh; rỗng thì hợp đồng không qua duyệt như trước. */
+    private readonly approvals?: ObjectApprovalService,
   ) {
     this.presence = new MaterialPresence(catalog);
   }
@@ -148,7 +151,7 @@ export class ContractService {
     const access = await this.scopes.access(actor, 'crm.order');
     const detail = await this.contracts.getContract(actor.tenantId, access.read, id);
     if (!detail) throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
-    const shown = await this.withMaterialFlags(actor.tenantId, detail);
+    const shown = await this.withApproval(actor, await this.withMaterialFlags(actor.tenantId, detail));
     return branchOnlyOwner(access, detail.ownerUserId) ? { ...shown, readOnly: true } : shown;
   }
 
@@ -164,7 +167,35 @@ export class ContractService {
       await this.scopes.assertNotBranchOnly(actor, 'crm.order', (read) => this.contracts.getContract(actor.tenantId, read, id));
       throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
     }
-    return this.withMaterialFlags(actor.tenantId, detail);
+    return this.withApproval(actor, await this.withMaterialFlags(actor.tenantId, detail));
+  }
+
+  /** Kèm tình trạng duyệt (Quy trình duyệt của Kinh doanh); lỗi đọc không chặn màn hợp đồng. */
+  private async withApproval(actor: CrmActor, detail: ContractDetail): Promise<ContractDetail> {
+    if (!this.approvals) return detail;
+    const approval = await this.approvals
+      .info(actor.tenantId, 'CONTRACT', detail.id, { objectStatus: detail.status, canWrite: actor.canWriteContract && !detail.readOnly })
+      .catch(() => null);
+    return { ...detail, approval };
+  }
+
+  /** Trình duyệt hợp đồng Nháp theo luồng duyệt Hoạt động (quyền ghi hợp đồng). */
+  async submitApproval(actor: CrmActor, id: string): Promise<ContractDetail> {
+    requireContractWriter(actor);
+    if (!this.approvals) throw new CrmConflictError('NO_APPROVAL_FLOW', 'Chưa có quy trình duyệt đang hoạt động cho hợp đồng.');
+    const current = await this.get(actor, id);
+    if (current.status !== 'DRAFT') throw new CrmConflictError('CONTRACT_NOT_DRAFT', 'Chỉ trình duyệt được hợp đồng ở trạng thái Nháp.');
+    assertPaymentTermsBalanced(current.paymentTerms, current.value);
+    await this.approvals.submit(actor, 'CONTRACT', { id: current.id, code: current.code });
+    return this.get(actor, id);
+  }
+
+  /** Thu hồi lần trình duyệt đang chờ. */
+  async withdrawApproval(actor: CrmActor, id: string): Promise<ContractDetail> {
+    requireContractWriter(actor);
+    const current = await this.get(actor, id);
+    await this.approvals?.withdraw(actor, 'CONTRACT', current.id);
+    return this.get(actor, id);
   }
 
   /** Đánh dấu dòng dùng vật tư đã bị xoá khỏi Kho (`materialMissing`); Kho không trả lời thì giữ nguyên. */
@@ -226,6 +257,8 @@ export class ContractService {
     if (current.status !== 'DRAFT') {
       throw new CrmConflictError('CONTRACT_NOT_EDITABLE', 'Chỉ sửa được hợp đồng ở trạng thái Nháp.');
     }
+    // Đang chờ duyệt thì chặn sửa; đã duyệt rồi mà sửa thì lần duyệt hết hiệu lực (phải trình lại).
+    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
     const quoteId = optionalId(request?.quoteId, 'báo giá');
     if (quoteId && quoteId !== current.quoteId?.toLowerCase()) {
       throw new CrmValidationError('QUOTE_LINK_CREATE_ONLY', 'Chỉ gắn được báo giá khi lập hợp đồng mới.');
@@ -304,6 +337,7 @@ export class ContractService {
     if (current.status !== 'DRAFT') {
       throw new CrmConflictError('CONTRACT_NOT_EDITABLE', 'Chỉ sửa đợt thanh toán của hợp đồng ở trạng thái Nháp.');
     }
+    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
     const terms = normalizePaymentTerms(request?.terms, current.value);
     await this.contracts.savePaymentTerms(actor.tenantId, id, revision, terms, actor.userId);
     return this.get(actor, id);
@@ -315,6 +349,8 @@ export class ContractService {
     const current = await this.get(actor, id);
     const revision = this.expect(current, request?.revision);
     assertContractTransition(current.status, 'ACTIVE');
+    // Có luồng duyệt Hoạt động: chỉ xác nhận được khi lần trình duyệt đã xong.
+    await this.approvals?.assertConfirmable(actor.tenantId, 'CONTRACT', id);
     const today = this.today();
     if (current.validTo && current.validTo < today) {
       throw new CrmConflictError('CONTRACT_EXPIRED', 'Hợp đồng đã quá ngày kết thúc; vui lòng sửa thời hạn trước khi xác nhận.');

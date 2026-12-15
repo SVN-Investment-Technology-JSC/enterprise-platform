@@ -9,13 +9,45 @@
  */
 
 /** Đối tượng có luồng duyệt cấu hình được. Thêm đối tượng mới: thêm vào đây, danh mục trường và nơi gọi `resolveApprovalFlow`. */
-export const APPROVAL_FLOW_KINDS = ['QUOTE', 'ORDER_CREDIT'] as const;
+export const APPROVAL_FLOW_KINDS = ['QUOTE', 'CONTRACT', 'ORDER', 'ORDER_CREDIT'] as const;
 export type ApprovalFlowKind = (typeof APPROVAL_FLOW_KINDS)[number];
 
 export const APPROVAL_FLOW_KIND_LABELS: Readonly<Record<ApprovalFlowKind, string>> = {
   QUOTE: 'Báo giá',
+  CONTRACT: 'Hợp đồng bán',
+  ORDER: 'Đơn bán',
   ORDER_CREDIT: 'Đơn bán vượt hạn mức công nợ',
 };
+
+/** Đối tượng "Trình duyệt" được ở chính màn của nó (hợp đồng, đơn); báo giá và đơn vượt hạn mức đã có đường gửi duyệt riêng. */
+export const APPROVAL_OBJECT_KINDS = ['CONTRACT', 'ORDER'] as const;
+export type ApprovalObjectKind = (typeof APPROVAL_OBJECT_KINDS)[number];
+
+/** Trạng thái duyệt của hợp đồng, đơn: `NONE` chưa trình hoặc đã bị huỷ hiệu lực (sửa sau khi duyệt). */
+export const OBJECT_APPROVAL_STATUSES = ['NONE', 'PENDING', 'APPROVED', 'REJECTED'] as const;
+export type ObjectApprovalStatus = (typeof OBJECT_APPROVAL_STATUSES)[number];
+export const OBJECT_APPROVAL_STATUS_LABELS: Readonly<Record<ObjectApprovalStatus, string>> = {
+  NONE: 'Chưa trình duyệt',
+  PENDING: 'Chờ duyệt',
+  APPROVED: 'Đã duyệt',
+  REJECTED: 'Bị từ chối',
+};
+
+/** Tình trạng duyệt kèm theo chi tiết hợp đồng, đơn bán (chỉ có khi đối tượng có luồng duyệt Hoạt động hoặc đã từng trình). */
+export interface ObjectApprovalInfo {
+  /** Có luồng duyệt Hoạt động: Xác nhận phải chờ duyệt xong. */
+  readonly required: boolean;
+  readonly status: ObjectApprovalStatus;
+  readonly flowName: string | null;
+  /** Lý do từ chối (khi `REJECTED`). */
+  readonly reason: string | null;
+  readonly instanceId: string | null;
+  readonly instanceCode: string | null;
+  readonly submittedAt: string | null;
+  readonly decidedAt: string | null;
+  /** Người xem trình duyệt được ngay (đúng quyền ghi, đang Nháp, có luồng, chưa chờ duyệt hay đã duyệt). */
+  readonly canSubmit: boolean;
+}
 
 export function isApprovalFlowKind(value: unknown): value is ApprovalFlowKind {
   return typeof value === 'string' && (APPROVAL_FLOW_KINDS as readonly string[]).includes(value);
@@ -36,10 +68,32 @@ export const APPROVAL_FLOW_STATUS_LABELS: Readonly<Record<ApprovalFlowStatus, st
  * Kiểu trường. Tỷ lệ có thể âm (biên lợi nhuận khi bán lỗ) nên dùng `number` kèm `unit: '%'`, không dùng `percent` của
  * Quy trình (chỉ nhận 0–100).
  */
-export type ApprovalFlowFieldType = 'money' | 'number' | 'boolean' | 'select';
+export type ApprovalFlowFieldType = 'money' | 'number' | 'boolean' | 'select' | 'org';
 
 /** Nguồn danh sách lựa chọn của trường kiểu `select`. */
-export type ApprovalFlowOptionSource = 'person' | 'unit' | 'customerGroup' | 'quoteType';
+export type ApprovalFlowOptionSource = 'person' | 'customerGroup' | 'quoteType' | 'contractType' | 'orderSource';
+
+/** Lựa chọn cố định của các trường danh sách không lấy từ danh mục. */
+export const APPROVAL_FLOW_STATIC_OPTIONS: Readonly<Record<'contractType' | 'orderSource', readonly { readonly id: string; readonly name: string }[]>> = {
+  contractType: [
+    { id: 'SALE', name: 'Hợp đồng mua bán' },
+    { id: 'FRAMEWORK', name: 'Hợp đồng khung' },
+    { id: 'PRINCIPLE', name: 'Hợp đồng nguyên tắc' },
+  ],
+  orderSource: [
+    { id: 'QUOTE', name: 'Từ báo giá' },
+    { id: 'CONTRACT', name: 'Từ hợp đồng' },
+    { id: 'DIRECT', name: 'Lập trực tiếp' },
+  ],
+};
+
+/**
+ * Trường kiểu `org` ("Người tạo thuộc", "Người phụ trách thuộc"): giá trị là đơn vị hoặc chức danh trong sơ đồ tổ chức; người
+ * thuộc nếu giữ chức danh đó hoặc làm trong đơn vị đó (kể cả đơn vị cha). Một dòng chọn tối đa chừng này mục.
+ */
+export const APPROVAL_FLOW_ORG_LIMIT = 12;
+/** Mã thuộc tính "thuộc nút tổ chức" của máy chạy: tiền tố theo trường + 32 ký tự của mã nút. */
+export const ORG_ATTRIBUTE_PREFIX: Readonly<Record<string, string>> = { nguoi_tao_thuoc: 'ntt_', nguoi_phu_trach_thuoc: 'pht_' };
 
 export interface ApprovalFlowFieldDef {
   /** Mã thuộc tính gửi sang Quy trình; chỉ gồm chữ thường, số và gạch dưới. */
@@ -52,31 +106,52 @@ export interface ApprovalFlowFieldDef {
   readonly hint?: string;
 }
 
-const COMMON_FIELDS: readonly ApprovalFlowFieldDef[] = [
-  { code: 'nhom_khach_hang', label: 'Nhóm khách hàng', type: 'select', options: 'customerGroup' },
+const PEOPLE_FIELDS: readonly ApprovalFlowFieldDef[] = [
+  { code: 'nguoi_tao', label: 'Người tạo', type: 'select', options: 'person' },
+  { code: 'nguoi_tao_thuoc', label: 'Người tạo thuộc đơn vị/chức danh', type: 'org', hint: 'Đơn vị gồm cả các đơn vị con.' },
   { code: 'nguoi_phu_trach', label: 'Người phụ trách', type: 'select', options: 'person' },
-  { code: 'don_vi_nguoi_phu_trach', label: 'Đơn vị của người phụ trách', type: 'select', options: 'unit', hint: 'Gồm cả các đơn vị con.' },
+  { code: 'nguoi_phu_trach_thuoc', label: 'Người phụ trách thuộc đơn vị/chức danh', type: 'org', hint: 'Đơn vị gồm cả các đơn vị con.' },
 ];
+const GROUP_FIELD: ApprovalFlowFieldDef = { code: 'nhom_khach_hang', label: 'Nhóm khách hàng', type: 'select', options: 'customerGroup' };
 
 export const APPROVAL_FLOW_FIELDS: Readonly<Record<ApprovalFlowKind, readonly ApprovalFlowFieldDef[]>> = {
   QUOTE: [
-    { code: 'tong_gia_tri', label: 'Tổng giá trị báo giá', type: 'money', unit: 'đ', hint: 'Đã gồm thuế.' },
+    { code: 'tong_gia_tri', label: 'Giá trị báo giá', type: 'money', unit: 'đ', hint: 'Tổng cộng đã gồm thuế.' },
     { code: 'bien_loi_nhuan', label: 'Biên lợi nhuận', type: 'number', unit: '%', hint: 'Để trống khi không tính được; rơi vào nhánh "Còn lại".' },
     { code: 'chiet_khau_binh_quan', label: 'Chiết khấu bình quân', type: 'number', unit: '%' },
     { code: 'chiet_khau_dong_cao_nhat', label: 'Chiết khấu dòng cao nhất', type: 'number', unit: '%' },
     { code: 'loai_bao_gia', label: 'Loại báo giá', type: 'select', options: 'quoteType' },
-    ...COMMON_FIELDS,
+    GROUP_FIELD,
+    ...PEOPLE_FIELDS,
     { code: 'co_dong_tu_do', label: 'Có dòng hàng tự do', type: 'boolean' },
     { code: 'co_ghi_de_gia', label: 'Có ghi đè giá hoặc chiết khấu', type: 'boolean' },
     { code: 'thieu_gia_von', label: 'Có dòng chưa có giá vốn', type: 'boolean' },
     { code: 'vuot_nguong_chinh_sach', label: 'Vượt ngưỡng duyệt hiện hành', type: 'boolean', hint: 'Theo hạn mức chiết khấu và biên tối thiểu đang cấu hình.' },
   ],
+  CONTRACT: [
+    { code: 'gia_tri_hop_dong', label: 'Giá trị hợp đồng', type: 'money', unit: 'đ' },
+    { code: 'loai_hop_dong', label: 'Loại hợp đồng', type: 'select', options: 'contractType' },
+    GROUP_FIELD,
+    ...PEOPLE_FIELDS,
+    { code: 'so_dot_thanh_toan', label: 'Số đợt thanh toán', type: 'number' },
+    { code: 'thoi_han_ngay', label: 'Thời hạn hợp đồng', type: 'number', hint: 'Số ngày từ ngày hiệu lực đến ngày kết thúc; để trống khi không có thời hạn.' },
+    { code: 'co_bao_gia_nguon', label: 'Lập từ báo giá', type: 'boolean' },
+  ],
+  ORDER: [
+    { code: 'gia_tri_don', label: 'Giá trị đơn bán', type: 'money', unit: 'đ', hint: 'Tổng cộng đã gồm thuế.' },
+    { code: 'nguon_don', label: 'Nguồn đơn', type: 'select', options: 'orderSource' },
+    GROUP_FIELD,
+    ...PEOPLE_FIELDS,
+    { code: 'cong_no_hien_tai', label: 'Công nợ hiện tại của khách', type: 'money', unit: 'đ' },
+    { code: 'vuot_han_muc', label: 'Vượt hạn mức công nợ', type: 'boolean', hint: 'Công nợ cộng giá trị đơn vượt hạn mức của khách (khách có đặt hạn mức).' },
+  ],
   ORDER_CREDIT: [
-    { code: 'gia_tri_don', label: 'Giá trị đơn bán', type: 'money' },
-    { code: 'cong_no_hien_tai', label: 'Công nợ hiện tại của khách', type: 'money' },
-    { code: 'han_muc_cong_no', label: 'Hạn mức công nợ', type: 'money' },
-    { code: 'so_tien_vuot_han_muc', label: 'Số tiền vượt hạn mức', type: 'money' },
-    ...COMMON_FIELDS.slice(0, 2),
+    { code: 'gia_tri_don', label: 'Giá trị đơn bán', type: 'money', unit: 'đ' },
+    { code: 'cong_no_hien_tai', label: 'Công nợ hiện tại của khách', type: 'money', unit: 'đ' },
+    { code: 'han_muc_cong_no', label: 'Hạn mức công nợ', type: 'money', unit: 'đ' },
+    { code: 'so_tien_vuot_han_muc', label: 'Số tiền vượt hạn mức', type: 'money', unit: 'đ' },
+    GROUP_FIELD,
+    ...PEOPLE_FIELDS,
   ],
 };
 
@@ -89,7 +164,7 @@ export function approvalFlowField(kind: ApprovalFlowKind, code: string): Approva
 // ---------------------------------------------------------------------------
 
 /** Mã trùng với toán tử của máy chạy quy trình để biên dịch 1:1. */
-export const APPROVAL_FLOW_OPERATORS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between', 'is', 'is_not', 'in'] as const;
+export const APPROVAL_FLOW_OPERATORS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between', 'is', 'is_not', 'in', 'not_in'] as const;
 export type ApprovalFlowOperator = (typeof APPROVAL_FLOW_OPERATORS)[number];
 
 export const APPROVAL_FLOW_OPERATOR_LABELS: Readonly<Record<ApprovalFlowOperator, string>> = {
@@ -99,16 +174,18 @@ export const APPROVAL_FLOW_OPERATOR_LABELS: Readonly<Record<ApprovalFlowOperator
   gte: '≥',
   lt: '<',
   lte: '≤',
-  between: 'từ … đến (không gồm cận trên)',
+  between: 'trong khoảng (từ … đến dưới)',
   is: 'là',
   is_not: 'không là',
-  in: 'thuộc một trong',
+  in: 'thuộc',
+  not_in: 'không thuộc',
 };
 
 export const APPROVAL_FLOW_OPERATORS_BY_TYPE: Readonly<Record<ApprovalFlowFieldType, readonly ApprovalFlowOperator[]>> = {
   money: ['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'between'],
   number: ['gt', 'gte', 'lt', 'lte', 'eq', 'neq', 'between'],
-  select: ['in', 'is', 'is_not'],
+  select: ['in', 'not_in', 'is', 'is_not'],
+  org: ['in', 'not_in'],
   boolean: ['is'],
 };
 
@@ -164,12 +241,17 @@ export interface ApprovalFlowCondition {
   readonly valueLabels?: Readonly<Record<string, string>>;
 }
 
+/** Nhóm điều kiện: mọi dòng trong nhóm phải đúng (VÀ) — "Đồng thời thỏa mãn các điều kiện sau". */
+export interface ApprovalFlowConditionGroup {
+  readonly id: string;
+  readonly conditions: readonly ApprovalFlowCondition[];
+}
+
+/** Một điều kiện của khối: thỏa MỘT trong các nhóm (HOẶC giữa các nhóm) thì đi theo các bước của nhánh. */
 export interface ApprovalFlowBranch {
   readonly id: string;
   readonly name: string;
-  /** `all`: mọi điều kiện đều đúng (VÀ); `any`: một điều kiện đúng (HOẶC). */
-  readonly match: 'all' | 'any';
-  readonly conditions: readonly ApprovalFlowCondition[];
+  readonly groups: readonly ApprovalFlowConditionGroup[];
   /** Bước duyệt khi điều kiện thỏa mãn; rỗng là không cần duyệt thêm. */
   readonly steps: readonly ApprovalFlowStepNode[];
 }
@@ -191,6 +273,7 @@ export interface ApprovalFlowSpec {
 export const APPROVAL_FLOW_LIMITS = {
   nodes: 12,
   branches: 8,
+  groups: 5,
   conditions: 8,
   stepsPerBranch: 6,
   approversPerStep: 10,
@@ -251,7 +334,7 @@ export interface SaveApprovalFlowRequest {
 
 export interface ApprovalFlowOptions {
   readonly people: readonly { readonly id: string; readonly name: string }[];
-  readonly positions: readonly { readonly id: string; readonly name: string; readonly unitName: string }[];
+  readonly positions: readonly { readonly id: string; readonly name: string; readonly unitName: string; readonly unitId: string | null }[];
   readonly units: readonly { readonly id: string; readonly name: string; readonly parentId: string | null }[];
   readonly customerGroups: readonly { readonly id: string; readonly name: string }[];
   readonly quoteTypes: readonly { readonly id: string; readonly name: string }[];
@@ -340,8 +423,11 @@ export function approvalConditionIssue(kind: ApprovalFlowKind, condition: Approv
       return null;
     case 'boolean':
       return typeof condition.value === 'boolean' ? null : `“${field.label}”: chọn Có hoặc Không.`;
+    case 'org':
+      if (!Array.isArray(condition.value) || condition.value.length === 0) return `“${field.label}”: chọn ít nhất một đơn vị hoặc chức danh.`;
+      return condition.value.length > APPROVAL_FLOW_ORG_LIMIT ? `“${field.label}”: chọn tối đa ${APPROVAL_FLOW_ORG_LIMIT} đơn vị hoặc chức danh mỗi dòng.` : null;
     case 'select':
-      if (condition.op === 'in') {
+      if (condition.op === 'in' || condition.op === 'not_in') {
         return Array.isArray(condition.value) && condition.value.length > 0 ? null : `“${field.label}”: chọn ít nhất một giá trị.`;
       }
       return typeof condition.value === 'string' && condition.value ? null : `“${field.label}”: chọn một giá trị.`;
@@ -384,13 +470,22 @@ export function validateApprovalFlowSpec(kind: ApprovalFlowKind, spec: ApprovalF
     }
     for (const branch of node.branches ?? []) {
       remember(branch.id, node.id);
-      if (!branch.conditions?.length) issues.push({ message: `“${branch.name || 'Điều kiện'}”: chưa có điều kiện nào.`, nodeId: node.id });
-      if ((branch.conditions?.length ?? 0) > APPROVAL_FLOW_LIMITS.conditions) {
-        issues.push({ message: `“${branch.name}”: tối đa ${APPROVAL_FLOW_LIMITS.conditions} điều kiện.`, nodeId: node.id });
+      const title = branch.name || 'Điều kiện';
+      if (!branch.groups?.length || !branch.groups.some((group) => group.conditions?.length)) {
+        issues.push({ message: `“${title}”: chưa có điều kiện nào.`, nodeId: node.id });
       }
-      for (const condition of branch.conditions ?? []) {
-        const problem = approvalConditionIssue(kind, condition);
-        if (problem) issues.push({ message: `“${branch.name || 'Điều kiện'}”: ${problem}`, nodeId: node.id });
+      if ((branch.groups?.length ?? 0) > APPROVAL_FLOW_LIMITS.groups) {
+        issues.push({ message: `“${title}”: tối đa ${APPROVAL_FLOW_LIMITS.groups} nhóm điều kiện.`, nodeId: node.id });
+      }
+      for (const group of branch.groups ?? []) {
+        if (!group.conditions?.length) issues.push({ message: `“${title}”: có nhóm điều kiện trống.`, nodeId: node.id });
+        if ((group.conditions?.length ?? 0) > APPROVAL_FLOW_LIMITS.conditions) {
+          issues.push({ message: `“${title}”: mỗi nhóm tối đa ${APPROVAL_FLOW_LIMITS.conditions} điều kiện.`, nodeId: node.id });
+        }
+        for (const condition of group.conditions ?? []) {
+          const problem = approvalConditionIssue(kind, condition);
+          if (problem) issues.push({ message: `“${title}”: ${problem}`, nodeId: node.id });
+        }
       }
       if ((branch.steps?.length ?? 0) > APPROVAL_FLOW_LIMITS.stepsPerBranch) {
         issues.push({ message: `“${branch.name}”: tối đa ${APPROVAL_FLOW_LIMITS.stepsPerBranch} bước.`, nodeId: node.id });

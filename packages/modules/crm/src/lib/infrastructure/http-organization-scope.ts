@@ -154,13 +154,25 @@ export function parseOrganizationStructure(payload: unknown): OrganizationStruct
     positions.set(id, { id, name: text(node?.['name']) ?? positions.get(id)?.name ?? id, unitId: text(node?.['unitId']) ?? positions.get(id)?.unitId ?? null });
   }
   const memberUnits = new Map<string, string>();
+  const memberNodes = new Map<string, Set<string>>();
+  const withAncestors = (unitId: string, into: Set<string>) => {
+    let cursor: string | null | undefined = unitId;
+    while (cursor && !into.has(cursor)) {
+      into.add(cursor);
+      cursor = units.get(cursor)?.parentId;
+    }
+  };
   for (const member of list('members')) {
     const userId = text(member?.['userId']);
-    if (!userId || memberUnits.has(userId)) continue;
+    if (!userId) continue;
     const positionId = text(member?.['positionId']);
     const unitId = text(member?.['unitId']);
     const resolved = (positionId ? positions.get(positionId)?.unitId : undefined) ?? (unitId && units.has(unitId) ? unitId : undefined) ?? (unitId ? positions.get(unitId)?.unitId : undefined);
-    if (resolved) memberUnits.set(userId, resolved);
+    if (resolved && !memberUnits.has(userId)) memberUnits.set(userId, resolved);
+    const nodes = memberNodes.get(userId) ?? new Set<string>();
+    if (positionId) nodes.add(positionId);
+    if (resolved) withAncestors(resolved, nodes);
+    memberNodes.set(userId, nodes);
   }
   return {
     units: [...units.values()],
@@ -169,6 +181,7 @@ export function parseOrganizationStructure(payload: unknown): OrganizationStruct
       unitName: (position.unitId && units.get(position.unitId)?.name) || '',
     })),
     memberUnits,
+    memberNodes: new Map([...memberNodes].map(([userId, nodes]) => [userId, [...nodes]])),
   };
 }
 

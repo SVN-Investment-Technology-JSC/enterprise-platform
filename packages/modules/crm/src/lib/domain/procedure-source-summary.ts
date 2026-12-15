@@ -1,4 +1,4 @@
-import { quoteDeepLink } from '@enterprise-platform/contracts-crm';
+import { contractDeepLink, quoteDeepLink, salesOrderDeepLink } from '@enterprise-platform/contracts-crm';
 import { formatVnd } from './receivables.js';
 
 /**
@@ -166,4 +166,28 @@ export function sanitizeSourceSummary(summary: CrmSourceSummary): CrmSourceSumma
     ...(urlOk ? { url } : {}),
     ...(urlOk && urlLabel ? { urlLabel } : {}),
   };
+}
+
+/** Thông tin nguồn của hồ sơ duyệt hợp đồng bán, đơn bán (`crm_contract_approval`, `crm_order_approval`). */
+export function objectApprovalSourceSummary(input: {
+  readonly kind: 'CONTRACT' | 'ORDER';
+  readonly objectId: string;
+  readonly code: string;
+  readonly customerName: string;
+  readonly ownerName: string | null;
+  readonly totalAmount: number;
+  readonly extra?: readonly CrmSourceSummaryItem[];
+}): CrmSourceSummary {
+  const contract = input.kind === 'CONTRACT';
+  return sanitizeSourceSummary({
+    title: `${contract ? 'Hợp đồng' : 'Đơn bán'} ${input.code}`,
+    items: [
+      { label: 'Khách hàng', value: input.customerName },
+      ...(input.ownerName ? [{ label: 'Người phụ trách', value: input.ownerName }] : []),
+      { label: contract ? 'Giá trị hợp đồng' : 'Giá trị đơn', value: moneyText(input.totalAmount) },
+      ...(input.extra ?? []),
+    ],
+    url: contract ? contractDeepLink(input.objectId) : salesOrderDeepLink(input.objectId),
+    urlLabel: contract ? 'Mở hợp đồng trong Bán hàng' : 'Mở đơn bán trong Bán hàng',
+  });
 }

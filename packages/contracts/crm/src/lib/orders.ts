@@ -1,3 +1,4 @@
+import type { ObjectApprovalInfo } from './approval-flow.js';
 /**
  * Đơn bán, kế hoạch giao nhiều đợt, chuyển báo giá thành hợp đồng và đơn (GĐ4).
  *
@@ -419,6 +420,8 @@ export interface SalesOrderSummary {
 }
 
 export interface SalesOrderDetail extends SalesOrderSummary {
+  /** Tình trạng duyệt theo Quy trình duyệt của Kinh doanh; rỗng khi không có luồng và chưa từng trình. */
+  readonly approval?: ObjectApprovalInfo | null;
   /**
    * Chỉ xem: bản ghi thấy được nhờ phạm vi xem theo nhánh (Phân quyền → Phạm vi xem), ngoài phạm vi ghi của người gọi.
    * Giao diện ẩn mọi nút sửa, xoá, chuyển trạng thái; máy chủ vẫn chặn (403). Vắng là không giới hạn thêm.

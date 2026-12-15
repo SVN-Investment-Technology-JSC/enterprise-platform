@@ -99,8 +99,7 @@ const SPEC: ApprovalFlowSpec = {
         {
           id: 'b1',
           name: 'Giá trị từ 1 triệu',
-          match: 'all',
-          conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000 }],
+          groups: [{ id: 'g1', conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000 }] }],
           steps: [step('s1')],
         },
       ],
@@ -149,7 +148,7 @@ integration('Bán hàng: Quy trình duyệt trong Kinh doanh (PostgreSQL)', () =
     settingsStore = new PostgresQuoteSettingsStore(handle.database);
     settings = new QuoteApprovalSettingsService(settingsStore, procedure);
     links = new PostgresApprovalLinks(handle.database, procedure, undefined, {
-      structure: async () => ({ units: [], positions: [], memberUnits: new Map([[NV1, 'unit-kd']]) }),
+      structure: async () => ({ units: [{ id: 'unit-kd', name: 'KD', parentId: null }], positions: [], memberUnits: new Map([[NV1, 'unit-kd']]), memberNodes: new Map([[NV1, ['unit-kd']]]) }),
     });
     quotes = new QuoteService(
       new PostgresQuoteStore(handle.database),
@@ -283,7 +282,9 @@ integration('Bán hàng: Quy trình duyệt trong Kinh doanh (PostgreSQL)', () =
       'process:tong_gia_tri': { type: 'money', value: 9_700_000 + 970_000 },
       'process:nhom_khach_hang': { type: 'select', value: GROUP },
       'process:nguoi_phu_trach': { type: 'select', value: NV1 },
-      'process:don_vi_nguoi_phu_trach': { type: 'select', value: 'unit-kd' },
+      'process:nguoi_tao': { type: 'select', value: NV1 },
+      'process:ntt_unitkd': { type: 'number', value: 1 },
+      'process:pht_unitkd': { type: 'number', value: 1 },
       'process:co_dong_tu_do': { type: 'boolean', value: false },
       'process:co_ghi_de_gia': { type: 'boolean', value: false },
       'process:vuot_nguong_chinh_sach': { type: 'boolean', value: false },
