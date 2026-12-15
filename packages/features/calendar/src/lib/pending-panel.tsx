@@ -1,10 +1,11 @@
 'use client';
 
-import type { CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
+import { CALENDAR_SOURCE_LABEL, type CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
 import { ChevronDown, Loader2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { safeColor } from './item-view';
 import { approverLabel, groupPending, pendingRangeLabel, safeInternalLink } from './pending-model';
+import viewStyles from './calendar-views.module.css';
 import styles from './pending-panel.module.css';
 
 /**
@@ -94,6 +95,37 @@ export function PendingRow({ item, onOpen }: { readonly item: CalendarPendingIte
       <span className={styles.rowBottom}>
         <span className={styles.kind}>{item.title}</span>
         <span className={styles.status}>{waiting || 'Chờ duyệt'}</span>
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Một đơn chờ duyệt theo CÙNG dòng với lịch đã duyệt trong hộp ngày (vạch màu, cột giờ, tiêu đề đậm, dòng phụ "Loại - Người");
+ * chỉ khác viền nét đứt, nền nhạt và phần "Chờ <người duyệt>" màu cam ở dòng phụ.
+ */
+export function PendingAgendaRow({ item, onOpen }: { readonly item: CalendarPendingItem; readonly onOpen: (href: string) => void }) {
+  const href = safeInternalLink(item.link);
+  const range = pendingRangeLabel(item);
+  const timeLabel = range || 'Cả ngày';
+  const waiting = approverLabel(item.approverNames);
+  const name = item.subjectName ?? 'Không rõ tên';
+  return (
+    <button
+      type="button"
+      className={`${viewStyles.agendaRow} ${styles.agendaPending}`}
+      style={{ ['--pending-color' as string]: safeColor(item.color) }}
+      disabled={!href}
+      onClick={() => href && onOpen(href)}
+    >
+      <span className={viewStyles.agendaBar} style={{ background: safeColor(item.color) }} aria-hidden />
+      <span className={viewStyles.agendaTime}>{timeLabel}</span>
+      <span className={viewStyles.agendaMain}>
+        <strong>{item.title}</strong>
+        <span className={viewStyles.agendaMeta}>
+          {[CALENDAR_SOURCE_LABEL[item.kind], name].join(' - ')}
+          <span className={styles.agendaWait}>{` · ${waiting || 'Chờ duyệt'}`}</span>
+        </span>
       </span>
     </button>
   );

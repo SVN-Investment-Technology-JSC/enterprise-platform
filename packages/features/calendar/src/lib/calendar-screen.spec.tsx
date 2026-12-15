@@ -645,10 +645,11 @@ describe('Cột Chờ duyệt', () => {
     const dialog = await screen.findByRole('dialog', { name: /11\/12\/2026/ });
     const section = within(dialog).getByRole('region', { name: 'Đơn chờ duyệt trong ngày' });
     expect(within(section).getByText('Chờ duyệt (1)')).toBeTruthy();
-    expect(within(section).getByText('Nguyễn Văn An')).toBeTruthy();
+    expect(within(section).getByText(/Nghỉ phép - Nguyễn Văn An/)).toBeTruthy();
     expect(within(section).getByText('10/12 - 11/12 (2 ngày)')).toBeTruthy();
+    expect(within(section).getByText(/Chờ Hồ Thọ/)).toBeTruthy();
     expect(within(dialog).queryByText(/Đã duyệt/)).toBeNull();
-    fireEvent.click(within(section).getByText('Nguyễn Văn An'));
+    fireEvent.click(within(section).getByText('Phép năm'));
     expect(navigate).toHaveBeenCalledWith('/modules/hrm/approvals?type=leave&request=p1');
     expect(fake.pending.mock.calls.length).toBe(calls);
   });
@@ -659,9 +660,18 @@ describe('Cột Chờ duyệt', () => {
     await setup(fake);
     fireEvent.click(await screen.findByRole('button', { name: '1 đơn chờ duyệt ngày 10/12' }));
     const dialog = await screen.findByRole('dialog', { name: /10\/12\/2026/ });
-    expect(within(dialog).getByText('Đã duyệt (1)')).toBeTruthy();
+    // Hai cột song song, mỗi cột một tiêu đề có số lượng; cùng định dạng dòng (cột giờ, tiêu đề, dòng phụ).
+    const approved = within(dialog).getByRole('button', { name: 'Đã duyệt (1)' });
+    const waiting = within(dialog).getByRole('button', { name: 'Chờ duyệt (1)' });
+    expect(approved.getAttribute('aria-pressed')).toBe('true');
+    expect(waiting.getAttribute('aria-pressed')).toBe('false');
     expect(within(dialog).getByText('Họp giao ban')).toBeTruthy();
-    expect(within(dialog).getByText('Chờ duyệt (1)')).toBeTruthy();
+    const section = within(dialog).getByRole('region', { name: 'Đơn chờ duyệt trong ngày' });
+    expect(within(section).getByText('Phép năm')).toBeTruthy();
+    // Hộp hẹp: bấm tab Chờ duyệt thì đổi tab đang chọn.
+    fireEvent.click(waiting);
+    expect(waiting.getAttribute('aria-pressed')).toBe('true');
+    expect(approved.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('người không có đơn chờ nào: hộp ngày không có mục Chờ duyệt', async () => {
