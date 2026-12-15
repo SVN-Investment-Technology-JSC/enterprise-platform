@@ -59,9 +59,9 @@ export function SettingsGeneral({ api, settings, reload }: SettingsTabProps) {
         </Field>
         <div className={styles.grid2}>
           <Field label="Giờ bắt đầu ngày làm việc" error={rangeError} hint="Điểm đầu của lưới tuần và ngày.">
-            {() => <TimePickerInput height={38} aria-label="Giờ bắt đầu ngày làm việc" value={dayStart} onChange={setDayStart} />}
+            {() => <TimePickerInput height={38} allowTyping minuteStep={5} aria-label="Giờ bắt đầu ngày làm việc" value={dayStart} onChange={setDayStart} />}
           </Field>
-          <Field label="Giờ kết thúc ngày làm việc">{() => <TimePickerInput height={38} aria-label="Giờ kết thúc ngày làm việc" value={dayEnd} onChange={setDayEnd} />}</Field>
+          <Field label="Giờ kết thúc ngày làm việc">{() => <TimePickerInput height={38} allowTyping minuteStep={5} aria-label="Giờ kết thúc ngày làm việc" value={dayEnd} onChange={setDayEnd} />}</Field>
         </div>
         <Field label="Ai được đặt phòng họp">
           {() => <SearchableSelect options={BOOKERS} value={everyone ? 'everyone' : 'managers'} searchInDropdown hideDropdownSearch onChange={(value) => setEveryone(value === 'everyone')} />}

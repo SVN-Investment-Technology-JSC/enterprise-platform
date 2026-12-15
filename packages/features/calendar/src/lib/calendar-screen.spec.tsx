@@ -605,6 +605,35 @@ describe('Cài đặt', () => {
     expect(within(table).getAllByRole('separator').length).toBeGreaterThanOrEqual(4);
   });
 
+  it('chung: đổi giờ bắt đầu/kết thúc ngày làm việc rồi lưu gửi đúng giờ mới', async () => {
+    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER) });
+    await setup(fake);
+    fireEvent.click(screen.getByRole('button', { name: /Cài đặt/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cài đặt Lịch biểu' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Chung' }));
+    const save = within(dialog).getByRole('button', { name: 'Lưu cài đặt chung' });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText('Giờ bắt đầu ngày làm việc'), { target: { value: '08:30' } });
+    fireEvent.change(within(dialog).getByLabelText('Giờ kết thúc ngày làm việc'), { target: { value: '17:45' } });
+    expect((save as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(fake.updateSettings).toHaveBeenCalledTimes(1);
+    expect(fake.updateSettings.mock.calls[0][0]).toMatchObject({ dayStart: '08:30', dayEnd: '17:45' });
+  });
+
+  it('chung: giờ kết thúc không sau giờ bắt đầu thì chặn lưu', async () => {
+    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER) });
+    await setup(fake);
+    fireEvent.click(screen.getByRole('button', { name: /Cài đặt/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cài đặt Lịch biểu' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Chung' }));
+    fireEvent.change(within(dialog).getByLabelText('Giờ kết thúc ngày làm việc'), { target: { value: '06:00' } });
+    expect(within(dialog).getByText('Giờ cuối ngày phải sau giờ đầu ngày.')).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Lưu cài đặt chung' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('nguồn tự động: bật/tắt gửi đủ danh sách nguồn', async () => {
     const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER) });
     await setup(fake);
