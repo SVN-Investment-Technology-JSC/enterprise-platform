@@ -179,6 +179,10 @@ export interface MailListItem {
   readonly hasAttachments: boolean;
   /** Danh mục màu (từ khoá IMAP `$label1`..`$label6`, dùng chung với Thunderbird). */
   readonly categories: readonly number[];
+  /** Thư đã ghim (từ khoá IMAP `ErpPinned`). */
+  readonly pinned: boolean;
+  /** Vài dòng đầu nội dung (chỉ khi yêu cầu xem trước). */
+  readonly preview?: string;
   readonly size: number;
 }
 
@@ -239,9 +243,12 @@ export interface MailMessageDetail {
   readonly attachments: readonly MailAttachmentInfo[];
   readonly references: readonly string[];
   readonly truncated: boolean;
+  /** Lời mời họp (đính kèm .ics hoặc phần text/calendar), nếu có. */
+  readonly invite?: MailInvite;
+  readonly pinned?: boolean;
 }
 
-export type MailFlagAction = 'seen' | 'unseen' | 'flag' | 'unflag';
+export type MailFlagAction = 'seen' | 'unseen' | 'flag' | 'unflag' | 'pin' | 'unpin';
 
 export interface MailMessageRef {
   readonly folder: string;
@@ -291,6 +298,10 @@ export interface ComposeMailRequest {
   readonly text?: string;
   /** Độ ưu tiên của thư (X-Priority). */
   readonly priority?: 'high' | 'normal' | 'low';
+  /** Thư mời họp: kèm lời mời iCalendar (METHOD:REQUEST) tới người nhận. */
+  readonly meeting?: { readonly summary?: string; readonly start: string; readonly end: string; readonly location?: string };
+  /** Gửi hẹn giờ (ISO, tối thiểu 1 phút sau, tối đa 90 ngày): thư lưu ở ERP và worker gửi đúng giờ. */
+  readonly scheduleAt?: string;
   /** Yêu cầu xác nhận đã đọc (Disposition-Notification-To); người nhận có thể từ chối. */
   readonly readReceipt?: boolean;
   /** Trả lời / chuyển tiếp: thư gốc, để đặt In-Reply-To, References và đánh dấu đã trả lời. */
@@ -326,4 +337,153 @@ export interface CoreMailReceivedPayload {
   readonly fromName: string;
   readonly subject: string;
   readonly deepLink: string;
+}
+
+// ------------------------------------------------------------------------------------------------ chữ ký, mẫu thư, luật, trả lời tự động
+
+export interface MailSignature {
+  readonly id: string;
+  readonly accountId: string;
+  readonly name: string;
+  readonly html: string;
+  /** Mặc định cho thư mới. */
+  readonly defaultNew: boolean;
+  /** Mặc định cho thư trả lời và chuyển tiếp. */
+  readonly defaultReply: boolean;
+}
+
+export interface SaveMailSignatureRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly html: string;
+  readonly defaultNew?: boolean;
+  readonly defaultReply?: boolean;
+}
+
+export interface MailTemplate {
+  readonly id: string;
+  readonly name: string;
+  readonly subject: string;
+  readonly html: string;
+}
+
+export interface SaveMailTemplateRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly subject?: string;
+  readonly html: string;
+}
+
+/** Điều kiện của luật: mọi điều kiện đã nêu phải cùng đúng. Chuỗi so khớp không phân biệt hoa thường, "chứa". */
+export interface MailRuleConditions {
+  readonly from?: string;
+  readonly to?: string;
+  readonly subject?: string;
+  readonly hasAttachment?: boolean;
+}
+
+/** Hành động của luật. `moveTo` là đường dẫn thư mục hoặc vai trò (`junk`, `archive`, `trash`). */
+export interface MailRuleActions {
+  readonly moveTo?: string;
+  readonly category?: number;
+  readonly markRead?: boolean;
+  readonly flag?: boolean;
+  /** Chuyển vào Thùng rác. */
+  readonly delete?: boolean;
+}
+
+export interface MailRule {
+  readonly id: string;
+  readonly accountId: string;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly conditions: MailRuleConditions;
+  readonly actions: MailRuleActions;
+  readonly stopProcessing: boolean;
+  readonly sortOrder: number;
+}
+
+export interface SaveMailRuleRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly enabled?: boolean;
+  readonly conditions: MailRuleConditions;
+  readonly actions: MailRuleActions;
+  readonly stopProcessing?: boolean;
+}
+
+export interface MailRulesRunResult {
+  readonly checked: number;
+  readonly matched: number;
+}
+
+/** Trả lời tự động khi vắng mặt (phía ERP): chỉ gửi khi worker quét thư mới; mỗi người gửi tối đa một lần trong 7 ngày. */
+export interface MailVacation {
+  readonly enabled: boolean;
+  readonly subject: string;
+  readonly body: string;
+  readonly from: string | null;
+  readonly until: string | null;
+}
+
+export interface MailContactSuggestion {
+  readonly name: string;
+  readonly address: string;
+  readonly source: 'history' | 'directory' | 'group';
+}
+
+export interface MailContactGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly addresses: readonly string[];
+}
+
+export interface SaveMailContactGroupRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly addresses: readonly string[];
+}
+
+export interface MailScheduledItem {
+  readonly id: string;
+  readonly accountId: string;
+  readonly sendAt: string;
+  readonly subject: string;
+  readonly to: readonly string[];
+  readonly status: 'pending' | 'sending' | 'failed';
+  readonly lastError: string;
+}
+
+export type MailLinkEntity = 'customer' | 'opportunity' | 'quote' | 'task';
+
+export interface MailLink {
+  readonly id: string;
+  readonly accountId: string;
+  readonly entityType: MailLinkEntity;
+  readonly entityId: string;
+  readonly folder: string;
+  readonly uid: number;
+  readonly subject: string;
+  readonly fromAddress: string;
+  readonly fromName: string;
+  readonly date: string | null;
+}
+
+export interface CreateMailLinkRequest {
+  readonly accountId?: string;
+  readonly folder: string;
+  readonly uid: number;
+  readonly entityType: MailLinkEntity;
+  readonly entityId: string;
+}
+
+/** Thẻ lời mời họp (iCalendar) trong thư. */
+export interface MailInvite {
+  readonly uid: string;
+  readonly method: string;
+  readonly summary: string;
+  readonly start: string | null;
+  readonly end: string | null;
+  readonly location: string;
+  readonly organizer: string;
 }

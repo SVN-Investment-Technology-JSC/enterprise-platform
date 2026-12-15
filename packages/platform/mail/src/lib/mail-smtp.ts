@@ -54,6 +54,10 @@ export interface OutgoingMessage {
   readonly attachments: readonly OutgoingAttachment[];
   readonly priority?: 'high' | 'normal' | 'low';
   readonly readReceipt?: boolean;
+  /** Tiêu đề thêm (thư tự động: Auto-Submitted...). */
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Phần lịch (iCalendar) kèm theo, ví dụ lời mời họp hoặc phản hồi. */
+  readonly icalEvent?: { readonly method: string; readonly content: string };
 }
 
 export interface BuiltMessage {
@@ -86,6 +90,7 @@ export async function buildMessage(message: OutgoingMessage): Promise<BuiltMessa
     messageId,
     ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}),
     ...(message.references?.length ? { references: [...message.references] } : {}),
+    ...(message.icalEvent ? { icalEvent: { method: message.icalEvent.method, content: message.icalEvent.content } } : {}),
     attachments: message.attachments.map((attachment) => ({
       filename: safeFileName(attachment.filename),
       content: attachment.content,
@@ -94,6 +99,7 @@ export async function buildMessage(message: OutgoingMessage): Promise<BuiltMessa
     ...(message.priority && message.priority !== 'normal' ? { priority: message.priority } : {}),
     headers: {
       'X-Mailer': 'ERP Mail',
+      ...(message.headers ?? {}),
       ...(message.readReceipt ? { 'Disposition-Notification-To': message.from.address } : {}),
     },
   };
