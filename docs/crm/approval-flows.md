@@ -27,6 +27,8 @@ Muốn duyệt lần lượt thì thêm nhiều bước.
 
 **Giá trị chưa VAT** (`gia_tri_chua_vat` của báo giá, `gia_tri_don_chua_vat` của đơn bán) = tiền hàng sau chiết khấu + phí vận chuyển thu của khách (`net_amount + shipping_amount`),
 đúng phần doanh thu mà **biên lợi nhuận** tính trên. **Giá trị sau VAT** (`tong_gia_tri`, `gia_tri_don`) là tổng cộng đã gồm thuế. Hợp đồng chỉ có một giá trị (`gia_tri_hop_dong`), chưa có cột chưa VAT.
+
+**Giá vốn, biên trên hồ sơ Quy trình.** Điều kiện duyệt vẫn dùng số đã lưu của báo giá, không phụ thuộc người xem. Nhưng hồ sơ Quy trình do luồng này sinh ra chỉ hiện các thuộc tính `bien_loi_nhuan`, `thieu_gia_von` và các dòng giá vốn, lợi nhuận, biên của thông tin nguồn cho người có quyền `crm.quote.cost.read` (người không có quyền thấy hồ sơ bình thường, thiếu các dòng đó). Xem `docs/quyen-gia-von.md`.
 Biên lợi nhuận tính theo phần trăm (nhập 40 là 40%); báo giá thiếu giá vốn thì không có biên và rơi vào nhánh "Còn lại".
 
 ## Ngưỡng
