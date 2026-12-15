@@ -9,6 +9,8 @@ import { HrmPayslipPolicyController } from './hrm-payslip-policy.controller';
 import { HrmSalaryProfileController } from './hrm-salary-profile.controller';
 import { HrmSalaryController } from './hrm-salary.controller';
 import { HrmEmployeeController } from './hrm-employee.controller';
+import { HrmContractController } from './hrm-contract.controller';
+import { HrmPersonnelDecisionController } from './hrm-personnel-decision.controller';
 
 jest.mock('../infrastructure/hrm-context.service.js', () => ({
   HrmContextService: class {},
@@ -388,6 +390,142 @@ integration('Phiếu lương, chốt lương, quyền xem lương theo chức v�
     await policy().putSettings(req, { ...current, salaryRankRestrict: true, salaryRankExemptUserIds: [userStaff] });
     expect(await idsOf()).toEqual([empDir, empStaff, empNew].sort());
     await policy().putSettings(req, { ...current, salaryRankRestrict: false });
+  });
+
+  it('hợp đồng, quyết định nhân sự: chức vụ thấp bị che tiền của chức vụ cao (không chặn cả bản ghi), không đặt được tiền', async () => {
+    const current = (await policy().getSettings(req)).data;
+    await policy().putSettings(req, { ...current, salaryRankRestrict: true, salaryRankExemptUserIds: [] });
+    const reader = [
+      'hrm.salary.read',
+      'hrm.salary.manage',
+      'hrm.employee.read',
+      'hrm.employee.manage',
+      'hrm.contract.manage',
+      'hrm.appointment.read',
+      'hrm.appointment.manage',
+      'hrm.appointment.approve',
+    ];
+    const staffEmployees = new HrmEmployeeController(ctx(userStaff, reader) as never);
+    const staffContracts = new HrmContractController(ctx(userStaff, reader));
+    const hrContracts = new HrmContractController(ctx(hrUser, HR));
+    const salaryOf = async (id: string) =>
+      (await pool.query(`SELECT base_salary FROM hrm_schema.employment_contracts WHERE id=$1`, [id])).rows[0].base_salary;
+
+    // Hợp đồng nháp của Giám đốc do Nhân viên lập: không đặt được mức lương, kết quả che mức lương.
+    const draft = (
+      await staffEmployees.createEmployeeContract(req, empDir, {
+        contractCode: 'HD-GD-PL',
+        contractType: 'DEFINITE',
+        effectiveFrom: '2027-01-01',
+        effectiveTo: '2027-12-31',
+        status: 'DRAFT',
+        baseSalary: 60_000_000,
+      })
+    ).data;
+    expect(draft.baseSalary).toBeNull();
+    expect(await salaryOf(draft.id)).toBeNull();
+    // HR (được miễn) đặt mức lương; Nhân viên sửa ghi chú: mức lương giữ nguyên, kết quả vẫn che.
+    const priced = (await hrContracts.update(req, draft.id, { baseSalary: 60_000_000, expectedUpdatedAt: draft.updatedAt })).data;
+    expect(priced.baseSalary).toBe(60_000_000);
+    const noted = (await staffContracts.update(req, draft.id, { note: 'Sửa ghi chú', baseSalary: 1, expectedUpdatedAt: priced.updatedAt })).data;
+    expect(noted).toMatchObject({ note: 'Sửa ghi chú', baseSalary: null });
+    expect(Number(await salaryOf(draft.id))).toBe(60_000_000);
+    // Danh sách hợp đồng của Giám đốc: vẫn thấy cả hai bản ghi, không thấy tiền.
+    const dirContracts = (await staffEmployees.getEmployeeContracts(req, empDir)).data;
+    expect(dirContracts.map((c) => c.contractCode).sort()).toEqual(['HD-GD', 'HD-GD-PL']);
+    expect(dirContracts.every((c) => c.baseSalary === null)).toBe(true);
+    // Phụ lục của Giám đốc: giữ mức lương hợp đồng gốc, kết quả che.
+    const parent = dirContracts.find((c) => c.contractCode === 'HD-GD')!;
+    const amendment = (
+      await staffContracts.amend(req, parent.id, {
+        contractCode: 'PL-GD-01',
+        contractType: 'DEFINITE',
+        effectiveFrom: '2026-06-01',
+        status: 'DRAFT',
+        baseSalary: 99,
+        reason: 'Đổi địa điểm làm việc',
+        expectedUpdatedAt: parent.updatedAt,
+      })
+    ).data;
+    expect(amendment.baseSalary).toBeNull();
+    expect(Number(await salaryOf(amendment.id))).toBe(50_000_000);
+    // Hợp đồng của chính mình (chức vụ thấp hơn không bị che): vẫn đặt được và thấy mức lương.
+    const own = (
+      await staffEmployees.createEmployeeContract(req, empStaff, {
+        contractCode: 'HD-NV-PL',
+        contractType: 'DEFINITE',
+        effectiveFrom: '2027-01-01',
+        status: 'DRAFT',
+        baseSalary: 21_000_000,
+      })
+    ).data;
+    expect(own.baseSalary).toBe(21_000_000);
+
+    // Quyết định: HR lập điều chỉnh lương cho Giám đốc và khen thưởng hai người.
+    const hrDecisions = new HrmPersonnelDecisionController(ctx(hrUser, HR));
+    const staffDecisions = new HrmPersonnelDecisionController(ctx(userStaff, reader));
+    const raise = (
+      await hrDecisions.create(req, {
+        decisionType: 'SALARY_ADJUST',
+        employeeId: empDir,
+        effectiveDate: '2027-02-01',
+        reason: 'Tăng lương',
+        salaryChanged: true,
+        toBaseSalary: 55_000_000,
+        mode: 'APPLY',
+      } as never)
+    ).data;
+    expect(raise.toBaseSalary).toBe(55_000_000);
+    const reward = (
+      await hrDecisions.create(req, {
+        decisionType: 'REWARD',
+        employeeId: empDir,
+        members: [
+          { employeeId: empDir, amount: 3_000_000 },
+          { employeeId: empStaff, amount: 1_000_000 },
+        ],
+        decisionForm: 'CASH',
+        payrollMode: 'PAID',
+        effectiveDate: '2027-02-10',
+        reason: 'Hoàn thành dự án',
+        mode: 'APPLY',
+      } as never)
+    ).data;
+    // Danh sách và chi tiết: thấy đủ quyết định, tiền của Giám đốc bị che, tiền của mình vẫn thấy.
+    const listed = (await staffDecisions.list(req)).data;
+    const listedRaise = listed.find((d) => d.id === raise.id)!;
+    expect(listedRaise).toMatchObject({ employeeId: empDir, toBaseSalary: null, fromBaseSalary: null });
+    const listedReward = listed.find((d) => d.id === reward.id)!;
+    expect(listedReward.totalAmount).toBeNull();
+    expect(listedReward.members?.map((m) => [m.employeeId, m.amount])).toEqual([
+      [empDir, null],
+      [empStaff, 1_000_000],
+    ]);
+    expect((await staffDecisions.get(req, raise.id)).data.toBaseSalary).toBeNull();
+    expect((await hrDecisions.get(req, raise.id)).data.toBaseSalary).toBe(55_000_000);
+    // Hiện trạng lương khi lập quyết định cho Giám đốc: không có lương.
+    expect((await staffDecisions.appointmentContext(req, empDir)).data.salary).toBeNull();
+    // Không lập được quyết định có tiền cho người chức vụ cao hơn; không có tiền thì vẫn lập được.
+    await expect(
+      staffDecisions.create(req, {
+        decisionType: 'SALARY_ADJUST',
+        employeeId: empDir,
+        effectiveDate: '2027-03-01',
+        reason: 'Thử',
+        salaryChanged: true,
+        toBaseSalary: 1,
+        mode: 'APPLY',
+      } as never),
+    ).rejects.toMatchObject({ response: { code: 'HRM_SALARY_RANK_DENIED' } });
+    // Sửa bản nháp có người chức vụ cao: phần tiền đã lưu giữ nguyên, phần khác sửa được.
+    const edited = (await staffDecisions.update(req, raise.id, { reason: 'Tăng lương định kỳ', toBaseSalary: 1, version: (raise as { version?: number }).version } as never)).data;
+    expect(edited).toMatchObject({ reason: 'Tăng lương định kỳ', toBaseSalary: null });
+    expect((await hrDecisions.get(req, raise.id)).data.toBaseSalary).toBe(55_000_000);
+
+    // Tắt luật: thấy lại tiền.
+    await policy().putSettings(req, { ...current, salaryRankRestrict: false });
+    expect((await staffDecisions.get(req, raise.id)).data.toBaseSalary).toBe(55_000_000);
+    expect((await staffEmployees.getEmployeeContracts(req, empDir)).data.find((c) => c.id === draft.id)?.baseSalary).toBe(60_000_000);
   });
 
   it('thông tin bảo hiểm cần quyền riêng: cơ sở đóng bảo hiểm và số sổ BHXH', async () => {

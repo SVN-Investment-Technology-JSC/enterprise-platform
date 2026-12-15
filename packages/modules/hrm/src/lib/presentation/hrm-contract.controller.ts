@@ -29,20 +29,39 @@ import {
 } from '../infrastructure/hrm-contracts.js';
 import {
   canSeeSalaryFields,
+  redactContractForRank,
   redactContractSalary,
 } from '../infrastructure/hrm-salary-visibility.js';
+import { loadSalaryRankFilter, type SalaryRankFilter } from '../infrastructure/hrm-payslip-policy.js';
 import { isoDate } from '../infrastructure/hrm-time.js';
 import { requireDate, requireText } from '../infrastructure/hrm-validation.js';
 type Version = { expectedUpdatedAt: string };
 
-/** Cùng luật với danh sách hợp đồng: quản lý hợp đồng không kèm quyền xem lương. */
+type Principal = { readonly userId: string; readonly permissions?: readonly string[] };
+
+/**
+ * Luật chức vụ thấp không xem / sửa lương chức vụ cao (Thiết lập lương); chỉ cần khi người thao tác có quyền xem lương.
+ */
+async function salaryRank(db: Parameters<typeof loadSalaryRankFilter>[0], tenantId: string, principal: Principal): Promise<SalaryRankFilter | null> {
+  return canSeeSalaryFields(principal.permissions, false) ? loadSalaryRankFilter(db, tenantId, principal) : null;
+}
+
+/** Nhân viên giữ chức vụ cao hơn người thao tác: không xem, không đặt mức lương trên hợp đồng / phụ lục của họ. */
+const rankHides = (rank: SalaryRankFilter | null, employeeId: unknown) =>
+  typeof employeeId === 'string' && !!rank?.hiddenEmployeeIds.has(employeeId);
+
+/**
+ * Cùng luật với danh sách hợp đồng: quản lý hợp đồng không kèm quyền xem lương; có quyền xem lương vẫn bị che mức lương
+ * của nhân viên giữ chức vụ cao hơn mình.
+ */
 function visible(
   principal: { permissions?: readonly string[] },
   row: Parameters<typeof mapContract>[0],
+  rank: SalaryRankFilter | null,
 ) {
   const contract = mapContract(row);
   return canSeeSalaryFields(principal.permissions, false)
-    ? contract
+    ? redactContractForRank(contract, rank)
     : redactContractSalary(contract);
 }
 
@@ -82,8 +101,9 @@ export class HrmContractController {
         const changes = contractInput(
           body as unknown as Record<string, unknown>,
         );
-        // Thiếu `hrm.salary.manage`: bỏ mức lương khỏi thay đổi, giữ giá trị đã lưu.
-        if (!canSetContractSalary(principal.permissions)) delete changes.base_salary;
+        // Thiếu `hrm.salary.manage` hoặc nhân viên giữ chức vụ cao hơn: bỏ mức lương khỏi thay đổi, giữ giá trị đã lưu.
+        const rank = await salaryRank(db, tenantId, principal);
+        if (!canSetContractSalary(principal.permissions) || rankHides(rank, before.employee_id)) delete changes.base_salary;
         validateContract({ ...before, ...changes });
         const row = await updateLifecycleRow(
           db,
@@ -111,7 +131,7 @@ export class HrmContractController {
               : {}),
           },
         );
-        return { data: visible(principal, row) };
+        return { data: visible(principal, row, rank) };
       });
     } catch (error) {
       if ((error as { code?: string }).code === '23505')
@@ -253,7 +273,7 @@ export class HrmContractController {
         );
       }
 
-      return { data: visible(principal, row) };
+      return { data: visible(principal, row, await salaryRank(db, tenantId, principal)) };
     });
   }
   @Post('contracts/:id/amendments')
@@ -288,8 +308,9 @@ export class HrmContractController {
         throw new BadRequestException(
           'Phụ lục không được có hiệu lực trước hợp đồng gốc',
         );
-      // Thiếu `hrm.salary.manage`: phụ lục giữ nguyên mức lương của hợp đồng gốc, không đặt mức khác.
-      const amendment = canSetContractSalary(principal.permissions)
+      // Thiếu `hrm.salary.manage` hoặc nhân viên giữ chức vụ cao hơn: phụ lục giữ nguyên mức lương của hợp đồng gốc.
+      const rank = await salaryRank(db, tenantId, principal);
+      const amendment = canSetContractSalary(principal.permissions) && !rankHides(rank, parent.employee_id)
         ? body
         : {
             ...body,
@@ -311,7 +332,7 @@ export class HrmContractController {
         row.id,
         { parentContractId: id, reason: body.reason },
       );
-      return { data: visible(principal, row) };
+      return { data: visible(principal, row, rank) };
     });
   }
   @Post('contracts/:id/terminate')
@@ -382,7 +403,7 @@ export class HrmContractController {
           evidenceReference: body.evidenceReference,
         },
       );
-      return { data: visible(principal, row) };
+      return { data: visible(principal, row, await salaryRank(db, tenantId, principal)) };
     });
   }
 }

@@ -1,4 +1,4 @@
-import { formatSignedVnd, groupPayslipLines, orderPayslips, signedLineAmount } from './payslip-view';
+import { formatSignedVnd, groupPayslipLines, orderPayslips, penaltyEventDate, readPenaltyEvents, signedLineAmount } from './payslip-view';
 
 const slip = (id: string, issuedAt: string, adjusts?: string) => ({
   id,
@@ -59,5 +59,18 @@ describe('groupPayslipLines', () => {
     expect(formatSignedVnd(1_500_000)).toBe('+1.500.000 đ');
     expect(formatSignedVnd(-20_000)).toBe('−20.000 đ');
     expect(formatSignedVnd(0)).toBe('0 đ');
+  });
+});
+
+describe('chi tiết phạt trong bảng lương (calculationSnapshot.penaltyEvents)', () => {
+  it('đọc được từ dữ liệu không định kiểu, bỏ phần tử hỏng; ngày dạng dd/MM/yyyy', () => {
+    expect(readPenaltyEvents(undefined)).toEqual([]);
+    expect(
+      readPenaltyEvents([{ date: '2026-11-03', minutes: 5, occurrence: 1, amount: 10_000 }, null, { minutes: 3 }, { date: '2026-11-20', occurrence: 2, amount: 20_000 }]),
+    ).toEqual([
+      { date: '2026-11-03', minutes: 5, occurrence: 1, amount: 10_000 },
+      { date: '2026-11-20', occurrence: 2, amount: 20_000 },
+    ]);
+    expect(penaltyEventDate('2026-11-03')).toBe('03/11/2026');
   });
 });

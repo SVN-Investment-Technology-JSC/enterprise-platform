@@ -161,6 +161,17 @@ export function isEmptyAdjustmentDelta(delta: PayrollAdjustmentDelta | null | un
 // Phiếu lương trả cho nhân viên (GET my-payslips) và cho người xem theo đơn vị.
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Một lần bị trừ của khoản phạt theo bậc (đi muộn theo khung phút, quên chấm công). */
+export interface PayslipPenaltyEvent {
+  /** Ngày công (YYYY-MM-DD). */
+  readonly date: string;
+  /** Số phút đi muộn; không có với quên chấm công. */
+  readonly minutes?: number;
+  /** Lần thứ mấy trong tháng (đi muộn: đếm riêng từng khung phút). */
+  readonly occurrence: number;
+  readonly amount: number;
+}
+
 export interface PayslipLine {
   readonly name: string;
   readonly type: string;
@@ -168,10 +179,69 @@ export interface PayslipLine {
   readonly explanation: string;
   readonly change?: 'INCREASE' | 'DECREASE';
   readonly delta?: number;
+  /** Khoản phạt theo bậc: từng lần bị trừ, lấy từ snapshot đã lưu lúc tính lương (không tính lại). */
+  readonly penaltyEvents?: readonly PayslipPenaltyEvent[];
 }
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** Chuẩn hoá danh sách lần bị trừ trong snapshot (bỏ phần tử hỏng, chỉ giữ ngày, phút, lần thứ, số tiền). */
+function penaltyEventsOf(value: unknown): PayslipPenaltyEvent[] {
+  if (!Array.isArray(value)) return [];
+  const events: PayslipPenaltyEvent[] = [];
+  for (const raw of value) {
+    if (!isObject(raw) || typeof raw.date !== 'string') continue;
+    const minutes = Number(raw.minutes);
+    events.push({
+      date: raw.date,
+      ...(raw.minutes !== undefined && raw.minutes !== null && Number.isFinite(minutes) ? { minutes } : {}),
+      occurrence: Number(raw.occurrence) || 0,
+      amount: money(raw.amount),
+    });
+  }
+  return events;
+}
+
+/**
+ * Lần bị trừ của từng khoản phạt theo bậc, theo mã khoản lương (payItemId) — đọc từ `total.input_snapshot.penalties`
+ * (snapshot dòng bảng lương lưu lúc tính, đã chép vào phiếu khi phát hành).
+ */
+export function payslipPenaltyEvents(snapshot: unknown): Map<string, PayslipPenaltyEvent[]> {
+  const total = isObject(snapshot) && isObject(snapshot.total) ? snapshot.total : null;
+  const input = total ? (typeof total.input_snapshot === 'string' ? safeJson(total.input_snapshot) : total.input_snapshot) : null;
+  return penaltyEventsByPayItem(isObject(input) ? input.penalties : null);
+}
+
+/** `input_snapshot.penalties` của dòng bảng lương → lần bị trừ theo payItemId (khoản không có lần nào thì bỏ). */
+export function penaltyEventsByPayItem(penalties: unknown): Map<string, PayslipPenaltyEvent[]> {
+  const out = new Map<string, PayslipPenaltyEvent[]>();
+  if (!Array.isArray(penalties)) return out;
+  for (const penalty of penalties) {
+    if (!isObject(penalty) || typeof penalty.payItemId !== 'string') continue;
+    const events = penaltyEventsOf(penalty.events);
+    if (events.length) out.set(penalty.payItemId, events);
+  }
+  return out;
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Mã khoản lương (payItemId) của một dòng bảng lương, lưu trong calculation_snapshot khi tính theo chính sách. */
+export function payrollItemPayItemId(item: Json): string | null {
+  const snapshot = isObject(item.calculation_snapshot)
+    ? item.calculation_snapshot
+    : isObject(item.calculationSnapshot)
+      ? item.calculationSnapshot
+      : null;
+  return snapshot && typeof snapshot.payItemId === 'string' ? snapshot.payItemId : null;
+}
 
 /** Diễn giải ngắn của một khoản: chỉ lấy câu diễn giải có sẵn trong snapshot, không lộ công thức/đầu vào. */
 function explanationOf(item: Json): string {
@@ -181,10 +251,15 @@ function explanationOf(item: Json): string {
   return '';
 }
 
-/** Dòng phiếu lương từ snapshot đã phát hành (phiếu thường hoặc phiếu điều chỉnh). Bỏ NET_PAY (đã có thực lĩnh). */
+/**
+ * Dòng phiếu lương từ snapshot đã phát hành (phiếu thường hoặc phiếu điều chỉnh). Bỏ NET_PAY (đã có thực lĩnh).
+ * Phiếu thường: khoản phạt theo bậc kèm `penaltyEvents` (từng lần bị trừ). Gọi SAU khi đã bỏ khoản ẩn
+ * (`withoutHiddenItems`) để khoản bị ẩn không lộ chi tiết.
+ */
 export function payslipLines(snapshot: unknown): PayslipLine[] {
   if (!isObject(snapshot) || !Array.isArray(snapshot.items)) return [];
   const adjustment = snapshot.kind === 'ADJUSTMENT';
+  const penalties = adjustment ? new Map<string, PayslipPenaltyEvent[]>() : payslipPenaltyEvents(snapshot);
   const lines: PayslipLine[] = [];
   for (const raw of snapshot.items) {
     if (!isObject(raw)) continue;
@@ -202,7 +277,11 @@ export function payslipLines(snapshot: unknown): PayslipLine[] {
         change: amount > 0 ? 'INCREASE' : 'DECREASE',
         delta: amount,
       });
-    } else lines.push({ name, type, amount: Math.abs(amount), explanation: explanationOf(raw) });
+    } else {
+      const payItemId = payrollItemPayItemId(raw);
+      const events = payItemId ? penalties.get(payItemId) : undefined;
+      lines.push({ name, type, amount: Math.abs(amount), explanation: explanationOf(raw), ...(events ? { penaltyEvents: events } : {}) });
+    }
   }
   return lines;
 }
@@ -231,7 +310,9 @@ export function maskBeneficiary(value: unknown): Json | null {
  * - giữ mọi khoá web/mobile cũ đang đọc: period.*, total.* (trừ số tài khoản), salaryProfiles, items[].item_code,
  *   item_type, description, amount;
  * - bỏ items[].calculation_snapshot (công thức, đầu vào, thành phần, nguồn nội bộ);
- * - total.beneficiary_snapshot chỉ còn tên ngân hàng và 4 số cuối tài khoản.
+ * - total.beneficiary_snapshot chỉ còn tên ngân hàng và 4 số cuối tài khoản;
+ * - bỏ total.input_snapshot (đầu vào tính lương nội bộ, kể cả chi tiết phạt của khoản bị ẩn; chi tiết phạt của khoản được
+ *   hiện đã có ở `lines[].penaltyEvents`).
  * `keepBeneficiary = false` (người xem theo đơn vị) thì bỏ hẳn thông tin ngân hàng.
  */
 export function sanitizePayslipSnapshot(snapshot: unknown, options: { keepBeneficiary?: boolean } = {}): Json {
@@ -239,7 +320,7 @@ export function sanitizePayslipSnapshot(snapshot: unknown, options: { keepBenefi
   const keepBeneficiary = options.keepBeneficiary !== false;
   const out: Json = { ...snapshot };
   if (isObject(snapshot.total)) {
-    const total = without(snapshot.total, ['beneficiary_snapshot']);
+    const total = without(snapshot.total, ['beneficiary_snapshot', 'input_snapshot']);
     const beneficiary = snapshot.total.beneficiary_snapshot;
     out.total = keepBeneficiary && beneficiary ? { ...total, beneficiary_snapshot: maskBeneficiary(beneficiary) } : total;
   }

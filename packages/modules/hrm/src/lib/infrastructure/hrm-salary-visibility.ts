@@ -87,6 +87,44 @@ export function redactDecisionSalary(
   };
 }
 
+/** Nhân viên trong quyết định (người chính và danh sách khen thưởng / kỷ luật) có ai giữ chức vụ cao hơn người xem không. */
+export function decisionHasHiddenEmployee(
+  decision: { readonly employeeId?: string | null; readonly members?: readonly { readonly employeeId?: string | null }[] | null },
+  rank: SalaryRankFilter | null,
+): boolean {
+  if (!rank?.hiddenEmployeeIds.size) return false;
+  const ids = [decision.employeeId, ...(decision.members ?? []).map((m) => m?.employeeId)];
+  return ids.some((id) => typeof id === 'string' && rank.hiddenEmployeeIds.has(id));
+}
+
+/**
+ * Luật chức vụ cho quyết định (người xem đã có quyền xem lương): che lương trước / sau và phụ cấp khi người chính giữ chức vụ
+ * cao hơn; che tiền thưởng / phạt của từng người giữ chức vụ cao hơn; tổng tiền bị che khi có ai bị che. Phần còn lại giữ nguyên.
+ */
+export function redactDecisionForRank(decision: HrmPersonnelDecision, rank: SalaryRankFilter | null): HrmPersonnelDecision {
+  if (!decisionHasHiddenEmployee(decision, rank)) return decision;
+  const hidden = rank!.hiddenEmployeeIds;
+  const mainHidden = hidden.has(decision.employeeId);
+  return {
+    ...decision,
+    ...(mainHidden
+      ? {
+          fromBaseSalary: null,
+          toBaseSalary: null,
+          salaryEffectiveDate: null,
+          allowanceChanges: decision.allowanceChanges?.map((a) => ({ ...a, fromAmount: null, toAmount: null })),
+        }
+      : {}),
+    totalAmount: null,
+    members: decision.members?.map((m) => (hidden.has(m.employeeId) ? { ...m, amount: null } : m)),
+  };
+}
+
+/** Luật chức vụ cho hợp đồng / phụ lục: nhân viên giữ chức vụ cao hơn người xem thì che mức lương. */
+export function redactContractForRank(contract: HrmEmploymentContract, rank: SalaryRankFilter | null): HrmEmploymentContract {
+  return rank?.hiddenEmployeeIds.has(contract.employeeId) ? redactContractSalary(contract) : contract;
+}
+
 /**
  * Người không xem được lương vẫn sửa được phần khác của quyết định: phần lương, phụ cấp, danh sách người kèm tiền thưởng /
  * phạt và cách thanh toán đã lưu giữ nguyên.
