@@ -117,6 +117,7 @@ function mapListItem(folder: string, message: FetchMessageObject): MailListItem 
     answered: flags.has('\\Answered'),
     draft: flags.has('\\Draft'),
     hasAttachments: hasRealAttachment(message.bodyStructure as MimeNode | undefined),
+    categories: [1, 2, 3, 4, 5, 6].filter((id) => [...flags].some((flag) => flag.toLowerCase() === `$label${id}`)),
     size: message.size ?? 0,
   };
 }
@@ -369,6 +370,47 @@ export async function setFlags(client: ImapFlow, input: { folder: string; uids: 
     if (add) await client.messageFlagsAdd(range, [flag], { uid: true });
     else await client.messageFlagsRemove(range, [flag], { uid: true });
   });
+}
+
+/** Gắn/bỏ danh mục màu (`$label1..$label6`) cho các thư. */
+export async function setCategory(client: ImapFlow, input: { folder: string; uids: readonly number[]; category: number; on: boolean }): Promise<void> {
+  if (!Number.isInteger(input.category) || input.category < 1 || input.category > 6) throw mailInvalid('Danh mục không hợp lệ.');
+  const range = uidRange(input.uids);
+  const flag = `$label${input.category}`;
+  await inFolder(client, input.folder, async () => {
+    if (input.on) await client.messageFlagsAdd(range, [flag], { uid: true });
+    else await client.messageFlagsRemove(range, [flag], { uid: true });
+  });
+}
+
+const SYSTEM_ROLES = new Set(['inbox', 'sent', 'drafts', 'trash', 'junk', 'archive']);
+
+function folderName(path: string): string {
+  const name = path.trim();
+  if (!name || name.length > 200 || /[\u0000-\u001f*%]/.test(name)) throw mailInvalid('Tên thư mục không hợp lệ.');
+  return name;
+}
+
+/** Tạo thư mục (đường dẫn đầy đủ, ví dụ "Khách hàng" hoặc "Khách hàng/Hà Nội" tuỳ dấu phân cách của máy chủ). */
+export async function createFolder(client: ImapFlow, path: string): Promise<void> {
+  await client.mailboxCreate(folderName(path));
+}
+
+async function ensureCustom(client: ImapFlow, path: string): Promise<void> {
+  const folders = await listFoldersLight(client);
+  const found = folders.find((folder) => folder.path === path);
+  if (!found) throw mailNotFound('Không tìm thấy thư mục này trên máy chủ mail.');
+  if (SYSTEM_ROLES.has(found.role) || path.toUpperCase() === 'INBOX') throw mailInvalid('Không đổi được thư mục hệ thống.');
+}
+
+export async function renameFolder(client: ImapFlow, path: string, newPath: string): Promise<void> {
+  await ensureCustom(client, path);
+  await client.mailboxRename(path, folderName(newPath));
+}
+
+export async function deleteFolder(client: ImapFlow, path: string): Promise<void> {
+  await ensureCustom(client, path);
+  await client.mailboxDelete(path);
 }
 
 export async function addKeyword(client: ImapFlow, folder: string, uid: number, flag: string): Promise<void> {

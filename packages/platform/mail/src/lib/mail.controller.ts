@@ -171,6 +171,30 @@ export class MailController {
     await this.mail.flag(await this.writer(request), body);
   }
 
+  @Post('messages/category')
+  @HttpCode(204)
+  async category(@Req() request: Request, @Body() body: unknown) {
+    await this.mail.category(await this.writer(request), body);
+  }
+
+  @Post('folders')
+  @HttpCode(204)
+  async createFolder(@Req() request: Request, @Body() body: unknown) {
+    await this.mail.manageFolder(await this.writer(request), 'create', body);
+  }
+
+  @Put('folders')
+  @HttpCode(204)
+  async renameFolder(@Req() request: Request, @Body() body: unknown) {
+    await this.mail.manageFolder(await this.writer(request), 'rename', body);
+  }
+
+  @Delete('folders')
+  @HttpCode(204)
+  async deleteFolder(@Req() request: Request, @Query('account') account: string | undefined, @Query('path') path: string | undefined) {
+    await this.mail.manageFolder(await this.writer(request), 'delete', { accountId: account, path });
+  }
+
   @Post('messages/move')
   @HttpCode(200)
   async move(@Req() request: Request, @Body() body: unknown) {

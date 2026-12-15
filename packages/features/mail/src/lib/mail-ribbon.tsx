@@ -1,7 +1,7 @@
 'use client';
 
-import type { MailFolder } from '@enterprise-platform/contracts-mail';
-import { Archive, CornerUpRight, Download, Flag, Folder, FolderInput, Mail, MailOpen, Pencil, Printer, RefreshCw, Reply, ReplyAll, Settings, ShieldAlert, Trash2, Wrench } from 'lucide-react';
+import { MAIL_CATEGORIES, type MailFolder } from '@enterprise-platform/contracts-mail';
+import { Archive, CornerUpRight, Download, Flag, Folder, FolderInput, Mail, MailOpen, Pencil, Printer, RefreshCw, Reply, ReplyAll, Settings, ShieldAlert, Tag, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 function Btn({ label, icon, onClick, disabled, primary, danger, pressed }: { label: string; icon: ReactNode; onClick: () => void; disabled?: boolean; primary?: boolean; danger?: boolean; pressed?: boolean }) {
@@ -63,6 +63,44 @@ function MoveMenu({ folders, disabled, onMove }: { folders: readonly MailFolder[
   );
 }
 
+function CategoryMenu({ disabled, onPick }: { disabled: boolean; onPick: (id: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <Btn label="Danh mục" icon={<Tag size={15} />} disabled={disabled} onClick={() => setOpen((value) => !value)} />
+      {open ? (
+        <ul role="menu" className="absolute left-0 top-9 z-30 w-44 rounded-md border border-slate-200 bg-white py-1 shadow-lg">
+          {MAIL_CATEGORIES.map((category) => (
+            <li key={category.id}>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[13px] hover:bg-slate-100"
+                onClick={() => {
+                  setOpen(false);
+                  onPick(category.id);
+                }}
+              >
+                <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: category.color }} />
+                {category.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 export interface RibbonProps {
   readonly hasSelection: boolean;
   readonly hasMessage: boolean;
@@ -81,6 +119,7 @@ export interface RibbonProps {
   readonly onForward: () => void;
   readonly onToggleSeen: () => void;
   readonly onToggleFlag: () => void;
+  readonly onCategory: (id: number) => void;
   readonly onPrint: () => void;
   readonly onDownload: () => void;
   readonly onRefresh: () => void;
@@ -106,6 +145,7 @@ export function MailRibbon(props: RibbonProps) {
       <Sep />
       <Btn label={props.allSeen ? 'Chưa đọc' : 'Đã đọc'} icon={props.allSeen ? <Mail size={15} /> : <MailOpen size={15} />} disabled={!hasSelection} onClick={props.onToggleSeen} />
       <Btn label={props.flagged ? 'Bỏ cờ' : 'Gắn cờ'} icon={<Flag size={15} />} disabled={!hasSelection} pressed={props.flagged} onClick={props.onToggleFlag} />
+      <CategoryMenu disabled={!hasSelection} onPick={props.onCategory} />
       <Sep />
       <Btn label="In" icon={<Printer size={15} />} disabled={!hasMessage} onClick={props.onPrint} />
       <Btn label="Tải .eml" icon={<Download size={15} />} disabled={!hasMessage} onClick={props.onDownload} />

@@ -1,7 +1,7 @@
 'use client';
 
 import type { MailAccountInfo, MailFolder } from '@enterprise-platform/contracts-mail';
-import { Archive, ChevronDown, ChevronRight, FileText, Folder, Inbox, Layers, Send, ShieldAlert, Trash2 } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FilePlus2, FileText, Folder, Inbox, Layers, Pencil, Send, ShieldAlert, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { folderTree } from './mail-model';
 
@@ -27,6 +27,8 @@ export interface FolderPaneProps {
   readonly onSelect: (account: string, folder: string) => void;
   /** Thả thư vào thư mục: (hộp thư đích, thư mục đích, dữ liệu kéo). */
   readonly onDropMessages: (accountId: string, target: string, payload: string) => void;
+  /** Quản lý thư mục tuỳ chỉnh: tạo, đổi tên, xoá. */
+  readonly onFolderAction: (accountId: string, action: 'create' | 'rename' | 'delete', folder?: MailFolder) => void;
 }
 
 function Row({ active, depth = 0, icon, label, count, color, onClick, onDrop }: { active: boolean; depth?: number; icon: ReactNode; label: string; count?: number; color?: string; onClick: () => void; onDrop?: (payload: string) => void }) {
@@ -58,7 +60,7 @@ function Row({ active, depth = 0, icon, label, count, color, onClick, onDrop }: 
 }
 
 /** Cột thư mục kiểu Outlook: Tất cả hộp thư đến, rồi từng hộp thư (thu gọn/mở rộng) với thư mục hệ thống và cây thư mục tuỳ chỉnh. */
-export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded, onToggle, onSelect, onDropMessages }: FolderPaneProps) {
+export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded, onToggle, onSelect, onDropMessages, onFolderAction }: FolderPaneProps) {
   const total = accounts.reduce((sum, account) => sum + (inboxUnseen[account.id] ?? 0), 0);
   return (
     <nav aria-label="Thư mục" className="flex h-full flex-col gap-0.5 overflow-y-auto p-2">
@@ -102,10 +104,15 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
                       onDrop={(payload) => onDropMessages(account.id, node.folder.path, payload)}
                     />
                   ))}
-                  {tree.custom.length ? <div className="px-2 pb-0.5 pt-2 text-[11px] font-semibold uppercase text-slate-400">Thư mục</div> : null}
+                  <div className="flex items-center justify-between px-2 pb-0.5 pt-2 text-[11px] font-semibold uppercase text-slate-400">
+                    <span>Thư mục</span>
+                    <button type="button" title="Thư mục mới" aria-label="Thư mục mới" className="cursor-pointer text-slate-500 hover:text-slate-900" onClick={() => onFolderAction(account.id, 'create')}>
+                      <FilePlus2 size={13} />
+                    </button>
+                  </div>
                   {tree.custom.map((node) => (
+                    <div key={node.folder.path} className="group relative">
                     <Row
-                      key={node.folder.path}
                       active={view.account === account.id && view.folder === node.folder.path}
                       depth={node.depth}
                       icon={<Folder size={15} />}
@@ -114,6 +121,15 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
                       onClick={() => onSelect(account.id, node.folder.path)}
                       onDrop={(payload) => onDropMessages(account.id, node.folder.path, payload)}
                     />
+                    <span className="absolute right-1 top-1 hidden gap-0.5 group-hover:flex">
+                      <button type="button" aria-label={`Đổi tên ${node.label}`} title="Đổi tên" className="cursor-pointer rounded bg-white/90 p-1 text-slate-500 hover:text-slate-900" onClick={() => onFolderAction(account.id, 'rename', node.folder)}>
+                        <Pencil size={11} />
+                      </button>
+                      <button type="button" aria-label={`Xoá ${node.label}`} title="Xoá thư mục" className="cursor-pointer rounded bg-white/90 p-1 text-slate-500 hover:text-red-600" onClick={() => onFolderAction(account.id, 'delete', node.folder)}>
+                        <Trash2 size={11} />
+                      </button>
+                    </span>
+                    </div>
                   ))}
                 </>
               ) : (

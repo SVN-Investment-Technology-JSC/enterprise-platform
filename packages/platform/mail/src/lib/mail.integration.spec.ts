@@ -118,6 +118,36 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
     const list = await service.list(alice, { folder: 'INBOX' });
     expect(list.items.every((item) => item.from?.address !== 'bob@erp.test')).toBe(true);
   });
+  describe('danh mục màu và thư mục tuỳ chỉnh', () => {
+    const dave = principal('dave');
+
+    it('gắn danh mục, tạo, đổi tên, chuyển thư vào và xoá thư mục', async () => {
+      const account = await service.connectAccount(dave, { email: 'admin@erp.test', password: 'admin-pass' });
+      await service.send(principal('alice'), { to: ['admin@erp.test'], subject: 'Thư cho danh mục', html: '<p>x</p>' }, []);
+      let list = await service.list(dave, { account: account.id, folder: 'INBOX', q: 'danh mục' });
+      for (let i = 0; i < 20 && list.total === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        list = await service.list(dave, { account: account.id, folder: 'INBOX' });
+      }
+      const uid = list.items[0]!.uid;
+      await service.category(dave, { accountId: account.id, folder: 'INBOX', uids: [uid], category: 2, on: true });
+      expect((await service.list(dave, { account: account.id, folder: 'INBOX' })).items[0]!.categories).toEqual([2]);
+      await service.category(dave, { accountId: account.id, folder: 'INBOX', uids: [uid], category: 2, on: false });
+      expect((await service.list(dave, { account: account.id, folder: 'INBOX' })).items[0]!.categories).toEqual([]);
+      await expect(service.category(dave, { accountId: account.id, folder: 'INBOX', uids: [uid], category: 9, on: true })).rejects.toMatchObject({ code: 'MAIL_INVALID' });
+
+      await service.manageFolder(dave, 'create', { accountId: account.id, path: 'KhachHang' });
+      expect((await service.folders(dave, account.id)).some((folder) => folder.path === 'KhachHang')).toBe(true);
+      await service.move(dave, { accountId: account.id, folder: 'INBOX', uids: [uid], target: 'KhachHang' });
+      expect((await service.list(dave, { account: account.id, folder: 'KhachHang' })).total).toBe(1);
+      await service.manageFolder(dave, 'rename', { accountId: account.id, path: 'KhachHang', newPath: 'KhachHangMoi' });
+      expect((await service.folders(dave, account.id)).some((folder) => folder.path === 'KhachHangMoi')).toBe(true);
+      await expect(service.manageFolder(dave, 'delete', { accountId: account.id, path: 'INBOX' })).rejects.toMatchObject({ code: 'MAIL_INVALID' });
+      await service.manageFolder(dave, 'delete', { accountId: account.id, path: 'KhachHangMoi' });
+      expect((await service.folders(dave, account.id)).some((folder) => folder.path === 'KhachHangMoi')).toBe(false);
+    });
+  });
+
   describe('nhiều hộp thư mỗi người', () => {
     const carol = principal('carol');
     let first = '';

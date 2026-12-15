@@ -15,6 +15,7 @@ const item = (uid: number, date: string | null): MailListItem => ({
   answered: false,
   draft: false,
   hasAttachments: false,
+  categories: [],
   size: 1,
 });
 

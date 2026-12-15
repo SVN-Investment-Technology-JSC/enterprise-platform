@@ -150,6 +150,9 @@ export function MailAccountSettingsDialog({
             <input type="checkbox" checked={prefs.groupByDate} onChange={(event) => onPrefs({ ...prefs, groupByDate: event.target.checked })} /> Nhóm thư theo ngày
           </label>
           <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={prefs.conversations} onChange={(event) => onPrefs({ ...prefs, conversations: event.target.checked })} /> Gom thư cùng chủ đề thành hội thoại
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
             <input type="checkbox" checked={prefs.compact} onChange={(event) => onPrefs({ ...prefs, compact: event.target.checked })} /> Danh sách gọn
           </label>
           <label className="flex cursor-pointer items-center gap-2 text-[13px]">

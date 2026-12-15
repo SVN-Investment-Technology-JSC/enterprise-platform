@@ -13,6 +13,27 @@ export const MAIL_DEFAULT_MAX_ACCOUNTS = 10;
 export const MAIL_MAX_ACCOUNTS_LIMIT = 20;
 /** Số kết nối IMAP đồng thời tối đa mỗi người (mỗi hộp thư một kết nối; vượt thì đóng kết nối nhàn rỗi lâu nhất). */
 export const MAIL_MAX_SESSIONS_PER_USER = 3;
+/** Danh mục màu của thư (IMAP keyword `$label<n>`). Tên hiển thị mặc định; màu cố định. */
+export const MAIL_CATEGORIES = [
+  { id: 1, label: 'Quan trọng', color: '#dc2626' },
+  { id: 2, label: 'Công việc', color: '#ea580c' },
+  { id: 3, label: 'Cá nhân', color: '#16a34a' },
+  { id: 4, label: 'Cần làm', color: '#2563eb' },
+  { id: 5, label: 'Để sau', color: '#7c3aed' },
+  { id: 6, label: 'Khách hàng', color: '#0891b2' },
+] as const;
+
+/** Chuẩn hoá chủ đề để gom hội thoại: bỏ tiền tố Re:/Fwd:/Trả lời:/Chuyển tiếp: lặp lại, khoảng trắng, hoa thường. */
+export function conversationKey(subject: string): string {
+  let text = subject.trim();
+  for (let guard = 0; guard < 6; guard += 1) {
+    const next = text.replace(/^(re|fwd?|fw|trả lời|chuyển tiếp)\s*(\[\d+\])?\s*:\s*/i, '');
+    if (next === text) break;
+    text = next;
+  }
+  return text.replace(/\s+/g, ' ').toLowerCase();
+}
+
 export const MAIL_ACCOUNT_COLORS = ['#2563eb', '#0f766e', '#b45309', '#7c3aed', '#be123c', '#475569'] as const;
 
 export function isMailColor(value: unknown): value is string {

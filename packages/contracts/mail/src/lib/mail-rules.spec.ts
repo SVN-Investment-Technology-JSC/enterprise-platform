@@ -8,6 +8,8 @@ import {
   normalizeMailSubject,
   splitMailAddresses,
   suggestMailServers,
+  conversationKey,
+  MAIL_CATEGORIES,
 } from './mail-rules.js';
 import type { SaveMailServerSettingsRequest } from './mail-contracts.js';
 
@@ -69,5 +71,15 @@ describe('mail rules', () => {
     expect(mailFrameDocument('<p>a</p>', false)).toContain("img-src data:;");
     expect(mailFrameDocument('<p>a</p>', false)).toContain("default-src 'none'");
     expect(mailFrameDocument('<p>a</p>', true)).toContain('img-src data: https: http:');
+  });
+
+  it('gom hội thoại theo chủ đề, bỏ tiền tố Re/Fwd lặp lại', () => {
+    expect(conversationKey('RE: Re: Fwd: Báo giá  tháng 12')).toBe('báo giá tháng 12');
+    expect(conversationKey('Trả lời: Chuyển tiếp: Họp')).toBe('họp');
+    expect(conversationKey('Report: Q4')).toBe('report: q4');
+  });
+
+  it('6 danh mục màu cố định, mã 1..6', () => {
+    expect(MAIL_CATEGORIES.map((category) => category.id)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 });

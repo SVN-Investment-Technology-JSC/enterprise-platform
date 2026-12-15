@@ -177,6 +177,8 @@ export interface MailListItem {
   readonly answered: boolean;
   readonly draft: boolean;
   readonly hasAttachments: boolean;
+  /** Danh mục màu (từ khoá IMAP `$label1`..`$label6`, dùng chung với Thunderbird). */
+  readonly categories: readonly number[];
   readonly size: number;
 }
 
@@ -251,6 +253,22 @@ export interface MailFlagRequest {
   readonly folder: string;
   readonly uids: readonly number[];
   readonly action: MailFlagAction;
+}
+
+/** Gắn hoặc bỏ danh mục màu (1..6) cho thư. */
+export interface MailCategoryRequest {
+  readonly accountId?: string;
+  readonly folder: string;
+  readonly uids: readonly number[];
+  readonly category: number;
+  readonly on: boolean;
+}
+
+export interface MailFolderRequest {
+  readonly accountId?: string;
+  readonly path: string;
+  /** Đổi tên: đường dẫn mới. */
+  readonly newPath?: string;
 }
 
 export interface MailMoveRequest {

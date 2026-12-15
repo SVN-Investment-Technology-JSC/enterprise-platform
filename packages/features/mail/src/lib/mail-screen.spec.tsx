@@ -52,6 +52,7 @@ const item = (uid: number, over: Partial<MailListItem> = {}): MailListItem => ({
   answered: false,
   draft: false,
   hasAttachments: uid === 1,
+  categories: [],
   size: 100,
   ...over,
 });
@@ -76,7 +77,7 @@ const detail = (uid: number): MailMessageDetail => ({
   truncated: false,
 });
 
-const mockApi = {
+const mockApi: Record<string, jest.Mock> = {
   status: jest.fn(),
   folders: jest.fn(async (id: string) => folders(id)),
   list: jest.fn(async (input: { account: string }) => ({ accountId: input.account, folder: 'INBOX', total: 2, page: 1, pageSize: 30, items: [item(1), item(2)] })),
@@ -201,6 +202,29 @@ describe('MailScreen', () => {
     mockApi.status.mockResolvedValue(status({ accounts: [account({ status: 'auth_failed' })] }));
     render(<MailScreen />);
     expect(await screen.findByText(/không còn đúng; hệ thống đã dừng tự thử lại/)).toBeTruthy();
+  });
+
+  it('gắn danh mục màu cho thư đang chọn và hiện chấm màu ở danh sách', async () => {
+    mockApi.category = jest.fn(async () => undefined);
+    render(<MailScreen />);
+    fireEvent.click(await screen.findByText('Chủ đề 1'));
+    await screen.findByTitle('Nội dung thư');
+    const ribbon = within(screen.getByRole('toolbar', { name: 'Lệnh Mail' }));
+    fireEvent.click(ribbon.getByRole('button', { name: 'Danh mục' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Công việc' }));
+    await waitFor(() => expect(mockApi.category).toHaveBeenCalledWith('a1', 'INBOX', [1], 2, true));
+    expect(await screen.findByTitle('Công việc')).toBeTruthy();
+  });
+
+  it('tạo thư mục mới của hộp thư', async () => {
+    mockApi.createFolder = jest.fn(async () => undefined);
+    render(<MailScreen />);
+    await screen.findByText('Chủ đề 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Thư mục mới' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Thư mục mới' });
+    fireEvent.change(within(dialog).getByLabelText('Tên thư mục'), { target: { value: 'Khách hàng' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    await waitFor(() => expect(mockApi.createFolder).toHaveBeenCalledWith('a1', 'Khách hàng'));
   });
 
   describe('soạn và gửi thư', () => {

@@ -14,6 +14,7 @@ import { ArrowLeft, Menu, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { mailApi } from './mail-api';
 import { MailCompose, type ComposeJob } from './mail-compose';
+import { MailDialog, buttonClass, inputClass, primaryClass } from './mail-dialog';
 import { MailFolderPane } from './mail-folder-pane';
 import { MailListPane, rowKey, type MailRow } from './mail-list-pane';
 import { forwardSeed, replySeed, type ComposeSeed } from './mail-model';
@@ -111,6 +112,8 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
   const [drawer, setDrawer] = useState(false);
   const [composing, setComposing] = useState<Composing[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
+  const [folderDialog, setFolderDialog] = useState<{ accountId: string; action: 'create' | 'rename' | 'delete'; folder?: MailFolder } | null>(null);
+  const [folderName, setFolderName] = useState('');
   const nextId = useRef(1);
   const anchor = useRef<string | null>(null);
   const lastPoll = useRef<{ uidNext: number; unseen: number } | null>(null);
@@ -382,6 +385,52 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     }
   };
 
+  const setCategory = async (list: MailRow[], category: number) => {
+    if (!list.length) return;
+    const on = !list.every((row) => row.categories.includes(category));
+    try {
+      for (const group of groups(list)) await mailApi.category(group.accountId, group.folder, group.uids, category, on);
+      const keys = new Set(list.map(rowKey));
+      setRows((current) =>
+        current.map((row) =>
+          keys.has(rowKey(row)) ? { ...row, categories: on ? [...new Set([...row.categories, category])].sort() : row.categories.filter((id) => id !== category) } : row,
+        ),
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không gắn được danh mục.');
+    }
+  };
+
+  const openFolderAction = (accountId: string, action: 'create' | 'rename' | 'delete', folder?: MailFolder) => {
+    setFolderName(action === 'rename' ? (folder?.name ?? '') : '');
+    setFolderDialog({ accountId, action, ...(folder ? { folder } : {}) });
+  };
+
+  const runFolderAction = async () => {
+    if (!folderDialog) return;
+    const { accountId, action, folder } = folderDialog;
+    const name = folderName.trim();
+    try {
+      if (action === 'create') {
+        if (!name) return;
+        await mailApi.createFolder(accountId, name);
+      } else if (action === 'rename' && folder) {
+        if (!name) return;
+        // Giữ nguyên phần cha (nếu có) của đường dẫn cũ, chỉ đổi tên cuối.
+        const delimiter = folder.delimiter || '/';
+        const parent = folder.path.includes(delimiter) ? folder.path.slice(0, folder.path.lastIndexOf(delimiter) + delimiter.length) : '';
+        await mailApi.renameFolder(accountId, folder.path, `${parent}${name}`);
+      } else if (action === 'delete' && folder) {
+        await mailApi.deleteFolder(accountId, folder.path);
+        if (view.account === accountId && view.folder === folder.path) select(accountId, 'INBOX');
+      }
+      setFolderDialog(null);
+      void loadFolders(accountId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không thực hiện được.');
+    }
+  };
+
   const onDropMessages = (accountId: string, target: string, payload: string) => {
     try {
       const dropped = (JSON.parse(payload) as { accountId: string; folder: string; uid: number }[]).filter((item) => item.accountId === accountId);
@@ -618,6 +667,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
           activeKey={activeKey}
           selected={selected}
           groupByDay={prefs.groupByDate}
+          conversations={prefs.conversations}
           compact={prefs.compact}
           loading={loading}
           emptyText={q || filter !== 'all' ? 'Không có thư phù hợp.' : 'Thư mục trống.'}
@@ -664,6 +714,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
       }
       onSelect={select}
       onDropMessages={onDropMessages}
+      onFolderAction={openFolderAction}
     />
   );
 
@@ -686,6 +737,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
         onReplyAll={() => reply(true)}
         onForward={forward}
         onToggleSeen={() => void setFlag(chosen, chosen.every((row) => row.seen) ? 'unseen' : 'seen')}
+        onCategory={(id) => void setCategory(chosen, id)}
         onToggleFlag={() => void setFlag(chosen, chosen.every((row) => row.flagged) ? 'unflag' : 'flag')}
         onPrint={print}
         onDownload={download}
@@ -708,6 +760,29 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
           {showReader ? readerColumn : !narrow && prefs.readingPane === 'off' && readerOpen ? <div className="fixed inset-3 z-30 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-2xl">{readerColumn}</div> : null}
         </div>
       </div>
+      {folderDialog ? (
+        <MailDialog
+          title={folderDialog.action === 'create' ? 'Thư mục mới' : folderDialog.action === 'rename' ? 'Đổi tên thư mục' : 'Xoá thư mục'}
+          onClose={() => setFolderDialog(null)}
+          width={400}
+        >
+          {folderDialog.action === 'delete' ? (
+            <p className="text-[13px] text-slate-700">
+              Xoá thư mục <b>{folderDialog.folder?.name}</b>? Thư trong thư mục này cũng bị xoá trên máy chủ mail.
+            </p>
+          ) : (
+            <input className={inputClass} autoFocus aria-label="Tên thư mục" value={folderName} maxLength={100} onChange={(event) => setFolderName(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void runFolderAction()} />
+          )}
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" className={buttonClass} onClick={() => setFolderDialog(null)}>
+              Huỷ
+            </button>
+            <button type="button" className={folderDialog.action === 'delete' ? `${buttonClass} text-red-700` : primaryClass} onClick={() => void runFolderAction()}>
+              {folderDialog.action === 'delete' ? 'Xoá' : 'Lưu'}
+            </button>
+          </div>
+        </MailDialog>
+      ) : null}
       {pending.map((item) => (
         <div key={item.id} role="status" className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-slate-900 px-4 py-2 text-[13px] text-white shadow-xl">
           Đang gửi thư...

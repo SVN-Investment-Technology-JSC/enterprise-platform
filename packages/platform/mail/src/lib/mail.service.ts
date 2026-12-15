@@ -19,7 +19,9 @@ import {
   type MailAccountInfo,
   type MailAccountServerOverride,
   type MailDraftResult,
+  type MailCategoryRequest,
   type MailFlagRequest,
+  type MailFolderRequest,
   type MailFolder,
   type MailListFilter,
   type MailListResult,
@@ -57,6 +59,10 @@ import {
   listMessages,
   moveMessages,
   readMessage,
+  setCategory,
+  createFolder,
+  renameFolder,
+  deleteFolder,
   replyHeaders,
   setFlags,
   type DownloadedAttachment,
@@ -613,6 +619,27 @@ export class MailService {
     await this.imap(principal, body.accountId, (client) =>
       setFlags(client, { folder: this.folder(body.folder), uids: this.uids(body.uids), action: body.action as MailFlagRequest['action'] }),
     );
+  }
+
+  async category(principal: TenantUserPrincipal, input: unknown): Promise<void> {
+    const body = (input ?? {}) as Partial<MailCategoryRequest>;
+    await this.imap(principal, body.accountId, (client) =>
+      setCategory(client, { folder: this.folder(body.folder), uids: this.uids(body.uids), category: Number(body.category), on: body.on !== false }),
+    );
+  }
+
+  /** Tạo, đổi tên hoặc xoá thư mục tuỳ chỉnh của một hộp thư (thư mục hệ thống không đổi được). */
+  async manageFolder(principal: TenantUserPrincipal, action: 'create' | 'rename' | 'delete', input: unknown): Promise<void> {
+    const body = (input ?? {}) as Partial<MailFolderRequest>;
+    if (!isFolderPath(body.path)) throw mailInvalid('Thư mục không hợp lệ.');
+    const path = body.path;
+    await this.imap(principal, body.accountId, async (client) => {
+      if (action === 'create') await createFolder(client, path);
+      else if (action === 'rename') {
+        if (!isFolderPath(body.newPath)) throw mailInvalid('Nhập tên mới cho thư mục.');
+        await renameFolder(client, path, body.newPath);
+      } else await deleteFolder(client, path);
+    });
   }
 
   async move(principal: TenantUserPrincipal, input: unknown): Promise<{ deleted: boolean }> {
