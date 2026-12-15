@@ -46,7 +46,7 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
   let pool: Pool;
   let fleet: CalendarFleetService;
   let calendar: CalendarService;
-  const ids = { staff: randomUUID(), dispatcher: randomUUID(), manager: randomUUID(), driverUser: randomUUID() };
+  const ids = { staff: randomUUID(), dispatcher: randomUUID(), manager: randomUUID(), driverUser: randomUUID(), driver2: randomUUID() };
 
   const principal = (key: keyof typeof ids, permissions: string[]): TenantUserPrincipal => ({
     kind: 'tenant-user',
@@ -332,6 +332,87 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       const base = { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') };
       await rejects(fleet.createDispatch(dispatcher, { ...base, projects: [{ id: 'khong-phai-uuid' }] }), 400, /Dự án không hợp lệ/);
       await rejects(fleet.createDispatch(dispatcher, { ...base, projects: Array.from({ length: 21 }, () => ({ id: randomUUID() })) }), 400, /tối đa 20 dự án/);
+    });
+  });
+
+  describe('thông báo cho tài xế và người đặt xe', () => {
+    /** Các thông báo chuyến (outbox) của một lịch điều xe, cũ trước: "vai:loại:người nhận". */
+    const sent = async (dispatchId: string) =>
+      (await pool.query(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.trip-notified' AND aggregate_id = $1 ORDER BY occurred_at, id`, [dispatchId])).rows.map(
+        (row) => row.payload.payload as { audience: string; kind: string; recipientUserIds: string[]; changes: string[]; deepLink: string; periodCount: number },
+      );
+    const brief = (rows: Awaited<ReturnType<typeof sent>>) => rows.map((row) => `${row.audience}:${row.kind}:${row.recipientUserIds.map((id) => (id === ids.driverUser ? 'tai-xe' : id === ids.driver2 ? 'tai-xe-2' : id === ids.staff ? 'nguoi-dat' : id)).join(',')}`);
+    const addDriver2 = () => fleet.saveDriver(manager, { userId: ids.driver2 });
+
+    it('điều xe có tài xế (có tài khoản): tài xế nhận "được điều", người đặt nhận "xe đã điều"; mở thẳng chuyến', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const made = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, driverId: driver.id, requesterUserId: ids.staff, ...range('2026-12-07', '08:00', '17:00'), destination: 'Tây Ninh' });
+      const rows = await sent(made.id);
+      expect(brief(rows).sort()).toEqual(['driver:assigned:tai-xe', 'requester:assigned:nguoi-dat']);
+      expect(rows.find((row) => row.audience === 'driver')?.deepLink).toBe(`/calendar?dispatch=${made.id}&at=${encodeURIComponent(made.startAt)}`);
+    });
+
+    it('tài xế chỉ có tên (không tài khoản) hoặc chuyến không có tài xế: bỏ qua êm, điều xe vẫn thành công', async () => {
+      const vehicle = await addVehicle();
+      const named = await fleet.saveDriver(manager, { name: 'Bác Tư' });
+      const made = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, driverId: named.id, ...range('2026-12-07', '08:00', '17:00') });
+      expect(await sent(made.id)).toEqual([]);
+      const none = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-08', '08:00', '17:00') });
+      expect(await sent(none.id)).toEqual([]);
+    });
+
+    it('người điều chính là tài xế thì không tự báo cho mình', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const self = principal('driverUser', ['core.calendar.fleet.dispatch']);
+      const made = await fleet.createDispatch(self, { vehicleId: vehicle.id, driverId: driver.id, ...range('2026-12-07', '08:00', '17:00') });
+      expect(await sent(made.id)).toEqual([]);
+    });
+
+    it('điều theo lô: tài xế nhận một thông báo cho cả lượt, không phải mỗi khoảng một cái', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const { dispatches } = await fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, driverId: driver.id, periods: [range('2026-12-21', '08:00', '10:00'), range('2026-12-22', '08:00', '10:00')] });
+      const rows = await sent((dispatches[0] as { id: string }).id);
+      expect(brief(rows)).toEqual(['driver:assigned:tai-xe']);
+      expect(rows[0]?.periodCount).toBe(2);
+      expect(await sent((dispatches[1] as { id: string }).id)).toEqual([]);
+    });
+
+    it('sửa: đổi giờ báo "đã đổi"; sửa số người và ghi chú thì không báo; đổi tài xế báo cả người cũ lẫn người mới', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const driver2 = await addDriver2();
+      const base = { vehicleId: vehicle.id, driverId: driver.id, requesterUserId: ids.staff, destination: 'Tây Ninh' };
+      const made = await fleet.createDispatch(dispatcher, { ...base, ...range('2026-12-07', '08:00', '17:00') });
+      await fleet.updateDispatch(dispatcher, made.id, { ...base, ...range('2026-12-07', '08:00', '17:00'), passengers: 2, note: 'mang giấy tờ' });
+      expect(await sent(made.id)).toHaveLength(2);
+      await fleet.updateDispatch(dispatcher, made.id, { ...base, ...range('2026-12-07', '09:00', '17:00') });
+      let rows = await sent(made.id);
+      expect(brief(rows).slice(2).sort()).toEqual(['driver:changed:tai-xe', 'requester:changed:nguoi-dat']);
+      expect(rows.slice(2).every((row) => row.changes.join() === 'giờ đi')).toBe(true);
+      await fleet.updateDispatch(dispatcher, made.id, { ...base, driverId: driver2.id, ...range('2026-12-07', '09:00', '17:00') });
+      rows = await sent(made.id);
+      expect(brief(rows).slice(4).sort()).toEqual(['driver:assigned:tai-xe-2', 'driver:released:tai-xe', 'requester:changed:nguoi-dat']);
+    });
+
+    it('huỷ chuyến: tài xế và người đặt nhận "đã huỷ"', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const made = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, driverId: driver.id, requesterUserId: ids.staff, ...range('2026-12-07', '08:00', '17:00') });
+      await fleet.cancelDispatch(dispatcher, made.id);
+      expect(brief(await sent(made.id)).slice(2).sort()).toEqual(['driver:cancelled:tai-xe', 'requester:cancelled:nguoi-dat']);
+    });
+
+    it('điều xe thất bại (trùng giờ) thì không để lại thông báo', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, driverId: driver.id, ...range('2026-12-07', '08:00', '17:00') });
+      const count = async () => Number((await pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.trip-notified'`)).rows[0].n);
+      const before = await count();
+      await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, driverId: driver.id, ...range('2026-12-07', '09:00', '10:00') }), 409);
+      expect(await count()).toBe(before);
     });
   });
 

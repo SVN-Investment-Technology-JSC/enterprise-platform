@@ -170,6 +170,105 @@ describe('Lịch điều xe từ liên kết thông báo', () => {
   });
 });
 
+describe('Tab Điều xe', () => {
+  const vehicle = { id: 'v1', plateNo: '51A-123.45', name: 'Innova', seats: 7, color: '#0ea5e9', active: true, sortOrder: 1, note: null };
+  const driver = { id: 'dr1', userId: 'u-me', name: 'Hồ Thọ', phone: null, licenseNo: null, active: true, sortOrder: 0, note: null };
+  const trip = (id: string, hour: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    vehicleId: 'v1',
+    plateNo: '51A-123.45',
+    vehicleName: 'Innova',
+    vehicleColor: '#0ea5e9',
+    driverId: 'dr1',
+    driverName: 'Hồ Thọ',
+    startAt: at(2026, 12, 2, hour),
+    endAt: at(2026, 12, 2, hour + 1),
+    destination: `Nơi ${id}`,
+    purpose: null,
+    passengers: 2,
+    requesterUserId: null,
+    requesterName: 'Chị Hà',
+    projects: [{ id: 'p1', code: 'DA-001', name: 'Dự án A' }],
+    note: null,
+    status: 'ACTIVE' as const,
+    createdBy: 'u',
+    createdByName: 'HCNS',
+    ...extra,
+  });
+  const open = async (fake: Fake) => {
+    await setup(fake);
+    fireEvent.click(screen.getByRole('button', { name: /Điều xe/ }));
+  };
+
+  it('mở lần đầu: lưới tháng như tab Lịch, hỏi API theo dải tháng; mũi tên nhảy theo tháng', async () => {
+    const fake = fakeApi({ fleet: jest.fn(async () => ({ vehicles: [vehicle], drivers: [driver] })), dispatches: jest.fn(async () => ({ dispatches: [trip('a', 8)] })) });
+    await open(fake);
+    expect(await screen.findByRole('grid', { name: 'Lịch tháng' })).toBeTruthy();
+    expect(screen.getByText('Tháng 12, 2026')).toBeTruthy();
+    expect(fake.dispatches.mock.calls[0][0]).toBe(at(2026, 11, 30));
+    expect(fake.dispatches.mock.calls[0][1]).toBe(new Date(2027, 0, 4).toISOString());
+    expect(await screen.findByText(/51A-123.45 · Nơi a/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tháng sau' }));
+    expect(await screen.findByText('Tháng 1, 2027')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hôm nay' }));
+    expect(await screen.findByText('Tháng 12, 2026')).toBeTruthy();
+  });
+
+  it('prefs cũ đã lưu chế độ tuần (chưa có v3) vẫn ra tháng', async () => {
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ tab: 'fleet', fleetView: 'week', roomsView: 'week' }));
+    const fake = fakeApi({ fleet: jest.fn(async () => ({ vehicles: [vehicle], drivers: [] })) });
+    await setup(fake);
+    expect(await screen.findByRole('grid', { name: 'Lịch tháng' })).toBeTruthy();
+  });
+
+  it('bấm ngày mở danh sách chuyến: xe, giờ, tài xế, nơi đến, dự án, người đặt, trạng thái; bấm chuyến mở chi tiết', async () => {
+    const fake = fakeApi({
+      fleet: jest.fn(async () => ({ vehicles: [vehicle], drivers: [driver] })),
+      dispatches: jest.fn(async () => ({ dispatches: [trip('a', 8), trip('b', 13)] })),
+    });
+    await open(fake);
+    await screen.findByText(/51A-123.45 · Nơi a/);
+    fireEvent.click(screen.getByRole('button', { name: 'Ngày 2/12' }));
+    const dialog = await screen.findByRole('dialog', { name: /Thứ 4, 02\/12\/2026/ });
+    expect(within(dialog).getByText('2 chuyến, 1 xe')).toBeTruthy();
+    const rows = within(dialog).getAllByRole('button', { name: /51A-123.45/ });
+    expect(rows).toHaveLength(2);
+    for (const text of ['Innova', '08:00 - 09:00', 'Hồ Thọ', 'Nơi a', 'DA-001 · Dự án A', 'Chị Hà', '2/7', 'Sắp đi']) expect(rows[0]?.textContent).toContain(text);
+    fireEvent.click(rows[1] as HTMLElement);
+    const detail = await screen.findByRole('dialog', { name: /lịch điều xe|Điều xe/i });
+    expect(within(detail).getByDisplayValue('Nơi b')).toBeTruthy();
+  });
+
+  it('người có quyền điều xe: nút Điều xe trong danh sách ngày mở form với đúng ngày; người chỉ xem thì không có nút', async () => {
+    const fake = fakeApi({ scope: jest.fn(async () => ({ ...SCOPE_STAFF, canDispatch: true })), fleet: jest.fn(async () => ({ vehicles: [vehicle], drivers: [] })), dispatches: jest.fn(async () => ({ dispatches: [] })) });
+    await open(fake);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ngày 2/12' }));
+    const dialog = await screen.findByRole('dialog', { name: /Thứ 4, 02\/12\/2026/ });
+    expect(within(dialog).getByText('Không có xe nào đi trong ngày này.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Điều xe/ }));
+    const form = await screen.findByRole('dialog', { name: /Điều xe/ });
+    expect(form).toBeTruthy();
+  });
+
+  it('người xem không có quyền điều xe: danh sách ngày không có nút Điều xe', async () => {
+    const fake = fakeApi({ fleet: jest.fn(async () => ({ vehicles: [vehicle], drivers: [] })), dispatches: jest.fn(async () => ({ dispatches: [trip('a', 8)] })) });
+    await open(fake);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ngày 2/12' }));
+    const dialog = await screen.findByRole('dialog', { name: /Thứ 4, 02\/12\/2026/ });
+    expect(within(dialog).queryByRole('button', { name: /Điều xe/ })).toBeNull();
+  });
+
+  it('tài xế: có nút "Chuyến của tôi" lọc theo hồ sơ tài xế gắn với tài khoản của mình', async () => {
+    const other = trip('c', 10, { driverId: 'dr2', driverName: 'Người khác', destination: 'Nơi khác' });
+    const fake = fakeApi({ fleet: jest.fn(async () => ({ vehicles: [vehicle], drivers: [driver] })), dispatches: jest.fn(async () => ({ dispatches: [trip('a', 8), other] })) });
+    await open(fake);
+    await screen.findByText(/Nơi khác/);
+    fireEvent.click(screen.getByRole('button', { name: 'Chuyến của tôi' }));
+    await waitFor(() => expect(screen.queryByText(/Nơi khác/)).toBeNull());
+    expect(screen.getByText(/Nơi a/)).toBeTruthy();
+  });
+});
+
 describe('Bộ lọc người', () => {
   it('nhân viên thường chỉ có mình: không có nút chọn người, không có Cài đặt', async () => {
     await setup(fakeApi());
@@ -403,8 +502,30 @@ describe('Khu Lịch của trợ lý máy tính (hideRooms, embedded)', () => {
 
 describe('Phòng họp', () => {
   const booking = { eventId: 'e5', occurrenceStart: null, roomId: 'r-1', title: 'Họp dự án', startAt: at(2026, 12, 1, 9), endAt: at(2026, 12, 1, 10), organizerName: 'An', masked: false };
+  // Lưới tuần theo phòng là chế độ phụ do người dùng chọn (nhớ từ bản v3); các test dưới đây dùng chế độ đó.
+  const weekMode = () => window.localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 3, roomsView: 'week' }));
+
+  it('mặc định xem theo tháng: lưới tháng, hỏi API theo dải tháng, mũi tên nhảy theo tháng; bấm ngày ra danh sách lượt đặt phòng', async () => {
+    const fake = fakeApi({ roomBookings: jest.fn(async () => ({ bookings: [booking, { ...booking, eventId: 'e6', roomId: 'r-2', title: 'Bí mật', masked: true }] })) });
+    await setup(fake);
+    fireEvent.click(screen.getByRole('button', { name: /Phòng họp/ }));
+    expect(await screen.findByRole('grid', { name: 'Lịch tháng' })).toBeTruthy();
+    expect(screen.getByText('Tháng 12, 2026')).toBeTruthy();
+    expect(fake.roomBookings.mock.calls[0][0]).toBe(at(2026, 11, 30));
+    expect(fake.roomBookings.mock.calls[0][1]).toBe(new Date(2027, 0, 4).toISOString());
+    fireEvent.click(await screen.findByRole('button', { name: 'Ngày 1/12' }));
+    const dialog = await screen.findByRole('dialog', { name: /Thứ 3, 01\/12\/2026/ });
+    expect(within(dialog).getAllByText('09:00 - 10:00')).toHaveLength(2);
+    expect(within(dialog).getByText('Họp dự án')).toBeTruthy();
+    expect(within(dialog).getByText('Bận')).toBeTruthy();
+    expect(within(dialog).queryByText('Bí mật')).toBeNull();
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0] as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Tháng sau' }));
+    expect(await screen.findByText('Tháng 1, 2027')).toBeTruthy();
+  });
 
   it('lưới tuần: hàng là phòng, cột là ngày; ô có lượt đặt hiện giờ và tiêu đề; lịch ẩn danh hiện "Bận"', async () => {
+    weekMode();
     const bookings = [booking, { ...booking, eventId: 'e6', roomId: 'r-2', title: 'Bí mật', masked: true }];
     const fake = fakeApi({ roomBookings: jest.fn(async () => ({ bookings })) });
     await setup(fake);
@@ -418,6 +539,7 @@ describe('Phòng họp', () => {
   });
 
   it('bấm ô trống tạo lịch với phòng và giờ trống đầu tiên; đặt trùng thì không cho gửi', async () => {
+    weekMode();
     const fake = fakeApi({ roomBookings: jest.fn(async () => ({ bookings: [booking] })) });
     await setup(fake);
     fireEvent.click(screen.getByRole('button', { name: /Phòng họp/ }));
@@ -430,6 +552,7 @@ describe('Phòng họp', () => {
   });
 
   it('ô trống ở phòng đã có lượt 08:00-09:00 chọn giờ trống kế tiếp, và cảnh báo trùng giờ khi người dùng đổi sang giờ bị đặt', async () => {
+    weekMode();
     const early = { ...booking, startAt: at(2026, 12, 1, 8), endAt: at(2026, 12, 1, 9), title: 'Họp sớm' };
     const fake = fakeApi({ roomBookings: jest.fn(async () => ({ bookings: [early] })) });
     await setup(fake);

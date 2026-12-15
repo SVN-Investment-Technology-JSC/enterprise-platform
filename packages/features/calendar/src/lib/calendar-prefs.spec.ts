@@ -53,3 +53,29 @@ describe('cột Chờ duyệt', () => {
     window.localStorage.clear();
   });
 });
+
+describe('Điều xe và Phòng họp mặc định xem theo tháng', () => {
+  it('mặc định là tháng cho cả hai tab', () => {
+    expect(DEFAULT_PREFS.fleetView).toBe('month');
+    expect(DEFAULT_PREFS.roomsView).toBe('month');
+    expect(DEFAULT_PREFS.driverIds).toEqual([]);
+  });
+
+  it('lựa chọn tuần lưu từ bản cũ (chưa có v hoặc v nhỏ hơn 3) bị bỏ: ai cũng thấy tháng', () => {
+    expect(parsePrefs({ fleetView: 'week', roomsView: 'week' })).toMatchObject({ fleetView: 'month', roomsView: 'month' });
+    expect(parsePrefs({ v: 2, fleetView: 'week' }).fleetView).toBe('month');
+  });
+
+  it('từ bản mới, lựa chọn tuần và danh sách do người dùng tự chọn được nhớ; lưu rồi đọc lại', () => {
+    expect(parsePrefs({ v: 3, fleetView: 'week', roomsView: 'week' })).toMatchObject({ fleetView: 'week', roomsView: 'week' });
+    expect(parsePrefs({ v: 3, fleetView: 'list' }).fleetView).toBe('list');
+    expect(parsePrefs({ v: 3, fleetView: 'năm', roomsView: 'list' })).toMatchObject({ fleetView: 'month', roomsView: 'month' });
+    savePrefs({ ...DEFAULT_PREFS, fleetView: 'list', roomsView: 'week', driverIds: ['d1'] });
+    expect(loadPrefs()).toMatchObject({ fleetView: 'list', roomsView: 'week', driverIds: ['d1'] });
+    window.localStorage.clear();
+  });
+
+  it('nâng lên v3 không thêm lại nguồn Điều xe cho người đã tắt từ v2', () => {
+    expect(parsePrefs({ v: 3, sources: ['EVENT', 'LEAVE'] }).sources).toEqual(['EVENT', 'LEAVE']);
+  });
+});

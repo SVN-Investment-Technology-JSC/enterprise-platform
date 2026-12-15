@@ -1,14 +1,15 @@
 'use client';
 
-import type { CalendarDispatch, CalendarVehicle } from '@enterprise-platform/contracts-calendar';
+import type { CalendarDispatch, CalendarDriver, CalendarVehicle } from '@enterprise-platform/contracts-calendar';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { Car, ChevronDown, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { Car, ChevronDown, ChevronLeft, ChevronRight, Plus, UserRound } from 'lucide-react';
 import { useMemo } from 'react';
 import { weekDays } from './calendar-layout';
 import type { FleetViewMode } from './calendar-prefs';
 import { MonthView } from './month-view';
 import { formatDateOf, hhmmOfIso, monthTitle, sameDay, toYmd, WEEKDAY_SHORT, weekdayIndex } from './date-utils';
-import { dispatchDisplayItems, dispatchesOfCell, dispatchSummary, visibleVehicles } from './fleet-model';
+import { dispatchDisplayItems, dispatchesOfCell, dispatchSummary, filterDispatches, visibleVehicles } from './fleet-model';
+import { FleetList } from './fleet-trips';
 import { isChecked, toggleAmong } from './filter-model';
 import { safeColor } from './item-view';
 import { PopoverButton } from './popover';
@@ -54,57 +55,105 @@ function VehicleFilter({ vehicles, selected, onChange }: { readonly vehicles: re
   );
 }
 
+function DriverFilter({ drivers, selected, onChange }: { readonly drivers: readonly CalendarDriver[]; readonly selected: readonly string[]; readonly onChange: (next: string[]) => void }) {
+  const ids = drivers.map((driver) => driver.id);
+  const label = selected.length === 0 ? 'Tất cả tài xế' : selected.length === 1 ? (drivers.find((driver) => driver.id === selected[0])?.name ?? '1 tài xế') : `${selected.length} tài xế`;
+  return (
+    <PopoverButton
+      label={
+        <>
+          <UserRound size={15} aria-hidden /> {label} <ChevronDown size={14} aria-hidden />
+        </>
+      }
+      buttonClassName={ui.filterBtn}
+      width={280}
+      ariaLabel="Lọc theo tài xế"
+    >
+      {() => (
+        <div className={ui.popBody}>
+          <div className={ui.popActions}>
+            <button type="button" className={ui.linkBtn} onClick={() => onChange([])}>
+              Tất cả tài xế
+            </button>
+          </div>
+          <div className={ui.popScroll}>
+            {drivers.map((driver) => (
+              <label key={driver.id} className={ui.popRow}>
+                <input type="checkbox" checked={isChecked(selected, driver.id)} onChange={() => onChange(toggleAmong(ids, selected, driver.id))} />
+                <span className={ui.personName}>{driver.name}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </PopoverButton>
+  );
+}
+
 /**
- * Tab "Điều xe": lưới tuần, hàng là xe, cột là ngày. Mỗi ô liệt kê các lịch điều xe (giờ đi - giờ về, nơi đến, tài xế).
- * Bấm vào chỗ trống của ô để xếp xe cho ngày đó; bấm một lịch để xem hoặc sửa.
+ * Tab "Điều xe": mặc định lưới tháng như tab Lịch (mỗi chuyến là một thanh "biển số · nơi đến", chuyến nhiều ngày kéo dài); bấm ngày
+ * hoặc "+ N chuyến khác" mở danh sách chuyến của ngày đó. Chế độ phụ: lưới tuần theo xe (hàng là xe, cột là ngày) và danh sách
+ * chuyến trong tháng. Bấm một chuyến để xem hoặc sửa.
  */
 export function FleetView({
   vehicles,
+  drivers = [],
   dispatches,
   anchor,
   today,
   vehicleIds,
+  driverIds = [],
+  myDriverId = null,
   mode,
   narrow = false,
   canDispatch,
   loading,
   onModeChange,
   onVehicleIdsChange,
+  onDriverIdsChange = () => undefined,
   onToday,
   onStep,
   onCreate,
   onCreateInCell,
   onOpenDispatch,
-  onJumpToWeek,
+  onOpenDay,
 }: {
   readonly vehicles: readonly CalendarVehicle[];
+  readonly drivers?: readonly CalendarDriver[];
   readonly dispatches: readonly CalendarDispatch[];
   readonly anchor: Date;
   readonly today: Date;
   readonly vehicleIds: readonly string[];
-  /** Lưới tháng (mặc định) hoặc lưới tuần theo xe. */
+  readonly driverIds?: readonly string[];
+  /** Hồ sơ tài xế của người đang xem (nếu họ là tài xế): hiện nút "Chuyến của tôi". */
+  readonly myDriverId?: string | null;
+  /** Lưới tháng (mặc định), lưới tuần theo xe hoặc danh sách chuyến trong tháng. */
   readonly mode: FleetViewMode;
   readonly narrow?: boolean;
   readonly canDispatch: boolean;
   readonly loading: boolean;
   readonly onModeChange: (next: FleetViewMode) => void;
   readonly onVehicleIdsChange: (next: string[]) => void;
+  readonly onDriverIdsChange?: (next: string[]) => void;
   readonly onToday: () => void;
   readonly onStep: (direction: -1 | 1) => void;
   readonly onCreate: () => void;
   readonly onCreateInCell: (vehicle: CalendarVehicle | null, day: Date) => void;
   readonly onOpenDispatch: (dispatch: CalendarDispatch) => void;
-  /** Chuyển sang lưới tuần theo xe của tuần chứa ngày này. */
-  readonly onJumpToWeek: (day: Date) => void;
+  /** Mở danh sách chuyến của một ngày (bấm số ngày, ô ngày trống hoặc "+ N chuyến khác"). */
+  readonly onOpenDay: (day: Date) => void;
 }) {
   const days = useMemo(() => weekDays(anchor), [anchor]);
   const visible = useMemo(() => visibleVehicles(vehicles, vehicleIds), [vehicles, vehicleIds]);
-  // Lưới tháng chỉ hiện lịch của các xe đang lọc.
-  const shownIds = useMemo(() => new Set(visible.map((vehicle) => vehicle.id)), [visible]);
-  const monthItems = useMemo(() => dispatchDisplayItems(dispatches.filter((item) => shownIds.has(item.vehicleId))), [dispatches, shownIds]);
-  const byId = useMemo(() => new Map(dispatches.map((item) => [item.id, item])), [dispatches]);
-  const period = mode === 'month' ? monthTitle(anchor) : `${formatDateOf(days[0])} - ${formatDateOf(days[6])}`;
-  const stepLabel = mode === 'month' ? ['Tháng trước', 'Tháng sau'] : ['Tuần trước', 'Tuần sau'];
+  // Chỉ hiện chuyến của xe và tài xế đang lọc.
+  const shown = useMemo(() => filterDispatches(dispatches, vehicleIds, driverIds), [dispatches, vehicleIds, driverIds]);
+  const monthItems = useMemo(() => dispatchDisplayItems(shown), [shown]);
+  const byId = useMemo(() => new Map(shown.map((item) => [item.id, item])), [shown]);
+  const byMonth = mode !== 'week';
+  const period = byMonth ? monthTitle(anchor) : `${formatDateOf(days[0])} - ${formatDateOf(days[6])}`;
+  const stepLabel = byMonth ? ['Tháng trước', 'Tháng sau'] : ['Tuần trước', 'Tuần sau'];
+  const now = new Date();
+  const mine = myDriverId !== null && driverIds.length === 1 && driverIds[0] === myDriverId;
   return (
     <div className={styles.rooms}>
       <div className={shell.toolbar}>
@@ -124,8 +173,9 @@ export function FleetView({
           <div className={shell.viewSelect}>
             <SearchableSelect
               options={[
-                { value: 'month', label: 'Xem theo tháng' },
-                { value: 'week', label: 'Xem theo xe (tuần)' },
+                { value: 'month', label: 'Lưới tháng' },
+                { value: 'week', label: 'Lưới tuần theo xe' },
+                { value: 'list', label: 'Danh sách chuyến' },
               ]}
               value={mode}
               height={36}
@@ -136,6 +186,12 @@ export function FleetView({
             />
           </div>
           <VehicleFilter vehicles={vehicles.filter((vehicle) => vehicle.active)} selected={vehicleIds} onChange={onVehicleIdsChange} />
+          {drivers.length > 0 ? <DriverFilter drivers={drivers.filter((driver) => driver.active)} selected={driverIds} onChange={onDriverIdsChange} /> : null}
+          {myDriverId ? (
+            <button type="button" className={`${ui.btnGhost} ${mine ? ui.btnToggleOn : ''}`} aria-pressed={mine} onClick={() => onDriverIdsChange(mine ? [] : [myDriverId])}>
+              Chuyến của tôi
+            </button>
+          ) : null}
           {canDispatch ? (
             <button type="button" className={ui.btnPrimary} onClick={onCreate}>
               <Plus size={16} aria-hidden /> Điều xe
@@ -143,11 +199,11 @@ export function FleetView({
           ) : null}
         </div>
       </div>
-      {mode === 'month' ? (
+      {mode === 'month' || mode === 'list' ? (
         vehicles.length === 0 ? (
           <p className={styles.empty}>Chưa có xe nào. Quản trị lịch có thể thêm xe và tài xế trong Cài đặt.</p>
-        ) : (
-          <div aria-busy={loading}>
+        ) : mode === 'month' ? (
+          <div className={shell.viewArea} aria-busy={loading}>
             <MonthView
               items={monthItems}
               anchor={anchor}
@@ -155,16 +211,20 @@ export function FleetView({
               showSubject={false}
               narrow={narrow}
               canCreate={canDispatch}
+              clickOpensDay
+              moreLabel="chuyến"
+              createLabel="Điều xe"
               onOpenItem={(item) => {
                 const found = item.refId ? byId.get(item.refId) : undefined;
                 if (found) onOpenDispatch(found);
               }}
               onCreateOnDay={(day) => canDispatch && onCreateInCell(null, day)}
-              onOpenDay={(day) => {
-                // Ngày nhiều lịch: chuyển sang lưới tuần theo xe của tuần đó để thấy đủ.
-                onJumpToWeek(day);
-              }}
+              onOpenDay={onOpenDay}
             />
+          </div>
+        ) : (
+          <div className={shell.viewArea} aria-busy={loading}>
+            <FleetList dispatches={shown} vehicles={vehicles} anchor={anchor} today={today} now={now} onOpen={onOpenDispatch} />
           </div>
         )
       ) : visible.length === 0 ? (
@@ -193,7 +253,7 @@ export function FleetView({
                     <span className={styles.roomMeta}>{[vehicle.name, `${vehicle.seats} chỗ`].join(' - ')}</span>
                   </th>
                   {days.map((day) => {
-                    const cell = dispatchesOfCell(dispatches, vehicle.id, day);
+                    const cell = dispatchesOfCell(shown, vehicle.id, day);
                     return (
                       <td
                         key={toYmd(day)}

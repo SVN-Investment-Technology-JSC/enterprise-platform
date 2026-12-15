@@ -58,7 +58,7 @@ Phạm vi xem (`CalendarScope`), tính ở server từ `core_schema`, không tin
 - Chọn người tham gia theo **cây đơn vị** (`GET calendar/people-tree`, mọi người dùng đọc được): tích đơn vị là chọn mọi người
   trong đơn vị đó (kể cả đơn vị con); có tab "Nhóm người dùng" (nhóm lưu sẵn của cá nhân). Lưu ở server là danh sách người.
 - Phòng họp **cấu hình động** (`CalendarRoom`): thêm/sửa/ẩn trong cấu hình. Đặt phòng chặn trùng giờ với mọi lần lặp trong 2
-  năm tới (409 `ROOM_CONFLICT` kèm danh sách lịch trùng). Tab "Phòng họp": lưới tuần, hàng là phòng, cột là ngày.
+  năm tới (409 `ROOM_CONFLICT` kèm danh sách lịch trùng). Tab "Phòng họp": mặc định lưới tháng (bấm ngày ra danh sách lượt đặt); chế độ phụ lưới tuần, hàng là phòng, cột là ngày.
 - Lịch lặp: ngày/tuần/tháng/năm, khoảng cách, thứ trong tuần, kết thúc theo ngày hoặc số lần. Xoá được một lần lặp.
 - Nhắc trước (phút), công cụ hỗ trợ (cấu hình), số người dự kiến, hình thức trực tuyến (đường dẫn) hoặc trực tiếp (địa điểm).
 
@@ -68,6 +68,20 @@ Mọi thay đổi ghi outbox cùng transaction (skill `erp-events`): `core.calen
 (hằng số trong contracts), payload `CoreCalendarEventPayload`. Người nhận: người được mời (invited), người tham gia (updated,
 cancelled), người tạo (responded). Không gửi cho chính người thao tác. Thêm vào `notification-catalog.ts`, nhãn trong
 trung tâm thông báo, deep link `/calendar?event=<id>`. Nhắc trước giờ họp do worker quét định kỳ.
+
+**Chuyến điều xe tới tài xế và người đặt xe** (`core.calendar-fleet.trip-notified`, loại thông báo "Điều xe", `CoreCalendarFleetTripPayload`):
+mỗi lần tạo (kể cả điều theo lô: một thông báo cho cả lượt), sửa và huỷ lịch điều xe, `CalendarFleetService` ghi một dòng outbox cho mỗi
+nhóm (vai, loại) cùng giao dịch. Vai `driver`: tài khoản gắn với tài xế (`calendar_drivers.user_id`; tài xế chỉ có tên thì bỏ qua êm);
+vai `requester`: `requesterUserId`. Loại: `assigned` (được điều), `changed` (đổi xe, tài xế, giờ đi/về, nơi đến, mục đích, dự án; nêu cái đã đổi),
+`released` (không còn phụ trách: đổi tài xế hoặc người đặt), `cancelled`. Sửa số người đi hoặc ghi chú không phát gì. Người thao tác không tự nhận;
+người vừa là tài xế vừa là người đặt chỉ nhận thông báo của tài xế. Deep link `fleetDispatchLink` (`/calendar?dispatch=<id>&at=<giờ đi>`).
+Logic chọn người nhận nằm ở `calendar-fleet-notices.ts` (hàm thuần, có test).
+
+## Hiển thị tab Điều xe và Phòng họp
+
+Cả hai mặc định lưới tháng như tab Lịch (chuyến/lượt đặt là thanh, nhiều ngày kéo dài, quá ba mục thì "+ N chuyến khác"); bấm ngày hoặc
+"+ N" mở danh sách của ngày (hộp thoại; trên điện thoại là ngăn kéo từ dưới lên). Điều xe còn có lưới tuần theo xe và danh sách chuyến theo
+tháng; lọc theo xe và tài xế, nút "Chuyến của tôi" cho tài xế có tài khoản. Lựa chọn nhớ trong `calendar-prefs.ts` (phiên bản 3: lựa chọn tuần lưu từ trước bị bỏ).
 
 ## API (`/api/platform/v1/calendar`, mọi route cần đăng nhập; ghi cần CSRF như chat)
 

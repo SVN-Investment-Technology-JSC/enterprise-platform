@@ -1,4 +1,5 @@
 import type { CalendarRoom, CalendarRoomBooking } from '@enterprise-platform/contracts-calendar';
+import type { DisplayItem } from './calendar-layout';
 import { addDays, addMinutesToHhmm, formatDateOf, hhmmOfIso, parseHhmm, pad2, startOfDay, toYmd } from './date-utils';
 
 /** Lưới phòng họp theo tuần và kiểm tra trùng giờ (hàm thuần). */
@@ -70,4 +71,43 @@ export function conflictSummary(conflicts: readonly { readonly title: string; re
     .slice(0, 3)
     .map((entry) => `"${entry.title}" ${hhmmOfIso(entry.startAt)} - ${hhmmOfIso(entry.endAt)} ngày ${formatDateOf(new Date(entry.startAt))}`)
     .join('; ');
+}
+
+/** Khoá của một lượt đặt (lịch lặp có nhiều lượt cùng mã lịch). */
+export const bookingKey = (booking: Pick<CalendarRoomBooking, 'eventId' | 'occurrenceStart' | 'roomId'>): string => `ROOM:${booking.eventId}:${booking.occurrenceStart ?? ''}:${booking.roomId}`;
+
+/** Mọi lượt đặt chạm vào ngày `day` (mọi phòng), sớm trước. */
+export function bookingsOnDay(bookings: readonly CalendarRoomBooking[], day: Date): CalendarRoomBooking[] {
+  const start = startOfDay(day).toISOString();
+  const end = addDays(startOfDay(day), 1).toISOString();
+  return bookings.filter((booking) => overlaps(start, end, booking.startAt, booking.endAt)).sort((a, b) => a.startAt.localeCompare(b.startAt) || a.roomId.localeCompare(b.roomId));
+}
+
+/**
+ * Lượt đặt phòng thành mục của lưới tháng (dùng chung lưới tháng của tab Lịch): tiêu đề là tên phòng kèm tên cuộc họp, màu theo phòng;
+ * lịch ẩn danh chỉ hiện "Bận" (máy chủ đã che tiêu đề).
+ */
+export function bookingDisplayItems(bookings: readonly CalendarRoomBooking[], rooms: readonly Pick<CalendarRoom, 'id' | 'name' | 'color'>[]): DisplayItem[] {
+  const byId = new Map(rooms.map((room) => [room.id, room]));
+  return bookings.map((booking) => {
+    const room = byId.get(booking.roomId);
+    return {
+      key: bookingKey(booking),
+      source: 'EVENT',
+      refId: booking.eventId,
+      occurrenceStart: booking.occurrenceStart,
+      title: `${room?.name ?? 'Phòng họp'} · ${booking.title}`,
+      startAt: booking.startAt,
+      endAt: booking.endAt,
+      allDay: false,
+      color: room?.color ?? '#64748b',
+      subjectUserId: null,
+      subjectName: booking.organizerName,
+      masked: booking.masked,
+      roomName: room?.name ?? null,
+      typeName: null,
+      link: null,
+      subjects: [],
+    };
+  });
 }

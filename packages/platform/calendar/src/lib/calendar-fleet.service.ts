@@ -20,7 +20,8 @@ import {
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { CalendarDatabases } from './calendar.service.js';
 import * as store from './calendar-fleet.store.js';
-import { writeFleetDispatchEvent } from './calendar-events.js';
+import { writeFleetDispatchEvent, writeFleetTripEvent } from './calendar-events.js';
+import { noticesForCancel, noticesForCreate, noticesForUpdate, tripPayloads, type TripNotice, type TripSnapshot } from './calendar-fleet-notices.js';
 import { bool, color, csv, fail, instant, integer, optionalInteger, range, text, uuid, uuidList } from './calendar-input.js';
 
 /** Số khoảng thời gian tối đa trong một lần điều xe. */
@@ -187,6 +188,7 @@ export class CalendarFleetService {
       const id = await store.insertDispatch(db, input, principal.userId);
       const created = (await store.getDispatch(db, id)) as CalendarDispatch;
       await this.announce(db, principal, [created]);
+      await this.tell(db, principal, [created], noticesForCreate(await this.snapshot(db, created)));
       return created;
     });
   }
@@ -212,6 +214,25 @@ export class CalendarFleetService {
       recipientPermissions: DISPATCH_RECIPIENT_PERMISSIONS,
       deepLink: fleetDispatchLink(first.id, first.startAt),
     });
+  }
+
+  /** Lịch điều xe kèm tài khoản của tài xế (tài xế chỉ có tên, không có tài khoản, thì không có người để báo). */
+  private async snapshot(db: store.FleetDb, dispatch: CalendarDispatch): Promise<TripSnapshot> {
+    const driver = dispatch.driverId ? await store.getDriver(db, dispatch.driverId) : null;
+    return { dispatch, driverUserId: driver?.userId ?? null };
+  }
+
+  /**
+   * Báo tài xế và người đặt xe về chuyến (được điều, đổi, thôi phụ trách, huỷ): một dòng outbox cho mỗi nhóm cùng loại, ghi trong
+   * CÙNG giao dịch với việc xếp lịch. `created` là các khoảng thời gian của lượt (một khoảng khi sửa hoặc huỷ). Người thao tác không
+   * được báo; không có người nhận thì không ghi gì.
+   */
+  private async tell(db: store.FleetDb, principal: TenantUserPrincipal, created: readonly CalendarDispatch[], notices: readonly TripNotice[]): Promise<void> {
+    const first = created[0];
+    if (!first || notices.length === 0) return;
+    const last = created[created.length - 1] as CalendarDispatch;
+    const payloads = tripPayloads(notices, { first, last, periodCount: created.length }, { userId: principal.userId, name: principal.displayName });
+    for (const payload of payloads) await writeFleetTripEvent(db, principal.tenantId, payload);
   }
 
   /** Điều xe cho nhiều khoảng thời gian (mỗi khoảng một lịch). Tất cả hoặc không: khoảng nào trùng giờ thì cả lượt bị từ chối. */
@@ -247,6 +268,9 @@ export class CalendarFleetService {
         created.push((await store.getDispatch(db, id)) as CalendarDispatch);
       }
       await this.announce(db, principal, created);
+      // Cả lượt chung một thông báo cho tài xế và người đặt (mọi khoảng thời gian cùng xe, tài xế, người đặt).
+      const first = created[0];
+      if (first) await this.tell(db, principal, created, noticesForCreate(await this.snapshot(db, first)));
       return { dispatches: created };
     });
   }
@@ -259,8 +283,11 @@ export class CalendarFleetService {
       const existing = await store.getDispatch(db, dispatchId);
       if (!existing || existing.status !== 'ACTIVE') notFound('Không tìm thấy lịch điều xe.');
       await this.check(db, input, dispatchId);
+      const before = await this.snapshot(db, existing);
       await store.updateDispatch(db, dispatchId, input);
-      return (await store.getDispatch(db, dispatchId)) as CalendarDispatch;
+      const after = (await store.getDispatch(db, dispatchId)) as CalendarDispatch;
+      await this.tell(db, principal, [after], noticesForUpdate(before, await this.snapshot(db, after)));
+      return after;
     });
   }
 
@@ -271,7 +298,9 @@ export class CalendarFleetService {
     await this.databases.transaction(principal.tenantId, async (db) => {
       const existing = await store.getDispatch(db, dispatchId);
       if (!existing || existing.status !== 'ACTIVE') notFound('Không tìm thấy lịch điều xe.');
+      const notices = noticesForCancel(await this.snapshot(db, existing));
       await store.cancelDispatch(db, dispatchId);
+      await this.tell(db, principal, [existing], notices);
     });
   }
 

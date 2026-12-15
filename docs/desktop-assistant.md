@@ -932,11 +932,11 @@ bản ghi theo `?`/`#` như khi bấm chuông trên web.
 | `crm.activity.due-soon/.overdue` | `/modules/crm#activities/<id>` | Trang CRM nhúng | `ActivityPanel` |
 | `social.mention/.reaction/.comment.created`, `social.post.published`, `social.wall.post.published`, `social.post.moderated` | `/modules/social/posts/<id>[/comments/<id>]` | Trang Mạng nội bộ nhúng, tự mở bài | `PostCard` |
 | `social.group.*`, `social.report.created`, `social.post.pending` | `/modules/social/groups/<id>…`, `/modules/social/pending[?tab=reports&report=<id>]` | Trang Mạng nội bộ nhúng, tự mở đúng thẻ và báo cáo | `GroupDetailView`, `PendingView` |
-| `core.calendar-event.*`, `core.calendar-fleet.dispatched` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
+| `core.calendar-event.*`, `core.calendar-fleet.dispatched`, `core.calendar-fleet.trip-notified` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
 | `platform.entitlement.changed` | `/applications` | Trang Ứng dụng nhúng | trang `/applications` |
 | (đường dẫn `/account/security`, hiện không loại nào phát) | `/login` | **Trình duyệt** | đăng nhập không làm trong khung (phiên của trợ lý do app tự xin, mục 5b) |
 
-Bài bị từ chối (`social.post.moderated`, từ chối) dẫn tới `/modules/social/pending?tab=rejected`; điều xe (`core.calendar-fleet.dispatched`) dẫn tới
+Bài bị từ chối (`social.post.moderated`, từ chối) dẫn tới `/modules/social/pending?tab=rejected`; điều xe (`core.calendar-fleet.dispatched`, `core.calendar-fleet.trip-notified`) dẫn tới
 `/calendar?dispatch=<id>&at=…` và trang Lịch tự mở lịch điều xe đó. Năm loại trước đây chỉ mở đúng trang (phiếu lương, tồn kho thấp, duyệt điều
 chỉnh công nợ, báo cáo vi phạm, điều xe) đã được sửa phía web (nhánh `fix/thong-bao-mo-dung-ban-ghi`); app không phải đổi.
 

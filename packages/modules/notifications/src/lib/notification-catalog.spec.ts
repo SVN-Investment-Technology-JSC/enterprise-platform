@@ -1438,6 +1438,59 @@ describe('lịch biểu (core.calendar-event.*)', () => {
     });
   });
 
+  it('chuyến điều xe: báo đúng người nhận (tài xế, người đặt), nêu xe, giờ, nơi đến, dự án và mở đúng chuyến', async () => {
+    const trip = (overrides: Record<string, unknown>) =>
+      registry.resolve(
+        {
+          ...event('core.calendar-fleet.trip-notified', {
+            eventId,
+            kind: 'assigned',
+            audience: 'driver',
+            recipientUserIds: ['user-d', 'user-a'],
+            vehicleName: 'Toyota Innova',
+            plateNo: '51A-123.45',
+            driverName: 'Nguyễn Văn Tài',
+            startAt: '2026-12-01T01:00:00.000Z',
+            endAt: '2026-12-01T10:00:00.000Z',
+            periodCount: 1,
+            destination: 'Nhà máy Tây Ninh',
+            purpose: null,
+            projects: ['DA01', 'DA02'],
+            changes: [],
+            actorUserId: 'user-a',
+            actorName: 'Nguyễn Văn An',
+            deepLink: `/calendar?dispatch=${eventId}&at=2026-12-01T01%3A00%3A00.000Z`,
+            ...overrides,
+          }),
+          occurredAt: '2026-10-05T08:00:00.000Z',
+        },
+        directory(),
+      );
+    const assigned = await trip({});
+    // Người điều (actor) không nhận dù có trong danh sách.
+    expect(assigned?.recipients).toEqual(['user-d']);
+    expect(assigned?.policy).toMatchObject({ module: 'calendar', category: 'calendar-fleet', priority: 'actionable' });
+    expect(assigned?.template).toMatchObject({
+      title: 'Bạn được điều xe',
+      body: '51A-123.45 (Toyota Innova) · 01/12/2026 08:00 - 17:00 · Đến Nhà máy Tây Ninh · Dự án DA01, DA02 · Người điều: Nguyễn Văn An',
+      deepLink: `/calendar?dispatch=${eventId}&at=2026-12-01T01%3A00%3A00.000Z`,
+      sourceType: 'calendar_fleet_trip',
+    });
+    const changed = await trip({ kind: 'changed', changes: ['giờ đi', 'nơi đến'] });
+    expect(changed?.template.title).toBe('Chuyến xe của bạn đã thay đổi');
+    expect(changed?.template.body).toMatch(/ — đã đổi giờ đi, nơi đến$/);
+    const released = await trip({ kind: 'released', driverName: 'Trần Tài Hai' });
+    expect(released?.template.title).toBe('Bạn không còn phụ trách chuyến xe');
+    expect(released?.template.body).toContain('Tài xế Trần Tài Hai');
+    const cancelled = await trip({ kind: 'cancelled', audience: 'requester' });
+    expect(cancelled?.template.title).toBe('Chuyến xe đã bị huỷ');
+    const requester = await trip({ audience: 'requester' });
+    expect(requester?.template.title).toBe('Xe đã được điều cho chuyến của bạn');
+    expect(requester?.template.body).toContain('Tài xế Nguyễn Văn Tài');
+    expect(new Set([assigned?.template.sourceId, (await trip({ kind: 'changed' }))?.template.sourceId]).size).toBe(2);
+    expect(changed?.aggregationKey).toBe(`calendar:fleet-trip:${eventId}:driver`);
+  });
+
   it('sửa: gộp các lần sửa liên tiếp của một lịch trong 10 phút, nêu summary', async () => {
     const resolved = await resolve('core.calendar-event.updated', { summary: 'Đổi sang 10:00' });
     expect(resolved?.template.title).toBe('Lịch đã được cập nhật');

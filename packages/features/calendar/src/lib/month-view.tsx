@@ -21,6 +21,9 @@ export function MonthView({
   showSubject,
   narrow,
   canCreate,
+  clickOpensDay = false,
+  moreLabel = 'lịch',
+  createLabel = 'Tạo sự kiện',
   onOpenItem,
   onCreateOnDay,
   onOpenDay,
@@ -31,6 +34,12 @@ export function MonthView({
   readonly showSubject: boolean;
   readonly narrow: boolean;
   readonly canCreate: boolean;
+  /** Bấm ô ngày trống mở danh sách của ngày (thay vì tạo lịch); tạo lịch vẫn có ở menu chuột phải. */
+  readonly clickOpensDay?: boolean;
+  /** Chữ trong "+ N ... khác" (lịch, chuyến). */
+  readonly moreLabel?: string;
+  /** Chữ của mục tạo mới trong menu chuột phải (Tạo sự kiện, Điều xe). */
+  readonly createLabel?: string;
   readonly onOpenItem: (item: DisplayItem) => void;
   readonly onCreateOnDay: (day: Date) => void;
   readonly onOpenDay: (day: Date) => void;
@@ -43,8 +52,8 @@ export function MonthView({
         id: 'calendar-day',
         title: `Ngày ${label}`,
         items: [
-          canCreate ? { id: 'create-on-day', label: `Tạo sự kiện ngày ${label}`, onSelect: () => onCreateOnDay(day) } : null,
-          { id: 'open-day', label: `Xem lịch ngày ${label}`, onSelect: () => onOpenDay(day) },
+          canCreate ? { id: 'create-on-day', label: `${createLabel} ngày ${label}`, onSelect: () => onCreateOnDay(day) } : null,
+          { id: 'open-day', label: `Xem ${moreLabel} ngày ${label}`, onSelect: () => onOpenDay(day) },
         ],
       };
     });
@@ -72,7 +81,7 @@ export function MonthView({
                   <div
                     key={toYmd(day)}
                     className={`${styles.dayBg} ${day.getMonth() !== anchor.getMonth() ? styles.otherMonth : ''} ${day.getDay() === 0 || day.getDay() === 6 ? styles.weekendBg : ''}`}
-                    onClick={() => (narrow || !canCreate ? onOpenDay(day) : onCreateOnDay(day))}
+                    onClick={() => (narrow || clickOpensDay || !canCreate ? onOpenDay(day) : onCreateOnDay(day))}
                     onContextMenu={dayMenu(day)}
                   />
                 ))}
@@ -113,7 +122,7 @@ export function MonthView({
                   count > 0 ? (
                     <div key={`more-${col}`} className={styles.moreCell} style={{ gridColumn: col + 1, gridRow: moreRow }}>
                       <button type="button" className={styles.moreBtn} onClick={() => onOpenDay(week[col])}>
-                        + {count} lịch khác
+                        + {count} {moreLabel} khác
                       </button>
                     </div>
                   ) : null,

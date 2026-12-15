@@ -22,6 +22,8 @@ import { pendingEligible, PENDING_SIDE_MIN_WIDTH } from './pending-model';
 import { MonthView } from './month-view';
 import { DispatchDialog, type DispatchDefaults } from './dispatch-dialog';
 import { FleetView } from './fleet-view';
+import { FleetDayDialog } from './fleet-trips';
+import { RoomDayDialog } from './room-day-dialog';
 import { RoomsView } from './rooms-view';
 import { firstFreeSlot } from './room-model';
 import { SettingsDialog } from './settings-dialog';
@@ -69,7 +71,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
-  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month', showPending: true }));
+  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], driverIds: [], fleetView: 'month', roomsView: 'month', showPending: true }));
   const [prefsReady, setPrefsReady] = useState(false);
   const [today] = useState(() => startOfDay(new Date()));
   const [anchor, setAnchor] = useState<Date>(today);
@@ -77,6 +79,8 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [detailReload, setDetailReload] = useState(0);
   const [form, setForm] = useState<FormTarget | null>(null);
   const [dayList, setDayList] = useState<Date | null>(null);
+  const [fleetDay, setFleetDay] = useState<Date | null>(null);
+  const [roomsDay, setRoomsDay] = useState<Date | null>(null);
   const [dispatchForm, setDispatchForm] = useState<{ readonly dispatch: CalendarDispatch | null; readonly defaults: DispatchDefaults } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -179,9 +183,10 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
 
   const weekRange = useMemo(() => viewRange('week', anchor), [anchor]);
   const roomsOn = Boolean(scope && settings && prefsReady && prefs.tab === 'rooms');
-  const bookings = useRoomBookings(api, roomsOn, weekRange.from, weekRange.to, prefs.roomIds);
+  const roomsRange = prefs.roomsView === 'week' ? weekRange : viewRange('month', anchor);
+  const bookings = useRoomBookings(api, roomsOn, roomsRange.from, roomsRange.to, prefs.roomIds);
   const fleetOn = Boolean(scope && settings && prefsReady && prefs.tab === 'fleet');
-  const fleetRange = prefs.fleetView === 'month' ? viewRange('month', anchor) : weekRange;
+  const fleetRange = prefs.fleetView === 'week' ? weekRange : viewRange('month', anchor);
   const dispatches = useDispatches(api, fleetOn, fleetRange.from, fleetRange.to, prefs.vehicleIds);
   // Danh mục xe và tài xế nhỏ nên luôn nạp: bấm một lịch điều xe trên tab Lịch mở ngay hộp thoại của nó.
   const fleetCatalog = useFleet(api, Boolean(scope && settings && prefsReady));
@@ -189,8 +194,10 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const patchPrefs = (patch: Partial<CalendarPrefs>) => setPrefs((current) => ({ ...current, ...patch }));
 
   const step = (direction: -1 | 1) => {
-    if (prefs.tab === 'fleet' && prefs.fleetView === 'month') setAnchor(addMonths(anchor, direction));
-    else if (prefs.tab === 'rooms' || prefs.tab === 'fleet' || view === 'week') setAnchor(addDays(anchor, 7 * direction));
+    // Điều xe và Phòng họp mặc định xem theo tháng: mũi tên nhảy theo tháng; chỉ khi người dùng chọn lưới tuần mới nhảy theo tuần.
+    if (prefs.tab === 'fleet') setAnchor(prefs.fleetView === 'week' ? addDays(anchor, 7 * direction) : addMonths(anchor, direction));
+    else if (prefs.tab === 'rooms') setAnchor(prefs.roomsView === 'week' ? addDays(anchor, 7 * direction) : addMonths(anchor, direction));
+    else if (view === 'week') setAnchor(addDays(anchor, 7 * direction));
     else if (view === 'day') setAnchor(addDays(anchor, direction));
     else setAnchor(addMonths(anchor, direction));
   };
@@ -382,20 +389,21 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
             {fleetCatalog.error ? <Notice kind="error">{fleetCatalog.error}</Notice> : null}
             <FleetView
               vehicles={fleetCatalog.fleet.vehicles}
+              drivers={fleetCatalog.fleet.drivers}
               dispatches={dispatches.data}
               anchor={anchor}
               today={today}
               vehicleIds={prefs.vehicleIds}
+              driverIds={prefs.driverIds}
+              myDriverId={fleetCatalog.fleet.drivers.find((driver) => driver.active && driver.userId !== null && driver.userId === selfId)?.id ?? null}
               mode={prefs.fleetView}
               narrow={narrow}
               canDispatch={canDispatch}
               loading={dispatches.loading}
               onModeChange={(next) => patchPrefs({ fleetView: next })}
-              onJumpToWeek={(day) => {
-                setAnchor(day);
-                patchPrefs({ fleetView: 'week' });
-              }}
+              onOpenDay={setFleetDay}
               onVehicleIdsChange={(next) => patchPrefs({ vehicleIds: next })}
+              onDriverIdsChange={(next) => patchPrefs({ driverIds: next })}
               onToday={() => setAnchor(today)}
               onStep={step}
               onCreate={() => openDispatch(null)}
@@ -412,8 +420,13 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
               anchor={anchor}
               today={today}
               roomIds={prefs.roomIds}
+              mode={prefs.roomsView}
+              narrow={narrow}
               canBook={scope.canBookRooms}
               loading={bookings.loading}
+              onModeChange={(next) => patchPrefs({ roomsView: next })}
+              onOpenDay={setRoomsDay}
+              onCreateOnDay={(day) => openCreate({ startDate: toYmd(day) })}
               onRoomIdsChange={(next) => patchPrefs({ roomIds: next })}
               onToday={() => setAnchor(today)}
               onStep={step}
@@ -440,6 +453,41 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
           }}
           onCreate={() => openCreate({ startDate: toYmd(dayList) })}
           onClose={() => setDayList(null)}
+        />
+      ) : null}
+      {fleetDay ? (
+        <FleetDayDialog
+          day={fleetDay}
+          dispatches={dispatches.data}
+          vehicles={fleetCatalog.fleet.vehicles}
+          now={new Date()}
+          canDispatch={canDispatch}
+          onOpen={(item) => {
+            setFleetDay(null);
+            openDispatch(item);
+          }}
+          onCreate={(day) => {
+            setFleetDay(null);
+            openDispatch(null, { startDate: toYmd(day) });
+          }}
+          onClose={() => setFleetDay(null)}
+        />
+      ) : null}
+      {roomsDay ? (
+        <RoomDayDialog
+          day={roomsDay}
+          bookings={bookings.data}
+          rooms={settings.rooms}
+          canBook={scope.canBookRooms}
+          onOpen={(booking) => {
+            setRoomsDay(null);
+            setDetail({ eventId: booking.eventId, occurrenceStart: booking.occurrenceStart });
+          }}
+          onCreate={(day) => {
+            setRoomsDay(null);
+            openCreate({ startDate: toYmd(day) });
+          }}
+          onClose={() => setRoomsDay(null)}
         />
       ) : null}
       {detail ? (

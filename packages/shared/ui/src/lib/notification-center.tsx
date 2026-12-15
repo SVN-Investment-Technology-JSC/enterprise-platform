@@ -1309,6 +1309,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   approval: 'Phê duyệt',
   assignment: 'Giao việc',
   calendar: 'Lịch',
+  'calendar-fleet': 'Điều xe',
   'calendar-reminder': 'Nhắc lịch',
   'chat-reminder': 'Nhắc hẹn trong chat',
   comment: 'Trao đổi',

@@ -464,6 +464,41 @@ export interface CoreCalendarFleetDispatchPayload {
   readonly deepLink: string;
 }
 
+/**
+ * Thông báo một chuyến điều xe tới người liên quan (tài xế, người đặt xe). Người nhận là tài khoản cụ thể
+ * (`recipientUserIds`, đã loại người thao tác): tài xế qua `calendar_drivers.user_id`, người đặt qua `requesterUserId`.
+ */
+export const CORE_CALENDAR_FLEET_TRIP_EVENT = 'core.calendar-fleet.trip-notified';
+
+/** `assigned`: được điều vào chuyến; `changed`: chuyến đổi giờ, nơi đến, xe hoặc dự án; `released`: không còn phụ trách chuyến; `cancelled`: chuyến bị huỷ. */
+export type CalendarFleetTripKind = 'assigned' | 'changed' | 'released' | 'cancelled';
+export type CalendarFleetTripAudience = 'driver' | 'requester';
+
+export interface CoreCalendarFleetTripPayload {
+  /** Mã lịch điều xe (với lượt nhiều khoảng thời gian là mã của khoảng đầu tiên). */
+  readonly eventId: string;
+  readonly kind: CalendarFleetTripKind;
+  readonly audience: CalendarFleetTripAudience;
+  readonly recipientUserIds: readonly string[];
+  readonly vehicleName: string;
+  readonly plateNo: string;
+  readonly driverName: string | null;
+  readonly startAt: string;
+  readonly endAt: string;
+  /** Số khoảng thời gian trong lượt điều xe (nhiều hơn một chỉ khi điều xe theo lô). */
+  readonly periodCount: number;
+  readonly destination: string | null;
+  readonly purpose: string | null;
+  /** Mã (hoặc tên) các dự án của chuyến. */
+  readonly projects: readonly string[];
+  /** Với `changed`: những gì đã đổi, ví dụ ["giờ đi", "nơi đến"]. */
+  readonly changes: readonly string[];
+  readonly actorUserId: string;
+  readonly actorName: string;
+  /** `fleetDispatchLink(eventId, startAt)`. */
+  readonly deepLink: string;
+}
+
 export interface CoreCalendarEventPayload {
   readonly eventId: string;
   readonly title: string;

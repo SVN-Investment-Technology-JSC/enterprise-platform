@@ -45,6 +45,12 @@
   background: var(--ept-info-600, #1d4ed8);
 }
 
+.btnGhost.btnToggleOn {
+  border-color: var(--ept-info-500, #2563eb);
+  background: color-mix(in srgb, var(--ept-info-500, #2563eb) 10%, transparent);
+  color: var(--ept-info-700, #1d4ed8);
+}
+
 .btnPrimary:disabled {
   background: var(--ept-info-300, #93c5fd);
   cursor: not-allowed;
@@ -695,5 +701,16 @@
 
   .confirmLayer {
     border-radius: 0;
+  }
+
+  /* Ngăn kéo từ dưới lên: chỉ cao vừa nội dung, tối đa 85% màn hình. */
+  .overlaySheet {
+    align-items: flex-end;
+  }
+
+  .dialogSheet {
+    height: auto;
+    max-height: 85dvh;
+    border-radius: 16px 16px 0 0;
   }
 }

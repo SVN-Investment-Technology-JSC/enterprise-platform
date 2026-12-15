@@ -232,6 +232,48 @@ function calendarCancelsWholeEvent(payload: Payload): boolean {
   return !new URLSearchParams(query).has('at');
 }
 
+/** Tiêu đề thông báo chuyến điều xe theo vai (tài xế, người đặt xe) và loại (được điều, đổi, thôi phụ trách, huỷ). */
+function fleetTripTitle(payload: Payload): string {
+  const requester = payload.audience === 'requester';
+  switch (payload.kind) {
+    case 'changed':
+      return 'Chuyến xe của bạn đã thay đổi';
+    case 'released':
+      return requester ? 'Chuyến xe không còn đứng tên bạn' : 'Bạn không còn phụ trách chuyến xe';
+    case 'cancelled':
+      return 'Chuyến xe đã bị huỷ';
+    default:
+      return requester ? 'Xe đã được điều cho chuyến của bạn' : 'Bạn được điều xe';
+  }
+}
+
+/** Dòng chi tiết chuyến điều xe: "51A-123.45 (Xe) · 08:00 - 17:00 01/12/2026 · Nơi đến · Dự án · Tài xế · (đổi: ...)". */
+function fleetTripBody(payload: Payload): string {
+  const start = formatDue(payload.startAt);
+  const end = formatDue(payload.endAt);
+  // Cùng ngày: "01/12/2026 08:00 - 17:00"; khác ngày: ghi đủ hai đầu.
+  const when = start && end ? (start.slice(0, 10) === end.slice(0, 10) ? `${start} - ${end.slice(11)}` : `${start} - ${end}`) : (start ?? '');
+  const vehicle = `${text(payload, 'plateNo', '')} ${text(payload, 'vehicleName', '') ? `(${text(payload, 'vehicleName', '')})` : ''}`.trim();
+  const where = text(payload, 'destination', '');
+  const purpose = text(payload, 'purpose', '');
+  const projects = Array.isArray(payload.projects) ? payload.projects.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const driver = text(payload, 'driverName', '');
+  const changes = Array.isArray(payload.changes) ? payload.changes.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const periods = Number(payload.periodCount) > 1 ? `${Number(payload.periodCount)} khoảng thời gian` : '';
+  const head = [
+    vehicle,
+    when,
+    where ? `Đến ${where}` : purpose,
+    projects.length > 0 ? `Dự án ${projects.join(', ')}` : '',
+    payload.audience === 'requester' || payload.kind === 'released' ? (driver ? `Tài xế ${driver}` : '') : '',
+    periods,
+    `Người điều: ${text(payload, 'actorName', 'đồng nghiệp')}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return payload.kind === 'changed' && changes.length > 0 ? `${head} — đã đổi ${changes.join(', ')}` : head;
+}
+
 function calendarPolicy(input: {
   readonly eventType: string;
   readonly category: string;
@@ -2142,6 +2184,25 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         data: { eventId: id(payload, 'eventId') },
       };
     },
+  }),
+  // Chuyến điều xe tới tài xế (qua tài khoản gắn với tài xế) và người đặt xe: được điều, đổi, thôi phụ trách, huỷ. Người nhận
+  // do bên phát tính sẵn trong `recipientUserIds`; mỗi lần là một thông báo riêng, sửa liên tiếp trong 10 phút gộp thành một.
+  directPolicy({
+    eventType: 'core.calendar-fleet.trip-notified',
+    module: 'calendar',
+    category: 'calendar-fleet',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: fleetTripTitle(payload),
+      body: fleetTripBody(payload),
+      deepLink: text(payload, 'deepLink', '/calendar'),
+      sourceType: 'calendar_fleet_trip',
+      sourceId: `${id(payload, 'eventId')}:${text(payload, 'audience', 'driver')}:${text(payload, 'kind', 'assigned')}:${calendarStamp(event.occurredAt)}`,
+      data: { eventId: id(payload, 'eventId') },
+    }),
+    aggregation: { windowMinutes: 10, key: ({ payload }) => `calendar:fleet-trip:${id(payload, 'eventId')}:${text(payload, 'audience', 'driver')}` },
   }),
   calendarPolicy({
     eventType: 'core.calendar-event.invited',
