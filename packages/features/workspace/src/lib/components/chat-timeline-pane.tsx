@@ -65,6 +65,7 @@ import { Tooltip } from './tooltip';
 import { MentionOption } from './mention-option';
 import { useDirectory } from './use-directory';
 import { useFillViewportHeight } from './use-fill-viewport';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 /** Cách đáy tối đa chừng này (px) vẫn coi là "đang đọc tin mới nhất" và tự kéo xuống khi có tin mới. */
 const STICK_TO_BOTTOM_PX = 80;
@@ -851,6 +852,7 @@ export function MessageBox({
   const [attachOpen, setAttachOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const attachBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(attachBox, attachOpen);
   const attached = attachmentIds.map((id) => ({ id, name: attach?.documents.find((document) => document.id === id)?.name }));
   const addAttachments = (ids: readonly string[]) =>
     setAttachmentIds((current) => [...new Set([...current, ...ids])].slice(0, MAX_CHAT_ATTACHMENTS));

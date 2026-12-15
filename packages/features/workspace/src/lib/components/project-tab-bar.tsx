@@ -3,6 +3,7 @@
 import { ChevronDown, Settings2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import tabStyles from './project-tabs.module.scss';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 export interface ProjectTabBarItem {
   readonly id: string;
@@ -28,6 +29,7 @@ export interface ProjectTabBarProps {
 export function ProjectTabBar({ tabs, more, activeId, onSelect, onCustomize }: ProjectTabBarProps) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useKeepInViewport(box, open);
   const activeTab = useRef<HTMLButtonElement>(null);
 
   // Tab đang xem luôn nằm trong khung nhìn khi thanh phải cuộn.
