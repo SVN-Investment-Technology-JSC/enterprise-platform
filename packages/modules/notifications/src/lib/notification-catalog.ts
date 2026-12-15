@@ -2209,7 +2209,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
   // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
   // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi
   // (lịch lặp nhắc từng buổi một, cùng buổi nhắc lại thì trùng khoá).
-  // Lịch điều xe mới: người nhận là người giữ quyền điều xe (kèm quản trị tenant), giải ở bộ thông báo từ `recipientPermissions`;
+  // Lịch điều xe mới: người nhận là người điều chỉnh đã chọn trong cấu hình Lịch biểu (`recipientUserIds`); chưa chọn ai thì báo quản trị tenant (`recipientPermissions` = tenant.manage);
   // người vừa xếp lịch không nhận. Mỗi lượt điều xe một thông báo riêng (sourceId theo mã lịch đầu tiên của lượt).
   directPolicy({
     eventType: 'core.calendar-fleet.dispatched',
@@ -2251,8 +2251,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     }),
     aggregation: { windowMinutes: 10, key: ({ payload }) => `calendar:fleet-trip:${id(payload, 'eventId')}:${text(payload, 'audience', 'driver')}` },
   }),
-  // Đăng ký xe (luồng đăng ký, duyệt của Điều xe): đăng ký mới tới người duyệt (người giữ quyền duyệt hoặc rộng hơn, cộng người được chỉ định
-  // trong cấu hình) và người được báo; duyệt, từ chối, trả lại tới người đăng ký; duyệt còn báo thêm lãnh đạo. Người thao tác không nhận.
+  // Đăng ký xe (luồng đăng ký, duyệt của Điều xe): đăng ký mới tới người duyệt (người được chọn trong cấu hình; chưa chọn ai thì quản trị tenant)
+  // và người được báo; duyệt, từ chối, trả lại tới người đăng ký; duyệt còn báo thêm lãnh đạo. Người thao tác không nhận.
   directPolicy({
     eventType: 'core.calendar-fleet.request-notified',
     module: 'calendar',

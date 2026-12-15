@@ -147,14 +147,14 @@ export interface CalendarScope {
   readonly canBookRooms: boolean;
   /**
    * Điều chỉnh lịch điều xe và điều xe trực tiếp được: người có tên trong "Người điều chỉnh lịch điều xe" (cài đặt luồng xe của Lịch biểu) hoặc quản trị tenant;
-   * chưa chọn ai thì dự phòng là người giữ khoá cũ `core.calendar.fleet.dispatch` hoặc `core.calendar.settings`. Bản cũ không có trường này.
+   * chưa chọn ai thì chỉ quản trị tenant. Quyền cũ `core.calendar.fleet.dispatch` và `core.calendar.settings` không còn tác dụng ở đây. Bản cũ không có trường này.
    */
   readonly canDispatch?: boolean;
   /** Đăng ký xe được (`core.calendar.fleet.request`, đã gồm trong cấu hình Lịch biểu). Bản cũ không có trường này: coi như không. */
   readonly canRequestFleet?: boolean;
   /**
-   * Duyệt đăng ký xe được: người có tên trong "Người duyệt đăng ký xe" (cài đặt luồng xe của Lịch biểu) hoặc quản trị tenant; chưa chọn ai thì dự phòng là người giữ
-   * `core.calendar.fleet.dispatch` hoặc `core.calendar.settings`. Không phải quyền chung nên không nằm ở ma trận phân quyền.
+   * Duyệt đăng ký xe được: người có tên trong "Người duyệt đăng ký xe" (cài đặt luồng xe của Lịch biểu) hoặc quản trị tenant; chưa chọn ai thì chỉ quản trị tenant.
+   * Không phải quyền chung nên không nằm ở ma trận phân quyền.
    */
   readonly canApproveFleet?: boolean;
   /** Luồng đăng ký xe đang bật (và cơ sở dữ liệu đã có bảng đăng ký). Tắt thì Lịch biểu chỉ điều xe trực tiếp như trước. */
@@ -603,9 +603,9 @@ export function calendarEventLink(eventId: string, occurrenceStart?: string | nu
  * - view_team: xem lịch cấp dưới (chuỗi báo cáo) và thành viên các đơn vị mình làm trưởng.
  * - view_all: xem lịch của mọi người. Bao hàm view_team và read.
  * - event.manage: sửa, xoá lịch do người khác tạo (không xem được lịch riêng tư của người khác).
- * - settings: cấu hình Lịch biểu (`CalendarScope.canManage`); đã gồm `fleet.dispatch` và `fleet.manage`.
+ * - settings: cấu hình Lịch biểu (`CalendarScope.canManage`); đã gồm `fleet.manage`, KHÔNG tự duyệt hay điều chỉnh xe.
  * - fleet.manage: khai báo xe và tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác).
- * - fleet.dispatch (khoá cũ): chỉ còn là dự phòng điều chỉnh lịch điều xe khi Lịch biểu chưa chọn "Người điều chỉnh lịch điều xe". Ai có `read` cũng xem được lịch điều xe.
+ * - fleet.dispatch (khoá cũ, đã ngưng): không còn tác dụng điều xe, ẩn khỏi màn Phân quyền; giữ khoá để vai trò đang có không vỡ. Ai có `read` cũng xem được lịch điều xe.
  * NGƯỜI DUYỆT đăng ký xe và NGƯỜI ĐIỀU CHỈNH lịch đã duyệt là cấu hình riêng của Lịch biểu (`CalendarFleetRequestSettings`), không phải quyền chung.
  * - fleet.request: đăng ký xe (tạo, sửa, huỷ đăng ký của chính mình, xem trạng thái đăng ký của mình).
  * Bao hàm: view_all ⊃ view_team ⊃ read; create, room.book, event.manage ⊃ read;
@@ -628,7 +628,7 @@ export const CALENDAR_PERMISSION_ACTIONS = [
 
 /**
  * Điều xe: chức năng độc lập của Lịch biểu (không gắn với đơn công tác hay công việc). Xe và tài xế khai báo trong cấu hình
- * Lịch biểu; người có quyền `core.calendar.fleet.dispatch` xếp xe (kèm tài xế, nếu có) theo khoảng giờ. Một xe hoặc một tài xế
+ * Lịch biểu; người điều chỉnh trong cấu hình Lịch biểu (hoặc quản trị tenant) xếp xe (kèm tài xế, nếu có) theo khoảng giờ. Một xe hoặc một tài xế
  * không được xếp trùng giờ (HTTP 409, mã `FLEET_CONFLICT`).
  */
 export interface CalendarVehicle {
@@ -959,14 +959,14 @@ export interface DecideCalendarFleetRequest {
  * migration core 0053): Lịch biểu vẫn dùng như cũ. Hai danh sách người là cấu hình RIÊNG của Lịch biểu, KHÔNG phải quyền trong phân quyền chung:
  * - `approvers`: ai duyệt, từ chối, trả lại, xem mọi đăng ký xe;
  * - `adjusters`: ai điều chỉnh, huỷ, khôi phục chuyến đã duyệt và điều xe trực tiếp.
- * Quản trị tenant luôn làm được cả hai. Danh sách rỗng thì dự phòng theo quyền cũ (người giữ `core.calendar.fleet.dispatch` hoặc `core.calendar.settings`).
+ * Quản trị tenant luôn làm được cả hai; danh sách rỗng thì chỉ quản trị tenant (không còn dự phòng theo quyền cũ).
  */
 export interface CalendarFleetRequestSettings {
   readonly available: boolean;
   /** Bật luồng đăng ký xe. Tắt: không nhận đăng ký mới (đăng ký đang chờ vẫn duyệt được); điều xe trực tiếp không đổi. */
   readonly enabled: boolean;
   readonly approvers: readonly CalendarFleetPerson[];
-  /** Cơ sở dữ liệu đã có cột người điều chỉnh (migration core 0055). Chưa có thì không lưu được danh sách này, người điều chỉnh dự phòng theo quyền cũ. */
+  /** Cơ sở dữ liệu đã có cột người điều chỉnh (migration core 0055). Chưa có thì không lưu được danh sách này, chỉ quản trị tenant điều chỉnh được. */
   readonly adjustersAvailable: boolean;
   readonly adjusters: readonly CalendarFleetPerson[];
   /** Người nhận thông báo mỗi khi có đăng ký xe mới (chỉ để biết, ví dụ lãnh đạo). */

@@ -26,22 +26,22 @@ export interface FleetAccess {
 /**
  * Quyền duyệt và điều chỉnh của Điều xe, theo CẤU HÌNH của Lịch biểu (không theo vai trò hay quyền chung):
  * - quản trị tenant luôn có cả hai;
- * - danh sách đã có ít nhất một người thì CHỈ người trong danh sách (không phải ai quản lý cũng duyệt được);
- * - danh sách còn rỗng (công ty chưa cấu hình) thì dự phòng như trước: người giữ khoá `core.calendar.fleet.dispatch` hoặc `core.calendar.settings`,
- *   để không khoá chức năng của công ty đang dùng.
- * `config` null là chưa có bảng cấu hình (chưa chạy migration core 0053): dự phòng hoàn toàn.
+ * - người khác CHỈ có khi tên nằm trong danh sách tương ứng (người duyệt, người điều chỉnh);
+ * - danh sách còn rỗng thì chỉ quản trị tenant làm được. Không còn dự phòng theo quyền cũ (`core.calendar.fleet.dispatch`,
+ *   `core.calendar.settings` đều không tự duyệt hay điều chỉnh).
+ * `config` null (chưa có bảng cấu hình, chưa chạy migration core 0053) cũng chỉ còn quản trị tenant.
  */
 export function fleetAccess(principal: TenantUserPrincipal, config: FleetAccessConfig | null): FleetAccess {
   if (isFleetAdmin(principal)) return { approve: true, adjust: true };
   const self = principal.userId.toLowerCase();
-  const legacy = held(principal, 'core.calendar.fleet.dispatch') || held(principal, 'core.calendar.settings');
-  const approvers = config?.approverUserIds ?? [];
-  const adjusters = config?.adjusterUserIds ?? [];
   return {
-    approve: approvers.length > 0 ? approvers.includes(self) : legacy,
-    adjust: adjusters.length > 0 ? adjusters.includes(self) : legacy,
+    approve: (config?.approverUserIds ?? []).includes(self),
+    adjust: (config?.adjusterUserIds ?? []).includes(self),
   };
 }
 
-/** Quyền dự phòng nhận thông báo khi chưa chọn người duyệt (hoặc người điều chỉnh): như hành vi cũ. */
-export const LEGACY_FLEET_NOTICE_PERMISSIONS: readonly string[] = ['core.calendar.fleet.dispatch', 'core.calendar.settings'];
+/**
+ * Người nhận thông báo (theo quyền) khi Lịch biểu chưa chọn người duyệt hoặc người điều chỉnh: chỉ quản trị tenant.
+ * Bộ thông báo luôn tính vai trò quản trị tenant vào người giữ quyền, nên khoá này chỉ trúng họ.
+ */
+export const FLEET_ADMIN_NOTICE_PERMISSIONS: readonly string[] = ['tenant.manage'];

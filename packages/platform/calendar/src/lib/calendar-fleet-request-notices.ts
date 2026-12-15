@@ -1,4 +1,4 @@
-import { LEGACY_FLEET_NOTICE_PERMISSIONS } from './calendar-fleet-access.js';
+import { FLEET_ADMIN_NOTICE_PERMISSIONS } from './calendar-fleet-access.js';
 import {
   fleetRequestLink,
   type CalendarFleetRequest,
@@ -21,10 +21,10 @@ export interface RequestDecisionDetail {
 }
 
 /**
- * Dự phòng khi Lịch biểu chưa chọn người duyệt nào: báo người giữ khoá cũ `dispatch` hoặc `settings` (như hành vi cũ). Đã chọn người duyệt thì chỉ báo họ,
- * không còn báo theo vai trò hay quyền.
+ * Khi Lịch biểu chưa chọn người duyệt nào: chỉ báo quản trị tenant (người duy nhất duyệt được lúc đó). Đã chọn người duyệt thì chỉ báo họ,
+ * không báo theo vai trò hay quyền.
  */
-export const REQUEST_APPROVER_PERMISSIONS: readonly string[] = LEGACY_FLEET_NOTICE_PERMISSIONS;
+export const REQUEST_APPROVER_PERMISSIONS: readonly string[] = FLEET_ADMIN_NOTICE_PERMISSIONS;
 
 const dedupe = (ids: readonly string[]): string[] => {
   const seen = new Set<string>();
@@ -47,7 +47,7 @@ function informedOnRequest(request: CalendarFleetRequest, audiences: RequestAudi
 
 /**
  * Các thông báo cần phát cho một bước của đăng ký xe. Chỉ trả nhóm có người nhận; người thao tác bị loại ở bộ thông báo (`actorUserId`).
- * - submitted: người duyệt trong cấu hình (chưa chọn ai thì dự phòng theo quyền cũ), và người được báo (`informed`: người nhận mọi đăng ký, người đăng ký chọn thêm);
+ * - submitted: người duyệt trong cấu hình (chưa chọn ai thì báo quản trị tenant), và người được báo (`informed`: người nhận mọi đăng ký, người đăng ký chọn thêm);
  * - approved: người đăng ký, và người được báo thêm cho chuyến này (không gồm người nhận mọi đăng ký mới);
  * - rejected, returned: người đăng ký;
  * - withdrawn: người duyệt trong cấu hình.

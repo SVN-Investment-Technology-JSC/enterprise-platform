@@ -1401,10 +1401,10 @@ describe('lịch biểu (core.calendar-event.*)', () => {
     expect(untitled?.template.body).toBe('Nguyễn Văn An mời bạn tham dự "Họp giao ban" · 01/12/2026 09:30');
   });
 
-  it('điều xe mới: báo người giữ quyền điều xe (và cấu hình), trừ người vừa xếp lịch', async () => {
+  it('điều xe mới: báo người điều chỉnh đã chọn, chưa chọn thì báo quản trị tenant (giải theo tenant.manage), trừ người vừa xếp lịch', async () => {
+    // Bộ thông báo tính quản trị tenant vào người giữ mọi quyền; ở đây giả lập: user-a (người xếp), user-d, user-e là quản trị.
     const holders: Record<string, string[]> = {
-      'core.calendar.fleet.dispatch': ['user-a', 'user-d'],
-      'core.calendar.settings': ['user-d', 'user-e'],
+      'tenant.manage': ['user-a', 'user-d', 'user-e'],
     };
     const resolved = await registry.resolve(
       {
@@ -1421,7 +1421,8 @@ describe('lịch biểu (core.calendar-event.*)', () => {
           purpose: null,
           actorUserId: 'user-a',
           actorName: 'Nguyễn Văn An',
-          recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'],
+          recipientUserIds: [],
+          recipientPermissions: ['tenant.manage'],
           deepLink: '/calendar',
         }),
         occurredAt: '2026-10-05T08:00:00.000Z',
@@ -1491,8 +1492,8 @@ describe('lịch biểu (core.calendar-event.*)', () => {
     expect(changed?.aggregationKey).toBe(`calendar:fleet-trip:${eventId}:driver`);
   });
 
-  it('đăng ký xe: báo người duyệt (theo quyền và người chỉ định), người đăng ký, người được báo; nêu giờ, nơi đến, ưu tiên, xe, lý do và mở đúng đăng ký', async () => {
-    const holders: Record<string, string[]> = { 'core.calendar.fleet.dispatch': ['user-p', 'user-a'], 'core.calendar.settings': ['user-p', 'user-q'] };
+  it('đăng ký xe: báo người duyệt (người chỉ định, hoặc quản trị tenant khi chưa chọn), người đăng ký, người được báo; nêu giờ, nơi đến, ưu tiên, xe, lý do và mở đúng đăng ký', async () => {
+    const holders: Record<string, string[]> = { 'tenant.manage': ['user-p', 'user-a', 'user-q'] };
     const link = `/calendar?fleetRequest=${eventId}`;
     const notify = (overrides: Record<string, unknown>) =>
       registry.resolve(
@@ -1502,7 +1503,7 @@ describe('lịch biểu (core.calendar-event.*)', () => {
             kind: 'submitted',
             audience: 'approver',
             recipientUserIds: [],
-            recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'],
+            recipientPermissions: ['tenant.manage'],
             requesterUserId: 'user-a',
             requesterName: 'Nguyễn Văn An',
             startAt: '2026-12-01T01:00:00.000Z',
@@ -1526,7 +1527,7 @@ describe('lịch biểu (core.calendar-event.*)', () => {
         { ...directory(), usersWithPermission: async (permission: string) => holders[permission] ?? [] },
       );
     const submitted = await notify({});
-    // Người đăng ký (actor) không nhận dù giữ quyền duyệt; người giữ quyền duyệt (hoặc cấu hình) nhận, không trùng.
+    // Người đăng ký (actor) không nhận dù giữ quyền duyệt; quản trị tenant (khi chưa chọn người duyệt) nhận, không trùng.
     expect([...(submitted?.recipients ?? [])].sort()).toEqual(['user-p', 'user-q']);
     expect(submitted?.policy).toMatchObject({ module: 'calendar', category: 'calendar-fleet', priority: 'actionable' });
     expect(submitted?.template).toMatchObject({

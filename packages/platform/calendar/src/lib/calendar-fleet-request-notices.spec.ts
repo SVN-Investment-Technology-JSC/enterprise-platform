@@ -38,12 +38,14 @@ const request = (extra: Partial<CalendarFleetRequest> = {}): CalendarFleetReques
 const audiences: RequestAudiences = { approverUserIds: [approver], notifyUserIds: [boss] };
 
 describe('thông báo đăng ký xe', () => {
-  it('đã chọn người duyệt: chỉ báo họ, không báo theo vai trò hay quyền; chưa chọn thì dự phòng theo quyền cũ', () => {
+  it('đã chọn người duyệt: chỉ báo họ, không báo theo vai trò hay quyền; chưa chọn thì chỉ báo quản trị tenant', () => {
     const [approverNotice] = requestPayloads('submitted', request(), audiences, actor);
     expect(approverNotice).toMatchObject({ audience: 'approver', recipientUserIds: [approver], recipientPermissions: [], projects: ['DA01'] });
     const [fallback] = requestPayloads('submitted', request(), { approverUserIds: [], notifyUserIds: [] }, actor);
-    expect(fallback).toMatchObject({ audience: 'approver', recipientUserIds: [], recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'] });
-    expect([...REQUEST_APPROVER_PERMISSIONS].sort()).toEqual(['core.calendar.fleet.dispatch', 'core.calendar.settings']);
+    expect(fallback).toMatchObject({ audience: 'approver', recipientUserIds: [], recipientPermissions: ['tenant.manage'] });
+    expect([...REQUEST_APPROVER_PERMISSIONS]).toEqual(['tenant.manage']);
+    expect([...REQUEST_APPROVER_PERMISSIONS]).not.toContain('core.calendar.fleet.dispatch');
+    expect([...REQUEST_APPROVER_PERMISSIONS]).not.toContain('core.calendar.settings');
   });
 
   it('đăng ký mới: người nhận mọi đăng ký và người được chọn thêm đều nhận, không trùng, không báo chính người đăng ký', () => {

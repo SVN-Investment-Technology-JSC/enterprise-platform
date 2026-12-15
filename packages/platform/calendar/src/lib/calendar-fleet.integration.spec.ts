@@ -61,8 +61,11 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
     membershipId: ids[key],
   });
   const staff = principal('staff', ['core.calendar.read']);
-  const dispatcher = principal('dispatcher', ['core.calendar.fleet.dispatch']);
+  // Người điều chỉnh là cấu hình của Lịch biểu (không phải quyền chung): các principal này chỉ có quyền xem hoặc cấu hình, tên được thêm vào danh sách ở beforeAll.
+  const dispatcher = principal('dispatcher', ['core.calendar.read']);
   const manager = principal('manager', ['core.calendar.settings']);
+  const tenantAdmin: TenantUserPrincipal = { ...principal('manager', ['core.calendar.settings']), roles: ['tenant-admin'] };
+  const setAdjusters = (adjusters: string[]) => pool.query('UPDATE core_schema.calendar_fleet_settings SET adjuster_user_ids = $1::jsonb', [JSON.stringify(adjusters)]);
 
   const rejects = async (promise: Promise<unknown>, status: number, message?: RegExp) => {
     const error = await promise.then(
@@ -93,6 +96,7 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
         [id, `${key}@test.local`, key === 'driverUser' ? 'Nguyễn Văn Tài' : key],
       );
     }
+    await setAdjusters([ids.dispatcher, ids.manager, ids.driverUser]);
     fleet = new CalendarFleetService(new TestDatabases(pool) as unknown as CalendarDatabases);
     const emptyHrm: HrmCalendarFeedClient = { read: async () => ({ leaves: [], trips: [], birthdays: [], holidays: [] }), readPending: async () => ({ leaves: [], trips: [] }) };
     calendar = new CalendarService(new TestDatabases(pool) as unknown as CalendarDatabases, emptyHrm);
@@ -175,7 +179,7 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       expect(made).toMatchObject({ plateNo: '51A-123.45', status: 'ACTIVE', driverId: null, createdBy: ids.manager });
     });
 
-    it('xếp lịch ghi outbox "điều xe mới" cho người giữ quyền điều xe, kèm người xếp để bỏ qua; một lượt nhiều khoảng chỉ một sự kiện', async () => {
+    it('xếp lịch ghi outbox "điều xe mới" cho người điều chỉnh đã chọn, kèm người xếp để bỏ qua; một lượt nhiều khoảng chỉ một sự kiện', async () => {
       const vehicle = await addVehicle();
       const count = async () =>
         Number((await pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.dispatched'`)).rows[0].n);
@@ -185,12 +189,30 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       await fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, periods: [range('2026-12-21', '08:00', '10:00'), range('2026-12-22', '08:00', '10:00')] });
       expect(await count()).toBe(before + 2);
       const row = (await pool.query(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.dispatched' ORDER BY occurred_at DESC LIMIT 1`)).rows[0].payload;
-      expect(row.payload).toMatchObject({ periodCount: 2, actorUserId: ids.dispatcher, recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'] });
+      expect(row.payload).toMatchObject({ periodCount: 2, actorUserId: ids.dispatcher, recipientUserIds: [ids.dispatcher, ids.manager, ids.driverUser], recipientPermissions: [] });
       // Liên kết mở thẳng lịch điều xe đầu tiên của lượt, kèm giờ bắt đầu để trang tìm đúng khoảng ngày.
       expect(row.payload.deepLink).toBe(`/calendar?dispatch=${row.payload.eventId}&at=${encodeURIComponent(row.payload.startAt)}`);
       // Xếp thất bại (trùng giờ) thì không để lại sự kiện nào.
       await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-20', '09:00', '11:00') }), 409);
       expect(await count()).toBe(before + 2);
+    });
+
+    it('danh sách người điều chỉnh trống: chỉ quản trị tenant điều xe được (khoá cũ dispatch và quyền cấu hình không còn dự phòng); báo quản trị tenant', async () => {
+      const vehicle = await addVehicle();
+      const legacy = principal('staff', ['core.calendar.fleet.dispatch', 'core.calendar.settings']);
+      await setAdjusters([]);
+      try {
+        for (const who of [legacy, manager, dispatcher]) {
+          await rejects(fleet.createDispatch(who, { vehicleId: vehicle.id, ...range('2026-12-25', '08:00', '10:00') }), 403, /điều chỉnh/);
+          expect(await calendar.scope(who)).toMatchObject({ canDispatch: false, canApproveFleet: false });
+        }
+        expect(await calendar.scope(tenantAdmin)).toMatchObject({ canDispatch: true, canApproveFleet: true });
+        await expect(fleet.createDispatch(tenantAdmin, { vehicleId: vehicle.id, ...range('2026-12-25', '08:00', '10:00') })).resolves.toBeDefined();
+        const row = (await pool.query(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.dispatched' ORDER BY occurred_at DESC LIMIT 1`)).rows[0].payload;
+        expect(row.payload).toMatchObject({ recipientUserIds: [], recipientPermissions: ['tenant.manage'] });
+      } finally {
+        await setAdjusters([ids.dispatcher, ids.manager, ids.driverUser]);
+      }
     });
 
     it('xếp kèm tài xế, nơi đến, số người; người xem thấy trong khoảng ngày', async () => {
@@ -365,7 +387,7 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
     it('người điều chính là tài xế thì không tự báo cho mình', async () => {
       const vehicle = await addVehicle();
       const driver = await addDriver();
-      const self = principal('driverUser', ['core.calendar.fleet.dispatch']);
+      const self = principal('driverUser', ['core.calendar.read']);
       const made = await fleet.createDispatch(self, { vehicleId: vehicle.id, driverId: driver.id, ...range('2026-12-07', '08:00', '17:00') });
       expect(await sent(made.id)).toEqual([]);
     });

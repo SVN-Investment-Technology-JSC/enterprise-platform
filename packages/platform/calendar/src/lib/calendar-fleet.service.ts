@@ -18,7 +18,7 @@ import {
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { CalendarDatabases } from './calendar.service.js';
 import * as store from './calendar-fleet.store.js';
-import { fleetAccess, held, LEGACY_FLEET_NOTICE_PERMISSIONS, type FleetAccess } from './calendar-fleet-access.js';
+import { fleetAccess, held, FLEET_ADMIN_NOTICE_PERMISSIONS, type FleetAccess } from './calendar-fleet-access.js';
 import * as requestStore from './calendar-fleet-requests.store.js';
 import { writeFleetDispatchEvent, writeFleetTripEvent } from './calendar-events.js';
 import { dispatchHistoryChanges, MAX_REASON, MIN_REASON, toHistoryEntry } from './calendar-fleet-history.js';
@@ -64,8 +64,8 @@ function forbidden(message: string): never {
 
 /**
  * Điều xe của Lịch biểu: xe, tài xế và lịch điều xe. Chức năng độc lập, chỉ dùng DB core (`core_schema.calendar_*`, migration
- * core 0032). Xem cần `core.calendar.read`; khai báo xe/tài xế cần `core.calendar.fleet.manage` (`core.calendar.settings` đã gồm); xếp lịch cần
- * `core.calendar.fleet.dispatch` (hoặc quyền cấu hình). Xe và tài xế không bị xếp trùng giờ.
+ * core 0032). Xem cần `core.calendar.read`; khai báo xe/tài xế cần `core.calendar.fleet.manage` (`core.calendar.settings` đã gồm); xếp và điều chỉnh
+ * lịch chỉ dành cho "Người điều chỉnh lịch điều xe" trong cấu hình Lịch biểu (trống thì chỉ quản trị tenant), xem `fleetAccess`. Xe và tài xế không bị xếp trùng giờ.
  */
 export class CalendarFleetService {
   constructor(private readonly databases: CalendarDatabases) {}
@@ -85,7 +85,7 @@ export class CalendarFleetService {
     return fleetAccess(principal, await requestStore.readSettings(db).catch(() => null));
   }
 
-  /** Người điều chỉnh lịch điều xe (và điều xe trực tiếp): có tên trong danh sách cấu hình, hoặc quản trị tenant; chưa cấu hình thì dự phòng quyền cũ. */
+  /** Người điều chỉnh lịch điều xe (và điều xe trực tiếp): có tên trong danh sách cấu hình, hoặc quản trị tenant (danh sách trống thì chỉ quản trị tenant). */
   private async dispatcher(principal: TenantUserPrincipal): Promise<void> {
     if (!(await this.access(principal)).adjust) forbidden('Bạn không có quyền điều chỉnh lịch điều xe. Nhờ quản trị thêm tên bạn vào "Người điều chỉnh lịch điều xe" trong Cài đặt Lịch biểu.');
   }
@@ -273,7 +273,7 @@ export class CalendarFleetService {
     const first = created[0];
     if (!first) return;
     const last = created[created.length - 1] as CalendarDispatch;
-    // Báo những người điều chỉnh đã chọn; chưa chọn ai thì như cũ (người giữ khoá điều xe hoặc cấu hình).
+    // Báo những người điều chỉnh đã chọn; chưa chọn ai thì báo quản trị tenant.
     const adjusters = (await requestStore.readSettings(db).catch(() => null))?.adjusterUserIds ?? [];
     await writeFleetDispatchEvent(db, principal.tenantId, {
       eventId: first.id,
@@ -289,7 +289,7 @@ export class CalendarFleetService {
       actorUserId: principal.userId,
       actorName: principal.displayName,
       recipientUserIds: adjusters,
-      recipientPermissions: adjusters.length > 0 ? [] : LEGACY_FLEET_NOTICE_PERMISSIONS,
+      recipientPermissions: adjusters.length > 0 ? [] : FLEET_ADMIN_NOTICE_PERMISSIONS,
       deepLink: fleetDispatchLink(first.id, first.startAt),
     });
   }
