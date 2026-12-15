@@ -159,6 +159,7 @@ function toStepInput(step: ProcedureStepDefinition): CreateProcedureStepInput {
     name: step.name,
     description: step.description,
     linkedDefinitionId: step.linkedDefinitionId,
+    linkedOptions: step.linkedDefinitionId && step.linkedOptions ? structuredClone(step.linkedOptions) : undefined,
     slaHours: step.slaHours,
     // Phễu duy nhất của mọi thao tác sửa quy trình: thiếu một trường ở đây là
     // mất trường đó mỗi lần người dùng bấm một ô RACI.
@@ -743,6 +744,7 @@ export function RcsiBoard({
             ...toStepInput(step),
             slaHours: change.slaHours,
             linkedDefinitionId: change.linkedDefinitionId,
+            linkedOptions: change.linkedOptions,
             integration: change.integration,
             approvalMode: change.approvalMode,
             exceptionApproval: change.exceptionApproval,
@@ -2618,7 +2620,9 @@ function DefinitionRows({
                   className={styles.linkCorner}
                   title={`Nối tiếp quy trình “${
                     linkTargets.find((candidate) => candidate.id === step.linkedDefinitionId)?.name ?? 'khác'
-                  }”`}
+                  }” · người khởi tạo: ${
+                    step.linkedOptions?.initiator === 'parent_initiator' ? 'người khởi tạo hồ sơ hiện tại' : 'Hệ thống'
+                  }`}
                 >
                   <Link2 size={12} aria-hidden="true" />
                 </span>

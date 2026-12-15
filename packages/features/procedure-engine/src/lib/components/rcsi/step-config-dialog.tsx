@@ -8,11 +8,15 @@ import type {
   ProcedureDefinition,
   ProcedureStepExceptionApproval,
   ProcedureFinanceVoucherKind,
+  ProcedureLinkedInitiator,
+  ProcedureLinkedOptions,
   ProcedureStepDefinition,
   ProcedureStepIntegration,
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
+  buildFlowIndex,
   effectiveApprovalMode,
+  firstFlowStepId,
   procedureApproverCounts,
   PROCEDURE_APPROVAL_MODE_LABELS,
   PROCEDURE_MULTI_APPROVER_ROLES,
@@ -22,10 +26,12 @@ import {
   FINANCE_VOUCHER_SOURCE_FIELDS,
   PROCEDURE_FINANCE_VOUCHER_KIND_LABELS,
   PROCEDURE_FINANCE_VOUCHER_KINDS,
+  PROCEDURE_LINKED_INITIATOR_LABELS,
+  PROCEDURE_LINKED_INITIATORS,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MinimalPopupForm, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { FormulaOperandEditor } from './formula-operand-editor';
-import { Landmark, ListChecks } from 'lucide-react';
+import { Landmark, ListChecks, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   autoMatchedCandidate,
@@ -38,10 +44,21 @@ import {
 import { buildExceptionApproval, describeExceptionOption, resolveSelectedExceptions } from '../approval-exception-model';
 import { branchOfStep, type BranchTarget } from './flow-edit';
 import styles from './flow-editors.module.scss';
+import {
+  buildLinkedOptions,
+  initialLinkedOptionsDraft,
+  linkedOptionsDraftError,
+  linkedPreview,
+  linkedSourceChoices,
+  linkedTargetChoices,
+  type LinkedOptionsDraft,
+} from './linked-options-model';
 
 export interface StepConfigChange {
   readonly slaHours?: number;
   readonly linkedDefinitionId?: string;
+  /** Cấu hình hồ sơ nối tiếp; undefined = mặc định cũ ("Hệ thống", không chép). */
+  readonly linkedOptions?: ProcedureLinkedOptions;
   /** undefined = không đổi nhánh; null = về trục chính. */
   readonly branch?: BranchTarget | null;
   /** Cấu hình bước Tài chính; undefined = bước thường. */
@@ -112,6 +129,8 @@ export function StepConfigDialog({
   const current = branchOfStep(definition, step.id);
   const [sla, setSla] = useState(step.slaHours ? String(step.slaHours) : '');
   const [link, setLink] = useState(step.linkedDefinitionId ?? '');
+  const [linked, setLinked] = useState<LinkedOptionsDraft>(() => initialLinkedOptionsDraft(step));
+  const [copyTouched, setCopyTouched] = useState(false);
   const [branch, setBranch] = useState(current ? `${current.gatewayId}:${current.branchId}` : TRUNK);
   const [error, setError] = useState<string>();
   const [finance, setFinance] = useState<ProcedureStepIntegration | undefined>(step.integration);
@@ -171,6 +190,31 @@ export function StepConfigDialog({
     ];
   }, [definition, hasGatewayAfter, step.id]);
 
+  const linkedDefinition = link ? linkTargets.find((candidate) => candidate.id === link) : undefined;
+  const preview = useMemo(
+    () => linkedPreview(definition.attributes, linkedDefinition?.attributes, linked),
+    [definition.attributes, linkedDefinition?.attributes, linked],
+  );
+  const sourceChoices = useMemo(() => linkedSourceChoices(definition.attributes), [definition.attributes]);
+  const linkedStartsWithS = useMemo(() => {
+    if (!linkedDefinition) return false;
+    const firstId = firstFlowStepId(buildFlowIndex(linkedDefinition.steps, linkedDefinition.gateways));
+    const first = linkedDefinition.steps.find((candidate) => candidate.id === firstId);
+    return !!first?.assignments.some((assignment) => assignment.role === 'S');
+  }, [linkedDefinition]);
+  const setInitiator = (initiator: ProcedureLinkedInitiator) =>
+    setLinked((current) => ({
+      ...current,
+      initiator,
+      // Chưa ai đụng vào ô chép thì đi theo mặc định của người khởi tạo (kế thừa thì chép trùng mã).
+      copyMatching: copyTouched ? current.copyMatching : initiator === 'parent_initiator',
+    }));
+  const setRow = (index: number, patch: Partial<LinkedOptionsDraft['rows'][number]>) =>
+    setLinked((current) => ({
+      ...current,
+      rows: current.rows.map((row, position) => (position === index ? { ...row, ...patch } : row)),
+    }));
+
   const save = () => {
     const trimmed = sla.trim();
     const slaHours = trimmed ? Number(trimmed) : undefined;
@@ -180,6 +224,11 @@ export function StepConfigDialog({
     }
     if (finance && Object.values(finance.formulas ?? {}).some((source) => typeof source === 'string' && !source.trim())) {
       setError('Nhập công thức cho trường phiếu đã chọn "Tính bằng công thức", hoặc chọn lại thuộc tính.');
+      return;
+    }
+    const linkedError = link ? linkedOptionsDraftError(linked) : undefined;
+    if (linkedError) {
+      setError(linkedError);
       return;
     }
     const previous = current ? `${current.gatewayId}:${current.branchId}` : TRUNK;
@@ -196,6 +245,9 @@ export function StepConfigDialog({
       exceptionApproval: buildExceptionApproval(exceptionEnabled, exceptionIds),
       slaHours,
       linkedDefinitionId: link || undefined,
+      linkedOptions: link
+        ? buildLinkedOptions(linked, new Set((definition.attributes ?? []).map((attribute) => attribute.code)))
+        : undefined,
       branch: nextBranch,
       integration: finance ? cleanIntegration(finance) : undefined,
       // Giữ trống khi là mặc định, để định nghĩa cũ không đổi gì nếu người dùng không chọn.
@@ -235,6 +287,130 @@ export function StepConfigDialog({
             onChange={setLink}
           />
         </div>
+
+        {link ? (
+          <div className={styles.financeSection} data-testid="linked-options">
+            <div className={styles.fieldRow}>
+              <span>Người khởi tạo hồ sơ nối tiếp</span>
+              <SearchableSelect
+                options={PROCEDURE_LINKED_INITIATORS.map((value) => ({
+                  value,
+                  label: PROCEDURE_LINKED_INITIATOR_LABELS[value],
+                  description:
+                    value === 'parent_initiator'
+                      ? 'Người tạo hồ sơ này làm bước đầu của hồ sơ nối tiếp; chức danh và quản lý trực tiếp lấy theo người đó.'
+                      : 'Hồ sơ nối tiếp do Hệ thống khởi tạo; bước đầu là vai S thì không ai thao tác được.',
+                }))}
+                value={linked.initiator}
+                clearable={false}
+                disabled={readOnly}
+                onChange={(value) => value && setInitiator(value as ProcedureLinkedInitiator)}
+              />
+            </div>
+
+            <label className={styles.checkbox}>
+              <input
+                type="checkbox"
+                checked={linked.copyMatching}
+                disabled={readOnly}
+                onChange={(event) => {
+                  setCopyTouched(true);
+                  setLinked((current) => ({ ...current, copyMatching: event.target.checked }));
+                }}
+              />
+              <span>Chép thuộc tính trùng mã từ hồ sơ hiện tại</span>
+            </label>
+
+            {linked.copyMatching && preview.matches.length ? (
+              <div className={styles.checkList} aria-label="Thuộc tính trùng mã">
+                {preview.matches.map((row) => (
+                  <label key={row.code} title={row.blockedReason ?? `${row.code} · ${row.typeLabel}`}>
+                    <input
+                      type="checkbox"
+                      checked={!row.blockedReason && !row.excluded}
+                      disabled={readOnly || Boolean(row.blockedReason)}
+                      onChange={(event) =>
+                        setLinked((current) => ({
+                          ...current,
+                          excluded: event.target.checked
+                            ? current.excluded.filter((code) => code !== row.code)
+                            : [...current.excluded, row.code],
+                        }))
+                      }
+                    />
+                    <span>
+                      {row.name}
+                      {row.blockedReason ? ` (${row.blockedReason})` : row.excluded ? ' (không chép)' : ''}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ) : null}
+
+            <div className={styles.fieldRow}>
+              <span>Ánh xạ thêm</span>
+              {linked.rows.map((row, index) => (
+                <div key={index} className={styles.linkedMapRow}>
+                  <SearchableSelect
+                    options={sourceChoices}
+                    value={row.from}
+                    placeholder="Thuộc tính quy trình này"
+                    disabled={readOnly}
+                    onChange={(value) => setRow(index, { from: value, to: '' })}
+                  />
+                  <span aria-hidden="true">→</span>
+                  <SearchableSelect
+                    options={linkedTargetChoices(definition.attributes, linkedDefinition?.attributes, row.from)}
+                    value={row.to}
+                    placeholder="Thuộc tính quy trình nối tiếp"
+                    disabled={readOnly}
+                    onChange={(value) => setRow(index, { to: value })}
+                  />
+                  {readOnly ? null : (
+                    <button
+                      type="button"
+                      className={styles.iconButton}
+                      aria-label="Xoá dòng ánh xạ"
+                      onClick={() =>
+                        setLinked((current) => ({
+                          ...current,
+                          rows: current.rows.filter((_, position) => position !== index),
+                        }))
+                      }
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {readOnly ? null : (
+                <button
+                  type="button"
+                  className={styles.linkButton}
+                  onClick={() => setLinked((current) => ({ ...current, rows: [...current.rows, { from: '', to: '' }] }))}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  Thêm dòng ánh xạ
+                </button>
+              )}
+              <small className={styles.hint}>
+                Chép giá trị một thuộc tính sang thuộc tính cùng kiểu có mã khác, ví dụ so_tien → so_tien_tam_ung. Dòng
+                ánh xạ đè lên phần tự khớp.
+              </small>
+            </div>
+
+            <p className={styles.preview} data-testid="linked-preview">
+              {preview.copied.length ? `Sẽ chép: ${preview.copied.join(', ')}` : 'Không chép thuộc tính nào'}
+              {preview.skipped.length ? `; bỏ qua: ${preview.skipped.join('; ')}` : ''}.
+            </p>
+            {linkedDefinition && linked.initiator === 'system' && linkedStartsWithS ? (
+              <p className={styles.warning}>
+                Bước đầu của “{linkedDefinition.name}” là vai S nên hồ sơ nối tiếp do Hệ thống khởi tạo sẽ kẹt vì không ai
+                thao tác được. Hãy chọn “Người khởi tạo hồ sơ hiện tại”.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         {(definition.gateways ?? []).length ? (
           <div className={styles.fieldRow}>

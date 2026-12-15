@@ -108,3 +108,5 @@
 .exceptionList { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
 .exceptionItem { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .35rem .6rem; border: 1px solid var(--ept-info-100, #dbe3ed); border-radius: .4rem; background: #fff; font-size: calc(var(--fs-small, 13px) + 0.12px); font-weight: 600; color: var(--ept-neutral-700, #334155); }
 .exceptionItemMissing { border-color: var(--ept-primary-300, #f5d7a1); color: var(--ept-primary-800, #8a5b00); background: var(--ept-warning-50, #fdf3e2); }
+.linkedMapRow { display: grid; grid-template-columns: minmax(10rem, 1fr) auto minmax(10rem, 1fr) auto; gap: .45rem; align-items: center; font-weight: 500; }
+@media (max-width: 640px) { .linkedMapRow { grid-template-columns: 1fr; } }

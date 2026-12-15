@@ -154,12 +154,26 @@ import {
   type ProcedureFlowContext,
   type ProcedureManagerContext,
 } from '../domain/procedure-runtime-flow.js';
+import {
+  assertLinkedAttributeSources,
+  buildLinkedAttributeValues,
+  describeLinkedSkips,
+  linkedProcedureWarnings,
+  linkedStepsNeedManagerChain,
+  liveLinkedChildren,
+  needsManagerChainIncludingLinked,
+  normalizeLinkedOptions,
+  withLinkedInstanceAccess,
+} from '../domain/procedure-linked.js';
 import type { DirectManagerResolver } from './direct-manager.port.js';
 import type { InitiatorActorResolver } from './initiator-actor.port.js';
 import {
   attributeValueKey,
   buildFlowIndex,
+  effectiveLinkedOptions,
   firstFlowStepId,
+  PROCEDURE_LINKED_SOURCE_TYPE,
+  type ProcedureStepDefinition,
   type ProcedureAttributeValue,
   type ProcedureAttributeValueRecord,
   type FinanceVoucherLinkedPayload,
@@ -242,6 +256,15 @@ import type {
  * Chuẩn hoá cài đặt thao tác hàng loạt của quy trình: chỉ giữ cờ đang bật; không bật gì thì bỏ hẳn trường (vắng =
  * không cho, mặc định an toàn).
  */
+/** Cấu hình hồ sơ nối tiếp đã chuẩn hoá của một bước; bỏ khi bước không nối tiếp hoặc cấu hình trùng mặc định. */
+function linkedOptionsField(
+  value: ProcedureStepDefinition['linkedOptions'],
+  linkedDefinitionId: string | undefined,
+): Pick<ProcedureStepDefinition, 'linkedOptions'> {
+  const linkedOptions = normalizeLinkedOptions(value, linkedDefinitionId);
+  return linkedOptions ? { linkedOptions } : {};
+}
+
 function normalizeBulkActions(
   value: ProcedureDefinitionBulkActions | null | undefined,
 ): ProcedureDefinitionBulkActions | undefined {
@@ -646,10 +669,11 @@ export class ProcedureEngineApplication {
     if (state.instances.some((instance) => isWorkspaceLinkedInstance(instance))) {
       await this.getProcedureLinkSettings(actor.tenantId);
     }
+    const instancesById = new Map(state.instances.map((instance) => [instance.id, instance]));
     const visibleInstances = [...state.instances]
       .filter((instance) => isProcedureParticipant(instance, actor))
       .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
-      .map((instance) => this.withAuthorization(instance, actor));
+      .map((instance) => withLinkedInstanceAccess(this.withAuthorization(instance, actor), instancesById, actor));
 
     return {
       tenantId: actor.tenantId,
@@ -748,6 +772,7 @@ export class ProcedureEngineApplication {
       currentRoleStage: runtimeStages(step.assignments)[0] ?? null,
       assignments: structuredClone(step.assignments),
       linkedDefinitionId: step.linkedDefinitionId,
+      ...(step.linkedDefinitionId && step.linkedOptions ? { linkedOptions: structuredClone(step.linkedOptions) } : {}),
       slaHours: step.slaHours,
       materials: step.materials?.map((item) => ({ ...item })),
       attributes: step.attributes?.map((item) => structuredClone(item)),
@@ -925,17 +950,45 @@ export class ProcedureEngineApplication {
    * Chỉ mở khi quy trình nối tiếp đã công bố; nếu nó còn nháp hoặc đã bị gỡ thì
    * ghi một dòng vào nhật ký thay vì làm hỏng bước đang chạy — hồ sơ cha không
    * nên chết chỉ vì một liên kết cấu hình sai.
+   *
+   * `linkedOptions` của bước quyết định người khởi tạo hồ sơ con ("Hệ thống" như trước, hoặc người khởi tạo hồ sơ cha
+   * kèm chức danh và chuỗi quản lý `managers` đã nạp trước transaction) và thuộc tính chép từ hồ sơ cha. Mỗi bước chỉ
+   * mở MỘT hồ sơ con (khoá `linked:<cha>:<bước>`): bước bị trả lại rồi xong lần nữa thì giữ hồ sơ con cũ.
    */
   private startLinkedProcedure(
     state: ProcedureTenantState,
     parent: ProcedureInstance,
     step: ProcedureInstanceStep,
     now: string,
+    managers?: ProcedureManagerContext,
   ): void {
     if (!step.linkedDefinitionId) return;
 
     const key = `linked:${parent.id}:${step.id}`;
-    if (state.idempotency[key]) return;
+    const systemNote = (summary: string, suffix: string) =>
+      parent.activity.unshift({
+        id: this.ids.next(),
+        action: 'comment',
+        actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+        actorName: 'Hệ thống',
+        summary,
+        createdAt: now,
+        stepInstanceId: step.id,
+        idempotencyKey: `${key}:${suffix}`,
+      });
+
+    const existingId = state.idempotency[key];
+    if (existingId) {
+      // Bước đã mở hồ sơ con từ lần trước (hồ sơ cha bị trả lại rồi đi lại): giữ hồ sơ con, không mở cái thứ hai.
+      const existing = state.instances.find((candidate) => candidate.id === existingId);
+      if (existing) {
+        systemNote(
+          `Bước “${step.name}” xong lần nữa; đã có hồ sơ nối tiếp ${existing.code} nên không mở hồ sơ mới.`,
+          `again:${this.ids.next()}`,
+        );
+      }
+      return;
+    }
 
     const linked = state.definitions.find(
       (candidate: ProcedureDefinition) => candidate.id === step.linkedDefinitionId,
@@ -947,40 +1000,72 @@ export class ProcedureEngineApplication {
         : '';
 
     if (!linked || summary) {
-      parent.activity.unshift({
-        id: this.ids.next(),
-        action: 'comment',
-        actorId: PROCEDURE_SYSTEM_ACTOR_ID,
-        actorName: 'Hệ thống',
-        summary,
-        createdAt: now,
-        stepInstanceId: step.id,
-        idempotencyKey: `${key}:skipped`,
-      });
+      systemNote(summary, 'skipped');
       return;
     }
 
+    const options = effectiveLinkedOptions(step.linkedOptions);
+    const inherit = options.initiator === 'parent_initiator' && parent.initiatedBy !== PROCEDURE_SYSTEM_ACTOR_ID;
+    const initiatorName = inherit
+      ? (parent.activity.find((entry) => entry.action === 'start' && entry.actorId === parent.initiatedBy)?.actorName ??
+        parent.activity.find((entry) => entry.action === 'start')?.actorName ??
+        'Người khởi tạo')
+      : 'Hệ thống';
+    const attributes = buildLinkedAttributeValues(parent, linked, step.linkedOptions);
+
     const child = this.buildInstance(linked, now, {
       title: `${linked.name} — nối tiếp ${parent.code}`,
-      initiatedBy: PROCEDURE_SYSTEM_ACTOR_ID,
-      initiatedByName: 'Hệ thống',
-      sourceType: 'auto_from_parent',
+      initiatedBy: inherit ? parent.initiatedBy : PROCEDURE_SYSTEM_ACTOR_ID,
+      initiatedByName: initiatorName,
+      sourceType: PROCEDURE_LINKED_SOURCE_TYPE,
       sourceId: parent.id,
+      ...(inherit && parent.initiatorPositionId ? { initiatorPositionId: parent.initiatorPositionId } : {}),
+      ...(inherit && managers ? { managers } : {}),
+      ...(Object.keys(attributes.values).length ? { processAttributeValues: attributes.values } : {}),
       idempotencyKey: key,
     });
-    state.instances.push(child);
-    state.idempotency[key] = child.id;
-
-    parent.activity.unshift({
+    child.linkedFrom = {
+      instanceId: parent.id,
+      code: parent.code,
+      definitionName: parent.definitionName,
+      stepName: step.name,
+    };
+    child.activity.unshift({
       id: this.ids.next(),
       action: 'comment',
       actorId: PROCEDURE_SYSTEM_ACTOR_ID,
       actorName: 'Hệ thống',
-      summary: `Bước “${step.name}” xong nên đã mở hồ sơ ${child.code} theo quy trình “${linked.name}”.`,
+      summary: `Nối tiếp từ ${parent.code} – bước “${step.name}”.${
+        attributes.copied.length ? ` Đã chép ${attributes.copied.length} thuộc tính: ${attributes.copied.join(', ')}.` : ''
+      }`,
       createdAt: now,
-      stepInstanceId: step.id,
-      idempotencyKey: `${key}:opened`,
+      idempotencyKey: `${key}:from`,
     });
+    state.instances.push(child);
+    state.idempotency[key] = child.id;
+    parent.linkedChildren = [
+      ...(parent.linkedChildren ?? []),
+      { instanceId: child.id, code: child.code, definitionName: linked.name, stepName: step.name },
+    ];
+
+    if (options.initiator === 'parent_initiator' && !inherit) {
+      systemNote(
+        `Hồ sơ ${parent.code} do Hệ thống khởi tạo nên hồ sơ nối tiếp ${child.code} cũng do Hệ thống khởi tạo.`,
+        'system-initiator',
+      );
+    }
+    const details = [
+      ...(options.initiator === 'parent_initiator' || attributes.copied.length
+        ? [`người khởi tạo: ${initiatorName}`, `chép ${attributes.copied.length} thuộc tính`]
+        : []),
+      ...(attributes.skipped.length ? [`bỏ qua: ${describeLinkedSkips(attributes.skipped)}`] : []),
+    ];
+    systemNote(
+      `Bước “${step.name}” xong nên đã mở hồ sơ ${child.code} theo quy trình “${linked.name}”${
+        details.length ? ` (${details.join('; ')})` : ''
+      }.`,
+      'opened',
+    );
   }
 
   /**
@@ -1033,6 +1118,7 @@ export class ProcedureEngineApplication {
             name: step.name.trim(),
             description: step.description?.trim() || undefined,
             linkedDefinitionId: step.linkedDefinitionId,
+            ...linkedOptionsField(step.linkedOptions, step.linkedDefinitionId),
             slaHours: step.slaHours,
             materials: step.materials?.map((item) => ({ ...item })),
             attributes: normalizeAttributeDefinitions(step.attributes, () => this.ids.next()),
@@ -1057,6 +1143,7 @@ export class ProcedureEngineApplication {
         () => this.ids.next(),
         new Set(definition.steps.map((step) => step.key)),
       );
+      assertLinkedAttributeSources(definition.steps, definition.attributes);
       // Bước vừa có id, nên đổi tham chiếu bằng mã bước trong gateway sang id.
       definition.gateways = this.normalizeGateways(input.gateways, definition);
       normalizeStepIntegrations(definition.steps);
@@ -1196,6 +1283,7 @@ export class ProcedureEngineApplication {
           name: step.name.trim(),
           description: step.description?.trim() || undefined,
           linkedDefinitionId: step.linkedDefinitionId,
+          ...linkedOptionsField(step.linkedOptions, step.linkedDefinitionId),
           slaHours: step.slaHours,
           materials: step.materials?.map((item) => ({ ...item })),
           attributes: normalizeAttributeDefinitions(step.attributes, () => this.ids.next()),
@@ -1218,6 +1306,7 @@ export class ProcedureEngineApplication {
         () => this.ids.next(),
         new Set(definition.steps.map((step) => step.key)),
       );
+      assertLinkedAttributeSources(definition.steps, definition.attributes);
       if (input.gateways !== undefined) {
         definition.gateways = this.normalizeGateways(input.gateways, definition);
       } else if (definition.gateways?.length) {
@@ -1724,6 +1813,13 @@ export class ProcedureEngineApplication {
           .join(', ')} đang chạy hoặc đã xuất kho.`,
       );
     }
+    const linked = liveLinkedChildren(instances, target.id);
+    if (linked.length > 0) {
+      throw new ProcedureEngineError(
+        'conflict',
+        `Không xoá được: còn hồ sơ nối tiếp ${linked.map((child) => child.code).join(', ')} đang chạy hoặc đã hoàn thành.`,
+      );
+    }
   }
 
   /**
@@ -2043,6 +2139,13 @@ export class ProcedureEngineApplication {
           .join(', ')} đang chạy hoặc đã xuất kho.`,
       );
     }
+    const linked = liveLinkedChildren(instances, target.id);
+    if (linked.length > 0) {
+      throw new ProcedureEngineError(
+        'conflict',
+        `Không huỷ hiệu lực được: còn hồ sơ nối tiếp ${linked.map((child) => child.code).join(', ')} đang chạy hoặc đã hoàn thành.`,
+      );
+    }
   }
 
   /**
@@ -2077,12 +2180,16 @@ export class ProcedureEngineApplication {
       // và lỗi hiện ra là 500 khó hiểu chứ không phải thông báo nghiệp vụ.
       for (const definition of draft.definitions) {
         for (const step of definition.steps) {
-          if (step.linkedDefinitionId === definitionId) step.linkedDefinitionId = undefined;
+          if (step.linkedDefinitionId !== definitionId) continue;
+          step.linkedDefinitionId = undefined;
+          delete step.linkedOptions;
         }
       }
       for (const instance of draft.instances) {
         for (const step of instance.steps) {
-          if (step.linkedDefinitionId === definitionId) step.linkedDefinitionId = undefined;
+          if (step.linkedDefinitionId !== definitionId) continue;
+          step.linkedDefinitionId = undefined;
+          delete step.linkedOptions;
         }
       }
 
@@ -2588,7 +2695,11 @@ export class ProcedureEngineApplication {
         : undefined,
       !!startDefinition?.steps.some((step) =>
         step.assignments.some((assignment) => assignment.subjectType === 'initiator_manager'),
-      ),
+      ) ||
+        // Bước S tự hoàn thành có thể mở ngay hồ sơ nối tiếp kế thừa người khởi tạo.
+        (!!input.autoCompleteInitiatorStep &&
+          !!startDefinition &&
+          linkedStepsNeedManagerChain(startDefinition.steps, startState.definitions)),
     );
     const startCheck = await this.checkMaterials(actor.tenantId, firstStepMaterials).catch(
       // Kho hỏng lúc khởi tạo thì vẫn mở hồ sơ; phép kiểm sẽ chạy lại khi bấm
@@ -4310,7 +4421,7 @@ export class ProcedureEngineApplication {
     const instance = await this.participantInstance(actor, instanceId);
     if (instance.kind === 'history') return this.withHistoryAuthorization(instance.instance);
     if (isWorkspaceLinkedInstance(instance.instance)) await this.getProcedureLinkSettings(actor.tenantId);
-    return this.withAuthorization(instance.instance, actor);
+    return withLinkedInstanceAccess(this.withAuthorization(instance.instance, actor), instance.instances, actor);
   }
 
   /**
@@ -4411,12 +4522,12 @@ export class ProcedureEngineApplication {
   private async participantInstance(
     actor: ProcedureActor,
     instanceId: string,
-  ): Promise<{ kind: 'engine' | 'history'; instance: ProcedureInstance }> {
+  ): Promise<{ kind: 'engine' | 'history'; instance: ProcedureInstance; instances: readonly ProcedureInstance[] }> {
     const state = await this.store.read(actor.tenantId);
     const instance = state.instances.find((candidate) => candidate.id === instanceId);
-    if (instance && isProcedureParticipant(instance, actor)) return { kind: 'engine', instance };
+    if (instance && isProcedureParticipant(instance, actor)) return { kind: 'engine', instance, instances: state.instances };
     const history = instance ? undefined : await this.store.readHistoryInstance?.(actor.tenantId, instanceId);
-    if (history && isProcedureParticipant(history, actor)) return { kind: 'history', instance: history };
+    if (history && isProcedureParticipant(history, actor)) return { kind: 'history', instance: history, instances: [] };
     throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
   }
 
@@ -4450,15 +4561,15 @@ export class ProcedureEngineApplication {
       );
     }
 
-    const before = (await this.store.read(actor.tenantId)).instances.find(
-      (candidate) => candidate.id === instanceId,
-    );
+    const beforeState = await this.store.read(actor.tenantId);
+    const before = beforeState.instances.find((candidate) => candidate.id === instanceId);
 
     // Hành động có thể kích hoạt một bước mới; bước đó có thể cần "quản lý trực
-    // tiếp của người khởi tạo" — hỏi Core trước khi mở transaction.
+    // tiếp của người khởi tạo" — hỏi Core trước khi mở transaction. Hồ sơ nối tiếp
+    // kế thừa người khởi tạo cũng dùng lại đúng chuỗi này.
     const moves = ['complete', 'approve', 'return'].includes(input.action);
     const { managers } =
-      moves && before && needsManagerChain(before)
+      moves && before && needsManagerChainIncludingLinked(before, beforeState.definitions)
         ? await this.loadManagers(actor.tenantId, before.initiatedBy, before.initiatorPositionId, true)
         : { managers: undefined };
 
@@ -4881,7 +4992,7 @@ export class ProcedureEngineApplication {
 
     current.status = 'completed';
     current.completedAt = now;
-    if (state) this.startLinkedProcedure(state, instance, current, now);
+    if (state) this.startLinkedProcedure(state, instance, current, now, managers);
     const decision = moveToNextStep(instance, current, this.flowContext(now, managers));
     if (decision) this.recordGatewayDecision(instance, current, decision, now);
   }
@@ -5013,10 +5124,11 @@ export class ProcedureEngineApplication {
     this.requireDesigner(actor);
     const state = await this.store.read(actor.tenantId);
     const definition = this.requireDefinition(state.definitions, definitionId);
-    return inspectDefinitionForPublish(
+    const report = inspectDefinitionForPublish(
       { ...definition, status: 'draft' },
       await this.readApprovalExceptionCatalog(actor.tenantId),
     );
+    return { ...report, warnings: [...report.warnings, ...linkedProcedureWarnings(definition, state.definitions)] };
   }
 
   /**
@@ -5587,9 +5699,11 @@ export class ProcedureEngineApplication {
    * còn phụ trách bước (đổi chức danh giữa chừng...) chỉ để lại cảnh báo trong nhật ký.
    */
   async applyFinanceVoucherPosted(tenantId: string, payload: FinanceVoucherPostedPayload): Promise<void> {
-    const snapshot = (await this.store.read(tenantId)).instances.find((candidate) => candidate.id === payload?.instanceId);
+    const snapshotState = await this.store.read(tenantId);
+    const snapshot = snapshotState.instances.find((candidate) => candidate.id === payload?.instanceId);
     if (!snapshot) return;
-    const managers = needsManagerChain(snapshot)
+    // Bước Tài chính xong có thể mở hồ sơ nối tiếp kế thừa người khởi tạo: nạp chuỗi quản lý cho cả hồ sơ đó.
+    const managers = needsManagerChainIncludingLinked(snapshot, snapshotState.definitions)
       ? (await this.loadManagers(tenantId, snapshot.initiatedBy, snapshot.initiatorPositionId, true)).managers
       : undefined;
     const permissionWarning = await this.financePosterWarning(tenantId, snapshot, payload);

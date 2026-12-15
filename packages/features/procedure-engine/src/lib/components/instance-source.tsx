@@ -1,11 +1,13 @@
 import {
   isInternalPath,
   PROCEDURE_HISTORY_SOURCE_TYPE,
+  PROCEDURE_LINKED_SOURCE_TYPE,
   type ProcedureInstance,
   type ProcedureInstanceSourceType,
   type ProcedureSourceSummary,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { FileText } from 'lucide-react';
+import { LinkedFromValue, type LinkedRefOptions } from './linked-instance-refs';
 import styles from './instance-source.module.scss';
 
 /** Nhãn hàng "Nguồn" cho hồ sơ do Bán hàng mở (CRM phase 3, plan mục 17.1). */
@@ -99,7 +101,8 @@ export function InstanceProjectValue({ project }: { project: InstanceWorkspacePr
 }
 
 /** Giá trị hàng "Nguồn" trên màn hồ sơ. */
-export function InstanceSourceValue({ instance }: { instance: ProcedureInstance }) {
+export function InstanceSourceValue({ instance, ...linkOptions }: { instance: ProcedureInstance } & LinkedRefOptions) {
+  if (instance.sourceType === PROCEDURE_LINKED_SOURCE_TYPE) return <LinkedFromValue instance={instance} {...linkOptions} />;
   if (instance.sourceType === 'hrm_request') {
     return (
       <a
