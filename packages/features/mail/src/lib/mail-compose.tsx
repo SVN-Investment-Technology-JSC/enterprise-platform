@@ -189,7 +189,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
     touch();
   };
 
-  const useTemplate = (template: MailTemplate) => {
+  const applyTemplate = (template: MailTemplate) => {
     setHtml((current) => `${template.html}${current}`);
     if (!subject.trim() && template.subject) setSubject(template.subject);
     touch();
@@ -458,7 +458,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
               {(close) => (
                 <div>
                   {templates.map((template) => (
-                    <button key={template.id} type="button" className={menuItem} onClick={() => { useTemplate(template); close(); }}>
+                    <button key={template.id} type="button" className={menuItem} onClick={() => { applyTemplate(template); close(); }}>
                       {template.name}
                     </button>
                   ))}

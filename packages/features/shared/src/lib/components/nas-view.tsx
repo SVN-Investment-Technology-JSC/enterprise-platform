@@ -123,7 +123,6 @@ export function NasView({
       })
       .catch((cause) => setError(api.errorMessage(cause, 'Không tải được Kho NAS.')));
     // Chỉ nạp một lần khi vào; `link` đổi sau đó không nạp lại.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** `offset` > 0 là tải thêm, nối vào danh sách đang có. */
