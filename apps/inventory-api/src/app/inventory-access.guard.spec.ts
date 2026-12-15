@@ -33,6 +33,8 @@ describe('inventory module capabilities', () => {
             canWriteTransactions: boolean;
             canApproveDocuments?: boolean;
             canWriteQuality?: boolean;
+            canReadCost?: boolean;
+            canWriteCost?: boolean;
           },
     };
     const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
