@@ -2,7 +2,6 @@ import {
   areaLabels,
   areaSummary,
   branchLabel,
-  defaultAreas,
   draftPayloads,
   draftProblem,
   foldText,
@@ -74,10 +73,6 @@ describe('chọn dữ liệu được xem theo phân hệ', () => {
       areas: [{ key: 'workspace.project', label: 'Dự án', description: 'Chỉ xem' }],
     },
   ];
-
-  it('phạm vi mới chọn sẵn mọi khu vực của phân hệ đang bật', () => {
-    expect(defaultAreas(groups)).toEqual(['hrm.employee', 'hrm.contract', 'hrm.request', 'procedure.instance']);
-  });
 
   it('phân hệ chưa bật chỉ hiện khi phạm vi đang giữ khu vực của nó; tìm không dấu theo tên và mô tả', () => {
     expect(visibleGroups(groups, [], '').map((g) => g.module)).toEqual(['hrm', 'procedure-engine']);

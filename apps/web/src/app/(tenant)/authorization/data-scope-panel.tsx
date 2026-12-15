@@ -45,11 +45,6 @@ const EMPTY: Omit<Draft, 'areas'> = {
   note: '',
 };
 
-/** Phạm vi mới: chọn sẵn mọi khu vực của các phân hệ đang bật (bỏ bớt bằng ô "chọn cả phân hệ"). */
-export function defaultAreas(groups: readonly DataScopeAreaGroup[]): DataScopeArea[] {
-  return groups.filter((g) => g.enabled).flatMap((g) => g.areas.map((a) => a.key));
-}
-
 /** Bỏ dấu, chữ thường: tìm "hop dong" ra "Hợp đồng". */
 export function foldText(value: string): string {
   return value
@@ -681,7 +676,7 @@ export function DataScopePanel() {
             <span className="flex-1" />
             <button
               type="button"
-              onClick={() => setEditing({ ...EMPTY, areas: defaultAreas(options.areaGroups) })}
+              onClick={() => setEditing({ ...EMPTY, areas: [] })}
               className="flex h-8 cursor-pointer items-center gap-1 rounded bg-blue-600 px-3 text-[13px] font-bold text-white hover:bg-blue-700"
             >
               <Plus className="size-3.5" />
