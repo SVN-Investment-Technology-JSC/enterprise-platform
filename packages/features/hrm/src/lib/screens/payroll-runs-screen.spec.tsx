@@ -25,6 +25,13 @@ jest.mock('../hrm-permissions', () => ({
     displayName: '',
     can: (a: string) => mockAllowed.has(a),
     any: (list: readonly string[]) => list.some((a) => mockAllowed.has(a)),
+    // Không có phạm vi xem theo nhánh: màn hình hiện theo đúng quyền thật.
+    get viewActions() {
+      return this.actions;
+    },
+    get anyView() {
+      return this.any;
+    },
   }),
 }));
 jest.mock('../hrm-api', () => {

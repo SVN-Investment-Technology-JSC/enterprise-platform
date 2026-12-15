@@ -127,7 +127,7 @@ function HrmShellContent({ children }: { children: ReactNode }) {
   const activeNavId = getActiveHrmNavId(pathname) ?? 'dashboard';
 
   const nav = useMemo<ModuleNavItem[]>(() => {
-    const sections = filterHrmNavigation(hrmNavigationSections, hrmPagePermissions, permissions.any);
+    const sections = filterHrmNavigation(hrmNavigationSections, hrmPagePermissions, permissions.anyView);
     return sections.flatMap((section) =>
       section.items.flatMap((item) => item.children ?? [item]).map((item) => {
         const Icon = item.icon;
@@ -183,7 +183,7 @@ function HrmShellContent({ children }: { children: ReactNode }) {
               <div className="mb-1 font-semibold">Không thể tải thông tin quyền hạn</div>
               <p>{permissions.error}</p>
             </div>
-          ) : pagePermissions && !permissions.any(pagePermissions) ? (
+          ) : pagePermissions && !permissions.anyView(pagePermissions) ? (
             <div
               role="alert"
               className="mx-auto mt-6 max-w-2xl rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-800 shadow-xs"

@@ -21,6 +21,7 @@ import {
 import type { Request } from 'express';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schema.interceptor.js';
 import { listAbsentDays, setAbsentDayStatus } from '../infrastructure/hrm-absent-day.js';
 import { loadBoard } from '../infrastructure/hrm-timesheet-board.js';
@@ -202,10 +203,12 @@ export class HrmTimesheetBoardController {
       if (requested && requested !== own.employeeId)
         throw new ForbiddenException('Chỉ được xem dữ liệu của bản thân');
       scope = { ...context, employeeId: own.employeeId };
-    } else scope = await this.ctx.scoped(req, 'hrm.timesheet.read', requested);
+    } else scope = await this.ctx.scoped(req, 'hrm.timesheet.read', requested, [], 'hrm.attendance');
     const canViewAll = !selfOnly && Boolean(this.ctx.has(scope, 'hrm.timesheet.read'));
     const onlyEmployee = canViewAll ? requested : scope.employeeId;
-    const search = canViewAll && q?.trim() ? normalizeSearch(q) : null;
+    // Phạm vi xem theo nhánh: mọi nhân sự trong nhánh (đã gồm chính mình), tìm kiếm được như người xem tất cả.
+    const branchEmployees = canViewAll ? undefined : scope.employeeIds;
+    const search = (canViewAll || branchEmployees) && q?.trim() ? normalizeSearch(q) : null;
     const { pool, tenantId } = scope;
 
     const [list, periods] = await Promise.all([
@@ -214,10 +217,10 @@ export class HrmTimesheetBoardController {
            FROM hrm_schema.employee_directory d
            JOIN hrm_schema.employee_profiles p ON p.tenant_id=d.tenant_id AND p.employee_id=d.employee_id
           WHERE d.tenant_id=$1 AND d.deleted_at IS NULL AND d.join_date<=$3::date AND (p.inactive_from IS NULL OR p.inactive_from>$2::date)
-            AND ($4::uuid IS NULL OR d.employee_id=$4::uuid)
+            AND ($4::uuid[] IS NULL OR d.employee_id = ANY($4::uuid[]))
             AND ($5::text IS NULL OR translate(coalesce(d.employee_code,'')||' '||coalesce(d.full_name,''), $6::text, $7::text) ILIKE '%'||$5::text||'%' ESCAPE '\\' OR d.employee_id::text=$8::text)
           ORDER BY d.employee_code, d.employee_id`,
-        [tenantId, range.from, range.to, onlyEmployee ?? null, search, FROM_CHARS, TO_CHARS, q?.trim() ?? ''],
+        [tenantId, range.from, range.to, employeeScopeParam({ employeeId: onlyEmployee, employeeIds: branchEmployees }), search, FROM_CHARS, TO_CHARS, q?.trim() ?? ''],
       ),
       findMonthPeriods(pool, tenantId, range),
     ]);

@@ -16,7 +16,7 @@ import {
   type PaySegment,
   type ResolvedPayLine,
 } from './pay-policy.js';
-import type { PayrollTimesheetDay } from './payroll-timesheet-facts.js';
+import { mealDayFraction, otDayKind, type PayrollTimesheetDay } from './payroll-timesheet-facts.js';
 
 export interface SalaryProfileFact {
   readonly id: string;
@@ -177,6 +177,11 @@ export function buildPolicyPaySegments(input: {
         workedMinutes: sum((d) => d.workedMinutes),
         weightedOtMinutes: sum((d) => d.weightedOtMinutes),
         baseSalary: Number(segment.value.profile?.baseSalary ?? 0),
+        otMinutes: sum((d) => d.otMinutes),
+        otWeekdayMinutes: sum((d) => (otDayKind(d.status) === 'WEEKDAY' ? d.otMinutes : 0)),
+        otRestdayMinutes: sum((d) => (otDayKind(d.status) === 'REST' ? d.otMinutes : 0)),
+        otHolidayMinutes: sum((d) => (otDayKind(d.status) === 'HOLIDAY' ? d.otMinutes : 0)),
+        mealDays: sum((d) => mealDayFraction(d)),
       },
     };
   });

@@ -184,7 +184,7 @@ const PAGES: readonly PageItem[] = [
     label: 'Quyết định nhân sự',
     href: '/employees?view=decisions',
     group: 'Trang',
-    keywords: 'Bổ nhiệm, điều chuyển',
+    keywords: 'Bổ nhiệm, điều chuyển, khen thưởng, kỷ luật, tiếp nhận, chấm dứt hợp đồng, nghỉ việc, thôi việc, phụ cấp',
     icon: FilePlus,
     permissions: ['hrm.appointment.read'],
   },
@@ -277,12 +277,22 @@ const PAGES: readonly PageItem[] = [
     permissions: ['hrm.advance.read'],
   },
   {
+    id: 'payslip_feedback',
+    slot: 'sidebar.hrm.payroll',
+    label: 'Trao đổi phiếu lương',
+    href: '/payroll?view=payslip-feedback',
+    group: 'Trang',
+    keywords: 'Khiếu nại phiếu lương, thắc mắc lương, trả lời nhân viên',
+    icon: TrendingUp,
+    permissions: ['hrm.payroll.payslip.reply'],
+  },
+  {
     id: 'payroll_setup',
     slot: 'sidebar.hrm.payroll',
     label: 'Thiết lập lương',
     href: '/payroll?view=setup',
     group: 'Trang',
-    keywords: 'Công tác phí, hệ số tăng ca, công thức lương',
+    keywords: 'Công tác phí, hệ số tăng ca, công thức lương, phiếu lương, cảnh báo chốt lương, thứ tự chức vụ',
     icon: TrendingUp,
     permissions: ['hrm.payroll.configure'],
   },
@@ -592,7 +602,7 @@ export function HrmQuickSearch({ open, onClose, onPick }: HrmQuickSearchProps) {
 
     // 1. Trang & chức năng được cấp quyền
     const allowedPages = PAGES.filter(
-      (page) => !page.permissions || permissions.any(page.permissions),
+      (page) => !page.permissions || permissions.anyView(page.permissions),
     );
     const pageRows = allowedPages
       .filter((page) => !needle || fold(page.label).includes(needle) || fold(page.keywords || '').includes(needle))

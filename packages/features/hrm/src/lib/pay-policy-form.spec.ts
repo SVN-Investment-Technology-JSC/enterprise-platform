@@ -122,3 +122,45 @@ describe('pay-policy-form', () => {
     expect(viDate(null)).toBe('Không thời hạn');
   });
 });
+
+describe('pay-policy-form: cách tính theo logic 1Office', () => {
+  it('tăng ca mặc định theo loại ngày 150/200/300%; gửi lên dạng rates lồng nhau, đọc lại đúng', () => {
+    const line = draft({ payItemId: 'ot', method: 'OT_PAY', params: defaultParams('OT_PAY') });
+    const payload = lineToPayload(line);
+    expect(payload.params).toEqual({ hourly: 'FROM_SALARY', rates: { weekday: 150, restDay: 200, holiday: 300 } });
+    const back = draftFromLine(payload);
+    expect(back.params['rateMode']).toBe('BY_DAY_TYPE');
+    expect(back.params['rateHoliday']).toBe('300');
+    // Dòng cũ không có hệ số theo loại ngày: giữ "theo hệ số trên đơn tăng ca".
+    const old = draftFromLine({ payItemId: 'ot', method: 'OT_PAY', params: { hourly: 'FROM_SALARY', hourlyAmount: null } });
+    expect(old.params['rateMode']).toBe('APPROVED');
+    expect(lineToPayload(old).params).toEqual({ hourly: 'FROM_SALARY' });
+  });
+
+  it('phạt đi muộn theo khung: khung và mức theo lần thành số; ô số tiền đơn ẩn đi', () => {
+    const line = draft({
+      payItemId: 'late',
+      method: 'ATTENDANCE_PENALTY',
+      params: {
+        ...defaultParams('ATTENDANCE_PENALTY'),
+        tiers: [{ from: '0', to: '10', amounts: ['10000', '20000', '30000'] }],
+      },
+    });
+    expect(lineToPayload(line).params).toEqual({
+      basis: 'LATE_TIERED',
+      tiers: [{ fromMinutes: 0, toMinutes: 10, amounts: [10_000, 20_000, 30_000] }],
+    });
+    expect(explainDraft(line, [{ id: 'late', name: 'Phạt đi muộn' }])).toMatch(/muộn 1–10 phút: 10\.000 đ → 20\.000 đ → 30\.000 đ/);
+    expect(draftErrors([{ ...line, params: { ...line.params, tiers: [{ from: '0', to: '10', amounts: [''] }] } }], [{ id: 'late', name: 'Phạt đi muộn' }])).toEqual([
+      'Khoản "Phạt đi muộn": nhập đủ khung phút đi muộn',
+    ]);
+  });
+
+  it('quên chấm công theo lần và cơm ca theo ngày đi làm', () => {
+    const punch = draft({ payItemId: 'p', method: 'ATTENDANCE_PENALTY', params: { basis: 'MISSING_PUNCH_TIERED', amounts: ['20000', '50000'] } });
+    expect(lineToPayload(punch).params).toEqual({ basis: 'MISSING_PUNCH_TIERED', amounts: [20_000, 50_000] });
+    const meal = draft({ params: { amount: '30000', basis: 'MEAL_DAYS' } });
+    expect(lineToPayload(meal).params).toEqual({ amount: 30_000, basis: 'MEAL_DAYS' });
+    expect(explainDraft(meal, items)).toBe('30.000 đ × số ngày được tính cơm ca');
+  });
+});

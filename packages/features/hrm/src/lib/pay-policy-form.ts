@@ -16,7 +16,20 @@ import {
  * diễn giải trực tiếp khi gõ. Ô tiền lưu dạng chuỗi số (VnNumberInput), đổi sang số khi gửi.
  */
 
-export type ParamKind = 'money' | 'percent' | 'count' | 'decimal' | 'choice' | 'bool' | 'payItem' | 'brackets' | 'formula';
+export type ParamKind =
+  | 'money'
+  | 'percent'
+  | 'count'
+  | 'decimal'
+  | 'choice'
+  | 'bool'
+  | 'payItem'
+  | 'brackets'
+  | 'formula'
+  /** Mức tiền lần 1, lần 2, …: các lần sau lấy mức cuối. */
+  | 'steps'
+  /** Khung phút đi muộn, mỗi khung có mức tiền theo lần. */
+  | 'tiers';
 
 export interface ParamField {
   readonly key: string;
@@ -26,8 +39,16 @@ export interface ParamField {
   /** Không bắt buộc (bỏ trống được). */
   readonly optional?: boolean;
   readonly hint?: string;
-  /** Chỉ hiện khi thông số khác có giá trị này. */
-  readonly when?: { key: string; value: string };
+  /** Chỉ hiện khi thông số khác có giá trị này (hoặc một trong các giá trị). */
+  readonly when?: { key: string; value?: string; values?: readonly string[] };
+}
+
+/** Thông số đang hiện với giá trị hiện tại của dòng. */
+export function fieldVisible(field: ParamField, params: ParamDraft): boolean {
+  if (!field.when) return true;
+  const current = params[field.when.key];
+  if (field.when.values) return typeof current === 'string' && field.when.values.includes(current);
+  return current === field.when.value;
 }
 
 const PRORATE = [
@@ -52,7 +73,19 @@ export const PARAM_FIELDS: Readonly<Record<HrmPayPolicyMethod, readonly ParamFie
     { key: 'amount', label: 'Số tiền mỗi tháng', kind: 'money' },
     { key: 'prorate', label: 'Cách trả', kind: 'choice', options: PRORATE },
   ],
-  PER_WORKDAY: [{ key: 'amount', label: 'Số tiền mỗi công', kind: 'money' }],
+  PER_WORKDAY: [
+    { key: 'amount', label: 'Số tiền mỗi công', kind: 'money' },
+    {
+      key: 'basis',
+      label: 'Nhân với',
+      kind: 'choice',
+      options: [
+        { value: 'WORKDAY_UNITS', label: 'Công hưởng lương' },
+        { value: 'MEAL_DAYS', label: 'Ngày đi làm (cơm ca)' },
+      ],
+      hint: 'Ngày đi làm: ngày có ca và có chấm công, không tính nghỉ phép, công tác, ngày nghỉ',
+    },
+  ],
   PER_HOUR: [
     { key: 'amount', label: 'Số tiền mỗi giờ', kind: 'money' },
     {
@@ -80,16 +113,37 @@ export const PARAM_FIELDS: Readonly<Record<HrmPayPolicyMethod, readonly ParamFie
   KPI: [{ key: 'amount', label: 'Số tiền khi đạt 100% KPI', kind: 'money', hint: '%KPI nhập mỗi kỳ lương' }],
   ACTUAL_INPUT: [{ key: 'required', label: 'Bắt buộc nhập mỗi kỳ', kind: 'bool' }],
   ATTENDANCE_PENALTY: [
-    { key: 'amount', label: 'Số tiền trừ', kind: 'money' },
     {
       key: 'basis',
       label: 'Trừ theo',
       kind: 'choice',
       options: [
+        { value: 'LATE_TIERED', label: 'Đi muộn: mức tăng dần theo số lần trong tháng' },
+        { value: 'MISSING_PUNCH_TIERED', label: 'Quên chấm công: mức tăng dần theo số lần' },
         { value: 'LATE_EARLY_EXCESS_TIMES', label: 'Mỗi lần đi trễ / về sớm vượt hạn mức' },
         { value: 'ABSENCE_UNAUTHORIZED_HOURS', label: 'Mỗi giờ vắng không phép' },
         { value: 'ABSENT_UNAUTHORIZED_DAYS', label: 'Mỗi ngày vắng không phép cả ca' },
       ],
+    },
+    {
+      key: 'amount',
+      label: 'Số tiền trừ',
+      kind: 'money',
+      when: { key: 'basis', values: ['LATE_EARLY_EXCESS_TIMES', 'ABSENCE_UNAUTHORIZED_HOURS', 'ABSENT_UNAUTHORIZED_DAYS'] },
+    },
+    {
+      key: 'tiers',
+      label: 'Khung phút đi muộn',
+      kind: 'tiers',
+      when: { key: 'basis', value: 'LATE_TIERED' },
+      hint: 'Mỗi khung đếm lần riêng; từ lần cuối trở đi lấy mức cuối. Muộn ngoài các khung không trừ ở khoản này.',
+    },
+    {
+      key: 'amounts',
+      label: 'Mức trừ theo lần',
+      kind: 'steps',
+      when: { key: 'basis', value: 'MISSING_PUNCH_TIERED' },
+      hint: 'Mỗi ngày Bảng công ghi "Bất thường" (thiếu giờ vào hoặc ra) là một lần',
     },
   ],
   FORMULA: [{ key: 'expression', label: 'Công thức', kind: 'formula' }],
@@ -104,6 +158,18 @@ export const PARAM_FIELDS: Readonly<Record<HrmPayPolicyMethod, readonly ParamFie
       ],
     },
     { key: 'hourlyAmount', label: 'Đơn giá mỗi giờ', kind: 'money', when: { key: 'hourly', value: 'FIXED' } },
+    {
+      key: 'rateMode',
+      label: 'Hệ số',
+      kind: 'choice',
+      options: [
+        { value: 'BY_DAY_TYPE', label: 'Theo loại ngày (thường / nghỉ / lễ)' },
+        { value: 'APPROVED', label: 'Theo hệ số trên đơn tăng ca' },
+      ],
+    },
+    { key: 'rateWeekday', label: 'Ngày thường (%)', kind: 'percent', when: { key: 'rateMode', value: 'BY_DAY_TYPE' } },
+    { key: 'rateRestDay', label: 'Ngày nghỉ tuần (%)', kind: 'percent', when: { key: 'rateMode', value: 'BY_DAY_TYPE' } },
+    { key: 'rateHoliday', label: 'Ngày lễ (%)', kind: 'percent', when: { key: 'rateMode', value: 'BY_DAY_TYPE' } },
   ],
   INSURANCE: [
     { key: 'percent', label: 'Tỷ lệ đóng (%)', kind: 'percent' },
@@ -123,14 +189,29 @@ export const PARAM_FIELDS: Readonly<Record<HrmPayPolicyMethod, readonly ParamFie
     { key: 'personalDeduction', label: 'Giảm trừ bản thân', kind: 'money' },
     { key: 'dependentDeduction', label: 'Giảm trừ mỗi người phụ thuộc', kind: 'money' },
     { key: 'brackets', label: 'Biểu thuế', kind: 'brackets' },
+    { key: 'otPremiumExempt', label: 'Không tính thuế phần tăng ca trả cao hơn giờ thường', kind: 'bool' },
   ],
 };
+
+/** Hệ số tăng ca gợi ý theo Bộ luật Lao động (ngày thường 150%, nghỉ tuần 200%, lễ 300%). */
+export const OT_RATE_SUGGESTION = { weekday: '150', restDay: '200', holiday: '300' } as const;
+const OT_RATE_KEYS = [
+  ['rateWeekday', 'weekday'],
+  ['rateRestDay', 'restDay'],
+  ['rateHoliday', 'holiday'],
+] as const;
 
 export interface BracketDraft {
   readonly upTo: string;
   readonly percent: string;
 }
-export type ParamDraft = Record<string, string | boolean | BracketDraft[]>;
+export interface TierDraft {
+  readonly from: string;
+  readonly to: string;
+  readonly amounts: readonly string[];
+}
+export type ParamValue = string | boolean | BracketDraft[] | string[] | TierDraft[];
+export type ParamDraft = Record<string, ParamValue>;
 
 export interface LineDraft {
   readonly key: string;
@@ -150,6 +231,7 @@ export function defaultParams(method: HrmPayPolicyMethod | ''): ParamDraft {
     case 'FIXED_MONTHLY':
       return { amount: '', prorate: 'NONE' };
     case 'PER_WORKDAY':
+      return { amount: '', basis: 'WORKDAY_UNITS' };
     case 'KPI':
       return { amount: '' };
     case 'PER_HOUR':
@@ -161,15 +243,38 @@ export function defaultParams(method: HrmPayPolicyMethod | ''): ParamDraft {
     case 'ACTUAL_INPUT':
       return { required: false };
     case 'ATTENDANCE_PENALTY':
-      return { amount: '', basis: 'LATE_EARLY_EXCESS_TIMES' };
+      return {
+        basis: 'LATE_TIERED',
+        amount: '',
+        tiers: [
+          { from: '0', to: '10', amounts: ['', ''] },
+          { from: '10', to: '30', amounts: ['', ''] },
+        ],
+        amounts: ['', ''],
+      };
     case 'FORMULA':
       return { expression: '' };
     case 'OT_PAY':
-      return { hourly: 'FROM_SALARY', hourlyAmount: '' };
+      return {
+        hourly: 'FROM_SALARY',
+        hourlyAmount: '',
+        rateMode: 'BY_DAY_TYPE',
+        rateWeekday: OT_RATE_SUGGESTION.weekday,
+        rateRestDay: OT_RATE_SUGGESTION.restDay,
+        rateHoliday: OT_RATE_SUGGESTION.holiday,
+      };
     case 'INSURANCE':
       return { percent: '', base: 'BASE_SALARY', baseAmount: '', cap: '' };
     case 'PIT_PROGRESSIVE':
-      return { personalDeduction: '', dependentDeduction: '', brackets: [{ upTo: '', percent: '' }, { upTo: '', percent: '' }] };
+      return {
+        personalDeduction: '',
+        dependentDeduction: '',
+        brackets: [
+          { upTo: '', percent: '' },
+          { upTo: '', percent: '' },
+        ],
+        otPremiumExempt: false,
+      };
     default:
       return {};
   }
@@ -198,9 +303,21 @@ const text = (value: unknown) => (value === null || value === undefined ? '' : S
 /** Dòng đã lưu → dòng nháp của form. */
 export function draftFromLine(line: HrmPayPolicyLine): LineDraft {
   const params: ParamDraft = { ...defaultParams(line.method) };
+  if (line.method === 'OT_PAY') params['rateMode'] = 'APPROVED';
   for (const [key, value] of Object.entries(line.params ?? {})) {
     if (key === 'brackets' && Array.isArray(value))
       params[key] = value.map((b: { upTo?: unknown; percent?: unknown }) => ({ upTo: text(b?.upTo), percent: text(b?.percent) }));
+    else if (key === 'tiers' && Array.isArray(value))
+      params[key] = value.map((t: { fromMinutes?: unknown; toMinutes?: unknown; amounts?: unknown }) => ({
+        from: text(t?.fromMinutes),
+        to: text(t?.toMinutes),
+        amounts: Array.isArray(t?.amounts) ? (t.amounts as unknown[]).map(text) : [''],
+      }));
+    else if (key === 'amounts' && Array.isArray(value)) params[key] = value.map(text);
+    else if (key === 'rates' && value && typeof value === 'object') {
+      params['rateMode'] = 'BY_DAY_TYPE';
+      for (const [draftKey, rateKey] of OT_RATE_KEYS) params[draftKey] = text((value as Record<string, unknown>)[rateKey]);
+    } else if (key === 'amount' && value === null) params[key] = '';
     else if (typeof value === 'boolean') params[key] = value;
     else params[key] = text(value);
   }
@@ -219,11 +336,28 @@ export function lineToPayload(draft: LineDraft): HrmPayPolicyLine {
   const method = draft.method as HrmPayPolicyMethod;
   const params: Record<string, unknown> = {};
   for (const field of PARAM_FIELDS[method] ?? []) {
-    if (field.when && draft.params[field.when.key] !== field.when.value) continue;
+    if (!fieldVisible(field, draft.params)) continue;
     const value = draft.params[field.key];
-    if (field.kind === 'choice' || field.kind === 'payItem') params[field.key] = value;
+    if (method === 'OT_PAY' && field.key === 'rateMode') {
+      if (value === 'BY_DAY_TYPE')
+        params['rates'] = Object.fromEntries(OT_RATE_KEYS.map(([draftKey, rateKey]) => [rateKey, toNumber(draft.params[draftKey])]));
+      continue;
+    }
+    if (method === 'OT_PAY' && field.key.startsWith('rate')) continue;
+    if (field.kind === 'steps') params[field.key] = ((value as string[] | undefined) ?? []).map(toNumber);
+    else if (field.kind === 'tiers')
+      params[field.key] = ((value as TierDraft[] | undefined) ?? []).map((t) => ({
+        fromMinutes: toNumber(t.from) ?? 0,
+        toMinutes: toNumber(t.to),
+        amounts: t.amounts.map(toNumber),
+      }));
+    else if (field.kind === 'choice' || field.kind === 'payItem') params[field.key] = value;
     else if (field.kind === 'formula') params[field.key] = text(value).replace(/\s+/g, ' ').trim();
-    else if (field.kind === 'bool') params[field.key] = value === true;
+    else if (field.kind === 'bool') {
+      // Cờ bật thêm (miễn thuế phần tăng ca) chỉ gửi khi bật, giữ nguyên dạng thông số cũ.
+      if (field.key === 'otPremiumExempt' && value !== true) continue;
+      params[field.key] = value === true;
+    }
     else if (field.kind === 'brackets')
       params[field.key] = ((value as BracketDraft[] | undefined) ?? []).map((b, index, all) => ({
         upTo: index === all.length - 1 ? null : toNumber(b.upTo),
@@ -245,8 +379,18 @@ export function draftErrors(lines: readonly LineDraft[], items: readonly Pick<Hr
     seen.add(line.payItemId);
     if (!line.method) errors.push(`Dòng ${index + 1}: chọn cách tính`);
     for (const field of line.method ? PARAM_FIELDS[line.method] : []) {
-      if (field.optional || field.kind === 'bool' || field.kind === 'brackets') continue;
-      if (field.when && line.params[field.when.key] !== field.when.value) continue;
+      // Ô chọn luôn có giá trị mặc định (máy chủ cũng tự lấy mặc định khi thiếu).
+      if (field.optional || field.kind === 'bool' || field.kind === 'brackets' || field.kind === 'choice') continue;
+      if (!fieldVisible(field, line.params)) continue;
+      if (field.kind === 'steps' || field.kind === 'tiers') {
+        const steps =
+          field.kind === 'steps'
+            ? ((line.params[field.key] as string[] | undefined) ?? [])
+            : ((line.params[field.key] as TierDraft[] | undefined) ?? []).flatMap((t) => t.amounts);
+        if (!steps.length || steps.some((v) => !text(v).trim()))
+          errors.push(`Khoản "${name ?? `dòng ${index + 1}`}": nhập đủ ${field.label.toLowerCase()}`);
+        continue;
+      }
       if (!text(line.params[field.key]).trim()) errors.push(`Khoản "${name ?? `dòng ${index + 1}`}": nhập ${field.label.toLowerCase()}`);
     }
   });

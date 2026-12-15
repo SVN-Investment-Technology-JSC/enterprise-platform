@@ -49,6 +49,7 @@ const SalaryOverviewScreen = lazyScreen(() => import('./salary-overview-screen')
 const AdvancesScreen = lazyScreen(() => import('./advances-screen'));
 const PayPoliciesScreen = lazyScreen(() => import('./pay-policies-screen'));
 const PayrollSetupScreen = lazyScreen(() => import('./payroll-setup-screen'));
+const PayslipFeedbackScreen = lazyScreen(() => import('./payslip-feedback-screen'));
 const MySalaryScreen = lazyScreen(() => import('./my-salary-screen'));
 const LeaveSettingsScreen = lazyScreen(() => import('./leave-settings-screen'));
 const OvertimeCompSettingsScreen = lazyScreen(() => import('./overtime-comp-settings-screen'));
@@ -86,6 +87,7 @@ const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
     runs: PayrollRunsScreen,
     policies: PayPoliciesScreen,
     advances: AdvancesScreen,
+    'payslip-feedback': PayslipFeedbackScreen,
     setup: PayrollSetupScreen,
   },
   '/settings': {

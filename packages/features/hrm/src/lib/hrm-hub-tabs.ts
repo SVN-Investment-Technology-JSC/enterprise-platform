@@ -67,6 +67,7 @@ export const HRM_HUBS = {
     },
     { id: 'policies', label: 'Chính sách lương', permissions: ['hrm.payroll.policy.read', 'hrm.payroll.policy.manage'] },
     { id: 'advances', label: 'Tạm ứng', permissions: ['hrm.advance.read', 'hrm.advance.disburse'] },
+    { id: 'payslip-feedback', label: 'Trao đổi phiếu lương', permissions: ['hrm.payroll.payslip.reply'] },
     { id: 'setup', label: 'Thiết lập', permissions: ['hrm.payroll.configure'] },
   ],
 

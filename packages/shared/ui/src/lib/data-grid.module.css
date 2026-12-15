@@ -1,0 +1,89 @@
+.wrap {
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+  color: #1e293b;
+}
+.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f8fafc;
+}
+.th {
+  position: relative;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 8px 10px;
+  vertical-align: bottom;
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sortButton:hover {
+  color: #0f172a;
+}
+.sortIcon {
+  color: #cbd5e1;
+}
+.sortIconActive {
+  color: #2563eb;
+}
+.title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+}
+.resizer:hover {
+  background: #bfdbfe;
+}
+.row {
+  border-bottom: 1px solid #f1f5f9;
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.clickable {
+  cursor: pointer;
+}
+.clickable:hover {
+  background: #eff6ff;
+}
+.td {
+  padding: 8px 10px;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: #64748b;
+}

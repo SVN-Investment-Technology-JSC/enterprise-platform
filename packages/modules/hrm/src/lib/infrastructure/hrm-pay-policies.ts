@@ -967,6 +967,13 @@ const TEMPLATE_ITEMS: readonly {
   { key: 'DILIGENCE', name: 'Chuyên cần', category: 'ALLOWANCE', taxable: true, insurable: false },
   { key: 'OT_PAY', name: 'Tăng ca', category: 'OVERTIME', taxable: true, insurable: false },
   { key: 'SOCIAL_INSURANCE', name: 'BHXH, BHYT, BHTN (người lao động)', category: 'INSURANCE', taxable: false, insurable: false },
+  { key: 'BHXH', name: 'BHXH (người lao động)', category: 'INSURANCE', taxable: false, insurable: false },
+  { key: 'BHYT', name: 'BHYT (người lao động)', category: 'INSURANCE', taxable: false, insurable: false },
+  { key: 'BHTN', name: 'BHTN (người lao động)', category: 'INSURANCE', taxable: false, insurable: false },
+  { key: 'LATE_PENALTY', name: 'Phạt đi muộn', category: 'DEDUCTION', taxable: false, insurable: false },
+  { key: 'MISSING_PUNCH_PENALTY', name: 'Phạt quên chấm công', category: 'DEDUCTION', taxable: false, insurable: false },
+  { key: 'DECISION_BONUS', name: 'Khen thưởng (theo quyết định)', category: 'EARNING', taxable: true, insurable: false },
+  { key: 'DECISION_PENALTY', name: 'Kỷ luật (theo quyết định)', category: 'DEDUCTION', taxable: false, insurable: false },
   { key: 'PIT', name: 'Thuế TNCN', category: 'TAX', taxable: false, insurable: false },
 ];
 
@@ -984,8 +991,62 @@ export async function createPayPolicyFromTemplate(
   const policyName = body.policyName === undefined ? 'Chính sách chung' : requireText(body.policyName, 'Tên chính sách', 200);
   await lockPayPolicies(db, tenantId);
   const existing = await listPayItems(db, tenantId);
+  const insurance = (percent: number) => ({ percent, base: 'BASE_SALARY', cap: body.insuranceCap });
+  const planned: { key: string; method: HrmPayPolicyLine['method']; params: Record<string, unknown> }[] = [
+    { key: 'BASE_PAY', method: 'SALARY_PROFILE', params: { prorate: 'WORKED' } },
+    ...(body.lunchPerWorkday > 0
+      ? [{ key: 'LUNCH', method: 'PER_WORKDAY' as const, params: { amount: body.lunchPerWorkday, basis: body.mealBasis ?? 'WORKDAY_UNITS' } }]
+      : []),
+    ...(body.diligenceAmount > 0
+      ? [
+          {
+            key: 'DILIGENCE',
+            method: 'ATTENDANCE_RULE' as const,
+            params: {
+              amount: body.diligenceAmount,
+              maxLateTimes: body.diligenceMaxLateTimes,
+              maxUnpaidLeaveDays: body.diligenceMaxUnpaidLeaveDays,
+            },
+          },
+        ]
+      : []),
+    { key: 'OT_PAY', method: 'OT_PAY', params: { hourly: 'FROM_SALARY', ...(body.otRates ? { rates: body.otRates } : {}) } },
+    ...(body.latePenaltyTiers?.length
+      ? [{ key: 'LATE_PENALTY', method: 'ATTENDANCE_PENALTY' as const, params: { basis: 'LATE_TIERED', tiers: body.latePenaltyTiers } }]
+      : []),
+    ...(body.missingPunchAmounts?.length
+      ? [
+          {
+            key: 'MISSING_PUNCH_PENALTY',
+            method: 'ATTENDANCE_PENALTY' as const,
+            params: { basis: 'MISSING_PUNCH_TIERED', amounts: body.missingPunchAmounts },
+          },
+        ]
+      : []),
+    // Tiền thưởng / phạt của quyết định khen thưởng, kỷ luật "cộng vào kỳ lương" (0 khi trong kỳ không có quyết định).
+    { key: 'DECISION_BONUS', method: 'FORMULA', params: { expression: 'BONUS_AMOUNT' } },
+    { key: 'DECISION_PENALTY', method: 'FORMULA', params: { expression: 'PENALTY_AMOUNT' } },
+    ...(body.insuranceSplit
+      ? [
+          { key: 'BHXH', method: 'INSURANCE' as const, params: insurance(body.insuranceSplit.social) },
+          { key: 'BHYT', method: 'INSURANCE' as const, params: insurance(body.insuranceSplit.health) },
+          { key: 'BHTN', method: 'INSURANCE' as const, params: insurance(body.insuranceSplit.unemployment) },
+        ]
+      : [{ key: 'SOCIAL_INSURANCE', method: 'INSURANCE' as const, params: insurance(body.insurancePercent) }]),
+    {
+      key: 'PIT',
+      method: 'PIT_PROGRESSIVE',
+      params: {
+        personalDeduction: body.personalDeduction,
+        dependentDeduction: body.dependentDeduction,
+        brackets: body.brackets as unknown as Record<string, unknown>[],
+        ...(body.otPremiumExempt ? { otPremiumExempt: true } : {}),
+      },
+    },
+  ];
   const items: HrmPayItem[] = [];
-  for (const template of TEMPLATE_ITEMS) {
+  for (const plan of planned) {
+    const template = TEMPLATE_ITEMS.find((t) => t.key === plan.key)!;
     const found = existing.find((item) => item.systemKey === template.key && item.status === 'ACTIVE');
     items.push(
       found ??
@@ -998,35 +1059,11 @@ export async function createPayPolicyFromTemplate(
         )),
     );
   }
-  const id = (key: string) => items[TEMPLATE_ITEMS.findIndex((t) => t.key === key)].id;
-  const lines: HrmPayPolicyLine[] = [
-    { payItemId: id('BASE_PAY'), method: 'SALARY_PROFILE', params: { prorate: 'WORKED' } },
-    { payItemId: id('LUNCH'), method: 'PER_WORKDAY', params: { amount: body.lunchPerWorkday } },
-    {
-      payItemId: id('DILIGENCE'),
-      method: 'ATTENDANCE_RULE',
-      params: {
-        amount: body.diligenceAmount,
-        maxLateTimes: body.diligenceMaxLateTimes,
-        maxUnpaidLeaveDays: body.diligenceMaxUnpaidLeaveDays,
-      },
-    },
-    { payItemId: id('OT_PAY'), method: 'OT_PAY', params: { hourly: 'FROM_SALARY' } },
-    {
-      payItemId: id('SOCIAL_INSURANCE'),
-      method: 'INSURANCE',
-      params: { percent: body.insurancePercent, base: 'BASE_SALARY', cap: body.insuranceCap },
-    },
-    {
-      payItemId: id('PIT'),
-      method: 'PIT_PROGRESSIVE',
-      params: {
-        personalDeduction: body.personalDeduction,
-        dependentDeduction: body.dependentDeduction,
-        brackets: body.brackets as unknown as Record<string, unknown>[],
-      },
-    },
-  ];
+  const lines: HrmPayPolicyLine[] = planned.map((plan, index) => ({
+    payItemId: items[index].id,
+    method: plan.method,
+    params: plan.params,
+  }));
   const policy = await createPayPolicy(db, tenantId, actorId, {
     name: policyName,
     description: `Tạo nhanh từ mẫu. ${HRM_PAY_POLICY_TEMPLATE_LEGAL_NOTE}`,

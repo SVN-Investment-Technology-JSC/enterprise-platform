@@ -42,13 +42,26 @@ export const HRM_PAY_POLICY_METHODS = [
 ] as const;
 
 /** Cơ sở tính của khoản trừ theo chấm công (`ATTENDANCE_PENALTY`): biến công của kỳ nhân với số tiền. */
-export const HRM_ATTENDANCE_PENALTY_BASES = ['LATE_EARLY_EXCESS_TIMES', 'ABSENCE_UNAUTHORIZED_HOURS', 'ABSENT_UNAUTHORIZED_DAYS'] as const;
+export const HRM_ATTENDANCE_PENALTY_BASES = [
+  'LATE_EARLY_EXCESS_TIMES',
+  'ABSENCE_UNAUTHORIZED_HOURS',
+  'ABSENT_UNAUTHORIZED_DAYS',
+  'LATE_TIERED',
+  'MISSING_PUNCH_TIERED',
+] as const;
 export type HrmAttendancePenaltyBasis = (typeof HRM_ATTENDANCE_PENALTY_BASES)[number];
 export const HRM_ATTENDANCE_PENALTY_BASIS_LABELS: Readonly<Record<HrmAttendancePenaltyBasis, string>> = {
   LATE_EARLY_EXCESS_TIMES: 'mỗi lần đi trễ / về sớm vượt hạn mức',
   ABSENCE_UNAUTHORIZED_HOURS: 'mỗi giờ vắng không phép',
   ABSENT_UNAUTHORIZED_DAYS: 'mỗi ngày vắng không phép cả ca',
+  LATE_TIERED: 'đi muộn theo khung phút, tăng dần theo số lần trong tháng',
+  MISSING_PUNCH_TIERED: 'quên chấm công, tăng dần theo số lần trong tháng',
 };
+/** Cơ sở trừ tính theo bậc số lần (mức tiền lần 1, lần 2, … lần cuối áp cho các lần sau). */
+export const HRM_ATTENDANCE_PENALTY_TIERED_BASES: readonly HrmAttendancePenaltyBasis[] = ['LATE_TIERED', 'MISSING_PUNCH_TIERED'];
+/** Tối đa số khung phút đi muộn và số mức theo lần. */
+export const HRM_PENALTY_MAX_TIERS = 6;
+export const HRM_PENALTY_MAX_STEPS = 10;
 export type HrmPayPolicyMethod = (typeof HRM_PAY_POLICY_METHODS)[number];
 
 export const HRM_PAY_POLICY_METHOD_LABELS: Readonly<Record<HrmPayPolicyMethod, string>> = {
@@ -116,6 +129,8 @@ export interface HrmPayParamsFixedMonthly {
 }
 export interface HrmPayParamsPerWorkday {
   readonly amount: number;
+  /** WORKDAY_UNITS (mặc định): × công hưởng lương. MEAL_DAYS: × số ngày được tính cơm ca (ngày có ca, có đi làm, trừ nghỉ). */
+  readonly basis?: 'WORKDAY_UNITS' | 'MEAL_DAYS';
 }
 export interface HrmPayParamsPerHour {
   readonly amount: number;
@@ -146,10 +161,33 @@ export interface HrmPayParamsFormula {
   /** Biểu thức dùng biến của bảng công, lương hoặc mã khoản lương khác; xem `HRM_PAY_FORMULA_VARIABLES`. Tính một lần cho cả kỳ. */
   readonly expression: string;
 }
+export interface HrmPayOtRates {
+  /** Hệ số (%) tăng ca ngày thường, ngày nghỉ tuần, ngày lễ; ví dụ 150, 200, 300. */
+  readonly weekday: number;
+  readonly restDay: number;
+  readonly holiday: number;
+}
 export interface HrmPayParamsOtPay {
   /** FROM_SALARY: đơn giá giờ = lương hồ sơ / giờ chuẩn kỳ. FIXED: nhập đơn giá giờ. */
   readonly hourly: 'FROM_SALARY' | 'FIXED';
   readonly hourlyAmount?: number | null;
+  /** Có: nhân hệ số theo loại ngày (thường/nghỉ/lễ) trên phút thực tế. Bỏ trống: dùng hệ số đã duyệt trên đơn tăng ca. */
+  readonly rates?: HrmPayOtRates | null;
+}
+/** Một khung phút đi muộn: (fromMinutes, toMinutes]; toMinutes null = không giới hạn. `amounts`: tiền lần 1, 2, …; các lần sau lấy mức cuối. */
+export interface HrmPayPenaltyTier {
+  readonly fromMinutes: number;
+  readonly toMinutes: number | null;
+  readonly amounts: readonly number[];
+}
+export interface HrmPayParamsAttendancePenalty {
+  readonly basis: HrmAttendancePenaltyBasis;
+  /** Số tiền mỗi lần/giờ/ngày cho cơ sở không theo bậc. */
+  readonly amount?: number | null;
+  /** LATE_TIERED: các khung phút đi muộn. */
+  readonly tiers?: readonly HrmPayPenaltyTier[] | null;
+  /** MISSING_PUNCH_TIERED: tiền lần 1, 2, … quên chấm công; các lần sau lấy mức cuối. */
+  readonly amounts?: readonly number[] | null;
 }
 export interface HrmPayParamsInsurance {
   readonly percent: number;
@@ -167,6 +205,8 @@ export interface HrmPayParamsPit {
   readonly personalDeduction: number;
   readonly dependentDeduction: number;
   readonly brackets: readonly HrmPayTaxBracket[];
+  /** Có: trừ khỏi thu nhập chịu thuế phần tiền tăng ca trả cao hơn giờ thường (phần được miễn thuế TNCN). */
+  readonly otPremiumExempt?: boolean;
 }
 
 export type HrmPayPolicyParams =
@@ -180,6 +220,7 @@ export type HrmPayPolicyParams =
   | HrmPayParamsActualInput
   | HrmPayParamsFormula
   | HrmPayParamsOtPay
+  | HrmPayParamsAttendancePenalty
   | HrmPayParamsInsurance
   | HrmPayParamsPit
   | Record<string, never>;
@@ -411,6 +452,18 @@ export interface CreateHrmPayPolicyTemplatePayload {
   readonly brackets: readonly HrmPayTaxBracket[];
   /** Mặc định true: phân công chính sách cho Toàn công ty từ `effectiveFrom`. */
   readonly assignCompany?: boolean;
+  /** Phụ cấp ăn nhân với: công hưởng lương (mặc định) hoặc ngày đi làm (cơm ca). */
+  readonly mealBasis?: 'WORKDAY_UNITS' | 'MEAL_DAYS';
+  /** Hệ số tăng ca theo loại ngày; bỏ trống = theo hệ số trên đơn tăng ca. */
+  readonly otRates?: HrmPayOtRates | null;
+  /** Phạt đi muộn theo khung phút, tăng dần theo lần; bỏ trống = không tạo khoản. */
+  readonly latePenaltyTiers?: readonly HrmPayPenaltyTier[] | null;
+  /** Phạt quên chấm công theo lần; bỏ trống = không tạo khoản. */
+  readonly missingPunchAmounts?: readonly number[] | null;
+  /** Tách BHXH, BHYT, BHTN thành 3 khoản (tỷ lệ người lao động); bỏ trống = một khoản gộp `insurancePercent`. */
+  readonly insuranceSplit?: { readonly social: number; readonly health: number; readonly unemployment: number } | null;
+  /** Không tính thuế phần tăng ca trả cao hơn giờ thường. */
+  readonly otPremiumExempt?: boolean;
 }
 
 export interface HrmPayPolicyTemplateResult {
@@ -442,6 +495,15 @@ export const HRM_PAY_POLICY_TEMPLATE_SUGGESTION: Omit<CreateHrmPayPolicyTemplate
     { upTo: null, percent: 35 },
   ],
   assignCompany: true,
+  mealBasis: 'MEAL_DAYS',
+  otRates: { weekday: 150, restDay: 200, holiday: 300 },
+  latePenaltyTiers: [
+    { fromMinutes: 0, toMinutes: 10, amounts: [10_000, 20_000, 30_000] },
+    { fromMinutes: 10, toMinutes: 30, amounts: [20_000, 30_000, 50_000] },
+  ],
+  missingPunchAmounts: [20_000, 50_000, 100_000],
+  insuranceSplit: { social: 8, health: 1.5, unemployment: 1 },
+  otPremiumExempt: true,
 };
 
 // ---- Diễn giải (dùng chung cho API và giao diện) ----
@@ -478,7 +540,7 @@ export function explainHrmPayPolicyLine(
     case 'FIXED_MONTHLY':
       return p['prorate'] === 'WORKED' ? `${vnd(p['amount'])}/tháng × ${worked}` : `${vnd(p['amount'])}/tháng`;
     case 'PER_WORKDAY':
-      return `${vnd(p['amount'])} × số công hưởng lương`;
+      return p['basis'] === 'MEAL_DAYS' ? `${vnd(p['amount'])} × số ngày được tính cơm ca` : `${vnd(p['amount'])} × số công hưởng lương`;
     case 'PER_HOUR':
       return `${vnd(p['amount'])} × số giờ ${p['basis'] === 'ACTUAL' ? 'làm thực tế' : 'hưởng lương'}`;
     case 'PERCENT': {
@@ -502,11 +564,24 @@ export function explainHrmPayPolicyLine(
       return `${vnd(p['amount'])} × %KPI của kỳ (thiếu %KPI thì báo lỗi)`;
     case 'ACTUAL_INPUT':
       return p['required'] ? 'Số tiền nhập mỗi kỳ (bắt buộc nhập)' : 'Số tiền nhập mỗi kỳ (không nhập thì tính 0)';
-    case 'OT_PAY':
-      return p['hourly'] === 'FIXED'
-        ? `${vnd(p['hourlyAmount'])}/giờ × giờ tăng ca đã nhân hệ số`
-        : 'Lương hồ sơ / giờ chuẩn kỳ × giờ tăng ca đã nhân hệ số';
+    case 'OT_PAY': {
+      const rates = p['rates'] as Record<string, unknown> | null | undefined;
+      const hours = rates
+        ? `giờ tăng ca × hệ số ngày thường ${num(rates['weekday'])}%, ngày nghỉ ${num(rates['restDay'])}%, ngày lễ ${num(rates['holiday'])}%`
+        : 'giờ tăng ca đã nhân hệ số';
+      return p['hourly'] === 'FIXED' ? `${vnd(p['hourlyAmount'])}/giờ × ${hours}` : `Lương hồ sơ / giờ chuẩn kỳ × ${hours}`;
+    }
     case 'ATTENDANCE_PENALTY': {
+      const steps = (values: unknown) =>
+        Array.isArray(values) && values.length ? (values as unknown[]).map((v) => vnd(v)).join(' → ') : '…';
+      if (p['basis'] === 'LATE_TIERED') {
+        const tiers = Array.isArray(p['tiers']) ? (p['tiers'] as Record<string, unknown>[]) : [];
+        const text = tiers
+          .map((t) => `muộn ${num(Number(t['fromMinutes']) + 1)}${present(t['toMinutes']) ? `–${num(t['toMinutes'])}` : '+'} phút: ${steps(t['amounts'])}`)
+          .join('; ');
+        return `Trừ đi muộn theo lần trong tháng (${text || 'chưa có khung'}); ${MONTHLY_NOTE}`;
+      }
+      if (p['basis'] === 'MISSING_PUNCH_TIERED') return `Trừ quên chấm công theo lần trong tháng: ${steps(p['amounts'])}; ${MONTHLY_NOTE}`;
       const basis = HRM_ATTENDANCE_PENALTY_BASIS_LABELS[p['basis'] as HrmAttendancePenaltyBasis] ?? '…';
       return `${vnd(p['amount'])} ${basis}; ${MONTHLY_NOTE}`;
     }
@@ -519,7 +594,8 @@ export function explainHrmPayPolicyLine(
     }
     case 'PIT_PROGRESSIVE': {
       const brackets = Array.isArray(p['brackets']) ? (p['brackets'] as unknown[]) : [];
-      return `Lũy tiến ${brackets.length} bậc trên thu nhập tính thuế (giảm trừ bản thân ${vnd(p['personalDeduction'])}, mỗi người phụ thuộc ${vnd(p['dependentDeduction'])}); ${MONTHLY_NOTE}`;
+      const exempt = p['otPremiumExempt'] === true ? ', không tính thuế phần tăng ca trả cao hơn giờ thường' : '';
+      return `Lũy tiến ${brackets.length} bậc trên thu nhập tính thuế (giảm trừ bản thân ${vnd(p['personalDeduction'])}, mỗi người phụ thuộc ${vnd(p['dependentDeduction'])}${exempt}); ${MONTHLY_NOTE}`;
     }
   }
   return HRM_PAY_POLICY_METHOD_LABELS[line.method] ?? String(line.method);

@@ -59,7 +59,7 @@ describe('HRM sidebar visibility per sample role', () => {
   it('C&B có mọi thứ về lương ở mục Tiền lương (trừ tạm ứng), không còn phải vào Cấu hình', () => {
     const actions = actionsOf('comp-ben');
     expect(visibleTabs(actions, '/employees')).toEqual(expect.arrayContaining(['employees', 'salaries']));
-    expect(visibleTabs(actions, '/payroll')).toEqual(['runs', 'policies', 'setup']);
+    expect(visibleTabs(actions, '/payroll')).toEqual(['runs', 'policies', 'payslip-feedback', 'setup']);
     expect(visibleHrefs(actions)).not.toContain('/settings');
     expect(visibleTabs(actions, '/timekeeping')).not.toContain('data');
   });
@@ -85,7 +85,7 @@ describe('HRM sidebar visibility per sample role', () => {
 
   it('vai trò lương thấy đúng tab của Tiền lương theo quyền', () => {
     const approver = actionsOf('payroll-approver');
-    expect(visibleTabs(approver, '/payroll')).toEqual(['runs']);
+    expect(visibleTabs(approver, '/payroll')).toEqual(['runs', 'payslip-feedback']);
     expect(visibleTabs(approver, '/timekeeping')).toContain('timesheets');
     expect(visibleTabs(actionsOf('payroll-accountant'), '/payroll')).toEqual(['runs', 'advances']);
     // Trưởng phòng nhân sự xem mức lương (không sửa) ở mục Nhân sự, không thấy bảng lương và Thiết lập.
@@ -115,6 +115,7 @@ describe('HRM sidebar visibility per sample role', () => {
       ['runs', 'Bảng lương'],
       ['policies', 'Chính sách lương'],
       ['advances', 'Tạm ứng'],
+      ['payslip-feedback', 'Trao đổi phiếu lương'],
       ['setup', 'Thiết lập'],
     ]);
     expect(HRM_HUBS['/profile'].find((t) => t.id === 'salary')).toMatchObject({ label: 'Mức lương', permissions: ['hrm.self.salary'] });

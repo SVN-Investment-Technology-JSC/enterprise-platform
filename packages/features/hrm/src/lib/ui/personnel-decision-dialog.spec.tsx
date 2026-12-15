@@ -101,12 +101,13 @@ describe('form quyết định nhân sự: mặc định an toàn', () => {
 });
 
 describe('form quyết định nhân sự: điều chỉnh lương', () => {
-  it('chỉ có ô mức lương mới và ngày áp dụng: không chọn giữ/đổi lương, không loại lương, không chức danh', () => {
+  it('mức lương mới và ngày áp dụng; được chọn giữ lương để chỉ đổi phụ cấp; không loại lương, không chức danh', () => {
     mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
     const adjust = { ...decision, decisionType: 'SALARY_ADJUST', status: 'DRAFT', toBaseSalary: 20_000_000 } as HrmPersonnelDecision;
     render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={adjust} />);
     expect(screen.getByLabelText('Lương cơ bản mới')).toBeTruthy();
-    expect(screen.queryByRole('radio', { name: /Giữ nguyên lương/ })).toBeNull();
+    // Điều chỉnh lương có thể chỉ đổi phụ cấp: mặc định đang chọn "Thay đổi lương".
+    expect(screen.getByRole('radio', { name: /Thay đổi lương/ }).getAttribute('aria-checked')).toBe('true');
     expect(screen.queryByText('Loại lương')).toBeNull();
     expect(screen.queryByText('Chức danh mới')).toBeNull();
     expect((screen.getByRole('radio', { name: /Chỉ ghi nhận vào lịch sử/ }) as HTMLButtonElement).disabled).toBe(true);
@@ -130,5 +131,78 @@ describe('form quyết định nhân sự: tăng lương theo %', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Thay đổi lương/ }));
     expect(screen.queryByTestId('salary-raise-fields')).toBeNull();
     expect(screen.getByLabelText('Lương cơ bản mới')).toBeTruthy();
+  });
+});
+
+describe('form quyết định nhân sự: chuẩn 1Office', () => {
+  const reward = {
+    ...decision,
+    decisionType: 'REWARD',
+    status: 'DRAFT',
+    salaryChanged: false,
+    decisionForm: 'CASH',
+    payrollMode: 'PAYROLL',
+    members: [
+      { employeeId: 'e1', employeeName: 'An', amount: 1_000_000 },
+      { employeeId: 'e2', employeeName: 'Bình', amount: 500_000 },
+    ],
+  } as HrmPersonnelDecision;
+
+  it('khen thưởng: chọn nhiều người, mức chung, tổng tiền; không có phần lương hay trước / sau', async () => {
+    mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
+    render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={reward} />);
+    expect(screen.getByRole('button', { name: /Người được khen thưởng/ })).toBeTruthy();
+    expect(screen.getByLabelText('Mức chung')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Cộng vào kỳ lương' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('Tổng (2 người)')).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /Thay đổi lương/ })).toBeNull();
+    expect(screen.queryByText('Trước / Sau')).toBeNull();
+    // Tiền vào kỳ lương: không chỉ ghi nhận được.
+    expect((screen.getByRole('radio', { name: /Chỉ ghi nhận vào lịch sử/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith(
+        'd1',
+        expect.objectContaining({
+          members: [
+            { employeeId: 'e1', amount: 1_000_000 },
+            { employeeId: 'e2', amount: 500_000 },
+          ],
+          payrollMode: 'PAYROLL',
+        }),
+      ),
+    );
+  });
+
+  it('chấm dứt HĐLĐ: chọn kiểu chấm dứt, thấy trước / sau nghỉ việc, không có phần lương', () => {
+    mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
+    const termination = { ...decision, decisionType: 'TERMINATION', status: 'DRAFT', salaryChanged: false, decisionForm: 'MUTUAL' } as HrmPersonnelDecision;
+    render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={termination} />);
+    expect(screen.getByRole('radio', { name: 'Hai bên thoả thuận' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('Nghỉ việc')).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /Thay đổi lương/ })).toBeNull();
+    expect(screen.queryByText('Hiệu lực đến (tuỳ chọn)')).toBeNull();
+  });
+
+  it('điều chỉnh lương: hiện phụ cấp đang có với mức hiện tại, chỉ gửi dòng sửa', async () => {
+    mockGranted = ['hrm.appointment.manage', 'hrm.salary.read'];
+    mockContext = {
+      employeeId: 'e1',
+      hasAccount: true,
+      salary: { baseSalary: 10_000_000 },
+      allowances: [{ payItemId: 'lunch', name: 'Ăn trưa', amount: 800_000 }],
+      allowanceItems: [
+        { id: 'lunch', name: 'Ăn trưa' },
+        { id: 'phone', name: 'Điện thoại' },
+      ],
+    };
+    const adjust = { ...decision, decisionType: 'SALARY_ADJUST', status: 'DRAFT', salaryChanged: false, toBaseSalary: null } as HrmPersonnelDecision;
+    render(<PersonnelDecisionDialog open onOpenChange={jest.fn()} decision={adjust} />);
+    expect(screen.getByText('Ăn trưa')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Mức mới của Ăn trưa'), { target: { value: '900.000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith('d1', expect.objectContaining({ allowanceChanges: [{ payItemId: 'lunch', amount: 900_000 }] })),
+    );
   });
 });

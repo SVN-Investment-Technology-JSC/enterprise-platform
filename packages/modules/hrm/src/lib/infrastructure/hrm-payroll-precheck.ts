@@ -20,6 +20,8 @@ import {
   preparePolicyEmployee,
 } from './hrm-payroll-policy-calculation.js';
 import { loadPayrollTimesheetFactsBatch } from './hrm-payroll-timesheet-facts.js';
+import { decisionAmountIssues } from '../domain/personnel-decision.js';
+import { loadDecisionPayrollAmounts } from './hrm-decision-payroll.js';
 import { displayDate, isoDate, resolvePolicy } from './hrm-time.js';
 
 type Db = Pick<PoolClient, 'query'>;
@@ -84,6 +86,9 @@ export async function payrollPrecheck(db: Db, tenantId: string, periodId: string
         [tenantId, ids, from, to],
       )
     : { rows: [] as Record<string, any>[] };
+  // Công thức cũ: tiền khen thưởng / kỷ luật trong kỳ phải có công thức dùng BONUS_AMOUNT / PENALTY_AMOUNT (đường chính sách
+  // kiểm trong preparePolicyEmployee).
+  const decisionAmounts = context ? new Map() : await loadDecisionPayrollAmounts(db, tenantId, from, to, ids);
 
   for (const employee of employees) {
     const id = employee.employee_id as string;
@@ -100,6 +105,10 @@ export async function payrollPrecheck(db: Db, tenantId: string, periodId: string
         (await resolvePolicy(db as PoolClient, tenantId, 'PAYROLL', to, id)) ??
         (await resolvePolicy(db as PoolClient, tenantId, 'PAYROLL', from, id));
       if (!policy) add('ERROR', 'MISSING_POLICY', 'Không có công thức lương (chính sách PAYROLL) hiệu lực trong kỳ', who);
+      const components = Array.isArray(policy?.config_json?.components) ? (policy.config_json.components as { formula?: string }[]) : [];
+      if (policy)
+        for (const message of decisionAmountIssues(decisionAmounts.get(id), components.map((c) => c.formula)))
+          add('ERROR', 'POLICY_INVALID', message, who);
       const days = facts.get(id)!.days;
       if (!days.some((d) => d.scheduledMinutes > 0))
         add('ERROR', 'MISSING_SCHEDULE', 'Thiếu định mức công trong kỳ (không có ngày nào có ca)', who);

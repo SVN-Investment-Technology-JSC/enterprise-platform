@@ -221,6 +221,19 @@ describe('buildScopePeople', () => {
     expect(all).toHaveLength(users.length);
   });
 
+  it('phạm vi theo nhánh (cấp ở Phân quyền): thấy người trong nhánh dù không có view_team, quan hệ OTHER', () => {
+    const people = buildScopePeople({
+      viewerUserId: 'nv-kt-user',
+      canViewAll: false,
+      canViewTeam: false,
+      branchUserIds: new Set(['nv-bl-user']),
+      users,
+      org: snapshot,
+    });
+    expect(people.map((p) => p.userId)).toEqual(['nv-kt-user', 'nv-bl-user']);
+    expect(people[1]?.relation).toBe('OTHER');
+  });
+
   it('view_all: mọi người; quan hệ OTHER cho người không thuộc quản lý', () => {
     const people = buildScopePeople({ viewerUserId: 'tp-kd-user', canViewAll: true, users, org: snapshot });
     expect(people).toHaveLength(users.length);

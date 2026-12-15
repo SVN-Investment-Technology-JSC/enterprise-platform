@@ -345,6 +345,15 @@ export const ICON_SLOTS = [
     recommendedSize: 24,
   },
   {
+    id: 'module.report',
+    group: 'module',
+    label: 'Báo cáo',
+    description:
+      'Biểu tượng nhận diện Báo cáo tuỳ biến (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" và kết quả tìm nhanh.',
+    colorMode: 'brand',
+    recommendedSize: 24,
+  },
+  {
     id: 'module.correspondence',
     group: 'module',
     label: 'Công văn',
@@ -1119,6 +1128,7 @@ const MODULE_KEY_TO_SLOT: Record<string, IconSlotId> = {
   assistant: 'module.assistant',
   chat: 'module.chat',
   calendar: 'module.calendar',
+  report: 'module.report',
   correspondence: 'module.correspondence',
 };
 

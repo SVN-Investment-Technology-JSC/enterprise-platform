@@ -91,7 +91,7 @@ export function insuranceBaseOf(lines: readonly ResolvedPayLine[], baseSalary: n
 // ---- Mẫu cột ----
 
 export const SALARY_COLUMN_MAX = 60;
-const FUNCTION_NAMES = ['IF', 'MIN', 'MAX', 'ROUND', 'SUM'];
+const FUNCTION_NAMES = ['IF', 'MIN', 'MAX', 'ROUND', 'SUM', 'AND', 'OR', 'NOT', 'ABS'];
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,39}$/;
 
 /** Mẫu mặc định sinh từ dữ liệu hiện có: lương cơ bản, mỗi phụ cấp một cột, tổng thu nhập cố định, bảo hiểm, người phụ thuộc. */

@@ -2,6 +2,7 @@
 
 import { Link2 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import styles from './share-link.module.css';
 import { toast } from './sonner';
 
 /** Link tuyệt đối tới một đường dẫn của ERP (cùng tên miền với trang đang mở); đường dẫn phải bắt đầu bằng `/`. */
@@ -44,6 +45,16 @@ export interface ShareLinkButtonProps {
 }
 
 /**
+ * Class của nút: bố cục (biểu tượng cách chữ, không xuống dòng) luôn áp dụng; phần màu sắc lấy của nơi dùng nếu có,
+ * không thì dùng kiểu nút viền trắng mặc định. Không chữ thì nút vuông.
+ */
+export function shareButtonClass(className: string | undefined, label: ReactNode): string {
+  const look = className ?? styles.button;
+  const iconOnly = label === null || label === undefined || label === false || label === '';
+  return [styles.layout, look, iconOnly && !className ? styles.iconOnly : ''].filter(Boolean).join(' ');
+}
+
+/**
  * Nút "Chia sẻ" ở góc chi tiết đơn từ, hồ sơ quy trình, dự án: sao chép link trỏ đúng phiếu để gửi người có thẩm quyền xử lý.
  * Người nhận phải đăng nhập và có quyền xem phiếu như bình thường; link không cấp thêm quyền nào.
  */
@@ -51,7 +62,7 @@ export function ShareLinkButton({ path, className, label = 'Chia sẻ', title = 
   return (
     <button
       type="button"
-      className={className ?? 'inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[13px] font-semibold text-slate-700 hover:bg-slate-50'}
+      className={shareButtonClass(className, label)}
       title={title}
       aria-label="Sao chép link chia sẻ"
       onClick={async () => {
@@ -60,7 +71,7 @@ export function ShareLinkButton({ path, className, label = 'Chia sẻ', title = 
         else toast.error('Không sao chép được link. Hãy chép từ thanh địa chỉ.');
       }}
     >
-      <Link2 size={14} aria-hidden="true" />
+      <Link2 size={15} aria-hidden="true" />
       {label}
     </button>
   );

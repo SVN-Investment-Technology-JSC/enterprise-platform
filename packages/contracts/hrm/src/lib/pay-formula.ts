@@ -40,7 +40,7 @@ export function evaluateFormula(
     throw new Error('Công thức quá dài');
   const tokens =
     expression.match(
-      /\d+(?:\.\d+)?|[A-Z][A-Z0-9_]*|<=|>=|==|!=|[+\-*/(),<>]/g,
+      /\d+(?:\.\d+)?|[A-Z][A-Z0-9_]*|<=|>=|==|!=|[+\-*/(),<>%]/g,
     ) || [];
   if (tokens.join('') !== expression.replace(/\s/g, '') || tokens.length > 500)
     throw new Error('Ký hiệu công thức không hợp lệ');
@@ -75,7 +75,12 @@ export function evaluateFormula(
             } while (take(','));
             if (!take(')')) throw new Error('Thiếu dấu đóng hàm');
           }
-          if (token === 'MIN' && args.length >= 1)
+          const truthy = (value: bigint) => value !== 0n;
+          if (token === 'AND' && args.length >= 1) result = args.every(truthy) ? SCALE : 0n;
+          else if (token === 'OR' && args.length >= 1) result = args.some(truthy) ? SCALE : 0n;
+          else if (token === 'NOT' && args.length === 1) result = truthy(args[0]) ? 0n : SCALE;
+          else if (token === 'ABS' && args.length === 1) result = args[0] < 0n ? -args[0] : args[0];
+          else if (token === 'MIN' && args.length >= 1)
             result = args.reduce((a, b) => (a < b ? a : b));
           else if (token === 'MAX' && args.length >= 1)
             result = args.reduce((a, b) => (a > b ? a : b));
@@ -89,6 +94,8 @@ export function evaluateFormula(
         } else result = active ? fixed(resolve(token)) : 0n;
       } else throw new Error('Giá trị công thức không hợp lệ');
     }
+    // "15%" = 0,15 (như Excel); áp cho số, biến, ngoặc và kết quả hàm.
+    while (take('%')) result = result / 100n;
     depth--;
     return active ? bounded(result) : 0n;
   }
@@ -194,8 +201,14 @@ export const HRM_PAY_FORMULA_VARIABLES: readonly HrmPayFormulaVariable[] = [
   v('Tăng ca', 'NIGHT_MINUTES', 'Phút làm đêm', 'phút'),
   v('Tăng ca', 'OT_EXCESS_MINUTES', 'Phút tăng ca vượt trần', 'phút'),
   v('Tăng ca', 'NIGHT_REST_DAYS', 'Ngày nghỉ bù sau làm đêm', 'ngày'),
+  v('Tăng ca', 'OT_WEEKDAY_MINUTES', 'Phút tăng ca ngày thường', 'phút'),
+  v('Tăng ca', 'OT_RESTDAY_MINUTES', 'Phút tăng ca ngày nghỉ tuần', 'phút'),
+  v('Tăng ca', 'OT_HOLIDAY_MINUTES', 'Phút tăng ca ngày lễ', 'phút'),
   v('Khác', 'TRIP_DAYS', 'Số ngày công tác', 'ngày'),
+  v('Khác', 'MEAL_DAYS', 'Số ngày được tính cơm ca', 'ngày'),
   v('Khác', 'REGISTERED_DEPENDENT_COUNT', 'Số người phụ thuộc đã đăng ký', 'người'),
+  v('Khác', 'BONUS_AMOUNT', 'Tiền thưởng theo quyết định khen thưởng', 'đ'),
+  v('Khác', 'PENALTY_AMOUNT', 'Tiền phạt theo quyết định kỷ luật', 'đ'),
 ];
 
 /** Tên hợp lệ khác bộ máy vẫn cấp (trùng nghĩa biến đã có), không hiện trong bảng chọn. */
@@ -203,6 +216,10 @@ export const HRM_PAY_FORMULA_HIDDEN_NAMES: readonly string[] = ['ACTUAL_WORK_MIN
 
 export const HRM_PAY_FORMULA_FUNCTIONS = [
   { name: 'IF', insert: 'IF(, , )', label: 'Nếu' },
+  { name: 'AND', insert: 'AND(, )', label: 'Và (đúng tất cả)' },
+  { name: 'OR', insert: 'OR(, )', label: 'Hoặc (đúng một)' },
+  { name: 'NOT', insert: 'NOT()', label: 'Phủ định' },
+  { name: 'ABS', insert: 'ABS()', label: 'Trị tuyệt đối' },
   { name: 'MIN', insert: 'MIN(, )', label: 'Nhỏ hơn' },
   { name: 'MAX', insert: 'MAX(, )', label: 'Lớn hơn' },
   { name: 'ROUND', insert: 'ROUND(, 0)', label: 'Làm tròn' },

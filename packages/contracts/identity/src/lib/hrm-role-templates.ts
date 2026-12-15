@@ -111,7 +111,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
   {
     key: 'comp-ben',
     name: 'HRM - C&B',
-    description: 'Chính sách lương, mức lương, nhập phát sinh, tính lương và gửi duyệt.',
+    description: 'Chính sách lương, mức lương, thông tin bảo hiểm, nhập phát sinh, tính lương, gửi duyệt và trả lời trao đổi trên phiếu lương.',
     actions: [
       ...SELF_ACTIONS,
       'hrm.payroll.configure',
@@ -127,6 +127,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       'hrm.payroll.policy.manage',
       'hrm.payroll.input',
       'hrm.payroll.submit',
+      'hrm.payroll.payslip.reply',
     ],
   },
   {
@@ -142,6 +143,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       'hrm.payroll.finalize',
       'hrm.payroll.publish',
       'hrm.payroll.reopen',
+      'hrm.payroll.payslip.reply',
     ],
   },
   {

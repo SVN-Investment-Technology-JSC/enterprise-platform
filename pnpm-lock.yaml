@@ -249,6 +249,9 @@ importers:
       '@enterprise-platform/platform-profile':
         specifier: workspace:*
         version: link:../../packages/platform/profile
+      '@enterprise-platform/platform-report':
+        specifier: workspace:*
+        version: link:../../packages/platform/report
       '@enterprise-platform/platform-tenancy':
         specifier: workspace:*
         version: link:../../packages/platform/tenancy
@@ -1384,6 +1387,9 @@ importers:
       '@enterprise-platform/feature-module-shell':
         specifier: workspace:*
         version: link:../../packages/features/module-shell
+      '@enterprise-platform/feature-report':
+        specifier: workspace:*
+        version: link:../../packages/features/report
       '@enterprise-platform/shared-brand-icon':
         specifier: workspace:*
         version: link:../../packages/shared/brand-icon
@@ -1815,6 +1821,12 @@ importers:
         specifier: ^2.3.0
         version: 2.8.1
 
+  packages/contracts/report:
+    dependencies:
+      tslib:
+        specifier: ^2.3.0
+        version: 2.8.1
+
   packages/contracts/shared:
     dependencies:
       '@enterprise-platform/contracts-assistant':
@@ -2191,6 +2203,27 @@ importers:
         specifier: ^19.2.8
         version: 19.2.8
 
+  packages/features/report:
+    dependencies:
+      '@enterprise-platform/contracts-report':
+        specifier: workspace:*
+        version: link:../../contracts/report
+      '@enterprise-platform/feature-module-shell':
+        specifier: workspace:*
+        version: link:../module-shell
+      '@enterprise-platform/shared-ui':
+        specifier: workspace:*
+        version: link:../../shared/ui
+      lucide-react:
+        specifier: ^1.31.0
+        version: 1.31.0(react@19.2.8)
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+      xlsx-js-style:
+        specifier: 1.2.0
+        version: 1.2.0
+
   packages/features/shared:
     dependencies:
       '@enterprise-platform/contracts-shared':
@@ -2418,9 +2451,15 @@ importers:
       '@enterprise-platform/contracts-procedure-engine':
         specifier: workspace:*
         version: link:../../contracts/procedure-engine
+      '@enterprise-platform/contracts-report':
+        specifier: workspace:*
+        version: link:../../contracts/report
       '@enterprise-platform/contracts-task-approval':
         specifier: workspace:*
         version: link:../../contracts/task-approval
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../../platform/data-scope
       '@enterprise-platform/platform-identity':
         specifier: workspace:*
         version: link:../../platform/identity
@@ -2611,6 +2650,9 @@ importers:
       '@enterprise-platform/contracts-integration':
         specifier: workspace:*
         version: link:../../contracts/integration
+      '@enterprise-platform/contracts-report':
+        specifier: workspace:*
+        version: link:../../contracts/report
       '@enterprise-platform/contracts-workspace':
         specifier: workspace:*
         version: link:../../contracts/workspace
@@ -2673,6 +2715,9 @@ importers:
       '@enterprise-platform/contracts-integration':
         specifier: workspace:*
         version: link:../../contracts/integration
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../data-scope
       '@enterprise-platform/platform-identity':
         specifier: workspace:*
         version: link:../identity
@@ -2767,6 +2812,22 @@ importers:
         specifier: ^2.2.0
         version: 2.2.0
 
+  packages/platform/data-scope:
+    dependencies:
+      '@enterprise-platform/contracts-identity':
+        specifier: workspace:*
+        version: link:../../contracts/identity
+    devDependencies:
+      '@enterprise-platform/platform-entitlement':
+        specifier: workspace:*
+        version: link:../entitlement
+      '@types/pg':
+        specifier: ^8.21.0
+        version: 8.21.0
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.0
+
   packages/platform/entitlement:
     dependencies:
       '@enterprise-platform/adapter-database':
@@ -2793,6 +2854,9 @@ importers:
       '@enterprise-platform/contracts-tenancy':
         specifier: workspace:*
         version: link:../../contracts/tenancy
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../data-scope
       '@enterprise-platform/platform-entitlement':
         specifier: workspace:*
         version: link:../entitlement
@@ -2871,6 +2935,34 @@ importers:
       '@types/pg':
         specifier: ^8.21.0
         version: 8.21.0
+
+  packages/platform/report:
+    dependencies:
+      '@enterprise-platform/contracts-identity':
+        specifier: workspace:*
+        version: link:../../contracts/identity
+      '@enterprise-platform/contracts-report':
+        specifier: workspace:*
+        version: link:../../contracts/report
+      '@enterprise-platform/platform-identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@nestjs/common':
+        specifier: ^11.2.1
+        version: 11.2.1(reflect-metadata@0.2.2)(rxjs@7.8.1)
+    devDependencies:
+      '@enterprise-platform/platform-entitlement':
+        specifier: workspace:*
+        version: link:../entitlement
+      '@types/express':
+        specifier: ^5.0.6
+        version: 5.0.6
+      '@types/pg':
+        specifier: ^8.21.0
+        version: 8.21.0
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.0
 
   packages/platform/tenancy:
     dependencies:

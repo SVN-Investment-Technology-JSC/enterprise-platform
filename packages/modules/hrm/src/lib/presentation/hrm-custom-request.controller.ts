@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import {
   HrmApprovalPolicyService,
   approverPermissions,
@@ -145,11 +146,13 @@ export class HrmCustomRequestController {
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
+      employeeIds: branchEmployeeIds,
     } = await this.ctx.scoped(
       req,
       'hrm.request.read',
       employeeId,
       forApproval === '1' ? approverPermissions('custom') : [],
+      'hrm.request',
     );
     employeeId = visibleEmployeeId;
     if (typeId) requireUuid(typeId, 'Loại đơn');
@@ -167,7 +170,7 @@ export class HrmCustomRequestController {
     const range = appliedRangeFilter('custom', 'custom_requests', 7 + approvalScope.params.length + progress.params.length, applied);
     const filterParams = [
       tenantId,
-      employeeId || null,
+      employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }),
       typeId || null,
       status || null,
       fromDate || null,
@@ -177,7 +180,7 @@ export class HrmCustomRequestController {
       ...range.params,
     ];
     const whereSql = `tenant_id = $1
-          AND ($2::uuid IS NULL OR employee_id = $2)
+          AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))
           AND ($3::uuid IS NULL OR type_id = $3)
           AND ($4::text IS NULL OR status = $4)
           AND ($5::date IS NULL OR created_at >= $5)

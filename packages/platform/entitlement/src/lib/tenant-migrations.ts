@@ -172,6 +172,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0048-chat-stickers', path: 'tenant/core/0048-chat-stickers.sql' },
   { version: '0049-chat-user-settings', path: 'tenant/core/0049-chat-user-settings.sql' },
   { version: '0050-notification-pending-resolutions', path: 'tenant/core/0050-notification-pending-resolutions.sql' },
+  { version: '0051-data-scope-grants', path: 'tenant/core/0051-data-scope-grants.sql' },
+  { version: '0052-reports', path: 'tenant/core/0052-reports.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -725,6 +727,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0109-hrm-salary-decision-drop-grades',
       path: 'tenant/hrm/0109-hrm-salary-decision-drop-grades.sql',
+    },
+    {
+      version: '0110-hrm-payslip-policy-salary-rank',
+      path: 'tenant/hrm/0110-hrm-payslip-policy-salary-rank.sql',
+    },
+    {
+      version: '0111-hrm-decision-reward-discipline-termination',
+      path: 'tenant/hrm/0111-hrm-decision-reward-discipline-termination.sql',
     },
   ],
   inventory: [

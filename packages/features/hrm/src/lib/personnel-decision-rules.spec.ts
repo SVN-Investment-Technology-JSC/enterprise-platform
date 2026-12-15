@@ -59,7 +59,7 @@ describe('personnel decision rules', () => {
     expect(validateDecisionForm(adjust, { hasAccount: false })).toEqual(['Nhập lương cơ bản hợp lệ.']);
     expect(validateDecisionForm({ ...adjust, toBaseSalary: '20000000' }, { hasAccount: false })).toEqual([]);
     expect(validateDecisionForm({ ...adjust, toBaseSalary: '20000000', mode: 'RECORD' })).toEqual(['Điều chỉnh lương phải lập để duyệt và áp dụng.']);
-    expect(validateDecisionForm({ ...adjust, toBaseSalary: '20000000', salaryChanged: false })).toContain('Nhập mức lương mới.');
+    expect(validateDecisionForm({ ...adjust, toBaseSalary: '20000000', salaryChanged: false })).toContain('Nhập mức lương hoặc phụ cấp mới.');
     const payload = buildDecisionPayload({ ...adjust, toBaseSalary: '20000000' });
     expect(payload).toMatchObject({ decisionType: 'SALARY_ADJUST', salaryChanged: true, toBaseSalary: 20_000_000, toPositionNodeId: null });
     expect(payload).not.toHaveProperty('toSalaryType');

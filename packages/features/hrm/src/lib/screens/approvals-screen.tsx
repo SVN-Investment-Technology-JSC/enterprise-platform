@@ -92,7 +92,7 @@ function ApprovalsContent() {
   const initialTab = normalizeTab(searchParams?.get('tab'));
 
   const permissions = useHrmPermissions(),
-    permissionKey = permissions.actions.join('|');
+    permissionKey = permissions.viewActions.join('|');
   const [rows, setRows] = useState<Row[]>([]),
     [error, setError] = useState(''),
     [panelError, setPanelError] = useState(''),
@@ -153,6 +153,14 @@ function ApprovalsContent() {
   useEffect(() => {
     if (tabParam) patch({ tab: normalizeTab(tabParam) });
   }, [tabParam]);
+  // Người chỉ được XEM đơn theo nhánh (không duyệt): mở thẳng tab Tất cả, vì "Chờ tôi duyệt" luôn trống với họ.
+  const viewOnlyBranch =
+    !permissions.loading &&
+    (permissions.dataScopes ?? []).includes('hrm.request') &&
+    !permissions.any(['hrm.request.approve', 'hrm.request.approve.all', 'hrm.request.read', 'hrm.request.manage']);
+  useEffect(() => {
+    if (viewOnlyBranch && !tabParam) patch({ tab: 'ALL' });
+  }, [viewOnlyBranch, tabParam]);
   const availableSources = useMemo(
     () => approvalSourcesFor(permissionKey ? permissionKey.split('|') : []),
     [permissionKey],

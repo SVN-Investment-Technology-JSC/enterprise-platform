@@ -5,6 +5,7 @@ import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { HrmAccessGuard } from './infrastructure/hrm-access.guard.js';
 import { HrmInvalidInputInterceptor } from './infrastructure/hrm-invalid-input.interceptor.js';
 import { HrmPayrollSodController } from './presentation/hrm-payroll-sod.controller.js';
+import { HrmPayslipPolicyController } from './presentation/hrm-payslip-policy.controller.js';
 import { HrmApprovalPolicyService } from './infrastructure/hrm-approval-policy.js';
 import { HrmContextService } from './infrastructure/hrm-context.service.js';
 import { HrmRequestProxyService } from './infrastructure/hrm-request-proxy.js';
@@ -33,6 +34,7 @@ import { HrmShiftController } from './presentation/hrm-shift.controller.js';
 import { HrmWorkScheduleController } from './presentation/hrm-work-schedule.controller.js';
 import { HrmTimesheetController } from './presentation/hrm-timesheet.controller.js';
 import { HrmAttendanceMonitorController } from './presentation/hrm-attendance-monitor.controller.js';
+import { HrmReportSourcesController } from './presentation/hrm-report-sources.controller.js';
 import { HrmTimesheetBoardController } from './presentation/hrm-timesheet-board.controller.js';
 import { HrmTimeSettingsController } from './presentation/hrm-time-settings.controller.js';
 import { HrmRequestQuotaSettingsController } from './presentation/hrm-request-quota-settings.controller.js';
@@ -77,6 +79,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmSecondmentController,
     HrmTaskApprovalController,
     HrmPayrollSodController,
+    HrmPayslipPolicyController,
     HrmContractController,
     HrmCustodyController,
     HrmDependentController,
@@ -119,6 +122,7 @@ import { OrgHrmBridgeConsumer } from './infrastructure/org-hrm-bridge.consumer.j
     HrmRequestController,
     HrmTimesheetController,
     HrmTimesheetBoardController,
+    HrmReportSourcesController,
     HrmAttendanceMonitorController,
     HrmSalaryController,
     HrmSalaryProfileController,

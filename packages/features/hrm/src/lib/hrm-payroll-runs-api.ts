@@ -1,4 +1,5 @@
 import type {
+  HrmFinalizeWarning,
   HrmPayrollEligibleTimesheet,
   HrmPayrollItem,
   HrmPayrollOverview,
@@ -58,6 +59,9 @@ export const payrollRunsApi = {
   reject: (runId: string, reason: string, expectedUpdatedAt?: string) =>
     send<HrmPayrollRun>(`/payroll-runs/${runId}/reject`, 'POST', { reason, expectedUpdatedAt }),
   finalize: (runId: string) => send<HrmPayrollRun>(`/payroll-runs/${runId}/finalize`, 'POST'),
+  /** Cảnh báo trước khi chốt theo cài đặt (chỉ để người chốt xác nhận, không chặn). */
+  finalizeWarnings: (runId: string) =>
+    hrmFetch<{ data: HrmFinalizeWarning[] }>(`/payroll-runs/${runId}/finalize-warnings`).then((r) => r.data),
   publish: (runId: string) => send<unknown>(`/payroll-runs/${runId}/payslips/generate`, 'POST'),
   openAdjustment: (runId: string, reason: string) =>
     send<HrmPayrollRun>(`/payroll-runs/${runId}/adjustment-runs`, 'POST', { reason }),

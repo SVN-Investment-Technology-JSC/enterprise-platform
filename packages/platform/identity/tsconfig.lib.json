@@ -18,6 +18,9 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../data-scope/tsconfig.lib.json"
+    },
+    {
       "path": "../tenancy/tsconfig.lib.json"
     },
     {

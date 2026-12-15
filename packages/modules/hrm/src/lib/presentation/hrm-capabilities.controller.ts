@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { HrmPublicRoute } from '../infrastructure/hrm-access.guard.js';
 import { HRM_APPROVE_PERMISSIONS } from '../infrastructure/hrm-approval-policy.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { branchAreas } from '../infrastructure/hrm-data-scope.js';
 
 @Controller('v1')
 export class HrmCapabilitiesController {
@@ -34,6 +35,11 @@ export class HrmCapabilitiesController {
         tenantId: context.tenantId,
         // FE ẩn lựa chọn PROCEDURE khi false; API lưu binding từ chối PROCEDURE khi false.
         procedureAvailable: await this.ctx.procedureAvailable(context.tenantId),
+        // Loại dữ liệu HRM người này được xem theo nhánh sơ đồ tổ chức (cấp ở màn Phân quyền): giao diện mở danh sách
+        // tương ứng (Đơn từ, Bảng công, Nhân viên); máy chủ tự giới hạn đúng nhánh.
+        dataScopes: actions.includes('hrm.read')
+          ? await branchAreas(context.pool, context.tenantId, context.principal.userId)
+          : [],
       },
     };
   }

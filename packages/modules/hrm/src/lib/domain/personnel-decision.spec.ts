@@ -62,7 +62,7 @@ describe('personnel-decision: decisionShapeErrors', () => {
 
   it('điều chỉnh lương: không đổi chức danh, bắt buộc có mức lương mới', () => {
     const adjust: DecisionShape = { ...base, decisionType: 'SALARY_ADJUST', toPositionNodeId: null, salaryChanged: false };
-    expect(decisionShapeErrors(adjust)).toContain('Cần nhập mức lương mới.');
+    expect(decisionShapeErrors(adjust)).toContain('Cần nhập mức lương hoặc phụ cấp mới.');
     expect(decisionShapeErrors({ ...adjust, salaryChanged: true, toBaseSalary: 20_000_000 })).toEqual([]);
     expect(decisionShapeErrors({ ...adjust, salaryChanged: true, toBaseSalary: 20_000_000, toPositionNodeId: 'node' })).toContain(
       'Loại quyết định này không đổi chức danh.',

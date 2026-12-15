@@ -19,6 +19,13 @@ jest.mock('../hrm-permissions', () => ({
     displayName: '',
     can: (p: string) => mockActions.includes(p),
     any: (list: readonly string[]) => list.some((p) => mockActions.includes(p)),
+    // Không có phạm vi xem theo nhánh: màn hình hiện theo đúng quyền thật.
+    get viewActions() {
+      return this.actions;
+    },
+    get anyView() {
+      return this.any;
+    },
   }),
 }));
 // Dữ liệu mẫu nằm ở tháng 3/2026: cố định "tháng hiện tại" của màn hình để các tab theo tháng không phụ thuộc ngày chạy test.

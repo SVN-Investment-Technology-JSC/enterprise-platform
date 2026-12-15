@@ -42,13 +42,14 @@ describe('ModuleSwitcher', () => {
   it('một lưới: Trang chủ đầu tiên, phân hệ theo thứ tự dùng hằng ngày, phân hệ chưa kích hoạt mờ ở cuối', async () => {
     const panel = await openSwitcher();
     const links = within(panel).getAllByRole('link').filter((link) => link.hasAttribute('data-tile'));
-    // Lịch biểu (ứng dụng lõi, không phải phân hệ) luôn ở cuối, dưới cả phân hệ chưa kích hoạt.
+    // Ứng dụng lõi (Lịch biểu, Báo cáo; không phải phân hệ) luôn ở cuối, dưới cả phân hệ chưa kích hoạt.
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '/dashboard',
       '/modules/workspace',
       '/modules/hrm',
       '/modules/finance',
       '/calendar',
+      '/reports',
     ]);
     expect(within(links[1]).getByText('Dự án & Công việc')).toBeTruthy();
     expect(links[0].getAttribute('href')).toBe('/dashboard');
@@ -84,7 +85,9 @@ describe('ứng dụng lõi Lịch biểu trong menu', () => {
   it('nối vào cuối lưới, hiện mã LB, mở /calendar không kèm tiền tố phân hệ', async () => {
     const panel = await openSwitcher();
     const tiles = within(panel).getAllByRole('link').filter((link) => link.hasAttribute('data-tile'));
-    const last = tiles[tiles.length - 1];
+    // Lịch biểu đứng trước Báo cáo, cả hai là ứng dụng lõi ở cuối lưới.
+    const last = tiles[tiles.length - 2];
+    expect(tiles[tiles.length - 1].getAttribute('href')).toBe('/reports');
     expect(last.getAttribute('href')).toBe('/calendar');
     expect(within(last).getByText('Lịch biểu')).toBeTruthy();
     expect(within(last).getByText('LB')).toBeTruthy();

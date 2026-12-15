@@ -90,6 +90,7 @@ import { nextDayRestOf, otGroupRangesView, withOtMinutes } from '../infrastructu
 import { businessTripDetails } from '../infrastructure/hrm-trip-details.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
+import { employeeScopeParam } from '../infrastructure/hrm-employee-scope.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
 
@@ -239,13 +240,15 @@ export class HrmRequestController {
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
+      employeeIds: branchEmployeeIds,
     } = byMe
-      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined, employeeIds: undefined }
       : await this.ctx.scoped(
           req,
           'hrm.request.read',
           employeeId,
           forApproval === '1' ? approverPermissions('ot') : [],
+          'hrm.request',
         );
     employeeId = visibleEmployeeId;
     if (byMe) forApproval = undefined;
@@ -272,7 +275,7 @@ export class HrmRequestController {
     const range = appliedRangeFilter('ot', 'ot_requests', 6 + approvalScope.params.length + progress.params.length, applied);
     const filterParams = [
       tenantId,
-      employeeId || null,
+      employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }),
       fromDate || null,
       toDate || null,
       status || null,
@@ -281,7 +284,7 @@ export class HrmRequestController {
       ...range.params,
     ];
     const whereSql = `tenant_id = $1
-         AND ($2::uuid IS NULL OR employee_id = $2)
+         AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))
          AND ($3::date IS NULL OR work_date >= $3)
          AND ($4::date IS NULL OR work_date <= $4)
          AND ($5::text IS NULL OR status = $5)
@@ -631,13 +634,15 @@ export class HrmRequestController {
       tenantId,
       principal,
       employeeId: visibleEmployeeId,
+      employeeIds: branchEmployeeIds,
     } = byMe
-      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined }
+      ? { ...(await this.ctx.getContext(req, 'hrm.read')), employeeId: undefined, employeeIds: undefined }
       : await this.ctx.scoped(
           req,
           'hrm.request.read',
           employeeId,
           forApproval === '1' ? approverPermissions('business_trip') : [],
+          'hrm.request',
         );
     employeeId = visibleEmployeeId;
     if (byMe) forApproval = undefined;
@@ -662,14 +667,14 @@ export class HrmRequestController {
     const range = appliedRangeFilter('business_trip', 'business_trip_requests', 4 + approvalScope.params.length + progress.params.length, applied);
     const filterParams = [
       tenantId,
-      employeeId || null,
+      employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }),
       status || null,
       ...approvalScope.params,
       ...progress.params,
       ...range.params,
     ];
     const whereSql = `tenant_id = $1
-         AND ($2::uuid IS NULL OR employee_id = $2)
+         AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))
          AND ($3::text IS NULL OR status = $3)
          AND ${approvalScope.sql}
          AND ${progress.sql}

@@ -1469,6 +1469,39 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     }),
   }),
   directPolicy({
+    // Nhân viên gửi trao đổi, khiếu nại trên phiếu lương: báo người giữ quyền trả lời và người đã phát hành phiếu.
+    // Nội dung chỉ có kỳ lương và câu nhắn rút gọn, không chép số tiền.
+    eventType: 'hrm.payslip.feedback.sent',
+    module: 'hrm',
+    category: 'payslip',
+    priority: 'actionable',
+    recipients: { kind: 'permissions-in-payload', field: 'notifyPermissions', userFields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Nhân viên trao đổi về phiếu lương',
+      body: text(payload, 'summary', 'Có trao đổi mới trên phiếu lương.'),
+      deepLink: `/modules/hrm/payroll?view=payslip-feedback&selected=${id(payload, 'payslipId')}`,
+      sourceType: 'hrm_payslip_feedback',
+      sourceId: `${id(payload, 'payslipId')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
+    // HR trả lời trao đổi trên phiếu lương: báo nhân viên chủ phiếu, mở đúng phiếu.
+    eventType: 'hrm.payslip.feedback.replied',
+    module: 'hrm',
+    category: 'payslip',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['userId'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Phòng nhân sự đã trả lời về phiếu lương',
+      body: text(payload, 'summary', 'Phòng nhân sự đã trả lời trao đổi của bạn.'),
+      deepLink: `/hrm/payslips/${id(payload, 'payslipId')}`,
+      sourceType: 'hrm_payslip_feedback',
+      sourceId: `${id(payload, 'payslipId')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
     // Nhắc mỗi người duyệt một lần trong ngày; nội dung chỉ có số đếm.
     eventType: 'hrm.approval.reminder',
     module: 'hrm',
