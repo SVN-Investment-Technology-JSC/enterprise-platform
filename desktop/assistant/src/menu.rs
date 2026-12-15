@@ -70,6 +70,7 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Finance => "Tài chính",
         Tab::Inventory => "Kho & Tài sản",
         Tab::Maintenance => "Bảo trì",
+        Tab::Reports => "Báo cáo",
     }
 }
 
@@ -92,6 +93,7 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Finance => "/modules/finance",
         Tab::Inventory => "/modules/inventory",
         Tab::Maintenance => "/modules/maintenance",
+        Tab::Reports => "/reports",
     }
 }
 
@@ -132,6 +134,7 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Finance => "landmark",
         Tab::Inventory => "package",
         Tab::Maintenance => "wrench",
+        Tab::Reports => "chartBar",
     }
 }
 

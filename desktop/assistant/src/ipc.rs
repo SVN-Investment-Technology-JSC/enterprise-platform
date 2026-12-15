@@ -329,7 +329,7 @@ mod tests {
             Some(UiCommand::SetNav { order: vec![Tab::Documents, Tab::Notification], hidden: vec![Tab::Assistant] })
         );
         assert_eq!(parse_ui_command(r#"{"cmd":"setNav","order":[],"hidden":[]}"#), Some(UiCommand::SetNav { order: vec![], hidden: vec![] }));
-        let too_many = format!(r#"{{"cmd":"setNav","order":[{}],"hidden":[]}}"#, vec![r#""work""#; 17].join(","));
+        let too_many = format!(r#"{{"cmd":"setNav","order":[{}],"hidden":[]}}"#, vec![r#""work""#; crate::nav::MAX_KEYS + 1].join(","));
         for bad in [
             r#"{"cmd":"setNav"}"#, r#"{"cmd":"setNav","order":["work"]}"#, r#"{"cmd":"setNav","order":"work","hidden":[]}"#,
             r#"{"cmd":"setNav","order":["khong-co"],"hidden":[]}"#, r#"{"cmd":"setNav","order":[1],"hidden":[]}"#, r#"{"cmd":"setNav","order":[],"hidden":[null]}"#, &too_many,

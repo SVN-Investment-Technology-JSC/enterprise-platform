@@ -71,6 +71,7 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
             crate::panel::Tab::Maintenance => ("Bảo trì", "Kế hoạch & lịch sử bảo trì"),
             crate::panel::Tab::Finance => ("Tài chính", "Phiếu thu, phiếu chi & báo cáo"),
             crate::panel::Tab::Requests => ("Nhân sự", "Nhân sự & Công"),
+            crate::panel::Tab::Reports => ("Báo cáo", "Báo cáo tuỳ biến"),
             _ => ("Mạng nội bộ", "Bảng tin & Nhóm"),
         };
     }
