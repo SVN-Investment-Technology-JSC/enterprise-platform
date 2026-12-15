@@ -62,6 +62,7 @@ import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 
 import { documentDragProps, downloadFromUrl, useDocumentDrop } from '@enterprise-platform/shared-ui';
+import { useKeepInViewport } from './use-keep-in-viewport';
 /** Cột có thể đổi chỗ của bảng tài liệu, theo thứ tự mặc định; cột Thao tác luôn đứng cuối. */
 const DOC_COLUMNS = ['name', 'location', 'version', 'links', 'updated'] as const;
 const DOC_COLUMN_DEFAULTS: readonly string[] = DOC_COLUMNS;
@@ -866,6 +867,7 @@ export function DocumentPanel({
   // Bộ lọc gom trong một nút "Bộ lọc" (bảng nổi); đóng khi bấm ra ngoài hoặc nhấn Esc.
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(panelBox, panelOpen);
   useEffect(() => {
     if (!panelOpen) return undefined;
     const close = (event: MouseEvent) => {

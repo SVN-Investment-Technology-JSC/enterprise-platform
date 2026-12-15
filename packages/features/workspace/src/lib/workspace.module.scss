@@ -1670,6 +1670,8 @@
 .timelinePanelBox {
   position: relative;
   flex: none;
+  /* Ô tìm kiếm rộng cố định (320px) co lại cho vừa thẻ khi cửa sổ hẹp, không tràn ra ngoài. */
+  max-width: 100%;
 }
 
 /* Bảng bộ lọc: nổi trên hai cột, canh phải theo nút "Bộ lọc". */
@@ -9350,7 +9352,9 @@ button.kpiCard {
 
 .pageHeadEnd {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   margin-left: auto;
 }
@@ -11383,6 +11387,9 @@ button.kpiCard {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+  /* Cho thanh công cụ co theo bề ngang thẻ rồi xuống dòng; không thì thanh tab dài ép cả hàng tràn ra ngoài thẻ khi cửa sổ hẹp. */
+  min-width: 0;
+  max-width: 100%;
 }
 
 .reqCount {

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { WORK_COLUMNS, type WorkColumnId } from '../work-table-store';
 import styles from '../workspace.module.scss';
 import { Tooltip } from './tooltip';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 /**
  * Nút "Cột" mở bảng chọn cột hiển thị của bảng công việc. Cột Công việc luôn hiện. Mỗi người tự chọn, lưu theo
@@ -23,6 +24,7 @@ export function ColumnPicker({
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useKeepInViewport(box, open);
 
   // Bấm ra ngoài hoặc Esc thì đóng.
   useEffect(() => {

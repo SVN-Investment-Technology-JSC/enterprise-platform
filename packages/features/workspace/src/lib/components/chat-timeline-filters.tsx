@@ -19,6 +19,7 @@ import { Input } from './form-controls';
 import { MultiSelectBox } from './multi-select-box';
 import { Tooltip } from './tooltip';
 import { fold } from './people-picker';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 export interface ChatTimelineFiltersProps {
   readonly draft: TimelineFilterDraft;
@@ -55,6 +56,7 @@ export function ChatTimelineFilters({ draft, onChange, members, items, nameOf, s
   const set = (patch: Partial<TimelineFilterDraft>) => onChange({ ...draft, ...patch });
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(panelBox, panelOpen);
 
   const authorOptions = useMemo<PickOption[]>(
     () => members.map((member) => ({ id: member.userId, label: nameOf(member.userId) })),

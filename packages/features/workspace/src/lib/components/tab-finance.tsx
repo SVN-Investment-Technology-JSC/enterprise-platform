@@ -27,6 +27,7 @@ import { Dialog, Field } from './dialog';
 import { ReorderableTh, ResetColumnLayoutButton } from './reorderable-th';
 import { useFillViewportHeight } from './use-fill-viewport';
 import { Tooltip } from './tooltip';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 export interface TabFinanceProps {
   readonly projectId: string;
@@ -107,6 +108,7 @@ export function TabFinance({ projectId, initial, onChanged }: TabFinanceProps) {
   const ledger = useRef<HTMLDivElement>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(panelBox, panelOpen);
   const columns = useColumnOrder('project-finance', undefined, LEDGER_COLUMNS, LEDGER_PINNED);
   const sizing = useColumnWidths('project-finance', undefined, LEDGER_ALL_IDS);
 

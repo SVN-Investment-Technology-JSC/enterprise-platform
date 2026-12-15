@@ -44,6 +44,7 @@ import { useDirectory } from './use-directory';
 import { MonthPickField } from './month-pick-field';
 import { useFillViewportHeight } from './use-fill-viewport';
 import { Tooltip } from './tooltip';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 /** Đường mở hồ sơ ở module Quy trình; module đó chưa có đường tới từng hồ sơ. */
 const PROCEDURE_LAUNCH_URL = '/modules/procedure#workspace';
@@ -193,6 +194,7 @@ export function TabRequests({
   const [direction, setDirection] = useState<SortDirection>('desc');
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(panelBox, panelOpen);
   const frame = useRef<HTMLDivElement>(null);
   // Thẻ danh sách chiếm đúng phần cao còn lại và cuộn bên trong, nên trang không bị cuộn thêm.
   useFillViewportHeight(frame);

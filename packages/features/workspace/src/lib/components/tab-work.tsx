@@ -61,6 +61,7 @@ import {
 import { ColumnPicker } from './column-picker';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
 import { ReorderableTh, ResetColumnLayoutButton } from './reorderable-th';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 const PAGE_SIZE_OPTIONS = WORK_TABLE_PAGE_SIZES.map((size) => ({ value: String(size), label: `${size} / trang` }));
 const NO_COLLAPSED: readonly string[] = [];
@@ -280,6 +281,7 @@ function TabWorkImpl({
   const compare = useMemo(() => workComparator(sort, direction), [sort, direction]);
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(panelBox, panelOpen);
   const frame = useRef<HTMLDivElement>(null);
   // Thẻ danh sách chiếm đúng phần cao còn lại và cuộn bên trong, nên trang không bị cuộn thêm.
   useFillViewportHeight(frame, undefined, view);

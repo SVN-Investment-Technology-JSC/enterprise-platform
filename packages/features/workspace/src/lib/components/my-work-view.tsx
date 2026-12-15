@@ -119,6 +119,7 @@ import { Checkbox } from '../ui/checkbox';
 import { buildMyWorkSearch, searchWords, splitHighlight } from '../my-work-search';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
 import { ReorderableTh, ResetColumnLayoutButton } from './reorderable-th';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 /** Nhãn các trường tìm trong bảng "Tìm theo". */
 const SEARCH_FIELD_LABELS: Record<MyWorkSearchField, string> = {
@@ -279,6 +280,7 @@ function MyWorkBody({ onOpen, onOpenTask, target, canWriteTasks = true, canCreat
   const [draft, setDraft] = useState(ui.search.q);
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
   const searchBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(searchBox, searchPanelOpen);
   const searchFields = ui.search.fields;
   const commitSearch = useCallback(
     (q: string, fields: readonly MyWorkSearchField[] = searchFields) => setSearch({ q, fields }),
@@ -365,6 +367,7 @@ function MyWorkBody({ onOpen, onOpenTask, target, canWriteTasks = true, canCreat
   const [responding, setResponding] = useState<string>();
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(panelBox, panelOpen);
   const frame = useRef<HTMLDivElement>(null);
   const listScroll = useRef<HTMLDivElement>(null);
 
@@ -2012,6 +2015,8 @@ function CreateMenu({
   onNewWorkItem: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useKeepInViewport(box, open);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const cancelClose = () => {
@@ -2030,6 +2035,7 @@ function CreateMenu({
 
   return (
     <div
+      ref={box}
       className={styles.createMenu}
       onMouseEnter={() => {
         cancelClose();
