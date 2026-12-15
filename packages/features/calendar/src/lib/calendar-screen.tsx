@@ -18,7 +18,7 @@ import { effectiveUserIds } from './filter-model';
 import { groupByDay } from './calendar-layout';
 import { itemTarget } from './item-view';
 import { PendingPanel } from './pending-panel';
-import { pendingEligible, PENDING_SIDE_MIN_WIDTH } from './pending-model';
+import { pendingCountByDay, pendingEligible, pendingOnDay, PENDING_SIDE_MIN_WIDTH } from './pending-model';
 import { MonthView } from './month-view';
 import { DispatchDialog, type DispatchDefaults } from './dispatch-dialog';
 import { FleetView } from './fleet-view';
@@ -69,7 +69,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
-  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month', showPending: true }));
+  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month', showPending: false }));
   const [prefsReady, setPrefsReady] = useState(false);
   const [today] = useState(() => startOfDay(new Date()));
   const [anchor, setAnchor] = useState<Date>(today);
@@ -176,6 +176,8 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   // Cột "Chờ duyệt": cùng kỳ, người xem và nguồn với lưới; không phụ thuộc bộ lọc loại lịch (loại lịch chỉ áp cho lịch EVENT).
   const pendingQuery = useMemo(() => ({ from: itemsQuery.from, to: itemsQuery.to, userIds: itemsQuery.userIds, sources: itemsQuery.sources }), [itemsQuery.from, itemsQuery.to, itemsQuery.userIds, itemsQuery.sources]);
   const loadedPending = useCalendarPending(api, calendarOn, pendingQuery);
+
+  const pendingCounts = useMemo(() => pendingCountByDay(loadedPending.data), [loadedPending.data]);
 
   const weekRange = useMemo(() => viewRange('week', anchor), [anchor]);
   const roomsOn = Boolean(scope && settings && prefsReady && prefs.tab === 'rooms');
@@ -342,7 +344,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
                 <div className={styles.viewArea} aria-busy={loadedItems.loading}>
                   {loadedItems.loading ? <span className={styles.busy}><Loader2 size={14} className={ui.spin} aria-hidden /> Đang tải...</span> : null}
                   {view === 'month' ? (
-                    <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate={canCreate} onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
+                    <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate={canCreate} pendingCounts={pendingCounts} onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
                   ) : view === 'agenda' ? (
                     <AgendaView items={items} anchor={anchor} today={today} showSubject={showSubject} onOpenItem={openItem} />
                   ) : (
@@ -432,12 +434,14 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
         <DayListDialog
           day={dayList}
           items={dayItems}
+          pending={pendingOnDay(loadedPending.data, toYmd(dayList))}
           showSubject={showSubject}
           canCreate={canCreate}
           onOpenItem={(item) => {
             setDayList(null);
             openItem(item);
           }}
+          onOpenPending={navigate}
           onCreate={() => openCreate({ startDate: toYmd(dayList) })}
           onClose={() => setDayList(null)}
         />

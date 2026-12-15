@@ -258,3 +258,46 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Hộp danh sách của một ngày: mục "Chờ duyệt" tách bạch dưới danh sách đã duyệt. */
+.daySection {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ept-neutral-300, #d1d5db);
+}
+
+.daySectionTitle {
+  margin: 0 0 6px;
+  color: var(--ept-neutral-600, #475569);
+  font-size: var(--fs-small, 13px);
+  font-weight: 700;
+}
+
+.daySection .daySectionTitle {
+  color: var(--ept-warning-700, #b45309);
+}
+
+/* Dấu nhỏ ở ô ngày: có đơn chờ duyệt trong ngày (không chiếm chỗ thanh sự kiện). */
+.dayMark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  margin-left: auto;
+  padding: 0 2px;
+  border: 1px dashed var(--ept-warning-600, #d97706);
+  border-radius: 999px;
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-700, #b45309);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.dayMark:hover {
+  background: var(--ept-primary-100, #fef3c7);
+}
