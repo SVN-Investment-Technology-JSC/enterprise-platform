@@ -151,6 +151,22 @@ describe('ProjectForm: khách hàng bắt buộc', () => {
     expect(onCreate).not.toHaveBeenCalled();
   });
 
+  it('dấu + cạnh ô khách hàng mở khung tạo nhanh; lưu xong tự chọn khách mới, tên dự án còn nguyên', async () => {
+    mocked.createCustomer.mockResolvedValue({ id: 'k2', code: 'KH02', name: 'Công ty Mới' } as never);
+    render(<ProjectForm open onClose={jest.fn()} onCreate={jest.fn()} onUpdate={jest.fn()} />);
+    await screen.findByPlaceholderText(/Chọn khách hàng/);
+    fireEvent.change(nameInput(), { target: { value: 'Dự án mới' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm khách hàng nhanh' }));
+    fireEvent.change(screen.getByLabelText('Mã khách hàng mới'), { target: { value: 'kh02' } });
+    fireEvent.change(screen.getByLabelText('Tên khách hàng mới'), { target: { value: 'Công ty Mới' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu khách hàng' }));
+    await waitFor(() => expect(mocked.createCustomer).toHaveBeenCalledWith({ code: 'KH02', name: 'Công ty Mới' }));
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText(/Chọn khách hàng/) as HTMLInputElement).value).toBe('KH02 · Công ty Mới'),
+    );
+    expect(nameInput().value).toBe('Dự án mới');
+  });
+
   it('form tạo báo trước phòng ban tenant cấu hình tự thêm; form sửa thì không', async () => {
     mocked.loadProjectArchiveSettings.mockResolvedValue({
       autoArchive: false,

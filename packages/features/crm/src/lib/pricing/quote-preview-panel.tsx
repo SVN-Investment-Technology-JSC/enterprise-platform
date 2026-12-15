@@ -19,6 +19,7 @@ import { SettingsHeader } from '../settings/settings-kit';
 import { Callout, Card, DataTable, FormSection, IconAction, MoneyCell, NUMERIC_COLUMN, type DataColumn } from '../ui';
 import local from './pricing.module.scss';
 import { NO_PRICE_LISTS_TEXT, PICK_PRICE_LIST_FIRST, PriceListSelect, priceListOptions, todayInVietnam, usePriceLists } from './price-list-select';
+import { QuickAddCustomer } from '../components/quick-add-customer';
 import { useCustomerOptions } from './pricing-options';
 import { buildPricingSheet, formatMoney, formatPercent, parseInputNumber, parseVatRate } from './pricing.model';
 
@@ -159,15 +160,22 @@ export function QuotePreviewPanel() {
             <PriceListSelect lists={priceLists} date={priceDate} value={priceListId} onChange={setPriceListId} />
           </Field>
           <Field label="Khách hàng" hint="Nhóm khách lấy theo hồ sơ">
-            <SearchableSelect
-              options={customers.options}
-              value={customerId}
-              placeholder="Tìm khách theo tên, mã"
-              emptyText="Không tìm thấy khách hàng"
-              clearable
-              onSearchChange={customers.onSearchChange}
-              onChange={setCustomerId}
-            />
+            <QuickAddCustomer
+              onChosen={(created) => {
+                customers.add({ value: created.id, label: created.name, badge: created.code });
+                setCustomerId(created.id);
+              }}
+            >
+              <SearchableSelect
+                options={customers.options}
+                value={customerId}
+                placeholder="Tìm khách theo tên, mã"
+                emptyText="Không tìm thấy khách hàng"
+                clearable
+                onSearchChange={customers.onSearchChange}
+                onChange={setCustomerId}
+              />
+            </QuickAddCustomer>
           </Field>
           <Field label="Hoặc nhóm khách hàng" hint={customerId ? 'Đã chọn khách: nhóm theo hồ sơ khách' : undefined}>
             <SearchableSelect

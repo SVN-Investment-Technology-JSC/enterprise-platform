@@ -17,6 +17,7 @@ import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { ExternalLink, FileText, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { QuickAddCustomer, withCustomer, type CustomerRef } from '../components/quick-add-customer';
 import { SaleTargetFields } from '../components/sale-target-fields';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
@@ -497,7 +498,7 @@ function NewQuoteForm({
   const { people, currentUserId } = useCrm();
   const lookups = useQuoteFormLookups();
   const [handoff] = useState(() => fullScreenHandoff);
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
+  const [customers, setCustomers] = useState<readonly CustomerRef[]>([]);
   const [opportunities, setOpportunities] = useState<readonly OpportunitySummary[]>([]);
   const [customerId, setCustomerId] = useState(handoff?.customerId ?? '');
   const [opportunityId, setOpportunityId] = useState(handoff?.opportunityId ?? '');
@@ -691,14 +692,22 @@ function NewQuoteForm({
             />
           </Field>
           <Field label="Báo giá đến (khách hàng)" required={!opportunityId}>
-            <SearchableSelect
-              options={customerOptions(customers)}
-              value={opportunityId ? (opportunity?.customerId ?? '') : customerId}
-              placeholder={opportunityId ? (opportunity?.customerName ?? 'Theo dự án bán hàng') : 'Chọn khách hàng'}
+            <QuickAddCustomer
               disabled={Boolean(opportunityId)}
-              clearable
-              onChange={change(setCustomerId)}
-            />
+              onChosen={(created) => {
+                setCustomers((current) => withCustomer(current, created));
+                change(setCustomerId)(created.id);
+              }}
+            >
+              <SearchableSelect
+                options={customerOptions(customers)}
+                value={opportunityId ? (opportunity?.customerId ?? '') : customerId}
+                placeholder={opportunityId ? (opportunity?.customerName ?? 'Theo dự án bán hàng') : 'Chọn khách hàng'}
+                disabled={Boolean(opportunityId)}
+                clearable
+                onChange={change(setCustomerId)}
+              />
+            </QuickAddCustomer>
           </Field>
         </FormSection>
         <FormSection title="Nội dung báo giá" columns={1}>

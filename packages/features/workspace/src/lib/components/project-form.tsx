@@ -672,17 +672,33 @@ export function ProjectForm({
           </Field>
         ) : (
         <Field label="Khách hàng" required>
-          <SearchableSelect
-            options={customers.map((customer) => ({
-              value: customer.id,
-              label: `${customer.code} · ${customer.name}`,
-            }))}
-            value={form.customerId}
-            placeholder="Chọn khách hàng (gõ mã hoặc tên để lọc)…"
-            emptyText="Chưa có khách hàng nào khớp."
-            clearable
-            onChange={(value) => set({ customerId: value })}
-          />
+          <div className={styles.selectWithAction}>
+            <SearchableSelect
+              options={customers.map((customer) => ({
+                value: customer.id,
+                label: `${customer.code} · ${customer.name}`,
+              }))}
+              value={form.customerId}
+              placeholder="Chọn khách hàng (gõ mã hoặc tên để lọc)…"
+              emptyText="Chưa có khách hàng nào khớp."
+              clearable
+              onChange={(value) => set({ customerId: value })}
+            />
+            {/* Dấu + mở khung tạo nhanh ngay dưới ô (mã và tên), tạo xong tự chọn khách mới. */}
+            <Tooltip content="Thêm khách hàng nhanh">
+              <span>
+                <button
+                  type="button"
+                  className={styles.draftIconButton}
+                  aria-label="Thêm khách hàng nhanh"
+                  aria-expanded={addCustomer}
+                  onClick={() => setAddCustomer(true)}
+                >
+                  <Plus size={15} />
+                </button>
+              </span>
+            </Tooltip>
+          </div>
           {addCustomer ? (
             // Tạo nhanh khách hàng ngay trong hộp dự án, khỏi rời form rồi quay lại.
             <div className={styles.inlineCreate}>
@@ -740,15 +756,7 @@ export function ProjectForm({
                 </button>
               </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              className={styles.linkButton}
-              onClick={() => setAddCustomer(true)}
-            >
-              <Plus size={13} /> Tạo khách hàng mới
-            </button>
-          )}
+          ) : null}
         </Field>
         )}
         <Field label="Ngày bắt đầu">
