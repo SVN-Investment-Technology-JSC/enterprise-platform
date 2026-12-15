@@ -20,13 +20,12 @@ import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import { SaleTargetFields } from '../components/sale-target-fields';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
-import { createQuote, getCustomer, getMyQuoteSignature, getOpportunity, listCustomers, listOpportunities, listQuotes } from '../crm-api';
+import { createQuote, getCustomer, getOpportunity, listCustomers, listOpportunities, listQuotes } from '../crm-api';
 import { buildQuoteLayoutData, quoteExportFileName } from '../quote-layout/quote-layout.data';
 import { openPickerAfterLoad } from './quote-editor';
 import { buildCustomFields, buildExtraFields, generalInfoError, quoteFormErrorMessage, type CustomFieldTexts, type ExtraRow } from './quote-form-edit.model';
 import { ExtraFieldsEditor } from './quote-extra-fields';
-import { QuoteSignatureSection } from './quote-signature-section';
-import { buildSignature, previewSignature } from './quote-signature.model';
+import { useNewQuoteSavedFields } from './use-my-saved-fields';
 import { CustomFieldsEditor, GeneralFields, TemplatePicker, useQuoteFormLookups, type GeneralState } from './quote-form-parts';
 import { labelOptions, useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
@@ -241,8 +240,8 @@ interface NewQuoteInput {
   readonly note: string;
   readonly custom: CustomFieldTexts;
   readonly extra: readonly ExtraRow[];
-  /** Chữ ký người lập đang nhập; rỗng (chưa tải xong chữ ký đã lưu) thì không gửi, server tự điền theo người phụ trách. */
-  readonly signature?: string;
+  /** Đã biết trường người lập lưu dùng lại (đã tự thêm vào `extra`): luôn gửi `extraFields`, kể cả rỗng, để server không tự thêm lại. */
+  readonly extraExplicit?: boolean;
   /**
    * Tổ chức báo giá (màn lập mới, plan 16.4). Rỗng (hộp thoại lập nhỏ, hoặc màn lập mới chưa tải xong danh sách tổ chức):
    * không gửi, server dùng tổ chức mặc định.
@@ -272,8 +271,6 @@ function checkNewQuote(input: NewQuoteInput, fields: readonly CustomFieldDefinit
   if (!builtCustom.ok) return { ok: false, error: builtCustom.error };
   const builtExtra = buildExtraFields(input.extra, fields);
   if (!builtExtra.ok) return { ok: false, error: builtExtra.error };
-  const builtSignature = input.signature !== undefined ? buildSignature(input.signature) : undefined;
-  if (builtSignature && !builtSignature.ok) return { ok: false, error: builtSignature.error };
   const problems = input.seller ? sellerErrors(input.seller) : {};
   const firstProblem = Object.values(problems)[0];
   if (firstProblem) return { ok: false, error: firstProblem, sellerErrors: problems };
@@ -290,8 +287,7 @@ function checkNewQuote(input: NewQuoteInput, fields: readonly CustomFieldDefinit
       templateId: general.templateId || null,
       quoteTypeId: general.typeId || null,
       customFields: builtCustom.values,
-      ...(builtExtra.fields.length ? { extraFields: builtExtra.fields } : {}),
-      ...(builtSignature?.ok ? { signature: builtSignature.signature } : {}),
+      ...(builtExtra.fields.length || input.extraExplicit ? { extraFields: builtExtra.fields } : {}),
       ...(input.seller ? sellerPatch(input.seller) : {}),
       ...(input.priceListId ? { priceListId: input.priceListId } : {}),
     },
@@ -361,6 +357,7 @@ export function CreateQuoteDialog({
   const [general, setGeneral] = useState<GeneralState>(initialGeneral);
   const [custom, setCustom] = useState<CustomFieldTexts>({});
   const [extra, setExtra] = useState<readonly ExtraRow[]>([]);
+  const { saved: savedFields, explicit: extraExplicit } = useNewQuoteSavedFields(false, setExtra);
   const [nameError, setNameError] = useState<string>();
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -382,7 +379,7 @@ export function CreateQuoteDialog({
   useDefaultTemplate(lookups, setGeneral);
 
   async function save() {
-    const checked = checkNewQuote({ opportunityId, customerId, general, note, custom, extra }, lookups.fields);
+    const checked = checkNewQuote({ opportunityId, customerId, general, note, custom, extra, extraExplicit }, lookups.fields);
     if (!checked.ok) {
       setNameError(checked.nameError);
       return setError(checked.error);
@@ -402,7 +399,7 @@ export function CreateQuoteDialog({
   }
 
   function openFull() {
-    fullScreenHandoff = { opportunityId, customerId, general, note, custom, extra };
+    fullScreenHandoff = { opportunityId, customerId, general, note, custom, extra, extraExplicit };
     const hash = newQuoteHash({ opportunityId: opportunityId || undefined, customerId: customerId || undefined });
     onClose();
     if (onOpenFull) onOpenFull(hash);
@@ -471,6 +468,7 @@ export function CreateQuoteDialog({
           rows={extra}
           definitions={lookups.fields}
           custom={custom}
+          savedFields={savedFields}
           onChange={(next) => {
             if (next.extra) setExtra(next.extra);
             if (next.custom) setCustom(next.custom);
@@ -527,8 +525,7 @@ function NewQuoteForm({
   const [note, setNote] = useState(handoff?.note ?? '');
   const [custom, setCustom] = useState<CustomFieldTexts>(handoff?.custom ?? {});
   const [extra, setExtra] = useState<readonly ExtraRow[]>(handoff?.extra ?? []);
-  /** Chữ ký người lập: tự điền từ chữ ký đã lưu của người đang đăng nhập khi tải xong. */
-  const [signature, setSignature] = useState<string | undefined>(handoff?.signature);
+  const { saved: savedFields, explicit: extraExplicit } = useNewQuoteSavedFields(Boolean(handoff?.extraExplicit), setExtra);
   /** Rỗng cho tới khi chọn sẵn tổ chức mặc định (hoặc người lập chọn); khi đó lập báo giá không gửi tổ chức. */
   const [seller, setSeller] = useState<SellerState | undefined>(handoff?.seller);
   const [priceListId, setPriceListId] = useState(handoff?.priceListId ?? '');
@@ -560,18 +557,6 @@ function NewQuoteForm({
   useEffect(() => {
     fullScreenHandoff = undefined;
   }, []);
-
-  // Chữ ký người lập: tự điền từ chữ ký đã lưu của người đăng nhập (chưa có hoặc tải lỗi thì để trống, vẫn nhập tay được).
-  useEffect(() => {
-    if (handoff?.signature) return undefined;
-    let active = true;
-    getMyQuoteSignature()
-      .then((mine) => active && setSignature((current) => current ?? mine.signature ?? ''))
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [handoff]);
 
   // Tham số trên đường dẫn: chỉ nhận id dạng uuid đọc được; sai hoặc không có thì bỏ qua, không báo lỗi trang.
   useEffect(() => {
@@ -621,8 +606,8 @@ function NewQuoteForm({
   }, [effectiveCustomerId]);
 
   const input = useMemo<NewQuoteInput>(
-    () => ({ opportunityId, customerId, general, note, custom, extra, signature, seller, priceListId }),
-    [opportunityId, customerId, general, note, custom, extra, signature, seller, priceListId],
+    () => ({ opportunityId, customerId, general, note, custom, extra, extraExplicit, seller, priceListId }),
+    [opportunityId, customerId, general, note, custom, extra, extraExplicit, seller, priceListId],
   );
   const previewInput = useDebounced(input, 300);
   const chosenOrganization = useSalesOrganization(previewInput.seller ? organizationIdOf(previewInput.seller) : null);
@@ -637,7 +622,6 @@ function NewQuoteForm({
       note: previewInput.note,
       customFields: built.ok ? built.values : {},
       extraFields: builtExtra.ok ? builtExtra.fields : [],
-      signature: previewSignature(previewInput.signature),
       customer: shownCustomer,
       opportunity: opportunity ? { id: opportunity.id, name: opportunity.name } : null,
       priceList: priceLists.find((item) => item.id === previewInput.priceListId) ?? null,
@@ -714,7 +698,6 @@ function NewQuoteForm({
         organizations={organizations}
         errors={sellerFieldErrors}
       />
-      <QuoteSignatureSection value={signature ?? ''} onChange={change(setSignature)} editable loading={signature === undefined} />
       <Card title="Thông tin chung" aria-label="Thông tin báo giá">
         {error ? (
           <Callout tone="danger" role="alert">
@@ -764,6 +747,7 @@ function NewQuoteForm({
             rows={extra}
             definitions={lookups.fields}
             custom={custom}
+            savedFields={savedFields}
             onChange={(next) => {
               if (next.extra) change(setExtra)(next.extra);
               if (next.custom) change(setCustom)(next.custom);

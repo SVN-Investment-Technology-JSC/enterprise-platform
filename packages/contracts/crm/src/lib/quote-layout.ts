@@ -332,7 +332,6 @@ export const QUOTE_LAYOUT_VARIABLES: readonly QuoteLayoutVariable[] = [
   { key: 'owner.name', label: 'Tên người phụ trách', group: 'owner' },
   { key: 'owner.email', label: 'Email người phụ trách', group: 'owner' },
   { key: 'owner.phone', label: 'Điện thoại người phụ trách', group: 'owner' },
-  { key: 'owner.contact', label: 'Chữ ký người lập (nhiều dòng)', group: 'owner' },
   { key: 'totals.subtotal', label: 'Cộng tiền hàng', group: 'totals' },
   { key: 'totals.discount', label: 'Chiết khấu', group: 'totals' },
   { key: 'totals.fees', label: 'Phí', group: 'totals' },
@@ -345,6 +344,7 @@ export const QUOTE_LAYOUT_VARIABLES: readonly QuoteLayoutVariable[] = [
 /** Tiền tố biến trường tuỳ biến: `custom.<uuid>`. */
 export const QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX = 'custom.';
 
+const LEGACY_VARIABLE_KEYS: ReadonlySet<string> = new Set(['owner.contact', 'owner.title']);
 const VARIABLE_KEYS: ReadonlySet<string> = new Set(QUOTE_LAYOUT_VARIABLES.map((variable) => variable.key));
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -364,6 +364,8 @@ export const quoteLayoutExtraVariable = (
 /** Biến được phép: có trong danh sách cố định, `extra.N.label|value`, hoặc `custom.<uuid>` (không kiểm trường còn tồn tại). */
 export function isQuoteLayoutVariable(name: string): boolean {
   if (VARIABLE_KEYS.has(name)) return true;
+  // Biến đã từng có (chữ ký người lập, đã bỏ): mẫu đã lưu dùng thì vẫn hợp lệ và in rỗng, không làm vỡ mẫu.
+  if (LEGACY_VARIABLE_KEYS.has(name)) return true;
   if (QUOTE_LAYOUT_EXTRA_VARIABLE_PATTERN.test(name)) return true;
   return (
     name.startsWith(QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX) && UUID_PATTERN.test(name.slice(QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX.length))
@@ -571,33 +573,9 @@ export function withQuoteExtraFieldsBlock(layout: QuoteLayout, count: number): Q
   return { ...layout, blocks: [...layout.blocks.slice(0, insertAt), block, ...layout.blocks.slice(insertAt)] };
 }
 
-/** Biến mà mẫu đã dùng để in cả chữ ký; có biến này thì không tự thêm khối liên hệ. */
-const CONTACT_VARIABLES = ['{{owner.contact}}'] as const;
-
-/**
- * Bố cục dùng khi in: có chữ ký người lập (`contact`) mà mẫu chưa dùng `{{owner.contact}}` thì tự thêm mục "Người liên hệ:"
- * (nhãn đậm, nội dung chữ ký nhiều dòng ngay dưới, cùng lề trái với các mục phía trên) ngay trước khối chữ ký (không có thì
- * cuối bố cục). Mẫu đã có `{{owner.contact}}` thì giữ nguyên.
- */
-export function withQuoteContactBlock(layout: QuoteLayout, contact: boolean): QuoteLayout {
-  if (!contact) return layout;
-  const text = JSON.stringify(layout.blocks);
-  if (CONTACT_VARIABLES.some((variable) => text.includes(variable))) return layout;
-  const block: QuoteLayoutBlock = {
-    id: 'contact-terms',
-    type: 'terms',
-    numbered: false,
-    marginTopMm: 1,
-    items: [{ label: 'Người liên hệ', value: '{{owner.contact}}' }],
-  };
-  const signatureAt = layout.blocks.findIndex((item) => item.type === 'signature');
-  const insertAt = signatureAt < 0 ? layout.blocks.length : signatureAt;
-  return { ...layout, blocks: [...layout.blocks.slice(0, insertAt), block, ...layout.blocks.slice(insertAt)] };
-}
-
-/** Bố cục cho xem trước, in, xuất file: gộp các khối tự thêm (trường thêm nhanh, người liên hệ). */
-export function withQuoteAutoBlocks(layout: QuoteLayout, data: { readonly extraFieldCount?: number; readonly contactBlock?: boolean }): QuoteLayout {
-  return withQuoteContactBlock(withQuoteExtraFieldsBlock(layout, data.extraFieldCount ?? 0), data.contactBlock === true);
+/** Bố cục cho xem trước, in, xuất file: gộp các khối tự thêm (hiện chỉ có danh sách trường thêm nhanh). */
+export function withQuoteAutoBlocks(layout: QuoteLayout, data: { readonly extraFieldCount?: number }): QuoteLayout {
+  return withQuoteExtraFieldsBlock(layout, data.extraFieldCount ?? 0);
 }
 
 export function defaultQuoteLayout(): QuoteLayout {

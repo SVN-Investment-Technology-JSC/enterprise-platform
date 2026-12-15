@@ -19,8 +19,8 @@ import type {
   QuoteListQuery,
   QuoteCodeSettings,
   QuoteLinePickerSettings,
-  MyQuoteSignature,
-  SaveMyQuoteSignatureRequest,
+  MyQuoteSavedFields,
+  SaveMyQuoteSavedFieldsRequest,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -307,15 +307,18 @@ export class QuoteFormController {
     return runCrm(() => this.form.saveLinePickerSettings(crmActor(request), body(payload)));
   }
 
-  /** Chữ ký báo giá của chính người đăng nhập (cần quyền lập báo giá): `GET` đọc, `PUT` lưu (thay toàn bộ; rỗng là xoá). */
-  @Get('quote-signature/me')
-  mySignature(@Req() request: CrmRequest): Promise<MyQuoteSignature> {
-    return runCrm(() => this.form.mySignature(crmActor(request)));
+  /**
+   * Trường thêm nhanh mà người đăng nhập đã tick "Lưu dùng lại" (cần quyền lập báo giá, chỉ của chính mình): `GET` đọc,
+   * `PUT` lưu (thay toàn bộ danh sách; rỗng là xoá hết).
+   */
+  @Get('quote-saved-fields/me')
+  mySavedFields(@Req() request: CrmRequest): Promise<MyQuoteSavedFields> {
+    return runCrm(() => this.form.mySavedFields(crmActor(request)));
   }
 
-  @Put('quote-signature/me')
-  saveMySignature(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSignatureRequest>): Promise<MyQuoteSignature> {
-    return runCrm(() => this.form.saveMySignature(crmActor(request), body(payload)));
+  @Put('quote-saved-fields/me')
+  saveMySavedFields(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedFieldsRequest>): Promise<MyQuoteSavedFields> {
+    return runCrm(() => this.form.saveMySavedFields(crmActor(request), body(payload)));
   }
 
   /** Trường tuỳ biến (P2I-06): đọc `crm.read`; thêm, sửa, tắt (`active: false`) chỉ `crm.manage`. */

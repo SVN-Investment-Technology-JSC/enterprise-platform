@@ -221,7 +221,6 @@ function version(
       fees: [],
       customFields: {},
       extraFields: [],
-      signature: null,
       feesAmount: 0,
       organizationId: null,
       organizationName: null,

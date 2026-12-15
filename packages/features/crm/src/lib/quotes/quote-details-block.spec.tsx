@@ -9,6 +9,9 @@ import { fixtureVersion } from '../quote-layout/quote-layout.fixtures';
 
 jest.mock('../crm-api', () => ({
   listQuoteExtraFieldLabels: () => Promise.resolve([]),
+  getMyQuoteSavedFields: () => Promise.resolve({ fields: [], updatedAt: null }),
+  saveMyQuoteSavedFields: () => Promise.resolve({ fields: [], updatedAt: null }),
+  errorMessage: (_cause: unknown, fallback: string) => fallback,
 }));
 jest.mock('../sales.module.scss', () => ({
   __esModule: true,

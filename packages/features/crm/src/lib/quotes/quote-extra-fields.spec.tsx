@@ -251,4 +251,20 @@ describe('ExtraFieldsEditor (trường thêm nhanh)', () => {
         .disabled,
     ).toBe(true);
   });
+
+  it('ô giá trị là ô nhiều dòng: Shift+Enter không thêm dòng mới, Enter vẫn sang dòng kế', () => {
+    render(<Harness initial={[saved('aaaa1111', 'Liên hệ', 'HỒ THỌ\nDEV')]} />);
+    const box = screen.getByLabelText('Giá trị 1') as HTMLTextAreaElement;
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(box.value).toBe('HỒ THỌ\nDEV');
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(state.extra).toHaveLength(1);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(state.extra).toHaveLength(2);
+  });
+
+  it('không có savedFields thì không có ô tick "Lưu dùng lại"', () => {
+    render(<Harness initial={[saved('aaaa1111', 'A', 'x')]} />);
+    expect(screen.queryByLabelText('Lưu dùng lại trường 1')).toBeNull();
+  });
 });

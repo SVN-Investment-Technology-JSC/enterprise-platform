@@ -58,7 +58,6 @@ import {
   type QuoteDetailsState,
 } from './quote-form-edit.model';
 import { ORDER_DISCOUNT_ANCHOR, QuoteDetailsBlock } from './quote-details-block';
-import { QuoteSignatureSection } from './quote-signature-section';
 import { DocumentsPanel } from '../documents';
 import { canEditQuotePromotions } from '../promotions.model';
 import { QuoteDocumentReferences } from './quote-document-references';
@@ -813,13 +812,6 @@ export function QuoteEditor({
         organizationName={form.organizationName}
         errors={sellerFieldErrors}
       />
-      {shownDetails ? (
-        <QuoteSignatureSection
-          value={shownDetails.signature}
-          editable={editable}
-          onChange={(signature) => setDetailsDraft({ ...shownDetails, signature })}
-        />
-      ) : null}
       {general}
       {comparing ? <QuoteCompare detail={detail} /> : null}
       <QuoteLinesTable

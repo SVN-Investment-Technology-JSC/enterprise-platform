@@ -5,16 +5,13 @@ import {
   QUOTE_EXTRA_FIELD_LABEL_MAX,
   QUOTE_EXTRA_FIELD_TYPES,
   QUOTE_EXTRA_FIELD_VALUE_MAX,
-  QUOTE_SIGNATURE_KEY,
   type CustomFieldDefinition,
   type CustomFieldValue,
   type QuoteCustomFields,
   type QuoteExtraField,
   type QuoteExtraFieldType,
-  type QuoteSignature,
 } from '@enterprise-platform/contracts-crm';
 import { CrmValidationError } from './crm.error.js';
-import { parseStoredSignature } from './quote-signature.js';
 
 /**
  * Trường thêm nhanh của báo giá: hàm thuần, không DB.
@@ -24,6 +21,7 @@ import { parseStoredSignature } from './quote-signature.js';
  * mọi nơi đọc `customFields` (kiểm trường bắt buộc, biến mẫu in `custom.<id>`...) chỉ thấy trường theo định nghĩa.
  */
 
+const LEGACY_KEY_PREFIX = 's:';
 const NUMBER_MAX = 1e15;
 const ID_PATTERN = /^[a-z0-9]{4,16}$/;
 // Ký tự điều khiển (trừ xuống dòng và tab): Postgres JSONB không nhận \u0000, và chúng làm hỏng bản in.
@@ -74,15 +72,14 @@ function parseStoredExtra(raw: unknown): StoredExtra | null {
 export function decodeStoredCustomFields(raw: unknown): {
   customFields: QuoteCustomFields;
   extraFields: QuoteExtraField[];
-  signature: QuoteSignature | null;
 } {
   const customFields: Record<string, CustomFieldValue> = {};
   const extras: { id: string; stored: StoredExtra }[] = [];
-  let signature: QuoteSignature | null = null;
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-      if (key === QUOTE_SIGNATURE_KEY) {
-        signature = parseStoredSignature(value);
+      // Khoá `s:...` (chữ ký người lập, tính năng đã bỏ) còn trong dữ liệu cũ: bỏ qua khi đọc, không xoá, không coi là trường.
+      if (key.startsWith(LEGACY_KEY_PREFIX)) {
+        continue;
       } else if (key.startsWith(QUOTE_EXTRA_FIELD_KEY_PREFIX)) {
         const stored = parseStoredExtra(value);
         if (stored)
@@ -106,7 +103,6 @@ export function decodeStoredCustomFields(raw: unknown): {
       type: stored.type,
       value: stored.value,
     })),
-    signature,
   };
 }
 
@@ -114,10 +110,8 @@ export function decodeStoredCustomFields(raw: unknown): {
 export function encodeStoredCustomFields(
   customFields: QuoteCustomFields,
   extraFields: readonly QuoteExtraField[] | undefined,
-  signature?: QuoteSignature | null,
 ): Record<string, unknown> {
   const stored: Record<string, unknown> = { ...customFields };
-  if (signature) stored[QUOTE_SIGNATURE_KEY] = signature;
   (extraFields ?? []).forEach((field, order) => {
     stored[extraFieldKey(field.id)] = {
       label: field.label,

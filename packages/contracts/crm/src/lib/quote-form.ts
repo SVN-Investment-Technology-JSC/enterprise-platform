@@ -120,11 +120,6 @@ export interface QuoteFormData {
   readonly customFields: QuoteCustomFields;
   /** Trường thêm nhanh ngay trong báo giá, theo thứ tự hiển thị; không có thì rỗng `[]`. */
   readonly extraFields: readonly QuoteExtraField[];
-  /**
-   * Chữ ký, thông tin liên hệ của người lập báo giá, chụp lại vào phiên bản (sửa chữ ký cá nhân sau này không đổi báo giá
-   * cũ). Rỗng là chưa có (báo giá cũ): bản in dùng thông tin người phụ trách như trước.
-   */
-  readonly signature: QuoteSignature | null;
   /** Tổ chức báo giá đã chọn (plan mục 16); rỗng là không chọn (báo giá cũ hoặc người lập bỏ trống). */
   readonly organizationId: string | null;
   readonly organizationName: string | null;
@@ -237,54 +232,32 @@ export interface QuoteExtraField {
 }
 
 // ---------------------------------------------------------------------------
-// Chữ ký báo giá của từng người dùng
+// Trường đã lưu của từng người dùng ("Lưu dùng lại")
 // ---------------------------------------------------------------------------
 
+/** Số trường đã lưu tối đa của một người. */
+export const QUOTE_SAVED_FIELDS_MAX = 20;
+
 /**
- * Chữ ký của người lập báo giá: MỘT đoạn văn bản thuần nhiều dòng (họ tên, chức danh, điện thoại, email, lời chào...).
- * Lưu riêng cho mỗi người (`GET/PUT /v1/quote-signature/me`), mỗi báo giá chụp một bản (`QuoteFormData.signature`).
- * Trong `quote_versions.custom_fields` là khoá `s:signature`; API không lộ khoá này.
- *
- * Dữ liệu cũ dạng `{name,title,phone,email,lines}` được server đọc và đổi thành văn bản nhiều dòng khi đọc.
+ * Trường thêm nhanh mà người dùng tick "Lưu dùng lại": tên, kiểu và giá trị MẶC ĐỊNH. Lưu riêng cho từng người ở
+ * `crm_schema.settings` (khoá `quote.saved-fields.<userId>`), chỉ người đó đọc và ghi được (`GET/PUT /v1/quote-saved-fields/me`).
+ * Báo giá mới của người đó tự có sẵn các trường này (đúng thứ tự); sửa giá trị ở báo giá không đổi bản đã lưu.
  */
-export const QUOTE_SIGNATURE_KEY = 's:signature';
-export const QUOTE_SIGNATURE_LIMITS = { chars: 1000, lines: 10 } as const;
-
-export type QuoteSignature = string;
-
-/** Gửi lên: văn bản chữ ký; rỗng hoặc `null` là không có chữ ký (xoá). */
-export type SaveQuoteSignature = string | null;
-
-/** Thân `PUT /v1/quote-signature/me`: văn bản liên hệ mặc định mới (thay toàn bộ); rỗng hoặc `null` là xoá. */
-export interface SaveMyQuoteSignatureRequest {
-  readonly signature: string | null;
+export interface QuoteSavedField {
+  readonly label: string;
+  readonly type: QuoteExtraFieldType;
+  readonly value: string | number;
 }
 
-/** Chữ ký đã lưu của chính người dùng; `signature` rỗng là chưa đặt. */
-export interface MyQuoteSignature {
-  readonly signature: QuoteSignature | null;
+/** Danh sách trường đã lưu của chính người dùng; `fields` rỗng là chưa lưu gì. */
+export interface MyQuoteSavedFields {
+  readonly fields: readonly QuoteSavedField[];
   readonly updatedAt: string | null;
 }
 
-export const isQuoteSignatureEmpty = (value: string | null | undefined): boolean => !value || !value.trim();
-
-const SIGNATURE_PHONE_LINE = /(điện thoại|dien thoai|\bsđt\b|\bđt\b|\bsdt\b|\btel\b|\bhotline\b)/i;
-const SIGNATURE_PHONE_NUMBER = /\+?\d[\d .()-]{7,}\d/;
-
-/**
- * Cố gắng trích họ tên (dòng đầu), điện thoại, email từ văn bản chữ ký để nối vào mẫu in cũ dùng `owner.name`,
- * `owner.phone`, `owner.email`. Chỉ là phỏng đoán: không tìm được thì trả chuỗi rỗng (mẫu in giữ thông tin người phụ trách).
- */
-export function quoteSignatureContacts(text: string | null | undefined): { name: string; phone: string; email: string } {
-  const lines = (text ?? '')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const name = lines[0] && !lines[0].includes('@') && !SIGNATURE_PHONE_LINE.test(lines[0]) && !SIGNATURE_PHONE_NUMBER.test(lines[0]) ? lines[0] : '';
-  const phoneLine = lines.find((line) => SIGNATURE_PHONE_LINE.test(line) || SIGNATURE_PHONE_NUMBER.test(line)) ?? '';
-  const phone = (SIGNATURE_PHONE_NUMBER.exec(phoneLine)?.[0] ?? '').trim();
-  const email = /[^\s:;,<>()]+@[^\s:;,<>()]+\.[^\s:;,<>()]+/.exec(lines.find((line) => line.includes('@')) ?? '')?.[0] ?? '';
-  return { name, phone, email };
+/** Thân `PUT /v1/quote-saved-fields/me`: thay TOÀN BỘ danh sách (thứ tự mảng là thứ tự tự thêm vào báo giá mới). */
+export interface SaveMyQuoteSavedFieldsRequest {
+  readonly fields: readonly Pick<SaveQuoteExtraField, 'label' | 'type' | 'value'>[];
 }
 
 /**

@@ -5,7 +5,7 @@ import type {
   QuoteAdjustmentMode,
   QuoteLayout,
   QuoteLinePickerColumn,
-  QuoteSignature,
+  QuoteSavedField,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -91,13 +91,11 @@ export interface QuoteFormStore {
   peekCode(tenantId: string): Promise<string>;
   codeExists(tenantId: string, code: string, excludeQuoteId?: string): Promise<boolean>;
 
-  // Chữ ký báo giá của từng người ---------------------------------------------
-  /** Chữ ký đã lưu của một người (`crm_schema.settings`, khoá theo người); chưa đặt thì `null`. */
-  userSignature(tenantId: string, userId: string): Promise<QuoteSignature | null>;
-  /** Mốc lưu gần nhất của chữ ký (cùng lần đọc với `userSignature`), để hiện cho người dùng. */
-  userSignatureUpdatedAt(tenantId: string, userId: string): Promise<string | null>;
-  /** Ghi chữ ký của một người; `null` là xoá. */
-  saveUserSignature(tenantId: string, userId: string, signature: QuoteSignature | null): Promise<void>;
+  // Trường đã lưu của từng người ("Lưu dùng lại") -----------------------------
+  /** Trường đã lưu của một người (`crm_schema.settings`, khoá theo người) kèm mốc lưu; chưa lưu gì thì `null`. */
+  userSavedFields(tenantId: string, userId: string): Promise<{ fields: QuoteSavedField[]; updatedAt: string | null } | null>;
+  /** Ghi danh sách trường đã lưu của một người (thay toàn bộ); rỗng là xoá. */
+  saveUserSavedFields(tenantId: string, userId: string, fields: readonly QuoteSavedField[]): Promise<void>;
 
   // Trường tuỳ biến (P2I-06) ---------------------------------------------------
   listCustomFields(tenantId: string, entityType: CustomFieldEntityType, includeInactive: boolean): Promise<CustomFieldDefinition[]>;

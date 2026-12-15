@@ -236,18 +236,3 @@ describe('createQuoteDocument: trường thêm nhanh', () => {
     expect(without.xml).not.toContain('Thông tin bổ sung');
   });
 });
-
-describe('createQuoteDocument: chữ ký người lập', () => {
-  it('thêm mục "Người liên hệ" nhiều dòng vào mẫu cũ, nhãn đậm và nội dung ngay dưới', async () => {
-    const data = buildQuoteLayoutData({
-      detail: fixtureDetail(fixtureVersion({ form: { ...fixtureVersion().form, signature: 'Trần Thị Bình\nTrưởng phòng KD\nĐT: 0988\nEmail: binh@x.vn' } })),
-      customer: fixtureCustomer(),
-      now,
-    });
-    const { xml } = await documentXml(defaultQuoteLayout(), data);
-    expect(xml).toContain('Người liên hệ:');
-    expect(xml).toContain('Trưởng phòng KD');
-    expect(xml).toContain('Email: binh@x.vn');
-    expect((await documentXml(defaultQuoteLayout())).xml).not.toContain('Người liên hệ:');
-  });
-});
