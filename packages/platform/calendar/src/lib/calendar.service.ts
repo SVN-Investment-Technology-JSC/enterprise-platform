@@ -225,6 +225,7 @@ export class CalendarService {
       canApproveFleet: held(viewer.principal, 'core.calendar.fleet.approve'),
       fleetRequestsEnabled: fleet.available && fleet.enabled,
       fleetRequestsAvailable: fleet.available,
+      canGrantFleetPermissions: isTenantAdmin(viewer.principal.roles),
       canCreate: viewer.canCreate,
       people,
     };

@@ -249,7 +249,6 @@ export interface RequestInput {
   readonly priority: FleetRequestPriority;
   readonly projects: readonly CalendarDispatchProject[];
   readonly preferredVehicleId: string | null;
-  readonly notifyBoss: boolean;
   readonly notifyUserIds: readonly string[];
   readonly note: string | null;
 }
@@ -258,8 +257,8 @@ export async function insertRequest(db: FleetDb, input: RequestInput, requesterU
   const result = await db.query<{ id: string }>(
     `INSERT INTO core_schema.calendar_fleet_requests
        (requester_user_id, start_at, end_at, origin, destination, purpose, passengers, passenger_user_ids, priority, projects,
-        preferred_vehicle_id, notify_boss, notify_user_ids, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb, $11, $12, $13::jsonb, $14) RETURNING id`,
+        preferred_vehicle_id, notify_user_ids, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb, $11, $12::jsonb, $13) RETURNING id`,
     [
       requesterUserId,
       input.startAt,
@@ -272,7 +271,6 @@ export async function insertRequest(db: FleetDb, input: RequestInput, requesterU
       input.priority,
       JSON.stringify(input.projects),
       input.preferredVehicleId,
-      input.notifyBoss,
       JSON.stringify(input.notifyUserIds),
       input.note,
     ],
@@ -285,7 +283,7 @@ export async function updateRequest(db: FleetDb, id: string, input: RequestInput
   await db.query(
     `UPDATE core_schema.calendar_fleet_requests
         SET start_at = $2, end_at = $3, origin = $4, destination = $5, purpose = $6, passengers = $7, passenger_user_ids = $8::jsonb,
-            priority = $9, projects = $10::jsonb, preferred_vehicle_id = $11, notify_boss = $12, notify_user_ids = $13::jsonb, note = $14,
+            priority = $9, projects = $10::jsonb, preferred_vehicle_id = $11, notify_user_ids = $12::jsonb, note = $13,
             status = 'PENDING', decision_by = NULL, decision_at = NULL, decision_note = NULL, updated_at = now()
       WHERE id = $1`,
     [
@@ -300,7 +298,6 @@ export async function updateRequest(db: FleetDb, id: string, input: RequestInput
       input.priority,
       JSON.stringify(input.projects),
       input.preferredVehicleId,
-      input.notifyBoss,
       JSON.stringify(input.notifyUserIds),
       input.note,
     ],

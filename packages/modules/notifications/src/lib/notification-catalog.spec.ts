@@ -1501,7 +1501,7 @@ describe('lịch biểu (core.calendar-event.*)', () => {
             requestId: eventId,
             kind: 'submitted',
             audience: 'approver',
-            recipientUserIds: ['user-s'],
+            recipientUserIds: [],
             recipientPermissions: ['core.calendar.fleet.approve', 'core.calendar.settings'],
             requesterUserId: 'user-a',
             requesterName: 'Nguyễn Văn An',
@@ -1526,8 +1526,8 @@ describe('lịch biểu (core.calendar-event.*)', () => {
         { ...directory(), usersWithPermission: async (permission: string) => holders[permission] ?? [] },
       );
     const submitted = await notify({});
-    // Người đăng ký (actor) không nhận dù giữ quyền duyệt; người chỉ định và người giữ quyền nhận, không trùng.
-    expect([...(submitted?.recipients ?? [])].sort()).toEqual(['user-p', 'user-q', 'user-s']);
+    // Người đăng ký (actor) không nhận dù giữ quyền duyệt; người giữ quyền duyệt (hoặc cấu hình) nhận, không trùng.
+    expect([...(submitted?.recipients ?? [])].sort()).toEqual(['user-p', 'user-q']);
     expect(submitted?.policy).toMatchObject({ module: 'calendar', category: 'calendar-fleet', priority: 'actionable' });
     expect(submitted?.template).toMatchObject({
       title: 'Có đăng ký xe chờ bạn duyệt',

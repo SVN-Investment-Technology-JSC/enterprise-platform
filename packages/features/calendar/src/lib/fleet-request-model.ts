@@ -30,7 +30,6 @@ export interface RequestForm {
   readonly priority: FleetRequestPriority;
   readonly projects: readonly CalendarDispatchProject[];
   readonly preferredVehicleId: string;
-  readonly notifyBoss: boolean;
   readonly notifyUserIds: readonly string[];
   readonly note: string;
 }
@@ -78,7 +77,6 @@ export function initialRequestForm(request: CalendarFleetRequest | null, default
       priority: request.priority,
       projects: request.projects,
       preferredVehicleId: request.preferredVehicleId ?? '',
-      notifyBoss: request.notifyBoss,
       notifyUserIds: request.notifyUsers.map((person) => person.userId),
       note: request.note ?? '',
     };
@@ -97,7 +95,6 @@ export function initialRequestForm(request: CalendarFleetRequest | null, default
     priority: 'NORMAL',
     projects: [],
     preferredVehicleId: '',
-    notifyBoss: false,
     notifyUserIds: [],
     note: '',
   };
@@ -124,7 +121,6 @@ export function buildRequest(form: RequestForm): { readonly request: SaveCalenda
       priority: form.priority,
       projects: form.projects.map((project) => ({ id: project.id, code: project.code, name: project.name })),
       preferredVehicleId: form.preferredVehicleId || null,
-      notifyBoss: form.notifyBoss,
       notifyUserIds: [...form.notifyUserIds],
       note: form.note.trim() || null,
     },

@@ -331,3 +331,51 @@ export async function overlapping(
   );
   return result.rows.map((row) => ({ dispatchId: row.id, startAt: row.start_at.toISOString(), endAt: row.end_at.toISOString(), destination: row.destination }));
 }
+
+/* ------------------------- lịch sử điều chỉnh chuyến ------------------------- */
+
+/** Đã có bảng lịch sử chưa (migration core 0054). Kiểm bằng `to_regclass` để không làm hỏng giao dịch đang mở khi chưa có bảng. */
+export async function historyAvailable(db: FleetDb): Promise<boolean> {
+  const result = await db.query<{ ok: boolean }>(`SELECT to_regclass('core_schema.calendar_fleet_dispatch_history') IS NOT NULL AS ok`);
+  return result.rows[0]?.ok === true;
+}
+
+/** Đăng ký xe đã tạo ra chuyến này (nếu có; bảng đăng ký có thể chưa tồn tại). */
+export async function requestOfDispatch(db: FleetDb, dispatchId: string): Promise<string | null> {
+  const present = await db.query<{ ok: boolean }>(`SELECT to_regclass('core_schema.calendar_fleet_requests') IS NOT NULL AS ok`);
+  if (present.rows[0]?.ok !== true) return null;
+  const result = await db.query<{ id: string }>('SELECT id FROM core_schema.calendar_fleet_requests WHERE dispatch_id = $1 ORDER BY updated_at DESC LIMIT 1', [dispatchId]);
+  return result.rows[0]?.id ?? null;
+}
+
+export interface HistoryInsert {
+  readonly dispatchId: string;
+  readonly requestId: string | null;
+  readonly action: 'CREATED' | 'APPROVED' | 'UPDATED' | 'CANCELLED' | 'RESTORED';
+  readonly actorUserId: string;
+  readonly actorName: string;
+  readonly reason: string | null;
+  readonly changes: readonly unknown[];
+}
+
+export async function insertHistory(db: FleetDb, entry: HistoryInsert): Promise<void> {
+  await db.query(
+    `INSERT INTO core_schema.calendar_fleet_dispatch_history (dispatch_id, request_id, action, actor_user_id, actor_name, reason, changes, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, clock_timestamp())`,
+    [entry.dispatchId, entry.requestId, entry.action, entry.actorUserId, entry.actorName.slice(0, 255), entry.reason, JSON.stringify(entry.changes)],
+  );
+}
+
+export async function listHistoryRows(db: FleetDb, dispatchId: string): Promise<import('./calendar-fleet-history.js').HistoryRow[]> {
+  const result = await db.query<import('./calendar-fleet-history.js').HistoryRow>(
+    `SELECT id, action, created_at, actor_name, reason, request_id, changes
+       FROM core_schema.calendar_fleet_dispatch_history WHERE dispatch_id = $1 ORDER BY created_at DESC, id DESC LIMIT 200`,
+    [dispatchId],
+  );
+  return result.rows;
+}
+
+/** Chuyến được khôi phục: còn chiếm xe và tài xế lại. */
+export async function restoreDispatch(db: FleetDb, id: string): Promise<void> {
+  await db.query(`UPDATE core_schema.calendar_dispatches SET status = 'ACTIVE', updated_at = now() WHERE id = $1 AND status = 'CANCELLED'`, [id]);
+}

@@ -1,5 +1,7 @@
 import type {
   ApproveCalendarFleetRequest,
+  CalendarDispatchReasonRequest,
+  SetCalendarFleetPermissionRequest,
   ApproveCalendarFleetRequestsBatch,
   DecideCalendarFleetRequest,
   SaveCalendarFleetRequest,
@@ -180,6 +182,18 @@ export class CalendarController {
 
   /* ---- Đăng ký xe và duyệt (Điều xe). Khai báo `fleet/requests/...` trước `fleet/dispatches/:id`; đường dẫn cố định trước `:id`. ---- */
 
+  /** Người giữ quyền Duyệt đăng ký xe và Điều chỉnh lịch điều xe (cần quyền cấu hình Lịch biểu để xem). */
+  @Get('fleet/permission-holders')
+  async fleetPermissionHolders(@Req() request: Request) {
+    return this.fleetRequests.permissionHolders(await this.access.authorizedPrincipal(request));
+  }
+
+  /** Cấp hoặc gỡ quyền bổ sung gán thẳng (chỉ quản trị tenant): đi đúng đường phân quyền, có audit. */
+  @Put('fleet/permission-holders')
+  async setFleetPermission(@Req() request: Request, @Body() body: SetCalendarFleetPermissionRequest) {
+    return this.fleetRequests.setPermission(await this.writer(request), body);
+  }
+
   @Get('fleet/request-settings')
   async fleetRequestSettings(@Req() request: Request) {
     return this.fleetRequests.settings(await this.access.authorizedPrincipal(request));
@@ -266,10 +280,24 @@ export class CalendarController {
     return this.fleet.updateDispatch(await this.writer(request), id, body);
   }
 
+  /** Huỷ chuyến; chuyến đã duyệt từ đăng ký phải kèm `reason` trong thân yêu cầu (lịch sử điều chỉnh). */
   @Delete('fleet/dispatches/:id')
   @HttpCode(204)
-  async cancelDispatch(@Req() request: Request, @Param('id') id: string) {
-    await this.fleet.cancelDispatch(await this.writer(request), id);
+  async cancelDispatch(@Req() request: Request, @Param('id') id: string, @Body() body?: CalendarDispatchReasonRequest) {
+    await this.fleet.cancelDispatch(await this.writer(request), id, body);
+  }
+
+  /** Khôi phục chuyến đã huỷ. */
+  @Post('fleet/dispatches/:id/restore')
+  @HttpCode(200)
+  async restoreDispatch(@Req() request: Request, @Param('id') id: string, @Body() body?: CalendarDispatchReasonRequest) {
+    return this.fleet.restoreDispatch(await this.writer(request), id, body);
+  }
+
+  /** Lịch sử điều chỉnh của một chuyến (mức đầy đủ hoặc cơ bản theo người xem). */
+  @Get('fleet/dispatches/:id/history')
+  async dispatchHistory(@Req() request: Request, @Param('id') id: string) {
+    return this.fleet.dispatchHistory(await this.access.authorizedPrincipal(request), id);
   }
 
   @Post('settings/rooms')

@@ -499,6 +499,12 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     actionKeys: ['core.calendar.read', 'core.calendar.fleet.request'],
   },
   {
+    id: 'core-calendar-fleet-adjust',
+    label: 'Điều xe: điều chỉnh lịch điều xe đã duyệt',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.calendar.read', 'core.calendar.fleet.dispatch'],
+  },
+  {
     id: 'core-calendar-fleet-approve',
     label: 'Điều xe: duyệt đăng ký xe (trưởng phòng Hành chính)',
     moduleName: 'Hệ thống',
@@ -506,7 +512,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
   },
   {
     id: 'core-calendar-fleet',
-    label: 'Điều xe: điều phối đầy đủ (điều xe trực tiếp, sửa lịch điều xe, duyệt đăng ký)',
+    label: 'Điều xe: đầy đủ (duyệt đăng ký và điều chỉnh lịch đã duyệt)',
     moduleName: 'Hệ thống',
     actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.approve', 'core.calendar.fleet.request'],
   },

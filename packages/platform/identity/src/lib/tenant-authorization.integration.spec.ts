@@ -17,6 +17,7 @@ integration('Tenant RBAC PostgreSQL integration', () => {
   const adminId = randomUUID();
   const userId = randomUUID();
   const secondAdmin = randomUUID();
+  const secondUser = randomUUID();
   let server: ReturnType<typeof createPostgresPool>;
   let service: TenantAuthorizationService;
   let migration: string;
@@ -87,6 +88,7 @@ integration('Tenant RBAC PostgreSQL integration', () => {
         [adminId, 'tenant-admin'],
         [userId, 'tenant-user'],
         [secondAdmin, 'tenant-admin'],
+        [secondUser, 'tenant-user'],
       ])
         await pool.query(
           'INSERT INTO core_schema.users(id,email,full_name,password_hash,system_role) VALUES($1,$2,$3,$4,$5)',
@@ -386,6 +388,44 @@ integration('Tenant RBAC PostgreSQL integration', () => {
       [userId],
     );
     expect(audit.rowCount).toBeGreaterThanOrEqual(3);
+  });
+  it('cấp, gỡ MỘT quyền gán thẳng giữ nguyên quyền khác; chỉ quản trị; ghi audit, đổi revision; liệt kê người giữ quyền kèm nguồn (vai trò, gán thẳng)', async () => {
+    const actor = (await service.resolve('a', adminId)).roles.includes('tenant-admin') ? adminId : secondAdmin;
+    await service.assignRoles('a', actor, userId, []);
+    await service.setUserPermissionGrants('a', actor, userId, ['core.users.read']);
+    const replica = new TenantAuthorizationService(async (tenant, operation) => operation(required(pools.get(tenant))));
+    const before = await replica.resolve('a', userId);
+    // Người không phải quản trị không cấp được.
+    await expect(service.grantUserAction('a', userId, userId, 'core.calendar.fleet.dispatch', true)).rejects.toMatchObject({ status: 403 });
+    await expect(service.grantUserAction('a', actor, userId, 'khong.ton.tai', true)).rejects.toMatchObject({ status: 400 });
+    await expect(service.grantUserAction('a', actor, actor, 'core.calendar.fleet.dispatch', true)).rejects.toMatchObject({ status: 409 });
+    const granted = await service.grantUserAction('a', actor, userId, 'core.calendar.fleet.dispatch', true);
+    expect(granted.actionKeys).toEqual(['core.calendar.fleet.dispatch', 'core.users.read']);
+    const after = await replica.resolve('a', userId);
+    expect(after.authorizationRevision).not.toBe(before.authorizationRevision);
+    expect(after.permissions).toEqual(expect.arrayContaining(['core.calendar.fleet.dispatch', 'core.calendar.read']));
+    // Cấp lại không đổi; vai trò mang cùng quyền hiện thêm nguồn "theo vai trò".
+    await service.grantUserAction('a', actor, userId, 'core.calendar.fleet.dispatch', true);
+    const permission = await service.savePermission('a', actor, { name: 'Điều xe', actionKeys: ['core.calendar.fleet.dispatch'] });
+    const role = await service.saveRole('a', actor, { name: 'Trưởng phòng Hành chính', permissionIds: [permission.id] });
+    await service.assignRoles('a', actor, secondUser, [role.id]);
+    const holders = await service.actionHolders('a', ['core.calendar.fleet.dispatch', 'core.calendar.settings']);
+    expect(holders.find((h) => h.userId === userId)).toMatchObject({ roles: [], directKeys: ['core.calendar.fleet.dispatch'] });
+    expect(holders.find((h) => h.userId === secondUser)).toMatchObject({ roles: ['Trưởng phòng Hành chính'], directKeys: [] });
+    // Quản trị tenant có toàn quyền nên không liệt kê.
+    expect(holders.some((h) => h.userId === actor || h.userId === adminId)).toBe(false);
+    await expect(service.actionHolders('a', ['khong.ton.tai'])).rejects.toMatchObject({ status: 400 });
+    const removed = await service.grantUserAction('a', actor, userId, 'core.calendar.fleet.dispatch', false);
+    expect(removed.actionKeys).toEqual(['core.users.read']);
+    expect((await replica.resolve('a', userId)).permissions).not.toContain('core.calendar.fleet.dispatch');
+    expect((await service.actionHolders('a', ['core.calendar.fleet.dispatch'])).some((h) => h.userId === userId)).toBe(false);
+    const audit = await required(pools.get('a')).query(
+      "SELECT after_data FROM core_schema.authorization_audit WHERE operation='user.permissions.replace' AND subject_id=$1 ORDER BY created_at DESC LIMIT 3",
+      [userId],
+    );
+    expect(audit.rows.map((r) => r.after_data.actionKeys)).toEqual([['core.users.read'], ['core.calendar.fleet.dispatch', 'core.users.read'], ['core.calendar.fleet.dispatch', 'core.users.read']]);
+    await service.assignRoles('a', actor, secondUser, []);
+    await service.setUserPermissionGrants('a', actor, userId, []);
   });
   it('đọc lịch sử phân quyền của người dùng: mới nhất trước, có tên người thao tác', async () => {
     const actor = (await service.resolve('a', adminId)).roles.includes('tenant-admin') ? adminId : secondAdmin;

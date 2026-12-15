@@ -1,4 +1,4 @@
-import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
+import { PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
 import { CalendarController } from './calendar.controller.js';
 import { CalendarFleetRequestService } from './calendar-fleet-requests.service.js';
@@ -26,8 +26,10 @@ import { HttpHrmCalendarFeedClient } from './hrm-calendar-feed.js';
     },
     {
       provide: CalendarFleetRequestService,
-      inject: [TenantCoreAccess, CalendarFleetService],
-      useFactory: (access: TenantCoreAccess, fleet: CalendarFleetService) => new CalendarFleetRequestService(access, fleet),
+      inject: [TenantCoreAccess, CalendarFleetService, PlatformIdentityService],
+      // Cấp, gỡ quyền Duyệt xe, Điều chỉnh lịch đi qua đúng dịch vụ phân quyền của identity (audit, revision), không có đường cấp quyền riêng.
+      useFactory: (access: TenantCoreAccess, fleet: CalendarFleetService, identity: PlatformIdentityService) =>
+        new CalendarFleetRequestService(access, fleet, identity.authorization),
     },
   ],
   exports: [CalendarService, CalendarFleetService, CalendarFleetRequestService],

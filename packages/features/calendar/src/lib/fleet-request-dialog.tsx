@@ -8,7 +8,7 @@ import { Loader2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { CalendarApi } from './calendar-api';
 import { Dialog, useDialogClose } from './dialog';
-import { CheckRow, Chip, Field, Notice } from './fields';
+import { Chip, Field, Notice } from './fields';
 import {
   buildRequest,
   DAY_PART_LABEL,
@@ -21,6 +21,7 @@ import {
   type RequestDefaults,
   type RequestForm,
 } from './fleet-request-model';
+import { DispatchHistoryList, useDispatchHistory } from './fleet-history';
 import { PeoplePick, StatusBadge } from './fleet-request-parts';
 import { vehicleLabel } from './fleet-model';
 import { loadAllProjects, projectLabel } from './projects-api';
@@ -63,6 +64,7 @@ export function FleetRequestDialog({
   request,
   defaults,
   selfUserId,
+  canAdjust = false,
   onSaved,
   onClose,
 }: {
@@ -72,6 +74,8 @@ export function FleetRequestDialog({
   readonly defaults: RequestDefaults;
   /** Người đang xem: chỉ chính người đăng ký mới sửa, huỷ được; người khác (được báo, người duyệt) chỉ xem. */
   readonly selfUserId: string;
+  /** Điều chỉnh lịch điều xe được: hiện nút khôi phục chuyến đã bị huỷ. */
+  readonly canAdjust?: boolean;
   readonly onSaved: (message: string) => void;
   readonly onClose: () => void;
 }) {
@@ -145,6 +149,10 @@ export function FleetRequestDialog({
   };
 
   const decision = request && request.status !== 'PENDING' ? request : null;
+  // Đã duyệt thành chuyến: hiện lịch sử điều chỉnh của chuyến (người không có quyền xem thì chỉ báo một dòng, không chặn hộp thoại).
+  const tripId = request?.status === 'APPROVED' ? (request.dispatch?.id ?? null) : null;
+  const trail = useDispatchHistory(api, tripId);
+  const [restoreReason, setRestoreReason] = useState('');
 
   return (
     <Dialog
@@ -175,7 +183,25 @@ export function FleetRequestDialog({
           </Notice>
         ) : null}
         {request && request.requesterUserId !== selfUserId ? <p className={ui.mutedText}>Người đăng ký: {request.requesterName}</p> : null}
+        {tripId && request?.dispatch?.status === 'CANCELLED' && canAdjust ? (
+          <div className={parts.reasonBox}>
+            <Field label="Lý do khôi phục chuyến" required hint="Chuyến này đã bị huỷ. Khôi phục sẽ kiểm lại xe và tài xế còn rảnh, báo tài xế, và ghi vào lịch sử.">
+              {(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={500} value={restoreReason} onChange={(event) => setRestoreReason(event.target.value)} />}
+            </Field>
+            <div>
+              <button type="button" className={ui.btnPrimary} disabled={busy || restoreReason.trim().length < 3} onClick={() => void run(() => api.restoreDispatch(tripId, restoreReason.trim()), 'Đã khôi phục chuyến.')}>
+                Khôi phục chuyến
+              </button>
+            </div>
+          </div>
+        ) : null}
 
+        {tripId && (trail.history || trail.error) ? (
+          <details className={parts.historyBox}>
+            <summary>Lịch sử điều chỉnh chuyến{trail.history?.available && trail.history.entries.length > 0 ? ` (${trail.history.entries.length})` : ''}</summary>
+            <DispatchHistoryList history={trail.history} loading={trail.loading} error={trail.error} />
+          </details>
+        ) : null}
         <div className={parts.partRow} role="group" aria-label="Thời gian đi">
           {(Object.keys(DAY_PART_LABEL) as DayPart[]).map((part) => (
             <button key={part} type="button" className={`${ui.btnGhost} ${form.part === part ? ui.btnToggleOn : ''}`} aria-pressed={form.part === part} disabled={!editable} onClick={() => pickPart(part)}>
@@ -264,14 +290,7 @@ export function FleetRequestDialog({
             />
           )}
         </Field>
-        <CheckRow
-          label="Cần báo lãnh đạo (lãnh đạo đi cùng hoặc cần biết chuyến đi này)"
-          checked={form.notifyBoss}
-          disabled={!editable}
-          onChange={(next) => set('notifyBoss', next)}
-          help="Chỉ thông báo tới những người đã được cấu hình nhận (xem Cài đặt, Duyệt xe). Đây không phải bước duyệt."
-        />
-        <Field label="Báo thêm cho (không bắt buộc)">{() => <PeoplePick people={people} value={form.notifyUserIds} placeholder="Chọn người cần được báo" disabled={!editable} onChange={(next) => set('notifyUserIds', next)} />}</Field>
+        <Field label="Báo thêm cho người khác (không bắt buộc)" hint="Lãnh đạo đi cùng hoặc cần biết chuyến này: được báo khi gửi đăng ký và khi duyệt. Chỉ thông báo, không phải bước duyệt.">{() => <PeoplePick people={people} value={form.notifyUserIds} placeholder="Chọn người cần được báo" disabled={!editable} onChange={(next) => set('notifyUserIds', next)} />}</Field>
         <Field label="Ghi chú">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.note} disabled={!editable} onChange={(event) => set('note', event.target.value)} />}</Field>
       </div>
     </Dialog>

@@ -49,7 +49,7 @@ describe('biểu mẫu đăng ký xe', () => {
 
   it('mặc định đi cả ngày theo giờ làm việc của Lịch biểu, ưu tiên bình thường', () => {
     const form = initialRequestForm(null, defaults);
-    expect(form).toMatchObject({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: '07:30', endTime: '17:00', part: 'day', priority: 'NORMAL', notifyBoss: false });
+    expect(form).toMatchObject({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: '07:30', endTime: '17:00', part: 'day', priority: 'NORMAL', notifyUserIds: [] });
   });
 
   it('chọn nhanh cả ngày, buổi sáng, buổi chiều; giờ tự chọn không có giờ cố định', () => {
@@ -63,7 +63,7 @@ describe('biểu mẫu đăng ký xe', () => {
     expect(detectDayPart({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: '07:30', endTime: '12:00' }, '07:30', '17:00')).toBe('morning');
     expect(detectDayPart({ startDate: '2026-12-21', endDate: '2026-12-22', startTime: '07:30', endTime: '17:00' }, '07:30', '17:00')).toBe('custom');
     expect(detectDayPart({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: '09:00', endTime: '10:00' }, '07:30', '17:00')).toBe('custom');
-    expect(initialRequestForm(request(), defaults)).toMatchObject({ part: 'custom', destination: 'Tây Ninh', passengers: '3', passengerUserIds: ['u2'], preferredVehicleId: 'v1', notifyBoss: true });
+    expect(initialRequestForm(request(), defaults)).toMatchObject({ part: 'custom', destination: 'Tây Ninh', passengers: '3', passengerUserIds: ['u2'], preferredVehicleId: 'v1' });
   });
 
   it('kiểm tra: giờ, điểm đến, mục đích bắt buộc; hợp lệ thì dựng yêu cầu gọn', () => {
@@ -72,8 +72,8 @@ describe('biểu mẫu đăng ký xe', () => {
     expect(buildRequest({ ...base, endTime: '07:00' })).toEqual({ error: 'Giờ về phải sau giờ đi.' });
     expect(buildRequest(base)).toEqual({ error: 'Nhập điểm đến.' });
     expect(buildRequest({ ...base, destination: ' Đồng Nai ' })).toEqual({ error: 'Nhập mục đích, nội dung chuyến đi.' });
-    const built = buildRequest({ ...base, destination: ' Đồng Nai ', purpose: 'Giao hàng', passengers: '4', priority: 'URGENT', origin: '  ', preferredVehicleId: '', notifyBoss: true });
-    expect(built).toMatchObject({ request: { destination: 'Đồng Nai', purpose: 'Giao hàng', passengers: 4, priority: 'URGENT', origin: null, preferredVehicleId: null, notifyBoss: true, note: null } });
+    const built = buildRequest({ ...base, destination: ' Đồng Nai ', purpose: 'Giao hàng', passengers: '4', priority: 'URGENT', origin: '  ', preferredVehicleId: '' });
+    expect(built).toMatchObject({ request: { destination: 'Đồng Nai', purpose: 'Giao hàng', passengers: 4, priority: 'URGENT', origin: null, preferredVehicleId: null, notifyUserIds: [], note: null } });
   });
 });
 
