@@ -46,7 +46,6 @@ describe('CalendarController', () => {
     await controller.fleetRequestList(request, 'mine');
     await controller.fleetRequest(request, 'id');
     await controller.fleetRequestSettings(request);
-    await controller.fleetPermissionHolders(request);
     await controller.dispatchHistory(request, 'id');
     expect(csrf).not.toHaveBeenCalled();
     const writes: (() => Promise<unknown>)[] = [
@@ -58,7 +57,6 @@ describe('CalendarController', () => {
       () => controller.rejectFleetRequest(request, 'id', {} as never),
       () => controller.returnFleetRequest(request, 'id', {} as never),
       () => controller.updateFleetRequestSettings(request, {}),
-      () => controller.setFleetPermission(request, {} as never),
       () => controller.restoreDispatch(request, 'id', {}),
     ];
     for (const write of writes) await write();

@@ -152,11 +152,10 @@ describe('quyền Lịch biểu', () => {
     'core.calendar.fleet.dispatch',
     'core.calendar.fleet.manage',
     'core.calendar.fleet.request',
-    'core.calendar.fleet.approve',
   ];
   const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.calendar.'));
 
-  it('đủ 11 action; nhóm "Hệ thống · Lịch biểu" (4 action điều xe ở nhóm "· Điều xe"), nhãn tiếng Việt có dấu, không trùng khoá', () => {
+  it('đủ 10 action; nhóm "Hệ thống · Lịch biểu" (4 action điều xe ở nhóm "· Điều xe"), nhãn tiếng Việt có dấu, không trùng khoá', () => {
     expect(entries.map((a) => a.key).sort()).toEqual([...CALENDAR].sort());
     expect(new Set(entries.map((a) => a.key)).size).toBe(entries.length);
     for (const entry of entries) {
@@ -194,23 +193,25 @@ describe('quyền Lịch biểu', () => {
     expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.manage')).toBe(true);
   });
 
-  it('Điều xe: duyệt (approve ⊃ request) KHÁC điều chỉnh lịch đã duyệt (dispatch); không bên nào bao hàm bên kia; cấu hình gồm cả hai', () => {
-    expect(tenantActionHeld(['core.calendar.fleet.approve'], 'core.calendar.fleet.request')).toBe(true);
-    expect(tenantActionHeld(['core.calendar.fleet.request'], 'core.calendar.fleet.approve')).toBe(false);
-    // Tách quyền: người điều chỉnh lịch không tự duyệt được và ngược lại.
-    expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.fleet.approve')).toBe(false);
+  it('Điều xe: quyền chung chỉ còn đăng ký xe, quản lý xe và tài xế, khoá cũ dispatch; KHÔNG còn quyền duyệt trong phân quyền chung (duyệt, điều chỉnh là cấu hình của Lịch biểu)', () => {
+    const keys = TENANT_PERMISSION_ACTIONS.map((a) => a.key).filter((key) => key.startsWith('core.calendar.fleet.')).sort();
+    expect(keys).toEqual(['core.calendar.fleet.dispatch', 'core.calendar.fleet.manage', 'core.calendar.fleet.request']);
+    expect(keys).not.toContain('core.calendar.fleet.approve');
+    const legacy = TENANT_PERMISSION_ACTIONS.find((a) => a.key === 'core.calendar.fleet.dispatch');
+    expect(legacy?.label).toMatch(/^Điều xe \(cũ\)/);
+    expect(legacy?.label).toContain('Người điều chỉnh lịch điều xe');
+    expect(tenantActionTier('core.calendar.fleet.dispatch')).toBe('advanced');
+    expect(Object.entries(TENANT_ACTION_IMPLIES).flatMap(([k, v]) => [k, ...v])).not.toContain('core.calendar.fleet.approve');
+    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.settings']) expect(tenantActionHeld([key], 'core.calendar.read')).toBe(true);
+    // Không quyền nào trong nhóm gồm quyền tạo lịch cá nhân; khoá cũ không gồm đăng ký xe; cấu hình gồm đăng ký, khoá cũ và quản lý xe.
+    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) expect(tenantActionHeld([key], 'core.calendar.create')).toBe(false);
     expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.fleet.request')).toBe(false);
-    expect(tenantActionHeld(['core.calendar.fleet.approve'], 'core.calendar.fleet.dispatch')).toBe(false);
-    expect(tenantActionHeld(['core.calendar.fleet.request'], 'core.calendar.fleet.dispatch')).toBe(false);
-    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.approve', 'core.calendar.fleet.dispatch', 'core.calendar.settings'])
-      expect(tenantActionHeld([key], 'core.calendar.read')).toBe(true);
-    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.approve', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) {
-      expect(tenantActionHeld([key], 'core.calendar.create')).toBe(false);
-      expect(tenantActionHeld([key], 'core.calendar.settings')).toBe(false);
-    }
-    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.approve', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage'])
-      expect(tenantActionHeld(['core.calendar.settings'], key)).toBe(true);
-    expect(tenantActionHeld(['core.calendar.fleet.manage'], 'core.calendar.fleet.request')).toBe(false);
+    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) expect(tenantActionHeld(['core.calendar.settings'], key)).toBe(true);
+  });
+
+  it('gói chọn nhanh Điều xe chỉ còn "nhân viên đăng ký xe"; không có gói duyệt hay điều chỉnh', () => {
+    const fleet = TENANT_MODULE_PRESETS.filter((p) => p.actionKeys.some((k) => k.startsWith('core.calendar.fleet.')));
+    expect(fleet.map((p) => [p.id, p.label])).toEqual([['core-calendar-fleet-request', 'Điều xe: nhân viên đăng ký xe']]);
   });
 
   it('core.calendar.* không ánh xạ vào phân hệ nào (không cần cổng vào phân hệ)', () => {

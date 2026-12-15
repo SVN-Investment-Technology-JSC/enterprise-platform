@@ -2216,7 +2216,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     module: 'calendar',
     category: 'calendar',
     priority: 'informational',
-    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions' },
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['recipientUserIds'] },
     actorField: 'actorUserId',
     template: ({ payload }) => {
       const periods = Number(payload.periodCount) > 1 ? ` (${Number(payload.periodCount)} khoảng thời gian)` : '';

@@ -784,127 +784,56 @@ export class TenantAuthorizationService {
       throw new BadRequestException(
         'Danh sách quyền chứa hành động không hợp lệ.',
       );
-    return this.mutate(tenantId, actor, (client) =>
-      this.replaceUserGrants(client, actor, userId, () => wanted),
-    );
-  }
-
-  /**
-   * Cấp hoặc gỡ MỘT action bổ sung gán thẳng cho người dùng, giữ nguyên các quyền gán thẳng khác. Đọc và ghi trong cùng giao dịch
-   * nên hai người thao tác cùng lúc không đè nhau; cùng một đường với `setUserPermissionGrants` (chỉ quản trị tenant, có ghi
-   * `authorization_audit` và tăng revision để mọi bản sao API bỏ quyền cũ trong bộ nhớ đệm). Trả quyền gán thẳng sau thay đổi.
-   */
-  async grantUserAction(
-    tenantId: string,
-    actor: string,
-    userId: string,
-    action: string,
-    grant: boolean,
-  ): Promise<TenantUserPermissionGrants> {
-    uuid(userId);
-    if (!actionKeys.has(action))
-      throw new BadRequestException('Hành động không hợp lệ.');
-    return this.mutate(tenantId, actor, (client) =>
-      this.replaceUserGrants(client, actor, userId, (current) =>
-        grant ? [...new Set([...current, action])] : current.filter((key) => key !== action),
-      ),
-    );
-  }
-
-  /**
-   * Người đang giữ một trong các action: qua vai trò (kèm tên vai trò) hoặc quyền bổ sung gán thẳng. Chỉ người dùng đang hoạt động;
-   * quản trị tenant (có toàn quyền) không liệt kê. Dùng cho màn cấu hình hiển thị "ai đang có quyền này".
-   */
-  async actionHolders(
-    tenantId: string,
-    actions: readonly string[],
-  ): Promise<{ userId: string; name: string; roles: string[]; directKeys: string[] }[]> {
-    const keys = [...new Set(actions)];
-    if (!keys.length || keys.some((key) => !actionKeys.has(key)))
-      throw new BadRequestException('Hành động không hợp lệ.');
-    return this.database(tenantId, async (pool) =>
-      (
-        await pool.query<{ userId: string; name: string; roles: string[]; directKeys: string[] }>(
-          `SELECT * FROM (
-             SELECT u.id::text AS "userId", COALESCE(NULLIF(btrim(u.full_name), ''), u.email) AS name,
-                    COALESCE((SELECT array_agg(DISTINCT r.name ORDER BY r.name)
-                                FROM core_schema.user_roles ur
-                                JOIN core_schema.roles r ON r.id = ur.role_id
-                                JOIN core_schema.role_permissions rp ON rp.role_id = r.id
-                                JOIN core_schema.permission_actions pa ON pa.permission_id = rp.permission_id
-                               WHERE ur.user_id = u.id AND pa.action_key = ANY($1::text[])), '{}'::text[]) AS roles,
-                    COALESCE((SELECT array_agg(g.action_key ORDER BY g.action_key)
-                                FROM core_schema.user_permission_grants g
-                               WHERE g.user_id = u.id AND g.action_key = ANY($1::text[])), '{}'::text[]) AS "directKeys"
-               FROM core_schema.users u
-              WHERE u.status = 'active' AND u.is_active = true
-                AND NOT EXISTS (SELECT 1 FROM core_schema.user_roles ur JOIN core_schema.roles r ON r.id = ur.role_id
-                                 WHERE ur.user_id = u.id AND r.key = 'tenant-admin')
-           ) holders
-           WHERE cardinality(roles) > 0 OR cardinality("directKeys") > 0
-           ORDER BY name, "userId"`,
-          [keys],
-        )
-      ).rows,
-    );
-  }
-
-  /** Thay toàn bộ quyền gán thẳng của một người trong giao dịch đã mở (đã kiểm quản trị): `next` tính từ danh sách hiện có. */
-  private async replaceUserGrants(
-    client: PostgresClient,
-    actor: string,
-    userId: string,
-    next: (current: string[]) => string[],
-  ): Promise<TenantUserPermissionGrants> {
-    if (
-      !(
-        await client.query('SELECT id FROM core_schema.users WHERE id=$1', [
-          userId,
-        ])
-      ).rowCount
-    )
-      throw new NotFoundException();
-    if (
-      (
-        await client.query(
-          `SELECT 1 FROM core_schema.user_roles ur JOIN core_schema.roles r ON r.id=ur.role_id
-           WHERE ur.user_id=$1 AND r.key='tenant-admin'`,
+    return this.mutate(tenantId, actor, async (client) => {
+      if (
+        !(
+          await client.query('SELECT id FROM core_schema.users WHERE id=$1', [
+            userId,
+          ])
+        ).rowCount
+      )
+        throw new NotFoundException();
+      if (
+        (
+          await client.query(
+            `SELECT 1 FROM core_schema.user_roles ur JOIN core_schema.roles r ON r.id=ur.role_id
+             WHERE ur.user_id=$1 AND r.key='tenant-admin'`,
+            [userId],
+          )
+        ).rowCount
+      )
+        throw new ConflictException(
+          'Quản trị tenant đã có toàn quyền, không cần cấp quyền bổ sung.',
+        );
+      const before = (
+        await client.query<{ action_key: string }>(
+          'SELECT action_key FROM core_schema.user_permission_grants WHERE user_id=$1 ORDER BY action_key',
           [userId],
         )
-      ).rowCount
-    )
-      throw new ConflictException(
-        'Quản trị tenant đã có toàn quyền, không cần cấp quyền bổ sung.',
+      ).rows.map((r) => r.action_key);
+      const next = [...wanted].sort();
+      const removed = before.filter((k) => !wanted.includes(k));
+      const added = next.filter((k) => !before.includes(k));
+      if (removed.length)
+        await client.query(
+          'DELETE FROM core_schema.user_permission_grants WHERE user_id=$1 AND action_key = ANY($2::text[])',
+          [userId, removed],
+        );
+      for (const key of added)
+        await client.query(
+          'INSERT INTO core_schema.user_permission_grants(user_id,action_key,granted_by) VALUES ($1,$2,$3)',
+          [userId, key, actor],
+        );
+      await this.audit(
+        client,
+        actor,
+        'user.permissions.replace',
+        userId,
+        { actionKeys: before },
+        { actionKeys: next },
       );
-    const before = (
-      await client.query<{ action_key: string }>(
-        'SELECT action_key FROM core_schema.user_permission_grants WHERE user_id=$1 ORDER BY action_key',
-        [userId],
-      )
-    ).rows.map((r) => r.action_key);
-    const wanted = next(before);
-    const nextSorted = [...wanted].sort();
-    const removed = before.filter((k) => !wanted.includes(k));
-    const added = nextSorted.filter((k) => !before.includes(k));
-    if (removed.length)
-      await client.query(
-        'DELETE FROM core_schema.user_permission_grants WHERE user_id=$1 AND action_key = ANY($2::text[])',
-        [userId, removed],
-      );
-    for (const key of added)
-      await client.query(
-        'INSERT INTO core_schema.user_permission_grants(user_id,action_key,granted_by) VALUES ($1,$2,$3)',
-        [userId, key, actor],
-      );
-    await this.audit(
-      client,
-      actor,
-      'user.permissions.replace',
-      userId,
-      { actionKeys: before },
-      { actionKeys: nextSorted },
-    );
-    return this.readGrants(client, userId);
+      return this.readGrants(client, userId);
+    });
   }
   /**
    * Tạo bộ Permission + Role mẫu HRM. Idempotent: ID xác định theo khóa mẫu,

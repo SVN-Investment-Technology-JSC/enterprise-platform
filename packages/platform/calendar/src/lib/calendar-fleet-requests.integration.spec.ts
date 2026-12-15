@@ -5,7 +5,7 @@ import type { CalendarFleetRequest, SaveCalendarFleetRequest } from '@enterprise
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import { Pool, type PoolClient } from 'pg';
-import { CalendarFleetRequestService, type FleetAuthorizationPort } from './calendar-fleet-requests.service.js';
+import { CalendarFleetRequestService, FLEET_SETTINGS_AUDIT } from './calendar-fleet-requests.service.js';
 import { CalendarFleetService } from './calendar-fleet.service.js';
 import { CalendarService, type CalendarDatabases } from './calendar.service.js';
 import type { HrmCalendarFeedClient } from './hrm-calendar-feed.js';
@@ -47,23 +47,13 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
   let pool: Pool;
   let fleet: CalendarFleetService;
   let requests: CalendarFleetRequestService;
-  const grantCalls: unknown[][] = [];
-  let holderRows: { userId: string; name: string; roles: string[]; directKeys: string[] }[] = [];
-  const port: FleetAuthorizationPort = {
-    actionHolders: async (_tenant, actions) => {
-      grantCalls.push(['holders', [...actions]]);
-      return holderRows;
-    },
-    grantUserAction: async (...args) => {
-      grantCalls.push(['grant', ...args.slice(1)]);
-    },
-  };
   let calendar: CalendarService;
   const ids = {
     staff: randomUUID(),
     staff2: randomUUID(),
     approver: randomUUID(),
     dispatcher: randomUUID(),
+    legacy: randomUUID(),
     manager: randomUUID(),
     boss: randomUUID(),
     driverUser: randomUUID(),
@@ -85,9 +75,14 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
   const staff = principal('staff', ['core.calendar.fleet.request']);
   const driverP = principal('driverUser', ['core.calendar.read']);
   const tenantAdmin: TenantUserPrincipal = { ...principal('manager', ['core.calendar.settings']), roles: ['tenant-admin'] };
+  // Cấu hình mặc định của các test: một người duyệt, một người điều chỉnh (đúng như công ty đã chọn).
+  const configure = (approvers: string[], adjusters: string[]) =>
+    pool.query('UPDATE core_schema.calendar_fleet_settings SET approver_user_ids = $1::jsonb, adjuster_user_ids = $2::jsonb', [JSON.stringify(approvers), JSON.stringify(adjusters)]);
   const staff2 = principal('staff2', ['core.calendar.fleet.request']);
-  const approver = principal('approver', ['core.calendar.fleet.approve']);
-  const dispatcher = principal('dispatcher', ['core.calendar.fleet.dispatch']);
+  // Người duyệt, người điều chỉnh là cấu hình của Lịch biểu (không phải quyền chung): các principal này chỉ có quyền xem, tên được thêm vào cấu hình khi test cần.
+  const approver = principal('approver', ['core.calendar.read']);
+  const dispatcher = principal('dispatcher', ['core.calendar.read']);
+  const legacyDispatcher = principal('legacy', ['core.calendar.fleet.dispatch']);
   const manager = principal('manager', ['core.calendar.settings']);
   const reader = principal('reader', ['core.calendar.read']);
 
@@ -125,7 +120,7 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
     }
     const databases = new TestDatabases(pool) as unknown as CalendarDatabases;
     fleet = new CalendarFleetService(databases);
-    requests = new CalendarFleetRequestService(databases, fleet, port);
+    requests = new CalendarFleetRequestService(databases, fleet);
     const emptyHrm: HrmCalendarFeedClient = { read: async () => ({ leaves: [], trips: [], birthdays: [], holidays: [] }), readPending: async () => ({ leaves: [], trips: [] }) };
     calendar = new CalendarService(databases, emptyHrm);
   }, 120_000);
@@ -144,7 +139,9 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
     await pool.query('DELETE FROM core_schema.calendar_drivers');
     await pool.query('DELETE FROM core_schema.calendar_vehicles');
     await pool.query(`DELETE FROM integration_schema.outbox_events WHERE event_type LIKE 'core.calendar-fleet.%'`);
-    await pool.query(`UPDATE core_schema.calendar_fleet_settings SET requests_enabled = true, approver_user_ids = '[]', notify_user_ids = '[]', boss_user_ids = '[]'`);
+    await pool.query(`UPDATE core_schema.calendar_fleet_settings SET requests_enabled = true, notify_user_ids = '[]'`);
+    await pool.query(`DELETE FROM core_schema.authorization_audit WHERE operation = $1`, [FLEET_SETTINGS_AUDIT]);
+    await configure([ids.approver], [ids.dispatcher]);
   });
 
   const addVehicle = (plateNo = '51A-123.45', seats = 7) => fleet.saveVehicle(manager, { plateNo, name: `Xe ${plateNo}`, seats });
@@ -176,10 +173,10 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
       await rejects(requests.create(staff, { ...form(), notifyUserIds: [randomUUID()] }), 400, /không tồn tại/);
     });
 
-    it('quyền duyệt và cấu hình gồm đăng ký xe; điều chỉnh lịch (dispatch) và chỉ xem Lịch biểu thì không', async () => {
-      for (const who of [approver, manager]) await expect(requests.create(who, form())).resolves.toMatchObject({ status: 'PENDING' });
-      await rejects(requests.create(dispatcher, form()), 403, /đăng ký xe/);
-      await rejects(requests.create(reader, form()), 403);
+    it('đăng ký xe là quyền chung (request, cấu hình Lịch biểu gồm nó); người duyệt, người điều chỉnh trong cấu hình không tự có quyền đăng ký', async () => {
+      await expect(requests.create(manager, form())).resolves.toMatchObject({ status: 'PENDING' });
+      await expect(requests.create(tenantAdmin, form())).resolves.toMatchObject({ status: 'PENDING' });
+      for (const who of [approver, dispatcher, reader]) await rejects(requests.create(who, form()), 403, /đăng ký xe/);
     });
 
     it('đăng ký chưa duyệt KHÔNG phải chuyến: không lên lịch, không chiếm xe, không đếm', async () => {
@@ -209,7 +206,7 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
     it('sửa khi còn chờ; người khác không sửa được; huỷ rút đăng ký và báo người duyệt', async () => {
       const made = await requests.create(staff, form('2026-12-21'));
       await rejects(requests.update(staff2, made.id, form('2026-12-22')), 404);
-      await rejects(requests.update(approver, made.id, form('2026-12-22')), 404);
+      await rejects(requests.update(manager, made.id, form('2026-12-22')), 404);
       const edited = await requests.update(staff, made.id, form('2026-12-22', '09:00', '12:00', { destination: 'Đồng Nai' }));
       expect(edited).toMatchObject({ status: 'PENDING', destination: 'Đồng Nai' });
       await rejects(requests.cancel(staff2, made.id), 404);
@@ -223,15 +220,50 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
   });
 
   describe('cấu hình luồng duyệt', () => {
-    it('chỉ người có quyền cấu hình đọc và đổi; kiểm người nhận thông báo; không đụng cột cũ đã lưu', async () => {
+    it('người có quyền cấu hình Lịch biểu (không cần quản trị phân quyền) đọc và đổi ba danh sách; người khác 403; kiểm người được chọn', async () => {
       await rejects(requests.settings(approver), 403);
       await rejects(requests.updateSettings(dispatcher, { enabled: false }), 403);
-      await pool.query(`UPDATE core_schema.calendar_fleet_settings SET approver_user_ids = $1::jsonb, boss_user_ids = $1::jsonb`, [JSON.stringify([ids.staff])]);
-      const saved = await requests.updateSettings(manager, { notifyUserIds: [ids.boss], approverUserIds: [ids.boss] } as never);
-      expect(saved).toEqual({ available: true, enabled: true, notifyUsers: [{ userId: ids.boss, name: 'boss' }] });
-      await rejects(requests.updateSettings(manager, { notifyUserIds: [randomUUID()] }), 400, /không tồn tại/);
-      // Cột người phụ trách duyệt, người nhận "cần báo lãnh đạo" của bản cũ: giữ nguyên, bỏ qua êm (không còn tác dụng).
-      expect((await pool.query('SELECT approver_user_ids, boss_user_ids FROM core_schema.calendar_fleet_settings')).rows[0]).toEqual({ approver_user_ids: [ids.staff], boss_user_ids: [ids.staff] });
+      await rejects(requests.updateSettings(approver, { approverUserIds: [ids.approver] }), 403);
+      const saved = await requests.updateSettings(manager, { approverUserIds: [ids.approver, ids.staff], adjusterUserIds: [ids.dispatcher], notifyUserIds: [ids.boss] });
+      expect(saved).toMatchObject({ available: true, enabled: true, adjustersAvailable: true });
+      expect(saved.approvers.map((p) => p.userId).sort()).toEqual([ids.approver, ids.staff].sort());
+      expect(saved.adjusters).toEqual([{ userId: ids.dispatcher, name: 'dispatcher' }]);
+      expect(saved.notifyUsers).toEqual([{ userId: ids.boss, name: 'boss' }]);
+      expect(await requests.settings(manager)).toEqual(saved);
+      for (const key of ['approverUserIds', 'adjusterUserIds', 'notifyUserIds'] as const)
+        await rejects(requests.updateSettings(manager, { [key]: [randomUUID()] }), 400, /không tồn tại/);
+      // Gửi riêng một danh sách thì các danh sách khác giữ nguyên.
+      await requests.updateSettings(manager, { notifyUserIds: [] });
+      expect((await requests.settings(manager)).approvers).toHaveLength(2);
+    });
+
+    it('ghi nhật ký thay đổi cấu hình vào audit lõi: ai đổi, lúc nào, trước và sau (có tên); không ghi khi không đổi gì', async () => {
+      await requests.updateSettings(manager, { approverUserIds: [ids.approver, ids.staff] });
+      await requests.updateSettings(manager, { approverUserIds: [ids.approver, ids.staff] });
+      await requests.updateSettings(manager, { adjusterUserIds: [] });
+      const rows = (await pool.query('SELECT actor_id, before_data, after_data, created_at FROM core_schema.authorization_audit WHERE operation = $1 ORDER BY created_at', [FLEET_SETTINGS_AUDIT])).rows;
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({ actor_id: ids.manager });
+      expect(rows[0].before_data.approvers).toEqual([{ userId: ids.approver, name: 'approver' }]);
+      expect(rows[0].after_data.approvers.map((p: { name: string }) => p.name)).toEqual(['approver', 'staff']);
+      expect(rows[1].before_data.adjusters).toEqual([{ userId: ids.dispatcher, name: 'dispatcher' }]);
+      expect(rows[1].after_data.adjusters).toEqual([]);
+    });
+
+    it('chưa chạy migration 0055 (thiếu cột người điều chỉnh): vẫn đọc, lưu người duyệt và người nhận; danh sách điều chỉnh coi như rỗng, không lưu được', async () => {
+      await pool.query('ALTER TABLE core_schema.calendar_fleet_settings RENAME COLUMN adjuster_user_ids TO adjuster_user_ids_off');
+      try {
+        const read = await requests.settings(manager);
+        expect(read).toMatchObject({ available: true, adjustersAvailable: false, adjusters: [] });
+        expect(read.approvers.map((p) => p.userId)).toEqual([ids.approver]);
+        await expect(requests.updateSettings(manager, { approverUserIds: [ids.staff] })).resolves.toMatchObject({ adjustersAvailable: false });
+        await rejects(requests.updateSettings(manager, { adjusterUserIds: [ids.dispatcher] }), 409, /0055/);
+        // Danh sách điều chỉnh coi như rỗng: dự phòng theo quyền cũ; người duyệt vẫn theo cấu hình.
+        expect(await calendar.scope(legacyDispatcher)).toMatchObject({ canDispatch: true, canApproveFleet: false });
+        expect(await calendar.scope(dispatcher)).toMatchObject({ canDispatch: false });
+      } finally {
+        await pool.query('ALTER TABLE core_schema.calendar_fleet_settings RENAME COLUMN adjuster_user_ids_off TO adjuster_user_ids');
+      }
     });
 
     it('tắt luồng: không nhận đăng ký mới (409) nhưng điều xe trực tiếp và duyệt đăng ký đang chờ vẫn dùng được', async () => {
@@ -246,14 +278,29 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
       await expect(requests.approve(approver, pending.id, { vehicleId: vehicle.id })).resolves.toMatchObject({ status: 'APPROVED' });
     });
 
-    it('scope cho biết quyền đăng ký, duyệt và luồng đang bật', async () => {
+    it('scope theo cấu hình của Lịch biểu: chỉ người trong danh sách (và quản trị tenant) duyệt, điều chỉnh; cấu hình Lịch biểu hay vai trò quản lý không tự có', async () => {
       expect(await calendar.scope(staff)).toMatchObject({ canRequestFleet: true, canApproveFleet: false, canDispatch: false, fleetRequestsEnabled: true });
-      expect(await calendar.scope(approver)).toMatchObject({ canRequestFleet: true, canApproveFleet: true, canDispatch: false });
-      // Điều chỉnh lịch (dispatch) KHÁC duyệt đăng ký: không bao hàm nhau.
+      expect(await calendar.scope(approver)).toMatchObject({ canRequestFleet: false, canApproveFleet: true, canDispatch: false });
       expect(await calendar.scope(dispatcher)).toMatchObject({ canRequestFleet: false, canApproveFleet: false, canDispatch: true });
-      expect(await calendar.scope(manager)).toMatchObject({ canRequestFleet: true, canApproveFleet: true, canDispatch: true, canManage: true, canGrantFleetPermissions: false });
-      expect(await calendar.scope(tenantAdmin)).toMatchObject({ canGrantFleetPermissions: true });
-      expect(await calendar.scope(reader)).toMatchObject({ canRequestFleet: false, canApproveFleet: false });
+      expect(await calendar.scope(manager)).toMatchObject({ canRequestFleet: true, canApproveFleet: false, canDispatch: false, canManage: true });
+      expect(await calendar.scope(legacyDispatcher)).toMatchObject({ canApproveFleet: false, canDispatch: false });
+      expect(await calendar.scope(tenantAdmin)).toMatchObject({ canApproveFleet: true, canDispatch: true });
+      expect(await calendar.scope(reader)).toMatchObject({ canRequestFleet: false, canApproveFleet: false, canDispatch: false });
+    });
+
+    it('dự phòng khi CHƯA chọn ai: người giữ khoá cũ dispatch hoặc settings duyệt và điều chỉnh như trước; chọn một người thì chỉ người đó', async () => {
+      await configure([], []);
+      for (const who of [legacyDispatcher, manager]) expect(await calendar.scope(who)).toMatchObject({ canApproveFleet: true, canDispatch: true });
+      for (const who of [approver, dispatcher, staff, reader]) expect(await calendar.scope(who)).toMatchObject({ canApproveFleet: false, canDispatch: false });
+      const vehicle = await addVehicle();
+      const made = await requests.create(staff, form());
+      await expect(requests.approve(legacyDispatcher, made.id, { vehicleId: vehicle.id })).resolves.toMatchObject({ status: 'APPROVED' });
+      await expect(fleet.createDispatch(manager, { vehicleId: vehicle.id, ...range('2026-12-29', '08:00', '09:00') })).resolves.toBeDefined();
+      // Chỉ chọn người duyệt: điều chỉnh vẫn dự phòng; chọn thêm người điều chỉnh thì khoá cũ hết tác dụng.
+      await configure([ids.approver], []);
+      expect(await calendar.scope(legacyDispatcher)).toMatchObject({ canApproveFleet: false, canDispatch: true });
+      await configure([ids.approver], [ids.dispatcher]);
+      expect(await calendar.scope(legacyDispatcher)).toMatchObject({ canApproveFleet: false, canDispatch: false });
     });
   });
 
@@ -382,7 +429,8 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
       const plain = await requests.create(staff, form('2026-12-21'));
       let notices = await events();
       expect(notices).toHaveLength(2);
-      expect(notices.find((p) => p['audience'] === 'approver')).toMatchObject({ kind: 'submitted', recipientUserIds: [], recipientPermissions: ['core.calendar.fleet.approve', 'core.calendar.settings'] });
+      // Đã chọn người duyệt: chỉ báo họ, không báo theo vai trò hay quyền.
+      expect(notices.find((p) => p['audience'] === 'approver')).toMatchObject({ kind: 'submitted', recipientUserIds: [ids.approver], recipientPermissions: [] });
       expect(notices.find((p) => p['audience'] === 'informed')).toMatchObject({ recipientUserIds: [ids.manager] });
       await pool.query(`DELETE FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.request-notified'`);
       const chosen = await requests.create(staff2, form('2026-12-22', '08:00', '12:00', { notifyUserIds: [ids.boss, ids.staff2] }));
@@ -391,13 +439,23 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
       const vehicle = await addVehicle();
       await requests.approve(approver, chosen.id, { vehicleId: vehicle.id });
       const approvedNotices = (await events()).filter((p) => p['kind'] === 'approved');
-      expect(approvedNotices.map((p) => [p['audience'], p['recipientUserIds']])).toEqual([
-        ['requester', [ids.staff2]],
+      expect(approvedNotices.map((p) => [p['audience'], p['recipientUserIds']]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
         ['informed', [ids.boss]],
+        ['requester', [ids.staff2]],
       ]);
       // Đăng ký không chọn ai thì không báo thêm khi duyệt.
       await requests.approve(approver, plain.id, { vehicleId: (await addVehicle('51C-1')).id });
       expect((await events()).filter((p) => p['kind'] === 'approved' && p['requestId'] === plain.id).map((p) => p['audience'])).toEqual(['requester']);
+    });
+
+    it('chuyến xếp mới báo người điều chỉnh đã chọn (không theo vai trò); chưa chọn thì báo người giữ khoá cũ như trước', async () => {
+      const vehicle = await addVehicle();
+      const dispatched = async () => (await events('core.calendar-fleet.dispatched')).pop() as Record<string, unknown>;
+      await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-30', '08:00', '09:00') });
+      expect(await dispatched()).toMatchObject({ recipientUserIds: [ids.dispatcher], recipientPermissions: [] });
+      await configure([], []);
+      await fleet.createDispatch(legacyDispatcher, { vehicleId: vehicle.id, ...range('2026-12-30', '10:00', '11:00') });
+      expect(await dispatched()).toMatchObject({ recipientUserIds: [], recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'] });
     });
 
     it('đăng ký cũ có cờ "cần báo lãnh đạo": vẫn đọc, xem, duyệt bình thường, không lỗi', async () => {
@@ -411,31 +469,44 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
     });
   });
 
-  describe('tách quyền duyệt và điều chỉnh', () => {
-    it('duyệt không điều chỉnh được; điều chỉnh không duyệt được (403 từng cặp, từng endpoint)', async () => {
+  describe('người duyệt và người điều chỉnh theo cấu hình của Lịch biểu', () => {
+    it('đã chọn: người ngoài danh sách (kể cả người cấu hình Lịch biểu, người giữ khoá cũ) bị 403 ở từng endpoint; người duyệt không điều chỉnh được và ngược lại', async () => {
       const vehicle = await addVehicle();
       const made = await requests.create(staff, form());
       const other = await requests.create(staff2, form('2026-12-22'));
-      // Người chỉ điều chỉnh lịch (dispatch): không xem hàng chờ, không duyệt, từ chối, trả lại, duyệt lô.
-      await rejects(requests.list(dispatcher, { view: 'queue' }), 403);
-      await rejects(requests.list(dispatcher, { view: 'all' }), 403);
-      await rejects(requests.approve(dispatcher, made.id, { vehicleId: vehicle.id }), 403, /duyệt/);
-      await rejects(requests.reject(dispatcher, made.id, { reason: 'x' }), 403);
-      await rejects(requests.returnBack(dispatcher, made.id, { reason: 'x' }), 403);
-      await rejects(requests.approveBatch(dispatcher, { items: [{ requestId: made.id, vehicleId: vehicle.id }] }), 403);
-      await rejects(requests.get(dispatcher, made.id), 404);
-      // Người chỉ duyệt: duyệt được, nhưng không xếp, sửa, huỷ, khôi phục chuyến.
+      for (const who of [dispatcher, manager, legacyDispatcher]) {
+        await rejects(requests.list(who, { view: 'queue' }), 403);
+        await rejects(requests.list(who, { view: 'all' }), 403);
+        await rejects(requests.approve(who, made.id, { vehicleId: vehicle.id }), 403, /duyệt/);
+        await rejects(requests.reject(who, made.id, { reason: 'x' }), 403);
+        await rejects(requests.returnBack(who, made.id, { reason: 'x' }), 403);
+        await rejects(requests.approveBatch(who, { items: [{ requestId: made.id, vehicleId: vehicle.id }] }), 403);
+        await rejects(requests.get(who, made.id), 404);
+      }
       const approved = await requests.approve(approver, made.id, { vehicleId: vehicle.id });
       const tripId = approved.dispatch?.id as string;
-      await rejects(fleet.createDispatch(approver, { vehicleId: vehicle.id, ...range('2026-12-30', '08:00', '09:00') }), 403, /điều xe/);
-      await rejects(fleet.updateDispatch(approver, tripId, { vehicleId: vehicle.id, ...range('2026-12-21', '09:00', '10:00'), reason: 'Đổi giờ' }), 403);
-      await rejects(fleet.cancelDispatch(approver, tripId, { reason: 'Huỷ' }), 403);
-      await rejects(fleet.restoreDispatch(approver, tripId, { reason: 'Khôi phục' }), 403);
-      // Người điều chỉnh lịch thì sửa được chuyến đã duyệt, nhưng vẫn không duyệt đăng ký khác.
+      for (const who of [approver, manager, legacyDispatcher]) {
+        await rejects(fleet.createDispatch(who, { vehicleId: vehicle.id, ...range('2026-12-30', '08:00', '09:00') }), 403, /điều chỉnh/);
+        await rejects(fleet.updateDispatch(who, tripId, { vehicleId: vehicle.id, ...range('2026-12-21', '09:00', '10:00'), reason: 'Đổi giờ' }), 403);
+        await rejects(fleet.cancelDispatch(who, tripId, { reason: 'Huỷ' }), 403);
+        await rejects(fleet.restoreDispatch(who, tripId, { reason: 'Khôi phục' }), 403);
+      }
       await expect(fleet.updateDispatch(dispatcher, tripId, { vehicleId: vehicle.id, ...range('2026-12-21', '09:00', '10:00'), reason: 'Đổi giờ theo khách' })).resolves.toMatchObject({ id: tripId });
       await rejects(requests.approve(dispatcher, other.id, { vehicleId: vehicle.id }), 403);
-      // Người giữ cả hai (hoặc cấu hình) làm được cả hai.
-      await expect(requests.approve(manager, other.id, { vehicleId: (await addVehicle('51D-1')).id })).resolves.toMatchObject({ status: 'APPROVED' });
+      // Quản trị tenant luôn làm được cả hai.
+      await expect(requests.approve(tenantAdmin, other.id, { vehicleId: (await addVehicle('51D-1')).id })).resolves.toMatchObject({ status: 'APPROVED' });
+      await expect(fleet.createDispatch(tenantAdmin, { vehicleId: vehicle.id, ...range('2026-12-30', '08:00', '09:00') })).resolves.toBeDefined();
+    });
+
+    it('thêm người vào danh sách có hiệu lực ngay (không cần đăng nhập lại); gỡ hết thì quay về dự phòng', async () => {
+      const vehicle = await addVehicle();
+      const made = await requests.create(staff, form());
+      await rejects(requests.approve(staff2, made.id, { vehicleId: vehicle.id }), 403);
+      await requests.updateSettings(manager, { approverUserIds: [ids.approver, ids.staff2] });
+      await expect(requests.approve(staff2, made.id, { vehicleId: vehicle.id })).resolves.toMatchObject({ status: 'APPROVED' });
+      await requests.updateSettings(manager, { approverUserIds: [] });
+      await expect(requests.list(manager, { view: 'queue' })).resolves.toBeDefined();
+      await rejects(requests.list(approver, { view: 'queue' }), 403);
     });
   });
 
@@ -555,46 +626,6 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
     });
   });
 
-  describe('người duyệt và người điều chỉnh (tab Cài đặt, Duyệt xe)', () => {
-    beforeEach(() => {
-      grantCalls.length = 0;
-      holderRows = [
-        { userId: ids.approver.toUpperCase(), name: 'Chị Hà', roles: ['Trưởng phòng Hành chính'], directKeys: [] },
-        { userId: ids.staff, name: 'Anh Ba', roles: [], directKeys: ['core.calendar.fleet.approve'] },
-        { userId: ids.dispatcher, name: 'Anh Tư', roles: [], directKeys: ['core.calendar.settings'] },
-      ];
-    });
-
-    it('hiển thị đúng nguồn quyền (theo vai trò, gán thẳng, theo quyền cấu hình) cho cả hai danh sách; quyền xem chỉ cần cấu hình Lịch biểu', async () => {
-      const result = await requests.permissionHolders(manager);
-      expect(result.canGrant).toBe(false);
-      expect(result.approve).toEqual([
-        { userId: ids.approver, name: 'Chị Hà', direct: false, roles: ['Trưởng phòng Hành chính'], viaSettings: false },
-        { userId: ids.staff, name: 'Anh Ba', direct: true, roles: [], viaSettings: false },
-        { userId: ids.dispatcher, name: 'Anh Tư', direct: false, roles: [], viaSettings: true },
-      ]);
-      // Hai lần hỏi dịch vụ phân quyền: quyền duyệt (kèm cấu hình) và quyền điều chỉnh (kèm cấu hình).
-      expect(grantCalls.filter((c) => c[0] === 'holders').map((c) => c[1])).toEqual([['core.calendar.fleet.approve', 'core.calendar.settings'], ['core.calendar.fleet.dispatch', 'core.calendar.settings']]);
-      expect((await requests.permissionHolders(tenantAdmin)).canGrant).toBe(true);
-      await rejects(requests.permissionHolders(approver), 403);
-      await rejects(requests.permissionHolders(dispatcher), 403);
-    });
-
-    it('cấp, gỡ chỉ quản trị: đi qua dịch vụ phân quyền với đúng khoá (duyệt hoặc điều chỉnh) và đúng người; người chỉ có quyền cấu hình, duyệt, điều chỉnh bị 403', async () => {
-      for (const who of [manager, approver, dispatcher, staff]) await rejects(requests.setPermission(who, { list: 'approve', userId: ids.staff, grant: true }), 403);
-      expect(grantCalls.filter((c) => c[0] === 'grant')).toEqual([]);
-      await requests.setPermission(tenantAdmin, { list: 'approve', userId: ids.staff, grant: true });
-      await requests.setPermission(tenantAdmin, { list: 'adjust', userId: ids.staff2, grant: false });
-      expect(grantCalls.filter((c) => c[0] === 'grant')).toEqual([
-        ['grant', ids.manager, ids.staff, 'core.calendar.fleet.approve', true],
-        ['grant', ids.manager, ids.staff2, 'core.calendar.fleet.dispatch', false],
-      ]);
-      await rejects(requests.setPermission(tenantAdmin, { list: 'khac' as never, userId: ids.staff, grant: true }), 400);
-      await rejects(requests.setPermission(tenantAdmin, { list: 'approve', userId: 'khong-phai-id', grant: true }), 400);
-      await rejects(requests.setPermission(tenantAdmin, { list: 'approve', userId: ids.staff, grant: 'co' as never }), 400);
-    });
-  });
-
   describe('chưa chạy migration đăng ký xe', () => {
     it('Lịch biểu và điều xe vẫn dùng bình thường; đăng ký xe báo chưa sẵn sàng thay vì lỗi', async () => {
       await pool.query('ALTER TABLE core_schema.calendar_fleet_requests RENAME TO calendar_fleet_requests_off');
@@ -602,10 +633,10 @@ integration('Đăng ký xe và duyệt (PostgreSQL)', () => {
       try {
         expect(await calendar.scope(staff)).toMatchObject({ canRequestFleet: true, fleetRequestsEnabled: false, fleetRequestsAvailable: false });
         const vehicle = await addVehicle();
-        await expect(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, startAt: local('2026-12-21'), endAt: local('2026-12-21', '12:00') })).resolves.toBeDefined();
+        await expect(fleet.createDispatch(legacyDispatcher, { vehicleId: vehicle.id, startAt: local('2026-12-21'), endAt: local('2026-12-21', '12:00') })).resolves.toBeDefined();
         await expect(requests.settings(manager)).resolves.toMatchObject({ available: false });
         expect((await requests.list(staff, { view: 'mine' })).requests).toEqual([]);
-        expect((await requests.list(approver, { view: 'queue' })).requests).toEqual([]);
+        expect((await requests.list(manager, { view: 'queue' })).requests).toEqual([]);
         await rejects(requests.create(staff, form()), 409, /chưa cập nhật/);
         await rejects(requests.updateSettings(manager, { enabled: false }), 409, /chưa cập nhật/);
         await rejects(requests.get(staff, randomUUID()), 404);

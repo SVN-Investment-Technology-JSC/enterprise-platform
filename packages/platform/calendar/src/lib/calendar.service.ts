@@ -65,6 +65,7 @@ import {
   allOccurrences,
 } from './calendar-recurrence.js';
 import * as fleetStore from './calendar-fleet.store.js';
+import { fleetAccess } from './calendar-fleet-access.js';
 import { flowState } from './calendar-fleet-requests.store.js';
 import { canOpenEvent, findRoomConflicts, isParticipant, itemVisibility, type EventAudience } from './calendar-rules.js';
 import { buildScopePeople, placements, type OrgSnapshot } from './calendar-scope.js';
@@ -196,6 +197,7 @@ export class CalendarService {
     const { users, org } = await this.org(db);
     const settings = await store.generalSettings(db);
     const fleet = await flowState(db);
+    const access = fleetAccess(viewer.principal, fleet.config);
     const known = users.some((user) => user.id.toLowerCase() === viewer.userId);
     // Phạm vi xem "Đơn từ và lịch công tác" theo nhánh: thấy lịch (công tác, vắng) của mọi người trong nhánh.
     const branch = viewer.canViewAll
@@ -220,12 +222,12 @@ export class CalendarService {
       canViewAll: viewer.canViewAll,
       canManage: viewer.canSettings,
       canBookRooms: mayBookRooms(viewer, settings.everyoneCanBookRooms),
-      canDispatch: held(viewer.principal, 'core.calendar.fleet.dispatch') || viewer.canSettings,
+      // Duyệt, điều chỉnh theo cấu hình riêng của Lịch biểu (Cài đặt, Duyệt xe), không theo vai trò: xem `fleetAccess`.
+      canDispatch: access.adjust,
       canRequestFleet: held(viewer.principal, 'core.calendar.fleet.request'),
-      canApproveFleet: held(viewer.principal, 'core.calendar.fleet.approve'),
+      canApproveFleet: access.approve,
       fleetRequestsEnabled: fleet.available && fleet.enabled,
       fleetRequestsAvailable: fleet.available,
-      canGrantFleetPermissions: isTenantAdmin(viewer.principal.roles),
       canCreate: viewer.canCreate,
       people,
     };
