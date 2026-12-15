@@ -388,6 +388,12 @@ describe('Form tạo lịch', () => {
     return screen.findByRole('dialog', { name: 'Tạo mới lịch' });
   }
 
+  it('mở form tạo lịch không có giờ gợi ý thì mặc định 07:30 đến 17:00', async () => {
+    const dialog = await openForm(fakeApi());
+    expect((within(dialog).getByLabelText('Giờ bắt đầu') as HTMLInputElement).value).toBe('07:30');
+    expect((within(dialog).getByLabelText('Giờ kết thúc') as HTMLInputElement).value).toBe('17:00');
+  });
+
   it('bắt buộc tiêu đề; điền đủ thì gửi request đúng và đóng form', async () => {
     const fake = fakeApi();
     const dialog = await openForm(fake);
@@ -405,8 +411,8 @@ describe('Form tạo lịch', () => {
     expect(fake.createEvent).toHaveBeenCalledTimes(1);
     expect(fake.createEvent.mock.calls[0][0]).toMatchObject({
       title: 'Họp kế hoạch',
-      startAt: at(2026, 12, 1, 11),
-      endAt: at(2026, 12, 1, 12),
+      startAt: at(2026, 12, 1, 7, 30),
+      endAt: at(2026, 12, 1, 17),
       hostUserIds: ['u-me'],
       attendeeUserIds: [],
       recurrence: { frequency: 'NONE', interval: 1 },
