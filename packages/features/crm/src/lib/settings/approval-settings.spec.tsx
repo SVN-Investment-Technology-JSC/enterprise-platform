@@ -98,3 +98,23 @@ describe('Cấu hình loại PAKD ở tab Duyệt báo giá (TC-TSK-06, D3-30)',
     );
   });
 });
+
+describe('Cách duyệt khi có luồng duyệt Hoạt động (Phê duyệt → Quy trình duyệt)', () => {
+  it('loại có luồng Hoạt động: chỉ hiện ghi chú và lối mở luồng, không cho chọn cách duyệt; loại khác vẫn chọn được', async () => {
+    mockApi.listApprovalBindings.mockResolvedValue(
+      APPROVAL_KINDS.map((kind) =>
+        kind === 'QUOTE'
+          ? binding(kind, { mode: 'PROCEDURE', procedureDefinitionId: 'managed-1', procedureDefinitionName: 'Luồng A', flowId: 'flow-1', flowName: 'Luồng A' })
+          : binding(kind),
+      ),
+    );
+    render(<ApprovalSettingsPage />);
+    const heading = await screen.findByRole('heading', { name: 'Báo giá vượt ngưỡng' });
+    const block = heading.closest('.binding') as HTMLElement;
+    expect(within(block).getByText('Đang duyệt theo quy trình “Luồng A”')).toBeTruthy();
+    expect(within(block).queryByRole('radio')).toBeNull();
+    expect((within(block).getByRole('link', { name: 'Mở quy trình duyệt' }) as HTMLAnchorElement).getAttribute('href')).toBe('#settings/approval-flows/flow-1');
+    const other = screen.getByRole('heading', { name: 'Đơn bán vượt hạn mức công nợ' }).closest('form') as HTMLFormElement;
+    expect(within(other).getAllByRole('radio').length).toBeGreaterThan(0);
+  });
+});

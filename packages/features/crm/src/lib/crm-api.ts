@@ -67,6 +67,13 @@ import type {
   SavePriceListRequest,
 } from '@enterprise-platform/contracts-crm';
 import type {
+  ApprovalFlow,
+  ApprovalFlowKind,
+  ApprovalFlowOptions,
+  ApprovalFlowStatus,
+  ApprovalFlowSummary,
+  ApprovalProgress,
+  SaveApprovalFlowRequest,
   ApprovalBinding,
   ApprovalKind,
   CreateQuoteRequest,
@@ -457,6 +464,25 @@ export const saveApprovalBinding = (kind: ApprovalKind, body: SaveApprovalBindin
   send<ApprovalBinding[]>('PUT', `/approval-bindings/${kind}`, body);
 export const listProcedureOptions = () =>
   request<ProcedureDefinitionOption[]>('/approval-bindings/procedures', { cache: 'no-store' });
+
+// Quy trình duyệt của Kinh doanh (luồng duyệt cấu hình trong Cấu hình)
+export const listApprovalFlows = (kind?: ApprovalFlowKind) =>
+  request<ApprovalFlowSummary[]>(`/approval-flows${toQuery({ kind })}`, { cache: 'no-store' });
+export const loadApprovalFlow = (id: string) => request<ApprovalFlow>(`/approval-flows/${encodeURIComponent(id)}`, { cache: 'no-store' });
+export const loadApprovalFlowOptions = () => request<ApprovalFlowOptions>('/approval-flows/options', { cache: 'no-store' });
+export const createApprovalFlow = (body: SaveApprovalFlowRequest) => send<ApprovalFlow>('POST', '/approval-flows', body);
+export const createApprovalFlowFromPolicy = (kind: ApprovalFlowKind) => send<ApprovalFlow>('POST', '/approval-flows/from-policy', { kind });
+export const saveApprovalFlow = (id: string, body: SaveApprovalFlowRequest) =>
+  send<ApprovalFlow>('PUT', `/approval-flows/${encodeURIComponent(id)}`, body);
+export const setApprovalFlowStatus = (id: string, status: ApprovalFlowStatus) =>
+  send<ApprovalFlow>('PUT', `/approval-flows/${encodeURIComponent(id)}/status`, { status });
+export const cloneApprovalFlow = (id: string) => send<ApprovalFlow>('POST', `/approval-flows/${encodeURIComponent(id)}/clone`);
+export const deleteApprovalFlow = (id: string) => send<void>('DELETE', `/approval-flows/${encodeURIComponent(id)}`);
+/** Tiến trình duyệt của một phiên bản báo giá theo luồng duyệt; rỗng khi không duyệt theo luồng hoặc luồng ẩn sơ đồ. */
+export const loadQuoteApprovalProgress = (quoteId: string, versionNo?: number) =>
+  request<{ progress: ApprovalProgress | null }>(`/quotes/${encodeURIComponent(quoteId)}/approval-progress${toQuery({ versionNo })}`, {
+    cache: 'no-store',
+  }).then((result) => result.progress ?? null);
 export const loadQuoteApprovalSettings = () =>
   request<QuoteApprovalSettings>('/quote-approval/settings', { cache: 'no-store' });
 export const saveQuoteApprovalSettings = (body: QuoteApprovalSettings) =>

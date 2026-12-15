@@ -135,6 +135,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'crm.receivable.adjustment.approve',
   'crm.document.delete',
   'crm.document.internal.read',
+  'crm.approval_flow.activate',
+  'crm.approval_flow.delete',
   // Hệ thống (xoá, đặt lại mật khẩu, cấu hình dùng chung)
   'core.users.delete',
   'core.users.password.reset',

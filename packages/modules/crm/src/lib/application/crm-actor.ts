@@ -41,6 +41,10 @@ export function crmCapabilities(actor: CrmActor): CrmCapabilities {
     canDeleteDocument: actor.canDeleteDocument,
     canViewQuoteCost: actor.canViewQuoteCost,
     canManage: actor.canManage,
+    canReadApprovalFlow: actor.canReadApprovalFlow === true,
+    canWriteApprovalFlow: actor.canWriteApprovalFlow === true,
+    canActivateApprovalFlow: actor.canActivateApprovalFlow === true,
+    canDeleteApprovalFlow: actor.canDeleteApprovalFlow === true,
   };
 }
 

@@ -21,6 +21,7 @@ import type {
   QuoteTotals,
   QuoteVersion,
 } from '@enterprise-platform/contracts-crm';
+import type { ActiveApprovalFlowRef, ManagedDefinitionRequest, ProcedureStepOverview } from './approval-flow.port.js';
 import type { PlanAttachment } from './business-plan-store.port.js';
 import type { KeysetCursor } from '../domain/pagination.js';
 import type { LineCellValues } from '../domain/line-extras.js';
@@ -264,6 +265,11 @@ export interface QuoteSettingsStore {
   bindings(tenantId: string): Promise<ApprovalBinding[]>;
   binding(tenantId: string, kind: ApprovalKind): Promise<ApprovalBinding>;
   saveBinding(tenantId: string, binding: Omit<ApprovalBinding, 'updatedAt'>, actorId: string): Promise<void>;
+  /**
+   * Luồng duyệt Hoạt động của đối tượng (Quy trình duyệt trong Kinh doanh); có thì luồng quyết định ai duyệt và mọi lần
+   * gửi duyệt đều đi theo luồng. Không có (client giả cũ, chưa tạo luồng) thì dùng cách duyệt theo ngưỡng như trước.
+   */
+  activeFlow?(tenantId: string, kind: ApprovalKind): Promise<ActiveApprovalFlowRef | undefined>;
 }
 
 export interface StartProcedureInstance {
@@ -276,6 +282,13 @@ export interface StartProcedureInstance {
   readonly autoCompleteInitiatorStep: boolean;
   /** Thông tin nguồn cho người duyệt (báo giá, PAKD); đã cắt theo giới hạn của Quy trình. */
   readonly sourceSummary?: CrmSourceSummary | null;
+  /**
+   * Giá trị thuộc tính cấp quy trình theo khoá `process:<mã>` cho điều kiện rẽ nhánh của luồng duyệt (Quy trình duyệt
+   * trong Kinh doanh). Quy trình bỏ qua giá trị không còn dùng tới.
+   */
+  readonly attributeValues?: Readonly<Record<string, { readonly type: string; readonly value: unknown }>>;
+  /** Người theo dõi hồ sơ: nhận thông báo kết quả, không có vai xử lý. */
+  readonly observerIds?: readonly string[];
 }
 
 /** Nguồn phiên Quy trình của Bán hàng (`procedure_links.source_type`). */
@@ -314,6 +327,13 @@ export interface ProcedureClient {
     instanceId: string,
     input: { readonly reason: string; readonly actorUserId?: string; readonly actorName?: string },
   ): Promise<'cancelled' | 'missing' | 'finished'>;
+  /**
+   * Dựng và công bố định nghĩa cho một luồng duyệt của Kinh doanh (`POST /v1/internal/managed-definitions`); gọi lại cùng
+   * `ref` + `version` trả bản đã có. Quy trình kiểm mọi luật công bố: sai thì ném `PROCEDURE_REJECTED` kèm lý do.
+   */
+  createManagedDefinition?(tenantId: string, request: ManagedDefinitionRequest): Promise<{ id: string; code: string; name: string }>;
+  /** Các bước của hồ sơ để vẽ tiến trình duyệt; `undefined` khi hồ sơ không còn. */
+  stepOverview?(tenantId: string, instanceId: string): Promise<ProcedureStepOverview | undefined>;
 }
 
 /**

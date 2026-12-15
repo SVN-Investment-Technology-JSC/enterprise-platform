@@ -332,6 +332,11 @@ export interface QuoteDetail extends QuoteSummary {
    * duyệt ngay (rỗng là duyệt thẳng). Phiên bản khác: rỗng (null).
    */
   readonly approvalCheck: readonly QuoteApprovalReason[] | null;
+  /**
+   * Luồng duyệt Hoạt động của Báo giá (Kinh doanh → Cấu hình → Quy trình duyệt); có thì luồng quyết định ai duyệt và
+   * mọi báo giá gửi duyệt đều đi theo luồng. Rỗng: dùng cách duyệt theo ngưỡng như trước.
+   */
+  readonly approvalFlow?: { readonly id: string; readonly name: string; readonly showDiagram: boolean } | null;
   /** PAKD của phiên bản đang xem; rỗng khi chưa lập. Người duyệt thấy doanh thu, giá vốn, lợi nhuận qua đây. */
   readonly businessPlan?: BusinessPlanDetail | null;
   /**
@@ -593,6 +598,9 @@ export interface ApprovalBinding {
   readonly procedureDefinitionId: string | null;
   readonly procedureDefinitionName: string | null;
   readonly updatedAt: string | null;
+  /** Có khi cách duyệt đang do một luồng duyệt Hoạt động (Quy trình duyệt trong Kinh doanh) quyết định. */
+  readonly flowId?: string | null;
+  readonly flowName?: string | null;
 }
 
 export interface SaveApprovalBindingRequest {

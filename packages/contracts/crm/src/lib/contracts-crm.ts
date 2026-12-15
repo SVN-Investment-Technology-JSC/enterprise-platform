@@ -53,6 +53,14 @@ export interface CrmCapabilities {
   readonly canViewQuoteCost: boolean;
   /** `crm.manage`: bảng giá, chính sách, nhóm khách, hạn mức, cấu hình. */
   readonly canManage: boolean;
+  /** `crm.approval_flow.read`: xem Quy trình duyệt của Kinh doanh. */
+  readonly canReadApprovalFlow?: boolean;
+  /** `crm.approval_flow.write`: tạo, sửa, nhân bản luồng duyệt. */
+  readonly canWriteApprovalFlow?: boolean;
+  /** `crm.approval_flow.activate`: kích hoạt, tạm dừng luồng duyệt. */
+  readonly canActivateApprovalFlow?: boolean;
+  /** `crm.approval_flow.delete`: xoá luồng duyệt. */
+  readonly canDeleteApprovalFlow?: boolean;
 }
 
 /** Không có quyền nào: giá trị mặc định khi chưa tải xong trạng thái. */
@@ -78,6 +86,10 @@ export const CRM_NO_CAPABILITIES: CrmCapabilities = {
   canWriteDocument: false,
   canDeleteDocument: false,
   canViewQuoteCost: false,
+  canReadApprovalFlow: false,
+  canWriteApprovalFlow: false,
+  canActivateApprovalFlow: false,
+  canDeleteApprovalFlow: false,
   canManage: false,
 };
 

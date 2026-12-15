@@ -244,11 +244,38 @@ export interface ProcedureDefinition {
    */
   deletedAt?: string;
   /**
+   * Định nghĩa do một phân hệ khác dựng và quản lý (ví dụ luồng duyệt của Kinh doanh): ẩn khỏi danh sách quy trình và
+   * danh sách mở hồ sơ, không sửa, công bố lại hay xoá được ở module Quy trình; chỉ phân hệ nguồn tạo bản mới qua API
+   * nội bộ. Hồ sơ đang chạy vẫn dùng bản chụp của chính nó.
+   */
+  managedBy?: ProcedureManagedBy;
+  /**
    * Cho phép duyệt / không duyệt (huỷ) HÀNG LOẠT hồ sơ của quy trình này ở trang Tổng quan. Vắng hoặc `false` = không
    * cho (mặc định an toàn). Đọc trực tiếp từ quy trình lúc xử lý (không chụp vào hồ sơ), như nhóm quy trình: đây là
    * cách xử lý, không phải luật của luồng, nên bật/tắt áp ngay cho cả hồ sơ đang chạy.
    */
   bulkActions?: ProcedureDefinitionBulkActions;
+}
+
+/** Phân hệ nguồn quản lý một định nghĩa (xem `ProcedureDefinition.managedBy`). */
+export interface ProcedureManagedBy {
+  /** Phân hệ nguồn, ví dụ `crm`. */
+  source: string;
+  /** Mã đối tượng nguồn (luồng duyệt) mà định nghĩa này thuộc về. */
+  ref: string;
+  /** Phiên bản của đối tượng nguồn đã biên dịch ra định nghĩa này. */
+  version: number;
+}
+
+/** Nhóm cố định của định nghĩa do phân hệ khác quản lý (qua được luật "phải có nhóm" lúc công bố). */
+export const PROCEDURE_MANAGED_CATEGORY = 'managed';
+
+/** Yêu cầu dựng và công bố một định nghĩa do phân hệ khác quản lý (`POST internal/managed-definitions`). */
+export interface CreateManagedProcedureDefinitionRequest {
+  readonly source: string;
+  readonly ref: string;
+  readonly version: number;
+  readonly definition: CreateProcedureDefinitionRequest;
 }
 
 /** Thao tác hàng loạt một quy trình cho phép; mỗi cờ vắng = không cho. */
@@ -1367,6 +1394,8 @@ export interface CreateProcedureInstanceRequest {
   readonly attributeValues?: Record<string, ProcedureAttributeValue>;
   readonly expectedDefinitionSnapshot?: ProcedureDefinition;
   readonly title?: string;
+  /** Người theo dõi: nhận thông báo kết quả hồ sơ, không có vai xử lý. */
+  readonly observerIds?: readonly string[];
   readonly sourceType?: ProcedureInstanceSourceType;
   readonly sourceId?: string;
   /** Tóm tắt chứng từ gốc cho người duyệt; kiểm bằng `validateProcedureSourceSummary`. */
@@ -1568,6 +1597,9 @@ export interface ProcedureInstanceStepOverviewGateway {
 export interface ProcedureInstanceStepOverview {
   readonly instanceId: string;
   readonly instanceCode: string;
+  /** Định nghĩa mà hồ sơ chạy theo; nguồn (Bán hàng) dùng để biết luồng duyệt nào sinh ra hồ sơ. */
+  readonly definitionId?: string;
+  readonly definitionName?: string;
   readonly status: ProcedureInstance['status'];
   readonly currentStepId?: string;
   readonly completedAt?: string;

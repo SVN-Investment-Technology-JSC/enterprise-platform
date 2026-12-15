@@ -264,7 +264,15 @@ export class QuoteService {
       this.approvals && pending && version.versionNo === detail.currentVersion
         ? await this.approvals.awaitingTarget(actor, detail.id)
         : null;
-    return { ...detail, version: costVisible ? version : hideCost(version), approvalCheck, businessPlan, awaitingMyApproval };
+    const flow = (await this.settings.activeFlow?.(actor.tenantId, 'QUOTE')) ?? null;
+    return {
+      ...detail,
+      version: costVisible ? version : hideCost(version),
+      approvalCheck,
+      approvalFlow: flow ? { id: flow.flowId, name: flow.name, showDiagram: flow.showDiagram } : null,
+      businessPlan,
+      awaitingMyApproval,
+    };
   }
 
   async create(actor: CrmActor, request: CreateQuoteRequest): Promise<QuoteDetail> {
@@ -895,8 +903,11 @@ export class QuoteService {
       throw new CrmConflictError('QUOTE_EXPIRED', 'Báo giá đã quá hạn hiệu lực; vui lòng đổi hạn trước khi gửi duyệt.');
     }
     const { reasons, attachment } = await this.evaluate(actor, id, quote.version, true);
+    // Có luồng duyệt Hoạt động (Quy trình duyệt trong Kinh doanh): luồng quyết định, kể cả khi không vượt ngưỡng (nhánh
+    // không có bước duyệt nào là duyệt thẳng). Chưa có luồng thì giữ cách cũ theo ngưỡng.
+    const flow = (await this.settings.activeFlow?.(actor.tenantId, 'QUOTE')) ?? null;
     // Không vượt ngưỡng, hoặc quản trị viên tenant gửi duyệt: duyệt thẳng, vẫn lưu lý do cần duyệt để đối chiếu.
-    if (!reasons.length || actor.isTenantAdmin) {
+    if (!flow && (!reasons.length || actor.isTenantAdmin)) {
       await this.quotes.submit(
         actor.tenantId,
         id,
@@ -913,7 +924,9 @@ export class QuoteService {
       return this.get(actor, id);
     }
 
-    const binding = await this.settings.binding(actor.tenantId, 'QUOTE');
+    const binding = flow
+      ? { mode: 'PROCEDURE' as const, procedureDefinitionId: flow.definitionId }
+      : await this.settings.binding(actor.tenantId, 'QUOTE');
     const viaProcedure = binding.mode === 'PROCEDURE' && !!binding.procedureDefinitionId;
     const recipients = viaProcedure ? [] : await this.superiors(actor.tenantId, actor.userId);
     const totals = quote.version.totals;
@@ -940,7 +953,7 @@ export class QuoteService {
           requesterUserId: actor.userId,
           actorUserId: actor.userId,
           recipientUserIds: recipients,
-          summary: `Báo giá ${quote.head.code} (${quote.head.customerName}) cần duyệt: ${reasons[0].message}`.slice(0, 500),
+          summary: `Báo giá ${quote.head.code} (${quote.head.customerName}) cần duyệt: ${reasons[0]?.message ?? `theo ${flow ? `luồng “${flow.name}”` : 'cấu hình duyệt'}`}`.slice(0, 500),
           deepLink: quoteDeepLink(id),
         },
         businessPlan: attachment,
