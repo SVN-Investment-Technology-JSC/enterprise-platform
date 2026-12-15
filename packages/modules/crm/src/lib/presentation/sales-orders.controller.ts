@@ -66,7 +66,7 @@ export class SalesOrdersController {
 
   @Get('orders/:id')
   get(@Req() request: CrmRequest, @Param('id') id: string): Promise<SalesOrderDetail> {
-    return runCrm(() => this.orders.get(crmActor(request), id));
+    return runCrm(() => this.orders.view(crmActor(request), id));
   }
 
   @Patch('orders/:id')

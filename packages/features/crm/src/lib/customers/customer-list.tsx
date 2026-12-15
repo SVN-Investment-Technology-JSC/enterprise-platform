@@ -58,7 +58,7 @@ export function CustomerList({ onOpen }: { onOpen: (id: string) => void }) {
   const q = useDebounced(search.trim(), 350);
 
   const query = { q, groupId, kind: kind || undefined, ownerUserId, sort: toSortParam(sort) };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listCustomers({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listCustomers({ ...query, includeBranch: true, page, limit: pageSize }));
 
   const columns = useMemo<DataColumn<CustomerSummary>[]>(
     () => [

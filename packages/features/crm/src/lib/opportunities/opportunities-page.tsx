@@ -235,7 +235,7 @@ function OpportunityTable({
   const [sort, setSort] = useState<SortState>();
   const [pageSize, setPageSize] = useState(CRM_LIST_PAGE_SIZE);
   const query = { q, ownerUserId, stage: stage || undefined, pipelineId: pipelineId || undefined, sort: toSortParam(sort) };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOpportunities({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOpportunities({ ...query, includeBranch: true, page, limit: pageSize }));
   const total = list.loading && !list.items.length ? undefined : list.total;
   useEffect(() => onTotal(total), [onTotal, total]);
 

@@ -96,7 +96,7 @@ export class QuotesController {
 
   @Get('quotes/:id')
   get(@Req() request: CrmRequest, @Param('id') id: string, @Query('version') version?: string): Promise<QuoteDetail> {
-    return runCrm(() => this.quotes.get(crmActor(request), id, version));
+    return runCrm(() => this.quotes.view(crmActor(request), id, version));
   }
 
   @Get('quotes/:id/compare')

@@ -50,7 +50,7 @@ import type { QuoteBusinessPlans } from './business-plan.service.js';
 import type { AwaitingApprovalReader } from './crm-task.service.js';
 import type { PlanAttachment } from './business-plan-store.port.js';
 import type { CrmActor } from './crm-actor.js';
-import type { CrmDataScopeService } from './data-scope.js';
+import { branchOnlyOwner, type CrmDataScopeService } from './data-scope.js';
 import type { ReportingLineReader } from './organization-scope.port.js';
 import { boundedNumber, priceListRequired, requireSelectablePriceList } from './price-list.service.js';
 import { vietnamToday } from './pricing.service.js';
@@ -168,7 +168,7 @@ export class QuoteService {
     private readonly catalog: CatalogReader,
     private readonly customers: Pick<CustomerStore, 'getCustomer'>,
     private readonly opportunities: Pick<OpportunityStore, 'getOpportunity'>,
-    private readonly scopes: Pick<CrmDataScopeService, 'resolve'>,
+    private readonly scopes: Pick<CrmDataScopeService, 'resolve' | 'access' | 'listAccess' | 'assertNotBranchOnly'>,
     private readonly links: ApprovalLinks,
     private readonly reportingLines: ReportingLineReader,
     private readonly now: () => Date = () => new Date(),
@@ -187,7 +187,8 @@ export class QuoteService {
   }
 
   async list(actor: CrmActor, query: QuoteListQuery): Promise<CrmPage<QuoteSummary>> {
-    const scope = await this.scopes.resolve(actor);
+    // Màn danh sách báo giá xin thêm báo giá của nhánh (`includeBranch`); ô chọn báo giá để lập hợp đồng thì không.
+    const { read: scope } = await this.scopes.listAccess(actor, 'crm.opportunity', query?.includeBranch);
     // "Cần tôi duyệt" (plan mục 17.4): cùng cách tính với trang Việc cần xử lý.
     const awaiting = flagOf(query?.awaitingMyApproval);
     const ids = awaiting ? (this.approvals ? await this.approvals.awaitingQuoteIds(actor) : []) : undefined;
@@ -206,9 +207,30 @@ export class QuoteService {
     });
   }
 
-  /** Chi tiết kèm tồn khả dụng hiện tại của từng dòng (đọc Kho, lỗi thì để trống) và lý do sẽ cần duyệt. */
+  /**
+   * Chi tiết cho màn xem (`GET quotes/:id`): mở theo phạm vi xem theo nhánh `crm.opportunity`; báo giá chỉ thấy nhờ
+   * nhánh gắn `readOnly` (mọi lệnh ghi vẫn theo phạm vi ghi, trả 403).
+   */
+  async view(actor: CrmActor, id: string, versionNo?: unknown): Promise<QuoteDetail> {
+    const number = versionNo === undefined || versionNo === '' ? undefined : versionNoOf(versionNo);
+    const access = await this.scopes.access(actor, 'crm.opportunity');
+    if (!isUuid(id)) throw new CrmNotFoundError(QUOTE_NOT_FOUND);
+    const detail = await this.quotes.getQuote(actor.tenantId, access.read, id, number);
+    if (!detail) throw new CrmNotFoundError(number ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
+    // Báo giá của người ngoài phạm vi ghi vẫn ghi được nếu thấy nhờ giai đoạn giao cho mình hay đang theo dõi: kiểm lại.
+    const readOnly =
+      branchOnlyOwner(access, detail.ownerUserId) && !(await this.quotes.getQuote(actor.tenantId, access.write, id, number));
+    const shown = await this.present(actor, detail);
+    return readOnly ? { ...shown, readOnly: true } : shown;
+  }
+
+  /** Chi tiết trong phạm vi ghi (đối tượng liên kết, đọc lại sau khi ghi); không mở theo nhánh. */
   async get(actor: CrmActor, id: string, versionNo?: unknown): Promise<QuoteDetail> {
-    const detail = await this.require(actor, id, versionNo === undefined || versionNo === '' ? undefined : versionNoOf(versionNo));
+    return this.present(actor, await this.require(actor, id, versionNo === undefined || versionNo === '' ? undefined : versionNoOf(versionNo)));
+  }
+
+  /** Chi tiết kèm tồn khả dụng hiện tại của từng dòng (đọc Kho, lỗi thì để trống) và lý do sẽ cần duyệt. */
+  private async present(actor: CrmActor, detail: QuoteDetail): Promise<QuoteDetail> {
     const version = await this.withStock(actor.tenantId, detail.version);
     const costVisible = canViewQuoteCost(actor);
     const approvalCheck =
@@ -233,7 +255,12 @@ export class QuoteService {
     let defaultOwner = actor.userId;
     if (opportunityId) {
       const opportunity = await this.opportunities.getOpportunity(actor.tenantId, scope, opportunityId);
-      if (!opportunity) throw new CrmNotFoundError('Không tìm thấy cơ hội.');
+      if (!opportunity) {
+        await this.scopes.assertNotBranchOnly(actor, 'crm.opportunity', (read) =>
+          this.opportunities.getOpportunity(actor.tenantId, read, opportunityId),
+        );
+        throw new CrmNotFoundError('Không tìm thấy cơ hội.');
+      }
       if (opportunity.stageInfo.semantic !== 'OPEN') {
         throw new CrmConflictError('OPPORTUNITY_CLOSED', 'Cơ hội đã đóng (Thắng hoặc Thua), không lập báo giá được.');
       }
@@ -245,7 +272,11 @@ export class QuoteService {
     } else {
       if (!customerId) throw new CrmValidationError('CUSTOMER_REQUIRED', 'Vui lòng chọn khách hàng hoặc cơ hội.');
       const customer = await this.customers.getCustomer(actor.tenantId, scope, customerId);
-      if (!customer) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+      if (!customer) {
+        const target = customerId;
+        await this.scopes.assertNotBranchOnly(actor, 'crm.customer', (read) => this.customers.getCustomer(actor.tenantId, read, target));
+        throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+      }
     }
     const ownerUserId = optionalId(request?.ownerUserId, 'người phụ trách') ?? defaultOwner;
     assertOwnerInScope(scope, ownerUserId);
@@ -615,8 +646,9 @@ export class QuoteService {
   }
 
   async compare(actor: CrmActor, id: string, from: unknown, to: unknown): Promise<QuoteComparison> {
-    const left = await this.require(actor, id, versionNoOf(from));
-    const right = await this.require(actor, id, versionNoOf(to));
+    // So sánh phiên bản là đọc: mở theo phạm vi xem theo nhánh như màn chi tiết.
+    const left = await this.require(actor, id, versionNoOf(from), 'read');
+    const right = await this.require(actor, id, versionNoOf(to), 'read');
     const comparison = compareQuoteVersions(left.id, left.version, right.version);
     if (canViewQuoteCost(actor)) return comparison;
     return {
@@ -1205,20 +1237,31 @@ export class QuoteService {
     };
   }
 
-  private async require(actor: CrmActor, id: string, versionNo?: number): Promise<QuoteDetail> {
+  /**
+   * Báo giá theo phạm vi: `write` (mặc định, lối ghi và đọc lại sau ghi) giữ phạm vi cũ, báo giá chỉ thấy nhờ phạm vi
+   * nhánh thì 403; `read` mở theo phạm vi xem theo nhánh `crm.opportunity`.
+   */
+  private async require(actor: CrmActor, id: string, versionNo?: number, mode: 'read' | 'write' = 'write'): Promise<QuoteDetail> {
     if (!isUuid(id)) throw new CrmNotFoundError(QUOTE_NOT_FOUND);
-    const scope = await this.scopes.resolve(actor);
+    const scope = mode === 'read' ? (await this.scopes.access(actor, 'crm.opportunity')).read : await this.scopes.resolve(actor);
     const detail = await this.quotes.getQuote(actor.tenantId, scope, id, versionNo);
-    if (!detail) throw new CrmNotFoundError(versionNo ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
-    return detail;
+    if (detail) return detail;
+    if (mode === 'write') await this.assertNotBranchOnly(actor, id);
+    throw new CrmNotFoundError(versionNo ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
   }
 
   private async requireEditable(actor: CrmActor, id: string, versionNo: number): Promise<EditableQuote> {
     if (!isUuid(id)) throw new CrmNotFoundError(QUOTE_NOT_FOUND);
     const scope = await this.scopes.resolve(actor);
     const quote = await this.quotes.loadForEdit(actor.tenantId, scope, id, versionNo);
-    if (!quote) throw new CrmNotFoundError('Không tìm thấy phiên bản báo giá.');
-    return quote;
+    if (quote) return quote;
+    await this.assertNotBranchOnly(actor, id);
+    throw new CrmNotFoundError('Không tìm thấy phiên bản báo giá.');
+  }
+
+  /** Lối ghi không thấy báo giá: thấy được nhờ phạm vi nhánh thì 403 "chỉ được xem". */
+  private assertNotBranchOnly(actor: CrmActor, id: string): Promise<void> {
+    return this.scopes.assertNotBranchOnly(actor, 'crm.opportunity', (read) => this.quotes.getQuote(actor.tenantId, read, id));
   }
 }
 

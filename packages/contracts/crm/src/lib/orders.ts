@@ -419,6 +419,11 @@ export interface SalesOrderSummary {
 }
 
 export interface SalesOrderDetail extends SalesOrderSummary {
+  /**
+   * Chỉ xem: bản ghi thấy được nhờ phạm vi xem theo nhánh (Phân quyền → Phạm vi xem), ngoài phạm vi ghi của người gọi.
+   * Giao diện ẩn mọi nút sửa, xoá, chuyển trạng thái; máy chủ vẫn chặn (403). Vắng là không giới hạn thêm.
+   */
+  readonly readOnly?: boolean;
   readonly warehouseCode: string | null;
   readonly deliveryAddress: string | null;
   readonly note: string | null;
@@ -453,6 +458,11 @@ export interface SalesOrderDetail extends SalesOrderSummary {
 }
 
 export interface SalesOrderListQuery {
+  /**
+   * Màn duyệt danh sách xin thêm bản ghi thấy nhờ phạm vi xem theo nhánh (chỉ xem). Ô chọn để gắn đối tượng không gửi
+   * cờ này nên chỉ thấy bản ghi mình được ghi.
+   */
+  readonly includeBranch?: boolean | 'true';
   readonly q?: string;
   readonly status?: SalesOrderStatus;
   readonly customerId?: string;

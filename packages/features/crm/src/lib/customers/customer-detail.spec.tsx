@@ -111,6 +111,23 @@ describe('CustomerDetail', () => {
     expect(within(table).getByRole('button', { name: 'Đặt làm liên hệ chính' })).toBeTruthy();
   });
 
+  it('khách chỉ thấy nhờ phạm vi xem theo nhánh: nhãn Chỉ xem, không nút sửa, thêm, xoá; không tab Tài liệu', async () => {
+    mocked.getCustomer.mockResolvedValue({ ...customer, readOnly: true });
+    renderDetail();
+    expect(await screen.findByRole('heading', { name: 'Công ty Ánh Dương' })).toBeTruthy();
+    expect(screen.getByText('Chỉ xem')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Sửa thông tin/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Thêm dự án bán hàng/ })).toBeNull();
+    const tabs = screen.getByRole('tablist', { name: 'Hồ sơ khách hàng' });
+    expect(within(tabs).queryByRole('tab', { name: /Tài liệu/ })).toBeNull();
+    expect(mocked.listOpportunities).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'c1', includeBranch: true }));
+    fireEvent.click(within(tabs).getByRole('tab', { name: /Người liên hệ/ }));
+    const table = await screen.findByLabelText('Bảng người liên hệ');
+    expect(within(table).getByText('Anh Minh')).toBeTruthy();
+    expect(within(table).queryByRole('button', { name: 'Đặt làm liên hệ chính' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Thêm người liên hệ/ })).toBeNull();
+  });
+
   it('lỗi tải hồ sơ hiện thông báo và nút Thử lại', async () => {
     mocked.getCustomer.mockRejectedValueOnce({ message: 'Không có quyền xem khách hàng này.' }).mockResolvedValue(customer);
     renderDetail();

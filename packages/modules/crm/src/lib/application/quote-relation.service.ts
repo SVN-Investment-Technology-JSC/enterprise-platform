@@ -29,16 +29,23 @@ const QUOTE_NOT_FOUND = 'Không tìm thấy báo giá.';
 export class QuoteRelationService {
   constructor(
     private readonly store: QuoteRelationStore,
-    private readonly scopes: Pick<CrmDataScopeService, 'resolve'>,
+    private readonly scopes: Pick<CrmDataScopeService, 'resolve' | 'access' | 'assertNotBranchOnly'>,
     /** Danh bạ nhân sự để kiểm người theo dõi còn hoạt động; rỗng thì chỉ kiểm định dạng. */
     private readonly people?: PeopleDirectory,
   ) {}
 
-  private async require(actor: CrmActor, quoteId: string, mode: 'read' | 'write') {
+  /**
+   * `read` mở theo phạm vi xem theo nhánh `crm.opportunity` (như màn chi tiết báo giá); `write` giữ phạm vi cũ, báo giá
+   * chỉ thấy nhờ nhánh thì 403.
+   */
+  private async require(actor: CrmActor, quoteId: string, mode: 'read' | 'write', branch = mode === 'read') {
     if (!isUuid(quoteId)) throw new CrmNotFoundError(QUOTE_NOT_FOUND);
-    const scope = await this.scopes.resolve(actor);
-    if (!(await this.store.quoteAccess(actor.tenantId, scope, quoteId, mode))) throw new CrmNotFoundError(QUOTE_NOT_FOUND);
-    return scope;
+    const scope = branch ? (await this.scopes.access(actor, 'crm.opportunity')).read : await this.scopes.resolve(actor);
+    if (await this.store.quoteAccess(actor.tenantId, scope, quoteId, mode)) return scope;
+    if (mode === 'write') {
+      await this.scopes.assertNotBranchOnly(actor, 'crm.opportunity', (read) => this.store.quoteAccess(actor.tenantId, read, quoteId, 'read'));
+    }
+    throw new CrmNotFoundError(QUOTE_NOT_FOUND);
   }
 
   async listFollowers(actor: CrmActor, quoteId: string): Promise<QuoteFollower[]> {
@@ -67,8 +74,8 @@ export class QuoteRelationService {
     const target = typeof userId === 'string' ? userId.toLowerCase() : '';
     if (!isUuid(target)) throw new CrmNotFoundError('Không tìm thấy người theo dõi.');
     if (target === actor.userId) {
-      // Tự bỏ theo dõi: chỉ cần đọc được báo giá.
-      await this.require(actor, quoteId, 'read');
+      // Tự bỏ theo dõi: chỉ cần đọc được báo giá (phạm vi cũ: là một lệnh ghi, không mở theo nhánh).
+      await this.require(actor, quoteId, 'read', false);
     } else {
       requireQuoteWriter(actor);
       await this.require(actor, quoteId, 'write');

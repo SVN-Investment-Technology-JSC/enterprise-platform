@@ -294,6 +294,16 @@ export class PostgresOpportunityStore implements OpportunityStore {
     return { pipeline: { id: pipeline.id, code: pipeline.code, name: pipeline.name }, columns, perStageLimit };
   }
 
+  async visibleOpportunityIds(tenantId: string, scope: CrmDataScope, ids: readonly string[]): Promise<ReadonlySet<string>> {
+    if (!ids.length) return new Set();
+    const where = new SqlConditions();
+    where.add(`o.id = ANY(${where.param([...ids])}::uuid[])`);
+    where.opportunityScope(scope, 'o.owner_user_id', 'o.id');
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ id: string }>(`SELECT o.id FROM crm_schema.opportunities o ${where.where()}`, where.params);
+    return new Set(result.rows.map((row) => row.id));
+  }
+
   async getOpportunity(tenantId: string, scope: CrmDataScope, id: string): Promise<OpportunityDetail | undefined> {
     const where = new SqlConditions();
     where.add(`o.id = ${where.param(id)}::uuid`);

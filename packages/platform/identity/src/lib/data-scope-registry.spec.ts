@@ -17,10 +17,11 @@ describe('danh mục khu vực phạm vi xem (gom từ các phân hệ)', () => 
 
   it('có khu vực mới đã thực thi ở máy chủ phân hệ, khoá không trùng', () => {
     expect(DATA_SCOPE_AREA_KEYS).toEqual(
-      expect.arrayContaining(['hrm.contract', 'hrm.decision', 'procedure.instance', 'workspace.task']),
+      expect.arrayContaining(['hrm.contract', 'hrm.decision', 'procedure.instance', 'workspace.task', 'crm.customer', 'crm.opportunity', 'crm.order']),
     );
     expect(new Set(DATA_SCOPE_AREA_KEYS).size).toBe(DATA_SCOPE_AREA_KEYS.length);
     expect(dataScopeAreasOf('procedure-engine')).toEqual(['procedure.instance']);
+    expect(dataScopeAreasOf('crm')).toEqual(['crm.customer', 'crm.opportunity', 'crm.order']);
     expect(dataScopeAreasOf('khong-co')).toEqual([]);
   });
 
@@ -30,6 +31,7 @@ describe('danh mục khu vực phạm vi xem (gom từ các phân hệ)', () => 
       ['hrm', true],
       ['procedure-engine', false],
       ['workspace', false],
+      ['crm', false],
     ]);
     expect(dataScopeAreaGroups().every((g) => g.enabled)).toBe(true);
     expect(dataScopeAreaGroups(['*']).every((g) => g.enabled)).toBe(true);

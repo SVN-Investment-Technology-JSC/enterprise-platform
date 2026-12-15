@@ -56,7 +56,7 @@ export function OpportunityKanban({
   const pipelineId = pipeline?.id;
   const load = useCallback(() => {
     if (!pipelineId) return;
-    loadBoard({ q: q || undefined, ownerUserId: ownerUserId || undefined, pipelineId })
+    loadBoard({ q: q || undefined, ownerUserId: ownerUserId || undefined, pipelineId, includeBranch: true })
       .then((next) => {
         setBoard(next);
         setError(undefined);
@@ -154,7 +154,7 @@ export function OpportunityKanban({
                       <article
                         key={card.id}
                         className={cx(view.card, dragging?.id === card.id && view.cardDragging)}
-                        draggable={canWrite && !isClosedStage(column.stageInfo)}
+                        draggable={canWrite && !card.readOnly && !isClosedStage(column.stageInfo)}
                         aria-label={card.name}
                         onDragStart={(event) => {
                           event.dataTransfer.effectAllowed = 'move';

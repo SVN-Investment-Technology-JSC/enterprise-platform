@@ -49,11 +49,22 @@ export class ActivityService {
     private readonly scopes: CrmDataScopeService,
   ) {}
 
+  /**
+   * Hoạt động của một khách (`customerId`) hay một cơ hội (`opportunityId`) mở theo phạm vi xem theo nhánh của khu vực
+   * tương ứng (`crm.customer`, `crm.opportunity`), như màn chi tiết của đối tượng đó. Danh sách chung (không lọc đối
+   * tượng) giữ phạm vi cũ.
+   */
   async list(actor: CrmActor, query: ActivityListQuery): Promise<CrmPage<Activity>> {
-    const scope = await this.scopes.resolve(actor);
+    const customerId = optionalId(query.customerId, 'khách hàng') ?? undefined;
+    const opportunityId = optionalId(query.opportunityId, 'cơ hội') ?? undefined;
+    const scope = opportunityId
+      ? (await this.scopes.access(actor, 'crm.opportunity')).read
+      : customerId
+        ? (await this.scopes.access(actor, 'crm.customer')).read
+        : await this.scopes.resolve(actor);
     return this.activities.listActivities(actor.tenantId, scope, {
-      customerId: optionalId(query.customerId, 'khách hàng') ?? undefined,
-      opportunityId: optionalId(query.opportunityId, 'cơ hội') ?? undefined,
+      customerId,
+      opportunityId,
       assigneeUserId: query.assigneeUserId === 'me' ? actor.userId : (optionalId(query.assigneeUserId, 'người được giao') ?? undefined),
       status: optionalEnum(query.status, ACTIVITY_STATUSES, 'trạng thái'),
       dueTo: optionalDate(query.dueTo, 'hạn') ?? undefined,
@@ -64,9 +75,19 @@ export class ActivityService {
     });
   }
 
+  /** Xem một hoạt động: phạm vi cũ, không có thì phạm vi xem theo nhánh của khách hàng rồi của cơ hội. */
   async get(actor: CrmActor, id: string): Promise<Activity> {
     const scope = await this.scopes.resolve(actor);
-    return this.require(actor.tenantId, scope, id);
+    if (!isUuid(id)) throw new CrmNotFoundError(ACTIVITY_NOT_FOUND);
+    const own = await this.activities.getActivity(actor.tenantId, scope, id);
+    if (own) return own;
+    for (const area of ['crm.customer', 'crm.opportunity'] as const) {
+      const access = await this.scopes.access(actor, area);
+      if (!access.widened) continue;
+      const found = await this.activities.getActivity(actor.tenantId, access.read, id);
+      if (found) return found;
+    }
+    throw new CrmNotFoundError(ACTIVITY_NOT_FOUND);
   }
 
   async create(actor: CrmActor, request: CreateActivityRequest): Promise<Activity> {
@@ -79,14 +100,23 @@ export class ActivityService {
     }
     if (opportunityId) {
       const opportunity = await this.opportunities.getOpportunity(actor.tenantId, scope, opportunityId);
-      if (!opportunity) throw new CrmNotFoundError('Không tìm thấy cơ hội.');
+      if (!opportunity) {
+        await this.scopes.assertNotBranchOnly(actor, 'crm.opportunity', (read) =>
+          this.opportunities.getOpportunity(actor.tenantId, read, opportunityId),
+        );
+        throw new CrmNotFoundError('Không tìm thấy cơ hội.');
+      }
       if (customerId && customerId !== opportunity.customerId) {
         throw new CrmValidationError('ACTIVITY_TARGET_MISMATCH', 'Cơ hội không thuộc khách hàng đã chọn.');
       }
       customerId = opportunity.customerId;
     } else if (customerId) {
       const customer = await this.customers.getCustomer(actor.tenantId, scope, customerId);
-      if (!customer) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+      if (!customer) {
+        const target = customerId;
+        await this.scopes.assertNotBranchOnly(actor, 'crm.customer', (read) => this.customers.getCustomer(actor.tenantId, read, target));
+        throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+      }
     }
     const record: ActivityRecord = {
       type: requiredType(request.type),
@@ -110,7 +140,7 @@ export class ActivityService {
   async update(actor: CrmActor, id: string, request: UpdateActivityRequest): Promise<Activity> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    const current = await this.require(actor.tenantId, scope, id);
+    const current = await this.requireWritable(actor, scope, id);
     const record: ActivityRecord = {
       type: request.type === undefined ? current.type : requiredType(request.type),
       subject:
@@ -133,6 +163,17 @@ export class ActivityService {
       actor.userId,
     );
     return this.require(actor.tenantId, { kind: 'all' }, id);
+  }
+
+  /** Hoạt động trong phạm vi ghi; chỉ thấy nhờ phạm vi nhánh (khách hay cơ hội) thì 403, không thấy thì 404. */
+  private async requireWritable(actor: CrmActor, scope: CrmDataScope, id: string): Promise<Activity> {
+    if (!isUuid(id)) throw new CrmNotFoundError(ACTIVITY_NOT_FOUND);
+    const activity = await this.activities.getActivity(actor.tenantId, scope, id);
+    if (activity) return activity;
+    for (const area of ['crm.customer', 'crm.opportunity'] as const) {
+      await this.scopes.assertNotBranchOnly(actor, area, (read) => this.activities.getActivity(actor.tenantId, read, id));
+    }
+    throw new CrmNotFoundError(ACTIVITY_NOT_FOUND);
   }
 
   private async require(tenantId: string, scope: CrmDataScope, id: string): Promise<Activity> {
@@ -167,7 +208,8 @@ export class CustomerTimelineService {
     customerId: string,
     query: { cursor?: unknown; limit?: unknown },
   ): Promise<CrmPage<CustomerTimelineEntry>> {
-    const scope = await this.scopes.resolve(actor);
+    // Dòng thời gian là một phần màn xem khách: mở theo phạm vi xem theo nhánh `crm.customer` (chỉ đọc).
+    const { read: scope } = await this.scopes.access(actor, 'crm.customer');
     const customer = isUuid(customerId)
       ? await this.customers.getCustomer(actor.tenantId, scope, customerId)
       : undefined;

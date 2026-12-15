@@ -21,7 +21,7 @@ import { Popconfirm, SearchableSelect, VnNumberInput, toast } from '@enterprise-
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Banknote, CalendarClock, CalendarDays, FileText, Lock, PackageCheck, Pencil, Plus, Trash2, Truck, Undo2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { MaterialPickerDialog } from '../components/material-picker';
 import { WarehouseSelect } from '../components/warehouse-select';
 import {
@@ -36,7 +36,7 @@ import {
   updateOrder,
   type OrderAction,
 } from '../crm-api';
-import { useCrm } from '../crm-context';
+import { CrmReadOnlyScope, readOnlyCapabilities, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import { OrderCreditCallout, OrderReceivableCard } from '../receivables/order-receivable-panel';
 import {
@@ -152,8 +152,10 @@ export function OrderDetail({
   onOpenQuote: (id: string) => void;
   onOpenReceivables?: (customerId: string) => void;
 }) {
-  const { capabilities, people, canAccessInventory } = useCrm();
+  const { people, canAccessInventory, capabilities: roleCapabilities } = useCrm();
   const [detail, setDetail] = useState<SalesOrderDetail>();
+  // Đơn chỉ thấy nhờ phạm vi xem theo nhánh: mọi quyền ghi tắt (máy chủ vẫn chặn 403).
+  const capabilities = detail?.readOnly ? readOnlyCapabilities(roleCapabilities) : roleCapabilities;
   const [stock, setStock] = useState<readonly CrmMaterialStock[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -422,12 +424,18 @@ export function OrderDetail({
   ];
 
   return (
+    <CrmReadOnlyScope readOnly={order.readOnly}>
     <DetailPage>
       <DetailHeader
         backLabel="Đơn bán"
         onBack={onBack}
         code={order.code}
-        status={<StatusPill tone={ORDER_STATUS_TONE[order.status]}>{salesOrderStatusLabel(order.status, order.anyDelivered ?? progress.delivered > 0)}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={ORDER_STATUS_TONE[order.status]}>{salesOrderStatusLabel(order.status, order.anyDelivered ?? progress.delivered > 0)}</StatusPill>
+            {order.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         eyebrow={order.late ? <StatusPill tone="danger">Giao trễ</StatusPill> : undefined}
         title={
           <button type="button" className={local.titleLink} title="Mở hồ sơ khách hàng" onClick={() => onOpenCustomer(order.customerId)}>
@@ -530,7 +538,8 @@ export function OrderDetail({
               tabs={[
                 { id: 'lines', label: 'Dòng hàng', count: order.lines.length },
                 { id: 'deliveries', label: 'Giao hàng', count: order.deliveries.length },
-                { id: 'documents', label: 'Tài liệu', count: fileCount },
+                // Tài liệu chưa mở theo phạm vi xem theo nhánh: đơn chỉ xem thì ẩn.
+                { id: 'documents', label: 'Tài liệu', count: fileCount, hidden: order.readOnly === true },
               ]}
             />
             {tab === 'lines' ? (
@@ -635,7 +644,7 @@ export function OrderDetail({
                   </Card>
                 )}
               </div>
-            ) : (
+            ) : order.readOnly ? null : (
               <div role="tabpanel" aria-label="Tài liệu của đơn">
                 <DocumentsPanel entityType="sales_order" entityId={order.id} onCountChange={setFileCount} />
               </div>
@@ -862,6 +871,7 @@ export function OrderDetail({
         />
       ) : null}
     </DetailPage>
+    </CrmReadOnlyScope>
   );
 }
 

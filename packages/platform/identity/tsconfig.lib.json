@@ -36,6 +36,9 @@
       "path": "../../contracts/hrm/tsconfig.lib.json"
     },
     {
+      "path": "../../contracts/crm/tsconfig.lib.json"
+    },
+    {
       "path": "../../contracts/workspace/tsconfig.lib.json"
     },
     {

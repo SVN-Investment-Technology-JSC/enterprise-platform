@@ -2,7 +2,7 @@ import { CRM_NO_CAPABILITIES, type OpportunityDetail, type OpportunityStagePlanI
 import { findStage, stageRef } from '../domain/opportunity.js';
 import { buildPipeline, fiveStagePipeline, sevenStagePipeline } from '../domain/pipeline-fixture.js';
 import type { CrmActor } from './crm-actor.js';
-import { scopeIncludes, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
+import { CrmDataScopeService, scopeIncludes, type CrmDataScope } from './data-scope.js';
 import { OpportunityService, type OpportunityDocumentChecker } from './opportunity.service.js';
 import { CachedPipelineConfig } from './pipeline-config.cache.js';
 import type { PipelineConfigProvider } from './pipeline-config.port.js';
@@ -89,7 +89,7 @@ function setup(
       scopeIncludes(readScope, options.customerOwner ?? NV1) ? { id: CUSTOMER_ID } : undefined,
     ),
   } as unknown as CustomerStore;
-  const scopes = { resolve: jest.fn().mockResolvedValue(scope) } as unknown as CrmDataScopeService;
+  const scopes = Object.assign(Object.create(CrmDataScopeService.prototype), { resolve: jest.fn().mockResolvedValue(scope) }) as CrmDataScopeService;
   const pipelines: jest.Mocked<PipelineConfigProvider> = {
     pipelines: jest.fn().mockResolvedValue(options.pipelines ?? [SEVEN, FIVE]),
     invalidate: jest.fn(),
@@ -508,7 +508,7 @@ describe('OpportunityService, kế hoạch giai đoạn, bỏ qua, quyền chuy�
     const current = opportunity(PIPE, 'A');
     // người đảm nhận không phải chủ: nằm trong phạm vi nhờ canReadAll của actor giả lập
     const { opportunities, service } = setup(current, { pipelines: [PIPE], plan: plan() });
-    const scopeAll = { resolve: jest.fn().mockResolvedValue({ kind: 'all' }) } as unknown as CrmDataScopeService;
+    const scopeAll = Object.assign(Object.create(CrmDataScopeService.prototype), { resolve: jest.fn().mockResolvedValue({ kind: 'all' }) }) as CrmDataScopeService;
     const svc = new OpportunityService(opportunities, { getCustomer: jest.fn() } as unknown as CustomerStore, scopeAll, {
       pipelines: jest.fn().mockResolvedValue([PIPE]),
       invalidate: jest.fn(),

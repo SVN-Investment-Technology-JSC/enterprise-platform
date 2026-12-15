@@ -35,7 +35,7 @@ import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagina
 import { assertPaymentTermsBalanced, normalizePaymentTerms } from '../domain/payment-terms.js';
 import { assertOwnerInScope } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
-import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
+import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
 import type { QuoteStore } from './quote-store.port.js';
 import type { ContractLineRecord, ContractRecord, ContractStore } from './contract-store.port.js';
 import type { IntegrationDispatcher } from './fulfillment.port.js';
@@ -110,7 +110,7 @@ export class ContractService {
     private readonly contracts: ContractStore,
     private readonly customers: Pick<CustomerStore, 'getCustomer'>,
     private readonly catalog: CatalogReader,
-    private readonly scopes: Pick<CrmDataScopeService, 'resolve'>,
+    private readonly scopes: Pick<CrmDataScopeService, 'resolve' | 'access' | 'listAccess' | 'assertNotBranchOnly'>,
     private readonly dispatcher: IntegrationDispatcher,
     private readonly now: () => Date = () => new Date(),
     /** Đọc báo giá trong phạm vi dữ liệu khi lập hợp đồng gắn báo giá. */
@@ -124,7 +124,8 @@ export class ContractService {
   }
 
   async list(actor: CrmActor, query: ContractListQuery): Promise<CrmPage<ContractSummary>> {
-    const scope = await this.scopes.resolve(actor);
+    // Màn danh sách xin thêm hợp đồng của nhánh (`includeBranch`, khu vực `crm.order`); ô chọn hợp đồng thì không.
+    const { read: scope } = await this.scopes.listAccess(actor, 'crm.order', query.includeBranch);
     const within = optionalInteger(query.expiringWithinDays, 0, 3650, 'số ngày sắp hết hạn');
     const today = this.today();
     return this.contracts.listContracts(actor.tenantId, scope, {
@@ -141,11 +142,28 @@ export class ContractService {
     });
   }
 
+  /** Chi tiết cho màn xem (`GET contracts/:id`): mở theo nhánh `crm.order`; ngoài phạm vi ghi gắn `readOnly`. */
+  async view(actor: CrmActor, id: string): Promise<ContractDetail> {
+    if (!isUuid(id)) throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
+    const access = await this.scopes.access(actor, 'crm.order');
+    const detail = await this.contracts.getContract(actor.tenantId, access.read, id);
+    if (!detail) throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
+    const shown = await this.withMaterialFlags(actor.tenantId, detail);
+    return branchOnlyOwner(access, detail.ownerUserId) ? { ...shown, readOnly: true } : shown;
+  }
+
+  /**
+   * Hợp đồng trong phạm vi ghi — mọi lệnh ghi đọc qua đây (và đọc lại sau khi ghi); không mở theo nhánh. Hợp đồng chỉ
+   * thấy nhờ phạm vi nhánh thì 403, không thấy thì 404.
+   */
   async get(actor: CrmActor, id: string): Promise<ContractDetail> {
     if (!isUuid(id)) throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
     const scope = await this.scopes.resolve(actor);
     const detail = await this.contracts.getContract(actor.tenantId, scope, id);
-    if (!detail) throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
+    if (!detail) {
+      await this.scopes.assertNotBranchOnly(actor, 'crm.order', (read) => this.contracts.getContract(actor.tenantId, read, id));
+      throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
+    }
     return this.withMaterialFlags(actor.tenantId, detail);
   }
 

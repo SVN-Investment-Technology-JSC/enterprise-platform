@@ -1,5 +1,6 @@
 import { CRM_NO_CAPABILITIES } from '@enterprise-platform/contracts-crm';
 import { CustomerTimelineService } from './activity.service.js';
+import { everythingScopes } from './data-scope.js';
 import type { CrmActor } from './crm-actor.js';
 
 const CUSTOMER = '22222222-2222-4222-8222-222222222222';
@@ -15,7 +16,7 @@ const entries = [
 function service() {
   const timeline = { customerTimeline: jest.fn(async () => ({ items: entries, nextCursor: 'next' })) };
   const customers = { getCustomer: jest.fn(async () => ({ id: CUSTOMER })) };
-  const scopes = { resolve: jest.fn(async () => ({ kind: 'all' })) };
+  const scopes = everythingScopes();
   return new CustomerTimelineService(timeline as never, customers as never, scopes as never);
 }
 

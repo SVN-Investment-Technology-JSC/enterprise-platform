@@ -5,7 +5,7 @@ import { CRM_DIAGNOSTICS } from './application/crm-store.port.js';
 import { CrmPeopleService, CrmSettingsService, CustomerGroupService } from './application/customer-group.service.js';
 import { CustomerKindService } from './application/customer-kind.service.js';
 import { CustomerService } from './application/customer.service.js';
-import { CrmDataScopeService } from './application/data-scope.js';
+import { CRM_BRANCH_SCOPE_READER, CrmDataScopeService, type CrmBranchScopeReader } from './application/data-scope.js';
 import { LeadService } from './application/lead.service.js';
 import { OpportunityService, type OpportunityTenderReader } from './application/opportunity.service.js';
 import { TenderService } from './application/tender.service.js';
@@ -55,6 +55,7 @@ import { INVENTORY_ACCESS_READER, type InventoryAccessReader } from './applicati
 import { HttpInventoryAccess } from './infrastructure/http-inventory-access.js';
 import { FINANCE_ACCESS_READER } from './application/finance-access.port.js';
 import { HttpFinanceAccess } from './infrastructure/http-finance-access.js';
+import { HttpCrmBranchScope } from './infrastructure/http-crm-branch-scope.js';
 import { HttpOrganizationScope } from './infrastructure/http-organization-scope.js';
 import { PostgresActivityStore, PostgresTimelineStore } from './infrastructure/postgres-activity.store.js';
 import { PostgresCustomerStore } from './infrastructure/postgres-customer.store.js';
@@ -292,10 +293,13 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     },
     { provide: REPORTING_LINE_READER, useExisting: HttpOrganizationScope },
     { provide: CRM_PEOPLE_DIRECTORY, useExisting: HttpOrganizationScope },
+    // Phạm vi xem theo nhánh (Phân quyền → Phạm vi xem, khu vực `CRM_DATA_SCOPE`): chỉ mở lối đọc.
+    { provide: CRM_BRANCH_SCOPE_READER, useFactory: () => new HttpCrmBranchScope() },
     {
       provide: CrmDataScopeService,
-      useFactory: (reportingLines: HttpOrganizationScope) => new CrmDataScopeService(reportingLines),
-      inject: [REPORTING_LINE_READER],
+      useFactory: (reportingLines: HttpOrganizationScope, branches: CrmBranchScopeReader) =>
+        new CrmDataScopeService(reportingLines, branches),
+      inject: [REPORTING_LINE_READER, CRM_BRANCH_SCOPE_READER],
     },
     store(CRM_CUSTOMER_STORE, (database) => new PostgresCustomerStore(database)),
     store(CRM_CUSTOMER_GROUP_STORE, (database) => new PostgresCustomerGroupStore(database)),

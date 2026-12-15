@@ -124,7 +124,7 @@ export function QuotesPage({
     awaitingMyApproval: awaitingMine || undefined,
     sort: toSortParam(sort),
   };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listQuotes({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listQuotes({ ...query, includeBranch: true, page, limit: pageSize }));
   useAssistantSaved([CRM_ASSISTANT_ACTIONS.createQuote.key], list.reload);
 
   const columns = useMemo<DataColumn<QuoteSummary>[]>(

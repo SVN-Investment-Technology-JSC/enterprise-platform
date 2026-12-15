@@ -1,3 +1,4 @@
+import { everythingScopes } from './data-scope.js';
 import { CRM_NO_CAPABILITIES, type ContractDetail, type QuoteDetail } from '@enterprise-platform/contracts-crm';
 import type { CrmActor } from './crm-actor.js';
 import type { ContractLineRecord, ContractStore } from './contract-store.port.js';
@@ -101,7 +102,7 @@ function setup(detail = contract(), kho: { gone?: readonly string[]; down?: bool
     store,
     { getCustomer: jest.fn().mockResolvedValue({ id: CUSTOMER }) },
     catalog,
-    { resolve: async () => ({ kind: 'all' }) },
+    everythingScopes(),
     dispatcher,
     () => new Date('2026-10-27T03:00:00Z'),
     quotes,

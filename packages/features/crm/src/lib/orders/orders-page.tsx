@@ -80,7 +80,7 @@ export function OrdersPage({ onOpen }: { onOpen: (id: string) => void }) {
     late: late === 'late' || undefined,
     sort: toSortParam(sort),
   };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOrders({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOrders({ ...query, includeBranch: true, page, limit: pageSize }));
 
   const columns = useMemo<DataColumn<SalesOrderSummary>[]>(
     () => [

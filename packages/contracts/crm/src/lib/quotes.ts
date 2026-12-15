@@ -309,6 +309,11 @@ export interface QuoteConversionRef {
 }
 
 export interface QuoteDetail extends QuoteSummary {
+  /**
+   * Chỉ xem: bản ghi thấy được nhờ phạm vi xem theo nhánh (Phân quyền → Phạm vi xem), ngoài phạm vi ghi của người gọi.
+   * Giao diện ẩn mọi nút sửa, xoá, chuyển trạng thái; máy chủ vẫn chặn (403). Vắng là không giới hạn thêm.
+   */
+  readonly readOnly?: boolean;
   readonly acceptedVersion: number | null;
   readonly convertedAt: string | null;
   /** Có khi đã chuyển thành hợp đồng (`convertedAt`). */
@@ -334,6 +339,11 @@ export interface QuoteDetail extends QuoteSummary {
 }
 
 export interface QuoteListQuery {
+  /**
+   * Màn duyệt danh sách xin thêm bản ghi thấy nhờ phạm vi xem theo nhánh (chỉ xem). Ô chọn để gắn đối tượng không gửi
+   * cờ này nên chỉ thấy bản ghi mình được ghi.
+   */
+  readonly includeBranch?: boolean | 'true';
   readonly q?: string;
   readonly status?: QuoteStatus;
   readonly customerId?: string;

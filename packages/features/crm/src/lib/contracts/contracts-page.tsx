@@ -102,7 +102,7 @@ export function ContractsPage({ onOpen }: { onOpen: (id: string) => void }) {
     expiringWithinDays: expiry === 'expiring' ? 30 : undefined,
     sort: toSortParam(sort),
   };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listContracts({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listContracts({ ...query, includeBranch: true, page, limit: pageSize }));
 
   const columns = useMemo<DataColumn<ContractSummary>[]>(
     () => [

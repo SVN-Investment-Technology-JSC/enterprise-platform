@@ -2842,6 +2842,9 @@ importers:
       '@enterprise-platform/adapter-mail':
         specifier: workspace:*
         version: link:../../adapters/mail
+      '@enterprise-platform/contracts-crm':
+        specifier: workspace:*
+        version: link:../../contracts/crm
       '@enterprise-platform/contracts-hrm':
         specifier: workspace:*
         version: link:../../contracts/hrm

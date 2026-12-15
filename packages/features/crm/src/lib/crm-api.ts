@@ -294,7 +294,7 @@ export const listOpportunities = (query: OpportunityListQuery) =>
   request<CrmPage<OpportunitySummary>>(`/opportunities${toQuery(query)}`, { cache: 'no-store' });
 export const listOpportunitiesByCustomer = (query: OpportunityByCustomerQuery) =>
   request<OpportunityByCustomerPage>(`/opportunities/by-customer${toQuery(query)}`, { cache: 'no-store' });
-export const loadBoard = (query: { ownerUserId?: string; q?: string; pipelineId?: string }) =>
+export const loadBoard = (query: { ownerUserId?: string; q?: string; pipelineId?: string; includeBranch?: boolean }) =>
   request<OpportunityBoard>(`/opportunities/board${toQuery(query)}`, { cache: 'no-store' });
 export const listPipelines = () => request<readonly Pipeline[]>('/opportunities/pipelines');
 /** Bật hoặc tắt gợi ý chăm sóc lại khi Thua của một luồng (chỉ `crm.manage`); trả lại các luồng. */

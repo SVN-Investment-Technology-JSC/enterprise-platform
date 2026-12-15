@@ -3,6 +3,7 @@ import type {
   DataScopeAreaGroup,
   DataScopeModuleDeclaration,
 } from '@enterprise-platform/contracts-identity';
+import { CRM_DATA_SCOPE } from '@enterprise-platform/contracts-crm';
 import { HRM_DATA_SCOPE } from '@enterprise-platform/contracts-hrm';
 import { PROCEDURE_DATA_SCOPE } from '@enterprise-platform/contracts-procedure-engine';
 import { WORKSPACE_DATA_SCOPE } from '@enterprise-platform/contracts-workspace';
@@ -12,7 +13,12 @@ import { WORKSPACE_DATA_SCOPE } from '@enterprise-platform/contracts-workspace';
  * Thêm phân hệ: khai báo `XXX_DATA_SCOPE` trong contracts của phân hệ, lọc theo nhánh ở máy chủ phân hệ, rồi thêm vào
  * danh sách này. Màn Phân quyền tự hiện, không phải sửa.
  */
-export const DATA_SCOPE_MODULES: readonly DataScopeModuleDeclaration[] = [HRM_DATA_SCOPE, PROCEDURE_DATA_SCOPE, WORKSPACE_DATA_SCOPE];
+export const DATA_SCOPE_MODULES: readonly DataScopeModuleDeclaration[] = [
+  HRM_DATA_SCOPE,
+  PROCEDURE_DATA_SCOPE,
+  WORKSPACE_DATA_SCOPE,
+  CRM_DATA_SCOPE,
+];
 
 const AREAS = new Map<string, DataScopeAreaDeclaration & { module: string }>();
 for (const group of DATA_SCOPE_MODULES)

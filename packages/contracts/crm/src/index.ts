@@ -22,3 +22,4 @@ export * from './lib/promotions.js';
 export * from './lib/list-sort.js';
 export * from './lib/assistant-actions.js';
 export * from './lib/assistant-reads.js';
+export * from './lib/crm-data-scope.js';

@@ -257,3 +257,12 @@ export function rowOpener(open: () => void): HTMLAttributes<HTMLElement> {
 export function StatusPill({ tone, children }: { tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger'; children: ReactNode }) {
   return <span className={`${styles.pill} ${styles[`pill_${tone}`]}`}>{children}</span>;
 }
+
+/** Nhãn "Chỉ xem" trên màn chi tiết bản ghi chỉ thấy nhờ phạm vi xem theo nhánh. */
+export function ReadOnlyPill() {
+  return (
+    <span title="Bản ghi của người trong nhánh bạn được xem (Phân quyền → Phạm vi xem). Chỉ xem, không sửa được.">
+      <StatusPill tone="neutral">Chỉ xem</StatusPill>
+    </span>
+  );
+}

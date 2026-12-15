@@ -4,7 +4,7 @@ import { QUOTE_STATUS_LABELS, type CustomerDetail, type QuoteDetail, type QuoteL
 import { Popconfirm, SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Building2, CalendarClock, Eye, FolderKanban, GitCompare, RotateCw, Trash2, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CrmDialog, StatusPill } from '../components/crm-ui';
+import { CrmDialog, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
 import {
   addQuoteLines,
@@ -19,7 +19,7 @@ import {
   updateQuoteVersion,
   type QuoteAction,
 } from '../crm-api';
-import { useCrm } from '../crm-context';
+import { CrmReadOnlyScope, readOnlyCapabilities, useCrm } from '../crm-context';
 import { CHANGE_PRICE_LIST_CONFIRM, PICK_PRICE_LIST_FIRST, todayInVietnam, usePriceLists } from '../pricing/price-list-select';
 import { priceListDisplayName } from '../pricing/pricing.model';
 import { QuotePriceListField } from './quote-price-list-field';
@@ -158,8 +158,10 @@ export function QuoteEditor({
   /** Mở hợp đồng đã gắn báo giá (hợp đồng lập tay có chọn báo giá, không sinh đơn). */
   onOpenContract?: (id: string) => void;
 }) {
-  const { capabilities, people, currentUserId } = useCrm();
+  const { people, currentUserId, capabilities: roleCapabilities } = useCrm();
   const [detail, setDetail] = useState<QuoteDetail>();
+  // Báo giá chỉ thấy nhờ phạm vi xem theo nhánh: mọi quyền ghi tắt (không sửa, trình, duyệt, xoá; máy chủ vẫn chặn 403).
+  const capabilities = detail?.readOnly ? readOnlyCapabilities(roleCapabilities) : roleCapabilities;
   const [viewing, setViewing] = useState<number>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -554,7 +556,12 @@ export function QuoteEditor({
         backLabel="Danh sách báo giá"
         onBack={onBack}
         code={detail.code}
-        status={<StatusPill tone={QUOTE_STATUS_TONE[version.status]}>{QUOTE_STATUS_LABELS[version.status]}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={QUOTE_STATUS_TONE[version.status]}>{QUOTE_STATUS_LABELS[version.status]}</StatusPill>
+            {detail.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         eyebrow={
           detail.versions.length > 1 ? (
             <span className={local.versionPicker}>
@@ -756,7 +763,8 @@ export function QuoteEditor({
         tabs={[
           { id: 'plan', label: 'Phương án kinh doanh' },
           { id: 'promotions', label: 'Khuyến mãi', count: version.promotions?.length || undefined },
-          { id: 'documents', label: 'Tài liệu' },
+          // Tài liệu chưa mở theo phạm vi xem theo nhánh: báo giá chỉ xem thì ẩn.
+          { id: 'documents', label: 'Tài liệu', hidden: detail.readOnly === true },
           { id: 'related', label: 'Liên quan' },
           { id: 'history', label: 'Lịch sử', count: detail.history.length || undefined },
         ]}
@@ -774,7 +782,7 @@ export function QuoteEditor({
             onSaved={() => void load(viewing)}
           />
         ) : null}
-        {section === 'documents' ? (
+        {section === 'documents' && !detail.readOnly ? (
           <div className={local.stack}>
             <DocumentsPanel entityType="quote" entityId={detail.id} showTitle />
             <QuoteDocumentReferences quoteId={detail.id} canWrite={capabilities.isTenantAdmin || capabilities.canWriteDocument} />
@@ -862,7 +870,7 @@ export function QuoteEditor({
   );
 
   return (
-    <>
+    <CrmReadOnlyScope readOnly={detail.readOnly}>
       <QuoteWorkspace
         header={header}
         left={left}
@@ -992,7 +1000,7 @@ export function QuoteEditor({
           }}
         />
       ) : null}
-    </>
+    </CrmReadOnlyScope>
   );
 }
 

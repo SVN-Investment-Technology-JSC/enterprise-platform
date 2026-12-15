@@ -44,7 +44,7 @@ export class ContractsController {
 
   @Get('contracts/:id')
   get(@Req() request: CrmRequest, @Param('id') id: string): Promise<ContractDetail> {
-    return runCrm(() => this.contracts.get(crmActor(request), id));
+    return runCrm(() => this.contracts.view(crmActor(request), id));
   }
 
   @Patch('contracts/:id')

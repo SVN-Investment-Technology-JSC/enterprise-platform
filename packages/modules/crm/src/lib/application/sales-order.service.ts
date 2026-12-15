@@ -60,7 +60,7 @@ import {
 } from '../domain/sales-order.js';
 import { assertOwnerInScope, requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
-import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
+import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
 import type { ContractStore, SalesSettingsStore } from './contract-store.port.js';
 import { shortageError } from './contract.service.js';
 import {
@@ -162,7 +162,7 @@ export class SalesOrderService {
     private readonly customers: Pick<CustomerStore, 'getCustomer'>,
     private readonly pricing: PricingStore,
     private readonly catalog: CatalogReader,
-    private readonly scopes: Pick<CrmDataScopeService, 'resolve'>,
+    private readonly scopes: Pick<CrmDataScopeService, 'resolve' | 'access' | 'listAccess' | 'assertNotBranchOnly'>,
     private readonly inventory: InventoryClient,
     private readonly settings: SalesSettingsStore,
     private readonly credit: CreditLimitCheck,
@@ -177,7 +177,8 @@ export class SalesOrderService {
   }
 
   async list(actor: CrmActor, query: SalesOrderListQuery): Promise<CrmPage<SalesOrderSummary>> {
-    const scope = await this.scopes.resolve(actor);
+    // Màn danh sách xin thêm đơn của nhánh (`includeBranch`, khu vực `crm.order`); ô chọn đơn thì không.
+    const { read: scope } = await this.scopes.listAccess(actor, 'crm.order', query.includeBranch);
     return this.orders.listOrders(actor.tenantId, scope, {
       q: normalizeSearch(query.q),
       status: optionalEnum(query.status, SALES_ORDER_STATUSES, 'trạng thái'),
@@ -193,11 +194,32 @@ export class SalesOrderService {
     });
   }
 
+  /** Chi tiết cho màn xem (`GET orders/:id`): mở theo nhánh `crm.order`; ngoài phạm vi ghi gắn `readOnly`. */
+  async view(actor: CrmActor, id: string): Promise<SalesOrderDetail> {
+    if (!isUuid(id)) throw new CrmNotFoundError(ORDER_NOT_FOUND);
+    const access = await this.scopes.access(actor, 'crm.order');
+    const stored = await this.orders.getOrder(actor.tenantId, access.read, id, this.today());
+    if (!stored) throw new CrmNotFoundError(ORDER_NOT_FOUND);
+    const detail = await this.present(actor, stored);
+    return branchOnlyOwner(access, stored.ownerUserId) ? { ...detail, readOnly: true } : detail;
+  }
+
+  /**
+   * Đơn trong phạm vi ghi — mọi lệnh ghi (và duyệt hạn mức) đọc qua đây; không mở theo nhánh. Đơn chỉ thấy nhờ phạm vi
+   * nhánh thì 403, không thấy thì 404.
+   */
   async get(actor: CrmActor, id: string): Promise<SalesOrderDetail> {
     if (!isUuid(id)) throw new CrmNotFoundError(ORDER_NOT_FOUND);
     const scope = await this.scopes.resolve(actor);
     const stored = await this.orders.getOrder(actor.tenantId, scope, id, this.today());
-    if (!stored) throw new CrmNotFoundError(ORDER_NOT_FOUND);
+    if (!stored) {
+      await this.scopes.assertNotBranchOnly(actor, 'crm.order', (read) => this.orders.getOrder(actor.tenantId, read, id, this.today()));
+      throw new CrmNotFoundError(ORDER_NOT_FOUND);
+    }
+    return this.present(actor, stored);
+  }
+
+  private async present(actor: CrmActor, stored: SalesOrderDetail): Promise<SalesOrderDetail> {
     const detail = await this.withMaterialFlags(actor.tenantId, stored);
     // Đơn Nháp từ hợp đồng: dòng vượt số lượng hợp đồng thì cảnh báo (hợp đồng lập từ báo giá đã bị chặn lúc lưu).
     if (detail.contractId && detail.status === 'DRAFT') {
@@ -310,7 +332,11 @@ export class SalesOrderService {
     let defaultOwner = actor.userId;
     if (contractId) {
       contract = await this.contracts.getContract(actor.tenantId, scope, contractId);
-      if (!contract) throw new CrmNotFoundError('Không tìm thấy hợp đồng.');
+      if (!contract) {
+        const target = contractId;
+        await this.scopes.assertNotBranchOnly(actor, 'crm.order', (read) => this.contracts.getContract(actor.tenantId, read, target));
+        throw new CrmNotFoundError('Không tìm thấy hợp đồng.');
+      }
       // Hợp đồng hết hạn, chưa hiệu lực, đã đóng: không sinh đơn (TC-CON-03).
       assertContractUsableForOrder(contract, today);
       if (customerId && customerId !== contract.customerId) {

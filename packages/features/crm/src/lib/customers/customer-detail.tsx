@@ -10,7 +10,7 @@ import { toast } from '@enterprise-platform/shared-ui';
 import { Building2, Mail, MapPin, Pencil, Phone, Plus, Receipt, Star, Target, Trash2, UserRound, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityPanel } from '../activities/activity-panel';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { usePagedList } from '../components/use-paged-list';
 import {
   addContact,
@@ -21,7 +21,7 @@ import {
   setPrimaryContact,
   updateContact,
 } from '../crm-api';
-import { useCanWrite, useCrm } from '../crm-context';
+import { CrmReadOnlyScope, useCanWrite, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import { formatMoney, personName, stageTone } from '../sales.model';
 import styles from '../sales.module.scss';
@@ -85,8 +85,9 @@ export function CustomerDetail({
   onOpenOrder?: (id: string) => void;
   onOpenWarranty?: (id: string) => void;
 }) {
-  const canWrite = useCanWrite();
   const [customer, setCustomer] = useState<CustomerDetailData>();
+  // Khách chỉ thấy nhờ phạm vi xem theo nhánh: chỉ xem, không nút sửa, thêm (máy chủ vẫn chặn 403).
+  const canWrite = useCanWrite() && !customer?.readOnly;
   const [error, setError] = useState<string>();
   const [tab, setTab] = useState<Tab>('info');
   const [editing, setEditing] = useState(false);
@@ -102,7 +103,7 @@ export function CustomerDetail({
   const opportunities = usePagedList(
     JSON.stringify({ ...opportunityQuery, pageSize: opportunityPageSize, refresh: opportunityRefresh }),
     opportunityPageSize,
-    (page) => listOpportunities({ ...opportunityQuery, page, limit: opportunityPageSize }),
+    (page) => listOpportunities({ ...opportunityQuery, includeBranch: true, page, limit: opportunityPageSize }),
   );
 
   const load = useCallback(() => {
@@ -132,7 +133,8 @@ export function CustomerDetail({
     { id: 'contacts', label: 'Người liên hệ', count: customer.contacts.length },
     { id: 'opportunities', label: 'Dự án bán hàng', count: opportunityCount },
     { id: 'activities', label: 'Hoạt động', count: activityCount },
-    { id: 'documents', label: 'Tài liệu', count: documentCount },
+    // Tài liệu chưa mở theo phạm vi xem theo nhánh: khách chỉ xem thì không có tab này.
+    ...(customer.readOnly ? [] : [{ id: 'documents' as const, label: 'Tài liệu', count: documentCount }]),
     { id: 'timeline', label: 'Dòng thời gian' },
   ];
   const place = [customer.province, customer.region].filter(Boolean).join(' · ');
@@ -155,7 +157,7 @@ export function CustomerDetail({
           />
         ) : null}
         {tab === 'activities' ? <ActivityPanel scope={{ customerId: customer.id }} onTotalChange={setActivityCount} /> : null}
-        {tab === 'documents' ? <DocumentsPanel entityType="customer" entityId={customer.id} onCountChange={setDocumentCount} /> : null}
+        {tab === 'documents' && !customer.readOnly ? <DocumentsPanel entityType="customer" entityId={customer.id} onCountChange={setDocumentCount} /> : null}
         {tab === 'timeline' ? (
           <CustomerTimeline
             customerId={customer.id}
@@ -171,12 +173,18 @@ export function CustomerDetail({
   );
 
   return (
+    <CrmReadOnlyScope readOnly={customer.readOnly}>
     <DetailPage>
       <DetailHeader
         backLabel="Khách hàng"
         onBack={onBack}
         code={customer.code}
-        status={<StatusPill tone={kindTone(customer.kind)}>{customer.kindName}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={kindTone(customer.kind)}>{customer.kindName}</StatusPill>
+            {customer.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         title={customer.name}
         meta={
           <>
@@ -247,6 +255,7 @@ export function CustomerDetail({
         />
       ) : null}
     </DetailPage>
+    </CrmReadOnlyScope>
   );
 
 }

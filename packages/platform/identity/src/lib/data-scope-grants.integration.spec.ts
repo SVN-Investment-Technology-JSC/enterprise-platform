@@ -181,6 +181,7 @@ integration('cấu hình phạm vi xem theo nhánh (Postgres thật)', () => {
       ['hrm', true],
       ['procedure-engine', true],
       ['workspace', false],
+      ['crm', false],
     ]);
     expect(options.areaGroups[0].areas.map((a) => a.key)).toEqual(
       expect.arrayContaining(['hrm.employee', 'hrm.contract', 'hrm.decision', 'hrm.request', 'hrm.attendance']),

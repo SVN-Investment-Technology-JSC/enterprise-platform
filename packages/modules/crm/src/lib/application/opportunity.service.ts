@@ -57,7 +57,7 @@ import {
 } from '../domain/stage-plan.js';
 import { assertOwnerInScope, canViewQuoteCost, requireSalesManager, requireSalesWriter } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
-import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
+import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService, type CrmScopeAccess } from './data-scope.js';
 import type { PipelineConfigProvider } from './pipeline-config.port.js';
 import { vietnamToday } from './pricing.service.js';
 import type {
@@ -153,7 +153,7 @@ export class OpportunityService {
    */
   async stageRequirements(actor: CrmActor, id: string, stageCode: unknown): Promise<readonly StageRequirementCheck[]> {
     const scope = await this.scopes.resolve(actor);
-    const current = await this.require(actor.tenantId, scope, id);
+    const current = await this.requireWritable(actor, scope, id);
     const pipeline = await this.pipelineById(actor.tenantId, current.pipeline.id);
     const code = typeof stageCode === 'string' ? stageCode.trim() : '';
     const to = findStage(pipeline, code);
@@ -162,8 +162,8 @@ export class OpportunityService {
   }
 
   async list(actor: CrmActor, query: OpportunityListQuery): Promise<CrmPage<OpportunitySummary>> {
-    const scope = await this.scopes.resolve(actor);
-    return this.opportunities.listOpportunities(actor.tenantId, scope, {
+    const access = await this.scopes.listAccess(actor, 'crm.opportunity', query.includeBranch);
+    const page = await this.opportunities.listOpportunities(actor.tenantId, access.read, {
       q: normalizeSearch(query.q),
       stage: optionalText(query.stage, 32, 'giai đoạn') ?? undefined,
       pipelineId: optionalId(query.pipelineId, 'luồng') ?? undefined,
@@ -174,11 +174,12 @@ export class OpportunityService {
       sort: sortParam(query.sort),
       limit: pageLimit(query.limit),
     });
+    return { ...page, items: await this.markReadOnly(actor.tenantId, access, page.items) };
   }
 
   async listByCustomer(actor: CrmActor, query: OpportunityByCustomerQuery): Promise<OpportunityByCustomerPage> {
-    const scope = await this.scopes.resolve(actor);
-    return this.opportunities.listByCustomer(actor.tenantId, scope, {
+    const access = await this.scopes.listAccess(actor, 'crm.opportunity', query.includeBranch);
+    const page = await this.opportunities.listByCustomer(actor.tenantId, access.read, {
       q: normalizeSearch(query.q),
       stage: optionalText(query.stage, 32, 'giai đoạn') ?? undefined,
       pipelineId: optionalId(query.pipelineId, 'luồng') ?? undefined,
@@ -186,17 +187,18 @@ export class OpportunityService {
       page: optionalInteger(query.page, 1, 100_000, 'trang') ?? 1,
       pageSize: pageLimit(query.limit ?? CRM_LIST_PAGE_SIZE),
     });
+    return { ...page, items: await this.markReadOnly(actor.tenantId, access, page.items) };
   }
 
   async board(
     actor: CrmActor,
-    query: { ownerUserId?: unknown; q?: unknown; pipelineId?: unknown },
+    query: { ownerUserId?: unknown; q?: unknown; pipelineId?: unknown; includeBranch?: unknown },
   ): Promise<OpportunityBoard> {
-    const scope = await this.scopes.resolve(actor);
+    const access = await this.scopes.listAccess(actor, 'crm.opportunity', query.includeBranch);
     const pipeline = await this.selectPipeline(actor.tenantId, optionalId(query.pipelineId, 'luồng'), false);
-    return this.opportunities.board(
+    const board = await this.opportunities.board(
       actor.tenantId,
-      scope,
+      access.read,
       {
         ownerUserId: optionalId(query.ownerUserId, 'người phụ trách') ?? undefined,
         q: normalizeSearch(query.q),
@@ -204,11 +206,32 @@ export class OpportunityService {
       OPPORTUNITY_BOARD_PER_STAGE,
       pipeline,
     );
+    if (!access.widened) return board;
+    const writable = await this.writableIds(actor.tenantId, access, board.columns.flatMap((column) => column.items));
+    return {
+      ...board,
+      columns: board.columns.map((column) => ({
+        ...column,
+        items: column.items.map((item) => (writable.has(item.id) ? item : { ...item, readOnly: true })),
+      })),
+    };
   }
 
+  /** Chi tiết cho màn xem (`GET opportunities/:id`): mở theo nhánh `crm.opportunity`, ngoài phạm vi ghi gắn `readOnly`. */
+  async view(actor: CrmActor, id: string): Promise<OpportunityDetail> {
+    const access = await this.scopes.access(actor, 'crm.opportunity');
+    const detail = await this.require(actor.tenantId, access.read, id);
+    const writable = (await this.writableIds(actor.tenantId, access, [detail])).has(detail.id);
+    return this.withLatestPlan(actor, writable ? detail : { ...detail, readOnly: true });
+  }
+
+  /** Cơ hội trong phạm vi ghi (đối tượng liên kết, cổng trước khi ghi); không mở theo nhánh. */
   async get(actor: CrmActor, id: string): Promise<OpportunityDetail> {
     const scope = await this.scopes.resolve(actor);
-    const detail = await this.require(actor.tenantId, scope, id);
+    return this.withLatestPlan(actor, await this.require(actor.tenantId, scope, id));
+  }
+
+  private async withLatestPlan(actor: CrmActor, detail: OpportunityDetail): Promise<OpportunityDetail> {
     const plan = await this.opportunities.latestBusinessPlan(actor.tenantId, detail.id);
     if (!plan) return { ...detail, latestBusinessPlan: null };
     // Không có quyền xem giá vốn thì chỉ nhận doanh thu; giá vốn, lợi nhuận không rời server.
@@ -231,7 +254,10 @@ export class OpportunityService {
     if (!customerId) throw new CrmValidationError('CUSTOMER_REQUIRED', 'Vui lòng chọn khách hàng.');
     // Khách ngoài phạm vi: như không có.
     const customer = await this.customers.getCustomer(actor.tenantId, scope, customerId);
-    if (!customer) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+    if (!customer) {
+      await this.scopes.assertNotBranchOnly(actor, 'crm.customer', (read) => this.customers.getCustomer(actor.tenantId, read, customerId));
+      throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+    }
     const record = opportunityRecord(request, actor.userId);
     assertOwnerInScope(scope, record.ownerUserId);
     const pipeline = await this.selectPipeline(actor.tenantId, optionalId(request.pipelineId, 'luồng'), true);
@@ -257,7 +283,7 @@ export class OpportunityService {
   async update(actor: CrmActor, id: string, request: UpdateOpportunityRequest): Promise<OpportunityDetail> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    const current = await this.require(actor.tenantId, scope, id);
+    const current = await this.requireWritable(actor, scope, id);
     if (!isOpenStage(current.stageInfo)) {
       throw new CrmConflictError('OPPORTUNITY_CLOSED', 'Cơ hội đã đóng (Thắng hoặc Thua), không sửa được.');
     }
@@ -301,7 +327,7 @@ export class OpportunityService {
     const code = typeof request.stage === 'string' ? request.stage.trim() : '';
     if (!code) throw new CrmValidationError('INVALID_STAGE', 'Giai đoạn không hợp lệ.');
     const scope = await this.scopes.resolve(actor);
-    const current = await this.require(actor.tenantId, scope, id);
+    const current = await this.requireWritable(actor, scope, id);
     let pipeline = await this.pipelineById(actor.tenantId, current.pipeline.id);
     // Cấu hình trong cache có thể cũ (giai đoạn vừa thêm ở tiến trình khác): tải lại một lần.
     if (!findStage(pipeline, code) || !findStageById(pipeline, current.stageInfo.id)) {
@@ -371,7 +397,8 @@ export class OpportunityService {
 
   /** Kế hoạch giai đoạn của dự án (người đảm nhận, trạng thái, bỏ qua, hạn). Ngoài phạm vi: 404. */
   async stagePlan(actor: CrmActor, id: string): Promise<OpportunityStagePlan> {
-    const scope = await this.scopes.resolve(actor);
+    // Một phần màn xem cơ hội: mở theo phạm vi xem theo nhánh (chỉ đọc).
+    const { read: scope } = await this.scopes.access(actor, 'crm.opportunity');
     await this.require(actor.tenantId, scope, id);
     return { opportunityId: id, items: await this.opportunities.getStagePlan(actor.tenantId, id) };
   }
@@ -389,7 +416,7 @@ export class OpportunityService {
   ): Promise<OpportunityStagePlan> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    const current = await this.require(actor.tenantId, scope, id);
+    const current = await this.requireWritable(actor, scope, id);
     if (current.ownerUserId !== actor.userId && !actor.canManage) {
       throw new CrmForbiddenError('Chỉ chủ dự án hoặc quản trị bán hàng mới đổi được người đảm nhận giai đoạn.');
     }
@@ -425,7 +452,7 @@ export class OpportunityService {
   async skipStage(actor: CrmActor, id: string, stageId: string, request: SkipStageRequest): Promise<OpportunityStagePlan> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    const current = await this.require(actor.tenantId, scope, id);
+    const current = await this.requireWritable(actor, scope, id);
     const plan = await this.opportunities.getStagePlan(actor.tenantId, id);
     this.assertCanLeaveStage(actor, current, plan, 'Chỉ người đảm nhận giai đoạn hiện tại, chủ dự án hoặc quản trị bán hàng mới bỏ qua được giai đoạn.');
     if (!isOpenStage(current.stageInfo)) {
@@ -568,6 +595,45 @@ export class OpportunityService {
     const skipped = skippedStageIds(await this.opportunities.getStagePlan(tenantId, opportunity.id));
     const nextStages = pipeline && from ? allowedTransitions(pipeline, from, skipped).map(stageRef) : [];
     return { ...opportunity, nextStages };
+  }
+
+  /** Dòng chỉ thấy nhờ phạm vi nhánh gắn `readOnly` (để giao diện không cho kéo thả, giao lại). */
+  private async markReadOnly(tenantId: string, access: CrmScopeAccess, items: readonly OpportunitySummary[]): Promise<OpportunitySummary[]> {
+    if (!access.widened) return [...items];
+    const writable = await this.writableIds(tenantId, access, items);
+    return items.map((item) => (writable.has(item.id) ? item : { ...item, readOnly: true }));
+  }
+
+  /**
+   * Cơ hội trong `items` ghi được: người phụ trách trong phạm vi ghi, hoặc (người phụ trách ngoài) giai đoạn đang giao
+   * cho chính người gọi — kiểm lại bằng phạm vi ghi ở store.
+   */
+  private async writableIds(
+    tenantId: string,
+    access: CrmScopeAccess,
+    items: readonly Pick<OpportunitySummary, 'id' | 'ownerUserId'>[],
+  ): Promise<ReadonlySet<string>> {
+    const writable = new Set(items.filter((item) => !branchOnlyOwner(access, item.ownerUserId)).map((item) => item.id));
+    const unsure = items.filter((item) => !writable.has(item.id)).map((item) => item.id);
+    if (!unsure.length) return writable;
+    const confirmed = this.opportunities.visibleOpportunityIds
+      ? await this.opportunities.visibleOpportunityIds(tenantId, access.write, unsure)
+      : new Set(
+          (await Promise.all(unsure.map(async (id) => ((await this.opportunities.getOpportunity(tenantId, access.write, id)) ? id : null)))).filter(
+            (id): id is string => id !== null,
+          ),
+        );
+    for (const id of confirmed) writable.add(id);
+    return writable;
+  }
+
+  /** Cơ hội trong phạm vi ghi; chỉ thấy nhờ phạm vi nhánh thì 403, không thấy thì 404. */
+  private async requireWritable(actor: CrmActor, scope: CrmDataScope, id: string): Promise<OpportunityDetail> {
+    if (!isUuid(id)) throw new CrmNotFoundError(OPPORTUNITY_NOT_FOUND);
+    const opportunity = await this.opportunities.getOpportunity(actor.tenantId, scope, id);
+    if (opportunity) return this.withNextStages(actor.tenantId, opportunity);
+    await this.scopes.assertNotBranchOnly(actor, 'crm.opportunity', (read) => this.opportunities.getOpportunity(actor.tenantId, read, id));
+    throw new CrmNotFoundError(OPPORTUNITY_NOT_FOUND);
   }
 
   private async require(tenantId: string, scope: CrmDataScope, id: string): Promise<OpportunityDetail> {
