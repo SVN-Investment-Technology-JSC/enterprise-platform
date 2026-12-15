@@ -209,6 +209,32 @@ export class SynologyGateway implements NasGateway {
     return { entries, total: data.total };
   }
 
+  async info(credentials: NasCredentials, fullPath: string): Promise<NasListedEntry | undefined> {
+    const data = await this.call<{
+      files: { name?: string; path?: string; isdir?: boolean; code?: number; additional?: { size?: number; time?: { mtime?: number } } }[];
+    }>(
+      credentials,
+      {
+        api: 'SYNO.FileStation.List',
+        version: '2',
+        method: 'getinfo',
+        path: JSON.stringify([fullPath]),
+        additional: JSON.stringify(['size', 'time']),
+      },
+      'đọc thông tin tệp',
+    );
+    const file = data.files[0];
+    // DSM trả `code` (mã lỗi 408: không có tệp/thư mục) ngay trong dòng của đường dẫn đó.
+    if (!file || file.code || typeof file.name !== 'string') return undefined;
+    return {
+      name: file.name,
+      path: file.path ?? fullPath,
+      isDir: file.isdir === true,
+      sizeBytes: file.isdir ? undefined : file.additional?.size,
+      modifiedAt: file.additional?.time?.mtime ? new Date(file.additional.time.mtime * 1000).toISOString() : undefined,
+    };
+  }
+
   /**
    * Tìm bằng File Station Search: `start` mở một tác vụ chạy nền trên NAS, `list` lấy kết quả đã có (và cờ `finished`),
    * xong thì `stop` và `clean` để NAS không giữ tác vụ. Mẫu không chứa ký tự đại diện thì DSM tự thêm `*` hai đầu.

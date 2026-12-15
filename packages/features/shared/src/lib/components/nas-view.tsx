@@ -1,15 +1,19 @@
 'use client';
 
 import {
+  buildNasLink,
   formatBytes,
+  nasLinkTrail,
   type SharedNasEntry,
+  type SharedNasLinkPreview,
+  type SharedNasLinkTarget,
   type SharedNasListing,
   type SharedNasOverview,
   type SharedNasSearchResult,
   type SharedNasShare,
 } from '@enterprise-platform/contracts-shared';
-import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
-import { Download, File, Folder, FolderOpen, FolderUp, Search, Upload, X } from 'lucide-react';
+import { Popconfirm, copyTextToClipboard, toast } from '@enterprise-platform/shared-ui';
+import { Download, File, Folder, FolderOpen, FolderUp, Link2, MoreHorizontal, Search, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { draggingFiles, guardWindowFileDrop, readDrop } from '../file-drop';
@@ -17,6 +21,9 @@ import { pickedFiles, type PickedEntry } from '../folder-upload.model';
 import { planNasUpload } from '../nas-upload.model';
 import * as api from '../shared-api';
 import styles from '../shared.module.scss';
+import { ContextMenu, anchorFromElement, anchorFromMouse, type MenuAnchor } from './context-menu';
+import type { MenuEntry } from '../context-menu.model';
+import { ConfirmDialog, type ConfirmRequest } from './confirm-dialog';
 import { Dialog, Field } from './dialog';
 
 const PREVIEWABLE = /\.(pdf|jpe?g|png|gif|webp)$/i;
@@ -26,9 +33,35 @@ const UPLOAD_CONCURRENCY = 3;
 const SEARCH_MIN_LENGTH = 2;
 const SEARCH_DEBOUNCE_MS = 450;
 
+/** Bề ngang dưới mức này thì các nút của từng dòng gom vào một nút "…" (menu), cột thao tác không tràn. */
+const NARROW_QUERY = '(max-width: 720px)';
+
+type RowAction = 'open' | 'link' | 'download' | 'rename' | 'delete';
+
+/** Thông báo trên đầu khung khi mở từ một liên kết: không có quyền, không còn ở vị trí cũ, tệp được trỏ tới. */
+interface LinkNotice {
+  readonly text: string;
+  readonly tone: 'info' | 'warn';
+  readonly action?: { readonly label: string; readonly run: () => void };
+}
+
 type NameDialog = { readonly kind: 'folder' } | { readonly kind: 'rename'; readonly entry: SharedNasEntry };
 
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
+
+/** Màn hẹp (điện thoại, cửa sổ nhỏ): theo `matchMedia`, không có thì coi là rộng. */
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const query = window.matchMedia(NARROW_QUERY);
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, []);
+  return narrow;
+}
 const draggingEntry = (event: ReactDragEvent) => Array.from(event.dataTransfer.types).includes(ENTRY_TYPE);
 
 /**
@@ -39,7 +72,17 @@ const draggingEntry = (event: ReactDragEvent) => Array.from(event.dataTransfer.t
  * Kéo tệp, thư mục từ máy thả vào bảng (thư mục đang mở), vào một dòng thư mục hay một
  * đoạn đường dẫn để tải lên đúng chỗ đó; kéo một dòng thả vào thư mục khác để chuyển.
  */
-export function NasView({ canDownload = false }: { readonly canDownload?: boolean }) {
+export function NasView({
+  canDownload = false,
+  link,
+  onLinkHandled,
+}: {
+  readonly canDownload?: boolean;
+  /** Liên kết Kho NAS đang mở (`?share=…&path=…`): vào đúng thư mục chia sẻ, thư mục, và bôi sáng/mở tệp. Máy chủ kiểm quyền người xem. */
+  readonly link?: SharedNasLinkTarget;
+  /** Gọi một lần khi đã xử lý xong liên kết (để trang gỡ tham số khỏi thanh địa chỉ). */
+  readonly onLinkHandled?: () => void;
+}) {
   const [overview, setOverview] = useState<SharedNasOverview>();
   const [error, setError] = useState<string>();
   const [share, setShare] = useState<SharedNasShare>();
@@ -59,8 +102,14 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
   const [found, setFound] = useState<SharedNasSearchResult>();
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string>();
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest>();
+  const [linkNotice, setLinkNotice] = useState<LinkNotice>();
+  const [linkedPath, setLinkedPath] = useState<string>();
+  const [rowMenu, setRowMenu] = useState<{ readonly entry: SharedNasEntry; readonly anchor: MenuAnchor }>();
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const linkHandled = useRef(false);
+  const narrow = useNarrow();
 
   useEffect(() => guardWindowFileDrop(), []);
 
@@ -69,9 +118,12 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
       .loadNasOverview()
       .then((next) => {
         setOverview(next);
-        setShare((current) => current ?? next.shares[0]);
+        // Mở từ liên kết thì chờ xử lý liên kết chọn thư mục chia sẻ (khỏi nạp thư mục đầu tiên rồi nạp lại); liên kết lỗi thì mới về thư mục đầu.
+        setShare((current) => current ?? (link ? undefined : next.shares[0]));
       })
       .catch((cause) => setError(api.errorMessage(cause, 'Không tải được Kho NAS.')));
+    // Chỉ nạp một lần khi vào; `link` đổi sau đó không nạp lại.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** `offset` > 0 là tải thêm, nối vào danh sách đang có. */
@@ -124,6 +176,73 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
     };
   }, [share, path, searchAll, term, inSearch]);
 
+  /** Mở một tệp để xem (PDF, ảnh) trong hộp xem trước, theo thư mục chia sẻ `shareName` (liên kết mở trước khi `share` kịp cập nhật). */
+  const previewFile = useCallback(async (shareName: string, entry: SharedNasEntry) => {
+    const ticket = await api.nasDownloadTicket(shareName, entry.path, 'preview');
+    setPreview({ entry, url: ticket.downloadUrl, image: ticket.contentType.startsWith('image/') });
+  }, []);
+
+  /** Xử lý liên kết: hỏi máy chủ (kiểm quyền người xem) rồi vào đúng thư mục chia sẻ, thư mục, tệp. Chỉ chạy một lần. */
+  useEffect(() => {
+    if (!link || !overview || linkHandled.current) return;
+    linkHandled.current = true;
+    const fallback = () => setShare((current) => current ?? overview.shares[0]);
+    const finish = () => onLinkHandled?.();
+    if (!overview.enabled || !overview.account || overview.shares.length === 0) {
+      finish();
+      return;
+    }
+    const openFolder = (shareName: string, folder: string) => {
+      const target = overview.shares.find((item) => item.name === shareName);
+      if (!target) return false;
+      setQuery('');
+      setSearchAll(false);
+      setShare(target);
+      setPath(folder);
+      return true;
+    };
+    api
+      .previewNasLink(link.share, link.path)
+      .then(async (result: SharedNasLinkPreview) => {
+        if (result.status === 'ok' && result.share !== undefined && openFolder(result.share, result.folderPath ?? '')) {
+          if (!result.isDir && result.path && result.name) {
+            const entry: SharedNasEntry = { name: result.name, path: result.path, isDir: false, sizeBytes: result.sizeBytes, modifiedAt: result.modifiedAt };
+            setLinkedPath(entry.path);
+            if (PREVIEWABLE.test(entry.name)) {
+              await previewFile(result.share, entry).catch((cause) => toast.error(api.errorMessage(cause, 'Không mở được tệp.')));
+            } else {
+              const where = nasLinkTrail(result.shareLabel ?? result.share, result.folderPath ?? '');
+              setLinkNotice({ tone: 'info', text: `Tệp được liên kết: ${entry.name}${entry.sizeBytes !== undefined ? ` (${formatBytes(entry.sizeBytes)})` : ''} · ${where}` });
+            }
+          }
+          return;
+        }
+        fallback();
+        if (result.status === 'missing' && result.share !== undefined) {
+          const nearest = result.nearestFolder ?? '';
+          setLinkNotice({
+            tone: 'warn',
+            text: result.message ?? 'Tệp hoặc thư mục này không còn ở vị trí cũ.',
+            action: { label: 'Mở thư mục cha gần nhất', run: () => { openFolder(result.share as string, nearest); setLinkNotice(undefined); } },
+          });
+        } else {
+          setLinkNotice({ tone: 'warn', text: result.message ?? 'Bạn không có quyền xem mục này.' });
+        }
+      })
+      .catch((cause) => {
+        fallback();
+        setLinkNotice({ tone: 'warn', text: api.errorMessage(cause, 'Không mở được liên kết Kho NAS.') });
+      })
+      .finally(finish);
+  }, [link, overview, previewFile, onLinkHandled]);
+
+  // Tệp được liên kết: cuộn tới dòng của nó khi danh sách thư mục đã nạp.
+  useEffect(() => {
+    if (!linkedPath || !listing || !listing.entries.some((entry) => entry.path === linkedPath)) return;
+    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-nas-path]')).find((node) => node.dataset['nasPath'] === linkedPath);
+    row?.scrollIntoView?.({ block: 'center' });
+  }, [linkedPath, listing]);
+
   // Ô chọn thư mục: `webkitdirectory` chưa có trong kiểu của React.
   const folderInputRef = useCallback((node: HTMLInputElement | null) => {
     folderInput.current = node;
@@ -136,7 +255,9 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
   if (!overview.account) {
     return <p className={styles.notice}>Tài khoản của bạn chưa được ghép với tài khoản NAS. Liên hệ quản trị.</p>;
   }
-  if (overview.shares.length === 0) return <p className={styles.notice}>Bạn chưa được cấp quyền thư mục nào trên NAS.</p>;
+  if (overview.shares.length === 0) {
+    return <p className={styles.notice}>{link ? 'Bạn không có quyền xem mục này.' : 'Bạn chưa được cấp quyền thư mục nào trên NAS.'}</p>;
+  }
 
   const canWrite = Boolean(listing?.canWrite);
   const segments = path ? path.split('/') : [];
@@ -295,6 +416,45 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
     }
   };
 
+  /** Chép liên kết (đọc được, dán vào chat hay công việc): người nhận mở thì tới đúng mục nếu có quyền trong thư mục chia sẻ đó. */
+  const copyLink = async (folderOrFile: string) => {
+    if (!share) return;
+    const ok = await copyTextToClipboard(buildNasLink(window.location.origin, { share: share.name, path: folderOrFile }));
+    if (ok) toast.success('Đã sao chép liên kết');
+    else toast.error('Không sao chép được liên kết. Hãy thử lại hoặc chép từ thanh địa chỉ.');
+  };
+
+  const rowMenuEntries = (entry: SharedNasEntry): MenuEntry<RowAction>[] => {
+    const rowCanOpen = entry.isDir || canDownload || PREVIEWABLE.test(entry.name);
+    const items: MenuEntry<RowAction>[] = [
+      { kind: 'item', id: 'open', label: entry.isDir ? 'Mở thư mục' : 'Mở', ...(rowCanOpen ? {} : { disabledReason: 'Bạn không có quyền tải tệp này' }) },
+      { kind: 'item', id: 'link', label: 'Sao chép liên kết' },
+    ];
+    if (!entry.isDir && canDownload) items.push({ kind: 'item', id: 'download', label: 'Tải về' });
+    if (canWrite && !inSearch) {
+      items.push({ kind: 'separator' }, { kind: 'item', id: 'rename', label: 'Đổi tên' });
+      if (listing?.canDelete) items.push({ kind: 'item', id: 'delete', label: entry.isDir ? 'Xoá thư mục' : 'Xoá tệp', danger: true });
+    }
+    return items;
+  };
+
+  const pickRowAction = (action: RowAction, entry: SharedNasEntry) => {
+    setRowMenu(undefined);
+    if (action === 'open') void openEntry(entry);
+    else if (action === 'link') void copyLink(entry.path);
+    else if (action === 'download') void download(entry);
+    else if (action === 'rename') openDialog({ kind: 'rename', entry });
+    else {
+      setConfirmRequest({
+        title: `Xoá ${entry.isDir ? 'thư mục' : 'tệp'}`,
+        message: `Xoá ${entry.isDir ? 'thư mục' : 'tệp'} “${entry.name}”? Thư mục chia sẻ bật Thùng rác thì vẫn khôi phục được trên NAS.`,
+        confirmLabel: 'Xoá',
+        danger: true,
+        onConfirm: () => remove(entry),
+      });
+    }
+  };
+
   const openDialog = (next: NameDialog) => {
     setDialog(next);
     setDialogName(next.kind === 'rename' ? next.entry.name : '');
@@ -360,6 +520,9 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
                 </span>
               );
             })}
+            <button type="button" className={styles.nasCrumbLink} title="Sao chép liên kết thư mục này" aria-label="Sao chép liên kết thư mục này" onClick={() => void copyLink(path)}>
+              <Link2 size={14} />
+            </button>
           </nav>
           <div className={styles.nasSearch} role="search">
             <Search size={15} aria-hidden="true" />
@@ -402,6 +565,28 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
           </div>
         </div>
 
+        {linkNotice ? (
+          <div className={styles.nasLinkBar} data-tone={linkNotice.tone} role="status">
+            <span>{linkNotice.text}</span>
+            {linkNotice.action ? (
+              <button type="button" className={styles.buttonSmall} onClick={linkNotice.action.run}>
+                {linkNotice.action.label}
+              </button>
+            ) : null}
+            {linkedPath && !linkNotice.action && canDownload && !PREVIEWABLE.test(linkedPath) && share ? (
+              <button
+                type="button"
+                className={styles.buttonSmall}
+                onClick={() => void api.openNasFile(share.name, linkedPath).catch((cause) => toast.error(api.errorMessage(cause, 'Không tải được tệp.')))}
+              >
+                Tải về
+              </button>
+            ) : null}
+            <button type="button" className={styles.nasSearchClear} aria-label="Đóng thông báo" onClick={() => setLinkNotice(undefined)}>
+              <X size={14} />
+            </button>
+          </div>
+        ) : null}
         {progress ? <p role="status">{progress}</p> : null}
         {inSearch ? (
           <div className={styles.nasSearchBar} role="status">
@@ -444,6 +629,12 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
                 <tr
                   key={entry.path}
                   className={styles.nasRow}
+                  data-nas-path={entry.path}
+                  data-linked={entry.path === linkedPath ? 'true' : undefined}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setRowMenu({ entry, anchor: anchorFromMouse(event) });
+                  }}
                   {...(inSearch ? {} : dragRow(entry))}
                   {...(entry.isDir && !inSearch ? dropZone<HTMLTableRowElement>(`row:${entry.path}`, entry.path) : {})}
                 >
@@ -462,35 +653,58 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
                   <td className={styles.number}>{entry.isDir || entry.sizeBytes === undefined ? '' : formatBytes(entry.sizeBytes)}</td>
                   <td>
                     <div className={styles.nasRowActions}>
-                      {inSearch && !entry.isDir ? (
-                        <button type="button" className={styles.buttonSmall} title="Mở thư mục chứa tệp này" onClick={() => enter(parentOf(entry.path))}>
-                          <FolderOpen size={13} /> Mở vị trí
+                      {narrow ? (
+                        <button
+                          type="button"
+                          className={styles.buttonSmall}
+                          aria-label="Thêm thao tác"
+                          aria-haspopup="menu"
+                          onClick={(event) => setRowMenu({ entry, anchor: anchorFromElement(event.currentTarget) })}
+                        >
+                          <MoreHorizontal size={14} />
                         </button>
-                      ) : null}
-                      {!entry.isDir && canDownload ? (
-                        <button type="button" className={styles.buttonSmall} onClick={() => void download(entry)}>
-                          Tải về
-                        </button>
-                      ) : null}
-                      {canWrite && !inSearch ? (
+                      ) : (
                         <>
-                          <button type="button" className={styles.buttonSmall} onClick={() => openDialog({ kind: 'rename', entry })}>
-                            Đổi tên
+                          <button
+                            type="button"
+                            className={styles.buttonSmall}
+                            title="Sao chép liên kết"
+                            aria-label="Sao chép liên kết"
+                            onClick={() => void copyLink(entry.path)}
+                          >
+                            <Link2 size={13} />
                           </button>
-                          {listing?.canDelete ? (
-                            <Popconfirm
-                              title={`Xoá ${entry.isDir ? 'thư mục' : 'tệp'} ${entry.name}?`}
-                              description="Thư mục chia sẻ bật Thùng rác thì vẫn khôi phục được trên NAS."
-                              okText="Xoá"
-                              onConfirm={() => void remove(entry)}
-                            >
-                              <button type="button" className={styles.buttonSmall}>
-                                Xoá
+                          {inSearch && !entry.isDir ? (
+                            <button type="button" className={styles.buttonSmall} title="Mở thư mục chứa tệp này" onClick={() => enter(parentOf(entry.path))}>
+                              <FolderOpen size={13} /> Mở vị trí
+                            </button>
+                          ) : null}
+                          {!entry.isDir && canDownload ? (
+                            <button type="button" className={styles.buttonSmall} onClick={() => void download(entry)}>
+                              Tải về
+                            </button>
+                          ) : null}
+                          {canWrite && !inSearch ? (
+                            <>
+                              <button type="button" className={styles.buttonSmall} onClick={() => openDialog({ kind: 'rename', entry })}>
+                                Đổi tên
                               </button>
-                            </Popconfirm>
+                              {listing?.canDelete ? (
+                                <Popconfirm
+                                  title={`Xoá ${entry.isDir ? 'thư mục' : 'tệp'} ${entry.name}?`}
+                                  description="Thư mục chia sẻ bật Thùng rác thì vẫn khôi phục được trên NAS."
+                                  okText="Xoá"
+                                  onConfirm={() => void remove(entry)}
+                                >
+                                  <button type="button" className={styles.buttonSmall}>
+                                    Xoá
+                                  </button>
+                                </Popconfirm>
+                              ) : null}
+                            </>
                           ) : null}
                         </>
-                      ) : null}
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -519,6 +733,17 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
           </button>
         ) : null}
       </section>
+
+      {rowMenu ? (
+        <ContextMenu<RowAction>
+          anchor={rowMenu.anchor}
+          entries={rowMenuEntries(rowMenu.entry)}
+          label={`Thao tác với ${rowMenu.entry.name}`}
+          onClose={() => setRowMenu(undefined)}
+          onPick={(action) => pickRowAction(action, rowMenu.entry)}
+        />
+      ) : null}
+      <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(undefined)} />
 
       <Dialog
         open={Boolean(dialog)}
