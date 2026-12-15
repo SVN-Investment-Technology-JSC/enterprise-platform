@@ -600,6 +600,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
           fleet={fleetCatalog.fleet}
           canRequest={scope.canRequestFleet === true}
           canApprove={canApproveFleet}
+          canAdjust={canDispatch}
           enabled={scope.fleetRequestsEnabled === true}
           selfUserId={selfId}
           defaults={requestDefaults}

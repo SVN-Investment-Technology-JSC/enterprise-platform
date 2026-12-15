@@ -151,10 +151,10 @@ export function FleetRequestReview({
               ) : null}
               <dt>Xe mong muốn</dt>
               <dd>{request.preferredVehicleName ?? 'Không chọn'}</dd>
-              {request.notifyBoss || request.notifyUsers.length > 0 ? (
+              {request.notifyUsers.length > 0 ? (
                 <>
-                  <dt>Báo lãnh đạo</dt>
-                  <dd>{[request.notifyBoss ? 'Có (theo cấu hình)' : '', ...request.notifyUsers.map((person) => person.name)].filter(Boolean).join(', ')}</dd>
+                  <dt>Báo thêm cho</dt>
+                  <dd>{request.notifyUsers.map((person) => person.name).join(', ')}</dd>
                 </>
               ) : null}
               {request.note ? (

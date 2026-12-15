@@ -9,7 +9,8 @@ import type { CalendarApi } from './calendar-api';
 import { Dialog, useDialogClose } from './dialog';
 import { hhmmOfIso, ymdOfIso } from './date-utils';
 import { nextPeriod, overlappingPair, overlaps, periodIso, splitAroundBusy, type Period, type PeriodIso } from './dispatch-periods';
-import { Chip, Field, Notice } from './fields';
+import { Chip, Field, Notice, Tabs } from './fields';
+import { DispatchHistoryList, useDispatchHistory } from './fleet-history';
 import { loadAllProjects, projectLabel } from './projects-api';
 import { conflictLabel, dispatchConflicts, vehicleLabel } from './fleet-model';
 import ui from './calendar-ui.module.css';
@@ -102,12 +103,21 @@ export function dispatchRequest(form: Form): { readonly request: SaveCalendarDis
   };
 }
 
-function Footer({ busy, canSave, existing, onSave, onCancelDispatch }: { readonly busy: boolean; readonly canSave: boolean; readonly existing: boolean; readonly onSave: () => void; readonly onCancelDispatch: () => void }) {
+function Footer({ busy, canSave, existing, reasonRequired, onSave, onCancelDispatch }: { readonly busy: boolean; readonly canSave: boolean; readonly existing: boolean; readonly reasonRequired: boolean; readonly onSave: () => void; readonly onCancelDispatch: (reason: string) => void }) {
   const requestClose = useDialogClose();
   return (
     <>
       {existing ? (
-        <Popconfirm title="Huỷ lịch điều xe này?" description="Xe và tài xế được giải phóng cho giờ này." okText="Huỷ lịch" cancelText="Giữ lại" onConfirm={onCancelDispatch}>
+        <Popconfirm
+          title="Huỷ lịch điều xe này?"
+          description="Xe và tài xế được giải phóng cho giờ này. Việc huỷ được ghi vào lịch sử."
+          okText="Huỷ lịch"
+          cancelText="Giữ lại"
+          reasonRequired={reasonRequired}
+          reasonLabel="Lý do huỷ"
+          reasonPlaceholder="Lý do huỷ chuyến (3 đến 500 ký tự)"
+          onConfirm={(reason) => onCancelDispatch((reason ?? '').trim())}
+        >
           <button type="button" className={ui.btnDanger} disabled={busy}>
             Huỷ lịch điều xe
           </button>
@@ -149,14 +159,20 @@ export function DispatchDialog({
 }) {
   const initial = useMemo(() => initialForm(dispatch, defaults), [dispatch, defaults]);
   const [form, setForm] = useState<Form>(initial);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial) || reason !== '';
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setError('');
     setForm((current) => ({ ...current, [key]: value }));
   };
   const readOnly = !canDispatch;
+  const [tab, setTab] = useState<'detail' | 'history'>('detail');
+  // Lịch sử điều chỉnh của chuyến đang xem (chuyến mới thì chưa có).
+  const trail = useDispatchHistory(api, dispatch?.id ?? null);
+  const reasonOn = Boolean(dispatch) && !readOnly && trail.history?.available === true;
+  const reasonRequired = reasonOn && Boolean(trail.history?.requestId);
   // Toàn bộ dự án để chọn (nạp một lần khi mở form có quyền sửa); lỗi hoặc không có Workspace thì rỗng.
   const [allProjects, setAllProjects] = useState<readonly CalendarDispatchProject[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(!readOnly);
@@ -258,7 +274,12 @@ export function DispatchDialog({
       return;
     }
     if (dispatch) {
-      void run(() => api.updateDispatch(dispatch.id, built.request), 'Đã lưu lịch điều xe.');
+      if (reasonRequired && reason.trim().length < 3) {
+        setError('Nhập lý do điều chỉnh (3 đến 500 ký tự): chuyến này đã được duyệt từ đăng ký xe.');
+        setTab('detail');
+        return;
+      }
+      void run(() => api.updateDispatch(dispatch.id, { ...built.request, reason: reason.trim() || null }), 'Đã lưu lịch điều xe.');
     } else if (built.periods.length === 1) {
       void run(() => api.createDispatch(built.request), 'Đã điều xe.');
     } else {
@@ -275,10 +296,18 @@ export function DispatchDialog({
       onClose={onClose}
       footer={
         readOnly ? undefined : (
-          <Footer busy={busy} canSave={!anyConflict && !checking} existing={editing} onSave={save} onCancelDispatch={() => void run(() => api.cancelDispatch((dispatch as CalendarDispatch).id), 'Đã huỷ lịch điều xe.')} />
+          <Footer busy={busy} canSave={!anyConflict && !checking} existing={editing} reasonRequired={reasonRequired} onSave={save} onCancelDispatch={(why) => void run(() => api.cancelDispatch((dispatch as CalendarDispatch).id, why || undefined), 'Đã huỷ lịch điều xe.')} />
         )
       }
     >
+      {editing ? (
+        <Tabs label="Phần của chuyến" value={tab} onChange={setTab} tabs={[{ id: 'detail', label: 'Chi tiết' }, { id: 'history', label: `Lịch sử${trail.history?.available && trail.history.entries.length > 0 ? ` (${trail.history.entries.length})` : ''}` }]} />
+      ) : null}
+      {editing && tab === 'history' ? (
+        <div className={styles.tabPanel}>
+          <DispatchHistoryList history={trail.history} loading={trail.loading} error={trail.error} />
+        </div>
+      ) : (
       <div className={styles.tabPanel}>
         {error ? <Notice kind="error">{error}</Notice> : null}
         {perPeriod.map((entry, index) =>
@@ -427,8 +456,14 @@ export function DispatchDialog({
         </Field>
         <Field label="Mục đích">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.purpose} disabled={readOnly} onChange={(event) => set('purpose', event.target.value)} />}</Field>
         <Field label="Ghi chú">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.note} disabled={readOnly} onChange={(event) => set('note', event.target.value)} />}</Field>
+        {reasonOn ? (
+          <Field label="Lý do điều chỉnh" required={reasonRequired} hint={reasonRequired ? 'Bắt buộc: chuyến này đã được duyệt từ đăng ký xe. Lý do được ghi vào lịch sử.' : 'Ghi vào lịch sử của chuyến (không bắt buộc với chuyến xếp trực tiếp).'}>
+            {(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={500} value={reason} onChange={(event) => { setError(''); setReason(event.target.value); }} />}
+          </Field>
+        ) : null}
         {dispatch ? <p className={ui.mutedText}>Xếp bởi {dispatch.createdByName || 'không rõ'}.</p> : null}
       </div>
+      )}
     </Dialog>
   );
 }

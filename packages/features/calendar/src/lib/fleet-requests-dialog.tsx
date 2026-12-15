@@ -61,6 +61,7 @@ export function FleetRequestsDialog({
   fleet,
   canRequest,
   canApprove,
+  canAdjust = false,
   enabled,
   selfUserId,
   defaults,
@@ -73,6 +74,8 @@ export function FleetRequestsDialog({
   readonly fleet: CalendarFleet;
   readonly canRequest: boolean;
   readonly canApprove: boolean;
+  /** Điều chỉnh lịch điều xe được (khôi phục chuyến đã huỷ). */
+  readonly canAdjust?: boolean;
   /** Luồng đang bật: tắt thì không đăng ký mới được (đăng ký đang chờ vẫn xử lý được). */
   readonly enabled: boolean;
   readonly selfUserId: string;
@@ -370,7 +373,7 @@ export function FleetRequestsDialog({
         </div>
       </Dialog>
       {reviewing ? <FleetRequestReview api={api} fleet={fleet} request={reviewing} onDone={finished} onClose={() => setReviewing(null)} /> : null}
-      {viewing ? <FleetRequestDialog api={api} fleet={fleet} request={viewing} defaults={defaults} selfUserId={selfUserId} onSaved={finished} onClose={() => setViewing(null)} /> : null}
+      {viewing ? <FleetRequestDialog api={api} fleet={fleet} request={viewing} defaults={defaults} selfUserId={selfUserId} canAdjust={canAdjust} onSaved={finished} onClose={() => setViewing(null)} /> : null}
       {creating ? <FleetRequestDialog api={api} fleet={fleet} request={null} defaults={defaults} selfUserId={selfUserId} onSaved={finished} onClose={() => setCreating(false)} /> : null}
     </>
   );
