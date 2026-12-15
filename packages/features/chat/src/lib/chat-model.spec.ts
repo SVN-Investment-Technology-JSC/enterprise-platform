@@ -209,6 +209,16 @@ describe('chữ hiển thị', () => {
     expect(systemText({ type: 'avatar.changed', removed: true }, 'An', nameOf, 'company')).toBe('An đã gỡ ảnh đại diện');
   });
 
+  it('tin hệ thống của quản lý nhóm: phó nhóm, nhường quyền, vào nhóm, ghi chú, bình chọn', () => {
+    expect(systemText({ type: 'role.changed', userId: AN, role: 'deputy' }, 'Bạn', nameOf)).toBe('Bạn đã bổ nhiệm Nguyễn Văn An làm phó nhóm');
+    expect(systemText({ type: 'role.changed', userId: AN, role: 'member' }, 'Bạn', nameOf)).toBe('Bạn đã gỡ vai trò phó nhóm của Nguyễn Văn An');
+    expect(systemText({ type: 'owner.transferred', userId: BINH }, 'Bạn', nameOf)).toBe('Bạn đã nhường quyền trưởng nhóm cho Trần Thị Bình');
+    expect(systemText({ type: 'member.joined', viaLink: true }, 'An', nameOf)).toBe('An đã tham gia nhóm bằng liên kết');
+    expect(systemText({ type: 'member.joined' }, 'An', nameOf)).toBe('An đã tham gia nhóm');
+    expect(systemText({ type: 'note.created', title: 'Lịch họp' }, 'An', nameOf)).toBe('An đã tạo ghi chú "Lịch họp"');
+    expect(systemText({ type: 'poll.created', question: 'Ăn gì?' }, 'An', nameOf)).toBe('An đã tạo bình chọn "Ăn gì?"');
+  });
+
   it('xem trước tin "đổi ảnh nhóm" ở danh sách', () => {
     const preview = {
       id: 'm9',

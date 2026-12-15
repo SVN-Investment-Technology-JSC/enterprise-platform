@@ -8,6 +8,14 @@ import {
   type ChatAttachmentView,
   type ChatConversationList,
   type ChatConversationView,
+  type ChatGroupInfo,
+  type ChatJoinPreview,
+  type ChatJoinResult,
+  type ChatNoteView,
+  type ChatPollView,
+  type CreateChatPollRequest,
+  type SaveChatNoteRequest,
+  type UpdateChatGroupSettingsRequest,
   type ChatLocationTrailResponse,
   type ChatMessagePage,
   type ChatMessageSearchPage,
@@ -83,6 +91,36 @@ export const chatApi = {
   deleteConversation: (id: string) => request<void>(`${conversation(id)}/delete`, { method: 'POST' }),
   /** Xoá lịch sử trò chuyện phía mình (người khác vẫn thấy đủ). */
   clearHistory: (id: string) => request<void>(`${conversation(id)}/clear`, { method: 'POST' }),
+  /* ---- Quản lý nhóm kiểu Zalo (migration 0056) ---- */
+  /** Vai trò từng thành viên, thiết lập nhóm, liên kết mời và yêu cầu chờ duyệt (chỉ trưởng/phó nhóm thấy). */
+  groupInfo: (id: string) => request<ChatGroupInfo>(`${conversation(id)}/group-info`),
+  updateGroupSettings: (id: string, patch: UpdateChatGroupSettingsRequest) =>
+    request<ChatGroupInfo>(`${conversation(id)}/group-settings`, json('PATCH', patch)),
+  setMemberRole: (id: string, userId: string, role: 'deputy' | 'member') =>
+    request<ChatGroupInfo>(`${conversation(id)}/members/${encodeURIComponent(userId)}/role`, json('PUT', { role })),
+  transferOwner: (id: string, userId: string) => request<ChatGroupInfo>(`${conversation(id)}/transfer-owner`, json('POST', { userId })),
+  dissolveGroup: (id: string) => request<void>(`${conversation(id)}/dissolve`, { method: 'POST' }),
+  createInvite: (id: string) => request<ChatGroupInfo>(`${conversation(id)}/invite`, { method: 'POST' }),
+  revokeInvite: (id: string) => request<ChatGroupInfo>(`${conversation(id)}/invite`, { method: 'DELETE' }),
+  approveJoin: (id: string, userId: string) =>
+    request<ChatGroupInfo>(`${conversation(id)}/join-requests/${encodeURIComponent(userId)}/approve`, { method: 'POST' }),
+  rejectJoin: (id: string, userId: string) =>
+    request<ChatGroupInfo>(`${conversation(id)}/join-requests/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+  joinPreview: (token: string) => request<ChatJoinPreview>(`${CHAT_API_ROOT}/conversations/join/${encodeURIComponent(token)}`),
+  joinByLink: (token: string) => request<ChatJoinResult>(`${CHAT_API_ROOT}/conversations/join/${encodeURIComponent(token)}`, { method: 'POST' }),
+  notes: (id: string) => request<{ notes: readonly ChatNoteView[] }>(`${conversation(id)}/notes`),
+  createNote: (id: string, body: SaveChatNoteRequest) => request<ChatNoteView>(`${conversation(id)}/notes`, json('POST', body)),
+  updateNote: (id: string, noteId: string, body: SaveChatNoteRequest) =>
+    request<ChatNoteView>(`${conversation(id)}/notes/${encodeURIComponent(noteId)}`, json('PATCH', body)),
+  deleteNote: (id: string, noteId: string) => request<void>(`${conversation(id)}/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }),
+  polls: (id: string) => request<{ polls: readonly ChatPollView[] }>(`${conversation(id)}/polls`),
+  createPoll: (id: string, body: CreateChatPollRequest) => request<ChatPollView>(`${conversation(id)}/polls`, json('POST', body)),
+  votePoll: (id: string, pollId: string, optionIds: readonly string[]) =>
+    request<ChatPollView>(`${conversation(id)}/polls/${encodeURIComponent(pollId)}/votes`, json('PUT', { optionIds })),
+  addPollOption: (id: string, pollId: string, label: string) =>
+    request<ChatPollView>(`${conversation(id)}/polls/${encodeURIComponent(pollId)}/options`, json('POST', { label })),
+  closePoll: (id: string, pollId: string) => request<ChatPollView>(`${conversation(id)}/polls/${encodeURIComponent(pollId)}/close`, { method: 'POST' }),
+  deletePoll: (id: string, pollId: string) => request<void>(`${conversation(id)}/polls/${encodeURIComponent(pollId)}`, { method: 'DELETE' }),
   /** Ảnh/video, tệp, liên kết đã gửi trong cuộc (mới đến cũ); `before` là `nextBefore` của trang trước. */
   shared: (id: string, kind: ChatSharedKind, options: { readonly before?: string | null; readonly limit?: number } = {}) => {
     const query = new URLSearchParams({ kind });

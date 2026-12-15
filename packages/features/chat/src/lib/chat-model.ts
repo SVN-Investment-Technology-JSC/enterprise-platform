@@ -311,6 +311,16 @@ export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf
     case 'avatar.changed':
       if (kind === 'company') return event.removed ? `${actor} đã gỡ ảnh đại diện` : `${actor} đã đổi ảnh đại diện`;
       return event.removed ? `${actor} đã gỡ ảnh nhóm` : `${actor} đã đổi ảnh nhóm`;
+    case 'role.changed':
+      return event.role === 'deputy' ? `${actor} đã bổ nhiệm ${nameOf(event.userId)} làm phó nhóm` : `${actor} đã gỡ vai trò phó nhóm của ${nameOf(event.userId)}`;
+    case 'owner.transferred':
+      return `${actor} đã nhường quyền trưởng nhóm cho ${nameOf(event.userId)}`;
+    case 'member.joined':
+      return event.viaLink ? `${actor} đã tham gia nhóm bằng liên kết` : `${actor} đã tham gia nhóm`;
+    case 'note.created':
+      return `${actor} đã tạo ghi chú "${event.title}"`;
+    case 'poll.created':
+      return `${actor} đã tạo bình chọn "${event.question}"`;
   }
 }
 

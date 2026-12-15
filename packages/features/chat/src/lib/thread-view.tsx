@@ -13,7 +13,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contracts-realtime';
 import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowLeft, Bell, BellOff, PanelRight, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Bell, BellOff, Lock, PanelRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { downloadChatAttachment } from './attachments';
 import { chatApi } from './chat-api';
@@ -31,9 +31,12 @@ import { CallButtons } from './call/call-button';
 import { CallCardView } from './call/call-card';
 import { ConversationAvatar } from './conversation-avatar';
 import { ConversationInfoPanel } from './conversation-info';
+import { BoardBar, NotesDialog, PollsDialog } from './group-board';
+import { mayPinInGroup, mayPostInGroup } from './group-model';
+import groupStyles from './group-info.module.scss';
+import { useGroupBoard } from './use-group-info';
 import { ForwardDialog } from './forward-dialog';
 import { liveLocation } from './location/live-location';
-import { GroupInfoDialog } from './group-dialog';
 import { flashMessage } from './jump-to-message';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
@@ -48,6 +51,8 @@ const NEAR_BOTTOM_PX = 80;
 const NEAR_TOP_PX = 60;
 /** Khung tin hẹp hơn mức này thì panel thông tin phủ lên như ngăn kéo thay vì nằm cạnh. */
 const INFO_SIDE_MIN_PX = 760;
+/** Cửa sổ hẹp hơn mức này (điện thoại, máy tính bảng dọc, cửa sổ trợ lý hẹp): panel luôn là ngăn kéo, trên điện thoại phủ kín bề ngang. */
+const INFO_DRAWER_WINDOW_PX = 900;
 const INFO_STORAGE_KEY = 'ep-chat:info-panel';
 /** Nhảy tới tin cũ chưa được tải: tải lùi tối đa chừng này trang (30 tin/trang) rồi mới bỏ cuộc. */
 const MAX_JUMP_PAGES = 40;
@@ -110,16 +115,17 @@ function useNarrow(element: HTMLElement | null, threshold: number): boolean {
     if (!element) return;
     const measure = () => {
       const width = element.getBoundingClientRect().width || window.innerWidth;
-      setNarrow(width < threshold);
+      setNarrow(width < threshold || window.innerWidth <= INFO_DRAWER_WINDOW_PX);
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', measure);
-      return () => window.removeEventListener('resize', measure);
-    }
+    window.addEventListener('resize', measure);
+    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', measure);
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [element, threshold]);
   return narrow;
 }
@@ -137,7 +143,7 @@ function newClientId(): string {
 
 /** Cuộc trò chuyện đang mở: tiêu đề, dải tin (tải thêm khi cuộn lên), "đang nhập", ô soạn tin. */
 export function ThreadView({ conversation, onBack }: { conversation: ChatConversationView; onBack: () => void }) {
-  const { me, open, upsert, remove, openDirect, createTask, renderUnread } = useChat();
+  const { me, open, upsert, remove, openDirect, createTask, renderUnread, setConversationPrefs, setActiveId, conversations = [] } = useChat();
   const { people, byId } = usePeople();
   const presence = usePresence();
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
@@ -155,12 +161,15 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const [forwarding, setForwarding] = useState<ChatMessageView | null>(null);
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
-  const [showInfo, setShowInfo] = useState(false);
+  const [boardDialog, setBoardDialog] = useState<'notes' | 'polls' | null>(null);
   const [infoOpen, setInfoOpen] = useState(readInfoOpen);
   /** Tăng khi có tin mới/sửa/thu hồi để panel thông tin tải lại ảnh, tệp, liên kết. */
   const [sharedVersion, setSharedVersion] = useState(0);
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const narrow = useNarrow(area, INFO_SIDE_MIN_PX);
+  const isGroupConversation = conversation.kind === 'group';
+  /** Ghi chú ghim và bình chọn đang mở của nhóm (thanh đầu hội thoại, mục "Bảng tin nhóm"); tải lại khi có tín hiệu/tin mới. */
+  const board = useGroupBoard(conversation.id, isGroupConversation, sharedVersion);
   const [unseenBelow, setUnseenBelow] = useState(false);
   /** Tin chưa đọc lúc mở cuộc (hoặc mở lại khung chat), để Trợ lý tóm tắt; không đổi theo tin mới, bớt tin bị thu hồi, rời cuộc thì bỏ. */
   const [unread, setUnread] = useState<readonly ChatMessageView[]>([]);
@@ -647,6 +656,15 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     return deliveryStatus(message, members, myId);
   };
 
+  // Chat 1-1: các nhóm mình và người kia cùng ở ("Nhóm chung").
+  const commonGroups = useMemo(
+    () =>
+      conversation.kind === 'direct' && conversation.peerUserId
+        ? conversations.filter((item) => item.kind === 'group' && item.memberIds.some((memberId) => memberId.toLowerCase() === conversation.peerUserId?.toLowerCase()))
+        : [],
+    [conversation.kind, conversation.peerUserId, conversations],
+  );
+
   const reminderAdapter = useMemo(() => coreReminderAdapter(conversation.id, conversation.kind), [conversation.id, conversation.kind]);
 
   const peer = conversation.peerUserId;
@@ -684,13 +702,22 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           <button type="button" className={`${styles.iconButton} ${styles.backButton}`} aria-label="Quay lại danh sách" onClick={onBack}>
             <ArrowLeft aria-hidden="true" />
           </button>
-          <ConversationAvatar conversation={conversation} size={36} presence={peerOnline ? 'online' : 'offline'} />
-          <div className={styles.threadTitle}>
-            <strong title={titleTooltip}>{title}</strong>
-            <span title={subtitle} className={conversation.kind === 'direct' && peerOnline ? styles.threadStatusOnline : undefined}>
-              {subtitle}
+          <button
+            type="button"
+            className={styles.threadIdentity}
+            aria-label={`Xem thông tin hội thoại ${title}`}
+            aria-expanded={infoOpen}
+            title={infoOpen ? 'Ẩn thông tin hội thoại' : 'Xem thông tin hội thoại'}
+            onClick={toggleInfo}
+          >
+            <ConversationAvatar conversation={conversation} size={36} presence={peerOnline ? 'online' : 'offline'} />
+            <span className={styles.threadTitle}>
+              <strong title={titleTooltip}>{title}</strong>
+              <span title={subtitle} className={conversation.kind === 'direct' && peerOnline ? styles.threadStatusOnline : undefined}>
+                {subtitle}
+              </span>
             </span>
-          </div>
+          </button>
           <CallButtons conversation={conversation} title={title} />
           <ChatReminders
             adapter={reminderAdapter}
@@ -732,6 +759,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
         </header>
 
         {searching ? <ThreadSearch search={searchMessages} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
+        {isGroupConversation ? (
+          <BoardBar notes={board.notes} polls={board.polls} onOpenNotes={() => setBoardDialog('notes')} onOpenPolls={() => setBoardDialog('polls')} />
+        ) : null}
         <PinnedBar
           pins={pins.map((pin) => ({
             id: pin.message.id,
@@ -742,10 +772,14 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           }))}
           nameOf={nameOf}
           onJump={(messageId) => void jumpTo(messageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'))}
-          onUnpin={(messageId) => {
-            const target = pins.find((pin) => pin.message.id === messageId)?.message;
-            if (target) void pinMessage(target, false);
-          }}
+          onUnpin={
+            mayPinInGroup(conversation)
+              ? (messageId) => {
+                  const target = pins.find((pin) => pin.message.id === messageId)?.message;
+                  if (target) void pinMessage(target, false);
+                }
+              : undefined
+          }
         />
         {renderUnread && unreadNotes.length > 0 ? (
           // Đợt tin khác (kể cả khi bớt tin bị thu hồi) là bản tóm tắt khác: dựng lại, không mang kết quả cũ.
@@ -807,7 +841,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 onOpenDirect={(userId) => void openDirect(userId)}
                 onDownloadAttachment={downloadChatAttachment}
                 onForward={setForwarding}
-                onPin={(target, pin) => void pinMessage(target, pin)}
+                onPin={mayPinInGroup(conversation) ? (target, pin) => void pinMessage(target, pin) : undefined}
                 onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId.toLowerCase() ? 'tôi' : nameOf(target.senderId))))}
                 pinned={pins.some((pin) => pin.message.id === message.id)}
                 extraMenuItems={(target) =>
@@ -852,33 +886,39 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           ) : null}
         </div>
 
-        <Composer
-          ref={composer}
-          conversationId={id}
-          me={myId}
-          people={mentionable}
-          nameOf={nameOf}
-          allowMentionAll={conversation.kind === 'company' || (conversation.kind === 'group' && conversation.memberCount >= 2)}
-          replyTo={replyTo}
-          editing={editing}
-          onCancelContext={() => {
-            setReplyTo(null);
-            setEditing(null);
-          }}
-          onSubmit={(request) => send(request)}
-          onSaveEdit={saveEdit}
-          onTyping={onTyping}
-          onSendLocation={sendLocation}
-          onSendSticker={(stickerId, reply) => send({ body: '', mentions: [], attachments: [], replyTo: reply, sticker: stickerId })}
-          allowLiveLocation={conversation.kind !== 'company'}
-          draftKind="chat"
-          onRestoreContext={(context) => {
-            if (context.editing) {
+        {mayPostInGroup(conversation) ? (
+          <Composer
+            ref={composer}
+            conversationId={id}
+            me={myId}
+            people={mentionable}
+            nameOf={nameOf}
+            allowMentionAll={conversation.kind === 'company' || (conversation.kind === 'group' && conversation.memberCount >= 2)}
+            replyTo={replyTo}
+            editing={editing}
+            onCancelContext={() => {
               setReplyTo(null);
-              setEditing(context.editing);
-            } else setReplyTo(context.replyTo);
-          }}
-        />
+              setEditing(null);
+            }}
+            onSubmit={(request) => send(request)}
+            onSaveEdit={saveEdit}
+            onTyping={onTyping}
+            onSendLocation={sendLocation}
+            onSendSticker={(stickerId, reply) => send({ body: '', mentions: [], attachments: [], replyTo: reply, sticker: stickerId })}
+            allowLiveLocation={conversation.kind !== 'company'}
+            draftKind="chat"
+            onRestoreContext={(context) => {
+              if (context.editing) {
+                setReplyTo(null);
+                setEditing(context.editing);
+              } else setReplyTo(context.replyTo);
+            }}
+          />
+        ) : (
+          <div className={groupStyles.postLocked} role="status">
+            <Lock aria-hidden="true" /> Chỉ trưởng nhóm và phó nhóm được gửi tin.
+          </div>
+        )}
       </section>
 
       {infoOpen ? (
@@ -888,14 +928,36 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
             conversation={conversation}
             title={title}
             nameOf={nameOf}
+            me={myId}
+            people={people}
             version={sharedVersion}
             onClose={closeInfo}
-            onOpenGroupInfo={() => setShowInfo(true)}
             onChanged={upsert}
             onCleared={onCleared}
             onLeft={() => remove(id)}
             onSetGroupAvatar={isGroup || conversation.canManage === true ? setGroupAvatar : undefined}
             onOpenReminders={() => setRemindersOpen(true)}
+            onPrefs={(patch) => void setConversationPrefs?.(id, patch)}
+            onSearch={() => {
+              setSearching(true);
+              if (narrow) closeInfo();
+            }}
+            onOpenDirect={(userId) => void openDirect(userId)}
+            onOpenConversation={(next) => {
+              upsert(next);
+              setActiveId?.(next.id);
+            }}
+            pins={pins}
+            onJumpToMessage={(messageId) => {
+              if (narrow) closeInfo();
+              void jumpTo(messageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
+            }}
+            onUnpin={(messageId) => {
+              const target = pins.find((pin) => pin.message.id === messageId)?.message;
+              if (target) void pinMessage(target, false);
+            }}
+            board={board}
+            commonGroups={commonGroups}
           />
         </>
       ) : null}
@@ -912,21 +974,28 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
         />
       ) : null}
 
-      {showInfo ? (
-        <GroupInfoDialog
-          conversation={conversation}
+      {boardDialog === 'notes' ? (
+        <NotesDialog
+          conversationId={id}
+          notes={board.notes}
+          canWrite={mayPinInGroup(conversation)}
+          isAdmin={conversation.myRole === 'owner' || conversation.myRole === 'deputy'}
           me={myId}
-          people={people}
           nameOf={nameOf}
-          onClose={() => setShowInfo(false)}
-          onChanged={(next) => {
-            upsert(next);
-            void loadLatest();
-          }}
-          onLeft={() => {
-            setShowInfo(false);
-            remove(id);
-          }}
+          onChange={board.setNotes}
+          onClose={() => setBoardDialog(null)}
+        />
+      ) : null}
+      {boardDialog === 'polls' ? (
+        <PollsDialog
+          conversationId={id}
+          polls={board.polls}
+          canCreate={mayPinInGroup(conversation)}
+          isAdmin={conversation.myRole === 'owner' || conversation.myRole === 'deputy'}
+          me={myId}
+          nameOf={nameOf}
+          onChange={board.setPolls}
+          onClose={() => setBoardDialog(null)}
         />
       ) : null}
     </div>
