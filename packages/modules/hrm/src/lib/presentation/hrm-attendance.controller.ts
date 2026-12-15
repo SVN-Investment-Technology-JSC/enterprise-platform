@@ -371,6 +371,12 @@ export class HrmAttendanceController {
       );
     const params = [tenantId, employeeScopeParam({ employeeId: visibleEmployeeId, employeeIds: branchEmployeeIds }), from, to];
     const where = `a.tenant_id=$1 AND ($2::uuid[] IS NULL OR a.employee_id = ANY($2::uuid[])) AND a.work_date BETWEEN $3::date AND $4::date`;
+    // Tenant chưa chạy migration 0112 thì chưa có bảng điều chỉnh: thay bằng tập rỗng để danh sách lượt chấm vẫn đọc được.
+    const adjustmentsReady =
+      (await pool.query(`SELECT to_regclass('hrm_schema.attendance_adjustments') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+    const adjustments = adjustmentsReady
+      ? 'hrm_schema.attendance_adjustments'
+      : '(SELECT NULL::uuid AS id, NULL::uuid AS tenant_id, NULL::text AS reason, NULL::uuid AS adjusted_by, NULL::timestamptz AS adjusted_at WHERE false)';
     const [events, count] = await Promise.all([
       pool.query(
         `SELECT a.id,a.employee_id,e.employee_code,e.full_name,to_char(a.work_date,'YYYY-MM-DD') AS work_date,a.occurred_at,a.event_kind,a.source,a.evidence,a.voided_by_correction_id,
@@ -382,10 +388,10 @@ export class HrmAttendanceController {
         FROM hrm_schema.attendance_events a LEFT JOIN hrm_schema.employee_directory e ON e.tenant_id=a.tenant_id AND e.employee_id=a.employee_id
         -- Lịch sử điều chỉnh: lượt bị huỷ trỏ tới điều chỉnh của HR (attendance_adjustments) hoặc đơn giải trình công đã duyệt;
         -- lượt do HR thêm trỏ về bản ghi điều chỉnh (evidence.correctionId). Điều chỉnh của HR không phải đơn giải trình.
-        LEFT JOIN hrm_schema.attendance_adjustments vd ON vd.tenant_id=a.tenant_id AND vd.id=a.voided_by_correction_id
+        LEFT JOIN ${adjustments} vd ON vd.tenant_id=a.tenant_id AND vd.id=a.voided_by_correction_id
         LEFT JOIN hrm_schema.attendance_corrections vc ON vd.id IS NULL AND vc.tenant_id=a.tenant_id AND vc.id=a.voided_by_correction_id
         LEFT JOIN core_schema.users vu ON vu.id=COALESCE(vd.adjusted_by, vc.approved_by)
-        LEFT JOIN hrm_schema.attendance_adjustments ad ON ad.tenant_id=a.tenant_id AND a.evidence->>'adjustedByHr'='true' AND ad.id::text=a.evidence->>'correctionId'
+        LEFT JOIN ${adjustments} ad ON ad.tenant_id=a.tenant_id AND a.evidence->>'adjustedByHr'='true' AND ad.id::text=a.evidence->>'correctionId'
         LEFT JOIN core_schema.users au ON au.id=ad.adjusted_by
         WHERE ${where} ORDER BY a.occurred_at DESC,a.id DESC LIMIT $5 OFFSET $6`,
         [...params, size, (page - 1) * size, HR_ATTENDANCE_ADJUST_REASON_NAME],
