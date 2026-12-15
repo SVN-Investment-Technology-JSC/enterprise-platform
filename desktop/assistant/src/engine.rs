@@ -1329,7 +1329,16 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 // Người dùng đang đọc đúng đoạn chat này trong khung (khung hiện + được chọn): không báo trùng.
                 let reading = chat_target.is_some()
                     && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
-                if !reading && policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
+                // Chẩn đoán "có tin chat mà không thấy toast": ghi lý do (không ghi nội dung) cho tin chat nội bộ / chat công việc bị bỏ toast.
+                let block = if reading { Some("người dùng đang đọc đúng đoạn chat này trong khung") } else { policy::alert_block_reason(&notice, is_new, &state.settings, now) };
+                if let (Some(reason), Category::Chat | Category::WorkChat) = (block, notice.category) {
+                    log::info(&format!("không toast tin {}: {reason}", notice.category.as_str()));
+                }
+                let planned = if block.is_none() { Some(state.planner.offer(clock::now_millis())) } else { None };
+                if planned == Some(Plan::Hold) && matches!(notice.category, Category::Chat | Category::WorkChat) {
+                    log::info("tin chat được gộp vào thông báo tóm tắt (quá 3 toast trong 10 giây)");
+                }
+                if planned == Some(Plan::Show) {
                     let target = match route::route(&notice.link) {
                         NoticeRoute::Chat(target) => ToastTarget::Chat(target),
                         NoticeRoute::Page(page) => ToastTarget::Case(page),

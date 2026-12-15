@@ -793,7 +793,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
           topic: direct.id.replace(/-/g, ''),
           payload: {
             type: 'chat.message',
-            tag: `ep-chat:${sent.message.id}`,
+            tag: `ep-chat-c:${direct.id}`,
             title: 'Nguyễn Văn An',
             body: 'Bình ơi',
             conversationId: direct.id,
@@ -885,7 +885,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
         expect(item.topic).toBe(group.id.replace(/-/g, ''));
         expect(item.payload).toEqual({
           type: 'chat.recalled',
-          tag: `ep-chat:${sent.message.id}`,
+          tag: `ep-chat-c:${group.id}`,
           title: 'Tin nhắn đã được thu hồi',
           body: '',
           conversationId: group.id,
@@ -893,6 +893,77 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
           icon: '/brand-icon-192.png',
         });
       }
+    });
+
+    describe('người nhận thông báo của tin (mọi thành viên trừ người gửi, tôn trọng tắt thông báo)', () => {
+      const recipientsOfLast = async () => ((await lastMessageEvent()).recipientUserIds as string[]).sort();
+
+      it('nhóm: MỌI thành viên đang ở trong nhóm (không cần được @nhắc), trừ người gửi và người đã rời', async () => {
+        const group = await chat.createGroup(an, { title: 'Mọi thành viên', memberIds: [ids.binh, ids.chi, ids.dung] });
+        await chat.removeMember(an, group.id, ids.dung);
+        await clearOutbox();
+        await chat.send(binh, group.id, { body: 'Tin thường, không nhắc ai' });
+        // An (chủ nhóm) và Chi nhận; Bình là người gửi, Dũng đã rời.
+        expect(await recipientsOfLast()).toEqual([ids.an, ids.chi].sort());
+        expect((await lastMessageEvent()).mentionedUserIds).toEqual([]);
+      });
+
+      it('nhóm: tắt thông báo vô thời hạn thì không nhận, hết hạn thì nhận lại, @tên và @all vẫn vượt qua việc tắt', async () => {
+        const group = await chat.createGroup(an, { title: 'Tắt thông báo', memberIds: [ids.binh, ids.chi, ids.dung] });
+        await chat.updateConversation(chi, group.id, { muted: true });
+        await chat.updateConversation(dung, group.id, { muted: true });
+        await clearOutbox();
+        await chat.send(an, group.id, { body: 'Chỉ người bật thông báo nhận' });
+        expect(await recipientsOfLast()).toEqual([ids.binh]);
+
+        await clearOutbox();
+        await chat.send(an, group.id, { body: '@Lê Chi xem giúp', mentions: [ids.chi] });
+        expect(await recipientsOfLast()).toEqual([ids.binh, ids.chi].sort());
+
+        await clearOutbox();
+        await chat.send(an, group.id, { body: '@all họp lúc 9h', mentions: [CHAT_MENTION_ALL_ID] });
+        expect(await recipientsOfLast()).toEqual([ids.binh, ids.chi, ids.dung].sort());
+
+        // Hạn tắt đã qua thì tự bật lại (không cần tác vụ nền).
+        await pool.query(`UPDATE chat_schema.members SET muted = true, muted_until = now() - interval '1 minute' WHERE conversation_id = $1 AND user_id = $2`, [group.id, ids.dung]);
+        await clearOutbox();
+        await chat.send(an, group.id, { body: 'Dũng đã hết hạn tắt' });
+        expect(await recipientsOfLast()).toEqual([ids.binh, ids.dung].sort());
+      });
+
+      it('nhóm mà mọi người khác đều tắt thông báo: không ghi sự kiện đẩy nào', async () => {
+        const group = await chat.createGroup(an, { title: 'Cả nhóm tắt', memberIds: [ids.binh] });
+        await chat.updateConversation(binh, group.id, { muted: true });
+        await clearOutbox();
+        await chat.send(an, group.id, { body: 'Không ai nhận đẩy' });
+        expect(await outbox('core.chat.message')).toEqual([]);
+      });
+
+      it('cuộc chung toàn công ty: mọi người dùng đang hoạt động (kể cả người chưa từng mở), trừ người gửi, tài khoản đã nghỉ và người tắt thông báo', async () => {
+        const company = await chat.company(an);
+        await chat.updateConversation(chi, company.id, { muted: true });
+        await clearOutbox();
+        await chat.send(an, company.id, { body: 'Thông báo toàn công ty' });
+        // Các test khác có thể đã thêm người dùng hoạt động: chỉ kiểm người có tên trong test này.
+        const recipients = await recipientsOfLast();
+        expect(recipients).toEqual(expect.arrayContaining([ids.binh, ids.dung]));
+        expect(recipients).not.toEqual(expect.arrayContaining([ids.an]));
+        expect(recipients).not.toContain(ids.chi);
+        expect(recipients).not.toContain(ids.off);
+        expect((await lastMessageEvent()).conversationKind).toBe('company');
+      });
+
+      it('thu hồi tin ở cuộc chung toàn công ty vẫn tính được người đã nhận đẩy (không lỗi SQL)', async () => {
+        const company = await chat.company(an);
+        await chat.updateConversation(chi, company.id, { muted: false });
+        await clearOutbox();
+        const sent = await chat.send(an, company.id, { body: 'Tin sẽ thu hồi' });
+        await chat.recall(an, sent.message.id);
+        const [recalled] = await outbox('core.chat.message.recalled');
+        expect(recalled.recipientUserIds).toEqual(expect.arrayContaining([ids.binh, ids.chi, ids.dung]));
+        expect(recalled.recipientUserIds).not.toContain(ids.an);
+        expect(recalled.recipientUserIds).not.toContain(ids.off);
+      });
     });
 
     it('khoá VAPID của công ty sinh một lần và giữ nguyên, kể cả khi api và worker cùng sinh', async () => {

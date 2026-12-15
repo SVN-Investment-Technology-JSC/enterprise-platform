@@ -142,6 +142,31 @@ describe('dựng thông báo cho trợ lý', () => {
     expect(await draftsFromWorkChat(event('workspace.chat.message.created', { ...payload, recipientUserIds: [ACTOR] }), async () => 'x')).toEqual([]);
   });
 
+  it('nhóm: MỌI người nhận (người gửi đã bị loại sẵn) có toast, không cần được @nhắc; mỗi người một thông báo cùng id', () => {
+    const drafts = draftsFromChat(event('core.chat.message', { ...chatPayload, mentionedUserIds: [], recipientUserIds: [U1, U2, ACTOR] }));
+    expect(drafts.map((d) => d.userId).sort()).toEqual([U1, U2].sort());
+    for (const draft of drafts) {
+      expect(draft.notice).toMatchObject({ id: 'c:msg-1', category: 'chat', title: 'Nguyễn Văn A · Nhóm kế toán' });
+      expect(draft.notice.title).not.toContain('nhắc đến bạn');
+    }
+  });
+
+  it('chat công việc: nhắc tên chỉ báo đúng người được nhắc, cùng id với tin thường để không báo hai lần', async () => {
+    const base = { messageId: 'wm-2', threadId: 'thread-2', entityId: 'item-9', entityType: 'work_item', entityLabel: 'CV-9', actorUserId: ACTOR, excerpt: 'Anh xem giúp' };
+    const normal = await draftsFromWorkChat(event('workspace.chat.message.created', { ...base, recipientUserIds: [U1] }), async () => 'Trần B');
+    const mention = await draftsFromWorkChat(event('workspace.mention.created', { ...base, mentionedUserIds: [U2, ACTOR] }), async () => 'Trần B');
+    expect(normal.map((d) => d.userId)).toEqual([U1]);
+    expect(mention.map((d) => d.userId)).toEqual([U2]);
+    expect(mention[0].notice.title).toContain('nhắc đến bạn');
+    expect(mention[0].notice.id).toBe(normal[0].notice.id);
+  });
+
+  it('thông báo chuông sinh từ tin chat Workspace (trao đổi chung của dự án) không toast lần hai: bản `work_chat` đã báo', () => {
+    expect(draftsFromBell(bell({}, { module: 'workspace', sourceType: 'workspace_chat_message', title: 'Trao đổi chung của dự án X' }))).toEqual([]);
+    // Thông báo chuông khác của Workspace vẫn tới trợ lý như thường.
+    expect(draftsFromBell(bell({}, { module: 'workspace', sourceType: 'workspace_work_item', title: 'Bạn được giao việc' }))).toHaveLength(1);
+  });
+
   it('safeLink và stableUuid', () => {
     expect(safeLink('/dashboard#chat/x')).toBe('/dashboard#chat/x');
     for (const bad of ['//x', '/\\x', 'https://x', 'javascript:1', '', '/a\nb', undefined, 5]) expect(safeLink(bad)).toBeUndefined();
@@ -192,6 +217,15 @@ describe('RealtimeAssistantDelivery', () => {
     await open.delivery.handle(event('core.chat.message', chatPayload));
     expect(open.emitted[0].notice).toMatchObject({ alert: false, category: 'chat' });
     expect(open.stored.size).toBe(1);
+  });
+
+  it('nhóm có nhiều người nhận: mọi người có máy đều được giao, người mở web chỉ ghi danh sách (alert=false), người khác báo ngay', async () => {
+    const { delivery, emitted } = build({ devices: [U1, U2], online: [U2] });
+    await delivery.handle(event('core.chat.message', { ...chatPayload, mentionedUserIds: [] }));
+    expect(emitted.map((e) => [e.userId, e.notice.alert, e.notice.category])).toEqual([
+      [U1, true, 'chat'],
+      [U2, false, 'chat'],
+    ]);
   });
 
   it('sự kiện giao lại không báo lần hai (hộp khử trùng theo người và mã)', async () => {

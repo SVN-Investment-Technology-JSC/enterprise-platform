@@ -88,6 +88,9 @@ export function assistantDeviceRoom(tenantId: string, deviceId: string): string 
 /** Loại sự kiện (hàng đợi của realtime phải đăng ký) mà trợ lý cần ngoài `notification.delivery.v1`. */
 export const ASSISTANT_SOURCE_EVENTS = [CORE_CHAT_MESSAGE_EVENT, WORKSPACE_CHAT_MESSAGE_CREATED, WORKSPACE_MENTION_CREATED] as const;
 
+/** `sourceType` của thông báo chuông sinh từ tin chat Workspace (`workspace.chat.message.created`, `workspace.mention.created`). */
+const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
+
 const TITLE_MAX = 300;
 const BODY_MAX = 600;
 const LINK_MAX = 500;
@@ -120,6 +123,8 @@ export function draftsFromBell(event: IntegrationEventEnvelope): DraftFor[] {
   const data = envelope.data as { notification?: Partial<NotificationRecord> } & Partial<NotificationRecord> | null;
   const record = (data && typeof data.notification === 'object' && data.notification ? data.notification : data) as Partial<NotificationRecord> | null;
   if (!record) return [];
+  // Tin và nhắc tên ở trao đổi CHUNG của dự án vừa có thông báo chuông vừa có tin `work_chat` (cùng một tin): chỉ giữ bản chat để không bắn hai toast.
+  if (record.sourceType === WORKSPACE_CHAT_BELL_SOURCE) return [];
   const notice = bellNotice(record, typeof envelope.occurredAt === 'string' ? envelope.occurredAt : event.occurredAt);
   return notice ? [{ userId: envelope.userId.toLowerCase(), notice }] : [];
 }

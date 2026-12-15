@@ -330,7 +330,7 @@ export async function pushRecipientsAt(
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
           WHERE ${ACTIVE_USER} AND u.id <> $2 AND u.created_at <= $4::timestamptz
-            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]))`
+            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.user_id <> $2
