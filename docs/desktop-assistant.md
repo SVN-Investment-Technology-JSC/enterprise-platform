@@ -938,6 +938,7 @@ bản ghi theo `?`/`#` như khi bấm chuông trên web.
 | `core.calendar-event.*` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
 | `core.calendar-fleet.dispatched`, `core.calendar-fleet.trip-notified` (được điều, đổi, thôi phụ trách, huỷ chuyến) | `/calendar?dispatch=<id>&at=<giờ bắt đầu>` | Trang Lịch nhúng, tab Điều xe tới tuần/tháng đó, mở hộp thoại của chuyến | `CalendarScreen` (điều xe) |
 | `core.calendar-fleet.request-notified` (đăng ký xe mới → người duyệt; duyệt, từ chối, trả lại → người đăng ký) | `/calendar?fleetRequest=<id>` | Trang Lịch nhúng, mở đăng ký xe (người duyệt vào hộp duyệt) | `CalendarScreen` (đăng ký xe) |
+| `core.mail.received` (thư mới trong hộp thư của người dùng; worker quét hộp thư người dùng Mail gần đây mà không đang mở Mail) | `/mail?account=<hộp thư>&uid=<thư>` | Trang Mail nhúng (`/mail` là ứng dụng lõi như Lịch, thêm vào `is_embeddable_path`, loại `mail` "Thư"), mở đúng hộp thư | `MailScreen` |
 | (liên kết tới Báo cáo tuỳ biến) | `/reports?r=<id>` | Trang Báo cáo nhúng, tự mở báo cáo | `ReportScreen` |
 | `hrm.payslip.feedback.sent` (nhân viên trao đổi về phiếu lương → người giữ quyền trả lời, người phát hành phiếu) | `/modules/hrm/payroll?view=payslip-feedback&selected=<id>` | Trang Nhân sự nhúng, tự mở phiếu và phần trao đổi | `PayrollScreen` |
 | `hrm.payslip.feedback.replied` (HR trả lời → nhân viên chủ phiếu) | `/modules/hrm/profile?view=payslips&selected=<id>` (từ `/hrm/payslips/<id>`) | Trang Phiếu lương nhúng, tự mở phiếu | `PayslipsScreen` |
@@ -1078,3 +1079,8 @@ Thanh điều hướng bên trái là menu phân hệ, phần bên phải là v�
 - Tối đa 3 khung. Chat nội bộ / chat công việc / Trợ lý AI dùng
   chung một trang chat nên chỉ một khung chat. Bố cục lưu ở cài đặt (`split: {panes, weights}`), mở lại trợ lý hiện như cũ.
 
+
+
+## Mail (ghi chú đợt 2026-12-15)
+
+Chỉ nối thông báo thư mới và cho phép mở `/mail` nhúng (`route.rs`, `desktop-embed.ts`). **Chưa có khu "Thư" riêng** trong khung trợ lý (Tab, WebView, huy hiệu chưa đọc, nút Thư mới ở khay): làm theo mẫu commit `95d962a6` (khu Báo cáo) khi cần, kèm `nav::MAX_KEYS` và kiểm `cargo check --target x86_64-pc-windows-msvc`.

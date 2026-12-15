@@ -115,10 +115,10 @@ fn valid_segment(segment: &str) -> bool {
         && segment.chars().all(|c| c.is_ascii_alphanumeric() || "._~-".contains(c))
 }
 
-/// Đường dẫn (không truy vấn) của trang vẽ được ở chế độ nhúng: `/modules/<phân hệ>[/...]`, `/calendar`, `/reports`, `/applications`.
+/// Đường dẫn (không truy vấn) của trang vẽ được ở chế độ nhúng: `/modules/<phân hệ>[/...]`, `/calendar`, `/reports`, `/mail`, `/applications`.
 pub fn is_embeddable_path(path: &str) -> bool {
     let path = path.trim_end_matches('/');
-    if path == "/calendar" || path == "/reports" || path == "/applications" {
+    if path == "/calendar" || path == "/reports" || path == "/mail" || path == "/applications" {
         return true;
     }
     let Some(rest) = path.strip_prefix("/modules/") else { return false };
@@ -298,6 +298,7 @@ pub fn kind_of(link: &str) -> (&'static str, &'static str) {
         (Some("shared"), _) => ("shared", "Tài liệu"),
         (_, "/calendar") => ("calendar", "Lịch"),
         (_, "/reports") => ("report", "Báo cáo"),
+        (_, "/mail") => ("mail", "Thư"),
         _ if path.starts_with("/procedures/") => ("procedure", "Quy trình"),
         _ => ("other", "Khác"),
     }
@@ -315,6 +316,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("correspondence", "Công văn"),
     ("calendar", "Lịch"),
     ("report", "Báo cáo"),
+    ("mail", "Thư"),
     ("shared", "Tài liệu"),
     ("social", "Mạng nội bộ"),
     ("chat", "Chat"),
@@ -454,6 +456,7 @@ mod tests {
         assert_eq!(kind_of("/modules/hrm/approvals?request=1").1, "Nhân sự");
         assert_eq!(kind_of("/modules/procedure#workspace/1").0, "procedure");
         assert_eq!(kind_of("/calendar?event=1").0, "calendar");
+        assert_eq!(kind_of("/mail?account=1&uid=2"), ("mail", "Thư"));
         assert_eq!(kind_of("/dashboard#chat/1").0, "chat");
         assert_eq!(kind_of("/applications").0, "other");
         assert!(KINDS.iter().any(|(key, _)| *key == kind_of("/modules/crm#orders/1").0));
@@ -510,6 +513,8 @@ mod tests {
             ("/reports".to_owned(), "/reports?desktop=1".to_owned()),
             (format!("/reports?r={ID}"), format!("/reports?r={ID}&desktop=1")),
             ("/reports?edit=new".to_owned(), "/reports?edit=new&desktop=1".to_owned()),
+            // Mail (ứng dụng lõi): thông báo thư mới `core.mail.received` mở đúng thư trong hộp thư đó.
+            (format!("/mail?account={ID}&uid=42"), format!("/mail?account={ID}&uid=42&desktop=1")),
             // Liên kết trong chuông của các phân hệ (báo giá, hợp đồng, đơn hàng, công văn, quyết định/phụ lục nhân sự, điều động...).
             (format!("/modules/crm#quotes/{ID}"), format!("/modules/crm?desktop=1#quotes/{ID}")),
             (format!("/modules/crm#contracts/{ID}"), format!("/modules/crm?desktop=1#contracts/{ID}")),
