@@ -40,25 +40,4 @@ export interface ManagedDefinitionRequest {
   readonly definition: unknown;
 }
 
-/** Tiến trình một hồ sơ (`GET /v1/internal/instances/:id/step-overview`), chỉ phần Bán hàng dùng. */
-export interface ProcedureStepOverview {
-  readonly instanceCode: string;
-  readonly definitionId?: string;
-  readonly definitionName?: string;
-  readonly status: string;
-  readonly currentStepId?: string;
-  readonly steps: readonly {
-    readonly id: string;
-    readonly name: string;
-    readonly order: number;
-    readonly status: string;
-    readonly roleStage: string | null;
-    readonly assigneeLabel: string;
-  }[];
-  readonly gateways?: readonly {
-    readonly id: string;
-    readonly afterStepId: string;
-    readonly chosenBranchId?: string;
-    readonly branches: readonly { readonly id: string; readonly label: string; readonly isDefault: boolean; readonly stepIds: readonly string[] }[];
-  }[];
-}
+export type { ProcedureStepOverview } from '../domain/approval-flow-progress.js';
