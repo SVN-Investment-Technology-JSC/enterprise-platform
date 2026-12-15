@@ -8,6 +8,7 @@ import { createPayPolicyFromTemplate } from '../infrastructure/hrm-pay-policies'
 import { HRM_PAY_POLICY_TEMPLATE_SUGGESTION } from '@enterprise-platform/contracts-hrm';
 import { hrmTransaction } from '../infrastructure/hrm-transaction';
 import { HrmPayrollController } from './hrm-payroll.controller';
+import { payslipLines } from '../domain/payroll-run-workflow';
 
 jest.mock('../infrastructure/hrm-context.service.js', () => ({ HrmContextService: class {} }));
 
@@ -153,6 +154,22 @@ integration('Mẫu lương chuẩn 1Office: tạo nhanh rồi tính lương (Pos
     // Tăng ca thứ Bảy (ngày nghỉ tuần) 240 phút × 200%.
     expect(paid[code['OT_PAY']]).toBeCloseTo((20_000_000 * 240 * 2) / standardMinutes, 1);
     expect(totals.penalties.find((p: { payItemName: string }) => p.payItemName === 'Phạt đi muộn').events).toHaveLength(3);
+    // Chi tiết từng lần phạt: HR xem ở khoản của bảng lương, phiếu lương lấy từ snapshot đã lưu (cùng cách phát hành phiếu).
+    const late = (await payroll().listItems(req, runId)).data.find((i) => i.employeeId === emp && i.itemCode === code['LATE_PENALTY'])!;
+    expect((late.calculationSnapshot as { penaltyEvents?: unknown[] }).penaltyEvents).toEqual([
+      expect.objectContaining({ minutes: 5, occurrence: 1, amount: 10_000 }),
+      expect.objectContaining({ minutes: 8, occurrence: 2, amount: 20_000 }),
+      expect.objectContaining({ minutes: 15, occurrence: 1, amount: 20_000 }),
+    ]);
+    const items = (
+      await pool.query(`SELECT item_code,item_type,description,amount,calculation_snapshot FROM hrm_schema.payroll_items WHERE payroll_run_id=$1 AND employee_id=$2`, [
+        runId,
+        emp,
+      ])
+    ).rows;
+    const lines = payslipLines({ total: { input_snapshot: totals }, items });
+    expect(lines.find((l) => l.name === 'Phạt đi muộn')?.penaltyEvents?.map((e) => e.amount)).toEqual([10_000, 20_000, 20_000]);
+    expect(lines.filter((l) => l.penaltyEvents).map((l) => l.name)).toEqual(['Phạt đi muộn']);
     // BHXH 8% / BHYT 1,5% / BHTN 1% trên lương hồ sơ.
     expect(paid[code['BHXH']]).toBe(1_600_000);
     expect(paid[code['BHYT']]).toBe(300_000);

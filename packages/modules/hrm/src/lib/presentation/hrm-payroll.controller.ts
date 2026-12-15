@@ -1296,9 +1296,10 @@ export class HrmPayrollController {
     tenantId: string,
     runId: string,
   ) {
+    // to_jsonb: chịu được CSDL chưa có cột input_snapshot (bản cài chưa chạy 0103).
     const rows = await pool.query(
-      `SELECT employee_id, input_snapshot->'penalties' AS penalties FROM hrm_schema.payroll_employee_totals
-        WHERE tenant_id=$1 AND payroll_run_id=$2 AND jsonb_typeof(input_snapshot->'penalties')='array'`,
+      `SELECT t.employee_id, to_jsonb(t)->'input_snapshot'->'penalties' AS penalties FROM hrm_schema.payroll_employee_totals t
+        WHERE t.tenant_id=$1 AND t.payroll_run_id=$2 AND jsonb_typeof(to_jsonb(t)->'input_snapshot'->'penalties')='array'`,
       [tenantId, runId],
     );
     return new Map(rows.rows.map((r) => [String(r.employee_id), penaltyEventsByPayItem(r.penalties)]));

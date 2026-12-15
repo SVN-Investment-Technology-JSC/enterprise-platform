@@ -1874,14 +1874,18 @@ export class HrmEmployeeController {
       req,
       'hrm.employee.manage',
     );
-    // Thiếu `hrm.salary.manage`: lập được hợp đồng nhưng không đặt được mức lương.
-    const input = canSetContractSalary(principal.permissions)
+    // Thiếu `hrm.salary.manage`, hoặc nhân viên giữ chức vụ cao hơn người lập (luật chức vụ): lập được hợp đồng nhưng không
+    // đặt được mức lương, và không thấy mức lương trong kết quả.
+    const rank = canSeeSalaryFields(principal.permissions, false) ? await loadSalaryRankFilter(pool, tenantId, principal) : null;
+    const hidden = !!rank?.hiddenEmployeeIds.has(employeeId);
+    const input = canSetContractSalary(principal.permissions) && !hidden
       ? body
       : { ...body, baseSalary: null };
     const row = await hrmTransaction(pool, (db) =>
       insertContract(db, tenantId, employeeId, principal.userId, input),
     );
-    return { data: this.mapContract(row) };
+    const contract = this.mapContract(row);
+    return { data: hidden ? redactContractSalary(contract) : contract };
   }
 
   // --------------------------------------------------------------------------

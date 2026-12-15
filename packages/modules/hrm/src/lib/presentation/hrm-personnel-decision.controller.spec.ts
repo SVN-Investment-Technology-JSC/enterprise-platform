@@ -54,7 +54,8 @@ const hidden = Object.fromEntries(Object.keys(salary).map((key) => [key, null]))
 const currentSalary = { baseSalary: 15_000_000 };
 
 function controllerFor(permissions: readonly string[]) {
-  const context = { pool: {}, tenantId: 't', principal: { userId: 'u1', permissions } };
+  // CSDL giả chưa có bảng cài đặt phiếu lương: luật chức vụ tắt (giữ nguyên hành vi theo quyền xem lương).
+  const context = { pool: { query: jest.fn(async () => ({ rows: [] })) }, tenantId: 't', principal: { userId: 'u1', permissions } };
   return new HrmPersonnelDecisionController({
     getContext: jest.fn(async () => context),
     has: (_context: unknown, permission: string) => permissions.includes(permission),

@@ -39,10 +39,13 @@ import {
 } from '../infrastructure/hrm-personnel-decisions.js';
 import {
   canSeeSalaryFields,
+  decisionHasHiddenEmployee,
   decisionTouchesMoney,
   keepDecisionSalary,
+  redactDecisionForRank,
   redactDecisionSalary,
 } from '../infrastructure/hrm-salary-visibility.js';
+import { loadSalaryRankFilter, salaryRankDenied, type SalaryRankFilter } from '../infrastructure/hrm-payslip-policy.js';
 import { requireUuid } from '../infrastructure/hrm-validation.js';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
 
@@ -53,8 +56,16 @@ const meta = (req: Request) => ({ requestId: req.headers['x-request-id'] as stri
 /** Cùng luật với hồ sơ nhân viên; lương của chính mình xem ở hồ sơ cá nhân, không ở màn quản lý này. */
 const seesSalary = ({ principal }: HrmContext) => canSeeSalaryFields(principal.permissions, false);
 
-const visible = (context: HrmContext, decision: HrmPersonnelDecision) =>
-  seesSalary(context) ? decision : redactDecisionSalary(decision);
+/**
+ * Luật chức vụ thấp không xem lương chức vụ cao (Thiết lập lương): chỉ cần khi người xem có quyền xem lương; null = không
+ * giới hạn thêm (luật tắt, được miễn, chưa có thứ tự chức vụ).
+ */
+const salaryRank = (context: HrmContext): Promise<SalaryRankFilter | null> =>
+  seesSalary(context) ? loadSalaryRankFilter(context.pool, context.tenantId, context.principal) : Promise.resolve(null);
+
+/** Không có quyền xem lương: che hết phần tiền. Có quyền: che phần tiền của người giữ chức vụ cao hơn người xem. */
+const visible = (context: HrmContext, decision: HrmPersonnelDecision, rank: SalaryRankFilter | null) =>
+  seesSalary(context) ? redactDecisionForRank(decision, rank) : redactDecisionSalary(decision);
 
 /** Quyết định thuộc phạm vi xem: nhân viên chính hoặc một người trong danh sách khen thưởng / kỷ luật. */
 const inScope = (decision: HrmPersonnelDecision, employeeIds: readonly string[]) =>
@@ -103,8 +114,9 @@ export class HrmPersonnelDecisionController {
       employeeId,
       ...(employeeIds ? { employeeIds } : {}),
     });
+    const rank = await salaryRank(context);
     return {
-      data: rows.map((row) => visible(context, row)),
+      data: rows.map((row) => visible(context, row, rank)),
       meta: meta(req),
     };
   }
@@ -117,7 +129,7 @@ export class HrmPersonnelDecisionController {
     if (employeeIds && !inScope(decision, employeeIds)) {
       throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Quyết định này không thuộc nhân viên trong phạm vi của bạn' });
     }
-    return { data: visible(context, decision), meta: meta(req) };
+    return { data: visible(context, decision, await salaryRank(context)), meta: meta(req) };
   }
 
   @Post('personnel-decisions')
@@ -140,10 +152,14 @@ export class HrmPersonnelDecisionController {
         code: 'PERMISSION_DENIED',
         message: 'Bạn không có quyền xem lương nên không nhập được phụ cấp hay tiền thưởng, tiền phạt.',
       });
+    // Luật chức vụ: không nhập lương, phụ cấp, tiền thưởng / phạt cho người giữ chức vụ cao hơn mình.
+    const rank = await salaryRank(context);
+    if (body && decisionTouchesMoney(body) && decisionHasHiddenEmployee(body, rank)) throw salaryRankDenied();
     return {
       data: visible(
         context,
         await createDecision(pool, tenantId, principal.userId, body, mode === 'RECORD'),
+        rank,
       ),
       meta: meta(req),
     };
@@ -158,9 +174,16 @@ export class HrmPersonnelDecisionController {
   ) {
     const context = await this.ctx.getContext(req, 'hrm.appointment.manage');
     const { pool, tenantId, principal } = context;
-    const changes = seesSalary(context) ? body : keepDecisionSalary(body);
+    // Không xem được lương, hoặc quyết định (hay bản sửa) có người giữ chức vụ cao hơn: phần tiền đã lưu giữ nguyên.
+    const rank = await salaryRank(context);
+    const hidesMoney =
+      !seesSalary(context) ||
+      (!!rank &&
+        (decisionHasHiddenEmployee(mapDecision(await loadDecision(pool, tenantId, id)), rank) ||
+          decisionHasHiddenEmployee({ members: body?.members }, rank)));
+    const changes = hidesMoney ? keepDecisionSalary(body) : body;
     return {
-      data: visible(context, await updateDraft(pool, tenantId, principal.userId, id, changes)),
+      data: visible(context, await updateDraft(pool, tenantId, principal.userId, id, changes), rank),
       meta: meta(req),
     };
   }
@@ -174,6 +197,7 @@ export class HrmPersonnelDecisionController {
       data: visible(
         context,
         await approveDecision(pool, tenantId, principal.userId, id, { org: this.org }),
+        await salaryRank(context),
       ),
       meta: meta(req),
     };
@@ -192,6 +216,7 @@ export class HrmPersonnelDecisionController {
       data: visible(
         context,
         await rejectDecision(pool, tenantId, principal.userId, id, body?.reason),
+        await salaryRank(context),
       ),
       meta: meta(req),
     };
@@ -214,6 +239,7 @@ export class HrmPersonnelDecisionController {
       data: visible(
         context,
         await cancelDecision(context.pool, context.tenantId, context.principal.userId, id),
+        await salaryRank(context),
       ),
       meta: meta(req),
     };
@@ -227,6 +253,7 @@ export class HrmPersonnelDecisionController {
       data: visible(
         context,
         await applyDecision(context.pool, context.tenantId, id, { org: this.org }),
+        await salaryRank(context),
       ),
       meta: meta(req),
     };
@@ -269,8 +296,12 @@ export class HrmPersonnelDecisionController {
     requireUuid(employeeId, 'Nhân viên');
     const context = await this.ctx.getContext(req, 'hrm.appointment.read');
     const current = await loadAppointmentContext(context.pool, context.tenantId, employeeId);
+    const rank = await salaryRank(context);
     return {
-      data: seesSalary(context) ? current : { ...current, salary: null, allowances: [], allowanceItems: [] },
+      data:
+        seesSalary(context) && !rank?.hiddenEmployeeIds.has(employeeId)
+          ? current
+          : { ...current, salary: null, allowances: [], allowanceItems: [] },
       meta: meta(req),
     };
   }
@@ -305,6 +336,6 @@ export class HrmPersonnelDecisionController {
       },
       { org: this.org },
     );
-    return { data: visible(context, decision), meta: meta(req) };
+    return { data: visible(context, decision, await salaryRank(context)), meta: meta(req) };
   }
 }
