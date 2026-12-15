@@ -5,7 +5,7 @@ import type {
   TenantUserPrincipal,
 } from '@enterprise-platform/contracts-identity';
 import {
-  TENANT_PERMISSION_ACTIONS,
+  TENANT_CONFIGURABLE_PERMISSION_ACTIONS,
   isTenantAdmin,
 } from '@enterprise-platform/contracts-identity';
 import type {
@@ -638,7 +638,7 @@ export class PlatformAccessController {
   @Get('v1/tenant-permission-actions')
   async permissionActions(@Req() request: Request) {
     await this.tenantManager(request);
-    return { actions: TENANT_PERMISSION_ACTIONS };
+    return { actions: TENANT_CONFIGURABLE_PERMISSION_ACTIONS };
   }
 
   @Get('v1/tenant-permissions')

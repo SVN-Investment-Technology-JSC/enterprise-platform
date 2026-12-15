@@ -736,11 +736,11 @@ export const TENANT_PERMISSION_ACTIONS = [
   {
     key: 'core.calendar.settings',
     group: 'Hệ thống · Lịch biểu',
-    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế và điều xe',
+    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế',
   },
   // Điều xe (Lịch biểu): chỉ đăng ký xe (request) và khai báo xe, tài xế (manage) là quyền chung. NGƯỜI DUYỆT đăng ký và NGƯỜI ĐIỀU CHỈNH lịch đã duyệt là cấu hình riêng của
-  // Lịch biểu (Cài đặt, Duyệt xe), không nằm ở phân quyền chung vì không phải ai quản lý cũng được duyệt. Khoá `dispatch` cũ giữ lại để vai trò đang có không mất dữ liệu:
-  // chỉ còn là dự phòng khi Lịch biểu chưa chọn người điều chỉnh (hoặc người duyệt).
+  // Lịch biểu (Cài đặt, Duyệt xe), không nằm ở phân quyền chung vì không phải ai quản lý cũng được duyệt. Khoá `dispatch` cũ đã NGƯNG (không còn tác dụng điều xe, ẩn khỏi
+  // màn Phân quyền: xem `TENANT_RETIRED_ACTION_KEYS`); vẫn giữ trong danh mục để vai trò đang có không vỡ và lịch sử hiển thị đúng nhãn.
   // Không có quyền nào được gán sẵn cho vai trò nào (không migration): quản trị cấp ở Phân quyền hoặc dùng gói chọn nhanh.
   {
     key: 'core.calendar.fleet.request',
@@ -750,7 +750,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   {
     key: 'core.calendar.fleet.dispatch',
     group: 'Hệ thống · Lịch biểu · Điều xe',
-    label: 'Điều xe (cũ): chỉ còn tác dụng khi Lịch biểu chưa chọn "Người điều chỉnh lịch điều xe"; cấu hình người điều chỉnh ở Lịch biểu, Cài đặt, Duyệt xe',
+    label: 'Điều xe (cũ, đã ngưng): không còn tác dụng; người duyệt và người điều chỉnh chọn ở Lịch biểu, Cài đặt, Duyệt xe',
   },
   {
     key: 'core.calendar.fleet.manage',
@@ -989,7 +989,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.view_team': ['core.calendar.read'],
   'core.calendar.create': ['core.calendar.read'],
   'core.calendar.room.book': ['core.calendar.read'],
-  // Điều xe: đăng ký xe và quyền khoá cũ `dispatch` chỉ gồm xem lịch; người duyệt, người điều chỉnh do Lịch biểu cấu hình (không phải quyền chung).
+  // Điều xe: đăng ký xe và khoá cũ `dispatch` (đã ngưng) chỉ gồm xem lịch; người duyệt, người điều chỉnh do Lịch biểu cấu hình (không phải quyền chung).
+  // `settings` vẫn bao hàm `dispatch` để vai trò đang có không vỡ, nhưng `dispatch` không còn cấp quyền duyệt hay điều chỉnh xe.
   'core.calendar.fleet.request': ['core.calendar.read'],
   'core.calendar.fleet.dispatch': ['core.calendar.read'],
   'core.calendar.event.manage': ['core.calendar.read'],

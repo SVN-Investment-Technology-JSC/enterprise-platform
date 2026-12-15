@@ -1,10 +1,13 @@
 import {
   TENANT_ACTION_IMPLIES,
   TENANT_ADVANCED_ACTION_KEYS,
+  TENANT_CONFIGURABLE_PERMISSION_ACTIONS,
   TENANT_MODULE_PRESETS,
   TENANT_PERMISSION_ACTIONS,
+  TENANT_RETIRED_ACTION_KEYS,
   expandTenantActions,
   impliedBySelection,
+  isTenantActionRetired,
   tenantActionHeld,
   tenantActionTier,
   tenantModulePermissions,
@@ -198,8 +201,8 @@ describe('quyền Lịch biểu', () => {
     expect(keys).toEqual(['core.calendar.fleet.dispatch', 'core.calendar.fleet.manage', 'core.calendar.fleet.request']);
     expect(keys).not.toContain('core.calendar.fleet.approve');
     const legacy = TENANT_PERMISSION_ACTIONS.find((a) => a.key === 'core.calendar.fleet.dispatch');
-    expect(legacy?.label).toMatch(/^Điều xe \(cũ\)/);
-    expect(legacy?.label).toContain('Người điều chỉnh lịch điều xe');
+    expect(legacy?.label).toMatch(/^Điều xe \(cũ, đã ngưng\)/);
+    expect(legacy?.label).toContain('không còn tác dụng');
     expect(tenantActionTier('core.calendar.fleet.dispatch')).toBe('advanced');
     expect(Object.entries(TENANT_ACTION_IMPLIES).flatMap(([k, v]) => [k, ...v])).not.toContain('core.calendar.fleet.approve');
     for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.settings']) expect(tenantActionHeld([key], 'core.calendar.read')).toBe(true);
@@ -207,6 +210,18 @@ describe('quyền Lịch biểu', () => {
     for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) expect(tenantActionHeld([key], 'core.calendar.create')).toBe(false);
     expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.fleet.request')).toBe(false);
     for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) expect(tenantActionHeld(['core.calendar.settings'], key)).toBe(true);
+  });
+
+  it('khoá cũ dispatch đã ngưng: ẩn khỏi danh mục cấu hình và gói chọn nhanh, nhưng vẫn là khoá hợp lệ (vai trò đang giữ không vỡ)', () => {
+    expect(isTenantActionRetired('core.calendar.fleet.dispatch')).toBe(true);
+    expect([...TENANT_RETIRED_ACTION_KEYS]).toEqual(['core.calendar.fleet.dispatch']);
+    expect(TENANT_CONFIGURABLE_PERMISSION_ACTIONS.some((a) => a.key === 'core.calendar.fleet.dispatch')).toBe(false);
+    expect(TENANT_CONFIGURABLE_PERMISSION_ACTIONS.length).toBe(TENANT_PERMISSION_ACTIONS.length - 1);
+    expect(TENANT_PERMISSION_ACTIONS.some((a) => a.key === 'core.calendar.fleet.dispatch')).toBe(true);
+    for (const preset of TENANT_MODULE_PRESETS) expect(preset.actionKeys.some((k) => isTenantActionRetired(k))).toBe(false);
+    // Vai trò cũ còn giữ khoá: bao hàm vẫn tính như trước, không lỗi.
+    expect(expandTenantActions(['core.calendar.fleet.dispatch'])).toContain('core.calendar.read');
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.dispatch')).toBe(true);
   });
 
   it('gói chọn nhanh Điều xe chỉ còn "nhân viên đăng ký xe"; không có gói duyệt hay điều chỉnh', () => {

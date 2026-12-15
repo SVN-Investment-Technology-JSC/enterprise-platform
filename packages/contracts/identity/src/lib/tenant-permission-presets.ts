@@ -1,6 +1,7 @@
 import {
   HRM_PERMISSION_ACTIONS,
   TENANT_ACTION_IMPLIES,
+  TENANT_PERMISSION_ACTIONS,
   type TenantAction,
 } from './tenant-authorization.js';
 
@@ -148,7 +149,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'core.calendar.event.manage',
   'core.calendar.settings',
   'core.calendar.fleet.manage',
-  // Khoá cũ: người điều chỉnh lịch điều xe nay chọn ở Lịch biểu (Cài đặt, Duyệt xe); ẩn khỏi mức cơ bản để không ai tích nhầm.
+  // Khoá cũ `core.calendar.fleet.dispatch` (đã ngưng, xem `TENANT_RETIRED_ACTION_KEYS`) vẫn tính là nâng cao để chặn leo thang như trước.
   'core.calendar.fleet.dispatch',
   // Văn thư
   'correspondence.letter.mention-confidential',
@@ -159,6 +160,21 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'correspondence.config',
   'correspondence.letter.confidential',
 ]);
+
+/**
+ * Khoá quyền đã NGƯNG: không còn tác dụng, ẩn khỏi danh mục cấu hình phân quyền và gói chọn nhanh. Vẫn nằm trong `TENANT_PERMISSION_ACTIONS`
+ * (khoá hợp lệ, có nhãn cho lịch sử) và KHÔNG bị xoá khỏi dữ liệu: vai trò đang giữ khoá này không vỡ, màn Phân quyền vẫn hiện nó ở vai trò đang giữ
+ * để quản trị bỏ chọn nếu muốn.
+ * - `core.calendar.fleet.dispatch`: người duyệt và người điều chỉnh xe nay chọn trong Lịch biểu, Cài đặt, Duyệt xe.
+ */
+export const TENANT_RETIRED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAction>(['core.calendar.fleet.dispatch']);
+
+export function isTenantActionRetired(key: string): boolean {
+  return TENANT_RETIRED_ACTION_KEYS.has(key);
+}
+
+/** Danh mục action cho màn cấu hình phân quyền: bỏ các khoá đã ngưng. */
+export const TENANT_CONFIGURABLE_PERMISSION_ACTIONS = TENANT_PERMISSION_ACTIONS.filter((a) => !TENANT_RETIRED_ACTION_KEYS.has(a.key));
 
 export function tenantActionTier(key: string): TenantActionTier {
   return TENANT_ADVANCED_ACTION_KEYS.has(key) ? 'advanced' : 'basic';
