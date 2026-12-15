@@ -14212,10 +14212,12 @@ span:has(> .moveOptionRow) {
 .autoUnitMembers {
   display: flex;
   flex-direction: column;
-  max-height: 280px;
+  width: 100%;
+  max-height: min(280px, 40vh);
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--ep-border, rgb(100 116 139 / 25%));
   border-radius: 8px;
   list-style: none;
@@ -14227,6 +14229,7 @@ span:has(> .moveOptionRow) {
   gap: 10px;
   padding: 6px 10px;
   font-size: 13px;
+  flex: none;
 
   & + & {
     border-top: 1px solid var(--ep-border, rgb(100 116 139 / 18%));
@@ -14234,6 +14237,34 @@ span:has(> .moveOptionRow) {
 
   &[data-cut='true'] {
     opacity: 0.6;
+  }
+
+  /* Người đã loại khỏi dòng phòng ban: mờ, gạch tên, còn nút Hoàn tác. */
+  &[data-excluded='true'] {
+    opacity: 0.65;
+
+    strong {
+      text-decoration: line-through;
+    }
+  }
+}
+
+.autoUnitUndo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ep-primary, #2563eb);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(37 99 235 / 10%);
   }
 }
 
@@ -14296,5 +14327,89 @@ span:has(> .moveOptionRow) {
 
   &[data-loading='true'] {
     opacity: 0.6;
+  }
+}
+
+/* Nhân viên cụ thể tự thêm vào dự án mới (cùng khối với các dòng phòng ban). */
+.autoUserSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ep-border, rgb(100 116 139 / 30%));
+}
+
+.autoUserHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.autoUserRows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.autoUserRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--ep-border, rgb(100 116 139 / 22%));
+  border-radius: 8px;
+  font-size: 13px;
+
+  .autoUnitMemberText {
+    flex: 1 1 200px;
+  }
+
+  &[data-gone='true'] {
+    opacity: 0.75;
+  }
+}
+
+.autoUserAdd {
+  width: 100%;
+  max-width: 420px;
+}
+
+/* Hẹp: dòng phòng ban xếp thành thẻ, mỗi ô một hàng. */
+@media (max-width: 640px) {
+  .autoUnitRow {
+    padding: 8px;
+    border: 1px solid var(--ep-border, rgb(100 116 139 / 25%));
+    border-radius: 8px;
+  }
+
+  .autoUnitCell,
+  .autoUnitRole {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .autoUserRow .autoUnitRole {
+    flex: 1 1 100%;
+  }
+
+  .autoUnitMember {
+    flex-wrap: wrap;
+  }
+
+  .autoUnitMemberRole {
+    align-items: flex-start;
+    max-width: none;
+    text-align: left;
+  }
+
+  .autoUserAdd {
+    max-width: none;
   }
 }

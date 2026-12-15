@@ -1,6 +1,8 @@
-import type { AutoProjectUnit, DirectoryResponse } from '@enterprise-platform/contracts-workspace';
+import type { AutoProjectUnit, AutoProjectUser, DirectoryResponse } from '@enterprise-platform/contracts-workspace';
 import {
   cleanAutoProjectUnits,
+  cleanAutoProjectUsers,
+  loadAutoProjectConfig,
   loadAutoProjectUnits,
   planAutoMembers,
   previewAutoMembers,
@@ -164,6 +166,10 @@ function fixture(options: {
   const directory = {
     list: options.directory ?? (async () => snapshot()),
     isOrgUnit: async (_t: string, unitId: string) => [KE_TOAN, GIAM_DOC, KE_TOAN_CON].includes(unitId),
+    unknownUserIds: async (_t: string, userIds: string[]) => {
+      const known = new Set(((await (options.directory ?? (async () => snapshot()))()).people).map((p) => p.userId));
+      return userIds.filter((userId) => !known.has(userId));
+    },
   } as unknown as DirectoryService;
   const roleKeys = options.roles ?? ['manager', 'member', 'viewer'];
   const roles = {
@@ -465,6 +471,29 @@ describe('ProjectService.previewAutoUnits', () => {
       ['vượt trần 300', [{ unitId: GIAM_DOC }], many],
       ['vai đã xoá ở một dòng', [{ projectRoleId: 'da-xoa' }, { unitId: GIAM_DOC }], [both]],
     ];
+    const withUsers: [string, Partial<AutoProjectUnit>[], DirectoryResponse['people'], AutoProjectUser[]][] = [
+      ['loại trừ một người', [{ includeChildren: true, excludedUserIds: ['thue1'] }], [], []],
+      ['cá nhân thắng vai phòng ban', [{ includeChildren: true, projectRoleId: 'manager' }], [], [{ userId: 'ketoan1', projectRoleId: 'viewer' }]],
+      ['cá nhân + loại trừ + trùng phòng ban', [{ projectRoleId: 'member', excludedUserIds: ['both'] }, { unitId: GIAM_DOC, projectRoleId: 'manager' }], [both], [{ userId: 'gd1', projectRoleId: 'member' }]],
+      ['vượt trần 300 có cá nhân', [{ unitId: GIAM_DOC }], many, [{ userId: 'u329', projectRoleId: 'manager' }, { userId: 'khongco', projectRoleId: 'member' }]],
+    ];
+    it.each(withUsers)('%s', async (_name, rows, extra, users) => {
+      const directory = async () => snapshot(extra);
+      const { service, calls } = fixture({ units: { ...cfg(...rows), users }, directory });
+      const preview = await service.previewAutoUnits(admin, { units: cfg(...rows).units, users });
+      await service.applyAutoUnits(actor, project);
+      const applied = calls[0]?.members ?? [];
+      const fromPreview = new Map<string, string>();
+      for (const unit of preview.units) {
+        for (const member of unit.members) {
+          if (!member.cut && !member.excluded) fromPreview.set(member.userId, member.effectiveRoleId);
+        }
+      }
+      for (const user of preview.users ?? []) if (user.usable && !user.cut) fromPreview.set(user.userId, user.projectRoleId);
+      expect(new Map(applied.map((m) => [m.userId, m.role]))).toEqual(fromPreview);
+      expect(applied).toHaveLength(preview.addedTotal);
+      expect(preview.truncatedCount).toBe(Math.max(0, preview.uniqueTotal - 300));
+    });
     it.each(scenarios)('%s', async (_name, rows, extra) => {
       const directory = async () => snapshot(extra);
       const { service, calls } = fixture({ units: cfg(...rows), directory });
@@ -479,6 +508,295 @@ describe('ProjectService.previewAutoUnits', () => {
       expect(new Map(applied.map((m) => [m.userId, m.role]))).toEqual(fromPreview);
       expect(applied).toHaveLength(preview.addedTotal);
       expect(preview.truncatedCount).toBe(Math.max(0, preview.uniqueTotal - 300));
+    });
+  });
+});
+
+
+describe('nhân viên cụ thể và loại trừ người khỏi phòng ban', () => {
+  const unitRow = (patch: Partial<AutoProjectUnit> = {}): AutoProjectUnit => ({
+    unitId: KE_TOAN,
+    projectRoleId: 'member',
+    includeChildren: true,
+    ...patch,
+  });
+  const gd = { userId: 'gd1', projectRoleId: 'manager' };
+
+  describe('đọc và kiểm cấu hình', () => {
+    const storeWith = (value: unknown) => ({ settings: { get: async () => value } }) as unknown as WorkspaceStore;
+
+    it('cấu hình cũ chưa có trường mới vẫn đọc được: không người cụ thể, không loại trừ', async () => {
+      const old = { units: [{ unitId: KE_TOAN, projectRoleId: 'member', includeChildren: true }] };
+      expect(await loadAutoProjectConfig(storeWith(old), 't1')).toEqual({
+        units: [{ unitId: KE_TOAN, projectRoleId: 'member', includeChildren: true }],
+        users: [],
+      });
+      expect(await loadAutoProjectConfig(storeWith(undefined), 't1')).toEqual({ units: [], users: [] });
+    });
+
+    it('đọc trường mới; bỏ phần tử hỏng và trùng', async () => {
+      const loaded = await loadAutoProjectConfig(
+        storeWith({
+          units: [{ ...unitRow(), excludedUserIds: ['a', 'a', '', 5, ' b '] }, { ...unitRow({ unitId: GIAM_DOC }), excludedUserIds: 'x' }],
+          users: [gd, { userId: 'gd1', projectRoleId: 'viewer' }, { userId: '', projectRoleId: 'member' }, { userId: 'x' }, null],
+        }),
+        't1',
+      );
+      expect(loaded.units[0].excludedUserIds).toEqual(['a', 'b']);
+      expect(loaded.units[1].excludedUserIds).toBeUndefined();
+      expect(loaded.users).toEqual([gd]);
+    });
+
+    it('cleanAutoProjectUsers: nhận hợp lệ, từ chối trùng, chủ nhiệm, thiếu vai, quá 300', () => {
+      expect(cleanAutoProjectUsers([gd])).toEqual([gd]);
+      expect(() => cleanAutoProjectUsers([gd, gd])).toThrow('một lần');
+      expect(() => cleanAutoProjectUsers([{ ...gd, projectRoleId: 'owner' }])).toThrow('chủ nhiệm');
+      expect(() => cleanAutoProjectUsers([{ ...gd, projectRoleId: '' }])).toThrow('vai trò');
+      expect(() => cleanAutoProjectUsers([{ userId: '', projectRoleId: 'member' }])).toThrow('không hợp lệ');
+      expect(() => cleanAutoProjectUsers('x')).toThrow('không hợp lệ');
+      const many = Array.from({ length: 301 }, (_, n) => ({ userId: `u${n}`, projectRoleId: 'member' }));
+      expect(() => cleanAutoProjectUsers(many)).toThrow('tối đa 300');
+    });
+
+    it('cleanAutoProjectUnits: excludedUserIds phải là mảng chuỗi, bỏ trống/trùng', () => {
+      expect(cleanAutoProjectUnits([{ ...unitRow(), excludedUserIds: ['a', 'a', ' '] }])).toEqual([
+        { ...unitRow(), excludedUserIds: ['a'] },
+      ]);
+      expect(cleanAutoProjectUnits([{ ...unitRow(), excludedUserIds: [] }])).toEqual([unitRow()]);
+      expect(() => cleanAutoProjectUnits([{ ...unitRow(), excludedUserIds: 'a' }])).toThrow('không hợp lệ');
+      expect(() => cleanAutoProjectUnits([{ ...unitRow(), excludedUserIds: [1] }])).toThrow('không hợp lệ');
+    });
+  });
+
+  describe('planAutoMembers', () => {
+    it('loại trừ: người bị loại không được thêm từ dòng đó', () => {
+      const plan = planAutoMembers(snapshot(), [unitRow({ excludedUserIds: ['thue1'] })]);
+      expect(plan.members.map((m) => m.userId)).toEqual(['ketoan1']);
+    });
+
+    it('người bị loại ở dòng này nhưng thuộc dòng khác không loại thì vẫn được thêm, với vai dòng kia', () => {
+      const plan = planAutoMembers(
+        snapshot([{ userId: 'both', displayName: 'Cả hai', unitNames: [], orgNodeIds: [KE_TOAN, GIAM_DOC] }]),
+        [unitRow({ excludedUserIds: ['both'] }), unitRow({ unitId: GIAM_DOC, projectRoleId: 'viewer' })],
+      );
+      expect(plan.members.find((m) => m.userId === 'both')).toEqual({ userId: 'both', role: 'viewer' });
+    });
+
+    it('nhân viên cụ thể: thêm người ngoài phòng ban, vai cá nhân THẮNG vai phòng ban dù yếu hơn, không thêm hai lần', () => {
+      const rank = (role: string) => (role === 'manager' ? 5 : role === 'member' ? 2 : 0);
+      const plan = planAutoMembers(snapshot(), [unitRow({ projectRoleId: 'manager' })], {
+        rank,
+        users: [{ userId: 'ketoan1', projectRoleId: 'viewer' }, gd],
+      });
+      expect(plan.members.filter((m) => m.userId === 'ketoan1')).toEqual([{ userId: 'ketoan1', role: 'viewer' }]);
+      expect(plan.members.find((m) => m.userId === 'gd1')).toEqual({ userId: 'gd1', role: 'manager' });
+      expect(new Set(plan.members.map((m) => m.userId)).size).toBe(plan.members.length);
+      expect(plan.members).toHaveLength(3);
+    });
+
+    it('cá nhân vừa bị loại khỏi phòng ban vừa được chọn: vẫn thêm với vai cá nhân', () => {
+      const plan = planAutoMembers(snapshot(), [unitRow({ excludedUserIds: ['thue1'] })], {
+        users: [{ userId: 'thue1', projectRoleId: 'viewer' }],
+      });
+      expect(plan.members.find((m) => m.userId === 'thue1')).toEqual({ userId: 'thue1', role: 'viewer' });
+    });
+
+    it('người không còn trong danh bạ (nghỉ/không tài khoản) và người tạo bị bỏ', () => {
+      const plan = planAutoMembers(snapshot(), [], {
+        users: [{ userId: 'da-nghi', projectRoleId: 'member' }, { userId: 'gd1', projectRoleId: 'member' }],
+        skipUserIds: new Set(['gd1']),
+      });
+      expect(plan.members).toEqual([]);
+    });
+
+    it('trần 300: cá nhân đứng trước nên không bị cắt trước phòng ban', () => {
+      const many = Array.from({ length: 300 }, (_, n) => ({
+        userId: `u${n}`,
+        displayName: `Người ${String(n).padStart(3, '0')}`,
+        unitNames: [],
+        orgNodeIds: [GIAM_DOC],
+      }));
+      const plan = planAutoMembers(snapshot(many), [unitRow({ unitId: GIAM_DOC })], {
+        users: [{ userId: 'u299', projectRoleId: 'manager' }, { userId: 'ketoan1', projectRoleId: 'viewer' }],
+      });
+      expect(plan.members).toHaveLength(300);
+      expect(plan.truncated).toBe(302 - 300);
+      expect(plan.members.slice(0, 2).map((m) => m.userId).sort()).toEqual(['ketoan1', 'u299']);
+      expect(plan.members.find((m) => m.userId === 'u299')?.role).toBe('manager');
+    });
+  });
+
+  describe('ProjectService.applyAutoUnits', () => {
+    it('chỉ có nhân viên cụ thể (không phòng ban) vẫn thêm được', async () => {
+      const { service, calls } = fixture({ units: { units: [], users: [gd] } });
+      expect(await service.applyAutoUnits(actor, project)).toEqual({ added: 1, truncated: false });
+      expect(calls[0].members).toEqual([{ userId: 'gd1', role: 'manager' }]);
+    });
+
+    it('phòng ban trừ người loại + cá nhân, gom một lần, vai cá nhân thắng', async () => {
+      const { service, calls } = fixture({
+        units: { units: [unitRow({ excludedUserIds: ['thue1'] })], users: [{ userId: 'ketoan1', projectRoleId: 'viewer' }, gd] },
+      });
+      const result = await service.applyAutoUnits(actor, project);
+      expect(result).toEqual({ added: 2, truncated: false });
+      expect(new Map(calls[0].members.map((m) => [m.userId, m.role]))).toEqual(
+        new Map([['ketoan1', 'viewer'], ['gd1', 'manager']]),
+      );
+    });
+
+    it('cấu hình cũ (không trường mới) chạy như trước', async () => {
+      const { service, calls } = fixture({ units: cfg({ includeChildren: true }) });
+      expect(await service.applyAutoUnits(actor, project)).toEqual({ added: 2, truncated: false });
+      expect(calls[0].members.map((m) => m.userId)).toEqual(['ketoan1', 'thue1']);
+    });
+
+    it('cá nhân đã nghỉ bị bỏ, người tạo không bị thêm, vai cá nhân đã xoá thì bỏ người đó', async () => {
+      const people = [{ userId: 'creator', displayName: 'Người tạo', unitNames: [], orgNodeIds: [] }];
+      const { service, calls } = fixture({
+        directory: async () => snapshot(people),
+        units: {
+          units: [],
+          users: [
+            { userId: 'da-nghi', projectRoleId: 'member' },
+            { userId: 'creator', projectRoleId: 'manager' },
+            { userId: 'gd1', projectRoleId: 'da-xoa' },
+            { userId: 'thue1', projectRoleId: 'viewer' },
+          ],
+        },
+      });
+      await service.applyAutoUnits(actor, project);
+      expect(calls[0].members).toEqual([{ userId: 'thue1', role: 'viewer' }]);
+    });
+
+    it('vượt trần 300 thì cắt và báo truncated', async () => {
+      const many = Array.from({ length: 310 }, (_, n) => ({
+        userId: `u${n}`,
+        displayName: `Người ${String(n).padStart(3, '0')}`,
+        unitNames: [],
+        orgNodeIds: [GIAM_DOC],
+      }));
+      const { service, calls } = fixture({
+        directory: async () => snapshot(many),
+        units: { units: [unitRow({ unitId: GIAM_DOC })], users: [gd] },
+      });
+      const result = await service.applyAutoUnits(actor, project);
+      expect(calls[0].members).toHaveLength(300);
+      expect(calls[0].members[0]).toEqual({ userId: 'gd1', role: 'manager' });
+      expect(result).toEqual({ added: 300, truncated: true });
+    });
+
+    it('dự án cũ không bị đụng: chỉ dự án vừa tạo (applyAutoUnits) mới ghi thành viên; lưu cấu hình không ghi thành viên', async () => {
+      const { service, calls } = fixture();
+      await service.saveArchiveSettings(admin, { autoProjectUsers: [gd] });
+      expect(calls).toHaveLength(0);
+    });
+  });
+
+  describe('lưu cấu hình', () => {
+    it('người thường 403 ở cả hai trường mới', async () => {
+      const { service } = fixture();
+      await expect(service.saveArchiveSettings(actor, { autoProjectUsers: [gd] })).rejects.toMatchObject({ statusCode: 403 });
+      await expect(
+        service.previewAutoUnits(actor, { units: [], users: [gd] }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+
+    it('lưu cá nhân + loại trừ; đọc lại thấy; lưu riêng một phần không mất phần kia', async () => {
+      const { service, saved } = fixture();
+      await service.saveArchiveSettings(admin, {
+        autoProjectUnits: [unitRow({ excludedUserIds: ['thue1'] })],
+        autoProjectUsers: [gd],
+      });
+      expect(saved['auto_project_units']).toEqual({ units: [{ ...unitRow(), excludedUserIds: ['thue1'] }], users: [gd] });
+      const onlyUsers = await service.saveArchiveSettings(admin, { autoProjectUsers: [] });
+      expect(onlyUsers.autoProjectUnits).toEqual([{ ...unitRow(), excludedUserIds: ['thue1'] }]);
+      expect(saved['auto_project_units']).toEqual({ units: [{ ...unitRow(), excludedUserIds: ['thue1'] }] });
+      const onlyUnits = await service.saveArchiveSettings(admin, { autoProjectUsers: [gd] });
+      const after = await service.saveArchiveSettings(admin, { autoProjectUnits: [] });
+      expect(onlyUnits.autoProjectUsers).toEqual([gd]);
+      expect(after.autoProjectUsers).toEqual([gd]);
+    });
+
+    it('400 tiếng Việt: người không còn làm việc, vai không có, chủ nhiệm, trùng, quá 300', async () => {
+      const { service } = fixture();
+      await expect(service.saveArchiveSettings(admin, { autoProjectUsers: [{ userId: 'da-nghi', projectRoleId: 'member' }] })).rejects.toMatchObject({
+        statusCode: 400,
+        message: expect.stringContaining('không còn làm việc'),
+      });
+      await expect(service.saveArchiveSettings(admin, { autoProjectUsers: [{ ...gd, projectRoleId: 'la' }] })).rejects.toThrow('không hợp lệ');
+      await expect(service.saveArchiveSettings(admin, { autoProjectUsers: [{ ...gd, projectRoleId: 'owner' }] })).rejects.toThrow('chủ nhiệm');
+      await expect(service.saveArchiveSettings(admin, { autoProjectUsers: [gd, gd] })).rejects.toThrow('một lần');
+      const many = Array.from({ length: 301 }, (_, n) => ({ userId: `u${n}`, projectRoleId: 'member' }));
+      await expect(service.saveArchiveSettings(admin, { autoProjectUsers: many })).rejects.toThrow('tối đa 300');
+    });
+
+    it('người đã lưu từ trước mà nay đã nghỉ không chặn việc lưu thay đổi khác', async () => {
+      const { service } = fixture({ units: { units: [], users: [{ userId: 'da-nghi', projectRoleId: 'member' }] } });
+      const result = await service.saveArchiveSettings(admin, { autoProjectUsers: [{ userId: 'da-nghi', projectRoleId: 'member' }, gd] });
+      expect(result.autoProjectUsers).toHaveLength(2);
+    });
+
+    it('người chỉ xem cài đặt: không thấy danh sách người cụ thể và người bị loại, chỉ thấy số lượng', async () => {
+      const { service } = fixture({ units: { units: [unitRow({ excludedUserIds: ['thue1'] })], users: [gd] } });
+      const view = await service.archiveSettings(actor);
+      expect(view.canEdit).toBe(false);
+      expect(view.autoProjectUsers).toEqual([]);
+      expect(view.autoProjectUserCount).toBe(1);
+      expect(view.autoProjectUnits).toEqual([unitRow()]);
+      const full = await service.archiveSettings(admin);
+      expect(full.autoProjectUsers).toEqual([gd]);
+      expect(full.autoProjectUnits[0].excludedUserIds).toEqual(['thue1']);
+    });
+  });
+
+  describe('xem trước', () => {
+    it('người bị loại hiện dạng excluded, số "sẽ được thêm" tính lại, tổng tính lại', () => {
+      const snap = snapshot();
+      const all = previewAutoMembers(snap, [unitRow()]);
+      const cut = previewAutoMembers(snap, [unitRow({ excludedUserIds: ['thue1'] })]);
+      expect(all.units[0]).toMatchObject({ count: 2 });
+      expect(all.units[0].excludedCount).toBeUndefined();
+      expect(cut.units[0]).toMatchObject({ count: 1, excludedCount: 1 });
+      expect(cut.units[0].members.map((m) => [m.userId, m.excluded ?? false])).toEqual([
+        ['ketoan1', false],
+        ['thue1', true],
+      ]);
+      expect(cut.uniqueTotal).toBe(1);
+      expect(cut.addedTotal).toBe(1);
+    });
+
+    it('cá nhân: hiện vai, cũng thuộc phòng ban nào, người không còn trong danh bạ bị đánh dấu và cảnh báo', () => {
+      const preview = previewAutoMembers(snapshot(), [unitRow()], {
+        users: [{ userId: 'ketoan1', projectRoleId: 'viewer' }, gd, { userId: 'da-nghi', projectRoleId: 'member' }],
+      });
+      expect(preview.users?.map((u) => [u.userId, u.usable, u.projectRoleId])).toEqual([
+        ['ketoan1', true, 'viewer'],
+        ['gd1', true, 'manager'],
+        ['da-nghi', false, 'member'],
+      ]);
+      expect(preview.users?.[0].alsoIn.map((u) => u.name)).toEqual(['Kế toán']);
+      expect(preview.users?.[2].reason).toContain('đã nghỉ');
+      expect(preview.warnings.some((w) => w.includes('da-nghi'))).toBe(true);
+      // ketoan1 trong phòng ban hiện vai lấy từ danh sách cá nhân
+      expect(preview.units[0].members.find((m) => m.userId === 'ketoan1')).toMatchObject({
+        effectiveRoleId: 'viewer',
+        effectiveFromPersonal: true,
+      });
+      expect(preview.uniqueTotal).toBe(3);
+    });
+
+    it('vai cá nhân đã xoá: người đó không dùng được và không tính vào tổng', async () => {
+      const { service } = fixture();
+      const result = await service.previewAutoUnits(admin, { units: [], users: [{ userId: 'gd1', projectRoleId: 'da-xoa' }] });
+      expect(result.users?.[0]).toMatchObject({ usable: false });
+      expect(result.addedTotal).toBe(0);
+    });
+
+    it('chỉ đọc: xem trước có cá nhân không ghi gì', async () => {
+      const { service, calls, saved } = fixture();
+      await service.previewAutoUnits(admin, { units: [], users: [gd] });
+      expect(calls).toHaveLength(0);
+      expect(saved).toEqual({});
     });
   });
 });

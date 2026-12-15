@@ -190,6 +190,8 @@ export function ProjectForm({
   const [initialTasks, setInitialTasks] = useState<string[]>([]);
   /** Phòng ban tenant cấu hình tự thêm vào dự án mới; chỉ để báo trước cho người tạo. */
   const [autoUnits, setAutoUnits] = useState<readonly AutoProjectUnit[]>([]);
+  /** Số nhân viên cụ thể sẽ tự thêm (cấu hình chung), chỉ để báo. */
+  const [autoUserCount, setAutoUserCount] = useState(0);
   /** Đã biết cấu hình của tenant; chưa biết thì để server tự quyết khi gửi. */
   const [templateLoaded, setTemplateLoaded] = useState(false);
   /** Người dùng đã tự sửa danh sách: mẫu tải về chậm không được ghi đè. */
@@ -231,6 +233,7 @@ export function ProjectForm({
     methodTouched.current = false;
     setInitialTasks([]);
     setAutoUnits([]);
+    setAutoUserCount(0);
     setTemplateLoaded(false);
     loadProjectArchiveSettings()
       .then((settings) => {
@@ -239,6 +242,7 @@ export function ProjectForm({
         // Dự án mới theo cách tính mặc định của tenant, trừ khi người tạo đã tự chọn trong lúc chờ tải.
         if (!methodTouched.current) setForm((current) => ({ ...current, progressMethod: settings.defaultProgressMethod }));
         setAutoUnits(settings.autoProjectUnits ?? []);
+        setAutoUserCount(settings.autoProjectUserCount ?? settings.autoProjectUsers?.length ?? 0);
         setTemplateLoaded(true);
       })
       // Không đọc được cấu hình: coi như không có mẫu để danh sách thấy trên màn và danh sách gửi đi là một.
@@ -871,8 +875,10 @@ export function ProjectForm({
         </Field>
       )}
 
-      {project || autoUnitNames.length === 0 ? null : (
-        <p className={styles.fieldHint}>Sẽ tự thêm: {autoUnitNames.join(', ')}.</p>
+      {project || (autoUnitNames.length === 0 && autoUserCount === 0) ? null : (
+        <p className={styles.fieldHint}>
+          Sẽ tự thêm: {[...autoUnitNames, ...(autoUserCount > 0 ? [`${autoUserCount} nhân viên cụ thể`] : [])].join(', ')}.
+        </p>
       )}
 
       {/*

@@ -14,7 +14,11 @@ jest.mock('../workspace-api', () => ({
     warnings: [],
   }),
   loadDirectory: jest.fn().mockResolvedValue({
-    people: [],
+    people: [
+      { userId: 'a', displayName: 'An', unitNames: ['Kế toán'], positionName: 'Kế toán viên' },
+      { userId: 'b', displayName: 'Bình', unitNames: ['Kế toán'], positionName: 'Kế toán trưởng' },
+      { userId: 'c', displayName: 'Chi', unitNames: ['Giám đốc'], positionName: 'Trợ lý' },
+    ],
     degraded: false,
     orgNodes: [
       { id: 'u-kt', name: 'Kế toán', kind: 'unit' },
@@ -116,7 +120,7 @@ describe('AutoProjectUnitsEditor: xem trước người trong từng phòng ban'
     expect(screen.getByText(/lấy từ Giám đốc/)).toBeTruthy();
     expect(screen.getByText('Tổng: 2 người duy nhất sẽ được tự thêm')).toBeTruthy();
     expect(screen.getAllByText(/không có ai/).length).toBeGreaterThan(0);
-    expect(previewMock).toHaveBeenCalledWith([row(), row({ unitId: 'u-gd', projectRoleId: 'viewer' })]);
+    expect(previewMock).toHaveBeenCalledWith([row(), row({ unitId: 'u-gd', projectRoleId: 'viewer' })], []);
   });
 
   it('thu gọn và mở rộng danh sách', async () => {
@@ -144,7 +148,7 @@ describe('AutoProjectUnitsEditor: xem trước người trong từng phòng ban'
     rerender(<AutoProjectUnitsEditor units={[row({ includeChildren: true })]} onChange={jest.fn()} />);
     expect(await screen.findByText('Chi', {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.getByText('Tổng: 3 người duy nhất sẽ được tự thêm')).toBeTruthy();
-    expect(previewMock).toHaveBeenLastCalledWith([row({ includeChildren: true })]);
+    expect(previewMock).toHaveBeenLastCalledWith([row({ includeChildren: true })], []);
   });
 
   it('vượt trần: cảnh báo và nêu tên người bị cắt', async () => {
@@ -177,5 +181,148 @@ describe('AutoProjectUnitsEditor: xem trước người trong từng phòng ban'
       await new Promise((resolve) => setTimeout(resolve, 450));
     });
     expect(screen.queryByText(/duy nhất/)).toBeNull();
+  });
+});
+
+
+describe('AutoProjectUnitsEditor: nhân viên cụ thể và loại người thừa', () => {
+  const previewMock = api.previewAutoProjectUnits as jest.Mock;
+  const unitPreview = (over: Record<string, unknown> = {}) => ({
+    units: [
+      {
+        unitId: 'u-kt',
+        name: 'Kế toán',
+        projectRoleId: 'member',
+        includeChildren: false,
+        usable: true,
+        count: 2,
+        listTruncated: false,
+        members: [
+          { userId: 'a', name: 'An', positionTitle: 'Kế toán viên', orgUnitName: 'Kế toán', alsoIn: [], effectiveRoleId: 'member', effectiveFromUnitId: 'u-kt', cut: false },
+          { userId: 'b', name: 'Bình', positionTitle: 'Kế toán trưởng', orgUnitName: 'Kế toán', alsoIn: [], effectiveRoleId: 'member', effectiveFromUnitId: 'u-kt', cut: false },
+        ],
+      },
+    ],
+    uniqueTotal: 2,
+    addedTotal: 2,
+    truncated: false,
+    truncatedCount: 0,
+    cutMembers: [],
+    warnings: [],
+    ...over,
+  });
+  beforeEach(() => {
+    previewMock.mockReset();
+    previewMock.mockResolvedValue(unitPreview());
+  });
+
+  it('loại người thừa: bấm "Không thêm" lưu vào excludedUserIds của dòng, số người tính lại ngay', async () => {
+    const onChange = jest.fn();
+    const { rerender } = render(<AutoProjectUnitsEditor units={[row()]} onChange={onChange} />);
+    await screen.findByText('An', {}, { timeout: 3000 });
+    expect(screen.getByRole('button', { name: /2 người sẽ được tự thêm/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Không thêm Bình' }));
+    expect(onChange).toHaveBeenLastCalledWith([row({ excludedUserIds: ['b'] })]);
+    rerender(<AutoProjectUnitsEditor units={[row({ excludedUserIds: ['b'] })]} onChange={onChange} />);
+    expect(screen.getByRole('button', { name: /1 người sẽ được tự thêm · 1 đã loại/ })).toBeTruthy();
+    expect(screen.getByText('Không thêm từ phòng ban này')).toBeTruthy();
+    expect(screen.getByText('Bình').closest('li')?.getAttribute('data-excluded')).toBe('true');
+    // Hoàn tác: bỏ khoá excludedUserIds hẳn khi rỗng (cấu hình không đổi hình dạng).
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tác Bình' }));
+    expect(onChange).toHaveBeenLastCalledWith([row()]);
+    expect(Object.keys((onChange.mock.calls.at(-1) as [AutoProjectUnit[]])[0][0])).not.toContain('excludedUserIds');
+  });
+
+  it('người đã loại do máy chủ trả về hiện mờ kèm Hoàn tác', async () => {
+    const base = unitPreview();
+    previewMock.mockResolvedValue(
+      unitPreview({
+        units: [
+          {
+            ...base.units[0],
+            count: 1,
+            excludedCount: 1,
+            members: [base.units[0].members[0], { ...base.units[0].members[1], excluded: true }],
+          },
+        ],
+      }),
+    );
+    render(<AutoProjectUnitsEditor units={[row({ excludedUserIds: ['b'] })]} onChange={jest.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Hoàn tác Bình' }, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /1 người sẽ được tự thêm · 1 đã loại/ })).toBeTruthy();
+    expect(previewMock).toHaveBeenLastCalledWith([row({ excludedUserIds: ['b'] })], []);
+  });
+
+  it('chỉ đọc: không có nút loại/hoàn tác (không có xem trước) và không có ô thêm nhân viên', async () => {
+    render(<AutoProjectUnitsEditor units={[row()]} onChange={jest.fn()} users={[{ userId: 'c', projectRoleId: 'viewer' }]} onUsersChange={jest.fn()} disabled />);
+    expect(screen.queryByRole('button', { name: /Không thêm/ })).toBeNull();
+    expect(screen.queryByPlaceholderText(/Thêm nhân viên/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Bỏ nhân viên/ })).toBeNull();
+    expect(await screen.findByText('Chi')).toBeTruthy();
+  });
+
+  it('thêm nhân viên cụ thể: chọn từ danh bạ, vai mặc định thành viên; người đã chọn không còn trong gợi ý', async () => {
+    const onUsersChange = jest.fn();
+    const { rerender } = render(<AutoProjectUnitsEditor units={[]} onChange={jest.fn()} users={[]} onUsersChange={onUsersChange} />);
+    expect(screen.getByText('Nhân viên cụ thể')).toBeTruthy();
+    expect(screen.getByText('Chưa chọn nhân viên nào.')).toBeTruthy();
+    const input = await screen.findByPlaceholderText(/Thêm nhân viên/);
+    await screen.findByText('Chưa chọn nhân viên nào.');
+    // đợi danh bạ tải xong rồi mở danh sách
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    fireEvent.click(input);
+    fireEvent.click(await screen.findByRole('option', { name: /Chi/ }));
+    expect(onUsersChange).toHaveBeenCalledWith([{ userId: 'c', projectRoleId: 'member' }]);
+    rerender(<AutoProjectUnitsEditor units={[]} onChange={jest.fn()} users={[{ userId: 'c', projectRoleId: 'member' }]} onUsersChange={onUsersChange} />);
+    fireEvent.click(screen.getByPlaceholderText(/Thêm nhân viên/));
+    expect(screen.queryByRole('option', { name: /Chi/ })).toBeNull();
+    expect(screen.getByRole('option', { name: /An/ })).toBeTruthy();
+  });
+
+  it('xoá nhân viên cụ thể; xem trước gọi kèm danh sách cá nhân', async () => {
+    const onUsersChange = jest.fn();
+    previewMock.mockResolvedValue(
+      unitPreview({
+        units: [],
+        users: [{ userId: 'c', name: 'Chi', projectRoleId: 'viewer', usable: true, cut: false, alsoIn: [] }],
+        uniqueTotal: 1,
+        addedTotal: 1,
+      }),
+    );
+    render(
+      <AutoProjectUnitsEditor
+        units={[]}
+        onChange={jest.fn()}
+        users={[{ userId: 'c', projectRoleId: 'viewer' }]}
+        onUsersChange={onUsersChange}
+      />,
+    );
+    expect(await screen.findByText('Tổng: 1 người duy nhất sẽ được tự thêm', {}, { timeout: 3000 })).toBeTruthy();
+    expect(previewMock).toHaveBeenLastCalledWith([], [{ userId: 'c', projectRoleId: 'viewer' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ nhân viên Chi' }));
+    expect(onUsersChange).toHaveBeenCalledWith([]);
+  });
+
+  it('nhân viên trùng với phòng ban: báo cũng thuộc, lấy vai cá nhân; người không còn trong danh bạ bị cảnh báo bỏ qua', async () => {
+    previewMock.mockResolvedValue(
+      unitPreview({
+        users: [
+          { userId: 'a', name: 'An', projectRoleId: 'viewer', usable: true, cut: false, alsoIn: [{ unitId: 'u-kt', name: 'Kế toán' }] },
+          { userId: 'z', name: 'z', projectRoleId: 'member', usable: false, reason: 'đã nghỉ việc hoặc chưa có tài khoản', cut: false, alsoIn: [] },
+        ],
+      }),
+    );
+    render(
+      <AutoProjectUnitsEditor
+        units={[row()]}
+        onChange={jest.fn()}
+        users={[{ userId: 'a', projectRoleId: 'viewer' }, { userId: 'z', projectRoleId: 'member' }]}
+        onUsersChange={jest.fn()}
+      />,
+    );
+    expect(await screen.findByText(/cũng thuộc Kế toán: lấy vai cá nhân/, {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByText(/Sẽ bị bỏ qua: đã nghỉ việc/)).toBeTruthy();
   });
 });
