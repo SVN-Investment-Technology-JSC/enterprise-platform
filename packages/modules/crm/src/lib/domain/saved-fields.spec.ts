@@ -44,13 +44,17 @@ describe('trường đã lưu của từng người', () => {
     expect(parseStoredSavedFields(Array.from({ length: 30 }, (_, i) => ({ label: `T${i}`, value: 'x' })))).toHaveLength(20);
   });
 
-  it('thành trường thêm nhanh cho báo giá mới; trùng tên trường cấu hình sẵn đang bật thì bỏ qua', () => {
-    const extras = savedFieldsToExtras([definition('Điều khoản'), definition('Cũ', false)], [
+  it('thành trường thêm nhanh (văn bản) cho báo giá mới, kể cả tên trùng trường cấu hình sẵn; mục kiểu số cũ thành chữ', () => {
+    const extras = savedFieldsToExtras([definition('Điều khoản')], [
       { label: 'Điều khoản', type: 'TEXT', value: 'a' },
-      { label: 'Cũ', type: 'TEXT', value: 'b' },
+      { label: 'Số cũ', type: 'NUMBER', value: 5 },
       { label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
     ]);
-    expect(extras.map((field) => [field.label, field.value])).toEqual([['Cũ', 'b'], ['Bảo hành', '12 tháng']]);
+    expect(extras.map((field) => [field.label, field.type, field.value])).toEqual([
+      ['Điều khoản', 'TEXT', 'a'],
+      ['Số cũ', 'TEXT', '5'],
+      ['Bảo hành', 'TEXT', '12 tháng'],
+    ]);
     expect(extras[0].id).toMatch(/^[a-z0-9]{4,16}$/);
   });
 

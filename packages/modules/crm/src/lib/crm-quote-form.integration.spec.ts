@@ -488,7 +488,7 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     expect(created.version.form.extraFields.map((field) => [field.label, field.type, field.value])).toEqual([
       ['Thông tin liên hệ', 'TEXT', 'HỒ THỌ\nDEV\nĐT: 0912'],
       ['Bảo hành', 'TEXT', '12 tháng'],
-      ['Số lượng', 'NUMBER', 5],
+      ['Số lượng', 'TEXT', '5'],
     ]);
     expect(created.version.form.customFields).toEqual({});
     const other = await quotes.create(nv3, { customerId, priceListId }).catch(() => null);
@@ -506,9 +506,9 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     expect((await quotes.get(nv1, created.id)).version.form.extraFields[0].value).toBe('Sửa riêng');
     expect((await draft(quotes)).version.form.extraFields.map((field) => [field.label, field.value])).toEqual([['Bảo hành', '24 tháng']]);
 
-    // Trường đã lưu mà nay trùng tên trường cấu hình sẵn: bỏ qua, không chặn việc lập báo giá.
+    // Trường đã lưu trùng tên trường cấu hình sẵn: vẫn thành trường thêm nhanh (giao diện không còn hiện trường cấu hình sẵn).
     await form.createCustomField(admin, { name: 'Bảo hành', fieldType: 'TEXT' });
-    expect((await draft(quotes)).version.form.extraFields).toEqual([]);
+    expect((await draft(quotes)).version.form.extraFields.map((field) => field.label)).toEqual(['Bảo hành']);
 
     // Xoá hết: báo giá mới không có; dòng settings được xoá.
     expect((await form.saveMySavedFields(nv1, { fields: [] })).fields).toEqual([]);
@@ -598,12 +598,19 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     });
     expect(edited.version.lines.find((line) => line.id === free?.id)).toMatchObject({ materialName: 'Công lắp đặt', quantity: 3, lineAmount: 3_000_000, materialId: free?.materialId });
 
+    // Cột chuẩn tắt theo từng báo giá (khoá lạ bị bỏ); không gửi thì giữ nguyên.
+    const hidden = await quotes.updateVersion(nv1, created.id, 1, { revision: edited.version.revision, hiddenLineColumns: ['vat', 'listPrice', 'khong-co'] });
+    expect(hidden.version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
+    expect((await quotes.updateVersion(nv1, created.id, 1, { revision: hidden.version.revision, note: 'x' })).version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
+    expect((await draft(quotes)).version.form.hiddenLineColumns).toEqual([]);
+
     // Gửi rồi sửa: phiên bản 2 mang cột, ô (theo id dòng mới), dòng tự do; phiên bản 1 giữ nguyên; so sánh khớp dòng tự do theo tên.
-    let current = await quotes.submit(nv1, created.id, 1, { revision: edited.version.revision });
+    let current = await quotes.submit(nv1, created.id, 1, { revision: (await quotes.get(nv1, created.id)).version.revision });
     current = await quotes.send(nv1, created.id, 1, { revision: current.version.revision });
     const v2 = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, note: 'bản 2' });
     expect(v2.currentVersion).toBe(2);
     expect(v2.version.form.lineColumns.map((column) => column.id)).toEqual([cBh.id, cGia.id]);
+    expect(v2.version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
     const free2 = v2.version.lines.find((line) => line.materialCode === '');
     expect(free2?.id).not.toBe(free?.id);
     expect(free2?.materialId).toBe(free?.materialId);

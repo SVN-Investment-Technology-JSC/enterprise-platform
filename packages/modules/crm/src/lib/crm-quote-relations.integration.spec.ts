@@ -185,7 +185,7 @@ integration('Bán hàng GĐI: trường tuỳ biến, người theo dõi, đối
   // P2I-06 Trường tuỳ biến
   // -------------------------------------------------------------------------------------------------------------
 
-  it('TC-QF-11: định nghĩa trường ở Cài đặt chỉ crm.manage; bắt buộc ép khi lưu báo giá, nêu rõ tên trường', async () => {
+  it('TC-QF-11: định nghĩa trường ở Cài đặt chỉ crm.manage; không còn ép bắt buộc khi lưu báo giá', async () => {
     // Báo giá cũ (chèn bằng cột phase 1) chưa có giá trị: xem không bị chặn.
     const old = await handle.pool.query<{ id: string }>(
       `INSERT INTO crm_schema.quotes (code, customer_id, owner_user_id) VALUES ('BG2600777', $1, $2) RETURNING id`,
@@ -228,20 +228,13 @@ integration('Bán hàng GĐI: trường tuỳ biến, người theo dõi, đối
     const created = await draft();
     expect(created.version.form.customFields).toEqual({});
 
-    // Lưu thiếu trường bắt buộc: 400 nêu tên trường, không ghi gì.
-    await expect(quotes.updateVersion(nv1, created.id, 1, { revision: created.version.revision, note: 'Ghi chú' })).rejects.toMatchObject({
-      statusCode: 400,
-      code: 'CUSTOM_FIELD_REQUIRED',
-      message: expect.stringContaining('"Phòng ban phụ trách"'),
-    });
-    expect((await quotes.get(nv1, created.id)).version.note).toBeNull();
-    // Báo giá cũ chưa có giá trị: lưu cũng bị ép (vì là lưu), nhưng chỉ xem thì không.
-    await expect(
-      quotes.updateVersion(nv1, old.rows[0].id, 1, { revision: loadedOld.version.revision, note: 'Cập nhật' }),
-    ).rejects.toMatchObject({ code: 'CUSTOM_FIELD_REQUIRED' });
+    // Trường cấu hình sẵn không còn hiện trên màn báo giá nên không còn ép bắt buộc khi lưu (cả báo giá cũ).
+    const unforced = await quotes.updateVersion(nv1, created.id, 1, { revision: created.version.revision, note: 'Ghi chú' });
+    expect(unforced.version.note).toBe('Ghi chú');
+    await quotes.updateVersion(nv1, old.rows[0].id, 1, { revision: loadedOld.version.revision, note: 'Cập nhật' });
 
     // Giá trị sai kiểu, sai lựa chọn, trường lạ: 400.
-    const rev = created.version.revision;
+    const rev = unforced.version.revision;
     await expect(quotes.updateVersion(nv1, created.id, 1, { revision: rev, customFields: { [dept.id]: 'Nhân sự' } })).rejects.toMatchObject({ statusCode: 400, code: 'CUSTOM_FIELD_INVALID' });
     await expect(quotes.updateVersion(nv1, created.id, 1, { revision: rev, customFields: { [dept.id]: 'Kỹ thuật', [qty.id]: 'abc' } })).rejects.toMatchObject({ code: 'CUSTOM_FIELD_INVALID' });
     await expect(quotes.updateVersion(nv1, created.id, 1, { revision: rev, customFields: { [dept.id]: 'Kỹ thuật', [day.id]: '31/12/2026' } })).rejects.toMatchObject({ code: 'CUSTOM_FIELD_INVALID' });
@@ -262,8 +255,10 @@ integration('Bán hàng GĐI: trường tuỳ biến, người theo dõi, đối
     // Lần lưu sau không gửi lại: giữ nguyên; xoá trường không bắt buộc bằng null.
     const again = await quotes.updateVersion(nv1, created.id, 1, { revision: saved.version.revision, note: 'Ghi chú mới', customFields: { [note.id]: null } });
     expect(again.version.form.customFields).toEqual({ [dept.id]: 'Kỹ thuật', [qty.id]: 12.5, [day.id]: '2026-12-31' });
-    // Xoá trường bắt buộc: bị chặn.
-    await expect(quotes.updateVersion(nv1, created.id, 1, { revision: again.version.revision, customFields: { [dept.id]: null } })).rejects.toMatchObject({ code: 'CUSTOM_FIELD_REQUIRED' });
+    // Xoá trường (kể cả trường đánh dấu bắt buộc): được, không còn ép.
+    const cleared = await quotes.updateVersion(nv1, created.id, 1, { revision: again.version.revision, customFields: { [dept.id]: null } });
+    expect(cleared.version.form.customFields[dept.id]).toBeUndefined();
+    const restored = await quotes.updateVersion(nv1, created.id, 1, { revision: cleared.version.revision, customFields: { [dept.id]: 'Kỹ thuật' } });
 
     // Tạo báo giá nhận giá trị trường (kiểm kiểu, chưa ép bắt buộc).
     const born = await quotes.create(nv1, { customerId, priceListId, customFields: { [dept.id]: 'Kinh doanh' } });
@@ -274,7 +269,7 @@ integration('Bán hàng GĐI: trường tuỳ biến, người theo dõi, đối
     await form.updateCustomField(admin, dept.id, { name: 'Phòng ban phụ trách', fieldType: 'SELECT', options: ['Kỹ thuật', 'Kinh doanh'], required: true, active: false });
     expect((await form.listCustomFields(nv1, 'quote', false)).some((entry) => entry.id === dept.id)).toBe(false);
     expect((await form.listCustomFields(admin, 'quote', true)).find((entry) => entry.id === dept.id)?.active).toBe(false);
-    const after = await quotes.updateVersion(nv1, created.id, 1, { revision: again.version.revision, note: 'Sau khi tắt' });
+    const after = await quotes.updateVersion(nv1, created.id, 1, { revision: restored.version.revision, note: 'Sau khi tắt' });
     expect(after.version.form.customFields[dept.id]).toBe('Kỹ thuật');
     await expect(quotes.updateVersion(nv1, created.id, 1, { revision: after.version.revision, customFields: { [dept.id]: 'Kinh doanh' } })).rejects.toMatchObject({ code: 'CUSTOM_FIELD_UNKNOWN' });
     // Dọn để các case sau không bị ép trường bắt buộc.

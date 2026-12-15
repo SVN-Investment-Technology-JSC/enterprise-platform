@@ -1,5 +1,4 @@
 import {
-  QUOTE_LINE_COLUMNS_MAX,
   QUOTE_LINE_COLUMN_LABEL_MAX,
   QUOTE_LINE_COLUMN_VALUE_MAX,
   QUOTE_LINE_RESERVED_COLUMN_LABELS,
@@ -10,8 +9,6 @@ import {
   type QuoteLineCellValue,
   type QuoteLineColumn,
   type QuoteLineColumnType,
-  type QuoteSavedColumn,
-  type SaveQuoteLineColumn,
 } from '@enterprise-platform/contracts-crm';
 import { foldName } from './use-my-saved-lines';
 
@@ -53,57 +50,16 @@ export function parseCellText(column: Pick<QuoteLineColumn, 'type' | 'label'>, t
 /** Chữ ban đầu của ô nhập cho một giá trị (số dạng chuẩn để `VnNumberInput` định dạng). */
 export const cellEditText = (value: QuoteLineCellValue | undefined): string => (value === undefined ? '' : String(value));
 
-/** Một hàng trong hộp quản lý cột. `id` rỗng là cột mới. */
-export interface ColumnRow {
-  readonly key: string;
-  readonly id: string;
-  readonly label: string;
-  readonly type: QuoteLineColumnType;
-  readonly visible: boolean;
-  /** Ô "Lưu dùng lại". */
-  readonly save: boolean;
-}
-
-let sequence = 0;
-export const newColumnRowKey = (): string => `new-${(sequence += 1)}`;
-
-export function rowsFromColumns(columns: readonly QuoteLineColumn[], saved: readonly QuoteSavedColumn[] | undefined): ColumnRow[] {
-  const savedNames = new Set((saved ?? []).map((column) => foldName(column.label)));
-  return columns.map((column) => ({ key: column.id, id: column.id, label: column.label, type: column.type, visible: column.visible, save: savedNames.has(foldName(column.label)) }));
-}
-
-/**
- * Kiểm các hàng rồi dựng danh sách cột gửi server (thay toàn bộ) và danh sách cột dùng lại mới. Cột đang có trong danh sách
- * dùng lại mà bị xoá hoặc bỏ tick thì gỡ khỏi danh sách dùng lại; đổi tên cột đã lưu thì thay bản cũ.
- */
-export function buildColumnPatch(
-  rows: readonly ColumnRow[],
-  previous: readonly QuoteLineColumn[],
-  saved: readonly QuoteSavedColumn[] | undefined,
-): { ok: true; columns: SaveQuoteLineColumn[]; saved: QuoteSavedColumn[] | undefined } | { ok: false; error: string } {
-  if (rows.length > QUOTE_LINE_COLUMNS_MAX) return { ok: false, error: `Mỗi báo giá chỉ thêm nhanh tối đa ${QUOTE_LINE_COLUMNS_MAX} cột.` };
-  const before = new Map(previous.map((column) => [column.id, foldName(column.label)]));
-  const seen = new Set<string>();
-  for (const row of rows) {
-    const label = row.label.replace(/\s+/g, ' ').trim();
-    if (!label) return { ok: false, error: 'Vui lòng nhập tên cho mọi cột.' };
-    if (label.length > QUOTE_LINE_COLUMN_LABEL_MAX) return { ok: false, error: `Tên cột tối đa ${QUOTE_LINE_COLUMN_LABEL_MAX} ký tự.` };
-    const folded = foldName(label);
-    if (seen.has(folded)) return { ok: false, error: `Tên cột "${label}" bị trùng, vui lòng đặt tên khác.` };
-    seen.add(folded);
-    if (RESERVED.has(folded) && (!row.id || before.get(row.id) !== folded)) {
-      return { ok: false, error: `"${label}" là cột có sẵn của bảng dòng hàng, vui lòng đặt tên khác.` };
-    }
-  }
-  const columns = rows.map((row) => ({ ...(row.id ? { id: row.id } : {}), label: row.label.replace(/\s+/g, ' ').trim(), type: row.type, visible: row.visible }));
-  if (!saved) return { ok: true, columns, saved: undefined };
-  // Cột đã lưu dùng lại: bỏ các tên mà hàng hiện tại không còn tick (kể cả tên cũ của cột vừa đổi tên), rồi thêm hàng đang tick.
-  const touched = new Set([...previous.map((column) => foldName(column.label)), ...rows.map((row) => foldName(row.label))]);
-  const keep = saved.filter((column) => !touched.has(foldName(column.label)));
-  const ticked = rows.filter((row) => row.save).map((row) => ({ label: row.label.replace(/\s+/g, ' ').trim(), type: row.type }));
-  const next = [...keep, ...ticked];
-  const changed = JSON.stringify(next) !== JSON.stringify(saved);
-  return { ok: true, columns, saved: changed ? next : undefined };
+/** Lỗi của tên cột (rỗng, quá dài, trùng cột khác, trùng cột có sẵn); `exceptId` là cột đang đổi tên. */
+export function checkColumnLabel(label: string, columns: readonly QuoteLineColumn[], exceptId?: string): string | undefined {
+  const text = label.replace(/\s+/g, ' ').trim();
+  if (!text) return 'Vui lòng nhập tên cho cột.';
+  if (text.length > QUOTE_LINE_COLUMN_LABEL_MAX) return `Tên cột tối đa ${QUOTE_LINE_COLUMN_LABEL_MAX} ký tự.`;
+  const folded = foldName(text);
+  if (columns.some((column) => column.id !== exceptId && foldName(column.label) === folded)) return `Tên cột "${text}" bị trùng, vui lòng đặt tên khác.`;
+  const current = columns.find((column) => column.id === exceptId);
+  if (RESERVED.has(folded) && !(current && foldName(current.label) === folded)) return `"${text}" là cột có sẵn của bảng dòng hàng, vui lòng đặt tên khác.`;
+  return undefined;
 }
 
 /** Dòng tự do: kiểm ô nhập rồi dựng yêu cầu thêm dòng. */

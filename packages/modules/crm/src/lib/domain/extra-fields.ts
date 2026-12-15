@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
+  QUOTE_LINE_HIDDEN_KEY,
   QUOTE_LINE_COLUMN_KEY_PREFIX,
   QUOTE_LINE_VALUE_KEY_PREFIX,
   QUOTE_EXTRA_FIELDS_MAX,
@@ -82,7 +83,7 @@ export function decodeStoredCustomFields(raw: unknown): {
       // Khoá `s:...` (chữ ký người lập, tính năng đã bỏ) còn trong dữ liệu cũ: bỏ qua khi đọc, không xoá, không coi là trường.
       if (key.startsWith(LEGACY_KEY_PREFIX)) {
         continue;
-      } else if (key.startsWith(QUOTE_LINE_COLUMN_KEY_PREFIX) || key.startsWith(QUOTE_LINE_VALUE_KEY_PREFIX)) {
+      } else if (key === QUOTE_LINE_HIDDEN_KEY || key.startsWith(QUOTE_LINE_COLUMN_KEY_PREFIX) || key.startsWith(QUOTE_LINE_VALUE_KEY_PREFIX)) {
         // Cột thêm nhanh của bảng dòng hàng và giá trị ô: do `line-extras.ts` đọc.
         continue;
       } else if (key.startsWith(QUOTE_EXTRA_FIELD_KEY_PREFIX)) {
@@ -194,11 +195,11 @@ const newId = (): string => randomBytes(5).toString('hex');
  * Danh sách trường thêm nhanh sau khi áp phần gửi lên (`patch`):
  * - `undefined`: giữ `previous`; `null` hoặc `[]`: xoá hết; mảng: thay toàn bộ, thứ tự mảng là thứ tự hiển thị.
  * - Tối đa `QUOTE_EXTRA_FIELDS_MAX` dòng; nhãn bắt buộc, tối đa `QUOTE_EXTRA_FIELD_LABEL_MAX` ký tự; giá trị theo kiểu.
- * - Nhãn không được trùng nhau (không phân biệt hoa thường) và không trùng tên trường cấu hình sẵn đang bật (nhập vào
- *   trường đó). Dòng đã có từ trước (cùng mã, cùng nhãn) không bị kiểm lại tên trùng cấu hình mới thêm sau.
+ * - Nhãn không được trùng nhau (không phân biệt hoa thường). Trùng tên trường cấu hình sẵn thì vẫn được (giao diện không còn
+ *   hiện các trường cấu hình sẵn); `_definitions` chỉ giữ để tương thích chữ ký.
  */
 export function applyExtraFields(
-  definitions: readonly CustomFieldDefinition[],
+  _definitions: readonly CustomFieldDefinition[],
   previous: readonly QuoteExtraField[],
   patch: unknown,
 ): QuoteExtraField[] {
@@ -212,14 +213,6 @@ export function applyExtraFields(
       `Mỗi báo giá chỉ thêm nhanh tối đa ${QUOTE_EXTRA_FIELDS_MAX} trường.`,
     );
   }
-  const defined = new Set(
-    definitions
-      .filter((definition) => definition.active)
-      .map((definition) => foldLabel(definition.name)),
-  );
-  const before = new Map(
-    previous.map((field) => [field.id, foldLabel(field.label)]),
-  );
   const usedIds = new Set<string>();
   const usedLabels = new Set<string>();
   const result: QuoteExtraField[] = [];
@@ -260,12 +253,6 @@ export function applyExtraFields(
         'EXTRA_FIELD_DUPLICATE',
         `Tên trường "${label}" bị trùng, vui lòng đặt tên khác.`,
       );
-    if (defined.has(folded) && before.get(id) !== folded) {
-      fail(
-        'EXTRA_FIELD_DEFINED',
-        `"${label}" là trường cấu hình sẵn của báo giá, vui lòng nhập vào trường đó.`,
-      );
-    }
     usedIds.add(id);
     usedLabels.add(folded);
     result.push({

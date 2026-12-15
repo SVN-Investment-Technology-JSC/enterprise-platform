@@ -1341,7 +1341,7 @@ function versionWriteValues(write: QuoteVersionWrite): unknown[] {
     form.orderTaxTotal,
     form.feesAmount,
     JSON.stringify(
-      encodeStoredCustomFields(form.customFields, form.extraFields, encodeStoredLineExtras(form.lineColumns, form.lineValues)),
+      encodeStoredCustomFields(form.customFields, form.extraFields, encodeStoredLineExtras(form.lineColumns, form.lineValues, form.lineHidden)),
     ),
     form.organizationId,
     sellerJson(form.seller),
@@ -1559,6 +1559,7 @@ function toForm(row: VersionRow, fees: readonly { feeType: string; amount: numbe
     customFields: stored.customFields,
     extraFields: stored.extraFields,
     lineColumns: decodeStoredLineExtras(row.custom_fields).columns,
+    hiddenLineColumns: decodeStoredLineExtras(row.custom_fields).hidden,
     organizationId: row.organization_id,
     organizationName: row.organization_name,
     seller: parseStoredSeller(row.seller),

@@ -137,6 +137,7 @@ export function fixtureVersion(patch: Partial<QuoteVersion> = {}): QuoteVersion 
       customFields: {},
       extraFields: [],
       lineColumns: [],
+      hiddenLineColumns: [],
       organizationId: null,
       organizationName: null,
       seller: null,

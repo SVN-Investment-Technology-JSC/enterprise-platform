@@ -28,6 +28,9 @@ import {
   type QuoteLayoutTotalRowKey,
   type QuoteLineCellValue,
   type QuoteLineColumn,
+  QUOTE_LINE_HIDDEN_PRINT_KEYS,
+  lineColumnAlign,
+  type QuoteLineStandardColumnKey,
 } from '@enterprise-platform/contracts-crm';
 
 /** Một dòng hàng đã định dạng: mỗi cột của `lineTable` là một chuỗi. */
@@ -69,6 +72,8 @@ export interface QuoteLayoutData {
   readonly extraFieldCount?: number;
   /** Cột thêm nhanh của bảng dòng hàng (cột đang hiện, theo thứ tự); không có thì không thêm cột nào vào bản in. */
   readonly lineExtraColumns?: readonly QuoteLayoutExtraColumn[];
+  /** Khoá cột in của mẫu bị tắt ở báo giá này (cột chuẩn tắt trong hộp "Cột"); không có thì in theo mẫu. */
+  readonly lineHiddenColumns?: readonly string[];
 }
 
 /** Logo in ở khối Đầu trang công ty: logo tổ chức khi khối bật `logoFromOrganization` và tổ chức có logo, ngược lại logo của khối. */
@@ -223,6 +228,7 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
   });
 
   const lineExtraColumns = (form.lineColumns ?? []).filter((column) => column.visible);
+  const lineHiddenColumns = (form.hiddenLineColumns ?? []).flatMap((key) => QUOTE_LINE_HIDDEN_PRINT_KEYS[key as QuoteLineStandardColumnKey] ?? []);
   const lines: QuoteLayoutLineRow[] = version.lines.map((line, index) => ({
     id: line.id,
     category: nfc(line.category),
@@ -267,11 +273,12 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
           lineExtraColumns: lineExtraColumns.map((column) => ({
             id: column.id,
             label: nfc(column.label),
-            // Số, tiền canh phải, ngày canh giữa, văn bản canh trái: tiêu đề và ô cùng một kiểu canh lề.
-            align: (column.type === 'NUMBER' || column.type === 'MONEY' ? 'right' : column.type === 'DATE' ? 'center' : 'left') as QuoteLayoutAlign,
+            // Tiêu đề và ô cùng một kiểu canh lề: cột chữ mà mọi ô có chữ đều trông như số thì canh phải.
+            align: lineColumnAlign(column.type, lines.map((line) => line.extras?.[column.id] ?? '')) as QuoteLayoutAlign,
           })),
         }
       : {}),
+    ...(lineHiddenColumns.length ? { lineHiddenColumns } : {}),
   };
 }
 

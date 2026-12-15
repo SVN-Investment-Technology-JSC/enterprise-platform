@@ -1,8 +1,7 @@
 import type { QuoteLineColumn } from '@enterprise-platform/contracts-crm';
-import { buildColumnPatch, buildFreeLine, cellDisplay, parseCellText, rowsFromColumns, type ColumnRow } from './quote-line-extras.model';
+import { buildFreeLine, cellDisplay, checkColumnLabel, parseCellText } from './quote-line-extras.model';
 
 const COL: QuoteLineColumn = { id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true };
-const row = (patch: Partial<ColumnRow> = {}): ColumnRow => ({ key: 'k', id: '', label: 'Ghi chú', type: 'TEXT', visible: true, save: false, ...patch });
 
 describe('ô của cột thêm nhanh', () => {
   it('hiển thị: tiền, số theo vi-VN, ngày dd/mm/yyyy, chữ nguyên văn', () => {
@@ -22,33 +21,15 @@ describe('ô của cột thêm nhanh', () => {
   });
 });
 
-describe('hộp quản lý cột', () => {
-  it('dựng cột gửi server giữ id cũ, cột mới không id; tick Lưu dùng lại thêm vào danh sách dùng lại, bỏ tick gỡ ra', () => {
-    const rows = [...rowsFromColumns([COL], [{ label: 'Bảo hành', type: 'TEXT' }]), row({ label: ' Giá  nhập ', type: 'MONEY', save: true })];
-    expect(rows[0].save).toBe(true);
-    const built = buildColumnPatch(rows, [COL], [{ label: 'Bảo hành', type: 'TEXT' }, { label: 'Khác', type: 'TEXT' }]);
-    expect(built).toEqual({
-      ok: true,
-      columns: [
-        { id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true },
-        { label: 'Giá nhập', type: 'MONEY', visible: true },
-      ],
-      saved: [{ label: 'Khác', type: 'TEXT' }, { label: 'Bảo hành', type: 'TEXT' }, { label: 'Giá nhập', type: 'MONEY' }],
-    });
-    const untick = buildColumnPatch([{ ...rows[0], save: false }], [COL], [{ label: 'Bảo hành', type: 'TEXT' }]);
-    expect(untick).toMatchObject({ ok: true, saved: [] });
-    // Không đổi gì ở danh sách dùng lại: không gửi lại.
-    expect(buildColumnPatch([rows[0]], [COL], [{ label: 'Bảo hành', type: 'TEXT' }])).toMatchObject({ ok: true, saved: undefined });
-    // Chưa tải được danh sách dùng lại: không đụng tới.
-    expect(buildColumnPatch([rows[0]], [COL], undefined)).toMatchObject({ ok: true, saved: undefined });
-  });
-
-  it('kiểm: tên rỗng, trùng, trùng cột chuẩn (cột đã có từ trước được giữ), quá 10 cột', () => {
-    expect(buildColumnPatch([row({ label: ' ' })], [], [])).toMatchObject({ ok: false });
-    expect(buildColumnPatch([row({ label: 'a' }), row({ key: 'k2', label: ' A ' })], [], [])).toMatchObject({ ok: false, error: expect.stringContaining('trùng') });
-    expect(buildColumnPatch([row({ label: 'đơn giá' })], [], [])).toMatchObject({ ok: false, error: expect.stringContaining('cột có sẵn') });
-    expect(buildColumnPatch([row({ id: 'abcd1234', label: 'VAT' })], [{ ...COL, label: 'VAT' }], [])).toMatchObject({ ok: true });
-    expect(buildColumnPatch(Array.from({ length: 11 }, (_, index) => row({ key: `k${index}`, label: `C${index}` })), [], [])).toMatchObject({ ok: false });
+describe('tên cột', () => {
+  it('kiểm: rỗng, trùng cột khác, trùng cột có sẵn (cột đã có từ trước được giữ), quá dài', () => {
+    expect(checkColumnLabel(' ', [])).toMatch(/nhập tên/);
+    expect(checkColumnLabel(' ghi  CHÚ ', [{ ...COL, label: 'Ghi chú' }])).toMatch(/bị trùng/);
+    expect(checkColumnLabel('Ghi chú', [{ ...COL, label: 'Ghi chú' }], COL.id)).toBeUndefined();
+    expect(checkColumnLabel('đơn giá', [])).toMatch(/cột có sẵn/);
+    expect(checkColumnLabel('VAT', [{ ...COL, label: 'VAT' }], COL.id)).toBeUndefined();
+    expect(checkColumnLabel('x'.repeat(101), [])).toMatch(/tối đa/);
+    expect(checkColumnLabel('Bảo hành', [])).toBeUndefined();
   });
 });
 

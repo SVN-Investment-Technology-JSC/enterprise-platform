@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
   QUOTE_LINE_COLUMNS_MAX,
+  QUOTE_LINE_HIDDEN_KEY,
+  normalizeHiddenLineColumns,
   QUOTE_LINE_COLUMN_KEY_PREFIX,
   QUOTE_LINE_COLUMN_LABEL_MAX,
   QUOTE_LINE_COLUMN_TYPES,
@@ -34,6 +36,8 @@ export type LineCellValues = Readonly<Record<string, Readonly<Record<string, Quo
 export interface StoredLineExtras {
   readonly columns: QuoteLineColumn[];
   readonly values: LineCellValues;
+  /** Khoá cột chuẩn bị tắt ở báo giá này. */
+  readonly hidden: string[];
 }
 
 function fail(code: string, message: string): never {
@@ -60,9 +64,12 @@ function storedCell(type: QuoteLineColumnType, value: unknown): QuoteLineCellVal
 export function decodeStoredLineExtras(raw: unknown): StoredLineExtras {
   const found: { column: QuoteLineColumn; order: number }[] = [];
   const cells = new Map<string, Record<string, unknown>>();
+  let hidden: string[] = [];
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-      if (key.startsWith(QUOTE_LINE_COLUMN_KEY_PREFIX)) {
+      if (key === QUOTE_LINE_HIDDEN_KEY) {
+        hidden = normalizeHiddenLineColumns(value);
+      } else if (key.startsWith(QUOTE_LINE_COLUMN_KEY_PREFIX)) {
         const id = key.slice(QUOTE_LINE_COLUMN_KEY_PREFIX.length);
         if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
         const entry = value as Record<string, unknown>;
@@ -93,12 +100,18 @@ export function decodeStoredLineExtras(raw: unknown): StoredLineExtras {
     }
     if (Object.keys(kept).length) values[lineId] = kept;
   }
-  return { columns, values };
+  return { columns, values, hidden };
 }
 
 /** Phần ghi vào cột JSONB: định nghĩa cột (kèm `order`) và ô có giá trị. Trả đối tượng rỗng khi không có cột. */
-export function encodeStoredLineExtras(columns: readonly QuoteLineColumn[], values: LineCellValues): Record<string, unknown> {
+export function encodeStoredLineExtras(
+  columns: readonly QuoteLineColumn[],
+  values: LineCellValues,
+  hidden: readonly string[] = [],
+): Record<string, unknown> {
   const stored: Record<string, unknown> = {};
+  const hiddenKeys = normalizeHiddenLineColumns(hidden);
+  if (hiddenKeys.length) stored[QUOTE_LINE_HIDDEN_KEY] = hiddenKeys;
   columns.forEach((column, order) => {
     stored[lineColumnKey(column.id)] = { label: column.label, type: column.type, visible: column.visible, order };
   });

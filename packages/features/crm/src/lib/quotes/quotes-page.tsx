@@ -27,7 +27,7 @@ import { openPickerAfterLoad } from './quote-editor';
 import { buildCustomFields, buildExtraFields, generalInfoError, quoteFormErrorMessage, type CustomFieldTexts, type ExtraRow } from './quote-form-edit.model';
 import { ExtraFieldsEditor } from './quote-extra-fields';
 import { useNewQuoteSavedFields } from './use-my-saved-fields';
-import { CustomFieldsEditor, GeneralFields, TemplatePicker, useQuoteFormLookups, type GeneralState } from './quote-form-parts';
+import { GeneralFields, TemplatePicker, useQuoteFormLookups, type GeneralState } from './quote-form-parts';
 import { labelOptions, useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
 import { LINES_LOCKED_TEXT, QuoteLinesTable } from './quote-lines-table';
@@ -356,7 +356,8 @@ export function CreateQuoteDialog({
   const lookups = useQuoteFormLookups();
   const [initialGeneral] = useState(newGeneral);
   const [general, setGeneral] = useState<GeneralState>(initialGeneral);
-  const [custom, setCustom] = useState<CustomFieldTexts>({});
+  // Trường cấu hình sẵn không còn ô nhập trên màn lập mới: giữ rỗng.
+  const [custom] = useState<CustomFieldTexts>({});
   const [extra, setExtra] = useState<readonly ExtraRow[]>([]);
   const { saved: savedFields, explicit: extraExplicit } = useNewQuoteSavedFields(false, setExtra);
   const [nameError, setNameError] = useState<string>();
@@ -461,20 +462,7 @@ export function CreateQuoteDialog({
         />
       </FormSection>
       <FormSection title="Nội dung in kèm" columns={1}>
-        <Field label="Ghi chú" wide>
-          <textarea className={styles.textarea} rows={2} maxLength={4000} placeholder="In ở mục Ghi chú của báo giá" value={note} onChange={(event) => setNote(event.target.value)} />
-        </Field>
-        <CustomFieldsEditor definitions={lookups.fields} texts={custom} missing={[]} onChange={setCustom} />
-        <ExtraFieldsEditor
-          rows={extra}
-          definitions={lookups.fields}
-          custom={custom}
-          savedFields={savedFields}
-          onChange={(next) => {
-            if (next.extra) setExtra(next.extra);
-            if (next.custom) setCustom(next.custom);
-          }}
-        />
+        <ExtraFieldsEditor rows={extra} savedFields={savedFields} onChange={setExtra} />
       </FormSection>
     </CrmDialog>
   );
@@ -523,8 +511,9 @@ function NewQuoteForm({
   const [customerId, setCustomerId] = useState(handoff?.customerId ?? '');
   const [opportunityId, setOpportunityId] = useState(handoff?.opportunityId ?? '');
   const [general, setGeneral] = useState<GeneralState>(() => handoff?.general ?? newGeneral());
-  const [note, setNote] = useState(handoff?.note ?? '');
-  const [custom, setCustom] = useState<CustomFieldTexts>(handoff?.custom ?? {});
+  // Ghi chú không còn ô nhập mặc định (chỉ nhận từ bản nháp của Trợ lý, nếu có).
+  const [note] = useState(handoff?.note ?? '');
+  const [custom] = useState<CustomFieldTexts>(handoff?.custom ?? {});
   const [extra, setExtra] = useState<readonly ExtraRow[]>(handoff?.extra ?? []);
   const { saved: savedFields, explicit: extraExplicit } = useNewQuoteSavedFields(Boolean(handoff?.extraExplicit), setExtra);
   /** Rỗng cho tới khi chọn sẵn tổ chức mặc định (hoặc người lập chọn); khi đó lập báo giá không gửi tổ chức. */
@@ -748,20 +737,7 @@ function NewQuoteForm({
           />
         </FormSection>
         <FormSection title="Nội dung in kèm" columns={1}>
-          <Field label="Ghi chú" wide>
-            <textarea className={styles.textarea} rows={2} maxLength={4000} placeholder="In ở mục Ghi chú của báo giá" value={note} onChange={(event) => change(setNote)(event.target.value)} />
-          </Field>
-          {lookups.fields.length ? <CustomFieldsEditor definitions={lookups.fields} texts={custom} missing={[]} onChange={change(setCustom)} /> : null}
-          <ExtraFieldsEditor
-            rows={extra}
-            definitions={lookups.fields}
-            custom={custom}
-            savedFields={savedFields}
-            onChange={(next) => {
-              if (next.extra) change(setExtra)(next.extra);
-              if (next.custom) change(setCustom)(next.custom);
-            }}
-          />
+          <ExtraFieldsEditor rows={extra} savedFields={savedFields} onChange={change(setExtra)} />
         </FormSection>
       </Card>
       <QuoteLinesTable

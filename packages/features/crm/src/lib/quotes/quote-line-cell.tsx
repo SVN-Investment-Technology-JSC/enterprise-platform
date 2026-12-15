@@ -2,14 +2,16 @@
 
 /**
  * Ô của cột thêm nhanh trong bảng dòng hàng (kiểu Excel): gõ trực tiếp, Enter hoặc rời ô là lưu, Enter còn nhảy xuống ô cùng
- * cột ở dòng kế. Văn bản, số, tiền (gõ 10000 hiện 10.000), ngày. Chỉ xem (báo giá khoá, người chỉ có quyền xem) thì hiện chữ.
+ * cột ở dòng kế; Shift+Enter xuống dòng trong ô. Ô là văn bản tự do (nhiều dòng, tự giãn); cột cũ kiểu số, tiền (gõ 10000 hiện
+ * 10.000), ngày vẫn nhập đúng kiểu. Chỉ xem (báo giá khoá, người chỉ có quyền xem) thì hiện chữ.
  * Nội dung luôn là chữ thuần (React tự thoát ký tự), không dùng `dangerouslySetInnerHTML`.
  */
 import { QUOTE_LINE_COLUMN_VALUE_MAX, type QuoteLineCellValue, type QuoteLineColumn } from '@enterprise-platform/contracts-crm';
 import { VnNumberInput, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useEffect, useRef, useState } from 'react';
-import { cellDisplay, cellEditText, isNumericColumn, parseCellText } from './quote-line-extras.model';
+import { AutoTextarea } from './quote-extra-fields';
+import { cellDisplay, cellEditText, parseCellText } from './quote-line-extras.model';
 import local from './quote-workspace.module.scss';
 
 /** Lưu một ô; trả câu lỗi (rỗng là đã lưu). */
@@ -34,6 +36,7 @@ export function LineCell({
   value,
   editable,
   label,
+  align = 'left',
   commit,
 }: {
   column: QuoteLineColumn;
@@ -41,6 +44,8 @@ export function LineCell({
   editable: boolean;
   /** Tên đọc màn hình của ô ("Dòng 3, cột Bảo hành"). */
   label: string;
+  /** Canh lề của cả cột (số canh phải). */
+  align?: 'left' | 'center' | 'right';
   commit: CellCommit;
 }) {
   const saved = cellEditText(value);
@@ -48,7 +53,9 @@ export function LineCell({
   useEffect(() => setText(saved), [saved]);
   const inFlight = useRef<string | null>(null);
 
-  if (!editable) return <span className={isNumericColumn(column.type) ? local.num : undefined}>{cellDisplay(column, value)}</span>;
+  if (!editable) {
+    return <span className={local.preWrap} style={{ display: 'block', textAlign: align }}>{cellDisplay(column, value)}</span>;
+  }
 
   async function save(next: string, moveFrom?: HTMLElement) {
     if (next.trim() === saved.trim()) {
@@ -104,16 +111,17 @@ export function LineCell({
     );
   }
   return (
-    <input
+    <AutoTextarea
       {...common}
-      className={local.cellInput}
+      className={`${local.cellInput} ${align === 'right' ? local.cellInputNumeric : ''}`}
       value={text}
+      maxPx={124}
       maxLength={QUOTE_LINE_COLUMN_VALUE_MAX}
-      autoComplete="off"
       onChange={(event) => setText(event.target.value)}
       onBlur={() => void save(text)}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') {
+        // Enter lưu và xuống ô dưới như bảng Excel; Shift+Enter xuống dòng trong ô.
+        if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault();
           void save(text, event.currentTarget);
         } else if (event.key === 'Escape') setText(saved);

@@ -7,8 +7,7 @@ import {
   type QuoteLine,
   type QuoteLineCellValue,
   type QuoteLineColumn,
-  type QuoteSavedColumn,
-  type SaveQuoteLineColumn,
+  type UpdateQuoteVersionRequest,
 } from '@enterprise-platform/contracts-crm';
 import { Popconfirm, SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Building2, CalendarClock, Eye, FolderKanban, GitCompare, RotateCw, Trash2, Wallet } from 'lucide-react';
@@ -57,12 +56,9 @@ import { QuoteCompare } from './quote-compare';
 import { FollowersPanel, GeneralFields, LinksPanel, TemplatePicker, useQuoteFormLookups, type GeneralState } from './quote-form-parts';
 import {
   buildQuoteDetailsPatch,
-  customFieldTexts,
   generalInfoError,
-  missingRequiredFields,
   quoteDetailsOf,
   quoteFormErrorMessage,
-  requiredFieldsMessage,
   sameQuoteDetails,
   templateModes,
   type QuoteDetailsState,
@@ -75,7 +71,7 @@ import { QuotePromotionsPanel } from './quote-promotions-panel';
 import { lineErrorsOf } from './quote-line-picker.model';
 import { LineDetailsDialog, LineDialog, MaterialPicker } from './quote-line-dialogs';
 import { QuoteLinesTable } from './quote-lines-table';
-import { QuoteLineColumnsDialog } from './quote-line-columns-dialog';
+import { QuoteLineColumnsPanel, type ColumnsPatch } from './quote-line-columns-panel';
 import type { FreeLineInput } from './quote-free-line-row';
 import { useMySavedColumns } from './use-my-saved-lines';
 import { QuotePreviewPane, previewLayoutChoice } from './quote-preview-pane';
@@ -343,47 +339,32 @@ export function QuoteEditor({
     }
   }
 
-  /** Lưu một ô của cột thêm nhanh ngay khi rời ô; các lần lưu xếp hàng để không lệch `revision`. */
-  function changeCell(line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null): Promise<string | undefined> {
+  /**
+   * Lưu ngay một phần sửa của phiên bản (ô, cột thêm nhanh, cột có sẵn); các lần lưu xếp hàng để luôn dùng `revision` mới
+   * nhất. Trả câu lỗi, rỗng là đã lưu.
+   */
+  function saveQuickEdit(patch: Partial<Pick<UpdateQuoteVersionRequest, 'lineCells' | 'lineColumns' | 'hiddenLineColumns'>>): Promise<string | undefined> {
     const job = cellQueue.current.then(async (): Promise<string | undefined> => {
       const current = detailRef.current;
       if (!current) return 'Báo giá chưa tải xong.';
       try {
-        const next = await updateQuoteVersion(current.id, current.version.versionNo, {
-          revision: current.version.revision,
-          lineCells: { [line.id]: { [column.id]: value } },
-        });
+        const next = await updateQuoteVersion(current.id, current.version.versionNo, { revision: current.version.revision, ...patch });
         detailRef.current = next;
+        setViewing(undefined);
         setDetail(next);
         return undefined;
       } catch (cause) {
-        return quoteFormErrorMessage(cause, 'Không lưu được ô.');
+        return quoteFormErrorMessage(cause, 'Không lưu được thay đổi.');
       }
     });
     cellQueue.current = job;
     return job;
   }
 
-  /** Lưu cột thêm nhanh vào báo giá rồi (nếu đổi) vào danh sách "Lưu dùng lại" của người dùng; trả câu lỗi, rỗng là xong. */
-  async function saveColumns(columns: SaveQuoteLineColumn[], saved: QuoteSavedColumn[] | undefined): Promise<string | undefined> {
-    const current = detailRef.current;
-    if (!current) return 'Báo giá chưa tải xong.';
-    try {
-      await cellQueue.current;
-      const latest = detailRef.current ?? current;
-      const next = await updateQuoteVersion(latest.id, latest.version.versionNo, { revision: latest.version.revision, lineColumns: columns });
-      detailRef.current = next;
-      setViewing(undefined);
-      setDetail(next);
-    } catch (cause) {
-      return quoteFormErrorMessage(cause, 'Không lưu được cột.');
-    }
-    const problem = saved ? await savedColumns.save(saved) : undefined;
-    setColumnsOpen(false);
-    if (problem) toast.error(`Đã lưu cột vào báo giá, nhưng ${problem.charAt(0).toLowerCase()}${problem.slice(1)}`);
-    else toast.success(saved ? 'Đã lưu cột, báo giá sau của bạn sẽ có sẵn các cột đã tick.' : 'Đã lưu cột.');
-    return undefined;
-  }
+  const changeCell = (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) =>
+    saveQuickEdit({ lineCells: { [line.id]: { [column.id]: value } } });
+  const applyColumns = (patch: ColumnsPatch) => saveQuickEdit(patch);
+  const closeColumns = useCallback(() => setColumnsOpen(false), []);
 
   const version = detail?.version;
   const actions = detail ? quoteActions(detail, capabilities, currentUserId) : [];
@@ -423,10 +404,11 @@ export function QuoteEditor({
     const general = draft ?? saved;
     const details = detailsDraft ?? savedDetails;
     const invalid = generalInfoError({ name: general.name, code: general.code, requireCode: true });
-    const absent = invalid ? [] : missingRequiredFields(lookups.fields, details?.custom ?? customFieldTexts(version.form.customFields));
+    // Trường cấu hình sẵn không còn là ô mặc định nên không ép bắt buộc khi lưu (server cũng không ép).
+    const absent: string[] = [];
     const builtDetails = detailsDirty && details ? buildQuoteDetailsPatch(details, lookups.fields, shownModes) : undefined;
     const problem =
-      invalid ?? (absent.length ? requiredFieldsMessage(absent) : builtDetails && !builtDetails.ok ? builtDetails.error : undefined);
+      invalid ?? (builtDetails && !builtDetails.ok ? builtDetails.error : undefined);
     setGeneralError(invalid && invalid.includes('tên') ? invalid : undefined);
     setDetailsMissing(absent);
     // Lỗi nằm ở khối thông tin thêm thì mở khối để thấy ô cần sửa.
@@ -932,7 +914,21 @@ export function QuoteEditor({
         lineColumns={form.lineColumns}
         taxByOrder={form.taxMode === 'ORDER'}
         onCellChange={editable ? changeCell : undefined}
-        onManageColumns={editable ? () => setColumnsOpen(true) : undefined}
+        hiddenColumns={form.hiddenLineColumns}
+        onManageColumns={editable ? () => setColumnsOpen((open) => !open) : undefined}
+        columnsPanel={
+          columnsOpen ? (
+            <QuoteLineColumnsPanel
+              columns={form.lineColumns}
+              hidden={form.hiddenLineColumns}
+              costHidden={Boolean(version.costHidden)}
+              saved={savedColumns.columns}
+              onApply={applyColumns}
+              onSaveSaved={savedColumns.save}
+              onClose={closeColumns}
+            />
+          ) : undefined
+        }
         onAddFree={editable ? addFreeLine : undefined}
         onAdd={(search) => setPicking({ search })}
         onInsert={(line) => setPicking({ search: '', beforeLineNo: line.lineNo })}
@@ -1038,9 +1034,6 @@ export function QuoteEditor({
             }
           }}
         />
-      ) : null}
-      {columnsOpen ? (
-        <QuoteLineColumnsDialog columns={form.lineColumns} saved={savedColumns.columns} onClose={() => setColumnsOpen(false)} onSave={saveColumns} />
       ) : null}
       {pendingPriceList !== null ? (
         <CrmDialog
