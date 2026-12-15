@@ -163,6 +163,16 @@ export class MailController {
     await this.extras.blockSender(await this.writer(request), id, body?.address);
   }
 
+  @Get('accounts/:id/notify')
+  async notifySettings(@Req() request: Request, @Param('id') id: string) {
+    return this.extras.notifySettings(await this.reader(request), id);
+  }
+
+  @Put('accounts/:id/notify')
+  async saveNotifySettings(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    return this.extras.saveNotifySettings(await this.writer(request), id, body);
+  }
+
   @Get('accounts/:id/vacation')
   async vacation(@Req() request: Request, @Param('id') id: string) {
     return this.extras.vacation(await this.reader(request), id);

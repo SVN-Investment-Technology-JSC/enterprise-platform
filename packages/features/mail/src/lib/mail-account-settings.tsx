@@ -8,6 +8,7 @@ import { mailApi } from './mail-api';
 import { MailConnect } from './mail-connect';
 import { Field, MailDialog, buttonClass, inputClass, primaryClass } from './mail-dialog';
 import { MAX_QUICK, QUICK_IDS, type MailPrefs, type ReadingPane } from './mail-prefs';
+import { MailNotifyPanel } from './mail-notify-panel';
 import { QuickStepsPanel } from './mail-quick-steps';
 import { GroupsPanel, RulesPanel, ScheduledPanel, SignaturesPanel, TemplatesPanel, VacationPanel } from './mail-settings-panels';
 
@@ -113,10 +114,11 @@ function AccountEditor({ account, status, onChanged }: { account: MailAccountInf
   );
 }
 
-type Tab = 'ui' | 'quick' | 'account' | 'signatures' | 'templates' | 'rules' | 'vacation' | 'groups' | 'scheduled';
+type Tab = 'ui' | 'notify' | 'quick' | 'account' | 'signatures' | 'templates' | 'rules' | 'vacation' | 'groups' | 'scheduled';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'ui', label: 'Giao diện' },
+  { id: 'notify', label: 'Thông báo' },
   { id: 'quick', label: 'Bước nhanh' },
   { id: 'account', label: 'Hộp thư' },
   { id: 'signatures', label: 'Chữ ký' },
@@ -212,6 +214,7 @@ export function MailAccountSettingsDialog({
             </fieldset>
           </section>
         ) : null}
+        {tab === 'notify' ? <MailNotifyPanel accounts={status.accounts} onChanged={onChanged} /> : null}
         {tab === 'quick' ? <QuickStepsPanel prefs={prefs} onPrefs={onPrefs} folders={folders} /> : null}
         {tab === 'account' ? (
           <section className="space-y-3">

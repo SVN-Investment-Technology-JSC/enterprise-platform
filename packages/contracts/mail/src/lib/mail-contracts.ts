@@ -419,6 +419,13 @@ export interface MailRulesRunResult {
   readonly matched: number;
 }
 
+/** Chế độ báo thư mới của một hộp thư: mọi thư chưa đọc, hoặc chỉ thư quan trọng (gắn cờ hoặc độ quan trọng cao). */
+export type MailNotifyMode = 'all' | 'important';
+
+export interface MailNotifySettings {
+  readonly mode: MailNotifyMode;
+}
+
 /** Trả lời tự động khi vắng mặt (phía ERP): chỉ gửi khi worker quét thư mới; mỗi người gửi tối đa một lần trong 7 ngày. */
 export interface MailVacation {
   readonly enabled: boolean;

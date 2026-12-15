@@ -13,6 +13,7 @@ import {
   type MailScheduledItem,
   type MailSignature,
   type MailTemplate,
+  type MailNotifySettings,
   type MailVacation,
 } from '@enterprise-platform/contracts-mail';
 import { mailInvalid, mailNotFound } from './mail-errors.js';
@@ -153,6 +154,20 @@ export class MailExtrasService {
     const email = address.trim().toLowerCase();
     const existing = (await this.rules(principal, accountId)).find((rule) => rule.conditions.from?.toLowerCase() === email && rule.actions.moveTo === 'junk');
     await this.saveRule(principal, accountId, { id: existing?.id, name: `Chặn ${email}`, conditions: { from: email }, actions: { moveTo: 'junk', markRead: true }, stopProcessing: true });
+  }
+
+  // ---------------------------------------------------------------- chế độ báo thư mới
+  async notifySettings(principal: TenantUserPrincipal, accountId: string): Promise<MailNotifySettings> {
+    await this.owned(principal, accountId);
+    return { mode: await this.store.notifyMode(principal.tenantId, principal.userId, accountId) };
+  }
+
+  async saveNotifySettings(principal: TenantUserPrincipal, accountId: string, input: unknown): Promise<MailNotifySettings> {
+    await this.owned(principal, accountId);
+    const mode = (input as { mode?: unknown } | null)?.mode;
+    if (mode !== 'all' && mode !== 'important') throw mailInvalid('Chế độ báo thư không hợp lệ.');
+    await this.store.saveNotifyMode(principal.tenantId, principal.userId, accountId, mode);
+    return { mode };
   }
 
   // ---------------------------------------------------------------- trả lời tự động

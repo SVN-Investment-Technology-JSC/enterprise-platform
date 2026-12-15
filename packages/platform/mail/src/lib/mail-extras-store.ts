@@ -3,6 +3,7 @@ import type {
   MailContactSuggestion,
   MailLink,
   MailLinkEntity,
+  MailNotifyMode,
   MailRule,
   MailRuleActions,
   MailRuleConditions,
@@ -44,6 +45,20 @@ export class MailExtrasStore {
     return guardMailSchema(async () => {
       const { rows } = await (await this.db(tenantId)).query(`SELECT 1 FROM core_schema.mail_accounts WHERE id = $1 AND user_id = $2`, [accountId, userId]);
       return rows.length > 0;
+    });
+  }
+
+  // ---------------------------------------------------------------- chế độ báo thư mới (migration 0059)
+  async notifyMode(tenantId: string, userId: string, accountId: string): Promise<MailNotifyMode> {
+    return guardMailSchema(async () => {
+      const { rows } = await (await this.db(tenantId)).query<{ notify_mode: string }>(`SELECT notify_mode FROM core_schema.mail_accounts WHERE id = $1 AND user_id = $2`, [accountId, userId]);
+      return rows[0]?.notify_mode === 'important' ? 'important' : 'all';
+    });
+  }
+
+  async saveNotifyMode(tenantId: string, userId: string, accountId: string, mode: MailNotifyMode): Promise<void> {
+    return guardMailSchema(async () => {
+      await (await this.db(tenantId)).query(`UPDATE core_schema.mail_accounts SET notify_mode = $3, updated_at = now() WHERE id = $1 AND user_id = $2`, [accountId, userId, mode]);
     });
   }
 

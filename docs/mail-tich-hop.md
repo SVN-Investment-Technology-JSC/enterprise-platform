@@ -116,6 +116,15 @@ docker rm -f erp-mail-greenmail
 - **Soạn thư**: cửa sổ nổi nằm trong một dock ở đáy, chừa chỗ cho nút chat nổi của shell (cửa sổ toàn khung/màn hẹp thì nằm trên nút chat), nhiều cửa sổ xếp cạnh nhau, thu nhỏ/phóng to; `<640px` toàn màn hình. Không dùng `autofocus` của Tiptap (nó cuộn trang): focus với `scrollIntoView: false`. Trả lời: con trỏ ở đầu thân trống, phần trích dẫn thư gốc thu gọn sau nút "..." (xem trong khung an toàn, có thể bỏ), ghép vào cuối khi gửi/lưu nháp. Dải dưới: Gửi, Hẹn giờ, Đính kèm, Chữ ký, Mẫu, Họp, Ưu tiên (icon cờ có menu), Xác nhận đã đọc (icon), Lưu nháp, Bỏ. **Chưa có**: kéo cửa sổ soạn tới vị trí khác.
 - **Tên thư mục** hiển thị tiếng Việt theo SPECIAL-USE rồi theo tên quen dùng (Drafts, Sent Items, Deleted Items, Junk E-mail, Spam, Archive...): Thư nháp, Đã gửi, Lưu trữ, Thư rác, Thùng rác. Mỗi vai trò chỉ một thư mục chính (ưu tiên có SPECIAL-USE); thư mục trùng vai trò và thư mục tự tạo giữ tên gốc.
 
+## Thông báo thư mới (bật/tắt, đồng bộ mọi nơi)
+- Luồng: worker quét hộp thư của người dùng Mail gần đây (mà không đang mở Mail) -> `core.mail.received` -> chuông web, đẩy mobile, toast trợ lý, gộp tối đa một thông báo mỗi hộp mỗi 5 phút.
+- **Công tắc tổng** = tuỳ chọn thông báo CHUNG của ERP (phân hệ `mail`, bảng `notification_schema.preferences`, lưu phía máy chủ theo người dùng, dùng chung web/mobile/trợ lý): Cài đặt Mail -> Thông báo, Cài đặt thông báo của ERP (nhóm Mail, có thể tắt riêng từng kênh) và mobile (Cài đặt Mail) cùng đọc/ghi một nơi, tắt một nơi là tắt mọi nơi. Mail ghi cả dòng "cả phân hệ" (`*`) và dòng loại `mail` để dòng riêng không thắng nhầm.
+- **Máy chủ tôn trọng ngay từ nguồn**: `sweepMail` hỏi `notification_schema.preferences` (`mailNotificationsMuted`) trước khi phát; đang tắt thì không phát sự kiện nhưng vẫn dời mốc (bật lại không dồn thư cũ). Notification worker vẫn lọc theo tuỳ chọn như mọi phân hệ.
+- **Theo từng hộp thư**: công tắc "Báo thư mới của hộp thư này" (`notify`, đã có) và **chế độ báo** `all` | `important` (migration `0059-mail-thong-bao.sql`, cột `mail_accounts.notify_mode`, API `GET/PUT /accounts/:id/notify`): `important` chỉ báo thư gắn cờ hoặc `Importance: high` / `X-Priority` 1-2 / `Priority: urgent`. Tenant chưa có 0059 vẫn chạy, mọi thư mới được báo như trước.
+- **Chỉ Hộp thư đến, không báo thư đã vào Thư rác**: sẵn có vì worker chỉ xét thư CHƯA ĐỌC của Hộp thư đến sau khi luật đã chạy (thư bị luật chuyển vào Thư rác hoặc đánh dấu đã đọc không được báo); thư máy chủ mail tự xếp thẳng vào Thư rác không nằm ở Hộp thư đến nên không được báo.
+- **Trợ lý**: công tắc toast "Thư mới (Mail)" theo máy (xem `docs/desktop-assistant.md`).
+- **Chưa có**: chế độ "Không làm phiền" theo giờ (hệ thống thông báo chung chưa có mẫu để dùng chung; trợ lý chỉ có "Tạm dừng báo" theo máy).
+
 ## Giới hạn đã biết và việc chưa làm
 Không làm giả những gì IMAP/SMTP không có:
 - **Danh mục chuẩn Exchange, hộp thư dùng chung kiểu Exchange, đồng bộ lịch/danh bạ CalDAV/CardDAV**: IMAP không có; PA Vietnam có hỗ trợ CalDAV/CardDAV hay không **chưa xác minh**. Danh mục màu dùng IMAP keyword (`$label1..6`), tên danh mục cố định ở client.

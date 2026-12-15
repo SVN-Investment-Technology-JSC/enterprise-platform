@@ -26,7 +26,12 @@ describeIf('sweepMail với máy chủ thư giả', () => {
     display_name: 'Bob',
   };
 
+  const prefs: { category: string; feed_enabled: boolean }[] = [];
+  let notifyMode = 'all';
   const run = async (text: string, values: unknown[] = []) => {
+    if (/information_schema\.columns/.test(text)) return { rows: [{ ready: true }] };
+    if (/FROM notification_schema\.preferences/.test(text)) return { rows: prefs.map((row) => ({ ...row })) };
+    if (/SELECT notify_mode FROM core_schema\.mail_accounts/.test(text)) return { rows: [{ notify_mode: notifyMode }] };
     if (/FROM core_schema\.mail_server_settings/.test(text))
       return { rows: [{ enabled: true, imap_host: host, imap_port: imapPort, imap_security: 'ssl', tls_servername: '', allow_invalid_certificate: true, allow_server_override: false }] };
     if (/FROM core_schema\.mail_accounts/.test(text)) return { rows: account.status === 'auth_failed' ? [] : [{ ...account }] };
@@ -69,6 +74,44 @@ describeIf('sweepMail với máy chủ thư giả', () => {
     });
     expect(await sweepMail(pool, 't1', options)).toEqual({ checked: 1, notified: 0 });
     expect(events).toHaveLength(1);
+  });
+
+  const send = async (subject: string, headers: Record<string, string> = {}) => {
+    const transport = createSmtpTransport({ host: host!, port: smtpPort, security: 'ssl', servername: undefined, allowInvalidCertificate: true, username: 'alice', password: 'alice-pass', clientName: 'erp.test' });
+    const built = await buildMessage({ from: { name: 'Alice', address: 'alice@erp.test' }, to: ['bob@erp.test'], cc: [], bcc: [], subject, html: '<p>x</p>', attachments: [], headers });
+    await sendRaw(transport, 'alice@erp.test', built);
+    transport.close();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  };
+
+  it('người dùng TẮT thông báo Mail (cài đặt thông báo chung): không phát sự kiện nhưng vẫn dời mốc, bật lại không dồn thư cũ', async () => {
+    const before = events.length;
+    prefs.push({ category: '*', feed_enabled: false });
+    await send('Thư lúc đang tắt');
+    expect(await sweepMail(pool, 't1', options)).toEqual({ checked: 1, notified: 0 });
+    expect(events).toHaveLength(before);
+    prefs.length = 0;
+    expect(await sweepMail(pool, 't1', options)).toEqual({ checked: 1, notified: 0 });
+    await send('Thư sau khi bật lại');
+    expect(await sweepMail(pool, 't1', options)).toEqual({ checked: 1, notified: 1 });
+    expect(events.at(-1)).toMatchObject({ payload: { subject: 'Thư sau khi bật lại', count: 1 } });
+    // Dòng riêng của loại (module mail, loại mail) thắng dòng cả phân hệ.
+    prefs.push({ category: 'mail', feed_enabled: true }, { category: '*', feed_enabled: false });
+    await send('Dòng riêng bật');
+    expect(await sweepMail(pool, 't1', options)).toEqual({ checked: 1, notified: 1 });
+    prefs.length = 0;
+  });
+
+  it('chế độ chỉ thư quan trọng: thư thường im, thư gắn độ quan trọng cao thì báo', async () => {
+    notifyMode = 'important';
+    const before = events.length;
+    await send('Thư thường');
+    expect(await sweepMail(pool, 't1', options)).toEqual({ checked: 1, notified: 0 });
+    await send('Thư gấp', { Importance: 'high', 'X-Priority': '1' });
+    expect(await sweepMail(pool, 't1', options)).toEqual({ checked: 1, notified: 1 });
+    expect(events.length).toBe(before + 1);
+    expect(events.at(-1)).toMatchObject({ payload: { subject: 'Thư gấp', count: 1 } });
+    notifyMode = 'all';
   });
 
   it('sai mật khẩu thì đánh dấu và không phát sự kiện', async () => {
