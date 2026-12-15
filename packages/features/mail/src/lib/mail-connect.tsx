@@ -2,7 +2,7 @@
 
 import { MAIL_SECURITY_LABELS, MAIL_SECURITY_MODES, defaultMailPort, type MailAccountInfo, type MailAccountServerOverride, type MailSecurity, type MailStatus } from '@enterprise-platform/contracts-mail';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { Loader2, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { mailApi } from './mail-api';
 import { Field, buttonClass, inputClass, primaryClass } from './mail-dialog';
@@ -48,7 +48,9 @@ export function MailConnect({ status, existing, onDone, onCancel }: MailConnectP
   const first = status.accounts.length === 0;
   const [email, setEmail] = useState(existing?.email ?? (first ? status.suggestedEmail : ''));
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState(existing?.displayName ?? (first ? status.suggestedName : ''));
+  const [show, setShow] = useState(false);
+  // Tên hiển thị không hỏi ở màn đăng nhập: lấy gợi ý từ hồ sơ, đổi sau ở Cài đặt Mail -> Hộp thư.
+  const displayName = existing?.displayName ?? (first ? status.suggestedName : '');
   const [custom, setCustom] = useState(false);
   const [override, setOverride] = useState<MailAccountServerOverride>({
     imap: { host: '', port: 993, security: 'ssl' },
@@ -83,24 +85,25 @@ export function MailConnect({ status, existing, onDone, onCancel }: MailConnectP
 
   return (
     <form onSubmit={submit} className="space-y-3" autoComplete="off">
-      {first ? <p className="text-[13px] text-slate-600">Nhập email và mật khẩu hộp thư công ty của bạn để dùng Mail ngay trong ERP.</p> : null}
-      <Field label="Địa chỉ email">
+      <Field label="Email">
         <input className={inputClass} type="email" required value={email} placeholder={emailPlaceholder} disabled={!!existing} onChange={(event) => setEmail(event.target.value)} autoFocus={!existing} />
       </Field>
-      <Field label="Mật khẩu hộp thư" hint="Mật khẩu của hộp thư mail (hoặc mật khẩu ứng dụng nếu nhà cung cấp yêu cầu). Được mã hoá, quản trị không đọc được.">
-        <input
-          className={inputClass}
-          type="password"
-          required={!existing}
-          autoComplete="new-password"
-          value={password}
-          placeholder={existing ? 'Để trống nếu giữ mật khẩu cũ' : ''}
-          onChange={(event) => setPassword(event.target.value)}
-          autoFocus={!!existing}
-        />
-      </Field>
-      <Field label="Tên hiển thị khi gửi thư">
-        <input className={inputClass} value={displayName} maxLength={200} onChange={(event) => setDisplayName(event.target.value)} />
+      <Field label="Mật khẩu" hint="Mật khẩu hộp thư (hoặc mật khẩu ứng dụng nếu nhà cung cấp yêu cầu). Được mã hoá.">
+        <div className="relative">
+          <input
+            className={`${inputClass} pr-9`}
+            type={show ? 'text' : 'password'}
+            required={!existing}
+            autoComplete="new-password"
+            value={password}
+            placeholder={existing ? 'Để trống nếu giữ mật khẩu cũ' : ''}
+            onChange={(event) => setPassword(event.target.value)}
+            autoFocus={!!existing}
+          />
+          <button type="button" aria-label={show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} title={show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} className="absolute right-1.5 top-1.5 grid h-6 w-6 cursor-pointer place-items-center rounded text-slate-500 hover:bg-slate-100" onClick={() => setShow((value) => !value)}>
+            {show ? <EyeOff size={15} /> : <Eye size={15} />}
+          </button>
+        </div>
       </Field>
       {status.limits.allowServerOverride ? (
         <div className="rounded border border-slate-200 p-2.5">
@@ -120,10 +123,7 @@ export function MailConnect({ status, existing, onDone, onCancel }: MailConnectP
           {error}
         </p>
       ) : null}
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <span className="flex items-center gap-1 text-[12px] text-slate-500">
-          <ShieldCheck size={14} /> Mã hoá, chỉ bạn dùng được
-        </span>
+      <div className="flex items-center justify-end gap-2 pt-1">
         <div className="flex gap-2">
           {onCancel ? (
             <button type="button" className={buttonClass} onClick={onCancel}>
@@ -131,7 +131,7 @@ export function MailConnect({ status, existing, onDone, onCancel }: MailConnectP
             </button>
           ) : null}
           <button type="submit" className={primaryClass} disabled={busy}>
-            {busy ? <Loader2 size={14} className="animate-spin" /> : null} Kiểm tra và lưu
+            {busy ? <Loader2 size={14} className="animate-spin" /> : null} Đăng nhập
           </button>
         </div>
       </div>

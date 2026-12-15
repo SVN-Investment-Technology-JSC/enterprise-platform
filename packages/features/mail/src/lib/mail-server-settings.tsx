@@ -180,7 +180,6 @@ export function MailServerSettingsDialog({ onClose, onSaved }: { onClose: () => 
             <div className="space-y-1 rounded border border-slate-200 bg-slate-50 p-2.5">
               <Result label="IMAP" part={result.imap} />
               <Result label="SMTP" part={result.smtp} />
-              <p className="text-[12px] text-slate-500">Kiểm tra bắt tay TLS và lời chào của máy chủ, chưa đăng nhập (mật khẩu thử khi từng người nối hộp thư).</p>
             </div>
           ) : null}
           {error ? (
