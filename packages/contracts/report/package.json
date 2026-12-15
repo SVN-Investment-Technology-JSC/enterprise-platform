@@ -1,0 +1,34 @@
+{
+  "name": "@enterprise-platform/contracts-report",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@enterprise-platform/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./engine": {
+      "@enterprise-platform/source": "./src/engine.ts",
+      "types": "./dist/engine.d.ts",
+      "import": "./dist/engine.js",
+      "default": "./dist/engine.js"
+    }
+  },
+  "nx": {
+    "name": "contracts-report",
+    "tags": [
+      "type:contract",
+      "scope:shared"
+    ]
+  },
+  "dependencies": {
+    "tslib": "^2.3.0"
+  }
+}

@@ -12,6 +12,8 @@ import {
   checkPayFormula,
   explainHrmPayPolicyLine,
   HRM_ATTENDANCE_PENALTY_BASES,
+  HRM_PENALTY_MAX_STEPS,
+  HRM_PENALTY_MAX_TIERS,
   HRM_PAY_ITEM_CATEGORIES,
   HRM_PAY_POLICY_METHOD_CATEGORY,
   HRM_PAY_POLICY_METHOD_LABELS,
@@ -75,6 +77,9 @@ export const PAY_POLICY_RESERVED_NAMES: readonly string[] = [
   'MANUAL_DEDUCTIONS',
   'REGISTERED_DEPENDENT_COUNT',
   'TRIP_ALLOWANCE_AMOUNT',
+  // Tiền khen thưởng / kỷ luật của quyết định nhân sự đã áp dụng trong kỳ
+  'BONUS_AMOUNT',
+  'PENALTY_AMOUNT',
   // Khoản tự động
   'TRIP_ALLOWANCE',
   'ADVANCE_DEDUCTION',
@@ -101,6 +106,10 @@ export const PAY_POLICY_RESERVED_NAMES: readonly string[] = [
   'UNPAID_DAYS_TOTAL',
   'LATE_EARLY_TIMES',
   'LATE_EARLY_EXCESS_TIMES',
+  'OT_WEEKDAY_MINUTES',
+  'OT_RESTDAY_MINUTES',
+  'OT_HOLIDAY_MINUTES',
+  'MEAL_DAYS',
 ];
 const RESERVED_PREFIXES = ['L_', 'SEG', 'KPI_', 'INPUT_', 'X_'];
 
@@ -201,6 +210,10 @@ function validateParams(
         prorate: oneOf(p['prorate'], ['NONE', 'WORKED'], name, 'Cách tính theo công', 'NONE'),
       };
     case 'PER_WORKDAY':
+      return {
+        amount: money(p['amount'], name, 'Số tiền'),
+        basis: oneOf(p['basis'], ['WORKDAY_UNITS', 'MEAL_DAYS'], name, 'Tính theo', 'WORKDAY_UNITS'),
+      };
     case 'KPI':
       return { amount: money(p['amount'], name, 'Số tiền') };
     case 'PER_HOUR':
@@ -234,11 +247,33 @@ function validateParams(
         fail(name, 'cần ít nhất một điều kiện chấm công');
       return params;
     }
-    case 'ATTENDANCE_PENALTY':
-      return {
-        amount: money(p['amount'], name, 'Số tiền trừ'),
-        basis: oneOf(p['basis'], [...HRM_ATTENDANCE_PENALTY_BASES], name, 'Tính trừ theo', 'LATE_EARLY_EXCESS_TIMES'),
+    case 'ATTENDANCE_PENALTY': {
+      const basis = oneOf(p['basis'], [...HRM_ATTENDANCE_PENALTY_BASES], name, 'Tính trừ theo', 'LATE_EARLY_EXCESS_TIMES');
+      const steps = (values: unknown, label: string): number[] => {
+        if (!Array.isArray(values) || !values.length || values.length > HRM_PENALTY_MAX_STEPS)
+          fail(name, `${label}: nhập từ 1 đến ${HRM_PENALTY_MAX_STEPS} mức tiền (lần 1, lần 2, …)`);
+        return (values as unknown[]).map((v, i) => money(v, name, `${label} lần ${i + 1}`) as number);
       };
+      if (basis === 'LATE_TIERED') {
+        const tiers = p['tiers'];
+        if (!Array.isArray(tiers) || !tiers.length || tiers.length > HRM_PENALTY_MAX_TIERS)
+          fail(name, `cần từ 1 đến ${HRM_PENALTY_MAX_TIERS} khung phút đi muộn`);
+        let previous = -1;
+        const normalized = (tiers as unknown[]).map((raw, index) => {
+          const t = (raw ?? {}) as Record<string, unknown>;
+          const from = count(t['fromMinutes'], name, `Khung ${index + 1}: từ phút`, true) ?? 0;
+          const to = count(t['toMinutes'], name, `Khung ${index + 1}: đến phút`, true);
+          if (to !== null && to <= from) fail(name, `khung ${index + 1}: "đến phút" phải lớn hơn "từ phút"`);
+          if (from < previous) fail(name, `khung ${index + 1} chồng lên khung trước`);
+          if (to === null && index !== (tiers as unknown[]).length - 1) fail(name, 'chỉ khung cuối được để trống "đến phút"');
+          previous = to ?? Number.MAX_SAFE_INTEGER;
+          return { fromMinutes: from, toMinutes: to, amounts: steps(t['amounts'], `Khung ${index + 1}`) };
+        });
+        return { basis, amount: null, tiers: normalized };
+      }
+      if (basis === 'MISSING_PUNCH_TIERED') return { basis, amount: null, amounts: steps(p['amounts'], 'Quên chấm công') };
+      return { amount: money(p['amount'], name, 'Số tiền trừ'), basis };
+    }
     case 'FORMULA': {
       const expression = typeof p['expression'] === 'string' ? p['expression'].replace(/\s+/g, ' ').trim() : '';
       // Gọi được các khoản lương khác bằng mã (trừ chính khoản này); tên biến hệ thống đã có trong danh mục.
@@ -254,9 +289,20 @@ function validateParams(
       return { required: p['required'] === true };
     case 'OT_PAY': {
       const hourly = oneOf(p['hourly'], ['FROM_SALARY', 'FIXED'], name, 'Đơn giá giờ', 'FROM_SALARY');
+      const raw = p['rates'];
+      let rates: { weekday: number; restDay: number; holiday: number } | null = null;
+      if (raw !== undefined && raw !== null) {
+        const r = raw as Record<string, unknown>;
+        rates = {
+          weekday: percent(r['weekday'], name, 'Hệ số ngày thường (%)', 1000),
+          restDay: percent(r['restDay'], name, 'Hệ số ngày nghỉ (%)', 1000),
+          holiday: percent(r['holiday'], name, 'Hệ số ngày lễ (%)', 1000),
+        };
+      }
       return {
         hourly,
         hourlyAmount: hourly === 'FIXED' ? money(p['hourlyAmount'], name, 'Đơn giá giờ') : null,
+        ...(rates ? { rates } : {}),
       };
     }
     case 'INSURANCE': {
@@ -280,10 +326,13 @@ function validateParams(
         if (upTo !== null) previous = upTo;
         return { upTo, percent: percent(bracket['percent'], name, `Thuế suất bậc ${index + 1} (%)`) };
       });
+      if (p['otPremiumExempt'] !== undefined && typeof p['otPremiumExempt'] !== 'boolean')
+        fail(name, 'ô "Miễn thuế phần tăng ca trả cao hơn" phải là có hoặc không');
       return {
         personalDeduction: money(p['personalDeduction'], name, 'Giảm trừ bản thân'),
         dependentDeduction: money(p['dependentDeduction'], name, 'Giảm trừ mỗi người phụ thuộc'),
         brackets: normalized,
+        ...(p['otPremiumExempt'] === true ? { otPremiumExempt: true } : {}),
       };
     }
   }

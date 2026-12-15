@@ -64,7 +64,7 @@ describe('validatePayPolicyLines', () => {
     expect(one('base', 'SALARY_PROFILE', { prorate: 'NONE', foo: 1 }).params).toEqual({ prorate: 'NONE' });
     expect(one('base', 'SALARY_PROFILE').params).toEqual({ prorate: 'WORKED' });
     expect(one('lunch', 'FIXED_MONTHLY', { amount: '500000' }).params).toEqual({ amount: 500_000, prorate: 'NONE' });
-    expect(one('lunch', 'PER_WORKDAY', { amount: 30_000 }).params).toEqual({ amount: 30_000 });
+    expect(one('lunch', 'PER_WORKDAY', { amount: 30_000 }).params).toEqual({ amount: 30_000, basis: 'WORKDAY_UNITS' });
     expect(one('lunch', 'PER_HOUR', { amount: 20_000 }).params).toEqual({ amount: 20_000, basis: 'PAID' });
     expect(one('fee', 'PERCENT', { percent: 1, base: 'base' }).params).toEqual({ percent: 1, base: 'base' });
     expect(one('dil', 'ATTENDANCE_RULE', { amount: 500_000, maxLateTimes: 3 }).params).toEqual({

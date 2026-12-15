@@ -86,6 +86,21 @@ export class PlatformAccessController {
     return this.identity.tenantOrganizationSnapshot(tenantId);
   }
 
+  /**
+   * Phạm vi xem theo nhánh của một người cho một loại dữ liệu (phân hệ hỏi khi lọc danh sách). `scope` null = không có
+   * phạm vi nào; có thì gồm đơn vị (đã gồm đơn vị con), nhân sự và tài khoản thuộc nhánh.
+   */
+  @Get('internal/v1/data-scopes/:tenantId/users/:userId')
+  async dataScopeForService(
+    @Req() request: Request,
+    @Param('tenantId') tenantId: string,
+    @Param('userId') userId: string,
+    @Query('area') area?: string,
+  ) {
+    this.requireService(request);
+    return { scope: await this.identity.dataScopes.resolveFor(tenantId, userId, area ?? '') };
+  }
+
   /** Chuỗi quản lý của một người — Procedure dùng để phân giải "quản lý trực tiếp". */
   @Get('internal/v1/organization-contexts/:tenantId/users/:userId/manager-chain')
   managerChainForService(
@@ -729,6 +744,57 @@ export class PlatformAccessController {
   async setUserPermissionGrants(@Req() request: Request, @Param('id') id: string, @Body() input: { actionKeys?: unknown }) {
     const p = await this.tenantManager(request); this.requireCsrf(request);
     return this.identity.authorization.setUserPermissionGrants(p.tenantId, p.userId, id, input?.actionKeys);
+  }
+
+  /** Phạm vi xem theo nhánh: danh sách (lọc theo người hoặc vai trò được cấp). */
+  @Get('v1/data-scope-grants')
+  async dataScopeGrants(
+    @Req() request: Request,
+    @Query('granteeType') granteeType?: string,
+    @Query('granteeId') granteeId?: string,
+  ) {
+    const p = await this.tenantAction(request, 'core.data_scope.manage');
+    return { grants: await this.identity.dataScopes.list(p.tenantId, { granteeType, granteeId }) };
+  }
+
+  /** Danh mục đơn vị, người dùng, vai trò cho ô chọn của màn cấu hình phạm vi. */
+  @Get('v1/data-scope-grants/options')
+  async dataScopeOptions(@Req() request: Request) {
+    const p = await this.tenantAction(request, 'core.data_scope.manage');
+    return this.identity.dataScopes.options(p.tenantId);
+  }
+
+  /** Xem trước nhánh trước khi lưu: số đơn vị (gồm đơn vị con) và số nhân sự đang thuộc nhánh. */
+  @Get('v1/data-scope-grants/preview')
+  async previewDataScope(@Req() request: Request, @Query('unitIds') unitIds?: string) {
+    const p = await this.tenantAction(request, 'core.data_scope.manage');
+    const ids = (unitIds ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+    return this.identity.dataScopes.preview(p.tenantId, ids);
+  }
+
+  @Post('v1/data-scope-grants')
+  async createDataScopeGrant(@Req() request: Request, @Body() input: Record<string, unknown>) {
+    const p = await this.tenantAction(request, 'core.data_scope.manage'); this.requireCsrf(request);
+    return { grant: await this.identity.dataScopes.save(p.tenantId, p.userId, input) };
+  }
+
+  @Patch('v1/data-scope-grants/:id')
+  async updateDataScopeGrant(@Req() request: Request, @Param('id') id: string, @Body() input: Record<string, unknown>) {
+    const p = await this.tenantAction(request, 'core.data_scope.manage'); this.requireCsrf(request);
+    return { grant: await this.identity.dataScopes.save(p.tenantId, p.userId, input, id) };
+  }
+
+  @Delete('v1/data-scope-grants/:id')
+  async deleteDataScopeGrant(@Req() request: Request, @Param('id') id: string) {
+    const p = await this.tenantAction(request, 'core.data_scope.manage'); this.requireCsrf(request);
+    return this.identity.dataScopes.remove(p.tenantId, p.userId, id);
+  }
+
+  /** Phạm vi theo nhánh của chính người gọi (để giao diện hiện "Phạm vi của bạn" và ô lọc đơn vị). */
+  @Get('v1/me/data-scopes')
+  async myDataScopes(@Req() request: Request) {
+    const p = await this.tenantUser(request);
+    return this.identity.dataScopes.mine(p.tenantId, p.userId);
   }
 
   private async principal(request: Request): Promise<AuthenticatedPrincipal> {

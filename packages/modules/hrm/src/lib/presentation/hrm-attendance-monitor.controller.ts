@@ -26,7 +26,8 @@ const MANAGER: readonly HrmAction[] = ['hrm.request.approve', 'hrm.attendance.re
 
 /**
  * Giám sát chấm công theo ngày. Phạm vi do server quyết định: có quyền xem chấm công/bảng công thì thấy toàn công ty;
- * người quản lý (có quyền duyệt) chỉ thấy cấp dưới theo sơ đồ tổ chức; người khác bị từ chối.
+ * người quản lý (có quyền duyệt) chỉ thấy cấp dưới theo sơ đồ tổ chức; người có phạm vi xem chấm công theo nhánh thấy
+ * nhân sự trong nhánh; người khác bị từ chối.
  */
 @UseInterceptors(HrmMissingSchemaInterceptor)
 @Controller('v1')
@@ -50,17 +51,23 @@ export class HrmAttendanceMonitorController {
           scope: 'ALL',
         }),
       };
-    if (!MANAGER.some((p) => this.ctx.has(context, p)))
+    // Người có phạm vi xem chấm công theo nhánh (cấp ở màn Phân quyền) thấy mọi nhân sự trong nhánh, cộng cấp dưới nếu là quản lý.
+    const manager = MANAGER.some((p) => this.ctx.has(context, p));
+    const branch = await this.ctx.branchScope(context, 'hrm.attendance');
+    if (!manager && !branch)
       throw new ForbiddenException({
         code: 'PERMISSION_DENIED',
         message: 'Bạn không có quyền xem giám sát chấm công',
       });
-    const own = await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId);
-    const team = await loadTeamEmployeeIds(pool, tenantId, own.employeeId);
+    const team = new Set<string>(branch ?? []);
+    if (manager) {
+      const own = await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId);
+      for (const id of await loadTeamEmployeeIds(pool, tenantId, own.employeeId)) team.add(id);
+    }
     return {
       data: await loadAttendanceMonitor(pool, tenantId, {
         date,
-        employeeIds: team,
+        employeeIds: [...team],
         scope: 'TEAM',
       }),
     };

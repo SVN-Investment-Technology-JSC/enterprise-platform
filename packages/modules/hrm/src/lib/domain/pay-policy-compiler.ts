@@ -23,6 +23,7 @@
  */
 import type { HrmPayItemCategory } from '@enterprise-platform/contracts-hrm';
 import type { PayrollComponent } from './payroll-formula.js';
+import type { TieredPenaltyParams } from './attendance-penalty-tiers.js';
 import {
   explainPayLine,
   isReservedPayItemCode,
@@ -79,6 +80,13 @@ export interface PaySegmentFacts {
   readonly weightedOtMinutes: number;
   /** Mức lương tháng trong hồ sơ lương hiệu lực của đoạn. */
   readonly baseSalary: number;
+  /** Phút tăng ca thực tế (chưa nhân hệ số), tổng và tách theo loại ngày (thường / nghỉ tuần / lễ). */
+  readonly otMinutes?: number;
+  readonly otWeekdayMinutes?: number;
+  readonly otRestdayMinutes?: number;
+  readonly otHolidayMinutes?: number;
+  /** Số ngày được tính cơm ca của đoạn. */
+  readonly mealDays?: number;
 }
 
 export const SEGMENT_INPUT_FIELDS: Readonly<Record<keyof PaySegmentFacts, string>> = {
@@ -88,6 +96,11 @@ export const SEGMENT_INPUT_FIELDS: Readonly<Record<keyof PaySegmentFacts, string
   workedMinutes: 'WORKED_MINUTES',
   weightedOtMinutes: 'WEIGHTED_OT_MINUTES',
   baseSalary: 'BASE_SALARY',
+  otMinutes: 'OT_MINUTES',
+  otWeekdayMinutes: 'OT_WEEKDAY_MINUTES',
+  otRestdayMinutes: 'OT_RESTDAY_MINUTES',
+  otHolidayMinutes: 'OT_HOLIDAY_MINUTES',
+  mealDays: 'MEAL_DAYS',
 };
 
 /** `SEG<k>_<BIẾN>` cho từng đoạn (k từ 1), làm tròn 2 chữ số như các biến hệ thống. */
@@ -142,6 +155,14 @@ export interface PayVariableInput {
   readonly required: boolean;
 }
 
+/** Số bên tính lương phải tính từ các ngày của bảng công (khoản trừ theo bậc số lần), cấp vào biến `name`. */
+export interface PayComputedInput {
+  readonly name: string;
+  readonly payItemId: string;
+  readonly payItemName: string;
+  readonly params: TieredPenaltyParams;
+}
+
 export interface PayCompileResult {
   readonly components: CompiledPayComponent[];
   /** Tham số dòng thành biến (truy xuất được trong snapshot). */
@@ -154,6 +175,8 @@ export interface PayCompileResult {
   readonly pendingInputs: readonly PayPolicyPendingInput[];
   /** Số nhập mỗi kỳ (%KPI, số tiền thực tế). */
   readonly variableInputs: readonly PayVariableInput[];
+  /** Số tính từ ngày công (trừ theo bậc số lần); bên gọi tính bằng `tieredPenalty` rồi cấp vào input. */
+  readonly computedInputs: readonly PayComputedInput[];
   /** Mã thành phần thu nhập tính thuế (ghi vào payroll_employee_totals.taxable_income), null nếu không có thuế. */
   readonly taxableIncomeCode: string | null;
 }
@@ -190,6 +213,9 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
   const used = new Set<string>();
   const pending = new Set<PayPolicyPendingInput>();
   const variables: PayVariableInput[] = [];
+  const computed: PayComputedInput[] = [];
+  /** Phần tiền tăng ca được miễn thuế (trả cao hơn giờ thường), theo mã khoản tăng ca: các đoạn cộng lại. */
+  const otTaxFree = new Map<string, string[]>();
   const ref = (name: string) => (used.add(name), name);
   const param = (name: string, value: unknown) => {
     params[name] = literal(Number(value ?? 0));
@@ -249,7 +275,7 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
         return p['prorate'] === 'WORKED' ? byWorked(amount, k) : fullMonth(amount, k);
       }
       case 'PER_WORKDAY':
-        return `${L('AMOUNT', p['amount'])} * ${seg(k, 'WORKDAY_UNITS')}`;
+        return `${L('AMOUNT', p['amount'])} * ${seg(k, p['basis'] === 'MEAL_DAYS' ? 'MEAL_DAYS' : 'WORKDAY_UNITS')}`;
       case 'PER_HOUR':
         return `${L('AMOUNT', p['amount'])} * ${seg(k, p['basis'] === 'ACTUAL' ? 'WORKED_MINUTES' : 'PAID_MINUTES')} / 60`;
       case 'PERCENT': {
@@ -290,12 +316,34 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
       }
       case 'OT_PAY': {
         const factor = `${sys('OT_COUNTED_MINUTES')} / ${sys('OT_MINUTES')}`;
-        const pay =
-          p['hourly'] === 'FIXED'
-            ? `${L('HOURLY_AMOUNT', p['hourlyAmount'])} * ${seg(k, 'WEIGHTED_OT_MINUTES')} / 60 * ${factor}`
-            : `IF(${sys('STANDARD_PERIOD_MINUTES')} == 0, 0, ${seg(k, 'BASE_SALARY')} * ${seg(k, 'WEIGHTED_OT_MINUTES')} / ${sys('STANDARD_PERIOD_MINUTES')} * ${factor})`;
+        const fixedRate = p['hourly'] === 'FIXED' ? L('HOURLY_AMOUNT', p['hourlyAmount']) : null;
+        /** Tiền của một lượng "phút quy đổi" (đã nhân hệ số), theo đơn giá giờ cố định hoặc lương hồ sơ / phút chuẩn kỳ. */
+        const payOf = (minutes: string) =>
+          fixedRate
+            ? `${fixedRate} * (${minutes}) / 60 * ${factor}`
+            : `IF(${sys('STANDARD_PERIOD_MINUTES')} == 0, 0, ${seg(k, 'BASE_SALARY')} * (${minutes}) / ${sys('STANDARD_PERIOD_MINUTES')} * ${factor})`;
+        const rates = p['rates'] as Record<string, unknown> | null | undefined;
+        let weighted: string;
+        let premium: string;
+        if (rates) {
+          // Hệ số theo loại ngày trên phút thực tế; phần trên 100% là phần trả cao hơn giờ thường.
+          const kinds: [string, string, unknown][] = [
+            ['OT_WEEKDAY_MINUTES', 'RATE_WEEKDAY', rates['weekday']],
+            ['OT_RESTDAY_MINUTES', 'RATE_RESTDAY', rates['restDay']],
+            ['OT_HOLIDAY_MINUTES', 'RATE_HOLIDAY', rates['holiday']],
+          ];
+          const terms = kinds.map(([field, label, value]) => ({ minutes: seg(k, field), rate: L(label, value) }));
+          weighted = `(${terms.map((t) => `${t.minutes} * ${t.rate}`).join(' + ')}) / 100`;
+          premium = `(${terms.map((t) => `${t.minutes} * MAX(0, ${t.rate} - 100)`).join(' + ')}) / 100`;
+        } else {
+          weighted = seg(k, 'WEIGHTED_OT_MINUTES');
+          premium = `MAX(0, ${seg(k, 'WEIGHTED_OT_MINUTES')} - ${seg(k, 'OT_MINUTES')})`;
+        }
+        const free = otTaxFree.get(item.code) ?? [];
+        free.push(`IF(${sys('OT_MINUTES')} == 0, 0, ${payOf(premium)})`);
+        otTaxFree.set(item.code, free);
         // Trần nghỉ bù: chỉ trả phần OT được tính lương (OT_COUNTED_MINUTES = OT_MINUTES khi chưa bật quy tắc).
-        return `IF(${sys('OT_MINUTES')} == 0, 0, ${pay})`;
+        return `IF(${sys('OT_MINUTES')} == 0, 0, ${payOf(weighted)})`;
       }
       default:
         throw new Error(`Khoản "${item.name}": cách tính ${line.method} không tính theo đoạn ngày`);
@@ -403,8 +451,33 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
   // Trừ theo chấm công: số tiền × biến công của cả kỳ (đã chốt ở bảng công), tính một lần cho kỳ. Không có vi phạm thì bằng 0.
   for (const item of itemOrder.filter((i) => isMonthly(i.id) && lastLine(i.id).method === 'ATTENDANCE_PENALTY')) {
     const p = lastLine(item.id).params as Record<string, unknown>;
-    const amount = param(`L_${item.code}_AMOUNT`, p['amount']);
     const basis = p['basis'];
+    if (basis === 'LATE_TIERED' || basis === 'MISSING_PUNCH_TIERED') {
+      // Theo bậc số lần: tiền phụ thuộc thứ tự từng ngày nên bên tính lương tính từ ngày công rồi cấp vào biến.
+      const name = `X_PEN_${item.code}`;
+      computed.push({
+        name,
+        payItemId: item.id,
+        payItemName: item.name,
+        params: {
+          basis,
+          tiers: (p['tiers'] as TieredPenaltyParams['tiers']) ?? null,
+          amounts: (p['amounts'] as TieredPenaltyParams['amounts']) ?? null,
+        },
+      });
+      components.push({
+        code: item.code,
+        type: payItemComponentType(item.category),
+        name: item.name,
+        formula: name,
+        role: 'LINE',
+        payItemId: item.id,
+        explanation: explainPayLine(lastLine(item.id), items),
+        sources: sourcesOf(item.id),
+      });
+      continue;
+    }
+    const amount = param(`L_${item.code}_AMOUNT`, p['amount']);
     const quantity =
       basis === 'ABSENCE_UNAUTHORIZED_HOURS'
         ? `${ref('ABSENCE_UNAUTHORIZED_MINUTES')} / 60`
@@ -454,7 +527,23 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
     const taxable = totalCodes((i) => EARNING_CATEGORIES.includes(i.category) && i.taxable);
     const insurance = totalCodes((i) => i.category === 'INSURANCE');
     const income = [...taxable, ...(taxable.length ? [] : ['0'])].join(' + ');
+    // Miễn thuế phần tiền tăng ca trả cao hơn giờ thường (khoản tăng ca có chịu thuế).
+    const otFree: string[] = [];
+    if (p['otPremiumExempt'] === true)
+      for (const ot of itemOrder.filter((i) => i.category === 'OVERTIME' && i.taxable && otTaxFree.has(i.code))) {
+        const code = `X_OTFREE_${ot.code}`;
+        components.push({
+          code,
+          type: PAY_POLICY_INFO_TYPE,
+          name: `${ot.name}: phần miễn thuế`,
+          formula: otTaxFree.get(ot.code)!.join(' + '),
+          role: 'HELPER',
+          explanation: 'Phần tiền tăng ca trả cao hơn giờ làm việc bình thường, không tính vào thu nhập chịu thuế',
+        });
+        otFree.push(code);
+      }
     const minus = [
+      ...otFree,
       ...insurance,
       L('PERSONAL_DEDUCTION', p['personalDeduction']),
       `${sys('REGISTERED_DEPENDENT_COUNT')} * ${L('DEPENDENT_DEDUCTION', p['dependentDeduction'])}`,
@@ -467,7 +556,7 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
       formula: `MAX(0, ${income} - ${minus.join(' - ')})`,
       role: 'HELPER',
       explanation:
-        'Σ khoản chịu thuế − Σ bảo hiểm bắt buộc − giảm trừ bản thân − số người phụ thuộc × giảm trừ người phụ thuộc, không âm',
+        'Σ khoản chịu thuế − phần tăng ca miễn thuế (nếu bật) − Σ bảo hiểm bắt buộc − giảm trừ bản thân − số người phụ thuộc × giảm trừ người phụ thuộc, không âm',
     });
     const brackets = p['brackets'] as { upTo: number | null; percent: number }[];
     let lower = '0';
@@ -536,6 +625,7 @@ export function compilePayPolicy(input: PayCompileInput): PayCompileResult {
     segmentInputs: [...used].filter((name) => /^SEG\d+_/.test(name)).sort(),
     pendingInputs: [...pending],
     variableInputs: variables,
+    computedInputs: computed,
     taxableIncomeCode,
   };
 }

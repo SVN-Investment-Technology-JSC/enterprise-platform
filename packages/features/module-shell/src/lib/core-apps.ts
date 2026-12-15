@@ -1,6 +1,6 @@
 /**
  * Ứng dụng lõi: chức năng chung của hệ thống có trang riêng nhưng không phải phân hệ (không có entitlement, không có
- * trong `module_registry`, không có trong ma trận phân quyền theo phân hệ). Hiện có Lịch biểu.
+ * trong `module_registry`, không có trong ma trận phân quyền theo phân hệ). Hiện có Lịch biểu và Báo cáo.
  *
  * Danh sách này được nối vào CUỐI danh mục phân hệ ở mọi nơi hiện ứng dụng (lưới "Tìm phân hệ", "Ứng dụng đang dùng" của
  * thanh bên, tìm nhanh), nên người dùng luôn thấy các phân hệ trước rồi mới tới ứng dụng lõi. `launchUrl` là đường dẫn
@@ -29,6 +29,15 @@ export const CORE_APPS: readonly CoreApp[] = [
     icon: 'LB',
     entitlementStatus: 'active',
     requiredAction: 'core.calendar.read',
+  },
+  {
+    key: 'report',
+    name: 'Báo cáo',
+    description: 'Tự dựng báo cáo từ dữ liệu các phân hệ: thẻ số, bảng, biểu đồ; chia sẻ cho người, đơn vị',
+    launchUrl: '/reports',
+    icon: 'BC',
+    entitlementStatus: 'active',
+    requiredAction: 'report.access',
   },
 ];
 

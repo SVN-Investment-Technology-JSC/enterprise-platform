@@ -14,6 +14,7 @@ import {
   lifecycleAudit,
   timestamp,
 } from '../infrastructure/hrm-lifecycle.js';
+import { deactivateEmployeeProfile } from '../infrastructure/hrm-decision-effects.js';
 import type { Pool, PoolClient } from 'pg';
 import { listCareerEvents, loadDirectManager } from '../infrastructure/hrm-personnel-decisions.js';
 import { loadTeamEmployeeIds } from '../infrastructure/hrm-attendance-monitor.js';
@@ -68,7 +69,10 @@ import {
   canSeeSalaryFields,
   redactContractSalary,
   redactProfileSalary,
+  canSeeEmployeeSalary,
+  canSeeInsurance,
 } from '../infrastructure/hrm-salary-visibility.js';
+import { loadSalaryRankFilter } from '../infrastructure/hrm-payslip-policy.js';
 import {
   redactSensitiveDependent,
   redactSensitiveProfile,
@@ -110,6 +114,22 @@ export class HrmEmployeeController {
   // Employee Profile APIs (P2_S3_HRM_API.md § 7)
   // --------------------------------------------------------------------------
 
+  /**
+   * Ngữ cảnh danh sách nhân viên: người có `hrm.employee.read` xem mọi nhân viên (`branch` = null); người có phạm vi
+   * "Hồ sơ cơ bản" theo nhánh (cấp ở màn Phân quyền) chỉ xem nhân sự trong nhánh, đã che lương và giấy tờ.
+   */
+  private async employeeListContext(req: Request) {
+    try {
+      return { context: await this.ctx.getContext(req, 'hrm.employee.read'), branch: null as string[] | null };
+    } catch (error) {
+      if (!(error instanceof ForbiddenException)) throw error;
+      const context = await this.ctx.getContext(req, 'hrm.read');
+      const branch = await this.ctx.branchScope(context, 'hrm.employee');
+      if (!branch) throw error;
+      return { context, branch };
+    }
+  }
+
   @Get('employees')
   async listEmployees(
     @Req() req: Request,
@@ -118,15 +138,16 @@ export class HrmEmployeeController {
     @Query('page_size') sizeStr = '20',
     @Query('search') search = '',
   ) {
-    const context = await this.ctx.getContext(req, 'hrm.employee.read');
+    const { context, branch } = await this.employeeListContext(req);
     const { pool, tenantId } = context;
-    const seesSalary = canSeeSalaryFields(context.principal.permissions, false);
+    const seesSalary = !branch && canSeeSalaryFields(context.principal.permissions, false);
     const page = Math.max(1, parseInt(pageStr, 10) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(sizeStr, 10) || 20));
     const filter = `tenant_id = $1 AND deleted_at IS NULL
       AND ($2::text IS NULL OR employment_status = $2)
-      AND ($3 = '' OR full_name ILIKE '%' || $3 || '%' OR employee_code ILIKE '%' || $3 || '%')`;
-    const args = [tenantId, status || null, search.trim()];
+      AND ($3 = '' OR full_name ILIKE '%' || $3 || '%' OR employee_code ILIKE '%' || $3 || '%')
+      AND ($4::uuid[] IS NULL OR employee_id = ANY($4::uuid[]))`;
+    const args = [tenantId, status || null, search.trim(), branch];
     const count = await pool.query(
       `SELECT count(*)::int AS total FROM hrm_schema.employee_directory WHERE ${filter}`,
       args,
@@ -142,16 +163,22 @@ export class HrmEmployeeController {
            AND ec.parent_contract_id IS NULL
          ORDER BY (ec.status = 'ACTIVE') DESC, (ec.contract_type IN ('DEFINITE', 'INDEFINITE')) DESC, (ec.sign_date IS NOT NULL) DESC, ec.effective_from DESC, ec.created_at DESC LIMIT 1) AS contract_type
       FROM hrm_schema.employee_directory ed WHERE ${filter}
-      ORDER BY ed.employee_code, ed.employee_id LIMIT $4 OFFSET $5`,
+      ORDER BY ed.employee_code, ed.employee_id LIMIT $5 OFFSET $6`,
       [...args, pageSize, (page - 1) * pageSize],
     );
-    const seesSensitive = this.ctx.has(context, 'hrm.employee.sensitive');
+    // Người chỉ xem theo nhánh sơ đồ tổ chức không thấy thông tin nhạy cảm, bảo hiểm, lương.
+    const seesSensitive = !branch && this.ctx.has(context, 'hrm.employee.sensitive');
+    const keepInsurance = !branch && canSeeInsurance(context.principal.permissions, false);
+    // Chức vụ thấp hơn không xem lương chức vụ cao hơn (Thiết lập lương).
+    const rank = seesSalary ? await loadSalaryRankFilter(pool, tenantId, context.principal) : null;
     return {
       data: rows.rows.map((row) => {
         const isSelf = row.user_id === context.principal.userId;
         const profile = this.mapProfile(row);
-        const visible = seesSensitive || isSelf ? profile : redactSensitiveProfile(profile);
-        return seesSalary || isSelf ? visible : redactProfileSalary(visible);
+        const visible = seesSensitive || isSelf ? profile : redactSensitiveProfile(profile, { keepInsurance });
+        return isSelf || (seesSalary && canSeeEmployeeSalary(context.principal.permissions, isSelf, rank, String(row.employee_id)))
+          ? visible
+          : redactProfileSalary(visible);
       }),
       meta: { page, pageSize, total: count.rows[0].total },
     };
@@ -795,14 +822,20 @@ export class HrmEmployeeController {
     @Req() req: Request,
     @Param('employeeId') employeeId: string,
   ) {
-    const context = await this.ctx.getRequestContext(
-      req,
-      employeeId,
-      'hrm.employee.read',
-      'hrm.self.read',
-    );
-    const { pool, tenantId } = context;
     requireUuid(employeeId, 'Nhân viên');
+    let context: Awaited<ReturnType<HrmContextService['getRequestContext']>>;
+    let basicOnly = false;
+    try {
+      context = await this.ctx.getRequestContext(req, employeeId, 'hrm.employee.read', 'hrm.self.read');
+    } catch (error) {
+      if (!(error instanceof ForbiddenException)) throw error;
+      const base = await this.ctx.getContext(req, 'hrm.read');
+      const branch = await this.ctx.branchScope(base, 'hrm.employee');
+      if (!branch?.includes(employeeId)) throw error;
+      context = { ...base, employeeId };
+      basicOnly = true;
+    }
+    const { pool, tenantId } = context;
     const res = await pool.query(
       `SELECT * FROM hrm_schema.employee_directory
       WHERE tenant_id = $1 AND employee_id = $2 AND deleted_at IS NULL`,
@@ -813,6 +846,13 @@ export class HrmEmployeeController {
         code: 'HRM_EMPLOYEE_NOT_FOUND',
         message: `Employee profile not found for ID: ${employeeId}`,
       });
+    }
+    if (basicOnly) {
+      const basic = this.mapProfile(res.rows[0], await this.managerOrg(pool, tenantId, employeeId), [], []);
+      return {
+        data: redactProfileSalary(redactSensitiveProfile(basic)),
+        meta: { requestId: req.headers['x-request-id'] as string },
+      };
     }
     // Query dependents for this employee
     const depRes = await pool.query(
@@ -840,9 +880,12 @@ export class HrmEmployeeController {
     );
     const isSelf = res.rows[0].user_id === context.principal.userId;
     const visible =
-      isSelf || this.ctx.has(context, 'hrm.employee.sensitive') ? profile : redactSensitiveProfile(profile);
+      isSelf || this.ctx.has(context, 'hrm.employee.sensitive')
+        ? profile
+        : redactSensitiveProfile(profile, { keepInsurance: canSeeInsurance(context.principal.permissions, false) });
+    const rank = isSelf ? null : await loadSalaryRankFilter(pool, tenantId, context.principal);
     return {
-      data: canSeeSalaryFields(context.principal.permissions, isSelf)
+      data: canSeeEmployeeSalary(context.principal.permissions, isSelf, rank, employeeId)
         ? visible
         : redactProfileSalary(visible),
       meta: { requestId: req.headers['x-request-id'] as string },
@@ -1238,48 +1281,16 @@ export class HrmEmployeeController {
     );
     const date = requireDate(body.effectiveDate, 'effectiveDate'),
       reason = requireText(body.reason, 'reason', 2000);
+    // Cùng luật với quyết định chấm dứt HĐLĐ (hrm-decision-effects.ts).
     const row = await hrmTransaction(pool, async (db) => {
-      await lockEmployee(db, tenantId, employeeId);
-      const before = await lockLifecycleRow(
-        db,
-        'employee_profiles',
-        tenantId,
-        employeeId,
-        body.expectedUpdatedAt,
-      );
-      if (['RESIGNED', 'TERMINATED'].includes(before.employment_status))
-        throw new ConflictException('Nhân viên đã ngừng hoạt động');
       const today = (await db.query('SELECT CURRENT_DATE AS today')).rows[0]
         .today;
-      if (date < isoDate(before.join_date) || date > isoDate(today))
-        throw new BadRequestException(
-          'Ngày ngừng phải từ ngày vào làm đến hôm nay',
-        );
-      const updated = await updateLifecycleRow(
-        db,
-        'employee_profiles',
-        tenantId,
-        employeeId,
-        {
-          employment_status: 'RESIGNED',
-          inactive_from: date,
-          inactive_reason: reason,
-          updated_by: principal.userId,
-        },
-      );
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'EMPLOYEE_DEACTIVATED',
-        employeeId,
-        {
-          effectiveDate: date,
-          reason,
-          previousStatus: before.employment_status,
-        },
-      );
-      return updated;
+      return deactivateEmployeeProfile(db, tenantId, principal.userId, employeeId, {
+        effectiveDate: date,
+        reason,
+        today: isoDate(today),
+        expectedUpdatedAt: body.expectedUpdatedAt,
+      });
     });
     return { data: this.mapProfile(row) };
   }
@@ -1831,9 +1842,12 @@ export class HrmEmployeeController {
       'SELECT user_id FROM core_schema.employees WHERE tenant_id = $1 AND id = $2',
       [tenantId, employeeId],
     );
-    const seesSalary = canSeeSalaryFields(
+    const isOwner = owner.rows[0]?.user_id === context.principal.userId;
+    const seesSalary = canSeeEmployeeSalary(
       context.principal.permissions,
-      owner.rows[0]?.user_id === context.principal.userId,
+      isOwner,
+      isOwner ? null : await loadSalaryRankFilter(pool, tenantId, context.principal),
+      employeeId,
     );
     const res = await pool.query(
       `SELECT * FROM hrm_schema.employment_contracts

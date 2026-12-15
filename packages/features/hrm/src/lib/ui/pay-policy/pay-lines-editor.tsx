@@ -14,12 +14,15 @@ import {
   PARAM_FIELDS,
   defaultParams,
   explainDraft,
+  fieldVisible,
   methodOptionsFor,
   newLineKey,
   suggestedMethod,
   type BracketDraft,
   type LineDraft,
   type ParamField,
+  type ParamValue,
+  type TierDraft,
 } from '../../pay-policy-form';
 import { Button } from '../button';
 import { Input } from '../input';
@@ -41,9 +44,13 @@ function ParamInput({
   line: LineDraft;
   items: readonly HrmPayItem[];
   disabled: boolean;
-  onChange: (value: string | boolean | BracketDraft[]) => void;
+  onChange: (value: ParamValue) => void;
 }) {
   const value = line.params[field.key];
+  if (field.kind === 'steps')
+    return <StepsInput label={field.label} values={Array.isArray(value) ? (value as string[]) : []} disabled={disabled} onChange={onChange} />;
+  if (field.kind === 'tiers')
+    return <TiersInput label={field.label} tiers={Array.isArray(value) ? (value as TierDraft[]) : []} disabled={disabled} onChange={onChange} />;
   const label = `${field.label}${field.optional ? ' (không bắt buộc)' : ''}`;
   if (field.kind === 'money')
     return (
@@ -96,7 +103,7 @@ function ParamInput({
       />
     );
   }
-  const brackets = Array.isArray(value) ? value : [];
+  const brackets = Array.isArray(value) ? (value as BracketDraft[]) : [];
   const setBracket = (index: number, patch: Partial<BracketDraft>) =>
     onChange(brackets.map((b, i) => (i === index ? { ...b, ...patch } : b)));
   return (
@@ -148,6 +155,132 @@ function ParamInput({
           className="text-[12px] font-semibold text-blue-700 hover:underline"
         >
           + Thêm bậc
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Khung phút đi muộn: (từ, đến] phút, mỗi khung có mức tiền theo lần. */
+export function TiersInput({
+  label,
+  tiers,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  tiers: readonly TierDraft[];
+  disabled: boolean;
+  onChange: (tiers: TierDraft[]) => void;
+}) {
+  const setTier = (index: number, patch: Partial<TierDraft>) => onChange(tiers.map((t, i) => (i === index ? { ...t, ...patch } : t)));
+  const minutes = (text: string) => text.replace(/[^0-9]/g, '');
+  return (
+    <div className="space-y-2" role="group" aria-label={label}>
+      {tiers.map((tier, index) => (
+        <div key={index} className="space-y-1 rounded-md border border-slate-200 bg-slate-50/60 p-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-normal text-slate-600">
+            <span className="shrink-0">Muộn trên</span>
+            <Input
+              aria-label={`Khung ${index + 1}: muộn trên (phút)`}
+              inputMode="numeric"
+              value={tier.from}
+              disabled={disabled}
+              onChange={(e) => setTier(index, { from: minutes(e.target.value) })}
+              className="h-8 w-14 text-[13px]"
+            />
+            <span className="shrink-0">đến</span>
+            <Input
+              aria-label={`Khung ${index + 1}: đến (phút)`}
+              inputMode="numeric"
+              value={tier.to}
+              disabled={disabled}
+              placeholder="∞"
+              onChange={(e) => setTier(index, { to: minutes(e.target.value) })}
+              className="h-8 w-14 text-[13px]"
+            />
+            <span className="shrink-0">phút</span>
+            {!disabled && tiers.length > 1 ? (
+              <button
+                type="button"
+                aria-label={`Bỏ khung ${index + 1}`}
+                onClick={() => onChange(tiers.filter((_, i) => i !== index))}
+                className="ml-auto rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+          <StepsInput
+            label={`Khung ${index + 1}`}
+            values={[...tier.amounts]}
+            disabled={disabled}
+            onChange={(amounts) => setTier(index, { amounts })}
+          />
+        </div>
+      ))}
+      {!disabled && tiers.length < 6 ? (
+        <button
+          type="button"
+          onClick={() => {
+            const last = tiers[tiers.length - 1];
+            onChange([...tiers, { from: last?.to || '', to: '', amounts: [''] }]);
+          }}
+          className="text-[12px] font-semibold text-blue-700 hover:underline"
+        >
+          + Thêm khung phút
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Mức tiền theo lần: lần 1, lần 2, …; từ lần cuối trở đi lấy mức cuối. */
+export function StepsInput({
+  label,
+  values,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  values: string[];
+  disabled: boolean;
+  onChange: (values: string[]) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[12px] font-normal text-slate-500" role="group" aria-label={`${label}: mức theo lần`}>
+      {values.map((amount, index) => (
+        <span key={index} className="flex items-center gap-1">
+          <span className="shrink-0">{index === values.length - 1 && values.length > 1 ? `Lần ${index + 1}+` : `Lần ${index + 1}`}</span>
+          <VnNumberInput
+            aria-label={`${label}: lần ${index + 1}`}
+            value={amount}
+            maxDecimals={0}
+            disabled={disabled}
+            placeholder="đ"
+            onChange={(v) => onChange(values.map((x, i) => (i === index ? v : x)))}
+            className={`${moneyClass} h-8 w-24 text-[13px]`}
+          />
+        </span>
+      ))}
+      {!disabled && values.length < 10 ? (
+        <button
+          type="button"
+          aria-label={`${label}: thêm lần`}
+          onClick={() => onChange([...values, ''])}
+          className="rounded px-1.5 py-1 font-semibold text-blue-700 hover:bg-blue-50"
+        >
+          + lần
+        </button>
+      ) : null}
+      {!disabled && values.length > 1 ? (
+        <button
+          type="button"
+          aria-label={`${label}: bỏ lần cuối`}
+          onClick={() => onChange(values.slice(0, -1))}
+          className="rounded px-1.5 py-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
+        >
+          − lần
         </button>
       ) : null}
     </div>
@@ -307,7 +440,7 @@ export function PayLinesEditor({
               ) : null}
               {fields
                 .filter((field) => field.kind !== 'formula')
-                .filter((field) => !field.when || line.params[field.when.key] === field.when.value)
+                .filter((field) => fieldVisible(field, line.params))
                 .map((field) => (
                   <label key={field.key} className="block space-y-1 text-[12px] font-semibold text-slate-600">
                     <span>

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { Info, Loader2 } from 'lucide-react';
+import { Info, Loader2, Undo2, X } from 'lucide-react';
 import type {
   HrmJobDescriptionItem,
   HrmPersonnelDecision,
@@ -25,16 +25,24 @@ import {
   DECISION_TYPES,
   DECISION_TYPE_LABELS,
   buildDecisionPayload,
+  carriesAllowances,
+  decisionFormOptions,
   decisionToForm,
   emptyDecisionForm,
+  formHasMoney,
   formSalaryStartDate,
   formatMoney,
+  isMemberType,
   isPositionChanging,
   isSalaryOnly,
+  membersTotal,
+  payrollModeLabel,
+  requiresApply,
   showsTargetPosition,
   validateDecisionForm,
   type DecisionFormState,
 } from '../personnel-decision-rules';
+import { MultiPicker } from './reports/multi-picker';
 import { Button } from './button';
 import { SalaryRaiseFields, useSalaryRaise } from './salary-raise-fields';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './dialog';
@@ -103,6 +111,41 @@ function ChoiceGroup<T extends string>({
               {option.title}
             </span>
             <span className="mt-0.5 block text-[11px] font-normal text-slate-500">{option.description}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Chọn một trong vài giá trị ngắn bằng nút bấm (hình thức khen thưởng / kỷ luật, cách thanh toán). */
+function PillGroup({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: readonly { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
+      {options.map((option) => {
+        const active = value === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(option.value)}
+            className={`h-[34px] rounded-md border px-3 font-semibold transition-colors ${
+              active ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {option.label}
           </button>
         );
       })}
@@ -246,13 +289,29 @@ export function PersonnelDecisionDialog({
         })),
     [positions],
   );
-  const submitted = seesSalary ? form : { ...form, salaryChanged: false };
+  const submitted = seesSalary ? form : { ...form, salaryChanged: false, allowanceEdits: {} };
   const applying = form.mode === 'APPLY';
-  const errors = validateDecisionForm(
-    submitted,
+  const currentAllowances = ctx?.allowances ?? [];
+  const errors = validateDecisionForm(submitted, {
     // Chỉ quyết định áp dụng mới ghi sang sơ đồ tổ chức nên mới cần tài khoản liên kết.
-    applying && ctx ? { hasAccount: ctx.hasAccount } : {},
+    ...(applying && ctx && !isMemberType(form.decisionType) && form.decisionType !== 'TERMINATION'
+      ? { hasAccount: ctx.hasAccount }
+      : {}),
+    allowances: currentAllowances,
+  });
+  const memberMode = isMemberType(form.decisionType);
+  const termination = form.decisionType === 'TERMINATION';
+  const money = memberMode && formHasMoney(form.decisionType, form.decisionForm);
+  const memberOptions = useMemo(
+    () =>
+      employees.map((e) => ({
+        value: e.value,
+        label: e.label,
+        hint: [e.badge, e.description].filter(Boolean).join(' · ') || undefined,
+      })),
+    [employees],
   );
+  const employeeLabel = (id: string) => employees.find((e) => e.value === id)?.label ?? '----';
 
   function patch(p: Partial<DecisionFormState>) {
     setForm((f) => ({ ...f, ...p }));
@@ -266,6 +325,12 @@ export function PersonnelDecisionDialog({
   );
 
   function changeType(t: HrmPersonnelDecisionType) {
+    const wasMembers = isMemberType(form.decisionType);
+    // Mặc định hợp lý theo loại để người dùng ít phải chọn: khen thưởng tiền mặt cộng vào lương, kỷ luật khiển trách,
+    // chấm dứt HĐLĐ do người lao động xin nghỉ.
+    const defaultForm =
+      t === 'REWARD' ? (seesSalary ? 'CASH' : 'CERTIFICATE') : t === 'DISCIPLINE' ? 'REPRIMAND' : t === 'TERMINATION' ? 'RESIGNATION' : '';
+    const firstEmployee = wasMembers ? (form.members[0]?.employeeId ?? '') : form.employeeId;
     patch({
       decisionType: t,
       // Điều chỉnh lương luôn đổi lương và phải duyệt để áp dụng.
@@ -274,6 +339,36 @@ export function PersonnelDecisionDialog({
       replacesDecisionId: t === 'CONCURRENT' || t === 'REVOKE' ? form.replacesDecisionId : '',
       // Bãi nhiệm chỉ ghi nhận lịch sử.
       ...(t === 'REVOKE' ? { mode: 'RECORD' as const } : {}),
+      decisionForm: isMemberType(t) && isMemberType(form.decisionType) && t === form.decisionType ? form.decisionForm : defaultForm,
+      ...(isMemberType(t)
+        ? {
+            members: wasMembers ? form.members : firstEmployee ? [{ employeeId: firstEmployee, amount: '' }] : [],
+            salaryChanged: false,
+            payrollMode: 'PAYROLL' as const,
+            ...(formHasMoney(t, defaultForm) ? { mode: 'APPLY' as const } : {}),
+          }
+        : { employeeId: firstEmployee }),
+      ...(t === 'TERMINATION' ? { mode: 'APPLY' as const, salaryChanged: false } : {}),
+      ...(!carriesAllowances(t) ? { allowanceEdits: {} } : {}),
+    });
+  }
+
+  function changeForm(value: string) {
+    const withMoney = formHasMoney(form.decisionType, value);
+    patch({ decisionForm: value, ...(withMoney && form.payrollMode === 'PAYROLL' ? { mode: 'APPLY' as const } : {}) });
+  }
+
+  function changeMembers(ids: string[]) {
+    const amounts = new Map(form.members.map((m) => [m.employeeId, m.amount]));
+    patch({ members: ids.map((employeeId) => ({ employeeId, amount: amounts.get(employeeId) ?? '' })) });
+  }
+
+  function editAllowance(payItemId: string, next: { amount?: string; remove?: boolean } | null) {
+    setForm((f) => {
+      const edits = { ...f.allowanceEdits };
+      if (next === null) delete edits[payItemId];
+      else edits[payItemId] = { amount: edits[payItemId]?.amount ?? '', remove: false, ...next };
+      return { ...f, allowanceEdits: edits };
     });
   }
 
@@ -302,7 +397,7 @@ export function PersonnelDecisionDialog({
     if (errors.length) return;
     setSubmitting(true);
     try {
-      const { mode, ...payload } = buildDecisionPayload(submitted, seesSalary);
+      const { mode, ...payload } = buildDecisionPayload(submitted, seesSalary, currentAllowances);
       const saved =
         editing && decision
           ? await updatePersonnelDecision(decision.id, {
@@ -365,16 +460,30 @@ export function PersonnelDecisionDialog({
                 onChange={(v) => changeType(v as HrmPersonnelDecisionType)}
               />
             </Field>
-            <Field label="Nhân viên">
-              <SearchableSelect
-                options={employees}
-                value={form.employeeId}
-                disabled={editing}
-                placeholder="Chọn nhân viên"
-                onChange={(v) => patch({ employeeId: v })}
-              />
-            </Field>
-            {isPositionChanging(form.decisionType) && (
+            {memberMode ? (
+              <div className="md:col-span-2">
+                <MultiPicker
+                  label={form.decisionType === 'REWARD' ? 'Người được khen thưởng' : 'Người bị kỷ luật'}
+                  options={memberOptions}
+                  selected={form.members.map((m) => m.employeeId)}
+                  onChange={changeMembers}
+                  emptyLabel="Chọn một hoặc nhiều người"
+                  searchable
+                  width="w-full"
+                />
+              </div>
+            ) : (
+              <Field label="Nhân viên">
+                <SearchableSelect
+                  options={employees}
+                  value={form.employeeId}
+                  disabled={editing}
+                  placeholder="Chọn nhân viên"
+                  onChange={(v) => patch({ employeeId: v })}
+                />
+              </Field>
+            )}
+            {isPositionChanging(form.decisionType) && form.decisionType !== 'RECEPTION' && (
               <Field label="Hình thức">
                 <div role="radiogroup" aria-label="Hình thức bổ nhiệm" className="grid grid-cols-2 gap-1.5">
                   {(
@@ -405,7 +514,7 @@ export function PersonnelDecisionDialog({
                 </div>
               </Field>
             )}
-            {form.employeeId && (
+            {form.employeeId && !memberMode && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 md:col-span-1" aria-label="Hiện tại">
                 <p className="text-[11px] font-bold uppercase text-slate-500">Hiện tại</p>
                 {context.loading ? (
@@ -430,6 +539,114 @@ export function PersonnelDecisionDialog({
             >
               {context.error}
             </div>
+          )}
+
+          {/* Khen thưởng / kỷ luật: hình thức, tiền (mức chung, sửa riêng từng người), cách thanh toán */}
+          {memberMode && (
+            <section className="space-y-3 rounded-lg border border-slate-200 p-3" aria-label="Hình thức và số tiền">
+              <Field label="Hình thức">
+                <PillGroup
+                  label="Hình thức"
+                  value={form.decisionForm}
+                  options={decisionFormOptions(form.decisionType).filter((o) => seesSalary || !formHasMoney(form.decisionType, o.value))}
+                  onChange={changeForm}
+                />
+              </Field>
+              {money && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field
+                    label={form.decisionType === 'REWARD' ? 'Mức thưởng chung (đ)' : 'Mức phạt chung (đ)'}
+                    hint="Áp cho mọi người; sửa riêng từng người ở bảng dưới nếu khác."
+                  >
+                    <VnNumberInput
+                      aria-label="Mức chung"
+                      className={inputCls}
+                      maxDecimals={0}
+                      value={form.commonAmount}
+                      placeholder="Ví dụ 1.000.000"
+                      onChange={(v: string) => patch({ commonAmount: v })}
+                    />
+                  </Field>
+                  <Field label="Thanh toán">
+                    <PillGroup
+                      label="Thanh toán"
+                      value={form.payrollMode}
+                      options={(['PAYROLL', 'PAID'] as const).map((m) => ({
+                        value: m,
+                        label: payrollModeLabel(form.decisionType, m) ?? m,
+                      }))}
+                      onChange={(v) =>
+                        patch({ payrollMode: v as 'PAYROLL' | 'PAID', ...(v === 'PAYROLL' ? { mode: 'APPLY' as const } : {}) })
+                      }
+                    />
+                  </Field>
+                </div>
+              )}
+              {form.members.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left" aria-label="Danh sách người">
+                    <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-1.5">Nhân viên</th>
+                        {money && <th className="w-48 px-3 py-1.5">Số tiền riêng (đ)</th>}
+                        <th className="w-10" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {form.members.map((m, index) => (
+                        <tr key={m.employeeId} className="border-t border-slate-100">
+                          <td className="px-3 py-1.5 font-semibold text-slate-800">{employeeLabel(m.employeeId)}</td>
+                          {money && (
+                            <td className="px-3 py-1">
+                              <VnNumberInput
+                                aria-label={`Số tiền của ${employeeLabel(m.employeeId)}`}
+                                className={`${inputCls} h-8`}
+                                maxDecimals={0}
+                                value={m.amount}
+                                placeholder={form.commonAmount ? `Theo mức chung` : 'Nhập số tiền'}
+                                onChange={(v: string) =>
+                                  patch({ members: form.members.map((x, i) => (i === index ? { ...x, amount: v } : x)) })
+                                }
+                              />
+                            </td>
+                          )}
+                          <td className="px-1 text-right">
+                            <button
+                              type="button"
+                              aria-label={`Bỏ ${employeeLabel(m.employeeId)}`}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
+                              onClick={() => patch({ members: form.members.filter((_, i) => i !== index) })}
+                            >
+                              <X className="size-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {money && (
+                      <tfoot>
+                        <tr className="border-t border-slate-200 bg-slate-50 font-bold">
+                          <td className="px-3 py-1.5">Tổng ({form.members.length} người)</td>
+                          <td className="px-3 py-1.5">{formatMoney(membersTotal(form))}</td>
+                          <td />
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {termination && (
+            <Field label="Kiểu chấm dứt">
+              <PillGroup
+                label="Kiểu chấm dứt"
+                value={form.decisionForm}
+                options={decisionFormOptions('TERMINATION')}
+                onChange={(v) => patch({ decisionForm: v })}
+              />
+            </Field>
           )}
 
           {/* 2. Chức danh, đơn vị mới */}
@@ -483,27 +700,29 @@ export function PersonnelDecisionDialog({
                 onChange={(v) => patch({ issueDate: v })}
               />
             </Field>
-            <Field label="Hiệu lực từ">
+            <Field label={termination ? 'Nghỉ việc từ ngày' : 'Hiệu lực từ'}>
               <DatePickerInput
                 height={38}
                 value={form.effectiveDate}
                 onChange={(v) => patch({ effectiveDate: v })}
               />
             </Field>
-            <Field label="Hiệu lực đến (tuỳ chọn)" hint="Hết hạn không tự trả lại chức danh cũ.">
-              <DatePickerInput
-                height={38}
-                value={form.effectiveTo}
-                onChange={(v) => patch({ effectiveTo: v })}
-              />
-            </Field>
+            {!memberMode && !termination && (
+              <Field label="Hiệu lực đến (tuỳ chọn)" hint="Hết hạn không tự trả lại chức danh cũ.">
+                <DatePickerInput
+                  height={38}
+                  value={form.effectiveTo}
+                  onChange={(v) => patch({ effectiveTo: v })}
+                />
+              </Field>
+            )}
           </div>
 
           {/* 4. Lương: chỉ người xem được lương */}
-          {seesSalary && (
+          {seesSalary && !memberMode && !termination && (
             <section className="space-y-3 rounded-lg border border-slate-200 p-3" aria-label="Lương">
               <h4 className="text-[12px] font-bold uppercase text-slate-700">Lương</h4>
-              {!salaryOnly && (
+              {(
               <ChoiceGroup
                 label="Lương"
                 value={form.salaryChanged ? 'CHANGE' : 'KEEP'}
@@ -551,6 +770,15 @@ export function PersonnelDecisionDialog({
                   </div>
                 </div>
               )}
+              {carriesAllowances(form.decisionType) && form.employeeId && (
+                <AllowanceEditor
+                  current={currentAllowances}
+                  items={ctx?.allowanceItems ?? []}
+                  edits={form.allowanceEdits}
+                  onEdit={editAllowance}
+                  startDate={salaryStart}
+                />
+              )}
             </section>
           )}
 
@@ -573,19 +801,30 @@ export function PersonnelDecisionDialog({
               onChange={changeMode}
               options={MODE_OPTIONS.map((option) => ({
                 ...option,
-                disabled: (option.value === 'APPLY' && form.decisionType === 'REVOKE') || (option.value === 'RECORD' && salaryOnly),
+                disabled:
+                  (option.value === 'APPLY' && form.decisionType === 'REVOKE') ||
+                  (option.value === 'RECORD' && (requiresApply(form.decisionType) || (money && form.payrollMode === 'PAYROLL'))),
               }))}
             />
             <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-slate-600">
               <Info className="mt-0.5 size-4 shrink-0" />
               <span>
-                {applying
-                  ? 'Quyết định chờ duyệt. Chức danh hiện tại giữ nguyên đến ngày hiệu lực; hợp đồng lao động không bị thay đổi.'
-                  : 'Chỉ ghi vào lịch sử công tác; không đổi chức danh, đơn vị hay lương hiện tại.'}
+                {termination
+                  ? 'Quyết định chờ duyệt. Đến ngày nghỉ việc, hệ thống kết thúc chức danh trên sơ đồ tổ chức, kết thúc hợp đồng đang hiệu lực và chuyển nhân viên sang nghỉ việc.'
+                  : memberMode && applying && money && form.payrollMode === 'PAYROLL'
+                    ? `Quyết định chờ duyệt. Khi áp dụng, tiền ${form.decisionType === 'REWARD' ? 'thưởng được cộng vào' : 'phạt được trừ vào'} kỳ lương chứa ngày hiệu lực.`
+                    : memberMode
+                      ? applying
+                        ? 'Quyết định chờ duyệt rồi mới có hiệu lực.'
+                        : 'Chỉ ghi vào hồ sơ; không đụng tới lương.'
+                      : applying
+                        ? 'Quyết định chờ duyệt. Chức danh hiện tại giữ nguyên đến ngày hiệu lực; hợp đồng lao động không bị thay đổi.'
+                        : 'Chỉ ghi vào lịch sử công tác; không đổi chức danh, đơn vị hay lương hiện tại.'}
               </span>
             </div>
           </section>
 
+          {!memberMode && (
           <section className="rounded-lg border border-slate-200 p-3">
             <h4 className="mb-2 text-[12px] font-bold uppercase text-slate-700">
               Trước / Sau
@@ -599,7 +838,14 @@ export function PersonnelDecisionDialog({
                 </tr>
               </thead>
               <tbody>
-                {!salaryOnly && (
+                {termination && (
+                  <>
+                    <CompareRow label="Chức danh" before={ctx?.positionName ?? '----'} after="Kết thúc" changed />
+                    <CompareRow label="Hợp đồng" before="Đang hiệu lực" after="Chấm dứt" changed />
+                    <CompareRow label="Trạng thái" before="Đang làm việc" after="Nghỉ việc" changed />
+                  </>
+                )}
+                {!salaryOnly && !termination && (
                   <>
                     <CompareRow
                       label="Chức danh"
@@ -619,7 +865,7 @@ export function PersonnelDecisionDialog({
                     />
                   </>
                 )}
-                {seesSalary && (
+                {seesSalary && !termination && (
                   <CompareRow
                     label="Lương cơ bản"
                     before={formatMoney(ctx?.salary?.baseSalary)}
@@ -634,6 +880,7 @@ export function PersonnelDecisionDialog({
               </tbody>
             </table>
           </section>
+          )}
 
           {showErrors && errors.length > 0 && (
             <ul
@@ -673,5 +920,113 @@ export function PersonnelDecisionDialog({
       </DialogContent>
       {guard.confirm}
     </Dialog>
+  );
+}
+
+/**
+ * Phụ cấp kèm quyết định: hiện các khoản đang có với mức hiện tại; chỉ nhập mức mới ở dòng cần đổi (trống = giữ nguyên), bấm
+ * bỏ để thôi khoản đó; "Thêm khoản" cho khoản chưa có. Áp dụng từ ngày áp dụng lương.
+ */
+function AllowanceEditor({
+  current,
+  items,
+  edits,
+  onEdit,
+  startDate,
+}: {
+  current: readonly { payItemId: string; name: string; amount: number | null }[];
+  items: readonly { id: string; name: string }[];
+  edits: DecisionFormState['allowanceEdits'];
+  onEdit: (payItemId: string, next: { amount?: string; remove?: boolean } | null) => void;
+  startDate: string;
+}) {
+  const added = Object.keys(edits).filter((id) => !current.some((a) => a.payItemId === id));
+  const rows = [
+    ...current.map((a) => ({ id: a.payItemId, name: a.name, amount: a.amount })),
+    ...added.map((id) => ({ id, name: items.find((i) => i.id === id)?.name ?? '----', amount: null as number | null })),
+  ];
+  const addOptions: SearchableSelectOption[] = items
+    .filter((i) => !rows.some((r) => r.id === i.id))
+    .map((i) => ({ value: i.id, label: i.name }));
+  return (
+    <div className="space-y-2" aria-label="Phụ cấp">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-700">
+          Phụ cấp{startDate ? ` (áp dụng từ ${startDate.split('-').reverse().join('/')})` : ''}
+        </span>
+        {addOptions.length > 0 && (
+          <div className="w-56">
+            <SearchableSelect
+              height={32}
+              options={addOptions}
+              value=""
+              placeholder="Thêm khoản phụ cấp"
+              onChange={(v: string) => v && onEdit(v, { amount: '' })}
+            />
+          </div>
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-[11px] text-slate-500">Nhân viên chưa có phụ cấp. Chọn &quot;Thêm khoản phụ cấp&quot; nếu quyết định có phụ cấp.</p>
+      ) : (
+        <table className="w-full text-left">
+          <thead className="text-[11px] uppercase text-slate-500">
+            <tr>
+              <th className="py-1 pr-2">Khoản</th>
+              <th className="w-32 py-1 pr-2">Hiện tại</th>
+              <th className="w-44 py-1 pr-2">Mức mới (đ)</th>
+              <th className="w-10" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              const edit = edits[row.id];
+              const isNew = !current.some((a) => a.payItemId === row.id);
+              return (
+                <tr key={row.id} className={`border-t border-slate-100 ${edit?.remove ? 'text-slate-400 line-through' : ''}`}>
+                  <td className="py-1 pr-2 font-semibold">{row.name}</td>
+                  <td className="py-1 pr-2">{isNew ? 'Chưa có' : formatMoney(row.amount)}</td>
+                  <td className="py-1 pr-2">
+                    {edit?.remove ? (
+                      <span className="font-semibold text-red-600 no-underline">Bỏ khoản này</span>
+                    ) : (
+                      <VnNumberInput
+                        aria-label={`Mức mới của ${row.name}`}
+                        className={`${inputCls} h-8`}
+                        maxDecimals={0}
+                        value={edit?.amount ?? ''}
+                        placeholder={isNew ? 'Nhập số tiền' : 'Giữ nguyên'}
+                        onChange={(v: string) => onEdit(row.id, { amount: v })}
+                      />
+                    )}
+                  </td>
+                  <td className="py-1 text-right">
+                    {edit?.remove || (isNew && edit) ? (
+                      <button
+                        type="button"
+                        aria-label={`Hoàn tác ${row.name}`}
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        onClick={() => onEdit(row.id, null)}
+                      >
+                        {isNew ? <X className="size-4" /> : <Undo2 className="size-4" />}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Bỏ ${row.name}`}
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600"
+                        onClick={() => onEdit(row.id, { remove: true })}
+                      >
+                        <X className="size-4" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }

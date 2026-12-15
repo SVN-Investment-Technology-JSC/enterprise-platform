@@ -229,6 +229,18 @@
       "path": "./packages/platform/calendar"
     },
     {
+      "path": "./packages/platform/data-scope"
+    },
+    {
+      "path": "./packages/platform/report"
+    },
+    {
+      "path": "./packages/contracts/report"
+    },
+    {
+      "path": "./packages/features/report"
+    },
+    {
       "path": "./packages/platform/profile"
     },
     {

@@ -1,8 +1,17 @@
+import type { HrmPayslipFeedbackSummary } from './contracts-hrm-payslip-policy.js';
 // ============================================================================
 // HRM Contracts (Phase 1 — 23 Tables & API Specifications)
 // Source specs: D:\HRM\DOCX_md\P2_S3_HRM_API.md & HRM_Lược đồ ERD.md
 // ============================================================================
 import type { HrmLeavePayrollCategory } from './contracts-hrm-payroll-inputs.js';
+import type {
+  HrmDecisionAllowanceChange,
+  HrmDecisionAllowanceInput,
+  HrmDecisionCurrentAllowance,
+  HrmDecisionMemberInput,
+  HrmDecisionPayrollMode,
+  HrmPersonnelDecisionMember,
+} from './contracts-hrm-decisions.js';
 
 import type { HrmPayrollRunKind, HrmPayslipKind, HrmPayslipLine } from './contracts-hrm-payroll-review.js';
 
@@ -2189,6 +2198,8 @@ export interface HrmPayslip {
   readonly kind?: HrmPayslipKind;
   /** Phiếu điều chỉnh: phiếu của bản chốt trước mà phiếu này điều chỉnh. */
   readonly adjustsPayslipId?: string | null;
+  /** Chỉ có ở GET my-payslips: trạng thái trao đổi với HR trên phiếu. */
+  readonly feedback?: HrmPayslipFeedbackSummary | null;
 }
 
 // ----------------------------------------------------------------------------
@@ -2523,8 +2534,16 @@ export type HrmPersonnelDecisionType =
   | 'REVOKE'
   /** Chỉ còn trong dữ liệu cũ; không tạo mới được nữa. */
   | 'CHANGE_MANAGER'
-  /** Điều chỉnh lương: chỉ đổi mức lương, không đổi chức danh. */
-  | 'SALARY_ADJUST';
+  /** Điều chỉnh lương: chỉ đổi mức lương (và phụ cấp), không đổi chức danh. */
+  | 'SALARY_ADJUST'
+  /** Khen thưởng: nhiều người, có thể cộng tiền vào kỳ lương (biến BONUS_AMOUNT). */
+  | 'REWARD'
+  /** Kỷ luật: nhiều người, có thể trừ tiền vào kỳ lương (biến PENALTY_AMOUNT). */
+  | 'DISCIPLINE'
+  /** Tiếp nhận: nhận nhân sự vào đơn vị / chức danh (thay chức danh chính). */
+  | 'RECEPTION'
+  /** Chấm dứt HĐLĐ: khi có hiệu lực, nhân sự nghỉ việc, kết thúc chức danh trên Core và hợp đồng đang hiệu lực. */
+  | 'TERMINATION';
 
 export type HrmPersonnelDecisionStatus =
   | 'DRAFT'
@@ -2577,6 +2596,16 @@ export interface HrmPersonnelDecision {
   readonly subordinateTargetName?: string | null;
   readonly salaryChanged: boolean;
   readonly toBaseSalary?: number | null;
+  /** Hình thức khen thưởng / kỷ luật hoặc kiểu chấm dứt HĐLĐ (mã trong HRM_*_FORMS / HRM_TERMINATION_KINDS). */
+  readonly decisionForm?: string | null;
+  /** Khen thưởng / kỷ luật có tiền: cộng (trừ) vào kỳ lương hay đã thanh toán ngoài lương. */
+  readonly payrollMode?: HrmDecisionPayrollMode | null;
+  /** Khen thưởng / kỷ luật: danh sách người (người đầu tiên cũng là `employeeId`). Loại khác: rỗng. */
+  readonly members?: readonly HrmPersonnelDecisionMember[];
+  /** Tổng tiền của các người trong quyết định; null khi người xem không được xem lương. */
+  readonly totalAmount?: number | null;
+  /** Thay đổi phụ cấp kèm quyết định (điều chỉnh lương, điều chuyển, bổ nhiệm, thăng chức, miễn nhiệm). */
+  readonly allowanceChanges?: readonly HrmDecisionAllowanceChange[];
   readonly attachmentId?: string | null;
   readonly createdBy?: string | null;
   readonly approvedBy?: string | null;
@@ -2612,6 +2641,14 @@ export interface CreateHrmPersonnelDecisionPayload {
   readonly effectiveTo?: string | null;
   /** Ngày áp dụng lương mới khi khác ngày hiệu lực (chỉ khi đổi lương), không trước ngày hiệu lực. */
   readonly salaryEffectiveDate?: string | null;
+  /** Khen thưởng / kỷ luật: người và số tiền từng người. `employeeId` khi đó là người đầu tiên (bỏ trống được). */
+  readonly members?: readonly HrmDecisionMemberInput[];
+  /** Hình thức khen thưởng / kỷ luật (bắt buộc với hai loại này) hoặc kiểu chấm dứt HĐLĐ (tuỳ chọn). */
+  readonly decisionForm?: string | null;
+  /** Khen thưởng / kỷ luật có tiền: PAYROLL (vào kỳ lương) hoặc PAID (đã thanh toán ngoài lương). */
+  readonly payrollMode?: HrmDecisionPayrollMode | null;
+  /** Đổi phụ cấp từ ngày áp dụng lương: chỉ gửi các khoản thay đổi; `amount` null = bỏ khoản. */
+  readonly allowanceChanges?: readonly HrmDecisionAllowanceInput[];
   /**
    * Cách lưu. `RECORD` (mặc định, như cũ): chỉ ghi lịch sử công tác. `APPLY`: lập bản nháp chờ duyệt; duyệt xong,
    * đến ngày hiệu lực hệ thống mới cập nhật chức vụ (và lương nếu có đổi lương). Không tạo hay sửa hợp đồng.
@@ -2658,6 +2695,10 @@ export interface HrmAppointmentContext {
   readonly salary?: {
     readonly baseSalary: number;
   } | null;
+  /** Phụ cấp đang áp hôm nay (chỉ trả cho người xem được lương). */
+  readonly allowances?: readonly HrmDecisionCurrentAllowance[];
+  /** Khoản phụ cấp chọn được để thêm vào quyết định (chỉ trả cho người xem được lương). */
+  readonly allowanceItems?: readonly { readonly id: string; readonly name: string }[];
   /** Nhân viên đã liên kết tài khoản — điều kiện để bổ nhiệm vào chức danh ở Core. */
   readonly hasAccount: boolean;
 }

@@ -66,6 +66,7 @@ import {
 import * as fleetStore from './calendar-fleet.store.js';
 import { canOpenEvent, findRoomConflicts, isParticipant, itemVisibility, type EventAudience } from './calendar-rules.js';
 import { buildScopePeople, placements, type OrgSnapshot } from './calendar-scope.js';
+import { DataScopeResolver } from '@enterprise-platform/platform-data-scope';
 import * as store from './calendar.store.js';
 import type { CalendarDb, EventRecord } from './calendar.store.js';
 import { feedToItems, type HrmCalendarFeedClient } from './hrm-calendar-feed.js';
@@ -144,6 +145,9 @@ function audienceOf(event: EventRecord): EventAudience {
   };
 }
 
+/** Phạm vi xem theo nhánh sơ đồ tổ chức, giữ ngắn hạn (màn lịch gọi nhiều API cùng lúc). */
+const calendarDataScopes = new DataScopeResolver();
+
 /**
  * Người xem sửa/xoá được lịch: người tạo hoặc người chủ trì (cần `core.calendar.create`), hoặc người có
  * `core.calendar.event.manage`. Lịch riêng tư: chỉ người tạo.
@@ -190,10 +194,15 @@ export class CalendarService {
     const { users, org } = await this.org(db);
     const settings = await store.generalSettings(db);
     const known = users.some((user) => user.id.toLowerCase() === viewer.userId);
+    // Phạm vi xem "Đơn từ và lịch công tác" theo nhánh: thấy lịch (công tác, vắng) của mọi người trong nhánh.
+    const branch = viewer.canViewAll
+      ? null
+      : await calendarDataScopes.resolve(viewer.principal.tenantId, db, viewer.userId, 'hrm.request');
     const people = buildScopePeople({
       viewerUserId: viewer.userId,
       canViewAll: viewer.canViewAll,
       canViewTeam: viewer.canViewTeam,
+      branchUserIds: branch ? new Set(branch.userIds.map((id) => id.toLowerCase())) : undefined,
       users: [
         ...users.map((user) => ({ userId: user.id.toLowerCase(), name: user.name })),
         ...(known ? [] : [{ userId: viewer.userId, name: viewer.principal.displayName }]),

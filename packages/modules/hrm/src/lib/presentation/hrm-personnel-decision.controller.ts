@@ -39,6 +39,7 @@ import {
 } from '../infrastructure/hrm-personnel-decisions.js';
 import {
   canSeeSalaryFields,
+  decisionTouchesMoney,
   keepDecisionSalary,
   redactDecisionSalary,
 } from '../infrastructure/hrm-salary-visibility.js';
@@ -55,8 +56,13 @@ const seesSalary = ({ principal }: HrmContext) => canSeeSalaryFields(principal.p
 const visible = (context: HrmContext, decision: HrmPersonnelDecision) =>
   seesSalary(context) ? decision : redactDecisionSalary(decision);
 
+/** Quyết định thuộc phạm vi xem: nhân viên chính hoặc một người trong danh sách khen thưởng / kỷ luật. */
+const inScope = (decision: HrmPersonnelDecision, employeeIds: readonly string[]) =>
+  employeeIds.includes(decision.employeeId) || (decision.members ?? []).some((m) => employeeIds.includes(m.employeeId));
+
 /**
- * Quyết định nhân sự: bổ nhiệm, thăng chức, điều chuyển, kiêm nhiệm, miễn nhiệm.
+ * Quyết định nhân sự: bổ nhiệm, thăng chức, điều chuyển, kiêm nhiệm, miễn nhiệm, điều chỉnh lương, khen thưởng, kỷ luật,
+ * tiếp nhận, chấm dứt HĐLĐ.
  * Chức danh ghi sang Core qua endpoint nội bộ, lương do HRM ghi. Quản lý trực tiếp
  * không do quyết định gán: lấy từ "Báo cáo cho" của chức danh trên Core, không có thì Tổng giám đốc.
  */
@@ -108,7 +114,7 @@ export class HrmPersonnelDecisionController {
   async get(@Req() req: Request, @Param('id') id: string) {
     const { context, employeeIds } = await this.viewScope(req);
     const decision = mapDecision(await loadDecision(context.pool, context.tenantId, id));
-    if (employeeIds && !employeeIds.includes(decision.employeeId)) {
+    if (employeeIds && !inScope(decision, employeeIds)) {
       throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Quyết định này không thuộc nhân viên trong phạm vi của bạn' });
     }
     return { data: visible(context, decision), meta: meta(req) };
@@ -127,6 +133,12 @@ export class HrmPersonnelDecisionController {
       throw new ForbiddenException({
         code: 'PERMISSION_DENIED',
         message: 'Bạn không có quyền xem lương nên không lập được quyết định áp dụng có thay đổi lương.',
+      });
+    // Phụ cấp, tiền thưởng / phạt cũng là tiền lương: chỉ người xem được lương mới nhập.
+    if (body && decisionTouchesMoney({ ...body, salaryChanged: false }) && !seesSalary(context))
+      throw new ForbiddenException({
+        code: 'PERMISSION_DENIED',
+        message: 'Bạn không có quyền xem lương nên không nhập được phụ cấp hay tiền thưởng, tiền phạt.',
       });
     return {
       data: visible(
@@ -194,6 +206,10 @@ export class HrmPersonnelDecisionController {
       !this.ctx.has(context, 'hrm.appointment.approve')
     )
       throw new ForbiddenException('Không có quyền hủy quyết định nhân sự');
+    // Hủy khen thưởng / kỷ luật đã áp dụng là gỡ tiền khỏi kỳ lương: cần quyền duyệt quyết định.
+    const current = await loadDecision(context.pool, context.tenantId, id);
+    if (current.status === 'APPLIED' && !this.ctx.has(context, 'hrm.appointment.approve'))
+      throw new ForbiddenException('Cần quyền duyệt quyết định nhân sự để hủy quyết định đã áp dụng');
     return {
       data: visible(
         context,
@@ -254,7 +270,7 @@ export class HrmPersonnelDecisionController {
     const context = await this.ctx.getContext(req, 'hrm.appointment.read');
     const current = await loadAppointmentContext(context.pool, context.tenantId, employeeId);
     return {
-      data: seesSalary(context) ? current : { ...current, salary: null },
+      data: seesSalary(context) ? current : { ...current, salary: null, allowances: [], allowanceItems: [] },
       meta: meta(req),
     };
   }

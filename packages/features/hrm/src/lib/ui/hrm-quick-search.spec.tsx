@@ -16,6 +16,13 @@ jest.mock('../hrm-permissions', () => ({
       list.some((p) =>
         ['hrm.self.read', 'hrm.employee.read', 'hrm.leave.manage'].includes(p),
       ),
+    // Không có phạm vi xem theo nhánh: màn hình hiện theo đúng quyền thật.
+    get viewActions() {
+      return this.actions;
+    },
+    get anyView() {
+      return this.any;
+    },
   }),
 }));
 
