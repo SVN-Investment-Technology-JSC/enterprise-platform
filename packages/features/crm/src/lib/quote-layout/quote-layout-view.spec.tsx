@@ -322,32 +322,62 @@ describe('khối "Thông tin bổ sung" tự thêm khi in', () => {
     });
 
   it.each(['preview', 'print'] as const)(
-    'chế độ %s: mẫu cũ không sửa vẫn ra tiêu đề và các dòng nhãn, giá trị sau khối tổng cộng',
+    'chế độ %s: mẫu có danh sách đánh số thì trường thêm nhanh nối tiếp số, cùng một danh sách, nhãn đậm rồi giá trị',
     (mode) => {
       const layout = defaultQuoteLayout();
       const { container } = render(
         <QuoteLayoutView layout={layout} data={extraData()} mode={mode} />,
       );
-      const types = blocksOf(container).map(
-        (element) => element.dataset.blockType,
-      );
-      expect(types.length).toBe(layout.blocks.length + 1);
-      const termsAt = layout.blocks.findIndex(
-        (block) => block.type === 'terms',
-      );
-      expect(types.slice(termsAt, termsAt + 2)).toEqual(['terms', 'terms']);
-      // Mỗi trường một dòng liền "Nhãn: giá trị" (nhãn đậm), không còn tiêu đề và cột nhãn rộng.
+      // Không thêm khối nào: các mục nằm trong chính khối điều khoản đánh số (mẫu có 2 mục -> trường thêm là mục 3, 4).
+      expect(blocksOf(container)).toHaveLength(layout.blocks.length);
+      const list = container.querySelector('ol');
+      expect(list).not.toBeNull();
+      const items = Array.from(list?.querySelectorAll('li') ?? []);
+      expect(items).toHaveLength(4);
+      expect(items[2]?.textContent).toBe('Bảo hành: 12 tháng');
+      expect(items[2]?.querySelector('span')?.textContent).toContain('Bảo hành');
       expect(screen.queryByText('Thông tin bổ sung')).toBeNull();
-      const line = Array.from(
-        container.querySelectorAll('[data-block-type="terms"] li'),
-      ).find((item) => item.textContent?.startsWith('Bảo hành:'));
-      expect(line?.textContent).toBe('Bảo hành: 12 tháng');
       expect(container.querySelector('script')).toBeNull();
       // Chữ người dùng gõ là chữ thuần: không bị đọc lại thành biến, không thành HTML.
       expect(container.textContent).toContain('{{customer.name}} <b>đậm</b>');
       expect(container.querySelector('b')).toBeNull();
     },
   );
+
+  it('mẫu không đánh số: danh sách riêng không đánh số, dòng liền sau khối điều khoản', () => {
+    const base = defaultQuoteLayout();
+    const layout = { ...base, blocks: base.blocks.map((block) => (block.type === 'terms' ? { ...block, numbered: false } : block)) };
+    const { container } = render(<QuoteLayoutView layout={layout} data={extraData()} mode="print" />);
+    expect(container.querySelector('ol')).toBeNull();
+    const types = blocksOf(container).map((element) => element.dataset.blockType);
+    const termsAt = layout.blocks.findIndex((block) => block.type === 'terms');
+    expect(types.slice(termsAt, termsAt + 2)).toEqual(['terms', 'terms']);
+    const line = Array.from(container.querySelectorAll('[data-block-type="terms"] li')).find((item) => item.textContent?.startsWith('Bảo hành:'));
+    expect(line?.textContent).toBe('Bảo hành: 12 tháng');
+  });
+
+  it('trường có giá trị rỗng không in và không chiếm số: các mục sau nối tiếp liền', () => {
+    const detail = fixtureDetail(
+      fixtureVersion({
+        form: {
+          ...fixtureVersion().form,
+          extraFields: [
+            { id: 'aaaa1111', label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
+            { id: 'bbbb2222', label: 'Để trống', type: 'TEXT', value: '' },
+            { id: 'cccc3333', label: 'Giao hàng', type: 'TEXT', value: 'Tại kho' },
+          ],
+        },
+      }),
+    );
+    const { container } = render(
+      <QuoteLayoutView layout={defaultQuoteLayout()} data={buildQuoteLayoutData({ detail, customer: fixtureCustomer(), now })} mode="print" />,
+    );
+    const items = Array.from(container.querySelector('ol')?.querySelectorAll('li') ?? []).map((item) => item.textContent);
+    expect(items).toHaveLength(4);
+    expect(items[2]).toBe('Bảo hành: 12 tháng');
+    expect(items[3]).toBe('Giao hàng: Tại kho');
+    expect(container.textContent).not.toContain('Để trống');
+  });
 
   it('không có trường thì bố cục giữ nguyên; trình thiết kế không bao giờ thêm khối', () => {
     const layout = defaultQuoteLayout();

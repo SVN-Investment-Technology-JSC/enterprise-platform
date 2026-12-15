@@ -415,13 +415,41 @@ describe('trường thêm nhanh trong bố cục in', () => {
     expect(isQuoteLayoutVariable('extra.1.other')).toBe(false);
   });
 
-  it('withQuoteExtraFieldsBlock: không có trường thì trả đúng bố cục; có thì thêm MỘT danh sách không đánh số sau khối điều khoản, không sửa bản gốc', () => {
+  it('mẫu có khối điều khoản đánh số: trường thêm nhanh nối vào chính khối đó (đánh số tiếp), không sửa bản gốc', () => {
     const layout = defaultQuoteLayout();
     expect(withQuoteExtraFieldsBlock(layout, 0)).toBe(layout);
     const before = layout.blocks.length;
+    const termsOf = (target: typeof layout) => target.blocks.find((block) => block.type === 'terms');
+    const original = termsOf(layout);
     const next = withQuoteExtraFieldsBlock(layout, 2);
     expect(layout.blocks).toHaveLength(before);
-    expect(next.blocks).toHaveLength(before + 1);
+    expect(next.blocks).toHaveLength(before);
+    expect(termsOf(layout)).toBe(original);
+    const merged = termsOf(next);
+    expect(merged).toMatchObject({ type: 'terms', numbered: true });
+    if (merged?.type !== 'terms' || original?.type !== 'terms') throw new Error('thiếu khối điều khoản');
+    expect(merged.items).toHaveLength(original.items.length + 2);
+    expect(merged.items.slice(original.items.length)).toEqual([
+      { label: '{{extra.1.label}}', value: '{{extra.1.value}}' },
+      { label: '{{extra.2.label}}', value: '{{extra.2.value}}' },
+    ]);
+    expect(validateQuoteLayout(next).ok).toBe(true);
+  });
+
+  it('mẫu có nhiều khối đánh số: nối vào khối đánh số CUỐI; khối không đánh số không được nối', () => {
+    const base = defaultQuoteLayout();
+    const terms = (id: string, numbered: boolean) => ({ id, type: 'terms' as const, numbered, items: [{ label: id, value: 'x' }] });
+    const layout = { ...base, blocks: [terms('a', true), terms('b', true), terms('c', false)] };
+    const next = withQuoteExtraFieldsBlock(layout, 1);
+    expect(next.blocks).toHaveLength(3);
+    expect(next.blocks.map((block) => (block.type === 'terms' ? block.items.length : 0))).toEqual([1, 2, 1]);
+  });
+
+  it('mẫu không có khối đánh số: thêm MỘT danh sách không đánh số dòng liền sau khối điều khoản', () => {
+    const layout = defaultQuoteLayout();
+    const plain = { ...layout, blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, numbered: false } : block)) };
+    const next = withQuoteExtraFieldsBlock(plain, 2);
+    expect(next.blocks).toHaveLength(plain.blocks.length + 1);
     const termsAt = next.blocks.findIndex((block) => block.type === 'terms');
     expect(next.blocks[termsAt + 1]).toMatchObject({
       type: 'terms',
@@ -459,6 +487,6 @@ describe('biến chữ ký đã bỏ và khối tự thêm', () => {
   it('withQuoteAutoBlocks chỉ thêm danh sách trường thêm nhanh', () => {
     const layout = defaultQuoteLayout();
     expect(withQuoteAutoBlocks(layout, {})).toBe(layout);
-    expect(withQuoteAutoBlocks(layout, { extraFieldCount: 1 }).blocks).toHaveLength(layout.blocks.length + 1);
+    expect(withQuoteAutoBlocks(layout, { extraFieldCount: 1 }).blocks).toHaveLength(layout.blocks.length);
   });
 });

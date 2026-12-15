@@ -22,7 +22,13 @@ jest.mock('./quote-workspace.module.scss', () => ({
   default: new Proxy({}, { get: (_t, key) => String(key) }),
 }));
 jest.mock('./quote-form-parts', () => ({
-  CustomFieldsEditor: () => <div data-testid="custom-fields" />,
+  CustomFieldsEditor: ({ definitions, texts }: { definitions: { id: string; name: string }[]; texts: Record<string, string> }) => (
+    <div data-testid="custom-fields">
+      {definitions.map((definition) => (
+        <textarea key={definition.id} aria-label={definition.name} value={texts[definition.id] ?? ''} readOnly />
+      ))}
+    </div>
+  ),
   FeesEditor: () => <div />,
   OrderAmountField: () => <div />,
 }));
@@ -93,5 +99,18 @@ describe('QuoteDetailsBlock: trường thêm nhanh', () => {
     expect(screen.queryByLabelText('Tên trường 1')).toBeNull();
     expect(screen.getByText('Bảo hành')).toBeTruthy();
     expect(screen.getByText('12 tháng')).toBeTruthy();
+  });
+
+  it('trường đã định nghĩa sẵn từ trước vẫn hiện trong cùng nhóm (nhãn theo định nghĩa, sửa được khi Nháp, chỉ xem khi khoá); không còn chỗ tạo định nghĩa mới', () => {
+    const definition = { id: 'def-1', entityType: 'quote' as const, name: 'Điều khoản thanh toán', fieldType: 'TEXT' as const, options: [], required: false, sortOrder: 1, active: true };
+    const withValue = fixtureVersion({ form: { ...fixtureVersion().form, customFields: { 'def-1': 'Thanh toán 30 ngày' }, extraFields: [] } });
+    const common = { ...props(true), fields: [definition], version: withValue, value: quoteDetailsOf(withValue) };
+    const { unmount } = render(<QuoteDetailsBlock {...common} />);
+    expect((screen.getByLabelText('Điều khoản thanh toán') as HTMLTextAreaElement).value).toBe('Thanh toán 30 ngày');
+    unmount();
+    render(<QuoteDetailsBlock {...common} editable={false} />);
+    expect(screen.queryByLabelText('Điều khoản thanh toán')).toBeNull();
+    expect(screen.getByText('Điều khoản thanh toán')).toBeTruthy();
+    expect(screen.getByText('Thanh toán 30 ngày')).toBeTruthy();
   });
 });

@@ -111,26 +111,3 @@ export function sortQuoteForms<
       a.name.localeCompare(b.name, 'vi'),
   );
 }
-
-/** Lựa chọn của trường danh sách: mỗi dòng một giá trị, bỏ dòng trống và trùng. */
-export function parseFieldOptions(text: string): string[] {
-  return [...new Set(text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))];
-}
-
-/** Lỗi nhập một trường tuỳ biến. */
-export function customFieldError(input: {
-  name: string;
-  fieldType: string;
-  optionsText: string;
-  sortOrder: string;
-}): string | undefined {
-  if (!input.name.trim()) return 'Vui lòng nhập tên trường.';
-  if (input.sortOrder.trim() !== '' && !/^\d{1,6}$/.test(input.sortOrder.trim()))
-    return 'Thứ tự phải là số nguyên không âm.';
-  if (input.fieldType === 'SELECT') {
-    const options = parseFieldOptions(input.optionsText);
-    if (!options.length) return 'Trường danh sách cần ít nhất một lựa chọn.';
-    if (options.length > 100) return 'Tối đa 100 lựa chọn.';
-  }
-  return undefined;
-}

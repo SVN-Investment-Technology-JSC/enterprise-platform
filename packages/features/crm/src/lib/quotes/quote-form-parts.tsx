@@ -324,7 +324,7 @@ export function FeesEditor({ rows, onChange }: { rows: readonly FeeRow[]; onChan
   );
 }
 
-/** Trường tuỳ biến vẽ theo định nghĩa; trường bắt buộc đánh dấu *. */
+/** Trường đã định nghĩa sẵn từ trước (dữ liệu cũ) vẽ theo định nghĩa; trường bắt buộc đánh dấu *. */
 export function CustomFieldsEditor({
   definitions,
   texts,
@@ -338,7 +338,8 @@ export function CustomFieldsEditor({
   onChange: (next: CustomFieldTexts) => void;
 }) {
   const fields = activeFields(definitions);
-  if (!fields.length) return <p className={local.hint}>Chưa có trường tuỳ biến nào.</p>;
+  // Công ty không còn tạo định nghĩa trường sẵn (thêm trường ngay trong báo giá); định nghĩa đã có thì vẫn hiện ở đây.
+  if (!fields.length) return null;
   const set = (id: string, text: string) => onChange({ ...texts, [id]: text });
   return (
     <div className={styles.fieldGrid}>
