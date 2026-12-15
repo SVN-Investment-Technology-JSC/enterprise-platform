@@ -28,6 +28,9 @@ impl Default for Alerts {
 pub struct Settings {
     /// Hiện thông báo Windows theo từng mục.
     pub alerts: Alerts,
+    /// Hiện thông báo Windows cho thư mới (Mail). Thư mới vẫn là thông báo của mục "Thông báo"; tắt ở đây chỉ bỏ toast của riêng thư.
+    /// Cài THEO MÁY; tắt thông báo Mail cho mọi nơi (chuông web, điện thoại, trợ lý) làm ở Cài đặt Mail hoặc Cài đặt thông báo của web (lưu phía máy chủ).
+    pub mail_alerts: bool,
     /// Tạm dừng báo tới thời điểm này (giây UTC).
     pub paused_until: Option<u64>,
     /// Tự chạy khi đăng nhập Windows.
@@ -115,6 +118,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             alerts: Alerts::default(),
+            mail_alerts: true,
             paused_until: None,
             autostart: true,
             account_name: None,
@@ -179,6 +183,10 @@ impl Settings {
         }
     }
 
+    pub fn set_mail_alert(&mut self, enabled: bool) {
+        self.mail_alerts = enabled;
+    }
+
     pub fn set_alert(&mut self, category: Category, enabled: bool) {
         match category {
             Category::Notification => self.alerts.notification = enabled,
@@ -231,6 +239,7 @@ mod tests {
     fn mac_dinh_bao_ca_ba_muc_khong_tam_dung() {
         let settings = Settings::default();
         assert!(Category::ALL.iter().all(|c| settings.alert_enabled(*c)));
+        assert!(settings.mail_alerts, "thông báo Mail mặc định bật, kể cả tệp cũ chưa có trường này");
         assert!(!settings.is_paused(1_700_000_000));
     }
 
@@ -294,6 +303,7 @@ mod tests {
         std::fs::write(&path, br#"{"autostart": true, "alerts": {"notification": true, "chat": false, "work_chat": true}}"#).unwrap();
         let old = Settings::load(&path);
         assert!(!old.pinned && old.bubble.is_none() && old.panel_sizes.is_empty() && !old.alert_enabled(Category::Chat));
+        assert!(old.mail_alerts, "tệp cũ chưa có mailAlerts thì mặc định bật");
         // Tệp của bản có hai cỡ cố định (`maximized`, `normalW`, `normalH`) vẫn đọc được: cỡ giữ, không phóng to khi mở.
         std::fs::write(&path, br#"{"pinned": true, "panelSizes": {"A@150": {"w": 1344, "h": 722, "maximized": true, "normalW": 420, "normalH": 640}}}"#).unwrap();
         let legacy = Settings::load(&path);

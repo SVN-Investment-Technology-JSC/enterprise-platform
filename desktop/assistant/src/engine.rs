@@ -142,6 +142,7 @@ pub enum Command {
     MarkRead(String),
     MarkAll(Category),
     SetAlert(Category, bool),
+    SetMailAlert(bool),
     PauseSecs(u64),
     PauseUntil(u64),
     Resume,
@@ -311,6 +312,10 @@ pub struct Snapshot {
     pub autostart: bool,
     /// Cài đặt "Rung khi có tin mới".
     pub shake: bool,
+    /// Cài đặt "Thông báo Mail" của máy này (toast thư mới).
+    pub mail_alert: bool,
+    /// Số thông báo thư mới CHƯA ĐỌC (huy hiệu của khu Thư). Đếm thông báo `core.mail.received` còn chưa đọc trên máy, không phải tổng thư chưa đọc của hộp thư.
+    pub mail_unread: usize,
     /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": `"keep"` | `"minimize"`.
     pub work_windows_on_tab_switch: crate::workwin::OnTabSwitch,
     /// Cài đặt như trên nhưng THEO TỪNG KHU (đủ sáu khu, khu chưa cài riêng mang giá trị chung): `{notification:'keep', internal:'minimize', ...}`.
@@ -691,6 +696,8 @@ fn snapshot(state: &State) -> Snapshot {
         paused: state.settings.is_paused(now),
         autostart: state.settings.autostart,
         shake: state.settings.shake,
+        mail_alert: state.settings.mail_alerts,
+        mail_unread: state.store.unread_where(|notice| crate::route::is_mail_link(&notice.link)),
         work_windows_on_tab_switch: state.settings.work_windows_on_tab_switch,
         work_windows_by_tab: crate::panel::ALL_TABS
             .into_iter()
@@ -1234,6 +1241,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 }
             }
             Command::SetAlert(category, enabled) => state.settings.set_alert(category, enabled),
+            Command::SetMailAlert(enabled) => state.settings.set_mail_alert(enabled),
             Command::PauseSecs(secs) => state.settings.pause_for(now, secs.min(14 * 86_400)),
             Command::PauseUntil(ts) => {
                 if ts > now && ts <= now + 14 * 86_400 {

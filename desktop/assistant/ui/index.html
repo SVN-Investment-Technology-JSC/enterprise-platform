@@ -665,6 +665,7 @@
   }
 
   function unreadFor(t) {
+    if (t.id === 'mail') return typeof state.mailUnread === 'number' ? state.mailUnread : 0;
     if (!t.category) return 0;
     var chatUnread = state.chatUnread;
     if (t.id !== 'notification' && chatUnread && typeof chatUnread[t.id] === 'number') return chatUnread[t.id];
@@ -1846,6 +1847,8 @@
       state.categories.forEach(function (category) {
         alerts.appendChild(toggle('alert-' + category.id, category.label, category.alert !== false, function (value) { post({ cmd: 'setAlert', category: category.id, enabled: value }); }));
       });
+      alerts.appendChild(toggle('alert-mail', 'Thư mới (Mail)', state.mailAlert !== false, function (value) { post({ cmd: 'setMailAlert', enabled: value }); }));
+      alerts.appendChild(el('div', { class: 'pause-note', text: 'Chỉ áp cho máy này. Tắt thông báo Mail ở mọi nơi: Cài đặt Mail hoặc Cài đặt thông báo trên web.' }));
       box.appendChild(alerts);
       var pause = el('div', { class: 'group' }, [el('h2', { text: 'Tạm dừng báo' })]);
       if (state.paused) pause.appendChild(el('div', { class: 'pause-note', text: 'Đang tạm dừng. Thông báo vẫn vào danh sách.' }));
@@ -2160,6 +2163,7 @@
       each(function (c, i) { if (i.id === command.id) i.read = true; });
       if (p) { p['case'] = { instanceId: '/modules/hrm/approvals?request=1&desktop=1', shown: true, kind: 'Nhân sự' }; p.tab = 'notification'; }
     }
+    if (command.cmd === 'setMailAlert') m.mailAlert = command.enabled;
     if (command.cmd === 'setAlert') m.categories.forEach(function (c) { if (c.id === command.category) c.alert = command.enabled; });
     if (command.cmd === 'pauseMinutes') { m.paused = true; m.pausedUntil = m.nowSecs + command.minutes * 60; }
     if (command.cmd === 'pauseUntil') { m.paused = true; m.pausedUntil = command.ts; }

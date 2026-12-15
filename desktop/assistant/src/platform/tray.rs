@@ -1072,6 +1072,7 @@ impl App {
             UiCommand::MarkAll(category) => app.send(Command::MarkAll(category)),
             UiCommand::More(category) => app.send(Command::More(category)),
             UiCommand::SetAlert(category, enabled) => app.send(Command::SetAlert(category, enabled)),
+            UiCommand::SetMailAlert(enabled) => app.send(Command::SetMailAlert(enabled)),
             UiCommand::PauseMinutes(minutes) => app.send(Command::PauseSecs(minutes * 60)),
             UiCommand::PauseUntil(ts) => app.send(Command::PauseUntil(ts)),
             UiCommand::Resume => app.send(Command::Resume),
