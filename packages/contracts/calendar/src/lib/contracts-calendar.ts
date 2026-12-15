@@ -315,6 +315,40 @@ export interface CalendarItemsResponse {
   readonly items: readonly CalendarItem[];
 }
 
+// ---------------------------------------------------------------- đơn chờ duyệt (cột riêng cạnh lịch)
+
+/** Loại đơn HRM chưa duyệt đang đưa lên cột "Chờ duyệt" (cùng hai nguồn với lưới lịch: nghỉ và công tác). */
+export type CalendarPendingKind = 'LEAVE' | 'TRIP';
+
+/**
+ * Một đơn CHƯA duyệt (trạng thái chờ) của người trong phạm vi xem. Chỉ người, loại đơn và ngày: không có lý do, nơi đến,
+ * dự án hay nội dung chi tiết. Không bao giờ nằm trong `CalendarItem` của lưới lịch (lưới chỉ có đơn đã duyệt).
+ */
+export interface CalendarPendingItem {
+  /** `<LEAVE|TRIP>:<id đơn>`. */
+  readonly key: string;
+  readonly kind: CalendarPendingKind;
+  readonly requestId: string;
+  readonly subjectUserId: string;
+  readonly subjectName: string | null;
+  /** Tên loại nghỉ (nghỉ phép) hoặc "Công tác". */
+  readonly title: string;
+  /** yyyy-mm-dd, giờ địa phương của tenant. */
+  readonly fromDate: string;
+  readonly toDate: string;
+  readonly halfDay: boolean;
+  /** Người đang chờ duyệt đơn này (quản lý trực tiếp hoặc người giữ chức danh duyệt); rỗng khi duyệt theo quy trình. */
+  readonly approverNames: readonly string[];
+  /** Màu nguồn (cấu hình ở Cài đặt lịch). */
+  readonly color: string;
+  /** Mở đơn: đơn của mình ở "Đơn từ của tôi", đơn của người khác ở màn Duyệt đơn. */
+  readonly link: string | null;
+}
+
+export interface CalendarPendingResponse {
+  readonly items: readonly CalendarPendingItem[];
+}
+
 // ---------------------------------------------------------------- phòng họp
 
 export interface CalendarRoomBooking {
@@ -371,6 +405,30 @@ export interface HrmCalendarFeed {
     readonly date: string;
   }[];
   readonly holidays: readonly { readonly date: string; readonly name: string; readonly paid: boolean }[];
+}
+
+/**
+ * Đơn CHƯA duyệt HRM trả cho core qua `GET /api/hrm/v1/internal/calendar/pending?from=&to=&userIds=` (service token): đơn nghỉ
+ * và đơn công tác ở trạng thái chờ duyệt (`PENDING`). Không có lý do, nơi đến, dự án hay dữ liệu lương.
+ */
+export interface HrmCalendarPending {
+  readonly leaves: readonly {
+    readonly requestId: string;
+    readonly userId: string;
+    readonly fromDate: string;
+    readonly toDate: string;
+    readonly halfDay: boolean;
+    readonly leaveTypeName: string | null;
+    readonly approverNames: readonly string[];
+  }[];
+  readonly trips: readonly {
+    readonly requestId: string;
+    readonly userId: string;
+    readonly fromDate: string;
+    readonly toDate: string;
+    readonly halfDay: boolean;
+    readonly approverNames: readonly string[];
+  }[];
 }
 
 // ---------------------------------------------------------------- thông báo

@@ -7,6 +7,7 @@ import type {
   CalendarItemsQuery,
   CalendarItemsResponse,
   CalendarPeopleTree,
+  CalendarPendingResponse,
   CalendarResponse,
   CalendarRoomBookingsResponse,
   CalendarRoomConflict,
@@ -88,6 +89,8 @@ export interface CalendarApi {
   scope(): Promise<CalendarScope>;
   peopleTree(): Promise<CalendarPeopleTree>;
   items(query: CalendarItemsQuery): Promise<CalendarItemsResponse>;
+  /** Đơn nghỉ và công tác chưa duyệt của những người đang xem (cột "Chờ duyệt"); chỉ đọc, không có `typeIds`. */
+  pending(query: Omit<CalendarItemsQuery, 'typeIds'>): Promise<CalendarPendingResponse>;
   event(eventId: string): Promise<CalendarEvent>;
   createEvent(body: SaveCalendarEventRequest): Promise<CalendarEvent>;
   updateEvent(eventId: string, body: SaveCalendarEventRequest): Promise<CalendarEvent>;
@@ -131,6 +134,7 @@ export const calendarApi: CalendarApi = {
   scope: () => request<CalendarScope>(`${CALENDAR_API_ROOT}/scope`),
   peopleTree: () => request<CalendarPeopleTree>(`${CALENDAR_API_ROOT}/people-tree`),
   items: (query) => request<CalendarItemsResponse>(`${CALENDAR_API_ROOT}/items?${itemsQueryString(query)}`),
+  pending: (query) => request<CalendarPendingResponse>(`${CALENDAR_API_ROOT}/pending?${itemsQueryString(query)}`),
   event: (eventId) => request<CalendarEvent>(`${CALENDAR_API_ROOT}/events/${id(eventId)}`),
   createEvent: (body) => request<CalendarEvent>(`${CALENDAR_API_ROOT}/events`, json('POST', body)),
   updateEvent: (eventId, body) => request<CalendarEvent>(`${CALENDAR_API_ROOT}/events/${id(eventId)}`, json('PUT', body)),

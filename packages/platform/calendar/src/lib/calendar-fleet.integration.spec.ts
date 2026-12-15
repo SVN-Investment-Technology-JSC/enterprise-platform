@@ -94,7 +94,7 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       );
     }
     fleet = new CalendarFleetService(new TestDatabases(pool) as unknown as CalendarDatabases);
-    const emptyHrm: HrmCalendarFeedClient = { read: async () => ({ leaves: [], trips: [], birthdays: [], holidays: [] }) };
+    const emptyHrm: HrmCalendarFeedClient = { read: async () => ({ leaves: [], trips: [], birthdays: [], holidays: [] }), readPending: async () => ({ leaves: [], trips: [] }) };
     calendar = new CalendarService(new TestDatabases(pool) as unknown as CalendarDatabases, emptyHrm);
   }, 120_000);
 

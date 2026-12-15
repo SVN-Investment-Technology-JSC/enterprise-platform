@@ -542,3 +542,73 @@ describe('Quyền tạo lịch', () => {
     expect(screen.getByRole('button', { name: /Tạo lịch/ })).toBeTruthy();
   });
 });
+
+describe('Cột Chờ duyệt', () => {
+  const pendingItems = [
+    { key: 'LEAVE:p1', kind: 'LEAVE' as const, requestId: 'p1', subjectUserId: 'u-an', subjectName: 'Nguyễn Văn An', title: 'Phép năm', fromDate: '2026-12-10', toDate: '2026-12-11', halfDay: false, approverNames: ['Hồ Thọ'], color: '#f59e0b', link: '/modules/hrm/approvals?type=leave&request=p1' },
+    { key: 'TRIP:p2', kind: 'TRIP' as const, requestId: 'p2', subjectUserId: 'u-binh', subjectName: 'Trần Thị Bình', title: 'Công tác', fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: true, approverNames: [], color: '#2563eb', link: '/modules/hrm/approvals?type=business_trip&request=p2' },
+  ];
+
+  it('quản lý thấy cột riêng với tổng số, nhóm theo ngày; lưới lịch KHÔNG có đơn chờ; hỏi API đúng kỳ và người xem', async () => {
+    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
+    await setup(fake);
+    const panel = await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' });
+    expect(within(panel).getByText('(2)')).toBeTruthy();
+    expect(within(panel).getByText('Nguyễn Văn An')).toBeTruthy();
+    expect(within(panel).getByText('T5 10/12')).toBeTruthy();
+    expect(within(panel).getByText('Chờ Hồ Thọ')).toBeTruthy();
+    expect(within(panel).getByText('Nửa ngày')).toBeTruthy();
+    expect(within(screen.getByRole('grid', { name: 'Lịch tháng' })).queryByText(/Phép năm/)).toBeNull();
+    const query = fake.pending.mock.calls[0][0];
+    expect(query.from).toBe(at(2026, 11, 30));
+    expect(query.userIds).toEqual(['u-me', 'u-an', 'u-binh']);
+    expect(query.typeIds).toBeUndefined();
+  });
+
+  it('bấm một đơn mở đơn đó (đường dẫn nội bộ)', async () => {
+    const navigate = jest.fn();
+    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
+    await setup(fake, { navigate });
+    const panel = await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' });
+    fireEvent.click(within(panel).getByText('Nguyễn Văn An'));
+    expect(navigate).toHaveBeenCalledWith('/modules/hrm/approvals?type=leave&request=p1');
+  });
+
+  it('quản lý không có đơn: cột vẫn hiện với câu "Không có đơn chờ duyệt"', async () => {
+    await setup(fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER) }));
+    const panel = await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' });
+    expect(within(panel).getByText('Không có đơn chờ duyệt')).toBeTruthy();
+  });
+
+  it('nhân viên không có đơn nào: ẩn hẳn cả cột lẫn công tắc; có đơn của mình thì hiện', async () => {
+    await setup(fakeApi());
+    expect(screen.queryByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Chờ duyệt/ })).toBeNull();
+  });
+
+  it('nhân viên có đơn chờ của mình thì thấy cột', async () => {
+    await setup(fakeApi({ pending: jest.fn(async () => ({ items: [{ ...pendingItems[0], subjectUserId: 'u-me', subjectName: 'Hồ Thọ' }] })) }));
+    expect(await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeTruthy();
+  });
+
+  it('công tắc ẩn/hiện cột và ghi nhớ lựa chọn', async () => {
+    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
+    await setup(fake);
+    await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' });
+    const toggle = screen.getByRole('button', { name: /Chờ duyệt \(2\)/ });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeNull();
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? '{}').showPending).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /Chờ duyệt \(2\)/ }));
+    expect(await screen.findByRole('complementary', { name: 'Đơn chờ duyệt' })).toBeTruthy();
+  });
+
+  it('đổi bộ lọc loại lịch không nạp lại cột Chờ duyệt; bỏ nguồn Nghỉ phép thì gửi sources', async () => {
+    const fake = fakeApi({ scope: jest.fn(async () => SCOPE_MANAGER), pending: jest.fn(async () => ({ items: pendingItems })) });
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 2, sources: ['EVENT', 'TRIP'] }));
+    await setup(fake);
+    await waitFor(() => expect(fake.pending).toHaveBeenCalled());
+    expect(fake.pending.mock.calls[0][0].sources).toEqual(['EVENT', 'TRIP']);
+  });
+});

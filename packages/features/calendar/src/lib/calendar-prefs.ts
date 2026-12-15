@@ -21,12 +21,14 @@ export interface CalendarPrefs {
   readonly vehicleIds: readonly string[];
   /** Cách xem tab Điều xe: lưới tháng (mặc định) hoặc lưới tuần theo xe. */
   readonly fleetView: FleetViewMode;
+  /** Hiện cột "Chờ duyệt" cạnh lịch (đơn nghỉ, công tác chưa duyệt). Mặc định bật; cột tự ẩn khi không có gì để hiện. */
+  readonly showPending: boolean;
 }
 
 export const PREFS_KEY = 'ep.calendar.prefs.v1';
 /** 2: có nguồn "Điều xe". */
 const PREFS_VERSION = 2;
-export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month' };
+export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month', showPending: true };
 
 const VIEWS: readonly CalendarViewKind[] = ['month', 'week', 'day', 'agenda'];
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []);
@@ -46,6 +48,7 @@ export function parsePrefs(raw: unknown): CalendarPrefs {
     roomIds: strings(data.roomIds),
     vehicleIds: strings(data.vehicleIds),
     fleetView: data.fleetView === 'week' ? 'week' : 'month',
+    showPending: data.showPending !== false,
   };
 }
 
