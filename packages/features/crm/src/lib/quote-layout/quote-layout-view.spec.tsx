@@ -500,3 +500,37 @@ describe('in: mục điều khoản rỗng và cột chuẩn tắt theo báo gi�
     expect(align([...base.lines, fixtureLine({ id: 'c', lineNo: 3, extraValues: { aaaa0001: 'SN-12' } })])).toBe('left');
   });
 });
+
+describe('in theo thứ tự cột của báo giá', () => {
+  const DEFAULT = ['std:lineNo', 'std:material', 'std:quantity', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:unitPrice', 'std:lineAmount', 'std:vat', 'std:cost', 'std:margin'];
+  const column = { id: 'aaaa0001', label: 'Bảo hành', type: 'TEXT' as const, visible: true };
+  const headersOf = (order: string[], hidden: string[] = [], columns = [column]) => {
+    const base = fixtureVersion({ lines: [fixtureLine({ extraValues: { aaaa0001: '12 tháng' } })] });
+    const detail = fixtureDetail({ ...base, form: { ...base.form, lineColumns: columns, lineColumnOrder: order, hiddenLineColumns: hidden } });
+    const { container, unmount } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail, now })} mode="print" />);
+    const headers = Array.from(container.querySelectorAll('[data-block-type="lineTable"] th')).map((th) => th.textContent);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    const cells = Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:first-child td')).map((td) => td.textContent);
+    unmount();
+    return { headers, widths, cells };
+  };
+
+  it('thứ tự mặc định: giữ đúng thứ tự cột của mẫu, cột thêm nhanh ở cuối (báo giá cũ không đổi)', () => {
+    expect(headersOf([...DEFAULT, 'aaaa0001']).headers).toEqual(['TT', 'Tên hàng hoá, dịch vụ', 'ĐVT', 'Số lượng', 'Đơn giá', 'VAT (%)', 'Thành tiền', 'Tổng cộng', 'Bảo hành']);
+    expect(headersOf([]).headers).toEqual(headersOf([...DEFAULT, 'aaaa0001']).headers);
+  });
+
+  it('thứ tự tuỳ chỉnh: cột thêm nhanh xen giữa, cột chuẩn đổi chỗ (cột của mẫu theo vị trí cột chuẩn tương ứng), cột ẩn không in, độ rộng tổng 100%', () => {
+    const order = ['std:lineNo', 'aaaa0001', 'std:material', 'std:lineAmount', 'std:quantity', 'std:unitPrice', 'std:vat', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:cost', 'std:margin'];
+    const { headers, widths, cells } = headersOf(order);
+    expect(headers).toEqual(['TT', 'Bảo hành', 'Tên hàng hoá, dịch vụ', 'Thành tiền', 'ĐVT', 'Số lượng', 'Đơn giá', 'VAT (%)', 'Tổng cộng']);
+    expect(cells[1]).toBe('12 tháng');
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+    expect(headersOf(order, ['vat']).headers).toEqual(['TT', 'Bảo hành', 'Tên hàng hoá, dịch vụ', 'Thành tiền', 'ĐVT', 'Số lượng', 'Đơn giá', 'Tổng cộng']);
+  });
+
+  it('cột thêm nhanh không có trong thứ tự thì xuống cuối; cột ẩn của cột thêm nhanh không in', () => {
+    expect(headersOf(DEFAULT).headers.at(-1)).toBe('Bảo hành');
+    expect(headersOf(['aaaa0001', ...DEFAULT], [], [{ ...column, visible: false }]).headers).not.toContain('Bảo hành');
+  });
+});

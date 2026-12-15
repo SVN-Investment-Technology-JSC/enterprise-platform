@@ -7,6 +7,7 @@
  * ký tự. Không có `dangerouslySetInnerHTML`.
  */
 import {
+  QUOTE_LINE_PRINT_KEY_STANDARD,
   bindQuoteText,
   splitQuoteText,
   type QuoteLayoutAlign,
@@ -195,6 +196,7 @@ export function visibleLineColumns(
   block: QuoteLayoutLineTableBlock,
   extraColumns: readonly QuoteLayoutExtraColumn[] = [],
   hiddenKeys: readonly string[] = [],
+  order: readonly string[] = [],
 ): PrintLineColumn[] {
   // Cột của mẫu bị tắt ở báo giá này (cột chuẩn tắt trong hộp "Cột") không in; luôn còn ít nhất một cột.
   const shown = block.columns.filter((column) => column.visible && !hiddenKeys.includes(column.key));
@@ -214,7 +216,16 @@ export function visibleLineColumns(
     align: column.align,
     widthPct: extraShare / extraColumns.length,
   }));
-  return [...own, ...extras];
+  const combined = [...own, ...extras];
+  if (!order.length) return combined;
+  // In theo thứ tự cột của báo giá: cột của mẫu đứng ở vị trí của cột chuẩn tương ứng (cùng vị trí giữ thứ tự của mẫu), cột thêm
+  // nhanh ở vị trí của chính nó; cột không có trong thứ tự xuống cuối.
+  const position = (column: PrintLineColumn): number => {
+    const token = column.extraId !== undefined ? column.extraId : `std:${QUOTE_LINE_PRINT_KEY_STANDARD[column.key] ?? ''}`;
+    const at = order.indexOf(token);
+    return at < 0 ? order.length : at;
+  };
+  return combined.map((column, index) => ({ column, index, at: position(column) })).sort((a, b) => a.at - b.at || a.index - b.index).map((item) => item.column);
 }
 
 /** Chữ in của một ô: cột của mẫu lấy ở `cells`, cột thêm nhanh lấy ở `extras` (thiếu là ô trống). */
@@ -244,7 +255,7 @@ export function lineTableRows(
 }
 
 function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: BlockContext }) {
-  const columns = visibleLineColumns(block, ctx.data.lineExtraColumns, ctx.data.lineHiddenColumns);
+  const columns = visibleLineColumns(block, ctx.data.lineExtraColumns, ctx.data.lineHiddenColumns, ctx.data.lineColumnOrder);
   const rows = lineTableRows(block, ctx.data.lines);
   return (
     <table className={styles.lineTable}>

@@ -5,6 +5,9 @@
  * - `c:<id cột>` -> `{ label, type, visible, order }`: định nghĩa cột (thứ tự hiển thị nằm ở `order`).
  * - `v:<id dòng>` -> `{ "<id cột>": giá trị }`: giá trị ô của một dòng (ô trống không lưu).
  * - `h:cols` -> mảng khoá cột chuẩn (`QUOTE_LINE_STANDARD_COLUMNS`) bị tắt ở báo giá này.
+ * - `o:cols` -> thứ tự hiển thị của MỌI cột (bảng dòng hàng, xem trước, in, PDF, Word): mảng `std:<khoá cột chuẩn>` và id cột
+ *   thêm nhanh. Không có khoá này (báo giá cũ) thì theo thứ tự mặc định, cột thêm nhanh ở cuối. API luôn trả danh sách đầy đủ
+ *   đã chuẩn hoá ở `QuoteFormData.lineColumnOrder`.
  * API không lộ các khoá này: cột ở `QuoteFormData.lineColumns`, giá trị ô ở `QuoteLine.extraValues`.
  *
  * Dòng tự do: dòng không lấy từ danh mục Kho. Bảng `quote_lines` bắt buộc có `material_id`, nên dòng tự do mang một mã
@@ -15,6 +18,7 @@
 export const QUOTE_LINE_COLUMN_KEY_PREFIX = 'c:';
 export const QUOTE_LINE_VALUE_KEY_PREFIX = 'v:';
 export const QUOTE_LINE_HIDDEN_KEY = 'h:cols';
+export const QUOTE_LINE_ORDER_KEY = 'o:cols';
 export const QUOTE_LINE_COLUMN_TYPES = ['TEXT', 'NUMBER', 'DATE', 'MONEY'] as const;
 export type QuoteLineColumnType = (typeof QUOTE_LINE_COLUMN_TYPES)[number];
 export const QUOTE_LINE_COLUMN_TYPE_LABELS: Readonly<Record<QuoteLineColumnType, string>> = {
@@ -82,6 +86,58 @@ export const QUOTE_LINE_STANDARD_COLUMNS = [
 ] as const;
 export type QuoteLineStandardColumnKey = (typeof QUOTE_LINE_STANDARD_COLUMNS)[number]['key'];
 
+/** Cột bắt buộc của bảng dòng hàng: kéo đổi vị trí được nhưng không tắt được. */
+export const QUOTE_LINE_FIXED_COLUMNS = [
+  { key: 'lineNo', label: 'STT' },
+  { key: 'material', label: 'Mặt hàng' },
+  { key: 'quantity', label: 'Số lượng' },
+] as const;
+
+/** Mọi cột chuẩn của bảng theo thứ tự mặc định (cột bắt buộc trước, rồi `QUOTE_LINE_STANDARD_COLUMNS`). */
+export const QUOTE_LINE_ALL_STANDARD_COLUMNS: readonly { readonly key: string; readonly label: string; readonly fixed: boolean; readonly costOnly: boolean }[] = [
+  ...QUOTE_LINE_FIXED_COLUMNS.map((column) => ({ ...column, fixed: true, costOnly: false })),
+  ...QUOTE_LINE_STANDARD_COLUMNS.map((column) => ({ key: column.key as string, label: column.label as string, fixed: false, costOnly: column.costOnly as boolean })),
+];
+
+/** Mã thứ tự của một cột chuẩn trong `o:cols`: `std:<khoá>`; cột thêm nhanh dùng thẳng id. */
+export const lineStandardToken = (key: string): string => `std:${key}`;
+const STANDARD_TOKENS: ReadonlySet<string> = new Set(QUOTE_LINE_ALL_STANDARD_COLUMNS.map((column) => lineStandardToken(column.key)));
+const EXTRA_ID = /^[a-z0-9]{4,16}$/;
+
+/** Thứ tự mặc định: cột chuẩn theo thứ tự khai báo rồi cột thêm nhanh theo thứ tự danh sách. */
+export function defaultLineColumnOrder(extraIds: readonly string[]): string[] {
+  return [...QUOTE_LINE_ALL_STANDARD_COLUMNS.map((column) => lineStandardToken(column.key)), ...extraIds];
+}
+
+/**
+ * Thứ tự đầy đủ từ thứ tự đã lưu: mã lạ, trùng bị bỏ; cột chuẩn hoặc cột thêm nhanh còn thiếu được thêm vào cuối (cột chuẩn
+ * thiếu theo thứ tự mặc định, rồi cột thêm nhanh theo danh sách). Thứ tự rỗng hoặc hỏng thành thứ tự mặc định.
+ */
+export function resolveLineColumnOrder(stored: unknown, extraIds: readonly string[]): string[] {
+  const valid = new Set<string>([...STANDARD_TOKENS, ...extraIds]);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(stored)) {
+    for (const token of stored) {
+      if (typeof token === 'string' && valid.has(token) && !seen.has(token)) {
+        seen.add(token);
+        result.push(token);
+      }
+    }
+  }
+  for (const token of defaultLineColumnOrder(extraIds)) if (!seen.has(token)) result.push(token);
+  return result;
+}
+
+/** Thứ tự có phải mặc định (cột chuẩn theo thứ tự khai báo, cột thêm nhanh ở cuối)? In theo thứ tự của mẫu khi đúng. */
+export function isDefaultLineColumnOrder(order: readonly string[], extraIds: readonly string[]): boolean {
+  const base = defaultLineColumnOrder(extraIds);
+  return order.length === base.length && order.every((token, index) => token === base[index]);
+}
+
+/** Mã cột thêm nhanh hợp lệ. */
+export const isLineColumnId = (value: unknown): value is string => typeof value === 'string' && EXTRA_ID.test(value);
+
 /** Cột chuẩn tắt ở báo giá thì cột in tương ứng của mẫu cũng không in (cột chuẩn không có trong bảng này không in). */
 export const QUOTE_LINE_HIDDEN_PRINT_KEYS: Readonly<Partial<Record<QuoteLineStandardColumnKey, readonly string[]>>> = {
   listPrice: ['listPrice'],
@@ -89,6 +145,26 @@ export const QUOTE_LINE_HIDDEN_PRINT_KEYS: Readonly<Partial<Record<QuoteLineStan
   unitPrice: ['unitPrice'],
   lineAmount: ['lineAmount'],
   vat: ['vatRate', 'vatAmount'],
+};
+
+/**
+ * Cột in của mẫu (`QuoteLayoutLineColumnKey`) ứng với cột chuẩn nào của bảng, để in theo thứ tự cột của báo giá: cột của mẫu
+ * đứng ở vị trí của cột chuẩn tương ứng (cột cùng vị trí giữ thứ tự của mẫu).
+ */
+export const QUOTE_LINE_PRINT_KEY_STANDARD: Readonly<Record<string, string>> = {
+  index: 'lineNo',
+  materialCode: 'material',
+  materialName: 'material',
+  category: 'material',
+  unit: 'quantity',
+  quantity: 'quantity',
+  listPrice: 'listPrice',
+  discountPercent: 'discount',
+  unitPrice: 'unitPrice',
+  lineAmount: 'lineAmount',
+  vatRate: 'vat',
+  vatAmount: 'vat',
+  lineTotal: 'vat',
 };
 
 /** Khoá cột chuẩn hợp lệ, bỏ trùng, giữ thứ tự khai báo; khoá lạ bị bỏ. */
@@ -185,4 +261,28 @@ export interface MyQuoteSavedItems {
 }
 export interface SaveMyQuoteSavedItemsRequest {
   readonly items: readonly QuoteSavedItem[];
+}
+
+// ---------------------------------------------------------------------------
+// Bố cục cột đã lưu của từng người ("Lưu bố cục này làm mặc định của tôi")
+// ---------------------------------------------------------------------------
+
+/** Số mục tối đa của bố cục đã lưu (cột chuẩn cộng cột thêm nhanh). */
+export const QUOTE_SAVED_LAYOUT_MAX = 40;
+
+/**
+ * Một mục của bố cục đã lưu, theo thứ tự hiển thị: cột chuẩn (`kind: 'std'`, khoá theo `QUOTE_LINE_ALL_STANDARD_COLUMNS`) hoặc
+ * cột thêm nhanh đã tick "Lưu dùng lại" (`kind: 'col'`, tên và kiểu; mã cột do server cấp cho từng báo giá mới).
+ */
+export type QuoteSavedLayoutItem =
+  | { readonly kind: 'std'; readonly key: string; readonly visible: boolean }
+  | { readonly kind: 'col'; readonly label: string; readonly type: QuoteLineColumnType; readonly visible: boolean };
+
+/** `GET/PUT /v1/quote-saved-layout/me`: bố cục cột mặc định của chính người dùng; báo giá mới tự áp. `items` rỗng là chưa lưu. */
+export interface MyQuoteSavedLayout {
+  readonly items: readonly QuoteSavedLayoutItem[];
+  readonly updatedAt: string | null;
+}
+export interface SaveMyQuoteSavedLayoutRequest {
+  readonly items: readonly QuoteSavedLayoutItem[];
 }

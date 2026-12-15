@@ -78,6 +78,7 @@ import { pickSalesOrganization, quoteSellerOf } from './sales-organization.servi
 import { applyCustomFields } from '../domain/custom-fields.js';
 import { applyExtraFields, cleanText } from '../domain/extra-fields.js';
 import {
+  applyLineColumnOrder,
   applyLineCells,
   applyLineColumns,
   pruneLineCells,
@@ -88,6 +89,7 @@ import {
   type LineCellValues,
 } from '../domain/line-extras.js';
 import { savedFieldsToExtras } from '../domain/saved-fields.js';
+import { parseStoredSavedLayout, quoteSavedLayoutSettingKey, savedLayoutToQuote } from '../domain/saved-layout.js';
 import type { CustomerStore, OpportunityStore } from './sales-store.port.js';
 
 const QUOTE_NOT_FOUND = 'Không tìm thấy báo giá.';
@@ -325,7 +327,7 @@ export class QuoteService {
         // Trường tuỳ biến: kiểm kiểu và lựa chọn; bắt buộc chỉ ép khi lưu (báo giá mới chưa có dòng hàng).
         customFields: await this.customFields({}, request?.customFields, false, actor.tenantId),
         extraFields: await this.extraFieldsOnCreate(actor, request?.extraFields),
-        lineColumns: await this.lineColumnsOnCreate(actor, request?.lineColumns),
+        ...(await this.lineLayoutOnCreate(actor, request?.lineColumns)),
         ...(organization ? { organization } : {}),
         priceListId,
         form: this.form
@@ -544,17 +546,26 @@ export class QuoteService {
   }
 
   /**
-   * Cột thêm nhanh của báo giá mới: gửi `lineColumns` thì dùng bản gửi; không gửi thì tự thêm các cột người lập đã tick
-   * "Lưu dùng lại" (đúng thứ tự). Đọc danh sách đã lưu lỗi thì bỏ qua, không chặn việc lập báo giá.
+   * Bố cục cột của báo giá mới: gửi `lineColumns` thì dùng bản gửi (thứ tự mặc định, không tắt cột nào); không gửi thì áp bố cục
+   * người lập đã lưu (thứ tự, cột chuẩn tắt, cột thêm nhanh đã tick), chưa có thì các cột "Lưu dùng lại" cũ ở cuối bảng. Đọc
+   * danh sách đã lưu lỗi thì bỏ qua, không chặn việc lập báo giá.
    */
-  private async lineColumnsOnCreate(actor: CrmActor, requested: unknown): Promise<QuoteLineColumn[]> {
-    if (requested !== undefined) return applyLineColumns([], requested);
-    if (!this.form) return [];
+  private async lineLayoutOnCreate(
+    actor: CrmActor,
+    requested: unknown,
+  ): Promise<{ lineColumns: QuoteLineColumn[]; lineHidden: string[]; lineOrder: string[] }> {
+    if (requested !== undefined) return { lineColumns: applyLineColumns([], requested), lineHidden: [], lineOrder: [] };
+    if (!this.form) return { lineColumns: [], lineHidden: [], lineOrder: [] };
     try {
+      const layout = parseStoredSavedLayout((await this.form.userSettingList(actor.tenantId, quoteSavedLayoutSettingKey(actor.userId)))?.value);
+      if (layout.length) {
+        const applied = savedLayoutToQuote(layout);
+        return { lineColumns: applied.columns, lineHidden: applied.hidden, lineOrder: applied.order };
+      }
       const saved = await this.form.userSettingList(actor.tenantId, quoteSavedColumnsSettingKey(actor.userId));
-      return savedColumnsToLineColumns(parseStoredSavedColumns(saved?.value));
+      return { lineColumns: savedColumnsToLineColumns(parseStoredSavedColumns(saved?.value)), lineHidden: [], lineOrder: [] };
     } catch {
-      return [];
+      return { lineColumns: [], lineHidden: [], lineOrder: [] };
     }
   }
 
@@ -562,14 +573,15 @@ export class QuoteService {
   private lineExtras(
     quote: EditableQuote,
     request: UpdateQuoteVersionRequest,
-  ): { lineColumns: readonly QuoteLineColumn[]; lineValues: LineCellValues; lineHidden: readonly string[] } {
+  ): { lineColumns: readonly QuoteLineColumn[]; lineValues: LineCellValues; lineHidden: readonly string[]; lineOrder: readonly string[] } {
     const version = quote.version;
     const lineIds = new Set(version.lines.map((line) => line.id));
     const columns = applyLineColumns(version.form.lineColumns, request.lineColumns);
     const current = cellsOf(version.lines);
     const values = applyLineCells(columns, lineIds, pruneLineCells(columns, lineIds, current), request.lineCells);
     const lineHidden = request.hiddenLineColumns === undefined ? version.form.hiddenLineColumns : normalizeHiddenLineColumns(request.hiddenLineColumns);
-    return { lineColumns: columns, lineValues: values, lineHidden };
+    const lineOrder = applyLineColumnOrder(columns, version.form.lineColumnOrder, request.lineColumnOrder);
+    return { lineColumns: columns, lineValues: values, lineHidden, lineOrder };
   }
 
   /** Mẫu chọn lúc lập hoặc đổi: có id thì phải tồn tại và đang bật; không có id thì mẫu mặc định (không có form store: rỗng). */
@@ -1481,6 +1493,7 @@ function unchanged(quote: EditableQuote): Omit<QuoteChange, 'lines'> {
       lineColumns: form.lineColumns,
       lineValues: cellsOf(version.lines),
       lineHidden: form.hiddenLineColumns,
+      lineOrder: form.lineColumnOrder,
       organizationId: form.organizationId,
       seller: form.seller,
     },

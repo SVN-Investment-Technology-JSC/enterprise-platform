@@ -223,6 +223,7 @@ function version(
       extraFields: [],
       lineColumns: [],
       hiddenLineColumns: [],
+      lineColumnOrder: [],
       feesAmount: 0,
       organizationId: null,
       organizationName: null,
@@ -1056,6 +1057,29 @@ describe('QuoteService: cột thêm nhanh của bảng dòng hàng', () => {
     expect(write.form.lineColumns).toHaveLength(1);
     expect(write.form.lineValues).toEqual({ [write.lines[0].id]: { abcd1234: 'A' } });
     expect(write.lines[0].id).not.toBe('line-1');
+  });
+
+  it('thứ tự cột: gửi mảng std:<khoá> và id cột; mã lạ, trùng bị bỏ, cột thiếu thêm vào cuối; null về mặc định; không gửi giữ nguyên', async () => {
+    const base = version('DRAFT', 1, [line1]);
+    const current: QuoteVersion = { ...base, form: { ...base.form, lineColumns: [{ id: 'abcd1234', label: 'Ghi chú', type: 'TEXT', visible: true }] } };
+    const { service, quotes } = setup(current);
+    await service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineColumnOrder: ['std:material', 'abcd1234', 'std:material', 'std:khong-co', 'zzzz', 'std:lineNo'] });
+    const form = quotes.saveVersion.mock.calls[0][4].form;
+    expect(form.lineOrder.slice(0, 3)).toEqual(['std:material', 'abcd1234', 'std:lineNo']);
+    expect(form.lineOrder).toHaveLength(14);
+    expect(new Set(form.lineOrder).size).toBe(14);
+    expect(form.lineOrder.at(-1)).toBe('std:margin');
+    await service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineColumnOrder: null });
+    expect(quotes.saveVersion.mock.calls[1][4].form.lineOrder.slice(0, 2)).toEqual(['std:lineNo', 'std:material']);
+    expect(quotes.saveVersion.mock.calls[1][4].form.lineOrder.at(-1)).toBe('abcd1234');
+    await expect(service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineColumnOrder: 'x' as never })).rejects.toMatchObject({ code: 'LINE_ORDER_INVALID' });
+    // Thêm cột kèm id và vị trí trong cùng một lần lưu (chèn sau cột "Mặt hàng").
+    await service.updateVersion(seller, QUOTE_ID, '1', {
+      revision: 3,
+      lineColumns: [{ id: 'abcd1234', label: 'Ghi chú' }, { id: 'newc0001', label: 'Bảo hành' }],
+      lineColumnOrder: ['std:lineNo', 'std:material', 'newc0001'],
+    });
+    expect(quotes.saveVersion.mock.calls[2][4].form.lineOrder.slice(0, 4)).toEqual(['std:lineNo', 'std:material', 'newc0001', 'std:quantity']);
   });
 
   it('không gửi lineColumns, lineCells: giữ nguyên cột và ô', async () => {

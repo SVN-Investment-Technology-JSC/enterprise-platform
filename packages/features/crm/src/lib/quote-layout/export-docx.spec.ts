@@ -298,3 +298,14 @@ describe('createQuoteDocument: điều khoản rỗng và cột chuẩn tắt', 
     expect(hidden.xml).not.toContain('VAT (%)');
   });
 });
+
+describe('createQuoteDocument: thứ tự cột của báo giá', () => {
+  it('Word dựng cột theo thứ tự tuỳ chỉnh (cột thêm nhanh đứng sau STT)', async () => {
+    const base = fixtureVersion({ lines: [fixtureLine({ extraValues: { aaaa0001: 'BH-12' } })] });
+    const order = ['std:lineNo', 'aaaa0001', 'std:material', 'std:quantity', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:unitPrice', 'std:lineAmount', 'std:vat', 'std:cost', 'std:margin'];
+    const detail = fixtureDetail({ ...base, form: { ...base.form, lineColumns: [{ id: 'aaaa0001', label: 'Bảo hành', type: 'TEXT', visible: true }], lineColumnOrder: order } });
+    const { xml } = await documentXml(fixtureFullLayout(), buildQuoteLayoutData({ detail, now }));
+    expect(xml.indexOf('>TT<')).toBeLessThan(xml.indexOf('>Bảo hành<'));
+    expect(xml.indexOf('>Bảo hành<')).toBeLessThan(xml.indexOf('Tên hàng hoá, dịch vụ'));
+  });
+});

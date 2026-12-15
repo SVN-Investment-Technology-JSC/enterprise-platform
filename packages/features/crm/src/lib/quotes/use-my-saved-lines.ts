@@ -4,9 +4,18 @@ import {
   QUOTE_SAVED_ITEMS_MAX,
   type QuoteSavedColumn,
   type QuoteSavedItem,
+  type QuoteSavedLayoutItem,
 } from '@enterprise-platform/contracts-crm';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { errorMessage, getMyQuoteSavedColumns, getMyQuoteSavedItems, saveMyQuoteSavedColumns, saveMyQuoteSavedItems } from '../crm-api';
+import {
+  errorMessage,
+  getMyQuoteSavedColumns,
+  getMyQuoteSavedItems,
+  getMyQuoteSavedLayout,
+  saveMyQuoteSavedColumns,
+  saveMyQuoteSavedItems,
+  saveMyQuoteSavedLayout,
+} from '../crm-api';
 
 /** So tên không phân biệt hoa thường, gộp khoảng trắng (khớp luật trùng tên của server). */
 export const foldName = (value: string): string => value.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('vi');
@@ -87,4 +96,32 @@ export function useMySavedItems(enabled: boolean) {
   }, []);
 
   return { items, remember, forget };
+}
+
+/**
+ * Bố cục cột mặc định của chính người dùng (`GET/PUT /v1/quote-saved-layout/me`): `items` rỗng khi chưa lưu, `undefined` khi chưa
+ * tải xong hoặc tải lỗi. `save([])` là bỏ bố cục đã lưu.
+ */
+export function useMySavedLayout(enabled = true) {
+  const [items, setItems] = useState<readonly QuoteSavedLayoutItem[] | undefined>(undefined);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let active = true;
+    getMyQuoteSavedLayout().then(
+      (mine) => active && setItems(mine.items),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [enabled]);
+  const save = useCallback(async (next: readonly QuoteSavedLayoutItem[]): Promise<string | undefined> => {
+    try {
+      setItems((await saveMyQuoteSavedLayout({ items: next })).items);
+      return undefined;
+    } catch (cause) {
+      return errorMessage(cause, 'Không lưu được bố cục cột.');
+    }
+  }, []);
+  return { items, save };
 }

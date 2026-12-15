@@ -73,7 +73,7 @@ import { LineDetailsDialog, LineDialog, MaterialPicker } from './quote-line-dial
 import { QuoteLinesTable } from './quote-lines-table';
 import { QuoteLineColumnsPanel, type ColumnsPatch } from './quote-line-columns-panel';
 import type { FreeLineInput } from './quote-free-line-row';
-import { useMySavedColumns } from './use-my-saved-lines';
+import { useMySavedColumns, useMySavedLayout } from './use-my-saved-lines';
 import { QuotePreviewPane, previewLayoutChoice } from './quote-preview-pane';
 import { QUOTE_STATUS_TONE, canDeleteQuote, quoteActions } from './quote.model';
 import { QuoteActionBar, QuoteWorkspace, draftedDetail, generalPatch, sameGeneral, savedGeneral } from './quote-workspace';
@@ -202,6 +202,7 @@ export function QuoteEditor({
   const detailRef = useRef<QuoteDetail | undefined>(undefined);
   detailRef.current = detail;
   const cellQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const savedLayout = useMySavedLayout(Boolean(detail && quoteActions(detail, capabilities, currentUserId).includes('edit')));
   const savedColumns = useMySavedColumns(Boolean(detail && quoteActions(detail, capabilities, currentUserId).includes('edit')));
   const { lists: priceLists, loaded: priceListsLoaded } = usePriceLists();
   /** Bảng giá vừa chọn đang chờ xác nhận (báo giá đã có dòng thì giá tính lại). */
@@ -343,7 +344,7 @@ export function QuoteEditor({
    * Lưu ngay một phần sửa của phiên bản (ô, cột thêm nhanh, cột có sẵn); các lần lưu xếp hàng để luôn dùng `revision` mới
    * nhất. Trả câu lỗi, rỗng là đã lưu.
    */
-  function saveQuickEdit(patch: Partial<Pick<UpdateQuoteVersionRequest, 'lineCells' | 'lineColumns' | 'hiddenLineColumns'>>): Promise<string | undefined> {
+  function saveQuickEdit(patch: Partial<Pick<UpdateQuoteVersionRequest, 'lineCells' | 'lineColumns' | 'hiddenLineColumns' | 'lineColumnOrder'>>): Promise<string | undefined> {
     const job = cellQueue.current.then(async (): Promise<string | undefined> => {
       const current = detailRef.current;
       if (!current) return 'Báo giá chưa tải xong.';
@@ -915,16 +916,19 @@ export function QuoteEditor({
         taxByOrder={form.taxMode === 'ORDER'}
         onCellChange={editable ? changeCell : undefined}
         hiddenColumns={form.hiddenLineColumns}
+        columnOrder={form.lineColumnOrder}
         onManageColumns={editable ? () => setColumnsOpen((open) => !open) : undefined}
         columnsPanel={
           columnsOpen ? (
             <QuoteLineColumnsPanel
+              order={form.lineColumnOrder}
               columns={form.lineColumns}
               hidden={form.hiddenLineColumns}
               costHidden={Boolean(version.costHidden)}
-              saved={savedColumns.columns}
+              savedLayout={savedLayout.items}
+              legacySaved={savedColumns.columns}
               onApply={applyColumns}
-              onSaveSaved={savedColumns.save}
+              onSaveLayout={savedLayout.save}
               onClose={closeColumns}
             />
           ) : undefined

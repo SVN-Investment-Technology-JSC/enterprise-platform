@@ -33,6 +33,7 @@ import {
   hasQuoteSeller,
   normalizeQuoteSeller,
   type QuoteSortKey,
+  resolveLineColumnOrder,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type {
@@ -827,7 +828,7 @@ export async function insertQuote(client: CrmSqlClient, record: NewQuoteRecord, 
       form.discountMode,
       form.taxMode,
       JSON.stringify(
-        encodeStoredCustomFields(record.customFields ?? {}, record.extraFields, encodeStoredLineExtras(record.lineColumns ?? [], {})),
+        encodeStoredCustomFields(record.customFields ?? {}, record.extraFields, encodeStoredLineExtras(record.lineColumns ?? [], {}, record.lineHidden ?? [], record.lineOrder ?? [])),
       ),
       actorId,
       organization.organizationId,
@@ -1341,7 +1342,7 @@ function versionWriteValues(write: QuoteVersionWrite): unknown[] {
     form.orderTaxTotal,
     form.feesAmount,
     JSON.stringify(
-      encodeStoredCustomFields(form.customFields, form.extraFields, encodeStoredLineExtras(form.lineColumns, form.lineValues, form.lineHidden)),
+      encodeStoredCustomFields(form.customFields, form.extraFields, encodeStoredLineExtras(form.lineColumns, form.lineValues, form.lineHidden, form.lineOrder)),
     ),
     form.organizationId,
     sellerJson(form.seller),
@@ -1560,6 +1561,7 @@ function toForm(row: VersionRow, fees: readonly { feeType: string; amount: numbe
     extraFields: stored.extraFields,
     lineColumns: decodeStoredLineExtras(row.custom_fields).columns,
     hiddenLineColumns: decodeStoredLineExtras(row.custom_fields).hidden,
+    lineColumnOrder: resolveLineColumnOrder(decodeStoredLineExtras(row.custom_fields).order, decodeStoredLineExtras(row.custom_fields).columns.map((column) => column.id)),
     organizationId: row.organization_id,
     organizationName: row.organization_name,
     seller: parseStoredSeller(row.seller),

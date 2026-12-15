@@ -1065,39 +1065,70 @@ button.fileMain {
   }
 }
 
-.colSection {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-
-  legend {
-    padding: 0;
-    margin-bottom: 4px;
-    font-size: var(--fs-small, 13px);
-    font-weight: 600;
-  }
-
-  p {
-    margin: 0;
-  }
-}
-
-.colChecks {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 2px 12px;
-}
-
-.colCheck {
+.colHelp {
   display: inline-flex;
   align-items: center;
+  color: var(--ept-text-muted, #667085);
+  cursor: help;
+}
+
+.colRows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+// Đủ rộng: tên cột và công cụ cùng một hàng; hẹp: công cụ xuống dưới tên.
+.colRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+
+  @container cols (min-width: 560px) {
+    grid-template-columns: minmax(180px, 1fr) auto;
+    align-items: center;
+  }
+}
+
+.colRowSelected {
+  border-color: var(--ept-primary-300, #93c5fd);
+  background: var(--ept-primary-50, #eff6ff);
+}
+
+.colRowOver {
+  border-color: var(--ept-primary-500, #3b82f6);
+  background: var(--ept-primary-100, #dbeafe);
+}
+
+.colMain {
+  display: flex;
+  align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.colGrip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 28px;
   min-height: 36px;
-  font-size: var(--fs-small, 13px);
+  color: var(--ept-text-muted, #667085);
+  cursor: grab;
+  touch-action: none;
+}
+
+.colShow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 28px;
+  min-height: 36px;
   cursor: pointer;
 
   input {
@@ -1108,25 +1139,14 @@ button.fileMain {
   }
 }
 
-.colRows {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-// Đủ rộng: tên cột và công cụ cùng một hàng; hẹp: công cụ xuống dưới tên.
-.colRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-
-  @container cols (min-width: 560px) {
-    grid-template-columns: minmax(140px, 1fr) auto;
-    align-items: center;
-  }
+.colLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-small, 13px);
 }
 
 .colName {
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   height: 36px;
@@ -1137,13 +1157,62 @@ button.fileMain {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 4px 12px;
+  padding-left: 34px;
+
+  @container cols (min-width: 560px) {
+    padding-left: 0;
+  }
 
   button {
     min-width: 36px;
     min-height: 36px;
   }
+}
+
+.colDropEnd {
+  padding: 8px;
+  border: 1px dashed var(--ept-border-default, #d0d5dd);
+  border-radius: 6px;
+  color: var(--ept-text-muted, #667085);
+  font-size: var(--fs-small, 13px);
+  text-align: center;
+}
+
+.colAdd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 8px;
+}
+
+.colAfter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-caption, 12px);
+  color: var(--ept-text-secondary, #475467);
+
+  select {
+    min-width: 140px;
+    height: 36px;
+  }
+}
+
+.colFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+
+  button {
+    min-height: 36px;
+  }
+}
+
+.colFootGap {
+  flex: 1 1 8px;
 }
 
 // Ô nhập ngay trong bảng dòng hàng (kiểu Excel): gọn, không viền cho tới khi trỏ vào.

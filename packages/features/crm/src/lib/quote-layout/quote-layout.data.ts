@@ -31,6 +31,7 @@ import {
   QUOTE_LINE_HIDDEN_PRINT_KEYS,
   lineColumnAlign,
   type QuoteLineStandardColumnKey,
+  isDefaultLineColumnOrder,
 } from '@enterprise-platform/contracts-crm';
 
 /** Một dòng hàng đã định dạng: mỗi cột của `lineTable` là một chuỗi. */
@@ -74,6 +75,11 @@ export interface QuoteLayoutData {
   readonly lineExtraColumns?: readonly QuoteLayoutExtraColumn[];
   /** Khoá cột in của mẫu bị tắt ở báo giá này (cột chuẩn tắt trong hộp "Cột"); không có thì in theo mẫu. */
   readonly lineHiddenColumns?: readonly string[];
+  /**
+   * Thứ tự cột của báo giá (`std:<khoá cột chuẩn>` và id cột thêm nhanh), chỉ có khi khác mặc định: bản in dựng cột theo thứ tự này.
+   * Không có thì in theo thứ tự cột của mẫu, cột thêm nhanh ở cuối như trước.
+   */
+  readonly lineColumnOrder?: readonly string[];
 }
 
 /** Logo in ở khối Đầu trang công ty: logo tổ chức khi khối bật `logoFromOrganization` và tổ chức có logo, ngược lại logo của khối. */
@@ -228,6 +234,7 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
   });
 
   const lineExtraColumns = (form.lineColumns ?? []).filter((column) => column.visible);
+  const customOrder = Boolean(form.lineColumnOrder?.length) && !isDefaultLineColumnOrder(form.lineColumnOrder, (form.lineColumns ?? []).map((column) => column.id));
   const lineHiddenColumns = (form.hiddenLineColumns ?? []).flatMap((key) => QUOTE_LINE_HIDDEN_PRINT_KEYS[key as QuoteLineStandardColumnKey] ?? []);
   const lines: QuoteLayoutLineRow[] = version.lines.map((line, index) => ({
     id: line.id,
@@ -279,6 +286,7 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
         }
       : {}),
     ...(lineHiddenColumns.length ? { lineHiddenColumns } : {}),
+    ...(customOrder ? { lineColumnOrder: form.lineColumnOrder } : {}),
   };
 }
 

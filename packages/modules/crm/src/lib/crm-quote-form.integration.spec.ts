@@ -604,6 +604,24 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     expect((await quotes.updateVersion(nv1, created.id, 1, { revision: hidden.version.revision, note: 'x' })).version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
     expect((await draft(quotes)).version.form.hiddenLineColumns).toEqual([]);
 
+    // Thứ tự cột: lưu ở o:cols, đọc đầy đủ; chèn cột mới kèm id đúng vị trí trong một lần lưu.
+    const ordered = await quotes.updateVersion(nv1, created.id, 1, {
+      revision: (await quotes.get(nv1, created.id)).version.revision,
+      lineColumns: [{ id: cBh.id, label: 'Thời hạn BH' }, { id: cGia.id, label: 'Giá nhập', type: 'DATE' }, { id: 'newc0001', label: 'Mới chèn' }],
+      lineColumnOrder: ['std:lineNo', 'std:material', 'newc0001', cBh.id],
+    });
+    expect(ordered.version.form.lineColumnOrder.slice(0, 5)).toEqual(['std:lineNo', 'std:material', 'newc0001', cBh.id, 'std:quantity']);
+    expect(ordered.version.form.lineColumnOrder).toHaveLength(13 + 3);
+    const rawOrder = (await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE id = $1`, [ordered.version.id])).rows[0].custom_fields;
+    expect(rawOrder['o:cols']).toEqual(ordered.version.form.lineColumnOrder);
+    // Bỏ một cột thì thứ tự tự gọn; về mặc định thì không còn khoá o:cols.
+    const trimmed = await quotes.updateVersion(nv1, created.id, 1, { revision: ordered.version.revision, lineColumns: [{ id: cBh.id, label: 'Thời hạn BH' }, { id: cGia.id, label: 'Giá nhập', type: 'DATE' }] });
+    expect(trimmed.version.form.lineColumnOrder).not.toContain('newc0001');
+    const reset = await quotes.updateVersion(nv1, created.id, 1, { revision: trimmed.version.revision, lineColumnOrder: null });
+    expect(reset.version.form.lineColumnOrder.slice(-2)).toEqual([cBh.id, cGia.id]);
+    expect(Object.keys((await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE id = $1`, [reset.version.id])).rows[0].custom_fields)).not.toContain('o:cols');
+    await quotes.updateVersion(nv1, created.id, 1, { revision: reset.version.revision, lineColumnOrder: [cGia.id, 'std:material'] });
+
     // Gửi rồi sửa: phiên bản 2 mang cột, ô (theo id dòng mới), dòng tự do; phiên bản 1 giữ nguyên; so sánh khớp dòng tự do theo tên.
     let current = await quotes.submit(nv1, created.id, 1, { revision: (await quotes.get(nv1, created.id)).version.revision });
     current = await quotes.send(nv1, created.id, 1, { revision: current.version.revision });
@@ -611,6 +629,7 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     expect(v2.currentVersion).toBe(2);
     expect(v2.version.form.lineColumns.map((column) => column.id)).toEqual([cBh.id, cGia.id]);
     expect(v2.version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
+    expect(v2.version.form.lineColumnOrder.slice(0, 2)).toEqual([cGia.id, 'std:material']);
     const free2 = v2.version.lines.find((line) => line.materialCode === '');
     expect(free2?.id).not.toBe(free?.id);
     expect(free2?.materialId).toBe(free?.materialId);
@@ -633,6 +652,41 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     expect((await form.saveMySavedColumns(nv1, { columns: [] })).columns).toEqual([]);
     expect((await handle.pool.query(`SELECT 1 FROM crm_schema.settings WHERE key = $1`, [`quote.saved-columns.${NV1}`])).rowCount).toBe(0);
     expect((await draft(quotes)).version.form.lineColumns).toEqual([]);
+  });
+
+  it('bố cục cột đã lưu theo từng người: lưu riêng, kiểm dữ liệu, báo giá mới tự áp (thứ tự, cột tắt, cột thêm nhanh), người khác không bị ảnh hưởng', async () => {
+    expect(await form.mySavedLayout(nv1)).toEqual({ items: [], updatedAt: null });
+    await expect(form.saveMySavedLayout(viewer, { items: [{ kind: 'std', key: 'vat', visible: false }] })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(form.saveMySavedLayout(nv1, { items: [{ kind: 'std', key: 'khong-co', visible: true }] })).rejects.toMatchObject({ code: 'SAVED_LAYOUT_INVALID' });
+    expect((await form.mySavedLayout(nv1)).items).toEqual([]);
+    const items = [
+      { kind: 'std' as const, key: 'lineNo', visible: true },
+      { kind: 'col' as const, label: 'Bảo hành', type: 'TEXT' as const, visible: true },
+      { kind: 'std' as const, key: 'material', visible: true },
+      { kind: 'std' as const, key: 'vat', visible: false },
+    ];
+    expect((await form.saveMySavedLayout(nv1, { items })).items).toEqual(items);
+    expect((await handle.pool.query(`SELECT value FROM crm_schema.settings WHERE key = $1`, [`quote.saved-layout.${NV1}`])).rows[0].value).toHaveLength(4);
+    expect(await form.mySavedLayout(nv3)).toEqual({ items: [], updatedAt: null });
+
+    const created = await draft(quotes);
+    const [col] = created.version.form.lineColumns;
+    expect(col.label).toBe('Bảo hành');
+    expect(created.version.form.lineColumnOrder.slice(0, 3)).toEqual(['std:lineNo', col.id, 'std:material']);
+    expect(created.version.form.hiddenLineColumns).toEqual(['vat']);
+    // Gửi lineColumns thì dùng đúng bản gửi (thứ tự mặc định, không tắt cột nào); người khác không bị áp.
+    const explicit = await draft(quotes, { lineColumns: [] });
+    expect(explicit.version.form.hiddenLineColumns).toEqual([]);
+    expect(explicit.version.form.lineColumnOrder[1]).toBe('std:material');
+    const other = await quotes.create(nv3, { customerId, priceListId }).catch(() => null);
+    if (other) expect(other.version.form.hiddenLineColumns).toEqual([]);
+
+    // Bỏ bố cục thì báo giá mới về mặc định.
+    expect((await form.saveMySavedLayout(nv1, { items: [] })).items).toEqual([]);
+    expect((await handle.pool.query(`SELECT 1 FROM crm_schema.settings WHERE key = $1`, [`quote.saved-layout.${NV1}`])).rowCount).toBe(0);
+    const plain = await draft(quotes);
+    expect(plain.version.form.lineColumns).toEqual([]);
+    expect(plain.version.form.hiddenLineColumns).toEqual([]);
   });
 
   it('dòng tự do nhớ để gõ nhanh: lưu riêng từng người, kiểm dữ liệu', async () => {

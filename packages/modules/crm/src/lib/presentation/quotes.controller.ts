@@ -22,9 +22,11 @@ import type {
   MyQuoteSavedColumns,
   MyQuoteSavedFields,
   MyQuoteSavedItems,
+  MyQuoteSavedLayout,
   SaveMyQuoteSavedColumnsRequest,
   SaveMyQuoteSavedFieldsRequest,
   SaveMyQuoteSavedItemsRequest,
+  SaveMyQuoteSavedLayoutRequest,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -337,6 +339,20 @@ export class QuoteFormController {
   @Put('quote-saved-columns/me')
   saveMySavedColumns(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedColumnsRequest>): Promise<MyQuoteSavedColumns> {
     return runCrm(() => this.form.saveMySavedColumns(crmActor(request), body(payload)));
+  }
+
+  /**
+   * Bố cục cột mặc định của người đăng nhập (thứ tự, cột chuẩn tắt, cột thêm nhanh đã tick; chỉ của chính mình, cần quyền lập báo
+   * giá): `GET` đọc, `PUT` lưu (thay toàn bộ; `items` rỗng là bỏ). Báo giá mới tự áp bố cục này.
+   */
+  @Get('quote-saved-layout/me')
+  mySavedLayout(@Req() request: CrmRequest): Promise<MyQuoteSavedLayout> {
+    return runCrm(() => this.form.mySavedLayout(crmActor(request)));
+  }
+
+  @Put('quote-saved-layout/me')
+  saveMySavedLayout(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedLayoutRequest>): Promise<MyQuoteSavedLayout> {
+    return runCrm(() => this.form.saveMySavedLayout(crmActor(request), body(payload)));
   }
 
   /** Dòng tự do người đăng nhập đã nhớ để gõ nhanh (chỉ của chính mình, cần quyền lập báo giá): `GET` đọc, `PUT` lưu (thay toàn bộ). */

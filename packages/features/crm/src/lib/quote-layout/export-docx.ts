@@ -255,7 +255,7 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const lineTable = (block: QuoteLayoutLineTableBlock) => {
-    const columns = visibleLineColumns(block, data.lineExtraColumns, data.lineHiddenColumns);
+    const columns = visibleLineColumns(block, data.lineExtraColumns, data.lineHiddenColumns, data.lineColumnOrder);
     if (!columns.length) return [];
     const widths = columns.map((column) => Math.round((contentTwips * column.widthPct) / 100));
     const header = new TableRow({

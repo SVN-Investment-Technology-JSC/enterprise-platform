@@ -202,6 +202,8 @@ const mockApi = {
   getMyQuoteSavedFields: jest.fn(),
   saveMyQuoteSavedFields: jest.fn(),
   getMyQuoteSavedColumns: jest.fn(),
+  getMyQuoteSavedLayout: jest.fn(),
+  saveMyQuoteSavedLayout: jest.fn(),
   saveMyQuoteSavedColumns: jest.fn(),
   getMyQuoteSavedItems: jest.fn(),
   saveMyQuoteSavedItems: jest.fn(),
@@ -217,7 +219,7 @@ jest.mock('../crm-api', () => ({
       'generateQuoteCode', 'getQuoteTemplateLayout', 'createQuote', 'listCustomers', 'listOpportunities', 'listQuotes',
       'listSalesOrganizations', 'getSalesOrganization', 'getMyTasks', 'deleteQuote', 'loadQuoteLinePickerSettings', 'listCatalogTradeCategories',
       'listPriceLists', 'getMyQuoteSavedFields', 'saveMyQuoteSavedFields', 'listQuoteExtraFieldLabels', 'addQuoteLine',
-      'getMyQuoteSavedColumns', 'saveMyQuoteSavedColumns', 'getMyQuoteSavedItems', 'saveMyQuoteSavedItems',
+      'getMyQuoteSavedColumns', 'saveMyQuoteSavedColumns', 'getMyQuoteSavedLayout', 'saveMyQuoteSavedLayout', 'getMyQuoteSavedItems', 'saveMyQuoteSavedItems',
     ].map((name) => [name, (...args: unknown[]) => mockApi[name as keyof typeof mockApi](...args)]),
   ),
 }));
@@ -302,6 +304,8 @@ beforeEach(() => {
   mockApi.saveMyQuoteSavedFields.mockResolvedValue({ fields: [], updatedAt: null });
   mockApi.getMyQuoteSavedColumns.mockResolvedValue({ columns: [], updatedAt: null });
   mockApi.saveMyQuoteSavedColumns.mockImplementation(async (body: { columns: unknown[] }) => ({ columns: body.columns, updatedAt: null }));
+  mockApi.getMyQuoteSavedLayout.mockResolvedValue({ items: [], updatedAt: null });
+  mockApi.saveMyQuoteSavedLayout.mockImplementation(async (body: { items: unknown[] }) => ({ items: body.items, updatedAt: null }));
   mockApi.getMyQuoteSavedItems.mockResolvedValue({ items: [], updatedAt: null });
   mockApi.saveMyQuoteSavedItems.mockImplementation(async (body: { items: unknown[] }) => ({ items: body.items, updatedAt: null }));
   mockApi.listQuoteExtraFieldLabels.mockResolvedValue(['Bảo hành']);
@@ -1827,76 +1831,115 @@ describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Cột/ }));
     return screen.findByRole('group', { name: 'Cột của bảng dòng hàng' });
   };
+  const DEFAULT_ORDER = ['std:lineNo', 'std:material', 'std:quantity', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:unitPrice', 'std:lineAmount', 'std:vat', 'std:cost', 'std:margin'];
+  const withOrder = (columns: QuoteLineColumn[], order: string[], patch: Partial<QuoteVersion> = {}, hidden: string[] = []) =>
+    fixtureDetail(fixtureVersion({ lines: [fixtureLine()], form: { ...fixtureVersion().form, lineColumns: columns, lineColumnOrder: order, hiddenLineColumns: hidden }, ...patch }));
 
-  it('hộp Cột: cột có sẵn bật/tắt tức thì theo từng báo giá (cột giá vốn chỉ cho người được xem giá vốn)', async () => {
-    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail(withColumns([fixtureLine()], [], { revision: 4 })));
-    renderEditor(fixtureDetail(withColumns([fixtureLine()], [])));
+  it('hộp Cột: MỘT danh sách mọi cột (cột chuẩn và cột thêm nhanh) theo thứ tự hiển thị; STT, Mặt hàng, Số lượng không tắt được; không còn nhóm "Cột có sẵn" riêng', async () => {
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234']));
     const panel = await openColumns();
-    const labels = Array.from(panel.querySelectorAll('label span')).map((node) => node.textContent);
-    expect(labels).toEqual(expect.arrayContaining(['Tồn khả dụng', 'Đơn giá gốc', 'Chiết khấu', 'Thành tiền', 'VAT', 'Giá vốn ước tính', 'Biên']));
-    fireEvent.click(within(panel).getByLabelText('VAT'));
-    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, { revision: 3, hiddenLineColumns: ['vat'] }));
-  });
-
-  it('hộp Cột: báo giá đã tắt cột thì ô tick bỏ và bảng không vẽ cột đó; không quyền xem giá vốn thì không thấy cột giá vốn, biên', async () => {
-    const base = withColumns([fixtureLine()], []);
-    renderEditor(fixtureDetail({ ...base, costHidden: true, form: { ...base.form, hiddenLineColumns: ['listPrice'] } }));
-    const panel = await openColumns();
-    expect((within(panel).getByLabelText('Đơn giá gốc') as HTMLInputElement).checked).toBe(false);
-    expect((within(panel).getByLabelText('Chiết khấu') as HTMLInputElement).checked).toBe(true);
-    expect(within(panel).queryByLabelText('Giá vốn ước tính')).toBeNull();
-    expect(within(panel).queryByLabelText('Biên')).toBeNull();
-  });
-
-  it('hộp Cột: thêm cột chỉ cần tên (không chọn kiểu), Enter là lưu ngay; không có ô chọn kiểu', async () => {
-    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail(withColumns([fixtureLine()], [COLUMN], { revision: 4 })));
-    renderEditor(fixtureDetail(withColumns([fixtureLine()], [COLUMN])));
-    const panel = await openColumns();
+    expect(within(panel).queryByText('Cột có sẵn')).toBeNull();
     expect(within(panel).queryByRole('combobox')).toBeNull();
-    fireEvent.click(within(panel).getByRole('button', { name: /Thêm cột/ }));
-    const input = within(panel).getByLabelText('Tên cột mới');
-    fireEvent.change(input, { target: { value: '  Giá nhập ' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() =>
-      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, {
-        revision: 3,
-        lineColumns: [
-          { id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true },
-          { label: 'Giá nhập', type: 'TEXT', visible: true },
-        ],
-      }),
-    );
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(14);
+    for (const name of ['STT', 'Mặt hàng', 'Số lượng']) expect((within(panel).getByLabelText(`Hiện cột ${name}`) as HTMLInputElement).disabled).toBe(true);
+    expect((within(panel).getByLabelText('Hiện cột VAT') as HTMLInputElement).disabled).toBe(false);
+    expect((within(panel).getByLabelText('Tên cột Bảo hành') as HTMLInputElement).value).toBe('Bảo hành');
+    expect(within(panel).getByLabelText('Kéo cột Bảo hành để đổi vị trí')).toBeTruthy();
   });
 
-  it('hộp Cột: đổi tên, ẩn, đổi thứ tự lưu tức thì; giữ id và kiểu cũ của cột có từ trước', async () => {
-    const money: QuoteLineColumn = { id: 'efgh5678', label: 'Phí lắp', type: 'MONEY', visible: true };
-    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail(withColumns([fixtureLine()], [COLUMN, money], { revision: 4 })));
-    renderEditor(fixtureDetail(withColumns([fixtureLine()], [COLUMN, money])));
+  it('hộp Cột: bật/tắt tức thì (cột chuẩn vào hiddenLineColumns, cột thêm nhanh vào visible); báo giá đã tắt cột thì ô bỏ tick', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], { revision: 4 }));
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], {}, ['listPrice']));
     const panel = await openColumns();
-    const name = within(panel).getByLabelText('Tên cột 1');
-    fireEvent.change(name, { target: { value: 'Thời hạn BH' } });
-    fireEvent.blur(name);
+    expect((within(panel).getByLabelText('Hiện cột Đơn giá gốc') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(panel).getByLabelText('Hiện cột VAT'));
+    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, { revision: 3, hiddenLineColumns: ['listPrice', 'vat'] }));
+    fireEvent.click(within(panel).getByLabelText('Hiện cột Bảo hành'));
     await waitFor(() =>
-      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, {
-        revision: 3,
-        lineColumns: [
-          { id: 'abcd1234', label: 'Thời hạn BH', type: 'TEXT', visible: true },
-          { id: 'efgh5678', label: 'Phí lắp', type: 'MONEY', visible: true },
-        ],
-      }),
-    );
-    fireEvent.click(within(panel).getByLabelText('Ẩn cột 2'));
-    await waitFor(() =>
-      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, expect.objectContaining({ lineColumns: expect.arrayContaining([{ id: 'efgh5678', label: 'Phí lắp', type: 'MONEY', visible: false }]) })),
-    );
-    fireEvent.click(within(panel).getByLabelText('Đưa cột 2 lên'));
-    await waitFor(() =>
-      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, expect.objectContaining({ lineColumns: [expect.objectContaining({ id: 'efgh5678' }), expect.objectContaining({ id: 'abcd1234' })] })),
+      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, { revision: 4, lineColumns: [{ id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: false }] }),
     );
   });
 
-  it('hộp Cột: tên trùng cột có sẵn hoặc trùng nhau bị chặn ngay, không gọi API', async () => {
-    renderEditor(fixtureDetail(withColumns([fixtureLine()], [COLUMN])));
+  it('hộp Cột: không có quyền xem giá vốn thì không có hàng Giá vốn ước tính, Biên (vẫn giữ trong thứ tự)', async () => {
+    renderEditor(withOrder([], DEFAULT_ORDER, { costHidden: true }));
+    const panel = await openColumns();
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(11);
+    expect(within(panel).queryByLabelText('Hiện cột Giá vốn ước tính')).toBeNull();
+    expect(within(panel).queryByLabelText('Hiện cột Biên')).toBeNull();
+  });
+
+  it('hộp Cột: ↑ ↓ đổi vị trí (kể cả cột chuẩn), lưu thứ tự đầy đủ tức thì; hàng đầu không lên, hàng cuối không xuống', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], { revision: 4 }));
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234']));
+    const panel = await openColumns();
+    expect((within(panel).getByLabelText('Đưa cột STT lên') as HTMLButtonElement).disabled).toBe(true);
+    expect((within(panel).getByLabelText('Đưa cột Bảo hành xuống') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(panel).getByLabelText('Đưa cột Bảo hành lên'));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, { revision: 3, lineColumnOrder: [...DEFAULT_ORDER.slice(0, 12), 'abcd1234', 'std:margin'] }),
+    );
+    fireEvent.click(within(panel).getByLabelText('Đưa cột Mặt hàng xuống'));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, { revision: 4, lineColumnOrder: ['std:lineNo', 'std:quantity', 'std:material', ...DEFAULT_ORDER.slice(3), 'abcd1234'] }),
+    );
+  });
+
+  it('hộp Cột: kéo tay nắm ⋮⋮ thả lên một hàng thì đứng ngay trước hàng đó; thả vào vùng cuối thì xuống cuối', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], { revision: 4 }));
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234']));
+    const panel = await openColumns();
+    const grip = within(panel).getByLabelText('Kéo cột Bảo hành để đổi vị trí');
+    fireEvent.dragStart(grip, { dataTransfer: { setData: jest.fn(), effectAllowed: '' } });
+    fireEvent.drop(within(panel).getByLabelText('Hiện cột Đơn giá gốc').closest('[role=listitem]') as HTMLElement);
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, { revision: 3, lineColumnOrder: [...DEFAULT_ORDER.slice(0, 4), 'abcd1234', ...DEFAULT_ORDER.slice(4)] }),
+    );
+    fireEvent.dragStart(within(panel).getByLabelText('Kéo cột STT để đổi vị trí'), { dataTransfer: { setData: jest.fn(), effectAllowed: '' } });
+    fireEvent.drop(within(panel).getByText('Thả vào đây để đưa xuống cuối'));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, { revision: 4, lineColumnOrder: [...DEFAULT_ORDER.slice(1), 'abcd1234', 'std:lineNo'] }),
+    );
+  });
+
+  it('hộp Cột: thêm cột chỉ cần tên; mặc định chèn cuối bảng, hoặc sau hàng đang chọn, hoặc sau cột chọn ở ô "Chèn sau"', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], { revision: 4 }));
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234']));
+    const panel = await openColumns();
+    // Mặc định: cuối bảng.
+    fireEvent.click(within(panel).getByRole('button', { name: /Thêm cột/ }));
+    expect((within(panel).getByLabelText('Chèn sau cột') as HTMLSelectElement).value).toBe('__end');
+    fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: '  Giá nhập ' } });
+    fireEvent.keyDown(within(panel).getByLabelText('Tên cột mới'), { key: 'Enter' });
+    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledTimes(1));
+    const first = mockApi.updateQuoteVersion.mock.calls[0][2];
+    expect(first.lineColumns).toEqual([{ id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true }, { id: expect.stringMatching(/^[a-z0-9]{10}$/), label: 'Giá nhập', type: 'TEXT', visible: true }]);
+    expect(first.lineColumnOrder).toEqual([...DEFAULT_ORDER, 'abcd1234', first.lineColumns[1].id]);
+    // Chọn ở ô "Chèn sau": sau Mặt hàng.
+    fireEvent.change(within(panel).getByLabelText('Chèn sau cột'), { target: { value: 'std:material' } });
+    fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: 'Ghi chú' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Thêm' }));
+    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledTimes(2));
+    const second = mockApi.updateQuoteVersion.mock.calls[1][2];
+    expect(second.lineColumnOrder.slice(0, 4)).toEqual(['std:lineNo', 'std:material', second.lineColumns[1].id, 'std:quantity']);
+  });
+
+  it('hộp Cột: bấm một hàng để chọn rồi "Thêm cột" thì chèn sau hàng đó', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([], DEFAULT_ORDER, { revision: 4 }));
+    renderEditor(withOrder([], DEFAULT_ORDER));
+    const panel = await openColumns();
+    fireEvent.mouseDown(within(panel).getByLabelText('Hiện cột Thành tiền').closest('[role=listitem]') as HTMLElement);
+    fireEvent.click(within(panel).getByRole('button', { name: /Thêm cột/ }));
+    expect((within(panel).getByLabelText('Chèn sau cột') as HTMLSelectElement).value).toBe('std:lineAmount');
+    fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: 'Bảo hành' } });
+    fireEvent.keyDown(within(panel).getByLabelText('Tên cột mới'), { key: 'Enter' });
+    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalled());
+    const order = mockApi.updateQuoteVersion.mock.calls[0][2].lineColumnOrder as string[];
+    expect(order.indexOf('std:lineAmount') + 1).toBe(order.findIndex((token) => !token.startsWith('std:')));
+  });
+
+  it('hộp Cột: tên trùng cột có sẵn hoặc trùng nhau bị chặn ngay, không gọi API; đổi tên lưu khi rời ô', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], { revision: 4 }));
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234']));
     const panel = await openColumns();
     fireEvent.click(within(panel).getByRole('button', { name: /Thêm cột/ }));
     fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: 'Đơn giá' } });
@@ -1904,35 +1947,79 @@ describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
     fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: ' bảo  HÀNH ' } });
     fireEvent.keyDown(within(panel).getByLabelText('Tên cột mới'), { key: 'Enter' });
     expect(mockApi.updateQuoteVersion).not.toHaveBeenCalled();
+    const name = within(panel).getByLabelText('Tên cột Bảo hành');
+    fireEvent.change(name, { target: { value: 'Thời hạn BH' } });
+    fireEvent.blur(name);
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, { revision: 3, lineColumns: [{ id: 'abcd1234', label: 'Thời hạn BH', type: 'TEXT', visible: true }] }),
+    );
   });
 
-  it('hộp Cột: ô "Lưu dùng lại" có nhãn chữ, lưu theo tài khoản (PUT /quote-saved-columns/me) và gỡ khi bỏ tick', async () => {
-    mockApi.getMyQuoteSavedColumns.mockResolvedValue({ columns: [], updatedAt: null });
-    renderEditor(fixtureDetail(withColumns([fixtureLine()], [COLUMN])));
+  it('hộp Cột: tick "Lưu dùng lại" lưu bố cục (thứ tự, cột tắt, cột đã tick) theo tài khoản; bỏ tick thì gỡ cột khỏi bố cục', async () => {
+    mockApi.getMyQuoteSavedLayout.mockResolvedValue({ items: [], updatedAt: null });
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], {}, ['vat']));
     const panel = await openColumns();
-    expect(within(panel).getAllByText('Lưu dùng lại').length).toBe(1);
-    await waitFor(() => expect((within(panel).getByLabelText('Lưu dùng lại cột 1') as HTMLInputElement).disabled).toBe(false));
-    fireEvent.click(within(panel).getByLabelText('Lưu dùng lại cột 1'));
-    await waitFor(() => expect(mockApi.saveMyQuoteSavedColumns).toHaveBeenCalledWith({ columns: [{ label: 'Bảo hành', type: 'TEXT' }] }));
-    await waitFor(() => expect((within(panel).getByLabelText('Lưu dùng lại cột 1') as HTMLInputElement).checked).toBe(true));
-    fireEvent.click(within(panel).getByLabelText('Lưu dùng lại cột 1'));
-    await waitFor(() => expect(mockApi.saveMyQuoteSavedColumns).toHaveBeenLastCalledWith({ columns: [] }));
+    expect(within(panel).getAllByText('Lưu dùng lại')).toHaveLength(1);
+    await waitFor(() => expect((within(panel).getByLabelText('Lưu dùng lại cột Bảo hành') as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(within(panel).getByLabelText('Lưu dùng lại cột Bảo hành'));
+    await waitFor(() => expect(mockApi.saveMyQuoteSavedLayout).toHaveBeenCalled());
+    const items = mockApi.saveMyQuoteSavedLayout.mock.calls[0][0].items;
+    expect(items).toHaveLength(14);
+    expect(items[0]).toEqual({ kind: 'std', key: 'lineNo', visible: true });
+    expect(items.find((item: { key?: string }) => item.key === 'vat')).toEqual({ kind: 'std', key: 'vat', visible: false });
+    expect(items.at(-1)).toEqual({ kind: 'col', label: 'Bảo hành', type: 'TEXT', visible: true });
+    await waitFor(() => expect((within(panel).getByLabelText('Lưu dùng lại cột Bảo hành') as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(within(panel).getByLabelText('Lưu dùng lại cột Bảo hành'));
+    await waitFor(() => expect(mockApi.saveMyQuoteSavedLayout.mock.calls.at(-1)?.[0].items.some((item: { kind: string }) => item.kind === 'col')).toBe(false));
+  });
+
+  it('hộp Cột: "Lưu làm mặc định của tôi" lưu bố cục hiện tại; "Bỏ bố cục đã lưu" gửi rỗng; "Khôi phục mặc định" về thứ tự gốc, hiện hết', async () => {
+    mockApi.getMyQuoteSavedLayout.mockResolvedValue({ items: [{ kind: 'std', key: 'vat', visible: false }], updatedAt: null });
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], { revision: 4 }));
+    renderEditor(withOrder([{ ...COLUMN, visible: false }], ['abcd1234', ...DEFAULT_ORDER], {}, ['vat']));
+    const panel = await openColumns();
+    const save = await within(panel).findByRole('button', { name: 'Lưu làm mặc định của tôi' });
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(mockApi.saveMyQuoteSavedLayout).toHaveBeenCalledTimes(1));
+    expect(mockApi.saveMyQuoteSavedLayout.mock.calls[0][0].items.map((item: { key?: string }) => item.key)).toEqual(DEFAULT_ORDER.map((token) => token.slice(4)));
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Bỏ bố cục đã lưu' }));
+    await waitFor(() => expect(mockApi.saveMyQuoteSavedLayout).toHaveBeenLastCalledWith({ items: [] }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Khôi phục mặc định' }));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenLastCalledWith('q1', 1, {
+        revision: 3,
+        hiddenLineColumns: [],
+        lineColumnOrder: null,
+        lineColumns: [{ id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true }],
+      }),
+    );
+  });
+
+  it('bảng dòng hàng vẽ cột theo thứ tự của báo giá (cột thêm nhanh xen giữa cột chuẩn)', async () => {
+    renderEditor(withOrder([COLUMN], ['std:lineNo', 'abcd1234', 'std:material', 'std:quantity', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:unitPrice', 'std:lineAmount', 'std:vat', 'std:cost', 'std:margin']));
+    await screen.findByText('Thông tin chung');
+    const row = screen.getAllByRole('row', { name: /^Dòng 1:/ })[0];
+    const cells = Array.from(row.querySelectorAll('td'));
+    expect(cells[0].textContent).toBe('1');
+    expect(cells[1].querySelector('textarea, input')).toBeTruthy();
+    expect(cells[2].textContent).toContain('Máy bơm');
   });
 
   it('hộp Cột đóng khi bấm ra ngoài hoặc Esc, không hỏi gì; tên cột đang gõ dở được lưu nốt trước khi đóng', async () => {
-    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail(withColumns([fixtureLine()], [COLUMN], { revision: 4 })));
-    renderEditor(fixtureDetail(withColumns([fixtureLine()], [COLUMN])));
+    mockApi.updateQuoteVersion.mockResolvedValue(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234'], { revision: 4 }));
+    renderEditor(withOrder([COLUMN], [...DEFAULT_ORDER, 'abcd1234']));
     let panel = await openColumns();
     fireEvent.click(within(panel).getByRole('button', { name: /Thêm cột/ }));
     fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: 'Dở dang' } });
     fireEvent.mouseDown(document.body);
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Cột của bảng dòng hàng' })).toBeNull());
     await waitFor(() =>
-      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, expect.objectContaining({ lineColumns: expect.arrayContaining([{ label: 'Dở dang', type: 'TEXT', visible: true }]) })),
+      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, expect.objectContaining({ lineColumns: expect.arrayContaining([expect.objectContaining({ label: 'Dở dang', type: 'TEXT', visible: true })]) })),
     );
     // Bấm trong hộp thì không đóng; Esc thì đóng.
     panel = await openColumns();
-    fireEvent.mouseDown(within(panel).getByText('Cột có sẵn'));
+    fireEvent.mouseDown(within(panel).getByText('Cột của bảng dòng hàng'));
     expect(screen.queryByRole('group', { name: 'Cột của bảng dòng hàng' })).not.toBeNull();
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Cột của bảng dòng hàng' })).toBeNull());

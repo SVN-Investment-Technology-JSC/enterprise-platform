@@ -1,4 +1,5 @@
 import {
+  QUOTE_LINE_ALL_STANDARD_COLUMNS,
   QUOTE_LINE_COLUMN_LABEL_MAX,
   QUOTE_LINE_COLUMN_VALUE_MAX,
   QUOTE_LINE_RESERVED_COLUMN_LABELS,
@@ -9,6 +10,8 @@ import {
   type QuoteLineCellValue,
   type QuoteLineColumn,
   type QuoteLineColumnType,
+  type QuoteSavedLayoutItem,
+  lineStandardToken,
 } from '@enterprise-platform/contracts-crm';
 import { foldName } from './use-my-saved-lines';
 
@@ -60,6 +63,94 @@ export function checkColumnLabel(label: string, columns: readonly QuoteLineColum
   const current = columns.find((column) => column.id === exceptId);
   if (RESERVED.has(folded) && !(current && foldName(current.label) === folded)) return `"${text}" là cột có sẵn của bảng dòng hàng, vui lòng đặt tên khác.`;
   return undefined;
+}
+
+// --- Danh sách cột duy nhất của hộp "Cột" (cột chuẩn và cột thêm nhanh, theo thứ tự hiển thị) ---------------------------
+
+/** Một hàng của hộp "Cột". `token` là mã trong thứ tự (`std:<khoá>` hoặc id cột thêm nhanh). */
+export interface ColumnRowModel {
+  readonly token: string;
+  readonly kind: 'std' | 'col';
+  /** Khoá cột chuẩn hoặc id cột thêm nhanh. */
+  readonly id: string;
+  readonly label: string;
+  /** Cột bắt buộc (STT, Mặt hàng, Số lượng): kéo được, không tắt được. */
+  readonly fixed: boolean;
+  readonly visible: boolean;
+  readonly column?: QuoteLineColumn;
+}
+
+const STANDARD_BY_TOKEN = new Map(QUOTE_LINE_ALL_STANDARD_COLUMNS.map((column) => [lineStandardToken(column.key), column]));
+
+/** Hàng hiển thị theo thứ tự; cột giá vốn, biên không có cho người không được xem giá vốn (vẫn giữ trong thứ tự). */
+export function columnRows(order: readonly string[], columns: readonly QuoteLineColumn[], hidden: readonly string[], costHidden: boolean): ColumnRowModel[] {
+  const byId = new Map(columns.map((column) => [column.id, column]));
+  const rows: ColumnRowModel[] = [];
+  for (const token of order) {
+    const standard = STANDARD_BY_TOKEN.get(token);
+    if (standard) {
+      if (standard.costOnly && costHidden) continue;
+      rows.push({ token, kind: 'std', id: standard.key, label: standard.label, fixed: standard.fixed, visible: standard.fixed || !hidden.includes(standard.key) });
+      continue;
+    }
+    const column = byId.get(token);
+    if (column) rows.push({ token, kind: 'col', id: column.id, label: column.label, fixed: false, visible: column.visible, column });
+  }
+  return rows;
+}
+
+/** Dời `token` một bước lên (-1) hoặc xuống (+1) so với hàng đang hiện kề bên (`shown` là các mã đang hiện theo thứ tự). */
+export function moveToken(order: readonly string[], shown: readonly string[], token: string, delta: -1 | 1): string[] {
+  const at = shown.indexOf(token);
+  const neighbour = shown[at + delta];
+  if (at < 0 || neighbour === undefined) return [...order];
+  return moveBefore(order, token, delta === -1 ? neighbour : null, delta === 1 ? neighbour : null);
+}
+
+/** Đặt `token` ngay trước `before`, hoặc ngay sau `after` (một trong hai); không có cả hai thì xuống cuối. */
+export function moveBefore(order: readonly string[], token: string, before: string | null, after: string | null = null): string[] {
+  const rest = order.filter((item) => item !== token);
+  if (before !== null) {
+    const index = rest.indexOf(before);
+    if (index >= 0) return [...rest.slice(0, index), token, ...rest.slice(index)];
+  }
+  if (after !== null) {
+    const index = rest.indexOf(after);
+    if (index >= 0) return [...rest.slice(0, index + 1), token, ...rest.slice(index + 1)];
+  }
+  return [...rest, token];
+}
+
+/** Mã cột thêm nhanh mới do client sinh (`[a-z0-9]{10}`), để đặt đúng vị trí ngay trong một lần lưu. */
+export function newColumnId(): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let id = '';
+  for (let index = 0; index < 10; index += 1) id += chars[Math.floor(Math.random() * chars.length)];
+  return id;
+}
+
+/**
+ * Bố cục lưu làm mặc định của người dùng: mọi cột chuẩn (thứ tự, ẩn hiện) và các cột thêm nhanh đã tick (`ticked` là tên
+ * đã gấp). Cột thêm nhanh không tick không vào bố cục.
+ */
+export function buildSavedLayout(
+  order: readonly string[],
+  columns: readonly QuoteLineColumn[],
+  hidden: readonly string[],
+  ticked: ReadonlySet<string>,
+): QuoteSavedLayoutItem[] {
+  const byId = new Map(columns.map((column) => [column.id, column]));
+  const items: QuoteSavedLayoutItem[] = [];
+  for (const token of order) {
+    const standard = STANDARD_BY_TOKEN.get(token);
+    if (standard) {
+      items.push({ kind: 'std', key: standard.key, visible: standard.fixed || !hidden.includes(standard.key) });
+      continue;
+    }
+    const column = byId.get(token);
+    if (column && ticked.has(foldName(column.label))) items.push({ kind: 'col', label: column.label, type: column.type, visible: column.visible });
+  }
+  return items;
 }
 
 /** Dòng tự do: kiểm ô nhập rồi dựng yêu cầu thêm dòng. */

@@ -98,11 +98,12 @@ function tableColumns(
   extra: readonly QuoteLineColumn[] = [],
   hidden: readonly string[] = [],
   lines: readonly QuoteLine[] = [],
+  order: readonly string[] = [],
   onCell?: (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) => Promise<string | undefined>,
 ): DataColumn<QuoteLine>[] {
   const columns: DataColumn<QuoteLine>[] = [
     // Đủ chỗ cho số dòng 3 chữ số (báo giá dài tới 200 dòng).
-    { title: '#', dataIndex: 'lineNo', width: 64, minWidth: 52, ...NUMERIC_COLUMN },
+    { title: '#', key: 'lineNo', dataIndex: 'lineNo', width: 64, minWidth: 52, ...NUMERIC_COLUMN },
     {
       title: 'Mặt hàng',
       key: 'material',
@@ -127,6 +128,7 @@ function tableColumns(
     },
     {
       title: 'Số lượng',
+      key: 'quantity',
       dataIndex: 'quantity',
       width: 120,
       ...NUMERIC_COLUMN,
@@ -274,7 +276,19 @@ function tableColumns(
       editable ? 84 : 56,
     ),
   ];
-  return columns.filter((column) => !(costHidden && COST_COLUMN_KEYS.has(String(column.key))) && !hidden.includes(String(column.key)));
+  const usable = columns.filter((column) => !(costHidden && COST_COLUMN_KEYS.has(String(column.key))) && !hidden.includes(String(column.key)));
+  if (!order.length) return usable;
+  // Thứ tự cột của báo giá (`std:<khoá>` hoặc id cột thêm nhanh); cột thao tác luôn ở cuối.
+  const byKey = new Map(usable.map((column) => [String(column.key), column]));
+  const actions = usable.filter((column) => column.key === '__actions');
+  const ordered: DataColumn<QuoteLine>[] = [];
+  for (const token of order) {
+    const column = byKey.get(token.startsWith('std:') ? token.slice(4) : `x:${token}`);
+    if (column && !ordered.includes(column)) ordered.push(column);
+  }
+  // Cột chưa có trong thứ tự (không nên xảy ra) giữ ở cuối, trước cột thao tác.
+  for (const column of usable) if (column.key !== '__actions' && !ordered.includes(column)) ordered.push(column);
+  return [...ordered, ...actions];
 }
 
 interface MenuState {
@@ -342,6 +356,7 @@ export function QuoteLinesTable({
   extra,
   lineColumns = [],
   hiddenColumns = [],
+  columnOrder = [],
   columnsPanel,
   taxByOrder = false,
   onCellChange,
@@ -375,6 +390,8 @@ export function QuoteLinesTable({
   lineColumns?: readonly QuoteLineColumn[];
   /** Khoá cột có sẵn bị tắt ở báo giá này (`QUOTE_LINE_STANDARD_COLUMNS`). */
   hiddenColumns?: readonly string[];
+  /** Thứ tự hiển thị của mọi cột (`QuoteFormData.lineColumnOrder`); rỗng thì thứ tự mặc định. */
+  columnOrder?: readonly string[];
   /** Hộp "Cột" đang mở (do màn cha dựng); `onManageColumns` bật tắt hộp. */
   columnsPanel?: ReactNode;
   /** Mẫu tính thuế theo tổng đơn: khung dòng tự do không nhập thuế suất. */
@@ -607,7 +624,7 @@ export function QuoteLinesTable({
             tableId={QUOTE_LINES_TABLE_ID}
             aria-label="Bảng dòng hàng"
             rowKey="id"
-            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, onCellChange)}
+            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, columnOrder, onCellChange)}
             rows={lines}
             clientSort
             sort={sort}

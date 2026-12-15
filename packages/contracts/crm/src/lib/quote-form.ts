@@ -125,6 +125,8 @@ export interface QuoteFormData {
   readonly lineColumns: readonly QuoteLineColumn[];
   /** Khoá cột chuẩn của bảng dòng hàng bị tắt ở báo giá này (`QUOTE_LINE_STANDARD_COLUMNS`); không có thì rỗng. */
   readonly hiddenLineColumns: readonly string[];
+  /** Thứ tự hiển thị của mọi cột (bảng, xem trước, in, PDF, Word): `std:<khoá cột chuẩn>` và id cột thêm nhanh, đầy đủ, đã chuẩn hoá. */
+  readonly lineColumnOrder: readonly string[];
   /** Tổ chức báo giá đã chọn (plan mục 16); rỗng là không chọn (báo giá cũ hoặc người lập bỏ trống). */
   readonly organizationId: string | null;
   readonly organizationName: string | null;

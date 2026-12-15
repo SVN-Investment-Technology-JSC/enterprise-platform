@@ -5,6 +5,7 @@ import type {
   MyQuoteSavedColumns,
   MyQuoteSavedFields,
   MyQuoteSavedItems,
+  MyQuoteSavedLayout,
   QuoteCodeSettings,
   QuoteLayout,
   QuoteLinePickerSettings,
@@ -16,6 +17,7 @@ import type {
   SaveMyQuoteSavedColumnsRequest,
   SaveMyQuoteSavedFieldsRequest,
   SaveMyQuoteSavedItemsRequest,
+  SaveMyQuoteSavedLayoutRequest,
   SaveQuoteTemplateLayoutRequest,
   SaveQuoteTemplateRequest,
   SaveQuoteTypeRequest,
@@ -36,6 +38,7 @@ import { isUuid, optionalText, requiredText } from '../domain/fields.js';
 import { formatQuoteCodePattern, normalizeQuoteCodePattern } from '../domain/quote-code.js';
 import { normalizeSavedColumns, parseStoredSavedColumns, quoteSavedColumnsSettingKey } from '../domain/line-extras.js';
 import { normalizeSavedFields } from '../domain/saved-fields.js';
+import { normalizeSavedLayout, parseStoredSavedLayout, quoteSavedLayoutSettingKey } from '../domain/saved-layout.js';
 import { normalizeSavedItems, parseStoredSavedItems, quoteSavedItemsSettingKey } from '../domain/saved-items.js';
 import { requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
@@ -147,6 +150,22 @@ export class QuoteFormService {
     const columns = normalizeSavedColumns(request?.columns);
     await this.store.saveUserSettingList(actor.tenantId, actor.userId, quoteSavedColumnsSettingKey(actor.userId), columns);
     return this.mySavedColumns(actor);
+  }
+
+  // Bố cục cột mặc định của chính mình -----------------------------------------------
+
+  async mySavedLayout(actor: CrmActor): Promise<MyQuoteSavedLayout> {
+    requireQuoteWriter(actor);
+    const saved = await this.store.userSettingList(actor.tenantId, quoteSavedLayoutSettingKey(actor.userId));
+    return { items: parseStoredSavedLayout(saved?.value), updatedAt: saved?.updatedAt ?? null };
+  }
+
+  /** Lưu bố cục của chính mình (thay toàn bộ); rỗng là bỏ bố cục đã lưu. Báo giá đã lập không đổi. */
+  async saveMySavedLayout(actor: CrmActor, request: Partial<SaveMyQuoteSavedLayoutRequest> | null | undefined): Promise<MyQuoteSavedLayout> {
+    requireQuoteWriter(actor);
+    const items = normalizeSavedLayout(request?.items);
+    await this.store.saveUserSettingList(actor.tenantId, actor.userId, quoteSavedLayoutSettingKey(actor.userId), items);
+    return this.mySavedLayout(actor);
   }
 
   // Dòng tự do đã nhớ của chính mình (gợi ý khi gõ) ---------------------------------

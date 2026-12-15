@@ -104,6 +104,9 @@ export interface NewQuoteRecord {
   readonly extraFields?: readonly QuoteExtraField[];
   /** Cột thêm nhanh của bảng dòng hàng đã kiểm (báo giá mới chưa có dòng nên chưa có giá trị ô). */
   readonly lineColumns?: readonly QuoteLineColumn[];
+  /** Cột chuẩn tắt và thứ tự cột của báo giá mới (từ bố cục đã lưu của người lập); không có là mặc định. */
+  readonly lineHidden?: readonly string[];
+  readonly lineOrder?: readonly string[];
   /**
    * Tổ chức báo giá đã chọn và thông tin chữ của nó (plan mục 16). Không có (`undefined`, ví dụ báo giá tự tạo khi cơ
    * hội sang giai đoạn Báo giá): store chọn tổ chức mặc định đang bật và chép thông tin của nó.
@@ -143,6 +146,8 @@ export interface QuoteFormInput {
   readonly lineValues: LineCellValues;
   /** Khoá cột chuẩn của bảng dòng hàng bị tắt ở báo giá này. */
   readonly lineHidden: readonly string[];
+  /** Thứ tự cột (`std:<khoá>` và id cột thêm nhanh); chỉ lưu khi khác mặc định. */
+  readonly lineOrder: readonly string[];
   /** Tổ chức báo giá và thông tin chữ của nó (plan mục 16); phiên bản mới chép từ phiên bản trước. */
   readonly organizationId: string | null;
   readonly seller: QuoteSeller | null;

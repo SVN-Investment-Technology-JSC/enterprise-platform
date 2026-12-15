@@ -715,11 +715,13 @@ import type {
   MyQuoteSavedColumns,
   MyQuoteSavedFields,
   MyQuoteSavedItems,
+  MyQuoteSavedLayout,
   QuoteFollower,
   QuoteLink,
   SaveMyQuoteSavedColumnsRequest,
   SaveMyQuoteSavedFieldsRequest,
   SaveMyQuoteSavedItemsRequest,
+  SaveMyQuoteSavedLayoutRequest,
 } from '@enterprise-platform/contracts-crm';
 
 export const listQuoteCustomFields = () =>
@@ -729,6 +731,8 @@ export const getMyQuoteSavedFields = () => request<MyQuoteSavedFields>('/quote-s
 export const saveMyQuoteSavedFields = (body: SaveMyQuoteSavedFieldsRequest) => send<MyQuoteSavedFields>('PUT', '/quote-saved-fields/me', body);
 export const getMyQuoteSavedColumns = () => request<MyQuoteSavedColumns>('/quote-saved-columns/me', { cache: 'no-store' });
 export const saveMyQuoteSavedColumns = (body: SaveMyQuoteSavedColumnsRequest) => send<MyQuoteSavedColumns>('PUT', '/quote-saved-columns/me', body);
+export const getMyQuoteSavedLayout = () => request<MyQuoteSavedLayout>('/quote-saved-layout/me', { cache: 'no-store' });
+export const saveMyQuoteSavedLayout = (body: SaveMyQuoteSavedLayoutRequest) => send<MyQuoteSavedLayout>('PUT', '/quote-saved-layout/me', body);
 export const getMyQuoteSavedItems = () => request<MyQuoteSavedItems>('/quote-saved-items/me', { cache: 'no-store' });
 export const saveMyQuoteSavedItems = (body: SaveMyQuoteSavedItemsRequest) => send<MyQuoteSavedItems>('PUT', '/quote-saved-items/me', body);
 export const listQuoteFollowers = (quoteId: string) => request<QuoteFollower[]>(`${quotePath(quoteId)}/followers`, { cache: 'no-store' });

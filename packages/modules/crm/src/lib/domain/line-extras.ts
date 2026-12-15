@@ -2,7 +2,10 @@ import { randomBytes } from 'node:crypto';
 import {
   QUOTE_LINE_COLUMNS_MAX,
   QUOTE_LINE_HIDDEN_KEY,
+  QUOTE_LINE_ORDER_KEY,
+  isDefaultLineColumnOrder,
   normalizeHiddenLineColumns,
+  resolveLineColumnOrder,
   QUOTE_LINE_COLUMN_KEY_PREFIX,
   QUOTE_LINE_COLUMN_LABEL_MAX,
   QUOTE_LINE_COLUMN_TYPES,
@@ -38,6 +41,8 @@ export interface StoredLineExtras {
   readonly values: LineCellValues;
   /** Khoá cột chuẩn bị tắt ở báo giá này. */
   readonly hidden: string[];
+  /** Thứ tự cột đã lưu (thô, chưa thêm cột thiếu); rỗng là chưa đặt. */
+  readonly order: string[];
 }
 
 function fail(code: string, message: string): never {
@@ -65,10 +70,13 @@ export function decodeStoredLineExtras(raw: unknown): StoredLineExtras {
   const found: { column: QuoteLineColumn; order: number }[] = [];
   const cells = new Map<string, Record<string, unknown>>();
   let hidden: string[] = [];
+  let order: string[] = [];
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
       if (key === QUOTE_LINE_HIDDEN_KEY) {
         hidden = normalizeHiddenLineColumns(value);
+      } else if (key === QUOTE_LINE_ORDER_KEY) {
+        order = Array.isArray(value) ? value.filter((token): token is string => typeof token === 'string') : [];
       } else if (key.startsWith(QUOTE_LINE_COLUMN_KEY_PREFIX)) {
         const id = key.slice(QUOTE_LINE_COLUMN_KEY_PREFIX.length);
         if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
@@ -100,7 +108,7 @@ export function decodeStoredLineExtras(raw: unknown): StoredLineExtras {
     }
     if (Object.keys(kept).length) values[lineId] = kept;
   }
-  return { columns, values, hidden };
+  return { columns, values, hidden, order };
 }
 
 /** Phần ghi vào cột JSONB: định nghĩa cột (kèm `order`) và ô có giá trị. Trả đối tượng rỗng khi không có cột. */
@@ -108,10 +116,15 @@ export function encodeStoredLineExtras(
   columns: readonly QuoteLineColumn[],
   values: LineCellValues,
   hidden: readonly string[] = [],
+  order: readonly string[] = [],
 ): Record<string, unknown> {
   const stored: Record<string, unknown> = {};
   const hiddenKeys = normalizeHiddenLineColumns(hidden);
   if (hiddenKeys.length) stored[QUOTE_LINE_HIDDEN_KEY] = hiddenKeys;
+  // Thứ tự mặc định thì không lưu (báo giá in theo thứ tự cột của mẫu như trước).
+  const extraIds = columns.map((column) => column.id);
+  const resolved = resolveLineColumnOrder(order, extraIds);
+  if (!isDefaultLineColumnOrder(resolved, extraIds)) stored[QUOTE_LINE_ORDER_KEY] = resolved;
   columns.forEach((column, order) => {
     stored[lineColumnKey(column.id)] = { label: column.label, type: column.type, visible: column.visible, order };
   });
@@ -341,4 +354,16 @@ export function savedColumnsToLineColumns(saved: readonly QuoteSavedColumn[]): Q
   } catch {
     return [];
   }
+}
+
+/**
+ * Thứ tự cột sau khi áp phần gửi lên: `undefined` giữ `current`; `null` hoặc `[]` về mặc định; mảng thì mã lạ, trùng bị bỏ,
+ * cột còn thiếu thêm vào cuối. Luôn trả danh sách đầy đủ.
+ */
+export function applyLineColumnOrder(columns: readonly QuoteLineColumn[], current: readonly string[], patch: unknown): string[] {
+  const extraIds = columns.map((column) => column.id);
+  if (patch === undefined) return resolveLineColumnOrder(current, extraIds);
+  if (patch === null) return resolveLineColumnOrder([], extraIds);
+  if (!Array.isArray(patch)) fail('LINE_ORDER_INVALID', 'Thứ tự cột không hợp lệ.');
+  return resolveLineColumnOrder(patch, extraIds);
 }

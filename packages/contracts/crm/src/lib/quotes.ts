@@ -434,6 +434,11 @@ export interface UpdateQuoteVersionRequest {
   readonly lineCells?: SaveQuoteLineCells;
   /** Khoá cột chuẩn bị tắt ở báo giá này: thay toàn bộ danh sách (`null` hoặc `[]` là bật lại hết); khoá lạ bị bỏ. */
   readonly hiddenLineColumns?: readonly string[] | null;
+  /**
+   * Thứ tự hiển thị của mọi cột: mảng `std:<khoá cột chuẩn>` và id cột thêm nhanh (cột thêm nhanh mới gửi kèm `id` tự sinh ở
+   * `lineColumns` để đặt đúng vị trí). Thay toàn bộ; `null` hoặc `[]` về mặc định; mã lạ bị bỏ, cột thiếu tự thêm vào cuối.
+   */
+  readonly lineColumnOrder?: readonly string[] | null;
   /** Đổi tổ chức (chỉ khi Nháp); `null` là bỏ. Đổi mà không gửi `seller` thì chép thông tin tổ chức mới. */
   readonly organizationId?: string | null;
   /** Sửa thông tin tổ chức riêng cho báo giá; `null` là xoá. */

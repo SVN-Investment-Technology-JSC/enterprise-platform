@@ -1,5 +1,5 @@
 import type { QuoteLineColumn } from '@enterprise-platform/contracts-crm';
-import { buildFreeLine, cellDisplay, checkColumnLabel, parseCellText } from './quote-line-extras.model';
+import { buildFreeLine, buildSavedLayout, cellDisplay, checkColumnLabel, columnRows, moveBefore, moveToken, newColumnId, parseCellText } from './quote-line-extras.model';
 
 const COL: QuoteLineColumn = { id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true };
 
@@ -49,5 +49,50 @@ describe('dòng tự do', () => {
     expect(buildFreeLine({ ...full, quantity: '0' }, false)).toMatchObject({ ok: false, field: 'quantity' });
     expect(buildFreeLine({ ...full, price: '' }, false)).toMatchObject({ ok: false, field: 'price' });
     expect(buildFreeLine({ ...full, vat: '101' }, false)).toMatchObject({ ok: false, field: 'vat' });
+  });
+});
+
+describe('danh sách cột duy nhất', () => {
+  const order = ['std:lineNo', 'std:material', 'abcd1234', 'std:quantity', 'std:cost', 'std:vat'];
+  const columns: QuoteLineColumn[] = [COL];
+
+  it('hàng theo thứ tự; cột bắt buộc không tắt được; ẩn theo cột chuẩn và theo cột thêm nhanh; giá vốn ẩn cho người không có quyền', () => {
+    const rows = columnRows(order, [{ ...COL, visible: false }], ['vat'], true);
+    expect(rows.map((row) => [row.token, row.label, row.fixed, row.visible])).toEqual([
+      ['std:lineNo', 'STT', true, true],
+      ['std:material', 'Mặt hàng', true, true],
+      ['abcd1234', 'Bảo hành', false, false],
+      ['std:quantity', 'Số lượng', true, true],
+      ['std:vat', 'VAT', false, false],
+    ]);
+    expect(columnRows(order, columns, [], false).some((row) => row.token === 'std:cost')).toBe(true);
+    // Mã lạ trong thứ tự bị bỏ qua.
+    expect(columnRows(['x-la', 'std:lineNo'], [], [], false)).toHaveLength(1);
+  });
+
+  it('dời lên xuống theo hàng đang hiện (bỏ qua hàng không hiện), chèn trước, sau, cuối', () => {
+    const shown = ['std:lineNo', 'std:material', 'abcd1234', 'std:quantity', 'std:vat'];
+    // Hàng giá vốn không hiện nên VAT đi lên đứng trước Số lượng (hàng hiện kề trên), không dừng ở sau hàng ẩn.
+    expect(moveToken(order, shown, 'std:vat', -1)).toEqual(['std:lineNo', 'std:material', 'abcd1234', 'std:vat', 'std:quantity', 'std:cost']);
+    expect(moveToken(order, shown, 'std:lineNo', -1)).toEqual(order);
+    expect(moveToken(order, shown, 'std:lineNo', 1)).toEqual(['std:material', 'std:lineNo', 'abcd1234', 'std:quantity', 'std:cost', 'std:vat']);
+    expect(moveBefore(order, 'std:vat', 'std:material')).toEqual(['std:lineNo', 'std:vat', 'std:material', 'abcd1234', 'std:quantity', 'std:cost']);
+    expect(moveBefore(order, 'std:lineNo', null)).toEqual(['std:material', 'abcd1234', 'std:quantity', 'std:cost', 'std:vat', 'std:lineNo']);
+    expect(moveBefore(order, 'zzzz', null, 'std:material')).toEqual(['std:lineNo', 'std:material', 'zzzz', 'abcd1234', 'std:quantity', 'std:cost', 'std:vat']);
+  });
+
+  it('mã cột mới 10 ký tự [a-z0-9]', () => {
+    expect(newColumnId()).toMatch(/^[a-z0-9]{10}$/);
+    expect(newColumnId()).not.toBe(newColumnId());
+  });
+
+  it('bố cục lưu: cột chuẩn đủ thứ tự và ẩn hiện, chỉ cột thêm nhanh đã tick', () => {
+    const second: QuoteLineColumn = { id: 'efgh5678', label: 'Khác', type: 'TEXT', visible: true };
+    const items = buildSavedLayout(['std:lineNo', 'abcd1234', 'efgh5678', 'std:vat'], [COL, second], ['vat'], new Set(['bảo hành']));
+    expect(items).toEqual([
+      { kind: 'std', key: 'lineNo', visible: true },
+      { kind: 'col', label: 'Bảo hành', type: 'TEXT', visible: true },
+      { kind: 'std', key: 'vat', visible: false },
+    ]);
   });
 });
