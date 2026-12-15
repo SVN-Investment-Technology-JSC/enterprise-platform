@@ -319,6 +319,7 @@ trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuôn
   nội dung do `chat::capabilities_script`, có test) đặt `window.__ASSISTANT_CAPS` là MẢNG CHUỖI các tin mới app hiểu; chỉ THÊM vào mảng đã có (không ghi đè), mở rộng
   được về sau (`chat::CAPABILITIES`), hiện có `['open-in-window']`. Trang web mới đọc cờ này: có `open-in-window` thì gửi tin mới; không có (app cũ) thì dự phòng
   `open-external` (mở cửa sổ riêng như bản cũ). Ngoài trợ lý (trình duyệt thường) biến này không tồn tại.
+- **Thông tin hội thoại** (bấm tên hội thoại ở tiêu đề): là component của chat web nên tự có trong trang nhúng, không đổi hợp đồng app ↔ trang. Cửa sổ ≤ 900 px hiện bảng dạng ngăn kéo. Tắt thông báo có hạn / ghim / ẩn hội thoại là tuỳ chọn lưu ở máy chủ: thông báo của trợ lý lấy từ cùng danh sách người nhận (`core.chat.message`) nên đã tôn trọng việc tắt thông báo, app không cần xử lý riêng. Chi tiết: `docs/chat-thong-tin-hoi-thoai.md`.
 - Cầu nối app → trang: `window.chrome.webview.addEventListener('message', e => e.data)` với `{type:'open', tab, conversation?, work?}`
   và `{type:'visibility', visible:boolean}`.
 

@@ -20,6 +20,7 @@ export function GroupMembers({
   nameOf,
   canRemove,
   renderRemove,
+  renderRow,
 }: {
   readonly memberIds: readonly string[];
   readonly me: string;
@@ -27,6 +28,8 @@ export function GroupMembers({
   /** Có quyền mời người ra (chủ nhóm). */
   readonly canRemove: boolean;
   readonly renderRemove: (userId: string) => ReactNode;
+  /** Thay cả dòng thành viên (hộp "Thành viên nhóm" của Thông tin hội thoại vẽ nhãn vai trò và menu riêng); vắng thì dòng mặc định. */
+  readonly renderRow?: (userId: string, position?: string | null) => ReactNode;
 }) {
   const [mode, setMode] = useState<ViewMode>('flat');
   const { index, status } = useOrganizationIndex(mode === 'unit', NO_OMIT);
@@ -42,7 +45,10 @@ export function GroupMembers({
     return { units, loose };
   }, [index, memberSet, memberIds, nameOf]);
 
-  const row = (userId: string, position?: string | null) => (
+  const row = (userId: string, position?: string | null) =>
+    renderRow ? (
+      renderRow(userId, position)
+    ) : (
     <>
       <UserAvatar userId={userId} size={30} />
       <span className={styles.memberName}>
@@ -52,7 +58,7 @@ export function GroupMembers({
       </span>
       {canRemove && !isMe(userId) ? renderRemove(userId) : null}
     </>
-  );
+    );
 
   return (
     <div className={styles.groupMembers}>
@@ -66,11 +72,15 @@ export function GroupMembers({
       </div>
       <div className={styles.groupMembersScroll}>
         {mode === 'flat' ? (
-          memberIds.map((userId) => (
-            <div key={userId} className={styles.memberRow}>
-              {row(userId)}
-            </div>
-          ))
+          memberIds.map((userId) =>
+            renderRow ? (
+              <div key={userId}>{row(userId)}</div>
+            ) : (
+              <div key={userId} className={styles.memberRow}>
+                {row(userId)}
+              </div>
+            ),
+          )
         ) : tree ? (
           <OrgPeopleBrowser
             units={tree.units}

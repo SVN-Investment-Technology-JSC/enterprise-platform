@@ -21,6 +21,8 @@ import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } 
 import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, setChatHostQuiet, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
 import { invalidateServerSettings } from './chat-server-settings';
+import { inviteTokenFromHash } from './group-model';
+import { JoinGroupDialog } from './join-group-dialog';
 import { describeStop, liveLocation } from './location/live-location';
 import { ensurePeople, usePeople } from './people-directory';
 import { useWorkInbox, type WorkInboxState } from './work-inbox';
@@ -166,6 +168,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   const open = surface === 'page' ? visible : openState;
   const [activeId, setActiveId] = useState<string | null>(null);
   const [tab, setTabState] = useState<ChatTab>('messages');
+  /** Mã mời nhóm từ liên kết `#chat/join/<mã>`: hiện hộp "Tham gia nhóm". */
+  const [joinToken, setJoinToken] = useState<string | null>(null);
   const [activeWorkId, setActiveWorkId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<readonly ChatConversationView[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -521,6 +525,12 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
         window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
         return;
       }
+      const invite = inviteTokenFromHash(window.location.hash);
+      if (invite) {
+        setJoinToken(invite);
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+        return;
+      }
       const match = HASH.exec(window.location.hash);
       if (!match) return;
       setTabState('messages');
@@ -614,7 +624,23 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail, createTask, renderUnread }),
     [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail, createTask, renderUnread],
   );
-  return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+  return (
+    <ChatContext.Provider value={value}>
+      {children}
+      {joinToken ? (
+        <JoinGroupDialog
+          token={joinToken}
+          onClose={() => setJoinToken(null)}
+          onJoined={(conversation) => {
+            upsert(conversation);
+            setTabState('messages');
+            setActiveId(conversation.id);
+            setOpen(true);
+          }}
+        />
+      ) : null}
+    </ChatContext.Provider>
+  );
 }
 
 /**

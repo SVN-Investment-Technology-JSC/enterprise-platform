@@ -12,6 +12,9 @@ const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
 
 const mockUpsert = jest.fn();
 const mockRemove = jest.fn();
+const mockSetPrefs = jest.fn(async () => undefined);
+const mockSetActive = jest.fn();
+let mockConversations: ChatConversationView[] = [];
 const mockRenderUnread = jest.fn<ReactNode, [ChatUnreadProps]>(() => null);
 let mockOpen = true;
 let mockUnreadOn = true;
@@ -23,6 +26,9 @@ jest.mock('./chat-context', () => ({
     upsert: mockUpsert,
     remove: mockRemove,
     renderUnread: mockUnreadOn ? mockRenderUnread : undefined,
+    setConversationPrefs: mockSetPrefs,
+    setActiveId: mockSetActive,
+    conversations: mockConversations,
   }),
 }));
 
@@ -40,6 +46,9 @@ jest.mock('./chat-api', () => ({
     send: jest.fn(),
     people: jest.fn(async () => ({ people: [] })),
     presence: jest.fn(async () => ({ online: [], lastSeen: {} })),
+    groupInfo: jest.fn(async () => ({ settings: { membersEditInfo: true, membersPin: true, membersPost: true, joinApproval: false }, members: [], inviteToken: null, joinRequests: [] })),
+    notes: jest.fn(async () => ({ notes: [] })),
+    polls: jest.fn(async () => ({ polls: [] })),
   },
 }));
 
@@ -96,6 +105,105 @@ beforeEach(() => {
   api.messages.mockResolvedValue(messagePage([imageMessage]));
   api.markRead.mockImplementation(async () => conversation());
   api.attachmentUrl.mockImplementation(async (id: string) => ({ url: `https://kho.test/${id}`, expiresAt: new Date(Date.now() + 600_000).toISOString() }));
+});
+
+describe('ThreadView: bấm tên hội thoại mở "Thông tin hội thoại"', () => {
+  const panel = () => screen.queryByRole('complementary', { name: 'Thông tin hội thoại' });
+
+  it('bấm tên + dòng "N thành viên" mở panel, bấm lại hoặc nút X đóng; nhớ trạng thái như nút ở góc', async () => {
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const identity = screen.getByRole('button', { name: 'Xem thông tin hội thoại Phòng Kế toán' });
+    expect(identity.textContent).toContain('2 thành viên');
+    expect(identity.getAttribute('aria-expanded')).toBe('false');
+    expect(identity.getAttribute('title')).toBe('Xem thông tin hội thoại');
+    expect(panel()).toBeNull();
+    fireEvent.click(identity);
+    expect(panel()).toBeTruthy();
+    expect(identity.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Thông tin hội thoại' }).getAttribute('aria-pressed')).toBe('true');
+    expect(window.localStorage.getItem('ep-chat:info-panel')).toBe('1');
+    fireEvent.click(identity);
+    expect(panel()).toBeNull();
+    fireEvent.click(identity);
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng thông tin hội thoại' }));
+    expect(panel()).toBeNull();
+    expect(identity.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('truy cập bàn phím: là nút thật nên Enter/Space (click) mở, Tab tới được', async () => {
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const identity = screen.getByRole('button', { name: /Xem thông tin hội thoại/ });
+    expect(identity.tagName).toBe('BUTTON');
+    expect(identity.getAttribute('type')).toBe('button');
+    identity.focus();
+    expect(document.activeElement).toBe(identity);
+  });
+
+  it('chat 1-1: bấm tên/trạng thái mở thông tin người đó', async () => {
+    api.messages.mockResolvedValue(messagePage([imageMessage], conversation({ kind: 'direct', title: null, peerUserId: AN, memberIds: [ME, AN] })));
+    render(<ThreadView conversation={conversation({ kind: 'direct', title: null, peerUserId: AN, memberIds: [ME, AN] })} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    fireEvent.click(screen.getByRole('button', { name: /Xem thông tin hội thoại/ }));
+    const aside = panel();
+    expect(aside).toBeTruthy();
+    expect(within(aside as HTMLElement).getByText('Trò chuyện 1-1')).toBeTruthy();
+    expect(within(aside as HTMLElement).getByRole('button', { name: 'Tạo nhóm trò chuyện' })).toBeTruthy();
+  });
+
+  it('cửa sổ hẹp (≤ 900px): panel là ngăn kéo có màn mờ, bấm ra ngoài thì đóng', async () => {
+    const original = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 600 });
+    try {
+      const { container } = render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+      await screen.findByText('Ảnh hội thảo');
+      fireEvent.click(screen.getByRole('button', { name: /Xem thông tin hội thoại/ }));
+      expect(panel()).toBeTruthy();
+      const scrim = container.querySelector('[class*="infoScrim"]') as HTMLElement;
+      expect(scrim).toBeTruthy();
+      fireEvent.click(scrim);
+      expect(panel()).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: original });
+    }
+  });
+
+  it('nút nhanh trong panel gọi tuỳ chọn của khung chat (ghim, ẩn trò chuyện); Tìm tin nhắn mở ô tìm', async () => {
+    window.localStorage.setItem('ep-chat:info-panel', '1');
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    fireEvent.click(screen.getByRole('button', { name: 'Ghim hội thoại' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('c1', { pinned: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Ẩn trò chuyện' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('c1', { hidden: true });
+    fireEvent.click(within(panel() as HTMLElement).getByRole('button', { name: 'Tìm tin nhắn' }));
+    expect(screen.getByRole('button', { name: 'Tìm tin nhắn', pressed: true })).toBeTruthy();
+  });
+
+  it('nhóm khoá gửi tin: thành viên thường thấy thông báo thay ô soạn, trưởng nhóm vẫn soạn được', async () => {
+    const locked = { membersEditInfo: true, membersPin: true, membersPost: false, joinApproval: false };
+    api.messages.mockResolvedValue(messagePage([imageMessage], conversation({ groupSettings: locked })));
+    const { rerender } = render(<ThreadView conversation={conversation({ groupSettings: locked })} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    expect(screen.getByText('Chỉ trưởng nhóm và phó nhóm được gửi tin.')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    api.messages.mockResolvedValue(messagePage([imageMessage], conversation({ groupSettings: locked, myRole: 'deputy' })));
+    rerender(<ThreadView conversation={conversation({ groupSettings: locked, myRole: 'deputy' })} onBack={jest.fn()} />);
+    await waitFor(() => expect(screen.queryByText('Chỉ trưởng nhóm và phó nhóm được gửi tin.')).toBeNull());
+  });
+
+  it('ghi chú ghim và bình chọn đang mở hiện thành thanh ở đầu hội thoại', async () => {
+    (api.notes as jest.Mock).mockResolvedValue({ notes: [{ id: 'n1', title: 'Lịch họp', body: 'Thứ hai 9h', pinned: true, createdBy: ME, createdAt: new Date().toISOString(), updatedBy: ME, updatedAt: new Date().toISOString() }] });
+    (api.polls as jest.Mock).mockResolvedValue({ polls: [{ id: 'p1', question: 'Ăn gì?', multiple: false, allowAddOptions: false, anonymous: false, endsAt: null, closed: false, createdBy: ME, createdAt: new Date().toISOString(), voterCount: 0, options: [] }] });
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const bar = await screen.findByRole('region', { name: 'Bảng tin nhóm' });
+    expect(within(bar).getByText('Lịch họp')).toBeTruthy();
+    expect(within(bar).getByText('Ăn gì?')).toBeTruthy();
+    (api.notes as jest.Mock).mockResolvedValue({ notes: [] });
+    (api.polls as jest.Mock).mockResolvedValue({ polls: [] });
+  });
 });
 
 describe('ThreadView: panel thông tin hội thoại', () => {
