@@ -86,15 +86,6 @@ export function SettingsFleetFlow({ api, onChanged }: { readonly api: CalendarAp
         onChange={(next) => { setEnabled(next); setSaved(false); }}
         help="Tắt: không nhận đăng ký mới (đăng ký đang chờ vẫn duyệt được), điều xe trực tiếp không đổi. Người dùng chỉ thấy nút Đăng ký xe khi được cấp quyền Đăng ký xe ở Phân quyền."
       />
-      <Field label="Người nhận thông báo mỗi đăng ký mới (chỉ để biết)" hint="Ví dụ lãnh đạo muốn nắm mọi đăng ký xe. Người duyệt luôn được báo; ai cần biết riêng một chuyến thì được chọn thêm ngay trong đăng ký.">
-        {() => <PeoplePick people={people} value={notifyUsers} placeholder="Chọn người nhận thông báo" disabled={unavailable} onChange={(next) => { setNotifyUsers(next); setSaved(false); }} />}
-      </Field>
-      <div>
-        <button type="button" className={ui.btnPrimary} disabled={busy || unavailable} onClick={() => void save()}>
-          {busy ? <Loader2 size={16} className={ui.spin} aria-hidden /> : null}
-          Lưu
-        </button>
-      </div>
       {holders ? (
         <>
           <PermissionHolders
@@ -117,6 +108,15 @@ export function SettingsFleetFlow({ api, onChanged }: { readonly api: CalendarAp
           />
         </>
       ) : null}
+      <Field label="Người nhận thông báo mỗi đăng ký mới (chỉ để biết)" hint="Ví dụ lãnh đạo muốn nắm mọi đăng ký xe. Người duyệt luôn được báo; ai cần biết riêng một chuyến thì được chọn thêm ngay trong đăng ký.">
+        {() => <PeoplePick people={people} value={notifyUsers} placeholder="Chọn người nhận thông báo" disabled={unavailable} onChange={(next) => { setNotifyUsers(next); setSaved(false); }} />}
+      </Field>
+      <div>
+        <button type="button" className={ui.btnPrimary} disabled={busy || unavailable} onClick={() => void save()}>
+          {busy ? <Loader2 size={16} className={ui.spin} aria-hidden /> : null}
+          Lưu
+        </button>
+      </div>
     </div>
   );
 }
