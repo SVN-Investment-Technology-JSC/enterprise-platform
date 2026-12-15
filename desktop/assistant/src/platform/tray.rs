@@ -218,6 +218,8 @@ struct App {
     works: Vec<WorkWindow>,
     work_serial: u32,
     work_dying: Vec<(WorkWindow, Instant)>,
+    /// Tin `nas-open` chờ cửa sổ Tài liệu (Explorer) báo `ready` rồi mới gửi (cửa sổ vừa mở/nạp lại chưa nghe được tin); `None` khi không có.
+    nas_pending: Option<String>,
     /// Cắt màn hình (mục 5o): phím tắt toàn cục, lớp phủ đang mở, lượt đang chụp (cửa sổ đã giấu tạm), hạn chờ trang lớp phủ sẵn sàng.
     hotkey: shot_glue::HotkeyState,
     shot: Option<super::shot::Overlay>,
@@ -1909,6 +1911,7 @@ pub fn run() {
         works: Vec::new(),
         work_serial: 0,
         work_dying: Vec::new(),
+        nas_pending: None,
         hotkey: shot_glue::HotkeyState::default(),
         shot: None,
         shot_pending: None,

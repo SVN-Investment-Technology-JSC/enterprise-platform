@@ -111,6 +111,23 @@ describe('dựng thông báo cho trợ lý', () => {
     expect(draftsFromBell(bell({}, { deepLink: '//evil.test' }))[0].notice.link).toBe('/dashboard');
   });
 
+  it('chuông: thông báo điều xe, đăng ký xe, báo cáo, Kho NAS giữ nguyên đích để trợ lý mở đúng trang (loại `notification`, báo toast theo `alert`)', () => {
+    const at = '2026-12-01T01:00:00.000Z';
+    const cases: Array<[string, string, string]> = [
+      ['Nguyễn Văn A vừa xếp lịch điều xe', `/calendar?dispatch=d1&at=${encodeURIComponent(at)}`, `/calendar?dispatch=d1&at=${encodeURIComponent(at)}`],
+      ['Có đăng ký xe chờ duyệt', '/calendar?fleetRequest=r1', '/calendar?fleetRequest=r1'],
+      ['Báo cáo được chia sẻ', '/reports?r=rp1', '/reports?r=rp1'],
+      ['Có tệp mới trên NAS', '/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf', '/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf'],
+      ['Báo giá chờ duyệt', '/modules/crm#quotes/q1', '/modules/crm#quotes/q1'],
+      ['Phụ lục hợp đồng', '/modules/crm#contracts/c1', '/modules/crm#contracts/c1'],
+      ['Điều động mới', '/modules/hrm/secondments?order=o1', '/modules/hrm/secondments?order=o1'],
+    ];
+    for (const [title, deepLink, expected] of cases) {
+      const [draft] = draftsFromBell(bell({}, { module: 'calendar', title, deepLink }));
+      expect(draft.notice).toMatchObject({ category: 'notification', title, link: expected });
+    }
+  });
+
   it('chat nội bộ: mỗi người nhận một thông báo (trừ người gửi), người được nhắc tên thấy "nhắc đến bạn"', () => {
     const drafts = draftsFromChat(event('core.chat.message', chatPayload));
     expect(drafts.map((d) => d.userId).sort()).toEqual([U1, U2].sort());

@@ -872,8 +872,8 @@ Mục tiêu: trợ lý là một ERP desktop; bấm thông báo nào cũng xử 
 | `/dashboard#chat/<id>`, `/dashboard#chat/work/<id>` (cả chuông nhắc việc chat) | tab Chat nội bộ / Chat công việc, đúng đoạn |
 | `/modules/procedure#workspace/<id>` (`/procedures/instances/<id>`) | trang riêng `/modules/procedure/desktop/xu-ly/<id>?embed=1` (5f) |
 | `/modules/workspace…#projects/work-item/<id>`, `#my-work/work-item/<id>` | trang riêng `/modules/workspace/desktop/cong-viec/<id>?embed=1` (5k), mở được cả khi thông báo không mang dự án |
-| mọi trang khác của phân hệ `/modules/<m>…`, lịch `/calendar…`, `/applications` | ĐÚNG trang đó + `desktop=1` trong truy vấn (trước `#`), ví dụ `/modules/hrm/approvals?request=<id>&desktop=1`, `/modules/correspondence?desktop=1#letters/<id>` |
-| `/modules/shared/nas?share=<thư mục chia sẻ>&path=<đường dẫn>` (liên kết Kho NAS dán trong chat, công việc) | trang web Kho NAS (`/modules/shared/nas?…&desktop=1`) trong cửa sổ riêng, mở đúng thư mục chia sẻ, thư mục, tệp; máy chủ kiểm quyền. Trần độ dài riêng 1200 ký tự (`route::MAX_NAS_PAGE_PATH`, máy chủ `safeDesktopNext` 1500) vì tên tiếng Việt mã hoá % dài; quá trần thì trình duyệt |
+| mọi trang khác của phân hệ `/modules/<m>…`, lịch `/calendar…`, báo cáo `/reports…`, `/applications` | ĐÚNG trang đó + `desktop=1` trong truy vấn (trước `#`), ví dụ `/modules/hrm/approvals?request=<id>&desktop=1`, `/modules/correspondence?desktop=1#letters/<id>`, `/calendar?dispatch=<id>&at=<giờ>&desktop=1` (lịch điều xe), `/calendar?fleetRequest=<id>&desktop=1` (đăng ký xe), `/reports?r=<id>&desktop=1` (báo cáo tuỳ biến). Báo giá/hợp đồng/đơn hàng (`/modules/crm#…`), quyết định, phụ lục, biệt phái (`/modules/hrm/…`), hồ sơ quy trình nối tiếp (`/modules/procedure…`) cùng đường này |
+| `/modules/shared/nas?share=<thư mục chia sẻ>&path=<đường dẫn>` (liên kết Kho NAS dán trong chat, công việc, thông báo) | **Explorer của cửa sổ "Tài liệu"** (6e): vào đúng thư mục chia sẻ + thư mục, bôi sáng tệp; máy chủ kiểm quyền. Dự phòng: trang web Kho NAS (`…&desktop=1`) trong cửa sổ riêng khi không dùng được Explorer hoặc khi liên kết có `web=1`. Liên kết dài hơn 1200 ký tự (`route::MAX_NAS_PAGE_PATH`; máy chủ `safeDesktopNext` 1500) mở bằng trình duyệt |
 | `/meet/<mã>` (link họp, thông báo mời họp) | cửa sổ họp riêng của trợ lý (mục 5n), không trình duyệt |
 | còn lại (`/login`, trang lạ, đường dẫn > 300 ký tự, có `//`, `\`, `..`) | trình duyệt như cũ |
 
@@ -933,16 +933,44 @@ bản ghi theo `?`/`#` như khi bấm chuông trên web.
 | `crm.activity.due-soon/.overdue` | `/modules/crm#activities/<id>` | Trang CRM nhúng | `ActivityPanel` |
 | `social.mention/.reaction/.comment.created`, `social.post.published`, `social.wall.post.published`, `social.post.moderated` | `/modules/social/posts/<id>[/comments/<id>]` | Trang Mạng nội bộ nhúng, tự mở bài | `PostCard` |
 | `social.group.*`, `social.report.created`, `social.post.pending` | `/modules/social/groups/<id>…`, `/modules/social/pending[?tab=reports&report=<id>]` | Trang Mạng nội bộ nhúng, tự mở đúng thẻ và báo cáo | `GroupDetailView`, `PendingView` |
-| `core.calendar-event.*`, `core.calendar-fleet.dispatched`, `core.calendar-fleet.trip-notified` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
+| `core.calendar-event.*` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
+| `core.calendar-fleet.dispatched`, `core.calendar-fleet.trip-notified` (được điều, đổi, thôi phụ trách, huỷ chuyến) | `/calendar?dispatch=<id>&at=<giờ bắt đầu>` | Trang Lịch nhúng, tab Điều xe tới tuần/tháng đó, mở hộp thoại của chuyến | `CalendarScreen` (điều xe) |
+| `core.calendar-fleet.request-notified` (đăng ký xe mới → người duyệt; duyệt, từ chối, trả lại → người đăng ký) | `/calendar?fleetRequest=<id>` | Trang Lịch nhúng, mở đăng ký xe (người duyệt vào hộp duyệt) | `CalendarScreen` (đăng ký xe) |
+| (liên kết tới Báo cáo tuỳ biến) | `/reports?r=<id>` | Trang Báo cáo nhúng, tự mở báo cáo | `ReportScreen` |
 | `platform.entitlement.changed` | `/applications` | Trang Ứng dụng nhúng | trang `/applications` |
 | (đường dẫn `/account/security`, hiện không loại nào phát) | `/login` | **Trình duyệt** | đăng nhập không làm trong khung (phiên của trợ lý do app tự xin, mục 5b) |
 
-Bài bị từ chối (`social.post.moderated`, từ chối) dẫn tới `/modules/social/pending?tab=rejected`; điều xe (`core.calendar-fleet.dispatched`, `core.calendar-fleet.trip-notified`) dẫn tới
-`/calendar?dispatch=<id>&at=…` và trang Lịch tự mở lịch điều xe đó. Năm loại trước đây chỉ mở đúng trang (phiếu lương, tồn kho thấp, duyệt điều
+Bài bị từ chối (`social.post.moderated`, từ chối) dẫn tới `/modules/social/pending?tab=rejected`; điều xe dẫn tới
+`/calendar?dispatch=<id>&at=…` và đăng ký xe tới `/calendar?fleetRequest=<id>`, trang Lịch tự mở đúng lịch/đăng ký. Năm loại trước đây chỉ mở đúng trang (phiếu lương, tồn kho thấp, duyệt điều
 chỉnh công nợ, báo cáo vi phạm, điều xe) đã được sửa phía web (nhánh `fix/thong-bao-mo-dung-ban-ghi`); app không phải đổi.
 
 **Không loại nào phải mở web vì không nhúng được**, trừ đăng nhập. Lý do giữ `/login` ở trình duyệt: phiên web của khung do app tự xin bằng
 khoá thiết bị (5b); trang đăng nhập trong khung bị luật điều hướng coi là "phiên hết" và app xin phiên mới.
+
+### 6e. Liên kết Kho NAS mở VÀO Explorer của cửa sổ "Tài liệu" (app + web)
+
+Kho NAS dán trong chat (thẻ liên kết do `features/chat` vẽ), thông báo, toast, trang công việc: bấm là vào đúng chỗ trong Explorer của app, không mở trang web.
+
+1. Bấm liên kết (thẻ liên kết là `<a target=_blank>` trong trang chat nhúng) → `useDesktopLinkGuard` gửi `open-external` (đường dẫn tương đối) → `route::route_link` → `NoticeRoute::Page` → `open_page_window`.
+2. `route::nas_target` giải mã: `share`, `path` (UTF-8, `+` là dấu cách như `URLSearchParams`), kiểm như web (`normalizeNasLinkPath`): không `..`/`.`, không `\`, ký tự điều khiển, U+FFFD; đoạn ≤ 255, đường dẫn ≤ 4000; sai thì không vào Explorer (rơi về trang web/trình duyệt như 6a).
+3. App mở (hoặc đưa lên) cửa sổ Tài liệu (khoá `DOCUMENTS_PAGE`, nạp `ui/explorer.js`) rồi gửi `{type:'nas-open', share, path}` bằng `PostWebMessageAsJson` (`workwin::nas_open_message`). Cửa sổ vừa mở/đang nạp lại thì tin được giữ (`nas_pending`) đến khi Explorer báo `ready`.
+4. Explorer (`explorer.js`, `onNasOpen`) gọi `GET /api/shared/v1/nas/link-preview?share&path` (máy chủ kiểm quyền): `ok` → vào `folderPath`, bôi sáng và cuộn tới tệp (thư mục lớn thì tải thêm tối đa 30 trang để tìm); `missing` → vào thư mục cha gần nhất còn tồn tại + báo "không còn ở vị trí cũ"; `no_access`/`disabled`/`unavailable` hoặc không có thư mục chia sẻ trong danh sách của người dùng → hộp "Không mở được liên kết Kho NAS" kèm câu của máy chủ và nút **Mở trang web Kho NAS** (liên kết gốc + `web=1`: app mở trang web nhúng thay vì quay lại Explorer). Máy chủ cũ chưa có `link-preview`: đoán theo đường dẫn (thư mục cha, bôi sáng mục cuối).
+5. Xem trước/tải về dùng cơ chế tải của app (hộp "Lưu thành" của Windows); "Sao chép liên kết" ở thanh lệnh và menu chuột phải tạo lại đúng dạng liên kết (khớp `buildNasLink`).
+6. Thẻ liên kết NAS trong chat của trợ lý là chính thành phần web `NasLinkCard` (cùng trang chat nhúng, gọi `link-preview` bằng phiên của người dùng) nên tự cập nhật theo web; chỉ việc bấm mở Explorer là phần app.
+
+### 6f. Cái gì tự cập nhật theo web, cái gì cần bản trợ lý mới
+
+Trợ lý nạp trang web nhúng từ chính ERP, nên phần web đổi khi deploy web; phần Rust và `desktop/assistant/ui/*` nằm trong bộ cài nên chỉ có sau khi cài bản trợ lý mới (CI dựng bản Windows khi đổi `desktop/assistant/**` trên nhánh dev/release; tự cập nhật 5e).
+
+| Tự cập nhật khi deploy web (không cần cài lại trợ lý) | Chỉ có sau khi cài bản trợ lý mới (Rust / `ui` đóng gói) |
+|---|---|
+| Trang chat nhúng: thẻ liên kết NAS (`NasLinkCard`), menu chuột phải "Tải xuống" (cùng đường tải của nút "Tải về": hộp Lưu của Windows) | Bấm liên kết NAS mở VÀO Explorer (`route::nas_target`, tin `nas-open`, `explorer.js`); trước đó bản cũ chỉ mở trang web hoặc trình duyệt |
+| Trang Lịch nhúng: tự mở `?dispatch=` / `?fleetRequest=`, hộp ngày có đơn chờ duyệt, Lịch mặc định tháng | Nhận `/reports…` là trang nhúng trong cửa sổ riêng (bản cũ mở Báo cáo bằng trình duyệt), loại "Báo cáo", "Tài liệu" ở bộ lọc thông báo |
+| Trang Báo cáo `/reports`, Kho NAS web, mọi trang phân hệ nhúng (báo giá, hợp đồng, quyết định, phụ lục, hồ sơ quy trình nối tiếp) | Nút "Sao chép liên kết" trong Explorer, hộp thông báo lỗi liên kết NAS, nút dự phòng "Mở trang web Kho NAS" |
+| Máy chủ: thông báo điều xe/đăng ký xe qua chuông → trợ lý (loại `notification`, toast khi `alert`), `presence.looking` (chỉ mở tab web nền vẫn báo), quản trị nhận tin mọi dự án, FCM chat công việc; danh sách cho phép đường dẫn thông báo (`notificationDeepLink`: thêm `/reports`, `/modules/shared`); `safeDesktopNext` nhận `/reports` | Trần 1200 ký tự cho liên kết NAS mở trong app (`MAX_NAS_PAGE_PATH`) |
+| Nhóm bật/tắt thông báo theo loại (ví dụ "Điều xe") ở trang Tùy chọn nhận thông báo (web, mở từ nút trong trợ lý) | Công tắc bật/tắt toast theo 3 mục Thông báo / Chat nội bộ / Chat công việc (đã có từ trước) |
+
+Ghi chú: thông báo điều xe, đơn chờ duyệt đi qua chuông web nên vào mục **Thông báo** của trợ lý; tắt riêng "Điều xe" ở Tùy chọn nhận thông báo (web) thì chuông không tạo, trợ lý cũng không báo. Máy chủ gửi tin đến trợ lý cũ vẫn mở được (đường dẫn nhúng chung), chỉ khác nơi mở.
 
 ### 6d. Nhật ký chẩn đoán (máy Windows của người dùng)
 

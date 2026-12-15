@@ -53,7 +53,7 @@ export function safeDesktopNext(value: unknown): string {
   return DESKTOP_CHAT_PATH;
 }
 
-const DESKTOP_EMBED_PAGE = /^\/(?:modules\/[a-z][a-z0-9-]*(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?|calendar|applications)\?([^#]*)(?:#.*)?$/;
+const DESKTOP_EMBED_PAGE = /^\/(?:modules\/[a-z][a-z0-9-]*(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?|calendar|reports|applications)\?([^#]*)(?:#.*)?$/;
 
 /** Trang của web mở nhúng trong khung xử lý của trợ lý: đường dẫn phân hệ/lịch/ứng dụng (không `..`), truy vấn có `desktop=1`. */
 function isDesktopEmbedPage(value: string): boolean {

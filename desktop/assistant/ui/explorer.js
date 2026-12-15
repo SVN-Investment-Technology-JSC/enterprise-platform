@@ -166,7 +166,7 @@
   var S = {
     overview: null, caps: { download: false }, share: null, path: '', listing: null, entries: [], loading: false, error: '',
     selected: '', back: [], fwd: [], query: '', searchAll: false, found: null, searching: false, searchError: '',
-    sort: { key: 'name', dir: 1 }, kids: {}, open: {}, progress: '', clip: null
+    sort: { key: 'name', dir: 1 }, kids: {}, open: {}, progress: '', clip: null, reveal: '', revealPages: 0
   };
   var root, searchTimer = 0, searchCtl = null;
 
@@ -202,7 +202,7 @@
     }).catch(function (e) {
       if (S.share !== target || S.path !== folder) return;
       S.error = msg(e, 'Không đọc được thư mục trên NAS.'); if (!offset) { S.listing = null; S.entries = []; }
-    }).then(function () { S.loading = false; render(); });
+    }).then(function () { S.loading = false; render(); revealMore(); });
   }
   function loadKids(shareName, folder, force) {
     var k = key(shareName, folder);
@@ -648,6 +648,73 @@
     else if (ev.ctrlKey && (ev.key === 'f' || ev.key === 'F')) { var i = document.querySelector('.search input'); if (i) { ev.preventDefault(); i.focus(); } }
   });
 
+  // ---- mở liên kết Kho NAS từ app (tin `nas-open`) ----
+  // Bấm liên kết `/modules/shared/nas?share=…&path=…` trong chat/thông báo thì app mở (hoặc đưa lên) cửa sổ này rồi gửi `{type:'nas-open', share, path}`
+  // (đã giải mã UTF-8 và kiểm đường dẫn ở app). Hỏi máy chủ bằng `GET /nas/link-preview` (quyền do máy chủ kiểm): vào đúng thư mục, bôi sáng đúng tệp;
+  // không có quyền / không còn / Kho NAS tắt thì báo bằng câu của máy chủ, kèm nút "Mở trên web". Tin đến sớm hơn danh sách thư mục chia sẻ thì chờ.
+  var pendingNav = null;
+  function nasWebLink(t) {
+    // `web=1`: app mở trang web Kho NAS (đường dự phòng), không đưa lại vào Explorer này.
+    return nasLink(t.share, t.path) + '&web=1';
+  }
+  function nasProblem(t, text) {
+    var close = function () { ov.remove(); };
+    var ov = el('div', { class: 'ov', onmousedown: function (ev) { if (ev.target === ov) close(); } }, [el('div', { class: 'dlg' }, [
+      el('h3', { text: 'Không mở được liên kết Kho NAS' }), el('p', { text: text, style: 'margin:0;color:#4b5563' }),
+      el('div', { class: 'ft' }, [
+        el('button', { text: 'Mở trang web Kho NAS', onclick: function () { close(); post({ type: 'open-external', url: nasWebLink(t) }); } }),
+        el('button', { class: 'pri', text: 'Đóng', onclick: close })
+      ])
+    ])]);
+    document.body.appendChild(ov);
+  }
+  function shareNamed(name) { return ((S.overview && S.overview.shares) || []).filter(function (x) { return x.name === name; })[0] || null; }
+  function showAt(target, folder, selectPath) {
+    go(target, folder);
+    S.selected = selectPath || ''; S.reveal = selectPath || ''; S.revealPages = 0;
+  }
+  // Tìm tệp cần bôi sáng ở các trang tiếp theo của thư mục lớn (tối đa 30 trang), rồi cuộn tới.
+  function revealMore() {
+    if (!S.reveal) return;
+    var found = S.entries.filter(function (e) { return e.path === S.reveal; })[0];
+    if (found) {
+      S.selected = S.reveal; S.reveal = ''; markSelection(); renderCmd(); renderStatus();
+      var row = els.scroll.querySelector('tr.row.sel'); if (row && row.scrollIntoView) row.scrollIntoView({ block: 'center' });
+    } else if (S.listing && S.entries.length < S.listing.total && S.revealPages++ < 30) load(S.entries.length);
+    else { S.reveal = ''; }
+  }
+  // Trả `true` khi đã đưa người dùng tới đích.
+  function applyNav() {
+    var t = pendingNav; pendingNav = null;
+    if (!t || !S.overview) return Promise.resolve(false);
+    return api('/nas/link-preview?' + new URLSearchParams({ share: t.share, path: t.path }).toString()).then(function (p) {
+      if (p && p.status === 'ok') {
+        var target = shareNamed(p.share || t.share);
+        if (!target) { nasProblem(t, 'Bạn không có quyền vào thư mục chia sẻ này trên NAS.'); return false; }
+        showAt(target, p.folderPath || '', p.isDir ? '' : p.path);
+        return true;
+      }
+      if (p && p.status === 'missing') {
+        var near = shareNamed(t.share);
+        if (near) { showAt(near, p.nearestFolder || '', ''); toast(p.message || 'Mục này không còn ở vị trí cũ, đã mở thư mục gần nhất.', true); return true; }
+      }
+      nasProblem(t, (p && p.message) || 'Không mở được liên kết này (không có quyền hoặc Kho NAS không dùng được).');
+      return false;
+    }, function () {
+      // Máy chủ cũ chưa có link-preview hoặc mạng lỗi: đoán theo đường dẫn (thư mục cha, bôi sáng mục cuối).
+      var target = shareNamed(t.share);
+      if (!target) { nasProblem(t, 'Bạn không có quyền vào thư mục chia sẻ này trên NAS.'); return false; }
+      showAt(target, parentOf(t.path), t.path);
+      return true;
+    });
+  }
+  function onNasOpen(data) {
+    if (!data || data.type !== 'nas-open' || typeof data.share !== 'string' || typeof data.path !== 'string' || !data.share) return;
+    pendingNav = { share: data.share, path: data.path };
+    if (S.overview && S.overview.enabled && S.overview.account) applyNav();
+  }
+  if (host && host.addEventListener) host.addEventListener('message', function (ev) { onNasOpen(ev.data); });
+
   // ---- khởi động ----
   function fullMessage(text) {
     els.body.innerHTML = ''; els.bar.innerHTML = ''; els.cmd.innerHTML = ''; els.status.innerHTML = '';
@@ -666,7 +733,9 @@
       if (!overview.enabled) return fullMessage('Kho NAS chưa được bật cho công ty của bạn.');
       if (!overview.account) return fullMessage('Tài khoản của bạn chưa được ghép với tài khoản NAS. Liên hệ quản trị.');
       if (!overview.shares.length) return fullMessage('Bạn chưa được cấp quyền thư mục nào trên NAS.');
-      go(overview.shares[0], '', true);
+      // Mở từ liên kết Kho NAS: vào thẳng đích, không vào thư mục đầu tiên trước.
+      if (pendingNav) applyNav().then(function (ok) { if (!ok && !S.share) go(overview.shares[0], '', true); });
+      else go(overview.shares[0], '', true);
     }).catch(function (e) { fullMessage(msg(e, 'Không tải được Kho NAS.')); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

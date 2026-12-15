@@ -205,7 +205,7 @@
   .k-chat { background: #e0f7f4; color: #0f766e; } .k-workspace { background: #f1ecfd; color: #6d3fc9; } .k-hrm { background: #fdecef; color: #be185d; }
   .k-finance { background: #e7f6ec; color: #15803d; } .k-inventory { background: #fff4e5; color: #b45309; } .k-maintenance { background: #eef2f7; color: #475569; }
   .k-crm { background: #e8f1fd; color: #0044cb; } .k-correspondence { background: #fef6e0; color: #a16207; } .k-calendar { background: #e6f4fb; color: #0369a1; }
-  .k-social { background: #f5ecfd; color: #7e22ce; } .k-procedure { background: #e8f1fd; color: #0167d9; } .k-other { background: var(--hover); color: var(--text-sub); }
+  .k-report { background: #e6f4fb; color: #0369a1; } .k-shared { background: #fff4e5; color: #b45309; } .k-social { background: #f5ecfd; color: #7e22ce; } .k-procedure { background: #e8f1fd; color: #0167d9; } .k-other { background: var(--hover); color: var(--text-sub); }
   .item .text { flex: 1; min-width: 0; }
   .item .title { font-weight: 500; font-size: var(--fs-md); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .item.unread .title { font-weight: 700; color: var(--text); }
@@ -584,7 +584,7 @@
     filterOff: svg('<path d="M13.01 4H22l-8 9.46V20l-4-2v-4.54L2 4h7"/><path d="m2 2 20 20"/>')
   };
   // Biểu tượng và màu theo loại thông báo (phân hệ) — mã do app tính (`route::kind_of`).
-  var KIND_ICON = { procedure: 'workflow', workspace: 'briefcase', hrm: 'users', finance: 'landmark', inventory: 'package', maintenance: 'wrench', crm: 'handshake', correspondence: 'stamp', calendar: 'calendar', social: 'newspaper', chat: 'chat', other: 'bell' };
+  var KIND_ICON = { procedure: 'workflow', workspace: 'briefcase', hrm: 'users', finance: 'landmark', inventory: 'package', maintenance: 'wrench', crm: 'handshake', correspondence: 'stamp', calendar: 'calendar', report: 'briefcase', shared: 'folder', social: 'newspaper', chat: 'chat', other: 'bell' };
   var READ_OPTIONS = [['all', 'Tất cả'], ['unread', 'Chưa đọc'], ['read', 'Đã đọc']];
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }

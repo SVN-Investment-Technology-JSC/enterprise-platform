@@ -109,6 +109,12 @@ pub const DOCUMENTS_PAGE: &str = "/modules/shared?desktop=1";
 /// WebView, nên không cần trang web mới (không deploy). Khoá cửa sổ vẫn là `DOCUMENTS_PAGE`.
 pub const EXPLORER_PAGE: &str = "/api/auth/v1/me?assistant=explorer";
 
+/// Tin app → Explorer của cửa sổ Tài liệu khi người dùng bấm một liên kết Kho NAS (`{type:'nas-open', share, path}`; `ui/explorer.js` xử lý): đích đã giải mã UTF-8 và
+/// kiểm (`route::nas_target`), được đóng gói bằng JSON nên mọi ký tự (nháy, `<`, xuống dòng…) đều an toàn; quyền do máy chủ kiểm khi Explorer hỏi.
+pub fn nas_open_message(target: &route::NasTarget) -> String {
+    json!({ "type": "nas-open", "share": target.share, "path": target.path }).to_string()
+}
+
 /// Khoá cửa sổ Họp (tạo cuộc họp + danh sách; bấm "Vào họp" thì mở cửa sổ họp riêng). Khoá cố định nên bấm lại là đưa cửa sổ đang mở lên.
 pub const MEETINGS_PAGE: &str = "/dashboard?desktop=1&meetings=1";
 
@@ -504,5 +510,22 @@ mod tests {
         // Là trang web thật (không phải giao diện Explorer của app).
         assert!(!is_documents_page("/modules/shared/nas?share=SAVINA&desktop=1"));
         assert_eq!(load_path("/modules/shared/nas?share=SAVINA&desktop=1"), "/modules/shared/nas?share=SAVINA&desktop=1");
+    }
+
+    #[test]
+    fn tin_mo_lien_ket_kho_nas_cho_explorer() {
+        let target = route::nas_target("/modules/shared/nas?share=PH%C3%92NG%20OM&path=01.%20H%E1%BB%A2P%20%C4%90%E1%BB%92NG/%22b%22%3Cx%3E.pdf&desktop=1").unwrap();
+        let message: serde_json::Value = serde_json::from_str(&nas_open_message(&target)).unwrap();
+        assert_eq!(message, json!({"type": "nas-open", "share": "PHÒNG OM", "path": "01. HỢP ĐỒNG/\"b\"<x>.pdf"}));
+        // Cửa sổ Explorer (khoá `DOCUMENTS_PAGE`) nạp giao diện Explorer, không phải trang web Kho NAS.
+        assert_eq!(load_path(DOCUMENTS_PAGE), EXPLORER_PAGE);
+        assert_eq!(page_url("https://erp.svndts.com", load_path(DOCUMENTS_PAGE)).as_deref(), Some("https://erp.svndts.com/api/auth/v1/me?assistant=explorer"));
+    }
+
+    #[test]
+    fn explorer_nhan_tin_nas_open_va_hoi_may_chu_ve_quyen() {
+        let explorer = include_str!("../ui/explorer.js");
+        assert!(explorer.contains("'nas-open'") && explorer.contains("/nas/link-preview?"), "Explorer phải nhận tin nas-open và hỏi link-preview (máy chủ kiểm quyền)");
+        assert!(explorer.contains("&web=1"), "nút dự phòng phải mở trang web, không quay lại Explorer");
     }
 }
