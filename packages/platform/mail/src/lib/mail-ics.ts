@@ -5,7 +5,7 @@ function unfold(text: string): string[] {
   return text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
 }
 
-const unescapeText = (value: string): string => value.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\;/g, ';').replace(/\\\\/g, '\\');
+const unescapeText = (value: string): string => value.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\');
 
 /** DTSTART/DTEND dạng `20261216T093000Z`, `20261216T093000` (giờ trôi, coi là giờ Việt Nam) hoặc ngày `20261216` → ISO UTC. */
 export function icsDate(value: string, params = ''): string | null {
@@ -53,7 +53,7 @@ export function parseIcs(text: string): MailInvite | undefined {
   };
 }
 
-const escapeText = (value: string): string => value.replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+const escapeText = (value: string): string => value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 
 const stamp = (iso: string): string => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 

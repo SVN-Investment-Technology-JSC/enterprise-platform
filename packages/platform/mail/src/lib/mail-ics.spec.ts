@@ -43,6 +43,7 @@ describe('iCalendar', () => {
     const event = { uid: 'u1@erp', summary: 'Họp; giao ban', start: '2026-12-16T02:00:00.000Z', end: '2026-12-16T03:00:00.000Z', organizer: 'an@congty.vn', attendees: ['binh@kh.vn'] };
     const request = buildIcs(event, 'REQUEST');
     expect(request).toContain('METHOD:REQUEST');
+    expect(request).toContain('SUMMARY:Họp\\; giao ban');
     expect(request.replace(/\r\n /g, '')).toContain('ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:binh@kh.vn');
     expect(parseIcs(request)).toMatchObject({ uid: 'u1@erp', summary: 'Họp; giao ban', start: event.start, end: event.end, organizer: 'an@congty.vn' });
     const reply = buildIcs(event, 'REPLY', { attendee: 'binh@kh.vn', partstat: 'ACCEPTED' });
