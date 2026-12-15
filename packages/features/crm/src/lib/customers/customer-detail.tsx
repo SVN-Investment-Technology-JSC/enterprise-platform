@@ -10,6 +10,7 @@ import { toast } from '@enterprise-platform/shared-ui';
 import { Building2, Mail, MapPin, Pencil, Phone, Plus, Receipt, Star, Target, Trash2, UserRound, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityPanel } from '../activities/activity-panel';
+import { CustomerMailPanel } from './customer-mail-panel';
 import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { usePagedList } from '../components/use-paged-list';
 import {
@@ -61,7 +62,7 @@ import { CustomerTimeline } from './customer-timeline';
 import local from './customers.module.scss';
 import { ProfileNotePanel } from './profile-note-panel';
 
-type Tab = 'info' | 'contacts' | 'opportunities' | 'activities' | 'documents' | 'timeline';
+type Tab = 'info' | 'contacts' | 'opportunities' | 'activities' | 'documents' | 'mail' | 'timeline';
 
 /**
  * Hồ sơ khách hàng: đầu trang (mã, phân loại, tên, MST, địa bàn, liên hệ nhanh), các tab có số đếm (thông tin, người
@@ -135,6 +136,7 @@ export function CustomerDetail({
     { id: 'activities', label: 'Hoạt động', count: activityCount },
     // Tài liệu chưa mở theo phạm vi xem theo nhánh: khách chỉ xem thì không có tab này.
     ...(customer.readOnly ? [] : [{ id: 'documents' as const, label: 'Tài liệu', count: documentCount }]),
+    { id: 'mail', label: 'Thư' },
     { id: 'timeline', label: 'Dòng thời gian' },
   ];
   const place = [customer.province, customer.region].filter(Boolean).join(' · ');
@@ -158,6 +160,7 @@ export function CustomerDetail({
         ) : null}
         {tab === 'activities' ? <ActivityPanel scope={{ customerId: customer.id }} onTotalChange={setActivityCount} /> : null}
         {tab === 'documents' && !customer.readOnly ? <DocumentsPanel entityType="customer" entityId={customer.id} onCountChange={setDocumentCount} /> : null}
+        {tab === 'mail' ? <CustomerMailPanel customerId={customer.id} emails={customer.contacts.map((contact) => contact.email).filter((email): email is string => !!email)} /> : null}
         {tab === 'timeline' ? (
           <CustomerTimeline
             customerId={customer.id}

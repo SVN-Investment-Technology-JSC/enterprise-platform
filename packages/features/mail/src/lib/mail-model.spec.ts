@@ -1,5 +1,5 @@
 import type { MailFolder, MailListItem, MailMessageDetail } from '@enterprise-platform/contracts-mail';
-import { dateGroupLabel, folderTree, forwardSeed, groupByDate, listDate, replySeed, sizeLabel } from './mail-model';
+import { dateGroupLabel, folderTree, forwardSeed, groupByDate, highlightHtml, isPreviewable, listDate, replySeed, sizeLabel } from './mail-model';
 
 const NOW = new Date(2026, 11, 16, 10, 0, 0); // thứ Tư 16/12/2026
 
@@ -16,6 +16,7 @@ const item = (uid: number, date: string | null): MailListItem => ({
   draft: false,
   hasAttachments: false,
   categories: [],
+  pinned: false,
   size: 1,
 });
 
@@ -117,5 +118,24 @@ describe('cây thư mục', () => {
       ['Khách', 0],
       ['Hà Nội', 1],
     ]);
+  });
+});
+
+describe('tìm trong thư và xem trước tệp', () => {
+  it('tô sáng mọi chỗ khớp trong phần chữ, không đụng thẻ và thuộc tính', () => {
+    const result = highlightHtml('<p class="giá">Báo giá và GIÁ trị</p><a href="https://giá.vn">giá</a>', 'giá');
+    expect(result.count).toBe(3);
+    expect(result.html).toContain('<mark style="background-color:#fde047">giá</mark>');
+    expect(result.html).toContain('class="giá"');
+    expect(result.html).toContain('href="https://giá.vn"');
+    expect(highlightHtml('<p>abc</p>', 'a').count).toBe(0);
+  });
+
+  it('chỉ xem trước các loại trình xem của ERP dựng được', () => {
+    expect(isPreviewable('application/pdf', 'a.pdf')).toBe(true);
+    expect(isPreviewable('application/octet-stream', 'bao-gia.xlsx')).toBe(true);
+    expect(isPreviewable('image/png', 'a.png')).toBe(true);
+    expect(isPreviewable('application/zip', 'a.zip')).toBe(false);
+    expect(isPreviewable('image/svg+xml', 'a.svg')).toBe(false);
   });
 });

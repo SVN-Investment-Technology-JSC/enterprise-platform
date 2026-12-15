@@ -1,7 +1,7 @@
 'use client';
 
 import { MAIL_CATEGORIES, type MailFolder } from '@enterprise-platform/contracts-mail';
-import { Archive, CornerUpRight, Download, Flag, Folder, FolderInput, Mail, MailOpen, Pencil, Printer, RefreshCw, Reply, ReplyAll, Settings, ShieldAlert, Tag, Trash2, Wrench } from 'lucide-react';
+import { Archive, Ban, CornerUpRight, Download, Flag, Folder, FolderInput, Link2, Mail, MailOpen, Pencil, Pin, Printer, RefreshCw, Reply, ReplyAll, Settings, ShieldAlert, Tag, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 function Btn({ label, icon, onClick, disabled, primary, danger, pressed }: { label: string; icon: ReactNode; onClick: () => void; disabled?: boolean; primary?: boolean; danger?: boolean; pressed?: boolean }) {
@@ -119,6 +119,10 @@ export interface RibbonProps {
   readonly onForward: () => void;
   readonly onToggleSeen: () => void;
   readonly onToggleFlag: () => void;
+  readonly pinned: boolean;
+  readonly onPin: () => void;
+  readonly onBlockSender: () => void;
+  readonly onLinkEntity: () => void;
   readonly onCategory: (id: number) => void;
   readonly onPrint: () => void;
   readonly onDownload: () => void;
@@ -145,7 +149,10 @@ export function MailRibbon(props: RibbonProps) {
       <Sep />
       <Btn label={props.allSeen ? 'Chưa đọc' : 'Đã đọc'} icon={props.allSeen ? <Mail size={15} /> : <MailOpen size={15} />} disabled={!hasSelection} onClick={props.onToggleSeen} />
       <Btn label={props.flagged ? 'Bỏ cờ' : 'Gắn cờ'} icon={<Flag size={15} />} disabled={!hasSelection} pressed={props.flagged} onClick={props.onToggleFlag} />
+      <Btn label={props.pinned ? 'Bỏ ghim' : 'Ghim'} icon={<Pin size={15} />} disabled={!hasSelection} pressed={props.pinned} onClick={props.onPin} />
       <CategoryMenu disabled={!hasSelection} onPick={props.onCategory} />
+      <Btn label="Chặn người gửi" icon={<Ban size={15} />} disabled={!hasMessage} onClick={props.onBlockSender} />
+      <Btn label="Gắn vào hồ sơ" icon={<Link2 size={15} />} disabled={!hasMessage} onClick={props.onLinkEntity} />
       <Sep />
       <Btn label="In" icon={<Printer size={15} />} disabled={!hasMessage} onClick={props.onPrint} />
       <Btn label="Tải .eml" icon={<Download size={15} />} disabled={!hasMessage} onClick={props.onDownload} />

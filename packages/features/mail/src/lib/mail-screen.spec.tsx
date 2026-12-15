@@ -53,6 +53,7 @@ const item = (uid: number, over: Partial<MailListItem> = {}): MailListItem => ({
   draft: false,
   hasAttachments: uid === 1,
   categories: [],
+  pinned: false,
   size: 100,
   ...over,
 });
@@ -93,6 +94,13 @@ const mockApi: Record<string, jest.Mock> = {
   disconnect: jest.fn(),
   send: jest.fn(),
   saveDraft: jest.fn(),
+  signatures: jest.fn(async () => []),
+  templates: jest.fn(async () => []),
+  known: jest.fn(async () => []),
+  suggest: jest.fn(async () => []),
+  pin: jest.fn(async () => undefined),
+  blockSender: jest.fn(async () => undefined),
+  runRules: jest.fn(async () => ({ checked: 0, matched: 0 })),
   rawUrl: jest.fn(() => '/raw'),
   attachmentUrl: jest.fn(() => '/att'),
 };

@@ -1,8 +1,8 @@
 'use client';
 
-import { isMailAddress, splitMailAddresses } from '@enterprise-platform/contracts-mail';
+import { isMailAddress, splitMailAddresses, type MailContactSuggestion } from '@enterprise-platform/contracts-mail';
 import { X } from 'lucide-react';
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 
 export interface RecipientInputProps {
   readonly label: string;
@@ -10,13 +10,33 @@ export interface RecipientInputProps {
   readonly onChange: (next: string[]) => void;
   /** Gợi ý địa chỉ (từ thư đã gửi/nhận, danh bạ). */
   readonly suggestions?: readonly string[];
+  /** Tra gợi ý từ máy chủ (thư đã gửi, danh bạ nhân sự, nhóm người nhận). */
+  readonly lookup?: (text: string) => Promise<readonly MailContactSuggestion[]>;
   readonly autoFocus?: boolean;
 }
 
 /** Ô nhập người nhận dạng thẻ: Enter, dấu phẩy, chấm phẩy hoặc rời ô để chốt; địa chỉ sai hiện đỏ. */
-export function RecipientInput({ label, value, onChange, suggestions = [], autoFocus }: RecipientInputProps) {
+export function RecipientInput({ label, value, onChange, suggestions = [], lookup, autoFocus }: RecipientInputProps) {
   const [text, setText] = useState('');
-  const listId = useId();
+  const [remote, setRemote] = useState<readonly MailContactSuggestion[]>([]);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!lookup || text.trim().length < 1) {
+      setRemote([]);
+      return;
+    }
+    let cancelled = false;
+    const handle = window.setTimeout(() => {
+      void lookup(text.trim())
+        .then((list) => !cancelled && setRemote(list))
+        .catch(() => !cancelled && setRemote([]));
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [lookup, text]);
 
   const commit = (raw: string) => {
     const parts = splitMailAddresses(raw);
@@ -40,10 +60,11 @@ export function RecipientInput({ label, value, onChange, suggestions = [], autoF
     }
   };
 
-  const options = text.trim().length >= 1 ? suggestions.filter((item) => item.toLowerCase().includes(text.trim().toLowerCase()) && !value.includes(item)).slice(0, 8) : [];
+  const local: MailContactSuggestion[] = text.trim().length >= 1 ? suggestions.filter((item) => item.toLowerCase().includes(text.trim().toLowerCase()) && !value.includes(item)).slice(0, 5).map((address) => ({ name: '', address, source: 'history' as const })) : [];
+  const options = [...remote, ...local.filter((item) => !remote.some((entry) => entry.address.toLowerCase() === item.address.toLowerCase()))].filter((item) => !value.includes(item.address)).slice(0, 10);
 
   return (
-    <div className="flex items-start gap-2 border-b border-slate-100 px-2 py-1">
+    <div className="relative flex items-start gap-2 border-b border-slate-100 px-2 py-1">
       <span className="w-10 shrink-0 pt-1.5 text-[12px] text-slate-500">{label}</span>
       <div className="flex min-h-8 flex-1 flex-wrap items-center gap-1">
         {value.map((item) => (
@@ -59,12 +80,12 @@ export function RecipientInput({ label, value, onChange, suggestions = [], autoF
         ))}
         <input
           value={text}
-          list={options.length ? listId : undefined}
           aria-label={label}
           autoFocus={autoFocus}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKey}
-          onBlur={() => commit(text)}
+          onFocus={() => setOpen(true)}
+          onBlur={() => window.setTimeout(() => { commit(text); setOpen(false); }, 150)}
           onPaste={(event) => {
             const pasted = event.clipboardData.getData('text');
             if (/[,;\n]/.test(pasted)) {
@@ -74,12 +95,24 @@ export function RecipientInput({ label, value, onChange, suggestions = [], autoF
           }}
           className="h-7 min-w-32 flex-1 bg-transparent text-[13px] outline-none"
         />
-        {options.length ? (
-          <datalist id={listId}>
+        {open && options.length ? (
+          <ul role="listbox" aria-label={`Gợi ý ${label}`} className="absolute left-12 top-full z-40 max-h-60 w-80 max-w-[90vw] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg">
             {options.map((item) => (
-              <option key={item} value={item} />
+              <li key={`${item.source}:${item.address}`}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  className="flex w-full cursor-pointer flex-col px-3 py-1 text-left hover:bg-slate-100"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => commit(item.address)}
+                >
+                  <span className="truncate text-[13px] text-slate-800">{item.name || item.address}</span>
+                  {item.name ? <span className="truncate text-[11px] text-slate-500">{item.address}</span> : null}
+                </button>
+              </li>
             ))}
-          </datalist>
+          </ul>
         ) : null}
       </div>
     </div>

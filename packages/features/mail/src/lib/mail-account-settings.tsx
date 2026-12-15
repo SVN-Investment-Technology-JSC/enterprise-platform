@@ -1,14 +1,14 @@
 'use client';
 
-import { MAIL_ACCOUNT_COLORS, type MailAccountInfo, type MailStatus } from '@enterprise-platform/contracts-mail';
+import { MAIL_ACCOUNT_COLORS, type MailAccountInfo, type MailFolder, type MailStatus } from '@enterprise-platform/contracts-mail';
 import { Popconfirm, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { KeyRound, Plus, Star, Unplug } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { mailApi } from './mail-api';
 import { MailConnect } from './mail-connect';
 import { Field, MailDialog, buttonClass, inputClass, primaryClass } from './mail-dialog';
-import { MailEditor } from './mail-editor';
 import type { MailPrefs, ReadingPane } from './mail-prefs';
+import { GroupsPanel, RulesPanel, ScheduledPanel, SignaturesPanel, TemplatesPanel, VacationPanel } from './mail-settings-panels';
 
 const PANES = [
   { value: 'right', label: 'Khung đọc bên phải' },
@@ -19,7 +19,6 @@ const PANES = [
 function AccountEditor({ account, status, onChanged }: { account: MailAccountInfo; status: MailStatus; onChanged: () => void }) {
   const [displayName, setDisplayName] = useState(account.displayName);
   const [color, setColor] = useState(account.color);
-  const [signature, setSignature] = useState(account.signature);
   const [notify, setNotify] = useState(account.notify);
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState(false);
@@ -27,7 +26,7 @@ function AccountEditor({ account, status, onChanged }: { account: MailAccountInf
   const save = async (extra: { isDefault?: boolean } = {}) => {
     setBusy(true);
     try {
-      await mailApi.saveProfile(account.id, { displayName, color, signature, notify, ...extra });
+      await mailApi.saveProfile(account.id, { displayName, color, notify, ...extra });
       toast.success('Đã lưu.');
       onChanged();
     } catch (error) {
@@ -74,12 +73,6 @@ function AccountEditor({ account, status, onChanged }: { account: MailAccountInf
           ))}
         </div>
       </div>
-      <div>
-        <span className="mb-1 block text-[12px] font-medium text-slate-600">Chữ ký (tự thêm vào thư mới và thư trả lời)</span>
-        <div className="flex h-40 flex-col">
-          <MailEditor value={signature} onChange={setSignature} minHeight={80} label="Chữ ký" />
-        </div>
-      </div>
       <label className="flex cursor-pointer items-center gap-2 text-[13px]">
         <input type="checkbox" checked={notify} onChange={(event) => setNotify(event.target.checked)} /> Báo thư mới của hộp thư này
       </label>
@@ -119,7 +112,20 @@ function AccountEditor({ account, status, onChanged }: { account: MailAccountInf
   );
 }
 
-/** Cài đặt cá nhân: từng hộp thư (chữ ký, màu, mặc định, thông báo, mật khẩu, ngắt) và cài đặt giao diện chung của người dùng. */
+type Tab = 'ui' | 'account' | 'signatures' | 'templates' | 'rules' | 'vacation' | 'groups' | 'scheduled';
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'ui', label: 'Giao diện' },
+  { id: 'account', label: 'Hộp thư' },
+  { id: 'signatures', label: 'Chữ ký' },
+  { id: 'templates', label: 'Mẫu thư' },
+  { id: 'rules', label: 'Luật' },
+  { id: 'vacation', label: 'Trả lời tự động' },
+  { id: 'groups', label: 'Nhóm người nhận' },
+  { id: 'scheduled', label: 'Hẹn giờ gửi' },
+];
+
+/** Cài đặt cá nhân: giao diện, từng hộp thư (màu, tên, thông báo, mật khẩu, ngắt), chữ ký, mẫu thư, luật, trả lời tự động, nhóm người nhận, thư hẹn giờ. */
 export function MailAccountSettingsDialog({
   status,
   prefs,
@@ -127,6 +133,7 @@ export function MailAccountSettingsDialog({
   onClose,
   onChanged,
   onAdd,
+  initialTab,
 }: {
   status: MailStatus;
   prefs: MailPrefs;
@@ -134,41 +141,74 @@ export function MailAccountSettingsDialog({
   onClose: () => void;
   onChanged: () => void;
   onAdd: () => void;
+  initialTab?: Tab;
 }) {
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'ui');
   const [selected, setSelected] = useState(status.accounts[0]?.id ?? '');
+  const [folders, setFolders] = useState<MailFolder[]>([]);
   const account = status.accounts.find((item) => item.id === selected) ?? status.accounts[0];
   const options = status.accounts.map((item) => ({ value: item.id, label: item.email }));
   const canAdd = status.accounts.length < status.limits.maxAccounts;
+  const perAccount = tab === 'account' || tab === 'signatures' || tab === 'rules' || tab === 'vacation';
+
+  useEffect(() => {
+    if (tab !== 'rules' || !account) return;
+    void mailApi.folders(account.id).then(setFolders).catch(() => setFolders([]));
+  }, [tab, account]);
 
   return (
-    <MailDialog title="Cài đặt Mail" onClose={onClose} width={620}>
-      <div className="space-y-4">
-        <section className="space-y-2">
-          <h3 className="text-[13px] font-semibold text-slate-800">Giao diện của tôi</h3>
-          <SearchableSelect options={PANES} value={prefs.readingPane} searchInDropdown hideDropdownSearch height={36} onChange={(value) => onPrefs({ ...prefs, readingPane: value as ReadingPane })} />
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" checked={prefs.groupByDate} onChange={(event) => onPrefs({ ...prefs, groupByDate: event.target.checked })} /> Nhóm thư theo ngày
-          </label>
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" checked={prefs.conversations} onChange={(event) => onPrefs({ ...prefs, conversations: event.target.checked })} /> Gom thư cùng chủ đề thành hội thoại
-          </label>
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" checked={prefs.compact} onChange={(event) => onPrefs({ ...prefs, compact: event.target.checked })} /> Danh sách gọn
-          </label>
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" checked={prefs.sound} onChange={(event) => onPrefs({ ...prefs, sound: event.target.checked })} /> Phát âm khi có thư mới
-          </label>
-        </section>
-        <section className="space-y-3 border-t border-slate-200 pt-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[13px] font-semibold text-slate-800">Hộp thư</h3>
-            <button type="button" className={buttonClass} disabled={!canAdd} title={canAdd ? '' : `Tối đa ${status.limits.maxAccounts} hộp thư`} onClick={onAdd}>
-              <Plus size={14} /> Thêm hộp thư
+    <MailDialog title="Cài đặt Mail" onClose={onClose} width={700}>
+      <div className="space-y-3">
+        <div role="tablist" aria-label="Mục cài đặt" className="flex flex-wrap gap-1 border-b border-slate-200 pb-2">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}
+              className={`h-7 cursor-pointer rounded px-2.5 text-[13px] ${tab === item.id ? 'bg-blue-600 font-medium text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+            >
+              {item.label}
             </button>
-          </div>
-          {status.accounts.length > 1 ? <SearchableSelect options={options} value={account?.id} searchInDropdown hideDropdownSearch height={36} onChange={setSelected} /> : null}
-          {account ? <AccountEditor key={account.id} account={account} status={status} onChanged={onChanged} /> : null}
-        </section>
+          ))}
+        </div>
+        {perAccount && status.accounts.length > 1 ? <SearchableSelect options={options} value={account?.id} searchInDropdown hideDropdownSearch height={36} onChange={setSelected} /> : null}
+        {tab === 'ui' ? (
+          <section className="space-y-2">
+            <SearchableSelect options={PANES} value={prefs.readingPane} searchInDropdown hideDropdownSearch height={36} onChange={(value) => onPrefs({ ...prefs, readingPane: value as ReadingPane })} />
+            {(
+              [
+                ['groupByDate', 'Nhóm thư theo ngày'],
+                ['conversations', 'Gom thư cùng chủ đề thành hội thoại'],
+                ['preview', 'Hiện vài dòng nội dung dưới chủ đề'],
+                ['focused', 'Chia Hộp thư đến thành tab Ưu tiên và Khác'],
+                ['compact', 'Danh sách gọn'],
+                ['sound', 'Phát âm khi có thư mới'],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="flex cursor-pointer items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={prefs[key]} onChange={(event) => onPrefs({ ...prefs, [key]: event.target.checked })} /> {label}
+              </label>
+            ))}
+          </section>
+        ) : null}
+        {tab === 'account' ? (
+          <section className="space-y-3">
+            <div className="flex justify-end">
+              <button type="button" className={buttonClass} disabled={!canAdd} title={canAdd ? '' : `Tối đa ${status.limits.maxAccounts} hộp thư`} onClick={onAdd}>
+                <Plus size={14} /> Thêm hộp thư
+              </button>
+            </div>
+            {account ? <AccountEditor key={account.id} account={account} status={status} onChanged={onChanged} /> : null}
+          </section>
+        ) : null}
+        {tab === 'signatures' && account ? <SignaturesPanel key={account.id} account={account} /> : null}
+        {tab === 'templates' ? <TemplatesPanel /> : null}
+        {tab === 'rules' && account ? <RulesPanel key={account.id} account={account} folders={folders} /> : null}
+        {tab === 'vacation' && account ? <VacationPanel key={account.id} account={account} /> : null}
+        {tab === 'groups' ? <GroupsPanel /> : null}
+        {tab === 'scheduled' ? <ScheduledPanel /> : null}
       </div>
     </MailDialog>
   );

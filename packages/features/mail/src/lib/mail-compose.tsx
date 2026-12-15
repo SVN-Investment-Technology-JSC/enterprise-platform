@@ -1,9 +1,9 @@
 'use client';
 
-import { isMailAddress, MAIL_MAX_ATTACHMENT_FILES, type MailAccountInfo } from '@enterprise-platform/contracts-mail';
+import { isMailAddress, MAIL_MAX_ATTACHMENT_FILES, type MailAccountInfo, type MailContactSuggestion, type MailSignature, type MailTemplate } from '@enterprise-platform/contracts-mail';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { Maximize2, Minimize2, Paperclip, Send, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarClock, FileText, Maximize2, Minimize2, Paperclip, PenLine, Send, Trash2, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { mailApi, type ComposePayload } from './mail-api';
 import { MailEditor } from './mail-editor';
 import { fileSizeProblem, sizeLabel, type ComposeSeed } from './mail-model';
@@ -21,11 +21,42 @@ export interface MailComposeProps {
   readonly maxAttachmentMb: number;
   readonly maxRecipients: number;
   readonly suggestions: readonly string[];
+  /** Chữ ký của từng hộp thư (nhiều mẫu), mẫu thư của người dùng. */
+  readonly signatures: Readonly<Record<string, readonly MailSignature[] | undefined>>;
+  readonly templates: readonly MailTemplate[];
+  readonly lookup: (text: string, accountId: string) => Promise<readonly MailContactSuggestion[]>;
+  /** Hẹn giờ gửi: lưu ở ERP (worker gửi đúng giờ). */
+  readonly onSchedule: (job: ComposeJob, at: string) => Promise<void>;
+  readonly onTemplatesChanged: () => void;
   /** Người dùng bấm Gửi: nơi gọi giữ lại vài giây cho phép hoàn tác rồi mới gửi thật. */
   readonly onSend: (job: ComposeJob) => void;
   readonly onClose: () => void;
   readonly onDraftSaved?: (accountId: string) => void;
 }
+
+function FooterMenu({ label, icon, disabled, children }: { label: string; icon: ReactNode; disabled?: boolean; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" title={label} aria-label={label} disabled={disabled} className="flex h-8 cursor-pointer items-center gap-1 rounded px-2 text-[13px] text-slate-700 hover:bg-slate-200 disabled:cursor-default disabled:opacity-40" onClick={() => setOpen((value) => !value)}>
+        {icon}
+        <span className="hidden sm:inline">{label}</span>
+      </button>
+      {open ? <div className="absolute bottom-9 left-0 z-50 max-h-72 w-60 overflow-y-auto rounded-md border border-slate-200 bg-white p-1 shadow-lg">{children(() => setOpen(false))}</div> : null}
+    </div>
+  );
+}
+
+const menuItem = 'block w-full cursor-pointer truncate rounded px-2 py-1.5 text-left text-[13px] text-slate-800 hover:bg-slate-100';
 
 const PRIORITIES = [
   { value: 'normal', label: 'Ưu tiên bình thường' },
@@ -36,7 +67,7 @@ const PRIORITIES = [
 const AUTOSAVE_MS = 30_000;
 
 /** Khung soạn thư nổi (một cửa sổ): Gửi từ, Đến/Cc/Bcc, chủ đề, trình soạn, đính kèm kéo thả, nháp tự lưu. */
-export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, suggestions, onSend, onClose, onDraftSaved }: MailComposeProps) {
+export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, suggestions, signatures, templates, lookup, onSchedule, onTemplatesChanged, onSend, onClose, onDraftSaved }: MailComposeProps) {
   const [accountId, setAccountId] = useState(seed.accountId);
   const [to, setTo] = useState<string[]>(seed.to);
   const [cc, setCc] = useState<string[]>(seed.cc);
@@ -51,6 +82,8 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
   const [maximized, setMaximized] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [meeting, setMeeting] = useState<{ on: boolean; start: string; end: string; location: string }>({ on: false, start: '', end: '', location: '' });
+  const [customTime, setCustomTime] = useState('');
   const [savedAt, setSavedAt] = useState<string>('');
   const draft = useRef<{ folder: string; uid: number } | null>(null);
   const dirty = useRef(false);
@@ -71,11 +104,12 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
       html,
       priority,
       readReceipt: receipt,
+      ...(meeting.on && meeting.start && meeting.end ? { meeting: { summary: subject.trim(), start: new Date(meeting.start).toISOString(), end: new Date(meeting.end).toISOString(), location: meeting.location } } : {}),
       ...(seed.replyTo ? { replyTo: seed.replyTo } : {}),
       ...(seed.forwardOf ? { forwardOf: seed.forwardOf } : {}),
       ...(draft.current ? { replaceDraft: draft.current } : {}),
     }),
-    [accountId, to, cc, bcc, subject, html, priority, receipt, seed.replyTo, seed.forwardOf],
+    [accountId, to, cc, bcc, subject, html, priority, receipt, meeting, seed.replyTo, seed.forwardOf],
   );
 
   const hasContent = to.length + cc.length + bcc.length > 0 || subject.trim() !== '' || files.length > 0 || html.replace(/<[^>]*>/g, '').trim() !== '';
@@ -114,14 +148,59 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
     touch();
   };
 
-  const submit = () => {
+  const problem = (message: string): false => {
+    toast.error(message);
+    return false;
+  };
+
+  const validate = (): boolean => {
     const everyone = [...to, ...cc, ...bcc];
-    if (!everyone.length) return void toast.error('Nhập ít nhất một người nhận.');
+    if (!everyone.length) return problem('Nhập ít nhất một người nhận.');
     const bad = everyone.find((item) => !isMailAddress(item));
-    if (bad) return void toast.error(`Địa chỉ không hợp lệ: ${bad}`);
-    if (everyone.length > maxRecipients) return void toast.error(`Mỗi thư tối đa ${maxRecipients} người nhận.`);
-    if (!subject.trim() && !window.confirm('Thư chưa có chủ đề. Vẫn gửi?')) return;
-    onSend({ payload: payload(), files, seed: { ...seed, to, cc, subject, html } });
+    if (bad) return problem(`Địa chỉ không hợp lệ: ${bad}`);
+    if (everyone.length > maxRecipients) return problem(`Mỗi thư tối đa ${maxRecipients} người nhận.`);
+    if (meeting.on && (!meeting.start || !meeting.end || new Date(meeting.end) <= new Date(meeting.start))) return problem('Giờ họp không hợp lệ: nhập giờ bắt đầu và kết thúc sau giờ bắt đầu.');
+    if (!subject.trim() && !window.confirm('Thư chưa có chủ đề. Vẫn gửi?')) return false;
+    return true;
+  };
+
+  const job = (): ComposeJob => ({ payload: payload(), files, seed: { ...seed, to, cc, subject, html } });
+
+  const submit = () => {
+    if (validate()) onSend(job());
+  };
+
+  const schedule = async (at: Date) => {
+    if (!validate()) return;
+    if (at.getTime() < Date.now() + 60_000) return void toast.error('Giờ hẹn phải sau hiện tại ít nhất 1 phút.');
+    try {
+      await onSchedule(job(), at.toISOString());
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không hẹn giờ được.');
+    }
+  };
+
+  const insertSignature = (signature: MailSignature) => {
+    setHtml((current) => `${current}<p></p><div>-- </div>${signature.html}`);
+    touch();
+  };
+
+  const useTemplate = (template: MailTemplate) => {
+    setHtml((current) => `${template.html}${current}`);
+    if (!subject.trim() && template.subject) setSubject(template.subject);
+    touch();
+  };
+
+  const saveAsTemplate = async () => {
+    const name = window.prompt('Tên mẫu thư', subject.trim() || 'Mẫu mới');
+    if (!name?.trim()) return;
+    try {
+      await mailApi.saveTemplate({ name: name.trim(), subject: subject.trim(), html });
+      toast.success('Đã lưu thành mẫu thư.');
+      onTemplatesChanged();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không lưu được mẫu.');
+    }
   };
 
   const close = async () => {
@@ -137,6 +216,13 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
     onClose();
   };
 
+  const accountSignatures = signatures[accountId] ?? [];
+  const when = (days: number, hour: number): Date => {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    date.setHours(hour, 0, 0, 0);
+    return date;
+  };
   const accountOptions = accounts.map((account) => ({ value: account.id, label: `${account.displayName} <${account.email}>` }));
   const title = subject.trim() || 'Thư mới';
 
@@ -200,6 +286,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
                   label="Đến"
                   value={to}
                   suggestions={suggestions}
+                  lookup={(text) => lookup(text, accountId)}
                   autoFocus={to.length === 0}
                   onChange={(next) => {
                     setTo(next);
@@ -225,6 +312,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
                 label="Cc"
                 value={cc}
                 suggestions={suggestions}
+                lookup={(text) => lookup(text, accountId)}
                 onChange={(next) => {
                   setCc(next);
                   touch();
@@ -236,6 +324,7 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
                 label="Bcc"
                 value={bcc}
                 suggestions={suggestions}
+                lookup={(text) => lookup(text, accountId)}
                 onChange={(next) => {
                   setBcc(next);
                   touch();
@@ -256,6 +345,13 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
               />
             </div>
           </div>
+          {meeting.on ? (
+            <div className="grid shrink-0 grid-cols-2 gap-2 border-b border-slate-100 bg-blue-50/50 px-3 py-2 text-[12px]" aria-label="Lời mời họp">
+              <label className="flex items-center gap-1">Bắt đầu<input type="datetime-local" className="h-7 min-w-0 flex-1 rounded border border-slate-300 px-1" value={meeting.start} onChange={(event) => setMeeting({ ...meeting, start: event.target.value, end: meeting.end || event.target.value })} /></label>
+              <label className="flex items-center gap-1">Kết thúc<input type="datetime-local" className="h-7 min-w-0 flex-1 rounded border border-slate-300 px-1" value={meeting.end} onChange={(event) => setMeeting({ ...meeting, end: event.target.value })} /></label>
+              <label className="col-span-2 flex items-center gap-1">Địa điểm<input className="h-7 min-w-0 flex-1 rounded border border-slate-300 px-1" value={meeting.location} maxLength={300} onChange={(event) => setMeeting({ ...meeting, location: event.target.value })} /></label>
+            </div>
+          ) : null}
           <div className="flex min-h-0 flex-1 flex-col p-2">
             <MailEditor
               value={html}
@@ -289,6 +385,28 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
             >
               <Send size={14} /> Gửi
             </button>
+            <FooterMenu label="Hẹn giờ" icon={<CalendarClock size={15} />}>
+              {(close) => (
+                <div className="space-y-0.5">
+                  {[
+                    { label: 'Chiều nay 17:00', at: when(0, 17) },
+                    { label: 'Sáng mai 8:00', at: when(1, 8) },
+                    { label: 'Chiều mai 14:00', at: when(1, 14) },
+                    { label: 'Thứ Hai tới 8:00', at: (() => { const d = when(0, 8); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); return d; })() },
+                  ].map((option) => (
+                    <button key={option.label} type="button" className={menuItem} onClick={() => { close(); void schedule(option.at); }}>
+                      {option.label}
+                    </button>
+                  ))}
+                  <div className="border-t border-slate-100 p-1.5">
+                    <input type="datetime-local" aria-label="Chọn giờ gửi" className="h-8 w-full rounded border border-slate-300 px-1 text-[12px]" value={customTime} onChange={(event) => setCustomTime(event.target.value)} />
+                    <button type="button" disabled={!customTime} className="mt-1 h-7 w-full cursor-pointer rounded bg-blue-600 text-[12px] text-white disabled:opacity-50" onClick={() => { close(); void schedule(new Date(customTime)); }}>
+                      Hẹn gửi lúc này
+                    </button>
+                  </div>
+                </div>
+              )}
+            </FooterMenu>
             <input
               ref={fileInput}
               type="file"
@@ -301,6 +419,38 @@ export function MailCompose({ seed, accounts, maxAttachmentMb, maxRecipients, su
             />
             <button type="button" title="Đính kèm tệp" aria-label="Đính kèm tệp" className="grid h-8 w-8 cursor-pointer place-items-center rounded hover:bg-slate-200" onClick={() => fileInput.current?.click()}>
               <Paperclip size={16} />
+            </button>
+            <FooterMenu label="Chữ ký" icon={<PenLine size={15} />}>
+              {(close) =>
+                accountSignatures.length ? (
+                  accountSignatures.map((signature) => (
+                    <button key={signature.id} type="button" className={menuItem} onClick={() => { insertSignature(signature); close(); }}>
+                      {signature.name}
+                    </button>
+                  ))
+                ) : (
+                  <p className="px-2 py-1.5 text-[12px] text-slate-500">Hộp thư này chưa có chữ ký. Thêm ở Cài đặt Mail.</p>
+                )
+              }
+            </FooterMenu>
+            <FooterMenu label="Mẫu" icon={<FileText size={15} />}>
+              {(close) => (
+                <div>
+                  {templates.map((template) => (
+                    <button key={template.id} type="button" className={menuItem} onClick={() => { useTemplate(template); close(); }}>
+                      {template.name}
+                    </button>
+                  ))}
+                  {templates.length === 0 ? <p className="px-2 py-1.5 text-[12px] text-slate-500">Chưa có mẫu thư.</p> : null}
+                  <button type="button" className={`${menuItem} border-t border-slate-100 text-blue-700`} onClick={() => { close(); void saveAsTemplate(); }}>
+                    Lưu thư này thành mẫu
+                  </button>
+                </div>
+              )}
+            </FooterMenu>
+            <button type="button" aria-pressed={meeting.on} title="Mời họp (đính lời mời lịch)" className={`flex h-8 cursor-pointer items-center gap-1 rounded px-2 text-[13px] ${meeting.on ? 'bg-blue-100 text-blue-800' : 'text-slate-700 hover:bg-slate-200'}`} onClick={() => setMeeting((current) => ({ ...current, on: !current.on }))}>
+              <Users size={15} />
+              <span className="hidden sm:inline">Họp</span>
             </button>
             <div className="w-40">
               <SearchableSelect

@@ -293,11 +293,14 @@ export class MailController {
     @Param('part') part: string,
     @Query('account') account?: string,
     @Query('folder') folder?: string,
+    @Query('inline') inline?: string,
   ) {
     const file = await this.mail.attachment(await this.reader(request), { account, folder, uid: Number(uid), part });
     const name = safeFileName(file.filename);
     response.setHeader('Content-Type', RISKY_TYPES.test(file.contentType) ? 'application/octet-stream' : file.contentType || 'application/octet-stream');
-    response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+    // Xem trước (inline) chỉ cho loại không chạy được mã: PDF, ảnh (không SVG), văn bản thuần.
+    const viewable = inline === '1' && /^(application\/pdf|image\/(png|jpe?g|gif|webp)|text\/plain)$/i.test(file.contentType);
+    response.setHeader('Content-Disposition', `${viewable ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`);
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('Content-Length', String(file.data.length));

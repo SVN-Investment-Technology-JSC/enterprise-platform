@@ -1,7 +1,7 @@
 'use client';
 
 import { MAIL_CATEGORIES, conversationKey, type MailAccountInfo, type MailListItem } from '@enterprise-platform/contracts-mail';
-import { ChevronDown, ChevronRight, CornerUpLeft, FileEdit, Flag, Paperclip } from 'lucide-react';
+import { ChevronDown, ChevronRight, CornerUpLeft, FileEdit, Flag, Paperclip, Pin } from 'lucide-react';
 import { useState } from 'react';
 import { DRAG_TYPE } from './mail-folder-pane';
 import { groupByDate, listDate, senderLabel } from './mail-model';
@@ -77,6 +77,7 @@ function Item({ row, account, showAccount, active, checked, compact, thread, onO
               {thread.count}
             </button>
           ) : null}
+          {row.pinned ? <Pin size={12} className="shrink-0 text-amber-600" aria-label="Đã ghim" /> : null}
           {row.draft ? <FileEdit size={13} className="shrink-0 text-slate-400" aria-label="Thư nháp" /> : null}
           {row.answered ? <CornerUpLeft size={13} className="shrink-0 text-slate-400" aria-label="Đã trả lời" /> : null}
           {row.hasAttachments ? <Paperclip size={13} className="shrink-0 text-slate-500" aria-label="Có đính kèm" /> : null}
@@ -93,6 +94,7 @@ function Item({ row, account, showAccount, active, checked, compact, thread, onO
             <Flag size={13} fill={row.flagged ? 'currentColor' : 'none'} />
           </button>
         </div>
+        {row.preview ? <p className="mt-0.5 line-clamp-2 text-[12px] leading-4 text-slate-500">{row.preview}</p> : null}
       </div>
     </div>
   );

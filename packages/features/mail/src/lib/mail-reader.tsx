@@ -2,10 +2,10 @@
 
 import { mailDisplayName, mailFrameDocument, type MailAccountInfo, type MailAddress, type MailMessageDetail } from '@enterprise-platform/contracts-mail';
 import { downloadFromUrl } from '@enterprise-platform/shared-ui';
-import { Download, ImageOff, Paperclip } from 'lucide-react';
-import { useMemo } from 'react';
+import { CalendarCheck, Download, Eye, ImageOff, Paperclip, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { mailApi } from './mail-api';
-import { fullDate, sizeLabel } from './mail-model';
+import { fullDate, highlightHtml, isPreviewable, sizeLabel } from './mail-model';
 
 function People({ label, list }: { label: string; list: readonly MailAddress[] }) {
   if (!list.length) return null;
@@ -18,12 +18,36 @@ function People({ label, list }: { label: string; list: readonly MailAddress[] }
 }
 
 /** Khung đọc thư: tiêu đề, người gửi/nhận, tệp đính kèm, nội dung HTML đã làm sạch trong iframe sandbox (không script) kèm CSP. */
-export function MailReader({ message, account, loading, error, showImages, onShowImages }: { message: MailMessageDetail | undefined; account: MailAccountInfo | undefined; loading: boolean; error: string; showImages: boolean; onShowImages: () => void }) {
-  const documentHtml = useMemo(() => {
-    if (!message) return '';
+export interface ReaderProps {
+  readonly message: MailMessageDetail | undefined;
+  readonly account: MailAccountInfo | undefined;
+  readonly loading: boolean;
+  readonly error: string;
+  readonly showImages: boolean;
+  readonly onShowImages: () => void;
+  readonly onPreview: (file: MailMessageDetail['attachments'][number]) => void;
+  readonly onInviteReply: (partstat: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE') => Promise<void>;
+  readonly onAddToCalendar: () => Promise<void>;
+}
+
+export function MailReader({ message, account, loading, error, showImages, onShowImages, onPreview, onInviteReply, onAddToCalendar }: ReaderProps) {
+  const [find, setFind] = useState('');
+  const [showFind, setShowFind] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const highlighted = useMemo(() => {
+    if (!message) return { html: '', count: 0 };
     const body = message.html || `<pre>${message.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`;
-    return mailFrameDocument(body, showImages);
-  }, [message, showImages]);
+    return showFind ? highlightHtml(body, find) : { html: body, count: 0 };
+  }, [message, find, showFind]);
+  const documentHtml = useMemo(() => (message ? mailFrameDocument(highlighted.html, showImages) : ''), [message, highlighted.html, showImages]);
+  const respond = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (error) return <p role="alert" className="m-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</p>;
   if (!message) return <div className="grid h-full place-items-center p-6 text-[13px] text-slate-500">{loading ? 'Đang tải thư...' : 'Chọn một thư để đọc'}</div>;
@@ -44,23 +68,70 @@ export function MailReader({ message, account, loading, error, showImages, onSho
             <People label="Đến" list={message.to} />
             <People label="Cc" list={message.cc} />
           </div>
-          <time className="shrink-0 text-[12px] text-slate-500">{fullDate(message.date)}</time>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <time className="text-[12px] text-slate-500">{fullDate(message.date)}</time>
+            <button type="button" aria-label="Tìm trong thư" aria-pressed={showFind} title="Tìm trong thư" className="cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-100" onClick={() => setShowFind((value) => !value)}>
+              <Search size={14} />
+            </button>
+          </div>
         </div>
+        {showFind ? (
+          <div className="flex items-center gap-2 text-[12px]">
+            <input autoFocus aria-label="Từ cần tìm trong thư" value={find} onChange={(event) => setFind(event.target.value)} placeholder="Tìm trong thư..." className="h-7 w-56 rounded border border-slate-300 px-2 outline-none focus:border-blue-500" />
+            <span className="text-slate-500">{find.trim().length >= 2 ? `${highlighted.count} chỗ khớp` : ''}</span>
+          </div>
+        ) : null}
+        {message.invite ? (
+          <div className="rounded border border-blue-200 bg-blue-50 p-2.5 text-[13px]" aria-label="Lời mời họp">
+            <p className="flex items-center gap-1.5 font-semibold text-blue-900">
+              <CalendarCheck size={15} /> {message.invite.method === 'CANCEL' ? 'Huỷ cuộc họp' : 'Lời mời họp'}: {message.invite.summary}
+            </p>
+            <p className="text-slate-700">
+              {message.invite.start ? fullDate(message.invite.start) : ''}
+              {message.invite.end ? ` → ${fullDate(message.invite.end)}` : ''}
+              {message.invite.location ? ` · ${message.invite.location}` : ''}
+            </p>
+            {message.invite.method === 'REQUEST' ? (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <button type="button" disabled={busy} className="h-7 cursor-pointer rounded bg-blue-600 px-2.5 text-[12px] text-white disabled:opacity-50" onClick={() => void respond(() => onInviteReply('ACCEPTED'))}>
+                  Chấp nhận
+                </button>
+                <button type="button" disabled={busy} className="h-7 cursor-pointer rounded border border-slate-300 bg-white px-2.5 text-[12px] disabled:opacity-50" onClick={() => void respond(() => onInviteReply('TENTATIVE'))}>
+                  Tạm chấp nhận
+                </button>
+                <button type="button" disabled={busy} className="h-7 cursor-pointer rounded border border-slate-300 bg-white px-2.5 text-[12px] text-red-700 disabled:opacity-50" onClick={() => void respond(() => onInviteReply('DECLINED'))}>
+                  Từ chối
+                </button>
+              </div>
+            ) : null}
+            <button type="button" disabled={busy || !message.invite.start} className="mt-1.5 h-7 cursor-pointer rounded border border-blue-300 bg-white px-2.5 text-[12px] text-blue-800 disabled:opacity-50" onClick={() => void respond(onAddToCalendar)}>
+              Thêm vào Lịch biểu
+            </button>
+          </div>
+        ) : null}
         {files.length ? (
           <ul className="flex flex-wrap gap-1.5 pt-1" aria-label="Tệp đính kèm">
             {files.map((file) => (
               <li key={file.part}>
-                <button
-                  type="button"
-                  title="Tải xuống"
-                  onClick={() => downloadFromUrl(mailApi.attachmentUrl(accountId, message.folder, message.uid, file.part), file.filename)}
-                  className="inline-flex max-w-60 cursor-pointer items-center gap-1.5 rounded border border-slate-300 bg-slate-50 px-2 py-1 text-[12px] text-slate-800 hover:bg-slate-100"
-                >
-                  <Paperclip size={12} className="shrink-0 text-slate-500" />
-                  <span className="truncate">{file.filename}</span>
-                  <span className="shrink-0 text-slate-500">{sizeLabel(file.size)}</span>
-                  <Download size={12} className="shrink-0 text-slate-500" />
-                </button>
+                <span className="inline-flex max-w-72 items-center overflow-hidden rounded border border-slate-300 bg-slate-50 text-[12px] text-slate-800">
+                  {isPreviewable(file.contentType, file.filename) ? (
+                    <button type="button" title="Xem trước" className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 px-2 py-1 hover:bg-slate-100" onClick={() => onPreview(file)}>
+                      <Paperclip size={12} className="shrink-0 text-slate-500" />
+                      <span className="truncate">{file.filename}</span>
+                      <span className="shrink-0 text-slate-500">{sizeLabel(file.size)}</span>
+                      <Eye size={12} className="shrink-0 text-slate-500" />
+                    </button>
+                  ) : (
+                    <span className="inline-flex min-w-0 items-center gap-1.5 px-2 py-1">
+                      <Paperclip size={12} className="shrink-0 text-slate-500" />
+                      <span className="truncate">{file.filename}</span>
+                      <span className="shrink-0 text-slate-500">{sizeLabel(file.size)}</span>
+                    </span>
+                  )}
+                  <button type="button" title="Tải xuống" aria-label={`Tải ${file.filename}`} className="cursor-pointer border-l border-slate-300 px-1.5 py-1 hover:bg-slate-100" onClick={() => downloadFromUrl(mailApi.attachmentUrl(accountId, message.folder, message.uid, file.part), file.filename)}>
+                    <Download size={12} />
+                  </button>
+                </span>
               </li>
             ))}
           </ul>

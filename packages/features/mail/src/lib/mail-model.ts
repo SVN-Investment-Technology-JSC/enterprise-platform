@@ -151,3 +151,52 @@ export function fileSizeProblem(files: readonly File[], maxMb: number): string |
   const total = files.reduce((sum, file) => sum + file.size, 0);
   return total > maxMb * 1024 * 1024 ? `Tệp đính kèm vượt giới hạn ${maxMb} MB mỗi thư.` : undefined;
 }
+
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Tô sáng mọi chỗ khớp `term` (không phân biệt hoa thường) trong phần văn bản của HTML đã làm sạch; trả HTML mới và số chỗ khớp. */
+export function highlightHtml(html: string, term: string): { html: string; count: number } {
+  const needle = term.trim();
+  if (needle.length < 2 || typeof DOMParser === 'undefined') return { html, count: 0 };
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const pattern = new RegExp(escapeRegex(needle), 'gi');
+  let count = 0;
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const targets: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (pattern.test(node.nodeValue ?? '')) targets.push(node as Text);
+    pattern.lastIndex = 0;
+  }
+  for (const node of targets) {
+    const text = node.nodeValue ?? '';
+    const fragment = doc.createDocumentFragment();
+    let last = 0;
+    for (const match of text.matchAll(pattern)) {
+      const index = match.index ?? 0;
+      fragment.append(text.slice(last, index));
+      const mark = doc.createElement('mark');
+      mark.setAttribute('style', 'background-color:#fde047');
+      mark.textContent = match[0];
+      fragment.append(mark);
+      last = index + match[0].length;
+      count += 1;
+    }
+    fragment.append(text.slice(last));
+    node.replaceWith(fragment);
+  }
+  return { html: doc.body.innerHTML, count };
+}
+
+/** Loại tệp xem trước được bằng trình xem sẵn có của ERP (PDF, ảnh, Word .docx, Excel .xlsx, CSV, văn bản). */
+export function isPreviewable(contentType: string, filename: string): boolean {
+  const type = contentType.toLowerCase();
+  return (
+    type === 'application/pdf' ||
+    /^image\/(png|jpe?g|gif|webp)$/.test(type) ||
+    type === 'text/plain' ||
+    type === 'text/csv' ||
+    type.includes('wordprocessingml') ||
+    type.includes('spreadsheetml') ||
+    /\.(pdf|png|jpe?g|gif|webp|txt|csv|docx|xlsx)$/i.test(filename)
+  );
+}
