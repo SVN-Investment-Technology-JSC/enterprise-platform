@@ -10,6 +10,7 @@
 import {
   QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX,
   isQuoteSignatureEmpty,
+  quoteSignatureContacts,
   quoteLayoutExtraVariable,
   QUOTE_STATUS_LABELS,
   amountInWordsVi,
@@ -56,7 +57,7 @@ export interface QuoteLayoutData {
    * thêm khối "Thông tin bổ sung" (`withQuoteExtraFieldsBlock`), mẫu cũ không phải sửa.
    */
   readonly extraFieldCount?: number;
-  /** Chữ ký có chức danh, email hoặc dòng liên hệ: bản in tự thêm khối "Người liên hệ" nếu mẫu chưa dùng `owner.contact`, `owner.title`, `owner.email`. */
+  /** Có thông tin liên hệ (chữ ký): bản in tự thêm mục "Người liên hệ" nếu mẫu chưa dùng `owner.contact`. */
   readonly contactBlock?: boolean;
 }
 
@@ -174,7 +175,6 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     'owner.name': nfc(owner?.displayName),
     'owner.email': nfc(owner?.email),
     'owner.phone': nfc(owner?.phone),
-    'owner.title': '',
     'owner.contact': '',
     'totals.subtotal': formatQuoteMoney(totals.netAmount + orderDiscountAmount),
     'totals.discount': formatQuoteMoney(totals.discountAmount),
@@ -193,27 +193,16 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     values[customFieldVariable(id)] = customFieldText(definition, value);
   }
 
-  // Chữ ký đã chụp vào báo giá thay cho thông tin người phụ trách (mẫu cũ dùng owner.name, owner.phone, owner.email thì tự nối vào).
-  const signature = isQuoteSignatureEmpty(form.signature) ? null : (form.signature ?? null);
+  // Thông tin liên hệ (chữ ký một ô văn bản) đã chụp vào báo giá: `owner.contact` là cả đoạn; mẫu cũ dùng owner.name,
+  // owner.phone, owner.email thì nối vào bằng cách trích (phỏng đoán) từ đoạn đó, không trích được thì giữ người phụ trách.
+  const signature = isQuoteSignatureEmpty(form.signature) ? null : nfc((form.signature ?? '').trim());
   if (signature) {
-    const name = nfc(signature.name.trim()) || values['owner.name'];
-    const phone = nfc(signature.phone.trim()) || values['owner.phone'];
-    const email = nfc(signature.email.trim()) || values['owner.email'];
-    values['owner.name'] = name;
-    values['owner.phone'] = phone;
-    values['owner.email'] = email;
-    values['owner.title'] = nfc(signature.title.trim());
-    values['owner.contact'] = [
-      name,
-      nfc(signature.title.trim()),
-      phone ? `Điện thoại: ${phone}` : '',
-      email ? `Email: ${email}` : '',
-      ...signature.lines.map((line) => nfc(line.trim())),
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const contacts = quoteSignatureContacts(signature);
+    values['owner.name'] = nfc(contacts.name) || values['owner.name'];
+    values['owner.phone'] = nfc(contacts.phone) || values['owner.phone'];
+    values['owner.email'] = nfc(contacts.email) || values['owner.email'];
+    values['owner.contact'] = signature;
   }
-
   // Trường thêm nhanh: chỉ in dòng có giá trị, theo thứ tự đã lưu. Nhãn, giá trị là biến nên chữ người dùng gõ
   // (kể cả có `{{...}}`) không bị đọc lại như biến.
   const extras = (form.extraFields ?? []).filter(
@@ -261,7 +250,7 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     amountInWords: amountInWordsVi(totals.totalAmount),
     companyLogo: version.sellerLogo || null,
     extraFieldCount: extras.length,
-    contactBlock: Boolean(signature && (signature.title.trim() || signature.email.trim() || signature.lines.some((line) => line.trim()))),
+    contactBlock: Boolean(signature),
   };
 }
 
@@ -377,8 +366,7 @@ export function sampleQuoteLayoutData(customFields: readonly CustomFieldDefiniti
     'owner.name': 'Nguyễn Văn An',
     'owner.email': 'an.nguyen@congty.vn',
     'owner.phone': '0912 345 678',
-    'owner.title': 'Trưởng phòng Kinh doanh',
-    'owner.contact': 'Nguyễn Văn An\nTrưởng phòng Kinh doanh\nĐiện thoại: 0912 345 678\nEmail: an.nguyen@congty.vn',
+    'owner.contact': 'Nguyễn Văn An\nTrưởng phòng Kinh doanh\nĐT: 0912 345 678\nEmail: an.nguyen@congty.vn',
     'totals.subtotal': formatQuoteMoney(net),
     'totals.discount': formatQuoteMoney(gross - net),
     'totals.fees': formatQuoteMoney(fees),

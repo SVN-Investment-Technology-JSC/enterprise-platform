@@ -11,7 +11,7 @@ import type {
   QuoteType,
   SaveCustomFieldRequest,
   SaveQuoteCodeSettingsRequest,
-  SaveQuoteSignature,
+  SaveMyQuoteSignatureRequest,
   SaveQuoteTemplateLayoutRequest,
   SaveQuoteTemplateRequest,
   SaveQuoteTypeRequest,
@@ -122,9 +122,10 @@ export class QuoteFormService {
   }
 
   /** Lưu chữ ký của chính mình (thay toàn bộ); chữ ký rỗng hẳn là xoá. Không ảnh hưởng báo giá đã lập (mỗi báo giá giữ bản chụp). */
-  async saveMySignature(actor: CrmActor, request: SaveQuoteSignature | null): Promise<MyQuoteSignature> {
+  async saveMySignature(actor: CrmActor, request: Partial<SaveMyQuoteSignatureRequest> | null | undefined): Promise<MyQuoteSignature> {
     requireQuoteWriter(actor);
-    const signature = normalizeSignature(request);
+    // Thân chuẩn là `{ signature }`; client cũ gửi thẳng đối tượng chữ ký nhiều ô thì vẫn nhận (đổi thành văn bản).
+    const signature = normalizeSignature(request && typeof request === 'object' && 'signature' in request ? request.signature : request);
     await this.store.saveUserSignature(actor.tenantId, actor.userId, signature);
     return this.mySignature(actor);
   }

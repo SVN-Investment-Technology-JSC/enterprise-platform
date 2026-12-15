@@ -26,7 +26,7 @@ import { openPickerAfterLoad } from './quote-editor';
 import { buildCustomFields, buildExtraFields, generalInfoError, quoteFormErrorMessage, type CustomFieldTexts, type ExtraRow } from './quote-form-edit.model';
 import { ExtraFieldsEditor } from './quote-extra-fields';
 import { QuoteSignatureSection } from './quote-signature-section';
-import { buildSignature, previewSignature, signatureStateOf, type SignatureState } from './quote-signature.model';
+import { buildSignature, previewSignature } from './quote-signature.model';
 import { CustomFieldsEditor, GeneralFields, TemplatePicker, useQuoteFormLookups, type GeneralState } from './quote-form-parts';
 import { labelOptions, useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
@@ -242,7 +242,7 @@ interface NewQuoteInput {
   readonly custom: CustomFieldTexts;
   readonly extra: readonly ExtraRow[];
   /** Chữ ký người lập đang nhập; rỗng (chưa tải xong chữ ký đã lưu) thì không gửi, server tự điền theo người phụ trách. */
-  readonly signature?: SignatureState;
+  readonly signature?: string;
   /**
    * Tổ chức báo giá (màn lập mới, plan 16.4). Rỗng (hộp thoại lập nhỏ, hoặc màn lập mới chưa tải xong danh sách tổ chức):
    * không gửi, server dùng tổ chức mặc định.
@@ -272,7 +272,7 @@ function checkNewQuote(input: NewQuoteInput, fields: readonly CustomFieldDefinit
   if (!builtCustom.ok) return { ok: false, error: builtCustom.error };
   const builtExtra = buildExtraFields(input.extra, fields);
   if (!builtExtra.ok) return { ok: false, error: builtExtra.error };
-  const builtSignature = input.signature ? buildSignature(input.signature) : undefined;
+  const builtSignature = input.signature !== undefined ? buildSignature(input.signature) : undefined;
   if (builtSignature && !builtSignature.ok) return { ok: false, error: builtSignature.error };
   const problems = input.seller ? sellerErrors(input.seller) : {};
   const firstProblem = Object.values(problems)[0];
@@ -528,7 +528,7 @@ function NewQuoteForm({
   const [custom, setCustom] = useState<CustomFieldTexts>(handoff?.custom ?? {});
   const [extra, setExtra] = useState<readonly ExtraRow[]>(handoff?.extra ?? []);
   /** Chữ ký người lập: tự điền từ chữ ký đã lưu của người đang đăng nhập khi tải xong. */
-  const [signature, setSignature] = useState<SignatureState | undefined>(handoff?.signature);
+  const [signature, setSignature] = useState<string | undefined>(handoff?.signature);
   /** Rỗng cho tới khi chọn sẵn tổ chức mặc định (hoặc người lập chọn); khi đó lập báo giá không gửi tổ chức. */
   const [seller, setSeller] = useState<SellerState | undefined>(handoff?.seller);
   const [priceListId, setPriceListId] = useState(handoff?.priceListId ?? '');
@@ -566,7 +566,7 @@ function NewQuoteForm({
     if (handoff?.signature) return undefined;
     let active = true;
     getMyQuoteSignature()
-      .then((mine) => active && setSignature((current) => current ?? signatureStateOf(mine.signature)))
+      .then((mine) => active && setSignature((current) => current ?? mine.signature ?? ''))
       .catch(() => undefined);
     return () => {
       active = false;
@@ -714,7 +714,7 @@ function NewQuoteForm({
         organizations={organizations}
         errors={sellerFieldErrors}
       />
-      <QuoteSignatureSection value={signature ?? signatureStateOf(null)} onChange={change(setSignature)} editable loading={signature === undefined} />
+      <QuoteSignatureSection value={signature ?? ''} onChange={change(setSignature)} editable loading={signature === undefined} />
       <Card title="Thông tin chung" aria-label="Thông tin báo giá">
         {error ? (
           <Callout tone="danger" role="alert">

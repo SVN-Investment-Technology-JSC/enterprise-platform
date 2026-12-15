@@ -16,7 +16,7 @@ import {
   type UpdateQuoteVersionRequest,
 } from '@enterprise-platform/contracts-crm';
 
-import { buildSignature, sameSignature, signatureStateOf, type SignatureState } from './quote-signature.model';
+import { buildSignature, sameSignature } from './quote-signature.model';
 
 /** Logic thuần của form báo giá theo mẫu (P2I-10, P2I-08, P2I-06): kiểm nhập, dựng yêu cầu gửi server. */
 
@@ -206,12 +206,12 @@ export const extraRowsOf = (fields: readonly QuoteExtraField[] | undefined): Ext
 /** Dòng trống hẳn (chưa gõ gì) thì bỏ qua khi lưu, như hàng trống cuối bảng Excel. */
 const isBlankExtra = (row: ExtraRow): boolean => !row.label.trim() && !row.value.trim();
 
-const foldExtra = (label: string): string => label.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('vi');
+export const foldExtraLabel = (label: string): string => label.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('vi');
 
 /** Tên trường cấu hình sẵn đang bật mà `label` trùng (không phân biệt hoa thường), nếu có. */
 export function definitionNamed(definitions: readonly CustomFieldDefinition[], label: string): CustomFieldDefinition | undefined {
-  const folded = foldExtra(label);
-  return folded ? activeFields(definitions).find((field) => foldExtra(field.name) === folded) : undefined;
+  const folded = foldExtraLabel(label);
+  return folded ? activeFields(definitions).find((field) => foldExtraLabel(field.name) === folded) : undefined;
 }
 
 /** Dựng `extraFields` gửi server theo thứ tự dòng; lỗi nhập trả câu tiếng Việt. */
@@ -227,7 +227,7 @@ export function buildExtraFields(
     const label = row.label.trim().replace(/\s+/g, ' ');
     if (!label) return { ok: false, error: 'Vui lòng nhập tên cho trường thêm nhanh.' };
     if (label.length > QUOTE_EXTRA_FIELD_LABEL_MAX) return { ok: false, error: `Tên trường thêm nhanh tối đa ${QUOTE_EXTRA_FIELD_LABEL_MAX} ký tự.` };
-    const folded = foldExtra(label);
+    const folded = foldExtraLabel(label);
     if (seen.has(folded)) return { ok: false, error: `Tên trường "${label}" bị trùng.` };
     seen.add(folded);
     if (!row.id && definitionNamed(definitions, label)) return { ok: false, error: `"${label}" là trường cấu hình sẵn ở trên, vui lòng nhập vào trường đó.` };
@@ -276,7 +276,7 @@ export interface QuoteDetailsState {
   /** Trường thêm nhanh (thứ tự dòng là thứ tự in). */
   readonly extra: readonly ExtraRow[];
   /** Chữ ký người lập (nhập ở mục "Chữ ký báo giá", lưu chung bằng nút Lưu). */
-  readonly signature: SignatureState;
+  readonly signature: string;
 }
 
 export function quoteDetailsOf(version: QuoteVersion): QuoteDetailsState {
@@ -292,7 +292,7 @@ export function quoteDetailsOf(version: QuoteVersion): QuoteDetailsState {
     note: version.note ?? '',
     custom: customFieldTexts(form.customFields),
     extra: extraRowsOf(form.extraFields),
-    signature: signatureStateOf(form.signature),
+    signature: form.signature ?? '',
   };
 }
 
