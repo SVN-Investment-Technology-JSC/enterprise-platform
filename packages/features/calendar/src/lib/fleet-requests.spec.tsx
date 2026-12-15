@@ -275,80 +275,77 @@ describe('Hộp Đăng ký xe', () => {
 });
 
 describe('Cài đặt, tab Duyệt xe', () => {
-  const settings = { available: true, enabled: true, notifyUsers: [{ userId: 'u-binh', name: 'Trần Thị Bình' }] };
-  const holders = {
-    canGrant: true,
-    approve: [
-      { userId: 'u-an', name: 'Nguyễn Văn An', direct: true, roles: [], viaSettings: false },
-      { userId: 'u-hc', name: 'Chị Hà', direct: false, roles: ['Trưởng phòng Hành chính'], viaSettings: false },
-    ],
-    adjust: [{ userId: 'u-hc', name: 'Chị Hà', direct: true, roles: ['Trưởng phòng Hành chính'], viaSettings: false }, { userId: 'u-cfg', name: 'Anh Cấu Hình', direct: false, roles: [], viaSettings: true }],
+  const settings = {
+    available: true,
+    enabled: true,
+    approvers: [{ userId: 'u-an', name: 'Nguyễn Văn An' }],
+    adjustersAvailable: true,
+    adjusters: [{ userId: 'u-cuong', name: 'Lê Cường' }],
+    notifyUsers: [{ userId: 'u-binh', name: 'Trần Thị Bình' }],
   };
   const mountFlow = (over: Record<string, unknown> = {}) => {
-    const api = fakeApi({ fleetRequestSettings: jest.fn(async () => settings), fleetPermissionHolders: jest.fn(async () => holders), peopleTree: jest.fn(async () => PEOPLE_TREE), ...over });
+    const api = fakeApi({ fleetRequestSettings: jest.fn(async () => settings), peopleTree: jest.fn(async () => PEOPLE_TREE), updateFleetRequestSettings: jest.fn(async () => settings), ...over });
     render(<SettingsFleetFlow api={api as unknown as CalendarApi} />);
     return api;
   };
 
-  it('lưu bật tắt và người nhận mọi đăng ký mới; không còn danh sách "cần báo lãnh đạo" và "người phụ trách" kiểu chỉ nhận thông báo', async () => {
-    const api = mountFlow({ updateFleetRequestSettings: jest.fn(async () => ({ ...settings, enabled: false })) });
+  it('đúng bốn phần: bật đăng ký xe, người duyệt, người điều chỉnh, người nhận thông báo; không còn "cần báo lãnh đạo", "người phụ trách", hay chip theo vai trò', async () => {
+    mountFlow();
     expect(await screen.findByText('Người duyệt đăng ký xe')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: /Bật đăng ký xe/ })).toBeTruthy();
+    expect(screen.getByText('Người điều chỉnh lịch điều xe (đã duyệt)')).toBeTruthy();
+    expect(screen.getByText('Người nhận thông báo mỗi đăng ký mới (chỉ để biết)')).toBeTruthy();
     expect(screen.queryByText(/Cần báo lãnh đạo/)).toBeNull();
     expect(screen.queryByText(/Người phụ trách duyệt xe/)).toBeNull();
+    expect(screen.queryByText(/theo vai trò/)).toBeNull();
+    // Chip chỉ là người được chọn trong cấu hình, xoá được.
+    expect(screen.getByText('Nguyễn Văn An')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bỏ Nguyễn Văn An' })).toBeTruthy();
+    expect(screen.getByText('Lê Cường')).toBeTruthy();
+  });
+
+  it('thêm, bớt người rồi Lưu: gửi đủ ba danh sách và bật tắt', async () => {
+    const api = mountFlow({ updateFleetRequestSettings: jest.fn(async () => ({ ...settings, enabled: false })) });
+    await screen.findByText('Người duyệt đăng ký xe');
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ Nguyễn Văn An' }));
+    fireEvent.click(screen.getByPlaceholderText('Thêm người điều chỉnh'));
+    fireEvent.click(await screen.findByRole('option', { name: /Hồ Thọ/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Bật đăng ký xe/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
-    await waitFor(() => expect(api.updateFleetRequestSettings).toHaveBeenCalledWith({ enabled: false, notifyUserIds: ['u-binh'] }));
+    await waitFor(() => expect(api.updateFleetRequestSettings).toHaveBeenCalledWith({ enabled: false, approverUserIds: [], adjusterUserIds: ['u-cuong', ME], notifyUserIds: ['u-binh'] }));
     expect(await screen.findByText('Đã lưu cấu hình duyệt xe.')).toBeTruthy();
   });
 
-  it('hai danh sách tách riêng: người duyệt và người điều chỉnh, kèm nguồn quyền (gán trực tiếp, theo vai trò, theo quyền cấu hình)', async () => {
+  it('chưa chọn ai: một dòng cảnh báo màu cam nêu dự phòng theo quyền cũ, cho từng danh sách', async () => {
+    mountFlow({ fleetRequestSettings: jest.fn(async () => ({ ...settings, approvers: [], adjusters: [] })) });
+    expect(await screen.findByText('Chưa chọn người duyệt: hiện những người có quyền cũ vẫn duyệt được.')).toBeTruthy();
+    expect(screen.getByText('Chưa chọn người điều chỉnh: hiện những người có quyền Điều xe (cũ) vẫn điều chỉnh được.')).toBeTruthy();
+  });
+
+  it('đã chọn thì không còn cảnh báo dự phòng', async () => {
     mountFlow();
-    const approve = (await screen.findByText('Người duyệt đăng ký xe')).closest('section') as HTMLElement;
-    const adjust = screen.getByText('Người điều chỉnh lịch điều xe (đã duyệt)').closest('section') as HTMLElement;
-    expect(within(approve).getByText('Nguyễn Văn An')).toBeTruthy();
-    expect(within(approve).getByText('gán trực tiếp')).toBeTruthy();
-    expect(within(approve).getByText('theo vai trò Trưởng phòng Hành chính')).toBeTruthy();
-    // Người theo vai trò chỉ đọc: không có nút gỡ; người gán trực tiếp có nút gỡ.
-    expect(within(approve).getByRole('button', { name: 'Gỡ quyền của Nguyễn Văn An' })).toBeTruthy();
-    expect(within(approve).queryByRole('button', { name: 'Gỡ quyền của Chị Hà' })).toBeNull();
-    expect(within(adjust).getByText('gán trực tiếp · theo vai trò Trưởng phòng Hành chính')).toBeTruthy();
-    expect(within(adjust).getByText('theo quyền Cấu hình Lịch biểu')).toBeTruthy();
-    expect(within(adjust).queryByRole('button', { name: 'Gỡ quyền của Anh Cấu Hình' })).toBeNull();
-  });
-
-  it('người không phải quản trị: chỉ xem, có gợi ý cần quản trị phân quyền, không có ô thêm hay nút gỡ', async () => {
-    mountFlow({ fleetPermissionHolders: jest.fn(async () => ({ ...holders, canGrant: false })) });
     await screen.findByText('Người duyệt đăng ký xe');
-    expect(screen.getAllByText('Cần quản trị phân quyền để thay đổi.')).toHaveLength(2);
-    expect(screen.queryByRole('button', { name: /Gỡ quyền của/ })).toBeNull();
-    expect(screen.queryByPlaceholderText('Thêm người')).toBeNull();
+    expect(screen.queryByText(/hiện những người có quyền/)).toBeNull();
   });
 
-  it('chỉ quản trị thêm được: chọn người rồi hỏi xác nhận "Cấp quyền ... cho ...?" mới gọi API đúng danh sách; lỗi máy chủ hiện lại', async () => {
-    const api = mountFlow({ setFleetPermission: jest.fn(async () => ({ ...holders, adjust: [...holders.adjust, { userId: ME, name: 'Hồ Thọ', direct: true, roles: [], viaSettings: false }] })) });
-    const adjust = (await screen.findByText('Người điều chỉnh lịch điều xe (đã duyệt)')).closest('section') as HTMLElement;
-    fireEvent.click(within(adjust).getByPlaceholderText('Thêm người'));
-    fireEvent.click(await screen.findByRole('option', { name: /Hồ Thọ/ }));
-    expect(within(adjust).getByRole('group', { name: 'Xác nhận cấp quyền' }).textContent).toContain('Cấp quyền Điều chỉnh lịch điều xe cho Hồ Thọ?');
-    expect(api.setFleetPermission).not.toHaveBeenCalled();
-    fireEvent.click(within(adjust).getByRole('button', { name: 'Cấp quyền' }));
-    await waitFor(() => expect(api.setFleetPermission).toHaveBeenCalledWith({ list: 'adjust', userId: ME, grant: true }));
-    expect(await within(adjust).findByText('Hồ Thọ')).toBeTruthy();
+  it('chưa có cột người điều chỉnh (0055): báo, khoá ô điều chỉnh, lưu không gửi danh sách điều chỉnh', async () => {
+    const api = mountFlow({ fleetRequestSettings: jest.fn(async () => ({ ...settings, adjustersAvailable: false, adjusters: [] })) });
+    expect(await screen.findByText(/chưa cập nhật cho danh sách người điều chỉnh/)).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Thêm người điều chỉnh')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+    await waitFor(() => expect(api.updateFleetRequestSettings).toHaveBeenCalledWith({ enabled: true, approverUserIds: ['u-an'], notifyUserIds: ['u-binh'] }));
   });
 
-  it('gỡ quyền gán trực tiếp: hỏi xác nhận rồi gọi API; lỗi hiện đúng nội dung', async () => {
-    const api = mountFlow({ setFleetPermission: jest.fn(async () => { throw new Error('Cần quản trị phân quyền để thay đổi.'); }) });
-    const approve = (await screen.findByText('Người duyệt đăng ký xe')).closest('section') as HTMLElement;
-    fireEvent.click(within(approve).getByRole('button', { name: 'Gỡ quyền của Nguyễn Văn An' }));
-    expect(await screen.findByText(/Gỡ quyền Duyệt đăng ký xe của Nguyễn Văn An\?/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Gỡ quyền' }));
-    await waitFor(() => expect(api.setFleetPermission).toHaveBeenCalledWith({ list: 'approve', userId: 'u-an', grant: false }));
-    expect(await within(approve).findByText('Cần quản trị phân quyền để thay đổi.')).toBeTruthy();
+  it('lỗi máy chủ hiện lại nội dung', async () => {
+    mountFlow({ updateFleetRequestSettings: jest.fn(async () => { throw new Error('Bạn không có quyền cấu hình luồng duyệt xe.'); }) });
+    await screen.findByText('Người duyệt đăng ký xe');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+    expect(await screen.findByText('Bạn không có quyền cấu hình luồng duyệt xe.')).toBeTruthy();
   });
 
   it('chưa có bảng trong cơ sở dữ liệu: báo, khoá nút lưu', async () => {
-    mountFlow({ fleetRequestSettings: jest.fn(async () => ({ available: false, enabled: false, notifyUsers: [] })) });
-    expect(await screen.findByText(/Cơ sở dữ liệu chưa cập nhật/)).toBeTruthy();
+    mountFlow({ fleetRequestSettings: jest.fn(async () => ({ available: false, enabled: false, approvers: [], adjustersAvailable: false, adjusters: [], notifyUsers: [] })) });
+    expect(await screen.findByText(/Cơ sở dữ liệu chưa cập nhật cho tính năng đăng ký xe/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

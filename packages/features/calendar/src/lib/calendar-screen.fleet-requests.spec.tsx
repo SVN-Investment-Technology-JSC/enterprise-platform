@@ -52,6 +52,19 @@ describe('Tab Điều xe: nút theo quyền', () => {
     expect(fake.fleetRequests).toHaveBeenCalledWith('queue');
   });
 
+  it('nút Điều xe (điều chỉnh, điều xe trực tiếp) theo cờ canDispatch của máy chủ; quyền cấu hình Lịch biểu một mình không đủ', async () => {
+    await setup({ canManage: true, canDispatch: false });
+    await screen.findByRole('grid', { name: 'Lịch tháng' });
+    // Chỉ còn nút ở thanh bên (tab), không có nút "Điều xe" trên thanh công cụ.
+    expect(screen.getAllByRole('button', { name: 'Điều xe' })).toHaveLength(1);
+  });
+
+  it('người trong danh sách điều chỉnh (canDispatch) thấy nút Điều xe trên thanh công cụ', async () => {
+    await setup({ canDispatch: true });
+    await screen.findByRole('grid', { name: 'Lịch tháng' });
+    expect(screen.getAllByRole('button', { name: /Điều xe/ }).length).toBeGreaterThanOrEqual(2);
+  });
+
   it('liên kết thông báo ?fleetRequest=<id>: sang tab Điều xe và mở hộp đăng ký', async () => {
     window.localStorage.clear();
     const fake = await setup(

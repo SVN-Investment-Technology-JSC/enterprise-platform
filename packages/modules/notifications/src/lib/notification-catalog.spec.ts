@@ -1492,7 +1492,7 @@ describe('lịch biểu (core.calendar-event.*)', () => {
   });
 
   it('đăng ký xe: báo người duyệt (theo quyền và người chỉ định), người đăng ký, người được báo; nêu giờ, nơi đến, ưu tiên, xe, lý do và mở đúng đăng ký', async () => {
-    const holders: Record<string, string[]> = { 'core.calendar.fleet.approve': ['user-p', 'user-a'], 'core.calendar.settings': ['user-p', 'user-q'] };
+    const holders: Record<string, string[]> = { 'core.calendar.fleet.dispatch': ['user-p', 'user-a'], 'core.calendar.settings': ['user-p', 'user-q'] };
     const link = `/calendar?fleetRequest=${eventId}`;
     const notify = (overrides: Record<string, unknown>) =>
       registry.resolve(
@@ -1502,7 +1502,7 @@ describe('lịch biểu (core.calendar-event.*)', () => {
             kind: 'submitted',
             audience: 'approver',
             recipientUserIds: [],
-            recipientPermissions: ['core.calendar.fleet.approve', 'core.calendar.settings'],
+            recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'],
             requesterUserId: 'user-a',
             requesterName: 'Nguyễn Văn An',
             startAt: '2026-12-01T01:00:00.000Z',

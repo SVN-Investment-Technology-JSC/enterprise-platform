@@ -146,6 +146,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'core.calendar.event.manage',
   'core.calendar.settings',
   'core.calendar.fleet.manage',
+  // Khoá cũ: người điều chỉnh lịch điều xe nay chọn ở Lịch biểu (Cài đặt, Duyệt xe); ẩn khỏi mức cơ bản để không ai tích nhầm.
+  'core.calendar.fleet.dispatch',
   // Văn thư
   'correspondence.letter.mention-confidential',
   'correspondence.letter.revoke',
@@ -497,24 +499,6 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     label: 'Điều xe: nhân viên đăng ký xe',
     moduleName: 'Hệ thống',
     actionKeys: ['core.calendar.read', 'core.calendar.fleet.request'],
-  },
-  {
-    id: 'core-calendar-fleet-adjust',
-    label: 'Điều xe: điều chỉnh lịch điều xe đã duyệt',
-    moduleName: 'Hệ thống',
-    actionKeys: ['core.calendar.read', 'core.calendar.fleet.dispatch'],
-  },
-  {
-    id: 'core-calendar-fleet-approve',
-    label: 'Điều xe: duyệt đăng ký xe (trưởng phòng Hành chính)',
-    moduleName: 'Hệ thống',
-    actionKeys: ['core.calendar.read', 'core.calendar.fleet.request', 'core.calendar.fleet.approve'],
-  },
-  {
-    id: 'core-calendar-fleet',
-    label: 'Điều xe: đầy đủ (duyệt đăng ký và điều chỉnh lịch đã duyệt)',
-    moduleName: 'Hệ thống',
-    actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.approve', 'core.calendar.fleet.request'],
   },
   // Báo cáo (ứng dụng lõi): gói chọn nhanh, không gồm nguồn dữ liệu (cấp riêng theo từng phân hệ gốc ở nhóm "Nguồn dữ liệu").
   {

@@ -34,10 +34,9 @@ không ánh xạ vào phân hệ nào). Server kiểm đúng action ở từng r
 | `core.calendar.view_team` | Xem lịch cấp dưới (xem bên dưới); không có thì quản lý cũng chỉ thấy chính mình | read |
 | `core.calendar.view_all` | Xem lịch của mọi người trong tổ chức | view_team, read |
 | `core.calendar.event.manage` | Sửa, xoá lịch do người khác tạo (không xem được lịch riêng tư của người khác) | read |
-| `core.calendar.settings` | Cấu hình: loại lịch, phòng họp, công cụ, nguồn tự động, giờ hiển thị, luồng duyệt xe (`CalendarScope.canManage`) | read, fleet.dispatch, fleet.approve, fleet.request, fleet.manage |
+| `core.calendar.settings` | Cấu hình: loại lịch, phòng họp, công cụ, nguồn tự động, giờ hiển thị, luồng duyệt xe (`CalendarScope.canManage`); chỉnh được hai danh sách người duyệt, người điều chỉnh | read, fleet.dispatch, fleet.request, fleet.manage |
 | `core.calendar.fleet.request` | Đăng ký xe: gửi, sửa, huỷ đăng ký của chính mình, xem trạng thái | read |
-| `core.calendar.fleet.approve` | DUYỆT đăng ký xe: xem mọi đăng ký, duyệt (chọn xe, tài xế), từ chối, trả lại. KHÔNG gồm điều chỉnh lịch đã duyệt | request, read |
-| `core.calendar.fleet.dispatch` | ĐIỀU CHỈNH lịch điều xe (đã duyệt): đổi xe, tài xế, giờ, điểm đến, huỷ, khôi phục, thêm chuyến trực tiếp; ghi lịch sử, chuyến đã duyệt phải nêu lý do. KHÔNG gồm duyệt | read |
+| `core.calendar.fleet.dispatch` | Khoá CŨ "Điều xe (cũ)": ẩn ở mức nâng cao, không có trong gói chọn nhanh; chỉ còn là dự phòng khi Lịch biểu chưa chọn người điều chỉnh (xem bên dưới) | read |
 | `core.calendar.fleet.manage` | Khai báo xe và tài xế | read |
 
 Vai trò "Nhân viên mặc định" (`tenant-user`) có sẵn read, create, room.book, view_team (migration core `0021`); view_all,
@@ -103,26 +102,28 @@ tháng; lọc theo xe và tài xế, nút "Chuyến của tôi" cho tài xế c�
 
 ## Đăng ký xe và duyệt (tab Điều xe)
 
-Luồng: **đăng ký** (`fleet.request`) → **duyệt** (`fleet.approve`) → **chuyến lên lịch + báo tài xế** (cơ chế điều xe sẵn có). Điều xe trực tiếp (`fleet.dispatch`) vẫn như cũ.
-**Duyệt khác điều chỉnh**: `approve ⊃ request ⊃ read` và `dispatch ⊃ read`, không bên nào bao hàm bên kia; `settings` gồm cả hai. Khoá `dispatch` giữ nguyên nên người đang giữ nó vẫn điều chỉnh lịch như
-trước (nhưng không tự có quyền duyệt; quản trị cấp thêm `approve` nếu cần). Không quyền nào được gán sẵn cho vai trò nào (không migration): quản trị cấp ở Phân quyền, dùng gói chọn nhanh "Điều xe: nhân viên đăng ký xe",
-"Điều xe: duyệt đăng ký xe", "Điều xe: điều chỉnh lịch điều xe đã duyệt", "Điều xe: đầy đủ", hoặc cấp nhanh ở Cài đặt, Duyệt xe (bên dưới).
+Luồng: **đăng ký** (`fleet.request`) → **duyệt** (người duyệt do Lịch biểu cấu hình) → **chuyến lên lịch + báo tài xế** (cơ chế điều xe sẵn có). Điều xe trực tiếp (người điều chỉnh do Lịch biểu cấu hình) vẫn như cũ.
+**Người duyệt và người điều chỉnh KHÔNG phải quyền chung.** Không phải ai quản lý cũng được duyệt, nên hai việc này là cấu hình riêng của Lịch biểu (Cài đặt, tab "Duyệt xe", cần `core.calendar.settings`), không nằm ở
+Vai trò và phân quyền (đã gỡ khoá `core.calendar.fleet.approve`). Chỉ còn quyền chung: `fleet.request` (Đăng ký xe, gói "Điều xe: nhân viên đăng ký xe"), `fleet.manage` (quản lý xe, tài xế), `settings` (vào Cài đặt Lịch).
+Server (`fleetAccess`) quyết định:
+- **Duyệt** (xem mọi đăng ký, duyệt, từ chối, trả lại) ⇔ có tên trong "Người duyệt đăng ký xe", hoặc quản trị tenant.
+- **Điều chỉnh** (đổi, huỷ, khôi phục chuyến đã duyệt, điều xe trực tiếp, có lịch sử) ⇔ có tên trong "Người điều chỉnh lịch điều xe (đã duyệt)", hoặc quản trị tenant.
+- Cấu hình Lịch biểu hay vai trò quản lý KHÔNG tự duyệt hay điều chỉnh khi danh sách đã có người. **Dự phòng**: danh sách còn rỗng (công ty chưa cấu hình) thì người giữ khoá cũ `core.calendar.fleet.dispatch` hoặc `core.calendar.settings` làm như trước,
+  để không khoá chức năng của công ty đang dùng; tab hiện dòng cảnh báo cam. Thêm, bớt người có hiệu lực ngay (server đọc cấu hình mỗi lần). `scope` trả `canApproveFleet`, `canDispatch` đã tính sẵn nên web và mobile chỉ cần đọc cờ.
+- Thay đổi cấu hình (ai thêm, bớt ai, lúc nào, trước và sau) ghi vào `authorization_audit` (operation `calendar.fleet.settings.update`).
 
 - **Lưu trữ** (migration core `0053`, chỉ thêm bảng): `calendar_fleet_requests` (đăng ký; `status` PENDING, APPROVED, REJECTED, RETURNED, CANCELLED; `dispatch_id` là chuyến tạo khi duyệt)
-  và `calendar_fleet_settings` (một dòng: bật/tắt, người phụ trách duyệt, người nhận mọi đăng ký mới, người nhận khi "cần báo lãnh đạo"). Đăng ký KHÔNG nằm trong `calendar_dispatches`
+  và `calendar_fleet_settings` (một dòng: bật/tắt, người duyệt, người nhận mọi đăng ký mới, người điều chỉnh ở cột thêm bởi migration `0055`). Đăng ký KHÔNG nằm trong `calendar_dispatches`
   nên chưa duyệt thì không lên lịch, không chiếm xe, không vào báo cáo. Chưa chạy migration: mọi đọc chịu được (không bảng thì `fleetRequestsAvailable = false`, UI ẩn nút, Lịch biểu như cũ).
 - **Biểu mẫu**: giờ đi, về (cả ngày, sáng, chiều, chọn giờ), điểm đi, điểm đến, mục đích, dự án, số người, người đi cùng, mức ưu tiên (Thấp, Bình thường, Cao, Khẩn), xe mong muốn,
   cần báo lãnh đạo, báo thêm cho người khác. Người đăng ký KHÔNG chọn tài xế.
 - **Duyệt**: danh sách "Chờ duyệt" (ưu tiên cao trước); mỗi đăng ký kèm các đăng ký chờ khác giao giờ (ưu tiên, dự án, cùng xe mong muốn) và các chuyến đã xếp giao giờ (xe, tài xế bận) để so sánh;
   duyệt một hoặc nhiều đăng ký một lượt (tất cả hoặc không; `POST fleet/requests/:id/approve`, `fleet/requests/approve-batch`) tạo chuyến qua `CalendarFleetService.dispatchApproved`
   (kiểm trùng xe, tài xế, đủ chỗ như điều xe; 409 `FLEET_CONFLICT` thì đăng ký vẫn chờ). Từ chối và trả lại bắt buộc lý do; trả lại thì người đăng ký sửa rồi gửi lại.
-- **Cấu hình** (Cài đặt, tab "Duyệt xe", cần `settings`): tắt luồng thì không nhận đăng ký mới (409 `FLEET_REQUESTS_DISABLED`; đăng ký đang chờ vẫn duyệt được), điều xe trực tiếp không đổi. Mặc định bật,
-  nhưng chưa ai được cấp `fleet.request` thì chưa ai thấy nút. Có "Người nhận thông báo mỗi đăng ký mới (chỉ để biết)" (bảng `calendar_fleet_settings`; người đăng ký còn chọn thêm người được báo riêng cho từng chuyến, không có cờ "cần báo lãnh đạo" nữa;
-  đăng ký cũ có cờ này vẫn đọc bình thường, cột `notify_boss` và hai cột người phụ trách, người nhận lãnh đạo của bản trước được giữ nguyên nhưng bỏ qua) và hai danh sách **Người duyệt đăng ký xe** (`fleet.approve`), **Người điều chỉnh lịch điều xe (đã duyệt)** (`fleet.dispatch`).
-  Hai danh sách này KHÔNG phải cơ chế cấp quyền riêng: chúng hiển thị người đang giữ quyền (theo vai trò, kèm tên vai trò, chỉ đọc; gán trực tiếp; hoặc gán trực tiếp quyền Cấu hình Lịch biểu) từ chính Phân quyền (`GET fleet/permission-holders`),
-  và việc thêm, gỡ là cấp, gỡ **quyền bổ sung gán trực tiếp** qua `TenantAuthorizationService.grantUserAction` (`PUT fleet/permission-holders`): chỉ quản trị tenant, ghi `authorization_audit` như màn Phân quyền, đổi revision để bộ nhớ đệm quyền các bản sao API làm mới.
-  Người chỉ có `settings` xem được danh sách, thấy gợi ý "Cần quản trị phân quyền để thay đổi". Mỗi thay đổi hỏi xác nhận trước.
-- **Thông báo** `core.calendar-fleet.request-notified` (loại "Điều xe", `CoreCalendarFleetRequestPayload`, deep link `/calendar?fleetRequest=<id>`): `submitted` tới người giữ approve hoặc settings (người chỉ điều chỉnh lịch thì không) và người được báo (người nhận mọi đăng ký, người đăng ký chọn thêm);
+- **Cấu hình** (Cài đặt, tab "Duyệt xe", cần `settings`): bốn phần: Bật đăng ký xe; Người duyệt đăng ký xe; Người điều chỉnh lịch điều xe (đã duyệt); Người nhận thông báo mỗi đăng ký mới (chỉ để biết).
+  Tắt luồng thì không nhận đăng ký mới (409 `FLEET_REQUESTS_DISABLED`; đăng ký đang chờ vẫn duyệt được), điều xe trực tiếp không đổi. Mặc định bật, nhưng chưa ai được cấp `fleet.request` thì chưa ai thấy nút.
+  Mỗi danh sách là chip người được chọn, thêm bớt được; lưu bằng `PUT fleet/request-settings`. Người đăng ký còn chọn thêm người được báo riêng cho từng chuyến; không còn cờ "cần báo lãnh đạo" (đăng ký cũ có cờ vẫn đọc bình thường, cột `notify_boss` giữ nguyên nhưng bỏ qua).
+- **Thông báo** `core.calendar-fleet.request-notified` (loại "Điều xe", `CoreCalendarFleetRequestPayload`, deep link `/calendar?fleetRequest=<id>`): `submitted` tới người duyệt đã chọn (chưa chọn ai thì dự phòng người giữ khoá cũ dispatch hoặc settings; không còn báo theo vai trò) và người được báo (người nhận mọi đăng ký, người đăng ký chọn thêm); chuyến xếp mới (`dispatched`) tới người điều chỉnh đã chọn;
   `approved` tới người đăng ký và người đăng ký chọn báo thêm cho chuyến này; `rejected`, `returned` tới người đăng ký kèm lý do; `withdrawn` (rút) tới người duyệt. Tài xế nhận
   thông báo chuyến (`trip-notified`, "assigned") như điều xe thường; người đăng ký không nhận thêm thông báo chuyến lúc duyệt (đã có `approved`), vẫn nhận khi chuyến đổi hoặc huỷ.
 - **Quyền xem**: người đăng ký chỉ thấy đăng ký của mình (người được báo mở được đăng ký đó qua liên kết); người duyệt thấy tất cả; chuyến đã duyệt hiện trên lịch theo quy tắc cũ.
@@ -130,10 +131,9 @@ trước (nhưng không tự có quyền duyệt; quản trị cấp thêm `appr
 | Route | Quyền |
 |---|---|
 | `GET fleet/requests?view=mine` · `POST fleet/requests` · `PUT fleet/requests/:id` · `POST fleet/requests/:id/cancel` | request |
-| `GET fleet/requests?view=queue\|all` · `POST fleet/requests/:id/approve` · `approve-batch` · `reject` · `return` | approve |
-| `POST fleet/dispatches`, `batch` · `PUT`, `DELETE fleet/dispatches/:id` · `POST fleet/dispatches/:id/restore` | dispatch (hoặc settings) |
-| `GET fleet/dispatches/:id/history` | duyệt, điều chỉnh, cấu hình, người dùng xe của chuyến (đầy đủ); tài xế của chuyến (cơ bản); người khác 403 |
-| `GET fleet/permission-holders` · `PUT fleet/permission-holders` | settings (xem) · quản trị tenant (cấp, gỡ) |
+| `GET fleet/requests?view=queue\|all` · `POST fleet/requests/:id/approve` · `approve-batch` · `reject` · `return` | người duyệt (cấu hình) hoặc quản trị tenant |
+| `POST fleet/dispatches`, `batch` · `PUT`, `DELETE fleet/dispatches/:id` · `POST fleet/dispatches/:id/restore` | người điều chỉnh (cấu hình) hoặc quản trị tenant |
+| `GET fleet/dispatches/:id/history` | người duyệt, người điều chỉnh, settings, người dùng xe của chuyến (đầy đủ); tài xế của chuyến (cơ bản); người khác 403 |
 | `GET fleet/requests/:id` | chủ đăng ký, người duyệt, hoặc người được báo trong đăng ký |
 | `GET/PUT fleet/request-settings` | settings |
 

@@ -1,4 +1,4 @@
-import { tenantActionAcceptors } from '@enterprise-platform/contracts-identity';
+import { LEGACY_FLEET_NOTICE_PERMISSIONS } from './calendar-fleet-access.js';
 import {
   fleetRequestLink,
   type CalendarFleetRequest,
@@ -7,8 +7,9 @@ import {
   type CoreCalendarFleetRequestPayload,
 } from '@enterprise-platform/contracts-calendar';
 
-/** Người nhận mọi đăng ký mới (chỉ để biết) cấu hình trong cài đặt luồng duyệt. Người duyệt không lưu ở đây: họ là người giữ quyền duyệt. */
+/** Hai danh sách trong cài đặt luồng xe của Lịch biểu: người duyệt (nhận mỗi đăng ký mới) và người nhận thông báo (chỉ để biết). */
 export interface RequestAudiences {
+  readonly approverUserIds: readonly string[];
   readonly notifyUserIds: readonly string[];
 }
 
@@ -19,8 +20,11 @@ export interface RequestDecisionDetail {
   readonly reason?: string | null;
 }
 
-/** Quyền nhận thông báo "có đăng ký xe mới": người giữ quyền duyệt hoặc quyền rộng hơn đã gồm nó (cấu hình Lịch biểu). Người chỉ điều chỉnh lịch thì không. */
-export const REQUEST_APPROVER_PERMISSIONS: readonly string[] = tenantActionAcceptors('core.calendar.fleet.approve');
+/**
+ * Dự phòng khi Lịch biểu chưa chọn người duyệt nào: báo người giữ khoá cũ `dispatch` hoặc `settings` (như hành vi cũ). Đã chọn người duyệt thì chỉ báo họ,
+ * không còn báo theo vai trò hay quyền.
+ */
+export const REQUEST_APPROVER_PERMISSIONS: readonly string[] = LEGACY_FLEET_NOTICE_PERMISSIONS;
 
 const dedupe = (ids: readonly string[]): string[] => {
   const seen = new Set<string>();
@@ -43,10 +47,10 @@ function informedOnRequest(request: CalendarFleetRequest, audiences: RequestAudi
 
 /**
  * Các thông báo cần phát cho một bước của đăng ký xe. Chỉ trả nhóm có người nhận; người thao tác bị loại ở bộ thông báo (`actorUserId`).
- * - submitted: người giữ quyền duyệt, và người được báo (`informed`: người nhận mọi đăng ký, người đăng ký chọn thêm);
+ * - submitted: người duyệt trong cấu hình (chưa chọn ai thì dự phòng theo quyền cũ), và người được báo (`informed`: người nhận mọi đăng ký, người đăng ký chọn thêm);
  * - approved: người đăng ký, và người được báo thêm cho chuyến này (không gồm người nhận mọi đăng ký mới);
  * - rejected, returned: người đăng ký;
- * - withdrawn: người duyệt.
+ * - withdrawn: người duyệt trong cấu hình.
  */
 export function requestPayloads(
   kind: CalendarFleetRequestNoticeKind,
@@ -80,7 +84,8 @@ export function requestPayloads(
   });
   const out: CoreCalendarFleetRequestPayload[] = [];
   if (kind === 'submitted' || kind === 'withdrawn') {
-    out.push(base('approver', [], REQUEST_APPROVER_PERMISSIONS));
+    const approvers = dedupe(audiences.approverUserIds);
+    out.push(base('approver', approvers, approvers.length > 0 ? [] : REQUEST_APPROVER_PERMISSIONS));
     if (kind === 'submitted') {
       const informed = informedOnRequest(request, audiences, true);
       if (informed.length > 0) out.push(base('informed', informed, []));

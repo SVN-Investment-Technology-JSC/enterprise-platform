@@ -40,44 +40,73 @@ function projectsOf(value: unknown): CalendarDispatchProject[] {
 
 export interface RawFleetSettings {
   readonly enabled: boolean;
+  /** Người duyệt đăng ký xe (cấu hình riêng của Lịch biểu). */
   readonly approverUserIds: readonly string[];
+  /** Người điều chỉnh lịch điều xe đã duyệt (cột `adjuster_user_ids`, migration core 0055; chưa có cột thì rỗng và `adjustersAvailable` = false). */
+  readonly adjusterUserIds: readonly string[];
+  readonly adjustersAvailable: boolean;
+  /** Người nhận thông báo mỗi đăng ký mới (chỉ để biết). */
   readonly notifyUserIds: readonly string[];
-  readonly bossUserIds: readonly string[];
 }
 
-/** Cấu hình luồng duyệt; null khi bảng chưa có (chưa chạy migration). Thiếu dòng thì dùng mặc định (bật, không ai được chỉ định). */
+/** Cấu hình luồng xe; null khi bảng chưa có (chưa chạy migration 0053). Thiếu dòng thì mặc định (bật, không ai được chọn). Chưa có cột 0055 thì danh sách điều chỉnh rỗng. */
 export async function readSettings(db: FleetDb): Promise<RawFleetSettings | null> {
-  try {
-    const result = await db.query<{ requests_enabled: boolean; approver_user_ids: unknown; notify_user_ids: unknown; boss_user_ids: unknown }>(
-      'SELECT requests_enabled, approver_user_ids, notify_user_ids, boss_user_ids FROM core_schema.calendar_fleet_settings WHERE id = 1',
-    );
-    const row = result.rows[0];
-    if (!row) return { enabled: true, approverUserIds: [], notifyUserIds: [], bossUserIds: [] };
-    return { enabled: row.requests_enabled, approverUserIds: idsOf(row.approver_user_ids), notifyUserIds: idsOf(row.notify_user_ids), bossUserIds: idsOf(row.boss_user_ids) };
-  } catch (error) {
-    if (isMissingTable(error)) return null;
-    throw error;
-  }
+  type Row = { requests_enabled: boolean; approver_user_ids: unknown; notify_user_ids: unknown; adjuster_user_ids?: unknown };
+  const empty: RawFleetSettings = { enabled: true, approverUserIds: [], adjusterUserIds: [], adjustersAvailable: true, notifyUserIds: [] };
+  const pick = (row: Row | undefined, adjustersAvailable: boolean): RawFleetSettings =>
+    row
+      ? {
+          enabled: row.requests_enabled,
+          approverUserIds: idsOf(row.approver_user_ids),
+          adjusterUserIds: adjustersAvailable ? idsOf(row.adjuster_user_ids) : [],
+          adjustersAvailable,
+          notifyUserIds: idsOf(row.notify_user_ids),
+        }
+      : { ...empty, adjustersAvailable };
+  // Dò bảng, cột trước (không gây lỗi nên dùng được cả trong giao dịch đang mở); chưa có cột 0055 thì đọc không kèm cột đó.
+  const probe = await db.query<{ has_table: boolean; has_column: boolean }>(
+    `SELECT to_regclass('core_schema.calendar_fleet_settings') IS NOT NULL AS has_table,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'core_schema' AND table_name = 'calendar_fleet_settings' AND column_name = 'adjuster_user_ids') AS has_column`,
+  );
+  if (probe.rows[0]?.has_table !== true) return null;
+  const withAdjusters = probe.rows[0]?.has_column === true;
+  const result = await db.query<Row>(
+    `SELECT requests_enabled, approver_user_ids, notify_user_ids${withAdjusters ? ', adjuster_user_ids' : ''} FROM core_schema.calendar_fleet_settings WHERE id = 1`,
+  );
+  return pick(result.rows[0], withAdjusters);
 }
 
-/** Luồng đăng ký xe cho `CalendarScope`: có bảng chưa, đang bật không. Lỗi đọc coi như chưa sẵn sàng, không làm hỏng `scope`. */
-export async function flowState(db: FleetDb): Promise<{ readonly available: boolean; readonly enabled: boolean }> {
+/** Luồng đăng ký xe cho `CalendarScope`: có bảng chưa, đang bật không, và cấu hình người duyệt, người điều chỉnh. Lỗi đọc coi như chưa sẵn sàng, không làm hỏng `scope`. */
+export async function flowState(db: FleetDb): Promise<{ readonly available: boolean; readonly enabled: boolean; readonly config: RawFleetSettings | null }> {
   try {
     const raw = await readSettings(db);
-    return { available: raw !== null, enabled: raw?.enabled === true };
+    return { available: raw !== null, enabled: raw?.enabled === true, config: raw };
   } catch {
-    return { available: false, enabled: false };
+    return { available: false, enabled: false, config: null };
   }
 }
 
 export async function writeSettings(db: FleetDb, next: RawFleetSettings): Promise<void> {
+  // Cột 0055 chỉ ghi khi đã có (không thì để nguyên, nơi gọi đã chặn việc đổi danh sách này).
+  if (next.adjustersAvailable) {
+    await db.query(
+      `INSERT INTO core_schema.calendar_fleet_settings (id, requests_enabled, approver_user_ids, notify_user_ids, adjuster_user_ids)
+       VALUES (1, $1, $2::jsonb, $3::jsonb, $4::jsonb)
+       ON CONFLICT (id) DO UPDATE
+          SET requests_enabled = EXCLUDED.requests_enabled, approver_user_ids = EXCLUDED.approver_user_ids,
+              notify_user_ids = EXCLUDED.notify_user_ids, adjuster_user_ids = EXCLUDED.adjuster_user_ids, updated_at = now()`,
+      [next.enabled, JSON.stringify(next.approverUserIds), JSON.stringify(next.notifyUserIds), JSON.stringify(next.adjusterUserIds)],
+    );
+    return;
+  }
   await db.query(
-    `INSERT INTO core_schema.calendar_fleet_settings (id, requests_enabled, approver_user_ids, notify_user_ids, boss_user_ids)
-     VALUES (1, $1, $2::jsonb, $3::jsonb, $4::jsonb)
+    `INSERT INTO core_schema.calendar_fleet_settings (id, requests_enabled, approver_user_ids, notify_user_ids)
+     VALUES (1, $1, $2::jsonb, $3::jsonb)
      ON CONFLICT (id) DO UPDATE
         SET requests_enabled = EXCLUDED.requests_enabled, approver_user_ids = EXCLUDED.approver_user_ids,
-            notify_user_ids = EXCLUDED.notify_user_ids, boss_user_ids = EXCLUDED.boss_user_ids, updated_at = now()`,
-    [next.enabled, JSON.stringify(next.approverUserIds), JSON.stringify(next.notifyUserIds), JSON.stringify(next.bossUserIds)],
+            notify_user_ids = EXCLUDED.notify_user_ids, updated_at = now()`,
+    [next.enabled, JSON.stringify(next.approverUserIds), JSON.stringify(next.notifyUserIds)],
   );
 }
 
@@ -91,28 +120,6 @@ export async function peopleByIds(db: FleetDb, ids: readonly string[]): Promise<
   );
   for (const row of result.rows) out.set(row.id.toLowerCase(), { userId: row.id.toLowerCase(), name: row.name?.trim() || row.email || 'Người dùng' });
   return out;
-}
-
-/** Trong `userIds`, những ai giữ BẤT KỲ action nào trong `actionKeys` (qua vai trò, quyền gán riêng, hoặc là quản trị tenant). */
-export async function holdersAmong(db: FleetDb, userIds: readonly string[], actionKeys: readonly string[]): Promise<Set<string>> {
-  if (userIds.length === 0) return new Set();
-  const result = await db.query<{ id: string }>(
-    `SELECT DISTINCT u.id
-       FROM core_schema.users u
-      WHERE u.id = ANY($1::uuid[]) AND (
-        EXISTS (
-          SELECT 1
-            FROM core_schema.user_roles ur
-            JOIN core_schema.roles r ON r.id = ur.role_id
-            LEFT JOIN core_schema.role_permissions rp ON rp.role_id = r.id
-            LEFT JOIN core_schema.permission_actions pa ON pa.permission_id = rp.permission_id
-           WHERE ur.user_id = u.id AND (r.key = 'tenant-admin' OR pa.action_key = ANY($2::text[]))
-        )
-        OR EXISTS (SELECT 1 FROM core_schema.user_permission_grants g WHERE g.user_id = u.id AND g.action_key = ANY($2::text[]))
-      )`,
-    [[...new Set(userIds)], [...actionKeys]],
-  );
-  return new Set(result.rows.map((row) => row.id.toLowerCase()));
 }
 
 /* ------------------------------- đăng ký ------------------------------- */
