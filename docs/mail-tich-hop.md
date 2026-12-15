@@ -119,4 +119,11 @@ Không làm giả những gì IMAP/SMTP không có:
 - Lần đầu mở Mail ở tenant đã chạy migration nhưng chưa có `MAIL_SECRET_KEY` thì Mail báo chưa sẵn sàng.
 
 ## Mobile (Flutter) và trợ lý desktop
-Xem mục cuối của file này (cập nhật khi làm xong từng phần).
+
+**Mobile** (repo `erp-mobile`, nhánh `feat/mobile-mail`, `lib/features/mail`): dùng đúng các endpoint ở trên (không có API riêng cho mobile).
+Màn: (1) nối hộp thư lần đầu (email + mật khẩu, "Kiểm tra và lưu"); (2) hộp thư: ngăn kéo theo từng hộp thư + "Tất cả hộp thư đến", danh sách nhóm theo ngày, tìm kiếm, lọc nhanh, vuốt xoá/lưu trữ, chọn nhiều (xoá, lưu trữ, đã đọc, cờ);
+(3) đọc thư (HTML đã làm sạch dựng bằng widget gốc, không WebView, ảnh ngoài bị chặn, tải/chia sẻ đính kèm); (4) soạn thư (Gửi từ, To/Cc/Bcc, đính kèm, chữ ký, nháp tự lưu 30 giây, trả lời/trả lời tất cả/chuyển tiếp);
+(5) cài đặt Mail cá nhân (chữ ký, thông báo từng hộp, mặc định, đổi mật khẩu, ngắt kết nối, thêm hộp thư). Cấu hình máy chủ chung chỉ ở web. Thông báo `core.mail.received` đi theo đường FCM chung và mở Mail; khi đang mở app thì thăm dò 60 giây.
+Chưa có trên mobile: danh mục màu (API đã có), thư mục tuỳ chỉnh (tạo/đổi tên/xoá), hoàn tác gửi, tìm theo trường/ngày, mở thẳng đúng thư từ thông báo (hiện mở Mail), xem trước đính kèm trong app.
+
+**Trợ lý desktop**: mở `/mail` nhúng và nhận thông báo thư mới qua đường chung (xem `docs/desktop-assistant.md`). Khu "Thư" riêng, huy hiệu chưa đọc và nút "Thư mới" ở khay **chưa làm**.
