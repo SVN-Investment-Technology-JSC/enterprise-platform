@@ -59,6 +59,8 @@ import {
   payrollFinalizeAllowed,
   payrollRunEditBlock,
   payslipLines,
+  payrollItemPayItemId,
+  penaltyEventsByPayItem,
   sanitizePayslipSnapshot,
   type PayrollAdjustmentDelta,
 } from '../domain/payroll-run-workflow.js';
@@ -781,11 +783,17 @@ export class HrmPayrollController {
       `SELECT * FROM hrm_schema.payroll_items WHERE tenant_id = $1 AND payroll_run_id = $2${employeeIds ? ' AND employee_id = ANY($3::uuid[])' : ''}`,
       employeeIds ? [tenantId, runId, employeeIds] : [tenantId, runId],
     );
+    // Khoản phạt theo bậc: gắn từng lần bị trừ (snapshot lúc tính, không tính lại) vào calculationSnapshot.penaltyEvents.
+    const penalties = employeeIds ? null : await this.runPenaltyEvents(pool, tenantId, runId);
     return {
       // Xem theo đơn vị: không trả snapshot tính toán (công thức, đầu vào nội bộ).
-      data: res.rows.map((row) =>
-        employeeIds ? { ...this.mapItem(row), calculationSnapshot: {} } : this.mapItem(row),
-      ),
+      data: res.rows.map((row) => {
+        if (employeeIds) return { ...this.mapItem(row), calculationSnapshot: {} };
+        const item = this.mapItem(row);
+        const payItemId = payrollItemPayItemId(row);
+        const events = payItemId ? penalties?.get(String(row.employee_id))?.get(payItemId) : undefined;
+        return events ? { ...item, calculationSnapshot: { ...item.calculationSnapshot, penaltyEvents: events } } : item;
+      }),
       meta: {
         total: res.rows.length,
         requestId: req.headers['x-request-id'] as string,
@@ -1280,6 +1288,20 @@ export class HrmPayrollController {
         requestId: req.headers['x-request-id'] as string,
       },
     };
+  }
+
+  /** Lần bị trừ của khoản phạt theo bậc trong một lần tính: nhân viên → payItemId → các lần (từ input_snapshot đã lưu). */
+  private async runPenaltyEvents(
+    pool: { query: (sql: string, params: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> },
+    tenantId: string,
+    runId: string,
+  ) {
+    const rows = await pool.query(
+      `SELECT employee_id, input_snapshot->'penalties' AS penalties FROM hrm_schema.payroll_employee_totals
+        WHERE tenant_id=$1 AND payroll_run_id=$2 AND jsonb_typeof(input_snapshot->'penalties')='array'`,
+      [tenantId, runId],
+    );
+    return new Map(rows.rows.map((r) => [String(r.employee_id), penaltyEventsByPayItem(r.penalties)]));
   }
 
   /** Người xem theo đơn vị chỉ xem lần đã chốt. */

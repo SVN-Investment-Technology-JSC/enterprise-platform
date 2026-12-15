@@ -136,6 +136,44 @@ describe('Phiếu lương của tôi', () => {
     expect(screen.getByTestId('payslip-net').textContent).toContain('11.740.000 đ');
   });
 
+  it('khoản phạt theo bậc: chi tiết từng lần thu gọn, bấm "Xem chi tiết" thì mở bảng ngày / phút / lần / số tiền', async () => {
+    payslips = [
+      {
+        ...regular,
+        lines: [
+          ...regular.lines,
+          {
+            name: 'Phạt đi muộn',
+            type: 'OTHER_DEDUCTION',
+            amount: 30_000,
+            explanation: '',
+            penaltyEvents: [
+              { date: '2026-11-03', minutes: 5, occurrence: 1, amount: 10_000 },
+              { date: '2026-11-12', minutes: 8, occurrence: 2, amount: 20_000 },
+            ],
+          },
+          { name: 'Quên chấm công', type: 'OTHER_DEDUCTION', amount: 20_000, explanation: '', penaltyEvents: [{ date: '2026-11-20', occurrence: 1, amount: 20_000 }] },
+        ],
+      },
+    ];
+    render(<PayslipsScreen />);
+    const deductions = await screen.findByTestId('payslip-deductions');
+    const [late, missing] = within(deductions).getAllByTestId('penalty-events') as HTMLDetailsElement[];
+    expect(late.open).toBe(false);
+    expect(within(late).getByText('Xem chi tiết')).toBeTruthy();
+    expect(within(late).getByText('(2 lần)')).toBeTruthy();
+    fireEvent.click(within(late).getByText('Xem chi tiết'));
+    const table = within(late).getByRole('table', { name: 'Chi tiết Phạt đi muộn' });
+    const rows = within(table).getAllByRole('row').map((r) => r.textContent);
+    expect(rows[0]).toContain('Phút muộn');
+    expect(rows.slice(1)).toEqual(['03/11/20265110.000 đ', '12/11/20268220.000 đ']);
+    // Quên chấm công: không có cột phút.
+    expect(within(missing).queryByText('Phút muộn')).toBeNull();
+    expect(within(missing).getByText('20/11/2026')).toBeTruthy();
+    // Khoản thường không có chi tiết.
+    expect(within(screen.getByTestId('payslip-earnings')).queryByTestId('penalty-events')).toBeNull();
+  });
+
   it('phiếu cũ không có dòng: giữ cách hiển thị cũ', async () => {
     payslips = [older];
     render(<PayslipsScreen />);

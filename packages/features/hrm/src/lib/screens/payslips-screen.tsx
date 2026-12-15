@@ -15,6 +15,7 @@ import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { HubTabsSlot } from '../ui/hrm-tab-hub';
 import { feedbackStatusText, PayslipFeedbackPanel } from '../ui/payslip-feedback-panel';
+import { PenaltyEventsDetails } from '../ui/penalty-events-details';
 
 type Snapshot = {
   period?: {
@@ -72,6 +73,7 @@ function LineGroup({
               <span className="min-w-0">
                 <span className="block text-slate-800">{line.name}</span>
                 {line.explanation ? <span className="block text-[12px] text-slate-500">{line.explanation}</span> : null}
+                {line.penaltyEvents?.length ? <PenaltyEventsDetails events={line.penaltyEvents} label={line.name} /> : null}
               </span>
               {adjustment ? (
                 <span

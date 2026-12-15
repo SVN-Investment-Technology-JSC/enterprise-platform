@@ -1,4 +1,4 @@
-import type { HrmPayslip, HrmPayslipLine } from '@enterprise-platform/contracts-hrm';
+import type { HrmPayslip, HrmPayslipLine, HrmPayslipPenaltyEvent } from '@enterprise-platform/contracts-hrm';
 
 /** Khoản trừ: loại có chữ "DEDUCT" (bảo hiểm, thuế, thu hồi tạm ứng, khấu trừ khác). */
 export const isDeductionLine = (line: Pick<HrmPayslipLine, 'type'>) => line.type.toUpperCase().includes('DEDUCT');
@@ -64,4 +64,21 @@ export function groupPayslipLines(lines: readonly HrmPayslipLine[], adjustment =
 export function formatSignedVnd(value: number): string {
   const text = `${Math.abs(value).toLocaleString('vi-VN')} đ`;
   return value > 0 ? `+${text}` : value < 0 ? `−${text}` : text;
+}
+
+/** Ngày công YYYY-MM-DD → "dd/MM/yyyy" (giữ nguyên nếu không đúng dạng). */
+export function penaltyEventDate(iso: string): string {
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso;
+}
+
+/** Đọc `penaltyEvents` (từng lần bị trừ) từ dữ liệu không định kiểu, ví dụ calculationSnapshot của khoản trong bảng lương. */
+export function readPenaltyEvents(value: unknown): HrmPayslipPenaltyEvent[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw) => {
+    if (!raw || typeof raw !== 'object') return [];
+    const e = raw as Record<string, unknown>;
+    if (typeof e['date'] !== 'string') return [];
+    const minutes = typeof e['minutes'] === 'number' ? e['minutes'] : undefined;
+    return [{ date: e['date'], ...(minutes !== undefined ? { minutes } : {}), occurrence: Number(e['occurrence']) || 0, amount: Number(e['amount']) || 0 }];
+  });
 }
