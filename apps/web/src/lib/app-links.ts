@@ -7,7 +7,7 @@ export const APP_BUNDLE_ID = 'com.savina.enterprise.platform';
 const APPLE_TEAM_ID = 'W689RPSPTX';
 
 /** Đường dẫn web mở được bằng app. Đổi ở đây thì cả bản cũ (`paths`) lẫn bản mới (`components`) đổi theo. */
-export const APP_LINK_PATHS = ['/modules/*', '/chat/*', '/calendar*', '/dashboard*', '/meet/*'] as const;
+export const APP_LINK_PATHS = ['/modules/*', '/chat/*', '/calendar*', '/mail*', '/dashboard*', '/meet/*'] as const;
 
 /** iOS: KHÔNG mở app cho link họp của khách (có tham số `org`). Luật loại trừ phải đứng trước luật `/meet/*`. */
 export const GUEST_MEETING_EXCLUDE = { '/': '/meet/*', '?': { org: '?*' }, exclude: true, comment: 'Link khách vào họp: mở trên trình duyệt' } as const;

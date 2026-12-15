@@ -10,7 +10,12 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./watcher": {
+      "types": "./src/watcher.ts",
+      "import": "./src/watcher.ts",
+      "default": "./src/watcher.ts"
+    }
   },
   "nx": {
     "name": "platform-mail",

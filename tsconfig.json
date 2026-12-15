@@ -244,6 +244,9 @@
       "path": "./packages/contracts/report"
     },
     {
+      "path": "./packages/features/mail"
+    },
+    {
       "path": "./packages/features/report"
     },
     {

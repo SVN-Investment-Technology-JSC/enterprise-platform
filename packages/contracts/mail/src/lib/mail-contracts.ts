@@ -135,6 +135,9 @@ export interface MailStatus {
   /** Email công ty gợi ý khi người dùng nối lần đầu (từ tên miền cấu hình). */
   readonly emailDomain: string;
   readonly usernameMode: MailUsernameMode;
+  /** Gợi ý điền sẵn khi nối hộp thư: email ERP của người dùng nếu cùng tên miền công ty; sửa được. */
+  readonly suggestedEmail: string;
+  readonly suggestedName: string;
   readonly limits: MailLimits;
 }
 
@@ -268,6 +271,10 @@ export interface ComposeMailRequest {
   readonly subject: string;
   readonly html: string;
   readonly text?: string;
+  /** Độ ưu tiên của thư (X-Priority). */
+  readonly priority?: 'high' | 'normal' | 'low';
+  /** Yêu cầu xác nhận đã đọc (Disposition-Notification-To); người nhận có thể từ chối. */
+  readonly readReceipt?: boolean;
   /** Trả lời / chuyển tiếp: thư gốc, để đặt In-Reply-To, References và đánh dấu đã trả lời. */
   readonly replyTo?: MailMessageRef & { readonly all?: boolean };
   readonly forwardOf?: MailMessageRef & { readonly includeAttachments?: boolean };

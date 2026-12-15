@@ -52,6 +52,8 @@ export interface OutgoingMessage {
   readonly inReplyTo?: string;
   readonly references?: readonly string[];
   readonly attachments: readonly OutgoingAttachment[];
+  readonly priority?: 'high' | 'normal' | 'low';
+  readonly readReceipt?: boolean;
 }
 
 export interface BuiltMessage {
@@ -89,7 +91,11 @@ export async function buildMessage(message: OutgoingMessage): Promise<BuiltMessa
       content: attachment.content,
       ...(attachment.contentType ? { contentType: attachment.contentType } : {}),
     })),
-    headers: { 'X-Mailer': 'ERP Mail' },
+    ...(message.priority && message.priority !== 'normal' ? { priority: message.priority } : {}),
+    headers: {
+      'X-Mailer': 'ERP Mail',
+      ...(message.readReceipt ? { 'Disposition-Notification-To': message.from.address } : {}),
+    },
   };
   const build = async (keepBcc: boolean): Promise<Buffer> => {
     const transport = createTransport({ streamTransport: true, buffer: true, newline: 'unix' });

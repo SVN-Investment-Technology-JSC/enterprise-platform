@@ -90,11 +90,14 @@ const query = (params: Record<string, string | number | undefined>) => {
 };
 
 export interface ComposePayload {
+  accountId?: string;
   to: string[];
   cc: string[];
   bcc: string[];
   subject: string;
   html: string;
+  priority?: 'high' | 'normal' | 'low';
+  readReceipt?: boolean;
   replyTo?: { folder: string; uid: number; all?: boolean };
   forwardOf?: { folder: string; uid: number; includeAttachments?: boolean };
   replaceDraft?: { folder: string; uid: number };
@@ -105,19 +108,20 @@ export const mailApi = {
   settings: () => request<MailServerSettings>('/settings'),
   saveSettings: (input: SaveMailServerSettingsRequest) => request<MailServerSettings>('/settings', 'PUT', input),
   testSettings: (input: SaveMailServerSettingsRequest) => request<MailSettingsTestResult>('/settings/test', 'POST', input),
-  connect: (input: ConnectMailAccountRequest) => request<MailAccountInfo>('/account', 'PUT', input),
-  saveProfile: (input: UpdateMailProfileRequest) => request<MailAccountInfo>('/account/profile', 'PUT', input),
-  disconnect: () => request<void>('/account', 'DELETE'),
-  folders: async () => (await request<{ folders: MailFolder[] }>('/folders')).folders,
-  poll: (folder: string) => request<{ total: number; unseen: number; uidNext: number; uidValidity: string }>(`/poll${query({ folder })}`),
-  list: (input: { folder: string; filter?: MailListFilter; q?: string; scope?: MailSearchScope; since?: string; before?: string; page?: number; pageSize?: number }) =>
+  /** Thêm hộp thư mới, hoặc (có `id`) đổi mật khẩu / thông tin đăng nhập. */
+  connect: (input: ConnectMailAccountRequest) => request<MailAccountInfo>('/accounts', 'POST', input),
+  saveProfile: (id: string, input: UpdateMailProfileRequest) => request<MailAccountInfo>(`/accounts/${encodeURIComponent(id)}`, 'PUT', input),
+  disconnect: (id: string) => request<void>(`/accounts/${encodeURIComponent(id)}`, 'DELETE'),
+  folders: async (account: string) => (await request<{ folders: MailFolder[] }>(`/folders${query({ account })}`)).folders,
+  poll: (account: string, folder: string) => request<{ total: number; unseen: number; uidNext: number; uidValidity: string }>(`/poll${query({ account, folder })}`),
+  list: (input: { account: string; folder: string; filter?: MailListFilter; q?: string; scope?: MailSearchScope; since?: string; before?: string; page?: number; pageSize?: number }) =>
     request<MailListResult>(`/messages${query(input)}`),
-  read: (folder: string, uid: number, options: { images?: boolean; peek?: boolean } = {}) =>
-    request<MailMessageDetail>(`/messages/${uid}${query({ folder, images: options.images ? 1 : undefined, peek: options.peek ? 1 : undefined })}`),
-  flag: (folder: string, uids: readonly number[], action: MailFlagAction) => request<void>('/messages/flag', 'POST', { folder, uids, action }),
-  move: (folder: string, uids: readonly number[], target?: string) => request<{ deleted: boolean }>('/messages/move', 'POST', { folder, uids, target }),
+  read: (account: string, folder: string, uid: number, options: { images?: boolean; peek?: boolean } = {}) =>
+    request<MailMessageDetail>(`/messages/${uid}${query({ account, folder, images: options.images ? 1 : undefined, peek: options.peek ? 1 : undefined })}`),
+  flag: (account: string, folder: string, uids: readonly number[], action: MailFlagAction) => request<void>('/messages/flag', 'POST', { accountId: account, folder, uids, action }),
+  move: (account: string, folder: string, uids: readonly number[], target?: string) => request<{ deleted: boolean }>('/messages/move', 'POST', { accountId: account, folder, uids, target }),
   send: (payload: ComposePayload, files: readonly File[]) => multipart<MailSendResult>('/send', payload, files),
   saveDraft: (payload: ComposePayload, files: readonly File[]) => multipart<MailDraftResult>('/drafts', payload, files),
-  rawUrl: (folder: string, uid: number) => `${MAIL_BASE}/messages/${uid}/raw${query({ folder })}`,
-  attachmentUrl: (folder: string, uid: number, part: string) => `${MAIL_BASE}/messages/${uid}/attachments/${encodeURIComponent(part)}${query({ folder })}`,
+  rawUrl: (account: string, folder: string, uid: number) => `${MAIL_BASE}/messages/${uid}/raw${query({ account, folder })}`,
+  attachmentUrl: (account: string, folder: string, uid: number, part: string) => `${MAIL_BASE}/messages/${uid}/attachments/${encodeURIComponent(part)}${query({ account, folder })}`,
 };

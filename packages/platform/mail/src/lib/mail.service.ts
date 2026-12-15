@@ -4,6 +4,7 @@ import {
   MAIL_ABSOLUTE_MAX_ATTACHMENT_MB,
   MAIL_ACCOUNT_COLORS,
   isMailColor,
+  mailDomainOf,
   mailSettingsProblem as settingsProblem,
   MAIL_MAX_ATTACHMENT_FILES,
   MAIL_MAX_RECIPIENTS,
@@ -102,6 +103,8 @@ interface NormalizedCompose {
   readonly bcc: string[];
   readonly subject: string;
   readonly html: string;
+  readonly priority?: 'high' | 'low';
+  readonly readReceipt?: boolean;
   readonly replyTo?: ComposeMailRequest['replyTo'];
   readonly forwardOf?: ComposeMailRequest['forwardOf'];
   readonly replaceDraft?: ComposeMailRequest['replaceDraft'];
@@ -195,7 +198,7 @@ export class MailService {
       accounts = await this.store.accounts(principal.tenantId, principal.userId);
     } catch (error) {
       if (error instanceof MailFailure && error.code === 'MAIL_NOT_READY') {
-        return { ...base, notReady: 'schema', notReadyMessage: error.message, accounts: [], emailDomain: '', usernameMode: 'email' };
+        return { ...base, notReady: 'schema', notReadyMessage: error.message, accounts: [], emailDomain: '', usernameMode: 'email', suggestedEmail: '', suggestedName: principal.displayName };
       }
       throw error;
     }
@@ -208,6 +211,8 @@ export class MailService {
       accounts: accounts.map(toInfo),
       emailDomain: settings.emailDomain,
       usernameMode: settings.usernameMode,
+      suggestedEmail: !settings.emailDomain || mailDomainOf(principal.email) === settings.emailDomain ? principal.email : '',
+      suggestedName: principal.displayName,
     };
   }
 
@@ -645,6 +650,8 @@ export class MailService {
       bcc: compose.bcc,
       subject: compose.subject,
       html: compose.html,
+      ...(compose.priority ? { priority: compose.priority } : {}),
+      ...(compose.readReceipt ? { readReceipt: true } : {}),
       ...(headers?.messageId ? { inReplyTo: headers.messageId, references: [...headers.references, headers.messageId].slice(-20) } : {}),
       attachments: all,
     });
@@ -740,6 +747,8 @@ export class MailService {
       bcc,
       subject,
       html,
+      ...(value.priority === 'high' || value.priority === 'low' ? { priority: value.priority } : {}),
+      ...(value.readReceipt === true ? { readReceipt: true } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(forwardOf ? { forwardOf } : {}),
       ...(replaceDraft ? { replaceDraft: { folder: replaceDraft.folder, uid: replaceDraft.uid } } : {}),

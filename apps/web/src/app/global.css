@@ -6,6 +6,7 @@
 @import '@xyflow/react/dist/style.css';
 @source '../../../../packages/features/hrm';
 @source '../../../../packages/features/report';
+@source '../../../../packages/features/mail';
 
 @custom-variant dark (&:is(.dark *));
 
