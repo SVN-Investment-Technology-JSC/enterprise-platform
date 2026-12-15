@@ -716,7 +716,7 @@ import type {
   QuoteFollower,
   QuoteLink,
   SaveCustomFieldRequest,
-  SaveQuoteSignature,
+  SaveMyQuoteSignatureRequest,
 } from '@enterprise-platform/contracts-crm';
 
 export const listQuoteCustomFields = () =>
@@ -726,7 +726,7 @@ export const updateCustomField = (id: string, body: SaveCustomFieldRequest) =>
   send<CustomFieldDefinition>('PUT', `/custom-fields/${encodeURIComponent(id)}`, { entityType: 'quote', ...body });
 export const listQuoteExtraFieldLabels = () => request<string[]>('/quotes/extra-field-labels', { cache: 'no-store' });
 export const getMyQuoteSignature = () => request<MyQuoteSignature>('/quote-signature/me', { cache: 'no-store' });
-export const saveMyQuoteSignature = (body: SaveQuoteSignature) => send<MyQuoteSignature>('PUT', '/quote-signature/me', body);
+export const saveMyQuoteSignature = (body: SaveMyQuoteSignatureRequest) => send<MyQuoteSignature>('PUT', '/quote-signature/me', body);
 export const listQuoteFollowers = (quoteId: string) => request<QuoteFollower[]>(`${quotePath(quoteId)}/followers`, { cache: 'no-store' });
 export const addQuoteFollower = (quoteId: string, userId: string) => send<QuoteFollower>('POST', `${quotePath(quoteId)}/followers`, { userId });
 export const removeQuoteFollower = (quoteId: string, userId: string) =>

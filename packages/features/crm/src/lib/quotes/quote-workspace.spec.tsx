@@ -1582,7 +1582,7 @@ describe('Danh sách báo giá: Cần tôi duyệt (TC-TSK-16)', () => {
 
 
 describe('Chữ ký báo giá và trường thêm nhanh trên màn báo giá', () => {
-  const SIGNED = { name: 'Nguyễn Văn An', title: 'Trưởng phòng KD', phone: '0912 345 678', email: 'an@x.vn', lines: ['Zalo: 0912'] };
+  const SIGNED = 'Nguyễn Văn An\nTrưởng phòng KD\nSĐT: 0912 345 678';
   const signedDetail = () => fixtureDetail(fixtureVersion({ form: { ...fixtureVersion().form, signature: SIGNED } }));
   const signatureRegion = () => screen.getByRole('region', { name: 'Chữ ký báo giá' });
 
@@ -1592,7 +1592,7 @@ describe('Chữ ký báo giá và trường thêm nhanh trên màn báo giá', (
     mockApi.createQuote.mockResolvedValue({ id: 'q-new', code: 'BG-01' });
     stubOrganizations();
     render(<NewQuoteScreen onBack={jest.fn()} onCreated={jest.fn()} />);
-    await waitFor(() => expect(signatureRegion().textContent).toContain('Nguyễn Văn An · Trưởng phòng KD · 0912 345 678'));
+    await waitFor(() => expect(signatureRegion().textContent).toContain('Nguyễn Văn An'));
     fireEvent.click(await screen.findByText('chọn Công ty A'));
     fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'Báo giá trạm bơm' } });
     await act(async () => {
@@ -1630,15 +1630,15 @@ describe('Chữ ký báo giá và trường thêm nhanh trên màn báo giá', (
     mockApi.updateQuoteVersion.mockResolvedValue(signedDetail());
     renderEditor(signedDetail());
     await screen.findByText('Thông tin chung');
-    expect(signatureRegion().textContent).toContain('Nguyễn Văn An · Trưởng phòng KD');
+    expect(signatureRegion().textContent).toContain('Nguyễn Văn An');
     fireEvent.click(within(signatureRegion()).getByRole('button', { name: /Chữ ký báo giá/ }));
-    fireEvent.change(within(signatureRegion()).getByLabelText(/Họ tên/), { target: { value: 'An Khác' } });
+    fireEvent.change(within(signatureRegion()).getByRole('textbox'), { target: { value: 'An Khác\nDEV' } });
     fireEvent.click(button('Lưu'));
     await waitFor(() =>
-      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, expect.objectContaining({ signature: { ...SIGNED, name: 'An Khác' } })),
+      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, expect.objectContaining({ signature: 'An Khác\nDEV' })),
     );
     fireEvent.click(within(signatureRegion()).getByRole('button', { name: 'Lưu làm chữ ký của tôi' }));
-    await waitFor(() => expect(mockApi.saveMyQuoteSignature).toHaveBeenCalledWith(expect.objectContaining({ name: 'Nguyễn Văn An' })));
+    await waitFor(() => expect(mockApi.saveMyQuoteSignature).toHaveBeenCalledWith({ signature: SIGNED }));
   });
 
   it('người chỉ xem: mục Chữ ký chỉ đọc, không có nút lưu', async () => {
@@ -1647,7 +1647,7 @@ describe('Chữ ký báo giá và trường thêm nhanh trên màn báo giá', (
     await screen.findByText('Thông tin chung');
     fireEvent.click(within(signatureRegion()).getByRole('button', { name: /Chữ ký báo giá/ }));
     expect(within(signatureRegion()).queryByRole('button', { name: 'Lưu làm chữ ký của tôi' })).toBeNull();
-    expect(within(signatureRegion()).queryByLabelText(/Họ tên/)).toBeNull();
+    expect(within(signatureRegion()).queryByRole('textbox')).toBeNull();
   });
 
   it('thêm trường nhanh trong khối thông tin báo giá rồi Lưu gửi extraFields theo thứ tự', async () => {

@@ -200,7 +200,7 @@ describe('trường thêm nhanh (model)', () => {
       fees: [],
       note: '',
       custom: {},
-      signature: { name: '', title: '', phone: '', email: '', lines: '' },
+      signature: '',
     } as const;
     const a = { ...base, extra: rows } as Parameters<
       typeof sameQuoteDetails
@@ -215,10 +215,10 @@ describe('trường thêm nhanh (model)', () => {
   });
 });
 
-describe('chữ ký trong khối thông tin báo giá', () => {
-  it('đổi chữ ký thì báo có thay đổi chưa lưu; chữ ký rỗng gửi null', () => {
-    const base = { priceDate: '', shipping: '', shippingVat: '', shippingCost: '', discount: { percent: '', amount: '' }, tax: { percent: '', amount: '' }, fees: [], note: '', custom: {}, extra: [], signature: { name: '', title: '', phone: '', email: '', lines: '' } } as Parameters<typeof sameQuoteDetails>[0];
-    expect(sameQuoteDetails(base, { ...base, signature: { ...base.signature, name: 'An' } })).toBe(false);
-    expect(sameQuoteDetails(base, { ...base, signature: { ...base.signature, name: ' ' } })).toBe(true);
+describe('thông tin liên hệ (chữ ký) trong khối thông tin báo giá', () => {
+  it('đổi nội dung thì báo có thay đổi chưa lưu; khoảng trắng thừa thì không', () => {
+    const base = { priceDate: '', shipping: '', shippingVat: '', shippingCost: '', discount: { percent: '', amount: '' }, tax: { percent: '', amount: '' }, fees: [], note: '', custom: {}, extra: [], signature: 'An\nKD' } as Parameters<typeof sameQuoteDetails>[0];
+    expect(sameQuoteDetails(base, { ...base, signature: 'An\nKD\nSĐT' })).toBe(false);
+    expect(sameQuoteDetails(base, { ...base, signature: ' An  \nKD \n\n' })).toBe(true);
   });
 });

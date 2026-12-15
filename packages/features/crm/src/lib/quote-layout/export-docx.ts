@@ -342,7 +342,8 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
       const label = item.label ? `${bind(item.label)}:${/\r?\n/.test(value) ? '\n' : ' '}` : '';
       return paragraph([...runs(prefix), ...runs(label, { bold: true }), ...runs(value)], {
         before: mmToTwip(0.6),
-        ...(block.numbered ? { indentLeft: mmToTwip(6), hanging: mmToTwip(6) } : {}),
+        indentLeft: mmToTwip(6),
+        hanging: mmToTwip(6),
       });
     });
 

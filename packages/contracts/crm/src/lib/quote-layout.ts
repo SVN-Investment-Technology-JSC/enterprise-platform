@@ -332,8 +332,7 @@ export const QUOTE_LAYOUT_VARIABLES: readonly QuoteLayoutVariable[] = [
   { key: 'owner.name', label: 'Tên người phụ trách', group: 'owner' },
   { key: 'owner.email', label: 'Email người phụ trách', group: 'owner' },
   { key: 'owner.phone', label: 'Điện thoại người phụ trách', group: 'owner' },
-  { key: 'owner.title', label: 'Chức danh người phụ trách', group: 'owner' },
-  { key: 'owner.contact', label: 'Chữ ký, liên hệ người phụ trách (nhiều dòng)', group: 'owner' },
+  { key: 'owner.contact', label: 'Chữ ký người lập (nhiều dòng)', group: 'owner' },
   { key: 'totals.subtotal', label: 'Cộng tiền hàng', group: 'totals' },
   { key: 'totals.discount', label: 'Chiết khấu', group: 'totals' },
   { key: 'totals.fees', label: 'Phí', group: 'totals' },
@@ -553,77 +552,42 @@ export function amountInWordsVi(amount: number | null | undefined): string {
 // Bố cục mặc định (theo BG.pdf)
 // ---------------------------------------------------------------------------
 
-/** Bố cục dùng khi mẫu chưa thiết kế: đầu trang công ty, "BÁO GIÁ", thông tin khách, bảng hàng, tổng, điều khoản, chữ ký. */
-export const QUOTE_EXTRA_BLOCK_TITLE = 'Thông tin bổ sung';
-
 /**
- * Bố cục dùng khi in: có trường thêm nhanh (`count` > 0) thì tự thêm khối "Thông tin bổ sung" (tiêu đề và bảng nhãn,
- * giá trị) ngay sau khối tổng cộng (không có thì sau bảng hàng, không có nữa thì cuối bố cục). Không sửa bố cục đã lưu,
- * nên mẫu cũ không hỏng; không có trường thì trả đúng bố cục đưa vào.
+ * Bố cục dùng khi in: có trường thêm nhanh (`count` > 0) thì tự thêm một danh sách không đánh số, mỗi trường một dòng liền
+ * "Nhãn: giá trị" (nhãn đậm, cùng lề trái và kiểu chữ với mục "1. Hiệu lực báo giá: ..."), ngay sau khối điều khoản (không
+ * có thì sau khối tổng cộng, rồi sau bảng hàng, không có nữa thì cuối bố cục). Không sửa bố cục đã lưu, nên mẫu cũ không
+ * hỏng; không có trường thì trả đúng bố cục đưa vào.
  */
-export function withQuoteExtraFieldsBlock(
-  layout: QuoteLayout,
-  count: number,
-): QuoteLayout {
+export function withQuoteExtraFieldsBlock(layout: QuoteLayout, count: number): QuoteLayout {
   if (!(count > 0)) return layout;
   const items = Array.from({ length: count }, (_, index) => ({
     label: `{{${quoteLayoutExtraVariable(index + 1, 'label')}}}`,
     value: `{{${quoteLayoutExtraVariable(index + 1, 'value')}}}`,
   }));
-  const blocks: QuoteLayoutBlock[] = [
-    {
-      id: 'extra-title',
-      type: 'text',
-      marginTopMm: 4,
-      align: 'left',
-      runs: [{ text: QUOTE_EXTRA_BLOCK_TITLE, bold: true }],
-    },
-    {
-      id: 'extra-grid',
-      type: 'fieldGrid',
-      marginTopMm: 1,
-      columns: 1,
-      labelWidthPct: 30,
-      items,
-    },
-  ];
-  let at = -1;
-  layout.blocks.forEach((block, index) => {
-    if (block.type === 'totals') at = index;
-  });
-  if (at < 0)
-    layout.blocks.forEach((block, index) => {
-      if (block.type === 'lineTable') at = index;
-    });
-  const insertAt = at < 0 ? layout.blocks.length : at + 1;
-  return {
-    ...layout,
-    blocks: [
-      ...layout.blocks.slice(0, insertAt),
-      ...blocks,
-      ...layout.blocks.slice(insertAt),
-    ],
-  };
+  const block: QuoteLayoutBlock = { id: 'extra-terms', type: 'terms', numbered: false, marginTopMm: 1, items };
+  const lastOf = (type: QuoteLayoutBlockType) => layout.blocks.map((item) => item.type).lastIndexOf(type);
+  const at = [lastOf('terms'), lastOf('totals'), lastOf('lineTable')].find((index) => index >= 0) ?? layout.blocks.length - 1;
+  const insertAt = at + 1;
+  return { ...layout, blocks: [...layout.blocks.slice(0, insertAt), block, ...layout.blocks.slice(insertAt)] };
 }
 
-/** Biến mà mẫu đã dùng để in chức danh, email, dòng liên hệ của người lập; có một trong các biến này thì không tự thêm khối liên hệ. */
-const CONTACT_VARIABLES = ['{{owner.contact}}', '{{owner.title}}', '{{owner.email}}'] as const;
+/** Biến mà mẫu đã dùng để in cả chữ ký; có biến này thì không tự thêm khối liên hệ. */
+const CONTACT_VARIABLES = ['{{owner.contact}}'] as const;
 
 /**
- * Bố cục dùng khi in: có chữ ký người lập với chức danh, email hoặc dòng liên hệ (`contact`) mà mẫu chưa dùng biến nào để
- * in chúng thì tự thêm khối "Người liên hệ" (`{{owner.contact}}`) ngay trước khối chữ ký (không có thì cuối bố cục). Mẫu đã
- * có `{{owner.contact}}`, `{{owner.title}}` hoặc `{{owner.email}}` thì giữ nguyên: chữ ký nối vào các biến đó.
+ * Bố cục dùng khi in: có chữ ký người lập (`contact`) mà mẫu chưa dùng `{{owner.contact}}` thì tự thêm mục "Người liên hệ:"
+ * (nhãn đậm, nội dung chữ ký nhiều dòng ngay dưới, cùng lề trái với các mục phía trên) ngay trước khối chữ ký (không có thì
+ * cuối bố cục). Mẫu đã có `{{owner.contact}}` thì giữ nguyên.
  */
 export function withQuoteContactBlock(layout: QuoteLayout, contact: boolean): QuoteLayout {
   if (!contact) return layout;
   const text = JSON.stringify(layout.blocks);
   if (CONTACT_VARIABLES.some((variable) => text.includes(variable))) return layout;
   const block: QuoteLayoutBlock = {
-    id: 'contact-grid',
-    type: 'fieldGrid',
-    marginTopMm: 4,
-    columns: 1,
-    labelWidthPct: 30,
+    id: 'contact-terms',
+    type: 'terms',
+    numbered: false,
+    marginTopMm: 1,
     items: [{ label: 'Người liên hệ', value: '{{owner.contact}}' }],
   };
   const signatureAt = layout.blocks.findIndex((item) => item.type === 'signature');

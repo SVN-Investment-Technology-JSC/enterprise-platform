@@ -241,30 +241,23 @@ export interface QuoteExtraField {
 // ---------------------------------------------------------------------------
 
 /**
- * Chữ ký của người lập báo giá: lưu riêng cho mỗi người (`GET/PUT /v1/quote-signature/me`), mỗi báo giá chụp một bản
- * (`QuoteFormData.signature`). Trong `quote_versions.custom_fields` là khoá `s:signature`; API không lộ khoá này.
+ * Chữ ký của người lập báo giá: MỘT đoạn văn bản thuần nhiều dòng (họ tên, chức danh, điện thoại, email, lời chào...).
+ * Lưu riêng cho mỗi người (`GET/PUT /v1/quote-signature/me`), mỗi báo giá chụp một bản (`QuoteFormData.signature`).
+ * Trong `quote_versions.custom_fields` là khoá `s:signature`; API không lộ khoá này.
+ *
+ * Dữ liệu cũ dạng `{name,title,phone,email,lines}` được server đọc và đổi thành văn bản nhiều dòng khi đọc.
  */
 export const QUOTE_SIGNATURE_KEY = 's:signature';
-export const QUOTE_SIGNATURE_LIMITS = { name: 100, title: 100, phone: 30, email: 120, lines: 5, line: 200 } as const;
+export const QUOTE_SIGNATURE_LIMITS = { chars: 1000, lines: 10 } as const;
 
-export interface QuoteSignature {
-  /** Họ tên hiển thị trên báo giá (biến `owner.name`). */
-  readonly name: string;
-  /** Chức danh (biến `owner.title`). */
-  readonly title: string;
-  readonly phone: string;
-  readonly email: string;
-  /** Vài dòng tự do (địa chỉ văn phòng, zalo...), tối đa `QUOTE_SIGNATURE_LIMITS.lines` dòng. */
-  readonly lines: readonly string[];
-}
+export type QuoteSignature = string;
 
-/** Gửi lên: trường không gửi coi là rỗng. Gửi `null` ở yêu cầu báo giá là xoá chữ ký của báo giá đó. */
-export interface SaveQuoteSignature {
-  readonly name?: string | null;
-  readonly title?: string | null;
-  readonly phone?: string | null;
-  readonly email?: string | null;
-  readonly lines?: readonly string[] | null;
+/** Gửi lên: văn bản chữ ký; rỗng hoặc `null` là không có chữ ký (xoá). */
+export type SaveQuoteSignature = string | null;
+
+/** Thân `PUT /v1/quote-signature/me`: văn bản liên hệ mặc định mới (thay toàn bộ); rỗng hoặc `null` là xoá. */
+export interface SaveMyQuoteSignatureRequest {
+  readonly signature: string | null;
 }
 
 /** Chữ ký đã lưu của chính người dùng; `signature` rỗng là chưa đặt. */
@@ -273,10 +266,26 @@ export interface MyQuoteSignature {
   readonly updatedAt: string | null;
 }
 
-export const EMPTY_QUOTE_SIGNATURE: QuoteSignature = { name: '', title: '', phone: '', email: '', lines: [] };
+export const isQuoteSignatureEmpty = (value: string | null | undefined): boolean => !value || !value.trim();
 
-export const isQuoteSignatureEmpty = (value: QuoteSignature | null | undefined): boolean =>
-  !value || (!value.name.trim() && !value.title.trim() && !value.phone.trim() && !value.email.trim() && !value.lines.some((line) => line.trim()));
+const SIGNATURE_PHONE_LINE = /(điện thoại|dien thoai|\bsđt\b|\bđt\b|\bsdt\b|\btel\b|\bhotline\b)/i;
+const SIGNATURE_PHONE_NUMBER = /\+?\d[\d .()-]{7,}\d/;
+
+/**
+ * Cố gắng trích họ tên (dòng đầu), điện thoại, email từ văn bản chữ ký để nối vào mẫu in cũ dùng `owner.name`,
+ * `owner.phone`, `owner.email`. Chỉ là phỏng đoán: không tìm được thì trả chuỗi rỗng (mẫu in giữ thông tin người phụ trách).
+ */
+export function quoteSignatureContacts(text: string | null | undefined): { name: string; phone: string; email: string } {
+  const lines = (text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const name = lines[0] && !lines[0].includes('@') && !SIGNATURE_PHONE_LINE.test(lines[0]) && !SIGNATURE_PHONE_NUMBER.test(lines[0]) ? lines[0] : '';
+  const phoneLine = lines.find((line) => SIGNATURE_PHONE_LINE.test(line) || SIGNATURE_PHONE_NUMBER.test(line)) ?? '';
+  const phone = (SIGNATURE_PHONE_NUMBER.exec(phoneLine)?.[0] ?? '').trim();
+  const email = /[^\s:;,<>()]+@[^\s:;,<>()]+\.[^\s:;,<>()]+/.exec(lines.find((line) => line.includes('@')) ?? '')?.[0] ?? '';
+  return { name, phone, email };
+}
 
 /**
  * Một dòng trường thêm nhanh gửi lên. Gửi `extraFields` là thay TOÀN BỘ danh sách (thứ tự mảng là thứ tự hiển thị);

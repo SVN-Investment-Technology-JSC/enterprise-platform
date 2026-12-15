@@ -20,7 +20,7 @@ import type {
   QuoteCodeSettings,
   QuoteLinePickerSettings,
   MyQuoteSignature,
-  SaveQuoteSignature,
+  SaveMyQuoteSignatureRequest,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -314,7 +314,7 @@ export class QuoteFormController {
   }
 
   @Put('quote-signature/me')
-  saveMySignature(@Req() request: CrmRequest, @Body() payload: Payload<SaveQuoteSignature>): Promise<MyQuoteSignature> {
+  saveMySignature(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSignatureRequest>): Promise<MyQuoteSignature> {
     return runCrm(() => this.form.saveMySignature(crmActor(request), body(payload)));
   }
 

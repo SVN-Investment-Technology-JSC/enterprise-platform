@@ -331,16 +331,17 @@ describe('khối "Thông tin bổ sung" tự thêm khi in', () => {
       const types = blocksOf(container).map(
         (element) => element.dataset.blockType,
       );
-      expect(types.length).toBe(layout.blocks.length + 2);
-      const totalsAt = layout.blocks.findIndex(
-        (block) => block.type === 'totals',
+      expect(types.length).toBe(layout.blocks.length + 1);
+      const termsAt = layout.blocks.findIndex(
+        (block) => block.type === 'terms',
       );
-      expect(types.slice(totalsAt + 1, totalsAt + 3)).toEqual([
-        'text',
-        'fieldGrid',
-      ]);
-      expect(screen.getByText('Thông tin bổ sung')).toBeTruthy();
-      expect(screen.getByText('12 tháng')).toBeTruthy();
+      expect(types.slice(termsAt, termsAt + 2)).toEqual(['terms', 'terms']);
+      // Mỗi trường một dòng liền "Nhãn: giá trị" (nhãn đậm), không còn tiêu đề và cột nhãn rộng.
+      expect(screen.queryByText('Thông tin bổ sung')).toBeNull();
+      const line = Array.from(
+        container.querySelectorAll('[data-block-type="terms"] li'),
+      ).find((item) => item.textContent?.startsWith('Bảo hành:'));
+      expect(line?.textContent).toBe('Bảo hành: 12 tháng');
       expect(container.querySelector('script')).toBeNull();
       // Chữ người dùng gõ là chữ thuần: không bị đọc lại thành biến, không thành HTML.
       expect(container.textContent).toContain('{{customer.name}} <b>đậm</b>');
@@ -362,11 +363,11 @@ describe('khối "Thông tin bổ sung" tự thêm khi in', () => {
   });
 });
 
-describe('khối "Người liên hệ" tự thêm từ chữ ký', () => {
+describe('mục "Người liên hệ" tự thêm từ chữ ký', () => {
   const signedData = () =>
     buildQuoteLayoutData({
       detail: fixtureDetail(
-        fixtureVersion({ form: { ...fixtureVersion().form, signature: { name: 'Trần Thị Bình', title: 'Trưởng phòng KD', phone: '0988', email: 'binh@x.vn', lines: ['<b>Zalo</b>'] } } }),
+        fixtureVersion({ form: { ...fixtureVersion().form, signature: 'Trần Thị Bình\nTrưởng phòng KD\nĐT: 0988\nEmail: binh@x.vn\n<b>Zalo</b>' } }),
       ),
       customer: fixtureCustomer(),
       now,
@@ -377,23 +378,24 @@ describe('khối "Người liên hệ" tự thêm từ chữ ký', () => {
     const { container } = render(<QuoteLayoutView layout={layout} data={signedData()} mode="print" />);
     const types = blocksOf(container).map((element) => element.dataset.blockType);
     expect(types.length).toBe(layout.blocks.length + 1);
-    expect(types[types.length - 2]).toBe('fieldGrid');
+    expect(types[types.length - 2]).toBe('terms');
     expect(types[types.length - 1]).toBe('signature');
     expect(container.textContent).toContain('Trưởng phòng KD');
     expect(container.textContent).toContain('Email: binh@x.vn');
+    expect(container.textContent).toContain('Người liên hệ:');
     expect(container.textContent).toContain('<b>Zalo</b>');
     expect(container.querySelector('b')).toBeNull();
   });
 
-  it('mẫu đã dùng {{owner.email}} thì không thêm, chữ ký nối vào biến đó', () => {
+  it('mẫu đã dùng {{owner.contact}} thì không thêm, chữ ký nối vào biến đó', () => {
     const layout = defaultQuoteLayout();
     const custom: QuoteLayout = {
       ...layout,
-      blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [...block.items, { label: 'Liên hệ', value: '{{owner.email}}' }] } : block)),
+      blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [...block.items, { label: 'Liên hệ', value: '{{owner.contact}}' }] } : block)),
     };
     const { container } = render(<QuoteLayoutView layout={custom} data={signedData()} mode="print" />);
     expect(blocksOf(container)).toHaveLength(layout.blocks.length);
-    expect(container.textContent).toContain('binh@x.vn');
+    expect(container.textContent).toContain('Email: binh@x.vn');
   });
 
   it('báo giá không có chữ ký: bố cục giữ nguyên', () => {

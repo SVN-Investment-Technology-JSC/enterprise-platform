@@ -10,7 +10,6 @@
  */
 import type {
   CustomFieldValue,
-  QuoteSignature,
   SaveQuoteExtraField,
   PriceListSummary,
   QuoteDetail,
@@ -293,7 +292,7 @@ export interface BlankQuoteInput {
   /** Trường thêm nhanh đã dựng bằng `buildExtraFields`. */
   readonly extraFields?: readonly SaveQuoteExtraField[];
   /** Chữ ký người lập đang nhập (màn lập mới). */
-  readonly signature?: QuoteSignature | null;
+  readonly signature?: string | null;
   readonly customer?: { readonly id: string; readonly code: string; readonly name: string } | null;
   readonly opportunity?: { readonly id: string; readonly name: string } | null;
   /** Bảng giá đang chọn ở màn lập mới (chưa lưu). */

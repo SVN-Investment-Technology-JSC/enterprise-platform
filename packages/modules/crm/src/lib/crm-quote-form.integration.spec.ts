@@ -453,60 +453,90 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
       ).rejects.toBeDefined();
     });
 
-    it('chữ ký báo giá: lưu riêng từng người, báo giá mới tự điền, mỗi báo giá giữ bản chụp, sửa riêng được, phiên bản mới mang theo', async () => {
+    it('chữ ký báo giá (một ô văn bản): lưu riêng từng người, báo giá mới tự điền, mỗi báo giá giữ bản chụp, sửa riêng được, phiên bản mới mang theo', async () => {
     // Chưa đặt chữ ký: báo giá mới không có chữ ký; báo giá cũ vẫn đọc được.
     expect(await form.mySignature(nv1)).toEqual({ signature: null, updatedAt: null });
     const none = await draft(quotes);
     expect(none.version.form.signature).toBeNull();
 
-    // Người chỉ xem không đặt được; chữ ký sai bị 400.
-    await expect(form.saveMySignature(viewer, { name: 'X' })).rejects.toMatchObject({ statusCode: 403 });
-    await expect(form.saveMySignature(nv1, { name: 'a'.repeat(101) })).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' });
-    await expect(form.saveMySignature(nv1, { lines: ['1', '2', '3', '4', '5', '6'] })).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' });
+    // Người chỉ xem không đặt được; chữ ký quá giới hạn bị 400 SIGNATURE_INVALID.
+    await expect(form.saveMySignature(viewer, { signature: 'X' })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(form.saveMySignature(nv1, { signature: 'a'.repeat(1001) })).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' });
+    await expect(form.saveMySignature(nv1, { signature: Array.from({ length: 11 }, (_, i) => `d${i}`).join('\n') })).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' });
 
-    const mine = await form.saveMySignature(nv1, { name: ' Nguyễn Văn An ', title: 'Trưởng phòng KD', phone: '0912 345 678', email: 'an@x.vn', lines: ['Zalo: 0912', ''] });
-    expect(mine.signature).toEqual({ name: 'Nguyễn Văn An', title: 'Trưởng phòng KD', phone: '0912 345 678', email: 'an@x.vn', lines: ['Zalo: 0912'] });
+    const TEXT = 'HỒ THỌ\nDEV\nĐiện thoại: 0912 345 678\nEmail: tho@x.vn';
+    const mine = await form.saveMySignature(nv1, { signature: `  ${TEXT}  \r\n\r\n` });
+    expect(mine.signature).toBe(TEXT);
     expect(mine.updatedAt).toEqual(expect.any(String));
-    // Của người khác không đọc được qua chính mình, và không lẫn nhau.
+    // Lưu ở settings dạng văn bản; của người khác không đọc được qua chính mình.
+    const row = await handle.pool.query(`SELECT value FROM crm_schema.settings WHERE key = $1`, [`quote.signature.${NV1}`]);
+    expect(row.rows[0].value).toBe(TEXT);
     expect((await form.mySignature(nv3)).signature).toBeNull();
 
     // Báo giá mới của nv1 tự điền; không lọt vào customFields.
     const created = await draft(quotes);
-    expect(created.version.form.signature).toMatchObject({ name: 'Nguyễn Văn An', title: 'Trưởng phòng KD' });
+    expect(created.version.form.signature).toBe(TEXT);
     expect(created.version.form.customFields).toEqual({});
     const raw = await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE quote_id = $1`, [created.id]);
-    expect(Object.keys(raw.rows[0].custom_fields)).toEqual(['s:signature']);
+    expect(raw.rows[0].custom_fields).toEqual({ 's:signature': TEXT });
 
     // Gửi `signature` khi tạo thì dùng bản gửi; `null` là không có chữ ký.
-    const custom = await draft(quotes, { signature: { name: 'Người khác', phone: '0900' } });
-    expect(custom.version.form.signature).toMatchObject({ name: 'Người khác', phone: '0900', email: '' });
-    const off = await draft(quotes, { signature: null });
-    expect(off.version.form.signature).toBeNull();
+    expect((await draft(quotes, { signature: 'Người khác\n0900' })).version.form.signature).toBe('Người khác\n0900');
+    expect((await draft(quotes, { signature: null })).version.form.signature).toBeNull();
 
     // Đổi chữ ký cá nhân sau này không đổi báo giá đã lập.
-    await form.saveMySignature(nv1, { name: 'An Mới' });
-    expect((await quotes.get(nv1, created.id)).version.form.signature?.name).toBe('Nguyễn Văn An');
-    expect((await draft(quotes)).version.form.signature?.name).toBe('An Mới');
+    await form.saveMySignature(nv1, { signature: 'An Mới' });
+    expect((await quotes.get(nv1, created.id)).version.form.signature).toBe(TEXT);
+    expect((await draft(quotes)).version.form.signature).toBe('An Mới');
 
-    // Sửa riêng cho báo giá; không gửi thì giữ; null thì xoá.
-    let current = await quotes.updateVersion(nv1, created.id, 1, { revision: created.version.revision, signature: { name: 'Chữ ký riêng', lines: ['Dòng 1'] } });
-    expect(current.version.form.signature).toMatchObject({ name: 'Chữ ký riêng', lines: ['Dòng 1'] });
+    // Sửa riêng cho báo giá; không gửi thì giữ.
+    let current = await quotes.updateVersion(nv1, created.id, 1, { revision: created.version.revision, signature: 'Chữ ký riêng\nDòng 2' });
+    expect(current.version.form.signature).toBe('Chữ ký riêng\nDòng 2');
     current = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, note: 'x' });
-    expect(current.version.form.signature?.name).toBe('Chữ ký riêng');
+    expect(current.version.form.signature).toBe('Chữ ký riêng\nDòng 2');
+    await expect(quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, signature: 'a'.repeat(1001) })).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' });
 
-    // Gửi rồi sửa: phiên bản 2 mang theo chữ ký.
+    // Gửi rồi sửa: phiên bản 2 mang theo chữ ký; xoá ở phiên bản 2 không đổi phiên bản 1.
     current = await quotes.submit(nv1, created.id, 1, { revision: current.version.revision });
     current = await quotes.send(nv1, created.id, 1, { revision: current.version.revision });
     const v2 = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, note: 'bản 2' });
     expect(v2.currentVersion).toBe(2);
-    expect(v2.version.form.signature?.name).toBe('Chữ ký riêng');
+    expect(v2.version.form.signature).toBe('Chữ ký riêng\nDòng 2');
     const cleared = await quotes.updateVersion(nv1, created.id, 2, { revision: v2.version.revision, signature: null });
     expect(cleared.version.form.signature).toBeNull();
-    expect((await quotes.get(nv1, created.id, '1')).version.form.signature?.name).toBe('Chữ ký riêng');
+    expect((await quotes.get(nv1, created.id, '1')).version.form.signature).toBe('Chữ ký riêng\nDòng 2');
 
     // Xoá chữ ký cá nhân (rỗng hẳn): báo giá mới không có.
-    expect((await form.saveMySignature(nv1, {})).signature).toBeNull();
+    expect((await form.saveMySignature(nv1, { signature: null })).signature).toBeNull();
     expect((await draft(quotes)).version.form.signature).toBeNull();
+  });
+
+  it('chữ ký: dữ liệu cũ dạng đối tượng (settings và custom_fields) đọc được, tự đổi thành văn bản nhiều dòng; lưu lại thì ghi dạng mới', async () => {
+    const legacy = { name: 'Nguyễn Văn An', title: 'Trưởng phòng KD', phone: '0912 345 678', email: 'an@x.vn', lines: ['Zalo: 0912', ''] };
+    const TEXT = 'Nguyễn Văn An\nTrưởng phòng KD\nĐiện thoại: 0912 345 678\nEmail: an@x.vn\nZalo: 0912';
+    // Chữ ký cá nhân cũ trong settings.
+    await handle.pool.query(`INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [`quote.signature.${NV1}`, JSON.stringify(legacy), NV1]);
+    expect((await form.mySignature(nv1)).signature).toBe(TEXT);
+    // Báo giá mới tự điền (dạng văn bản), không sửa dòng cũ trong settings.
+    const created = await quotes.create(nv1, { customerId, priceListId });
+    expect(created.version.form.signature).toBe(TEXT);
+    const stored = await handle.pool.query(`SELECT value FROM crm_schema.settings WHERE key = $1`, [`quote.signature.${NV1}`]);
+    expect(stored.rows[0].value).toEqual(legacy);
+    // Báo giá cũ có s:signature dạng đối tượng trong custom_fields.
+    await handle.pool.query(`UPDATE crm_schema.quote_versions SET custom_fields = $2::jsonb WHERE quote_id = $1`, [created.id, JSON.stringify({ 's:signature': legacy })]);
+    expect((await quotes.get(nv1, created.id)).version.form.signature).toBe(TEXT);
+    // Lưu lại báo giá (không đụng chữ ký) giữ nội dung; sửa chữ ký thì ghi dạng mới.
+    let current = await quotes.updateVersion(nv1, created.id, 1, { revision: created.version.revision, note: 'giữ' });
+    expect(current.version.form.signature).toBe(TEXT);
+    const afterKeep = await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE quote_id = $1`, [created.id]);
+    expect(afterKeep.rows[0].custom_fields['s:signature']).toBe(TEXT);
+    current = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, signature: 'Mới\n0900' });
+    expect(current.version.form.signature).toBe('Mới\n0900');
+    // Client cũ vẫn gửi dạng đối tượng thì nhận và đổi thành văn bản.
+    const viaLegacyBody = await form.saveMySignature(nv1, legacy as never);
+    expect(viaLegacyBody.signature).toBe(TEXT);
+    const saved = await handle.pool.query(`SELECT value FROM crm_schema.settings WHERE key = $1`, [`quote.signature.${NV1}`]);
+    expect(saved.rows[0].value).toBe(TEXT);
   });
 
   it('TC-QF-02/03: mã báo giá mặc định giữ dạng BG<yy>; mẫu mã cấu hình, sinh lại lấy số kế tiếp, trùng mã bị 409', async () => {
