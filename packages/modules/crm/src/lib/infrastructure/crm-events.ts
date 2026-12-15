@@ -108,6 +108,8 @@ export interface CrmEventHandler {
 
 export { ModuleNotReadyError, requireReady } from './module-not-ready.js';
 import { requireReady } from './module-not-ready.js';
+import { CRM_CONTRACT_APPROVAL_SOURCE_TYPE, CRM_ORDER_APPROVAL_SOURCE_TYPE } from './approval-flow-attributes.js';
+import { applyObjectApprovalResult } from './postgres-object-approval.store.js';
 
 const WARRANTY_SOURCE = 'crm_warranty';
 const DELIVERY_SOURCE = 'crm_delivery';
@@ -121,7 +123,9 @@ export function isCrmRelevantEvent(type: string, payload: unknown): boolean {
         body.sourceType === 'crm_quote' ||
         body.sourceType === CRM_TENDER_PLAN_SOURCE_TYPE ||
         body.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE ||
-        body.sourceType === CRM_ORDER_CREDIT_SOURCE_TYPE
+        body.sourceType === CRM_ORDER_CREDIT_SOURCE_TYPE ||
+        body.sourceType === CRM_CONTRACT_APPROVAL_SOURCE_TYPE ||
+        body.sourceType === CRM_ORDER_APPROVAL_SOURCE_TYPE
       );
     case PROCEDURE_INSTANCE_REVERSED:
       return body.sourceType === 'crm_quote' || body.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE;
@@ -189,6 +193,12 @@ export function createCrmIntegrationEvents(
         if (event.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE) {
           await requireReady(await quoteTablesReady(database, tenantId), tenantId, type, 'báo giá (0006)');
           await applyBusinessPlanProcedureResult(database, tenantId, event);
+          return;
+        }
+        // Duyệt hợp đồng bán, đơn bán theo Quy trình duyệt của Kinh doanh (migration 0042).
+        if (event.sourceType === CRM_CONTRACT_APPROVAL_SOURCE_TYPE || event.sourceType === CRM_ORDER_APPROVAL_SOURCE_TYPE) {
+          await requireReady(await objectApprovalTablesReady(database, tenantId), tenantId, type, 'duyệt hợp đồng, đơn (0042)');
+          await applyObjectApprovalResult(database, tenantId, event);
           return;
         }
         // Hồ sơ của phân hệ khác: bỏ qua nhanh, không mở transaction.
@@ -356,6 +366,7 @@ async function reconcileProcedureLinks(
     if (event.sourceType === 'crm_quote') await applyQuoteProcedureResult(database, tenantId, event);
     else if (event.sourceType === CRM_TENDER_PLAN_SOURCE_TYPE) await applyTenderPlanProcedureResult(database, tenantId, event);
     else if (event.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE) await applyBusinessPlanProcedureResult(database, tenantId, event);
+    else if (event.sourceType === CRM_CONTRACT_APPROVAL_SOURCE_TYPE || event.sourceType === CRM_ORDER_APPROVAL_SOURCE_TYPE) await applyObjectApprovalResult(database, tenantId, event);
     else await handleReceivableEvent(database, approvals, tenantId, PROCEDURE_INSTANCE_COMPLETED, event);
   }
 }
@@ -373,6 +384,13 @@ async function salesTablesReady(database: CrmDatabase, tenantId: string): Promis
 async function warrantyTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
   const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.warranty_documents') IS NOT NULL AS ready`);
+  return result.rows[0]?.ready === true;
+}
+
+/** Migration duyệt hợp đồng, đơn bán (0042) đã chạy chưa. */
+async function objectApprovalTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
+  const pool = await database.pool(tenantId);
+  const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.object_approvals') IS NOT NULL AS ready`);
   return result.rows[0]?.ready === true;
 }
 

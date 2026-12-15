@@ -64,7 +64,7 @@ export const DEFAULT_RECURRENCE: RecurrenceForm = { frequency: 'NONE', interval:
 export const MAX_TITLE = 200;
 
 export function emptyForm(selfUserId: string, settings: CalendarSettings | null, defaults: FormDefaults): EventForm {
-  const startTime = defaults.startTime ?? '09:00';
+  const startTime = defaults.startTime ?? DEFAULT_START_TIME;
   const type = settings?.eventTypes.filter((entry) => entry.active).sort((a, b) => a.sortOrder - b.sortOrder)[0];
   return {
     title: '',
@@ -78,7 +78,7 @@ export function emptyForm(selfUserId: string, settings: CalendarSettings | null,
     startDate: defaults.startDate,
     startTime,
     endDate: defaults.startDate,
-    endTime: defaults.endTime ?? addMinutesToHhmm(startTime, 60),
+    endTime: defaults.endTime ?? (defaults.startTime ? addMinutesToHhmm(startTime, 60) : DEFAULT_END_TIME),
     expected: '',
     toolIds: [],
     roomId: defaults.roomId ?? '',
@@ -291,13 +291,10 @@ export function assignRole(form: EventForm, role: AttendeeRoleKey, ids: readonly
 
 // ------------------------------------------------------------------ giờ gợi ý khi tạo lịch
 
-/**
- * Giờ gợi ý cho lịch mới trong ngày `day` (yyyy-mm-dd): hôm nay thì giờ tròn kế tiếp (trong khoảng 07:00-21:00), ngày khác
- * thì 09:00; kéo dài 1 giờ.
- */
-export function suggestStart(day: string, now: Date): { readonly startTime: string; readonly endTime: string } {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const hour = day === today ? Math.min(Math.max(now.getHours() + 1, 7), 21) : 9;
-  return { startTime: `${pad(hour)}:00`, endTime: `${pad(hour + 1)}:00` };
+/** Giờ mặc định khi mở form tạo lịch mà không có giờ gợi ý (không bấm vào khung giờ trên lưới tuần/ngày): 07:30 đến 17:00. */
+export const DEFAULT_START_TIME = '07:30';
+export const DEFAULT_END_TIME = '17:00';
+
+export function suggestStart(): { readonly startTime: string; readonly endTime: string } {
+  return { startTime: DEFAULT_START_TIME, endTime: DEFAULT_END_TIME };
 }

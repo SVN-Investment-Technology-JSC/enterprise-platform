@@ -349,7 +349,16 @@ export const ICON_SLOTS = [
     group: 'module',
     label: 'Báo cáo',
     description:
-      'Biểu tượng nhận diện Báo cáo tuỳ biến (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" và kết quả tìm nhanh.',
+      'Biểu tượng nhận diện Báo cáo tuỳ biến (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" ở thanh bên Trang chủ và tiêu đề trang Báo cáo. Chưa gán thì hiện hình biểu đồ mặc định.',
+    colorMode: 'brand',
+    recommendedSize: 24,
+  },
+  {
+    id: 'module.mail',
+    group: 'module',
+    label: 'Mail',
+    description:
+      'Biểu tượng nhận diện Mail (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" ở thanh bên Trang chủ, kết quả tìm nhanh và avatar thông báo thư mới. Chưa gán thì hiện hình phong bì mặc định.',
     colorMode: 'brand',
     recommendedSize: 24,
   },
@@ -1129,6 +1138,7 @@ const MODULE_KEY_TO_SLOT: Record<string, IconSlotId> = {
   chat: 'module.chat',
   calendar: 'module.calendar',
   report: 'module.report',
+  mail: 'module.mail',
   correspondence: 'module.correspondence',
 };
 

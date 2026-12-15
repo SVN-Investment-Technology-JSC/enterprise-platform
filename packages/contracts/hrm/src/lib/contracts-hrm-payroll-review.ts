@@ -96,6 +96,18 @@ export type HrmPayslipKind = 'REGULAR' | 'ADJUSTMENT';
  * Một dòng của phiếu lương cho nhân viên. `amount` luôn không âm; khoản trừ có `type` chứa "DEDUCT".
  * Phiếu điều chỉnh: `change` cho biết tăng hay giảm so với phiếu trước, `delta` là số có dấu.
  */
+/** Một lần bị trừ của khoản phạt theo bậc (đi muộn theo khung phút, quên chấm công). */
+export interface HrmPayslipPenaltyEvent {
+  /** Ngày công, YYYY-MM-DD. */
+  readonly date: string;
+  /** Số phút đi muộn; không có với quên chấm công. */
+  readonly minutes?: number;
+  /** Lần thứ mấy trong tháng (đi muộn: đếm riêng theo từng khung phút). */
+  readonly occurrence: number;
+  /** Số tiền bị trừ của lần này (VND). */
+  readonly amount: number;
+}
+
 export interface HrmPayslipLine {
   readonly name: string;
   readonly type: string;
@@ -103,6 +115,11 @@ export interface HrmPayslipLine {
   readonly explanation: string;
   readonly change?: 'INCREASE' | 'DECREASE';
   readonly delta?: number;
+  /**
+   * Chỉ phiếu thường, chỉ khoản phạt theo bậc có ít nhất một lần bị trừ: từng lần bị trừ theo ngày (lấy từ snapshot lúc
+   * tính lương). Khoản bị ẩn trên phiếu thì không có dòng nên cũng không có chi tiết.
+   */
+  readonly penaltyEvents?: readonly HrmPayslipPenaltyEvent[];
 }
 
 // ---- Màn "Bảng lương": danh sách kỳ theo tháng (GET payroll-overview) ----

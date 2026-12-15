@@ -183,6 +183,29 @@ describe('SynologyGateway', () => {
     await expect(gateway.rename(credentials, '/SAVINA/a.pdf', 'b.pdf')).rejects.toThrow(/hết dung lượng/);
   });
 
+  it('thông tin một mục (liên kết): có thì trả loại, dung lượng, giờ sửa; DSM báo mã lỗi trong dòng của đường dẫn thì là không có', async () => {
+    const dsm = fakeDsm({
+      'SYNO.FileStation.List.getinfo': (params) => {
+        const path = JSON.parse(params.get('path')!)[0] as string;
+        if (path === '/SAVINA/a.pdf') {
+          return { success: true, data: { files: [{ name: 'a.pdf', path, isdir: false, additional: { size: 12, time: { mtime: 1_800_000_000 } } }] } };
+        }
+        if (path === '/SAVINA/HĐ') return { success: true, data: { files: [{ name: 'HĐ', path, isdir: true }] } };
+        return { success: true, data: { files: [{ path, code: 408 }] } };
+      },
+    });
+    const gateway = new SynologyGateway(dsm.fetcher);
+    await expect(gateway.info(credentials, '/SAVINA/a.pdf')).resolves.toEqual({
+      name: 'a.pdf',
+      path: '/SAVINA/a.pdf',
+      isDir: false,
+      sizeBytes: 12,
+      modifiedAt: '2027-01-15T08:00:00.000Z',
+    });
+    await expect(gateway.info(credentials, '/SAVINA/HĐ')).resolves.toMatchObject({ name: 'HĐ', isDir: true, sizeBytes: undefined });
+    await expect(gateway.info(credentials, '/SAVINA/khong.pdf')).resolves.toBeUndefined();
+  });
+
   it('chuyển mục: đích trùng tên thì báo trùng trước khi gọi NAS; không trùng thì chạy tác vụ tới khi xong', async () => {
     const started: URLSearchParams[] = [];
     let polls = 0;

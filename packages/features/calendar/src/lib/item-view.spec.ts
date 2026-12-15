@@ -1,6 +1,6 @@
 import { at, makeItem } from '../test-support/fixtures';
 import { mergeItems } from './calendar-layout';
-import { BUSY_LABEL, itemStartLabel, itemTarget, itemTimeLabel, itemTitle, readableTextColor, safeColor, safeHttpUrl, subjectLabel } from './item-view';
+import { BUSY_LABEL, dayRowLines, itemStartLabel, itemTarget, itemTimeLabel, itemTitle, readableTextColor, safeColor, safeHttpUrl, splitRangeLabel, subjectLabel } from './item-view';
 
 const one = (overrides: Parameters<typeof makeItem>[0]) => mergeItems([makeItem(overrides)])[0];
 
@@ -43,5 +43,25 @@ describe('hiển thị mục', () => {
     expect(safeHttpUrl(`${'java'}script:alert(1)`)).toBeNull();
     expect(safeHttpUrl('  ')).toBeNull();
     expect(safeHttpUrl('không phải url')).toBeNull();
+  });
+});
+
+describe('dòng chữ trong hộp ngày', () => {
+  it('nghỉ phép và công tác: tên người là dòng chính, loại và nơi đến xuống dòng phụ', () => {
+    const trip = one({ key: 't', source: 'TRIP', title: 'Công tác: Bình Phước', subjectName: 'Bùi Công Quyền' });
+    expect(dayRowLines(trip, false)).toEqual({ primary: 'Bùi Công Quyền', secondary: 'Công tác · Bình Phước' });
+    const leave = one({ key: 'l', source: 'LEAVE', title: 'Nghỉ bù (nửa ngày)', subjectName: 'Nguyễn Văn An' });
+    expect(dayRowLines(leave, false)).toEqual({ primary: 'Nguyễn Văn An', secondary: 'Nghỉ bù (nửa ngày)' });
+  });
+
+  it('mục khác giữ tiêu đề làm dòng chính; mục bị che là "Bận"', () => {
+    const meeting = one({ key: 'e', title: 'Họp giao ban', roomName: 'Phòng A' });
+    expect(dayRowLines(meeting, true)).toEqual({ primary: 'Họp giao ban', secondary: 'Lịch - Phòng A - Tôi' });
+    expect(dayRowLines(one({ key: 'm', source: 'TRIP', title: 'Công tác', masked: true }), false).primary).toBe(BUSY_LABEL);
+  });
+
+  it('tách khoảng ngày thành hai dòng', () => {
+    expect(splitRangeLabel('01/12 - 11/12 (11 ngày)')).toEqual(['01/12 - 11/12', '(11 ngày)']);
+    expect(splitRangeLabel('Nửa ngày')).toEqual(['Nửa ngày', '']);
   });
 });

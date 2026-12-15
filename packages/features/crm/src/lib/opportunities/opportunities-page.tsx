@@ -123,7 +123,6 @@ export function OpportunitiesPage({
         <PageHeader
           title="Dự án bán hàng"
           count={count}
-          description="Dự án bán hàng theo luồng và giai đoạn. Bấm một dòng hoặc thẻ để mở dự án."
           actions={
             canWrite ? (
               <button type="button" className={styles.buttonPrimary} onClick={create}>
@@ -235,7 +234,7 @@ function OpportunityTable({
   const [sort, setSort] = useState<SortState>();
   const [pageSize, setPageSize] = useState(CRM_LIST_PAGE_SIZE);
   const query = { q, ownerUserId, stage: stage || undefined, pipelineId: pipelineId || undefined, sort: toSortParam(sort) };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOpportunities({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOpportunities({ ...query, includeBranch: true, page, limit: pageSize }));
   const total = list.loading && !list.items.length ? undefined : list.total;
   useEffect(() => onTotal(total), [onTotal, total]);
 

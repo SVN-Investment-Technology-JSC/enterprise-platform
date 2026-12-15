@@ -4,6 +4,7 @@ import type {
   ProcedureStageDecision,
   ProcedureStepApprover,
 } from './procedure-approval-mode.js';
+import type { ProcedureLinkedInstanceRef, ProcedureLinkedOptions } from './procedure-linked.js';
 import type { ProcedureSourceSummary } from './procedure-source-summary.js';
 import type {
   ProcedureAssignmentResolution,
@@ -190,6 +191,8 @@ export interface ProcedureStepDefinition {
   name: string;
   description?: string;
   linkedDefinitionId?: string;
+  /** Cấu hình hồ sơ nối tiếp (người khởi tạo, chép thuộc tính); vắng = "Hệ thống", không chép (hành vi cũ). */
+  linkedOptions?: ProcedureLinkedOptions;
   /** Vật tư bước này cần; thiếu hàng thì bước bị chặn hoàn tất. */
   materials?: ProcedureStepMaterial[];
   /** Cam kết thời gian hoàn thành bước, tính bằng giờ. Bỏ trống = bước không có SLA. */
@@ -241,11 +244,38 @@ export interface ProcedureDefinition {
    */
   deletedAt?: string;
   /**
+   * Định nghĩa do một phân hệ khác dựng và quản lý (ví dụ luồng duyệt của Kinh doanh): ẩn khỏi danh sách quy trình và
+   * danh sách mở hồ sơ, không sửa, công bố lại hay xoá được ở module Quy trình; chỉ phân hệ nguồn tạo bản mới qua API
+   * nội bộ. Hồ sơ đang chạy vẫn dùng bản chụp của chính nó.
+   */
+  managedBy?: ProcedureManagedBy;
+  /**
    * Cho phép duyệt / không duyệt (huỷ) HÀNG LOẠT hồ sơ của quy trình này ở trang Tổng quan. Vắng hoặc `false` = không
    * cho (mặc định an toàn). Đọc trực tiếp từ quy trình lúc xử lý (không chụp vào hồ sơ), như nhóm quy trình: đây là
    * cách xử lý, không phải luật của luồng, nên bật/tắt áp ngay cho cả hồ sơ đang chạy.
    */
   bulkActions?: ProcedureDefinitionBulkActions;
+}
+
+/** Phân hệ nguồn quản lý một định nghĩa (xem `ProcedureDefinition.managedBy`). */
+export interface ProcedureManagedBy {
+  /** Phân hệ nguồn, ví dụ `crm`. */
+  source: string;
+  /** Mã đối tượng nguồn (luồng duyệt) mà định nghĩa này thuộc về. */
+  ref: string;
+  /** Phiên bản của đối tượng nguồn đã biên dịch ra định nghĩa này. */
+  version: number;
+}
+
+/** Nhóm cố định của định nghĩa do phân hệ khác quản lý (qua được luật "phải có nhóm" lúc công bố). */
+export const PROCEDURE_MANAGED_CATEGORY = 'managed';
+
+/** Yêu cầu dựng và công bố một định nghĩa do phân hệ khác quản lý (`POST internal/managed-definitions`). */
+export interface CreateManagedProcedureDefinitionRequest {
+  readonly source: string;
+  readonly ref: string;
+  readonly version: number;
+  readonly definition: CreateProcedureDefinitionRequest;
 }
 
 /** Thao tác hàng loạt một quy trình cho phép; mỗi cờ vắng = không cho. */
@@ -323,6 +353,8 @@ export interface ProcedureInstanceStep {
   assignments: ProcedureRaciAssignment[];
   /** Quy trình mở tiếp khi bước này xong; chép từ định nghĩa lúc khởi tạo. */
   linkedDefinitionId?: string;
+  /** Cấu hình hồ sơ nối tiếp; chép từ định nghĩa lúc khởi tạo để sửa quy trình về sau không đổi hồ sơ đang chạy. */
+  linkedOptions?: ProcedureLinkedOptions;
   startedAt?: string;
   completedAt?: string;
   /** Chép lại từ định nghĩa lúc khởi tạo, để hồ sơ đang chạy không đổi luật giữa chừng. */
@@ -669,6 +701,10 @@ export interface ProcedureInstance {
   workspaceProject?: ProcedureWorkspaceProjectRef;
   /** Người tạo đơn hộ cho người khởi tạo (`initiatedBy`); vắng là người khởi tạo tự tạo. */
   createdOnBehalfBy?: { userId: string; name: string };
+  /** Hồ sơ cha đã mở hồ sơ này qua "Quy trình nối tiếp" (`sourceType = 'linked_procedure'`). */
+  linkedFrom?: ProcedureLinkedInstanceRef;
+  /** Các hồ sơ nối tiếp hồ sơ này đã mở, theo thứ tự mở. */
+  linkedChildren?: ProcedureLinkedInstanceRef[];
   /** Thiết bị hồ sơ gắn vào; đầu việc của vai E được nạp theo thiết bị này. */
   assetCode?: string;
   /** Thời gian bắt đầu và kết thúc theo kế hoạch (Thông tin chung) */
@@ -791,6 +827,8 @@ export interface CreateProcedureStepInput {
   name: string;
   description?: string;
   linkedDefinitionId?: string;
+  /** Cấu hình hồ sơ nối tiếp; chỉ có nghĩa khi có `linkedDefinitionId` (không có thì server bỏ). */
+  linkedOptions?: ProcedureLinkedOptions;
   slaHours?: number;
   /** Vật tư bước cần; tên và đơn vị sẽ được server điền lúc công bố. */
   materials?: ProcedureStepMaterial[];
@@ -1173,7 +1211,10 @@ export type ProcedureInstanceSourceType =
   | 'finance_voucher'
   | 'manual'
   | 'maintenance_occurrence'
+  /** Hồ sơ xin vật tư (Kho) mở từ một hồ sơ; sourceId là id hồ sơ cha. Hồ sơ nối tiếp mở trước đợt `linked_procedure` cũng mang giá trị này. */
   | 'auto_from_parent'
+  /** Mở bởi "Quy trình nối tiếp" khi một bước của hồ sơ cha xong; sourceId là id hồ sơ cha. */
+  | 'linked_procedure'
   /** Mở theo yêu cầu của một công việc "Theo quy trình" bên Workspace. */
   | 'workspace_work_item'
   /** Mở theo yêu cầu của một việc ngoài dự án "Theo quy trình" bên Workspace. */
@@ -1182,6 +1223,10 @@ export type ProcedureInstanceSourceType =
   | 'crm_quote'
   /** Duyệt đơn bán vượt hạn mức công nợ của Bán hàng; sourceId là id lần gửi duyệt. */
   | 'crm_order_credit'
+  /** Duyệt hợp đồng bán theo Quy trình duyệt của Kinh doanh; sourceId là id lần gửi duyệt (`crm_schema.procedure_links`). */
+  | 'crm_contract_approval'
+  /** Duyệt đơn bán theo Quy trình duyệt của Kinh doanh; sourceId là id lần gửi duyệt. */
+  | 'crm_order_approval'
   /** Duyệt phương án chào thầu của Bán hàng; sourceId là id vòng duyệt (`crm_schema.tender_plan_rounds`). */
   | 'crm_tender_plan'
   /** Duyệt phương án kinh doanh (PAKD) trình riêng của Bán hàng; sourceId là id lần gửi duyệt (CRM phase 3, D3-30). */
@@ -1353,6 +1398,8 @@ export interface CreateProcedureInstanceRequest {
   readonly attributeValues?: Record<string, ProcedureAttributeValue>;
   readonly expectedDefinitionSnapshot?: ProcedureDefinition;
   readonly title?: string;
+  /** Người theo dõi: nhận thông báo kết quả hồ sơ, không có vai xử lý. */
+  readonly observerIds?: readonly string[];
   readonly sourceType?: ProcedureInstanceSourceType;
   readonly sourceId?: string;
   /** Tóm tắt chứng từ gốc cho người duyệt; kiểm bằng `validateProcedureSourceSummary`. */
@@ -1554,6 +1601,9 @@ export interface ProcedureInstanceStepOverviewGateway {
 export interface ProcedureInstanceStepOverview {
   readonly instanceId: string;
   readonly instanceCode: string;
+  /** Định nghĩa mà hồ sơ chạy theo; nguồn (Bán hàng) dùng để biết luồng duyệt nào sinh ra hồ sơ. */
+  readonly definitionId?: string;
+  readonly definitionName?: string;
   readonly status: ProcedureInstance['status'];
   readonly currentStepId?: string;
   readonly completedAt?: string;

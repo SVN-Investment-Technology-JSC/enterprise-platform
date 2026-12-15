@@ -268,9 +268,12 @@ export class PostgresProcedureStore implements ProcedureStore {
         await client.query(`INSERT INTO procedure_schema.steps
           (id,version_id,step_key,step_order,name,description,linked_definition_id,config)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`, [step.id,versionId,step.key,step.order,step.name,
-          // Bản chiếu cấu hình tích hợp để lọc bằng SQL; giá trị thật nằm trong versions.snapshot.
+          // Bản chiếu cấu hình tích hợp và hồ sơ nối tiếp để lọc bằng SQL; giá trị thật nằm trong versions.snapshot.
           step.description ?? null,step.linkedDefinitionId ?? null,
-          JSON.stringify(step.integration ? { integration: step.integration } : {})]);
+          JSON.stringify({
+            ...(step.integration ? { integration: step.integration } : {}),
+            ...(step.linkedOptions ? { linkedOptions: step.linkedOptions } : {}),
+          })]);
       }
       for (const step of definition.steps) for (const assignment of step.assignments) {
         await client.query(`INSERT INTO procedure_schema.raci_assignments

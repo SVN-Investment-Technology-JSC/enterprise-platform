@@ -588,6 +588,9 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       // Mọi thành viên dự án (trừ người gửi) đều nhận "có tin mới" — kể cả người không phụ trách việc này; người tắt kênh thì không.
       const hello = await say('work_item', task.id, project, owner, 'xin chào cả nhà');
       expect(recipients((await noticesFor(hello.id, 'workspace.chat.message.created'))[0]).sort()).toEqual([bystander, mentioned].sort());
+      // Sự kiện mang cả danh sách người đang tắt kênh (để bên gửi cộng quản trị mà không báo người đã tắt).
+      const helloBody = ((await noticesFor(hello.id, 'workspace.chat.message.created'))[0] as { payload: { mutedUserIds?: string[] } }).payload;
+      expect([...(helloBody.mutedUserIds ?? [])].sort()).toEqual([assignee, coWorker].sort());
 
       const ping = await say('work_item', task.id, project, owner, 'gọi @assignee và @mentioned', [assignee, mentioned]);
       const mentionNotice = await noticesFor(ping.id, 'workspace.mention.created');
@@ -617,7 +620,9 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       // Mọi thành viên dự án nhận (phụ trách, thành viên khác, người chỉ được nhắc ở tin khác, cả người cùng làm đã tắt kênh); người gửi không.
       expect(recipients(notice[0]).sort()).toEqual([assignee, bystander, coWorker, mentioned].sort());
       expect((notice[0] as { payload: { payload?: { mentionAll?: boolean } } }).payload).toMatchObject({ mentionAll: true });
-      expect(await noticesFor(all.id, 'workspace.chat.message.created')).toHaveLength(0);
+      // Không báo "có tin mới" cho thành viên (đã có thông báo nhắc tên): sự kiện vẫn ghi nhưng danh sách thành viên rỗng (để bên gửi cộng quản trị).
+      const allNotice = await noticesFor(all.id, 'workspace.chat.message.created');
+      expect(allNotice.flatMap((event) => recipients(event))).toEqual([]);
 
       // Đếm nhắc chưa đọc: mọi người có 1 nhắc (thẻ @all), kể cả người đang tắt kênh (@all vượt qua việc tắt).
       expect(await row(assignee, task.id)).toMatchObject({ unread: 2, unreadMentions: 1 });

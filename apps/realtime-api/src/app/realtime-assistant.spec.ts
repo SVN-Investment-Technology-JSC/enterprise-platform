@@ -111,6 +111,23 @@ describe('dựng thông báo cho trợ lý', () => {
     expect(draftsFromBell(bell({}, { deepLink: '//evil.test' }))[0].notice.link).toBe('/dashboard');
   });
 
+  it('chuông: thông báo điều xe, đăng ký xe, báo cáo, Kho NAS giữ nguyên đích để trợ lý mở đúng trang (loại `notification`, báo toast theo `alert`)', () => {
+    const at = '2026-12-01T01:00:00.000Z';
+    const cases: Array<[string, string, string]> = [
+      ['Nguyễn Văn A vừa xếp lịch điều xe', `/calendar?dispatch=d1&at=${encodeURIComponent(at)}`, `/calendar?dispatch=d1&at=${encodeURIComponent(at)}`],
+      ['Có đăng ký xe chờ duyệt', '/calendar?fleetRequest=r1', '/calendar?fleetRequest=r1'],
+      ['Báo cáo được chia sẻ', '/reports?r=rp1', '/reports?r=rp1'],
+      ['Có tệp mới trên NAS', '/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf', '/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf'],
+      ['Báo giá chờ duyệt', '/modules/crm#quotes/q1', '/modules/crm#quotes/q1'],
+      ['Phụ lục hợp đồng', '/modules/crm#contracts/c1', '/modules/crm#contracts/c1'],
+      ['Điều động mới', '/modules/hrm/secondments?order=o1', '/modules/hrm/secondments?order=o1'],
+    ];
+    for (const [title, deepLink, expected] of cases) {
+      const [draft] = draftsFromBell(bell({}, { module: 'calendar', title, deepLink }));
+      expect(draft.notice).toMatchObject({ category: 'notification', title, link: expected });
+    }
+  });
+
   it('chat nội bộ: mỗi người nhận một thông báo (trừ người gửi), người được nhắc tên thấy "nhắc đến bạn"', () => {
     const drafts = draftsFromChat(event('core.chat.message', chatPayload));
     expect(drafts.map((d) => d.userId).sort()).toEqual([U1, U2].sort());
@@ -142,6 +159,95 @@ describe('dựng thông báo cho trợ lý', () => {
     expect(await draftsFromWorkChat(event('workspace.chat.message.created', { ...payload, recipientUserIds: [ACTOR] }), async () => 'x')).toEqual([]);
   });
 
+  it('nhóm: MỌI người nhận (người gửi đã bị loại sẵn) có toast, không cần được @nhắc; mỗi người một thông báo cùng id', () => {
+    const drafts = draftsFromChat(event('core.chat.message', { ...chatPayload, mentionedUserIds: [], recipientUserIds: [U1, U2, ACTOR] }));
+    expect(drafts.map((d) => d.userId).sort()).toEqual([U1, U2].sort());
+    for (const draft of drafts) {
+      expect(draft.notice).toMatchObject({ id: 'c:msg-1', category: 'chat', title: 'Nguyễn Văn A · Nhóm kế toán' });
+      expect(draft.notice.title).not.toContain('nhắc đến bạn');
+    }
+  });
+
+  it('chat công việc: nhắc tên chỉ báo đúng người được nhắc, cùng id với tin thường để không báo hai lần', async () => {
+    const base = { messageId: 'wm-2', threadId: 'thread-2', entityId: 'item-9', entityType: 'work_item', entityLabel: 'CV-9', actorUserId: ACTOR, excerpt: 'Anh xem giúp' };
+    const normal = await draftsFromWorkChat(event('workspace.chat.message.created', { ...base, recipientUserIds: [U1] }), async () => 'Trần B');
+    const mention = await draftsFromWorkChat(event('workspace.mention.created', { ...base, mentionedUserIds: [U2, ACTOR] }), async () => 'Trần B');
+    expect(normal.map((d) => d.userId)).toEqual([U1]);
+    expect(mention.map((d) => d.userId)).toEqual([U2]);
+    expect(mention[0].notice.title).toContain('nhắc đến bạn');
+    expect(mention[0].notice.id).toBe(normal[0].notice.id);
+  });
+
+  it('thông báo chuông sinh từ tin chat Workspace (trao đổi chung của dự án) không toast lần hai: bản `work_chat` đã báo', () => {
+    expect(draftsFromBell(bell({}, { module: 'workspace', sourceType: 'workspace_chat_message', title: 'Trao đổi chung của dự án X' }))).toEqual([]);
+    // Thông báo chuông khác của Workspace vẫn tới trợ lý như thường.
+    expect(draftsFromBell(bell({}, { module: 'workspace', sourceType: 'workspace_work_item', title: 'Bạn được giao việc' }))).toHaveLength(1);
+  });
+
+  describe('người thấy mọi dự án (quản trị) nhận chat công việc', () => {
+    const ADMIN = '44444444-4444-4444-8444-444444444444';
+    const base = { messageId: 'wm-9', threadId: 'thread-9', entityId: 'item-9', entityType: 'work_item', entityLabel: 'CV-9', actorUserId: ACTOR, excerpt: 'Số liệu mới' };
+    const created = (over: Record<string, unknown> = {}) => event('workspace.chat.message.created', { ...base, recipientUserIds: [U1], ...over });
+
+    it('admin không là thành viên nhận cùng thành viên; admin là thành viên không nhận đôi; admin đã tắt kênh và người gửi không nhận', async () => {
+      const drafts = await draftsFromWorkChat(created(), async () => 'Trần B', [ADMIN, U1, ACTOR]);
+      expect(drafts.map((d) => d.userId).sort()).toEqual([U1, ADMIN].sort());
+      const muted = await draftsFromWorkChat(created({ mutedUserIds: [ADMIN] }), async () => 'Trần B', [ADMIN]);
+      expect(muted.map((d) => d.userId)).toEqual([U1]);
+      // Tin thường chỉ có admin (không còn thành viên nào nhận, ví dụ @all): admin vẫn nhận.
+      expect((await draftsFromWorkChat(created({ recipientUserIds: [] }), async () => 'x', [ADMIN])).map((d) => d.userId)).toEqual([ADMIN]);
+    });
+
+    it('nhắc tên giữ nguyên chỉ người được nhắc, không cộng admin', async () => {
+      const mention = event('workspace.mention.created', { ...base, mentionedUserIds: [U2] });
+      expect((await draftsFromWorkChat(mention, async () => 'x', [ADMIN])).map((d) => d.userId)).toEqual([U2]);
+    });
+
+    function build(admins: () => Promise<readonly string[]>, devices = [U1, ADMIN, U2]) {
+      const emitted: string[] = [];
+      let clock = 1_000;
+      const delivery = new RealtimeAssistantDelivery(
+        {
+          deviceUsers: async () => new Set(devices),
+          inbox: { add: async () => true },
+          webLooking: async () => false,
+          emit: async (_t, userId) => void emitted.push(userId),
+          actorName: async () => 'Trần B',
+          projectAdmins: admins,
+          log: jest.fn(),
+        },
+        () => clock,
+      );
+      return { delivery, emitted, tick: (ms: number) => (clock += ms) };
+    }
+
+    it('giao qua trợ lý: admin có máy nhận; người thường ngoài dự án không; danh sách quản trị đệm 60 giây theo công ty', async () => {
+      const admins = jest.fn().mockResolvedValue([ADMIN.toUpperCase()]);
+      const { delivery, emitted, tick } = build(admins);
+      await delivery.handle(created());
+      expect(emitted.sort()).toEqual([U1, ADMIN].sort());
+      await delivery.handle(created({ messageId: 'wm-10' }));
+      expect(admins).toHaveBeenCalledTimes(1);
+      tick(61_000);
+      await delivery.handle(created({ messageId: 'wm-11' }));
+      expect(admins).toHaveBeenCalledTimes(2);
+    });
+
+    it('nhắc tên không tra quản trị; tra lỗi thì vẫn báo thành viên và không đệm lỗi', async () => {
+      const admins = jest.fn().mockRejectedValueOnce(new Error('DB chậm')).mockResolvedValue([ADMIN]);
+      const { delivery, emitted } = build(admins);
+      await delivery.handle(event('workspace.mention.created', { ...base, mentionedUserIds: [U2] }));
+      expect(emitted).toEqual([U2]);
+      expect(admins).not.toHaveBeenCalled();
+      emitted.length = 0;
+      await delivery.handle(created());
+      expect(emitted).toEqual([U1]);
+      emitted.length = 0;
+      await delivery.handle(created({ messageId: 'wm-12' }));
+      expect(emitted.sort()).toEqual([U1, ADMIN].sort());
+    });
+  });
+
   it('safeLink và stableUuid', () => {
     expect(safeLink('/dashboard#chat/x')).toBe('/dashboard#chat/x');
     for (const bad of ['//x', '/\\x', 'https://x', 'javascript:1', '', '/a\nb', undefined, 5]) expect(safeLink(bad)).toBeUndefined();
@@ -168,7 +274,7 @@ describe('RealtimeAssistantDelivery', () => {
             return true;
           },
         },
-        webOnline: async (_tenant, userId) => (options.online ?? []).includes(userId),
+        webLooking: async (_tenant, userId) => (options.online ?? []).includes(userId),
         emit: async (_tenant, userId, notice) => void emitted.push({ userId, notice }),
         actorName: async () => 'Người gửi',
         log: jest.fn(),
@@ -192,6 +298,15 @@ describe('RealtimeAssistantDelivery', () => {
     await open.delivery.handle(event('core.chat.message', chatPayload));
     expect(open.emitted[0].notice).toMatchObject({ alert: false, category: 'chat' });
     expect(open.stored.size).toBe(1);
+  });
+
+  it('nhóm có nhiều người nhận: mọi người có máy đều được giao, người mở web chỉ ghi danh sách (alert=false), người khác báo ngay', async () => {
+    const { delivery, emitted } = build({ devices: [U1, U2], online: [U2] });
+    await delivery.handle(event('core.chat.message', { ...chatPayload, mentionedUserIds: [] }));
+    expect(emitted.map((e) => [e.userId, e.notice.alert, e.notice.category])).toEqual([
+      [U1, true, 'chat'],
+      [U2, false, 'chat'],
+    ]);
   });
 
   it('sự kiện giao lại không báo lần hai (hộp khử trùng theo người và mã)', async () => {
@@ -223,7 +338,7 @@ describe('RealtimeAssistantDelivery', () => {
         throw new Error('DB sập');
       },
       inbox: { add: async () => true },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async () => undefined,
       actorName: async () => 'x',
       log: jest.fn(),
@@ -235,7 +350,7 @@ describe('RealtimeAssistantDelivery', () => {
     const partial = new RealtimeAssistantDelivery({
       deviceUsers: async () => new Set([U1, U2]),
       inbox: { add: async () => true },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async (_t, userId) => {
         if (first) {
           first = false;
@@ -251,7 +366,7 @@ describe('RealtimeAssistantDelivery', () => {
   });
 
   it('tắt bằng cờ thì bỏ qua êm, và nhận biết đúng loại sự kiện', async () => {
-    const off = new RealtimeAssistantDelivery({ deviceUsers: jest.fn(), inbox: { add: jest.fn() }, webOnline: jest.fn(), emit: jest.fn(), actorName: jest.fn() } as never, Date.now, false);
+    const off = new RealtimeAssistantDelivery({ deviceUsers: jest.fn(), inbox: { add: jest.fn() }, webLooking: jest.fn(), emit: jest.fn(), actorName: jest.fn() } as never, Date.now, false);
     await expect(off.handle(bell())).resolves.toBeUndefined();
     for (const type of ASSISTANT_SOURCE_EVENTS) expect(RealtimeAssistantDelivery.handles(type)).toBe(true);
     expect(RealtimeAssistantDelivery.handles('core.chat.changed')).toBe(false);
@@ -398,7 +513,7 @@ describe('thông báo chuông bị xoá vì việc đã xong → trợ lý', () 
           return sourceIds.length;
         },
       },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async () => undefined,
       emitRemoved: async (_tenant, userId, removal) => void emitted.push({ userId, removal }),
       actorName: async () => 'Người gửi',
@@ -425,7 +540,7 @@ describe('thông báo chuông bị xoá vì việc đã xong → trợ lý', () 
     const failingDeps = new RealtimeAssistantDelivery({
       deviceUsers: jest.fn().mockResolvedValue(new Set([U1])),
       inbox: { add: async () => true, removeBySource: async () => Promise.reject(new Error('db down')) },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async () => undefined,
       emitRemoved: jest.fn(),
       actorName: async () => 'x',

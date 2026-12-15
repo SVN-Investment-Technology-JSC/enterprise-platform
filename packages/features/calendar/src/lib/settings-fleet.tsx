@@ -104,7 +104,7 @@ function DriverEditor({
   return (
     <Dialog title={draft.id ? 'Sửa tài xế' : 'Thêm tài xế'} dirty={dirty} busy={busy} onClose={onClose} footer={<EditorFooter busy={busy} canSave={Boolean(value.userId || value.name.trim())} onSave={() => onSave(value)} />}>
       <div className={styles.editor}>
-        <Field label="Nhân viên" hint="Chọn nếu tài xế là nhân viên của công ty (tên lấy theo hồ sơ). Để trống nếu là người ngoài.">
+        <Field label="Nhân viên">
           {() => (
             <SearchableSelect
               options={people.map((person) => ({ value: person.userId, label: person.name }))}
@@ -245,14 +245,12 @@ export function SettingsFleet({ api, people, onChanged }: { readonly api: Calend
       {loadError ? <Notice kind="error">{loadError}</Notice> : null}
       {error ? <Notice kind="error">{error}</Notice> : null}
       <div className={styles.tabHead}>
-        <p className={ui.mutedText}>Xe hiện ở tab "Điều xe" và trong ô chọn xe khi điều xe.</p>
         <button type="button" className={ui.btnPrimary} onClick={() => setVehicle({ plateNo: '', name: '', seats: '4', color: '#0ea5e9', active: true, sortOrder: nextOrder(fleet.vehicles), note: '' })}>
           <Plus size={16} aria-hidden /> Thêm xe
         </button>
       </div>
       <DataGrid label="Xe" columns={vehicleColumns} rows={fleet.vehicles} rowKey={(row) => row.id} empty="Chưa có xe nào." />
       <div className={styles.tabHead}>
-        <p className={ui.mutedText}>Tài xế là nhân viên của công ty hoặc người ngoài (thuê ngoài).</p>
         <button type="button" className={ui.btnPrimary} onClick={() => setDriver({ userId: '', name: '', phone: '', licenseNo: '', active: true, sortOrder: nextOrder(fleet.drivers), note: '' })}>
           <Plus size={16} aria-hidden /> Thêm tài xế
         </button>

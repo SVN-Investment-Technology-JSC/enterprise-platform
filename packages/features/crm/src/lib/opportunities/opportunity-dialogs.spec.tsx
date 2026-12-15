@@ -27,6 +27,7 @@ const mockApi = {
   createOpportunity: jest.fn(),
   listCustomers: jest.fn(),
   listPipelines: jest.fn(),
+  createCustomer: jest.fn(),
 };
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
@@ -35,9 +36,14 @@ jest.mock('../crm-api', () => ({
   createOpportunity: (...args: unknown[]) => mockApi.createOpportunity(...args),
   listCustomers: (...args: unknown[]) => mockApi.listCustomers(...args),
   listPipelines: (...args: unknown[]) => mockApi.listPipelines(...args),
+  createCustomer: (...args: unknown[]) => mockApi.createCustomer(...args),
+  findTaxCodeMatches: jest.fn().mockResolvedValue([]),
   updateOpportunity: jest.fn(),
 }));
-jest.mock('../crm-context', () => ({ useCrm: () => ({ people: [{ userId: 'u1', displayName: 'Nguyễn Văn An' }], currentUserId: 'u1' }) }));
+jest.mock('../crm-context', () => ({
+  useCrm: () => ({ people: [{ userId: 'u1', displayName: 'Nguyễn Văn An' }], currentUserId: 'u1' }),
+  useCanWrite: () => true,
+}));
 
 const stage = (code: string, semantic: StageRef['semantic'] = 'OPEN'): StageRef => ({ id: `s-${code}`, code, name: code === 'LOST' ? 'Thua' : 'Báo giá', semantic });
 const opportunity = {
@@ -99,6 +105,26 @@ describe('OpportunityFormDialog', () => {
     expect(screen.getByText('Vui lòng nhập tên dự án bán hàng.')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('Vui lòng kiểm tra lại các ô được đánh dấu.');
     expect(mockApi.createOpportunity).not.toHaveBeenCalled();
+  });
+
+  it('dấu + thêm khách ngay tại ô chọn: lưu xong tự chọn khách mới, tên dự án đã gõ còn nguyên', async () => {
+    mockApi.listCustomers.mockResolvedValue({ items: [] });
+    mockApi.createCustomer.mockResolvedValue({ id: 'c-new', code: 'KH09', name: 'Công ty Mới', taxCode: null });
+    mockApi.createOpportunity.mockResolvedValue({ id: 'o10' });
+    render(<OpportunityFormDialog onClose={jest.fn()} onSaved={jest.fn()} />);
+    fireEvent.change(await screen.findByPlaceholderText('Ví dụ: Cung cấp máy phát điện nhà máy A'), { target: { value: 'Dự án mới' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm khách hàng nhanh' }));
+    fireEvent.change(await screen.findByPlaceholderText('Tên công ty hoặc cá nhân'), { target: { value: 'Công ty Mới' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+    });
+    expect(mockApi.createCustomer).toHaveBeenCalledWith({ name: 'Công ty Mới', taxCode: null, confirmDuplicateTaxCode: false });
+    expect(await screen.findByText('chọn Công ty Mới')).toBeTruthy();
+    expect((screen.getByPlaceholderText('Ví dụ: Cung cấp máy phát điện nhà máy A') as HTMLInputElement).value).toBe('Dự án mới');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Tạo dự án' }));
+    });
+    expect(mockApi.createOpportunity).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'c-new', name: 'Dự án mới' }));
   });
 
   it('khách cố định từ trang khách: tạo với giá trị tiền dạng số, rỗng thành null', async () => {

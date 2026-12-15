@@ -6,6 +6,7 @@ import type {
   RelinkProcedureWorkspaceRequest,
   CreateProcedureAttachmentRequest,
   DeleteProcedureAttachmentRequest,
+  CreateManagedProcedureDefinitionRequest,
   CreateProcedureDefinitionRequest,
   CreateProcedureDelegationRequest,
   CreateProcedureInstanceRequest,
@@ -242,6 +243,17 @@ export class ProcedureEngineController {
       );
     }
     return this.execute(() => this.procedures.createInstance(tenantId, input));
+  }
+
+  /**
+   * Dựng và công bố định nghĩa do phân hệ khác quản lý (luồng duyệt của Kinh doanh...). Service token; xem
+   * `createManagedDefinition`.
+   */
+  @Post('internal/managed-definitions')
+  @HttpCode(201)
+  createManagedDefinition(@Req() request: any, @Body() input: CreateManagedProcedureDefinitionRequest) {
+    const tenantId = this.internalTenant(request);
+    return this.execute(() => this.procedures.createManagedDefinition(tenantId, input));
   }
 
   /** Kiểm tra Procedure còn phục vụ tenant (service token + entitlement đã qua ở guard). */

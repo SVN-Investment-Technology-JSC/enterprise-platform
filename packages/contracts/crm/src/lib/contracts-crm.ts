@@ -47,12 +47,20 @@ export interface CrmCapabilities {
   /** `crm.document.delete`: xoá tài liệu (cấp đích danh, không đi theo `crm.manage`). */
   readonly canDeleteDocument: boolean;
   /**
-   * `crm.quote.cost.read`: xem giá vốn, lợi nhuận của báo giá và phương án kinh doanh. Người lập, duyệt báo giá và
-   * quản trị bán hàng có sẵn (quyền bao hàm); người chỉ xem cơ hội, báo giá thì không.
+   * `crm.quote.cost.read`: xem giá vốn, lợi nhuận, biên của báo giá, phương án kinh doanh, đơn bán, dự toán cơ hội. Người duyệt báo giá
+   * và quản trị bán hàng có sẵn (quyền bao hàm); người chỉ lập báo giá hay chỉ xem thì không, phải được cấp riêng.
    */
   readonly canViewQuoteCost: boolean;
   /** `crm.manage`: bảng giá, chính sách, nhóm khách, hạn mức, cấu hình. */
   readonly canManage: boolean;
+  /** `crm.approval_flow.read`: xem Quy trình duyệt của Kinh doanh. */
+  readonly canReadApprovalFlow?: boolean;
+  /** `crm.approval_flow.write`: tạo, sửa, nhân bản luồng duyệt. */
+  readonly canWriteApprovalFlow?: boolean;
+  /** `crm.approval_flow.activate`: kích hoạt, tạm dừng luồng duyệt. */
+  readonly canActivateApprovalFlow?: boolean;
+  /** `crm.approval_flow.delete`: xoá luồng duyệt. */
+  readonly canDeleteApprovalFlow?: boolean;
 }
 
 /** Không có quyền nào: giá trị mặc định khi chưa tải xong trạng thái. */
@@ -78,6 +86,10 @@ export const CRM_NO_CAPABILITIES: CrmCapabilities = {
   canWriteDocument: false,
   canDeleteDocument: false,
   canViewQuoteCost: false,
+  canReadApprovalFlow: false,
+  canWriteApprovalFlow: false,
+  canActivateApprovalFlow: false,
+  canDeleteApprovalFlow: false,
   canManage: false,
 };
 

@@ -196,12 +196,11 @@ export function CustomerFormDialog({
         drawer
         wide
         title={customer ? `Sửa khách hàng ${customer.code}` : 'Thêm khách hàng'}
-        subtitle={customer ? customer.name : 'Thông tin có thể bổ sung sau; chỉ tên khách hàng là bắt buộc.'}
+        subtitle={customer ? customer.name : undefined}
         submitLabel={matches.length && confirmDuplicate ? 'Vẫn lưu' : 'Lưu'}
         submitting={submitting}
         dirty={dirty}
         error={error}
-        footerStart={<span className={styles.fieldHint}>Các trường có * là bắt buộc</span>}
         onClose={nestedOpen ? () => undefined : onClose}
         onSubmit={() => void submit()}
       >
@@ -218,7 +217,7 @@ export function CustomerFormDialog({
               }}
             />
           </Field>
-          <Field label="Mã khách hàng" hint={customer ? undefined : 'Tự sinh nếu để trống'}>
+          <Field label="Mã khách hàng" help={customer ? undefined : 'Tự sinh nếu để trống'}>
             <input className={styles.input} value={form.code} maxLength={50} onChange={(event) => set('code', event.target.value)} />
           </Field>
           <Field label="Mã số thuế" error={taxCodeError}>
@@ -254,7 +253,7 @@ export function CustomerFormDialog({
               onChange={(value) => set('groupId', value)}
             />
           </Field>
-          <Field label="Người phụ trách" hint={customer ? undefined : 'Để trống thì là bạn'}>
+          <Field label="Người phụ trách" help={customer ? undefined : 'Để trống thì là bạn'}>
             <PersonSelect
               people={people}
               currentUserId={currentUserId}
@@ -285,7 +284,7 @@ export function CustomerFormDialog({
           </Field>
         </FormSection>
         {canWriteCredit ? (
-          <FormSection title="Điều khoản thương mại" hint="Dùng làm mặc định khi lập báo giá, hợp đồng và theo dõi công nợ.">
+          <FormSection title="Điều khoản thương mại">
             <Field label="Hạn mức tín dụng (đồng)">
               <VnNumberInput className={styles.input} maxDecimals={0} value={form.creditLimit} placeholder="0" onChange={(value) => set('creditLimit', value)} />
             </Field>
@@ -371,7 +370,6 @@ function QuickGroupDialog({
     <CrmDialog
       open
       title="Tạo nhóm khách hàng"
-      subtitle="Mã nhóm tự sinh từ tên."
       submitting={submitting}
       dirty={Boolean(name.trim())}
       error={error}
@@ -427,7 +425,6 @@ function QuickKindDialog({
     <CrmDialog
       open
       title="Tạo phân loại khách hàng"
-      subtitle="Mã phân loại tự sinh từ tên."
       submitting={submitting}
       dirty={Boolean(name.trim())}
       error={error}

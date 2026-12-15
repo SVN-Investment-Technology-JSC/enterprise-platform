@@ -5,6 +5,7 @@ import {
   DEFAULT_PROJECT_PROGRESS_METHOD,
   DEFAULT_PROCEDURE_LINK_SETTINGS,
   type AutoProjectUnit,
+  type AutoProjectUser,
   type ChatOnArchivedPolicy,
   type ProcedureLinkSettings,
   type ProgressReportCompleteStatus,
@@ -174,6 +175,7 @@ interface Draft {
   readonly chatOnArchived: ChatOnArchivedPolicy;
   readonly procedureLink: ProcedureLinkSettings;
   readonly autoProjectUnits: readonly AutoProjectUnit[];
+  readonly autoProjectUsers: readonly AutoProjectUser[];
 }
 
 const draftOf = (settings: Settings): Draft => ({
@@ -188,6 +190,7 @@ const draftOf = (settings: Settings): Draft => ({
   chatOnArchived: settings.chatOnArchived,
   procedureLink: { ...DEFAULT_PROCEDURE_LINK_SETTINGS, ...settings.procedureLink },
   autoProjectUnits: (settings.autoProjectUnits ?? []).map((unit) => ({ ...unit })),
+  autoProjectUsers: (settings.autoProjectUsers ?? []).map((user) => ({ ...user })),
 });
 
 /** Danh sách tên đã làm sạch như server sẽ lưu: bỏ dòng trống, bỏ khoảng trắng thừa. */
@@ -196,7 +199,16 @@ const cleanTitles = (titles: readonly string[]): string[] =>
 
 /** Danh sách phòng ban như server sẽ lưu: bỏ dòng chưa chọn phòng ban hoặc chưa chọn vai. */
 const cleanUnits = (units: readonly AutoProjectUnit[]): AutoProjectUnit[] =>
-  units.filter((unit) => unit.unitId && unit.projectRoleId).map((unit) => ({ ...unit }));
+  units
+    .filter((unit) => unit.unitId && unit.projectRoleId)
+    .map(({ excludedUserIds, ...unit }) => ({
+      ...unit,
+      ...(excludedUserIds && excludedUserIds.length > 0 ? { excludedUserIds: [...excludedUserIds] } : {}),
+    }));
+
+/** Danh sách nhân viên cụ thể như server sẽ lưu: bỏ dòng thiếu người hoặc vai. */
+const cleanUsers = (users: readonly AutoProjectUser[]): AutoProjectUser[] =>
+  users.filter((user) => user.userId && user.projectRoleId).map((user) => ({ ...user }));
 
 /**
  * Cấu hình chung: những lựa chọn có từ hai khả năng trở lên và áp cho cả tenant, chia thẻ theo chủ đề.
@@ -248,6 +260,9 @@ export function GeneralSettings() {
     // Dòng chưa chọn phòng ban chưa tính là thay đổi (người dùng đang soạn); lưu sẽ bỏ chúng.
     if (JSON.stringify(cleanUnits(draft.autoProjectUnits)) !== JSON.stringify(saved.autoProjectUnits)) {
       changes.autoProjectUnits = cleanUnits(draft.autoProjectUnits);
+    }
+    if (JSON.stringify(cleanUsers(draft.autoProjectUsers)) !== JSON.stringify(saved.autoProjectUsers)) {
+      changes.autoProjectUsers = cleanUsers(draft.autoProjectUsers);
     }
     const changedLink: { -readonly [K in keyof ProcedureLinkSettings]?: ProcedureLinkSettings[K] } = {};
     for (const key of Object.keys(draft.procedureLink) as (keyof ProcedureLinkSettings)[]) {
@@ -342,14 +357,17 @@ export function GeneralSettings() {
           <div className={styles.gsRowText}>
             <strong>Tự động thêm phòng ban vào dự án mới</strong>
             <span>
-              Khi tạo dự án, nhân sự đang làm việc của các phòng ban này tự thành thành viên với vai trò đã chọn. Chỉ áp cho
-              dự án tạo từ nay về sau; dự án cũ và việc đổi phòng ban sau này không ảnh hưởng. Tối đa 300 người mỗi dự án.
+              Khi tạo dự án, nhân sự đang làm việc của các phòng ban này tự thành thành viên với vai trò đã chọn; bấm "Không
+              thêm người này" để bớt người thừa, hoặc thêm riêng từng nhân viên ở mục "Nhân viên cụ thể". Chỉ áp cho dự án tạo
+              từ nay về sau; dự án cũ và việc đổi phòng ban sau này không ảnh hưởng. Tối đa 300 người mỗi dự án.
             </span>
           </div>
           <AutoProjectUnitsEditor
             units={draft.autoProjectUnits}
             disabled={locked}
             onChange={(autoProjectUnits) => update({ autoProjectUnits })}
+            users={draft.autoProjectUsers}
+            onUsersChange={(autoProjectUsers) => update({ autoProjectUsers })}
           />
         </div>
       </SettingsCard>

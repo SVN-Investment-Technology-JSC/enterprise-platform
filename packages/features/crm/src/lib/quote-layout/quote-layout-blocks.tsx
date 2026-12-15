@@ -7,6 +7,7 @@
  * ký tự. Không có `dangerouslySetInnerHTML`.
  */
 import {
+  QUOTE_LINE_PRINT_KEY_STANDARD,
   bindQuoteText,
   splitQuoteText,
   type QuoteLayoutAlign,
@@ -24,7 +25,7 @@ import {
   type QuoteLayoutTotalsBlock,
 } from '@enterprise-platform/contracts-crm';
 import { Fragment, type CSSProperties, type ReactNode } from 'react';
-import { companyHeaderLogo, type QuoteLayoutData, type QuoteLayoutLineRow } from './quote-layout.data';
+import { companyHeaderLogo, type QuoteLayoutData, type QuoteLayoutExtraColumn, type QuoteLayoutLineRow } from './quote-layout.data';
 import styles from './quote-layout.module.scss';
 
 export type QuoteLayoutViewMode = 'design' | 'preview' | 'print';
@@ -173,14 +174,64 @@ function FieldGridView({ block, ctx }: { block: QuoteLayoutFieldGridBlock; ctx: 
   );
 }
 
-/** Cột hiện kèm độ rộng đã chuẩn hoá về tổng 100%. */
-export function visibleLineColumns(block: QuoteLayoutLineTableBlock) {
-  const visible = block.columns.filter((column) => column.visible);
+/** Cột in của bảng dòng hàng: cột của mẫu (`key`) hoặc cột thêm nhanh của báo giá (`extraId`). */
+export interface PrintLineColumn {
+  readonly key: string;
+  readonly extraId?: string;
+  readonly label: string;
+  readonly widthPct: number;
+  readonly align: QuoteLayoutAlign;
+}
+
+/** Phần chiều ngang tối đa cho các cột thêm nhanh (cộng lại), chia đều; các cột của mẫu co lại cho vừa. */
+const EXTRA_COLUMNS_MAX_SHARE_PCT = 45;
+const EXTRA_COLUMN_PCT = 10;
+
+/**
+ * Cột hiện kèm độ rộng đã chuẩn hoá về tổng 100%. Có cột thêm nhanh (`extraColumns`, từ `QuoteLayoutData`) thì chúng được
+ * nối vào cuối: mỗi cột 10%, tổng không quá 45%, các cột của mẫu co lại theo tỉ lệ. Không có cột thêm nhanh thì kết quả
+ * y như trước (mẫu cũ không đổi).
+ */
+export function visibleLineColumns(
+  block: QuoteLayoutLineTableBlock,
+  extraColumns: readonly QuoteLayoutExtraColumn[] = [],
+  hiddenKeys: readonly string[] = [],
+  order: readonly string[] = [],
+): PrintLineColumn[] {
+  // Cột của mẫu bị tắt ở báo giá này (cột chuẩn tắt trong hộp "Cột") không in; luôn còn ít nhất một cột.
+  const shown = block.columns.filter((column) => column.visible && !hiddenKeys.includes(column.key));
+  const visible = shown.length ? shown : block.columns.filter((column) => column.visible);
+  const extraShare = Math.min(EXTRA_COLUMNS_MAX_SHARE_PCT, extraColumns.length * EXTRA_COLUMN_PCT);
   const total = visible.reduce((sum, column) => sum + column.widthPct, 0);
-  return visible.map((column) => ({
-    ...column,
-    widthPct: total > 0 ? (column.widthPct / total) * 100 : 100 / visible.length,
+  const own = visible.map((column) => ({
+    key: column.key as string,
+    label: column.label,
+    align: column.align,
+    widthPct: ((total > 0 ? column.widthPct / total : 1 / visible.length) * (100 - extraShare)),
   }));
+  const extras = extraColumns.map((column) => ({
+    key: `x:${column.id}`,
+    extraId: column.id,
+    label: column.label,
+    align: column.align,
+    widthPct: extraShare / extraColumns.length,
+  }));
+  const combined = [...own, ...extras];
+  if (!order.length) return combined;
+  // In theo thứ tự cột của báo giá: cột của mẫu đứng ở vị trí của cột chuẩn tương ứng (cùng vị trí giữ thứ tự của mẫu), cột thêm
+  // nhanh ở vị trí của chính nó; cột không có trong thứ tự xuống cuối.
+  const position = (column: PrintLineColumn): number => {
+    const token = column.extraId !== undefined ? column.extraId : `std:${QUOTE_LINE_PRINT_KEY_STANDARD[column.key] ?? ''}`;
+    const at = order.indexOf(token);
+    return at < 0 ? order.length : at;
+  };
+  return combined.map((column, index) => ({ column, index, at: position(column) })).sort((a, b) => a.at - b.at || a.index - b.index).map((item) => item.column);
+}
+
+/** Chữ in của một ô: cột của mẫu lấy ở `cells`, cột thêm nhanh lấy ở `extras` (thiếu là ô trống). */
+export function lineCellText(line: QuoteLayoutLineRow, column: PrintLineColumn): string {
+  if (column.extraId !== undefined) return line.extras?.[column.extraId] ?? '';
+  return line.cells[column.key as keyof QuoteLayoutLineRow['cells']] ?? '';
 }
 
 /** Dòng hàng kèm dòng nhóm (khi `showGroupByCategory`): chèn tiêu đề nhóm mỗi khi nhóm đổi, không đảo thứ tự dòng. */
@@ -204,7 +255,7 @@ export function lineTableRows(
 }
 
 function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: BlockContext }) {
-  const columns = visibleLineColumns(block);
+  const columns = visibleLineColumns(block, ctx.data.lineExtraColumns, ctx.data.lineHiddenColumns, ctx.data.lineColumnOrder);
   const rows = lineTableRows(block, ctx.data.lines);
   return (
     <table className={styles.lineTable}>
@@ -217,7 +268,8 @@ function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: 
         <tr>
           {columns.map((column) => (
             <th key={column.key} className={ALIGN_CLASS[column.align]}>
-              <BoundText text={column.label} mode={ctx.mode} values={ctx.data.values} />
+              {/* Tên cột thêm nhanh là chữ người dùng gõ: in nguyên văn, không đọc `{{...}}` như biến. */}
+              {column.extraId !== undefined ? column.label : <BoundText text={column.label} mode={ctx.mode} values={ctx.data.values} />}
             </th>
           ))}
         </tr>
@@ -237,7 +289,7 @@ function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: 
             <tr key={row.line.id} className={cx(block.zebra && row.stripe && styles.zebraRow)}>
               {columns.map((column) => (
                 <td key={column.key} className={ALIGN_CLASS[column.align]}>
-                  {row.line.cells[column.key]}
+                  {lineCellText(row.line, column)}
                 </td>
               ))}
             </tr>
@@ -275,8 +327,18 @@ function TotalsView({ block, ctx }: { block: QuoteLayoutTotalsBlock; ctx: BlockC
   );
 }
 
+/**
+ * Mục của khối điều khoản sẽ in. In, xem trước và xuất file bỏ mục có giá trị (sau khi thay biến) rỗng, như "Ghi chú:" mà
+ * báo giá không có ghi chú, nên không còn dòng nhãn trống và số thứ tự nối liền. Mục có chữ cố định của mẫu thì giữ. Chế độ
+ * thiết kế hiện đủ mục. `bind` là hàm thay biến thành chữ.
+ */
+export function printableTermItems<T extends { readonly value: string }>(items: readonly T[], bind: (text: string) => string, design = false): T[] {
+  return design ? [...items] : items.filter((item) => bind(item.value).trim() !== '');
+}
+
 function TermsView({ block, ctx }: { block: QuoteLayoutTermsBlock; ctx: BlockContext }) {
-  const items = block.items.map((item, index) => {
+  const shown = printableTermItems(block.items, (text) => bindQuoteText(text, ctx.data.values, 'view'), ctx.mode === 'design');
+  const items = shown.map((item, index) => {
     // Giá trị nhiều dòng (ghi chú, trường tuỳ biến văn bản) bắt đầu ở dòng dưới nhãn để các dòng thẳng hàng.
     const breakAfterLabel = Boolean(item.label) && ctx.mode !== 'design' && bindQuoteText(item.value, ctx.data.values, 'view').includes('\n');
     return (

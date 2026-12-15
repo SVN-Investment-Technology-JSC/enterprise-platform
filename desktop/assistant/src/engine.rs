@@ -142,6 +142,7 @@ pub enum Command {
     MarkRead(String),
     MarkAll(Category),
     SetAlert(Category, bool),
+    SetMailAlert(bool),
     PauseSecs(u64),
     PauseUntil(u64),
     Resume,
@@ -311,6 +312,10 @@ pub struct Snapshot {
     pub autostart: bool,
     /// Cài đặt "Rung khi có tin mới".
     pub shake: bool,
+    /// Cài đặt "Thông báo Mail" của máy này (toast thư mới).
+    pub mail_alert: bool,
+    /// Số thông báo thư mới CHƯA ĐỌC (huy hiệu của khu Thư). Đếm thông báo `core.mail.received` còn chưa đọc trên máy, không phải tổng thư chưa đọc của hộp thư.
+    pub mail_unread: usize,
     /// Cài đặt "Khi chuyển tab ở trợ lý, cửa sổ chi tiết đang mở": `"keep"` | `"minimize"`.
     pub work_windows_on_tab_switch: crate::workwin::OnTabSwitch,
     /// Cài đặt như trên nhưng THEO TỪNG KHU (đủ sáu khu, khu chưa cài riêng mang giá trị chung): `{notification:'keep', internal:'minimize', ...}`.
@@ -691,6 +696,8 @@ fn snapshot(state: &State) -> Snapshot {
         paused: state.settings.is_paused(now),
         autostart: state.settings.autostart,
         shake: state.settings.shake,
+        mail_alert: state.settings.mail_alerts,
+        mail_unread: state.store.unread_where(|notice| crate::route::is_mail_link(&notice.link)),
         work_windows_on_tab_switch: state.settings.work_windows_on_tab_switch,
         work_windows_by_tab: crate::panel::ALL_TABS
             .into_iter()
@@ -1234,6 +1241,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 }
             }
             Command::SetAlert(category, enabled) => state.settings.set_alert(category, enabled),
+            Command::SetMailAlert(enabled) => state.settings.set_mail_alert(enabled),
             Command::PauseSecs(secs) => state.settings.pause_for(now, secs.min(14 * 86_400)),
             Command::PauseUntil(ts) => {
                 if ts > now && ts <= now + 14 * 86_400 {
@@ -1329,7 +1337,16 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 // Người dùng đang đọc đúng đoạn chat này trong khung (khung hiện + được chọn): không báo trùng.
                 let reading = chat_target.is_some()
                     && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
-                if !reading && policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
+                // Chẩn đoán "có tin chat mà không thấy toast": ghi lý do (không ghi nội dung) cho tin chat nội bộ / chat công việc bị bỏ toast.
+                let block = if reading { Some("người dùng đang đọc đúng đoạn chat này trong khung") } else { policy::alert_block_reason(&notice, is_new, &state.settings, now) };
+                if let (Some(reason), Category::Chat | Category::WorkChat) = (block, notice.category) {
+                    log::info(&format!("không toast tin {}: {reason}", notice.category.as_str()));
+                }
+                let planned = if block.is_none() { Some(state.planner.offer(clock::now_millis())) } else { None };
+                if planned == Some(Plan::Hold) && matches!(notice.category, Category::Chat | Category::WorkChat) {
+                    log::info("tin chat được gộp vào thông báo tóm tắt (quá 3 toast trong 10 giây)");
+                }
+                if planned == Some(Plan::Show) {
                     let target = match route::route(&notice.link) {
                         NoticeRoute::Chat(target) => ToastTarget::Chat(target),
                         NoticeRoute::Page(page) => ToastTarget::Case(page),

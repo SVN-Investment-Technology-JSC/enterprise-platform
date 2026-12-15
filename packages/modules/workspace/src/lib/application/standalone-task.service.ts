@@ -54,6 +54,16 @@ import type { ProcedureReversalChecker } from './procedure-reversal-check.port.j
 import { loadProcedureSteps } from './procedure-steps.js';
 import type { ProcedureStepsReader } from './procedure-steps.port.js';
 import { standaloneTaskRoleFor } from './standalone-task-access.js';
+import type { ProjectBranchScope, ProjectDataScopeReader } from './project-data-scope.port.js';
+
+/** Việc thuộc nhánh: người giao, người phụ trách hoặc một người thực hiện thuộc nhánh (không tính người theo dõi). */
+export function standaloneTaskInBranch(
+  task: Pick<StandaloneTask, 'createdBy' | 'assigneeUserId' | 'participantUserIds'>,
+  branch: Pick<ProjectBranchScope, 'userIds'>,
+): boolean {
+  const users = new Set(branch.userIds.map((id) => id.toLowerCase()));
+  return [task.createdBy, task.assigneeUserId, ...task.participantUserIds].some((id) => !!id && users.has(id.toLowerCase()));
+}
 import type { WorkspaceActor } from './workspace.application.js';
 import { WorkspaceLabelService } from './workspace-label.service.js';
 import type {
@@ -96,7 +106,14 @@ export class StandaloneTaskService {
     private readonly procedureReversal?: ProcedureReversalChecker,
     /** Đọc các bước hồ sơ của việc theo quy trình; vắng (test) thì báo không đọc được. */
     private readonly procedureStepsReader?: ProcedureStepsReader,
+    /** Phạm vi xem theo nhánh (khu vực `workspace.task`); vắng (test, worker) thì không có. */
+    private readonly dataScopes?: ProjectDataScopeReader,
   ) {}
+
+  /** Nhánh được xem của người gọi cho Công việc ngoài dự án; `null` khi không có. */
+  private async branchOf(actor: WorkspaceActor): Promise<ProjectBranchScope | null> {
+    return (await this.dataScopes?.taskScope?.(actor.tenantId, actor.userId)) ?? null;
+  }
 
   /** Danh mục mức ưu tiên ở Cài đặt; đọc lại mỗi lần nên không cần chia sẻ thực thể. */
   private get labels(): WorkspaceLabelService {
@@ -104,6 +121,15 @@ export class StandaloneTaskService {
   }
 
   async list(actor: WorkspaceActor, scope?: string): Promise<StandaloneTaskList> {
+    const branch = await this.branchOf(actor);
+    // Ngăn "Trong nhánh": việc của người trong nhánh được cấp, chỉ xem (vai `viewer` nếu mình không có mặt trong việc).
+    if (scope === 'branch') {
+      const tasks = branch ? ((await this.store.standaloneTask.listForUsers?.(actor.tenantId, branch.userIds)) ?? []) : [];
+      return {
+        items: tasks.map(({ task, parent }) => ({ task, parent, myRole: standaloneTaskRoleOf(task, actor.userId) ?? 'viewer' })),
+        branchAvailable: Boolean(branch),
+      };
+    }
     const resolved: StandaloneTaskScope = (STANDALONE_TASK_SCOPES as readonly string[]).includes(
       scope ?? '',
     )
@@ -120,17 +146,18 @@ export class StandaloneTaskService {
         parent,
         myRole: standaloneTaskRoleOf(task, actor.userId) ?? 'follower',
       })),
+      ...(branch ? { branchAvailable: true } : {}),
     };
   }
 
   async detail(actor: WorkspaceActor, taskId: string): Promise<StandaloneTaskDetail> {
-    const { task, role } = await this.load(actor, taskId);
+    const { task, role } = await this.loadForRead(actor, taskId);
     return this.toDetail(actor, task, role);
   }
 
   /** Các bước hồ sơ gắn với việc; ai xem được việc (cùng luật với `detail`) thì xem được. */
   async procedureSteps(actor: WorkspaceActor, taskId: string): Promise<WorkItemProcedureSteps> {
-    const { task } = await this.load(actor, taskId);
+    const { task } = await this.loadForRead(actor, taskId);
     return loadProcedureSteps(this.procedureStepsReader, actor.tenantId, task.procedure?.instanceId);
   }
 
@@ -412,7 +439,7 @@ export class StandaloneTaskService {
 
   /** Lịch sử báo cáo tiến độ của việc (mới nhất trước); ai xem được việc thì xem được. */
   async progressReports(actor: WorkspaceActor, taskId: string): Promise<readonly StandaloneTaskProgressReport[]> {
-    await this.load(actor, taskId);
+    await this.loadForRead(actor, taskId);
     return this.store.standaloneTask.listProgressReports(actor.tenantId, taskId);
   }
 
@@ -518,7 +545,7 @@ export class StandaloneTaskService {
 
   /** Đầu việc của việc lẻ; ai xem được việc thì xem được. */
   async checklist(actor: WorkspaceActor, taskId: string): Promise<readonly StandaloneTaskChecklistItem[]> {
-    await this.load(actor, taskId);
+    await this.loadForRead(actor, taskId);
     return this.store.standaloneTask.listChecklist(actor.tenantId, taskId);
   }
 
@@ -729,6 +756,23 @@ export class StandaloneTaskService {
     const role = await standaloneTaskRoleFor(this.store, actor.tenantId, task, actor.userId);
     if (!role) throw new StandaloneTaskNotFoundError();
     return { task, role };
+  }
+
+  /**
+   * Như `load`, cho lối CHỈ ĐỌC: người không liên quan nhưng có phạm vi nhánh gồm người giao, người phụ trách hoặc người
+   * thực hiện của việc thì xem được với vai `viewer` (không đổi trạng thái, không sửa). Lối ghi vẫn dùng `load`.
+   */
+  private async loadForRead(
+    actor: WorkspaceActor,
+    taskId: string,
+  ): Promise<{ task: StandaloneTask; role: StandaloneTaskRole }> {
+    const task = await this.store.standaloneTask.findById(actor.tenantId, taskId);
+    if (!task) throw new StandaloneTaskNotFoundError();
+    const role = await standaloneTaskRoleFor(this.store, actor.tenantId, task, actor.userId);
+    if (role) return { task, role };
+    const branch = await this.branchOf(actor);
+    if (branch && standaloneTaskInBranch(task, branch)) return { task, role: 'viewer' };
+    throw new StandaloneTaskNotFoundError();
   }
 
   private async toDetail(

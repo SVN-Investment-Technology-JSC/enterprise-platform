@@ -57,12 +57,11 @@ type TextField = keyof typeof SALES_ORGANIZATION_LIMITS;
 type FormTexts = Readonly<Record<TextField, string>>;
 
 /** Các nhóm ô trong ngăn kéo; ô rộng chiếm cả hàng. */
-const FORM_SECTIONS: readonly { title: string; hint?: string; fields: readonly { field: TextField; wide?: boolean }[] }[] = [
+const FORM_SECTIONS: readonly { title: string; fields: readonly { field: TextField; wide?: boolean }[] }[] = [
   { title: 'Pháp nhân', fields: [{ field: 'name', wide: true }, { field: 'shortName' }, { field: 'code' }, { field: 'taxCode' }] },
   { title: 'Liên hệ', fields: [{ field: 'address', wide: true }, { field: 'phone' }, { field: 'email' }, { field: 'website' }] },
   {
     title: 'Tài khoản và người đại diện',
-    hint: 'In ở chân báo giá khi mẫu có các ô này.',
     fields: [{ field: 'bankAccount' }, { field: 'bankName' }, { field: 'representative' }, { field: 'representativeTitle' }],
   },
 ];
@@ -253,7 +252,6 @@ export function SalesOrganizationSettings() {
       <SettingsHeader
         tab="sales-organizations"
         count={loading && !items.length ? undefined : items.length}
-        description="Công ty con, pháp nhân đứng tên trên báo giá. Tổ chức mặc định được chọn sẵn khi lập báo giá mới."
         actions={add}
       />
       <Card flush aria-label="Tổ chức báo giá">
@@ -274,8 +272,8 @@ export function SalesOrganizationSettings() {
           onRowClick={canManage ? (row) => setEditing(row) : undefined}
           empty={
             search
-              ? { title: 'Không có tổ chức phù hợp', description: 'Thử tìm bằng từ khác.' }
-              : { title: 'Chưa có tổ chức báo giá nào', description: canManage ? 'Thêm pháp nhân đứng tên trên báo giá.' : undefined, icon: <Building2 size={22} />, action: add ?? undefined }
+              ? { title: 'Không có tổ chức phù hợp' }
+              : { title: 'Chưa có tổ chức báo giá nào', icon: <Building2 size={22} />, action: add ?? undefined }
           }
         />
       </Card>
@@ -388,7 +386,7 @@ function SalesOrganizationForm({ saved, onClose, onSaved }: { saved?: SalesOrgan
       drawer
       wide
       title={saved ? 'Sửa tổ chức báo giá' : 'Thêm tổ chức báo giá'}
-      subtitle={saved ? saved.name : 'Các ô có dấu * là bắt buộc.'}
+      subtitle={saved ? saved.name : undefined}
       dirty={dirty}
       submitting={submitting}
       error={error}
@@ -396,7 +394,7 @@ function SalesOrganizationForm({ saved, onClose, onSaved }: { saved?: SalesOrgan
       onSubmit={() => void submit()}
     >
       {FORM_SECTIONS.map((section) => (
-        <FormSection key={section.title} title={section.title} hint={section.hint}>
+        <FormSection key={section.title} title={section.title}>
           {section.fields.map(({ field, wide }) => (
             <Field key={field} label={label(field)} required={REQUIRED.has(field)} error={fieldErrors[field]} wide={wide}>
               <input
@@ -461,10 +459,10 @@ function SalesOrganizationForm({ saved, onClose, onSaved }: { saved?: SalesOrgan
               {fieldErrors.logo}
             </span>
           ) : (
-            <span className={styles.fieldHint}>PNG hoặc JPEG, nền trong suốt in đẹp nhất.</span>
+            <span className={styles.fieldHint}>PNG hoặc JPEG.</span>
           )}
         </div>
-        <Field label={label('sortOrder')} hint="Số nhỏ đứng trước trong ô chọn tổ chức" error={fieldErrors.sortOrder}>
+        <Field label={label('sortOrder')} help="Số nhỏ đứng trước trong ô chọn tổ chức" error={fieldErrors.sortOrder}>
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={5} value={sortOrder} onChange={setSortOrder} />
         </Field>
         <div className={styles.field}>

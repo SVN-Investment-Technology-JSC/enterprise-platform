@@ -1,6 +1,6 @@
 import type { CrmPerson } from '@enterprise-platform/contracts-crm';
 import { Logger } from '@nestjs/common';
-import type { ReportingLineReader } from '../application/organization-scope.port.js';
+import type { OrganizationDirectory, OrganizationStructure, ReportingLineReader } from '../application/organization-scope.port.js';
 import type { PeopleDirectory } from '../application/sales-store.port.js';
 import { CrmOrganizationUnavailableError } from '../domain/crm.error.js';
 import type {
@@ -24,10 +24,10 @@ const TIMEOUT_MS = 5_000;
  * thì ở đây không vỡ. Không đọc được thì dùng bản cũ nếu còn; chưa có bản nào
  * thì ném 503, vì đoán phạm vi (rộng hơn hay hẹp hơn) đều sai.
  */
-export class HttpOrganizationScope implements ReportingLineReader, PeopleDirectory {
+export class HttpOrganizationScope implements ReportingLineReader, PeopleDirectory, OrganizationDirectory {
   private readonly cache = new Map<
     string,
-    { expiresAt: number; snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[] }
+    { expiresAt: number; snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[]; structure: OrganizationStructure }
   >();
   private readonly logger = new Logger(HttpOrganizationScope.name);
 
@@ -43,6 +43,11 @@ export class HttpOrganizationScope implements ReportingLineReader, PeopleDirecto
     return (await this.load(tenantId)).snapshot;
   }
 
+  /** Đơn vị, chức danh và đơn vị của từng người, từ cùng payload và cùng bản cache. */
+  async structure(tenantId: string): Promise<OrganizationStructure> {
+    return (await this.load(tenantId)).structure;
+  }
+
   /** Danh bạ (id, tên) từ cùng payload và cùng bản cache với quan hệ "Báo cáo cho". */
   async people(tenantId: string): Promise<CrmPerson[]> {
     return (await this.load(tenantId)).people;
@@ -55,7 +60,7 @@ export class HttpOrganizationScope implements ReportingLineReader, PeopleDirecto
 
   private async load(
     tenantId: string,
-  ): Promise<{ snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[] }> {
+  ): Promise<{ snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[]; structure: OrganizationStructure }> {
     const cached = this.cache.get(tenantId);
     if (cached && cached.expiresAt > this.now()) return cached;
     try {
@@ -71,6 +76,7 @@ export class HttpOrganizationScope implements ReportingLineReader, PeopleDirecto
         snapshot: parseReportingLines(payload),
         people,
         formerPeople: parseFormerPeople(payload, people),
+        structure: parseOrganizationStructure(payload),
       };
       this.cache.set(tenantId, entry);
       return entry;
@@ -121,6 +127,62 @@ export function parseReportingLines(payload: unknown): ReportingLineSnapshot {
   }
 
   return { positions: [...byId.values()], assignments };
+}
+
+/**
+ * Đơn vị, chức danh và đơn vị trực tiếp của từng người. `units` chứa mọi node (đơn vị lẫn chức danh, phân biệt bằng
+ * `typeCategory`); `positions` (nếu có) bổ sung chức danh kèm `unitId`.
+ */
+export function parseOrganizationStructure(payload: unknown): OrganizationStructure {
+  const root = asRecord(payload);
+  const list = (key: string) => (Array.isArray(root?.[key]) ? (root[key] as unknown[]) : []).map(asRecord);
+  const units = new Map<string, { id: string; name: string; parentId: string | null }>();
+  const positions = new Map<string, { id: string; name: string; unitId: string | null }>();
+  for (const node of list('units')) {
+    const id = text(node?.['id']);
+    if (!id) continue;
+    const name = text(node?.['name']) ?? id;
+    if (text(node?.['typeCategory']) === 'position') {
+      positions.set(id, { id, name, unitId: text(node?.['parentId']) ?? null });
+    } else {
+      units.set(id, { id, name, parentId: text(node?.['parentId']) ?? null });
+    }
+  }
+  for (const node of list('positions')) {
+    const id = text(node?.['id']);
+    if (!id || units.has(id)) continue;
+    positions.set(id, { id, name: text(node?.['name']) ?? positions.get(id)?.name ?? id, unitId: text(node?.['unitId']) ?? positions.get(id)?.unitId ?? null });
+  }
+  const memberUnits = new Map<string, string>();
+  const memberNodes = new Map<string, Set<string>>();
+  const withAncestors = (unitId: string, into: Set<string>) => {
+    let cursor: string | null | undefined = unitId;
+    while (cursor && !into.has(cursor)) {
+      into.add(cursor);
+      cursor = units.get(cursor)?.parentId;
+    }
+  };
+  for (const member of list('members')) {
+    const userId = text(member?.['userId']);
+    if (!userId) continue;
+    const positionId = text(member?.['positionId']);
+    const unitId = text(member?.['unitId']);
+    const resolved = (positionId ? positions.get(positionId)?.unitId : undefined) ?? (unitId && units.has(unitId) ? unitId : undefined) ?? (unitId ? positions.get(unitId)?.unitId : undefined);
+    if (resolved && !memberUnits.has(userId)) memberUnits.set(userId, resolved);
+    const nodes = memberNodes.get(userId) ?? new Set<string>();
+    if (positionId) nodes.add(positionId);
+    if (resolved) withAncestors(resolved, nodes);
+    memberNodes.set(userId, nodes);
+  }
+  return {
+    units: [...units.values()],
+    positions: [...positions.values()].map((position) => ({
+      ...position,
+      unitName: (position.unitId && units.get(position.unitId)?.name) || '',
+    })),
+    memberUnits,
+    memberNodes: new Map([...memberNodes].map(([userId, nodes]) => [userId, [...nodes]])),
+  };
 }
 
 /** Người trong tổ chức: một dòng mỗi `userId` (một người có thể có nhiều phân công), sắp theo tên. */

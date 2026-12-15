@@ -190,8 +190,8 @@ export function DiscountPoliciesPage() {
           onRowClick={(row) => setEditing(row)}
           empty={
             filtered
-              ? { title: 'Không có chính sách phù hợp bộ lọc', description: 'Thử bỏ bớt điều kiện lọc.' }
-              : { title: 'Chưa có chính sách nào', description: 'Thêm chính sách để báo giá tự áp chiết khấu.', icon: <BadgePercent size={22} />, action: add }
+              ? { title: 'Không có chính sách phù hợp bộ lọc' }
+              : { title: 'Chưa có chính sách nào', icon: <BadgePercent size={22} />, action: add }
           }
         />
       </Card>
@@ -255,7 +255,6 @@ function DiscountCap() {
   return (
     <SettingsFormCard
       title={title}
-      subtitle="Tổng các chính sách áp trên một dòng không vượt mức này; dòng chạm trần được đánh dấu khi tính giá."
       icon={<ShieldAlert size={16} aria-hidden />}
       dirty={value !== saved}
       saving={saving}
@@ -421,7 +420,7 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
       drawer
       wide
       title={policy ? 'Sửa chính sách chiết khấu' : 'Thêm chính sách chiết khấu'}
-      subtitle={policy ? `${policy.code} · ${policy.name}` : 'Các ô có dấu * là bắt buộc.'}
+      subtitle={policy ? `${policy.code} · ${policy.name}` : undefined}
       dirty={dirty}
       submitting={submitting}
       error={error}
@@ -435,7 +434,7 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
         <Field label="Tên chính sách" required>
           <input className={styles.input} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="Độ ưu tiên" required hint="Số nhỏ là ưu tiên cao (1 đến 1000)">
+        <Field label="Độ ưu tiên" required help="Số nhỏ là ưu tiên cao (1 đến 1000)">
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={5} value={priority} onChange={setPriority} />
         </Field>
         <FieldGroup label="Trạng thái" required>
@@ -452,7 +451,7 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
         <Field label="Hiệu lực từ ngày" required>
           <DatePickerInput value={validFrom || undefined} onChange={setValidFrom} height={38} aria-label="Hiệu lực từ ngày" />
         </Field>
-        <Field label="Đến ngày" hint="Bỏ trống là không hết hạn">
+        <Field label="Đến ngày" help="Bỏ trống là không hết hạn">
           <DatePickerInput value={validTo || undefined} onChange={setValidTo} min={validFrom || undefined} height={38} aria-label="Hiệu lực đến ngày" />
         </Field>
       </FormSection>
@@ -461,11 +460,11 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
         <SwitchField
           checked={exclusive}
           label="Độc quyền"
-          hint="Khi chính sách này áp thì loại các chính sách khác."
+          help="Khi chính sách này áp thì loại các chính sách khác."
           onChange={setExclusive}
         />
         {exclusive ? null : (
-          <FieldGroup label="Kiểu kết hợp" required hint={stacking === 'STACK' ? 'Cộng phần trăm với các chính sách khác (không quá trần).' : 'Chỉ lấy chính sách có mức cao nhất.'}>
+          <FieldGroup label="Kiểu kết hợp" required help={stacking === 'STACK' ? 'Cộng phần trăm với các chính sách khác (không quá trần).' : 'Chỉ lấy chính sách có mức cao nhất.'}>
             <ChipGroup<DiscountStacking>
               aria-label="Kiểu kết hợp"
               options={(Object.keys(DISCOUNT_STACKING_LABELS) as DiscountStacking[]).map((value) => ({ value, label: DISCOUNT_STACKING_LABELS[value] }))}
@@ -477,20 +476,19 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
         <SwitchField
           checked={appliesToAll}
           label="Áp cho mọi khách hàng"
-          hint="Tắt để giới hạn theo khách hàng hoặc nhóm khách ở phần Tiêu chí."
+          help="Tắt để giới hạn theo khách hàng hoặc nhóm khách ở phần Tiêu chí."
           onChange={(next) => {
             setAppliesToAll(next);
             if (next) setRules((list) => list.filter((rule) => rule.criterion !== 'CUSTOMER' && rule.criterion !== 'CUSTOMER_GROUP'));
           }}
         />
-        <Field label="Phần trăm chiết khấu (%)" hint={hasTiers ? 'Lấy theo bậc số lượng bên dưới' : 'Bỏ trống nếu dùng bậc số lượng'}>
+        <Field label="Phần trăm chiết khấu (%)" help={hasTiers ? 'Lấy theo bậc số lượng bên dưới' : 'Bỏ trống nếu dùng bậc số lượng'}>
           <VnNumberInput className={styles.input} maxDecimals={2} value={hasTiers ? '' : percent} disabled={hasTiers} onChange={setPercent} />
         </Field>
       </FormSection>
 
       <FormSection
         title="Tiêu chí"
-        hint="Khác loại: và; cùng loại: hoặc. Các bậc số lượng không được chồng nhau."
         columns={1}
         extra={
           <span className={local.sectionActions}>
@@ -503,7 +501,7 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
           </span>
         }
       >
-        {rules.length === 0 ? <p className={styles.muted}>Chưa có tiêu chí: áp cho mọi mặt hàng trong thời gian hiệu lực.</p> : null}
+        {rules.length === 0 ? <p className={styles.muted}>Chưa có tiêu chí: áp cho mọi mặt hàng.</p> : null}
         <div className={local.rules}>
           {rules.map((rule, index) => (
             <div key={rule.key} className={local.ruleRow}>

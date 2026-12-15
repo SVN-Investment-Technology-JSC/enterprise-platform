@@ -166,9 +166,7 @@ export function EventFormDetailTab({
       ) : null}
       {expectedOver ? <Notice kind="warning">Số người dự kiến vượt sức chứa của phòng ({room?.capacity} chỗ).</Notice> : null}
 
-      {form.isPrivate ? (
-        <Notice>Lịch của riêng bạn không mời ai và chỉ mình bạn xem được.</Notice>
-      ) : (
+      {form.isPrivate ? null : (
         <>
           <AttendeePicker label="Người chủ trì" api={api} index={index} groups={groups} value={form.hostIds} locked={lockedForRole(form, 'hostIds')} names={names} onChange={(ids) => onChange(assignRole(form, 'hostIds', ids))} onGroupsChange={onGroupsChange} />
           <AttendeePicker label="Người hỗ trợ" api={api} index={index} groups={groups} value={form.supportIds} locked={lockedForRole(form, 'supportIds')} names={names} onChange={(ids) => onChange(assignRole(form, 'supportIds', ids))} onGroupsChange={onGroupsChange} />

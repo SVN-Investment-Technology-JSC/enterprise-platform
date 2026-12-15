@@ -9,6 +9,7 @@ import {
   AUTO_PROJECT_NOTIFY_MAX,
   type AutoProjectUnit,
   type AutoProjectUnitsPreview,
+  type AutoProjectUser,
   CLOSED_WORK_ITEM_STATUSES,
   DEFAULT_CHAT_ON_ARCHIVED_POLICY,
   DEFAULT_PROJECT_TASK_TITLES,
@@ -80,7 +81,8 @@ import type { ProjectGroupService } from './project-group.service.js';
 import {
   AUTO_PROJECT_UNITS_KEY,
   cleanAutoProjectUnits,
-  loadAutoProjectUnits,
+  cleanAutoProjectUsers,
+  loadAutoProjectConfig,
   planAutoMembers,
   previewAutoMembers,
 } from './project-auto-units.js';
@@ -637,6 +639,8 @@ export class ProjectService {
 
   /** Cài đặt đóng hồ sơ: ai cũng đọc được, quản trị (canManage hoặc quản trị tenant) sửa. */
   async archiveSettings(actor: WorkspaceActor): Promise<ProjectArchiveSettings> {
+    const canEdit = actor.canManage || actor.isTenantAdmin;
+    const auto = await loadAutoProjectConfig(this.store, actor.tenantId);
     return {
       autoArchive: await this.autoArchiveEnabled(actor.tenantId),
       reopenProject: await this.reopenProjectPolicy(actor.tenantId),
@@ -645,8 +649,13 @@ export class ProjectService {
       defaultProgressMethod: await this.defaultProgressMethod(actor.tenantId),
       ...progressReportSettingsView(await this.progressReportSettings(actor.tenantId)),
       procedureLink: await this.procedureLinkSettings(actor.tenantId),
-      autoProjectUnits: await loadAutoProjectUnits(this.store, actor.tenantId),
-      canEdit: actor.canManage || actor.isTenantAdmin,
+      // Người xem thường chỉ cần biết sẽ tự thêm phòng ban nào và bao nhiêu người cụ thể: danh sách người và người bị loại chỉ trả cho người sửa được.
+      autoProjectUnits: canEdit
+        ? auto.units
+        : auto.units.map(({ unitId, projectRoleId, includeChildren }) => ({ unitId, projectRoleId, includeChildren })),
+      autoProjectUsers: canEdit ? auto.users : [],
+      autoProjectUserCount: auto.users.length,
+      canEdit,
     };
   }
 
@@ -667,6 +676,7 @@ export class ProjectService {
       input?.progressReportRequireDescription === undefined &&
       input?.progressReportStartsWork === undefined &&
       input?.autoProjectUnits === undefined &&
+      input?.autoProjectUsers === undefined &&
       input?.procedureLink === undefined
     ) {
       throw new WorkspaceValidationError('Không có cài đặt nào để lưu.');
@@ -771,10 +781,18 @@ export class ProjectService {
         actor.userId,
       );
     }
-    if (input.autoProjectUnits !== undefined) {
-      const units = cleanAutoProjectUnits(input.autoProjectUnits);
-      await this.assertAutoUnitsExist(actor.tenantId, units);
-      await this.store.settings.set(actor.tenantId, AUTO_PROJECT_UNITS_KEY, { units }, actor.userId);
+    if (input.autoProjectUnits !== undefined || input.autoProjectUsers !== undefined) {
+      const current = await loadAutoProjectConfig(this.store, actor.tenantId);
+      const units = input.autoProjectUnits === undefined ? current.units : cleanAutoProjectUnits(input.autoProjectUnits);
+      const users = input.autoProjectUsers === undefined ? current.users : cleanAutoProjectUsers(input.autoProjectUsers);
+      if (input.autoProjectUnits !== undefined) await this.assertAutoUnitsExist(actor.tenantId, units);
+      if (input.autoProjectUsers !== undefined) await this.assertAutoUsersValid(actor.tenantId, users, current.users);
+      await this.store.settings.set(
+        actor.tenantId,
+        AUTO_PROJECT_UNITS_KEY,
+        { units, ...(users.length > 0 ? { users } : {}) },
+        actor.userId,
+      );
     }
     if (input.defaultProgressMethod !== undefined) {
       if (!(SELECTABLE_PROJECT_PROGRESS_METHODS as readonly string[]).includes(input.defaultProgressMethod)) {
@@ -826,21 +844,56 @@ export class ProjectService {
   }
 
   /**
+   * Nhân viên cụ thể: vai phải có trong "Vai trò trong dự án" của tenant, người phải còn trong danh bạ (đang làm việc, có
+   * tài khoản). Chỉ kiểm người MỚI thêm vào danh sách (người đã lưu từ trước mà nay đã nghỉ không chặn việc lưu thay đổi
+   * khác; khi tạo dự án họ bị bỏ qua). Danh bạ không đọc được thì không chặn, như với phòng ban.
+   */
+  private async assertAutoUsersValid(
+    tenantId: string,
+    users: readonly AutoProjectUser[],
+    saved: readonly AutoProjectUser[],
+  ): Promise<void> {
+    for (const user of users) {
+      const roleOk = this.roles
+        ? await this.roles.exists(tenantId, user.projectRoleId)
+        : (PROJECT_ROLES as readonly string[]).includes(user.projectRoleId);
+      if (!roleOk) throw new WorkspaceValidationError(`Vai trò "${user.projectRoleId}" không hợp lệ.`);
+    }
+    const known = new Set(saved.map((user) => user.userId));
+    const fresh = users.map((user) => user.userId).filter((userId) => !known.has(userId));
+    const unknown = await this.directory?.unknownUserIds(tenantId, fresh);
+    if (unknown && unknown.length > 0) {
+      throw new WorkspaceValidationError(
+        'Có nhân viên không còn làm việc hoặc chưa có tài khoản nên không thể tự thêm vào dự án.',
+      );
+    }
+  }
+
+  /**
    * Phần dùng chung của thực thi và xem trước: bỏ phòng ban có vai đã xoá (hoặc là chủ nhiệm), chấm điểm vai theo số quyền.
    * `skipped` là lý do bỏ qua theo phòng ban.
    */
   private async resolveAutoUnitRoles(
     tenantId: string,
     configured: readonly AutoProjectUnit[],
-  ): Promise<{ units: AutoProjectUnit[]; weights: Map<string, number>; skipped: Map<string, string> }> {
+    configuredUsers: readonly AutoProjectUser[] = [],
+  ): Promise<{
+    units: AutoProjectUnit[];
+    users: AutoProjectUser[];
+    weights: Map<string, number>;
+    skipped: Map<string, string>;
+    skippedUsers: Map<string, string>;
+  }> {
     const units: AutoProjectUnit[] = [];
+    const users: AutoProjectUser[] = [];
     const weights = new Map<string, number>();
     const skipped = new Map<string, string>();
+    const skippedUsers = new Map<string, string>();
+    const roleOk = async (role: string) =>
+      role !== 'owner' &&
+      (this.roles ? await this.roles.exists(tenantId, role) : (PROJECT_ROLES as readonly string[]).includes(role));
     for (const unit of configured) {
-      const roleOk = this.roles
-        ? await this.roles.exists(tenantId, unit.projectRoleId)
-        : (PROJECT_ROLES as readonly string[]).includes(unit.projectRoleId);
-      if (!roleOk || unit.projectRoleId === 'owner') {
+      if (!(await roleOk(unit.projectRoleId))) {
         logger.warn(`Bỏ qua phòng ban ${unit.unitId}: vai trò "${unit.projectRoleId}" không còn.`);
         skipped.set(unit.unitId, `vai trò "${unit.projectRoleId}" không còn hoặc không được dùng.`);
         continue;
@@ -851,7 +904,15 @@ export class ProjectService {
         this.roles ? (await this.roles.permissionsOf(tenantId, unit.projectRoleId)).length : 0,
       );
     }
-    return { units, weights, skipped };
+    for (const user of configuredUsers) {
+      if (!(await roleOk(user.projectRoleId))) {
+        logger.warn(`Bỏ qua nhân viên ${user.userId}: vai trò "${user.projectRoleId}" không còn.`);
+        skippedUsers.set(user.userId, `vai trò "${user.projectRoleId}" không còn hoặc không được dùng`);
+        continue;
+      }
+      users.push(user);
+    }
+    return { units, users, weights, skipped, skippedUsers };
   }
 
   /**
@@ -860,8 +921,10 @@ export class ProjectService {
    */
   async previewAutoUnits(actor: WorkspaceActor, input: unknown): Promise<AutoProjectUnitsPreview> {
     if (!(actor.canManage || actor.isTenantAdmin)) throw new ProjectForbiddenError();
-    const configured = cleanAutoProjectUnits((input as { units?: unknown } | undefined)?.units);
-    if (configured.length === 0) {
+    const body = input as { units?: unknown; users?: unknown } | undefined;
+    const configured = cleanAutoProjectUnits(body?.units);
+    const configuredUsers = body?.users === undefined ? [] : cleanAutoProjectUsers(body.users);
+    if (configured.length === 0 && configuredUsers.length === 0) {
       return { units: [], uniqueTotal: 0, addedTotal: 0, truncated: false, truncatedCount: 0, cutMembers: [], warnings: [] };
     }
     const snapshot = this.directory ? await this.directory.list(actor) : undefined;
@@ -877,16 +940,23 @@ export class ProjectService {
         degraded: true,
       };
     }
-    const { weights, skipped } = await this.resolveAutoUnitRoles(actor.tenantId, configured);
+    const { weights, skipped, skippedUsers } = await this.resolveAutoUnitRoles(
+      actor.tenantId,
+      configured,
+      configuredUsers,
+    );
     return previewAutoMembers(snapshot, configured, {
       rank: (role) => weights.get(role) ?? 0,
       unusable: skipped,
+      users: configuredUsers,
+      unusableUsers: skippedUsers,
     });
   }
 
   /**
-   * Dự án vừa tạo: thêm nhân sự đang hoạt động của các phòng ban đã cấu hình (ảnh chụp lúc này, không theo dõi thay đổi
-   * phòng ban sau đó). Không thêm trùng và không đổi vai người đã có (chủ nhiệm giữ nguyên). Trần
+   * Dự án vừa tạo: thêm nhân sự đang hoạt động của các phòng ban đã cấu hình (trừ người đã loại khỏi từng dòng) và các
+   * nhân viên cụ thể (ảnh chụp lúc này, không theo dõi thay đổi phòng ban sau đó). Mỗi người một lần; vai cá nhân thắng vai
+   * phòng ban. Không thêm trùng và không đổi vai người đã có (chủ nhiệm giữ nguyên). Trần
    * `AUTO_PROJECT_MEMBERS_MAX` người; thông báo "được thêm vào dự án" chỉ gửi khi không vượt `AUTO_PROJECT_NOTIFY_MAX`.
    * Chưa cấu hình thì không làm gì. Lỗi (danh bạ, DB) được nuốt và ghi log: không bao giờ làm hỏng việc tạo dự án.
    */
@@ -895,17 +965,18 @@ export class ProjectService {
     project: Pick<Project, 'id' | 'code' | 'name'>,
   ): Promise<{ readonly added: number; readonly truncated: boolean } | undefined> {
     try {
-      const configured = await loadAutoProjectUnits(this.store, actor.tenantId);
-      if (configured.length === 0 || !this.directory) return undefined;
+      const config = await loadAutoProjectConfig(this.store, actor.tenantId);
+      if ((config.units.length === 0 && config.users.length === 0) || !this.directory) return undefined;
       const snapshot = await this.directory.list(actor);
       if (snapshot.degraded || !snapshot.orgNodes) {
         logger.warn(`Không đọc được danh bạ tổ chức: bỏ qua tự thêm phòng ban cho dự án ${project.code}.`);
         return undefined;
       }
-      const { units, weights } = await this.resolveAutoUnitRoles(actor.tenantId, configured);
+      const { units, users, weights } = await this.resolveAutoUnitRoles(actor.tenantId, config.units, config.users);
       const plan = planAutoMembers(snapshot, units, {
         skipUserIds: new Set([actor.userId]),
         rank: (role) => weights.get(role) ?? 0,
+        users,
       });
       if (plan.truncated > 0) {
         logger.warn(

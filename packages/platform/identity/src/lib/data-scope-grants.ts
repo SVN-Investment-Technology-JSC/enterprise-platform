@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { createPostgresPool, PostgresClient } from '@enterprise-platform/adapter-database';
-import {
-  DATA_SCOPE_AREAS,
-  isDataScopeArea,
-  type DataScopeArea,
-  type DataScopeGrant,
-  type DataScopeGranteeType,
-  type DataScopeTargetType,
+import type {
+  DataScopeArea,
+  DataScopeAreaGroup,
+  DataScopeGrant,
+  DataScopeGranteeType,
+  DataScopeTargetType,
 } from '@enterprise-platform/contracts-identity';
 import {
   expandUnitIds,
@@ -14,6 +13,7 @@ import {
   resolveDataScope,
 } from '@enterprise-platform/platform-data-scope';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { dataScopeAreaGroups, isDataScopeArea, knownDataScopeAreas, withRequiredAreas } from './data-scope-registry.js';
 import type { TenantAuthorizationService } from './tenant-authorization.js';
 
 type Pool = ReturnType<typeof createPostgresPool>;
@@ -68,10 +68,10 @@ export function normalizeDataScopeGrant(input: unknown): NormalizedDataScopeGran
   const unitIds = targetType === 'UNITS' ? [...new Set(rawUnits as string[])] : [];
   if (targetType === 'UNITS' && !unitIds.length) throw bad('Chọn ít nhất một đơn vị.');
   const rawAreas = value.areas;
-  if (!Array.isArray(rawAreas) || !rawAreas.length || rawAreas.some((a) => !isDataScopeArea(a)))
-    throw bad('Chọn ít nhất một loại dữ liệu được xem.');
-  const wanted = new Set(rawAreas as DataScopeArea[]);
-  const areas = DATA_SCOPE_AREAS.map((a) => a.key).filter((k) => wanted.has(k));
+  if (!Array.isArray(rawAreas) || !rawAreas.length) throw bad('Chọn ít nhất một loại dữ liệu được xem.');
+  if (rawAreas.length > 100 || rawAreas.some((a) => !isDataScopeArea(a))) throw bad('Có loại dữ liệu không hợp lệ.');
+  // Theo danh mục của các phân hệ; khu vực bắt buộc đi kèm (vd Hợp đồng cần Hồ sơ cơ bản) được thêm tự động.
+  const areas = withRequiredAreas(rawAreas as string[]);
   if (value.note !== undefined && value.note !== null && (typeof value.note !== 'string' || value.note.length > 500))
     throw bad('Ghi chú tối đa 500 ký tự.');
   const note = typeof value.note === 'string' && value.note.trim() ? value.note.trim() : null;
@@ -88,7 +88,7 @@ function toGrant(row: GrantRow): DataScopeGrant {
     targetType: row.target_type,
     unitIds: row.unit_ids ?? [],
     unitNames: (row.unit_names ?? []).filter((n): n is string => !!n),
-    areas: (row.areas ?? []).filter(isDataScopeArea),
+    areas: knownDataScopeAreas(row.areas ?? []),
     note: row.note,
     createdBy: row.created_by,
     createdAt: iso(row.created_at),
@@ -201,12 +201,17 @@ export class DataScopeGrantService {
 
   /**
    * Danh mục cho ô chọn của màn cấu hình: đơn vị (nhãn là đường dẫn từ gốc để phân biệt đơn vị trùng tên), người dùng đang
-   * hoạt động, vai trò.
+   * hoạt động, vai trò, và các khu vực dữ liệu theo phân hệ (`areaGroups`, đánh dấu phân hệ tenant đang bật theo
+   * `enabledModules`; vắng = không lọc).
    */
-  async options(tenantId: string): Promise<{
+  async options(
+    tenantId: string,
+    enabledModules?: readonly string[],
+  ): Promise<{
     units: { id: string; name: string; path: string }[];
     users: { id: string; name: string; email: string }[];
     roles: { id: string; name: string }[];
+    areaGroups: DataScopeAreaGroup[];
   }> {
     return this.database(tenantId, async (pool) => {
       const [units, users, roles] = await Promise.all([
@@ -240,6 +245,7 @@ export class DataScopeGrantService {
         units: units.rows.map((u) => ({ id: u.id, name: u.name, path: pathOf(u.id) })),
         users: users.rows,
         roles: roles.rows,
+        areaGroups: dataScopeAreaGroups(enabledModules),
       };
     });
   }
@@ -258,7 +264,14 @@ export class DataScopeGrantService {
   ): Promise<{ areas: { area: DataScopeArea; units: { id: string; name: string; parentId: string | null }[] }[] }> {
     return this.database(tenantId, async (pool) => {
       const areas: { area: DataScopeArea; units: { id: string; name: string; parentId: string | null }[] }[] = [];
-      for (const { key } of DATA_SCOPE_AREAS) {
+      // Chỉ trải những khu vực có phạm vi áp dụng cho người này (cấp đích danh hoặc qua vai trò), theo thứ tự danh mục.
+      const granted = await pool.query<{ area: string }>(
+        `SELECT DISTINCT unnest(areas) AS area FROM core_schema.data_scope_grants
+         WHERE (grantee_type = 'user' AND grantee_id = $1::uuid)
+            OR (grantee_type = 'role' AND grantee_id IN (SELECT role_id FROM core_schema.user_roles WHERE user_id = $1::uuid))`,
+        [userId],
+      );
+      for (const key of knownDataScopeAreas(granted.rows.map((r) => r.area))) {
         const scope = await resolveDataScope(pool, userId, key);
         if (!scope) continue;
         const { rows } = scope.unitIds.length

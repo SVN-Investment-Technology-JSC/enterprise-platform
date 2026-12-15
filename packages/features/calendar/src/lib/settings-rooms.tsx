@@ -54,7 +54,7 @@ function RoomEditor({ draft, busy, onSave, onClose }: { readonly draft: Draft; r
           <Field label="Vị trí">{(id) => <input id={id} className={ui.input} value={value.location} maxLength={120} placeholder="Tầng 3, toà A" onChange={(event) => setValue({ ...value, location: event.target.value })} />}</Field>
           <Field label="Sức chứa (người)">{(id) => <VnNumberInput id={id} className={ui.input} value={value.capacity} maxDecimals={0} onChange={(capacity) => setValue({ ...value, capacity })} />}</Field>
         </div>
-        <Field label="Thiết bị có sẵn" hint="Gõ tên thiết bị rồi nhấn Enter.">
+        <Field label="Thiết bị có sẵn" help="Gõ tên rồi nhấn Enter để thêm.">
           {(id) => (
             <div className={styles.gearBox}>
               <input
@@ -148,7 +148,6 @@ export function SettingsRooms({ api, settings, reload }: SettingsTabProps) {
   return (
     <div className={styles.tab}>
       <div className={styles.tabHead}>
-        <p className={ui.mutedText}>Phòng họp hiện ở tab "Phòng họp" và trong ô chọn phòng khi tạo lịch.</p>
         <button type="button" className={ui.btnPrimary} onClick={() => setEditing({ name: '', location: '', capacity: '', equipment: [], color: '#0ea5e9', active: true, sortOrder: String((Math.max(0, ...settings.rooms.map((room) => room.sortOrder)) || 0) + 1), note: '' })}>
           <Plus size={16} aria-hidden /> Thêm phòng họp
         </button>

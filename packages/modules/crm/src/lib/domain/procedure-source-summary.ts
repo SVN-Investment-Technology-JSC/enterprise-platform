@@ -1,4 +1,4 @@
-import { quoteDeepLink } from '@enterprise-platform/contracts-crm';
+import { contractDeepLink, quoteDeepLink, salesOrderDeepLink } from '@enterprise-platform/contracts-crm';
 import { formatVnd } from './receivables.js';
 
 /**
@@ -8,7 +8,15 @@ import { formatVnd } from './receivables.js';
 export interface CrmSourceSummaryItem {
   readonly label: string;
   readonly value: string;
+  /**
+   * `'cost'`: dòng có giá vốn, lợi nhuận, biên. Quy trình chỉ hiện dòng này cho người có quyền xem giá vốn
+   * (`crm.quote.cost.read`); người khác thấy hồ sơ như bình thường nhưng không có dòng này.
+   */
+  readonly restricted?: 'cost';
 }
+
+/** Lý do cần duyệt gửi kèm: `cost` là lý do có số giá vốn, biên (cùng nhóm với `restricted: 'cost'`). */
+export type SourceReason = string | { readonly message: string; readonly cost?: boolean };
 
 export interface CrmSourceSummary {
   readonly title?: string;
@@ -51,7 +59,7 @@ export interface QuoteSourceInput {
   readonly discountPercent: number;
   readonly estCost: number;
   readonly marginPercent: number | null;
-  readonly reasons: readonly string[];
+  readonly reasons: readonly SourceReason[];
   /** PAKD của phiên bản (nếu có). */
   readonly plan: SourcePlanFigures | null;
 }
@@ -64,7 +72,7 @@ export interface BusinessPlanSourceInput {
   readonly ownerName: string | null;
   readonly figures: SourcePlanFigures;
   /** Lý do lệch ngưỡng so với PAKD đã duyệt gần nhất. */
-  readonly reasons: readonly string[];
+  readonly reasons: readonly SourceReason[];
 }
 
 /** `1.234.567 đ`. */
@@ -82,20 +90,29 @@ const cut = (value: string, max: number): string => {
 };
 
 /** Dòng lý do: mỗi lý do một dòng; quá số dòng còn lại thì dòng cuối gộp phần còn lại. */
-function reasonItems(reasons: readonly string[], room: number): CrmSourceSummaryItem[] {
-  const clean = reasons.map((reason) => reason.trim()).filter(Boolean);
+function reasonItems(reasons: readonly SourceReason[], room: number): CrmSourceSummaryItem[] {
+  const clean = reasons
+    .map((reason) => (typeof reason === 'string' ? { message: reason.trim(), cost: false } : { message: reason.message.trim(), cost: reason.cost === true }))
+    .filter((reason) => reason.message);
+  const item = (reason: { message: string; cost: boolean }): CrmSourceSummaryItem => ({
+    label: 'Lý do cần duyệt',
+    value: reason.message,
+    ...(reason.cost ? { restricted: 'cost' as const } : {}),
+  });
   if (room <= 0 || !clean.length) return [];
-  if (clean.length <= room) return clean.map((value) => ({ label: 'Lý do cần duyệt', value }));
-  const kept = clean.slice(0, room - 1).map((value) => ({ label: 'Lý do cần duyệt', value }));
+  if (clean.length <= room) return clean.map(item);
+  const kept = clean.slice(0, room - 1).map(item);
   return [...kept, { label: 'Lý do cần duyệt', value: `Và ${clean.length - kept.length} lý do khác (xem trên báo giá).` }];
 }
 
+const costItem = (label: string, value: string): CrmSourceSummaryItem => ({ label, value, restricted: 'cost' });
+
 const planItems = (prefix: string, plan: SourcePlanFigures): CrmSourceSummaryItem[] => [
   { label: `${prefix}Doanh thu`, value: moneyText(plan.revenue) },
-  { label: `${prefix}Giá vốn`, value: moneyText(plan.goodsCost) },
-  { label: `${prefix}Tổng chi phí`, value: moneyText(plan.totalCost) },
-  { label: `${prefix}Lợi nhuận`, value: moneyText(plan.profit) },
-  { label: `${prefix}Biên lợi nhuận`, value: percentText(plan.marginPercent) },
+  costItem(`${prefix}Giá vốn`, moneyText(plan.goodsCost)),
+  costItem(`${prefix}Tổng chi phí`, moneyText(plan.totalCost)),
+  costItem(`${prefix}Lợi nhuận`, moneyText(plan.profit)),
+  costItem(`${prefix}Biên lợi nhuận`, percentText(plan.marginPercent)),
 ];
 
 /** Thông tin nguồn của hồ sơ duyệt báo giá (`crm_quote`). */
@@ -107,8 +124,8 @@ export function quoteSourceSummary(input: QuoteSourceInput): CrmSourceSummary {
     ...(input.organizationName ? [{ label: 'Tổ chức báo giá', value: input.organizationName }] : []),
     { label: 'Tổng tiền', value: moneyText(input.totalAmount) },
     { label: 'Chiết khấu', value: `${moneyText(input.discountAmount)} (${percentText(input.discountPercent)})` },
-    { label: 'Giá vốn ước tính', value: moneyText(input.estCost) },
-    { label: 'Biên lợi nhuận ước tính', value: percentText(input.marginPercent) },
+    costItem('Giá vốn ước tính', moneyText(input.estCost)),
+    costItem('Biên lợi nhuận ước tính', percentText(input.marginPercent)),
   ];
   const tail = input.plan ? planItems('PAKD - ', input.plan) : [];
   const room = SOURCE_SUMMARY_LIMITS.items - head.length - tail.length;
@@ -153,7 +170,7 @@ function internalPath(value: string): boolean {
 export function sanitizeSourceSummary(summary: CrmSourceSummary): CrmSourceSummary {
   const L = SOURCE_SUMMARY_LIMITS;
   const items = summary.items
-    .map((item) => ({ label: cut(item.label ?? '', L.label), value: cut(item.value ?? '', L.value) }))
+    .map((item) => ({ label: cut(item.label ?? '', L.label), value: cut(item.value ?? '', L.value), ...(item.restricted === 'cost' ? { restricted: 'cost' as const } : {}) }))
     .filter((item) => item.label)
     .slice(0, L.items);
   const title = cut(summary.title ?? '', L.title);
@@ -166,4 +183,28 @@ export function sanitizeSourceSummary(summary: CrmSourceSummary): CrmSourceSumma
     ...(urlOk ? { url } : {}),
     ...(urlOk && urlLabel ? { urlLabel } : {}),
   };
+}
+
+/** Thông tin nguồn của hồ sơ duyệt hợp đồng bán, đơn bán (`crm_contract_approval`, `crm_order_approval`). */
+export function objectApprovalSourceSummary(input: {
+  readonly kind: 'CONTRACT' | 'ORDER';
+  readonly objectId: string;
+  readonly code: string;
+  readonly customerName: string;
+  readonly ownerName: string | null;
+  readonly totalAmount: number;
+  readonly extra?: readonly CrmSourceSummaryItem[];
+}): CrmSourceSummary {
+  const contract = input.kind === 'CONTRACT';
+  return sanitizeSourceSummary({
+    title: `${contract ? 'Hợp đồng' : 'Đơn bán'} ${input.code}`,
+    items: [
+      { label: 'Khách hàng', value: input.customerName },
+      ...(input.ownerName ? [{ label: 'Người phụ trách', value: input.ownerName }] : []),
+      { label: contract ? 'Giá trị hợp đồng' : 'Giá trị đơn', value: moneyText(input.totalAmount) },
+      ...(input.extra ?? []),
+    ],
+    url: contract ? contractDeepLink(input.objectId) : salesOrderDeepLink(input.objectId),
+    urlLabel: contract ? 'Mở hợp đồng trong Bán hàng' : 'Mở đơn bán trong Bán hàng',
+  });
 }

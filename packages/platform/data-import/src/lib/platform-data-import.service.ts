@@ -258,7 +258,7 @@ export class PlatformDataImportService {
       );
     }
 
-    issues.push(...validateImportDataset(dataset, existing));
+    issues.push(...validateImportDataset(dataset, existing, tenant.slug));
 
     const overview = await this.identity.tenantEntitlementOverview(tenantId);
     for (const moduleKey of ['inventory', 'procedure-engine', 'maintenance'] as const) {

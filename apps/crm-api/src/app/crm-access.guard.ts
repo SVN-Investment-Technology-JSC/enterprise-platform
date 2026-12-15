@@ -82,6 +82,10 @@ export class CrmAccessGuard implements CanActivate {
       canDeleteDocument: can('crm.document.delete'),
       canViewQuoteCost: can('crm.quote.cost.read'),
       canManage: can('crm.manage'),
+      canReadApprovalFlow: can('crm.approval_flow.read'),
+      canWriteApprovalFlow: can('crm.approval_flow.write'),
+      canActivateApprovalFlow: can('crm.approval_flow.activate'),
+      canDeleteApprovalFlow: can('crm.approval_flow.delete'),
     };
     return true;
   }

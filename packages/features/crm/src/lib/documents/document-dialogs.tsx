@@ -153,7 +153,7 @@ export function FileDrop({
         <button type="button" className={local.dropButton} disabled={disabled} onClick={choose}>
           <UploadCloud size={22} aria-hidden />
           <strong>Kéo thả tệp vào đây hoặc bấm để chọn</strong>
-          <span className={styles.muted}>Tối đa 50 MB. PDF, Word, Excel, PowerPoint, ZIP, ảnh, CSV, văn bản.</span>
+          <span className={styles.muted}>Tối đa 50 MB.</span>
         </button>
       )}
       {error ? (
@@ -252,7 +252,7 @@ export function UploadDocumentDialog({
         }}
       />
       <FormSection>
-        <Field label="Tên tài liệu" hint="Để trống thì lấy tên file.">
+        <Field label="Tên tài liệu" help="Để trống thì lấy tên file.">
           <input className={styles.input} value={name} maxLength={200} disabled={busy} placeholder={file?.name} onChange={(event) => setName(event.target.value)} />
         </Field>
         <Field label="Loại tài liệu">
@@ -277,7 +277,7 @@ export function UploadDocumentDialog({
             onChange={setFolder}
           />
         </Field>
-        <Field label="Đối tượng xem" hint={audience === 'customer' ? 'Tài liệu được phép gửi cho khách.' : 'Chỉ người trong công ty xem.'}>
+        <Field label="Đối tượng xem" help={audience === 'customer' ? 'Tài liệu được phép gửi cho khách.' : 'Chỉ người trong công ty xem.'}>
           <SearchableSelect options={audienceOptions} value={audience} disabled={busy} onChange={(value) => setAudience((value || 'internal') as CrmDocumentAudience)} />
         </Field>
         <Field label="Mô tả" wide>
@@ -350,7 +350,7 @@ export function NewVersionDialog({
           dispatch({ type: 'reset' });
         }}
       />
-      <Field label="Lý do thay đổi" required error={noteError} hint="Ví dụ: cập nhật đơn giá theo báo giá mới.">
+      <Field label="Lý do thay đổi" required error={noteError} help="Ví dụ: cập nhật đơn giá theo báo giá mới.">
         <textarea
           className={styles.textarea}
           rows={3}
@@ -408,7 +408,6 @@ export function FolderDialog({
     <CrmDialog
       open
       title="Thư mục mới"
-      subtitle="Thư mục lồng nhau tối đa 5 cấp."
       submitLabel="Tạo thư mục"
       submitting={submitting}
       dirty={Boolean(name.trim()) || parent !== (parentId ?? '')}
@@ -477,7 +476,7 @@ export function VersionList({ detail, onPreview }: { detail: CrmDocumentDetail; 
       rows={done}
       clientSort
       noun="phiên bản"
-      empty={{ title: 'Chưa có phiên bản nào được xác nhận', description: 'Phiên bản chỉ hiện sau khi tải file lên xong.' }}
+      empty={{ title: 'Chưa có phiên bản nào được xác nhận' }}
     />
   );
 }

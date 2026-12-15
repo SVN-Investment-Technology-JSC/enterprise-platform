@@ -1,6 +1,12 @@
 import type { CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
 import {
   buildCustomFields,
+  buildExtraFields,
+  legacyCustomFields,
+  extraRowsOf,
+  newExtraRow,
+  sameQuoteDetails,
+  quoteDetailsOf,
   buildFees,
   buildOrderAmount,
   generalInfoError,
@@ -101,5 +107,98 @@ describe('khác', () => {
   it('liên kết trùng', () => {
     expect(hasLink([{ targetType: 'CUSTOMER', targetId: '1' }], 'CUSTOMER', '1')).toBe(true);
     expect(hasLink([{ targetType: 'CUSTOMER', targetId: '1' }], 'QUOTE', '1')).toBe(false);
+  });
+});
+
+describe('trường thêm nhanh (model)', () => {
+  const row = (label: string, value = '', id = '') => ({ ...newExtraRow(label), value, id });
+
+  it('bỏ dòng trống hẳn, giữ thứ tự, cắt khoảng trắng; mọi trường là văn bản (số, ngày giữ nguyên chữ, nhiều dòng giữ xuống dòng)', () => {
+    const built = buildExtraFields([
+      row(' Bảo   hành ', ' 12 tháng '),
+      row(''),
+      row('Số lượng', '1.234,5'),
+      row('Ngày', '2026-12-24'),
+      row('Liên hệ', 'HỒ THỌ\nĐT: 0912'),
+    ]);
+    expect(built).toEqual({
+      ok: true,
+      fields: [
+        { label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
+        { label: 'Số lượng', type: 'TEXT', value: '1.234,5' },
+        { label: 'Ngày', type: 'TEXT', value: '2026-12-24' },
+        { label: 'Liên hệ', type: 'TEXT', value: 'HỒ THỌ\nĐT: 0912' },
+      ],
+    });
+  });
+
+  it('giữ mã của dòng đã lưu', () => {
+    expect(buildExtraFields([row('A', 'x', 'aaaa1111')])).toEqual({
+      ok: true,
+      fields: [{ id: 'aaaa1111', label: 'A', type: 'TEXT', value: 'x' }],
+    });
+  });
+
+  it('báo lỗi: có giá trị mà thiếu tên, tên trùng, tên quá dài, số sai, quá 30 dòng', () => {
+    expect(buildExtraFields([row('', 'x')])).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('tên'),
+    });
+    expect(
+      buildExtraFields([row('Bảo hành', '1'), row('BẢO HÀNH', '2')]),
+    ).toMatchObject({ ok: false, error: expect.stringContaining('trùng') });
+    expect(buildExtraFields([row('a'.repeat(101), '1')])).toMatchObject({
+      ok: false,
+    });
+    expect(buildExtraFields([row('n', 'x'.repeat(1001))])).toMatchObject({ ok: false, error: expect.stringContaining('tối đa') });
+    expect(
+      buildExtraFields(
+        Array.from({ length: 31 }, (_, index) => row(`T${index}`, 'x')),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
+  it('tên trùng trường cấu hình sẵn vẫn được (không còn hiện trường cấu hình sẵn)', () => {
+    const defs = [field({ name: 'Điều khoản' })];
+    expect(buildExtraFields([row('điều khoản', 'x')], defs)).toMatchObject({ ok: true });
+  });
+
+  it('trường cấu hình sẵn (cũ) chỉ hiện khi báo giá đã có giá trị', () => {
+    const defs = [field({ id: 'd1', name: 'Điều khoản' }), field({ id: 'd2', name: 'Liên hệ' }), field({ id: 'd3', name: 'Tắt', active: false })];
+    expect(legacyCustomFields(defs, {}).map((item) => item.id)).toEqual([]);
+    expect(legacyCustomFields(defs, { d1: '  ', d2: 'HỒ THỌ', d3: 'x' }).map((item) => item.id)).toEqual(['d2']);
+    expect(legacyCustomFields(defs, { d1: 5 }).map((item) => item.id)).toEqual(['d1']);
+  });
+
+  it('đọc từ báo giá: giá trị số thành chữ; so sánh bỏ qua dòng trống và thấy đổi thứ tự', () => {
+    const rows = extraRowsOf([
+      { id: 'aaaa1111', label: 'A', type: 'TEXT', value: 'x' },
+      { id: 'bbbb2222', label: 'B', type: 'NUMBER', value: 5 },
+    ]);
+    expect(rows.map((item) => [item.id, item.value])).toEqual([
+      ['aaaa1111', 'x'],
+      ['bbbb2222', '5'],
+    ]);
+    const base = {
+      priceDate: '',
+      shipping: '',
+      shippingVat: '',
+      shippingCost: '',
+      discount: { percent: '', amount: '' },
+      tax: { percent: '', amount: '' },
+      fees: [],
+      note: '',
+      custom: {},
+    } as const;
+    const a = { ...base, extra: rows } as Parameters<
+      typeof sameQuoteDetails
+    >[0];
+    expect(sameQuoteDetails(a, { ...a, extra: [...rows, newExtraRow()] })).toBe(
+      true,
+    );
+    expect(sameQuoteDetails(a, { ...a, extra: [rows[1], rows[0]] })).toBe(
+      false,
+    );
+    expect(typeof quoteDetailsOf).toBe('function');
   });
 });

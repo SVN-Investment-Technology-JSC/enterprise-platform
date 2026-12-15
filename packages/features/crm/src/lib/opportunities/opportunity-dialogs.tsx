@@ -5,6 +5,7 @@ import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/sha
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
+import { QuickAddCustomer, customerChoice, type CustomerRef } from '../components/quick-add-customer';
 import { useDebounced } from '../components/use-debounced';
 import { changeOpportunityStage, createOpportunity, errorMessage, getStageRequirements, listCustomers, updateOpportunity } from '../crm-api';
 import { useCrm } from '../crm-context';
@@ -65,6 +66,8 @@ export function OpportunityFormDialog({
   const { values, set } = form;
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerOptions, setCustomerOptions] = useState(customer ? [{ value: customer.id, label: customer.name }] : []);
+  /** Khách vừa thêm nhanh: giữ trong danh sách dù kết quả tìm sau đó không có khách này. */
+  const [addedCustomers, setAddedCustomers] = useState<readonly CustomerRef[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -139,7 +142,7 @@ export function OpportunityFormDialog({
       drawer
       wide
       title={opportunity ? 'Sửa dự án bán hàng' : 'Thêm dự án bán hàng'}
-      subtitle={opportunity ? opportunity.customerName : 'Dự án vào giai đoạn đầu của luồng bán hàng đã chọn.'}
+      subtitle={opportunity ? opportunity.customerName : undefined}
       submitLabel={opportunity ? 'Lưu thay đổi' : 'Tạo dự án'}
       submitting={submitting}
       dirty={form.dirty}
@@ -157,21 +160,29 @@ export function OpportunityFormDialog({
               disabled
             />
           ) : (
-            <SearchableSelect
-              options={customerOptions}
-              value={values.customerId}
-              placeholder="Tìm khách theo mã, tên, mã số thuế"
-              emptyText="Không tìm thấy khách hàng"
-              onSearchChange={setCustomerSearch}
-              onChange={(value) => {
-                set('customerId', value);
+            <QuickAddCustomer
+              onChosen={(created) => {
+                setAddedCustomers((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+                set('customerId', created.id);
                 clearError('customerId');
               }}
-            />
+            >
+              <SearchableSelect
+                options={[...addedCustomers.map(customerChoice), ...customerOptions.filter((option) => !addedCustomers.some((item) => item.id === option.value))]}
+                value={values.customerId}
+                placeholder="Tìm khách theo mã, tên, mã số thuế"
+                emptyText="Không tìm thấy khách hàng"
+                onSearchChange={setCustomerSearch}
+                onChange={(value) => {
+                  set('customerId', value);
+                  clearError('customerId');
+                }}
+              />
+            </QuickAddCustomer>
           )}
         </Field>
         {!opportunity && activePipelines.length > 1 ? (
-          <Field label="Luồng bán hàng" wide hint="Luồng quyết định các giai đoạn và điều kiện chuyển giai đoạn của dự án.">
+          <Field label="Luồng bán hàng" wide>
             <SearchableSelect
               options={activePipelines.map((item) => ({
                 value: item.id,
@@ -202,7 +213,7 @@ export function OpportunityFormDialog({
         <Field label="Giá trị dự kiến (đồng)">
           <VnNumberInput className={styles.input} maxDecimals={0} value={values.expectedValue} placeholder="0" onChange={(value) => set('expectedValue', value)} />
         </Field>
-        <Field label="Xác suất thắng (%)" error={fieldErrors.probability} hint="Số nguyên từ 0 đến 100.">
+        <Field label="Xác suất thắng (%)" error={fieldErrors.probability} help="Số nguyên từ 0 đến 100.">
           <VnNumberInput
             className={styles.input}
             maxDecimals={0}
@@ -220,7 +231,7 @@ export function OpportunityFormDialog({
         <Field label="Ngân sách khách (đồng)">
           <VnNumberInput className={styles.input} maxDecimals={0} value={values.budget} placeholder="0" onChange={(value) => set('budget', value)} />
         </Field>
-        <Field label="Người phụ trách" hint={opportunity ? undefined : 'Để trống thì bạn là người phụ trách.'} wide>
+        <Field label="Người phụ trách" help={opportunity ? undefined : 'Để trống thì bạn là người phụ trách.'} wide>
           <PersonSelect
             people={people}
             currentUserId={currentUserId}
@@ -233,7 +244,7 @@ export function OpportunityFormDialog({
       </FormSection>
 
       {skippable.length ? (
-        <FormSection title="Bỏ qua giai đoạn" hint="Chọn giai đoạn không cần làm với dự án này. Mỗi giai đoạn bỏ qua phải ghi lý do." columns={1}>
+        <FormSection title="Bỏ qua giai đoạn" columns={1}>
           <div className={view.skipList}>
             {skippable.map((stage) => {
               const checked = stage.code in values.skipped;

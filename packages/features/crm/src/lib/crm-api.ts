@@ -67,6 +67,13 @@ import type {
   SavePriceListRequest,
 } from '@enterprise-platform/contracts-crm';
 import type {
+  ApprovalFlow,
+  ApprovalFlowKind,
+  ApprovalFlowOptions,
+  ApprovalFlowStatus,
+  ApprovalFlowSummary,
+  ApprovalProgress,
+  SaveApprovalFlowRequest,
   ApprovalBinding,
   ApprovalKind,
   CreateQuoteRequest,
@@ -294,7 +301,7 @@ export const listOpportunities = (query: OpportunityListQuery) =>
   request<CrmPage<OpportunitySummary>>(`/opportunities${toQuery(query)}`, { cache: 'no-store' });
 export const listOpportunitiesByCustomer = (query: OpportunityByCustomerQuery) =>
   request<OpportunityByCustomerPage>(`/opportunities/by-customer${toQuery(query)}`, { cache: 'no-store' });
-export const loadBoard = (query: { ownerUserId?: string; q?: string; pipelineId?: string }) =>
+export const loadBoard = (query: { ownerUserId?: string; q?: string; pipelineId?: string; includeBranch?: boolean }) =>
   request<OpportunityBoard>(`/opportunities/board${toQuery(query)}`, { cache: 'no-store' });
 export const listPipelines = () => request<readonly Pipeline[]>('/opportunities/pipelines');
 /** Bật hoặc tắt gợi ý chăm sóc lại khi Thua của một luồng (chỉ `crm.manage`); trả lại các luồng. */
@@ -457,6 +464,34 @@ export const saveApprovalBinding = (kind: ApprovalKind, body: SaveApprovalBindin
   send<ApprovalBinding[]>('PUT', `/approval-bindings/${kind}`, body);
 export const listProcedureOptions = () =>
   request<ProcedureDefinitionOption[]>('/approval-bindings/procedures', { cache: 'no-store' });
+
+// Quy trình duyệt của Kinh doanh (luồng duyệt cấu hình trong Cấu hình)
+export const listApprovalFlows = (kind?: ApprovalFlowKind) =>
+  request<ApprovalFlowSummary[]>(`/approval-flows${toQuery({ kind })}`, { cache: 'no-store' });
+export const loadApprovalFlow = (id: string) => request<ApprovalFlow>(`/approval-flows/${encodeURIComponent(id)}`, { cache: 'no-store' });
+export const loadApprovalFlowOptions = () => request<ApprovalFlowOptions>('/approval-flows/options', { cache: 'no-store' });
+export const createApprovalFlow = (body: SaveApprovalFlowRequest) => send<ApprovalFlow>('POST', '/approval-flows', body);
+export const createApprovalFlowFromPolicy = (kind: ApprovalFlowKind) => send<ApprovalFlow>('POST', '/approval-flows/from-policy', { kind });
+export const saveApprovalFlow = (id: string, body: SaveApprovalFlowRequest) =>
+  send<ApprovalFlow>('PUT', `/approval-flows/${encodeURIComponent(id)}`, body);
+export const setApprovalFlowStatus = (id: string, status: ApprovalFlowStatus) =>
+  send<ApprovalFlow>('PUT', `/approval-flows/${encodeURIComponent(id)}/status`, { status });
+export const cloneApprovalFlow = (id: string) => send<ApprovalFlow>('POST', `/approval-flows/${encodeURIComponent(id)}/clone`);
+export const deleteApprovalFlow = (id: string) => send<void>('DELETE', `/approval-flows/${encodeURIComponent(id)}`);
+/** Tiến trình duyệt của một phiên bản báo giá theo luồng duyệt; rỗng khi không duyệt theo luồng hoặc luồng ẩn sơ đồ. */
+export const loadQuoteApprovalProgress = (quoteId: string, versionNo?: number) =>
+  request<{ progress: ApprovalProgress | null }>(`/quotes/${encodeURIComponent(quoteId)}/approval-progress${toQuery({ versionNo })}`, {
+    cache: 'no-store',
+  }).then((result) => result.progress ?? null);
+/** Trình duyệt, thu hồi và tiến trình duyệt của hợp đồng bán, đơn bán (Quy trình duyệt của Kinh doanh). */
+export const submitObjectApproval = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  send<ContractDetail | SalesOrderDetail>('POST', `/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/submit-approval`);
+export const withdrawObjectApproval = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  send<ContractDetail | SalesOrderDetail>('POST', `/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/withdraw-approval`);
+export const loadObjectApprovalProgress = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  request<{ progress: ApprovalProgress | null }>(`/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/approval-progress`, {
+    cache: 'no-store',
+  }).then((result) => result.progress ?? null);
 export const loadQuoteApprovalSettings = () =>
   request<QuoteApprovalSettings>('/quote-approval/settings', { cache: 'no-store' });
 export const saveQuoteApprovalSettings = (body: QuoteApprovalSettings) =>
@@ -712,16 +747,29 @@ export const generateQuoteCode = () => send<GeneratedQuoteCode>('POST', '/quotes
 import type {
   AddQuoteLinkRequest,
   CustomFieldDefinition,
+  MyQuoteSavedColumns,
+  MyQuoteSavedFields,
+  MyQuoteSavedItems,
+  MyQuoteSavedLayout,
   QuoteFollower,
   QuoteLink,
-  SaveCustomFieldRequest,
+  SaveMyQuoteSavedColumnsRequest,
+  SaveMyQuoteSavedFieldsRequest,
+  SaveMyQuoteSavedItemsRequest,
+  SaveMyQuoteSavedLayoutRequest,
 } from '@enterprise-platform/contracts-crm';
 
 export const listQuoteCustomFields = () =>
   request<CustomFieldDefinition[]>(`/custom-fields${toQuery({ entityType: 'quote' })}`, { cache: 'no-store' });
-export const createCustomField = (body: SaveCustomFieldRequest) => send<CustomFieldDefinition>('POST', '/custom-fields', { entityType: 'quote', ...body });
-export const updateCustomField = (id: string, body: SaveCustomFieldRequest) =>
-  send<CustomFieldDefinition>('PUT', `/custom-fields/${encodeURIComponent(id)}`, { entityType: 'quote', ...body });
+export const listQuoteExtraFieldLabels = () => request<string[]>('/quotes/extra-field-labels', { cache: 'no-store' });
+export const getMyQuoteSavedFields = () => request<MyQuoteSavedFields>('/quote-saved-fields/me', { cache: 'no-store' });
+export const saveMyQuoteSavedFields = (body: SaveMyQuoteSavedFieldsRequest) => send<MyQuoteSavedFields>('PUT', '/quote-saved-fields/me', body);
+export const getMyQuoteSavedColumns = () => request<MyQuoteSavedColumns>('/quote-saved-columns/me', { cache: 'no-store' });
+export const saveMyQuoteSavedColumns = (body: SaveMyQuoteSavedColumnsRequest) => send<MyQuoteSavedColumns>('PUT', '/quote-saved-columns/me', body);
+export const getMyQuoteSavedLayout = () => request<MyQuoteSavedLayout>('/quote-saved-layout/me', { cache: 'no-store' });
+export const saveMyQuoteSavedLayout = (body: SaveMyQuoteSavedLayoutRequest) => send<MyQuoteSavedLayout>('PUT', '/quote-saved-layout/me', body);
+export const getMyQuoteSavedItems = () => request<MyQuoteSavedItems>('/quote-saved-items/me', { cache: 'no-store' });
+export const saveMyQuoteSavedItems = (body: SaveMyQuoteSavedItemsRequest) => send<MyQuoteSavedItems>('PUT', '/quote-saved-items/me', body);
 export const listQuoteFollowers = (quoteId: string) => request<QuoteFollower[]>(`${quotePath(quoteId)}/followers`, { cache: 'no-store' });
 export const addQuoteFollower = (quoteId: string, userId: string) => send<QuoteFollower>('POST', `${quotePath(quoteId)}/followers`, { userId });
 export const removeQuoteFollower = (quoteId: string, userId: string) =>

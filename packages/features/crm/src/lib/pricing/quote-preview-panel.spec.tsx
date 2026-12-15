@@ -60,6 +60,7 @@ jest.mock('../crm-api', () => ({
 jest.mock('../crm-context', () => ({
   groupOptions: () => [],
   useCrm: () => ({ groups: [] }),
+  useCanWrite: () => true,
 }));
 
 const LIST: PriceListSummary = {

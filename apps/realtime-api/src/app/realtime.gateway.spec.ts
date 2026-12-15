@@ -91,6 +91,51 @@ describe('RealtimeGateway', () => {
     expect(revalidator.watch).toHaveBeenCalledWith(client, 'ep_access=signed', principal);
   });
 
+  describe('presence.looking (trợ lý chỉ im khi người dùng thực sự nhìn trang)', () => {
+    function gatewayWithPresence() {
+      const presence = { attach: jest.fn(), connected: jest.fn().mockResolvedValue(undefined), disconnected: jest.fn().mockResolvedValue(undefined), setLooking: jest.fn().mockResolvedValue(undefined) };
+      const gateway = new RealtimeGateway(
+        { authenticate: jest.fn().mockResolvedValue(principal) },
+        new RealtimeOriginPolicy(['https://erp.example.test']),
+        { watch: jest.fn(), unwatch: jest.fn() } as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        presence as never,
+      );
+      gateway.server = { local: { to: jest.fn().mockReturnValue({ emit: jest.fn() }) } } as never;
+      return { gateway, presence };
+    }
+
+    it('chuyển trạng thái của socket đã xác thực vào presence; bỏ giá trị sai kiểu và socket chưa xác thực', async () => {
+      const { gateway, presence } = gatewayWithPresence();
+      const client = socket();
+      await gateway.handleConnection(client);
+      await gateway.handlePresenceLooking(client, { looking: true });
+      expect(presence.setLooking).toHaveBeenCalledWith(client.id, true);
+      await gateway.handlePresenceLooking(client, { looking: 'true' });
+      await gateway.handlePresenceLooking(client, null);
+      await gateway.handlePresenceLooking(socket(), { looking: true });
+      expect(presence.setLooking).toHaveBeenCalledTimes(1);
+    });
+
+    it('chặn gửi dồn dập cùng trạng thái trong 1 giây nhưng luôn nhận khi đổi trạng thái; lỗi bị nuốt', async () => {
+      const { gateway, presence } = gatewayWithPresence();
+      const client = socket();
+      await gateway.handleConnection(client);
+      await gateway.handlePresenceLooking(client, { looking: true });
+      await gateway.handlePresenceLooking(client, { looking: true });
+      await gateway.handlePresenceLooking(client, { looking: false });
+      await gateway.handlePresenceLooking(client, { looking: true });
+      expect(presence.setLooking.mock.calls.map(([, looking]) => looking)).toEqual([true, false, true]);
+      presence.setLooking.mockRejectedValueOnce(new Error('Valkey sập'));
+      gateway.handleDisconnect(client);
+      await expect(gateway.handlePresenceLooking(client, { looking: false })).resolves.toBeUndefined();
+    });
+  });
+
   describe('chat.typing', () => {
     const typingMessage = {
       entityType: 'project',

@@ -24,6 +24,15 @@ export interface PresenceStore {
    * gọi đến chỉ đổ chuông ở trợ lý. Kho không có hàm này thì coi như không có trợ lý (web đổ chuông như cũ).
    */
   liveDesktopCallSockets?(tenantId: string, userId: string, now: number): Promise<number>;
+  /**
+   * Ghi (hoặc gia hạn) trạng thái "ĐANG NHÌN trang ERP" của một socket web: tab đang hiện VÀ cửa sổ đang được chọn. Có hạn tự hết (replica chết, trang
+   * đóng đột ngột thì tự thành "không nhìn"). Kho không có hàm này thì trạng thái "đang nhìn" luôn là `false` (trợ lý luôn báo).
+   */
+  setLooking?(tenantId: string, userId: string, socketId: string, expiresAt: number, now: number): Promise<void>;
+  /** Bỏ trạng thái "đang nhìn" của một socket (trang ẩn, mất focus, ngắt kết nối). */
+  clearLooking?(tenantId: string, userId: string, socketId: string): Promise<void>;
+  /** Số socket web đang báo "đang nhìn" còn hạn của một người. */
+  liveLooking?(tenantId: string, userId: string, now: number): Promise<number>;
   /** Gia hạn các socket đang mở trên replica này. */
   refresh(entries: readonly PresenceEntry[], expiresAt: number): Promise<void>;
   /** Người dùng không còn socket nào: bỏ khỏi danh sách trực tuyến, ghi lần cuối còn kết nối. */
@@ -51,7 +60,14 @@ const keys = {
   online: (tenantId: string) => `enterprise:presence:${tenantId}:online`,
   lastSeen: (tenantId: string) => `enterprise:presence:${tenantId}:last-seen`,
   sockets: (tenantId: string, userId: string) => `enterprise:presence:${tenantId}:user:${userId}`,
+  looking: (tenantId: string, userId: string) => `enterprise:presence:${tenantId}:look:${userId}`,
 };
+
+/**
+ * Hạn của một lần báo "đang nhìn": trang gửi lại mỗi 30 giây khi còn nhìn; quá hạn thì coi như không nhìn (trợ lý báo). Phải lớn hơn
+ * nhịp gửi của trang (30 giây) cộng độ trễ; trình duyệt chỉ cho hẹn giờ ở tab nền chạy ~1 phút/lần nhưng tab nền không "đang nhìn".
+ */
+export const LOOKING_TTL_MS = 75_000;
 
 export class RedisPresenceStore implements PresenceStore {
   constructor(
@@ -97,6 +113,24 @@ export class RedisPresenceStore implements PresenceStore {
   async liveDesktopCallSockets(tenantId: string, userId: string, now: number): Promise<number> {
     const members = await this.redis.zRangeByScore(keys.sockets(tenantId, userId), now, '+inf');
     return members.filter((member) => member.startsWith(DESKTOP_CALL_SOCKET_PREFIX)).length;
+  }
+
+  async setLooking(tenantId: string, userId: string, socketId: string, expiresAt: number, now: number): Promise<void> {
+    const key = keys.looking(tenantId, userId);
+    await this.redis
+      .multi()
+      .zRemRangeByScore(key, '-inf', now)
+      .zAdd(key, { score: expiresAt, value: socketId })
+      .expire(key, this.keyTtlSeconds)
+      .exec();
+  }
+
+  async clearLooking(tenantId: string, userId: string, socketId: string): Promise<void> {
+    await this.redis.zRem(keys.looking(tenantId, userId), socketId);
+  }
+
+  async liveLooking(tenantId: string, userId: string, now: number): Promise<number> {
+    return Number(await this.redis.zCount(keys.looking(tenantId, userId), now, '+inf'));
   }
 
   async refresh(entries: readonly PresenceEntry[], expiresAt: number): Promise<void> {
@@ -204,6 +238,7 @@ export class RealtimePresence {
     const entry = this.local.get(socketId);
     if (!entry) return;
     this.local.delete(socketId);
+    await this.store.clearLooking?.(entry.tenantId, entry.userId, socketId).catch(() => undefined);
     const live = await this.store.removeSocket(entry.tenantId, entry.userId, entry.socketId, this.now());
     if (live > 0) return;
     const timer = this.schedule(() => {
@@ -219,6 +254,32 @@ export class RealtimePresence {
       ? await this.store.liveWebSockets(tenantId, userId, now)
       : await this.store.liveSockets(tenantId, userId, now);
     return live > 0;
+  }
+
+  /**
+   * Trang web (không phải cửa sổ của trợ lý) báo "đang nhìn" (`looking = true`: tab đang hiện và cửa sổ đang được chọn) hay không. Gọi lại định kỳ
+   * khi còn nhìn để gia hạn. Chỉ socket đã đăng ký trên replica này mới ghi được (không cho ghi hộ socket lạ).
+   */
+  async setLooking(socketId: string, looking: boolean): Promise<void> {
+    if (!this.enabled) return;
+    const entry = this.local.get(socketId);
+    // Socket của trợ lý (đã mang tiền tố) không bao giờ là "web đang nhìn".
+    if (!entry || entry.socketId !== socketId) return;
+    if (!looking) {
+      await this.store.clearLooking?.(entry.tenantId, entry.userId, socketId);
+      return;
+    }
+    const now = this.now();
+    await this.store.setLooking?.(entry.tenantId, entry.userId, socketId, now + LOOKING_TTL_MS, now);
+  }
+
+  /**
+   * Người dùng đang THỰC SỰ nhìn trang ERP trong trình duyệt (có socket web báo "đang nhìn" còn hạn). Khác {@link isOnline}: mở tab nhưng ẩn hoặc
+   * không được chọn thì KHÔNG tính, socket cũ không biết báo trạng thái cũng không tính (trợ lý báo, thà thừa còn hơn thiếu).
+   */
+  async isLookingAtWeb(tenantId: string, userId: string): Promise<boolean> {
+    if (!this.enabled || !this.store.liveLooking) return false;
+    return (await this.store.liveLooking(tenantId, userId, this.now())) > 0;
   }
 
   /**

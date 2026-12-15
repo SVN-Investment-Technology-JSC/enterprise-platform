@@ -89,16 +89,6 @@
   overflow-x: auto;
 }
 
-.boardHint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
-  padding: 10px 12px 0;
-  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
-  font-size: calc(var(--fs-caption, 12px) + 0.5px);
-}
-
 .column {
   display: flex;
   flex-direction: column;

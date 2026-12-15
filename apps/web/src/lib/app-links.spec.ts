@@ -4,16 +4,16 @@ const FP_A = 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:
 const FP_B = FP_A.replace(/AA/g, '12');
 
 describe('Universal Links / App Links', () => {
-  it('iOS: đúng app, đủ 4 đường dẫn ở cả hai dạng khai báo, không có `.json`', () => {
+  it('iOS: đúng app, đủ đường dẫn (gồm /mail) ở cả hai dạng khai báo, không có `.json`', () => {
     const file = appleAppSiteAssociation();
     expect(file.applinks.apps).toEqual([]);
     const [detail] = file.applinks.details;
     expect(detail.appID).toBe('W689RPSPTX.com.savina.enterprise.platform');
     expect(detail.appIDs).toEqual([detail.appID]);
-    expect(detail.paths).toEqual(['/modules/*', '/chat/*', '/calendar*', '/dashboard*', '/meet/*']);
+    expect(detail.paths).toEqual(['/modules/*', '/chat/*', '/calendar*', '/mail*', '/dashboard*', '/meet/*']);
     // Luật đầu: link họp của KHÁCH (`?org=`) không mở app (khách họp trên trình duyệt); phải đứng trước luật `/meet/*`.
     expect(detail.components[0]).toEqual({ '/': '/meet/*', '?': { org: '?*' }, exclude: true, comment: 'Link khách vào họp: mở trên trình duyệt' });
-    expect(detail.components.slice(1)).toEqual([{ '/': '/modules/*' }, { '/': '/chat/*' }, { '/': '/calendar*' }, { '/': '/dashboard*' }, { '/': '/meet/*' }]);
+    expect(detail.components.slice(1)).toEqual([{ '/': '/modules/*' }, { '/': '/chat/*' }, { '/': '/calendar*' }, { '/': '/mail*' }, { '/': '/dashboard*' }, { '/': '/meet/*' }]);
   });
 
   it('Android: mặc định phát đúng 4 vân tay do đội mobile cung cấp (khớp tài liệu), đúng khuôn của Google', () => {

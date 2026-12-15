@@ -7,6 +7,11 @@
 export interface ProcedureSourceSummaryItem {
   readonly label: string;
   readonly value: string;
+  /**
+   * `'cost'`: dòng có giá vốn, lợi nhuận, biên. Server Quy trình bỏ dòng này khỏi hồ sơ trả cho người không có quyền xem giá vốn
+   * (`crm.quote.cost.read`); phân hệ gửi đánh dấu, Quy trình không tự đoán từ nhãn.
+   */
+  readonly restricted?: 'cost';
 }
 
 export interface ProcedureSourceSummary {
@@ -78,7 +83,7 @@ export function validateProcedureSourceSummary(input: unknown):
     if (!label) errors.push({ path: `items[${index}].label`, message: `Dòng ${index + 1}: thiếu nhãn.` });
     if (label.length > L.label) errors.push({ path: `items[${index}].label`, message: `Dòng ${index + 1}: nhãn tối đa ${L.label} ký tự.` });
     if (value.length > L.value) errors.push({ path: `items[${index}].value`, message: `Dòng ${index + 1}: giá trị tối đa ${L.value} ký tự.` });
-    items.push({ label, value });
+    items.push({ label, value, ...(item['restricted'] === 'cost' ? { restricted: 'cost' as const } : {}) });
   });
   if (items.length > L.items) errors.push({ path: 'items', message: `Thông tin nguồn tối đa ${L.items} dòng.` });
 

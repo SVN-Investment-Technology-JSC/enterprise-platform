@@ -838,9 +838,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           {files.map((item) => (
             <div key={item.key} className={styles.pendingItem}>
               {item.preview ? <img src={item.preview} alt="" /> : <FileIcon aria-hidden="true" />}
-              <span style={{ minWidth: 0 }}>
-                <span className={styles.pendingName}>{item.label?.name ?? item.file.name}</span>
-                <br />
+              <span className={styles.pendingText}>
+                <span className={styles.pendingName} title={item.label?.name ?? item.file.name}>{item.label?.name ?? item.file.name}</span>
                 <span className={item.state === 'error' ? `${styles.pendingState} ${styles.pendingError}` : styles.pendingState}>
                   {item.state === 'uploading' ? 'Đang tải lên…' : item.state === 'error' ? (item.error ?? 'Tải lên lỗi') : item.label ? (item.label.size != null ? formatBytes(item.label.size) : 'Tài liệu của dự án') : formatBytes(item.file.size)}
                 </span>

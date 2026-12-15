@@ -11,6 +11,7 @@ import {
   type CalendarRoomConflict,
   type CoreCalendarEventPayload,
   type HrmCalendarFeed,
+  type HrmCalendarPending,
   type SaveCalendarEventRequest,
 } from '@enterprise-platform/contracts-calendar';
 import { TENANT_ADMIN_ROLE, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
@@ -52,6 +53,13 @@ class FakeHrm implements HrmCalendarFeedClient {
     this.calls.push(query);
     if (this.throws) throw new Error('HRM hỏng');
     return this.feed;
+  }
+  pending: HrmCalendarPending | null = { leaves: [], trips: [] };
+  readonly pendingCalls: { from: string; to: string; userIds: readonly string[] }[] = [];
+  async readPending(_tenantId: string, query: { from: string; to: string; userIds: readonly string[] }) {
+    this.pendingCalls.push(query);
+    if (this.throws) throw new Error('HRM hỏng');
+    return this.pending;
   }
 }
 
@@ -226,6 +234,8 @@ integration('Lịch biểu của core (PostgreSQL)', () => {
     hrm.feed = { leaves: [], trips: [], birthdays: [], holidays: [] };
     hrm.throws = false;
     hrm.calls.length = 0;
+    hrm.pending = { leaves: [], trips: [] };
+    hrm.pendingCalls.length = 0;
     await pool.query('DELETE FROM core_schema.calendar_rooms');
     await pool.query('DELETE FROM core_schema.calendar_tools');
     await pool.query("DELETE FROM core_schema.calendar_event_types WHERE NOT builtin");
@@ -994,6 +1004,105 @@ integration('Lịch biểu của core (PostgreSQL)', () => {
       const list = await items(nv);
       expect(list.map((i) => i.startAt)).toEqual([...list.map((i) => i.startAt)].sort());
       expect(list[0]?.source).toBe('EVENT');
+    });
+  });
+
+  describe('cột "Chờ duyệt" (đơn chưa duyệt)', () => {
+    const pendingSet = (): HrmCalendarPending => ({
+      leaves: [
+        { requestId: 'p-leave-nv', userId: ids.nv, fromDate: '2026-12-10', toDate: '2026-12-11', halfDay: false, leaveTypeName: 'Phép năm', approverNames: ['Trưởng Phòng'] },
+        { requestId: 'p-leave-kt', userId: ids.kt, fromDate: '2026-12-09', toDate: '2026-12-09', halfDay: true, leaveTypeName: null, approverNames: [] },
+      ],
+      trips: [{ requestId: 'p-trip-tp', userId: ids.tp, fromDate: '2026-12-15', toDate: '2026-12-16', halfDay: false, approverNames: ['Giám Đốc'] }],
+    });
+    const pending = (who: TenantUserPrincipal, query: Record<string, unknown> = {}) => calendar.pending(who, { ...WINDOW, ...query }).then((r) => r.items);
+
+    it('nhân viên thường chỉ thấy đơn chờ duyệt của chính mình; đơn người khác không lộ', async () => {
+      hrm.pending = pendingSet();
+      const mine = await pending(nv);
+      expect(mine.map((i) => i.requestId)).toEqual(['p-leave-nv']);
+      expect(mine[0]).toMatchObject({ kind: 'LEAVE', title: 'Phép năm', subjectName: names.nv, approverNames: ['Trưởng Phòng'], link: '/modules/hrm/requests?request=p-leave-nv' });
+      // Chỉ hỏi HRM đúng những người được phép xem.
+      expect(hrm.pendingCalls[0]?.userIds).toEqual([ids.nv]);
+      // HRM (giả) trả thừa đơn của người khác thì vẫn bị loại; người kia chỉ thấy đơn của mình.
+      expect((await pending(kt)).map((i) => i.requestId)).toEqual(['p-leave-kt']);
+    });
+
+    it('quản lý thấy cả cấp dưới; đơn người khác mở ở màn Duyệt đơn; xếp theo ngày bắt đầu', async () => {
+      hrm.pending = pendingSet();
+      const list = await pending(tp, { userIds: `${ids.tp},${ids.nv}` });
+      expect(list.map((i) => i.requestId)).toEqual(['p-leave-nv', 'p-trip-tp']);
+      expect(list[0]?.link).toBe('/modules/hrm/approvals?type=leave&request=p-leave-nv');
+      expect(list[1]).toMatchObject({ kind: 'TRIP', title: 'Công tác', link: '/modules/hrm/requests?request=p-trip-tp' });
+      // Quản lý không xem được người ngoài nhánh.
+      await rejects(pending(tp, { userIds: ids.kt }), 403);
+    });
+
+    it('không có view_team thì quản lý cũng chỉ thấy chính mình; view_all thấy mọi người', async () => {
+      hrm.pending = pendingSet();
+      await rejects(pending(plain('tp'), { userIds: ids.nv }), 403);
+      expect((await pending(plain('tp'))).map((i) => i.requestId)).toEqual(['p-trip-tp']);
+      const all = await pending(viewAll, { userIds: `${ids.nv},${ids.kt},${ids.tp}` });
+      expect(all.map((i) => i.requestId)).toEqual(['p-leave-kt', 'p-leave-nv', 'p-trip-tp']);
+    });
+
+    it('công tác chờ duyệt có nơi đến như công tác đã duyệt; không lộ lý do hay nội dung chi tiết', async () => {
+      hrm.pending = {
+        leaves: [],
+        trips: [
+          { requestId: 'p-trip-nv', userId: ids.nv, fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: true, approverNames: [], destination: 'Đà Nẵng', projectName: 'Dự án mật', reason: 'Việc riêng' } as never,
+          { requestId: 'p-trip-nv2', userId: ids.nv, fromDate: '2026-12-16', toDate: '2026-12-16', halfDay: false, approverNames: [], destination: null, projectName: ' Dự án X ' } as never,
+          { requestId: 'p-trip-nv3', userId: ids.nv, fromDate: '2026-12-17', toDate: '2026-12-17', halfDay: false, approverNames: [] },
+        ],
+      };
+      const [withPlace, withProject, bare] = await pending(nv);
+      expect(withPlace).toMatchObject({ title: 'Công tác', destination: 'Đà Nẵng', halfDay: true });
+      // Giống tiêu đề đã duyệt: không có nơi đến thì lấy tên dự án.
+      expect(withProject?.destination).toBe('Dự án X');
+      expect(bare?.destination).toBeNull();
+      expect(JSON.stringify(withPlace)).not.toMatch(/Việc riêng|projectName|reason/);
+      expect(JSON.stringify(withPlace)).not.toContain('Dự án mật');
+    });
+
+    it('nơi đến chỉ theo phạm vi xem: người ngoài phạm vi không thấy đơn (nên không thấy nơi đến)', async () => {
+      hrm.pending = { leaves: [], trips: [{ requestId: 'p-trip-kt', userId: ids.kt, fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: false, approverNames: [], destination: 'Hà Nội', projectName: null }] };
+      expect(JSON.stringify(await pending(nv))).not.toContain('Hà Nội');
+      await rejects(pending(nv, { userIds: ids.kt }), 403);
+      expect((await pending(kt))[0]?.destination).toBe('Hà Nội');
+    });
+
+    it('theo bộ lọc nguồn và cấu hình: nguồn tắt hoặc không được chọn thì không có đơn của nguồn đó', async () => {
+      hrm.pending = { ...pendingSet(), trips: [{ requestId: 'p-trip-nv', userId: ids.nv, fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: false, approverNames: [] }] };
+      expect((await pending(nv)).map((i) => i.kind)).toEqual(['LEAVE', 'TRIP']);
+      expect((await pending(nv, { sources: 'TRIP' })).map((i) => i.kind)).toEqual(['TRIP']);
+      hrm.pendingCalls.length = 0;
+      expect(await pending(nv, { sources: 'EVENT,HOLIDAY' })).toEqual([]);
+      expect(hrm.pendingCalls).toHaveLength(0);
+      await calendar.updateSettings(manager, { feeds: [{ source: 'LEAVE', enabled: false, color: '#111111' }] });
+      expect((await pending(nv)).map((i) => i.kind)).toEqual(['TRIP']);
+      await pool.query('UPDATE core_schema.calendar_feed_settings SET enabled = false');
+      hrm.pendingCalls.length = 0;
+      expect(await pending(nv)).toEqual([]);
+      expect(hrm.pendingCalls).toHaveLength(0);
+    });
+
+    it('màu lấy từ cấu hình nguồn; đơn chưa duyệt KHÔNG lẫn vào lưới lịch (items)', async () => {
+      hrm.pending = pendingSet();
+      await calendar.updateSettings(manager, { feeds: [{ source: 'LEAVE', enabled: true, color: '#0a0b0c' }] });
+      expect((await pending(nv))[0]?.color).toBe('#0a0b0c');
+      expect((await items(nv)).some((i) => i.refId === 'p-leave-nv')).toBe(false);
+    });
+
+    it('HRM lỗi hoặc không trả lời: cột trống, không ném lỗi; khoảng sai là 400', async () => {
+      hrm.pending = null;
+      expect(await pending(nv)).toEqual([]);
+      hrm.throws = true;
+      expect(await pending(nv)).toEqual([]);
+      await rejects(calendar.pending(nv, { from: 'x', to: 'y' }), 400);
+    });
+
+    it('không có core.calendar.read thì 403', async () => {
+      await rejects(pending(only('nv', [])), 403);
     });
   });
 

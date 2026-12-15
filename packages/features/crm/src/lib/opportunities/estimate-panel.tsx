@@ -20,10 +20,13 @@ const amountText = (value: number | null) => (value === null ? '' : String(value
 export function EstimatePanel({
   opportunity,
   canEdit,
+  costVisible = true,
   onSaved,
 }: {
   opportunity: OpportunityDetail;
   canEdit: boolean;
+  /** Người xem được giá vốn (`crm.quote.cost.read`); không thì ẩn giá vốn, lợi nhuận và phần đối chiếu giá vốn (server cũng không gửi). */
+  costVisible?: boolean;
   onSaved: (saved: OpportunityDetail) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -34,7 +37,6 @@ export function EstimatePanel({
   return (
     <Card
       title="Dự toán"
-      subtitle="File dự toán đính ở tab Tài liệu, loại tài liệu Dự toán."
       extra={
         canEdit ? (
           <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
@@ -45,10 +47,12 @@ export function EstimatePanel({
     >
       <InfoList columns={3}>
         <InfoItem label="Tổng giá trị dự toán">{formatMoney(opportunity.estimateTotalValue) || 'Chưa nhập'}</InfoItem>
-        <InfoItem label="Giá vốn dự kiến">{formatMoney(opportunity.estimateCostValue) || 'Chưa nhập'}</InfoItem>
-        <InfoItem label="Lợi nhuận dự kiến">
-          {summary ? `${formatMoney(summary.profit)}${summary.marginPercent === null ? '' : ` (${summary.marginPercent}%)`}` : null}
-        </InfoItem>
+        {costVisible ? <InfoItem label="Giá vốn dự kiến">{formatMoney(opportunity.estimateCostValue) || 'Chưa nhập'}</InfoItem> : null}
+        {costVisible ? (
+          <InfoItem label="Lợi nhuận dự kiến">
+            {summary ? `${formatMoney(summary.profit)}${summary.marginPercent === null ? '' : ` (${summary.marginPercent}%)`}` : null}
+          </InfoItem>
+        ) : null}
       </InfoList>
       {businessPlan ? (
         <InfoList columns={3}>
@@ -59,17 +63,20 @@ export function EstimatePanel({
           {businessPlan.costVisible && businessPlan.totalCost !== null ? <InfoItem label="Tổng chi phí theo PAKD">{formatMoney(businessPlan.totalCost)}</InfoItem> : null}
         </InfoList>
       ) : null}
-      <Callout tone={comparison.status === 'DIFFERENT' ? 'warning' : comparison.status === 'MATCH' ? 'success' : 'info'} title={comparison.message}>
-        {comparison.status === 'DIFFERENT' ? (
-          <span>
-            {comparison.totalDelta !== null ? `Tổng giá trị lệch ${formatMoney(comparison.totalDelta)}. ` : ''}
-            {comparison.costDelta !== null ? `Giá vốn lệch ${formatMoney(comparison.costDelta)}.` : ''}
-          </span>
-        ) : null}
-      </Callout>
+      {costVisible ? (
+        <Callout tone={comparison.status === 'DIFFERENT' ? 'warning' : comparison.status === 'MATCH' ? 'success' : 'info'} title={comparison.message}>
+          {comparison.status === 'DIFFERENT' ? (
+            <span>
+              {comparison.totalDelta !== null ? `Tổng giá trị lệch ${formatMoney(comparison.totalDelta)}. ` : ''}
+              {comparison.costDelta !== null ? `Giá vốn lệch ${formatMoney(comparison.costDelta)}.` : ''}
+            </span>
+          ) : null}
+        </Callout>
+      ) : null}
       {editing ? (
         <EstimateDialog
           opportunity={opportunity}
+          costVisible={costVisible}
           onClose={() => setEditing(false)}
           onSaved={(saved) => {
             onSaved(saved);
@@ -81,7 +88,17 @@ export function EstimatePanel({
   );
 }
 
-function EstimateDialog({ opportunity, onClose, onSaved }: { opportunity: OpportunityDetail; onClose: () => void; onSaved: (saved: OpportunityDetail) => void }) {
+function EstimateDialog({
+  opportunity,
+  costVisible,
+  onClose,
+  onSaved,
+}: {
+  opportunity: OpportunityDetail;
+  costVisible: boolean;
+  onClose: () => void;
+  onSaved: (saved: OpportunityDetail) => void;
+}) {
   const initialTotal = amountText(opportunity.estimateTotalValue);
   const initialCost = amountText(opportunity.estimateCostValue);
   const [total, setTotal] = useState(initialTotal);
@@ -100,7 +117,8 @@ function EstimateDialog({ opportunity, onClose, onSaved }: { opportunity: Opport
         name: opportunity.name,
         version: opportunity.version,
         estimateTotalValue: parsed.total,
-        estimateCostValue: parsed.cost,
+        // Không có quyền xem giá vốn thì không gửi trường này (server giữ nguyên giá trị đang lưu).
+        ...(costVisible ? { estimateCostValue: parsed.cost } : {}),
       });
       onSaved(saved);
     } catch (cause) {
@@ -113,7 +131,6 @@ function EstimateDialog({ opportunity, onClose, onSaved }: { opportunity: Opport
     <CrmDialog
       open
       title="Dự toán của dự án"
-      subtitle="Để trống một ô là xoá giá trị đó."
       submitting={submitting}
       dirty={total !== initialTotal || cost !== initialCost}
       error={error}
@@ -124,11 +141,13 @@ function EstimateDialog({ opportunity, onClose, onSaved }: { opportunity: Opport
         <Field label="Tổng giá trị dự toán (đồng)" wide>
           <VnNumberInput className={styles.input} maxDecimals={0} value={total} placeholder="0" onChange={setTotal} />
         </Field>
-        <Field label="Giá vốn dự kiến của dự toán (đồng)" wide>
-          <VnNumberInput className={styles.input} maxDecimals={0} value={cost} placeholder="0" onChange={setCost} />
-        </Field>
+        {costVisible ? (
+          <Field label="Giá vốn dự kiến của dự toán (đồng)" wide>
+            <VnNumberInput className={styles.input} maxDecimals={0} value={cost} placeholder="0" onChange={setCost} />
+          </Field>
+        ) : null}
       </div>
-      {preview ? (
+      {costVisible && preview ? (
         <Callout tone={preview.profit < 0 ? 'warning' : 'info'}>
           Lợi nhuận dự kiến: <strong>{formatMoney(preview.profit)}</strong>
           {preview.marginPercent === null ? '' : ` (${preview.marginPercent}%)`}

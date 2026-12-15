@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { chunkWeeks, isBarItem, layoutWeek, monthGrid, type DisplayItem } from './calendar-layout';
 import { sameDay, toYmd, WEEKDAY_SHORT, WEEKDAY_TINY } from './date-utils';
 import { ItemChip } from './item-chip';
+import pendingStyles from './pending-panel.module.css';
 import styles from './calendar-views.module.css';
 
 const MAX_LANES = 3;
@@ -21,6 +22,10 @@ export function MonthView({
   showSubject,
   narrow,
   canCreate,
+  clickOpensDay = false,
+  moreLabel = 'lịch',
+  createLabel = 'Tạo sự kiện',
+  pendingCounts,
   onOpenItem,
   onCreateOnDay,
   onOpenDay,
@@ -31,6 +36,14 @@ export function MonthView({
   readonly showSubject: boolean;
   readonly narrow: boolean;
   readonly canCreate: boolean;
+  /** Bấm ô ngày trống mở danh sách của ngày (thay vì tạo lịch); tạo lịch vẫn có ở menu chuột phải. */
+  readonly clickOpensDay?: boolean;
+  /** Chữ trong "+ N ... khác" (lịch, chuyến). */
+  readonly moreLabel?: string;
+  /** Chữ của mục tạo mới trong menu chuột phải (Tạo sự kiện, Điều xe). */
+  readonly createLabel?: string;
+  /** Số đơn chờ duyệt theo ngày (yyyy-mm-dd) để đánh dấu ô; bấm dấu mở hộp danh sách của ngày. */
+  readonly pendingCounts?: ReadonlyMap<string, number>;
   readonly onOpenItem: (item: DisplayItem) => void;
   readonly onCreateOnDay: (day: Date) => void;
   readonly onOpenDay: (day: Date) => void;
@@ -43,8 +56,8 @@ export function MonthView({
         id: 'calendar-day',
         title: `Ngày ${label}`,
         items: [
-          canCreate ? { id: 'create-on-day', label: `Tạo sự kiện ngày ${label}`, onSelect: () => onCreateOnDay(day) } : null,
-          { id: 'open-day', label: `Xem lịch ngày ${label}`, onSelect: () => onOpenDay(day) },
+          canCreate ? { id: 'create-on-day', label: `${createLabel} ngày ${label}`, onSelect: () => onCreateOnDay(day) } : null,
+          { id: 'open-day', label: `Xem ${moreLabel} ngày ${label}`, onSelect: () => onOpenDay(day) },
         ],
       };
     });
@@ -72,14 +85,14 @@ export function MonthView({
                   <div
                     key={toYmd(day)}
                     className={`${styles.dayBg} ${day.getMonth() !== anchor.getMonth() ? styles.otherMonth : ''} ${day.getDay() === 0 || day.getDay() === 6 ? styles.weekendBg : ''}`}
-                    onClick={() => (narrow || !canCreate ? onOpenDay(day) : onCreateOnDay(day))}
+                    onClick={() => (narrow || clickOpensDay || !canCreate ? onOpenDay(day) : onCreateOnDay(day))}
                     onContextMenu={dayMenu(day)}
                   />
                 ))}
               </div>
               <div className={styles.weekFg} style={{ gridTemplateRows: `auto repeat(${layout.laneCount}, var(--lane-h)) auto` }}>
                 {week.map((day, col) => (
-                  <div key={toYmd(day)} className={styles.dayNumberCell} style={{ gridColumn: col + 1, gridRow: 1 }} role="gridcell" onContextMenu={dayMenu(day)}>
+                  <div key={toYmd(day)} className={styles.dayNumberCell} style={{ gridColumn: col + 1, gridRow: 1 }} role="gridcell" data-pending={pendingCounts?.get(toYmd(day)) ? 'true' : undefined} onContextMenu={dayMenu(day)}>
                     <button
                       type="button"
                       className={`${styles.dayNumber} ${sameDay(day, today) ? styles.today : ''} ${day.getMonth() !== anchor.getMonth() ? styles.dimNumber : ''}`}
@@ -91,6 +104,17 @@ export function MonthView({
                     <span className={`${styles.lunar} ${day.getMonth() !== anchor.getMonth() ? styles.dimNumber : ''}`} title={lunarTitle(day)}>
                       {lunarLabel(day)}
                     </span>
+                    {pendingCounts?.get(toYmd(day)) ? (
+                      <button
+                        type="button"
+                        className={pendingStyles.dayMark}
+                        title={`${pendingCounts.get(toYmd(day))} đơn chờ duyệt`}
+                        aria-label={`${pendingCounts.get(toYmd(day))} đơn chờ duyệt ngày ${day.getDate()}/${day.getMonth() + 1}`}
+                        onClick={() => onOpenDay(day)}
+                      >
+                        {pendingCounts.get(toYmd(day))}
+                      </button>
+                    ) : null}
                   </div>
                 ))}
                 {layout.segments.map((segment) => (
@@ -113,7 +137,7 @@ export function MonthView({
                   count > 0 ? (
                     <div key={`more-${col}`} className={styles.moreCell} style={{ gridColumn: col + 1, gridRow: moreRow }}>
                       <button type="button" className={styles.moreBtn} onClick={() => onOpenDay(week[col])}>
-                        + {count} lịch khác
+                        + {count} {moreLabel} khác
                       </button>
                     </div>
                   ) : null,

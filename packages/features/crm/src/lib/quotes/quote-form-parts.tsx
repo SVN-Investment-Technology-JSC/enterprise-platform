@@ -135,7 +135,7 @@ export function GeneralFields({
       {before}
       <Field
         label="Mã báo giá"
-        hint={generateCode ? 'Bỏ trống: tự sinh khi lập' : 'Chỉ sửa được khi báo giá còn Nháp.'}
+        help={generateCode ? 'Bỏ trống: tự sinh khi lập' : 'Chỉ sửa được khi báo giá còn Nháp.'}
       >
         <span className={local.inputWithButton}>
           <input
@@ -165,7 +165,7 @@ export function GeneralFields({
       <Field label="Ngày báo giá">
         <DatePickerInput value={value.quoteDate || undefined} onChange={(next) => set({ quoteDate: next })} height={38} aria-label="Ngày báo giá" />
       </Field>
-      <Field label="Hiệu lực đến" hint="Bỏ trống: 30 ngày kể từ hôm nay">
+      <Field label="Hiệu lực đến" help="Bỏ trống: 30 ngày kể từ hôm nay">
         <DatePickerInput value={value.validUntil || undefined} onChange={(next) => set({ validUntil: next })} height={38} aria-label="Hiệu lực đến" />
       </Field>
       {showTemplate ? (
@@ -324,7 +324,7 @@ export function FeesEditor({ rows, onChange }: { rows: readonly FeeRow[]; onChan
   );
 }
 
-/** Trường tuỳ biến vẽ theo định nghĩa; trường bắt buộc đánh dấu *. */
+/** Trường đã định nghĩa sẵn từ trước (dữ liệu cũ) vẽ theo định nghĩa; trường bắt buộc đánh dấu *. */
 export function CustomFieldsEditor({
   definitions,
   texts,
@@ -338,7 +338,8 @@ export function CustomFieldsEditor({
   onChange: (next: CustomFieldTexts) => void;
 }) {
   const fields = activeFields(definitions);
-  if (!fields.length) return <p className={local.hint}>Chưa có trường tuỳ biến nào.</p>;
+  // Công ty không còn tạo định nghĩa trường sẵn (thêm trường ngay trong báo giá); định nghĩa đã có thì vẫn hiện ở đây.
+  if (!fields.length) return null;
   const set = (id: string, text: string) => onChange({ ...texts, [id]: text });
   return (
     <div className={styles.fieldGrid}>
@@ -451,7 +452,7 @@ export function FollowersPanel({ quoteId, editable }: { quoteId: string; editabl
           ))}
         </ul>
       ) : (
-        <EmptyState compact title="Chưa có người theo dõi" description={editable ? 'Người theo dõi nhận thông báo khi báo giá đổi trạng thái.' : undefined} />
+        <EmptyState compact title="Chưa có người theo dõi" />
       )}
       {editable ? (
         <PersonSelect

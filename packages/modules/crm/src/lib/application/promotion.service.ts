@@ -47,7 +47,7 @@ export class PromotionService {
     private readonly store: PromotionStore,
     private readonly opportunities: Pick<OpportunityStore, 'getOpportunity'>,
     private readonly quotes: Pick<QuoteStore, 'loadForEdit'>,
-    private readonly scopes: Pick<CrmDataScopeService, 'resolve'>,
+    private readonly scopes: Pick<CrmDataScopeService, 'resolve' | 'access' | 'assertNotBranchOnly'>,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -97,7 +97,7 @@ export class PromotionService {
   // Dự án bán hàng ---------------------------------------------------------------
 
   async listForOpportunity(actor: CrmActor, opportunityId: string): Promise<OpportunityPromotion[]> {
-    await this.requireOpportunity(actor, opportunityId);
+    await this.requireOpportunity(actor, opportunityId, 'read');
     return this.decorate(await this.store.listOpportunityPromotions(actor.tenantId, opportunityId));
   }
 
@@ -131,11 +131,19 @@ export class PromotionService {
     return rows.map((row) => ({ ...row, catalog: withEffective(row.catalog, today) }));
   }
 
-  private async requireOpportunity(actor: CrmActor, opportunityId: string) {
+  /** `read` (xem khuyến mãi của dự án) mở theo phạm vi xem theo nhánh; `write` giữ phạm vi cũ, chỉ thấy nhờ nhánh thì 403. */
+  private async requireOpportunity(actor: CrmActor, opportunityId: string, mode: 'read' | 'write' = 'write') {
     if (!isUuid(opportunityId)) throw new CrmNotFoundError(OPPORTUNITY_NOT_FOUND);
-    const scope = await this.scopes.resolve(actor);
+    const scope = mode === 'read' ? (await this.scopes.access(actor, 'crm.opportunity')).read : await this.scopes.resolve(actor);
     const opportunity = await this.opportunities.getOpportunity(actor.tenantId, scope, opportunityId);
-    if (!opportunity) throw new CrmNotFoundError(OPPORTUNITY_NOT_FOUND);
+    if (!opportunity) {
+      if (mode === 'write') {
+        await this.scopes.assertNotBranchOnly(actor, 'crm.opportunity', (read) =>
+          this.opportunities.getOpportunity(actor.tenantId, read, opportunityId),
+        );
+      }
+      throw new CrmNotFoundError(OPPORTUNITY_NOT_FOUND);
+    }
     return { opportunity, scope };
   }
 

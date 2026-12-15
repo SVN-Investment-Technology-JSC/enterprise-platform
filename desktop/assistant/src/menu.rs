@@ -18,6 +18,8 @@ pub enum MenuAction {
     MarkAllRead,
     /// Mở khu trên trình duyệt.
     OpenInBrowser(Tab),
+    /// Mở thẳng cửa sổ soạn thư mới (khu Thư).
+    ComposeMail,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +72,8 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Finance => "Tài chính",
         Tab::Inventory => "Kho & Tài sản",
         Tab::Maintenance => "Bảo trì",
+        Tab::Reports => "Báo cáo",
+        Tab::Mail => "Thư",
     }
 }
 
@@ -92,6 +96,8 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Finance => "/modules/finance",
         Tab::Inventory => "/modules/inventory",
         Tab::Maintenance => "/modules/maintenance",
+        Tab::Reports => "/reports",
+        Tab::Mail => "/mail",
     }
 }
 
@@ -108,6 +114,9 @@ pub fn nav_menu(tab: Tab, context: NavContext) -> Vec<MenuItem> {
         MenuItem::new(format!("Mở {}", tab_title(tab).to_lowercase()), tab_icon(tab), MenuAction::Open(tab)),
         MenuItem::new("Mở trên trình duyệt", "external", MenuAction::OpenInBrowser(tab)).sep(),
     ];
+    if tab == Tab::Mail {
+        items.insert(1, MenuItem::new("Thư mới", "mail", MenuAction::ComposeMail));
+    }
     if tab == Tab::Notification {
         items.push(MenuItem::new("Đánh dấu tất cả đã đọc", "check", MenuAction::MarkAllRead).sep().disabled_if(context.unread == 0));
     }
@@ -132,6 +141,8 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Finance => "landmark",
         Tab::Inventory => "package",
         Tab::Maintenance => "wrench",
+        Tab::Reports => "chartBar",
+        Tab::Mail => "mail",
     }
 }
 
@@ -185,6 +196,13 @@ mod tests {
 
     fn actions(items: &[MenuItem]) -> Vec<MenuAction> {
         items.iter().map(|item| item.action).collect()
+    }
+
+    #[test]
+    fn khu_thu_co_muc_thu_moi_mo_thang_cua_so_soan_thu() {
+        let items = nav_menu(Tab::Mail, NavContext::default());
+        assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Mail), MenuAction::ComposeMail, MenuAction::OpenInBrowser(Tab::Mail)]);
+        assert_eq!(items[1].label, "Thư mới");
     }
 
     #[test]

@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
+  TENANT_CONFIGURABLE_PERMISSION_ACTIONS,
   TENANT_PERMISSION_ACTIONS,
   type TenantPermission,
   type TenantRole,
@@ -254,7 +255,7 @@ describe('AuthorizationWorkspace', () => {
       const keep = TENANT_PERMISSION_ACTIONS[0].key;
       renderPage([role], [{ ...permission, actionKeys: [keep, legacy] }]);
       openPermissionEditor();
-      const total = TENANT_PERMISSION_ACTIONS.length + 1;
+      const total = TENANT_CONFIGURABLE_PERMISSION_ACTIONS.length + 1;
       expect(screen.getByText(`Đã chọn 2 / ${total}`)).toBeTruthy();
       fireEvent.click(screen.getByRole('checkbox', { name: escapeKey(legacy) }));
       expect(screen.getByText(`Đã chọn 1 / ${total}`)).toBeTruthy();
@@ -265,6 +266,21 @@ describe('AuthorizationWorkspace', () => {
         description: 'Xem kho',
         actionKeys: [keep],
       });
+    });
+
+    it('khoá cũ đã ngưng (core.calendar.fleet.dispatch): không có trong danh mục cấu hình; Permission đang giữ thì vẫn hiện để quản trị gỡ được', async () => {
+      const retired = 'core.calendar.fleet.dispatch';
+      const keep = TENANT_PERMISSION_ACTIONS[0].key;
+      renderPage([role], [permission]);
+      openPermissionEditor();
+      expect(screen.queryByRole('checkbox', { name: escapeKey(retired) })).toBeNull();
+      expect(screen.queryByText(/Điều xe \(cũ/)).toBeNull();
+      cleanup();
+      renderPage([role], [{ ...permission, actionKeys: [keep, retired] }]);
+      openPermissionEditor();
+      fireEvent.click(screen.getByRole('checkbox', { name: escapeKey(retired) }));
+      await save();
+      expect(request).toHaveBeenCalledWith('tenant-permissions/p1', 'PATCH', expect.objectContaining({ actionKeys: [keep] }));
     });
 
     it('sửa vai trò gửi PATCH {name, description, permissionIds}', async () => {

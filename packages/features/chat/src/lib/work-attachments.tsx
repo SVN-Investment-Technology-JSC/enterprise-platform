@@ -104,6 +104,16 @@ async function downloadIn(info: WorkAttachmentInfo): Promise<void> {
   downloadFromUrl(await workAttachmentUrl(info.id, 'download'), info.fileName);
 }
 
+/**
+ * "Tải xuống" ở menu chuột phải của tin công việc: cùng đường với nút "Tải về" của thẻ tệp (URL ký buộc tải, tên gốc của tài liệu).
+ * Tên lấy từ thông tin tài liệu (tin chỉ giữ mã tài liệu); tài liệu đã xoá/mất quyền thì ném lỗi 404 để báo "không còn quyền xem".
+ */
+export async function downloadWorkAttachment(attachment: ChatAttachmentView): Promise<void> {
+  const info = await workAttachmentInfo(attachment.id);
+  if (info.unavailable) throw Object.assign(new Error('unavailable'), { status: 404 });
+  await downloadIn(info);
+}
+
 /** Tệp xem trước được trong khung (kể cả Office đời cũ qua bản PDF); loại khác (tệp nén...) bấm là tải thẳng về máy. */
 const canView = (info: WorkAttachmentInfo): boolean => Boolean(previewKindOf(info.fileName, info.contentType, { convertOffice: true }));
 
@@ -111,8 +121,15 @@ function ImageThumb({ info, onOpen, single }: { info: WorkAttachmentInfo; onOpen
   const url = useImageUrl(info);
   const fit = useFittedImage(info.id, single);
   return (
-    <button type="button" className={fit.className} style={fit.style} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${info.fileName}`}>
-      {url ? <img src={url} alt={info.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
+    <button
+      type="button"
+      className={fit.className}
+      style={fit.style}
+      data-attachment-id={info.id}
+      onClick={() => url && onOpen(url)}
+      aria-label={`Xem ảnh ${info.fileName}`}
+    >
+      {url ? <img src={url} alt={info.fileName} data-file-name={info.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
     </button>
   );
 }
@@ -144,7 +161,7 @@ function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: W
     action();
   };
   return (
-    <div className={styles.fileChip} data-testid="work-file-card" onClick={primary}>
+    <div className={styles.fileChip} data-testid="work-file-card" data-attachment-id={info.id} onClick={primary}>
       <button
         type="button"
         className={styles.fileMain}

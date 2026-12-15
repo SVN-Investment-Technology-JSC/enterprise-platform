@@ -194,7 +194,7 @@
   .k-chat { background: #e0f7f4; color: #0f766e; } .k-workspace { background: #f1ecfd; color: #6d3fc9; } .k-hrm { background: #fdecef; color: #be185d; }
   .k-finance { background: #e7f6ec; color: #15803d; } .k-inventory { background: #fff4e5; color: #b45309; } .k-maintenance { background: #eef2f7; color: #475569; }
   .k-crm { background: #e8f1fd; color: #0044cb; } .k-correspondence { background: #fef6e0; color: #a16207; } .k-calendar { background: #e6f4fb; color: #0369a1; }
-  .k-social { background: #f5ecfd; color: #7e22ce; } .k-procedure { background: #e8f1fd; color: #0167d9; } .k-other { background: var(--hover); color: var(--text-sub); }
+  .k-report { background: #e6f4fb; color: #0369a1; } .k-shared { background: #fff4e5; color: #b45309; } .k-social { background: #f5ecfd; color: #7e22ce; } .k-procedure { background: #e8f1fd; color: #0167d9; } .k-other { background: var(--hover); color: var(--text-sub); }
   .item .text { flex: 1; min-width: 0; }
   .item .title { font-weight: 500; font-size: var(--fs-md); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .item.unread .title { font-weight: 700; color: var(--text); }
@@ -480,7 +480,7 @@
     { id: 'internal', full: 'Chat nội bộ', short: 'Nội bộ', category: 'chat', icon: 'chat' },
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
     // Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Mạng nội bộ, Văn thư: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.projects` /
-    // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `correspondence` / `crm` / `finance` / `inventory` / `maintenance` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
+    // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `correspondence` / `crm` / `finance` / `inventory` / `maintenance` / `reports` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
     // "Menu bên trái" (`state.navOrder` / `state.navHidden`, xem `navList`).
     { id: 'projects', full: 'Dự án', short: 'Dự án', category: null, icon: 'folderKanban', flag: 'projects', detach: true },
     { id: 'procedures', full: 'Quy trình', short: 'Quy trình', category: null, icon: 'workflow', flag: 'procedures', detach: true },
@@ -493,6 +493,8 @@
     { id: 'finance', full: 'Tài chính', short: 'Tài chính', category: null, icon: 'landmark', flag: 'finance', detach: true },
     { id: 'inventory', full: 'Kho & Tài sản', short: 'Kho', category: null, icon: 'package', flag: 'inventory', detach: true },
     { id: 'maintenance', full: 'Bảo trì', short: 'Bảo trì', category: null, icon: 'wrench', flag: 'maintenance', detach: true },
+    { id: 'reports', full: 'Báo cáo', short: 'Báo cáo', category: null, icon: 'chartBar', flag: 'reports', detach: true },
+    { id: 'mail', full: 'Thư', short: 'Thư', category: null, icon: 'mail', flag: 'mail', detach: true },
     { id: 'social', full: 'Mạng nội bộ', short: 'Bảng tin', category: null, icon: 'newspaper', flag: 'social', detach: true },
     { id: 'assistant', full: 'Trợ lý AI', short: 'Trợ lý AI', category: null, icon: 'bot', flag: 'assistant' }
   ];
@@ -543,6 +545,8 @@
     users: svg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>'),
     landmark: svg('<path d="M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7M12 2l8 5H4z"/>'),
     package: svg('<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7 12 12l8.7-5"/>'),
+    mail: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+    chartBar: svg('<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/>'),
     wrench: svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>'),
     handshake: svg('<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3M3 4h8"/>'),
     stamp: svg('<path d="M5 22h14M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77"/><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-6 0c0 2 1 2 1 3.5V13"/>'),
@@ -573,7 +577,7 @@
     filterOff: svg('<path d="M13.01 4H22l-8 9.46V20l-4-2v-4.54L2 4h7"/><path d="m2 2 20 20"/>')
   };
   // Biểu tượng và màu theo loại thông báo (phân hệ) — mã do app tính (`route::kind_of`).
-  var KIND_ICON = { procedure: 'workflow', workspace: 'briefcase', hrm: 'users', finance: 'landmark', inventory: 'package', maintenance: 'wrench', crm: 'handshake', correspondence: 'stamp', calendar: 'calendar', social: 'newspaper', chat: 'chat', other: 'bell' };
+  var KIND_ICON = { procedure: 'workflow', workspace: 'briefcase', hrm: 'users', finance: 'landmark', inventory: 'package', maintenance: 'wrench', crm: 'handshake', correspondence: 'stamp', calendar: 'calendar', report: 'chartBar', mail: 'mail', shared: 'folder', social: 'newspaper', chat: 'chat', other: 'bell' };
   var READ_OPTIONS = [['all', 'Tất cả'], ['unread', 'Chưa đọc'], ['read', 'Đã đọc']];
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
@@ -650,6 +654,7 @@
   }
 
   function unreadFor(t) {
+    if (t.id === 'mail') return typeof state.mailUnread === 'number' ? state.mailUnread : 0;
     if (!t.category) return 0;
     var chatUnread = state.chatUnread;
     if (t.id !== 'notification' && chatUnread && typeof chatUnread[t.id] === 'number') return chatUnread[t.id];
@@ -752,7 +757,7 @@
   // App gửi `state.brandIcons` (đã lọc ở `brand_icons.rs`); ở đây dựng lại bằng createElementNS với danh sách thẻ/thuộc tính cho phép (không chèn HTML).
   var BRAND_SLOT_OF = { notification: 'header.notifications', internal: 'module.chat', projects: 'module.workspace', procedures: 'module.procedure',
     calendar: 'module.calendar', requests: 'module.hrm', documents: 'module.shared', correspondence: 'module.correspondence', crm: 'module.crm',
-    finance: 'module.finance', inventory: 'module.inventory', maintenance: 'module.maintenance', social: 'module.social', assistant: 'module.assistant', settings: 'nav.settings',
+    finance: 'module.finance', inventory: 'module.inventory', maintenance: 'module.maintenance', reports: 'module.report', mail: 'module.mail', social: 'module.social', assistant: 'module.assistant', settings: 'nav.settings',
     work: 'assistant.work-chat', meetings: 'assistant.meetings' };
   // Web chưa có vị trí icon cho "Trao đổi công việc" và "Họp": icon cùng khuôn Brand Studio (ô 24, nền #e1f2fa viền #c6e5f5, hình chính #0b86e3,
   // phụ #9dd0f0, nhấn cam #f59a3a, chi tiết trắng). Chỉ dùng khi đã có bộ icon của web (để cả thanh cùng một kiểu); không thì icon nét mảnh.
@@ -1831,6 +1836,8 @@
       state.categories.forEach(function (category) {
         alerts.appendChild(toggle('alert-' + category.id, category.label, category.alert !== false, function (value) { post({ cmd: 'setAlert', category: category.id, enabled: value }); }));
       });
+      alerts.appendChild(toggle('alert-mail', 'Thư mới (Mail)', state.mailAlert !== false, function (value) { post({ cmd: 'setMailAlert', enabled: value }); }));
+      alerts.appendChild(el('div', { class: 'pause-note', text: 'Chỉ áp cho máy này. Tắt thông báo Mail ở mọi nơi: Cài đặt Mail hoặc Cài đặt thông báo trên web.' }));
       box.appendChild(alerts);
       var pause = el('div', { class: 'group' }, [el('h2', { text: 'Tạm dừng báo' })]);
       if (state.paused) pause.appendChild(el('div', { class: 'pause-note', text: 'Đang tạm dừng. Thông báo vẫn vào danh sách.' }));
@@ -2145,6 +2152,7 @@
       each(function (c, i) { if (i.id === command.id) i.read = true; });
       if (p) { p['case'] = { instanceId: '/modules/hrm/approvals?request=1&desktop=1', shown: true, kind: 'Nhân sự' }; p.tab = 'notification'; }
     }
+    if (command.cmd === 'setMailAlert') m.mailAlert = command.enabled;
     if (command.cmd === 'setAlert') m.categories.forEach(function (c) { if (c.id === command.category) c.alert = command.enabled; });
     if (command.cmd === 'pauseMinutes') { m.paused = true; m.pausedUntil = m.nowSecs + command.minutes * 60; }
     if (command.cmd === 'pauseUntil') { m.paused = true; m.pausedUntil = command.ts; }
@@ -2204,8 +2212,8 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 12 }, badgeTotal: 0,
       connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.5.0', latest: '0.5.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true, projects: true, procedures: true, social: true, correspondence: true, crm: true, finance: true, inventory: true, maintenance: true },
-      navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'correspondence', 'crm', 'finance', 'inventory', 'maintenance', 'social', 'assistant'], navHidden: [],
+      panel: { tab: 'notification', pinned: false, maximized: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.5.0', assistant: true, documents: true, meetings: true, calendar: true, requests: true, projects: true, procedures: true, social: true, correspondence: true, crm: true, finance: true, inventory: true, maintenance: true, reports: true, mail: true },
+      navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'correspondence', 'crm', 'finance', 'inventory', 'maintenance', 'reports', 'mail', 'social', 'assistant'], navHidden: [],
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
         { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },

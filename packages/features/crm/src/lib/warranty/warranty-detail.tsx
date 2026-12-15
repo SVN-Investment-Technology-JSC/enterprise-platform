@@ -427,15 +427,6 @@ export function WarrantyDetail({
 
       <StepsCard steps={warrantySteps(item)} aria-label="Các bước xử lý bảo hành" />
 
-      {actions.includes('inspect') ? (
-        <Callout tone="info" title="Đang kiểm định">
-          Ghi kết quả Đạt hoặc Lỗi cho từng dòng ở bảng Hàng bảo hành; đủ mọi dòng thì yêu cầu sang bước Xử lý.
-        </Callout>
-      ) : actions.includes('resolve') ? (
-        <Callout tone="info" title="Chọn hướng xử lý">
-          Mỗi dòng chọn hướng xử lý hàng nhận về và cách xử lý cho khách; hệ thống sinh chứng từ ở Kho, sổ công nợ.
-        </Callout>
-      ) : null}
       {pendingDocuments ? (
         <Callout tone="warning" title="Có chứng từ chưa gửi được">
           {pendingDocuments} chứng từ đang chờ hoặc gửi lỗi. Xem tab Chứng từ{actions.includes('sync') ? ', rồi bấm "Gửi lại chứng từ"' : ''}.
@@ -470,11 +461,11 @@ export function WarrantyDetail({
                   rows={item.documents}
                   clientSort
                   noun="chứng từ"
-                  empty={{ title: 'Chưa có chứng từ nào', description: 'Chứng từ nhập trả, xuất thay thế, giảm trừ công nợ sinh ra khi nhận hàng và xử lý.' }}
+                  empty={{ title: 'Chưa có chứng từ nào' }}
                 />
               </Card>
             ) : tab === 'device' && deviceDocuments.length ? (
-              <Card flush aria-label="Tài liệu thiết bị từ Kho" title="Tài liệu thiết bị (từ Kho)" subtitle="Bấm tên tệp để xem trước; dùng ← → để chuyển tệp.">
+              <Card flush aria-label="Tài liệu thiết bị từ Kho" title="Tài liệu thiết bị (từ Kho)">
                 <DataTable<WarrantyDeviceDocument>
                   tableId="crm.warranty.device-documents"
                   aria-label="Bảng tài liệu thiết bị"
@@ -622,7 +613,7 @@ function InspectDialog({
             }}
           />
         </FieldGroup>
-        <Field label="Ghi chú" wide hint="Tình trạng thực tế, lỗi phát hiện">
+        <Field label="Ghi chú" wide>
           <textarea className={styles.textarea} rows={3} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} />
         </Field>
       </FormSection>
@@ -691,11 +682,11 @@ function ResolveDialog({
             }}
           />
         </FieldGroup>
-        <Field label="Xử lý cho khách" hint={line.orderLineId ? 'Hoàn tiền, giảm trừ theo giá trị dòng đơn' : undefined}>
+        <Field label="Xử lý cho khách" help={line.orderLineId ? 'Hoàn tiền, giảm trừ theo giá trị dòng đơn' : undefined}>
           <SearchableSelect options={remedies.map((value) => ({ value, label: WARRANTY_REMEDY_LABELS[value] }))} value={remedy} onChange={(value) => setRemedy(value || 'NONE')} />
         </Field>
         {remedy === 'REPLACE' ? (
-          <Field label="Kho xuất hàng thay thế" required hint="Serial mới kế thừa hạn còn lại" error={fieldErrors.warehouse}>
+          <Field label="Kho xuất hàng thay thế" required help="Serial mới kế thừa hạn còn lại" error={fieldErrors.warehouse}>
             <WarehouseSelect
               value={warehouse}
               onChange={(code) => {

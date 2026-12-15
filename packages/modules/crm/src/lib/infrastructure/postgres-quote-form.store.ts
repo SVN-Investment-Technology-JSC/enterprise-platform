@@ -6,6 +6,7 @@ import {
   type CustomFieldType,
   type QuoteAdjustmentMode,
   type QuoteLinePickerColumn,
+  type QuoteSavedField,
   type QuoteTemplate,
   type QuoteType,
 } from '@enterprise-platform/contracts-crm';
@@ -19,6 +20,7 @@ import type {
 } from '../application/quote-form-store.port.js';
 import { CrmConflictError } from '../domain/crm.error.js';
 import { parseQuoteCodePattern, QUOTE_CODE_SETTING_KEY } from '../domain/quote-code.js';
+import { parseStoredSavedFields, quoteSavedFieldsSettingKey } from '../domain/saved-fields.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { generateQuoteCode, peekQuoteCode } from './postgres-quote.store.js';
@@ -337,6 +339,61 @@ export class PostgresQuoteFormStore implements QuoteFormStore {
       );
       await auditSetting(client, QUOTE_LINE_PICKER_SETTING_AUDIT_ENTITY, QUOTE_LINE_PICKER_SETTING_ID, 'update', actorId, { columns });
     });
+  }
+
+  // Trường đã lưu của từng người ("Lưu dùng lại") -------------------------------
+
+  async userSavedFields(tenantId: string, userId: string): Promise<{ fields: QuoteSavedField[]; updatedAt: string | null } | null> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ value: unknown; updated_at: Date | string }>(
+      `SELECT value, updated_at FROM crm_schema.settings WHERE key = $1`,
+      [quoteSavedFieldsSettingKey(userId)],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return { fields: parseStoredSavedFields(row.value), updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null };
+  }
+
+  async saveUserSavedFields(tenantId: string, userId: string, fields: readonly QuoteSavedField[]): Promise<void> {
+    const pool = await this.database.pool(tenantId);
+    const key = quoteSavedFieldsSettingKey(userId);
+    if (!fields.length) {
+      await pool.query(`DELETE FROM crm_schema.settings WHERE key = $1`, [key]);
+      return;
+    }
+    await pool.query(
+      `INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
+       ON CONFLICT (key) DO UPDATE
+         SET value = EXCLUDED.value, version = crm_schema.settings.version + 1,
+             updated_at = now(), updated_by = EXCLUDED.updated_by`,
+      [key, JSON.stringify(fields), userId],
+    );
+  }
+
+  async userSettingList(tenantId: string, key: string): Promise<{ value: unknown; updatedAt: string | null } | null> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ value: unknown; updated_at: Date | string }>(
+      `SELECT value, updated_at FROM crm_schema.settings WHERE key = $1`,
+      [key],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return { value: row.value, updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null };
+  }
+
+  async saveUserSettingList(tenantId: string, userId: string, key: string, list: readonly unknown[]): Promise<void> {
+    const pool = await this.database.pool(tenantId);
+    if (!list.length) {
+      await pool.query(`DELETE FROM crm_schema.settings WHERE key = $1`, [key]);
+      return;
+    }
+    await pool.query(
+      `INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
+       ON CONFLICT (key) DO UPDATE
+         SET value = EXCLUDED.value, version = crm_schema.settings.version + 1,
+             updated_at = now(), updated_by = EXCLUDED.updated_by`,
+      [key, JSON.stringify(list), userId],
+    );
   }
 
   // Mã báo giá ----------------------------------------------------------------

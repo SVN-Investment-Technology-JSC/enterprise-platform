@@ -1,10 +1,13 @@
 import {
   TENANT_ACTION_IMPLIES,
   TENANT_ADVANCED_ACTION_KEYS,
+  TENANT_CONFIGURABLE_PERMISSION_ACTIONS,
   TENANT_MODULE_PRESETS,
   TENANT_PERMISSION_ACTIONS,
+  TENANT_RETIRED_ACTION_KEYS,
   expandTenantActions,
   impliedBySelection,
+  isTenantActionRetired,
   tenantActionHeld,
   tenantActionTier,
   tenantModulePermissions,
@@ -151,14 +154,15 @@ describe('quyền Lịch biểu', () => {
     'core.calendar.settings',
     'core.calendar.fleet.dispatch',
     'core.calendar.fleet.manage',
+    'core.calendar.fleet.request',
   ];
   const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.calendar.'));
 
-  it('đủ 9 action, cùng nhóm "Hệ thống · Lịch biểu", nhãn tiếng Việt có dấu, không trùng khoá', () => {
+  it('đủ 10 action; nhóm "Hệ thống · Lịch biểu" (4 action điều xe ở nhóm "· Điều xe"), nhãn tiếng Việt có dấu, không trùng khoá', () => {
     expect(entries.map((a) => a.key).sort()).toEqual([...CALENDAR].sort());
     expect(new Set(entries.map((a) => a.key)).size).toBe(entries.length);
     for (const entry of entries) {
-      expect(entry.group).toBe('Hệ thống · Lịch biểu');
+      expect(entry.group).toBe(entry.key.includes('.fleet.') ? 'Hệ thống · Lịch biểu · Điều xe' : 'Hệ thống · Lịch biểu');
       expect(entry.label).toMatch(/[ạảãàáâấầẩẫậăắằẳẵặẹẻẽèéêếềểễệịỉĩìíọỏõòóôốồổỗộơớờởỡợụủũùúưứừửữựỳỷỹýđ]/i);
       expect(entry.label).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
     }
@@ -190,6 +194,39 @@ describe('quyền Lịch biểu', () => {
     // Quyền cấu hình Lịch biểu đã gồm điều xe và khai báo xe: khớp code trước đây (settings ngầm điều được xe), nay minh bạch trên màn Phân quyền.
     expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.dispatch')).toBe(true);
     expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.manage')).toBe(true);
+  });
+
+  it('Điều xe: quyền chung chỉ còn đăng ký xe, quản lý xe và tài xế, khoá cũ dispatch; KHÔNG còn quyền duyệt trong phân quyền chung (duyệt, điều chỉnh là cấu hình của Lịch biểu)', () => {
+    const keys = TENANT_PERMISSION_ACTIONS.map((a) => a.key).filter((key) => key.startsWith('core.calendar.fleet.')).sort();
+    expect(keys).toEqual(['core.calendar.fleet.dispatch', 'core.calendar.fleet.manage', 'core.calendar.fleet.request']);
+    expect(keys).not.toContain('core.calendar.fleet.approve');
+    const legacy = TENANT_PERMISSION_ACTIONS.find((a) => a.key === 'core.calendar.fleet.dispatch');
+    expect(legacy?.label).toMatch(/^Điều xe \(cũ, đã ngưng\)/);
+    expect(legacy?.label).toContain('không còn tác dụng');
+    expect(tenantActionTier('core.calendar.fleet.dispatch')).toBe('advanced');
+    expect(Object.entries(TENANT_ACTION_IMPLIES).flatMap(([k, v]) => [k, ...v])).not.toContain('core.calendar.fleet.approve');
+    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.settings']) expect(tenantActionHeld([key], 'core.calendar.read')).toBe(true);
+    // Không quyền nào trong nhóm gồm quyền tạo lịch cá nhân; khoá cũ không gồm đăng ký xe; cấu hình gồm đăng ký, khoá cũ và quản lý xe.
+    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) expect(tenantActionHeld([key], 'core.calendar.create')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.fleet.request')).toBe(false);
+    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage']) expect(tenantActionHeld(['core.calendar.settings'], key)).toBe(true);
+  });
+
+  it('khoá cũ dispatch đã ngưng: ẩn khỏi danh mục cấu hình và gói chọn nhanh, nhưng vẫn là khoá hợp lệ (vai trò đang giữ không vỡ)', () => {
+    expect(isTenantActionRetired('core.calendar.fleet.dispatch')).toBe(true);
+    expect([...TENANT_RETIRED_ACTION_KEYS]).toEqual(['core.calendar.fleet.dispatch']);
+    expect(TENANT_CONFIGURABLE_PERMISSION_ACTIONS.some((a) => a.key === 'core.calendar.fleet.dispatch')).toBe(false);
+    expect(TENANT_CONFIGURABLE_PERMISSION_ACTIONS.length).toBe(TENANT_PERMISSION_ACTIONS.length - 1);
+    expect(TENANT_PERMISSION_ACTIONS.some((a) => a.key === 'core.calendar.fleet.dispatch')).toBe(true);
+    for (const preset of TENANT_MODULE_PRESETS) expect(preset.actionKeys.some((k) => isTenantActionRetired(k))).toBe(false);
+    // Vai trò cũ còn giữ khoá: bao hàm vẫn tính như trước, không lỗi.
+    expect(expandTenantActions(['core.calendar.fleet.dispatch'])).toContain('core.calendar.read');
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.dispatch')).toBe(true);
+  });
+
+  it('gói chọn nhanh Điều xe chỉ còn "nhân viên đăng ký xe"; không có gói duyệt hay điều chỉnh', () => {
+    const fleet = TENANT_MODULE_PRESETS.filter((p) => p.actionKeys.some((k) => k.startsWith('core.calendar.fleet.')));
+    expect(fleet.map((p) => [p.id, p.label])).toEqual([['core-calendar-fleet-request', 'Điều xe: nhân viên đăng ký xe']]);
   });
 
   it('core.calendar.* không ánh xạ vào phân hệ nào (không cần cổng vào phân hệ)', () => {
@@ -251,5 +288,78 @@ describe('quyền HRM mở rộng: quá trình công tác, lương, chính sách
     expect(has(['hrm.salary.export'], 'hrm.payroll.read')).toBe(false);
     expect(has(['hrm.salary.read'], 'hrm.salary.export')).toBe(false);
     expect(has(['hrm.salary.manage'], 'hrm.salary.export')).toBe(false);
+  });
+});
+
+describe('Báo cáo (ứng dụng lõi) trong ma trận phân quyền', () => {
+  it('mọi quyền report.* nằm ở nhóm "Báo cáo" (nguồn dữ liệu là nhóm con) để quản trị tích gán cho vai trò hoặc người', () => {
+    const reportActions = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('report.'));
+    expect(reportActions.length).toBeGreaterThanOrEqual(11);
+    for (const action of reportActions) expect(action.group === 'Báo cáo' || action.group.startsWith('Báo cáo · ')).toBe(true);
+  });
+
+  it('có gói chọn nhanh cho nhóm Báo cáo, đều gồm report.access (trực tiếp hoặc do report.manage bao hàm)', () => {
+    const presets = TENANT_MODULE_PRESETS.filter((p) => p.moduleName === 'Báo cáo');
+    expect(presets.map((p) => p.id)).toEqual(['report-viewer', 'report-author', 'report-manager']);
+    for (const preset of presets) expect(expandTenantActions(preset.actionKeys)).toContain('report.access');
+  });
+});
+
+describe('quyền Mail', () => {
+  it('chỉ có hai quyền, cùng nhóm "Mail", không gán sẵn; cấu hình máy chủ đã gồm dùng Mail', () => {
+    const actions = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('mail.'));
+    expect(actions.map((a) => a.key).sort()).toEqual(['mail.settings', 'mail.use']);
+    for (const action of actions) expect(action.group).toBe('Mail');
+    expect(tenantActionHeld(['mail.settings'], 'mail.use')).toBe(true);
+    expect(tenantActionHeld(['mail.use'], 'mail.settings')).toBe(false);
+  });
+
+  it('có gói chọn nhanh Mail', () => {
+    const presets = TENANT_MODULE_PRESETS.filter((p) => p.moduleName === 'Mail');
+    expect(presets.map((p) => p.id)).toEqual(['mail-user', 'mail-admin']);
+    for (const preset of presets) expect(expandTenantActions(preset.actionKeys)).toContain('mail.use');
+  });
+});
+
+describe('quyền xem giá vốn, lợi nhuận tách khỏi quyền lập báo giá', () => {
+  const costOf = (keys: string[]) => tenantActionHeld(keys, 'crm.quote.cost.read');
+
+  it('lập báo giá (và các quyền nghiệp vụ khác) không kéo theo xem giá vốn, lợi nhuận, biên', () => {
+    for (const key of ['crm.quote.write', 'crm.opportunity.write', 'crm.order.write', 'crm.contract.write', 'crm.read.all', 'crm.report.read', 'crm.receivable.read']) {
+      expect(costOf([key])).toBe(false);
+      expect(expandTenantActions([key])).not.toContain('crm.quote.cost.read');
+    }
+    expect(costOf(['crm.quote.write', 'crm.opportunity.write', 'crm.order.write'])).toBe(false);
+  });
+
+  it('quản trị bán hàng và người duyệt báo giá (cần thấy biên để duyệt) có sẵn; cấp riêng cũng được', () => {
+    expect(costOf(['crm.manage'])).toBe(true);
+    expect(costOf(['crm.quote.approve'])).toBe(true);
+    expect(costOf(['crm.quote.cost.read'])).toBe(true);
+    expect(expandTenantActions(['crm.quote.write', 'crm.quote.cost.read'])).toEqual(expect.arrayContaining(['crm.read', 'crm.quote.cost.read']));
+  });
+
+  it('gói chọn nhanh: nhân viên kinh doanh không có giá vốn; quản lý, giám đốc, quản trị CRM có', () => {
+    const preset = (id: string) => {
+      const found = TENANT_MODULE_PRESETS.find((entry) => entry.id === id);
+      if (!found) throw new Error(`thiếu gói ${id}`);
+      return [...found.actionKeys];
+    };
+    expect(costOf(preset('crm-sales'))).toBe(false);
+    expect(costOf(preset('crm-view'))).toBe(false);
+    for (const id of ['crm-manager', 'crm-director', 'crm-manage']) expect(costOf(preset(id))).toBe(true);
+    // Kho: thủ kho xem được giá vốn nhưng không sửa; quản trị kho có cả hai.
+    expect(tenantActionHeld(preset('inventory-keeper'), 'inventory.cost.read')).toBe(true);
+    expect(tenantActionHeld(preset('inventory-keeper'), 'inventory.cost.write')).toBe(false);
+    expect(tenantActionHeld(preset('inventory-manage'), 'inventory.cost.write')).toBe(true);
+  });
+
+  it('nhãn quyền ngắn, đúng nhóm, không còn mô tả dài', () => {
+    const byKey = new Map(TENANT_PERMISSION_ACTIONS.map((a) => [a.key, a]));
+    expect(byKey.get('crm.quote.cost.read')).toMatchObject({ group: 'Kinh doanh', label: 'Xem giá vốn, lợi nhuận, biên' });
+    // Nhãn lập báo giá chỉ nhắc giá vốn để nói rõ là KHÔNG gồm.
+    expect(byKey.get('crm.quote.write')?.label).toContain('không gồm xem giá vốn');
+    expect(byKey.get('inventory.cost.write')).toMatchObject({ group: 'Kho & Tài sản', label: expect.stringMatching(/^Sửa giá nhập và giá vốn/) });
+    expect(tenantActionTier('inventory.cost.write')).toBe('basic');
   });
 });

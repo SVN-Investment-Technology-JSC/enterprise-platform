@@ -19,6 +19,14 @@ import type {
   QuoteListQuery,
   QuoteCodeSettings,
   QuoteLinePickerSettings,
+  MyQuoteSavedColumns,
+  MyQuoteSavedFields,
+  MyQuoteSavedItems,
+  MyQuoteSavedLayout,
+  SaveMyQuoteSavedColumnsRequest,
+  SaveMyQuoteSavedFieldsRequest,
+  SaveMyQuoteSavedItemsRequest,
+  SaveMyQuoteSavedLayoutRequest,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -94,9 +102,15 @@ export class QuotesController {
     return runCrm(() => this.quotes.catalogTradeCategories(crmActor(request), kind));
   }
 
+  /** Tên trường thêm nhanh đã dùng ở các báo giá của công ty (gợi ý khi gõ), dùng nhiều trước. Khai báo trước `quotes/:id`. */
+  @Get('quotes/extra-field-labels')
+  extraFieldLabels(@Req() request: CrmRequest): Promise<string[]> {
+    return runCrm(() => this.quotes.extraFieldLabels(crmActor(request)));
+  }
+
   @Get('quotes/:id')
   get(@Req() request: CrmRequest, @Param('id') id: string, @Query('version') version?: string): Promise<QuoteDetail> {
-    return runCrm(() => this.quotes.get(crmActor(request), id, version));
+    return runCrm(() => this.quotes.view(crmActor(request), id, version));
   }
 
   @Get('quotes/:id/compare')
@@ -297,6 +311,59 @@ export class QuoteFormController {
   @Put('quote-line-picker-settings')
   saveLinePickerSettings(@Req() request: CrmRequest, @Body() payload: Payload<QuoteLinePickerSettings>): Promise<QuoteLinePickerSettings> {
     return runCrm(() => this.form.saveLinePickerSettings(crmActor(request), body(payload)));
+  }
+
+  /**
+   * Trường thêm nhanh mà người đăng nhập đã tick "Lưu dùng lại" (cần quyền lập báo giá, chỉ của chính mình): `GET` đọc,
+   * `PUT` lưu (thay toàn bộ danh sách; rỗng là xoá hết).
+   */
+  @Get('quote-saved-fields/me')
+  mySavedFields(@Req() request: CrmRequest): Promise<MyQuoteSavedFields> {
+    return runCrm(() => this.form.mySavedFields(crmActor(request)));
+  }
+
+  @Put('quote-saved-fields/me')
+  saveMySavedFields(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedFieldsRequest>): Promise<MyQuoteSavedFields> {
+    return runCrm(() => this.form.saveMySavedFields(crmActor(request), body(payload)));
+  }
+
+  /**
+   * Cột thêm nhanh của bảng dòng hàng mà người đăng nhập đã tick "Lưu dùng lại" (chỉ của chính mình, cần quyền lập báo giá):
+   * `GET` đọc, `PUT` lưu (thay toàn bộ danh sách; rỗng là xoá hết). Báo giá mới tự có sẵn các cột này.
+   */
+  @Get('quote-saved-columns/me')
+  mySavedColumns(@Req() request: CrmRequest): Promise<MyQuoteSavedColumns> {
+    return runCrm(() => this.form.mySavedColumns(crmActor(request)));
+  }
+
+  @Put('quote-saved-columns/me')
+  saveMySavedColumns(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedColumnsRequest>): Promise<MyQuoteSavedColumns> {
+    return runCrm(() => this.form.saveMySavedColumns(crmActor(request), body(payload)));
+  }
+
+  /**
+   * Bố cục cột mặc định của người đăng nhập (thứ tự, cột chuẩn tắt, cột thêm nhanh đã tick; chỉ của chính mình, cần quyền lập báo
+   * giá): `GET` đọc, `PUT` lưu (thay toàn bộ; `items` rỗng là bỏ). Báo giá mới tự áp bố cục này.
+   */
+  @Get('quote-saved-layout/me')
+  mySavedLayout(@Req() request: CrmRequest): Promise<MyQuoteSavedLayout> {
+    return runCrm(() => this.form.mySavedLayout(crmActor(request)));
+  }
+
+  @Put('quote-saved-layout/me')
+  saveMySavedLayout(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedLayoutRequest>): Promise<MyQuoteSavedLayout> {
+    return runCrm(() => this.form.saveMySavedLayout(crmActor(request), body(payload)));
+  }
+
+  /** Dòng tự do người đăng nhập đã nhớ để gõ nhanh (chỉ của chính mình, cần quyền lập báo giá): `GET` đọc, `PUT` lưu (thay toàn bộ). */
+  @Get('quote-saved-items/me')
+  mySavedItems(@Req() request: CrmRequest): Promise<MyQuoteSavedItems> {
+    return runCrm(() => this.form.mySavedItems(crmActor(request)));
+  }
+
+  @Put('quote-saved-items/me')
+  saveMySavedItems(@Req() request: CrmRequest, @Body() payload: Payload<SaveMyQuoteSavedItemsRequest>): Promise<MyQuoteSavedItems> {
+    return runCrm(() => this.form.saveMySavedItems(crmActor(request), body(payload)));
   }
 
   /** Trường tuỳ biến (P2I-06): đọc `crm.read`; thêm, sửa, tắt (`active: false`) chỉ `crm.manage`. */

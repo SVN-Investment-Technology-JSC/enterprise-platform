@@ -7,6 +7,7 @@
  */
 
 import type { QuoteLayout } from './quote-layout.js';
+import type { QuoteLineColumn } from './quote-line-extras.js';
 import type { QuoteSeller } from './sales-organizations.js';
 
 export const QUOTE_ADJUSTMENT_MODES = ['LINE', 'ORDER'] as const;
@@ -118,6 +119,14 @@ export interface QuoteFormData {
   readonly feesAmount: number;
   /** Giá trị trường tuỳ biến theo id định nghĩa (P2I-06); báo giá cũ chưa nhập thì rỗng `{}`. */
   readonly customFields: QuoteCustomFields;
+  /** Trường thêm nhanh ngay trong báo giá, theo thứ tự hiển thị; không có thì rỗng `[]`. */
+  readonly extraFields: readonly QuoteExtraField[];
+  /** Cột thêm nhanh của bảng dòng hàng (xem `quote-line-extras.ts`), theo thứ tự hiển thị; không có thì rỗng `[]`. */
+  readonly lineColumns: readonly QuoteLineColumn[];
+  /** Khoá cột chuẩn của bảng dòng hàng bị tắt ở báo giá này (`QUOTE_LINE_STANDARD_COLUMNS`); không có thì rỗng. */
+  readonly hiddenLineColumns: readonly string[];
+  /** Thứ tự hiển thị của mọi cột (bảng, xem trước, in, PDF, Word): `std:<khoá cột chuẩn>` và id cột thêm nhanh, đầy đủ, đã chuẩn hoá. */
+  readonly lineColumnOrder: readonly string[];
   /** Tổ chức báo giá đã chọn (plan mục 16); rỗng là không chọn (báo giá cũ hoặc người lập bỏ trống). */
   readonly organizationId: string | null;
   readonly organizationName: string | null;
@@ -195,6 +204,79 @@ export interface SaveCustomFieldRequest {
 /** Giá trị trường: danh sách chọn, văn bản, ngày là chuỗi (ngày dạng `yyyy-mm-dd`); số là số. */
 export type CustomFieldValue = string | number;
 export type QuoteCustomFields = Readonly<Record<string, CustomFieldValue>>;
+
+// ---------------------------------------------------------------------------
+// Trường thêm nhanh trong báo giá (kiểu Excel): chỉ thuộc báo giá đó, không cần định nghĩa sẵn
+// ---------------------------------------------------------------------------
+
+/**
+ * Lưu trong cột `quote_versions.custom_fields` (JSONB, không cần migration), khoá `x:<id>` và giá trị
+ * `{ label, value, type, order }`. API không lộ khoá này: `QuoteFormData.customFields` chỉ có trường theo định nghĩa,
+ * trường thêm nhanh nằm ở `QuoteFormData.extraFields` (đã xếp theo `order`).
+ */
+export const QUOTE_EXTRA_FIELD_KEY_PREFIX = 'x:';
+export const QUOTE_EXTRA_FIELD_TYPES = ['TEXT', 'NUMBER', 'DATE'] as const;
+export type QuoteExtraFieldType = (typeof QUOTE_EXTRA_FIELD_TYPES)[number];
+export const QUOTE_EXTRA_FIELD_TYPE_LABELS: Readonly<
+  Record<QuoteExtraFieldType, string>
+> = {
+  TEXT: 'Văn bản',
+  NUMBER: 'Số',
+  DATE: 'Ngày',
+};
+/** Số trường thêm nhanh tối đa mỗi báo giá, độ dài nhãn và giá trị chữ tối đa. */
+export const QUOTE_EXTRA_FIELDS_MAX = 30;
+export const QUOTE_EXTRA_FIELD_LABEL_MAX = 100;
+export const QUOTE_EXTRA_FIELD_VALUE_MAX = 1000;
+
+export interface QuoteExtraField {
+  /** Mã ngắn `[a-z0-9]{4,16}`, duy nhất trong báo giá. */
+  readonly id: string;
+  readonly label: string;
+  readonly type: QuoteExtraFieldType;
+  /** Văn bản, ngày `yyyy-mm-dd` là chuỗi; số là số; để trống là chuỗi rỗng. */
+  readonly value: string | number;
+}
+
+// ---------------------------------------------------------------------------
+// Trường đã lưu của từng người dùng ("Lưu dùng lại")
+// ---------------------------------------------------------------------------
+
+/** Số trường đã lưu tối đa của một người. */
+export const QUOTE_SAVED_FIELDS_MAX = 20;
+
+/**
+ * Trường thêm nhanh mà người dùng tick "Lưu dùng lại": tên, kiểu và giá trị MẶC ĐỊNH. Lưu riêng cho từng người ở
+ * `crm_schema.settings` (khoá `quote.saved-fields.<userId>`), chỉ người đó đọc và ghi được (`GET/PUT /v1/quote-saved-fields/me`).
+ * Báo giá mới của người đó tự có sẵn các trường này (đúng thứ tự); sửa giá trị ở báo giá không đổi bản đã lưu.
+ */
+export interface QuoteSavedField {
+  readonly label: string;
+  readonly type: QuoteExtraFieldType;
+  readonly value: string | number;
+}
+
+/** Danh sách trường đã lưu của chính người dùng; `fields` rỗng là chưa lưu gì. */
+export interface MyQuoteSavedFields {
+  readonly fields: readonly QuoteSavedField[];
+  readonly updatedAt: string | null;
+}
+
+/** Thân `PUT /v1/quote-saved-fields/me`: thay TOÀN BỘ danh sách (thứ tự mảng là thứ tự tự thêm vào báo giá mới). */
+export interface SaveMyQuoteSavedFieldsRequest {
+  readonly fields: readonly Pick<SaveQuoteExtraField, 'label' | 'type' | 'value'>[];
+}
+
+/**
+ * Một dòng trường thêm nhanh gửi lên. Gửi `extraFields` là thay TOÀN BỘ danh sách (thứ tự mảng là thứ tự hiển thị);
+ * không gửi thì giữ nguyên; `null` hoặc `[]` là xoá hết. `id` rỗng thì server sinh mã.
+ */
+export interface SaveQuoteExtraField {
+  readonly id?: string;
+  readonly label: string;
+  readonly type?: QuoteExtraFieldType;
+  readonly value?: string | number | null;
+}
 
 // ---------------------------------------------------------------------------
 // Người theo dõi và đối tượng liên quan (P2I-07)

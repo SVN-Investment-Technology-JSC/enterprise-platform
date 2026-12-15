@@ -1,4 +1,14 @@
-import { CHAT_RECALLED_NOTICE_TITLE, chatConversationNoticeTag, chatNotificationLink } from '@enterprise-platform/contracts-chat';
+import {
+  CHAT_RECALLED_NOTICE_TITLE,
+  chatConversationNoticeTag,
+  chatNoticeTag,
+  chatNotificationLink,
+  parseWorkspaceDeletedPayload,
+  parseWorkspacePushPayload,
+  withProjectAdmins,
+  workspaceDeletedPushMessageFor,
+  workspacePushMessageFor,
+} from '@enterprise-platform/contracts-chat';
 import {
   notificationDeepLink,
   parseRealtimeEventEnvelope,
@@ -31,8 +41,12 @@ import {
   revokeFcmDeviceTokens,
   type FcmDeviceTokenRecord,
 } from './fcm.store.js';
-import { parseConversationReadPayload, parseMessagePayload, parseRecalledPayload, pushMessageFor, type DispatchOutcome } from './push-dispatcher.js';
+import { parseConversationReadPayload, parseMessagePayload, parseRecalledPayload, pushMessageFor, userDisplayName, type DispatchOutcome } from './push-dispatcher.js';
 import { hasNewerMessage, messageRecalled } from './push.store.js';
+import { projectAdminUserIds } from './workspace-admins.js';
+
+/** `sourceType` của thông báo chuông sinh từ tin chat Workspace (xem `notification-catalog`). */
+const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
 
 const FCM_APP_NAME = 'enterprise-platform-fcm';
 /** Giới hạn tối đa mỗi lần gọi `sendEachForMulticast` của Firebase Admin SDK. */
@@ -606,6 +620,89 @@ export class FcmPushDispatcher {
     return { sent: sent.length, removed: removed.length, failed: failed.length };
   }
 
+  /**
+   * Tin mới hoặc nhắc tên ở chat công việc / trao đổi chung dự án (`workspace.chat.message.created`, `workspace.mention.created`): đẩy FCM tới đúng
+   * danh sách người nhận Workspace đã chốt (thành viên dự án trừ người gửi và người tắt kênh; người được nhắc tên luôn có mặt). Thẻ theo TỪNG TIN
+   * ({@link chatNoticeTag}, cùng thẻ với Web Push) để tin bị xoá gỡ đúng thông báo của nó; mở thông báo vào `#chat/work/<id>` (app đọc ra `workChat`).
+   */
+  async handleWorkspaceChat(db: ChatDb, type: string, raw: unknown): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    const parsed = parseWorkspacePushPayload(type, raw);
+    if (!this.sender || !parsed) return none;
+    if (!(await fcmTableReady(db))) return none;
+    // Người thấy mọi dự án (quản trị) cũng nhận tin thường của mọi kênh, khớp với số chưa đọc họ thấy; nhắc tên giữ nguyên.
+    const payload = parsed.mention ? parsed : withProjectAdmins(parsed, await projectAdminUserIds(db));
+    const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
+    if (recipients.length === 0) return none;
+    const devices = await fcmTokensOf(db, recipients);
+    if (devices.length === 0) return none;
+    const notice = workspacePushMessageFor(payload, await userDisplayName(db, payload.actorUserId));
+    const deepLink = notice.url.slice(0, MAX_PUSH_DEEPLINK_LENGTH);
+    const tag = chatNoticeTag(payload.messageId);
+    const message: FcmMessagePayload = {
+      notification: { title: truncatePushText(notice.title, MAX_PUSH_TITLE_LENGTH), body: truncatePushText(notice.body, MAX_PUSH_BODY_LENGTH) },
+      data: {
+        type: 'chat.message',
+        module: 'workspace',
+        targetId: payload.entityId,
+        workId: payload.entityId,
+        conversationId: payload.threadId,
+        messageId: payload.messageId,
+        deepLink,
+        webLink: webLinkOf(deepLink),
+        tag,
+      },
+      tag,
+    };
+    const sent: string[] = [];
+    const removed: string[] = [];
+    const failed: string[] = [];
+    await this.dispatchBatch(devices, message, sent, removed, failed);
+    await markFcmSent(db, sent);
+    await removeFcmTokens(db, removed);
+    await markFcmFailed(db, failed);
+    return { sent: sent.length, removed: removed.length, failed: failed.length };
+  }
+
+  /** Tin Workspace bị xoá: gửi bản thay thế cùng thẻ của tin (như thu hồi tin chat nội bộ) để thông báo còn trên điện thoại đổi thành chữ trung tính. */
+  async handleWorkspaceDeleted(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    const payload = parseWorkspaceDeletedPayload(raw);
+    if (!this.sender || !payload) return none;
+    if (!(await fcmTableReady(db))) return none;
+    // Cả người thấy mọi dự án (họ cũng được báo tin gốc) để thông báo còn trên điện thoại của họ cũng được thay.
+    const audience = [...new Set([...payload.recipientUserIds, ...(await projectAdminUserIds(db))])];
+    const recipients = audience.filter((id) => id !== payload.actorUserId.toLowerCase());
+    if (recipients.length === 0) return none;
+    const devices = await fcmTokensOf(db, recipients);
+    if (devices.length === 0) return none;
+    const notice = workspaceDeletedPushMessageFor(payload);
+    const deepLink = notice.url.slice(0, MAX_PUSH_DEEPLINK_LENGTH);
+    const message: FcmMessagePayload = {
+      notification: { title: notice.title, body: notice.body },
+      data: {
+        type: 'chat.recalled',
+        module: 'workspace',
+        targetId: payload.entityId || payload.messageId,
+        ...(payload.entityId ? { workId: payload.entityId } : {}),
+        conversationId: payload.threadId,
+        messageId: payload.messageId,
+        deepLink,
+        webLink: webLinkOf(deepLink),
+        tag: notice.tag,
+      },
+      tag: notice.tag,
+    };
+    const sent: string[] = [];
+    const removed: string[] = [];
+    const failed: string[] = [];
+    await this.dispatchBatch(devices, message, sent, removed, failed);
+    await markFcmSent(db, sent);
+    await removeFcmTokens(db, removed);
+    await markFcmFailed(db, failed);
+    return { sent: sent.length, removed: removed.length, failed: failed.length };
+  }
+
   /** Chống bão: cùng (người, cuộc) đọc nhiều lần trong cửa sổ ngắn chỉ gửi một gói gỡ. */
   private readonly recentReads = new Map<string, number>();
 
@@ -658,6 +755,9 @@ export class FcmPushDispatcher {
     // Tin nhắc tên trong chat nội bộ (`core.chat.mention`, module `chat`) đã được `core.chat.message` đẩy kèm nhãn
     // "nhắc đến bạn", bỏ qua ở đây để người nhận không bị rung điện thoại hai lần cho cùng một tin nhắn.
     if (parsed.notification.module === 'chat') return none;
+    // Tin và nhắc tên ở trao đổi CHUNG của dự án vừa sinh thông báo chuông vừa có gói đẩy riêng (`handleWorkspaceChat`): bỏ bản chuông để điện thoại
+    // chỉ rung một lần cho một tin.
+    if (parsed.notification.sourceType === WORKSPACE_CHAT_BELL_SOURCE) return none;
     if (!(await fcmTableReady(db))) return none;
 
     const devices = await fcmTokensOf(db, [envelope.userId]);

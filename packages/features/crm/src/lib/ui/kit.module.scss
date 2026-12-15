@@ -1214,10 +1214,12 @@
   font-weight: 700;
 }
 
-.formSectionHint {
-  margin: 0;
-  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
-  font-size: calc(var(--fs-caption, 12px) + 0.5px);
+.helpTip {
+  display: inline-flex;
+  margin-left: 6px;
+  color: var(--ept-neutral-500, #64748b);
+  vertical-align: middle;
+  cursor: help;
 }
 
 .formGrid {

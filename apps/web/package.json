@@ -48,6 +48,7 @@
     "@enterprise-platform/feature-chat": "workspace:*",
     "@enterprise-platform/feature-hrm": "workspace:*",
     "@enterprise-platform/feature-module-shell": "workspace:*",
+    "@enterprise-platform/feature-mail": "workspace:*",
     "@enterprise-platform/feature-report": "workspace:*",
     "@enterprise-platform/shared-brand-icon": "workspace:*",
     "@enterprise-platform/shared-ui": "workspace:*",

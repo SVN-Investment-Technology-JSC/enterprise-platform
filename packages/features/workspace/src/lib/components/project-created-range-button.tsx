@@ -11,6 +11,7 @@ import {
   type CreatedRange,
 } from '../project-created-range';
 import styles from '../workspace.module.scss';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 /**
  * Nút "Ngày tạo" trên thanh công cụ trang Dự án: bấm một khoảng chọn sẵn là lọc ngay; hoặc nhập từ ngày / đến ngày.
@@ -25,6 +26,7 @@ export function ProjectCreatedRangeButton({
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useKeepInViewport(box, open);
   const active = isCreatedRangeActive(value);
 
   useEffect(() => {

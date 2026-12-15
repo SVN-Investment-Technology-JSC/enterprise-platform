@@ -80,7 +80,7 @@ export function MyStageTasks({ refresh, onOpen }: { refresh: number; onOpen: (id
       aria-label="Giai đoạn tôi đảm nhận"
       icon={<ListChecks size={16} />}
       title={`Giai đoạn tôi đảm nhận (${tasks.length})`}
-      subtitle={overdue ? `${overdue} giai đoạn đã quá hạn` : 'Giai đoạn của dự án đang giao cho bạn, đang làm hoặc chưa tới.'}
+      subtitle={overdue ? `${overdue} giai đoạn đã quá hạn` : undefined}
       extra={
         <button type="button" className={styles.buttonGhost} aria-expanded={expanded} onClick={toggle}>
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {expanded ? 'Thu gọn' : 'Xem danh sách'}

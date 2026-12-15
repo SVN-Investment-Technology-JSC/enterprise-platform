@@ -1,7 +1,7 @@
 import { CRM_NO_CAPABILITIES, type CustomerDetail } from '@enterprise-platform/contracts-crm';
 import type { CrmActor } from './crm-actor.js';
 import { CustomerService } from './customer.service.js';
-import { scopeIncludes, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
+import { CrmDataScopeService, scopeIncludes, type CrmDataScope } from './data-scope.js';
 import type { CustomerStore } from './sales-store.port.js';
 
 const NV1 = '00000000-0000-4000-8000-000000000001';
@@ -61,7 +61,7 @@ function setup(options: { scope?: CrmDataScope; existing?: CustomerDetail; match
     deleteContact: jest.fn().mockResolvedValue(true),
     lookupCustomers: jest.fn().mockResolvedValue([]),
   };
-  const scopes = { resolve: jest.fn().mockResolvedValue(scope) } as unknown as CrmDataScopeService;
+  const scopes = Object.assign(Object.create(CrmDataScopeService.prototype), { resolve: jest.fn().mockResolvedValue(scope) }) as CrmDataScopeService;
   return { store, service: new CustomerService(store, scopes) };
 }
 

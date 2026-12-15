@@ -1,10 +1,11 @@
 'use client';
 
-import { CRM_PAGE_LIMIT_MAX, type CustomerSummary, type OpportunitySummary } from '@enterprise-platform/contracts-crm';
+import { CRM_PAGE_LIMIT_MAX, type OpportunitySummary } from '@enterprise-platform/contracts-crm';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { useEffect, useState } from 'react';
 import { listCustomers, listOpportunities } from '../crm-api';
 import { Field } from './crm-ui';
+import { QuickAddCustomer, withCustomer, type CustomerRef } from './quick-add-customer';
 
 /** Dự án bán hàng, hoặc thẳng khách hàng, mà báo giá hay hoạt động gắn vào. Chọn dự án thì khách lấy theo dự án. */
 export function SaleTargetFields({
@@ -21,7 +22,7 @@ export function SaleTargetFields({
   onCustomerChange: (id: string) => void;
   onOpportunityChange: (id: string) => void;
 }) {
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
+  const [customers, setCustomers] = useState<readonly CustomerRef[]>([]);
   const [opportunities, setOpportunities] = useState<readonly OpportunitySummary[]>([]);
 
   useEffect(() => {
@@ -47,14 +48,22 @@ export function SaleTargetFields({
         />
       </Field>
       <Field label="Hoặc khách hàng">
-        <SearchableSelect
-          options={customers.map((item) => ({ value: item.id, label: item.name, description: item.code }))}
-          value={opportunityId ? '' : customerId}
-          placeholder="Chọn khách hàng"
+        <QuickAddCustomer
           disabled={Boolean(opportunityId)}
-          clearable
-          onChange={onCustomerChange}
-        />
+          onChosen={(customer) => {
+            setCustomers((current) => withCustomer(current, customer));
+            onCustomerChange(customer.id);
+          }}
+        >
+          <SearchableSelect
+            options={customers.map((item) => ({ value: item.id, label: item.name, description: item.code }))}
+            value={opportunityId ? '' : customerId}
+            placeholder="Chọn khách hàng"
+            disabled={Boolean(opportunityId)}
+            clearable
+            onChange={onCustomerChange}
+          />
+        </QuickAddCustomer>
       </Field>
     </>
   );

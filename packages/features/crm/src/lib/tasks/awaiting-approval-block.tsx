@@ -73,7 +73,6 @@ export function AwaitingApprovalBlock({ refresh = 0, ...openers }: TaskOpeners &
       aria-label="Cần tôi duyệt"
       icon={<ClipboardCheck size={16} />}
       title={`Cần tôi duyệt (${tasks.length})`}
-      subtitle="Báo giá, phương án kinh doanh đang chờ bạn duyệt."
       extra={
         <button type="button" className={styles.buttonGhost} aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
           {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}

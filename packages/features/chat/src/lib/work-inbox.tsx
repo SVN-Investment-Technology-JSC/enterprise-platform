@@ -121,6 +121,7 @@ export function useWorkInbox(options: {
           id: `work:${messageId}`,
           title: item.unreadMentions > 0 ? `${heading} (nhắc đến bạn)` : heading,
           body: `${item.projectName} — ${body}`,
+          userId: latest.current.meId,
           onClick: open,
           inApp: () =>
             toast(

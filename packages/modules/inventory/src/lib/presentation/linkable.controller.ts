@@ -9,6 +9,7 @@ import {
 import type { StockDocument } from '@enterprise-platform/contracts-inventory';
 import { Controller, Get, HttpException, Query, Req } from '@nestjs/common';
 import { InventoryApplication, type InventoryActor } from '../application/inventory.application.js';
+import { canSeeCost } from '../application/inventory-insight.service.js';
 import { StockDocumentService } from '../application/stock-document.service.js';
 import { StocktakeService } from '../application/stocktake.service.js';
 import { InventoryError, toInventoryError } from '../domain/inventory.error.js';
@@ -46,6 +47,14 @@ interface InventoryRequest {
  * mới nhất (đúng mức trần trang của store); mã chứng từ gõ đủ thì đọc thẳng nên vẫn ra dù cũ hơn.
  */
 const DOCUMENT_SEARCH_WINDOW = 200;
+
+/** Khoá trường giá nhập, giá mua (cùng tên với `purchasePrice` mà `redactInventoryCost` che ở các câu trả lời khác). */
+const COST_FIELD_KEYS: ReadonlySet<string> = new Set(['purchasePrice']);
+
+/** Bỏ dòng giá nhập khỏi hồ sơ liên kết: trường nằm trong danh sách `{ key, label, value }` nên che theo tên khoá không bắt được. */
+export function withoutCostFields(object: LinkableObject): LinkableObject {
+  return { ...object, fields: object.fields.filter((field) => !COST_FIELD_KEYS.has(field.key)) };
+}
 
 /**
  * Kho công bố hồ sơ để module khác (Workspace) gắn làm "đối tượng liên quan". Chỉ đọc.
@@ -123,7 +132,8 @@ export class LinkableController {
             )
           : undefined;
       const settled = await Promise.all(wanted.map((id) => this.readOne(actor, type, id, custody)));
-      return { items: settled.filter((item): item is LinkableObject => item !== undefined) };
+      const items = settled.filter((item): item is LinkableObject => item !== undefined);
+      return { items: canSeeCost(actor) ? items : items.map(withoutCostFields) };
     });
   }
 

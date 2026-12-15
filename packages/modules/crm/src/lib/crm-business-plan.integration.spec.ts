@@ -94,6 +94,8 @@ integration('Bán hàng GĐ D: phương án kinh doanh (PostgreSQL)', () => {
     displayName: 'Người dùng',
     canWriteOpportunity: true,
     canWriteQuote: true,
+    // Các bước kiểm số liệu, giá vốn, duyệt dùng người có quyền xem giá vốn; phần che theo quyền có người dùng riêng (`writerOnly`, `viewer`).
+    canViewQuoteCost: true,
     ...extra,
   });
   const nv1 = actor(NV1);
@@ -101,7 +103,9 @@ integration('Bán hàng GĐ D: phương án kinh doanh (PostgreSQL)', () => {
   const tn = actor(TN, { canApproveQuote: true });
   const admin = actor(randomUUID(), { canManage: true, canReadAll: true });
   /** Người chỉ xem (thấy mọi dữ liệu) nhưng không lập, duyệt, không có quyền xem giá vốn. */
-  const viewer = actor(randomUUID(), { canWriteOpportunity: false, canWriteQuote: false, canReadAll: true });
+  const viewer = actor(randomUUID(), { canWriteOpportunity: false, canWriteQuote: false, canReadAll: true, canViewQuoteCost: false });
+  /** Người lập báo giá nhưng không có quyền xem giá vốn (crm.quote.write không còn bao hàm crm.quote.cost.read). */
+  const writerNoCost = actor(NV1, { canViewQuoteCost: false });
   /** Có cả quyền lập và duyệt. */
   const both = actor(NV1, { canApproveQuote: true });
 
@@ -491,6 +495,34 @@ integration('Bán hàng GĐ D: phương án kinh doanh (PostgreSQL)', () => {
     // Người chỉ xem cơ hội (ngoài phạm vi: NV3 không phụ trách) không thấy cả báo giá: 404.
     await expect(plans.get(nv3, id, 1)).rejects.toMatchObject({ statusCode: 404 });
     await expect(plans.save(nv3, id, 1, { lines: LINES })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('người lập báo giá không có quyền xem giá vốn: lập, sửa, gửi duyệt, in vẫn được; thấy lý do cần duyệt nhưng không thấy số; không lập PAKD; duyệt dùng biên đã lưu', async () => {
+    const created = await quotes.create(writerNoCost, { customerId, priceListId });
+    const draft = await quotes.addLine(writerNoCost, created.id, created.currentVersion, { revision: created.version.revision, materialId: CAP, quantity: 10 });
+    // Hiển thị cho người lập: giá vốn, biên bị ẩn; doanh thu vẫn thấy.
+    expect(draft.version).toMatchObject({ costHidden: true, totals: { estCost: 0, profit: 0, marginPercent: null } });
+    expect(draft.version.totals.netAmount).toBeGreaterThan(0);
+    // Nhưng số đã lưu là số thật (do server tính từ giá vốn Kho), không bị ghi đè bằng số đã ẩn.
+    const stored = await quotes.get(nv1, created.id, 1);
+    expect(stored.version.totals.estCost).toBe(8_000_000);
+    // Lý do cần duyệt vẫn hiện (không null), chữ liên quan giá vốn bị che.
+    expect(Array.isArray(draft.approvalCheck)).toBe(true);
+    // PAKD: không lập, không sửa được khi không xem được giá vốn.
+    await expect(plans.save(writerNoCost, draft.id, 1, { lines: LINES })).rejects.toMatchObject({ statusCode: 403 });
+    // Sửa dòng, gửi duyệt như bình thường.
+    const edited = await quotes.updateVersion(writerNoCost, draft.id, 1, { revision: draft.version.revision, note: 'sửa bởi người không có quyền giá vốn' });
+    const submitted = await quotes.submit(writerNoCost, draft.id, 1, { revision: edited.version.revision });
+    expect(['PENDING', 'APPROVED']).toContain(submitted.status);
+    expect(submitted.version.costHidden).toBe(true);
+    if (submitted.status === 'PENDING') {
+      // Điều kiện duyệt dựa trên số đã lưu, không phụ thuộc người gửi: người duyệt thấy đủ.
+      const asApprover = await quotes.get(tn, draft.id, 1);
+      expect(asApprover.version.totals.estCost).toBe(8_000_000);
+      expect(JSON.stringify(submitted)).not.toMatch(/8000000|"profit":[1-9]/);
+      const approved = await quotes.approve(tn, draft.id, 1, { revision: submitted.version.revision });
+      expect(approved.status).toBe('APPROVED');
+    }
   });
 
   it('TC-BP-11: không tự duyệt PAKD của chính mình (trình riêng và đi cùng báo giá)', async () => {

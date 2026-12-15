@@ -205,3 +205,107 @@ describe('createQuoteDocument: tổ chức báo giá (P3C6-06)', () => {
     expect(mediaFiles((await documentXml(base, noLogo)).files)).toEqual([]);
   });
 });
+
+describe('createQuoteDocument: trường thêm nhanh', () => {
+  it('thêm khối "Thông tin bổ sung" vào mẫu cũ; không có trường thì không thêm', async () => {
+    const extra = buildQuoteLayoutData({
+      detail: fixtureDetail(
+        fixtureVersion({
+          form: {
+            ...fixtureVersion().form,
+            extraFields: [
+              {
+                id: 'aaaa1111',
+                label: 'Bảo hành',
+                type: 'TEXT',
+                value: '12 tháng',
+              },
+            ],
+          },
+        }),
+      ),
+      customer: fixtureCustomer(),
+      now,
+    });
+    const withExtra = await documentXml(defaultQuoteLayout(), extra);
+    expect(withExtra.xml).not.toContain('Thông tin bổ sung');
+    // Mẫu có 2 mục đánh số: trường thêm nhanh là mục 3, cùng kiểu (số, nhãn đậm, giá trị), cùng thụt dòng 6mm.
+    expect(withExtra.xml).toMatch(/<w:t xml:space="preserve">3\. <\/w:t><\/w:r><w:r><w:rPr><w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">Bảo hành: <\/w:t><\/w:r><w:r><w:t xml:space="preserve">12 tháng/);
+    expect(withExtra.xml).toContain('<w:ind w:left="340" w:hanging="340"/>');
+    // Mẫu không đánh số: dòng liền không số.
+    const base = defaultQuoteLayout();
+    const plain = { ...base, blocks: base.blocks.map((block) => (block.type === 'terms' ? { ...block, numbered: false } : block)) };
+    const unnumbered = await documentXml(plain, extra);
+    expect(unnumbered.xml).toMatch(/<w:t xml:space="preserve"><\/w:t><\/w:r><w:r><w:rPr><w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">Bảo hành: /);
+    expect(unnumbered.xml).not.toMatch(/3\. <\/w:t>/);
+    const without = await documentXml(defaultQuoteLayout());
+    expect(without.xml).not.toContain('Thông tin bổ sung');
+  });
+});
+
+describe('createQuoteDocument: cột thêm nhanh của bảng dòng hàng', () => {
+  it('thêm cột cuối bảng với giá trị định dạng, tên cột và giá trị là chữ thuần (thoát ký tự), không đọc {{biến}} trong tên cột', async () => {
+    const base = fixtureVersion({ lines: [fixtureLine({ extraValues: { aaaa0001: '<b>12</b> & tháng', aaaa0002: 1_500_000 } })] });
+    const detail = fixtureDetail({
+      ...base,
+      form: {
+        ...base.form,
+        lineColumns: [
+          { id: 'aaaa0001', label: 'Bảo hành {{quote.code}}', type: 'TEXT', visible: true },
+          { id: 'aaaa0002', label: 'Phí lắp', type: 'MONEY', visible: true },
+        ],
+      },
+    });
+    const { xml } = await documentXml(fixtureFullLayout(), buildQuoteLayoutData({ detail, now }));
+    expect(xml).toContain('Bảo hành {{quote.code}}');
+    expect(xml).toContain('Phí lắp');
+    expect(xml).toContain('&lt;b&gt;12&lt;/b&gt; &amp; tháng');
+    expect(xml).not.toContain('<b>12</b>');
+    expect(xml).toContain('1.500.000');
+  });
+});
+
+describe('createQuoteDocument: điều khoản rỗng và cột chuẩn tắt', () => {
+  it('mục điều khoản có giá trị rỗng không in nhãn trống, đánh số nối liền; cột chuẩn tắt không có trong bảng', async () => {
+    const layout = {
+      ...defaultQuoteLayout(),
+      blocks: [
+        {
+          id: 'terms',
+          type: 'terms' as const,
+          numbered: true,
+          marginTopMm: 0,
+          items: [
+            { label: 'Ghi chú', value: '{{quote.note}}' },
+            { label: 'Thanh toán', value: 'Chuyển khoản' },
+          ],
+        },
+      ],
+    };
+    const empty = await documentXml(layout, buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: null })), now }));
+    expect(empty.xml).not.toContain('Ghi chú');
+    expect(empty.xml).toContain('1. ');
+    expect(empty.xml).not.toContain('2. ');
+    const filled = await documentXml(layout, buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: 'Giao nhanh' })), now }));
+    expect(filled.xml).toContain('Ghi chú');
+    expect(filled.xml).toContain('2. ');
+
+    const base = fixtureVersion();
+    const hidden = await documentXml(
+      fixtureFullLayout(),
+      buildQuoteLayoutData({ detail: fixtureDetail({ ...base, form: { ...base.form, hiddenLineColumns: ['vat'] } }), now }),
+    );
+    expect(hidden.xml).not.toContain('VAT (%)');
+  });
+});
+
+describe('createQuoteDocument: thứ tự cột của báo giá', () => {
+  it('Word dựng cột theo thứ tự tuỳ chỉnh (cột thêm nhanh đứng sau STT)', async () => {
+    const base = fixtureVersion({ lines: [fixtureLine({ extraValues: { aaaa0001: 'BH-12' } })] });
+    const order = ['std:lineNo', 'aaaa0001', 'std:material', 'std:quantity', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:unitPrice', 'std:lineAmount', 'std:vat', 'std:cost', 'std:margin'];
+    const detail = fixtureDetail({ ...base, form: { ...base.form, lineColumns: [{ id: 'aaaa0001', label: 'Bảo hành', type: 'TEXT', visible: true }], lineColumnOrder: order } });
+    const { xml } = await documentXml(fixtureFullLayout(), buildQuoteLayoutData({ detail, now }));
+    expect(xml.indexOf('>TT<')).toBeLessThan(xml.indexOf('>Bảo hành<'));
+    expect(xml.indexOf('>Bảo hành<')).toBeLessThan(xml.indexOf('Tên hàng hoá, dịch vụ'));
+  });
+});

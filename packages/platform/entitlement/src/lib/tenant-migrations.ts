@@ -174,6 +174,13 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0050-notification-pending-resolutions', path: 'tenant/core/0050-notification-pending-resolutions.sql' },
   { version: '0051-data-scope-grants', path: 'tenant/core/0051-data-scope-grants.sql' },
   { version: '0052-reports', path: 'tenant/core/0052-reports.sql' },
+  { version: '0053-calendar-fleet-requests', path: 'tenant/core/0053-calendar-fleet-requests.sql' },
+  { version: '0054-calendar-fleet-history', path: 'tenant/core/0054-calendar-fleet-history.sql' },
+  { version: '0055-calendar-fleet-adjusters', path: 'tenant/core/0055-calendar-fleet-adjusters.sql' },
+  { version: '0056-chat-group-management', path: 'tenant/core/0056-chat-group-management.sql' },
+  { version: '0057-mail-tich-hop', path: 'tenant/core/0057-mail-tich-hop.sql' },
+  { version: '0058-mail-mo-rong', path: 'tenant/core/0058-mail-mo-rong.sql' },
+  { version: '0059-mail-thong-bao', path: 'tenant/core/0059-mail-thong-bao.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -239,6 +246,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0039-price-list-default-sync', path: 'tenant/crm/0039-price-list-default-sync.sql' },
     { version: '0040-vat-overrides', path: 'tenant/crm/0040-vat-overrides.sql' },
     { version: '0041-delivery-returns', path: 'tenant/crm/0041-delivery-returns.sql' },
+    { version: '0042-object-approvals', path: 'tenant/crm/0042-object-approvals.sql' },
   ],
   finance: [
     { version: '0001-finance', path: 'tenant/finance/0001-finance.sql' },
@@ -735,6 +743,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0111-hrm-decision-reward-discipline-termination',
       path: 'tenant/hrm/0111-hrm-decision-reward-discipline-termination.sql',
+    },
+    {
+      version: '0112-hrm-attendance-adjustments',
+      path: 'tenant/hrm/0112-hrm-attendance-adjustments.sql',
+    },
+    {
+      version: '0113-hrm-contract-amendments',
+      path: 'tenant/hrm/0113-hrm-contract-amendments.sql',
     },
   ],
   inventory: [

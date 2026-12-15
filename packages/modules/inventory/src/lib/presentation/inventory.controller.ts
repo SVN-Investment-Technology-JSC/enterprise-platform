@@ -58,6 +58,7 @@ export class InventoryController {
       canWriteQuality: actor.canWriteQuality ?? actor.canManage,
       canApproveDocuments: actor.canApproveDocuments ?? actor.canManage,
       canReadCost: canSeeCost(actor),
+      canWriteCost: actor.canWriteCost ?? actor.canManage,
       canReverseDocuments: (actor.canApproveDocuments ?? actor.canManage) && actor.canReverseDocuments === true,
       canCreateStocktake: actor.canCreateStocktake ?? actor.canManage,
       canApproveStocktake: actor.canApproveStocktake ?? actor.canManage,

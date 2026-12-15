@@ -897,7 +897,10 @@ export async function loadBoard(
              UNION
              SELECT e.employee_id, e.work_date, to_jsonb(e)->'evidence'->>'correctionId' FROM hrm_schema.attendance_events e
               WHERE e.tenant_id=$1 AND e.employee_id = ANY($2::uuid[]) AND e.work_date BETWEEN $3::date AND $4::date AND e.voided_by_correction_id IS NULL
-           ) x WHERE cid IS NOT NULL`,
+           ) x WHERE cid IS NOT NULL
+               -- Chỉ đơn giải trình công thật; điều chỉnh của HR (attendance_adjustments) không phải đơn.
+               AND EXISTS (SELECT 1 FROM hrm_schema.attendance_corrections c
+                            WHERE c.tenant_id=$1 AND c.id = CASE WHEN x.cid ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN x.cid::uuid END)`,
           [tenant, ids, from, to],
         )
       : empty(),

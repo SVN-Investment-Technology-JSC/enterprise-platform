@@ -3,6 +3,7 @@ import {
   PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED,
   PROCEDURE_INSTANCE_REOPENED,
   PROCEDURE_INSTANCE_REVERSED,
+  PROCEDURE_LINKED_SOURCE_TYPE,
   PROCEDURE_SYSTEM_ACTOR_ID,
   type ProcedureInstance,
   type ProcedureInstanceReopenedPayload,
@@ -192,7 +193,10 @@ function sharedReason(
   reason: string | undefined,
 ): string | undefined {
   let root: ProcedureInstance | undefined = instance;
-  while (root?.sourceType === 'auto_from_parent') root = previous.get(root.sourceId ?? '');
+  // Lần lên hồ sơ gốc qua cả hồ sơ xin vật tư lẫn hồ sơ nối tiếp: hồ sơ con của đơn nhân sự cũng không in lý do.
+  while (root?.sourceType === 'auto_from_parent' || root?.sourceType === PROCEDURE_LINKED_SOURCE_TYPE) {
+    root = previous.get(root.sourceId ?? '');
+  }
   if (!root || root.sourceType?.startsWith('hrm_')) return undefined;
   return [root.title, instance.title, reason ?? ''].some((text) => SALARY.test(text.normalize('NFC'))) ? undefined : reason;
 }
@@ -513,6 +517,21 @@ function turnChanged(prior: ProcedureInstance | undefined, instance: ProcedureIn
   return prior.currentStepId !== instance.currentStepId || currentStage(prior) !== currentStage(instance);
 }
 
+/**
+ * Hồ sơ nối tiếp vừa được hệ thống mở với người khởi tạo là người khởi tạo hồ sơ cha: bước đầu là vai S của chính người
+ * đó, nhưng vai S không nằm trong người nhận thông thường (gán "Toàn bộ nhân viên" hay chức danh thì bị bỏ để không báo
+ * cả công ty). Người đó không tự bấm mở hồ sơ nên phải được báo "Đến lượt bạn xử lý".
+ */
+function linkedInitiatorRecipient(
+  prior: ProcedureInstance | undefined,
+  instance: ProcedureInstance,
+  step: ProcedureInstance['steps'][number] | undefined,
+): string[] {
+  if (prior || instance.sourceType !== PROCEDURE_LINKED_SOURCE_TYPE || step?.currentRoleStage !== 'S') return [];
+  if (!instance.initiatedBy || instance.initiatedBy === PROCEDURE_SYSTEM_ACTOR_ID) return [];
+  return [instance.initiatedBy];
+}
+
 export function procedureNotificationEvents(
   before: readonly ProcedureInstance[],
   after: readonly ProcedureInstance[],
@@ -533,7 +552,9 @@ export function procedureNotificationEvents(
       const step = instance.steps.find(
         (candidate) => candidate.id === instance.currentStepId,
       );
-      const assigneeUserIds = procedureStepRecipientUserIds(instance);
+      const assigneeUserIds = [
+        ...new Set([...procedureStepRecipientUserIds(instance), ...linkedInitiatorRecipient(prior, instance, step)]),
+      ];
       const assignments = procedureStepOrganizationAssignments(instance);
       const returned =
         prior && instance.activity.find((entry) => entry.action === 'return' && !prior.activity.some((known) => known.id === entry.id));

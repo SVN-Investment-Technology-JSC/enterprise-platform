@@ -598,7 +598,7 @@ function DocumentDetailDrawer({
               <Field label="Loại tài liệu">
                 <SearchableSelect options={typeOptions} value={typeId} placeholder="Chọn loại tài liệu" clearable disabled={!editable} onChange={setTypeId} />
               </Field>
-              <Field label="Đối tượng xem" hint="Đổi là lưu ngay.">
+              <Field label="Đối tượng xem" help="Đổi là lưu ngay.">
                 <SearchableSelect
                   options={audienceOptions}
                   value={detail.audience}
@@ -616,7 +616,7 @@ function DocumentDetailDrawer({
               </InfoItem>
               <InfoItem label="Ngày tạo">{formatDateTime(detail.createdAt)}</InfoItem>
             </InfoList>
-            <FormSection title="Phiên bản" hint="Mới nhất trước. Mỗi lần tải bản mới phải ghi lý do thay đổi." columns={1}>
+            <FormSection title="Phiên bản" columns={1}>
               <VersionList detail={detail} onPreview={(version) => previewVersion(version.versionNo)} />
             </FormSection>
           </>

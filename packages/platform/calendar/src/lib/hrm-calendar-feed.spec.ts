@@ -1,5 +1,5 @@
-import type { CalendarFeedSetting, CalendarFeedSource, HrmCalendarFeed } from '@enterprise-platform/contracts-calendar';
-import { feedToItems, HttpHrmCalendarFeedClient, normalizeFeed, type FeedItemContext } from './hrm-calendar-feed.js';
+import type { CalendarFeedSetting, CalendarFeedSource, HrmCalendarFeed, HrmCalendarPending } from '@enterprise-platform/contracts-calendar';
+import { feedToItems, HttpHrmCalendarFeedClient, normalizeFeed, normalizePending, pendingToItems, type FeedItemContext } from './hrm-calendar-feed.js';
 
 const feed: HrmCalendarFeed = {
   leaves: [
@@ -130,5 +130,58 @@ describe('HttpHrmCalendarFeedClient', () => {
     expect(called).toBe(false);
     expect(warnings).toHaveLength(4);
     expect(warnings.join(' ')).not.toContain('test-token');
+  });
+});
+
+describe('đơn chờ duyệt', () => {
+  const pending: HrmCalendarPending = {
+    leaves: [
+      { requestId: 'l2', userId: 'b', fromDate: '2026-12-12', toDate: '2026-12-12', halfDay: true, leaveTypeName: null, approverNames: [] },
+      { requestId: 'l1', userId: 'a', fromDate: '2026-12-10', toDate: '2026-12-11', halfDay: false, leaveTypeName: 'Phép năm', approverNames: ['Quản Lý'] },
+    ],
+    trips: [{ requestId: 't1', userId: 'a', fromDate: '2026-12-10', toDate: '2026-12-14', halfDay: false, destination: 'Bình Phước', projectName: 'Dự án X', approverNames: [] }],
+  };
+
+  it('xếp theo ngày bắt đầu, đủ người/loại/ngày/người chờ duyệt, nơi đến chỉ của công tác, không có dự án riêng', () => {
+    const items = pendingToItems(pending, context());
+    expect(items.map((i) => i.key)).toEqual(['LEAVE:l1', 'TRIP:t1', 'LEAVE:l2']);
+    expect(items[0]).toMatchObject({ kind: 'LEAVE', title: 'Phép năm', subjectName: 'An', approverNames: ['Quản Lý'], link: '/modules/hrm/requests?request=l1' });
+    expect(items[1]).toMatchObject({ title: 'Công tác', destination: 'Bình Phước', fromDate: '2026-12-10', toDate: '2026-12-14' });
+    expect(JSON.stringify(items)).not.toContain('Dự án X');
+    expect(items[2]).toMatchObject({ title: 'Nghỉ phép', halfDay: true, link: '/modules/hrm/approvals?type=leave&request=l2' });
+  });
+
+  it('chỉ người được xem; nguồn tắt hoặc không chọn thì không có; khoảng ngày sai bị bỏ', () => {
+    expect(pendingToItems(pending, context({ subjectUserIds: new Set(['a']) })).map((i) => i.key)).toEqual(['LEAVE:l1', 'TRIP:t1']);
+    expect(pendingToItems(pending, context({}, ['LEAVE'])).map((i) => i.kind)).toEqual(['TRIP']);
+    expect(pendingToItems(pending, context({ sources: new Set(['TRIP']) })).map((i) => i.kind)).toEqual(['TRIP']);
+    expect(pendingToItems(pending, context({ settings: new Map() }))).toEqual([]);
+    const bad: HrmCalendarPending = { leaves: [{ ...(pending.leaves[1] as HrmCalendarPending['leaves'][number]), fromDate: '2026-12-11', toDate: '2026-12-10' }], trips: [] };
+    expect(pendingToItems(bad, context())).toEqual([]);
+  });
+
+  it('normalizePending chấp nhận phản hồi thiếu trường và lọc tên người duyệt', () => {
+    expect(normalizePending(undefined)).toEqual({ leaves: [], trips: [] });
+    const out = normalizePending({ leaves: [{ ...(pending.leaves[1] as object), approverNames: ['A', 5, ''] } as never, { nope: 1 } as never], trips: 'x' as never });
+    expect(out.leaves).toHaveLength(1);
+    expect(out.leaves[0]?.approverNames).toEqual(['A']);
+    expect(out.trips).toEqual([]);
+  });
+
+  it('client gọi route calendar/pending, chia lô và gộp, lỗi thì null', async () => {
+    process.env['INTERNAL_SERVICE_TOKEN'] = 'test-token';
+    const urls: string[] = [];
+    const ok = (async (url: string) => {
+      urls.push(url);
+      return { ok: true, status: 200, json: async () => ({ data: pending }) } as Response;
+    }) as unknown as typeof fetch;
+    const client = new HttpHrmCalendarFeedClient('http://hrm.test/api/hrm', 1000, ok, () => undefined);
+    const result = await client.readPending('t', { from: '2026-12-01', to: '2026-12-31', userIds: Array.from({ length: 300 }, (_, i) => `u${i}`) });
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain('/v1/internal/calendar/pending?from=2026-12-01');
+    expect(result?.leaves).toHaveLength(4);
+    const bad = new HttpHrmCalendarFeedClient('http://hrm.test', 1000, (async () => ({ ok: false, status: 503, json: async () => ({}) })) as unknown as typeof fetch, () => undefined);
+    expect(await bad.readPending('t', { from: 'a', to: 'b', userIds: ['u'] })).toBeNull();
+    delete process.env['INTERNAL_SERVICE_TOKEN'];
   });
 });

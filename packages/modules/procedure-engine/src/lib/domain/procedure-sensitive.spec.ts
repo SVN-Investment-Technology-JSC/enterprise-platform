@@ -108,3 +108,88 @@ describe('redactSensitiveForActor', () => {
     expect(original.steps[0]?.financeVoucher?.amount).toBe(5_000_000);
   });
 });
+
+describe('redactSensitiveForActor: giá vốn, lợi nhuận, biên của hồ sơ do Bán hàng mở (crm.quote.cost.read)', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const quoteInstance = (overrides: Partial<ProcedureInstance> = {}): ProcedureInstance =>
+    instance({
+      sourceType: 'crm_quote',
+      attributeValues: {
+        'process:tong_gia_tri': { value: { type: 'money', value: 11_000_000 }, enteredBy: 'he-thong', enteredAt: at },
+        'process:bien_loi_nhuan': { value: { type: 'number', value: 8.25 }, enteredBy: 'he-thong', enteredAt: at },
+        'process:thieu_gia_von': { value: { type: 'boolean', value: true }, enteredBy: 'he-thong', enteredAt: at },
+        'process:chiet_khau_binh_quan': { value: { type: 'number', value: 12.5 }, enteredBy: 'he-thong', enteredAt: at },
+      },
+      sourceSummary: {
+        title: 'Báo giá BG1 v1',
+        items: [
+          { label: 'Khách hàng', value: 'Công ty ABC' },
+          { label: 'Tổng tiền', value: '11.000.000 đ' },
+          { label: 'Giá vốn ước tính', value: '9.500.000 đ', restricted: 'cost' },
+          { label: 'Biên lợi nhuận ước tính', value: '5%', restricted: 'cost' },
+          { label: 'Lý do cần duyệt', value: 'Chiết khấu vượt hạn mức.' },
+          { label: 'Lý do cần duyệt', value: 'Biên lợi nhuận dưới mức tối thiểu (5% < 10%).', restricted: 'cost' },
+          { label: 'PAKD - Doanh thu', value: '10.000.000 đ' },
+          { label: 'PAKD - Lợi nhuận', value: '500.000 đ', restricted: 'cost' },
+        ],
+        url: '/modules/crm#quotes/q1',
+      },
+      ...overrides,
+    });
+  const labels = (result: ProcedureInstance) => result.sourceSummary?.items.map((item) => item.label);
+
+  it('thiếu quyền xem giá vốn: bỏ thuộc tính biên, thiếu giá vốn và các dòng giá vốn, lợi nhuận, lý do về biên; giữ phần còn lại', () => {
+    const result = redactSensitiveForActor(quoteInstance(), { ...base, canReadCost: false });
+    expect(Object.keys(result.attributeValues ?? {}).sort()).toEqual(['process:chiet_khau_binh_quan', 'process:tong_gia_tri']);
+    expect(labels(result)).toEqual(['Khách hàng', 'Tổng tiền', 'Lý do cần duyệt', 'PAKD - Doanh thu']);
+    expect(result.sourceSummary?.url).toBe('/modules/crm#quotes/q1');
+    expect(JSON.stringify(result)).not.toMatch(/9\.500\.000|8\.25|dưới mức tối thiểu/);
+  });
+
+  it('che cả người khởi tạo, người đang giữ bước duyệt (khác số tiền chung: giá vốn là quyền riêng)', () => {
+    const original = quoteInstance();
+    for (const userId of ['nguoi-tao', 'ke-toan']) {
+      const result = redactSensitiveForActor(original, { ...base, userId, canReadCost: false, canReadSensitive: true });
+      expect(result.attributeValues).not.toHaveProperty(['process:bien_loi_nhuan']);
+      expect(labels(result)).not.toContain('Giá vốn ước tính');
+    }
+  });
+
+  it('có quyền hoặc cờ vắng (lời gọi nội bộ, test cũ): trả lại chính hồ sơ', () => {
+    const original = quoteInstance();
+    expect(redactSensitiveForActor(original, { ...base, canReadCost: true })).toBe(original);
+    expect(redactSensitiveForActor(original, base)).toBe(original);
+  });
+
+  it('hồ sơ cũ (chưa có dấu restricted): nhận biết dòng giá vốn theo nhãn, lý do theo nội dung', () => {
+    const legacy = quoteInstance({
+      sourceSummary: {
+        items: [
+          { label: 'Tổng tiền', value: '11.000.000 đ' },
+          { label: 'Giá vốn ước tính', value: '9.500.000 đ' },
+          { label: 'Biên lợi nhuận ước tính', value: '5%' },
+          { label: 'Lý do cần duyệt', value: 'Biên lợi nhuận dưới mức tối thiểu (5% < 10%).' },
+          { label: 'Lý do cần duyệt', value: 'Có ghi đè giá hoặc chiết khấu.' },
+          { label: 'PAKD - Tổng chi phí', value: '9.800.000 đ' },
+        ],
+      },
+    });
+    expect(labels(redactSensitiveForActor(legacy, { ...base, canReadCost: false }))).toEqual(['Tổng tiền', 'Lý do cần duyệt']);
+  });
+
+  it('hồ sơ không do Bán hàng mở: không đụng (thuộc tính cùng mã do người dùng tự đặt vẫn giữ)', () => {
+    const manual = instance({
+      sourceType: 'manual',
+      attributeValues: { 'process:bien_loi_nhuan': { value: { type: 'number', value: 3 }, enteredBy: 'a', enteredAt: at } },
+    });
+    expect(redactSensitiveForActor(manual, { ...base, canReadCost: false })).toBe(manual);
+  });
+
+  it('hai lớp che cộng dồn: thiếu cả quyền xem số tiền lẫn giá vốn; không sửa bản gốc', () => {
+    const original = quoteInstance();
+    const result = redactSensitiveForActor(original, { ...base, userId: 'theo-doi', canReadCost: false, canReadSensitive: false });
+    expect(Object.keys(result.attributeValues ?? {})).toEqual(['process:chiet_khau_binh_quan']);
+    expect(original.attributeValues).toHaveProperty(['process:bien_loi_nhuan']);
+    expect(original.sourceSummary?.items).toHaveLength(8);
+  });
+});

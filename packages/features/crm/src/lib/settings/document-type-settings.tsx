@@ -140,8 +140,8 @@ export function DocumentTypeSettings() {
           onRowClick={(row) => setEditing(row)}
           empty={
             filtered
-              ? { title: 'Không có loại tài liệu phù hợp bộ lọc', description: 'Thử bỏ bớt điều kiện lọc.' }
-              : { title: 'Chưa có loại tài liệu nào', description: 'Thêm loại để phân loại tài liệu khi tải lên.', icon: <FolderCog size={22} />, action: add }
+              ? { title: 'Không có loại tài liệu phù hợp bộ lọc' }
+              : { title: 'Chưa có loại tài liệu nào', icon: <FolderCog size={22} />, action: add }
           }
         />
       </Card>
@@ -205,7 +205,7 @@ function DocumentTypeDialog({ row, onClose, onSaved }: { row?: CrmDocumentType; 
       onSubmit={() => void submit()}
     >
       <FormSection>
-        <Field label="Mã loại" required hint={row ? 'Không đổi sau khi tạo' : 'Chữ hoa, số, gạch dưới, 2 đến 32 ký tự'}>
+        <Field label="Mã loại" required help={row ? 'Không đổi sau khi tạo' : 'Chữ hoa, số, gạch dưới, 2 đến 32 ký tự'}>
           <input
             className={styles.input}
             value={values.code}
@@ -217,7 +217,7 @@ function DocumentTypeDialog({ row, onClose, onSaved }: { row?: CrmDocumentType; 
         <Field label="Tên loại" required>
           <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
-        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
+        <Field label="Thứ tự hiển thị" help="Số nhỏ đứng trước">
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={7} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
         </Field>
         <Field label="Mô tả" wide>

@@ -34,8 +34,11 @@ Chỉ vài loại thật sự không nhúng được mới mở trình duyệt (
 
 - `link` luôn là **đường dẫn tương đối** của ERP, bắt đầu bằng `/`. App chỉ ghép với địa chỉ ERP rồi mở; từ chối mọi giá trị khác
   (`//`, `\`, `file:`, `javascript:`...). Đã có `model::link_url` kiểm.
-- `alert`: server tính. `true` = người dùng **không mở web** lúc thông báo phát sinh, app nên hiện thông báo Windows. `false` =
-  người dùng đang mở web, app **chỉ ghi vào danh sách**, không báo.
+- `alert`: server tính. `true` = người dùng **không đang NHÌN trang ERP** lúc thông báo phát sinh (không có tab web nào vừa hiện vừa được chọn;
+  có tab mở ở nền vẫn là `true`), app nên hiện thông báo Windows. `false` = người dùng đang nhìn web (trang tự báo bằng toast trong trang), app
+  **chỉ ghi vào danh sách**, không báo. Trang web báo trạng thái qua socket (`presence.looking {looking}`: khi đổi, nhắc lại mỗi 30 giây khi còn nhìn;
+  hạn 75 giây); socket cũ không biết báo thì coi là không nhìn. Trên máy đã có trợ lý của chính người dùng, trang web KHÔNG tự tạo thông báo Windows
+  (`isWebPushHandledByAssistant`): trợ lý là nơi duy nhất.
 - `id` duy nhất; app khử trùng theo `id` (server có thể gửi lại sau khi nối lại).
 
 ## 1. Liên kết máy với tài khoản (device authorization grant)
@@ -316,6 +319,7 @@ trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuôn
   nội dung do `chat::capabilities_script`, có test) đặt `window.__ASSISTANT_CAPS` là MẢNG CHUỖI các tin mới app hiểu; chỉ THÊM vào mảng đã có (không ghi đè), mở rộng
   được về sau (`chat::CAPABILITIES`), hiện có `['open-in-window']`. Trang web mới đọc cờ này: có `open-in-window` thì gửi tin mới; không có (app cũ) thì dự phòng
   `open-external` (mở cửa sổ riêng như bản cũ). Ngoài trợ lý (trình duyệt thường) biến này không tồn tại.
+- **Thông tin hội thoại** (bấm tên hội thoại ở tiêu đề): là component của chat web nên tự có trong trang nhúng, không đổi hợp đồng app ↔ trang. Cửa sổ ≤ 900 px hiện bảng dạng ngăn kéo. Tắt thông báo có hạn / ghim / ẩn hội thoại là tuỳ chọn lưu ở máy chủ: thông báo của trợ lý lấy từ cùng danh sách người nhận (`core.chat.message`) nên đã tôn trọng việc tắt thông báo, app không cần xử lý riêng. Chi tiết: `docs/chat-thong-tin-hoi-thoai.md`.
 - Cầu nối app → trang: `window.chrome.webview.addEventListener('message', e => e.data)` với `{type:'open', tab, conversation?, work?}`
   và `{type:'visibility', visible:boolean}`.
 
@@ -755,6 +759,7 @@ Thứ tự mặc định của thanh điều hướng trái (Alt+1…8 theo th�
 - **Cỡ biểu tượng và cỡ chữ của thanh trái (2026-12-10):** Cài đặt → "Menu bên trái" có hai nhóm nút 4 mức (Nhỏ · Vừa · Lớn · Rất lớn, mặc định Vừa): `Settings.rail_icon_level` / `rail_font_level` (0–3, `panel::clamp_rail_level`), lệnh giao diện `{cmd:'railLook', icon, font}` → `Command::SetRailLook`, ảnh chụp trạng thái có `railIconLevel` / `railFontLevel`. Trang thanh trái đổi mức ra điểm ảnh bằng biến CSS `--ri` (biểu tượng 18/22/26/30) và `--rf` (chữ 9.5/10.5/12/13.5) và áp dụng ngay. Chọn mức lớn thì thanh KHÔNG tự thu nhỏ khi thiếu chỗ (chỉ cuộn, mờ mép) để lựa chọn không bị hoàn lại; nhãn bị cắt thì thanh tự nới vừa đủ (`widenForLabels`, không bao giờ tự thu hẹp, tối đa 120px; người dùng vẫn kéo hẹp lại được). Mặc định không đổi so với trước. Đo 48 tổ hợp cỡ × chiều cao 480/640/800: không cắt nhãn, không tràn ngang, Cài đặt luôn thấy.
 - **Icon phân hệ đồng bộ với web (2026-12-10):** `chat-inject.js` tải `/api/platform/v1/brand/slots/manifest` (Brand Studio, cùng bộ icon thanh bên của web) và gửi app tin `{type:'brand-icons', icons}` cho 13 vị trí (`brand_icons::SLOTS`: `header.notifications`, `module.chat|workspace|procedure|calendar|hrm|shared|correspondence|crm|finance|social|assistant`, `nav.settings`); chỉ gửi khi `hash` đổi. App LỌC SẠCH ở `src/brand_icons.rs` (chỉ thẻ hình SVG, không `on*`/`style`, `href` chỉ `#…`, `url()` chỉ `url(#…)`, giới hạn độ sâu/số nút; tin này tối đa 256 KB, tin khác vẫn 8 KB) rồi gửi kèm ảnh chụp trạng thái (`brandIcons`). Giao diện dựng lại bằng `createElementNS` (không chèn HTML), đặt tiền tố mã định nghĩa theo icon, chỉ vẽ lại khi `key` (icon:phiên bản) đổi; dùng cho thanh trái, nút Cài đặt và danh sách "Menu bên trái". Khu không có vị trí tương ứng (Trao đổi công việc, Họp) hoặc chưa tải được thì giữ icon nét mảnh sẵn có.
 - **Kho & Tài sản, Bảo trì; icon riêng cho Trao đổi công việc và Họp (2026-12-10):** thêm `Tab::Inventory|Maintenance` (`chat::INVENTORY_PAGE` = `/modules/inventory?desktop=1&tabs=1`, `MAINTENANCE_PAGE` = `/modules/maintenance?desktop=1&tabs=1`, khoá danh mục `inventory`/`maintenance`, icon web `module.inventory`/`module.maintenance`): trợ lý có đủ 10 phân hệ của web (16 khu). Web chưa có vị trí icon cho "Trao đổi công việc" và "Họp", nên giao diện có sẵn hai icon cùng khuôn Brand Studio (`BUILTIN_BRAND`: `assistant.work-chat`, `assistant.meetings`), chỉ dùng khi đã có bộ icon web để cả thanh cùng một kiểu. Thêm mức gọn `tighter` (icon 17px, nhãn 9.5px) giữa `tight` và `icons` để cỡ mặc định 420×640 vẫn đủ 16 khu có nhãn; thanh hẹp (< 70px) bỏ qua mức này.
+- **Khu Báo cáo (2026-12-15, 17 khu):** ứng dụng lõi `/reports` của web (báo cáo tuỳ biến) thành khu thật của khung: `Tab::Reports` (`chat::REPORTS_PAGE` = `/reports?desktop=1&tabs=1`, khoá `reports`, `Remote::Reports`, WebView `rep`), icon web `module.report` (thêm vào `brand_icons::SLOTS` và `BRAND_SLOTS` của `chat-inject.js`), nằm sau Bảo trì và trước Mạng nội bộ ở thứ tự mặc định, kéo icon ra được cửa sổ riêng ("Báo cáo / Báo cáo tuỳ biến"). Hiện theo quyền: `chat-inject.js` báo `{type:'reports', available}` khi người này là quản trị tenant hoặc có một quyền `report.*` (mọi quyền báo cáo kéo theo `report.access`, cùng luật `ModuleSwitcher` của web); trang `/reports` vẫn tự chặn ở máy chủ. `tabs=1` chỉ để tên cửa sổ riêng nhận ra khu (trang Báo cáo không có dải tab). **`nav::MAX_KEYS` nâng 16 → 24**: số khu đã vượt 16 nên giữ 16 thì lệnh lưu "Menu bên trái" bị từ chối cả cụm. Thông báo/liên kết `/reports?r=<id>` vẫn mở ở cửa sổ trang xử lý như trước (6a).
   Hiện theo quyền: `ui/chat-inject.js` báo `{type:'projects'|'procedures'|'social', available}` (`BridgeMessage::Module` → `panel.projects` / `procedures` / `social`) khi catalog có phân hệ `workspace` / `procedure-engine` / `social` đang `active`.
   **Trợ lý AI luôn nằm DƯỚI CÙNG thanh điều hướng:** `nav::resolve` ép nó xuống cuối dù cài đặt cũ đặt ở đâu; giao diện cho nó một chỗ riêng ở đáy (`rail-dock`, không bị cuộn mất khi khung thấp) và không cho ↑/↓ đưa nó lên hay đi qua nó. Danh sách khu cuộn được (thanh cuộn ẩn) khi khung thấp; ≤720 px cao thì thu khoảng cách để đủ 12 khu ở cỡ mặc định 640.
 - **Hiệu năng (khu mở nhanh, nhẹ khi ẩn):** (1) *Tạo sẵn ở nền*: khung đăng nhập xong (trang chat báo `ready`) thì sau 3 giây app tạo sẵn WebView + nạp trang của các khu người dùng CÓ, mỗi lần MỘT khu (cách 2 giây khi khung ẩn vào khay, 8 giây khi đang hiện để không giật), theo thứ tự thanh điều hướng của người dùng, tối đa **4** khu (`PREWARM_MAX`, mỗi khu thêm một tiến trình vẽ ~60–120 MB; khu còn lại tạo khi bấm lần đầu như cũ). Logic chọn khu là hàm thuần `panel::next_prewarm` (có test). (2) *Khu đang ẩn dùng ít bộ nhớ*: khu đã tạo nhưng không được chọn bị hạ mức bộ nhớ WebView2 (`set_memory_usage_level` Low) và ẩn; chọn lại thì về bình thường (`low_mask`, chỉ đổi khi trạng thái đổi); khung ẩn vào khay hạ cả bộ. (3) Hồ sơ WebView giữ trong `%LOCALAPPDATA%\SVN ERP Assistant\webview` nên lần mở sau dùng lại bộ nhớ đệm (JS/CSS của web). Chưa thử đo trên Windows thật: nếu máy yếu thấy giật thì giảm `PREWARM_MAX` hoặc tăng khoảng cách.
@@ -869,7 +874,8 @@ Mục tiêu: trợ lý là một ERP desktop; bấm thông báo nào cũng xử 
 | `/dashboard#chat/<id>`, `/dashboard#chat/work/<id>` (cả chuông nhắc việc chat) | tab Chat nội bộ / Chat công việc, đúng đoạn |
 | `/modules/procedure#workspace/<id>` (`/procedures/instances/<id>`) | trang riêng `/modules/procedure/desktop/xu-ly/<id>?embed=1` (5f) |
 | `/modules/workspace…#projects/work-item/<id>`, `#my-work/work-item/<id>` | trang riêng `/modules/workspace/desktop/cong-viec/<id>?embed=1` (5k), mở được cả khi thông báo không mang dự án |
-| mọi trang khác của phân hệ `/modules/<m>…`, lịch `/calendar…`, `/applications` | ĐÚNG trang đó + `desktop=1` trong truy vấn (trước `#`), ví dụ `/modules/hrm/approvals?request=<id>&desktop=1`, `/modules/correspondence?desktop=1#letters/<id>` |
+| mọi trang khác của phân hệ `/modules/<m>…`, lịch `/calendar…`, báo cáo `/reports…`, `/applications` | ĐÚNG trang đó + `desktop=1` trong truy vấn (trước `#`), ví dụ `/modules/hrm/approvals?request=<id>&desktop=1`, `/modules/correspondence?desktop=1#letters/<id>`, `/calendar?dispatch=<id>&at=<giờ>&desktop=1` (lịch điều xe), `/calendar?fleetRequest=<id>&desktop=1` (đăng ký xe), `/reports?r=<id>&desktop=1` (báo cáo tuỳ biến). Báo giá/hợp đồng/đơn hàng (`/modules/crm#…`), quyết định, phụ lục, biệt phái (`/modules/hrm/…`), hồ sơ quy trình nối tiếp (`/modules/procedure…`) cùng đường này |
+| `/modules/shared/nas?share=<thư mục chia sẻ>&path=<đường dẫn>` (liên kết Kho NAS dán trong chat, công việc, thông báo) | **Explorer của cửa sổ "Tài liệu"** (6e): vào đúng thư mục chia sẻ + thư mục, bôi sáng tệp; máy chủ kiểm quyền. Dự phòng: trang web Kho NAS (`…&desktop=1`) trong cửa sổ riêng khi không dùng được Explorer hoặc khi liên kết có `web=1`. Liên kết dài hơn 1200 ký tự (`route::MAX_NAS_PAGE_PATH`; máy chủ `safeDesktopNext` 1500) mở bằng trình duyệt |
 | `/meet/<mã>` (link họp, thông báo mời họp) | cửa sổ họp riêng của trợ lý (mục 5n), không trình duyệt |
 | còn lại (`/login`, trang lạ, đường dẫn > 300 ký tự, có `//`, `\`, `..`) | trình duyệt như cũ |
 
@@ -929,16 +935,50 @@ bản ghi theo `?`/`#` như khi bấm chuông trên web.
 | `crm.activity.due-soon/.overdue` | `/modules/crm#activities/<id>` | Trang CRM nhúng | `ActivityPanel` |
 | `social.mention/.reaction/.comment.created`, `social.post.published`, `social.wall.post.published`, `social.post.moderated` | `/modules/social/posts/<id>[/comments/<id>]` | Trang Mạng nội bộ nhúng, tự mở bài | `PostCard` |
 | `social.group.*`, `social.report.created`, `social.post.pending` | `/modules/social/groups/<id>…`, `/modules/social/pending[?tab=reports&report=<id>]` | Trang Mạng nội bộ nhúng, tự mở đúng thẻ và báo cáo | `GroupDetailView`, `PendingView` |
-| `core.calendar-event.*`, `core.calendar-fleet.dispatched` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
+| `core.calendar-event.*` | `/calendar?event=<id>[&at=…]` | Trang Lịch nhúng, tự mở lịch | `CalendarScreen` → `EventDetailPanel` |
+| `core.calendar-fleet.dispatched`, `core.calendar-fleet.trip-notified` (được điều, đổi, thôi phụ trách, huỷ chuyến) | `/calendar?dispatch=<id>&at=<giờ bắt đầu>` | Trang Lịch nhúng, tab Điều xe tới tuần/tháng đó, mở hộp thoại của chuyến | `CalendarScreen` (điều xe) |
+| `core.calendar-fleet.request-notified` (đăng ký xe mới → người duyệt; duyệt, từ chối, trả lại → người đăng ký) | `/calendar?fleetRequest=<id>` | Trang Lịch nhúng, mở đăng ký xe (người duyệt vào hộp duyệt) | `CalendarScreen` (đăng ký xe) |
+| `core.mail.received` (thư mới trong hộp thư của người dùng; worker quét hộp thư người dùng Mail gần đây mà không đang mở Mail) | `/mail?account=<hộp thư>&uid=<thư>` | Trang Mail nhúng (`/mail` là ứng dụng lõi như Lịch, thêm vào `is_embeddable_path`, loại `mail` "Thư"), mở đúng hộp thư | `MailScreen` |
+| (liên kết tới Báo cáo tuỳ biến) | `/reports?r=<id>` | Trang Báo cáo nhúng, tự mở báo cáo | `ReportScreen` |
+| `hrm.payslip.feedback.sent` (nhân viên trao đổi về phiếu lương → người giữ quyền trả lời, người phát hành phiếu) | `/modules/hrm/payroll?view=payslip-feedback&selected=<id>` | Trang Nhân sự nhúng, tự mở phiếu và phần trao đổi | `PayrollScreen` |
+| `hrm.payslip.feedback.replied` (HR trả lời → nhân viên chủ phiếu) | `/modules/hrm/profile?view=payslips&selected=<id>` (từ `/hrm/payslips/<id>`) | Trang Phiếu lương nhúng, tự mở phiếu | `PayslipsScreen` |
+| Duyệt hợp đồng bán, đơn bán theo Quy trình duyệt của Kinh doanh (nguồn `crm_contract_approval`, `crm_order_approval`; thông báo là loại `procedure.*` như mọi hồ sơ quy trình) | `/modules/procedure#workspace/<id>` | Trang riêng hồ sơ quy trình (duyệt/từ chối/trả về); thẻ nguồn của hồ sơ (`instance-source.tsx`) mô tả hợp đồng/đơn | `ProcedureInstanceDrawer` |
+| `hrm.approval.part-done`, `finance.voucher.status-changed`, `procedure.step.acted` (KHÔNG tạo thông báo: chỉ gỡ thông báo "cần xử lý" của người đã làm xong phần mình/phiếu đã xử lý) | (không có) | Chuông gỡ mục thì máy chủ gửi `assistant.notice.removed`, trợ lý gỡ khỏi danh sách và kho cục bộ như 3b | (không có) |
 | `platform.entitlement.changed` | `/applications` | Trang Ứng dụng nhúng | trang `/applications` |
 | (đường dẫn `/account/security`, hiện không loại nào phát) | `/login` | **Trình duyệt** | đăng nhập không làm trong khung (phiên của trợ lý do app tự xin, mục 5b) |
 
-Bài bị từ chối (`social.post.moderated`, từ chối) dẫn tới `/modules/social/pending?tab=rejected`; điều xe (`core.calendar-fleet.dispatched`) dẫn tới
-`/calendar?dispatch=<id>&at=…` và trang Lịch tự mở lịch điều xe đó. Năm loại trước đây chỉ mở đúng trang (phiếu lương, tồn kho thấp, duyệt điều
+Bài bị từ chối (`social.post.moderated`, từ chối) dẫn tới `/modules/social/pending?tab=rejected`; điều xe dẫn tới
+`/calendar?dispatch=<id>&at=…` và đăng ký xe tới `/calendar?fleetRequest=<id>`, trang Lịch tự mở đúng lịch/đăng ký. Năm loại trước đây chỉ mở đúng trang (phiếu lương, tồn kho thấp, duyệt điều
 chỉnh công nợ, báo cáo vi phạm, điều xe) đã được sửa phía web (nhánh `fix/thong-bao-mo-dung-ban-ghi`); app không phải đổi.
 
 **Không loại nào phải mở web vì không nhúng được**, trừ đăng nhập. Lý do giữ `/login` ở trình duyệt: phiên web của khung do app tự xin bằng
 khoá thiết bị (5b); trang đăng nhập trong khung bị luật điều hướng coi là "phiên hết" và app xin phiên mới.
+
+### 6e. Liên kết Kho NAS mở VÀO Explorer của cửa sổ "Tài liệu" (app + web)
+
+Kho NAS dán trong chat (thẻ liên kết do `features/chat` vẽ), thông báo, toast, trang công việc: bấm là vào đúng chỗ trong Explorer của app, không mở trang web.
+
+1. Bấm liên kết (thẻ liên kết là `<a target=_blank>` trong trang chat nhúng) → `useDesktopLinkGuard` gửi `open-external` (đường dẫn tương đối) → `route::route_link` → `NoticeRoute::Page` → `open_page_window`.
+2. `route::nas_target` giải mã: `share`, `path` (UTF-8, `+` là dấu cách như `URLSearchParams`), kiểm như web (`normalizeNasLinkPath`): không `..`/`.`, không `\`, ký tự điều khiển, U+FFFD; đoạn ≤ 255, đường dẫn ≤ 4000; sai thì không vào Explorer (rơi về trang web/trình duyệt như 6a).
+3. App mở (hoặc đưa lên) cửa sổ Tài liệu (khoá `DOCUMENTS_PAGE`, nạp `ui/explorer.js`) rồi gửi `{type:'nas-open', share, path}` bằng `PostWebMessageAsJson` (`workwin::nas_open_message`). Cửa sổ vừa mở/đang nạp lại thì tin được giữ (`nas_pending`) đến khi Explorer báo `ready`.
+4. Explorer (`explorer.js`, `onNasOpen`) gọi `GET /api/shared/v1/nas/link-preview?share&path` (máy chủ kiểm quyền): `ok` → vào `folderPath`, bôi sáng và cuộn tới tệp (thư mục lớn thì tải thêm tối đa 30 trang để tìm); `missing` → vào thư mục cha gần nhất còn tồn tại + báo "không còn ở vị trí cũ"; `no_access`/`disabled`/`unavailable` hoặc không có thư mục chia sẻ trong danh sách của người dùng → hộp "Không mở được liên kết Kho NAS" kèm câu của máy chủ và nút **Mở trang web Kho NAS** (liên kết gốc + `web=1`: app mở trang web nhúng thay vì quay lại Explorer). Máy chủ cũ chưa có `link-preview`: đoán theo đường dẫn (thư mục cha, bôi sáng mục cuối).
+5. Xem trước/tải về dùng cơ chế tải của app (hộp "Lưu thành" của Windows); "Sao chép liên kết" ở thanh lệnh và menu chuột phải tạo lại đúng dạng liên kết (khớp `buildNasLink`).
+6. Thẻ liên kết NAS trong chat của trợ lý là chính thành phần web `NasLinkCard` (cùng trang chat nhúng, gọi `link-preview` bằng phiên của người dùng) nên tự cập nhật theo web; chỉ việc bấm mở Explorer là phần app.
+
+### 6f. Cái gì tự cập nhật theo web, cái gì cần bản trợ lý mới
+
+Trợ lý nạp trang web nhúng từ chính ERP, nên phần web đổi khi deploy web; phần Rust và `desktop/assistant/ui/*` nằm trong bộ cài nên chỉ có sau khi cài bản trợ lý mới (CI dựng bản Windows khi đổi `desktop/assistant/**` trên nhánh dev/release; tự cập nhật 5e).
+
+| Tự cập nhật khi deploy web (không cần cài lại trợ lý) | Chỉ có sau khi cài bản trợ lý mới (Rust / `ui` đóng gói) |
+|---|---|
+| Trang chat nhúng: thẻ liên kết NAS (`NasLinkCard`), menu chuột phải "Tải xuống" (cùng đường tải của nút "Tải về": hộp Lưu của Windows) | Bấm liên kết NAS mở VÀO Explorer (`route::nas_target`, tin `nas-open`, `explorer.js`); trước đó bản cũ chỉ mở trang web hoặc trình duyệt |
+| Trang Lịch nhúng: tự mở `?dispatch=` / `?fleetRequest=`, hộp ngày có đơn chờ duyệt, Lịch mặc định tháng | Nhận `/reports…` là trang nhúng trong cửa sổ riêng (bản cũ mở Báo cáo bằng trình duyệt), loại "Báo cáo", "Tài liệu" ở bộ lọc thông báo |
+| Trang Báo cáo `/reports`, Kho NAS web, mọi trang phân hệ nhúng (báo giá, hợp đồng, quyết định, phụ lục, hồ sơ quy trình nối tiếp) | Nút "Sao chép liên kết" trong Explorer, hộp thông báo lỗi liên kết NAS, nút dự phòng "Mở trang web Kho NAS" |
+| Máy chủ: thông báo điều xe/đăng ký xe qua chuông → trợ lý (loại `notification`, toast khi `alert`), `presence.looking` (chỉ mở tab web nền vẫn báo), quản trị nhận tin mọi dự án, FCM chat công việc; danh sách cho phép đường dẫn thông báo (`notificationDeepLink`: thêm `/reports`, `/modules/shared`); `safeDesktopNext` nhận `/reports` | Trần 1200 ký tự cho liên kết NAS mở trong app (`MAX_NAS_PAGE_PATH`) |
+| Báo cáo tuỳ biến, Báo giá (cột tuỳ biến, thứ tự cột, trường `x:`), Quy trình duyệt gộp của Kinh doanh (Trình duyệt/Thu hồi, tiến trình duyệt), Lịch biểu (Điều xe, đăng ký xe, duyệt, điều chỉnh, lịch sử, giờ mặc định 07:30-17:00), chip tệp đính kèm và hộp công việc thu gọn/mở rộng của chat, thông báo nhóm theo phạm vi, phụ lục hợp đồng, điều chỉnh chấm công, lương/quyết định chuẩn 1Office: là trang/thành phần web dùng chung (khu Lịch `/desktop/lich` dùng đúng `CalendarScreen`, khu Kinh doanh/Nhân sự là cả phân hệ nhúng, trang chat nhúng dùng `features/chat`) | **Khu Báo cáo** (`Tab::Reports`, `REPORTS_PAGE`, quyền `report.*`), icon `module.report`, `nav::MAX_KEYS` = 24 |
+| Nhóm bật/tắt thông báo theo loại (ví dụ "Điều xe") ở trang Tùy chọn nhận thông báo (web, mở từ nút trong trợ lý) | Công tắc bật/tắt toast theo 3 mục Thông báo / Chat nội bộ / Chat công việc (đã có từ trước) |
+
+Ghi chú: thông báo điều xe, đơn chờ duyệt đi qua chuông web nên vào mục **Thông báo** của trợ lý; tắt riêng "Điều xe" ở Tùy chọn nhận thông báo (web) thì chuông không tạo, trợ lý cũng không báo. Máy chủ gửi tin đến trợ lý cũ vẫn mở được (đường dẫn nhúng chung), chỉ khác nơi mở.
 
 ### 6d. Nhật ký chẩn đoán (máy Windows của người dùng)
 
@@ -1039,3 +1079,16 @@ Thanh điều hướng bên trái là menu phân hệ, phần bên phải là v�
 - Tối đa 3 khung. Chat nội bộ / chat công việc / Trợ lý AI dùng
   chung một trang chat nên chỉ một khung chat. Bố cục lưu ở cài đặt (`split: {panes, weights}`), mở lại trợ lý hiện như cũ.
 
+
+
+## Khu Thư (Mail, đợt 2026-12-15)
+
+Khu "Thư" của khung là ứng dụng lõi `/mail` của web (như khu Báo cáo, mẫu commit `95d962a6`): `Tab::Mail`, `chat::MAIL_PAGE` (`/mail?desktop=1&tabs=1`), `Remote::Mail`, WebView riêng, icon `module.mail`, nằm trong thanh trái, kéo ra thành cửa sổ riêng (`detach`).
+- **Quyền hiển thị**: `ui/chat-inject.js` báo `mail` khi quản trị tenant hoặc có một quyền `mail.*` (`mail.settings` đã gồm `mail.use`), như trang web.
+- **Thông báo thư mới** đi theo đường thông báo chung (`core.mail.received`, ghi rõ hộp thư ở nội dung): toast Windows hiện chủ đề và hộp thư; bấm toast mở đúng thư (`/mail?account=<hộp thư>&uid=<thư>&desktop=1` trong cửa sổ riêng; trang Mail tự mở thư và đúng hộp thư).
+- **Huy hiệu**: icon khu Thư ở thanh trái hiện **số thông báo thư mới chưa đọc** (`Snapshot.mail_unread`, đếm `core.mail.received` còn chưa đọc trên máy; đọc trên web/điện thoại thì server báo đã đọc và số giảm theo). Đây KHÔNG phải tổng thư chưa đọc của hộp thư (trợ lý không có quyền gọi API Mail bằng khoá thiết bị). Số vẫn nằm trong bộ lọc loại "Thư" của mục Thông báo và trong huy hiệu biểu tượng nổi.
+- **Toast thư mới**: tiêu đề "Thư mới từ <người gửi>" (hoặc "N thư mới" khi dồn), nội dung "<chủ đề> · <hộp thư>"; nhiều hộp thư thì mỗi hộp một thông báo riêng.
+- **Công tắc "Thư mới (Mail)"** ở Cài đặt -> "Hiện thông báo Windows cho" (`Settings.mail_alerts`, IPC `setMailAlert`, mặc định bật): chỉ bỏ toast của thư MÁY NÀY (cài theo máy, như các công tắc toast khác); thông báo vẫn vào danh sách. Tắt cả mục "Thông báo" cũng tắt toast thư. Tắt thông báo Mail cho mọi nơi (chuông web, điện thoại, trợ lý) làm ở Cài đặt Mail -> Thông báo hoặc Cài đặt thông báo của ERP (nhóm Mail): lưu phía máy chủ theo người dùng, máy chủ không còn phát sự kiện (xem `docs/mail-tich-hop.md`).
+- **Khi không có quyền/chưa cấu hình**: không có `mail.use` thì khu Thư ẩn và mục "Thư mới" ở khay mờ đi; công ty chưa cấu hình máy chủ Mail thì khu vẫn hiện và trang Mail báo ngắn "chưa cấu hình, liên hệ quản trị" (trợ lý không biết trạng thái cấu hình máy chủ để ẩn khu).
+- **Thư mới nhanh**: mục "Thư mới" ở menu khay (bấm được khi đã liên kết và có quyền Mail) và ở menu chuột phải của khu Thư mở cửa sổ riêng `/mail?compose=new` với khung soạn thư sẵn.
+- `nav::MAX_KEYS` 24 vẫn đủ (18 khu). Kiểm: `cargo test` (293 + 61), `cargo check --target x86_64-pc-windows-msvc --tests` sạch.

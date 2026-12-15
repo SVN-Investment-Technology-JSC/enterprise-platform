@@ -118,12 +118,14 @@ describe('SalesReportService', () => {
       expect(report.rows[0]).toMatchObject({ revenue: 2_000_000 });
     });
 
-    it('có quyền xem giá vốn (kể cả qua lập báo giá hoặc quản lý) vẫn thấy đủ', async () => {
+    it('có quyền xem giá vốn (cấp riêng, qua duyệt báo giá hoặc quản lý) vẫn thấy đủ; chỉ lập báo giá thì không', async () => {
       const service = new SalesReportService(fakeStore(), scopes, settings, NOW);
-      for (const extra of [{ canViewQuoteCost: true }, { canViewQuoteCost: false, canWriteQuote: true }, { canViewQuoteCost: false, canManage: true }]) {
+      for (const extra of [{ canViewQuoteCost: true }, { canViewQuoteCost: false, canApproveQuote: true }, { canViewQuoteCost: false, canManage: true }]) {
         const report = await service.sales(actor(extra), { groupBy: 'owner' });
         expect(report.totals.profit).toBe(400_000);
       }
+      const writerOnly = await service.sales(actor({ canViewQuoteCost: false, canWriteQuote: true }), { groupBy: 'owner' });
+      expect(writerOnly.totals).not.toHaveProperty('profit');
     });
 
     it('báo cáo công nợ cần crm.receivable.read; quản trị tenant luôn xem được', async () => {

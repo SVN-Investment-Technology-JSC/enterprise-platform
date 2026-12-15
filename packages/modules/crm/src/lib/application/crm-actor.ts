@@ -39,8 +39,13 @@ export function crmCapabilities(actor: CrmActor): CrmCapabilities {
     canReadInternalDocument: actor.canReadInternalDocument === true,
     canWriteDocument: actor.canWriteDocument,
     canDeleteDocument: actor.canDeleteDocument,
-    canViewQuoteCost: actor.canViewQuoteCost,
+    // Cùng luật với `canViewQuoteCost()` ở crm-access: quản trị bán hàng và người duyệt báo giá có sẵn, người chỉ lập báo giá thì không.
+    canViewQuoteCost: actor.canViewQuoteCost || actor.canApproveQuote || actor.canManage || actor.isTenantAdmin,
     canManage: actor.canManage,
+    canReadApprovalFlow: actor.canReadApprovalFlow === true,
+    canWriteApprovalFlow: actor.canWriteApprovalFlow === true,
+    canActivateApprovalFlow: actor.canActivateApprovalFlow === true,
+    canDeleteApprovalFlow: actor.canDeleteApprovalFlow === true,
   };
 }
 

@@ -15,9 +15,11 @@ import { resolveVapid, type VapidConfig } from './push-config.js';
 import {
   parseWorkspaceDeletedPayload,
   parseWorkspacePushPayload,
+  withProjectAdmins,
   workspaceDeletedPushMessageFor,
   workspacePushMessageFor,
 } from './workspace-push-payload.js';
+import { projectAdminUserIds } from './workspace-admins.js';
 import { markFailed, markSent, hasNewerMessage, messageRecalled, removeSubscriptions, subscriptionsOf, type PushSubscriptionRecord } from './push.store.js';
 
 export { generateVapidKeys, resolveVapid, vapidFromEnv, type VapidConfig } from './push-config.js';
@@ -109,7 +111,7 @@ function pushTopic(conversationId: string): string {
 }
 
 /** Tên hiển thị của người gửi (bảng người dùng của core); không tra được thì "Đồng nghiệp". */
-async function userDisplayName(db: ChatDb, userId: string): Promise<string> {
+export async function userDisplayName(db: ChatDb, userId: string): Promise<string> {
   try {
     const result = await db.query<{ full_name: string | null }>(`SELECT full_name FROM core_schema.users WHERE id = $1::uuid`, [userId]);
     return result.rows[0]?.full_name?.trim() || 'Đồng nghiệp';
@@ -178,9 +180,11 @@ export class ChatPushDispatcher {
    * người được nhắc tên luôn có mặt). Dùng lại đăng ký thuê bao và đường gửi của chat nội bộ. Cố gắng tốt nhất như `handle`.
    */
   async handleWorkspace(db: ChatDb, type: string, raw: unknown): Promise<DispatchOutcome> {
-    const payload = parseWorkspacePushPayload(type, raw);
+    const parsed = parseWorkspacePushPayload(type, raw);
     const none = { sent: 0, removed: 0, failed: 0 };
-    if (!this.sender || !payload) return none;
+    if (!this.sender || !parsed) return none;
+    // Người thấy mọi dự án (quản trị) cũng nhận tin thường của mọi kênh, khớp với số chưa đọc họ thấy; nhắc tên giữ nguyên.
+    const payload = parsed.mention ? parsed : withProjectAdmins(parsed, await projectAdminUserIds(db));
     const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
     if (recipients.length === 0) return none;
     const subscriptions = await subscriptionsOf(db, recipients);
@@ -193,8 +197,11 @@ export class ChatPushDispatcher {
   async handleWorkspaceDeleted(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const payload = parseWorkspaceDeletedPayload(raw);
     const none = { sent: 0, removed: 0, failed: 0 };
-    if (!this.sender || !payload || payload.recipientUserIds.length === 0) return none;
-    const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
+    if (!this.sender || !payload) return none;
+    // Cả người thấy mọi dự án (họ cũng được báo tin gốc, xem `withProjectAdmins`) để thông báo còn trên máy của họ cũng được thay.
+    const audience = [...new Set([...payload.recipientUserIds, ...(await projectAdminUserIds(db))])];
+    const recipients = audience.filter((id) => id !== payload.actorUserId.toLowerCase());
+    if (recipients.length === 0) return none;
     const subscriptions = await subscriptionsOf(db, recipients);
     if (subscriptions.length === 0) return none;
     const message = workspaceDeletedPushMessageFor(payload);

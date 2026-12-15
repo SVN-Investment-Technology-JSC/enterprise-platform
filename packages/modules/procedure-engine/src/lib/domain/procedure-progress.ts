@@ -462,6 +462,8 @@ export function buildInstanceStepOverview(instance: ProcedureInstance): Procedur
   return {
     instanceId: instance.id,
     instanceCode: instance.code,
+    definitionId: instance.definitionId,
+    definitionName: instance.definitionName,
     status: instance.status,
     currentStepId: instance.currentStepId,
     completedAt: instance.completedAt,

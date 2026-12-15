@@ -2061,6 +2061,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
     }
     if (platformImport && !(await this.pool.query("SELECT 1 FROM identity_schema.users WHERE id=$1 AND kind='platform-admin' AND status='active'", [actorId])).rowCount)
       throw new UnauthorizedException('Platform admin không hợp lệ.');
+    await this.assertTenantLoginEmail(tenantId, email);
     // Nhập hàng loạt của super admin đã kiểm một lần theo tổng số người ở `assertCanAddActiveUsers` (đếm có cache 5 giây
     // nên kiểm từng người một sẽ không thấy những người vừa thêm). Tạo lẻ thì kiểm ở đây, trước khi ghi.
     if (!platformImport) await this.assertCanAddActiveUsers(tenantId, 1);
@@ -2090,6 +2091,28 @@ export class PlatformIdentityService implements OnModuleDestroy {
     }
   }
 
+  /** Slug của tenant (kể cả đang khoá); không có thì 404. */
+  private async tenantSlugOf(tenantId: string): Promise<string> {
+    const row = (await this.pool.query<{ slug: string }>('SELECT slug FROM tenancy_schema.tenants WHERE id = $1', [tenantId])).rows[0];
+    if (!row) throw new NotFoundException('Không tìm thấy tenant.');
+    return row.slug;
+  }
+
+  /**
+   * Email đăng nhập phải có nhãn ngay sau `@` đúng slug của tenant (đuôi tuỳ ý: .com, .vn, .com.vn...), vì máy chủ tìm
+   * tenant theo nhãn đó khi đăng nhập. Email khác thì tài khoản tạo ra không bao giờ đăng nhập được.
+   */
+  private requireTenantLoginEmail(tenantSlug: string, email: string): void {
+    if (tenantSlugFromEmail(email) !== tenantSlug)
+      throw new BadRequestException(
+        `Email phải có dạng tên@${tenantSlug}.<đuôi tên miền> (ví dụ ten@${tenantSlug}.com hoặc ten@${tenantSlug}.vn).`,
+      );
+  }
+
+  private async assertTenantLoginEmail(tenantId: string, email: string): Promise<void> {
+    this.requireTenantLoginEmail(await this.tenantSlugOf(tenantId), email);
+  }
+
   async updateCoreUser(
     tenantId: string,
     userId: string,
@@ -2116,6 +2139,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
       throw new BadRequestException('Tên người dùng không hợp lệ.');
     if (email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       throw new BadRequestException('Email người dùng không hợp lệ.');
+    const tenantSlug = email !== undefined ? await this.tenantSlugOf(tenantId) : undefined;
     if (role !== undefined && !['tenant-admin', 'tenant-user'].includes(role))
       throw new BadRequestException('Role người dùng không hợp lệ.');
     if (status !== undefined && !['active', 'disabled'].includes(status))
@@ -2149,6 +2173,9 @@ export class PlatformIdentityService implements OnModuleDestroy {
             [userId],
           )
         ).rows[0];
+        // Chỉ kiểm khi email thật sự đổi: sửa tên của tài khoản cũ có email lạ (vd. đã khoá, `@inactive.invalid`) vẫn được.
+        if (email !== undefined && tenantSlug !== undefined && email !== before?.email?.toLowerCase())
+          this.requireTenantLoginEmail(tenantSlug, email);
         if (status === 'active') {
           // Mở lại tài khoản đang khoá chiếm thêm một suất người dùng; giữ nguyên tài khoản đang hoạt động thì không tính.
           const current = await pool.query<{ status: string; is_active: boolean }>(
@@ -2321,7 +2348,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
     }
     if (tenantSlugFromEmail(adminEmail) !== slug) {
       throw new BadRequestException(
-        'Email tenant admin phải sử dụng tên miền khớp với tenant slug (ví dụ admin@tenant-slug.com).',
+        `Email tenant admin phải có nhãn sau @ trùng tenant slug, đuôi tên miền tuỳ ý (ví dụ admin@${slug}.com hoặc admin@${slug}.vn).`,
       );
     }
     if (!adminDisplayName || adminDisplayName.length > 180) {

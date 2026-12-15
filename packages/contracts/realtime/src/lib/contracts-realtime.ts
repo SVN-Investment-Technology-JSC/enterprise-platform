@@ -145,7 +145,8 @@ export type NotificationModule =
   | 'crm'
   | 'correspondence'
   | 'chat'
-  | 'calendar';
+  | 'calendar'
+  | 'mail';
 
 export interface NotificationRecord {
   readonly id: string;

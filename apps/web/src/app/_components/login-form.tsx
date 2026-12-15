@@ -46,8 +46,16 @@ interface LoginFormProps {
  */
 const NEXT_PAGES: readonly RegExp[] = [/^\/meet\/[A-Za-z0-9][A-Za-z0-9_-]{5,39}\/?$/, /^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i, /^\/modules\/workspace\/desktop\/cong-viec\/[0-9a-f-]{36}(?:\?.*)?$/i];
 
+/**
+ * Liên kết Kho NAS (`/modules/shared/nas?share=…&path=…`, dán trong chat): chưa đăng nhập thì đăng nhập xong quay lại đúng liên kết. Đường dẫn tiếng
+ * Việt mã hoá % dài hơn 200 ký tự của các trang khác nên có trần riêng; chỉ ký tự ASCII in được, không `//`, không `\`.
+ */
+const NAS_NEXT_PAGE = /^\/modules\/shared\/nas\?[\x21-\x7e]{1,2400}$/;
+
 export function safeNextPath(value: string | null): string | undefined {
-  if (!value || value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;
+  if (!value || value.includes('//') || value.includes('\\')) return undefined;
+  if (NAS_NEXT_PAGE.test(value)) return value;
+  if (value.length > 200) return undefined;
   return NEXT_PAGES.some((pattern) => pattern.test(value)) ? value : undefined;
 }
 

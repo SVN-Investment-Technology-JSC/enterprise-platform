@@ -1,4 +1,8 @@
 import {
+  isQuoteLayoutVariable,
+  QUOTE_LAYOUT_VARIABLES,
+  withQuoteAutoBlocks,
+  withQuoteExtraFieldsBlock,
   amountInWordsVi,
   bindQuoteText,
   decodeBase64,
@@ -399,5 +403,90 @@ describe('TC-TL-26: giới hạn chi tiết D3-14', () => {
   it('id khối 40 ký tự hợp lệ, 41 ký tự LAYOUT_INVALID', () => {
     expect(validateQuoteLayout(layoutWith([spacer('a'.repeat(40))])).ok).toBe(true);
     expect(codesOf(layoutWith([spacer('a'.repeat(41))]))).toEqual(['LAYOUT_INVALID']);
+  });
+});
+
+describe('trường thêm nhanh trong bố cục in', () => {
+  it('biến extra.N.label|value là biến hợp lệ; chỉ số 0, thiếu hoặc phần lạ thì không', () => {
+    expect(isQuoteLayoutVariable('extra.1.label')).toBe(true);
+    expect(isQuoteLayoutVariable('extra.30.value')).toBe(true);
+    expect(isQuoteLayoutVariable('extra.0.value')).toBe(false);
+    expect(isQuoteLayoutVariable('extra.1')).toBe(false);
+    expect(isQuoteLayoutVariable('extra.1.other')).toBe(false);
+  });
+
+  it('mẫu có khối điều khoản đánh số: trường thêm nhanh nối vào chính khối đó (đánh số tiếp), không sửa bản gốc', () => {
+    const layout = defaultQuoteLayout();
+    expect(withQuoteExtraFieldsBlock(layout, 0)).toBe(layout);
+    const before = layout.blocks.length;
+    const termsOf = (target: typeof layout) => target.blocks.find((block) => block.type === 'terms');
+    const original = termsOf(layout);
+    const next = withQuoteExtraFieldsBlock(layout, 2);
+    expect(layout.blocks).toHaveLength(before);
+    expect(next.blocks).toHaveLength(before);
+    expect(termsOf(layout)).toBe(original);
+    const merged = termsOf(next);
+    expect(merged).toMatchObject({ type: 'terms', numbered: true });
+    if (merged?.type !== 'terms' || original?.type !== 'terms') throw new Error('thiếu khối điều khoản');
+    expect(merged.items).toHaveLength(original.items.length + 2);
+    expect(merged.items.slice(original.items.length)).toEqual([
+      { label: '{{extra.1.label}}', value: '{{extra.1.value}}' },
+      { label: '{{extra.2.label}}', value: '{{extra.2.value}}' },
+    ]);
+    expect(validateQuoteLayout(next).ok).toBe(true);
+  });
+
+  it('mẫu có nhiều khối đánh số: nối vào khối đánh số CUỐI; khối không đánh số không được nối', () => {
+    const base = defaultQuoteLayout();
+    const terms = (id: string, numbered: boolean) => ({ id, type: 'terms' as const, numbered, items: [{ label: id, value: 'x' }] });
+    const layout = { ...base, blocks: [terms('a', true), terms('b', true), terms('c', false)] };
+    const next = withQuoteExtraFieldsBlock(layout, 1);
+    expect(next.blocks).toHaveLength(3);
+    expect(next.blocks.map((block) => (block.type === 'terms' ? block.items.length : 0))).toEqual([1, 2, 1]);
+  });
+
+  it('mẫu không có khối đánh số: thêm MỘT danh sách không đánh số dòng liền sau khối điều khoản', () => {
+    const layout = defaultQuoteLayout();
+    const plain = { ...layout, blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, numbered: false } : block)) };
+    const next = withQuoteExtraFieldsBlock(plain, 2);
+    expect(next.blocks).toHaveLength(plain.blocks.length + 1);
+    const termsAt = next.blocks.findIndex((block) => block.type === 'terms');
+    expect(next.blocks[termsAt + 1]).toMatchObject({
+      type: 'terms',
+      numbered: false,
+      items: [
+        { label: '{{extra.1.label}}', value: '{{extra.1.value}}' },
+        { label: '{{extra.2.label}}', value: '{{extra.2.value}}' },
+      ],
+    });
+    expect(validateQuoteLayout(next).ok).toBe(true);
+  });
+
+  it('bố cục không có điều khoản thì thêm sau khối tổng cộng, rồi sau bảng hàng, rồi cuối bố cục', () => {
+    const base = defaultQuoteLayout();
+    const types = (blocks: readonly { type: string }[]) => blocks.map((block) => block.type);
+    const noTerms = { ...base, blocks: base.blocks.filter((block) => block.type !== 'terms') };
+    const at = types(withQuoteExtraFieldsBlock(noTerms, 1).blocks);
+    expect(at[at.indexOf('totals') + 1]).toBe('terms');
+    const onlyTitle = { ...base, blocks: base.blocks.filter((block) => block.type === 'title') };
+    expect(types(withQuoteExtraFieldsBlock(onlyTitle, 1).blocks)).toEqual(['title', 'terms']);
+  });
+});
+
+describe('biến chữ ký đã bỏ và khối tự thêm', () => {
+  it('owner.contact, owner.title còn hợp lệ (mẫu đã lưu dùng thì không vỡ, in rỗng) nhưng không còn trong danh sách biến', () => {
+    expect(isQuoteLayoutVariable('owner.contact')).toBe(true);
+    expect(isQuoteLayoutVariable('owner.title')).toBe(true);
+    expect(QUOTE_LAYOUT_VARIABLES.some((variable) => variable.key === 'owner.contact' || variable.key === 'owner.title')).toBe(false);
+    const layout = defaultQuoteLayout();
+    const withLegacy = { ...layout, blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [{ label: 'Liên hệ', value: '{{owner.contact}}' }] } : block)) };
+    expect(validateQuoteLayout(withLegacy).ok).toBe(true);
+    expect(bindQuoteText('Liên hệ: {{owner.contact}}.', {})).toBe('Liên hệ: .');
+  });
+
+  it('withQuoteAutoBlocks chỉ thêm danh sách trường thêm nhanh', () => {
+    const layout = defaultQuoteLayout();
+    expect(withQuoteAutoBlocks(layout, {})).toBe(layout);
+    expect(withQuoteAutoBlocks(layout, { extraFieldCount: 1 }).blocks).toHaveLength(layout.blocks.length);
   });
 });

@@ -86,7 +86,31 @@ impl App {
             self.case_in_browser(path);
             return;
         }
+        // Liên kết Kho NAS: vào thẳng Explorer của cửa sổ Tài liệu (đúng thư mục chia sẻ, đúng đường dẫn, bôi sáng tệp). Trang web Kho NAS chỉ còn là đường dự phòng
+        // (đường dẫn không giải mã được / cửa sổ Tài liệu không dùng được thì rơi xuống mở trang web nhúng bên dưới).
+        if let Some(nas) = erp_assistant::route::nas_target(path) {
+            if self.open_nas_in_explorer(target, &nas) {
+                return;
+            }
+            log::warn(&workwin::log_line("không mở được Explorer cho liên kết Kho NAS: mở trang web Kho NAS", path));
+        }
         self.open_keyed_window(target, path);
+    }
+
+    /// Mở (hoặc đưa lên) cửa sổ Tài liệu rồi bảo Explorer vào đích Kho NAS. Cửa sổ đã sẵn sàng thì gửi tin ngay; vừa mở/đang nạp lại thì giữ tin đến khi Explorer báo
+    /// `ready` (`on_work_remote`). `false` khi không dựng được cửa sổ để dùng đường dự phòng.
+    fn open_nas_in_explorer(&mut self, target: &EventLoopWindowTarget<UserEvent>, nas: &erp_assistant::route::NasTarget) -> bool {
+        self.open_keyed_window(target, workwin::DOCUMENTS_PAGE);
+        let Some(index) = self.works.iter().position(|window| window.key == workwin::DOCUMENTS_PAGE) else { return false };
+        let message = workwin::nas_open_message(nas);
+        if self.works[index].is_ready() {
+            webview::post_json(self.works[index].content(), &message);
+            self.nas_pending = None;
+        } else {
+            self.nas_pending = Some(message);
+        }
+        log::info(&workwin::log_line("liên kết Kho NAS: mở trong Explorer của cửa sổ Tài liệu", workwin::DOCUMENTS_PAGE));
+        true
     }
 
     fn open_keyed_window(&mut self, target: &EventLoopWindowTarget<UserEvent>, key: &str) {
@@ -158,6 +182,9 @@ impl App {
     pub(super) fn close_work_window(&mut self, serial: u32, what: &str) {
         let Some(index) = self.work_index(serial) else { return };
         let window = self.works.remove(index);
+        if window.key == workwin::DOCUMENTS_PAGE {
+            self.nas_pending = None;
+        }
         // Cửa sổ đang là nguồn của lượt kéo tài liệu: báo các trang khác thôi chỉ báo "Thả để đính kèm".
         self.end_doc_drag(Some(DragPeer::Work(serial)));
         if window.mode().is_normal() {
@@ -300,6 +327,12 @@ impl App {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 Some(BridgeMessage::Ready) => {
                     self.works[index].mark_ready();
+                    // Explorer của cửa sổ Tài liệu sẵn sàng: gửi tin `nas-open` đang chờ (liên kết Kho NAS bấm lúc cửa sổ chưa mở xong).
+                    if self.works[index].key == workwin::DOCUMENTS_PAGE {
+                        if let Some(message) = self.nas_pending.take() {
+                            webview::post_json(self.works[index].content(), &message);
+                        }
+                    }
                     // Trang xử lý của thông báo mở được: bộ điều phối thôi tính lần lỗi xin phiên (như trang xử lý ở khung trước đây).
                     if kind == Remote::Page(serial) {
                         self.core.send(Command::CaseReady);

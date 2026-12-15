@@ -116,6 +116,7 @@ import {
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
+import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
@@ -393,11 +394,13 @@ void chatPushConsumer
         await new IdempotentInbox(pool, CHAT_PUSH_QUEUE).process(event, async () => {
           if (event.type === WORKSPACE_CHAT_MESSAGE_DELETED) {
             await chatPush.handleWorkspaceDeleted(pool, event.payload);
+            await fcmPush.handleWorkspaceDeleted(pool, event.payload);
             return;
           }
           if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
             await chatPush.handleWorkspace(pool, event.type, event.payload);
+            await fcmPush.handleWorkspaceChat(pool, event.type, event.payload);
             return;
           }
           if (event.type === CORE_CHAT_CONVERSATION_READ_EVENT) {
@@ -920,6 +923,53 @@ async function processCalendarJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[calendar] Tenant ${tenantId}: phát ${result.reminders} nhắc lịch.`);
 }
 
+const MAIL_WATCH_INTERVAL_MS = Number(process.env.MAIL_WATCH_INTERVAL_SECONDS ?? 120) * 1000;
+const mailLastRun = new Map<string, number>();
+const mailInFlight = new Set<string>();
+
+/**
+ * Báo thư mới của Mail (core): mỗi 2 phút (MAIL_WATCH_INTERVAL_SECONDS, 0 là tắt) quét hộp thư của người dùng Mail gần đây mà không đang mở
+ * Mail, ghi `core.mail.received` vào outbox. Chạy NỀN (không chặn tick của tenant vì mỗi hộp thư phải nối IMAP): mỗi tenant tối đa một lượt
+ * cùng lúc. Cần MAIL_SECRET_KEY như API (không có thì bỏ qua); tenant chưa chạy migration core 0057 hoặc chưa cấu hình máy chủ thì bỏ qua.
+ */
+async function processMailJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  if (!(MAIL_WATCH_INTERVAL_MS > 0) || !process.env.MAIL_SECRET_KEY) return;
+  const now = Date.now();
+  if (mailInFlight.has(tenantId) || now - (mailLastRun.get(tenantId) ?? 0) < MAIL_WATCH_INTERVAL_MS) return;
+  mailLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await mailWatchReady(pool))) return;
+  mailInFlight.add(tenantId);
+  void sweepMail(pool as unknown as WatcherPool, tenantId)
+    .then((result) => {
+      if (result.notified) console.info(`[mail] Tenant ${tenantId}: báo ${result.notified} hộp thư có thư mới.`);
+    })
+    .catch((error: unknown) => console.warn(`[mail] Tenant ${tenantId}: quét thư mới lỗi.`, error instanceof Error ? error.message : error))
+    .finally(() => mailInFlight.delete(tenantId));
+}
+
+const mailScheduledLastRun = new Map<string, number>();
+const mailScheduledInFlight = new Set<string>();
+
+/** Gửi thư hẹn giờ của Mail đúng giờ (mỗi 30 giây, chạy nền, mỗi tenant một lượt cùng lúc). Cần MAIL_SECRET_KEY; tenant chưa chạy migration core 0057 thì bỏ qua. */
+async function processMailScheduledJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  if (!process.env.MAIL_SECRET_KEY) return;
+  const now = Date.now();
+  if (mailScheduledInFlight.has(tenantId) || now - (mailScheduledLastRun.get(tenantId) ?? 0) < 30_000) return;
+  mailScheduledLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await mailScheduledReady(pool as unknown as WatcherPool))) return;
+  mailScheduledInFlight.add(tenantId);
+  void sweepScheduled(pool as unknown as WatcherPool)
+    .then((result) => {
+      if (result.sent || result.failed) console.info(`[mail] Tenant ${tenantId}: gửi ${result.sent} thư hẹn giờ, lỗi ${result.failed}.`);
+    })
+    .catch((error: unknown) => console.warn(`[mail] Tenant ${tenantId}: gửi thư hẹn giờ lỗi.`, error instanceof Error ? error.message : error))
+    .finally(() => mailScheduledInFlight.delete(tenantId));
+}
+
 const CHAT_REMINDER_INTERVAL_MS = 30_000;
 const chatReminderLastRun = new Map<string, number>();
 
@@ -969,7 +1019,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processChatReminderJobs, processWorkspaceChatReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs]) {
         try {
           await step(database);
         } catch (error) {

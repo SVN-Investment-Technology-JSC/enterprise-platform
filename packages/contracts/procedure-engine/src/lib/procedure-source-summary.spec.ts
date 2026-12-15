@@ -51,4 +51,18 @@ describe('validateProcedureSourceSummary (TC-TSK-01)', () => {
     expect(validateProcedureSourceSummary('x')).toEqual({ ok: false, errors: [{ path: '', message: 'Thông tin nguồn không đúng định dạng.' }] });
     expect(validateProcedureSourceSummary({ items: 'x' }).ok).toBe(false);
   });
+
+  it('giữ dấu restricted: cost (dòng giá vốn, lợi nhuận); giá trị khác bị bỏ', () => {
+    const result = validateProcedureSourceSummary({
+      items: [
+        { label: 'Giá vốn', value: '1', restricted: 'cost' },
+        { label: 'Khách', value: '2', restricted: 'secret' },
+        { label: 'Tổng', value: '3' },
+      ],
+    });
+    expect(result).toEqual({
+      ok: true,
+      summary: { items: [{ label: 'Giá vốn', value: '1', restricted: 'cost' }, { label: 'Khách', value: '2' }, { label: 'Tổng', value: '3' }] },
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import { CreditApprovalService, CreditLimitService } from '../application/credit-limit.service.js';
-import type { CrmDataScope } from '../application/data-scope.js';
+import { everythingScopes } from '../application/data-scope.js';
 import type { InventoryClient } from '../application/fulfillment.port.js';
 import { CRM_ORDER_CREDIT_SOURCE_TYPE, type FinanceClient } from '../application/receivable-store.port.js';
 import { SalesOrderService } from '../application/sales-order.service.js';
@@ -32,7 +32,6 @@ export const CRM_RECEIVABLE_BINDINGS: readonly string[] = [
   FINANCE_VOUCHER_STATUS_CHANGED,
 ];
 
-const ALL: CrmDataScope = { kind: 'all' };
 /** Số bản ghi tối đa mỗi lượt của job công nợ. */
 const RECEIVABLE_JOB_BATCH = 200;
 
@@ -62,7 +61,7 @@ export function createCreditApprovals(database: CrmDatabase, deps: ReceivableDep
     new PostgresCustomerStore(database),
     new PostgresPricingStore(database),
     new HttpInventoryCatalogReader(),
-    { resolve: async () => ALL },
+    everythingScopes(),
     deps.inventory,
     new PostgresSalesSettingsStore(database),
     new CreditLimitService(credit, new PostgresApprovalLinks(database, deps.procedures)),

@@ -292,3 +292,245 @@ describe('Đầu trang công ty theo tổ chức báo giá (P3C6-06)', () => {
     expect(header(container).querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
   });
 });
+
+describe('khối "Thông tin bổ sung" tự thêm khi in', () => {
+  const extraData = () =>
+    buildQuoteLayoutData({
+      detail: fixtureDetail(
+        fixtureVersion({
+          form: {
+            ...fixtureVersion().form,
+            extraFields: [
+              {
+                id: 'aaaa1111',
+                label: 'Bảo hành',
+                type: 'TEXT',
+                value: '12 tháng',
+              },
+              {
+                id: 'bbbb2222',
+                label: FIXTURE_XSS,
+                type: 'TEXT',
+                value: '{{customer.name}} <b>đậm</b>',
+              },
+            ],
+          },
+        }),
+      ),
+      customer: fixtureCustomer(),
+      now,
+    });
+
+  it.each(['preview', 'print'] as const)(
+    'chế độ %s: mẫu có danh sách đánh số thì trường thêm nhanh nối tiếp số, cùng một danh sách, nhãn đậm rồi giá trị',
+    (mode) => {
+      const layout = defaultQuoteLayout();
+      const { container } = render(
+        <QuoteLayoutView layout={layout} data={extraData()} mode={mode} />,
+      );
+      // Không thêm khối nào: các mục nằm trong chính khối điều khoản đánh số (mẫu có 2 mục -> trường thêm là mục 3, 4).
+      expect(blocksOf(container)).toHaveLength(layout.blocks.length);
+      const list = container.querySelector('ol');
+      expect(list).not.toBeNull();
+      const items = Array.from(list?.querySelectorAll('li') ?? []);
+      expect(items).toHaveLength(4);
+      expect(items[2]?.textContent).toBe('Bảo hành: 12 tháng');
+      expect(items[2]?.querySelector('span')?.textContent).toContain('Bảo hành');
+      expect(screen.queryByText('Thông tin bổ sung')).toBeNull();
+      expect(container.querySelector('script')).toBeNull();
+      // Chữ người dùng gõ là chữ thuần: không bị đọc lại thành biến, không thành HTML.
+      expect(container.textContent).toContain('{{customer.name}} <b>đậm</b>');
+      expect(container.querySelector('b')).toBeNull();
+    },
+  );
+
+  it('mẫu không đánh số: danh sách riêng không đánh số, dòng liền sau khối điều khoản', () => {
+    const base = defaultQuoteLayout();
+    const layout = { ...base, blocks: base.blocks.map((block) => (block.type === 'terms' ? { ...block, numbered: false } : block)) };
+    const { container } = render(<QuoteLayoutView layout={layout} data={extraData()} mode="print" />);
+    expect(container.querySelector('ol')).toBeNull();
+    const types = blocksOf(container).map((element) => element.dataset.blockType);
+    const termsAt = layout.blocks.findIndex((block) => block.type === 'terms');
+    expect(types.slice(termsAt, termsAt + 2)).toEqual(['terms', 'terms']);
+    const line = Array.from(container.querySelectorAll('[data-block-type="terms"] li')).find((item) => item.textContent?.startsWith('Bảo hành:'));
+    expect(line?.textContent).toBe('Bảo hành: 12 tháng');
+  });
+
+  it('trường có giá trị rỗng không in và không chiếm số: các mục sau nối tiếp liền', () => {
+    const detail = fixtureDetail(
+      fixtureVersion({
+        form: {
+          ...fixtureVersion().form,
+          extraFields: [
+            { id: 'aaaa1111', label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
+            { id: 'bbbb2222', label: 'Để trống', type: 'TEXT', value: '' },
+            { id: 'cccc3333', label: 'Giao hàng', type: 'TEXT', value: 'Tại kho' },
+          ],
+        },
+      }),
+    );
+    const { container } = render(
+      <QuoteLayoutView layout={defaultQuoteLayout()} data={buildQuoteLayoutData({ detail, customer: fixtureCustomer(), now })} mode="print" />,
+    );
+    const items = Array.from(container.querySelector('ol')?.querySelectorAll('li') ?? []).map((item) => item.textContent);
+    expect(items).toHaveLength(4);
+    expect(items[2]).toBe('Bảo hành: 12 tháng');
+    expect(items[3]).toBe('Giao hàng: Tại kho');
+    expect(container.textContent).not.toContain('Để trống');
+  });
+
+  it('không có trường thì bố cục giữ nguyên; trình thiết kế không bao giờ thêm khối', () => {
+    const layout = defaultQuoteLayout();
+    const none = render(
+      <QuoteLayoutView layout={layout} data={data()} mode="print" />,
+    );
+    expect(blocksOf(none.container)).toHaveLength(layout.blocks.length);
+    none.unmount();
+    const design = render(
+      <QuoteLayoutView layout={layout} data={extraData()} mode="design" />,
+    );
+    expect(blocksOf(design.container)).toHaveLength(layout.blocks.length);
+  });
+});
+
+describe('cột thêm nhanh của bảng dòng hàng khi in', () => {
+  const columns = [
+    { id: 'aaaa0001', label: 'Bảo hành {{quote.code}}', type: 'TEXT' as const, visible: true },
+    { id: 'aaaa0002', label: 'Phí lắp', type: 'MONEY' as const, visible: true },
+    { id: 'aaaa0003', label: 'Ngày giao', type: 'DATE' as const, visible: true },
+    { id: 'aaaa0004', label: 'Ẩn', type: 'TEXT' as const, visible: false },
+  ];
+  const lines = [
+    fixtureLine({ id: 'a', extraValues: { aaaa0001: FIXTURE_XSS, aaaa0002: 1_500_000, aaaa0003: '2026-12-15', aaaa0004: 'ẩn' } }),
+    fixtureLine({ id: 'b', lineNo: 2 }),
+  ];
+  const withColumns = () => {
+    const base = fixtureVersion({ lines });
+    return fixtureDetail({ ...base, form: { ...base.form, lineColumns: columns } });
+  };
+
+  it('nối vào cuối bảng: tiêu đề, ô định dạng, canh lề cùng kiểu cho tiêu đề và ô, độ rộng tổng 100%, tên cột in nguyên văn', () => {
+    const { container } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail: withColumns(), now })} mode="print" />);
+    const headers = Array.from(container.querySelectorAll('[data-block-type="lineTable"] th'));
+    expect(headers.map((th) => th.textContent)).toEqual([
+      'TT', 'Tên hàng hoá, dịch vụ', 'ĐVT', 'Số lượng', 'Đơn giá', 'VAT (%)', 'Thành tiền', 'Tổng cộng', 'Bảo hành {{quote.code}}', 'Phí lắp', 'Ngày giao',
+    ]);
+    const cells = Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:first-child td')).slice(-3);
+    expect(cells.map((td) => td.textContent)).toEqual([FIXTURE_XSS, '1.500.000', '15/12/2026']);
+    // Dòng không có giá trị: ô trống, vẫn đủ ô.
+    expect(Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:nth-child(2) td')).slice(-3).map((td) => td.textContent)).toEqual(['', '', '']);
+    // Tiêu đề và ô cùng lớp canh lề (số, tiền: phải; ngày: giữa; chữ: trái).
+    const alignOf = (element: Element) => element.className.replace(/\s+/g, ' ').trim();
+    const bodyCells = Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:first-child td')).slice(-3);
+    expect(headers.slice(-3).map(alignOf)).toEqual(bodyCells.map(alignOf));
+    expect(new Set(headers.slice(-3).map(alignOf)).size).toBe(3);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+    expect(widths.slice(-3)).toEqual([10, 10, 10]);
+    // Không sinh thẻ từ dữ liệu.
+    expect(container.querySelector('script, b')).toBeNull();
+    // Cột ẩn không in.
+    expect(container.textContent).not.toContain('ẩn');
+  });
+
+  it('nhiều cột: tổng phần cột thêm nhanh không quá 45%; không có cột thêm nhanh thì bảng y như cũ', () => {
+    const many = Array.from({ length: 10 }, (_, index) => ({ id: `bbbb${String(index).padStart(4, '0')}`, label: `C${index}`, type: 'TEXT' as const, visible: true }));
+    const base = fixtureVersion({ lines });
+    const detail = fixtureDetail({ ...base, form: { ...base.form, lineColumns: many } });
+    const { container, unmount } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail, now })} mode="print" />);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+    expect(widths.slice(-10).reduce((sum, width) => sum + width, 0)).toBeCloseTo(45, 5);
+    unmount();
+    const old = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ lines })), now })} mode="print" />);
+    expect(Array.from(old.container.querySelectorAll('[data-block-type="lineTable"] th')).map((th) => th.textContent)).toHaveLength(8);
+  });
+});
+
+describe('in: mục điều khoản rỗng và cột chuẩn tắt theo báo giá', () => {
+  const termsLayout = (): QuoteLayout => ({
+    ...defaultQuoteLayout(),
+    blocks: [
+      {
+        id: 'terms',
+        type: 'terms',
+        numbered: true,
+        marginTopMm: 0,
+        items: [
+          { label: 'Hiệu lực', value: '{{quote.validUntil}}' },
+          { label: 'Ghi chú', value: '{{quote.note}}' },
+          { label: 'Thanh toán', value: 'Chuyển khoản trong 7 ngày' },
+          { label: 'Điều khoản thanh toán', value: '{{custom.9ee8cc54-c100-47cb-89aa-b59f50572ea6}}' },
+          { label: '', value: '{{extra.1.value}}' },
+        ],
+      },
+    ],
+  });
+  const termTexts = (container: HTMLElement) => Array.from(container.querySelectorAll('[data-block-type="terms"] li')).map((item) => item.textContent);
+
+  it('mục có giá trị (sau khi thay biến) rỗng không in dòng nhãn trống, số thứ tự nối liền; mục chữ cố định giữ', () => {
+    const empty = buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: null })), now });
+    const { container, rerender } = render(<QuoteLayoutView layout={termsLayout()} data={empty} mode="print" />);
+    expect(termTexts(container)).toEqual(['Hiệu lực: 01/12/2026', 'Thanh toán: Chuyển khoản trong 7 ngày']);
+    // Báo giá cũ đã có ghi chú: vẫn in như bình thường.
+    const withNote = buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: 'Giao trong 7 ngày' })), now });
+    rerender(<QuoteLayoutView layout={termsLayout()} data={withNote} mode="print" />);
+    expect(termTexts(container)).toEqual(['Hiệu lực: 01/12/2026', 'Ghi chú: Giao trong 7 ngày', 'Thanh toán: Chuyển khoản trong 7 ngày']);
+    // Chế độ thiết kế hiện đủ mục để chỉnh mẫu.
+    rerender(<QuoteLayoutView layout={termsLayout()} data={empty} mode="design" />);
+    expect(termTexts(container)).toHaveLength(5);
+  });
+
+  it('cột chuẩn tắt ở báo giá thì không in cột đó; độ rộng chuẩn hoá lại; tắt hết cột của mẫu thì vẫn in cột của mẫu', () => {
+    const base = fixtureVersion();
+    const detail = fixtureDetail({ ...base, form: { ...base.form, hiddenLineColumns: ['vat', 'unitPrice'] } });
+    const { container } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail, now })} mode="print" />);
+    const headers = Array.from(container.querySelectorAll('[data-block-type="lineTable"] th')).map((th) => th.textContent);
+    expect(headers).toEqual(['TT', 'Tên hàng hoá, dịch vụ', 'ĐVT', 'Số lượng', 'Thành tiền', 'Tổng cộng']);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+  });
+
+  it('cột thêm nhanh dạng chữ mà mọi ô đều trông như số thì canh phải khi in; có chữ thường thì canh trái', () => {
+    const column = { id: 'aaaa0001', label: 'Số máy', type: 'TEXT' as const, visible: true };
+    const base = fixtureVersion({ lines: [fixtureLine({ id: 'a', extraValues: { aaaa0001: '1.500' } }), fixtureLine({ id: 'b', lineNo: 2, extraValues: { aaaa0001: '12,5' } })] });
+    const align = (lines: typeof base.lines) =>
+      buildQuoteLayoutData({ detail: fixtureDetail({ ...base, lines, form: { ...base.form, lineColumns: [column] } }), now }).lineExtraColumns?.[0].align;
+    expect(align(base.lines)).toBe('right');
+    expect(align([...base.lines, fixtureLine({ id: 'c', lineNo: 3, extraValues: { aaaa0001: 'SN-12' } })])).toBe('left');
+  });
+});
+
+describe('in theo thứ tự cột của báo giá', () => {
+  const DEFAULT = ['std:lineNo', 'std:material', 'std:quantity', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:unitPrice', 'std:lineAmount', 'std:vat', 'std:cost', 'std:margin'];
+  const column = { id: 'aaaa0001', label: 'Bảo hành', type: 'TEXT' as const, visible: true };
+  const headersOf = (order: string[], hidden: string[] = [], columns = [column]) => {
+    const base = fixtureVersion({ lines: [fixtureLine({ extraValues: { aaaa0001: '12 tháng' } })] });
+    const detail = fixtureDetail({ ...base, form: { ...base.form, lineColumns: columns, lineColumnOrder: order, hiddenLineColumns: hidden } });
+    const { container, unmount } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail, now })} mode="print" />);
+    const headers = Array.from(container.querySelectorAll('[data-block-type="lineTable"] th')).map((th) => th.textContent);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    const cells = Array.from(container.querySelectorAll('[data-block-type="lineTable"] tbody tr:first-child td')).map((td) => td.textContent);
+    unmount();
+    return { headers, widths, cells };
+  };
+
+  it('thứ tự mặc định: giữ đúng thứ tự cột của mẫu, cột thêm nhanh ở cuối (báo giá cũ không đổi)', () => {
+    expect(headersOf([...DEFAULT, 'aaaa0001']).headers).toEqual(['TT', 'Tên hàng hoá, dịch vụ', 'ĐVT', 'Số lượng', 'Đơn giá', 'VAT (%)', 'Thành tiền', 'Tổng cộng', 'Bảo hành']);
+    expect(headersOf([]).headers).toEqual(headersOf([...DEFAULT, 'aaaa0001']).headers);
+  });
+
+  it('thứ tự tuỳ chỉnh: cột thêm nhanh xen giữa, cột chuẩn đổi chỗ (cột của mẫu theo vị trí cột chuẩn tương ứng), cột ẩn không in, độ rộng tổng 100%', () => {
+    const order = ['std:lineNo', 'aaaa0001', 'std:material', 'std:lineAmount', 'std:quantity', 'std:unitPrice', 'std:vat', 'std:stock', 'std:listPrice', 'std:priceSource', 'std:policies', 'std:discount', 'std:cost', 'std:margin'];
+    const { headers, widths, cells } = headersOf(order);
+    expect(headers).toEqual(['TT', 'Bảo hành', 'Tên hàng hoá, dịch vụ', 'Thành tiền', 'ĐVT', 'Số lượng', 'Đơn giá', 'VAT (%)', 'Tổng cộng']);
+    expect(cells[1]).toBe('12 tháng');
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+    expect(headersOf(order, ['vat']).headers).toEqual(['TT', 'Bảo hành', 'Tên hàng hoá, dịch vụ', 'Thành tiền', 'ĐVT', 'Số lượng', 'Đơn giá', 'Tổng cộng']);
+  });
+
+  it('cột thêm nhanh không có trong thứ tự thì xuống cuối; cột ẩn của cột thêm nhanh không in', () => {
+    expect(headersOf(DEFAULT).headers.at(-1)).toBe('Bảo hành');
+    expect(headersOf(['aaaa0001', ...DEFAULT], [], [{ ...column, visible: false }]).headers).not.toContain('Bảo hành');
+  });
+});

@@ -68,6 +68,7 @@
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>',
     chevR: '<path d="m9 18 6-6-6-6"/>', chevD: '<path d="m6 9 6 6 6-6"/>', drive: '<rect x="2" y="12" width="20" height="8" rx="2"/><path d="M6 16h.01M10 16h.01"/><path d="M5 12l2-7h10l2 7"/>',
     copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>', paste: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>'
   };
   function svg(name, cls) { return '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true">' + ICON[name] + '</svg>'; }
@@ -138,11 +139,34 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.remove(); }, 3500);
   }
 
+  // ---- liên kết Kho NAS ----
+  // Liên kết nội bộ, đọc được, dán vào chat / công việc: người nhận bấm là tới đúng tệp, thư mục nếu có quyền trong thư mục chia sẻ đó (máy chủ kiểm).
+  // Khớp `buildNasLink` của web (`@enterprise-platform/contracts-shared`).
+  function encPart(v) { return encodeURIComponent(v).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); }
+  function nasLink(shareName, path) {
+    return location.origin + '/modules/shared/nas?share=' + encPart(shareName) + (path ? '&path=' + path.split('/').map(encPart).join('/') : '');
+  }
+  function copyText(text) {
+    var legacy = function () {
+      try {
+        var area = document.createElement('textarea'); area.value = text; area.setAttribute('readonly', ''); area.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(area); area.select(); var done = document.execCommand('copy'); area.remove(); return done;
+      } catch (e) { return false; }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return legacy(); });
+    return Promise.resolve(legacy());
+  }
+  // Mục đang chọn, không chọn gì thì thư mục đang mở.
+  function copyLink(entry) {
+    if (!S.share) return;
+    copyText(nasLink(S.share.name, entry ? entry.path : S.path)).then(function (ok) { toast(ok ? 'Đã sao chép liên kết' : 'Không sao chép được liên kết.', !ok); });
+  }
+
   // ---- trạng thái ----
   var S = {
     overview: null, caps: { download: false }, share: null, path: '', listing: null, entries: [], loading: false, error: '',
     selected: '', back: [], fwd: [], query: '', searchAll: false, found: null, searching: false, searchError: '',
-    sort: { key: 'name', dir: 1 }, kids: {}, open: {}, progress: '', clip: null
+    sort: { key: 'name', dir: 1 }, kids: {}, open: {}, progress: '', clip: null, reveal: '', revealPages: 0
   };
   var root, searchTimer = 0, searchCtl = null;
 
@@ -178,7 +202,7 @@
     }).catch(function (e) {
       if (S.share !== target || S.path !== folder) return;
       S.error = msg(e, 'Không đọc được thư mục trên NAS.'); if (!offset) { S.listing = null; S.entries = []; }
-    }).then(function () { S.loading = false; render(); });
+    }).then(function () { S.loading = false; render(); revealMore(); });
   }
   function loadKids(shareName, folder, force) {
     var k = key(shareName, folder);
@@ -492,6 +516,7 @@
     add('open', 'Mở', function () { if (sel) openEntry(sel); }, !sel || (!sel.isDir && !S.caps.download && !PREVIEWABLE.test(sel.name)));
     if (S.caps.download) add('download', 'Tải về', function () { if (sel) saveFile(sel); }, !sel || sel.isDir);
     add('copy', 'Sao chép', function () { setClip('copy', sel); }, !sel);
+    add('link', 'Sao chép liên kết', function () { copyLink(sel); }, !S.share);
     if (canWrite && !search) add('cut', 'Cắt', function () { setClip('cut', sel); }, !sel);
     if (canWrite) add('paste', 'Dán', paste, !S.clip);
     if (canWrite && !search) { add('edit', 'Đổi tên', function () { if (sel) rename(sel); }, !sel); if (canDelete) add('trash', 'Xoá', function () { if (sel) remove(sel); }, !sel); }
@@ -593,6 +618,7 @@
     if (!entry.isDir && S.caps.download) item('Tải về', function () { saveFile(entry); });
     if (search && !entry.isDir) item('Mở vị trí tệp', function () { go(S.share, parentOf(entry.path)); });
     menu.appendChild(el('hr'));
+    item('Sao chép liên kết', function () { copyLink(entry); });
     item('Sao chép', function () { setClip('copy', entry); });
     if (canWrite && !search) item('Cắt', function () { setClip('cut', entry); });
     if (canWrite && S.clip) item('Dán', paste);
@@ -622,6 +648,73 @@
     else if (ev.ctrlKey && (ev.key === 'f' || ev.key === 'F')) { var i = document.querySelector('.search input'); if (i) { ev.preventDefault(); i.focus(); } }
   });
 
+  // ---- mở liên kết Kho NAS từ app (tin `nas-open`) ----
+  // Bấm liên kết `/modules/shared/nas?share=…&path=…` trong chat/thông báo thì app mở (hoặc đưa lên) cửa sổ này rồi gửi `{type:'nas-open', share, path}`
+  // (đã giải mã UTF-8 và kiểm đường dẫn ở app). Hỏi máy chủ bằng `GET /nas/link-preview` (quyền do máy chủ kiểm): vào đúng thư mục, bôi sáng đúng tệp;
+  // không có quyền / không còn / Kho NAS tắt thì báo bằng câu của máy chủ, kèm nút "Mở trên web". Tin đến sớm hơn danh sách thư mục chia sẻ thì chờ.
+  var pendingNav = null;
+  function nasWebLink(t) {
+    // `web=1`: app mở trang web Kho NAS (đường dự phòng), không đưa lại vào Explorer này.
+    return nasLink(t.share, t.path) + '&web=1';
+  }
+  function nasProblem(t, text) {
+    var close = function () { ov.remove(); };
+    var ov = el('div', { class: 'ov', onmousedown: function (ev) { if (ev.target === ov) close(); } }, [el('div', { class: 'dlg' }, [
+      el('h3', { text: 'Không mở được liên kết Kho NAS' }), el('p', { text: text, style: 'margin:0;color:#4b5563' }),
+      el('div', { class: 'ft' }, [
+        el('button', { text: 'Mở trang web Kho NAS', onclick: function () { close(); post({ type: 'open-external', url: nasWebLink(t) }); } }),
+        el('button', { class: 'pri', text: 'Đóng', onclick: close })
+      ])
+    ])]);
+    document.body.appendChild(ov);
+  }
+  function shareNamed(name) { return ((S.overview && S.overview.shares) || []).filter(function (x) { return x.name === name; })[0] || null; }
+  function showAt(target, folder, selectPath) {
+    go(target, folder);
+    S.selected = selectPath || ''; S.reveal = selectPath || ''; S.revealPages = 0;
+  }
+  // Tìm tệp cần bôi sáng ở các trang tiếp theo của thư mục lớn (tối đa 30 trang), rồi cuộn tới.
+  function revealMore() {
+    if (!S.reveal) return;
+    var found = S.entries.filter(function (e) { return e.path === S.reveal; })[0];
+    if (found) {
+      S.selected = S.reveal; S.reveal = ''; markSelection(); renderCmd(); renderStatus();
+      var row = els.scroll.querySelector('tr.row.sel'); if (row && row.scrollIntoView) row.scrollIntoView({ block: 'center' });
+    } else if (S.listing && S.entries.length < S.listing.total && S.revealPages++ < 30) load(S.entries.length);
+    else { S.reveal = ''; }
+  }
+  // Trả `true` khi đã đưa người dùng tới đích.
+  function applyNav() {
+    var t = pendingNav; pendingNav = null;
+    if (!t || !S.overview) return Promise.resolve(false);
+    return api('/nas/link-preview?' + new URLSearchParams({ share: t.share, path: t.path }).toString()).then(function (p) {
+      if (p && p.status === 'ok') {
+        var target = shareNamed(p.share || t.share);
+        if (!target) { nasProblem(t, 'Bạn không có quyền vào thư mục chia sẻ này trên NAS.'); return false; }
+        showAt(target, p.folderPath || '', p.isDir ? '' : p.path);
+        return true;
+      }
+      if (p && p.status === 'missing') {
+        var near = shareNamed(t.share);
+        if (near) { showAt(near, p.nearestFolder || '', ''); toast(p.message || 'Mục này không còn ở vị trí cũ, đã mở thư mục gần nhất.', true); return true; }
+      }
+      nasProblem(t, (p && p.message) || 'Không mở được liên kết này (không có quyền hoặc Kho NAS không dùng được).');
+      return false;
+    }, function () {
+      // Máy chủ cũ chưa có link-preview hoặc mạng lỗi: đoán theo đường dẫn (thư mục cha, bôi sáng mục cuối).
+      var target = shareNamed(t.share);
+      if (!target) { nasProblem(t, 'Bạn không có quyền vào thư mục chia sẻ này trên NAS.'); return false; }
+      showAt(target, parentOf(t.path), t.path);
+      return true;
+    });
+  }
+  function onNasOpen(data) {
+    if (!data || data.type !== 'nas-open' || typeof data.share !== 'string' || typeof data.path !== 'string' || !data.share) return;
+    pendingNav = { share: data.share, path: data.path };
+    if (S.overview && S.overview.enabled && S.overview.account) applyNav();
+  }
+  if (host && host.addEventListener) host.addEventListener('message', function (ev) { onNasOpen(ev.data); });
+
   // ---- khởi động ----
   function fullMessage(text) {
     els.body.innerHTML = ''; els.bar.innerHTML = ''; els.cmd.innerHTML = ''; els.status.innerHTML = '';
@@ -640,7 +733,9 @@
       if (!overview.enabled) return fullMessage('Kho NAS chưa được bật cho công ty của bạn.');
       if (!overview.account) return fullMessage('Tài khoản của bạn chưa được ghép với tài khoản NAS. Liên hệ quản trị.');
       if (!overview.shares.length) return fullMessage('Bạn chưa được cấp quyền thư mục nào trên NAS.');
-      go(overview.shares[0], '', true);
+      // Mở từ liên kết Kho NAS: vào thẳng đích, không vào thư mục đầu tiên trước.
+      if (pendingNav) applyNav().then(function (ok) { if (!ok && !S.share) go(overview.shares[0], '', true); });
+      else go(overview.shares[0], '', true);
     }).catch(function (e) { fullMessage(msg(e, 'Không tải được Kho NAS.')); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

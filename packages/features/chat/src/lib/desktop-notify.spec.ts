@@ -70,6 +70,22 @@ describe('báo tin nhắn mới', () => {
     expect(document.title).toBe('ERP');
   });
 
+  it('máy có trợ lý của chính người này: trang KHÔNG tạo thông báo Windows (trợ lý là nơi duy nhất báo), vẫn để toast trong trang; người khác trên cùng trình duyệt báo như thường', async () => {
+    lookAtPage(false);
+    window.localStorage.setItem('ep-desktop-assistant-push-off:u1', '1');
+    const inApp = jest.fn();
+    expect(await notifyChat({ id: 'a1', title: 'An', body: 'Chào', userId: 'u1', inApp })).toBe('in-app');
+    expect(inApp).toHaveBeenCalledTimes(1);
+    expect(FakeNotification.created).toHaveLength(0);
+    // Cờ của người khác không ảnh hưởng; không truyền userId (cuộc gọi...) thì giữ hành vi cũ.
+    expect(await notifyChat({ id: 'a2', title: 'An', body: 'Chào', userId: 'u2' })).toBe('desktop');
+    expect(await notifyChat({ id: 'a3', title: 'An', body: 'Chào' })).toBe('desktop');
+    expect(FakeNotification.created).toHaveLength(2);
+    // Trợ lý bị gỡ (cờ bỏ): trang tự báo lại như cũ.
+    window.localStorage.removeItem('ep-desktop-assistant-push-off:u1');
+    expect(await notifyChat({ id: 'a4', title: 'An', body: 'Chào', userId: 'u1' })).toBe('desktop');
+  });
+
   it('tin bị thu hồi: đóng thông báo Windows của tin đó, tin khác giữ nguyên', async () => {
     lookAtPage(false);
     await notifyChat({ id: 'r1', title: 'An', body: 'Nội dung sẽ rút lại' });

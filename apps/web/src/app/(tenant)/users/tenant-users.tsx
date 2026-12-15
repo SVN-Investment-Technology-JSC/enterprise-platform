@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Plus, Search } from 'lucide-react';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { hasTenantAction } from '@enterprise-platform/contracts-identity';
+import { dominantTenantEmailSuffix, hasTenantAction } from '@enterprise-platform/contracts-identity';
 import { useGetUsersQuery } from '@/store/tenant-api';
 import { UserFormDialog } from './user-form-dialog';
 import { UserCard } from './user-ui';
@@ -86,6 +86,11 @@ function TenantUsersView({
 
   const users = useMemo(() => data ?? [], [data]);
   const roleOptions = useMemo(() => roleOptionsOf(users), [users]);
+  // Đuôi email gợi ý cho người mới = đuôi đang dùng nhiều nhất trong công ty (công ty dùng .vn thì gợi ý .vn).
+  const defaultEmailSuffix = useMemo(
+    () => dominantTenantEmailSuffix(users.map((u) => u.email), tenantSlug),
+    [users, tenantSlug],
+  );
   // Nhân sự cũ (tài khoản giữ chỗ từ 1Office) ẩn mặc định: không xóa vì lịch sử còn dùng tên của họ.
   const formerCount = useMemo(() => users.filter(isFormerStaff).length, [users]);
   const visibleUsers = useMemo(
@@ -277,6 +282,7 @@ function TenantUsersView({
           open={creating}
           onOpenChange={setCreating}
           tenantSlug={tenantSlug}
+          defaultEmailSuffix={defaultEmailSuffix}
         />
       )}
     </div>

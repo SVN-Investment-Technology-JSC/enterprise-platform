@@ -120,13 +120,6 @@ function useReport<Q extends object, T>(query: Q, loader: (query: Q) => Promise<
   return { data, loading, error, reload };
 }
 
-const TAB_DESCRIPTIONS: Readonly<Record<ReportTab, string>> = {
-  sales: 'Doanh thu chưa VAT, giá vốn thực tế và lợi nhuận gộp theo dòng đã giao trong kỳ.',
-  conversion: 'Số dự án bán hàng, báo giá, hợp đồng, đơn bán tạo trong kỳ và tỷ lệ chuyển sang bước sau.',
-  alerts: 'Báo giá chờ duyệt, hợp đồng sắp hết hạn và đơn giao trễ cần xử lý. Bấm một dòng để mở.',
-  receivables: 'Dư nợ phải thu theo khách hàng và các đơn đã quá hạn thanh toán, tính đến hôm nay.',
-};
-
 /**
  * Báo cáo Bán hàng (T7-08): doanh thu, sản lượng, lợi nhuận theo chiều; tỷ lệ chuyển đổi; cảnh báo; công nợ phải thu.
  * Mọi số liệu trong phạm vi dữ liệu của người xem; xuất Excel đúng bảng đang xem.
@@ -165,7 +158,7 @@ export function ReportsPage({
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Báo cáo bán hàng" description="Số liệu trong phạm vi bạn được xem. Xuất Excel đúng bảng đang hiện." />
+      <PageHeader title="Báo cáo bán hàng" />
       <Card flush aria-label="Chọn báo cáo và bộ lọc">
         <div className={report.tabs}>
           <TabBar aria-label="Báo cáo" tabs={REPORT_TABS} value={tab} onChange={setTab} />
@@ -224,7 +217,6 @@ export function ReportsPage({
         </div>
       </Card>
       <div role="tabpanel" aria-label={REPORT_TABS.find((item) => item.id === tab)?.label} className={report.panel}>
-        <p className={report.tabDescription}>{TAB_DESCRIPTIONS[tab]}</p>
         {tab === 'sales' ? (
           <SalesTab filters={effective} nameOf={nameOf} today={today} />
         ) : tab === 'conversion' ? (
@@ -374,7 +366,6 @@ function SalesTab({ filters, nameOf, today }: { filters: Filters; nameOf: (userI
         flush
         icon={<ChartColumn size={16} aria-hidden="true" />}
         title={`Doanh thu, lợi nhuận theo ${SALES_REPORT_DIMENSION_LABELS[groupBy].toLowerCase()}`}
-        subtitle={data?.truncated ? 'Chỉ hiện các nhóm doanh thu cao nhất; dòng tổng cộng vẫn tính đủ.' : undefined}
         extra={
           <>
             <span className={report.groupBy}>
@@ -407,7 +398,7 @@ function SalesTab({ filters, nameOf, today }: { filters: Filters; nameOf: (userI
           onSortChange={table.onSortChange}
           pagination={table.pagination}
           noun="nhóm"
-          empty={{ title: 'Không có dòng giao nào trong kỳ', description: 'Thử chọn kỳ dài hơn hoặc bỏ bớt bộ lọc.' }}
+          empty={{ title: 'Không có dòng giao nào trong kỳ' }}
           summary={
             data && data.rows.length
               ? () => (
@@ -469,7 +460,7 @@ function ConversionTab({ filters, nameOf, today }: { filters: Filters; nameOf: (
   return (
     <>
       {data ? (
-        <Card title="Phễu chuyển đổi" subtitle="Độ dài thanh so với số dự án bán hàng ở bước đầu.">
+        <Card title="Phễu chuyển đổi">
           <ol className={report.funnel}>
             {data.steps.map((step, index) => (
               <li key={step.stage} className={report.funnelRow}>
@@ -494,7 +485,6 @@ function ConversionTab({ filters, nameOf, today }: { filters: Filters; nameOf: (
         flush
         icon={<Filter size={16} aria-hidden="true" />}
         title="Theo nhân viên"
-        subtitle="Số lượng ở mỗi bước, kèm tỷ lệ so với bước trước."
         extra={<ExportButton disabled={!data} onExport={() => downloadWorkbook(exportFileName('ty-le-chuyen-doi', today), [conversionSheet(data as ConversionReport, nameOf)])} />}
       >
         {data ? <StaleError error={error} onRetry={reload} /> : null}
@@ -617,7 +607,7 @@ function AlertsTab({
         pagination={table.pagination}
         noun="cảnh báo"
         onRowClick={onOpen}
-        empty={kind ? { title: 'Không có cảnh báo loại này' } : { title: 'Không có cảnh báo nào', description: 'Mọi báo giá, hợp đồng, đơn bán đang đúng hạn.' }}
+        empty={kind ? { title: 'Không có cảnh báo loại này' } : { title: 'Không có cảnh báo nào' }}
       />
     </Card>
   );
@@ -717,7 +707,7 @@ function ReceivablesTab({
         flush
         icon={<Wallet size={16} aria-hidden="true" />}
         title="Công nợ theo khách hàng"
-        subtitle={`Đến ngày ${day(data?.asOf ?? today)}. Bấm một dòng để mở sổ công nợ của khách.`}
+        subtitle={`Đến ngày ${day(data?.asOf ?? today)}`}
         extra={<ExportButton disabled={!data} onExport={() => downloadWorkbook(exportFileName('cong-no-phai-thu', today), receivableSheets(data as ReceivableReport, nameOf))} />}
       >
         {data ? <StaleError error={error} onRetry={reload} /> : null}
@@ -760,7 +750,7 @@ function ReceivablesTab({
           }
         />
       </Card>
-      <Card flush title="Đơn quá hạn thanh toán" subtitle="Bấm một dòng để mở đơn bán.">
+      <Card flush title="Đơn quá hạn thanh toán">
         <DataTable<OverdueOrderRow>
           tableId="crm.reports.overdue-orders"
           aria-label="Bảng đơn quá hạn thanh toán"

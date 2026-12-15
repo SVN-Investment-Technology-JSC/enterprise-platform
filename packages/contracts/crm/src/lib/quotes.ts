@@ -8,7 +8,8 @@
 import type { BusinessPlanDetail } from './business-plan.js';
 import type { AppliedDiscountPolicy, PriceSource, PricingStatus } from './pricing.js';
 import type { QuotePromotionSnapshot } from './promotions.js';
-import type { CustomFieldValue, QuoteFee, QuoteFormData, QuoteOrderAmountInput } from './quote-form.js';
+import type { CustomFieldValue, QuoteFee, SaveQuoteExtraField, QuoteFormData, QuoteOrderAmountInput } from './quote-form.js';
+import type { QuoteLineExtraValues, SaveQuoteLineCells, SaveQuoteLineColumn } from './quote-line-extras.js';
 import type { QuoteLayout } from './quote-layout.js';
 import type { QuoteSeller } from './sales-organizations.js';
 import type { CrmTaskApprovalTarget } from './tasks.js';
@@ -169,6 +170,8 @@ export interface QuoteLine {
   readonly margin: number | null;
   /** Tồn khả dụng hiện tại ở Kho (đọc lúc xem); rỗng với dịch vụ hoặc khi Kho không trả lời. */
   readonly availableStock: number | null;
+  /** Giá trị các cột thêm nhanh của dòng (`{ [id cột]: giá trị }`, xem `QuoteFormData.lineColumns`); không có ô nào thì không có khoá này. */
+  readonly extraValues?: QuoteLineExtraValues;
 }
 
 export interface QuoteShipping {
@@ -309,6 +312,11 @@ export interface QuoteConversionRef {
 }
 
 export interface QuoteDetail extends QuoteSummary {
+  /**
+   * Chỉ xem: bản ghi thấy được nhờ phạm vi xem theo nhánh (Phân quyền → Phạm vi xem), ngoài phạm vi ghi của người gọi.
+   * Giao diện ẩn mọi nút sửa, xoá, chuyển trạng thái; máy chủ vẫn chặn (403). Vắng là không giới hạn thêm.
+   */
+  readonly readOnly?: boolean;
   readonly acceptedVersion: number | null;
   readonly convertedAt: string | null;
   /** Có khi đã chuyển thành hợp đồng (`convertedAt`). */
@@ -324,6 +332,11 @@ export interface QuoteDetail extends QuoteSummary {
    * duyệt ngay (rỗng là duyệt thẳng). Phiên bản khác: rỗng (null).
    */
   readonly approvalCheck: readonly QuoteApprovalReason[] | null;
+  /**
+   * Luồng duyệt Hoạt động của Báo giá (Kinh doanh → Cấu hình → Quy trình duyệt); có thì luồng quyết định ai duyệt và
+   * mọi báo giá gửi duyệt đều đi theo luồng. Rỗng: dùng cách duyệt theo ngưỡng như trước.
+   */
+  readonly approvalFlow?: { readonly id: string; readonly name: string; readonly showDiagram: boolean } | null;
   /** PAKD của phiên bản đang xem; rỗng khi chưa lập. Người duyệt thấy doanh thu, giá vốn, lợi nhuận qua đây. */
   readonly businessPlan?: BusinessPlanDetail | null;
   /**
@@ -334,6 +347,11 @@ export interface QuoteDetail extends QuoteSummary {
 }
 
 export interface QuoteListQuery {
+  /**
+   * Màn duyệt danh sách xin thêm bản ghi thấy nhờ phạm vi xem theo nhánh (chỉ xem). Ô chọn để gắn đối tượng không gửi
+   * cờ này nên chỉ thấy bản ghi mình được ghi.
+   */
+  readonly includeBranch?: boolean | 'true';
   readonly q?: string;
   readonly status?: QuoteStatus;
   readonly customerId?: string;
@@ -372,6 +390,13 @@ export interface CreateQuoteRequest {
   readonly quoteTypeId?: string | null;
   /** Giá trị trường tuỳ biến theo id định nghĩa; kiểm kiểu và lựa chọn, chưa ép bắt buộc (báo giá chưa có dòng). */
   readonly customFields?: Readonly<Record<string, CustomFieldValue | null>>;
+  /** Trường thêm nhanh: thay toàn bộ danh sách (xem `SaveQuoteExtraField`). */
+  readonly extraFields?: readonly SaveQuoteExtraField[] | null;
+  /**
+   * Cột thêm nhanh của bảng dòng hàng: thay toàn bộ danh sách (xem `SaveQuoteLineColumn`). Không gửi: tự thêm các cột người
+   * lập đã tick "Lưu dùng lại".
+   */
+  readonly lineColumns?: readonly SaveQuoteLineColumn[] | null;
   /**
    * Tổ chức báo giá (plan mục 16.2). Không gửi: tổ chức mặc định (nếu có). `null`: không chọn. Tổ chức phải đang bật.
    */
@@ -406,6 +431,19 @@ export interface UpdateQuoteVersionRequest {
    * thiếu thì 400 nêu tên trường.
    */
   readonly customFields?: Readonly<Record<string, CustomFieldValue | null>>;
+  /** Trường thêm nhanh: thay toàn bộ danh sách (xem `SaveQuoteExtraField`). */
+  readonly extraFields?: readonly SaveQuoteExtraField[] | null;
+  /** Cột thêm nhanh của bảng dòng hàng: thay toàn bộ danh sách (thứ tự mảng là thứ tự hiển thị); `null` hoặc `[]` là bỏ hết cột (và giá trị ô). */
+  readonly lineColumns?: readonly SaveQuoteLineColumn[] | null;
+  /** Giá trị ô của cột thêm nhanh: gộp vào hiện có, chỉ gửi ô cần đổi (`null` hoặc rỗng là xoá ô). Id dòng, id cột không có trong phiên bản: 400. */
+  readonly lineCells?: SaveQuoteLineCells;
+  /** Khoá cột chuẩn bị tắt ở báo giá này: thay toàn bộ danh sách (`null` hoặc `[]` là bật lại hết); khoá lạ bị bỏ. */
+  readonly hiddenLineColumns?: readonly string[] | null;
+  /**
+   * Thứ tự hiển thị của mọi cột: mảng `std:<khoá cột chuẩn>` và id cột thêm nhanh (cột thêm nhanh mới gửi kèm `id` tự sinh ở
+   * `lineColumns` để đặt đúng vị trí). Thay toàn bộ; `null` hoặc `[]` về mặc định; mã lạ bị bỏ, cột thiếu tự thêm vào cuối.
+   */
+  readonly lineColumnOrder?: readonly string[] | null;
   /** Đổi tổ chức (chỉ khi Nháp); `null` là bỏ. Đổi mà không gửi `seller` thì chép thông tin tổ chức mới. */
   readonly organizationId?: string | null;
   /** Sửa thông tin tổ chức riêng cho báo giá; `null` là xoá. */
@@ -414,7 +452,14 @@ export interface UpdateQuoteVersionRequest {
 
 export interface SaveQuoteLineRequest {
   readonly revision: number;
-  readonly materialId: string;
+  /** Mặt hàng trong danh mục Kho. Bỏ trống khi `freeName` có giá trị (dòng tự do). */
+  readonly materialId?: string;
+  /**
+   * Dòng tự do (không lấy từ danh mục Kho): tên hàng hoá, dịch vụ. Có `freeName` thì `unit` và `overrideUnitPrice` bắt buộc,
+   * `overrideDiscountPercent` bị từ chối (giá nhập là giá bán), `overrideVatRate` rỗng là thuế mặc định. Khi sửa dòng tự do,
+   * gửi `freeName` để đổi tên. Dòng tự do không tồn kho, không giá vốn.
+   */
+  readonly freeName?: string | null;
   readonly quantity: number;
   /** Đơn vị bán; mặc định đơn vị trong danh mục Kho. */
   readonly unit?: string | null;
@@ -553,6 +598,9 @@ export interface ApprovalBinding {
   readonly procedureDefinitionId: string | null;
   readonly procedureDefinitionName: string | null;
   readonly updatedAt: string | null;
+  /** Có khi cách duyệt đang do một luồng duyệt Hoạt động (Quy trình duyệt trong Kinh doanh) quyết định. */
+  readonly flowId?: string | null;
+  readonly flowName?: string | null;
 }
 
 export interface SaveApprovalBindingRequest {

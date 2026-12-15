@@ -3,11 +3,14 @@
 import type { CalendarRoom, CalendarRoomBooking } from '@enterprise-platform/contracts-calendar';
 import { ChevronDown, ChevronLeft, ChevronRight, DoorOpen, Plus } from 'lucide-react';
 import { useMemo } from 'react';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import type { RoomsViewMode } from './calendar-prefs';
+import { MonthView } from './month-view';
 import { BUSY_LABEL } from './item-view';
-import { sameDay, toYmd, WEEKDAY_SHORT, weekdayIndex, hhmmOfIso, formatDateOf } from './date-utils';
+import { sameDay, toYmd, WEEKDAY_SHORT, weekdayIndex, hhmmOfIso, formatDateOf, monthTitle } from './date-utils';
 import { isChecked, toggleAmong } from './filter-model';
 import { PopoverButton } from './popover';
-import { bookingsOfCell } from './room-model';
+import { bookingDisplayItems, bookingKey, bookingsOfCell } from './room-model';
 import { safeColor } from './item-view';
 import { weekDays } from './calendar-layout';
 import styles from './rooms-view.module.css';
@@ -52,8 +55,9 @@ function RoomFilter({ rooms, selected, onChange }: { readonly rooms: readonly Ca
 }
 
 /**
- * Tab "Phòng họp": lưới tuần, hàng là phòng, cột là ngày. Mỗi ô liệt kê các lượt đặt (giờ và tiêu đề; lịch ẩn danh hiện
- * "Bận"). Bấm vào chỗ trống của ô để tạo lịch với phòng và giờ trống đầu tiên của ngày đó.
+ * Tab "Phòng họp": mặc định lưới tháng như tab Lịch (mỗi lượt đặt là một dòng "phòng · cuộc họp"; bấm ngày hoặc "+ N lượt khác" mở
+ * danh sách lượt đặt của ngày). Chế độ phụ là lưới tuần: hàng là phòng, cột là ngày, mỗi ô liệt kê các lượt đặt (giờ và tiêu đề;
+ * lịch ẩn danh hiện "Bận"); bấm vào chỗ trống của ô để tạo lịch với phòng và giờ trống đầu tiên của ngày đó.
  */
 export function RoomsView({
   rooms,
@@ -61,13 +65,18 @@ export function RoomsView({
   anchor,
   today,
   roomIds,
+  mode,
+  narrow = false,
   canBook,
   loading,
+  onModeChange,
+  onOpenDay,
   onRoomIdsChange,
   onToday,
   onStep,
   onCreate,
   onCreateInCell,
+  onCreateOnDay,
   onOpenBooking,
 }: {
   readonly rooms: readonly CalendarRoom[];
@@ -75,13 +84,20 @@ export function RoomsView({
   readonly anchor: Date;
   readonly today: Date;
   readonly roomIds: readonly string[];
+  readonly mode: RoomsViewMode;
+  readonly narrow?: boolean;
   readonly canBook: boolean;
   readonly loading: boolean;
+  readonly onModeChange: (next: RoomsViewMode) => void;
+  /** Mở danh sách lượt đặt của một ngày (lưới tháng). */
+  readonly onOpenDay: (day: Date) => void;
   readonly onRoomIdsChange: (next: string[]) => void;
   readonly onToday: () => void;
   readonly onStep: (direction: -1 | 1) => void;
   readonly onCreate: () => void;
   readonly onCreateInCell: (room: CalendarRoom, day: Date) => void;
+  /** Đặt phòng vào một ngày (lưới tháng): chưa chọn phòng. */
+  readonly onCreateOnDay: (day: Date) => void;
   readonly onOpenBooking: (booking: CalendarRoomBooking) => void;
 }) {
   const days = useMemo(() => weekDays(anchor), [anchor]);
@@ -89,6 +105,10 @@ export function RoomsView({
     () => rooms.filter((room) => room.active && (roomIds.length === 0 || roomIds.includes(room.id))).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'vi')),
     [rooms, roomIds],
   );
+  const byMonth = mode === 'month';
+  const shownBookings = useMemo(() => (roomIds.length === 0 ? bookings : bookings.filter((booking) => roomIds.includes(booking.roomId))), [bookings, roomIds]);
+  const monthItems = useMemo(() => bookingDisplayItems(shownBookings, rooms), [shownBookings, rooms]);
+  const byKey = useMemo(() => new Map(shownBookings.map((booking) => [bookingKey(booking), booking])), [shownBookings]);
   return (
     <div className={styles.rooms}>
       <div className={shell.toolbar}>
@@ -96,17 +116,29 @@ export function RoomsView({
           <button type="button" className={ui.btnGhost} onClick={onToday}>
             Hôm nay
           </button>
-          <button type="button" className={ui.btnIcon} aria-label="Tuần trước" onClick={() => onStep(-1)}>
+          <button type="button" className={ui.btnIcon} aria-label={byMonth ? 'Tháng trước' : 'Tuần trước'} onClick={() => onStep(-1)}>
             <ChevronLeft size={18} aria-hidden />
           </button>
-          <button type="button" className={ui.btnIcon} aria-label="Tuần sau" onClick={() => onStep(1)}>
+          <button type="button" className={ui.btnIcon} aria-label={byMonth ? 'Tháng sau' : 'Tuần sau'} onClick={() => onStep(1)}>
             <ChevronRight size={18} aria-hidden />
           </button>
-          <h2 className={shell.period}>
-            {formatDateOf(days[0])} - {formatDateOf(days[6])}
-          </h2>
+          <h2 className={shell.period}>{byMonth ? monthTitle(anchor) : `${formatDateOf(days[0])} - ${formatDateOf(days[6])}`}</h2>
         </div>
         <div className={shell.toolbarGroup}>
+          <div className={shell.viewSelect}>
+            <SearchableSelect
+              options={[
+                { value: 'month', label: 'Lưới tháng' },
+                { value: 'week', label: 'Lưới tuần theo phòng' },
+              ]}
+              value={mode}
+              height={36}
+              searchInDropdown
+              hideDropdownSearch
+              dropdownMinWidth={200}
+              onChange={(value) => value && onModeChange(value as RoomsViewMode)}
+            />
+          </div>
           <RoomFilter rooms={rooms.filter((room) => room.active)} selected={roomIds} onChange={onRoomIdsChange} />
           {canBook ? (
             <button type="button" className={ui.btnPrimary} onClick={onCreate}>
@@ -115,7 +147,27 @@ export function RoomsView({
           ) : null}
         </div>
       </div>
-      {visible.length === 0 ? (
+      {byMonth && rooms.length > 0 ? (
+        <div className={shell.viewArea} aria-busy={loading}>
+          <MonthView
+            items={monthItems}
+            anchor={anchor}
+            today={today}
+            showSubject={false}
+            narrow={narrow}
+            canCreate={canBook}
+            clickOpensDay
+            moreLabel="lượt đặt"
+            createLabel="Đặt phòng"
+            onOpenItem={(item) => {
+              const found = byKey.get(item.key);
+              if (found) onOpenBooking(found);
+            }}
+            onCreateOnDay={(day) => canBook && onCreateOnDay(day)}
+            onOpenDay={onOpenDay}
+          />
+        </div>
+      ) : visible.length === 0 ? (
         <p className={styles.empty}>{rooms.length === 0 ? 'Chưa có phòng họp nào. Quản trị lịch có thể thêm phòng trong Cài đặt.' : 'Không có phòng họp nào khớp bộ lọc.'}</p>
       ) : (
         <div className={styles.scroll} aria-busy={loading}>

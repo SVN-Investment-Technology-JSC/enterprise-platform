@@ -4,7 +4,7 @@ import { CheckCircle2, CircleDot, RotateCcw } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CrmDialog } from '../components/crm-ui';
 import styles from '../sales.module.scss';
-import { Card, PageHeader, useLeaveGuard } from '../ui';
+import { Card, HelpTip, PageHeader, useLeaveGuard } from '../ui';
 import local from './settings.module.scss';
 import { settingsTabInfo, type CrmSettingsTab } from './settings.model';
 
@@ -81,10 +81,10 @@ export function useSettingsGuard(): (action: () => void) => void {
 
 // --- Đầu mục và thẻ form -----------------------------------------------------------------
 
-/** Đầu trang của một mục cấu hình: tên mục và câu mô tả lấy từ mục lục, nút chính bên phải. */
-export function SettingsHeader({ tab, count, actions, description }: { tab: CrmSettingsTab; count?: number; actions?: ReactNode; description?: ReactNode }) {
+/** Đầu trang của một mục cấu hình: tên mục lấy từ mục lục, nút chính bên phải. */
+export function SettingsHeader({ tab, count, actions }: { tab: CrmSettingsTab; count?: number; actions?: ReactNode }) {
   const info = settingsTabInfo(tab);
-  return <PageHeader title={info.label} count={count} description={description ?? info.description} actions={actions} />;
+  return <PageHeader title={info.label} count={count} actions={actions} />;
 }
 
 /**
@@ -206,13 +206,14 @@ export function ActiveSwitch({
 export function SwitchField({
   checked,
   label,
-  hint,
+  help,
   onChange,
   disabled,
 }: {
   checked: boolean;
   label: string;
-  hint?: ReactNode;
+  /** Giải thích hiện trong tooltip dấu ? cạnh nhãn. */
+  help?: string;
   onChange: (next: boolean) => void;
   disabled?: boolean;
 }) {
@@ -230,8 +231,10 @@ export function SwitchField({
         <span className={local.switchThumb} aria-hidden />
       </button>
       <span className={local.switchFieldText}>
-        <span className={local.switchFieldLabel}>{label}</span>
-        {hint ? <span className={local.switchFieldHint}>{hint}</span> : null}
+        <span className={local.switchFieldLabel}>
+          {label}
+          {help ? <HelpTip text={help} /> : null}
+        </span>
       </span>
     </div>
   );

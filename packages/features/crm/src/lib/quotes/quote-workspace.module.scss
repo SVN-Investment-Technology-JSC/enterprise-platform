@@ -906,3 +906,412 @@ button.fileMain {
   font-size: var(--fs-caption, 12px);
   font-weight: 600;
 }
+
+// --- Trường thêm nhanh (kiểu Excel) ------------------------------------------
+// Bố cục theo bề rộng của chính khối (container query), vì khối nằm trong cột trái hẹp của màn báo giá.
+
+.extraBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  grid-column: 1 / -1;
+  min-width: 0;
+  container: extra / inline-size;
+}
+
+.fieldRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+// Hẹp: thẻ, Tên và Giá trị đầy chiều rộng, công cụ nằm dưới cùng.
+.fieldRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--ept-border-default, #e4e7ec);
+  border-radius: 8px;
+  background: var(--ept-surface, #fff);
+
+  @container extra (min-width: 760px) {
+    grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr) auto;
+    align-items: start;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+}
+
+.fieldName {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+}
+
+.fieldValue {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 172px;
+  padding: 7px 8px;
+  overflow-y: auto;
+  resize: none;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.fieldTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 36px;
+
+  @container extra (min-width: 760px) {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+
+  button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+.fieldButtons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.saveTick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: var(--fs-small, 13px);
+  white-space: nowrap;
+  cursor: pointer;
+
+  input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--ept-primary-600, #2563eb);
+    cursor: pointer;
+  }
+}
+
+// Chỉ xám khi chưa nhập tên (không lưu được): kèm lý do ở tooltip.
+.saveTickBlocked {
+  color: var(--ept-text-muted, #667085);
+  cursor: not-allowed;
+
+  input {
+    cursor: not-allowed;
+  }
+}
+
+.fieldFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+// --- Cột thêm nhanh của bảng dòng hàng, dòng tự do ----------------------------
+
+.colPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ept-border-default, #d0d5dd);
+  border-radius: 8px;
+  background: var(--ept-surface, #fff);
+  box-shadow: 0 2px 8px rgb(16 24 40 / 8%);
+  container: cols / inline-size;
+}
+
+.colPanelHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.colClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ept-surface-muted, #f2f4f7);
+  }
+}
+
+.colHelp {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ept-text-muted, #667085);
+  cursor: help;
+}
+
+.colRows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+// Đủ rộng: tên cột và công cụ cùng một hàng; hẹp: công cụ xuống dưới tên.
+.colRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+
+  @container cols (min-width: 560px) {
+    grid-template-columns: minmax(180px, 1fr) auto;
+    align-items: center;
+  }
+}
+
+.colRowSelected {
+  border-color: var(--ept-primary-300, #93c5fd);
+  background: var(--ept-primary-50, #eff6ff);
+}
+
+.colRowOver {
+  border-color: var(--ept-primary-500, #3b82f6);
+  background: var(--ept-primary-100, #dbeafe);
+}
+
+.colMain {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.colGrip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 28px;
+  min-height: 36px;
+  color: var(--ept-text-muted, #667085);
+  cursor: grab;
+  touch-action: none;
+}
+
+.colShow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 28px;
+  min-height: 36px;
+  cursor: pointer;
+
+  input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--ept-primary-600, #2563eb);
+  }
+}
+
+.colLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-small, 13px);
+}
+
+.colName {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+}
+
+.colTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  padding-left: 34px;
+
+  @container cols (min-width: 560px) {
+    padding-left: 0;
+  }
+
+  button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+.colDropEnd {
+  padding: 8px;
+  border: 1px dashed var(--ept-border-default, #d0d5dd);
+  border-radius: 6px;
+  color: var(--ept-text-muted, #667085);
+  font-size: var(--fs-small, 13px);
+  text-align: center;
+}
+
+.colAdd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 8px;
+}
+
+.colAfter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-caption, 12px);
+  color: var(--ept-text-secondary, #475467);
+
+  select {
+    min-width: 140px;
+    height: 36px;
+  }
+}
+
+.colFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+
+  button {
+    min-height: 36px;
+  }
+}
+
+.colFootGap {
+  flex: 1 1 8px;
+}
+
+// Ô nhập ngay trong bảng dòng hàng (kiểu Excel): gọn, không viền cho tới khi trỏ vào.
+.cellInput {
+  width: 100%;
+  min-width: 60px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+
+  &:hover {
+    border-color: var(--ept-border-default, #d0d5dd);
+  }
+
+  &:focus {
+    border-color: var(--ept-primary-500, #3b82f6);
+    background: var(--ept-surface, #fff);
+    outline: none;
+  }
+}
+
+.cellInputNumeric {
+  text-align: right;
+}
+
+textarea.cellInput {
+  display: block;
+  min-height: 28px;
+  max-height: 124px;
+  padding: 4px 6px;
+  overflow-y: auto;
+  resize: none;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.freeLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px dashed var(--ept-border-default, #d0d5dd);
+  border-radius: 6px;
+  background: var(--ept-surface-muted, #f8fafc);
+}
+
+.freeField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  > span {
+    color: var(--ept-text-secondary, #475467);
+    font-size: var(--fs-caption, 12px);
+  }
+}
+
+.freeName {
+  flex: 1 1 200px;
+}
+
+.freeShort {
+  flex: 0 1 96px;
+}
+
+.freeMoney {
+  flex: 0 1 130px;
+}
+
+.freeActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 2px;
+}
+
+.freeRemember {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-caption, 12px);
+  cursor: pointer;
+}
+
+.freeError {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.cellDate {
+  display: block;
+  min-width: 120px;
+}

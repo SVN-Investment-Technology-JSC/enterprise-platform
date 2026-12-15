@@ -104,6 +104,7 @@ import { useFillViewportHeight } from './use-fill-viewport';
 import { ProjectQuickPanel } from './project-quick-panel';
 import quickStyles from './project-quick-panel.module.scss';
 import { useQuickProject } from './use-quick-project';
+import { useKeepInViewport } from './use-keep-in-viewport';
 
 const messageOf = (cause: unknown, fallback: string): string =>
   (cause as { message?: string })?.message ?? fallback;
@@ -403,6 +404,7 @@ export function ProjectsListView({
   const [searchFields, setSearchFields] = useState<readonly ProjectSearchField[]>(memory.search.fields);
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
   const searchBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(searchBox, searchPanelOpen);
   useEffect(() => {
     if (searchDraft === searchQuery) return undefined;
     const timer = window.setTimeout(() => setSearchQuery(searchDraft), 300);
@@ -510,6 +512,7 @@ export function ProjectsListView({
   const [exportMode, setExportMode] = useState<ExportMode>('fields');
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
+  useKeepInViewport(panelBox, panelOpen);
   const frame = useRef<HTMLDivElement>(null);
   // Thẻ danh sách chiếm đúng phần cao còn lại và cuộn bên trong, nên trang không bị cuộn thêm.
   useFillViewportHeight(frame, undefined, activeTab.id);
@@ -1143,13 +1146,6 @@ export function ProjectsListView({
         <div ref={frame} className={`${styles.ledgerCard} ${quickStyles.listPane}`}>
           <header className={styles.ledgerHead}>
             <div className={styles.reqHeadLeft}>
-              <ProjectTabBar
-                tabs={tabConfig.tabs.filter((tab) => tab.enabled || tab.id === activeTab.id).map(barItem)}
-                more={tabConfig.tabs.filter((tab) => !tab.enabled && tab.id !== activeTab.id).map(barItem)}
-                activeId={activeTab.id}
-                onSelect={selectTab}
-                onCustomize={() => setTabsOpen(true)}
-              />
               <div className={styles.timelinePanelBox}>
                 <div className={styles.mwSearchBox} role="search">
                   <Search size={14} aria-hidden className={styles.mwSearchIcon} />
@@ -1309,6 +1305,13 @@ export function ProjectsListView({
                 ) : null}
               </div>
               <ProjectCreatedRangeButton value={createdRange} onChange={setCreatedRange} />
+              <ProjectTabBar
+                tabs={tabConfig.tabs.filter((tab) => tab.enabled || tab.id === activeTab.id).map(barItem)}
+                more={tabConfig.tabs.filter((tab) => !tab.enabled && tab.id !== activeTab.id).map(barItem)}
+                activeId={activeTab.id}
+                onSelect={selectTab}
+                onCustomize={() => setTabsOpen(true)}
+              />
               <button
                 type="button"
                 className={wrapCells ? styles.timelineToggleOn : styles.timelineToggle}

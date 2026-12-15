@@ -1,5 +1,6 @@
 import {
   expandTenantActions,
+  isTenantActionRetired,
   TENANT_PERMISSION_ACTIONS,
   type TenantPermission,
   type TenantRole,
@@ -12,13 +13,13 @@ export interface GrantableAction {
   readonly group: string;
 }
 
-/** Danh mục action cấp được: toàn bộ TENANT_PERMISSION_ACTIONS, trừ `tenant.manage` và ký tự đại diện. */
+/** Danh mục action cấp được: toàn bộ TENANT_PERMISSION_ACTIONS, trừ `tenant.manage`, ký tự đại diện và khoá đã ngưng. */
 export const GRANTABLE_ACTIONS: readonly GrantableAction[] =
   TENANT_PERMISSION_ACTIONS.map((a): GrantableAction => ({
     key: a.key,
     label: a.label,
     group: a.group,
-  })).filter((a) => a.key !== 'tenant.manage' && !a.key.includes('*'));
+  })).filter((a) => a.key !== 'tenant.manage' && !a.key.includes('*') && !isTenantActionRetired(a.key));
 
 /** Vai trò hệ thống không liệt kê trong mục "Theo vai trò" (toàn quyền, không có action riêng). */
 const SKIPPED_ROLE_KEYS: ReadonlySet<string> = new Set(['tenant-admin']);

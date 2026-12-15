@@ -40,6 +40,12 @@ describe('menu Bán hàng', () => {
     expect(ids({ ...CRM_NO_CAPABILITIES, isTenantAdmin: true })).toEqual(CRM_VIEWS);
   });
 
+  it('crm.approval_flow.read vào được Cấu hình (chỉ mục Quy trình duyệt)', () => {
+    expect(ids({ ...CRM_NO_CAPABILITIES, canReadApprovalFlow: true })).toContain('settings');
+    expect(crmCapabilityLabels({ ...CRM_NO_CAPABILITIES, canReadApprovalFlow: true })).toContain('Xem Quy trình duyệt');
+    expect(crmCapabilityLabels({ ...CRM_NO_CAPABILITIES, canReadApprovalFlow: true, canWriteApprovalFlow: true })).toEqual(['Cấu hình Quy trình duyệt']);
+  });
+
   it('nhãn phạm vi và quyền tiếng Việt', () => {
     expect(crmScopeLabel(CRM_NO_CAPABILITIES)).toContain('cấp dưới');
     expect(crmScopeLabel({ ...CRM_NO_CAPABILITIES, canReadAll: true })).toBe('Toàn bộ dữ liệu CRM');

@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ProcedureInstance, ProcedureSourceSummary } from '@enterprise-platform/contracts-procedure-engine';
 import { InstanceSourceValue, SourceSummaryCard, sourceSummaryHref } from './instance-source';
+import { LinkedChildrenValue } from './linked-instance-refs';
 import { WorkspaceBoard } from './workspace-board';
 
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => null }));
@@ -106,6 +107,43 @@ describe('Hàng Nguồn', () => {
     expect(screen.getByText('Lịch bảo trì')).toBeTruthy();
     rerender(<InstanceSourceValue instance={instance({ sourceType: 'manual' })} />);
     expect(screen.getByText('Tạo thủ công')).toBeTruthy();
+  });
+});
+
+describe('Liên kết hồ sơ nối tiếp', () => {
+  const parentRef = { instanceId: 'p 1', code: 'HS-CHA', stepName: 'Chi tạm ứng' };
+
+  it('hồ sơ con: hàng Nguồn "Nối tiếp từ HS-xxx", có link khi được xem, chỉ mã khi không', () => {
+    const child = (canView?: boolean) =>
+      instance({ sourceType: 'linked_procedure', sourceId: 'p 1', linkedFrom: { ...parentRef, ...(canView === undefined ? {} : { canView }) } });
+    const { rerender, container } = render(<InstanceSourceValue instance={child(true)} />);
+    expect(container.textContent).toBe('Nối tiếp từ HS-CHA (bước “Chi tạm ứng”)');
+    expect(screen.getByRole('link', { name: 'HS-CHA' }).getAttribute('href')).toBe('#workspace/p%201');
+    rerender(<InstanceSourceValue instance={child(false)} />);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(container.textContent).toContain('HS-CHA');
+    // Server chưa ghi quyền xem: dựa vào danh sách đang thấy; mở ngay trong màn khi có onOpen.
+    const onOpen = jest.fn();
+    rerender(<InstanceSourceValue instance={child()} visibleIds={new Set(['p 1'])} onOpen={onOpen} />);
+    fireEvent.click(screen.getByRole('button', { name: 'HS-CHA' }));
+    expect(onOpen).toHaveBeenCalledWith('p 1');
+    rerender(<InstanceSourceValue instance={child()} visibleIds={new Set()} />);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('hồ sơ cha: danh sách hồ sơ nối tiếp kèm trạng thái', () => {
+    const { container } = render(
+      <LinkedChildrenValue
+        instance={instance({
+          linkedChildren: [
+            { instanceId: 'c1', code: 'HS-CON', status: 'running', canView: true },
+            { instanceId: 'c2', code: 'HS-KHAC', status: 'completed', canView: false },
+          ],
+        })}
+      />,
+    );
+    expect(container.textContent).toBe('HS-CON (Đang xử lý), HS-KHAC (Hoàn thành)');
+    expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['HS-CON']);
   });
 });
 

@@ -1,11 +1,9 @@
-import {
-  isTenantAdmin,
-  tenantActionHeld,
-  type TenantUserPrincipal,
-} from '@enterprise-platform/contracts-identity';
+import { type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import {
   fleetDispatchLink,
   type CalendarDispatch,
+  type CalendarDispatchHistory,
+  type CalendarDispatchReasonRequest,
   type CalendarDispatchProject,
   type CalendarDispatchesResponse,
   type CalendarDriver,
@@ -20,7 +18,11 @@ import {
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { CalendarDatabases } from './calendar.service.js';
 import * as store from './calendar-fleet.store.js';
-import { writeFleetDispatchEvent } from './calendar-events.js';
+import { fleetAccess, held, FLEET_ADMIN_NOTICE_PERMISSIONS, type FleetAccess } from './calendar-fleet-access.js';
+import * as requestStore from './calendar-fleet-requests.store.js';
+import { writeFleetDispatchEvent, writeFleetTripEvent } from './calendar-events.js';
+import { dispatchHistoryChanges, MAX_REASON, MIN_REASON, toHistoryEntry } from './calendar-fleet-history.js';
+import { noticesForCancel, noticesForCreate, noticesForUpdate, tripPayloads, type TripNotice, type TripSnapshot } from './calendar-fleet-notices.js';
 import { bool, color, csv, fail, instant, integer, optionalInteger, range, text, uuid, uuidList } from './calendar-input.js';
 
 /** Số khoảng thời gian tối đa trong một lần điều xe. */
@@ -33,12 +35,24 @@ const MAX_PROJECTS = 20;
 const MAX_DISPATCH_DAYS = 31;
 const MAX_QUERY_DAYS = 93;
 
-function held(principal: TenantUserPrincipal, action: string): boolean {
-  return isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage') || tenantActionHeld(principal.permissions, action);
+
+/** Dự án gửi lên: mỗi dự án có id hợp lệ; mã và tên là bản chụp để hiển thị. Trùng id chỉ giữ một. */
+export function parseDispatchProjects(value: unknown): CalendarDispatchProject[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) fail('Danh sách dự án không hợp lệ.');
+  if ((value as unknown[]).length > MAX_PROJECTS) fail(`Chọn tối đa ${MAX_PROJECTS} dự án cho một lịch điều xe.`);
+  const seen = new Map<string, CalendarDispatchProject>();
+  for (const raw of value as unknown[]) {
+    const entry = (raw ?? {}) as Record<string, unknown>;
+    const id = uuid(entry['id'], 'Dự án');
+    if (seen.has(id)) continue;
+    const code = text(entry['code'], 'Mã dự án', { max: 50 }) ?? '';
+    const name = text(entry['name'], 'Tên dự án', { max: 255 }) ?? '';
+    seen.set(id, { id, code, name: name || code });
+  }
+  return [...seen.values()];
 }
 
-/** Người giữ một trong các quyền này (và quản trị tenant) được báo khi có lịch điều xe mới. */
-const DISPATCH_RECIPIENT_PERMISSIONS = ['core.calendar.fleet.dispatch', 'core.calendar.settings'] as const;
 
 function notFound(message: string): never {
   throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND', message });
@@ -48,15 +62,10 @@ function forbidden(message: string): never {
   throw new ForbiddenException({ statusCode: 403, code: 'FORBIDDEN', message });
 }
 
-/** Người dùng có điều xe được không: quyền điều xe, hoặc quyền cấu hình Lịch biểu. */
-export function canDispatch(principal: TenantUserPrincipal): boolean {
-  return held(principal, 'core.calendar.fleet.dispatch') || held(principal, 'core.calendar.settings');
-}
-
 /**
  * Điều xe của Lịch biểu: xe, tài xế và lịch điều xe. Chức năng độc lập, chỉ dùng DB core (`core_schema.calendar_*`, migration
- * core 0032). Xem cần `core.calendar.read`; khai báo xe/tài xế cần `core.calendar.fleet.manage` (`core.calendar.settings` đã gồm); xếp lịch cần
- * `core.calendar.fleet.dispatch` (hoặc quyền cấu hình). Xe và tài xế không bị xếp trùng giờ.
+ * core 0032). Xem cần `core.calendar.read`; khai báo xe/tài xế cần `core.calendar.fleet.manage` (`core.calendar.settings` đã gồm); xếp và điều chỉnh
+ * lịch chỉ dành cho "Người điều chỉnh lịch điều xe" trong cấu hình Lịch biểu (trống thì chỉ quản trị tenant), xem `fleetAccess`. Xe và tài xế không bị xếp trùng giờ.
  */
 export class CalendarFleetService {
   constructor(private readonly databases: CalendarDatabases) {}
@@ -70,8 +79,15 @@ export class CalendarFleetService {
     if (!held(principal, 'core.calendar.fleet.manage')) forbidden('Bạn không có quyền khai báo xe và tài xế.');
   }
 
-  private dispatcher(principal: TenantUserPrincipal): void {
-    if (!canDispatch(principal)) forbidden('Bạn không có quyền điều xe.');
+  /** Quyền duyệt, điều chỉnh theo cấu hình của Lịch biểu (xem `fleetAccess`); đọc cấu hình mỗi lần để đổi danh sách có hiệu lực ngay. */
+  private async access(principal: TenantUserPrincipal): Promise<FleetAccess> {
+    const db = await this.databases.pool(principal.tenantId);
+    return fleetAccess(principal, await requestStore.readSettings(db).catch(() => null));
+  }
+
+  /** Người điều chỉnh lịch điều xe (và điều xe trực tiếp): có tên trong danh sách cấu hình, hoặc quản trị tenant (danh sách trống thì chỉ quản trị tenant). */
+  private async dispatcher(principal: TenantUserPrincipal): Promise<void> {
+    if (!(await this.access(principal)).adjust) forbidden('Bạn không có quyền điều chỉnh lịch điều xe. Nhờ quản trị thêm tên bạn vào "Người điều chỉnh lịch điều xe" trong Cài đặt Lịch biểu.');
   }
 
   /* ----------------------------- danh mục ----------------------------- */
@@ -169,6 +185,65 @@ export class CalendarFleetService {
     });
   }
 
+  /* ----------------------- lịch sử điều chỉnh chuyến ----------------------- */
+
+  /** Ghi một dòng lịch sử (khi đã có bảng, migration core 0054; chưa có thì bỏ qua êm). Gọi trong giao dịch của thao tác. */
+  private async trace(
+    db: store.FleetDb,
+    principal: TenantUserPrincipal,
+    dispatchId: string,
+    action: 'CREATED' | 'APPROVED' | 'UPDATED' | 'CANCELLED' | 'RESTORED',
+    detail: { readonly requestId?: string | null; readonly reason?: string | null; readonly changes?: readonly unknown[] } = {},
+  ): Promise<void> {
+    if (!(await store.historyAvailable(db))) return;
+    await store.insertHistory(db, {
+      dispatchId,
+      requestId: detail.requestId ?? null,
+      action,
+      actorUserId: principal.userId,
+      actorName: principal.displayName,
+      reason: detail.reason ?? null,
+      changes: detail.changes ?? [],
+    });
+  }
+
+  /**
+   * Lý do điều chỉnh gửi lên (3 đến 500 ký tự). BẮT BUỘC khi chuyến đã duyệt từ một đăng ký xe và đã có bảng lịch sử; chuyến xếp trực tiếp thì tuỳ chọn.
+   * Trả lý do (hoặc null) và đăng ký gốc của chuyến để ghi cùng dòng lịch sử.
+   */
+  private async adjustReason(db: store.FleetDb, dispatchId: string, value: unknown): Promise<{ readonly reason: string | null; readonly requestId: string | null }> {
+    const reason = text(value, 'Lý do điều chỉnh', { max: MAX_REASON });
+    const available = await store.historyAvailable(db);
+    const requestId = available ? await store.requestOfDispatch(db, dispatchId) : null;
+    if (reason !== null && reason.length < MIN_REASON) fail(`Lý do điều chỉnh tối thiểu ${MIN_REASON} ký tự.`);
+    if (requestId && reason === null) fail(`Nhập lý do điều chỉnh (${MIN_REASON} đến ${MAX_REASON} ký tự): chuyến này đã được duyệt từ đăng ký xe.`);
+    return { reason, requestId };
+  }
+
+  /**
+   * Lịch sử của một chuyến, mới nhất trên cùng. Mức đầy đủ (người làm, lý do): người duyệt, người điều chỉnh, người cấu hình và người dùng xe của chuyến.
+   * Mức cơ bản (chỉ đổi gì, lúc nào, không người làm và lý do): tài xế của chuyến. Người khác 403.
+   */
+  async dispatchHistory(principal: TenantUserPrincipal, id: string): Promise<CalendarDispatchHistory> {
+    this.reader(principal);
+    const dispatchId = uuid(id, 'Lịch điều xe');
+    const db = await this.databases.pool(principal.tenantId);
+    const dispatch = await store.getDispatch(db, dispatchId);
+    if (!dispatch) notFound('Không tìm thấy lịch điều xe.');
+    const self = principal.userId.toLowerCase();
+    const access = await this.access(principal);
+    const full = access.adjust || access.approve || held(principal, 'core.calendar.settings') || (dispatch as CalendarDispatch).requesterUserId?.toLowerCase() === self;
+    let level: CalendarDispatchHistory['level'] = 'full';
+    if (!full) {
+      const driver = (dispatch as CalendarDispatch).driverId ? await store.getDriver(db, (dispatch as CalendarDispatch).driverId as string) : null;
+      if (!driver || driver.userId?.toLowerCase() !== self) forbidden('Bạn không có quyền xem lịch sử chuyến này.');
+      level = 'basic';
+    }
+    if (!(await store.historyAvailable(db))) return { available: false, level, requestId: null, entries: [] };
+    const [rows, requestId] = await Promise.all([store.listHistoryRows(db, dispatchId), store.requestOfDispatch(db, dispatchId)]);
+    return { available: true, level, requestId, entries: rows.map((row) => toHistoryEntry(row, level)) };
+  }
+
   /* ---------------------------- lịch điều xe ---------------------------- */
 
   async dispatches(principal: TenantUserPrincipal, query: { from?: unknown; to?: unknown; vehicleIds?: unknown }): Promise<CalendarDispatchesResponse> {
@@ -180,13 +255,15 @@ export class CalendarFleetService {
   }
 
   async createDispatch(principal: TenantUserPrincipal, request: SaveCalendarDispatchRequest): Promise<CalendarDispatch> {
-    this.dispatcher(principal);
+    await this.dispatcher(principal);
     const input = this.parseDispatch(request);
     return this.databases.transaction(principal.tenantId, async (db) => {
       await this.check(db, input, null);
       const id = await store.insertDispatch(db, input, principal.userId);
       const created = (await store.getDispatch(db, id)) as CalendarDispatch;
+      await this.trace(db, principal, created.id, 'CREATED');
       await this.announce(db, principal, [created]);
+      await this.tell(db, principal, [created], noticesForCreate(await this.snapshot(db, created)));
       return created;
     });
   }
@@ -196,6 +273,8 @@ export class CalendarFleetService {
     const first = created[0];
     if (!first) return;
     const last = created[created.length - 1] as CalendarDispatch;
+    // Báo những người điều chỉnh đã chọn; chưa chọn ai thì báo quản trị tenant.
+    const adjusters = (await requestStore.readSettings(db).catch(() => null))?.adjusterUserIds ?? [];
     await writeFleetDispatchEvent(db, principal.tenantId, {
       eventId: first.id,
       dispatchIds: created.map((dispatch) => dispatch.id),
@@ -209,14 +288,48 @@ export class CalendarFleetService {
       purpose: first.purpose,
       actorUserId: principal.userId,
       actorName: principal.displayName,
-      recipientPermissions: DISPATCH_RECIPIENT_PERMISSIONS,
+      recipientUserIds: adjusters,
+      recipientPermissions: adjusters.length > 0 ? [] : FLEET_ADMIN_NOTICE_PERMISSIONS,
       deepLink: fleetDispatchLink(first.id, first.startAt),
     });
   }
 
+  /** Lịch điều xe kèm tài khoản của tài xế (tài xế chỉ có tên, không có tài khoản, thì không có người để báo). */
+  private async snapshot(db: store.FleetDb, dispatch: CalendarDispatch): Promise<TripSnapshot> {
+    const driver = dispatch.driverId ? await store.getDriver(db, dispatch.driverId) : null;
+    return { dispatch, driverUserId: driver?.userId ?? null };
+  }
+
+  /**
+   * Báo tài xế và người đặt xe về chuyến (được điều, đổi, thôi phụ trách, huỷ): một dòng outbox cho mỗi nhóm cùng loại, ghi trong
+   * CÙNG giao dịch với việc xếp lịch. `created` là các khoảng thời gian của lượt (một khoảng khi sửa hoặc huỷ). Người thao tác không
+   * được báo; không có người nhận thì không ghi gì.
+   */
+  private async tell(db: store.FleetDb, principal: TenantUserPrincipal, created: readonly CalendarDispatch[], notices: readonly TripNotice[]): Promise<void> {
+    const first = created[0];
+    if (!first || notices.length === 0) return;
+    const last = created[created.length - 1] as CalendarDispatch;
+    const payloads = tripPayloads(notices, { first, last, periodCount: created.length }, { userId: principal.userId, name: principal.displayName });
+    for (const payload of payloads) await writeFleetTripEvent(db, principal.tenantId, payload);
+  }
+
+  /**
+   * Tạo chuyến khi DUYỆT một đăng ký xe, trong giao dịch của người gọi: kiểm xe và tài xế (trùng giờ, đủ chỗ), ghi chuyến, báo người giữ quyền điều xe
+   * và báo TÀI XẾ. Người đăng ký (là `requesterUserId` của chuyến) không nhận thông báo "được điều xe" vì đã nhận thông báo "đăng ký đã được duyệt".
+   */
+  async dispatchApproved(db: store.FleetDb, principal: TenantUserPrincipal, input: store.DispatchInput, requestId: string): Promise<CalendarDispatch> {
+    await this.check(db, input, null);
+    const id = await store.insertDispatch(db, input, principal.userId);
+    const created = (await store.getDispatch(db, id)) as CalendarDispatch;
+    await this.trace(db, principal, id, 'APPROVED', { requestId });
+    await this.announce(db, principal, [created]);
+    await this.tell(db, principal, [created], noticesForCreate(await this.snapshot(db, created)).filter((notice) => notice.audience === 'driver'));
+    return created;
+  }
+
   /** Điều xe cho nhiều khoảng thời gian (mỗi khoảng một lịch). Tất cả hoặc không: khoảng nào trùng giờ thì cả lượt bị từ chối. */
   async createDispatches(principal: TenantUserPrincipal, request: SaveCalendarDispatchBatchRequest): Promise<CalendarDispatchesResponse> {
-    this.dispatcher(principal);
+    await this.dispatcher(principal);
     const body = (request ?? {}) as unknown as Record<string, unknown>;
     const periods = body['periods'];
     if (!Array.isArray(periods) || periods.length === 0) fail('Chọn ít nhất một khoảng thời gian.');
@@ -245,51 +358,87 @@ export class CalendarFleetService {
         }
         const id = await store.insertDispatch(db, input, principal.userId);
         created.push((await store.getDispatch(db, id)) as CalendarDispatch);
+        await this.trace(db, principal, id, 'CREATED');
       }
       await this.announce(db, principal, created);
+      // Cả lượt chung một thông báo cho tài xế và người đặt (mọi khoảng thời gian cùng xe, tài xế, người đặt).
+      const first = created[0];
+      if (first) await this.tell(db, principal, created, noticesForCreate(await this.snapshot(db, first)));
       return { dispatches: created };
     });
   }
 
   async updateDispatch(principal: TenantUserPrincipal, id: string, request: SaveCalendarDispatchRequest): Promise<CalendarDispatch> {
-    this.dispatcher(principal);
+    await this.dispatcher(principal);
     const dispatchId = uuid(id, 'Lịch điều xe');
     const input = this.parseDispatch(request);
     return this.databases.transaction(principal.tenantId, async (db) => {
       const existing = await store.getDispatch(db, dispatchId);
       if (!existing || existing.status !== 'ACTIVE') notFound('Không tìm thấy lịch điều xe.');
       await this.check(db, input, dispatchId);
+      const before = await this.snapshot(db, existing);
       await store.updateDispatch(db, dispatchId, input);
-      return (await store.getDispatch(db, dispatchId)) as CalendarDispatch;
+      const after = (await store.getDispatch(db, dispatchId)) as CalendarDispatch;
+      const changes = dispatchHistoryChanges(existing, after);
+      if (changes.length > 0) {
+        const why = await this.adjustReason(db, dispatchId, (request as unknown as Record<string, unknown> | undefined)?.['reason']);
+        await this.trace(db, principal, dispatchId, 'UPDATED', { requestId: why.requestId, reason: why.reason, changes });
+      }
+      await this.tell(db, principal, [after], noticesForUpdate(before, await this.snapshot(db, after)));
+      return after;
     });
   }
 
   /** Huỷ lịch điều xe (giữ lại để tra cứu, không còn chiếm xe và tài xế). */
-  async cancelDispatch(principal: TenantUserPrincipal, id: string): Promise<void> {
-    this.dispatcher(principal);
+  async cancelDispatch(principal: TenantUserPrincipal, id: string, request?: CalendarDispatchReasonRequest): Promise<void> {
+    await this.dispatcher(principal);
     const dispatchId = uuid(id, 'Lịch điều xe');
     await this.databases.transaction(principal.tenantId, async (db) => {
       const existing = await store.getDispatch(db, dispatchId);
       if (!existing || existing.status !== 'ACTIVE') notFound('Không tìm thấy lịch điều xe.');
+      const why = await this.adjustReason(db, dispatchId, request?.reason);
+      const notices = noticesForCancel(await this.snapshot(db, existing as CalendarDispatch));
       await store.cancelDispatch(db, dispatchId);
+      await this.trace(db, principal, dispatchId, 'CANCELLED', { requestId: why.requestId, reason: why.reason });
+      await this.tell(db, principal, [existing as CalendarDispatch], notices);
     });
   }
 
-  /** Dự án gửi lên: mỗi dự án có id hợp lệ; mã và tên là bản chụp để hiển thị. Trùng id chỉ giữ một. */
+  /** Khôi phục chuyến đã huỷ: kiểm lại xe và tài xế còn rảnh như khi xếp mới, báo tài xế và người dùng xe như được điều lại. */
+  async restoreDispatch(principal: TenantUserPrincipal, id: string, request?: CalendarDispatchReasonRequest): Promise<CalendarDispatch> {
+    await this.dispatcher(principal);
+    const dispatchId = uuid(id, 'Lịch điều xe');
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      const existing = await store.getDispatch(db, dispatchId);
+      if (!existing || existing.status !== 'CANCELLED') notFound('Không tìm thấy chuyến đã huỷ.');
+      const chuyen = existing as CalendarDispatch;
+      const why = await this.adjustReason(db, dispatchId, request?.reason);
+      await this.check(
+        db,
+        {
+          vehicleId: chuyen.vehicleId,
+          driverId: chuyen.driverId,
+          startAt: new Date(chuyen.startAt),
+          endAt: new Date(chuyen.endAt),
+          destination: chuyen.destination,
+          purpose: chuyen.purpose,
+          passengers: chuyen.passengers,
+          requesterUserId: chuyen.requesterUserId,
+          projects: chuyen.projects,
+          note: chuyen.note,
+        },
+        dispatchId,
+      );
+      await store.restoreDispatch(db, dispatchId);
+      const restored = (await store.getDispatch(db, dispatchId)) as CalendarDispatch;
+      await this.trace(db, principal, dispatchId, 'RESTORED', { requestId: why.requestId, reason: why.reason });
+      await this.tell(db, principal, [restored], noticesForCreate(await this.snapshot(db, restored)));
+      return restored;
+    });
+  }
+
   private parseProjects(value: unknown): CalendarDispatchProject[] {
-    if (value === undefined || value === null) return [];
-    if (!Array.isArray(value)) fail('Danh sách dự án không hợp lệ.');
-    if ((value as unknown[]).length > MAX_PROJECTS) fail(`Chọn tối đa ${MAX_PROJECTS} dự án cho một lịch điều xe.`);
-    const seen = new Map<string, CalendarDispatchProject>();
-    for (const raw of value as unknown[]) {
-      const entry = (raw ?? {}) as Record<string, unknown>;
-      const id = uuid(entry['id'], 'Dự án');
-      if (seen.has(id)) continue;
-      const code = text(entry['code'], 'Mã dự án', { max: 50 }) ?? '';
-      const name = text(entry['name'], 'Tên dự án', { max: 255 }) ?? '';
-      seen.set(id, { id, code, name: name || code });
-    }
-    return [...seen.values()];
+    return parseDispatchProjects(value);
   }
 
   private parseDispatch(request: SaveCalendarDispatchRequest): store.DispatchInput {

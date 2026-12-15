@@ -7,6 +7,7 @@
 import {
   bindQuoteText,
   decodeBase64,
+  withQuoteAutoBlocks,
   type QuoteLayout,
   type QuoteLayoutAlign,
   type QuoteLayoutBlock,
@@ -23,7 +24,7 @@ import {
 } from '@enterprise-platform/contracts-crm';
 import type * as Docx from 'docx';
 import { QuoteExportError } from './export-error';
-import { isEmbeddedImage, lineTableRows, visibleLineColumns } from './quote-layout-blocks';
+import { isEmbeddedImage, lineCellText, lineTableRows, printableTermItems, visibleLineColumns } from './quote-layout-blocks';
 import { companyHeaderLogo, type QuoteLayoutData } from './quote-layout.data';
 import { quoteLayoutPageSize } from './quote-layout-view';
 
@@ -254,14 +255,14 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const lineTable = (block: QuoteLayoutLineTableBlock) => {
-    const columns = visibleLineColumns(block);
+    const columns = visibleLineColumns(block, data.lineExtraColumns, data.lineHiddenColumns, data.lineColumnOrder);
     if (!columns.length) return [];
     const widths = columns.map((column) => Math.round((contentTwips * column.widthPct) / 100));
     const header = new TableRow({
       tableHeader: true,
       cantSplit: true,
       children: columns.map((column, index) =>
-        cell([paragraph(runs(bind(column.label), { bold: true }), { align: 'center' })], widths[index], {
+        cell([paragraph(runs(column.extraId !== undefined ? column.label : bind(column.label), { bold: true }), { align: 'center' })], widths[index], {
           shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F1F5F9' },
           verticalAlign: VerticalAlignTable.CENTER,
         }),
@@ -283,7 +284,7 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
       return new TableRow({
         cantSplit: true,
         children: columns.map((column, index) =>
-          cell([paragraph(runs(row.line.cells[column.key]), { align: column.align })], widths[index], shading),
+          cell([paragraph(runs(lineCellText(row.line, column)), { align: column.align })], widths[index], shading),
         ),
       });
     });
@@ -334,14 +335,15 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const terms = (block: QuoteLayoutTermsBlock) =>
-    block.items.map((item, index) => {
+    printableTermItems(block.items, bind).map((item, index) => {
       const prefix = block.numbered ? `${index + 1}. ` : '';
       const value = bind(item.value);
       // Giá trị nhiều dòng bắt đầu ở dòng dưới nhãn, giống màn xem trước.
       const label = item.label ? `${bind(item.label)}:${/\r?\n/.test(value) ? '\n' : ' '}` : '';
       return paragraph([...runs(prefix), ...runs(label, { bold: true }), ...runs(value)], {
         before: mmToTwip(0.6),
-        ...(block.numbered ? { indentLeft: mmToTwip(6), hanging: mmToTwip(6) } : {}),
+        indentLeft: mmToTwip(6),
+        hanging: mmToTwip(6),
       });
     });
 
@@ -414,7 +416,7 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const children: Array<Docx.Paragraph | Docx.Table> = [];
-  for (const block of layout.blocks) {
+  for (const block of withQuoteAutoBlocks(layout, data).blocks) {
     if (block.marginTopMm) children.push(gap(block.marginTopMm));
     children.push(...blockChildren(block));
   }

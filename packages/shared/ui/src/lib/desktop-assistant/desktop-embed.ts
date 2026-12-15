@@ -13,8 +13,8 @@ import { classifyLink, getDesktopHost, postToHost, useDesktopLinkGuard, useDeskt
  */
 export const DESKTOP_EMBED_ATTRIBUTE = 'data-ep-desktop';
 
-/** Đường dẫn (không tính truy vấn) của các trang vẽ được ở chế độ nhúng: mọi app phân hệ và vài trang của core có khung sáng. */
-const EMBEDDABLE_PAGE = /^\/(?:modules\/[a-z][a-z0-9-]*(?:\/|$)|calendar(?:\/|$)|applications(?:\/|$))/;
+/** Đường dẫn (không tính truy vấn) của các trang vẽ được ở chế độ nhúng: mọi app phân hệ và vài trang của core có khung sáng (Lịch, Báo cáo, Mail, Ứng dụng). */
+const EMBEDDABLE_PAGE = /^\/(?:modules\/[a-z][a-z0-9-]*(?:\/|$)|calendar(?:\/|$)|mail(?:\/|$)|reports(?:\/|$)|applications(?:\/|$))/;
 
 /** Trang có thể đi tới NGAY trong khung xử lý (điều hướng thường của trang, không nhờ app). */
 export function isEmbeddablePage(pathname: string): boolean {

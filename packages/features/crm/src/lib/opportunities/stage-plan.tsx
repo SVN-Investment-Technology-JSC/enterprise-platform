@@ -199,7 +199,7 @@ export function StagePlanPanel({
   }, [people, rows, canEdit, canSkip, open, currentUserId, savingStage, bulkBusy, assignOne]);
 
   return (
-    <Card flush title="Kế hoạch giai đoạn" subtitle="Ai đảm nhận từng giai đoạn và hạn hoàn thành." aria-label="Kế hoạch giai đoạn">
+    <Card flush title="Kế hoạch giai đoạn" aria-label="Kế hoạch giai đoạn">
       {missing.length ? (
         <div className={view.cardNotice}>
           <Callout tone="warning" role="status">
@@ -306,7 +306,7 @@ function AssigneeDialog({
   return (
     <CrmDialog open title="Hạn và người đảm nhận" subtitle={item.stage.name} submitting={submitting} dirty={dirty} error={error} onClose={onClose} onSubmit={() => void submit()}>
       <div className={styles.fieldGrid}>
-        <Field label="Người đảm nhận" wide hint="Có thể đổi nhanh ngay trên bảng; để trống là bỏ gán người.">
+        <Field label="Người đảm nhận" wide>
           <PersonSelect people={people} currentUserId={currentUserId} value={assignee} placeholder="Chọn người đảm nhận" aria-label="Người đảm nhận" onChange={setAssignee} />
         </Field>
         <Field label="Hạn hoàn thành" wide>
@@ -347,7 +347,6 @@ function SkipStageDialog({
       open
       danger
       title={`Bỏ qua giai đoạn ${item.stage.name}`}
-      subtitle="Giai đoạn bỏ qua không cần làm nữa; lý do được ghi vào lịch sử giai đoạn."
       submitLabel="Xác nhận bỏ qua"
       submitting={submitting}
       dirty={reason.trim() !== ''}

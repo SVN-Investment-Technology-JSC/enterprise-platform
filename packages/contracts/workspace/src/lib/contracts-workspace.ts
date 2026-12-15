@@ -682,6 +682,25 @@ export interface AutoProjectUnit {
   readonly unitId: string;
   readonly projectRoleId: string;
   readonly includeChildren: boolean;
+  /**
+   * Người của phòng ban này KHÔNG tự thêm từ dòng này (bớt thành viên thừa). Vắng hoặc rỗng: thêm cả phòng ban. Người
+   * bị loại vẫn được thêm nếu có trong danh sách nhân viên cụ thể hoặc thuộc một phòng ban khác không loại họ.
+   */
+  readonly excludedUserIds?: readonly string[];
+}
+
+/** Số người tối đa loại trừ cho MỘT phòng ban. */
+export const AUTO_PROJECT_EXCLUDED_MAX = 500;
+/** Số nhân viên cụ thể tối đa trong cấu hình tự thêm. */
+export const AUTO_PROJECT_USERS_MAX = 300;
+
+/**
+ * Một nhân viên cụ thể tự thêm vào dự án mới (ngoài các phòng ban) với vai `projectRoleId` (không phải `owner`). Vai
+ * cá nhân luôn thắng vai từ phòng ban; mỗi người chỉ xuất hiện một lần.
+ */
+export interface AutoProjectUser {
+  readonly userId: string;
+  readonly projectRoleId: string;
 }
 
 /** Số người tối đa trả về cho MỘT phòng ban trong xem trước (kèm `count` thật). */
@@ -690,6 +709,8 @@ export const AUTO_PROJECT_PREVIEW_LIST_MAX = 300;
 /** Xem trước cấu hình đang soạn (chưa lưu). Chỉ quản trị gọi được vì có danh sách người. */
 export interface AutoProjectUnitsPreviewRequest {
   readonly units: readonly AutoProjectUnit[];
+  /** Nhân viên cụ thể đang soạn; vắng thì coi như rỗng. */
+  readonly users?: readonly AutoProjectUser[];
 }
 
 export interface AutoProjectPreviewMember {
@@ -702,10 +723,30 @@ export interface AutoProjectPreviewMember {
   readonly alsoIn: readonly { readonly unitId: string; readonly name: string }[];
   /** Vai sẽ được áp thật: vai nhiều quyền hơn trong các phòng ban người này thuộc, hoà thì phòng ban đứng trước. */
   readonly effectiveRoleId: string;
-  /** Phòng ban cho vai đó. */
-  readonly effectiveFromUnitId: string;
+  /** Phòng ban cho vai đó; vắng khi vai lấy từ danh sách nhân viên cụ thể. */
+  readonly effectiveFromUnitId?: string;
+  /** Vai lấy từ danh sách nhân viên cụ thể (thắng vai phòng ban). */
+  readonly effectiveFromPersonal?: boolean;
   /** Bị cắt vì vượt trần số người mỗi dự án: sẽ KHÔNG được thêm. */
   readonly cut: boolean;
+  /** Đã loại khỏi dòng phòng ban này: không được thêm từ dòng này (hiện mờ để hoàn tác). */
+  readonly excluded?: boolean;
+}
+
+/** Một nhân viên cụ thể trong xem trước. */
+export interface AutoProjectPreviewUser {
+  readonly userId: string;
+  readonly name: string;
+  readonly positionTitle?: string;
+  readonly orgUnitName?: string;
+  readonly projectRoleId: string;
+  /** false: bị bỏ qua khi tạo dự án (đã nghỉ, chưa có tài khoản hoặc vai đã bị xoá); xem `reason`. */
+  readonly usable: boolean;
+  readonly reason?: string;
+  /** Bị cắt vì vượt trần số người mỗi dự án. */
+  readonly cut: boolean;
+  /** Cũng nằm trong các phòng ban đã cấu hình này (vai cá nhân thắng). */
+  readonly alsoIn: readonly { readonly unitId: string; readonly name: string }[];
 }
 
 export interface AutoProjectPreviewUnit {
@@ -715,14 +756,18 @@ export interface AutoProjectPreviewUnit {
   readonly includeChildren: boolean;
   /** false: bị bỏ qua khi thực thi (ví dụ vai đã bị xoá). */
   readonly usable: boolean;
-  /** Số người thật của phòng ban (có thể nhiều hơn `members`). */
+  /** Số người thật sự được thêm từ phòng ban (không tính người đã loại; có thể nhiều hơn `members`). */
   readonly count: number;
+  /** Số người đã loại khỏi dòng này (hiện trong `members` với `excluded`). */
+  readonly excludedCount?: number;
   readonly members: readonly AutoProjectPreviewMember[];
   readonly listTruncated: boolean;
 }
 
 export interface AutoProjectUnitsPreview {
   readonly units: readonly AutoProjectPreviewUnit[];
+  /** Nhân viên cụ thể đang soạn (theo thứ tự gửi lên). */
+  readonly users?: readonly AutoProjectPreviewUser[];
   /** Số người duy nhất (trước khi áp trần). */
   readonly uniqueTotal: number;
   /** Số người thật sự được thêm (sau trần). */
@@ -760,6 +805,9 @@ export interface ProjectArchiveSettings {
   readonly procedureLink: ProcedureLinkSettings;
   /** Phòng ban tự thêm vào dự án mới (chụp lúc tạo, không theo dõi thay đổi sau này). Rỗng: không tự thêm. */
   readonly autoProjectUnits: readonly AutoProjectUnit[];
+  /** Nhân viên cụ thể tự thêm (chỉ người sửa được cấu hình mới nhận danh sách; người khác nhận `[]` và xem `autoProjectUserCount`). */
+  readonly autoProjectUsers: readonly AutoProjectUser[];
+  readonly autoProjectUserCount: number;
   readonly canEdit: boolean;
 }
 
@@ -775,6 +823,8 @@ export interface SaveProjectArchiveSettingsRequest {
   readonly progressReportStartsWork?: boolean;
   /** Thay cả danh sách phòng ban tự thêm; gửi mảng rỗng để tắt. */
   readonly autoProjectUnits?: readonly AutoProjectUnit[];
+  /** Thay cả danh sách nhân viên cụ thể tự thêm; gửi mảng rỗng để bỏ hết. */
+  readonly autoProjectUsers?: readonly AutoProjectUser[];
   /** Gửi từng phần: trường vắng giữ giá trị hiện tại. */
   readonly procedureLink?: Partial<ProcedureLinkSettings>;
 }
@@ -3851,6 +3901,12 @@ export type StandaloneTaskRole = (typeof STANDALONE_TASK_ROLES)[number];
 /** Ba ngăn của trang danh sách. */
 export const STANDALONE_TASK_SCOPES = ['assigned_to_me', 'assigned_by_me', 'following'] as const;
 export type StandaloneTaskScope = (typeof STANDALONE_TASK_SCOPES)[number];
+/**
+ * Ngăn của danh sách: ba ngăn theo vai của chính mình, cộng `branch` — việc do người trong nhánh được cấp (phạm vi xem
+ * theo nhánh, khu vực `workspace.task`) giao, phụ trách hoặc thực hiện; chỉ xem. Ngăn `branch` chỉ hiện khi máy chủ báo
+ * `branchAvailable`.
+ */
+export type StandaloneTaskListScope = StandaloneTaskScope | 'branch';
 
 /**
  * Người thao tác "hệ thống" trong nhật ký việc giao lẻ — các bước tự động theo
@@ -4085,6 +4141,8 @@ export interface StandaloneTaskListItem {
 
 export interface StandaloneTaskList {
   readonly items: readonly StandaloneTaskListItem[];
+  /** Người xem có phạm vi xem Công việc ngoài dự án theo nhánh: hiện ngăn "Trong nhánh". */
+  readonly branchAvailable?: boolean;
 }
 
 /** Các trường của việc ngoài dự án được ghi vào nhật ký sửa. */

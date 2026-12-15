@@ -241,6 +241,11 @@ export const OPPORTUNITY_STAGE_TRANSITIONS: Readonly<Record<OpportunityStage, re
 };
 
 export interface OpportunitySummary {
+  /**
+   * Chỉ xem: bản ghi thấy được nhờ phạm vi xem theo nhánh (Phân quyền → Phạm vi xem), ngoài phạm vi ghi của người gọi.
+   * Giao diện ẩn mọi nút sửa, xoá, chuyển trạng thái; máy chủ vẫn chặn (403). Vắng là không giới hạn thêm.
+   */
+  readonly readOnly?: boolean;
   readonly id: string;
   readonly name: string;
   readonly customerId: string;
@@ -407,6 +412,11 @@ export interface ChangeOpportunityStageRequest {
 }
 
 export interface OpportunityListQuery {
+  /**
+   * Màn duyệt danh sách xin thêm bản ghi thấy nhờ phạm vi xem theo nhánh (chỉ xem). Ô chọn để gắn đối tượng không gửi
+   * cờ này nên chỉ thấy bản ghi mình được ghi.
+   */
+  readonly includeBranch?: boolean | 'true';
   readonly q?: string;
   /** Mã giai đoạn (kết hợp `pipelineId` khi nhiều luồng trùng mã). */
   readonly stage?: string;

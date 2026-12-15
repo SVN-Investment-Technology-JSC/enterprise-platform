@@ -66,7 +66,7 @@ export class SalesOrdersController {
 
   @Get('orders/:id')
   get(@Req() request: CrmRequest, @Param('id') id: string): Promise<SalesOrderDetail> {
-    return runCrm(() => this.orders.get(crmActor(request), id));
+    return runCrm(() => this.orders.view(crmActor(request), id));
   }
 
   @Patch('orders/:id')
@@ -151,6 +151,10 @@ export class SalesOrdersController {
           return this.orders.cancel(actor, id, input);
         case 'close':
           return this.orders.close(actor, id, input);
+        case 'submit-approval':
+          return this.orders.submitApproval(actor, id);
+        case 'withdraw-approval':
+          return this.orders.withdrawApproval(actor, id);
         default:
           return Promise.reject(new CrmNotFoundError());
       }

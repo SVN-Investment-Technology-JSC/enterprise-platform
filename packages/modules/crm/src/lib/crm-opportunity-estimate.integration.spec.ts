@@ -48,6 +48,8 @@ integration('Bán hàng GĐ D: tổng giá trị và giá vốn dự toán của
     // Như quyền thật: crm.document.write kéo theo crm.document.internal.read (TENANT_ACTION_IMPLIES).
     canReadInternalDocument: true,
   };
+  // Giá vốn dự kiến cần quyền xem giá vốn: các bước ghi và đọc dự toán dùng người có quyền; `actor` (không có quyền) dùng cho phần che.
+  const costActor: CrmActor = { ...actor, canViewQuoteCost: true };
   const query = async <T>(text: string, values: unknown[] = []): Promise<T[]> => (await handle.pool.query(text, values)).rows as T[];
 
   beforeAll(async () => {
@@ -92,8 +94,8 @@ integration('Bán hàng GĐ D: tổng giá trị và giá vốn dự toán của
   });
 
   it('TC-BP-12: lưu hai số, đọc lại đúng, tăng phiên bản và ghi audit khi đổi', async () => {
-    const before = await opportunities.get(actor, oppId);
-    const saved = await opportunities.update(actor, oppId, {
+    const before = await opportunities.get(costActor, oppId);
+    const saved = await opportunities.update(costActor, oppId, {
       name: before.name,
       version: before.version,
       estimateTotalValue: 1_500_000_000,
@@ -116,17 +118,32 @@ integration('Bán hàng GĐ D: tổng giá trị và giá vốn dự toán của
   });
 
   it('sửa trường khác không đụng dự toán và không ghi audit dự toán; gửi null thì xoá', async () => {
-    const before = await opportunities.get(actor, oppId);
-    const renamed = await opportunities.update(actor, oppId, { name: 'Dự án dự toán (đổi tên)', version: before.version });
+    const before = await opportunities.get(costActor, oppId);
+    const renamed = await opportunities.update(costActor, oppId, { name: 'Dự án dự toán (đổi tên)', version: before.version });
     expect(renamed.estimateTotalValue).toBe(1_500_000_000);
     expect(renamed.estimateCostValue).toBe(1_200_000_000);
     const count = async () =>
       (await query(`SELECT 1 FROM crm_schema.audit_log WHERE entity_id = $1 AND action = 'update_estimate'`, [oppId])).length;
     expect(await count()).toBe(1);
-    const cleared = await opportunities.update(actor, oppId, { name: renamed.name, version: renamed.version, estimateCostValue: null });
+    const cleared = await opportunities.update(costActor, oppId, { name: renamed.name, version: renamed.version, estimateCostValue: null });
     expect(cleared.estimateCostValue).toBeNull();
     expect(cleared.estimateTotalValue).toBe(1_500_000_000);
     expect(await count()).toBe(2);
+  });
+
+  it('người không có quyền xem giá vốn: không thấy giá vốn dự kiến, sửa dự toán không xoá nó (cả khi gửi trường này)', async () => {
+    const start = await opportunities.get(costActor, oppId);
+    await opportunities.update(costActor, oppId, { name: start.name, version: start.version, estimateCostValue: 1_200_000_000 });
+    const before = await opportunities.get(costActor, oppId);
+    expect(before.estimateCostValue).toBe(1_200_000_000);
+    const seen = await opportunities.get(actor, oppId);
+    expect(seen.estimateCostValue).toBeNull();
+    expect(seen.estimateTotalValue).toBe(before.estimateTotalValue);
+    const saved = await opportunities.update(actor, oppId, { name: before.name, version: before.version, estimateTotalValue: 1_500_000_000, estimateCostValue: null });
+    expect(saved.estimateCostValue).toBeNull();
+    const stored = await opportunities.get(costActor, oppId);
+    expect(stored.estimateTotalValue).toBe(1_500_000_000);
+    expect(stored.estimateCostValue).toBe(1_200_000_000);
   });
 
   it('số âm bị từ chối ở service (400) và ở ràng buộc DB', async () => {
@@ -195,7 +212,7 @@ integration('Bán hàng GĐ D: tổng giá trị và giá vốn dự toán của
     await addPlan(quote, 1, 'APPROVED', 1_000, 700, '2026-02-02T00:00:00Z');
     await addPlan(quote, 2, 'APPROVED', 1_100, 800, '2026-02-05T00:00:00Z');
     await addPlan(quote, 3, 'DRAFT', 9_999, 9_000, null);
-    const viewer = { ...actor, canViewQuoteCost: true };
+    const viewer = costActor;
     const full = (await opportunities.get(viewer, oppId)).latestBusinessPlan;
     expect(full).toEqual({
       quoteId: quote,

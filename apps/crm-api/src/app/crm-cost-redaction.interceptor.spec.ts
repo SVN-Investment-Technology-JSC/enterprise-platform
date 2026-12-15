@@ -23,8 +23,12 @@ describe('CrmCostRedactionInterceptor', () => {
     expect(await run(reader, '/api/crm/v1/orders/o1')).toEqual(withoutCost);
   });
 
-  it('người có quyền xem giá vốn (trực tiếp, hoặc qua lập báo giá, duyệt, quản trị) vẫn thấy đủ như trước', async () => {
-    for (const actor of [{ ...reader, canViewQuoteCost: true }, { ...reader, canWriteQuote: true }, { ...reader, canApproveQuote: true }, { ...reader, canManage: true }, { ...reader, isTenantAdmin: true }])
+  it('người chỉ lập báo giá (không có quyền xem giá vốn) cũng bị che giá vốn đơn bán', async () => {
+    expect(await run({ ...reader, canWriteQuote: true }, '/api/crm/v1/orders/o1')).toEqual(withoutCost);
+  });
+
+  it('người có quyền xem giá vốn (cấp riêng, hoặc qua duyệt báo giá, quản trị) vẫn thấy đủ', async () => {
+    for (const actor of [{ ...reader, canViewQuoteCost: true }, { ...reader, canApproveQuote: true }, { ...reader, canManage: true }, { ...reader, isTenantAdmin: true }])
       expect(await run(actor, '/api/crm/v1/orders/o1')).toEqual(order);
   });
 

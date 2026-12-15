@@ -403,6 +403,8 @@ export interface OpportunityStore {
     pipeline: Pipeline,
   ): Promise<OpportunityBoard>;
   getOpportunity(tenantId: string, scope: CrmDataScope, id: string): Promise<OpportunityDetail | undefined>;
+  /** Trong `ids`, cơ hội nào thấy được với `scope` (để đánh dấu "chỉ xem" các dòng chỉ thấy nhờ phạm vi nhánh). */
+  visibleOpportunityIds?(tenantId: string, scope: CrmDataScope, ids: readonly string[]): Promise<ReadonlySet<string>>;
   /** Tạo ở giai đoạn đầu của luồng đã chọn, ghi dòng lịch sử đầu tiên và nhật ký. Trả id. */
   createOpportunity(
     tenantId: string,

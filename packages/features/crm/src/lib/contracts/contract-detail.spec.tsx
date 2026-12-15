@@ -14,6 +14,9 @@ jest.mock('../crm-api', () => ({
   contractAction: jest.fn(),
   savePaymentTerms: jest.fn(),
   triggerPaymentTerm: jest.fn(),
+  submitObjectApproval: jest.fn(),
+  withdrawObjectApproval: jest.fn(),
+  loadObjectApprovalProgress: jest.fn().mockResolvedValue(null),
   listCustomers: jest.fn(),
   listQuotes: jest.fn(),
   errorMessage: (cause: { message?: string }, fallback: string) => cause?.message || fallback,
@@ -158,6 +161,24 @@ describe('Chi tiết hợp đồng', () => {
     expect(within(dialog).getByLabelText('Ngày ký')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
     await waitFor(() => expect(mocked.contractAction).toHaveBeenCalledWith('k-1', 'confirm', { revision: 2, signedDate: todayLocalIso() }));
+  });
+
+  it('có luồng duyệt Hoạt động: ẩn Xác nhận, hiện Trình duyệt; sau khi duyệt xong mới Xác nhận được', async () => {
+    const approval = { required: true, status: 'NONE', flowName: 'Duyệt hợp đồng', reason: null, instanceId: null, instanceCode: null, submittedAt: null, decidedAt: null, canSubmit: true } as const;
+    mocked.submitObjectApproval.mockResolvedValue(contract({ approval: { ...approval, status: 'PENDING', canSubmit: false, instanceId: 'i1', instanceCode: 'PR-1' } }));
+    renderDetail(contract({ approval }));
+    expect(await screen.findByText(/Cần trình duyệt trước khi xác nhận hợp đồng/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Xác nhận hợp đồng' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Trình duyệt' }));
+    await waitFor(() => expect(mocked.submitObjectApproval).toHaveBeenCalledWith('CONTRACT', 'k-1'));
+    expect(await screen.findByText(/Chờ duyệt: hợp đồng đang được duyệt/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Xác nhận hợp đồng' })).toBeNull();
+  });
+
+  it('luồng đã duyệt xong: nút Xác nhận hợp đồng trở lại', async () => {
+    renderDetail(contract({ approval: { required: true, status: 'APPROVED', flowName: 'Duyệt hợp đồng', reason: null, instanceId: 'i1', instanceCode: 'PR-1', submittedAt: null, decidedAt: null, canSubmit: false } }));
+    expect(await screen.findByRole('button', { name: 'Xác nhận hợp đồng' })).toBeTruthy();
+    expect(screen.getByText(/Đã duyệt theo quy trình/)).toBeTruthy();
   });
 
   it('thẻ thông tin và tóm tắt giá trị: đã lên đơn, còn lại, thanh toán theo từng đơn xuất kho', async () => {

@@ -158,6 +158,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   @WebSocketServer()
   server!: Server;
   private readonly authenticatedSockets = new Set<string>();
+  /** Lần báo "đang nhìn" gần nhất của từng socket (chặn gửi dồn dập). */
+  private readonly lookingAt = new Map<string, { looking: boolean; at: number }>();
   /** Socket của trợ lý máy tính: tách hẳn khỏi socket web (không vào phòng của web, không tính trực tuyến, không gửi sự kiện). */
   private readonly assistantSockets = new Map<string, ReturnType<typeof setTimeout> | undefined>();
   /** Socket của KHÁCH vào họp: chỉ vào phòng cá nhân của mã khách, chỉ dùng 3 lệnh họp; hẹn giờ ngắt khi thẻ khách hết hạn. */
@@ -358,6 +360,31 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         body,
         (event) => this.emitUserEvent(event),
       );
+    } catch {
+      // Best-effort.
+    }
+  }
+
+  /**
+   * Trang web báo "tôi đang nhìn trang ERP" (`{ looking: boolean }`: tab đang hiện và cửa sổ đang được chọn), gửi khi đổi trạng thái và nhắc lại
+   * định kỳ khi còn nhìn. Máy chủ dùng để quyết định trợ lý máy tính có báo hay không (`alert`). Chỉ socket web đã xác thực; socket của cửa sổ trợ lý
+   * không bao giờ tính. Tín hiệu tạm nên mọi lỗi đều bị nuốt, và bị chặn nếu gửi dồn dập.
+   */
+  @SubscribeMessage('presence.looking')
+  async handlePresenceLooking(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: unknown,
+  ): Promise<void> {
+    if (!this.presence || !client.data.principal || !this.authenticatedSockets.has(client.id)) return;
+    const looking = (body as { looking?: unknown } | null)?.looking;
+    if (typeof looking !== 'boolean') return;
+    const now = Date.now();
+    const last = this.lookingAt.get(client.id);
+    // Cùng trạng thái gửi dồn trong 1 giây (trang lỗi hoặc cố tình) thì bỏ; đổi trạng thái luôn được nhận.
+    if (last && last.looking === looking && now - last.at < 1_000) return;
+    this.lookingAt.set(client.id, { looking, at: now });
+    try {
+      await this.presence.setLooking(client.id, looking);
     } catch {
       // Best-effort.
     }
@@ -595,6 +622,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.socialRooms?.forget(client.id);
     this.typing?.forget(client.id);
     this.coreChatTyping?.forget(client.id);
+    this.lookingAt.delete(client.id);
     void this.calls?.forgetSocket(client.id, this.callEmitter()).catch(() => undefined);
     // Trợ lý (nơi đang đổ chuông thay web) mất kết nối: nếu không nối lại ngay thì web phải đổ chuông.
     const principal = client.data?.principal as TenantUserPrincipal | undefined;

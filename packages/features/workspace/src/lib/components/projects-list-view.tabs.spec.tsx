@@ -148,6 +148,25 @@ describe('danh sách dự án: thanh tab', () => {
   });
 });
 
+describe('danh sách dự án: bố cục thanh công cụ', () => {
+  it('ô tìm kiếm đứng đầu dòng, trước bộ lọc và thanh tab (cùng bố cục "Công việc của tôi")', async () => {
+    await renderList();
+    const search = screen.getByRole('textbox', { name: 'Tìm dự án' });
+    const filter = screen.getByRole('button', { name: /Bộ lọc/ });
+    const tabs = screen.getByRole('tablist', { name: 'Danh sách dự án' });
+    const before = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(search, filter)).toBe(true);
+    expect(before(search, tabs)).toBe(true);
+    expect(before(filter, tabs)).toBe(true);
+  });
+
+  it('bấm "Bộ lọc" mở hộp lọc đủ nhóm', async () => {
+    await renderList();
+    fireEvent.click(screen.getByRole('button', { name: /Bộ lọc/ }));
+    expect(screen.getByRole('dialog', { name: 'Bộ lọc dự án' })).toBeTruthy();
+  });
+});
+
 describe('danh sách dự án: tuỳ chỉnh tab', () => {
   const openCustomize = async () => {
     fireEvent.click(screen.getByRole('button', { name: /Tab khác/ }));

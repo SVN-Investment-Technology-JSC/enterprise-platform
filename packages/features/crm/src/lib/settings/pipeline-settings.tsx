@@ -141,13 +141,13 @@ export function PipelineSettings() {
         </Callout>
       ) : null}
       <div className={local.layout}>
-        <Card flush title="Luồng cơ hội" subtitle="Thứ tự ở đây là thứ tự trong ô chọn luồng." icon={<GitBranch size={16} aria-hidden />} aria-label="Danh sách luồng">
+        <Card flush title="Luồng cơ hội" icon={<GitBranch size={16} aria-hidden />} aria-label="Danh sách luồng">
           {loading ? (
             <div className={local.padded}>
               <LoadingState lines={4} />
             </div>
           ) : pipelines.length === 0 ? (
-            <EmptyState compact title="Chưa có luồng nào" description="Tạo luồng đầu tiên từ khung trống hoặc từ mẫu." action={create} />
+            <EmptyState compact title="Chưa có luồng nào" action={create} />
           ) : (
             <ol className={local.list}>
               {pipelines.map((row, index) => (
@@ -199,7 +199,6 @@ export function PipelineSettings() {
               <PipelineHeader key={pipeline.id} pipeline={pipeline} busy={busy} apply={apply} onDeleted={() => setSelectedId(undefined)} />
               <Card
                 title="Giai đoạn"
-                subtitle="Bấm một giai đoạn để cấu hình người đảm nhận, bước chuyển và điều kiện."
                 aria-label="Giai đoạn của luồng"
                 extra={
                   <button type="button" className={styles.buttonGhost} onClick={() => setAddingStage(true)}>
@@ -224,7 +223,7 @@ export function PipelineSettings() {
             </>
           ) : !loading ? (
             <Card>
-              <EmptyState title="Chọn một luồng" description="Chọn luồng ở cột trái để xem và cấu hình giai đoạn." icon={<GitBranch size={22} />} />
+              <EmptyState title="Chọn một luồng" icon={<GitBranch size={22} />} />
             </Card>
           ) : null}
         </div>
@@ -304,7 +303,7 @@ function PipelineHeader({ pipeline, busy, apply, onDeleted }: { pipeline: AdminP
         <Field label="Tên luồng" required>
           <input className={styles.input} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="Mã luồng" hint="Không đổi sau khi tạo">
+        <Field label="Mã luồng" help="Không đổi sau khi tạo">
           <input className={styles.input} value={pipeline.code} disabled />
         </Field>
         <button type="submit" className={styles.buttonPrimary} disabled={busy || !nameChanged}>
@@ -315,7 +314,7 @@ function PipelineHeader({ pipeline, busy, apply, onDeleted }: { pipeline: AdminP
         checked={!tender && pipeline.careSuggestion}
         disabled={tender || busy}
         label="Gợi ý chăm sóc lại khi cơ hội Thua"
-        hint={tender ? TENDER_CARE_HINT : 'Cơ hội chuyển sang Thua thì nhắc người phụ trách hẹn chăm sóc lại khách.'}
+        help={tender ? TENDER_CARE_HINT : 'Cơ hội chuyển sang Thua thì nhắc người phụ trách hẹn chăm sóc lại khách.'}
         onChange={(next) => void apply(() => updatePipeline(pipeline.id, { careSuggestion: next }), 'Đã lưu cấu hình luồng.', 'Không lưu được cấu hình luồng.')}
       />
       <div className={local.actionRow}>
@@ -382,7 +381,7 @@ function StageList({
   const reorder = (id: string, direction: -1 | 1) =>
     void apply(() => reorderPipelineStages(pipeline.id, moveId(ids, id, direction)), 'Đã đổi thứ tự giai đoạn.', 'Không đổi được thứ tự giai đoạn.');
   if (!pipeline.stages.length) {
-    return <EmptyState compact title="Luồng chưa có giai đoạn" description='Bấm "Thêm giai đoạn" để bắt đầu.' />;
+    return <EmptyState compact title="Luồng chưa có giai đoạn" />;
   }
   return (
     <ol className={local.stageList} aria-label="Danh sách giai đoạn">
@@ -575,27 +574,27 @@ function StageDrawer({
     >
       {stage.used ? <Callout tone="info">{STAGE_LOCK_HINT} Mã và nghĩa của giai đoạn bị khoá; các phần khác vẫn sửa được.</Callout> : null}
       <FormSection title="Thông tin giai đoạn">
-        <Field label="Mã giai đoạn" hint={stage.used ? STAGE_LOCK_HINT : 'Chữ hoa, số, gạch dưới'}>
+        <Field label="Mã giai đoạn" help={stage.used ? STAGE_LOCK_HINT : 'Chữ hoa, số, gạch dưới'}>
           <input className={styles.input} value={info.code} maxLength={32} disabled={stage.used} onChange={(event) => patchInfo({ code: event.target.value.toUpperCase() })} />
         </Field>
         <Field label="Tên giai đoạn" required>
           <input className={styles.input} value={info.name} maxLength={200} onChange={(event) => patchInfo({ name: event.target.value })} />
         </Field>
-        <Field label="Nghĩa của giai đoạn" hint={stage.used ? STAGE_LOCK_HINT : undefined}>
+        <Field label="Nghĩa của giai đoạn" help={stage.used ? STAGE_LOCK_HINT : undefined}>
           <SearchableSelect options={semanticOptions} value={info.semantic} disabled={stage.used} onChange={(value) => patchInfo({ semantic: value as StageSemantic })} />
         </Field>
-        <Field label="Xác suất mặc định (%)" hint="Từ 0 đến 100">
+        <Field label="Xác suất mặc định (%)" help="Từ 0 đến 100">
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={info.probability} onChange={(value) => patchInfo({ probability: value })} />
         </Field>
         <SwitchField
           checked={info.skippable}
           label="Có thể bỏ qua giai đoạn này"
-          hint="Cơ hội được chuyển thẳng qua giai đoạn này mà không phải dừng lại."
+          help="Cơ hội được chuyển thẳng qua giai đoạn này mà không phải dừng lại."
           onChange={(value) => patchInfo({ skippable: value })}
         />
       </FormSection>
 
-      <FormSection title="Người đảm nhận mặc định" hint="Cơ hội vào giai đoạn này thì tự giao việc cho người theo quy tắc.">
+      <FormSection title="Người đảm nhận mặc định">
         <Field label="Quy tắc gán">
           <SearchableSelect options={ruleOptions} value={info.rule} onChange={(value) => patchInfo({ rule: value as StageAssigneeRule, param: '' })} />
         </Field>
@@ -605,18 +604,18 @@ function StageDrawer({
           </Field>
         ) : null}
         {info.rule === 'MANAGER_LEVEL' ? (
-          <Field label="Số bậc cấp trên" required hint={`Từ 1 đến ${MAX_MANAGER_LEVEL}`}>
+          <Field label="Số bậc cấp trên" required help={`Từ 1 đến ${MAX_MANAGER_LEVEL}`}>
             <VnNumberInput className={styles.input} maxDecimals={0} maxLength={2} value={info.param} onChange={(value) => patchInfo({ param: value })} />
           </Field>
         ) : null}
         {info.rule === 'POSITION' ? (
-          <Field label="Mã chức danh" required hint="Mã (id) chức danh trong sơ đồ tổ chức">
+          <Field label="Mã chức danh" required help="Mã (id) chức danh trong sơ đồ tổ chức">
             <input className={styles.input} value={info.param} maxLength={64} onChange={(event) => patchInfo({ param: event.target.value })} />
           </Field>
         ) : null}
       </FormSection>
 
-      <FormSection title="Bước chuyển tiếp theo" hint="Từ giai đoạn này được chuyển sang các giai đoạn đã chọn." columns={1}>
+      <FormSection title="Bước chuyển tiếp theo" columns={1}>
         {info.semantic !== 'OPEN' ? (
           <p className={styles.muted}>Giai đoạn Thắng hoặc Thua là điểm cuối, không có bước chuyển đi.</p>
         ) : targets.length === 0 ? (
@@ -642,7 +641,6 @@ function StageDrawer({
 
       <FormSection
         title="Điều kiện chuyển vào giai đoạn này"
-        hint="Thiếu điều kiện thì người dùng thấy thông báo và chưa chuyển được."
         columns={1}
         extra={
           <button
@@ -743,7 +741,7 @@ function CreatePipelineDialog({ templates, onClose, onCreated }: { templates: re
   return (
     <CrmDialog open title="Tạo luồng" submitLabel="Tạo luồng" dirty={dirty} submitting={submitting} error={error} onClose={onClose} onSubmit={() => void submit()}>
       <FormSection>
-        <Field label="Mã luồng" required hint="Chữ hoa, số, gạch dưới; không đổi sau khi tạo">
+        <Field label="Mã luồng" required help="Chữ hoa, số, gạch dưới; không đổi sau khi tạo">
           <input className={styles.input} value={code} maxLength={32} onChange={(event) => setCode(event.target.value.toUpperCase())} />
         </Field>
         <Field label="Tên luồng" required>
@@ -800,7 +798,7 @@ function AddStageDialog({ pipeline, onClose, onCreated }: { pipeline: AdminPipel
       onSubmit={() => void submit()}
     >
       <FormSection>
-        <Field label="Mã giai đoạn" required hint="Chữ hoa, số, gạch dưới; khoá khi đã dùng">
+        <Field label="Mã giai đoạn" required help="Chữ hoa, số, gạch dưới; khoá khi đã dùng">
           <input className={styles.input} value={code} maxLength={32} onChange={(event) => setCode(event.target.value.toUpperCase())} />
         </Field>
         <Field label="Tên giai đoạn" required>
@@ -809,7 +807,7 @@ function AddStageDialog({ pipeline, onClose, onCreated }: { pipeline: AdminPipel
         <FieldGroup label="Nghĩa của giai đoạn">
           <ChipGroup<StageSemantic> aria-label="Nghĩa của giai đoạn" options={semanticOptions} value={semantic} onChange={setSemantic} />
         </FieldGroup>
-        <Field label="Xác suất mặc định (%)" hint="Từ 0 đến 100">
+        <Field label="Xác suất mặc định (%)" help="Từ 0 đến 100">
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={probability} onChange={setProbability} />
         </Field>
       </FormSection>
