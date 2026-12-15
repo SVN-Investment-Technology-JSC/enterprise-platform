@@ -17,7 +17,8 @@ import type { Pool } from 'pg';
  * báo khi người dùng KHÔNG mở web. Thiết kế (xem docs/desktop-assistant.md):
  *  · mọi thứ của trợ lý nằm ở phòng riêng (`assistant`), không động tới phòng của web, trạng thái trực tuyến hay Web Push;
  *  · chỉ giao cho người đã liên kết ít nhất một máy;
- *  · `alert` = người đó không có socket web nào lúc thông báo phát sinh (trợ lý im khi web đang mở, nhưng vẫn ghi danh sách);
+ *  · `alert` = người đó KHÔNG đang nhìn trang ERP lúc thông báo phát sinh (trợ lý chỉ im khi tab web đang hiện và cửa sổ đang được chọn; có tab mở
+ *    ở nền thì vẫn báo; luôn ghi danh sách);
  *  · mọi thông báo được lưu vào hộp 14 ngày để máy tắt/mất mạng nối lại là bù được;
  *  · lỗi ở đây không bao giờ làm hỏng việc giao cho web (mọi lỗi bị nuốt, ghi nhật ký).
  */
@@ -209,8 +210,8 @@ export interface AssistantDeliveryDeps {
   /** Những người trong công ty đang có ít nhất một máy liên kết. */
   readonly deviceUsers: (tenantId: string) => Promise<ReadonlySet<string>>;
   readonly inbox: AssistantInbox;
-  /** Người dùng đang mở web (còn socket web nào). */
-  readonly webOnline: (tenantId: string, userId: string) => Promise<boolean>;
+  /** Người dùng đang THỰC SỰ nhìn trang ERP trong trình duyệt (tab hiện + cửa sổ được chọn), không phải chỉ có tab mở. */
+  readonly webLooking: (tenantId: string, userId: string) => Promise<boolean>;
   readonly emit: (tenantId: string, userId: string, notice: AssistantNotice) => Promise<void>;
   /** Báo mọi máy của người dùng gỡ các mục (`assistant.notice.removed`). */
   readonly emitRemoved?: (tenantId: string, userId: string, removal: AssistantNoticeRemoval) => Promise<void>;
@@ -282,7 +283,7 @@ export class RealtimeAssistantDelivery {
     const notice: DraftNotice = { ...draft.notice, id: stableUuid(draft.notice.id) };
     // Ghi hộp trước: nếu đã giao rồi (sự kiện giao lại) thì không báo lần nữa.
     if (!(await this.deps.inbox.add(tenantId, draft.userId, notice))) return;
-    const alert = !(await this.deps.webOnline(tenantId, draft.userId).catch(() => false));
+    const alert = !(await this.deps.webLooking(tenantId, draft.userId).catch(() => false));
     await this.deps.emit(tenantId, draft.userId, { ...notice, alert });
   }
 

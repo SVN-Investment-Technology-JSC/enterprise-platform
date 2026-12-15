@@ -34,8 +34,11 @@ Chỉ vài loại thật sự không nhúng được mới mở trình duyệt (
 
 - `link` luôn là **đường dẫn tương đối** của ERP, bắt đầu bằng `/`. App chỉ ghép với địa chỉ ERP rồi mở; từ chối mọi giá trị khác
   (`//`, `\`, `file:`, `javascript:`...). Đã có `model::link_url` kiểm.
-- `alert`: server tính. `true` = người dùng **không mở web** lúc thông báo phát sinh, app nên hiện thông báo Windows. `false` =
-  người dùng đang mở web, app **chỉ ghi vào danh sách**, không báo.
+- `alert`: server tính. `true` = người dùng **không đang NHÌN trang ERP** lúc thông báo phát sinh (không có tab web nào vừa hiện vừa được chọn;
+  có tab mở ở nền vẫn là `true`), app nên hiện thông báo Windows. `false` = người dùng đang nhìn web (trang tự báo bằng toast trong trang), app
+  **chỉ ghi vào danh sách**, không báo. Trang web báo trạng thái qua socket (`presence.looking {looking}`: khi đổi, nhắc lại mỗi 30 giây khi còn nhìn;
+  hạn 75 giây); socket cũ không biết báo thì coi là không nhìn. Trên máy đã có trợ lý của chính người dùng, trang web KHÔNG tự tạo thông báo Windows
+  (`isWebPushHandledByAssistant`): trợ lý là nơi duy nhất.
 - `id` duy nhất; app khử trùng theo `id` (server có thể gửi lại sau khi nối lại).
 
 ## 1. Liên kết máy với tài khoản (device authorization grant)

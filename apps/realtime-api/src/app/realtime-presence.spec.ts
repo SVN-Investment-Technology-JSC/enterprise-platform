@@ -1,6 +1,6 @@
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { PresenceSnapshot, RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
-import { DESKTOP_CALL_SOCKET_PREFIX, RealtimePresence, type PresenceEntry, type PresenceStore } from './realtime-presence';
+import { DESKTOP_CALL_SOCKET_PREFIX, LOOKING_TTL_MS, RealtimePresence, type PresenceEntry, type PresenceStore } from './realtime-presence';
 
 /** Kho giả trong bộ nhớ, cùng ngữ nghĩa "mục có hạn" như Valkey. */
 class MemoryPresenceStore implements PresenceStore {
@@ -35,6 +35,17 @@ class MemoryPresenceStore implements PresenceStore {
   }
   async liveDesktopCallSockets(tenantId: string, userId: string, now: number) {
     return [...this.live(tenantId, userId, now).keys()].filter((socket) => socket.startsWith(DESKTOP_CALL_SOCKET_PREFIX)).length;
+  }
+  readonly looking = new Map<string, Map<string, number>>();
+  async setLooking(tenantId: string, userId: string, socketId: string, expiresAt: number) {
+    const key = this.key(tenantId, userId);
+    this.looking.set(key, (this.looking.get(key) ?? new Map<string, number>()).set(socketId, expiresAt));
+  }
+  async clearLooking(tenantId: string, userId: string, socketId: string) {
+    this.looking.get(this.key(tenantId, userId))?.delete(socketId);
+  }
+  async liveLooking(tenantId: string, userId: string, now: number) {
+    return [...(this.looking.get(this.key(tenantId, userId))?.values() ?? [])].filter((until) => until > now).length;
   }
   async refresh(entries: readonly PresenceEntry[], expiresAt: number) {
     for (const entry of entries) {
@@ -168,6 +179,64 @@ describe('RealtimePresence', () => {
     const off = new RealtimePresence(new MemoryPresenceStore(), false);
     await off.connected(user('user-a'), 'socket-chat', { desktopChat: true, desktopCalls: true });
     expect(await off.hasDesktopCalls('tenant-a', 'user-a')).toBe(false);
+  });
+
+  describe('"đang nhìn trang ERP" (quyết định trợ lý có báo hay không)', () => {
+    it('chỉ mở tab (chưa báo gì, hoặc socket cũ không biết báo) thì KHÔNG tính là đang nhìn: trợ lý vẫn báo', async () => {
+      const { presence } = setup();
+      await presence.connected(user('user-a'), 'socket-old');
+      expect(await presence.isOnline('tenant-a', 'user-a')).toBe(true);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(false);
+    });
+
+    it('báo đang nhìn thì tính; báo không nhìn (tab ẩn hoặc mất focus) hoặc ngắt kết nối thì thôi', async () => {
+      const { presence } = setup();
+      await presence.connected(user('user-a'), 'socket-1');
+      await presence.setLooking('socket-1', true);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(true);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-b')).toBe(false);
+      await presence.setLooking('socket-1', false);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(false);
+      await presence.setLooking('socket-1', true);
+      await presence.disconnected('socket-1');
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(false);
+    });
+
+    it('nhiều tab: chỉ cần một tab đang nhìn; tab kia ẩn không làm mất; hết tab nhìn thì trợ lý báo lại', async () => {
+      const { presence } = setup();
+      await presence.connected(user('user-a'), 'tab-1');
+      await presence.connected(user('user-a'), 'tab-2');
+      await presence.setLooking('tab-1', true);
+      await presence.setLooking('tab-2', false);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(true);
+      await presence.setLooking('tab-1', false);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(false);
+    });
+
+    it('không gia hạn thì tự hết hạn (trang đóng đột ngột, replica chết); gia hạn thì còn', async () => {
+      const { presence, advance } = setup();
+      await presence.connected(user('user-a'), 'tab-1');
+      await presence.setLooking('tab-1', true);
+      await advance(LOOKING_TTL_MS - 1_000);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(true);
+      await presence.setLooking('tab-1', true);
+      await advance(LOOKING_TTL_MS - 1_000);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(true);
+      await advance(2_000);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(false);
+    });
+
+    it('socket lạ (chưa đăng ký) hoặc socket của trợ lý không ghi được trạng thái "đang nhìn"; tắt trạng thái thì luôn false', async () => {
+      const { presence } = setup();
+      await presence.setLooking('socket-la', true);
+      await presence.connected(user('user-a'), 'socket-desk', { desktopChat: true });
+      await presence.setLooking('socket-desk', true);
+      expect(await presence.isLookingAtWeb('tenant-a', 'user-a')).toBe(false);
+      const off = new RealtimePresence(new MemoryPresenceStore(), false);
+      await off.connected(user('user-a'), 'tab-1');
+      await off.setLooking('tab-1', true);
+      expect(await off.isLookingAtWeb('tenant-a', 'user-a')).toBe(false);
+    });
   });
 
   it('ảnh chụp trạng thái chỉ thuộc đúng công ty', async () => {

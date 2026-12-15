@@ -193,7 +193,7 @@ describe('RealtimeAssistantDelivery', () => {
             return true;
           },
         },
-        webOnline: async (_tenant, userId) => (options.online ?? []).includes(userId),
+        webLooking: async (_tenant, userId) => (options.online ?? []).includes(userId),
         emit: async (_tenant, userId, notice) => void emitted.push({ userId, notice }),
         actorName: async () => 'Người gửi',
         log: jest.fn(),
@@ -257,7 +257,7 @@ describe('RealtimeAssistantDelivery', () => {
         throw new Error('DB sập');
       },
       inbox: { add: async () => true },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async () => undefined,
       actorName: async () => 'x',
       log: jest.fn(),
@@ -269,7 +269,7 @@ describe('RealtimeAssistantDelivery', () => {
     const partial = new RealtimeAssistantDelivery({
       deviceUsers: async () => new Set([U1, U2]),
       inbox: { add: async () => true },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async (_t, userId) => {
         if (first) {
           first = false;
@@ -285,7 +285,7 @@ describe('RealtimeAssistantDelivery', () => {
   });
 
   it('tắt bằng cờ thì bỏ qua êm, và nhận biết đúng loại sự kiện', async () => {
-    const off = new RealtimeAssistantDelivery({ deviceUsers: jest.fn(), inbox: { add: jest.fn() }, webOnline: jest.fn(), emit: jest.fn(), actorName: jest.fn() } as never, Date.now, false);
+    const off = new RealtimeAssistantDelivery({ deviceUsers: jest.fn(), inbox: { add: jest.fn() }, webLooking: jest.fn(), emit: jest.fn(), actorName: jest.fn() } as never, Date.now, false);
     await expect(off.handle(bell())).resolves.toBeUndefined();
     for (const type of ASSISTANT_SOURCE_EVENTS) expect(RealtimeAssistantDelivery.handles(type)).toBe(true);
     expect(RealtimeAssistantDelivery.handles('core.chat.changed')).toBe(false);
@@ -432,7 +432,7 @@ describe('thông báo chuông bị xoá vì việc đã xong → trợ lý', () 
           return sourceIds.length;
         },
       },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async () => undefined,
       emitRemoved: async (_tenant, userId, removal) => void emitted.push({ userId, removal }),
       actorName: async () => 'Người gửi',
@@ -459,7 +459,7 @@ describe('thông báo chuông bị xoá vì việc đã xong → trợ lý', () 
     const failingDeps = new RealtimeAssistantDelivery({
       deviceUsers: jest.fn().mockResolvedValue(new Set([U1])),
       inbox: { add: async () => true, removeBySource: async () => Promise.reject(new Error('db down')) },
-      webOnline: async () => false,
+      webLooking: async () => false,
       emit: async () => undefined,
       emitRemoved: jest.fn(),
       actorName: async () => 'x',
