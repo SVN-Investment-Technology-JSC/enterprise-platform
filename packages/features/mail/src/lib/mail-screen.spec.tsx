@@ -132,13 +132,20 @@ describe('MailScreen', () => {
   it('chưa nối hộp thư: màn rất gọn chỉ email và mật khẩu, email điền sẵn, không có ô máy chủ', async () => {
     mockApi.status.mockResolvedValueOnce(status({ accounts: [] }));
     render(<MailScreen />);
-    const email = (await screen.findByLabelText('Địa chỉ email')) as HTMLInputElement;
+    const email = (await screen.findByLabelText('Email')) as HTMLInputElement;
     expect(email.value).toBe('an@congty.vn');
-    expect(screen.getByLabelText(/Mật khẩu hộp thư/)).toBeTruthy();
+    expect((document.querySelector('input[type="password"], input[autocomplete="new-password"]') as HTMLInputElement)).toBeTruthy();
     expect(screen.queryByText(/Máy chủ/)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Đăng nhập mail doanh nghiệp' })).toBeTruthy();
+    expect(screen.queryByLabelText('Tên hiển thị khi gửi thư')).toBeNull();
+    const pass = (document.querySelector('input[type="password"], input[autocomplete="new-password"]') as HTMLInputElement) as HTMLInputElement;
+    expect(pass.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: 'Hiện mật khẩu' }));
+    expect(pass.type).toBe('text');
+    fireEvent.click(screen.getByRole('button', { name: 'Ẩn mật khẩu' }));
     mockApi.connect.mockRejectedValueOnce(new Error('Máy chủ mail (IMAP) từ chối tên đăng nhập hoặc mật khẩu.'));
-    fireEvent.change(screen.getByLabelText(/Mật khẩu hộp thư/), { target: { value: 'sai' } });
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra và lưu/ }));
+    fireEvent.change((document.querySelector('input[type="password"], input[autocomplete="new-password"]') as HTMLInputElement), { target: { value: 'sai' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Máy chủ mail (IMAP) từ chối tên đăng nhập hoặc mật khẩu.');
     expect(mockApi.connect).toHaveBeenCalledWith(expect.objectContaining({ email: 'an@congty.vn', password: 'sai' }));
   });

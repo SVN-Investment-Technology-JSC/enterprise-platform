@@ -86,7 +86,7 @@ export function MailScreen() {
         <div className="w-full max-w-md space-y-3 rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center gap-2">
             <MailIcon className="text-blue-600" size={22} />
-            <h1 className="text-[17px] font-semibold text-slate-900">Nối hộp thư của bạn</h1>
+            <h1 className="text-[17px] font-semibold text-slate-900">Đăng nhập mail doanh nghiệp</h1>
           </div>
           <MailConnect status={status} onDone={() => void refresh()} />
           {status.capabilities.canConfigure ? (
@@ -127,7 +127,7 @@ export function MailScreen() {
         <MailAccountSettingsDialog status={status} prefs={prefs} initialTab={tab} onPrefs={(next) => { setPrefs(next); savePrefs(next); }} onClose={() => setDialog('')} onChanged={() => void refresh()} onAdd={() => setDialog('add')} />
       ) : null}
       {dialog === 'add' ? (
-        <MailDialog title="Thêm hộp thư" onClose={() => setDialog('settings')} width={460}>
+        <MailDialog title="Đăng nhập mail doanh nghiệp" onClose={() => setDialog('settings')} width={460}>
           <MailConnect
             status={status}
             onCancel={() => setDialog('settings')}
