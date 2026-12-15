@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import {
   MAIL_MAX_RECIPIENTS,
   isMailAddress,
@@ -13,6 +13,10 @@ import {
   type MailScheduledItem,
   type MailSignature,
   type MailTemplate,
+  type ImportMailContactsResult,
+  type MailContact,
+  type MailFolderMeta,
+  type MailNotifySettings,
   type MailVacation,
 } from '@enterprise-platform/contracts-mail';
 import { mailInvalid, mailNotFound } from './mail-errors.js';
@@ -141,10 +145,18 @@ export class MailExtrasService {
   }
 
   /** "Chạy luật trên thư hiện có": áp luật bật của hộp thư lên tối đa 500 thư mới nhất của một thư mục. */
-  async runRules(principal: TenantUserPrincipal, accountId: string, folder: string | undefined): Promise<MailRulesRunResult> {
+  /** `minUid` có thì chỉ xét thư từ UID đó trở đi (chạy luật cho thư MỚI khi người dùng đang mở Mail, không đụng thư cũ). */
+  async runRules(principal: TenantUserPrincipal, accountId: string, folder: string | undefined, minUid?: number): Promise<MailRulesRunResult> {
     await this.owned(principal, accountId);
     const rules = await this.store.rules(principal.tenantId, principal.userId, accountId);
-    return this.mail.runImap(principal, accountId, (client) => applyRules(client, rules, { folder: folder && folder.length <= 500 ? folder : 'INBOX', limit: 500 }));
+    return this.mail.runImap(principal, accountId, (client) => applyRules(client, rules, { folder: folder && folder.length <= 500 ? folder : 'INBOX', limit: 500, ...(Number.isInteger(minUid) && (minUid as number) > 0 ? { minUid: minUid as number } : {}) }));
+  }
+
+  async reorderRules(principal: TenantUserPrincipal, accountId: string, input: unknown): Promise<MailRule[]> {
+    await this.owned(principal, accountId);
+    const ids = (Array.isArray((input as { ids?: unknown } | null)?.ids) ? ((input as { ids: unknown[] }).ids) : []).filter((id): id is string => typeof id === 'string' && UUID.test(id)).slice(0, 200);
+    await this.store.reorderRules(principal.tenantId, principal.userId, accountId, ids);
+    return this.store.rules(principal.tenantId, principal.userId, accountId);
   }
 
   /** Chặn người gửi = luật chuyển thư của địa chỉ đó vào Thư rác (và gỡ chặn = xoá luật). */
@@ -153,6 +165,20 @@ export class MailExtrasService {
     const email = address.trim().toLowerCase();
     const existing = (await this.rules(principal, accountId)).find((rule) => rule.conditions.from?.toLowerCase() === email && rule.actions.moveTo === 'junk');
     await this.saveRule(principal, accountId, { id: existing?.id, name: `Chặn ${email}`, conditions: { from: email }, actions: { moveTo: 'junk', markRead: true }, stopProcessing: true });
+  }
+
+  // ---------------------------------------------------------------- chế độ báo thư mới
+  async notifySettings(principal: TenantUserPrincipal, accountId: string): Promise<MailNotifySettings> {
+    await this.owned(principal, accountId);
+    return { mode: await this.store.notifyMode(principal.tenantId, principal.userId, accountId) };
+  }
+
+  async saveNotifySettings(principal: TenantUserPrincipal, accountId: string, input: unknown): Promise<MailNotifySettings> {
+    await this.owned(principal, accountId);
+    const mode = (input as { mode?: unknown } | null)?.mode;
+    if (mode !== 'all' && mode !== 'important') throw mailInvalid('Chế độ báo thư không hợp lệ.');
+    await this.store.saveNotifyMode(principal.tenantId, principal.userId, accountId, mode);
+    return { mode };
   }
 
   // ---------------------------------------------------------------- trả lời tự động
@@ -183,6 +209,78 @@ export class MailExtrasService {
     return vacation;
   }
 
+  // ---------------------------------------------------------------- danh bạ cá nhân ("Người")
+  async contacts(principal: TenantUserPrincipal, query: string): Promise<MailContact[]> {
+    this.mail.assertUse(principal);
+    return this.store.contacts(principal.tenantId, principal.userId, query.slice(0, 100));
+  }
+
+  private cleanContact(raw: unknown, id: string): MailContact {
+    const body = (raw ?? {}) as Record<string, unknown>;
+    const name = text(body.name, 200);
+    const emails = [...new Set((Array.isArray(body.emails) ? (body.emails as unknown[]) : []).filter((a): a is string => typeof a === 'string').map((a) => a.trim().toLowerCase()).filter(Boolean))].slice(0, 5);
+    const phones = [...new Set((Array.isArray(body.phones) ? (body.phones as unknown[]) : []).filter((a): a is string => typeof a === 'string').map((a) => singleLine(a).slice(0, 40)).filter(Boolean))].slice(0, 5);
+    const bad = emails.find((address) => !isMailAddress(address));
+    if (bad) throw mailInvalid(`Địa chỉ không hợp lệ: ${bad.slice(0, 80)}`);
+    if (!name && emails.length === 0) throw mailInvalid('Nhập tên hoặc email của liên hệ.');
+    return { id, name: name || (emails[0] ?? ''), emails, phones, company: text(body.company, 200), title: text(body.title, 200), note: typeof body.note === 'string' ? body.note.slice(0, 2000) : '' };
+  }
+
+  async saveContact(principal: TenantUserPrincipal, input: unknown): Promise<MailContact> {
+    this.mail.assertUse(principal);
+    const raw = (input ?? {}) as Record<string, unknown>;
+    const id = typeof raw.id === 'string' && UUID.test(raw.id) ? raw.id : randomUUID();
+    const contact = this.cleanContact(raw, id);
+    await this.store.saveContact(principal.tenantId, principal.userId, contact);
+    return contact;
+  }
+
+  async deleteContact(principal: TenantUserPrincipal, id: string): Promise<void> {
+    this.mail.assertUse(principal);
+    if (!UUID.test(id) || !(await this.store.deleteContact(principal.tenantId, principal.userId, id))) throw mailNotFound('Không tìm thấy liên hệ.');
+  }
+
+  /** Nhập hàng loạt (CSV/vCard đã được trình duyệt đọc thành danh sách): trùng địa chỉ chính thì gộp (dữ liệu đã có được giữ, chỉ điền chỗ trống và thêm email/điện thoại mới), không thì tạo; tối đa 2000 dòng một lần. */
+  async importContacts(principal: TenantUserPrincipal, input: unknown): Promise<ImportMailContactsResult> {
+    this.mail.assertUse(principal);
+    const list = Array.isArray((input as { contacts?: unknown } | null)?.contacts) ? ((input as { contacts: unknown[] }).contacts) : [];
+    if (list.length > 2000) throw mailInvalid('Mỗi lần nhập tối đa 2000 liên hệ.');
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    for (const raw of list) {
+      try {
+        const probe = this.cleanContact(raw, randomUUID());
+        const existing = probe.emails[0] ? await this.store.contactByEmail(principal.tenantId, principal.userId, probe.emails[0]) : null;
+        const merged: MailContact = existing ? { ...probe, id: existing.id, name: existing.name || probe.name, company: existing.company || probe.company, title: existing.title || probe.title, note: existing.note || probe.note, emails: [...new Set([...existing.emails, ...probe.emails])].slice(0, 5), phones: [...new Set([...existing.phones, ...probe.phones])].slice(0, 5) } : probe;
+        await this.store.saveContact(principal.tenantId, principal.userId, merged);
+        if (existing) updated += 1;
+        else created += 1;
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === 'MAIL_NOT_READY') throw error;
+        skipped += 1;
+      }
+    }
+    return { created, updated, skipped };
+  }
+
+  // ---------------------------------------------------------------- màu và yêu thích thư mục
+  async folderMeta(principal: TenantUserPrincipal, accountId: string): Promise<MailFolderMeta[]> {
+    await this.owned(principal, accountId);
+    return this.store.folderMeta(principal.tenantId, principal.userId, accountId);
+  }
+
+  async saveFolderMeta(principal: TenantUserPrincipal, accountId: string, input: unknown): Promise<MailFolderMeta> {
+    await this.owned(principal, accountId);
+    const body = (input ?? {}) as Record<string, unknown>;
+    const path = typeof body.path === 'string' ? body.path : '';
+    if (!path || path.length > 500) throw mailInvalid('Thư mục không hợp lệ.');
+    const color = typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color) ? body.color.toLowerCase() : '';
+    const meta: MailFolderMeta = { path, color, favorite: body.favorite === true };
+    await this.store.saveFolderMeta(principal.tenantId, principal.userId, accountId, meta);
+    return meta;
+  }
+
   // ---------------------------------------------------------------- nhóm và gợi ý người nhận
   async groups(principal: TenantUserPrincipal): Promise<MailContactGroup[]> {
     this.mail.assertUse(principal);
@@ -208,8 +306,8 @@ export class MailExtrasService {
   }
 
   /**
-   * Gợi ý khi gõ người nhận: nhóm cá nhân, người đã gửi thư tới (thư mục Đã gửi của hộp thư, nhớ 10 phút) và danh bạ nhân sự ERP.
-   * Danh bạ CRM chưa nối (CRM do phân hệ khác giữ, cần API riêng theo quyền xem).
+   * Gợi ý khi gõ người nhận: nhóm cá nhân, người đã gửi thư tới (thư mục Đã gửi của hộp thư, nhớ 10 phút), danh bạ cá nhân, nhân sự ERP
+   * và liên hệ/khách hàng CRM (chỉ khi người dùng có quyền xem Bán hàng). Mỗi gợi ý mang nguồn.
    */
   async suggest(principal: TenantUserPrincipal, query: string, accountId?: string): Promise<MailContactSuggestion[]> {
     this.mail.assertUse(principal);
@@ -231,7 +329,13 @@ export class MailExtrasService {
     } catch {
       /* chưa nối được hộp thư: bỏ qua nguồn lịch sử */
     }
+    // Danh bạ cá nhân đứng trước nhân sự và CRM; CRM chỉ cho người có quyền xem Bán hàng (`crm.read`).
+    for (const item of await this.store.contactSuggestions(principal.tenantId, principal.userId, q).catch(() => [])) add(item);
     for (const item of await this.store.directory(principal.tenantId, q.replace(/[%_]/g, ''))) add(item);
+    const permissions = principal.permissions ?? [];
+    if (isTenantAdmin(principal.roles) || permissions.includes('tenant.manage') || tenantActionHeld(permissions, 'crm.read')) {
+      for (const item of await this.store.crmContacts(principal.tenantId, q.replace(/[%_]/g, ''))) add(item);
+    }
     return out;
   }
 

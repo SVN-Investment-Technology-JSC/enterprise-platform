@@ -1,7 +1,7 @@
 'use client';
 
 import styles from './mail.module.css';
-import type { MailAccountInfo, MailFolder } from '@enterprise-platform/contracts-mail';
+import type { MailAccountInfo, MailFolder, MailFolderMeta } from '@enterprise-platform/contracts-mail';
 import { Archive, ChevronDown, ChevronRight, FilePlus2, FileText, Folder, Inbox, Layers, Pencil, Send, ShieldAlert, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { folderTree } from './mail-model';
@@ -34,6 +34,8 @@ export interface FolderPaneProps {
   readonly onFolderAction: (accountId: string, action: 'create' | 'rename' | 'delete', folder?: MailFolder) => void;
   /** Chuột phải (hoặc nhấn giữ) trên Tất cả hộp thư, một hộp thư hoặc một thư mục. */
   readonly onContext: (target: FolderContextTarget, x: number, y: number) => void;
+  /** Màu và yêu thích của thư mục theo từng hộp thư (migration 0059; chưa có thì rỗng). */
+  readonly meta?: Readonly<Record<string, readonly MailFolderMeta[] | undefined>>;
 }
 
 function Row({ active, depth = 0, icon, label, count, color, onClick, onDrop, onContext }: { onContext?: (x: number, y: number) => void; active: boolean; depth?: number; icon: ReactNode; label: string; count?: number; color?: string; onClick: () => void; onDrop?: (payload: string) => void }) {
@@ -70,7 +72,7 @@ function Row({ active, depth = 0, icon, label, count, color, onClick, onDrop, on
 }
 
 /** Cột thư mục kiểu Outlook: Tất cả hộp thư đến, rồi từng hộp thư (thu gọn/mở rộng) với thư mục hệ thống và cây thư mục tuỳ chỉnh. */
-export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded, onToggle, onSelect, onDropMessages, onFolderAction, onContext }: FolderPaneProps) {
+export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded, onToggle, onSelect, onDropMessages, onFolderAction, onContext, meta = {} }: FolderPaneProps) {
   const total = accounts.reduce((sum, account) => sum + (inboxUnseen[account.id] ?? 0), 0);
   return (
     <nav aria-label="Thư mục" className={`${styles.scroll} flex h-full flex-col gap-0.5 p-2`}>
@@ -84,6 +86,8 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
         const open = expanded.has(account.id) || accounts.length === 1;
         const list = folders[account.id];
         const tree = list ? folderTree(list) : undefined;
+        const metaOf = (path: string) => (meta[account.id] ?? []).find((item) => item.path === path);
+        const favorites = (list ?? []).filter((folder) => metaOf(folder.path)?.favorite);
         return (
           <div key={account.id} className="mb-1">
             {accounts.length > 1 ? (
@@ -107,12 +111,32 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
             {open ? (
               tree ? (
                 <>
+                  {favorites.length ? (
+                    <>
+                      <div className="px-2 pb-0.5 pt-1 text-[11px] font-semibold uppercase text-slate-400">Yêu thích</div>
+                      {favorites.map((folder) => (
+                        <Row
+                          key={`fav-${folder.path}`}
+                          active={view.account === account.id && view.folder === folder.path}
+                          icon={ICONS[folder.role] ?? <Folder size={15} />}
+                          label={folder.name}
+                          count={folder.role === 'drafts' || folder.role === 'sent' || folder.role === 'trash' ? undefined : folder.unseen}
+                          {...(metaOf(folder.path)?.color ? { color: metaOf(folder.path)!.color } : {})}
+                          onClick={() => onSelect(account.id, folder.path)}
+                          onDrop={(payload) => onDropMessages(account.id, folder.path, payload)}
+                          onContext={(x, y) => onContext({ kind: 'folder', accountId: account.id, folder }, x, y)}
+                        />
+                      ))}
+                      <div className="my-1 border-t border-slate-200" />
+                    </>
+                  ) : null}
                   {tree.system.map((node) => (
                     <Row
                       key={node.folder.path}
                       active={view.account === account.id && view.folder === node.folder.path}
                       icon={ICONS[node.folder.role] ?? <Folder size={15} />}
                       label={node.label}
+                      {...(metaOf(node.folder.path)?.color ? { color: metaOf(node.folder.path)!.color } : {})}
                       count={node.folder.role === 'drafts' || node.folder.role === 'sent' || node.folder.role === 'trash' ? undefined : node.folder.unseen}
                       onClick={() => onSelect(account.id, node.folder.path)}
                       onDrop={(payload) => onDropMessages(account.id, node.folder.path, payload)}
@@ -132,6 +156,7 @@ export function MailFolderPane({ accounts, folders, inboxUnseen, view, expanded,
                       depth={node.depth}
                       icon={<Folder size={15} />}
                       label={node.label}
+                      {...(metaOf(node.folder.path)?.color ? { color: metaOf(node.folder.path)!.color } : {})}
                       count={node.folder.unseen}
                       onClick={() => onSelect(account.id, node.folder.path)}
                       onDrop={(payload) => onDropMessages(account.id, node.folder.path, payload)}

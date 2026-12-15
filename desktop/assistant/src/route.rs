@@ -115,6 +115,12 @@ fn valid_segment(segment: &str) -> bool {
         && segment.chars().all(|c| c.is_ascii_alphanumeric() || "._~-".contains(c))
 }
 
+/// Liên kết của một thông báo Mail (`/mail`, có thể kèm `?account=&folder=&uid=`).
+pub fn is_mail_link(link: &str) -> bool {
+    let path = link.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+    path == "/mail"
+}
+
 /// Đường dẫn (không truy vấn) của trang vẽ được ở chế độ nhúng: `/modules/<phân hệ>[/...]`, `/calendar`, `/reports`, `/mail`, `/applications`.
 pub fn is_embeddable_path(path: &str) -> bool {
     let path = path.trim_end_matches('/');
@@ -457,6 +463,8 @@ mod tests {
         assert_eq!(kind_of("/modules/procedure#workspace/1").0, "procedure");
         assert_eq!(kind_of("/calendar?event=1").0, "calendar");
         assert_eq!(kind_of("/mail?account=1&uid=2"), ("mail", "Thư"));
+        assert!(is_mail_link("/mail") && is_mail_link("/mail/") && is_mail_link("/mail?account=1&uid=2") && is_mail_link("/mail#x"));
+        assert!(!is_mail_link("/mailbox") && !is_mail_link("/modules/mail") && !is_mail_link("/x?next=/mail"));
         assert_eq!(kind_of("/dashboard#chat/1").0, "chat");
         assert_eq!(kind_of("/applications").0, "other");
         assert!(KINDS.iter().any(|(key, _)| *key == kind_of("/modules/crm#orders/1").0));

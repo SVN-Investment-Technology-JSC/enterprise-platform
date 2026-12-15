@@ -148,6 +148,38 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
     });
   });
 
+  describe('thư mục tên tiếng Việt (UTF-7 sửa đổi của IMAP)', () => {
+    it('tạo thư mục có dấu và thư mục con theo dấu phân cách của máy chủ, chuyển thư vào, đổi tên, xoá; tên đọc lại đúng', async () => {
+      const erin = principal('erin');
+      const account = await service.connectAccount(erin, { email: 'admin@erp.test', password: 'admin-pass' });
+      const parent = 'Khách hàng';
+      await service.manageFolder(erin, 'create', { accountId: account.id, path: parent });
+      let folders = await service.folders(erin, account.id);
+      const created = folders.find((folder) => folder.name === parent || folder.path.endsWith(parent));
+      expect(created).toBeDefined();
+      const delimiter = created!.delimiter || '/';
+      await service.manageFolder(erin, 'create', { accountId: account.id, path: `${created!.path}${delimiter}Hà Nội` });
+      folders = await service.folders(erin, account.id);
+      const child = folders.find((folder) => folder.path === `${created!.path}${delimiter}Hà Nội`);
+      expect(child).toBeDefined();
+      await service.send(principal('alice'), { to: ['admin@erp.test'], subject: 'Thư vào thư mục có dấu', html: '<p>x</p>' }, []);
+      let list = await service.list(erin, { account: account.id, folder: 'INBOX' });
+      for (let i = 0; i < 20 && !list.items.some((item) => item.subject === 'Thư vào thư mục có dấu'); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        list = await service.list(erin, { account: account.id, folder: 'INBOX' });
+      }
+      const mail = list.items.find((item) => item.subject === 'Thư vào thư mục có dấu')!;
+      await service.move(erin, { accountId: account.id, folder: 'INBOX', uids: [mail.uid], target: child!.path });
+      expect((await service.list(erin, { account: account.id, folder: child!.path })).items.map((item) => item.subject)).toEqual(['Thư vào thư mục có dấu']);
+      const renamed = `${created!.path}${delimiter}Đà Nẵng`;
+      await service.manageFolder(erin, 'rename', { accountId: account.id, path: child!.path, newPath: renamed });
+      expect((await service.folders(erin, account.id)).some((folder) => folder.path === renamed)).toBe(true);
+      await service.manageFolder(erin, 'delete', { accountId: account.id, path: renamed });
+      await service.manageFolder(erin, 'delete', { accountId: account.id, path: created!.path });
+      expect((await service.folders(erin, account.id)).some((folder) => folder.path.includes('Khách'))).toBe(false);
+    });
+  });
+
   describe('nhiều hộp thư mỗi người', () => {
     const carol = principal('carol');
     let first = '';

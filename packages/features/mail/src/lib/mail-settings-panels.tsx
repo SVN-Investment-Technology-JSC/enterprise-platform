@@ -15,9 +15,10 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="rounded border border-dashed border-slate-300 px-3 py-4 text-center text-[13px] text-slate-500">{children}</p>;
 }
 
-function Row({ title, hint, onEdit, onDelete }: { title: string; hint?: string; onEdit?: () => void; onDelete: () => void | Promise<void> }) {
+function Row({ title, hint, onEdit, onDelete, extra }: { title: string; hint?: string; onEdit?: () => void; onDelete: () => void | Promise<void>; extra?: ReactNode }) {
   return (
     <li className="flex items-center gap-2 rounded border border-slate-200 px-3 py-2">
+      {extra}
       <button type="button" className="min-w-0 flex-1 cursor-pointer text-left" onClick={onEdit} disabled={!onEdit}>
         <span className="block truncate text-[13px] font-medium text-slate-800">{title}</span>
         {hint ? <span className="block truncate text-[12px] text-slate-500">{hint}</span> : null}
@@ -212,6 +213,17 @@ export function RulesPanel({ account, folders }: { account: MailAccountInfo; fol
       fail(error);
     }
   };
+  const move = async (index: number, delta: number) => {
+    const ids = rules.map((rule) => rule.id);
+    const target = index + delta;
+    if (target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target]!, ids[index]!];
+    try {
+      setRules(await mailApi.reorderRules(account.id, ids));
+    } catch (error) {
+      fail(error);
+    }
+  };
   const run = async () => {
     setRunning(true);
     try {
@@ -225,10 +237,10 @@ export function RulesPanel({ account, folders }: { account: MailAccountInfo; fol
   };
   return (
     <div className="space-y-3">
-      <p className="text-[12px] text-slate-500">Luật chạy phía ERP: áp cho thư mới khi hệ thống quét hộp thư (vài phút một lần) và khi bạn bấm "Chạy luật trên thư hiện có". Không phải luật của máy chủ mail.</p>
+      <p className="text-[12px] text-slate-500">Luật chạy phía ERP, không phải luật của máy chủ mail: áp cho thư mới khi hệ thống quét hộp thư (vài phút một lần) hoặc khi bạn đang mở Mail, và khi bạn bấm "Chạy luật trên thư hiện có". Luật ở trên xét trước.</p>
       {rules.length === 0 && !draft ? <Empty>Chưa có luật.</Empty> : null}
       <ul className="space-y-1.5">
-        {rules.map((rule) => (
+        {rules.map((rule, index) => (
           <Row
             key={rule.id}
             title={`${rule.name}${rule.enabled ? '' : ' (tắt)'}`}
@@ -249,6 +261,23 @@ export function RulesPanel({ account, folders }: { account: MailAccountInfo; fol
                 remove: rule.actions.delete === true,
                 stop: rule.stopProcessing,
               })
+            }
+            extra={
+              <span className="flex shrink-0 items-center gap-1">
+                <input
+                  type="checkbox"
+                  aria-label={`Bật luật ${rule.name}`}
+                  title={rule.enabled ? 'Đang bật: bấm để tắt' : 'Đang tắt: bấm để bật'}
+                  checked={rule.enabled}
+                  onChange={() => void mailApi.saveRule(account.id, { id: rule.id, name: rule.name, enabled: !rule.enabled, conditions: rule.conditions, actions: rule.actions, stopProcessing: rule.stopProcessing }).then(load).catch(fail)}
+                />
+                <button type="button" aria-label={`Đưa luật ${rule.name} lên`} title="Lên (xét trước)" disabled={index === 0} className="cursor-pointer rounded px-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30" onClick={() => void move(index, -1)}>
+                  ▲
+                </button>
+                <button type="button" aria-label={`Đưa luật ${rule.name} xuống`} title="Xuống (xét sau)" disabled={index === rules.length - 1} className="cursor-pointer rounded px-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30" onClick={() => void move(index, 1)}>
+                  ▼
+                </button>
+              </span>
             }
             onDelete={async () => {
               await mailApi.deleteRule(rule.id).catch(fail);

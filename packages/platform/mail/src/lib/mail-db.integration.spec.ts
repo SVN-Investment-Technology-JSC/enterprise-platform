@@ -297,4 +297,47 @@ integration('Mail trên Postgres thật', () => {
       await admin.query(`DROP DATABASE IF EXISTS "${oldName}" WITH (FORCE)`);
     }
   }, 40_000);
+
+  it('danh bạ cá nhân: cách ly theo người dùng, nhập trùng địa chỉ thì cập nhật, gợi ý có nguồn; màu/yêu thích thư mục và chế độ báo thư (0059)', async () => {
+    const mail = new MailService(databases, { store, secrets });
+    const extras = new MailExtrasService(databases, mail);
+    const alice = who(users.alice);
+    const bob = who(users.bob);
+    const saved = await extras.saveContact(alice, { name: 'Trần Bình', emails: ['Binh@Khach.vn', 'binh2@khach.vn'], phones: ['0901 234 567'], company: 'Công ty Khách A', title: 'Giám đốc', note: 'Gặp 12/2026' });
+    expect(saved.emails).toEqual(['binh@khach.vn', 'binh2@khach.vn']);
+    await expect(extras.saveContact(alice, { name: 'X', emails: ['khong-hop-le'] })).rejects.toThrow('Địa chỉ không hợp lệ');
+    await expect(extras.saveContact(alice, { name: '', emails: [] })).rejects.toThrow('Nhập tên hoặc email');
+    // Cách ly: bob không thấy, không sửa, không xoá được liên hệ của alice.
+    expect(await extras.contacts(bob, '')).toEqual([]);
+    expect((await extras.contacts(alice, 'Khách A')).map((c) => c.name)).toEqual(['Trần Bình']);
+    await expect(extras.saveContact(bob, { id: saved.id, name: 'Hack', emails: ['h@x.vn'] })).rejects.toThrow('Không tìm thấy');
+    await expect(extras.deleteContact(bob, saved.id)).rejects.toThrow('Không tìm thấy');
+    // Nhập: trùng địa chỉ chính thì gộp, dòng hỏng bị bỏ qua.
+    const result = await extras.importContacts(alice, { contacts: [{ name: 'Bình (nhập lại)', emails: ['binh@khach.vn'], phones: ['0988 000 111'] }, { name: 'Lê Hà', emails: ['ha@congty.vn'] }, { name: 'Hỏng', emails: ['sai'] }] });
+    expect(result).toEqual({ created: 1, updated: 1, skipped: 1 });
+    const all = await extras.contacts(alice, '');
+    expect(all.find((c) => c.id === saved.id)?.phones).toEqual(['0901 234 567', '0988 000 111']);
+    expect(all).toHaveLength(2);
+    // Gợi ý khi soạn thư gồm danh bạ cá nhân (có nguồn), không lộ của người khác.
+    const hints = await extras.suggest(alice, 'khach');
+    expect(hints.find((h) => h.address === 'binh@khach.vn')).toMatchObject({ source: 'contact', name: 'Trần Bình' });
+    expect((await extras.suggest(bob, 'khach')).some((h) => h.source === 'contact')).toBe(false);
+    await extras.deleteContact(alice, saved.id);
+    expect(await extras.contacts(alice, 'binh2')).toEqual([]);
+
+    const mine = (await store.accounts(tenantId, users.alice))[0]!;
+    const theirs = (await store.accounts(tenantId, users.bob))[0]!;
+    expect(await extras.saveFolderMeta(alice, mine.id, { path: 'INBOX.Khách hàng', color: '#16A34A', favorite: true })).toEqual({ path: 'INBOX.Khách hàng', color: '#16a34a', favorite: true });
+    expect(await extras.folderMeta(alice, mine.id)).toEqual([{ path: 'INBOX.Khách hàng', color: '#16a34a', favorite: true }]);
+    await expect(extras.folderMeta(bob, mine.id)).rejects.toThrow('Không tìm thấy');
+    await expect(extras.saveFolderMeta(bob, mine.id, { path: 'INBOX', favorite: true })).rejects.toThrow('Không tìm thấy');
+    await extras.saveFolderMeta(alice, mine.id, { path: 'INBOX.Khách hàng', color: 'đỏ', favorite: false });
+    expect(await extras.folderMeta(alice, mine.id)).toEqual([]);
+    expect(await extras.notifySettings(alice, mine.id)).toEqual({ mode: 'all' });
+    await extras.saveNotifySettings(alice, mine.id, { mode: 'important' });
+    expect(await extras.notifySettings(alice, mine.id)).toEqual({ mode: 'important' });
+    await expect(extras.saveNotifySettings(alice, mine.id, { mode: 'khac' })).rejects.toThrow('không hợp lệ');
+    await expect(extras.notifySettings(bob, mine.id)).rejects.toThrow('Không tìm thấy');
+    expect(await extras.notifySettings(bob, theirs.id)).toEqual({ mode: 'all' });
+  });
 });

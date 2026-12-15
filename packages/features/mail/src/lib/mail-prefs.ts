@@ -77,9 +77,11 @@ export interface MailPrefs {
   /** Hành động nhanh hiện trên dòng thư khi rê chuột (tối đa 4). */
   quick: QuickId[];
   quickSteps: QuickStep[];
+  /** Gợi ý "Chuyển các thư tương tự vào thư mục này?" sau khi chuyển tay hai thư cùng người gửi vào cùng một thư mục. */
+  suggestRule: boolean;
 }
 
-export const DEFAULT_PREFS: MailPrefs = { readingPane: 'right', compact: false, groupByDate: true, conversations: false, preview: false, focused: false, sound: false, account: '', folder: 'INBOX', pageSize: 50, folderWidth: FOLDER_WIDTH.default, listWidth: LIST_WIDTH.default, quick: ['delete', 'archive', 'flag', 'seen'], quickSteps: [] };
+export const DEFAULT_PREFS: MailPrefs = { readingPane: 'right', compact: false, groupByDate: true, conversations: false, preview: false, focused: false, sound: false, account: '', folder: 'INBOX', pageSize: 50, folderWidth: FOLDER_WIDTH.default, listWidth: LIST_WIDTH.default, quick: ['delete', 'archive', 'flag', 'seen'], quickSteps: [], suggestRule: true };
 
 const KEY = 'ep-mail-prefs';
 
@@ -104,6 +106,7 @@ export function loadPrefs(): MailPrefs {
       listWidth: typeof value.listWidth === 'number' ? value.listWidth : LIST_WIDTH.default,
       quick: Array.isArray(value.quick) ? (value.quick.filter((id): id is QuickId => QUICK_IDS.some((item) => item.id === id)).slice(0, MAX_QUICK) as QuickId[]) : DEFAULT_PREFS.quick,
       quickSteps: cleanQuickSteps(value.quickSteps),
+      suggestRule: value.suggestRule !== false,
     };
   } catch {
     return DEFAULT_PREFS;

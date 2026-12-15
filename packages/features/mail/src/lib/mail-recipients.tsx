@@ -4,6 +4,9 @@ import { isMailAddress, splitMailAddresses, type MailContactSuggestion } from '@
 import { X } from 'lucide-react';
 import { useEffect, useState, type KeyboardEvent } from 'react';
 
+/** Nguồn nhỏ bên cạnh mỗi gợi ý. */
+export const SOURCE_LABEL: Record<MailContactSuggestion['source'], string> = { history: 'Đã liên hệ', directory: 'Nhân sự', group: 'Nhóm', contact: 'Danh bạ', crm: 'CRM' };
+
 export interface RecipientInputProps {
   readonly label: string;
   readonly value: readonly string[];
@@ -107,7 +110,10 @@ export function RecipientInput({ label, value, onChange, suggestions = [], looku
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => commit(item.address)}
                 >
-                  <span className="truncate text-[13px] text-slate-800">{item.name || item.address}</span>
+                  <span className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-slate-800">{item.name || item.address}</span>
+                    <span className="shrink-0 rounded bg-slate-100 px-1 text-[10px] text-slate-500" data-source={item.source}>{SOURCE_LABEL[item.source]}</span>
+                  </span>
                   {item.name ? <span className="truncate text-[11px] text-slate-500">{item.address}</span> : null}
                 </button>
               </li>

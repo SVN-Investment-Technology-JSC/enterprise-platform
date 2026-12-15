@@ -25,6 +25,9 @@ pub fn alert_block_reason(notice: &Notice, is_new: bool, settings: &Settings, no
     if !settings.alert_enabled(notice.category) {
         return Some("mục này đã tắt trong cài đặt");
     }
+    if crate::route::is_mail_link(&notice.link) && !settings.mail_alerts {
+        return Some("thông báo Mail đã tắt trong cài đặt");
+    }
     if settings.is_paused(now_secs) {
         return Some("đang tạm dừng báo");
     }
@@ -108,6 +111,23 @@ mod tests {
         paused.pause_for(now, 3600);
         assert!(!should_alert(&notice(true, Category::Chat), true, &paused, now), "đang tạm dừng");
         assert!(should_alert(&notice(true, Category::Chat), true, &paused, now + 3600));
+    }
+
+    #[test]
+    fn thu_moi_co_cong_tac_rieng_theo_may_va_khong_anh_huong_muc_khac() {
+        let now = 1_700_000_000;
+        let mut mail = notice(true, Category::Notification);
+        mail.link = "/mail?account=a1&folder=INBOX&uid=7".into();
+        let other = notice(true, Category::Notification);
+        let on = Settings::default();
+        assert!(should_alert(&mail, true, &on, now), "mặc định bật");
+        let mut off = Settings::default();
+        off.set_mail_alert(false);
+        assert_eq!(alert_block_reason(&mail, true, &off, now), Some("thông báo Mail đã tắt trong cài đặt"));
+        assert!(should_alert(&other, true, &off, now), "thông báo khác vẫn báo");
+        let mut group_off = Settings::default();
+        group_off.set_alert(Category::Notification, false);
+        assert_eq!(alert_block_reason(&mail, true, &group_off, now), Some("mục này đã tắt trong cài đặt"), "tắt cả mục Thông báo cũng tắt thư");
     }
 
     #[test]

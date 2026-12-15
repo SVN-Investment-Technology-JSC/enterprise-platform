@@ -63,6 +63,40 @@ export async function mailExtrasReady(pool: Db): Promise<boolean> {
   return rows[0]?.ready === true;
 }
 
+/** Đã có migration 0059 (cột `notify_mode`: báo mọi thư hay chỉ thư quan trọng) chưa. */
+export async function mailNotifyModeReady(pool: Db): Promise<boolean> {
+  const { rows } = await pool.query<{ ready: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'core_schema' AND table_name = 'mail_accounts' AND column_name = 'notify_mode') AS ready`,
+  );
+  return rows[0]?.ready === true;
+}
+
+/**
+ * Người dùng đã TẮT thông báo Mail trong cài đặt thông báo chung (phân hệ `mail`, dòng riêng của loại hoặc dòng "cả phân hệ" `*`)?
+ * Tắt thì không phát sự kiện nữa (máy chủ không gửi thừa ra chuông, điện thoại, trợ lý). Bảng tuỳ chọn chưa có hoặc lỗi đọc: coi như đang bật.
+ */
+export async function mailNotificationsMuted(pool: Db, userId: string): Promise<boolean> {
+  try {
+    const { rows } = await pool.query<{ category: string; feed_enabled: boolean }>(
+      `SELECT category, feed_enabled FROM notification_schema.preferences WHERE user_id = $1 AND module = 'mail' AND category IN ('mail', '*')`,
+      [userId],
+    );
+    const own = rows.find((row) => row.category === 'mail') ?? rows.find((row) => row.category === '*');
+    return own ? own.feed_enabled === false : false;
+  } catch {
+    return false;
+  }
+}
+
+/** Thư "quan trọng" cho chế độ báo `important`: gắn cờ, hoặc đánh dấu độ quan trọng cao (Importance: high, X-Priority 1-2, Priority: urgent). */
+export function isImportantMessage(flags: ReadonlySet<string> | undefined, headers: string): boolean {
+  if (flags?.has('\\Flagged')) return true;
+  if (/^importance:\s*high\b/im.test(headers)) return true;
+  if (/^x-priority:\s*[12]\b/im.test(headers)) return true;
+  if (/^priority:\s*urgent\b/im.test(headers)) return true;
+  return false;
+}
+
 export interface SweepOptions {
   readonly secrets?: MailSecrets | undefined;
   readonly policy?: MailHostPolicy;
@@ -97,6 +131,7 @@ export async function sweepMail(pool: WatcherPool, tenantId: string, options: Sw
 
   // Tenant mới chạy tới migration 0057 (chưa có 0058: luật, trả lời tự động...) vẫn được báo thư mới như cũ.
   const extras = await mailExtrasReady(pool);
+  const modeReady = await mailNotifyModeReady(pool);
   const { rows } = await pool.query<Candidate>(
     `SELECT a.id, a.user_id, a.email, a.username, a.password_cipher, a.server_override, a.notified_uid_validity, a.notified_uid_next, a.status, a.notify, a.display_name,
             ${extras ? 'a.vacation_enabled, a.vacation_subject, a.vacation_body, a.vacation_from, a.vacation_until, a.vacation_since_uid' : "false AS vacation_enabled, '' AS vacation_subject, '' AS vacation_body, NULL::timestamptz AS vacation_from, NULL::timestamptz AS vacation_until, NULL::integer AS vacation_since_uid"}
@@ -114,7 +149,7 @@ export async function sweepMail(pool: WatcherPool, tenantId: string, options: Sw
   let notified = 0;
   for (const account of rows) {
     try {
-      notified += await checkOne(pool, tenantId, account, settings, secrets, policy, connectClient, extras);
+      notified += await checkOne(pool, tenantId, account, settings, secrets, policy, connectClient, extras, modeReady);
     } catch (error) {
       const authFailed = (error as { authenticationFailed?: unknown } | null)?.authenticationFailed === true;
       await pool.query(
@@ -210,7 +245,7 @@ async function autoReply(pool: WatcherPool, client: ReturnType<typeof createImap
   }
 }
 
-async function checkOne(pool: WatcherPool, tenantId: string, account: Candidate, settings: SettingsRow, secrets: MailSecrets, policy: MailHostPolicy, connectClient: typeof createImapClient, extras: boolean): Promise<number> {
+async function checkOne(pool: WatcherPool, tenantId: string, account: Candidate, settings: SettingsRow, secrets: MailSecrets, policy: MailHostPolicy, connectClient: typeof createImapClient, extras: boolean, modeReady = false): Promise<number> {
   const override = settings.allow_server_override ? account.server_override : null;
   const host = override?.imap.host ?? settings.imap_host;
   const connection: ImapConnection = {
@@ -249,11 +284,21 @@ async function checkOne(pool: WatcherPool, tenantId: string, account: Candidate,
         await autoReply(pool, client, account, settings, policy, connection, Math.max(account.notified_uid_next, (account.vacation_since_uid ?? 0))).catch(() => undefined);
       }
       // 3) Thư mới còn chưa đọc sau luật: báo cho người dùng.
-      if (account.notify) {
+      // Tắt ở cài đặt thông báo chung hoặc ở Cài đặt Mail của người dùng thì không phát sự kiện (vẫn dời mốc để bật lại không dồn thư cũ).
+      const muted = account.notify ? await mailNotificationsMuted(pool, account.user_id) : true;
+      if (!muted) {
         const lock = await client.getMailboxLock('INBOX', { readOnly: true });
         try {
           const found = (await client.search({ uid: `${account.notified_uid_next}:*`, seen: false }, { uid: true })) || [];
-          const fresh = found.filter((uid) => uid >= (account.notified_uid_next ?? 0)).sort((a, b) => b - a);
+          let fresh = found.filter((uid) => uid >= (account.notified_uid_next ?? 0)).sort((a, b) => b - a);
+          if (fresh.length && modeReady) {
+            const { rows: modeRows } = await pool.query<{ notify_mode: string }>(`SELECT notify_mode FROM core_schema.mail_accounts WHERE id = $1`, [account.id]);
+            if (modeRows[0]?.notify_mode === 'important') {
+              const checked = await client.fetchAll(fresh.slice(0, 100).join(','), { uid: true, flags: true, headers: ['importance', 'x-priority', 'priority'] }, { uid: true });
+              const keep = new Set(checked.filter((message) => isImportantMessage(message.flags, message.headers?.toString('utf8') ?? '')).map((message) => message.uid));
+              fresh = fresh.filter((uid) => keep.has(uid));
+            }
+          }
           count = fresh.length;
           if (fresh[0] !== undefined) {
             const head = await client.fetchOne(String(fresh[0]), { uid: true, envelope: true }, { uid: true });

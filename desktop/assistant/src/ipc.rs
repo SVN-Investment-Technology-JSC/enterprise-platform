@@ -24,6 +24,7 @@ pub enum UiCommand {
     /// Cuộn gần cuối: nới cửa sổ của mục đó thêm 30 mục (và lấy trang cũ hơn từ server nếu máy hết mục).
     More(Category),
     SetAlert(Category, bool),
+    SetMailAlert(bool),
     PauseMinutes(u64),
     PauseUntil(u64),
     Resume,
@@ -133,6 +134,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "markAll" => UiCommand::MarkAll(category()?),
         "more" => UiCommand::More(category()?),
         "setAlert" => UiCommand::SetAlert(category()?, value.get("enabled")?.as_bool()?),
+        "setMailAlert" => UiCommand::SetMailAlert(value.get("enabled")?.as_bool()?),
         "pauseMinutes" => UiCommand::PauseMinutes(value.get("minutes")?.as_u64().filter(|m| (1..=7 * 24 * 60).contains(m))?),
         "pauseUntil" => UiCommand::PauseUntil(value.get("ts")?.as_u64()?),
         "resume" => UiCommand::Resume,
@@ -255,6 +257,8 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"markAll","category":"work_chat"}"#), Some(UiCommand::MarkAll(Category::WorkChat)));
         assert_eq!(parse_ui_command(r#"{"cmd":"more","category":"chat"}"#), Some(UiCommand::More(Category::Chat)));
         assert_eq!(parse_ui_command(r#"{"cmd":"setAlert","category":"chat","enabled":false}"#), Some(UiCommand::SetAlert(Category::Chat, false)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"setMailAlert","enabled":false}"#), Some(UiCommand::SetMailAlert(false)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"setMailAlert"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"pauseMinutes","minutes":60}"#), Some(UiCommand::PauseMinutes(60)));
         assert_eq!(parse_ui_command(r#"{"cmd":"unlink"}"#), Some(UiCommand::Unlink));
         assert_eq!(parse_ui_command(r#"{"cmd":"close"}"#), Some(UiCommand::Collapse));

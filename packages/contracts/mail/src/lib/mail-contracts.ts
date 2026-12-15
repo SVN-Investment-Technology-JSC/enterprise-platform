@@ -419,6 +419,13 @@ export interface MailRulesRunResult {
   readonly matched: number;
 }
 
+/** Chế độ báo thư mới của một hộp thư: mọi thư chưa đọc, hoặc chỉ thư quan trọng (gắn cờ hoặc độ quan trọng cao). */
+export type MailNotifyMode = 'all' | 'important';
+
+export interface MailNotifySettings {
+  readonly mode: MailNotifyMode;
+}
+
 /** Trả lời tự động khi vắng mặt (phía ERP): chỉ gửi khi worker quét thư mới; mỗi người gửi tối đa một lần trong 7 ngày. */
 export interface MailVacation {
   readonly enabled: boolean;
@@ -431,7 +438,8 @@ export interface MailVacation {
 export interface MailContactSuggestion {
   readonly name: string;
   readonly address: string;
-  readonly source: 'history' | 'directory' | 'group';
+  /** Nguồn gợi ý: người đã liên hệ, nhân sự ERP, nhóm cá nhân, danh bạ cá nhân, khách hàng/liên hệ CRM. */
+  readonly source: 'history' | 'directory' | 'group' | 'contact' | 'crm';
 }
 
 export interface MailContactGroup {
@@ -488,4 +496,45 @@ export interface MailInvite {
   readonly end: string | null;
   readonly location: string;
   readonly organizer: string;
+}
+
+/** Thẻ liên hệ trong danh bạ cá nhân của Mail (riêng từng người dùng). */
+export interface MailContact {
+  readonly id: string;
+  readonly name: string;
+  /** Địa chỉ đầu tiên là địa chỉ chính. */
+  readonly emails: readonly string[];
+  readonly phones: readonly string[];
+  readonly company: string;
+  readonly title: string;
+  readonly note: string;
+}
+
+export interface SaveMailContactRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly emails: readonly string[];
+  readonly phones?: readonly string[];
+  readonly company?: string;
+  readonly title?: string;
+  readonly note?: string;
+}
+
+export interface ImportMailContactsResult {
+  readonly created: number;
+  readonly updated: number;
+  readonly skipped: number;
+}
+
+/** Màu và dấu yêu thích của một thư mục (theo hộp thư). */
+export interface MailFolderMeta {
+  readonly path: string;
+  readonly color: string;
+  readonly favorite: boolean;
+}
+
+export interface SaveMailFolderMetaRequest {
+  readonly path: string;
+  readonly color?: string;
+  readonly favorite?: boolean;
 }

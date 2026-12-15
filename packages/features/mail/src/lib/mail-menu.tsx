@@ -79,7 +79,7 @@ function Row({ item, close, onOpenSub, subOpen, side }: { item: MenuItem; close:
         {hasChildren ? <ChevronRight size={13} className="shrink-0 text-slate-400" /> : null}
       </button>
       {hasChildren && subOpen ? (
-        <div className={`${styles.scroll} absolute top-0 z-10 max-h-[60dvh] w-56 rounded-md border border-slate-200 bg-white py-1 shadow-xl ${side === 'right' ? 'left-full' : 'right-full'}`}>
+        <div className={`${styles.scroll} absolute top-0 z-10 max-h-[60dvh] w-72 rounded-md border border-slate-200 bg-white py-1 shadow-xl ${side === 'right' ? 'left-full' : 'right-full'}`}>
           <MenuList items={item.children!} close={close} />
         </div>
       ) : null}
@@ -93,7 +93,7 @@ function MenuList({ items, close, label }: { items: readonly MenuItem[]; close: 
   const [side, setSide] = useState<'right' | 'left'>('right');
   useLayoutEffect(() => {
     const box = ref.current?.getBoundingClientRect();
-    if (box) setSide(submenuSide(box.right, box.left, 224, window.innerWidth));
+    if (box) setSide(submenuSide(box.right, box.left, 288, window.innerWidth));
   }, []);
   return (
     <ul
