@@ -1,5 +1,7 @@
 import type {
+  MailContact,
   MailContactGroup,
+  MailFolderMeta,
   MailContactSuggestion,
   MailLink,
   MailLinkEntity,
@@ -154,6 +156,16 @@ export class MailExtrasStore {
     });
   }
 
+  /** Đặt thứ tự luật theo danh sách mã (luật không có trong danh sách giữ nguyên chỗ sau cùng). */
+  async reorderRules(tenantId: string, userId: string, accountId: string, ids: readonly string[]): Promise<void> {
+    await guardMailSchema(async () => {
+      const db = await this.db(tenantId);
+      for (const [index, id] of ids.entries()) {
+        await db.query(`UPDATE core_schema.mail_rules r SET sort_order = $1 FROM core_schema.mail_accounts a WHERE r.id = $2 AND r.account_id = $3 AND a.id = r.account_id AND a.user_id = $4`, [index, id, accountId, userId]);
+      }
+    });
+  }
+
   async deleteRule(tenantId: string, userId: string, id: string): Promise<boolean> {
     return guardMailSchema(async () => {
       const result = await (await this.db(tenantId)).query(
@@ -221,6 +233,107 @@ export class MailExtrasStore {
         [like, limit],
       );
       return rows.map((row) => ({ name: row.full_name, address: row.email, source: 'directory' as const }));
+    });
+  }
+
+  // ---------------------------------------------------------------- danh bạ cá nhân (migration 0059)
+  private contactOf(row: { id: string; name: string; emails: string[]; phones: string[]; company: string; job_title: string; note: string }): MailContact {
+    return { id: row.id, name: row.name, emails: row.emails, phones: row.phones, company: row.company, title: row.job_title, note: row.note };
+  }
+
+  async contacts(tenantId: string, userId: string, q = '', limit = 500): Promise<MailContact[]> {
+    return guardMailSchema(async () => {
+      const like = `%${q.trim().replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+      const { rows } = await (await this.db(tenantId)).query<{ id: string; name: string; emails: string[]; phones: string[]; company: string; job_title: string; note: string }>(
+        `SELECT id, name, emails, phones, company, job_title, note FROM core_schema.mail_contacts
+          WHERE user_id = $1 AND ($2 = '%%' OR name ILIKE $2 OR emails::text ILIKE $2 OR company ILIKE $2 OR phones::text ILIKE $2)
+          ORDER BY lower(name) LIMIT $3`,
+        [userId, like, limit],
+      );
+      return rows.map((row) => this.contactOf(row));
+    });
+  }
+
+  async saveContact(tenantId: string, userId: string, input: MailContact): Promise<void> {
+    await guardMailSchema(async () => {
+      const result = await (await this.db(tenantId)).query(
+        `INSERT INTO core_schema.mail_contacts (id, user_id, name, emails, phones, company, job_title, note) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, emails = EXCLUDED.emails, phones = EXCLUDED.phones, company = EXCLUDED.company, job_title = EXCLUDED.job_title, note = EXCLUDED.note, updated_at = now()
+          WHERE core_schema.mail_contacts.user_id = $2`,
+        [input.id, userId, input.name, JSON.stringify(input.emails), JSON.stringify(input.phones), input.company, input.title, input.note],
+      );
+      if ((result.rowCount ?? 0) === 0) throw mailNotFound('Không tìm thấy liên hệ.');
+    });
+  }
+
+  async deleteContact(tenantId: string, userId: string, id: string): Promise<boolean> {
+    return guardMailSchema(async () => ((await (await this.db(tenantId)).query(`DELETE FROM core_schema.mail_contacts WHERE id = $1 AND user_id = $2`, [id, userId])).rowCount ?? 0) > 0);
+  }
+
+  /** Liên hệ có địa chỉ này (không phân biệt hoa thường) để nhập danh bạ không tạo trùng. */
+  async contactByEmail(tenantId: string, userId: string, email: string): Promise<MailContact | null> {
+    return guardMailSchema(async () => {
+      const { rows } = await (await this.db(tenantId)).query<{ id: string; name: string; emails: string[]; phones: string[]; company: string; job_title: string; note: string }>(
+        `SELECT id, name, emails, phones, company, job_title, note FROM core_schema.mail_contacts WHERE user_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(emails) e WHERE lower(e) = lower($2)) LIMIT 1`,
+        [userId, email],
+      );
+      return rows[0] ? this.contactOf(rows[0]) : null;
+    });
+  }
+
+  /** Gợi ý từ danh bạ cá nhân: mỗi địa chỉ của liên hệ khớp một dòng. */
+  async contactSuggestions(tenantId: string, userId: string, q: string, limit = 8): Promise<MailContactSuggestion[]> {
+    const out: MailContactSuggestion[] = [];
+    for (const contact of await this.contacts(tenantId, userId, q, limit)) {
+      for (const email of contact.emails) {
+        if (out.length < limit && (contact.name.toLowerCase().includes(q) || email.toLowerCase().includes(q) || contact.company.toLowerCase().includes(q))) out.push({ name: contact.name, address: email, source: 'contact' });
+      }
+    }
+    return out;
+  }
+
+  /** Liên hệ và khách hàng của Bán hàng (CRM) khớp từ khoá. Tenant không bật CRM (chưa có bảng) thì rỗng; người gọi đã kiểm quyền xem CRM. */
+  async crmContacts(tenantId: string, q: string, limit = 6): Promise<MailContactSuggestion[]> {
+    try {
+      const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+      const { rows } = await (await this.db(tenantId)).query<{ name: string; email: string }>(
+        `SELECT name, email FROM (
+           SELECT c.full_name AS name, c.email FROM crm_schema.customer_contacts c WHERE c.email IS NOT NULL AND c.email <> ''
+           UNION ALL
+           SELECT cu.name, cu.email FROM crm_schema.customers cu WHERE cu.email IS NOT NULL AND cu.email <> ''
+         ) x WHERE name ILIKE $1 OR email ILIKE $1 ORDER BY name LIMIT $2`,
+        [like, limit],
+      );
+      return rows.map((row) => ({ name: row.name, address: row.email, source: 'crm' as const }));
+    } catch {
+      return [];
+    }
+  }
+
+  // ---------------------------------------------------------------- màu và yêu thích của thư mục (migration 0059)
+  async folderMeta(tenantId: string, userId: string, accountId: string): Promise<MailFolderMeta[]> {
+    return guardMailSchema(async () => {
+      const { rows } = await (await this.db(tenantId)).query<{ folder_path: string; color: string; favorite: boolean }>(
+        `SELECT m.folder_path, m.color, m.favorite FROM core_schema.mail_folder_meta m JOIN core_schema.mail_accounts a ON a.id = m.account_id WHERE a.id = $1 AND a.user_id = $2`,
+        [accountId, userId],
+      );
+      return rows.map((row) => ({ path: row.folder_path, color: row.color, favorite: row.favorite }));
+    });
+  }
+
+  async saveFolderMeta(tenantId: string, userId: string, accountId: string, input: MailFolderMeta): Promise<void> {
+    await guardMailSchema(async () => {
+      const db = await this.db(tenantId);
+      if (!input.color && !input.favorite) {
+        await db.query(`DELETE FROM core_schema.mail_folder_meta WHERE account_id = $1 AND folder_path = $2 AND EXISTS (SELECT 1 FROM core_schema.mail_accounts WHERE id = $1 AND user_id = $3)`, [accountId, input.path, userId]);
+        return;
+      }
+      await db.query(
+        `INSERT INTO core_schema.mail_folder_meta (account_id, folder_path, color, favorite)
+         SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM core_schema.mail_accounts WHERE id = $1 AND user_id = $5)
+         ON CONFLICT (account_id, folder_path) DO UPDATE SET color = EXCLUDED.color, favorite = EXCLUDED.favorite`,
+        [accountId, input.path, input.color, input.favorite, userId],
+      );
     });
   }
 

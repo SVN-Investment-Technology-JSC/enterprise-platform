@@ -99,6 +99,11 @@ const mockApi: Record<string, jest.Mock> = {
   known: jest.fn(async () => []),
   suggest: jest.fn(async () => []),
   pin: jest.fn(async () => undefined),
+  folderMeta: jest.fn(async () => [{ path: 'Khách', color: '#16a34a', favorite: true }]),
+  saveFolderMeta: jest.fn(async (_a: string, input: unknown) => input),
+  importContacts: jest.fn(async () => ({ created: 1, updated: 0, skipped: 0 })),
+  createFolder: jest.fn(async () => undefined),
+  saveRule: jest.fn(async () => undefined),
   blockSender: jest.fn(async () => undefined),
   runRules: jest.fn(async () => ({ checked: 0, matched: 0 })),
   rawUrl: jest.fn(() => '/raw'),
@@ -338,7 +343,7 @@ describe('MailScreen: phân trang, menu chuột phải, thao tác nhanh, trả l
     fireEvent.keyDown(document, { key: 'Escape' });
 
     const nav = await screen.findByRole('navigation', { name: 'Thư mục' });
-    fireEvent.contextMenu(within(nav).getByText('Khách'));
+    fireEvent.contextMenu(within(nav).getAllByText('Khách')[0]!);
     const folderMenu = within(await screen.findByRole('menu', { name: 'Thư mục' }));
     for (const label of ['Đánh dấu tất cả đã đọc', 'Thư mục mới', 'Đổi tên', 'Xoá thư mục', 'Thuộc tính']) expect(folderMenu.getByText(label)).toBeTruthy();
     expect(folderMenu.queryByText(/Làm trống/)).toBeNull();
@@ -399,5 +404,67 @@ describe('MailScreen: phân trang, menu chuột phải, thao tác nhanh, trả l
     await waitFor(() => expect(mockApi.saveDraft).toHaveBeenCalled());
     expect(mockApi.saveDraft.mock.calls[0]![0].html).toContain('<blockquote>');
     document.body.removeChild(holder);
+  });
+});
+
+describe('MailScreen: danh bạ, thư mục yêu thích/màu, thư mục mới khi chuyển, gợi ý luật', () => {
+  it('thư mục yêu thích hiện ở mục Yêu thích có màu; chuột phải đổi yêu thích và màu gọi API', async () => {
+    render(<MailScreen />);
+    const nav = await screen.findByRole('navigation', { name: 'Thư mục' });
+    expect(await within(nav).findByText('Yêu thích')).toBeTruthy();
+    expect(within(nav).getAllByText('Khách').length).toBeGreaterThanOrEqual(2);
+    fireEvent.contextMenu(within(nav).getAllByText('Khách')[0]!);
+    const menu = within(await screen.findByRole('menu', { name: 'Thư mục' }));
+    fireEvent.click(menu.getByText('Bỏ khỏi Yêu thích'));
+    await waitFor(() => expect(mockApi.saveFolderMeta).toHaveBeenCalledWith('a1', { path: 'Khách', color: '#16a34a', favorite: false }));
+  });
+
+  it('chuột phải thư: Di chuyển -> Thư mục mới... tạo thư mục thật rồi chuyển thư vào', async () => {
+    mockApi.folders!.mockResolvedValueOnce(folders('a1')).mockResolvedValue([...folders('a1'), { path: 'Hà Nội', name: 'Hà Nội', role: 'other', total: 0, unseen: 0, delimiter: '.' }]);
+    render(<MailScreen />);
+    const row = (await screen.findByText('Chủ đề 1')).closest('[role="option"]') as HTMLElement;
+    fireEvent.contextMenu(row);
+    const menu = within(await screen.findByRole('menu', { name: 'Thư' }));
+    fireEvent.click(menu.getByText('Di chuyển'));
+    fireEvent.click(await menu.findByText('Thư mục mới...'));
+    fireEvent.change(await screen.findByLabelText('Tên thư mục mới'), { target: { value: 'Hà Nội' } });
+    fireEvent.click(screen.getByRole('button', { name: /Tạo và chuyển/ }));
+    await waitFor(() => expect(mockApi.createFolder).toHaveBeenCalledWith('a1', 'Hà Nội'));
+    await waitFor(() => expect(mockApi.move).toHaveBeenCalledWith('a1', 'INBOX', [1], 'Hà Nội'));
+  });
+
+  it('thêm người gửi vào danh bạ từ menu chuột phải', async () => {
+    render(<MailScreen />);
+    const row = (await screen.findByText('Chủ đề 1')).closest('[role="option"]') as HTMLElement;
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByText('Thêm người gửi vào danh bạ'));
+    await waitFor(() => expect(mockApi.importContacts).toHaveBeenCalledWith([{ name: 'Người 1', emails: ['n1@x.vn'] }]));
+  });
+
+  it('chuyển tay hai thư cùng người gửi vào cùng thư mục thì gợi ý tạo luật (tắt được ở cài đặt)', async () => {
+    localStorage.removeItem('ep-mail-move-counts');
+    mockApi.list!.mockImplementation(async (input: { account: string }) => ({ accountId: input.account, folder: 'INBOX', total: 2, page: 1, pageSize: 50, items: [item(1, { from: { name: 'Khách', address: 'k@x.vn' } }), item(2, { from: { name: 'Khách', address: 'k@x.vn' } })] }));
+    render(<MailScreen />);
+    for (const title of ['Chủ đề 1', 'Chủ đề 2']) {
+      const row = (await screen.findByText(title)).closest('[role="option"]') as HTMLElement;
+      fireEvent.contextMenu(row);
+      const menu = within(await screen.findByRole('menu', { name: 'Thư' }));
+      fireEvent.click(menu.getByText('Di chuyển'));
+      fireEvent.click(await menu.findByText('Khách'));
+      await waitFor(() => expect(mockApi.move).toHaveBeenCalled());
+    }
+    expect(await screen.findByText(/Chuyển các thư từ/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo luật' }));
+    expect(await screen.findByRole('dialog', { name: 'Luật tự động' })).toBeTruthy();
+    mockApi.list!.mockImplementation(async (input: { account: string }) => ({ accountId: input.account, folder: 'INBOX', total: 2, page: 1, pageSize: 30, items: [item(1), item(2)] }));
+  });
+
+  it('nút Danh bạ ở thanh lệnh mở hộp thoại Danh bạ', async () => {
+    mockApi.contacts = jest.fn(async () => []);
+    mockApi.groups = jest.fn(async () => []);
+    render(<MailScreen />);
+    await screen.findByText('Chủ đề 1');
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'Lệnh Mail' })).getByRole('button', { name: 'Danh bạ' }));
+    expect(await screen.findByRole('dialog', { name: 'Danh bạ' })).toBeTruthy();
   });
 });

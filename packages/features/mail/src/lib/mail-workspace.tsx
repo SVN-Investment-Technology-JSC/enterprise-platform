@@ -4,6 +4,7 @@ import {
   mailFrameDocument,
   type MailFlagAction,
   type MailFolder,
+  type MailFolderMeta,
   type MailListFilter,
   type MailMessageDetail,
   type MailSearchScope,
@@ -18,6 +19,9 @@ import { mailApi } from './mail-api';
 import { MailCompose, type ComposeJob } from './mail-compose';
 import { MailDialog, buttonClass, inputClass, primaryClass } from './mail-dialog';
 import { MailLinkDialog } from './mail-link-dialog';
+import { MailContactsDialog } from './mail-contacts';
+import { domainOf } from './mail-contacts-io';
+import { MailQuickRuleDialog, subjectCore, type QuickRuleKind } from './mail-quick-rule';
 import { MailFolderPane } from './mail-folder-pane';
 import { MailListPane, rowKey, type MailRow } from './mail-list-pane';
 import { ContextMenu, type MenuItem } from './mail-menu';
@@ -99,8 +103,12 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
   const listScroll = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
   const [help, setHelp] = useState(false);
-  const [ruleDraft, setRuleDraft] = useState<{ accountId: string; address: string; moveTo: string; markRead: boolean; flag: boolean } | null>(null);
   const [folderInfo, setFolderInfo] = useState<MailFolder | null>(null);
+  const [contactsOpen, setContactsOpen] = useState(false);
+  const [quickRule, setQuickRule] = useState<{ accountId: string; kind: QuickRuleKind; value: string; folder: string; preset?: string } | null>(null);
+  const [moveNew, setMoveNew] = useState<{ rows: MailRow[]; name: string } | null>(null);
+  const [folderMeta, setFolderMeta] = useState<Record<string, MailFolderMeta[] | undefined>>({});
+  const [moveHint, setMoveHint] = useState<{ accountId: string; address: string; path: string; name: string } | null>(null);
   const defaultAccount = accounts.find((account) => account.isDefault) ?? accounts[0]!;
   const initialAccount = prefs.account === 'all' && multi ? 'all' : accounts.some((account) => account.id === prefs.account) ? prefs.account : defaultAccount.id;
   const [view, setView] = useState({ account: initialAccount, folder: prefs.folder });
@@ -190,6 +198,7 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
     try {
       const list = await mailApi.folders(accountId);
       setFolders((current) => ({ ...current, [accountId]: list }));
+      void mailApi.folderMeta(accountId).then((items) => setFolderMeta((current) => ({ ...current, [accountId]: items }))).catch(() => undefined);
       const inbox = list.find((folder) => folder.role === 'inbox');
       if (inbox) setInboxUnseen((current) => ({ ...current, [accountId]: inbox.unseen }));
     } catch (error) {
@@ -301,6 +310,8 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
         lastPoll.current = { uidNext: result.uidNext, unseen: result.unseen };
         if (previous && (previous.uidNext !== result.uidNext || previous.unseen !== result.unseen)) {
           if (result.uidNext > previous.uidNext) {
+            // Đang mở Mail thì worker không quét hộp thư này: chạy luật cho đúng các thư mới (UID từ mốc trước) rồi tải lại.
+            await mailApi.runRules(accountId, folder, previous.uidNext).catch(() => undefined);
             const label = byId.get(accountId)?.email ?? '';
             toast.info(`Có thư mới${multi ? ` ở ${label}` : ''}.`);
             if (prefs.sound) playChime();
@@ -427,9 +438,62 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
         await mailApi.move(group.accountId, group.folder, group.uids, target);
         removeRows(list.filter((row) => row.accountId === group.accountId && row.folder === group.folder));
         void loadFolders(group.accountId);
+        if (target && role !== 'trash' && role !== 'archive' && role !== 'junk') trackManualMove(list.filter((row) => row.accountId === group.accountId && row.folder === group.folder), target, available);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Không chuyển được thư.');
+    }
+  };
+
+  // Gợi ý luật: chuyển tay hai thư cùng người gửi vào cùng một thư mục thì hỏi có chuyển các thư tương tự không (đếm theo trình duyệt).
+  const trackManualMove = (moved: MailRow[], path: string, available: readonly MailFolder[]) => {
+    if (!prefs.suggestRule) return;
+    try {
+      const key = 'ep-mail-move-counts';
+      const counts = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, number>;
+      for (const row of moved) {
+        const address = row.from?.address.toLowerCase();
+        if (!address) continue;
+        const id = `${row.accountId}|${address}|${path}`;
+        counts[id] = (counts[id] ?? 0) + 1;
+        if (counts[id] === 2) setMoveHint({ accountId: row.accountId, address, path, name: available.find((folder) => folder.path === path)?.name ?? path });
+      }
+      const keys = Object.keys(counts);
+      if (keys.length > 200) for (const old of keys.slice(0, keys.length - 200)) delete counts[old];
+      localStorage.setItem(key, JSON.stringify(counts));
+    } catch {
+      /* không ghi được bộ đếm thì thôi, không gợi ý */
+    }
+  };
+
+  const saveMeta = async (accountId: string, path: string, patch: { color?: string; favorite?: boolean }) => {
+    const current = (folderMeta[accountId] ?? []).find((item) => item.path === path) ?? { path, color: '', favorite: false };
+    const next: MailFolderMeta = { path, color: patch.color ?? current.color, favorite: patch.favorite ?? current.favorite };
+    setFolderMeta((state) => ({ ...state, [accountId]: [...(state[accountId] ?? []).filter((item) => item.path !== path), ...(next.color || next.favorite ? [next] : [])] }));
+    try {
+      await mailApi.saveFolderMeta(accountId, next);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không lưu được.');
+      void loadFolders(accountId);
+    }
+  };
+
+  const moveToNewFolder = async () => {
+    if (!moveNew || !moveNew.name.trim()) return;
+    const first = moveNew.rows[0];
+    if (!first) return;
+    const name = moveNew.name.trim();
+    try {
+      await mailApi.createFolder(first.accountId, name);
+      const fresh = await mailApi.folders(first.accountId);
+      setFolders((current) => ({ ...current, [first.accountId]: fresh }));
+      const created = fresh.find((folder) => folder.name === name) ?? fresh.find((folder) => folder.path.endsWith(`${folder.delimiter}${name}`) || folder.path === name);
+      if (!created) return void toast.error('Đã tạo thư mục nhưng chưa thấy trên máy chủ. Thử lại sau giây lát.');
+      const list = moveNew.rows;
+      setMoveNew(null);
+      await moveTo(list, created.path);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không tạo được thư mục.');
     }
   };
 
@@ -606,7 +670,9 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
           remove: () => openFolderAction(accountId, 'delete', folder),
           empty: () => void emptyFolder(accountId, folder),
           properties: () => setFolderInfo(folder),
-        }),
+          favorite: (on) => void saveMeta(accountId, folder.path, { favorite: on }),
+          color: (hex) => void saveMeta(accountId, folder.path, { color: hex }),
+        }, (folderMeta[accountId] ?? []).find((item) => item.path === folder.path) ?? { favorite: false, color: '' }),
       });
     }
   };
@@ -661,7 +727,9 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
         remove: () => void moveTo(list, 'trash'),
         junk: (isJunk) => void moveTo(list, isJunk ? 'junk' : accountFolders.find((folder) => folder.role === 'inbox')?.path ?? 'INBOX'),
         block: () => void blockSender(list),
-        rule: () => row.from && setRuleDraft({ accountId: row.accountId, address: row.from.address, moveTo: '', markRead: false, flag: false }),
+        rule: (kind) => row.from && setQuickRule({ accountId: row.accountId, kind, value: kind === 'sender' ? row.from.address : kind === 'domain' ? domainOf(row.from.address) : subjectCore(row.subject), folder: row.folder }),
+        newFolderMove: () => setMoveNew({ rows: list, name: '' }),
+        addContact: () => row.from && void addToContacts(row.from.name, row.from.address),
         link: () => {
           void open(row);
           setLinking(true);
@@ -677,6 +745,15 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
     });
   };
 
+  const addToContacts = async (name: string, address: string) => {
+    try {
+      const result = await mailApi.importContacts([{ name: name.trim() || address, emails: [address] }]);
+      toast.success(result.created ? 'Đã thêm vào danh bạ.' : 'Liên hệ đã có trong danh bạ.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không thêm được vào danh bạ.');
+    }
+  };
+
   const openPersonMenu = (address: string, x: number, y: number) =>
     setMenu({
       x,
@@ -687,27 +764,13 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
           void navigator.clipboard?.writeText(address).then(() => toast.success('Đã sao chép địa chỉ.'), () => toast.error('Không sao chép được.'));
         },
         compose: () => openCompose({ to: [address], cc: [], subject: '', html: '' }),
+        addContact: () => void addToContacts('', address),
         block: () => {
           const row = activeRow;
           if (row) void blockSender([{ ...row, from: { name: '', address } }]);
         },
       }),
     });
-
-  const saveRuleDraft = async () => {
-    if (!ruleDraft) return;
-    try {
-      await mailApi.saveRule(ruleDraft.accountId, {
-        name: `Thư từ ${ruleDraft.address}`,
-        conditions: { from: ruleDraft.address },
-        actions: { ...(ruleDraft.moveTo ? { moveTo: ruleDraft.moveTo } : {}), ...(ruleDraft.markRead ? { markRead: true } : {}), ...(ruleDraft.flag ? { flag: true } : {}) },
-      });
-      toast.success('Đã tạo luật. Luật chạy khi hệ thống quét thư mới; vào Cài đặt Mail → Luật để chạy cho thư hiện có.');
-      setRuleDraft(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Không tạo được luật.');
-    }
-  };
 
   // ----- soạn thư
   const openCompose = useCallback(
@@ -1126,6 +1189,7 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
       onDropMessages={onDropMessages}
       onFolderAction={openFolderAction}
       onContext={openFolderMenu}
+      meta={folderMeta}
     />
   );
 
@@ -1157,6 +1221,12 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
         steps={prefs.quickSteps}
         onQuickStep={(step) => void runQuickStep(step, chosen)}
         onManageSteps={() => onSettings('quick')}
+        onRule={(kind) => {
+          const row = activeRow ?? chosen[0];
+          if (row?.from) setQuickRule({ accountId: row.accountId, kind, value: kind === 'sender' ? row.from.address : kind === 'domain' ? domainOf(row.from.address) : subjectCore(row.subject), folder: row.folder });
+        }}
+        onManageRules={() => onSettings('rules')}
+        onContacts={() => setContactsOpen(true)}
       />
       <div className="flex min-h-0 flex-1">
         {drawerMode ? null : (
@@ -1223,36 +1293,65 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
           </dl>
         </MailDialog>
       ) : null}
-      {ruleDraft ? (
-        <MailDialog title="Tạo luật từ thư này" onClose={() => setRuleDraft(null)} width={420}>
-          <div className="space-y-3 text-[13px]">
-            <p>
-              Thư từ <b className="break-all">{ruleDraft.address}</b> sẽ được:
-            </p>
-            <SearchableSelect
-              options={[{ value: '', label: 'Giữ nguyên thư mục' }, { value: 'junk', label: 'Chuyển vào Thư rác' }, { value: 'archive', label: 'Chuyển vào Lưu trữ' }, ...(folders[ruleDraft.accountId] ?? []).filter((folder) => folder.role === 'other').map((folder) => ({ value: folder.path, label: `Chuyển vào ${folder.name}` }))]}
-              value={ruleDraft.moveTo}
-              searchInDropdown
-              hideDropdownSearch
-              height={34}
-              onChange={(value) => setRuleDraft({ ...ruleDraft, moveTo: value })}
-            />
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" checked={ruleDraft.markRead} onChange={(event) => setRuleDraft({ ...ruleDraft, markRead: event.target.checked })} /> Đánh dấu đã đọc
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" checked={ruleDraft.flag} onChange={(event) => setRuleDraft({ ...ruleDraft, flag: event.target.checked })} /> Gắn cờ
-            </label>
-            <div className="flex justify-end gap-2">
-              <button type="button" className={buttonClass} onClick={() => setRuleDraft(null)}>
-                Huỷ
-              </button>
-              <button type="button" className={primaryClass} disabled={!ruleDraft.moveTo && !ruleDraft.markRead && !ruleDraft.flag} onClick={() => void saveRuleDraft()}>
-                Tạo luật
-              </button>
-            </div>
+      {quickRule ? (
+        <MailQuickRuleDialog
+          accountId={quickRule.accountId}
+          kind={quickRule.kind}
+          value={quickRule.value}
+          folders={folders[quickRule.accountId] ?? []}
+          currentFolder={quickRule.folder}
+          {...(quickRule.preset ? { presetFolder: quickRule.preset } : {})}
+          onClose={() => setQuickRule(null)}
+          onDone={() => {
+            void reload();
+            void loadFolders(quickRule.accountId);
+          }}
+        />
+      ) : null}
+      {contactsOpen ? (
+        <MailContactsDialog
+          onClose={() => setContactsOpen(false)}
+          onCompose={(addresses) => openCompose({ to: addresses, cc: [], subject: '', html: '' })}
+          onRecent={(address) => {
+            setQ(address);
+            setScope('all');
+            setSearchAll(true);
+            setFilter('all');
+          }}
+        />
+      ) : null}
+      {moveNew ? (
+        <MailDialog title="Thư mục mới" onClose={() => setMoveNew(null)} width={400}>
+          <input className={inputClass} autoFocus aria-label="Tên thư mục mới" placeholder="Tên thư mục (có dấu được)" maxLength={100} value={moveNew.name} onChange={(event) => setMoveNew({ ...moveNew, name: event.target.value })} onKeyDown={(event) => event.key === 'Enter' && void moveToNewFolder()} />
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" className={buttonClass} onClick={() => setMoveNew(null)}>
+              Huỷ
+            </button>
+            <button type="button" className={primaryClass} disabled={!moveNew.name.trim()} onClick={() => void moveToNewFolder()}>
+              Tạo và chuyển {moveNew.rows.length > 1 ? `${moveNew.rows.length} thư` : 'thư'} vào
+            </button>
           </div>
         </MailDialog>
+      ) : null}
+      {moveHint ? (
+        <div role="status" className="fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-slate-900 px-4 py-2 text-[13px] text-white shadow-xl">
+          <span className="min-w-0">
+            Chuyển các thư từ <b className="break-all">{moveHint.address}</b> vào <b>{moveHint.name}</b> từ giờ?
+          </span>
+          <button
+            type="button"
+            className="cursor-pointer font-semibold text-blue-300 hover:underline"
+            onClick={() => {
+              setQuickRule({ accountId: moveHint.accountId, kind: 'sender', value: moveHint.address, folder: view.folder, preset: moveHint.path });
+              setMoveHint(null);
+            }}
+          >
+            Tạo luật
+          </button>
+          <button type="button" className="cursor-pointer text-slate-300 hover:underline" onClick={() => setMoveHint(null)}>
+            Để sau
+          </button>
+        </div>
       ) : null}
       {folderDialog ? (
         <MailDialog

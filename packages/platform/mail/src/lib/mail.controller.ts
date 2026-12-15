@@ -153,8 +153,13 @@ export class MailController {
 
   @Post('accounts/:id/rules/run')
   @HttpCode(200)
-  async runRules(@Req() request: Request, @Param('id') id: string, @Body() body: { folder?: string } | undefined) {
-    return this.extras.runRules(await this.writer(request), id, body?.folder);
+  async runRules(@Req() request: Request, @Param('id') id: string, @Body() body: { folder?: string; minUid?: number } | undefined) {
+    return this.extras.runRules(await this.writer(request), id, body?.folder, body?.minUid);
+  }
+
+  @Put('accounts/:id/rules/order')
+  async reorderRules(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    return { rules: await this.extras.reorderRules(await this.writer(request), id, body) };
   }
 
   @Post('accounts/:id/block')
@@ -181,6 +186,37 @@ export class MailController {
   @Put('accounts/:id/vacation')
   async saveVacation(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     return this.extras.saveVacation(await this.writer(request), id, body);
+  }
+
+  @Get('contacts')
+  async contacts(@Req() request: Request, @Query('q') q?: string) {
+    return { contacts: await this.extras.contacts(await this.reader(request), q ?? '') };
+  }
+
+  @Put('contacts')
+  async saveContact(@Req() request: Request, @Body() body: unknown) {
+    return this.extras.saveContact(await this.writer(request), body);
+  }
+
+  @Post('contacts/import')
+  async importContacts(@Req() request: Request, @Body() body: unknown) {
+    return this.extras.importContacts(await this.writer(request), body);
+  }
+
+  @Delete('contacts/:id')
+  @HttpCode(204)
+  async deleteContact(@Req() request: Request, @Param('id') id: string) {
+    await this.extras.deleteContact(await this.writer(request), id);
+  }
+
+  @Get('accounts/:id/folder-meta')
+  async folderMeta(@Req() request: Request, @Param('id') id: string) {
+    return { items: await this.extras.folderMeta(await this.reader(request), id) };
+  }
+
+  @Put('accounts/:id/folder-meta')
+  async saveFolderMeta(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    return this.extras.saveFolderMeta(await this.writer(request), id, body);
   }
 
   @Get('groups')

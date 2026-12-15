@@ -1,7 +1,7 @@
 'use client';
 
 import { MAIL_CATEGORIES, type MailFolder } from '@enterprise-platform/contracts-mail';
-import { Archive, Flag, Folder, FolderInput, Mail, MailOpen, MoreHorizontal, Pencil, Pin, RefreshCw, Settings, ShieldAlert, Tag, Trash2, Wrench, Zap } from 'lucide-react';
+import { Archive, Flag, Folder, FolderInput, Mail, MailOpen, MoreHorizontal, Pencil, Pin, RefreshCw, Settings, ShieldAlert, Tag, Trash2, Users, Wand2, Wrench, Zap } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useElementWidth } from './mail-hooks';
 import { MoreMenu } from './mail-menu';
@@ -141,6 +141,10 @@ export interface RibbonProps {
   readonly steps: readonly QuickStep[];
   readonly onQuickStep: (step: QuickStep) => void;
   readonly onManageSteps: () => void;
+  /** Luật một bước từ thư đang chọn, quản lý luật và mở danh bạ. */
+  readonly onRule: (kind: 'sender' | 'domain' | 'subject') => void;
+  readonly onManageRules: () => void;
+  readonly onContacts: () => void;
 }
 
 /**
@@ -163,6 +167,7 @@ export function MailRibbon(props: RibbonProps) {
     { id: 'seen', label: props.allSeen ? 'Chưa đọc' : 'Đã đọc', icon: props.allSeen ? <Mail size={15} /> : <MailOpen size={15} />, onClick: props.onToggleSeen, disabled: !hasSelection },
     { id: 'flag', label: props.flagged ? 'Bỏ cờ' : 'Gắn cờ', icon: <Flag size={15} />, onClick: props.onToggleFlag, disabled: !hasSelection, pressed: props.flagged },
     { id: 'pin', label: props.pinned ? 'Bỏ ghim' : 'Ghim', icon: <Pin size={15} />, onClick: props.onPin, disabled: !hasSelection, pressed: props.pinned },
+    { id: 'contacts', label: 'Danh bạ', icon: <Users size={15} />, onClick: props.onContacts },
     { id: 'refresh', label: 'Làm mới', icon: <RefreshCw size={15} />, onClick: props.onRefresh },
     { id: 'settings', label: 'Cài đặt Mail', icon: <Settings size={15} />, onClick: props.onSettings },
     { id: 'server', label: 'Cấu hình máy chủ', icon: <Wrench size={15} />, onClick: props.onServerSettings, hidden: !props.canConfigure },
@@ -181,6 +186,8 @@ export function MailRibbon(props: RibbonProps) {
     { id: 'pin', label: 'Bỏ ghim', primary: false },
     { id: 'category', label: 'Danh mục', primary: true },
     { id: 'steps', label: 'Bước nhanh', primary: true },
+    { id: 'rules', label: 'Luật', primary: true },
+    { id: 'contacts', label: 'Danh bạ', primary: false },
     { id: 'refresh', label: 'Làm mới', primary: false },
     { id: 'settings', label: 'Cài đặt Mail', primary: false },
     ...(props.canConfigure ? [{ id: 'server', label: 'Cấu hình máy chủ', primary: false }] : []),
@@ -215,7 +222,18 @@ export function MailRibbon(props: RibbonProps) {
           { id: 'manage', label: props.steps.length ? 'Quản lý bước nhanh...' : 'Tạo bước nhanh...', onClick: props.onManageSteps, separator: props.steps.length > 0 },
         ]}
       />
+      <MoreMenu
+        label="Luật"
+        icon={<Wand2 size={15} />}
+        items={[
+          { id: 'sender', label: 'Luôn chuyển thư từ người gửi này vào...', disabled: !hasSelection, onClick: () => props.onRule('sender') },
+          { id: 'domain', label: 'Luôn chuyển thư từ miền này vào...', disabled: !hasSelection, onClick: () => props.onRule('domain') },
+          { id: 'subject', label: 'Luôn chuyển thư có chủ đề này vào...', disabled: !hasSelection, onClick: () => props.onRule('subject') },
+          { id: 'manage', label: 'Quản lý luật...', onClick: props.onManageRules, separator: true },
+        ]}
+      />
       <span className="min-w-0 flex-1" />
+      {one('contacts')}
       {one('refresh')}
       {one('settings')}
       {one('server')}

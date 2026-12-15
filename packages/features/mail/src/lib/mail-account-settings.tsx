@@ -189,6 +189,7 @@ export function MailAccountSettingsDialog({
                 ['focused', 'Chia Hộp thư đến thành tab Ưu tiên và Khác'],
                 ['compact', 'Danh sách gọn'],
                 ['sound', 'Phát âm khi có thư mới'],
+                ['suggestRule', 'Gợi ý tạo luật sau khi chuyển tay thư cùng người gửi vào một thư mục'],
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="flex cursor-pointer items-center gap-2 text-[13px]">
