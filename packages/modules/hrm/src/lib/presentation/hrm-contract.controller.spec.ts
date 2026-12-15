@@ -28,8 +28,11 @@ const row = (status: string) => ({
 function controllerFor(status: string, permissions: readonly string[], calls: { sql: string; params: unknown[] }[] = []) {
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
-    // Không có hợp đồng trùng hiệu lực hay phụ lục nào khác.
-    return sql.startsWith('SELECT id FROM') ? { rows: [], rowCount: 0 } : { rows: [row(status)], rowCount: 1 };
+    // Không có hợp đồng trùng hiệu lực hay phụ lục nào khác; thiết lập lương (luật chức vụ), hồ sơ lương, kỳ lương rỗng.
+    const returnsRow =
+      !sql.startsWith('SELECT id FROM') &&
+      (sql.includes('employment_contracts') || sql.includes('employee_profiles') || sql.startsWith('INSERT') || sql.includes('advisory'));
+    return returnsRow ? { rows: [row(status)], rowCount: 1 } : { rows: [], rowCount: 0 };
   });
   const pool = { connect: async () => ({ query, release: jest.fn() }) };
   return new HrmContractController({
@@ -42,7 +45,7 @@ const version = { expectedUpdatedAt: VERSION };
 const routes: [string, string, (c: HrmContractController) => Promise<{ data: unknown }>][] = [
   ['sửa', 'DRAFT', (c) => c.update(req, ID, version)],
   ['ban hành', 'DRAFT', (c) => c.activate(req, ID, version)],
-  ['lập phụ lục', 'ACTIVE', (c) => c.amend(req, ID, { ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn' })],
+  ['lập phụ lục', 'ACTIVE', (c) => c.amend(req, ID, { ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn', status: 'DRAFT' } as never)],
   ['chấm dứt', 'ACTIVE', (c) => c.terminate(req, ID, { ...version, effectiveDate: '2026-12-31', reason: 'Hết việc', evidenceReference: 'QD-01' })],
 ];
 
@@ -85,7 +88,7 @@ describe('mức lương trên hợp đồng cần hrm.salary.manage (NS-05)', ()
   it('lập phụ lục: thiếu hrm.salary.manage thì phụ lục giữ lương của hợp đồng gốc', async () => {
     const calls: { sql: string; params: unknown[] }[] = [];
     await controllerFor('ACTIVE', ['hrm.contract.manage'], calls).amend(req, ID, {
-      ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn', baseSalary: 99_000_000,
+      ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn', status: 'DRAFT', baseSalary: 99_000_000,
     });
     const insert = calls.find((c) => c.sql.includes('INSERT INTO hrm_schema.employment_contracts'));
     expect(insert?.params).toContain(22_000_000);
@@ -95,7 +98,7 @@ describe('mức lương trên hợp đồng cần hrm.salary.manage (NS-05)', ()
   it('lập phụ lục: có hrm.salary.manage thì đặt được mức lương mới', async () => {
     const calls: { sql: string; params: unknown[] }[] = [];
     await controllerFor('ACTIVE', ['hrm.contract.manage', 'hrm.salary.manage'], calls).amend(req, ID, {
-      ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn', baseSalary: 99_000_000,
+      ...version, contractCode: 'PL-01', contractType: 'AMENDMENT', effectiveFrom: '2026-12-02', reason: 'Gia hạn', status: 'DRAFT', baseSalary: 99_000_000,
     });
     const insert = calls.find((c) => c.sql.includes('INSERT INTO hrm_schema.employment_contracts'));
     expect(insert?.params).toContain(99_000_000);

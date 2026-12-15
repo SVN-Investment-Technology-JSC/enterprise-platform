@@ -60,7 +60,7 @@ export const DECISION_STATUS_TONES: Record<
  */
 export function applyStepLabels(
   d: Pick<HrmPersonnelDecision, 'managerMode' | 'subordinateMode'> &
-    Partial<Pick<HrmPersonnelDecision, 'decisionType' | 'payrollMode' | 'allowanceChanges' | 'salaryChanged'>>,
+    Partial<Pick<HrmPersonnelDecision, 'decisionType' | 'payrollMode' | 'allowanceChanges' | 'salaryChanged' | 'contractAmendment'>>,
 ): [string, string][] {
   if (d.decisionType && isMemberType(d.decisionType))
     return d.payrollMode === 'PAYROLL' ? [['payroll', 'Đưa tiền vào kỳ lương']] : [];
@@ -75,7 +75,16 @@ export function applyStepLabels(
   if (d.subordinateMode === 'REASSIGN') steps.push(['subordinates', 'Cấp dưới (cũ)']);
   if (d.salaryChanged !== false) steps.push(['salary', 'Lương']);
   if (d.allowanceChanges?.length) steps.push(['allowance', 'Phụ cấp']);
+  if (d.contractAmendment) steps.push(['amendment', 'Phụ lục hợp đồng']);
   return steps;
+}
+
+/** Loại quyết định tự sinh được phụ lục hợp đồng khi áp dụng; loại đổi được loại hợp đồng. */
+export function createsAmendment(type: HrmPersonnelDecisionType): boolean {
+  return ['SALARY_ADJUST', 'APPOINT', 'PROMOTE', 'TRANSFER'].includes(type);
+}
+export function changesContractType(type: HrmPersonnelDecisionType): boolean {
+  return type === 'APPOINT' || type === 'PROMOTE';
 }
 
 /** Loại quyết định chọn được khi tạo mới. */
@@ -191,6 +200,11 @@ export interface DecisionFormState {
    * giữ nguyên.
    */
   allowanceEdits: Record<string, { amount: string; remove: boolean }>;
+  /** Tạo phụ lục hợp đồng khi áp dụng: '' = không, DRAFT = nháp, SIGNED = ký luôn. */
+  contractAmendment: '' | 'DRAFT' | 'SIGNED';
+  /** Bổ nhiệm / thăng chức: loại hợp đồng mới ('' = giữ loại). */
+  amendmentContractType: string;
+  amendmentEffectiveTo: string;
 }
 
 /** `issueDate`: ngày ban hành điền sẵn (thường là hôm nay). */
@@ -214,6 +228,9 @@ export function emptyDecisionForm(employeeId = '', issueDate = ''): DecisionForm
     decisionForm: '',
     payrollMode: 'PAYROLL',
     allowanceEdits: {},
+    contractAmendment: '',
+    amendmentContractType: '',
+    amendmentEffectiveTo: '',
   };
 }
 
@@ -241,6 +258,9 @@ export function decisionToForm(d: HrmPersonnelDecision): DecisionFormState {
         { amount: c.toAmount != null ? String(c.toAmount) : '', remove: c.toAmount == null },
       ]),
     ),
+    contractAmendment: d.contractAmendment ?? '',
+    amendmentContractType: d.amendmentContractType ?? '',
+    amendmentEffectiveTo: d.amendmentEffectiveTo?.slice(0, 10) ?? '',
   };
 }
 
@@ -334,6 +354,15 @@ export function validateDecisionForm(
     errors.push('Mức phụ cấp mới không hợp lệ.');
   if (isSalaryOnly(form.decisionType) && !form.salaryChanged && !allowanceChanges.length)
     errors.push('Nhập mức lương hoặc phụ cấp mới.');
+  if (form.contractAmendment && createsAmendment(form.decisionType)) {
+    if (form.mode !== 'APPLY') errors.push('Tạo phụ lục hợp đồng cần lập để duyệt và áp dụng.');
+    if (changesContractType(form.decisionType) && form.amendmentContractType) {
+      if (form.amendmentContractType !== 'INDEFINITE' && !form.amendmentEffectiveTo)
+        errors.push('Nhập ngày hết hạn của hợp đồng mới.');
+      if (form.amendmentEffectiveTo && form.effectiveDate && form.amendmentEffectiveTo < form.effectiveDate)
+        errors.push('Ngày hết hạn hợp đồng mới không được trước ngày hiệu lực.');
+    }
+  }
   if (form.salaryChanged) {
     const base = Number(form.toBaseSalary);
     if (!form.toBaseSalary || !Number.isFinite(base) || base <= 0)
@@ -380,6 +409,15 @@ export function buildDecisionPayload(
       form.decisionType === 'CONCURRENT' || form.decisionType === 'REVOKE'
         ? form.replacesDecisionId || null
         : null,
+    ...(createsAmendment(form.decisionType) && {
+      contractAmendment: form.contractAmendment || null,
+      amendmentContractType:
+        form.contractAmendment && changesContractType(form.decisionType) ? form.amendmentContractType || null : null,
+      amendmentEffectiveTo:
+        form.contractAmendment && changesContractType(form.decisionType) && form.amendmentContractType && form.amendmentContractType !== 'INDEFINITE'
+          ? form.amendmentEffectiveTo || null
+          : null,
+    }),
     ...(withSalary && !members && form.decisionType !== 'TERMINATION' && {
       salaryChanged: form.salaryChanged,
       toBaseSalary: form.salaryChanged ? Number(form.toBaseSalary) : null,

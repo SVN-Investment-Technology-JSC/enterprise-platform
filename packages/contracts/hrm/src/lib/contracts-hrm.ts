@@ -12,6 +12,7 @@ import type {
   HrmDecisionPayrollMode,
   HrmPersonnelDecisionMember,
 } from './contracts-hrm-decisions.js';
+import type { HrmContractAmendmentChanges, HrmDecisionAmendmentMode } from './contracts-hrm-amendments.js';
 
 import type { HrmPayrollRunKind, HrmPayslipKind, HrmPayslipLine } from './contracts-hrm-payroll-review.js';
 
@@ -168,10 +169,16 @@ export interface HrmEmploymentContract {
   readonly signDate?: string | null;
   readonly effectiveFrom: string;
   readonly effectiveTo?: string | null;
-  readonly status: 'ACTIVE' | 'EXPIRED' | 'TERMINATED' | 'DRAFT';
+  readonly status: 'ACTIVE' | 'EXPIRED' | 'TERMINATED' | 'DRAFT' | 'CANCELLED';
   readonly baseSalary?: number | null;
   readonly note?: string | null;
   readonly fileUrl?: string | null;
+  /** Phụ lục: nội dung thay đổi có cấu trúc (null với hợp đồng gốc và phụ lục cũ chỉ có ghi chú). */
+  readonly amendmentChanges?: HrmContractAmendmentChanges | null;
+  /** Phụ lục do quyết định nhân sự sinh ra. */
+  readonly sourceDecisionId?: string | null;
+  readonly cancelledAt?: string | null;
+  readonly cancelReason?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -2606,6 +2613,14 @@ export interface HrmPersonnelDecision {
   readonly totalAmount?: number | null;
   /** Thay đổi phụ cấp kèm quyết định (điều chỉnh lương, điều chuyển, bổ nhiệm, thăng chức, miễn nhiệm). */
   readonly allowanceChanges?: readonly HrmDecisionAllowanceChange[];
+  /** Khi áp dụng, tự sinh phụ lục hợp đồng (nháp hoặc ký luôn); null = không tạo. */
+  readonly contractAmendment?: HrmDecisionAmendmentMode | null;
+  /** Bổ nhiệm / thăng chức: đổi loại hợp đồng qua phụ lục (ví dụ thử việc → xác định thời hạn). */
+  readonly amendmentContractType?: string | null;
+  /** Ngày hết hạn mới của hợp đồng khi đổi loại (null = không thời hạn). */
+  readonly amendmentEffectiveTo?: string | null;
+  /** Phụ lục đã sinh khi áp dụng. */
+  readonly amendmentContractId?: string | null;
   readonly attachmentId?: string | null;
   readonly createdBy?: string | null;
   readonly approvedBy?: string | null;
@@ -2649,6 +2664,15 @@ export interface CreateHrmPersonnelDecisionPayload {
   readonly payrollMode?: HrmDecisionPayrollMode | null;
   /** Đổi phụ cấp từ ngày áp dụng lương: chỉ gửi các khoản thay đổi; `amount` null = bỏ khoản. */
   readonly allowanceChanges?: readonly HrmDecisionAllowanceInput[];
+  /**
+   * Điều chỉnh lương, bổ nhiệm, thăng chức, điều chuyển (cách lưu APPLY): khi áp dụng tự sinh phụ lục cho hợp đồng đang hiệu lực
+   * theo nội dung quyết định. DRAFT = phụ lục nháp, SIGNED = ký luôn. Vắng / null = không tạo.
+   */
+  readonly contractAmendment?: HrmDecisionAmendmentMode | null;
+  /** Bổ nhiệm / thăng chức có phụ lục: loại hợp đồng mới (PROBATION / DEFINITE / INDEFINITE); vắng = giữ loại. */
+  readonly amendmentContractType?: string | null;
+  /** Ngày hết hạn mới khi đổi loại hợp đồng; bắt buộc với DEFINITE, bỏ trống với INDEFINITE. */
+  readonly amendmentEffectiveTo?: string | null;
   /**
    * Cách lưu. `RECORD` (mặc định, như cũ): chỉ ghi lịch sử công tác. `APPLY`: lập bản nháp chờ duyệt; duyệt xong,
    * đến ngày hiệu lực hệ thống mới cập nhật chức vụ (và lương nếu có đổi lương). Không tạo hay sửa hợp đồng.

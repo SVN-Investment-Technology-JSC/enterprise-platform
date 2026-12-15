@@ -4,13 +4,20 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   Param,
   Patch,
   Post,
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import type { CreateEmploymentContractRequest } from '@enterprise-platform/contracts-hrm';
+import type {
+  CancelContractAmendmentRequest,
+  CreateContractAmendmentRequest,
+  CreateEmploymentContractRequest,
+  HrmContractAmendmentChanges,
+  UpdateContractAmendmentRequest,
+} from '@enterprise-platform/contracts-hrm';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
@@ -23,15 +30,23 @@ import {
   canSetContractSalary,
   contractEmployee,
   contractInput,
-  insertContract,
   mapContract,
   validateContract,
 } from '../infrastructure/hrm-contracts.js';
 import {
+  canSeeEmployeeSalary,
   canSeeSalaryFields,
   redactContractForRank,
   redactContractSalary,
 } from '../infrastructure/hrm-salary-visibility.js';
+import {
+  amendmentContext,
+  assertCanSetSalary,
+  cancelAmendment,
+  createAmendment,
+  signAmendment,
+  updateAmendmentDraft,
+} from '../infrastructure/hrm-contract-amendments.js';
 import { loadSalaryRankFilter, type SalaryRankFilter } from '../infrastructure/hrm-payslip-policy.js';
 import { isoDate } from '../infrastructure/hrm-time.js';
 import { requireDate, requireText } from '../infrastructure/hrm-validation.js';
@@ -74,7 +89,7 @@ export class HrmContractController {
   async update(
     @Req() req: Request,
     @Param('id') id: string,
-    @Body() body: Partial<CreateEmploymentContractRequest> & Version,
+    @Body() body: Partial<CreateEmploymentContractRequest> & Partial<UpdateContractAmendmentRequest> & Version,
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
@@ -90,6 +105,11 @@ export class HrmContractController {
           id,
           body.expectedUpdatedAt,
         );
+        // Phụ lục nháp: sửa theo nội dung thay đổi có cấu trúc.
+        if (before.parent_contract_id && before.status === 'DRAFT') {
+          const row = await updateAmendmentDraft(db, tenantId, principal, before, body as Record<string, unknown>);
+          return { data: visible(principal, row, await loadSalaryRankFilter(db, tenantId, principal)) };
+        }
         if (before.status !== 'DRAFT')
           throw new ConflictException(
             'Hợp đồng đã ban hành; cần lập phụ lục thay vì sửa trực tiếp',
@@ -209,6 +229,12 @@ export class HrmContractController {
           throw new BadRequestException(
             'Phụ lục không được có hiệu lực trước hợp đồng gốc',
           );
+        // Ký phụ lục: áp lương / phụ cấp / thời hạn. Lương do quyết định đã áp thì không cần quyền đặt lương.
+        const changes = before.amendment_changes as HrmContractAmendmentChanges | null;
+        if (changes?.salary && !changes.salaryAppliedByDecision)
+          await assertCanSetSalary(db, tenantId, principal, before.employee_id);
+        const signed = await signAmendment(db, tenantId, principal.userId, before);
+        return { data: visible(principal, signed, await loadSalaryRankFilter(db, tenantId, principal)) };
       } else {
         const overlap = await db.query(
           "SELECT id FROM hrm_schema.employment_contracts WHERE tenant_id=$1 AND employee_id=$2 AND id<>$3 AND parent_contract_id IS NULL AND status='ACTIVE' AND deleted_at IS NULL AND effective_from<=COALESCE($5::date,'infinity'::date) AND COALESCE(effective_to,'infinity'::date)>=$4::date",
@@ -276,65 +302,83 @@ export class HrmContractController {
       return { data: visible(principal, row, await salaryRank(db, tenantId, principal)) };
     });
   }
+  /**
+   * Lập phụ lục: thân `CreateContractAmendmentRequest` (nội dung thay đổi có cấu trúc). Thân cũ (baseSalary / effectiveTo /
+   * reason) vẫn nhận. `status` DRAFT lưu nháp, mặc định ký luôn.
+   */
   @Post('contracts/:id/amendments')
   async amend(
     @Req() req: Request,
     @Param('id') id: string,
-    @Body()
-    body: CreateEmploymentContractRequest & Version & { reason: string },
+    @Body() body: CreateContractAmendmentRequest & Partial<CreateEmploymentContractRequest>,
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
       'hrm.contract.manage',
     );
-    requireText(body.reason, 'Lý do', 2000);
+    try {
+      return await hrmTransaction(pool, async (db) => {
+        const row = await createAmendment(db, tenantId, principal, id, body, {
+          expectedUpdatedAt: body.expectedUpdatedAt,
+        });
+        return { data: visible(principal, row, await loadSalaryRankFilter(db, tenantId, principal)) };
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505')
+        throw new ConflictException('Số hợp đồng đã tồn tại');
+      throw error;
+    }
+  }
+
+  /** Huỷ phụ lục (nháp hoặc đã ký): đã ký thì trả lương, phụ cấp, thời hạn về như trước khi ký. */
+  @Post('contracts/:id/cancel')
+  async cancel(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() body: CancelContractAmendmentRequest,
+  ) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(
+      req,
+      'hrm.contract.manage',
+    );
     return hrmTransaction(pool, async (db) => {
-      await contractEmployee(db, tenantId, id);
-      const parent = await lockLifecycleRow(
-        db,
-        'employment_contracts',
-        tenantId,
-        id,
-        body.expectedUpdatedAt,
-      );
-      if (parent.status !== 'ACTIVE' || parent.parent_contract_id)
-        throw new ConflictException(
-          'Lập phụ lục từ hợp đồng gốc đang có hiệu lực',
-        );
-      if (
-        requireDate(body.effectiveFrom, 'Ngày hiệu lực') <
-        isoDate(parent.effective_from)
-      )
-        throw new BadRequestException(
-          'Phụ lục không được có hiệu lực trước hợp đồng gốc',
-        );
-      // Thiếu `hrm.salary.manage` hoặc nhân viên giữ chức vụ cao hơn: phụ lục giữ nguyên mức lương của hợp đồng gốc.
-      const rank = await salaryRank(db, tenantId, principal);
-      const amendment = canSetContractSalary(principal.permissions) && !rankHides(rank, parent.employee_id)
-        ? body
-        : {
-            ...body,
-            baseSalary: parent.base_salary == null ? null : Number(parent.base_salary),
-          };
-      const row = await insertContract(
-        db,
-        tenantId,
-        parent.employee_id,
-        principal.userId,
-        amendment,
-        id,
-      );
-      await lifecycleAudit(
-        db,
-        tenantId,
-        principal.userId,
-        'CONTRACT_AMENDMENT_CREATED',
-        row.id,
-        { parentContractId: id, reason: body.reason },
-      );
-      return { data: visible(principal, row, rank) };
+      const current = (
+        await db.query(
+          'SELECT employee_id, amendment_applied FROM hrm_schema.employment_contracts WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL',
+          [tenantId, id],
+        )
+      ).rows[0];
+      const applied = (current?.amendment_applied ?? {}) as Record<string, unknown>;
+      // Trả lương / phụ cấp về như cũ cũng là sửa lương: cần cùng quyền với khi đặt.
+      if (current && (applied['salaryProfileId'] || (applied['allowancesBefore'] as unknown[] | undefined)?.length))
+        await assertCanSetSalary(db, tenantId, principal, current.employee_id);
+      const row = await cancelAmendment(db, tenantId, principal.userId, id, body);
+      return { data: visible(principal, row, await loadSalaryRankFilter(db, tenantId, principal)) };
     });
   }
+
+  /** Điền sẵn form lập phụ lục: số phụ lục gợi ý, lương và phụ cấp đang áp (chỉ khi xem được lương). */
+  @Get('contracts/:id/amendment-context')
+  async context(@Req() req: Request, @Param('id') id: string) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(
+      req,
+      'hrm.contract.manage',
+    );
+    return hrmTransaction(pool, async (db) => {
+      const owner = (
+        await db.query('SELECT employee_id FROM hrm_schema.employment_contracts WHERE tenant_id=$1 AND id=$2', [tenantId, id])
+      ).rows[0];
+      const rank = await loadSalaryRankFilter(db, tenantId, principal);
+      const seesSalary = Boolean(owner) && canSeeEmployeeSalary(principal.permissions, false, rank, owner.employee_id);
+      return {
+        data: await amendmentContext(db, tenantId, id, {
+          seesSalary,
+          canSetSalary: seesSalary && canSetContractSalary(principal.permissions),
+        }),
+      };
+    });
+  }
+
   @Post('contracts/:id/terminate')
   async terminate(
     @Req() req: Request,
@@ -371,14 +415,26 @@ export class HrmContractController {
         throw new BadRequestException(
           'Ngày chấm dứt phải trong hiệu lực hợp đồng',
         );
+      // Phụ lục là phần không tách rời của hợp đồng: chấm dứt hợp đồng gốc kết thúc luôn các phụ lục đang hiệu lực.
       const children = await db.query(
-        "SELECT id FROM hrm_schema.employment_contracts WHERE tenant_id=$1 AND parent_contract_id=$2 AND status='ACTIVE' AND deleted_at IS NULL",
+        "SELECT id, effective_from FROM hrm_schema.employment_contracts WHERE tenant_id=$1 AND parent_contract_id=$2 AND status='ACTIVE' AND deleted_at IS NULL FOR UPDATE",
         [tenantId, id],
       );
-      if (children.rowCount)
-        throw new ConflictException(
-          'Cần kết thúc các phụ lục đang có hiệu lực trước',
-        );
+      for (const child of children.rows) {
+        const childFrom = isoDate(child.effective_from);
+        const ended = childFrom > date ? childFrom : date;
+        await updateLifecycleRow(db, 'employment_contracts', tenantId, child.id, {
+          status: 'TERMINATED',
+          terminated_on: ended,
+          termination_reason: body.reason,
+          updated_by: principal.userId,
+        });
+        await lifecycleAudit(db, tenantId, principal.userId, 'CONTRACT_TERMINATED', child.id, {
+          effectiveDate: ended,
+          reason: body.reason,
+          parentContractId: id,
+        });
+      }
       const row = await updateLifecycleRow(
         db,
         'employment_contracts',

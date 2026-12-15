@@ -30,6 +30,10 @@ export function mapContract(row: Record<string, any>): HrmEmploymentContract {
     issuedSnapshot: row.issued_snapshot || null,
     terminatedOn: row.terminated_on ? isoDate(row.terminated_on) : null,
     terminationReason: row.termination_reason || null,
+    amendmentChanges: row.amendment_changes ?? null,
+    sourceDecisionId: row.source_decision_id ?? null,
+    cancelledAt: row.cancelled_at ? timestamp(row.cancelled_at) : null,
+    cancelReason: row.cancel_reason ?? null,
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
   };
