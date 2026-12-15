@@ -259,6 +259,9 @@ export function NasView({
     return <p className={styles.notice}>{link ? 'Bạn không có quyền xem mục này.' : 'Bạn chưa được cấp quyền thư mục nào trên NAS.'}</p>;
   }
 
+  // Đang mở từ liên kết: chờ máy chủ cho biết thư mục chia sẻ, thư mục (khỏi hiện khung trống rồi nhảy).
+  if (link && !share) return <p className={styles.muted}>Đang mở liên kết…</p>;
+
   const canWrite = Boolean(listing?.canWrite);
   const segments = path ? path.split('/') : [];
   const entries = [...(inSearch ? (found?.entries ?? []) : (listing?.entries ?? []))].sort((left, right) => Number(right.isDir) - Number(left.isDir));
