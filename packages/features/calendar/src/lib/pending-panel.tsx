@@ -1,10 +1,11 @@
 'use client';
 
-import type { CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
+import { CALENDAR_SOURCE_LABEL, type CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
 import { ChevronDown, Loader2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { safeColor } from './item-view';
 import { approverLabel, groupPending, pendingRangeLabel, safeInternalLink } from './pending-model';
+import viewStyles from './calendar-views.module.css';
 import styles from './pending-panel.module.css';
 
 /**
@@ -58,38 +59,74 @@ export function PendingPanel({
             <section key={group.date} className={styles.group} aria-label={`Từ ${group.label}`}>
               <h4 className={styles.groupTitle}>{group.label}</h4>
               <ul className={styles.list}>
-                {group.items.map((item) => {
-                  const href = safeInternalLink(item.link);
-                  const range = pendingRangeLabel(item);
-                  const waiting = approverLabel(item.approverNames);
-                  const name = item.subjectName ?? 'Không rõ tên';
-                  return (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        className={styles.row}
-                        style={{ ['--pending-color' as string]: safeColor(item.color) }}
-                        disabled={!href}
-                        title={[name, item.title, range, waiting].filter(Boolean).join(' - ')}
-                        onClick={() => href && onOpen(href)}
-                      >
-                        <span className={styles.rowTop}>
-                          <span className={styles.person}>{name}</span>
-                          {range ? <span className={styles.range}>{range}</span> : null}
-                        </span>
-                        <span className={styles.rowBottom}>
-                          <span className={styles.kind}>{item.title}</span>
-                          <span className={styles.status}>{waiting || 'Chờ duyệt'}</span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
+                {group.items.map((item) => (
+                  <li key={item.key}>
+                    <PendingRow item={item} onOpen={onOpen} />
+                  </li>
+                ))}
               </ul>
             </section>
           ))}
         </div>
       ) : null}
     </aside>
+  );
+}
+
+/** Một đơn chờ duyệt: người, loại, khoảng ngày/nửa ngày, người chờ duyệt; thẻ viền nét đứt, bấm mở đơn. Dùng ở cột và ở hộp ngày. */
+export function PendingRow({ item, onOpen }: { readonly item: CalendarPendingItem; readonly onOpen: (href: string) => void }) {
+  const href = safeInternalLink(item.link);
+  const range = pendingRangeLabel(item);
+  const waiting = approverLabel(item.approverNames);
+  const name = item.subjectName ?? 'Không rõ tên';
+  return (
+    <button
+      type="button"
+      className={styles.row}
+      style={{ ['--pending-color' as string]: safeColor(item.color) }}
+      disabled={!href}
+      title={[name, item.title, range, waiting].filter(Boolean).join(' - ')}
+      onClick={() => href && onOpen(href)}
+    >
+      <span className={styles.rowTop}>
+        <span className={styles.person}>{name}</span>
+        {range ? <span className={styles.range}>{range}</span> : null}
+      </span>
+      <span className={styles.rowBottom}>
+        <span className={styles.kind}>{item.title}</span>
+        <span className={styles.status}>{waiting || 'Chờ duyệt'}</span>
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Một đơn chờ duyệt theo CÙNG dòng với lịch đã duyệt trong hộp ngày (vạch màu, cột giờ, tiêu đề đậm, dòng phụ "Loại - Người");
+ * chỉ khác viền nét đứt, nền nhạt và phần "Chờ <người duyệt>" màu cam ở dòng phụ.
+ */
+export function PendingAgendaRow({ item, onOpen }: { readonly item: CalendarPendingItem; readonly onOpen: (href: string) => void }) {
+  const href = safeInternalLink(item.link);
+  const range = pendingRangeLabel(item);
+  const timeLabel = range || 'Cả ngày';
+  const waiting = approverLabel(item.approverNames);
+  const name = item.subjectName ?? 'Không rõ tên';
+  return (
+    <button
+      type="button"
+      className={`${viewStyles.agendaRow} ${styles.agendaPending}`}
+      style={{ ['--pending-color' as string]: safeColor(item.color) }}
+      disabled={!href}
+      onClick={() => href && onOpen(href)}
+    >
+      <span className={viewStyles.agendaBar} style={{ background: safeColor(item.color) }} aria-hidden />
+      <span className={viewStyles.agendaTime}>{timeLabel}</span>
+      <span className={viewStyles.agendaMain}>
+        <strong>{item.title}</strong>
+        <span className={viewStyles.agendaMeta}>
+          {[CALENDAR_SOURCE_LABEL[item.kind], name].join(' - ')}
+          <span className={styles.agendaWait}>{` · ${waiting || 'Chờ duyệt'}`}</span>
+        </span>
+      </span>
+    </button>
   );
 }

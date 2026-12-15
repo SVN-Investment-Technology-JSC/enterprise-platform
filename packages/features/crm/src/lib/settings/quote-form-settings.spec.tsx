@@ -106,7 +106,7 @@ describe('QuoteFormSettings: bố cục mẫu', () => {
     await renderTemplates();
     const tabs = screen.getByRole('tablist', { name: 'Phần cấu hình báo giá' });
     expect(within(tabs).queryByRole('tab', { name: /Trường tuỳ biến/ })).toBeNull();
-    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Mẫu báo giá', 'Loại báo giá', 'Mã báo giá', 'Cột khi thêm dòng']);
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Mẫu báo giá', 'Loại báo giá', 'Mã báo giá']);
   });
 
   it('TC-DS-01, TC-DS-17: cột "Bố cục" ghi "Đã thiết kế" hoặc "Mặc định"', async () => {

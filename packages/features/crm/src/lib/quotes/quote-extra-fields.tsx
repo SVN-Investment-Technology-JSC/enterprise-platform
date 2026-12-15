@@ -1,61 +1,49 @@
 'use client';
 
 /**
- * Trường thêm nhanh ngay trong báo giá (kiểu thêm hàng Excel): bấm "Thêm trường" (hoặc Enter ở ô giá trị của dòng cuối)
- * là có thêm một dòng Tên và Giá trị. Trường chỉ thuộc báo giá này, không cần cấu hình trước. Gõ tên thì gợi ý các tên
- * đã dùng ở báo giá khác và tên trường cấu hình sẵn; gõ đúng tên trường cấu hình sẵn thì giá trị chuyển vào trường đó.
+ * Trường thêm nhanh ngay trong báo giá (kiểu thêm hàng Excel): bấm "Thêm trường" là có thêm một hàng Tên và Giá trị. Mọi
+ * trường là văn bản tự do (ô giá trị nhiều dòng, tự giãn tới khoảng 8 dòng rồi cuộn), chỉ thuộc báo giá này, không cần cấu
+ * hình trước. Enter xuống dòng trong ô giá trị; Ctrl/⌘+Enter hoặc nút "Thêm trường" thêm hàng mới. Ô "Lưu dùng lại" (theo
+ * từng tài khoản) lưu tên và giá trị mặc định cho các báo giá sau của chính người dùng.
+ *
+ * Bố cục theo bề rộng của khối (container query), không theo cửa sổ: đủ rộng thì một hàng [Tên | Giá trị | Công cụ]; hẹp thì
+ * xếp thành thẻ, Tên và Giá trị đầy chiều rộng, công cụ nằm dưới cùng.
  */
-import {
-  QUOTE_EXTRA_FIELDS_MAX,
-  QUOTE_EXTRA_FIELD_LABEL_MAX,
-  QUOTE_EXTRA_FIELD_TYPES,
-  QUOTE_EXTRA_FIELD_TYPE_LABELS,
-  QUOTE_EXTRA_FIELD_VALUE_MAX,
-  type CustomFieldDefinition,
-  type QuoteExtraFieldType,
-} from '@enterprise-platform/contracts-crm';
-import { VnNumberInput, toast } from '@enterprise-platform/shared-ui';
-import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
+import { QUOTE_EXTRA_FIELDS_MAX, QUOTE_EXTRA_FIELD_LABEL_MAX, QUOTE_EXTRA_FIELD_VALUE_MAX } from '@enterprise-platform/contracts-crm';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type TextareaHTMLAttributes } from 'react';
 import { listQuoteExtraFieldLabels } from '../crm-api';
 import styles from '../sales.module.scss';
 import { IconAction } from '../ui';
-import {
-  definitionNamed,
-  foldExtraLabel,
-  newExtraRow,
-  type CustomFieldTexts,
-  type ExtraRow,
-} from './quote-form-edit.model';
+import { foldExtraLabel, newExtraRow, type ExtraRow } from './quote-form-edit.model';
 import { useMySavedFields, type MySavedFields } from './use-my-saved-fields';
 import local from './quote-workspace.module.scss';
 
-export interface ExtraFieldsChange {
-  readonly extra?: readonly ExtraRow[];
-  readonly custom?: CustomFieldTexts;
+/** Ô nhiều dòng tự giãn theo nội dung tới `maxPx` rồi cuộn (không dùng `field-sizing` vì Safari chưa có). */
+export function AutoTextarea({ maxPx = 172, value, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & { maxPx?: number; value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    element.style.height = 'auto';
+    if (element.scrollHeight) element.style.height = `${Math.min(element.scrollHeight + 2, maxPx)}px`;
+  }, [value, maxPx]);
+  return <textarea ref={ref} rows={1} value={value} {...rest} />;
 }
 
 export function ExtraFieldsEditor({
   rows,
-  definitions,
-  custom,
   savedFields,
   onChange,
 }: {
   rows: readonly ExtraRow[];
-  /** Trường cấu hình sẵn: gợi ý tên, và nhận giá trị khi tên trùng. */
-  definitions: readonly CustomFieldDefinition[];
-  custom: CustomFieldTexts;
-  /** Trường người dùng đã lưu dùng lại: có thì mỗi hàng có ô tick "Lưu dùng lại"; không có thì không hiện ô tick. */
+  /** Trường người dùng đã lưu dùng lại: có thì mỗi hàng có ô "Lưu dùng lại"; không có thì không hiện ô tick. */
   savedFields?: MySavedFields;
-  onChange: (next: ExtraFieldsChange) => void;
+  onChange: (rows: readonly ExtraRow[]) => void;
 }) {
   const listId = useId();
   const container = useRef<HTMLDivElement>(null);
-  const focusAfter = useRef<{ key: string; part: 'name' | 'value' } | null>(
-    null,
-  );
+  const focusAfter = useRef<{ key: string; part: 'name' | 'value' } | null>(null);
   const [used, setUsed] = useState<readonly string[] | null>(null);
   const loading = useRef(false);
 
@@ -66,228 +54,111 @@ export function ExtraFieldsEditor({
     listQuoteExtraFieldLabels().then(setUsed, () => setUsed([]));
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const target = focusAfter.current;
     if (!target) return;
     focusAfter.current = null;
-    container.current
-      ?.querySelector<HTMLElement>(
-        `[data-extra="${target.part}:${target.key}"]`,
-      )
-      ?.focus();
+    container.current?.querySelector<HTMLElement>(`[data-extra="${target.part}:${target.key}"]`)?.focus();
   });
 
-  const patch = (key: string, next: Partial<ExtraRow>) =>
-    onChange({
-      extra: rows.map((row) => (row.key === key ? { ...row, ...next } : row)),
-    });
+  const patch = (key: string, next: Partial<ExtraRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
   const add = () => {
     if (rows.length >= QUOTE_EXTRA_FIELDS_MAX) return;
     const row = newExtraRow();
     focusAfter.current = { key: row.key, part: 'name' };
-    onChange({ extra: [...rows, row] });
+    onChange([...rows, row]);
   };
   const move = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= rows.length) return;
     const next = [...rows];
     [next[index], next[target]] = [next[target], next[index]];
-    onChange({ extra: next });
+    onChange(next);
   };
 
-  /** Tên trùng trường cấu hình sẵn: chuyển giá trị sang trường đó, bỏ dòng này. */
-  const settle = (row: ExtraRow): boolean => {
-    if (row.id) return false;
-    const definition = definitionNamed(definitions, row.label);
-    if (!definition) return false;
-    const value = row.value.trim();
-    const filled = (custom[definition.id] ?? '').trim();
-    onChange({
-      extra: rows.filter((item) => item.key !== row.key),
-      ...(value && !filled
-        ? { custom: { ...custom, [definition.id]: value } }
-        : {}),
-    });
-    toast.info(
-      `"${definition.name}" là trường có sẵn của báo giá, nhập ở ô đó.`,
-    );
-    return true;
-  };
+  const taken = new Set(rows.map((row) => foldExtraLabel(row.label)));
+  const options = (used ?? []).filter((name) => !taken.has(foldExtraLabel(name)));
 
-  const suggestions = [
-    ...(used ?? []),
-    ...definitions.filter((field) => field.active).map((field) => field.name),
-  ];
-  const taken = new Set(
-    rows.map((row) => row.label.trim().toLocaleLowerCase('vi')),
-  );
-  const options = [...new Set(suggestions)].filter(
-    (name) => !taken.has(name.toLocaleLowerCase('vi')),
-  );
-
-  const onValueEnter = (index: number) => {
-    const next = rows[index + 1];
-    if (next) {
-      container.current
-        ?.querySelector<HTMLElement>(`[data-extra="name:${next.key}"]`)
-        ?.focus();
-    } else if (rows[index].label.trim()) add();
-  };
+  /** Lý do ô "Lưu dùng lại" bị khoá (chỉ khi thật sự không lưu được). */
+  const saveBlocked = (row: ExtraRow): string | undefined =>
+    !row.label.trim() ? 'Nhập tên trường trước khi lưu dùng lại' : savedFields?.fields === undefined ? 'Đang tải danh sách đã lưu của bạn' : undefined;
 
   return (
     <div className={local.extraBlock} ref={container}>
       {rows.length ? (
-        <div
-          className={local.extraRows}
-          role="group"
-          aria-label="Trường thêm nhanh"
-        >
-          {rows.map((row, index) => (
-            <div key={row.key} className={local.extraRow}>
-              <input
-                className={`${styles.input} ${local.extraInput}`}
-                data-extra={`name:${row.key}`}
-                list={listId}
-                value={row.label}
-                maxLength={QUOTE_EXTRA_FIELD_LABEL_MAX}
-                placeholder="Tên trường"
-                aria-label={`Tên trường ${index + 1}`}
-                autoComplete="off"
-                onFocus={loadSuggestions}
-                onChange={(event) =>
-                  patch(row.key, { label: event.target.value })
-                }
-                onBlur={() => void settle(row)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    if (!settle(row))
-                      container.current
-                        ?.querySelector<HTMLElement>(
-                          `[data-extra="value:${row.key}"]`,
-                        )
-                        ?.focus();
-                  } else if (
-                    event.altKey &&
-                    (event.key === 'ArrowUp' || event.key === 'ArrowDown')
-                  ) {
-                    event.preventDefault();
-                    focusAfter.current = { key: row.key, part: 'name' };
-                    move(index, event.key === 'ArrowUp' ? -1 : 1);
-                  }
-                }}
-              />
-              <span className={local.extraValue}>
-                {row.type === 'DATE' ? (
-                  <DatePickerInput
-                    value={row.value || undefined}
-                    onChange={(value) => patch(row.key, { value })}
-                    height={32}
-                    aria-label={`Giá trị ${index + 1}`}
-                  />
-                ) : row.type === 'NUMBER' ? (
-                  <VnNumberInput
-                    className={`${styles.input} ${local.extraInput}`}
-                    data-extra={`value:${row.key}`}
-                    maxDecimals={4}
-                    allowNegative
-                    maxLength={30}
-                    value={row.value}
-                    placeholder="Giá trị"
-                    aria-label={`Giá trị ${index + 1}`}
-                    onChange={(value) => patch(row.key, { value })}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        onValueEnter(index);
-                      }
-                    }}
-                  />
-                ) : (
-                  <textarea
-                    className={`${styles.textarea} ${local.extraText}`}
-                    data-extra={`value:${row.key}`}
-                    rows={1}
-                    value={row.value}
-                    maxLength={QUOTE_EXTRA_FIELD_VALUE_MAX}
-                    placeholder="Giá trị (Shift+Enter: xuống dòng)"
-                    aria-label={`Giá trị ${index + 1}`}
-                    onChange={(event) =>
-                      patch(row.key, { value: event.target.value })
+        <div className={local.fieldRows} role="group" aria-label="Trường thêm nhanh">
+          {rows.map((row, index) => {
+            const blocked = savedFields ? saveBlocked(row) : undefined;
+            return (
+              <div key={row.key} className={local.fieldRow}>
+                <input
+                  className={`${styles.input} ${local.fieldName}`}
+                  data-extra={`name:${row.key}`}
+                  list={listId}
+                  value={row.label}
+                  maxLength={QUOTE_EXTRA_FIELD_LABEL_MAX}
+                  placeholder="Tên trường"
+                  aria-label={`Tên trường ${index + 1}`}
+                  autoComplete="off"
+                  onFocus={loadSuggestions}
+                  onChange={(event) => patch(row.key, { label: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      container.current?.querySelector<HTMLElement>(`[data-extra="value:${row.key}"]`)?.focus();
+                    } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+                      event.preventDefault();
+                      focusAfter.current = { key: row.key, part: 'name' };
+                      move(index, event.key === 'ArrowUp' ? -1 : 1);
                     }
-                    onKeyDown={(event) => {
-                      // Enter: sang dòng kế (hoặc thêm dòng mới) như bảng Excel; Shift+Enter: xuống dòng trong giá trị.
-                      if (event.key === 'Enter' && !event.shiftKey) {
-                        event.preventDefault();
-                        onValueEnter(index);
-                      }
-                    }}
-                  />
-                )}
-              </span>
-              <select
-                className={`${styles.input} ${local.extraType}`}
-                value={row.type}
-                aria-label={`Kiểu trường ${index + 1}`}
-                onChange={(event) =>
-                  patch(row.key, {
-                    type: event.target.value as QuoteExtraFieldType,
-                    value: '',
-                  })
-                }
-              >
-                {QUOTE_EXTRA_FIELD_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {QUOTE_EXTRA_FIELD_TYPE_LABELS[type]}
-                  </option>
-                ))}
-              </select>
-              <span className={local.extraTools}>
-                {savedFields ? (
-                  <input
-                    type="checkbox"
-                    className={local.extraSave}
-                    aria-label={`Lưu dùng lại trường ${index + 1}`}
-                    title="Lưu cho báo giá sau của tôi (bỏ tick để gỡ; tick lại sau khi sửa để cập nhật giá trị mặc định)"
-                    disabled={savedFields.fields === undefined || !row.label.trim()}
-                    checked={Boolean(
-                      row.label.trim() &&
-                        savedFields.fields?.some(
-                          (item) =>
-                            foldExtraLabel(item.label) ===
-                            foldExtraLabel(row.label),
-                        ),
-                    )}
-                    onChange={(event) =>
-                      void savedFields.toggle(row, event.target.checked)
+                  }}
+                />
+                <AutoTextarea
+                  className={`${styles.textarea} ${local.fieldValue}`}
+                  data-extra={`value:${row.key}`}
+                  value={row.value}
+                  maxLength={QUOTE_EXTRA_FIELD_VALUE_MAX}
+                  placeholder="Giá trị (Enter: xuống dòng)"
+                  aria-label={`Giá trị ${index + 1}`}
+                  onChange={(event) => patch(row.key, { value: event.target.value })}
+                  onKeyDown={(event) => {
+                    // Enter xuống dòng; Ctrl hoặc ⌘ + Enter thêm hàng mới.
+                    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                      event.preventDefault();
+                      add();
                     }
-                  />
-                ) : null}
-                <IconAction
-                  label={`Đưa trường ${index + 1} lên`}
-                  icon={<ArrowUp size={13} />}
-                  disabled={index === 0}
-                  onClick={() => move(index, -1)}
+                  }}
                 />
-                <IconAction
-                  label={`Đưa trường ${index + 1} xuống`}
-                  icon={<ArrowDown size={13} />}
-                  disabled={index === rows.length - 1}
-                  onClick={() => move(index, 1)}
-                />
-                <IconAction
-                  label={`Xoá trường ${row.label.trim() || index + 1}`}
-                  icon={<Trash2 size={14} />}
-                  danger
-                  onClick={() =>
-                    onChange({
-                      extra: rows.filter((item) => item.key !== row.key),
-                    })
-                  }
-                />
-              </span>
-            </div>
-          ))}
+                <div className={local.fieldTools}>
+                  {savedFields ? (
+                    <label
+                      className={blocked ? `${local.saveTick} ${local.saveTickBlocked}` : local.saveTick}
+                      title={blocked ?? 'Chỉ lưu cho tài khoản của bạn: các báo giá sau của bạn tự có sẵn trường này (bỏ tick để gỡ; tick lại sau khi sửa để cập nhật giá trị mặc định)'}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Lưu dùng lại trường ${index + 1}`}
+                        disabled={Boolean(blocked)}
+                        checked={Boolean(row.label.trim() && savedFields.fields?.some((item) => foldExtraLabel(item.label) === foldExtraLabel(row.label)))}
+                        onChange={(event) => void savedFields.toggle(row, event.target.checked)}
+                      />
+                      <span>Lưu dùng lại</span>
+                    </label>
+                  ) : null}
+                  <span className={local.fieldButtons}>
+                    <IconAction label={`Đưa trường ${index + 1} lên`} icon={<ArrowUp size={15} />} disabled={index === 0} onClick={() => move(index, -1)} />
+                    <IconAction label={`Đưa trường ${index + 1} xuống`} icon={<ArrowDown size={15} />} disabled={index === rows.length - 1} onClick={() => move(index, 1)} />
+                    <IconAction
+                      label={`Xoá trường ${row.label.trim() || index + 1}`}
+                      icon={<Trash2 size={15} />}
+                      danger
+                      onClick={() => onChange(rows.filter((item) => item.key !== row.key))}
+                    />
+                  </span>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : null}
       <datalist id={listId}>
@@ -295,22 +166,17 @@ export function ExtraFieldsEditor({
           <option key={name} value={name} />
         ))}
       </datalist>
-      <div>
-        <button
-          type="button"
-          className={styles.buttonGhost}
-          onClick={add}
-          disabled={rows.length >= QUOTE_EXTRA_FIELDS_MAX}
-          title={`Thêm trường ngay trong báo giá (tối đa ${QUOTE_EXTRA_FIELDS_MAX})`}
-        >
+      <div className={local.fieldFoot}>
+        <button type="button" className={styles.buttonGhost} onClick={add} disabled={rows.length >= QUOTE_EXTRA_FIELDS_MAX} title={`Thêm trường ngay trong báo giá (tối đa ${QUOTE_EXTRA_FIELDS_MAX})`}>
           <Plus size={14} /> Thêm trường
         </button>
+        {savedFields ? <span className={styles.muted}>Lưu dùng lại chỉ áp cho tài khoản của bạn. Ctrl+Enter trong ô giá trị: thêm trường mới.</span> : null}
       </div>
     </div>
   );
 }
 
-/** Như `ExtraFieldsEditor` kèm ô tick "Lưu dùng lại" theo từng người (tự tải danh sách đã lưu của người đăng nhập). */
+/** Như `ExtraFieldsEditor` kèm ô "Lưu dùng lại" theo từng người (tự tải danh sách đã lưu của người đăng nhập). */
 export function SavedExtraFieldsEditor(props: Omit<Parameters<typeof ExtraFieldsEditor>[0], 'savedFields'>) {
   const savedFields = useMySavedFields();
   return <ExtraFieldsEditor {...props} savedFields={savedFields} />;

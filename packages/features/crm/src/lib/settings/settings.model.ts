@@ -54,7 +54,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     id: 'quotes',
     label: 'Báo giá',
     tabs: [
-      { id: 'quote-forms', label: 'Mẫu và loại báo giá', description: 'Mẫu in, loại báo giá, mẫu mã và cột chọn hàng.' },
+      { id: 'quote-forms', label: 'Mẫu và loại báo giá', description: 'Mẫu in, loại báo giá và mẫu mã.' },
       { id: 'sales-organizations', label: 'Tổ chức báo giá', description: 'Công ty con, pháp nhân đứng tên trên báo giá.' },
       { id: 'approval', label: 'Duyệt báo giá', description: 'Hạn mức chiết khấu theo vai trò, so lệch phương án và cách duyệt.' },
     ],

@@ -32,7 +32,7 @@ export function Dialog({
   readonly onClose: () => void;
   readonly dirty?: boolean;
   readonly busy?: boolean;
-  readonly size?: 'sm' | 'md' | 'lg';
+  readonly size?: 'sm' | 'md' | 'lg' | 'xl';
   /** Trên điện thoại hiện như ngăn kéo từ dưới lên (nội dung chỉ xem) thay vì chiếm cả màn hình. */
   readonly sheet?: boolean;
   readonly children: ReactNode;
@@ -77,7 +77,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`${styles.dialog} ${size === 'lg' ? styles.dialogLg : size === 'sm' ? styles.dialogSm : ''} ${sheet ? styles.dialogSheet : ''}`}
+        className={`${styles.dialog} ${size === 'xl' ? styles.dialogXl : size === 'lg' ? styles.dialogLg : size === 'sm' ? styles.dialogSm : ''} ${sheet ? styles.dialogSheet : ''}`}
       >
         <CloseContext.Provider value={requestClose}>
           <header className={styles.dialogHead}>

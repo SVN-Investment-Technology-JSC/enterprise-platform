@@ -1,17 +1,13 @@
 /**
  * @jest-environment jsdom
  */
-import type { CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
-import {
-  ExtraFieldsEditor,
-  type ExtraFieldsChange,
-} from './quote-extra-fields';
-import type { CustomFieldTexts, ExtraRow } from './quote-form-edit.model';
+import { ExtraFieldsEditor } from './quote-extra-fields';
+import type { ExtraRow } from './quote-form-edit.model';
+import type { MySavedFields } from './use-my-saved-fields';
 
 const mockLabels = jest.fn();
-const mockToast = { info: jest.fn() };
 
 jest.mock('../crm-api', () => ({
   listQuoteExtraFieldLabels: () => mockLabels(),
@@ -43,7 +39,6 @@ jest.mock('../ui', () => ({
   ),
 }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
-  toast: { info: (...args: unknown[]) => mockToast.info(...args) },
   VnNumberInput: ({
     value,
     onChange,
@@ -76,195 +71,129 @@ jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
   ),
 }));
 
-const definition: CustomFieldDefinition = {
-  id: 'def-1',
-  entityType: 'quote',
-  name: 'Điều khoản',
-  fieldType: 'TEXT',
-  options: [],
-  required: false,
-  sortOrder: 1,
-  active: true,
-};
-
-let state: { extra: readonly ExtraRow[]; custom: CustomFieldTexts };
-function Harness({
-  initial = [],
-  custom = {},
-}: {
-  initial?: readonly ExtraRow[];
-  custom?: CustomFieldTexts;
-}) {
-  const [value, setValue] = useState({ extra: initial, custom });
-  state = value;
-  const change = (next: ExtraFieldsChange) =>
-    setValue((current) => ({
-      extra: next.extra ?? current.extra,
-      custom: next.custom ?? current.custom,
-    }));
-  return (
-    <ExtraFieldsEditor
-      rows={value.extra}
-      definitions={[definition]}
-      custom={value.custom}
-      onChange={change}
-    />
-  );
+let state: readonly ExtraRow[];
+function Harness({ initial = [], savedFields }: { initial?: readonly ExtraRow[]; savedFields?: MySavedFields }) {
+  const [rows, setRows] = useState<readonly ExtraRow[]>(initial);
+  state = rows;
+  return <ExtraFieldsEditor rows={rows} savedFields={savedFields} onChange={setRows} />;
 }
 
-const saved = (id: string, label: string, value: string): ExtraRow => ({
-  key: `extra-${id}`,
-  id,
-  label,
-  type: 'TEXT',
-  value,
-});
+const saved = (id: string, label: string, value: string): ExtraRow => ({ key: `extra-${id}`, id, label, value });
 
 describe('ExtraFieldsEditor (trường thêm nhanh)', () => {
   beforeEach(() => {
     mockLabels.mockReset().mockResolvedValue(['Bảo hành', 'Giao hàng']);
-    mockToast.info.mockReset();
   });
 
-  it('bấm Thêm trường: có một dòng mới, ô tên được focus; gõ tên và giá trị', () => {
+  it('bấm Thêm trường: có một hàng mới, ô tên được focus; gõ tên và giá trị; không còn chọn kiểu', () => {
     render(<Harness />);
     expect(screen.queryByLabelText('Tên trường 1')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Thêm trường/ }));
     const name = screen.getByLabelText('Tên trường 1') as HTMLInputElement;
     expect(document.activeElement).toBe(name);
     fireEvent.change(name, { target: { value: 'Bảo hành' } });
-    fireEvent.change(screen.getByLabelText('Giá trị 1'), {
-      target: { value: '12 tháng' },
-    });
-    expect(state.extra.map((row) => [row.label, row.value])).toEqual([
-      ['Bảo hành', '12 tháng'],
-    ]);
+    fireEvent.change(screen.getByLabelText('Giá trị 1'), { target: { value: '12 tháng' } });
+    expect(state.map((row) => [row.label, row.value])).toEqual([['Bảo hành', '12 tháng']]);
+    expect(screen.queryByLabelText('Kiểu trường 1')).toBeNull();
   });
 
-  it('Enter ở ô tên chuyển sang giá trị; Enter ở giá trị của dòng cuối thêm dòng mới như Excel', () => {
-    render(<Harness initial={[saved('aaaa1111', 'A', 'x')]} />);
-    fireEvent.keyDown(screen.getByLabelText('Tên trường 1'), { key: 'Enter' });
-    expect(document.activeElement).toBe(screen.getByLabelText('Giá trị 1'));
-    fireEvent.keyDown(screen.getByLabelText('Giá trị 1'), { key: 'Enter' });
-    expect(state.extra).toHaveLength(2);
-    expect(document.activeElement).toBe(screen.getByLabelText('Tên trường 2'));
-    // Dòng cuối còn trống tên thì Enter không chồng thêm dòng.
-    fireEvent.keyDown(screen.getByLabelText('Giá trị 2'), { key: 'Enter' });
-    expect(state.extra).toHaveLength(2);
-  });
-
-  it('sửa tại chỗ, xoá dòng, đổi thứ tự (nút và Alt+mũi tên)', () => {
-    render(
-      <Harness
-        initial={[
-          saved('aaaa1111', 'A', '1'),
-          saved('bbbb2222', 'B', '2'),
-          saved('cccc3333', 'C', '3'),
-        ]}
-      />,
-    );
-    fireEvent.change(screen.getByLabelText('Giá trị 2'), {
-      target: { value: '22' },
-    });
-    expect(state.extra[1]).toMatchObject({ id: 'bbbb2222', value: '22' });
-    fireEvent.click(screen.getByLabelText('Đưa trường 3 lên'));
-    expect(state.extra.map((row) => row.label)).toEqual(['A', 'C', 'B']);
-    fireEvent.keyDown(screen.getByLabelText('Tên trường 1'), {
-      key: 'ArrowDown',
-      altKey: true,
-    });
-    expect(state.extra.map((row) => row.label)).toEqual(['C', 'A', 'B']);
-    expect(
-      (screen.getByLabelText('Đưa trường 1 lên') as HTMLButtonElement).disabled,
-    ).toBe(true);
-    fireEvent.click(screen.getByLabelText('Xoá trường A'));
-    expect(state.extra.map((row) => row.label)).toEqual(['C', 'B']);
-  });
-
-  it('gợi ý tên đã dùng và trường cấu hình sẵn, bỏ tên đã có trong báo giá', async () => {
-    const { container } = render(
-      <Harness initial={[saved('aaaa1111', 'Bảo hành', '1')]} />,
-    );
-    fireEvent.focus(screen.getByLabelText('Tên trường 1'));
-    await waitFor(() =>
-      expect(
-        container.querySelectorAll('datalist option').length,
-      ).toBeGreaterThan(0),
-    );
-    expect(
-      Array.from(container.querySelectorAll('datalist option')).map((option) =>
-        option.getAttribute('value'),
-      ),
-    ).toEqual(['Giao hàng', 'Điều khoản']);
-  });
-
-  it('tải gợi ý lỗi thì vẫn nhập tay được', async () => {
-    mockLabels.mockRejectedValue(new Error('x'));
-    const { container } = render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: /Thêm trường/ }));
-    fireEvent.focus(screen.getByLabelText('Tên trường 1'));
-    await waitFor(() => expect(mockLabels).toHaveBeenCalled());
-    fireEvent.change(screen.getByLabelText('Tên trường 1'), {
-      target: { value: 'Tự gõ' },
-    });
-    expect(state.extra[0].label).toBe('Tự gõ');
-    expect(container.querySelectorAll('datalist option').length).toBe(1);
-  });
-
-  it('gõ đúng tên trường cấu hình sẵn thì giá trị chuyển vào trường đó, bỏ dòng thêm nhanh', () => {
-    render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: /Thêm trường/ }));
-    fireEvent.change(screen.getByLabelText('Giá trị 1'), {
-      target: { value: 'Thanh toán 30 ngày' },
-    });
-    fireEvent.change(screen.getByLabelText('Tên trường 1'), {
-      target: { value: 'điều khoản' },
-    });
-    fireEvent.blur(screen.getByLabelText('Tên trường 1'));
-    expect(state.extra).toHaveLength(0);
-    expect(state.custom).toEqual({ 'def-1': 'Thanh toán 30 ngày' });
-    expect(mockToast.info).toHaveBeenCalled();
-  });
-
-  it('đổi kiểu sang Số rồi Ngày đổi ô nhập và xoá giá trị cũ', () => {
-    render(<Harness initial={[saved('aaaa1111', 'A', 'chữ')]} />);
-    fireEvent.change(screen.getByLabelText('Kiểu trường 1'), {
-      target: { value: 'NUMBER' },
-    });
-    expect(state.extra[0]).toMatchObject({ type: 'NUMBER', value: '' });
-    fireEvent.change(screen.getByLabelText('Kiểu trường 1'), {
-      target: { value: 'DATE' },
-    });
-    expect(state.extra[0].type).toBe('DATE');
-  });
-
-  it('đủ 30 dòng thì khoá nút Thêm trường', () => {
-    render(
-      <Harness
-        initial={Array.from({ length: 30 }, (_, index) =>
-          saved(`id${String(index).padStart(4, '0')}`, `T${index}`, 'x'),
-        )}
-      />,
-    );
-    expect(
-      (screen.getByRole('button', { name: /Thêm trường/ }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-  });
-
-  it('ô giá trị là ô nhiều dòng: Shift+Enter không thêm dòng mới, Enter vẫn sang dòng kế', () => {
+  it('ô giá trị là ô nhiều dòng: Enter xuống dòng (không thêm hàng), Ctrl+Enter hoặc ⌘+Enter thêm hàng mới', () => {
     render(<Harness initial={[saved('aaaa1111', 'Liên hệ', 'HỒ THỌ\nDEV')]} />);
     const box = screen.getByLabelText('Giá trị 1') as HTMLTextAreaElement;
     expect(box.tagName).toBe('TEXTAREA');
     expect(box.value).toBe('HỒ THỌ\nDEV');
-    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
-    expect(state.extra).toHaveLength(1);
-    fireEvent.keyDown(box, { key: 'Enter' });
-    expect(state.extra).toHaveLength(2);
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    box.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(state).toHaveLength(1);
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    expect(state).toHaveLength(2);
+    expect(document.activeElement).toBe(screen.getByLabelText('Tên trường 2'));
+    fireEvent.keyDown(screen.getByLabelText('Giá trị 2'), { key: 'Enter', metaKey: true });
+    expect(state).toHaveLength(3);
   });
 
-  it('không có savedFields thì không có ô tick "Lưu dùng lại"', () => {
+  it('Enter ở ô tên chuyển sang ô giá trị', () => {
     render(<Harness initial={[saved('aaaa1111', 'A', 'x')]} />);
-    expect(screen.queryByLabelText('Lưu dùng lại trường 1')).toBeNull();
+    fireEvent.keyDown(screen.getByLabelText('Tên trường 1'), { key: 'Enter' });
+    expect(document.activeElement).toBe(screen.getByLabelText('Giá trị 1'));
+  });
+
+  it('sửa tại chỗ, xoá hàng, đổi thứ tự (nút và Alt+mũi tên)', () => {
+    render(<Harness initial={[saved('aaaa1111', 'A', '1'), saved('bbbb2222', 'B', '2'), saved('cccc3333', 'C', '3')]} />);
+    fireEvent.change(screen.getByLabelText('Giá trị 2'), { target: { value: '22' } });
+    expect(state[1]).toMatchObject({ id: 'bbbb2222', value: '22' });
+    fireEvent.click(screen.getByLabelText('Đưa trường 3 lên'));
+    expect(state.map((row) => row.label)).toEqual(['A', 'C', 'B']);
+    fireEvent.keyDown(screen.getByLabelText('Tên trường 1'), { key: 'ArrowDown', altKey: true });
+    expect(state.map((row) => row.label)).toEqual(['C', 'A', 'B']);
+    expect((screen.getByLabelText('Đưa trường 1 lên') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Xoá trường A'));
+    expect(state.map((row) => row.label)).toEqual(['C', 'B']);
+  });
+
+  it('gợi ý tên đã dùng, bỏ tên đã có trong báo giá; tải gợi ý lỗi thì vẫn nhập tay được', async () => {
+    const { container, unmount } = render(<Harness initial={[saved('aaaa1111', 'Bảo hành', '1')]} />);
+    fireEvent.focus(screen.getByLabelText('Tên trường 1'));
+    await waitFor(() => expect(container.querySelectorAll('datalist option').length).toBeGreaterThan(0));
+    expect(Array.from(container.querySelectorAll('datalist option')).map((option) => option.getAttribute('value'))).toEqual(['Giao hàng']);
+    unmount();
+    mockLabels.mockRejectedValue(new Error('x'));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: /Thêm trường/ }));
+    fireEvent.focus(screen.getByLabelText('Tên trường 1'));
+    await waitFor(() => expect(mockLabels).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByLabelText('Tên trường 1'), { target: { value: 'Tự gõ' } });
+    expect(state[0].label).toBe('Tự gõ');
+  });
+
+  it('gõ trùng tên trường cấu hình sẵn (ví dụ Điều khoản) là trường thêm nhanh bình thường', () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: /Thêm trường/ }));
+    fireEvent.change(screen.getByLabelText('Tên trường 1'), { target: { value: 'Điều khoản' } });
+    fireEvent.blur(screen.getByLabelText('Tên trường 1'));
+    expect(state.map((row) => row.label)).toEqual(['Điều khoản']);
+  });
+
+  it('đủ 30 hàng thì khoá nút Thêm trường', () => {
+    render(<Harness initial={Array.from({ length: 30 }, (_, index) => saved(`id${String(index).padStart(4, '0')}`, `T${index}`, 'x'))} />);
+    expect((screen.getByRole('button', { name: /Thêm trường/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  describe('Lưu dùng lại (theo từng tài khoản)', () => {
+    const toggle = jest.fn();
+    const savedFields = (fields: MySavedFields['fields']): MySavedFields => ({ fields, toggle });
+    beforeEach(() => toggle.mockReset());
+
+    it('không có savedFields thì không có ô tick', () => {
+      render(<Harness initial={[saved('aaaa1111', 'A', 'x')]} />);
+      expect(screen.queryByLabelText('Lưu dùng lại trường 1')).toBeNull();
+    });
+
+    it('ô tick có nhãn chữ "Lưu dùng lại", không bị khoá khi đã có tên, tooltip nói chỉ lưu cho tài khoản của bạn', () => {
+      render(<Harness initial={[saved('aaaa1111', 'A', 'x')]} savedFields={savedFields([])} />);
+      const box = screen.getByLabelText('Lưu dùng lại trường 1') as HTMLInputElement;
+      expect(box.disabled).toBe(false);
+      expect(screen.getAllByText('Lưu dùng lại').length).toBeGreaterThan(0);
+      expect(box.closest('label')?.getAttribute('title')).toContain('tài khoản của bạn');
+      fireEvent.click(box);
+      expect(toggle).toHaveBeenCalledWith(expect.objectContaining({ label: 'A' }), true);
+    });
+
+    it('chỉ khoá khi chưa nhập tên (kèm lý do) hoặc đang tải danh sách; tick theo tên đã lưu của chính người dùng', () => {
+      const { rerender } = render(<Harness initial={[saved('aaaa1111', '', 'x')]} savedFields={savedFields([])} />);
+      const box = screen.getByLabelText('Lưu dùng lại trường 1') as HTMLInputElement;
+      expect(box.disabled).toBe(true);
+      expect(box.closest('label')?.getAttribute('title')).toBe('Nhập tên trường trước khi lưu dùng lại');
+      rerender(<Harness initial={[saved('aaaa1111', '', 'x')]} savedFields={savedFields(undefined)} />);
+      cleanup();
+      render(<Harness initial={[saved('aaaa1111', 'Bảo hành', 'x')]} savedFields={savedFields(undefined)} />);
+      const loading = screen.getByLabelText('Lưu dùng lại trường 1') as HTMLInputElement;
+      expect(loading.disabled).toBe(true);
+      expect(loading.closest('label')?.getAttribute('title')).toContain('Đang tải');
+      cleanup();
+      render(<Harness initial={[saved('aaaa1111', ' bảo  HÀNH ', 'x')]} savedFields={savedFields([{ label: 'Bảo hành', type: 'TEXT', value: '12' }])} />);
+      expect((screen.getByLabelText('Lưu dùng lại trường 1') as HTMLInputElement).checked).toBe(true);
+    });
   });
 });

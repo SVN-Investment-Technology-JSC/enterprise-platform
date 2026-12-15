@@ -136,8 +136,16 @@ function ImageThumb({ attachment, onOpen, single }: { attachment: ChatAttachment
   const url = useAttachmentUrl(attachment.id, inView);
   const fit = useFittedImage(attachment.id, single);
   return (
-    <button ref={ref} type="button" className={fit.className} style={fit.style} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${attachment.fileName}`}>
-      {url ? <img src={url} alt={attachment.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
+    <button
+      ref={ref}
+      type="button"
+      className={fit.className}
+      style={fit.style}
+      data-attachment-id={attachment.id}
+      onClick={() => url && onOpen(url)}
+      aria-label={`Xem ảnh ${attachment.fileName}`}
+    >
+      {url ? <img src={url} alt={attachment.fileName} data-file-name={attachment.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
     </button>
   );
 }
@@ -172,6 +180,9 @@ const resolveChatPreview = async (file: PreviewFile) => {
 const downloadChatFile = async (file: PreviewFile) => {
   downloadFromUrl(await attachmentUrl(file.id, true), file.fileName);
 };
+
+/** "Tải xuống" ở menu chuột phải của tin: cùng đường với nút "Tải về" trong khung xem (URL ký buộc tải, tên gốc; ở trợ lý là hộp Lưu của Windows). */
+export const downloadChatAttachment = (attachment: ChatAttachmentView): Promise<void> => downloadChatFile(toPreviewFile(attachment));
 
 /** Tệp nén: không có gì để xem, bấm là tải thẳng về máy. */
 const ARCHIVE_EXTENSIONS = new Set(['zip', 'rar', '7z']);
@@ -434,6 +445,7 @@ export function ImageLightbox({
       <img
         src={url}
         alt={attachment.fileName}
+        data-file-name={attachment.fileName}
         draggable={false}
         className={zoom.view.scale > MIN_ZOOM ? styles.lightboxImageZoomed : undefined}
         style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.scale})` }}
@@ -489,6 +501,7 @@ export function MessageAttachments({
                 key={attachment.id}
                 type="button"
                 className={styles.fileChip}
+                data-attachment-id={attachment.id}
                 onClick={() => openFilePreview(attachment, files)}
                 title={attachment.fileName}
                 aria-label={`Mở ${attachment.fileName}`}

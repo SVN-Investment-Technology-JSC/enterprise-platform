@@ -222,6 +222,7 @@ function version(
       customFields: {},
       extraFields: [],
       lineColumns: [],
+      hiddenLineColumns: [],
       feesAmount: 0,
       organizationId: null,
       organizationName: null,

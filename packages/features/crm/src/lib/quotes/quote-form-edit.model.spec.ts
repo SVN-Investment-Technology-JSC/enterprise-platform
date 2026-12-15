@@ -2,7 +2,7 @@ import type { CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
 import {
   buildCustomFields,
   buildExtraFields,
-  definitionNamed,
+  legacyCustomFields,
   extraRowsOf,
   newExtraRow,
   sameQuoteDetails,
@@ -111,32 +111,29 @@ describe('khác', () => {
 });
 
 describe('trường thêm nhanh (model)', () => {
-  const row = (
-    label: string,
-    value = '',
-    type: 'TEXT' | 'NUMBER' | 'DATE' = 'TEXT',
-    id = '',
-  ) => ({ ...newExtraRow(label, type), value, id });
+  const row = (label: string, value = '', id = '') => ({ ...newExtraRow(label), value, id });
 
-  it('bỏ dòng trống hẳn, giữ thứ tự, cắt khoảng trắng, đổi số', () => {
+  it('bỏ dòng trống hẳn, giữ thứ tự, cắt khoảng trắng; mọi trường là văn bản (số, ngày giữ nguyên chữ, nhiều dòng giữ xuống dòng)', () => {
     const built = buildExtraFields([
       row(' Bảo   hành ', ' 12 tháng '),
       row(''),
-      row('Số lượng', '1.234,5', 'NUMBER'),
-      row('Ngày', '2026-12-24', 'DATE'),
+      row('Số lượng', '1.234,5'),
+      row('Ngày', '2026-12-24'),
+      row('Liên hệ', 'HỒ THỌ\nĐT: 0912'),
     ]);
     expect(built).toEqual({
       ok: true,
       fields: [
         { label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
-        { label: 'Số lượng', type: 'NUMBER', value: 1234.5 },
-        { label: 'Ngày', type: 'DATE', value: '2026-12-24' },
+        { label: 'Số lượng', type: 'TEXT', value: '1.234,5' },
+        { label: 'Ngày', type: 'TEXT', value: '2026-12-24' },
+        { label: 'Liên hệ', type: 'TEXT', value: 'HỒ THỌ\nĐT: 0912' },
       ],
     });
   });
 
   it('giữ mã của dòng đã lưu', () => {
-    expect(buildExtraFields([row('A', 'x', 'TEXT', 'aaaa1111')])).toEqual({
+    expect(buildExtraFields([row('A', 'x', 'aaaa1111')])).toEqual({
       ok: true,
       fields: [{ id: 'aaaa1111', label: 'A', type: 'TEXT', value: 'x' }],
     });
@@ -153,10 +150,7 @@ describe('trường thêm nhanh (model)', () => {
     expect(buildExtraFields([row('a'.repeat(101), '1')])).toMatchObject({
       ok: false,
     });
-    expect(buildExtraFields([row('n', 'abc', 'NUMBER')])).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('số'),
-    });
+    expect(buildExtraFields([row('n', 'x'.repeat(1001))])).toMatchObject({ ok: false, error: expect.stringContaining('tối đa') });
     expect(
       buildExtraFields(
         Array.from({ length: 31 }, (_, index) => row(`T${index}`, 'x')),
@@ -164,21 +158,16 @@ describe('trường thêm nhanh (model)', () => {
     ).toMatchObject({ ok: false });
   });
 
-  it('tên trùng trường cấu hình sẵn: dòng mới bị chặn, dòng đã lưu thì không', () => {
+  it('tên trùng trường cấu hình sẵn vẫn được (không còn hiện trường cấu hình sẵn)', () => {
     const defs = [field({ name: 'Điều khoản' })];
-    expect(definitionNamed(defs, ' điều  khoản ')?.name).toBe('Điều khoản');
-    expect(
-      definitionNamed(
-        [field({ name: 'Điều khoản', active: false })],
-        'điều khoản',
-      ),
-    ).toBeUndefined();
-    expect(buildExtraFields([row('điều khoản', 'x')], defs)).toMatchObject({
-      ok: false,
-    });
-    expect(
-      buildExtraFields([row('điều khoản', 'x', 'TEXT', 'aaaa1111')], defs),
-    ).toMatchObject({ ok: true });
+    expect(buildExtraFields([row('điều khoản', 'x')], defs)).toMatchObject({ ok: true });
+  });
+
+  it('trường cấu hình sẵn (cũ) chỉ hiện khi báo giá đã có giá trị', () => {
+    const defs = [field({ id: 'd1', name: 'Điều khoản' }), field({ id: 'd2', name: 'Liên hệ' }), field({ id: 'd3', name: 'Tắt', active: false })];
+    expect(legacyCustomFields(defs, {}).map((item) => item.id)).toEqual([]);
+    expect(legacyCustomFields(defs, { d1: '  ', d2: 'HỒ THỌ', d3: 'x' }).map((item) => item.id)).toEqual(['d2']);
+    expect(legacyCustomFields(defs, { d1: 5 }).map((item) => item.id)).toEqual(['d1']);
   });
 
   it('đọc từ báo giá: giá trị số thành chữ; so sánh bỏ qua dòng trống và thấy đổi thứ tự', () => {

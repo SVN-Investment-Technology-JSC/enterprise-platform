@@ -141,6 +141,8 @@ export interface QuoteFormInput {
   /** Cột thêm nhanh của bảng dòng hàng (đã kiểm, đúng thứ tự) và giá trị ô theo id dòng rồi id cột (đã gỡ ô của dòng, cột không còn). */
   readonly lineColumns: readonly QuoteLineColumn[];
   readonly lineValues: LineCellValues;
+  /** Khoá cột chuẩn của bảng dòng hàng bị tắt ở báo giá này. */
+  readonly lineHidden: readonly string[];
   /** Tổ chức báo giá và thông tin chữ của nó (plan mục 16); phiên bản mới chép từ phiên bản trước. */
   readonly organizationId: string | null;
   readonly seller: QuoteSeller | null;

@@ -264,3 +264,37 @@ describe('createQuoteDocument: cột thêm nhanh của bảng dòng hàng', () =
     expect(xml).toContain('1.500.000');
   });
 });
+
+describe('createQuoteDocument: điều khoản rỗng và cột chuẩn tắt', () => {
+  it('mục điều khoản có giá trị rỗng không in nhãn trống, đánh số nối liền; cột chuẩn tắt không có trong bảng', async () => {
+    const layout = {
+      ...defaultQuoteLayout(),
+      blocks: [
+        {
+          id: 'terms',
+          type: 'terms' as const,
+          numbered: true,
+          marginTopMm: 0,
+          items: [
+            { label: 'Ghi chú', value: '{{quote.note}}' },
+            { label: 'Thanh toán', value: 'Chuyển khoản' },
+          ],
+        },
+      ],
+    };
+    const empty = await documentXml(layout, buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: null })), now }));
+    expect(empty.xml).not.toContain('Ghi chú');
+    expect(empty.xml).toContain('1. ');
+    expect(empty.xml).not.toContain('2. ');
+    const filled = await documentXml(layout, buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: 'Giao nhanh' })), now }));
+    expect(filled.xml).toContain('Ghi chú');
+    expect(filled.xml).toContain('2. ');
+
+    const base = fixtureVersion();
+    const hidden = await documentXml(
+      fixtureFullLayout(),
+      buildQuoteLayoutData({ detail: fixtureDetail({ ...base, form: { ...base.form, hiddenLineColumns: ['vat'] } }), now }),
+    );
+    expect(hidden.xml).not.toContain('VAT (%)');
+  });
+});

@@ -123,6 +123,8 @@ export interface QuoteFormData {
   readonly extraFields: readonly QuoteExtraField[];
   /** Cột thêm nhanh của bảng dòng hàng (xem `quote-line-extras.ts`), theo thứ tự hiển thị; không có thì rỗng `[]`. */
   readonly lineColumns: readonly QuoteLineColumn[];
+  /** Khoá cột chuẩn của bảng dòng hàng bị tắt ở báo giá này (`QUOTE_LINE_STANDARD_COLUMNS`); không có thì rỗng. */
+  readonly hiddenLineColumns: readonly string[];
   /** Tổ chức báo giá đã chọn (plan mục 16); rỗng là không chọn (báo giá cũ hoặc người lập bỏ trống). */
   readonly organizationId: string | null;
   readonly organizationName: string | null;

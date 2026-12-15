@@ -15,7 +15,7 @@ export interface MySavedFields {
 
 /** Hàng trường thêm nhanh dựng sẵn từ danh sách đã lưu (đúng thứ tự), dùng khi lập báo giá mới. */
 export const rowsFromSaved = (fields: readonly QuoteSavedField[]): ExtraRow[] =>
-  fields.map((field) => ({ ...newExtraRow(field.label, field.type), value: String(field.value) }));
+  fields.map((field) => ({ ...newExtraRow(field.label), value: String(field.value) }));
 
 /**
  * Trường đã lưu của chính người dùng (`GET/PUT /v1/quote-saved-fields/me`). Chỉ những hàng người dùng tick mới được lưu;
@@ -55,7 +55,7 @@ export function useMySavedFields(enabled = true): MySavedFields {
         toast.error('Nhập tên trường trước khi lưu dùng lại.');
         return;
       }
-      const entry: QuoteSavedField = { label: field.label, type: field.type ?? 'TEXT', value: field.value ?? '' };
+      const entry: QuoteSavedField = { label: field.label, type: 'TEXT', value: field.value ?? '' };
       next = current.some((item) => foldExtraLabel(item.label) === key)
         ? current.map((item) => (foldExtraLabel(item.label) === key ? entry : item))
         : [...current, entry];

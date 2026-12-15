@@ -4,6 +4,7 @@ import {
   QUOTE_FREE_LINE_ID_PREFIX,
   QUOTE_FREE_LINE_NAME_MAX,
   isQuoteFreeMaterialId,
+  normalizeHiddenLineColumns,
   type QuoteLineColumn,
   QUOTE_LINES_INVALID_CODE,
   QUOTE_FEES_MAX,
@@ -498,7 +499,8 @@ export class QuoteService {
         orderTax,
         fees: request.fees === undefined ? current.fees : feesOf(request.fees),
         // Lưu báo giá thì trường tuỳ biến bắt buộc phải có giá trị (TC-QF-11); xem thì không bị chặn.
-        customFields: await this.customFields(current.customFields, request.customFields, true, actor.tenantId),
+        // Trường tuỳ biến cấu hình sẵn không còn hiện trên màn báo giá nên không ép bắt buộc khi lưu.
+        customFields: await this.customFields(current.customFields, request.customFields, false, actor.tenantId),
         extraFields: await this.extraFields(current.extraFields, request.extraFields, actor.tenantId),
         ...this.lineExtras(quote, request),
         ...(await this.organizationChange(actor.tenantId, current, request)),
@@ -560,13 +562,14 @@ export class QuoteService {
   private lineExtras(
     quote: EditableQuote,
     request: UpdateQuoteVersionRequest,
-  ): { lineColumns: readonly QuoteLineColumn[]; lineValues: LineCellValues } {
+  ): { lineColumns: readonly QuoteLineColumn[]; lineValues: LineCellValues; lineHidden: readonly string[] } {
     const version = quote.version;
     const lineIds = new Set(version.lines.map((line) => line.id));
     const columns = applyLineColumns(version.form.lineColumns, request.lineColumns);
     const current = cellsOf(version.lines);
     const values = applyLineCells(columns, lineIds, pruneLineCells(columns, lineIds, current), request.lineCells);
-    return { lineColumns: columns, lineValues: values };
+    const lineHidden = request.hiddenLineColumns === undefined ? version.form.hiddenLineColumns : normalizeHiddenLineColumns(request.hiddenLineColumns);
+    return { lineColumns: columns, lineValues: values, lineHidden };
   }
 
   /** Mẫu chọn lúc lập hoặc đổi: có id thì phải tồn tại và đang bật; không có id thì mẫu mặc định (không có form store: rỗng). */
@@ -1477,6 +1480,7 @@ function unchanged(quote: EditableQuote): Omit<QuoteChange, 'lines'> {
       extraFields: form.extraFields,
       lineColumns: form.lineColumns,
       lineValues: cellsOf(version.lines),
+      lineHidden: form.hiddenLineColumns,
       organizationId: form.organizationId,
       seller: form.seller,
     },

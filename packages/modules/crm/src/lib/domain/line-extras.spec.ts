@@ -19,13 +19,13 @@ describe('cột thêm nhanh của bảng dòng hàng', () => {
     const columns = [COL, { id: 'zzzz0001', label: 'Tiền phụ', type: 'MONEY' as const, visible: false }];
     const stored = encodeStoredCustomFields({ f1: 'x' }, [], encodeStoredLineExtras(columns, { l1: { abcd1234: 'A', zzzz0001: 5 }, l2: {} }));
     expect(Object.keys(stored).sort()).toEqual(['c:abcd1234', 'c:zzzz0001', 'f1', 'v:l1']);
-    expect(decodeStoredLineExtras(JSON.parse(JSON.stringify(stored)))).toEqual({ columns, values: { l1: { abcd1234: 'A', zzzz0001: 5 } } });
+    expect(decodeStoredLineExtras(JSON.parse(JSON.stringify(stored)))).toEqual({ columns, values: { l1: { abcd1234: 'A', zzzz0001: 5 } }, hidden: [] });
     expect(decodeStoredCustomFields(stored)).toEqual({ customFields: { f1: 'x' }, extraFields: [] });
   });
 
   it('dữ liệu hỏng hoặc cũ không làm vỡ: bỏ qua mục sai, báo giá cũ không có cột', () => {
-    expect(decodeStoredLineExtras(null)).toEqual({ columns: [], values: {} });
-    expect(decodeStoredLineExtras({ f1: 'x' })).toEqual({ columns: [], values: {} });
+    expect(decodeStoredLineExtras(null)).toEqual({ columns: [], values: {}, hidden: [] });
+    expect(decodeStoredLineExtras({ f1: 'x' })).toEqual({ columns: [], values: {}, hidden: [] });
     const raw = {
       'c:abcd1234': { label: 'Ghi chú', type: 'TEXT', order: 0 },
       'c:bad': { label: 'Sai mã', type: 'TEXT' },
@@ -34,7 +34,16 @@ describe('cột thêm nhanh của bảng dòng hàng', () => {
       'v:l2': 'hỏng',
       'v:__proto__': { abcd1234: 'x' },
     };
-    expect(decodeStoredLineExtras(raw)).toEqual({ columns: [{ id: 'abcd1234', label: 'Ghi chú', type: 'TEXT', visible: true }], values: {} });
+    expect(decodeStoredLineExtras(raw)).toEqual({ columns: [{ id: 'abcd1234', label: 'Ghi chú', type: 'TEXT', visible: true }], values: {}, hidden: [] });
+  });
+
+  it('cột chuẩn bị tắt: lưu ở h:cols, đọc lại đúng thứ tự khai báo, bỏ khoá lạ và trùng; không lẫn vào trường tuỳ biến', () => {
+    const stored = encodeStoredCustomFields({}, [], encodeStoredLineExtras([], {}, ['vat', 'listPrice', 'vat', 'khong-co']));
+    expect(stored).toEqual({ 'h:cols': ['listPrice', 'vat'] });
+    expect(decodeStoredLineExtras(stored).hidden).toEqual(['listPrice', 'vat']);
+    expect(decodeStoredCustomFields(stored)).toEqual({ customFields: {}, extraFields: [] });
+    expect(decodeStoredLineExtras({ 'h:cols': 'hỏng' }).hidden).toEqual([]);
+    expect(encodeStoredLineExtras([], {}, [])).toEqual({});
   });
 
   it('applyLineColumns: giữ khi không gửi, xoá khi null, sinh mã, kiểm tên và giới hạn', () => {

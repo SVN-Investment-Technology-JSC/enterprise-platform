@@ -96,6 +96,22 @@
   pointer-events: none;
 }
 
+/* Ô có đơn chờ duyệt: bỏ ngày âm để dấu chờ duyệt không đè lên số ngày ở ô hẹp. */
+.dayNumberCell[data-pending='true'] .lunar {
+  display: none;
+}
+
+.dayNumberCell[data-pending='true'] {
+  gap: 2px;
+  padding-right: 3px;
+  padding-left: 3px;
+}
+
+.dayNumberCell[data-pending='true'] .dayNumber {
+  min-width: 22px;
+  padding: 0 2px;
+}
+
 /* Ngày âm lịch, nhỏ và nhạt, ngay sau số ngày dương. */
 .lunar {
   color: var(--ept-neutral-500, #64748b);
@@ -455,6 +471,10 @@
 
 .agendaRow:hover {
   background: var(--ept-neutral-100, #f4f6f9);
+}
+
+.agendaListCompact .agendaTime {
+  width: 104px;
 }
 
 .agendaBar {

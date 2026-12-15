@@ -55,22 +55,22 @@ export function parseStoredSavedFields(raw: unknown): QuoteSavedField[] {
 }
 
 /**
- * Trường thêm nhanh cho báo giá mới từ danh sách đã lưu. Trường mà tên nay trùng trường cấu hình sẵn đang bật thì bỏ qua
- * (nhập ở trường đó); mục nào không hợp lệ cũng bỏ qua, không bao giờ chặn việc lập báo giá.
+ * Trường thêm nhanh cho báo giá mới từ danh sách đã lưu. Mọi trường là văn bản tự do (mục đã lưu kiểu số, ngày từ trước thì
+ * giá trị đổi thành chữ); mục nào không hợp lệ thì bỏ qua, không bao giờ chặn việc lập báo giá.
  */
-export function savedFieldsToExtras(definitions: readonly CustomFieldDefinition[], saved: readonly QuoteSavedField[]): QuoteExtraField[] {
-  const defined = new Set(definitions.filter((definition) => definition.active).map((definition) => definition.name.trim().toLocaleLowerCase('vi')));
-  const usable: QuoteExtraField[] = [];
+export function savedFieldsToExtras(_definitions: readonly CustomFieldDefinition[], saved: readonly QuoteSavedField[]): QuoteExtraField[] {
+  const usable: { label: string; type: 'TEXT'; value: string }[] = [];
   for (const field of saved) {
-    if (defined.has(field.label.trim().toLocaleLowerCase('vi'))) continue;
+    const item = { label: field.label, type: 'TEXT' as const, value: String(field.value) };
     try {
-      usable.push(...applyExtraFields([], [], [{ label: field.label, type: field.type, value: field.value }]));
+      applyExtraFields([], [], [item]);
+      usable.push(item);
     } catch {
       // bỏ qua mục không hợp lệ
     }
   }
   try {
-    return applyExtraFields([], [], usable.map((field) => ({ label: field.label, type: field.type, value: field.value })));
+    return applyExtraFields([], [], usable);
   } catch {
     return [];
   }

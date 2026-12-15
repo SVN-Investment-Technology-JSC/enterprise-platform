@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { chunkWeeks, isBarItem, layoutWeek, monthGrid, type DisplayItem } from './calendar-layout';
 import { sameDay, toYmd, WEEKDAY_SHORT, WEEKDAY_TINY } from './date-utils';
 import { ItemChip } from './item-chip';
+import pendingStyles from './pending-panel.module.css';
 import styles from './calendar-views.module.css';
 
 const MAX_LANES = 3;
@@ -24,6 +25,7 @@ export function MonthView({
   clickOpensDay = false,
   moreLabel = 'lịch',
   createLabel = 'Tạo sự kiện',
+  pendingCounts,
   onOpenItem,
   onCreateOnDay,
   onOpenDay,
@@ -40,6 +42,8 @@ export function MonthView({
   readonly moreLabel?: string;
   /** Chữ của mục tạo mới trong menu chuột phải (Tạo sự kiện, Điều xe). */
   readonly createLabel?: string;
+  /** Số đơn chờ duyệt theo ngày (yyyy-mm-dd) để đánh dấu ô; bấm dấu mở hộp danh sách của ngày. */
+  readonly pendingCounts?: ReadonlyMap<string, number>;
   readonly onOpenItem: (item: DisplayItem) => void;
   readonly onCreateOnDay: (day: Date) => void;
   readonly onOpenDay: (day: Date) => void;
@@ -88,7 +92,7 @@ export function MonthView({
               </div>
               <div className={styles.weekFg} style={{ gridTemplateRows: `auto repeat(${layout.laneCount}, var(--lane-h)) auto` }}>
                 {week.map((day, col) => (
-                  <div key={toYmd(day)} className={styles.dayNumberCell} style={{ gridColumn: col + 1, gridRow: 1 }} role="gridcell" onContextMenu={dayMenu(day)}>
+                  <div key={toYmd(day)} className={styles.dayNumberCell} style={{ gridColumn: col + 1, gridRow: 1 }} role="gridcell" data-pending={pendingCounts?.get(toYmd(day)) ? 'true' : undefined} onContextMenu={dayMenu(day)}>
                     <button
                       type="button"
                       className={`${styles.dayNumber} ${sameDay(day, today) ? styles.today : ''} ${day.getMonth() !== anchor.getMonth() ? styles.dimNumber : ''}`}
@@ -100,6 +104,17 @@ export function MonthView({
                     <span className={`${styles.lunar} ${day.getMonth() !== anchor.getMonth() ? styles.dimNumber : ''}`} title={lunarTitle(day)}>
                       {lunarLabel(day)}
                     </span>
+                    {pendingCounts?.get(toYmd(day)) ? (
+                      <button
+                        type="button"
+                        className={pendingStyles.dayMark}
+                        title={`${pendingCounts.get(toYmd(day))} đơn chờ duyệt`}
+                        aria-label={`${pendingCounts.get(toYmd(day))} đơn chờ duyệt ngày ${day.getDate()}/${day.getMonth() + 1}`}
+                        onClick={() => onOpenDay(day)}
+                      >
+                        {pendingCounts.get(toYmd(day))}
+                      </button>
+                    ) : null}
                   </div>
                 ))}
                 {layout.segments.map((segment) => (

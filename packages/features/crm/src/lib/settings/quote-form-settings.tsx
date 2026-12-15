@@ -3,16 +3,13 @@
 import {
   QUOTE_ADJUSTMENT_MODE_LABELS,
   QUOTE_CODE_PATTERN_HELP,
-  QUOTE_LINE_PICKER_COLUMN_LABELS,
-  QUOTE_LINE_PICKER_COLUMNS,
   type QuoteAdjustmentMode,
   type QuoteCodeSettings,
-  type QuoteLinePickerColumn,
   type QuoteTemplate,
   type QuoteType,
 } from '@enterprise-platform/contracts-crm';
 import { toast, VnNumberInput } from '@enterprise-platform/shared-ui';
-import { Columns3, FileStack, Hash, LayoutTemplate, ListPlus, Pencil, Plus, Star } from 'lucide-react';
+import { FileStack, Hash, LayoutTemplate, ListPlus, Pencil, Plus, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import {
@@ -22,9 +19,7 @@ import {
   listQuoteTemplates,
   listQuoteTypes,
   loadQuoteCodeSettings,
-  loadQuoteLinePickerSettings,
   saveQuoteCodeSettings,
-  saveQuoteLinePickerSettings,
   updateQuoteTemplate,
   updateQuoteType,
 } from '../crm-api';
@@ -60,16 +55,15 @@ import {
 import { ActiveSwitch, SettingsFormCard, SettingsHeader, SwitchField, useSettingsGuard } from './settings-kit';
 import local from './settings.module.scss';
 
-type Section = 'templates' | 'types' | 'code' | 'columns';
+type Section = 'templates' | 'types' | 'code';
 
 const SECTIONS: readonly { id: Section; label: string }[] = [
   { id: 'templates', label: 'Mẫu báo giá' },
   { id: 'types', label: 'Loại báo giá' },
   { id: 'code', label: 'Mã báo giá' },
-  { id: 'columns', label: 'Cột khi thêm dòng' },
 ];
 
-/** Mẫu báo giá, loại báo giá, mã báo giá, cột chọn hàng. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
+/** Mẫu báo giá, loại báo giá, mã báo giá. Cột của bảng dòng hàng và trường in kèm làm thẳng trong từng báo giá, không cấu hình ở đây. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
 export function QuoteFormSettings() {
   const [section, setSection] = useState<Section>('templates');
   const guard = useSettingsGuard();
@@ -82,10 +76,8 @@ export function QuoteFormSettings() {
           <QuoteTemplates />
         ) : section === 'types' ? (
           <QuoteTypes />
-        ) : section === 'code' ? (
-          <QuoteCodePanel />
         ) : (
-          <QuoteLinePickerPanel />
+          <QuoteCodePanel />
         )}
       </div>
     </>
@@ -596,90 +588,6 @@ function QuoteCodePanel() {
         </div>
         <div className={local.previewRow}>
           Mã sinh ra nếu tạo ngay (chỉ xem, chưa chiếm số): <span className={local.codePreview}>{settings.next}</span>
-        </div>
-      </FormSection>
-    </SettingsFormCard>
-  );
-}
-
-// --- Cột khi thêm dòng báo giá ------------------------------------------------------------
-
-/** Cột của hộp thoại "Thêm dòng báo giá": quản trị chọn cột thông tin hiện; cột Mã và Số lượng luôn hiện. */
-function QuoteLinePickerPanel() {
-  const [saved, setSaved] = useState<readonly QuoteLinePickerColumn[]>();
-  const [columns, setColumns] = useState<readonly QuoteLinePickerColumn[]>();
-  const [loadError, setLoadError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    setLoadError(undefined);
-    loadQuoteLinePickerSettings()
-      .then((value) => {
-        setSaved(value.columns);
-        setColumns(value.columns);
-      })
-      .catch((cause) => setLoadError(errorMessage(cause, 'Không tải được cấu hình cột.')));
-  }, [attempt]);
-
-  const toggle = (column: QuoteLinePickerColumn, on: boolean) =>
-    setColumns((current) => QUOTE_LINE_PICKER_COLUMNS.filter((key) => (key === column ? on : (current ?? []).includes(key))));
-  const dirty = Boolean(columns && saved) && JSON.stringify(columns) !== JSON.stringify(saved);
-
-  async function save() {
-    if (!columns) return;
-    setSaving(true);
-    setError(undefined);
-    try {
-      const next = (await saveQuoteLinePickerSettings({ columns })).columns;
-      setSaved(next);
-      setColumns(next);
-      toast.success('Đã lưu cột hộp thoại thêm dòng báo giá.');
-    } catch (cause) {
-      setError(errorMessage(cause, 'Không lưu được cấu hình cột.'));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const title = 'Cột khi thêm dòng báo giá';
-  if (!columns) {
-    return (
-      <Card title={title} icon={<Columns3 size={16} aria-hidden />}>
-        {loadError ? <ErrorState compact message={loadError} onRetry={() => setAttempt((value) => value + 1)} /> : <LoadingState lines={3} />}
-      </Card>
-    );
-  }
-  return (
-    <SettingsFormCard
-      title={title}
-      subtitle="Chọn cột thông tin hiện trong hộp thoại chọn hàng của báo giá."
-      icon={<Columns3 size={16} aria-hidden />}
-      dirty={dirty}
-      saving={saving}
-      error={error}
-      submitLabel="Lưu cột"
-      onSubmit={() => void save()}
-      onReset={() => setColumns(saved)}
-    >
-      <FormSection hint={`Đang hiện ${columns.length + 2} cột. Cột Mã và Số lượng luôn hiện. Muốn thêm cột riêng cho bảng dòng hàng của một báo giá, bấm "Cột" ngay trong báo giá đó, không cần cấu hình ở đây.`}>
-        <div className={local.optionGrid}>
-          <span className={`${local.optionTileOn} ${local.optionTileLocked}`}>
-            <input type="checkbox" checked disabled aria-label="Mã (luôn hiện)" /> Mã (luôn hiện)
-          </span>
-          <span className={`${local.optionTileOn} ${local.optionTileLocked}`}>
-            <input type="checkbox" checked disabled aria-label="Số lượng (luôn hiện)" /> Số lượng (luôn hiện)
-          </span>
-          {QUOTE_LINE_PICKER_COLUMNS.map((column) => {
-            const on = columns.includes(column);
-            return (
-              <label key={column} className={on ? local.optionTileOn : local.optionTile}>
-                <input type="checkbox" checked={on} onChange={(event) => toggle(column, event.target.checked)} />
-                {QUOTE_LINE_PICKER_COLUMN_LABELS[column]}
-              </label>
-            );
-          })}
         </div>
       </FormSection>
     </SettingsFormCard>

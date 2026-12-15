@@ -191,8 +191,14 @@ const EXTRA_COLUMN_PCT = 10;
  * nối vào cuối: mỗi cột 10%, tổng không quá 45%, các cột của mẫu co lại theo tỉ lệ. Không có cột thêm nhanh thì kết quả
  * y như trước (mẫu cũ không đổi).
  */
-export function visibleLineColumns(block: QuoteLayoutLineTableBlock, extraColumns: readonly QuoteLayoutExtraColumn[] = []): PrintLineColumn[] {
-  const visible = block.columns.filter((column) => column.visible);
+export function visibleLineColumns(
+  block: QuoteLayoutLineTableBlock,
+  extraColumns: readonly QuoteLayoutExtraColumn[] = [],
+  hiddenKeys: readonly string[] = [],
+): PrintLineColumn[] {
+  // Cột của mẫu bị tắt ở báo giá này (cột chuẩn tắt trong hộp "Cột") không in; luôn còn ít nhất một cột.
+  const shown = block.columns.filter((column) => column.visible && !hiddenKeys.includes(column.key));
+  const visible = shown.length ? shown : block.columns.filter((column) => column.visible);
   const extraShare = Math.min(EXTRA_COLUMNS_MAX_SHARE_PCT, extraColumns.length * EXTRA_COLUMN_PCT);
   const total = visible.reduce((sum, column) => sum + column.widthPct, 0);
   const own = visible.map((column) => ({
@@ -238,7 +244,7 @@ export function lineTableRows(
 }
 
 function LineTableView({ block, ctx }: { block: QuoteLayoutLineTableBlock; ctx: BlockContext }) {
-  const columns = visibleLineColumns(block, ctx.data.lineExtraColumns);
+  const columns = visibleLineColumns(block, ctx.data.lineExtraColumns, ctx.data.lineHiddenColumns);
   const rows = lineTableRows(block, ctx.data.lines);
   return (
     <table className={styles.lineTable}>
@@ -310,8 +316,18 @@ function TotalsView({ block, ctx }: { block: QuoteLayoutTotalsBlock; ctx: BlockC
   );
 }
 
+/**
+ * Mục của khối điều khoản sẽ in. In, xem trước và xuất file bỏ mục có giá trị (sau khi thay biến) rỗng, như "Ghi chú:" mà
+ * báo giá không có ghi chú, nên không còn dòng nhãn trống và số thứ tự nối liền. Mục có chữ cố định của mẫu thì giữ. Chế độ
+ * thiết kế hiện đủ mục. `bind` là hàm thay biến thành chữ.
+ */
+export function printableTermItems<T extends { readonly value: string }>(items: readonly T[], bind: (text: string) => string, design = false): T[] {
+  return design ? [...items] : items.filter((item) => bind(item.value).trim() !== '');
+}
+
 function TermsView({ block, ctx }: { block: QuoteLayoutTermsBlock; ctx: BlockContext }) {
-  const items = block.items.map((item, index) => {
+  const shown = printableTermItems(block.items, (text) => bindQuoteText(text, ctx.data.values, 'view'), ctx.mode === 'design');
+  const items = shown.map((item, index) => {
     // Giá trị nhiều dòng (ghi chú, trường tuỳ biến văn bản) bắt đầu ở dòng dưới nhãn để các dòng thẳng hàng.
     const breakAfterLabel = Boolean(item.label) && ctx.mode !== 'design' && bindQuoteText(item.value, ctx.data.values, 'view').includes('\n');
     return (

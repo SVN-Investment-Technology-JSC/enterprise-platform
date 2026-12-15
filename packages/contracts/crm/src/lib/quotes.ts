@@ -432,6 +432,8 @@ export interface UpdateQuoteVersionRequest {
   readonly lineColumns?: readonly SaveQuoteLineColumn[] | null;
   /** Giá trị ô của cột thêm nhanh: gộp vào hiện có, chỉ gửi ô cần đổi (`null` hoặc rỗng là xoá ô). Id dòng, id cột không có trong phiên bản: 400. */
   readonly lineCells?: SaveQuoteLineCells;
+  /** Khoá cột chuẩn bị tắt ở báo giá này: thay toàn bộ danh sách (`null` hoặc `[]` là bật lại hết); khoá lạ bị bỏ. */
+  readonly hiddenLineColumns?: readonly string[] | null;
   /** Đổi tổ chức (chỉ khi Nháp); `null` là bỏ. Đổi mà không gửi `seller` thì chép thông tin tổ chức mới. */
   readonly organizationId?: string | null;
   /** Sửa thông tin tổ chức riêng cho báo giá; `null` là xoá. */

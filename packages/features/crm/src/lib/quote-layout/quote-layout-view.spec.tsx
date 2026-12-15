@@ -446,3 +446,57 @@ describe('cột thêm nhanh của bảng dòng hàng khi in', () => {
     expect(Array.from(old.container.querySelectorAll('[data-block-type="lineTable"] th')).map((th) => th.textContent)).toHaveLength(8);
   });
 });
+
+describe('in: mục điều khoản rỗng và cột chuẩn tắt theo báo giá', () => {
+  const termsLayout = (): QuoteLayout => ({
+    ...defaultQuoteLayout(),
+    blocks: [
+      {
+        id: 'terms',
+        type: 'terms',
+        numbered: true,
+        marginTopMm: 0,
+        items: [
+          { label: 'Hiệu lực', value: '{{quote.validUntil}}' },
+          { label: 'Ghi chú', value: '{{quote.note}}' },
+          { label: 'Thanh toán', value: 'Chuyển khoản trong 7 ngày' },
+          { label: 'Điều khoản thanh toán', value: '{{custom.9ee8cc54-c100-47cb-89aa-b59f50572ea6}}' },
+          { label: '', value: '{{extra.1.value}}' },
+        ],
+      },
+    ],
+  });
+  const termTexts = (container: HTMLElement) => Array.from(container.querySelectorAll('[data-block-type="terms"] li')).map((item) => item.textContent);
+
+  it('mục có giá trị (sau khi thay biến) rỗng không in dòng nhãn trống, số thứ tự nối liền; mục chữ cố định giữ', () => {
+    const empty = buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: null })), now });
+    const { container, rerender } = render(<QuoteLayoutView layout={termsLayout()} data={empty} mode="print" />);
+    expect(termTexts(container)).toEqual(['Hiệu lực: 01/12/2026', 'Thanh toán: Chuyển khoản trong 7 ngày']);
+    // Báo giá cũ đã có ghi chú: vẫn in như bình thường.
+    const withNote = buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion({ note: 'Giao trong 7 ngày' })), now });
+    rerender(<QuoteLayoutView layout={termsLayout()} data={withNote} mode="print" />);
+    expect(termTexts(container)).toEqual(['Hiệu lực: 01/12/2026', 'Ghi chú: Giao trong 7 ngày', 'Thanh toán: Chuyển khoản trong 7 ngày']);
+    // Chế độ thiết kế hiện đủ mục để chỉnh mẫu.
+    rerender(<QuoteLayoutView layout={termsLayout()} data={empty} mode="design" />);
+    expect(termTexts(container)).toHaveLength(5);
+  });
+
+  it('cột chuẩn tắt ở báo giá thì không in cột đó; độ rộng chuẩn hoá lại; tắt hết cột của mẫu thì vẫn in cột của mẫu', () => {
+    const base = fixtureVersion();
+    const detail = fixtureDetail({ ...base, form: { ...base.form, hiddenLineColumns: ['vat', 'unitPrice'] } });
+    const { container } = render(<QuoteLayoutView layout={fixtureFullLayout()} data={buildQuoteLayoutData({ detail, now })} mode="print" />);
+    const headers = Array.from(container.querySelectorAll('[data-block-type="lineTable"] th')).map((th) => th.textContent);
+    expect(headers).toEqual(['TT', 'Tên hàng hoá, dịch vụ', 'ĐVT', 'Số lượng', 'Thành tiền', 'Tổng cộng']);
+    const widths = Array.from(container.querySelectorAll('col')).map((col) => parseFloat((col as HTMLElement).style.width));
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 5);
+  });
+
+  it('cột thêm nhanh dạng chữ mà mọi ô đều trông như số thì canh phải khi in; có chữ thường thì canh trái', () => {
+    const column = { id: 'aaaa0001', label: 'Số máy', type: 'TEXT' as const, visible: true };
+    const base = fixtureVersion({ lines: [fixtureLine({ id: 'a', extraValues: { aaaa0001: '1.500' } }), fixtureLine({ id: 'b', lineNo: 2, extraValues: { aaaa0001: '12,5' } })] });
+    const align = (lines: typeof base.lines) =>
+      buildQuoteLayoutData({ detail: fixtureDetail({ ...base, lines, form: { ...base.form, lineColumns: [column] } }), now }).lineExtraColumns?.[0].align;
+    expect(align(base.lines)).toBe('right');
+    expect(align([...base.lines, fixtureLine({ id: 'c', lineNo: 3, extraValues: { aaaa0001: 'SN-12' } })])).toBe('left');
+  });
+});

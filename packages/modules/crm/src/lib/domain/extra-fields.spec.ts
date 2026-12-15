@@ -137,32 +137,11 @@ describe('trường thêm nhanh của báo giá', () => {
     ).toMatchObject([{ value: '' }, { value: '' }]);
   });
 
-  it('nhãn trùng (không phân biệt hoa thường) bị chặn; trùng trường cấu hình sẵn bị chặn, dòng cũ thì không', () => {
+  it('nhãn trùng nhau (không phân biệt hoa thường) bị chặn; trùng tên trường cấu hình sẵn thì vẫn được (giao diện không còn hiện trường cấu hình sẵn)', () => {
     expect(() =>
       applyExtraFields([], [], [{ label: 'Bảo hành' }, { label: 'BẢO HÀNH' }]),
     ).toThrow(/bị trùng/);
-    expect(() =>
-      applyExtraFields(
-        [definition('Điều khoản')],
-        [],
-        [{ label: 'điều khoản' }],
-      ),
-    ).toThrow(/cấu hình sẵn/);
-    expect(
-      applyExtraFields(
-        [definition('Điều khoản', false)],
-        [],
-        [{ label: 'điều khoản' }],
-      ),
-    ).toHaveLength(1);
-    const previous: QuoteExtraField[] = [
-      { id: 'aaaa1111', label: 'Điều khoản', type: 'TEXT', value: 'cũ' },
-    ];
-    expect(
-      applyExtraFields([definition('Điều khoản')], previous, [
-        { id: 'aaaa1111', label: 'Điều khoản', value: 'mới' },
-      ]),
-    ).toHaveLength(1);
+    expect(applyExtraFields([definition('Điều khoản')], [], [{ label: 'điều khoản' }])).toHaveLength(1);
   });
 
   it('làm sạch ký tự điều khiển; chữ có thẻ HTML giữ nguyên làm chữ (nơi in tự escape)', () => {

@@ -24,7 +24,7 @@ import {
 } from '@enterprise-platform/contracts-crm';
 import type * as Docx from 'docx';
 import { QuoteExportError } from './export-error';
-import { isEmbeddedImage, lineCellText, lineTableRows, visibleLineColumns } from './quote-layout-blocks';
+import { isEmbeddedImage, lineCellText, lineTableRows, printableTermItems, visibleLineColumns } from './quote-layout-blocks';
 import { companyHeaderLogo, type QuoteLayoutData } from './quote-layout.data';
 import { quoteLayoutPageSize } from './quote-layout-view';
 
@@ -255,7 +255,7 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const lineTable = (block: QuoteLayoutLineTableBlock) => {
-    const columns = visibleLineColumns(block, data.lineExtraColumns);
+    const columns = visibleLineColumns(block, data.lineExtraColumns, data.lineHiddenColumns);
     if (!columns.length) return [];
     const widths = columns.map((column) => Math.round((contentTwips * column.widthPct) / 100));
     const header = new TableRow({
@@ -335,7 +335,7 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const terms = (block: QuoteLayoutTermsBlock) =>
-    block.items.map((item, index) => {
+    printableTermItems(block.items, bind).map((item, index) => {
       const prefix = block.numbered ? `${index + 1}. ` : '';
       const value = bind(item.value);
       // Giá trị nhiều dòng bắt đầu ở dòng dưới nhãn, giống màn xem trước.

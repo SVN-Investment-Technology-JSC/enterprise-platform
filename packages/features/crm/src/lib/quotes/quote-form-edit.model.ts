@@ -1,9 +1,9 @@
 import {
   QUOTE_EXTRA_FIELDS_MAX,
   QUOTE_EXTRA_FIELD_LABEL_MAX,
+  QUOTE_EXTRA_FIELD_VALUE_MAX,
   QUOTE_FEES_MAX,
   type QuoteExtraField,
-  type QuoteExtraFieldType,
   type SaveQuoteExtraField,
   type CustomFieldDefinition,
   type CustomFieldValue,
@@ -147,6 +147,14 @@ export function customFieldTexts(values: Readonly<Record<string, CustomFieldValu
 }
 
 /** Tên các trường bắt buộc còn trống. */
+/**
+ * Trường cấu hình sẵn (cũ) mà báo giá này đã có giá trị: chỉ những trường này còn hiện ở khối "Nội dung in kèm" để xem, sửa
+ * hoặc xoá. Báo giá mới và báo giá chưa có giá trị thì không hiện trường cấu hình sẵn nào.
+ */
+export function legacyCustomFields(definitions: readonly CustomFieldDefinition[], saved: Readonly<Record<string, CustomFieldValue>>): CustomFieldDefinition[] {
+  return activeFields(definitions).filter((field) => String(saved[field.id] ?? '').trim() !== '');
+}
+
 export function missingRequiredFields(definitions: readonly CustomFieldDefinition[], texts: CustomFieldTexts): string[] {
   return activeFields(definitions)
     .filter((field) => field.required && !(texts[field.id] ?? '').trim())
@@ -185,22 +193,20 @@ export interface ExtraRow {
   readonly key: string;
   readonly id: string;
   readonly label: string;
-  readonly type: QuoteExtraFieldType;
-  /** Nhập dạng chữ: số theo kiểu gõ của ô số, ngày `yyyy-mm-dd`. */
+  /** Văn bản tự do, nhiều dòng (không còn kiểu số, ngày; dữ liệu cũ kiểu số, ngày hiện giá trị đã lưu dạng chữ). */
   readonly value: string;
 }
 
 let extraRowSeed = 0;
-export const newExtraRow = (label = '', type: QuoteExtraFieldType = 'TEXT'): ExtraRow => ({
+export const newExtraRow = (label = ''): ExtraRow => ({
   key: `extra-${Date.now().toString(36)}-${++extraRowSeed}`,
   id: '',
   label,
-  type,
   value: '',
 });
 
 export const extraRowsOf = (fields: readonly QuoteExtraField[] | undefined): ExtraRow[] =>
-  (fields ?? []).map((field) => ({ key: `extra-${field.id}`, id: field.id, label: field.label, type: field.type, value: String(field.value) }));
+  (fields ?? []).map((field) => ({ key: `extra-${field.id}`, id: field.id, label: field.label, value: String(field.value) }));
 
 /** Dòng trống hẳn (chưa gõ gì) thì bỏ qua khi lưu, như hàng trống cuối bảng Excel. */
 const isBlankExtra = (row: ExtraRow): boolean => !row.label.trim() && !row.value.trim();
@@ -216,7 +222,7 @@ export function definitionNamed(definitions: readonly CustomFieldDefinition[], l
 /** Dựng `extraFields` gửi server theo thứ tự dòng; lỗi nhập trả câu tiếng Việt. */
 export function buildExtraFields(
   rows: readonly ExtraRow[],
-  definitions: readonly CustomFieldDefinition[] = [],
+  _definitions: readonly CustomFieldDefinition[] = [],
 ): { ok: true; fields: SaveQuoteExtraField[] } | { ok: false; error: string } {
   const filled = rows.filter((row) => !isBlankExtra(row));
   if (filled.length > QUOTE_EXTRA_FIELDS_MAX) return { ok: false, error: `Tối đa ${QUOTE_EXTRA_FIELDS_MAX} trường thêm nhanh.` };
@@ -229,15 +235,9 @@ export function buildExtraFields(
     const folded = foldExtraLabel(label);
     if (seen.has(folded)) return { ok: false, error: `Tên trường "${label}" bị trùng.` };
     seen.add(folded);
-    if (!row.id && definitionNamed(definitions, label)) return { ok: false, error: `"${label}" là trường cấu hình sẵn ở trên, vui lòng nhập vào trường đó.` };
-    const text = row.value.trim();
-    let value: string | number = text;
-    if (row.type === 'NUMBER' && text) {
-      const parsed = parseDecimal(text);
-      if (parsed === undefined) return { ok: false, error: `Giá trị của trường "${label}" phải là số.` };
-      value = parsed;
-    }
-    fields.push({ ...(row.id ? { id: row.id } : {}), label, type: row.type, value });
+    const value = row.value.trim();
+    if (value.length > QUOTE_EXTRA_FIELD_VALUE_MAX) return { ok: false, error: `Giá trị của trường "${label}" tối đa ${QUOTE_EXTRA_FIELD_VALUE_MAX} ký tự.` };
+    fields.push({ ...(row.id ? { id: row.id } : {}), label, type: 'TEXT', value });
   }
   return { ok: true, fields };
 }
@@ -308,7 +308,7 @@ export function sameQuoteDetails(left: QuoteDetailsState, right: QuoteDetailsSta
         .filter(([, value]) => value.trim())
         .map(([id, value]) => [id, value.trim()])
         .sort(([a], [b]) => a.localeCompare(b)),
-      extra: state.extra.filter((row) => !isBlankExtra(row)).map((row) => [row.id, row.label.trim(), row.type, row.value.trim()]),
+      extra: state.extra.filter((row) => !isBlankExtra(row)).map((row) => [row.id, row.label.trim(), row.value.trim()]),
     });
   return normal(left) === normal(right);
 }
