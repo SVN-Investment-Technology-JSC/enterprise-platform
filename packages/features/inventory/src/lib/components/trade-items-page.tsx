@@ -72,6 +72,7 @@ export function TradeItemsPage({
   stock = [],
   catalog,
   units,
+  serviceUnits,
   locationLevels,
   onChanged,
   onCatalogChanged,
@@ -85,6 +86,8 @@ export function TradeItemsPage({
   catalog?: InventoryTradeCatalog;
   /** Danh mục đơn vị tính khai ở Cài đặt, làm lựa chọn cho ô Đơn vị của form. */
   units?: readonly string[];
+  /** Danh mục đơn vị của dịch vụ khai ở Cài đặt; dịch vụ chọn từ đây, không dùng đơn vị của hàng hóa. */
+  serviceUnits?: readonly string[];
   /** Mẫu tên cấp vị trí lưu trữ khai ở Cài đặt, cho nhóm Vị trí lưu trữ của drawer. */
   locationLevels?: readonly string[];
   /** Gọi sau khi tạo, sửa hoặc nhập xong, để tab Nhà kho nạp lại danh mục. */
@@ -392,7 +395,8 @@ export function TradeItemsPage({
   return (
     <section className="flex flex-col gap-3">
       <FillCard>
-        <FilterBar>
+        <FilterBar className="flex-nowrap items-start">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
           <FilterSearch
             value={filter.search}
             placeholder="Tìm mã, tên, barcode hoặc vị trí…"
@@ -426,7 +430,8 @@ export function TradeItemsPage({
             onChange={(value) => change({ status: (value || 'ACTIVE') as TradeStatus })}
           />
           {isFiltered ? <FilterReset onClick={() => change(EMPTY_FILTER)} /> : null}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          </div>
+          <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
             {canManage ? (
               <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'import' })}>
                 <Upload size={14} />
@@ -504,6 +509,7 @@ export function TradeItemsPage({
           onClose={() => setSelectedCode(undefined)}
           catalog={catalog}
           units={units}
+          serviceUnits={serviceUnits}
           locationLevels={locationLevels}
           onSave={(patch: UpdateMaterialRequest) =>
             save(async () => `Đã cập nhật ${(await updateMaterial(selected.code, patch)).code}.`)
@@ -516,6 +522,7 @@ export function TradeItemsPage({
         <TradeItemFormDialog
           catalog={catalog}
           units={units}
+          serviceUnits={serviceUnits}
           busy={saving}
           onCancel={() => setDialog(undefined)}
           onCreate={(input: CreateMaterialRequest) =>

@@ -314,7 +314,8 @@ function buildSettings(now: Date): InventorySettingsSnapshot {
     'dashboard.cards': entry('dashboard.cards', { cardIds: [] as string[] }),
     'catalog.material': entry('catalog.material', catalog(['Trong kho', 'Đang vận hành', 'Mượn thí nghiệm', 'Gửi đi sửa'])),
     'catalog.asset': entry('catalog.asset', catalog(['Đang vận hành', 'Dự phòng', 'Mượn thí nghiệm', 'Gửi đi sửa'])),
-    'catalog.unit': entry('catalog.unit', { units: ['Cái', 'Chiếc', 'Bộ', 'Mét', 'Kg', 'Lít', 'Đôi', 'Hộp', 'Thùng', 'Cuộn', 'Gói'] }),
+    'catalog.unit': entry('catalog.unit', { units: ['Cái', 'Chiếc', 'Bộ', 'Mét', 'Kg', 'Lít', 'Đôi', 'Hộp', 'Thùng', 'Cuộn', 'Gói'], serviceUnits: ['Gói', 'Hệ thống', 'Bộ', 'Máy', 'Tổ máy', 'Nhà máy', 'Mẫu', 'Điểm đo', 'Vị trí'] }),
+    'numbering.material': entry('numbering.material', { goods: { template: 'HH_{SO:4}' }, service: { template: 'DV_{SO:3}' } }),
     'catalog.trade': entry('catalog.trade', {
       goodsCategories: [...new Set(FAMILIES.map((family) => family.group))],
       serviceCategories: ['Dịch vụ kỹ thuật'],
@@ -2648,6 +2649,13 @@ function readRoute(st: DemoStore, route: string, q: URLSearchParams): unknown {
       return st.warehouses.map(copy);
     case '/materials':
       return st.materials.filter((material) => q.get('all') === 'true' || material.isActive).map(copy);
+    case '/materials/next-code': {
+      // Mã dự kiến theo quy tắc mặc định: số lớn nhất đang có cùng tiền tố, cộng một.
+      const service = q.get('group') === 'SERVICE';
+      const prefix = service ? 'DV_' : 'HH_';
+      const used = st.materials.map((material) => /^(?:DV|HH)_(\d+)$/.exec(material.code)).filter((found) => found && found[0].startsWith(prefix)).map((found) => Number(found?.[1]));
+      return { code: `${prefix}${String(Math.max(0, ...used) + 1).padStart(service ? 3 : 4, '0')}` };
+    }
     case '/assets':
       return st.assets.map(copy);
     case '/transactions': {

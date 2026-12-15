@@ -2,7 +2,7 @@
 
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Search } from 'lucide-react';
+import { RotateCcw, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from './cn';
 import { Button } from './button';
@@ -136,8 +136,8 @@ export function FilterDateRange(props: {
 /** Nút "Xoá bộ lọc" cuối thanh lọc. */
 export function FilterReset({ onClick }: { readonly onClick: () => void }) {
   return (
-    <Button type="button" variant="outline" size="lg" className="rounded-md px-3" onClick={onClick}>
-      Xoá bộ lọc
+    <Button type="button" variant="outline" size="lg" className="shrink-0 rounded-md px-2.5" aria-label="Xoá bộ lọc" title="Xoá bộ lọc" onClick={onClick}>
+      <RotateCcw size={14} aria-hidden="true" />
     </Button>
   );
 }

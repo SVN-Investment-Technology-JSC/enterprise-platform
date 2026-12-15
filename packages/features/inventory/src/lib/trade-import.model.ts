@@ -3,7 +3,15 @@ import type {
   InventoryTradeCatalog,
   MaterialTrackingMode,
 } from '@enterprise-platform/contracts-inventory';
-import { VAT_RATE_INVALID_MESSAGE, categoriesOf, fold, isValidVatRate, type TradeGroup } from './trade-items.model';
+import { DEFAULT_SERVICE_UNITS } from '@enterprise-platform/contracts-inventory';
+import {
+  VAT_RATE_INVALID_MESSAGE,
+  canonicalUnit,
+  categoriesOf,
+  fold,
+  isValidVatRate,
+  type TradeGroup,
+} from './trade-items.model';
 
 /**
  * Nhập hàng hóa, dịch vụ từ tệp Excel bất kỳ (kể cả tệp xuất từ hệ cũ): đọc tiêu đề, tự đoán cột nào là trường nào
@@ -39,7 +47,7 @@ export interface ImportFieldSpec {
 
 /** Thứ tự cũng là thứ tự gán cột khi tự đoán: một cột chỉ thuộc một trường. */
 export const IMPORT_FIELDS: readonly ImportFieldSpec[] = [
-  { key: 'code', label: 'Mã', required: true, exact: ['ma', 'ma dich vu', 'ma san pham', 'ma hang hoa', 'ma hang', 'ma vat tu', 'ma sku', 'sku'] },
+  { key: 'code', label: 'Mã', required: false, exact: ['ma', 'ma dich vu', 'ma san pham', 'ma hang hoa', 'ma hang', 'ma vat tu', 'ma sku', 'sku'] },
   { key: 'name', label: 'Tên', required: true, exact: ['ten', 'ten dich vu', 'ten san pham', 'ten hang hoa', 'ten hang', 'ten vat tu'] },
   { key: 'unit', label: 'Đơn vị', required: true, exact: ['don vi', 'don vi tinh', 'dvt'] },
   { key: 'kind', label: 'Loại (Hàng hóa hoặc Dịch vụ)', exact: ['loai', 'loai mat hang', 'loai hang', 'nhom'] },
@@ -79,6 +87,53 @@ export interface ImportSheet {
   readonly headers: readonly string[];
   /** Mỗi dòng là tiêu đề -> giá trị thô; `line` là số dòng trong tệp (dòng 1 là tiêu đề). */
   readonly rows: readonly { readonly line: number; readonly cells: Readonly<Record<string, unknown>> }[];
+}
+
+/** Dung lượng tối đa của một tệp nhập (khớp ô kéo thả ở màn nhập). */
+export const IMPORT_FILE_MAX_BYTES = 8 * 1024 * 1024;
+export const IMPORT_FILE_EXTENSIONS = ['.xlsx', '.xls', '.csv'] as const;
+
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+
+function startsWith(bytes: Uint8Array, magic: readonly number[]): boolean {
+  return magic.every((value, index) => bytes[index] === value);
+}
+
+function readHead(file: Blob, length: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.readAsArrayBuffer(file.slice(0, length));
+  });
+}
+
+/**
+ * Kiểm tra tệp trước khi đọc: đúng đuôi Excel/CSV, không rỗng, không quá dung lượng, và NỘI DUNG khớp đuôi
+ * (chữ ký byte), nên tệp chạy được (.exe) hay tệp khác đổi tên thành .xlsx đều bị chặn. Trả về lý do bị từ chối,
+ * hoặc `undefined` khi hợp lệ. Việc kiểm tra này chạy ở trình duyệt để báo sớm; dữ liệu vẫn được Kho kiểm lại từng dòng.
+ */
+export async function validateImportFile(file: File): Promise<string | undefined> {
+  const name = file.name.toLowerCase();
+  // Tên có nhiều đuôi (bao-cao.exe.xlsx) vẫn là tệp lạ nếu đuôi lót không phải đuôi dữ liệu.
+  const extension = IMPORT_FILE_EXTENSIONS.find((ext) => name.endsWith(ext));
+  if (!extension) return 'Chỉ nhận tệp Excel (.xlsx, .xls) hoặc CSV (.csv).';
+  if (file.size === 0) return 'Tệp rỗng.';
+  if (file.size > IMPORT_FILE_MAX_BYTES) {
+    return `Tệp vượt quá ${IMPORT_FILE_MAX_BYTES / 1024 / 1024} MB.`;
+  }
+  const head = await readHead(file, 8);
+  if (extension === '.xlsx' && !startsWith(head, ZIP_MAGIC)) return 'Nội dung tệp không phải Excel .xlsx hợp lệ.';
+  if (extension === '.xls' && !startsWith(head, OLE_MAGIC)) return 'Nội dung tệp không phải Excel .xls hợp lệ.';
+  if (extension === '.csv') {
+    // CSV là chữ thuần: tệp nhị phân (có byte 0, hoặc mở đầu như tệp chạy được/nén) không phải CSV.
+    const sample = await readHead(file, 4096);
+    if (sample.includes(0) || startsWith(sample, [0x4d, 0x5a]) || startsWith(sample, ZIP_MAGIC) || startsWith(sample, OLE_MAGIC)) {
+      return 'Nội dung tệp không phải CSV hợp lệ.';
+    }
+  }
+  return undefined;
 }
 
 export async function readImportSheet(file: File): Promise<ImportSheet> {
@@ -287,6 +342,8 @@ function resolveValue(
 export function buildImportRows(sheet: ImportSheet, options: ImportOptions): BuiltImportRow[] {
   const { mapping, catalog } = options;
   const seen = new Set<string>();
+  // Đơn vị dịch vụ trong tệp hay lẫn hoa thường ("Gói", "GÓI"): gộp về cách viết thông dụng, hoặc cách viết gặp đầu tiên.
+  const serviceUnits: string[] = [...DEFAULT_SERVICE_UNITS];
   const cell = (row: { cells: Readonly<Record<string, unknown>> }, key: ImportFieldKey) => {
     const header = mapping[key];
     return header ? text(row.cells[header]) : '';
@@ -296,12 +353,12 @@ export function buildImportRows(sheet: ImportSheet, options: ImportOptions): Bui
     const { line } = row;
     const code = cell(row, 'code').toUpperCase();
     const name = cell(row, 'name');
-    const unit = cell(row, 'unit');
-    if (!code) return { line, error: 'Thiếu mã.' };
+    const rawUnit = cell(row, 'unit');
     if (!name) return { line, error: 'Thiếu tên.' };
-    if (!unit) return { line, error: 'Thiếu đơn vị.' };
-    if (seen.has(code)) return { line, error: `Mã ${code} bị lặp trong tệp.`, duplicate: true };
-    seen.add(code);
+    if (!rawUnit) return { line, error: 'Thiếu đơn vị.' };
+    // Dòng không có mã sẽ được Kho cấp mã tự động theo quy tắc ở Cài đặt > Đánh số mã.
+    if (code && seen.has(code)) return { line, error: `Mã ${code} bị lặp trong tệp.`, duplicate: true };
+    if (code) seen.add(code);
     // Cột trong DB có độ dài giới hạn; báo ngay ở bước xem trước thay vì để Kho từ chối lúc ghi.
     const tooLong = TEXT_LIMITS.find(({ key }) => cell(row, key).length > TEXT_LIMIT_MAX[key]);
     if (tooLong) {
@@ -310,6 +367,11 @@ export function buildImportRows(sheet: ImportSheet, options: ImportOptions): Bui
 
     const kind = kindOf(row, options);
     if (!kind) return { line, error: `Loại "${cell(row, 'kind')}" không hợp lệ (Hàng hóa hoặc Dịch vụ).` };
+    let unit = rawUnit.replace(/\s+/g, ' ');
+    if (kind === 'SERVICE') {
+      unit = canonicalUnit(rawUnit, serviceUnits);
+      if (!serviceUnits.includes(unit)) serviceUnits.push(unit);
+    }
 
     const category = resolveValue(cell(row, 'category'), categoriesOf(kind, catalog), options.categoryDecisions);
     const usage = resolveValue(cell(row, 'usage'), catalog?.usageModes ?? [], options.usageDecisions);
@@ -344,7 +406,7 @@ export function buildImportRows(sheet: ImportSheet, options: ImportOptions): Bui
       line,
       input: {
         line,
-        code,
+        code: code || undefined,
         name,
         unit,
         category: 'CONSUMABLE',
