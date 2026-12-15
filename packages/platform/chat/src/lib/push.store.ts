@@ -23,7 +23,8 @@ export async function messageRecalled(db: ChatDb, messageId: string): Promise<bo
 }
 
 /**
- * Trong cuộc đó còn tin (chưa thu hồi) MỚI HƠN tin `messageId` không. Thông báo đẩy dùng thẻ theo cuộc nên chỉ mang tin mới nhất: tin bị thu
+ * Trong cuộc đó còn tin chữ (chưa thu hồi) MỚI HƠN tin `messageId` không. Tin hệ thống (thêm/mời người ra khỏi nhóm...) và thẻ cuộc gọi không đẩy
+ * thông báo nên không đè thông báo của tin gốc: thu hồi vẫn phải thay được thông báo còn trên máy. Thông báo đẩy dùng thẻ theo cuộc nên chỉ mang tin mới nhất: tin bị thu
  * hồi mà đã có tin mới hơn thì không được thay thông báo (sẽ đè lên thông báo của tin mới).
  */
 export async function hasNewerMessage(db: ChatDb, conversationId: string, messageId: string): Promise<boolean> {
@@ -31,6 +32,7 @@ export async function hasNewerMessage(db: ChatDb, conversationId: string, messag
     `SELECT EXISTS (
        SELECT 1 FROM chat_schema.messages m
         WHERE m.conversation_id = $1 AND m.is_deleted = false
+          AND m.kind = 'text'
           AND (m.created_at, m.id) > (SELECT created_at, id FROM chat_schema.messages WHERE id = $2)
      ) AS newer`,
     [conversationId, messageId],

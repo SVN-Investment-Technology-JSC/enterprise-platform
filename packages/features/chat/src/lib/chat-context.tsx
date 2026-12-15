@@ -251,6 +251,7 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
         body,
         icon: senderPerson?.avatarVersion != null ? userAvatarUrl(sender, senderPerson.avatarVersion) : undefined,
         tag: chatConversationNoticeTag(conversation.id),
+        userId: me.userId,
         onClick: openConversation,
         // Báo ngay trong trang, không cần quyền thông báo của trình duyệt; mỗi cuộc giữ một toast (tin sau thay tin trước).
         inApp: () =>

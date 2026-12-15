@@ -1,3 +1,4 @@
+import { CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-workspace';
 import { chatMessageDeletedEvent, chatMessageNoticeEvent, chatSignalEvent, mentionEvent, qualified } from './postgres-workspace-store.js';
 
 describe('chatSignalEvent', () => {
@@ -83,9 +84,24 @@ describe('chatMessageNoticeEvent', () => {
     });
   });
 
-  it('writes nothing when nobody is left to notify', () => {
-    expect(chatMessageNoticeEvent(message, { ...context, memberUserIds: ['user-1', 'user-3'] })).toBeUndefined();
-    expect(chatMessageNoticeEvent(message, { ...context, memberUserIds: [] })).toBeUndefined();
+  it('still writes the event (no member recipients) when nobody is left, so the sender side can add project admins', () => {
+    for (const memberUserIds of [['user-1', 'user-3'], []]) {
+      const event = chatMessageNoticeEvent(message, { ...context, memberUserIds });
+      expect(event?.type).toBe('workspace.chat.message.created');
+      expect((event?.payload as { recipientUserIds: string[] }).recipientUserIds).toEqual([]);
+    }
+  });
+
+  it('@all: members already have the mention notice, so the member list is empty but the event is kept for admins', () => {
+    const event = chatMessageNoticeEvent({ ...message, mentions: [CHAT_MENTION_ALL_ID] }, context);
+    expect((event?.payload as { recipientUserIds: string[] }).recipientUserIds).toEqual([]);
+  });
+
+  it('carries everyone who muted the channel (members or not) so admins who muted it are not notified', () => {
+    const event = chatMessageNoticeEvent(message, { ...context, mutedUserIds: ['user-9', 'user-2', 'user-9'] });
+    expect((event?.payload as { mutedUserIds: string[] }).mutedUserIds).toEqual(['user-9', 'user-2']);
+    expect(event?.payload).not.toHaveProperty('mutedUserIds', undefined);
+    expect(chatMessageNoticeEvent(message, context)?.payload).not.toHaveProperty('mutedUserIds');
   });
 
   it('truncates a long excerpt and describes an attachment-only message', () => {

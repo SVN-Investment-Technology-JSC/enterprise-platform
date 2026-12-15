@@ -9,10 +9,31 @@ use crate::settings::Settings;
 pub const MAX_TOASTS_PER_WINDOW: usize = 3;
 pub const WINDOW_MS: u64 = 10_000;
 
+/// Vì sao một thông báo KHÔNG bắn toast (để ghi nhật ký chẩn đoán, không chứa nội dung); `None` = đủ điều kiện báo.
+/// Thứ tự kiểm cũng là thứ tự ưu tiên của lý do khi có nhiều lý do cùng lúc.
+pub fn alert_block_reason(notice: &Notice, is_new: bool, settings: &Settings, now_secs: u64) -> Option<&'static str> {
+    // Mục server báo đã đọc (đọc trên web) không bao giờ bắn toast.
+    if notice.read {
+        return Some("máy chủ báo đã đọc");
+    }
+    if !is_new {
+        return Some("đã thấy rồi");
+    }
+    if !notice.alert {
+        return Some("máy chủ báo người dùng đang mở web (alert=false)");
+    }
+    if !settings.alert_enabled(notice.category) {
+        return Some("mục này đã tắt trong cài đặt");
+    }
+    if settings.is_paused(now_secs) {
+        return Some("đang tạm dừng báo");
+    }
+    None
+}
+
 /// Có đủ điều kiện để báo không: server cho báo (`alert`), thông báo mới (chưa thấy), mục đang bật, không đang tạm dừng.
 pub fn should_alert(notice: &Notice, is_new: bool, settings: &Settings, now_secs: u64) -> bool {
-    // Mục server báo đã đọc (đọc trên web) không bao giờ bắn toast.
-    notice.alert && !notice.read && is_new && settings.alert_enabled(notice.category) && !settings.is_paused(now_secs)
+    alert_block_reason(notice, is_new, settings, now_secs).is_none()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +108,25 @@ mod tests {
         paused.pause_for(now, 3600);
         assert!(!should_alert(&notice(true, Category::Chat), true, &paused, now), "đang tạm dừng");
         assert!(should_alert(&notice(true, Category::Chat), true, &paused, now + 3600));
+    }
+
+    #[test]
+    fn ly_do_khong_bao_cho_tung_truong_hop_va_khong_lo_noi_dung() {
+        let settings = Settings::default();
+        let now = 1_700_000_000;
+        assert_eq!(alert_block_reason(&notice(true, Category::Chat), true, &settings, now), None);
+        assert!(alert_block_reason(&notice(false, Category::Chat), true, &settings, now).unwrap().contains("alert=false"));
+        assert_eq!(alert_block_reason(&notice(true, Category::WorkChat), false, &settings, now), Some("đã thấy rồi"));
+        let mut read = notice(true, Category::Chat);
+        read.read = true;
+        assert_eq!(alert_block_reason(&read, true, &settings, now), Some("máy chủ báo đã đọc"));
+        let mut off = Settings::default();
+        off.set_alert(Category::WorkChat, false);
+        assert_eq!(alert_block_reason(&notice(true, Category::WorkChat), true, &off, now), Some("mục này đã tắt trong cài đặt"));
+        assert_eq!(alert_block_reason(&notice(true, Category::Chat), true, &off, now), None);
+        let mut paused = Settings::default();
+        paused.pause_for(now, 3600);
+        assert_eq!(alert_block_reason(&notice(true, Category::Chat), true, &paused, now), Some("đang tạm dừng báo"));
     }
 
     #[test]

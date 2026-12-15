@@ -8148,6 +8148,19 @@ async function mutedChatUsers(client: PoolClient, channelId: string, userIds: re
   return new Set(muted.rows.map((row) => str(row.user_id)));
 }
 
+/** Mọi người đang tắt thông báo kênh này (không giới hạn trong danh sách cho trước); tenant chưa có bảng tuỳ chọn thì rỗng. */
+async function allMutedChatUsers(client: PoolClient, channelId: string): Promise<string[]> {
+  const ready = await client.query<Row>(`SELECT to_regclass('${CHAT_PREFS_TABLE}') IS NOT NULL AS ready`);
+  if (!ready.rows[0]?.ready) return [];
+  const muted = await client.query<Row>(
+    `SELECT user_id FROM ${CHAT_PREFS_TABLE}
+      WHERE channel_id = $1 AND muted AND (muted_until IS NULL OR muted_until > now())
+      LIMIT ${MAX_MUTED_IN_EVENT}`,
+    [channelId],
+  );
+  return muted.rows.map((row) => str(row.user_id));
+}
+
 /**
  * Ghi sự kiện nhắc tên cho người được nhắc; không còn ai thì không ghi gì. Người được nhắc VẪN nhận dù đã tắt thông báo kênh (như chat
  * nội bộ): nhắc đích danh là chỉ đến đúng người đó.
@@ -8249,6 +8262,9 @@ export function chatMessageDeletedEvent(
   };
 }
 
+/** Số người tắt kênh tối đa đưa vào sự kiện (chặn kênh có rất nhiều người tắt làm phình gói). */
+const MAX_MUTED_IN_EVENT = 1_000;
+
 /** Nơi chứa luồng chat mà tin vừa gửi thuộc về, đủ để dựng thông báo "có tin mới". */
 export interface ChatMessageNoticeContext {
   readonly entityType: ChatEntityType;
@@ -8258,6 +8274,11 @@ export interface ChatMessageNoticeContext {
   readonly entityLabel: string;
   /** Những người thuộc việc/dự án đó (chưa loại người gửi và người được nhắc tên). */
   readonly memberUserIds: readonly string[];
+  /**
+   * Mọi người đang tắt thông báo kênh này (kể cả người không phải thành viên). Đi kèm sự kiện để bên gửi, khi cộng thêm người quản trị thấy mọi dự án vào
+   * danh sách nhận, không báo người đã tắt kênh.
+   */
+  readonly mutedUserIds?: readonly string[];
 }
 
 /**
@@ -8274,13 +8295,13 @@ export function chatMessageNoticeEvent(
   >,
   context: ChatMessageNoticeContext,
 ): OutboxInput | undefined {
-  // Tin có @all: mọi người liên quan đã có thông báo nhắc tên (trừ người tắt thông báo, cũng không nhận cái này).
-  if (message.mentions.includes(CHAT_MENTION_ALL_ID)) return undefined;
+  // Tin có @all: mọi thành viên đã có thông báo nhắc tên nên danh sách thành viên để trống; vẫn ghi sự kiện (không người nhận) để bên gửi cộng người quản trị
+  // thấy mọi dự án (họ không nằm trong danh sách thành viên và không được nhắc tên).
+  const mentionsAll = message.mentions.includes(CHAT_MENTION_ALL_ID);
   const mentioned = new Set(message.mentions);
-  const recipientUserIds = [...new Set(context.memberUserIds)].filter(
-    (userId) => userId !== message.createdBy && !mentioned.has(userId),
-  );
-  if (recipientUserIds.length === 0) return undefined;
+  const recipientUserIds = mentionsAll
+    ? []
+    : [...new Set(context.memberUserIds)].filter((userId) => userId !== message.createdBy && !mentioned.has(userId));
   const hasAttachment = Boolean(message.attachmentDocumentId) || (message.attachmentDocumentIds?.length ?? 0) > 0;
   return {
     type: 'workspace.chat.message.created',
@@ -8294,6 +8315,7 @@ export function chatMessageNoticeEvent(
       projectId: context.projectId,
       entityLabel: context.entityLabel,
       recipientUserIds,
+      ...((context.mutedUserIds?.length ?? 0) > 0 ? { mutedUserIds: [...new Set(context.mutedUserIds)].slice(0, MAX_MUTED_IN_EVENT) } : {}),
       actorUserId: message.createdBy,
       excerpt: message.body.trim().slice(0, 160) || (hasAttachment ? 'Đã gửi tệp đính kèm.' : ''),
       // Mở thẳng cuộc trò chuyện trong khung chat (tab "Dự án & Công việc"); id là công việc, hoặc dự án với trao đổi chung của dự án.
@@ -8334,12 +8356,14 @@ async function writeChatMessageNotice(
   // cũng không nhận cái này, dù họ tắt hay không).
   const muted = await mutedChatUsers(client, message.channelId, allMemberIds);
   const memberUserIds = allMemberIds.filter((userId) => !muted.has(userId));
+  const mutedUserIds = await allMutedChatUsers(client, message.channelId);
   const event = chatMessageNoticeEvent(message, {
     entityType,
     entityId: str(row.entity_id),
     projectId: str(row.project_id),
     entityLabel: [row.code, row.title].filter(Boolean).map(str).join(' · '),
     memberUserIds,
+    mutedUserIds,
   });
   if (event) await writeOutbox(client, tenantId, event);
 }

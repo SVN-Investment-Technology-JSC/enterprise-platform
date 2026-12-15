@@ -214,6 +214,10 @@ export class BrowserNotificationClient implements NotificationClient {
     }
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake);
 
+    // Báo máy chủ "người dùng đang NHÌN trang này" (tab hiện + cửa sổ được chọn) để trợ lý máy tính biết có nên báo: có tab mở ở nền mà không nhìn
+    // thì trợ lý vẫn báo. Chỉ trang web thường; cửa sổ của trợ lý (`clientKind`) không báo (máy chủ cũng bỏ qua).
+    const stopLooking = this.clientKind ? () => undefined : startLookingReport(socket);
+
     socket.on('connect', () => {
       void handlers.onConnected();
     });
@@ -244,6 +248,7 @@ export class BrowserNotificationClient implements NotificationClient {
     return {
       disconnect: () => {
         closedByUs = true;
+        stopLooking();
         if (typeof window !== 'undefined') {
           window.removeEventListener('online', onWake);
           window.removeEventListener('focus', onWake);
@@ -279,6 +284,60 @@ export class BrowserNotificationClient implements NotificationClient {
     }
     return (await response.json()) as T;
   }
+}
+
+/** Nhịp nhắc lại "đang nhìn" khi còn nhìn: nhỏ hơn hạn phía máy chủ (75 giây) để không bị hết hạn giữa hai lần nhắc. */
+export const LOOKING_HEARTBEAT_MS = 30_000;
+/** Gom các lần đổi liền nhau (chuyển tab, bấm ra ngoài rồi vào lại) thành một lần gửi. */
+const LOOKING_DEBOUNCE_MS = 300;
+
+/** Người dùng đang nhìn trang này: tab đang hiện VÀ cửa sổ trình duyệt đang được chọn. */
+export function isLookingAtThisPage(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.visibilityState === 'visible' && (typeof document.hasFocus !== 'function' || document.hasFocus());
+}
+
+/**
+ * Gửi `presence.looking {looking}` lên socket: khi nối (lại), khi trạng thái đổi (gom 300 ms) và nhắc lại mỗi 30 giây khi còn nhìn. Trả hàm dừng.
+ * Gửi `false` khi không còn nhìn; mất kết nối thì máy chủ tự bỏ (hạn 75 giây hoặc ngắt socket).
+ */
+export function startLookingReport(socket: {
+  readonly connected: boolean;
+  emit: (event: string, payload: unknown) => unknown;
+  on: (event: string, listener: () => void) => unknown;
+}): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => undefined;
+  let last: boolean | undefined;
+  let debounce: ReturnType<typeof setTimeout> | undefined;
+  const send = (force: boolean) => {
+    if (!socket.connected) return;
+    const looking = isLookingAtThisPage();
+    // Nhắc định kỳ (`force`) luôn gửi để gia hạn; còn lại chỉ gửi khi trạng thái vừa đổi.
+    if (!force && looking === last) return;
+    last = looking;
+    socket.emit('presence.looking', { looking });
+  };
+  const onChange = () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => send(false), LOOKING_DEBOUNCE_MS);
+  };
+  const heartbeat = setInterval(() => {
+    if (isLookingAtThisPage()) send(true);
+  }, LOOKING_HEARTBEAT_MS);
+  socket.on('connect', () => {
+    last = undefined;
+    send(true);
+  });
+  window.addEventListener('focus', onChange);
+  window.addEventListener('blur', onChange);
+  document.addEventListener('visibilitychange', onChange);
+  return () => {
+    clearTimeout(debounce);
+    clearInterval(heartbeat);
+    window.removeEventListener('focus', onChange);
+    window.removeEventListener('blur', onChange);
+    document.removeEventListener('visibilitychange', onChange);
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
