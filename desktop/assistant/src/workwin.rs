@@ -55,6 +55,9 @@ pub fn titles(path: &str) -> (&'static str, &'static str) {
     if is_documents_page(path) {
         return ("Tài liệu", "Hồ sơ & Tài liệu");
     }
+    if route::is_nas_link(path) {
+        return ("Tài liệu", "Kho NAS");
+    }
     if let Some(titles) = tool_page_titles(path) {
         return titles;
     }
@@ -492,5 +495,14 @@ mod tests {
         }
         assert_eq!(count, MAX_HISTORY);
         assert_ne!(history.current(), detail, "trang đầu đã bị đẩy ra khỏi ngăn xếp");
+    }
+
+    #[test]
+    fn cua_so_lien_ket_kho_nas_co_tieu_de_tai_lieu() {
+        assert_eq!(titles("/modules/shared/nas?share=SAVINA&path=a&desktop=1"), ("Tài liệu", "Kho NAS"));
+        assert_eq!(titles(DOCUMENTS_PAGE), ("Tài liệu", "Hồ sơ & Tài liệu"));
+        // Là trang web thật (không phải giao diện Explorer của app).
+        assert!(!is_documents_page("/modules/shared/nas?share=SAVINA&desktop=1"));
+        assert_eq!(load_path("/modules/shared/nas?share=SAVINA&desktop=1"), "/modules/shared/nas?share=SAVINA&desktop=1");
     }
 }

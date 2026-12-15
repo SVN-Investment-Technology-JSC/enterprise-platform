@@ -68,6 +68,7 @@
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>', trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>',
     chevR: '<path d="m9 18 6-6-6-6"/>', chevD: '<path d="m6 9 6 6 6-6"/>', drive: '<rect x="2" y="12" width="20" height="8" rx="2"/><path d="M6 16h.01M10 16h.01"/><path d="M5 12l2-7h10l2 7"/>',
     copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>', paste: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>'
   };
   function svg(name, cls) { return '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true">' + ICON[name] + '</svg>'; }
@@ -136,6 +137,29 @@
     var old = document.querySelector('.toast'); if (old) old.remove();
     var t = el('div', { class: 'toast' + (bad ? ' bad' : ''), text: text }); document.body.appendChild(t);
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.remove(); }, 3500);
+  }
+
+  // ---- liên kết Kho NAS ----
+  // Liên kết nội bộ, đọc được, dán vào chat / công việc: người nhận bấm là tới đúng tệp, thư mục nếu có quyền trong thư mục chia sẻ đó (máy chủ kiểm).
+  // Khớp `buildNasLink` của web (`@enterprise-platform/contracts-shared`).
+  function encPart(v) { return encodeURIComponent(v).replace(/[!'()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); }
+  function nasLink(shareName, path) {
+    return location.origin + '/modules/shared/nas?share=' + encPart(shareName) + (path ? '&path=' + path.split('/').map(encPart).join('/') : '');
+  }
+  function copyText(text) {
+    var legacy = function () {
+      try {
+        var area = document.createElement('textarea'); area.value = text; area.setAttribute('readonly', ''); area.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(area); area.select(); var done = document.execCommand('copy'); area.remove(); return done;
+      } catch (e) { return false; }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return legacy(); });
+    return Promise.resolve(legacy());
+  }
+  // Mục đang chọn, không chọn gì thì thư mục đang mở.
+  function copyLink(entry) {
+    if (!S.share) return;
+    copyText(nasLink(S.share.name, entry ? entry.path : S.path)).then(function (ok) { toast(ok ? 'Đã sao chép liên kết' : 'Không sao chép được liên kết.', !ok); });
   }
 
   // ---- trạng thái ----
@@ -492,6 +516,7 @@
     add('open', 'Mở', function () { if (sel) openEntry(sel); }, !sel || (!sel.isDir && !S.caps.download && !PREVIEWABLE.test(sel.name)));
     if (S.caps.download) add('download', 'Tải về', function () { if (sel) saveFile(sel); }, !sel || sel.isDir);
     add('copy', 'Sao chép', function () { setClip('copy', sel); }, !sel);
+    add('link', 'Sao chép liên kết', function () { copyLink(sel); }, !S.share);
     if (canWrite && !search) add('cut', 'Cắt', function () { setClip('cut', sel); }, !sel);
     if (canWrite) add('paste', 'Dán', paste, !S.clip);
     if (canWrite && !search) { add('edit', 'Đổi tên', function () { if (sel) rename(sel); }, !sel); if (canDelete) add('trash', 'Xoá', function () { if (sel) remove(sel); }, !sel); }
@@ -593,6 +618,7 @@
     if (!entry.isDir && S.caps.download) item('Tải về', function () { saveFile(entry); });
     if (search && !entry.isDir) item('Mở vị trí tệp', function () { go(S.share, parentOf(entry.path)); });
     menu.appendChild(el('hr'));
+    item('Sao chép liên kết', function () { copyLink(entry); });
     item('Sao chép', function () { setClip('copy', entry); });
     if (canWrite && !search) item('Cắt', function () { setClip('cut', entry); });
     if (canWrite && S.clip) item('Dán', paste);

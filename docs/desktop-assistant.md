@@ -873,6 +873,7 @@ Mục tiêu: trợ lý là một ERP desktop; bấm thông báo nào cũng xử 
 | `/modules/procedure#workspace/<id>` (`/procedures/instances/<id>`) | trang riêng `/modules/procedure/desktop/xu-ly/<id>?embed=1` (5f) |
 | `/modules/workspace…#projects/work-item/<id>`, `#my-work/work-item/<id>` | trang riêng `/modules/workspace/desktop/cong-viec/<id>?embed=1` (5k), mở được cả khi thông báo không mang dự án |
 | mọi trang khác của phân hệ `/modules/<m>…`, lịch `/calendar…`, `/applications` | ĐÚNG trang đó + `desktop=1` trong truy vấn (trước `#`), ví dụ `/modules/hrm/approvals?request=<id>&desktop=1`, `/modules/correspondence?desktop=1#letters/<id>` |
+| `/modules/shared/nas?share=<thư mục chia sẻ>&path=<đường dẫn>` (liên kết Kho NAS dán trong chat, công việc) | trang web Kho NAS (`/modules/shared/nas?…&desktop=1`) trong cửa sổ riêng, mở đúng thư mục chia sẻ, thư mục, tệp; máy chủ kiểm quyền. Trần độ dài riêng 1200 ký tự (`route::MAX_NAS_PAGE_PATH`, máy chủ `safeDesktopNext` 1500) vì tên tiếng Việt mã hoá % dài; quá trần thì trình duyệt |
 | `/meet/<mã>` (link họp, thông báo mời họp) | cửa sổ họp riêng của trợ lý (mục 5n), không trình duyệt |
 | còn lại (`/login`, trang lạ, đường dẫn > 300 ký tự, có `//`, `\`, `..`) | trình duyệt như cũ |
 

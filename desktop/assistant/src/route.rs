@@ -16,6 +16,26 @@ use crate::chat::{self, case_from_link, case_path, case_web_link, detail_path, t
 
 /// Giới hạn độ dài `next` của phiên web (máy chủ: 300).
 pub const MAX_PAGE_PATH: usize = 300;
+/// Trang mở liên kết Kho NAS của web (`/modules/shared/nas?share=<thư mục chia sẻ>&path=<đường dẫn>`; khớp `SHARED_NAS_LINK_PATH`).
+pub const NAS_LINK_PATH: &str = "/modules/shared/nas";
+/// Liên kết Kho NAS mang tên thư mục, tệp tiếng Việt đã mã hoá % nên dài hơn hẳn các trang khác; trần riêng (máy chủ: 1500 cho `next`).
+pub const MAX_NAS_PAGE_PATH: usize = 1200;
+
+/// Có phải liên kết Kho NAS (`/modules/shared/nas?share=…`, truy vấn/neo tuỳ ý) không. Chỉ nhận dạng, không kiểm quyền (máy chủ kiểm khi mở).
+pub fn is_nas_link(link: &str) -> bool {
+    let before = link.split('#').next().unwrap_or(link);
+    let (path, query) = before.split_once('?').unwrap_or((before, ""));
+    path.trim_end_matches('/') == NAS_LINK_PATH && query.split('&').any(|part| part.starts_with("share=") && part.len() > "share=".len())
+}
+
+/// Độ dài tối đa của đường dẫn trang nhúng: liên kết Kho NAS dài hơn các trang khác.
+fn page_limit(link: &str) -> usize {
+    if is_nas_link(link) {
+        MAX_NAS_PAGE_PATH
+    } else {
+        MAX_PAGE_PATH
+    }
+}
 /// Dấu của trang web mở ở chế độ nhúng (máy chủ chỉ nhận trang phân hệ làm `next` khi có dấu này).
 pub const EMBED_PARAM: &str = "desktop=1";
 
@@ -75,7 +95,7 @@ pub fn embed_path(link: &str) -> Option<String> {
         out.push('#');
         out.push_str(hash);
     }
-    (out.len() <= MAX_PAGE_PATH).then_some(out)
+    (out.len() <= page_limit(&out)).then_some(out)
 }
 
 /// Công việc mà liên kết Dự án & Công việc chỉ tới (`#projects/work-item/<id>`, `#my-work/work-item/<id>`).
@@ -149,7 +169,7 @@ pub fn is_page(path: &str) -> bool {
     }
     let (before, _) = path.split_once('#').unwrap_or((path, ""));
     let (bare, query) = before.split_once('?').unwrap_or((before, ""));
-    is_embeddable_path(bare) && query.split('&').any(|p| p == EMBED_PARAM) && clean_tail(path) && path.len() <= MAX_PAGE_PATH
+    is_embeddable_path(bare) && query.split('&').any(|p| p == EMBED_PARAM) && clean_tail(path) && path.len() <= page_limit(path)
 }
 
 /// Hồ sơ quy trình của một trang xử lý (để đánh dấu đã đọc các thông báo của hồ sơ sau `case-done`).
@@ -377,5 +397,45 @@ mod tests {
         assert_eq!(kind_of("/dashboard#chat/1").0, "chat");
         assert_eq!(kind_of("/applications").0, "other");
         assert!(KINDS.iter().any(|(key, _)| *key == kind_of("/modules/crm#orders/1").0));
+    }
+
+    const NAS_LONG: &str = "/modules/shared/nas?share=SAVINA&path=01.%20H%E1%BB%A2P%20%C4%90%E1%BB%92NG%202025/Kh%C3%A1ch%20h%C3%A0ng%20%C4%90%E1%BB%93ng%20Nai/Nh%C3%A0%20m%C3%A1y%20Long%20Th%C3%A0nh/B%C3%A1o%20gi%C3%A1%20th%C3%A1ng%2012/H%C4%90%20s%E1%BB%91%2001-2026%20b%E1%BA%A3n%20k%C3%BD%20cu%E1%BB%91i%20c%C3%B9ng%20%C4%91%C3%A3%20duy%E1%BB%87t.pdf";
+
+    #[test]
+    fn lien_ket_kho_nas_mo_trong_cua_so_cua_tro_ly_ke_ca_khi_dai() {
+        // Đường dẫn tiếng Việt mã hoá % dài hơn trần 300 của các trang khác nhưng vẫn mở trong app (trang web Kho NAS ở chế độ nhúng).
+        assert!(NAS_LONG.len() > MAX_PAGE_PATH && NAS_LONG.len() < MAX_NAS_PAGE_PATH, "{}", NAS_LONG.len());
+        assert_eq!(page(NAS_LONG), format!("{NAS_LONG}&desktop=1"));
+        assert_eq!(route_link(NAS_LONG), NoticeRoute::Page(format!("{NAS_LONG}&desktop=1")));
+        assert!(is_page(&format!("{NAS_LONG}&desktop=1")));
+        assert_eq!(page("/modules/shared/nas?share=PH%C3%92NG%20OM"), "/modules/shared/nas?share=PH%C3%92NG%20OM&desktop=1");
+        // Liên kết tuyệt đối cùng gốc: đổi sang đường dẫn tương đối rồi mở như trên.
+        let absolute = format!("{BASE}{NAS_LONG}");
+        assert_eq!(relative_to(BASE, &absolute).map(|link| route_link(&link)), Some(NoticeRoute::Page(format!("{NAS_LONG}&desktop=1"))));
+        // Địa chỉ trên web để mở bằng trình duyệt: bỏ dấu nhúng, giữ nguyên liên kết.
+        assert_eq!(browser_link(&format!("{NAS_LONG}&desktop=1")), NAS_LONG);
+    }
+
+    #[test]
+    fn lien_ket_kho_nas_qua_tran_hoac_sai_dang_thi_mo_bang_trinh_duyet() {
+        let too_long = format!("/modules/shared/nas?share=SAVINA&path={}", "a".repeat(MAX_NAS_PAGE_PATH));
+        assert_eq!(route_link(&too_long), NoticeRoute::Browser);
+        // Không phải liên kết Kho NAS thì vẫn trần 300 như mọi trang khác.
+        let long_other = format!("/modules/shared/other?x={}", "a".repeat(MAX_PAGE_PATH));
+        assert_eq!(route_link(&long_other), NoticeRoute::Browser);
+        for bad in [
+            "/modules/shared/nas?share=SAVINA&path=a b",
+            "/modules/shared/nas?share=SAVINA&path=a//b",
+            "/modules/shared/nas?share=SAVINA&path=a\\b",
+            "/modules/shared/nas?share=SA\nVINA",
+            "//evil.test/modules/shared/nas?share=SAVINA",
+        ] {
+            assert_eq!(route_link(bad), NoticeRoute::Browser, "{bad:?}");
+        }
+        assert!(is_nas_link("/modules/shared/nas?share=SAVINA"));
+        assert!(is_nas_link("/modules/shared/nas/?x=1&share=SAVINA#a"));
+        for not in ["/modules/shared/nas", "/modules/shared/nas?share=", "/modules/shared/nasx?share=A", "/modules/shared?share=A", "/modules/hrm/nas?share=A"] {
+            assert!(!is_nas_link(not), "{not:?}");
+        }
     }
 }
