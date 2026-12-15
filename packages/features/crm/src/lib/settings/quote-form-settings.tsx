@@ -796,7 +796,9 @@ function QuoteCustomFields() {
     <Card
       flush
       title="Trường tuỳ biến của báo giá"
-      subtitle="Thông tin riêng của công ty nhập thêm trên mỗi báo giá."
+      subtitle={
+        'Trường cấu hình sẵn, hiện trên mọi báo giá. Cần trường riêng cho một báo giá thì bấm "Thêm trường" ngay trong báo giá, không phải cấu hình trước.'
+      }
       icon={<ListPlus size={16} aria-hidden />}
       aria-label="Trường tuỳ biến của báo giá"
       extra={

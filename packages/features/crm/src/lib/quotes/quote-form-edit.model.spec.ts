@@ -1,6 +1,12 @@
 import type { CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
 import {
   buildCustomFields,
+  buildExtraFields,
+  definitionNamed,
+  extraRowsOf,
+  newExtraRow,
+  sameQuoteDetails,
+  quoteDetailsOf,
   buildFees,
   buildOrderAmount,
   generalInfoError,
@@ -101,5 +107,109 @@ describe('khác', () => {
   it('liên kết trùng', () => {
     expect(hasLink([{ targetType: 'CUSTOMER', targetId: '1' }], 'CUSTOMER', '1')).toBe(true);
     expect(hasLink([{ targetType: 'CUSTOMER', targetId: '1' }], 'QUOTE', '1')).toBe(false);
+  });
+});
+
+describe('trường thêm nhanh (model)', () => {
+  const row = (
+    label: string,
+    value = '',
+    type: 'TEXT' | 'NUMBER' | 'DATE' = 'TEXT',
+    id = '',
+  ) => ({ ...newExtraRow(label, type), value, id });
+
+  it('bỏ dòng trống hẳn, giữ thứ tự, cắt khoảng trắng, đổi số', () => {
+    const built = buildExtraFields([
+      row(' Bảo   hành ', ' 12 tháng '),
+      row(''),
+      row('Số lượng', '1.234,5', 'NUMBER'),
+      row('Ngày', '2026-12-24', 'DATE'),
+    ]);
+    expect(built).toEqual({
+      ok: true,
+      fields: [
+        { label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
+        { label: 'Số lượng', type: 'NUMBER', value: 1234.5 },
+        { label: 'Ngày', type: 'DATE', value: '2026-12-24' },
+      ],
+    });
+  });
+
+  it('giữ mã của dòng đã lưu', () => {
+    expect(buildExtraFields([row('A', 'x', 'TEXT', 'aaaa1111')])).toEqual({
+      ok: true,
+      fields: [{ id: 'aaaa1111', label: 'A', type: 'TEXT', value: 'x' }],
+    });
+  });
+
+  it('báo lỗi: có giá trị mà thiếu tên, tên trùng, tên quá dài, số sai, quá 30 dòng', () => {
+    expect(buildExtraFields([row('', 'x')])).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('tên'),
+    });
+    expect(
+      buildExtraFields([row('Bảo hành', '1'), row('BẢO HÀNH', '2')]),
+    ).toMatchObject({ ok: false, error: expect.stringContaining('trùng') });
+    expect(buildExtraFields([row('a'.repeat(101), '1')])).toMatchObject({
+      ok: false,
+    });
+    expect(buildExtraFields([row('n', 'abc', 'NUMBER')])).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('số'),
+    });
+    expect(
+      buildExtraFields(
+        Array.from({ length: 31 }, (_, index) => row(`T${index}`, 'x')),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
+  it('tên trùng trường cấu hình sẵn: dòng mới bị chặn, dòng đã lưu thì không', () => {
+    const defs = [field({ name: 'Điều khoản' })];
+    expect(definitionNamed(defs, ' điều  khoản ')?.name).toBe('Điều khoản');
+    expect(
+      definitionNamed(
+        [field({ name: 'Điều khoản', active: false })],
+        'điều khoản',
+      ),
+    ).toBeUndefined();
+    expect(buildExtraFields([row('điều khoản', 'x')], defs)).toMatchObject({
+      ok: false,
+    });
+    expect(
+      buildExtraFields([row('điều khoản', 'x', 'TEXT', 'aaaa1111')], defs),
+    ).toMatchObject({ ok: true });
+  });
+
+  it('đọc từ báo giá: giá trị số thành chữ; so sánh bỏ qua dòng trống và thấy đổi thứ tự', () => {
+    const rows = extraRowsOf([
+      { id: 'aaaa1111', label: 'A', type: 'TEXT', value: 'x' },
+      { id: 'bbbb2222', label: 'B', type: 'NUMBER', value: 5 },
+    ]);
+    expect(rows.map((item) => [item.id, item.value])).toEqual([
+      ['aaaa1111', 'x'],
+      ['bbbb2222', '5'],
+    ]);
+    const base = {
+      priceDate: '',
+      shipping: '',
+      shippingVat: '',
+      shippingCost: '',
+      discount: { percent: '', amount: '' },
+      tax: { percent: '', amount: '' },
+      fees: [],
+      note: '',
+      custom: {},
+    } as const;
+    const a = { ...base, extra: rows } as Parameters<
+      typeof sameQuoteDetails
+    >[0];
+    expect(sameQuoteDetails(a, { ...a, extra: [...rows, newExtraRow()] })).toBe(
+      true,
+    );
+    expect(sameQuoteDetails(a, { ...a, extra: [rows[1], rows[0]] })).toBe(
+      false,
+    );
+    expect(typeof quoteDetailsOf).toBe('function');
   });
 });

@@ -722,6 +722,7 @@ export const listQuoteCustomFields = () =>
 export const createCustomField = (body: SaveCustomFieldRequest) => send<CustomFieldDefinition>('POST', '/custom-fields', { entityType: 'quote', ...body });
 export const updateCustomField = (id: string, body: SaveCustomFieldRequest) =>
   send<CustomFieldDefinition>('PUT', `/custom-fields/${encodeURIComponent(id)}`, { entityType: 'quote', ...body });
+export const listQuoteExtraFieldLabels = () => request<string[]>('/quotes/extra-field-labels', { cache: 'no-store' });
 export const listQuoteFollowers = (quoteId: string) => request<QuoteFollower[]>(`${quotePath(quoteId)}/followers`, { cache: 'no-store' });
 export const addQuoteFollower = (quoteId: string, userId: string) => send<QuoteFollower>('POST', `${quotePath(quoteId)}/followers`, { userId });
 export const removeQuoteFollower = (quoteId: string, userId: string) =>

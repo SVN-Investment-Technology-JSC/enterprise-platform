@@ -19,6 +19,7 @@ import {
   type QuoteAdjustmentMode,
   type QuoteDecisionRequest,
   type QuoteCustomFields,
+  type QuoteExtraField,
   type QuoteFee,
   type QuoteOrderAmountInput,
   type QuoteTemplate,
@@ -70,6 +71,7 @@ import type { QuoteFormStore } from './quote-form-store.port.js';
 import type { SalesOrganizationReader } from './sales-organization-store.port.js';
 import { pickSalesOrganization, quoteSellerOf } from './sales-organization.service.js';
 import { applyCustomFields } from '../domain/custom-fields.js';
+import { applyExtraFields } from '../domain/extra-fields.js';
 import type { CustomerStore, OpportunityStore } from './sales-store.port.js';
 
 const QUOTE_NOT_FOUND = 'Không tìm thấy báo giá.';
@@ -275,6 +277,7 @@ export class QuoteService {
         quoteDate: optionalDate(request?.quoteDate, 'ngày báo giá'),
         // Trường tuỳ biến: kiểm kiểu và lựa chọn; bắt buộc chỉ ép khi lưu (báo giá mới chưa có dòng hàng).
         customFields: await this.customFields({}, request?.customFields, false, actor.tenantId),
+        extraFields: await this.extraFields([], request?.extraFields, actor.tenantId),
         ...(organization ? { organization } : {}),
         priceListId,
         form: this.form
@@ -449,6 +452,7 @@ export class QuoteService {
         fees: request.fees === undefined ? current.fees : feesOf(request.fees),
         // Lưu báo giá thì trường tuỳ biến bắt buộc phải có giá trị (TC-QF-11); xem thì không bị chặn.
         customFields: await this.customFields(current.customFields, request.customFields, true, actor.tenantId),
+        extraFields: await this.extraFields(current.extraFields, request.extraFields, actor.tenantId),
         ...(await this.organizationChange(actor.tenantId, current, request)),
       },
     };
@@ -463,6 +467,13 @@ export class QuoteService {
   ): Promise<QuoteCustomFields> {
     if (!this.form) return current;
     return applyCustomFields(await this.form.listCustomFields(tenantId, 'quote', false), current, patch, enforceRequired);
+  }
+
+  /** Trường thêm nhanh sau khi áp phần gửi lên (thay toàn bộ danh sách); không có kho mẫu thì không có định nghĩa để đối chiếu tên. */
+  private async extraFields(current: readonly QuoteExtraField[], patch: unknown, tenantId: string): Promise<QuoteExtraField[]> {
+    if (patch === undefined) return [...current];
+    const definitions = this.form ? await this.form.listCustomFields(tenantId, 'quote', false) : [];
+    return applyExtraFields(definitions, current, patch);
   }
 
   /** Mẫu chọn lúc lập hoặc đổi: có id thì phải tồn tại và đang bật; không có id thì mẫu mặc định (không có form store: rỗng). */
@@ -674,6 +685,12 @@ export class QuoteService {
   }
 
   /** Phân loại đang dùng trên mặt hàng ở Kho, cho ô lọc Phân loại; `kind` thu hẹp theo nhóm. */
+  /** Gợi ý tên trường thêm nhanh: tên đã dùng ở các báo giá của công ty, dùng nhiều trước (tối đa 200). */
+  async extraFieldLabels(actor: CrmActor): Promise<string[]> {
+    const labels = await this.quotes.extraFieldLabels(actor.tenantId);
+    return labels.slice(0, 200).map((entry) => entry.label);
+  }
+
   async catalogTradeCategories(actor: CrmActor, kind: unknown): Promise<string[]> {
     if (!this.catalog.tradeCategories) return [];
     return this.catalog.tradeCategories(actor.tenantId, catalogKindsOf(kind) ?? [...CATALOG_MATERIAL_KINDS]);
@@ -1293,6 +1310,7 @@ function unchanged(quote: EditableQuote): Omit<QuoteChange, 'lines'> {
       orderTax: input(form.orderTax),
       fees: form.fees,
       customFields: form.customFields,
+      extraFields: form.extraFields,
       organizationId: form.organizationId,
       seller: form.seller,
     },

@@ -9,6 +9,7 @@
  */
 import {
   QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX,
+  quoteLayoutExtraVariable,
   QUOTE_STATUS_LABELS,
   amountInWordsVi,
   formatQuoteDate,
@@ -20,6 +21,7 @@ import {
   type CustomFieldValue,
   type CustomerDetail,
   type QuoteDetail,
+  type QuoteExtraField,
   type QuoteLayoutCompanyHeaderBlock,
   type QuoteLayoutLineColumnKey,
   type QuoteLayoutTotalRowKey,
@@ -48,6 +50,11 @@ export interface QuoteLayoutData {
    * Rỗng: tổ chức không có logo hoặc báo giá không chọn tổ chức; khối dùng `logo` của chính nó.
    */
   readonly companyLogo?: string | null;
+  /**
+   * Số trường thêm nhanh có giá trị (biến `extra.1.label`, `extra.1.value`... trong `values`). Lớn hơn 0 thì bản in tự
+   * thêm khối "Thông tin bổ sung" (`withQuoteExtraFieldsBlock`), mẫu cũ không phải sửa.
+   */
+  readonly extraFieldCount?: number;
 }
 
 /** Logo in ở khối Đầu trang công ty: logo tổ chức khi khối bật `logoFromOrganization` và tổ chức có logo, ngược lại logo của khối. */
@@ -100,6 +107,20 @@ function customFieldText(definition: CustomFieldDefinition, value: CustomFieldVa
   if (definition.fieldType === 'NUMBER') return typeof value === 'number' ? formatQuoteNumber(value) : nfc(String(value));
   if (definition.fieldType === 'DATE') return typeof value === 'string' ? formatQuoteDate(value) || nfc(value) : '';
   return nfc(String(value));
+}
+
+function extraFieldText(field: QuoteExtraField): string {
+  if (field.value === '' || field.value === null || field.value === undefined)
+    return '';
+  if (field.type === 'NUMBER')
+    return typeof field.value === 'number'
+      ? formatQuoteNumber(field.value)
+      : nfc(String(field.value));
+  if (field.type === 'DATE')
+    return typeof field.value === 'string'
+      ? formatQuoteDate(field.value) || nfc(field.value)
+      : '';
+  return nfc(String(field.value));
 }
 
 /** Tên biến của một trường tuỳ biến. */
@@ -167,6 +188,17 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     values[customFieldVariable(id)] = customFieldText(definition, value);
   }
 
+  // Trường thêm nhanh: chỉ in dòng có giá trị, theo thứ tự đã lưu. Nhãn, giá trị là biến nên chữ người dùng gõ
+  // (kể cả có `{{...}}`) không bị đọc lại như biến.
+  const extras = (form.extraFields ?? []).filter(
+    (field) => extraFieldText(field) !== '',
+  );
+  extras.forEach((field, index) => {
+    values[quoteLayoutExtraVariable(index + 1, 'label')] = nfc(field.label);
+    values[quoteLayoutExtraVariable(index + 1, 'value')] =
+      extraFieldText(field);
+  });
+
   const lines: QuoteLayoutLineRow[] = version.lines.map((line, index) => ({
     id: line.id,
     category: nfc(line.category),
@@ -202,6 +234,7 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     },
     amountInWords: amountInWordsVi(totals.totalAmount),
     companyLogo: version.sellerLogo || null,
+    extraFieldCount: extras.length,
   };
 }
 

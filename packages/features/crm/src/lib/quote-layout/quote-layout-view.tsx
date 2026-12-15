@@ -9,7 +9,7 @@
  * - Nội dung dài hơn một trang: trang dài liên tục, vẽ vạch ngắt trang ước lượng (`design`, `preview`).
  * - Không có `dangerouslySetInnerHTML`; mọi chữ là chữ thuần.
  */
-import type { QuoteLayout, QuoteLayoutBlock, QuoteLayoutFont } from '@enterprise-platform/contracts-crm';
+import { withQuoteExtraFieldsBlock, type QuoteLayout, type QuoteLayoutBlock, type QuoteLayoutFont } from '@enterprise-platform/contracts-crm';
 import {
   useEffect,
   useLayoutEffect,
@@ -213,7 +213,9 @@ export function QuoteLayoutView({
     fontFamily: quoteLayoutFontStack(layout.fontFamily),
     fontSize: `${layout.fontSizePt}pt`,
   };
-  const blocks = layout.blocks.map((block, index) => (
+  // Xem trước, in, xuất PDF: tự thêm khối "Thông tin bổ sung" khi báo giá có trường thêm nhanh. Trình thiết kế giữ nguyên bố cục.
+  const shown = mode === 'design' ? layout : withQuoteExtraFieldsBlock(layout, data.extraFieldCount ?? 0);
+  const blocks = shown.blocks.map((block, index) => (
     <BlockFrame
       key={block.id || index}
       block={block}

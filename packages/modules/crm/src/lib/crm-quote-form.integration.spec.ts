@@ -341,7 +341,119 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     expect(custom.rows.map((row) => row.custom_fields)).toEqual([{ 'phong-ban': 'Kỹ thuật' }, { 'phong-ban': 'Kỹ thuật' }]);
   });
 
-  it('TC-QF-02/03: mã báo giá mặc định giữ dạng BG<yy>; mẫu mã cấu hình, sinh lại lấy số kế tiếp, trùng mã bị 409', async () => {
+  it('trường thêm nhanh: lưu trong custom_fields (không migration), đúng thứ tự, phiên bản mới mang theo, báo giá cũ vẫn đọc được', async () => {
+      const old = await draft(quotes);
+      expect(old.version.form.extraFields).toEqual([]);
+      expect(old.version.form.customFields).toEqual({});
+
+      const created = await draft(quotes, {
+        extraFields: [
+          { label: 'Bảo hành', value: '12 tháng' },
+          { label: 'Số lượng dự kiến', type: 'NUMBER', value: 5 },
+        ],
+      });
+      expect(
+        created.version.form.extraFields.map((field) => [
+          field.label,
+          field.type,
+          field.value,
+        ]),
+      ).toEqual([
+        ['Bảo hành', 'TEXT', '12 tháng'],
+        ['Số lượng dự kiến', 'NUMBER', 5],
+      ]);
+      // Không lọt vào customFields của API; trong DB là khoá x:<id> kèm thứ tự.
+      expect(created.version.form.customFields).toEqual({});
+      const raw = await handle.pool.query<{
+        custom_fields: Record<string, { label: string; order: number }>;
+      }>(
+        `SELECT custom_fields FROM crm_schema.quote_versions WHERE quote_id = $1`,
+        [created.id],
+      );
+      const keys = Object.keys(raw.rows[0].custom_fields);
+      expect(keys).toHaveLength(2);
+      expect(keys.every((key) => key.startsWith('x:'))).toBe(true);
+
+      // Đổi thứ tự, sửa giá trị, thêm dòng; sửa trường khác không đụng đến danh sách.
+      const [a, b] = created.version.form.extraFields;
+      let current = await quotes.updateVersion(nv1, created.id, 1, {
+        revision: created.version.revision,
+        extraFields: [
+          { id: b.id, label: b.label, type: 'NUMBER', value: 8 },
+          { id: a.id, label: a.label, value: '24 tháng' },
+          { label: 'Giao hàng', value: 'Tại kho' },
+        ],
+      });
+      expect(
+        current.version.form.extraFields.map((field) => [
+          field.label,
+          field.value,
+        ]),
+      ).toEqual([
+        ['Số lượng dự kiến', 8],
+        ['Bảo hành', '24 tháng'],
+        ['Giao hàng', 'Tại kho'],
+      ]);
+      current = await quotes.updateVersion(nv1, created.id, 1, {
+        revision: current.version.revision,
+        note: 'ghi chú',
+      });
+      expect(current.version.form.extraFields).toHaveLength(3);
+
+      // Lỗi: trùng nhãn, quá 30, sai kiểu: 400 và DB không đổi.
+      await expect(
+        quotes.updateVersion(nv1, created.id, 1, {
+          revision: current.version.revision,
+          extraFields: [{ label: 'A' }, { label: 'a' }],
+        }),
+      ).rejects.toMatchObject({ code: 'EXTRA_FIELD_DUPLICATE' });
+      await expect(
+        quotes.updateVersion(nv1, created.id, 1, {
+          revision: current.version.revision,
+          extraFields: Array.from({ length: 31 }, (_, index) => ({
+            label: `T${index}`,
+          })),
+        }),
+      ).rejects.toMatchObject({ code: 'EXTRA_FIELD_LIMIT' });
+      expect(
+        (await quotes.get(nv1, created.id)).version.form.extraFields,
+      ).toHaveLength(3);
+
+      // Gửi rồi sửa: sinh phiên bản 2 mang theo trường thêm nhanh, phiên bản 1 giữ nguyên.
+      current = await quotes.submit(nv1, created.id, 1, {
+        revision: current.version.revision,
+      });
+      current = await quotes.send(nv1, created.id, 1, {
+        revision: current.version.revision,
+      });
+      const v2 = await quotes.updateVersion(nv1, created.id, 1, {
+        revision: current.version.revision,
+        note: 'bản 2',
+      });
+      expect(v2.currentVersion).toBe(2);
+      expect(v2.version.form.extraFields.map((field) => field.label)).toEqual([
+        'Số lượng dự kiến',
+        'Bảo hành',
+        'Giao hàng',
+      ]);
+      const v1 = await quotes.get(nv1, created.id, '1');
+      expect(v1.version.form.extraFields).toHaveLength(3);
+
+      // Gợi ý tên: tên đã dùng, dùng nhiều trước.
+      expect(await quotes.extraFieldLabels(nv1)).toEqual(
+        expect.arrayContaining(['Bảo hành', 'Giao hàng', 'Số lượng dự kiến']),
+      );
+
+      // Người chỉ xem không sửa được.
+      await expect(
+        quotes.updateVersion(viewer, created.id, 2, {
+          revision: v2.version.revision,
+          extraFields: [],
+        }),
+      ).rejects.toBeDefined();
+    });
+
+    it('TC-QF-02/03: mã báo giá mặc định giữ dạng BG<yy>; mẫu mã cấu hình, sinh lại lấy số kế tiếp, trùng mã bị 409', async () => {
     // Chưa cấu hình mẫu: mã mới vẫn là BG<yy><5 chữ số> từ quote_code_seq; mã cũ vẫn hợp lệ.
     const legacySettings = await form.codeSettings(nv1);
     expect(legacySettings).toMatchObject({ pattern: null });

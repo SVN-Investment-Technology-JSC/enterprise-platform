@@ -1,4 +1,6 @@
 import {
+  isQuoteLayoutVariable,
+  withQuoteExtraFieldsBlock,
   amountInWordsVi,
   bindQuoteText,
   decodeBase64,
@@ -399,5 +401,51 @@ describe('TC-TL-26: giới hạn chi tiết D3-14', () => {
   it('id khối 40 ký tự hợp lệ, 41 ký tự LAYOUT_INVALID', () => {
     expect(validateQuoteLayout(layoutWith([spacer('a'.repeat(40))])).ok).toBe(true);
     expect(codesOf(layoutWith([spacer('a'.repeat(41))]))).toEqual(['LAYOUT_INVALID']);
+  });
+});
+
+describe('trường thêm nhanh trong bố cục in', () => {
+  it('biến extra.N.label|value là biến hợp lệ; chỉ số 0, thiếu hoặc phần lạ thì không', () => {
+    expect(isQuoteLayoutVariable('extra.1.label')).toBe(true);
+    expect(isQuoteLayoutVariable('extra.30.value')).toBe(true);
+    expect(isQuoteLayoutVariable('extra.0.value')).toBe(false);
+    expect(isQuoteLayoutVariable('extra.1')).toBe(false);
+    expect(isQuoteLayoutVariable('extra.1.other')).toBe(false);
+  });
+
+  it('withQuoteExtraFieldsBlock: không có trường thì trả đúng bố cục; có thì thêm 2 khối sau khối tổng cộng, không sửa bản gốc', () => {
+    const layout = defaultQuoteLayout();
+    expect(withQuoteExtraFieldsBlock(layout, 0)).toBe(layout);
+    const before = layout.blocks.length;
+    const next = withQuoteExtraFieldsBlock(layout, 2);
+    expect(layout.blocks).toHaveLength(before);
+    expect(next.blocks).toHaveLength(before + 2);
+    const totalsAt = next.blocks.findIndex((block) => block.type === 'totals');
+    expect(next.blocks[totalsAt + 1]).toMatchObject({ type: 'text' });
+    const grid = next.blocks[totalsAt + 2];
+    expect(grid).toMatchObject({
+      type: 'fieldGrid',
+      items: [
+        { label: '{{extra.1.label}}', value: '{{extra.1.value}}' },
+        { label: '{{extra.2.label}}', value: '{{extra.2.value}}' },
+      ],
+    });
+    // Bố cục sau khi thêm vẫn hợp lệ, id không trùng.
+    expect(validateQuoteLayout(next).ok).toBe(true);
+  });
+
+  it('bố cục không có khối tổng cộng, bảng hàng: thêm ở cuối', () => {
+    const layout = {
+      ...defaultQuoteLayout(),
+      blocks: defaultQuoteLayout().blocks.filter(
+        (block) => block.type === 'title',
+      ),
+    };
+    const next = withQuoteExtraFieldsBlock(layout, 1);
+    expect(next.blocks.map((block) => block.type)).toEqual([
+      'title',
+      'text',
+      'fieldGrid',
+    ]);
   });
 });

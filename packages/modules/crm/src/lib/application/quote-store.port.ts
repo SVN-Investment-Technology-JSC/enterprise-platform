@@ -8,6 +8,7 @@ import type {
   QuoteAdjustmentMode,
   QuoteApprovalSettings,
   QuoteCustomFields,
+  QuoteExtraField,
   QuoteDetail,
   QuoteFee,
   QuoteOrderAmountInput,
@@ -97,6 +98,8 @@ export interface NewQuoteRecord {
   readonly form?: NewQuoteForm | null;
   /** Giá trị trường tuỳ biến đã kiểm (P2I-06). */
   readonly customFields?: QuoteCustomFields;
+  /** Trường thêm nhanh đã kiểm. */
+  readonly extraFields?: readonly QuoteExtraField[];
   /**
    * Tổ chức báo giá đã chọn và thông tin chữ của nó (plan mục 16). Không có (`undefined`, ví dụ báo giá tự tạo khi cơ
    * hội sang giai đoạn Báo giá): store chọn tổ chức mặc định đang bật và chép thông tin của nó.
@@ -129,6 +132,8 @@ export interface QuoteFormInput {
   readonly fees: readonly QuoteFee[];
   /** Giá trị trường tuỳ biến của phiên bản (đã gộp, đã kiểm). */
   readonly customFields: QuoteCustomFields;
+  /** Trường thêm nhanh của phiên bản (đã kiểm, đúng thứ tự). */
+  readonly extraFields: readonly QuoteExtraField[];
   /** Tổ chức báo giá và thông tin chữ của nó (plan mục 16); phiên bản mới chép từ phiên bản trước. */
   readonly organizationId: string | null;
   readonly seller: QuoteSeller | null;
@@ -210,6 +215,8 @@ export interface QuoteStore {
   /** Bước 2: kiểm lại rồi xoá hẳn báo giá (dòng hàng, PAKD, người theo dõi, liên kết, tài liệu), ghi nhật ký. */
   deleteQuote(tenantId: string, quoteId: string, actorId: string, reason: string): Promise<void>;
   /** Báo giá kèm phiên bản `versionNo` (mặc định phiên bản hiện tại), danh sách phiên bản, lịch sử. */
+  /** Tên trường thêm nhanh đã dùng ở các báo giá của công ty (gợi ý khi gõ), dùng nhiều trước. */
+  extraFieldLabels(tenantId: string): Promise<{ label: string; count: number }[]>;
   getQuote(tenantId: string, scope: CrmDataScope, id: string, versionNo?: number): Promise<QuoteDetail | undefined>;
   loadForEdit(tenantId: string, scope: CrmDataScope, id: string, versionNo: number): Promise<EditableQuote | undefined>;
   /** Tạo báo giá cùng phiên bản 1 ở Nháp và nhật ký. Trả id. */

@@ -205,3 +205,33 @@ describe('createQuoteDocument: tổ chức báo giá (P3C6-06)', () => {
     expect(mediaFiles((await documentXml(base, noLogo)).files)).toEqual([]);
   });
 });
+
+describe('createQuoteDocument: trường thêm nhanh', () => {
+  it('thêm khối "Thông tin bổ sung" vào mẫu cũ; không có trường thì không thêm', async () => {
+    const extra = buildQuoteLayoutData({
+      detail: fixtureDetail(
+        fixtureVersion({
+          form: {
+            ...fixtureVersion().form,
+            extraFields: [
+              {
+                id: 'aaaa1111',
+                label: 'Bảo hành',
+                type: 'TEXT',
+                value: '12 tháng',
+              },
+            ],
+          },
+        }),
+      ),
+      customer: fixtureCustomer(),
+      now,
+    });
+    const withExtra = await documentXml(defaultQuoteLayout(), extra);
+    expect(withExtra.xml).toContain('Thông tin bổ sung');
+    expect(withExtra.xml).toContain('Bảo hành:');
+    expect(withExtra.xml).toContain('12 tháng');
+    const without = await documentXml(defaultQuoteLayout());
+    expect(without.xml).not.toContain('Thông tin bổ sung');
+  });
+});

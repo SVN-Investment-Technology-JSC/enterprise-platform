@@ -118,6 +118,8 @@ export interface QuoteFormData {
   readonly feesAmount: number;
   /** Giá trị trường tuỳ biến theo id định nghĩa (P2I-06); báo giá cũ chưa nhập thì rỗng `{}`. */
   readonly customFields: QuoteCustomFields;
+  /** Trường thêm nhanh ngay trong báo giá, theo thứ tự hiển thị; không có thì rỗng `[]`. */
+  readonly extraFields: readonly QuoteExtraField[];
   /** Tổ chức báo giá đã chọn (plan mục 16); rỗng là không chọn (báo giá cũ hoặc người lập bỏ trống). */
   readonly organizationId: string | null;
   readonly organizationName: string | null;
@@ -195,6 +197,50 @@ export interface SaveCustomFieldRequest {
 /** Giá trị trường: danh sách chọn, văn bản, ngày là chuỗi (ngày dạng `yyyy-mm-dd`); số là số. */
 export type CustomFieldValue = string | number;
 export type QuoteCustomFields = Readonly<Record<string, CustomFieldValue>>;
+
+// ---------------------------------------------------------------------------
+// Trường thêm nhanh trong báo giá (kiểu Excel): chỉ thuộc báo giá đó, không cần định nghĩa sẵn
+// ---------------------------------------------------------------------------
+
+/**
+ * Lưu trong cột `quote_versions.custom_fields` (JSONB, không cần migration), khoá `x:<id>` và giá trị
+ * `{ label, value, type, order }`. API không lộ khoá này: `QuoteFormData.customFields` chỉ có trường theo định nghĩa,
+ * trường thêm nhanh nằm ở `QuoteFormData.extraFields` (đã xếp theo `order`).
+ */
+export const QUOTE_EXTRA_FIELD_KEY_PREFIX = 'x:';
+export const QUOTE_EXTRA_FIELD_TYPES = ['TEXT', 'NUMBER', 'DATE'] as const;
+export type QuoteExtraFieldType = (typeof QUOTE_EXTRA_FIELD_TYPES)[number];
+export const QUOTE_EXTRA_FIELD_TYPE_LABELS: Readonly<
+  Record<QuoteExtraFieldType, string>
+> = {
+  TEXT: 'Văn bản',
+  NUMBER: 'Số',
+  DATE: 'Ngày',
+};
+/** Số trường thêm nhanh tối đa mỗi báo giá, độ dài nhãn và giá trị chữ tối đa. */
+export const QUOTE_EXTRA_FIELDS_MAX = 30;
+export const QUOTE_EXTRA_FIELD_LABEL_MAX = 100;
+export const QUOTE_EXTRA_FIELD_VALUE_MAX = 1000;
+
+export interface QuoteExtraField {
+  /** Mã ngắn `[a-z0-9]{4,16}`, duy nhất trong báo giá. */
+  readonly id: string;
+  readonly label: string;
+  readonly type: QuoteExtraFieldType;
+  /** Văn bản, ngày `yyyy-mm-dd` là chuỗi; số là số; để trống là chuỗi rỗng. */
+  readonly value: string | number;
+}
+
+/**
+ * Một dòng trường thêm nhanh gửi lên. Gửi `extraFields` là thay TOÀN BỘ danh sách (thứ tự mảng là thứ tự hiển thị);
+ * không gửi thì giữ nguyên; `null` hoặc `[]` là xoá hết. `id` rỗng thì server sinh mã.
+ */
+export interface SaveQuoteExtraField {
+  readonly id?: string;
+  readonly label: string;
+  readonly type?: QuoteExtraFieldType;
+  readonly value?: string | number | null;
+}
 
 // ---------------------------------------------------------------------------
 // Người theo dõi và đối tượng liên quan (P2I-07)

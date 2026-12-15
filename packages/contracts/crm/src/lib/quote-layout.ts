@@ -347,9 +347,23 @@ export const QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX = 'custom.';
 const VARIABLE_KEYS: ReadonlySet<string> = new Set(QUOTE_LAYOUT_VARIABLES.map((variable) => variable.key));
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Biến được phép: có trong danh sách cố định, hoặc `custom.<uuid>` (không kiểm trường còn tồn tại). */
+/**
+ * Biến của trường thêm nhanh: `extra.<số thứ tự từ 1>.label` và `extra.<số thứ tự>.value`. Bản in tự thêm khối
+ * "Thông tin bổ sung" dùng các biến này (nhãn, giá trị người dùng nhập không bị đọc lại như biến).
+ */
+export const QUOTE_LAYOUT_EXTRA_VARIABLE_PATTERN =
+  /^extra\.[1-9]\d{0,2}\.(label|value)$/;
+
+/** Tên biến nhãn, giá trị của trường thêm nhanh thứ `position` (từ 1). */
+export const quoteLayoutExtraVariable = (
+  position: number,
+  part: 'label' | 'value',
+): string => `extra.${position}.${part}`;
+
+/** Biến được phép: có trong danh sách cố định, `extra.N.label|value`, hoặc `custom.<uuid>` (không kiểm trường còn tồn tại). */
 export function isQuoteLayoutVariable(name: string): boolean {
   if (VARIABLE_KEYS.has(name)) return true;
+  if (QUOTE_LAYOUT_EXTRA_VARIABLE_PATTERN.test(name)) return true;
   return (
     name.startsWith(QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX) && UUID_PATTERN.test(name.slice(QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX.length))
   );
@@ -538,6 +552,58 @@ export function amountInWordsVi(amount: number | null | undefined): string {
 // ---------------------------------------------------------------------------
 
 /** Bố cục dùng khi mẫu chưa thiết kế: đầu trang công ty, "BÁO GIÁ", thông tin khách, bảng hàng, tổng, điều khoản, chữ ký. */
+export const QUOTE_EXTRA_BLOCK_TITLE = 'Thông tin bổ sung';
+
+/**
+ * Bố cục dùng khi in: có trường thêm nhanh (`count` > 0) thì tự thêm khối "Thông tin bổ sung" (tiêu đề và bảng nhãn,
+ * giá trị) ngay sau khối tổng cộng (không có thì sau bảng hàng, không có nữa thì cuối bố cục). Không sửa bố cục đã lưu,
+ * nên mẫu cũ không hỏng; không có trường thì trả đúng bố cục đưa vào.
+ */
+export function withQuoteExtraFieldsBlock(
+  layout: QuoteLayout,
+  count: number,
+): QuoteLayout {
+  if (!(count > 0)) return layout;
+  const items = Array.from({ length: count }, (_, index) => ({
+    label: `{{${quoteLayoutExtraVariable(index + 1, 'label')}}}`,
+    value: `{{${quoteLayoutExtraVariable(index + 1, 'value')}}}`,
+  }));
+  const blocks: QuoteLayoutBlock[] = [
+    {
+      id: 'extra-title',
+      type: 'text',
+      marginTopMm: 4,
+      align: 'left',
+      runs: [{ text: QUOTE_EXTRA_BLOCK_TITLE, bold: true }],
+    },
+    {
+      id: 'extra-grid',
+      type: 'fieldGrid',
+      marginTopMm: 1,
+      columns: 1,
+      labelWidthPct: 30,
+      items,
+    },
+  ];
+  let at = -1;
+  layout.blocks.forEach((block, index) => {
+    if (block.type === 'totals') at = index;
+  });
+  if (at < 0)
+    layout.blocks.forEach((block, index) => {
+      if (block.type === 'lineTable') at = index;
+    });
+  const insertAt = at < 0 ? layout.blocks.length : at + 1;
+  return {
+    ...layout,
+    blocks: [
+      ...layout.blocks.slice(0, insertAt),
+      ...blocks,
+      ...layout.blocks.slice(insertAt),
+    ],
+  };
+}
+
 export function defaultQuoteLayout(): QuoteLayout {
   const column = (key: QuoteLayoutLineColumnKey, widthPct: number, align: QuoteLayoutAlign, visible: boolean): QuoteLayoutLineColumn => ({
     key,

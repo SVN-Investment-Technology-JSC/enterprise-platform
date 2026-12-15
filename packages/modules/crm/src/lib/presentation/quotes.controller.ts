@@ -94,6 +94,12 @@ export class QuotesController {
     return runCrm(() => this.quotes.catalogTradeCategories(crmActor(request), kind));
   }
 
+  /** Tên trường thêm nhanh đã dùng ở các báo giá của công ty (gợi ý khi gõ), dùng nhiều trước. Khai báo trước `quotes/:id`. */
+  @Get('quotes/extra-field-labels')
+  extraFieldLabels(@Req() request: CrmRequest): Promise<string[]> {
+    return runCrm(() => this.quotes.extraFieldLabels(crmActor(request)));
+  }
+
   @Get('quotes/:id')
   get(@Req() request: CrmRequest, @Param('id') id: string, @Query('version') version?: string): Promise<QuoteDetail> {
     return runCrm(() => this.quotes.get(crmActor(request), id, version));

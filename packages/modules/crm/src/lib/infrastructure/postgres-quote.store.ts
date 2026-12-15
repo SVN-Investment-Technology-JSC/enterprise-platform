@@ -12,7 +12,6 @@ import {
   type CrmQuoteApprovalRequestedPayload,
   type CrmQuoteExpiredPayload,
   type CrmQuoteStatusChangedPayload,
-  type QuoteCustomFields,
   type QuotePromotionSnapshot,
   type DiscountStacking,
   type PriceSource,
@@ -52,6 +51,7 @@ import type {
   QuoteVersionWrite,
 } from '../application/quote-store.port.js';
 import { CrmConflictError } from '../domain/crm.error.js';
+import { decodeStoredCustomFields, encodeStoredCustomFields, extraLabelCounts } from '../domain/extra-fields.js';
 import { formatQuoteCodePattern, parseQuoteCodePattern, QUOTE_CODE_SETTING_KEY } from '../domain/quote-code.js';
 import {
   canQuoteSystemTransition,
@@ -154,7 +154,7 @@ interface VersionRow {
   order_discount_total: string;
   order_tax_total: string;
   fees_amount: string;
-  custom_fields: QuoteCustomFields | null;
+  custom_fields: unknown;
   promotions: QuotePromotionSnapshot[] | null;
   layout_snapshot: unknown;
   organization_id: string | null;
@@ -295,6 +295,16 @@ export class PostgresQuoteStore implements QuoteStore {
       filter,
       toSummary,
     );
+  }
+
+  async extraFieldLabels(tenantId: string): Promise<{ label: string; count: number }[]> {
+    const pool = await this.database.pool(tenantId);
+    // Chỉ lấy các phiên bản gần đây có trường thêm nhanh, đủ để gợi ý tên.
+    const result = await pool.query<{ custom_fields: unknown }>(
+      `SELECT custom_fields FROM crm_schema.quote_versions
+        WHERE custom_fields::text LIKE '%"x:%' ORDER BY created_at DESC LIMIT 2000`,
+    );
+    return extraLabelCounts(result.rows.map((row) => row.custom_fields));
   }
 
   async getQuote(tenantId: string, scope: CrmDataScope, id: string, versionNo?: number): Promise<QuoteDetail | undefined> {
@@ -815,7 +825,7 @@ export async function insertQuote(client: CrmSqlClient, record: NewQuoteRecord, 
       form.quoteTypeId,
       form.discountMode,
       form.taxMode,
-      JSON.stringify(record.customFields ?? {}),
+      JSON.stringify(encodeStoredCustomFields(record.customFields ?? {}, record.extraFields)),
       actorId,
       organization.organizationId,
       sellerJson(organization.seller),
@@ -1327,7 +1337,7 @@ function versionWriteValues(write: QuoteVersionWrite): unknown[] {
     form.orderDiscountTotal,
     form.orderTaxTotal,
     form.feesAmount,
-    JSON.stringify(form.customFields),
+    JSON.stringify(encodeStoredCustomFields(form.customFields, form.extraFields)),
     form.organizationId,
     sellerJson(form.seller),
     write.priceListId,
@@ -1526,6 +1536,7 @@ function orderAmountOf(percent: string | null, amount: string | null, total: str
 
 function toForm(row: VersionRow, fees: readonly { feeType: string; amount: number }[]): QuoteFormData {
   const discountTotal = num(row.order_discount_total);
+  const stored = decodeStoredCustomFields(row.custom_fields);
   return {
     quoteName: row.quote_name,
     quoteDate: toDateOnly(row.quote_date),
@@ -1540,7 +1551,8 @@ function toForm(row: VersionRow, fees: readonly { feeType: string; amount: numbe
     orderTax: orderAmountOf(row.order_tax_percent, row.order_tax_amount, row.order_tax_total, num(row.net_amount)),
     fees,
     feesAmount: num(row.fees_amount),
-    customFields: row.custom_fields ?? {},
+    customFields: stored.customFields,
+    extraFields: stored.extraFields,
     organizationId: row.organization_id,
     organizationName: row.organization_name,
     seller: parseStoredSeller(row.seller),
