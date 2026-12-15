@@ -7,6 +7,8 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Request } from 'express';
 import { HrmAttendanceController } from '../presentation/hrm-attendance.controller';
 import { adjustAttendanceByHr, HR_ATTENDANCE_ADJUST_REASON_NAME } from './hrm-attendance-adjust';
+import { countApprovedInMonth } from './hrm-request-quota';
+import { loadTimesheetInputs } from './hrm-timesheet-inputs';
 import { hrmTransaction } from './hrm-transaction';
 
 jest.mock('./hrm-context.service.js', () => ({ HrmContextService: class {} }));
@@ -125,8 +127,10 @@ integration('HR điều chỉnh dữ liệu chấm công (PostgreSQL)', () => {
     const voided = (await q(`SELECT voided_by_correction_id FROM hrm_schema.attendance_events WHERE id=$1`, [duplicate]))[0];
     expect(voided.voided_by_correction_id).toBe(result.adjustmentId);
     expect((await q(`SELECT voided_by_correction_id FROM hrm_schema.attendance_events WHERE id=$1`, [first]))[0].voided_by_correction_id).toBeNull();
-    const record = (await q(`SELECT status,reason,reason_name,submitted_by,approved_by FROM hrm_schema.attendance_corrections WHERE id=$1`, [result.adjustmentId]))[0];
-    expect(record).toMatchObject({ status: 'APPROVED', reason: 'Chấm hai lần, lượt thứ hai thừa', reason_name: HR_ATTENDANCE_ADJUST_REASON_NAME, submitted_by: actor, approved_by: actor });
+    // Bản ghi điều chỉnh nằm ở bảng riêng (không phải đơn giải trình công).
+    const record = (await q(`SELECT reason,adjusted_by,voided_event_ids::text[] AS voided,added_punches FROM hrm_schema.attendance_adjustments WHERE id=$1`, [result.adjustmentId]))[0];
+    expect(record).toMatchObject({ reason: 'Chấm hai lần, lượt thứ hai thừa', adjusted_by: actor, voided: [duplicate], added_punches: [] });
+    expect((await q(`SELECT count(*)::int n FROM hrm_schema.attendance_corrections WHERE tenant_id=$1`, [tenantId]))[0].n).toBe(0);
     const summary = (await q(`SELECT check_in_at, check_out_at FROM hrm_schema.attendances WHERE tenant_id=$1 AND employee_id=$2 AND work_date=$3`, [tenantId, employeeId, DAY]))[0];
     expect(new Date(summary.check_in_at).toISOString()).toBe(at('07:55'));
     expect(new Date(summary.check_out_at).toISOString()).toBe(at('17:05'));
@@ -174,5 +178,49 @@ integration('HR điều chỉnh dữ liệu chấm công (PostgreSQL)', () => {
     await expect(adjust({ voidEventIds: [event] })).rejects.toBeInstanceOf(ConflictException);
     expect((await active()).length).toBe(1);
     expect((await q(`SELECT count(*)::int n FROM hrm_schema.attendance_corrections WHERE tenant_id=$1`, [tenantId]))[0].n).toBe(0);
+    expect((await q(`SELECT count(*)::int n FROM hrm_schema.attendance_adjustments WHERE tenant_id=$1`, [tenantId]))[0].n).toBe(0);
+  });
+
+  it('điều chỉnh của HR không là đơn giải trình: không tính hạn mức, không có trong bảng đơn, không phát sự kiện đơn; đơn thật vẫn tính', async () => {
+    const duplicate = await punch('IN', '07:56');
+    await punch('IN', '07:55');
+    const outboxBefore = (await q(`SELECT count(*)::int n FROM integration_schema.outbox_events WHERE aggregate_type='hrm-request'`))[0].n;
+    await adjust({ voidEventIds: [duplicate], reason: 'Chấm hai lần' });
+    await adjust({ addPunches: [{ kind: 'OUT', at: at('17:00') }], reason: 'Quên chấm ra' });
+    expect(await countApprovedInMonth(pool, tenantId, employeeId, 'correction', 'ATTENDANCE_CORRECTION', DAY)).toBe(0);
+    expect((await q(`SELECT count(*)::int n FROM hrm_schema.attendance_corrections WHERE tenant_id=$1`, [tenantId]))[0].n).toBe(0);
+    expect((await q(`SELECT count(*)::int n FROM integration_schema.outbox_events WHERE aggregate_type='hrm-request'`))[0].n).toBe(outboxBefore);
+    expect((await q(`SELECT count(*)::int n FROM hrm_schema.attendance_adjustments WHERE tenant_id=$1`, [tenantId]))[0].n).toBe(2);
+    // Đơn giải trình công thật của nhân viên (đã duyệt) vẫn được tính vào hạn mức.
+    const userId = (await q(`SELECT user_id FROM core_schema.employees WHERE id=$1`, [employeeId]))[0].user_id;
+    await pool.query(
+      `INSERT INTO hrm_schema.attendance_corrections (tenant_id,employee_id,request_date,reason,status,submitted_by,approved_by,approved_at,reason_id,reason_name)
+       VALUES ($1,$2,$3,'Quên chấm vào','APPROVED',$4,$5,now(),$6,'Quên chấm công')`,
+      [tenantId, employeeId, DAY, userId, actor, randomUUID()],
+    );
+    expect(await countApprovedInMonth(pool, tenantId, employeeId, 'correction', 'ATTENDANCE_CORRECTION', DAY)).toBe(1);
+  });
+
+  it('bảng công: lượt HR huỷ / thêm không thành nguồn "đơn giải trình" của ngày, đơn thật vẫn là nguồn; lượt huỷ vẫn bị loại', async () => {
+    const duplicate = await punch('IN', '07:56');
+    await punch('IN', '07:55');
+    await adjust({ voidEventIds: [duplicate], addPunches: [{ kind: 'OUT', at: at('17:00') }], reason: 'Chấm hai lần và quên chấm ra' });
+    const scope = { employees: [{ employee_id: employeeId, join_date: '2020-01-01', inactive_from: null }], dates: [DAY] };
+    let inputs = await loadTimesheetInputs(pool, tenantId, DAY, DAY, scope);
+    expect(inputs.correctionIds(employeeId, DAY)).toEqual([]);
+    expect(inputs.punches(employeeId, DAY).map((p) => p.event_kind)).toEqual(['IN', 'OUT']);
+    // Đơn giải trình thật huỷ một lượt: là nguồn của ngày.
+    const userId = (await q(`SELECT user_id FROM core_schema.employees WHERE id=$1`, [employeeId]))[0].user_id;
+    const real = (
+      await q(
+        `INSERT INTO hrm_schema.attendance_corrections (tenant_id,employee_id,request_date,reason,status,submitted_by,approved_by,approved_at)
+         VALUES ($1,$2,$3,'x','APPROVED',$4,$5,now()) RETURNING id`,
+        [tenantId, employeeId, DAY, userId, actor],
+      )
+    )[0].id as string;
+    const late = await punch('OUT', '18:00');
+    await pool.query(`UPDATE hrm_schema.attendance_events SET voided_by_correction_id=$2 WHERE id=$1`, [late, real]);
+    inputs = await loadTimesheetInputs(pool, tenantId, DAY, DAY, scope);
+    expect(inputs.correctionIds(employeeId, DAY)).toEqual([real]);
   });
 });

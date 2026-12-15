@@ -736,6 +736,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0111-hrm-decision-reward-discipline-termination',
       path: 'tenant/hrm/0111-hrm-decision-reward-discipline-termination.sql',
     },
+    {
+      version: '0112-hrm-attendance-adjustments',
+      path: 'tenant/hrm/0112-hrm-attendance-adjustments.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },
