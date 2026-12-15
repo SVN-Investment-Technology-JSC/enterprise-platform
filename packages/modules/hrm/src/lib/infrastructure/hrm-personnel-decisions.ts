@@ -3,7 +3,6 @@ import type {
   HrmAppointmentContext,
   HrmCareerEvent,
   HrmDecisionAllowanceChange,
-  HrmDecisionCurrentAllowance,
   HrmOpenConcurrentPosition,
   HrmPersonnelDecision,
   HrmPersonnelDecisionMember,
@@ -36,10 +35,11 @@ import {
   salaryStartDate,
   takesPositionTarget,
 } from '../domain/personnel-decision.js';
-import { candidatesOnDate, resolvePayLines } from '../domain/pay-policy.js';
-import { buildSalaryAllowances } from '../domain/salary-table.js';
 import { assertPayrollOpenFrom, deactivateEmployeeProfile, terminateActiveContracts } from './hrm-decision-effects.js';
-import { loadPayFactsForEmployees } from './hrm-pay-policies.js';
+import { loadCurrentAllowances } from './hrm-current-allowances.js';
+import { startSalaryProfile } from './hrm-salary-profiles.js';
+import { activeParentContract, createAmendmentFromDecision } from './hrm-contract-amendments.js';
+import { decisionAmendmentErrors } from '../domain/contract-amendment.js';
 import { applySalaryTableAllowances } from './hrm-salary-table.js';
 import { loadAllowSelfApproval, SELF_APPROVAL_FORBIDDEN } from './hrm-approval-policy.js';
 
@@ -52,6 +52,8 @@ import {
 import { isoDate, lockEmployee } from './hrm-time.js';
 import { hrmTransaction } from './hrm-transaction.js';
 import { requireDate, requireText, requireUuid } from './hrm-validation.js';
+
+export { loadCurrentAllowances };
 
 type Queryable = Pick<PoolClient, 'query'>;
 type Row = Record<string, any>;
@@ -178,6 +180,10 @@ export function mapDecision(row: Row): HrmPersonnelDecision {
     members,
     totalAmount: amounts.length ? Math.round(amounts.reduce((n, a) => n + a, 0) * 100) / 100 : null,
     allowanceChanges: mapAllowanceChanges(row.allowances_json),
+    contractAmendment: row.contract_amendment ?? null,
+    amendmentContractType: row.amendment_contract_type ?? null,
+    amendmentEffectiveTo: optionalIsoDate(row.amendment_effective_to),
+    amendmentContractId: row.amendment_contract_id ?? null,
     attachmentId: row.attachment_id ?? null,
     replacesDecisionId: row.replaces_decision_id ?? null,
     createdBy: row.created_by ?? null,
@@ -713,41 +719,6 @@ export async function loadDirectManagerRef(
     : null;
 }
 
-/**
- * Phụ cấp đang áp cho nhân viên tại một ngày (gộp chính sách chung và phụ cấp riêng như bảng "Mức lương nhân viên") cùng
- * danh mục khoản phụ cấp chọn được. Tenant chưa có danh mục khoản lương thì rỗng.
- */
-export async function loadCurrentAllowances(
-  db: Queryable,
-  tenantId: string,
-  employeeId: string,
-  date: string,
-  baseSalary: number | null,
-): Promise<{ allowances: HrmDecisionCurrentAllowance[]; items: { id: string; name: string }[] }> {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`);
-  if (ready.rows[0]?.ready !== true) return { allowances: [], items: [] };
-  const { facts, items, personalPolicyIds } = await loadPayFactsForEmployees(db, tenantId, [employeeId], date);
-  const own = facts.get(employeeId);
-  const defs = new Map(items.map((item) => [item.id, item]));
-  const lines = own ? resolvePayLines(candidatesOnDate(own, date).levels, date, defs).lines : [];
-  const { allowances } = buildSalaryAllowances(
-    lines,
-    new Map(items.map((item) => [item.id, item.category])),
-    baseSalary,
-    personalPolicyIds,
-  );
-  return {
-    allowances: allowances.map((a) => ({
-      payItemId: a.payItemId,
-      name: defs.get(a.payItemId)?.name ?? '',
-      amount: a.monthlyAmount,
-    })),
-    items: items
-      .filter((item) => item.status === 'ACTIVE' && (item.category === 'ALLOWANCE' || allowances.some((a) => a.payItemId === item.id)))
-      .map((item) => ({ id: item.id, name: item.name })),
-  };
-}
-
 export async function loadAppointmentContext(
   db: Queryable,
   tenantId: string,
@@ -811,6 +782,10 @@ interface DecisionInput {
   payrollMode: 'PAYROLL' | 'PAID' | null;
   /** Đổi phụ cấp: amount null = bỏ khoản. */
   allowanceChanges: { payItemId: string; amount: number | null }[];
+  /** Tự sinh phụ lục hợp đồng khi áp dụng (DRAFT / SIGNED), đổi loại / thời hạn hợp đồng. */
+  contractAmendment: 'DRAFT' | 'SIGNED' | null;
+  amendmentContractType: string | null;
+  amendmentEffectiveTo: string | null;
 }
 
 const optionalDate = (value: unknown, field: string) =>
@@ -886,7 +861,15 @@ function normalizeInput(
   const allowanceChanges = normalizeAllowances(pick('allowanceChanges', []));
   const rawForm = pick('decisionForm', null);
   const rawMode = pick('payrollMode', null);
+  const rawAmendment = pick('contractAmendment', null);
+  const contractAmendment = rawAmendment ? oneOf(rawAmendment, ['DRAFT', 'SIGNED'] as const, 'Phụ lục hợp đồng') : null;
+  const rawContractType = pick('amendmentContractType', null);
   return {
+    contractAmendment,
+    amendmentContractType: contractAmendment && rawContractType ? requireText(rawContractType, 'Loại hợp đồng mới', 100) : null,
+    amendmentEffectiveTo: contractAmendment && rawContractType
+      ? optionalDate(pick('amendmentEffectiveTo', null), 'Ngày hết hạn hợp đồng mới')
+      : null,
     decisionType,
     // Khen thưởng / kỷ luật: người đầu tiên của danh sách là người "chính" để các màn hình cũ đọc được.
     employeeId: requireUuid(
@@ -971,7 +954,17 @@ async function prepareDecision(
   /** Chế độ ghi nhận lịch sử: không áp dụng sang Core/lương nên bỏ các rào chắn của việc áp dụng. */
   record = false,
 ) {
-  const errors = decisionShapeErrors(input);
+  const errors = [
+    ...decisionShapeErrors(input),
+    ...decisionAmendmentErrors({
+      decisionType: input.decisionType,
+      record,
+      contractAmendment: input.contractAmendment,
+      amendmentContractType: input.amendmentContractType,
+      amendmentEffectiveTo: input.amendmentEffectiveTo,
+      effectiveDate: input.effectiveDate,
+    }),
+  ];
   if (errors.length)
     throw new BadRequestException({ code: 'HRM_INVALID_INPUT', message: errors[0], errors });
   const type = input.decisionType;
@@ -1044,6 +1037,12 @@ async function prepareDecision(
       throw new BadRequestException('Nhân viên đang giữ chức danh này');
   }
 
+  // Tạo phụ lục khi áp dụng: báo ngay lúc lập nếu nhân viên chưa có hợp đồng để gắn phụ lục.
+  if (input.contractAmendment && !(await activeParentContract(db, tenantId, input.employeeId, input.effectiveDate)))
+    throw new BadRequestException({
+      code: 'HRM_DECISION_NO_CONTRACT',
+      message: 'Nhân viên chưa có hợp đồng đang hiệu lực để lập phụ lục. Bỏ chọn "Tạo phụ lục hợp đồng" hoặc lập hợp đồng trước.',
+    });
   const overview = await loadReportingOverview(db, tenantId, input.employeeId);
   const salary = await currentSalary(db, tenantId, input.employeeId);
   const allowances = carriesAllowances(type)
@@ -1148,8 +1147,9 @@ export async function createDecision(
            to_position_node_id, to_position_name, to_unit_name,
            salary_changed, to_base_salary,
            attachment_id, created_by, status, replaces_decision_id,
-           issue_date, effective_to, salary_effective_date, decision_form, payroll_mode)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+           issue_date, effective_to, salary_effective_date, decision_form, payroll_mode,
+           contract_amendment, amendment_contract_type, amendment_effective_to)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
          RETURNING id`,
         [
           tenantId, decisionNo, input.decisionType, input.employeeId, input.effectiveDate, input.reason,
@@ -1159,6 +1159,7 @@ export async function createDecision(
           input.salaryChanged, input.toBaseSalary,
           input.attachmentId, actorId, record ? 'RECORDED' : 'DRAFT', input.replacesDecisionId,
           input.issueDate, input.effectiveTo, input.salaryEffectiveDate, input.decisionForm, input.payrollMode,
+          input.contractAmendment, input.amendmentContractType, input.amendmentEffectiveTo,
         ],
       )
       .catch(translateUnique);
@@ -1195,6 +1196,9 @@ function inputFromRow(row: Row): DecisionInput {
     decisionForm: row.decision_form ?? null,
     payrollMode: row.payroll_mode ?? null,
     allowanceChanges: mapAllowanceChanges(row.allowances_json).map((a) => ({ payItemId: a.payItemId, amount: a.toAmount })),
+    contractAmendment: row.contract_amendment ?? null,
+    amendmentContractType: row.amendment_contract_type ?? null,
+    amendmentEffectiveTo: optionalIsoDate(row.amendment_effective_to),
   };
 }
 
@@ -1236,7 +1240,8 @@ export async function updateDraft(
            salary_changed=$13, to_base_salary=$14,
            attachment_id=$15, replaces_decision_id=$16,
            issue_date=$17, effective_to=$18, salary_effective_date=$19, decision_form=$20, payroll_mode=$21,
-           employee_id=$22, version=version+1, updated_at=now()
+           employee_id=$22, contract_amendment=$23, amendment_contract_type=$24, amendment_effective_to=$25,
+           version=version+1, updated_at=now()
          WHERE tenant_id=$1 AND id=$2`,
         [
           tenantId, id, input.effectiveDate, input.reason,
@@ -1246,7 +1251,7 @@ export async function updateDraft(
           input.salaryChanged, input.toBaseSalary,
           input.attachmentId, input.replacesDecisionId,
           input.issueDate, input.effectiveTo, input.salaryEffectiveDate, input.decisionForm, input.payrollMode,
-          input.employeeId,
+          input.employeeId, input.contractAmendment, input.amendmentContractType, input.amendmentEffectiveTo,
         ],
       )
       .catch(translateUnique);
@@ -1463,52 +1468,18 @@ async function saveProgress(
  * Mức mới bắt đầu từ ngày áp dụng lương của quyết định (không có thì ngày hiệu lực). Không đụng hợp đồng.
  */
 async function applySalaryStep(db: PoolClient, tenantId: string, d: Row) {
-  const employeeId = d.employee_id as string;
-  const effective = salaryStartDate({
-    effectiveDate: isoDate(d.effective_date),
-    salaryEffectiveDate: optionalIsoDate(d.salary_effective_date),
+  await startSalaryProfile(db, tenantId, {
+    employeeId: d.employee_id as string,
+    baseSalary: d.to_base_salary,
+    effectiveFrom: salaryStartDate({
+      effectiveDate: isoDate(d.effective_date),
+      salaryEffectiveDate: optionalIsoDate(d.salary_effective_date),
+    }),
+    reason: `Theo ${d.decision_no}: ${d.reason}`,
+    approvedBy: d.approved_by,
+    createdBy: d.created_by ?? null,
+    sourceDecisionId: d.id,
   });
-  await lockEmployee(db, tenantId, employeeId);
-  const periods = await db.query(
-    `SELECT id, status FROM hrm_schema.payroll_periods WHERE tenant_id = $1 AND to_date >= $2::date ORDER BY id FOR UPDATE`,
-    [tenantId, effective],
-  );
-  if (periods.rows.some((p) => ['LOCKED', 'PAID'].includes(p.status)))
-    throw new BadRequestException('Không sửa mức lương trong kỳ lương đã chốt');
-  await db.query(
-    `UPDATE hrm_schema.payroll_runs SET status='DRAFT', calculated_at=NULL
-      WHERE tenant_id = $1 AND payroll_period_id = ANY($2::uuid[]) AND status NOT IN ('FINALIZED','CANCELLED')`,
-    [tenantId, periods.rows.map((p) => p.id)],
-  );
-  const newer = await db.query(
-    `SELECT id FROM hrm_schema.employee_salary_profiles
-      WHERE tenant_id = $1 AND employee_id = $2 AND effective_from >= $3::date AND status <> 'CANCELLED'`,
-    [tenantId, employeeId, effective],
-  );
-  if (newer.rowCount)
-    throw new BadRequestException('Ngày hiệu lực phải sau hồ sơ lương đã lưu');
-  await db.query(
-    `UPDATE hrm_schema.employee_salary_profiles
-        SET status='SUPERSEDED', effective_to=$3::date - 1, updated_at=now()
-      WHERE tenant_id = $1 AND employee_id = $2 AND (effective_to IS NULL OR effective_to >= $3::date) AND status = 'ACTIVE'`,
-    [tenantId, employeeId, effective],
-  );
-  await db.query(
-    `INSERT INTO hrm_schema.employee_salary_profiles
-       (tenant_id, employee_id, salary_type, base_salary,
-        currency, change_reason, effective_from, status, approved_by, created_by, source_decision_id)
-     VALUES ($1,$2,'GROSS',$3,'VND',$4,$5,'ACTIVE',$6,$7,$8)`,
-    [
-      tenantId,
-      employeeId,
-      d.to_base_salary,
-      `Theo ${d.decision_no}: ${d.reason}`.slice(0, 2000),
-      effective,
-      d.approved_by,
-      d.created_by ?? null,
-      d.id,
-    ],
-  );
 }
 
 /**
@@ -1678,6 +1649,34 @@ async function runApply(
         await saveProgress(db, tenantId, id, { ...steps, allowance: true });
       });
       steps['allowance'] = true;
+    }
+    // Sau lương / phụ cấp: phụ lục hợp đồng ghi nhận nội dung quyết định (lương đã áp ở trên nên phụ lục không ghi lại).
+    if (d.contract_amendment && !steps['amendment']) {
+      await hrmTransaction(pool, async (db) => {
+        const amendmentId = await createAmendmentFromDecision(db, tenantId, actor, {
+          id: d.id,
+          decisionNo: d.decision_no,
+          decisionType: d.decision_type,
+          employeeId: d.employee_id,
+          effectiveDate: isoDate(d.effective_date),
+          issueDate: optionalIsoDate(d.issue_date),
+          reason: d.reason,
+          salaryChanged: d.salary_changed === true,
+          toBaseSalary: num(d.to_base_salary),
+          allowanceChanges: mapAllowanceChanges(d.allowances_json),
+          toPositionName: d.to_position_name ?? null,
+          toUnitName: d.to_unit_name ?? null,
+          contractAmendment: d.contract_amendment,
+          amendmentContractType: d.amendment_contract_type ?? null,
+          amendmentEffectiveTo: optionalIsoDate(d.amendment_effective_to),
+        });
+        await db.query(
+          `UPDATE hrm_schema.personnel_decisions SET amendment_contract_id = $3 WHERE tenant_id = $1 AND id = $2`,
+          [tenantId, id, amendmentId],
+        );
+        await saveProgress(db, tenantId, id, { ...steps, amendment: true });
+      });
+      steps['amendment'] = true;
     }
     await hrmTransaction(pool, async (db) => {
       // Tiền khen thưởng / kỷ luật vào kỳ lương: kiểm kỳ và đưa lần tính về nháp cùng transaction với việc chuyển APPLIED,

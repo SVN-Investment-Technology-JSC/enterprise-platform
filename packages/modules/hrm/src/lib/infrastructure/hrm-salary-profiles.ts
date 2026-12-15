@@ -157,6 +157,74 @@ export async function cancelSalaryProfile(
   return { cancelledId: profileId, reopenedId: reopen ? String(reopen.id) : null };
 }
 
+/**
+ * Bắt đầu mức lương mới từ `effectiveFrom` (dùng chung cho quyết định nhân sự và phụ lục hợp đồng). Cùng ràng buộc với
+ * POST salary-profiles: không sửa trong kỳ lương đã chốt (lần tính chưa chốt quay về nháp), ngày áp dụng phải sau hồ sơ đã
+ * lưu; hồ sơ đang mở được cắt ở ngày liền trước (SUPERSEDED) nên lịch sử không bị ghi đè. Trả id hồ sơ mới. Chạy trong
+ * transaction của bên gọi.
+ */
+export async function startSalaryProfile(
+  db: PoolClient,
+  tenantId: string,
+  input: {
+    employeeId: string;
+    baseSalary: number;
+    effectiveFrom: string;
+    reason: string;
+    approvedBy?: string | null;
+    createdBy?: string | null;
+    sourceDecisionId?: string | null;
+    sourceContractId?: string | null;
+  },
+): Promise<string> {
+  const { employeeId, effectiveFrom } = input;
+  await lockEmployee(db, tenantId, employeeId);
+  const periods = await db.query(
+    `SELECT id, status FROM hrm_schema.payroll_periods WHERE tenant_id = $1 AND to_date >= $2::date ORDER BY id FOR UPDATE`,
+    [tenantId, effectiveFrom],
+  );
+  if (periods.rows.some((p) => ['LOCKED', 'PAID'].includes(p.status)))
+    throw new BadRequestException('Không sửa mức lương trong kỳ lương đã chốt');
+  await db.query(
+    `UPDATE hrm_schema.payroll_runs SET status='DRAFT', calculated_at=NULL
+      WHERE tenant_id = $1 AND payroll_period_id = ANY($2::uuid[]) AND status NOT IN ('FINALIZED','CANCELLED')`,
+    [tenantId, periods.rows.map((p) => p.id)],
+  );
+  const newer = await db.query(
+    `SELECT id FROM hrm_schema.employee_salary_profiles
+      WHERE tenant_id = $1 AND employee_id = $2 AND effective_from >= $3::date AND status <> 'CANCELLED'`,
+    [tenantId, employeeId, effectiveFrom],
+  );
+  if (newer.rowCount) throw new BadRequestException('Ngày hiệu lực phải sau hồ sơ lương đã lưu');
+  await db.query(
+    `UPDATE hrm_schema.employee_salary_profiles
+        SET status='SUPERSEDED', effective_to=$3::date - 1, updated_at=now()
+      WHERE tenant_id = $1 AND employee_id = $2 AND (effective_to IS NULL OR effective_to >= $3::date) AND status = 'ACTIVE'`,
+    [tenantId, employeeId, effectiveFrom],
+  );
+  // Cột nguồn phụ lục (hrm 0113) chỉ ghi khi có, để quyết định vẫn chạy trên tenant chưa nâng cấp.
+  const withContract = Boolean(input.sourceContractId);
+  const inserted = await db.query(
+    `INSERT INTO hrm_schema.employee_salary_profiles
+       (tenant_id, employee_id, salary_type, base_salary,
+        currency, change_reason, effective_from, status, approved_by, created_by, source_decision_id${withContract ? ', source_contract_id' : ''})
+     VALUES ($1,$2,'GROSS',$3,'VND',$4,$5,'ACTIVE',$6,$7,$8${withContract ? ',$9' : ''})
+     RETURNING id`,
+    [
+      tenantId,
+      employeeId,
+      input.baseSalary,
+      input.reason.slice(0, 2000),
+      effectiveFrom,
+      input.approvedBy ?? null,
+      input.createdBy ?? null,
+      input.sourceDecisionId ?? null,
+      ...(withContract ? [input.sourceContractId] : []),
+    ],
+  );
+  return inserted.rows[0].id as string;
+}
+
 function addDays(day: string, delta: number): string {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + delta);

@@ -759,7 +759,7 @@ export async function resolveFieldValues(
       values['employee.contract_type'] = (
         await db.query(
           `SELECT contract_type FROM hrm_schema.employment_contracts
-            WHERE tenant_id=$1 AND employee_id=$2 AND deleted_at IS NULL AND status='ACTIVE'
+            WHERE tenant_id=$1 AND employee_id=$2 AND deleted_at IS NULL AND status='ACTIVE' AND parent_contract_id IS NULL
             ORDER BY effective_from DESC LIMIT 1`,
           [source.tenantId, source.employeeId],
         )

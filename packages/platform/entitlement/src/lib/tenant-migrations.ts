@@ -736,6 +736,11 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0111-hrm-decision-reward-discipline-termination',
       path: 'tenant/hrm/0111-hrm-decision-reward-discipline-termination.sql',
     },
+    // 0112 thuộc PR #310 (điều chỉnh công); khi gộp, giữ 0112 trước 0113. Hai file không phụ thuộc nhau.
+    {
+      version: '0113-hrm-contract-amendments',
+      path: 'tenant/hrm/0113-hrm-contract-amendments.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

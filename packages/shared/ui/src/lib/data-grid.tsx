@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import styles from './data-grid.module.css';
 
 export interface DataGridColumn<Row> {
@@ -26,6 +26,11 @@ export interface DataGridProps<Row> {
   readonly className?: string;
   /** Chiều cao tối đa vùng cuộn; tiêu đề cột dính trên cùng. */
   readonly maxHeight?: number | string;
+  /**
+   * Nội dung lồng ngay dưới một dòng, trải hết bề ngang (ví dụ phụ lục dưới hợp đồng gốc). Sắp xếp theo dòng cha, nội dung
+   * lồng luôn đi theo dòng của nó. Trả null thì không có gì.
+   */
+  readonly renderBelow?: (row: Row) => ReactNode;
 }
 
 type Sort = { key: string; dir: 1 | -1 } | null;
@@ -53,6 +58,7 @@ export function DataGrid<Row>({
   rowClassName,
   className,
   maxHeight,
+  renderBelow,
 }: DataGridProps<Row>) {
   const [sort, setSort] = useState<Sort>(null);
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -147,23 +153,34 @@ export function DataGrid<Row>({
               </td>
             </tr>
           ) : (
-            sorted.map((row) => (
-              <tr
-                key={rowKey(row)}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={[styles.row, onRowClick ? styles.clickable : '', rowClassName?.(row) ?? ''].filter(Boolean).join(' ')}
-              >
-                {columns.map((column) => (
-                  <td
-                    key={column.key}
-                    className={styles.td}
-                    style={{ textAlign: column.align ?? 'left' }}
+            sorted.map((row) => {
+              const below = renderBelow?.(row);
+              return (
+                <Fragment key={rowKey(row)}>
+                  <tr
+                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    className={[styles.row, onRowClick ? styles.clickable : '', rowClassName?.(row) ?? ''].filter(Boolean).join(' ')}
                   >
-                    {column.render ? column.render(row) : (column.sortValue?.(row) ?? '')}
-                  </td>
-                ))}
-              </tr>
-            ))
+                    {columns.map((column) => (
+                      <td
+                        key={column.key}
+                        className={styles.td}
+                        style={{ textAlign: column.align ?? 'left' }}
+                      >
+                        {column.render ? column.render(row) : (column.sortValue?.(row) ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                  {below ? (
+                    <tr className={styles.row}>
+                      <td colSpan={columns.length} className={styles.td}>
+                        {below}
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              );
+            })
           )}
         </tbody>
       </table>

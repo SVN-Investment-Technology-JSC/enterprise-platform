@@ -57,7 +57,23 @@ export function redactInsuranceRow(row: HrmSalaryTableRow, columns: readonly Hrm
 export function redactContractSalary(
   contract: HrmEmploymentContract,
 ): HrmEmploymentContract {
-  return { ...contract, baseSalary: null, issuedSnapshot: null };
+  const changes = contract.amendmentChanges;
+  return {
+    ...contract,
+    baseSalary: null,
+    issuedSnapshot: null,
+    // Phụ lục: vẫn cho biết có đổi lương / khoản phụ cấp nào, bỏ mọi số tiền.
+    amendmentChanges: changes?.salary
+      ? {
+          ...changes,
+          salary: {
+            fromBaseSalary: null,
+            baseSalary: null,
+            allowances: changes.salary.allowances.map((a) => ({ ...a, fromAmount: null, toAmount: null })),
+          },
+        }
+      : (changes ?? null),
+  };
 }
 
 export function redactProfileSalary(
