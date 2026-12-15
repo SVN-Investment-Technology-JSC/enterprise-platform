@@ -322,7 +322,8 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
     ...(hideRooms ? [] : [{ id: 'rooms' as const, label: 'Phòng họp', icon: DoorOpen }]),
     { id: 'fleet', label: 'Điều xe', icon: Car },
   ];
-  const canDispatch = scope.canDispatch === true || scope.canManage;
+  // Điều chỉnh, điều xe trực tiếp: theo cấu hình "Người điều chỉnh lịch điều xe" của Lịch biểu (máy chủ tính sẵn), không tự có theo quyền cấu hình.
+  const canDispatch = scope.canDispatch === true;
   // Bản máy chủ cũ không trả `canCreate`: giữ nguyên (hiện nút), máy chủ vẫn từ chối khi người không có quyền lưu.
   const canCreate = scope.canCreate !== false;
   const canRequestFleet = scope.canRequestFleet === true && scope.fleetRequestsEnabled === true;

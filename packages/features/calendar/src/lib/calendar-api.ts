@@ -1,7 +1,5 @@
 import type {
   CalendarDispatchHistory,
-  CalendarFleetPermissionHolders,
-  SetCalendarFleetPermissionRequest,
   ApproveCalendarFleetRequest,
   ApproveCalendarFleetRequestsBatch,
   CalendarFleetRequest,
@@ -133,10 +131,6 @@ export interface CalendarApi {
   restoreDispatch(dispatchId: string, reason?: string): Promise<CalendarDispatch>;
   /** Lịch sử điều chỉnh của một chuyến (mức đầy đủ hoặc cơ bản theo người xem). */
   dispatchHistory(dispatchId: string): Promise<CalendarDispatchHistory>;
-  /** Người giữ quyền Duyệt đăng ký xe và Điều chỉnh lịch điều xe (cần quyền cấu hình Lịch biểu). */
-  fleetPermissionHolders(): Promise<CalendarFleetPermissionHolders>;
-  /** Cấp, gỡ quyền bổ sung gán thẳng (chỉ quản trị tenant). */
-  setFleetPermission(body: SetCalendarFleetPermissionRequest): Promise<CalendarFleetPermissionHolders>;
   /** Đăng ký xe: `mine` (của tôi), `queue` (chờ duyệt, kèm đăng ký trùng giờ; người duyệt), `all` (lịch sử; người duyệt). */
   fleetRequests(view: CalendarFleetRequestView, filter?: { readonly status?: readonly string[]; readonly from?: string; readonly to?: string }): Promise<CalendarFleetRequestsResponse>;
   fleetRequest(requestId: string): Promise<CalendarFleetRequest>;
@@ -209,8 +203,6 @@ export const calendarApi: CalendarApi = {
   cancelDispatch: (dispatchId, reason) => request<void>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}`, json('DELETE', { reason: reason ?? null })),
   restoreDispatch: (dispatchId, reason) => request<CalendarDispatch>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}/restore`, json('POST', { reason: reason ?? null })),
   dispatchHistory: (dispatchId) => request<CalendarDispatchHistory>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}/history`),
-  fleetPermissionHolders: () => request<CalendarFleetPermissionHolders>(`${CALENDAR_API_ROOT}/fleet/permission-holders`),
-  setFleetPermission: (body) => request<CalendarFleetPermissionHolders>(`${CALENDAR_API_ROOT}/fleet/permission-holders`, json('PUT', body)),
   fleetRequests: (view, filter) => {
     const params = new URLSearchParams({ view });
     if (filter?.status?.length) params.set('status', filter.status.join(','));
