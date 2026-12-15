@@ -25,6 +25,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from './dialog';
 import { Input } from './input';
 import { useCloseGuard } from './use-close-guard';
 
+/** Giá trị đại diện cho "Giữ nguyên" (ô chọn không nhận chuỗi rỗng làm lựa chọn). */
+const KEEP_CONTRACT_TYPE = '__KEEP__';
+
 const inputCls = 'h-9';
 const money = (v: number | null | undefined) => (v == null ? '----' : `${Number(v).toLocaleString('vi-VN')} đ`);
 
@@ -197,20 +200,22 @@ export function ContractAmendmentDialog({
           {form.kinds.includes('TERM') && (
             <section className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2" aria-label="Thời hạn">
               <Field label={`Loại hợp đồng · đang ${HRM_CONTRACT_TYPE_LABELS[parent.contractType] ?? parent.contractType}`}>
-                <select
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2 text-sm"
-                  value={form.contractType}
-                  onChange={(e) => patch({ contractType: e.target.value, ...(e.target.value === 'INDEFINITE' ? { effectiveTo: '' } : {}) })}
-                >
-                  <option value="">Giữ nguyên</option>
-                  {['PROBATION', 'DEFINITE', 'INDEFINITE']
-                    .filter((t) => t !== parent.contractType)
-                    .map((t) => (
-                      <option key={t} value={t}>
-                        {HRM_CONTRACT_TYPE_LABELS[t]}
-                      </option>
-                    ))}
-                </select>
+                <SearchableSelect
+                  searchInDropdown
+                  hideDropdownSearch
+                  height={36}
+                  options={[
+                    { value: KEEP_CONTRACT_TYPE, label: 'Giữ nguyên' },
+                    ...['PROBATION', 'DEFINITE', 'INDEFINITE']
+                      .filter((t) => t !== parent.contractType)
+                      .map((t) => ({ value: t, label: HRM_CONTRACT_TYPE_LABELS[t] ?? t })),
+                  ]}
+                  value={form.contractType || KEEP_CONTRACT_TYPE}
+                  onChange={(value) => {
+                    const next = value === KEEP_CONTRACT_TYPE ? '' : value;
+                    patch({ contractType: next, ...(next === 'INDEFINITE' ? { effectiveTo: '' } : {}) });
+                  }}
+                />
               </Field>
               {form.contractType !== 'INDEFINITE' && (
                 <Field label={`Hết hạn mới · đang ${parent.effectiveTo ? parent.effectiveTo.slice(0, 10).split('-').reverse().join('/') : 'không thời hạn'}`}>

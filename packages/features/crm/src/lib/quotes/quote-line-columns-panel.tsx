@@ -18,7 +18,7 @@ import {
   type QuoteSavedLayoutItem,
   type SaveQuoteLineColumn,
 } from '@enterprise-platform/contracts-crm';
-import { toast } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowUp, CircleHelp, GripVertical, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import styles from '../sales.module.scss';
@@ -346,14 +346,13 @@ export function QuoteLineColumnsPanel({
           />
           <label className={local.colAfter}>
             <span>Chèn sau</span>
-            <select className={styles.input} aria-label="Chèn sau cột" value={afterValue} onChange={(event) => setAfter(event.target.value === END ? null : event.target.value)}>
-              <option value={END}>Cuối bảng</option>
-              {rows.map((row) => (
-                <option key={row.token} value={row.token}>
-                  {row.label}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              searchInDropdown
+              options={[{ value: END, label: 'Cuối bảng' }, ...rows.map((row) => ({ value: row.token, label: row.label }))]}
+              value={afterValue}
+              height={32}
+              onChange={(value) => setAfter(value === END ? null : value)}
+            />
           </label>
           <button
             type="button"

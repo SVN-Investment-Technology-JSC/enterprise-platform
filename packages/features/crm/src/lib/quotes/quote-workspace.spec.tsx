@@ -315,6 +315,9 @@ const title = () => document.querySelector('[data-block-type="title"]')?.textCon
 
 // --- Hàm thuần -------------------------------------------------------------------------------------------------------
 
+const afterColumnValue = (panel: HTMLElement) =>
+  (within(panel).getByText('Chèn sau').closest('label')?.querySelector('[data-select-value]') as HTMLElement | null)?.getAttribute('data-select-value');
+
 describe('previewLayoutChoice (P3C4-03)', () => {
   const snapshot = titled('BẢN CHỤP');
 
@@ -1907,7 +1910,7 @@ describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
     const panel = await openColumns();
     // Mặc định: cuối bảng.
     fireEvent.click(within(panel).getByRole('button', { name: /Thêm cột/ }));
-    expect((within(panel).getByLabelText('Chèn sau cột') as HTMLSelectElement).value).toBe('__end');
+    expect(afterColumnValue(panel)).toBe('__end');
     fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: '  Giá nhập ' } });
     fireEvent.keyDown(within(panel).getByLabelText('Tên cột mới'), { key: 'Enter' });
     await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledTimes(1));
@@ -1915,7 +1918,7 @@ describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
     expect(first.lineColumns).toEqual([{ id: 'abcd1234', label: 'Bảo hành', type: 'TEXT', visible: true }, { id: expect.stringMatching(/^[a-z0-9]{10}$/), label: 'Giá nhập', type: 'TEXT', visible: true }]);
     expect(first.lineColumnOrder).toEqual([...DEFAULT_ORDER, 'abcd1234', first.lineColumns[1].id]);
     // Chọn ở ô "Chèn sau": sau Mặt hàng.
-    fireEvent.change(within(panel).getByLabelText('Chèn sau cột'), { target: { value: 'std:material' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'chọn Mặt hàng' }));
     fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: 'Ghi chú' } });
     fireEvent.click(within(panel).getByRole('button', { name: 'Thêm' }));
     await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledTimes(2));
@@ -1929,7 +1932,7 @@ describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
     const panel = await openColumns();
     fireEvent.mouseDown(within(panel).getByLabelText('Hiện cột Thành tiền').closest('[role=listitem]') as HTMLElement);
     fireEvent.click(within(panel).getByRole('button', { name: /Thêm cột/ }));
-    expect((within(panel).getByLabelText('Chèn sau cột') as HTMLSelectElement).value).toBe('std:lineAmount');
+    expect(afterColumnValue(panel)).toBe('std:lineAmount');
     fireEvent.change(within(panel).getByLabelText('Tên cột mới'), { target: { value: 'Bảo hành' } });
     fireEvent.keyDown(within(panel).getByLabelText('Tên cột mới'), { key: 'Enter' });
     await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalled());

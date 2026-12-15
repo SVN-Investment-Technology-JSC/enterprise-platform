@@ -52,6 +52,9 @@ import { DatePickerInput } from './date-picker-input';
 import { toast } from './toast';
 import { useCloseGuard } from './use-close-guard';
 
+/** Giá trị đại diện cho "Giữ loại hiện tại" (ô chọn không nhận chuỗi rỗng làm lựa chọn). */
+const KEEP_AMENDMENT_TYPE = '__KEEP__';
+
 const typeOptions: SearchableSelectOption[] = DECISION_TYPES.map((t) => ({
   value: t,
   label: DECISION_TYPE_LABELS[t],
@@ -853,33 +856,40 @@ export function PersonnelDecisionDialog({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <label className={labelCls}>
                     <span>Phụ lục</span>
-                    <select
-                      className={inputCls}
+                    <SearchableSelect
+                      searchInDropdown
+                      hideDropdownSearch
+                      height={36}
+                      options={[
+                        { value: 'SIGNED', label: 'Ký luôn' },
+                        { value: 'DRAFT', label: 'Lưu nháp để ký sau' },
+                      ]}
                       value={form.contractAmendment}
-                      onChange={(e) => patch({ contractAmendment: e.target.value as 'DRAFT' | 'SIGNED' })}
-                    >
-                      <option value="SIGNED">Ký luôn</option>
-                      <option value="DRAFT">Lưu nháp để ký sau</option>
-                    </select>
+                      onChange={(value) => patch({ contractAmendment: value as 'DRAFT' | 'SIGNED' })}
+                    />
                   </label>
                   {changesContractType(form.decisionType) && (
                     <label className={labelCls}>
                       <span>Đổi loại hợp đồng</span>
-                      <select
-                        className={inputCls}
-                        value={form.amendmentContractType}
-                        onChange={(e) =>
+                      <SearchableSelect
+                        searchInDropdown
+                        hideDropdownSearch
+                        height={36}
+                        options={[
+                          { value: KEEP_AMENDMENT_TYPE, label: 'Giữ loại hiện tại' },
+                          { value: 'PROBATION', label: 'Thử việc' },
+                          { value: 'DEFINITE', label: 'Xác định thời hạn' },
+                          { value: 'INDEFINITE', label: 'Không xác định thời hạn' },
+                        ]}
+                        value={form.amendmentContractType || KEEP_AMENDMENT_TYPE}
+                        onChange={(value) => {
+                          const next = value === KEEP_AMENDMENT_TYPE ? '' : value;
                           patch({
-                            amendmentContractType: e.target.value,
-                            ...(e.target.value === 'INDEFINITE' || !e.target.value ? { amendmentEffectiveTo: '' } : {}),
-                          })
-                        }
-                      >
-                        <option value="">Giữ loại hiện tại</option>
-                        <option value="PROBATION">Thử việc</option>
-                        <option value="DEFINITE">Xác định thời hạn</option>
-                        <option value="INDEFINITE">Không xác định thời hạn</option>
-                      </select>
+                            amendmentContractType: next,
+                            ...(next === 'INDEFINITE' || !next ? { amendmentEffectiveTo: '' } : {}),
+                          });
+                        }}
+                      />
                     </label>
                   )}
                   {changesContractType(form.decisionType) && form.amendmentContractType && form.amendmentContractType !== 'INDEFINITE' && (
