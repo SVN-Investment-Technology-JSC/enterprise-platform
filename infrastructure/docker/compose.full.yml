@@ -256,6 +256,8 @@ services:
     environment:
       <<: [*database-environment, *platform-access-environment]
       PORT: '3336'
+      # Kho đọc yêu cầu cấp vật tư và hồ sơ mua từ Quy trình; thiếu biến này thì gọi nhầm localhost và trả 503.
+      PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
       # Server gọi MinIO qua Docker network; URL ký trả về browser phải dùng
       # endpoint public của máy host.
       S3_INTERNAL_ENDPOINT: http://minio:9000
@@ -271,6 +273,8 @@ services:
         condition: service_completed_successfully
       minio-init:
         condition: service_completed_successfully
+      procedure-api:
+        condition: service_healthy
     init: true
     restart: unless-stopped
 
