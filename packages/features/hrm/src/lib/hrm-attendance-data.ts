@@ -189,6 +189,8 @@ export interface AttendanceRawEvent {
     longitude?: number;
   } | null;
   voided_by_correction_id: string | null;
+  /** Lượt bị huỷ bởi điều chỉnh của HR (không phải đơn giải trình công). */
+  voided_by_hr?: boolean;
   /** Lịch sử điều chỉnh: lý do, người và thời điểm huỷ lượt này (điều chỉnh của HR hoặc giải trình công). */
   voided_reason?: string | null;
   voided_reason_name?: string | null;
@@ -197,6 +199,7 @@ export interface AttendanceRawEvent {
   /** Lượt do HR thêm: lý do và người thêm. */
   added_reason?: string | null;
   added_by_name?: string | null;
+  added_at?: string | null;
 }
 
 /** Giờ chấm thêm (HH:mm trên ngày công) thành thời điểm ISO theo múi giờ Việt Nam; rỗng hoặc sai định dạng thì null. */

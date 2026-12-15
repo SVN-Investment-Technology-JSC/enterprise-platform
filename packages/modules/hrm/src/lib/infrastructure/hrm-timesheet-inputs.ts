@@ -207,7 +207,15 @@ export async function loadTimesheetInputs(
   const correctionMap = new Map<string, Set<string>>();
   const events = await db.query(
     `SELECT e.id, e.employee_id, to_char(e.work_date,'YYYY-MM-DD') AS the_date, e.event_kind, e.occurred_at, e.source,
-            e.voided_by_correction_id::text AS voided_cid, to_jsonb(e)->'evidence'->>'correctionId' AS evidence_cid
+            e.voided_by_correction_id::text AS voided_cid,
+            -- Đơn giải trình công tác động tới ngày (nguồn CORRECTION): chỉ id có trong attendance_corrections. Điều chỉnh của HR
+            -- (attendance_adjustments) cũng huỷ / thêm lượt chấm nhưng không phải đơn nên không thành nguồn đơn từ.
+            COALESCE(
+              (SELECT c.id::text FROM hrm_schema.attendance_corrections c WHERE c.id=e.voided_by_correction_id AND c.tenant_id=e.tenant_id),
+              (SELECT c.id::text FROM hrm_schema.attendance_corrections c
+                WHERE c.tenant_id=e.tenant_id
+                  AND c.id = CASE WHEN to_jsonb(e)->'evidence'->>'correctionId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (to_jsonb(e)->'evidence'->>'correctionId')::uuid END)
+            ) AS request_cid
        FROM hrm_schema.attendance_events e
       WHERE e.tenant_id=$1 AND e.employee_id = ANY($2::uuid[]) AND e.work_date BETWEEN $3::date AND $4::date
       ORDER BY e.occurred_at, e.id`,
@@ -215,7 +223,7 @@ export async function loadTimesheetInputs(
   );
   for (const r of events.rows) {
     const k = key(r.employee_id, r.the_date);
-    const cid = r.voided_cid ?? r.evidence_cid;
+    const cid = r.request_cid;
     if (!r.voided_cid) pushTo(punchMap, k, r as PunchRow);
     if (cid) {
       const set = correctionMap.get(k) ?? new Set<string>();

@@ -253,7 +253,7 @@ function DayEvents({ employeeId, workDate }: { employeeId: string; workDate: str
               </div>
               {voided && (
                 <span className="text-[11px] font-semibold text-slate-600">
-                  {event.voided_reason_name === 'Điều chỉnh của HR' ? 'đã huỷ bởi điều chỉnh của HR' : 'đã hủy bởi giải trình'}
+                  {event.voided_by_hr || event.voided_reason_name === 'Điều chỉnh của HR' ? 'đã huỷ bởi điều chỉnh của HR' : 'đã hủy bởi giải trình'}
                 </span>
               )}
               {!voided && canAdjust && (
